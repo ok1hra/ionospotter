@@ -86,8 +86,10 @@
  *            (<dir>/YYYYMMDD-spots.gz, headless/archive.h); empty = off;
  *            ~/ is the home, a relative path lies next to this file
  *   [db] enabled (default true), dir (empty = <state dir>/db), keep_days (0 =
- *            for good): every spot in <dir>/spots.db, SQLite, searchable
- *            (headless/spotdb.h, docs/SPOTDB.md)
+ *            for good): every spot in <dir>/spots.db, SQLite, searchable;
+ *            analysis (default true), keep_analysis_days (365): the
+ *            decoder's context, the config's history, the events in
+ *            <dir>/analysis.db (headless/spotdb.h, docs/SPOTDB.md)
  *   [visitors] login (default true): the web page's visitors from outside
  *            free_from (default the private networks, loopback, link-local)
  *            or through a proxy sign in with their callsign; the visits and
@@ -384,6 +386,8 @@ typedef struct {
   /* [db] (spotdb.h) */
   char            *db_dir;            /* absolute; NULL = off                */
   guint            db_keep_days;      /* 0 = for good                        */
+  gboolean         db_analysis;       /* analysis.db beside (default on)     */
+  guint            db_keep_analysis_days;   /* 0 = for good (default 365)    */
   /* [visitors] (visitors.h) */
   gboolean         visitors_login;    /* outside free_from: sign in first    */
   char           **visitors_free;     /* NULL-terminated, never empty        */

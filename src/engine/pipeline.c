@@ -200,6 +200,7 @@ struct _SkimPipeline {
   FILE              *wmap;             /* SKIM_DCW4_WTAP: "<path>.map", a
                                         * line per v4 word the extractor eats:
                                         * stream µs, wall µs, slot, Hz, id     */
+  const char        *ev_name;          /* its preset's name, "text" without one */
   SkimCallev        *ev;               /* the evidence extractor (cfg.ev), or
                                         * NULL: the text extractor decides    */
   GPtrArray         *ev_batch;         /* SkimCallevWord*: this block's words  */
@@ -489,6 +490,14 @@ static const char *pipe_mode_str(const SkimPipeline *p) {
 
 static void station_gone_fwd(const SkimStation *st, gpointer user);
 
+static _Thread_local const SkimPipelineSpotCtx *spot_ctx_now;
+
+const SkimPipelineSpotCtx *skim_pipeline_spot_ctx(void) { return spot_ctx_now; }
+
+const char *skim_pipeline_extractor_name(const SkimPipeline *p) {
+  return p->ev_name ? p->ev_name : "text";
+}
+
 /* What phasing did for a station of a phased band, as the spot's tap takes
  * it (G over the better antenna as the record took it, over A, B − A, B's
  * phase, A's share); FALSE for an unphased one. */
@@ -558,11 +567,16 @@ static void rbn_sink_fwd(const char *call, const char *mode, double freq_hz,
   /* a phased band: what phasing did for this station (the tap's, not the line's) */
   const SkimStation *pst = p->pmeter ? skim_station_table_lookup(p->stations, call) : NULL;
   SkimRbnPhase ph;
+  const SkimPipelineSpotCtx ctx = {
+    pst ? pst : skim_station_table_lookup(p->stations, call), p->fgate ? lr : NAN,
+    skim_pipeline_cw_engine_name(p), p->ev_name ? p->ev_name : "text", p->band };
+  spot_ctx_now = &ctx;                         /* for the tap only (spotdb's context) */
   if (skim_pipeline_station_phase(pst, &ph)) {
     skim_rbn_feed_spot_phased(p->cfg.rbn, call, mode, freq_hz, snr_db, speed, &ph);
   } else {
     skim_rbn_feed_spot(p->cfg.rbn, call, mode, freq_hz, snr_db, speed);
   }
+  spot_ctx_now = NULL;
 }
 
 /* A phased band: what each antenna and the combination give channel c's
@@ -762,6 +776,7 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
     }
     if (on && p->cw_engine == SKIM_CW_ENGINE_V4 && p->cfg.mode == SKIM_PIPELINE_MODE_CW) {
       p->ev = skim_callev_new(pre, ev_spot, p);
+      p->ev_name = skim_callev_preset_name(pre);
       if (p->heard_cb) { skim_callev_set_callers(p->ev, TRUE); }
       p->ev_batch = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
       skim_decode_cw_v4_words(TRUE);
@@ -777,6 +792,7 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
     }
     if (on) {
       p->ev = skim_callev_new_rtty(pre, ev_spot, p);
+      p->ev_name = skim_callev_preset_name(pre);
       p->ev_batch = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
       skim_decode_rtty_deep_words(TRUE);
     }

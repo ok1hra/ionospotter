@@ -786,7 +786,13 @@ here; what was done and why is in git.
   spots.tsv, a spot once. status.json `db` (its `path` stripped for
   viewers: `status_public` now drops any `*path` key). Nothing in the web
   server's process may open it: the page's search goes through the
-  sandboxed `ionospotter-dbq` (phase 4). Gates `spotdb`, `headless-mock`.
+  sandboxed `ionospotter-dbq` (phase 4). Beside it `analysis.db`
+  (`[db] analysis`, keep_analysis_days 365): spot_ctx (a pipeline's record,
+  gate p, engine, extractor — `skim_pipeline_spot_ctx()`, a thread-local
+  around the feed call, no line changes), sessions, the config at each
+  start/live save with its diff, events (phasing's as the datalog's, `digi`
+  of phased bands, `pause` + why, `offline`), phase_state once a minute
+  (zlib). Gates `spotdb`, `headless-mock`.
 - **Data for development** (`[datalog]`, 2026-12-04, Dan; default off;
   `src/headless/datalog.c`, Settings → System, advanced): a session dir a start under
   `dir` — meta.jsonl (start: config text, bands; status.json a minute),

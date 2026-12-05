@@ -43,6 +43,23 @@ static gint64 q1(const char *path, const char *sql) {
   return v;
 }
 
+/* q1 with analysis.db attached as "a". */
+static gint64 q2(const char *path, const char *apath, const char *sql) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *st = NULL;
+  gint64 v = -1;
+  char *att = g_strdup_printf("ATTACH 'file:%s?mode=ro' AS a", apath);
+  if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, NULL) == SQLITE_OK &&
+      sqlite3_exec(db, att, NULL, NULL, NULL) == SQLITE_OK &&
+      sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW) {
+    v = sqlite3_column_int64(st, 0);
+  }
+  g_free(att);
+  sqlite3_finalize(st);
+  sqlite3_close(db);
+  return v;
+}
+
 static char *qs(const char *path, const char *sql) {
   sqlite3 *db = NULL;
   sqlite3_stmt *st = NULL;
@@ -81,7 +98,12 @@ static gpointer feeder(gpointer user) {
       s.held = TRUE;
     }
     if (i % 3 == 0) { g_strlcpy(s.msg, "CQ TEST", sizeof(s.msg)); }
-    skim_hd_spotdb_add(f->db, &s, bands[f->k]);
+    SkimHdSpotCtx cx = { .score = 0.95, .gate_p = NAN, .hearings = 2, .reports = 3, .cq = TRUE,
+                         .snr2_db = 12.345, .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN,
+                         .ab_meter_db = NAN, .phase_meter_db = NAN };
+    g_strlcpy(cx.engine, "cw-v4.1", sizeof(cx.engine));
+    g_strlcpy(cx.extractor, "balanced", sizeof(cx.extractor));
+    skim_hd_spotdb_add(f->db, &s, bands[f->k], i % 3 ? &cx : NULL);   /* CW has a context */
   }
   return NULL;
 }
@@ -94,7 +116,8 @@ int main(void) {
   printf("four threads, 80 000 spots\n");
   {
     GError *e = NULL;
-    SkimHdSpotDb *db = skim_hd_spotdb_open(dir, 0, &e);
+    const SkimHdSpotDbOpts o = { .analysis = TRUE, .version = "test" };
+    SkimHdSpotDb *db = skim_hd_spotdb_open(dir, &o, &e);
     check("opened", db != NULL);
     Feeder f[4];
     GThread *th[4];
@@ -139,7 +162,8 @@ int main(void) {
   printf("status and retention\n");
   {
     GError *e = NULL;
-    SkimHdSpotDb *db = skim_hd_spotdb_open(dir, 1, &e);
+    const SkimHdSpotDbOpts o1 = { .keep_days = 1, .analysis = TRUE, .keep_analysis_days = 1, .version = "test" };
+    SkimHdSpotDb *db = skim_hd_spotdb_open(dir, &o1, &e);
     SkimHdSpot s;
     memset(&s, 0, sizeof(s));
     s.t = now - 3 * 86400;                     /* older than keep_days = 1 */
@@ -147,7 +171,7 @@ int main(void) {
     g_strlcpy(s.mode, "CW", sizeof(s.mode));
     s.freq_hz = 7010000;
     s.snr_db = 5;
-    skim_hd_spotdb_add(db, &s, "40m");
+    skim_hd_spotdb_add(db, &s, "40m", NULL);
     check("flush", skim_hd_spotdb_flush(db, &e));
     SkimHdSpotDbStatus stt;
     skim_hd_spotdb_status(db, &stt);
@@ -155,10 +179,66 @@ int main(void) {
                            stt.waiting == 0 && !stt.error);
     skim_hd_spotdb_status_clear(&stt);
     skim_hd_spotdb_free(db);
-    db = skim_hd_spotdb_open(dir, 1, &e);       /* retention runs at open */
+    db = skim_hd_spotdb_open(dir, &o1, &e);     /* retention runs at open */
     skim_hd_spotdb_free(db);
     check("the old spot left", q1(path, "SELECT count(*) FROM spots WHERE t < strftime('%s','now') - 86400") == 0);
     check("its hour stays in the aggregate", q1(path, "SELECT sum(n_spots) FROM hourly") == 4 * PER_THREAD + 1);
+  }
+
+  printf("analysis.db\n");
+  {
+    char *apath = g_build_filename(dir, "analysis.db", NULL);
+    check("no context without its spot (ids tied right)",
+          q1(apath, "SELECT count(*) FROM spot_ctx") > 0 &&
+          q2(path, apath, "SELECT count(*) FROM a.spot_ctx x LEFT JOIN spots s ON s.id=x.spot_id "
+                          "LEFT JOIN dict d ON d.id=s.mode_id WHERE d.name IS NOT 'CW'") == 0);
+    check("a context a CW spot, tied to its row",
+          q1(apath, "SELECT count(*) FROM spot_ctx") == q1(path, "SELECT count(*) FROM spots s "
+             "JOIN dict d ON d.id=s.mode_id WHERE d.name='CW'"));
+    check("its numbers: score, hearings, cq, SNR to 0.01 dB, NAN as NULL",
+          q1(apath, "SELECT count(*) FROM spot_ctx WHERE score=0.95 AND hearings=2 AND reports=3 AND cq=1 "
+                    "AND snr2_db=12.35 AND gate_p IS NULL AND ab_deg IS NULL") ==
+          q1(apath, "SELECT count(*) FROM spot_ctx"));
+    check("engine and extractor in the dictionary",
+          q1(path, "SELECT count(*) FROM dict WHERE (kind=4 AND name='cw-v4.1') OR (kind=5 AND name='balanced')") == 2);
+    check("three sessions, each ended", q1(apath, "SELECT count(*) FROM sessions") == 3 &&
+                                        q1(apath, "SELECT count(*) FROM sessions WHERE t_end IS NULL") == 0);
+
+    GError *e = NULL;
+    const SkimHdSpotDbOpts o = { .analysis = TRUE, .version = "test" };
+    SkimHdSpotDb *db = skim_hd_spotdb_open(dir, &o, &e);
+    const char *c1 = "# comment\n[feed]\ncall=OK1HRA\n[bands]\n20m=14000000 cw\n";
+    const char *c2 = "[feed]\ncall=OK1HRA\n# another comment\n[bands]\n20m=14000000 cw\n";
+    const char *c3 = "[feed]\ncall=OK1HRB\n[bands]\n20m=14000000 cw\n40m=7000000 cw\n";
+    skim_hd_spotdb_config(db, "start", c1);
+    skim_hd_spotdb_config(db, "start", c1);      /* the same: not kept again */
+    skim_hd_spotdb_config(db, "live", c2);       /* comments only: kept, no diff */
+    skim_hd_spotdb_config(db, "start", c3);
+    skim_hd_spotdb_event(db, "20m", "watchdog", "\"on\":true,\"ant\":\"b\"");
+    skim_hd_spotdb_event(db, NULL, "offline", "\"why\":\"busy\"");
+    for (guint i = 0; i < 5; i++) { skim_hd_spotdb_phase_state(db, "20m", "\"phase\":{\"mode\":\"auto\"}"); }
+    check("flush", skim_hd_spotdb_flush(db, &e));
+    SkimHdSpotDbStatus stt;
+    skim_hd_spotdb_status(db, &stt);
+    check("status: analysis.db's size and events", stt.analysis_bytes > 0 && stt.events == 2);
+    skim_hd_spotdb_status_clear(&stt);
+    skim_hd_spotdb_free(db);
+    check("config: three kept (a repeat is not)", q1(apath, "SELECT count(*) FROM config") == 3);
+    check("config: comments alone, no diff", q1(apath, "SELECT diff IS NULL FROM config WHERE origin='live'") == 1);
+    char *diff = qs(apath, "SELECT diff FROM config ORDER BY id DESC LIMIT 1");
+    check("config: the diff names what changed",
+          diff && strcmp(diff, "bands.40m: – → 7000000 cw\nfeed.call: OK1HRA → OK1HRB\n") == 0);
+    if (diff) { printf("    %s", diff); }
+    g_free(diff);
+    check("events: both, the band's and the receiver's",
+          q1(apath, "SELECT count(*) FROM events WHERE kind='watchdog' AND band='20m' AND json='{\"on\":true,\"ant\":\"b\"}'") == 1 &&
+          q1(apath, "SELECT count(*) FROM events WHERE kind='offline' AND band IS NULL") == 1);
+    check("phase state: once a minute, compressed",
+          q1(apath, "SELECT count(*) FROM phase_state") == 1 &&
+          q1(apath, "SELECT length(z) > 0 FROM phase_state") == 1);
+    char *d2 = skim_hd_spotdb_config_diff("[a]\nx=1\n", "[a]\nx=1\n");
+    check("diff: nothing changed = NULL", d2 == NULL);
+    g_free(apath);
   }
 
   printf("import\n");
@@ -204,7 +284,8 @@ int main(void) {
     char *kpath = g_build_filename(kdir, "spots.db", NULL);
     const pid_t pid = fork();
     if (pid == 0) {
-      SkimHdSpotDb *db = skim_hd_spotdb_open(kdir, 0, NULL);
+      const SkimHdSpotDbOpts o = { .analysis = TRUE, .version = "test" };
+      SkimHdSpotDb *db = skim_hd_spotdb_open(kdir, &o, NULL);
       Feeder f = { db, 0, now };
       for (;;) { feeder(&f); }                 /* until killed */
     }
@@ -212,7 +293,11 @@ int main(void) {
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
     char *ok = qs(kpath, "PRAGMA integrity_check");
-    check("integrity_check ok", ok && strcmp(ok, "ok") == 0);
+    char *apath = g_build_filename(kdir, "analysis.db", NULL);
+    char *aok = qs(apath, "PRAGMA integrity_check");
+    check("integrity_check ok, both files", ok && strcmp(ok, "ok") == 0 && aok && strcmp(aok, "ok") == 0);
+    g_free(aok);
+    g_free(apath);
     const gint64 n = q1(kpath, "SELECT count(*) FROM spots");
     check("whole batches, aggregate agrees",
           n >= 0 && q1(kpath, "SELECT coalesce(sum(n_spots),0) FROM hourly") == n);

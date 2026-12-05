@@ -345,6 +345,12 @@ dbq() { python3 -I -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]
    $(dbq "SELECT count(*) FROM spots s JOIN calls c ON c.id=s.call_id JOIN dict m ON m.id=s.mode_id WHERE c.call='OK1RTY' AND m.name='RTTY'") -ge 1 &&
    $(dbq "SELECT sum(n_spots) FROM hourly") == $(dbq "SELECT count(*) FROM spots") ]]
 check "db: the run's spots in spots.db (OK1MCK CW, OK1RTY RTTY), the hourly aggregate agrees" $?
+ADB=$T/state/ionospotter/db/analysis.db
+adbq() { python3 -I -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True); c.execute(\"ATTACH 'file:'||?||'?mode=ro' AS a\", (sys.argv[2],)); print(c.execute(sys.argv[3]).fetchone()[0])" "$DB" "$ADB" "$1" 2>/dev/null; }
+[[ $(adbq "SELECT count(*) FROM a.spot_ctx x JOIN spots s ON s.id=x.spot_id JOIN calls c ON c.id=s.call_id JOIN dict e ON e.id=x.engine_id WHERE c.call='OK1MCK' AND e.name LIKE 'cw-%' AND x.score > 0") -ge 1 &&
+   $(adbq "SELECT diff IS NULL AND origin='start' FROM a.config ORDER BY id LIMIT 1") == 1 &&
+   $(adbq "SELECT count(*) FROM a.sessions WHERE t_end IS NULL OR version = ''") == 0 ]]
+check "db: analysis.db — OK1MCK's context (its CW engine, score), the first start's config, every session ended" $?
 [[ $(py 'd["db"]["spots"] >= 0, d["db"]["path"].endswith("/spots.db"), d["db"]["error"]') == "True True None" ]]
 check "status: db — its totals, its file, no error" $?
 

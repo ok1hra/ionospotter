@@ -27,9 +27,10 @@ is built and binding.
 `<state>/ionospotter/db/` (or `[db] dir`), 0700, the files 0600:
 
 - **`spots.db`** — the everyday part: search, counts, the page.
-- **`analysis.db`** — (phase 2) the decoder's context of each spot, the
-  config as it was at any time, the antennas' setup and phasing's state over
-  time, rejected candidates. Kept `keep_analysis_days`.
+- **`analysis.db`** — the decoder's context of each spot, the config as it
+  was at any time, what changed while it ran (phasing, pauses, the receiver
+  offline), phasing's state once a minute. Kept `keep_analysis_days` (365);
+  the configs and sessions for good.
 
 ## spots.db
 
@@ -54,6 +55,47 @@ indexes: spots(t), spots(call_id, t), spots(band_id, mode_id, t)
 - The totals the page shows come from `meta`, never a `count(*)` on demand.
 - Every spot goes in, whatever `[feed] archive` routes — the archive is a
   file for people, the database is the record.
+
+## analysis.db
+
+Attached to the writer's connection as `a` (one writer, one thread); the
+two files commit separately (WAL), so a crash may part a spot from its
+context, never tear a row.
+
+```
+spot_ctx(spot_id = spots.id, t, engine_id, extractor_id (dict kinds 4, 5),
+         score, gate_p, hearings, reports, cq, addressed,
+         snr2_db, snr2_a_db, snr2_b_db, ab_deg, ab_meter_db, phase_meter_db)
+sessions(id, t_start, t_end, version, host)
+config(id, t, session_id, origin start|live, sha256, z (zlib), diff)
+events(id, t ms, session_id, band, kind, json)
+phase_state(band, t, z (zlib JSON))
+```
+
+- **spot_ctx**: a pipeline's spot (CW/RTTY) and a "not CQ" station only —
+  the digital modes have no station record. The pipeline hands its record,
+  the learned gate's p, its engine and extractor to the feed's tap through
+  `skim_pipeline_spot_ctx()` (a thread-local, set around the feed call in
+  `rbn_sink_fwd`: no line changes — golden byte-identical); heard_cb passes
+  its own. REAL columns rounded to 0.01.
+- **config**: the whole headless.ini at each start and each live save
+  (`[phase.<band>]` from the waterfall), kept only when its sha256 differs
+  from the last one kept; `diff` = "group.key: before → now" a line (by
+  lines: comments and blank lines are no change). The antennas' setup —
+  `[rp]` inputs and names, `[bands]` ip/in/phase, `[phase]` — is in it.
+- **events**: `mode`, `watchdog`, `b_missing`, `manual`, `ref`, `corr`,
+  `guard` (phasing, as the datalog's), `digi` (an FT8/FT4 or JS8 cycle of a
+  phased band: who decoded it), `pause` (a band's CW or RTTY paused or back,
+  `why` = schedule, thermal, fpga-hot, idle, v4-load, rtty-adaptive),
+  `offline` (the receiver, `why`). Written whether `[datalog]` runs or not.
+- **phase_state**: the datalog's `state` line (combiner, noise groups, held
+  channels) at most once a minute a band, zlib — `zlib.decompress(z)` in
+  Python.
+
+```
+python3 -c "import sqlite3,zlib; c=sqlite3.connect('file:analysis.db?mode=ro',uri=True)
+for t,b,z in c.execute('SELECT t,band,z FROM phase_state ORDER BY t DESC LIMIT 1'): print(t,b,zlib.decompress(z).decode())"
+```
 
 ## Writing
 
@@ -92,4 +134,5 @@ for the other writer; its totals catch up within 10 min).
 ## Config
 
 `[db] enabled` (default true), `dir` (empty = the state dir's `db/`),
-`keep_days` (0 = for good).
+`keep_days` (0 = for good), `analysis` (default true),
+`keep_analysis_days` (365, 0 = for good).

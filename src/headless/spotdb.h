@@ -18,6 +18,25 @@
  * 2 s (or at 2000 spots). A refused disk keeps the spots queued (at most
  * SKIM_HD_SPOTDB_WAIT_MAX) for the next try.
  *
+ * Beside it <dir>/analysis.db (attached to the writer's connection), the rest
+ * for analysis, kept keep_analysis_days:
+ *
+ *   spot_ctx(spot_id = spots.id, t, engine_id, extractor_id, score, gate_p,
+ *            hearings, reports, cq, addressed, snr2_db, snr2_a_db, snr2_b_db,
+ *            ab_deg, ab_meter_db, phase_meter_db) — what the decoder knew
+ *   sessions(id, t_start, t_end, version, host) — each start
+ *   config(id, t, session_id, origin, sha256, z, diff) — headless.ini as it
+ *            was (zlib), each start that changed it and each live save;
+ *            diff "group.key: before → now" a line
+ *   events(id, t ms, session_id, band, kind, json) — what changed while it
+ *            ran: phasing (mode, watchdog, ref, corr, guard, b_missing,
+ *            manual), a band or mode paused and why, the receiver offline,
+ *            the digital cycles' "who decoded" (digi)
+ *   phase_state(band, t, z) — phasing's whole state once a minute (zlib JSON)
+ *
+ * The two files commit separately (SQLite's WAL): a crash may leave a
+ * spot without its context or a context without its spot, never a torn row.
+ *
  * Only this writer writes. Anything that reads the file opens it read-only
  * (WAL: readers never block the writer) — the web page through its own
  * sandboxed helper, never in the web server's process.
@@ -45,17 +64,49 @@ enum {
 /* dict.kind */
 enum { SKIM_HD_SPOTDB_BAND = 1, SKIM_HD_SPOTDB_MODE = 2, SKIM_HD_SPOTDB_SRC = 3 };
 
+/* dict.kind beyond those: the context's */
+enum { SKIM_HD_SPOTDB_ENGINE = 4, SKIM_HD_SPOTDB_EXTRACTOR = 5 };
+
 typedef struct _SkimHdSpotDb SkimHdSpotDb;
 
-/* Open (or make) <dir>/spots.db and start its writer. keep_days: spots older
- * than this many days leave (checked hourly; the hourly aggregate stays);
- * 0 = kept for good. NULL + error when it cannot be. */
-SkimHdSpotDb *skim_hd_spotdb_open(const char *dir, guint keep_days, GError **error);
+typedef struct {
+  guint       keep_days;           /* spots older leave (hourly stays); 0 = for good */
+  gboolean    analysis;            /* analysis.db beside                       */
+  guint       keep_analysis_days;  /* its rows older leave; 0 = for good       */
+  const char *version;             /* this build's, for sessions               */
+} SkimHdSpotDbOpts;
+
+/* What the decoder knew of a spot (analysis.db spot_ctx); NAN / 0 = not known. */
+typedef struct {
+  char     engine[16], extractor[16];
+  double   score, gate_p, snr2_db, snr2_a_db, snr2_b_db, ab_deg, ab_meter_db, phase_meter_db;
+  guint    hearings, reports;
+  gboolean cq, addressed;
+} SkimHdSpotCtx;
+
+/* Open (or make) <dir>/spots.db (and analysis.db) and start its writer;
+ * retention is checked at open and hourly. NULL + error when it cannot be. */
+SkimHdSpotDb *skim_hd_spotdb_open(const char *dir, const SkimHdSpotDbOpts *o, GError **error);
 /* Stop the writer (what is queued is written first), close. */
 void          skim_hd_spotdb_free(SkimHdSpotDb *db);
 
-/* One spot (any thread, copied): band "" = none known. */
-void skim_hd_spotdb_add(SkimHdSpotDb *db, const SkimHdSpot *s, const char *band);
+/* One spot (any thread, copied): band "" = none known; ctx NULL = none. */
+void skim_hd_spotdb_add(SkimHdSpotDb *db, const SkimHdSpot *s, const char *band,
+                        const SkimHdSpotCtx *ctx);
+
+/* analysis.db (any thread, copied; nothing without analysis): an event — json
+ * the members of an object without its braces, as datalog.h takes them;
+ * phasing's whole state (kept once a minute a band, the rest dropped); the
+ * config's text (origin "start", "live" …: kept when it differs from the
+ * last one kept). */
+void skim_hd_spotdb_event(SkimHdSpotDb *db, const char *band, const char *kind, const char *json);
+void skim_hd_spotdb_phase_state(SkimHdSpotDb *db, const char *band, const char *json);
+void skim_hd_spotdb_config(SkimHdSpotDb *db, const char *origin, const char *text);
+
+/* What changed from one headless.ini text to the next: "group.key: before →
+ * now" a line, sorted, "–" for a key not there; NULL when nothing did
+ * (comments and blank lines are no change). */
+char *skim_hd_spotdb_config_diff(const char *before, const char *now);
 
 /* Write what is queued now, on the caller's thread (gates; the writer does
  * it by itself). */
@@ -68,6 +119,8 @@ typedef struct {
   guint64 written;         /* since the start                                 */
   guint   waiting;         /* queued                                          */
   guint64 bytes;           /* the file + its WAL                              */
+  guint64 analysis_bytes;  /* analysis.db + its WAL (0 = none)                */
+  guint64 ctx_rows, events, configs;   /* analysis.db's rows (each recount)  */
   char   *error;           /* the last write's, NULL = fine                   */
 } SkimHdSpotDbStatus;
 
