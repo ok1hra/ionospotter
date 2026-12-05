@@ -65,6 +65,7 @@
 #include <unistd.h>
 
 #include "headless/archive.h"
+#include "headless/spotdb.h"
 #include "headless/datalog.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
@@ -304,6 +305,7 @@ typedef struct {
   SkimHdWeb      *web;         /* the page (its seats: [access])               */
   SkimHdManager  *mgr;         /* the manager's password (manager.h)          */
   SkimHdArchive *archive;      /* [archive]: every spot, a file a day; NULL   */
+  SkimHdSpotDb  *spotdb;       /* [db]: every spot in SQLite; NULL            */
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
@@ -1984,6 +1986,22 @@ static void status_build(Hd *h, gboolean print) {
   } else {
     g_string_append(json, c_archive_wanted(h) ? "{\"error\":\"the directory could not be used — see the log\"}" : "null");
   }
+  g_string_append(json, ",\"db\":");
+  if (h->spotdb) {                             /* [db]: the totals (path: a manager's only) */
+    SkimHdSpotDbStatus st;
+    skim_hd_spotdb_status(h->spotdb, &st);
+    g_string_append(json, "{\"path\":");
+    json_opt_str(json, st.path);
+    g_string_append_printf(json, ",\"spots\":%" G_GUINT64_FORMAT ",\"calls\":%" G_GUINT64_FORMAT
+                           ",\"oldest_t\":%" G_GINT64_FORMAT ",\"bytes\":%" G_GUINT64_FORMAT
+                           ",\"written\":%" G_GUINT64_FORMAT ",\"waiting\":%u,\"error\":",
+                           st.spots, st.calls, st.oldest_t, st.bytes, st.written, st.waiting);
+    json_opt_str(json, st.error);
+    g_string_append_c(json, '}');
+    skim_hd_spotdb_status_clear(&st);
+  } else {
+    g_string_append(json, h->cfg.db_dir ? "{\"error\":\"the database could not be opened — see the log\"}" : "null");
+  }
   g_string_append(json, ",\"deepcw\":");
   dcw_json(h, json);
   g_string_append(json, ",\"v4\":");
@@ -2702,7 +2720,7 @@ static char *status_public(const char *full, gboolean outside) {
     { "\"v4\":\\{[^{}]*\\}", "\"v4\":null" },
     /* any key that names a host, an address or a directory (b_host, peer
      * addr, archive_dir …), not only the ones there were when written */
-    { "\"([a-z0-9_]*(?:host|addr|dir)|model|rmem_command)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
+    { "\"([a-z0-9_]*(?:host|addr|dir|path)|model|rmem_command)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
     { "\"switches\":\\{[^{}]*\\}", "\"switches\":{}" },
     /* the locator as its square only: six characters are nearly an address */
     { "\"locator\":\"([A-Z]{2}[0-9]{2})[A-Z]*\"", "\"locator\":\"\\1\"" },
@@ -3922,19 +3940,16 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
   s->nocq = spot_nocq;
   if (spot_msg) { g_strlcpy(s->msg, spot_msg, sizeof(s->msg)); }
   const guint mb = skim_hd_mode_bit(mode);
+  const char *band = "";
+  for (guint i = 0; i < h->nb; i++) {
+    if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
+  }
   if (h->archive && (!mb || (h->cfg.route[SKIM_HD_TO_ARCHIVE] & mb))) {   /* [archive], its modes: on disk, by its day */
-    const char *band = "";
-    for (guint i = 0; i < h->nb; i++) {
-      if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
-    }
     skim_hd_archive_add(h->archive, s->t, call, mode, freq_hz, snr_db, speed, band,
                         s->nocq ? "(not CQ)" : s->src);
   }
+  skim_hd_spotdb_add(h->spotdb, s, band);      /* [db]: every spot, whatever its route */
   if (h->dlog) {                               /* [datalog]: every spot, whatever its route */
-    const char *band = "";
-    for (guint i = 0; i < h->nb; i++) {
-      if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
-    }
     skim_hd_datalog_spot(h->dlog, g_get_real_time() / 1000, call, mode, freq_hz, snr_db, speed, band,
                          s->src, s->nocq, phase);
   }
@@ -4533,6 +4548,29 @@ static char *sett_ranges(const SkimHdConfig *c) {
   return g_string_free(o, FALSE);
 }
 
+/* --db-import FILE…: spots of before into [db] (the service may run beside:
+ * SQLite takes one writer at a time and waits for the other). */
+static int db_import_cli(const SkimHdConfig *c, char **files) {
+  if (!c->db_dir) {
+    g_printerr("db: [db] is off in this config — nothing to import into\n");
+    return EXIT_CONFIG;
+  }
+  int rc = 0;
+  for (char **f = files; *f; f++) {
+    guint64 added = 0, skipped = 0;
+    GError *e = NULL;
+    if (skim_hd_spotdb_import(c->db_dir, *f, &added, &skipped, &e)) {
+      printf("%s: %" G_GUINT64_FORMAT " spots added, %" G_GUINT64_FORMAT " already there\n", *f,
+             added, skipped);
+    } else {
+      g_printerr("db: %s\n", e->message);
+      g_clear_error(&e);
+      rc = 1;
+    }
+  }
+  return rc;
+}
+
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
   skim_log_ring_install();
@@ -4541,6 +4579,7 @@ int main(int argc, char **argv) {
   h->http_port = -1;
   char *cfg = NULL;
   gboolean list_switches = FALSE, check_config = FALSE, fetch_model = FALSE;
+  char **db_import = NULL;
   gboolean install_service = FALSE, uninstall_service = FALSE, find_radios = FALSE;
   gboolean find_spotters = FALSE, version = FALSE, set_password = FALSE;
   char *rp_cmd = NULL;
@@ -4560,6 +4599,9 @@ int main(int argc, char **argv) {
     { "feed-gate-mode", 0, 0, G_OPTION_ARG_STRING, &h->cli_gate_mode,
       "off | shadow (default: score and report) | on (hold back the spots "
       "below the threshold); overrides the config", "MODE" },
+    { "db-import", 0, 0, G_OPTION_ARG_FILENAME_ARRAY, &db_import,
+      "Read spots from FILE (an [archive] day file or spots.tsv) into [db] and exit; repeat it for more",
+      "FILE" },
     { "check-config", 0, 0, G_OPTION_ARG_NONE, &check_config,
       "Read and check the config and the feed gate, print what would run, and "
       "exit (0 = fine, 2 = not) — no radio is touched", NULL },
@@ -4665,6 +4707,7 @@ int main(int argc, char **argv) {
     return EXIT_CONFIG;
   }
   if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over); }
+  if (db_import) { return db_import_cli(c, db_import); }
   if (h->console_s < 0) {
     h->console_s = skim_hd_service_under_systemd() ? 0 : c->console_s >= 0 ? c->console_s : 10;
   }
@@ -4864,6 +4907,21 @@ int main(int argc, char **argv) {
     } else {
       g_warning("archive: %s — no spot archive", aerr->message);
       g_clear_error(&aerr);
+    }
+  }
+  /* [db] too: every spot from the first one */
+  if (c->db_dir) {
+    GError *derr = NULL;
+    h->spotdb = skim_hd_spotdb_open(c->db_dir, c->db_keep_days, &derr);
+    if (h->spotdb) {
+      SkimHdSpotDbStatus st;
+      skim_hd_spotdb_status(h->spotdb, &st);
+      g_message("db: every spot into %s (%" G_GUINT64_FORMAT " spots, %" G_GUINT64_FORMAT " calls in it)",
+                st.path, st.spots, st.calls);
+      skim_hd_spotdb_status_clear(&st);
+    } else {
+      g_warning("db: %s — no spot database", derr->message);
+      g_clear_error(&derr);
     }
   }
   /* [datalog]: before the pipelines — they write into its session */
@@ -5670,6 +5728,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->gov, skim_hd_governor_free);
   g_clear_pointer(&h->gov_fpga, skim_hd_governor_free);
   g_clear_pointer(&h->archive, skim_hd_archive_free);   /* flushes             */
+  g_clear_pointer(&h->spotdb, skim_hd_spotdb_free);     /* writes what waits   */
   g_clear_pointer(&h->dlog, skim_hd_datalog_free);
   g_clear_pointer(&h->archive_err, g_free);
   g_clear_pointer(&h->temp_paths, g_ptr_array_unref);

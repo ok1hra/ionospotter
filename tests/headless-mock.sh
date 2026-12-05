@@ -337,6 +337,16 @@ rc=0; wait "$PID" || rc=$?
 PID=
 [[ $rc == 0 ]]; check "SIGTERM stops it cleanly (exit 0, got $rc)" $?
 grep -q "stopped" "$T/log"; check "log: stopped" $?
+# [db] (on by default): every spot of the run in the state dir's spots.db,
+# written at the stop; the totals in status.json while it ran
+DB=$T/state/ionospotter/db/spots.db
+dbq() { python3 -I -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True); print(c.execute(sys.argv[2]).fetchone()[0])" "$DB" "$1" 2>/dev/null; }
+[[ $(dbq "SELECT count(*) FROM spots s JOIN calls c ON c.id=s.call_id WHERE c.call='OK1MCK'") -ge 1 &&
+   $(dbq "SELECT count(*) FROM spots s JOIN calls c ON c.id=s.call_id JOIN dict m ON m.id=s.mode_id WHERE c.call='OK1RTY' AND m.name='RTTY'") -ge 1 &&
+   $(dbq "SELECT sum(n_spots) FROM hourly") == $(dbq "SELECT count(*) FROM spots") ]]
+check "db: the run's spots in spots.db (OK1MCK CW, OK1RTY RTTY), the hourly aggregate agrees" $?
+[[ $(py 'd["db"]["spots"] >= 0, d["db"]["path"].endswith("/spots.db"), d["db"]["error"]') == "True True None" ]]
+check "status: db — its totals, its file, no error" $?
 
 # settings_from that does not hold this machine: read-only
 H2=$((HTTP + 1))

@@ -33,6 +33,7 @@ fftw3_dep   = dependency('fftw3')             # WDSP fir.c min-phase path (doubl
 threads_dep = dependency('threads')
 curl_dep  = dependency('libcurl', version : '>=7.85')  # MASTER.SCP updater
 soup_dep  = dependency('libsoup-3.0', version : '>=3.0') # the web page
+sqlite_dep = dependency('sqlite3', version : '>=3.40')  # [db]: every spot kept, searchable (docs/SPOTDB.md)
 crypto_dep = dependency('libcrypto', version : '>=3.0')  # the manager's password (scrypt), release signatures (Ed25519, BLAKE2b)
 
 # WDSP subset (FIR designer + resampler) — declares wdsp_dep. VENDOR.md there
@@ -621,6 +622,14 @@ ionospotter_archive_test = executable('ionospotter-archive-test',
 )
 test('archive', ionospotter_archive_test, timeout : 30)
 
+# The spot database: four threads, totals, hourly, retention, import, a kill mid-write.
+ionospotter_spotdb_test = executable('ionospotter-spotdb-test',
+  ['src/spotdb_test.c', 'src/headless/spotdb.c', 'src/headless/spotlog.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps + [sqlite_dep],
+)
+test('spotdb', ionospotter_spotdb_test, timeout : 120)
+
 # The page's spots across a restart: saved, read back, old ones and bad lines left out.
 ionospotter_spotlog_test = executable('ionospotter-spotlog-test',
   ['src/spotlog_test.c', 'src/headless/spotlog.c'],
@@ -868,6 +877,7 @@ headless_sources = files(
   'src/headless/hub.c',             # the hub: bands passed to workers on other PCs
   'src/headless/logring.c',         # the last log lines (/api/log)
   'src/headless/archive.c',         # [archive]: every spot, a gzip file a day
+  'src/headless/spotdb.c',          # [db]: every spot kept in SQLite, searchable
   'src/headless/datalog.c',         # [datalog]: what the decoders saw and decided, for development
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated
@@ -938,7 +948,7 @@ test('voacap', ionospotter_voacap_test, args : [files('tests/voacap/zd7-jo60wa-2
 ionospotter = executable('ionospotter',
   ['src/headless_main.c', headless_sources, weights_res, web_res, data_res],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep],
+  dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep, sqlite_dep],
   link_with : engine_lib,
 )
 

@@ -85,6 +85,9 @@
  *   [archive] dir — every spot the feed sends, a gzip file a UTC day
  *            (<dir>/YYYYMMDD-spots.gz, headless/archive.h); empty = off;
  *            ~/ is the home, a relative path lies next to this file
+ *   [db] enabled (default true), dir (empty = <state dir>/db), keep_days (0 =
+ *            for good): every spot in <dir>/spots.db, SQLite, searchable
+ *            (headless/spotdb.h, docs/SPOTDB.md)
  *   [visitors] login (default true): the web page's visitors from outside
  *            free_from (default the private networks, loopback, link-local)
  *            or through a proxy sign in with their callsign; the visits and
@@ -378,6 +381,9 @@ typedef struct {
   gint64           rec_at_us;         /* real time to start, 0 = at once     */
   /* [archive] */
   char            *archive_dir;       /* absolute; NULL = off                */
+  /* [db] (spotdb.h) */
+  char            *db_dir;            /* absolute; NULL = off                */
+  guint            db_keep_days;      /* 0 = for good                        */
   /* [visitors] (visitors.h) */
   gboolean         visitors_login;    /* outside free_from: sign in first    */
   char           **visitors_free;     /* NULL-terminated, never empty        */

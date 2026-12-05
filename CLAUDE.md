@@ -775,6 +775,18 @@ here; what was done and why is in git.
   spot the feed tap sees, a gzip file a UTC day (`YYYYMMDD-spots.gz`, TSV),
   one more gzip member a minute from the main loop; a refused disk keeps
   the lines for the next try.
+- **The spot database** (`[db]`, 2026-12-05, Dan; default on; branch
+  `spotdb`, not on main yet; `src/headless/spotdb.c`, `docs/SPOTDB.md`):
+  every spot `spot_log_add` sees, whatever its route, into
+  `<state>/ionospotter/db/spots.db` — SQLite (the system's libsqlite3,
+  install.sh/AppRun/CI name it), small integer columns, calls/bands/modes/
+  sources in dictionaries, an `hourly` aggregate kept past `keep_days`, the
+  totals in `meta`; a queue from any thread, the `skim-db` thread writes a
+  transaction every 2 s. `--db-import FILE` reads [archive] day files and
+  spots.tsv, a spot once. status.json `db` (its `path` stripped for
+  viewers: `status_public` now drops any `*path` key). Nothing in the web
+  server's process may open it: the page's search goes through the
+  sandboxed `ionospotter-dbq` (phase 4). Gates `spotdb`, `headless-mock`.
 - **Data for development** (`[datalog]`, 2026-12-04, Dan; default off;
   `src/headless/datalog.c`, Settings → System, advanced): a session dir a start under
   `dir` — meta.jsonl (start: config text, bands; status.json a minute),

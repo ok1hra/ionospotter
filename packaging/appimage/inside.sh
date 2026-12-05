@@ -9,7 +9,7 @@ export ARCH=x86_64   # appimagetool: the armhf agent in usr/share is a second ar
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential gfortran g++ libboost1.81-dev meson ninja-build pkg-config file ca-certificates \
-  libglib2.0-dev libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libsoup-3.0-dev libssl-dev \
+  libglib2.0-dev libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libsoup-3.0-dev libssl-dev libsqlite3-dev \
   gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
   curl python3 openssh-client >/dev/null             # (the last three: the gates — rp-manage needs ssh-keygen)
 
