@@ -45,9 +45,13 @@ meta(k, v)  — version, n_spots, n_calls, oldest_t, updated_t (each write)
 indexes: spots(t), spots(call_id, t), spots(band_id, mode_id, t)
 ```
 
-- Small integers, so a row is ~20 B and ~35 B with its indexes: 50–100
-  thousand spots a day ≈ 0.6–1.3 GB a year. Compression of closed months
-  (phase 5) waits for a month of real numbers.
+- Small integers — and still, measured (2026-12-05, 60 000 spots in time
+  order, `dbstat`): the table 36 B a spot, its three indexes 49 B
+  (spots_bm 18, spots_call 17, spots_t 14), hourly 6 B — **~92 B a spot**,
+  where the gzip archive takes 13 B and its text line 54 B. 50–100 thousand
+  spots a day ≈ 1.7–3.4 GB a year. Rows do not compress in stock SQLite;
+  the closed months packed into blocks (phase 5) is the way to "ideálně
+  komprimovaně" — Statistics → The spot database shows the numbers live.
 - `hourly` stays when `keep_days` lets old spots go: the long statistics
   never need the rows. Distinct calls a period are counted from the rows
   (the `spots_call` index), not kept per hour — that table would be as big
@@ -130,6 +134,21 @@ sqlite3 'file:spots.db?mode=ro' "
 `[db] dir`; a spot already there (call, second, frequency, mode) is skipped,
 so a file may be read twice. The service may run meanwhile (SQLite waits
 for the other writer; its totals catch up within 10 min).
+
+## The page
+
+- **Status**: the search field under the DX cluster (`web/dbsearch.js`):
+  a whole call or its start with `*`, a band, a mode, a time; beside it
+  the spots and calls the database holds (status.json `db`, or
+  `/api/db/counts` for a band/mode/time picked). The results newest first,
+  "older spots" pages by (t, id), CSV made in the browser; a whole call
+  gets its history (by band and mode, the hours of the day it is heard).
+  A manager's click on a row: what the decoder knew, the config then (its
+  diff, the whole file), the events ±10 min.
+- **Statistics → The spot database**: spots, calls, since when, the
+  files' sizes, bytes a spot against the text line, growth a day/year,
+  analysis.db's rows and its zlib ratio, the writer, the helper's restarts.
+- **Settings → System → Spot database**: `[db]`'s keys, the writer's state.
 
 ## Config
 

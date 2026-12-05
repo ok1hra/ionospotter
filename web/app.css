@@ -1438,3 +1438,22 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 
 /* a row another page sent you to (Statistics → Phasing: "run it on one antenna alone") */
 .bands-edit tr.flash td { background: rgba(242,179,61,.18); transition: background .4s; }
+
+/* the spot database's search (dbsearch.js) */
+.dbs { margin-top: 6px; }
+.dbs-bar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.dbs-q { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.dbs-q input { width: 16em; text-transform: uppercase; }
+.dbs-count { color: var(--mut); font-size: 13px; }
+.dbs-count b { color: var(--fg); font-weight: 600; }
+.dbs-rh { display: flex; gap: 12px; align-items: baseline; margin: 8px 0 4px; }
+.dbs-t td.l a.nocq { font-style: italic; }
+.dbs-t tr.dbs-pick { cursor: pointer; }
+.dbs-t tr.dbs-pick:hover td { background: rgba(127, 127, 127, .08); }
+.dbs-callbox { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--ln); border-radius: 6px; }
+.dbs-callh { margin-bottom: 6px; }
+.dbs-hours { display: flex; align-items: flex-end; gap: 2px; height: 40px; }
+.dbs-hours i { flex: 1; background: var(--accent); min-height: 1px; opacity: .8; }
+.dbs-hl { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; }
+.dbs-diff { white-space: pre-wrap; font-size: 12px; max-height: 18em; overflow: auto; }
+.dbs-spot { max-width: 720px; }
