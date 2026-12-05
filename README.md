@@ -997,10 +997,12 @@ the scale, a 600 Hz tone) and sends only the audio, 8 kB/s; the speaker
 icon mutes it, and the skimmer stops. An S-meter beside it, drawn as an
 ICOM transceiver's (S1–S9, then +20 to +60 dB in red), shows the passband's
 level before the AGC — dBm estimated as dBFS + 10, the Red Pitaya ADC's full
-scale. Listening goes on from another tab until muted: a pill in the
-corner says what is heard, with a live cut-out of the waterfall over it (the
+scale. Listening goes on from another tab until muted: a palette in the
+corner (drag it by its head, pull it wider) names the spot heard there —
+call, mode, SNR, speed —, shows a live cut-out of the waterfall (the
 frequency in the middle, 1 kHz either side, two lines at the passband's
-edges). The skimmer computes a band only while someone watches it
+edges) and under it what the open decoder palette reads (CW, RTTY, FT8,
+JS8). The skimmer computes a band only while someone watches it
 (about 0.3 % of a core) and sends each viewer just its window, a byte a
 pixel (about 7 kB/s at 1,400 px and 5 rows a second, less with the
 WebSocket's compression); each row is acknowledged, so a slow link over

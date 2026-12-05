@@ -500,7 +500,10 @@ here; what was done and why is in git.
   skimmer does not decode opens with the view on its window and "not
   decoded" (`Wf.idleDials` from app.js's dial lists); JS8 and WSPR put the
   dial's window in the waterfall's left half and the palette in its right
-  (`ft8Focus(d, true)`, `Wf.rightHalf`); the WSPR palette
+  (`ft8Focus(d, true)`, `Wf.rightHalf`) — FT8 and JS8 as narrow as their
+  longest message on one line (`Wf.palNeed`; JS8 up to 44 characters, a
+  longer one wraps), only wider while open, not once resized by hand
+  (2026-12-05, Dan); the WSPR palette
   (`web/wspr-palette.js`) lists `/api/wspr?dial=&since=` (3 h) as WSJT-X.
 - **Each tile its switch** (2026-12-04, Dan: "není zřejmé, jak se zapíná"):
   `[access] enabled` (default on; off = no seats), `[archive] enabled` (on
@@ -726,8 +729,13 @@ here; what was done and why is in git.
   ratio ≤ 1 % off — NetEq would break the phase); gate `waterfall`. The audio packet ends with an f32: the passband's loudest
   10 ms in dBFS before the AGC — the ICOM-style S-meter (dBm = dBFS + 10,
   the Red Pitaya's full scale; S9 = −73 dBm). Listening from another tab,
-  the pill in the corner carries a live cut-out (±1 kHz, the passband's
-  edges): meanwhile the socket asks for that window only, and back on the
+  a palette over it (2026-12-05, Dan; dragged by its head, pulled wider,
+  `localStorage skaway`: x and the bottom edge's distance, so it grows
+  upward) names the spot heard (the band's spots of 15 min within the
+  passband, the nearest call), carries a live cut-out (±1 kHz, the
+  passband's edges) and under it the open decoder's last lines (each
+  palette's `tail()`: CW's and RTTY's text, FT8's and JS8's newest
+  messages): meanwhile the socket asks for that window only, and back on the
   tab `hist` redraws the full picture. The audio (2026-12-02, Dan; `docs/NETEQ.md`): packet v4 (byte 3 is
   the history) every 20 ms with a u32 timestamp — one count a viewer across
   retunings, over 2 s waiting drops the oldest and the count jumps — played
