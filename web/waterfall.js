@@ -1977,7 +1977,7 @@ const Wf = (() => {
         ws.send(`p=${lat.seq}`);
       }
       bytes = 0; bytesAt = now;
-      if (opt.calls) fetchSpots();
+      if (opt.calls || mini()) fetchSpots();          // away: the palette's head names the spot heard
       ft8Ui();                                       // [ft8] on or off: the status says
       phaseUi();                                     // a phased band: Φ, its line, its panel
       phaseFetch();
@@ -1986,13 +1986,18 @@ const Wf = (() => {
 
   // Away (another tab, a hidden window) the stream stops after 30 s — the
   // skimmer then computes nothing for this page; back sooner, nothing stopped.
-  // Not while listening: the station stays on the air until muted (a pill
-  // in the corner says what is heard, mutes it, leads back), then 30 s.
-  // Over the pill, a live cut-out of the waterfall: the frequency heard in
-  // the middle, 1 kHz either side, two lines at the passband's edges — no
-  // spectrum. Meanwhile the socket asks for this window alone (small, the
-  // speed chosen); back on the tab, the full picture comes again, history
-  // and all.
+  // Not while listening: the station stays on the air until muted, then 30 s.
+  // Meanwhile a palette over whatever tab is open (Dan, 2026-12-05: "udělej
+  // z okna paletku, která půjde přesouvat"): in its head the spot heard
+  // there — the call, the mode, dB, WPM, FT8's and JS8's message, how old;
+  // a live cut-out of the waterfall, the frequency heard in the middle, 1 kHz
+  // either side, two lines at the passband's edges (no spectrum); under it
+  // what the waterfall's open decoder reads (CW and RTTY their text, FT8 and
+  // JS8 their newest messages); the frequency heard (back to the waterfall)
+  // and mute. Dragged by its head, as wide as it is pulled — both kept in
+  // this browser. The socket meanwhile asks for the cut-out's window alone
+  // (small, the speed chosen); back on the tab, the full picture comes
+  // again, history and all.
   const MINI_SPAN = 2000, MINI_H = 80;
   let miniAsked = false, miniFloor = null, mcv = null, mg = null;
   const mini = () => away && au.on && !!au.f;
@@ -2003,7 +2008,14 @@ const Wf = (() => {
   function miniRow(px, w, lo, hi) {
     const m = miniWin();
     if (!mg || Math.abs(lo - m.lo) > 1 || Math.abs(hi - m.hi) > 1) return;   // another window's, late
-    if (mcv.width !== m.w) { mcv.width = m.w; mcv.height = MINI_H; mg.fillStyle = '#00000c'; mg.fillRect(0, 0, m.w, MINI_H); }
+    if (mcv.width !== m.w) {                          // the palette pulled wider or narrower: the picture stretched along
+      const t = document.createElement('canvas');
+      t.width = mcv.width; t.height = MINI_H;
+      t.getContext('2d').drawImage(mcv, 0, 0);
+      mcv.width = m.w; mcv.height = MINI_H;
+      mg.imageSmoothingEnabled = false;
+      mg.drawImage(t, 0, 0, m.w, MINI_H);
+    }
     const sorted = Array.from(px).filter((v) => v > 0).sort((a, b) => a - b);
     if (sorted.length) { const p = sorted[Math.floor(sorted.length * 0.2)]; miniFloor = miniFloor == null ? p : miniFloor * 0.9 + p * 0.1; }
     const dbFloor = (miniFloor || 0) / 2 - 160 - 3 + Number(opt.floor), scale = 255 / opt.range;
@@ -2035,28 +2047,142 @@ const Wf = (() => {
     mg.imageSmoothingEnabled = false;
     mg.drawImage(cv, s0, 0, s1 - s0, Math.min(MINI_H, H), (s0 - x0) * k, 0, (s1 - s0) * k, Math.min(MINI_H, H));
   }
+  // where the palette stands and how wide it is (localStorage skaway): its
+  // left edge (x) and its bottom edge's distance from the window's (b) —
+  // taller or shorter (a decoder opened or closed) it grows up from where it
+  // stands; first in the bottom right corner; always inside the window
+  const AWAY_KEY = 'skaway', AWAY_MIN_W = 260, AWAY_W = 330;
+  const awayMem = (() => { try { return JSON.parse(localStorage.getItem(AWAY_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+  const awaySave = () => { try { localStorage.setItem(AWAY_KEY, JSON.stringify(awayMem)); } catch (e) { /* private */ } };
+  let awayEl = null, awayT = 0, awaySendT = 0;
+  function awayPlace() {
+    const el = awayEl, vw = document.documentElement.clientWidth, vh = innerHeight;
+    awayMem.w = Math.max(AWAY_MIN_W, Math.min(vw - 8, Math.round(awayMem.w || AWAY_W)));
+    if (el.style.width !== `${awayMem.w}px`) el.style.width = `${awayMem.w}px`;
+    const h = el.offsetHeight;
+    const x = typeof awayMem.x === 'number' ? awayMem.x : vw - awayMem.w - 16;
+    const b = typeof awayMem.b === 'number' ? awayMem.b : 16;
+    el.style.left = `${Math.max(0, Math.min(vw - awayMem.w, x))}px`;
+    el.style.top = `${Math.max(0, Math.min(vh - h, vh - b - h))}px`;
+  }
+  function awayDrag(head) {
+    let d = null;
+    head.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const r = awayEl.getBoundingClientRect();
+      d = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      try { head.setPointerCapture(e.pointerId); } catch (err) { /* not a live pointer */ }
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', (e) => {
+      if (!d) return;
+      awayMem.x = e.clientX - d.dx;
+      awayMem.b = innerHeight - (e.clientY - d.dy) - awayEl.offsetHeight;
+      awayPlace();
+    });
+    const end = () => {
+      if (!d) return;
+      d = null;
+      const r = awayEl.getBoundingClientRect();         // where it really stands (kept inside the window)
+      awayMem.x = Math.round(r.left); awayMem.b = Math.round(innerHeight - r.bottom);
+      awaySave();
+    };
+    head.addEventListener('pointerup', end);
+    head.addEventListener('pointercancel', end);
+  }
+  // the spot heard: the band's spots of the last 15 min within the passband
+  // (50 Hz more each side — a CW spot's frequency is rounded), the nearest
+  // call; of two about as near the newer
+  function awaySpot() {
+    const b = bandInfo();
+    if (!b || !au.f) return null;
+    const [plo, phi] = passLH(), now = Date.now() / 1000 + skew;
+    let best = null;
+    for (const s of spots) {
+      const f = s.khz * 1000;
+      if (s.band !== b.name || now - s.t > CALL_KEEP_S || f < plo - 50 || f > phi + 50) continue;
+      const d = Math.round(Math.abs(f - au.f) / 50);
+      if (!best || d < best.d || (d === best.d && s.t > best.s.t)) best = { s, d };
+    }
+    return best ? best.s : null;
+  }
+  function awaySpotUi() {
+    const s = awaySpot(), head = awayEl.querySelector('.wa-spot');
+    let html;
+    if (!s) html = '<span class="wa-none">no spot at this frequency (15 min)</span>';
+    else {
+      const db = s.snr == null ? '' : `${String(s.snr).replace('-', '−')} dB`;
+      const sp = !s.speed ? '' : s.mode === 'CW' ? `${s.speed} WPM` : s.mode === 'RTTY' ? `${s.speed} Bd` : '';
+      const cq = s.mode === 'CW' || s.mode === 'RTTY' ? (s.nocq ? '' : 'CQ') : s.msg || '';
+      const ago = Math.max(0, Math.round((Date.now() / 1000 + skew - s.t) / 60));
+      html = `<b class="wa-call">${esc(s.call)}</b><span class="wa-info">${esc([s.mode, db, sp, cq].filter(Boolean).join(' · '))}</span>` +
+        `<span class="wa-age">${ago ? `${ago} min` : 'now'}</span>`;
+    }
+    if (head.dataset.html !== html) { head.dataset.html = html; head.innerHTML = html; }
+  }
+  // what the waterfall's open decoder reads: the audio palette's (CW, RTTY),
+  // else the digital one's (FT8, JS8)
+  function awayDecUi() {
+    const p = apal() || dpal(), t = p && p.tail ? p.tail() : null, box = awayEl.querySelector('.wa-dec');
+    const had = !box.hidden;
+    box.hidden = !t;
+    if (!t) { awayEl.querySelector('.wa-dec-n').textContent = ''; box.dataset.key = ''; }
+    if (t) {
+      const key = `${t.name}\n${t.text}\n${t.soft || ''}`;
+      if (box.dataset.key !== key) {
+        box.dataset.key = key;
+        awayEl.querySelector('.wa-dec-n').textContent = t.name;
+        const txt = box.querySelector('.wa-dec-t');
+        txt.textContent = t.text.replace(/\n{2,}/g, '\n') || (t.soft ? '' : '…');
+        if (t.soft) { const s = document.createElement('span'); s.className = 'soft'; s.textContent = t.soft; txt.appendChild(s); }
+        txt.scrollTop = txt.scrollHeight;
+      }
+    }
+    if (had !== !box.hidden) awayPlace();             // taller or shorter: inside the window still
+  }
   function awayUi() {
-    let el = $('#wf-away');
+    let el = awayEl;
     if (!el) {
-      el = document.createElement('div');
+      el = awayEl = document.createElement('div');
       el.id = 'wf-away';
-      el.innerHTML = '<div class="wf-away-mini" title="the frequency heard in the middle, 1 kHz either side; the lines: the passband">' +
+      el.hidden = true;
+      el.innerHTML = '<div class="wa-head" title="the spot heard here — drag to move the palette"><span class="wa-spot"></span></div>' +
+        '<div class="wf-away-mini" title="the frequency heard in the middle, 1 kHz either side; the lines: the passband">' +
         '<canvas height="80"></canvas><i class="pb l"></i><i class="pb r"></i><i class="mid"></i>' +
         '<span class="lo">−1 kHz</span><span class="hi">+1 kHz</span></div>' +
+        '<div class="wa-dec" hidden title="what the waterfall\'s open decoder reads"><div class="wa-dec-n"></div><div class="wa-dec-t"></div></div>' +
         '<div class="wf-away-btns"><button type="button" class="wf-away-go" title="back to the waterfall"></button>' +
         '<button type="button" class="wf-away-mute" title="stop listening">mute</button></div>';
       el.querySelector('.wf-away-go').addEventListener('click', () => show('waterfall'));
       el.querySelector('.wf-away-mute').addEventListener('click', () => audioOff(false));
       document.body.appendChild(el);
       mcv = el.querySelector('canvas'); mg = mcv.getContext('2d');
+      awayDrag(el.querySelector('.wa-head'));
+      // pulled wider or narrower by hand (resize: horizontal): kept, and
+      // the cut-out asked for at its new width
+      new ResizeObserver(() => {
+        if (el.hidden || !el.offsetWidth || el.offsetWidth === awayMem.w) return;
+        awayMem.w = el.offsetWidth;
+        awaySave();
+        clearTimeout(awaySendT);
+        awaySendT = setTimeout(() => { if (mini()) send(); }, 250);
+      }).observe(el);
+      addEventListener('resize', () => { if (!el.hidden) awayPlace(); });
     }
-    el.hidden = !(away && au.on);
+    const on = away && au.on;
+    el.hidden = !on;
+    clearInterval(awayT);
+    if (!on) return;
+    awayT = setInterval(() => { if (!el.hidden) { awaySpotUi(); awayDecUi(); } }, 500);
     const b = bandInfo();
     el.querySelector('.wf-away-go').textContent = `listening ${b ? `${b.name} · ` : ''}${fmtKhz(au.f / 1000, 2)} kHz`;
     // the passband's edges, in the cut-out's 2 kHz
     const [plo, phi] = passLH(), at = (f) => Math.max(0, Math.min(100, 50 + ((f - au.f) / MINI_SPAN) * 100));
     el.querySelector('.pb.l').style.left = `${at(plo)}%`;
     el.querySelector('.pb.r').style.left = `${at(phi)}%`;
+    awaySpotUi();
+    awayDecUi();
+    awayPlace();
   }
   function enter() {
     mount();
@@ -2086,6 +2212,7 @@ const Wf = (() => {
       miniFloor = null;
       miniSeed();
       send();                                          // the cut-out's window
+      if (!opt.calls) fetchSpots(true);                // the spot heard, for the palette's head
       return;
     }
     leaveT = setTimeout(close, 30000);
@@ -2109,6 +2236,21 @@ const Wf = (() => {
     return { x: Math.round(r.left + r.width / 2 + 4), y: Math.round(top), w: Math.round(r.width / 2 - 12),
              h: Math.round(Math.min(r.bottom, innerHeight) - top - 8) };
   }
+  // the width a list palette (FT8, JS8) needs for its longest message on one
+  // line, up to cap characters (a longer one wraps or is cut): everything
+  // beside the message column as it is now; 0 while it has no message
+  function palNeed(el, cap) {
+    let long = null;
+    for (const m of el.querySelectorAll('.fp-row .m')) if (!long || m.textContent.length > long.textContent.length) long = m;
+    if (!long) return 0;
+    const p = document.createElement('span');
+    p.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;white-space:pre';
+    p.textContent = long.textContent.slice(0, cap);
+    long.appendChild(p);
+    const need = el.offsetWidth - long.clientWidth + p.getBoundingClientRect().width + 2;
+    p.remove();
+    return Math.ceil(need);
+  }
   return { enter, leave, listen, retune, state, paletteChanged, ft8Opened, ft8Focus, ft8Closed, ft8Ui, ft8Stamp,
-           idleDials, rightHalf, leftHalf };
+           idleDials, rightHalf, leftHalf, palNeed };
 })();

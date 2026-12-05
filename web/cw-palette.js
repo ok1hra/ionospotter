@@ -502,5 +502,8 @@ const CwPal = (() => {
     sound: () => cfg().sound,
     samples, tuned,
     clear: () => { if (el) clearText(); },             // a new frequency: an empty window
+    // the end of its text (soft: not decided yet), for the waterfall's palette over another tab
+    tail: (n = 400) => (open && el ? { name: 'CW · DeepCW', text: el.querySelector('.cw-body').textContent.slice(-n),
+                                       soft: el.querySelector('.cw-tail').textContent } : null),
   };
 })();

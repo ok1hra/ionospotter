@@ -40,6 +40,10 @@ const RttyPal = (() => {
   let effective = null, cfgSeen = '', rev = null;     // rev: REV pressed in this palette (null = the config's)
   let autoDone = false, lastAutoValues = null, flash = null, flashT = 0, stateT = 0;
   let deep = null, dworker = null, dError = '', deepMode = false;
+  // the tape's first line (DeepRTTY, else the classic decoder) as plain text,
+  // for the waterfall's palette over another tab
+  let tape = '';
+  const keep = (ch) => { if (ch !== '\r') tape = (tape + ch).slice(-1000); };
 
   // the config's [rtty_palette] (status.json) as the defaults, this browser's
   // own choices (the palette's ⚙, kept here) over them — Dan, 2026-11-27:
@@ -116,7 +120,7 @@ const RttyPal = (() => {
     const ch = deep.d.step(t.code);
     // the tape's clock: audio samples (10 a IQ sample, the low-pass 60 late); a
     // token sits on its character's end, the classic decoder on its start bit
-    if (ch) rxLog.pushChar(ch, { stream: 1, t: deep.origin + Math.round(t.sample * 2.5) - 60 - 1320 });
+    if (ch) { rxLog.pushChar(ch, { stream: 1, t: deep.origin + Math.round(t.sample * 2.5) - 60 - 1320 }); keep(ch); }
   }
   function deepStop() {
     if (!deep) return;
@@ -360,7 +364,7 @@ const RttyPal = (() => {
       el: el.querySelector('.rp-rx'), maxChars: 8000, floorRgb: RttyRxLog.floorRgbFrom(el),
       dual: dec2On, clean: c.cleanText, onToken: () => {},
     });
-    decoder.onChar((ch, meta) => rxLog.pushChar(ch, { ...meta, stream: deepMode ? 2 : 1 }));
+    decoder.onChar((ch, meta) => { rxLog.pushChar(ch, { ...meta, stream: deepMode ? 2 : 1 }); if (!deepMode) keep(ch); });
     decoder2.onChar((ch, meta) => rxLog.pushChar(ch, { ...meta, stream: 2 }));
     decoder.onEvent((e) => { if (e.type === 'shift') rxLog.pushShift({ stream: deepMode ? 2 : 1, t: e.t }); });
     decoder2.onEvent((e) => { if (e.type === 'shift') rxLog.pushShift({ stream: 2, t: e.t }); });
@@ -465,6 +469,7 @@ const RttyPal = (() => {
     markers: () => ({ mark: SHIFT / 2 + (afc ? afc.offsetHz() : 0), space: -SHIFT / 2 + (afc ? afc.offsetHz() : 0),
                       reverse: !!(effective && effective.reverse) }),
     samples, tuned,
-    clear: () => { if (rxLog) rxLog.clear(); },        // a new frequency: an empty window
+    clear: () => { if (rxLog) rxLog.clear(); tape = ''; },   // a new frequency: an empty window
+    tail: (n = 400) => (open ? { name: deepMode ? 'RTTY · DeepRTTY' : 'RTTY', text: tape.slice(-n) } : null),
   };
 })();

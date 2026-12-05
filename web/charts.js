@@ -68,10 +68,16 @@ const Charts = (() => {
     if (spanH > 168) return dm;
     return spanH > 24 ? `${dm} ${hm}` : hm;
   }
+  // The width is measured with the old chart still in, and the new one takes
+  // its place in one step (Dan, 2026-12-05: Statistics jumped up and down at
+  // each refresh): emptied first, the box was 0 px high while its width was
+  // read, the whole page up to 600 px shorter at each chart, and a browser
+  // that does not hold the place being read (Firefox turns its correction
+  // off after a run of them, Safari has none, any page at its bottom) jumped.
   function frame(box, height) {
-    box.innerHTML = '';
     const W = Math.max(box.clientWidth, 280);
-    const svg = el('svg', { viewBox: `0 0 ${W} ${height}`, height, role: 'img' }, box);
+    const svg = el('svg', { viewBox: `0 0 ${W} ${height}`, height, role: 'img' });
+    box.replaceChildren(svg);
     return { svg, W, H: height };
   }
   // ---- the night at the station, the plot darkened while the sun is down -------------

@@ -846,14 +846,31 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .cw-rx .lo { color: var(--muted); }
 .cw-rx .cw-tail { color: var(--muted); opacity: .7; }
 /* RTTY: a button of its own, in the RTTY colour; open = filled */
-/* listening from another tab: what is heard, mute, back to the waterfall */
-#wf-away { position: fixed; right: 16px; bottom: 16px; z-index: 20; display: flex; flex-direction: column; gap: 1px;
-           box-shadow: 0 4px 16px rgba(0,0,0,.5); }
-#wf-away .wf-away-btns { display: flex; gap: 1px; }
-#wf-away .wf-away-btns .wf-away-go { flex: 1; }
-/* over the pill: the live cut-out, ±1 kHz, the passband's edges as two lines */
-#wf-away .wf-away-mini { position: relative; height: 80px; min-width: 260px; background: #00000c; border: 1px solid #ffc440;
-                         border-bottom: 0; border-radius: 2px 2px 0 0; overflow: hidden; }
+/* listening from another tab: a palette over it (waterfall.js awayUi) — the
+ * spot heard in its head (dragged by it), the live cut-out, what the open
+ * decoder reads, back to the waterfall and mute; pulled wider at its corner */
+#wf-away { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: 0; width: 330px; min-width: 260px;
+           max-width: calc(100vw - 8px); resize: horizontal; overflow: hidden; background: var(--panel);
+           border: 1px solid #ffc440; border-radius: 2px; box-shadow: 0 6px 22px rgba(0,0,0,.55); }
+#wf-away .wa-head { flex: none; padding: 4px 8px; cursor: move; user-select: none; touch-action: none; background: var(--deep);
+                    border-bottom: 1px solid rgba(255,196,64,.45); font-size: 13px; line-height: 1.35; }
+#wf-away .wa-spot { display: flex; align-items: baseline; gap: 7px; min-width: 0; white-space: nowrap; }
+#wf-away .wa-call { color: var(--fg); font-weight: 700; letter-spacing: .03em; font-size: 14px; flex: none; }
+#wf-away .wa-info { color: #c9d6e4; min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+#wf-away .wa-age { color: var(--faint); font-size: 11px; flex: none; }
+#wf-away .wa-none { color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+/* under the cut-out: the decoder named, its last lines */
+#wf-away .wa-dec { flex: none; background: #0a111a; border-top: 1px solid #2c3f57; }
+#wf-away .wa-dec[hidden] { display: none; }
+#wf-away .wa-dec-t { height: calc(4 * 1.4em + 6px); overflow: hidden; padding: 2px 8px 4px; color: #d7e2ee;
+                     font: 13px/1.4 ui-monospace, 'DejaVu Sans Mono', monospace; font-variant-numeric: tabular-nums;
+                     white-space: pre-wrap; word-break: break-word; user-select: text; }
+#wf-away .wa-dec-n { padding: 3px 8px 0; font: 700 9px/1.2 RC, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+#wf-away .wa-dec-t .soft { color: #7d8fa6; opacity: .75; }
+#wf-away .wf-away-btns { display: flex; gap: 1px; flex: none; }
+#wf-away .wf-away-btns .wf-away-go { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the live cut-out, ±1 kHz, the passband's edges as two lines */
+#wf-away .wf-away-mini { position: relative; flex: none; height: 80px; background: #00000c; overflow: hidden; }
 #wf-away .wf-away-mini canvas { display: block; width: 100%; height: 80px; image-rendering: pixelated; }
 #wf-away .wf-away-mini .pb { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid rgba(255,196,64,.9); }
 #wf-away .wf-away-mini .mid { position: absolute; top: 0; left: 50%; width: 0; height: 6px; border-left: 1px solid #ffc440; }
@@ -862,9 +879,9 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 #wf-away .wf-away-mini .lo { left: 4px; }
 #wf-away .wf-away-mini .hi { right: 4px; }
 #wf-away[hidden] { display: none; }
-#wf-away button { font: inherit; font-size: 13px; letter-spacing: .04em; padding: 6px 12px; border: 1px solid #ffc440; cursor: pointer; }
-#wf-away .wf-away-go { color: var(--hot-ink); background: #ffc440; border-radius: 0 0 0 2px; }
-#wf-away .wf-away-mute { color: #ffc440; background: var(--panel); border-radius: 0 0 2px 0; }
+#wf-away button { font: inherit; font-size: 13px; letter-spacing: .04em; padding: 6px 12px; border: 0; cursor: pointer; }
+#wf-away .wf-away-go { color: var(--hot-ink); background: #ffc440; }
+#wf-away .wf-away-mute { color: #ffc440; background: var(--panel); border-top: 1px solid #ffc440; }
 #wf-away button:hover { filter: brightness(1.15); }
 .wf-bar .wf-rtty { font-size: 12px; font-weight: 700; letter-spacing: .1em; color: var(--rtty);
                    border: 1px solid var(--rtty); border-radius: 2px; padding: 3px 9px; background: rgba(255,184,138,.08); }

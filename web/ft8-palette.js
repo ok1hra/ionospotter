@@ -24,6 +24,7 @@ const Ft8Pal = (() => {
 
   let el = null, open = false, dial = null, list = [], since = 0, pollT = 0, busy = false;
   let hl = '', stamped = new Set(), stuck = true, err = '';
+  let auto = true;                                   // its width follows its messages (not resized by hand)
 
   // the dials the skimmer decodes (status.json "ft8", app.js keeps it), then
   // the bands' dials it does not decode now (off: the view on the window,
@@ -59,11 +60,29 @@ const Ft8Pal = (() => {
     el.style.left = `${mem.x}px`; el.style.top = `${mem.y}px`;
     el.style.width = `${mem.w}px`; el.style.height = `${mem.h}px`;
   }
-  // the waterfall's right half (Dan, 2026-12-04: every palette, as JS8)
+  // the waterfall's right half (Dan, 2026-12-04: every palette, as JS8), its
+  // left edge on the half and as narrow as its messages let it (Dan,
+  // 2026-12-05: "minimalizované na šířku, nebo na délku textu"): the
+  // narrowest first, wider as the longest message needs, up to the half
   function toRight() {
     const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
     if (!r || !el) return;
-    Object.assign(mem, { x: r.x, y: r.y, w: Math.max(MIN_W, r.w), h: Math.max(MIN_H, r.h) });
+    auto = true;
+    Object.assign(mem, { x: r.x, y: r.y, w: MIN_W, h: Math.max(MIN_H, r.h) });
+    place();
+    fit();
+    save();
+  }
+  // only wider while open (a long message gone does not make it jump back),
+  // and not once it was resized by hand
+  function fit() {
+    if (!auto || !open || !el) return;
+    const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
+    const need = w && w.palNeed ? w.palNeed(el, 40) : 0;
+    if (!r || !need) return;
+    const nw = Math.max(MIN_W, Math.min(r.w, need));
+    if (nw <= mem.w + 1) return;
+    mem.w = nw;
     place();
     save();
   }
@@ -119,6 +138,7 @@ const Ft8Pal = (() => {
     lst.addEventListener('scroll', () => { stuck = lst.scrollTop + lst.clientHeight >= lst.scrollHeight - 4; });
     new ResizeObserver(() => {
       if (!open) return;
+      if (Math.abs(el.offsetWidth - mem.w) > 1) auto = false;   // resized by hand: that width stays
       mem.w = el.offsetWidth; mem.h = el.offsetHeight;
       save();
     }).observe(el);
@@ -215,6 +235,7 @@ const Ft8Pal = (() => {
         `<span class="m">${msgHtml(x)}</span></div>`;
     }
     lst.innerHTML = html || '<p class="fp-empty">nothing decoded yet — a cycle takes 15 s (FT4 7.5 s), its decodes a few s more</p>';
+    fit();
     if (stuck) lst.scrollTop = lst.scrollHeight;
     state();
   }
@@ -323,5 +344,8 @@ const Ft8Pal = (() => {
     dial: () => dial,
     close: () => setOpen(false),
     openAt, toggleOn, row, stamp, restamp,
+    // its newest messages, for the waterfall's palette over another tab
+    tail: () => (open && dial && !dial.off ? { name: `${dial.band} ${dial.mode}`,
+      text: list.slice(-4).map((x) => `${utc(x.t).slice(0, 4)} ${String(x.snr).padStart(3)}  ${x.msg}`).join('\n') } : null),
   };
 })();

@@ -37,6 +37,7 @@ const Js8Pal = (() => {
   let el = null, open = false, dial = null, frames = [], have = new Set(), pollT = 0, busy = false;
   let hl = '', stamped = new Set(), stuck = true, err = '', serverNow = 0;
   let dict = null, dictState = '', store = null;
+  let auto = true, tailText = '';                    // auto: its width follows its messages (not resized by hand)
 
   // the dials the skimmer decodes, then the bands' dials it does not decode
   // now (off: the view on the window, nothing to show — Wf.idleDials)
@@ -119,6 +120,7 @@ const Js8Pal = (() => {
     lst.addEventListener('scroll', () => { stuck = lst.scrollTop + lst.clientHeight >= lst.scrollHeight - 4; });
     new ResizeObserver(() => {
       if (!open) return;
+      if (Math.abs(el.offsetWidth - mem.w) > 1) auto = false;   // resized by hand: that width stays
       mem.w = el.offsetWidth; mem.h = el.offsetHeight;
       save();
     }).observe(el);
@@ -172,10 +174,29 @@ const Js8Pal = (() => {
     toRight();
     poll();
   }
+  // its left edge on the half, as narrow as its messages let it (Dan,
+  // 2026-12-05: "minimalizované na šířku, nebo na délku textu"): the
+  // narrowest first, wider as the longest message needs — a message longer
+  // than CAP characters wraps — up to the half
+  const CAP = 44;
   function toRight() {
     const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
     if (!r || !el) return;
-    Object.assign(mem, { x: r.x, y: r.y, w: Math.max(MIN_W, r.w), h: Math.max(MIN_H, r.h) });
+    auto = true;
+    Object.assign(mem, { x: r.x, y: r.y, w: MIN_W, h: Math.max(MIN_H, r.h) });
+    place();
+    fit();
+    save();
+  }
+  // only wider while open, and not once it was resized by hand
+  function fit() {
+    if (!auto || !open || !el) return;
+    const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
+    const need = w && w.palNeed ? w.palNeed(el, CAP) : 0;
+    if (!r || !need) return;
+    const nw = Math.max(MIN_W, Math.min(r.w, need));
+    if (nw <= mem.w + 1) return;
+    mem.w = nw;
     place();
     save();
   }
@@ -250,6 +271,8 @@ const Js8Pal = (() => {
     const items = [...snap.messages.map((m) => ({ m, live: false })), ...snap.channels.map((m) => ({ m, live: true }))]
       .sort((a, b) => a.m.lastSlotUtcMs - b.m.lastSlotUtcMs || a.m.offsetHz - b.m.offsetHz);
     let html = '';
+    tailText = items.slice(-3).map(({ m, live }) => `${utc(m.lastSlotUtcMs).slice(0, 4)} ${m.snr != null ? String(m.snr).padStart(3) : '   '}  ` +
+      `${m.text || '…'}${live ? ' …' : ''}`).join('\n');
     for (const { m, live } of items) {
       const s = sub(m.submode);
       const from = (m.directed && m.directed.from) || m.compoundFrom || (m.callsigns || [])[0] || '';
@@ -267,6 +290,7 @@ const Js8Pal = (() => {
         `<span>${Math.round(m.offsetHz)}</span><span class="m">${textHtml(text, from, unconf)}</span></div>`;
     }
     lst.innerHTML = html || '<p class="fp-empty">nothing decoded yet — a period takes 6 to 30 s by submode, its frames a few s more</p>';
+    fit();
     if (stuck) lst.scrollTop = lst.scrollHeight;
     state();
   }
@@ -360,5 +384,7 @@ const Js8Pal = (() => {
     dial: () => dial,
     close: () => setOpen(false),
     openAt, toggleOn, row, stamp, restamp,
+    // its newest messages, for the waterfall's palette over another tab
+    tail: () => (open && dial && !dial.off ? { name: `${dial.band} JS8`, text: tailText } : null),
   };
 })();
