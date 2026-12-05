@@ -332,6 +332,22 @@ wp=$(for _ in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' -H "Origin
 rp=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $U" -d 'action=login&password=gate-secret' "$U/api/manager")
 [[ $wp == "403 403 403 403 403 429 " && $rp == 429 ]]; check "manager: five wrong passwords a minute, then 429 ($wp$rp)" $?
 
+# [db] through the sandboxed helper (ionospotter-dbq): the LAN may search, the
+# manager's questions need the manager
+sleep 2.5                                    # the writer's next transaction
+dc=$(curl -s "$M/api/db/counts")
+ds=$(curl -s "$M/api/db/search?call=ok1mck")
+d4=$(curl -s -o /dev/null -w '%{http_code}' "$M/api/db/search?call=*")
+dp=$(curl -s -o /dev/null -w '%{http_code}' "$M/api/db/spot?id=1")
+dm=$(curl -s -b "$T/jar" -H 'Sec-Fetch-Site: same-origin' "$M/api/db/spot?id=1")
+dn=$(curl -s -o /dev/null -w '%{http_code}' "$M/api/db/drop")
+di=$(curl -s "$M/api/db/info")
+[[ $dc == '{"ok":true,"spots":'* && $ds == *'"OK1MCK"'* && $d4 == 400 && $dp == 403 &&
+   $dm == '{"ok":true,'*'"spot":[['* && $dn == 404 && $di == *'"bytes_per_spot":'* ]]
+check "db: /api/db/ — counts, a search by call, * refused (400), a spot's context for the manager only (403), unknown 404" $?
+grep -q "dbq: public, sandbox: limits on" "$T/log" && grep -q "dbq: manager, sandbox: limits on" "$T/log"
+check "log: both query helpers shut in (their sandbox's line)" $?
+
 kill -TERM "$PID"
 rc=0; wait "$PID" || rc=$?
 PID=

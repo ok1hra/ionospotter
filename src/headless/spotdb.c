@@ -43,13 +43,13 @@ static const char SCHEMA_A[] =
   " t_end INTEGER, version TEXT NOT NULL, host TEXT NOT NULL) STRICT;"
   "CREATE TABLE IF NOT EXISTS a.config(id INTEGER PRIMARY KEY, t INTEGER NOT NULL,"
   " session_id INTEGER NOT NULL, origin TEXT NOT NULL, sha256 TEXT NOT NULL, z BLOB NOT NULL,"
-  " diff TEXT) STRICT;"
+  " n INTEGER NOT NULL, diff TEXT) STRICT;"
   "CREATE TABLE IF NOT EXISTS a.events(id INTEGER PRIMARY KEY, t INTEGER NOT NULL,"
   " session_id INTEGER NOT NULL, band TEXT, kind TEXT NOT NULL, json TEXT NOT NULL) STRICT;"
   "CREATE INDEX IF NOT EXISTS a.events_t ON events(t);"
   "CREATE INDEX IF NOT EXISTS a.events_kind ON events(kind, t);"
   "CREATE TABLE IF NOT EXISTS a.phase_state(band TEXT NOT NULL, t INTEGER NOT NULL,"
-  " z BLOB NOT NULL, PRIMARY KEY(band, t)) STRICT, WITHOUT ROWID;"
+  " z BLOB NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(band, t)) STRICT, WITHOUT ROWID;"
   "CREATE INDEX IF NOT EXISTS a.phase_state_t ON phase_state(t);";
 
 typedef struct {
@@ -197,7 +197,7 @@ static gboolean conn_attach(Conn *c, const char *apath, GError **error) {
   struct { sqlite3_stmt **st; const char *sql; } P[] = {
     { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
     { &c->ins_event, "INSERT INTO a.events(t,session_id,band,kind,json) VALUES(?,?,?,?,?)" },
-    { &c->ins_state, "INSERT OR REPLACE INTO a.phase_state VALUES(?,?,?)" },
+    { &c->ins_state, "INSERT OR REPLACE INTO a.phase_state VALUES(?,?,?,?)" },
   };
   for (guint i = 0; i < G_N_ELEMENTS(P); i++) {
     if (sqlite3_prepare_v3(c->db, P[i].sql, -1, SQLITE_PREPARE_PERSISTENT, P[i].st, NULL) != SQLITE_OK) {
@@ -523,7 +523,7 @@ static gboolean put_config(SkimHdSpotDb *db, const Rec *r) {
   if (g_strcmp0(sha, last_sha) != 0) {
     char *diff = last_text ? skim_hd_spotdb_config_diff(last_text, r->text) : NULL;
     GBytes *z = zpack(r->text);
-    ok = sqlite3_prepare_v2(s, "INSERT INTO a.config(t,session_id,origin,sha256,z,diff) VALUES(?,?,?,?,?,?)",
+    ok = sqlite3_prepare_v2(s, "INSERT INTO a.config(t,session_id,origin,sha256,z,n,diff) VALUES(?,?,?,?,?,?,?)",
                             -1, &st, NULL) == SQLITE_OK;
     if (ok) {
       gsize zl;
@@ -533,7 +533,8 @@ static gboolean put_config(SkimHdSpotDb *db, const Rec *r) {
       sqlite3_bind_text(st, 3, r->name, -1, SQLITE_STATIC);
       sqlite3_bind_text(st, 4, sha, -1, SQLITE_STATIC);
       sqlite3_bind_blob(st, 5, zd, (int)zl, SQLITE_STATIC);
-      if (diff) { sqlite3_bind_text(st, 6, diff, -1, SQLITE_STATIC); } else { sqlite3_bind_null(st, 6); }
+      sqlite3_bind_int64(st, 6, (gint64)strlen(r->text));
+      if (diff) { sqlite3_bind_text(st, 7, diff, -1, SQLITE_STATIC); } else { sqlite3_bind_null(st, 7); }
       ok = sqlite3_step(st) == SQLITE_DONE;
     }
     sqlite3_finalize(st);
@@ -573,6 +574,7 @@ static gboolean write_recs(SkimHdSpotDb *db, GPtrArray *recs, GError **error) {
       sqlite3_bind_text(st, 1, r->band ? r->band : "", -1, SQLITE_STATIC);
       sqlite3_bind_int64(st, 2, r->t_ms / 1000);
       sqlite3_bind_blob(st, 3, zd, (int)zl, SQLITE_STATIC);
+      sqlite3_bind_int64(st, 4, (gint64)strlen(r->text));
       ok = sqlite3_step(st) == SQLITE_DONE;
       sqlite3_reset(st);
       g_bytes_unref(z);

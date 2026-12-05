@@ -25,14 +25,15 @@
  *            hearings, reports, cq, addressed, snr2_db, snr2_a_db, snr2_b_db,
  *            ab_deg, ab_meter_db, phase_meter_db) — what the decoder knew
  *   sessions(id, t_start, t_end, version, host) — each start
- *   config(id, t, session_id, origin, sha256, z, diff) — headless.ini as it
+ *   config(id, t, session_id, origin, sha256, z, n, diff) — headless.ini as it
  *            was (zlib), each start that changed it and each live save;
  *            diff "group.key: before → now" a line
  *   events(id, t ms, session_id, band, kind, json) — what changed while it
  *            ran: phasing (mode, watchdog, ref, corr, guard, b_missing,
  *            manual), a band or mode paused and why, the receiver offline,
  *            the digital cycles' "who decoded" (digi)
- *   phase_state(band, t, z) — phasing's whole state once a minute (zlib JSON)
+ *   phase_state(band, t, z, n) — phasing's whole state once a minute (zlib
+ *            JSON; n = its length unpacked, for the compression's ratio)
  *
  * The two files commit separately (SQLite's WAL): a crash may leave a
  * spot without its context or a context without its spot, never a torn row.

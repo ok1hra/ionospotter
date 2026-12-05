@@ -87,6 +87,11 @@ miss=$(ldd "$R/usr/bin/ionospotter-jttyd" 2>&1 | grep "not found")
 out=$("$R/usr/bin/ionospotter-jttyd" 99999 1 2>&1); rc=$?
 [[ $rc == 2 && $out == *usage:\ ionospotter-jttyd* ]] && head -c 96000 /dev/zero | "$R/usr/bin/ionospotter-jttyd" >/dev/null
 check "ionospotter-jttyd runs" $?
+# the spot database's query helper: its libraries (the system's SQLite), its usage
+miss=$(ldd "$R/usr/bin/ionospotter-dbq" 2>&1 | grep "not found")
+[[ -x $R/usr/bin/ionospotter-dbq && -z $miss ]]; check "ionospotter-dbq's libraries found ${miss:+— $miss}" $?
+out=$("$R/usr/bin/ionospotter-dbq" 2>&1); rc=$?
+[[ $rc == 2 && $out == *usage:\ ionospotter-dbq* ]]; check "ionospotter-dbq runs" $?
 
 # the whole skimmer on the mock source: streaming, the web page answers
 HTTP=$((30000 + RANDOM % 5000))

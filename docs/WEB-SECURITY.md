@@ -195,6 +195,56 @@ rest of a manager's form; type it at the machine or through the SSH tunnel
 below when that matters. After that only the key (`<state>/rp/`, 0600)
 reaches the board.
 
+## The database
+
+The spot database (`[db]`, docs/SPOTDB.md) is searched from the page —
+by anyone who may see the spots — so it is the one place where a
+visitor's words reach a query. What keeps it narrow, in layers:
+
+- **Not in this process.** `web.c` never opens the database and never
+  holds SQL. `GET /api/db/<what>` goes to `ionospotter-dbq`, a helper of
+  its own (two: the public one and the manager's), over a pipe: one line
+  out, one line of JSON back. A bug in SQLite or in a query reaches the
+  helper's walls, not the web server, the config, the manager's password
+  or the radio.
+- **The helper's walls** (`src/headless/sandbox.c`, entered after it
+  opened its files and before its first question): no new privileges, no
+  core dump, 512 MB, no new process, 64 fds; **Landlock** — it may read
+  `spots.db` and its WAL (the manager's also `analysis.db`) and write
+  their `-shm` index, nothing else on the disk (the public helper cannot
+  open analysis.db, the state dir or the home — gate `dbq`); **seccomp**
+  — a short list of system calls, anything else EPERM, and execve,
+  socket, connect, fork/clone, ptrace, kill … kill it (gate `dbq`: a
+  socket and an exec end it with SIGSYS). A kernel without Landlock or an
+  architecture without the list: it runs with what it has and its log
+  line says so.
+- **Read-only** twice: `mode=ro` and `query_only`; DEFENSIVE, no
+  extension loading, no triggers or views, untrusted schema, tight
+  `sqlite3_limit`s.
+- **No SQL from outside.** A question is a verb from a fixed list and
+  typed parameters (`VERB key=value …`, values of A-Z a-z 0-9 / * . _ -
+  only, ≤ 40, a line ≤ 1024 B — checked in ionospotter's `web_db`, again
+  in the helper); every statement is a constant, every value bound. A
+  call pattern is a whole call or a prefix with one trailing `*` — from
+  outside two characters at least before it (no scan of everything),
+  turned into an index range.
+- **Bounded work.** A query runs ≤ 2.5 s (SQLite's progress handler), an
+  answer ≤ 2 MB, a page ≤ 200 rows (the manager 1000); a helper that
+  hangs 5 s is killed and started again (≤ 5 a minute); 16 questions
+  queue an instance, more are 503 at once. The main loop never waits:
+  the request is paused (`SkimHdWebDefer`) and answered from the
+  helper's thread.
+- **Who and how often.** The same gate as the spots (sign-in, a seat);
+  then a minute's questions an address — 20 from outside, 240 on the
+  LAN — one at a time from outside (4 at home), and 240 a minute from
+  outside in all; 429 with the reason. `spot`, `config`, `configs`,
+  `events` (the decoder's context, the config's text and history) are
+  the signed-in manager's only, never for another site's page.
+- **What a visitor gets** is what the DX cluster already shows: time,
+  frequency, call, mode, SNR, speed, band, source, the message, Φ dB.
+  Paths, the decoder's internals and the config stay with the manager;
+  status.json's `db.path` is stripped for viewers (`*path` keys).
+
 ## Publishing it
 
 - **Forward the port directly** (router → this machine's 8074). The

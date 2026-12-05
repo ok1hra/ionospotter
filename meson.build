@@ -34,6 +34,7 @@ threads_dep = dependency('threads')
 curl_dep  = dependency('libcurl', version : '>=7.85')  # MASTER.SCP updater
 soup_dep  = dependency('libsoup-3.0', version : '>=3.0') # the web page
 sqlite_dep = dependency('sqlite3', version : '>=3.40')  # [db]: every spot kept, searchable (docs/SPOTDB.md)
+zlib_dep   = dependency('zlib')                          # the db helper: analysis.db's packed texts
 crypto_dep = dependency('libcrypto', version : '>=3.0')  # the manager's password (scrypt), release signatures (Ed25519, BLAKE2b)
 
 # WDSP subset (FIR designer + resampler) — declares wdsp_dep. VENDOR.md there
@@ -630,6 +631,22 @@ ionospotter_spotdb_test = executable('ionospotter-spotdb-test',
 )
 test('spotdb', ionospotter_spotdb_test, timeout : 120)
 
+# The spot database's query helper: read-only, shut in (Landlock, seccomp,
+# limits), a fixed list of questions — the web page's only way into it.
+ionospotter_dbq = executable('ionospotter-dbq',
+  ['src/dbq_main.c', 'src/headless/sandbox.c'],
+  include_directories : [include_directories('src')],
+  dependencies : [sqlite_dep, zlib_dep],
+  c_args : ['-D_GNU_SOURCE'],
+)
+ionospotter_dbq_test = executable('ionospotter-dbq-test',
+  ['src/dbq_test.c', 'src/headless/dbq.c', 'src/headless/spotdb.c', 'src/headless/spotlog.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps + [sqlite_dep],
+)
+test('dbq', ionospotter_dbq_test, args : [ionospotter_dbq.full_path()], depends : ionospotter_dbq,
+     timeout : 120)
+
 # The page's spots across a restart: saved, read back, old ones and bad lines left out.
 ionospotter_spotlog_test = executable('ionospotter-spotlog-test',
   ['src/spotlog_test.c', 'src/headless/spotlog.c'],
@@ -878,6 +895,7 @@ headless_sources = files(
   'src/headless/logring.c',         # the last log lines (/api/log)
   'src/headless/archive.c',         # [archive]: every spot, a gzip file a day
   'src/headless/spotdb.c',          # [db]: every spot kept in SQLite, searchable
+  'src/headless/dbq.c',             # … asked through ionospotter-dbq (the page's search)
   'src/headless/datalog.c',         # [datalog]: what the decoders saw and decided, for development
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated

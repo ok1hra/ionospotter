@@ -66,6 +66,7 @@
 
 #include "headless/archive.h"
 #include "headless/spotdb.h"
+#include "headless/dbq.h"
 #include "headless/datalog.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
@@ -309,6 +310,7 @@ typedef struct {
   SkimHdManager  *mgr;         /* the manager's password (manager.h)          */
   SkimHdArchive *archive;      /* [archive]: every spot, a file a day; NULL   */
   SkimHdSpotDb  *spotdb;       /* [db]: every spot in SQLite; NULL            */
+  SkimHdDbq     *dbq_pub, *dbq_mgr;   /* its query helpers (the page's search); NULL */
   int            db_offline;   /* [db] events: the receiver's state seen (-1 = not yet) */
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
@@ -2002,7 +2004,11 @@ static void status_build(Hd *h, gboolean print) {
                            ",\"written\":%" G_GUINT64_FORMAT ",\"waiting\":%u,\"error\":",
                            st.spots, st.calls, st.oldest_t, st.bytes, st.written, st.waiting);
     json_opt_str(json, st.error);
-    g_string_append_c(json, '}');
+    guint qs = 0, qr = 0, qf = 0;
+    if (h->dbq_pub) { skim_hd_dbq_counts(h->dbq_pub, &qs, &qr, &qf); }
+    g_string_append_printf(json, ",\"analysis_bytes\":%" G_GUINT64_FORMAT ",\"search\":%s,"
+                           "\"helper_restarts\":%u,\"helper_refused\":%u}",
+                           st.analysis_bytes, h->dbq_pub ? "true" : "false", qr, qf);
     skim_hd_spotdb_status_clear(&st);
   } else {
     g_string_append(json, h->cfg.db_dir ? "{\"error\":\"the database could not be opened — see the log\"}" : "null");
@@ -4160,6 +4166,65 @@ static gboolean map_centre(const char *loc, gboolean exact, double *lat, double 
 }
 
 /* GET /api/spots?minutes=N: newest first, each with its band. */
+/* GET /api/db/<what> (web.c checked who may ask; docs/SPOTDB.md): the
+ * parameters each question takes, as the helper's line — anything else in
+ * the query is left out, a value it cannot carry is a 400 here already. */
+typedef struct { SkimHdWebDefer *d; } DbAsk;
+
+static void web_db_done(char *json, guint status, gpointer user) {   /* the helper's thread */
+  SkimHdWebDefer *d = user;
+  if (!json) {
+    skim_hd_web_defer_done(d, status, g_strdup("{\"error\":\"the database is not answering — try again\"}"));
+    return;
+  }
+  /* {"ok":false,"error":…} → 400 with the helper's words */
+  skim_hd_web_defer_done(d, g_str_has_prefix(json, "{\"ok\":false") ? 400 : 200, json);
+}
+
+static void web_db(const char *what, GHashTable *q, SkimHdWebWho who, SkimHdWebDefer *d, gpointer user) {
+  Hd *h = user;
+  static const struct { const char *what, *verb, *keys[12]; } Q[] = {
+    { "counts", "COUNTS", { "band", "mode", "from", "to" } },
+    { "search", "SEARCH", { "call", "band", "mode", "from", "to", "snr_min", "phased", "nocq", "before_t",
+                            "before_id", "limit" } },
+    { "call", "CALL", { "call" } },
+    { "stats", "STATS", { "from", "to", "group", "band", "mode" } },
+    { "info", "INFO", { NULL } },
+    { "spot", "SPOT", { "id" } },
+    { "config", "CONFIG", { "id", "at" } },
+    { "configs", "CONFIGS", { NULL } },
+    { "events", "EVENTS", { "band", "kind", "from", "to", "limit" } },
+  };
+  SkimHdDbq *dq = who == SKIM_HD_WEB_MANAGER ? h->dbq_mgr : h->dbq_pub;
+  if (!dq) {
+    skim_hd_web_defer_done(d, 404, g_strdup(h->spotdb ? "{\"error\":\"the search helper is missing\"}"
+                                                      : "{\"error\":\"no spot database ([db] off)\"}"));
+    return;
+  }
+  for (guint i = 0; i < G_N_ELEMENTS(Q); i++) {
+    if (strcmp(what, Q[i].what) != 0) { continue; }
+    const char *kv[2 * 12 + 1];
+    guint n = 0;
+    for (guint k = 0; k < 12 && Q[i].keys[k]; k++) {
+      const char *v = q ? g_hash_table_lookup(q, Q[i].keys[k]) : NULL;
+      if (v && v[0]) {
+        kv[n++] = Q[i].keys[k];
+        kv[n++] = v;
+      }
+    }
+    kv[n] = NULL;
+    char *line = skim_hd_dbq_line(Q[i].verb, kv);
+    if (!line) {
+      skim_hd_web_defer_done(d, 400, g_strdup("{\"error\":\"a value has a character a search does not take\"}"));
+    } else if (!skim_hd_dbq_ask(dq, line, web_db_done, d)) {
+      skim_hd_web_defer_done(d, 503, g_strdup("{\"error\":\"the database is busy — try again\"}"));
+    }
+    g_free(line);
+    return;
+  }
+  skim_hd_web_defer_done(d, 404, g_strdup("{\"error\":\"not found\"}"));
+}
+
 static char *web_spots(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
   const gboolean may = who == SKIM_HD_WEB_MANAGER;
   (void)st; (void)type;
@@ -5012,6 +5077,16 @@ int main(int argc, char **argv) {
     h->spotdb = skim_hd_spotdb_open(c->db_dir, &dbo, &derr);
     if (h->spotdb) {
       skim_hd_spotdb_config(h->spotdb, "start", h->cfg_text);   /* analysis: when it changed */
+      /* the page asks through the helper, never in this process (docs/SPOTDB.md) */
+      char *dbq = skim_hd_dbq_find();
+      if (dbq) {
+        skim_hd_spotdb_flush(h->spotdb, NULL);  /* the files there before a reader */
+        h->dbq_pub = skim_hd_dbq_new(dbq, c->db_dir, FALSE);
+        h->dbq_mgr = skim_hd_dbq_new(dbq, c->db_dir, TRUE);
+        g_free(dbq);
+      } else {
+        g_warning("db: ionospotter-dbq not found — the page cannot search the spots");
+      }
       SkimHdSpotDbStatus st;
       skim_hd_spotdb_status(h->spotdb, &st);
       g_message("db: every spot into %s (%" G_GUINT64_FORMAT " spots, %" G_GUINT64_FORMAT " calls in it)",
@@ -5650,7 +5725,7 @@ int main(int argc, char **argv) {
       .redpitaya = web_redpitaya, .redpitaya_post = web_redpitaya_post,
       .ppm = web_ppm, .ppm_post = web_ppm_post, .radios = web_radios,
       .phase = web_phase_get, .phase_post = web_phase_post, .phase_hist = web_phase_hist,
-      .waterfall = web_waterfall,
+      .waterfall = web_waterfall, .db = web_db,
       .user = h,
     };
     web = skim_hd_web_new((guint16)h->http_port, (const char *const *)c->settings_from,
@@ -5826,6 +5901,8 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->gov, skim_hd_governor_free);
   g_clear_pointer(&h->gov_fpga, skim_hd_governor_free);
   g_clear_pointer(&h->archive, skim_hd_archive_free);   /* flushes             */
+  g_clear_pointer(&h->dbq_pub, skim_hd_dbq_free);       /* before the writer   */
+  g_clear_pointer(&h->dbq_mgr, skim_hd_dbq_free);
   g_clear_pointer(&h->spotdb, skim_hd_spotdb_free);     /* writes what waits   */
   g_clear_pointer(&h->dlog, skim_hd_datalog_free);
   g_clear_pointer(&h->archive_err, g_free);
