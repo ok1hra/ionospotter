@@ -1,5 +1,6 @@
 /* spotdb.c — see spotdb.h. Part of IonoSpotter. GPL-3.0-or-later. */
 #include "spotdb.h"
+#include "spotpack.h"
 
 #include <errno.h>
 #include <gio/gio.h>
@@ -31,7 +32,17 @@ static const char SCHEMA[] =
   "CREATE TABLE IF NOT EXISTS hourly(hour INTEGER NOT NULL, band_id INTEGER NOT NULL,"
   " mode_id INTEGER NOT NULL, n_spots INTEGER NOT NULL, snr_sum INTEGER NOT NULL,"
   " snr_n INTEGER NOT NULL, phase_sum INTEGER NOT NULL, phase_n INTEGER NOT NULL,"
-  " PRIMARY KEY(hour, band_id, mode_id)) STRICT, WITHOUT ROWID;";
+  " PRIMARY KEY(hour, band_id, mode_id)) STRICT, WITHOUT ROWID;"
+  /* the packed days (spotpack.h): a block a UTC day × band × mode */
+  "CREATE TABLE IF NOT EXISTS blocks(id INTEGER PRIMARY KEY, day INTEGER NOT NULL,"
+  " band_id INTEGER NOT NULL, mode_id INTEGER NOT NULL, n INTEGER NOT NULL, t0 INTEGER NOT NULL,"
+  " t1 INTEGER NOT NULL, id0 INTEGER NOT NULL, id1 INTEGER NOT NULL, raw INTEGER NOT NULL,"
+  " z BLOB NOT NULL) STRICT;"
+  "CREATE INDEX IF NOT EXISTS blocks_day ON blocks(day);"
+  /* which blocks hold a call: the pair only (measured: n, t1 and an index by
+   * block took 2/3 of a packed day's bytes) */
+  "CREATE TABLE IF NOT EXISTS block_calls(call_id INTEGER NOT NULL, block_id INTEGER NOT NULL,"
+  " PRIMARY KEY(call_id, block_id)) STRICT, WITHOUT ROWID;";
 
 static const char SCHEMA_A[] =
   "CREATE TABLE IF NOT EXISTS a.spot_ctx(spot_id INTEGER PRIMARY KEY, t INTEGER NOT NULL,"
@@ -82,11 +93,23 @@ typedef struct {
   sqlite3_stmt *ins_ctx, *ins_event, *ins_state;   /* analysis.db's (NULL without) */
   GHashTable   *calls;                /* call → id                            */
   GHashTable   *dict;                 /* "kind\x1fname" → id                  */
+  GHashTable   *unpacked;             /* block id → Unpacked (an import's dups) */
 } Conn;
+
+typedef struct { SkimPackRow *rows; size_t n; } Unpacked;
+
+static void unpacked_free(gpointer p) {
+  Unpacked *u = p;
+  free(u->rows);
+  g_free(u);
+}
 
 struct _SkimHdSpotDb {
   char      *dir, *path;
-  guint      keep_days, keep_analysis_days;
+  guint      keep_days, keep_analysis_days, pack_after_days;
+  gint64     packed_at;               /* monotonic s of the last packing look  */
+  gboolean   pack_more;               /* days still waiting to be packed       */
+  guint64    packed_spots, blocks, packed_bytes;
   gboolean   analysis;
   char      *version;
   gint64     session_id;
@@ -130,6 +153,7 @@ static void conn_close(Conn *c) {
   if (c->db) { sqlite3_close(c->db); }
   g_clear_pointer(&c->calls, g_hash_table_unref);
   g_clear_pointer(&c->dict, g_hash_table_unref);
+  g_clear_pointer(&c->unpacked, g_hash_table_unref);
   memset(c, 0, sizeof(*c));
 }
 
@@ -147,7 +171,10 @@ static gboolean conn_open(Conn *c, const char *path, GError **error) {
   sqlite3_db_config(c->db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, NULL);
   sqlite3_busy_timeout(c->db, 10000);
   GError *e = NULL;
-  if (!exec(c->db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", &e) ||
+  /* a new file gives back what packing frees (incremental_vacuum after it);
+   * on a file that has tables already this is a no-op */
+  if (!exec(c->db, "PRAGMA auto_vacuum=INCREMENTAL;", &e) ||
+      !exec(c->db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", &e) ||
       !exec(c->db, SCHEMA, &e) ||
       !exec(c->db, "INSERT OR IGNORE INTO meta VALUES('version','" DB_VERSION "');", &e)) {
     g_propagate_prefixed_error(error, e, "%s: ", path);
@@ -175,6 +202,7 @@ static gboolean conn_open(Conn *c, const char *path, GError **error) {
   }
   c->calls = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   c->dict = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  c->unpacked = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, unpacked_free);
   return TRUE;
 }
 
@@ -284,6 +312,35 @@ static void bind_tenth(sqlite3_stmt *st, int k, double v) {
   else { sqlite3_bind_null(st, k); }
 }
 
+/* Is this spot in a packed day already? 1 yes, 0 no, -1 an error. The
+ * blocks an import meets stay unpacked in the connection's cache. */
+static int packed_has(Conn *c, gint64 cid, gint64 mid, gint64 t, gint64 freq) {
+  sqlite3_stmt *st = NULL;
+  if (sqlite3_prepare_v2(c->db, "SELECT b.id, b.z FROM block_calls bc JOIN blocks b ON b.id=bc.block_id"
+                         " WHERE bc.call_id=?1 AND b.day=?2 AND b.mode_id=?3", -1, &st, NULL) != SQLITE_OK) {
+    return -1;
+  }
+  sqlite3_bind_int64(st, 1, cid);
+  sqlite3_bind_int64(st, 2, t / 86400);
+  sqlite3_bind_int64(st, 3, mid);
+  int found = 0, rc;
+  while (!found && (rc = sqlite3_step(st)) == SQLITE_ROW) {
+    gint64 bid = sqlite3_column_int64(st, 0);
+    Unpacked *u = g_hash_table_lookup(c->unpacked, &bid);
+    if (!u) {
+      if (g_hash_table_size(c->unpacked) > 64) { g_hash_table_remove_all(c->unpacked); }
+      u = g_new0(Unpacked, 1);
+      u->rows = skim_unpack(sqlite3_column_blob(st, 1), (size_t)sqlite3_column_bytes(st, 1), 10000000, &u->n);
+      g_hash_table_insert(c->unpacked, g_memdup2(&bid, sizeof(bid)), u);
+    }
+    for (size_t i = 0; i < u->n && !found; i++) {
+      found = u->rows[i].call_id == cid && u->rows[i].t == t && u->rows[i].freq == freq;
+    }
+  }
+  sqlite3_finalize(st);
+  return found;
+}
+
 /* One spot in the open transaction. check_dup: skip one already there
  * (import). Returns 1 written, 0 skipped, -1 an error. */
 static int put(Conn *c, const SkimHdSpot *s, const char *band, const SkimHdSpotCtx *ctx,
@@ -305,6 +362,8 @@ static int put(Conn *c, const SkimHdSpot *s, const char *band, const SkimHdSpotC
     sqlite3_reset(d);
     if (rc == SQLITE_ROW) { return 0; }
     if (rc != SQLITE_DONE) { return -1; }
+    const int pk = packed_has(c, cid, mid, s->t, freq);
+    if (pk) { return pk > 0 ? 0 : -1; }
   }
   guint flags = 0;
   if (s->nocq) { flags |= SKIM_HD_SPOTDB_NOCQ; }
@@ -400,9 +459,12 @@ static void meta_put(sqlite3 *db, const char *k, gint64 v) {
 /* ---- the writer ----------------------------------------------------------------- */
 
 static void count(SkimHdSpotDb *db) {      /* under wlock */
-  const gint64 n = one_int(db->c.db, "SELECT count(*) FROM spots");
+  const gint64 pn = one_int(db->c.db, "SELECT coalesce(sum(n),0) FROM blocks");
+  const gint64 n = one_int(db->c.db, "SELECT count(*) FROM spots") + pn;
   const gint64 k = one_int(db->c.db, "SELECT count(*) FROM calls");
-  const gint64 o = one_int(db->c.db, "SELECT min(t) FROM spots");
+  const gint64 o = one_int(db->c.db, "SELECT min(t) FROM (SELECT min(t) AS t FROM spots UNION ALL SELECT min(t0) FROM blocks)");
+  const gint64 nb = one_int(db->c.db, "SELECT count(*) FROM blocks");
+  const gint64 zb = one_int(db->c.db, "SELECT coalesce(sum(length(z)),0) FROM blocks");
   gint64 x = 0, ev = 0, cf = 0;
   if (db->analysis) {
     x = one_int(db->c.db, "SELECT count(*) FROM a.spot_ctx");
@@ -414,6 +476,9 @@ static void count(SkimHdSpotDb *db) {      /* under wlock */
   db->n_calls = (guint64)k;
   db->oldest_t = o;
   db->ctx_rows = (guint64)x;
+  db->packed_spots = (guint64)pn;
+  db->blocks = (guint64)nb;
+  db->packed_bytes = (guint64)zb;
   db->events = (guint64)ev;
   db->configs = (guint64)cf;
   g_mutex_unlock(&db->lock);
@@ -436,7 +501,15 @@ static void retain(SkimHdSpotDb *db) {
   db->retained_at = g_get_monotonic_time() / G_USEC_PER_SEC;
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   if (db->keep_days) {
-    del_before(db->c.db, "DELETE FROM spots WHERE t < ?", now - (gint64)db->keep_days * 86400);
+    const gint64 b = now - (gint64)db->keep_days * 86400;
+    del_before(db->c.db, "DELETE FROM spots WHERE t < ?", b);
+    /* block_calls has no index by block: scanned, so only when a block goes */
+    char *q = g_strdup_printf("SELECT count(*) FROM blocks WHERE day < %" G_GINT64_FORMAT, b / 86400);
+    if (one_int(db->c.db, q) > 0) {
+      del_before(db->c.db, "DELETE FROM block_calls WHERE block_id IN (SELECT id FROM blocks WHERE day < ?)", b / 86400);
+      del_before(db->c.db, "DELETE FROM blocks WHERE day < ?", b / 86400);
+    }
+    g_free(q);
   }
   if (db->analysis && db->keep_analysis_days) {
     const gint64 b = now - (gint64)db->keep_analysis_days * 86400;
@@ -445,6 +518,133 @@ static void retain(SkimHdSpotDb *db) {
     del_before(db->c.db, "DELETE FROM a.phase_state WHERE t < ?", b);
   }
   count(db);
+}
+
+/* ---- packing the old days (spotpack.h) ------------------------------------------- */
+
+/* rows [0, n) of one band × mode of a day → a block and its calls */
+static gboolean put_block(sqlite3 *s, gint64 day, gint64 band, gint64 mode, const SkimPackRow *r, size_t n) {
+  size_t len = 0, raw = 0;
+  unsigned char *z = skim_pack(r, n, &len, &raw);
+  if (!z) { return FALSE; }
+  gint64 id0 = r[0].id, id1 = r[0].id;
+  for (size_t i = 1; i < n; i++) { id0 = MIN(id0, r[i].id); id1 = MAX(id1, r[i].id); }
+  sqlite3_stmt *st = NULL;
+  gboolean ok = sqlite3_prepare_v2(s, "INSERT INTO blocks(day,band_id,mode_id,n,t0,t1,id0,id1,raw,z)"
+                                   " VALUES(?,?,?,?,?,?,?,?,?,?)", -1, &st, NULL) == SQLITE_OK;
+  if (ok) {
+    const gint64 v[] = { day, band, mode, (gint64)n, r[0].t, r[n - 1].t, id0, id1, (gint64)raw };
+    for (guint k = 0; k < G_N_ELEMENTS(v); k++) { sqlite3_bind_int64(st, (int)k + 1, v[k]); }
+    sqlite3_bind_blob(st, 10, z, (int)len, SQLITE_STATIC);
+    ok = sqlite3_step(st) == SQLITE_DONE;
+  }
+  sqlite3_finalize(st);
+  free(z);
+  if (!ok) { return FALSE; }
+  const gint64 bid = sqlite3_last_insert_rowid(s);
+  ok = sqlite3_prepare_v2(s, "INSERT OR IGNORE INTO block_calls VALUES(?,?)", -1, &st, NULL) == SQLITE_OK;
+  for (size_t i = 0; ok && i < n; i++) {
+    sqlite3_bind_int64(st, 1, r[i].call_id);
+    sqlite3_bind_int64(st, 2, bid);
+    ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_reset(st);
+  }
+  sqlite3_finalize(st);
+  return ok;
+}
+
+static int32_t col_null(sqlite3_stmt *st, int i) {
+  if (sqlite3_column_type(st, i) == SQLITE_NULL) { return SKIM_PACK_NULL; }
+  const gint64 v = sqlite3_column_int64(st, i);      /* tenths of dB, ‰: never near; clamped, not wrapped */
+  return (int32_t)CLAMP(v, (gint64)INT32_MIN + 1, (gint64)INT32_MAX);
+}
+
+/* One UTC day's spots → blocks, its rows gone; one transaction. Under wlock. */
+static gboolean pack_day(SkimHdSpotDb *db, gint64 day, GError **error) {
+  sqlite3 *s = db->c.db;
+  if (!exec(s, "BEGIN IMMEDIATE", error)) { return FALSE; }
+  sqlite3_stmt *st = NULL;
+  gboolean ok = sqlite3_prepare_v2(s, "SELECT id,t,call_id,freq,band_id,mode_id,src_id,flags,snr,speed,phase_db,"
+                                   "phase_a_db,ab_db,share_a,msg FROM spots WHERE t>=?1 AND t<?2"
+                                   " ORDER BY band_id, mode_id, t, id", -1, &st, NULL) == SQLITE_OK;
+  GArray *rows = g_array_new(FALSE, TRUE, sizeof(SkimPackRow));
+  gint64 band = -1, mode = -1;
+  if (ok) {
+    sqlite3_bind_int64(st, 1, day * 86400);
+    sqlite3_bind_int64(st, 2, (day + 1) * 86400);
+    int rc;
+    while (ok && (rc = sqlite3_step(st)) == SQLITE_ROW) {
+      const gint64 b = sqlite3_column_int64(st, 4), m = sqlite3_column_int64(st, 5);
+      if ((b != band || m != mode) && rows->len) {
+        ok = put_block(s, day, band, mode, (SkimPackRow *)(void *)rows->data, rows->len);
+        g_array_set_size(rows, 0);
+      }
+      band = b;
+      mode = m;
+      SkimPackRow r;
+      memset(&r, 0, sizeof(r));
+      r.id = sqlite3_column_int64(st, 0);
+      r.t = sqlite3_column_int64(st, 1);
+      r.call_id = sqlite3_column_int64(st, 2);
+      r.freq = sqlite3_column_int64(st, 3);
+      r.src_id = sqlite3_column_int64(st, 6);
+      r.flags = (int32_t)sqlite3_column_int64(st, 7);
+      r.snr = col_null(st, 8);
+      r.speed = col_null(st, 9);
+      r.phase_db = col_null(st, 10);
+      r.phase_a_db = col_null(st, 11);
+      r.ab_db = col_null(st, 12);
+      r.share_a = col_null(st, 13);
+      const unsigned char *msg = sqlite3_column_text(st, 14);
+      if (msg) { g_strlcpy(r.msg, (const char *)msg, sizeof(r.msg)); }
+      g_array_append_val(rows, r);
+    }
+    if (ok && rc != SQLITE_DONE) { ok = FALSE; }
+    if (ok && rows->len) { ok = put_block(s, day, band, mode, (SkimPackRow *)(void *)rows->data, rows->len); }
+  }
+  sqlite3_finalize(st);
+  const guint packed = rows->len;
+  (void)packed;
+  g_array_unref(rows);
+  if (ok) { del_before(s, "DELETE FROM spots WHERE t >= ?1 AND t < ?1 + 86400", day * 86400); }
+  if (!ok) {
+    sql_err(s, "packing a day", error);
+    exec(s, "ROLLBACK", NULL);
+    return FALSE;
+  }
+  if (!exec(s, "COMMIT", error)) { exec(s, "ROLLBACK", NULL); return FALSE; }
+  return TRUE;
+}
+
+/* Pack the days before `before_day` (a unix day), oldest first, for at most
+ * budget_ms (0 = all of them); under wlock. *more: days still waiting. */
+static gboolean pack_before(SkimHdSpotDb *db, gint64 before_day, gint64 budget_ms, guint *days,
+                            gboolean *more, GError **error) {
+  const gint64 t0 = g_get_monotonic_time();
+  guint n = 0;
+  gboolean ok = TRUE;
+  *more = FALSE;
+  for (;;) {
+    const gint64 oldest = one_int(db->c.db, "SELECT coalesce(min(t), -1) FROM spots");
+    if (oldest < 0 || oldest / 86400 >= before_day) { break; }
+    if (budget_ms && (g_get_monotonic_time() - t0) / 1000 > budget_ms) { *more = TRUE; break; }
+    if (!(ok = pack_day(db, oldest / 86400, error))) { break; }
+    n++;
+  }
+  if (n) {
+    exec(db->c.db, "PRAGMA incremental_vacuum;", NULL);   /* the freed pages back to the disk */
+    count(db);
+  }
+  if (days) { *days = n; }
+  return ok;
+}
+
+gboolean skim_hd_spotdb_pack(SkimHdSpotDb *db, gint64 before_t, guint *days, GError **error) {
+  gboolean more;
+  g_mutex_lock(&db->wlock);
+  const gboolean ok = pack_before(db, before_t / 86400, 0, days, &more, error);
+  g_mutex_unlock(&db->wlock);
+  return ok;
 }
 
 /* ---- the config's history --------------------------------------------------------- */
@@ -660,6 +860,17 @@ static gboolean drain(SkimHdSpotDb *db, GError **error) {
   }
   if (ok) { rok = ok = write_recs(db, recs, &e); }
   const gint64 now = g_get_monotonic_time() / G_USEC_PER_SEC;
+  /* the old days packed: every 10 min a look, a backlog 1.5 s a round */
+  if (ok && db->pack_after_days && (db->pack_more || now - db->packed_at >= 600)) {
+    db->packed_at = now;
+    const gint64 cut = g_get_real_time() / G_USEC_PER_SEC / 86400 - db->pack_after_days;
+    GError *pe = NULL;
+    if (!pack_before(db, cut, 1500, NULL, &db->pack_more, &pe)) {
+      g_warning("spotdb: %s", pe->message);
+      g_clear_error(&pe);
+      db->pack_more = FALSE;
+    }
+  }
   if (ok && now - db->retained_at >= RETAIN_S) { retain(db); }
   else if (ok && now - db->counted_at >= RECOUNT_S) { count(db); }   /* an import beside */
   g_mutex_unlock(&db->wlock);
@@ -699,7 +910,8 @@ static gpointer writer(gpointer user) {
     while (!db->stop && db->wait->len < BATCH_MAX) {
       if (!g_cond_wait_until(&db->cond, &db->lock, until)) { break; }
     }
-    const gboolean stop = db->stop, any = db->wait->len > 0 || db->recs->len > 0;
+    const gboolean stop = db->stop, any = db->wait->len > 0 || db->recs->len > 0 || db->pack_more ||
+                          (db->pack_after_days && g_get_monotonic_time() / G_USEC_PER_SEC - db->packed_at >= 600);
     g_mutex_unlock(&db->lock);
     /* after an error, a try every 30 s (a full disk is no busy loop) */
     const gint64 now = g_get_monotonic_time();
@@ -744,6 +956,8 @@ SkimHdSpotDb *skim_hd_spotdb_open(const char *dir, const SkimHdSpotDbOpts *o, GE
   db->keep_days = o ? o->keep_days : 0;
   db->analysis = o && o->analysis;
   db->keep_analysis_days = o ? o->keep_analysis_days : 0;
+  db->pack_after_days = o ? o->pack_after_days : 0;
+  db->packed_at = -100000;                     /* a first look soon after the start */
   db->version = g_strdup(o && o->version ? o->version : "?");
   if (!conn_open(&db->c, db->path, error)) {
     db_free_parts(db);
@@ -893,6 +1107,9 @@ void skim_hd_spotdb_status(SkimHdSpotDb *db, SkimHdSpotDbStatus *st) {
   st->ctx_rows = db->ctx_rows;
   st->events = db->events;
   st->configs = db->configs;
+  st->packed_spots = db->packed_spots;
+  st->blocks = db->blocks;
+  st->packed_bytes = db->packed_bytes;
   st->error = g_strdup(db->error);
   g_mutex_unlock(&db->lock);
   st->bytes = file_bytes(st->path);
@@ -1041,13 +1258,152 @@ gboolean skim_hd_spotdb_import(const char *dir, const char *file, guint64 *added
   if (ok) { ok = exec(c.db, "COMMIT", &e); }
   if (!ok) { exec(c.db, "ROLLBACK", NULL); }
   if (ok) {
-    meta_put(c.db, "n_spots", one_int(c.db, "SELECT count(*) FROM spots"));
+    meta_put(c.db, "n_spots", one_int(c.db, "SELECT (SELECT count(*) FROM spots) + (SELECT coalesce(sum(n),0) FROM blocks)"));
     meta_put(c.db, "n_calls", one_int(c.db, "SELECT count(*) FROM calls"));
-    meta_put(c.db, "oldest_t", one_int(c.db, "SELECT min(t) FROM spots"));
+    meta_put(c.db, "oldest_t", one_int(c.db, "SELECT min(t) FROM (SELECT min(t) AS t FROM spots UNION ALL SELECT min(t0) FROM blocks)"));
   }
   conn_close(&c);
   if (added) { *added = im.added; }
   if (skipped) { *skipped = im.skipped; }
   if (e) { g_propagate_prefixed_error(error, e, "%s: ", file); }
+  return ok;
+}
+
+/* ---- export ------------------------------------------------------------------------ */
+
+typedef struct { SkimPackRow r; gint64 band, mode; } XRow;
+
+static int xrow_cmp(gconstpointer a, gconstpointer b) {
+  const XRow *x = a, *y = b;
+  if (x->r.t != y->r.t) { return x->r.t < y->r.t ? -1 : 1; }
+  return x->r.id < y->r.id ? -1 : x->r.id > y->r.id;
+}
+
+static const char *xname(sqlite3 *db, GHashTable *cache, gboolean call, gint64 id) {
+  if (!id) { return ""; }
+  gint64 key = call ? -id : id;
+  const char *v = g_hash_table_lookup(cache, &key);
+  if (v) { return v; }
+  sqlite3_stmt *st = NULL;
+  char *name = NULL;
+  if (sqlite3_prepare_v2(db, call ? "SELECT call FROM calls WHERE id=?" : "SELECT name FROM dict WHERE id=?", -1, &st, NULL) == SQLITE_OK) {
+    sqlite3_bind_int64(st, 1, id);
+    if (sqlite3_step(st) == SQLITE_ROW) { name = g_strdup((const char *)sqlite3_column_text(st, 0)); }
+  }
+  sqlite3_finalize(st);
+  if (!name) { name = g_strdup("?"); }
+  g_hash_table_insert(cache, g_memdup2(&key, sizeof(key)), name);
+  return name;
+}
+
+static void xnum(FILE *o, int32_t v, gboolean tenth) {
+  if (v == SKIM_PACK_NULL) { fputs("\t", o); return; }
+  if (tenth) { fprintf(o, "\t%.1f", v / 10.0); } else { fprintf(o, "\t%d", v); }
+}
+
+gboolean skim_hd_spotdb_export(const char *dir, gint64 from, gint64 to, FILE *out, guint64 *n_out, GError **error) {
+  char *path = g_build_filename(dir, "spots.db", NULL);
+  char *uri = g_strdup_printf("file:%s?mode=ro", path);
+  g_free(path);
+  sqlite3 *db = NULL;
+  if (sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, NULL) != SQLITE_OK) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s: %s", uri, db ? sqlite3_errmsg(db) : "?");
+    g_free(uri);
+    sqlite3_close(db);
+    return FALSE;
+  }
+  g_free(uri);
+  sqlite3_busy_timeout(db, 10000);
+  GHashTable *names = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
+  fputs("# id\ttime_utc\tkhz\tcall\tmode\tband\tsnr_db\tspeed\tsource\tflags\tphase_db\tphase_a_db\tab_db\tshare_a_permille\tmsg\n", out);
+  /* the days that hold anything in the range */
+  const gint64 lo = MAX(from, (gint64)0), hi = to;
+  gint64 d0 = one_int(db, "SELECT min(d) FROM (SELECT min(t)/86400 AS d FROM spots UNION ALL SELECT min(day) FROM blocks)");
+  gint64 d1 = one_int(db, "SELECT max(d) FROM (SELECT max(t)/86400 AS d FROM spots UNION ALL SELECT max(day) FROM blocks)");
+  d0 = MAX(d0, lo / 86400);
+  d1 = MIN(d1, hi / 86400);
+  guint64 n = 0;
+  gboolean ok = TRUE;
+  sqlite3_stmt *ls = NULL, *bs = NULL;
+  ok = sqlite3_prepare_v2(db, "SELECT id,t,call_id,freq,src_id,flags,snr,speed,phase_db,phase_a_db,ab_db,share_a,msg,band_id,mode_id"
+                          " FROM spots WHERE t BETWEEN ?1 AND ?2", -1, &ls, NULL) == SQLITE_OK &&
+       sqlite3_prepare_v2(db, "SELECT band_id, mode_id, z FROM blocks WHERE day=?1", -1, &bs, NULL) == SQLITE_OK;
+  GArray *rows = g_array_new(FALSE, TRUE, sizeof(XRow));
+  for (gint64 d = d0; ok && d <= d1; d++) {
+    g_array_set_size(rows, 0);
+    const gint64 a = MAX(lo, d * 86400), b = MIN(hi, d * 86400 + 86399);
+    sqlite3_bind_int64(ls, 1, a);
+    sqlite3_bind_int64(ls, 2, b);
+    while (sqlite3_step(ls) == SQLITE_ROW) {
+      XRow x;
+      memset(&x, 0, sizeof(x));
+      x.r.id = sqlite3_column_int64(ls, 0);
+      x.r.t = sqlite3_column_int64(ls, 1);
+      x.r.call_id = sqlite3_column_int64(ls, 2);
+      x.r.freq = sqlite3_column_int64(ls, 3);
+      x.r.src_id = sqlite3_column_int64(ls, 4);
+      x.r.flags = (int32_t)sqlite3_column_int64(ls, 5);
+      x.r.snr = col_null(ls, 6);
+      x.r.speed = col_null(ls, 7);
+      x.r.phase_db = col_null(ls, 8);
+      x.r.phase_a_db = col_null(ls, 9);
+      x.r.ab_db = col_null(ls, 10);
+      x.r.share_a = col_null(ls, 11);
+      const unsigned char *m = sqlite3_column_text(ls, 12);
+      if (m) { g_strlcpy(x.r.msg, (const char *)m, sizeof(x.r.msg)); }
+      x.band = sqlite3_column_int64(ls, 13);
+      x.mode = sqlite3_column_int64(ls, 14);
+      g_array_append_val(rows, x);
+    }
+    sqlite3_reset(ls);
+    sqlite3_bind_int64(bs, 1, d);
+    while (ok && sqlite3_step(bs) == SQLITE_ROW) {
+      size_t k = 0;
+      SkimPackRow *r = skim_unpack(sqlite3_column_blob(bs, 2), (size_t)sqlite3_column_bytes(bs, 2), 10000000, &k);
+      if (!r) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "a damaged block on day %" G_GINT64_FORMAT, d);
+        ok = FALSE;
+        break;
+      }
+      for (size_t i = 0; i < k; i++) {
+        if (r[i].t < a || r[i].t > b) { continue; }
+        XRow x = { .r = r[i], .band = sqlite3_column_int64(bs, 0), .mode = sqlite3_column_int64(bs, 1) };
+        g_array_append_val(rows, x);
+      }
+      free(r);
+    }
+    sqlite3_reset(bs);
+    g_array_sort(rows, xrow_cmp);
+    for (guint i = 0; ok && i < rows->len; i++) {
+      const XRow *x = &g_array_index(rows, XRow, i);
+      GDateTime *dt = g_date_time_new_from_unix_utc(x->r.t);
+      char *w = g_date_time_format(dt, "%Y-%m-%d %H:%M:%S");
+      g_date_time_unref(dt);
+      char khz[G_ASCII_DTOSTR_BUF_SIZE];
+      g_ascii_formatd(khz, sizeof(khz), "%.1f", x->r.freq / 1000.0);
+      fprintf(out, "%" G_GINT64_FORMAT "\t%s\t%s\t%s\t%s\t%s", x->r.id, w, khz, xname(db, names, TRUE, x->r.call_id),
+              xname(db, names, FALSE, x->mode), xname(db, names, FALSE, x->band));
+      g_free(w);
+      xnum(out, x->r.snr, TRUE);
+      xnum(out, x->r.speed, TRUE);
+      fprintf(out, "\t%s\t%d", xname(db, names, FALSE, x->r.src_id), x->r.flags);
+      xnum(out, x->r.phase_db, TRUE);
+      xnum(out, x->r.phase_a_db, TRUE);
+      xnum(out, x->r.ab_db, TRUE);
+      xnum(out, x->r.share_a, FALSE);
+      fprintf(out, "\t%s\n", x->r.msg);
+      n++;
+    }
+  }
+  g_array_unref(rows);
+  sqlite3_finalize(ls);
+  sqlite3_finalize(bs);
+  g_hash_table_unref(names);
+  sqlite3_close(db);
+  if (n_out) { *n_out = n; }
+  if (ok && ferror(out)) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "writing the export failed");
+    ok = FALSE;
+  }
   return ok;
 }

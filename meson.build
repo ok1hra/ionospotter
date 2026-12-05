@@ -625,24 +625,24 @@ test('archive', ionospotter_archive_test, timeout : 30)
 
 # The spot database: four threads, totals, hourly, retention, import, a kill mid-write.
 ionospotter_spotdb_test = executable('ionospotter-spotdb-test',
-  ['src/spotdb_test.c', 'src/headless/spotdb.c', 'src/headless/spotlog.c'],
+  ['src/spotdb_test.c', 'src/headless/spotdb.c', 'src/headless/spotpack.c', 'src/headless/spotlog.c'],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : engine_deps + [sqlite_dep],
+  dependencies : engine_deps + [sqlite_dep, zlib_dep],
 )
 test('spotdb', ionospotter_spotdb_test, timeout : 120)
 
 # The spot database's query helper: read-only, shut in (Landlock, seccomp,
 # limits), a fixed list of questions — the web page's only way into it.
 ionospotter_dbq = executable('ionospotter-dbq',
-  ['src/dbq_main.c', 'src/headless/sandbox.c'],
+  ['src/dbq_main.c', 'src/headless/sandbox.c', 'src/headless/spotpack.c'],
   include_directories : [include_directories('src')],
   dependencies : [sqlite_dep, zlib_dep],
   c_args : ['-D_GNU_SOURCE'],
 )
 ionospotter_dbq_test = executable('ionospotter-dbq-test',
-  ['src/dbq_test.c', 'src/headless/dbq.c', 'src/headless/spotdb.c', 'src/headless/spotlog.c'],
+  ['src/dbq_test.c', 'src/headless/dbq.c', 'src/headless/spotdb.c', 'src/headless/spotpack.c', 'src/headless/spotlog.c'],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : engine_deps + [sqlite_dep],
+  dependencies : engine_deps + [sqlite_dep, zlib_dep],
 )
 test('dbq', ionospotter_dbq_test, args : [ionospotter_dbq.full_path()], depends : ionospotter_dbq,
      timeout : 120)
@@ -896,6 +896,7 @@ headless_sources = files(
   'src/headless/archive.c',         # [archive]: every spot, a gzip file a day
   'src/headless/spotdb.c',          # [db]: every spot kept in SQLite, searchable
   'src/headless/dbq.c',             # … asked through ionospotter-dbq (the page's search)
+  'src/headless/spotpack.c',        # … its old days packed into blocks
   'src/headless/datalog.c',         # [datalog]: what the decoders saw and decided, for development
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated
@@ -966,7 +967,7 @@ test('voacap', ionospotter_voacap_test, args : [files('tests/voacap/zd7-jo60wa-2
 ionospotter = executable('ionospotter',
   ['src/headless_main.c', headless_sources, weights_res, web_res, data_res],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep, sqlite_dep],
+  dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep, sqlite_dep, zlib_dep],
   link_with : engine_lib,
 )
 

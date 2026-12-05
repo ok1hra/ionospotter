@@ -4707,6 +4707,61 @@ static char *sett_ranges(const SkimHdConfig *c) {
   return g_string_free(o, FALSE);
 }
 
+/* --db-export DAY[..DAY]: TSV on stdout, packed days unpacked. */
+static gint64 utc_day(const char *s) {
+  char *iso = g_strdup_printf("%sT00:00:00Z", s);
+  GDateTime *d = g_date_time_new_from_iso8601(iso, NULL);
+  g_free(iso);
+  const gint64 t = d ? g_date_time_to_unix(d) : -1;
+  if (d) { g_date_time_unref(d); }
+  return t;
+}
+
+static int db_export_cli(const SkimHdConfig *c, const char *days) {
+  if (!c->db_dir) { g_printerr("db: [db] is off in this config\n"); return EXIT_CONFIG; }
+  char **p = g_strsplit(days, "..", 2);
+  const gint64 a = utc_day(p[0]), b = p[1] ? utc_day(p[1]) : a;
+  g_strfreev(p);
+  if (a < 0 || b < a) { g_printerr("db: --db-export YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD\n"); return EXIT_CONFIG; }
+  guint64 n = 0;
+  GError *e = NULL;
+  if (!skim_hd_spotdb_export(c->db_dir, a, b + 86399, stdout, &n, &e)) {
+    g_printerr("db: %s\n", e->message);
+    return 1;
+  }
+  g_printerr("db: %" G_GUINT64_FORMAT " spots\n", n);
+  return 0;
+}
+
+/* --db-pack: the days older than pack_after_days packed now. */
+static int db_pack_cli(const SkimHdConfig *c) {
+  if (!c->db_dir || !c->db_pack_after_days) {
+    g_printerr("db: [db] is off, or pack_after_days is 0 — nothing to pack\n");
+    return EXIT_CONFIG;
+  }
+  const SkimHdSpotDbOpts o = { c->db_keep_days, FALSE, 0, SKIMMER_VERSION SKIMMER_BUILD, 0 };
+  GError *e = NULL;
+  SkimHdSpotDb *db = skim_hd_spotdb_open(c->db_dir, &o, &e);
+  if (!db) { g_printerr("db: %s\n", e->message); return 1; }
+  SkimHdSpotDbStatus a, b;
+  skim_hd_spotdb_status(db, &a);
+  guint days = 0;
+  const gint64 cut = (g_get_real_time() / G_USEC_PER_SEC / 86400 - c->db_pack_after_days) * 86400;
+  const gboolean ok = skim_hd_spotdb_pack(db, cut, &days, &e);
+  skim_hd_spotdb_status(db, &b);
+  if (ok) {
+    printf("%u days packed: %" G_GUINT64_FORMAT " spots in %" G_GUINT64_FORMAT " blocks, %.1f B a spot;"
+           " spots.db %.1f → %.1f MB\n", days, b.packed_spots, b.blocks,
+           b.packed_spots ? (double)b.packed_bytes / (double)b.packed_spots : 0.0, a.bytes / 1e6, b.bytes / 1e6);
+  } else {
+    g_printerr("db: %s\n", e->message);
+  }
+  skim_hd_spotdb_status_clear(&a);
+  skim_hd_spotdb_status_clear(&b);
+  skim_hd_spotdb_free(db);
+  return ok ? 0 : 1;
+}
+
 /* --db-import FILE…: spots of before into [db] (the service may run beside:
  * SQLite takes one writer at a time and waits for the other). */
 static int db_import_cli(const SkimHdConfig *c, char **files) {
@@ -4739,6 +4794,8 @@ int main(int argc, char **argv) {
   char *cfg = NULL;
   gboolean list_switches = FALSE, check_config = FALSE, fetch_model = FALSE;
   char **db_import = NULL;
+  gboolean db_pack = FALSE;
+  char *db_export = NULL;
   gboolean install_service = FALSE, uninstall_service = FALSE, find_radios = FALSE;
   gboolean find_spotters = FALSE, version = FALSE, set_password = FALSE;
   char *rp_cmd = NULL;
@@ -4758,6 +4815,11 @@ int main(int argc, char **argv) {
     { "feed-gate-mode", 0, 0, G_OPTION_ARG_STRING, &h->cli_gate_mode,
       "off | shadow (default: score and report) | on (hold back the spots "
       "below the threshold); overrides the config", "MODE" },
+    { "db-pack", 0, 0, G_OPTION_ARG_NONE, &db_pack,
+      "Pack the [db] days older than pack_after_days now (the service does it by itself) and exit", NULL },
+    { "db-export", 0, 0, G_OPTION_ARG_STRING, &db_export,
+      "Write the [db] spots of FROM..TO (YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD, UTC; packed days too) to stdout as TSV and exit",
+      "DAYS" },
     { "db-import", 0, 0, G_OPTION_ARG_FILENAME_ARRAY, &db_import,
       "Read spots from FILE (an [archive] day file or spots.tsv) into [db] and exit; repeat it for more",
       "FILE" },
@@ -4867,6 +4929,8 @@ int main(int argc, char **argv) {
   }
   if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over); }
   if (db_import) { return db_import_cli(c, db_import); }
+  if (db_pack) { return db_pack_cli(c); }
+  if (db_export) { return db_export_cli(c, db_export); }
   if (h->console_s < 0) {
     h->console_s = skim_hd_service_under_systemd() ? 0 : c->console_s >= 0 ? c->console_s : 10;
   }
@@ -5072,7 +5136,7 @@ int main(int argc, char **argv) {
   if (c->db_dir) {
     GError *derr = NULL;
     const SkimHdSpotDbOpts dbo = { c->db_keep_days, c->db_analysis, c->db_keep_analysis_days,
-                                   SKIMMER_VERSION SKIMMER_BUILD };
+                                   SKIMMER_VERSION SKIMMER_BUILD, c->db_pack_after_days };
     h->db_offline = -1;
     h->spotdb = skim_hd_spotdb_open(c->db_dir, &dbo, &derr);
     if (h->spotdb) {

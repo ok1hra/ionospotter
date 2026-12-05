@@ -245,6 +245,73 @@ int main(int argc, char **argv) {
   skim_hd_dbq_free(pub);
   skim_hd_dbq_free(mgr);
 
+  printf("packed days: the same answers\n");
+  {
+    char *pdir = g_build_filename(dir, "pack", NULL);
+    const SkimHdSpotDbOpts po = { .analysis = TRUE, .version = "test" };
+    SkimHdSpotDb *pdb = skim_hd_spotdb_open(pdir, &po, &e);
+    const gint64 d0 = now / 86400 - 6;
+    for (guint d = 0; d < 6; d++) {
+      for (guint i = 0; i < 400; i++) {
+        SkimHdSpot s;
+        memset(&s, 0, sizeof(s));
+        s.t = (d0 + d) * 86400 + 3600 + (gint64)((i * 7919) % 80000);   /* not in time order */
+        g_snprintf(s.call, sizeof(s.call), "%s%u", i % 3 ? "OK1B" : "SP9C", (i * 13 + d) % 40);
+        g_strlcpy(s.mode, i % 4 ? "CW" : "FT8", sizeof(s.mode));
+        s.freq_hz = (i % 2 ? 7010000 : 14010000) + i * 3;
+        s.snr_db = (i % 9 == 0) ? NAN : (int)(i % 30) - 5;
+        s.speed = i % 4 ? 22 : 0;
+        if (i % 6 == 0) { s.phased = TRUE; s.phase_db = 1.5; s.phase_a_db = 2; s.ab_db = -1; s.share_a = 0.3; }
+        s.nocq = i % 23 == 0;
+        if (!(i % 4)) { g_strlcpy(s.msg, "CQ PACK", sizeof(s.msg)); }
+        skim_hd_spotdb_add(pdb, &s, i % 2 ? "40m" : "20m", NULL);
+      }
+    }
+    skim_hd_spotdb_flush(pdb, &e);
+    SkimHdDbq *pq = skim_hd_dbq_new(exe, pdir, FALSE), *mq = skim_hd_dbq_new(exe, pdir, TRUE);
+    const char *qs[] = {
+      "SEARCH call=OK1B* limit=200", "SEARCH call=OK1B7", "SEARCH call=SP9C1 mode=FT8",
+      "SEARCH band=40m mode=CW limit=200", "SEARCH call=OK1B* snr_min=10 limit=200", "SEARCH call=OK1* phased=1 limit=200",
+      "SEARCH call=OK1B* nocq=1 limit=200", "SEARCH limit=37", "CALL call=OK1B3", "CALL call=SP9C0",
+      "COUNTS", "COUNTS band=40m mode=CW", "COUNTS mode=FT8", NULL };
+    char *before[16] = { 0 };
+    for (guint k = 0; qs[k]; k++) { before[k] = ask(pq, qs[k]); }
+    /* a page boundary deep in the old days */
+    char *pg1 = ask(pq, "SEARCH call=OK1B* limit=150");
+    const char *last = g_strrstr(pg1, "],[");
+    gint64 lt = 0, lid = 0;
+    if (last) { lid = g_ascii_strtoll(last + 3, NULL, 10); const char *c = strchr(last + 3, ','); if (c) lt = g_ascii_strtoll(c + 1, NULL, 10); }
+    char *pl = g_strdup_printf("SEARCH call=OK1B* limit=100 before_t=%" G_GINT64_FORMAT " before_id=%" G_GINT64_FORMAT, lt, lid);
+    char *page_before = ask(pq, pl);
+    char *sid = g_strdup_printf("SPOT id=%u", 5);
+    char *spot_before = ask(mq, sid);
+    guint days = 0;
+    check("pack 4 of the 6 days while the helpers run", skim_hd_spotdb_pack(pdb, (now / 86400 - 2) * 86400, &days, &e) && days == 4);
+    char *info = ask(pq, "INFO");
+    check("INFO: the packed part (blocks, spots, bytes, bytes a spot)",
+          has(info, "\"packed\":{\"blocks\":") && has(info, "\"spots\":1600") && has(info, "\"live_spots\":800"));
+    g_free(info);
+    guint same = 0, n = 0;
+    for (guint k = 0; qs[k]; k++, n++) {
+      char *after = ask(pq, qs[k]);
+      if (strcmp(before[k], after) == 0) { same++; }
+      else { printf("    differs: %s\n      before %.300s\n      after  %.300s\n", qs[k], before[k], after); }
+      g_free(after);
+      g_free(before[k]);
+    }
+    check("every search, call history and count answers the same after packing", same == n);
+    char *page_after = ask(pq, pl);
+    if (strcmp(page_before, page_after)) { printf("    %s\n    before %.200s\n    after  %.200s\n", pl, page_before, page_after); }
+    check("a page across the packed days the same", strcmp(page_before, page_after) == 0 && has(page_after, "\"OK1B"));
+    char *spot_after = ask(mq, sid);
+    check("SPOT of a packed spot: the same row", strcmp(spot_before, spot_after) == 0 && has(spot_after, "\"spot\":[[5,"));
+    g_free(pg1); g_free(pl); g_free(page_before); g_free(page_after); g_free(sid); g_free(spot_before); g_free(spot_after);
+    skim_hd_dbq_free(pq);
+    skim_hd_dbq_free(mq);
+    skim_hd_spotdb_free(pdb);
+    g_free(pdir);
+  }
+
   printf("the sandbox\n");
   {
     int sig = 0;

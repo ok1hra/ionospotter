@@ -12,6 +12,10 @@
  *         share_a ‰, msg)
  *   calls(id, call)   dict(id, kind, name)   hourly(hour, band_id, mode_id, …)
  *   meta(k, v)        — n_spots, n_calls, oldest_t: the totals (each flush)
+ *   blocks(id, day, band_id, mode_id, n, t0, t1, id0, id1, raw, z)
+ *   block_calls(call_id, block_id) — the days older than
+ *            pack_after_days, packed (spotpack.h): a block a UTC day × band
+ *            × mode; a call's blocks found by block_calls
  *
  * A spot goes into a queue from any thread and never waits for the disk: the
  * writer's own thread ("skim-db") takes the queue in one transaction every
@@ -47,6 +51,7 @@
 #pragma once
 
 #include <glib.h>
+#include <stdio.h>
 
 #include "spotlog.h"
 
@@ -75,6 +80,7 @@ typedef struct {
   gboolean    analysis;            /* analysis.db beside                       */
   guint       keep_analysis_days;  /* its rows older leave; 0 = for good       */
   const char *version;             /* this build's, for sessions               */
+  guint       pack_after_days;     /* days older than this are packed (spotpack.h); 0 = never */
 } SkimHdSpotDbOpts;
 
 /* What the decoder knew of a spot (analysis.db spot_ctx); NAN / 0 = not known. */
@@ -109,6 +115,18 @@ void skim_hd_spotdb_config(SkimHdSpotDb *db, const char *origin, const char *tex
  * (comments and blank lines are no change). */
 char *skim_hd_spotdb_config_diff(const char *before, const char *now);
 
+/* Pack every day before before_t now (gates, the CLI; the writer packs
+ * the days older than pack_after_days by itself): one block a UTC day ×
+ * band × mode, the rows gone. *days: how many days were packed. */
+gboolean skim_hd_spotdb_pack(SkimHdSpotDb *db, gint64 before_t, guint *days, GError **error);
+
+/* Every spot from `from` to `to` (unix s, inclusive), live and packed, as
+ * TSV to out, day by day in time order (for analysis by hand: the packed
+ * days are not rows SQL sees):
+ *   # id  time_utc  khz  call  mode  band  snr_db  speed  source  flags  phase_db  phase_a_db  ab_db  share_a  msg
+ * Its own read-only connection; any time. *n: spots written. */
+gboolean skim_hd_spotdb_export(const char *dir, gint64 from, gint64 to, FILE *out, guint64 *n, GError **error);
+
 /* Write what is queued now, on the caller's thread (gates; the writer does
  * it by itself). */
 gboolean skim_hd_spotdb_flush(SkimHdSpotDb *db, GError **error);
@@ -122,6 +140,7 @@ typedef struct {
   guint64 bytes;           /* the file + its WAL                              */
   guint64 analysis_bytes;  /* analysis.db + its WAL (0 = none)                */
   guint64 ctx_rows, events, configs;   /* analysis.db's rows (each recount)  */
+  guint64 packed_spots, blocks, packed_bytes;   /* the packed days (each recount) */
   char   *error;           /* the last write's, NULL = fine                   */
 } SkimHdSpotDbStatus;
 

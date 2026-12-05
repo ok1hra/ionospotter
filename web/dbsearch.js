@@ -239,6 +239,15 @@ const Dbs = (() => {
             (ratio >= 1 ? `${fmt(ratio, 1)}× smaller, the indexes included` : `${fmt(1 / ratio, 1)}× more: the indexes that make every search quick`) : '') +
       row('growth', perDay ? `${fmt(perDay)} spots a day` : '–',
           perDay && i.bytes_per_spot ? `≈ ${bytes(perDay * i.bytes_per_spot)} a day, ${bytes(perDay * i.bytes_per_spot * 365)} a year` : '') +
+      (i.packed && i.packed.spots ? (() => {
+        const p = i.packed;
+        const live = i.live_spots ? Math.max(0, (i.bytes || 0) - p.bytes - p.call_rows * 9) / i.live_spots : null;
+        const packed = (p.bytes + p.call_rows * 9) / p.spots;
+        return row('packed days', `${fmt(p.spots)} spots`, `${fmt(p.blocks)} blocks (a UTC day × band × mode) · ${bytes(p.bytes)}`) +
+          row('compression', live ? `${fmt(live / packed, 1)}×` : p.bytes ? `zlib ${fmt(p.raw_bytes / p.bytes, 1)}×` : '–',
+              `a packed spot ${fmt(packed, 1)} B with its call index, a live one ${live ? fmt(live, 1) : '–'} B; ` +
+              `zlib took the columns ${bytes(p.raw_bytes)} → ${bytes(p.bytes)}`);
+      })() : row('packed days', '–', 'none yet: a day is packed once it is older than [db] pack_after_days')) +
       row('hourly aggregate', fmt(i.hourly_rows), 'kept for good, for the long statistics') +
       (a ? row('analysis.db', bytes(a.bytes + a.wal_bytes),
                `${fmt(a.spot_ctx)} spot contexts · ${fmt(a.events)} events · ${fmt(a.configs)} configs · ${fmt(a.sessions)} starts · ${fmt(a.phase_states)} phasing states`) +

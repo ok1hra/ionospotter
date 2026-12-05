@@ -48,10 +48,9 @@ indexes: spots(t), spots(call_id, t), spots(band_id, mode_id, t)
 - Small integers — and still, measured (2026-12-05, 60 000 spots in time
   order, `dbstat`): the table 36 B a spot, its three indexes 49 B
   (spots_bm 18, spots_call 17, spots_t 14), hourly 6 B — **~92 B a spot**,
-  where the gzip archive takes 13 B and its text line 54 B. 50–100 thousand
-  spots a day ≈ 1.7–3.4 GB a year. Rows do not compress in stock SQLite;
-  the closed months packed into blocks (phase 5) is the way to "ideálně
-  komprimovaně" — Statistics → The spot database shows the numbers live.
+  where the gzip archive takes 13 B and its text line 54 B. Rows do not
+  compress in stock SQLite: hence the packed days (below) — Statistics →
+  The spot database shows the numbers live.
 - `hourly` stays when `keep_days` lets old spots go: the long statistics
   never need the rows. Distinct calls a period are counted from the rows
   (the `spots_call` index), not kept per hour — that table would be as big
@@ -59,6 +58,51 @@ indexes: spots(t), spots(call_id, t), spots(band_id, mode_id, t)
 - The totals the page shows come from `meta`, never a `count(*)` on demand.
 - Every spot goes in, whatever `[feed] archive` routes — the archive is a
   file for people, the database is the record.
+
+## Packed days
+
+A day older than `[db] pack_after_days` (90; 0 = never) leaves the
+`spots` table for **blocks**: one a UTC day × band × mode
+(`src/headless/spotpack.c`, plain C + zlib, shared by the writer, the
+helper and `--db-export`).
+
+```
+blocks(id, day, band_id, mode_id, n, t0, t1, id0, id1, raw, z)
+block_calls(call_id, block_id)      PRIMARY KEY(call_id, block_id), WITHOUT ROWID
+```
+
+- A block: "SKP1", n, then zlib (level 9) of the columns one after the
+  other — id and t as deltas (rows sorted by t, id), call, frequency
+  (delta), source, flags, then SNR, speed, Φ, Φ_A, B−A, A's share as
+  nullable zig-zag varints, the messages length-prefixed. Band and mode
+  are the block's. A spot keeps its id, so analysis.db's spot_ctx still
+  points at it.
+- `block_calls` finds a call's blocks — the pair only. Measured on 600 000
+  spots over 16 days (20 000 calls, Zipf, CW/RTTY/FT8/FT4/JS8, 9 bands):
+  live 53.6 MB (89 B a spot) → packed 10.5 MB (**17.6 B a spot**: blocks
+  8.1 B, block_calls 6.8 B, hourly and the calls' dictionary the rest);
+  the gzip text archive of the same spots 13.4 B. An earlier block_calls
+  with n, t1 and an index by block took 28 B a spot — they went.
+- The writer packs on its own thread: a look every 10 min, a backlog in
+  rounds of 1.5 s, one transaction a day (blocks in, rows out), then
+  `PRAGMA incremental_vacuum` (a new file is `auto_vacuum=INCREMENTAL`) —
+  the file shrinks. `--db-pack` does it at once.
+- The helper reads both: SEARCH takes the live rows by SQL, then the
+  blocks newest first (by call through block_calls, by band/mode/time
+  from `blocks`), filters the rows in C and stops once the page is full
+  and no older block can hold a newer row; CALL sums a call's rows from
+  both; SPOT finds a packed spot by its block's id span; COUNTS' calls
+  count a packed day whole (a day's edge, not a second's). Gate `dbq`:
+  every answer the same before and after packing. 600 000 packed spots:
+  a call's search 6 ms, OK1* 25 ms, a call's whole history 79 ms (with
+  the helper's start).
+- An import of spots already packed adds nothing (the day's blocks of
+  that call are unpacked and compared); `keep_days` lets old blocks go.
+- **For analysis by hand** the packed days are not rows SQL sees:
+  `ionospotter --db-export 2026-11-01..2026-11-30 > spots.tsv` writes
+  every spot of the days, live and packed, in time order (id, time, kHz,
+  call, mode, band, SNR, speed, source, flags, Φ, Φ_A, B−A, A's share ‰,
+  message) — the gate checks it reproduces the rows.
 
 ## analysis.db
 
@@ -153,5 +197,5 @@ for the other writer; its totals catch up within 10 min).
 ## Config
 
 `[db] enabled` (default true), `dir` (empty = the state dir's `db/`),
-`keep_days` (0 = for good), `analysis` (default true),
-`keep_analysis_days` (365, 0 = for good).
+`keep_days` (0 = for good), `pack_after_days` (90, 0 = never),
+`analysis` (default true), `keep_analysis_days` (365, 0 = for good).

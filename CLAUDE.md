@@ -792,7 +792,13 @@ here; what was done and why is in git.
   around the feed call, no line changes), sessions, the config at each
   start/live save with its diff, events (phasing's as the datalog's, `digi`
   of phased bands, `pause` + why, `offline`), phase_state once a minute
-  (zlib). Gates `spotdb`, `headless-mock`.
+  (zlib). Days older than `[db] pack_after_days` (90) are packed into
+  blocks a UTC day × band × mode (`spotpack.c`: columnar, deltas,
+  varints, zlib; `block_calls` finds a call's blocks): 600 k spots 89 →
+  17.6 B a spot (gzip text 13.4); the helper merges live rows and blocks
+  (gate `dbq`: the same answers before and after packing); `--db-pack`,
+  `--db-export DAYS` (TSV, packed days too — they are not rows SQL sees).
+  Gates `spotdb`, `dbq`, `headless-mock`.
 - **Data for development** (`[datalog]`, 2026-12-04, Dan; default off;
   `src/headless/datalog.c`, Settings → System, advanced): a session dir a start under
   `dir` — meta.jsonl (start: config text, bands; status.json a minute),

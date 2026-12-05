@@ -13,6 +13,7 @@
  */
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <signal.h>
 #include <sqlite3.h>
@@ -22,6 +23,7 @@
 #include <unistd.h>
 
 #include "headless/spotdb.h"
+#include "headless/spotpack.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -276,6 +278,152 @@ int main(void) {
           q1(ipath, "SELECT phase_db FROM spots WHERE phase_db IS NOT NULL") == 15 &&
           q1(ipath, "SELECT count(*) FROM spots WHERE msg='CQ F5XX JN18'") == 1);
     g_free(tsv); g_free(ipath); g_free(idir); g_free(gz); g_free(arch);
+  }
+
+  printf("packed days\n");
+  {
+    char *pdir = g_build_filename(dir, "pack", NULL);
+    char *pp = g_build_filename(pdir, "spots.db", NULL);
+    GError *e = NULL;
+    const SkimHdSpotDbOpts o = { .version = "test" };
+    SkimHdSpotDb *db = skim_hd_spotdb_open(pdir, &o, &e);
+    /* 10 days back, 3000 spots a day, two bands, three modes, phasing, messages */
+    const gint64 day0 = now / 86400 - 10;
+    static const char *const MODES[] = { "CW", "FT8", "RTTY" };
+    for (guint d = 0; d < 10; d++) {
+      for (guint i = 0; i < 3000; i++) {
+        SkimHdSpot s;
+        memset(&s, 0, sizeof(s));
+        s.t = (day0 + d) * 86400 + i * 28;
+        g_snprintf(s.call, sizeof(s.call), "%s%u", i % 2 ? "OK1P" : "W1P", (i * 7 + d) % 300);
+        g_strlcpy(s.mode, MODES[i % 3], sizeof(s.mode));
+        s.freq_hz = (i % 4 < 2 ? 7000000 : 14000000) + (i * 37) % 30000;
+        s.snr_db = (i % 11 == 0) ? NAN : -20 + (int)(i % 50);
+        s.speed = i % 3 == 0 ? 20 + i % 15 : 0;
+        if (i % 5 == 0) { s.phased = TRUE; s.phase_db = 0.1 * (i % 40) - 2; s.phase_a_db = 1.2; s.ab_db = -3.3; s.share_a = 0.4; }
+        s.nocq = i % 17 == 0;
+        if (i % 3 == 1) { g_snprintf(s.msg, sizeof(s.msg), "CQ %s JO60", s.call); }
+        skim_hd_spotdb_add(db, &s, i % 4 < 2 ? "40m" : "20m", NULL);
+      }
+    }
+    skim_hd_spotdb_flush(db, &e);
+    const gint64 live_bytes = q1(pp, "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()");
+    /* a fingerprint of every row's every column */
+    static const char *const FP =
+      "SELECT sum(id*3 + t*5 + call_id*7 + freq*11 + band_id*13 + mode_id*17 + src_id*19 + flags*23"
+      " + coalesce(snr,-77)*29 + coalesce(speed,-77)*31 + coalesce(phase_db,-77)*37 + coalesce(phase_a_db,-77)*41"
+      " + coalesce(ab_db,-77)*43 + coalesce(share_a,-77)*47 + coalesce(length(msg),-1)*53) FROM spots";
+    const gint64 fp = q1(pp, FP);
+    const gint64 hourly = q1(pp, "SELECT sum(n_spots) FROM hourly");
+    guint days = 0;
+    check("pack the days before 3 days ago", skim_hd_spotdb_pack(db, (now / 86400 - 3) * 86400, &days, &e) && days == 7);
+    if (e) { printf("    %s\n", e->message); g_clear_error(&e); }
+    SkimHdSpotDbStatus stt;
+    skim_hd_spotdb_status(db, &stt);
+    check("the totals keep every spot", stt.spots == 30000 && stt.packed_spots == 21000 && stt.blocks == 7 * 6);
+    skim_hd_spotdb_status_clear(&stt);
+    check("the packed days' rows left the table", q1(pp, "SELECT count(*) FROM spots") == 9000);
+    check("a block a day × band × mode, its calls indexed",
+          q1(pp, "SELECT count(*) FROM blocks") == 42 && q1(pp, "SELECT count(*) FROM block_calls") == q1(pp, "SELECT count(*) FROM (SELECT DISTINCT b.id FROM blocks b) x JOIN block_calls bc ON bc.block_id=x.id"));
+    check("hourly untouched", q1(pp, "SELECT sum(n_spots) FROM hourly") == hourly);
+    /* unpacked again: the same rows, column for column */
+    sqlite3 *x;
+    sqlite3_open(pp, &x);
+    sqlite3_stmt *st;
+    sqlite3_prepare_v2(x, "SELECT band_id, mode_id, z FROM blocks", -1, &st, NULL);
+    gint64 fp2 = q1(pp, FP), zbytes = 0;
+    gboolean sorted = TRUE;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+      size_t n = 0;
+      SkimPackRow *r = skim_unpack(sqlite3_column_blob(st, 2), (size_t)sqlite3_column_bytes(st, 2), 1000000, &n);
+      zbytes += sqlite3_column_bytes(st, 2);
+      if (!r) { printf("    a block did not unpack (%d B)\n", sqlite3_column_bytes(st, 2)); }
+      const gint64 band = sqlite3_column_int64(st, 0), mode = sqlite3_column_int64(st, 1);
+      for (size_t i = 0; r && i < n; i++) {
+#define NUL(v) ((v) == SKIM_PACK_NULL ? -77 : (v))
+        fp2 += r[i].id * 3 + r[i].t * 5 + r[i].call_id * 7 + r[i].freq * 11 + band * 13 + mode * 17 + r[i].src_id * 19 +
+               r[i].flags * 23 + NUL(r[i].snr) * 29 + NUL(r[i].speed) * 31 + NUL(r[i].phase_db) * 37 +
+               NUL(r[i].phase_a_db) * 41 + NUL(r[i].ab_db) * 43 + NUL(r[i].share_a) * 47 +
+               (r[i].msg[0] ? (gint64)strlen(r[i].msg) : -1) * 53;
+        if (i && (r[i].t < r[i - 1].t || (r[i].t == r[i - 1].t && r[i].id < r[i - 1].id))) { sorted = FALSE; }
+      }
+      free(r);
+    }
+    sqlite3_finalize(st);
+    sqlite3_close(x);
+    if (fp2 != fp) { printf("    fp %" G_GINT64_FORMAT " fp2 %" G_GINT64_FORMAT " diff %" G_GINT64_FORMAT "\n", fp, fp2, fp2 - fp); }
+    check("unpacked: every column of every row as it was", fp2 == fp);
+    check("a block's rows in time order", sorted);
+    const double bps = (double)zbytes / 21000.0, live = (double)live_bytes / 30000.0;
+    printf("    packed %.1f B a spot (blocks), live %.1f B a spot (table + indexes)\n", bps, live);
+    check("packed: under 12 B a spot, at least 5× smaller than live", bps < 12 && live / bps >= 5);
+    skim_hd_spotdb_free(db);
+    /* the file gave the pages back (auto_vacuum incremental) */
+    const gint64 after = q1(pp, "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()");
+    printf("    the file %" G_GINT64_FORMAT " → %" G_GINT64_FORMAT " B\n", live_bytes, after);
+    check("the file shrank", after < live_bytes * 6 / 10);
+    {
+      char *buf = NULL;
+      size_t blen = 0;
+      FILE *mf = open_memstream(&buf, &blen);
+      guint64 xn = 0;
+      const gboolean xok = skim_hd_spotdb_export(pdir, 0, now + 86400, mf, &xn, &e);
+      fclose(mf);
+      guint lines = 0;
+      for (const char *q = buf; q && *q; q++) { lines += *q == '\n'; }
+      check("export: every spot, live and packed, a line each in time order",
+            xok && xn == 30000 && lines == 30001 && strstr(buf, "\tCQ OK1P") != NULL);
+      free(buf);
+    }
+    /* an import of spots already packed adds nothing */
+    char *arch = g_build_filename(dir, "packed-day.tsv", NULL);
+    GString *t = g_string_new("# time_utc\tkhz\tcall\tmode\tsnr_db\tspeed\tband\tsource\n");
+    sqlite3_open(pp, &x);
+    sqlite3_prepare_v2(x, "SELECT b.z, d.name, m.name FROM blocks b JOIN dict d ON d.id=b.band_id JOIN dict m ON m.id=b.mode_id"
+                          " ORDER BY b.id LIMIT 1", -1, &st, NULL);
+    guint want = 0;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+      size_t n = 0;
+      SkimPackRow *r = skim_unpack(sqlite3_column_blob(st, 0), (size_t)sqlite3_column_bytes(st, 0), 1000000, &n);
+      for (size_t i = 0; r && i < n && i < 50; i++) {
+        sqlite3_stmt *cs;
+        sqlite3_prepare_v2(x, "SELECT call FROM calls WHERE id=?", -1, &cs, NULL);
+        sqlite3_bind_int64(cs, 1, r[i].call_id);
+        sqlite3_step(cs);
+        GDateTime *dt = g_date_time_new_from_unix_utc(r[i].t);
+        char *w = g_date_time_format(dt, "%Y-%m-%d %H:%M:%S");
+        char khz[32];
+        g_ascii_formatd(khz, sizeof(khz), "%.3f", r[i].freq / 1000.0);
+        g_string_append_printf(t, "%s\t%s\t%s\t%s\t0\t0\t%s\tlocal\n", w, khz, sqlite3_column_text(cs, 0),
+                               sqlite3_column_text(st, 2), sqlite3_column_text(st, 1));
+        want++;
+        g_free(w);
+        g_date_time_unref(dt);
+        sqlite3_finalize(cs);
+      }
+      free(r);
+    }
+    sqlite3_finalize(st);
+    sqlite3_close(x);
+    g_file_set_contents(arch, t->str, -1, NULL);
+    g_string_free(t, TRUE);
+    guint64 a = 0, sk = 0;
+    check("an import of packed spots: none added again", skim_hd_spotdb_import(pdir, arch, &a, &sk, &e) && a == 0 && sk == want && want == 50);
+    if (e) { printf("    %s\n", e->message); g_clear_error(&e); }
+    printf("    (%" G_GUINT64_FORMAT " added, %" G_GUINT64_FORMAT " already there)\n", a, sk);
+    /* keep_days lets the packed days go too */
+    const SkimHdSpotDbOpts ok5 = { .keep_days = 5, .version = "test" };
+    db = skim_hd_spotdb_open(pdir, &ok5, &e);
+    skim_hd_spotdb_free(db);
+    check("keep_days: the old blocks and their calls gone",
+          q1(pp, "SELECT count(*) FROM blocks WHERE day < strftime('%s','now')/86400 - 5") == 0 &&
+          q1(pp, "SELECT count(*) FROM block_calls WHERE block_id NOT IN (SELECT id FROM blocks)") == 0 &&
+          q1(pp, "SELECT count(*) FROM blocks") > 0);
+    /* damaged blocks are refused, never read past their end */
+    unsigned char junk[64] = "SKP1\x05garbage";
+    size_t n = 1;
+    check("a damaged block is refused", skim_unpack(junk, sizeof(junk), 1000, &n) == NULL && n == 0);
+    g_free(arch); g_free(pp); g_free(pdir);
   }
 
   printf("a writer killed mid-way\n");
