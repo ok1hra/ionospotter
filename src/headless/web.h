@@ -101,6 +101,26 @@ typedef char *(*SkimHdWebGet)(GHashTable *query, SkimHdWebWho who, guint *status
                               const char **type, gpointer user);
 typedef char *(*SkimHdWebPost)(GHashTable *form, guint *status, gpointer user);
 
+/* An answer given later, from any thread (the spot database's questions run
+ * in its helper, never on the main loop): the hook keeps the token and
+ * hands it back to skim_hd_web_defer_done exactly once, body taken
+ * (application/json). */
+typedef struct _SkimHdWebDefer SkimHdWebDefer;
+void skim_hd_web_defer_done(SkimHdWebDefer *d, guint status, char *body);
+
+/* GET /api/db/<what> (docs/SPOTDB.md): what is one of counts, search, call,
+ * stats, info — and for a signed-in manager only (refused here before the
+ * hook) spot, config, configs, events, candidates. The visitor gate, the seats and the
+ * database's own limits (SKIM_HD_WEB_DB_*: a minute's questions and those
+ * at once, an address; a minute's in all from outside) come first. */
+typedef void (*SkimHdWebDb)(const char *what, GHashTable *query, SkimHdWebWho who, SkimHdWebDefer *d,
+                            gpointer user);
+#define SKIM_HD_WEB_DB_PUBLIC_MIN   20     /* from outside: an address a minute   */
+#define SKIM_HD_WEB_DB_PUBLIC_ALL   240    /* from outside: all of them a minute  */
+#define SKIM_HD_WEB_DB_LOCAL_MIN    240    /* the LAN: an address a minute        */
+#define SKIM_HD_WEB_DB_AT_ONCE      1      /* from outside: at once an address    */
+#define SKIM_HD_WEB_DB_AT_ONCE_HOME 4      /* the LAN, a manager                  */
+
 typedef struct {
   SkimHdWebGet  status, stats, log, config, spotters, spots, skimsrv, wspr, ft8, js8, jtty, update,
                 redpitaya, phase, phase_hist, ppm, radios, goodcalls, voacap, speedtest;
@@ -111,6 +131,7 @@ typedef struct {
    * own reference */
   void        (*waterfall)(SoupWebsocketConnection *conn, const char *peer, const char *visitor,
                            gpointer user);
+  SkimHdWebDb   db;                    /* NULL: /api/db/ is 404               */
   gpointer      user;
 } SkimHdWebHooks;
 

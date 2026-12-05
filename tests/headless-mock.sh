@@ -57,6 +57,8 @@ http_port=$HTTP
 enabled=true
 [js8]
 enabled=true
+[db]
+candidates=true
 [link]
 origins=https://log.example.org HTTP://192.168.1.20:8080/
 app=http://app.example.net:8073/log/index.html
@@ -335,11 +337,46 @@ wp=$(for _ in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' -H "Origin
 rp=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $U" -d 'action=login&password=gate-secret' "$U/api/manager")
 [[ $wp == "403 403 403 403 403 429 " && $rp == 429 ]]; check "manager: five wrong passwords a minute, then 429 ($wp$rp)" $?
 
+# [db] through the sandboxed helper (ionospotter-dbq): the LAN may search, the
+# manager's questions need the manager
+sleep 2.5                                    # the writer's next transaction
+dc=$(curl -s "$M/api/db/counts")
+ds=$(curl -s "$M/api/db/search?call=ok1mck")
+d4=$(curl -s -o /dev/null -w '%{http_code}' "$M/api/db/search?call=*")
+dp=$(curl -s -o /dev/null -w '%{http_code}' "$M/api/db/spot?id=1")
+dm=$(curl -s -b "$T/jar" -H 'Sec-Fetch-Site: same-origin' "$M/api/db/spot?id=1")
+dn=$(curl -s -o /dev/null -w '%{http_code}' "$M/api/db/drop")
+di=$(curl -s "$M/api/db/info")
+[[ $dc == '{"ok":true,"spots":'* && $ds == *'"OK1MCK"'* && $d4 == 400 && $dp == 403 &&
+   $dm == '{"ok":true,'*'"spot":[['* && $dn == 404 && $di == *'"bytes_per_spot":'* ]]
+check "db: /api/db/ — counts, a search by call, * refused (400), a spot's context for the manager only (403), unknown 404" $?
+grep -q "dbq: public, sandbox: limits on" "$T/log" && grep -q "dbq: manager, sandbox: limits on" "$T/log"
+check "log: both query helpers shut in (their sandbox's line)" $?
+
 kill -TERM "$PID"
 rc=0; wait "$PID" || rc=$?
 PID=
 [[ $rc == 0 ]]; check "SIGTERM stops it cleanly (exit 0, got $rc)" $?
 grep -q "stopped" "$T/log"; check "log: stopped" $?
+# [db] (on by default): every spot of the run in the state dir's spots.db,
+# written at the stop; the totals in status.json while it ran
+DB=$T/state/ionospotter/db/spots.db
+dbq() { python3 -I -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True); print(c.execute(sys.argv[2]).fetchone()[0])" "$DB" "$1" 2>/dev/null; }
+[[ $(dbq "SELECT count(*) FROM spots s JOIN calls c ON c.id=s.call_id WHERE c.call='OK1MCK'") -ge 1 &&
+   $(dbq "SELECT count(*) FROM spots s JOIN calls c ON c.id=s.call_id JOIN dict m ON m.id=s.mode_id WHERE c.call='OK1RTY' AND m.name='RTTY'") -ge 1 &&
+   $(dbq "SELECT sum(n_spots) FROM hourly") == $(dbq "SELECT count(*) FROM spots") ]]
+check "db: the run's spots in spots.db (OK1MCK CW, OK1RTY RTTY), the hourly aggregate agrees" $?
+ADB=$T/state/ionospotter/db/analysis.db
+adbq() { python3 -I -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True); c.execute(\"ATTACH 'file:'||?||'?mode=ro' AS a\", (sys.argv[2],)); print(c.execute(sys.argv[3]).fetchone()[0])" "$DB" "$ADB" "$1" 2>/dev/null; }
+[[ $(adbq "SELECT count(*) FROM a.spot_ctx x JOIN spots s ON s.id=x.spot_id JOIN calls c ON c.id=s.call_id JOIN dict e ON e.id=x.engine_id WHERE c.call='OK1MCK' AND e.name LIKE 'cw-%' AND x.score > 0") -ge 1 &&
+   $(adbq "SELECT diff IS NULL AND origin='start' FROM a.config ORDER BY id LIMIT 1") == 1 &&
+   $(adbq "SELECT count(*) FROM a.sessions WHERE t_end IS NULL OR version = ''") == 0 ]]
+check "db: analysis.db — OK1MCK's context (its CW engine, score), the first start's config, every session ended" $?
+[[ $(py 'd["db"]["spots"] >= 0, d["db"]["path"].endswith("/spots.db"), d["db"]["error"]') == "True True None" ]]
+check "status: db — its totals, its file, no error" $?
+[[ $(py 'd["db"]["candidates"] >= 0 and d["db"]["cand_folded"] >= 0') == True &&
+   $(adbq "SELECT count(*) FROM a.sqlite_master WHERE name='candidates'") == 1 ]]
+check "db: [db] candidates — counted in status.json, the table there" $?
 
 # settings_from that does not hold this machine: read-only
 H2=$((HTTP + 1))

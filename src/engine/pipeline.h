@@ -259,6 +259,18 @@ void skim_pipeline_set_feed_cb(SkimPipeline *p, SkimPipelineFeedCb cb, gpointer 
  * (callev.h, turned on by setting this). The operator's filter applies.
  * Set before skim_pipeline_start. Engine thread; st->cq is FALSE. */
 void skim_pipeline_set_heard_cb(SkimPipeline *p, SkimPipelineFeedCb cb, gpointer user);
+
+/* A candidate that did not become a spot, and why (the spot database's
+ * analysis, [db] candidates): the evidence extractor's reasons (callev.h
+ * skim_callev_set_reject), "filter" (the operator's [filter] turned it
+ * down), "gate" (the learned gate held the line back, a = its p × 100),
+ * "rbn-gate" (held, then its record no longer passed the RBN gate), "held"
+ * (still held when its record left the table). Only reported — the lines,
+ * the station table and the gates are byte for byte the same with or
+ * without it. Engine thread. Set before skim_pipeline_start. */
+typedef void (*SkimPipelineRejectCb)(const char *call, const char *mode, double freq_hz, const char *why,
+                                     double a, double b, gpointer user);
+void skim_pipeline_set_reject_cb(SkimPipeline *p, SkimPipelineRejectCb cb, gpointer user);
 /* What phasing did for a phased band's station (the spot tap's numbers);
  * FALSE when st is NULL or not phased. */
 gboolean skim_pipeline_station_phase(const SkimStation *st, SkimRbnPhase *out);
@@ -277,6 +289,23 @@ void     skim_pipeline_stop(SkimPipeline *p);
  * resolved at skim_pipeline_new from the config, the env override and the
  * DeepCW availability check (About, replay header, logs). */
 const char *skim_pipeline_cw_engine_name(const SkimPipeline *p);
+
+/* What a pipeline knew of the spot its feed sends now — valid only on the
+ * engine thread during the feed's tap (rbn_feed.h), NULL anywhere else:
+ * the station's record (NULL: none), the learned gate's p (NAN without a
+ * gate), the engine (as skim_pipeline_cw_engine_name) and the extractor
+ * ("balanced" …, "text" for the text extractor). It never changes a line —
+ * the spot database's context (headless/spotdb.h). */
+typedef struct {
+  const SkimStation *st;
+  double             gate_p;
+  const char        *engine;
+  const char        *extractor;
+  const char        *band;
+} SkimPipelineSpotCtx;
+const SkimPipelineSpotCtx *skim_pipeline_spot_ctx(void);
+/* The extractor in use: a preset's name ("balanced" …) or "text". */
+const char *skim_pipeline_extractor_name(const SkimPipeline *p);
 
 gboolean skim_pipeline_start_offline(SkimPipeline *p, GError **error);
 

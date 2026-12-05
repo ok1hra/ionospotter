@@ -803,6 +803,35 @@ here; what was done and why is in git.
   spot the feed tap sees, a gzip file a UTC day (`YYYYMMDD-spots.gz`, TSV),
   one more gzip member a minute from the main loop; a refused disk keeps
   the lines for the next try.
+- **The spot database** (`[db]`, 2026-12-05, Dan; default on; branch
+  `spotdb`, not on main yet; `src/headless/spotdb.c`, `docs/SPOTDB.md`):
+  every spot `spot_log_add` sees, whatever its route, into
+  `<state>/ionospotter/db/spots.db` — SQLite (the system's libsqlite3,
+  install.sh/AppRun/CI name it), small integer columns, calls/bands/modes/
+  sources in dictionaries, an `hourly` aggregate kept past `keep_days`, the
+  totals in `meta`; a queue from any thread, the `skim-db` thread writes a
+  transaction every 2 s. `--db-import FILE` reads [archive] day files and
+  spots.tsv, a spot once. status.json `db` (its `path` stripped for
+  viewers: `status_public` now drops any `*path` key). Nothing in the web
+  server's process may open it: the page's search goes through the
+  sandboxed `ionospotter-dbq` (`src/dbq_main.c`, Landlock + seccomp,
+  fixed questions; `/api/db/*`, the search field on Status, Statistics →
+  The spot database; WEB-SECURITY.md "The database"). Beside it `analysis.db`
+  (`[db] analysis`, keep_analysis_days 365): spot_ctx (a pipeline's record,
+  gate p, engine, extractor — `skim_pipeline_spot_ctx()`, a thread-local
+  around the feed call, no line changes), sessions, the config at each
+  start/live save with its diff, events (phasing's as the datalog's, `digi`
+  of phased bands, `pause` + why, `offline`), phase_state once a minute
+  (zlib), with `[db] candidates` (off) what was read but not spotted and
+  why (`skim_pipeline_set_reject_cb` + `skim_callev_set_reject`: callev's
+  reasons, filter, gate, rbn-gate, held — only reported, golden
+  unchanged). Days older than `[db] pack_after_days` (90) are packed into
+  blocks a UTC day × band × mode (`spotpack.c`: columnar, deltas,
+  varints, zlib; `block_calls` finds a call's blocks): 600 k spots 89 →
+  17.6 B a spot (gzip text 13.4); the helper merges live rows and blocks
+  (gate `dbq`: the same answers before and after packing); `--db-pack`,
+  `--db-export DAYS` (TSV, packed days too — they are not rows SQL sees).
+  Gates `spotdb`, `dbq`, `headless-mock`.
 - **Data for development** (`[datalog]`, 2026-12-04, Dan; default off;
   `src/headless/datalog.c`, Settings → System, advanced): a session dir a start under
   `dir` — meta.jsonl (start: config text, bands; status.json a minute),

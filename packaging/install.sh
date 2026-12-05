@@ -7,7 +7,7 @@
 #
 # What it does, and nothing else:
 #   1. installs the system libraries the AppImage takes from the system
-#      (GLib, libsoup 3, libcurl, OpenSSL — their security fixes then come
+#      (GLib, libsoup 3, libcurl, OpenSSL, SQLite — their security fixes then come
 #      with apt) and fuse3, minisign, curl, ca-certificates — with sudo;
 #      and voacapl (VOACAP, the propagation prediction on the page) where
 #      the system's apt has it;
@@ -70,7 +70,7 @@ pkg() {
 }
 say "the system's libraries (apt)"
 $SUDO apt-get update -qq
-PKGS=("$(pkg libglib2.0-0)" libsoup-3.0-0 "$(pkg libcurl4)" "$(pkg libssl3)" fuse3 ca-certificates curl)
+PKGS=("$(pkg libglib2.0-0)" libsoup-3.0-0 "$(pkg libcurl4)" "$(pkg libssl3)" libsqlite3-0 fuse3 ca-certificates curl)
 apt-cache show minisign >/dev/null 2>&1 && PKGS+=(minisign)
 apt-cache show voacapl >/dev/null 2>&1 && PKGS+=(voacapl)     # [voacap]: the page's prediction
 echo "    ${PKGS[*]}"

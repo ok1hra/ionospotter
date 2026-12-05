@@ -86,7 +86,7 @@ grown far from it:*
   root — `--install-service` offers to, and the web page reminds you while
   it is too small ([Install](#install)).
 - **An x86_64 Linux machine** with glibc 2.36 or newer and the system's
-  GLib, libsoup 3, libcurl and OpenSSL (the installer puts them in). Debian
+  GLib, libsoup 3, libcurl, OpenSSL and SQLite (the installer puts them in). Debian
   12 and 13 are tested; Debian 13 is the reference.
 
 **Steps**
@@ -94,7 +94,7 @@ grown far from it:*
 1. Install it with the [installer](#install) (Debian, Ubuntu): the system's
    libraries, the AppImage in `~/ionospotter/`, the manager's password, the
    service if you want it. Or by hand: the libraries (`sudo apt install
-   libglib2.0-0t64 libsoup-3.0-0 libcurl4t64 libssl3t64`; on Debian 12
+   libglib2.0-0t64 libsoup-3.0-0 libcurl4t64 libssl3t64 libsqlite3-0`; on Debian 12
    without `t64`), then `ionospotter-*-x86_64.AppImage` from the
    [latest release](https://github.com/ok1hra/ionospotter/releases/latest),
    `chmod +x`.
@@ -137,7 +137,7 @@ grown far from it:*
 **Limits — software**
 
 - **The AppImage is x86_64 only** (glibc ≥ 2.36, the system's GLib,
-  libsoup 3, libcurl and OpenSSL, FUSE or `APPIMAGE_EXTRACT_AND_RUN=1`).
+  libsoup 3, libcurl, OpenSSL and SQLite, FUSE or `APPIMAGE_EXTRACT_AND_RUN=1`).
   Other architectures, such as a Raspberry Pi, can only build from source,
   untested.
 - **No GUI.** It has a web page and a console table. Settings can be

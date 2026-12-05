@@ -65,6 +65,8 @@
 #include <unistd.h>
 
 #include "headless/archive.h"
+#include "headless/spotdb.h"
+#include "headless/dbq.h"
 #include "headless/datalog.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
@@ -231,6 +233,9 @@ typedef struct {
   guint         dl_nman, dl_ngrp;
   guint8       *dl_grp;        /* per noise group: bit 0 reference B, bit 1 its null on */
   GArray       *dl_guard;      /* double: the guarded channels' Hz             */
+  /* [db] analysis: why each decoder was paused at the last look (main loop) */
+  const char   *db_why[M_N];
+  gboolean      db_why_init;
 } Band;
 
 typedef struct {
@@ -310,6 +315,9 @@ typedef struct {
   SkimHdWeb      *web;         /* the page (its seats: [access])               */
   SkimHdManager  *mgr;         /* the manager's password (manager.h)          */
   SkimHdArchive *archive;      /* [archive]: every spot, a file a day; NULL   */
+  SkimHdSpotDb  *spotdb;       /* [db]: every spot in SQLite; NULL            */
+  SkimHdDbq     *dbq_pub, *dbq_mgr;   /* its query helpers (the page's search); NULL */
+  int            db_offline;   /* [db] events: the receiver's state seen (-1 = not yet) */
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
@@ -1705,6 +1713,7 @@ static char *web_phase_post(GHashTable *form, guint *st, gpointer user) {
         if (strcmp(out, text) != 0 && !skim_hd_config_save(h->cfg_path, out, &bak, &err)) {
           body = json_error(st, 500, err->message);
         } else {
+          skim_hd_spotdb_config(h->spotdb, "live", out);   /* [db] analysis: the config's history */
           /* the fixed weight and the memories only: the mode stays [phase]
            * mode's, the panel's choice lasts while the band is watched
            * (Dan, 2026-12-05: a saved mode outlived the global one) */
@@ -2053,6 +2062,28 @@ static void status_build(Hd *h, gboolean print) {
     g_free(adir); g_free(today); g_free(aerr);
   } else {
     g_string_append(json, c_archive_wanted(h) ? "{\"error\":\"the directory could not be used — see the log\"}" : "null");
+  }
+  g_string_append(json, ",\"db\":");
+  if (h->spotdb) {                             /* [db]: the totals (path: a manager's only) */
+    SkimHdSpotDbStatus st;
+    skim_hd_spotdb_status(h->spotdb, &st);
+    g_string_append(json, "{\"path\":");
+    json_opt_str(json, st.path);
+    g_string_append_printf(json, ",\"spots\":%" G_GUINT64_FORMAT ",\"calls\":%" G_GUINT64_FORMAT
+                           ",\"oldest_t\":%" G_GINT64_FORMAT ",\"bytes\":%" G_GUINT64_FORMAT
+                           ",\"written\":%" G_GUINT64_FORMAT ",\"waiting\":%u,\"error\":",
+                           st.spots, st.calls, st.oldest_t, st.bytes, st.written, st.waiting);
+    json_opt_str(json, st.error);
+    guint qs = 0, qr = 0, qf = 0;
+    if (h->dbq_pub) { skim_hd_dbq_counts(h->dbq_pub, &qs, &qr, &qf); }
+    g_string_append_printf(json, ",\"candidates\":%" G_GUINT64_FORMAT ",\"cand_folded\":%" G_GUINT64_FORMAT,
+                           st.candidates, st.cand_folded);
+    g_string_append_printf(json, ",\"analysis_bytes\":%" G_GUINT64_FORMAT ",\"search\":%s,"
+                           "\"helper_restarts\":%u,\"helper_refused\":%u}",
+                           st.analysis_bytes, h->dbq_pub ? "true" : "false", qr, qf);
+    skim_hd_spotdb_status_clear(&st);
+  } else {
+    g_string_append(json, h->cfg.db_dir ? "{\"error\":\"the database could not be opened — see the log\"}" : "null");
   }
   g_string_append(json, ",\"deepcw\":");
   dcw_json(h, json);
@@ -2501,6 +2532,24 @@ static void dl_group(GString *o, const SkimPipelinePhaseGroup *g) {
   dl_num(o, "noise_ab_db", g->g.noise_ab_db, "%.1f");
 }
 
+/* A phasing or digital event ([datalog] phase, [db] analysis): the state
+ * line ("state") goes to the database once a minute, compressed. */
+static void phase_event(Hd *h, const char *band, const char *kind, const char *json) {
+  if (h->dlog && (skim_hd_datalog_what(h->dlog) & SKIM_DL_PHASE)) {
+    skim_hd_datalog_phase(h->dlog, band, kind, json);
+  }
+  if (!h->spotdb) { return; }
+  if (strcmp(kind, "digi") == 0) {             /* a cycle's: of a phased band only (15 s × dials) */
+    gboolean phased = FALSE;
+    for (guint i = 0; i < h->nb && !phased; i++) {
+      phased = h->cfg.band[i].phased && strcmp(h->band[i].name, band) == 0;
+    }
+    if (!phased) { return; }
+  }
+  if (strcmp(kind, "state") == 0) { skim_hd_spotdb_phase_state(h->spotdb, band, json); }
+  else { skim_hd_spotdb_event(h->spotdb, band, kind, json); }
+}
+
 static void dl_chan(GString *o, double hz, const SkimCombinerChanInfo *c) {
   char n[4][G_ASCII_DTOSTR_BUF_SIZE];
   dl_khz(o, "khz", hz);
@@ -2535,8 +2584,42 @@ static void dl_chan(GString *o, double hz, const SkimCombinerChanInfo *c) {
   }
 }
 
+/* [db] analysis: what changed in the decoders' running this second — a
+ * decoder paused or back (and why), the receiver offline or back. */
+static void db_watch_tick(Hd *h) {
+  if (!h->spotdb) { return; }
+  for (guint i = 0; i < h->nb; i++) {
+    Band *b = &h->band[i];
+    for (guint k = 0; k < M_N; k++) {
+      if (!b->dec[k].p) { continue; }
+      const char *why = paused_why(h, i, k);
+      if (b->db_why_init && g_strcmp0(why, b->db_why[k]) == 0) { continue; }
+      if (b->db_why_init || why) {
+        char *j = g_strdup_printf("\"mode\":\"%s\",\"why\":%s%s%s,\"was\":%s%s%s", k == M_CW ? "CW" : "RTTY",
+                                  why ? "\"" : "", why ? why : "null", why ? "\"" : "",
+                                  b->db_why[k] ? "\"" : "", b->db_why[k] ? b->db_why[k] : "null",
+                                  b->db_why[k] ? "\"" : "");
+        skim_hd_spotdb_event(h->spotdb, b->name, "pause", j);
+        g_free(j);
+      }
+      b->db_why[k] = why;
+    }
+    b->db_why_init = TRUE;
+  }
+  const int off = h->src_st.streaming ? 0 : 1;
+  if (off != h->db_offline) {
+    if (h->db_offline >= 0 || off) {
+      char *j = off ? g_strdup_printf("\"on\":true,\"why\":\"%s\"", h->src_st.why ? h->src_st.why : "search")
+                    : g_strdup("\"on\":false");
+      skim_hd_spotdb_event(h->spotdb, NULL, "offline", j);
+      g_free(j);
+    }
+    h->db_offline = off;
+  }
+}
+
 static void phase_dlog_tick(Hd *h) {
-  if (!h->dlog || !(skim_hd_datalog_what(h->dlog) & SKIM_DL_PHASE)) { return; }
+  if (!(h->dlog && (skim_hd_datalog_what(h->dlog) & SKIM_DL_PHASE)) && !h->spotdb) { return; }
   static SkimPipelinePhaseGroup grp[DL_PHASE_MAX];
   static double hz[DL_PHASE_MAX];
   static SkimCombinerChanInfo ci[DL_PHASE_MAX];
@@ -2555,7 +2638,7 @@ static void phase_dlog_tick(Hd *h) {
         g_string_printf(o, "\"mode\":\"%s\",\"was\":\"%s\",\"conf\":\"%s\",\"live\":%s",
                         skim_phase_mode_name(ph.mode), skim_phase_mode_name((SkimPhaseMode)b->dl_mode),
                         skim_phase_mode_name((SkimPhaseMode)b->ph_conf_mode), b->ph_live ? "true" : "false");
-        skim_hd_datalog_phase(h->dlog, b->name, "mode", o->str);
+        phase_event(h, b->name, "mode", o->str);
       }
       if (b->wd_ant != b->dl_wd) {
         if (b->wd_ant >= 0) {
@@ -2565,26 +2648,26 @@ static void phase_dlog_tick(Hd *h) {
         } else {
           g_string_printf(o, "\"on\":false,\"ant\":\"%s\"", b->dl_wd == SKIM_PHASE_B ? "b" : "a");
         }
-        skim_hd_datalog_phase(h->dlog, b->name, "watchdog", o->str);
+        phase_event(h, b->name, "watchdog", o->str);
       }
       if (ph.b_missing != b->dl_bmiss) {
-        skim_hd_datalog_phase(h->dlog, b->name, "b_missing", ph.b_missing ? "\"on\":true" : "\"on\":false");
+        phase_event(h, b->name, "b_missing", ph.b_missing ? "\"on\":true" : "\"on\":false");
       }
       if (b->ph_nman != b->dl_nman) {
         g_string_printf(o, "\"n\":%u,\"was\":%u", b->ph_nman, b->dl_nman);
-        skim_hd_datalog_phase(h->dlog, b->name, "manual", o->str);
+        phase_event(h, b->name, "manual", o->str);
       }
       for (guint g = 0; g < ng && ng == b->dl_ngrp; g++) {
         const guint8 now = (grp[g].g.ref_b ? 1 : 0) | (grp[g].g.corr ? 2 : 0), was = b->dl_grp[g];
         if ((now ^ was) & 1) {
           g_string_truncate(o, 0);
           dl_group(o, &grp[g]);
-          skim_hd_datalog_phase(h->dlog, b->name, "ref", o->str);
+          phase_event(h, b->name, "ref", o->str);
         }
         if ((now ^ was) & 2) {
           g_string_printf(o, "\"on\":%s,", now & 2 ? "true" : "false");
           dl_group(o, &grp[g]);
-          skim_hd_datalog_phase(h->dlog, b->name, "corr", o->str);
+          phase_event(h, b->name, "corr", o->str);
         }
       }
       /* a channel's guard: on where it is now and was not, off where it was */
@@ -2597,7 +2680,7 @@ static void phase_dlog_tick(Hd *h) {
         if (was) { continue; }
         g_string_printf(o, "\"on\":true,\"ant\":\"%s\",", dl_ant(&ci[k]));
         dl_chan(o, hz[k], &ci[k]);
-        skim_hd_datalog_phase(h->dlog, b->name, "guard", o->str);
+        phase_event(h, b->name, "guard", o->str);
       }
       for (guint j = 0; j < b->dl_guard->len; j++) {
         const double f = g_array_index(b->dl_guard, double, j);
@@ -2606,7 +2689,7 @@ static void phase_dlog_tick(Hd *h) {
         if (still) { continue; }
         g_string_assign(o, "\"on\":false,");
         dl_khz(o, "khz", f);
-        skim_hd_datalog_phase(h->dlog, b->name, "guard", o->str);
+        phase_event(h, b->name, "guard", o->str);
       }
     }
     if (!b->dl_init || h->ticks % DL_PHASE_S == 0) {
@@ -2625,7 +2708,7 @@ static void phase_dlog_tick(Hd *h) {
         g_string_append_c(o, '}');
       }
       g_string_append_c(o, ']');
-      skim_hd_datalog_phase(h->dlog, b->name, "state", o->str);
+      phase_event(h, b->name, "state", o->str);
     }
     b->dl_init = TRUE;
     b->dl_mode = (gint)ph.mode;
@@ -2659,6 +2742,7 @@ static gboolean tick(gpointer data) {
   phase_watch_tick(h);
   phase_revert_tick(h);
   phase_dlog_tick(h);
+  db_watch_tick(h);
   if (h->src_st.gave_up) {
     h->exit_code = EXIT_NO_RADIO;
     g_main_loop_quit(h->loop);
@@ -2798,7 +2882,7 @@ static char *status_public(const char *full, gboolean outside) {
     { "\"v4\":\\{[^{}]*\\}", "\"v4\":null" },
     /* any key that names a host, an address or a directory (b_host, peer
      * addr, archive_dir …), not only the ones there were when written */
-    { "\"([a-z0-9_]*(?:host|addr|dir)|model|rmem_command)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
+    { "\"([a-z0-9_]*(?:host|addr|dir|path)|model|rmem_command)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
     { "\"switches\":\\{[^{}]*\\}", "\"switches\":{}" },
     /* the locator as its square only: six characters are nearly an address */
     { "\"locator\":\"([A-Z]{2}[0-9]{2})[A-Z]*\"", "\"locator\":\"\\1\"" },
@@ -3956,6 +4040,10 @@ static _Thread_local gboolean spot_nocq;
  * around their call): the DX cluster shows it where phasing's columns stay
  * empty (Dan, 2026-12-05) */
 static _Thread_local const char *spot_msg;
+/* heard_cb's station and engine, for the spot database's context (the
+ * pipeline's own spots carry theirs: skim_pipeline_spot_ctx) */
+static _Thread_local const SkimStation *spot_station;
+static _Thread_local const char *spot_engine, *spot_extractor;
 
 /* ---- the hub (headless/hub.h) --------------------------------------------------- */
 
@@ -4020,19 +4108,43 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
   s->nocq = spot_nocq;
   if (spot_msg) { g_strlcpy(s->msg, spot_msg, sizeof(s->msg)); }
   const guint mb = skim_hd_mode_bit(mode);
+  const char *band = "";
+  for (guint i = 0; i < h->nb; i++) {
+    if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
+  }
   if (h->archive && (!mb || (h->cfg.route[SKIM_HD_TO_ARCHIVE] & mb))) {   /* [archive], its modes: on disk, by its day */
-    const char *band = "";
-    for (guint i = 0; i < h->nb; i++) {
-      if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
-    }
     skim_hd_archive_add(h->archive, s->t, call, mode, freq_hz, snr_db, speed, band,
                         s->nocq ? "(not CQ)" : s->src);
   }
-  if (h->dlog) {                               /* [datalog]: every spot, whatever its route */
-    const char *band = "";
-    for (guint i = 0; i < h->nb; i++) {
-      if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
+  if (h->spotdb) {                             /* [db]: every spot, whatever its route */
+    const SkimPipelineSpotCtx *pc = skim_pipeline_spot_ctx();
+    const SkimStation *st = pc ? pc->st : spot_station;
+    SkimHdSpotCtx cx = { .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
+                         .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
+                         .phase_meter_db = NAN };
+    const gboolean known = pc || spot_station;
+    if (known) {
+      g_strlcpy(cx.engine, pc ? pc->engine : spot_engine ? spot_engine : "", sizeof(cx.engine));
+      g_strlcpy(cx.extractor, pc ? pc->extractor : spot_extractor ? spot_extractor : "", sizeof(cx.extractor));
     }
+    if (st) {
+      cx.score = st->score;
+      cx.hearings = st->hearings;
+      cx.reports = st->reports;
+      cx.cq = st->cq;
+      cx.addressed = st->addressed;
+      cx.snr2_db = st->snr2_db;
+      if (st->phased) {
+        cx.snr2_a_db = st->snr2_a_db;
+        cx.snr2_b_db = st->snr2_b_db;
+        cx.ab_deg = st->phase_deg;
+        cx.ab_meter_db = st->snr2_b_db - st->snr2_a_db;
+        cx.phase_meter_db = st->phase_meter_db;
+      }
+    }
+    skim_hd_spotdb_add(h->spotdb, s, band, known ? &cx : NULL);
+  }
+  if (h->dlog) {                               /* [datalog]: every spot, whatever its route */
     skim_hd_datalog_spot(h->dlog, g_get_real_time() / 1000, call, mode, freq_hz, snr_db, speed, band,
                          s->src, s->nocq, phase);
   }
@@ -4069,8 +4181,21 @@ static void heard_cb(const SkimStation *st, gpointer user) {
   SkimRbnPhase ph;                             /* a phased band's: Φ dB, A|B % too */
   const gboolean phased = skim_pipeline_station_phase(st, &ph);
   spot_nocq = TRUE;
+  spot_station = st;
+  spot_engine = d->p ? skim_pipeline_cw_engine_name(d->p) : NULL;
+  spot_extractor = d->p ? skim_pipeline_extractor_name(d->p) : NULL;
   spot_log_add(h, st->call, st->mode, st->freq_hz, st->snr_db, st->speed, phased ? &ph : NULL);
+  spot_station = NULL;
+  spot_engine = spot_extractor = NULL;
   spot_nocq = FALSE;
+}
+
+/* A candidate the pipeline did not spot (engine thread): [db] candidates. */
+static void reject_cb(const char *call, const char *mode, double freq_hz, const char *why, double a, double b,
+                      gpointer user) {
+  Dec *d = user;
+  Hd *h = d->hd;
+  if (h) { skim_hd_spotdb_candidate(h->spotdb, call, mode, d->band, freq_hz, why, a, b); }
 }
 
 /* Save the spot log (each minute and at the end): a restart keeps the page. */
@@ -4151,6 +4276,66 @@ static gboolean map_centre(const char *loc, gboolean exact, double *lat, double 
 }
 
 /* GET /api/spots?minutes=N: newest first, each with its band. */
+/* GET /api/db/<what> (web.c checked who may ask; docs/SPOTDB.md): the
+ * parameters each question takes, as the helper's line — anything else in
+ * the query is left out, a value it cannot carry is a 400 here already. */
+typedef struct { SkimHdWebDefer *d; } DbAsk;
+
+static void web_db_done(char *json, guint status, gpointer user) {   /* the helper's thread */
+  SkimHdWebDefer *d = user;
+  if (!json) {
+    skim_hd_web_defer_done(d, status, g_strdup("{\"error\":\"the database is not answering — try again\"}"));
+    return;
+  }
+  /* {"ok":false,"error":…} → 400 with the helper's words */
+  skim_hd_web_defer_done(d, g_str_has_prefix(json, "{\"ok\":false") ? 400 : 200, json);
+}
+
+static void web_db(const char *what, GHashTable *q, SkimHdWebWho who, SkimHdWebDefer *d, gpointer user) {
+  Hd *h = user;
+  static const struct { const char *what, *verb, *keys[12]; } Q[] = {
+    { "counts", "COUNTS", { "band", "mode", "from", "to" } },
+    { "search", "SEARCH", { "call", "band", "mode", "from", "to", "snr_min", "phased", "nocq", "before_t",
+                            "before_id", "limit" } },
+    { "call", "CALL", { "call" } },
+    { "stats", "STATS", { "from", "to", "group", "band", "mode" } },
+    { "info", "INFO", { NULL } },
+    { "spot", "SPOT", { "id" } },
+    { "config", "CONFIG", { "id", "at" } },
+    { "configs", "CONFIGS", { NULL } },
+    { "events", "EVENTS", { "band", "kind", "from", "to", "limit" } },
+    { "candidates", "CANDIDATES", { "call", "band", "why", "from", "to", "limit" } },
+  };
+  SkimHdDbq *dq = who == SKIM_HD_WEB_MANAGER ? h->dbq_mgr : h->dbq_pub;
+  if (!dq) {
+    skim_hd_web_defer_done(d, 404, g_strdup(h->spotdb ? "{\"error\":\"the search helper is missing\"}"
+                                                      : "{\"error\":\"no spot database ([db] off)\"}"));
+    return;
+  }
+  for (guint i = 0; i < G_N_ELEMENTS(Q); i++) {
+    if (strcmp(what, Q[i].what) != 0) { continue; }
+    const char *kv[2 * 12 + 1];
+    guint n = 0;
+    for (guint k = 0; k < 12 && Q[i].keys[k]; k++) {
+      const char *v = q ? g_hash_table_lookup(q, Q[i].keys[k]) : NULL;
+      if (v && v[0]) {
+        kv[n++] = Q[i].keys[k];
+        kv[n++] = v;
+      }
+    }
+    kv[n] = NULL;
+    char *line = skim_hd_dbq_line(Q[i].verb, kv);
+    if (!line) {
+      skim_hd_web_defer_done(d, 400, g_strdup("{\"error\":\"a value has a character a search does not take\"}"));
+    } else if (!skim_hd_dbq_ask(dq, line, web_db_done, d)) {
+      skim_hd_web_defer_done(d, 503, g_strdup("{\"error\":\"the database is busy — try again\"}"));
+    }
+    g_free(line);
+    return;
+  }
+  skim_hd_web_defer_done(d, 404, g_strdup("{\"error\":\"not found\"}"));
+}
+
 static char *web_spots(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
   const gboolean may = who == SKIM_HD_WEB_MANAGER;
   (void)st; (void)type;
@@ -4340,7 +4525,7 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
     }
   }
   /* a line a cycle: merged decoding's when the three have decoded it */
-  if (!h->dlog || c->merged != (b->ft8_div == SKIM_FT8_DIV_MERGED)) { return; }
+  if ((!h->dlog && !h->spotdb) || c->merged != (b->ft8_div == SKIM_FT8_DIV_MERGED)) { return; }
   GString *o = g_string_new(NULL);
   g_string_append_printf(o, "\"mode\":\"%s\",", c->mode);
   dl_khz(o, "dial", c->dial_hz);
@@ -4363,7 +4548,7 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
     dl_num(o, "snr_ba_db", c->snr_ba_db, "%.1f");
     g_string_append_printf(o, ",\"snr_n\":%u", c->snr_n);
   }
-  skim_hd_datalog_phase(h->dlog, b->name, "digi", o->str);
+  phase_event(h, b->name, "digi", o->str);
   g_string_free(o, TRUE);
 }
 
@@ -4373,7 +4558,7 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
  * window hold nothing, and those are not written. */
 static void js8_cycle(const SkimHdJs8Cycle *c, gpointer user) {
   Hd *h = user;
-  if (c->band >= h->nb || !h->dlog) { return; }
+  if (c->band >= h->nb || (!h->dlog && !h->spotdb)) { return; }
   static const char *const WHO[8] = { "", "s", "a", "sa", "b", "sb", "ab", "sab" };
   guint all = 0;
   for (guint k = 1; k < 8; k++) { all += c->n[k]; }
@@ -4390,7 +4575,7 @@ static void js8_cycle(const SkimHdJs8Cycle *c, gpointer user) {
   g_string_append_printf(o, "},\"all\":%u", all);
   dl_num(o, "snr_ba_db", c->snr_ba_db, "%.1f");
   g_string_append_printf(o, ",\"snr_n\":%u", c->snr_n);
-  skim_hd_datalog_phase(h->dlog, h->band[c->band].name, "digi", o->str);
+  phase_event(h, h->band[c->band].name, "digi", o->str);
   g_string_free(o, TRUE);
 }
 
@@ -4592,6 +4777,7 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
   skim_pipeline_set_state_cb(d->p, state_cb, d);
   d->hd = h;
   if (k == M_CW) { skim_pipeline_set_heard_cb(d->p, heard_cb, d); }   /* the page's not-CQ stations */
+  if (h->spotdb && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }   /* [db] candidates */
   return skim_pipeline_start(d->p, error);
 }
 
@@ -4633,6 +4819,84 @@ static char *sett_ranges(const SkimHdConfig *c) {
   return g_string_free(o, FALSE);
 }
 
+/* --db-export DAY[..DAY]: TSV on stdout, packed days unpacked. */
+static gint64 utc_day(const char *s) {
+  char *iso = g_strdup_printf("%sT00:00:00Z", s);
+  GDateTime *d = g_date_time_new_from_iso8601(iso, NULL);
+  g_free(iso);
+  const gint64 t = d ? g_date_time_to_unix(d) : -1;
+  if (d) { g_date_time_unref(d); }
+  return t;
+}
+
+static int db_export_cli(const SkimHdConfig *c, const char *days) {
+  if (!c->db_dir) { g_printerr("db: [db] is off in this config\n"); return EXIT_CONFIG; }
+  char **p = g_strsplit(days, "..", 2);
+  const gint64 a = utc_day(p[0]), b = p[1] ? utc_day(p[1]) : a;
+  g_strfreev(p);
+  if (a < 0 || b < a) { g_printerr("db: --db-export YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD\n"); return EXIT_CONFIG; }
+  guint64 n = 0;
+  GError *e = NULL;
+  if (!skim_hd_spotdb_export(c->db_dir, a, b + 86399, stdout, &n, &e)) {
+    g_printerr("db: %s\n", e->message);
+    return 1;
+  }
+  g_printerr("db: %" G_GUINT64_FORMAT " spots\n", n);
+  return 0;
+}
+
+/* --db-pack: the days older than pack_after_days packed now. */
+static int db_pack_cli(const SkimHdConfig *c) {
+  if (!c->db_dir || !c->db_pack_after_days) {
+    g_printerr("db: [db] is off, or pack_after_days is 0 — nothing to pack\n");
+    return EXIT_CONFIG;
+  }
+  const SkimHdSpotDbOpts o = { c->db_keep_days, FALSE, 0, SKIMMER_VERSION SKIMMER_BUILD, 0 };
+  GError *e = NULL;
+  SkimHdSpotDb *db = skim_hd_spotdb_open(c->db_dir, &o, &e);
+  if (!db) { g_printerr("db: %s\n", e->message); return 1; }
+  SkimHdSpotDbStatus a, b;
+  skim_hd_spotdb_status(db, &a);
+  guint days = 0;
+  const gint64 cut = (g_get_real_time() / G_USEC_PER_SEC / 86400 - c->db_pack_after_days) * 86400;
+  const gboolean ok = skim_hd_spotdb_pack(db, cut, &days, &e);
+  skim_hd_spotdb_status(db, &b);
+  if (ok) {
+    printf("%u days packed: %" G_GUINT64_FORMAT " spots in %" G_GUINT64_FORMAT " blocks, %.1f B a spot;"
+           " spots.db %.1f → %.1f MB\n", days, b.packed_spots, b.blocks,
+           b.packed_spots ? (double)b.packed_bytes / (double)b.packed_spots : 0.0, a.bytes / 1e6, b.bytes / 1e6);
+  } else {
+    g_printerr("db: %s\n", e->message);
+  }
+  skim_hd_spotdb_status_clear(&a);
+  skim_hd_spotdb_status_clear(&b);
+  skim_hd_spotdb_free(db);
+  return ok ? 0 : 1;
+}
+
+/* --db-import FILE…: spots of before into [db] (the service may run beside:
+ * SQLite takes one writer at a time and waits for the other). */
+static int db_import_cli(const SkimHdConfig *c, char **files) {
+  if (!c->db_dir) {
+    g_printerr("db: [db] is off in this config — nothing to import into\n");
+    return EXIT_CONFIG;
+  }
+  int rc = 0;
+  for (char **f = files; *f; f++) {
+    guint64 added = 0, skipped = 0;
+    GError *e = NULL;
+    if (skim_hd_spotdb_import(c->db_dir, *f, &added, &skipped, &e)) {
+      printf("%s: %" G_GUINT64_FORMAT " spots added, %" G_GUINT64_FORMAT " already there\n", *f,
+             added, skipped);
+    } else {
+      g_printerr("db: %s\n", e->message);
+      g_clear_error(&e);
+      rc = 1;
+    }
+  }
+  return rc;
+}
+
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
   skim_log_ring_install();
@@ -4641,6 +4905,9 @@ int main(int argc, char **argv) {
   h->http_port = -1;
   char *cfg = NULL;
   gboolean list_switches = FALSE, check_config = FALSE, fetch_model = FALSE;
+  char **db_import = NULL;
+  gboolean db_pack = FALSE;
+  char *db_export = NULL;
   gboolean install_service = FALSE, uninstall_service = FALSE, find_radios = FALSE;
   gboolean find_spotters = FALSE, version = FALSE, set_password = FALSE;
   char *rp_cmd = NULL;
@@ -4660,6 +4927,14 @@ int main(int argc, char **argv) {
     { "feed-gate-mode", 0, 0, G_OPTION_ARG_STRING, &h->cli_gate_mode,
       "off | shadow (default: score and report) | on (hold back the spots "
       "below the threshold); overrides the config", "MODE" },
+    { "db-pack", 0, 0, G_OPTION_ARG_NONE, &db_pack,
+      "Pack the [db] days older than pack_after_days now (the service does it by itself) and exit", NULL },
+    { "db-export", 0, 0, G_OPTION_ARG_STRING, &db_export,
+      "Write the [db] spots of FROM..TO (YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD, UTC; packed days too) to stdout as TSV and exit",
+      "DAYS" },
+    { "db-import", 0, 0, G_OPTION_ARG_FILENAME_ARRAY, &db_import,
+      "Read spots from FILE (an [archive] day file or spots.tsv) into [db] and exit; repeat it for more",
+      "FILE" },
     { "check-config", 0, 0, G_OPTION_ARG_NONE, &check_config,
       "Read and check the config and the feed gate, print what would run, and "
       "exit (0 = fine, 2 = not) — no radio is touched", NULL },
@@ -4765,6 +5040,9 @@ int main(int argc, char **argv) {
     return EXIT_CONFIG;
   }
   if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over); }
+  if (db_import) { return db_import_cli(c, db_import); }
+  if (db_pack) { return db_pack_cli(c); }
+  if (db_export) { return db_export_cli(c, db_export); }
   if (h->console_s < 0) {
     h->console_s = skim_hd_service_under_systemd() ? 0 : c->console_s >= 0 ? c->console_s : 10;
   }
@@ -4964,6 +5242,35 @@ int main(int argc, char **argv) {
     } else {
       g_warning("archive: %s — no spot archive", aerr->message);
       g_clear_error(&aerr);
+    }
+  }
+  /* [db] too: every spot from the first one */
+  if (c->db_dir) {
+    GError *derr = NULL;
+    const SkimHdSpotDbOpts dbo = { c->db_keep_days, c->db_analysis, c->db_keep_analysis_days,
+                                   SKIMMER_VERSION SKIMMER_BUILD, c->db_pack_after_days };
+    h->db_offline = -1;
+    h->spotdb = skim_hd_spotdb_open(c->db_dir, &dbo, &derr);
+    if (h->spotdb) {
+      skim_hd_spotdb_config(h->spotdb, "start", h->cfg_text);   /* analysis: when it changed */
+      /* the page asks through the helper, never in this process (docs/SPOTDB.md) */
+      char *dbq = skim_hd_dbq_find();
+      if (dbq) {
+        skim_hd_spotdb_flush(h->spotdb, NULL);  /* the files there before a reader */
+        h->dbq_pub = skim_hd_dbq_new(dbq, c->db_dir, FALSE);
+        h->dbq_mgr = skim_hd_dbq_new(dbq, c->db_dir, TRUE);
+        g_free(dbq);
+      } else {
+        g_warning("db: ionospotter-dbq not found — the page cannot search the spots");
+      }
+      SkimHdSpotDbStatus st;
+      skim_hd_spotdb_status(h->spotdb, &st);
+      g_message("db: every spot into %s (%" G_GUINT64_FORMAT " spots, %" G_GUINT64_FORMAT " calls in it)",
+                st.path, st.spots, st.calls);
+      skim_hd_spotdb_status_clear(&st);
+    } else {
+      g_warning("db: %s — no spot database", derr->message);
+      g_clear_error(&derr);
     }
   }
   /* [datalog]: before the pipelines — they write into its session */
@@ -5594,7 +5901,7 @@ int main(int argc, char **argv) {
       .redpitaya = web_redpitaya, .redpitaya_post = web_redpitaya_post,
       .ppm = web_ppm, .ppm_post = web_ppm_post, .radios = web_radios,
       .phase = web_phase_get, .phase_post = web_phase_post, .phase_hist = web_phase_hist,
-      .waterfall = web_waterfall,
+      .waterfall = web_waterfall, .db = web_db,
       .user = h,
     };
     web = skim_hd_web_new((guint16)h->http_port, (const char *const *)c->settings_from,
@@ -5770,6 +6077,9 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->gov, skim_hd_governor_free);
   g_clear_pointer(&h->gov_fpga, skim_hd_governor_free);
   g_clear_pointer(&h->archive, skim_hd_archive_free);   /* flushes             */
+  g_clear_pointer(&h->dbq_pub, skim_hd_dbq_free);       /* before the writer   */
+  g_clear_pointer(&h->dbq_mgr, skim_hd_dbq_free);
+  g_clear_pointer(&h->spotdb, skim_hd_spotdb_free);     /* writes what waits   */
   g_clear_pointer(&h->dlog, skim_hd_datalog_free);
   g_clear_pointer(&h->archive_err, g_free);
   g_clear_pointer(&h->temp_paths, g_ptr_array_unref);

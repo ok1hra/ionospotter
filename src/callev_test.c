@@ -137,6 +137,12 @@ static void rsay(SkimCallev *x, const char *text, double t0, double off, double 
 
 typedef struct { GPtrArray *calls; } Got;
 
+/* a refusal: "CALL:why" (the frequency must be the track's, near 7 MHz + offset) */
+static void on_reject(const char *call, const char *why, guint a, guint b, double f_hz, gpointer user) {
+  (void)a; (void)b; (void)f_hz;
+  g_ptr_array_add(((Got *)user)->calls, g_strdup_printf("%s:%s", call, why));
+}
+
 static void on_spot(const SkimCallevSpot *s, gpointer user) {
   Got *g = user;
   g_ptr_array_add(g->calls, g_strdup(s->call));
@@ -239,6 +245,36 @@ static void synthetic(const char *dir) {
     check(count(&cg, "K5GN") == 1 && count(&cg, "c:K5GN") == 0, "K5GN: the owner's spot only, never a caller's");
     skim_callev_free(x);
     g_ptr_array_unref(cg.calls);
+  }
+
+  printf("=== the same pileup, the refusals reported (skim_callev_set_reject)\n");
+  {
+    Got rj = { g_ptr_array_new_with_free_func(g_free) };
+    g_ptr_array_set_size(got.calls, 0);
+    x = skim_callev_new(SKIM_CALLEV_BALANCED, on_spot, &got);
+    skim_callev_set_reject(x, on_reject, &rj);
+    for (int cyc = 0; cyc < 3; cyc++) {
+      const double c0 = t + 20.0 * cyc;
+      say(x, "TEST", c0, 0, -60);
+      say(x, "K5GN", c0 + 0.5, 0, -60);
+      say(x, "VE7AP", c0 + 2.0, 20, -50);
+      say(x, "VE7AP", c0 + 4.0, 0, -60);
+      say(x, "5NN", c0 + 4.6, 0, -60);
+      say(x, "TU", c0 + 8.0, 20, -50);
+    }
+    say(x, "OK1BR", t + 100, 400, -70);
+    guint ve = 0, k5 = 0;
+    for (guint i = 0; i < rj.calls->len; i++) {
+      const char *r = rj.calls->pdata[i];
+      ve += g_str_has_prefix(r, "VE7AP:");
+      k5 += g_str_has_prefix(r, "K5GN:");
+    }
+    printf("    reported: %u (VE7AP %u, K5GN %u)%s%s\n", rj.calls->len, ve, k5,
+           rj.calls->len ? ", first " : "", rj.calls->len ? (char *)rj.calls->pdata[0] : "");
+    check(ve >= 1, "VE7AP's refusal reported, with its reason");
+    check(count(&got, "K5GN") == 1 && count(&got, "VE7AP") == 0, "… the spots exactly as without it");
+    skim_callev_free(x);
+    g_ptr_array_unref(rj.calls);
   }
 
   printf("=== a call read once, a rival as likely: it waits\n");

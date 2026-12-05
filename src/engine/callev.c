@@ -785,6 +785,8 @@ struct _SkimCallev {
   SkimCallevSpotFn fn;
   gpointer user;
   gboolean callers;                    /* skim_callev_set_callers            */
+  SkimCallevRejectFn reject;           /* skim_callev_set_reject             */
+  gpointer reject_user;
   GPtrArray *tracks;                   /* Track*                             */
   GPtrArray *recent;                   /* Word*: dedup of a word two slots took */
   double last_te, last_prune;
@@ -1081,6 +1083,10 @@ static void caller_out(SkimCallev *x, Track *t, const char *key, double now, con
 }
 
 void skim_callev_set_callers(SkimCallev *x, gboolean on) { x->callers = on; }
+void skim_callev_set_reject(SkimCallev *x, SkimCallevRejectFn fn, gpointer user) {
+  x->reject = fn;
+  x->reject_user = user;
+}
 
 typedef struct {
   char key[SKIM_CALLEV_MAXCH + 1];
@@ -1092,10 +1098,12 @@ typedef struct {
 /* SKIM_CALLEV_WHY=1: why a call heard in a turn was not spotted, one line a
  * decision to stderr (a diagnosis aid; nothing else changes) */
 static int why_on = -1;
-static void why(double now, const char *call, const char *r, guint a, guint b) {
+static void why_at(SkimCallev *x, double f, double now, const char *call, const char *r, guint a, guint b) {
   if (why_on < 0) { why_on = g_getenv("SKIM_CALLEV_WHY") != NULL; }
   if (why_on) { fprintf(stderr, "why %.1f %s %s %u %u\n", now, call, r, a, b); }
+  if (x->reject && strcmp(r, "qtau") != 0) { x->reject(call, r, a, b, f, x->reject_user); }
 }
+#define why(now, call, r, a, b) why_at(x, t->f, (now), (call), (r), (a), (b))
 
 static void close_turn(SkimCallev *x, Track *t) {
   if (!t->turn_v) { return; }

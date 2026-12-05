@@ -817,7 +817,23 @@ function renderStatus(d) {
   renderDcw(dc);
   renderV4(d.v4);
   renderArchive(d.archive);
+  renderDb(d.db);
   if (tab === 'stats') renderStatsSummary();
+  window.dispatchEvent(new CustomEvent('sk-status'));   // dbsearch.js: the counts beside the search
+}
+
+// The spot database (Settings → System): what it holds, where, the writer.
+function renderDb(db) {
+  const box = $('#db-state');
+  if (!box) return;
+  const mb = (n) => (n == null ? '–' : `${fmt(n / 1e6, 1)} MB`);
+  box.innerHTML = !db ? '<span class="mut">off</span>'
+    : db.path === undefined ? `<span class="bad">${esc(db.error || 'not open')}</span>`
+    : `<span class="${db.error ? 'bad' : 'ok'}">${db.error ? 'not writing' : 'writing'}</span> <span class="mut">${esc(db.path)}</span>` +
+      `<small class="mut"> · ${fmt(db.spots)} spots, ${fmt(db.calls)} calls · ${mb(db.bytes)}` +
+      `${db.analysis_bytes ? ` + analysis ${mb(db.analysis_bytes)}` : ''}${db.waiting ? ` · ${fmt(db.waiting)} waiting` : ''}` +
+      `${db.search ? '' : ' · <span class="bad">the search helper is missing</span>'}</small>` +
+      (db.error ? `<div class="bad">${esc(db.error)}</div>` : '');
 }
 
 // The spot archive (Settings): where today's spots go, what was written.
@@ -2249,6 +2265,7 @@ tabs.stats = {
     renderStatsVisitors(force);
     renderStatsWspr(force);
     renderPhase(force);
+    if (typeof Dbs !== 'undefined') Dbs.statsBox(force);
   },
 };
 // The time slider: shown while the range is shorter than the history kept;
@@ -3616,6 +3633,8 @@ function fillSettings(d) {
   const has = (k) => !!String(d.values[k] || '').trim();
   const DERIVED = {
     'archive.enabled': () => has('archive.dir'),
+    'db.enabled': () => true,                        // on unless the file says off
+    'db.analysis': () => true,
     'filter.call_enabled': () => has('filter.call') || ['true', '1'].includes(d.values['filter.mycall']),
     'filter.bad_enabled': () => has('filter.bad'),
     'peers.enabled': () => has('peers.hosts'),

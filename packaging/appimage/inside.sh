@@ -9,7 +9,7 @@ export ARCH=x86_64   # appimagetool: the armhf agent in usr/share is a second ar
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential gfortran g++ libboost1.81-dev meson ninja-build pkg-config file ca-certificates \
-  libglib2.0-dev libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libsoup-3.0-dev libssl-dev \
+  libglib2.0-dev libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libsoup-3.0-dev libssl-dev libsqlite3-dev \
   gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
   curl python3 openssh-client >/dev/null             # (the last three: the gates — rp-manage needs ssh-keygen)
 
@@ -32,6 +32,7 @@ cp b/ionospotter b/vendor/wsprd/ionospotter-wsprd $A/usr/bin/   # + WSJT-X's wsp
 cp b/vendor/wsjtx-ft/ionospotter-ft8d $A/usr/bin/   # + WSJT-X's FT8/FT4 ([ft8]; brings libgfortran)
 cp b/vendor/js8call/ionospotter-js8d $A/usr/bin/    # + JS8Call-improved's JS8 ([js8]; libstdc++)
 cp b/vendor/wsjtx-jtty/ionospotter-jttyd $A/usr/bin/ # + WSJT-X 3.3's JTTY (a band's jtty; libgfortran)
+cp b/ionospotter-dbq $A/usr/bin/                     # + the spot database's sandboxed query helper ([db])
 # + the Red Pitaya agent (static armhf, for the board — rp_manage.c installs
 # it); in share/, where linuxdeploy does not look for x86 libraries
 mkdir -p $A/usr/share/ionospotter && cp b/ionospotter-rp-armhf b/ionospotter_rp_122_88.bit $A/usr/share/ionospotter/
@@ -69,6 +70,7 @@ cp /dl/linuxdeploy-x86_64.AppImage /build/linuxdeploy && chmod +x /build/linuxde
   -e $A/usr/bin/ionospotter-ft8d \
   -e $A/usr/bin/ionospotter-js8d \
   -e $A/usr/bin/ionospotter-jttyd \
+  -e $A/usr/bin/ionospotter-dbq \
   -l $A/usr/lib/libonnxruntime.so.1.21.0 \
   -d /pkg/ionospotter.desktop -i /pkg/ionospotter.svg \
   --custom-apprun /pkg/AppRun

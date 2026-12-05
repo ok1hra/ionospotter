@@ -197,6 +197,16 @@ static const char DEFAULT_CONFIG[] =
   "\n[archive]\n# every spot ([feed] archive: its modes), kept in this directory: a gzip file a UTC\n"
   "# day, YYYYMMDD-spots.gz (zcat reads it), a tab-separated line a spot;\n"
   "# empty = off\ndir=\n"
+  "\n[db]\n# every spot kept for good in a database (SQLite: spots.db), searchable on the\n"
+  "# page; dir empty = the state directory's db/; keep_days 0 = for good. analysis:\n"
+  "# beside it what the decoders knew of each spot, the config's history and what\n"
+  "# changed while it ran (analysis.db), kept keep_analysis_days\n"
+  "enabled=true\ndir=\n#keep_days=0\nanalysis=true\n#keep_analysis_days=365\n"
+  "# the days older than pack_after_days are packed into blocks (~7× smaller,\n"
+  "# still searched); 0 = never\n#pack_after_days=90\n"
+  "# candidates: also what the decoders read but did not spot, and why (the\n"
+  "# decoders' analysis; ~10× the spots, once a call, band and reason in 10 min)\n"
+  "candidates=false\n"
   "\n[filter]\n# only the calls that match go anywhere — the feed, the RBN, the web page,\n"
   "# the statistics (empty = all pass): part of a call (any case), or with\n"
   "# regex=true a regular expression (any case), e.g. ^(OK|OL)|/P$\n"
@@ -303,6 +313,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->datalog_dir);
   g_strfreev(cfg->datalog_rbn);
   g_free(cfg->archive_dir);
+  g_free(cfg->db_dir);
   g_free(cfg->filter_call);
   g_free(cfg->filter_up);
   g_free(cfg->filter_bad);
@@ -1338,6 +1349,36 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     g_free(ad);
   }
   {
+    /* [db] dir: empty = <state>/db, ~/ = the home, relative = next to this file */
+    gboolean on;
+    double keep, akeep, pack;
+    if (!opt_bool(kf, "db", "enabled", TRUE, &on, path, error) ||
+        !opt_num(kf, "db", "keep_days", 0, 0, 36500, TRUE, &keep, path, error) ||
+        !opt_bool(kf, "db", "analysis", TRUE, &h->db_analysis, path, error) ||
+        !opt_num(kf, "db", "keep_analysis_days", 365, 0, 36500, TRUE, &akeep, path, error) ||
+        !opt_num(kf, "db", "pack_after_days", 90, 0, 36500, TRUE, &pack, path, error) ||
+        !opt_bool(kf, "db", "candidates", FALSE, &h->db_candidates, path, error)) {
+      return FALSE;
+    }
+    h->db_keep_days = (guint)keep;
+    h->db_keep_analysis_days = (guint)akeep;
+    h->db_pack_after_days = (guint)pack;
+    char *dd = g_key_file_get_string(kf, "db", "dir", NULL);
+    if (dd) { g_strstrip(dd); }
+    if (on && !(dd && dd[0])) {
+      h->db_dir = g_build_filename(g_get_user_state_dir(), "ionospotter", "db", NULL);
+    } else if (on && (g_str_has_prefix(dd, "~/") || strcmp(dd, "~") == 0)) {
+      h->db_dir = g_build_filename(g_get_home_dir(), dd + 1, NULL);
+    } else if (on && g_path_is_absolute(dd)) {
+      h->db_dir = g_canonicalize_filename(dd, NULL);
+    } else if (on) {
+      char *base = g_path_get_dirname(path);
+      h->db_dir = g_canonicalize_filename(dd, base);
+      g_free(base);
+    }
+    g_free(dd);
+  }
+  {
     /* [filter]: the raw value — a regular expression keeps its backslashes */
     char *fc = g_key_file_get_value(kf, "filter", "call", NULL);
     if (fc) { g_strstrip(fc); }
@@ -2283,7 +2324,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "status.console", "status.console_s", "status.http_port",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
   "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn",
-  "archive.enabled", "archive.dir", "visitors.login", "visitors.free_from",
+  "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "db.candidates", "visitors.login", "visitors.free_from",
   "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "cpu.turbo", "cpu.max_mhz",
   "voacap.enabled", "voacap.power_w", "voacap.gain_dbi", "voacap.noise", "voacap.min_angle", "voacap.req_snr",
   "voacap.ssn",

@@ -61,6 +61,20 @@ struct _SkimHdWeb {
   GHashTable    *seat_cut;             /* "ipkey#id" → gint64 when its time ran out */
   gint64         want_at;              /* the last refusal as full (seat clock) */
   gint64         skew;                 /* the gate's hand on the seats' clock */
+  GHashTable    *db_ip;                /* ip → DbRate: the database's questions */
+  gint64         db_min;               /* this minute (monotonic s / 60)      */
+  guint          db_all;               /* questions from outside this minute  */
+  GHashTable    *defers;               /* SkimHdWebDefer* waiting (a set)     */
+};
+
+typedef struct { gint64 min; guint n, busy; } DbRate;
+
+struct _SkimHdWebDefer {
+  SkimHdWeb         *w;                /* NULL: the web went meanwhile          */
+  SoupServerMessage *msg;
+  char              *ip;
+  guint              status;
+  char              *body;
 };
 
 typedef struct {
@@ -323,6 +337,7 @@ static gboolean may_see(SkimHdWeb *w, SoupServerMessage *msg, gboolean admin) {
 static void reply(SoupServerMessage *msg, guint status, const char *type, char *body);
 static void reply_error(SoupServerMessage *msg, guint status, const char *what);
 static const char *origin_refused(SoupServerMessage *msg);
+static void db_get(SkimHdWeb *w, SoupServerMessage *msg, const char *what, GHashTable *query, gboolean admin);
 
 /* ---- the seats ([access]) ----------------------------------------------------------
  * Who from outside may watch at once: per_ip windows from one address (a
@@ -916,6 +931,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
       return;
     }
     if (strcmp(path, "/api/banner") == 0) { banner_get_json(w, msg); return; }
+    if (g_str_has_prefix(path, "/api/db/")) { db_get(w, msg, path + 8, query, admin); return; }
     if (strcmp(path, "/banner.img") == 0) { banner_get_image(w, msg); return; }
     /* the visitors' log: whole at home (a manager, the LAN — Dan,
      * 2026-11-21); from outside, signed in, the last 24 h's calls and
@@ -1055,6 +1071,99 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     return;
   }
   reply_error(msg, SOUP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
+}
+
+/* ---- the spot database's questions (later answers) -------------------------------------- */
+
+static gboolean defer_finish(gpointer user) {        /* the main loop */
+  SkimHdWebDefer *d = user;
+  if (d->w) {
+    g_hash_table_remove(d->w->defers, d);
+    DbRate *r = g_hash_table_lookup(d->w->db_ip, d->ip);
+    if (r && r->busy) { r->busy--; }
+    reply(d->msg, d->status, "application/json", d->body);
+    d->body = NULL;
+    soup_server_message_unpause(d->msg);
+  }
+  g_object_unref(d->msg);
+  g_free(d->body);
+  g_free(d->ip);
+  g_free(d);
+  return G_SOURCE_REMOVE;
+}
+
+void skim_hd_web_defer_done(SkimHdWebDefer *d, guint status, char *body) {
+  d->status = status;
+  d->body = body;
+  g_main_context_invoke(NULL, defer_finish, d);
+}
+
+/* May this client ask the database now? NULL = yes (counted), else why not. */
+static const char *db_rate(SkimHdWeb *w, const char *ip, gboolean admin, gboolean local) {
+  const gint64 min = g_get_monotonic_time() / G_USEC_PER_SEC / 60;
+  if (min != w->db_min) {
+    w->db_min = min;
+    w->db_all = 0;
+    /* addresses with nothing waiting are forgotten each minute */
+    GHashTableIter it;
+    gpointer v;
+    g_hash_table_iter_init(&it, w->db_ip);
+    while (g_hash_table_iter_next(&it, NULL, &v)) {
+      if (!((DbRate *)v)->busy) { g_hash_table_iter_remove(&it); }
+    }
+  }
+  DbRate *r = g_hash_table_lookup(w->db_ip, ip);
+  if (!r) {
+    r = g_new0(DbRate, 1);
+    g_hash_table_insert(w->db_ip, g_strdup(ip), r);
+  }
+  if (r->min != min) { r->min = min; r->n = 0; }
+  const guint at_once = admin || local ? SKIM_HD_WEB_DB_AT_ONCE_HOME : SKIM_HD_WEB_DB_AT_ONCE;
+  if (r->busy >= at_once) { return "one question at a time"; }
+  if (!admin) {
+    if (r->n >= (local ? SKIM_HD_WEB_DB_LOCAL_MIN : SKIM_HD_WEB_DB_PUBLIC_MIN)) {
+      return "too many questions this minute — wait a moment";
+    }
+    if (!local && w->db_all >= SKIM_HD_WEB_DB_PUBLIC_ALL) { return "the database is busy — try again in a minute"; }
+  }
+  r->n++;
+  r->busy++;
+  if (!local && !admin) { w->db_all++; }
+  return NULL;
+}
+
+static void db_get(SkimHdWeb *w, SoupServerMessage *msg, const char *what, GHashTable *query, gboolean admin) {
+  static const char *const PUB[] = { "counts", "search", "call", "stats", "info", NULL };
+  static const char *const MGR[] = { "spot", "config", "configs", "events", "candidates", NULL };
+  gboolean pub = FALSE, mgr = FALSE;
+  for (const char *const *p = PUB; *p; p++) { pub |= strcmp(what, *p) == 0; }
+  for (const char *const *p = MGR; *p; p++) { mgr |= strcmp(what, *p) == 0; }
+  if (!w->hooks.db || (!pub && !mgr)) { reply_error(msg, SOUP_STATUS_NOT_FOUND, "not found"); return; }
+  if (mgr && (!admin || fetch_foreign(msg))) {
+    reply_error(msg, SOUP_STATUS_FORBIDDEN, fetch_foreign(msg) ? "not for another site's page"
+                                                               : "sign in as the manager first");
+    return;
+  }
+  if (!may_see(w, msg, admin)) { reply_error(msg, SOUP_STATUS_UNAUTHORIZED, "login"); return; }
+  const char *why = NULL;
+  char *seat = seat_take(w, msg, query, admin, &why);
+  if (!seat) { seat_refuse(w, msg, why); return; }
+  g_free(seat);
+  const gboolean local = client_local(w, msg, admin);
+  char *ip = seat_ipkey(msg);                        /* behind a proxy: its word too */
+  if ((why = db_rate(w, ip, admin, local))) {
+    g_free(ip);
+    reply_error(msg, 429, why);
+    return;
+  }
+  SkimHdWebDefer *d = g_new0(SkimHdWebDefer, 1);
+  d->w = w;
+  d->msg = g_object_ref(msg);
+  d->ip = ip;
+  g_hash_table_add(w->defers, d);
+  soup_server_message_pause(msg);
+  const SkimHdWebWho who = admin ? SKIM_HD_WEB_MANAGER : local ? SKIM_HD_WEB_LOCAL : SKIM_HD_WEB_PUBLIC;
+  w->hooks.db(what, query, who, d, w->hooks.user);
 }
 
 /* ---- connections ----------------------------------------------------------------------
@@ -1326,6 +1435,8 @@ SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
   w->per_ip = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   w->ws_ip = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   w->seats = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, seat_free);
+  w->db_ip = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  w->defers = g_hash_table_new(g_direct_hash, g_direct_equal);
   w->seat_cut = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   w->srv = soup_server_new("server-header", "ionospotter", NULL);
   soup_server_add_early_handler(w->srv, NULL, early, w, NULL);
@@ -1436,5 +1547,12 @@ void skim_hd_web_free(SkimHdWeb *w) {
   g_hash_table_unref(w->ws_ip);
   g_hash_table_unref(w->seats);
   g_hash_table_unref(w->seat_cut);
+  /* answers still to come find no web: they free themselves */
+  GHashTableIter it;
+  gpointer k;
+  g_hash_table_iter_init(&it, w->defers);
+  while (g_hash_table_iter_next(&it, &k, NULL)) { ((SkimHdWebDefer *)k)->w = NULL; }
+  g_hash_table_unref(w->defers);
+  g_hash_table_unref(w->db_ip);
   g_free(w);
 }
