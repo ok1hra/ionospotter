@@ -312,6 +312,8 @@ struct _SkimPipeline {
   gpointer              feed_user;
   SkimPipelineFeedCb    heard_cb;              /* stations heard not calling */
   gpointer              heard_user;
+  SkimPipelineRejectCb  reject_cb;             /* candidates that were not spots */
+  gpointer              reject_user;
   SkimPipelineStationGoneCb gone_cb;
   gpointer                  gone_user;
   SkimPipelineTextCb    text_cb;
@@ -498,6 +500,15 @@ const char *skim_pipeline_extractor_name(const SkimPipeline *p) {
   return p->ev_name ? p->ev_name : "text";
 }
 
+static void reject(SkimPipeline *p, const char *call, double hz, const char *why, double a, double b) {
+  if (p->reject_cb) { p->reject_cb(call, pipe_mode_str(p), hz, why, a, b, p->reject_user); }
+}
+
+static void ev_reject(const char *call, const char *why, guint a, guint b, double f_hz, gpointer user) {
+  reject(user, call, f_hz, why, a, b);
+}
+
+
 /* What phasing did for a station of a phased band, as the spot's tap takes
  * it (G over the better antenna as the record took it, over A, B − A, B's
  * phase, A's share); FALSE for an unphased one. */
@@ -530,6 +541,7 @@ static void rbn_sink_fwd(const char *call, const char *mode, double freq_hz,
       if (p->cfg.feed_gate_on) {
         skim_gatelog_event(p->glog, pipe_now_us(p), pipe_wall_us(p), "gate_drop", call,
                            freq_hz, snr_db, speed);
+        reject(p, call, freq_hz, "gate", 100.0 * lr, 0);
         return;
       }
     }
@@ -1095,9 +1107,13 @@ static void station_gone_fwd(const SkimStation *st, gpointer user) {
   }
   /* A call still held back dies with its record — that is the point of the
    * hold: a torn "IZ3N" evicted by "IZ3NYG" never reaches the wire. */
-  if (p->rbn_pending && g_hash_table_remove(p->rbn_pending, st->call) &&
-      g_getenv("SKIM_ST_DEBUG")) {
-    g_printerr("rbn: FORGET %s (left the station table)\n", st->call);
+  if (p->rbn_pending) {
+    gint64 *due = g_hash_table_lookup(p->rbn_pending, st->call);
+    const gboolean waiting = due && *due != 0;           /* 0: it went out */
+    if (g_hash_table_remove(p->rbn_pending, st->call)) {
+      if (waiting) { reject(p, st->call, st->freq_hz, "held", st->hearings, st->score * 100.0); }
+      if (g_getenv("SKIM_ST_DEBUG")) { g_printerr("rbn: FORGET %s (left the station table)\n", st->call); }
+    }
   }
   skim_gatelog_event(p->glog, pipe_now_us(p), pipe_wall_us(p), "gone",
                      st->call, st->freq_hz, st->snr_db, st->speed);
@@ -1415,6 +1431,7 @@ static void rbn_settle_tick(SkimPipeline *p, gint64 now_us) {
       skim_gatelog_event(p->glog, now_us, pipe_wall_us(p), "drop", key,
                          st ? st->freq_hz : 0, st ? st->snr_db : 0,
                          st ? st->speed : 0);
+      reject(p, key, st ? st->freq_hz : 0, "rbn-gate", st ? st->hearings : 0, st ? st->score * 100.0 : 0);
       g_hash_table_iter_remove(&it);           /* may qualify again later    */
     }
   }
@@ -1916,7 +1933,10 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
     if (p->evtrace) { fputs(line, p->evtrace); }
     g_free(line);
   }
-  if (p->cfg.call_pass && !p->cfg.call_pass(s->call, p->cfg.call_pass_user)) { return; }
+  if (p->cfg.call_pass && !p->cfg.call_pass(s->call, p->cfg.call_pass_user)) {
+    reject(p, s->call, s->hz, "filter", 0, 0);
+    return;
+  }
   SkimStation st;
   memset(&st, 0, sizeof(st));
   g_strlcpy(st.call, s->call, sizeof(st.call));
@@ -2032,6 +2052,7 @@ static void take_text(SkimPipeline *p, guint ix, double sig_hz,
   /* the operator's filter: a call it turns down goes no further */
   if (p->cfg.call_pass && !p->cfg.call_pass(call, p->cfg.call_pass_user)) {
     gatelog_cand(p, ix, sig_hz, d, contested, NULL);
+    reject(p, call, sig_hz, "filter", 0, 0);
     return;
   }
 
@@ -3052,6 +3073,12 @@ void skim_pipeline_set_heard_cb(SkimPipeline *p, SkimPipelineFeedCb cb, gpointer
   p->heard_cb = cb;
   p->heard_user = user;
   if (p->ev) { skim_callev_set_callers(p->ev, cb != NULL); }
+}
+
+void skim_pipeline_set_reject_cb(SkimPipeline *p, SkimPipelineRejectCb cb, gpointer user) {
+  p->reject_cb = cb;
+  p->reject_user = user;
+  if (p->ev) { skim_callev_set_reject(p->ev, cb ? ev_reject : NULL, p); }
 }
 
 void skim_pipeline_set_spot_cq_only(SkimPipeline *p, gboolean cq_only) {

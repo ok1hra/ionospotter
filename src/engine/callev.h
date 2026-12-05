@@ -124,6 +124,15 @@ gboolean    skim_callev_set_knob(SkimCallev *x, const char *name, double v);
  * are byte for byte the same either way. */
 void        skim_callev_set_callers(SkimCallev *x, gboolean on);
 
+/* Why a call heard in a turn was not spotted (the SKIM_CALLEV_WHY reasons:
+ * glued, own, busy, dom, once, unknown, best-nodict, near, runner,
+ * superseded; a and b their numbers), with the turn's track frequency (RF
+ * Hz, as the words carry it). Only reported — nothing it
+ * decides changes. NULL = none. */
+typedef void (*SkimCallevRejectFn)(const char *call, const char *why, guint a, guint b, double f_hz,
+                                   gpointer user);
+void        skim_callev_set_reject(SkimCallev *x, SkimCallevRejectFn fn, gpointer user);
+
 /* The words that reached it together (one pipeline block: one te), in the
  * order te grows from one call to the next. Takes the words. */
 void skim_callev_feed(SkimCallev *x, SkimCallevWord **w, guint n);

@@ -2006,6 +2006,8 @@ static void status_build(Hd *h, gboolean print) {
     json_opt_str(json, st.error);
     guint qs = 0, qr = 0, qf = 0;
     if (h->dbq_pub) { skim_hd_dbq_counts(h->dbq_pub, &qs, &qr, &qf); }
+    g_string_append_printf(json, ",\"candidates\":%" G_GUINT64_FORMAT ",\"cand_folded\":%" G_GUINT64_FORMAT,
+                           st.candidates, st.cand_folded);
     g_string_append_printf(json, ",\"analysis_bytes\":%" G_GUINT64_FORMAT ",\"search\":%s,"
                            "\"helper_restarts\":%u,\"helper_refused\":%u}",
                            st.analysis_bytes, h->dbq_pub ? "true" : "false", qr, qf);
@@ -4090,6 +4092,14 @@ static void heard_cb(const SkimStation *st, gpointer user) {
   spot_nocq = FALSE;
 }
 
+/* A candidate the pipeline did not spot (engine thread): [db] candidates. */
+static void reject_cb(const char *call, const char *mode, double freq_hz, const char *why, double a, double b,
+                      gpointer user) {
+  Dec *d = user;
+  Hd *h = d->hd;
+  if (h) { skim_hd_spotdb_candidate(h->spotdb, call, mode, d->band, freq_hz, why, a, b); }
+}
+
 /* Save the spot log (each minute and at the end): a restart keeps the page. */
 static void spot_log_save(Hd *h) {
   GError *err = NULL;
@@ -4194,6 +4204,7 @@ static void web_db(const char *what, GHashTable *q, SkimHdWebWho who, SkimHdWebD
     { "config", "CONFIG", { "id", "at" } },
     { "configs", "CONFIGS", { NULL } },
     { "events", "EVENTS", { "band", "kind", "from", "to", "limit" } },
+    { "candidates", "CANDIDATES", { "call", "band", "why", "from", "to", "limit" } },
   };
   SkimHdDbq *dq = who == SKIM_HD_WEB_MANAGER ? h->dbq_mgr : h->dbq_pub;
   if (!dq) {
@@ -4666,6 +4677,7 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
   skim_pipeline_set_state_cb(d->p, state_cb, d);
   d->hd = h;
   if (k == M_CW) { skim_pipeline_set_heard_cb(d->p, heard_cb, d); }   /* the page's not-CQ stations */
+  if (h->spotdb && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }   /* [db] candidates */
   return skim_pipeline_start(d->p, error);
 }
 

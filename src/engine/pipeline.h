@@ -259,6 +259,18 @@ void skim_pipeline_set_feed_cb(SkimPipeline *p, SkimPipelineFeedCb cb, gpointer 
  * (callev.h, turned on by setting this). The operator's filter applies.
  * Set before skim_pipeline_start. Engine thread; st->cq is FALSE. */
 void skim_pipeline_set_heard_cb(SkimPipeline *p, SkimPipelineFeedCb cb, gpointer user);
+
+/* A candidate that did not become a spot, and why (the spot database's
+ * analysis, [db] candidates): the evidence extractor's reasons (callev.h
+ * skim_callev_set_reject), "filter" (the operator's [filter] turned it
+ * down), "gate" (the learned gate held the line back, a = its p × 100),
+ * "rbn-gate" (held, then its record no longer passed the RBN gate), "held"
+ * (still held when its record left the table). Only reported — the lines,
+ * the station table and the gates are byte for byte the same with or
+ * without it. Engine thread. Set before skim_pipeline_start. */
+typedef void (*SkimPipelineRejectCb)(const char *call, const char *mode, double freq_hz, const char *why,
+                                     double a, double b, gpointer user);
+void skim_pipeline_set_reject_cb(SkimPipeline *p, SkimPipelineRejectCb cb, gpointer user);
 /* What phasing did for a phased band's station (the spot tap's numbers);
  * FALSE when st is NULL or not phased. */
 gboolean skim_pipeline_station_phase(const SkimStation *st, SkimRbnPhase *out);

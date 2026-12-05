@@ -1003,6 +1003,7 @@
             <label class="adv">Pack the days older than <input name="db.pack_after_days" inputmode="numeric" placeholder="90" data-max="36500">
               <small>days: a day older than this goes into compressed blocks (a few bytes a spot instead of ~90), still searched; 0 = never.</small></label>
             <label class="check adv"><input type="checkbox" name="db.analysis"> beside them what the decoders knew, the config's history and what changed while it ran (<code>analysis.db</code>)</label>
+            <label class="check adv"><input type="checkbox" name="db.candidates"> also what the decoders read but did not spot, and why (for analysing them; about ten times the spots)</label>
             <label class="adv">Keep that <input name="db.keep_analysis_days" inputmode="numeric" placeholder="365" data-max="36500">
               <small>days; 0 = for good. The configs and the starts stay for good.</small></label>
             <div class="arch" id="db-state"></div>

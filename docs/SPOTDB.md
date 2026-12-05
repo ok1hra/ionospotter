@@ -118,6 +118,7 @@ sessions(id, t_start, t_end, version, host)
 config(id, t, session_id, origin start|live, sha256, z (zlib), diff)
 events(id, t ms, session_id, band, kind, json)
 phase_state(band, t, z (zlib JSON))
+candidates(id, t ms, session_id, call, band, mode, freq, why, a, b)
 ```
 
 - **spot_ctx**: a pipeline's spot (CW/RTTY) and a "not CQ" station only —
@@ -136,6 +137,23 @@ phase_state(band, t, z (zlib JSON))
   phased band: who decoded it), `pause` (a band's CW or RTTY paused or back,
   `why` = schedule, thermal, fpga-hot, idle, v4-load, rtty-adaptive),
   `offline` (the receiver, `why`). Written whether `[datalog]` runs or not.
+- **candidates** (`[db] candidates`, off by default — about ten times the
+  spots): what the decoders read but did not spot, and why. The pipeline's
+  `skim_pipeline_set_reject_cb` (only reported: the lines, the station
+  table and the gates are byte for byte the same — golden): the evidence
+  extractor's reasons (`skim_callev_set_reject`, the SKIM_CALLEV_WHY ones:
+  glued, own, busy, dom, once, unknown, best-nodict, near, runner,
+  superseded; a, b their numbers), `filter` ([filter] turned it down),
+  `gate` (the learned gate held the line back, a = p × 100), `rbn-gate`
+  (held, then its record failed the RBN gate), `held` (still held when its
+  record left; a = hearings, b = score × 100). Once a call, band and
+  reason in 10 min (the rest counted, status.json `db.cand_folded`). The
+  call is text: it never enters the calls' dictionary, which counts the
+  spotted calls. The manager sees them in a spot's detail (the same call
+  ±30 min) and under a call's history ("what was read of it but not
+  spotted"), `GET /api/db/candidates?call=&band=&why=&from=&to=` (the rows
+  and the reasons counted). Gates `callev` (the pileup's caller refused as
+  `own`, the spots unchanged), `spotdb`, `dbq`.
 - **phase_state**: the datalog's `state` line (combiner, noise groups, held
   channels) at most once a minute a band, zlib — `zlib.decompress(z)` in
   Python.
@@ -159,10 +177,11 @@ the datalog.
 
 ## Reading
 
-Nothing in the web server's process opens the database: phase 4 adds the
-sandboxed query helper `ionospotter-dbq` (read-only, Landlock, seccomp, a
-fixed list of queries with typed parameters) — see `docs/WEB-SECURITY.md`
-once it is there. For analysis by hand, open the file read-only:
+Nothing in the web server's process opens the database: the page asks the
+sandboxed query helper `ionospotter-dbq` (`src/dbq_main.c`: read-only,
+Landlock, seccomp, a fixed list of queries with typed parameters —
+`docs/WEB-SECURITY.md` "The database"). For analysis by hand, open the
+file read-only (the live days; `--db-export` for the packed ones):
 
 ```
 sqlite3 'file:spots.db?mode=ro' "
@@ -198,4 +217,5 @@ for the other writer; its totals catch up within 10 min).
 
 `[db] enabled` (default true), `dir` (empty = the state dir's `db/`),
 `keep_days` (0 = for good), `pack_after_days` (90, 0 = never),
-`analysis` (default true), `keep_analysis_days` (365, 0 = for good).
+`analysis` (default true), `keep_analysis_days` (365, 0 = for good),
+`candidates` (default false).

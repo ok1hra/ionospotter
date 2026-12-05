@@ -36,6 +36,9 @@
  *            ran: phasing (mode, watchdog, ref, corr, guard, b_missing,
  *            manual), a band or mode paused and why, the receiver offline,
  *            the digital cycles' "who decoded" (digi)
+ *   candidates(id, t ms, session_id, call, band, mode, freq, why, a, b) —
+ *            what the decoders read but did not spot, and why ([db]
+ *            candidates, off by default: ~10× the spots)
  *   phase_state(band, t, z, n) — phasing's whole state once a minute (zlib
  *            JSON; n = its length unpacked, for the compression's ratio)
  *
@@ -110,6 +113,14 @@ void skim_hd_spotdb_event(SkimHdSpotDb *db, const char *band, const char *kind, 
 void skim_hd_spotdb_phase_state(SkimHdSpotDb *db, const char *band, const char *json);
 void skim_hd_spotdb_config(SkimHdSpotDb *db, const char *origin, const char *text);
 
+/* A candidate that did not become a spot (pipeline.h SkimPipelineRejectCb;
+ * [db] candidates): analysis.db candidates(t ms, session_id, call, band,
+ * mode, freq, why, a, b), once a call, band and reason in
+ * SKIM_HD_SPOTDB_CAND_FOLD_S (the rest only counted). Any thread. */
+#define SKIM_HD_SPOTDB_CAND_FOLD_S 600
+void skim_hd_spotdb_candidate(SkimHdSpotDb *db, const char *call, const char *mode, const char *band,
+                              double freq_hz, const char *why, double a, double b);
+
 /* What changed from one headless.ini text to the next: "group.key: before →
  * now" a line, sorted, "–" for a key not there; NULL when nothing did
  * (comments and blank lines are no change). */
@@ -141,6 +152,7 @@ typedef struct {
   guint64 analysis_bytes;  /* analysis.db + its WAL (0 = none)                */
   guint64 ctx_rows, events, configs;   /* analysis.db's rows (each recount)  */
   guint64 packed_spots, blocks, packed_bytes;   /* the packed days (each recount) */
+  guint64 candidates, cand_folded;     /* since the start: kept, folded (once in 10 min) */
   char   *error;           /* the last write's, NULL = fine                   */
 } SkimHdSpotDbStatus;
 

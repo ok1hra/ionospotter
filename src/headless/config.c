@@ -204,6 +204,9 @@ static const char DEFAULT_CONFIG[] =
   "enabled=true\ndir=\n#keep_days=0\nanalysis=true\n#keep_analysis_days=365\n"
   "# the days older than pack_after_days are packed into blocks (~7× smaller,\n"
   "# still searched); 0 = never\n#pack_after_days=90\n"
+  "# candidates: also what the decoders read but did not spot, and why (the\n"
+  "# decoders' analysis; ~10× the spots, once a call, band and reason in 10 min)\n"
+  "candidates=false\n"
   "\n[filter]\n# only the calls that match go anywhere — the feed, the RBN, the web page,\n"
   "# the statistics (empty = all pass): part of a call (any case), or with\n"
   "# regex=true a regular expression (any case), e.g. ^(OK|OL)|/P$\n"
@@ -1353,7 +1356,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
         !opt_num(kf, "db", "keep_days", 0, 0, 36500, TRUE, &keep, path, error) ||
         !opt_bool(kf, "db", "analysis", TRUE, &h->db_analysis, path, error) ||
         !opt_num(kf, "db", "keep_analysis_days", 365, 0, 36500, TRUE, &akeep, path, error) ||
-        !opt_num(kf, "db", "pack_after_days", 90, 0, 36500, TRUE, &pack, path, error)) {
+        !opt_num(kf, "db", "pack_after_days", 90, 0, 36500, TRUE, &pack, path, error) ||
+        !opt_bool(kf, "db", "candidates", FALSE, &h->db_candidates, path, error)) {
       return FALSE;
     }
     h->db_keep_days = (guint)keep;
@@ -2320,7 +2324,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "status.console", "status.console_s", "status.http_port",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
   "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn",
-  "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "visitors.login", "visitors.free_from",
+  "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "db.candidates", "visitors.login", "visitors.free_from",
   "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "cpu.turbo", "cpu.max_mhz",
   "voacap.enabled", "voacap.power_w", "voacap.gain_dbi", "voacap.noise", "voacap.min_angle", "voacap.req_snr",
   "voacap.ssn",

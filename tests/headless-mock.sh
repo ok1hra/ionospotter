@@ -57,6 +57,8 @@ http_port=$HTTP
 enabled=true
 [js8]
 enabled=true
+[db]
+candidates=true
 [link]
 origins=https://log.example.org HTTP://192.168.1.20:8080/
 app=http://app.example.net:8073/log/index.html
@@ -369,6 +371,9 @@ adbq() { python3 -I -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1
 check "db: analysis.db — OK1MCK's context (its CW engine, score), the first start's config, every session ended" $?
 [[ $(py 'd["db"]["spots"] >= 0, d["db"]["path"].endswith("/spots.db"), d["db"]["error"]') == "True True None" ]]
 check "status: db — its totals, its file, no error" $?
+[[ $(py 'd["db"]["candidates"] >= 0 and d["db"]["cand_folded"] >= 0') == True &&
+   $(adbq "SELECT count(*) FROM a.sqlite_master WHERE name='candidates'") == 1 ]]
+check "db: [db] candidates — counted in status.json, the table there" $?
 
 # settings_from that does not hold this machine: read-only
 H2=$((HTTP + 1))

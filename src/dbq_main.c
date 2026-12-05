@@ -20,6 +20,7 @@
  *   STATS   from to [group=day|hour band mode]
  *   INFO
  *   and for the manager only: SPOT id · CONFIG id|at · CONFIGS · EVENTS [band kind from to limit]
+ *   · CANDIDATES [call band why from to limit]
  *
  * Every statement is prepared from a constant; a query runs at most
  * QUERY_MS (SQLite's progress handler interrupts it); an answer is at most
@@ -856,6 +857,8 @@ static char *unz(const void *z, int zn, int64_t n) {
   return s;
 }
 
+static int has_cand(void);
+
 static void v_spot(const Req *r) {
   int64_t id;
   if (!get_int(r, "id", -1, 1, INT64_MAX, &id) || id < 1) { fail("id: a spot's"); return; }
@@ -921,6 +924,18 @@ static void v_spot(const Req *r) {
       rows(&b, st, 4, &rc, NULL);
     } else { b_str(&b, "[]"); }
     sqlite3_finalize(st);
+    if (has_cand()) {             /* what was read of this call but not spotted, ±30 min */
+      st = prep("SELECT t, band, mode, freq, why, a, b FROM a.candidates WHERE call=?1 AND t BETWEEN ?2 AND ?3"
+                " ORDER BY t LIMIT 100");
+      b_str(&b, ",\"candidates\":");
+      if (st) {
+        sqlite3_bind_text(st, 1, name_of(1, x.r.call_id), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 2, (t - 1800) * 1000);
+        sqlite3_bind_int64(st, 3, (t + 1800) * 1000);
+        rows(&b, st, 7, &rc, NULL);
+      } else { b_str(&b, "[]"); }
+      sqlite3_finalize(st);
+    }
   }
   if (rc != SQLITE_DONE) { free(b.s); fail(step_err(rc)); return; }
   b_str(&b, "}");
@@ -968,6 +983,62 @@ static void v_configs(void) {
   b_str(&b, "{\"ok\":true,\"cols\":[\"id\",\"t\",\"origin\",\"version\",\"diff\"],\"rows\":");
   int rc;
   rows(&b, st, 5, &rc, NULL);
+  sqlite3_finalize(st);
+  if (rc != SQLITE_DONE) { free(b.s); fail(step_err(rc)); return; }
+  b_str(&b, "}");
+  answer(&b);
+}
+
+/* what the decoders read but did not spot ([db] candidates) */
+static int has_cand(void) {
+  if (!has_analysis) { return 0; }
+  sqlite3_stmt *st = prep("SELECT 1 FROM a.sqlite_master WHERE name='candidates'");
+  const int ok = st && sqlite3_step(st) == SQLITE_ROW;
+  sqlite3_finalize(st);
+  return ok;
+}
+
+static void v_candidates(const Req *r) {
+  if (!has_cand()) { fail("no candidates kept ([db] candidates)"); return; }
+  int64_t from, to, limit;
+  const char *band = get(r, "band"), *why = get(r, "why"), *call = get(r, "call");
+  char lo[24] = "", hi[24] = "";
+  int exact = 0;
+  if (call && call[0] && !call_pattern(call, lo, hi, &exact, 1)) { fail("a call: letters, digits, / and one * at its end"); return; }
+  if (!get_int(r, "from", 0, 0, INT64_C(4102444800), &from) ||
+      !get_int(r, "to", INT64_C(4102444800), 0, INT64_C(4102444800), &to) ||
+      !get_int(r, "limit", 200, 1, 2000, &limit)) {
+    fail("a parameter is out of its range");
+    return;
+  }
+  sqlite3_stmt *st = prep("SELECT t, call, band, mode, freq, why, a, b FROM a.candidates WHERE t BETWEEN ?1*1000 AND ?2*1000"
+                          " AND (?3 IS NULL OR band=?3) AND (?4 IS NULL OR why=?4)"
+                          " AND (?5 IS NULL OR (?7 AND call=?5) OR (NOT ?7 AND call >= ?5 AND call < ?6))"
+                          " ORDER BY t DESC LIMIT ?8");
+  if (!st) { fail("the database could not answer"); return; }
+  sqlite3_bind_int64(st, 1, from);
+  sqlite3_bind_int64(st, 2, to);
+  if (band) { sqlite3_bind_text(st, 3, band, -1, SQLITE_STATIC); }
+  if (why) { sqlite3_bind_text(st, 4, why, -1, SQLITE_STATIC); }
+  if (lo[0]) { sqlite3_bind_text(st, 5, lo, -1, SQLITE_STATIC); sqlite3_bind_text(st, 6, hi, -1, SQLITE_STATIC); }
+  sqlite3_bind_int(st, 7, exact);
+  sqlite3_bind_int64(st, 8, limit);
+  Buf b = { 0 };
+  b_str(&b, "{\"ok\":true,\"cols\":[\"t_ms\",\"call\",\"band\",\"mode\",\"hz\",\"why\",\"a\",\"b\"],\"rows\":");
+  int rc;
+  rows(&b, st, 8, &rc, NULL);
+  sqlite3_finalize(st);
+  if (rc != SQLITE_DONE) { free(b.s); fail(step_err(rc)); return; }
+  /* and the reasons over the range, counted */
+  st = prep("SELECT why, count(*) FROM a.candidates WHERE t BETWEEN ?1*1000 AND ?2*1000 AND (?3 IS NULL OR band=?3)"
+            " GROUP BY why ORDER BY 2 DESC LIMIT 50");
+  b_str(&b, ",\"by_why\":");
+  if (st) {
+    sqlite3_bind_int64(st, 1, from);
+    sqlite3_bind_int64(st, 2, to);
+    if (band) { sqlite3_bind_text(st, 3, band, -1, SQLITE_STATIC); }
+    rows(&b, st, 2, &rc, NULL);
+  } else { b_str(&b, "[]"); rc = SQLITE_DONE; }
   sqlite3_finalize(st);
   if (rc != SQLITE_DONE) { free(b.s); fail(step_err(rc)); return; }
   b_str(&b, "}");
@@ -1147,6 +1218,7 @@ int main(int argc, char **argv) {
     else if (manager && strcmp(r.verb, "CONFIG") == 0) { v_config(&r); }
     else if (manager && strcmp(r.verb, "CONFIGS") == 0) { v_configs(); }
     else if (manager && strcmp(r.verb, "EVENTS") == 0) { v_events(&r); }
+    else if (manager && strcmp(r.verb, "CANDIDATES") == 0) { v_candidates(&r); }
     else { fail("no such request"); }
   }
   sqlite3_close(db);

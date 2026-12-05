@@ -61,7 +61,14 @@ static const char SCHEMA_A[] =
   "CREATE INDEX IF NOT EXISTS a.events_kind ON events(kind, t);"
   "CREATE TABLE IF NOT EXISTS a.phase_state(band TEXT NOT NULL, t INTEGER NOT NULL,"
   " z BLOB NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(band, t)) STRICT, WITHOUT ROWID;"
-  "CREATE INDEX IF NOT EXISTS a.phase_state_t ON phase_state(t);";
+  "CREATE INDEX IF NOT EXISTS a.phase_state_t ON phase_state(t);"
+  /* candidates that were not spots ([db] candidates): the call as text — it
+   * never enters the calls' dictionary (that is the spotted calls' count) */
+  "CREATE TABLE IF NOT EXISTS a.candidates(id INTEGER PRIMARY KEY, t INTEGER NOT NULL,"
+  " session_id INTEGER NOT NULL, call TEXT NOT NULL, band TEXT, mode TEXT NOT NULL, freq INTEGER,"
+  " why TEXT NOT NULL, a REAL, b REAL) STRICT;"
+  "CREATE INDEX IF NOT EXISTS a.candidates_call ON candidates(call, t);"
+  "CREATE INDEX IF NOT EXISTS a.candidates_t ON candidates(t);";
 
 typedef struct {
   SkimHdSpot    s;
@@ -71,11 +78,14 @@ typedef struct {
 } Item;
 
 /* analysis.db's other records */
-enum { REC_EVENT, REC_STATE, REC_CONFIG };
+enum { REC_EVENT, REC_STATE, REC_CONFIG, REC_CAND };
 typedef struct {
   int    kind;
   gint64 t_ms;
-  char  *band, *name, *text;     /* name: the event's kind, the config's origin */
+  char  *band, *name, *text;     /* name: the event's kind, the config's origin,
+                                  * a candidate's why (text: its call)      */
+  char   mode[8];
+  double freq, a, b;             /* a candidate's                           */
 } Rec;
 
 static void rec_free(gpointer p) {
@@ -90,7 +100,7 @@ static void rec_free(gpointer p) {
 typedef struct {
   sqlite3      *db;
   sqlite3_stmt *ins_spot, *ins_call, *get_call, *ins_dict, *get_dict, *hourly, *dup;
-  sqlite3_stmt *ins_ctx, *ins_event, *ins_state;   /* analysis.db's (NULL without) */
+  sqlite3_stmt *ins_ctx, *ins_event, *ins_state, *ins_cand;   /* analysis.db's (NULL without) */
   GHashTable   *calls;                /* call → id                            */
   GHashTable   *dict;                 /* "kind\x1fname" → id                  */
   GHashTable   *unpacked;             /* block id → Unpacked (an import's dups) */
@@ -115,6 +125,8 @@ struct _SkimHdSpotDb {
   gint64     session_id;
   GPtrArray *recs;                    /* Rec*, under lock                      */
   GHashTable *state_at;               /* band → unix minute of its last state  */
+  GHashTable *cand_at;                /* "call|band|why" → unix s (once in 10 min) */
+  guint64    candidates, cand_folded;
   guint64    ctx_rows, events, configs, analysis_bytes;
   Conn       c;                       /* the writer's (its thread; flush)      */
   GMutex     wlock;                   /* around c: the thread vs a flush       */
@@ -148,7 +160,7 @@ static gboolean exec(sqlite3 *db, const char *sql, GError **error) {
 
 static void conn_close(Conn *c) {
   sqlite3_stmt *st[] = { c->ins_spot, c->ins_call, c->get_call, c->ins_dict, c->get_dict,
-                         c->hourly, c->dup, c->ins_ctx, c->ins_event, c->ins_state };
+                         c->hourly, c->dup, c->ins_ctx, c->ins_event, c->ins_state, c->ins_cand };
   for (guint i = 0; i < G_N_ELEMENTS(st); i++) { sqlite3_finalize(st[i]); }
   if (c->db) { sqlite3_close(c->db); }
   g_clear_pointer(&c->calls, g_hash_table_unref);
@@ -226,6 +238,7 @@ static gboolean conn_attach(Conn *c, const char *apath, GError **error) {
     { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
     { &c->ins_event, "INSERT INTO a.events(t,session_id,band,kind,json) VALUES(?,?,?,?,?)" },
     { &c->ins_state, "INSERT OR REPLACE INTO a.phase_state VALUES(?,?,?,?)" },
+    { &c->ins_cand,  "INSERT INTO a.candidates(t,session_id,call,band,mode,freq,why,a,b) VALUES(?,?,?,?,?,?,?,?,?)" },
   };
   for (guint i = 0; i < G_N_ELEMENTS(P); i++) {
     if (sqlite3_prepare_v3(c->db, P[i].sql, -1, SQLITE_PREPARE_PERSISTENT, P[i].st, NULL) != SQLITE_OK) {
@@ -516,6 +529,7 @@ static void retain(SkimHdSpotDb *db) {
     del_before(db->c.db, "DELETE FROM a.spot_ctx WHERE t < ?", b);
     del_before(db->c.db, "DELETE FROM a.events WHERE t < ?", b * 1000);
     del_before(db->c.db, "DELETE FROM a.phase_state WHERE t < ?", b);
+    del_before(db->c.db, "DELETE FROM a.candidates WHERE t < ?", b * 1000);
   }
   count(db);
 }
@@ -757,6 +771,19 @@ static gboolean write_recs(SkimHdSpotDb *db, GPtrArray *recs, GError **error) {
     const Rec *r = recs->pdata[i];
     if (r->kind == REC_CONFIG) {
       ok = put_config(db, r);
+    } else if (r->kind == REC_CAND) {
+      sqlite3_stmt *st = c->ins_cand;
+      sqlite3_bind_int64(st, 1, r->t_ms);
+      sqlite3_bind_int64(st, 2, db->session_id);
+      sqlite3_bind_text(st, 3, r->text, -1, SQLITE_STATIC);
+      if (r->band) { sqlite3_bind_text(st, 4, r->band, -1, SQLITE_STATIC); } else { sqlite3_bind_null(st, 4); }
+      sqlite3_bind_text(st, 5, r->mode, -1, SQLITE_STATIC);
+      if (r->freq > 0) { sqlite3_bind_int64(st, 6, llround(r->freq)); } else { sqlite3_bind_null(st, 6); }
+      sqlite3_bind_text(st, 7, r->name, -1, SQLITE_STATIC);
+      sqlite3_bind_double(st, 8, round(r->a * 100.0) / 100.0);
+      sqlite3_bind_double(st, 9, round(r->b * 100.0) / 100.0);
+      ok = sqlite3_step(st) == SQLITE_DONE;
+      sqlite3_reset(st);
     } else if (r->kind == REC_EVENT) {
       sqlite3_stmt *st = c->ins_event;
       sqlite3_bind_int64(st, 1, r->t_ms);
@@ -989,6 +1016,7 @@ SkimHdSpotDb *skim_hd_spotdb_open(const char *dir, const SkimHdSpotDbOpts *o, GE
   db->wait = g_array_new(FALSE, FALSE, sizeof(Item));
   db->recs = g_ptr_array_new_with_free_func(rec_free);
   db->state_at = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  db->cand_at = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   g_mutex_lock(&db->wlock);
   retain(db);                                  /* counts too */
   g_mutex_unlock(&db->wlock);
@@ -1016,6 +1044,7 @@ void skim_hd_spotdb_free(SkimHdSpotDb *db) {
   g_array_unref(db->wait);
   g_ptr_array_unref(db->recs);
   g_hash_table_unref(db->state_at);
+  g_hash_table_unref(db->cand_at);
   g_cond_clear(&db->cond);
   g_mutex_clear(&db->lock);
   g_mutex_clear(&db->wlock);
@@ -1063,6 +1092,43 @@ void skim_hd_spotdb_event(SkimHdSpotDb *db, const char *band, const char *kind, 
   rec_add(db, REC_EVENT, band, kind, g_strdup_printf("{%s}", json ? json : ""));
 }
 
+void skim_hd_spotdb_candidate(SkimHdSpotDb *db, const char *call, const char *mode, const char *band,
+                              double freq_hz, const char *why, double a, double b) {
+  if (!db || !db->analysis || !call || !call[0] || !why) { return; }
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+  char *key = g_strdup_printf("%s|%s|%s", call, band ? band : "", why);
+  g_mutex_lock(&db->lock);
+  const gint64 last = (gint64)GPOINTER_TO_SIZE(g_hash_table_lookup(db->cand_at, key));
+  const gboolean fresh = !last || now - last >= SKIM_HD_SPOTDB_CAND_FOLD_S;
+  if (fresh) {
+    if (g_hash_table_size(db->cand_at) > 100000) { g_hash_table_remove_all(db->cand_at); }
+    g_hash_table_replace(db->cand_at, key, GSIZE_TO_POINTER((gsize)now));
+    key = NULL;
+    db->candidates++;
+  } else {
+    db->cand_folded++;
+  }
+  g_mutex_unlock(&db->lock);
+  g_free(key);
+  if (!fresh) { return; }
+  Rec *r = g_new0(Rec, 1);
+  r->kind = REC_CAND;
+  r->t_ms = now * 1000;
+  r->band = band && band[0] ? g_strdup(band) : NULL;
+  r->name = g_strdup(why);
+  r->text = g_strndup(call, 16);
+  g_strlcpy(r->mode, mode ? mode : "", sizeof(r->mode));
+  r->freq = freq_hz;
+  r->a = isfinite(a) ? a : 0;
+  r->b = isfinite(b) ? b : 0;
+  g_mutex_lock(&db->lock);
+  g_ptr_array_add(db->recs, r);
+  if (db->recs->len > SKIM_HD_SPOTDB_WAIT_MAX / 10) {
+    g_ptr_array_remove_range(db->recs, 0, db->recs->len - SKIM_HD_SPOTDB_WAIT_MAX / 10);
+  }
+  g_mutex_unlock(&db->lock);
+}
+
 void skim_hd_spotdb_phase_state(SkimHdSpotDb *db, const char *band, const char *json) {
   if (!db || !db->analysis || !json) { return; }
   const gint64 minute = g_get_real_time() / G_USEC_PER_SEC / 60;
@@ -1107,6 +1173,8 @@ void skim_hd_spotdb_status(SkimHdSpotDb *db, SkimHdSpotDbStatus *st) {
   st->ctx_rows = db->ctx_rows;
   st->events = db->events;
   st->configs = db->configs;
+  st->candidates = db->candidates;
+  st->cand_folded = db->cand_folded;
   st->packed_spots = db->packed_spots;
   st->blocks = db->blocks;
   st->packed_bytes = db->packed_bytes;

@@ -786,13 +786,18 @@ here; what was done and why is in git.
   spots.tsv, a spot once. status.json `db` (its `path` stripped for
   viewers: `status_public` now drops any `*path` key). Nothing in the web
   server's process may open it: the page's search goes through the
-  sandboxed `ionospotter-dbq` (phase 4). Beside it `analysis.db`
+  sandboxed `ionospotter-dbq` (`src/dbq_main.c`, Landlock + seccomp,
+  fixed questions; `/api/db/*`, the search field on Status, Statistics →
+  The spot database; WEB-SECURITY.md "The database"). Beside it `analysis.db`
   (`[db] analysis`, keep_analysis_days 365): spot_ctx (a pipeline's record,
   gate p, engine, extractor — `skim_pipeline_spot_ctx()`, a thread-local
   around the feed call, no line changes), sessions, the config at each
   start/live save with its diff, events (phasing's as the datalog's, `digi`
   of phased bands, `pause` + why, `offline`), phase_state once a minute
-  (zlib). Days older than `[db] pack_after_days` (90) are packed into
+  (zlib), with `[db] candidates` (off) what was read but not spotted and
+  why (`skim_pipeline_set_reject_cb` + `skim_callev_set_reject`: callev's
+  reasons, filter, gate, rbn-gate, held — only reported, golden
+  unchanged). Days older than `[db] pack_after_days` (90) are packed into
   blocks a UTC day × band × mode (`spotpack.c`: columnar, deltas,
   varints, zlib; `block_calls` finds a call's blocks): 600 k spots 89 →
   17.6 B a spot (gzip text 13.4); the helper merges live rows and blocks

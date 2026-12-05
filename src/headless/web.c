@@ -1134,7 +1134,7 @@ static const char *db_rate(SkimHdWeb *w, const char *ip, gboolean admin, gboolea
 
 static void db_get(SkimHdWeb *w, SoupServerMessage *msg, const char *what, GHashTable *query, gboolean admin) {
   static const char *const PUB[] = { "counts", "search", "call", "stats", "info", NULL };
-  static const char *const MGR[] = { "spot", "config", "configs", "events", NULL };
+  static const char *const MGR[] = { "spot", "config", "configs", "events", "candidates", NULL };
   gboolean pub = FALSE, mgr = FALSE;
   for (const char *const *p = PUB; *p; p++) { pub |= strcmp(what, *p) == 0; }
   for (const char *const *p = MGR; *p; p++) { mgr |= strcmp(what, *p) == 0; }

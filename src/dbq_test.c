@@ -80,6 +80,8 @@ int main(int argc, char **argv) {
     skim_hd_spotdb_add(db, &s, "40m", i % 3 ? &cx : NULL);
   }
   skim_hd_spotdb_event(db, "40m", "watchdog", "\"on\":true");
+  skim_hd_spotdb_candidate(db, "OK1A1", "CW", "40m", 7012100, "own", 2, 3);
+  skim_hd_spotdb_candidate(db, "OK1ZZZ", "CW", "40m", 7013000, "unknown", 1, 45);
   skim_hd_spotdb_flush(db, &e);
 
   printf("the public helper\n");
@@ -201,6 +203,7 @@ int main(int argc, char **argv) {
     check("SPOT: the spot and its context (engine, extractor, score)",
           has(a, "\"cw-v4.1\",\"balanced\",0.9") && has(a, "\"config\":[]"));   /* spotted before the config was kept */
     check("… and its band's events around it", has(a, "\"watchdog\""));
+    check("… and what was read of the call but not spotted, ±30 min", has(a, "\"candidates\":[[") && has(a, "\"own\""));
     g_free(a);
     g_free(l);
     g_free(id);
@@ -225,6 +228,13 @@ int main(int argc, char **argv) {
     g_free(a);
     a = ask(mgr, "EVENTS kind=watchdog");
     check("EVENTS by kind", has(a, "\"watchdog\",\"{\\\"on\\\":true}\""));
+    g_free(a);
+    a = ask(mgr, "CANDIDATES call=OK1* limit=10");
+    check("CANDIDATES: the rows by call prefix, the reasons counted",
+          has(a, "\"OK1ZZZ\"") && has(a, "\"unknown\"") && has(a, "\"by_why\":[[") && has(a, "\"own\",1"));
+    g_free(a);
+    a = ask(pub, "CANDIDATES");
+    check("refused: CANDIDATES from the public helper", has(a, "no such request"));
     g_free(a);
     a = ask(mgr, "INFO");
     check("INFO: analysis.db's part (rows, packed and raw bytes)",

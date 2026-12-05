@@ -218,11 +218,16 @@ int main(void) {
     skim_hd_spotdb_config(db, "start", c3);
     skim_hd_spotdb_event(db, "20m", "watchdog", "\"on\":true,\"ant\":\"b\"");
     skim_hd_spotdb_event(db, NULL, "offline", "\"why\":\"busy\"");
+    for (guint i = 0; i < 3; i++) { skim_hd_spotdb_candidate(db, "OK1XYZ", "CW", "40m", 7012345, "own", 1, 2); }
+    skim_hd_spotdb_candidate(db, "OK1XYZ", "CW", "40m", 7012345, "once", 1, 0);
+    skim_hd_spotdb_candidate(db, "OK1XYZ", "CW", "20m", 14012345, "own", 1, 2);
     for (guint i = 0; i < 5; i++) { skim_hd_spotdb_phase_state(db, "20m", "\"phase\":{\"mode\":\"auto\"}"); }
     check("flush", skim_hd_spotdb_flush(db, &e));
     SkimHdSpotDbStatus stt;
     skim_hd_spotdb_status(db, &stt);
     check("status: analysis.db's size and events", stt.analysis_bytes > 0 && stt.events == 2);
+    check("candidates: once a call, band and reason in 10 min (3 kept, 2 folded)",
+          stt.candidates == 3 && stt.cand_folded == 2);
     skim_hd_spotdb_status_clear(&stt);
     skim_hd_spotdb_free(db);
     check("config: three kept (a repeat is not)", q1(apath, "SELECT count(*) FROM config") == 3);
@@ -235,6 +240,10 @@ int main(void) {
     check("events: both, the band's and the receiver's",
           q1(apath, "SELECT count(*) FROM events WHERE kind='watchdog' AND band='20m' AND json='{\"on\":true,\"ant\":\"b\"}'") == 1 &&
           q1(apath, "SELECT count(*) FROM events WHERE kind='offline' AND band IS NULL") == 1);
+    check("candidates kept: call, band, mode, freq, why, a, b",
+          q1(apath, "SELECT count(*) FROM candidates") == 3 &&
+          q1(apath, "SELECT count(*) FROM candidates WHERE call='OK1XYZ' AND band='40m' AND mode='CW' AND freq=7012345 AND why='own' AND a=1 AND b=2") == 1);
+    check("a rejected call stays out of the spotted calls' dictionary", q1(path, "SELECT count(*) FROM calls WHERE call='OK1XYZ'") == 0);
     check("phase state: once a minute, compressed",
           q1(apath, "SELECT count(*) FROM phase_state") == 1 &&
           q1(apath, "SELECT length(z) > 0 FROM phase_state") == 1);

@@ -145,7 +145,9 @@ const Dbs = (() => {
       `first ${esc(when(j.first_t))} · last ${esc(when(j.last_t))} UTC</div>` +
       `<div class="dbs-hours" title="when it was heard: the hours of the day, UTC">${bars}</div>` +
       '<div class="dbs-hl mut"><span>00</span><span>06</span><span>12</span><span>18</span><span>24 UTC</span></div>' +
-      `<table class="grid"><tr><th class="l">band</th><th class="l">mode</th><th>spots</th><th>SNR</th><th>Φ dB</th><th class="l">last UTC</th></tr>${by}</table>`;
+      `<table class="grid"><tr><th class="l">band</th><th class="l">mode</th><th>spots</th><th>SNR</th><th>Φ dB</th><th class="l">last UTC</th></tr>${by}</table>` +
+      (manager() && status && status.db && status.db.candidates !== undefined
+        ? `<p><a href="#" class="dbs-cand" data-call="${esc(j.call)}">what was read of it but not spotted</a></p>` : '');
     box.hidden = false;
   }
 
@@ -186,8 +188,42 @@ const Dbs = (() => {
         ev.map(([t, band, kind, js]) => `<tr><td class="l">${esc(new Date(t).toISOString().slice(11, 19))}</td>` +
           `<td class="l">${esc(band || '')}</td><td class="l">${esc(kind)}</td><td class="l mut">${esc(js)}</td></tr>`).join('') + '</table>';
     }
+    const cands = j.candidates || [];
+    if (cands.length) {
+      html += '<h4>Read but not spotted <span class="mut">— this call ±30 min, and why</span></h4>' +
+        candTable(cands.map((r) => [r[0], null, ...r.slice(1)]), false);
+    }
     $('#dbs-spot-body').innerHTML = html;
     if (!dlg.open) dlg.showModal();
+  }
+
+  // the reasons a candidate was not spotted, in words (pipeline.h, callev.h)
+  const WHY = {
+    filter: 'turned down by [filter]', gate: 'the learned gate held the line back', 'rbn-gate': 'held, then no longer passed the RBN gate',
+    held: 'held until its record left (never confirmed)', glued: 'glued to another call', own: 'not heard as the frequency\'s owner',
+    busy: 'a pileup on the frequency', dom: 'another call runs the frequency', once: 'read once, not clearly',
+    unknown: 'not in MASTER.SCP, not read often enough', 'best-nodict': 'its best reading not in MASTER.SCP',
+    near: 'too near a known call', runner: 'not the track\'s runner', superseded: 'corrected on the same track',
+  };
+  function candTable(rows, withCall) {
+    return '<table class="grid"><tr><th class="l">UTC</th>' + (withCall ? '<th class="l">call</th>' : '') +
+      '<th class="l">band</th><th class="l">mode</th><th>kHz</th><th class="l">why</th><th>a · b</th></tr>' +
+      rows.map(([t, call, band, mode, hz, why, a, b]) => `<tr><td class="l">${esc(new Date(t).toISOString().slice(0, 19).replace('T', ' '))}</td>` +
+        (withCall ? `<td class="l">${esc(call)}</td>` : '') +
+        `<td class="l">${esc(band || '')}</td><td class="l">${esc(mode)}</td><td>${hz ? fmtKhz(hz / 1000) : '–'}</td>` +
+        `<td class="l" title="${esc(why)}">${esc(WHY[why] || why)}</td><td>${fmt(a, 0)} · ${fmt(b, 0)}</td></tr>`).join('') + '</table>';
+  }
+
+  // the manager: what was read of a call but never spotted
+  async function candBox(call) {
+    const box = $('#dbs-callbox');
+    let j;
+    try { j = await ask(`api/db/candidates?call=${encodeURIComponent(call)}&limit=200`); } catch (e) {
+      box.insertAdjacentHTML('beforeend', `<p class="mut">${esc(e.message)}</p>`);
+      return;
+    }
+    box.insertAdjacentHTML('beforeend', `<h4>Read but not spotted <span class="mut">— ${fmt(j.rows.length)} (once a band and reason in 10 min)</span></h4>` +
+      (j.rows.length ? candTable(j.rows, false) : '<p class="mut">nothing kept</p>'));
   }
 
   async function configShow(id) {
@@ -252,6 +288,8 @@ const Dbs = (() => {
       (a ? row('analysis.db', bytes(a.bytes + a.wal_bytes),
                `${fmt(a.spot_ctx)} spot contexts · ${fmt(a.events)} events · ${fmt(a.configs)} configs · ${fmt(a.sessions)} starts · ${fmt(a.phase_states)} phasing states`) +
            row('its packed texts', zr ? `${fmt(zr, 1)}× (zlib)` : '–', a.raw_bytes ? `${bytes(a.raw_bytes)} → ${bytes(a.z_bytes)}` : '') : '') +
+      (d.candidates || d.cand_folded ? row('candidates not spotted', fmt(d.candidates),
+        `kept since the start (once a call, band and reason in 10 min), ${fmt(d.cand_folded)} more folded`) : '') +
       row('the writer', d.error ? `<span class="bad">${esc(d.error)}</span>` : '<span class="ok">writing</span>',
           `${fmt(d.written)} spots since the start${d.waiting ? ` · ${fmt(d.waiting)} waiting` : ''}`) +
       row('the search', d.search ? '<span class="ok">on</span>' : '<span class="bad">off</span>',
@@ -294,6 +332,13 @@ const Dbs = (() => {
       }
       const tr = e.target.closest('tr.dbs-pick');
       if (tr) spotBox(tr.dataset.id);
+    });
+    $('#dbs-callbox').addEventListener('click', (e) => {
+      const a = e.target.closest('a.dbs-cand');
+      if (!a) return;
+      e.preventDefault();
+      a.remove();
+      candBox(a.dataset.call);
     });
     const dlg = $('#dbs-spot');
     if (dlg) {

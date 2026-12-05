@@ -238,7 +238,8 @@ visitor's words reach a query. What keeps it narrow, in layers:
   then a minute's questions an address — 20 from outside, 240 on the
   LAN — one at a time from outside (4 at home), and 240 a minute from
   outside in all; 429 with the reason. `spot`, `config`, `configs`,
-  `events` (the decoder's context, the config's text and history) are
+  `events`, `candidates` (the decoder's context and refusals, the config's
+  text and history) are
   the signed-in manager's only, never for another site's page.
 - **What a visitor gets** is what the DX cluster already shows: time,
   frequency, call, mode, SNR, speed, band, source, the message, Φ dB.

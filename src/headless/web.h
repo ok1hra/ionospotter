@@ -110,7 +110,7 @@ void skim_hd_web_defer_done(SkimHdWebDefer *d, guint status, char *body);
 
 /* GET /api/db/<what> (docs/SPOTDB.md): what is one of counts, search, call,
  * stats, info — and for a signed-in manager only (refused here before the
- * hook) spot, config, configs, events. The visitor gate, the seats and the
+ * hook) spot, config, configs, events, candidates. The visitor gate, the seats and the
  * database's own limits (SKIM_HD_WEB_DB_*: a minute's questions and those
  * at once, an address; a minute's in all from outside) come first. */
 typedef void (*SkimHdWebDb)(const char *what, GHashTable *query, SkimHdWebWho who, SkimHdWebDefer *d,
