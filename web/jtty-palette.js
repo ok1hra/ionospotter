@@ -14,6 +14,10 @@
 const JttyPal = (() => {
   const KEY = 'skjtty';
   const MIN_W = 380, MIN_H = 200;
+  // its size when it opens (Dan, 2026-12-06: half the waterfall was too much):
+  // a few messages — bigger only by the hand
+  const FIT_W = 460, FIT_H = 240;
+  let setW = 0, setH = 0;                               // the size place() gave it
   const mem = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* private */ } };
   const wf = () => (typeof Wf !== 'undefined' ? Wf : null);
@@ -44,11 +48,15 @@ const JttyPal = (() => {
     clampBox();
     el.style.left = `${mem.x}px`; el.style.top = `${mem.y}px`;
     el.style.width = `${mem.w}px`; el.style.height = `${mem.h}px`;
+    setW = el.offsetWidth; setH = el.offsetHeight;
   }
+  // the top right corner of the waterfall, small (a size pulled by the hand stays)
   function toRight() {
     const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
     if (!r || !el) return;
-    Object.assign(mem, { x: r.x, y: r.y, w: Math.max(MIN_W, r.w), h: Math.max(MIN_H, r.h) });
+    const pw = mem.hand ? mem.w : Math.min(FIT_W, Math.max(MIN_W, r.w));
+    const ph = mem.hand ? mem.h : Math.min(FIT_H, Math.max(MIN_H, r.h));
+    Object.assign(mem, { x: r.x + Math.max(MIN_W, r.w) - pw, y: r.y, w: pw, h: ph });
     place();
     save();
   }
@@ -94,7 +102,9 @@ const JttyPal = (() => {
     });
     new ResizeObserver(() => {
       if (!open) return;
+      if (Math.abs(el.offsetWidth - setW) > 2 || Math.abs(el.offsetHeight - setH) > 2) mem.hand = true;   // pulled by the hand
       mem.w = el.offsetWidth; mem.h = el.offsetHeight;
+      setW = mem.w; setH = mem.h;
       save();
     }).observe(el);
     addEventListener('resize', () => { if (open) place(); });

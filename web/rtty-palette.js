@@ -32,6 +32,10 @@ const RttyPal = (() => {
                 clean: false, sound: true, decoder: 'deep' };
   const KEY = 'skrtty';
   const MIN_W = 360, MIN_H = 260;
+  // its size when it opens (Dan, 2026-12-06: half the waterfall was too much):
+  // the head, the scope and a few lines of text — bigger only by the hand
+  const FIT_W = 420, FIT_H = 300;
+  let setW = 0, setH = 0;                               // the size place() gave it
   const mem = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* private */ } };
 
@@ -285,15 +289,19 @@ const RttyPal = (() => {
     clampBox();
     el.style.left = `${mem.x}px`; el.style.top = `${mem.y}px`;
     el.style.width = `${mem.w}px`; el.style.height = `${mem.h}px`;
+    setW = el.offsetWidth; setH = el.offsetHeight;
   }
-  // the waterfall's right half (Dan, 2026-12-04: every palette, as JS8); the
-  // frequency heard goes to the left half where the view can move — the
-  // view's width stays (only FT8, JS8, WSPR and JTTY zoom to their window)
+  // the top right corner of the waterfall, small (a size pulled by the hand
+  // stays); the frequency heard goes to the left half where the view can
+  // move — the view's width stays (only FT8, JS8, WSPR and JTTY zoom to their
+  // window)
   function toRight() {
     const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
     if (w && w.leftHalf) w.leftHalf();
     if (!r || !el) return;
-    Object.assign(mem, { x: r.x, y: r.y, w: Math.max(MIN_W, r.w), h: Math.max(MIN_H, r.h) });
+    const pw = mem.hand ? mem.w : Math.min(FIT_W, Math.max(MIN_W, r.w));
+    const ph = mem.hand ? mem.h : Math.min(FIT_H, Math.max(MIN_H, r.h));
+    Object.assign(mem, { x: r.x + Math.max(MIN_W, r.w) - pw, y: r.y, w: pw, h: ph });
     place();
     save();
   }
@@ -420,7 +428,9 @@ const RttyPal = (() => {
     // the browser's own resize handle: every pixel more is decoded text
     new ResizeObserver(() => {
       if (!open) return;
+      if (Math.abs(el.offsetWidth - setW) > 2 || Math.abs(el.offsetHeight - setH) > 2) mem.hand = true;   // pulled by the hand
       mem.w = el.offsetWidth; mem.h = el.offsetHeight;
+      setW = mem.w; setH = mem.h;
       scope.resize();
       save();
     }).observe(el);
