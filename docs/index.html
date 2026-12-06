@@ -86,7 +86,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
 footer img{height:24px;width:auto}
 @media(max-width:900px){.feat .wrap,.feat.flip .wrap{grid-template-columns:minmax(0,1fr)}.feat.flip .text{order:0}.cards{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){nav .links a.opt{display:none}.hero{min-height:0;align-items:start}.hero>img:not(.board){position:relative;height:auto;aspect-ratio:16/10;object-position:30% 30%}.hero::after{display:none}.hero .wrap{padding-top:24px}}
-.hero .board{position:absolute;z-index:1;right:calc(var(--bw) * -0.2);top:52%;width:var(--bw);--bw:clamp(360px,40vw,640px);transform:translateY(-50%) perspective(1600px) rotateY(-12deg) rotateX(5deg) rotateZ(-9deg);transform-origin:100% 50%;filter:drop-shadow(-6px 10px 6px rgba(0,0,0,.55)) drop-shadow(-30px 40px 38px rgba(0,0,0,.65));pointer-events:none}
+.hero .board{position:absolute;z-index:1;right:calc(var(--bw) * -0.2);top:40%;width:var(--bw);--bw:clamp(360px,40vw,640px);transform:translateY(-50%);transform-origin:100% 50%;filter:drop-shadow(-6px 10px 6px rgba(0,0,0,.55)) drop-shadow(-30px 40px 38px rgba(0,0,0,.65));pointer-events:none}
 .hero .board::selection{background:none}
 @media(prefers-reduced-motion:no-preference){.hero .board{animation:slidein 1.4s cubic-bezier(.2,.8,.2,1) both .2s}}
 @keyframes slidein{from{right:calc(var(--bw) * -1.1);opacity:0}to{right:calc(var(--bw) * -0.2);opacity:1}}
