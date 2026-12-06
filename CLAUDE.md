@@ -1248,7 +1248,7 @@ in every clone and worktree (hra2 too) show what is still only local.
   offline and the access cards — goes to the project's page
   https://ok1hra.github.io/ionospotter (its text too); NEVER to the live
   station https://ionospotter.remoteqth.com — that IS an IonoSpotter, the
-  link would point the page at itself (0.11.4 did, never signed). The first-visit tips are three (`COACH` in app.js: eye,
+  link would point the page at itself (0.11.4, signed and released, did; 0.11.5 fixed it). The first-visit tips are three (`COACH` in app.js: eye,
   speaker, the 5-min age button); localStorage `skhints` = the keys read,
   comma-separated ("1" = eye + spk, from before).
 - **`docs/cqww2026-extractors.html`**: the CQWW 2026 comparison (CW v4 +
