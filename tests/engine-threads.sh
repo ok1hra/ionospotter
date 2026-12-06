@@ -2,8 +2,10 @@
 # Gate engine-threads — a band's channels spread over helper threads
 # ([decode] engine_threads, SkimPipelineConfig.threads) must not move the
 # output by one byte: the same recording on 1 thread and on 4 (and 3, an
-# uneven split), CW v4 and v3 phased (A+B, the combiner per channel) and
-# DeepRTTY. Inputs live outside git: a phased pair recorded by ionospotter
+# uneven split), and with the threads changing every 7 blocks, 1 … 4 and
+# back (SKIM_ENGINE_THREADS_WALK — auto follows the load live, so a band's
+# threads change between any two blocks), CW v4 and v3 phased (A+B, the
+# combiner per channel) and DeepRTTY. Inputs live outside git: a phased pair recorded by ionospotter
 # ([record], <name>.cf32 + <name>-b.cf32) in $SKIM_PHASE_DIR (default
 # /var/tmp/skimmer-iq/phase-p0); without them the gate SKIPS (77).
 #
@@ -26,12 +28,13 @@ mkdir -p "$OUT/cfg/ionospotter"
 # one job: <name> <threads> <env…>; the output with paths and wall time cut
 job() {
   local name=$1 t=$2; shift 2
-  local d=$OUT/$name-$t
+  local d=$OUT/$name-$t th=$t walk=
+  [[ $t == walk ]] && { th=1; walk=4; }
   mkdir -p "$d"
   ln -s "$A" "$d/"
   grep -v '^pair_b:' "$A.meta" > "$d/$(basename "$A").meta"   # B only when asked
   env -i HOME="$OUT" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$OUT/cfg" SKIM_DCW4_ISA=generic \
-      SKIM_DRTTY_ISA=generic SKIM_ENGINE_THREADS=$t SKIM_REPLAY_FEED=new "$@" \
+      SKIM_DRTTY_ISA=generic SKIM_ENGINE_THREADS=$th SKIM_ENGINE_THREADS_WALK=$walk SKIM_REPLAY_FEED=new "$@" \
       "$REPLAY" "$d/$(basename "$A")" > "$d/out.raw" 2> "$d/err.txt"
   sed -e "s#$d/##g" -e 's/ in [0-9.]* s wall ([0-9.]*x)//' "$d/out.raw" > "$d/out.txt"
   mv "$d/$(basename "$A").decodes.log" "$d/decodes.log"
@@ -41,9 +44,9 @@ fail=0
 check() {
   local name=$1; shift
   local pids=()
-  for t in 1 3 4; do job "$name" $t "$@" & pids+=($!); done
+  for t in 1 3 4 walk; do job "$name" $t "$@" & pids+=($!); done
   for p in "${pids[@]}"; do wait "$p" || { echo "FAIL $name: a replay failed"; fail=1; }; done
-  for t in 3 4; do
+  for t in 3 4 walk; do
     for f in out.txt err.txt decodes.log; do
       if ! cmp -s "$OUT/$name-1/$f" "$OUT/$name-$t/$f"; then
         echo "FAIL $name: $f on $t threads differs from 1"
@@ -55,7 +58,7 @@ check() {
   local n
   n=$(wc -l < "$OUT/$name-1/decodes.log")
   [[ $n -gt 20 ]] || { echo "FAIL $name: only $n decode lines — nothing tested"; fail=1; }
-  echo "ok   $name: 1 = 3 = 4 threads ($n decode lines)"
+  echo "ok   $name: 1 = 3 = 4 = 1…4 walking threads ($n decode lines)"
 }
 
 check v4-phased SKIM_CW_ENGINE=v4 SKIM_REPLAY_B="$B" SKIM_REPLAY_TO=90

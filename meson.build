@@ -849,6 +849,18 @@ test('engine-threads', find_program('tests/engine-threads.sh'),
   timeout : 600,
 )
 
+# Auto threads follow the load (pipeline.c pf_adapt_tick): a live band
+# pushed 60x faster than real time takes helpers, up to a quarter of the
+# CPUs, and gives them back once light; an explicit count never moves; the
+# process-wide budget of extras comes back whole (skips without the pair).
+ionospotter_pipeline_adapt_test = executable('ionospotter-pipeline-adapt-test',
+  ['src/pipeline_adapt_test.c'],
+  include_directories : include_directories('src'),
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('engine-adapt', ionospotter_pipeline_adapt_test, timeout : 300)
+
 # gh#15: offline gate — the MASTER.SCP updater against a mock HTTP server:
 # the good path, every way a server or a download can be wrong (the old file
 # and the loaded dictionary must survive each), the persisted rate limits,

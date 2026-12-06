@@ -1098,7 +1098,7 @@ name the engine does not read is warned about.
 | `SKIM_DEEPCW_URL=<url>` | Fetch the DeepCW v1 model from a mirror |
 | `SKIM_VOACAPL=<path>` | Run this voacapl instead of the one on PATH |
 | `SKIM_VOACAP_SSN_URL=<url>` | Take NOAA's predicted sunspot numbers from somewhere else |
-| `SKIM_ENGINE_THREADS=N` | Threads a band's engine uses (overrides `[decode] engine_threads`) |
+| `SKIM_ENGINE_THREADS=N` | Threads a band's engine uses, fixed (overrides `[decode] engine_threads`; 0 = automatic, as by default) |
 | `SKIM_SUPERVISED=1` | A restart exits with code 75 for the supervisor instead of re-executing |
 
 The decoder and the feed have more `SKIM_*` switches for the live-air work;

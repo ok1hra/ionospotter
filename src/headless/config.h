@@ -48,8 +48,9 @@
  *            old phase= is read and dropped since 2026-12-05)
  *   [decode] engine=v3|v4|v2|deepcw (the bands that name none), log=true|false,
  *            v4_workers (0 = half the CPUs): CW v4's inference threads,
- *            engine_threads (0 = by the band's width): the threads a band's
- *            channels are spread over (SkimPipelineConfig.threads),
+ *            engine_threads (0 = auto: by the band's width, more while it
+ *            falls behind): the threads a band's channels are spread over
+ *            (SkimPipelineConfig.threads),
  *            v4_guard (default true): the governor's v4 load guard,
  *            extractor = fast|balanced|strict|current (default balanced): who
  *            decides a CW v4 band's spots — the evidence extractor with that

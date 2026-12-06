@@ -207,9 +207,11 @@ typedef struct {
    * threads - 1 helpers): the channelizers of A and B side by side, then
    * every channel's combiner and decoder in chunks, the decodes gathered in
    * channel order — the output is byte for byte the single thread's. 0 =
-   * auto (skim_pipeline_auto_threads), 1 = the engine thread alone. DeepCW
-   * v1 and the tone splitter always run on one. SKIM_ENGINE_THREADS
-   * overrides. */
+   * auto: skim_pipeline_auto_threads to start with, and live one helper
+   * more at a time while the queue backs up (up to a quarter of the CPUs,
+   * all bands' extras within a quarter too), given back once light for a
+   * minute; 1 = the engine thread alone; N = N, fixed. DeepCW v1 and the
+   * tone splitter always run on one. SKIM_ENGINE_THREADS overrides (fixed). */
   guint        threads;
 } SkimPipelineConfig;
 
@@ -514,7 +516,7 @@ guint64 skim_pipeline_frames(const SkimPipeline *p);
  * inference pools (CW v4, DeepRTTY, DeepCW) are not in it. */
 guint64 skim_pipeline_cpu_ns(const SkimPipeline *p);
 /* The threads a block's channels run on now (1 = the engine thread alone;
- * 0 before the first block). */
+ * 0 before the first block; auto changes it with the load). */
 guint   skim_pipeline_threads(const SkimPipeline *p);
 /* cfg.threads = 0: by the bank's size — one thread a 1536 channels (a
  * 192 kHz CW band), A and B counted twice when phased — at most a quarter

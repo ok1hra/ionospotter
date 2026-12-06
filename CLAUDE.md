@@ -242,6 +242,25 @@ here; what was done and why is in git.
   against the next's counter (a hang under load). Phased 20 m replay, v4
   async: 6.8 s on 1 thread, 3.6 on 4. The helpers' CPU is in
   `cpu_cw`/`cpu_rtty`; status.json bands `threads`, ×N in the Status table.
+  **Auto follows the load** (2026-12-06, Dan; `pf_adapt_tick`): a broadband
+  interferer that comes on at sunrise and goes at sunset (hra3 12-05 and
+  12-06, coherent on both antennas, every band — almost surely a PV
+  inverter; 10 m: 750 → 2570 of 3072 channels with energy) doubled 10 m's
+  and 15 m's work for 3 min and the base 4 / 2 threads dropped 11–24 k
+  blocks, then +300 % CPU all day. Auto (0, no SKIM_ENGINE_THREADS) starts
+  at the base and, live, takes one helper a second while ≥ 0.5 s of IQ
+  waits (never on busy alone: a serial-bound band would hoard helpers that
+  do not help), up to ¼ of the CPUs; gives one
+  back once busy × n/(n−1) < 0.6 for 60 s. All bands' extras together ≤ ¼
+  of the CPUs (`pf_extra_*`, so a contest cannot bury the IQ threads). A
+  number is fixed. A round takes only the helpers in use and no more than
+  its tasks − 1 (the A/B channelizer round wakes one); the others sleep on
+  `pf_park`. Fixed 8 for every band was measured and rejected: no faster
+  than 4 on a 96 kHz phased pair, +10–25 % CPU, and every round waits for
+  all its helpers. Gates `engine-threads` (+ `SKIM_ENGINE_THREADS_WALK`:
+  1…4 changing every 7 blocks, byte for byte) and `engine-adapt` (live:
+  grows to the cap under 60× load, back to the base, a fixed count stays,
+  the budget comes back).
 - **The managed Red Pitaya** (`docs/REDPITAYA.md`, branch redpitaya
   2026-11-25): the skimmer's agent `rp/agent/ionospotter-rp.c` (static armhf,
   `-Drp_agent`, shipped in the AppImage) replaces Pavel Demin's two
@@ -549,7 +568,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 58 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 59 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `neteq-js` and `link-js` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

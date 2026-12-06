@@ -1434,7 +1434,7 @@ function renderLossSummary() {
       why: 'the PC was too busy to filter the digital dials in time' },
     { label: 'CW/RTTY decoders dropped', key: 'pipe_drop', unit: 'blocks', total: 'pipe_blocks',
       tip: 'IQ blocks the CW and RTTY pipelines dropped because their thread was behind — a gap in that band\'s decoding',
-      why: 'a wide band\'s threads were behind (more of them: Settings → Decoders → Threads per band, [decode] engine_threads — the Status table shows each band\'s), or the PC too busy (other programs, or too many bands and modes for its CPU)' },
+      why: 'a wide band\'s threads were behind (automatic threads take more within seconds — a burst shorter than that, or a fixed count in Settings → Decoders → Threads per band, [decode] engine_threads; the Status table shows each band\'s), or the PC too busy (other programs, or too many bands and modes for its CPU)' },
     { label: 'CW v4 windows late', key: 'v4_late', pct: true, dp: 1,
       tip: 'CW v4 windows its workers could not run in time and skipped, % of all windows; the CW v4 guard pauses the quietest band when it lasts',
       why: 'more CW signals than the v4 workers manage ([decode] v4_workers), or the CPU busy with something else' },

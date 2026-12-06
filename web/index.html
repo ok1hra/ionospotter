@@ -600,9 +600,12 @@
             <label class="adv">v4 threads <input name="decode.v4_workers" inputmode="numeric" placeholder="0">
               <small>CW v4's inference threads; 0 = half the CPUs</small></label>
             <label class="adv">Threads per band <input name="decode.engine_threads" inputmode="numeric" placeholder="0">
-              <small>The threads one band's channels share, CW and RTTY each; 0 = by the band's width. They carry the
-              channelizers of both antennas, the combining and every channel's decoder: 1 up to 192 kHz, 2 at 384 kHz,
-              4 at 384 kHz on both antennas. More when a wide band drops IQ in the Losses table while the CPU has room.</small></label>
+              <small>The threads one band's channels share, CW and RTTY each; 0 = automatic. They carry the
+              channelizers of both antennas, the combining and every channel's decoder. Automatic starts by the band's
+              width (1 up to 192 kHz, 2 at 384 kHz, 4 at 384 kHz on both antennas), takes more while the band falls
+              behind — a busy opening, interference that lights up every channel — up to a quarter of the CPUs, and
+              gives them back once it is light again; all bands' extras together stay within a quarter of the CPUs. A
+              number here is fixed: the band never takes more.</small></label>
             <label class="adv check"><input type="checkbox" name="decode.v4_guard" data-default="true"> v4 load guard — when v4
               cannot keep up, the v4 band with the fewest spots is paused (one always stays)</label>
             <div id="v4" class="dcw adv"></div>

@@ -327,17 +327,30 @@ struct _SkimPipeline {
 
 
   /* cfg.threads: the helpers that share a block's channels (pf_*) */
-  guint            nthreads;                   /* 1 + helpers in use         */
+  guint            nthreads;                   /* the base: 1 + helpers at setup */
+  guint            pf_cap;                     /* at most this many threads  */
+  gint             pf_use;                     /* helpers taking part now (atomic;
+                                                * the engine thread changes it
+                                                * between rounds, under pf_lock) */
+  gboolean         pf_adapt;                   /* auto: grows with the queue */
+  guint            pf_walk;                    /* SKIM_ENGINE_THREADS_WALK   */
+  guint64          pf_walk_n;
+  gint64           pf_busy_us;                 /* in process_block, this window */
+  gint64           pf_win_us;                  /* the window's start          */
+  double           pf_busy;                    /* the last window's share     */
+  gint64           pf_changed_us;              /* the last change            */
+  gint64           pf_low_since_us;            /* light enough to give one back */
   struct _PfWorker *pw;
-  guint            npw;
+  guint            npw;                        /* helpers made (≤ pf_cap − 1) */
   GMutex           pf_lock;
-  GCond            pf_wake, pf_done;
+  GCond            pf_wake, pf_done, pf_park;
   guint            pf_gen;                     /* a new round (under lock)   */
   gboolean         pf_quit;
   void           (*pf_fn)(SkimPipeline *p, guint task);
   guint            pf_ntask;
   gint             pf_next;                    /* the next task (atomic)     */
   gint             pf_left;                    /* tasks not done (atomic)    */
+  guint            pf_round;                   /* helpers in this round      */
   guint            pf_acked;                   /* helpers done with the round */
   GArray         **chits;                      /* Hit — a chunk's decodes    */
   guint            nchunk;
@@ -705,6 +718,7 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
   g_mutex_init(&p->pf_lock);
   g_cond_init(&p->pf_wake);
   g_cond_init(&p->pf_done);
+  g_cond_init(&p->pf_park);
   if (cfg->phased) {
     if (cfg->phase) { p->phase_cfg = *cfg->phase; }
     else { skim_combiner_config_default(&p->phase_cfg); }
@@ -861,13 +875,33 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
  * own array; the arrays are joined in chunk order, which is the single
  * thread's order, so the output does not move by a byte (gate
  * engine-threads). What the backends share between channels is theirs to
- * guard, as it already was between bands. */
+ * guard, as it already was between bands.
+ *
+ * Auto (cfg.threads 0, no SKIM_ENGINE_THREADS) also follows the load: the
+ * bank's size gives the base, and a band whose queue backs up takes one more
+ * helper at a time up to a quarter of the CPUs — hra3, 2026-12-05 and -06: a
+ * broadband interferer that comes on at sunrise (both antennas, every band)
+ * doubled 10 m's and 15 m's work for three minutes and the base of 4 and 2
+ * threads dropped 11–24 k blocks, the machine 60 % idle. A helper beyond the
+ * base is given back once the band would run under 60 % busy without it for
+ * a minute. The extras of all bands together are held to a quarter of the
+ * CPUs too, so a contest with every band busy cannot pile the engines over
+ * the IQ's own threads. Which thread runs a chunk never changes a byte, so
+ * the threads may change between any two blocks (gate engine-threads walks
+ * them). */
 
 #define PF_CHUNK 32                            /* channels a task            */
+#define PF_UP_QUEUE_S   0.5                    /* this much IQ waiting: +1   */
+#define PF_UP_EVERY_US  (1 * G_USEC_PER_SEC)   /* at most one step a second  */
+#define PF_DOWN_BUSY    0.60                   /* one fewer would stay under */
+#define PF_DOWN_HOLD_US (60 * G_USEC_PER_SEC)  /* … for this long            */
+#define PF_WIN_US       (1 * G_USEC_PER_SEC)   /* the busy share's window    */
+#define PF_MODE(p)      ((p)->cfg.mode == SKIM_PIPELINE_MODE_RTTY ? "RTTY" : "CW")
 
 typedef struct _PfWorker {
   SkimPipeline *p;
   GThread      *th;
+  guint         idx;                           /* 0 … npw − 1                 */
   guint64       cpu_ns;                        /* added to p->pf_cpu_ns so far */
   guint         gen0;                          /* pf_gen when it was made     */
 } PfWorker;
@@ -885,11 +919,13 @@ static void pf_run_tasks(SkimPipeline *p) {
   }
 }
 
-/* Every helper takes part in every round and says so (pf_acked): the next
+/* Every helper of a round takes part in it and says so (pf_acked): the next
  * round cannot start while one is still in this one — a helper that woke
  * late would else read this round's task count against the next round's
  * counter, run a task the next round does not have and leave its count
- * wrong (2026-12-05: a replay on 3 threads, 3 replays at once, hung). */
+ * wrong (2026-12-05: a replay on 3 threads, 3 replays at once, hung). A
+ * round has pf_round helpers, the first ones; the others sleep on pf_park
+ * while they are not in use at all and are never woken by a round. */
 static gpointer pf_thread(gpointer data) {
   PfWorker *w = data;
   SkimPipeline *p = w->p;
@@ -897,7 +933,9 @@ static gpointer pf_thread(gpointer data) {
   guint seen = w->gen0;                        /* a round begun before the
                                                 * thread ran is still ours   */
   for (;;) {
-    while (p->pf_gen == seen && !p->pf_quit) { g_cond_wait(&p->pf_wake, &p->pf_lock); }
+    while (!p->pf_quit && (p->pf_gen == seen || w->idx >= p->pf_round)) {
+      g_cond_wait(w->idx >= (guint)p->pf_use ? &p->pf_park : &p->pf_wake, &p->pf_lock);
+    }
     if (p->pf_quit)
       break;
     seen = p->pf_gen;
@@ -910,17 +948,19 @@ static gpointer pf_thread(gpointer data) {
       w->cpu_ns = ns;
     }
     g_mutex_lock(&p->pf_lock);
-    if (++p->pf_acked == p->npw) { g_cond_signal(&p->pf_done); }
+    if (++p->pf_acked == p->pf_round) { g_cond_signal(&p->pf_done); }
   }
   g_mutex_unlock(&p->pf_lock);
   return NULL;
 }
 
-/* fn(p, 0 … ntask-1) on the engine thread and the helpers; back when all ran
- * and every helper has been through the round (none can take a task of the
- * next). */
+/* fn(p, 0 … ntask-1) on the engine thread and the helpers in use (no more
+ * of them than tasks to share); back when all ran and every helper of the
+ * round has been through it (none can take a task of the next). */
 static void pf_for(SkimPipeline *p, guint ntask, void (*fn)(SkimPipeline *, guint)) {
-  if (p->npw == 0 || ntask <= 1) {
+  const guint use = (guint)g_atomic_int_get(&p->pf_use);
+  const guint round = ntask > 1 ? MIN(use, ntask - 1) : 0;
+  if (round == 0) {
     for (guint t = 0; t < ntask; t++) { fn(p, t); }
     return;
   }
@@ -930,15 +970,35 @@ static void pf_for(SkimPipeline *p, guint ntask, void (*fn)(SkimPipeline *, guin
   g_atomic_int_set(&p->pf_next, 0);
   g_atomic_int_set(&p->pf_left, (gint)ntask);
   p->pf_acked = 0;
+  p->pf_round = round;
   p->pf_gen++;
   g_cond_broadcast(&p->pf_wake);
   g_mutex_unlock(&p->pf_lock);
   pf_run_tasks(p);
   g_mutex_lock(&p->pf_lock);
-  while (g_atomic_int_get(&p->pf_left) > 0 || p->pf_acked < p->npw) {
+  while (g_atomic_int_get(&p->pf_left) > 0 || p->pf_acked < p->pf_round) {
     g_cond_wait(&p->pf_done, &p->pf_lock);
   }
   g_mutex_unlock(&p->pf_lock);
+}
+
+/* The extra helpers (beyond each band's base) of the whole process. */
+static gint pf_extra_used;
+
+static guint pf_extra_cap(void) { return MAX(g_get_num_processors() / 4, 1u); }
+
+static gboolean pf_extra_take(void) {
+  for (;;) {
+    const gint u = g_atomic_int_get(&pf_extra_used);
+    if (u >= (gint)pf_extra_cap())
+      return FALSE;
+    if (g_atomic_int_compare_and_exchange(&pf_extra_used, u, u + 1))
+      return TRUE;
+  }
+}
+
+static void pf_extra_give(guint n) {
+  if (n) { g_atomic_int_add(&pf_extra_used, -(gint)n); }
 }
 
 static void pf_stop(SkimPipeline *p) {
@@ -946,9 +1006,14 @@ static void pf_stop(SkimPipeline *p) {
     g_mutex_lock(&p->pf_lock);
     p->pf_quit = TRUE;
     g_cond_broadcast(&p->pf_wake);
+    g_cond_broadcast(&p->pf_park);
     g_mutex_unlock(&p->pf_lock);
     for (guint i = 0; i < p->npw; i++) { g_thread_join(p->pw[i].th); }
     p->pf_quit = FALSE;
+  }
+  const gint use = g_atomic_int_get(&p->pf_use);
+  if (p->pf_adapt && p->nthreads > 0 && use > (gint)p->nthreads - 1) {
+    pf_extra_give((guint)use - (p->nthreads - 1));
   }
   g_clear_pointer(&p->pw, g_free);
   p->npw = 0;
@@ -956,6 +1021,9 @@ static void pf_stop(SkimPipeline *p) {
   g_clear_pointer(&p->chits, g_free);
   p->nchunk = 0;
   p->nthreads = 0;
+  p->pf_cap = 0;
+  p->pf_adapt = FALSE;
+  g_atomic_int_set(&p->pf_use, 0);
 }
 
 guint skim_pipeline_auto_threads(guint nchan, gboolean phased) {
@@ -964,37 +1032,149 @@ guint skim_pipeline_auto_threads(guint nchan, gboolean phased) {
   return CLAMP((work + 1535) / 1536, 1u, cap);
 }
 
-static guint pf_wanted(const SkimPipeline *p) {
+/* The base; *adapt: may it grow with the load (auto only). */
+static guint pf_wanted(const SkimPipeline *p, gboolean *adapt) {
+  *adapt = FALSE;
   if (p->split || (p->cfg.mode == SKIM_PIPELINE_MODE_CW &&
                    p->cw_engine == SKIM_CW_ENGINE_DEEPCW))
     return 1;                                  /* shared state across channels */
   guint n = p->cfg.threads;
   const char *e = g_getenv("SKIM_ENGINE_THREADS");
   if (e && e[0]) { n = (guint)g_ascii_strtoull(e, NULL, 10); }
-  if (n == 0) { n = skim_pipeline_auto_threads(p->nchan, p->bank_b != NULL || p->cfg.phased); }
+  if (n == 0) {
+    n = skim_pipeline_auto_threads(p->nchan, p->bank_b != NULL || p->cfg.phased);
+    *adapt = TRUE;
+  }
   return CLAMP(n, 1u, 64u);
+}
+
+/* A helper more (made the first time it is wanted); the engine thread,
+ * between rounds. */
+static void pf_grow(SkimPipeline *p) {
+  const guint use = (guint)g_atomic_int_get(&p->pf_use);
+  if (use + 1 >= p->pf_cap)
+    return;
+  if (use >= p->npw) {
+    PfWorker *w = &p->pw[p->npw];
+    w->p = p;
+    w->idx = p->npw;
+    w->cpu_ns = 0;
+    w->gen0 = p->pf_gen;                       /* no round now                */
+    w->th = g_thread_new("skim-engine-h", pf_thread, w);
+    p->npw++;
+  }
+  g_mutex_lock(&p->pf_lock);
+  g_atomic_int_set(&p->pf_use, (gint)use + 1);
+  g_cond_broadcast(&p->pf_park);               /* it waits on pf_wake now     */
+  g_mutex_unlock(&p->pf_lock);
+}
+
+static void pf_shrink(SkimPipeline *p) {
+  const gint use = g_atomic_int_get(&p->pf_use);
+  if (use <= 0)
+    return;
+  g_mutex_lock(&p->pf_lock);                   /* the next round's broadcast
+                                                * sends it to pf_park        */
+  g_atomic_int_set(&p->pf_use, use - 1);
+  g_mutex_unlock(&p->pf_lock);
 }
 
 /* After a bank is built: the helpers it wants (a new rate may want others). */
 static void pf_setup(SkimPipeline *p) {
-  const guint want = pf_wanted(p);
+  gboolean adapt;
+  const guint want = pf_wanted(p, &adapt);
+  const char *walk = g_getenv("SKIM_ENGINE_THREADS_WALK");
+  const guint wk = walk && walk[0] ? (guint)g_ascii_strtoull(walk, NULL, 10) : 0;
+  const guint cap = wk > 1 ? MAX(want, MIN(wk, 64u)) : adapt ? MAX(want, pf_extra_cap()) : want;
   const guint nchunk = (p->nchan + PF_CHUNK - 1) / PF_CHUNK;
-  if (want == p->nthreads && nchunk == p->nchunk)
+  if (want == p->nthreads && cap == p->pf_cap && nchunk == p->nchunk)
     return;
   pf_stop(p);
   p->nthreads = want;
-  if (want <= 1)
+  p->pf_cap = cap;
+  p->pf_adapt = adapt && wk <= 1;
+  p->pf_walk = wk > 1 ? cap : 0;
+  p->pf_walk_n = 0;
+  p->pf_win_us = p->pf_changed_us = p->pf_low_since_us = 0;
+  p->pf_busy_us = 0;
+  p->pf_busy = 0;
+  if (cap <= 1)
     return;
   p->nchunk = nchunk;
   p->chits = g_new(GArray *, nchunk);
   for (guint i = 0; i < nchunk; i++) { p->chits[i] = g_array_new(FALSE, FALSE, sizeof(Hit)); }
-  p->npw = want - 1;
-  p->pw = g_new0(PfWorker, p->npw);
-  for (guint i = 0; i < p->npw; i++) {
-    p->pw[i].p = p;
-    p->pw[i].gen0 = p->pf_gen;                 /* the engine thread: no round now */
-    p->pw[i].th = g_thread_new("skim-engine-h", pf_thread, &p->pw[i]);
+  p->pw = g_new0(PfWorker, cap - 1);
+  for (guint i = 0; i + 1 < want; i++) { pf_grow(p); }
+}
+
+/* SKIM_ENGINE_ADAPT_HOLD_S (gate engine-adapt): a shorter wait. */
+static gint64 pf_down_hold_us(void) {
+  static gint64 hold;
+  if (hold == 0) {
+    const char *e = g_getenv("SKIM_ENGINE_ADAPT_HOLD_S");
+    const double s = e && e[0] ? g_ascii_strtod(e, NULL) : 0;
+    hold = s > 0 ? (gint64)(s * G_USEC_PER_SEC) : PF_DOWN_HOLD_US;
   }
+  return hold;
+}
+
+/* Live, after each block (the engine thread): one more helper while the
+ * queue backs up (not on the thread's busy share alone: a band held up by
+ * its serial part would take helpers that do not help and keep them); one
+ * fewer once the rest would stay light for a minute. busy_us = this
+ * block's time; pf_busy < 0 = no whole window since the last change. */
+static void pf_adapt_tick(SkimPipeline *p, gint64 now, gint64 busy_us, double rate) {
+  if (!p->pf_adapt || p->pf_cap <= 1)
+    return;
+  if (p->pf_win_us == 0) { p->pf_win_us = now; p->pf_busy = -1; }
+  p->pf_busy_us += busy_us;
+  if (now - p->pf_win_us >= PF_WIN_US) {
+    p->pf_busy = (double)p->pf_busy_us / (double)(now - p->pf_win_us);
+    p->pf_busy_us = 0;
+    p->pf_win_us = now;
+  }
+  const guint use = (guint)g_atomic_int_get(&p->pf_use), base = p->nthreads - 1;
+  const double queued_s = (double)g_atomic_int_get(&p->q_frames) / MAX(rate, 1.0);
+  if (queued_s > PF_UP_QUEUE_S && use + 1 < p->pf_cap &&
+      now - p->pf_changed_us >= PF_UP_EVERY_US && pf_extra_take()) {
+    pf_grow(p);
+    p->pf_changed_us = now;
+    p->pf_low_since_us = 0;
+    p->pf_busy = -1;                           /* judged afresh               */
+    p->pf_busy_us = 0;
+    p->pf_win_us = now;
+    g_message("pipeline %s %s: %u → %u threads (%.1f s of IQ waiting)",
+              p->cfg.host ? p->cfg.host : "", PF_MODE(p), use + 1, use + 2, queued_s);
+    return;
+  }
+  if (use > base && p->pf_busy >= 0) {
+    const double without = p->pf_busy * (double)(use + 1) / (double)use;
+    if (without < PF_DOWN_BUSY && queued_s < 0.5 * PF_UP_QUEUE_S) {   /* blocks come in bursts */
+      if (p->pf_low_since_us == 0) { p->pf_low_since_us = now; }
+      if (now - p->pf_low_since_us >= pf_down_hold_us()) {
+        pf_shrink(p);
+        pf_extra_give(1);
+        p->pf_changed_us = now;
+        p->pf_low_since_us = 0;
+        g_message("pipeline %s %s: %u → %u threads (busy %.2f)", p->cfg.host ? p->cfg.host : "",
+                  PF_MODE(p), use + 1, use, p->pf_busy);
+      }
+    } else {
+      p->pf_low_since_us = 0;
+    }
+  }
+}
+
+/* SKIM_ENGINE_THREADS_WALK=N (gate engine-threads): the threads change on
+ * their own every 7 blocks, 1 … N and back — the output must not move. */
+static void pf_walk_tick(SkimPipeline *p) {
+  if (!p->pf_walk)
+    return;
+  const guint64 k = ++p->pf_walk_n / 7, span = 2 * (p->pf_walk - 1);
+  const guint ph = (guint)(k % span);
+  const guint want = ph < p->pf_walk ? ph : (guint)span - ph;   /* helpers   */
+  while ((guint)g_atomic_int_get(&p->pf_use) < want) { pf_grow(p); }
+  while ((guint)g_atomic_int_get(&p->pf_use) > want) { pf_shrink(p); }
 }
 
 static void bank_teardown(SkimPipeline *p) {
@@ -1074,6 +1254,7 @@ void skim_pipeline_free(SkimPipeline *p) {
   g_mutex_clear(&p->pf_lock);
   g_cond_clear(&p->pf_wake);
   g_cond_clear(&p->pf_done);
+  g_cond_clear(&p->pf_park);
   g_array_free(p->hits, TRUE);
   g_free(p->host);
   g_free(p->dlog_path);
@@ -2595,7 +2776,7 @@ static void process_block(SkimPipeline *p, IqBlock *b) {
     p->snr_due_us = p->stream_us + G_USEC_PER_SEC;
   }
   g_array_set_size(p->hits, 0);
-  if (p->nchunk) {                             /* the helpers: by chunks     */
+  if (p->nchunk && g_atomic_int_get(&p->pf_use) > 0) {   /* the helpers: by chunks */
     pf_for(p, p->nchunk, chan_chunk_task);
     for (guint i = 0; i < p->nchunk; i++) {    /* in channel order           */
       GArray *h = p->chits[i];
@@ -2615,7 +2796,10 @@ static gpointer engine_thread(gpointer data) {
     IqBlock *b = g_async_queue_timeout_pop(p->queue, 100 * 1000);
     if (b) {
       g_atomic_int_add(&p->q_frames, -(gint)b->nframes);
+      const gint64 t0 = g_get_monotonic_time();
       process_block(p, b);
+      const gint64 t1 = g_get_monotonic_time();
+      pf_adapt_tick(p, t1, t1 - t0, b->rate);
       g_free(b->iq);
       g_free(b->iq_b);
       g_free(b);
@@ -2957,6 +3141,7 @@ void skim_pipeline_feed2(SkimPipeline *p, const float *iq, const float *iq_b,
     .center_hz = center_hz,
   };
   process_block(p, &b);
+  pf_walk_tick(p);
   /* Prune on the STREAM clock — live has the engine thread for this; a
    * replay that never pruned kept every station forever, which is a
    * different (also wrong) table than live would show. */
@@ -3100,7 +3285,9 @@ guint64 skim_pipeline_cpu_ns(const SkimPipeline *p) {
   return __atomic_load_n(&p->cpu_ns, __ATOMIC_RELAXED) +
          __atomic_load_n(&p->pf_cpu_ns, __ATOMIC_RELAXED);   /* + the helpers' */
 }
-guint skim_pipeline_threads(const SkimPipeline *p) { return p->nthreads; }
+guint skim_pipeline_threads(const SkimPipeline *p) {
+  return p->nthreads ? 1 + (guint)g_atomic_int_get(&p->pf_use) : 0;
+}
 guint64 skim_pipeline_spots(const SkimPipeline *p) {
   return p->spots ? skim_spot_out_count(p->spots) : p->spots_total;
 }
