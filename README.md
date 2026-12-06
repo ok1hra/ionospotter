@@ -1,218 +1,266 @@
 # IonoSpotter — multi-mode, multi-band phased SDR spotter with neural decoders and a web receiver, for Linux
 
-<img src="docs/cw-skimmer.jpg" alt="IonoSpotter" width="100%">
+IonoSpotter turns a **Red Pitaya** SDR and a Linux PC into a station that
+listens to up to sixteen HF bands at once. It decodes **CW, RTTY, FT8, FT4,
+JS8, WSPR and JTTY** and sends the spots to a **telnet DX cluster feed**, the
+**Reverse Beacon Network**, **PSK Reporter** and **WSPRnet**. Everything is
+seen and set from its own **web page**: a map, a DX cluster, a live
+waterfall with sound, two years of statistics and all the settings. It needs
+no desktop, no Windows, no GPU and no cloud. The aim is the performance of
+the legendary CW Skimmer Server by VE3NEA (TNX!).
 
-*IonoSpotter was called Skimmer for Linux (`skimmer-headless`) until
-v0.9.3; it was renamed in v0.10.0, December 2026 — see the release notes.*
+> ### [Web interface manual →](docs/MANUAL.md)
+>
+> Every tab of the page — Status, Waterfall, Statistics, Settings — explained
+> with screenshots from a live station decoding real air.
 
-## Your own IonoSpotter — what you need
+*IonoSpotter was called Skimmer for Linux (`skimmer-headless`) until v0.9.3;
+it was renamed in v0.10.0, December 2026 — see the release notes.*
+
+## Contents
+
+- [Highlights](#highlights)
+- [What you need](#what-you-need)
+- [Quick start](#quick-start)
+- [Limits](#limits)
+- [The web page](#the-web-page)
+- [What it does](#what-it-does)
+- [How it works](#how-it-works)
+- [Install](#install) · [Updates](#updates)
+- [Run](#run) · [First start](#first-start) · [As a service](#as-a-service) · [DeepCW](#deepcw)
+- [Running it on a public address](#running-it-on-a-public-address)
+- [Reference](#reference): spot archive, callsign filter, data for development, feed gate, tools, files, environment variables
+- [Build](#build) · [Making a release](#making-a-release)
+- [Credits](#credits) · [Licence](#licence)
+
+## Highlights
+
+- **Many modes from one receiver.** CW and RTTY by their own channel
+  decoders on every band; FT8, FT4, JS8, WSPR and JTTY by the WSJT-X and
+  JS8Call decoders built in, on the same IQ — no extra receiver.
+- **CW decoders tuned on live air.** **v3.1** (the default) is a classical
+  decoder with a weak-signal path and a call reader that confirms
+  MASTER.SCP calls in the audio, with precision rules against busts; low
+  hardware needs. **v4.1 DeepCW** is e04's DeepCW v2 neural network on the
+  CPU, built in, with an evidence extractor: 3–5 dB deeper than v3 and far
+  better in fading, for about three times its CPU. The setup guide
+  recommends it for a new spotter.
+- **The Red Pitaya, managed.** Pavel Demin's `sdr_receiver_hpsdr` is enough
+  to start. IonoSpotter can install its own agent and its own bitstream on
+  the board from the web page: 24 slots, each band its own antenna input,
+  frequency and rate (48–384 kHz), up to sixteen bands on two IPs, the
+  ADC's peaks and clips in the statistics.
+- **Two antennas, phased.** A band can be received from IN1 and IN2 at once
+  and combined station by station; the page measures what it gives and
+  says after a week whether it pays on each band.
+- **A web receiver.** An azimuthal map with grayline, heat map and VOACAP
+  prediction; the bands with a heat map of the continents heard; a DX
+  cluster with one set of filters for the whole page; a live waterfall of
+  any band with sound, an S-meter and decoder palettes (CW and RTTY decoded
+  in the browser, FT8, JS8, WSPR and JTTY as the station copies them); a
+  searchable database of every spot; statistics for two years.
+- **A feed you can trust.** RBN-grade call validation, a learned feed gate,
+  callsign filters (bad calls, good calls), an RBN Aggregator port and an
+  archive of every spot.
+- **Open to the world, safe to run.** Visitors sign in with their call and
+  may be limited by seats; Settings need the manager's address and
+  password. Releases are signed and update themselves.
+- **Several PCs, one radio.** A hub passes bands to worker PCs and merges
+  other spotters' feeds into its own.
+- **One file to run.** An AppImage for x86_64 Linux, an installer and a
+  systemd service in one command.
+
+## What you need
 
 <!-- the Red Pitaya's photo: docs/red-pitaya.jpg (Dan's board, to be added) -->
 
-1. **A Red Pitaya STEMlab 122.88-16 SDR** — the receiver. Pavel Demin's
-   `sdr_receiver_hpsdr` on its card is enough to start; IonoSpotter can
-   install its own agent and bitstream on it later, from the web page.
+1. **A Red Pitaya STEMlab 122.88-16 SDR** — the receiver, and the only one
+   supported. Pavel Demin's `sdr_receiver_hpsdr`
+   ([red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)) on
+   its card is enough to start; IonoSpotter can install its own agent and
+   bitstream on it later, from the web page.
 2. **An HF antenna** into its IN1 — a wideband receive antenna is fine — and,
    for two-antenna phasing, a second one into IN2. A low-pass filter
    (≤ 30 MHz) in front of the inputs keeps strong FM and TV signals out.
 3. **An Ethernet cable** from the Red Pitaya to the PC, in the same subnet
-   (gigabit for more than a few bands; not Wi-Fi). **Reserve its addresses
-   on your DHCP server** (your router: "DHCP reservation" / "static lease",
-   by the board's MAC address): the Red Pitaya takes its address by DHCP,
-   and with IonoSpotter's agent it has two — IP A (eth0) and IP B (a second
-   MAC on the same port). An address that changes after a reboot or a lease
-   leaves the configuration pointing at nothing. `--find-radios` (or Settings
-   → Receiver → Find Red Pitayas) lists both with their MACs.
-4. **A Linux PC** (x86_64, Debian 12/13 or Ubuntu) — a mini-PC is enough for
-   CW and RTTY on eight bands; the neural CW v4 and many bands want more
-   cores.
-5. **One command to install it**: the [installer](#install) puts in the
-   libraries, the AppImage, the manager's password and the service.
+   (gigabit for more than a few bands; not Wi-Fi — over Wi-Fi 192 kHz lost
+   about 30 % of the packets). **Reserve its addresses on your DHCP
+   server** (your router: "DHCP reservation" / "static lease", by the
+   board's MAC address): the Red Pitaya takes its address by DHCP, and with
+   IonoSpotter's agent it has two — IP A (eth0) and IP B (a second MAC on
+   the same port). An address that changes after a reboot or a lease leaves
+   the configuration pointing at nothing. `--find-radios` (or Settings →
+   Receiver → Find Red Pitayas) lists both with their MACs.
+4. **A Linux PC** (x86_64, glibc 2.36 or newer: Debian 12/13 or Ubuntu;
+   Debian 13 is the reference) — a mini-PC is enough for CW and RTTY on
+   eight bands; CW v4.1, the digital modes and phasing on many bands want
+   more cores.
+5. **A big enough UDP buffer** on that PC: the kernel's default
+   (`net.core.rmem_max`, 208 kB on Debian) holds only ~30 ms of the Red
+   Pitaya's streams. Set it once as root — the installer and
+   `--install-service` offer to, and the web page reminds you while it is
+   too small ([Install](#install)).
 6. **Your call and locator** — the setup guide on the web page asks for
    them, then for the bands and modes.
 
-That is all: no Windows, no GPU, no cloud. Everything runs on your PC; its
-web page (`http://<the PC>:8074/`) shows the spots, the map, the waterfall
-with audio and the settings.
+## Quick start
 
-A CW, RTTY and digital-mode spotter that runs as a server: it takes up to sixteen
-bands at once straight from a **Red Pitaya** SDR, decodes every signal on
-them, and puts the spots out on a **telnet feed** (DX cluster format) and to
-the **Reverse Beacon Network**. Everything is seen and set from a **web
-page** — no desktop, no Windows, no GPU. The aim is the performance of the
-legendary CW Skimmer Server by VE3NEA (TNX!).
+1. **Install** with the [installer](#install) (Debian, Ubuntu): the
+   system's libraries, the AppImage in `~/ionospotter/`, the manager's
+   password, the service if you want it.
+2. **Find the radio:** `~/ionospotter/ionospotter-x86_64.AppImage
+   --find-radios` should list your Red Pitaya as idle.
+3. **Start it** (or let the service start it). The first run writes
+   `~/.config/ionospotter/headless.ini` and starts receiving eight bands
+   (160–10 m) with every mode on.
+4. **Open `http://localhost:8074/`** and sign in as the manager (the
+   password from the installer, or the setup code from the program's log —
+   [how](#settings-and-the-managers-password)). With no call set yet the
+   **setup guide** opens by itself: call and locator, the receiver, the
+   antennas and phasing, the bands and their width, the modes and the CW
+   engine. *Save and start* applies it.
+5. **Point a logger or cluster client** at `telnet localhost 7300`.
+6. **Correct the Red Pitaya's clock** after a while — Settings → Receiver →
+   *Measure against the RBN*, or by hand ([First start](#first-start)).
+7. **Choose how it runs.** In a terminal it runs until Ctrl+C. As a systemd
+   service it starts at boot, comes back after a crash and logs to the
+   journal ([As a service](#as-a-service)).
 
-*Built on the foundations of the Linux skimmer by Richard, OK1BR (a GTK4
-desktop application, TCI client) — TNX! This fork by Dan, OK1HRA, has
-grown far from it:*
+The [manual](docs/MANUAL.md) walks through every part of the page.
 
-- **Its own CW decoder, v3.1** — the classical decoder plus a weak-signal
-  path (carrier detector, matched filter, calibrated likelihoods) and a
-  call reader that confirms MASTER.SCP calls in the audio, with precision
-  rules against busts; tuned on live air against CW Skimmer Server. No
-  neural network, low hardware needs. **v4.1 DeepCW** is the neural option
-  for a machine with compute to spare: e04's DeepCW v2 narrow network on
-  the CPU, built in — 3–5 dB deeper than v3, far better in fading.
-- **Red Pitaya direct** (HPSDR Protocol 1, Pavel Demin's
-  `sdr_receiver_hpsdr`): up to 8 receivers, 48/96/192 kHz, automatic
-  discovery, clock correction — no other program in between.
-- **RTTY beside CW** on the same bands (45.45 Bd).
-- **A web interface**: an azimuthal map, the bands with a heat map of the
-  continents heard and a DX cluster of the last half hour — one set of
-  filters for all of them —, two years of statistics (spots, decoders, CPU
-  and its temperature), a live **waterfall** of any band with audio and an
-  S-meter, and all the settings — usable from afar, with the settings
-  locked to the machine itself.
-- **The feed**: RBN-grade call validation, a learned feed gate, a callsign
-  filter (IP-rotator's DX filter, bad calls by prefix, call or country,
-  and one that drops the busts of your own call), an RBN Aggregator port, and a daily archive of every spot.
-- **Several PCs, one radio**: a hub passes bands to worker PCs and merges
-  other skimmers' feeds into its own.
-- **One file to run**: an AppImage for x86_64 Linux, and a systemd user
-  service in one command.
+## Limits
 
-## Quick start guide
+**Hardware (Red Pitaya)**
 
-**What you need**
-
-- **A Red Pitaya** running Pavel Demin's `sdr_receiver_hpsdr`
-  ([red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)). It
-  is the only supported radio.
-- **A wired network** to it. Automatic discovery works only in the same
-  subnet.
-- **A big enough UDP buffer** on the Linux machine: the kernel's default
-  (`net.core.rmem_max`, 208 kB on Debian) holds only ~30 ms of the Red
-  Pitaya's streams, and a short hiccup of the PC loses IQ. Set it once as
-  root — `--install-service` offers to, and the web page reminds you while
-  it is too small ([Install](#install)).
-- **An x86_64 Linux machine** with glibc 2.36 or newer and the system's
-  GLib, libsoup 3, libcurl, OpenSSL and SQLite (the installer puts them in). Debian
-  12 and 13 are tested; Debian 13 is the reference.
-
-**Steps**
-
-1. Install it with the [installer](#install) (Debian, Ubuntu): the system's
-   libraries, the AppImage in `~/ionospotter/`, the manager's password, the
-   service if you want it. Or by hand: the libraries (`sudo apt install
-   libglib2.0-0t64 libsoup-3.0-0 libcurl4t64 libssl3t64 libsqlite3-0`; on Debian 12
-   without `t64`), then `ionospotter-*-x86_64.AppImage` from the
-   [latest release](https://github.com/ok1hra/ionospotter/releases/latest),
-   `chmod +x`.
-2. `~/ionospotter/ionospotter-x86_64.AppImage --find-radios`. It should
-   list your Red Pitaya as idle.
-3. `~/ionospotter/ionospotter-x86_64.AppImage` — the first run writes
-   `~/.config/ionospotter/headless.ini` and starts skimming eight bands
-   (160–10 m), CW and RTTY.
-4. Open `http://localhost:8074/`. Without a manager's password the page
-   asks for one first, with the setup code from the program's log (or
-   `--set-password` on the console) — Settings, the log and every change
-   need it ([how](#settings-and-the-managers-password)). Then **Settings**:
-   set your call. The telnet feed stays off
-   without it. Then click *Save and restart*.
-5. Point a logger or cluster client at `telnet localhost 7300`.
-6. After a while, correct the Red Pitaya's clock (`clock_ppm`). See
-   [First start](#first-start).
-7. Choose how it runs. Started by hand in a terminal, it runs until Ctrl+C
-   or until the terminal closes. As a systemd user service it starts at boot,
-   comes back by itself after a crash or a lost stream, and logs to the
-   journal (`--install-service`, [As a service](#as-a-service)).
-
-**Limits — hardware (Red Pitaya)**
-
-- **One Red Pitaya, up to 8 bands**, one receiver per band. All bands share
-  one sample rate, which is also the width each band covers around its centre:
-  48, 96 (default) or 192 kHz.
-- **One client at a time.** The skimmer takes only an idle Red Pitaya and
-  takes a busy one only with `--take-over`. If another program (Quisk, CW
-  Skimmer Server) takes the radio over, the stream is lost; the skimmer
-  keeps running and tries the radio again every minute, and its page shows
-  every visitor that the receiver is offline and why.
-- **The antenna input** (IN1/IN2) of each receiver is chosen on the Red
-  Pitaya, on the `sdr_receiver_hpsdr` command line. The skimmer cannot set it.
-- **The clock is off by a few ppm** and must be corrected in the config.
-  Uncorrected, 4 ppm puts 10 m spots ~110 Hz off, more than the RBN accepts.
+- **One Red Pitaya.** With Pavel Demin's stream (HPSDR Protocol 1): up to
+  8 receivers an IP, all at one rate (48, 96 or 192 kHz — the width each
+  band covers around its centre), the antenna input fixed on the board.
+  With IonoSpotter's own bitstream: 24 slots, each band its own input,
+  frequency and rate up to 384 kHz; a phased band takes two.
+- **One client at a time.** IonoSpotter takes only an idle Red Pitaya, and
+  a busy one only with `--take-over`. If another program (Quisk, CW Skimmer
+  Server) takes the radio over, IonoSpotter keeps running, tries again
+  every minute, and its page tells every visitor that the receiver is
+  offline and why.
+- **The clock is off by a few ppm** and must be corrected: uncorrected,
+  4 ppm puts 10 m spots ~110 Hz off, more than the RBN accepts.
 - **Network:** 8 bands at 96 kHz are about 40 Mb/s of UDP, at 192 kHz about
-  77 Mb/s. Over Wi-Fi, 192 kHz lost about 30 % of the packets.
+  77 Mb/s.
 
-**Limits — software**
+**Software**
 
 - **The AppImage is x86_64 only** (glibc ≥ 2.36, the system's GLib,
-  libsoup 3, libcurl, OpenSSL and SQLite, FUSE or `APPIMAGE_EXTRACT_AND_RUN=1`).
-  Other architectures, such as a Raspberry Pi, can only build from source,
-  untested.
-- **No GUI.** It has a web page and a console table. Settings can be
-  changed only by the manager: from an address in `[web] settings_from`
-  (default the machine itself; from elsewhere, an SSH tunnel) and with the
-  manager's password.
-- **Modes: CW and RTTY** (45.45 Bd, 170 Hz) only — no PSK and no other RTTY
-  speeds.
-- **CPU:** six 96 kHz CW bands used 70–85 % of one core on an i5-10210U.
-  RTTY adds about 7.5 % of a core per band. CW v4 costs about 0.6 ms of CPU
-  per keyed channel and second of audio on AVX2 (about three times v3 on a
-  busy band); Settings → Decoders measures what this machine carries. The
-  older DeepCW v1 decoder needs far more (about 3 % of a core per decoding
-  channel).
+  libsoup 3, libcurl, OpenSSL and SQLite, FUSE or
+  `APPIMAGE_EXTRACT_AND_RUN=1`). Other architectures, such as a Raspberry
+  Pi, can only build from source, untested.
+- **No GUI.** A web page and a console table. Settings can be changed only
+  by the manager: from an address in `[web] settings_from` (default the
+  machine itself; from elsewhere, an SSH tunnel) and with the manager's
+  password.
+- **Modes:** CW, RTTY (45.45 Bd, 170 Hz), FT8, FT4, JS8, WSPR-2 and JTTY —
+  no PSK, no other RTTY speeds.
+- **CPU:** six 96 kHz CW bands with v3.1 used 70–85 % of one core on an
+  i5-10210U; RTTY adds about 7.5 % of a core a band. CW v4.1 costs about
+  0.6 ms of CPU per keyed channel and second of audio on AVX2 (about three
+  times v3 on a busy band); Settings → Decoders measures what this machine
+  carries, and every setting that costs CPU is marked there. A busy band's
+  FT8 + FT4 take about a fifth of a core.
 
-----
+## The web page
 
-> **This is a fork.** It is maintained by Dan, OK1HRA, from
-> [OK1BR/skimmer-for-linux](https://github.com/OK1BR/skimmer-for-linux).
-> Skimmer for Linux is the work of Richard Fakenberg, OK1BR; the fork has
-> dropped its GTK application. Please report problems with the fork here,
-> not upstream.
+`http://<host>:8074/` is the whole user interface. **The
+[manual](docs/MANUAL.md) shows every tab with screenshots**; in short:
 
-`ionospotter` takes IQ from one **Red Pitaya** running Pavel Demin's
-`sdr_receiver_hpsdr` (HPSDR Protocol 1), up to 8 receivers at once, one band
-each. Every band runs its own pipeline: a channelizer splits the band into
-125 Hz channels, each channel runs a CW decoder (and, on the bands that ask
-for it, a second pipeline decodes RTTY from the same IQ), and validated
-callsigns go through a station table and a feed policy. The CQ spots of all bands go to
-**one** telnet feed in the cluster dialect, the CW Skimmer Server model.
-Status comes as a table on the console and as a web page with `/status.json`.
+| Tab | What it shows |
+| --- | --- |
+| **Status** | An azimuthal map of the spots (grayline, heat map, VOACAP prediction), the bands with each mode's spots and a heat map of the continents heard, the DX cluster with watched calls, the spot search, the engine's details |
+| **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY) and, on a phased band, each antenna alone and the phasing panel |
+| **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
+| **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System — and the setup guide |
+| **Log** | The program's log and the visitors' sign-ins (manager only) |
+| **About** | The authors and the decoders it runs on ([Credits](#credits)) |
 
-<p align="center"><a href="docs/block-diagram.svg"><img src="docs/block-diagram.svg"
-alt="Block diagram: two antennas into the Red Pitaya (IN1 → IP A, IN2 → IP B), one Ethernet cable into ionospotter: the clients and the pairer, phasing (channelizers, the combiner per channel, band combine), the decoders, callsigns, the station table, the spot policy and the feeds; the waterfall and the digital modes on the band's own IQ; the product layer" width="100%"></a></p>
+A newly opened page starts on Status; the **?** in the menu runs a guided
+tour of the tab. The page needs no internet. The JSON behind it is
+`/status.json`, `/stats.json`, `/api/log` and `/api/config`.
 
-The way of the signal, step by step, and where each step is in the code:
+**Visitors** from outside the LAN see Status, Statistics and the Waterfall
+after signing in with their call, without the machine's readings.
+**Access** (Settings → Visitors → Access, `[access]`) limits how many
+windows of the page they may hold — one an address and twenty in all by
+default, a visit as long as the visitor likes, but five minutes once every
+place is taken and someone waits (the oldest visit goes first). The manager
+and the LAN (`[visitors] free_from`) are never counted. A window turned away
+says why, that anyone can run their own IonoSpotter, and tries again by
+itself.
 
-1. **IQ in** — UDP from the Red Pitaya, conjugated (the wire is RF-inverted),
-   clock correction: [`src/engine/hpsdr_p1.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/hpsdr_p1.c),
-   [`src/headless/source_hpsdr_p1.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/source_hpsdr_p1.c).
-2. **Bands out** — each receiver's IQ to its band's pipelines, and to the
-   waterfall, a worker PC or a recording when asked:
-   `rx_iq_cb` in [`src/headless_main.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless_main.c).
-3. **Channelizer** — the band in narrow complex channels (CW 125 Hz, RTTY
-   250 Hz), each channel's noise floor and SNR:
-   [`src/engine/channelizer.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/channelizer.c),
-   [`src/engine/snr_meter.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/snr_meter.c); the pipeline
-   itself: [`src/engine/pipeline.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/pipeline.c).
-4. **Decoders** — CW v3.1
-   ([`decode_cw_v3.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_cw_v3.c),
-   [`cw_reader.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/cw_reader.c)), CW v2
-   ([`decode_cw_v2.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_cw_v2.c)), DeepCW
-   ([`decode_deepcw.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_deepcw.c)), RTTY
-   ([`decode_rtty.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_rtty.c)).
-5. **Callsigns read and validated** (MASTER.SCP, torn and fused reads):
-   [`src/engine/callsign.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/callsign.c).
-6. **Callsign filter** (Settings): `skim_hd_config_call_pass` in
-   [`src/headless/config.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/config.c).
-7. **Station table** (snap 100 Hz, hold 30 s):
-   [`src/engine/station.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/station.c).
-8. **Feed policy** (CQ only, hearings, settle, fold, the learned gate):
-   [`src/engine/feed_fold.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/feed_fold.c),
-   [`src/engine/feed_gate.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/feed_gate.c).
-9. **The feed** — all bands, peers and workers merged, duplicates dropped;
-   the telnet cluster feed and the RBN Aggregator port:
-   [`src/engine/rbn_feed.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/rbn_feed.c),
-   [`src/headless/peers.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/peers.c). Every spot sent also
-   goes to the web page ([`web.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/web.c)), the statistics
-   ([`stats.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/stats.c)) and the archive
-   ([`archive.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/archive.c)).
+**Link to another web application** (Settings → Spots out → Link, `[link]`,
+off by default): a logger, a rig control or any other web application open
+in the same browser gets this page's spots and the spot picked in the DX
+cluster, and may ask the page to show a frequency on the waterfall. The two
+pages talk in the browser (`window.postMessage`), not their servers: name the
+application's origin under `origins` (`https://log.example.org
+http://192.168.1.20:8080`; `*` = any page) and, to have the page's header open
+it, its address under `app`. One window opens the other — or the application
+frames the spotter's `link.html`, which gives it the spots without the page
+being open. The messages, the limits a browser sets (an https application
+and an http spotter; a spotter with a sign-in) and a client of forty lines:
+[`docs/LINK.md`](docs/LINK.md), to try with `docs/link-demo.html`.
 
-The skimmer is **read-only towards the operator's radio**. The Red Pitaya is
-the skimmer's own receiver: it sets that receiver's DDC centres, rate and
-receiver count, never keys, and never takes a receiver another client is
-streaming from unless told to (`--take-over`).
+**Settings** is one form: *Save and restart* first lists what changed (each
+field, before → now), then checks the new config with the same parser the
+start uses — a bad value is refused and nothing is written — keeps the
+previous file as `headless.ini.bak-<UTC>` (the last 10; *Earlier configs*
+restores any of them) and restarts the program. A start that does not get
+the radio streaming within a minute of a change offers the previous config
+back. *Export config* and *Import config…* move a configuration between
+machines. The feed policy, the learned gate and `[web]` are not editable on
+the page. A restart re-executes the program; under a supervisor that sets
+`SKIM_SUPERVISED=1` it exits with code 75 instead.
+
+### Settings and the manager's password
+
+Settings and Log are for the manager only: until you sign in they are not
+in the page at all — not hidden, left out by the server. Two things make
+the manager: the address (`[web] settings_from`, default the machine
+itself) and the password.
+
+**The first time — no password yet:**
+
+1. Open the page from the machine itself: `http://localhost:8074/`. From
+   another computer, through an SSH tunnel to it:
+   `ssh -L 8074:127.0.0.1:8074 user@spotter-pc`, then
+   `http://localhost:8074/` in that computer's browser. (Or add your LAN
+   to `[web] settings_from` — never a public network.)
+2. The *Manager* dialog opens by itself (else: **Manager** in the menu).
+3. Type the setup code. It is in the program's log —
+   `journalctl --user -u ionospotter | grep "setup code"` for the service,
+   the terminal for a run by hand — and in the file
+   `~/.local/state/ionospotter/manager-setup.code`. A new start makes a new
+   code until a password is set.
+4. The new password twice (8 characters at least) → *Set the password*.
+   The page reloads with **Settings** and **Log**.
+
+Or on the console, no code needed — as the user the service runs as:
+
+```sh
+~/ionospotter/ionospotter-x86_64.AppImage --set-password
+```
+
+A running IonoSpotter takes it at once; then **Manager** in the menu, the
+password, *Sign in*.
+
+**Afterwards:** **Manager** in the menu → the password → *Sign in*; the
+browser stays signed in for 14 days. Settings → Visitors → Manager changes
+the password or signs this browser out. Five wrong passwords a minute
+from one address, then that address waits a minute.
+
+**Forgotten:** `--set-password` on the console sets a new one; every
+browser signs in again.
+
+**After an update from 0.10 or older:** the update itself needs nothing —
+it is installed by itself as before and the spotter decodes on. Only
+Settings and Log stay closed until the password is set once, as above.
 
 ## What it does
 
@@ -266,7 +314,7 @@ streaming from unless told to (`--take-over`).
   mode × destination matrix — the telnet feed (every mode), the RBN
   Aggregator's port (CW, RTTY), PSK Reporter (every mode but JTTY, which has
   no ADIF mode yet; FT8, FT4 and JS8 by default, CW, RTTY and WSPR when
-  ticked — the CW and RTTY spots of this skimmer and its workers, never a
+  ticked — the CW and RTTY spots of this spotter and its workers, never a
   peer's, each call once an hour a band), WSPRnet (WSPR) and the spot
   archive (every mode); a mode goes everywhere it can by default except
   CW/RTTY/WSPR to PSK Reporter. In the file:
@@ -361,13 +409,16 @@ streaming from unless told to (`--take-over`).
   spots under its call, each held `delay_s` seconds first (0–99, default 0)
   — the local feed on 7300 stays without delay. Settings → Spots out → Reverse Beacon
   Network on the web page.
+- **Learning and measuring:** a decode tap per band (`[feed] learn=true`), raw
+  IQ recordings (`[record]`), and `skimmer-compare/`, which scores the feed
+  against another spotter with the Reverse Beacon Network as the referee.
 - **The Super Check Partial call list keeps itself current** in the background.
 - **It turns modes off by itself when it must** — see
-  [When the skimmer turns a mode off](#when-the-skimmer-turns-a-mode-off).
+  [When IonoSpotter turns a mode off](#when-ionospotter-turns-a-mode-off).
 
-### When the skimmer turns a mode off
+### When IonoSpotter turns a mode off
 
-Besides what Settings → Bands & modes ticks off, the skimmer pauses a band or one of
+Besides what Settings → Bands & modes ticks off, IonoSpotter pauses a band or one of
 its modes on its own in the cases below. The Status page's bands table says
 so in the band's status column — `OFF (…)`, the reason in brackets, a tooltip
 with the whole story; Statistics shows the pauses in *Active decoders, by
@@ -389,9 +440,64 @@ the next one was ready while it still waited for a decoder, IQ the decoders
 could not take in time, CW v4 windows late. `[decode] suppress_cw_on_rtty`
 (off by default) does not turn CW off either — it drops the CW decodes on
 the frequencies where RTTY copies a station.
-- **Learning and measuring:** a decode tap per band (`[feed] learn=true`), raw
-  IQ recordings (`[record]`), and `skimmer-compare/`, which scores the feed
-  against another skimmer with the Reverse Beacon Network as the referee.
+
+## How it works
+
+`ionospotter` takes IQ from one **Red Pitaya** — Pavel Demin's
+`sdr_receiver_hpsdr` (HPSDR Protocol 1, up to 8 receivers an IP) or
+IonoSpotter's own bitstream (24 slots, one stream) — one band a receiver,
+two for a phased band. Every band runs its own pipeline: a channelizer splits
+the band into 125 Hz channels, each channel runs a CW decoder (and, on the
+bands that ask for it, a second pipeline decodes RTTY from the same IQ), and
+validated callsigns go through a station table and a feed policy. Beside
+them, the band's own IQ feeds the waterfall and the FT8/FT4, JS8, WSPR and
+JTTY decoders, each a helper program of its own. The spots of all bands go
+to **one** telnet feed in the cluster dialect, the CW Skimmer Server model.
+Status comes as a table on the console and as a web page with `/status.json`.
+
+<p align="center"><a href="docs/block-diagram.svg"><img src="docs/block-diagram.svg"
+alt="Block diagram: two antennas into the Red Pitaya (IN1 → IP A, IN2 → IP B), one Ethernet cable into ionospotter: the clients and the pairer, phasing (channelizers, the combiner per channel, band combine), the decoders, callsigns, the station table, the spot policy and the feeds; the waterfall and the digital modes on the band's own IQ; the product layer" width="100%"></a></p>
+
+The way of the signal, step by step, and where each step is in the code:
+
+1. **IQ in** — UDP from the Red Pitaya, conjugated (the wire is RF-inverted),
+   clock correction: [`src/engine/hpsdr_p1.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/hpsdr_p1.c),
+   [`src/headless/source_hpsdr_p1.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/source_hpsdr_p1.c).
+2. **Bands out** — each receiver's IQ to its band's pipelines, and to the
+   waterfall, a worker PC or a recording when asked:
+   `rx_iq_cb` in [`src/headless_main.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless_main.c).
+3. **Channelizer** — the band in narrow complex channels (CW 125 Hz, RTTY
+   250 Hz), each channel's noise floor and SNR:
+   [`src/engine/channelizer.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/channelizer.c),
+   [`src/engine/snr_meter.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/snr_meter.c); the pipeline
+   itself: [`src/engine/pipeline.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/pipeline.c).
+4. **Decoders** — CW v3.1
+   ([`decode_cw_v3.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_cw_v3.c),
+   [`cw_reader.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/cw_reader.c)), CW v2
+   ([`decode_cw_v2.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_cw_v2.c)), DeepCW
+   ([`decode_deepcw.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_deepcw.c)), RTTY
+   ([`decode_rtty.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/decode_rtty.c)).
+5. **Callsigns read and validated** (MASTER.SCP, torn and fused reads):
+   [`src/engine/callsign.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/callsign.c).
+6. **Callsign filter** (Settings): `skim_hd_config_call_pass` in
+   [`src/headless/config.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/config.c).
+7. **Station table** (snap 100 Hz, hold 30 s):
+   [`src/engine/station.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/station.c).
+8. **Feed policy** (CQ only, hearings, settle, fold, the learned gate):
+   [`src/engine/feed_fold.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/feed_fold.c),
+   [`src/engine/feed_gate.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/feed_gate.c).
+9. **The feed** — all bands, peers and workers merged, duplicates dropped;
+   the telnet cluster feed and the RBN Aggregator port:
+   [`src/engine/rbn_feed.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/rbn_feed.c),
+   [`src/headless/peers.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/peers.c). Every spot sent also
+   goes to the web page ([`web.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/web.c)), the statistics
+   ([`stats.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/stats.c)) and the archive
+   ([`archive.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/archive.c)).
+
+IonoSpotter is **read-only towards the operator's radio**. The Red Pitaya is
+IonoSpotter's own receiver: it sets that receiver's DDC centres, rate and
+receiver count, never keys, and never takes a receiver another client is
+streaming from unless told to (`--take-over`).
 
 ## Install
 
@@ -437,14 +543,10 @@ A system without those libraries gets their names from the AppImage
 
 **The manager's password.** Settings, the log and every change need the
 manager: a client from an address in `[web] settings_from` (default the
-machine itself) that signed in with the manager's password. Until one is
-set, the program prints a setup code in its log (and keeps it in
-`~/.local/state/ionospotter/manager-setup.code`); the page asks for it with
-the new password — whoever can read the machine's log may set it, a
-stranger who reached the page first may not. `--set-password` sets or
-resets it on the console (every manager signs in again); Settings → Visitors
-→ Manager changes it. It is kept as scrypt in `manager.pw`, never in the
-config. Step by step: [Settings and the manager's password](#settings-and-the-managers-password).
+machine itself) signed in with the manager's password. The installer asks
+for it, `--set-password` sets or resets it on the console; it is kept as
+scrypt in `manager.pw`, never in the config. Step by step:
+[Settings and the manager's password](#settings-and-the-managers-password).
 
 **The UDP receive buffer.** The Red Pitaya sends up to ~7.6 MB/s of IQ
 (13 streams of its own bitstream) to one socket. Linux lets a program
@@ -458,13 +560,13 @@ printf 'net.core.rmem_max=16777216\n' | sudo tee /etc/sysctl.d/90-ionospotter.co
 
 `--install-service` checks it and offers to run this (sudo asks for your
 password; nothing happens without your yes). While it is under 8 MB the
-skimmer says so in its log at the start, and the Status page shows the
+IonoSpotter says so in its log at the start, and the Status page shows the
 command to the users of this PC and its LAN (never to visitors from
-outside). Restart the skimmer after setting it.
+outside). Restart IonoSpotter after setting it.
 
 **The CPU's turbo and top frequency** (optional; Settings → System → CPU,
 `[cpu] turbo=off`, `max_mhz=`): a PC that runs hot decodes as well a
-little slower, and its thermal guard then pauses fewer bands. The skimmer
+little slower, and its thermal guard then pauses fewer bands. IonoSpotter
 sets them at its start and leaves them so. The switches belong to root:
 once, as root, this lets your user write them at every boot (Settings →
 System shows the command for your machine, `--install-service` offers it):
@@ -482,7 +584,7 @@ it [updates itself](#updates) in place and keeps its name.
 
 ### Updates
 
-Once a day the skimmer looks at its latest release on GitHub
+Once a day IonoSpotter looks at its latest release on GitHub
 (`[update]`, Settings → System → Updates). With `mode=auto` (the default) a newer
 version is downloaded beside the running AppImage, checked against the
 sha256 GitHub publishes for it and against its minisign signature (a key
@@ -491,7 +593,7 @@ and only then run once on this config (`--version`, `--check-config`) — a
 release without the digest or the signature, a wrong file, a signature of
 another key or a new version that refuses the config (or needs a system
 library this machine lacks) is not installed. At `hour_utc` (default
-03 UTC) the new file is renamed over the running one and the skimmer
+03 UTC) the new file is renamed over the running one and IonoSpotter
 restarts into it; the old file stays as `<file>.prev` (Settings → System → Updates →
 *Back to*). A version that crashes three times right after an update goes
 back to the one before it by itself — where something starts it again
@@ -505,94 +607,6 @@ Only a release AppImage in a directory it may write updates itself. A
 development build (an AppImage built from a commit without its tag) or a
 program from a build tree only reports a newer release. The state is in
 `~/.local/state/ionospotter/update.state`.
-
-## Build
-
-Requirements: GLib/GIO ≥ 2.74, libsoup 3, libwebsockets, libcurl ≥ 7.85, OpenSSL ≥ 3 (libcrypto),
-FFTW (single and double precision), `meson` and `ninja`; `gfortran` for FT8/FT4
-(WSJT-X's decoders are Fortran — without it the build leaves FT8 out,
-`-Dft8=enabled` makes it required); a C++20 compiler and Boost's headers
-(1.81: `libboost1.81-dev` on Debian 12, `libboost-dev` on 13) for JS8
-(JS8Call-improved's decoder — without them JS8 is left out, `-Djs8=enabled`
-makes it required). On Debian 12/13:
-
-```sh
-sudo apt install meson ninja-build gfortran g++ libboost1.81-dev libglib2.0-dev libsoup-3.0-dev \
-                 libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libssl-dev
-git clone https://github.com/ok1hra/ionospotter.git
-cd ionospotter
-meson setup build
-meson compile -C build
-meson test -C build            # offline gates, no radio needed
-```
-
-The build produces `build/ionospotter` and the tools below.
-`packaging/appimage/build.sh` builds the AppImage in a Debian 12 container
-(podman) and runs every gate there first; `packaging/appimage/smoke.sh`
-checks the result, here or in a clean Debian 12 (`--container`). The `golden`
-gate replays recorded real air through the whole engine and needs inputs
-that are not in git; without them it reports SKIP
-([`tests/golden/README.md`](tests/golden/README.md)).
-
-### Making a release
-
-1. Set the version in `meson.build` (`version : 'X.Y.Z'`), renew the
-   built-in NOAA sunspot prediction (`tools/update-ssn.sh`, VOACAP without
-   the internet) and commit.
-2. `packaging/appimage/build.sh` — the AppImage in a Debian 12 container
-   (podman), every gate run there first (the golden one where its inputs
-   are); `packaging/appimage/smoke.sh dist/*.AppImage --container --fetch`.
-3. Tag and push: `git tag -a vX.Y.Z -m "release: vX.Y.Z"`,
-   `git push origin main vX.Y.Z`.
-4. `gh release create vX.Y.Z --verify-tag --title "IonoSpotter X.Y.Z"
-   --notes-file NOTES.md dist/ionospotter-X.Y.Z-x86_64.AppImage`.
-   The running skimmers update to it ([Updates](#updates)) only from this
-   asset, named exactly `ionospotter-X.Y.Z-x86_64.AppImage`, of a
-   release that is not a draft or a prerelease — a prerelease is for
-   testing by hand.
-   CI (`.github/workflows/build.yml`) builds and smoke-tests the AppImage on
-   the tag as well and attaches its own build to the release.
-5. Sign the file the release finally holds (after CI, which replaces the
-   asset with its own build) — with the release key: minisign's password on
-   it, never on GitHub or CI, never readable by the user an IonoSpotter
-   runs as. `tools/sign-release.sh` does all of it: it refuses while CI
-   still runs, checks the download against the release's sha256, takes the
-   secret key from the clipboard (else pasted into the terminal) and the
-   password pasted into the terminal — not shown, answered with a star a
-   character and the count, going on by itself when the paste ends, the
-   clipboard cleared after each (`--ask` = minisign asks for the password),
-   hands both to minisign through pipes, checks the signature
-   and its trusted comment against `packaging/ionospotter.pub` and only then
-   uploads the `.minisig` (`--dry-run`: nothing uploaded). By hand:
-
-   ```sh
-   gh release download vX.Y.Z -p 'ionospotter-X.Y.Z-x86_64.AppImage' -D /tmp/rel
-   minisign -Sm /tmp/rel/ionospotter-X.Y.Z-x86_64.AppImage -s ~/.minisign/ionospotter.key
-   gh release upload vX.Y.Z /tmp/rel/ionospotter-X.Y.Z-x86_64.AppImage.minisig
-   ```
-
-   The secret key need not be on this machine's disk: minisign reads it
-   from a pipe as well as from a file. From the clipboard (Wayland:
-   `wl-paste`, wl-clipboard; X11: `xclip -o -selection clipboard`):
-
-   ```sh
-   minisign -Sm /tmp/rel/ionospotter-X.Y.Z-x86_64.AppImage -s <(wl-paste)
-   ```
-
-   or pasted into the terminal — `-s <(cat)`, paste both lines of the key,
-   Enter, Ctrl+D; then minisign asks for its password. Never put the key
-   into the command line itself (`printf '…' | …`): it would stay in the
-   shell's history. Clear the clipboard afterwards (`wl-copy --clear`) — a
-   clipboard manager keeps a history. The key file is encrypted with its
-   password (scrypt), so the password is what guards it: a strong one,
-   never written next to the key.
-
-   minisign's own trusted comment names the file — the updater requires
-   that. Until the `.minisig` is there the running skimmers refuse the
-   release and try again the next day. The public key (CC75DAD715F2C9BC) is
-   in `src/headless/release_keys.h`, `packaging/install.sh` and
-   `packaging/ionospotter.pub`; a new key goes into all three, beside the
-   old one until every installation has it.
 
 ## Run
 
@@ -619,13 +633,16 @@ ionospotter [--config FILE] [--take-over] [--status-every S]
      its address there; a list is tried in order (`host=192.168.1.21,auto`).
      The broadcast goes out on every network of the PC (each interface's
      own); a radio behind a router is not reached by it — name it.
-   - eight bands (160, 80, 40, 30, 20, 17, 15, 10 m), CW and RTTY on each —
-     a Red Pitaya has eight receivers; 12 m is in the list too, `off`. A band
-     with `off` among its modes stays in the file (and on the settings page)
-     without a receiver: up to sixteen lines, eight of them on.
+   - eight bands (160, 80, 40, 30, 20, 17, 15, 10 m), every mode on each
+     (CW with v3.1); 12 m is in the list too, `off`. A band with `off`
+     among its modes stays in the file (and on the settings page) without a
+     receiver: up to sixteen lines.
 3. **Set your call** in `[feed] call=` — the telnet feed stays off until it
-   is set — on the web page (`http://<host>:8074/`, Settings) or in the file.
-4. **Correct the clock.** A Red Pitaya's clock is off by a few ppm and every
+   is set — on the web page (`http://<host>:8074/`, Settings: the setup
+   guide opens by itself while no call is set) or in the file.
+4. **Correct the clock.** Settings → Receiver → *Measure against the RBN*
+   compares your spots with the RBN's for a while and fills the ppm in. By
+   hand: a Red Pitaya's clock is off by a few ppm and every
    spot lands `f × ppm` low (3.8 ppm = 53 Hz on 14 MHz; the Reverse Beacon
    Network wants less than 100 Hz). Run a while with `clock_ppm=0`, compare
    your spots with the RBN's spots of the same stations
@@ -639,9 +656,9 @@ would run and exits — no radio is touched, nothing is written. A config that
 does not parse stops the start with exit 2 and names the bad line.
 
 Point a logger or a cluster client at `telnet <host> 7300`. Ctrl+C stops the
-skimmer cleanly and frees the radio.
+program cleanly and frees the radio.
 
-When every listed radio is busy, or none answers within 30 s, the skimmer
+When every listed radio is busy, or none answers within 30 s, IonoSpotter
 says which and tries again every minute — also when the stream is lost later.
 Meanwhile its web page stays up: over the page's picture a window with the
 logo says that the receiver is offline, why, and that the page comes back by
@@ -652,7 +669,7 @@ the radio with synthetic CW on every band (the headless gate uses it).
 
 ### As a service
 
-There are two ways to run the skimmer:
+There are two ways to run IonoSpotter:
 
 - **In a terminal** (`./ionospotter-x86_64.AppImage`, in `tmux` or
   `screen` to leave it running). The console shows a table of the bands.
@@ -678,7 +695,7 @@ nothing. Name the AppImage without its version before you run it
 always runs the current version. After moving the file, run
 `--install-service` again.
 
-Stop a skimmer running in a terminal before you start the service. Two of
+Stop an IonoSpotter running in a terminal before you start the service. Two of
 them would fight over the radio and the web port.
 
 To run it:
@@ -717,7 +734,7 @@ A band can decode CW with the neural DeepCW model instead of v2:
 names no engine. It needs two things this program does not contain:
 
 - **The model** — by e04, AGPL-3.0-only, from
-  [e04/deepcw-engine](https://github.com/e04/deepcw-engine). The skimmer pins
+  [e04/deepcw-engine](https://github.com/e04/deepcw-engine). IonoSpotter pins
   one commit of it and checks the sha256 of every file it fetches.
   `--fetch-deepcw-model` (or *Download* under Settings → Decoders) puts it
   in `~/.local/share/ionospotter/models/deepcw/`, with its licence and
@@ -908,136 +925,32 @@ Then forward 443 (and 80, for the certificate) instead of 8074. nginx needs
 - The libraries' fixes: GLib, libsoup, curl and OpenSSL come from the system
   — keep it updated (`unattended-upgrades`).
 
-## The web page
+## Reference
 
-Every tab of the page, with screenshots from a live station:
-[`docs/MANUAL.md`](docs/MANUAL.md).
-
-`http://<host>:8074/` shows the skimmer: **Status** (radio, CPU, loss, the
-feed, every band with its newest stations, the feed policy, the learned gate
-and the `SKIM_*` switches), **Statistics** (seven days, one record a minute,
-kept across restarts in `~/.local/state/ionospotter/stats.bin`: spots
-per hour by band and mode — CW, RTTY, FT8/FT4, JS8 —, active decoders, CPU, CPU temperature, IQ loss, totals), **Waterfall**,
-**Settings**, **Log** and **About** (the authors and the decoders the
-skimmer runs on; every credit and licence is under [Credits](#credits)). A
-newly opened page starts on Status. It needs no internet; the JSON behind it is `/status.json`,
-`/stats.json`, `/api/log` and `/api/config` (and `POST /api/deepcw`, the
-model fetch).
-
-**Access** (Settings → Visitors → Access, `[access]`): how many windows of
-the page visitors from outside may hold — one an address and twenty in all
-by default, a visit as long as the visitor likes, but five minutes once
-every place is taken and someone waits (the oldest visit goes first). The
-manager and the LAN (`[visitors] free_from`) are never counted. A window
-turned away says why, and that anyone can run their own IonoSpotter, and
-tries again by itself; status.json `access` says how many places are taken.
-
-**Link to another web application** (Settings → Spots out → Link, `[link]`,
-off by default): a logger, a rig control or any other web application open
-in the same browser gets this page's spots and the spot picked in the DX
-cluster, and may ask the page to show a frequency on the waterfall. The two
-pages talk in the browser (`window.postMessage`), not their servers: name the
-application's origin under `origins` (`https://log.example.org
-http://192.168.1.20:8080`; `*` = any page) and, to have the page's header open
-it, its address under `app`. One window opens the other — or the application
-frames the spotter's `link.html`, which gives it the spots without the page
-being open. The messages, the limits a browser sets (an https application
-and an http spotter; a spotter with a sign-in) and a client of forty lines:
-[`docs/LINK.md`](docs/LINK.md), to try with `docs/link-demo.html`.
-
-### Settings and the manager's password
-
-Settings and Log are for the manager only: until you sign in they are not
-in the page at all — not hidden, left out by the server. Two things make
-the manager: the address (`[web] settings_from`, default the machine
-itself) and the password.
-
-**The first time — no password yet:**
-
-1. Open the page from the machine itself: `http://localhost:8074/`. From
-   another computer, through an SSH tunnel to it:
-   `ssh -L 8074:127.0.0.1:8074 user@spotter-pc`, then
-   `http://localhost:8074/` in that computer's browser. (Or add your LAN
-   to `[web] settings_from` — never a public network.)
-2. The *Manager* dialog opens by itself (else: **Manager** in the menu).
-3. Type the setup code. It is in the program's log —
-   `journalctl --user -u ionospotter | grep "setup code"` for the service,
-   the terminal for a run by hand — and in the file
-   `~/.local/state/ionospotter/manager-setup.code`. A new start makes a new
-   code until a password is set.
-4. The new password twice (8 characters at least) → *Set the password*.
-   The page reloads with **Settings** and **Log**.
-
-Or on the console, no code needed — as the user the service runs as:
-
-```sh
-~/ionospotter/ionospotter-x86_64.AppImage --set-password
-```
-
-A running IonoSpotter takes it at once; then **Manager** in the menu, the
-password, *Sign in*.
-
-**Afterwards:** **Manager** in the menu → the password → *Sign in*; the
-browser stays signed in for 14 days. Settings → Visitors → Manager changes
-the password or signs this browser out. Five wrong passwords a minute
-from one address, then that address waits a minute.
-
-**Forgotten:** `--set-password` on the console sets a new one; every
-browser signs in again.
-
-**After an update from 0.10 or older:** the update itself needs nothing —
-it is installed by itself as before and the spotter decodes on. Only
-Settings and Log stay closed until the password is set once, as above.
-
-**Waterfall** shows one received band, live, the height of the page: the
-whole band (96 kHz) or zoomed in (the span, the mouse wheel around the
-cursor smoothly, a drag to move — the picture so far is redrawn sharp at the
-new window from the skimmer's last 4 minutes, never stretched), at 1 to 20 rows a second, with a frequency scale,
-the spectrum's envelope as an option, and the spotted calls upright where
-they were heard. A click in it plays that CW signal in the browser: the
-skimmer demodulates it (a passband of 50–500 Hz, shown as a trapezoid on
-the scale, a 600 Hz tone) and sends only the audio, 8 kB/s; the speaker
-icon mutes it, and the skimmer stops. An S-meter beside it, drawn as an
-ICOM transceiver's (S1–S9, then +20 to +60 dB in red), shows the passband's
-level before the AGC — dBm estimated as dBFS + 10, the Red Pitaya ADC's full
-scale. Listening goes on from another tab until muted: a palette in the
-corner (drag it by its head, pull it wider) names the spot heard there —
-call, mode, SNR, speed —, shows a live cut-out of the waterfall (the
-frequency in the middle, 1 kHz either side, two lines at the passband's
-edges) and under it what the open decoder palette reads (CW, RTTY, FT8,
-JS8). The skimmer computes a band only while someone watches it
-(about 0.3 % of a core) and sends each viewer just its window, a byte a
-pixel (about 7 kB/s at 1,400 px and 5 rows a second, less with the
-WebSocket's compression); each row is acknowledged, so a slow link over
-the internet gets fewer rows rather than a backlog. Eight viewers at most. The
-**CW palette** (CW in the bar, or a click on a CW spot) decodes the signal
-heard in the browser with e04's DeepCW — the narrow network of
-[deepcw.cc](https://deepcw.cc), CW v4's own weights, run in plain JavaScript
-in a Web Worker: the last 8 s every second, the text 2 s behind written for
-good, the rest grey until the next window decides it; AUTOTUNE puts the
-keyed signal on the 600 Hz tone. The **RTTY palette** decodes with WIFILT's
-classic decoders, or (its ⚙ → Decoder → DeepRTTY) with e04's DeepRTTY in a
-Web Worker — the engine's own network and weights in plain JavaScript, the
-last 12 s every 4 s or as fast as the computer runs it (a 12-s window ~5 s
-on hra2), its text on the tape's first line and the classic decoder's on
-the second; AUTOTUNE and AFC keep the pair on the markers, REV is its
-polarity.
-
-**Settings** edits the radio, the bands (order, centre, CW engine, RTTY), the
-feed's call and port, the callsign filter, the spot archive, the status
-ports and the IQ recording, and fetches the DeepCW model. *Save and
-restart* first lists what changed (each field, before → now), then checks the new config with the same parser the start uses — a bad
-value is refused and nothing is written — keeps the previous file as
-`headless.ini.bak-<UTC>` (the last 10; *Earlier configs* restores any of
-them) and restarts the skimmer. A start that does not get the radio
-streaming within a minute of a change offers the previous config back. The
-feed policy, the learned gate and `[web]` are not editable on the page.
+### The spot archive
 
 The **spot archive** (`[archive] dir=`, empty = off) keeps every spot the
 feed sends: a gzip file a UTC day, `YYYYMMDD-spots.gz`, one tab-separated
 line a spot (time UTC, kHz, call, mode, dB, WPM or baud, band, source — local,
 or the worker or peer it came from), appended once a minute; `zcat` reads a
 day whole, and a crash loses at most the last minute.
+
+### The callsign filter
+
+The **callsign filter** (`[filter] call=`, `regex=`) is IP-rotator's DX
+filter: part of a call (any case), or a regular expression (any case);
+**Bad calls** (`[filter] bad=`) leaves calls out the other way:
+prefixes or whole calls, comma-separated (`UA9, OK1ABC, 3B8` — a prefix
+drops every call that starts with it, a whole call also drops it with a
+/part), and a word of four letters or more is matched against the call's
+DXCC name as the map has it (`Russia` drops European and Asiatic Russia,
+Kaliningrad, Franz Josef Land and Belarus as Belorussia).
+Only the calls that match go anywhere — the rest are dropped right where they
+are decoded, so they make no spot on the telnet feed or to the RBN, no dot on
+the map and no count in the statistics; peers' and workers' spots are held to
+it too. Empty = every call passes.
+
+### Data for development
 
 **Data for development** (`[datalog]`, Settings → System, advanced; off by
 default): beside the IQ recording or without it, each start opens
@@ -1066,29 +979,7 @@ the words take a few GB a day on busy bands. To replay one band's
 extractor: `words-cw.wtap` as `words.wtap` and `words-<band>.map` as
 `words.wtap.map` in a directory for `ionospotter-callev-replay`.
 
-The **callsign filter** (`[filter] call=`, `regex=`) is IP-rotator's DX
-filter: part of a call (any case), or a regular expression (any case);
-**Bad calls** (`[filter] bad=`) leaves calls out the other way:
-prefixes or whole calls, comma-separated (`UA9, OK1ABC, 3B8` — a prefix
-drops every call that starts with it, a whole call also drops it with a
-/part), and a word of four letters or more is matched against the call's
-DXCC name as the map has it (`Russia` drops European and Asiatic Russia,
-Kaliningrad, Franz Josef Land and Belarus as Belorussia).
-Only the calls that match go anywhere — the rest are dropped right where they
-are decoded, so they make no spot on the telnet feed or to the RBN, no dot on
-the map and no count in the statistics; peers' and workers' spots are held to
-it too. Empty = every call passes.
-
-Only the addresses in `[web] settings_from` (default `127.0.0.1,::1`) get
-**Settings** and **Log** — everyone else sees Status, Statistics and the
-Waterfall only, so the page can be published on a public address
-([docs/WEB-SECURITY.md](docs/WEB-SECURITY.md): how, and what a visitor
-does not see). From another machine
-use a tunnel: `ssh -L 8074:127.0.0.1:8074 <host>`, then
-`http://localhost:8074/`. A restart re-executes the skimmer; under a
-supervisor that sets `SKIM_SUPERVISED=1` it exits with code 75 instead.
-
-## The feed gate
+### The feed gate
 
 The learned gate's weights are part of the code
 ([`weights/feed-gate.ini`](weights/feed-gate.ini)); a new model is a new
@@ -1105,7 +996,7 @@ The command line wins over the config. The log and `/status.json`
 (`feed_gate.id`) name the model as `builtin:feed-gate.ini#<sha8>` or
 `file:<name>#<sha8>`, so a measurement can tell its periods apart.
 
-## Tools
+### Tools
 
 | Binary | What |
 | --- | --- |
@@ -1117,7 +1008,7 @@ The command line wins over the config. The log and `/status.json`
 | `tools/phase-calls-bench.sh` | Recorded pairs replayed as antenna A, antenna B and each phasing mode: the CW calls and FT8 messages each way decodes — and FT8/FT4 on the antenna their window hears better, and merged (`[phase] digital`) |
 | `ionospotter-tci-probe` | IQ ingest from a TCI server (the engine still has a TCI client) |
 
-## Compare two skimmers (`skimmer-compare/`)
+### Compare two skimmers (`skimmer-compare/`)
 
 ```sh
 cd skimmer-compare
@@ -1129,7 +1020,7 @@ cd skimmer-compare
 defaults. `test-capture.py` and `test-compare.py` are offline self-tests.
 It needs bash, curl and Python 3, standard library only.
 
-## Files
+### Files
 
 | Path | What |
 | --- | --- |
@@ -1145,7 +1036,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/ft8/` | The FT8/FT4 decoder's work directory (a cycle's WAV while it is decoded) |
 | `~/.local/state/ionospotter/js8/`, `js8-known.tsv` | The JS8 decoder's work directory (a period's WAV while it is decoded); the calls confirmed on JS8 in the last 90 days (a deep frame of one goes to the feed at once) |
 
-## Environment variables
+### Environment variables
 
 `--list-switches` prints every `SKIM_*` switch the engine reads. The ones set
 at start are logged and listed in `/status.json` (`switches`); a `SKIM_*`
@@ -1166,7 +1057,101 @@ name the engine does not read is warned about.
 The decoder and the feed have more `SKIM_*` switches for the live-air work;
 [`docs/LIVE-AIR.md`](docs/LIVE-AIR.md) describes them.
 
+## Build
+
+Requirements: GLib/GIO ≥ 2.74, libsoup 3, libwebsockets, libcurl ≥ 7.85, OpenSSL ≥ 3 (libcrypto),
+FFTW (single and double precision), `meson` and `ninja`; `gfortran` for FT8/FT4
+(WSJT-X's decoders are Fortran — without it the build leaves FT8 out,
+`-Dft8=enabled` makes it required); a C++20 compiler and Boost's headers
+(1.81: `libboost1.81-dev` on Debian 12, `libboost-dev` on 13) for JS8
+(JS8Call-improved's decoder — without them JS8 is left out, `-Djs8=enabled`
+makes it required). On Debian 12/13:
+
+```sh
+sudo apt install meson ninja-build gfortran g++ libboost1.81-dev libglib2.0-dev libsoup-3.0-dev \
+                 libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libssl-dev
+git clone https://github.com/ok1hra/ionospotter.git
+cd ionospotter
+meson setup build
+meson compile -C build
+meson test -C build            # offline gates, no radio needed
+```
+
+The build produces `build/ionospotter` and the tools below.
+`packaging/appimage/build.sh` builds the AppImage in a Debian 12 container
+(podman) and runs every gate there first; `packaging/appimage/smoke.sh`
+checks the result, here or in a clean Debian 12 (`--container`). The `golden`
+gate replays recorded real air through the whole engine and needs inputs
+that are not in git; without them it reports SKIP
+([`tests/golden/README.md`](tests/golden/README.md)).
+
+### Making a release
+
+1. Set the version in `meson.build` (`version : 'X.Y.Z'`), renew the
+   built-in NOAA sunspot prediction (`tools/update-ssn.sh`, VOACAP without
+   the internet) and commit.
+2. `packaging/appimage/build.sh` — the AppImage in a Debian 12 container
+   (podman), every gate run there first (the golden one where its inputs
+   are); `packaging/appimage/smoke.sh dist/*.AppImage --container --fetch`.
+3. Tag and push: `git tag -a vX.Y.Z -m "release: vX.Y.Z"`,
+   `git push origin main vX.Y.Z`.
+4. `gh release create vX.Y.Z --verify-tag --title "IonoSpotter X.Y.Z"
+   --notes-file NOTES.md dist/ionospotter-X.Y.Z-x86_64.AppImage`.
+   The running IonoSpotters update to it ([Updates](#updates)) only from this
+   asset, named exactly `ionospotter-X.Y.Z-x86_64.AppImage`, of a
+   release that is not a draft or a prerelease — a prerelease is for
+   testing by hand.
+   CI (`.github/workflows/build.yml`) builds and smoke-tests the AppImage on
+   the tag as well and attaches its own build to the release.
+5. Sign the file the release finally holds (after CI, which replaces the
+   asset with its own build) — with the release key: minisign's password on
+   it, never on GitHub or CI, never readable by the user an IonoSpotter
+   runs as. `tools/sign-release.sh` does all of it: it refuses while CI
+   still runs, checks the download against the release's sha256, takes the
+   secret key from the clipboard (else pasted into the terminal) and the
+   password pasted into the terminal — not shown, answered with a star a
+   character and the count, going on by itself when the paste ends, the
+   clipboard cleared after each (`--ask` = minisign asks for the password),
+   hands both to minisign through pipes, checks the signature
+   and its trusted comment against `packaging/ionospotter.pub` and only then
+   uploads the `.minisig` (`--dry-run`: nothing uploaded). By hand:
+
+   ```sh
+   gh release download vX.Y.Z -p 'ionospotter-X.Y.Z-x86_64.AppImage' -D /tmp/rel
+   minisign -Sm /tmp/rel/ionospotter-X.Y.Z-x86_64.AppImage -s ~/.minisign/ionospotter.key
+   gh release upload vX.Y.Z /tmp/rel/ionospotter-X.Y.Z-x86_64.AppImage.minisig
+   ```
+
+   The secret key need not be on this machine's disk: minisign reads it
+   from a pipe as well as from a file. From the clipboard (Wayland:
+   `wl-paste`, wl-clipboard; X11: `xclip -o -selection clipboard`):
+
+   ```sh
+   minisign -Sm /tmp/rel/ionospotter-X.Y.Z-x86_64.AppImage -s <(wl-paste)
+   ```
+
+   or pasted into the terminal — `-s <(cat)`, paste both lines of the key,
+   Enter, Ctrl+D; then minisign asks for its password. Never put the key
+   into the command line itself (`printf '…' | …`): it would stay in the
+   shell's history. Clear the clipboard afterwards (`wl-copy --clear`) — a
+   clipboard manager keeps a history. The key file is encrypted with its
+   password (scrypt), so the password is what guards it: a strong one,
+   never written next to the key.
+
+   minisign's own trusted comment names the file — the updater requires
+   that. Until the `.minisig` is there the running IonoSpotters refuse the
+   release and try again the next day. The public key (CC75DAD715F2C9BC) is
+   in `src/headless/release_keys.h`, `packaging/install.sh` and
+   `packaging/ionospotter.pub`; a new key goes into all three, beside the
+   old one until every installation has it.
+
 ## Credits
+
+> **This is a fork.** It is maintained by Dan, OK1HRA, from
+> [OK1BR/skimmer-for-linux](https://github.com/OK1BR/skimmer-for-linux).
+> Skimmer for Linux is the work of Richard Fakenberg, OK1BR; the fork has
+> dropped its GTK application. Please report problems with the fork here,
+> not upstream.
 
 IonoSpotter (this fork) is developed by **Dan, OK1HRA**, with the
 generous support of **Vojtěch Bubník, OK1IAK**. It is built on the original
@@ -1229,7 +1214,7 @@ it is shipped but the `.bit` it makes).
   [supercheckpartial.com](https://www.supercheckpartial.com), fetched and
   kept up to date at run time.
 - **Pavel Demin** wrote [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)
-  (MIT) and its `sdr_receiver_hpsdr`, the receiver this skimmer talks to.
+  (MIT) and its `sdr_receiver_hpsdr`, the receiver IonoSpotter talks to.
 - **The [Reverse Beacon Network](https://www.reversebeacon.net)** takes the
   CW and RTTY spots through its RBN Aggregator (the `[rbn]` port), and its
   telnet feed (`telnet.reversebeacon.net`, under `[feed] call`) is what
