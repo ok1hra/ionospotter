@@ -9,10 +9,11 @@ waterfall with sound, two years of statistics and all the settings. It needs
 no desktop, no Windows, no GPU and no cloud. The aim is the performance of
 the legendary CW Skimmer Server by VE3NEA (TNX!).
 
-> ### [Web interface manual →](docs/MANUAL.md)
+> ### [The project's page →](https://ok1hra.github.io/ionospotter) · [Web interface manual →](docs/MANUAL.md)
 >
-> Every tab of the page — Status, Waterfall, Statistics, Settings — explained
-> with screenshots from a live station decoding real air.
+> The page shows the key features at a glance, each with a screenshot from
+> live air; the manual explains every tab — Status, Waterfall, Statistics,
+> Settings — with screenshots from a live station.
 
 *IonoSpotter was called Skimmer for Linux (`skimmer-headless`) until v0.9.3;
 it was renamed in v0.10.0, December 2026 — see the release notes.*
