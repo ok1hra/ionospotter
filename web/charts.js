@@ -60,14 +60,6 @@ const Charts = (() => {
   const compact = (v) => v >= 1e6 ? `${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${+(v / 1e3).toFixed(1)}K`
     : `${+v.toFixed(v < 10 && v % 1 ? 1 : 0)}`;
   const two = (n) => String(n).padStart(2, '0');
-  function timeLabel(t, spanH) {
-    const d = new Date(t * 1000);
-    const hm = `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
-    const dm = `${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)}.`;
-    if (spanH > 2160) return `${dm}${String(d.getUTCFullYear()).slice(2)}`;   // months: the date
-    if (spanH > 168) return dm;
-    return spanH > 24 ? `${dm} ${hm}` : hm;
-  }
   // The width is measured with the old chart still in, and the new one takes
   // its place in one step (Dan, 2026-12-05: Statistics jumped up and down at
   // each refresh): emptied first, the box was 0 px high while its width was
@@ -110,6 +102,59 @@ const Charts = (() => {
     el('rect', { x: l, y: t, width: pw, height: ph, fill: `url(#${g.id})`, 'pointer-events': 'none' }, svg);
   }
 
+  // The time axis (Dan, 2026-12-06: "the scales in whole hours or half
+  // hours, with short ticks"): labels only on round UTC times — 30 min, 1, 2,
+  // 3, 6, 12 h, a day, 2 days, a week, a month, a quarter, a year — the
+  // finest step that leaves ~90 px a label, each with a short tick under the
+  // plot at its exact time (a bucket i spans l + i·pw/n … l + (i+1)·pw/n);
+  // a midnight under a day's step names the date. Shared with app.js's
+  // phasing waterfall (timeTicks).
+  const DAY = 86400;
+  const T_STEPS = [1800, 3600, 7200, 10800, 21600, 43200, DAY, 2 * DAY, 7 * DAY];
+  function timeTicks(t0, span, maxN) {
+    const end = t0 + span, out = [];
+    let st = T_STEPS.find((v) => span / v <= maxN);
+    if (st) {
+      // a week from a Monday (1970-01-01 was a Thursday: +3 days)
+      const off = st === 7 * DAY ? 3 * DAY : 0;
+      for (let t = Math.ceil((t0 - off) / st) * st + off; t <= end; t += st) out.push(t);
+      return { step: st, t: out };
+    }
+    const months = [1, 3, 6, 12].find((k) => span / (k * 30.44 * DAY) <= maxN) || 24;
+    const d = new Date(t0 * 1000);
+    let y = d.getUTCFullYear(), mo = Math.ceil((d.getUTCMonth() + (d.getUTCDate() > 1 || t0 % DAY ? 1 : 0)) / months) * months;
+    for (;;) {
+      const t = Date.UTC(y + Math.floor(mo / 12), mo % 12, 1) / 1000;
+      if (t > end) break;
+      if (t >= t0) out.push(t);
+      mo += months;
+    }
+    return { step: months * 30 * DAY, t: out };
+  }
+  function tickLabel(t, step, spanH) {
+    const d = new Date(t * 1000);
+    const dm = `${d.getUTCDate()}.${d.getUTCMonth() + 1}.`;
+    if (step >= 28 * DAY) return spanH > 2160 && (d.getUTCMonth() === 0 || step >= 365 * DAY) ? `${dm}${d.getUTCFullYear()}` : dm;
+    if (step >= DAY || t % DAY === 0) return dm;
+    return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+  }
+  function xAxis(svg, x, l, pw, y0, H) {
+    const n = x.t.length;
+    if (!n || pw <= 0) return;
+    const bs = x.step || (n > 1 ? x.t[1] - x.t[0] : 60), t0 = x.t[0], span = n * bs;
+    const k = timeTicks(t0, span, Math.max(2, Math.floor(pw / 90)));
+    for (const t of k.t) {
+      const px = l + ((t - t0) / span) * pw;
+      if (px < l - 0.5 || px > l + pw + 0.5) continue;
+      const xx = Math.round(px) + 0.5;
+      el('line', { x1: xx, x2: xx, y1: y0, y2: y0 + 5, stroke: css('--axis'), 'stroke-width': 1,
+                   'shape-rendering': 'crispEdges' }, svg);
+      const e = el('text', { x: Math.max(l + 14, Math.min(l + pw - 14, px)), y: H - 6, 'text-anchor': 'middle',
+                             'font-size': 11, fill: css('--tick') }, svg);
+      e.textContent = tickLabel(t, k.step, x.spanH);
+    }
+  }
+
   // y grid + ticks (4 lines), x ticks at ~6 positions; returns the plot area
   function axes(svg, W, H, x, yMax, left = 40, right = 8, mirrorY = true) {
     const m = { l: left, r: right, t: 6, b: 22 };
@@ -120,12 +165,7 @@ const Charts = (() => {
                    'stroke-width': 1, 'shape-rendering': 'crispEdges' }, svg);
       yLab(svg, m, W, y + 4, compact(v), { 'font-size': 11, fill: css('--tick') }, mirrorY);
     }
-    const n = x.t.length, every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 90))));
-    for (let i = 0; i < n; i += every) {
-      const t = el('text', { x: m.l + ((i + 0.5) * pw) / n, y: H - 6, 'text-anchor': 'middle',
-                             'font-size': 11, fill: css('--tick') }, svg);
-      t.textContent = timeLabel(x.t[i], x.spanH);
-    }
+    xAxis(svg, x, m.l, pw, m.t + ph, H);
     return { ...m, pw, ph };
   }
 
@@ -278,12 +318,7 @@ const Charts = (() => {
                  'shape-rendering': 'crispEdges' }, svg);
     for (const h of halves) { svg.appendChild(h.lab); delete h.lab; }       // above the columns
     yLab(svg, m, W, zero + 4, '0', { 'font-size': 11, fill: css('--tick') });
-    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 90))));
-    for (let i = 0; i < n; i += every) {
-      const t = el('text', { x: m.l + ((i + 0.5) * pw) / n, y: H - 6, 'text-anchor': 'middle',
-                             'font-size': 11, fill: css('--tick') }, svg);
-      t.textContent = timeLabel(x.t[i], x.spanH);
-    }
+    xAxis(svg, x, m.l, pw, H - m.b, H);
     // hit targets: the whole slot, both halves
     const tt = tip(box);
     const plotH = halfH * (two ? 2 : 1);
@@ -364,14 +399,9 @@ const Charts = (() => {
         });
       });
     });
-    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 90))));
-    for (let i = 0; i < n; i += every) {
-      const t = el('text', { x: m.l + (i + 0.5) * cw, y: H - 6, 'text-anchor': 'middle', 'font-size': 11,
-                             fill: css('--tick') }, svg);
-      t.textContent = timeLabel(x.t[i], x.spanH);
-    }
     // the shared crosshair: the bucket under the cursor anywhere in the rows
     const plotB = m.t + rows.length * rowH - bandGap;
+    xAxis(svg, x, m.l, n * cw, plotB, H);
     night(svg, m.l, m.t, pw, plotB - m.t, x, 0.6);   // over the cells (they fill the plot), lighter
     // the pauses over the night: they must read in any light
     rows.forEach((r, j) => {
@@ -573,11 +603,7 @@ const Charts = (() => {
                    'stroke-width': 1, 'shape-rendering': 'crispEdges' }, svg);
       yLab(svg, m, W, yy + 4, opts.fmtTick(y), { 'font-size': 11, fill: opts.ramp ? css('--tick') : opts.color });
     }
-    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 90))));
-    for (let i = 0; i < n; i += every) {
-      const t = el('text', { x: px(i), y: H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: css('--tick') }, svg);
-      t.textContent = timeLabel(x.t[i], x.spanH);
-    }
+    xAxis(svg, x, m.l, pw, m.t + ph, H);
     // events (opts.events: [{ i, label }]): a red line through the plot at
     // that bucket, a ↻ over it, the label as its tip — the Red Pitaya's restarts
     for (const e of opts.events || []) {
@@ -669,11 +695,7 @@ const Charts = (() => {
                    'stroke-width': 1, 'shape-rendering': 'crispEdges' }, svg);
       yLab(svg, m, W, yy + 4, opts.fmtTick(s), { 'font-size': 11, fill: css('--tick') });
     }
-    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 90))));
-    for (let i = 0; i < n; i += every) {
-      const t = el('text', { x: px(i), y: H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: css('--tick') }, svg);
-      t.textContent = timeLabel(x.t[i], x.spanH);
-    }
+    xAxis(svg, x, m.l, pw, m.t + ph, H);
     for (const s of series) {
       let d = '', pen = false;
       s.values.forEach((y, i) => {
@@ -702,6 +724,6 @@ const Charts = (() => {
     hit.addEventListener('pointerleave', () => { tt.hide(); syncOff(); });
   }
 
-  return { mirror, heat, area, columns, line, lines, seriesColor,
+  return { mirror, heat, area, columns, line, lines, seriesColor, timeTicks, tickLabel,
            setNight(on) { nightOn = !!on; } };
 })();

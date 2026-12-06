@@ -2227,11 +2227,15 @@ function drawPhase() {
   }
   // time on the left, frequency below
   g.fillStyle = '#6a7d96'; g.font = '10px RC, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'right';
-  const tOf = (r) => new Date((d.t0 + r * d.step_min * 60) * 1000);
-  for (let k = 0; k <= 4; k++) {
-    const r = Math.round((rows - 1) * k / 4), y = Math.max(6, Math.min(ph - 6, ph - ((r + 0.5) / rows) * ph));
-    const t = tOf(r);
-    g.fillText(stats.hours > 48 ? `${t.getUTCDate()}.${t.getUTCMonth() + 1}.` : `${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}`, left - 15, y);
+  // round UTC times only, each with a short tick (Charts' time axis, Dan 2026-12-06)
+  const span = rows * d.step_min * 60, tk = Charts.timeTicks(d.t0, span, Math.max(2, Math.floor(ph / 40)));
+  g.strokeStyle = '#3a4a60'; g.lineWidth = 1;
+  for (const t of tk.t) {
+    const y = ph - ((t - d.t0) / span) * ph;
+    if (y < -0.5 || y > ph + 0.5) continue;
+    const yy = Math.round(y) + 0.5;
+    g.beginPath(); g.moveTo(left - 16, yy); g.lineTo(left - 12, yy); g.stroke();
+    g.fillText(Charts.tickLabel(t, tk.step, stats.hours), left - 18, Math.max(6, Math.min(ph - 6, y)));
   }
   g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   const centre = band ? band.centre_hz : 0;
