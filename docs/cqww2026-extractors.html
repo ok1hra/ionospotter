@@ -77,6 +77,7 @@ svg { display: block; width: 100%; height: auto; overflow: visible; touch-action
   border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; }
 .who { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; }
 .who h3 { font-size: 14px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.who h3 a { color: inherit; }
 .who h3 i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; }
 .who p, .who li { margin: 0 0 6px; color: var(--text-secondary); }
 .who ul { margin: 0; padding-left: 18px; }
@@ -108,7 +109,7 @@ RBN is the referee, skimmer-compare's metric. Values per UTC hour — move
 same place.</p>
 <div class="card who" id="who">
   <div>
-    <h3><i style="background:var(--good)"></i>L — skimmer-for-linux (IonoSpotter)</h3>
+    <h3><i style="background:var(--good)"></i>L — <a href="https://ok1hra.github.io/ionospotter/">IonoSpotter</a></h3>
     <p><b>Decoder: CW v4</b> — e04's DeepCW v2 "narrow" neural network, ported to C and run on the CPU, with its
       posterior stitcher. One decoder for all three presets: they read the very same words — each with when it was keyed,
       its own frequency and level, and the network's probabilities.</p>
@@ -120,7 +121,7 @@ same place.</p>
       <li><b>Fast</b> (q13): P ≥ 0.85 — sooner, a little more held</li>
       <li><b>Strict</b> (q10): P ≥ 0.95 — waits longest</li>
     </ul>
-    <p>Input: the IQ the skimmer recorded from its Red Pitaya during the contest, replayed once through CW v4
+    <p>Input: the IQ IonoSpotter recorded from its Red Pitaya during the contest, replayed once through CW v4
       (deterministic, byte for byte the same each run).</p>
   </div>
   <div>
@@ -128,7 +129,7 @@ same place.</p>
     <p><b>CW Skimmer Server 1.6</b> by VE3NEA (Alex Shovkoplyas), the Windows program, run under Wine on the same PC,
       <b>live during the contest</b> from the same Red Pitaya board (its own receivers). Its own decoder and its own
       callsign logic; only its CQ spots are compared, as RBN takes them.</p>
-    <p>So L and W heard the same bands at the same time; L's numbers are what the live skimmer would have spotted with
+    <p>So L and W heard the same bands at the same time; L's numbers are what the live IonoSpotter would have spotted with
       each preset.</p>
   </div>
   <div class="full">
