@@ -34,11 +34,11 @@ nav .links{display:flex;gap:22px;margin-left:auto;flex-wrap:wrap}
 nav .links a{color:var(--mut);text-decoration:none;font-size:15px}
 nav .links a:hover{color:var(--ink)}
 .hero{position:relative;min-height:min(86svh,820px);display:grid;align-items:end;overflow:hidden;border-bottom:1px solid var(--line)}
-.hero>img{position:absolute;inset:0;width:100%;height:100%!important;object-fit:cover;object-position:62% 30%}
+.hero>img:not(.board){position:absolute;inset:0;width:100%;height:100%!important;object-fit:cover;object-position:62% 30%}
 .hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 88%,transparent) 38%,transparent 72%),linear-gradient(0deg,var(--bg) 0%,transparent 40%)}
 .hero .wrap{position:relative;z-index:1;width:100%;padding-block:clamp(48px,9vw,110px)}
 .hero h1{font-size:clamp(46px,7vw,86px);font-weight:700}
-.hero p.lead{font-size:clamp(18px,2vw,21px);max-width:34em;margin:18px 0 0;color:#d5deeb}
+.hero p.lead{font-size:clamp(18px,2vw,21px);max-width:min(34em,56vw);margin:18px 0 0;color:#d5deeb}
 .hero p.lead b{color:var(--ink)}
 .modes{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 0;padding:0;list-style:none}
 .modes li{font:600 14px "Roboto Condensed",sans-serif;padding:3px 10px;border-radius:4px;border:1px solid currentColor;background:color-mix(in srgb,currentColor 12%,transparent)}
@@ -85,9 +85,12 @@ footer{padding-block:28px;border-top:1px solid var(--line);color:var(--mut);font
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
 footer img{height:24px;width:auto}
 @media(max-width:900px){.feat .wrap,.feat.flip .wrap{grid-template-columns:minmax(0,1fr)}.feat.flip .text{order:0}.cards{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:700px){nav .links a.opt{display:none}.hero{min-height:0;align-items:start}.hero>img{position:relative;height:auto;aspect-ratio:16/10;object-position:30% 30%}.hero::after{display:none}.hero .wrap{padding-top:24px}}
-@media(prefers-reduced-motion:no-preference){.hero>img{animation:drift 40s ease-in-out infinite alternate}}
-@keyframes drift{from{object-position:62% 20%}to{object-position:62% 45%}}
+@media(max-width:700px){nav .links a.opt{display:none}.hero{min-height:0;align-items:start}.hero>img:not(.board){position:relative;height:auto;aspect-ratio:16/10;object-position:30% 30%}.hero::after{display:none}.hero .wrap{padding-top:24px}}
+.hero .board{position:absolute;z-index:1;right:calc(var(--bw) * -0.2);top:52%;width:var(--bw);--bw:clamp(360px,40vw,640px);transform:translateY(-50%) perspective(1600px) rotateY(-12deg) rotateX(5deg) rotateZ(-9deg);transform-origin:100% 50%;filter:drop-shadow(-6px 10px 6px rgba(0,0,0,.55)) drop-shadow(-30px 40px 38px rgba(0,0,0,.65));pointer-events:none}
+.hero .board::selection{background:none}
+@media(prefers-reduced-motion:no-preference){.hero .board{animation:slidein 1.4s cubic-bezier(.2,.8,.2,1) both .2s}}
+@keyframes slidein{from{right:calc(var(--bw) * -1.1);opacity:0}to{right:calc(var(--bw) * -0.2);opacity:1}}
+@media(max-width:900px){.hero .board{display:none}.hero p.lead{max-width:34em}}
 </style>
 </head>
 <body>
@@ -105,6 +108,7 @@ footer img{height:24px;width:auto}
 </nav>
 
 <header class="hero" id="top">
+  <img class="board" src="site/red-pitaya.png" alt="The Red Pitaya STEMlab 122.88-16 SDR, its IN1 and IN2 antenna inputs in front" width="610" height="465">
   <img src="site/hero.jpg" alt="The 20 m band during a CW contest in IonoSpotter's waterfall: hundreds of stations, the calls it read written over the spectrum" width="1600" height="735">
   <div class="wrap">
     <h1>Every band.<br>Every signal.<br>In your browser.</h1>
