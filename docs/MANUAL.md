@@ -59,7 +59,7 @@ The machine readings (CPU, lost) are shown only at home and to the manager.
 - **?** — a guided tour of the tab you are on. The page dims around one part at a time and a card says what it is; *Got it — next*, *Back*, *End the tour* or Esc.
 - **Manager** — the manager's sign-in (only for addresses that may manage); once signed in, **Settings** and **Log** join the menu.
 - **About** — who made IonoSpotter and on whose decoders it runs, with every licence.
-- **Web ↗** — the project's page ([ionospotter.remoteqth.com](https://ionospotter.remoteqth.com)): what it is, the download, this manual and the sources.
+- **Web ↗** — the project's page ([ok1hra.github.io/ionospotter](https://ok1hra.github.io/ionospotter)): what it is, the download, this manual and the sources.
 
 ![The guided tour's first card](manual/tour.png)
 
