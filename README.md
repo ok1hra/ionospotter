@@ -3,7 +3,7 @@
 IonoSpotter turns a **Red Pitaya** SDR and a Linux PC into a station that
 listens to up to sixteen HF bands at once. It decodes **CW, RTTY, FT8, FT4,
 JS8, WSPR and JTTY** and sends the spots to a **telnet DX cluster feed**, the
-**Reverse Beacon Network**, **PSK Reporter** and **WSPRnet**. Everything is
+**Reverse Beacon Network** (through its Aggregator), **PSK Reporter** and **WSPRnet**. Everything is
 seen and set from its own **web page**: a map, a DX cluster, a live
 waterfall with sound, two years of statistics and all the settings. It needs
 no desktop, no Windows, no GPU and no cloud. The aim is the performance of
@@ -87,9 +87,8 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
    (gigabit for more than a few bands; not Wi-Fi — over Wi-Fi 192 kHz lost
    about 30 % of the packets). **Reserve its addresses on your DHCP
    server** (your router: "DHCP reservation" / "static lease", by the
-   board's MAC address): the Red Pitaya takes its address by DHCP, and with
-   IonoSpotter's agent it has two — IP A (eth0) and IP B (a second MAC on
-   the same port). An address that changes after a reboot or a lease leaves
+   board's MAC address): the Red Pitaya takes its address by DHCP, and it has
+   two — IP A (eth0) and IP B (a second MAC on the same port). An address that changes after a reboot or a lease leaves
    the configuration pointing at nothing. `--find-radios` (or Settings →
    Receiver → Find Red Pitayas) lists both with their MACs.
 4. **A Linux PC** (x86_64, glibc 2.36 or newer: Debian 12/13 or Ubuntu;
@@ -98,8 +97,8 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
    more cores.
 5. **A big enough UDP buffer** on that PC: the kernel's default
    (`net.core.rmem_max`, 208 kB on Debian) holds only ~30 ms of the Red
-   Pitaya's streams. Set it once as root — the installer and
-   `--install-service` offer to, and the web page reminds you while it is
+   Pitaya's streams. Set it once as root — `--install-service` (also run
+   by the installer when you choose the service) offers to, and the web page reminds you while it is
    too small ([Install](#install)).
 6. **Your call and locator** — the setup guide on the web page asks for
    them, then for the bands and modes.
@@ -134,8 +133,9 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 **Hardware (Red Pitaya)**
 
 - **One Red Pitaya.** With Pavel Demin's stream (HPSDR Protocol 1): up to
-  8 receivers an IP, all at one rate (48, 96 or 192 kHz — the width each
-  band covers around its centre), the antenna input fixed on the board.
+  8 receivers an IP (4 at 384 kHz), one rate an IP (48, 96, 192 or 384 kHz —
+  the width each band covers around its centre); the antenna input is fixed
+  by Pavel's start.sh, and with IonoSpotter's agent each receiver picks its own.
   With IonoSpotter's own bitstream: 24 slots, each band its own input,
   frequency and rate up to 384 kHz; a phased band takes two.
 - **One client at a time.** IonoSpotter takes only an idle Red Pitaya, and
@@ -253,13 +253,14 @@ password, *Sign in*.
 
 **Afterwards:** **Manager** in the menu → the password → *Sign in*; the
 browser stays signed in for 14 days. Settings → Visitors → Manager changes
-the password or signs this browser out. Five wrong passwords a minute
-from one address, then that address waits a minute.
+the password or signs this browser out. Five wrong passwords in a clock
+minute from one address (30 from all addresses) lock the sign-in until that
+minute ends.
 
 **Forgotten:** `--set-password` on the console sets a new one; every
 browser signs in again.
 
-**After an update from 0.10 or older:** the update itself needs nothing —
+**After an update from 0.10.0 or older:** the update itself needs nothing —
 it is installed by itself as before and the spotter decodes on. Only
 Settings and Log stay closed until the password is set once, as above.
 
@@ -322,7 +323,7 @@ Settings and Log stay closed until the password is set once, as above.
   Aggregator's port (CW, RTTY), PSK Reporter (every mode but JTTY, which has
   no ADIF mode yet; FT8, FT4 and JS8 by default, CW, RTTY and WSPR when
   ticked — the CW and RTTY spots of this spotter and its workers, never a
-  peer's, each call once an hour a band), WSPRnet (WSPR) and the spot
+  peer's, each call once an hour a band and mode), WSPRnet (WSPR) and the spot
   archive (every mode); a mode goes everywhere it can by default except
   CW/RTTY/WSPR to PSK Reporter. In the file:
   `[feed] telnet=`, `rbn=`, `pskreporter=`, `wsprnet=`, `archive=`, mode
@@ -434,14 +435,15 @@ band* (red: the thermal guard). Each comes back by itself.
 | Status | What goes off | When | Back on | Setting |
 |---|---|---|---|---|
 | `(schedule)` | the band, or one of its modes | outside its window (`[schedule]`) | inside its window | Settings → Bands & modes → *Modes and schedules* (⏱) |
-| `(CPU hot)` | the band — CW, RTTY, FT8/FT4, JS8, JTTY (not WSPR) | the thermal guard: the hottest CPU sensor's 5-minute mean over the limit now and for 3 of the last 5 min; it pauses the band with the fewest spots a minute (over the last 30 min it decoded), 10 min later the next one; one band always stays | once the mean holds under the limit by the drop that pause brought (at least 5 °C) + 3 °C for 20 min, the last paused first; every 30 min a paused band is tried for 5 min in place of the weakest one and stays if it spots more | `[thermal] enabled` (off by default), `limit_c` (empty = the sensor's critical − 15 °C), Settings → System |
-| `(FPGA hot)` | the band, its slots on the board too (not WSPR) | IonoSpotter's own bitstream (`[rp] stream=skrs`) only: the Red Pitaya's FPGA over `[thermal] fpga_limit_c` (82 °C); the same steps as the CPU's guard | as the CPU's guard | `[thermal] fpga_limit_c` |
-| `(closed)` | the band (not WSPR), its slots off on IonoSpotter's own bitstream | no CW or RTTY spot for `after_min` (60 min) | on for 5 min every 30 min; it stays on if it spotted | `[idle] enabled` (off by default), Settings → System → *Closed bands* |
+| `(CPU hot)` | the band — CW, RTTY, FT8/FT4, JS8, JTTY (WSPR goes on, except on IonoSpotter's own bitstream, where the band's slots go off) | the thermal guard: the hottest CPU sensor's 5-minute mean over the limit now and for 3 of the last 5 min; it pauses the band with the fewest spots a minute (over the last 30 min it decoded), 10 min later the next one; one band always stays | once the mean holds under the limit by the drop that pause brought (at least 5 °C) + 3 °C for 20 min, the last paused first; every 30 min a paused band is tried for 5 min in place of the weakest one and stays if it spots more (2 spots at least) | `[thermal] enabled` (off by default), `limit_c` (empty = the sensor's critical − 15 °C, 80 °C when it gives none), Settings → System |
+| `(FPGA hot)` | the band, WSPR too: its slots on the board go off | IonoSpotter's own bitstream (`[rp] stream=skrs`) only: the Red Pitaya's FPGA over `[thermal] fpga_limit_c` (82 °C); the same steps as the CPU's guard | as the CPU's guard | `[thermal] fpga_limit_c` |
+| `(closed)` | the band (WSPR goes on, except on IonoSpotter's own bitstream, where the band's slots go off) | no CW or RTTY spot for `after_min` (60 min); one band always stays | on for 5 min every 30 min; it stays on if it spotted | `[idle] enabled` (off by default), Settings → System → *Closed bands* |
 | `(v4 load)` | CW only, on a band that decodes CW with v4.1 DeepCW | over 5 % of a minute's v4 windows late (the worker pool behind) for 3 of the last 5 min: the v4 band with the fewest spots, 10 min later the next; one v4 band always stays | no window late for 20 min, the last paused first | `[decode] v4_guard` (on by default), `v4_workers` (0 = half the CPUs); Statistics → Losses shows the late windows |
-| `(no contest)` | RTTY, on every band | adaptive RTTY: RTTY decodes for 2 min at every full UTC hour (and at the start); with fewer than 100 RTTY spots on all bands it is off till the next hour | the next full hour's test, if it spots enough | `[decode] rtty_adaptive` (off by default), `rtty_adaptive_minutes`, `rtty_adaptive_spots` |
+| `(no contest)` | RTTY, on every band | adaptive RTTY: RTTY decodes for 2 min at every full UTC hour (and at the start); with 100 RTTY spots or fewer on all bands it is off till the next hour | the next full hour's test, if it spots enough | `[decode] rtty_adaptive` (off by default), `rtty_adaptive_minutes`, `rtty_adaptive_spots` |
 
-WSPR is paused by its schedule alone: it decodes once every 2 minutes and
-costs next to nothing. Not a pause, but counted in Statistics → *Losses*
+On Pavel Demin's bitstream WSPR is paused by its schedule alone: it decodes
+once every 2 minutes and costs next to nothing; on IonoSpotter's own
+bitstream a band whose slots are off takes its WSPR with it. Not a pause, but counted in Statistics → *Losses*
 (the last hour and 24 h): an FT8/FT4 cycle or a JS8 period skipped because
 the next one was ready while it still waited for a decoder, IQ the decoders
 could not take in time, CW v4 windows late. `[decode] suppress_cw_on_rtty`
@@ -513,7 +515,8 @@ tested on Debian 12 and 13 — attached to each
 [GitHub release](https://github.com/ok1hra/ionospotter/releases) with its
 minisign signature (`.minisig`). It brings the decoders' libraries and the
 ONNX Runtime for DeepCW; the libraries that face the network — GLib/GIO,
-libsoup 3, libcurl, OpenSSL — it takes from the system since 0.11, so their
+libsoup 3, libcurl, OpenSSL, and SQLite for the spot database — it takes from
+the system since 0.11, so their
 security fixes come with the system's updates. The DeepCW model is fetched
 on request ([DeepCW](#deepcw)).
 
@@ -525,18 +528,21 @@ less install.sh
 bash install.sh
 ```
 
-It installs those libraries with apt (and `fuse3`, `minisign`, `curl`,
-`ca-certificates`), downloads the latest AppImage to
-`~/ionospotter/ionospotter-x86_64.AppImage`, checks its sha256 and its
-signature, asks for the manager's password and offers the service
-(`--install-service`). Nothing else on the system changes; hardening it for
+It installs those libraries with apt (and `fuse3`, `curl`,
+`ca-certificates`, and `minisign` and `voacapl` where apt has them),
+downloads the latest AppImage to
+`~/ionospotter/ionospotter-x86_64.AppImage`, checks its sha256 and — with
+minisign present — its signature, asks for the manager's password and offers
+the service (`--install-service`; a service already running is restarted on
+the new file). Nothing else on the system changes; hardening it for
 a public address is [yours](#running-it-on-a-public-address).
-`--deps-only` installs only the libraries.
+`--deps-only` installs only the libraries, `--dir DIR` puts the AppImage
+elsewhere, `--yes` answers every question yes.
 
 **By hand:**
 
 ```sh
-sudo apt install libglib2.0-0t64 libsoup-3.0-0 libcurl4t64 libssl3t64 fuse3   # Debian 12: libglib2.0-0 libcurl4 libssl3
+sudo apt install libglib2.0-0t64 libsoup-3.0-0 libcurl4t64 libssl3t64 libsqlite3-0 fuse3   # Debian 12: libglib2.0-0 libcurl4 libssl3
 chmod +x ionospotter-*-x86_64.AppImage
 minisign -Vm ionospotter-*-x86_64.AppImage -P RWS8yfIV19p1zE5cWwa+Meoww5wy2LT9GzJqMwauyhByQYmUGysY7bE2   # its author (packaging/ionospotter.pub)
 ./ionospotter-*-x86_64.AppImage --find-radios      # the Red Pitayas on the LAN
@@ -605,7 +611,7 @@ restarts into it; the old file stays as `<file>.prev` (Settings → System → U
 *Back to*). A version that crashes three times right after an update goes
 back to the one before it by itself — where something starts it again
 after a crash: the service, or a supervisor. `mode=notify` only shows a
-newer release (and *Install now*); `mode=off` never asks. Coming from 0.10 or older, the
+newer release (and *Install now*); `mode=off` never asks. Coming from 0.10.0 or older, the
 first version with the manager's password updates by itself like any
 other; only Settings and Log wait until the password is set once
 ([how](#settings-and-the-managers-password)).
@@ -624,7 +630,13 @@ ionospotter [--config FILE] [--take-over] [--status-every S]
                  [--check-config] [--find-radios] [--list-switches]
                  [--fetch-deepcw-model]
                  [--install-service] [--uninstall-service]
+                 [--set-password] [--version] [--find-spotters]
+                 [--redpitaya connect|probe|status|install|install-fpga|install-stock|uninstall [HOST]]
+                 [--db-import FILE] [--db-export DAYS] [--db-pack]
 ```
+
+`-c`, `-s` and `-p` are short for `--config`, `--status-every` and
+`--http-port`.
 
 (`ionospotter` = the AppImage, or `./build/ionospotter` from a build.)
 
@@ -682,8 +694,8 @@ There are two ways to run IonoSpotter:
   `screen` to leave it running). The console shows a table of the bands.
   Ctrl+C stops it. Nothing starts it after a reboot or a crash.
 - **As a systemd user service.** It starts at boot, even before anyone logs
-  in (with linger on). It starts again a minute after a crash or a lost
-  stream. Its log is in the journal. An [update](#updates) that crashes
+  in (with linger on). It starts again a minute after a crash; a lost
+  stream it retries by itself. Its log is in the journal. An [update](#updates) that crashes
   goes back to the version before it, which needs exactly this restart.
 
 To set it up:
@@ -695,8 +707,9 @@ loginctl enable-linger $USER                      # once: start at boot, keep ru
 ```
 
 `--install-service` writes `~/.config/systemd/user/ionospotter.service`
-for this program (an AppImage puts its own path there) and an empty
-`~/.config/ionospotter/headless.env` for `SKIM_*` variables. It starts
+for this program (an AppImage puts its own path there) and a
+`~/.config/ionospotter/headless.env` with the `SKIM_*` variables, all
+commented out. It starts
 nothing. Name the AppImage without its version before you run it
 (`ionospotter-x86_64.AppImage`). Updates keep that name, so the unit
 always runs the current version. After moving the file, run
@@ -736,7 +749,8 @@ off; the web page shows the same.
 
 ### DeepCW
 
-A band can decode CW with the neural DeepCW model instead of v2:
+A band can decode CW with the neural DeepCW v1 model instead of the default
+v3.1:
 `20m=14045500 cw:deepcw`, or `[decode] engine=deepcw` for every band that
 names no engine. It needs two things this program does not contain:
 
@@ -760,24 +774,26 @@ core for every channel it is decoding.
 ## Running it on a public address
 
 The page is built to be watched from the internet; managing it stays on the
-machine (and its LAN, `settings_from`) behind the manager's password. What
+machine (or the addresses you add to `settings_from`) behind the manager's password. What
 the program does by itself, and what is yours to set up, is below; the
 rules and the audits behind them are in
 [docs/WEB-SECURITY.md](docs/WEB-SECURITY.md).
 
 **What IonoSpotter does by itself.** A request's body is judged by its
-length before it is read (a visitor's sign-in 256 B, a manager's form 1 MB,
-the page's picture 4 MB, nothing else takes one); 24 connections from one
-address, 1024 in all; a request must arrive whole within 15 s and its
+length before it is read (a visitor's sign-in or seat 256 B, the manager's
+sign-in 1 kB, a manager's form 1 MB, the page's picture 4 MB, nothing else
+takes one); 24 connections from one address (the machine itself — a local
+proxy — is not counted), 1024 in all; a request must arrive whole within 15 s and its
 answer go within 120 s (the waterfall's socket excepted); 3 waterfall
-sockets an address from outside; 10 sign-ins a minute an address; 5 wrong
+sockets an address from outside; 10 sign-ins a minute an address, 300 in all; 5 wrong
 passwords a minute an address, 30 in all; the telnet feed takes 64
 clients, 8 an address, lines of 512 B and a call within 60 s; the LAN
 discovery (UDP 8075) answers the private networks only; a
 request another site's page makes (`Sec-Fetch-Site`) never manages.
 
 **Forward only what visitors need.** 8074/tcp (the page) — better 443
-through a proxy, below — and 7373/tcp (the telnet feed) if you publish it.
+through a proxy, below — and the telnet feed's port (`[feed] port`, default 7300/tcp) if you
+publish it.
 Never 7380 (the hub's IQ), 8075/udp (discovery) or the Red Pitaya.
 
 **Never put a TCP tunnel in front of it** (`ssh -R`, frp, ngrok's TCP,
@@ -892,7 +908,7 @@ table inet ionospotter {
     meta skuid "ionospotter" ct state established,related accept
     meta skuid "ionospotter" ip daddr { 192.168.1.21, 192.168.1.71 } accept
     meta skuid "ionospotter" ip daddr { 192.168.1.255, 255.255.255.255 } udp dport { 1024, 8075 } accept
-    meta skuid "ionospotter" oifname "lo" tcp dport { 8074, 7373, 7380 } accept
+    meta skuid "ionospotter" oifname "lo" tcp dport { 8074, 7300, 7380 } accept
     meta skuid "ionospotter" oifname "lo" drop
     meta skuid "ionospotter" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop
     meta skuid "ionospotter" ip6 daddr { fc00::/7, fe80::/10 } drop
@@ -929,17 +945,19 @@ Then forward 443 (and 80, for the certificate) instead of 8074. nginx needs
 - The release key: an update is installed only if signed with the key
   built into the program, so a stolen GitHub account cannot ship one — keep
   that key off this machine.
-- The libraries' fixes: GLib, libsoup, curl and OpenSSL come from the system
+- The libraries' fixes: GLib, libsoup, curl, OpenSSL and SQLite come from the system
   — keep it updated (`unattended-upgrades`).
 
 ## Reference
 
 ### The spot archive
 
-The **spot archive** (`[archive] dir=`, empty = off) keeps every spot the
-feed sends: a gzip file a UTC day, `YYYYMMDD-spots.gz`, one tab-separated
+The **spot archive** (`[archive] dir=`, empty = off; `enabled=true` without a
+dir = `~/ionospotter-spots`) keeps every spot of the modes `[feed] archive=`
+routes (default all): a gzip file a UTC day, `YYYYMMDD-spots.gz`, one tab-separated
 line a spot (time UTC, kHz, call, mode, dB, WPM or baud, band, source — local,
-or the worker or peer it came from), appended once a minute; `zcat` reads a
+the worker or peer it came from, or `(not CQ)` for a station heard not
+calling), appended once a minute; `zcat` reads a
 day whole, and a crash loses at most the last minute.
 
 ### The callsign filter
@@ -955,7 +973,10 @@ Kaliningrad, Franz Josef Land and Belarus as Belorussia).
 Only the calls that match go anywhere — the rest are dropped right where they
 are decoded, so they make no spot on the telnet feed or to the RBN, no dot on
 the map and no count in the statistics; peers' and workers' spots are held to
-it too. Empty = every call passes.
+it too. Empty = every call passes. Bad calls may also be separated by
+semicolons. `[filter] mycall` (with `mycall_diff`, 0–3, default 2) drops the
+near-busts of the feed's own call; `call_enabled`, `bad_enabled` and
+`good_enabled` switch each filter off and keep its values.
 
 ### Data for development
 
@@ -969,9 +990,11 @@ CW v4 and DeepRTTY word as the evidence extractor gets it) with
 `words-<band>.map` (which words each band took), `callev-<band>.jsonl` (the
 extractor's decisions), `tap-<band>.log` (the text extractors' input,
 `ionospotter-tap-replay`), `decodes-<band>.log`, `spots-YYYYMMDD.tsv` (every
-spot, ms; its last two columns: antenna B over A in dB as the combiner
-measured it on the station, and whether the station was held on one
-antenna — 0, 1 the guard's, 2 the watchdog's), `rbn-<host>-<port>-YYYYMMDD.txt`
+spot, ms; on a phased band its last columns: antenna B over A in dB as the
+combiner measured it on the station, `held` — 0 not held, 1 held, 2 held and
+measured on its keying — and `how`, the method that combined it: mrc, mvdr,
+a, b or fixed; an RTTY pipeline writes its own `-rtty` tap, decodes, map
+and callev files), `rbn-<host>-<port>-YYYYMMDD.txt`
 (the RBN's telnet feed under `[feed] call`, each line after its arrival in
 unix ms) and, for a band on both antennas, `phase-<band>.jsonl`: a `state`
 line every 10 s (the band's sums, every noise group, every channel that
@@ -1014,6 +1037,12 @@ The command line wins over the config. The log and `/status.json`
 | `ionospotter-phase-bench` | What two antennas give on a recorded pair: the combiner's numbers in time, MVDR and MRC side by side |
 | `tools/phase-calls-bench.sh` | Recorded pairs replayed as antenna A, antenna B and each phasing mode: the CW calls and FT8 messages each way decodes — and FT8/FT4 on the antenna their window hears better, and merged (`[phase] digital`) |
 | `ionospotter-tci-probe` | IQ ingest from a TCI server (the engine still has a TCI client) |
+| `ionospotter-callev-replay` | The evidence extractor's decisions on a word dump (`SKIM_CALLEV_TRACE`, `[datalog]`) |
+| `ionospotter-ft8-replay`, `ionospotter-js8-replay` | FT8/FT4 and JS8 on a recorded `.cf32` (`--b` a second antenna's, `--digital merged`) the product's way |
+| `ionospotter-dcw4-bench`, `ionospotter-drtty-bench` | CW v4 and DeepRTTY speed and output on recorded IQ |
+| `ionospotter-dcw4-ref`, `ionospotter-drtty-ref` | The networks' plain reference forward pass, for the gates |
+| `ionospotter-rp-host` | The Red Pitaya agent built for this PC, run with `--sim` as a simulated board (the gates, page tests) |
+| `ionospotter-wsprd`, `-ft8d`, `-js8d`, `-jttyd`, `-dbq` | Helper programs the spotter runs itself: the WSPR, FT8/FT4, JS8 and JTTY decoders, the sandboxed spot-database search |
 
 ### Compare two skimmers (`skimmer-compare/`)
 
@@ -1042,6 +1071,12 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/wspr.tsv`, `wspr/` | The WSPR spots of the last 24 h; the decoder's work directory (its hash table) |
 | `~/.local/state/ionospotter/ft8/` | The FT8/FT4 decoder's work directory (a cycle's WAV while it is decoded) |
 | `~/.local/state/ionospotter/js8/`, `js8-known.tsv` | The JS8 decoder's work directory (a period's WAV while it is decoded); the calls confirmed on JS8 in the last 90 days (a deep frame of one goes to the feed at once) |
+| `~/.config/ionospotter/good-calls.txt` | Good calls uploaded on the page (MASTER.SCP's format) |
+| `~/.local/state/ionospotter/spots.tsv` | The page's spot log |
+| `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
+| `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
+| `~/.local/state/ionospotter/banner.img`, `speedtest.json`, `voacap/pred.bin`, `phase-<band>.bin` | The page's picture; the last connection test; the VOACAP prediction; a phased band's history |
+| `~/.local/state/ionospotter/rp/` | The Red Pitaya's SSH key and host keys (managed board) |
 
 ### Environment variables
 
@@ -1052,7 +1087,7 @@ name the engine does not read is warned about.
 | Variable | Effect |
 | --- | --- |
 | `SKIM_CW_V1=1` | Use the classical CW decoder |
-| `SKIM_CW_ENGINE=v1\|v2\|v3\|deepcw` | Pick the CW engine for this run |
+| `SKIM_CW_ENGINE=v1\|v2\|v3\|v3.1\|v4\|deepcw` | Pick the CW engine for this run |
 | `SKIM_TONE_SPLIT=1` | Decode two stations in one channel separately — opt-in, awaiting its live validation |
 | `SKIM_TONE_FOCUS=1` | Narrow the channel filter onto a lone carrier (implies the splitter) — same status |
 | `SKIM_ORT_LIB=<path>` | ONNX Runtime library for DeepCW (e.g. a system one with CUDA) |
@@ -1060,13 +1095,18 @@ name the engine does not read is warned about.
 | `SKIM_DEEPCW_MODEL=<path>` | Take the DeepCW model from somewhere else |
 | `SKIM_SCP_URL=<url>` | Take the call list from somewhere else |
 | `SKIM_UPDATE_URL=<url>` | Look for releases at a mirror of the GitHub API instead (a `file://` one for the gate) |
+| `SKIM_DEEPCW_URL=<url>` | Fetch the DeepCW v1 model from a mirror |
+| `SKIM_VOACAPL=<path>` | Run this voacapl instead of the one on PATH |
+| `SKIM_VOACAP_SSN_URL=<url>` | Take NOAA's predicted sunspot numbers from somewhere else |
+| `SKIM_ENGINE_THREADS=N` | Threads a band's engine uses (overrides `[decode] engine_threads`) |
+| `SKIM_SUPERVISED=1` | A restart exits with code 75 for the supervisor instead of re-executing |
 
 The decoder and the feed have more `SKIM_*` switches for the live-air work;
 [`docs/LIVE-AIR.md`](docs/LIVE-AIR.md) describes them.
 
 ## Build
 
-Requirements: GLib/GIO ≥ 2.74, libsoup 3, libwebsockets, libcurl ≥ 7.85, OpenSSL ≥ 3 (libcrypto),
+Requirements: GLib/GIO ≥ 2.74, libsoup 3, libwebsockets, libcurl ≥ 7.85, OpenSSL ≥ 3 (libcrypto), SQLite ≥ 3.40, zlib,
 FFTW (single and double precision), `meson` and `ninja`; `gfortran` for FT8/FT4
 (WSJT-X's decoders are Fortran — without it the build leaves FT8 out,
 `-Dft8=enabled` makes it required); a C++20 compiler and Boost's headers
@@ -1076,7 +1116,7 @@ makes it required). On Debian 12/13:
 
 ```sh
 sudo apt install meson ninja-build gfortran g++ libboost1.81-dev libglib2.0-dev libsoup-3.0-dev \
-                 libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libssl-dev
+                 libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libssl-dev libsqlite3-dev zlib1g-dev
 git clone https://github.com/ok1hra/ionospotter.git
 cd ionospotter
 meson setup build
@@ -1103,7 +1143,9 @@ that are not in git; without them it reports SKIP
 3. Tag and push: `git tag -a vX.Y.Z -m "release: vX.Y.Z"`,
    `git push origin main vX.Y.Z`.
 4. `gh release create vX.Y.Z --verify-tag --title "IonoSpotter X.Y.Z"
-   --notes-file NOTES.md dist/ionospotter-X.Y.Z-x86_64.AppImage`.
+   --notes-file packaging/release-notes/vX.Y.Z.md dist/ionospotter-X.Y.Z-x86_64.AppImage`
+   (CI creates the release from that file itself if nobody has yet, and
+   smoke-tests the AppImage in clean debian:12 and debian:13).
    The running IonoSpotters update to it ([Updates](#updates)) only from this
    asset, named exactly `ionospotter-X.Y.Z-x86_64.AppImage`, of a
    release that is not a draft or a prerelease — a prerelease is for
@@ -1207,7 +1249,9 @@ written with the help of Claude Code.
 [libcurl](https://curl.se) (curl licence, MIT-like),
 [OpenSSL's libcrypto](https://www.openssl.org) (Apache-2.0; the manager's
 password, the releases' signatures),
-[libwebsockets](https://libwebsockets.org) (MIT), libgfortran for
+[libwebsockets](https://libwebsockets.org) (MIT),
+[SQLite](https://sqlite.org) (public domain), [zlib](https://zlib.net)
+(zlib licence), libgfortran for
 `ionospotter-ft8d` and libstdc++ for `ionospotter-js8d` (GPL-3.0-or-later with the
 GCC runtime library exception); Boost's headers at build time (BSL-1.0).
 The AppImage is put together with
