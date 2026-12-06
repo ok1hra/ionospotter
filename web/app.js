@@ -1083,14 +1083,20 @@ async function refreshSpots(force) {
 // The DX cluster filters the spots; the map draws what the filters leave, the
 // row clicked marked on it.
 // The DX cluster: under the band ladder beside the map on a wide page, under
-// the map on a narrow one.
+// the map on a narrow one; the spot search (#dbs) goes with it, always right
+// over it (Dan, 2026-12-06: it was left under the map, below the cluster).
 const wideDxc = matchMedia('(min-width: 1400px)');
+const dxcHome = $('#dxc').nextElementSibling;   // what follows it under the map (Details)
 function placeDxc() {
-  const el = $('#dxc'), side = $('.st-side'), top = $('.st-top');
+  const el = $('#dxc'), dbs = $('#dbs'), side = $('.st-side');
   if (wideDxc.matches) {
-    if (el.parentNode !== side) { side.appendChild(el); el.classList.remove('pad'); el.classList.add('side'); }
+    if (el.parentNode !== side) {
+      side.append(dbs, el);
+      el.classList.remove('pad'); el.classList.add('side'); dbs.classList.add('side');
+    }
   } else if (el.parentNode === side) {
-    top.after(el); el.classList.add('pad'); el.classList.remove('side');
+    dxcHome.before(dbs, el);
+    el.classList.add('pad'); el.classList.remove('side'); dbs.classList.remove('side');
   }
 }
 wideDxc.addEventListener('change', placeDxc);

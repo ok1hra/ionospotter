@@ -774,6 +774,9 @@ td.bad, .bad { color: var(--bad); } .ok { color: var(--ok); }
 .wf-box canvas { display: block; width: 100%; cursor: crosshair; touch-action: none; image-rendering: auto; }
 b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot { color: var(--bad); }
 #dxc.side { margin-top: 18px; }
+#dbs.side { margin-top: 18px; }
+#dbs.side .dbs-bar { padding: 6px 10px; }
+#dbs.side:not([hidden]) + #dxc.side { margin-top: 10px; }
 #dxc.side .dxc td { font-size: 15px; }
 .wf-auto { font: inherit; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; border: 0; border-bottom: 2px solid transparent;
            background: transparent; color: var(--faint); padding: 1px 3px; cursor: pointer; }
