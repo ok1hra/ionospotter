@@ -1079,7 +1079,11 @@ here; what was done and why is in git.
   received band's centre (`bands=`: only the [bands] names listed —
   2026-11-22, Dan: one band first, hra2 runs hot). `rx_iq_cb` → shift, WDSP to 12 kHz (240 taps),
   a sharp 12 k → 12 k filter (800 taps: nothing below the dial, or USB's
-  mirror hears it), back up and the real part = USB audio, the dial at 0 Hz;
+  mirror hears it; WDSP's taps, run since 2026-12-06 as a partitioned FFT
+  convolution — 120-sample partitions, FFT 240, no added delay, ~1e-15 off
+  the direct sum, gate `digi-rx`: a front end 1.3 → 0.4 % of a core at
+  96 kHz, 1.5 → 0.6 at 384; what is left is the shift and the 240-tap
+  decimator), back up and the real part = USB audio, the dial at 0 Hz;
   each UTC cycle (15 s / 7.5 s) → a WAV → `ionospotter-ft8d` (WSJT-X 3.0.2's
   classic ft8_decode / ft4_decode in Fortran, `vendor/wsjtx-ft/`, driven as
   jt9 does from disk; not ft8_lib — half the decodes on a busy band) on a
