@@ -108,7 +108,7 @@ footer img{height:24px;width:auto}
   <img src="site/hero.jpg" alt="The 20 m band during a CW contest in IonoSpotter's waterfall: hundreds of stations, the calls it read written over the spectrum" width="1600" height="735">
   <div class="wrap">
     <h1>Every band.<br>Every signal.<br>In your browser.</h1>
-    <p class="lead"><b>IonoSpotter</b> turns a Red Pitaya SDR and a Linux PC into your own spotting station: up to eleven bands at once, 160 to 6&nbsp;m, from one or two antennas, decoded by neural and classic decoders, seen and heard from any browser. Not a cloud service: your receiver, your PC.</p>
+    <p class="lead"><b>IonoSpotter</b> turns a Red Pitaya SDR and a Linux PC into your own spotting station: up to 24 receivers at once, every band from 160 to 6&nbsp;m on one or two antennas, decoded by neural and classic decoders, seen and heard from any browser. Not a cloud service: your receiver, your PC.</p>
     <ul class="modes" aria-label="decoded modes">
       <li style="color:#5b9cf5">CW</li><li style="color:#f2994a">RTTY</li><li style="color:#b18cff">FT8</li><li style="color:#8fd6c4">FT4</li><li style="color:#f2c94c">JS8</li><li style="color:#ef6b6b">WSPR</li><li style="color:#45d0c0">JTTY</li>
     </ul>
@@ -183,19 +183,19 @@ footer img{height:24px;width:auto}
       <span class="tag">Neural decoders</span>
       <h2>CW below the noise, without busted calls</h2>
       <p>e04's DeepCW network runs on the CPU, built in, and an evidence extractor decides which calls are real: it sums a call's repeats, follows who runs the frequency and who calls, and holds an uncertain call until it is confirmed. DeepRTTY does the same for RTTY.</p>
-      <div class="cmp" role="img" aria-label="CQ World Wide CW 2026, 160 band-hours: IonoSpotter found 86.8 percent of the calls against CW Skimmer Server's 81.1, with 0.2 percent busted calls against 3.0">
+      <div class="cmp" role="img" aria-label="CQ World Wide CW 2026, 155 band-hours: IonoSpotter found 86.8 percent of the calls against CW Skimmer Server's 81.0, with 0.22 percent busted calls against 3.01">
         <div>
           <h3>Calls found, of all heard by either</h3>
           <div class="bar us"><span>IonoSpotter</span><i style="width:86.8%"></i><b>86.8 %</b></div>
-          <div class="bar"><span>CW Skimmer</span><i style="width:81.1%"></i><b>81.1 %</b></div>
+          <div class="bar"><span>CW Skimmer</span><i style="width:81.0%"></i><b>81.0 %</b></div>
         </div>
         <div>
           <h3>Busted calls</h3>
-          <div class="bar us"><span>IonoSpotter</span><i style="width:6.7%"></i><b>0.2 %</b></div>
-          <div class="bar"><span>CW Skimmer</span><i style="width:100%"></i><b>3.0 %</b></div>
+          <div class="bar us"><span>IonoSpotter</span><i style="width:7.3%"></i><b>0.22 %</b></div>
+          <div class="bar"><span>CW Skimmer</span><i style="width:100%"></i><b>3.01 %</b></div>
         </div>
       </div>
-      <p class="note">CQ World Wide CW 2026, 160 band-hours, against CW Skimmer Server with the RBN as referee. Off a contest (80/40 m, 2.5 h): 79.9 % against 74.1 %.</p>
+      <p class="note">CQ World Wide CW 2026, 155 band-hours, against CW Skimmer Server running live from the same board, the RBN as referee: <a href="cqww2026-extractors.html">the whole comparison, hour by hour</a>. Off a contest (80/40 m, 2.5 h): 79.9 % against 74.1 %.</p>
     </div>
     <figure>
       <img class="shot" src="site/cw.jpg" alt="The CW palette in the browser decoding S51DX in a contest" width="1600" height="770" loading="lazy">
@@ -227,8 +227,8 @@ footer img{height:24px;width:auto}
   <div class="wrap">
     <div class="text">
       <span class="tag">Its own FPGA bitstream</span>
-      <h2>Eleven bands, two antennas, each its own width</h2>
-      <p>Pavel Demin's receiver is enough to start. IonoSpotter can install its own agent and bitstream on the Red Pitaya from the web page: 24 slots, each with its own antenna input, frequency and rate from 48 to 384 kHz. That is every band from 160 to 6 m on both antennas at once.</p>
+      <h2>24 slots, each band its own antenna and width</h2>
+      <p>Pavel Demin's receiver is enough to start. IonoSpotter can install its own agent and bitstream on the Red Pitaya from the web page: up to 24 slots, each with its own antenna input, frequency and rate from 48 to 384 kHz: enough for every band from 160 to 6 m on both antennas at once.</p>
       <p>The board reports back: FPGA temperature, each input's ADC peak and clipping, the stream on each IP, FIFO overflows. A band nobody uses costs the board nothing.</p>
     </div>
     <figure>

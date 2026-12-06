@@ -1230,6 +1230,26 @@ in every clone and worktree (hra2 too) show what is still only local.
   the same description twice. README prose says IonoSpotter (or spotter),
   not skimmer, except where it means CW Skimmer or RBN skimmers in general.
 
+- **The presentation page** (2026-12-06, Dan): GitHub Pages from `main`
+  `/docs` — https://ok1hra.github.io/ionospotter/ (`docs/index.html`, its
+  pictures in `docs/site/`, `docs/.nojekyll`: no Jekyll, the other .md
+  files are not rendered there; the manual is linked on GitHub). Six key
+  features each with a screenshot (own receiver not a cloud, two antenna
+  inputs, Auto phasing, neural decoders vs CW Skimmer, the web receiver, the
+  own bitstream — "up to 24 slots"), then release / manual / live station
+  (https://hra.remoteqth.com:8074); credits, NEVER the author (Dan's
+  word). Dark, the app's green, Roboto Condensed. Screenshots for it come
+  from Dan's `~/ionospotter/` (hra3) — crop the browser's bar and any
+  header with the full locator (JO60WA: 4 characters only, everywhere
+  public — 2026-12-06 a manual screenshot with it was purged from git
+  history).
+- **`docs/cqww2026-extractors.html`**: the CQWW 2026 comparison (CW v4 +
+  evidence extractor presets vs CW Skimmer Server, RBN referee; recall
+  86.8 vs 81.0, bust 0.22 vs 3.01, 154.9 band-hours) — served by Pages,
+  linked from README's CW bullet and the presentation page. Saved from a
+  browser it held its rendered DOM AND its script (charts twice): the
+  containers are kept empty, the script draws them.
+
 ## Layout
 
 ```

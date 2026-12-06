@@ -275,6 +275,12 @@ Settings and Log stay closed until the password is set once, as above.
   MASTER.SCP calls on the network's posteriors —
   [`docs/DEEPCW-V4.md`](docs/DEEPCW-V4.md)), or by **DeepCW v1** when an
   ONNX Runtime and its model are installed.
+  CQ World Wide CW 2026, the whole contest (155 band-hours) against CW
+  Skimmer Server running live from the same board, the RBN as referee: CW v4
+  with the evidence extractor found 86.8 % of the stations (CW Skimmer 81.0 %)
+  with 0.22 % busted calls (3.01 %) —
+  [the comparison, hour by hour](https://ok1hra.github.io/ionospotter/cqww2026-extractors.html)
+  ([source](docs/cqww2026-extractors.html)).
   The decoder and the RBN feed are tuned on live air against CW Skimmer
   Server (v0.6.0): IQ recorded beside live decoding was replayed and scored on
   the same antenna, and the winners became the defaults. Method, numbers and

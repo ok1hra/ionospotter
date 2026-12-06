@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta http-equiv="content-type" content="text/html; charset=UTF-8">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CW v4 extractors, CQWW 2026</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f3f3f1; --surface-1: #fcfcfb; --line: #e2e1dc; --grid: #ecebe7;
+  --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77766f;
+  --good: #008300; --bad: #e34948; --mute: #77766f;
+  --win-bg: #e3f1e3; --hair: #0b0b0b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface-0: #111110; --surface-1: #1a1a19; --line: #2e2e2c; --grid: #252523;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8e8d85;
+    --good: #0ca30c; --bad: #e66767; --mute: #a3a29a;
+    --win-bg: #183a1c; --hair: #f0efec;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #111110; --surface-1: #1a1a19; --line: #2e2e2c; --grid: #252523;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8e8d85;
+  --good: #0ca30c; --bad: #e66767; --mute: #a3a29a;
+  --win-bg: #183a1c; --hair: #f0efec;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .01em; }
+.sub { color: var(--text-secondary); margin: 0 0 18px; max-width: 900px; }
+.card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 10px; margin: 0 0 14px; }
+.card h2 { font-size: 16px; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.card .def { font-size: 13px; color: var(--text-secondary); margin: 6px 0 4px; max-width: 980px; }
+.card .def b { color: var(--text-primary); }
+.badge { font-size: 12px; font-weight: 600; color: var(--text-primary); border: 1px solid var(--line);
+  border-radius: 999px; padding: 1px 9px; display: inline-flex; align-items: center; gap: 6px; }
+.badge i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.chart { position: relative; }
+svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.axis text { fill: var(--text-muted); font-size: 11px; }
+.grid line { stroke: var(--grid); }
+.series path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.series path.main { stroke-width: 2.6; }
+.series path.mute { stroke-width: 1.5; opacity: .55; }
+.series path.off { stroke-dasharray: 2 5; }
+.endlab { font-size: 11px; fill: var(--text-secondary); }
+.midlab text { font-size: 12px; font-weight: 700; fill: var(--text-primary); paint-order: stroke;
+  stroke: var(--surface-1); stroke-width: 4px; stroke-linejoin: round; }
+.endlab.main { fill: var(--text-primary); font-weight: 600; }
+.hairline { stroke: var(--hair); stroke-width: 1; opacity: .55; pointer-events: none; visibility: hidden; }
+.dot { stroke: var(--surface-1); stroke-width: 2; pointer-events: none; visibility: hidden; }
+.on .hairline, .on .dot.has { visibility: visible; }
+.extreme circle { fill: none; stroke: var(--text-primary); stroke-width: 1.5; }
+.extreme text { font-size: 11px; fill: var(--text-primary); font-weight: 600; paint-order: stroke;
+  stroke: var(--surface-1); stroke-width: 3px; }
+.post { fill: var(--text-muted); opacity: .12; }
+.posttxt { font-size: 10px; fill: var(--text-muted); }
+.tip { position: absolute; top: 6px; pointer-events: none; background: var(--surface-1); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); min-width: 170px; }
+.tip .t { color: var(--text-muted); margin-bottom: 3px; }
+.tip .r { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; align-items: center; }
+.tip .r b { font-variant-numeric: tabular-nums; }
+.tip .r span { color: var(--text-secondary); }
+.tip .r i { height: 3px; border-radius: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 14px; color: var(--text-secondary); font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend span.main { color: var(--text-primary); font-weight: 600; }
+.legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; }
+.legend span.mute i { opacity: .7; }
+.dir { font-size: 12px; font-weight: 700; color: var(--text-primary); background: var(--surface-0);
+  border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; }
+.who { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; }
+.who h3 { font-size: 14px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.who h3 i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; }
+.who p, .who li { margin: 0 0 6px; color: var(--text-secondary); }
+.who ul { margin: 0; padding-left: 18px; }
+.who .full { grid-column: 1 / -1; }
+@media (max-width: 760px) { .who { grid-template-columns: 1fr; } }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 13px; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 600; }
+td.best { font-weight: 700; background: var(--win-bg); }
+td.best::after { content: " best"; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-secondary); margin-left: 6px; }
+td .k { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+.wrap { overflow-x: auto; }
+details { margin-top: 6px; }
+summary { cursor: pointer; color: var(--text-secondary); }
+.note { color: var(--text-muted); font-size: 12px; margin-top: 18px; max-width: 900px; }
+.tnote { color: var(--text-muted); font-size: 12px; margin: 8px 0 2px; }
+</style>
+</head>
+<body>
+<main>
+<h1>CW v4 extractors against CW Skimmer — CQWW 2026</h1>
+<p class="sub" id="sub">The whole contest from the recorded IQ: 154.9 
+band-hours (15–160 m). Every preset of the evidence extractor reads the 
+same CW v4 decoder words; CW Skimmer Server ran live at the same time. 
+RBN is the referee, skimmer-compare's metric. Values per UTC hour — move
+ the mouse over a chart: the vertical line shows in every chart at the 
+same place.</p>
+<div class="card who" id="who">
+  <div>
+    <h3><i style="background:var(--good)"></i>L — skimmer-for-linux (IonoSpotter)</h3>
+    <p><b>Decoder: CW v4</b> — e04's DeepCW v2 "narrow" neural network, ported to C and run on the CPU, with its
+      posterior stitcher. One decoder for all three presets: they read the very same words — each with when it was keyed,
+      its own frequency and level, and the network's probabilities.</p>
+    <p><b>Extractor: the evidence extractor</b> — follows each station's voice and turns, weighs a call over its repeats
+      (CTC scores of the network's output) and spots only the station that owns the frequency (CQ, TEST, TU). Three presets,
+      differing in how long a call read only once waits for its proof:</p>
+    <ul>
+      <li><b>Balanced</b> (q12, the default): a call read once needs a calibrated P ≥ 0.90</li>
+      <li><b>Fast</b> (q13): P ≥ 0.85 — sooner, a little more held</li>
+      <li><b>Strict</b> (q10): P ≥ 0.95 — waits longest</li>
+    </ul>
+    <p>Input: the IQ the skimmer recorded from its Red Pitaya during the contest, replayed once through CW v4
+      (deterministic, byte for byte the same each run).</p>
+  </div>
+  <div>
+    <h3><i style="background:repeating-linear-gradient(90deg, var(--bad) 0 7px, transparent 7px 10px)"></i>W — CW Skimmer Server</h3>
+    <p><b>CW Skimmer Server 1.6</b> by VE3NEA (Alex Shovkoplyas), the Windows program, run under Wine on the same PC,
+      <b>live during the contest</b> from the same Red Pitaya board (its own receivers). Its own decoder and its own
+      callsign logic; only its CQ spots are compared, as RBN takes them.</p>
+    <p>So L and W heard the same bands at the same time; L's numbers are what the live skimmer would have spotted with
+      each preset.</p>
+  </div>
+  <div class="full">
+    <h3>The referee</h3>
+    <p>RBN (Reverse Beacon Network): a station is real when other skimmers confirmed its call near that frequency and time,
+      or when both L and W found it (the recall basis). skimmer-compare matches L's and W's spots episode by episode — the
+      same rules for both.</p>
+  </div>
+</div>
+<div class="legend" id="legend"></div>
+<div class="card"><div class="wrap"><table id="totals"></table></div>
+  <p class="tnote">Values over the whole contest (all episodes pooled, not a mean of the hours). The best of each column is
+    highlighted; ↑ higher is better, ↓ lower is better. "Spotted first": stations both
+    caught, the count each one spotted before the other. An <b>episode</b> is one call on one band, its spots joined while the
+    gaps between them stay under 20 minutes.</p></div>
+<div id="charts"></div>
+<details class="card"><summary>Hour by hour (table)</summary><div class="wrap"><table id="hourly"></table></div></details>
+<p class="note" id="note">Source: 
+/mnt/sda/skimmer-cqww2026/extract-bench/full/ (hourly.json, recalc.txt),
+ made 2026-12-01 22:01Z. W is from the comparison against Balanced: the 
+set of real stations shifts a little with the preset, and W's recall 
+with it. The text extractor of before (Current) is left out: it spots a 
+pileup caller on the runner's frequency in 28 % of its episodes (recall 
+91.6 %, bust 0.90 %). Gaps in the lines = hours without IQ (the first 
+day until 09:47Z). The contest only (until Nov 29 23:59Z), in the charts
+ and the totals. Held and bust in one hour rest on few episodes (n in 
+the tooltip). The badge over a chart names the best over the contest; 
+the ring marks its best hour.</p>
+</main>
+<script>
+const D = {"hours": [1795856400, 1795860000, 1795863600, 1795867200, 1795870800, 1795874400, 1795878000, 1795881600, 1795885200, 1795888800, 1795892400, 1795896000, 1795899600, 1795903200, 1795906800, 1795910400, 1795914000, 1795917600, 1795921200, 1795924800, 1795928400, 1795932000, 1795935600, 1795939200, 1795942800, 1795946400, 1795950000, 1795953600, 1795957200, 1795960800, 1795964400, 1795968000, 1795971600, 1795975200, 1795978800, 1795982400, 1795986000, 1795989600, 1795993200], "series": {"Current": {"recall": [91.9, 89.84, 91.23, 87.22, 90.2, 90.72, 92.47, 93.41, 92.75, 93.99, 93.77, 90.33, 90.97, 92.65, 92.46, 92.69, 91.79, 93.37, 93.03, 92.98, 93.33, 93.43, 92.14, 91.15, 89.49, 90.78, 89.81, 88.43, 90.14, 90.0, 89.28, 92.4, 93.48, 94.33, 93.61, 93.11, 91.62, 91.87, 88.07], "held": [17.7, 26.66, 26.28, 26.25, 28.07, 29.31, 30.3, 28.54, 31.58, 13.79, 29.13, 29.8, 30.57, 31.54, 30.01, 26.71, 25.24, 27.08, 24.28, 27.65, 27.67, 27.78, 25.12, 26.6, 29.38, 26.17, 27.31, 24.79, 27.7, 32.03, 27.57, 30.15, 31.19, 28.12, 28.31, 29.82, 27.03, 29.45, 30.1], "bust": [0.5, 1.02, 1.04, 1.63, 0.7, 0.57, 0.62, 0.63, 0.92, 0.0, 0.75, 1.6, 1.45, 1.33, 0.82, 0.61, 0.95, 0.69, 1.04, 0.67, 1.04, 0.82, 0.64, 0.78, 0.57, 1.44, 1.73, 0.68, 0.61, 0.93, 0.97, 0.64, 1.02, 0.87, 1.41, 0.8, 1.23, 0.42, 0.62], "n_recall": [210, 610, 787, 798, 908, 765, 996, 971, 552, 383, 802, 807, 808, 857, 782, 698, 658, 618, 631, 641, 810, 1005, 967, 802, 771, 759, 746, 804, 903, 710, 718, 961, 828, 617, 720, 784, 835, 763, 721], "n_held": [243, 799, 1039, 998, 1197, 993, 1386, 1342, 798, 428, 1126, 1067, 1096, 1208, 1043, 891, 848, 794, 762, 821, 1059, 1350, 1246, 1045, 987, 940, 952, 972, 1130, 949, 856, 1340, 1135, 800, 989, 1073, 1110, 1012, 917], "n_bust": [200, 586, 766, 736, 861, 702, 966, 959, 546, 369, 798, 749, 761, 827, 730, 653, 634, 579, 577, 594, 766, 975, 933, 767, 697, 694, 692, 731, 817, 645, 620, 936, 781, 575, 709, 753, 810, 714, 641]}, "Fast": {"recall": [87.03, 84.16, 85.5, 82.18, 84.14, 83.78, 86.99, 88.69, 85.05, 91.21, 89.64, 86.33, 87.19, 87.81, 86.55, 88.18, 88.2, 89.29, 91.67, 89.33, 90.08, 90.87, 87.91, 84.78, 81.87, 85.47, 84.62, 83.31, 83.11, 83.67, 87.04, 87.55, 90.24, 91.59, 89.86, 90.84, 86.94, 89.13, 84.69], "held": [1.92, 1.0, 2.13, 2.45, 1.98, 1.14, 1.88, 1.27, 1.72, 0.71, 1.74, 2.18, 2.4, 1.21, 1.18, 2.04, 0.45, 2.75, 1.96, 2.8, 0.85, 0.93, 1.44, 1.18, 1.58, 1.24, 1.03, 0.97, 1.84, 2.04, 1.35, 1.05, 1.54, 1.56, 2.52, 1.38, 1.56, 1.25, 2.59], "bust": [0.0, 0.0, 0.2, 0.42, 0.18, 0.69, 0.16, 0.32, 1.17, 0.0, 0.53, 0.19, 0.0, 0.17, 0.4, 0.21, 0.23, 0.24, 0.22, 0.0, 0.17, 0.27, 0.16, 0.4, 0.23, 0.0, 0.0, 0.39, 0.19, 0.23, 0.39, 0.0, 0.17, 0.23, 0.2, 0.0, 0.0, 0.0, 0.41], "n_recall": [185, 486, 607, 606, 681, 555, 753, 716, 408, 307, 647, 651, 679, 689, 617, 567, 517, 504, 528, 534, 665, 832, 736, 611, 568, 592, 598, 647, 675, 539, 625, 771, 666, 511, 582, 644, 666, 644, 588], "n_held": [156, 402, 516, 490, 556, 437, 640, 629, 348, 282, 576, 551, 584, 580, 509, 491, 440, 436, 460, 465, 588, 752, 626, 507, 442, 482, 486, 514, 543, 441, 518, 666, 586, 449, 516, 578, 578, 558, 502], "n_bust": [153, 398, 505, 478, 545, 432, 628, 621, 342, 280, 566, 539, 570, 573, 503, 481, 438, 424, 451, 452, 583, 745, 617, 501, 435, 476, 481, 509, 533, 432, 511, 659, 577, 442, 503, 570, 569, 551, 489]}, "Balanced": {"recall": [87.22, 84.36, 84.83, 81.82, 83.9, 83.21, 86.48, 88.31, 85.16, 90.82, 89.38, 86.38, 87.07, 87.48, 86.09, 88.01, 87.74, 88.82, 91.22, 89.47, 90.12, 90.68, 87.72, 84.44, 81.2, 85.3, 84.25, 83.0, 83.19, 83.21, 86.85, 87.68, 89.36, 91.62, 89.53, 90.62, 86.7, 88.91, 84.5], "held": [1.32, 0.75, 2.18, 1.86, 1.45, 0.93, 1.12, 1.13, 0.86, 0.36, 1.24, 1.83, 1.92, 0.71, 1.0, 1.44, 0.23, 1.65, 1.97, 1.53, 0.85, 0.54, 1.13, 1.0, 1.37, 0.62, 0.83, 0.2, 1.11, 1.4, 0.79, 0.91, 1.22, 1.13, 1.99, 1.39, 1.04, 0.91, 1.62], "bust": [0.0, 0.0, 0.2, 0.42, 0.18, 0.7, 0.16, 0.33, 1.16, 0.0, 0.54, 0.19, 0.0, 0.18, 0.4, 0.21, 0.23, 0.24, 0.22, 0.0, 0.17, 0.27, 0.16, 0.41, 0.23, 0.0, 0.0, 0.4, 0.19, 0.24, 0.4, 0.0, 0.18, 0.23, 0.2, 0.0, 0.0, 0.0, 0.41], "n_recall": [180, 486, 600, 605, 677, 554, 747, 710, 411, 305, 640, 646, 673, 679, 611, 567, 514, 501, 524, 532, 668, 826, 733, 604, 569, 592, 597, 647, 678, 530, 616, 763, 658, 513, 573, 640, 669, 640, 587], "n_held": [152, 401, 505, 484, 550, 431, 624, 621, 348, 278, 564, 545, 572, 565, 500, 487, 434, 425, 456, 458, 587, 741, 620, 498, 438, 481, 482, 507, 541, 428, 506, 656, 575, 444, 503, 574, 577, 552, 493], "n_bust": [150, 398, 494, 475, 542, 427, 617, 614, 345, 277, 557, 535, 561, 561, 495, 480, 433, 418, 447, 451, 582, 737, 613, 493, 432, 478, 478, 506, 535, 422, 502, 650, 568, 439, 493, 566, 571, 547, 485]}, "CW Skimmer": {"recall": [83.89, 79.22, 81.33, 79.01, 74.74, 75.99, 78.31, 81.55, 77.86, 85.57, 79.38, 82.04, 80.68, 81.89, 82.16, 81.83, 85.21, 84.43, 83.59, 84.4, 88.32, 84.02, 81.58, 78.15, 80.67, 78.55, 74.87, 77.9, 77.73, 77.17, 77.92, 81.65, 82.83, 82.85, 84.12, 83.44, 83.71, 83.59, 82.11], "held": [1.31, 1.55, 0.82, 0.62, 1.01, 1.86, 1.01, 1.04, 0.93, 0.0, 2.44, 1.5, 1.62, 1.05, 0.96, 0.43, 0.45, 0.24, 0.23, 1.11, 0.85, 0.71, 1.15, 1.47, 1.49, 0.85, 2.17, 1.75, 1.47, 2.17, 0.84, 0.64, 0.73, 0.93, 0.42, 0.74, 0.72, 0.93, 1.02], "bust": [0.66, 2.62, 2.29, 6.03, 1.83, 3.79, 3.4, 3.34, 1.26, 2.61, 3.85, 1.71, 2.2, 4.26, 4.83, 2.16, 2.28, 2.84, 3.2, 2.46, 2.4, 2.57, 4.15, 3.4, 4.54, 4.94, 2.67, 3.96, 4.85, 4.19, 2.75, 1.93, 1.48, 1.41, 1.25, 2.8, 3.26, 1.88, 2.87], "n_recall": [180, 486, 600, 605, 677, 554, 747, 710, 411, 305, 640, 646, 673, 679, 611, 567, 514, 501, 524, 532, 668, 826, 733, 604, 569, 592, 597, 647, 678, 530, 616, 763, 658, 513, 573, 640, 669, 640, 587], "n_held": [153, 387, 485, 484, 497, 430, 594, 575, 321, 268, 533, 533, 555, 570, 523, 466, 440, 424, 439, 452, 589, 705, 609, 477, 470, 470, 460, 514, 544, 415, 476, 627, 546, 430, 481, 540, 556, 536, 492], "n_bust": [151, 381, 481, 481, 492, 422, 588, 569, 318, 268, 520, 525, 546, 564, 518, 464, 438, 423, 438, 447, 584, 700, 602, 470, 463, 466, 450, 505, 536, 406, 472, 623, 542, 426, 479, 536, 552, 531, 487]}, "Strict": {"recall": [86.74, 84.16, 84.91, 81.86, 83.73, 83.42, 86.25, 87.94, 84.71, 91.18, 89.41, 86.05, 86.67, 87.35, 85.97, 88.18, 87.48, 88.78, 91.43, 89.47, 90.2, 90.91, 87.59, 84.25, 81.2, 85.23, 84.01, 83.05, 82.96, 82.64, 87.08, 87.55, 89.7, 91.39, 89.51, 90.81, 86.38, 88.78, 84.33], "held": [1.96, 1.0, 1.58, 1.87, 1.28, 0.93, 1.43, 1.13, 0.86, 0.36, 1.59, 1.85, 1.92, 0.88, 0.61, 1.84, 0.23, 2.11, 1.54, 1.74, 0.68, 0.67, 0.97, 1.01, 1.37, 0.83, 0.83, 0.4, 0.93, 1.86, 0.79, 0.61, 1.38, 1.57, 1.99, 1.39, 1.22, 1.1, 2.22], "bust": [0.0, 0.0, 0.2, 0.42, 0.19, 0.7, 0.16, 0.33, 1.16, 0.0, 0.54, 0.19, 0.0, 0.18, 0.41, 0.21, 0.23, 0.24, 0.22, 0.0, 0.17, 0.27, 0.16, 0.41, 0.23, 0.0, 0.0, 0.4, 0.19, 0.24, 0.2, 0.0, 0.18, 0.23, 0.2, 0.0, 0.0, 0.0, 0.41], "n_recall": [181, 486, 603, 601, 676, 555, 749, 713, 412, 306, 642, 645, 675, 680, 606, 567, 511, 499, 525, 532, 663, 825, 733, 603, 569, 589, 594, 643, 675, 530, 619, 763, 660, 511, 572, 642, 668, 633, 587], "n_held": [153, 400, 505, 482, 546, 432, 628, 621, 347, 280, 567, 542, 573, 566, 494, 489, 432, 426, 455, 460, 585, 742, 619, 496, 439, 480, 480, 505, 538, 429, 509, 655, 578, 445, 503, 577, 576, 546, 495], "n_bust": [150, 396, 497, 473, 539, 428, 619, 614, 344, 279, 558, 532, 562, 561, 491, 480, 431, 417, 448, 452, 581, 737, 613, 491, 433, 476, 476, 503, 533, 421, 505, 651, 570, 438, 493, 569, 569, 540, 484]}}, "totals": {"Current": {"recall": 91.62, "held": 28.11, "bust": 0.9, "stations": 29506, "first": 7081}, "Fast": {"recall": 87.09, "held": 1.6, "bust": 0.22, "stations": 23397, "first": 6871}, "Balanced": {"recall": 86.83, "held": 1.17, "bust": 0.22, "stations": 23265, "first": 6380}, "CW Skimmer": {"recall": 81.05, "held": 1.06, "bust": 3.01, "stations": 23265, "first": 4294}, "Strict": {"recall": 86.75, "held": 1.23, "bust": 0.22, "stations": 23243, "first": 6099}}, "w_from": "balanced", "band_hours": 154.9, "made": "2026-12-01 22:01Z"};
+// the evidence extractor's presets and CW Skimmer; W and the default preset stand out
+const SERIES = [
+  { name: 'Balanced', label: 'Balanced (q12, default)', c: 'var(--good)', main: true, dash: '' },
+  { name: 'Fast', label: 'Fast (q13)', c: 'var(--mute)', main: false, dash: '' },
+  { name: 'Strict', label: 'Strict (q10)', c: 'var(--mute)', main: false, dash: '1.5 4' },
+  { name: 'CW Skimmer', label: 'CW Skimmer (W)', c: 'var(--bad)', main: true, dash: '7 4' },
+];
+// a series' key: a short stroke as the line is drawn (W dashed, Strict dotted)
+const keyStyle = (s) => !s.dash ? `background:${s.c}` : s.dash.startsWith('1')
+  ? `background:repeating-linear-gradient(90deg, ${s.c} 0 2px, transparent 2px 5px)`
+  : `background:repeating-linear-gradient(90deg, ${s.c} 0 7px, transparent 7px 10px)`;
+const short = (s) => s.label.split(' (')[0];
+const METRICS = [
+  { key: 'recall', title: 'Recall', better: 'max',
+    hint: 'Of the stations really on the air calling CQ, the share the skimmer spotted. A station counts as real when other ' +
+      'skimmers of the Reverse Beacon Network confirmed its call near that frequency and time, or when both L and W found it. ' +
+      'Missing a real station lowers recall.' },
+  { key: 'held', title: 'Held', better: 'min',
+    hint: 'A spot of a station on someone else\'s frequency: the call is a real one (MASTER.SCP knows it), but RBN never ' +
+      'heard it there, while it heard another station there at least 3 times within 0.3 kHz and 5 minutes — typically a ' +
+      'pileup caller read as if he called CQ on the runner\'s frequency. Share of the skimmer\'s spot episodes; such a spot ' +
+      'is neither a station found nor a bust.' },
+  { key: 'bust', title: 'Bust', better: 'min',
+    hint: 'A mangled callsign: the skimmer spotted a call that differs from the real station\'s at the same frequency and ' +
+      'time by a character or two (or a part of it), and RBN says the other one is right. Share of the skimmer\'s spot episodes.' },
+];
+const H = D.hours;
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtH = (t) => { const d = new Date(t * 1000); return `${MON[d.getUTCMonth()]} ${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}Z`; };
+const DEC = { recall: 1, held: 2, bust: 2 };
+const fmt = (v, k = 1) => v == null ? '–' : v.toFixed(k);
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(tag === 'svg' || /^(g|path|line|text|circle|rect)$/.test(tag) ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const txt = (e, s) => { e.textContent = s; return e; };
+
+document.getElementById('sub').textContent =
+  `The whole contest from the recorded IQ: ${D.band_hours} band-hours (15–160 m). Every preset of the evidence extractor ` +
+  `reads the same CW v4 decoder words; CW Skimmer Server ran live at the same time. RBN is the referee, skimmer-compare's ` +
+  `metric. Values per UTC hour — move the mouse over a chart: the vertical line shows in every chart at the same place.`;
+
+const leg = document.getElementById('legend');
+for (const s of SERIES) {
+  const sp = el('span', { class: s.main ? 'main' : 'mute' }, leg);
+  el('i', { style: keyStyle(s) }, sp);
+  sp.appendChild(document.createTextNode(s.label));
+}
+
+// the summary: the best of each column highlighted, its value with it
+const COLS = [
+  { key: 'recall', head: 'recall % ↑', better: 'max', dec: 1 },
+  { key: 'held', head: 'held % ↓', better: 'min', dec: 2 },
+  { key: 'bust', head: 'bust % ↓', better: 'min', dec: 2 },
+  { key: 'first', head: 'spotted first ↑', better: 'max', dec: 0 },
+  { key: 'stations', head: 'real stations (recall basis)', better: null, dec: 0 },
+];
+const winners = {};
+for (const c of COLS) {
+  if (!c.better) continue;
+  const vals = SERIES.map((s) => [s.name, D.totals[s.name][c.key]]).filter(([, v]) => v != null);
+  vals.sort((a, b) => c.better === 'max' ? b[1] - a[1] : a[1] - b[1]);
+  winners[c.key] = vals.filter(([, v]) => v === vals[0][1]);     // a tie: all of them
+}
+{
+  const t = document.getElementById('totals');
+  const hr = el('tr', {}, el('thead', {}, t));
+  txt(el('th', {}, hr), 'whole contest');
+  for (const c of COLS) txt(el('th', {}, hr), c.head);
+  const tb = el('tbody', {}, t);
+  for (const s of SERIES) {
+    const T = D.totals[s.name], tr = el('tr', {}, tb);
+    const td0 = el('td', {}, tr);
+    el('span', { class: 'k', style: keyStyle(s) }, td0);
+    td0.appendChild(document.createTextNode(s.label));
+    for (const c of COLS) {
+      const best = winners[c.key] && winners[c.key].some(([n]) => n === s.name);
+      txt(el('td', { class: best ? 'best' : '' }, tr), c.dec ? fmt(T[c.key], c.dec) : String(T[c.key]));
+    }
+  }
+}
+
+// the charts: tall, each on its own tight scale
+const W = 1100, HT = 380, M = { l: 44, r: 92, t: 18, b: 26 };
+const x0 = H[0], x1 = H[H.length - 1];
+const X = (t) => M.l + (t - x0) / Math.max(x1 - x0, 1) * (W - M.l - M.r);
+const niceStep = (span) => { const raw = span / 6, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
+const charts = [];
+const host = document.getElementById('charts');
+for (const m of METRICS) {
+  const card = el('div', { class: 'card' }, host);
+  const h2 = el('h2', {}, card);
+  txt(el('span', {}, h2), m.title);
+  txt(el('span', { class: 'dir' }, h2), m.better === 'max' ? '↑ higher is better' : '↓ lower is better');
+  let win = winners[m.key];
+  if (m.zoom) {
+    const ps = SERIES.filter((s) => s.name !== 'CW Skimmer').map((s) => [s.name, D.totals[s.name][m.key]]).sort((a, b) => a[1] - b[1]);
+    win = ps.filter(([, v]) => v === ps[0][1]);
+  }
+  // the ring and its line: the default preset when it shares the win
+  const [wn, wv] = win.find(([n]) => n === 'Balanced') || win[0];
+  const ws = SERIES.find((s) => s.name === wn);
+  const b = el('span', { class: 'badge' }, h2);
+  el('i', { style: keyStyle(ws) }, b);
+  b.appendChild(document.createTextNode(`${m.zoom ? 'best preset' : 'best'} over the contest: ` +
+    `${win.map(([n]) => short(SERIES.find((q) => q.name === n))).join(' = ')} ${fmt(wv, DEC[m.key])} %`));
+  const def = el('p', { class: 'def' }, card);
+  txt(el('b', {}, def), `${m.title.split(' —')[0]}: `);
+  def.appendChild(document.createTextNode(m.hint));
+  const box = el('div', { class: 'chart' }, card);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${HT}`, role: 'img', 'aria-label': `${m.title} per hour` }, box);
+  const capped = new Set(m.zoom ? ['CW Skimmer'] : []);
+  let lo = Infinity, hi = -Infinity;
+  // the zoomed chart's scale: the presets' hours inside the contest (the
+  // hour after its end, a handful of episodes, would set it alone)
+  const END0 = Date.UTC(2026, 10, 30) / 1000;
+  for (const s of SERIES) if (!capped.has(s.name)) D.series[s.name][m.key].forEach((v, i) => {
+    if (v != null && !(m.zoom && H[i] >= END0)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  });
+  if (m.better === 'min') lo = 0;
+  const step = niceStep(hi - lo);
+  lo = Math.floor(lo / step) * step;
+  hi = Math.ceil(hi / step) * step;
+  const Y = (v) => M.t + (1 - (Math.min(v, hi) - lo) / (hi - lo)) * (HT - M.t - M.b);
+  const grid = el('g', { class: 'grid' }, svg), axis = el('g', { class: 'axis' }, svg);
+  for (let v = lo; v <= hi + step / 1000; v += step) {
+    const y = Y(v);
+    el('line', { x1: M.l, x2: W - M.r, y1: y, y2: y }, grid);
+    txt(el('text', { x: M.l - 6, y: y + 4, 'text-anchor': 'end' }, axis), `${+v.toFixed(2)}`);
+  }
+  for (const t of H) {
+    const d = new Date(t * 1000);
+    if (d.getUTCHours() % 6 === 0) {
+      el('line', { x1: X(t), x2: X(t), y1: M.t, y2: HT - M.b }, grid);
+      txt(el('text', { x: X(t), y: HT - 8, 'text-anchor': 'middle' }, axis), fmtH(t));
+    }
+  }
+  // CQ WW ends Nov 29 23:59:59Z: what the IQ holds after it, shaded
+  const END = Date.UTC(2026, 10, 30) / 1000;
+  if (x1 >= END) {
+    const xe = X(END - 1800);
+    el('rect', { x: xe, y: M.t, width: X(x1) + 8 - xe, height: HT - M.t - M.b, class: 'post' }, svg);
+    txt(el('text', { class: 'posttxt', x: (xe + X(x1)) / 2 + 4, y: M.t + 12, 'text-anchor': 'middle' }, svg), 'after');
+  }
+  const ser = el('g', { class: 'series' }, svg);
+  const ends = [];
+  // the muted ones first: W and Balanced draw over them
+  for (const s of [...SERIES].sort((a, b) => a.main - b.main)) {
+    const v = D.series[s.name][m.key];
+    let d = '', pen = false, last = null;
+    for (let i = 0; i < H.length; i++) {
+      const gap = i > 0 && H[i] - H[i - 1] > 3600;
+      if (v[i] == null || gap) pen = false;
+      if (v[i] == null) continue;
+      d += `${pen ? 'L' : 'M'}${X(H[i]).toFixed(1)},${Y(v[i]).toFixed(1)}`;
+      pen = true; last = i;
+    }
+    const pa = { d, stroke: s.c, class: (s.main ? 'main' : 'mute') };
+    const dash = capped.has(s.name) ? '2 5' : s.dash;
+    if (dash) pa['stroke-dasharray'] = dash;
+    el('path', pa, ser);
+    if (last != null) ends.push({ s, y: Y(v[last]) });
+  }
+  // the winner's best hour (ringed below)
+  let ring = -1;
+  {
+    const v = D.series[wn][m.key];
+    for (let i = 0; i < v.length; i++) if (v[i] != null && (ring < 0 || (m.better === 'min' ? v[i] < v[ring] : v[i] > v[ring]))) ring = i;
+  }
+  // the two highlighted lines named in the middle of the chart, where they are
+  // furthest apart (within its middle third, away from the ring's label):
+  // the upper one above, the lower below
+  {
+    const B = D.series.Balanced[m.key], Wv = D.series['CW Skimmer'][m.key];
+    const a = Math.floor(H.length / 3), z = Math.ceil(2 * H.length / 3);
+    let bi = -1;
+    for (let i = a; i < z; i++) if (B[i] != null && Wv[i] != null && (ring < 0 || X(H[i]) < X(H[ring]) - 90 || X(H[i]) > X(H[ring]) + 320) &&
+      (bi < 0 || Math.abs(Y(B[i]) - Y(Wv[i])) > Math.abs(Y(B[bi]) - Y(Wv[bi])))) bi = i;
+    if (bi >= 0) {
+      const yb = Y(B[bi]), yw = Y(Wv[bi]), x = X(H[bi]);
+      for (const [name, y, up] of [['Balanced', yb, yb <= yw], ['CW Skimmer', yw, yw < yb]]) {
+        const sv = SERIES.find((q) => q.name === name);
+        const g = el('g', { class: 'midlab' }, svg);
+        const ty = up ? Math.max(M.t + 12, y - 12) : Math.min(HT - M.b - 6, y + 20);
+        const kx = x - 4;
+        const ln = el('line', { x1: kx - 22, x2: kx - 4, y1: ty - 4, y2: ty - 4, stroke: sv.c, 'stroke-width': 3 }, g);
+        if (sv.dash) ln.setAttribute('stroke-dasharray', sv.dash);
+        txt(el('text', { x: kx, y: ty }, g), sv.label + (capped.has(name) ? ' — off the scale ↑' : ''));
+      }
+    }
+  }
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
+  const over = ends.length ? ends[ends.length - 1].y - (HT - M.b) : 0;
+  if (over > 0) for (const e of ends) e.y -= over;
+  for (const e of ends) txt(el('text', { class: 'endlab' + (e.s.main ? ' main' : ''), x: W - M.r + 8, y: e.y + 4 }, svg),
+    short(e.s) + (capped.has(e.s.name) ? ' ↑' : ''));
+  // the winner's own best hour, ringed
+  {
+    const v = D.series[wn][m.key];
+    let bi = -1;
+    for (let i = 0; i < v.length; i++) if (v[i] != null && (bi < 0 || (m.better === 'min' ? v[i] < v[bi] : v[i] > v[bi]))) bi = i;
+    if (bi >= 0) {
+      const g = el('g', { class: 'extreme' }, svg), cx = X(H[bi]), cy = Y(v[bi]);
+      el('circle', { cx, cy, r: 7 }, g);
+      const right = cx < W - M.r - 220;
+      txt(el('text', { x: cx + (right ? 11 : -11), y: cy + (cy < M.t + 24 ? 18 : -11), 'text-anchor': right ? 'start' : 'end' }, g),
+        `${short(ws)}'s ${m.better === 'min' ? 'lowest' : 'highest'} hour: ${fmt(v[bi], DEC[m.key])} % · ${fmtH(H[bi])}`);
+    }
+  }
+  const hair = el('line', { class: 'hairline', y1: M.t, y2: HT - M.b, x1: 0, x2: 0 }, svg);
+  const dots = SERIES.map((s) => el('circle', { class: 'dot', r: 4, fill: s.c, cx: 0, cy: 0 }, svg));
+  const tip = el('div', { class: 'tip', hidden: '' }, box);
+  charts.push({ m, svg, Y, hair, dots, tip, box });
+}
+
+// one crosshair for every chart
+function show(i) {
+  for (const c of charts) {
+    if (i == null) { c.svg.classList.remove('on'); c.tip.hidden = true; continue; }
+    c.svg.classList.add('on');
+    const x = X(H[i]);
+    c.hair.setAttribute('x1', x); c.hair.setAttribute('x2', x);
+    SERIES.forEach((s, k) => {
+      const v = D.series[s.name][c.m.key][i];
+      c.dots[k].classList.toggle('has', v != null);
+      if (v != null) { c.dots[k].setAttribute('cx', x); c.dots[k].setAttribute('cy', c.Y(v)); }
+    });
+    c.tip.replaceChildren();
+    txt(el('div', { class: 't' }, c.tip), `${fmtH(H[i])} · ${c.m.title}`);
+    const rows = SERIES.map((s) => [s, D.series[s.name][c.m.key][i], D.series[s.name]['n_' + c.m.key][i]])
+      .sort((a, b) => (b[1] ?? -1) - (a[1] ?? -1));
+    for (const [s, v, n] of rows) {
+      const r = el('div', { class: 'r' }, c.tip);
+      el('i', { style: keyStyle(s) }, r);
+      txt(el('b', {}, r), v == null ? '–' : `${fmt(v, DEC[c.m.key])} %`);
+      txt(el('span', {}, r), `${short(s)} · n ${n}`);
+    }
+    c.tip.hidden = false;
+    const bw = c.box.clientWidth, px = x / W * bw;
+    c.tip.style.left = px > bw * 0.6 ? `${px - c.tip.offsetWidth - 12}px` : `${px + 12}px`;
+  }
+}
+function pick(ev, c) {
+  const r = c.svg.getBoundingClientRect();
+  const sx = (ev.clientX - r.left) / r.width * W;
+  let bi = 0;
+  for (let i = 1; i < H.length; i++) if (Math.abs(X(H[i]) - sx) < Math.abs(X(H[bi]) - sx)) bi = i;
+  return sx < M.l - 10 || sx > W - M.r + 10 ? null : bi;
+}
+for (const c of charts) {
+  c.svg.addEventListener('pointermove', (ev) => show(pick(ev, c)));
+  c.svg.addEventListener('pointerleave', () => show(null));
+}
+
+// hour by hour, every value without hovering
+{
+  const t = document.getElementById('hourly');
+  const h1 = el('tr', {}, el('thead', {}, t));
+  txt(el('th', {}, h1), 'UTC hour');
+  for (const m of METRICS) for (const s of SERIES) txt(el('th', {}, h1), `${m.title} ${short(s)}`);
+  const tb = el('tbody', {}, t);
+  H.forEach((h, i) => {
+    const tr = el('tr', {}, tb);
+    txt(el('td', {}, tr), fmtH(h));
+    for (const m of METRICS) for (const s of SERIES) txt(el('td', {}, tr), fmt(D.series[s.name][m.key][i], DEC[m.key]));
+  });
+}
+document.getElementById('note').textContent =
+  `Source: /mnt/sda/skimmer-cqww2026/extract-bench/full/ (hourly.json, recalc.txt), made ${D.made}. ` +
+  `W is from the comparison against Balanced: the set of real stations shifts a little with the preset, and W's recall ` +
+  `with it. The text extractor of before (Current) is left out: it spots a pileup caller on the runner's frequency in 28 % ` +
+  `of its episodes (recall 91.6 %, bust 0.90 %). Gaps in the lines = hours without IQ (the first day until 09:47Z). The contest ` +
+  `only (until Nov 29 23:59Z), in the charts and the totals. Held and bust in one hour rest on few episodes (n in the tooltip). The badge over a chart names the best over the contest; the ring marks its best hour.`;
+</script>
+
+
+</body></html>
