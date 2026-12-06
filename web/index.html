@@ -279,11 +279,12 @@
       <div class="legend" id="legend-rpev"></div><div class="chart" id="chart-rpev"></div></div>
       <p class="sub mut" id="rp-card-note"></p></div>
     <div class="chart-card" id="card-phase" hidden><h2>Phasing <span class="mut" id="phase-card-sub"></span></h2>
-      <p class="sub mut">what the two antennas gave, channel by channel (a pixel a channel) and in time (the newest on top): <b>interference</b> — what the combination takes off antenna A's floor; <b>gain</b> — a station's SNR over the better antenna alone. On the right the band's medians, the same rows. Grey stripes: antenna A or B alone (what phasing would give); black: nothing read, B missing.</p>
+      <p class="sub mut">what the two antennas gave, channel by channel (a pixel a channel) and in time (the newest on top): <b>interference</b> — what the combination takes off antenna A's floor; <b>gain</b> — a station's SNR over the better antenna alone. On the right the band's medians, the same rows; on the left the day and the night at the station. The colours are explained under the picture.</p>
       <div id="phase-verdict" class="phase-verdict"></div>
       <div id="phase-digi" class="phase-verdict"></div>
       <div class="phase-ctl"><label>band <select id="phase-band"></select></label> <label>show <select id="phase-plane"><option value="drop">interference off the floor</option><option value="gain">gain over the better antenna</option></select></label> <span class="mut" id="phase-legend"></span></div>
       <canvas id="phase-cv" class="phase-cv"></canvas>
+      <div class="phase-key" id="phase-key"></div>
       <p class="sub mut" id="phase-note"></p></div>
     <details class="more keep" id="stats-tbl">
       <summary id="stats-table-h">Table: the bands over the range</summary>

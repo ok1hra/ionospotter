@@ -1037,14 +1037,15 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     if (g_str_has_prefix(path, "/api/db/")) { db_get(w, msg, path + 8, query, admin); return; }
     if (strcmp(path, "/banner.img") == 0) { banner_get_image(w, msg); return; }
     /* the visitors' log: whole at home (a manager, the LAN — Dan,
-     * 2026-11-21); from outside, signed in, the last 24 h's calls and
-     * how long they stayed */
+     * 2026-11-21; all=1 = every visit the log keeps, Statistics — Dan,
+     * 2026-12-06; else the last 200, the Log tab); from outside, signed
+     * in, the last 24 h's calls and how long they stayed */
     if (strcmp(path, "/api/visitors") == 0) {
       const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
       if (!w->vis) {
         reply(msg, SOUP_STATUS_OK, "application/json", g_strdup("{\"off\":true}"));
       } else if (client_local(w, msg, admin)) {
-        reply(msg, SOUP_STATUS_OK, "application/json", skim_hd_visitors_json(w->vis, 200, now));
+        reply(msg, SOUP_STATUS_OK, "application/json", skim_hd_visitors_json(w->vis, query && g_hash_table_lookup(query, "all") ? G_MAXUINT : 200, 200, now));
       } else if (!may_see(w, msg, admin)) {
         reply_error(msg, SOUP_STATUS_UNAUTHORIZED, "login");
       } else {

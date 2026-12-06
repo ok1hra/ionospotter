@@ -290,7 +290,7 @@ The Phasing card answers one question per band: **does phasing pay?** Its first 
 
 The FT8/FT4 and JS8 tables show what decoding both antennas gives: messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers.
 
-At the bottom, a coarse waterfall of the band over days (a pixel a channel, the newest on top): *interference off the floor* or *gain*, with the band's medians on the right. Grey stripes = one antenna alone; black = nothing read.
+At the bottom, a coarse waterfall of the band over days (a pixel a channel, the newest on top): *interference off the floor* or *gain*, with the band's medians on the right and a strip on the left that shows day (yellow) and night (dark blue) at the station. A key under the picture says what each colour means: red where the combination did worse than antenna A alone, grey around 0 dB, yellow to green up to +30 dB (+15 for gain); dimmed rows = one antenna alone (an estimate); black = nothing read.
 
 ![The Phasing card: the 7-day verdict per band, FT8 and JS8 on both antennas, and the band's waterfall of interference](manual/st-phase.png)
 
@@ -299,7 +299,7 @@ At the bottom, a coarse waterfall of the band over days (a pixel a channel, the 
 - **Table: the bands over the last 24 h** — per band and mode: spots, spots per hour, calls decoded, busy decoders and mean SNR, each with a bar.
 - **WSPR** — every station heard in the last 24 h, with the number of decodes.
 - **The spot database** — how many spots and calls it holds, its size, bytes per spot, growth per day, packed days, the hourly aggregate, the writer and the search helper's state.
-- **Visitors from outside** — who signed in, when, for how long and what they watched. At home and to the manager the whole list; from outside only the last 24 hours' calls and how long they stayed.
+- **Visitors from outside** — who signed in, when, for how long and what they watched. At home and to the manager every visit the log keeps (the newest 300 first, then *show older* / *all*); from outside only the last 24 hours' calls and how long they stayed.
 
 ![The spot database's table](manual/st-db.png)
 

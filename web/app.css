@@ -1224,6 +1224,14 @@ td.rxl { white-space: nowrap; }
 /* Statistics → Phasing: the coarse waterfall of what phasing gave */
 .phase-ctl { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; font-size: 13px; }
 .phase-cv { display: block; width: 100%; image-rendering: pixelated; }
+.phase-key { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 8px 0 2px 56px; font-size: 12px; color: #8ea0b8; }
+.phase-key .pk-bar { position: relative; display: inline-block; width: 220px; height: 24px; }
+.phase-key .pk-bar b { position: absolute; left: 0; right: 0; top: 0; height: 10px; border-radius: 2px; }
+.phase-key .pk-bar i { position: absolute; top: 11px; transform: translateX(-50%); font-style: normal; font-size: 10px; white-space: nowrap; }
+.phase-key .pk-bar i:last-child { transform: translateX(-100%); }
+.phase-key .pk-sw { display: inline-flex; align-items: center; gap: 5px; }
+.phase-key .pk-sw b { display: inline-block; width: 12px; height: 10px; border: 1px solid transparent; border-radius: 2px; }
+.phase-key .pk-sw b.ln { height: 2px; width: 14px; border: 0; }
 /* Statistics → Phasing: does it pay, band by band */
 .phase-verdict { margin: 4px 0 10px; }
 .phase-verdict table { width: auto; }

@@ -1922,36 +1922,55 @@ function renderStatsTables(d) {
 }
 
 // Under the table, the visitors: at home (the LAN, a manager) the whole log —
-// address, what they watched; from outside the calls of the last 24 h and
-// how long each stayed (/api/visitors answers by who asks)
-let statsVisAt = 0;
+// every visit it keeps (all=1: visitors.tsv and its .1, Dan 2026-12-06),
+// address, what they watched, the newest STATS_VIS_PAGE rows and "more";
+// from outside the calls of the last 24 h and how long each stayed
+// (/api/visitors answers by who asks)
+let statsVisAt = 0, statsVisData = null, statsVisShown = 0;
+const STATS_VIS_PAGE = 300;
 async function renderStatsVisitors(force) {
-  if (!force && Date.now() - statsVisAt < 30000) return;
+  if (!force && Date.now() - statsVisAt < 60000) return;
   statsVisAt = Date.now();
-  let v;
-  try { v = await getJSON('api/visitors'); } catch (e) { return; }
+  try { statsVisData = await getJSON('api/visitors?all=1'); } catch (e) { return; }
+  drawStatsVisitors();
+}
+function drawStatsVisitors() {
+  const v = statsVisData;
+  if (!v) return;
   const box = $('#stats-vis');
   box.hidden = !!v.off;
   if (v.off) return;
   const t = (s) => esc(String(s || '').replace('T', ' ').replace(/:\d\dZ$/, ''));
-  const dur = (s) => { s = Number(s) || 0; return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : s >= 60 ? `${Math.floor(s / 60)} min` : `${s} s`; };
+  const dur = (s) => { s = Number(s) || 0; return s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor(s / 3600) % 24} h` : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : s >= 60 ? `${Math.floor(s / 60)} min` : `${s} s`; };
   const open = v.open || [], past = v.visits || [];
   const calls = new Set([...open, ...past].map((r) => r.call));
   const total = [...open, ...past].reduce((a, r) => a + (Number(r.secs) || 0), 0);
+  const oldest = past.length ? past[past.length - 1].start : open.length ? open[0].start : '';
+  const n = past.length + open.length;
   $('#stats-vis-h').textContent = v.public
     ? `Visitors from outside · the last ${v.hours} h · ${calls.size} call${calls.size === 1 ? '' : 's'}`
-    : `Visitors from outside · the last ${fmt(past.length + open.length)} visits · ${calls.size} call${calls.size === 1 ? '' : 's'} · ${dur(total)} together`;
+    : `Visitors from outside · ${fmt(n)} visit${n === 1 ? '' : 's'}${oldest ? ` since ${t(oldest).slice(0, 10)}` : ''} · ${calls.size} call${calls.size === 1 ? '' : 's'} · ${dur(total)} together`;
   const full = !v.public;
   const freqs = (f) => esc(f || '').replace(/,/g, ', ').replace(/=(\d+)/g, ' $1 s');
   const addr = (r) => `${esc(r.addr)}${r.fwd ? ` <span class="mut">for ${esc(r.fwd)}</span>` : ''}`;
   const row = (r, now) => `<tr${now ? ' class="ok"' : ''}><td class="l">${t(r.start)}${now ? ' <b>now</b>' : ''}</td>` +
     `<td class="l"><b>${esc(r.call)}</b></td><td>${dur(r.secs)}</td>` +
     (full ? `<td class="l">${addr(r)}</td><td class="l">${freqs(r.freqs)}</td>` : '') + '</tr>';
+  // the whole log can be tens of thousands of visits: a page of them, "more" adds one
+  statsVisShown = Math.max(statsVisShown, STATS_VIS_PAGE);
+  const shown = full ? past.slice(0, statsVisShown) : past, rest = past.length - shown.length;
+  const cols = full ? 5 : 3;
   $('#stats-vis-t').innerHTML = '<tr><th class="l">start UTC</th><th class="l">call</th><th>stayed</th>' +
     (full ? '<th class="l">address</th><th class="l">watched on the waterfall (10 s or more)</th>' : '') + '</tr>' +
-    open.map((r) => row(r, true)).join('') + past.map((r) => row(r, false)).join('') +
-    (!open.length && !past.length ? `<tr><td colspan="${full ? 5 : 3}" class="mut">no visitor${v.public ? ' in 24 h' : ' yet'}</td></tr>` : '');
+    open.map((r) => row(r, true)).join('') + shown.map((r) => row(r, false)).join('') +
+    (!open.length && !past.length ? `<tr><td colspan="${cols}" class="mut">no visitor${v.public ? ' in 24 h' : ' yet'}</td></tr>` : '') +
+    (rest > 0 ? `<tr><td colspan="${cols}" class="l"><button type="button" class="small" id="stats-vis-more">show ${fmt(Math.min(rest, 1000))} older</button>` +
+      ` <button type="button" class="small" id="stats-vis-all">all ${fmt(past.length)}</button> <span class="mut">${fmt(rest)} older not shown</span></td></tr>` : '');
 }
+document.addEventListener('click', (e) => {
+  if (e.target.id === 'stats-vis-more') { statsVisShown += 1000; drawStatsVisitors(); }
+  if (e.target.id === 'stats-vis-all') { statsVisShown = Infinity; drawStatsVisitors(); }
+});
 
 // Under the bands' table, the WSPR stations of the last 24 h (/api/wspr):
 // newest first, or by a column clicked; the distance from the station's place
@@ -2125,6 +2144,31 @@ on('#phase-verdict', 'click', async (e) => {
     await new Promise((r) => setTimeout(r, 100));
   }
 });
+// the strip's day and night (drawPhase) and the picture's colour key under it
+const PHASE_DAY = [226, 190, 92], PHASE_NIGHT = [22, 34, 72];
+function phaseKey(plane, sited) {
+  const top = plane === 'gain' ? 15 : 30, lo = -7;
+  const at = (db) => ((db - lo) / (top - lo) * 100).toFixed(1);
+  const stops = [];
+  for (let i = 0; i <= 48; i++) {
+    const db = lo + (top - lo) * i / 48, c = phaseColour(db, plane).map(Math.round);
+    stops.push(`rgb(${c[0]},${c[1]},${c[2]}) ${at(db)}%`);
+  }
+  const rgb = (c) => `rgb(${c.map(Math.round).join(',')})`;
+  const dim = rgb(phaseColour(top / 2, plane).map((x) => 0.45 * x + 0.55 * 70));
+  const what = plane === 'gain' ? 'a station over the better antenna' : 'interference taken off antenna A\'s floor';
+  const tick = (db, txt) => `<i style="left:${at(db)}%">${txt}</i>`;
+  $('#phase-key').innerHTML =
+    `<span class="pk-l">colour = ${what}:</span>` +
+    `<span class="pk-bar"><b style="background:linear-gradient(to right,${stops.join(',')})"></b>` +
+    `${tick(-4, 'worse')}${tick(0, '0')}${tick(top / 2, `+${top / 2}`)}${tick(top, `+${top} dB`)}</span>` +
+    `<span class="pk-sw"><b style="background:${dim}"></b>dimmed: A or B alone (an estimate)</span>` +
+    `<span class="pk-sw"><b style="background:#05090e;border-color:#3a4a60"></b>nothing read, B missing</span>` +
+    (sited ? `<span class="pk-sw"><b style="background:${rgb(PHASE_DAY)}"></b>day</span>` +
+      `<span class="pk-sw"><b style="background:${rgb(PHASE_NIGHT)}"></b>night at the station (the strip left of the picture)</span>` : '') +
+    `<span class="pk-sw"><b class="ln" style="background:#ffd24a"></b>interference, median (right, 0–30 dB)</span>` +
+    `<span class="pk-sw"><b class="ln" style="background:#58d6ff"></b>gain, median (right, 0–15 dB)</span>`;
+}
 function drawPhase() {
   const d = phaseH.data, cv = $('#phase-cv');
   const band = phaseBands().find((b) => b.band === phaseH.band);
@@ -2161,16 +2205,33 @@ function drawPhase() {
   }
   const tmp = document.createElement('canvas'); tmp.width = n; tmp.height = rows;
   tmp.getContext('2d').putImageData(img, 0, 0);
-  const left = 44, bottom = 16, pw = W - left - strip - 8, ph = H - bottom;
+  const left = 56, bottom = 16, pw = W - left - strip - 8, ph = H - bottom;
   g.imageSmoothingEnabled = false;
   g.drawImage(tmp, left, 0, pw, ph);
+  // the day and the night at the station, a strip left of the picture, row by
+  // row (Dan, 2026-12-06): each row's mean darkness over its own minutes —
+  // the sun as Statistics' charts shade it (−6° dark, +1° light)
+  const site = typeof SkMap !== 'undefined' && status ? SkMap.site(status.locator, status.call) : null;
+  if (site) {
+    const sx0 = left - 11, len = d.step_min * 60, k = Math.max(2, Math.min(12, Math.ceil(len / 900)));
+    const dark = (alt) => (alt >= 1 ? 0 : alt <= -6 ? 1 : (1 - alt) / 7);
+    for (let r = 0; r < rows; r++) {
+      let m = 0;
+      for (let j = 0; j < k; j++) m += dark(SkMap.sunAlt(site.lat, site.lon, SkMap.subsolar(d.t0 + r * len + ((j + 0.5) * len) / k)));
+      m /= k;
+      const c = PHASE_DAY.map((x, i) => Math.round(x + (PHASE_NIGHT[i] - x) * m));
+      g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+      const y0 = ph - ((r + 1) / rows) * ph;
+      g.fillRect(sx0, Math.floor(y0), 8, Math.ceil(ph / rows) + 1);
+    }
+  }
   // time on the left, frequency below
   g.fillStyle = '#6a7d96'; g.font = '10px RC, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'right';
   const tOf = (r) => new Date((d.t0 + r * d.step_min * 60) * 1000);
   for (let k = 0; k <= 4; k++) {
     const r = Math.round((rows - 1) * k / 4), y = Math.max(6, Math.min(ph - 6, ph - ((r + 0.5) / rows) * ph));
     const t = tOf(r);
-    g.fillText(stats.hours > 48 ? `${t.getUTCDate()}.${t.getUTCMonth() + 1}.` : `${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}`, left - 4, y);
+    g.fillText(stats.hours > 48 ? `${t.getUTCDate()}.${t.getUTCMonth() + 1}.` : `${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}`, left - 15, y);
   }
   g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   const centre = band ? band.centre_hz : 0;
@@ -2199,8 +2260,8 @@ function drawPhase() {
   g.fillStyle = '#6a7d96'; g.textAlign = 'left'; g.fillText('0', sx + 2, H - 3); g.textAlign = 'right'; g.fillText('dB', W - 8, H - 3);
   const med = (a) => { const x = a.filter((y) => y != null).sort((p, q) => p - q); return x.length ? x[x.length >> 1] : null; };
   const md = med(d.sum.drop_db), mg = med(d.sum.gain_db), mc = med(d.sum.coherence);
-  $('#phase-legend').innerHTML = `<span style="color:#ffd24a">━ interference off the floor (0–30 dB)</span> · <span style="color:#58d6ff">━ gain (0–15 dB)</span>` +
-    ` · A = ${esc(antIn(0))}, B = ${esc(antIn(1))}`;
+  $('#phase-legend').innerHTML = `A = ${esc(antIn(0))}, B = ${esc(antIn(1))}`;
+  phaseKey(plane, !!site);
   $('#phase-note').textContent = `over the window: interference ${md == null ? '—' : `${md.toFixed(1)} dB`} off the floor, `
     + `stations ${mg == null ? '—' : `${mg > 0 ? '+' : ''}${mg.toFixed(1)} dB`} over the better antenna, coherence ${mc == null ? '—' : mc.toFixed(2)} (medians); `
     + `a row ${d.step_min} min, ${rows} rows, ${n} channels of ${d.spacing_hz} Hz`;

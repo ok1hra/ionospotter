@@ -82,8 +82,10 @@ void skim_hd_visitors_failed(SkimHdVisitors *v, gint64 now, const char *addr, co
 void skim_hd_visitors_tick(SkimHdVisitors *v, gint64 now);
 
 /* For the managers' page: {"open":[…],"visits":[…],"failed":[…]} — the open
- * visits and the last n lines of each file, newest first. */
-char *skim_hd_visitors_json(SkimHdVisitors *v, guint n, gint64 now);
+ * visits, the last n_visits lines of the visits' log (G_MAXUINT = all it
+ * keeps, visitors.tsv and its .1) and the last n_failed refusals, newest
+ * first. */
+char *skim_hd_visitors_json(SkimHdVisitors *v, guint n_visits, guint n_failed, gint64 now);
 
 /* For the visitors from outside (Statistics): {"public":true,"hours":H,
  * "open":[…],"visits":[…]} — the open visits and those that ended in the

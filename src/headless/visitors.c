@@ -494,7 +494,7 @@ char *skim_hd_visitors_public_json(SkimHdVisitors *v, guint hours, gint64 now) {
   return g_string_free(o, FALSE);
 }
 
-char *skim_hd_visitors_json(SkimHdVisitors *v, guint n, gint64 now) {
+char *skim_hd_visitors_json(SkimHdVisitors *v, guint n_visits, guint n_failed, gint64 now) {
   static const char *const VN[] = { "start", "end", "secs", "call", "addr", "fwd", "freqs" };
   static const char *const FN[] = { "time", "addr", "fwd", "typed", "why" };
   GString *o = g_string_new("{\"open\":[");
@@ -522,7 +522,7 @@ char *skim_hd_visitors_json(SkimHdVisitors *v, guint n, gint64 now) {
   const char *const keys[] = { "visits", "failed" };
   for (int f = 0; f < 2; f++) {
     g_string_append_printf(o, "],\"%s\":[", keys[f]);
-    GPtrArray *t = tail(paths[f], n);
+    GPtrArray *t = tail(paths[f], f ? n_failed : n_visits);
     for (guint i = 0; i < t->len; i++) {
       if (i) { g_string_append_c(o, ','); }
       json_row(o, t->pdata[i], f ? FN : VN, f ? G_N_ELEMENTS(FN) : G_N_ELEMENTS(VN));

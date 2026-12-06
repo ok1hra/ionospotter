@@ -118,7 +118,7 @@ static void visits(const char *dir) {
   skim_hd_visitors_view(v, "tokA", &c2, NULL, 0, 0, FALSE, 0, now + 39);
   skim_hd_visitors_seen(v, "tokA", "OK1ABC", "203.0.113.5", NULL, now + 100);
   skim_hd_visitors_view(v, "tokB", &c1, "20m", 1, 2, FALSE, 0, now);  /* no visit: nothing */
-  char *j = skim_hd_visitors_json(v, 10, now + 100);
+  char *j = skim_hd_visitors_json(v, 10, 10, now + 100);
   check("an open visit, its frequencies so far",
         strstr(j, "\"call\":\"OK1ABC\"") && strstr(j, "wf:20m@14.025=38,audio:20m@14.0253=12"));
   g_free(j);
@@ -155,7 +155,7 @@ static void visits(const char *dir) {
         lines(fl) == 32 && strstr(fl, "5 more refused sign-ins that minute"));
   check("what was typed escaped (no tab or line break)", strstr(fl, "x\\x09y\\x0a<z>") != NULL);
   g_free(fl);
-  j = skim_hd_visitors_json(v, 5, now + 100);
+  j = skim_hd_visitors_json(v, 5, 5, now + 100);
   check("the managers' JSON: the last visits and refusals",
         strstr(j, "\"visits\":[{\"start\"") && strstr(j, "\"call\":\"DL1XYZ\"") &&
         strstr(j, "\"failed\":[{\"time\""));
