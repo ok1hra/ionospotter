@@ -1198,6 +1198,38 @@ without them and GitHub stayed at 0.8.15 — merged and pushed 2026-11-28.
 Before a release, `git log origin/main..` and `git branch --no-merged main`
 in every clone and worktree (hra2 too) show what is still only local.
 
+## User documentation
+
+- **`docs/MANUAL.md`** (2026-12-06, Dan: "kompletní strukturovaný manuál
+  … výřezy screenshotů … z běžící aplikace"): the web interface for a user,
+  English, tab by tab — Introduction (who sees what), The top bar, Status,
+  Waterfall (palettes, phasing), Statistics, Settings (manager: saving, the
+  guide, the seven tabs), Log / About / the link, Troubleshooting. 35
+  screenshots in `docs/manual/` (PNG; the waterfall-heavy ones JPEG q 0.86),
+  taken from the live hra3 instance (0.11.2, 160/80/40 m at night) with
+  headless Chromium driven over its DevTools port; Settings signed in as the
+  manager, nothing saved, the guide closed unsaved; no Log screenshot (it
+  holds visitors' addresses). It is also a Claude doc on claude.ai (Dan's,
+  private) — the two are not synced, the repo's file is the one that ships.
+  A UI change that a manual section or screenshot shows: update that
+  section, retake the screenshot from a running instance.
+- **README structure** (2026-12-06, Dan: content, duplicates, structure;
+  the manual linked prominently, the intro photo deleted —
+  `docs/cw-skimmer.jpg` is gone): title, one paragraph, the **manual
+  callout** right under it, Contents, then user-first — Highlights, What you
+  need, Quick start (through the setup guide), Limits, The web page (a table
+  of the tabs + Visitors/Access, Link, Settings, the manager's password), What
+  it does (+ When IonoSpotter turns a mode off), How it works (block diagram,
+  the signal's path in the code), Install / Updates, Run / First start / As a
+  service / DeepCW, Running it on a public address, Reference (spot archive,
+  callsign filter, data for development, feed gate, tools, compare, files,
+  environment variables), Build / Making a release, Credits (the fork note
+  is here), Licence. Each topic in ONE place: a new feature gets its bullet
+  in What it does (a user-facing one also in Highlights if it is a headline),
+  its keys in Reference or its own section, its page in the manual — never
+  the same description twice. README prose says IonoSpotter (or spotter),
+  not skimmer, except where it means CW Skimmer or RBN skimmers in general.
+
 ## Layout
 
 ```
