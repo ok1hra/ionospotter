@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IonoSpotter</title>
+<meta name="description" content="IonoSpotter: a multi-band, multi-mode spotter for your own Red Pitaya SDR. CW, RTTY, FT8, FT4, JS8, WSPR and JTTY, two-antenna phasing, neural CW decoders and a web receiver you can listen to. Free software for Linux.">
+<meta property="og:title" content="IonoSpotter">
+<meta property="og:description" content="Your own receiver, every band and mode at once, seen and heard from any browser.">
+<meta property="og:image" content="site/hero.jpg">
+<link rel="icon" href="site/ionospotter-icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion, hushed: a product page for radio amateurs, technical and calm
+   IDEA the receiver's own waterfall at night: dark ground, signals as light
+   PICTURE a real 20 m contest waterfall bleeding across the first screen
+   COLOUR night navy ground, pale ink, the receiver's signal green, the logo's amber as the one accent, mode colours as tags
+   TYPE Roboto Condensed (the program's own face) + Inter
+   LAYOUT laptop: title and actions over the waterfall's dark left edge; phone: title, picture, actions stacked */
+:root{color-scheme:dark;--bg:#070e1a;--bg2:#0c1626;--line:#1c2a40;--ink:#e7eef8;--mut:#93a3ba;--green:#35e39f;--amber:#f5a623;--blue:#1e6fd9}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--green)}
+img{max-width:100%;height:auto;display:block}
+h1,h2,h3{font-family:"Roboto Condensed",Arial Narrow,sans-serif;line-height:1.05;letter-spacing:-.02em;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:24px;height:60px}
+nav .logo img{height:30px;width:auto}
+nav .links{display:flex;gap:22px;margin-left:auto;flex-wrap:wrap}
+nav .links a{color:var(--mut);text-decoration:none;font-size:15px}
+nav .links a:hover{color:var(--ink)}
+.hero{position:relative;min-height:min(86svh,820px);display:grid;align-items:end;overflow:hidden;border-bottom:1px solid var(--line)}
+.hero>img{position:absolute;inset:0;width:100%;height:100%!important;object-fit:cover;object-position:62% 30%}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 88%,transparent) 38%,transparent 72%),linear-gradient(0deg,var(--bg) 0%,transparent 40%)}
+.hero .wrap{position:relative;z-index:1;width:100%;padding-block:clamp(48px,9vw,110px)}
+.hero h1{font-size:clamp(46px,7vw,86px);font-weight:700}
+.hero p.lead{font-size:clamp(18px,2vw,21px);max-width:34em;margin:18px 0 0;color:#d5deeb}
+.hero p.lead b{color:var(--ink)}
+.modes{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 0;padding:0;list-style:none}
+.modes li{font:600 14px "Roboto Condensed",sans-serif;padding:3px 10px;border-radius:4px;border:1px solid currentColor;background:color-mix(in srgb,currentColor 12%,transparent)}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 20px;border-radius:8px;font:600 16px Inter,sans-serif;text-decoration:none;border:1px solid var(--line);color:var(--ink);background:var(--bg2)}
+.btn:hover{border-color:var(--mut)}
+.btn.primary{background:var(--green);border-color:var(--green);color:#04130c}
+.btn.primary:hover{filter:brightness(1.08)}
+.note{color:var(--mut);font-size:14px;margin-top:14px}
+section.feat{padding-block:clamp(48px,7vw,96px);border-bottom:1px solid var(--line)}
+.feat .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,4vw,64px);align-items:center}
+.feat.flip .wrap{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.feat.flip .text{order:2}
+.feat h2{font-size:clamp(30px,3.6vw,44px);font-weight:700;margin-bottom:16px}
+.feat p{margin:0 0 14px;color:#cfd9e7;max-width:36em}
+.feat ul{margin:0;padding-left:20px;color:#cfd9e7}
+.feat li{margin-bottom:6px}
+.tag{display:inline-block;font:600 15px "Roboto Condensed",sans-serif;color:var(--amber);margin-bottom:10px}
+.shot{border-radius:10px;border:1px solid var(--line);overflow:hidden;background:#000;box-shadow:0 1px 0 #ffffff0d inset}
+.shot+.shot{margin-top:16px}
+figure{margin:0}
+figcaption{color:var(--mut);font-size:14px;margin-top:10px}
+.cmp{margin:22px 0 4px;display:grid;gap:14px;max-width:34em}
+.cmp h3{font-size:18px;font-weight:600;margin-bottom:6px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4em;align-items:center;gap:10px;font-size:15px;margin-bottom:6px}
+.bar span:first-child{color:var(--mut)}
+.bar i{display:block;height:12px;border-radius:3px;background:#3a4a63}
+.bar.us i{background:var(--green)}
+.bar b{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.end{padding-block:clamp(56px,8vw,110px);background:linear-gradient(180deg,var(--bg2),var(--bg))}
+.end h2{font-size:clamp(32px,4vw,50px);font-weight:700;max-width:16em}
+.end>.wrap>p{color:#cfd9e7;max-width:40em;margin:16px 0 0}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:36px}
+.card{display:block;padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--bg);text-decoration:none;color:var(--ink)}
+.card:hover{border-color:var(--green)}
+.card h3{font-size:24px;font-weight:700;color:var(--green);margin-bottom:8px}
+.card p{margin:0;color:var(--mut);font-size:15px}
+.credits{padding-block:56px;border-top:1px solid var(--line)}
+.credits h2{font-size:28px;margin-bottom:18px}
+.credits dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:18px 32px;margin:0}
+.credits dt{font-weight:600}
+.credits dd{margin:2px 0 0;color:var(--mut);font-size:15px}
+footer{padding-block:28px;border-top:1px solid var(--line);color:var(--mut);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
+footer img{height:24px;width:auto}
+@media(max-width:900px){.feat .wrap,.feat.flip .wrap{grid-template-columns:minmax(0,1fr)}.feat.flip .text{order:0}.cards{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){nav .links a.opt{display:none}.hero{min-height:0;align-items:start}.hero>img{position:relative;height:auto;aspect-ratio:16/10;object-position:30% 30%}.hero::after{display:none}.hero .wrap{padding-top:24px}}
+@media(prefers-reduced-motion:no-preference){.hero>img{animation:drift 40s ease-in-out infinite alternate}}
+@keyframes drift{from{object-position:62% 20%}to{object-position:62% 45%}}
+</style>
+</head>
+<body>
+
+<nav aria-label="main">
+  <div class="wrap">
+    <a class="logo" href="#top"><img src="site/ionospotter-logo-dark.svg" alt="IonoSpotter" width="149" height="30"></a>
+    <div class="links">
+      <a class="opt" href="#features">Features</a>
+      <a href="https://github.com/ok1hra/ionospotter/blob/main/docs/MANUAL.md">Manual</a>
+      <a href="https://github.com/ok1hra/ionospotter/releases/latest">Download</a>
+      <a class="opt" href="https://github.com/ok1hra/ionospotter">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <img src="site/hero.jpg" alt="The 20 m band during a CW contest in IonoSpotter's waterfall: hundreds of stations, the calls it read written over the spectrum" width="1600" height="735">
+  <div class="wrap">
+    <h1>Every band.<br>Every signal.<br>In your browser.</h1>
+    <p class="lead"><b>IonoSpotter</b> turns a Red Pitaya SDR and a Linux PC into your own spotting station: up to eleven bands at once, 160 to 6&nbsp;m, from one or two antennas, decoded by neural and classic decoders, seen and heard from any browser. Not a cloud service: your receiver, your PC.</p>
+    <ul class="modes" aria-label="decoded modes">
+      <li style="color:#5b9cf5">CW</li><li style="color:#f2994a">RTTY</li><li style="color:#b18cff">FT8</li><li style="color:#8fd6c4">FT4</li><li style="color:#f2c94c">JS8</li><li style="color:#ef6b6b">WSPR</li><li style="color:#45d0c0">JTTY</li>
+    </ul>
+    <div class="cta">
+      <a class="btn primary" href="https://hra.remoteqth.com:8074">See a live station</a>
+      <a class="btn" href="https://github.com/ok1hra/ionospotter/releases/latest">Download for Linux</a>
+      <a class="btn" href="https://github.com/ok1hra/ionospotter/blob/main/docs/MANUAL.md">Read the manual</a>
+    </div>
+    <p class="note">Free software, GPL-3.0. An AppImage for x86_64 Linux that updates itself.</p>
+  </div>
+</header>
+
+<main id="features">
+
+<section class="feat">
+  <div class="wrap">
+    <div class="text">
+      <span class="tag">Your own receiver</span>
+      <h2>A whole spotting station, run from a web page</h2>
+      <p>IonoSpotter is not a service somewhere else. It is the web control of the receiver on your desk: a Red Pitaya on your LAN, a PC beside it, and one page that shows everything they hear.</p>
+      <ul>
+        <li>CW, RTTY, FT8, FT4, JS8, WSPR and JTTY on every band, from the same IQ</li>
+        <li>An azimuthal map, the bands with a heat map of the continents heard, a DX cluster with one set of filters for all of them</li>
+        <li>Spots out to a telnet DX cluster feed, the RBN, PSK Reporter and WSPRnet</li>
+        <li>Two years of statistics and a searchable database of every spot</li>
+      </ul>
+    </div>
+    <figure>
+      <img class="shot" src="site/status.jpg" alt="Status page at night: map of spots from North America and Europe, the bands, the DX cluster" width="1600" height="1000" loading="lazy">
+      <figcaption>Status at night: 160, 80 and 40 m open to North America.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="feat flip">
+  <div class="wrap">
+    <div class="text">
+      <span class="tag">Two antenna inputs</span>
+      <h2>Two antennas, used twice</h2>
+      <p>The Red Pitaya has two inputs. IonoSpotter uses both, band by band, in one of two ways.</p>
+      <ul>
+        <li><b>Phasing:</b> each station is taken from both antennas in the proportion they hear it, for more signal, or with a null on a steady interferer.</li>
+        <li><b>Parallel decoding:</b> FT8, FT4 and JS8 decoded on each antenna and on their combination, every message kept once. On recorded pairs that gave about 10&nbsp;% more FT8 messages than the combination alone.</li>
+      </ul>
+      <p>Statistics keep a waterfall of what phasing did, channel by channel, and give a verdict per band after a week: does the second receiver pay?</p>
+    </div>
+    <figure>
+      <img class="shot" src="site/phase-history.jpg" alt="Phasing history of 80 m over a day: interference removed and gain over the better antenna, channel by channel" width="1600" height="455" loading="lazy">
+      <figcaption>80 m over 24 hours: gain over the better antenna (blue) and interference taken off the floor (yellow), a pixel per 125 Hz channel.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="feat">
+  <div class="wrap">
+    <div class="text">
+      <span class="tag">Phasing on Auto</span>
+      <h2>It decides how to combine, station by station</h2>
+      <p>In Auto mode the phasing engine measures each station on its own keying and chooses for itself: add the antennas for gain, put a null on an interferer, or take the one input that hears the station better.</p>
+      <p>A guard falls back to the better antenna wherever combining measures worse, and a watchdog parks a band on one antenna when phasing costs more than it gives. The waterfall shows the gain it measured, and lets you hear each antenna alone.</p>
+    </div>
+    <figure>
+      <img class="shot" src="site/phase-panel.jpg" alt="Phasing panel over the 80 m waterfall: antenna A, antenna B and their combination for the tuned station, beside the RTTY palette" width="1600" height="675" loading="lazy">
+      <figcaption>The phasing panel: A, B and the combination for the station tuned, and the band's gain now.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="feat flip">
+  <div class="wrap">
+    <div class="text">
+      <span class="tag">Neural decoders</span>
+      <h2>CW below the noise, without busted calls</h2>
+      <p>e04's DeepCW network runs on the CPU, built in, and an evidence extractor decides which calls are real: it sums a call's repeats, follows who runs the frequency and who calls, and holds an uncertain call until it is confirmed. DeepRTTY does the same for RTTY.</p>
+      <div class="cmp" role="img" aria-label="CQ World Wide CW 2026, 160 band-hours: IonoSpotter found 86.8 percent of the calls against CW Skimmer Server's 81.1, with 0.2 percent busted calls against 3.0">
+        <div>
+          <h3>Calls found, of all heard by either</h3>
+          <div class="bar us"><span>IonoSpotter</span><i style="width:86.8%"></i><b>86.8 %</b></div>
+          <div class="bar"><span>CW Skimmer</span><i style="width:81.1%"></i><b>81.1 %</b></div>
+        </div>
+        <div>
+          <h3>Busted calls</h3>
+          <div class="bar us"><span>IonoSpotter</span><i style="width:6.7%"></i><b>0.2 %</b></div>
+          <div class="bar"><span>CW Skimmer</span><i style="width:100%"></i><b>3.0 %</b></div>
+        </div>
+      </div>
+      <p class="note">CQ World Wide CW 2026, 160 band-hours, against CW Skimmer Server with the RBN as referee. Off a contest (80/40 m, 2.5 h): 79.9 % against 74.1 %.</p>
+    </div>
+    <figure>
+      <img class="shot" src="site/cw.jpg" alt="The CW palette in the browser decoding S51DX in a contest" width="1600" height="770" loading="lazy">
+      <figcaption>The same network, in the browser: the CW palette reading S51DX.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="feat">
+  <div class="wrap">
+    <div class="text">
+      <span class="tag">A web receiver</span>
+      <h2>Not just spots: hear them, decode them yourself</h2>
+      <p>Click a spot and the waterfall tunes to it. The sound comes to your browser through a jitter buffer that rides out a poor link, with an S-meter, CW, SSB and I/Q passbands.</p>
+      <ul>
+        <li><b>CW and RTTY palettes</b> decode what you hear, in the browser: DeepCW, DeepRTTY or the classic decoder</li>
+        <li><b>FT8, JS8, WSPR and JTTY palettes</b> show what the station's decoders copy on that dial, the calls written onto their traces</li>
+        <li>Visitors sign in with their callsign; the owner decides how many may watch</li>
+      </ul>
+    </div>
+    <figure>
+      <img class="shot" src="site/rtty.jpg" alt="The RTTY palette decoding a contest QSO with DeepRTTY and the classic decoder side by side" width="1600" height="763" loading="lazy">
+      <figcaption>DeepRTTY (left) and the classic decoder (right) on the same 20 m RTTY QSO.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="feat flip">
+  <div class="wrap">
+    <div class="text">
+      <span class="tag">Its own FPGA bitstream</span>
+      <h2>Eleven bands, two antennas, each its own width</h2>
+      <p>Pavel Demin's receiver is enough to start. IonoSpotter can install its own agent and bitstream on the Red Pitaya from the web page: 24 slots, each with its own antenna input, frequency and rate from 48 to 384 kHz. That is every band from 160 to 6 m on both antennas at once.</p>
+      <p>The board reports back: FPGA temperature, each input's ADC peak and clipping, the stream on each IP, FIFO overflows. A band nobody uses costs the board nothing.</p>
+    </div>
+    <figure>
+      <img class="shot" src="site/fpga-slots.png" alt="The board's slots: two antennas, each band a slot on IN1 and IN2, paired for phasing" width="860" height="215" loading="lazy">
+      <img class="shot" src="site/rp-monitor.jpg" alt="Red Pitaya monitor: FPGA temperature, uptime, ADC peaks, slots, network traffic" width="1572" height="520" loading="lazy">
+      <figcaption>Each band takes a slot on both inputs; the monitor keeps the board in sight.</figcaption>
+    </figure>
+  </div>
+</section>
+
+</main>
+
+<section class="end">
+  <div class="wrap">
+    <h2>Run your own, or watch one first</h2>
+    <p>You need a Red Pitaya STEMlab 122.88-16, an HF antenna, an Ethernet cable and an x86_64 Linux PC. One command installs it; the setup guide on the page asks for your call, locator, bands and modes.</p>
+    <div class="cards">
+      <a class="card" href="https://github.com/ok1hra/ionospotter/releases/latest">
+        <h3>Download</h3>
+        <p>The latest release: a signed AppImage and the installer for Debian and Ubuntu.</p>
+      </a>
+      <a class="card" href="https://github.com/ok1hra/ionospotter/blob/main/docs/MANUAL.md">
+        <h3>Manual</h3>
+        <p>Every tab of the page, with screenshots from a live station.</p>
+      </a>
+      <a class="card" href="https://hra.remoteqth.com:8074">
+        <h3>Live station</h3>
+        <p>A running IonoSpotter in JO60: sign in with your call and look around.</p>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="credits">
+  <div class="wrap">
+    <h2>Credits</h2>
+    <dl>
+      <div><dt>Skimmer for Linux</dt><dd>The original engine, channelizer, CW and RTTY decoders and spot pipeline by Richard Fakenberg, OK1BR.</dd></div>
+      <div><dt>DeepCW and DeepRTTY</dt><dd>The neural networks by e04 (MIT); the CPU kernel ported from SDRIAK by Vojtěch Bubník, OK1IAK.</dd></div>
+      <div><dt>WSJT-X</dt><dd>FT8, FT4, WSPR and JTTY decoders by Joe Taylor K1JT, Steven Franke K9AN, Bill Somerville G4WJS and the WSJT-X team.</dd></div>
+      <div><dt>JS8Call-improved</dt><dd>The JS8 decoder, after JS8Call by Jordan Sherer KN4CRD.</dd></div>
+      <div><dt>Red Pitaya notes</dt><dd>Pavel Demin's SDR receiver and FPGA cores, the base of IonoSpotter's bitstream.</dd></div>
+      <div><dt>WDSP, VOACAP, WebRTC</dt><dd>DSP by Warren Pratt NR0V; propagation by VOACAP and voacapl (James Watson HZ1JW); the audio's jitter buffer from WebRTC's NetEq.</dd></div>
+    </dl>
+    <p class="note">The full list, with every licence, is in the <a href="https://github.com/ok1hra/ionospotter#credits">README</a>.</p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <img src="site/ionospotter-icon.svg" alt="" width="24" height="24">
+    <span>IonoSpotter · free software, GPL-3.0</span>
+    <a href="https://github.com/ok1hra/ionospotter">github.com/ok1hra/ionospotter</a>
+    <a href="https://github.com/ok1hra/ionospotter/issues">Report an issue</a>
+  </div>
+</footer>
+
+</body>
+</html>
