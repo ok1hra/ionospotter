@@ -1215,6 +1215,7 @@ function renderAge() {
 on('#map-age', 'click', (e) => {
   const btn = e.target.closest('button[data-age]');
   if (btn && typeof Dxc !== 'undefined') Dxc.setAge(Number(btn.dataset.age));
+  if (btn) coachDone('age');                        // the age's tip: the buttons are found
 });
 // a filter changed (the legend, the age buttons, the DX cluster's menus)
 window.addEventListener('sk-filter', () => { renderAge(); if (status) renderStatus(status); });
@@ -4426,7 +4427,7 @@ async function poll() {
   }
 }
 
-// ---- two tips for a newcomer, each at its place (Dan, 2026-12-04, -05) ------------
+// ---- three tips for a newcomer, each at its place (Dan, 2026-12-04, -05, -06) -----
 // The first time this browser sees the page: the eye filters, the speaker
 // listens — until 2026-12-05 a dialog over the page, which fought the page's
 // picture and the manager's dialog for the first seconds. Now a small callout
@@ -4434,8 +4435,11 @@ async function poll() {
 // cluster), one at a time, and only once the page is calm: on Status, signed
 // in, the picture folded, no dialog, card or tour over it — two polls in a
 // row. "Got it" goes to the next tip, × ends them; using the eye or the
-// speaker ends its tip too. Once a browser: localStorage skhints — "1" = both
-// read (the old dialog's "seen" too), "eye" / "spk" = that one read.
+// speaker ends its tip too. The third (2026-12-06): the age buttons over the
+// map — 5 min shows who is on the air now. Once a browser: localStorage
+// skhints = the keys read, comma-separated; "1" (both of the first two read,
+// the old dialog's "seen" too) still means eye + spk, so a returning
+// visitor gets only the new tip.
 const SPK_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5h3.2L10.5 4v12L6.2 12.5H3z" fill="currentColor"/>' +
   '<path d="M13.2 7.2a4 4 0 0 1 0 5.6M15.6 5a7.2 7.2 0 0 1 0 10" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
 const COACH = [
@@ -4445,15 +4449,20 @@ const COACH = [
   { key: 'spk', ico: () => SPK_SVG, anchor: () => document.querySelector('#dxc .dxc-play'),
     html: '<b>The speaker listens.</b> The speaker beside a spot opens the waterfall and plays that spot\'s frequency — CW and ' +
       'RTTY are decoded in the browser too.' },
+  { key: 'age', ico: () => '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M10 6v4.4l2.8 1.8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>',
+    anchor: () => document.querySelector('#map-age button[data-age="5"]'),
+    html: '<b>5 minutes: who is on the air now.</b> The page shows the spots of the last 30 minutes; <i>5</i> keeps only ' +
+      'the newest — the map, the bands, the heat map and the DX cluster with it. 10, 15 and 30 widen it again.' },
 ];
-const coach = { done: { eye: true, spk: true }, el: null, ring: null, key: '', calm: 0, timer: 0 };
+const coach = { done: { eye: true, spk: true, age: true }, el: null, ring: null, key: '', calm: 0, timer: 0 };
 try {
-  const v = localStorage.getItem('skhints');
-  coach.done = { eye: v === '1' || v === 'eye', spk: v === '1' || v === 'spk' };
+  const v = localStorage.getItem('skhints') || '';
+  const read = new Set(v === '1' ? ['eye', 'spk'] : v.split(',').filter(Boolean));
+  coach.done = Object.fromEntries(COACH.map((c) => [c.key, read.has(c.key)]));
 } catch (e) { /* a private window: no tips, they would come back at every look */ }
 function coachSave() {
-  const d = coach.done;
-  try { localStorage.setItem('skhints', d.eye && d.spk ? '1' : d.eye ? 'eye' : d.spk ? 'spk' : ''); } catch (e) { /* private */ }
+  const read = COACH.filter((c) => coach.done[c.key]).map((c) => c.key).join(',');
+  try { localStorage.setItem('skhints', read); } catch (e) { /* private */ }
 }
 // nothing else asks for the visitor's eyes now
 function coachCalm() {
@@ -4472,7 +4481,7 @@ function coachHide() {
 // read: "Got it" — the next tip at once; else (the eye or the speaker was
 // used) the next one waits for the page to be calm again
 function coachDone(key, read) {
-  if (key === '*') coach.done.eye = coach.done.spk = true;
+  if (key === '*') { for (const c of COACH) coach.done[c.key] = true; }
   else if (coach.done[key]) return;
   else coach.done[key] = true;
   coachSave();

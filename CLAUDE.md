@@ -1243,6 +1243,12 @@ in every clone and worktree (hra2 too) show what is still only local.
   header with the full locator (JO60WA: 4 characters only, everywhere
   public — 2026-12-06 a manual screenshot with it was purged from git
   history).
+- **The app's links out** (2026-12-06, Dan): every link of the page that led to
+  GitHub — the menu's "Web ↗", the logo's card, About, the sign-in, the
+  offline and the access cards — goes to https://ionospotter.remoteqth.com
+  (its text too). The first-visit tips are three (`COACH` in app.js: eye,
+  speaker, the 5-min age button); localStorage `skhints` = the keys read,
+  comma-separated ("1" = eye + spk, from before).
 - **`docs/cqww2026-extractors.html`**: the CQWW 2026 comparison (CW v4 +
   evidence extractor presets vs CW Skimmer Server, RBN referee; recall
   86.8 vs 81.0, bust 0.22 vs 3.01, 154.9 band-hours) — served by Pages,

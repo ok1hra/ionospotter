@@ -59,7 +59,7 @@ The machine readings (CPU, lost) are shown only at home and to the manager.
 - **?** — a guided tour of the tab you are on. The page dims around one part at a time and a card says what it is; *Got it — next*, *Back*, *End the tour* or Esc.
 - **Manager** — the manager's sign-in (only for addresses that may manage); once signed in, **Settings** and **Log** join the menu.
 - **About** — who made IonoSpotter and on whose decoders it runs, with every licence.
-- **Web ↗** — the project's page ([ok1hra.github.io/ionospotter](https://ok1hra.github.io/ionospotter)): what it is, the download, this manual and the sources.
+- **Web ↗** — the project's page ([ionospotter.remoteqth.com](https://ionospotter.remoteqth.com)): what it is, the download, this manual and the sources.
 
 ![The guided tour's first card](manual/tour.png)
 
@@ -68,6 +68,8 @@ The machine readings (CPU, lost) are shown only at home and to the manager.
 The picture the manager uploads (Settings → Station → The page), or the block diagram of the program when there is none, folds over the top of the page. It unfolds on a first visit and rolls itself up after 5 seconds; the arrow after the locator unfolds it again and the round ⌃ at its lower edge folds it. Its words (the first line a title, the rest smaller) are the manager's `[page] banner_text`.
 
 ![The page's picture unfolded, with the manager's words over it](manual/banner.jpg)
+
+A first visit also shows three tips, one at a time, at the things themselves once the page is calm: the eye filters, the speaker listens, and 5 minutes shows who is on the air now. *Got it* goes to the next, × ends them; each comes once a browser.
 
 Under the bar, a first-time visitor gets one line on what this page is, with a *what is IonoSpotter?* link; × hides it for good in that browser.
 
