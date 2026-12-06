@@ -514,12 +514,22 @@ const char *skim_pipeline_extractor_name(const SkimPipeline *p) {
   return p->ev_name ? p->ev_name : "text";
 }
 
+/* A station's frequency as it leaves the pipeline: CW the carrier; RTTY the
+ * MARK (the pair's upper tone, centre + 85 Hz) — what a radio's FSK display,
+ * a log, RBN and CW Skimmer give. The decoders, the frequency lock, the
+ * channels and the pairs work on the pair's centre; only the station record
+ * (table, spots, heard, rejects) takes the mark (Dan, 2026-12-06). */
+#define RTTY_MARK_HZ 85.0
+static double out_hz(const SkimPipeline *p, double hz) {
+  return p->cfg.mode == SKIM_PIPELINE_MODE_RTTY ? hz + RTTY_MARK_HZ : hz;
+}
+
 static void reject(SkimPipeline *p, const char *call, double hz, const char *why, double a, double b) {
   if (p->reject_cb) { p->reject_cb(call, pipe_mode_str(p), hz, why, a, b, p->reject_user); }
 }
 
 static void ev_reject(const char *call, const char *why, guint a, guint b, double f_hz, gpointer user) {
-  reject(user, call, f_hz, why, a, b);
+  reject(user, call, out_hz(user, f_hz), why, a, b);   /* callev's hz: the pair's centre */
 }
 
 
@@ -2120,7 +2130,7 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
     g_free(line);
   }
   if (p->cfg.call_pass && !p->cfg.call_pass(s->call, p->cfg.call_pass_user)) {
-    reject(p, s->call, s->hz, "filter", 0, 0);
+    reject(p, s->call, out_hz(p, s->hz), "filter", 0, 0);
     return;
   }
   SkimStation st;
@@ -2129,7 +2139,7 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
   if (s->caller) {                       /* a caller: the page and the archive only */
     if (!p->heard_cb) { return; }
     g_strlcpy(st.mode, pipe_mode_str(p), sizeof(st.mode));
-    st.freq_hz = s->hz;
+    st.freq_hz = out_hz(p, s->hz);
     st.speed = s->wpm;
     st.snr_db = s->snr_db;
     st.snr2_db = st.snr2_a_db = st.snr2_b_db = st.phase_gain_db = st.phase_deg = st.share_a = NAN;
@@ -2142,7 +2152,7 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
     return;
   }
   g_strlcpy(st.mode, pipe_mode_str(p), sizeof(st.mode));
-  st.freq_hz = s->hz;
+  st.freq_hz = out_hz(p, s->hz);
   st.speed = p->cfg.mode == SKIM_PIPELINE_MODE_RTTY ? 45.45 : s->wpm;   /* RTTY: its baud */
   st.snr_db = s->snr_db;
   st.snr2_db = NAN;
@@ -2238,7 +2248,7 @@ static void take_text(SkimPipeline *p, guint ix, double sig_hz,
   /* the operator's filter: a call it turns down goes no further */
   if (p->cfg.call_pass && !p->cfg.call_pass(call, p->cfg.call_pass_user)) {
     gatelog_cand(p, ix, sig_hz, d, contested, NULL);
-    reject(p, call, sig_hz, "filter", 0, 0);
+    reject(p, call, out_hz(p, sig_hz), "filter", 0, 0);
     return;
   }
 
@@ -2246,7 +2256,7 @@ static void take_text(SkimPipeline *p, guint ix, double sig_hz,
   memset(&st, 0, sizeof(st));
   g_strlcpy(st.call, call, sizeof(st.call));
   g_strlcpy(st.mode, pipe_mode_str(p), sizeof(st.mode));
-  st.freq_hz    = sig_hz;
+  st.freq_hz    = out_hz(p, sig_hz);
   st.speed      = d->speed;
   st.snr_db     = d->snr_db;
   st.snr2_db    = p->snr ? skim_snr_meter_db(p->snr, ix / NSLOT) : NAN;

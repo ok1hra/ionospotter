@@ -127,8 +127,8 @@ echo "  feed: ${got:-nothing}"
 echo "  feed: ${rgot:-nothing}"
 [[ $got == "DX de TEST-#:"*OK1MCK*CW*CQ* ]]; check "the mock's CQ is spotted on the telnet feed" $?
 [[ $got == *" 14046.5 "* || $got == *" 7046.5 "* ]]; check "… at centre + 1 kHz" $?
-[[ $rgot == "DX de TEST-#:"*" 7035.5 "*OK1RTY*RTTY*"45 BPS"*CQ* ]]
-check "the RTTY CQ is spotted too, 40m only, at centre - 10 kHz, 45 BPS" $?
+[[ $rgot == "DX de TEST-#:"*" 7035.6 "*OK1RTY*RTTY*"45 BPS"*CQ* ]]   # the pair at centre - 10 kHz, spotted on its mark (+85 Hz)
+check "the RTTY CQ is spotted too, 40m only, on its mark (centre - 10 kHz + 85 Hz), 45 BPS" $?
 echo "  feed: ${sett:-no SETT answer}"
 [[ $sett == "SETT: vlNormal 7000.0-7091.0,14000.0-14091.0" ]]
 check "SKIMMER/SETT: both bands, 91/96 of the rate around each centre, ascending" $?

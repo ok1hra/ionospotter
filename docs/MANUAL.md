@@ -216,7 +216,7 @@ Each button under *Decode here* opens a palette over the waterfall. CW and RTTY 
 
 ![The CW palette decoding S51DX in a contest, live in the browser](manual/wf-cw.jpg)
 
-**RTTY** — WIFILT's RTTY decoder on the sound (mark at +85 Hz from the tuned frequency); DeepRTTY by default, the classic decoder as a choice. AUTOTUNE centres a steady mark/space pair once, AFC follows it. Its ⚙ holds bandwidth, reverse, USOS, squelch and the second decoder.
+**RTTY** — WIFILT's RTTY decoder on the sound: the pair's centre is tuned, the mark sits 85 Hz above it. While the palette is open the frequency field shows and takes the **mark**, as a radio's FSK display, a log and the RTTY spots (IonoSpotter's own and RBN's) give it. DeepRTTY by default, the classic decoder as a choice. AUTOTUNE centres a steady mark/space pair once, AFC follows it. Its ⚙ holds bandwidth, reverse, USOS, squelch and the second decoder.
 
 **FT8** — WSJT-X's Band Activity for the band's FT8 or FT4 dial (the selector in its head): UTC, dB, DT, audio Hz and the message, CQs highlighted. The waterfall narrows to the dial's window, marks every cycle's start and writes each sender's call upright on its trace.
 

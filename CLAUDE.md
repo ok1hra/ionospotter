@@ -773,7 +773,14 @@ here; what was done and why is in git.
   first). A click on an RTTY spot (the DX cluster's speaker, a call over the
   waterfall) or RTTY in the bar opens it; while open the audio takes its
   passband, AUTOTUNE centres a steady pair once after each tuning, AFC
-  follows. Its decoder is DeepRTTY by default (e04's network in a Web
+  follows. **An RTTY frequency is its MARK** (2026-12-06, Dan: a TS-480
+  in FSK, logs, RBN, CW Skimmer): the pipeline's station record — table,
+  spots, heard, rejects — is the pair's centre + 85 Hz (`out_hz` in
+  pipeline.c, both RTTY engines); the decoders, the frequency lock, callev's
+  words, the pairs and Φ's channel stay on the centre. While the palette is
+  open the waterfall's frequency field (LISTEN) shows and takes the mark
+  (`markOff`/`shownF` in waterfall.js), an RTTY spot tunes mark − 85. Its
+  decoder is DeepRTTY by default (e04's network in a Web
   Worker, `web/drtty/`; classic the choice — 2026-12-04, Dan). Its settings reach the page in status.json (`rtty_palette`);
   the engine never reads them.
 - **The CW palette** (`web/cw-palette.js`, 2026-12-02 at Dan's request —

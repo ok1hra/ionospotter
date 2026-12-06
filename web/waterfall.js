@@ -44,6 +44,13 @@ const Wf = (() => {
   // own passband and every packet; one audio palette at a time (apal)
   const cwp = () => typeof CwPal !== 'undefined' && CwPal.isOpen();
   const apal = () => (pal() ? RttyPal : cwp() ? CwPal : null);
+  // RTTY's frequency is its MARK, the pair's upper tone (a radio's FSK
+  // display, a log, RBN, IonoSpotter's own spots): the palette keeps the
+  // pair's centre on the tuned frequency, so while it is open the field
+  // shows and takes the mark, the tuned frequency + 85 Hz (Dan, 2026-12-06)
+  const RTTY_MARK = 85;
+  const markOff = () => (pal() ? RTTY_MARK : 0);
+  const shownF = () => (au.f ? au.f + markOff() : 0);
   function openAudioPal(P) {
     const other = P === RttyPal ? (typeof CwPal !== 'undefined' ? CwPal : null) : (typeof RttyPal !== 'undefined' ? RttyPal : null);
     if (other && other.isOpen()) other.close();
@@ -490,7 +497,7 @@ const Wf = (() => {
         `(target ${s.targetMs} ms) — from the receiver's IQ to the speaker add the sound card's own buffer` : '');
   }
   function audioTitle() {
-    $('#wf-audio').title = au.on ? `listening on ${fmtKhz(au.f / 1000, 2)} kHz — click to mute${neteqText()}`
+    $('#wf-audio').title = au.on ? `listening on ${fmtKhz(shownF() / 1000, 2)} kHz${pal() ? ' (RTTY: the mark)' : ''} — click to mute${neteqText()}`
       : (au.f ? 'muted — click to listen' : 'click in the waterfall to listen there');
   }
   function audioUi() {
@@ -500,7 +507,9 @@ const Wf = (() => {
     rttyUi();                                      // the passband's list, its tip, the pitch
     audioTitle();
     const fi = $('#wf-freq');
-    if (fi && document.activeElement !== fi) fi.value = au.f ? fmtKhz(au.f / 1000, 2) : '';
+    if (fi && document.activeElement !== fi) fi.value = au.f ? fmtKhz(shownF() / 1000, 2) : '';
+    if (fi) fi.title = pal() ? 'the RTTY mark heard (kHz): the pair\'s upper tone, as a radio\'s FSK display and the spots give it — Enter tunes the pair there'
+      : 'the frequency heard (kHz; Enter tunes there, on any band shown here) — or the wheel over the spectrum';
     if (fi) fi.classList.toggle('on', au.on);
     drawScale();
   }
@@ -1653,10 +1662,12 @@ const Wf = (() => {
     // 2026-12-05: nothing was heard — the palette returned before the audio)
     if (p.mode === 'JTTY' && typeof JttyPal !== 'undefined' && JttyPal.openAt(p.hz)) { audioTune(p.hz); return; }
     if (p.zoom) opt.span = LISTEN_SPAN;                // the spot in the middle of 16 kHz
-    if (i !== band) { setBand(i, p.hz); send(false); }   // the band first, then the audio in it
-    else if (p.zoom) { opt.centre = p.hz; reframe(false); }
-    else follow(p.hz);
-    audioTune(p.hz);
+    // an RTTY spot is its mark: the palette wants the pair's centre tuned
+    const f = p.mode === 'RTTY' && typeof RttyPal !== 'undefined' && RttyPal.onSpot() ? p.hz - RTTY_MARK : p.hz;
+    if (i !== band) { setBand(i, f); send(false); }   // the band first, then the audio in it
+    else if (p.zoom) { opt.centre = f; reframe(false); }
+    else follow(f);
+    audioTune(f);
     // an RTTY spot: the palette decodes it
     if (p.mode === 'RTTY' && typeof RttyPal !== 'undefined' && RttyPal.onSpot()) { openAudioPal(RttyPal); RttyPal.clear(); }
     // a CW spot: DeepCW decodes it in the browser
@@ -1687,7 +1698,7 @@ const Wf = (() => {
     const i = bandInfo() && inBand(bandInfo()) ? band : hello.bands.findIndex(inBand);
     if (i < 0) { fi.classList.add('bad'); netStatus(`${fmtKhz(hz / 1000, 2)} kHz is in no band here`, true); return; }
     fi.classList.remove('bad');
-    pending = { name: hello.bands[i].name, hz };
+    pending = { name: hello.bands[i].name, hz: hz - markOff() };   // RTTY: the mark typed, the centre tuned
     applyPending();
     fi.value = fmtKhz(hz / 1000, 2);
   }
@@ -2175,7 +2186,7 @@ const Wf = (() => {
     if (!on) return;
     awayT = setInterval(() => { if (!el.hidden) { awaySpotUi(); awayDecUi(); } }, 500);
     const b = bandInfo();
-    el.querySelector('.wf-away-go').textContent = `listening ${b ? `${b.name} · ` : ''}${fmtKhz(au.f / 1000, 2)} kHz`;
+    el.querySelector('.wf-away-go').textContent = `listening ${b ? `${b.name} · ` : ''}${fmtKhz(shownF() / 1000, 2)} kHz`;
     // the passband's edges, in the cut-out's 2 kHz
     const [plo, phi] = passLH(), at = (f) => Math.max(0, Math.min(100, 50 + ((f - au.f) / MINI_SPAN) * 100));
     el.querySelector('.pb.l').style.left = `${at(plo)}%`;

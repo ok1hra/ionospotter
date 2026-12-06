@@ -666,12 +666,13 @@ int main(void) {
     if (dl) {
       printf("       DL1ABC: %s %.1f Hz cq=%d\n", dl->mode, dl->freq_hz, dl->cq);
     }
-    check("OK1BR tabled as RTTY on 14087625 ± 10 Hz",
+    /* an RTTY station's frequency is its MARK: the pair's centre + 85 Hz */
+    check("OK1BR tabled as RTTY on its mark 14087710 ± 10 Hz",
           ok && g_strcmp0(ok->mode, "RTTY") == 0 &&
-          fabs(ok->freq_hz - (CENTER + 2625.0)) < 10.0 && ok->cq);
-    check("DL1ABC tabled as RTTY on 14081990 ± 10 Hz",
+          fabs(ok->freq_hz - (CENTER + 2625.0 + 85.0)) < 10.0 && ok->cq);
+    check("DL1ABC tabled as RTTY on its mark 14082075 ± 10 Hz",
           dl && g_strcmp0(dl->mode, "RTTY") == 0 &&
-          fabs(dl->freq_hz - (CENTER - 3010.0)) < 10.0 && dl->cq);
+          fabs(dl->freq_hz - (CENTER - 3010.0 + 85.0)) < 10.0 && dl->cq);
     skim_pipeline_stop(pl);
     skim_pipeline_free(pl);
     g_array_free(iq1, TRUE);
