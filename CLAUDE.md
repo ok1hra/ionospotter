@@ -1237,7 +1237,7 @@ in every clone and worktree (hra2 too) show what is still only local.
   features each with a screenshot (own receiver not a cloud, two antenna
   inputs, Auto phasing, neural decoders vs CW Skimmer, the web receiver, the
   own bitstream — "up to 24 slots"), then release / manual / live station
-  (https://hra.remoteqth.com:8074); credits, NEVER the author (Dan's
+  (https://ionospotter.remoteqth.com); credits, NEVER the author (Dan's
   word). Dark, the app's green, Roboto Condensed. Screenshots for it come
   from Dan's `~/ionospotter/` (hra3) — crop the browser's bar and any
   header with the full locator (JO60WA: 4 characters only, everywhere
