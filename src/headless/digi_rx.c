@@ -6,20 +6,40 @@
  */
 #include "digi_rx.h"
 
+#include <fftw3.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* WDSP (vendor/wdsp): the resampler, as wspr.c and waterfall.c use it */
-extern void *create_resample(int run, int size, double *in, double *out, int in_rate,
-                             int out_rate, double fc, int ncoef, double gain);
-extern void  destroy_resample(void *a);
-extern int   xresample(void *a);
+#include "fftw_lock.h"
+
+/* WDSP (vendor/wdsp): the resampler, as wspr.c and waterfall.c use it, and
+ * its FIR designer for the sharp filter */
+extern void   *create_resample(int run, int size, double *in, double *out, int in_rate,
+                               int out_rate, double fc, int ncoef, double gain);
+extern void    destroy_resample(void *a);
+extern int     xresample(void *a);
+extern double *fir_bandpass(int N, double f_low, double f_high, double samplerate, int wintype,
+                            int rtype, double scale);
 
 #define TAPS1   240                     /* rate → 12 k: only ±12 k multiples fold */
 #define FC1     4500.0
 #define TAPS2   800                     /* 12 k → 12 k: the window, ~120 Hz edges */
 #define EDGE2   60.0                    /* the sharp filter's cut beyond the window */
 #define PCM_RMS 1500.0                  /* the WAV's level (the decoders normalise) */
+
+/* The sharp filter is WDSP's own (create_resample at 12 k → 12 k makes
+ * TAPS2 + 1 taps with fir_bandpass, Blackman-Harris 7-term) but run as a
+ * uniformly partitioned overlap-save convolution (2026-12-06, Dan: the
+ * front ends were ~1.2 cores on hra3, ¾ of it this filter as a direct
+ * 801-tap sum in double for every sample): a partition = the 10-ms block
+ * of 120 samples, FFT 240, 7 partitions — the same y[n] = Σ h[j]·x[n−j]
+ * block for block, no added delay, ~12× fewer operations. Rounding differs
+ * from the direct sum at ~1e-15 of the signal (gate digi-rx). */
+#define NC2     (TAPS2 + 1)             /* create_resample's ncoef for L = 1      */
+#define PB      (SKIM_DIGI_RATE / 100)  /* a partition = one 10-ms block (120)    */
+#define PN      (2 * PB)                /* its FFT                                */
+#define NPART   ((NC2 + PB - 1) / PB)   /* 7                                      */
 
 typedef struct {
   gboolean capturing;
@@ -31,8 +51,11 @@ typedef struct {
 
 struct _SkimDigiRx {
   double  rate, offset, mid;            /* dial + mid − centre; mid above the dial */
-  void   *r1, *r2;
+  void   *r1;
   double *b1, *m1, *m2;
+  fftw_complex *hf, *xf, *tin, *tout, *acc;   /* the sharp filter (NPART × PN spectra) */
+  fftw_plan     fwd, inv;
+  guint         xhead;
   guint   blk_n, fill, mid_n;
   double  ph_re, ph_im, st_re, st_im;   /* the shift's phasor and its step       */
   double  up_re, up_im, us_re, us_im;   /* … and the one back up (12 kHz)        */
@@ -53,6 +76,78 @@ struct _SkimDigiRx {
   double   s_t0_us;                     /* the block's first sample              */
 };
 
+/* flat over the window, gone before the dial (whose mirror it would be):
+ * fc as create_resample(12 k, 12 k, fc, TAPS2, 1.0) designs it */
+static void sharp_init(SkimDigiRx *rx, double fc) {
+  rx->hf = fftw_alloc_complex(NPART * PN);
+  rx->xf = fftw_alloc_complex(NPART * PN);
+  rx->tin = fftw_alloc_complex(PN);
+  rx->tout = fftw_alloc_complex(PN);
+  rx->acc = fftw_alloc_complex(PN);
+  memset(rx->xf, 0, sizeof(fftw_complex) * NPART * PN);
+  memset(rx->tin, 0, sizeof(fftw_complex) * PN);
+  skim_fftw_lock();
+  rx->fwd = fftw_plan_dft_1d(PN, rx->tin, rx->tout, FFTW_FORWARD, FFTW_ESTIMATE);
+  rx->inv = fftw_plan_dft_1d(PN, rx->acc, rx->tout, FFTW_BACKWARD, FFTW_ESTIMATE);
+  skim_fftw_unlock();
+  const double fn = fc / SKIM_DIGI_RATE;
+  double *h = fir_bandpass(NC2, -fn, fn, 1.0, 1, 0, 1.0);
+  fftw_complex *t = fftw_alloc_complex(PN);
+  for (guint p = 0; p < NPART; p++) {
+    memset(t, 0, sizeof(fftw_complex) * PN);
+    for (guint j = 0; j < PB && p * PB + j < NC2; j++) { t[j][0] = h[p * PB + j] / PN; }
+    fftw_execute_dft(rx->fwd, t, rx->hf + p * PN);
+  }
+  fftw_free(t);
+  free(h);
+  memset(rx->tin, 0, sizeof(fftw_complex) * PN);
+  rx->xhead = 0;
+}
+
+/* m1 (PB complex) → m2 (PB complex): one partition of the convolution */
+static void sharp_run(SkimDigiRx *rx) {
+  fftw_complex *tin = rx->tin;
+  for (guint j = 0; j < PB; j++) {                 /* [the block before | this one] */
+    tin[j][0] = tin[PB + j][0];
+    tin[j][1] = tin[PB + j][1];
+    tin[PB + j][0] = rx->m1[2 * j];
+    tin[PB + j][1] = rx->m1[2 * j + 1];
+  }
+  fftw_execute_dft(rx->fwd, tin, rx->xf + rx->xhead * PN);
+  fftw_complex *acc = rx->acc;
+  memset(acc, 0, sizeof(fftw_complex) * PN);
+  for (guint p = 0; p < NPART; p++) {              /* X of p blocks ago × H_p */
+    const fftw_complex *x = rx->xf + ((rx->xhead + NPART - p) % NPART) * PN;
+    const fftw_complex *h = rx->hf + p * PN;
+    for (guint k = 0; k < PN; k++) {
+      acc[k][0] += x[k][0] * h[k][0] - x[k][1] * h[k][1];
+      acc[k][1] += x[k][0] * h[k][1] + x[k][1] * h[k][0];
+    }
+  }
+  rx->xhead = (rx->xhead + 1) % NPART;
+  fftw_execute(rx->inv);
+  for (guint j = 0; j < PB; j++) {                 /* the circular part's tail is linear */
+    rx->m2[2 * j] = rx->tout[PB + j][0];
+    rx->m2[2 * j + 1] = rx->tout[PB + j][1];
+  }
+}
+
+#ifdef SKIM_DIGI_RX_TEST
+/* the gate's way in: the sharp filter alone, PB samples a call */
+SkimDigiRx *skim_digi_rx_test_sharp_new(double fc) {
+  SkimDigiRx *rx = g_new0(SkimDigiRx, 1);
+  rx->m1 = g_new0(double, 2 * PB);
+  rx->m2 = g_new0(double, 2 * PB);
+  sharp_init(rx, fc);
+  return rx;
+}
+void skim_digi_rx_test_sharp(SkimDigiRx *rx, const double *in, double *out) {
+  memcpy(rx->m1, in, sizeof(double) * 2 * PB);
+  sharp_run(rx);
+  memcpy(out, rx->m2, sizeof(double) * 2 * PB);
+}
+#endif
+
 SkimDigiRx *skim_digi_rx_new(double rate, double centre, double dial_hz, double lo_hz,
                              double hi_hz, const guint *period_ms, guint nperiods,
                              SkimDigiCycleCb cb, gpointer user) {
@@ -68,8 +163,7 @@ SkimDigiRx *skim_digi_rx_new(double rate, double centre, double dial_hz, double 
   rx->r1 = create_resample(1, (int)rx->blk_n, rx->b1, rx->m1, (int)rate, SKIM_DIGI_RATE, FC1,
                            TAPS1, 1.0);
   /* flat over the window, gone before the dial (whose mirror it would be) */
-  rx->r2 = create_resample(1, (int)rx->mid_n, rx->m1, rx->m2, SKIM_DIGI_RATE, SKIM_DIGI_RATE,
-                           (hi_hz - lo_hz) / 2 + EDGE2, TAPS2, 1.0);
+  sharp_init(rx, (hi_hz - lo_hz) / 2 + EDGE2);
   rx->ph_re = 1;
   const double w = -2 * G_PI * rx->offset / rate;
   rx->st_re = cos(w);
@@ -101,8 +195,16 @@ void skim_digi_rx_set_stream(SkimDigiRx *rx, SkimDigiStreamCb cb, gpointer user)
 
 void skim_digi_rx_free(SkimDigiRx *rx) {
   if (!rx) { return; }
-  destroy_resample(rx->r1);
-  destroy_resample(rx->r2);
+  if (rx->r1) { destroy_resample(rx->r1); }
+  skim_fftw_lock();
+  fftw_destroy_plan(rx->fwd);
+  fftw_destroy_plan(rx->inv);
+  skim_fftw_unlock();
+  fftw_free(rx->hf);
+  fftw_free(rx->xf);
+  fftw_free(rx->tin);
+  fftw_free(rx->tout);
+  fftw_free(rx->acc);
   g_free(rx->b1);
   g_free(rx->m1);
   g_free(rx->m2);
@@ -183,7 +285,8 @@ void skim_digi_rx_feed(SkimDigiRx *rx, const float *iq, guint n, gint64 t_end_us
     rx->ph_re *= norm;
     rx->ph_im *= norm;
     if (xresample(rx->r1) != (int)rx->mid_n) { continue; }
-    const int m = xresample(rx->r2);
+    sharp_run(rx);
+    const int m = (int)rx->mid_n;
     const double t_blk = rx->anchor_us + (rx->frames - 1) * 1e6 / rx->rate - rx->delay_us;
     for (int j = 0; j < m; j++) {
       /* back up by the window's middle: the real part is the USB audio */

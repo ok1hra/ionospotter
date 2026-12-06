@@ -690,6 +690,17 @@ test('wspr', ionospotter_wspr_test, args : [ionospotter_wsprd], timeout : 120)
 # air — tones from upstream's ft8code/ft4code (so our CRC-14 stub is checked
 # by the decoder's Fortran one), two messages a cycle with their SNR, DT and
 # frequency, two cycles in one run, noise alone, a WAV at the wrong rate.
+# digi-rx: the FT8/JS8/JTTY front end's sharp filter, a partitioned FFT
+# convolution, against WDSP's direct one it replaced — sample for sample.
+ionospotter_digi_rx_test = executable('ionospotter-digi-rx-test',
+  ['src/digi_rx_test.c', 'src/headless/digi_rx.c'],
+  c_args : ['-DSKIM_DIGI_RX_TEST'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('digi-rx', ionospotter_digi_rx_test, timeout : 60)
+
 if ft8_enabled
   # The whole [ft8]: the dials, the lines and each message's sender; FT8 and
   # FT4 in IQ at 48 and 192 kHz through the DSP, the cycles, the WAV and
