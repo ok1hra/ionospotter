@@ -466,7 +466,7 @@ here; what was done and why is in git.
   are read and left). status.json `sun` {rise_min, set_min}, `sched_off`
   {band: ["band"|mode…]}; /api/config bands carry ft8/ft4/js8/wspr and
   `sched`. The default ini: every mode on every band. A new viewer's map:
-  calls and SNR off. A portable call's DXCC is its shorter part (9A/OK1XYZ
+  calls on (2026-12-06, Dan; skmap v4 turns them on once for a kept map). A portable call's DXCC is its shorter part (9A/OK1XYZ
   = Croatia; map.js `locate`, dxcc.c the same).
 - **Where each mode goes** (2026-11-28 at Dan's request; Settings → Spots out →
   Where the spots go, `drawRoutes` in app.js): `[feed] telnet=`, `rbn=`,
@@ -1269,7 +1269,32 @@ in every clone and worktree (hra2 too) show what is still only local.
   station https://ionospotter.remoteqth.com — that IS an IonoSpotter, the
   link would point the page at itself (0.11.4, signed and released, did; 0.11.5 fixed it). The first-visit tips are three (`COACH` in app.js: eye,
   speaker, the 5-min age button); localStorage `skhints` = the keys read,
-  comma-separated ("1" = eye + spk, from before).
+  comma-separated ("1" = eye + spk, from before). A tip outside what the screen
+  shows (a phone, pinch-zoomed) scrolls itself into view as it appears
+  (`coachReveal`, the visual viewport). Statistics shows a loading bar under
+  the range (`stLoad`/`stGet`: the bytes of stats.json read, a sweep when the
+  length is unknown; X-Sk-Length = the length unpacked). **gzip**
+  (2026-12-06, Dan; `gzip_body`/`serve_gzip` in web.c, WEB-SECURITY.md
+  "Compression"): the public data, the public db answers and the page's
+  files when the client asks — stats.json ~3 %, app.js ~⅓; never a
+  manager's endpoint (BREACH); no brotli (browsers ask for it over HTTPS
+  only). **A phone** (2026-12-06): the page no wider than the screen — the
+  tabs scroll in their row, the title wraps beside the icon, the ladder
+  narrows under 560 px (then scrolls in .st-side), tables in their boxes;
+  the manual's dbs-call.png was taken from a test build fed the live
+  station's spots through its own /api/db/search (2026-12-06);
+  checked at 390 px on Status, Statistics, Waterfall (Settings not).
+  **The search** (2026-12-06): one low line over the DX cluster on a
+  lighter ground (`#dbs`), × clears the field; the results open in
+  `#tab-search` (no nav button; a history step, Back closes it; the form
+  moves there — `place()` in dbsearch.js — so one field, one state; the
+  last question in sessionStorage `skdbs`, re-checked on a reload): a whole
+  call's charts (spots × band over time — Charts.columns up to 90
+  buckets, else Charts.area — and Charts.line the mean SNR, from CALL's new
+  `series` [[t, band, n, snr]] + `series_s`: an hour a bucket while the
+  call's spots span ≤ 7 days, a young database, else a UTC day, a week a
+  bucket over 400 days; the hours of the day; band × mode), a prefix's calls (a click
+  searches one), the spots.
 - **`docs/cqww2026-extractors.html`**: the CQWW 2026 comparison (CW v4 +
   evidence extractor presets vs CW Skimmer Server, RBN referee; recall
   86.8 vs 81.0, bust 0.22 vs 3.01, 154.9 band-hours) — served by Pages,
