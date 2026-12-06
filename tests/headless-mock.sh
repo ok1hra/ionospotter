@@ -405,7 +405,8 @@ printf '[bands]\n20m=14045500 psk\n' > "$T/bad.ini"
 rc=0; "$HL" --config "$T/bad.ini" > "$T/bad.log" 2>&1 || rc=$?
 [[ $rc == 2 ]] && grep -q '"psk"' "$T/bad.log"; check "a bad config stops the start: exit 2, the reason named" $?
 
-"$HL" --list-switches | grep -q "^SKIM_V2_EDGE behaviour$"; check "--list-switches" $?
+# captured first: grep -q quitting early under pipefail failed the pipe (SIGPIPE)
+sw=$("$HL" --list-switches); grep -q "^SKIM_V2_EDGE behaviour$" <<< "$sw"; check "--list-switches" $?
 out=$("$HL" --check-config --config "$T/headless.ini" 2>&1); rc=$?
 [[ $rc == 0 && $out == *"RX2    40m   7045.5 kHz  cw:v2,rtty"* && $out == *"telnet CW,RTTY,"* ]]
 check "--check-config: fine, the bands listed" $?
