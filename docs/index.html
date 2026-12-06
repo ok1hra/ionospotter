@@ -108,7 +108,7 @@ footer img{height:24px;width:auto}
   <img src="site/hero.jpg" alt="The 20 m band during a CW contest in IonoSpotter's waterfall: hundreds of stations, the calls it read written over the spectrum" width="1600" height="735">
   <div class="wrap">
     <h1>Every band.<br>Every signal.<br>In your browser.</h1>
-    <p class="lead"><b>IonoSpotter</b> turns a Red Pitaya SDR and a Linux PC into your own spotting station: up to 24 receivers at once, every band from 160 to 6&nbsp;m on one or two antennas, decoded by neural and classic decoders, seen and heard from any browser. Not a cloud service: your receiver, your PC.</p>
+    <p class="lead"><b>IonoSpotter</b> turns a Red Pitaya SDR and a Linux PC into your own spotting station: up to 12 bands on both antennas at once, or 16 on one, anywhere from 160 to 6&nbsp;m, decoded by neural and classic decoders, seen and heard from any browser. Not a cloud service: your receiver, your PC.</p>
     <ul class="modes" aria-label="decoded modes">
       <li style="color:#5b9cf5">CW</li><li style="color:#f2994a">RTTY</li><li style="color:#b18cff">FT8</li><li style="color:#8fd6c4">FT4</li><li style="color:#f2c94c">JS8</li><li style="color:#ef6b6b">WSPR</li><li style="color:#45d0c0">JTTY</li>
     </ul>
@@ -130,7 +130,7 @@ footer img{height:24px;width:auto}
       <h2>A whole spotting station, run from a web page</h2>
       <p>IonoSpotter is not a service somewhere else. It is the web control of the receiver on your desk: a Red Pitaya on your LAN, a PC beside it, and one page that shows everything they hear.</p>
       <ul>
-        <li>CW, RTTY, FT8, FT4, JS8, WSPR and JTTY on every band, from the same IQ</li>
+        <li>CW, RTTY, FT8, FT4, JS8, WSPR and JTTY on the same IQ: each band decodes every mode whose frequencies it covers</li>
         <li>An azimuthal map, the bands with a heat map of the continents heard, a DX cluster with one set of filters for all of them</li>
         <li>Spots out to a telnet DX cluster feed, the RBN, PSK Reporter and WSPRnet</li>
         <li>Two years of statistics and a searchable database of every spot</li>
@@ -183,9 +183,9 @@ footer img{height:24px;width:auto}
       <span class="tag">Neural decoders</span>
       <h2>CW below the noise, without busted calls</h2>
       <p>e04's DeepCW network runs on the CPU, built in, and an evidence extractor decides which calls are real: it sums a call's repeats, follows who runs the frequency and who calls, and holds an uncertain call until it is confirmed. DeepRTTY does the same for RTTY.</p>
-      <div class="cmp" role="img" aria-label="CQ World Wide CW 2026, 155 band-hours: IonoSpotter found 86.8 percent of the calls against CW Skimmer Server's 81.0, with 0.22 percent busted calls against 3.01">
+      <div class="cmp" role="img" aria-label="CQ World Wide CW 2026, 155 band-hours: IonoSpotter found 86.8 percent of the stations really on the air against CW Skimmer Server's 81.0, with 0.22 percent busted calls against 3.01">
         <div>
-          <h3>Calls found, of all heard by either</h3>
+          <h3>Stations found, of those really on the air</h3>
           <div class="bar us"><span>IonoSpotter</span><i style="width:86.8%"></i><b>86.8 %</b></div>
           <div class="bar"><span>CW Skimmer</span><i style="width:81.0%"></i><b>81.0 %</b></div>
         </div>
@@ -212,13 +212,13 @@ footer img{height:24px;width:auto}
       <p>Click a spot and the waterfall tunes to it. The sound comes to your browser through a jitter buffer that rides out a poor link, with an S-meter, CW, SSB and I/Q passbands.</p>
       <ul>
         <li><b>CW and RTTY palettes</b> decode what you hear, in the browser: DeepCW, DeepRTTY or the classic decoder</li>
-        <li><b>FT8, JS8, WSPR and JTTY palettes</b> show what the station's decoders copy on that dial, the calls written onto their traces</li>
+        <li><b>FT8, JS8, WSPR and JTTY palettes</b> show what the station's decoders copy on that dial; FT8 writes each sender onto its trace</li>
         <li>Visitors sign in with their callsign; the owner decides how many may watch</li>
       </ul>
     </div>
     <figure>
       <img class="shot" src="site/rtty.jpg" alt="The RTTY palette decoding a contest QSO with DeepRTTY and the classic decoder side by side" width="1600" height="763" loading="lazy">
-      <figcaption>DeepRTTY (left) and the classic decoder (right) on the same 20 m RTTY QSO.</figcaption>
+      <figcaption>DeepRTTY (DEC 1, left) and the classic decoder (DEC 2, right) on the same 20 m RTTY QSO.</figcaption>
     </figure>
   </div>
 </section>
@@ -227,14 +227,14 @@ footer img{height:24px;width:auto}
   <div class="wrap">
     <div class="text">
       <span class="tag">Its own FPGA bitstream</span>
-      <h2>24 slots, each band its own antenna and width</h2>
-      <p>Pavel Demin's receiver is enough to start. IonoSpotter can install its own agent and bitstream on the Red Pitaya from the web page: up to 24 slots, each with its own antenna input, frequency and rate from 48 to 384 kHz: enough for every band from 160 to 6 m on both antennas at once.</p>
+      <h2>12 bands on both antennas, or 16 on one</h2>
+      <p>Pavel Demin's receiver is enough to start. IonoSpotter can install its own agent and bitstream on the Red Pitaya from the web page: 24 slots, each with its own antenna input, frequency and rate from 48 to 384 kHz. A phased band takes two: up to 12 bands on both antennas, or 16 on one — every band from 160 to 6 m on both antennas fits.</p>
       <p>The board reports back: FPGA temperature, each input's ADC peak and clipping, the stream on each IP, FIFO overflows. A band nobody uses costs the board nothing.</p>
     </div>
     <figure>
       <img class="shot" src="site/fpga-slots.png" alt="The board's slots: two antennas, each band a slot on IN1 and IN2, paired for phasing" width="860" height="215" loading="lazy">
       <img class="shot" src="site/rp-monitor.jpg" alt="Red Pitaya monitor: FPGA temperature, uptime, ADC peaks, slots, network traffic" width="1572" height="520" loading="lazy">
-      <figcaption>Each band takes a slot on both inputs; the monitor keeps the board in sight.</figcaption>
+      <figcaption>A phased band takes a slot on each input; the monitor keeps the board in sight.</figcaption>
     </figure>
   </div>
 </section>
@@ -248,7 +248,7 @@ footer img{height:24px;width:auto}
     <div class="cards">
       <a class="card" href="https://github.com/ok1hra/ionospotter/releases/latest">
         <h3>Download</h3>
-        <p>The latest release: a signed AppImage and the installer for Debian and Ubuntu.</p>
+        <p>The latest release: a signed AppImage for x86_64 Linux. One command installs it with its libraries and service.</p>
       </a>
       <a class="card" href="https://github.com/ok1hra/ionospotter/blob/main/docs/MANUAL.md">
         <h3>Manual</h3>
