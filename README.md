@@ -910,6 +910,9 @@ Then forward 443 (and 80, for the certificate) instead of 8074. nginx needs
 
 ## The web page
 
+Every tab of the page, with screenshots from a live station:
+[`docs/MANUAL.md`](docs/MANUAL.md).
+
 `http://<host>:8074/` shows the skimmer: **Status** (radio, CPU, loss, the
 feed, every band with its newest stations, the feed policy, the learned gate
 and the `SKIM_*` switches), **Statistics** (seven days, one record a minute,
