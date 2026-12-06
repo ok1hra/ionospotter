@@ -245,6 +245,27 @@ visitor's words reach a query. What keeps it narrow, in layers:
   frequency, call, mode, SNR, speed, band, source, the message, Φ dB.
   Paths, the decoder's internals and the config stay with the manager;
   status.json's `db.path` is stripped for viewers (`*path` keys).
+- **The page's side** (2026-12-06): the field is checked as the helper
+  checks it (`callOk` in dbsearch.js) before anything is asked; what was
+  typed reaches only `URLSearchParams`, and every answer comes back
+  through `esc()` or `textContent` — the charts' tips too. The last
+  question kept for a reload (sessionStorage `skdbs`) passes the same
+  check, and a band, mode or time only if it is one of the form's own
+  options.
+
+## Compression
+
+`web.c` packs answers with gzip (2026-12-06; `gzip_body`, `serve_gzip`)
+when the client asks for it and the body is ≥ 1 kB: the data a viewer may
+see (status.json, stats.json, /api/spots and the other public GETs), the
+public database answers and the page's own files (packed once each, the
+manager's index.html apart from the others'). **Never a manager's
+endpoint** (/api/config, /api/log, /api/update, … and the database's
+manager-only questions): a compressed answer holding a secret beside text
+an attacker can put into it leaks the secret by its length (BREACH) — keep
+a new manager endpoint out of it. Every answer that may be packed carries
+`Vary: Accept-Encoding`. No brotli: browsers ask for it over HTTPS only,
+and a proxy in front (Caddy's `encode`) can add it there.
 
 ## Publishing it
 

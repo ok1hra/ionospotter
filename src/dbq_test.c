@@ -147,8 +147,9 @@ int main(int argc, char **argv) {
     check("refused: the manager's EVENTS from the public helper", has(a, "no such request"));
     g_free(a);
     a = ask(pub, "CALL call=OK1A3");
-    check("CALL: count, first and last, by band and mode, hours, recent",
-          has(a, "\"n\":10") && has(a, "\"by\":[[\"40m\"") && has(a, "\"hours\":") && has(a, "\"recent\":"));
+    check("CALL: count, first and last, by band and mode, hours, series, recent",
+          has(a, "\"n\":10") && has(a, "\"by\":[[\"40m\"") && has(a, "\"hours\":") && has(a, "\"recent\":") &&
+          has(a, "\"series_s\":") && has(a, "\"series\":[["));
     g_free(a);
     char *sl = g_strdup_printf("STATS from=%" G_GINT64_FORMAT " group=day", now - 86400 * 2);
     a = ask(pub, sl);

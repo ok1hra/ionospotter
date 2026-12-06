@@ -95,9 +95,12 @@ const SkMap = (() => {
     for (const k of ['borders', 'prefixes']) { if (k in store.heatKeep) store[k] = store.heatKeep[k]; delete store.heatKeep[k]; }
     if (store.heat) { store.dots = false; store.heatKeep.dots = true; }   // DOTS came with v3
   }
-  store.v = 3;
-  const opt = { grayline: true, borders: true, prefixes: true, lines: true, dots: true, calls: false, db: false, zoom: 0, heat: false,
-                voacap: false, voaBand: '', voaHour: null, ...store };   // a new viewer: no calls, no SNR, no heat (Dan, 2026-11-27)
+  // v4: CALLS on by default (Dan, 2026-12-06) — a map kept with the old
+  // default (calls off) gets them once
+  if (!(store.v >= 4)) store.calls = true;
+  store.v = 4;
+  const opt = { grayline: true, borders: true, prefixes: true, lines: true, dots: true, calls: true, db: false, zoom: 0, heat: false,
+                voacap: false, voaBand: '', voaHour: null, ...store };   // a new viewer: calls, no SNR, no heat (Dan, 2026-11-27; calls 2026-12-06)
   // HEAT hides the spots' layers (and the grayline) and keeps what they were,
   // to give them back when it goes off; borders and DXCC stay as they are
   const LAYERS = ['grayline', 'borders', 'prefixes', 'lines', 'dots', 'calls', 'db'];

@@ -496,6 +496,50 @@ const Charts = (() => {
     hit.addEventListener('pointerleave', () => { tt.hide(); syncOff(); });
   }
 
+  // ---- stacked columns: few buckets (a young spot database's hours, a
+  // month's days) — an area between two or three points says nothing ------------------
+  // layers as area()'s; each bucket a column ≤ 24 px, the parts 2 px apart,
+  // the top one rounded 4 px; the tip and the crosshair as area()'s.
+  function columns(box, x, layers, total, fmtV, totalName) {
+    const { svg, W, H } = frame(box, 180);
+    const yMax = niceMax(Math.max(0, ...total.filter((v) => v != null)));
+    const a = axes(svg, W, H, x, yMax, ML, MR, true);
+    night(svg, a.l, a.t, a.pw, a.ph, x);
+    const n = x.t.length, bw = a.pw / n, cw = Math.max(2, Math.min(24, bw * 0.72));
+    const px = (i) => a.l + (i + 0.5) * bw, hy = (v) => (a.ph * Math.min(v, yMax)) / yMax;
+    const base = a.t + a.ph;
+    for (let i = 0; i < n; i++) {
+      if (!total[i]) continue;
+      const parts = layers.map((l) => ({ v: l.values[i] || 0, color: l.color })).filter((p) => p.v > 0);
+      let y = base;
+      parts.forEach((p, k) => {
+        const h = hy(p.v), top = k === parts.length - 1, gap = top ? 0 : 2;
+        const x0 = px(i) - cw / 2, y1 = y - h, hh = Math.max(0.5, h - gap);
+        if (top) {
+          const r = Math.min(4, cw / 2, hh);
+          el('path', { d: `M${x0},${y}V${y1 + r}Q${x0},${y1} ${x0 + r},${y1}H${x0 + cw - r}Q${x0 + cw},${y1} ${x0 + cw},${y1 + r}V${y}Z`,
+                       fill: p.color }, svg);
+        } else {
+          el('rect', { x: x0, y: y1 + gap, width: cw, height: hh, fill: p.color }, svg);
+        }
+        y = y1;
+      });
+    }
+    crossLine(box, svg, a.t, a.t + a.ph, (i) => Math.round(px(i)) + 0.5);
+    const tt = tip(box);
+    const hit = el('rect', { x: a.l, y: a.t, width: a.pw, height: a.ph, fill: 'transparent' }, svg);
+    hit.addEventListener('pointermove', (e) => {
+      const r = svg.getBoundingClientRect();
+      const mx = ((e.clientX - r.left) * W) / r.width;
+      const i = Math.min(n - 1, Math.max(0, Math.floor(((mx - a.l) * n) / a.pw)));
+      syncAt(i);
+      const rows = [{ value: total[i] == null ? 'no data' : fmtV(total[i]), label: totalName }];
+      for (const l of [...layers].reverse()) if (l.values[i]) rows.push({ value: fmtV(l.values[i]), label: l.name, color: l.color });
+      tt.show((px(i) * r.width) / W, ((base - hy(total[i] || 0)) * r.height) / H, x.label(i), rows);
+    });
+    hit.addEventListener('pointerleave', () => { tt.hide(); syncOff(); });
+  }
+
   // ---- one quantity as a line on its own scale (not from zero) ---------------------
   let rampN = 0;
   function rampAt(ramp, v) {                       // the colour at v, mixed between the stops
@@ -658,6 +702,6 @@ const Charts = (() => {
     hit.addEventListener('pointerleave', () => { tt.hide(); syncOff(); });
   }
 
-  return { mirror, heat, area, line, lines, seriesColor,
+  return { mirror, heat, area, columns, line, lines, seriesColor,
            setNight(on) { nightOn = !!on; } };
 })();

@@ -594,7 +594,7 @@ ionospotter_hub_test = executable('ionospotter-hub-test',
   ['src/hub_test.c', 'src/headless/hub.c', 'src/headless/config.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', 'src/headless/web.c',
    'src/headless/visitors.c', 'src/headless/manager.c'],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : engine_deps + [soup_dep, crypto_dep],
+  dependencies : engine_deps + [soup_dep, crypto_dep, zlib_dep],
 )
 test('hub', ionospotter_hub_test, timeout : 60)
 
@@ -799,7 +799,7 @@ test('cpu-ctl', ionospotter_cpu_ctl_test, timeout : 30)
 ionospotter_visitors_test = executable('ionospotter-visitors-test',
   ['src/visitors_test.c', 'src/headless/visitors.c', 'src/headless/web.c', 'src/headless/manager.c'],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : engine_deps + [soup_dep, crypto_dep],
+  dependencies : engine_deps + [soup_dep, crypto_dep, zlib_dep],
 )
 test('visitors', ionospotter_visitors_test, timeout : 60)
 

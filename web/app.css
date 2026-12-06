@@ -215,6 +215,17 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .chart svg { display: block; width: 100%; overflow: visible; }
 .chart svg text { font-family: 'RC', sans-serif; }
 .chart.loading { opacity: .5; }
+/* the statistics on their way (app.js stLoad): bytes in, or a sweep while
+   their length is unknown */
+.st-load { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; font-size: 13px; color: var(--mut); }
+.st-load[hidden] { display: none; }
+.st-load-bar { position: relative; flex: 0 1 320px; height: 6px; background: var(--ln); overflow: hidden; }
+.st-load-bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--hot); transition: width .2s linear; }
+.st-load.busy .st-load-bar i { width: 30%; animation: st-sweep 1.2s ease-in-out infinite; }
+.st-load.err { color: var(--bad); }
+.st-load.err .st-load-bar { display: none; }
+@keyframes st-sweep { 0% { left: -30%; } 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .st-load.busy .st-load-bar i { animation: none; width: 100%; opacity: .5; } }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 6px; font-size: 12px; color: var(--mut); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
@@ -657,7 +668,7 @@ button:disabled { opacity: .45; cursor: default; }
 #signin form { background: var(--panel); border: 1px solid var(--ln2); padding: 22px 24px; width: 100%;
                max-width: 420px; }
 #signin .signin-logo { display: block; height: 40px; width: auto; max-width: 100%; margin: 0 auto 16px; }
-#signin h2 { margin: 0 0 6px; font-size: 18px; letter-spacing: .04em; }
+#signin h2 { margin: 26px 0 6px; font-size: 18px; letter-spacing: .04em; }
 #signin .signin-row { display: flex; gap: 8px; margin: 14px 0 6px; }
 #signin input { flex: 1; min-width: 0; font: inherit; font-size: 20px; letter-spacing: .08em; padding: 6px 10px;
                 background: var(--deep); color: var(--fg); border: 1px solid var(--ln2); text-transform: uppercase; }
@@ -679,6 +690,45 @@ button:disabled { opacity: .45; cursor: default; }
 #overlay > div { background: var(--panel); border: 1px solid var(--ln2); padding: 18px 22px; max-width: 90vw; }
 #overlay p { margin: 6px 0 0; }
 @media (max-width: 760px) { .pair { grid-template-columns: 1fr; } .strip { display: none; } }
+/* a phone: the page no wider than the screen (Dan, 2026-12-06 — the page
+   was 718 px on a 390-px phone, so it opened zoomed out or panned aside).
+   The tabs scroll sideways in their own row, the title wraps, the ladder
+   narrows and — still too wide — scrolls in its own box (its heat map with
+   it: the canvas sits in .st-side) */
+nav { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+nav::-webkit-scrollbar { display: none; }
+nav > * { flex: none; }
+.title { flex-wrap: wrap; min-width: 0; }
+.title .feed-address { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 760px) {
+  header { gap: 0 14px; padding: 0 10px; }
+  .title { flex: 1 1 0; }                         /* beside the icon, not under it */
+  .sum-box { overflow-x: auto; }
+  .sum-t td { padding: 3px 6px; white-space: normal; }
+  .sum-t td.m, .sum-t td:nth-child(n+3) { white-space: nowrap; }
+  nav { flex-basis: 100%; }
+  nav button { padding: 10px 10px; }
+  .st-side { overflow-x: auto; padding: 12px 10px; }
+  .pad { padding-left: 10px; padding-right: 10px; }
+}
+@media (max-width: 560px) {
+  .ladder td { padding: 4px 3px; }
+  .ladder td.n { width: 30px; font-size: 12px; }
+  .ladder td.b { font-size: 14px; width: 34px; }
+  .ladder td.bar { min-width: 26px; }
+  .ladder th.hm, .ladder td.hm { width: 19px; }
+  .ladder th.hm { font-size: 10px; }
+  .ladder th.hm button svg { width: 13px; height: 13px; }
+  .ladder td.n .all { display: block; font-size: 10px; line-height: 1; }
+  .phase-verdict { overflow-x: auto; }
+  .wf-grp { max-width: 100%; padding-left: 0; border-left: 0; }
+  .wf-grp-c { max-width: 100%; }
+  .wf-listen { flex-wrap: wrap; max-width: 100%; }
+  .sum-t { width: auto; min-width: 100%; }
+  .ladder td.w { white-space: normal; font-size: 11px; line-height: 1.15; min-width: 40px; }
+  .ladder .hm-pad { width: 6px; }
+  .ladder tr.head-row th { padding: 2px 3px 4px; letter-spacing: .04em; }
+}
 @media (max-width: 600px) {
   .tile.hero { grid-column: 1 / -1; }
   .tile .v { font-size: 18px; }
@@ -1490,19 +1540,54 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .bands-edit tr.flash td { background: rgba(242,179,61,.18); transition: background .4s; }
 
 /* the spot database's search (dbsearch.js) */
-.dbs { margin-top: 6px; }
-.dbs-bar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
-.dbs-q { display: flex; gap: 8px; align-items: center; font-weight: 600; }
-.dbs-q input { width: 16em; text-transform: uppercase; }
-.dbs-count { color: var(--mut); font-size: 13px; }
-.dbs-count b { color: var(--fg); font-weight: 600; }
 .dbs-rh { display: flex; gap: 12px; align-items: baseline; margin: 8px 0 4px; }
 .dbs-t td.l a.nocq { font-style: italic; }
 .dbs-t tr.dbs-pick { cursor: pointer; }
 .dbs-t tr.dbs-pick:hover td { background: rgba(127, 127, 127, .08); }
-.dbs-callbox { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--ln); border-radius: 6px; }
-.dbs-callh { margin-bottom: 6px; }
-.dbs-hours { display: flex; align-items: flex-end; gap: 2px; height: 40px; }
+/* the search (Dan, 2026-12-06): one low line over the DX cluster on a
+   lighter ground, set apart from the rest; the same form at the top of its
+   results' panel (#tab-search), which has the room for a call's charts */
+.dbs { background: rgba(255,255,255,.035); border-top: 1px solid var(--ln); border-bottom: 1px solid var(--ln); }
+.dbs-bar { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 6px 18px; font-size: 13px; }
+.dbs-q { color: var(--mut); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+.dbs-in { position: relative; display: inline-flex; align-items: center; }
+.dbs-in input { width: 12em; padding: 3px 24px 3px 7px; font: inherit; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; }
+.dbs-in input::placeholder { text-transform: none; letter-spacing: 0; }
+.dbs-in input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.dbs-x { position: absolute; right: 2px; width: 20px; height: 20px; padding: 0; border: 0; background: transparent;
+  color: var(--mut); font-size: 17px; line-height: 1; cursor: pointer; }
+.dbs-x:hover, .dbs-x:focus-visible { color: var(--fg); }
+.dbs-x[hidden] { display: none; }
+.dbs-bar select { font-size: 13px; padding: 2px 4px; }
+.dbs-bar .dbs-go { padding: 3px 14px; background: var(--hot); border: 1px solid var(--hot); color: var(--hot-ink); font-weight: 700; cursor: pointer; }
+.dbs-count { color: var(--mut); font-size: 12px; }
+.dbs-count b { color: var(--fg); font-weight: 600; }
+.dbs-msg { color: var(--mut); font-size: 12px; }
+.dbs-page { border-top: 0; }
+.dbs-page .dbs-q { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }   /* the panel's head says it */
+.dbs-page .dbs-bar { padding: 10px 18px; }
+.dbs-page .dbs-in input { width: 16em; font-size: 16px; }
+.srch-head { display: flex; align-items: center; gap: 14px; padding: 12px 18px 6px; }
+.srch-head h2 { margin: 0; }
+.srch-back { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 13px; letter-spacing: .08em;
+  text-transform: uppercase; padding: 3px 10px 3px 6px; cursor: pointer; }
+.srch-body { padding-top: 10px; }
+.srch-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.srch-charts .srch-wide { grid-column: 1 / -1; }
+.srch-charts h3 { margin: 0 0 6px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--mut); font-weight: 700; }
+.srch-charts h3 .mut { text-transform: none; letter-spacing: .02em; font-weight: 400; }
+.dbs-calls { margin: 0 0 12px; line-height: 1.9; }
+.dbs-calls a { font-weight: 700; margin-left: 8px; }
+.dbs-calls a + .mut { font-size: 11px; margin-left: 3px; }
+@media (max-width: 760px) {
+  .srch-charts { grid-template-columns: 1fr; }
+  .dbs-bar { padding: 6px 10px; }
+  .dbs-count { flex-basis: 100%; }
+  .srch-head { padding: 10px 10px 4px; }
+}
+.dbs-callbox { margin: 0 0 8px; }
+.dbs-callh { margin-bottom: 10px; font-size: 16px; }
+.dbs-hours { display: flex; align-items: flex-end; gap: 2px; height: 90px; }
 .dbs-hours i { flex: 1; background: var(--accent); min-height: 1px; opacity: .8; }
 .dbs-hl { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; }
 .dbs-diff { white-space: pre-wrap; font-size: 12px; max-height: 18em; overflow: auto; }

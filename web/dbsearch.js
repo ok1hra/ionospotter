@@ -2,13 +2,19 @@
 // search field on Status with the spots and calls kept, the results and a
 // call's history; for a manager a spot's context (what the decoder knew,
 // the config then, the events around it); Statistics → The spot database.
+// Since 2026-12-06 (Dan) the field is one low line over the DX cluster and
+// the results open in a panel of their own (#tab-search, the browser's Back
+// closes it) with the call's charts — the form moves into the panel with
+// them, so there is one field, one state. What is typed reaches nothing but
+// URLSearchParams after the same check the helper makes (callOk), and
+// comes back to the page only through esc()/textContent.
 // Everything comes from GET /api/db/* — the server asks its sandboxed
 // helper; nothing here is SQL. Plain JS, uses app.js's $, esc, fmt,
 // fmtKhz, getJSON and status.
 'use strict';
 
 const Dbs = (() => {
-  const S = { q: null, rows: [], more: false, busy: false, counted: '', countAt: 0, info: null, infoAt: 0 };
+  const S = { q: null, rows: [], more: false, busy: false, counted: '', countAt: 0, info: null, infoAt: 0, call: null };
   const manager = () => !!document.getElementById('hdr-update');   // the manager's page has the update badge
   const COLS = ['id', 't', 'call', 'hz', 'band', 'mode', 'snr', 'speed', 'src', 'flags', 'phase_db', 'phase_a_db',
                 'ab_db', 'share_a', 'msg'];
@@ -80,6 +86,8 @@ const Dbs = (() => {
     if (!callOk(call)) { msg.textContent = 'a call: letters, digits, / and one * at its end'; return; }
     if (S.busy) return;
     S.busy = true;
+    if (!next) open();
+    keep();
     msg.textContent = 'searching…';
     const extra = { limit: manager() ? 200 : 100 };
     if (next && S.rows.length) {
@@ -93,8 +101,11 @@ const Dbs = (() => {
       S.more = j.more;
       msg.textContent = '';
       draw();
-      // a whole call: its history beside the list
-      if (!next && call && !call.endsWith('*')) callBox(call); else $('#dbs-callbox').hidden = true;
+      // a whole call: its history and charts over the list; a prefix or
+      // nothing typed: the calls found, each a click away
+      if (!next && call && !call.endsWith('*')) { callBox(call); $('#dbs-calls').hidden = true; }
+      else if (!next) { $('#dbs-callbox').hidden = true; S.call = null; callsBox(); }
+      else callsBox();
     } catch (e) {
       msg.textContent = e.message;
     } finally {
@@ -105,6 +116,7 @@ const Dbs = (() => {
   function draw() {
     const box = $('#dbs-res');
     box.hidden = false;
+    $('#srch-empty').hidden = true;
     const mgr = manager();
     const phased = S.rows.some((r) => col(r, 'phase_db') !== null);
     const head = '<tr><th class="l">UTC</th><th>kHz</th><th class="l">call</th><th class="l">mode</th>' +
@@ -138,18 +150,125 @@ const Dbs = (() => {
     for (const [h, n] of j.hours || []) hours[h] = n;
     const top = Math.max(1, ...hours);
     const bars = hours.map((n, h) => `<i style="height:${Math.round(100 * n / top)}%" title="${String(h).padStart(2, '0')} UTC: ${fmt(n)}"></i>`).join('');
+    const days = Array.isArray(j.series) ? j.series : [];
+    const hourly = j.series_s === 3600;
     const by = (j.by || []).map(([band, mode, n, snr, phi, last]) =>
       `<tr><td class="l">${esc(band || '–')}</td><td class="l">${esc(mode)}</td><td>${fmt(n)}</td>` +
       `<td>${snr == null ? '–' : fmt(snr, 0)}</td><td>${phi == null ? '–' : fmt(phi, 1)}</td><td class="l">${esc(when(last))}</td></tr>`).join('');
     box.innerHTML = `<div class="dbs-callh"><b>${esc(j.call)}</b> · ${fmt(j.n)} spot${j.n === 1 ? '' : 's'} · ` +
       `first ${esc(when(j.first_t))} · last ${esc(when(j.last_t))} UTC</div>` +
-      `<div class="dbs-hours" title="when it was heard: the hours of the day, UTC">${bars}</div>` +
-      '<div class="dbs-hl mut"><span>00</span><span>06</span><span>12</span><span>18</span><span>24 UTC</span></div>' +
-      `<table class="grid"><tr><th class="l">band</th><th class="l">mode</th><th>spots</th><th>SNR</th><th>Φ dB</th><th class="l">last UTC</th></tr>${by}</table>` +
+      '<div class="srch-charts">' +
+      (days.length ? `<div class="chart-card srch-wide"><h3>Spots ${hourly ? 'an hour' : 'a day'}, by band <span class="mut" id="srch-days-sub"></span></h3>` +
+        '<div class="legend" id="srch-days-leg"></div><div class="chart" id="srch-days"></div></div>' +
+        `<div class="chart-card srch-wide"><h3>SNR <span class="mut">— the ${hourly ? 'hour' : 'day'}'s mean, every band</span></h3>` +
+        '<div class="chart" id="srch-snr"></div></div>' : '') +
+      '<div class="chart-card"><h3>When it is heard <span class="mut">— the hours of the day, UTC</span></h3>' +
+      `<div class="dbs-hours">${bars}</div>` +
+      '<div class="dbs-hl mut"><span>00</span><span>06</span><span>12</span><span>18</span><span>24 UTC</span></div></div>' +
+      '<div class="chart-card"><h3>By band and mode</h3>' +
+      `<div class="wrap"><table class="grid"><tr><th class="l">band</th><th class="l">mode</th><th>spots</th><th>SNR</th><th>Φ dB</th><th class="l">last UTC</th></tr>${by}</table></div></div>` +
+      '</div>' +
       (manager() && status && status.db && status.db.candidates !== undefined
         ? `<p><a href="#" class="dbs-cand" data-call="${esc(j.call)}">what was read of it but not spotted</a></p>` : '');
     box.hidden = false;
+    S.call = { days, step: hourly ? 3600 : 86400 };
+    drawCharts();
   }
+
+  // ---- the call's charts (Charts, as Statistics draws them) ------------------------------
+  // series: [[t, band, spots, mean SNR]] oldest first, an hour a bucket
+  // (the call's spots within a week: a young database) or a UTC day — a
+  // week once the days span over 400; up to 90 buckets as columns, more as
+  // an area. The band's colour is Statistics' (its place in this
+  // spotter's bands, else after them).
+  function drawCharts() {
+    if (!S.call || typeof Charts === 'undefined' || tab !== 'search') return;
+    const days = S.call.days, boxD = $('#srch-days'), boxS = $('#srch-snr');
+    if (!days.length || !boxD || !boxS) return;
+    const t0 = days[0][0], t1 = days[days.length - 1][0];
+    const step = S.call.step === 3600 ? 3600 : (t1 - t0) / 86400 > 400 ? 7 * 86400 : 86400;
+    const n = Math.floor((t1 - t0) / step) + 1;
+    const known = status && status.bands ? [...new Set(status.bands.map((b) => b.band))] : [];
+    const bands = [...new Set(days.map((d) => d[1] || '–'))]
+      .sort((a, b) => (known.indexOf(a) < 0 ? 99 : known.indexOf(a)) - (known.indexOf(b) < 0 ? 99 : known.indexOf(b)));
+    const per = new Map(bands.map((b) => [b, new Array(n).fill(0)]));
+    const total = new Array(n).fill(0), snrS = new Array(n).fill(0), snrN = new Array(n).fill(0);
+    for (const [t, band, cnt, snr] of days) {
+      const i = Math.min(n - 1, Math.floor((t - t0) / step));
+      per.get(band || '–')[i] += cnt;
+      total[i] += cnt;
+      if (snr != null) { snrS[i] += snr * cnt; snrN[i] += cnt; }
+    }
+    const date = (t) => new Date(t * 1000).toISOString().slice(0, 10);
+    const hour = (t) => `${new Date(t * 1000).toISOString().slice(0, 13).replace('T', ' ')}:00 UTC`;
+    const x = { t: Array.from({ length: n }, (_, i) => t0 + i * step), step, spanH: Math.max(25, (n * step) / 3600),
+                label: (i) => (step > 86400 ? `the week from ${date(t0 + i * step)}` : step < 86400 ? hour(t0 + i * step)
+                  : date(t0 + i * step)) };
+    const color = (b) => Charts.seriesColor(known.indexOf(b) < 0 ? known.length + bands.indexOf(b) : known.indexOf(b));
+    const layers = bands.map((b) => ({ name: b, color: color(b), values: per.get(b) }));
+    $('#srch-days-sub').textContent = step > 86400 ? '— a week a column' : step < 86400 ? '— UTC; a week of history or less, so by the hour' : '';
+    $('#srch-days-leg').replaceChildren(...layers.map((l) => {
+      const sp = document.createElement('span'), i = document.createElement('i');
+      i.style.background = l.color;
+      sp.append(i, document.createTextNode(l.name));
+      return sp;
+    }));
+    const what = step > 86400 ? 'spots that week' : step < 86400 ? 'spots that hour' : 'spots that day';
+    (n <= 90 ? Charts.columns : Charts.area)(boxD, x, layers, total, (v) => fmt(v), what);
+    Charts.line(boxS, x, snrS.map((v, i) => (snrN[i] ? v / snrN[i] : null)),
+      { name: 'SNR, the mean', color: getComputedStyle(document.documentElement).getPropertyValue('--hot').trim(),
+        fmtV: (v) => `${fmt(v, 1)} dB`, fmtTick: (v) => `${fmt(v)} dB`, height: 120, minSpan: 20 });
+  }
+
+  // a prefix (or nothing typed): the calls in the results, the most spots first
+  function callsBox() {
+    const box = $('#dbs-calls');
+    const cnt = new Map();
+    for (const r of S.rows) cnt.set(col(r, 'call'), (cnt.get(col(r, 'call')) || 0) + 1);
+    if (cnt.size < 2) { box.hidden = true; return; }
+    const list = [...cnt].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 60);
+    box.innerHTML = `<span class="mut">${fmt(cnt.size)} call${cnt.size === 1 ? '' : 's'} in these spots:</span> ` +
+      list.map(([c, k]) => `<a href="#" class="dbs-c">${esc(c)}</a><span class="mut">${fmt(k)}</span>`).join(' ');
+    box.hidden = false;
+  }
+
+  // ---- the panel ------------------------------------------------------------------------
+  // The form moves with the results: one field, whichever page it is on.
+  // Opened from the page, it is a step in the browser's history: Back (or
+  // the panel's own back) returns to the page.
+  function open() {
+    if (tab === 'search') return;
+    try { history.pushState({ sk: 'search' }, ''); } catch (e) { /* a sandboxed frame */ }
+    show('search');
+  }
+  function back() {
+    if (history.state && history.state.sk === 'search') history.back(); else show('status');
+  }
+  function place(inPanel) {
+    const f = $('#dbs-form'), to = $(inPanel ? '#srch-home' : '#dbs-home');
+    if (f && to && f.parentElement !== to) to.appendChild(f);
+  }
+  // the last question, for a reload of the panel (this browser tab only);
+  // read back only through the same checks a typed one passes
+  function keep() {
+    const q = { call: clean($('#dbs-call').value), band: $('#dbs-band').value, mode: $('#dbs-mode').value, when: $('#dbs-when').value };
+    try { sessionStorage.setItem('skdbs', JSON.stringify(q)); } catch (e) { /* private window */ }
+  }
+  function restore() {
+    let q = null;
+    try { q = JSON.parse(sessionStorage.getItem('skdbs') || 'null'); } catch (e) { q = null; }
+    if (!q || typeof q !== 'object') return false;
+    const call = typeof q.call === 'string' ? clean(q.call).slice(0, 16) : '';
+    if (!callOk(call)) return false;
+    $('#dbs-call').value = call;
+    for (const [id, v] of [['#dbs-band', q.band], ['#dbs-mode', q.mode], ['#dbs-when', q.when]]) {
+      const sel = $(id);
+      if (typeof v === 'string' && [...sel.options].some((o) => o.value === v)) sel.value = v;
+    }
+    clearShow();
+    return true;
+  }
+  const clearShow = () => { $('#dbs-clear').hidden = !$('#dbs-call').value; };
 
   // ---- a spot's context (the manager) ---------------------------------------------------
   async function spotBox(id) {
@@ -310,7 +429,11 @@ const Dbs = (() => {
     if (!box) return;
     const on = !!(status && status.db && status.db.search);
     box.hidden = !on;
-    if (!on) return;
+    if (!on) {
+      if (tab === 'search' && status) show('status');   // no database (any more): nothing to show there
+      return;
+    }
+    if (S.pending) { S.pending = false; if (tab === 'search') search(false); }
     bandsFill();
     counts();
   }
@@ -320,13 +443,46 @@ const Dbs = (() => {
     $('#dbs-form').addEventListener('submit', (e) => { e.preventDefault(); search(false); });
     $('#dbs-more').addEventListener('click', () => search(true));
     $('#dbs-csv').addEventListener('click', csv);
-    $('#dbs-close').addEventListener('click', () => { $('#dbs-res').hidden = true; $('#dbs-callbox').hidden = true; S.rows = []; });
+    $('#dbs-call').addEventListener('input', clearShow);
+    $('#dbs-clear').addEventListener('click', () => {
+      $('#dbs-call').value = '';
+      $('#dbs-msg').textContent = '';
+      clearShow();
+      $('#dbs-call').focus();
+    });
+    $('#srch-back').addEventListener('click', back);
+    $('#dbs-calls').addEventListener('click', (e) => {
+      const a = e.target.closest('a.dbs-c');
+      if (!a) return;
+      e.preventDefault();
+      $('#dbs-call').value = a.textContent;
+      clearShow();
+      search(false);
+    });
+    window.addEventListener('popstate', (e) => {
+      if (tab === 'search' && !(e.state && e.state.sk === 'search')) show('status');
+    });
+    let rs = 0;
+    window.addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(drawCharts, 200); });
+    tabs.search = {
+      enter() {
+        place(true);
+        // a reload on the panel: the last question again; else the field
+        if (!S.rows.length && restore()) {
+          if (status && status.db && status.db.search) search(false); else S.pending = true;   // after the first status
+        } else if (!S.rows.length) $('#dbs-call').focus();
+        drawCharts();
+      },
+      leave() { place(false); },
+    };
+    if (tab === 'search') tabs.search.enter();
     for (const id of ['#dbs-band', '#dbs-mode', '#dbs-when']) $(id).addEventListener('change', () => counts());
     $('#dbs-t').addEventListener('click', (e) => {
       const a = e.target.closest('a.dbs-c');
       if (a) {
         e.preventDefault();
         $('#dbs-call').value = a.textContent;
+        clearShow();
         search(false);
         return;
       }

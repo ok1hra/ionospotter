@@ -636,6 +636,24 @@ static void v_search(const Req *r) {
 }
 
 /* a call's history: every spot of it, live and packed, summed up here */
+/* CALL's series: one bucket's bands as [t, band, spots, mean SNR], at most
+ * DAY_MAX entries in all (a call heard every day for years on 10 bands
+ * stays under the 2-MB answer); a bucket is an hour while the call's spots
+ * span a week at most, else a UTC day */
+#define DAY_BANDS 32
+#define DAY_MAX   20000
+typedef struct { int64_t band, n, snr_n; double snr; } DayAgg;
+static void day_flush(Buf *b, int64_t day, int64_t step, const DayAgg *dg, size_t nd, size_t *out) {
+  for (size_t k = 0; k < nd && *out < DAY_MAX; k++, (*out)++) {
+    b_str(b, *out ? ",[" : "[");
+    b_fmt(b, "%lld,", (long long)(day * step));
+    b_jstr(b, name_of(0, dg[k].band));
+    b_fmt(b, ",%lld,", (long long)dg[k].n);
+    if (dg[k].snr_n) { b_fmt(b, "%.3g", dg[k].snr / dg[k].snr_n); } else { b_str(b, "null"); }
+    b_str(b, "]");
+  }
+}
+
 static void v_call(const Req *r) {
   const char *call = get(r, "call");
   char lo[24], hi[24];
@@ -716,6 +734,36 @@ static void v_call(const Req *r) {
     if (!hours[h]) { continue; }
     b_fmt(&b, "%s[%d,%lld]", first ? "" : ",", h, (long long)hours[h]);
     first = 0;
+  }
+  /* a bucket × band, oldest first: spots and their mean SNR — the page's
+   * charts of a call over time (Dan, 2026-12-06); a.v is newest first. An
+   * hour a bucket over a week at most (a young database, a call heard
+   * once), else a UTC day */
+  const int64_t step = a.n && a.v[0].r.t - a.v[a.n - 1].r.t <= 7 * 86400 ? 3600 : 86400;
+  b_fmt(&b, "],\"series_s\":%lld,\"series\":[", (long long)step);
+  {
+    DayAgg dg[DAY_BANDS];
+    size_t nd = 0, out = 0;
+    int64_t day = INT64_MIN;
+    for (size_t i = a.n; i-- > 0;) {
+      const Row *x = &a.v[i];
+      const int64_t d = x->r.t / step;
+      if (d != day) {
+        day_flush(&b, day, step, dg, nd, &out);
+        day = d;
+        nd = 0;
+      }
+      size_t k = 0;
+      while (k < nd && dg[k].band != x->band) { k++; }
+      if (k == nd) {
+        if (nd == DAY_BANDS) { continue; }
+        memset(&dg[nd], 0, sizeof(dg[nd]));
+        dg[nd++].band = x->band;
+      }
+      dg[k].n++;
+      if (x->r.snr != SKIM_PACK_NULL) { dg[k].snr += x->r.snr / 10.0; dg[k].snr_n++; }
+    }
+    day_flush(&b, day, step, dg, nd, &out);
   }
   b_str(&b, "],\"cols\":[" SPOT_COLS "],\"recent\":[");
   for (size_t i = 0; i < a.n && i < 20; i++) {

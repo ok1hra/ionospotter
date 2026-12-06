@@ -50,7 +50,9 @@ function fmtKhz(khz, d = 1, sep = '\u00a0') {
   return `${i.replace(/\B(?=(\d{3})+(?!\d))/g, sep)}${f !== undefined ? `.${f}` : ''}`;
 }
 
-async function getJSON(url) {
+// progress(got, total): the bytes read so far and the body's length, both
+// unpacked (0 = unknown) — for a big answer on a slow link
+async function getJSON(url, progress) {
   const r = await fetch(url, { cache: 'no-store' });
   if (r.status === 401 && url !== 'api/visitor') {           // a visitor from outside: sign in first
     visitor.need = true;
@@ -64,7 +66,24 @@ async function getJSON(url) {
     if (j.error === 'seat') { accessShow(j); throw new Error('no seat'); }
   }
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-  return r.json();
+  if (!progress || !r.body || !r.body.getReader) return r.json();
+  // packed (gzip): the body's length unpacked is the server's X-Sk-Length
+  const total = Number(r.headers.get('X-Sk-Length')) ||
+    (r.headers.get('Content-Encoding') ? 0 : Number(r.headers.get('Content-Length')) || 0);
+  const rd = r.body.getReader(), parts = [];
+  let got = 0;
+  progress(0, total);
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    progress(got, total);
+  }
+  const all = new Uint8Array(got);
+  let o = 0;
+  for (const p of parts) { all.set(p, o); o += p.length; }
+  return JSON.parse(new TextDecoder().decode(all));
 }
 
 // ---- visitors from outside the LAN sign in with their call (visitors.h) ----------
@@ -2251,6 +2270,47 @@ on('#stats-wspr-note', 'click', (e) => {
   renderStatsWspr();
 });
 
+// Statistics load for a while on a slow link (a range's stats.json is up to
+// ~1 MB, the slider's history as much again) — a bar under the range says
+// what is coming and how far it got (Dan, 2026-12-06: "uživatel neví, co se
+// děje"). Every load in flight adds its bytes; the bar goes once all are in.
+const stLoad = { jobs: new Map(), n: 0, err: '' };
+function stLoadDraw() {
+  const box = $('#stats-load');
+  if (!box) return;
+  const jobs = [...stLoad.jobs.values()];
+  if (!jobs.length) {
+    box.hidden = !stLoad.err;
+    box.classList.toggle('err', !!stLoad.err);
+    $('#stats-load-txt').textContent = stLoad.err;
+    return;
+  }
+  let got = 0, total = 0, known = true;
+  for (const j of jobs) { got += j.got; total += j.total; if (!j.total) known = false; }
+  const kb = (v) => fmt(Math.round(v / 1024));
+  box.hidden = false;
+  box.classList.remove('err');
+  box.classList.toggle('busy', !known);
+  const pct = known && total ? Math.min(100, (100 * got) / total) : 0;
+  box.querySelector('i').style.width = known ? `${pct.toFixed(1)}%` : '';
+  box.setAttribute('aria-valuenow', known ? String(Math.round(pct)) : '');
+  $('#stats-load-txt').textContent = 'Loading the statistics… ' +
+    (known && total ? `${Math.round(pct)} % · ${kb(got)} of ${kb(total)} kB` : got ? `${kb(got)} kB` : 'asking the spotter');
+}
+// getJSON with its bytes on the bar
+function stGet(url) {
+  const id = ++stLoad.n;
+  stLoad.jobs.set(id, { got: 0, total: 0 });
+  stLoad.err = '';
+  stLoadDraw();
+  return getJSON(url, (got, total) => { stLoad.jobs.set(id, { got, total }); stLoadDraw(); })
+    .catch((e) => {
+      if (!/sign in|no seat/.test(e.message)) stLoad.err = 'The statistics did not load — the next try in 30 s.';
+      throw e;
+    })
+    .finally(() => { stLoad.jobs.delete(id); stLoadDraw(); });
+}
+
 tabs.stats = {
   enter() { this.refresh(true); },
   async refresh(force) {
@@ -2259,7 +2319,12 @@ tabs.stats = {
     // history moves by the minute: refetch at most every 30 s
     if (!force && (stats.end || Date.now() - stats.at < 30000)) return;   // a past window stays
     ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp'].forEach((id) => $(id).classList.add('loading'));
-    stats.data = await getJSON(`stats.json?hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
+    stats.at = Date.now();                     // a failed load is tried again in 30 s, not at every status
+    try {
+      stats.data = await stGet(`stats.json?hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
+    } catch (e) {
+      return;
+    }
     stats.at = Date.now();
     renderStats();
     fetchLoss(force);
@@ -2292,7 +2357,7 @@ function renderTimebar(d) {
   const key = `${maxOff + stats.hours}`;
   if ((over.key !== key || Date.now() - over.at > 300000) && !over.busy) {
     over.busy = true;
-    getJSON(`stats.json?hours=${Math.min(17520, maxOff + stats.hours)}`)
+    stGet(`stats.json?hours=${Math.min(17520, maxOff + stats.hours)}`)
       .then((o) => { over.data = o; over.key = key; over.at = Date.now(); drawOver(); })
       .catch(() => {})
       .finally(() => { over.busy = false; });
@@ -4538,8 +4603,26 @@ function coachSync(fromPoll) {
     // the ladder is drawn anew with every status, the page's parts move
     // (the picture rolls up, the line between is dragged): keep to the anchor
     coach.timer = setInterval(() => coachSync(false), 300);
+    coachPlace(a);
+    coachReveal(a);
+    return;
   }
   coachPlace(a);
+}
+// a phone or a tablet shows a part of the page: a tip under the ladder or
+// the DX cluster opened below the screen's edge, where nobody looked (Dan,
+// 2026-12-06) — bring the anchor and its callout into what the screen shows
+// (the visual viewport: pinch-zoomed too), once, as the tip appears
+function coachReveal(a) {
+  const vv = window.visualViewport;
+  const vt = vv ? vv.offsetTop : 0, vh = vv ? vv.height : innerHeight;
+  const vl = vv ? vv.offsetLeft : 0, vw = vv ? vv.width : innerWidth;
+  const ra = a.getBoundingClientRect(), rc = coach.el.getBoundingClientRect();
+  const bar = document.querySelector('header');
+  const top = vt + (bar && getComputedStyle(bar).position.match(/sticky|fixed/) ? bar.getBoundingClientRect().height : 0);
+  if (ra.top - 8 >= top && rc.bottom + 8 <= vt + vh && rc.left >= vl && rc.right <= vl + vw) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  coach.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: calm ? 'auto' : 'smooth' });
 }
 window.addEventListener('sk-listen', () => coachDone('spk'));        // the speaker's tip: the speaker is found
 window.addEventListener('resize', () => { if (coach.el) coachSync(false); });

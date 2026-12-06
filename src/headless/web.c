@@ -4,6 +4,7 @@
 #include <glib/gstdio.h>
 #include <libsoup/soup.h>
 #include <string.h>
+#include <zlib.h>
 
 #include "json.h"
 #include "manager.h"
@@ -75,6 +76,7 @@ struct _SkimHdWebDefer {
   char              *ip;
   guint              status;
   char              *body;
+  gboolean           mgr;              /* a manager's question: never gzip'd   */
 };
 
 typedef struct {
@@ -133,6 +135,77 @@ static void reply(SoupServerMessage *msg, guint status, const char *type, char *
   soup_server_message_set_response(msg, type, SOUP_MEMORY_TAKE, body, strlen(body));
 }
 
+/* ---- gzip (Dan, 2026-12-06: the statistics were 0.7–1 MB of JSON on a slow
+ * link; gzip takes them to ~3 %) ----------------------------------------------
+ * Only what anyone who may see the page gets — the data (status, stats,
+ * spots, …), the database's answers and the page's own files — never a
+ * manager's endpoint (the config, the log): a compressed answer that holds
+ * a secret beside words an attacker put in it leaks the secret by its size
+ * (BREACH). gzip and not brotli: a browser asks for br only over HTTPS, the
+ * LAN's plain http gets gzip, and zlib is linked already. X-Sk-Length tells
+ * the page the length unpacked (its progress bar reads unpacked bytes). */
+#define GZ_MIN 1024                                /* smaller: not worth a header */
+
+static gboolean gzip_wanted(SoupServerMessage *msg) {
+  const char *ae = soup_message_headers_get_list(soup_server_message_get_request_headers(msg),
+                                                 "Accept-Encoding");
+  if (!ae) { return FALSE; }
+  GSList *no = NULL;
+  GSList *ok = soup_header_parse_quality_list(ae, &no);
+  gboolean yes = FALSE;
+  for (GSList *l = ok; l && !yes; l = l->next) {
+    yes = g_ascii_strcasecmp(l->data, "gzip") == 0 || strcmp(l->data, "*") == 0;
+  }
+  for (GSList *l = no; l && yes; l = l->next) { yes = g_ascii_strcasecmp(l->data, "gzip") != 0; }
+  soup_header_free_list(ok);
+  soup_header_free_list(no);
+  return yes;
+}
+
+/* data packed as gzip (level 6), NULL if zlib refused */
+static GBytes *gzip_pack(const void *data, gsize n) {
+  z_stream z = { 0 };
+  if (deflateInit2(&z, 6, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) { return NULL; }
+  const uLong cap = deflateBound(&z, (uLong)n);
+  guint8 *out = g_malloc(cap);
+  z.next_in = (Bytef *)data;
+  z.avail_in = (uInt)n;
+  z.next_out = out;
+  z.avail_out = (uInt)cap;
+  const int rc = deflate(&z, Z_FINISH);
+  const gsize len = z.total_out;
+  deflateEnd(&z);
+  if (rc != Z_STREAM_END) {
+    g_free(out);
+    return NULL;
+  }
+  return g_bytes_new_take(g_realloc(out, len ? len : 1), len);
+}
+
+/* The response's body packed, if the client takes gzip and it pays; a
+ * packed copy (static files) may be given. Vary always: a cache in between
+ * must not hand one client's packed answer to another that takes none. */
+static void gzip_body(SoupServerMessage *msg, GBytes *packed) {
+  SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
+  soup_message_headers_append(h, "Vary", "Accept-Encoding");
+  SoupMessageBody *mb = soup_server_message_get_response_body(msg);
+  if (!gzip_wanted(msg) || !mb || mb->length < GZ_MIN) { return; }
+  GBytes *raw = soup_message_body_flatten(mb);
+  gsize n = 0;
+  const void *data = g_bytes_get_data(raw, &n);
+  GBytes *z = packed ? g_bytes_ref(packed) : gzip_pack(data, n);
+  if (z && g_bytes_get_size(z) < n) {
+    char len[24];
+    g_snprintf(len, sizeof(len), "%" G_GSIZE_FORMAT, n);
+    soup_message_headers_replace(h, "X-Sk-Length", len);
+    soup_message_headers_replace(h, "Content-Encoding", "gzip");
+    soup_message_body_truncate(mb);
+    soup_message_body_append_bytes(mb, z);
+  }
+  if (z) { g_bytes_unref(z); }
+  g_bytes_unref(raw);
+}
+
 static void reply_error(SoupServerMessage *msg, guint status, const char *what) {
   char *esc = skim_json_str(what);                 /* JSON's escapes, UTF-8 kept */
   reply(msg, status, "application/json", g_strdup_printf("{\"error\":\"%s\"}", esc));
@@ -151,6 +224,35 @@ static const char *type_of(const char *path) {
 /* The page: index.html's <!--admin-->…<!--/admin--> parts (Settings, Log)
  * go only to a client that may change settings — the others never get them,
  * not even hidden. */
+/* static files never change while the process runs: each packed once
+ * (index.html twice — the manager's page and the others') */
+static GHashTable *gz_cache;
+
+static gboolean packs(const char *path) {
+  return !g_str_has_suffix(path, ".bin") && !g_str_has_suffix(path, ".png") && !g_str_has_suffix(path, ".jpg") &&
+         !g_str_has_suffix(path, ".woff2") && !g_str_has_suffix(path, ".wasm");
+}
+
+static void serve_gzip(SoupServerMessage *msg, const char *path, gboolean admin) {
+  if (!packs(path)) { return; }
+  SoupMessageBody *mb = soup_server_message_get_response_body(msg);
+  if (!gzip_wanted(msg) || !mb || mb->length < GZ_MIN) {
+    soup_message_headers_append(soup_server_message_get_response_headers(msg), "Vary", "Accept-Encoding");
+    return;
+  }
+  if (!gz_cache) { gz_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_bytes_unref); }
+  char *key = g_strdup_printf("%c%s", admin ? 'm' : 'p', path);
+  GBytes *z = g_hash_table_lookup(gz_cache, key);
+  if (!z) {
+    GBytes *raw = soup_message_body_flatten(mb);
+    z = gzip_pack(g_bytes_get_data(raw, NULL), g_bytes_get_size(raw));
+    g_bytes_unref(raw);
+    if (z) { g_hash_table_insert(gz_cache, g_strdup(key), z); }
+  }
+  g_free(key);
+  gzip_body(msg, z);
+}
+
 static gboolean serve_static(SoupServerMessage *msg, const char *path, gboolean admin) {
   if (strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0) { path = "/index.html"; }
   if (strstr(path, "..")) { return FALSE; }
@@ -173,6 +275,7 @@ static gboolean serve_static(SoupServerMessage *msg, const char *path, gboolean 
                                       g_bytes_get_data(b, NULL), g_bytes_get_size(b));
   }
   g_bytes_unref(b);
+  serve_gzip(msg, path, admin);
   return TRUE;
 }
 
@@ -1002,6 +1105,11 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                                                            : SKIM_HD_WEB_PUBLIC;
       char *body = hook(query, who, &status, &type, k->user);
       reply(msg, status, type, body);
+      if (hook != k->log && hook != k->config && hook != k->spotters && hook != k->skimsrv &&
+          hook != k->update && hook != k->redpitaya && hook != k->ppm && hook != k->radios &&
+          hook != k->goodcalls && hook != k->speedtest) {
+        gzip_body(msg, NULL);                      /* the data anyone who may see it gets */
+      }
       return;
     }
     if (!serve_static(msg, path, admin)) { reply_error(msg, SOUP_STATUS_NOT_FOUND, "not found"); }
@@ -1083,6 +1191,7 @@ static gboolean defer_finish(gpointer user) {        /* the main loop */
     if (r && r->busy) { r->busy--; }
     reply(d->msg, d->status, "application/json", d->body);
     d->body = NULL;
+    if (!d->mgr) { gzip_body(d->msg, NULL); }      /* the public questions' answers */
     soup_server_message_unpause(d->msg);
   }
   g_object_unref(d->msg);
@@ -1160,6 +1269,7 @@ static void db_get(SkimHdWeb *w, SoupServerMessage *msg, const char *what, GHash
   d->w = w;
   d->msg = g_object_ref(msg);
   d->ip = ip;
+  d->mgr = mgr;
   g_hash_table_add(w->defers, d);
   soup_server_message_pause(msg);
   const SkimHdWebWho who = admin ? SKIM_HD_WEB_MANAGER : local ? SKIM_HD_WEB_LOCAL : SKIM_HD_WEB_PUBLIC;

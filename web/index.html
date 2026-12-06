@@ -157,30 +157,26 @@
       </div>
     </div>
     <button type="button" id="to-top" class="to-top" hidden title="back to the top of the page" aria-label="back to the top of the page"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V5M4.5 10l5.5-5.5 5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <div id="dxc" class="pad"></div>
-    <div id="dbs" class="pad dbs" hidden>
-      <form id="dbs-form" class="dbs-bar" autocomplete="off" role="search">
-        <label class="dbs-q"><span>Search the spots</span>
-          <input id="dbs-call" type="search" placeholder="a call — or its start and *, OK1*" maxlength="16" spellcheck="false"
-            autocapitalize="characters" title="a whole call, or its start followed by * (two characters at least)"></label>
+    <!-- the spot database's search (Dan, 2026-12-06): one low line over the DX cluster, set apart by a lighter
+         ground; the results open in a panel of their own (#tab-search) — the form moves there with them -->
+    <div id="dbs" class="dbs" hidden><div id="dbs-home">
+      <form id="dbs-form" class="dbs-bar" autocomplete="off" role="search" aria-label="search the spot database">
+        <label class="dbs-q" for="dbs-call">Search the spots</label>
+        <span class="dbs-in"><input id="dbs-call" type="search" enterkeyhint="search" placeholder="a call, or OK1*"
+            maxlength="16" spellcheck="false" autocapitalize="characters" autocomplete="off"
+            title="a whole call, or its start followed by * (two characters at least)"><button type="button" id="dbs-clear"
+            class="dbs-x" hidden title="clear the field" aria-label="clear the field">×</button></span>
         <select id="dbs-band" aria-label="band"><option value="">every band</option></select>
         <select id="dbs-mode" aria-label="mode"><option value="">every mode</option><option>CW</option><option>RTTY</option>
           <option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>WSPR</option></select>
         <select id="dbs-when" aria-label="since"><option value="">all the time kept</option><option value="1">the last 24 h</option>
           <option value="7">7 days</option><option value="30">30 days</option><option value="365">a year</option></select>
-        <button type="submit">search</button>
+        <button type="submit" class="primary dbs-go">search</button>
         <span id="dbs-count" class="dbs-count" title="what the spot database holds (for the band, mode and time picked)"></span>
-        <span id="dbs-msg" class="mut"></span>
+        <span id="dbs-msg" class="dbs-msg" role="status"></span>
       </form>
-      <div id="dbs-callbox" class="dbs-callbox" hidden></div>
-      <div id="dbs-res" hidden>
-        <div class="dbs-rh"><span id="dbs-n" class="mut"></span>
-          <button type="button" id="dbs-csv" class="small" hidden title="these results as a CSV file">CSV</button>
-          <button type="button" id="dbs-close" class="small" title="close the results">close</button></div>
-        <div class="wrap"><table id="dbs-t" class="grid dbs-t"></table></div>
-        <button type="button" id="dbs-more" class="small" hidden>older spots</button>
-      </div>
-    </div>
+    </div></div>
+    <div id="dxc" class="pad"></div>
     <div class="pad">
       <details class="more">
         <summary>Details — every band and mode, the receiver and the engine's counters, the feed policy, the learned gate, switches</summary>
@@ -190,6 +186,28 @@
           since the start</p>
         <div id="policy"></div>
       </details>
+    </div>
+  </section>
+
+  <!-- the spot database's results: a panel of their own, wide enough for the charts (dbsearch.js) -->
+  <section id="tab-search" hidden>
+    <div class="srch-head">
+      <button type="button" id="srch-back" class="srch-back" title="back to the page (also the browser's Back)">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" fill="none"
+          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>back</button>
+      <h2>Search the spots <span class="mut" id="srch-sub">— the spot database of this spotter</span></h2>
+    </div>
+    <div class="dbs dbs-page" id="srch-home"></div>
+    <div class="pad srch-body">
+      <div id="dbs-callbox" class="dbs-callbox" hidden></div>
+      <div id="dbs-calls" class="dbs-calls" hidden></div>
+      <div id="dbs-res" hidden>
+        <div class="dbs-rh"><span id="dbs-n" class="mut"></span>
+          <button type="button" id="dbs-csv" class="small" hidden title="these results as a CSV file">CSV</button></div>
+        <div class="wrap"><table id="dbs-t" class="grid dbs-t"></table></div>
+        <button type="button" id="dbs-more" class="small" hidden>older spots</button>
+      </div>
+      <p id="srch-empty" class="mut">Type a call — or its first characters and * — and press Enter.</p>
     </div>
   </section>
 
@@ -205,6 +223,8 @@
         title="the night at the station shaded under the charts (from its locator, else its call's country): soft at dusk and dawn; over months the share of the night">grayline</button></span>
       <span class="mut" id="stats-note"></span>
     </div>
+    <div id="stats-load" class="st-load" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100"
+      aria-label="loading the statistics"><div class="st-load-bar"><i></i></div><span id="stats-load-txt"></span></div>
     <div class="st-sum">
       <div class="sum-box sum-modes"><table class="sum-t" id="stats-modes"></table></div>
       <div class="sum-box" id="stats-station"></div>

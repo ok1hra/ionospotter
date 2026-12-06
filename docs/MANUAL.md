@@ -158,11 +158,11 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 
 ### Searching the spots
 
-The **Search the spots** bar under the cluster searches the station's spot database: a whole call, or its first characters and `*` (`OK1*`, two characters at least), narrowed by band, mode and time (24 h, 7 days, 30 days, a year, or everything kept). The bar shows how many spots and calls the database holds.
+The **Search the spots** line above the cluster searches the station's spot database: a whole call, or its first characters and `*` (`OK1*`, two characters at least), narrowed by band, mode and time (24 h, 7 days, 30 days, a year, or everything kept). The line shows how many spots and calls the database holds; × clears the field.
 
-A whole call gets a summary card first: its spots per UTC hour, a row per band and mode (spots, best SNR, Φ dB, last heard), then the spots themselves, newest first, with **older spots** to page back and **CSV** to download them. A prefix gives the list alone.
+The results open in a panel of their own, with the same search line at its top; **back** (or the browser's Back) returns to the page. A whole call gets its charts first — its spots by band over time (an hour a column while its history is a week or less, else a day), their mean SNR, the hours of the day it is heard — and a row per band and mode (spots, mean SNR, Φ dB, last heard), then the spots themselves, newest first, with **older spots** to page back and **CSV** to download them. A prefix lists the calls found (a click searches that call), then the spots.
 
-![A search for one call: its summary card and its spots](manual/dbs-call.png)
+![A search for one call: its charts, its bands and modes, its spots](manual/dbs-call.png)
 
 ### Details
 
