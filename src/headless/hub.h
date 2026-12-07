@@ -7,8 +7,17 @@
  * sends them on its own feed (and the RBN port) as its own, so the station
  * has one point to connect to. docs/HUB.md has the whole story.
  *
+ * Offered bands ("@auto", 2026-12-07, Dan): a band no worker is named for
+ * but any helper on the LAN may decode. A HELLO with auto=1 (an instance
+ * that found the Red Pitaya busy and joined by itself — headless_main.c)
+ * gets, beside any band named for it, up to want= of the offered bands no
+ * other link holds (0 = every one), those it names in prefer= first, all at
+ * one rate. A link holds them until it drops; then they are free for the
+ * next helper. Who holds what: skim_hd_hub_band_holder; what is free (the
+ * discovery answer's "offer"): skim_hd_hub_offer_free.
+ *
  * Protocol (TCP, SKIM_HD_HUB_PORT): the worker says
- *   "SKIMHUB 1 HELLO name=<name> version=<v>\n"
+ *   "SKIMHUB 1 HELLO name=<name> version=<v>[ auto=1 want=<n> prefer=<b,b>]\n"
  * and the hub answers
  *   "SKIMHUB 1 CONFIG <bytes>\n" + an ini fragment (the bands assigned to
  *       that name, the rate, [decode], the feed policy —
@@ -48,17 +57,28 @@ G_BEGIN_DECLS
 
 typedef struct _SkimHdHub SkimHdHub;
 
-/* The fragment for worker (newly allocated), NULL = nothing assigned. */
-typedef char *(*SkimHdHubAssign)(const char *worker, gpointer user);
+/* The fragment for worker (newly allocated), NULL = nothing assigned: the
+ * hub bands in mask (bit = band index; those named for it and the offered
+ * ones it got), in hub order. */
+typedef char *(*SkimHdHubAssign)(const char *worker, guint32 mask, gpointer user);
 /* A worker's spot (its link's thread). */
 typedef void (*SkimHdHubSpot)(const char *worker, const char *call, const char *mode,
                               double freq_hz, double snr_db, double speed, gpointer user);
 
-/* Listen on port (0 = an ephemeral one, for the gate). band_worker: per hub
- * band, the worker name that decodes it or "" (nb entries). */
-SkimHdHub *skim_hd_hub_new(guint16 port, const char *const *allow,
-                           const char *const *band_worker, guint nb, SkimHdHubAssign assign,
-                           SkimHdHubSpot spot, gpointer user, GError **error);
+/* A hub band: its name (a helper's prefer= names it), who decodes it — a
+ * worker's name, SKIM_HD_HUB_AUTO (offered to any helper) or "" (here) —
+ * and its IQ rate (a worker's bands share one). */
+#define SKIM_HD_HUB_AUTO "auto"
+typedef struct {
+  const char *name;
+  const char *worker;
+  guint       rate;
+} SkimHdHubBand;
+
+/* Listen on port (0 = an ephemeral one, for the gate); nb bands. */
+SkimHdHub *skim_hd_hub_new(guint16 port, const char *const *allow, const SkimHdHubBand *bands,
+                           guint nb, SkimHdHubAssign assign, SkimHdHubSpot spot, gpointer user,
+                           GError **error);
 void       skim_hd_hub_free(SkimHdHub *h);
 guint16    skim_hd_hub_port(const SkimHdHub *h);
 
@@ -67,8 +87,9 @@ guint16    skim_hd_hub_port(const SkimHdHub *h);
 void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, guint nframes, double rate,
                       double centre_hz);
 
-/* {"port":N,"workers":[{"name","addr","state","bands":[…],"mbps","dropped",
- *   "spots","status":<its status.json>|null}, …]} — call it once a second. */
+/* {"port":N,"workers":[{"name","addr","auto","assigned","bands":[…],"mbps",
+ *   "dropped","spots","status":<its status.json>|null}, …],
+ *   "offer":[{"band":i,"worker":"name"|""}, …]} — call it once a second. */
 char *skim_hd_hub_json(SkimHdHub *h);
 
 /* The active decoders a worker last reported for hub band `band`, mode 0 =
@@ -77,5 +98,12 @@ int skim_hd_hub_band_active(SkimHdHub *h, guint band, guint mode);
 
 /* Workers connected with nothing assigned (newly allocated names). */
 char **skim_hd_hub_idle_workers(SkimHdHub *h);
+
+/* The worker that decodes hub band `band` now (named or a helper holding an
+ * offered one) into out; FALSE (out "") when none is connected. Any thread. */
+gboolean skim_hd_hub_band_holder(SkimHdHub *h, guint band, char *out, gsize size);
+
+/* The offered bands no link holds (bit = band index). */
+guint32 skim_hd_hub_offer_free(SkimHdHub *h);
 
 G_END_DECLS

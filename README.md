@@ -66,8 +66,9 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - **Open to the world, safe to run.** Visitors sign in with their call and
   may be limited by seats; Settings need the manager's address and
   password. Releases are signed and update themselves.
-- **Several PCs, one radio.** A hub passes bands to worker PCs and merges
-  other spotters' feeds into its own.
+- **Several PCs, one radio.** A hub passes bands to worker PCs — another
+  IonoSpotter that finds the board busy joins as a helper by itself — and
+  merges other spotters' feeds into its own.
 - **One file to run.** An AppImage for x86_64 Linux, an installer and a
   systemd service in one command.
 
@@ -393,7 +394,13 @@ Settings and Log stay closed until the password is set once, as above.
   Other skimmers' feeds (`[peers] hosts=`, also CW Skimmer Server) join in;
   everything goes out on the hub's feed under its call, duplicates dropped.
   Instances find each other on the LAN (`--find-spotters`, Settings →
-  System → Spotters on the LAN). [`docs/HUB.md`](docs/HUB.md).
+  System → Spotters on the LAN). A band marked `@auto` is **offered**: an
+  IonoSpotter that finds the Red Pitaya busy joins the hub as its helper by
+  itself (`[hub] join`, on by default), takes up to `join_bands` of them
+  (its own bands first) and goes back to its own settings when the hub is
+  gone — one layer under the hub, never a chain
+  ([the manual](docs/MANUAL.md#several-pcs-on-one-red-pitaya-helpers)).
+  [`docs/HUB.md`](docs/HUB.md).
 - **Two antennas, phased:** a band set to *both — combined Φ* (Settings →
   Bands & modes) is received from IN1 and IN2 at once and combined station
   by station. **Auto** (the default) adds the two for the most signal, puts

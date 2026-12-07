@@ -109,6 +109,10 @@ SkimHubLink *skim_hub_link_open(const SkimHdConfig *cfg, guint wait_s, char **fr
                                 GError **error);
 void         skim_hub_link_close(SkimHubLink *l);
 const char  *skim_hub_link_desc(const SkimHubLink *l);
+/* This process joined its hub by itself (headless_main.c, [hub] join): every
+ * HELLO from now on says auto=1, want=<want> and prefer= the bands it runs
+ * (none yet: prefer, its own config's bands) — the hub's offered bands. */
+void         skim_hub_link_set_helper(guint want, const char *prefer);
 /* The worker's source: takes link (NULL: none yet — it keeps looking);
  * fragment = what cfg was built from. cfg, iq_cb and iq_user are set by
  * the caller as skim_iq_source_new() would. */

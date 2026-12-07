@@ -7,8 +7,11 @@
  * STAT and STATUS lines reach the hub. A second link under the same name is
  * refused, an unknown name gets NONE and is listed idle, an address outside
  * allow is refused. A worker that stops reading loses blocks — counted, and
- * the seq shows the gap — while push() never waits. The hub is freed with a
- * worker still on the link.
+ * the seq shows the gap — while push() never waits. Offered bands (@auto):
+ * a helper (auto=1) gets want= of the free ones, its prefer= first, never
+ * one another helper holds, never one of another rate; a third finds none
+ * left (NONE); one that drops frees its bands for the next; "auto" is no
+ * worker's name. The hub is freed with a worker still on the link.
  *
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -27,9 +30,15 @@ static void check(const char *what, int ok) {
 
 static const char FRAG[] = "[radio]\nrate=48000\n[bands]\n20m=14045500 cw\n";
 
-static char *assign(const char *worker, gpointer user) {
+static char *assign(const char *worker, guint32 mask, gpointer user) {
   (void)user;
-  return strcmp(worker, "pc2") == 0 ? g_strdup(FRAG) : NULL;
+  if (strcmp(worker, "pc2") == 0) { return g_strdup(FRAG); }
+  /* a helper's offered bands: one line a band of the mask, named b<index> */
+  GString *o = g_string_new("[radio]\nrate=48000\n[bands]\n");
+  for (guint b = 0; b < 32; b++) {
+    if (mask & (1u << b)) { g_string_append_printf(o, "b%u=%u cw\n", b, 7000000 + b * 1000); }
+  }
+  return g_string_free(o, FALSE);
 }
 
 static GMutex lock;
@@ -113,7 +122,7 @@ static gboolean read_frame(GSocket *s, Frame *f) {
 int main(void) {
   spots = g_string_new(NULL);
   const char *allow[] = { "127.0.0.0/8", NULL };
-  const char *bw[] = { "", "pc2" };
+  const SkimHdHubBand bw[] = { { "40m", "", 48000 }, { "20m", "pc2", 48000 } };
   GError *err = NULL;
   SkimHdHub *hub = skim_hd_hub_new(0, allow, bw, 2, assign, on_spot, NULL, &err);
   check("the hub listens", hub && skim_hd_hub_port(hub));
@@ -238,6 +247,97 @@ int main(void) {
   check("… the queued ones arrive in order, the next one's seq shows the gap",
         contiguous && expect == 128 + queued && more && f.seq == 128 + 3000ull * 4800);
   if (more) { g_free(f.v); }
+
+  printf("== offered bands (@auto)\n");
+  {
+    const SkimHdHubBand ob[] = { { "b0", "", 48000 }, { "b1", "auto", 48000 }, { "b2", "auto", 48000 },
+                                 { "b3", "auto", 48000 }, { "b4", "auto", 96000 } };
+    SkimHdHub *oh = skim_hd_hub_new(0, allow, ob, 5, assign, on_spot, NULL, &err);
+    const guint16 op = skim_hd_hub_port(oh);
+    check("all four offered bands free at first", skim_hd_hub_offer_free(oh) == 0x1e);
+    GSocket *h1 = connect_to(op);
+    say(h1, "SKIMHUB 1 HELLO name=h1 version=test auto=1 want=2 prefer=b3,b9\n");
+    char *hd = read_line(h1);
+    gsize len = 0;
+    char *fr = NULL;
+    if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &len) == 1) {
+      fr = g_malloc0(len + 1);
+      read_n(h1, fr, len);
+    }
+    check("helper h1 (want 2, prefer b3): b3 first, then b1 — one rate",
+          fr && strstr(fr, "b1=") && strstr(fr, "b3=") && !strstr(fr, "b2=") && !strstr(fr, "b4="));
+    g_free(hd);
+    g_free(fr);
+    for (int t = 0; t < 100 && skim_hd_hub_offer_free(oh) != 0x14; t++) { g_usleep(10 * 1000); }
+    check("… held: b2 and b4 left free", skim_hd_hub_offer_free(oh) == 0x14);
+    char who[40];
+    check("… the holder of b3 is h1, nobody holds b2",
+          skim_hd_hub_band_holder(oh, 3, who, sizeof(who)) && strcmp(who, "h1") == 0 &&
+          !skim_hd_hub_band_holder(oh, 2, who, sizeof(who)));
+    for (int t = 0; t < 100; t++) {                  /* registered: its IQ goes out */
+      char *rj = skim_hd_hub_json(oh);
+      const gboolean in = strstr(rj, "\"name\":\"h1\"") != NULL;
+      g_free(rj);
+      if (in) { break; }
+      g_usleep(10 * 1000);
+    }
+    skim_hd_hub_push(oh, 3, iq, 64, 48000, 7003000);
+    Frame of = { 0 };
+    check("b3's IQ reaches h1 as its band 1 (b1 is its band 0)", read_frame(h1, &of) && of.band == 1);
+    g_free(of.v);
+    GSocket *h2 = connect_to(op);
+    say(h2, "SKIMHUB 1 HELLO name=h2 version=test auto=1 want=0\n");
+    hd = read_line(h2);
+    fr = NULL;
+    if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &len) == 1) {
+      fr = g_malloc0(len + 1);
+      read_n(h2, fr, len);
+    }
+    check("helper h2 (want all): b2 only — b4 has another rate", fr && strstr(fr, "b2=") && !strstr(fr, "b4="));
+    g_free(hd);
+    g_free(fr);
+    GSocket *h3 = connect_to(op);
+    say(h3, "SKIMHUB 1 HELLO name=h3 version=test auto=1 want=1 prefer=b1\n");
+    hd = read_line(h3);
+    check("helper h3 (prefer b1, held): b4, the one left", g_str_has_prefix(hd, "SKIMHUB 1 CONFIG"));
+    g_free(hd);
+    GSocket *h4 = connect_to(op);
+    say(h4, "SKIMHUB 1 HELLO name=h4 version=test auto=1\n");
+    hd = read_line(h4);
+    check("helper h4: nothing left — NONE", strcmp(hd, "SKIMHUB 1 NONE") == 0);
+    g_free(hd);
+    GSocket *a = connect_to(op);
+    say(a, "SKIMHUB 1 HELLO name=auto version=test\n");
+    hd = read_line(a);
+    check("a worker named \"auto\" is refused", g_str_has_prefix(hd, "SKIMHUB 1 REFUSED"));
+    g_free(hd);
+    g_object_unref(a);
+    char *oj = skim_hd_hub_json(oh);
+    check("the json: helpers marked auto, the offered bands with their holders",
+          strstr(oj, "\"auto\":true") && strstr(oj, "{\"band\":3,\"worker\":\"h1\"}") &&
+          strstr(oj, "{\"band\":2,\"worker\":\"h2\"}"));
+    g_free(oj);
+    g_socket_close(h1, NULL);                          /* h1 goes */
+    g_object_unref(h1);
+    for (int t = 0; t < 300 && skim_hd_hub_offer_free(oh) != 0x0a; t++) { g_usleep(10 * 1000); }
+    check("h1 gone: b1 and b3 free again", skim_hd_hub_offer_free(oh) == 0x0a);
+    GSocket *h5 = connect_to(op);
+    say(h5, "SKIMHUB 1 HELLO name=h5 version=test auto=1 want=1 prefer=b3\n");
+    hd = read_line(h5);
+    fr = NULL;
+    if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &len) == 1) {
+      fr = g_malloc0(len + 1);
+      read_n(h5, fr, len);
+    }
+    check("the next helper (prefer b3) gets b3", fr && strstr(fr, "b3=") && !strstr(fr, "b1="));
+    g_free(hd);
+    g_free(fr);
+    skim_hd_hub_free(oh);
+    g_object_unref(h2);
+    g_object_unref(h3);
+    g_object_unref(h4);
+    g_object_unref(h5);
+  }
 
   skim_hd_hub_free(hub);
   check("the hub freed with two workers on their links", TRUE);

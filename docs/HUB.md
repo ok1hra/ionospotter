@@ -60,6 +60,48 @@ link drops, the worker connects again, sees other bands than it was built
 on and restarts itself. A worker without a hub runs idle and keeps looking
 (every 5 s).
 
+## Helpers that join by themselves
+
+```
+                 ┌──────── HUB (the board's owner) ────────┐
+  Red Pitaya ──► │ 40m here · 20m 15m 10m @auto (offered)  │ ──► feed, RBN, PSK Reporter
+                 └──┬──────────────┬──────────────┬────────┘
+            IQ ↓ ↑ spots     IQ ↓ ↑ spots     discovery: nothing free
+              helper pc2       helper pc3       pc4 stays on its own
+              (20m)            (15m, 10m)       (asks again every 30 s)
+```
+
+A band marked `@auto` (Settings: *decoded by* = auto) is received by the
+hub and **offered**: the hub does not decode it; any IonoSpotter on the LAN
+may. The discovery answer lists the offered bands nobody holds
+(`"offer":["20m",…]`).
+
+An instance with `[hub] join` (default true), the Red Pitaya as its source
+and no band of its own passed on, that finds the board busy or none at all
+for 20 s asks the LAN every 30 s. A hub with a free offer (and, when this
+instance names a board in `[radio] host`, streaming from that board) is
+noted in `<state>/ionospotter/hub-join` and the instance restarts as its
+helper: `[radio] type=hub` at that address, its own `[bands]` and
+`[schedule]` dropped — read only as the bands it would like — the rest of
+its file as it is. **The file is never written.** Its HELLO says
+`auto=1 want=<join_bands, 0 = a quarter of its CPUs> prefer=<its bands>`;
+after the first fragment `prefer` names the bands it runs, so a hub that
+restarts gives the same ones back and the helper does not restart.
+
+The hub gives a helper the bands named for it plus up to `want` free offered
+bands — `prefer` first, then in band order — all at one rate, and marks them
+held at once, so two helpers never get one band; a helper that drops frees
+its bands for the next. A helper with nothing free gets `NONE`.
+
+A helper whose IQ stops for 2 min (the hub gone, or `NONE`) deletes the note
+and restarts on its own config: the board may be free again. A helper runs
+no hub server, so nobody joins a helper: **one layer under the hub, never a
+chain.** status.json: `hub_joined` on the helper; on the hub
+`hub.workers[].auto` and `hub.offer` [{band, worker}], and a band's
+`worker` = its helper, or `auto` while it waits (`offered` true).
+`SKIM_HUB_JOIN_S=first,every,lost` shortens the clock for the gate
+`hub-join`.
+
 ## Bandwidth
 
 The IQ goes as 24-bit integers — the Red Pitaya's own samples, so the
@@ -103,7 +145,8 @@ in its bands, else the first instance that runs a hub server.
 ## The link protocol
 
 TCP, `[hub] port` (7380). The worker says
-`SKIMHUB 1 HELLO name=<name> version=<v>`; the hub answers
+`SKIMHUB 1 HELLO name=<name> version=<v>` (a helper adds
+`auto=1 want=<n> prefer=<b,b>`); the hub answers
 `SKIMHUB 1 CONFIG <bytes>` + the ini fragment, `SKIMHUB 1 NONE` (nothing
 assigned — the link stays, idle) or `SKIMHUB 1 REFUSED <why>` (an address
 outside `allow`, a second link under one name). Then IQ frames: a 32-byte
@@ -116,6 +159,7 @@ worker sends lines: `SPOT <call> <mode> <Hz> <snr> <speed>`,
 `STATUS <its /status.json>` (every 10 s). There is no authentication;
 `[hub] allow` limits who may connect.
 
-The gates: `hub` (the hub's side against a raw socket), `peers`,
+The gates: `hub` (the hub's side against a raw socket, the offered bands
+too), `hub-join` (a helper joins and leaves by itself), `peers`,
 `rbn-feed` (the dedup), `config` (fragment and merge) and `hub-mock` (a hub
 and a worker on one machine, end to end).

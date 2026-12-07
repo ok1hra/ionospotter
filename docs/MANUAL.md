@@ -372,6 +372,25 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → System](manual/set-system.png)
 
+### Several PCs on one Red Pitaya: helpers
+
+A Red Pitaya streams to one program at a time. When a station has more bands than one PC can decode, the PC that owns the board — the **hub** — can hand some bands to other IonoSpotters on the same LAN, and they join it **by themselves**.
+
+![Helpers join the hub by themselves — one layer under it](manual/hub-helpers.svg)
+
+**On the hub** (Settings → Bands & modes, with *advanced settings* on): in the column *decoded by*, write **auto** (it is offered in the field's list as *any helper on the LAN*) for each band the hub should offer instead of decoding it. The hub keeps receiving those bands, but decodes none of them itself; a helper that joins gets them. The hub server must be on (Settings → System → Other spotters: *a hub*). The Status table shows such a band as *offered · waiting for a helper*, and *on pc3* once a helper holds it; the Workers table below the bands marks the helper as *helper*.
+
+**On the helper** nothing has to be set: it is an ordinary IonoSpotter whose receiver is *auto* (the default). When it finds the Red Pitaya busy (or finds none) for 20 seconds, it asks the LAN whether a hub offers bands. If one does, it restarts as that hub's helper:
+
+- it takes up to *At most* bands (Settings → System → Other spotters; empty = a quarter of its CPUs), and asks for its **own** bands first — so a helper set up for 20 m gets 20 m when the hub offers it;
+- the hub's decoding settings apply to them, and its spots go up to the hub, which sends them out on **its** telnet feed, RBN port, PSK Reporter and archive, under **its** call — the station stays one point to connect to;
+- its header says *helping a hub: N bands*; its own page, statistics and log keep running;
+- its configuration file is not changed. When no IQ comes from the hub for 2 minutes (the hub stopped, or it has nothing left for it), it goes back to its own settings and looks for the board again.
+
+Two helpers never take the same band: the hub hands out each offered band once, and a band frees up again when its helper leaves. A helper that finds nothing free stays on its own and asks again every 30 seconds. **It is one layer only:** a helper never runs a hub of its own, so nobody can join a helper — there is no chain of PCs, every helper talks to the hub directly.
+
+To keep a PC from joining anyone, untick *help a hub by itself* on it. Bands named after one particular worker (a name in *decoded by* instead of *auto*) work as before: only that worker takes them.
+
 ## Log, About and the link
 
 ### Log (manager)
@@ -392,6 +411,7 @@ When the manager enables it (Settings → Spots out → Link), the page can exch
 
 | What you see | What it means | What to do |
 | --- | --- | --- |
+| The header says *helping a hub* and the page shows other bands than the ones you set | The Red Pitaya was busy and a hub on the LAN offered bands: this PC joined it as a helper (see *Several PCs on one Red Pitaya* under Settings) | Nothing, if that is what you want. Otherwise untick *help a hub by itself* (Settings → System → Other spotters) |
 | A card *The receiver is offline* over the page | The Red Pitaya is busy (another program streams from it), silent, the stream was lost, or the program is still searching; the card says which and since when | Nothing: the program retries every minute and the card goes by itself. *show the page anyway* hides it meanwhile |
 | The map and the cluster are empty | A filter hides everything | **clear all** under the bands' legend; check the chips |
 | No sound on the Waterfall | Browsers start sound only after a click | Click the speaker or a signal once |

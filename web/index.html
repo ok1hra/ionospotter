@@ -1064,7 +1064,14 @@
             <label>Name on the LAN <input name="hub.name" placeholder="host name">
               <small>how other spotters list this one (Spotters on the LAN, below); a worker asks its hub for bands under it</small></label>
             <label>Hub port <input name="hub.port" inputmode="numeric" placeholder="7380">
-              <small>workers connect here for the bands Bands &amp; modes → decoded by names after them</small></label>
+              <small>workers connect here for the bands Bands &amp; modes → decoded by names after them — or
+              <i>auto</i> there: offered to any helper on the LAN</small></label>
+            <label class="check"><input type="checkbox" name="hub.join" data-default="true"> help a hub by itself: when the
+              Red Pitaya is busy and a hub on the LAN offers bands, decode them for it</label>
+            <label>At most <input name="hub.join_bands" inputmode="numeric" placeholder="by the CPUs">
+              <small>bands this PC takes as a helper; empty = a quarter of its CPUs. Its own bands are the ones it
+              asks for first; its spots go out on the hub's feed. It goes back to its own settings when the hub
+              is gone for 2 minutes. This file is never changed by it.</small></label>
             <label class="check"><input type="checkbox" name="peers.enabled"> take the spots of other spotters' feeds</label>
             <label class="wide">Their feeds <input name="peers.hosts" placeholder="192.168.1.30, pc2:7300">
               <small>Telnet feeds of other spotters (ours or CW Skimmer Server), host or host:port. Their CQ spots go out

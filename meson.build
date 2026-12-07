@@ -1023,6 +1023,12 @@ test('rp-two-ip-skrf', find_program('tests/rp-two-ip.sh'),
 test('hub-mock', find_program('tests/hub-mock.sh'),
   args : [ionospotter], timeout : 240)
 
+# Hub join gate: a spotter without a free board becomes the helper of a hub
+# that offers bands (@auto) by itself, spots through it, and leaves it again
+# when the hub goes.
+test('hub-join', find_program('tests/hub-join.sh'),
+  args : [ionospotter], timeout : 240)
+
 # The known SKIM_* switches (src/headless/switches.c) = the ones the sources read.
 test('switches', find_program('tests/switches.sh'),
   args : [ionospotter, meson.project_source_root()], timeout : 30)

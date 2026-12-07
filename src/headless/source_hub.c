@@ -38,6 +38,30 @@ struct _SkimHubLink {
 
 /* ---- the link -------------------------------------------------------------------- */
 
+static gboolean helper_on;           /* skim_hub_link_set_helper: once, before the links */
+static guint    helper_want;
+static char    *helper_prefer;
+
+void skim_hub_link_set_helper(guint want, const char *prefer) {
+  helper_on = TRUE;
+  helper_want = want;
+  g_free(helper_prefer);
+  helper_prefer = g_strdup(prefer ? prefer : "");
+}
+
+/* " auto=1 want=N prefer=a,b" for a helper's HELLO, "" otherwise: prefer =
+ * the bands it runs now (so a hub that restarts gives them back), before it
+ * has any the ones of its own config */
+static char *helper_hello(const SkimHdConfig *cfg) {
+  if (!helper_on) { return g_strdup(""); }
+  GString *p = g_string_new(NULL);
+  for (guint i = 0; i < cfg->nb; i++) { g_string_append_printf(p, "%s%s", i ? "," : "", cfg->band[i].name); }
+  if (!p->len && helper_prefer) { g_string_append(p, helper_prefer); }
+  char *o = g_strdup_printf(" auto=1 want=%u%s%s", helper_want, p->len ? " prefer=" : "", p->str);
+  g_string_free(p, TRUE);
+  return o;
+}
+
 /* One field of a flat discovery answer ("" when absent; numbers as text). */
 static char *field(const char *obj, const char *key) {
   char *k = g_strdup_printf("\"%s\":", key);
@@ -148,8 +172,10 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
   if (conn) {
     GSocket *sock = g_socket_connection_get_socket(conn);
     g_socket_set_timeout(sock, 5);
-    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s\n",
-                                  cfg->hub_name, SKIMMER_VERSION);
+    char *extra = helper_hello(cfg);
+    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s%s\n",
+                                  cfg->hub_name, SKIMMER_VERSION, extra);
+    g_free(extra);
     const gboolean sent = g_socket_send(sock, hello, strlen(hello), NULL, error) > 0;
     g_free(hello);
     char *ans = sent ? read_line(sock) : NULL;

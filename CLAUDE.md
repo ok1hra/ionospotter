@@ -576,10 +576,23 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 59 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 60 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `neteq-js` and `link-js` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
+- **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
+  bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další
+  sériové řazení"; docs/HUB.md "Helpers that join by themselves", the
+  manual's "Several PCs on one Red Pitaya"): a band `@auto` is offered —
+  received at the hub, not decoded there (`band_passed`: SKRS slot off while
+  nobody holds it); discovery's `offer`. `[hub] join` (default on) +
+  `join_bands`: P1 source offline busy/silent/search 20 s → a look every
+  30 s (`join_tick`, own thread) → `<state>/hub-join` + restart → `join_apply`
+  (type=hub, its [bands]/[schedule] dropped in memory only, prefer = them;
+  `skim_hub_link_set_helper`) → HELLO auto=1 want prefer; hub.c `pick_bands`
+  holds them (`held[]`), freed when the link drops. No IQ 2 min → note
+  deleted, restart on its own config. A helper runs no hub server: one
+  layer. Gates `hub` (offered part), `hub-join`.
 - **Hub, workers, peers** (`docs/HUB.md`): the PC with the radio passes the
   IQ of `@name` bands as int24 over TCP :7380 (`src/headless/hub.c`) to
   workers (`[radio] type=hub`, `source_hub.c`) whose bands and policy come

@@ -18,6 +18,8 @@
  *            rtty:classic, rtty:deep — none = cw
  *            with [decode] engine; off = the band is kept, not received;
  *            @name = received here, decoded by the worker "name" (hub.h);
+ *            @auto = offered: decoded by any helper that joins (hub.h),
+ *            not here;
  *            ip=b = from the board's second IP (mvl0, DDC 8–15; default
  *            ip=a, [radio] host); in=2 = from the ADC input IN2 (the
  *            skimmer's agent on the board only, docs/REDPITAYA.md) — 8
@@ -72,7 +74,10 @@
  *   [hub]    name — this instance on the LAN (discovery, and the name a worker
  *            asks its hub for bands under; default the host name);
  *            port (7380, 0 = no hub), allow — who may connect as a worker
- *            (networks, default the private ranges and loopback)
+ *            (networks, default the private ranges and loopback);
+ *            join (default true): the Red Pitaya busy and a hub on the LAN
+ *            offering @auto bands → this instance becomes its helper by
+ *            itself; join_bands (0 = by the CPUs) — at most so many
  *   [peers]  hosts — other skimmers' telnet feeds (host or host:port, comma
  *            separated) whose CQ spots this one sends on as its own,
  *            deduplicated (headless/peers.h)
@@ -366,6 +371,11 @@ typedef struct {
   /* [hub] */
   char            *hub_name;          /* never NULL                          */
   int              hub_port;          /* 0 = no hub server                   */
+  gboolean         hub_join;          /* [hub] join: become a hub's helper by
+                                       * itself (the Red Pitaya busy, a hub
+                                       * offering @auto bands); default on   */
+  guint            hub_join_bands;    /* [hub] join_bands: at most so many of
+                                       * them (0 = by the CPUs)              */
   char           **hub_allow;         /* NULL-terminated, never empty        */
   /* [peers] */
   char           **peers;             /* NULL-terminated, maybe empty        */
@@ -540,6 +550,10 @@ gboolean skim_hd_config_restore(const char *path, const char *backup, GError **e
  * on), the rate, [decode] and the feed policy of hub_text — an ini
  * fragment; NULL when nothing is assigned to it. */
 char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char *worker);
+/* … the hub bands in mask (bit = band index: named for it and the offered
+ * @auto ones the hub gave it); mask 0 = by name as above. */
+char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const char *worker,
+                                          guint32 mask);
 
 /* The worker's own ini with a hub's fragment over it: [bands] and [decode]
  * from the fragment, its [feed] keys and [radio] rate set; everything else

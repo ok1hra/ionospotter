@@ -1263,6 +1263,23 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       return bad(error, path, "[hub] name \"%s\": letters, digits, - _ . only", h->hub_name);
     }
   }
+  if (strcmp(h->hub_name, "auto") == 0) {
+    return bad(error, path, "[hub] name \"auto\": that word names the offered bands (@auto)");
+  }
+  /* joining a hub by itself (2026-12-07, Dan): the Red Pitaya busy and a hub
+   * on the LAN offering bands (@auto) — this instance becomes its helper */
+  h->hub_join = TRUE;
+  if (!opt_bool(kf, "hub", "join", TRUE, &h->hub_join, path, error)) { return FALSE; }
+  h->hub_join_bands = 0;
+  if (given(kf, "hub", "join_bands", NULL)) {
+    GError *e = NULL;
+    const int v = g_key_file_get_integer(kf, "hub", "join_bands", &e);
+    if (e || v < 0 || v > SKIM_HD_MAX_BANDS) {
+      g_clear_error(&e);
+      return bad(error, path, "[hub] join_bands: 0 (as many as the CPUs allow) to %d", SKIM_HD_MAX_BANDS);
+    }
+    h->hub_join_bands = (guint)v;
+  }
   h->hub_port = SKIM_HD_HUB_PORT;
   if (given(kf, "hub", "port", NULL)) {
     GError *e = NULL;
@@ -2231,8 +2248,9 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   if (ok && h->nlisted && h->nb == 0) { ok = bad(error, path, "every band is off"); }
   for (guint i = 0; ok && i < h->nb; i++) {
     for (guint k = 0; ok && k < i; k++) {
+      /* @auto: any helper — the hub gives one helper bands of one rate */
       if (h->band[i].worker[0] && strcmp(h->band[i].worker, h->band[k].worker) == 0 &&
-          h->band[i].rate != h->band[k].rate) {
+          strcmp(h->band[i].worker, "auto") != 0 && h->band[i].rate != h->band[k].rate) {
         ok = bad(error, path, "bands %s and %s: one worker (@%s) takes one rate — they come "
                  "at %u and %u Hz", h->band[k].name, h->band[i].name, h->band[i].worker,
                  h->band[k].rate, h->band[i].rate);
@@ -2322,7 +2340,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive",
   "rbn.enabled", "rbn.port", "rbn.delay_s",
-  "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "station.locator",
+  "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
   "status.console", "status.console_s", "status.http_port",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
   "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn",
@@ -2494,6 +2512,11 @@ static const char *const FEED_POLICY[] = {
 };
 
 char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char *worker) {
+  return skim_hd_config_worker_fragment_mask(hub_text, len, worker, 0);
+}
+
+char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const char *worker,
+                                          guint32 mask) {
   SkimHdConfig c;
   if (!skim_hd_config_parse(&c, hub_text, len, "hub", NULL)) { return NULL; }
   GKeyFile *in = g_key_file_new();
@@ -2501,14 +2524,16 @@ char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char
   GString *o = g_string_new(NULL);
   guint n = 0;
   guint wrate = c.rate;                         /* its bands' one rate (parse checks) */
+  /* mask = the bands the hub gave it (named and offered); 0 = by name */
+#define FRAG_HAS(i) (mask ? ((i) < 32 && (mask & (1u << (i)))) : g_strcmp0(c.band[i].worker, worker) == 0)
   for (guint i = 0; i < c.nb; i++) {
-    if (g_strcmp0(c.band[i].worker, worker) == 0) { wrate = c.band[i].rate; break; }
+    if (FRAG_HAS(i)) { wrate = c.band[i].rate; break; }
   }
   g_string_append_printf(o, "# from the hub %s for the worker %s\n[radio]\nrate=%u\n[bands]\n",
                          c.hub_name, worker, wrate);
   for (guint i = 0; i < c.nb; i++) {
     SkimHdBand b = c.band[i];
-    if (g_strcmp0(b.worker, worker) != 0) { continue; }
+    if (!FRAG_HAS(i)) { continue; }
     b.worker[0] = '\0';
     b.ip = b.input = 0;                       /* the board's layout stays at the hub */
     b.phased = FALSE;
@@ -2532,6 +2557,7 @@ char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char
     if (v) { g_string_append_printf(o, "%s=%s\n", *k, g_strstrip(v)); }
     g_free(v);
   }
+#undef FRAG_HAS
   g_key_file_free(in);
   skim_hd_config_clear(&c);
   if (!n) {

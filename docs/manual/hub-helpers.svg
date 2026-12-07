@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" width="1000" height="640" font-family="RC, Roboto Condensed, Arial Narrow, sans-serif">
+<title>IonoSpotter — helpers joining a hub by themselves: one layer under the hub</title>
+<defs>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#39d98a"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8fb9ff"/></marker>
+<marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ffb88a"/></marker>
+<marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c39bff"/></marker>
+</defs>
+<rect width="1000" height="640" fill="#0f1621"/>
+<text x="30" y="38" fill="#e6edf5" font-size="22" font-weight="bold">Helpers join the hub by themselves — one layer under it</text>
+<text x="30" y="62" fill="#9fb0c4" font-size="14">The board streams to one program. The hub receives every band and passes the offered ones (decoded by: auto) to helpers on the LAN.</text>
+
+<!-- antennas + Red Pitaya -->
+<g>
+  <path d="M70,120 L70,160 M58,120 L70,132 L82,120" stroke="#9fb0c4" stroke-width="2" fill="none"/>
+  <path d="M120,120 L120,160 M108,120 L120,132 L132,120" stroke="#9fb0c4" stroke-width="2" fill="none"/>
+  <rect x="40" y="160" width="120" height="70" rx="6" fill="#1b2533" stroke="#c39bff" stroke-width="2"/>
+  <text x="100" y="190" fill="#e6edf5" font-size="17" text-anchor="middle" font-weight="bold">Red Pitaya</text>
+  <text x="100" y="212" fill="#9fb0c4" font-size="13" text-anchor="middle">IN1 · IN2</text>
+</g>
+<line x1="160" y1="195" x2="318" y2="195" stroke="#c39bff" stroke-width="3" marker-end="url(#ap)"/>
+<text x="238" y="186" fill="#c39bff" font-size="13" text-anchor="middle">UDP, every band</text>
+<text x="238" y="214" fill="#9fb0c4" font-size="12" text-anchor="middle">(busy for anyone else)</text>
+
+<!-- hub -->
+<rect x="320" y="140" width="300" height="120" rx="8" fill="#14261d" stroke="#39d98a" stroke-width="3"/>
+<text x="470" y="170" fill="#39d98a" font-size="20" text-anchor="middle" font-weight="bold">HUB — the station</text>
+<text x="470" y="194" fill="#e6edf5" font-size="14" text-anchor="middle">40m, 80m decoded here</text>
+<text x="470" y="214" fill="#e6edf5" font-size="14" text-anchor="middle">20m, 15m, 10m offered (@auto)</text>
+<text x="470" y="238" fill="#9fb0c4" font-size="13" text-anchor="middle">one call · one feed · one page</text>
+
+<!-- out -->
+<line x1="620" y1="175" x2="760" y2="150" stroke="#ffb88a" stroke-width="2.5" marker-end="url(#ao)"/>
+<line x1="620" y1="200" x2="760" y2="200" stroke="#ffb88a" stroke-width="2.5" marker-end="url(#ao)"/>
+<line x1="620" y1="225" x2="760" y2="250" stroke="#ffb88a" stroke-width="2.5" marker-end="url(#ao)"/>
+<text x="770" y="155" fill="#ffb88a" font-size="15">telnet feed :7300</text>
+<text x="770" y="205" fill="#ffb88a" font-size="15">RBN Aggregator :7550</text>
+<text x="770" y="255" fill="#ffb88a" font-size="15">PSK Reporter, archive</text>
+<text x="770" y="275" fill="#9fb0c4" font-size="12">every spot under the hub's call</text>
+
+<!-- helpers -->
+<g font-size="14">
+  <rect x="120" y="440" width="210" height="96" rx="8" fill="#16202e" stroke="#8fb9ff" stroke-width="2"/>
+  <text x="225" y="468" fill="#8fb9ff" font-size="17" text-anchor="middle" font-weight="bold">helper pc2</text>
+  <text x="225" y="492" fill="#e6edf5" text-anchor="middle">decodes 20m</text>
+  <text x="225" y="514" fill="#9fb0c4" font-size="12" text-anchor="middle">its own bands: asked for first</text>
+
+  <rect x="395" y="440" width="210" height="96" rx="8" fill="#16202e" stroke="#8fb9ff" stroke-width="2"/>
+  <text x="500" y="468" fill="#8fb9ff" font-size="17" text-anchor="middle" font-weight="bold">helper pc3</text>
+  <text x="500" y="492" fill="#e6edf5" text-anchor="middle">decodes 15m, 10m</text>
+  <text x="500" y="514" fill="#9fb0c4" font-size="12" text-anchor="middle">at most join_bands</text>
+
+  <rect x="670" y="440" width="210" height="96" rx="8" fill="#16202e" stroke="#6a7d96" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="775" y="468" fill="#9fb0c4" font-size="17" text-anchor="middle" font-weight="bold">helper pc4</text>
+  <text x="775" y="492" fill="#9fb0c4" text-anchor="middle">nothing free: stays itself</text>
+  <text x="775" y="514" fill="#6a7d96" font-size="12" text-anchor="middle">joins when a band frees up</text>
+</g>
+
+<!-- IQ down, spots up -->
+<line x1="382" y1="262" x2="214" y2="436" stroke="#39d98a" stroke-width="2.5" marker-end="url(#ag)"/>
+<line x1="234" y1="436" x2="402" y2="262" stroke="#8fb9ff" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ab)"/>
+<line x1="478" y1="262" x2="478" y2="436" stroke="#39d98a" stroke-width="2.5" marker-end="url(#ag)"/>
+<line x1="512" y1="436" x2="512" y2="262" stroke="#8fb9ff" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ab)"/>
+<line x1="560" y1="262" x2="730" y2="436" stroke="#6a7d96" stroke-width="1.5" stroke-dasharray="3 5"/>
+<text x="252" y="322" fill="#39d98a" font-size="13" text-anchor="middle" transform="rotate(-46 252 322)">IQ, int24 · TCP :7380</text>
+<text x="352" y="376" fill="#8fb9ff" font-size="13" text-anchor="middle" transform="rotate(-46 352 376)">spots, status</text>
+<text x="452" y="350" fill="#39d98a" font-size="12" text-anchor="end">IQ</text>
+<text x="538" y="350" fill="#8fb9ff" font-size="12">spots</text>
+<text x="660" y="352" fill="#9fb0c4" font-size="12" transform="rotate(46 660 352)">discovery: no offer</text>
+
+
+<!-- steps -->
+<g font-size="13" fill="#c8d3e0">
+  <text x="30" y="586" fill="#e6edf5" font-weight="bold">How a helper joins</text>
+  <text x="30" y="606">1 · it starts, finds the Red Pitaya busy (or none) · 2 · asks the LAN (UDP 8075) · 3 · a hub answers "offer: 20m, 15m, 10m" ·</text>
+  <text x="30" y="626">4 · it restarts as that hub's helper — its config file untouched · 5 · the hub gone 2 min: back to its own settings</text>
+  <text x="880" y="558" fill="#d0505a" text-anchor="end" font-weight="bold">✕ no helper of a helper</text>
+  <text x="880" y="574" fill="#9fb0c4" text-anchor="end" font-size="12">a helper runs no hub: one layer, never a chain</text>
+</g>
+</svg>

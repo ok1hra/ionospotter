@@ -27,6 +27,7 @@ typedef struct {
   char          addr[64];
   GSocket      *sock;                /* borrowed from the connection         */
   gboolean      assigned;            /* got a CONFIG                         */
+  gboolean      auto_join;           /* HELLO auto=1: a helper that joined   */
   int           k_of[SKIM_HD_MAX_BANDS];   /* hub band → fragment index, -1  */
   GMutex        lock;                /* queue, counters, status              */
   GCond         cond;
@@ -50,6 +51,9 @@ struct _SkimHdHub {
   guint16          port;
   char           **allow;
   char             band_worker[SKIM_HD_MAX_BANDS][32];
+  guint            band_rate[SKIM_HD_MAX_BANDS];
+  char             band_name[SKIM_HD_MAX_BANDS][24];
+  Link            *held[SKIM_HD_MAX_BANDS];   /* an offered band's helper (lock) */
   guint            nb;
   SkimHdHubAssign  assign;
   SkimHdHubSpot    spot;
@@ -124,6 +128,42 @@ static void link_line(Link *l, const char *line, char **names) {
   }
 }
 
+static gboolean is_offer(const SkimHdHub *h, guint b) {
+  return strcmp(h->band_worker[b], SKIM_HD_HUB_AUTO) == 0;
+}
+
+/* The bands for a HELLO (h->lock held): those named for it, and for a helper
+ * (auto=1) up to want free offered bands — the ones in prefer first, then in
+ * band order — at the rate of the first band it has. The offered ones are
+ * marked held by l at once, so two helpers never take one band. */
+static guint32 pick_bands(SkimHdHub *h, Link *l, const char *name, gboolean helper, guint want,
+                          char **prefer) {
+  guint32 m = 0;
+  guint rate = 0;
+  for (guint b = 0; b < h->nb; b++) {
+    if (strcmp(h->band_worker[b], name) == 0) {
+      m |= 1u << b;
+      if (!rate) { rate = h->band_rate[b]; }
+    }
+  }
+  if (!helper) { return m; }
+  guint got = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    for (guint b = 0; b < h->nb && (!want || got < want); b++) {
+      if (!is_offer(h, b) || h->held[b] || (m & (1u << b))) { continue; }
+      if (pass == 0 && !(prefer && g_strv_contains((const char *const *)prefer, h->band_name[b]))) {
+        continue;
+      }
+      if (rate && h->band_rate[b] != rate) { continue; }
+      rate = h->band_rate[b];
+      h->held[b] = l;
+      m |= 1u << b;
+      got++;
+    }
+  }
+  return m;
+}
+
 static void link_free(Link *l) {
   GBytes *b;
   while ((b = g_queue_pop_head(&l->queue))) { g_bytes_unref(b); }
@@ -148,29 +188,44 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
   g_socket_set_timeout(sock, HELLO_WAIT_S);
   GString *rx = g_string_new(NULL);
   char *hello = ok_addr ? read_line(sock, rx) : NULL;
-  char name[40] = "";
+  char name[40] = "", pref[256] = "";
   const char *np = hello ? strstr(hello, " name=") : NULL;
   if (np) { sscanf(np + 6, "%39[A-Za-z0-9._-]", name); }
+  /* a helper that joined by itself: auto=1, want=<bands, 0 = all>, prefer=<b,b> */
+  const gboolean helper = hello && strstr(hello, " auto=1") != NULL;
+  guint want = 0;
+  const char *wp = hello ? strstr(hello, " want=") : NULL;
+  if (wp) { want = (guint)g_ascii_strtoull(wp + 6, NULL, 10); }
+  const char *pp = hello ? strstr(hello, " prefer=") : NULL;
+  if (pp) { sscanf(pp + 8, "%255[A-Za-z0-9._,-]", pref); }
   if (!ok_addr) {
     send_str(sock, SKIM_HD_HUB_PROTO " REFUSED this address may not connect ([hub] allow)\n");
     g_message("hub: %s refused ([hub] allow)", addr);
   } else if (!hello || !g_str_has_prefix(hello, SKIM_HD_HUB_PROTO " HELLO") || !name[0]) {
     send_str(sock, SKIM_HD_HUB_PROTO " REFUSED no HELLO name=…\n");
+  } else if (strcmp(name, SKIM_HD_HUB_AUTO) == 0) {
+    send_str(sock, SKIM_HD_HUB_PROTO " REFUSED \"" SKIM_HD_HUB_AUTO "\" names the offered bands, no worker\n");
   } else {
+    Link *l = g_new0(Link, 1);
+    g_strlcpy(l->name, name, sizeof(l->name));        /* held[] names it at once */
+    char **prefer = pref[0] ? g_strsplit(pref, ",", -1) : NULL;
     g_mutex_lock(&h->lock);
     gboolean dup = FALSE;
     for (guint i = 0; i < h->links->len && !dup; i++) {
       const Link *o = h->links->pdata[i];
       dup = !o->dead && strcmp(o->name, name) == 0;
     }
+    const guint32 mask = dup ? 0 : pick_bands(h, l, name, helper, want, prefer);
     g_mutex_unlock(&h->lock);
-    char *frag = dup ? NULL : h->assign(name, h->user);
+    g_strfreev(prefer);
+    char *frag = dup || !mask ? NULL : h->assign(name, mask, h->user);
     if (dup) {
+      g_free(l);
       send_str(sock, SKIM_HD_HUB_PROTO " REFUSED a worker of that name is connected already\n");
       g_message("hub: %s from %s refused — that name is connected already", name, addr);
     } else {
-      Link *l = g_new0(Link, 1);
       l->hub = h;
+      l->auto_join = helper;
       g_strlcpy(l->name, name, sizeof(l->name));
       g_strlcpy(l->addr, addr, sizeof(l->addr));
       l->sock = sock;
@@ -184,14 +239,14 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
       char *names[SKIM_HD_MAX_BANDS] = { NULL };
       guint k = 0;
       double rate = 96000;
-      /* the fragment lists the bands assigned to the name in hub order: the
-       * k-th of them is the worker's band k (and its name, for STAT lines) */
+      /* the fragment lists the bands in mask in hub order: the k-th of
+       * them is the worker's band k (and its name, for STAT lines) */
       if (frag) {
         SkimHdConfig fc;
         if (skim_hd_config_parse(&fc, frag, strlen(frag), "fragment", NULL)) {
           rate = fc.rate;
           for (guint b = 0; b < h->nb && k < fc.nb; b++) {
-            if (strcmp(h->band_worker[b], name) == 0) {
+            if (mask & (1u << b)) {
               names[b] = g_strdup(fc.band[k].name);
               l->k_of[b] = (int)k++;
             }
@@ -206,7 +261,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
                         : g_strdup(SKIM_HD_HUB_PROTO " NONE\n");
       gboolean alive = send_str(sock, head) && (!frag || send_str(sock, frag));
       g_free(head);
-      g_message("hub: worker %s from %s %s", name, addr,
+      g_message("hub: %s %s from %s %s", helper ? "helper" : "worker", name, addr,
                 !alive ? "lost at once" : k ? "connected" : "connected, nothing assigned to it");
       g_mutex_lock(&h->lock);
       g_ptr_array_add(h->links, l);
@@ -260,6 +315,9 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
       if (!g_atomic_int_get(&h->stopping)) { g_message("hub: worker %s (%s) gone", name, addr); }
       g_mutex_lock(&h->lock);
       g_ptr_array_remove(h->links, l);
+      for (guint b = 0; b < h->nb; b++) {          /* its offered bands are free again */
+        if (h->held[b] == l) { h->held[b] = NULL; }
+      }
       g_mutex_unlock(&h->lock);
       for (guint b = 0; b < SKIM_HD_MAX_BANDS; b++) { g_free(names[b]); }
       link_free(l);
@@ -337,14 +395,16 @@ static gpointer hub_thread(gpointer data) {
   return NULL;
 }
 
-SkimHdHub *skim_hd_hub_new(guint16 port, const char *const *allow,
-                           const char *const *band_worker, guint nb, SkimHdHubAssign assign,
-                           SkimHdHubSpot spot, gpointer user, GError **error) {
+SkimHdHub *skim_hd_hub_new(guint16 port, const char *const *allow, const SkimHdHubBand *bands,
+                           guint nb, SkimHdHubAssign assign, SkimHdHubSpot spot, gpointer user,
+                           GError **error) {
   SkimHdHub *h = g_new0(SkimHdHub, 1);
   h->allow = g_strdupv((char **)allow);
   h->nb = MIN(nb, (guint)SKIM_HD_MAX_BANDS);
   for (guint b = 0; b < h->nb; b++) {
-    g_strlcpy(h->band_worker[b], band_worker[b] ? band_worker[b] : "", 32);
+    g_strlcpy(h->band_worker[b], bands[b].worker ? bands[b].worker : "", 32);
+    g_strlcpy(h->band_name[b], bands[b].name ? bands[b].name : "", 24);
+    h->band_rate[b] = bands[b].rate;
   }
   h->assign = assign;
   h->spot = spot;
@@ -438,7 +498,8 @@ char *skim_hd_hub_json(SkimHdHub *h) {
     skim_json_append(o, l->name);
     g_string_append(o, "\",\"addr\":\"");
     skim_json_append(o, l->addr);
-    g_string_append_printf(o, "\",\"assigned\":%s,\"bands\":[", l->assigned ? "true" : "false");
+    g_string_append_printf(o, "\",\"auto\":%s,\"assigned\":%s,\"bands\":[", l->auto_join ? "true" : "false",
+                           l->assigned ? "true" : "false");
     guint n = 0;
     for (guint b = 0; b < h->nb; b++) {
       if (l->k_of[b] >= 0) { g_string_append_printf(o, "%s%u", n++ ? "," : "", b); }
@@ -448,9 +509,48 @@ char *skim_hd_hub_json(SkimHdHub *h) {
                            l->mbps, l->dropped, l->spots, l->status_json ? l->status_json : "null");
     g_mutex_unlock(&l->lock);
   }
+  g_string_append(o, "],\"offer\":[");
+  guint no = 0;
+  for (guint b = 0; b < h->nb; b++) {
+    if (!is_offer(h, b)) { continue; }
+    g_string_append_printf(o, "%s{\"band\":%u,\"worker\":\"", no++ ? "," : "", b);
+    if (h->held[b]) { skim_json_append(o, h->held[b]->name); }
+    g_string_append(o, "\"}");
+  }
   g_mutex_unlock(&h->lock);
   g_string_append(o, "]}");
   return g_string_free(o, FALSE);
+}
+
+gboolean skim_hd_hub_band_holder(SkimHdHub *h, guint band, char *out, gsize size) {
+  if (size) { out[0] = '\0'; }
+  if (!h || band >= h->nb) { return FALSE; }
+  gboolean got = FALSE;
+  g_mutex_lock(&h->lock);
+  if (h->held[band]) {                               /* an offered band: from its pick on */
+    g_strlcpy(out, h->held[band]->name, size);
+    got = TRUE;
+  }
+  for (guint i = 0; i < h->links->len && !got; i++) {
+    const Link *l = h->links->pdata[i];
+    if (l->k_of[band] >= 0) {
+      g_strlcpy(out, l->name, size);
+      got = TRUE;
+    }
+  }
+  g_mutex_unlock(&h->lock);
+  return got;
+}
+
+guint32 skim_hd_hub_offer_free(SkimHdHub *h) {
+  guint32 m = 0;
+  if (!h) { return 0; }
+  g_mutex_lock(&h->lock);
+  for (guint b = 0; b < h->nb && b < 32; b++) {
+    if (is_offer(h, b) && !h->held[b]) { m |= 1u << b; }
+  }
+  g_mutex_unlock(&h->lock);
+  return m;
 }
 
 int skim_hd_hub_band_active(SkimHdHub *h, guint band, guint mode) {

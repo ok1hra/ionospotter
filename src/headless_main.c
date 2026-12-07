@@ -255,6 +255,14 @@ typedef struct {
   char   **argv;               /* as started, for a restart without a supervisor */
   gint64   started_us;         /* real time of this start: tells starts apart */
   gint64   offline_since;      /* unix s the radio stopped streaming (0 = it streams) */
+  gboolean joined;             /* a helper that joined its hub by itself ([hub] join) */
+  char     joined_hub[96];     /* … its address:port                           */
+  gint64   join_lost_us;       /* … since when no IQ comes (0 = it streams; not
+                                * joined: since when the radio is offline)     */
+  gint64   join_next_us;       /* not joined: the next look for a hub offering bands */
+  gint     join_busy;          /* … a look running on its thread                */
+  char    *join_found;         /* … its answer, for the main loop (join_lock)   */
+  GMutex   join_lock;
   char    *cfg_text;           /* the config this start runs (what a worker's
                                 * fragment is cut from)                      */
 
@@ -813,6 +821,16 @@ static const char *paused_why(const Hd *h, guint i, guint k) {
   return NULL;
 }
 
+/* A band passed on to a worker now: named for one (always: the hub waits for
+ * it), or offered (@auto) and held by a helper — an offered band nobody
+ * holds costs the radio nothing (SKRS: its slot off). */
+static gboolean band_passed(Hd *h, guint i) {
+  const Band *b = &h->band[i];
+  if (!b->worker) { return FALSE; }
+  if (strcmp(b->worker, SKIM_HD_HUB_AUTO) != 0) { return TRUE; }
+  return h->hub && (skim_hd_hub_offer_free(h->hub) & (1u << i)) == 0;
+}
+
 /* The bands whose IQ something here uses now: a decoder that runs, an
  * FT8/JS8/WSPR dial (unless the thermal guard has the band off), a
  * waterfall viewer, a worker, a recording. The source spares the radio the
@@ -822,7 +840,7 @@ static guint32 bands_in_use(Hd *h) {
   guint32 m = 0;
   for (guint i = 0; i < h->nb && i < 32; i++) {
     const Band *b = &h->band[i];
-    gboolean use = b->worker || b->rec || skim_hd_waterfall_watched(h->wf, i);
+    gboolean use = band_passed(h, i) || b->rec || skim_hd_waterfall_watched(h->wf, i);
     const gboolean shed = band_shed(h, i) || g_atomic_int_get(&b->sched_off);
     for (guint k = 0; k < M_N && !use; k++) { use = b->dec[k].p && !paused_why(h, i, k); }
     if (!use && !shed) {
@@ -1873,14 +1891,14 @@ static void status_build(Hd *h, gboolean print) {
       "\"feed_gate\":%s,\"switches\":%s,\"supervisor\":%s,"
       "\"rbn\":%s,\"peers\":%s,\"external_dups\":%" G_GUINT64_FORMAT ","
       "\"suppress_cw_on_rtty\":%s,\"feed_port\":%d,\"feed_rtty\":%s,\"feed_clients\":%u,\"feed_lines\":%" G_GUINT64_FORMAT ","
-      "\"dict_calls\":%u,\"uptime_s\":%" G_GINT64_FORMAT ",\"offline\":%s",
+      "\"dict_calls\":%u,\"uptime_s\":%" G_GINT64_FORMAT ",\"offline\":%s,\"hub_joined\":%s",
       SKIMMER_VERSION, h->started_us, clock, jstate, src->streaming ? "true" : "false", jhost, jcall, h->cfg.locator, src->ppm, h->cfg.rate, lost_pct,
       h->pps, h->cpu_pct, helpers, g_get_num_processors(), h->cpu_mode_pct[M_CW], h->cpu_mode_pct[M_RTTY], temp, engine, pol_score,
       pol_hear, pol_settle, pol_nd, pol_fresh,
       pol_fold, folded, jgate, h->switches_json, supervisor_json(), jrbn, jpeers, dups,
       h->cfg.suppress_cw_on_rtty ? "true" : "false",
       h->feed ? h->cfg.feed_port : 0, h->cfg.feed_rtty ? "true" : "false", fclients, flines,
-      (guint)skim_callsign_dict_size(), up_s, joffline);
+      (guint)skim_callsign_dict_size(), up_s, joffline, h->joined ? "true" : "false");
   g_free(joffline);
   if (h->cfg.source == SKIM_HD_SOURCE_HPSDR_P1) {     /* the UDP buffer the board's streams want */
     g_string_append_printf(json, ",\"rmem_max\":%ld,\"rmem_want\":%d,\"rmem_min\":%d,\"rmem_command\":\"",
@@ -1944,20 +1962,28 @@ static void status_build(Hd *h, gboolean print) {
     /* rtty_suppressed: CW decodes dropped on an RTTY pair (0 while off) */
     /* engine_wanted: what the config asks for — "deepcw" beside an
      * engine "cw-v3.1" is a band that fell back (the reason: "deepcw") */
+    /* an offered band (@auto): the helper that holds it, else "auto" */
+    const gboolean offered = b->worker && strcmp(b->worker, SKIM_HD_HUB_AUTO) == 0;
+    char holder[40] = "";
+    if (offered) { skim_hd_hub_band_holder(h->hub, i, holder, sizeof(holder)); }
+    const char *wname = offered && holder[0] ? holder : b->worker;
     if (b->worker) {
-      g_string_append_printf(con, "   %-5s %-9s %6.1f   → decoded by the worker %s, %d spots\n",
+      g_string_append_printf(con, "   %-5s %-9s %6.1f   → %s%s, %d spots\n",
                              b->name, h->cfg.band[i].cw && h->cfg.band[i].rtty ? "cw,rtty"
                              : h->cfg.band[i].rtty ? "rtty" : "cw",
-                             b->centre_hz / 1000.0, b->worker,
+                             b->centre_hz / 1000.0,
+                             offered && !holder[0] ? "offered, waiting for a helper" : "decoded by ",
+                             offered && !holder[0] ? "" : wname,
                              g_atomic_int_get(&b->remote_spots[M_CW]) +
                                  g_atomic_int_get(&b->remote_spots[M_RTTY]));
     }
     /* a band a worker decodes: who, which modes, the spots it sent — the
      * page takes the rest from that worker's own status (hub.workers) */
-    char *jw = b->worker ? skim_json_str(b->worker) : NULL;
+    char *jw = b->worker ? skim_json_str(wname) : NULL;
     if (jw) {
-      g_string_append_printf(json, "%s{\"worker\":\"%s\",\"worker_cw\":%s,\"worker_rtty\":%s,"
+      g_string_append_printf(json, "%s{\"worker\":\"%s\",\"offered\":%s,\"worker_cw\":%s,\"worker_rtty\":%s,"
                              "\"remote_spots\":%d,\"remote_spots_rtty\":%d,", i ? "," : "", jw,
+                             offered ? "true" : "false",
                              h->cfg.band[i].cw ? "true" : "false",
                              h->cfg.band[i].rtty ? "true" : "false",
                              g_atomic_int_get(&b->remote_spots[M_CW]),
@@ -2731,12 +2757,182 @@ static void phase_dlog_tick(Hd *h) {
   g_string_free(o, TRUE);
 }
 
+static char *disco_field(const char *obj, const char *key);
+
+/* ---- joining a hub by itself ([hub] join, 2026-12-07, Dan) ------------------------ *
+ * A spotter whose Red Pitaya is busy — another IonoSpotter streams from it —
+ * looks on the LAN for a hub that offers bands (@auto in its [bands]): the
+ * board's owner passes their IQ on, so there is no point searching the board
+ * any longer. It notes the hub in <state>/hub-join and restarts as its
+ * helper: [radio] type=hub at that address, its own [bands] only as the
+ * bands it would like (prefer=), the rest of its file as it is — the file
+ * itself is never changed. Its spots go up the link and out on the hub's
+ * feed. One layer only: a helper runs no hub server, so nobody joins it.
+ * When no IQ comes for JOIN_LOST_S (the hub gone, or nothing left for it),
+ * it forgets the hub and restarts on its own config — the board may be
+ * free again. */
+#define JOIN_FIRST_S  20             /* the radio offline that long before a look */
+#define JOIN_EVERY_S  30
+#define JOIN_LOST_S   120
+
+/* SKIM_HUB_JOIN_S="first,every,lost" — the gate's shorter clock */
+static gint64 join_s(guint which) {
+  static const gint64 DFLT[3] = { JOIN_FIRST_S, JOIN_EVERY_S, JOIN_LOST_S };
+  const char *e = g_getenv("SKIM_HUB_JOIN_S");
+  if (e) {
+    char **v = g_strsplit(e, ",", 3);
+    const gint64 x = g_strv_length(v) == 3 ? g_ascii_strtoll(v[which], NULL, 10) : 0;
+    g_strfreev(v);
+    if (x > 0) { return x; }
+  }
+  return DFLT[which];
+}
+
+static char *join_path(void) {
+  return g_build_filename(g_get_user_state_dir(), "ionospotter", "hub-join", NULL);
+}
+
+static void join_forget(void) {
+  char *jp = join_path();
+  g_unlink(jp);
+  g_free(jp);
+}
+
+/* The start of a helper: the config as a worker of hub (address:port). */
+static gboolean join_apply(Hd *h, const char *hub, GError **error) {
+  SkimHdConfig *c = &h->cfg;
+  GString *prefer = g_string_new(NULL);
+  for (guint i = 0; i < c->nb; i++) { g_string_append_printf(prefer, "%s%s", i ? "," : "", c->band[i].name); }
+  GKeyFile *kf = g_key_file_new();
+  gboolean ok = g_key_file_load_from_data(kf, h->cfg_text, strlen(h->cfg_text), G_KEY_FILE_KEEP_COMMENTS, error);
+  char *text = NULL;
+  if (ok) {
+    g_key_file_set_string(kf, "radio", "type", "hub");
+    g_key_file_set_string(kf, "radio", "host", hub);
+    g_key_file_remove_group(kf, "bands", NULL);
+    g_key_file_remove_group(kf, "schedule", NULL);   /* the hub's bands, the hub's schedule */
+    text = g_key_file_to_data(kf, NULL, NULL);
+  }
+  g_key_file_free(kf);
+  SkimHdConfig nc;
+  ok = ok && skim_hd_config_parse(&nc, text, strlen(text), h->cfg_path, error);
+  if (ok) {
+    guint want = c->hub_join_bands ? c->hub_join_bands : MAX(1u, g_get_num_processors() / 4);
+    skim_hd_config_clear(c);
+    *c = nc;
+    g_free(h->cfg_text);
+    h->cfg_text = text;
+    text = NULL;
+    skim_hub_link_set_helper(want, prefer->str);
+    h->joined = TRUE;
+    g_strlcpy(h->joined_hub, hub, sizeof(h->joined_hub));
+    g_message("hub join: a helper of the hub at %s (up to %u band%s, preferring %s) — "
+              "[hub] join=false keeps this spotter on its own", hub, want, want == 1 ? "" : "s",
+              prefer->len ? prefer->str : "none");
+  }
+  g_free(text);
+  g_string_free(prefer, TRUE);
+  return ok;
+}
+
+static gpointer join_look(gpointer data) {
+  Hd *h = data;
+  char *found = skim_hd_discovery_find(1000);
+  g_mutex_lock(&h->join_lock);
+  g_free(h->join_found);
+  h->join_found = found;
+  g_mutex_unlock(&h->join_lock);
+  g_atomic_int_set(&h->join_busy, 0);
+  return NULL;
+}
+
+/* A hub in the answers that offers a band and holds our board (host=auto:
+ * any board): "address:port" (newly allocated) or NULL. */
+static char *join_pick(Hd *h, const char *found) {
+  const char *spec = h->cfg.hosts && h->cfg.hosts[0] ? h->cfg.hosts[0] : SKIM_HD_HOST_AUTO;
+  char *mine = g_ascii_strcasecmp(spec, SKIM_HD_HOST_AUTO) == 0 ? NULL : g_strdup(spec);
+  if (mine) { mine[strcspn(mine, "@:")] = '\0'; }     /* host@ppm, host:port → host */
+  char **objs = g_strsplit(found, "{\"addr\":", -1);
+  char *pick = NULL;
+  for (int i = 1; objs[i] && !pick; i++) {
+    char *obj = g_strconcat("{\"addr\":", objs[i], NULL);
+    char *role = disco_field(obj, "role"), *hp = disco_field(obj, "hub_port");
+    char *radio = disco_field(obj, "radio"), *addr = disco_field(obj, "addr");
+    if (strcmp(role, "worker") != 0 && atoi(hp) > 0 && strstr(obj, "\"offer\":[\"") &&
+        (!mine || strstr(radio, mine))) {
+      pick = g_strdup_printf("%s:%s", addr, hp);
+    }
+    g_free(role); g_free(hp); g_free(radio); g_free(addr); g_free(obj);
+  }
+  g_strfreev(objs);
+  g_free(mine);
+  return pick;
+}
+
+static void join_tick(Hd *h) {
+  const SkimHdConfig *c = &h->cfg;
+  const gint64 now = g_get_monotonic_time();
+  if (h->joined) {                                   /* a helper: the hub still there? */
+    if (h->src_st.streaming) { h->join_lost_us = 0; return; }
+    if (!h->join_lost_us) { h->join_lost_us = now; return; }
+    if (now - h->join_lost_us > join_s(2) * G_USEC_PER_SEC && h->exit_code != EXIT_RESTART) {
+      join_forget();
+      restart_soon(h, "hub join: no IQ from the hub — back to this spotter's own config");
+    }
+    return;
+  }
+  if (!c->hub_join || c->source != SKIM_HD_SOURCE_HPSDR_P1 || h->src_st.streaming) {
+    h->join_lost_us = 0;
+    return;
+  }
+  for (guint i = 0; i < h->nb; i++) {
+    if (h->band[i].worker) { return; }               /* a hub itself: never a helper */
+  }
+  const char *why = h->src_st.why ? h->src_st.why : "search";
+  /* busy (another client streams from it), silent / search (none found);
+   * "lost" — our own stream broke — searches the board again first */
+  if (strcmp(why, "busy") != 0 && strcmp(why, "silent") != 0 && strcmp(why, "search") != 0) { return; }
+  if (!h->join_lost_us) { h->join_lost_us = now; }  /* not joined: since when offline */
+  if (now - h->join_lost_us < join_s(0) * G_USEC_PER_SEC) { return; }
+  g_mutex_lock(&h->join_lock);
+  char *found = h->join_found;
+  h->join_found = NULL;
+  g_mutex_unlock(&h->join_lock);
+  if (found) {
+    char *hub = join_pick(h, found);
+    g_free(found);
+    if (hub && h->exit_code != EXIT_RESTART) {
+      char *jp = join_path(), *dir = g_path_get_dirname(jp);
+      g_mkdir_with_parents(dir, 0700);
+      GError *e = NULL;
+      if (g_file_set_contents(jp, hub, -1, &e)) {
+        char *why_s = g_strdup_printf("hub join: the Red Pitaya is %s and the hub at %s offers bands — "
+                                      "restarting as its helper", strcmp(why, "busy") == 0 ? "busy" : "not found", hub);
+        restart_soon(h, why_s);
+        g_free(why_s);
+      } else {
+        g_warning("hub join: %s", e->message);
+        g_clear_error(&e);
+      }
+      g_free(dir);
+      g_free(jp);
+    }
+    g_free(hub);
+  }
+  if (now >= h->join_next_us && !g_atomic_int_get(&h->join_busy)) {
+    h->join_next_us = now + join_s(1) * G_USEC_PER_SEC;
+    g_atomic_int_set(&h->join_busy, 1);
+    g_thread_unref(g_thread_new("skim-hub-join", join_look, h));
+  }
+}
+
 static gboolean tick(gpointer data) {
   Hd *h = data;
   skim_iq_source_tick(h->src);
   schedule_tick(h);                                /* utc= windows          */
   bands_apply(h);                                  /* a viewer came or went */
   skim_iq_source_status(h->src, &h->src_st);
+  join_tick(h);
   rp_tick(h);
   phase_hist_tick(h);
   phase_watch_tick(h);
@@ -3921,7 +4117,17 @@ static char *disco_info(gpointer user) {
                          h->http_port, h->feed ? c->feed_port : 0,
                          h->hub ? skim_hd_hub_port(h->hub) : 0);
   skim_json_append(o, h->src_st.host);
-  g_string_append(o, "\",\"bands\":[");
+  /* the offered bands no helper holds yet: a busy board's other spotters
+   * join for them ([hub] join) */
+  g_string_append(o, "\",\"offer\":[");
+  const guint32 free_m = h->hub && c->source != SKIM_HD_SOURCE_HUB ? skim_hd_hub_offer_free(h->hub) : 0;
+  for (guint i = 0, n = 0; i < c->nb && i < 32; i++) {
+    if (!(free_m & (1u << i))) { continue; }
+    g_string_append_printf(o, "%s\"", n++ ? "," : "");
+    skim_json_append(o, c->band[i].name);
+    g_string_append_c(o, '"');
+  }
+  g_string_append(o, "],\"bands\":[");
   for (guint i = 0; i < c->nb; i++) {
     char *m = skim_hd_band_modes(&c->band[i], c->engine);
     g_string_append_printf(o, "%s{\"name\":\"", i ? "," : "");
@@ -4048,10 +4254,11 @@ static _Thread_local const char *spot_engine, *spot_extractor;
 
 /* ---- the hub (headless/hub.h) --------------------------------------------------- */
 
-/* What the worker `worker` is to decode: cut from this start's config. */
-static char *hub_assign(const char *worker, gpointer user) {
+/* What the worker `worker` is to decode — the bands in mask: those named for
+ * it and the offered ones it got — cut from this start's config. */
+static char *hub_assign(const char *worker, guint32 mask, gpointer user) {
   Hd *h = user;
-  return skim_hd_config_worker_fragment(h->cfg_text, strlen(h->cfg_text), worker);
+  return skim_hd_config_worker_fragment_mask(h->cfg_text, strlen(h->cfg_text), worker, mask);
 }
 
 /* A worker's spot (its link's thread): counted on its band, out on the feed. */
@@ -5050,6 +5257,24 @@ int main(int argc, char **argv) {
     h->console_s = skim_hd_service_under_systemd() ? 0 : c->console_s >= 0 ? c->console_s : 10;
   }
   if (h->http_port < 0) { h->http_port = c->http_port >= 0 ? c->http_port : 8074; }
+  /* [hub] join: an earlier start found the board busy and a hub offering
+   * bands — this one starts as that hub's helper */
+  g_mutex_init(&h->join_lock);
+  if (c->hub_join && c->source == SKIM_HD_SOURCE_HPSDR_P1 && !check_config) {
+    char *jp = join_path(), *jt = NULL;
+    if (g_file_get_contents(jp, &jt, NULL, NULL)) {
+      g_strstrip(jt);
+      if (!*jt || !join_apply(h, jt, &err)) {
+        g_warning("hub join: %s — this spotter's own config", err ? err->message : "an empty note");
+        g_clear_error(&err);
+        join_forget();
+      }
+    }
+    g_free(jt);
+    g_free(jp);
+  } else if (!c->hub_join) {
+    join_forget();
+  }
   /* A worker: its bands and decoding policy come from its hub — the link
    * first, the hub's fragment merged into this config, then the rest. */
   SkimHubLink *hub_link = NULL;
@@ -5189,7 +5414,7 @@ int main(int argc, char **argv) {
   h->temp_c = NAN;
   h->temp_peak = NAN;
   g_message("ionospotter %s — %s %s, %u band%s × %u kHz, config %s", SKIMMER_VERSION,
-            c->source == SKIM_HD_SOURCE_MOCK ? "mock source" : "HPSDR P1",
+            c->source == SKIM_HD_SOURCE_MOCK ? "mock source" : c->source == SKIM_HD_SOURCE_HUB ? "a worker of" : "HPSDR P1",
             c->source == SKIM_HD_SOURCE_MOCK ? "(no radio)" : c->hosts_text, c->nb,
             c->nb == 1 ? "" : "s", c->rate / 1000, h->cfg_path);
   h->switches_json = skim_switches_scan();
@@ -5983,9 +6208,11 @@ int main(int argc, char **argv) {
   /* the hub server: workers on other PCs connect for the bands named after
    * them (and to be listed as available, with nothing assigned yet) */
   if (c->hub_port > 0 && c->source != SKIM_HD_SOURCE_HUB) {
-    const char *bw[SKIM_HD_MAX_BANDS];
-    for (guint i = 0; i < h->nb; i++) { bw[i] = c->band[i].worker; }
-    h->hub = skim_hd_hub_new((guint16)c->hub_port, (const char *const *)c->hub_allow, bw, h->nb,
+    SkimHdHubBand hb[SKIM_HD_MAX_BANDS];
+    for (guint i = 0; i < h->nb; i++) {
+      hb[i] = (SkimHdHubBand){ c->band[i].name, c->band[i].worker, c->band[i].rate };
+    }
+    h->hub = skim_hd_hub_new((guint16)c->hub_port, (const char *const *)c->hub_allow, hb, h->nb,
                              hub_assign, hub_spot, h, &err);
     if (!h->hub) {
       g_warning("hub: port %d: %s — no workers", c->hub_port, err->message);
@@ -5996,7 +6223,10 @@ int main(int argc, char **argv) {
     }
   }
   for (guint i = 0; i < h->nb; i++) {
-    if (h->band[i].worker) {
+    if (h->band[i].worker && strcmp(h->band[i].worker, SKIM_HD_HUB_AUTO) == 0) {
+      g_message("decode: %s offered to a helper on the LAN%s", h->band[i].name,
+                h->hub ? " — not decoded here" : " — but there is no hub server: not decoded at all");
+    } else if (h->band[i].worker) {
       g_message("decode: %s on the worker %s%s", h->band[i].name, h->band[i].worker,
                 h->hub ? "" : " — but there is no hub server: not decoded at all");
     }

@@ -343,6 +343,12 @@ function bandsDecoded(d) {
   const workers = (d.hub && d.hub.workers) || [];
   return [...d.bands].sort((a, b) => a.centre_hz - b.centre_hz).map((b) => {
     if (!b.worker) return b;
+    if (b.worker === 'auto') {                 // offered (@auto), no helper holds it yet
+      const empty = { decoders: 0, active: 0, stations: 0, drops: 0, recent: [], engine: '' };
+      return { ...empty, band: b.band, centre_hz: b.centre_hz, ksps: b.ksps, worker: 'a helper', offered: true,
+               waiting: true, cw: b.worker_cw, spots: b.remote_spots,
+               rtty: b.worker_rtty ? { ...empty, spots: b.remote_spots_rtty } : null };
+    }
     const w = workers.find((x) => x.name === b.worker);
     const wb = w && w.status && (w.status.bands || []).find((x) => x.band === b.band);
     if (wb) return { ...wb, centre_hz: b.centre_hz, ksps: b.ksps, worker: b.worker };
@@ -435,6 +441,7 @@ const RADIO_OFF = { busy: 'receiver busy — another program has it', silent: 'r
   lost: 'stream lost — reconnecting', search: 'looking for the receiver…', hub: 'waiting for the hub\'s signal' };
 function radioShort(d) {
   const n = (d.bands || []).length;
+  if (d.streaming && d.hub_joined) return `helping a hub: ${n === 1 ? '1 band' : `${n} bands`}`;
   if (d.streaming) return `receiving ${n === 1 ? '1 band' : `${n} bands`}`;
   return (d.offline && RADIO_OFF[d.offline.why]) || 'receiver offline';
 }
@@ -506,7 +513,7 @@ function renderStatus(d) {
   const modes = bandsDecoded(d).flatMap((b) => [
     ...(b.cw !== false ? [{ ...b, mode: 'CW' }] : []),
     ...(b.rtty ? [{ ...b.rtty, band: b.band, centre_hz: b.centre_hz, ksps: b.ksps, mode: 'RTTY',
-                    worker: b.worker, waiting: b.waiting }] : []),
+                    worker: b.worker, waiting: b.waiting, offered: b.offered }] : []),
   ]);
   const spots = modes.reduce((a, b) => a + b.spots, 0);
   const workers = (d.hub && d.hub.workers) || [];
@@ -754,8 +761,10 @@ function renderStatus(d) {
   const head = '<tr><th>band</th><th class="l">mode</th><th>centre kHz</th><th>engine</th><th>decoders</th><th>active</th><th>stations</th><th>spots</th><th>drops</th><th>kS/s</th></tr>';
   // a band that asks for DeepCW and runs v2 (no model or no runtime) says so
   const dc = d.deepcw || {};
-  const engineCell = (b) => b.worker
-    ? `<td class="${b.waiting ? 'bad' : ''}" title="decoded by the worker ${esc(b.worker)}">` +
+  const engineCell = (b) => b.worker && b.offered && b.waiting
+    ? '<td class="mut" title="offered to any helper on the LAN (decoded by: auto) — a spotter that finds the Red Pitaya busy joins for it">offered · waiting for a helper</td>'
+    : b.worker
+    ? `<td class="${b.waiting ? 'bad' : ''}" title="decoded by the ${b.offered ? 'helper' : 'worker'} ${esc(b.worker)}">` +
       `${b.waiting ? 'waiting for' : `${esc(b.engine)} · on`} <b>${esc(b.worker)}</b></td>`
     : b.mode === 'CW' && b.engine_wanted === 'deepcw' && b.engine !== 'deepcw'
     ? `<td class="bad" title="DeepCW v1 not available: ${esc(dc.fallback || '')}">${esc(b.engine)} · DeepCW v1 not available</td>`
@@ -779,8 +788,10 @@ function renderStatus(d) {
   if (workers.length) {
     $('#workers').innerHTML = '<tr><th>worker</th><th class="l">address</th><th class="l">bands</th><th>Mb/s</th>' +
       '<th>dropped</th><th>spots in</th><th>CPU</th></tr>' + workers.map((w) =>
-        `<tr><td>${esc(w.name)}</td><td class="l">${esc(w.addr)}</td><td class="l">${w.assigned
+        `<tr><td>${esc(w.name)}${w.auto ? ' <small class="mut" title="joined by itself: the Red Pitaya was busy, this hub offered bands">helper</small>' : ''}</td>` +
+        `<td class="l">${esc(w.addr)}</td><td class="l">${w.assigned
           ? esc(w.bands.map((i) => d.bands[i] ? d.bands[i].band : `#${i}`).join(', '))
+          : w.auto ? '<span class="mut">no offered band free</span>'
           : '<span class="mut">none assigned — Settings → Bands & modes → decoded by</span>'}</td>` +
         `<td>${fmt(w.mbps, 1)}</td><td class="${w.dropped ? 'bad' : ''}">${fmt(w.dropped)}</td><td>${fmt(w.spots)}</td>` +
         `${((c) => c ? `<td title="${esc(c.tip)}">${c.text}</td>` : '<td>–</td>')(w.status && cpuLoad(w.status, true))}</tr>`).join('');
@@ -3173,7 +3184,9 @@ function drawBands(list, note) {
   const names = new Set(list.map((b) => b.worker).filter(Boolean));
   for (const w of (status && status.hub && status.hub.workers) || []) names.add(w.name);
   for (const n of cfg.lanWorkers || []) names.add(n);
-  $('#worker-names').innerHTML = [...names].map((n) => `<option value="${esc(n)}">`).join('');
+  names.delete('auto');
+  $('#worker-names').innerHTML = '<option value="auto" label="any helper on the LAN">' +
+    [...names].map((n) => `<option value="${esc(n)}">`).join('');
   const ma = wireMbps(n.a, rate), mb = wireMbps(n.b, ipRate('b'));
   const ipText = (k, cnt, r, m) => `${rpOn() ? `IP ${k} ` : ''}${cnt} of ${maxOn(k.toLowerCase())} receivers · ${r / 1000} kHz` +
     `${cnt ? ` · ≈ ${Math.round(m)} Mb/s` : ''}`;
