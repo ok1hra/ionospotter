@@ -220,10 +220,14 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .chart svg text { font-family: 'RC', sans-serif; }
 .chart.loading { opacity: .5; }
 /* the statistics on their way (app.js stLoad): bytes in, or a sweep while
-   their length is unknown */
-.st-load { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; font-size: 13px; color: var(--mut); }
+   their length is unknown — a palette floating over the page under the top
+   bar, so nothing moves when it comes and goes (Dan, 2026-12-07) */
+.st-load { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--mut);
+           position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 8;
+           width: min(420px, calc(100vw - 24px)); padding: 9px 14px; pointer-events: none;
+           background: var(--deep); border: 1px solid var(--ln2); border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
 .st-load[hidden] { display: none; }
-.st-load-bar { position: relative; flex: 0 1 320px; height: 6px; background: var(--ln); overflow: hidden; }
+.st-load-bar { position: relative; flex: 1 1 auto; height: 6px; background: var(--ln); overflow: hidden; }
 .st-load-bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--hot); transition: width .2s linear; }
 .st-load.busy .st-load-bar i { width: 30%; animation: st-sweep 1.2s ease-in-out infinite; }
 .st-load.err { color: var(--bad); }

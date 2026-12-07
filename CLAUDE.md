@@ -1291,8 +1291,9 @@ in every clone and worktree (hra2 too) show what is still only local.
   speaker, the 5-min age button); localStorage `skhints` = the keys read,
   comma-separated ("1" = eye + spk, from before). A tip outside what the screen
   shows (a phone, pinch-zoomed) scrolls itself into view as it appears
-  (`coachReveal`, the visual viewport). Statistics shows a loading bar under
-  the range (`stLoad`/`stGet`: the bytes of stats.json read, a sweep when the
+  (`coachReveal`, the visual viewport). Statistics shows a loading bar — a
+  palette floating under the top bar since 2026-12-07, so the page does not
+  jump (`stLoad`/`stGet`: the bytes of stats.json read, a sweep when the
   length is unknown; X-Sk-Length = the length unpacked). **gzip**
   (2026-12-06, Dan; `gzip_body`/`serve_gzip` in web.c, WEB-SECURITY.md
   "Compression"): the public data, the public db answers and the page's
