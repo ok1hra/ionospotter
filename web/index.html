@@ -472,11 +472,14 @@
             <legend>Stream and rate</legend>
             <label>Stream <select name="rp.stream" data-default="p1">
               <option value="p1">Original from Pavel Demin (Protocol 1) — 8 receivers per IP, one rate per IP</option>
-              <option value="skrs">IonoSpotter's own bitstream — 24 slots, each band its own antenna and rate</option></select>
+              <option value="skrs">IonoSpotter's own bitstream — 24 slots, each band its own antenna and rate</option>
+              <option value="skrs-fast">IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX</option></select>
               <small>What the board runs and sends. <b>Original</b> = Pavel Demin's receiver, 16 receivers on two IPs, the
               stream CW Skimmer Server and other SDR programs read too; <b>IonoSpotter's own bitstream</b> = this
               spotter's own FPGA: 24 slots, each with its own antenna (IN1 or IN2), frequency and rate, all of them in one
-              stream from the first address in Hosts; a band on both antennas takes two slots. <i>Install the agent</i>
+              stream from the first address in Hosts; a band on both antennas takes two slots. <b>… with the fast
+              receivers</b> = the same with 16 slots, and four receivers of their own on both antennas, phased on the
+              board, for listening with little delay (Fast RX in the menu). <i>Install the agent</i>
               below puts the bitstream this choice needs on the board.</small></label>
             <label>Rate <select name="radio.rate" data-default="96000" data-cost="192000=each band takes about twice the CPU of 96 kHz;;384000=each band takes about seven times the CPU of 96 kHz">
               <option value="48000">48 kHz</option><option value="96000">96 kHz</option>

@@ -2822,8 +2822,10 @@ const modesPick = (b) => ({ cw: !!b.cw, engine: b.engine || '', rtty: !!b.rtty, 
 const rpOn = () => $('[name="radio.type"]').value === 'hpsdr-p1';
 const rpSplit = () => !skrsOn() && $('[name="rp.mode"]').value === 'extended';
 // SKRS (the skimmer's own bitstream): no IPs — slots, each band its own rate
-const SLOTS = 24;
-const skrsOn = () => rpOn() && ($('[name="rp.stream"]') || {}).value === 'skrs';
+// the bitstream's slots: 24, or 16 on its fast variant (+ 4 fast receivers, docs/FASTRX.md)
+const fastOn = () => rpOn() && ($('[name="rp.stream"]') || {}).value === 'skrs-fast';
+const slotsMax = () => (fastOn() ? 16 : 24);
+const skrsOn = () => rpOn() && /^skrs(-fast)?$/.test(($('[name="rp.stream"]') || {}).value || '');
 const bandOwnRate = (b) => (skrsOn() && b.rate) || bandRate();
 const ipRate = (ip) => (ip === 'b' && Number($('[name="rp.b_rate"]').value)) || bandRate();
 // A band's CW engine: '' = the default ([decode] engine, "cw" in [bands]),
@@ -3161,9 +3163,9 @@ function drawBandsSkrs(list, note) {
     }
     return row;
   }).reverse());
-  $('#band-count').textContent = `${slot} of ${SLOTS} slots (IonoSpotter's own bitstream) · ≈ ${Math.round(mbps)} Mb/s of a 1 Gb/s link` +
+  $('#band-count').textContent = `${slot} of ${slotsMax()} slots (IonoSpotter's own bitstream) · ≈ ${Math.round(mbps)} Mb/s of a 1 Gb/s link` +
     `${note ? ` · ${note}` : ''}`;
-  $('#band-count').classList.toggle('bad', slot > SLOTS || !!note);
+  $('#band-count').classList.toggle('bad', slot > slotsMax() || !!note);
   phaseModeShow(list);
   rpDiagram();
   drawMatrix();
@@ -3490,9 +3492,9 @@ on('#band-rows', 'change', (e) => {
   if (skrsOn() && (k === 'on' || k === 'ip' || k === 'input' || k === 'rate')) {
     const list = readBands();
     const used = list.reduce((t, b) => t + (b.on ? (b.ip === 'ab' || b.input === 12 ? 2 : 1) : 0), 0);
-    if (used > SLOTS && (k !== 'on' || e.target.checked)) {
+    if (used > slotsMax() && (k !== 'on' || e.target.checked)) {
       undo();
-      drawBands(readBands(), `the bitstream has ${SLOTS} slots (a band on both antennas takes two): turn one off first`);
+      drawBands(readBands(), `the bitstream has ${slotsMax()} slots (a band on both antennas takes two): turn one off first`);
       return;
     }
     drawBands(list);
@@ -5023,7 +5025,7 @@ function rxPlan(list) {
       if (b.ip === 'ab' || b.input === 12) slots.push({ band: b.name, input: 1, pair: '12' }, { band: b.name, input: 2, pair: '12' });
       else slots.push({ band: b.name, input: b.input === 2 ? 2 : 1, pair: '' });
     }
-    slots.forEach((c, i) => { c.over = i >= SLOTS; });
+    slots.forEach((c, i) => { c.over = i >= slotsMax(); });
     return { skrs: true, slots };
   }
   const rows = { a: [], b: [] };
@@ -5081,7 +5083,7 @@ function boardSvg(list) {
     g += `<text class="mut cap" x="22" y="14">antennas</text>` +
          `<text class="mut cap" x="${gx}" y="14">the board's slots — one band each, either antenna (the stripe)</text>` +
          `<text class="mut cap" x="${gx + 8 * (cw + gap) + 22}" y="14">network</text><text class="mut cap" x="${gx + 8 * (cw + gap) + 108}" y="14">streams to</text>`;
-    for (let i = 0; i < SLOTS; i++) {
+    for (let i = 0; i < slotsMax(); i++) {
       const [x, y] = at(i);
       g += cellSvg(plan.slots[i], x, y, cw, ch);
       if (!plan.slots[i]) g += `<text class="mut free-t" x="${x + cw / 2}" y="${y + ch / 2 + 4}" text-anchor="middle">free</text>`;
@@ -5107,9 +5109,9 @@ function boardSvg(list) {
     g += `<path class="${cls}" d="M${right} ${gy} L ${right + 22} ${gy}"/>` +
          `<rect class="box ${cls}" x="${right + 22}" y="${gy - 24}" width="78" height="48" rx="4"/>` +
          `<text x="${right + 61}" y="${gy - 3}" text-anchor="middle">IP A</text><text class="mut" x="${right + 61}" y="${gy + 13}" text-anchor="middle">${svgEsc(host(0))}</text>` +
-         `<text class="who ${cls}" x="${right + 108}" y="${gy - 3}">${who}</text><text class="mut" x="${right + 108}" y="${gy + 13}">${n} of ${SLOTS} slots</text>`;
+         `<text class="who ${cls}" x="${right + 108}" y="${gy - 3}">${who}</text><text class="mut" x="${right + 108}" y="${gy + 13}">${n} of ${slotsMax()} slots</text>`;
     H = y0 + rows * (ch + 20) + 22;
-    g += `<text class="mut legend" x="${gx}" y="${H - 6}">IonoSpotter's own bitstream · 24 slots, each its own antenna, frequency and rate · one stream</text>`;
+    g += `<text class="mut legend" x="${gx}" y="${H - 6}">IonoSpotter's own bitstream · ${fastOn() ? '16 slots + 4 fast receivers' : '24 slots'}, each its own antenna, frequency and rate · one stream</text>`;
   } else {
     // Read left to right (Dan, 2026-11-30: without the context the dashed
     // line into an empty row of cells meant nothing): the antennas, the
@@ -5187,6 +5189,9 @@ function rpDiagram() {
     if (el) el.innerHTML = rpOn() ? boardSvg(list) : '';
   }
 }
+// the bitstream Stream asks for: Pavel Demin's, IonoSpotter's own, its fast variant
+const rpBitWant = () => (fastOn() ? 'ionospotter-fast' : skrsOn() ? 'ionospotter' : 'stock');
+
 function rpRender() {
   const d = rp.d;
   if (!d) return;
@@ -5194,14 +5199,16 @@ function rpRender() {
   const sub = !d.ssh ? 'ssh is not installed on this PC (openssh-client)'
     : !d.connected ? (d.key ? 'not connected' : 'not connected yet — Connect puts IonoSpotter\'s key there')
     : `${b.hw || '?'} · Alpine ${b.alpine || '?'} · ${b.installed && b.agent ? b.agent.replace('ionospotter-rp', 'agent') : b.stock ? 'Pavel Demin\'s servers' : 'no servers running'}` +
-      (b.installed && b.fpga === 'ionospotter' ? ' · IonoSpotter\'s own bitstream' : '');
+      (b.installed && b.fpga === 'ionospotter' ? ' · IonoSpotter\'s own bitstream'
+        : b.installed && b.fpga === 'ionospotter-fast' ? ' · IonoSpotter\'s own bitstream, fast variant' : '');
   $('#rp-sub').textContent = sub;
   const busy = !!d.job;
   const stEl = $('#rp-state');
   stEl.classList.toggle('bad', !busy && !!d.error);
   // the bitstream the Stream above asks for, and what the board runs now
-  const want = skrsOn() ? 'ionospotter' : 'stock', has = b.fpga === 'ionospotter' ? 'ionospotter' : 'stock';
-  const bsName = (x) => (x === 'ionospotter' ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s original bitstream');
+  const want = rpBitWant(), has = /^ionospotter(-fast)?$/.test(b.fpga || '') ? b.fpga : 'stock';
+  const bsName = (x) => (x === 'ionospotter-fast' ? 'IonoSpotter\'s own bitstream with the fast receivers'
+    : x === 'ionospotter' ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s original bitstream');
   const mismatch = !busy && d.connected && b.installed && want !== has;
   stEl.textContent = busy ? `${d.job}: ${d.step || '…'}` : d.error ||
     (mismatch ? `the board runs ${bsName(has)}, Stream above asks for ${bsName(want)} — Install the agent puts it there`
@@ -5275,11 +5282,11 @@ on('#rp-connect', 'click', () => {
 on('#rp-pw', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#rp-connect').click(); } });
 on('#rp-install', 'click', () => {
   const take = $('#rp-take').checked;
-  if (!confirm(`Install IonoSpotter's agent on the Red Pitaya, on ${skrsOn() ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s original bitstream'}?\n\n` +
+  if (!confirm(`Install IonoSpotter's agent on the Red Pitaya, on ${fastOn() ? 'IonoSpotter\'s own bitstream with the fast receivers (16 slots + 4 fast receivers)' : skrsOn() ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s original bitstream'}?\n\n` +
                'Pavel Demin\'s start.sh is kept (start.sh.pavel) and comes back with Uninstall. ' +
                'Both IPs\' streams stop for a moment while the agent takes over' + (take ? ' — including another client\'s.' : '.'))) return;
   // the bitstream follows Stream (Dan, 2026-11-27): SKRS needs the decoder's, Original runs on Pavel Demin's
-  const fpga = skrsOn() ? 'ionospotter' : 'stock';
+  const fpga = rpBitWant();
   rpAction({ action: 'install', ...(take ? { take_over: '1' } : {}), fpga });
 });
 on('#rp-uninstall', 'click', () => {
@@ -5444,7 +5451,7 @@ function wzPlan(st) {
   const rp = st.src === 'hpsdr-p1', per = rp && st.ant === 2 && st.phase ? 2 : 1, n = st.bands.length;
   const ipCap = st.rate === 384000 ? 4 : 8, p1Cap = (st.share ? 1 : 2) * ipCap, need = n * per;
   const stream = rp ? st.stream : 'p1';
-  const fits = !rp || need <= (stream === 'skrs' ? SLOTS : p1Cap);
+  const fits = !rp || need <= (stream === 'skrs' ? slotsMax() : p1Cap);
   // a band's own rate (SKRS fitted) and its centre: the segment from the band's low edge
   const rateOf = (name) => (rp && stream === 'skrs' && st.skw === 'fit' && WZ_FIT[name]) || st.rate;
   const bands = [];
@@ -5462,7 +5469,7 @@ function wzPlan(st) {
   }
   const cpu = st.bands.reduce((sum, name) => sum + Object.entries(WZ_CPU).reduce((t, [k, c]) => t + (st.modes[k]
     ? c * (k === 'cw' && st.eng === 'v4' ? 3 : 1) * (k === 'cw' || k === 'rtty' ? (rateOf(name) / 96000) * (per === 2 ? 1.3 : 1) : 1) : 0), 0), 0);
-  return { stream, bands, fits, need, cap: stream === 'skrs' ? SLOTS : p1Cap, per, cpu, p1Cap };
+  return { stream, bands, fits, need, cap: stream === 'skrs' ? slotsMax() : p1Cap, per, cpu, p1Cap };
 }
 function wzShow() {
   const st = wzState(), step = WZ_STEPS[wzAt];
@@ -5490,7 +5497,7 @@ function wzShow() {
     $('#wz-rec-p1').hidden = recSkrs;
     $('#wz-rec-skrs').hidden = !recSkrs;
     $('#wz-stream-note').innerHTML = st.share ? 'The board is shared (the step before): Pavel Demin\'s receiver keeps its second IP for the other program.'
-      : p1need > plan.p1Cap ? `<span class="warn">${p1need} receivers for the bands chosen now — more than Pavel Demin's ${plan.p1Cap}: IonoSpotter's own bitstream takes up to ${SLOTS}.</span>` : '';
+      : p1need > plan.p1Cap ? `<span class="warn">${p1need} receivers for the bands chosen now — more than Pavel Demin's ${plan.p1Cap}: IonoSpotter's own bitstream takes up to ${slotsMax()}.</span>` : '';
   }
   $('#wz-skw-q').hidden = st.stream !== 'skrs' || st.src !== 'hpsdr-p1';
   $('#wz-rate-q').hidden = st.stream === 'skrs' && st.src === 'hpsdr-p1' && st.skw === 'fit';
@@ -5499,7 +5506,7 @@ function wzShow() {
       ? `${plan.need} of ${plan.cap} ${plan.stream === 'skrs' ? 'slots of IonoSpotter\'s own bitstream' : `receivers${st.share ? ' of the first IP' : ''}`}` +
         `${plan.per === 2 ? ' — a band on both antennas takes two' : ''}`
       : `<span class="bad">${plan.need} receivers needed, ${st.share ? `8 left beside the other program${plan.per === 2 ? ' (4 bands on both antennas)' : ''}`
-        : plan.stream === 'skrs' ? `${SLOTS} at most` : `Pavel Demin's receiver has ${plan.p1Cap} — take some bands off, or go back and choose IonoSpotter's own bitstream (${SLOTS})`}</span>`;
+        : plan.stream === 'skrs' ? `${slotsMax()} at most` : `Pavel Demin's receiver has ${plan.p1Cap} — take some bands off, or go back and choose IonoSpotter's own bitstream (${slotsMax()})`}</span>`;
   }
   if (step === 'modes') $('#wz-cpu').textContent = `≈ ${plan.cpu.toFixed(1)} CPU cores for ${st.bands.length} band${st.bands.length === 1 ? '' : 's'} (a rough figure; Statistics shows the real one)`;
   if (step === 'plan') {
@@ -5903,8 +5910,10 @@ function inlineWarn() {
   warnAt($('#matrix'), 'w-sun', sun && !loc ? 'a schedule follows the sun, and the sun needs Station → Locator' : '');
   // SKRS without the decoder bitstream on the board
   const b = rp.d && rp.d.board, st = $('[name="rp.stream"]');
-  warnAt(st && st.closest('label'), 'w-skrs', skrsOn() && rp.d && rp.d.connected && b && b.installed && b.fpga !== 'ionospotter'
-    ? 'the board runs Pavel Demin\'s bitstream — Install the agent (below) puts IonoSpotter\'s own bitstream there, then save' : '');
+  warnAt(st && st.closest('label'), 'w-skrs', skrsOn() && rp.d && rp.d.connected && b && b.installed && b.fpga !== rpBitWant()
+    ? (b.fpga === 'ionospotter' || b.fpga === 'ionospotter-fast'
+      ? `the board runs IonoSpotter's ${b.fpga === 'ionospotter-fast' ? 'fast variant' : '24-slot bitstream'} — Install the agent (below) puts the one Stream asks for there, then save`
+      : 'the board runs Pavel Demin\'s bitstream — Install the agent (below) puts IonoSpotter\'s own bitstream there, then save') : '');
   recShow();
   costShow();
 }

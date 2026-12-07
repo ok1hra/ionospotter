@@ -36,6 +36,7 @@ struct _SkimHdRp {
   char   *rundir;     /* <runtime>/ionospotter-rp: the master, askpass sockets */
   char   *agent;      /* the ARM agent to install, NULL = none here        */
   char   *bit;        /* the skimmer's bitstream, NULL = none here         */
+  char   *bit_fast;   /* … its fast variant (docs/FASTRX.md), NULL = none  */
   char   *ssh, *keygen;
   char   *root;       /* SKIM_RP_ROOT ("" on a real board)                 */
   guint16 p1_port;
@@ -114,16 +115,16 @@ char *skim_hd_rp_agent_path(void) {
   return found;
 }
 
-char *skim_hd_rp_bit_path(void) {
-  const char *env = g_getenv("SKIM_RP_BIT");
+static char *bit_path(const char *envname, const char *file) {
+  const char *env = g_getenv(envname);
   if (env && *env) { return g_file_test(env, G_FILE_TEST_IS_REGULAR) ? g_strdup(env) : NULL; }
   char *self = self_exe();
   if (!self) { return NULL; }
   char *dir = g_path_get_dirname(self);
   g_free(self);
   char *cand[] = {
-    g_build_filename(dir, "ionospotter_rp_122_88.bit", NULL),
-    g_build_filename(dir, "..", "share", "ionospotter", "ionospotter_rp_122_88.bit", NULL),
+    g_build_filename(dir, file, NULL),
+    g_build_filename(dir, "..", "share", "ionospotter", file, NULL),
   };
   g_free(dir);
   char *found = NULL;
@@ -133,6 +134,9 @@ char *skim_hd_rp_bit_path(void) {
   }
   return found;
 }
+
+char *skim_hd_rp_bit_path(void) { return bit_path("SKIM_RP_BIT", "ionospotter_rp_122_88.bit"); }
+char *skim_hd_rp_bit_fast_path(void) { return bit_path("SKIM_RP_BIT_FAST", "ionospotter_rp_122_88_fast.bit"); }
 
 /* A shell single-quoted word. */
 static char *sq(const char *s) {
@@ -526,6 +530,7 @@ static gboolean probe(Job *j, GError **error) {
       "[ -f $C/start.sh.pavel ] && echo backup=1\n"
       "grep -q " RP_TAG " $C/start.sh 2>/dev/null && echo installed=1\n"
       "grep -q '^bit=.*ionospotter_rp_122_88.bit' $C/start.sh 2>/dev/null && echo fpga=ionospotter\n"
+      "grep -q '^bit=.*ionospotter_rp_122_88_fast.bit' $C/start.sh 2>/dev/null && echo fpga=ionospotter-fast\n"
       "[ -x $D/ionospotter-rp ] && echo \"agent=$($D/ionospotter-rp ctl --ctl $CTL version 2>/dev/null)\"\n"
       "pidof sdr-receiver-hpsdr >/dev/null && echo stock=1\n"
       "sel=$(sed -n 's/^sel=//p' $C/start.sh 2>/dev/null | head -n 1); echo \"sel=$sel\"\n"
@@ -727,7 +732,8 @@ static gboolean switch_and_wait(Job *j, gboolean expect_agent, GError **error) {
   return FALSE;
 }
 
-static char *start_sh(guint8 a, guint8 b, gboolean ionospotter_bit) {
+/* which: 0 Pavel's, 1 IonoSpotter's own, 2 its fast variant */
+static char *start_sh(guint8 a, guint8 b, int which) {
   return g_strdup_printf(
       "#! /bin/sh\n"
       "# " RP_TAG ": IonoSpotter's agent, in place of Pavel Demin's two servers, on\n"
@@ -768,11 +774,13 @@ static char *start_sh(guint8 a, guint8 b, gboolean ionospotter_bit) {
       "fi\n"
       "\n"
       "$apps_dir/ionospotter_rp/ionospotter-rp serve --sel $sel > /var/log/ionospotter-rp.log 2>&1 &\n",
-      ionospotter_bit ? "IonoSpotter's own bitstream (ionospotter_rp_122_88)"
-                  : "Pavel Demin's sdr_receiver_hpsdr_122_88 bitstream",
+      which == 2 ? "IonoSpotter's own bitstream, fast variant (ionospotter_rp_122_88_fast)"
+      : which == 1 ? "IonoSpotter's own bitstream (ionospotter_rp_122_88)"
+                   : "Pavel Demin's sdr_receiver_hpsdr_122_88 bitstream",
       a, b,
-      ionospotter_bit ? "$apps_dir/ionospotter_rp/ionospotter_rp_122_88.bit"
-                  : "$apps_dir/sdr_receiver_hpsdr_122_88/sdr_receiver_hpsdr_122_88.bit");
+      which == 2 ? "$apps_dir/ionospotter_rp/ionospotter_rp_122_88_fast.bit"
+      : which == 1 ? "$apps_dir/ionospotter_rp/ionospotter_rp_122_88.bit"
+                   : "$apps_dir/sdr_receiver_hpsdr_122_88/sdr_receiver_hpsdr_122_88.bit");
 }
 
 /* A file to the board's /tmp, checked by its sha256 on arrival. */
@@ -821,27 +829,33 @@ static gboolean job_install(Job *j, GError **error) {
     g_mutex_unlock(&rp->mu);
   }
 
-  /* which bitstream: asked, or what the card's start.sh loads now */
+  /* which bitstream: asked, or what the card's start.sh loads now
+   * (0 Pavel's, 1 IonoSpotter's own, 2 its fast variant) */
   g_mutex_lock(&rp->mu);
-  const gboolean had = board(rp, "fpga") != NULL;
+  const char *had = board(rp, "fpga");
+  const int had_which = !had ? 0 : !strcmp(had, "ionospotter-fast") ? 2 : 1;
   g_mutex_unlock(&rp->mu);
-  const gboolean ionospotter_bit = j->fpga == 1 || (j->fpga == 0 && had);
-  if (ionospotter_bit && !rp->bit) {
-    g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                "this build carries no IonoSpotter bitstream (ionospotter_rp_122_88.bit)");
+  const int which = j->fpga == 1 ? 1 : j->fpga == 3 ? 2 : j->fpga == 2 ? 0 : had_which;
+  const char *bit = which == 2 ? rp->bit_fast : which == 1 ? rp->bit : NULL;
+  const char *bit_name = which == 2 ? "ionospotter_rp_122_88_fast.bit" : "ionospotter_rp_122_88.bit";
+  if (which && !bit) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "this build carries no IonoSpotter bitstream (%s)",
+                bit_name);
     return FALSE;
   }
   set_step(rp, "copying the agent");
   if (!copy_checked(rp, j->host, rp->agent, "ionospotter-rp.new", "the agent", error)) { return FALSE; }
-  if (ionospotter_bit) {
-    set_step(rp, "copying IonoSpotter's own bitstream");
-    if (!copy_checked(rp, j->host, rp->bit, "ionospotter_rp_122_88.bit.new", "the bitstream", error)) {
-      return FALSE;
-    }
+  if (which) {
+    set_step(rp, which == 2 ? "copying IonoSpotter's own bitstream (fast variant)"
+                            : "copying IonoSpotter's own bitstream");
+    char *tmpname = g_strdup_printf("%s.new", bit_name);
+    const gboolean ok = copy_checked(rp, j->host, bit, tmpname, "the bitstream", error);
+    g_free(tmpname);
+    if (!ok) { return FALSE; }
   }
 
   set_step(rp, "writing the card");
-  char *ss = start_sh(j->sel_a, j->sel_b, ionospotter_bit);
+  char *ss = start_sh(j->sel_a, j->sel_b, which);
   char *pub = read_pub(rp);
   char **kp = pub && g_str_has_prefix(pub, "ssh-ed25519 ") && !strchr(pub, '\'')
                   ? g_strsplit(pub, " ", 3) : NULL;
@@ -852,11 +866,13 @@ static gboolean job_install(Job *j, GError **error) {
       "mount -o remount,rw $C\n"
       "trap ro EXIT\n"
       "mkdir -p $D\n"
-      "if [ -f $R/tmp/ionospotter_rp_122_88.bit.new ]; then\n"
-      "  cp $R/tmp/ionospotter_rp_122_88.bit.new $D/ionospotter_rp_122_88.bit.new\n"
-      "  mv $D/ionospotter_rp_122_88.bit.new $D/ionospotter_rp_122_88.bit\n"
-      "  rm -f $R/tmp/ionospotter_rp_122_88.bit.new\n"
-      "fi\n"
+      "for b in ionospotter_rp_122_88.bit ionospotter_rp_122_88_fast.bit; do\n"
+      "  if [ -f $R/tmp/$b.new ]; then\n"
+      "    cp $R/tmp/$b.new $D/$b.new\n"
+      "    mv $D/$b.new $D/$b\n"
+      "    rm -f $R/tmp/$b.new\n"
+      "  fi\n"
+      "done\n"
       "cp $R/tmp/ionospotter-rp.new $D/ionospotter-rp.new\n"
       "chmod 755 $D/ionospotter-rp.new 2>/dev/null || true\n"
       "mv $D/ionospotter-rp.new $D/ionospotter-rp\n"
@@ -1315,6 +1331,7 @@ char *skim_hd_rp_json(SkimHdRp *rp) {
   kv_bool(o, "ssh", rp->ssh != NULL, FALSE);
   kv_bool(o, "agent_file", rp->agent != NULL, TRUE);
   kv_bool(o, "bit_file", rp->bit != NULL, TRUE);
+  kv_bool(o, "bit_fast_file", rp->bit_fast != NULL, TRUE);
   kv_str(o, "host", rp->host, TRUE);
   char *key = g_build_filename(rp->dir, "id_ed25519", NULL);
   kv_bool(o, "key", g_file_test(key, G_FILE_TEST_EXISTS), TRUE);
@@ -1378,6 +1395,7 @@ SkimHdRp *skim_hd_rp_new(const char *state_dir, const char *agent, const char *h
   rp->rundir = run_dir();
   rp->agent = agent ? g_strdup(agent) : skim_hd_rp_agent_path();
   rp->bit = skim_hd_rp_bit_path();
+  rp->bit_fast = skim_hd_rp_bit_fast_path();
   const char *ssh = g_getenv("SKIM_RP_SSH");
   rp->ssh = ssh && *ssh ? g_strdup(ssh) : g_find_program_in_path("ssh");
   rp->keygen = g_find_program_in_path("ssh-keygen");
@@ -1410,6 +1428,7 @@ void skim_hd_rp_free(SkimHdRp *rp) {
   g_free(rp->rundir);
   g_free(rp->agent);
   g_free(rp->bit);
+  g_free(rp->bit_fast);
   g_free(rp->ssh);
   g_free(rp->keygen);
   g_free(rp->root);

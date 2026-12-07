@@ -196,6 +196,7 @@ G_BEGIN_DECLS
 #define SKIM_HD_IP_RX     8           /* sdr_receiver_hpsdr's receivers an IP */
 #define SKIM_HD_IP_RX_384 4           /* … of them at 384 kHz (the board's ARM) */
 #define SKIM_HD_SLOTS     24          /* the skimmer's own bitstream's DDCs (SKRS) */
+#define SKIM_HD_SLOTS_FAST 16         /* … its fast variant: 16 + 4 fast receivers (FASTRX.md) */
 #define SKIM_HD_MAX_LISTED 32         /* [bands] lines, the ones off included */
 #define SKIM_HD_HOST_AUTO "auto"      /* [radio] host: what a broadcast finds */
 
@@ -286,6 +287,7 @@ typedef struct {
   char            *rp_in_name[2];     /* in1_name, in2_name: the antennas on IN1
                                        * and IN2, as the user names them (NULL =
                                        * none) — the page's labels only        */
+  gboolean         rp_fast;           /* stream=skrs-fast: its fast variant (FASTRX.md) */
   gboolean         rp_skrs;           /* stream=skrs: the skimmer's bitstream —
                                        * every band its own slot(s) and rate,
                                        * SKRS from [radio] host (docs/FPGA.md) */

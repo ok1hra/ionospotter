@@ -165,9 +165,11 @@ page.
 
 ## Not done yet
 
-- `rp_manage` install of the fast .bit, Settings →
-  Receiver → Stream's third choice, the board diagram's fast receivers, the
-  guide's plan with 16 slots.
+- The guide's plan (it offers the 24-slot bitstream; the fast variant is
+  Settings → Receiver → Stream: *… with the fast receivers*, `[rp]
+  stream=skrs-fast` — 16 slots, Install the agent puts
+  `ionospotter_rp_122_88_fast.bit` on the card beside the 24-slot one,
+  `--redpitaya install-fpga-fast`), the board diagram's fast receivers.
 - The delay measured end to end on the air (the page's numbers are the
   computed board share + RTT/2 + what the browser reports).
 - The sound itself heard: headless Chromium has no sound device; the

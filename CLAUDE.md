@@ -438,8 +438,14 @@ here; what was done and why is in git.
   sinc resampler, Butterworth 4 (CW) / Chebyshev 8 (SSB, AM), CW 250 Hz
   3.8 ms, SSB 0.8 ms. Delay ~22–35 ms + sound card vs the waterfall's
   110–260 (FASTRX.md's table: the waterfall's time is BLOCK 2048, the STFT,
-  the FIR, NetEq — not the FPGA). Gates `fastrx`, `rx-dsp` (node). Not done:
-  the FPGA block, install-fpga-fast, Stream's third choice, a live check.
+  the FIR, NetEq — not the FPGA). Gates `fastrx`, `rx-dsp` (node). The FPGA
+  block (`hdl/skr_fast.v`, `skr_fast_coef.v` from `filters/fast_hb.py`,
+  `skr_pack` FAST, project `ionospotter_rp_122_88_fast`) built 2026-12-08 on
+  hra3 (Vivado 2025.2 in ~/Xilinx, no root: libtinfo5, libpixman and an
+  en_US.UTF-8 locale beside it, build.sh/run.sh find them): WNS +0.041 ns,
+  slices 95 %; `fpga/sim/run.sh skr_fast_tb`. `[rp] stream=skrs-fast` (16
+  slots) = Settings → Stream's third choice, Install puts the fast .bit
+  (`--redpitaya install-fpga-fast`, gate rp-manage). Not done: a live check.
 - **The skimmer's own FPGA** (`docs/FPGA.md`, branch fpga 2026-11-27):
   `fpga/` (red-pitaya-notes' build, pinned; `fpga/build.sh`, Vivado 2025.2
   on hra2 with the service stopped) builds `ionospotter_rp_122_88`: 24 slots,

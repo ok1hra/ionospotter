@@ -904,12 +904,15 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   g_free(rpm);
   char *rps = g_key_file_get_string(kf, "rp", "stream", NULL);
   if (rps) { g_strstrip(rps); }
-  if (rps && rps[0] && strcmp(rps, "p1") != 0 && strcmp(rps, "skrs") != 0) {
-    bad(error, path, "[rp] stream \"%s\" (p1 or skrs)", rps);
+  if (rps && rps[0] && strcmp(rps, "p1") != 0 && strcmp(rps, "skrs") != 0 && strcmp(rps, "skrs-fast") != 0) {
+    bad(error, path, "[rp] stream \"%s\" (p1, skrs or skrs-fast)", rps);
     g_free(rps);
     return FALSE;
   }
-  h->rp_skrs = rps && strcmp(rps, "skrs") == 0;
+  /* skrs-fast: SKRS from the bitstream's fast variant (16 slots + 4 fast
+   * receivers, docs/FASTRX.md) — a stream as skrs; Install puts that .bit */
+  h->rp_skrs = rps && (strcmp(rps, "skrs") == 0 || strcmp(rps, "skrs-fast") == 0);
+  h->rp_fast = rps && strcmp(rps, "skrs-fast") == 0;
   g_free(rps);
   if (h->rp_skrs && h->rp_split) {
     return bad(error, path, "[rp] stream=skrs takes each band's input from its in=1|2 — "
@@ -2126,9 +2129,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (b->off) { continue; }
     if (h->rp_skrs) {                          /* slots, not IPs: 1 a band, 2 phased */
       const guint need = b->phased ? 2 : 1;
-      if (h->nslots + need > SKIM_HD_SLOTS) {
-        ok = bad(error, path, "band %s: the bitstream has %d slots and %u are taken (a phased "
-                 "band takes two)", keys[i], SKIM_HD_SLOTS, h->nslots);
+      const guint slots = h->rp_fast ? SKIM_HD_SLOTS_FAST : SKIM_HD_SLOTS;
+      if (h->nslots + need > slots) {
+        ok = bad(error, path, "band %s: the bitstream%s has %u slots and %u are taken (a phased "
+                 "band takes two)", keys[i], h->rp_fast ? "'s fast variant" : "", slots, h->nslots);
         break;
       }
       if (h->nb == SKIM_HD_MAX_BANDS) {

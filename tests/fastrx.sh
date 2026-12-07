@@ -11,6 +11,15 @@
 set -uo pipefail
 
 HL=$1 AG=$2 NODE=$3
+# node's WebSocket: built in from node 22, behind a flag in 20.10+; none = skip
+NF=()
+if ! "$NODE" -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)' 2>/dev/null; then
+  if "$NODE" --experimental-websocket -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)' 2>/dev/null; then
+    NF=(--experimental-websocket)
+  else
+    echo "fastrx: this node has no WebSocket — skipped"; exit 77
+  fi
+fi
 D=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-fastrx.XXXXXX")
 PID= APID=
@@ -68,7 +77,7 @@ s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
 [[ $(py 'd["fastrx"]' "$s") == "{'receivers': 4, 'busy': 0, 'rate': 12000}" ]]
 check "status.json fastrx: 4 receivers, none busy" $?
 
-"$NODE" --experimental-websocket --no-warnings "$D/fastrx-client.js" "$HTTP"
+"$NODE" "${NF[@]}" --no-warnings "$D/fastrx-client.js" "$HTTP"
 check "the page's side (fastrx-client.js)" $?
 
 sleep 1
@@ -82,7 +91,7 @@ start manager
 s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
 [[ $(py 'd["fastrx"]' "$s") == "None" ]]
 check "access=manager: the LAN sees no fast receivers" $?
-r=$("$NODE" --experimental-websocket --no-warnings -e '
+r=$("$NODE" "${NF[@]}" --no-warnings -e '
 const ws = new WebSocket("ws://127.0.0.1:'"$HTTP"'/ws/fastrx", { headers: { Origin: "http://127.0.0.1:'"$HTTP"'" } });
 ws.onclose = (e) => { console.log(e.reason); process.exit(0); };
 setTimeout(() => { console.log("open"); process.exit(0); }, 3000);')

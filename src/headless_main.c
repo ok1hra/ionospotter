@@ -7,7 +7,7 @@
  *                    [--list-switches] [--fetch-deepcw-model]
  *                    [--install-service] [--uninstall-service] [--find-radios]
  *                    [--find-spotters]
- *                    [--redpitaya connect|probe|status|install|install-fpga|install-stock|uninstall [HOST]]
+ *                    [--redpitaya connect|probe|status|install|install-fpga|install-fpga-fast|install-stock|uninstall [HOST]]
  *
  * An IQ source (headless/source.h — a Red Pitaya running sdr_receiver_hpsdr,
  * up to 8 receivers at once) feeds one engine pipeline per band and mode
@@ -3965,8 +3965,9 @@ static char *web_redpitaya_post(GHashTable *form, guint *st, gpointer user) {
     .sel_a = form_mask(form, "sel_a"),
     .sel_b = form_mask(form, "sel_b"),
     .sel_given = g_hash_table_contains(form, "sel_a") || g_hash_table_contains(form, "sel_b"),
-    /* fpga=ionospotter | stock: the bitstream to install; none = the card's */
+    /* fpga=ionospotter | ionospotter-fast | stock: the bitstream to install; none = the card's */
     .fpga = !g_strcmp0(g_hash_table_lookup(form, "fpga"), "ionospotter") ? 1
+            : !g_strcmp0(g_hash_table_lookup(form, "fpga"), "ionospotter-fast") ? 3
             : !g_strcmp0(g_hash_table_lookup(form, "fpga"), "stock") ? 2 : 0,
     .ours = ours,
   };
@@ -4036,7 +4037,7 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
     { "connect", SKIM_HD_RP_CONNECT }, { "probe", SKIM_HD_RP_PROBE },
     { "status", SKIM_HD_RP_STATUS },   { "install", SKIM_HD_RP_INSTALL },
     { "uninstall", SKIM_HD_RP_UNINSTALL }, { "install-fpga", SKIM_HD_RP_INSTALL },
-    { "install-stock", SKIM_HD_RP_INSTALL },
+    { "install-fpga-fast", SKIM_HD_RP_INSTALL }, { "install-stock", SKIM_HD_RP_INSTALL },
   };
   int job = -1;
   for (guint i = 0; i < G_N_ELEMENTS(acts); i++) {
@@ -4044,9 +4045,10 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
   }
   /* install keeps the card's bitstream; install-fpga the skimmer's own,
    * install-stock Pavel's (docs/FPGA.md) */
-  const gint fpga = !strcmp(cmd, "install-fpga") ? 1 : !strcmp(cmd, "install-stock") ? 2 : 0;
+  const gint fpga = !strcmp(cmd, "install-fpga") ? 1 : !strcmp(cmd, "install-fpga-fast") ? 3
+                  : !strcmp(cmd, "install-stock") ? 2 : 0;
   if (job < 0) {
-    g_printerr("--redpitaya: connect, probe, status, install, install-fpga, install-stock or uninstall\n");
+    g_printerr("--redpitaya: connect, probe, status, install, install-fpga, install-fpga-fast, install-stock or uninstall\n");
     return EXIT_CONFIG;
   }
   if (!host) { host = rp_default_host(c); }
