@@ -35,7 +35,7 @@ cp b/vendor/wsjtx-jtty/ionospotter-jttyd $A/usr/bin/ # + WSJT-X 3.3's JTTY (a ba
 cp b/ionospotter-dbq $A/usr/bin/                     # + the spot database's sandboxed query helper ([db])
 # + the Red Pitaya agent (static armhf, for the board — rp_manage.c installs
 # it); in share/, where linuxdeploy does not look for x86 libraries
-mkdir -p $A/usr/share/ionospotter && cp b/ionospotter-rp-armhf b/ionospotter_rp_122_88.bit $A/usr/share/ionospotter/
+mkdir -p $A/usr/share/ionospotter && cp b/ionospotter-rp-armhf b/ionospotter_rp_122_88.bit b/ionospotter_rp_122_88_fast.bit $A/usr/share/ionospotter/
 tar -xzf /dl/onnxruntime-linux-x64-1.21.0.tgz -C /build
 ORT=/build/onnxruntime-linux-x64-1.21.0
 cp $ORT/lib/libonnxruntime.so.1.21.0 $A/usr/lib/

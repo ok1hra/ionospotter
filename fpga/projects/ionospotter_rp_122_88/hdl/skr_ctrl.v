@@ -16,7 +16,11 @@ module skr_ctrl
   output wire        cacheable
 );
 
-  reg int_run_reg, int_dma_reg, int_app_reg, int_pulse_reg, int_cache_reg;
+  // run_n resets every NCO, CIC, filter and the packer: replicated by the
+  // tools (a single flip-flop across the chip missed timing with the fast
+  // variant, slices 95 %)
+  (* max_fanout = 24 *) reg int_run_reg;
+  reg int_dma_reg, int_app_reg, int_pulse_reg, int_cache_reg;
 
   always @(posedge aclk)
   begin

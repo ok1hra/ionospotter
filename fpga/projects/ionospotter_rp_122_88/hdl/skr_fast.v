@@ -97,7 +97,7 @@ module skr_fast #
   end
 
   // the sequencer: per receiver that is on, 8 products, then 3 words
-  localparam [2:0] S_IDLE = 0, S_MUL = 1, S_OUT = 2, S_NEXT = 3;
+  localparam [2:0] S_IDLE = 0, S_MUL = 1, S_OUT = 2, S_NEXT = 3, S_RND = 4, S_SAT = 5;
   reg [2:0] state;
   reg [1:0] r;                            // the receiver (NF ≤ 4)
   reg [3:0] step;                         // a product 0..7 (+ pipeline)
@@ -105,8 +105,9 @@ module skr_fast #
   reg [1:0] ss;
   reg signed [23:0] ma;
   reg signed [24:0] mb;
-  reg signed [48:0] prod;
-  reg p_valid, p_neg, p_q;
+  reg signed [48:0] prod0, prod;
+  reg p0_valid, p0_neg, p0_q, p_valid, p_neg, p_q;
+  reg signed [50:0] t_i, t_q;
   reg signed [50:0] acc_i, acc_q;
   reg signed [23:0] y_i, y_q;
   reg [3:0] mstep;
@@ -127,13 +128,6 @@ module skr_fast #
     endcase
   endfunction
 
-  function signed [23:0] sat20(input signed [50:0] a);   // a / 2^20, rounded, saturated
-    reg signed [50:0] t;
-    begin
-      t = (a + 51'sd524288) >>> 20;
-      sat20 = (t > 51'sd8388607) ? 24'sh7fffff : (t < -51'sd8388608) ? -24'sh800000 : t[23:0];
-    end
-  endfunction
 
   wire [5:0] tm = term(step[2:0]);
 
@@ -145,6 +139,7 @@ module skr_fast #
       vc <= 10'd0;
       pend <= {NF{1'b1}};
       fw_valid <= 1'b0;
+      p0_valid <= 1'b0;
       p_valid <= 1'b0;
       for(i = 0; i < 4 * NF; i = i + 1) w[i] <= (i % 4 == 0) ? 25'sd1048576 : 25'sd0;
     end
@@ -152,8 +147,13 @@ module skr_fast #
     begin
       pend <= pend | (apply & ~apply_d) | (en & ~en_d);
       fw_valid <= 1'b0;
-      // the multiplier's pipeline: issue → product → accumulate
-      p_valid <= 1'b0;
+      // the multiplier's pipeline: operands → product → product (DSP's
+      // M and P registers) → accumulate
+      p0_valid <= 1'b0;
+      prod <= prod0;
+      p_valid <= p0_valid;
+      p_neg <= p0_neg;
+      p_q <= p0_q;
       if(p_valid)
       begin
         if(p_q) acc_q <= p_neg ? acc_q - prod : acc_q + prod;
@@ -201,19 +201,28 @@ module skr_fast #
           end
           if(step >= 4'd1 && mstep < 4'd8)
           begin
-            prod <= ma * mb;
-            p_neg <= term(mstep[2:0]) >> 5;
-            p_q <= term(mstep[2:0]) & 6'd1;
-            p_valid <= 1'b1;
+            prod0 <= ma * mb;
+            p0_neg <= term(mstep[2:0]) >> 5;
+            p0_q <= term(mstep[2:0]) & 6'd1;
+            p0_valid <= 1'b1;
             mstep <= mstep + 1'b1;
           end
-          if(mstep == 4'd8 && ~p_valid)
-          begin
-            y_i <= sat20(acc_i);
-            y_q <= sat20(acc_q);
-            ss <= 2'd0;
-            state <= S_OUT;
-          end
+          if(mstep == 4'd8 && ~p0_valid && ~p_valid)
+            state <= S_RND;
+        end
+        S_RND:
+        begin
+          // the last product is in the accumulators now
+          t_i <= (acc_i + 51'sd524288) >>> 20;
+          t_q <= (acc_q + 51'sd524288) >>> 20;
+          state <= S_SAT;
+        end
+        S_SAT:
+        begin
+          y_i <= (t_i > 51'sd8388607) ? 24'sh7fffff : (t_i < -51'sd8388608) ? -24'sh800000 : t_i[23:0];
+          y_q <= (t_q > 51'sd8388607) ? 24'sh7fffff : (t_q < -51'sd8388608) ? -24'sh800000 : t_q[23:0];
+          ss <= 2'd0;
+          state <= S_OUT;
         end
         S_OUT:
         begin
@@ -295,8 +304,9 @@ module skr_fast_hb #
   reg signed [41:0] p2;
   reg v2, f2, l2;
   reg [SW-1:0] s2;
-  reg signed [47:0] acc;
-  reg [SW-1:0] s3;
+  reg signed [47:0] acc, t4;
+  reg [SW-1:0] s3, s4;
+  reg v3, v4;
 
   wire signed [17:0] c0;
   skr_fast_coef #(.WHICH(WHICH)) rom (.k(k0), .c(c0));
@@ -320,7 +330,7 @@ module skr_fast_hb #
       wpos <= {DL{1'b0}};
       phase <= 1'b0;
       busy <= 1'b0;
-      v0 <= 1'b0; v1 <= 1'b0; v2 <= 1'b0;
+      v0 <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; v4 <= 1'b0;
       out_valid <= 1'b0;
       out_last <= 1'b0;
     end
@@ -363,30 +373,23 @@ module skr_fast_hb #
       // multiply
       v2 <= v1; f2 <= f1; l2 <= l1; s2 <= s1;
       p2 <= d1 * c1;
-      // accumulate; out on a stream's last tap
-      out_valid <= 1'b0;
-      out_last <= 1'b0;
-      if(v2)
+      // accumulate; a stream's last tap: rounded (one clock), saturated
+      // and out (the next) — timing: one add a clock
+      if(v2) acc <= sum;
+      v3 <= v2 & l2;
+      s3 <= s2;
+      t4 <= (acc + 48'sd65536) >>> 17;
+      v4 <= v3;
+      s4 <= s3;
+      out_valid <= v4;
+      out_last <= v4 & (s4 == NS - 1);
+      if(v4)
       begin
-        acc <= sum;
-        s3 <= s2;
-        if(l2)
-        begin
-          out_valid <= 1'b1;
-          out_idx <= s2;
-          out_data <= sat17(sum);
-          out_last <= (s2 == NS - 1);
-        end
+        out_idx <= s4;
+        out_data <= (t4 > 48'sd8388607) ? 24'sh7fffff : (t4 < -48'sd8388608) ? -24'sh800000 : t4[23:0];
       end
     end
   end
 
-  function signed [23:0] sat17(input signed [47:0] a);    // a / 2^17, rounded, saturated
-    reg signed [47:0] t;
-    begin
-      t = (a + 48'sd65536) >>> 17;
-      sat17 = (t > 48'sd8388607) ? 24'sh7fffff : (t < -48'sd8388608) ? -24'sh800000 : t[23:0];
-    end
-  endfunction
 
 endmodule

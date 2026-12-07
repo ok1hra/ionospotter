@@ -207,6 +207,9 @@ test('rp-agent-skrf', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '-
 # for rp_manage (skim_hd_rp_bit_path) and into the AppImage.
 ionospotter_rp_bit = configure_file(input : 'fpga/bin/ionospotter_rp_122_88.bit',
   output : 'ionospotter_rp_122_88.bit', copy : true)
+# … and its fast variant: 16 slots + 4 fast receivers (docs/FASTRX.md)
+ionospotter_rp_bit_fast = configure_file(input : 'fpga/bin/ionospotter_rp_122_88_fast.bit',
+  output : 'ionospotter_rp_122_88_fast.bit', copy : true)
 
 arm_cc = find_program('arm-linux-gnueabihf-gcc', required : get_option('rp_agent'))
 if arm_cc.found()

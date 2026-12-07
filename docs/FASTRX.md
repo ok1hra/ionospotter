@@ -98,30 +98,34 @@ packets v6: `u8 6 | u8 rx | u8 flags | u8 shift | u32 index LE | u16 n LE |
 u16 0 | n × (i16 I, i16 Q) LE`, a sample = v · 2^shift / 2²³. One socket
 holds one receiver while it is open; closed or `off` = off on the board.
 
-## The FPGA block (for the fast variant's build)
+## The FPGA block (projects/ionospotter_rp_122_88_fast)
 
-Not built yet — the agent and its simulation (`--sim-skrf-fast`) follow
-this map, so the build only has to meet it.
+`block_design.tcl` with `N=16`, `NFAST=4` (the `_fast` project sets them):
+the shared chain carries `NT = N + 2·NFAST` = 24 slots as before; a fast
+receiver r is slots N + 2r (IN1) and N + 2r + 1 (IN2) with one DDS on both
+mixers, its enable cfg 9 bit r (off: the DDS in reset, the mixers fed 0).
+`hdl/skr_fast.v` takes channels 2N … 2N + 4·NFAST − 1 from the last
+half-band (`skr_pack`'s `t3_*` pass-through):
 
-- Build: `SKR_N=16`, `SKR_FAST=4` (block_design.tcl), the shared CIC ÷ 20,
-  FIR and half-band chain carrying the fast receivers' 2 × 4 IQ pairs in
-  the channels the 8 dropped slots leave. Output `ionospotter_rp_122_88_fast.bit`.
-- Per receiver: one DDS (its phase increment), two mixers (IN1, IN2), the
-  CIC ÷ 8, into the shared chain at 48 kHz; then the fast block: two
-  half-bands 48 → 24 → 12 kHz (time-shared; the passband ±3 kHz of ±6 kHz
-  leaves them short, ~31 and ~23 taps), the complex MAC y = ca·A + cb·B
-  (time-shared: 1280 clocks a sample), A, B and y into the ring.
-- Ring words: byte 7 = `10 rr ss vv` (rr receiver, ss 0 A / 1 B / 2 y, vv
-  the 12 kHz vector's bits 1:0), byte 6 = its bits 9:2, bytes 0–5 I/Q 24-bit
-  BE, RF-inverted as the slots'.
-- Registers (cfg at 0x40000000): 9 = bit r receiver r on (off: its DDS in
-  reset, its mixers fed 0, its part of the block idle — no words); 10 = a
-  write of bit r takes receiver r's new weights at its next vector;
-  44 + 8r + 0 the phase increment (f / 122.88 MHz · 2³²), + 1 … + 4 ca I, ca Q,
-  cb I, cb Q (signed, 1.0 = 2²⁰). Status 7 = `0x4641` << 16 | the fast
-  receivers ("FA").
-- Expected cost: 12 DSP fewer (DDS) + ~6 (the block), BRAM + 2 – 4; cooler
-  than the 24-slot build (fewer DDS). Measure and write it into FPGA.md.
+- two time-shared half-bands 48 → 24 → 12 kHz (`filters/fast_hb.py` →
+  `hdl/skr_fast_coef.v`: 19 and 51 taps, 18-bit coefficients, ≥ 81.7 and
+  84.6 dB from where they alias onto ±4.5 kHz, flat to 4.5 kHz within
+  0.001 dB, 1.23 ms), one tap a clock, the delay lines in RAM;
+- y = ca·A + cb·B, one 24 × 25 multiplier time-shared (8 products a
+  receiver), weights Q4.20 latched at the receiver's next vector after a
+  rising edge of cfg 10 bit r (or when it is switched on);
+- A, B and y of every receiver that is on as ring words (byte 7 = `10 rr ss
+  vv`, byte 6 the 12 kHz vector's bits 9:2), into `skr_pack`'s fifth FIFO
+  (`FAST = 1`; `FAST = 0` merges four as before).
+
+Registers: 9 enable, 10 apply, **11 + N + 8r** (27 for N = 16): + 0 the
+phase increment (taken at control's apply, as the slots'), + 1 … + 4 ca I,
+ca Q, cb I, cb Q. Status 7 = `0x4641` << 16 | NFAST, version 0.6. The block
+works on the RF-inverted samples, so the agent writes conj(c).
+
+`fpga/sim/run.sh skr_fast_tb`: unity gain (a −12.04 dB tone out at −12.04),
+15 kHz 129 dB down, a null 136 dB deep, the weights only after an apply;
+`skr_pack_tb` unchanged.
 
 ## The agent's weights (rp/agent/ionospotter-rp.c, "Fast RX")
 
@@ -161,8 +165,7 @@ page.
 
 ## Not done yet
 
-- The FPGA block and the fast build (Vivado on hra2, the service stopped),
-  `--fpga skrf-fast` on the board, `rp_manage` install-fpga-fast, Settings →
+- `rp_manage` install of the fast .bit, Settings →
   Receiver → Stream's third choice, the board diagram's fast receivers, the
   guide's plan with 16 slots.
 - The delay measured end to end on the air (the page's numbers are the

@@ -407,20 +407,24 @@ module skr_pack #
   reg [2:0] int_cur_reg;
   reg [63:0] int_out_reg;
   reg int_out_valid;
-  reg [2:0] pick;
+  reg [2:0] pick, at;
   reg any;
   integer k;
 
+  // the first non-empty FIFO from int_cur_reg on (no modulo: a compare and
+  // a subtract — % 5 was a divider in the timing path)
   always @*
   begin
     any = 1'b0;
     pick = int_cur_reg;
     for(k = NSRC - 1; k >= 0; k = k - 1)
     begin
-      if(~fifo_empty[(int_cur_reg + k) % NSRC])
+      at = int_cur_reg + k;
+      if(at >= NSRC) at = at - NSRC;
+      if(~fifo_empty[at])
       begin
         any = 1'b1;
-        pick = (int_cur_reg + k) % NSRC;
+        pick = at;
       end
     end
   end
