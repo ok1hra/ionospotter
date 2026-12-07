@@ -233,19 +233,27 @@ int main(void) {
   check("push() never waits for it; the blocks that do not fit are dropped, counted",
         secs < 5 && dropped > 0);
   g_free(j);
-  /* read what was queued, then one more block: its seq jumps the dropped ones */
+  /* read what was queued, then one more block: its seq jumps the dropped
+   * ones. The sender may take the queue several times while push() runs (a
+   * slower machine: CI's container), so what arrives can have gaps of its
+   * own — whole blocks, in order, never an overlap */
   const guint64 queued = 3000ull * 4800 - dropped;
-  guint64 expect = 128;
-  gboolean contiguous = TRUE;
-  while (expect < 128 + queued && read_frame(w, &f)) {
-    contiguous = contiguous && f.seq == expect;
+  guint64 expect = 128, got = 0;
+  gboolean ordered = TRUE;
+  while (got < queued && read_frame(w, &f)) {
+    ordered = ordered && f.seq >= expect && (f.seq - expect) % 4800 == 0;
     expect = f.seq + f.frames;
+    got += f.frames;
     g_free(f.v);
   }
   skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500);
   const gboolean more = read_frame(w, &f);
   check("… the queued ones arrive in order, the next one's seq shows the gap",
-        contiguous && expect == 128 + queued && more && f.seq == 128 + 3000ull * 4800);
+        ordered && got == queued && more && f.seq == 128 + 3000ull * 4800);
+  if (!(ordered && got == queued && more && f.seq == 128 + 3000ull * 4800)) {
+    printf("       ordered %d, got %" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT ", more %d, seq %" G_GUINT64_FORMAT "\n",
+           ordered, got, queued, more, more ? f.seq : 0);
+  }
   if (more) { g_free(f.v); }
 
   printf("== offered bands (@auto)\n");
