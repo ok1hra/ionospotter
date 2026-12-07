@@ -3,6 +3,7 @@
  * Part of skimmer-for-linux. GPL-3.0-or-later.
  */
 #include "combiner.h"
+#include "phase2x2.h"
 
 #include <complex.h>
 #include <math.h>
@@ -97,12 +98,8 @@
 /* A weight turns towards its anchor by at most this an update (radians). */
 #define TURN_MAX       (10.0 * G_PI / 180.0)
 
-typedef double complex cplx;
-
-typedef struct {
-  double r11, r22;
-  cplx   r12;              /* E[a·b*]                                       */
-} Cov;
+typedef p2_cplx cplx;
+typedef P2Cov Cov;          /* r11, r22, r12 = E[a·b*] — phase2x2.h          */
 
 typedef struct {
   /* this tick */
@@ -484,10 +481,7 @@ void skim_combiner_mark(SkimCombiner *c, guint chan, const float *a, const float
 
 /* SINR of weight w for a station λ·v·vᴴ in noise r. */
 static double sinr_of(const Cov *r, double lam, const cplx v[2], const cplx w[2]) {
-  const cplx wv = conj(w[0]) * v[0] + conj(w[1]) * v[1];
-  const double q = creal(conj(w[0]) * w[0]) * r->r11 + creal(conj(w[1]) * w[1]) * r->r22 +
-                   2.0 * creal(conj(w[0]) * r->r12 * w[1]);
-  return q > 0 ? lam * creal(wv * conj(wv)) / q : 0;
+  return p2_sinr(r, lam, v, w);
 }
 
 static int cmp_quiet(const void *x, const void *y) {
@@ -519,41 +513,11 @@ static Cov rn_at(const SkimCombiner *c, const Cov *grp, guint pos) {
   return r;
 }
 
-/* wᴴ R w */
-static double quad(const Cov *r, const cplx w[2]) {
-  return creal(conj(w[0]) * w[0]) * r->r11 + creal(conj(w[1]) * w[1]) * r->r22 +
-         2.0 * creal(conj(w[0]) * r->r12 * w[1]);
-}
-
-/* w = R⁻¹ v for a 2×2 Hermitian R (loaded); FALSE when singular. */
-static gboolean solve(const Cov *r, const cplx v[2], cplx w[2]) {
-  const double det = r->r11 * r->r22 - creal(r->r12 * conj(r->r12));
-  if (!(det > 0))
-    return FALSE;
-  w[0] = (r->r22 * v[0] - r->r12 * v[1]) / det;
-  w[1] = (-conj(r->r12) * v[0] + r->r11 * v[1]) / det;
-  return TRUE;
-}
-
-/* The principal eigenvector of a 2×2 Hermitian matrix; its eigenvalue. */
-static double principal(const Cov *r, cplx v[2]) {
-  const double m = 0.5 * (r->r11 + r->r22);
-  const double d = 0.5 * (r->r11 - r->r22);
-  const double lam = m + sqrt(d * d + creal(r->r12 * conj(r->r12)));
-  const cplx u0[2] = { r->r12, lam - r->r11 };
-  const cplx u1[2] = { lam - r->r22, conj(r->r12) };
-  const double n0 = cabs(u0[0]) + cabs(u0[1]), n1 = cabs(u1[0]) + cabs(u1[1]);
-  const cplx *u = n0 >= n1 ? u0 : u1;
-  const double nn = sqrt(creal(u[0] * conj(u[0])) + creal(u[1] * conj(u[1])));
-  if (!(nn > 0)) {
-    v[0] = 1.0;
-    v[1] = 0.0;
-  } else {
-    v[0] = u[0] / nn;
-    v[1] = u[1] / nn;
-  }
-  return lam;
-}
+/* wᴴ R w; w = R⁻¹ v (FALSE when singular); the principal eigenvector and
+ * its eigenvalue — phase2x2.h, shared with the Red Pitaya's fast receivers. */
+static double quad(const Cov *r, const cplx w[2]) { return p2_quad(r, w); }
+static gboolean solve(const Cov *r, const cplx v[2], cplx w[2]) { return p2_solve(r, v, w); }
+static double principal(const Cov *r, cplx v[2]) { return p2_principal(r, v); }
 
 /* The adaptive weight of one channel (w: y = wᴴx; with the noise's
  * correlation — corr — MVDR, without it MRC), whatever the mode applies:
