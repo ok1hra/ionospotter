@@ -536,6 +536,20 @@
             antenna and the board's state for Statistics. <i>Uninstall</i> puts Pavel Demin's start back. Nothing changes on the
             board without one of these buttons.</small>
         </fieldset>
+        <fieldset>
+          <legend>Fast receivers</legend>
+          <label class="check"><input type="checkbox" name="fastrx.enabled" data-tile data-default="true"> the board's fast receivers on the page</label>
+          <small>Four receivers of their own on IonoSpotter's bitstream with them (16 slots + 4 fast receivers): both
+            antennas phased on the board, for the most signal or a null on the interference, heard in a window of their
+            own (Fast RX in the menu, ⚡ by a CW or RTTY spot) with about a tenth of the waterfall's delay. A receiver
+            nobody listens to is off on the board.</small>
+          <label>Who may tune one <select name="fastrx.access" data-default="lan">
+              <option value="lan">the home network and the manager</option>
+              <option value="manager">the manager only</option>
+              <option value="visitors">every visitor who may watch the waterfall</option>
+            </select>
+            <small>There are four: the fifth window is told they are all taken.</small></label>
+        </fieldset>
       </div>
       <div class="set-pane" data-pane="bands" role="tabpanel" hidden>
         <fieldset>
