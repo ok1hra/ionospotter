@@ -738,7 +738,11 @@ here; what was done and why is in git.
   mean power (`coarseRow`); only the view (`compose()`), the picture `cv`
   stays a row a pixel at the speed. Gate `waterfall`: a tone's pixel and level. While WSPR decodes, each
   WSPR passband of the band shown is dark red with "WSPR RX" (status.json
-  `wspr.dials[].lo_hz/hi_hz`); the calls near the cursor show in a tip at
+  `wspr.dials[].lo_hz/hi_hz`); a digital window (FT8/FT4/JS8/WSPR/JTTY) whose calls do
+  not fit its width is a strip with their count (`callGroups`, 2026-12-07,
+  Dan: side by side they ran over half the band), its tip the decoder's
+  last run — /api/ft8 or /api/wspr's newest cycle, JS8/JTTY the strip's own
+  calls (`stripTip`); the calls near the cursor show in a tip at
   the mouse. The audio's modes (2026-12-02, Dan; the passband list): CW
   50–500 Hz at a pitch (300–1200, `#wf-pitch`, default 600 — a palette
   always 600), SSB 2.4/2.7 kHz (auto: LSB under 10 MHz) / USB / LSB — the

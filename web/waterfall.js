@@ -89,7 +89,7 @@ const Wf = (() => {
   let W = 0, H = 0, cv, g, vis, vg, sc, sg, sp, spg, rowCv, rowG;
   let view = { lo: 0, hi: 0 };                        // what the canvas shows now
   let floorB = null, envelope = null, rowTimes = [];
-  let spots = [], spotsAt = 0, callHits = [];
+  let spots = [], spotsAt = 0, callHits = [], callStrips = [];
   let bytes = 0, bytesAt = Date.now(), sendT = 0;
   // the latency (Dan, 2026-12-02): a ping over the socket every 2 s, its
   // round trip smoothed — beside the kB/s, with the sound's buffer while
@@ -314,7 +314,7 @@ const Wf = (() => {
       spg.fillRect(x0, 0, Math.max(2, x1 - x0), h);
       spg.fillStyle = PASS[d.kind].text;
       spg.save();
-      spg.translate(Math.round((x0 + x1) / 2) + 0.5, 4);
+      spg.translate(Math.round((x0 + x1) / 2) + 0.5, callStrips.some((g) => g.d === d) ? STRIP_H + 4 : 4);
       spg.rotate(-Math.PI / 2);
       spg.fillText(d.label, 0, 0);
       spg.restore();
@@ -1283,8 +1283,10 @@ const Wf = (() => {
       path(); spg.strokeStyle = '#39d98a'; spg.lineWidth = 1.2; spg.stroke();
     }
     drawPhase(w, h);
+    const cg = opt.calls ? callGroups(w) : null;
+    callStrips = cg ? cg.strips : [];
     drawWspr(w, h);
-    if (opt.calls) drawCalls(w);
+    if (cg) drawCalls(w, cg);
     placeWspr();
   }
 
@@ -1443,18 +1445,51 @@ const Wf = (() => {
   // the band's calls heard within the time the picture shows (each call a
   // trace still on screen), the newest spot of each, left to right, fading
   // with age; a call too close to its neighbour moves right of it (a tick
-  // marks its true frequency)
-  function drawCalls(w) {
+  // marks its true frequency). A digital mode's window (FT8, FT4, JS8, WSPR,
+  // JTTY) whose calls do not fit its own width — side by side they ran over
+  // half the band — becomes a strip as wide as the window, its count on it;
+  // the mouse over it lists the calls of the decoder's last run
+  // (Dan, 2026-12-07)
+  const STRIP_H = 12;
+  const KIND_OF = { FT8: 'ft8', FT4: 'ft8', JS8: 'js8', WSPR: 'wspr', JTTY: 'jtty' };
+  function callGroups(w) {
     const b = bandInfo();
-    if (!b || !view.hi) return;
+    if (!b || !view.hi) return { list: [], strips: [], now: 0, keep: 60 };
     const now = Date.now() / 1000 + skew, last = new Map(), keep = shownS(now);
     for (const s of spots) {
       if (s.band !== b.name || now - s.t > keep) continue;
       const k = s.call;
       if (!last.has(k) || last.get(k).t < s.t) last.set(k, s);
     }
-    const list = [...last.values()].map((s) => ({ s, x: ((s.khz * 1000 - view.lo) / (view.hi - view.lo)) * w }))
+    let list = [...last.values()].map((s) => ({ s, x: ((s.khz * 1000 - view.lo) / (view.hi - view.lo)) * w }))
       .filter((c) => c.x >= 0 && c.x <= w).sort((a, b) => a.x - b.x);
+    const span = view.hi - view.lo, strips = [];
+    for (const d of passes()) {
+      if (d.off) continue;
+      const x0 = ((d.lo_hz - view.lo) / span) * w, x1 = ((d.hi_hz - view.lo) / span) * w;
+      if (x1 < 0 || x0 > w) continue;
+      const mine = (c) => KIND_OF[c.s.mode] === d.kind && (d.kind !== 'ft8' || c.s.mode === d.mode) &&
+        c.s.khz * 1000 >= d.lo_hz - 250 && c.s.khz * 1000 <= d.hi_hz + 250;
+      const members = list.filter(mine);
+      if (!members.length || members.length * 11 <= x1 - x0) continue;
+      list = list.filter((c) => !mine(c));
+      strips.push({ d, x0: Math.max(0, x0), x1: Math.min(w, Math.max(x1, x0 + 6)), members: members.map((c) => c.s) });
+    }
+    return { list, strips, now, keep };
+  }
+  function drawCalls(w, cg) {
+    const { list, strips, now, keep } = cg;
+    spg.font = '700 9px RC, sans-serif'; spg.textAlign = 'center'; spg.textBaseline = 'middle';
+    for (const g of strips) {
+      spg.globalAlpha = 0.85;
+      spg.fillStyle = PASS[g.d.kind].text;
+      spg.fillRect(Math.round(g.x0), 0, Math.max(6, Math.round(g.x1 - g.x0)), STRIP_H);
+      spg.globalAlpha = 1;
+      if (g.x1 - g.x0 >= 16) {
+        spg.fillStyle = '#0a111a';
+        spg.fillText(String(g.members.length), (g.x0 + g.x1) / 2, STRIP_H / 2 + 0.5);
+      }
+    }
     spg.font = '600 10px RC, sans-serif'; spg.textAlign = 'right'; spg.textBaseline = 'middle';
     let prev = -100;
     callHits = [];
@@ -1474,6 +1509,57 @@ const Wf = (() => {
       spg.restore();
     }
     spg.globalAlpha = 1; spg.textAlign = 'start'; spg.textBaseline = 'alphabetic';
+  }
+  // the strip's tip: the calls of the decoder's last run on that dial — FT8/FT4
+  // and WSPR from their decodes (/api/ft8, /api/wspr: the newest cycle), JS8
+  // and JTTY the calls the strip holds, the newest first
+  const runCache = new Map();
+  async function lastRun(g) {
+    const d = g.d, key = `${d.mode || d.kind}:${d.dial_hz}`, c = runCache.get(key);
+    if (c && Date.now() - c.at < 5000) return c;
+    let r = null;
+    if (d.kind === 'ft8' || d.kind === 'wspr') {
+      const since = Date.now() + skew * 1000 - (d.kind === 'wspr' ? 6 * 60 : 60) * 1000;
+      try {
+        const j = await (await fetch(`api/${d.kind}?dial=${d.dial_hz}&since=${Math.round(since)}`, { cache: 'no-store' })).json();
+        const xs = (j.decodes || []).filter((x) => x.dial === d.dial_hz && (d.kind !== 'ft8' || x.mode === d.mode) && x.call);
+        const t = xs.reduce((a, x) => Math.max(a, x.t), 0), seen = new Map();
+        for (const x of xs) if (x.t === t && (!seen.has(x.call) || seen.get(x.call).snr < x.snr)) seen.set(x.call, x);
+        r = { at: Date.now(), t, calls: [...seen.values()].sort((a, b) => b.snr - a.snr).map((x) => ({ call: x.call, snr: x.snr })) };
+      } catch (e) { /* the strip's own calls below */ }
+    }
+    if (!r) r = { at: Date.now(), t: 0, calls: [...g.members].sort((a, b) => b.t - a.t).map((x) => ({ call: x.call, snr: x.snr })) };
+    runCache.set(key, r);
+    return r;
+  }
+  let stripTipEl = null, stripOver = null;
+  async function stripTip(e, g) {
+    if (!stripTipEl) {
+      stripTipEl = document.createElement('div');
+      stripTipEl.className = 'wf-tip wf-strip-tip';
+      document.body.appendChild(stripTipEl);
+    }
+    const el = stripTipEl;
+    if (!g) { el.hidden = true; stripOver = null; return; }
+    const pos = () => {
+      let x = e.clientX + 14, y = e.clientY + 16;
+      if (x + el.offsetWidth > innerWidth - 6) x = e.clientX - el.offsetWidth - 10;
+      if (y + el.offsetHeight > innerHeight - 6) y = e.clientY - el.offsetHeight - 10;
+      el.style.left = `${Math.max(4, x)}px`; el.style.top = `${Math.max(4, y)}px`;
+    };
+    if (stripOver === g) { pos(); return; }
+    stripOver = g;
+    const head = `<b class="${g.d.kind}">${esc(g.d.mode || g.d.kind.toUpperCase())} ${fmtKhz(g.d.dial_hz / 1000, 1)}</b>`;
+    el.innerHTML = `${head}<span class="mut">the last run…</span>`;
+    el.hidden = false;
+    pos();
+    const r = await lastRun(g);
+    if (stripOver !== g) return;
+    const when = r.t ? new Date(r.t).toISOString().slice(11, 19) + ' UTC' : 'heard in the picture';
+    el.innerHTML = `${head}<span class="mut">${r.t ? 'the last run' : 'the calls'} · ${when} · ${r.calls.length} call${r.calls.length === 1 ? '' : 's'}</span>` +
+      `<div class="wf-strip-calls" style="grid-template-columns:repeat(${Math.max(1, Math.min(5, Math.ceil(r.calls.length / 10)))}, auto)">${r.calls.map((c) => `<span><b class="${g.d.kind}">${esc(c.call)}</b>` +
+        `${c.snr != null ? ` <small>${c.snr > 0 ? '+' : ''}${esc(String(c.snr))}</small>` : ''}</span>`).join('')}</div>`;
+    pos();
   }
 
   // The tip at the mouse over the waterfall: the calls spotted near the
@@ -1957,10 +2043,15 @@ const Wf = (() => {
       pending = { name: best.s.band, hz: Math.round(best.s.khz * 1000), mode: best.s.mode };
       applyPending();
     });
+    const spTitle = sp.title;
     sp.addEventListener('mousemove', (e) => {
-      const x = e.clientX - sp.getBoundingClientRect().left;
-      sp.style.cursor = opt.calls && callHits.some((h) => Math.abs(h.x - x) <= 6) ? 'pointer' : '';
+      const r = sp.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      const g = opt.calls && y <= STRIP_H + 4 ? callStrips.find((s) => x >= s.x0 - 2 && x <= s.x1 + 2) : null;
+      sp.title = g ? '' : spTitle;                      // the strip's own tip, not the canvas's
+      stripTip(e, g || null);
+      sp.style.cursor = opt.calls && !g && callHits.some((h) => Math.abs(h.x - x) <= 6) ? 'pointer' : '';
     });
+    sp.addEventListener('pointerleave', () => { sp.title = spTitle; stripTip(null, null); });
     $('#wf-audio').addEventListener('click', () => {
       if (au.on) audioOff(false); else if (au.f) audioTune(au.f);
     });

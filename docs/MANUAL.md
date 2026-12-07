@@ -198,7 +198,7 @@ At the right edge of the bar: the link's kB/s, the round trip in ms and, while l
 - **Drag** — move along the band. **Double click** — centre.
 - Hovering a trace shows the calls spotted near the cursor.
 
-Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY (each labelled *… RX*). On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin).
+Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY (each labelled *… RX*). When a window's calls do not fit its width, a strip as wide as the window stands in their place with their count on it; the mouse over it lists the calls of the decoder's last run, the strongest first. On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin).
 
 ### Listening
 
