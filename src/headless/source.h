@@ -92,6 +92,11 @@ static inline void skim_iq_source_set_bands_active(SkimIqSource *s, guint32 band
   if (s && s->vt->set_bands_active) { s->vt->set_bands_active(s, bands); }
 }
 
+/* Fast RX (fastrx.h): the receivers of the fast bitstream go to f while
+ * SKRS streams (source_hpsdr_p1.c attaches and detaches it). Once, at start. */
+typedef struct _SkimHdFastRx SkimHdFastRx;
+void skim_iq_source_set_fastrx(SkimHdFastRx *f);
+
 /* The implementations (source_hpsdr_p1.c, source_mock.c). */
 SkimIqSource *skim_iq_source_hpsdr_p1_new(const SkimHdConfig *cfg, gboolean take_over);
 

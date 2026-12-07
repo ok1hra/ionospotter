@@ -73,8 +73,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../../src/engine/phase2x2.h"   /* the 2×2 algebra of phasing, shared with the PC */
+
 #define AGENT_MAJOR 0
-#define AGENT_MINOR 7     /* 0.7: renamed ionospotter-rp (its files on the card); else 0.6 */
+#define AGENT_MINOR 8     /* 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 #define ADC_HZ      122.88e6
 #define NRX         8
 #define MODE_P1     0
@@ -170,7 +172,7 @@ static void logf_(const char *fmt, ...) {
 #define SK_STS_ADDR 0x41000000u      /* the skimmer's bitstream's status words */
 
 /* --fpga: which bitstream the board runs (start.sh loaded it) */
-static int fpga_opt = 0;             /* 0 auto, 1 stock, 2 skrf, 3 skrf simulated */
+static int fpga_opt = 0;             /* 0 auto, 1 stock, 2 skrf, 3 skrf simulated, 4 its fast variant simulated */
 
 /* auto's look at SK_STS_ADDR: on Pavel's bitstream nothing answers there and
  * the read is a synchronous external abort — SIGBUS (seen on rp-f08908,
@@ -454,9 +456,10 @@ typedef struct {
 typedef struct {
   int               on, sim;
   int               nslots, version;
+  int               nfast;             /* fast receivers (the _fast variant; 0 = none) */
   volatile uint32_t *cfg, *sts;
   volatile uint64_t *ring;
-  uint32_t          sim_cfg[64], sim_sts[16];
+  uint32_t          sim_cfg[128], sim_sts[16];
   uint64_t          *sim_ring;
   SkSlot            *slot;
   pthread_mutex_t   lock;              /* register writes (and the sim's packer)    */
@@ -559,6 +562,8 @@ static int skrs_holds_inst(int k) {
   return skrf && (skrs.holds & (0xffu << (8 * k))) != 0;
 }
 
+static void fx_program_locked(void);
+
 /* Every slot's register from both instances' state and SKRS's: rate,
  * input, frequency, on (the receivers a streaming instance reads, SKRS's
  * streams); then one apply, so the new frequencies take effect on one
@@ -597,6 +602,7 @@ static void sk_program(void) {
   sk.cfg[1] = ins;
   sk.cfg[2] = ena;
   for (int r = 0; r < 4; r++) { sk.cfg[3 + r] = mask[r]; }
+  fx_program_locked();
   pthread_mutex_unlock(&sk.lock);
 }
 
@@ -629,6 +635,8 @@ static void sk_sync(void) {
   __atomic_add_fetch(&sk.sync_gen, 1, __ATOMIC_SEQ_CST);
   pthread_mutex_unlock(&sk.lock);
 }
+
+static void fx_word(uint64_t w);
 
 /* One word from the ring. */
 static void sk_word(uint64_t w) {
@@ -670,10 +678,14 @@ static void sk_word(uint64_t w) {
       if (cw & (1u << k)) { sk.clip_n[k]++; sk.clip_last[k] = (int64_t)time(NULL); }
     }
     sk.flags |= (unsigned)(w >> 48) & 0xff;
+  } else if ((tag >> 6) == 2) {
+    fx_word(w);                          /* a fast receiver's A, B or y */
   } else {
     sk.unknown++;
   }
 }
+
+static volatile int fx_any;
 
 static void *sk_reader(void *arg) {
   (void)arg;
@@ -692,7 +704,7 @@ static void *sk_reader(void *arg) {
       usleep(500);
       continue;
     }
-    if (!avail) { usleep(1000); continue; }
+    if (!avail) { usleep(fx_any ? 200 : 1000); continue; }   /* a fast receiver: ≤ 0.2 ms late */
     while (avail--) {
       sk_burst_copy(b, (sk.sim ? (volatile uint64_t *)sk.sim_ring : sk.ring) + sk.rd_burst * (SK_BURST / 8));
       for (unsigned k = 0; k < SK_BURST / 8; k++) { sk_word(b[k]); }
@@ -706,14 +718,27 @@ static void *sk_reader(void *arg) {
  * rate, the slots in its mask as words (the stock sim's tone and noise, a
  * function of the hardware index), tick and peak words, 128-byte bursts. */
 static uint64_t sim_sample(double rate, int rx, int in2, uint64_t t);
+static void sim_fx(uint64_t t);
+
+static uint64_t sim_burst[SK_BURST / 8];
+static unsigned sim_nb;
+
+/* A word into the simulated packer's burst; a full burst into the ring. */
+static void sim_put(uint64_t w) {
+  sim_burst[sim_nb++] = w;
+  if (sim_nb == SK_BURST / 8) {
+    const uint32_t at = sk.sim_sts[2] & (SK_NBURSTS - 1);
+    memcpy(sk.sim_ring + at * (SK_BURST / 8), sim_burst, SK_BURST);
+    __atomic_store_n(&sk.sim_sts[2], (at + 1) & 0xffff, __ATOMIC_RELEASE);
+    sim_nb = 0;
+  }
+}
 
 static void *sk_sim_thread(void *arg) {
   (void)arg;
   uint32_t seen = 0;
   double t0 = 0;
-  uint64_t v[4] = { 0, 0, 0, 0 }, ticks = 0;
-  uint64_t burst[SK_BURST / 8];
-  unsigned nb = 0;
+  uint64_t v[4] = { 0, 0, 0, 0 }, ticks = 0, vf = 0;
   for (;;) {
     usleep(1000);
     pthread_mutex_lock(&sk.lock);
@@ -723,7 +748,8 @@ static void *sk_sim_thread(void *arg) {
       t0 = mono_ns() * 1e-9;
       memset(v, 0, sizeof(v));
       ticks = 0;
-      nb = 0;
+      vf = 0;
+      sim_nb = 0;
     }
     if (!(sk.sim_cfg[0] & 1)) { pthread_mutex_unlock(&sk.lock); continue; }
     const double t = mono_ns() * 1e-9 - t0;
@@ -736,35 +762,26 @@ static void *sk_sim_thread(void *arg) {
           if (!((mask >> s) & 1)) { continue; }
           const uint64_t p = sim_sample(rate, s % 8, (ins >> s) & 1, v[r]);
           const unsigned vc = (unsigned)(v[r] & 127);
-          burst[nb++] = p | (uint64_t)((1u << 6) | ((unsigned)r << 4) | (vc & 15)) << 56 |
-                        (uint64_t)(((vc >> 4) << 5) | (unsigned)s) << 48;
-          if (nb == SK_BURST / 8) {
-            const uint32_t at = sk.sim_sts[2] & (SK_NBURSTS - 1);
-            memcpy(sk.sim_ring + at * (SK_BURST / 8), burst, SK_BURST);
-            __atomic_store_n(&sk.sim_sts[2], (at + 1) & 0xffff, __ATOMIC_RELEASE);
-            nb = 0;
-          }
+          sim_put(p | (uint64_t)((1u << 6) | ((unsigned)r << 4) | (vc & 15)) << 56 |
+                  (uint64_t)(((vc >> 4) << 5) | (unsigned)s) << 48);
         }
         if (r == 3) {
           ticks++;
-          burst[nb++] = 0xffull << 56 | ((ticks >> 40) & 0xff) | ((ticks >> 32) & 0xff) << 8 |
-                        ((ticks >> 24) & 0xff) << 16 | ((ticks >> 16) & 0xff) << 24 |
-                        ((ticks >> 8) & 0xff) << 32 | (ticks & 0xff) << 40;
-          if (nb == SK_BURST / 8) {
-            const uint32_t at = sk.sim_sts[2] & (SK_NBURSTS - 1);
-            memcpy(sk.sim_ring + at * (SK_BURST / 8), burst, SK_BURST);
-            __atomic_store_n(&sk.sim_sts[2], (at + 1) & 0xffff, __ATOMIC_RELEASE);
-            nb = 0;
-          }
+          sim_put(0xffull << 56 | ((ticks >> 40) & 0xff) | ((ticks >> 32) & 0xff) << 8 |
+                  ((ticks >> 24) & 0xff) << 16 | ((ticks >> 16) & 0xff) << 24 |
+                  ((ticks >> 8) & 0xff) << 32 | (ticks & 0xff) << 40);
         }
       }
     }
+    for (const uint64_t want = (uint64_t)(t * 12000.0); vf < want; vf++) { sim_fx(vf); }
     pthread_mutex_unlock(&sk.lock);
   }
   return NULL;
 }
 
-static void sk_init(int sim) {
+static void fx_init(void);
+
+static void sk_init(int sim, int sim_fast) {
   sk.on = skrf = 1;
   sk.sim = sim;
   pthread_mutex_init(&sk.lock, NULL);
@@ -774,7 +791,8 @@ static void sk_init(int sim) {
     sk.sim_ring = calloc(1, SK_RING_SIZE);
     sk.ring = sk.sim_ring;
     sk.sim_sts[0] = SK_MAGIC;
-    sk.sim_sts[1] = 24u << 24 | 16u << 16 | 5u;
+    sk.sim_sts[1] = (sim_fast ? 16u : 24u) << 24 | 16u << 16 | 5u;
+    sk.sim_sts[7] = sim_fast ? 0x46410000u | 4u : 0;
   } else {
     int fd = open("/dev/mem", O_RDWR | O_SYNC);
     if (fd < 0) { perror("/dev/mem"); exit(1); }
@@ -790,6 +808,10 @@ static void sk_init(int sim) {
   }
   sk.nslots = (int)(sk.sts[1] >> 24);
   sk.version = (int)(sk.sts[1] & 0xffff);
+  /* the fast variant says "FA" and its receivers in status word 7 */
+  sk.nfast = (sk.sts[7] >> 16) == 0x4641u ? (int)(sk.sts[7] & 0xff) : 0;
+  if (sk.nfast > 4) { sk.nfast = 4; }
+  fx_init();
   if (sk.nslots > SK_MAX) { sk.nslots = SK_MAX; }
   sk.slot = calloc((size_t)sk.nslots, sizeof(SkSlot));
   if (!sk.slot || (sim && !sk.sim_ring)) { perror("calloc"); exit(1); }
@@ -851,6 +873,9 @@ static void sk_set_rd(Inst *in, uint64_t at) {
   }
 }
 
+static void fx_all_off_locked(void);
+static void fx_command_locked(const uint8_t *b, ssize_t len, uint8_t ans[8]);
+
 static void skrs_stop_locked(const char *why) {
   if (!skrs.on) { return; }
   char a[32];
@@ -859,6 +884,7 @@ static void skrs_stop_locked(const char *why) {
   skrs.on = 0;
   skrs.n = 0;
   skrs.holds = 0;
+  fx_all_off_locked();
 }
 
 /* A start: the slots for n streams, or 0 when they do not fit. */
@@ -935,11 +961,17 @@ static void *skrs_ctl_thread(void *arg) {
         skrs_stop_locked("a new start");
         uint8_t ack[8] = { 'S', 'K', 'R', 'C', 1, 0x81, 0, 0 };
         ack[6] = (uint8_t)skrs_start_locked(&from, b, len);
+        ack[7] = (uint8_t)sk.nfast;          /* agent 0.8: the fast receivers (docs/FASTRX.md) */
         sendto(skrs.sock, ack, sizeof(ack), 0, (struct sockaddr *)&from, fl);
         changed = 1;
       }
     } else if (b[5] == 2 && same) {
       skrs_stop_locked("the client's stop");
+      changed = 1;
+    } else if ((b[5] == 5 || b[5] == 6) && same) {   /* a fast receiver: set / off */
+      uint8_t ans[8];
+      fx_command_locked(b, len, ans);
+      sendto(skrs.sock, ans, sizeof(ans), 0, (struct sockaddr *)&from, fl);
       changed = 1;
     } else if ((b[5] == 3 || b[5] == 4) && same) {
       if (b[5] == 3) { skrs.last_ka_ns = mono_ns(); }
@@ -1042,6 +1074,578 @@ static void *skrs_send_thread(void *arg) {
   return NULL;
 }
 
+/* ---- Fast RX: the low-latency two-antenna receivers (docs/FASTRX.md) ------------
+ * On the fast variant of the skimmer's bitstream (ionospotter_rp_122_88_fast:
+ * 16 slots + FX_MAX fast receivers) each fast receiver is one DDS feeding a
+ * mixer on IN1 and one on IN2, through the shared chain to 48 kHz and the
+ * fast block's two half-bands to 12 kHz; the block combines them,
+ * y = ca·A + cb·B, with the weights in its registers, and writes A, B and
+ * y as tagged words into the ring:
+ *   byte 7: 10 rr ss vv (rr receiver, ss 0 A / 1 B / 2 y, vv the vector's
+ *   bits 1:0), byte 6: the vector's bits 9:2, bytes 0–5 I/Q 24-bit BE,
+ *   RF-inverted as the slots'.
+ * Registers: cfg 9 bit r = receiver r on (off: its DDS in reset, its mixers
+ * fed 0, its part of the block idle); cfg FX_CFG + 8r: 0 the phase
+ * increment, 1–4 ca I, ca Q, cb I, cb Q (signed, FX_ONE = 1.0); cfg 10 a
+ * write of bit r = receiver r takes its new weights at its next vector.
+ * Status 7: "FA" << 16 | the fast receivers.
+ *
+ * Here: the weights. A thread looks at A and B 20 times a second (256-point
+ * FFTs, 47 Hz bins): the passband the client named (lo…hi around the tuned
+ * frequency) against the quiet bins outside it, and sets
+ *   gain   — the station's signature from R_pass − R_noise, w = R_n⁻¹ v (MRC;
+ *            MVDR once the noise outside is one source: coherence 0.4 for
+ *            2 s, back under 0.3 — combiner.c's AUTO), never 1 dB under the
+ *            better antenna by the estimates;
+ *   null   — the minor eigenvector of R_pass: the strongest coherent source
+ *            in the passband nulled (a carrier, a noise under the station);
+ *   fixed  — y = a + g·e^{jφ}·b;  A, B — one antenna alone;
+ * every weight turned to the one in use and scaled to the reference
+ * antenna's noise (phase2x2.h: the PC's combiner's algebra). The client
+ * gets y as SKRX datagrams of FX_PER_DG samples (1 ms) the moment they are
+ * in, and the meters as SKRM (JSON) ten times a second. */
+
+#define FX_MAX     4
+#define FX_RATE    12000.0
+#define FX_BUF     (1u << 14)              /* 1.37 s a stream                    */
+#define FX_EN      9
+#define FX_APPLY   10
+#define FX_CFG     44                      /* receiver r's block: cfg 44 + 8r    */
+#define FX_ONE     1048576.0               /* 1.0 in a weight register (Q11.20)  */
+#define FX_PER_DG  12
+#define FX_NFFT    256
+#define FX_HOP     128
+#define FX_EDGE_HZ 5000.0                  /* the half-bands' passband           */
+#define FX_TC_S    0.5
+#define FX_GUARD_DB 1.0
+
+enum { FX_GAIN = 0, FX_NULL, FX_FIXED, FX_A, FX_B, FX_NMODE };
+static const char *const fx_mode_name[FX_NMODE] = { "gain", "null", "fixed", "a", "b" };
+
+typedef struct {
+  /* what the client set (under skrs.lock) */
+  int               on;
+  uint32_t          hz;
+  int               mode;
+  double            g_db, ph_deg;
+  int               lo, hi;
+  uint32_t          gen;                   /* bumps with every set: the estimates restart */
+  /* the ring's words (the reader) */
+  uint64_t          w[3][FX_BUF];          /* bytes 6–7 = the index's low 16 bits */
+  volatile uint64_t wr;                    /* the next y index to come           */
+  uint64_t          idx;
+  int               have_idx;
+  volatile uint32_t tgen;                  /* the timeline restarted             */
+  /* the sender */
+  uint64_t          rd;
+  uint32_t          rd_tgen;
+  int               lost;
+  uint64_t          packets;
+  /* the estimator */
+  uint64_t          est_rd;
+  uint32_t          est_tgen, est_gen;
+  double            c11[FX_NFFT], c22[FX_NFFT], cy[FX_NFFT];
+  p2_cplx           c12[FX_NFFT];
+  int               est_ok;
+  double            coh_hi_s;
+  int               corr, ref;
+  p2_cplx           wcur[2];               /* the weight in use (y = wᴴx)        */
+  double            ca[2], cb[2];          /* … as written: c = conj(w)          */
+  double            pa, pb, py, na, nb, ny, snr_a, snr_b, snr_y, gain_db, est_db, coh_n, coh_p;
+  double            drop_db;                /* the passband's power off the reference antenna's */
+  int               guard;
+} Fx;
+
+static Fx *fx;                             /* sk.nfast of them                   */
+
+static double fx_s24(const uint8_t *b) {
+  int32_t v = (b[0] << 16) | (b[1] << 8) | b[2];
+  if (v & 0x800000) { v -= 0x1000000; }
+  return v / 8388608.0;
+}
+
+/* One fast word from the ring (the reader thread). */
+static void fx_word(uint64_t w) {
+  const unsigned tag = (unsigned)(w >> 56);
+  const unsigned r = (tag >> 4) & 3, ss = (tag >> 2) & 3;
+  const unsigned vc = (tag & 3) | (unsigned)((w >> 48) & 0xff) << 2;
+  if (!fx || (int)r >= sk.nfast || ss > 2) { sk.unknown++; return; }
+  Fx *x = &fx[r];
+  uint64_t full;
+  if (!x->have_idx) {
+    full = vc;
+    x->have_idx = 1;
+  } else {
+    full = x->idx + ((vc - (unsigned)x->idx) & 1023u);
+  }
+  if (full > x->wr + 1024 || full + 1024 < x->idx) {          /* back from off: a new timeline */
+    x->wr = full;
+    __atomic_add_fetch(&x->tgen, 1, __ATOMIC_SEQ_CST);
+  }
+  x->idx = full;
+  x->w[ss][full % FX_BUF] = (w & 0x0000ffffffffffffull) | (full & 0xffff) << 48;
+  if (ss == 2 && full >= x->wr) { __atomic_store_n(&x->wr, full + 1, __ATOMIC_RELEASE); }
+  sk.words++;
+}
+
+/* Sample k of stream ss in true orientation (0 where the ring lost it). */
+static int fx_get(const Fx *x, int ss, uint64_t k, double *re, double *im) {
+  const uint64_t w = x->w[ss][k % FX_BUF];
+  if ((w >> 48) != (k & 0xffff)) { *re = *im = 0; return 0; }
+  const uint8_t *b = (const uint8_t *)&w;
+  *re = fx_s24(b);
+  *im = -fx_s24(b + 3);                                 /* the wire is RF-inverted */
+  return 1;
+}
+
+static void fx_fft(double *re, double *im, int n) {
+  for (int i = 1, j = 0; i < n; i++) {
+    int bit = n >> 1;
+    for (; j & bit; bit >>= 1) { j ^= bit; }
+    j ^= bit;
+    if (i < j) {
+      double t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  for (int len = 2; len <= n; len <<= 1) {
+    const double a = -2 * M_PI / len;
+    for (int i = 0; i < n; i += len) {
+      for (int k = 0; k < len / 2; k++) {
+        const double c = cos(a * k), s = sin(a * k);
+        const double xr = re[i + k + len / 2] * c - im[i + k + len / 2] * s;
+        const double xi = re[i + k + len / 2] * s + im[i + k + len / 2] * c;
+        re[i + k + len / 2] = re[i + k] - xr;
+        im[i + k + len / 2] = im[i + k] - xi;
+        re[i + k] += xr;
+        im[i + k] += xi;
+      }
+    }
+  }
+}
+
+static double fx_bin_hz(int k) { return (k < FX_NFFT / 2 ? k : k - FX_NFFT) * FX_RATE / FX_NFFT; }
+
+static int fx_cmp_dbl(const void *a, const void *b) {
+  const double x = *(const double *)a, y = *(const double *)b;
+  return x < y ? -1 : x > y;
+}
+
+static double fx_db(double p) { return p > 0 ? 10.0 * log10(p) : -200.0; }
+
+/* The weights' registers (y = ca·A + cb·B) and the apply; under sk.lock. */
+static void fx_write_locked(int r) {
+  volatile uint32_t *c = sk.cfg + FX_CFG + 8 * r;
+  c[1] = (uint32_t)(int32_t)lrint(fx[r].ca[0] * FX_ONE);
+  c[2] = (uint32_t)(int32_t)lrint(fx[r].ca[1] * FX_ONE);
+  c[3] = (uint32_t)(int32_t)lrint(fx[r].cb[0] * FX_ONE);
+  c[4] = (uint32_t)(int32_t)lrint(fx[r].cb[1] * FX_ONE);
+  sk.cfg[FX_APPLY] = 1u << r;
+  sk.cfg[FX_APPLY] = 0;
+}
+
+/* Turned to the weight in use (wᴴ_old·w real, positive: the change never
+ * passes through less than both), then towards the reference antenna's
+ * component real and positive by ≤ 10° — combiner.c's turn_to. */
+static void fx_turn(const Fx *x, p2_cplx w[2]) {
+  const p2_cplx ip = conj(x->wcur[0]) * w[0] + conj(x->wcur[1]) * w[1];
+  const double n2 = (cabs(x->wcur[0]) * cabs(x->wcur[0]) + cabs(x->wcur[1]) * cabs(x->wcur[1])) *
+                    (cabs(w[0]) * cabs(w[0]) + cabs(w[1]) * cabs(w[1]));
+  const int keep = n2 > 0 && cabs(ip) * cabs(ip) > 1e-6 * n2;
+  if (keep) {
+    const p2_cplx rot = conj(ip) / cabs(ip);
+    w[0] *= rot;
+    w[1] *= rot;
+  }
+  const int an = cabs(w[x->ref]) > 0 ? x->ref : 1 - x->ref;
+  const double mag = cabs(w[an]);
+  if (!(mag > 0)) { return; }
+  const double err = carg(w[an]), lim = 10.0 * M_PI / 180.0;
+  const p2_cplx rot = (!keep || fabs(err) <= lim) ? conj(w[an]) / mag : cexp(-I * (err > 0 ? lim : -lim));
+  w[0] *= rot;
+  w[1] *= rot;
+}
+
+/* One receiver's look: new frames into the bins' estimates, the weight. */
+static void fx_estimate(int r, double dt) {
+  Fx *x = &fx[r];
+  pthread_mutex_lock(&skrs.lock);
+  const int on = x->on, mode = x->mode, lo = x->lo, hi = x->hi;
+  const double g_db = x->g_db, ph_deg = x->ph_deg;
+  const uint32_t gen = x->gen;
+  pthread_mutex_unlock(&skrs.lock);
+  if (!on) { return; }
+  const uint64_t wr = __atomic_load_n(&x->wr, __ATOMIC_ACQUIRE);
+  const uint32_t tg = __atomic_load_n(&x->tgen, __ATOMIC_SEQ_CST);
+  if (x->est_tgen != tg || x->est_gen != gen || wr < x->est_rd || wr - x->est_rd > FX_BUF / 2) {
+    x->est_tgen = tg;
+    if (x->est_gen != gen) { x->est_ok = 0; x->coh_hi_s = 0; x->corr = 0; }
+    x->est_gen = gen;
+    x->est_rd = wr > FX_NFFT ? wr - FX_NFFT : 0;
+  }
+  static double win[FX_NFFT];
+  if (win[1] == 0) {
+    for (int k = 0; k < FX_NFFT; k++) { win[k] = 0.5 - 0.5 * cos(2 * M_PI * (k + 0.5) / FX_NFFT); }
+  }
+  double s11[FX_NFFT] = { 0 }, s22[FX_NFFT] = { 0 }, sy[FX_NFFT] = { 0 };
+  p2_cplx s12[FX_NFFT] = { 0 };
+  int frames = 0;
+  while (x->est_rd + FX_NFFT <= wr) {
+    double ar[FX_NFFT], ai[FX_NFFT], br[FX_NFFT], bi[FX_NFFT], yr[FX_NFFT], yi[FX_NFFT];
+    for (int k = 0; k < FX_NFFT; k++) {
+      fx_get(x, 0, x->est_rd + k, &ar[k], &ai[k]);
+      fx_get(x, 1, x->est_rd + k, &br[k], &bi[k]);
+      fx_get(x, 2, x->est_rd + k, &yr[k], &yi[k]);
+      ar[k] *= win[k]; ai[k] *= win[k]; br[k] *= win[k]; bi[k] *= win[k]; yr[k] *= win[k]; yi[k] *= win[k];
+    }
+    fx_fft(ar, ai, FX_NFFT);
+    fx_fft(br, bi, FX_NFFT);
+    fx_fft(yr, yi, FX_NFFT);
+    for (int k = 0; k < FX_NFFT; k++) {
+      const p2_cplx A = ar[k] + I * ai[k], B = br[k] + I * bi[k];
+      s11[k] += creal(A * conj(A));
+      s22[k] += creal(B * conj(B));
+      s12[k] += A * conj(B);
+      sy[k] += yr[k] * yr[k] + yi[k] * yi[k];
+    }
+    frames++;
+    x->est_rd += FX_HOP;
+  }
+  if (frames) {
+    double al = frames * FX_HOP / FX_RATE / FX_TC_S;
+    if (!x->est_ok || al > 1) { al = 1; }
+    for (int k = 0; k < FX_NFFT; k++) {
+      x->c11[k] += al * (s11[k] / frames - x->c11[k]);
+      x->c22[k] += al * (s22[k] / frames - x->c22[k]);
+      x->c12[k] += al * (s12[k] / frames - x->c12[k]);
+      x->cy[k] += al * (sy[k] / frames - x->cy[k]);
+    }
+    x->est_ok = 1;
+  }
+  if (!x->est_ok) { return; }
+  /* the passband's bins summed; the noise = the quietest 30 % of the bins
+   * outside it (100 Hz off its edges, inside the half-bands' passband) */
+  P2Cov rp = { 0, 0, 0 }, rn = { 0, 0, 0 };
+  double yp = 0, yn = 0, key[FX_NFFT];
+  int np = 0, nn = 0;
+  for (int k = 0; k < FX_NFFT; k++) {
+    const double f = fx_bin_hz(k);
+    if (fabs(f) > FX_EDGE_HZ) { continue; }
+    if (f >= lo && f <= hi) {
+      rp.r11 += x->c11[k]; rp.r22 += x->c22[k]; rp.r12 += x->c12[k];
+      yp += x->cy[k];
+      np++;
+    } else if (f < lo - 100 || f > hi + 100) {
+      key[nn++] = x->c11[k] + x->c22[k];
+    }
+  }
+  if (!np || nn < 4) { return; }
+  double sorted[FX_NFFT];
+  memcpy(sorted, key, sizeof(double) * (size_t)nn);
+  qsort(sorted, (size_t)nn, sizeof(double), fx_cmp_dbl);
+  const double thr = sorted[(nn * 3) / 10];
+  int nq = 0;
+  for (int k = 0; k < FX_NFFT; k++) {
+    const double f = fx_bin_hz(k);
+    if (fabs(f) > FX_EDGE_HZ || (f >= lo - 100 && f <= hi + 100)) { continue; }
+    if (x->c11[k] + x->c22[k] > thr) { continue; }
+    rn.r11 += x->c11[k]; rn.r22 += x->c22[k]; rn.r12 += x->c12[k];
+    yn += x->cy[k];
+    nq++;
+  }
+  if (!nq) { return; }
+  rn.r11 /= nq; rn.r22 /= nq; rn.r12 /= nq; yn /= nq;
+  const P2Cov rs = { rp.r11 - np * rn.r11, rp.r22 - np * rn.r22, rp.r12 - np * rn.r12 };
+  x->pa = rp.r11; x->pb = rp.r22; x->py = yp;
+  x->na = rn.r11; x->nb = rn.r22; x->ny = yn;
+  x->snr_a = rn.r11 > 0 ? (rp.r11 - np * rn.r11) / (np * rn.r11) : 0;
+  x->snr_b = rn.r22 > 0 ? (rp.r22 - np * rn.r22) / (np * rn.r22) : 0;
+  x->snr_y = yn > 0 ? (yp - np * yn) / (np * yn) : 0;
+  const double best = x->snr_a > x->snr_b ? x->snr_a : x->snr_b;
+  x->gain_db = best > 0 && x->snr_y > 0 ? 10 * log10(x->snr_y / best) : NAN;
+  x->coh_n = p2_coherence(&rn);
+  x->coh_p = p2_coherence(&rp);
+  /* the reference antenna: the better passband SNR, 1 dB either way */
+  if (x->ref == 0 && x->snr_b > 1.26 * x->snr_a) { x->ref = 1; }
+  else if (x->ref == 1 && x->snr_a > 1.26 * x->snr_b) { x->ref = 0; }
+  /* AUTO's correlation: the noise outside one source */
+  if (x->coh_n >= 0.4) { x->coh_hi_s += dt; } else { x->coh_hi_s = 0; }
+  if (!x->corr && x->coh_hi_s >= 2.0) { x->corr = 1; }
+  if (x->corr && x->coh_n < 0.3) { x->corr = 0; }
+  p2_cplx w[2] = { x->ref ? 0.0 : 1.0, x->ref ? 1.0 : 0.0 };
+  x->guard = 0;
+  x->est_db = NAN;
+  switch (mode) {
+  case FX_GAIN: {
+    P2Cov r = rn;
+    if (!x->corr) { r.r12 = 0; }
+    r.r11 *= 1.002; r.r22 *= 1.002;
+    p2_cplx v[2] = { w[0], w[1] }, u[2];
+    const double lam = p2_principal(&rs, u);
+    if (lam > 0.1 * np * 0.5 * (rn.r11 + rn.r22)) { v[0] = u[0]; v[1] = u[1]; }
+    p2_cplx ww[2];
+    if (p2_solve(&r, v, ww)) {
+      /* the estimates: this weight against each antenna alone */
+      const p2_cplx ea[2] = { 1, 0 }, eb[2] = { 0, 1 };
+      P2Cov rnf = rn;
+      rnf.r11 *= 1.002; rnf.r22 *= 1.002;
+      const double sw = p2_sinr(&rnf, lam, v, ww), sa = p2_sinr(&rnf, lam, v, ea), sb = p2_sinr(&rnf, lam, v, eb);
+      const double sbest = sa > sb ? sa : sb;
+      x->est_db = sbest > 0 && sw > 0 ? 10 * log10(sw / sbest) : NAN;
+      if (!(x->est_db < -FX_GUARD_DB)) { w[0] = ww[0]; w[1] = ww[1]; }
+      else { x->guard = 1; }                 /* the better antenna alone */
+    }
+    break;
+  }
+  case FX_NULL:
+    if (x->coh_p >= 0.3) { p2_minor(&rp, w); }
+    break;
+  case FX_FIXED:
+    w[0] = 1.0;
+    w[1] = conj(pow(10.0, g_db / 20.0) * cexp(I * ph_deg * M_PI / 180.0));
+    break;
+  case FX_A: w[0] = 1; w[1] = 0; break;
+  case FX_B: w[0] = 0; w[1] = 1; break;
+  }
+  if (mode != FX_A && mode != FX_B && mode != FX_FIXED) { fx_turn(x, w); }
+  x->wcur[0] = w[0];
+  x->wcur[1] = w[1];
+  /* scaled: the output's noise = the reference antenna's (A's for A, Fixed) */
+  P2Cov rnl = rn;
+  const double q = p2_quad(&rnl, w);
+  const double rr = (mode == FX_B || (mode != FX_A && mode != FX_FIXED && x->ref)) ? rn.r22 : rn.r11;
+  const double s = (mode == FX_A || mode == FX_B || mode == FX_FIXED) ? 1.0 : (q > 0 && rr > 0 ? sqrt(rr / q) : 1.0);
+  x->ca[0] = creal(conj(w[0]) * s); x->ca[1] = cimag(conj(w[0]) * s);
+  x->cb[0] = creal(conj(w[1]) * s); x->cb[1] = cimag(conj(w[1]) * s);
+  x->drop_db = yp > 0 ? 10 * log10((x->ref ? rp.r22 : rp.r11) / yp) : NAN;
+  if (mode == FX_NULL) { x->gain_db = NAN; }     /* the "signal" there is what it nulls */
+  pthread_mutex_lock(&sk.lock);
+  fx_write_locked(r);
+  pthread_mutex_unlock(&sk.lock);
+}
+
+/* A number for JSON: "null" when it is not one. */
+static const char *fx_num(char *buf, size_t room, const char *fmt, double v) {
+  if (!isfinite(v)) { return "null"; }
+  snprintf(buf, room, fmt, v);
+  return buf;
+}
+
+/* The meters: an SKRM datagram to the client — "SKRM" ver(1)=1 rx(1), then
+ * a JSON object (the browser gets it as it is). */
+static void fx_meters(int r) {
+  Fx *x = &fx[r];
+  uint8_t d[800];
+  const p2_cplx ca = x->ca[0] + I * x->ca[1], cb = x->cb[0] + I * x->cb[1];
+  const int both = cabs(ca) > 0 && cabs(cb) > 0;
+  const double ab_db = both ? 20 * log10(cabs(cb) / cabs(ca)) : NAN;
+  const double ab_deg = both ? carg(cb / ca) * 180 / M_PI : NAN;
+  char g[24], e[24], dr[24], wd[24], wp[24];
+  memcpy(d, "SKRM", 4);
+  d[4] = 1;
+  d[5] = (uint8_t)r;
+  const int n = snprintf((char *)d + 6, sizeof(d) - 6,
+                         "{\"rx\":%d,\"mode\":\"%s\",\"ref\":\"%s\",\"corr\":%s,\"guard\":%s,"
+                         "\"coh_noise\":%.3f,\"coh_pass\":%.3f,\"pa\":%.1f,\"pb\":%.1f,\"py\":%.1f,"
+                         "\"na\":%.1f,\"nb\":%.1f,\"ny\":%.1f,\"snr_a\":%.1f,\"snr_b\":%.1f,\"snr_y\":%.1f,"
+                         "\"gain\":%s,\"est\":%s,\"drop\":%s,\"w_db\":%s,\"w_deg\":%s}",
+                         r, fx_mode_name[x->mode], x->ref ? "B" : "A", x->corr ? "true" : "false",
+                         x->guard ? "true" : "false", x->coh_n, x->coh_p, fx_db(x->pa), fx_db(x->pb),
+                         fx_db(x->py), fx_db(x->na), fx_db(x->nb), fx_db(x->ny), fx_db(x->snr_a),
+                         fx_db(x->snr_b), fx_db(x->snr_y), fx_num(g, sizeof(g), "%.2f", x->gain_db),
+                         fx_num(e, sizeof(e), "%.2f", x->est_db), fx_num(dr, sizeof(dr), "%.2f", x->drop_db),
+                         fx_num(wd, sizeof(wd), "%.2f", ab_db),
+                         fx_num(wp, sizeof(wp), "%.1f", ab_deg));
+  if (n <= 0 || (size_t)n >= sizeof(d) - 6) { return; }
+  pthread_mutex_lock(&skrs.lock);
+  if (skrs.on) { sendto(skrs.sock, d, (size_t)n + 6, 0, (struct sockaddr *)&skrs.to, sizeof(skrs.to)); }
+  pthread_mutex_unlock(&skrs.lock);
+}
+
+static void *fx_ctl_thread(void *arg) {
+  (void)arg;
+  int tick = 0;
+  for (;;) {
+    usleep(50000);
+    for (int r = 0; r < sk.nfast; r++) {
+      fx_estimate(r, 0.05);
+      if (fx[r].on && (tick & 1)) { fx_meters(r); }
+    }
+    tick++;
+  }
+  return NULL;
+}
+
+/* The sender: every receiver's new y, FX_PER_DG samples a datagram, at once. */
+static void *fx_send_thread(void *arg) {
+  (void)arg;
+  uint8_t d[SKRS_HDR + 6 * 64];
+  for (;;) {
+    int sent = 0;
+    for (int r = 0; r < sk.nfast; r++) {
+      Fx *x = &fx[r];
+      if (!x->on) { continue; }
+      const uint64_t wr = __atomic_load_n(&x->wr, __ATOMIC_ACQUIRE);
+      const uint32_t tg = __atomic_load_n(&x->tgen, __ATOMIC_SEQ_CST);
+      if (x->rd_tgen != tg || wr < x->rd) { x->rd_tgen = tg; x->rd = wr; continue; }
+      if (wr - x->rd > FX_BUF / 2) { x->rd = wr - FX_PER_DG; x->lost = 1; }
+      while (wr - x->rd >= FX_PER_DG) {
+        memcpy(d, "SKRX", 4);
+        d[4] = 1;
+        d[5] = (uint8_t)r;
+        d[6] = (uint8_t)x->mode;
+        d[7] = (uint8_t)((x->lost ? 1 : 0) | ((sk.flags >> 1) & 3) << 1);
+        x->lost = 0;
+        const uint32_t ep = sk.sync_gen;
+        d[8] = (uint8_t)(ep >> 24); d[9] = (uint8_t)(ep >> 16); d[10] = (uint8_t)(ep >> 8); d[11] = (uint8_t)ep;
+        for (int b = 0; b < 8; b++) { d[12 + b] = (uint8_t)(x->rd >> (56 - 8 * b)); }
+        d[20] = 0;
+        d[21] = FX_PER_DG;
+        uint8_t *q = d + SKRS_HDR;
+        for (int k = 0; k < FX_PER_DG; k++, q += 6) {
+          const uint64_t idx = x->rd + (uint64_t)k;
+          const uint64_t w = x->w[2][idx % FX_BUF];
+          if ((w >> 48) == (idx & 0xffff)) { memcpy(q, &w, 6); } else { memset(q, 0, 6); }
+        }
+        x->rd += FX_PER_DG;
+        pthread_mutex_lock(&skrs.lock);
+        if (skrs.on) {
+          sendto(skrs.sock, d, SKRS_HDR + 6 * FX_PER_DG, 0, (struct sockaddr *)&skrs.to, sizeof(skrs.to));
+        }
+        pthread_mutex_unlock(&skrs.lock);
+        x->packets++;
+        sent = 1;
+      }
+    }
+    if (!sent) { usleep(fx_any ? 200 : 20000); }
+  }
+  return NULL;
+}
+
+/* SKRC 5 (set) / 6 (off) from the SKRS client; under skrs.lock. The answer:
+ * "SKRC" 1 0x85 rx on why (0 ok, 1 no fast receivers in this bitstream, 2 no
+ * such receiver, 3 short). */
+static void fx_command_locked(const uint8_t *b, ssize_t len, uint8_t ans[8]) {
+  memcpy(ans, "SKRC", 4);
+  ans[4] = 1;
+  ans[5] = 0x85;
+  ans[6] = len >= 7 ? b[6] : 0;
+  ans[7] = 0;
+  if (!sk.nfast) { ans[7] = 1; return; }
+  if (len < 7) { ans[7] = 3; return; }
+  const int r = b[6];
+  if (r >= sk.nfast) { ans[7] = 2; return; }
+  Fx *x = &fx[r];
+  if (b[5] == 6) {
+    x->on = 0;
+    ans[6] = (uint8_t)r;
+    return;
+  }
+  if (len < 20) { ans[7] = 3; return; }
+  uint32_t hz = (uint32_t)b[7] << 24 | (uint32_t)b[8] << 16 | (uint32_t)b[9] << 8 | b[10];
+  if (hz > 61440000u) { hz = 61440000u; }
+  const int mode = b[11] < FX_NMODE ? b[11] : FX_GAIN;
+  const int16_t g = (int16_t)(b[12] << 8 | b[13]), ph = (int16_t)(b[14] << 8 | b[15]);
+  const int16_t lo = (int16_t)(b[16] << 8 | b[17]), hi = (int16_t)(b[18] << 8 | b[19]);
+  const int was_on = x->on;
+  if (!was_on || x->lo != lo || x->hi != hi || x->hz != hz) { x->gen++; }
+  if (!was_on) {
+    x->ref = 0;
+    x->wcur[0] = 1;
+    x->wcur[1] = 0;
+    x->ca[0] = 1; x->ca[1] = 0; x->cb[0] = 0; x->cb[1] = 0;
+  }
+  x->on = 1;
+  x->hz = hz;
+  x->mode = mode;
+  x->g_db = g / 100.0;
+  x->ph_deg = ph / 10.0;
+  x->lo = lo < hi ? lo : hi;
+  x->hi = lo < hi ? hi : lo;
+  ans[7] = 0;
+}
+
+static void fx_all_off_locked(void) {
+  for (int r = 0; r < sk.nfast; r++) { fx[r].on = 0; }
+}
+
+/* The fast receivers' registers (sk_program, under sk.lock). */
+static void fx_program_locked(void) {
+  if (!sk.nfast) { return; }
+  uint32_t en = 0;
+  for (int r = 0; r < sk.nfast; r++) {
+    const Fx *x = &fx[r];
+    sk.cfg[FX_CFG + 8 * r] = (uint32_t)llround(x->hz / ADC_HZ * 4294967296.0);
+    if (x->on) { en |= 1u << r; }
+  }
+  for (int r = 0; r < sk.nfast; r++) { fx_write_locked(r); }
+  sk.cfg[FX_EN] = en;
+  fx_any = en != 0;
+}
+
+/* --sim-skrf-fast: the fast block's words — each receiver's A and B as a
+ * scene in its 12 kHz (a station 700 Hz up, on B 70° ahead; a carrier 1500 Hz
+ * up, 9 dB over the station on A, on B 0.8 × at −110°; each input's own
+ * noise), y from the registers as the FPGA forms it. */
+static void sim_put(uint64_t w);
+
+static double sim_noise(uint64_t t, unsigned salt) {
+  uint64_t h = (t + 1) * 0x9E3779B97F4A7C15ull ^ (uint64_t)salt * 0xD1B54A32D192ED03ull;
+  h ^= h >> 31; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 29; h *= 0x94D049BB133111EBull; h ^= h >> 32;
+  return ((double)(h & 0xFFFFFF) / 8388608.0 - 1.0) + ((double)((h >> 24) & 0xFFFFFF) / 8388608.0 - 1.0);
+}
+
+static void sim_fx_word(int r, int ss, uint64_t t, double re, double im) {
+  const int32_t vi = (int32_t)lrint(fmax(-1, fmin(1, re)) * 8388607.0);
+  const int32_t vq = (int32_t)lrint(fmax(-1, fmin(1, -im)) * 8388607.0);   /* RF-inverted */
+  uint64_t w = 0;
+  uint8_t *b = (uint8_t *)&w;
+  b[0] = (uint8_t)(vi >> 16); b[1] = (uint8_t)(vi >> 8); b[2] = (uint8_t)vi;
+  b[3] = (uint8_t)(vq >> 16); b[4] = (uint8_t)(vq >> 8); b[5] = (uint8_t)vq;
+  const unsigned vc = (unsigned)(t & 1023);
+  w |= (uint64_t)((vc >> 2) & 0xff) << 48 | (uint64_t)(0x80u | (unsigned)r << 4 | (unsigned)ss << 2 | (vc & 3)) << 56;
+  sim_put(w);
+}
+
+static void sim_fx(uint64_t t) {
+  const uint32_t en = sk.sim_cfg[FX_EN];
+  for (int r = 0; r < sk.nfast; r++) {
+    if (!((en >> r) & 1)) { continue; }
+    const double ts = (double)(t % 12000) / FX_RATE;
+    const p2_cplx st = 0.004 * cexp(I * 2 * M_PI * 700.0 * ts);
+    const p2_cplx cr = 0.0112 * cexp(I * 2 * M_PI * 1500.0 * ts);
+    const p2_cplx na = 0.0012 * (sim_noise(t, 11u + 4u * r) + I * sim_noise(t, 12u + 4u * r));
+    const p2_cplx nb = 0.0012 * (sim_noise(t, 13u + 4u * r) + I * sim_noise(t, 14u + 4u * r));
+    const p2_cplx a = st + cr + na;
+    const p2_cplx b = st * cexp(I * 70.0 * M_PI / 180) + 0.8 * cr * cexp(-I * 110.0 * M_PI / 180) + nb;
+    const volatile uint32_t *c = sk.sim_cfg + FX_CFG + 8 * r;
+    const p2_cplx ca = (int32_t)c[1] / FX_ONE + I * ((int32_t)c[2] / FX_ONE);
+    const p2_cplx cb = (int32_t)c[3] / FX_ONE + I * ((int32_t)c[4] / FX_ONE);
+    const p2_cplx y = ca * a + cb * b;
+    sim_fx_word(r, 0, t, creal(a), cimag(a));
+    sim_fx_word(r, 1, t, creal(b), cimag(b));
+    sim_fx_word(r, 2, t, creal(y), cimag(y));
+  }
+}
+
+static void fx_status_json(FILE *f) {
+  fprintf(f, ",\"fast\":{\"receivers\":%d,\"rx\":[", sk.nfast);
+  for (int r = 0; r < sk.nfast; r++) {
+    const Fx *x = &fx[r];
+    fprintf(f, "%s{\"on\":%s,\"hz\":%u,\"mode\":\"%s\",\"lo\":%d,\"hi\":%d,\"packets\":%llu}", r ? "," : "",
+            x->on ? "true" : "false", x->hz, fx_mode_name[x->mode], x->lo, x->hi,
+            (unsigned long long)x->packets);
+  }
+  fprintf(f, "]}");
+}
+
+static void fx_init(void) {
+  if (!sk.nfast) { return; }
+  fx = calloc((size_t)sk.nfast, sizeof(Fx));
+  if (!fx) { perror("calloc"); exit(1); }
+  for (int r = 0; r < sk.nfast; r++) { fx[r].ca[0] = 1; fx[r].wcur[0] = 1; }
+}
+
 static void skrs_init(const Inst *a) {
   skrs.sock = socket(AF_INET, SOCK_DGRAM, 0);
   if (skrs.sock < 0) { perror("socket"); return; }
@@ -1062,6 +1666,10 @@ static void skrs_init(const Inst *a) {
   pthread_t t;
   if (pthread_create(&t, NULL, skrs_ctl_thread, NULL) == 0) { pthread_detach(t); }
   if (pthread_create(&t, NULL, skrs_send_thread, NULL) == 0) { pthread_detach(t); }
+  if (sk.nfast) {
+    if (pthread_create(&t, NULL, fx_ctl_thread, NULL) == 0) { pthread_detach(t); }
+    if (pthread_create(&t, NULL, fx_send_thread, NULL) == 0) { pthread_detach(t); }
+  }
 }
 
 /* n samples of receiver r from in->sk_rd on, as the stock FIFO's words (the
@@ -1579,11 +2187,11 @@ static void status_json(FILE *f) {
   json_str(f, rev);
   fprintf(f, ",\"mode\":\"p1\",\"sim\":%s", hw.sim || sk.sim ? "true" : "false");
   if (skrf) {
-    fprintf(f, ",\"fpga\":{\"bitstream\":\"skrf\",\"version\":\"%d.%d\",\"slots\":%d,\"ticks\":%llu,"
+    fprintf(f, ",\"fpga\":{\"bitstream\":\"%s\",\"version\":\"%d.%d\",\"slots\":%d,\"ticks\":%llu,"
                "\"words\":%llu,\"unknown\":%llu,\"overruns\":%llu,\"syncs\":%llu,\"flags\":%u,"
                "\"peak_in1\":%u,\"peak_in2\":%u,\"clips\":%u,\"clip_n1\":%llu,\"clip_n2\":%llu,"
                "\"clip_windows\":[%llu,%llu],\"clip_last\":[%lld,%lld]}",
-            (sk.version >> 8) & 0xff, sk.version & 0xff, sk.nslots, (unsigned long long)sk.ticks,
+            sk.nfast ? "skrf-fast" : "skrf", (sk.version >> 8) & 0xff, sk.version & 0xff, sk.nslots, (unsigned long long)sk.ticks,
             (unsigned long long)sk.words, (unsigned long long)sk.unknown, (unsigned long long)sk.overruns,
             (unsigned long long)sk.syncs, sk.flags, sk.peak1, sk.peak2, sk.clips,
             (unsigned long long)sk.clip_n[0], (unsigned long long)sk.clip_n[1],
@@ -1601,6 +2209,7 @@ static void status_json(FILE *f) {
               (skrs.active >> i) & 1 ? "true" : "false", (unsigned long long)x->packets);
     }
     fprintf(f, "]}");
+    fx_status_json(f);
     pthread_mutex_unlock(&skrs.lock);
   } else {
     fprintf(f, ",\"fpga\":{\"bitstream\":\"stock\"}");
@@ -1749,7 +2358,7 @@ static void parse_bind(Inst *in, const char *spec) {
 
 static void usage(void) {
   fprintf(stderr,
-          "ionospotter-rp serve [--sim | --sim-skrf] [--fpga auto|stock|skrf] [--bind A[,B]] [--sel A,B]\n"
+          "ionospotter-rp serve [--sim | --sim-skrf | --sim-skrf-fast] [--fpga auto|stock|skrf] [--bind A[,B]] [--sel A,B]\n"
           "                 [--ctl PATH] [--orphan-s N] [--read 0|2] [--gso 0|1]\n"
           "   --fpga: the bitstream start.sh loaded (auto: SKRF in its status word = IonoSpotter's)\n"
           "   --read 0: one 64-bit load a sample (default 2: NEON, 4 a load); --gso 0: no UDP GSO\n"
@@ -1776,6 +2385,7 @@ int main(int argc, char **argv) {
   for (int i = 2; i < argc; i++) {
     if (strcmp(argv[i], "--sim") == 0) { hw.sim = 1; }
     else if (strcmp(argv[i], "--sim-skrf") == 0) { fpga_opt = 3; }
+    else if (strcmp(argv[i], "--sim-skrf-fast") == 0) { fpga_opt = 4; }
     else if (strcmp(argv[i], "--fpga") == 0 && i + 1 < argc) {
       const char *v = argv[++i];
       fpga_opt = !strcmp(v, "stock") ? 1 : !strcmp(v, "skrf") ? 2 : !strcmp(v, "auto") ? 0 : -1;
@@ -1804,7 +2414,7 @@ int main(int argc, char **argv) {
   parse_bind(&inst[0], spec);
   if (second) { parse_bind(&inst[1], second); }
   hw_map();
-  if (fpga_opt >= 2) { sk_init(fpga_opt == 3); }
+  if (fpga_opt >= 2) { sk_init(fpga_opt >= 3, fpga_opt == 4); }
   for (int k = 0; k < 2; k++) {                     /* Pavel's defaults */
     for (int i = 0; i < NRX; i++) {
       *inst[k].freq[i] = phase_word(600000);

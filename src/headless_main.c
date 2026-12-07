@@ -88,6 +88,7 @@
 #include "headless/stats.h"
 #include "headless/switches.h"
 #include "headless/waterfall.h"
+#include "headless/fastrx.h"
 #include "headless/wspr.h"
 #include "headless/ft8.h"
 #include "headless/js8.h"
@@ -329,6 +330,7 @@ typedef struct {
   int            db_offline;   /* [db] events: the receiver's state seen (-1 = not yet) */
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
+  SkimHdFastRx    *fastrx;     /* Fast RX: the fast bitstream's receivers (fastrx.h) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
   GHashTable *wspr_fold;       /* "CALL band" → the unix s it went to the page
                                 * (wspr_spot, its decoder thread only)       */
@@ -3143,6 +3145,8 @@ static char *status_public(const char *full, gboolean outside) {
   return out;
 }
 
+static gboolean fastrx_may(const Hd *h, SkimHdWebWho who);
+
 static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char **type,
                         gpointer user) {
   (void)q; (void)st; (void)type;
@@ -3154,6 +3158,15 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     char *pub = status_public(body, who == SKIM_HD_WEB_PUBLIC);
     g_free(body);
     body = pub;
+  }
+  /* Fast RX: the receivers, to whoever may tune one (null: none, or not you) */
+  if (body[0] == '{') {
+    char *fj = fastrx_may(h, who) && skim_hd_fastrx_receivers(h->fastrx) ? skim_hd_fastrx_json(h->fastrx)
+                                                                         : g_strdup("null");
+    char *with = g_strdup_printf("{\"fastrx\":%s%s%s", fj, body[1] == '}' ? "" : ",", body + 1);
+    g_free(fj);
+    g_free(body);
+    body = with;
   }
   /* [feed] address: published on purpose — after the address rule */
   if (h->cfg.feed_address && body[0] == '{') {
@@ -4252,6 +4265,27 @@ static int find_spotters_cli(void) {
 static void web_waterfall(SoupWebsocketConnection *conn, const char *peer, const char *visitor,
                           gpointer user) {
   skim_hd_waterfall_add(((Hd *)user)->wf, conn, peer, visitor);
+}
+
+/* [fastrx] access: may who tune a fast receiver? */
+static gboolean fastrx_may(const Hd *h, SkimHdWebWho who) {
+  if (!h->fastrx || !h->cfg.fastrx) { return FALSE; }
+  switch (h->cfg.fastrx_access) {
+  case 0: return who == SKIM_HD_WEB_MANAGER;
+  case 1: return who != SKIM_HD_WEB_PUBLIC;
+  default: return TRUE;
+  }
+}
+
+static void web_fastrx(SoupWebsocketConnection *conn, const char *peer, SkimHdWebWho who,
+                       gpointer user) {
+  Hd *h = user;
+  if (!fastrx_may(h, who)) {
+    soup_websocket_connection_close(conn, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION,
+                                    h->fastrx && h->cfg.fastrx ? "access" : "off");
+    return;
+  }
+  skim_hd_fastrx_add(h->fastrx, conn, peer);
 }
 
 /* What a signed-in visitor watches on the waterfall: to its visit. */
@@ -6185,6 +6219,10 @@ int main(int argc, char **argv) {
       rates[i] = c->band[i].rate;
     }
     h->wf = skim_hd_waterfall_new(h->nb, names, centres, rates);
+    if (c->fastrx) {
+      h->fastrx = skim_hd_fastrx_new();
+      skim_iq_source_set_fastrx(h->fastrx);
+    }
     const SkimHdWebHooks hooks = {
       .status = web_status, .stats = web_stats, .log = web_log, .config = web_config,
       .spotters = web_spotters, .spots = web_spots, .skimsrv = web_skimsrv, .wspr = web_wspr,
@@ -6199,7 +6237,7 @@ int main(int argc, char **argv) {
       .redpitaya = web_redpitaya, .redpitaya_post = web_redpitaya_post,
       .ppm = web_ppm, .ppm_post = web_ppm_post, .radios = web_radios,
       .phase = web_phase_get, .phase_post = web_phase_post, .phase_hist = web_phase_hist,
-      .waterfall = web_waterfall, .db = web_db,
+      .waterfall = web_waterfall, .fastrx = web_fastrx, .db = web_db,
       .user = h,
     };
     web = skim_hd_web_new((guint16)h->http_port, (const char *const *)c->settings_from,
@@ -6358,6 +6396,8 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
   g_clear_pointer(&h->pskr, skim_pskr_free);         /* … and what waits, sent once */
   g_clear_pointer(&h->wf, skim_hd_waterfall_free);   /* nothing pushes into it */
+  skim_iq_source_set_fastrx(NULL);
+  g_clear_pointer(&h->fastrx, skim_hd_fastrx_free);
   g_clear_pointer(&h->vis, skim_hd_visitors_free);   /* the open visits logged */
   g_clear_pointer(&h->mgr, skim_hd_manager_free);
   g_clear_pointer(&h->hub, skim_hd_hub_free);     /* nothing pushes any more   */

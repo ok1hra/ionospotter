@@ -943,6 +943,7 @@ headless_sources = files(
   'src/headless/visitors.c',        # the page's visitors: sign-in, their log
   'src/headless/manager.c',         # the manager's password, sessions
   'src/headless/waterfall.c',       # the page's waterfall (only while watched)
+  'src/headless/fastrx.c',          # Fast RX: the board's low-latency receivers to the page
   'src/headless/web.c',             # the web page (libsoup 3)
   'src/headless/wspr.c',            # [wspr]: WSPR decoded beside, WSPRnet
   'src/headless/ft8.c',             # [ft8]: FT8/FT4 decoded beside, to the feed
@@ -1026,6 +1027,14 @@ test('rp-skrs', find_program('tests/rp-skrs.sh'),
 test('rp-two-ip-skrf', find_program('tests/rp-two-ip.sh'),
   args : [ionospotter, ionospotter_rp_host, ionospotter_phase_bench], timeout : 180,
   env : ['RP_SIM=--sim-skrf'])
+# Fast RX gate (docs/FASTRX.md): the fast variant of the bitstream (16 slots
+# + 4 fast receivers, simulated) and a page on /ws/fastrx — a millisecond a
+# packet, the carrier nulled, the station's gain, the fifth page refused,
+# off on the board once given back, [fastrx] access. Needs node.
+if node_prog.found()
+  test('fastrx', find_program('tests/fastrx.sh'),
+    args : [ionospotter, ionospotter_rp_host, node_prog], timeout : 120)
+endif
 
 # Hub gate: a hub and a worker on this machine (mock source) — a band
 # passed on, decoded there, spotted on the hub's feed; the peer duplicate;

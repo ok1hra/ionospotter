@@ -78,6 +78,14 @@ struct _SkimRpStream {
   Work               work[NWORK];
   guint8            *batch;        /* BATCH × DGRAM_MAX: recvmmsg's landing  */
   int                rcvbuf;       /* the socket buffer the kernel gave      */
+  /* Fast RX */
+  volatile gint      nfast;        /* from the start's answer               */
+  SkimRpFastCb       fast_cb;
+  gpointer           fast_user;
+  GMutex             fast_mu;
+  SkimRpFastSet      fast[SKIM_RP_FAST_MAX];
+  guint8             fast_off_left[SKIM_RP_FAST_MAX];  /* an off, repeated a few times */
+  double             ppm;
 };
 
 SkimRpStream *skim_rp_stream_new(const char *host, guint16 port) {
@@ -91,6 +99,7 @@ SkimRpStream *skim_rp_stream_new(const char *host, guint16 port) {
     g_cond_init(&s->work[w].cond);
   }
   g_snprintf(s->device, sizeof(s->device), "Red Pitaya %s, IonoSpotter's own bitstream", host);
+  g_mutex_init(&s->fast_mu);
   return s;
 }
 
@@ -204,13 +213,87 @@ static void wake(Work *w) {
   }
 }
 
+/* A fast receiver's y (SKRX) or meters (SKRM): to the callback at once. */
+static void fast_datagram(SkimRpStream *s, const guint8 *d, gssize len) {
+  if (!s->fast_cb || len < 6) { return; }
+  const guint rx = d[5];
+  if (rx >= SKIM_RP_FAST_MAX) { return; }
+  if (d[0] == 'S' && d[3] == 'M') {                                   /* SKRM: JSON */
+    char j[1024];
+    const gsize n = MIN((gsize)len - 6, sizeof(j) - 1);
+    memcpy(j, d + 6, n);
+    j[n] = 0;
+    s->fast_cb(rx, NULL, 0, 0, 0, j, s->fast_user);
+    return;
+  }
+  if (len < HDR) { return; }
+  const guint count = (guint)(d[20] << 8 | d[21]);
+  if (count > 64 || (gsize)len < HDR + 6u * count) { return; }
+  guint64 idx = 0;
+  for (int b = 0; b < 8; b++) { idx = idx << 8 | d[12 + b]; }
+  gint32 iq[2 * 64];
+  for (guint k = 0; k < count; k++) {
+    const guint8 *b = d + HDR + 6 * k;
+    gint32 vi = (b[0] << 16) | (b[1] << 8) | b[2];
+    gint32 vq = (b[3] << 16) | (b[4] << 8) | b[5];
+    if (vi & 0x800000) { vi -= 0x1000000; }
+    if (vq & 0x800000) { vq -= 0x1000000; }
+    iq[2 * k] = vi;
+    iq[2 * k + 1] = -vq;                                  /* the wire is RF-inverted */
+  }
+  s->fast_cb(rx, iq, count, idx, d[7], NULL, s->fast_user);
+}
+
+/* SKRC 5 / 6 for receiver rx as set (s->fast_mu held). */
+static void fast_send_locked(SkimRpStream *s, guint rx) {
+  if (s->fd < 0) { return; }
+  const SkimRpFastSet *f = &s->fast[rx];
+  if (!f->on) {
+    const guint8 m[7] = { 'S', 'K', 'R', 'C', 1, 6, (guint8)rx };
+    sendto(s->fd, m, sizeof(m), 0, (struct sockaddr *)&s->to, sizeof(s->to));
+    return;
+  }
+  const guint32 hz = (guint32)llround(f->hz / (1.0 + s->ppm * 1e-6));
+  const gint16 g = (gint16)CLAMP(lround(f->gain_db * 100), -32000, 32000);
+  const gint16 ph = (gint16)CLAMP(lround(f->phase_deg * 10), -3600, 3600);
+  const gint16 lo = (gint16)CLAMP(f->lo, -6000, 6000), hi = (gint16)CLAMP(f->hi, -6000, 6000);
+  const guint8 m[20] = { 'S', 'K', 'R', 'C', 1, 5, (guint8)rx,
+                         (guint8)(hz >> 24), (guint8)(hz >> 16), (guint8)(hz >> 8), (guint8)hz,
+                         (guint8)f->mode, (guint8)((guint16)g >> 8), (guint8)g,
+                         (guint8)((guint16)ph >> 8), (guint8)ph, (guint8)((guint16)lo >> 8), (guint8)lo,
+                         (guint8)((guint16)hi >> 8), (guint8)hi };
+  sendto(s->fd, m, sizeof(m), 0, (struct sockaddr *)&s->to, sizeof(s->to));
+}
+
+/* With the keep-alive: every receiver on again, an off a few times more. */
+static void fast_repeat(SkimRpStream *s) {
+  g_mutex_lock(&s->fast_mu);
+  for (guint r = 0; r < (guint)g_atomic_int_get(&s->nfast) && r < SKIM_RP_FAST_MAX; r++) {
+    if (s->fast[r].on) {
+      fast_send_locked(s, r);
+    } else if (s->fast_off_left[r]) {
+      s->fast_off_left[r]--;
+      fast_send_locked(s, r);
+    }
+  }
+  g_mutex_unlock(&s->fast_mu);
+}
+
 /* One datagram off the socket: an SKRC answer here, an SKRS one into its
- * stream's worker's ring (or counted when that ring is full). */
+ * stream's worker's ring (or counted when that ring is full), a fast
+ * receiver's straight to its callback. */
 static void route(SkimRpStream *s, const guint8 *d, gssize len, guint *woke) {
   if (len >= 7 && memcmp(d, "SKRC", 4) == 0 && d[4] == 1 && d[5] == 0x81) {
+    /* byte 7: the fast receivers (agent 0.8 on the fast bitstream) */
+    if (len >= 8) { g_atomic_int_set(&s->nfast, MIN(d[7], SKIM_RP_FAST_MAX)); }
     g_atomic_int_set(&s->acked, d[6] ? 1 : 0);
     return;
   }
+  if (len >= 6 && (memcmp(d, "SKRX", 4) == 0 || memcmp(d, "SKRM", 4) == 0) && d[4] == 1) {
+    fast_datagram(s, d, len);
+    return;
+  }
+  if (len >= 8 && memcmp(d, "SKRC", 4) == 0 && d[4] == 1 && d[5] == 0x85) { return; }   /* a fast ack */
   if (len < HDR || len > DGRAM_MAX || memcmp(d, "SKRS", 4) != 0 || d[4] != 1) { return; }
   const guint id = d[5];
   if (id >= s->n) { return; }
@@ -241,6 +324,7 @@ static gpointer rx_thread(gpointer data) {
                               (guint8)(m >> 8), (guint8)m };
       sendto(s->fd, ka, sizeof(ka), 0, (struct sockaddr *)&s->to, sizeof(s->to));
       last_ka = now;
+      fast_repeat(s);
     }
     struct pollfd p = { s->fd, POLLIN, 0 };
     if (poll(&p, 1, 100) > 0 && (p.revents & POLLIN)) {
@@ -328,6 +412,8 @@ gboolean skim_rp_stream_start(SkimRpStream *s, const SkimRpStreamSpec *specs, gu
     e[6] = specs[i].input == 2 ? 2 : 1;
   }
   s->start_len = 7 + 7 * n;
+  s->ppm = clock_ppm;
+  g_atomic_int_set(&s->nfast, 0);
   g_atomic_int_set(&s->acked, -1);
   g_atomic_int_set(&s->clips, 0);
   g_atomic_int_set(&s->active, n >= 32 ? 0xffffffffu : (1u << n) - 1u);
@@ -399,6 +485,7 @@ void skim_rp_stream_free(SkimRpStream *s) {
     g_free(s->work[w].ring);
   }
   g_free(s->batch);
+  g_mutex_clear(&s->fast_mu);
   g_free(s);
 }
 
@@ -429,3 +516,19 @@ guint64 skim_rp_stream_ring_drops(SkimRpStream *s) {
 }
 int skim_rp_stream_rcvbuf(SkimRpStream *s) { return s->rcvbuf; }
 const char *skim_rp_stream_device(SkimRpStream *s) { return s->device; }
+
+guint skim_rp_stream_fast_count(SkimRpStream *s) { return (guint)g_atomic_int_get(&s->nfast); }
+
+void skim_rp_stream_set_fast_cb(SkimRpStream *s, SkimRpFastCb cb, gpointer user) {
+  s->fast_cb = cb;
+  s->fast_user = user;
+}
+
+void skim_rp_stream_fast_set(SkimRpStream *s, guint rx, const SkimRpFastSet *set) {
+  if (rx >= SKIM_RP_FAST_MAX) { return; }
+  g_mutex_lock(&s->fast_mu);
+  s->fast[rx] = *set;
+  s->fast_off_left[rx] = set->on ? 0 : 3;
+  if (s->thread) { fast_send_locked(s, rx); }
+  g_mutex_unlock(&s->fast_mu);
+}
