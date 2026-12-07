@@ -1863,7 +1863,7 @@ static void status_build(Hd *h, gboolean print) {
       : g_strdup_printf("{\"why\":\"%s\",\"since\":%" G_GINT64_FORMAT "}",
                         src->why ? src->why : "search", h->offline_since);
   g_string_append_printf(json,
-      "{\"version\":\"%s\",\"started_us\":%" G_GINT64_FORMAT ",\"time\":\"%s\",\"radio\":\"%s\",\"streaming\":%s,\"host\":\"%s\","
+      "{\"version\":\"%s\",\"build\":\"" SKIMMER_VERSION SKIMMER_BUILD "\",\"started_us\":%" G_GINT64_FORMAT ",\"time\":\"%s\",\"radio\":\"%s\",\"streaming\":%s,\"host\":\"%s\","
       "\"call\":\"%s\",\"locator\":\"%s\",\"clock_ppm\":%.2f,\"rate\":%u,\"lost_pct\":%.3f,\"packets_per_s\":%.0f,\"cpu_pct\":%.1f,\"cpu_helpers_pct\":%s,\"cpus\":%u,"
       "\"cpu_cw_pct\":%.1f,\"cpu_rtty_pct\":%.1f,\"cpu_temp_c\":%s,"
       "\"engine\":\"%s\","

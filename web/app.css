@@ -693,6 +693,13 @@ button:disabled { opacity: .45; cursor: default; }
 .visitor b { color: var(--accent); }
 .visitor button { font: inherit; font-size: 12px; background: none; border: 0; color: var(--cq); cursor: pointer;
                   padding: 0 0 0 4px; text-decoration: underline; }
+/* a new version runs, the page could not reload itself yet (app.js newVersion) */
+.newver { position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 9;
+          display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px;
+          width: max-content; max-width: calc(100vw - 24px); padding: 9px 14px;
+          background: var(--deep); border: 1px solid var(--warn); border-left-width: 4px; border-radius: 6px;
+          box-shadow: 0 6px 20px rgba(0,0,0,.55); }
+.newver[hidden] { display: none; }
 #overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center;
            justify-content: center; z-index: 10; }
 #overlay > div { background: var(--panel); border: 1px solid var(--ln2); padding: 18px 22px; max-width: 90vw; }

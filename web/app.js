@@ -4410,6 +4410,39 @@ tabs.settings = {
 // A start that saved a new config and does not stream a minute later:
 // offer the config it replaced.
 let rbChecked = 0;
+// ---- a new version (Dan, 2026-12-07) ------------------------------------------------
+// The page remembers the build that served it (status.json build: version +
+// commit). When IonoSpotter comes back as another one — an update at night,
+// a manager's install — the page's own files are the old ones: it reloads
+// itself, as nobody edits anything on it but a manager in Settings. Not while
+// something is in progress — unsaved Settings, a dialog (the guide), the tour,
+// a restart's overlay, listening, typing in a field: then a bar offers the
+// reload, and the page takes it by itself once that is over (unsaved Settings
+// only by the button: the changes would be lost). The tab, the filters and
+// the search are kept by the browser, so a reload loses nothing else.
+const newver = { build: '' };
+function newVersionBusy() {
+  if (cfg.dirty) return 'dirty';
+  if (document.querySelector('dialog[open]') || document.body.classList.contains('touring') || !$('#overlay').hidden) return 'busy';
+  if (typeof Wf !== 'undefined' && Wf.state().on) return 'listen';
+  const a = document.activeElement;
+  if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|password|number|)$/.test(a.type || '')))) return 'busy';
+  return '';
+}
+function newVersion(d) {
+  if (!d || !d.build) return;
+  if (!newver.build) { newver.build = d.build; return; }
+  if (d.build === newver.build) { $('#newver').hidden = true; return; }
+  const why = newVersionBusy();
+  if (!why) { location.reload(); return; }
+  $('#newver-text').textContent = `IonoSpotter now runs v${d.version} — this page is the earlier one. ` +
+    (why === 'dirty' ? 'Reloading drops the unsaved changes in Settings.'
+      : why === 'listen' ? 'It reloads by itself once you stop listening.'
+        : 'It reloads by itself once you are done.');
+  $('#newver').hidden = false;
+}
+on('#newver-go', 'click', () => location.reload());
+
 async function checkRollback(d) {
   const box = $('#rollback');
   if (d.streaming || d.uptime_s < 60) { box.hidden = true; return; }
@@ -4578,6 +4611,7 @@ async function poll() {
   if (access.on && Date.now() < access.next) return;
   try {
     await tabs.status.refresh();
+    newVersion(status);
     accessHide();
     offline.fails = 0;
     offlineShow(status.offline || null);

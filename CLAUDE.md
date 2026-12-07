@@ -412,6 +412,14 @@ here; what was done and why is in git.
   `skwfhint`). A new control goes into the group whose question it
   answers; a new setting into one of the seven panes, its note's first
   sentence standing alone.
+- **A new version reloads the page** (2026-12-07, Dan: "uživatelé až na
+  výjimku ve stránce nic needitují"; `newVersion` in app.js): status.json
+  `build` = version + commit; the page keeps the first it saw and on another
+  one reloads itself — not while Settings are unsaved, a dialog, the tour or
+  the restart overlay is open, the audio plays or a text field has the focus:
+  then the bar `#newver` offers Reload and the page takes it once that is
+  over (unsaved Settings only by the button). The page's files go out
+  `Cache-Control: no-cache` (`serve_static`), so the reload gets the new ones.
 - **The skimmer's own FPGA** (`docs/FPGA.md`, branch fpga 2026-11-27):
   `fpga/` (red-pitaya-notes' build, pinned; `fpga/build.sh`, Vivado 2025.2
   on hra2 with the service stopped) builds `ionospotter_rp_122_88`: 24 slots,

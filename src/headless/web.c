@@ -261,6 +261,9 @@ static gboolean serve_static(SoupServerMessage *msg, const char *path, gboolean 
   g_free(res);
   if (!b) { return FALSE; }
   soup_server_message_set_status(msg, SOUP_STATUS_OK, NULL);
+  /* never from the browser's cache: a page that reloads itself for a new
+     version (app.js newVersion) must get that version's files */
+  soup_message_headers_replace(soup_server_message_get_response_headers(msg), "Cache-Control", "no-cache");
   if (strcmp(path, "/index.html") == 0 && !admin) {
     GString *o = g_string_new_len(g_bytes_get_data(b, NULL), (gssize)g_bytes_get_size(b));
     for (char *a; (a = strstr(o->str, "<!--admin-->"));) {
