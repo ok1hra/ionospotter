@@ -81,10 +81,11 @@ void skim_hd_visitors_failed(SkimHdVisitors *v, gint64 now, const char *addr, co
 /* Once in a while (the main loop's second): visits idle SKIM_VIS_IDLE_S end. */
 void skim_hd_visitors_tick(SkimHdVisitors *v, gint64 now);
 
-/* For the managers' page: {"open":[…],"visits":[…],"failed":[…]} — the open
- * visits, the last n_visits lines of the visits' log (G_MAXUINT = all it
- * keeps, visitors.tsv and its .1) and the last n_failed refusals, newest
- * first. */
+/* For the managers' page: {"open":[…],"visits":[…],"failed":[…],"top":[…]}
+ * — the open visits, the last n_visits lines of the visits' log (G_MAXUINT =
+ * all it keeps, visitors.tsv and its .1) and the last n_failed refusals,
+ * newest first; top = the 25 calls that stayed longest in all the log keeps
+ * (call, secs, visits, last end), the most first. */
 char *skim_hd_visitors_json(SkimHdVisitors *v, guint n_visits, guint n_failed, gint64 now);
 
 /* For the visitors from outside (Statistics): {"public":true,"hours":H,

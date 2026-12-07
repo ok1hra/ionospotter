@@ -303,7 +303,10 @@
     </details>
     <details class="more keep" id="stats-vis" hidden>
       <summary id="stats-vis-h">Visitors from outside</summary>
-      <div class="wrap"><table id="stats-vis-t" class="grid"></table></div>
+      <div id="stats-vis-top" hidden><h3 class="sect">The ten who stayed longest <span class="mut">every visit the log keeps, summed a call; this station's own call left out</span></h3>
+        <div class="wrap"><table id="stats-vis-top-t" class="grid vis-top"></table></div></div>
+      <div class="wrap" id="stats-vis-w"><table id="stats-vis-t" class="grid"></table></div>
+      <div class="vis-cols" id="stats-vis-cols" hidden></div>
       <p class="mut note">those who signed in with their call from outside the LAN; a visit ends 10 min after its last look</p>
     </details>
   </section>
@@ -1107,6 +1110,8 @@
   <section id="tab-log" hidden>
     <pre id="log" class="log"></pre>
     <div class="pad" id="visitors-box">
+      <h2 class="sect">The ten who stayed longest <span class="mut">every visit the log keeps, summed a call; this station's own call left out</span></h2>
+      <div class="wrap"><table id="visitors-top" class="grid vis-top"></table></div>
       <h2 class="sect">Visitors <span class="mut" id="visitors-note">signed in from outside the LAN — visitors.tsv in the state directory</span></h2>
       <div class="wrap"><table id="visitors" class="grid"></table></div>
       <h2 class="sect">Refused sign-ins <span class="mut">visitors-failed.tsv</span></h2>

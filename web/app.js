@@ -1796,8 +1796,8 @@ function renderStats() {
   // CPU: the CW and RTTY pipelines' threads and the rest of the process, stacked
   // under the total (history before the split has the total line only)
   const g = d.global;
-  // from outside the LAN the history comes without the CPU load and IQ lost
-  // (null): the card shows the temperature alone
+  // from outside the LAN the history comes without IQ lost (null); a
+  // history without the CPU load too shows the temperature alone
   $('#card-cpu').hidden = !g.cpu && !g.cpu_temp;
   if (g.cpu || g.cpu_temp) renderCpu(d, x, g);
   renderRp(x, g);
@@ -1808,10 +1808,12 @@ function renderStats() {
 // the temperature below
 function renderCpu(d, x, g) {
   $('#cpu-load').hidden = !g.cpu;
-  $('#cpu-h').textContent = g.cpu ? 'CPU, its temperature and IQ lost' : 'CPU temperature';
+  // from outside the CPU load comes without IQ lost (Dan, 2026-12-07)
+  $('#cpu-h').textContent = g.cpu ? (g.lost ? 'CPU, its temperature and IQ lost' : 'CPU and its temperature') : 'CPU temperature';
   $('#cpu-sub').textContent = g.cpu
-    ? 'CPU in % of one core (left), what the CW and RTTY decoders take of it; IQ frames lost on the wire, ' +
-      '% in the worst minute of each bucket (right); below, the hottest CPU sensor in the hottest minute of each bucket'
+    ? 'CPU in % of one core' + (g.lost ? ' (left)' : '') + ', what the CW and RTTY decoders take of it; ' +
+      (g.lost ? 'IQ frames lost on the wire, % in the worst minute of each bucket (right); ' : '') +
+      'below, the hottest CPU sensor in the hottest minute of each bucket'
     : 'the hottest CPU sensor in the hottest minute of each bucket — over the thermal guard\'s limit the ' +
       'band with the fewest spots goes OFF until the CPU cools';
   if (g.cpu) renderLoad(x, g);
@@ -1857,10 +1859,11 @@ function renderLoad(x, g) {
   const all = anyHelp ? g.cpu.map((v, i) => (v == null ? null : v + (help[i] || 0))) : g.cpu;
   const lostColor = Charts.seriesColor(7);
   $('#legend-cpu').innerHTML = layers.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.name)}</span>`).join('') +
-    `<span><i class="line"></i>all</span><span><i class="line" style="border-color:${lostColor};opacity:1"></i>IQ lost (right)</span>`;
+    `<span><i class="line"></i>all</span>` +
+    (g.lost ? `<span><i class="line" style="border-color:${lostColor};opacity:1"></i>IQ lost (right)</span>` : '');
   Charts.area($('#chart-cpu'), x, layers, all, (v) => `${fmt(v)} %`, 'CPU, all, % of a core',
-    { name: 'IQ lost, worst minute', values: g.lost, color: lostColor,
-      fmtV: (v) => `${fmt(v, 3)} %`, fmtTick: (v) => `${+v.toPrecision(2)} %` });
+    g.lost ? { name: 'IQ lost, worst minute', values: g.lost, color: lostColor,
+      fmtV: (v) => `${fmt(v, 3)} %`, fmtTick: (v) => `${+v.toPrecision(2)} %` } : undefined);
 }
 function renderTemp(x, g) {
   // the CPU temperature: the hottest minute of each bucket (from v0.8.2 on);
@@ -1921,6 +1924,20 @@ function renderStatsTables(d) {
   $('#stats-cols').innerHTML = cols.map(([n, t]) => `<b>${n}</b> = ${esc(t)}`).join(' · ');
 }
 
+// The ten calls that stayed longest in all (Dan, 2026-12-07): /api/visitors'
+// top (summed over every visit the log keeps), this station's own call left
+// out — its portable forms too
+function visTopRows(v) {
+  const own = String((status && status.call) || '').toUpperCase();
+  const base = (c) => String(c || '').toUpperCase().split('/').reduce((a, p) => (p.length > a.length ? p : a), '');
+  const dur = (s) => { s = Number(s) || 0; return s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor(s / 3600) % 24} h` : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : s >= 60 ? `${Math.floor(s / 60)} min` : `${s} s`; };
+  const top = (v.top || []).filter((r) => !own || base(r.call) !== base(own)).slice(0, 10);
+  return '<tr><th>#</th><th class="l">call</th><th>stayed in all</th><th>visits</th><th class="l">last UTC</th></tr>' +
+    top.map((r, i) => `<tr><td>${i + 1}</td><td class="l"><b>${esc(r.call)}</b></td><td>${dur(r.secs)}</td>` +
+      `<td>${fmt(Number(r.visits) || 0)}</td><td class="l">${esc(String(r.last || '').replace('T', ' ').replace(/:\d\dZ$/, ''))}</td></tr>`).join('') +
+    (!top.length ? '<tr><td colspan="5" class="mut">no visitor yet</td></tr>' : '');
+}
+
 // Under the table, the visitors: at home (the LAN, a manager) the whole log —
 // every visit it keeps (all=1: visitors.tsv and its .1, Dan 2026-12-06),
 // address, what they watched, the newest STATS_VIS_PAGE rows and "more";
@@ -1956,14 +1973,29 @@ function drawStatsVisitors() {
   const row = (r, now) => `<tr${now ? ' class="ok"' : ''}><td class="l">${t(r.start)}${now ? ' <b>now</b>' : ''}</td>` +
     `<td class="l"><b>${esc(r.call)}</b></td><td>${dur(r.secs)}</td>` +
     (full ? `<td class="l">${addr(r)}</td><td class="l">${freqs(r.freqs)}</td>` : '') + '</tr>';
+  $('#stats-vis-top').hidden = !full || !v.top;
+  if (full && v.top) $('#stats-vis-top-t').innerHTML = visTopRows(v);
+  // from outside: narrow tables side by side, read down then across (Dan, 2026-12-07)
+  $('#stats-vis-w').hidden = !full;
+  $('#stats-vis-cols').hidden = full;
+  if (!full) {
+    const rows = open.map((r) => row(r, true)).concat(past.map((r) => row(r, false)));
+    const head = '<tr><th class="l">start UTC</th><th class="l">call</th><th>stayed</th></tr>';
+    if (!rows.length) { $('#stats-vis-cols').innerHTML = `<table class="grid">${head}<tr><td colspan="3" class="mut">no visitor in 24 h</td></tr></table>`; return; }
+    const per = Math.min(20, Math.max(8, Math.ceil(rows.length / 4)));
+    let html = '';
+    for (let i = 0; i < rows.length; i += per) html += `<table class="grid">${head}${rows.slice(i, i + per).join('')}</table>`;
+    $('#stats-vis-cols').innerHTML = html;
+    return;
+  }
   // the whole log can be tens of thousands of visits: a page of them, "more" adds one
   statsVisShown = Math.max(statsVisShown, STATS_VIS_PAGE);
-  const shown = full ? past.slice(0, statsVisShown) : past, rest = past.length - shown.length;
-  const cols = full ? 5 : 3;
+  const shown = past.slice(0, statsVisShown), rest = past.length - shown.length;
+  const cols = 5;
   $('#stats-vis-t').innerHTML = '<tr><th class="l">start UTC</th><th class="l">call</th><th>stayed</th>' +
-    (full ? '<th class="l">address</th><th class="l">watched on the waterfall (10 s or more)</th>' : '') + '</tr>' +
+    '<th class="l">address</th><th class="l">watched on the waterfall (10 s or more)</th></tr>' +
     open.map((r) => row(r, true)).join('') + shown.map((r) => row(r, false)).join('') +
-    (!open.length && !past.length ? `<tr><td colspan="${cols}" class="mut">no visitor${v.public ? ' in 24 h' : ' yet'}</td></tr>` : '') +
+    (!open.length && !past.length ? `<tr><td colspan="${cols}" class="mut">no visitor yet</td></tr>` : '') +
     (rest > 0 ? `<tr><td colspan="${cols}" class="l"><button type="button" class="small" id="stats-vis-more">show ${fmt(Math.min(rest, 1000))} older</button>` +
       ` <button type="button" class="small" id="stats-vis-all">all ${fmt(past.length)}</button> <span class="mut">${fmt(rest)} older not shown</span></td></tr>` : '');
 }
@@ -4476,6 +4508,7 @@ function renderVisitors(v) {
     (v.open || []).map((r) => `<tr class="ok"><td class="l">${t(r.start)} <b>now</b></td><td>${esc(r.call)}</td><td>${dur(r.secs)}</td><td class="l">${addr(r)}</td><td class="l">${freqs(r.freqs)}</td></tr>`).join('') +
     (v.visits || []).map((r) => `<tr><td class="l">${t(r.start)}</td><td>${esc(r.call)}</td><td>${dur(r.secs)}</td><td class="l">${addr(r)}</td><td class="l">${freqs(r.freqs)}</td></tr>`).join('') +
     (!(v.open || []).length && !(v.visits || []).length ? '<tr><td colspan="5" class="mut">no visitor yet</td></tr>' : '');
+  $('#visitors-top').innerHTML = visTopRows(v);
   $('#visitors-failed').innerHTML = '<tr><th class="l">time UTC</th><th class="l">address</th><th class="l">typed</th><th class="l">why</th></tr>' +
     (v.failed || []).map((r) => `<tr><td class="l">${t(r.time)}</td><td class="l">${addr(r)}</td><td class="l">${esc(r.typed)}</td><td class="l">${esc(r.why)}</td></tr>`).join('') +
     (!(v.failed || []).length ? '<tr><td colspan="4" class="mut">none</td></tr>' : '');

@@ -160,6 +160,12 @@ static void visits(const char *dir) {
         strstr(j, "\"visits\":[{\"start\"") && strstr(j, "\"call\":\"DL1XYZ\"") &&
         strstr(j, "\"failed\":[{\"time\""));
   g_free(j);
+  /* the longest in all: OK1ABC 100 s before DL1XYZ 5 s, each one visit */
+  j = skim_hd_visitors_json(v, 5, 5, now + 100);
+  check("the managers' JSON: the calls that stayed longest, summed, the most first",
+        strstr(j, "\"top\":[{\"call\":\"OK1ABC\",\"secs\":100,\"visits\":1,") &&
+        strstr(j, "{\"call\":\"DL1XYZ\",\"secs\":5,\"visits\":1,"));
+  g_free(j);
   j = skim_hd_visitors_public_json(v, 24, now + 100);
   check("the public JSON: the visits of 24 h, call and seconds, no address",
         strstr(j, "\"call\":\"DL1XYZ\",") == NULL && strstr(j, "\"secs\":\"5\",\"call\":\"DL1XYZ\"") &&

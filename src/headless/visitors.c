@@ -494,6 +494,65 @@ char *skim_hd_visitors_public_json(SkimHdVisitors *v, guint hours, gint64 now) {
   return g_string_free(o, FALSE);
 }
 
+/* The calls that stayed longest in all (Dan, 2026-12-07): every visit the
+ * log keeps (visitors.tsv and its .1) and the open ones, summed a call —
+ * {"call","secs","visits","last"}, the most first, at most n (the page
+ * leaves the station's own call out and shows ten). */
+typedef struct { char *call; gint64 secs; guint visits; char last[24]; } Top;
+static void top_free(gpointer p) { Top *t = p; g_free(t->call); g_free(t); }
+static void top_add(GHashTable *h, const char *call, gint64 secs, const char *last) {
+  if (!call || !call[0]) { return; }
+  Top *t = g_hash_table_lookup(h, call);
+  if (!t) {
+    t = g_new0(Top, 1);
+    t->call = g_strdup(call);
+    g_hash_table_insert(h, t->call, t);
+  }
+  t->secs += MAX(secs, 0);
+  t->visits++;
+  if (last && strcmp(last, t->last) > 0) { g_strlcpy(t->last, last, sizeof t->last); }
+}
+static gint top_cmp(gconstpointer a, gconstpointer b) {
+  const Top *x = *(Top *const *)a, *y = *(Top *const *)b;
+  return x->secs < y->secs ? 1 : x->secs > y->secs ? -1 : strcmp(x->call, y->call);
+}
+static void top_json(SkimHdVisitors *v, GString *o, guint n, gint64 now) {
+  GHashTable *h = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, top_free);
+  GHashTableIter it;
+  gpointer k, p;
+  g_hash_table_iter_init(&it, v->visits);
+  while (g_hash_table_iter_next(&it, &k, &p)) {
+    Visit *s = p;
+    char b[24];
+    iso(MAX(now, s->last), b);
+    top_add(h, s->call, s->last - s->first, b);
+  }
+  GPtrArray *t = tail(v->log, G_MAXUINT);
+  for (guint i = 0; i < t->len; i++) {
+    char **f = g_strsplit(t->pdata[i], "\t", 5);
+    if (g_strv_length(f) >= 4) { top_add(h, f[3], g_ascii_strtoll(f[2], NULL, 10), f[1]); }
+    g_strfreev(f);
+  }
+  g_ptr_array_unref(t);
+  GPtrArray *all = g_ptr_array_new();
+  g_hash_table_iter_init(&it, h);
+  while (g_hash_table_iter_next(&it, &k, &p)) { g_ptr_array_add(all, p); }
+  g_ptr_array_sort(all, top_cmp);
+  g_string_append(o, ",\"top\":[");
+  for (guint i = 0; i < all->len && i < n; i++) {
+    const Top *x = all->pdata[i];
+    g_string_append_printf(o, "%s{\"call\":\"", i ? "," : "");
+    skim_json_append(o, x->call);
+    g_string_append_printf(o, "\",\"secs\":%" G_GINT64_FORMAT ",\"visits\":%u,\"last\":\"",
+                           x->secs, x->visits);
+    skim_json_append(o, x->last);
+    g_string_append(o, "\"}");
+  }
+  g_string_append_c(o, ']');
+  g_ptr_array_free(all, TRUE);
+  g_hash_table_unref(h);
+}
+
 char *skim_hd_visitors_json(SkimHdVisitors *v, guint n_visits, guint n_failed, gint64 now) {
   static const char *const VN[] = { "start", "end", "secs", "call", "addr", "fwd", "freqs" };
   static const char *const FN[] = { "time", "addr", "fwd", "typed", "why" };
@@ -529,6 +588,8 @@ char *skim_hd_visitors_json(SkimHdVisitors *v, guint n_visits, guint n_failed, g
     }
     g_ptr_array_unref(t);
   }
-  g_string_append(o, "]}");
+  g_string_append_c(o, ']');
+  top_json(v, o, 25, now);
+  g_string_append_c(o, '}');
   return g_string_free(o, FALSE);
 }

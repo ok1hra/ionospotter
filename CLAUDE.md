@@ -978,10 +978,16 @@ here; what was done and why is in git.
   waterfall windows/audio watched ≥ 10 s) go to `visitors.tsv`, refusals to
   `visitors-failed.tsv` (≤ 30/min); the Log tab shows both, and Statistics
   lists the visitors under its table: whole at home (LAN, manager), from
-  outside the last 24 h's calls and how long they stayed only. The visitor's
+  outside the last 24 h's calls and how long they stayed only (narrow
+  tables side by side, `#stats-vis-cols`). At home both start with the ten
+  calls that stayed longest in all (/api/visitors `top`: every visit the log
+  keeps summed a call, 25 sent; `visTopRows` drops the station's own call,
+  its /P forms too — 2026-12-07, Dan). The visitor's
   call is in the header and, from another DXCC, a star on the map that AUTO
   zooms to. From outside (signed in or not) the status and history come
-  without the machine readings — CPU load, IQ lost; the CPU temperature
+  without the machine readings — CPU load, IQ lost (since 2026-12-07, Dan,
+  stats.json's CPU series go out: the public Statistics has the CPU chart,
+  lost stays null); the CPU temperature
   and the thermal guard go to everyone since 2026-11-21 (`SkimHdWebWho`
   PUBLIC / LOCAL / MANAGER in the GET hooks). `[feed] address` (host:port or
   a telnet/http(s) URL) is the feed's address in the header, for everyone.

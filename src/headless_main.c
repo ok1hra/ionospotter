@@ -3004,13 +3004,14 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
   return body;
 }
 
-/* The history without the machine readings (the CPU load, IQ lost, the
- * board's load and FIFO overflows) for a client from outside: those series
- * as null. The CPU temperature stays. */
+/* The history without the machine readings (IQ lost, the board's load and
+ * FIFO overflows, what the decoders let go) for a client from outside: those
+ * series as null. The CPU temperature stays, and since 2026-12-07 the CPU
+ * load too (Dan: the public statistics show the CPU chart). */
 static char *stats_public(const char *full) {
   static GRegex *re;
   if (!re) {
-    re = g_regex_new("\"(cpu|cpu_cw|cpu_rtty|lost|rp_load|rp_ovf|digi_drop|pipe_drop|ft8_skip|js8_skip|v4_late|"
+    re = g_regex_new("\"(lost|rp_load|rp_ovf|digi_drop|pipe_drop|ft8_skip|js8_skip|v4_late|"
                      "pipe_blocks|ft8_cycles|js8_periods|rp_pkts)\":"
                      "\\[[^\\]]*\\]", G_REGEX_OPTIMIZE,
                      0, NULL);

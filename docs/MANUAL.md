@@ -49,7 +49,7 @@ The bar along the top is the same on every tab: who this station is, whether the
 | `cw-v4.1` | The CW decoder the station runs |
 | `v0.11.2` | IonoSpotter's version |
 
-The machine readings (CPU, lost) are shown only at home and to the manager.
+The machine readings (CPU, lost) are shown only at home and to the manager — except the CPU chart in Statistics, which visitors from outside see too (without lost IQ).
 
 ### The menu
 
@@ -299,7 +299,7 @@ At the bottom, a coarse waterfall of the band over days (a pixel a channel, the 
 - **Table: the bands over the last 24 h** — per band and mode: spots, spots per hour, calls decoded, busy decoders and mean SNR, each with a bar.
 - **WSPR** — every station heard in the last 24 h, with the number of decodes.
 - **The spot database** — how many spots and calls it holds, its size, bytes per spot, growth per day, packed days, the hourly aggregate, the writer and the search helper's state.
-- **Visitors from outside** — who signed in, when, for how long and what they watched. At home and to the manager every visit the log keeps (the newest 300 first, then *show older* / *all*); from outside only the last 24 hours' calls and how long they stayed.
+- **Visitors from outside** — who signed in, when, for how long and what they watched. At home and to the manager every visit the log keeps (the newest 300 first, then *show older* / *all*); from outside only the last 24 hours' calls and how long they stayed, in narrow columns side by side. At home and to the manager it starts with **the ten who stayed longest** — every visit the log keeps summed a call, the station's own call left out.
 
 ![The spot database's table](manual/st-db.png)
 
@@ -376,7 +376,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ### Log (manager)
 
-The Log tab shows the program's own log as it runs, newest at the bottom, and two tables: **Visitors signed in from outside the LAN** (`visitors.tsv` in the state directory: call, address, time and the waterfall windows and sound they watched for 10 s or more) and **Refused sign-ins** (`visitors-failed.tsv`). The one-time setup code for the manager's password appears in the log until a password is set.
+The Log tab shows the program's own log as it runs, newest at the bottom, and three tables: **The ten who stayed longest** (every visit the log keeps, summed a call, without the station's own call), **Visitors signed in from outside the LAN** (`visitors.tsv` in the state directory: call, address, time and the waterfall windows and sound they watched for 10 s or more) and **Refused sign-ins** (`visitors-failed.tsv`). The one-time setup code for the manager's password appears in the log until a password is set.
 
 ### About
 
