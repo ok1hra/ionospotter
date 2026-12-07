@@ -1034,6 +1034,10 @@ test('rp-two-ip-skrf', find_program('tests/rp-two-ip.sh'),
 if node_prog.found()
   test('fastrx', find_program('tests/fastrx.sh'),
     args : [ionospotter, ionospotter_rp_host, node_prog], timeout : 120)
+  # … and its sound in the browser (web/rx-dsp.js): the IIR channel filters
+  # (CW 250 Hz ≤ 5 ms, SSB ≤ 2 ms, the other sideband 60 dB down), a
+  # key-down heard within buffer + 6 ms, the jitter buffer under jitter
+  test('rx-dsp', node_prog, args : [files('tests/rx-dsp.js'), files('web/rx-dsp.js')], timeout : 60)
 endif
 
 # Hub gate: a hub and a worker on this machine (mock source) — a band

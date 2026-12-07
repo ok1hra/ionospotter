@@ -832,6 +832,8 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .dxc td.c-play { padding: 0 0 0 4px; width: 1px; }
 .dxc .dxc-play { line-height: 0; border: 0; background: transparent; padding: 3px 4px; cursor: pointer; color: #4f8f69; }
 .dxc .dxc-play:hover { color: var(--ok); }
+.dxc .dxc-fast { line-height: 0; border: 0; background: transparent; padding: 3px 2px; cursor: pointer; color: #b8962e; }
+.dxc .dxc-fast:hover { color: var(--warn); }
 /* a field the save refused: red, with what is wrong under it */
 #settings small.ferr { color: var(--bad); font-weight: 700; letter-spacing: 0; }
 .bands-edit input.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--deep)); }

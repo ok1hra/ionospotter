@@ -15,6 +15,12 @@
     <file>link.js</file>
     <file>dbsearch.js</file>
     <file>link.html</file>
+    <!-- Fast RX (docs/FASTRX.md): the board's low-latency receivers, a page of their own -->
+    <file>rx.html</file>
+    <file>rx.css</file>
+    <file>rx.js</file>
+    <file>rx-dsp.js</file>
+    <file>rx-worklet.js</file>
     <file>rtty-palette.js</file>
     <file>cw-palette.js</file>
     <file>neteq/neteq.js</file>

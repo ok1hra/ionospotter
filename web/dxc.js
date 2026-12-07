@@ -329,12 +329,23 @@ const Dxc = (() => {
     if (ga != null) t.push(`over ${A} alone (the band unphased) ${sgn(ga)} dB`);
     return `phasing: ${t.join(' · ')}`;
   }
+  // Fast RX (rx.html, docs/FASTRX.md): a CW or RTTY spot gets a ⚡ beside its
+  // speaker while this viewer may tune one of the board's fast receivers
+  let FAST = false;
+  const BOLT = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M11.5 1.5 4 11h5l-1.5 7.5L16 8.5h-5z" fill="currentColor"/></svg>';
+  function setFast(on) {
+    if (FAST === !!on) return;
+    FAST = !!on;
+    draw();
+  }
+  const fastBtn = (s) => (FAST && (s.mode === 'CW' || s.mode === 'RTTY') && srcKind(s) !== 'peer'
+    ? `<button type="button" class="dxc-fast" data-khz="${s.khz}" data-mode="${esc(s.mode)}" data-call="${esc(s.call)}" title="Fast RX: ${esc(s.call)} on ${fmtKhz(s.khz)} kHz in a window of its own — both antennas phased on the board, heard with little delay" aria-label="Fast RX">${BOLT}</button>` : '');
   function cell(c, s) {
     switch (c) {
       case 'time': return `<td class="c-time">${utc(s.t)}</td>`;
       case 'khz': return `<td class="c-khz">${fmtKhz(s.khz)}</td>`;
       case 'play': return `<td class="c-play">${s.band && srcKind(s) !== 'peer'
-        ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}</td>`;
+        ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}${fastBtn(s)}</td>`;
       case 'call': return `<td class="c-call">${esc(s.call)}${voaIcon(s)}</td>`;
       // as wifilt: the distance in thousands, the bearing as an arrow turned to it
       case 'km': return s.km != null ? `<td class="c-km"${tone(s.km, kmR)} title="${Math.round(s.az)}°"><span class="km">${thousands(Math.round(s.km))}</span>` +
@@ -470,6 +481,13 @@ const Dxc = (() => {
       const voa = e.target.closest('.dxc-voa');
       if (voa) {                                       // the DXCC's VOACAP day (voacap.js)
         Voacap.open({ prefix: voa.dataset.p, call: voa.dataset.call, band: voa.dataset.band });
+        return;
+      }
+      const fast = e.target.closest('.dxc-fast');
+      if (fast) {                                      // Fast RX in its own window (rx.html)
+        const u = new URLSearchParams({ hz: Math.round(Number(fast.dataset.khz) * 1000), mode: fast.dataset.mode.toLowerCase(), call: fast.dataset.call });
+        window.open(`rx.html?${u}`, 'ionofastrx');
+        picked(fast.closest('tr'));
         return;
       }
       const play = e.target.closest('.dxc-play');
@@ -695,5 +713,5 @@ const Dxc = (() => {
            bandOn: (b) => F.bands[b] !== false, setBand, contOn: (c) => F.conts[c] !== false, setCont,
            setOnly: (kind, k) => setGroup(kind, k), setAll: (kind) => setGroup(kind, null), passes,
            clear, filtered: () => Object.values(active).some((f) => f()) || (W.only && W.calls.length > 0), watched,
-           chips, unchip };
+           chips, unchip, setFast };
 })();

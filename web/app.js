@@ -482,6 +482,9 @@ on('#whatis-close', 'click', () => {
 });
 function renderStatus(d) {
   status = d;
+  // Fast RX (rx.html): the menu's link and the DX cluster's ⚡ while this viewer may tune one
+  { const fx = $('#nav-fastrx'); if (fx) fx.hidden = !d.fastrx; }
+  Dxc.setFast(!!d.fastrx);
   $('#call').textContent = d.call || 'IONOSPOTTER';
   $('#version').textContent = d.locator || (d.version ? `v${d.version}` : '');
   renderFeedAddress(d.feed_address);
