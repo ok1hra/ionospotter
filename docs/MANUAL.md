@@ -213,6 +213,17 @@ In SSB the tuned frequency is the dial, as on a radio; LSB is picked by itself b
 
 When you switch to another tab while listening, a small palette floats over that tab. It names the spot you are hearing, carries a live cut-out of the waterfall around it and, under it, the last lines of the decoder you had open. Drag it by its head; pull its edge to widen it.
 
+### Fast RX: a receiver of its own
+
+Where the Red Pitaya runs the fast variant of IonoSpotter's bitstream, **Fast RX ↗** in the menu (and a ⚡ beside a CW or RTTY spot's speaker in the DX cluster) opens a window with one of the board's four fast receivers. It hears both antennas at once, phased on the board, and its sound reaches you in a few tens of milliseconds — the waterfall's takes ten times longer, built for a stuttering link and for showing the whole band.
+
+- **Tuning**: the wheel over the frequency or the spectrum (Shift ×10), the arrow keys, a click on a signal in the spectrum, or click the frequency and type it in kHz. CW, USB, LSB, AM; the width from 50 Hz to 2.85 kHz (SSB from 150 Hz off the dial).
+- **Antennas**: *Auto: gain* phases them for the most signal over the noise around it (and keeps the better antenna alone where that would not pay); *Auto: null* takes the strongest steady source in the passband away — a carrier or a noise over the station; *Fixed* is a gain and a phase of your own (*Take the null* starts from the one the board found); the two antennas alone. Holding A or B is a quick listen.
+- **The meters**: each antenna's SNR in the passband and the combination's, what phasing gives (or, with the null, how much it took away), and the weight as an arrow.
+- **Delay** adds up the parts: the board, the network, the buffer (as short as your link allows), the filter and what your browser says its sound card adds.
+
+There are four; a fifth window is told they are all taken. Who may use them is set in Settings → Receiver → Fast receivers. Opened as http:// on a LAN address the browser does not allow the low-delay audio thread, and the page says so: https:// or localhost is quicker by about 11 ms.
+
 ### The decoder palettes
 
 Each button under *Decode here* opens a palette over the waterfall. CW and RTTY decode in your browser, on the sound you hear; FT8, JS8, WSPR and JTTY show what the station's own decoders copy on that band's dial. A click on a spot in the DX cluster opens the matching palette by itself.

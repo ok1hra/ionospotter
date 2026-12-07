@@ -178,7 +178,10 @@ at 0x41000000: 0 `SKRF`, 1 version, 2 the writer's burst counter, 3 flags,
 4 peaks (15:0 IN1, 31:16 IN2), 5–6 the tick count.
 
 What is not in it: combining in the FPGA (PHASING.md keeps it as an
-option, a later one), wider DDCs than 384 kHz, transmit.
+option, a later one), wider DDCs than 384 kHz, transmit. The fast variant
+(16 slots + 4 fast receivers, each one DDS on both inputs and a complex
+MAC per sample: `docs/FASTRX.md`) is planned with its registers fixed; the
+agent and its simulation follow them.
 
 ## Measured (2026-11-27)
 
