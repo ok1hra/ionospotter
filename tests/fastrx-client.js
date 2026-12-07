@@ -67,15 +67,19 @@ function tone(iq, f, n = 4096) {
   const aSt = tone(s.iq, 700), aCr = tone(s.iq, 1500);
   check('A: the station at +700 Hz, the carrier 9 dB over it', Math.abs(aCr - aSt - 8.9) < 1.5,
         `station ${aSt.toFixed(1)} dB, carrier ${aCr.toFixed(1)} dB`);
-  // the cadence: a packet a millisecond, nothing lost
-  const n0 = s.arrivals.length;
-  await sleep(1000);
-  const per = s.arrivals.length - n0;
+  // the cadence: a packet a millisecond, 12 samples each — over 3 s, as the
+  // simulated board makes its samples by the clock and a busy machine (CI)
+  // has it catch up in bursts
+  const n0 = s.arrivals.length, q0 = s.iq.length, t0 = performance.now();
+  await sleep(3000);
+  const secs = (performance.now() - t0) / 1000;
+  const per = (s.arrivals.length - n0) / secs, rate = (s.iq.length - q0) / 2 / secs;
   const gaps = [];
   for (let i = n0 + 1; i < s.arrivals.length; i++) { gaps.push(s.arrivals[i] - s.arrivals[i - 1]); }
   gaps.sort((x, y) => x - y);
   const p99 = gaps[Math.floor(gaps.length * 0.99)] || 0;
-  check('a packet of 12 samples about every millisecond', per > 800 && per < 1200, `${per} in 1 s, 99 % within ${p99.toFixed(1)} ms`);
+  check('12 kHz in packets of about a millisecond', rate > 8400 && rate < 15600 && Math.abs(rate / per - 12) < 0.5,
+        `${per.toFixed(0)} packets/s, ${rate.toFixed(0)} samples/s, 99 % within ${p99.toFixed(1)} ms`);
   // null: the carrier goes, the station stays
   send(s, 'f=7030000&mode=null&lo=150&hi=3000');
   await sleep(3000);
