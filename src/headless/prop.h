@@ -1,0 +1,72 @@
+/* prop.h — each band's conditions, judged by its own history (2026-12-07, Dan).
+ *
+ * Every spot the page sees is counted on its band and mode through one
+ * "opening" of the band: a day band (centre ≥ 13 MHz — 20 m and up) from
+ * one evening's close to the next, a night band (160–30 m) from one
+ * morning's close to the next; a day band closes an hour after sunset, a
+ * night band an hour after sunrise, at the station's locator (none: 18 and
+ * 06 UTC + 1 h). At the close the opening is summed up a mode at a time —
+ * the stations heard (calls), their median SNR (a call's mean, calls heard
+ * twice), the median distance of their DXCCs from the station, the DXCCs,
+ * the share of the minutes the mode decoded that had a spot — and each of
+ * these is ranked against the same band and mode's last 30 openings
+ * (percentile 0–100). A mode's index is the mean of its ranks; a contest
+ * (calls over 3× the usual) ranks SNR and distance only. The band's index is
+ * the mean of its modes' indices: each mode normalised on its own, so FT8's
+ * hundreds of stations do not drown CW. Under 5 openings of history a mode
+ * has no index yet ("learning").
+ *
+ * A mode counts in an opening only for the minutes it decoded (the owner
+ * says which, a minute at a time): a band paused by a guard, a schedule or a
+ * receiver offline is no bad conditions. An opening decoded for less than
+ * 60 % of its time is kept as partial and never part of the history the
+ * next ones are ranked against.
+ *
+ * Kept in <dir>/prop-hist.tsv (an opening a line per mode, 400 days) and
+ * <dir>/prop-acc.tsv (the opening running now, so a restart loses nothing).
+ * Thread-safe: spot() from any thread, the rest from the main loop.
+ *
+ * Part of IonoSpotter. GPL-3.0-or-later.
+ */
+#pragma once
+
+#include <glib.h>
+
+G_BEGIN_DECLS
+
+#define SKIM_PROP_MODES 7            /* CW RTTY FT8 FT4 JS8 WSPR JTTY        */
+extern const char *const SKIM_PROP_MODE[SKIM_PROP_MODES];
+
+typedef struct _SkimHdProp SkimHdProp;
+
+/* bands: the received bands' names and centres (nb). has_loc: lat/lon is
+ * the station (sun and distances). dir: where the files are kept (NULL =
+ * nothing kept). now: unix s. */
+SkimHdProp *skim_hd_prop_new(const char *const *names, const double *centre_hz, guint nb,
+                             gboolean has_loc, double lat, double lon, const char *dir, gint64 now);
+void        skim_hd_prop_free(SkimHdProp *p);      /* the running opening kept */
+
+/* A spot: band index, mode ("CW", "FT8", …; others are ignored), call, SNR. */
+void skim_hd_prop_spot(SkimHdProp *p, gint64 t, guint band, const char *mode, const char *call,
+                       double snr_db);
+
+/* Once a minute: on[band] = the SKIM_PROP_MODE bits that decoded this minute;
+ * closes the openings whose time came. */
+void skim_hd_prop_minute(SkimHdProp *p, gint64 t, const guint *on);
+
+/* The band's latest closed opening for status.json: {"idx":62.5,"cat":4,
+ * "t":<close>,"n":<openings of history>,"partial":false,"contest":false,
+ * "night":false,"next":<next close>} — idx null while learning. */
+char *skim_hd_prop_band_json(SkimHdProp *p, guint band);
+
+/* GET /api/prop?band=: the band's openings (newest last, up to days back):
+ * {"band","night","next","sessions":[{"t","idx","partial","contest",
+ * "modes":{"CW":{"idx","calls","snr","km","dxcc","act","on","spots",
+ * "contest"},…}},…],"typical":{"CW":{"calls","snr","km","dxcc","act"},…},
+ * "now":{"since","modes":{"CW":{"calls","spots","on"},…}}}. NULL: no band. */
+char *skim_hd_prop_hist_json(SkimHdProp *p, const char *band, guint days);
+
+/* The index's words: 1 poor … 5 excellent (0 = none). */
+int skim_hd_prop_cat(double idx);
+
+G_END_DECLS

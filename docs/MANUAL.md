@@ -130,7 +130,12 @@ One row per band, 10 m on top.
 - **Spots 30 min** — spots of the page's age, with the number of all spots in brackets when a filter hides some. The bar is split into each mode's colour.
 - **Active decoders** — how many channel decoders are copying text now (for FT8, FT4 and JS8: the senders of the last minute; WSPR: the stations of its newest cycle).
 - **Where from** — a heat map of the continents the band is open to. It counts stations, not spots: two loud stations make an open band.
+- **Cond.** — the band's conditions in its last opening, as five segments: red *poor*, orange *below usual*, yellow *usual*, green *good*, blue *excellent*. A day band (20 m and up) has an opening from one evening to the next and it closes an hour after sunset; a night band (160–30 m) closes an hour after sunrise, at the station's locator. The band is judged against **its own** last 30 openings: for each mode it decodes — the stations heard, their median SNR, the median distance, the countries, the share of minutes with a spot — then the modes are averaged, each normalised on its own, so FT8's hundreds of stations do not drown CW. Faded segments: a *partial* opening (decoded for less than 60 % of it — paused by a guard or a schedule, or the receiver was offline). A contest (CW calls over three times the usual) is ranked by SNR and distance only. *…* = still learning (fewer than 5 openings known).
 - **Status** — what a guard or a worker is doing with the band (for example *paused* by the thermal guard or the schedule, *OFF*, *TEST*), and on a phased band its phasing method and the measured gain (`ΦAuto +0.6 dB`).
+
+A click on the *cond.* segments opens the band's palette: the openings of the last 60 days as dots (index 50 = the band's usual) over the five coloured zones, the trend as the mean of 7 openings, and in words — *improving*, *steady* or *getting worse* by how much a month, and the last 7 openings' mean. Under it, the last opening mode by mode with its usual in grey (the median of its last full openings), and what the opening running now has counted so far.
+
+![A band's conditions: 60 days of openings, the trend, the last opening mode by mode (an example with a simulated history)](manual/prop.png)
 
 Under the table: links to the station's WSPR and PSK Reporter maps while it reports there, and the totals — spots, stations and countries in the page's age.
 

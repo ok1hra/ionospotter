@@ -1623,3 +1623,34 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dbs-hl { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; }
 .dbs-diff { white-space: pre-wrap; font-size: 12px; max-height: 18em; overflow: auto; }
 .dbs-spot { max-width: 720px; }
+
+/* a band's conditions (app.js propCell, propOpen): five segments in the
+   category's colour, the palette's chart */
+#ladder th.pc-h { font-weight: normal; padding: 0 6px; }
+#ladder td.pc { padding: 0 6px; }
+.pc-bar { display: inline-flex; gap: 2px; align-items: center; padding: 3px 2px; background: none; border: 0; cursor: pointer; }
+.pc-bar i { width: 6px; height: 10px; background: var(--ln); display: block; }
+.pc-bar.part i.on { opacity: .45; }
+.pc-bar.learn small { color: var(--mut); }
+.pc-bar i.c1, .pc-n.c1 { background: #d0505a; } .pc-bar i.c2, .pc-n.c2 { background: #e08a3c; }
+.pc-bar i.c3, .pc-n.c3 { background: #b9b44a; } .pc-bar i.c4, .pc-n.c4 { background: #39d98a; }
+.pc-bar i.c5, .pc-n.c5 { background: #3fb6ff; }
+.pc-n { color: #0b1119; padding: 0 5px; border-radius: 3px; font-weight: bold; }
+.prop-pal { max-width: min(660px, calc(100vw - 32px)); }
+.pc-trend { margin: 8px 0; }
+.pc-chart { width: 100%; height: auto; display: block; font-size: 11px; }
+.pc-chart text { fill: var(--mut); }
+.pcg { opacity: .09; } .pcg.c1 { fill: #d0505a; } .pcg.c2 { fill: #e08a3c; } .pcg.c3 { fill: #b9b44a; }
+.pcg.c4 { fill: #39d98a; } .pcg.c5 { fill: #3fb6ff; }
+.pcx { stroke: var(--ln); stroke-width: 1; }
+.pcl { fill: none; stroke: var(--fg); stroke-width: 2; }
+.pcd { fill: var(--hot); } .pcd.part { fill: none; stroke: var(--hot); } .pcd.cont { fill: #c39bff; }
+.pc-key { font-size: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.pc-key i { display: inline-block; vertical-align: middle; margin-right: 3px; }
+.pk-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hot); }
+.pk-dot.part { background: none; border: 1.5px solid var(--hot); } .pk-dot.cont { background: #c39bff; }
+.pk-line { width: 16px; height: 2px; background: var(--fg); }
+.pc-h4 { margin: 12px 0 6px; font-size: 14px; }
+.pc-tab th, .pc-tab td { padding: 3px 9px; text-align: right; white-space: nowrap; }
+.pc-tab .l { text-align: left; }
+.pc-tab td small { margin-left: 4px; }
