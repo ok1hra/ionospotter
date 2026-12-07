@@ -404,7 +404,7 @@ The Log tab shows the program's own log as it runs, newest at the bottom, and th
 
 ### About
 
-**About** names the authors and the decoders the station runs on — Richard OK1BR's engine, e04's DeepCW and DeepRTTY, WSJT-X, JS8Call-improved, wsprd, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
+**About** names the authors — IonoSpotter by Dan OK1HRA (a link to hra.remoteqth.com), on the original by Richard OK1BR — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, WSJT-X, JS8Call-improved, wsprd, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
 
 ![About](manual/about.png)
 
