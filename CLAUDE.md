@@ -576,7 +576,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 59 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 60 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `neteq-js` and `link-js` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -848,6 +848,26 @@ here; what was done and why is in git.
   an icon after a DX cluster call → its DXCC's wheel (`web/voacap.js`), Settings →
   System → Propagation. `/api/voacap`, status.json `voacap`; gate `voacap`
   (runs skipped without voacapl). Needs a live check.
+- **Conditions by the band's own history** (2026-12-07, Dan: "porovnávat
+  počet spotů a jejich snr … z historie predikovat podmínky … po uzavření
+  pásma"; then: all modes, each normalised on its own, 30 m a night band,
+  the state + a small chart with a clear trend; `src/headless/prop.c`, gate
+  `prop`): every spot of `spot_log_add` counted on its band × mode through
+  an opening — a day band (centre ≥ 13 MHz) closes sunset + 1 h, a night
+  band sunrise + 1 h ([station] locator; none: 18/06 UTC + 1 h). At the
+  close, a mode's calls, median SNR (a call's mean, heard twice), median
+  DXCC distance, DXCCs, active share of its decoding minutes, each ranked
+  (percentile) against the same band × mode's last 30 full openings, mean =
+  the mode's index; contest (calls > 3× usual) = SNR + km only; band index =
+  mean of the modes (the full ones). `prop_on` says which modes decoded a
+  minute — a pause is no bad conditions; < 60 % decoded = partial, out of
+  the history. `<state>/prop-hist.tsv` (400 days), `prop-acc.tsv` (the
+  running opening, a restart loses nothing). status.json bands `prop`,
+  GET `/api/prop?band=&days=` (public, as the spots). The page: the ladder's
+  "cond." column (`propCell`, five segments), a click → `#prop-pal` (dots,
+  7-opening mean, the slope a month in words, the last opening by mode vs
+  its median). Learning until 5 openings — needs weeks on the air to say
+  anything.
 - **The spot archive** (`[archive] dir=`, `src/headless/archive.c`): every
   spot the feed tap sees, a gzip file a UTC day (`YYYYMMDD-spots.gz`, TSV),
   one more gzip member a minute from the main loop; a refused disk keeps

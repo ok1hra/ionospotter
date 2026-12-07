@@ -73,6 +73,7 @@
 #include "headless/deepcw_model.h"
 #include "headless/hub.h"
 #include "headless/discovery.h"
+#include "headless/prop.h"
 #include "headless/governor.h"
 #include "headless/json.h"
 #include "headless/logring.h"
@@ -327,6 +328,8 @@ typedef struct {
   SkimHdJs8  *js8;             /* [js8]: JS8 decoded beside; NULL = off       */
   SkimHdJtty *jtty;            /* JTTY decoded beside (a band's jtty); NULL = off */
   SkimHdVoacap *voacap;        /* [voacap]: the propagation prediction; NULL = off */
+  SkimHdProp   *prop;          /* each band's conditions by its own history (prop.h) */
+  gint64        prop_min;      /* the minute last handed to it                  */
   SkimPskr   *pskr;            /* [ft8]/[js8] upload: to PSK Reporter; NULL = off */
   char      *archive_err;      /* the last flush error logged (no repeats)    */
   gint64    minute;            /* the unix minute being collected             */
@@ -1972,7 +1975,11 @@ static void status_build(Hd *h, gboolean print) {
                            b->dec[M_CW].p ? engine_key(h->cfg.band[i].cw_engine) : "",
                            b->dec[M_CW].p ? skim_pipeline_rtty_suppressed(b->dec[M_CW].p) : 0);
     phase_json(json, b);
-    g_string_append_c(json, ',');
+    {                                            /* its last opening's conditions */
+      char *pj = skim_hd_prop_band_json(h->prop, i);
+      g_string_append_printf(json, ",\"prop\":%s,", pj);
+      g_free(pj);
+    }
     g_free(jname);
     dec_json(json, &b->dec[M_CW], b->dec[M_CW].p ? paused_why(h, i, M_CW) : NULL, now);
     g_string_append(json, ",\"rtty\":");
@@ -2731,12 +2738,48 @@ static void phase_dlog_tick(Hd *h) {
   g_string_free(o, TRUE);
 }
 
+/* The modes band i decoded this minute, as SKIM_PROP_MODE bits: a band off
+ * (a guard, a schedule, the receiver offline) is no bad conditions. */
+static guint prop_on(Hd *h, guint i) {
+  if (!h->src_st.streaming) { return 0; }
+  const Band *b = &h->band[i];
+  const SkimHdBand *cb = &h->cfg.band[i];
+  if (g_atomic_int_get(&b->sched_off) || band_shed(h, i)) { return 0; }
+  const guint mo = (guint)g_atomic_int_get(&b->mode_off);
+  guint m = 0;
+  if (b->worker) {                               /* decoded by a worker */
+    if (cb->cw) { m |= 1u << 0; }
+    if (cb->rtty) { m |= 1u << 1; }
+  } else {
+    if (b->dec[M_CW].p && !paused_why(h, i, M_CW)) { m |= 1u << 0; }
+    if (b->dec[M_RTTY].p && !paused_why(h, i, M_RTTY)) { m |= 1u << 1; }
+  }
+  if (skim_hd_ft8_band_used(h->ft8, i)) {
+    if (cb->ft8 && !(mo & (1u << SKIM_HD_M_FT8))) { m |= 1u << 2; }
+    if (cb->ft4 && !(mo & (1u << SKIM_HD_M_FT4))) { m |= 1u << 3; }
+  }
+  if (skim_hd_js8_band_used(h->js8, i) && !(mo & (1u << SKIM_HD_M_JS8))) { m |= 1u << 4; }
+  if (skim_hd_wspr_band_used(h->wspr, i) && !(mo & (1u << SKIM_HD_M_WSPR))) { m |= 1u << 5; }
+  if (skim_hd_jtty_band_used(h->jtty, i)) { m |= 1u << 6; }
+  return m;
+}
+
+static void prop_tick(Hd *h) {
+  const gint64 t = g_get_real_time() / G_USEC_PER_SEC;
+  if (!h->prop || t / 60 == h->prop_min) { return; }
+  h->prop_min = t / 60;
+  guint on[SKIM_HD_MAX_BANDS] = { 0 };
+  for (guint i = 0; i < h->nb; i++) { on[i] = prop_on(h, i); }
+  skim_hd_prop_minute(h->prop, t, on);
+}
+
 static gboolean tick(gpointer data) {
   Hd *h = data;
   skim_iq_source_tick(h->src);
   schedule_tick(h);                                /* utc= windows          */
   bands_apply(h);                                  /* a viewer came or went */
   skim_iq_source_status(h->src, &h->src_st);
+  prop_tick(h);
   rp_tick(h);
   phase_hist_tick(h);
   phase_watch_tick(h);
@@ -4111,7 +4154,11 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
   const guint mb = skim_hd_mode_bit(mode);
   const char *band = "";
   for (guint i = 0; i < h->nb; i++) {
-    if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
+    if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) {
+      band = h->band[i].name;
+      skim_hd_prop_spot(h->prop, s->t, i, mode, call, snr_db);   /* its opening's conditions */
+      break;
+    }
   }
   if (h->archive && (!mb || (h->cfg.route[SKIM_HD_TO_ARCHIVE] & mb))) {   /* [archive], its modes: on disk, by its day */
     skim_hd_archive_add(h->archive, s->t, call, mode, freq_hz, snr_db, speed, band,
@@ -4416,6 +4463,21 @@ static char *web_jtty(GHashTable *q, SkimHdWebWho who, guint *st, const char **t
   const double dial = d ? g_ascii_strtod(d, NULL) : 0;
   const gint64 since = s ? g_ascii_strtoll(s, NULL, 10) : 0;
   return skim_hd_jtty_messages_json(h->jtty, dial > 0 ? dial : 0, since > 0 ? since : 0);
+}
+
+/* GET /api/prop?band=20m[&days=90] (prop.h): the band's openings and their
+ * conditions — spots counted, nothing of the machine */
+static char *web_prop(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)who; (void)type;
+  Hd *h = user;
+  const char *band = q ? g_hash_table_lookup(q, "band") : NULL, *d = q ? g_hash_table_lookup(q, "days") : NULL;
+  const guint days = d ? (guint)CLAMP(g_ascii_strtoll(d, NULL, 10), 1, 400) : 90;
+  char *j = skim_hd_prop_hist_json(h->prop, band, days);
+  if (!j) {
+    *st = 404;
+    return g_strdup("{\"error\":\"no such band\"}");
+  }
+  return j;
 }
 
 /* GET /api/voacap (voacap.h): ?band=20m&hour=19 the map's layer, ?p=ZD7 a
@@ -5574,6 +5636,14 @@ int main(int argc, char **argv) {
   g_message("stats: %s (a record a minute for 7 days, per 15 min for 90 days, per hour for "
             "2 years)", stats_path);
   g_free(stats_path);
+  {                                              /* each band's conditions (prop.h) */
+    double centres[SKIM_HD_MAX_BANDS];
+    for (guint i = 0; i < h->nb; i++) { centres[i] = h->band[i].centre_hz; }
+    char *pdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    h->prop = skim_hd_prop_new(names, centres, h->nb, c->sun_known, c->sun_lat, c->sun_lon, pdir,
+                               g_get_real_time() / G_USEC_PER_SEC);
+    g_free(pdir);
+  }
 
   {
     gboolean any_rtty = FALSE;
@@ -5893,7 +5963,7 @@ int main(int argc, char **argv) {
     const SkimHdWebHooks hooks = {
       .status = web_status, .stats = web_stats, .log = web_log, .config = web_config,
       .spotters = web_spotters, .spots = web_spots, .skimsrv = web_skimsrv, .wspr = web_wspr,
-      .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap,
+      .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap, .prop = web_prop,
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw,
@@ -6091,6 +6161,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->rbn, skim_rbn_feed_free);
   spot_log_save(h);                  /* nothing spots any more: the page's spots kept */
   g_clear_pointer(&h->spot_log, skim_hd_spotlog_free);
+  g_clear_pointer(&h->prop, skim_hd_prop_free);      /* the opening running now kept */
   g_clear_pointer(&h->spot_path, g_free);
   g_clear_pointer(&h->scp, skim_scp_updater_free);
   g_clear_pointer(&h->upd, skim_hd_updater_free);

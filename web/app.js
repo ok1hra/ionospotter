@@ -605,7 +605,7 @@ function renderStatus(d) {
         `title="${m} is left out of the map, the bands' counts and the DX cluster — click brings it back">hidden<b>×</b></button>`) + '</span>';
   }).join('');
   const anyModeOff = present.some(([m]) => !modeOn(m));
-  const nCols = 2 + 4 + CONT.length + 2 + 1;
+  const nCols = 2 + 4 + CONT.length + 2 + 1 + 1;
   // What else is filtered now, in words, beside the legend (Dan, 2026-12-05:
   // a first look leaves FT8, FT4 and WSPR out, and an eye or a column filter
   // can empty the page without saying why): a chip a restriction, its ×
@@ -633,6 +633,7 @@ function renderStatus(d) {
         ? `the stations heard on the band in the last ${ageMin} min — the modes counted, each call once` : 'left out'}. ` +
         `Click: OFF/ON, ONLY ${CONT_NAME[c]}, or ALL the continents (the bands, the heat map, the map and the DX cluster)">${on ? EYE_ON : EYE_OFF}<span>${c}</span></button></th>`;
     }).join('') + '<th class="hm-pad"></th>' +
+    '<th class="pc-h" title="conditions: the band\'s last opening against its own last 30 — each mode ranked on its own, then averaged. A day band\'s opening ends an hour after sunset, a night band\'s (160–30 m) an hour after sunrise. Click: the trend">cond.</th>' +
     '<th class="l" title="what the band does besides decoding: a worker decodes it, the thermal guard tests it, a mode is paused">status</th></tr>' +
     ladderOrder(rows.map((r) => r.b)).map((b) => {
     const { v } = rows.find((r) => r.b === b);
@@ -696,6 +697,7 @@ function renderStatus(d) {
       stack(v, 0, maxSpots, `spots in ${ageMin} min`, () => null) +
       stack(v, 1, maxAct, 'active now', pausedOf) +
       '<td class="hm-pad"></td>' + heatCells(heat.get(b.band), heatRows, allOff, ageMin) + '<td class="hm-pad"></td>' +
+      propCell(b.band, ((d.bands || []).find((x) => x.band === b.band) || {}).prop) +
       `<td class="w mut">${st.join(' · ')}</td></tr>`;
   }).join('');
   ladderHeat.rows = heatRows;
@@ -1209,6 +1211,8 @@ on('#ladder', 'click', (e) => {
   if (e.target.closest('.lad-clear') && typeof Dxc !== 'undefined') { closeEyeMenu(); Dxc.clear(); return; }
   const chip = e.target.closest('button[data-unchip]');
   if (chip && typeof Dxc !== 'undefined') { closeEyeMenu(); Dxc.unchip(chip.dataset.unchip); return; }
+  const pb = e.target.closest('button[data-prop]');
+  if (pb) { propOpen(pb.dataset.prop); return; }
   const btn = e.target.closest('button[data-mode], button[data-cont], button[data-band]');
   if (!btn || typeof Dxc === 'undefined') return;
   coachDone('eye');                                 // the eye's tip: the eye is found
@@ -4604,6 +4608,100 @@ on('#access-back', 'click', () => {             // a new window: a new seat, if 
   access.next = 0;
   poll();
 });
+
+// ---- each band's conditions by its own history (Dan, 2026-12-07; prop.h) ----------
+// The ladder's "cond." column: the band's last closed opening as five
+// segments in its category's colour (status.json bands[].prop); a click opens
+// the palette — the openings of 60 days as dots, their 7-opening mean as a
+// line (the trend), and the last one mode by mode against its usual.
+const PROP_CAT = ['', 'poor', 'below usual', 'usual', 'good', 'excellent'];
+const propHm = (t) => new Date(t * 1000).toISOString().slice(11, 16);
+const propDay = (t) => new Date(t * 1000).toISOString().slice(5, 10);
+function propCell(band, p) {
+  if (!p) return '<td class="pc"></td>';
+  const learning = p.idx == null;
+  const segs = [1, 2, 3, 4, 5].map((k) => `<i class="${!learning && k <= p.cat ? `on c${p.cat}` : ''}"></i>`).join('');
+  const tip = learning
+    ? `${band}: learning — ${p.n} of 5 openings known so far. Its ${p.night ? 'night' : 'day'} opening closes at ${propHm(p.next)} UTC.`
+    : `${band}, the opening that closed ${propDay(p.t)} ${propHm(p.t)} UTC: ${PROP_CAT[p.cat]} (${Math.round(p.idx)} of 100 against its last ${Math.min(p.n, 30)})` +
+      `${p.partial ? ' — partial: decoded for less than 60 % of it' : ''}${p.contest ? ' — a contest: ranked by SNR and distance' : ''}. ` +
+      `The next closes at ${propHm(p.next)} UTC. Click: the trend.`;
+  return `<td class="pc"><button type="button" class="pc-bar${p.partial ? ' part' : ''}${learning ? ' learn' : ''}" data-prop="${esc(band)}" ` +
+    `title="${esc(tip)}" aria-label="${esc(tip)}">${learning ? '<small>…</small>' : segs}</button></td>`;
+}
+async function propOpen(band) {
+  const dlg = $('#prop-pal');
+  $('#prop-title').textContent = `${band} — conditions`;
+  $('#prop-body').innerHTML = '<p class="mut">loading…</p>';
+  if (!dlg.open) dlg.showModal();
+  let d;
+  try { d = await getJSON(`api/prop?band=${encodeURIComponent(band)}&days=60`); } catch (e) {
+    $('#prop-body').innerHTML = `<p class="bad">${esc(e.message)}</p>`;
+    return;
+  }
+  $('#prop-body').innerHTML = propChart(d) + propTable(d);
+}
+on('#prop-close', 'click', () => $('#prop-pal').close());
+function propChart(d) {
+  const s = d.sessions || [], W = 600, H = 190, l = 30, r = 8, t = 8, b = 22, pw = W - l - r, ph = H - t - b;
+  const t1 = Math.max(Date.now() / 1000, ...s.map((x) => x.t)), t0 = t1 - 60 * 86400;
+  const X = (v) => l + ((v - t0) / (t1 - t0)) * pw, Y = (v) => t + ph - (v / 100) * ph;
+  const bandsBg = [[0, 20, 1], [20, 40, 2], [40, 60, 3], [60, 80, 4], [80, 100, 5]].map(([a, z, c]) =>
+    `<rect class="pcg c${c}" x="${l}" y="${Y(z)}" width="${pw}" height="${Y(a) - Y(z)}"/>`).join('');
+  const grid = [0, 50, 100].map((v) => `<text x="${l - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('');
+  const days = [];
+  for (let x = Math.ceil(t0 / (7 * 86400)) * 7 * 86400; x <= t1; x += 7 * 86400) {
+    days.push(`<line class="pcx" x1="${X(x)}" x2="${X(x)}" y1="${t}" y2="${t + ph}"/><text x="${X(x)}" y="${H - 6}" text-anchor="middle">${propDay(x)}</text>`);
+  }
+  const full = s.filter((x) => x.idx != null);
+  // the trend: the mean of the last 7 full openings at each one
+  const ok = full.filter((x) => !x.partial);
+  const ma = ok.map((x, i) => { const w = ok.slice(Math.max(0, i - 6), i + 1); return [x.t, w.reduce((a, v) => a + v.idx, 0) / w.length]; });
+  const line = ma.length > 1 ? `<path class="pcl" d="${ma.map(([x, v], i) => `${i ? 'L' : 'M'}${X(x).toFixed(1)},${Y(v).toFixed(1)}`).join('')}"/>` : '';
+  const dots = full.map((x) => `<circle class="pcd${x.partial ? ' part' : ''}${x.contest ? ' cont' : ''}" cx="${X(x.t).toFixed(1)}" cy="${Y(x.idx).toFixed(1)}" r="3.5">` +
+    `<title>${propDay(x.t)} ${propHm(x.t)} UTC: ${Math.round(x.idx)} — ${PROP_CAT[catOf(x.idx)]}${x.partial ? ' (partial)' : ''}${x.contest ? ' (a contest)' : ''}</title></circle>`).join('');
+  // in words: the line through the openings of the range (its change a
+  // month), and the mean of the last 7
+  const m = (a) => (a.length ? a.reduce((x, v) => x + v.idx, 0) / a.length : null);
+  const now7 = m(ok.slice(-7));
+  let perMonth = null;
+  if (ok.length >= 10) {
+    const mx = ok.reduce((a, v) => a + v.t, 0) / ok.length, my = m(ok);
+    const sxy = ok.reduce((a, v) => a + (v.t - mx) * (v.idx - my), 0), sxx = ok.reduce((a, v) => a + (v.t - mx) ** 2, 0);
+    perMonth = sxx ? (sxy / sxx) * 30 * 86400 : 0;
+  }
+  const sg = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v))}`;
+  const trend = now7 == null ? `learning: ${ok.length} of 5 openings known`
+    : perMonth == null ? `the last openings: ${PROP_CAT[catOf(now7)]} on average (${Math.round(now7)})`
+    : `${perMonth >= 6 ? 'improving' : perMonth <= -6 ? 'getting worse' : 'steady'}: ${sg(perMonth)} a month over ${ok.length} openings` +
+      ` — the last 7 at ${Math.round(now7)}, ${PROP_CAT[catOf(now7)]}`;
+  return `<p class="pc-trend"><b>${esc(trend)}</b><br><span class="mut">${d.night ? 'A night band: an opening ends an hour after sunrise' : 'A day band: an opening ends an hour after sunset'}` +
+    ` — the next at ${propHm(d.next)} UTC. 50 = the band's usual; each mode ranked against its own last 30 openings, then averaged.</span></p>` +
+    `<svg class="pc-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(trend)}">${bandsBg}${days.join('')}${grid}${line}${dots}</svg>` +
+    '<p class="pc-key mut"><i class="pk-dot"></i> an opening <i class="pk-dot part"></i> partial <i class="pk-dot cont"></i> a contest <i class="pk-line"></i> the trend (mean of 7)</p>';
+}
+const catOf = (v) => (v == null ? 0 : v < 20 ? 1 : v < 40 ? 2 : v < 60 ? 3 : v < 80 ? 4 : 5);
+function propTable(d) {
+  const s = d.sessions || [], last = s[s.length - 1], ty = d.typical || {}, now = (d.now && d.now) || {};
+  const modes = [...new Set([...Object.keys((last && last.modes) || {}), ...Object.keys(ty), ...Object.keys(now)])];
+  if (!modes.length) return '<p class="mut">No spots counted on this band yet.</p>';
+  const f = (v, k) => (v == null ? '–' : fmt(v, k));
+  const pctA = (m) => (m && m.on ? `${Math.round((100 * m.act) / m.on)} %` : '–');
+  const rows = modes.map((k) => {
+    const m = last && last.modes ? last.modes[k] : null, u = ty[k], n = now[k];
+    return `<tr><td class="l"><b>${k}</b></td><td>${m && m.idx != null ? `<span class="pc-n c${catOf(m.idx)}">${Math.round(m.idx)}</span>` : '–'}</td>` +
+      `<td>${f(m && m.calls)} <small class="mut">${u ? f(u.calls) : ''}</small></td>` +
+      `<td>${f(m && m.snr, 1)} <small class="mut">${u ? f(u.snr, 1) : ''}</small></td>` +
+      `<td>${f(m && m.km)} <small class="mut">${u ? f(u.km) : ''}</small></td>` +
+      `<td>${f(m && m.dxcc)} <small class="mut">${u ? f(u.dxcc) : ''}</small></td>` +
+      `<td>${pctA(m)} <small class="mut">${u && u.act != null ? `${Math.round(u.act * 100)} %` : ''}</small></td>` +
+      `<td class="mut">${n ? `${fmt(n.calls)} calls` : '–'}</td></tr>`;
+  }).join('');
+  return `<h4 class="pc-h4">The last opening${last ? `, closed ${propDay(last.t)} ${propHm(last.t)} UTC` : ''} <small class="mut">— in grey the usual (the median of its last full openings)</small></h4>` +
+    '<div class="tbl"><table class="pc-tab"><tr><th class="l">mode</th><th title="its rank against its own last 30 openings, 0–100">index</th><th title="stations heard">calls</th>' +
+    '<th title="the median of the stations\' mean SNR (those heard twice)">SNR dB</th><th title="the median distance of their DXCCs">km</th><th>DXCC</th>' +
+    '<th title="the share of the minutes it decoded that had a spot">active</th><th title="the opening running now, so far">now</th></tr>' + rows + '</table></div>';
+}
 
 // ---- the loop --------------------------------------------------------------------
 async function poll() {

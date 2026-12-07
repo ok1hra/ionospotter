@@ -1060,7 +1060,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     if ((strcmp(path, "/status.json") == 0 || strcmp(path, "/stats.json") == 0 ||
          strcmp(path, "/api/spots") == 0 || strcmp(path, "/api/wspr") == 0 ||
          strcmp(path, "/api/ft8") == 0 || strcmp(path, "/api/js8") == 0 || strcmp(path, "/api/jtty") == 0 ||
-         strcmp(path, "/api/voacap") == 0 ||
+         strcmp(path, "/api/voacap") == 0 || strcmp(path, "/api/prop") == 0 ||
          strcmp(path, "/api/phase") == 0 || strcmp(path, "/api/phase_hist") == 0) &&
         !may_see(w, msg, admin)) {
       reply_error(msg, SOUP_STATUS_UNAUTHORIZED, "login");
@@ -1071,7 +1071,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
         strcmp(path, "/api/spots") == 0 || strcmp(path, "/api/wspr") == 0 ||
         strcmp(path, "/api/ft8") == 0 || strcmp(path, "/api/js8") == 0 || strcmp(path, "/api/jtty") == 0 ||
         strcmp(path, "/api/voacap") == 0 || strcmp(path, "/api/phase") == 0 ||
-        strcmp(path, "/api/phase_hist") == 0) {
+        strcmp(path, "/api/phase_hist") == 0 || strcmp(path, "/api/prop") == 0) {
       const char *why = NULL;
       char *seat = seat_take(w, msg, query, admin, &why);
       if (!seat) {
@@ -1098,6 +1098,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                       : strcmp(path, "/api/js8") == 0      ? k->js8
                       : strcmp(path, "/api/jtty") == 0     ? k->jtty
                       : strcmp(path, "/api/voacap") == 0   ? k->voacap
+                      : strcmp(path, "/api/prop") == 0     ? k->prop
                       : strcmp(path, "/api/phase") == 0    ? k->phase
                       : strcmp(path, "/api/phase_hist") == 0 ? k->phase_hist
                                                           : NULL;

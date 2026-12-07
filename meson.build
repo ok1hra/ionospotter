@@ -953,6 +953,7 @@ headless_sources = files(
   'src/headless/js8_unpack.c',      # what a JS8 frame says (callsigns, grid)
   'src/headless/helper_run.c',      # the decoder helpers run (ft8d, wsprd)
   'src/headless/voacap.c',          # [voacap]: the VOACAP prediction (the system's voacapl)
+  'src/headless/prop.c',            # each band's conditions by its own history
   'src/headless/pskreporter.c',     # [ft8] upload: to PSK Reporter (IPFIX/UDP)
   'src/headless/rp_manage.c',       # the Red Pitaya over SSH: key, install, inputs, status
 )
@@ -989,6 +990,15 @@ ionospotter_voacap_test = executable('ionospotter-voacap-test',
   dependencies : engine_deps + [curl_dep],
 )
 test('voacap', ionospotter_voacap_test, args : [files('tests/voacap/zd7-jo60wa-202612-ssn50.out')], timeout : 400)
+
+# Each band's conditions (prop.h): the closes by the sun, good and poor days
+# ranked, each mode normalised apart, a contest, a partial opening, a restart.
+ionospotter_prop_test = executable('ionospotter-prop-test',
+  ['src/prop_test.c', 'src/headless/prop.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+)
+test('prop', ionospotter_prop_test, timeout : 60)
 
 ionospotter = executable('ionospotter',
   ['src/headless_main.c', headless_sources, weights_res, web_res, data_res],
