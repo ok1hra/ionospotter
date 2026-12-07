@@ -49,6 +49,26 @@ typedef void (*SkimRpStreamCb)(guint id, const float *iq, guint nframes, double 
  * receive thread; not on skim_rp_stream_stop(). */
 typedef void (*SkimRpStreamClosedCb)(gpointer user);
 
+/* Fast RX (docs/FASTRX.md; the fast variant of the bitstream, agent 0.8):
+ * receiver rx's combined output y — n samples of 12 kHz IQ in TRUE
+ * orientation, as 24-bit integers (± 2²³ = full scale), the first at the
+ * board's index idx; flags bit 0: samples lost before these. Fires on the
+ * receive thread the moment the datagram is in (1 ms of samples): keep it
+ * short. json: the receiver's meters (SKRM, ten a second; iq NULL then). */
+typedef void (*SkimRpFastCb)(guint rx, const gint32 *iq, guint n, guint64 idx, guint flags,
+                             const char *json, gpointer user);
+
+#define SKIM_RP_FAST_MAX 4
+typedef enum { SKIM_RP_FAST_GAIN = 0, SKIM_RP_FAST_NULL, SKIM_RP_FAST_FIXED, SKIM_RP_FAST_A,
+               SKIM_RP_FAST_B } SkimRpFastMode;
+typedef struct {
+  gboolean       on;
+  double         hz;             /* TRUE frequency (the clock correction applied) */
+  SkimRpFastMode mode;
+  double         gain_db, phase_deg;   /* FIXED: y = a + g·e^{jφ}·b             */
+  int            lo, hi;         /* the passband around hz (Hz), for the weights */
+} SkimRpFastSet;
+
 SkimRpStream *skim_rp_stream_new(const char *host, guint16 port);
 void          skim_rp_stream_free(SkimRpStream *s);
 void          skim_rp_stream_set_cb(SkimRpStream *s, SkimRpStreamCb cb, gpointer user);
@@ -82,6 +102,14 @@ int      skim_rp_stream_rcvbuf(SkimRpStream *s);
 /* The board's ADC clipped (IN1 bit 0, IN2 bit 1) since its last sync. */
 guint    skim_rp_stream_clips(SkimRpStream *s);
 const char *skim_rp_stream_device(SkimRpStream *s);   /* "Red Pitaya 192.168.1.21, IonoSpotter's own bitstream" */
+
+/* The fast receivers the board has (from the start's answer; 0 = the
+ * 24-slot bitstream or an agent before 0.8). */
+guint    skim_rp_stream_fast_count(SkimRpStream *s);
+void     skim_rp_stream_set_fast_cb(SkimRpStream *s, SkimRpFastCb cb, gpointer user);
+/* Receiver rx as set (on FALSE = off): sent at once and again with every
+ * keep-alive, so a lost datagram costs a second at most. Any thread. */
+void     skim_rp_stream_fast_set(SkimRpStream *s, guint rx, const SkimRpFastSet *set);
 
 G_END_DECLS
 

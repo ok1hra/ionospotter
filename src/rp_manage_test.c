@@ -234,6 +234,10 @@ int main(int argc, char **argv) {
   g_file_set_contents(bitf, "a bitstream stand-in\n", -1, NULL);
   g_setenv("SKIM_RP_BIT", bitf, TRUE);
   g_free(bitf);
+  bitf = g_build_filename(R, "..", "ionospotter_rp_122_88_fast.bit", NULL);   /* … its fast variant */
+  g_file_set_contents(bitf, "a fast bitstream stand-in\n", -1, NULL);
+  g_setenv("SKIM_RP_BIT_FAST", bitf, TRUE);
+  g_free(bitf);
   g_setenv("FAKE_PW", "s3cret pass", TRUE);
   g_unsetenv("SSH_AUTH_SOCK");
 
@@ -382,13 +386,13 @@ int main(int argc, char **argv) {
   check("both IPs answer as the agent, idle",
         has(j, "{\"host\":\"127.0.0.4\",\"state\":\"idle\",\"agent\":true}") &&
             has(j, "{\"host\":\"127.0.0.5\",\"state\":\"idle\",\"agent\":true}") &&
-            has(j, "\"agent\":\"ionospotter-rp 0.7\"") && has(j, "\"stock\":false"));
+            has(j, "\"agent\":\"ionospotter-rp 0.8\"") && has(j, "\"stock\":false"));
   g_free(j);
 
   check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
   j = skim_hd_rp_json(rp);
   check("… the agent's JSON, inst B on IN2 for RX2",
-        has(j, "\"status\":{\"agent\":\"0.7\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
+        has(j, "\"status\":{\"agent\":\"0.8\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
   g_free(j);
   SkimHdRpReadings rd;
   check("… its readings: the load (the sim has no FPGA sensor: NaN)",
@@ -485,6 +489,26 @@ int main(int argc, char **argv) {
   check("a reinstall without a choice", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
   ss = get("media/mmcblk0p1/start.sh");
   check("… keeps the skimmer's bitstream", has(ss, "bit=$apps_dir/ionospotter_rp/ionospotter_rp_122_88.bit"));
+  g_free(ss);
+  /* its fast variant (docs/FASTRX.md): a file of its own on the card */
+  SkimHdRpArgs fast = { .fpga = 3 };
+  check("install with the bitstream's fast variant", run_job(rp, SKIM_HD_RP_INSTALL, &fast));
+  bitc = get("media/mmcblk0p1/apps/ionospotter_rp/ionospotter_rp_122_88_fast.bit");
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… on the card beside the 24-slot one, start.sh loads it",
+        bitc && strcmp(bitc, "a fast bitstream stand-in\n") == 0 &&
+            has(ss, "bit=$apps_dir/ionospotter_rp/ionospotter_rp_122_88_fast.bit") &&
+            exists("media/mmcblk0p1/apps/ionospotter_rp/ionospotter_rp_122_88.bit") &&
+            !exists("tmp/ionospotter_rp_122_88_fast.bit.new"));
+  g_free(bitc);
+  g_free(ss);
+  check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
+  j = skim_hd_rp_json(rp);
+  check("… the board says it runs the fast variant", has(j, "\"fpga\":\"ionospotter-fast\"") && has(j, "\"bit_fast_file\":true"));
+  g_free(j);
+  check("a reinstall without a choice", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… keeps the fast variant", has(ss, "bit=$apps_dir/ionospotter_rp/ionospotter_rp_122_88_fast.bit"));
   g_free(ss);
   SkimHdRpArgs stock = { .fpga = 2 };
   check("install with Pavel's bitstream again", run_job(rp, SKIM_HD_RP_INSTALL, &stock));

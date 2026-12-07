@@ -65,6 +65,7 @@
 
 #include "engine/hpsdr_p1.h"
 #include "engine/rp_stream.h"
+#include "fastrx.h"
 
 /* How long the radios may stay silent (no discovery reply — the network not
  * up yet after a boot, a radio rebooting) before the search gives up. A busy
@@ -151,6 +152,16 @@ typedef struct {
   PairSide         skrs_side[SKIM_HD_MAX_BANDS][2];
   volatile guint   bands_active;       /* the owner's: bit b = band b in use  */
 } P1;
+
+/* Fast RX (fastrx.h): the process's one, told the SKRS stream it may use. */
+static SkimHdFastRx *g_fastrx;
+
+void skim_iq_source_set_fastrx(SkimHdFastRx *f) { g_fastrx = f; }
+
+static void skrs_free(P1 *p) {
+  if (p->skrs && g_fastrx) { skim_hd_fastrx_detach(g_fastrx, p->skrs); }
+  g_clear_pointer(&p->skrs, skim_rp_stream_free);
+}
 
 static void p1_state(P1 *p, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
 static void p1_state(P1 *p, const char *fmt, ...) {
@@ -461,6 +472,7 @@ static gboolean start_skrs(P1 *p, const char *host, double ppm) {
     return FALSE;
   }
   skrs_apply_active(p);
+  if (g_fastrx) { skim_hd_fastrx_attach(g_fastrx, p->skrs); }   /* the fast variant's receivers */
   g_strlcpy(p->host, host, sizeof(p->host));
   p->ppm_now = ppm;
   p->streaming = TRUE;
@@ -730,7 +742,7 @@ static void drop(P1 *p) {
    * that port; another client's goes to its own address, left alone. */
   const guint16 port = p->rp ? skim_hpsdr_client_local_port(p->rp) : 0;
   free_client(p);                                     /* sends no stop: not ours */
-  g_clear_pointer(&p->skrs, skim_rp_stream_free);     /* SKRS: its keep-alive ends */
+  skrs_free(p);                                       /* SKRS: its keep-alive ends */
   if (port) { streams_set(p->host, port); }
   p->streaming = FALSE;
   p->why = "lost";
@@ -834,7 +846,7 @@ static void p1_free(SkimIqSource *s) {
   P1 *p = (P1 *)s;
   b_free(p);                                          /* stops — if still ours */
   free_client(p);
-  g_clear_pointer(&p->skrs, skim_rp_stream_free);
+  skrs_free(p);
   for (guint b = 0; b < SKIM_HD_MAX_BANDS; b++) { pair_free(p->pair[b]); }
   g_free(p);
 }

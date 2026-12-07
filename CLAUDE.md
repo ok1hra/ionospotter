@@ -420,6 +420,32 @@ here; what was done and why is in git.
   then the bar `#newver` offers Reload and the page takes it once that is
   over (unsaved Settings only by the button). The page's files go out
   `Cache-Control: no-cache` (`serve_static`), so the reload gets the new ones.
+- **Fast RX** (2026-12-07, Dan; branch fastrx; `docs/FASTRX.md`): four
+  low-latency receivers on an alternative bitstream
+  (`ionospotter_rp_122_88_fast` = 16 slots + 4 fast receivers — NOT built
+  yet, its registers fixed in FASTRX.md): one DDS on IN1 and IN2, 12 kHz,
+  y = ca·A + cb·B in the FPGA; agent 0.8 sets the weights 20×/s from
+  256-point spectra (gain: MRC/MVDR by the noise outside the passband,
+  guard 1 dB; null: the passband's minor eigenvector; fixed; A; B —
+  `src/engine/phase2x2.h`, shared with combiner.c), sends y as SKRX (1 ms a
+  datagram) + SKRM meters; SKRC 5/6; `--sim-skrf-fast`. `rp_stream` hands
+  them on from its receive thread (no BLOCK 2048), `src/headless/fastrx.c` →
+  `/ws/fastrx` (packets v6, G_PRIORITY_HIGH, no Nagle), one socket one
+  receiver, off on the board once given back; `[fastrx] enabled`, `access =
+  manager | lan | visitors` (Dan: default lan; not enough = refused, never a
+  band cut). `web/rx.html` (menu Fast RX ↗, DX cluster ⚡ on CW/RTTY):
+  `rx-dsp.js` in an AudioWorklet — jitter buffer from the arrivals' spread,
+  sinc resampler, Butterworth 4 (CW) / Chebyshev 8 (SSB, AM), CW 250 Hz
+  3.8 ms, SSB 0.8 ms. Delay ~22–35 ms + sound card vs the waterfall's
+  110–260 (FASTRX.md's table: the waterfall's time is BLOCK 2048, the STFT,
+  the FIR, NetEq — not the FPGA). Gates `fastrx`, `rx-dsp` (node). The FPGA
+  block (`hdl/skr_fast.v`, `skr_fast_coef.v` from `filters/fast_hb.py`,
+  `skr_pack` FAST, project `ionospotter_rp_122_88_fast`) built 2026-12-08 on
+  hra3 (Vivado 2025.2 in ~/Xilinx, no root: libtinfo5, libpixman and an
+  en_US.UTF-8 locale beside it, build.sh/run.sh find them): WNS +0.041 ns,
+  slices 95 %; `fpga/sim/run.sh skr_fast_tb`. `[rp] stream=skrs-fast` (16
+  slots) = Settings → Stream's third choice, Install puts the fast .bit
+  (`--redpitaya install-fpga-fast`, gate rp-manage). Not done: a live check.
 - **The skimmer's own FPGA** (`docs/FPGA.md`, branch fpga 2026-11-27):
   `fpga/` (red-pitaya-notes' build, pinned; `fpga/build.sh`, Vivado 2025.2
   on hra2 with the service stopped) builds `ionospotter_rp_122_88`: 24 slots,
@@ -576,9 +602,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 61 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 63 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `neteq-js` and `link-js` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx` and `rx-dsp` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další

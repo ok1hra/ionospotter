@@ -178,7 +178,10 @@ at 0x41000000: 0 `SKRF`, 1 version, 2 the writer's burst counter, 3 flags,
 4 peaks (15:0 IN1, 31:16 IN2), 5–6 the tick count.
 
 What is not in it: combining in the FPGA (PHASING.md keeps it as an
-option, a later one), wider DDCs than 384 kHz, transmit.
+option, a later one), wider DDCs than 384 kHz, transmit. The fast variant
+(16 slots + 4 fast receivers, each one DDS on both inputs and a complex
+MAC per sample: `docs/FASTRX.md`) is planned with its registers fixed; the
+agent and its simulation follow them.
 
 ## Measured (2026-11-27)
 
@@ -190,6 +193,7 @@ option, a later one), wider DDCs than 384 kHz, transmit.
 | stock, 16 DDCs | 32 098 (60 %) | 54 617 | 89 % | 115 (82 %) | 134 (61 %) | 2.84 W | +0.284 ns |
 | 0.1: one CIC ÷160, 18-bit coefficients | 36 653 (69 %) | 58 036 | 96 % | 107 (76 %) | 174 (79 %) | 3.38 W | +0.194 ns |
 | 0.2/0.3: two CICs, 24-bit coefficients | 30 932 (58 %) | 46 675 | 90 % | 122.5 (88 %) | 201 (91 %) | 3.20 W | +0.316 ns |
+| 0.6 fast: 16 slots + 4 fast receivers (2026-12-07, FASTRX.md) | 30 548 (57 %) | 42 340 | 95 % | 116 (83 %) | 190 (86 %) | 2.69 W | +0.041 ns |
 
 The DSPs are the DDS (3 each, 72), the mixers (48) and the filters (24 × 24
 bits: 2 a multiply). Power is Vivado's estimate at default activity; the

@@ -151,6 +151,11 @@ static const char DEFAULT_CONFIG[] =
   "# users in all, each for max_min minutes (0 = no limit) — busy_min while\n"
   "# all are taken and someone waits (the oldest goes first). 0 = no limit\n"
   "per_ip=1\nusers=20\nmax_min=0\nbusy_min=5\n"
+  "\n[fastrx]\n# the fast receivers of IonoSpotter's bitstream with them (16 slots + 4\n"
+  "# fast receivers): two antennas phased on the board, heard in rx.html with\n"
+  "# little delay. access = who may tune one: manager, lan (the home network\n"
+  "# and the manager) or visitors (anyone who may watch the waterfall)\n"
+  "enabled=true\naccess=lan\n"
   "\n[link]\n# the page in a browser and another web application in the same browser\n"
   "# exchange messages (window.postMessage, docs/LINK.md): the spots and the\n"
   "# spot clicked go out, a frequency to show comes in. origins = the\n"
@@ -899,12 +904,15 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   g_free(rpm);
   char *rps = g_key_file_get_string(kf, "rp", "stream", NULL);
   if (rps) { g_strstrip(rps); }
-  if (rps && rps[0] && strcmp(rps, "p1") != 0 && strcmp(rps, "skrs") != 0) {
-    bad(error, path, "[rp] stream \"%s\" (p1 or skrs)", rps);
+  if (rps && rps[0] && strcmp(rps, "p1") != 0 && strcmp(rps, "skrs") != 0 && strcmp(rps, "skrs-fast") != 0) {
+    bad(error, path, "[rp] stream \"%s\" (p1, skrs or skrs-fast)", rps);
     g_free(rps);
     return FALSE;
   }
-  h->rp_skrs = rps && strcmp(rps, "skrs") == 0;
+  /* skrs-fast: SKRS from the bitstream's fast variant (16 slots + 4 fast
+   * receivers, docs/FASTRX.md) — a stream as skrs; Install puts that .bit */
+  h->rp_skrs = rps && (strcmp(rps, "skrs") == 0 || strcmp(rps, "skrs-fast") == 0);
+  h->rp_fast = rps && strcmp(rps, "skrs-fast") == 0;
   g_free(rps);
   if (h->rp_skrs && h->rp_split) {
     return bad(error, path, "[rp] stream=skrs takes each band's input from its in=1|2 — "
@@ -1918,6 +1926,25 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     h->access_busy_min = (guint)bm;
   }
 
+  {
+    /* [fastrx] (fastrx.h): who may tune a fast receiver */
+    if (!opt_bool(kf, "fastrx", "enabled", TRUE, &h->fastrx, path, error)) { return FALSE; }
+    char *a = g_key_file_get_string(kf, "fastrx", "access", NULL);
+    if (a) { g_strstrip(a); }
+    h->fastrx_access = 1;
+    if (a && a[0]) {
+      if (!g_ascii_strcasecmp(a, "manager")) { h->fastrx_access = 0; }
+      else if (!g_ascii_strcasecmp(a, "lan")) { h->fastrx_access = 1; }
+      else if (!g_ascii_strcasecmp(a, "visitors")) { h->fastrx_access = 2; }
+      else {
+        bad(error, path, "[fastrx] access=%s (manager, lan or visitors)", a);
+        g_free(a);
+        return FALSE;
+      }
+    }
+    g_free(a);
+  }
+
   /* [record]: on with enabled=true (2026-12-02, Dan: "jak se zapíná? není
    * to zřejmé"); a config without the key records while bands names any */
   char *rb = g_key_file_get_string(kf, "record", "bands", NULL);
@@ -2102,9 +2129,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (b->off) { continue; }
     if (h->rp_skrs) {                          /* slots, not IPs: 1 a band, 2 phased */
       const guint need = b->phased ? 2 : 1;
-      if (h->nslots + need > SKIM_HD_SLOTS) {
-        ok = bad(error, path, "band %s: the bitstream has %d slots and %u are taken (a phased "
-                 "band takes two)", keys[i], SKIM_HD_SLOTS, h->nslots);
+      const guint slots = h->rp_fast ? SKIM_HD_SLOTS_FAST : SKIM_HD_SLOTS;
+      if (h->nslots + need > slots) {
+        ok = bad(error, path, "band %s: the bitstream%s has %u slots and %u are taken (a phased "
+                 "band takes two)", keys[i], h->rp_fast ? "'s fast variant" : "", slots, h->nslots);
         break;
       }
       if (h->nb == SKIM_HD_MAX_BANDS) {
@@ -2345,7 +2373,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
   "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn",
   "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "db.candidates", "visitors.login", "visitors.free_from",
-  "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "cpu.turbo", "cpu.max_mhz",
+  "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "fastrx.enabled", "fastrx.access", "cpu.turbo", "cpu.max_mhz",
   "voacap.enabled", "voacap.power_w", "voacap.gain_dbi", "voacap.noise", "voacap.min_angle", "voacap.req_snr",
   "voacap.ssn",
   "thermal.enabled", "thermal.limit_c", "thermal.average_min",

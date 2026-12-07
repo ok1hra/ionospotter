@@ -405,6 +405,15 @@ Settings and Log stay closed until the password is set once, as above.
   gone — one layer under the hub, never a chain
   ([the manual](docs/MANUAL.md#several-pcs-on-one-red-pitaya-helpers)).
   [`docs/HUB.md`](docs/HUB.md).
+- **Fast RX** (in progress — the bitstream with it is not built yet): four
+  receivers of their own on the fast variant of IonoSpotter's bitstream (16
+  band slots + 4 fast receivers), each from both inputs at once, phased on
+  the board — for the most signal, or a null on the interference — and heard
+  in a window of its own (*Fast RX* in the menu, ⚡ by a CW or RTTY spot)
+  with about a tenth of the waterfall's delay: ~25–35 ms from the antenna to
+  the browser's sound against the waterfall's 110–260. 160–6 m, CW, USB,
+  LSB, AM, 150 Hz – 3 kHz; a receiver nobody listens to is off on the board;
+  `[fastrx] access` says who may tune one. [`docs/FASTRX.md`](docs/FASTRX.md).
 - **Two antennas, phased:** a band set to *both — combined Φ* (Settings →
   Bands & modes) is received from IN1 and IN2 at once and combined station
   by station. **Auto** (the default) adds the two for the most signal, puts

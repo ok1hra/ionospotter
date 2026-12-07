@@ -207,6 +207,9 @@ test('rp-agent-skrf', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '-
 # for rp_manage (skim_hd_rp_bit_path) and into the AppImage.
 ionospotter_rp_bit = configure_file(input : 'fpga/bin/ionospotter_rp_122_88.bit',
   output : 'ionospotter_rp_122_88.bit', copy : true)
+# … and its fast variant: 16 slots + 4 fast receivers (docs/FASTRX.md)
+ionospotter_rp_bit_fast = configure_file(input : 'fpga/bin/ionospotter_rp_122_88_fast.bit',
+  output : 'ionospotter_rp_122_88_fast.bit', copy : true)
 
 arm_cc = find_program('arm-linux-gnueabihf-gcc', required : get_option('rp_agent'))
 if arm_cc.found()
@@ -943,6 +946,7 @@ headless_sources = files(
   'src/headless/visitors.c',        # the page's visitors: sign-in, their log
   'src/headless/manager.c',         # the manager's password, sessions
   'src/headless/waterfall.c',       # the page's waterfall (only while watched)
+  'src/headless/fastrx.c',          # Fast RX: the board's low-latency receivers to the page
   'src/headless/web.c',             # the web page (libsoup 3)
   'src/headless/wspr.c',            # [wspr]: WSPR decoded beside, WSPRnet
   'src/headless/ft8.c',             # [ft8]: FT8/FT4 decoded beside, to the feed
@@ -1026,6 +1030,18 @@ test('rp-skrs', find_program('tests/rp-skrs.sh'),
 test('rp-two-ip-skrf', find_program('tests/rp-two-ip.sh'),
   args : [ionospotter, ionospotter_rp_host, ionospotter_phase_bench], timeout : 180,
   env : ['RP_SIM=--sim-skrf'])
+# Fast RX gate (docs/FASTRX.md): the fast variant of the bitstream (16 slots
+# + 4 fast receivers, simulated) and a page on /ws/fastrx — a millisecond a
+# packet, the carrier nulled, the station's gain, the fifth page refused,
+# off on the board once given back, [fastrx] access. Needs node.
+if node_prog.found()
+  test('fastrx', find_program('tests/fastrx.sh'),
+    args : [ionospotter, ionospotter_rp_host, node_prog], timeout : 120)
+  # … and its sound in the browser (web/rx-dsp.js): the IIR channel filters
+  # (CW 250 Hz ≤ 5 ms, SSB ≤ 2 ms, the other sideband 60 dB down), a
+  # key-down heard within buffer + 6 ms, the jitter buffer under jitter
+  test('rx-dsp', node_prog, args : [files('tests/rx-dsp.js'), files('web/rx-dsp.js')], timeout : 60)
+endif
 
 # Hub gate: a hub and a worker on this machine (mock source) — a band
 # passed on, decoded there, spotted on the hub's feed; the peer duplicate;

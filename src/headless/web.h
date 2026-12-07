@@ -133,6 +133,11 @@ typedef struct {
    * own reference */
   void        (*waterfall)(SoupWebsocketConnection *conn, const char *peer, const char *visitor,
                            gpointer user);
+  /* a page's socket to a fast receiver (/ws/fastrx, fastrx.h): admitted as
+   * the waterfall's (origin, sign-in, seat, sockets an address); who: the
+   * hook judges [fastrx] access by it and closes what it refuses */
+  void        (*fastrx)(SoupWebsocketConnection *conn, const char *peer, SkimHdWebWho who,
+                        gpointer user);
   SkimHdWebDb   db;                    /* NULL: /api/db/ is 404               */
   gpointer      user;
 } SkimHdWebHooks;

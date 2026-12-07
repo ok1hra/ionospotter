@@ -106,6 +106,9 @@
  *            windows of the page from outside free_from (a manager and the
  *            LAN are not counted) — from one address, in all, minutes each,
  *            minutes each while it is full and someone waits (web.h)
+ *   [fastrx] enabled (default true), access (manager | lan | visitors;
+ *            default lan): the fast bitstream's low-latency receivers on the
+ *            page rx.html — who may tune one (fastrx.h, docs/FASTRX.md)
  *   [thermal] enabled (default false), limit_c (40–110 °C; empty = the CPU
  *            sensor's critical temperature − 15 °C, else 80), average_min
  *            (5), restore_margin_c (3), probe_every_min (30; 0 = never),
@@ -193,6 +196,7 @@ G_BEGIN_DECLS
 #define SKIM_HD_IP_RX     8           /* sdr_receiver_hpsdr's receivers an IP */
 #define SKIM_HD_IP_RX_384 4           /* … of them at 384 kHz (the board's ARM) */
 #define SKIM_HD_SLOTS     24          /* the skimmer's own bitstream's DDCs (SKRS) */
+#define SKIM_HD_SLOTS_FAST 16         /* … its fast variant: 16 + 4 fast receivers (FASTRX.md) */
 #define SKIM_HD_MAX_LISTED 32         /* [bands] lines, the ones off included */
 #define SKIM_HD_HOST_AUTO "auto"      /* [radio] host: what a broadcast finds */
 
@@ -283,6 +287,7 @@ typedef struct {
   char            *rp_in_name[2];     /* in1_name, in2_name: the antennas on IN1
                                        * and IN2, as the user names them (NULL =
                                        * none) — the page's labels only        */
+  gboolean         rp_fast;           /* stream=skrs-fast: its fast variant (FASTRX.md) */
   gboolean         rp_skrs;           /* stream=skrs: the skimmer's bitstream —
                                        * every band its own slot(s) and rate,
                                        * SKRS from [radio] host (docs/FPGA.md) */
@@ -411,6 +416,9 @@ typedef struct {
   guint            access_users;      /* in all (20; 0 = no limit)           */
   guint            access_max_min;    /* minutes a window lasts (0 = always) */
   guint            access_busy_min;   /* … while full and someone waits (5)  */
+  /* [fastrx] (fastrx.h): the fast bitstream's receivers, who may tune one */
+  gboolean         fastrx;
+  int              fastrx_access;     /* 0 manager, 1 lan (+ manager), 2 visitors too */
   /* [cpu] (cpu_ctl.h): set at the start, nothing put back */
   int              cpu_turbo;         /* -1 leave as it is, 0 off, 1 on       */
   int              cpu_max_mhz;       /* -1 leave, 0 the CPU's own top, MHz   */

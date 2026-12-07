@@ -1455,10 +1455,11 @@ static void ws_seat_destroy(gpointer data, GClosure *closure) {
   g_free(s);
 }
 
-static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *path,
-                         SoupWebsocketConnection *conn, gpointer user) {
-  (void)srv; (void)path;
-  SkimHdWeb *w = user;
+/* A page's socket let in — the waterfall's and a fast receiver's alike: from
+ * this page, a visitor signed in, its window's seat held while it is open,
+ * WS_PER_IP from one address outside. FALSE: closed already. */
+static gboolean ws_admit(SkimHdWeb *w, SoupServerMessage *msg, SoupWebsocketConnection *conn,
+                         gboolean *admin_out, char **token_out) {
   /* a page from elsewhere may not open it (read-only, but it costs CPU) */
   SoupMessageHeaders *rh = soup_server_message_get_request_headers(msg);
   const char *origin = soup_message_headers_get_one(rh, "Origin");
@@ -1467,7 +1468,7 @@ static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *pa
     const char *o = strstr(origin, "://");
     if (!o || g_ascii_strcasecmp(o + 3, host) != 0) {
       soup_websocket_connection_close(conn, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, "another origin");
-      return;
+      return FALSE;
     }
   }
   /* a visitor from outside: signed in first (its visit kept open) */
@@ -1476,7 +1477,7 @@ static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *pa
   if (!visitor_free(w, msg, admin)) {
     if (!may_see(w, msg, admin)) {
       soup_websocket_connection_close(conn, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, "login");
-      return;
+      return FALSE;
     }
     char call[SKIM_VIS_CALL_MAX + 1];
     token = visitor_token(w, msg, call);
@@ -1494,7 +1495,7 @@ static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *pa
       soup_websocket_connection_close(conn, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, r);
       g_free(r);
       g_free(token);
-      return;
+      return FALSE;
     }
     Seat *s = seat[0] ? g_hash_table_lookup(w->seats, seat) : NULL;
     if (s) {
@@ -1523,7 +1524,7 @@ static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *pa
       g_free(ip);
       g_free(token);
       soup_websocket_connection_close(conn, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, "busy");
-      return;
+      return FALSE;
     }
     g_hash_table_insert(w->ws_ip, g_strdup(ip), GUINT_TO_POINTER(n + 1));
     WsSeat *seat = g_new0(WsSeat, 1);
@@ -1531,6 +1532,18 @@ static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *pa
     seat->ip = ip;
     g_signal_connect_data(conn, "closed", G_CALLBACK(ws_seat_free), seat, ws_seat_destroy, 0);
   }
+  *admin_out = admin;
+  *token_out = token;
+  return TRUE;
+}
+
+static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *path,
+                         SoupWebsocketConnection *conn, gpointer user) {
+  (void)srv; (void)path;
+  SkimHdWeb *w = user;
+  gboolean admin = FALSE;
+  char *token = NULL;
+  if (!ws_admit(w, msg, conn, &admin, &token)) { return; }
   char *peer = remote_text(msg);
   if (w->hooks.waterfall) {
     w->hooks.waterfall(conn, peer, token, w->hooks.user);
@@ -1539,6 +1552,27 @@ static void ws_waterfall(SoupServer *srv, SoupServerMessage *msg, const char *pa
   }
   g_free(peer);
   g_free(token);
+}
+
+/* A fast receiver (fastrx.h): admitted as the waterfall, [fastrx] access
+ * judged by the hook. */
+static void ws_fastrx(SoupServer *srv, SoupServerMessage *msg, const char *path,
+                      SoupWebsocketConnection *conn, gpointer user) {
+  (void)srv; (void)path;
+  SkimHdWeb *w = user;
+  gboolean admin = FALSE;
+  char *token = NULL;
+  if (!ws_admit(w, msg, conn, &admin, &token)) { return; }
+  g_free(token);
+  const SkimHdWebWho who = admin ? SKIM_HD_WEB_MANAGER
+                         : client_local(w, msg, admin) ? SKIM_HD_WEB_LOCAL : SKIM_HD_WEB_PUBLIC;
+  char *peer = remote_text(msg);
+  if (w->hooks.fastrx) {
+    w->hooks.fastrx(conn, peer, who, w->hooks.user);
+  } else {
+    soup_websocket_connection_close(conn, SOUP_WEBSOCKET_CLOSE_NORMAL, "no fast receivers");
+  }
+  g_free(peer);
 }
 
 SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
@@ -1558,6 +1592,7 @@ SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
   soup_server_add_handler(w->srv, NULL, handler, w, NULL);
   /* the waterfall's rows; permessage-deflate is on by default */
   soup_server_add_websocket_handler(w->srv, "/ws/waterfall", NULL, NULL, ws_waterfall, w, NULL);
+  soup_server_add_websocket_handler(w->srv, "/ws/fastrx", NULL, NULL, ws_fastrx, w, NULL);
   g_signal_connect(w->srv, "request-read", G_CALLBACK(on_request_read), w);
   g_signal_connect(w->srv, "request-finished", G_CALLBACK(on_request_done), w);
   g_signal_connect(w->srv, "request-aborted", G_CALLBACK(on_request_done), w);

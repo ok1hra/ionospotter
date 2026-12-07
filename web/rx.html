@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IonoSpotter — Fast RX</title>
+<link rel="icon" href="logo/ionospotter-icon.svg">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="rx.css">
+<script src="rx-dsp.js" defer></script>
+<script src="rx.js" defer></script>
+</head>
+<body class="rx">
+<header class="rx-head">
+  <div class="title"><img src="logo/ionospotter-icon.svg" alt="" width="26" height="26"><h1>Fast RX <small id="rx-which"></small></h1></div>
+  <span id="rx-state" class="rx-state">…</span>
+</header>
+<main class="rx-main">
+  <section class="rx-tune" aria-label="tuning">
+    <div class="rx-freq" id="rx-freq" tabindex="0"
+      title="the frequency: the wheel tunes (Shift ×10), the arrow keys too (←→ a step, ↑↓ ×10, PgUp/PgDn 1 kHz); click and type a frequency in kHz">7 030.000</div>
+    <input id="rx-freq-in" class="rx-freq-in" type="text" inputmode="decimal" hidden aria-label="frequency in kHz">
+    <div class="rx-call" id="rx-call"></div>
+    <div class="rx-row">
+      <span class="rx-lbl">Mode</span>
+      <span class="seg" id="rx-mode">
+        <button data-m="cw" class="on">CW</button><button data-m="usb">USB</button><button data-m="lsb">LSB</button><button data-m="am">AM</button>
+      </span>
+      <span class="rx-lbl">Width</span>
+      <select id="rx-bw" aria-label="the passband's width"></select>
+      <span class="rx-lbl rx-cw-only">Pitch</span>
+      <input id="rx-pitch" class="rx-cw-only" type="range" min="300" max="1200" step="10" value="600" aria-label="CW pitch">
+      <span id="rx-pitch-v" class="rx-cw-only rx-num">600 Hz</span>
+      <span class="rx-lbl">Step</span>
+      <select id="rx-step" aria-label="the tuning step"><option>10</option><option>50</option><option>100</option><option>500</option><option>1000</option></select>
+    </div>
+    <div class="rx-row">
+      <span class="rx-lbl">Volume</span>
+      <input id="rx-vol" type="range" min="0" max="1" step="0.01" value="0.6" aria-label="volume">
+      <button id="rx-listen" class="rx-listen">▶ Listen</button>
+    </div>
+  </section>
+
+  <section class="rx-spec" aria-label="the receiver's 12 kHz">
+    <canvas id="rx-spec" width="900" height="150"
+      title="the receiver's ±6 kHz around the tuned frequency, the passband shaded — a click tunes there, the wheel tunes"></canvas>
+  </section>
+
+  <section class="rx-meters">
+    <div class="rx-smeter"><span class="rx-lbl">S</span><div class="rx-bar"><i id="rx-s-bar"></i></div><span id="rx-s" class="rx-num">–</span></div>
+    <div class="rx-phase">
+      <span class="rx-lbl">Antennas</span>
+      <span class="seg" id="rx-ph">
+        <button data-ph="gain" class="on" title="the two antennas phased for the most signal over the noise around it (MRC; MVDR once that noise is one source); never 1 dB under the better antenna">Auto: gain</button><button data-ph="null" title="the strongest coherent source in the passband nulled — a carrier, a noise over the station">Auto: null</button><button data-ph="fixed" title="a gain and a phase of your own: y = A + g·e^{jφ}·B">Fixed</button><button data-ph="a" id="rx-ph-a">IN1</button><button data-ph="b" id="rx-ph-b">IN2</button>
+      </span>
+      <span class="rx-hint">hold A / B: a quick listen</span>
+    </div>
+    <div class="rx-fixed" id="rx-fixed" hidden>
+      <span class="rx-lbl">g</span><input id="rx-g" type="range" min="-20" max="20" step="0.1" value="0"><span id="rx-g-v" class="rx-num">0.0 dB</span>
+      <span class="rx-lbl">φ</span><input id="rx-p" type="range" min="-180" max="180" step="1" value="0"><span id="rx-p-v" class="rx-num">0°</span>
+      <button id="rx-null-find" title="from the null the board found (Auto: null), as a fixed weight to adjust by hand">Take the null</button>
+    </div>
+    <div class="rx-ant">
+      <canvas id="rx-phasor" width="120" height="120" title="the weight: B against A (the arrow), the reference antenna's at 0°"></canvas>
+      <table class="rx-tab">
+        <tr><th></th><th id="rx-na">IN1</th><th id="rx-nb">IN2</th><th>Σ</th></tr>
+        <tr><td>SNR in the passband</td><td id="rx-snr-a">–</td><td id="rx-snr-b">–</td><td id="rx-snr-y">–</td></tr>
+        <tr><td id="rx-g-lbl">Φ over the better antenna</td><td colspan="3" id="rx-gain">–</td></tr>
+        <tr><td>noise coherence</td><td colspan="3" id="rx-coh">–</td></tr>
+        <tr><td>weight B / A</td><td colspan="3" id="rx-w">–</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section class="rx-lat" aria-label="the delay">
+    <span class="rx-lbl">Delay</span>
+    <span id="rx-lat-total" class="rx-num rx-big">–</span>
+    <span id="rx-lat-parts" class="rx-lat-parts"></span>
+    <div class="rx-note" id="rx-note"></div>
+  </section>
+</main>
+</body>
+</html>
