@@ -4219,7 +4219,9 @@ static gboolean spot_json(const SkimHdSpot *s, gpointer user) {
     if (fabs(s->freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) { band = h->band[i].name; break; }
   }
   char khz[G_ASCII_DTOSTR_BUF_SIZE];
-  g_ascii_formatd(khz, sizeof(khz), "%.1f", s->freq_hz / 1000.0);
+  /* 10 Hz: a click on a spot tunes it (an RTTY spot its mark exactly —
+   * the telnet line and the DX cluster's cell keep 0.1 kHz; Dan, 2026-12-07) */
+  g_ascii_formatd(khz, sizeof(khz), "%.2f", s->freq_hz / 1000.0);
   g_string_append_printf(o, "%s{\"t\":%" G_GINT64_FORMAT ",\"call\":\"", j->n++ ? "," : "", s->t);
   skim_json_append(o, s->call);
   g_string_append_printf(o, "\",\"mode\":\"%s\",\"khz\":%s,\"snr\":%.0f,\"speed\":%.0f,\"band\":\"",

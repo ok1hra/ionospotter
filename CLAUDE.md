@@ -779,7 +779,10 @@ here; what was done and why is in git.
   pipeline.c, both RTTY engines); the decoders, the frequency lock, callev's
   words, the pairs and Φ's channel stay on the centre. While the palette is
   open the waterfall's frequency field (LISTEN) shows and takes the mark
-  (`markOff`/`shownF` in waterfall.js), an RTTY spot tunes mark − 85. Its
+  (`markOff`/`shownF` in waterfall.js), an RTTY spot tunes mark − 85
+  (without "open on spot" its mark, and a palette opened by hand on it moves
+  the tuning to mark − 85: `spotMark`); `/api/spots` gives kHz to 10 Hz
+  (2026-12-07) so the click lands on the mark itself. Its
   decoder is DeepRTTY by default (e04's network in a Web
   Worker, `web/drtty/`; classic the choice — 2026-12-04, Dan). Its settings reach the page in status.json (`rtty_palette`);
   the engine never reads them.

@@ -51,6 +51,10 @@ const Wf = (() => {
   const RTTY_MARK = 85;
   const markOff = () => (pal() ? RTTY_MARK : 0);
   const shownF = () => (au.f ? au.f + markOff() : 0);
+  // an RTTY spot heard without the palette (its "open on spot" off) is tuned
+  // on its mark: au.f then; the palette opened by hand on it moves the
+  // tuning to the pair's centre, so the field still shows the spot's mark
+  let spotMark = 0;
   function openAudioPal(P) {
     const other = P === RttyPal ? (typeof CwPal !== 'undefined' ? CwPal : null) : (typeof RttyPal !== 'undefined' ? RttyPal : null);
     if (other && other.isOpen()) other.close();
@@ -562,6 +566,8 @@ const Wf = (() => {
   // opened: its passband, the audio on where it was tuned; closed: the
   // passband chosen here again
   function paletteChanged(open) {
+    if (open && pal() && spotMark && au.f === spotMark) au.f -= RTTY_MARK;   // the mark → the pair's centre
+    spotMark = 0;
     if (open && au.f && !au.on) audioTune(au.f);
     else if (au.on) audioSend();
     rttyUi();
@@ -1668,6 +1674,7 @@ const Wf = (() => {
     else if (p.zoom) { opt.centre = f; reframe(false); }
     else follow(f);
     audioTune(f);
+    spotMark = p.mode === 'RTTY' && f === p.hz ? au.f : 0;   // on its mark, no palette
     // an RTTY spot: the palette decodes it
     if (p.mode === 'RTTY' && typeof RttyPal !== 'undefined' && RttyPal.onSpot()) { openAudioPal(RttyPal); RttyPal.clear(); }
     // a CW spot: DeepCW decodes it in the browser
