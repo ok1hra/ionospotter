@@ -604,17 +604,14 @@ const Charts = (() => {
       yLab(svg, m, W, yy + 4, opts.fmtTick(y), { 'font-size': 11, fill: opts.ramp ? css('--tick') : opts.color });
     }
     xAxis(svg, x, m.l, pw, m.t + ph, H);
-    // events (opts.events: [{ i, label }]): a red line through the plot at
-    // that bucket, a ↻ over it, the label as its tip — the Red Pitaya's restarts
-    for (const e of opts.events || []) {
+    // events (opts.events: [{ i, label, short }]): a red line through the
+    // plot at that bucket — the Red Pitaya's restarts; the ↻ and its short
+    // words are drawn over the pointer's rect (below), the label in the tip
+    const evs = opts.events || [];
+    for (const e of evs) {
       const ex = Math.round(px(e.i)) + 0.5;
       el('line', { x1: ex, x2: ex, y1: m.t, y2: m.t + ph, stroke: css('--bad'), 'stroke-width': 1.5,
                    'stroke-dasharray': '3 3', 'shape-rendering': 'crispEdges' }, svg);
-      const g = el('g', { style: 'cursor:help' }, svg);
-      el('circle', { cx: ex, cy: m.t + 7, r: 7, fill: css('--bad') }, g);
-      const tx = el('text', { x: ex, y: m.t + 11, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#fff' }, g);
-      tx.textContent = '↻';
-      el('title', {}, g).textContent = e.label;
     }
     if (opts.mark) {                               // a level to compare with: dashed
       const my = Math.round(py(opts.mark.value)) + 0.5;
@@ -662,14 +659,32 @@ const Charts = (() => {
     crossLine(box, svg, m.t, m.t + ph, (i) => Math.round(px(i)) + 0.5);
     const tt = tip(box);
     const hit = el('rect', { x: m.l, y: m.t, width: pw, height: ph, fill: 'transparent' }, svg);
+    // the events' ↻ over the pointer's rect, so its tip shows (Dan, 2026-12-07:
+    // under the rect it was an icon without words), with its short words beside
+    for (const e of evs) {
+      const ex = Math.round(px(e.i)) + 0.5;
+      const g = el('g', { style: 'cursor:help' }, svg);
+      el('circle', { cx: ex, cy: m.t + 7, r: 7, fill: css('--bad') }, g);
+      const tx = el('text', { x: ex, y: m.t + 11, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#fff' }, g);
+      tx.textContent = '↻';
+      if (e.short) {
+        const left = ex > m.l + pw * 0.7;           // near the right edge: the words on its left
+        const w = el('text', { x: left ? ex - 11 : ex + 11, y: m.t + 11, 'text-anchor': left ? 'end' : 'start',
+                               'font-size': 11, fill: css('--bad') }, g);
+        w.textContent = e.short;
+      }
+      el('title', {}, g).textContent = e.label;
+    }
     hit.addEventListener('pointermove', (e) => {
       const r = svg.getBoundingClientRect(), mx = ((e.clientX - r.left) * W) / r.width;
       const i = Math.min(n - 1, Math.max(0, Math.floor(((mx - m.l) * n) / pw)));
       syncAt(i);
+      const ev = evs.filter((v) => v.i === i);
       tt.show((px(i) * r.width) / W, (py(values[i] ?? lo) * r.height) / H, x.label(i),
               [{ value: values[i] == null ? '–' : opts.fmtV(values[i]), label: opts.name,
                  color: values[i] == null ? opts.color : at(values[i]) },
-               ...more.map((o) => ({ value: o.values[i] == null ? '–' : opts.fmtV(o.values[i]), label: o.name, color: o.color }))]);
+               ...more.map((o) => ({ value: o.values[i] == null ? '–' : opts.fmtV(o.values[i]), label: o.name, color: o.color })),
+               ...ev.map((v) => ({ value: '↻', label: v.short || v.label, color: css('--bad') }))]);
     });
     hit.addEventListener('pointerleave', () => { tt.hide(); syncOff(); });
   }

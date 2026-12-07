@@ -5230,7 +5230,7 @@ function renderRp(x, g) {
   Charts.line($('#chart-rptemp'), x, g.rp_temp || x.t.map(() => null),
     { name: 'FPGA, the hottest minute', color: css('--ok'), ramp, fmtV: (v) => `${fmt(v)} °C`,
       fmtTick: (v) => `${fmt(v)} °C`, height: 110, minSpan: 20, mark: { value: 85, label: 'rated 85 °C' },
-      events: boots.map(([v, i]) => ({ i, label: `${x.label(i)} — the Red Pitaya restarted${v > 1 ? ` (${fmt(v)}×)` : ''}: ` +
+      events: boots.map(([v, i]) => ({ i, short: `Red Pitaya restarted${v > 1 ? ` ${fmt(v)}×` : ''}`, label: `${x.label(i)} — the Red Pitaya restarted${v > 1 ? ` (${fmt(v)}×)` : ''}: ` +
         'its uptime fell, or both its IPs did not answer for 90 s or more and then came back (a boot takes ~3 min)' })) });
   const a = g.rp_mbps_a || x.t.map(() => null), b = g.rp_mbps_b || x.t.map(() => null);
   const layers = [{ name: 'IP A', color: Charts.seriesColor(0), values: a }, { name: 'IP B', color: Charts.seriesColor(1), values: b }];
