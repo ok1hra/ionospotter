@@ -27,6 +27,8 @@
 // until the next sync (aresetn is the chain's run).
 // The four word streams merge round-robin into m_axis (the DMA writer);
 // nothing waits on it upstream — a full FIFO drops and sets overflow.
+// FAST = 1 (the fast variant, docs/FASTRX.md): a fifth stream of ready
+// words (skr_fast) joins the merge through a FIFO of its own.
 module skr_pack #
 (
   parameter integer N = 24,
@@ -35,7 +37,8 @@ module skr_pack #
   parameter integer D_W1 = 48,
   parameter integer D_W2 = 48,
   parameter integer D_W3 = 48,
-  parameter integer LSB = 23
+  parameter integer LSB = 23,
+  parameter integer FAST = 0
 )
 (
   input  wire            aclk,
@@ -61,6 +64,12 @@ module skr_pack #
   input  wire            s_axis_3_tvalid,
   input  wire [CH_W-1:0] s_axis_3_tuser,
 
+  input  wire [63:0]     fw_data,             // FAST: the fast receivers' words (skr_fast)
+  input  wire            fw_valid,
+  output wire [D_W3-1:0] t3_tdata,            // the last half-band, passed to skr_fast
+  output wire            t3_tvalid,
+  output wire [CH_W-1:0] t3_tuser,
+
   output wire [23:0]     m_axis_0_tdata,
   output wire            m_axis_0_tvalid,
   input  wire            m_axis_0_tready,
@@ -81,6 +90,7 @@ module skr_pack #
 );
 
   localparam [CH_W-1:0] LAST = 2 * N - 1;
+  localparam integer NSRC = FAST ? 5 : 4;
 
   wire [63:0]     in_full  [3:0];
   wire [23:0]     in_data  [3:0];
@@ -110,9 +120,10 @@ module skr_pack #
   assign in_valid[3] = s_axis_3_tvalid;  assign in_user[3] = s_axis_3_tuser;  assign in_mask[3] = mask_3;
 
   wire [3:0] ovf_tee, ovf_tap;
-  wire [3:0] fifo_empty;
-  wire [63:0] fifo_dout [3:0];
-  wire [3:0] fifo_rd;
+  wire [NSRC-1:0] fifo_empty;
+  wire [63:0] fifo_dout [NSRC-1:0];
+  wire [NSRC-1:0] fifo_rd;
+  wire ovf_fast;
 
   reg int_ovf_reg, int_clip1_reg, int_clip2_reg;
   wire [7:0] int_flags_wire = {5'd0, int_clip2_reg, int_clip1_reg, int_ovf_reg};
@@ -174,7 +185,7 @@ module skr_pack #
   always @(posedge aclk)
   begin
     if(~aresetn) int_ovf_reg <= 1'b0;
-    else if(|ovf_tee | |ovf_tap) int_ovf_reg <= 1'b1;
+    else if(|ovf_tee | |ovf_tap | ovf_fast) int_ovf_reg <= 1'b1;
   end
 
   // ---- the tees: stages 0..2 go on to the next half-band ----
@@ -359,12 +370,44 @@ module skr_pack #
     end
   endgenerate
 
-  // ---- the merge: round-robin over the four FIFOs ----
+  // ---- the fast receivers' words (FAST) ----
 
-  reg [1:0] int_cur_reg;
+  generate
+    if(FAST)
+    begin : FASTF
+      wire fast_full;
+      xpm_fifo_sync #(
+        .WRITE_DATA_WIDTH(64),
+        .FIFO_WRITE_DEPTH(512),
+        .READ_DATA_WIDTH(64),
+        .READ_MODE("fwft"),
+        .FIFO_READ_LATENCY(0),
+        .FIFO_MEMORY_TYPE("block"),
+        .USE_ADV_FEATURES("0000")
+      ) fifo_f (
+        .rst(~aresetn),
+        .wr_clk(aclk),
+        .wr_en(fw_valid & ~fast_full),
+        .din(fw_data),
+        .full(fast_full),
+        .rd_en(fifo_rd[4]),
+        .dout(fifo_dout[4]),
+        .empty(fifo_empty[4])
+      );
+      assign ovf_fast = fw_valid & fast_full;
+    end
+    else
+    begin : NOFAST
+      assign ovf_fast = 1'b0;
+    end
+  endgenerate
+
+  // ---- the merge: round-robin over the FIFOs ----
+
+  reg [2:0] int_cur_reg;
   reg [63:0] int_out_reg;
   reg int_out_valid;
-  reg [1:0] pick;
+  reg [2:0] pick;
   reg any;
   integer k;
 
@@ -372,24 +415,24 @@ module skr_pack #
   begin
     any = 1'b0;
     pick = int_cur_reg;
-    for(k = 3; k >= 0; k = k - 1)
+    for(k = NSRC - 1; k >= 0; k = k - 1)
     begin
-      if(~fifo_empty[(int_cur_reg + k) % 4])
+      if(~fifo_empty[(int_cur_reg + k) % NSRC])
       begin
         any = 1'b1;
-        pick = (int_cur_reg + k) % 4;
+        pick = (int_cur_reg + k) % NSRC;
       end
     end
   end
 
   wire load = ~int_out_valid | m_axis_tready;
-  assign fifo_rd = (load & any) ? (4'b0001 << pick) : 4'b0000;
+  assign fifo_rd = (load & any) ? ({{(NSRC-1){1'b0}}, 1'b1} << pick) : {NSRC{1'b0}};
 
   always @(posedge aclk)
   begin
     if(~aresetn)
     begin
-      int_cur_reg <= 2'd0;
+      int_cur_reg <= 3'd0;
       int_out_valid <= 1'b0;
     end
     else if(load)
@@ -398,13 +441,17 @@ module skr_pack #
       if(any)
       begin
         int_out_reg <= fifo_dout[pick];
-        int_cur_reg <= pick + 1'b1;
+        int_cur_reg <= (pick == NSRC - 1) ? 3'd0 : pick + 1'b1;
       end
     end
   end
 
   assign m_axis_tdata = int_out_reg;
   assign m_axis_tvalid = int_out_valid;
+
+  assign t3_tdata = s_axis_3_tdata;
+  assign t3_tvalid = s_axis_3_tvalid;
+  assign t3_tuser = s_axis_3_tuser;
 
   assign flags = {24'd0, int_flags_wire};
   assign peaks = int_peaks_reg;

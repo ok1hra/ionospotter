@@ -1085,9 +1085,13 @@ static void *skrs_send_thread(void *arg) {
  *   bits 1:0), byte 6: the vector's bits 9:2, bytes 0–5 I/Q 24-bit BE,
  *   RF-inverted as the slots'.
  * Registers: cfg 9 bit r = receiver r on (off: its DDS in reset, its mixers
- * fed 0, its part of the block idle); cfg FX_CFG + 8r: 0 the phase
- * increment, 1–4 ca I, ca Q, cb I, cb Q (signed, FX_ONE = 1.0); cfg 10 a
- * write of bit r = receiver r takes its new weights at its next vector.
+ * fed 0, its part of the block idle); cfg FX_CFG + 8r (FX_CFG = 11 + the
+ * slots): 0 the phase increment (taken at control's apply), 1–4 ca I,
+ * ca Q, cb I, cb Q (signed Q4.20, FX_ONE = 1.0, |c| < 16); cfg 10 a write
+ * of bit r = receiver r takes its new weights at its next vector. The
+ * block works on the RF-inverted samples, so it is given conj(c): its
+ * y_inv = conj(c)·conj(x) is conj(c·x), y in true orientation once the PC
+ * conjugates it as every SKRS stream.
  * Status 7: "FA" << 16 | the fast receivers.
  *
  * Here: the weights. A thread looks at A and B 20 times a second (256-point
@@ -1110,12 +1114,12 @@ static void *skrs_send_thread(void *arg) {
 #define FX_BUF     (1u << 14)              /* 1.37 s a stream                    */
 #define FX_EN      9
 #define FX_APPLY   10
-#define FX_CFG     44                      /* receiver r's block: cfg 44 + 8r    */
+#define FX_CFG     (11 + sk.nslots)        /* receiver r's block: right after the slots' increments */
 #define FX_ONE     1048576.0               /* 1.0 in a weight register (Q11.20)  */
 #define FX_PER_DG  12
 #define FX_NFFT    256
 #define FX_HOP     128
-#define FX_EDGE_HZ 5000.0                  /* the half-bands' passband           */
+#define FX_EDGE_HZ 4500.0                  /* the half-bands' passband (filters/fast_hb.py) */
 #define FX_TC_S    0.5
 #define FX_GUARD_DB 1.0
 
@@ -1234,12 +1238,17 @@ static int fx_cmp_dbl(const void *a, const void *b) {
 static double fx_db(double p) { return p > 0 ? 10.0 * log10(p) : -200.0; }
 
 /* The weights' registers (y = ca·A + cb·B) and the apply; under sk.lock. */
+static int32_t fx_q420(double v) {
+  const double m = 15.99;                     /* Q4.20 in the block's 25 bits */
+  return (int32_t)lrint((v > m ? m : v < -m ? -m : v) * FX_ONE);
+}
+
 static void fx_write_locked(int r) {
   volatile uint32_t *c = sk.cfg + FX_CFG + 8 * r;
-  c[1] = (uint32_t)(int32_t)lrint(fx[r].ca[0] * FX_ONE);
-  c[2] = (uint32_t)(int32_t)lrint(fx[r].ca[1] * FX_ONE);
-  c[3] = (uint32_t)(int32_t)lrint(fx[r].cb[0] * FX_ONE);
-  c[4] = (uint32_t)(int32_t)lrint(fx[r].cb[1] * FX_ONE);
+  c[1] = (uint32_t)fx_q420(fx[r].ca[0]);
+  c[2] = (uint32_t)fx_q420(-fx[r].ca[1]);     /* conj: the block sees RF-inverted samples */
+  c[3] = (uint32_t)fx_q420(fx[r].cb[0]);
+  c[4] = (uint32_t)fx_q420(-fx[r].cb[1]);
   sk.cfg[FX_APPLY] = 1u << r;
   sk.cfg[FX_APPLY] = 0;
 }
@@ -1578,6 +1587,9 @@ static void fx_program_locked(void) {
     sk.cfg[FX_CFG + 8 * r] = (uint32_t)llround(x->hz / ADC_HZ * 4294967296.0);
     if (x->on) { en |= 1u << r; }
   }
+  /* the new increments take effect at control's apply (skr_latch), as the slots' */
+  sk.cfg[0] = sk.ctrl | 2u;
+  sk.cfg[0] = sk.ctrl;
   for (int r = 0; r < sk.nfast; r++) { fx_write_locked(r); }
   sk.cfg[FX_EN] = en;
   fx_any = en != 0;
@@ -1618,10 +1630,11 @@ static void sim_fx(uint64_t t) {
     const p2_cplx nb = 0.0012 * (sim_noise(t, 13u + 4u * r) + I * sim_noise(t, 14u + 4u * r));
     const p2_cplx a = st + cr + na;
     const p2_cplx b = st * cexp(I * 70.0 * M_PI / 180) + 0.8 * cr * cexp(-I * 110.0 * M_PI / 180) + nb;
+    /* as the block: y_inv = c_reg·conj(x) — in true orientation conj(c_reg)·x */
     const volatile uint32_t *c = sk.sim_cfg + FX_CFG + 8 * r;
     const p2_cplx ca = (int32_t)c[1] / FX_ONE + I * ((int32_t)c[2] / FX_ONE);
     const p2_cplx cb = (int32_t)c[3] / FX_ONE + I * ((int32_t)c[4] / FX_ONE);
-    const p2_cplx y = ca * a + cb * b;
+    const p2_cplx y = conj(ca) * a + conj(cb) * b;
     sim_fx_word(r, 0, t, creal(a), cimag(a));
     sim_fx_word(r, 1, t, creal(b), cimag(b));
     sim_fx_word(r, 2, t, creal(y), cimag(y));

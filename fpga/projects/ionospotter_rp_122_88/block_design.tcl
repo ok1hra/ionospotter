@@ -17,9 +17,17 @@
 #   8 the ring's base address (8 MB)     9, 10 unused (0.3's OUT1 tone:
 #     gone in 0.4 — the DAC clocked for it heated the board)
 #   11 + s: slot s's phase increment
+# The fast variant (NFAST > 0, docs/FASTRX.md — projects/ionospotter_rp_122_88_fast):
+#   9 bit r = fast receiver r on, 10 a write of bit r = its new weights at
+#   its next vector, 11 + N + 8r … + 4: its phase increment, ca I, ca Q,
+#   cb I, cb Q (Q4.20). Its two inputs ride the shared chain as slots
+#   N + 2r (IN1) and N + 2r + 1 (IN2) on one DDS; skr_fast takes them
+#   from the last half-band to 12 kHz, combines them and hands its words
+#   to the packer.
 # sts (at 0x41000000): 0 "SKRF", 1 version (7:0 minor, 15:8 major,
 #   23:16 MIX_W, 31:24 N), 2 the writer's position (128-byte bursts),
-#   3 flags, 4 peaks (15:0 IN1, 31:16 IN2), 5–6 ticks since the sync.
+#   3 flags, 4 peaks (15:0 IN1, 31:16 IN2), 5–6 ticks since the sync,
+#   7 "FA" << 16 | NFAST (0 without fast receivers).
 
 if {![info exists N]} {
   set N [expr {[info exists ::env(SKR_N)] ? $::env(SKR_N) : 24}]
@@ -29,14 +37,21 @@ if {![info exists N]} {
 if {![info exists MIX_W]} {
   set MIX_W [expr {[info exists ::env(SKR_MIX_W)] ? $::env(SKR_MIX_W) : 16}]
 }
+if {![info exists NFAST]} {
+  set NFAST [expr {[info exists ::env(SKR_FAST)] ? $::env(SKR_FAST) : 0}]
+}
 set VERSION_MAJOR 0
-set VERSION_MINOR 5
+set VERSION_MINOR 6
 
 if {$N % 4 != 0} { error "N must be a multiple of 4 (8 channels a shared CIC)" }
-set CH [expr {2 * $N}]
+if {$NFAST % 2 != 0 || $NFAST > 4} { error "NFAST: 0, 2 or 4" }
+# the slots of the shared chain: the bands' N, then each fast receiver's two
+set NT [expr {$N + 2 * $NFAST}]
+set CH [expr {2 * $NT}]
 set CH_W [expr {int(ceil(log($CH) / log(2)))}]
-set CFG_W [expr {32 * (11 + $N)}]
-set STS_W 224
+set FX_CFG [expr {11 + $N}]
+set CFG_W [expr {32 * ($FX_CFG + 8 * $NFAST)}]
+set STS_W 256
 # the second CICs: NG of them, 8 channels each — CIC g takes the channels
 # g, g + NG, …, g + 7·NG, so their outputs side by side are channels
 # NG·k … NG·k + NG − 1, in order
@@ -128,8 +143,22 @@ proc cfg_slice {name w from to} {
 cfg_slice slice_ctrl 0 31 0
 cfg_slice slice_ins 1 [expr {$N - 1}] 0
 cfg_slice slice_ena 2 [expr {$N - 1}] 0
+# the packer's masks span the chain's slots (a fast receiver's never set)
 for {set r 0} {$r < 4} {incr r} {
-  cfg_slice slice_mask_$r [expr {3 + $r}] [expr {$N - 1}] 0
+  cfg_slice slice_mask_$r [expr {3 + $r}] [expr {$NT - 1}] 0
+}
+if {$NFAST > 0} {
+  cfg_slice slice_fen 9 [expr {$NFAST - 1}] 0
+  cfg_slice slice_fapply 10 [expr {$NFAST - 1}] 0
+  cell port_slicer slice_fregs {
+    DIN_WIDTH $CFG_W DIN_FROM [expr {$CFG_W - 1}] DIN_TO [expr {32 * $FX_CFG}]
+  } {
+    din hub_0/cfg_data
+  }
+  cell constant const_low {
+    CONST_WIDTH 1
+    CONST_VALUE 0
+  }
 }
 cfg_slice slice_shifts 7 31 0
 cfg_slice slice_base 8 31 0
@@ -143,49 +172,77 @@ cell skr_ctrl ctrl_0 {} {
 
 # SLOTS
 
-for {set s 0} {$s < $N} {incr s} {
+for {set s 0} {$s < $NT} {incr s} {
 
-  # Create port_slicer
-  cell port_slicer ins_$s {
-    DIN_WIDTH $N DIN_FROM $s DIN_TO $s
-  } {
-    din slice_ins/dout
-  }
+  if {$s < $N} {
+    # a band's slot: its own input, enable and DDS
+    # Create port_slicer
+    cell port_slicer ins_$s {
+      DIN_WIDTH $N DIN_FROM $s DIN_TO $s
+    } {
+      din slice_ins/dout
+    }
 
-  # Create port_slicer
-  cell port_slicer ena_$s {
-    DIN_WIDTH $N DIN_FROM $s DIN_TO $s
-  } {
-    din slice_ena/dout
+    # Create port_slicer
+    cell port_slicer ena_$s {
+      DIN_WIDTH $N DIN_FROM $s DIN_TO $s
+    } {
+      din slice_ena/dout
+    }
+    set sel ins_$s/dout
+    set ena ena_$s/dout
+    set pinc_w [expr {11 + $s}]
+    set own_dds 1
+  } else {
+    # a fast receiver's input: r's IN1 (even) or IN2 (odd), on r's enable,
+    # both mixers on the IN1 slot's DDS (coherent by construction)
+    set fr [expr {($s - $N) / 2}]
+    set ant [expr {($s - $N) % 2}]
+    if {$ant == 0} {
+      cell port_slicer fen_$fr {
+        DIN_WIDTH $NFAST DIN_FROM $fr DIN_TO $fr
+      } {
+        din slice_fen/dout
+      }
+    }
+    set sel [expr {$ant ? "const_0/dout" : "const_low/dout"}]
+    set ena fen_$fr/dout
+    set pinc_w [expr {$FX_CFG + 8 * $fr}]
+    set own_dds [expr {$ant == 0}]
   }
 
   # Create skr_insel
   cell skr_insel insel_$s {} {
     aclk pll_0/clk_out1
     run_n ctrl_0/run_n
-    sel ins_$s/dout
-    en ena_$s/dout
+    sel $sel
+    en $ena
     din adc_0/m_axis_tdata
   }
 
-  cfg_slice pinc_$s [expr {11 + $s}] 31 0
+  if {$own_dds} {
+    cfg_slice pinc_$s $pinc_w 31 0
 
-  # Create skr_latch
-  cell skr_latch latch_$s {} {
-    aclk pll_0/clk_out1
-    run_n ctrl_0/run_n
-    apply ctrl_0/apply
-    din pinc_$s/dout
-  }
+    # Create skr_latch
+    cell skr_latch latch_$s {} {
+      aclk pll_0/clk_out1
+      run_n ctrl_0/run_n
+      apply ctrl_0/apply
+      din pinc_$s/dout
+    }
 
-  # Create dds (NEGATIVE_SINE FALSE: the stream RF-inverted, as the stock
-  # bitstream's — measured 2026-11-27 — so P1 clients see what they expect)
-  cell dds dds_$s {
-    NEGATIVE_SINE FALSE
-  } {
-    pinc latch_$s/dout
-    aclk pll_0/clk_out1
-    aresetn insel_$s/dds_rstn
+    # Create dds (NEGATIVE_SINE FALSE: the stream RF-inverted, as the stock
+    # bitstream's — measured 2026-11-27 — so P1 clients see what they expect)
+    cell dds dds_$s {
+      NEGATIVE_SINE FALSE
+    } {
+      pinc latch_$s/dout
+      aclk pll_0/clk_out1
+      aresetn insel_$s/dds_rstn
+    }
+    set dds_of dds_$s
+  } else {
+    set dds_of dds_[expr {$s - 1}]
   }
 
   for {set q 0} {$q < 2} {incr q} {
@@ -195,7 +252,7 @@ for {set s 0} {$s < $N} {incr s} {
     cell port_slicer dds_slice_$c {
       DIN_WIDTH 48 DIN_FROM [expr {24 * $q + 23}] DIN_TO [expr {24 * $q}]
     } {
-      din dds_$s/dout
+      din $dds_of/dout
     }
 
     # Create dsp48
@@ -348,8 +405,9 @@ foreach {k name} {0 fir_0 1 hb_1 2 hb_2 3 hb_3} {
 
 # Create skr_pack
 cell skr_pack pack_0 {
-  N $N
+  N $NT
   CH_W $CH_W
+  FAST [expr {$NFAST > 0}]
   D_W0 $DW(0)
   D_W1 $DW(1)
   D_W2 $DW(2)
@@ -371,6 +429,35 @@ cell skr_pack pack_0 {
   M_AXIS_0 hb_1/S_AXIS_DATA
   M_AXIS_1 hb_2/S_AXIS_DATA
   M_AXIS_2 hb_3/S_AXIS_DATA
+}
+
+# Create skr_fast: the fast receivers from the last half-band (docs/FASTRX.md)
+if {$NFAST > 0} {
+  cell skr_fast fast_0 {
+    NF $NFAST
+    CH_W $CH_W
+    CH_BASE [expr {2 * $N}]
+    D_W $DW(3)
+    LSB 23
+  } {
+    aclk pll_0/clk_out1
+    aresetn ctrl_0/run_n
+    t3_tdata pack_0/t3_tdata
+    t3_tvalid pack_0/t3_tvalid
+    t3_tuser pack_0/t3_tuser
+    en slice_fen/dout
+    apply slice_fapply/dout
+    regs slice_fregs/dout
+    fw_data pack_0/fw_data
+    fw_valid pack_0/fw_valid
+  }
+} else {
+  cell constant const_fw_valid {
+    CONST_WIDTH 1
+    CONST_VALUE 0
+  } {
+    dout pack_0/fw_valid
+  }
 }
 
 # DMA
@@ -414,9 +501,14 @@ cell constant const_pad {
   CONST_VALUE 0
 }
 
+cell constant const_fast {
+  CONST_WIDTH 32
+  CONST_VALUE [expr {$NFAST > 0 ? ((0x4641 << 16) | $NFAST) : 0}]
+}
+
 # Create xlconcat
 cell xilinx.com:ip:xlconcat concat_sts {
-  NUM_PORTS 7
+  NUM_PORTS 8
   IN0_WIDTH 32
   IN1_WIDTH 32
   IN2_WIDTH 16
@@ -424,6 +516,7 @@ cell xilinx.com:ip:xlconcat concat_sts {
   IN4_WIDTH 32
   IN5_WIDTH 32
   IN6_WIDTH 64
+  IN7_WIDTH 32
 } {
   In0 const_magic/dout
   In1 const_version/dout
@@ -432,6 +525,7 @@ cell xilinx.com:ip:xlconcat concat_sts {
   In4 pack_0/flags
   In5 pack_0/peaks
   In6 pack_0/ticks
+  In7 const_fast/dout
   dout hub_0/sts_data
 }
 
