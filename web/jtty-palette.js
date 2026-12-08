@@ -161,6 +161,7 @@ const JttyPal = (() => {
       }
       if (store && ups.length) {
         for (const m of store.apply(ups)) { m.firstSeenMs = m.startT || m.firstSeenMs; view.upsert(m); }
+        markCalls();
       }
       state();
       const w = wf();
@@ -225,10 +226,23 @@ const JttyPal = (() => {
   }
   function restamp() { stamped = new Set(); }
 
+  // the call the spotter named (spotcalls.js: its JTTY spots) in another
+  // colour — WIFILT's .jtty-tok words, a class added; a message is a line of
+  // its own already, so a CQ starts one
+  function markCalls() {
+    if (!el || typeof SkCalls === 'undefined') return;
+    for (const t of el.querySelectorAll('.jtty-tok')) {
+      const on = SkCalls.has(t.textContent, 'JTTY');
+      if (t.classList.contains('sk-call') !== on) t.classList.toggle('sk-call', on);
+    }
+  }
+  if (typeof SkCalls !== 'undefined') SkCalls.onChange(() => { if (open) markCalls(); });
+
   // ---- open / close ---------------------------------------------------------------
   function setOpen(v, want) {
     if (!!v === open && !want) return;
     const was = open;
+    if (typeof SkCalls !== 'undefined' && !!v !== was) SkCalls.want(!!v);
     for (const P of [typeof Ft8Pal !== 'undefined' ? Ft8Pal : null, typeof Js8Pal !== 'undefined' ? Js8Pal : null,
       typeof WsprPal !== 'undefined' ? WsprPal : null]) { if (v && !was && P && P.isOpen()) P.close(); }
     open = !!v;

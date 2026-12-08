@@ -1656,3 +1656,12 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .pc-tab th, .pc-tab td { padding: 3px 9px; text-align: right; white-space: nowrap; }
 .pc-tab .l { text-align: left; }
 .pc-tab td small { margin-left: 4px; }
+
+/* the call the spotter's extractor named, in a decoder palette's text
+   (spotcalls.js): the DX cluster's call colour, bold */
+.cw-rx .sk-call, .rp-rx .rtty-rx-char.sk-call, .jtty-pal .jtty-tok.sk-call {
+  color: var(--cq) !important; font-weight: 700; }
+
+/* the manager's words on the offline card ([page] offline_text) */
+.offline-note { white-space: pre-wrap; color: var(--warn); font-weight: 700; font-size: 16px; }
+.offline-note[hidden] { display: none; }

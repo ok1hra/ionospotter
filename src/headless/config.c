@@ -316,6 +316,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->feed_gate_mode);
   g_free(cfg->feed_address);
   g_free(cfg->page_banner_text);
+  g_free(cfg->page_offline_text);
   g_strfreev(cfg->link_origins);
   g_free(cfg->link_app);
   g_free(cfg->server_url);
@@ -1258,17 +1259,22 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   /* [page] banner_text: the words over the page's picture (Dan, 2026-11-30)
    * — for everyone, the sign-in too; text, 600 characters at most, lines
    * kept, no other control characters (the page shows it as text) */
-  char *bt = g_key_file_get_string(kf, "page", "banner_text", NULL);
-  if (bt && g_strstrip(bt)[0]) {
-    gboolean ok = g_utf8_validate(bt, -1, NULL) && g_utf8_strlen(bt, -1) <= 600;
-    for (const char *x = bt; ok && *x; x++) { ok = (guchar)*x >= 0x20 || *x == '\n'; }
-    if (!ok) {
+  /* [page] offline_text (Dan, 2026-12-08): the manager's words on the
+   * receiver-offline card — typically why the station is down; the same rules */
+  static const char *const page_texts[] = { "banner_text", "offline_text" };
+  for (guint i = 0; i < G_N_ELEMENTS(page_texts); i++) {
+    char *bt = g_key_file_get_string(kf, "page", page_texts[i], NULL);
+    if (bt && g_strstrip(bt)[0]) {
+      gboolean ok = g_utf8_validate(bt, -1, NULL) && g_utf8_strlen(bt, -1) <= 600;
+      for (const char *x = bt; ok && *x; x++) { ok = (guchar)*x >= 0x20 || *x == '\n'; }
+      if (!ok) {
+        g_free(bt);
+        return bad(error, path, "[page] %s: text of 600 characters at most", page_texts[i]);
+      }
+      if (i == 0) { h->page_banner_text = bt; } else { h->page_offline_text = bt; }
+    } else {
       g_free(bt);
-      return bad(error, path, "[page] banner_text: text of 600 characters at most");
     }
-    h->page_banner_text = bt;
-  } else {
-    g_free(bt);
   }
 
   if (!opt_bool(kf, "rbn", "enabled", FALSE, &h->rbn_on, path, error)) { return FALSE; }
@@ -2429,7 +2435,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "decode.engine_threads",
   "decode.rtty_engine", "decode.rtty_deep_hop", "decode.rtty_extractor",
   "decode.extractor",
-  "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "link.origins", "link.app",
+  "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.viewers", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s",
@@ -2544,12 +2550,12 @@ char *skim_hd_config_apply_form(const char *text, gsize len, GHashTable *form,
         g_key_file_set_value(kf, grp, g_strstrip(line), g_strstrip(eq + 1));
       }
       g_strfreev(lines);
-    } else if (strcmp(key, "page.banner_text") == 0) {
+    } else if (strcmp(key, "page.banner_text") == 0 || strcmp(key, "page.offline_text") == 0) {
       /* the page's words keep their lines: the file gets them escaped (\n) */
       char *v = g_strdup(val), *o = v;
       for (const char *x = val; *x; x++) { if (*x != '\r') { *o++ = *x; } }   /* CRLF → LF */
       *o = 0;
-      g_key_file_set_string(kf, "page", "banner_text", g_strstrip(v));
+      g_key_file_set_string(kf, "page", key + 5, g_strstrip(v));
       g_free(v);
     } else if (strpbrk(val, "\r\n")) {
       g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,

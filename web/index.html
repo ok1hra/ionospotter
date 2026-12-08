@@ -13,6 +13,7 @@
 <script src="cont.js" defer></script>
 <script src="dxc.js" defer></script>
 <script src="voacap.js" defer></script>
+<script src="spotcalls.js" defer></script>
 <script src="rtty/rtty-codec.js" defer></script>
 <script src="rtty/rtty-afc.js" defer></script>
 <script src="rtty/spectrum.js" defer></script>
@@ -107,6 +108,7 @@
 <div id="offline" hidden role="alertdialog" aria-labelledby="offline-head"><div class="offline-card">
   <img class="signin-logo" src="logo/ionospotter-logo-dark.svg" alt="IonoSpotter" width="317" height="64">
   <h2 id="offline-head">The receiver is offline</h2>
+  <p id="offline-note" class="offline-note" hidden></p>
   <p id="offline-why"></p>
   <p>We are sorry — IonoSpotter cannot hear the bands right now, so there are no new spots. It keeps trying by
     itself, and this page comes back as soon as the receiver does.</p>
@@ -448,6 +450,10 @@
             <label class="wide">Words over it <textarea name="page.banner_text" rows="3" maxlength="600" placeholder="e.g. OK1HRA's spotter&#10;a 40 m vertical and a loop, JO70"></textarea>
               <small>A few words about the station, for everyone — the sign-in too. 600 characters at most, lines kept:
               the first line is a title, the lines after it are smaller.</small></label>
+            <label class="wide">When the receiver is offline <textarea name="page.offline_text" rows="2" maxlength="600" placeholder="e.g. Down for antenna work until Sunday."></textarea>
+              <small>Your words on the card visitors see while the receiver is offline — typically why and until when.
+              Save it before you switch off: a page already open keeps the last words it saw, also when the whole
+              computer is down. 600 characters at most, lines kept; empty = none.</small></label>
           </fieldset>
         </div>
       </div>

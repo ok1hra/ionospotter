@@ -348,6 +348,8 @@ typedef struct {
                                        * URL); NULL = none                   */
   char            *page_banner_text;  /* [page] banner_text: over the page's
                                        * picture, for everyone; NULL = none   */
+  char            *page_offline_text; /* [page] offline_text: on the receiver-
+                                       * offline card (why it is down); NULL  */
   /* [link] (docs/LINK.md): the page in a browser and another web
    * application there exchange messages (window.postMessage) — spots out,
    * a frequency in. origins: the applications' origins, each

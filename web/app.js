@@ -4978,6 +4978,17 @@ const OFFLINE_WHY = {
   hub: 'The computer that has the receiver does not send this spotter its signal at the moment.',
   down: 'IonoSpotter itself does not answer — the computer it runs on may be restarting, switched off or offline.',
 };
+// the manager's words for the card ([page] offline_text): status.json's,
+// kept in this browser — when the whole spotter is down no status comes
+function offlineNote() {
+  let t = status && typeof status.offline_text === 'string' ? status.offline_text : null;
+  try {
+    if (t !== null) localStorage.setItem('skofftxt', t); else t = localStorage.getItem('skofftxt') || '';
+  } catch (e) { t = t || ''; }
+  const n = $('#offline-note');
+  n.textContent = t.replace(/\\n/g, '\n');
+  n.hidden = !t.trim();
+}
 function offlineShow(o) {
   const now = Date.now() / 1000;
   if (!o) {
@@ -4990,6 +5001,7 @@ function offlineShow(o) {
   // a start's first search: a few seconds, nothing to apologise for yet
   if (o.why === 'search' && o.since && now - o.since < 20) { offline.want = false; offlineApply(); return; }
   $('#offline-why').textContent = OFFLINE_WHY[o.why] || OFFLINE_WHY.search;
+  offlineNote();
   const t = o.since ? new Date(o.since * 1000) : null;
   $('#offline-since').textContent = t ? `Offline since ${t.toISOString().slice(11, 16)} UTC` +
     (t.toISOString().slice(0, 10) !== new Date().toISOString().slice(0, 10) ? ` on ${t.toISOString().slice(0, 10)}` : '') +

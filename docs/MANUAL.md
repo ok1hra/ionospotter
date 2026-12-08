@@ -75,6 +75,8 @@ The picture the manager uploads (Settings → Station → The page), or the bloc
 
 ![The page's picture unfolded, with the manager's words over it](manual/banner.jpg)
 
+The card visitors see while the receiver is offline carries the manager's own words too (Settings → Station → The page → *When the receiver is offline* — typically why the station is down and until when). Save them before switching off: a page already open keeps the last words it saw, also while the whole computer is down.
+
 A first visit also shows three tips, one at a time, at the things themselves once the page is calm: the eye filters, the speaker listens, and 5 minutes shows who is on the air now. *Got it* goes to the next, × ends them; each comes once a browser.
 
 Under the bar, a first-time visitor gets one line on what this page is, with a *what is IonoSpotter?* link; × hides it for good in that browser.
@@ -236,6 +238,8 @@ There are four; a fifth window is told they are all taken. Who may use them is s
 ### The decoder palettes
 
 Each button under *Decode here* opens a palette over the waterfall. CW and RTTY decode in your browser, on the sound you hear; FT8, JS8, WSPR and JTTY show what the station's own decoders copy on that band's dial. A click on a spot in the DX cluster opens the matching palette by itself.
+
+In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepted — one it spotted in that mode in the last 30 minutes — is drawn in the DX cluster's call colour, bold, so the station heard stands out of the text. In the CW palette a CQ starts a new line (a run of *CQ CQ CQ* stays on one); RTTY's tape follows the air's time line by line, so its CQ stays where it falls.
 
 **CW** — e04's DeepCW neural network running in the browser on the frequency heard. It shows a strip of the audio around 600 Hz and the text: the last 8 s are re-read every second, so the end of the line is grey until it settles. AUTOTUNE centres the loudest keyed tone once after each tuning; CLEAR empties the text; ⚙ keeps the palette's settings in the browser.
 
@@ -478,7 +482,7 @@ The server's telnet port (its manager names it) carries every spot of every stat
 | Fast RX says *http:// on a LAN address is not a secure context* | The page was opened as http:// on a LAN address and the spotter has no https port, so its sound runs on the page's own thread | The manager: Settings → System → Web port and console → HTTPS port (8443 unless set otherwise); or open the page as https:// or on localhost |
 | The browser warns *Your connection is not private* on port 8443 | The https port's certificate is self-signed | *Advanced → Proceed*; the browser remembers it. Compare its SHA-256 with the one in the Log, or give IonoSpotter a certificate of your own (Settings → System) |
 | A bar *IonoSpotter now runs v…* at the top | A new version runs and the page waits for you to finish | **Reload**, or just carry on: it reloads by itself once you are done |
-| A card *The receiver is offline* over the page | The Red Pitaya is busy (another program streams from it), silent, the stream was lost, or the program is still searching; the card says which and since when | Nothing: the program retries every minute and the card goes by itself. *show the page anyway* hides it meanwhile |
+| A card *The receiver is offline* over the page | The Red Pitaya is busy (another program streams from it), silent, the stream was lost, or the program is still searching; the card says which and since when | Nothing: the program retries every minute and the card goes by itself. *show the page anyway* hides it meanwhile. A manager who takes the station down on purpose writes why in Settings → Station → The page → *When the receiver is offline*: the card shows it first, in amber |
 | The map and the cluster are empty | A filter hides everything | **clear all** under the bands' legend; check the chips |
 | No sound on the Waterfall | Browsers start sound only after a click | Click the speaker or a signal once |
 | `lost` above 0 % in the header | IQ packets lost on the network | Check the cable to the board; the PC needs `net.core.rmem_max` of 8 MB or more (a warning at the top of Status says so) |

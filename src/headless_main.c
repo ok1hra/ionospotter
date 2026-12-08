@@ -3265,6 +3265,16 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     g_free(body);
     body = with;
   }
+  /* [page] offline_text: the manager's words for the offline card (why the
+   * station is down), for everyone — the page keeps the last it saw, for
+   * when the whole spotter is down */
+  if (body[0] == '{') {
+    char *jt = skim_json_str(h->cfg.page_offline_text ? h->cfg.page_offline_text : "");
+    char *with = g_strdup_printf("{\"offline_text\":\"%s\"%s%s", jt, body[1] == '}' ? "" : ",", body + 1);
+    g_free(jt);
+    g_free(body);
+    body = with;
+  }
   /* [status] https_port: the page's https address, for everyone (Fast RX
    * opens there from an http page: a secure context for its sound) */
   if (h->https_port > 0 && body[0] == '{') {

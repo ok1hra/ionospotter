@@ -189,6 +189,47 @@ const CwPal = (() => {
     }
     return best * HOP_S;
   }
+  // the word just ended (the spans before the last space or line break):
+  // the call the spotter's extractor named in another colour (spotcalls.js),
+  // and a CQ — not one of a CQ CQ run — opens a line of its own
+  function wordBefore(body, end) {
+    const spans = [];
+    for (let n = end; n; n = n.previousSibling) {
+      if (n.nodeType !== 1 || n.textContent === ' ' || n.textContent === '\n') break;
+      spans.unshift(n);
+    }
+    return spans;
+  }
+  function wordEnd(body) {
+    const boundary = body.lastChild;
+    const w = wordBefore(body, boundary && boundary.previousSibling);
+    if (!w.length) return;
+    const word = w.map((x) => x.textContent).join('');
+    if (typeof SkCalls !== 'undefined' && SkCalls.has(word, 'CW')) w.forEach((x) => x.classList.add('sk-call'));
+    if (/^(CQ)+$/.test(word)) {
+      const before = w[0].previousSibling;               // a space, a line break, or nothing
+      const prev = before && before.textContent === ' ' ? wordBefore(body, before.previousSibling) : [];
+      const prevWord = prev.map((x) => x.textContent).join('');
+      if (before && before.textContent !== '\n' && !/^(CQ)+$/.test(prevWord)) {
+        before.textContent = '\n';                       // the space before it becomes the line break
+      }
+    }
+  }
+  // the spots came after the words: colour what the last lines hold
+  function remark() {
+    if (!el || typeof SkCalls === 'undefined') return;
+    const body = el.querySelector('.cw-body');
+    let n = body.lastChild, k = 0, w = [];
+    const flush = () => {
+      const word = w.map((x) => x.textContent).join('');
+      if (w.length && SkCalls.has(word, 'CW')) w.forEach((x) => x.classList.add('sk-call'));
+      w = [];
+    };
+    for (; n && k < 1500; n = n.previousSibling, k++) {
+      if (n.nodeType !== 1 || n.textContent === ' ' || n.textContent === '\n') flush(); else w.unshift(n);
+    }
+    flush();
+  }
   function write(c, p) {
     const rx = rxEl(), body = rx.querySelector('.cw-body');
     const atEnd = rx.scrollHeight - rx.scrollTop - rx.clientHeight < 24;
@@ -198,8 +239,8 @@ const CwPal = (() => {
     // space at a transmission's end
     const tail = body.textContent.slice(-1);
     const quiet = tail && tail !== '\n' && c.ch !== ' ' ? silence(lastCharF, c.a, p) : 0;
-    if (quiet > 2.5) body.append('\n');
-    else if (quiet > 0.75 && tail !== ' ') body.append(' ');
+    if (quiet > 2.5) { body.append('\n'); wordEnd(body); }
+    else if (quiet > 0.75 && tail !== ' ') { body.append(' '); wordEnd(body); }
     const last = body.textContent.slice(-1);
     if (c.ch === ' ' && (!last || last === ' ' || last === '\n')) return;
     lastCharF = c.b;
@@ -207,6 +248,7 @@ const CwPal = (() => {
     s.textContent = c.ch;
     if (c.p < 0.8) s.className = c.p < 0.5 ? 'lo' : 'mid';   // the network unsure: dimmer
     body.append(s);
+    if (c.ch === ' ') wordEnd(body);
     while (body.textContent.length > MAX_TEXT && body.firstChild) body.firstChild.remove();
     if (atEnd) rx.scrollTop = rx.scrollHeight;
   }
@@ -419,6 +461,7 @@ const CwPal = (() => {
     g = cv.getContext('2d');
     g.fillStyle = '#01030d'; g.fillRect(0, 0, cv.width, cv.height);
     fr = DeepCwNet.frames(LO_BIN, HI_BIN);
+    if (typeof SkCalls !== 'undefined') SkCalls.onChange(remark);
 
     mountDrag(el.querySelector('.rp-head'));
     el.querySelector('.rp-close').addEventListener('click', () => setOpen(false));
@@ -474,6 +517,7 @@ const CwPal = (() => {
     open = !!v;
     if (open && !el) build();
     el.hidden = !open;
+    if (typeof SkCalls !== 'undefined') SkCalls.want(open);      // the extractor's calls while open
     if (open) {
       startWorker();
       place();

@@ -461,6 +461,19 @@ here; what was done and why is in git.
   `rp_manage`'s ssh forked by GSubprocess: it runs by clone(CLONE_VFORK)
   now (`skim_hd_spawn_run`, helper_run.c) — never start a program from
   the big process with GSubprocess's fork on a timer.
+- **The extractor's calls in the palettes** (0.14.0, 2026-12-08, Dan):
+  `web/spotcalls.js` (`SkCalls`) — /api/spots of 30 min by mode, every
+  10 s only while a CW/RTTY/JTTY palette is open; a word that is a spotted
+  call of that mode gets `.sk-call` (the call colour, bold): CW in
+  cw-palette.js (`wordEnd`/`remark`), RTTY and JTTY as a class on WIFILT's
+  `.rtty-tok`/`.jtty-tok` spans (the vendored files untouched). CW: a CQ not
+  in a CQ run opens its own line; RTTY's tape is time-aligned — no forced
+  line (it would need a change in WIFILT's rtty-rxlog.js first).
+- **The offline card's words** (0.14.0, Dan): `[page] offline_text` (as
+  banner_text: ≤ 600 characters, lines kept; Settings → Station → The
+  page), status.json `offline_text` for everyone, the page keeps it in
+  localStorage `skofftxt` for when the whole spotter is down
+  (`offlineNote` in app.js).
 - **HTTPS** (0.14.0, 2026-12-08, Dan): `[status] https_port` (default
   8443, 0 = off) = the same page over TLS on a second port, the same
   limits and rules (`skim_hd_web_listen_tls`, `incoming()` in web.c: the

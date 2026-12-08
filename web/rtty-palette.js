@@ -437,10 +437,31 @@ const RttyPal = (() => {
     addEventListener('resize', () => { if (open) { place(); scope.resize(); } });
   }
 
+  // the call the spotter's extractor named (spotcalls.js) in another colour:
+  // the tape's words are WIFILT's .rtty-tok spans (one data-tok a word, also
+  // where a row wrapped it) — a class added to them, the tape untouched
+  // (web/rtty/VENDOR.md). Its rows follow the air's time, so a CQ cannot be
+  // moved to a line of its own here.
+  function markCalls() {
+    if (!el || typeof SkCalls === 'undefined') return;
+    const toks = el.querySelectorAll('.rp-rx .rtty-tok');
+    const words = new Map();
+    for (let i = Math.max(0, toks.length - 800); i < toks.length; i++) {
+      const t = toks[i], id = t.dataset.tok;
+      if (!words.has(id)) words.set(id, []);
+      words.get(id).push(t);
+    }
+    for (const spans of words.values()) {
+      const on = SkCalls.has(spans.map((x) => x.textContent).join(''), 'RTTY');
+      for (const x of spans) if (x.classList.contains('sk-call') !== on) x.classList.toggle('sk-call', on);
+    }
+  }
+
   // ---- open / close -----------------------------------------------------------------------
   function setOpen(v) {
     if (!!v === open) return;
     open = !!v;
+    if (typeof SkCalls !== 'undefined') SkCalls.want(open);      // the extractor's calls while open
     if (open && !el) build();
     el.hidden = !open;
     if (open) {
@@ -456,6 +477,7 @@ const RttyPal = (() => {
       stateT = setInterval(() => {
         if (JSON.stringify(cfg()) !== cfgSeen) apply();   // Settings saved: the next status brings it
         state();
+        markCalls();
       }, 500);
     } else {
       scope.stop();

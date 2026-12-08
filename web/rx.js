@@ -823,6 +823,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     if (st.ws && st.ws.readyState === 1) { st.pingAt = performance.now(); st.ws.send('p=1'); }
   }, 2000);
 
+  if (typeof SkCalls !== 'undefined') SkCalls.setHeaders(() => ({ 'X-Sk-Seat': seat }));
   $('#rx-step').value = STEP0[st.mode];
   fillBw();
   showFreq();
