@@ -63,7 +63,7 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   prediction; the bands with a heat map of the continents heard; a DX
   cluster with one set of filters for the whole page; a live waterfall of
   any band with sound, an S-meter and decoder palettes (CW and RTTY decoded
-  in the browser, FT8, JS8, WSPR and JTTY as the station copies them); a
+  in the browser, JTTY too or as the station copies it, FT8, JS8 and WSPR as the station copies them); a
   searchable database of every spot; statistics for two years.
 - **A feed you can trust.** RBN-grade call validation, a learned feed gate,
   callsign filters (bad calls, good calls), an RBN Aggregator port and an

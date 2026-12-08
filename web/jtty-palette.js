@@ -9,6 +9,15 @@
 // upright on its trace; closing it brings the view back. A band where JTTY
 // is not decoded now opens all the same: its window, "not decoded" said.
 // Opened by JTTY in the waterfall's bar or a click on a JTTY spot.
+//
+// Where the messages come from (the pill in its head, kept per browser):
+// HERE (the default since 2026-12-08, Dan: "JTTY dekódování v prohlížeči pro
+// waterfall i fastrx") — WIFILT's port of the same WSJT-X receiver in a Web
+// Worker (web/jtty/jtty-rx.js, jtty-modem.js) on the sound heard: the
+// waterfall tunes its audio to the dial in USB 2.7 kHz while it decodes
+// (Wf.jttyListen) and hands over every packet, Fast RX makes USB audio of
+// its IQ (rx.js) — any dial, decoded by the station or not; STATION — what
+// the station's own ionospotter-jttyd decodes on that dial (/api/jtty).
 'use strict';
 
 const JttyPal = (() => {
@@ -25,6 +34,9 @@ const JttyPal = (() => {
 
   let el = null, open = false, dial = null, since = 0, pollT = 0, busy = false, err = '';
   let store = null, view = null, stamped = new Set();
+  // HERE: the receiver in this browser and the audio's clock (8 kHz samples)
+  let jrx = null, here = { wall0: 0, pushed: 0, ts: null };
+  const src = () => (mem.src === 'station' ? 'station' : 'here');
 
   function decoded() {
     const j = typeof status !== 'undefined' && status && status.jtty;
@@ -87,7 +99,8 @@ const JttyPal = (() => {
     el.innerHTML = `
       <div class="fp-head">
         <span class="fp-title">JTTY</span>
-        <select class="fp-dial" title="the dial shown (every one ticked is decoded all the time)"></select>
+        <select class="fp-dial" title="the dial: HERE tunes the sound to it, STATION shows what the station decodes on it"></select>
+        <button type="button" class="rp-pill jt-src" title="HERE: this browser decodes the sound heard (any dial); STATION: what the station's own decoder copies on this dial — a click switches"></button>
         <span class="fp-state"></span>
         <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">×</button>
       </div>
@@ -96,6 +109,12 @@ const JttyPal = (() => {
     document.querySelector('#tab-waterfall').appendChild(el);
     mountDrag(el.querySelector('.fp-head'));
     el.querySelector('.fp-close').addEventListener('click', () => setOpen(false));
+    el.querySelector('.jt-src').addEventListener('click', () => {
+      mem.src = src() === 'here' ? 'station' : 'here';
+      save();
+      if (dial) setDial(dial);
+      srcUi();
+    });
     el.querySelector('.fp-dial').addEventListener('change', (e) => {
       const d = dials().find((x) => String(x.dial_hz) === e.target.value);
       if (d) setDial(d);
@@ -121,10 +140,11 @@ const JttyPal = (() => {
 
   // ---- the dial -------------------------------------------------------------------
   function dialText(d) {
-    return `${d.band} JTTY ${typeof fmtKhz === 'function' ? fmtKhz(d.dial_hz / 1000, 1) : (d.dial_hz / 1000).toFixed(1)}${d.off ? ' · not decoded' : ''}`;
+    return `${d.band} JTTY ${typeof fmtKhz === 'function' ? fmtKhz(d.dial_hz / 1000, 1) : (d.dial_hz / 1000).toFixed(1)}${d.own ? ' · tuned here' : d.off ? (src() === 'here' ? ' · not by the station' : ' · not decoded') : ''}`;
   }
   function dialsUi() {
-    const sel = el.querySelector('.fp-dial'), ds = dials();
+    const sel = el.querySelector('.fp-dial'), ds = dials().slice();
+    if (dial && !ds.find((x) => x.dial_hz === dial.dial_hz)) ds.unshift(dial);   // Fast RX's own frequency
     const html = ds.map((d) => `<option value="${d.dial_hz}">${escH(dialText(d))}</option>`).join('');
     if (sel.dataset.html !== html) { sel.dataset.html = html; sel.innerHTML = html; }
     if (dial) sel.value = String(dial.dial_hz);
@@ -135,16 +155,85 @@ const JttyPal = (() => {
     mem.dial = d.dial_hz; save();
     dialsUi();
     freshLog();
-    render();
+    hereStop();
     const w = wf();
     if (w) w.ft8Focus(d, true);
     toRight();
+    if (src() === 'here') hereStart(d);
+    else if (w && w.jttyListen) w.jttyListen(0);
+    render();
+    srcUi();
     poll();
   }
+  function srcUi() {
+    if (!el) return;
+    const b = el.querySelector('.jt-src');
+    b.textContent = src() === 'here' ? 'HERE' : 'STATION';
+    b.classList.toggle('on', src() === 'here');
+  }
+
+  // ---- HERE: the sound heard, decoded in this browser -----------------------------
+  function hereStart(d) {
+    if (typeof JttyRx === 'undefined') { err = 'the JTTY receiver module is missing'; return; }
+    here = { wall0: Date.now(), pushed: 0, ts: null };
+    try {
+      jrx = JttyRx.create({
+        modemUrl: 'jtty/jtty-modem.js',
+        codecUrl: new URL('jtty/jtty-codec.js', location.href).href,   // the worker resolves from its own folder
+        config: {},
+        onUpdates: hereUpdates,
+        onError: (m) => { err = `JTTY: ${String(m).split('\n')[0]}`; state(); },
+      });
+    } catch (e) {
+      jrx = null;
+      err = 'no Web Worker here: JTTY cannot be decoded in this browser';
+      return;
+    }
+    const w = wf();
+    if (w && w.jttyListen) w.jttyListen(d.dial_hz);     // the sound: the dial, USB
+  }
+  function hereStop() {
+    if (jrx) { jrx.stop(); jrx = null; }
+  }
+  // the sound's 8 kHz samples (the waterfall's packets, Fast RX's feed); ts:
+  // the packet's sample count — a jump is a gap the receiver's clock keeps
+  function samples(f32, ts) {
+    if (!jrx || !open) return;
+    if (ts !== undefined) {
+      if (here.ts !== null) {
+        const gap = (ts - here.ts) >>> 0;
+        if (gap > 0 && gap < 8000 * 60) { jrx.gap(gap); here.pushed += gap; }
+      }
+      here.ts = (ts + f32.length) >>> 0;
+    }
+    jrx.push(f32);
+    here.pushed += f32.length;
+  }
+  // the sender, as the station's decoder reads it: "… DE CALL", "CQ … CALL", "CALL CQ"
+  const isCall = (w) => /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,4}(\/?[A-Z0-9]{1,6})*$/.test(w) && w.length >= 3 && w.length <= 12;
+  function senderOf(text) {
+    const t = String(text || '').toUpperCase().split(/\s+/).filter(Boolean);
+    const de = t.lastIndexOf('DE');
+    if (de >= 0 && t[de + 1] && isCall(t[de + 1])) return t[de + 1];
+    if (t[0] === 'CQ') { for (let i = t.length - 1; i > 0; i--) if (isCall(t[i])) return t[i]; }
+    if (t.length >= 2 && t[1] === 'CQ' && isCall(t[0])) return t[0];
+    return '';
+  }
+  function hereUpdates(updates) {
+    if (!store || !open) return;
+    const ups = updates.map((u) => ({ ...u, call: senderOf(u.text),
+      firstSeenMs: here.wall0 + (Number(u.startT) || 0) * 1000 }));   // startT: s of this stream
+    for (const m of store.apply(ups)) view.upsert(m);
+    markCalls();
+    state();
+    const w = wf();
+    if (w && ups.length) w.ft8Stamp();
+  }
+  const hearing = () => open && src() === 'here' && !!jrx && !!dial;
 
   // ---- the messages ---------------------------------------------------------------
   async function poll() {
-    if (!open || !dial || dial.off || busy) return;
+    if (!open || !dial || dial.off || busy || src() === 'here') return;
     busy = true;
     try {
       const r = await fetch(`api/jtty?dial=${dial.dial_hz}&since=${since}`, { cache: 'no-store' });
@@ -177,7 +266,7 @@ const JttyPal = (() => {
     if (!el) return;
     const lst = el.querySelector('.fp-list');
     if (!dial) { lst.innerHTML = '<p class="fp-empty">no JTTY dial on the bands received</p>'; state(); return; }
-    if (dial.off) {
+    if (dial.off && src() !== 'here') {
       lst.innerHTML = `<p class="fp-empty">${escH(dial.band)} JTTY is not decoded now — the waterfall shows its window. ` +
         'Settings → Bands & modes → Modes and schedules ticks it (or its schedule has it off now).</p>';
       state();
@@ -191,7 +280,11 @@ const JttyPal = (() => {
     const s = el.querySelector('.fp-state');
     const all = store ? store.all() : [];
     const calls = new Set(all.map((m) => m.call).filter(Boolean));
-    s.textContent = err ? err : dial && dial.off ? 'not decoded' : dial ? `${all.length} messages · ${calls.size} stations in 15 min` : '';
+    const st = wf() && wf().state ? wf().state() : null;
+    const away = src() === 'here' && dial && st && st.f && Math.abs(st.f - dial.dial_hz) > 5;
+    s.textContent = err ? err
+      : src() === 'here' ? (away ? 'the sound is tuned elsewhere — pick the dial again' : `decoded here · ${all.length} messages · ${calls.size} stations`)
+      : dial && dial.off ? 'not decoded by the station — HERE decodes it' : dial ? `${all.length} messages · ${calls.size} stations in 15 min` : '';
     s.classList.toggle('bad', !!err);
   }
 
@@ -260,9 +353,19 @@ const JttyPal = (() => {
       pollT = setInterval(() => { if (el && !el.hidden) { dialsUi(); poll(); } }, 2000);
     } else {
       clearInterval(pollT);
+      hereStop();
+      if (w && w.jttyListen) w.jttyListen(0);           // the sound as it was chosen
       if (w) w.ft8Closed();
     }
     if (w) w.ft8Ui();
+  }
+  // Fast RX: HERE on its own frequency (a dial of the list when it is one)
+  function openHere(hz, band) {
+    const d = dials().find((x) => x.dial_hz === hz) ||
+      { dial_hz: hz, band: band || '', lo_hz: hz + 200, hi_hz: hz + 2800, rx: -1, own: true };
+    if (src() !== 'here') { mem.src = 'here'; save(); }
+    setOpen(true, d);
+    return true;
   }
   function openAt(hz) {
     const d = dials().find((x) => hz >= x.lo_hz - 50 && hz <= x.hi_hz + 50);
@@ -281,6 +384,7 @@ const JttyPal = (() => {
     available: () => decoded().length > 0,
     dial: () => dial,
     close: () => setOpen(false),
-    openAt, toggleOn, row, stamp, restamp,
+    openAt, openHere, toggleOn, row, stamp, restamp,
+    samples, hearing,
   };
 })();

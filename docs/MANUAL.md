@@ -228,7 +228,7 @@ Where the Red Pitaya runs the fast variant of IonoSpotter's bitstream, **Fast RX
 - **Tuning**: the wheel over the frequency, the spectrum or the waterfall under it (Shift ×10), the arrow keys, a click on a signal, or click the frequency and type it in kHz. CW, USB, LSB, AM; the width from 50 Hz to 2.85 kHz (SSB from 150 Hz off the dial). ⚙ holds the CW pitch and the tuning step.
 - **Antennas**: *Gain* phases them for the most signal over the noise around it (and keeps the better antenna alone where that would not pay); *Null* takes the strongest steady source in the passband away — a carrier or a noise over the station; *Fixed* is a gain and a phase of your own (*Take the null* starts from the one the board found); the two antennas alone. Holding A or B is a quick listen.
 - **The meters**: the waterfall's S-meter with a row for each antenna, each with a green mark where phasing puts that antenna's signal (its SNR gain over it); Φ — what phasing gives over the better antenna, green when it pays, amber when it does not (with the null: how much it took away); each antenna's SNR and the combination's, the noise's coherence and the weight, also as an arrow.
-- **Decode**: CW (DeepCW) and RTTY (DeepRTTY and WIFILT's decoder) palettes under the meters decode this receiver's own sound in your browser; JTTY shows what the station decodes on the JTTY dial near the frequency. They run only while open. An RTTY spot's ⚡ tunes the pair's centre and opens the RTTY palette.
+- **Decode**: the CW (DeepCW), RTTY (DeepRTTY and WIFILT's decoder) and JTTY (WSJT-X's receiver, WIFILT's port) palettes under the meters decode this receiver's own sound in your browser; JTTY takes the tuned frequency as its dial and switches Fast RX to USB. They run only while open. An RTTY spot's ⚡ tunes the pair's centre and opens the RTTY palette.
 - **Delay** adds up the parts from the antenna to your sound card: the board, the network, the buffer (as short as your link allows) and the filter; *+ card* is what your browser says its sound output adds (the waterfall's delay leaves that out too). ⚙ lists the parts.
 
 There are four; a fifth window is told they are all taken. Who may use them is set in Settings → Receiver → Fast receivers. A receiver nobody listens to is off on the board. A browser allows the low-delay audio thread only on a secure page, and http:// on a LAN address is not one. So Fast RX opened from a page on http:// goes to the spotter's own https port (8443, Settings → System → Web port and console) by itself. Its certificate is self-signed: the first time the browser warns — *Advanced → Proceed* — and then remembers it (the certificate's SHA-256 is in the Log, to compare). Where there is no https port, the sound runs on the page's own thread and the page says so.
@@ -237,7 +237,7 @@ There are four; a fifth window is told they are all taken. Who may use them is s
 
 ### The decoder palettes
 
-Each button under *Decode here* opens a palette over the waterfall. CW and RTTY decode in your browser, on the sound you hear; FT8, JS8, WSPR and JTTY show what the station's own decoders copy on that band's dial. A click on a spot in the DX cluster opens the matching palette by itself.
+Each button under *Decode here* opens a palette over the waterfall. CW, RTTY and JTTY decode in your browser, on the sound you hear (JTTY can also show the station's own decoder); FT8, JS8 and WSPR show what the station's own decoders copy on that band's dial. A click on a spot in the DX cluster opens the matching palette by itself.
 
 In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepted — one it spotted in that mode in the last 30 minutes — is drawn in the DX cluster's call colour, bold, so the station heard stands out of the text. In the CW palette a CQ starts a new line (a run of *CQ CQ CQ* stays on one); RTTY's tape follows the air's time line by line, so its CQ stays where it falls.
 
@@ -259,9 +259,12 @@ In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepte
 
 ![The WSPR palette on 80 m: two cycles of decodes](manual/wf-wspr.jpg)
 
-**JTTY** — WSJT-X 3.3's keyboard mode: messages grow frame by frame (1.9 s a frame) as they arrive.
+**JTTY** — WSJT-X 3.3's keyboard mode: messages grow frame by frame (1.9 s a frame) as they arrive. The pill in its head says where they come from:
 
-A dial the station does not decode still opens: the view moves to its window and the palette says *not decoded*.
+- **HERE** (the default) — your browser decodes the sound itself, with WIFILT's JavaScript port of WSJT-X's own receiver (the same version as the station's), in a background worker. The waterfall tunes its sound to the dial in USB 2.7 kHz (300–3000 Hz above the dial: the calling window, 1200–1800 Hz, and the fixed channels) while it decodes, and the passband list is locked to it; any dial works, also one the station does not decode. The CW and RTTY palettes need the sound in their own way, so opening one of them closes JTTY.
+- **STATION** — what the station's own JTTY decoder copies on that dial, all the time, also while nobody listens; a dial it does not decode says so (HERE decodes it).
+
+A click on the pill switches; the choice is kept in your browser. In Fast RX the JTTY palette always decodes HERE, on the frequency Fast RX is tuned to (switched to USB), and follows the tuning.
 
 ### Phasing: two antennas as one
 

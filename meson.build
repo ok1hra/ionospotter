@@ -751,6 +751,13 @@ if ft8_enabled
     link_with : engine_lib,
   )
   test('jtty', ionospotter_jtty_test, args : [ionospotter_jttyd, ionospotter_sjtty], timeout : 120)
+  # … and in the browser (jtty-palette.js HERE): WIFILT's JS port of the same
+  # receiver on the waterfall's 8 kHz µ-law and on Fast RX's IQ made USB by
+  # RxDsp.feed — the message back whole both ways
+  if node_prog.found()
+    test('jtty-browser', node_prog, args : [files('tests/jtty-browser.js'), ionospotter_sjtty,
+                                            meson.current_source_dir() / 'web'], timeout : 120)
+  endif
 endif
 
 # JS8: ionospotter-js8d (JS8Call-improved's decoder, vendor/js8call) on synthetic

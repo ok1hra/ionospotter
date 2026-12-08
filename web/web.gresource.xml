@@ -41,6 +41,9 @@
     <file>wspr-palette.js</file>
     <file>jtty-palette.js</file>
     <file>jtty/jtty-rxlog.js</file>
+    <file>jtty/jtty-rx.js</file>
+    <file>jtty/jtty-modem.js</file>
+    <file>jtty/jtty-codec.js</file>
     <file>js8/js8-protocol.js</file>
     <file compressed="true">js8/js8-jsc.bin</file>
     <file>rtty/rtty-codec.js</file>

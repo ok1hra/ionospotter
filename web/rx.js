@@ -103,6 +103,11 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     decFeed.reset();
     if (typeof CwPal !== 'undefined' && CwPal.isOpen()) CwPal.tuned();
     if (typeof RttyPal !== 'undefined' && RttyPal.isOpen()) RttyPal.tuned();
+    // JTTY decoding here: its dial follows, once the tuning rests (a new receiver each time)
+    if (typeof JttyPal !== 'undefined' && JttyPal.hearing && JttyPal.hearing()) {
+      clearTimeout(st.jttyT);
+      st.jttyT = setTimeout(() => { if (JttyPal.hearing()) JttyPal.openHere(st.hz, bandOf(st.hz)); }, 400);
+    }
   }
   function dspMode() {
     const m = { t: 'mode', mode: st.mode, bw: st.bw, pitch: st.pitch, lo: SSB_LO };
@@ -166,15 +171,17 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     document.querySelectorAll('.rx-cw-only').forEach((e) => { e.hidden = st.mode !== 'cw'; });
     document.querySelectorAll('#rx-mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === st.mode));
   }
-  $('#rx-mode').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    st.mode = b.dataset.m;
+  function setModeTo(m) {
+    st.mode = m;
     st.bw = BW0[st.mode];
     $('#rx-step').value = STEP0[st.mode];
     fillBw();
     dspMode();
     tune();
+  }
+  $('#rx-mode').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) setModeTo(b.dataset.m);
   });
   $('#rx-bw').addEventListener('change', (e) => { st.bw = Number(e.target.value); dspMode(); tune(); });
   $('#rx-pitch').value = st.pitch;
@@ -625,65 +632,22 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     smeters();
   }
 
-  // ---- the decoders' audio: 12 kHz IQ → 8 kHz, the tuned frequency at 600 Hz ----
-  // What the waterfall hands its palettes (waterfall.h SKIM_WF_AUDIO_*): a
-  // complex low-pass around the tuned frequency (Butterworth 4, ± 650 Hz),
-  // moved up 600 Hz, its real part, 12 → 8 kHz by linear interpolation (the
-  // signal is far under 4 kHz), a slow AGC. Only while CW or RTTY is open.
-  const decFeed = (() => {
-    const TONE = 600, F_IN = 12000;
-    let flt = null, ph = 0, prev = 0, pos = 0, agc = 1e-4, buf = new Float32Array(160), n = 0;
-    const dph = 2 * Math.PI * TONE / F_IN;
-    function reset() { flt = null; }
-    function push(iq, cnt) {
-      const cw = typeof CwPal !== 'undefined' && CwPal.isOpen(), rt = typeof RttyPal !== 'undefined' && RttyPal.isOpen();
-      if (!cw && !rt) return;
-      if (!flt) flt = mkFilter();
-      for (let k = 0; k < cnt; k++) {
-        flt.run(iq[2 * k], iq[2 * k + 1]);
-        ph += dph; if (ph > 2 * Math.PI) ph -= 2 * Math.PI;
-        const cur = flt.i * Math.cos(ph) - flt.q * Math.sin(ph);   // Re{(i + jq)·e^{jφ}}
-        while (pos < 1) {
-          const v = prev + (cur - prev) * pos;
-          const m = Math.abs(v);
-          agc = m > agc ? agc + (m - agc) * 0.01 : agc * 0.99995;
-          if (agc < 1e-7) agc = 1e-7;
-          buf[n++] = Math.max(-1, Math.min(1, 0.3 * v / agc));
-          if (n === buf.length) {
-            const out = buf;
-            buf = new Float32Array(160);
-            n = 0;
-            if (cw) CwPal.samples(out);
-            if (rt) RttyPal.samples(out);
-          }
-          pos += 1.5;
-        }
-        pos -= 1;
-        prev = cur;
-      }
-    }
-    function mkFilter() {
-      const s = window.RxDsp.butterLP(4, 650, F_IN);
-      const z = new Float64Array(s.length * 4);
-      const f = { i: 0, q: 0 };
-      f.run = (x, y) => {
-        let i = x, qq = y;
-        for (let k = 0; k < s.length; k++) {
-          const c = s[k], o = 4 * k;
-          const yi = c.b0 * i + z[o];
-          z[o] = c.b1 * i - c.a1 * yi + z[o + 1];
-          z[o + 1] = c.b2 * i - c.a2 * yi;
-          const yq = c.b0 * qq + z[o + 2];
-          z[o + 2] = c.b1 * qq - c.a1 * yq + z[o + 3];
-          z[o + 3] = c.b2 * qq - c.a2 * yq;
-          i = yi; qq = yq;
-        }
-        f.i = i; f.q = qq;
-      };
-      return f;
-    }
-    return { push, reset };
-  })();
+  // ---- the decoders' audio: 12 kHz IQ → 8 kHz real audio ---------------------------
+  // What the waterfall hands its palettes (waterfall.h SKIM_WF_AUDIO_*), made of
+  // this receiver's IQ on the page's thread, only while a palette wants it:
+  // the IQ moved down `shift` Hz, a complex low-pass (Butterworth 4, ± lp Hz),
+  // moved up `out` Hz, its real part, 12 → 8 kHz by linear interpolation (the
+  // signal is under 3.4 kHz), a slow AGC, 20 ms at a time to deliver().
+  //   CW, RTTY: shift 0, ± 650 Hz, out 600 — the tuned frequency at a 600 Hz tone
+  //   JTTY:     shift 1650, ± 1400 Hz, out 1650 — USB audio 250–3050 Hz over the dial
+  const makeFeed = (shiftHz, lpHz, outHz, want, deliver) => window.RxDsp.feed(shiftHz, lpHz, outHz, want, deliver);
+  const decFeed = makeFeed(0, 650, 600, () => {
+    const cw = typeof CwPal !== 'undefined' && CwPal.isOpen(), rt = typeof RttyPal !== 'undefined' && RttyPal.isOpen();
+    return cw || rt ? { cw, rt } : null;
+  }, (out, w) => { if (w.cw) CwPal.samples(out); if (w.rt) RttyPal.samples(out); });
+  const usbFeed = makeFeed(1650, 1400, 1650,
+    () => typeof JttyPal !== 'undefined' && JttyPal.hearing && JttyPal.hearing(),
+    (out) => JttyPal.samples(out));
 
   // ---- the palettes' waterfall ----------------------------------------------------
   const BANDS = [[1800, 2000, '160m'], [3500, 3800, '80m'], [5330, 5410, '60m'], [7000, 7300, '40m'], [10100, 10150, '30m'],
@@ -693,6 +657,14 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     state: () => ({ live: !!st.ws && st.rx != null, f: st.hz, on: true, band: bandOf(st.hz) }),
     retune: (hz) => { st.hz = Math.round(hz); tune(); decFeed.reset(); },
     paletteChanged: () => decUi(),
+    // the JTTY palette decoding HERE: this receiver on its dial in USB
+    jttyListen: (hz) => {
+      if (!hz) { decUi(); return; }
+      if (st.mode !== 'usb') setModeTo('usb');
+      if (Math.abs(hz - st.hz) > 1) { st.hz = Math.round(hz); tune(); }
+      usbFeed.reset();
+      decUi();
+    },
     idleDials: () => [],
     ft8Opened() {}, ft8Closed() {}, ft8Focus() {}, ft8Stamp() {}, ft8Ui() { decUi(); },
   };
@@ -727,12 +699,8 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     if (!p) return;
     if (p.isOpen()) { p.close(); decUi(); return; }
     if (k === 'jtty') {
-      await loadStatus();
-      if (!p.openAt(st.hz) && !p.openAt(st.hz + 1500)) {
-        note('JTTY: the spotter decodes no JTTY dial near this frequency (Settings → Bands & modes, JTTY on the band).');
-        setTimeout(() => note(''), 6000);
-        return;
-      }
+      await loadStatus();                              // the dials, for the palette's list
+      p.openHere(st.hz, bandOf(st.hz));                // decoded here, on this frequency as the dial
     } else {
       p.open();
       p.clear();
@@ -804,6 +772,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       fresh += n;
       arrival(n);
       decFeed.push(iq, n);
+      usbFeed.push(iq, n);
       if (st.node) st.node.port.postMessage({ t: 'iq', iq, n, idx }, [iq.buffer]);
       else if (st.dsp) st.dsp.push(iq, n, idx);
     };

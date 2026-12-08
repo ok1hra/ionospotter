@@ -475,6 +475,18 @@ here; what was done and why is in git.
   `.rtty-tok`/`.jtty-tok` spans (the vendored files untouched). CW: a CQ not
   in a CQ run opens its own line; RTTY's tape is time-aligned — no forced
   line (it would need a change in WIFILT's rtty-rxlog.js first).
+- **JTTY in the browser** (0.14.0, 2026-12-08, Dan): the JTTY palette's
+  pill HERE (default, localStorage `skjtty` src) | STATION (/api/jtty as
+  before). HERE = WIFILT's JS port of the same WSJT-X receiver
+  (`web/jtty/jtty-modem.js`, `jtty-codec.js`, `jtty-rx.js` — copied
+  unchanged, VENDOR.md) in a Web Worker on 8 kHz USB audio: the waterfall
+  (`Wf.jttyListen` — the audio on the dial, usb 2700, the passband list
+  locked; `jp()` after `apal()`: CW/RTTY close it and it closes them; every
+  packet with its ts, a jump = `gap`) or Fast RX (`RxDsp.feed(1650, 1400,
+  1650)` in rx-dsp.js: IQ → USB audio; the palette's dial = Fast RX's own
+  frequency, `openHere`, follows the tuning 0.4 s after it rests). Gate
+  `jtty-browser` (node): sjtty → the waterfall's µ-law 8 kHz and Fast RX's
+  IQ through RxDsp.feed → the message back whole.
 - **The offline card's words** (0.14.0, Dan): `[page] offline_text` (as
   banner_text: ≤ 600 characters, lines kept; Settings → Station → The
   page), status.json `offline_text` for everyone, the page keeps it in
@@ -645,9 +657,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 66 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 67 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx` and `rx-dsp` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další

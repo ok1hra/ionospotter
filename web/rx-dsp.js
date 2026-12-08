@@ -261,7 +261,71 @@
     }
   }
 
-  const api = { Rx, butterLP, chebyLP, groupDelay };
+  // The palettes' audio from the IQ (rx.js: CW and RTTY at a 600 Hz tone,
+  // JTTY as USB audio; the gate jtty-browser): 12 kHz IQ in, 8 kHz real audio
+  // out, 160 samples at a time to deliver(out, want()) while want() is truthy.
+  function makeFeed(shiftHz, lpHz, outHz, want, deliver) {
+    const F_IN = 12000;
+    let flt = null, ps = 0, po = 0, prev = 0, pos = 0, agc = 1e-4, buf = new Float32Array(160), n = 0;
+    const dps = 2 * Math.PI * shiftHz / F_IN, dpo = 2 * Math.PI * outHz / F_IN;
+    function reset() { flt = null; }
+    function push(iq, cnt) {
+      const w = want();
+      if (!w) return;
+      if (!flt) flt = mkFilter(lpHz);
+      for (let k = 0; k < cnt; k++) {
+        let x = iq[2 * k], y = iq[2 * k + 1];
+        if (dps) {                                         // × e^{−jφs}
+          ps += dps; if (ps > 2 * Math.PI) ps -= 2 * Math.PI;
+          const c = Math.cos(ps), sn = Math.sin(ps);
+          const xr = x * c + y * sn; y = y * c - x * sn; x = xr;
+        }
+        flt.run(x, y);
+        po += dpo; if (po > 2 * Math.PI) po -= 2 * Math.PI;
+        const cur = flt.i * Math.cos(po) - flt.q * Math.sin(po);   // Re{(i + jq)·e^{jφo}}
+        while (pos < 1) {
+          const v = prev + (cur - prev) * pos;
+          const m = Math.abs(v);
+          agc = m > agc ? agc + (m - agc) * 0.01 : agc * 0.99995;
+          if (agc < 1e-7) agc = 1e-7;
+          buf[n++] = Math.max(-1, Math.min(1, 0.3 * v / agc));
+          if (n === buf.length) {
+            const out = buf;
+            buf = new Float32Array(160);
+            n = 0;
+            deliver(out, w);
+          }
+          pos += 1.5;
+        }
+        pos -= 1;
+        prev = cur;
+      }
+    }
+    return { push, reset };
+  }
+  function mkFilter(lpHz) {
+    const s = butterLP(4, lpHz, 12000);
+    const z = new Float64Array(s.length * 4);
+    const f = { i: 0, q: 0 };
+    f.run = (x, y) => {
+      let i = x, qq = y;
+      for (let k = 0; k < s.length; k++) {
+        const c = s[k], o = 4 * k;
+        const yi = c.b0 * i + z[o];
+        z[o] = c.b1 * i - c.a1 * yi + z[o + 1];
+        z[o + 1] = c.b2 * i - c.a2 * yi;
+        const yq = c.b0 * qq + z[o + 2];
+        z[o + 2] = c.b1 * qq - c.a1 * yq + z[o + 3];
+        z[o + 3] = c.b2 * qq - c.a2 * yq;
+        i = yi; qq = yq;
+      }
+      f.i = i; f.q = qq;
+    };
+    return f;
+  }
+
+  const feed = makeFeed;
+  const api = { Rx, butterLP, chebyLP, groupDelay, feed };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RxDsp = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
