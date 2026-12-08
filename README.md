@@ -1242,7 +1242,11 @@ that are not in git; without them it reports SKIP
    clipboard cleared after each (`--ask` = minisign asks for the password),
    hands both to minisign through pipes, checks the signature
    and its trusted comment against `packaging/ionospotter.pub` and only then
-   uploads the `.minisig` (`--dry-run`: nothing uploaded). By hand:
+   uploads the `.minisig` (`--dry-run`: nothing uploaded). A release built
+   here without CI (the tag's run cancelled, the AppImages from
+   `packaging/appimage/build.sh` attached by hand): `--local` takes a
+   cancelled or failed run only when every asset is byte for byte the file
+   of the same name in `dist/`. By hand:
 
    ```sh
    gh release download vX.Y.Z -p 'ionospotter-X.Y.Z-x86_64.AppImage' -D /tmp/rel

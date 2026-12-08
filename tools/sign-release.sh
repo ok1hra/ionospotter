@@ -9,6 +9,11 @@
 #     --ask        minisign asks for the password itself (typed on the terminal)
 #     --dry-run    sign and check, upload nothing
 #     --force      sign again although the release has a valid .minisig
+#     --local [DIR] built here, not by CI (packaging/appimage/build.sh, DIR
+#                  default dist/): a cancelled or failed CI run is no stop
+#                  when every asset of the release is byte for byte the file
+#                  of the same name in DIR (SHA-256) — a CI still running is
+#                  (it would replace the assets at its end)
 #     --pub FILE   the public key to check against (packaging/ionospotter.pub)
 #     --repo O/R   (ok1hra/ionospotter)
 #
@@ -24,16 +29,17 @@ cd "$(dirname "$0")/.."
 
 REPO=ok1hra/ionospotter
 PUB=packaging/ionospotter.pub
-PASTE=0 ASK=0 DRY=0 FORCE=0 VER=
+PASTE=0 ASK=0 DRY=0 FORCE=0 VER= LOCAL=
 while [ $# -gt 0 ]; do
   case "$1" in
     --paste) PASTE=1 ;;
     --ask) ASK=1 ;;
     --dry-run) DRY=1 ;;
     --force) FORCE=1 ;;
+    --local) LOCAL=dist; if [ $# -gt 1 ] && [ -d "$2" ]; then LOCAL=$2; shift; fi ;;
     --pub) PUB=$2; shift ;;
     --repo) REPO=$2; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) VER=${1#v} ;;
   esac
@@ -59,7 +65,9 @@ run=$(gh run list -R "$REPO" --branch "$TAG" -L 1 --json status,conclusion -q '.
 case "$run" in
   "completed success") ;;
   "") echo "note: no CI run found for $TAG" ;;
-  completed*) die "CI for $TAG ended \"${run#completed }\" — not signed" ;;
+  completed*)
+    [ -n "$LOCAL" ] || die "CI for $TAG ended \"${run#completed }\" — not signed (built here? --local checks the assets against dist/)"
+    echo "note: CI for $TAG ended \"${run#completed }\" — the assets must be the ones built here ($LOCAL/)" ;;
   *) die "CI for $TAG still runs ($run): it replaces the AppImage at its end — sign after it" ;;
 esac
 W=$(mktemp -d)
@@ -79,6 +87,12 @@ for ASSET in $ASSETS; do
   gh release download "$TAG" -R "$REPO" -p "$ASSET" -D "$W"
   got=sha256:$(sha256sum "$W/$ASSET" | cut -d' ' -f1)
   [ "$got" = "$digest" ] || die "the download's $got is not the release's $digest ($ASSET)"
+  if [ -n "$LOCAL" ]; then                 # built here: the release must hold exactly that file
+    [ -f "$LOCAL/$ASSET" ] || die "--local: no $LOCAL/$ASSET to compare with"
+    mine=sha256:$(sha256sum "$LOCAL/$ASSET" | cut -d' ' -f1)
+    [ "$mine" = "$digest" ] || die "--local: $LOCAL/$ASSET ($mine) is not the release's $digest — not signed"
+    echo "$ASSET is the one built here ($LOCAL/)"
+  fi
   if gh release download "$TAG" -R "$REPO" -p "$ASSET.minisig" -D "$W" 2>/dev/null; then
     if minisign -Vm "$W/$ASSET" -p "$PUB" -x "$W/$ASSET.minisig" >/dev/null 2>&1 && [ "$FORCE" = 0 ]; then
       echo "$ASSET.minisig is there and valid (--force signs again)"
