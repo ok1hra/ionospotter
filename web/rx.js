@@ -360,35 +360,84 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       'sound output adds (the waterfall\'s delay leaves it out as well).';
   }
 
-  // ---- the S-meters: one an antenna --------------------------------------------
-  // The level is the receiver's own (the passband's loudest 10 ms of y, before
-  // the AGC, from the DSP); each antenna's is that plus the board's passband
-  // power of A or B against y's. The mark: the same antenna with phasing's
-  // SNR gain over it (snr_y − snr_a / snr_b) — where phasing puts it.
-  const sOf = (dbm) => (dbm <= -73 ? Math.max(0, (dbm + 127) / 6) : 9 + (dbm + 73) / 10);
-  const sText = (dbm) => (dbm <= -73 ? `S${Math.max(0, Math.round(sOf(dbm)))}` : `S9+${Math.round(dbm + 73)}`);
-  const sPct = (dbm) => `${Math.max(0, Math.min(100, sOf(dbm) / 15 * 100))}%`;
+  // ---- the S-meter: the waterfall's, doubled — a row an antenna -----------------
+  // waterfall.js's meter as an ICOM transceiver draws it (thin blocks along
+  // S1 … S9, then +20 … +60 dB in red; dBm = dBFS + 10, the Red Pitaya's
+  // full scale; S9 = −73 dBm, 6 dB an S-unit; fast up, 12 dB/s down, the
+  // peak held a second), one scale over two rows. The level is the
+  // receiver's own (the passband's loudest 10 ms of y, before the AGC, from
+  // the DSP); each antenna's is that plus the board's passband power of A or
+  // B against y's. The green mark: the same antenna with phasing's SNR gain
+  // over it (snr_y − snr_a / snr_b) — where phasing puts it.
+  const SM_CAL = 10, SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
+  const sm = [{ v: null, peak: null, peakT: 0, mark: null }, { v: null, peak: null, peakT: 0, mark: null }];
+  let smT = 0, smTipT = 0;
+  function smX(dbm, w) {
+    const v = Math.max(SM_S0, Math.min(SM_TOP, dbm));
+    return v <= SM_S9 ? ((v - SM_S0) / (SM_S9 - SM_S0)) * SM_SPLIT * w
+      : (SM_SPLIT + ((v - SM_S9) / (SM_TOP - SM_S9)) * (1 - SM_SPLIT)) * w;
+  }
+  const smText = (dbm) => (dbm >= SM_S9 + 1 ? `S9+${Math.round(dbm - SM_S9)} dB` : `S${Math.max(0, Math.min(9, Math.round((dbm - SM_S0) / 6)))}`);
+  function smDraw() {
+    const c = $('#rx-smeter');
+    const dpr = devicePixelRatio || 1, w = c.clientWidth || 280, h = c.clientHeight || 46;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const x = c.getContext('2d');
+    x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    x.fillStyle = '#05080c'; x.fillRect(0, 0, w, h);
+    const L = 44, R = 22, bw = w - L - R;            // L: the antennas' names; R: room for "+60dB"
+    x.font = '700 10px RC, sans-serif'; x.textBaseline = 'alphabetic';
+    x.fillStyle = '#e8eef6'; x.textAlign = 'left'; x.fillText('S', L - 10, 11); x.textAlign = 'center';
+    for (const s of [1, 3, 5, 7, 9]) x.fillText(String(s), L + smX(SM_S0 + 6 * s, bw), 11);
+    x.fillStyle = '#ff4a3d';
+    for (const d of [20, 40, 60]) x.fillText(`+${d}`, L + smX(SM_S9 + d, bw), 11);
+    x.textAlign = 'right'; x.font = '700 8px RC, sans-serif'; x.fillText('dB', w - 1, 11);
+    x.fillStyle = '#7d8fa6';
+    for (let s = 1; s <= 9; s++) x.fillRect(Math.round(L + smX(SM_S0 + 6 * s, bw)), 14, 1, s % 2 ? 3 : 2);
+    x.fillStyle = '#a33';
+    for (let d = 10; d <= 60; d += 10) x.fillRect(Math.round(L + smX(SM_S9 + d, bw)), 14, 1, d % 20 ? 2 : 3);
+    const s9 = L + SM_SPLIT * bw;
+    for (let r = 0; r < 2; r++) {
+      const y0 = 19 + r * 14, m = sm[r];
+      x.fillStyle = '#9fb0c4'; x.textAlign = 'left'; x.font = '700 10px RC, sans-serif';
+      let name = st.ant[r];
+      while (name.length > 1 && x.measureText(name).width > L - 14) name = name.slice(0, -1);
+      x.fillText(name, 1, y0 + 9);
+      const lit = m.v != null ? L + smX(m.v, bw) : -1, pk = m.peak != null ? L + smX(m.peak, bw) : -1;
+      for (let px = L; px < L + bw - 1; px += 3) {
+        const red = px >= s9, on = px < lit || (pk >= 0 && Math.abs(px - pk) < 1.5);
+        x.fillStyle = on ? (red ? '#ff3b30' : '#f2f6fa') : (red ? '#3a1414' : '#1e2833');
+        x.fillRect(px, y0, 2, 11);
+      }
+      if (m.mark != null && m.v != null) {          // where phasing puts this antenna
+        const mx = Math.round(L + smX(m.v + m.mark, bw));
+        x.fillStyle = '#39d98a';
+        x.fillRect(mx - 1, y0 - 2, 3, 15);
+      }
+    }
+  }
   function smeters() {
-    const m = st.meters, L = st.level;
-    if (L == null) return;
+    const m = st.meters, Lv = st.level;
+    if (Lv == null) return;
+    const now = performance.now(), dt = smT ? Math.min(1, (now - smT) / 1000) : 0;
+    smT = now;
     const ph = st.quick || st.ph;
-    for (const [k, p, snr] of [['a', 'pa', 'snr_a'], ['b', 'pb', 'snr_b']]) {
-      const ok = m && Number.isFinite(m[p]) && Number.isFinite(m.py);
-      const dbm = ok ? L + 10 + (m[p] - m.py) : null;
-      const bar = $(`#rx-sb-${k}`), t = $(`#rx-s-${k}`), tick = $(`#rx-st-${k}`);
-      if (dbm == null) { bar.style.width = '0'; t.textContent = '–'; tick.hidden = true; continue; }
-      bar.style.width = sPct(dbm);
-      t.textContent = sText(dbm);
-      let tip = `${st.ant[k === 'a' ? 0 : 1]}: ${dbm.toFixed(1)} dBm`;
-      const real = (v) => Number.isFinite(v) && v > -100;           // −200: none measured
-      const gain = ph !== 'a' && ph !== 'b' && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
-      if (gain != null) {
-        tick.hidden = false;
-        tick.style.left = sPct(dbm + gain);
-        tip += ` — phasing ${gain >= 0 ? '+' : ''}${gain.toFixed(1)} dB over it (the mark)`;
-      } else tick.hidden = true;
-      t.title = tip;
-      bar.parentElement.title = tip;
+    const real = (v) => Number.isFinite(v) && v > -100;               // −200: none measured
+    const tip = [];
+    [['pa', 'snr_a'], ['pb', 'snr_b']].forEach(([p, snr], r) => {
+      const s = sm[r];
+      const dbm = m && Number.isFinite(m[p]) && Number.isFinite(m.py) ? Lv + SM_CAL + (m[p] - m.py) : null;
+      if (dbm == null) { s.v = null; s.peak = null; s.mark = null; return; }
+      s.v = s.v == null || dbm > s.v ? dbm : Math.max(dbm, s.v - 12 * dt);   // falls 12 dB a second
+      if (s.peak == null || dbm >= s.peak || now - s.peakT > 1000) { s.peak = Math.max(dbm, s.v); s.peakT = now; }
+      s.mark = ph !== 'a' && ph !== 'b' && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
+      tip.push(`${st.ant[r]}: ${smText(s.v)} · ${Math.round(s.v)} dBm` +
+        (s.mark != null ? `, phasing ${s.mark >= 0 ? '+' : ''}${s.mark.toFixed(1)} dB over it (the green mark)` : ''));
+    });
+    smDraw();
+    if (now - smTipT > 700) {
+      smTipT = now;
+      $('#rx-smeter').title = `${tip.join('\n')}\n(dBm = dBFS + ${SM_CAL}, an estimate — the Red Pitaya's full scale)`;
     }
   }
 
@@ -656,8 +705,8 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       status = j;
       if (Array.isArray(j.antennas)) {
         st.ant = [j.antennas[0] || 'IN1', j.antennas[1] || 'IN2'];
-        for (const id of ['#rx-ph-a', '#rx-sn-a', '#rx-na2']) $(id).textContent = st.ant[0];
-        for (const id of ['#rx-ph-b', '#rx-sn-b', '#rx-nb2']) $(id).textContent = st.ant[1];
+        for (const id of ['#rx-ph-a', '#rx-na2']) $(id).textContent = st.ant[0];
+        for (const id of ['#rx-ph-b', '#rx-nb2']) $(id).textContent = st.ant[1];
       }
       return j;
     }).catch(() => null);

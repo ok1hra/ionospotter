@@ -63,10 +63,8 @@
   </section>
 
   <section class="rx-meters" aria-label="the antennas">
-    <div class="rx-sm" title="each antenna's signal in the passband; the white mark: where phasing puts it (its SNR gain over that antenna)">
-      <span class="rx-sn" id="rx-sn-a">IN1</span><div class="rx-bar"><i id="rx-sb-a"></i><b id="rx-st-a" hidden></b></div><span id="rx-s-a" class="rx-num">–</span>
-      <span class="rx-sn" id="rx-sn-b">IN2</span><div class="rx-bar"><i id="rx-sb-b"></i><b id="rx-st-b" hidden></b></div><span id="rx-s-b" class="rx-num">–</span>
-    </div>
+    <canvas id="rx-smeter" class="rx-smeter" aria-label="S-meter, an antenna a row"
+      title="S-meter: each antenna's level in the passband; the green mark: where phasing puts it"></canvas>
     <div class="rx-ant">
       <canvas id="rx-phasor" width="64" height="64" title="the weight: B against A (the arrow), the reference antenna's at 0°"></canvas>
       <div class="rx-vals">

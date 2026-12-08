@@ -169,9 +169,10 @@ A popup of its own (`window.open`, `popup,width=600`; it resizes its height
 to the page as palettes open and close), as small as it goes: the frequency,
 ▶ and the volume on one line, pitch and step under ⚙; a 12 kHz spectrum and
 a short waterfall under it from one 1024-point FFT every 80 ms (only on new
-samples, never while the window is hidden); an S-meter per antenna — y's
+samples, never while the window is hidden); the waterfall's S-meter (its
+scale, blocks and ballistics) with a row per antenna — y's
 own level (the DSP's, or the FFT's passband power before the sound runs)
-plus the board's `pa − py` / `pb − py`, the white mark at `snr_y − snr_x`
+plus the board's `pa − py` / `pb − py`, a green mark at `snr_y − snr_x`
 over it; Φ coloured by whether it pays. The sound starts at load; a browser
 that holds the AudioContext suspended is resumed by the first pointer or key
 in the window. The decoder palettes are the waterfall's own (`cw-palette.js`,

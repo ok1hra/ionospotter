@@ -40,11 +40,7 @@ body.rx { margin: 0; min-height: 0; font-size: 13px; }
 
 /* two S-meters, an antenna each, and the phasing's numbers */
 .rx-meters { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
-.rx-sm { display: grid; grid-template-columns: auto minmax(120px, 220px) 4.6em; gap: 3px 6px; align-items: center; flex: 1 1 280px; }
-.rx-sn { color: var(--mut); font-size: 11px; letter-spacing: .06em; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rx-bar { position: relative; height: 9px; background: var(--well); border: 1px solid var(--ln); }
-.rx-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--hot), var(--warn) 70%, var(--bad)); }
-.rx-bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 2px #000; }
+.rx-smeter { flex: 1 1 240px; max-width: 270px; height: 46px; border: 1px solid var(--ln2); border-radius: 2px; background: #05080c; }
 .rx-ant { display: flex; gap: 8px; align-items: center; }
 .rx-vals { display: grid; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rx-k { color: var(--mut); font-size: 11px; letter-spacing: .08em; }
