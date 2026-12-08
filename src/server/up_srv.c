@@ -516,6 +516,13 @@ gboolean skim_srv_up_relay_send(SkimSrvUp *u, const char *call, GBytes *frame) {
   return TRUE;
 }
 
+gboolean skim_srv_up_kick(SkimSrvUp *u, const char *call, const char *why, const char *text) {
+  Conn *c = call ? g_hash_table_lookup(u->online, call) : NULL;
+  if (!c) { return FALSE; }
+  refuse(c, why, text);
+  return TRUE;
+}
+
 gboolean skim_srv_up_shares(SkimSrvUp *u, const char *call) {
   const Conn *c = call ? g_hash_table_lookup(u->online, call) : NULL;
   return c && c->h.wf;

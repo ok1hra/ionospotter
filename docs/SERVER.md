@@ -175,6 +175,8 @@ keep_days = 365              ; spots.db: the comparison's history
 [update]
 mode = auto                  ; off | notify | auto
 hour_utc = 3
+[admin]
+from = 127.0.0.1/32;::1/128  ; direct connections that may manage (with the password)
 [log]
 keep_days = 30               ; the visitors' log
 ```
@@ -267,6 +269,43 @@ Earth's land (map50.js), its colour the station that heard most of its
 stations, grey a tie, its size how many; by continent. A comparison has a
 link: `#compare?st=A,B&hours=168&band=20m&mode=CW`.
 
+## The manager
+
+`admin.c`, `web-server/admin.html` + `admin.js`. A manager = a **direct**
+connection from an address of `[admin] from` (default this machine only)
+**and** the manager's password — `manager.c`, the station's own: scrypt in
+`<state>/manager.pw`, until one is set a setup code in the log and in
+`<state>/manager-setup.code` (the first password must come with it),
+`ionospotter-server --set-password` from the console, 5 wrong passwords a
+minute an address, the cookie `skm` (HttpOnly, SameSite=Strict, Secure
+behind https), a POST only from this server's own page (Origin = Host,
+Sec-Fetch-Site same-origin).
+
+**Never through apache**: a request with proxy headers is refused. The
+public origin also serves the stations' own pages (`/rx/CALL/`) — code a
+station wrote; in a manager's browser on that origin it could call
+`/api/admin` with the manager's cookie. The manager's page lives on
+another origin: an SSH tunnel,
+
+```sh
+ssh -L 8090:127.0.0.1:8090 the-server
+# then http://127.0.0.1:8090/admin.html
+```
+
+What a manager does there: the server's state (version, stations online,
+waterfalls watched, telnet clients, what spots.db holds, the updater); the
+stations kept — call, key fingerprint, first seen, online or not — with
+**release key** (the call's next connection binds anew: a reinstall),
+**block** / **unblock** (a block drops it at once, the station shows
+"refused: blocked") and **drop** (this connection ends; it comes back by
+itself); the visitors' log by day (its last 2000 lines, a filter); the
+password changed (every other session ends). Each action is in the
+server's log with the manager's address.
+
+What stays shared on the public origin: a station's page there can read
+and write that origin's localStorage (the DX cluster's filters of the
+server's page) — nothing secret is kept there.
+
 ## Behind NAT and firewalls
 
 A station needs no open port and no public address: it opens one outbound
@@ -319,6 +358,7 @@ status.json `uplink.relay` {viewers, http, dropped}.
   (is a version signed), `up_srv.c` (/up), `merge.c` (one stream),
   `srv_web.c` (the page's files, the headers, the visitors' log),
   `telnet.c`, `store.c` (spots.db), `relay.c` (the waterfall through it),
+  `admin.c` (the manager),
   `server_main.c`;
   `src/server_q_main.c` = ionospotter-server-q (the comparison).
 - Gates: `server-uplink` (one process: spots, sent again after the server

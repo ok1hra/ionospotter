@@ -6,6 +6,8 @@
     <file>index.html</file>
     <file>server-app.js</file>
     <file>server.css</file>
+    <file>admin.html</file>
+    <file>admin.js</file>
     <file alias="app.css">../web/app.css</file>
     <file alias="map.js">../web/map.js</file>
     <file alias="cont.js">../web/cont.js</file>

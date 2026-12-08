@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IonoSpotter Server · manager</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="server.css">
+<link rel="icon" href="logo/ionospotter-icon.svg">
+<script src="admin.js" defer></script>
+</head>
+<body>
+<!-- the server's manager (docs/SERVER.md "The manager"): only through an SSH tunnel, with the password -->
+<header>
+  <span class="brand"><img src="logo/ionospotter-icon-dark.svg" alt="IonoSpotter" width="30" height="30"></span>
+  <div class="title"><h1>IonoSpotter Server</h1><span id="version">manager</span></div>
+  <div class="strip"><span id="adm-strip" class="mut">…</span></div>
+  <nav><a class="navlink" href="./">the public page ↗</a>
+    <button type="button" id="adm-out" hidden>sign out</button></nav>
+</header>
+<main class="pad adm">
+  <section id="adm-far" hidden>
+    <h2>Not from here</h2>
+    <p>The manager's page opens only through an SSH tunnel to the server — never through its public address (the
+      stations' own pages are served there too, and code a station wrote must never reach the manager's controls):</p>
+    <pre>ssh -L 8090:127.0.0.1:8090 <i>the server</i></pre>
+    <p>then <code>http://127.0.0.1:8090/admin.html</code> in this browser ([server] listen's port; [admin] from may
+      name other addresses for a direct connection).</p>
+  </section>
+  <section id="adm-in" hidden>
+    <form id="adm-login" class="adm-form">
+      <h2 id="adm-login-h">Sign in</h2>
+      <label id="adm-setup-l" hidden>Setup code <input name="setup" autocomplete="off" spellcheck="false">
+        <small>in the server's log and in <code>manager-setup.code</code> in its state directory — or set the password on
+        the server: <code>ionospotter-server --set-password</code></small></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <label id="adm-again-l" hidden>Again <input name="again" type="password" autocomplete="new-password"></label>
+      <button type="submit" class="primary">sign in</button>
+      <p class="bad" id="adm-err" role="alert"></p>
+    </form>
+  </section>
+  <section id="adm-main" hidden>
+    <h2>The server</h2>
+    <div id="adm-server" class="adm-kv"></div>
+    <h2>Stations kept <span class="mut">each call bound to the key of the installation that first spoke as it</span></h2>
+    <div class="wrap"><table class="grid" id="adm-st"></table></div>
+    <p class="mut small"><b>release key</b>: the call's next connection binds anew (after a reinstall — the station's
+      new key shows in its Settings) · <b>block</b>: refused, dropped now · <b>drop</b>: this connection ends, the station
+      connects again by itself.</p>
+    <h2>Visitors <span class="mut">the visitors' log — a page, a socket, an /api answer once an address and path in 10 min</span></h2>
+    <div class="cmp-row"><select id="adm-day" aria-label="day"></select>
+      <input id="adm-q" placeholder="filter: an address, a path, a station…" spellcheck="false" autocomplete="off">
+      <span id="adm-n" class="mut"></span></div>
+    <div class="wrap"><table class="grid" id="adm-log"></table></div>
+    <details class="adm-pw"><summary>change the manager's password</summary>
+      <form id="adm-pw" class="adm-form">
+        <label>Present password <input name="old" type="password" autocomplete="current-password" required></label>
+        <label>New password <input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
+        <label>Again <input name="again" type="password" autocomplete="new-password" required></label>
+        <button type="submit">change</button>
+        <p id="adm-pw-msg" role="status"></p>
+      </form></details>
+  </section>
+</main>
+</body>
+</html>

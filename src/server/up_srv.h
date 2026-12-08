@@ -67,6 +67,9 @@ char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts);
 /* A relay message to a station online that shares its waterfall; FALSE =
  * none such. */
 gboolean skim_srv_up_relay_send(SkimSrvUp *u, const char *call, GBytes *frame);
+/* The manager: drop call's connection now (why to it). FALSE = not online. */
+gboolean skim_srv_up_kick(SkimSrvUp *u, const char *call, const char *why, const char *text);
+
 /* Is call online, sharing its waterfall? */
 gboolean skim_srv_up_shares(SkimSrvUp *u, const char *call);
 

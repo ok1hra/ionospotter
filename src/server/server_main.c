@@ -15,6 +15,8 @@
 #include "telnet.h"
 #include "store.h"
 #include "relay.h"
+#include "admin.h"
+#include "../headless/manager.h"
 #include "../headless/dbq.h"
 #include "../headless/update.h"
 #include "releases.h"
@@ -59,6 +61,13 @@ static const char DEFAULT_INI[] =
   "# comparison: days\n"
   "keep_days = 365\n"
   "\n"
+  "[admin]\n"
+  "# who may open the manager's page (admin.html) — always with the manager's\n"
+  "# password, and never through apache: an SSH tunnel to the listen port\n"
+  "# (ssh -L 8090:127.0.0.1:8090 THIS-SERVER, http://127.0.0.1:8090/admin.html).\n"
+  "# Addresses or networks, separated by ; (empty = this machine only)\n"
+  "#from = 127.0.0.1/32;::1/128\n"
+  "\n"
   "[update]\n"
   "# off | notify | auto: a newer signed release of ionospotter-server swapped\n"
   "# in at hour_utc (an AppImage in a directory it may write)\n"
@@ -80,6 +89,8 @@ typedef struct {
   SkimSrvTelnet *telnet;
   SkimSrvStore *store;
   SkimSrvRelay *relay;
+  SkimSrvAdmin *admin;
+  SkimHdUpdater *upd;
   SkimHdDbq *dbq;              /* the comparison's sandboxed helper; NULL = none */
   GHashTable *cache;           /* request line → Cached*                       */
   GMainContext *ctx;
@@ -337,6 +348,23 @@ static void print_service(const char *exe) {
           "WantedBy=multi-user.target\n", exe);
 }
 
+/* The server's state for its manager (admin.c). */
+static char *admin_state(gpointer user) {
+  Srv *v = user;
+  guint64 sp = 0, iv = 0;
+  skim_srv_store_counts(v->store, &sp, &iv);
+  char *upd = v->upd ? skim_hd_updater_json(v->upd) : g_strdup("null");
+  char *st = skim_srv_up_json(v->up, NULL);
+  GString *o = g_string_new(NULL);
+  g_string_append_printf(o, "{\"version\":\"%s%s\",\"stations\":%s,\"relay_viewers\":%u,\"telnet_clients\":%u,"
+                         "\"db_spots\":%" G_GUINT64_FORMAT ",\"db_intervals\":%" G_GUINT64_FORMAT ",\"update\":%s}",
+                         SKIMMER_VERSION, SKIMMER_BUILD, st, v->relay ? skim_srv_relay_viewers(v->relay) : 0,
+                         skim_srv_telnet_clients(v->telnet), sp, iv, upd);
+  g_free(upd);
+  g_free(st);
+  return g_string_free(o, FALSE);
+}
+
 static gboolean exec_new;          /* the updater swapped the file: exec it at the end */
 
 static void on_update(const char *why, gpointer user) {
@@ -357,11 +385,12 @@ static char *default_path(const char *env, const char *base, const char *file) {
 
 int main(int argc, char **argv) {
   char *config = NULL, *state = NULL;
-  gboolean version = FALSE, check = FALSE, service = FALSE;
+  gboolean version = FALSE, check = FALSE, service = FALSE, setpw = FALSE;
   char *apache = NULL;
   GOptionEntry opts[] = {
     { "apache-config", 0, 0, G_OPTION_ARG_STRING, &apache, "print an apache2 vhost for this public name and stop", "HOST" },
     { "install-service", 0, 0, G_OPTION_ARG_NONE, &service, "print the systemd unit and how to install it", NULL },
+    { "set-password", 0, 0, G_OPTION_ARG_NONE, &setpw, "set the manager's password (from stdin) and stop", NULL },
     { "config", 'c', 0, G_OPTION_ARG_FILENAME, &config, "server.ini", "FILE" },
     { "state", 0, 0, G_OPTION_ARG_FILENAME, &state, "the state directory", "DIR" },
     { "check-config", 0, 0, G_OPTION_ARG_NONE, &check, "read the config and stop", NULL },
@@ -403,6 +432,7 @@ int main(int argc, char **argv) {
     g_key_file_unref(k);
     return 0;
   }
+  if (setpw) { return skim_hd_manager_set_password_cli(state); }
   if (!g_file_test(config, G_FILE_TEST_EXISTS)) {
     char *dir = g_path_get_dirname(config);
     g_mkdir_with_parents(dir, 0755);   /* (/etc/ionospotter-server: the service user reads it) */
@@ -560,6 +590,17 @@ int main(int argc, char **argv) {
   const gint keep = g_key_file_get_integer(kf, "log", "keep_days", NULL);
   v.web = skim_srv_web_new(v.srv, state, keep > 0 ? (guint)keep : 30);
   v.relay = skim_srv_relay_new(v.srv, v.up, v.web);
+  {
+    char **from = g_key_file_get_string_list(kf, "admin", "from", NULL, NULL);
+    const SkimSrvAdminConfig ac = { .state_dir = state, .from = (const char *const *)from, .clients = v.clients,
+                                    .up = v.up, .web = v.web, .state_cb = admin_state, .user = &v };
+    v.admin = skim_srv_admin_new(v.srv, &ac, &e);
+    g_strfreev(from);
+    if (!v.admin) {
+      g_printerr("%s: [admin]: %s\n", config, e->message);
+      return 2;
+    }
+  }
   soup_server_add_handler(v.srv, "/api", on_api, &v, NULL);
   g_timeout_add_seconds(60, minute, &v);
   {
@@ -592,6 +633,7 @@ int main(int argc, char **argv) {
   g_unix_signal_add(SIGTERM, on_signal, &v);
   g_unix_signal_add(SIGINT, on_signal, &v);
   SkimHdUpdater *upd = skim_hd_updater_new(&uenv, upmode, (guint)uhour, on_update, &v);
+  v.upd = upd;
   skim_hd_updater_start(upd, 600);
   {
     char *why = skim_hd_update_why_not(&uenv);
@@ -600,8 +642,10 @@ int main(int argc, char **argv) {
     g_free(why);
   }
   g_main_loop_run(v.loop);
+  v.upd = NULL;
   skim_hd_updater_free(upd);
   g_message("stopping");
+  skim_srv_admin_free(v.admin);
   skim_srv_relay_free(v.relay);                    /* before the stations it talks to */
   v.relay = NULL;
   skim_srv_up_free(v.up);

@@ -456,6 +456,10 @@ Under it the map and the DX cluster work as on a station's own page, with one di
 
 **Compare** in the menu: tick two to eight stations, pick 24 h, 7 days or 30 days, a band and a mode if you like, and **compare**. Each station is counted only while it was decoding that band and mode — a station that was off, paused or elsewhere is not blamed for what it missed. You get a table (could hear, heard, heard alone), a card for each pair (alone / both / alone and the SNR difference on what both heard), the share heard by band and by UTC hour, and the world: a dot for each country, coloured by the station that heard most of its stations, and the continents. The address bar then holds a link to this very comparison.
 
+### The server's manager
+
+Whoever runs the server manages it on `admin.html` — never through its public address, only through an SSH tunnel (`ssh -L 8090:127.0.0.1:8090 the-server`, then `http://127.0.0.1:8090/admin.html`) and with the manager's password (the first one is set with the setup code from the server's log, or `ionospotter-server --set-password`). There: the stations kept with their keys — **release key** after a station's reinstall, **block**, **unblock**, **drop** — the visitors' log by day, the server's state, and the password.
+
 ### The telnet port
 
 The server's telnet port (its manager names it) carries every spot of every station, each under its own call, in the usual cluster format.

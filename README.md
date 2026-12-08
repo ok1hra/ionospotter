@@ -1005,7 +1005,9 @@ certificate. Every IonoSpotter that sends it its spots
 
 A station needs no public address and no open port: it connects out (port
 443) and keeps the connection. Only released versions take part; the first
-connection binds a call to that installation's key. The server's visitors
+connection binds a call to that installation's key — the server's manager
+releases it after a reinstall, or blocks a call, on `admin.html` (through
+an SSH tunnel only, with the manager's password). The server's visitors
 sign in with nothing; their address and what they did are logged.
 
 Install (as root, Debian 12 or 13): the libraries (`packaging/install.sh

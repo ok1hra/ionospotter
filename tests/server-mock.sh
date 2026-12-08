@@ -140,6 +140,54 @@ if [[ -n $PROBE ]]; then
   check "another origin refused: $out" $?
 fi
 
+# the manager (admin.c): never through a proxy, a POST from its own page
+# only, the first password with the setup code; then the station blocked —
+# dropped and refused — and unblocked
+A=http://127.0.0.1:$SP/api/admin
+o="Origin: http://127.0.0.1:$SP"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 1.2.3.4' "$A/state")
+[[ $code == 403 ]]
+check "the manager: never through the proxy ($code)" $?
+st=$(curl -s "$A/state")
+[[ $st == *'"allowed":true'*'"manager":false'*'"password":false'* ]]
+check "the manager: from here, signed out, no password yet ($st)" $?
+setup=$(cat "$T/srv-state/manager-setup.code" 2>/dev/null)
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST --data-urlencode "setup=$setup" --data-urlencode 'password=gate-pass-1' "$A/login")
+[[ $code == 403 ]]
+check "a POST without its own page's Origin refused ($code)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$o" -X POST --data-urlencode 'setup=WRONG' --data-urlencode 'password=gate-pass-1' "$A/login")
+[[ $code == 403 ]]
+check "a wrong setup code refused ($code)" $?
+curl -s -c "$T/jar" -H "$o" -X POST --data-urlencode "setup=$setup" --data-urlencode 'password=gate-pass-1' "$A/login" > "$T/login"
+[[ $(cat "$T/login") == '{"ok":true}' ]] && grep -q skm "$T/jar"
+check "the first password set with the setup code, signed in" $?
+c=$(curl -s -b "$T/jar" "$A/clients")
+[[ $c == *'"kept":[{"call":"OK1GAT"'* && $c == *'"online":[{"call":"OK1GAT"'* ]]
+check "the stations kept and online" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' "$A/clients")
+[[ $code == 401 ]]
+check "without the cookie: sign in ($code)" $?
+curl -s -b "$T/jar" -H "$o" -X POST -d 'call=OK1GAT&action=block' "$A/client" > /dev/null
+off=1
+for _ in $(seq 25); do
+  [[ $(curl -s "http://127.0.0.1:$SP/api/stations") != *'"call":"OK1GAT"'* ]] && { off=0; break; }
+  sleep 0.2
+done
+check "blocked: the station dropped" $off
+said=1
+for _ in $(seq 25); do                          # (its status.json: a snapshot a second)
+  s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
+  [[ $s == *'"state":"refused"'*'"why":"blocked'* ]] && { said=0; break; }
+  sleep 0.2
+done
+check "… and the station says why" $said
+curl -s -b "$T/jar" -H "$o" -X POST -d 'call=OK1GAT&action=unblock' "$A/client" > /dev/null
+[[ $(curl -s -b "$T/jar" "$A/clients") == *'"blocked":false'* ]]
+check "unblocked" $?
+l=$(curl -s -b "$T/jar" "$A/access")
+[[ $l == *'"lines":[['*'/rx/OK1GAT/'* ]]
+check "the visitors' log for the manager" $?
+
 if ((fails)); then
   echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10
   echo "server-mock: $fails failed"; exit 1
