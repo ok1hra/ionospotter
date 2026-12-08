@@ -16,6 +16,7 @@
 #include "store.h"
 #include "relay.h"
 #include "../headless/dbq.h"
+#include "../headless/update.h"
 #include "releases.h"
 #include "up_srv.h"
 
@@ -57,6 +58,12 @@ static const char DEFAULT_INI[] =
   "# every station's spots kept (spots.db in the state directory) for the\n"
   "# comparison: days\n"
   "keep_days = 365\n"
+  "\n"
+  "[update]\n"
+  "# off | notify | auto: a newer signed release of ionospotter-server swapped\n"
+  "# in at hour_utc (an AppImage in a directory it may write)\n"
+  "mode = auto\n"
+  "hour_utc = 3\n"
   "\n"
   "[log]\n"
   "# the visitors' log (access-YYYYMMDD.tsv in the state directory): days kept\n"
@@ -255,6 +262,89 @@ static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GH
   }
 }
 
+/* --apache-config HOST: a vhost for apache2 with its TLS certificate */
+static void print_apache(const char *host, const char *listen) {
+  g_print("# /etc/apache2/sites-available/ionospotter-server.conf — the IonoSpotter Server behind apache2\n"
+          "# (docs/SERVER.md \"Install\"). Needs: a2enmod ssl proxy proxy_http proxy_wstunnel headers\n"
+          "# and a certificate (certbot --apache -d %s, or your own: the two SSLCertificate lines).\n"
+          "<VirtualHost *:80>\n"
+          "  ServerName %s\n"
+          "  Redirect permanent / https://%s/\n"
+          "</VirtualHost>\n"
+          "<VirtualHost *:443>\n"
+          "  ServerName %s\n"
+          "  SSLEngine on\n"
+          "  SSLCertificateFile    /etc/letsencrypt/live/%s/fullchain.pem\n"
+          "  SSLCertificateKeyFile /etc/letsencrypt/live/%s/privkey.pem\n"
+          "  # the Host as the browser wrote it (the sockets' Origin check), the client's\n"
+          "  # address (apache adds X-Forwarded-For; the server believes it only from 127.0.0.1)\n"
+          "  ProxyPreserveHost On\n"
+          "  RequestHeader set X-Forwarded-Proto \"https\"\n"
+          "  # every path, the WebSockets too (/up: the stations; /rx/…/ws: the waterfall)\n"
+          "  ProxyPass        / http://%s/ upgrade=websocket timeout=120\n"
+          "  ProxyPassReverse / http://%s/\n"
+          "  # a request at most 1 MB (the uplink's messages are smaller; a socket is not limited by it)\n"
+          "  LimitRequestBody 1048576\n"
+          "</VirtualHost>\n"
+          "# then: a2ensite ionospotter-server && systemctl reload apache2\n"
+          "# and [server] host = %s in server.ini\n",
+          host, host, host, host, host, host, listen, listen, host);
+}
+
+/* --install-service: the system unit (root installs it; this prints it) */
+static void print_service(const char *exe) {
+  g_print("# /etc/systemd/system/ionospotter-server.service — as root:\n"
+          "#   useradd --system --home-dir /var/lib/ionospotter-server --shell /usr/sbin/nologin ionospotter-server\n"
+          "#   install -d -o ionospotter-server -m 0755 /opt/ionospotter-server\n"
+          "#   install -o ionospotter-server -m 0755 %s /opt/ionospotter-server/ionospotter-server-x86_64.AppImage\n"
+          "#   /opt/ionospotter-server/ionospotter-server-x86_64.AppImage --config /etc/ionospotter-server/server.ini\n"
+          "#     (writes the config with its defaults and stops) — then set [server] host in it\n"
+          "#   this unit into the file above; systemctl daemon-reload && systemctl enable --now ionospotter-server\n"
+          "#   apache: ionospotter-server --apache-config YOUR.HOST.NAME\n"
+          "[Unit]\n"
+          "Description=IonoSpotter Server — every station's spots as one stream\n"
+          "After=network-online.target\n"
+          "Wants=network-online.target\n"
+          "\n"
+          "[Service]\n"
+          "User=ionospotter-server\n"
+          "ExecStart=/opt/ionospotter-server/ionospotter-server-x86_64.AppImage --config /etc/ionospotter-server/server.ini\n"
+          "Environment=APPIMAGE_EXTRACT_AND_RUN=1\n"
+          "StateDirectory=ionospotter-server\n"
+          "# the config: root's, read here (/etc stays read-only to it)\n"
+          "Restart=on-failure\n"
+          "RestartSec=10\n"
+          "RestartPreventExitStatus=2\n"
+          "# the walls (docs/SERVER.md \"Security\"): its own user, a read-only system, its\n"
+          "# state and its own directory (the updater swaps the AppImage there) writable\n"
+          "NoNewPrivileges=yes\n"
+          "ProtectSystem=strict\n"
+          "ReadWritePaths=/opt/ionospotter-server\n"
+          "ProtectHome=yes\n"
+          "PrivateTmp=yes\n"
+          "PrivateDevices=yes\n"
+          "ProtectKernelTunables=yes\n"
+          "ProtectKernelModules=yes\n"
+          "ProtectControlGroups=yes\n"
+          "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n"
+          "RestrictNamespaces=yes\n"
+          "LockPersonality=yes\n"
+          "RestrictRealtime=yes\n"
+          "SystemCallArchitectures=native\n"
+          "LimitNOFILE=65536\n"
+          "\n"
+          "[Install]\n"
+          "WantedBy=multi-user.target\n", exe);
+}
+
+static gboolean exec_new;          /* the updater swapped the file: exec it at the end */
+
+static void on_update(const char *why, gpointer user) {
+  g_message("update: %s — restarting", why);
+  exec_new = TRUE;
+  g_main_loop_quit(((Srv *)user)->loop);
+}
+
 static gboolean on_signal(gpointer data) {
   g_main_loop_quit(((Srv *)data)->loop);
   return G_SOURCE_REMOVE;
@@ -267,8 +357,11 @@ static char *default_path(const char *env, const char *base, const char *file) {
 
 int main(int argc, char **argv) {
   char *config = NULL, *state = NULL;
-  gboolean version = FALSE, check = FALSE;
+  gboolean version = FALSE, check = FALSE, service = FALSE;
+  char *apache = NULL;
   GOptionEntry opts[] = {
+    { "apache-config", 0, 0, G_OPTION_ARG_STRING, &apache, "print an apache2 vhost for this public name and stop", "HOST" },
+    { "install-service", 0, 0, G_OPTION_ARG_NONE, &service, "print the systemd unit and how to install it", NULL },
     { "config", 'c', 0, G_OPTION_ARG_FILENAME, &config, "server.ini", "FILE" },
     { "state", 0, 0, G_OPTION_ARG_FILENAME, &state, "the state directory", "DIR" },
     { "check-config", 0, 0, G_OPTION_ARG_NONE, &check, "read the config and stop", NULL },
@@ -287,16 +380,34 @@ int main(int argc, char **argv) {
     g_print("ionospotter-server %s%s\n", SKIMMER_VERSION, SKIMMER_BUILD);
     return 0;
   }
+  if (service) {
+    const char *ai = g_getenv("APPIMAGE");
+    print_service(ai && ai[0] ? ai : "ionospotter-server-X.Y.Z-x86_64.AppImage");
+    return 0;
+  }
   if (!config) { config = default_path("CONFIGURATION_DIRECTORY", g_get_user_config_dir(), "server.ini"); }
   if (!state) {
     const char *d = g_getenv("STATE_DIRECTORY");
     state = d && d[0] ? g_strdup(d) : g_build_filename(g_get_user_state_dir(), "ionospotter-server", NULL);
   }
+  if (apache) {                                /* before any config: the listen from it if there is one */
+    gboolean hok = apache[0] && strlen(apache) < 200;
+    for (const char *p = apache; hok && *p; p++) { hok = g_ascii_isalnum(*p) || *p == '.' || *p == '-'; }
+    if (!hok) { g_printerr("--apache-config: a host name (spots.example.org)\n"); return 2; }
+    GKeyFile *k = g_key_file_new();
+    char *l = g_key_file_load_from_file(k, config, G_KEY_FILE_NONE, NULL)
+                ? g_key_file_get_string(k, "server", "listen", NULL) : NULL;
+    if (l) { g_strstrip(l); }
+    print_apache(apache, l && l[0] ? l : "127.0.0.1:8090");
+    g_free(l);
+    g_key_file_unref(k);
+    return 0;
+  }
   if (!g_file_test(config, G_FILE_TEST_EXISTS)) {
     char *dir = g_path_get_dirname(config);
-    g_mkdir_with_parents(dir, 0700);
+    g_mkdir_with_parents(dir, 0755);   /* (/etc/ionospotter-server: the service user reads it) */
     g_free(dir);
-    g_file_set_contents_full(config, DEFAULT_INI, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+    g_file_set_contents_full(config, DEFAULT_INI, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0644, NULL);
     g_printerr("%s written: set [server] host (the public name apache serves this under), then start again\n",
                config);
     return 2;
@@ -338,9 +449,41 @@ int main(int argc, char **argv) {
     g_printerr("%s: [server] listen must be an address:port\n", config);
     return 2;
   }
+  char *umode = g_key_file_get_string(kf, "update", "mode", NULL);
+  SkimHdUpdateMode upmode = SKIM_HD_UPDATE_AUTO;
+  if (umode) {
+    g_strstrip(umode);
+    if (strcmp(umode, "off") == 0) { upmode = SKIM_HD_UPDATE_OFF; }
+    else if (strcmp(umode, "notify") == 0) { upmode = SKIM_HD_UPDATE_NOTIFY; }
+    else if (umode[0] && strcmp(umode, "auto") != 0) {
+      g_printerr("%s: [update] mode: off, notify or auto\n", config);
+      return 2;
+    }
+  }
+  g_free(umode);
+  const gint uhour = g_key_file_has_key(kf, "update", "hour_utc", NULL) ? g_key_file_get_integer(kf, "update", "hour_utc", NULL) : 3;
+  if (uhour < 0 || uhour > 23) {
+    g_printerr("%s: [update] hour_utc: 0 to 23\n", config);
+    return 2;
+  }
   if (check) {
     g_print("%s: fine\n", config);
     return 0;
+  }
+  /* [update]: a version installed a moment ago that keeps crashing goes back */
+  char *ustate = g_build_filename(state, "update.state", NULL);
+  g_mkdir_with_parents(state, 0700);
+  const char *ai = g_getenv("APPIMAGE");
+  char *cfg_abs = g_canonicalize_filename(config, NULL);
+  char *ubase = skim_hd_update_env_base_url();
+  SkimHdUpdateEnv uenv = {
+    .appimage = ai && g_path_is_absolute(ai) && g_file_test(ai, G_FILE_TEST_IS_REGULAR) ? ai : NULL,
+    .version = SKIMMER_VERSION, .build = SKIMMER_BUILD, .config_path = cfg_abs, .state_path = ustate,
+    .base_url = ubase, .program = "ionospotter-server",
+  };
+  if (skim_hd_update_boot(&uenv)) {
+    g_warning("update: starting the earlier version again");
+    skim_hd_update_exec(uenv.appimage, argv);
   }
 
   Srv v = { 0 };
@@ -448,7 +591,16 @@ int main(int argc, char **argv) {
             lport, hosts_s, state);
   g_unix_signal_add(SIGTERM, on_signal, &v);
   g_unix_signal_add(SIGINT, on_signal, &v);
+  SkimHdUpdater *upd = skim_hd_updater_new(&uenv, upmode, (guint)uhour, on_update, &v);
+  skim_hd_updater_start(upd, 600);
+  {
+    char *why = skim_hd_update_why_not(&uenv);
+    g_message("update: %s%s%s", upmode == SKIM_HD_UPDATE_OFF ? "off" : upmode == SKIM_HD_UPDATE_NOTIFY ? "notify" : "auto",
+              why ? " — this copy only reports: " : "", why ? why : "");
+    g_free(why);
+  }
   g_main_loop_run(v.loop);
+  skim_hd_updater_free(upd);
   g_message("stopping");
   skim_srv_relay_free(v.relay);                    /* before the stations it talks to */
   v.relay = NULL;
@@ -476,7 +628,13 @@ int main(int argc, char **argv) {
   g_free(hosts_s);
   g_free(name);
   g_free(rel_url);
+  skim_hd_update_stopped(&uenv);
+  if (exec_new && uenv.appimage) { skim_hd_update_exec(uenv.appimage, argv); }
+  g_free(ustate);
+  g_free(cfg_abs);
+  g_free(ubase);
   g_free(config);
   g_free(state);
+  g_free(apache);
   return 0;
 }

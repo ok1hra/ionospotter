@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# sign-release.sh — sign a release's AppImage with the release key and attach
-# the .minisig (README "Making a release", step 5). Run it after CI attached
-# its AppImage to the release.
+# sign-release.sh — sign a release's AppImages with the release key and attach
+# their .minisig (README "Making a release", step 5): ionospotter's and, when
+# the release has it, ionospotter-server's (docs/SERVER.md) — one key and one
+# password for both. Run it after CI attached the AppImages to the release.
 #
 #   tools/sign-release.sh [X.Y.Z]        default: the version in meson.build
 #     --paste      the key pasted too, never read from the clipboard
@@ -40,14 +41,14 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$VER" ] || VER=$(sed -n "s/^ *version *: *'\([0-9.]*\)'.*/\1/p" meson.build | head -1)
 TAG=v$VER
-ASSET=ionospotter-$VER-x86_64.AppImage
+ASSETS="ionospotter-$VER-x86_64.AppImage ionospotter-server-$VER-x86_64.AppImage"
 for c in gh minisign sha256sum; do
   command -v "$c" >/dev/null || { echo "$c is not installed" >&2; exit 1; }
 done
 [ -f "$PUB" ] || { echo "no public key $PUB" >&2; exit 1; }
 
 die() { echo "$*" >&2; exit 1; }
-echo "release $TAG of $REPO, $ASSET"
+echo "release $TAG of $REPO"
 
 # 1. the release as the updater will see it: published, CI done, the asset there
 read -r draft pre < <(gh release view "$TAG" -R "$REPO" --json isDraft,isPrerelease \
@@ -61,27 +62,36 @@ case "$run" in
   completed*) die "CI for $TAG ended \"${run#completed }\" — not signed" ;;
   *) die "CI for $TAG still runs ($run): it replaces the AppImage at its end — sign after it" ;;
 esac
-digest=$(gh api "repos/$REPO/releases/tags/$TAG" -q ".assets[] | select(.name == \"$ASSET\") | .digest // \"\"")
-[ -n "$digest" ] || die "$TAG has no $ASSET (or GitHub gives no digest for it)"
-
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
-# 2. a valid signature there already?
-if gh release download "$TAG" -R "$REPO" -p "$ASSET.minisig" -D "$W" 2>/dev/null; then
-  gh release download "$TAG" -R "$REPO" -p "$ASSET" -D "$W"
-  if minisign -Vm "$W/$ASSET" -p "$PUB" -x "$W/$ASSET.minisig" >/dev/null 2>&1; then
-    [ "$FORCE" = 1 ] || { echo "$ASSET.minisig is there and valid — nothing to do (--force signs again)"; exit 0; }
-  else
-    echo "$ASSET.minisig is there but does NOT verify — signing again"
+# 2. each AppImage: there (the server's may be missing from an older
+# release), its download matching GitHub's digest, a valid signature already?
+TODO=
+for ASSET in $ASSETS; do
+  digest=$(gh api "repos/$REPO/releases/tags/$TAG" -q ".assets[] | select(.name == \"$ASSET\") | .digest // \"\"")
+  if [ -z "$digest" ]; then
+    case "$ASSET" in
+      ionospotter-server-*) echo "note: $TAG has no $ASSET — the station's alone"; continue ;;
+      *) die "$TAG has no $ASSET (or GitHub gives no digest for it)" ;;
+    esac
   fi
-  rm -f "$W/$ASSET.minisig"
-else
   gh release download "$TAG" -R "$REPO" -p "$ASSET" -D "$W"
-fi
-got=sha256:$(sha256sum "$W/$ASSET" | cut -d' ' -f1)
-[ "$got" = "$digest" ] || die "the download's $got is not the release's $digest"
-echo "downloaded, $digest"
+  got=sha256:$(sha256sum "$W/$ASSET" | cut -d' ' -f1)
+  [ "$got" = "$digest" ] || die "the download's $got is not the release's $digest ($ASSET)"
+  if gh release download "$TAG" -R "$REPO" -p "$ASSET.minisig" -D "$W" 2>/dev/null; then
+    if minisign -Vm "$W/$ASSET" -p "$PUB" -x "$W/$ASSET.minisig" >/dev/null 2>&1 && [ "$FORCE" = 0 ]; then
+      echo "$ASSET.minisig is there and valid (--force signs again)"
+      rm -f "$W/$ASSET.minisig"
+      continue
+    fi
+    echo "$ASSET.minisig is there but does NOT verify (or --force) — signing again"
+    rm -f "$W/$ASSET.minisig"
+  fi
+  echo "$ASSET downloaded, $digest"
+  TODO="$TODO $ASSET"
+done
+[ -n "$TODO" ] || { echo "nothing to sign"; exit 0; }
 
 # 3. the secret key (the clipboard, else pasted), then its password (pasted)
 CLIP=
@@ -179,19 +189,24 @@ if [ "$ASK" = 0 ]; then
 fi
 
 # 4. sign, check, upload — the key and the password reach minisign through pipes
-if [ "$ASK" = 1 ]; then
-  minisign -Sm "$W/$ASSET" -s <(printf '%s\n' "$KEY") || die "minisign did not sign"
-else
-  minisign -Sm "$W/$ASSET" -s <(printf '%s\n' "$KEY") < <(printf '%s\n' "$PW") >/dev/null 2>"$W/err" \
-    || die "minisign did not sign: $(tr -s '\n' ' ' <"$W/err")"
-fi
+for ASSET in $TODO; do
+  if [ "$ASK" = 1 ]; then
+    minisign -Sm "$W/$ASSET" -s <(printf '%s\n' "$KEY") || die "minisign did not sign $ASSET"
+  else
+    minisign -Sm "$W/$ASSET" -s <(printf '%s\n' "$KEY") < <(printf '%s\n' "$PW") >/dev/null 2>"$W/err" \
+      || die "minisign did not sign $ASSET: $(tr -s '\n' ' ' <"$W/err")"
+  fi
+  out=$(minisign -Vm "$W/$ASSET" -p "$PUB" -x "$W/$ASSET.minisig") || die "the new signature of $ASSET does not verify with $PUB — not uploaded"
+  case "$out" in *"$ASSET"*) ;; *) die "the trusted comment does not name $ASSET (the updater requires it) — not uploaded" ;; esac
+  printf '%s\n' "$out" | sed 's/^/  /'
+done
 KEY= PW=
-out=$(minisign -Vm "$W/$ASSET" -p "$PUB" -x "$W/$ASSET.minisig") || die "the new signature does not verify with $PUB — not uploaded"
-case "$out" in *"$ASSET"*) ;; *) die "the trusted comment does not name $ASSET (the updater requires it) — not uploaded" ;; esac
-printf '%s\n' "$out" | sed 's/^/  /'
 if [ "$DRY" = 1 ]; then
   echo "--dry-run: nothing uploaded"
   exit 0
 fi
-gh release upload "$TAG" -R "$REPO" --clobber "$W/$ASSET.minisig"
-echo "$ASSET.minisig attached to $TAG — the spotters take $VER at their next update hour"
+for ASSET in $TODO; do
+  gh release upload "$TAG" -R "$REPO" --clobber "$W/$ASSET.minisig"
+  echo "$ASSET.minisig attached to $TAG"
+done
+echo "the spotters (and servers) take $VER at their next update hour"

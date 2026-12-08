@@ -181,6 +181,10 @@ static gboolean is_hex64(const char *s) {
 }
 
 gboolean skim_hd_update_parse_release(const char *body, gsize len, SkimHdRelease *r) {
+  return skim_hd_update_parse_release_as(body, len, NULL, r);
+}
+
+gboolean skim_hd_update_parse_release_as(const char *body, gsize len, const char *program, SkimHdRelease *r) {
   memset(r, 0, sizeof(*r));
   r->size = -1;
   RelParse *p = g_new0(RelParse, 1);
@@ -190,8 +194,8 @@ gboolean skim_hd_update_parse_release(const char *body, gsize len, SkimHdRelease
   ok = ok && r->tag[0] == 'v' && skim_hd_update_version_ok(r->tag + 1);
   if (ok) {
     g_strlcpy(r->version, r->tag + 1, sizeof(r->version));
-    g_snprintf(r->asset_name, sizeof(r->asset_name), "ionospotter-%s-x86_64.AppImage",
-               r->version);
+    g_snprintf(r->asset_name, sizeof(r->asset_name), "%s-%s-x86_64.AppImage",
+               program && program[0] ? program : "ionospotter", r->version);
     char *sig_name = g_strconcat(r->asset_name, ".minisig", NULL);
     for (guint i = 0; i < p->n; i++) {
       if (strcmp(p->assets[i].name, sig_name) == 0) { g_strlcpy(r->sig_url, p->assets[i].url, sizeof(r->sig_url)); }
@@ -585,7 +589,7 @@ static gboolean preflight(const SkimHdUpdateEnv *e, const char *exe, const char 
     g_free(out);
     return FALSE;
   }
-  char *want = g_strdup_printf("ionospotter %s", version);
+  char *want = g_strdup_printf("%s %s", e->program && e->program[0] ? e->program : "ionospotter", version);
   char *first = g_strndup(out, strcspn(out, "\n"));
   g_strstrip(first);
   const gboolean vok = st == 0 && strcmp(first, want) == 0;
@@ -779,7 +783,7 @@ void skim_hd_update_check(const SkimHdUpdateEnv *e, gboolean force, gboolean dow
   GError *err = NULL;
   SkimHdRelease r;
   gboolean got = http_get(e, url, TRUE, &g, &err);
-  if (got && !skim_hd_update_parse_release((const char *)g.mem->data, g.mem->len, &r)) {
+  if (got && !skim_hd_update_parse_release_as((const char *)g.mem->data, g.mem->len, e->program, &r)) {
     g_set_error(&err, ERR, 12, "%s: not a release this program can read", url);
     got = FALSE;
   }
@@ -1127,7 +1131,7 @@ typedef struct Flight {
   gatomicrefcount     ref;
   SkimHdUpdater      *u;              /* main thread only; NULL once let go   */
   SkimHdUpdateEnv     env;            /* its own strings, below              */
-  char               *s[7];
+  char               *s[8];
   gboolean            force, download, install_after;
   SkimHdUpdateOutcome out;
   GMutex              lock;
@@ -1137,7 +1141,7 @@ typedef struct Flight {
 
 struct _SkimHdUpdater {
   SkimHdUpdateEnv      env;
-  char                *s[7];          /* the env's strings, owned            */
+  char                *s[8];          /* the env's strings, owned            */
   SkimHdUpdateMode     mode;
   guint                hour;
   SkimHdUpdaterRestart restart;
@@ -1148,11 +1152,12 @@ struct _SkimHdUpdater {
 };
 
 /* env's strings copied into s[] and pointed at. */
-static void env_copy(SkimHdUpdateEnv *dst, char *s[7], const SkimHdUpdateEnv *src) {
+static void env_copy(SkimHdUpdateEnv *dst, char *s[8], const SkimHdUpdateEnv *src) {
   *dst = *src;
-  const char *in[7] = { src->appimage, src->version, src->build, src->config_path,
-                        src->state_path, src->base_url, src->ca_path };
-  for (guint i = 0; i < 7; i++) { s[i] = g_strdup(in[i]); }
+  const char *in[8] = { src->appimage, src->version, src->build, src->config_path,
+                        src->state_path, src->base_url, src->ca_path, src->program };
+  for (guint i = 0; i < 8; i++) { s[i] = g_strdup(in[i]); }
+  dst->program = s[7];
   dst->appimage = s[0];
   dst->version = s[1];
   dst->build = s[2];
@@ -1164,7 +1169,7 @@ static void env_copy(SkimHdUpdateEnv *dst, char *s[7], const SkimHdUpdateEnv *sr
 
 static void flight_unref(Flight *f) {
   if (!g_atomic_ref_count_dec(&f->ref)) { return; }
-  for (guint i = 0; i < 7; i++) { g_free(f->s[i]); }
+  for (guint i = 0; i < 8; i++) { g_free(f->s[i]); }
   g_object_unref(f->env.cancel);
   g_mutex_clear(&f->lock);
   g_cond_clear(&f->landed_cond);
@@ -1380,6 +1385,6 @@ void skim_hd_updater_free(SkimHdUpdater *u) {
     g_mutex_unlock(&f->lock);
     flight_unref(f);
   }
-  for (guint i = 0; i < 7; i++) { g_free(u->s[i]); }
+  for (guint i = 0; i < 8; i++) { g_free(u->s[i]); }
   g_free(u);
 }

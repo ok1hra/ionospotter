@@ -434,6 +434,32 @@ The Log tab shows the program's own log as it runs, newest at the bottom, and th
 
 When the manager enables it (Settings → Spots out → Link), the page can exchange spots with another web application open in the same browser, for example a logger or a rotator page. A link in the header opens that application in its own window; it then receives every spot the page shows, the spot you pick in the DX cluster, and it can tune the waterfall. Only the origins listed in Settings are answered.
 
+## The IonoSpotter Server
+
+An IonoSpotter Server shows the spots of many IonoSpotters as one stream. It is a separate program run by whoever offers it (docs/SERVER.md); this chapter is about joining one and about its page.
+
+### Sending your spots to a server (manager)
+
+Settings → Spots out → **IonoSpotter Server**: tick **send the spots to an IonoSpotter Server**, put the address its manager gives you into **Server address** (`wss://host/up`), optionally a **Name there** — a word or two shown beside your call. Station → Call must be filled in: it is your station's name on the server. In **Where the spots go** the IonoSpotter Server column says which modes go; every mode by default.
+
+Your spotter connects out to the server — no port is opened at home and no public address is needed, it works behind any router or firewall that lets the web through. The line under the tile shows the connection: *connected to …*, how many spots were sent and taken, what waits, and this installation's key. The first connection binds your call to that key; another installation cannot send under your call. After a reinstall (a new key) ask the server's manager to release the binding. Only released versions take part — a development build is refused.
+
+**share this waterfall through the server** lets the server's visitors watch and hear your waterfall: the server passes them your page as a visitor from outside sees it (no Settings, no Log, no machine readings), they need no sign-in here, and your address is never shown to them. **Viewers at once** (advanced) caps how many, **Upload cap** the kbit/s it may send.
+
+### The server's page
+
+The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
+
+Under it the map and the DX cluster work as on a station's own page, with one difference: a station heard by several spotters is one row. **From** names the first; a **+N** after it opens a palette of every station that heard it — the time, frequency, SNR, speed — the loudest first. The From column's filter lists the stations. The speaker appears where a station that heard the spot shares its waterfall: a click lists those stations, the loudest first, and **its waterfall ↗** opens that station's page through the server in a new tab, tuned to the spot.
+
+### Comparing stations
+
+**Compare** in the menu: tick two to eight stations, pick 24 h, 7 days or 30 days, a band and a mode if you like, and **compare**. Each station is counted only while it was decoding that band and mode — a station that was off, paused or elsewhere is not blamed for what it missed. You get a table (could hear, heard, heard alone), a card for each pair (alone / both / alone and the SNR difference on what both heard), the share heard by band and by UTC hour, and the world: a dot for each country, coloured by the station that heard most of its stations, and the continents. The address bar then holds a link to this very comparison.
+
+### The telnet port
+
+The server's telnet port (its manager names it) carries every spot of every station, each under its own call, in the usual cluster format.
+
 ## Troubleshooting
 
 | What you see | What it means | What to do |

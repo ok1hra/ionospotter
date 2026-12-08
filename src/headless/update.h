@@ -81,6 +81,10 @@ typedef struct {
  * use (no tag of the form v<version>); a release without the AppImage
  * asset parses, with asset_url "". */
 gboolean skim_hd_update_parse_release(const char *body, gsize len, SkimHdRelease *r);
+/* … for another program of the same release: its asset is
+ * <program>-<version>-x86_64.AppImage (NULL = "ionospotter"; the IonoSpotter
+ * Server: "ionospotter-server"). */
+gboolean skim_hd_update_parse_release_as(const char *body, gsize len, const char *program, SkimHdRelease *r);
 
 /* What one process knows about itself — the environment of every call. */
 typedef struct {
@@ -95,6 +99,8 @@ typedef struct {
   const char *const *release_keys;  /* minisign public keys a release must be
                                * signed with; NULL = the built-in ones
                                * (release_keys.h) — the gate passes its own    */
+  const char   *program;      /* the asset's and --version's name; NULL =
+                               * "ionospotter" ("ionospotter-server")          */
   GCancellable *cancel;       /* NULL = not cancellable                        */
   gint64      (*now_s)(gpointer user);   /* NULL = the wall clock             */
   gpointer      now_user;

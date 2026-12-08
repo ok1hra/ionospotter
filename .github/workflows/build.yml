@@ -5,7 +5,8 @@
 # it in its container (packaging/appimage/build.sh).
 #
 #   gates     build + every offline gate on the runner
-#   appimage  the AppImage in debian:12 (its gates again, there), smoke-
+#   appimage  the AppImages in debian:12 — ionospotter and ionospotter-server
+#             (docs/SERVER.md), its gates again there — smoke-
 #             tested in a clean debian:12 — with the DeepCW model fetched
 #             from upstream and loaded by the bundled ONNX Runtime — and,
 #             on a tag, attached to the release
@@ -55,13 +56,17 @@ jobs:
       - name: Build (debian:12, podman)
         run: packaging/appimage/build.sh dist
       - name: Smoke test in a clean debian:12
-        run: packaging/appimage/smoke.sh dist/*.AppImage --container --fetch
+        run: packaging/appimage/smoke.sh dist/ionospotter-[0-9]*.AppImage --container --fetch
       - name: Smoke test in a clean debian:13
-        run: packaging/appimage/smoke.sh dist/*.AppImage --container --image debian:13 --fetch
+        run: packaging/appimage/smoke.sh dist/ionospotter-[0-9]*.AppImage --container --image debian:13 --fetch
       - name: Smoke test on the runner (its libraries from the installer)
         run: |
           bash packaging/install.sh --deps-only
-          packaging/appimage/smoke.sh dist/*.AppImage
+          packaging/appimage/smoke.sh dist/ionospotter-[0-9]*.AppImage
+      - name: Smoke test the IonoSpotter Server in a clean debian:12 and debian:13
+        run: |
+          packaging/appimage/smoke-server.sh dist/ionospotter-server-*.AppImage --container
+          packaging/appimage/smoke-server.sh dist/ionospotter-server-*.AppImage --container --image debian:13
       - uses: actions/upload-artifact@v6
         with:
           name: appimage

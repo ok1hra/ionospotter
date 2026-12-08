@@ -81,3 +81,22 @@ if [[ -n $left ]]; then echo "inside.sh: system libraries in the AppDir: $left" 
 echo "inside.sh: bundled: $(cd $A/usr/lib && ls | tr '\n' ' ')"
 LINUXDEPLOY_OUTPUT_VERSION=$VERSION /build/linuxdeploy --appdir $A "${EXCL[@]}" --output appimage
 mv IonoSpotter*-x86_64.AppImage "/out/ionospotter-$VERSION-x86_64.AppImage"
+
+# The IonoSpotter Server (docs/SERVER.md): its own AppImage from the same
+# build — the server and its sandboxed query helper, the same system
+# libraries left out, its own AppRun
+S=/build/AppDirServer
+mkdir -p $S/usr/bin $S/usr/share/doc/ionospotter-server
+cp b/ionospotter-server b/ionospotter-server-q $S/usr/bin/
+cp src/LICENSE src/docs/SERVER.md $S/usr/share/doc/ionospotter-server/
+cp /pkg/ionospotter.svg /build/ionospotter-server.svg
+/build/linuxdeploy --appdir $S "${EXCL[@]}" \
+  -e $S/usr/bin/ionospotter-server \
+  -e $S/usr/bin/ionospotter-server-q \
+  -d /pkg/ionospotter-server.desktop -i /build/ionospotter-server.svg \
+  --custom-apprun /pkg/AppRun-server
+left=$(cd $S/usr/lib 2>/dev/null && shopt -s nullglob && for l in "${SYSTEM_LIBS[@]}"; do for f in $l; do echo "$f"; done; done)
+if [[ -n $left ]]; then echo "inside.sh: system libraries in the server's AppDir: $left" >&2; exit 1; fi
+rm -f IonoSpotter_Server*-x86_64.AppImage
+LINUXDEPLOY_OUTPUT_VERSION=$VERSION /build/linuxdeploy --appdir $S "${EXCL[@]}" --output appimage
+mv IonoSpotter_Server*-x86_64.AppImage "/out/ionospotter-server-$VERSION-x86_64.AppImage"

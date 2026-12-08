@@ -232,6 +232,16 @@ int main(int argc, char **argv) {
           strcmp(r.version, "1.2.3") == 0);
     const char *badtag = "{\"tag_name\":\"nightly\",\"assets\":[]}";
     check("a tag that is no version: refused", !skim_hd_update_parse_release(badtag, strlen(badtag), &r));
+    /* the IonoSpotter Server's asset in the same release (docs/SERVER.md) */
+    const char *two = "{\"tag_name\":\"v1.2.3\",\"assets\":["
+      "{\"name\":\"ionospotter-1.2.3-x86_64.AppImage\",\"browser_download_url\":\"https://x/a\",\"size\":10},"
+      "{\"name\":\"ionospotter-server-1.2.3-x86_64.AppImage\",\"browser_download_url\":\"https://x/s\",\"size\":20},"
+      "{\"name\":\"ionospotter-server-1.2.3-x86_64.AppImage.minisig\",\"browser_download_url\":\"https://x/s.sig\",\"size\":1}]}";
+    check("the server's asset of the same release",
+          skim_hd_update_parse_release_as(two, strlen(two), "ionospotter-server", &r) &&
+          strcmp(r.asset_url, "https://x/s") == 0 && r.size == 20 && strcmp(r.sig_url, "https://x/s.sig") == 0);
+    check("  and the station's still its own",
+          skim_hd_update_parse_release(two, strlen(two), &r) && strcmp(r.asset_url, "https://x/a") == 0 && !r.sig_url[0]);
     const char *html = "<html>rate limited</html>";
     check("an error page: refused", !skim_hd_update_parse_release(html, strlen(html), &r));
   }

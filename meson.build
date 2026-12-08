@@ -1046,7 +1046,8 @@ server_web_res = gnome.compile_resources('ionospotter-server-web',
   c_name : 'skim_srv_web',
 )
 ionospotter_server = executable('ionospotter-server',
-  ['src/server/server_main.c', server_sources, 'src/server/srv_web.c', 'src/server/relay.c', server_web_res],
+  ['src/server/server_main.c', server_sources, 'src/server/srv_web.c', 'src/server/relay.c',
+   'src/headless/update.c', server_web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep, sqlite_dep],
 )

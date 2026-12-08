@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=IonoSpotter Server
+Comment=Every IonoSpotter's spots as one stream: one DX cluster, a comparison, one telnet port, the waterfalls passed through
+Exec=ionospotter-server
+Icon=ionospotter-server
+Terminal=true
+NoDisplay=true
+Categories=Network;HamRadio;

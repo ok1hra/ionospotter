@@ -49,7 +49,8 @@ the update, not a running process. What the server does instead:
 One WebSocket per station, opened by the station (outbound — NAT is fine):
 `wss://<server>/up`, subprotocol `ionospotter-up.1`. Text messages are one
 JSON object each with a type `t`; binary messages are the waterfall relay
-(phase 5: `u32 channel` LE, then the channel's bytes). A text message is at
+(`u32 channel` LE, a kind, then its bytes — "The waterfall through the
+server"). A text message is at
 most 4096 bytes; a longer one closes the socket.
 
 ```
@@ -89,6 +90,38 @@ S → C  {"t":"ack","s":N}
   `later` (the release check could not answer now).
   The client waits a minute after `full` and `later`, an hour after any other (its
   status says why), 5 s → 60 s after a dropped socket.
+
+## Install
+
+The release carries `ionospotter-server-X.Y.Z-x86_64.AppImage` (built in
+the same debian:12 container as the station's, `packaging/appimage/
+inside.sh`; GLib, libsoup, curl, OpenSSL and SQLite are the system's —
+`packaging/install.sh --deps-only`; its own AppRun names what is missing).
+As root:
+
+1. `useradd --system … ionospotter-server`, the AppImage into
+   `/opt/ionospotter-server/ionospotter-server-x86_64.AppImage` owned by
+   that user (the updater swaps it there).
+2. `… --config /etc/ionospotter-server/server.ini` once: the config with its
+   defaults (0644; nothing secret in it), exit 2 — set `[server] host`.
+3. `… --install-service` prints the systemd unit (its own user,
+   `ProtectSystem=strict`, its state in `StateDirectory`, `/opt/
+   ionospotter-server` writable for the updater, `RestartPreventExitStatus=2`)
+   and these steps; `systemctl enable --now ionospotter-server`.
+4. `… --apache-config HOST` prints the vhost: `ProxyPreserveHost On`,
+   `ProxyPass / http://127.0.0.1:8090/ upgrade=websocket` (apache ≥ 2.4.47:
+   the stations' `/up` and the waterfalls' sockets on the same line), TLS
+   from certbot. `a2enmod ssl proxy proxy_http proxy_wstunnel headers`.
+5. The telnet port (7300) open in the firewall if it is wanted.
+
+`[update]` (`mode` off | notify | auto, default auto; `hour_utc` 3) is the
+station's updater (`update.c`, `program = "ionospotter-server"`): the same
+release's `ionospotter-server-X.Y.Z-x86_64.AppImage`, its digest and its
+minisign signature checked, `--version` and `--check-config` run before the
+swap, back to `.prev` after three crashes. `tools/sign-release.sh` signs
+both AppImages of a release with one key and one password. CI
+(`build.yml`) smoke-tests it in clean debian:12 and debian:13
+(`packaging/appimage/smoke-server.sh`).
 
 ## The station's side
 
@@ -134,8 +167,14 @@ since, spots, dropped, what decodes, `spots30` = the entries it spotted in
 ```
 [page]
 locator = JO60               ; the map's centre (4 or 6 characters)
+[telnet]
+port = 7300                  ; every spot of every station; 0 = off
+listen =                     ; empty = every address
 [db]
 keep_days = 365              ; spots.db: the comparison's history
+[update]
+mode = auto                  ; off | notify | auto
+hour_utc = 3
 [log]
 keep_days = 30               ; the visitors' log
 ```
@@ -174,8 +213,8 @@ every station's. The map and the DX cluster are the station page's, the DX
 cluster in its server mode (`Dxc.setServer`): From = the station, on at a
 first look; its filter lists the stations; an entry several stations heard
 carries "+N" — a click opens the palette of each one's time, frequency,
-SNR, WPM and Φ, the loudest first. No speaker yet (the waterfall through
-the server is phase 5).
+SNR, WPM and Φ, the loudest first. The speaker: "The waterfall through
+the server".
 
 Visitors sign in with nothing: each is logged in
 `<state>/access-YYYYMMDD.tsv` (UTC: time, address, method, path, status,

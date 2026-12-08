@@ -30,6 +30,7 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - [Install](#install) · [Updates](#updates)
 - [Run](#run) · [First start](#first-start) · [As a service](#as-a-service) · [DeepCW](#deepcw)
 - [Running it on a public address](#running-it-on-a-public-address)
+- [The IonoSpotter Server](#the-ionospotter-server): many stations as one stream
 - [Reference](#reference): spot archive, callsign filter, data for development, feed gate, tools, files, environment variables
 - [Build](#build) · [Making a release](#making-a-release)
 - [Credits](#credits) · [Licence](#licence)
@@ -70,6 +71,12 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - **Open to the world, safe to run.** Visitors sign in with their call and
   may be limited by seats; Settings need the manager's address and
   password. Releases are signed and update themselves.
+- **Many stations, one stream.** The IonoSpotter Server (a second
+  AppImage, behind apache2 with TLS) gathers every station's spots into one
+  DX cluster and map, compares two or more stations fairly, gives one
+  telnet port with them all and passes each station's waterfall to its
+  visitors — the stations need no public address
+  ([The IonoSpotter Server](#the-ionospotter-server)).
 - **Several PCs, one radio.** A hub passes bands to worker PCs — another
   IonoSpotter that finds the board busy joins as a helper by itself — and
   merges other spotters' feeds into its own.
@@ -441,6 +448,11 @@ Settings and Log stay closed until the password is set once, as above.
   IQ recordings (`[record]`), and `skimmer-compare/`, which scores the feed
   against another spotter with the Reverse Beacon Network as the referee.
 - **The Super Check Partial call list keeps itself current** in the background.
+- **Its spots to an IonoSpotter Server** (`[server]`, Settings → Spots out
+  → IonoSpotter Server; off by default): one connection made from here
+  (`wss://host/up`, no port opened, no public address), [feed] call is the
+  station's name there, the server's waterfall visitors optionally passed
+  through to this page — [The IonoSpotter Server](#the-ionospotter-server).
 - **It turns modes off by itself when it must** — see
   [When IonoSpotter turns a mode off](#when-ionospotter-turns-a-mode-off).
 
@@ -968,6 +980,46 @@ Then forward 443 (and 80, for the certificate) instead of 8074. nginx needs
 - The libraries' fixes: GLib, libsoup, curl, OpenSSL and SQLite come from the system
   — keep it updated (`unattended-upgrades`).
 
+## The IonoSpotter Server
+
+`ionospotter-server` is a program of its own — its own AppImage,
+`ionospotter-server-X.Y.Z-x86_64.AppImage`, in the same release and
+signed with the same key — for a machine with apache2 and a TLS
+certificate. Every IonoSpotter that sends it its spots
+(`[server] enabled`, `url = wss://YOUR.HOST/up`) shows there:
+
+- **one DX cluster and map** — a station heard by several of them once,
+  the others behind a "+N" (each one's time, frequency, SNR); a filter by
+  station; the stations online in the header with a bar each of what it
+  spotted in 30 min;
+- **a comparison** of two to eight stations (24 h, 7 days, 30 days; a band,
+  a mode): who heard which station — each counted only while it was
+  decoding that band and mode — by band, by UTC hour, the SNR difference,
+  and the world by DXCC;
+- **one telnet port** with every spot of every station, each under its own
+  call (as the RBN);
+- **the waterfalls**: a station with `[server] waterfall = true` lets the
+  server's visitors watch and hear it — the speaker by a spot lists the
+  stations that heard it, the loudest first; the server passes the
+  station's own page over the connection the station made.
+
+A station needs no public address and no open port: it connects out (port
+443) and keeps the connection. Only released versions take part; the first
+connection binds a call to that installation's key. The server's visitors
+sign in with nothing; their address and what they did are logged.
+
+Install (as root, Debian 12 or 13): the libraries (`packaging/install.sh
+--deps-only`), then
+
+```sh
+ionospotter-server-X.Y.Z-x86_64.AppImage --install-service   # the unit and the steps
+ionospotter-server-X.Y.Z-x86_64.AppImage --apache-config spots.example.org   # the vhost
+```
+
+Everything else — the protocol, the configuration, the comparison, the
+security: [`docs/SERVER.md`](docs/SERVER.md); the page: the manual's
+[IonoSpotter Server](docs/MANUAL.md#the-ionospotter-server).
+
 ## Reference
 
 ### The spot archive
@@ -1172,8 +1224,10 @@ that are not in git; without them it reports SKIP
    testing by hand.
    CI (`.github/workflows/build.yml`) builds and smoke-tests the AppImage on
    the tag as well and attaches its own build to the release.
-5. Sign the file the release finally holds (after CI, which replaces the
-   asset with its own build) — with the release key: minisign's password on
+   CI builds `ionospotter-server-X.Y.Z-x86_64.AppImage` beside it (the same
+   container, `packaging/appimage/smoke-server.sh`) and attaches both.
+5. Sign the files the release finally holds (after CI, which replaces the
+   assets with its own build; both AppImages, one key) — with the release key: minisign's password on
    it, never on GitHub or CI, never readable by the user an IonoSpotter
    runs as. `tools/sign-release.sh` does all of it: it refuses while CI
    still runs, checks the download against the release's sha256, takes the

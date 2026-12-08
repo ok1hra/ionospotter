@@ -82,3 +82,4 @@ extra=()
 "$CT" run --rm "${vols[@]}" "${extra[@]}" -e VERSION="$VERSION" -e BUILD_SUFFIX="${VERSION#"$BASE_VERSION"}" \
   "$IMAGE" bash /pkg/inside.sh
 echo "appimage: $OUT/ionospotter-$VERSION-x86_64.AppImage"
+echo "appimage: $OUT/ionospotter-server-$VERSION-x86_64.AppImage"
