@@ -138,6 +138,18 @@ locator = JO60               ; the map's centre (4 or 6 characters)
 keep_days = 30               ; the visitors' log
 ```
 
+## Telnet
+
+`telnet.c`, `[telnet] port` (7300; 0 = off), `listen` (empty = every
+address) — straight, not through apache (a logger speaks plain telnet).
+Every spot of every station as the RBN gives them (Dan, 2026-12-08: not
+merged), each under its station, in the station feed's dialect:
+`DX de OK1HRA-#:   7046.5  OK1MCK       CW    31 dB  25 WPM  CQ      1154Z`,
+the digital modes `FT8  -12 dB  CQ` (`DE` when the message does not start
+with CQ). A station heard not calling CQ never goes out. Limits: 256
+clients, 8 an address, a call within 60 s, a line at most 512 bytes, a
+client that cannot take a line dropped; `bye` / `quit`, the rest ignored.
+
 ## One station, many spotters
 
 `merge.c`: a spot joins the entry of the same call, band and mode while its
@@ -186,4 +198,5 @@ shows no address. Every answer: `Content-Security-Policy` (self only,
   `server-mock` (both programs: ionospotter on the mock source → a running
   server; needs `minisign`, else skipped), `server-merge` (entries:
   within / beyond the frequency and the time, the digital 50 Hz, the counts,
-  expiry), `config` ([server]).
+  expiry), `server-telnet` (the dialect, every station's line, not-CQ
+  never, a bad call asked again, 8 an address), `config` ([server]).

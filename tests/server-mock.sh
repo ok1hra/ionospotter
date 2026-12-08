@@ -34,6 +34,7 @@ minisign -S -W -s "$T/k.key" -m "$T/ionospotter-$V-x86_64.AppImage" -x "$T/rel/$
 PUB=$(sed -n 2p "$T/k.pub")
 
 SP=$((31000 + RANDOM % 4000))
+TP=$((SP + 4000))
 FEED=$((20000 + RANDOM % 5000))
 HTTP=$((25000 + RANDOM % 5000))
 cat > "$T/server.ini" <<EOF
@@ -44,6 +45,9 @@ name=gate server
 [clients]
 release_url=file://$T/rel/{v}.minisig
 release_keys=$PUB
+[telnet]
+listen=127.0.0.1
+port=$TP
 EOF
 "$SRV" --config "$T/server.ini" --state "$T/srv-state" > "$T/srv.log" 2>&1 &
 PIDS+=($!)
@@ -72,6 +76,9 @@ export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DISCOVERY_PORT=$((35000 + RANDOM % 
 "$HL" --config "$T/headless.ini" > "$T/hl.log" 2>&1 &
 PIDS+=($!)
 
+# the telnet port: logged in before the spots come
+for _ in $(seq 50); do { exec 3<>/dev/tcp/127.0.0.1/$TP; } 2>/dev/null && break; sleep 0.2; done
+printf 'OK9LOG\r\n' >&3
 online=1 spot=1
 end=$((SECONDS + 120))
 while ((SECONDS < end)); do
@@ -94,6 +101,13 @@ s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
 check "the station's status: connected" $?
 [[ $(cat "$T/srv-state/clients.tsv" 2>/dev/null) == *OK1GAT* ]]
 check "the server bound OK1GAT to its key" $?
+tline=
+end=$((SECONDS + 20))
+while ((SECONDS < end)) && IFS= read -r -t 5 l <&3; do
+  [[ $l == *"DX de OK1GAT-#:"*OK1MCK* ]] && { tline=$l; break; }
+done
+[[ -n $tline ]]
+check "the telnet port: the spot under the station ($tline)" $?
 
 if ((fails)); then
   echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10

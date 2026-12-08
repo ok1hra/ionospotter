@@ -1033,6 +1033,7 @@ server_sources = files(
   'src/server/releases.c',          # is a version a signed release?
   'src/server/up_srv.c',            # /up: the stations' uplink
   'src/server/merge.c',             # the stations' spots as one stream
+  'src/server/telnet.c',            # every station's spots on one telnet port
   'src/headless/uplink_proto.c',
   'src/headless/minisign.c',
   'src/engine/callsign.c',
@@ -1066,6 +1067,14 @@ ionospotter_server_merge_test = executable('ionospotter-server-merge-test',
   dependencies : [glib_dep, m_dep],
 )
 test('server-merge', ionospotter_server_merge_test, timeout : 30)
+
+# The telnet port: every spot under its station, not-CQ never, the limits.
+ionospotter_server_telnet_test = executable('ionospotter-server-telnet-test',
+  ['src/server_telnet_test.c', 'src/server/telnet.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, gio_dep, m_dep],
+)
+test('server-telnet', ionospotter_server_telnet_test, timeout : 60)
 
 # Headless gate: the whole ionospotter on the mock source (no radio) —
 # config, two bands, telnet spot, /status.json, SIGTERM, a refused config.

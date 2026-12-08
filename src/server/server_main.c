@@ -12,6 +12,7 @@
 #include "clients.h"
 #include "merge.h"
 #include "srv_web.h"
+#include "telnet.h"
 #include "releases.h"
 #include "up_srv.h"
 
@@ -39,6 +40,12 @@ static const char DEFAULT_INI[] =
   "max = 500\n"
   "spots_per_min = 600\n"
   "\n"
+  "[telnet]\n"
+  "# every station's every spot, each under its own call (as the RBN): the\n"
+  "# port loggers connect to — straight, not through apache; 0 = off\n"
+  "port = 7300\n"
+  "#listen = 0.0.0.0\n"
+  "\n"
   "[page]\n"
   "# the map's centre: a locator (4 or 6 characters); empty = JN18\n"
   "locator =\n"
@@ -55,6 +62,7 @@ typedef struct {
   SkimSrvUp *up;
   SkimSrvMerge *merge;
   SkimSrvWeb *web;
+  SkimSrvTelnet *telnet;
   char *name;
   char loc[8];                  /* [page] locator: the map's centre            */
 } Srv;
@@ -62,6 +70,7 @@ typedef struct {
 static void on_spot(const SkimSrvStation *st, const SkimUpSpot *s, const char *band, gpointer user) {
   Srv *v = user;
   skim_srv_merge_add(v->merge, st->call, s, band);
+  skim_srv_telnet_spot(v->telnet, st->call, s);    /* every spot, each under its station */
 }
 
 static gboolean minute(gpointer data) {
@@ -247,6 +256,25 @@ int main(int argc, char **argv) {
   v.web = skim_srv_web_new(v.srv, state, keep > 0 ? (guint)keep : 30);
   soup_server_add_handler(v.srv, "/api", on_api, &v, NULL);
   g_timeout_add_seconds(60, minute, &v);
+  {
+    GError *te = NULL;
+    const gboolean has = g_key_file_has_key(kf, "telnet", "port", NULL);
+    const gint tport = has ? g_key_file_get_integer(kf, "telnet", "port", NULL) : 7300;
+    char *tl = g_key_file_get_string(kf, "telnet", "listen", NULL);
+    if (tport < 0 || tport > 65535) {
+      g_printerr("%s: [telnet] port: 0 (off) to 65535\n", config);
+      return 2;
+    }
+    if (tport > 0) {
+      v.telnet = skim_srv_telnet_new(tl ? g_strstrip(tl) : NULL, (guint16)tport, v.name, &te);
+      if (!v.telnet) {
+        g_printerr("[telnet] port %d: %s\n", tport, te->message);
+        return 2;
+      }
+      g_message("telnet: every station's spots on port %u", skim_srv_telnet_port(v.telnet));
+    }
+    g_free(tl);
+  }
   GSocketAddress *sa = g_inet_socket_address_new(la, (guint16)lport);
   if (!soup_server_listen(v.srv, sa, 0, &e)) {
     g_printerr("listen %s:%u: %s\n", lhost, lport, e->message);
@@ -264,6 +292,7 @@ int main(int argc, char **argv) {
   g_object_unref(v.srv);
   skim_srv_releases_free(v.releases);
   skim_srv_clients_free(v.clients);
+  skim_srv_telnet_free(v.telnet);
   skim_srv_web_free(v.web);
   skim_srv_merge_free(v.merge);
   g_free(v.name);
