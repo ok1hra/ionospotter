@@ -238,21 +238,21 @@ int main(void) {
    * slower machine: CI's container), so what arrives can have gaps of its
    * own — whole blocks, in order, never an overlap */
   const guint64 queued = 3000ull * 4800 - dropped;
-  guint64 expect = 128, got = 0;
+  guint64 expect = 128, taken = 0;
   gboolean ordered = TRUE;
-  while (got < queued && read_frame(w, &f)) {
+  while (taken < queued && read_frame(w, &f)) {
     ordered = ordered && f.seq >= expect && (f.seq - expect) % 4800 == 0;
     expect = f.seq + f.frames;
-    got += f.frames;
+    taken += f.frames;
     g_free(f.v);
   }
   skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500);
   const gboolean more = read_frame(w, &f);
   check("… the queued ones arrive in order, the next one's seq shows the gap",
-        ordered && got == queued && more && f.seq == 128 + 3000ull * 4800);
-  if (!(ordered && got == queued && more && f.seq == 128 + 3000ull * 4800)) {
-    printf("       ordered %d, got %" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT ", more %d, seq %" G_GUINT64_FORMAT "\n",
-           ordered, got, queued, more, more ? f.seq : 0);
+        ordered && taken == queued && more && f.seq == 128 + 3000ull * 4800);
+  if (!(ordered && taken == queued && more && f.seq == 128 + 3000ull * 4800)) {
+    printf("       ordered %d, taken %" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT ", more %d, seq %" G_GUINT64_FORMAT "\n",
+           ordered, taken, queued, more, more ? f.seq : 0);
   }
   if (more) { g_free(f.v); }
 
