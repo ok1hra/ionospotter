@@ -519,7 +519,7 @@ const Dxc = (() => {
       const fast = e.target.closest('.dxc-fast');
       if (fast) {                                      // Fast RX in its own window (rx.html)
         const u = new URLSearchParams({ hz: Math.round(Number(fast.dataset.khz) * 1000), mode: fast.dataset.mode.toLowerCase(), call: fast.dataset.call });
-        window.open(`rx.html?${u}`, 'ionofastrx');
+        window.open(`rx.html?${u}`, 'ionofastrx', 'popup,width=600,height=520,left=40,top=40,menubar=no,location=no,status=no,toolbar=no');   // a popup of its own (Dan, 2026-12-08)
         picked(fast.closest('tr'));
         return;
       }

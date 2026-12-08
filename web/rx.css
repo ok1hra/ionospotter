@@ -1,37 +1,72 @@
-/* rx.html — Fast RX: the look of the page (app.css) on one screen */
-body.rx { min-height: 100vh; }
-.rx-head { justify-content: space-between; align-items: center; }
-.rx-state { color: var(--mut); font-size: 14px; letter-spacing: .03em; }
-.rx-state.bad { color: var(--warn); }
-.rx-main { max-width: 1000px; margin: 0 auto; padding: 14px 18px 30px; display: grid; gap: 14px; }
-.rx-main section { border-top: 1px solid var(--ln); padding-top: 10px; }
-.rx-main section:first-child { border-top: 0; }
-.rx-freq { font-size: 46px; font-weight: 700; letter-spacing: .04em; color: var(--hot); cursor: ns-resize;
-  font-variant-numeric: tabular-nums; outline: none; width: max-content; }
+/* rx.html — Fast RX: the look of the page (app.css), as small as it goes —
+ * a popup of its own (Dan, 2026-12-08: "co nejmenší") */
+body.rx { margin: 0; min-height: 0; font-size: 13px; }
+.rx-main { padding: 6px 8px 8px; display: grid; gap: 5px; max-width: 760px; }
+.rx-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rx-lbl { color: var(--mut); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.rx-num { font-variant-numeric: tabular-nums; color: var(--fg); display: inline-block; }
+.rx-main select, .rx-main button { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel);
+  border: 1px solid var(--ln2); padding: 2px 7px; cursor: pointer; }
+.rx-main .seg button { font-size: 12px; padding: 2px 7px; }
+.rx-main .seg button.on { color: var(--hot-ink); background: var(--hot); border-color: var(--hot); }
+
+/* the frequency, the sound and ⚙ on one line */
+.rx-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; position: relative; }
+.rx-fbox { display: flex; align-items: baseline; gap: 10px; flex: 1 1 auto; min-width: 0; }
+.rx-freq { font-size: 30px; font-weight: 700; letter-spacing: .03em; color: var(--hot); cursor: ns-resize; line-height: 1.05;
+  font-variant-numeric: tabular-nums; outline: none; white-space: nowrap; }
 .rx-freq:focus-visible { outline: 1px dashed var(--ln2); }
-.rx-freq-in { font: inherit; font-size: 38px; width: 9em; background: var(--well); color: var(--fg); border: 1px solid var(--ln2); }
-.rx-call { color: var(--cq); font-size: 18px; letter-spacing: .06em; min-height: 1em; }
-.rx-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
-.rx-lbl { color: var(--mut); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
-.rx-num { font-variant-numeric: tabular-nums; color: var(--fg); min-width: 4.2em; display: inline-block; }
-.rx-big { font-size: 26px; font-weight: 700; color: var(--hot); min-width: 0; }
-.rx-main select, .rx-main button { font: inherit; font-size: 14px; color: var(--fg); background: var(--panel);
-  border: 1px solid var(--ln2); padding: 3px 8px; cursor: pointer; }
-.rx-main .seg button { font-size: 13px; }
-.rx-listen { border-color: var(--hot) !important; color: var(--hot) !important; }
-.rx-spec canvas { width: 100%; height: 150px; display: block; background: var(--well); cursor: crosshair; }
-.rx-meters { display: grid; gap: 10px; }
-.rx-smeter { display: flex; align-items: center; gap: 10px; }
-.rx-bar { flex: 0 1 360px; height: 10px; background: var(--well); border: 1px solid var(--ln); }
+.rx-freq-in { font: inherit; font-size: 26px; width: 7.5em; background: var(--well); color: var(--fg); border: 1px solid var(--ln2); }
+.rx-call { color: var(--cq); font-size: 16px; letter-spacing: .06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rx-tools { display: flex; align-items: center; gap: 6px; }
+.rx-tools input[type=range] { width: 90px; }
+.rx-listen { min-width: 34px; border-color: var(--hot) !important; color: var(--hot) !important; font-size: 15px !important; }
+.rx-listen.ask { animation: rx-pulse 1.1s ease-in-out infinite; color: var(--hot-ink) !important; background: var(--hot) !important; }
+@keyframes rx-pulse { 50% { box-shadow: 0 0 0 5px rgba(57,217,138,.25); } }
+.rx-gear { font-size: 15px !important; padding: 1px 6px !important; }
+.rx-gear.on { border-color: var(--hot) !important; color: var(--hot) !important; }
+.rx-set { position: absolute; right: 0; top: 100%; z-index: 30; display: grid; gap: 6px; padding: 8px 10px;
+  background: var(--deep); border: 1px solid var(--ln2); box-shadow: 0 8px 24px rgba(0,0,0,.5); color: var(--mut); }
+.rx-set[hidden] { display: none; }
+.rx-set label { display: flex; align-items: center; gap: 6px; }
+.rx-set input[type=range] { width: 140px; }
+.rx-lat-parts { font-size: 11px; color: var(--faint); max-width: 260px; }
+
+/* the spectrum and the short waterfall under it */
+.rx-spec { display: grid; }
+.rx-spec canvas { width: 100%; display: block; background: var(--well); cursor: crosshair; }
+#rx-spec { height: 84px; }
+#rx-wf { height: 56px; image-rendering: pixelated; }
+
+/* two S-meters, an antenna each, and the phasing's numbers */
+.rx-meters { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.rx-sm { display: grid; grid-template-columns: auto minmax(120px, 220px) 4.6em; gap: 3px 6px; align-items: center; flex: 1 1 280px; }
+.rx-sn { color: var(--mut); font-size: 11px; letter-spacing: .06em; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rx-bar { position: relative; height: 9px; background: var(--well); border: 1px solid var(--ln); }
 .rx-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--hot), var(--warn) 70%, var(--bad)); }
-.rx-phase, .rx-fixed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.rx-hint { color: var(--faint); font-size: 12px; }
-.rx-ant { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
-.rx-tab { border-collapse: collapse; font-size: 14px; }
-.rx-tab th { color: var(--mut); font-weight: 400; font-size: 12px; letter-spacing: .1em; text-align: right; padding: 2px 10px; }
-.rx-tab td { padding: 2px 10px; text-align: right; font-variant-numeric: tabular-nums; }
-.rx-tab td:first-child { text-align: left; color: var(--mut); }
-.rx-lat { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
-.rx-lat-parts { color: var(--mut); font-size: 13px; }
-.rx-note { flex-basis: 100%; color: var(--warn); font-size: 13px; }
-@media (max-width: 560px) { .rx-freq { font-size: 34px; } }
+.rx-bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 2px #000; }
+.rx-ant { display: flex; gap: 8px; align-items: center; }
+.rx-vals { display: grid; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rx-k { color: var(--mut); font-size: 11px; letter-spacing: .08em; }
+.rx-x { color: var(--faint); font-size: 11px; }
+.rx-v { color: var(--cq); font-weight: 700; }
+.rx-v.good { color: var(--hot); }
+.rx-v.poor { color: var(--warn); }
+.rx-big { font-size: 15px; }
+
+.rx-dec { gap: 4px 10px; }
+.rx-lat { margin-left: auto; }
+#rx-lat-total { color: var(--hot); font-weight: 700; }
+.rx-state { color: var(--mut); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.rx-state.bad { color: var(--warn); }
+.rx-note { color: var(--warn); font-size: 12px; }
+.rx-note:empty { display: none; }
+
+/* the decoders' palettes (cw-, rtty-, jtty-palette.js) in the page, one
+ * under another — not floating: their own place() and drag write inline
+ * styles, which these override */
+.rx-pals { display: grid; gap: 5px; }
+.rx-pals .rtty-pal, .rx-pals .ft8-pal { position: relative !important; left: auto !important; top: auto !important;
+  width: auto !important; height: 210px !important; min-width: 0; min-height: 0; resize: none; box-shadow: none; z-index: 1; }
+.rx-pals .rp-head, .rx-pals .fp-head { cursor: default; }
+@media (max-width: 480px) { .rx-freq { font-size: 24px; } }

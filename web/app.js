@@ -6121,3 +6121,13 @@ on('#wz-find', 'click', async () => {
     list.onclick = (e) => { const b = e.target.closest('.radio-row'); if (b) pick(b.dataset.host); };
   } catch (e) { msg.textContent = e.message; }
 });
+
+// Fast RX opens as a popup of its own, as small as the page (Dan, 2026-12-08:
+// "at se přijímač otevře v novém panelu", as IP-rotator's DXC); dxc.js's ⚡ the same
+{
+  const fx = document.querySelector('#nav-fastrx');
+  if (fx) fx.addEventListener('click', (e) => {
+    e.preventDefault();
+    window.open(fx.href, 'ionofastrx', 'popup,width=600,height=520,left=40,top=40,menubar=no,location=no,status=no,toolbar=no');
+  });
+}

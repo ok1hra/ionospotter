@@ -160,8 +160,50 @@ ratio (±0.5 %) holds the buffer there, Butterworth 4 for CW (no ringing on
 the keying), Chebyshev I 8 (0.5 dB) for SSB and AM (the other sideband 70 dB
 down, 40 dB 450 Hz past the edge), an AGC without look-ahead, the S-meter
 before it. Without a secure context (http:// on a LAN address) no
-AudioWorklet: a ScriptProcessor of 512 frames, ~11 ms more, said on the
-page.
+AudioWorklet: a ScriptProcessor of 256 frames on the page's thread, said on
+the page.
+
+### The page's shape (2026-12-08, Dan's round)
+
+A popup of its own (`window.open`, `popup,width=600`; it resizes its height
+to the page as palettes open and close), as small as it goes: the frequency,
+▶ and the volume on one line, pitch and step under ⚙; a 12 kHz spectrum and
+a short waterfall under it from one 1024-point FFT every 80 ms (only on new
+samples, never while the window is hidden); an S-meter per antenna — y's
+own level (the DSP's, or the FFT's passband power before the sound runs)
+plus the board's `pa − py` / `pb − py`, the white mark at `snr_y − snr_x`
+over it; Φ coloured by whether it pays. The sound starts at load; a browser
+that holds the AudioContext suspended is resumed by the first pointer or key
+in the window. The decoder palettes are the waterfall's own (`cw-palette.js`,
+`rtty-palette.js`, `jtty-palette.js`), docked: `rx.js` gives them a `Wf`
+stand-in and, while CW or RTTY is open, the IQ as the waterfall's audio (a
+complex Butterworth 4 at ± 650 Hz, + 600 Hz, the real part, 12 → 8 kHz,
+a slow AGC) on the page's thread. JTTY is the server's (`/api/jtty`), the
+dial near the frequency; no browser JTTY decoder exists.
+
+### The delay seen on the page (hra3, 2026-12-08)
+
+Dan read 180 ms on Fast RX against 200 on the waterfall, Fast RX sometimes
+slower. Two causes:
+
+- **A fork every 10 s.** `rp_manage` asked the agent for its status over
+  ssh every 10 s, started by GSubprocess — a fork of the whole ~2.6 GB
+  process, which stands every thread ~100 ms (helper_run.c). Measured from a
+  client on the LAN: packets 1 ms apart, but a 102–111 ms gap exactly every
+  10 s, the pongs on the same socket held as long; the jitter buffer's
+  99th-percentile target then sat at 35–100 ms, plus 5 ms an under-run (up
+  to 60, back at 0.5 ms a second). `rp_manage` now starts ssh by
+  clone(CLONE_VFORK) (`skim_hd_spawn_run`), and the boost is ≤ 30 ms, back
+  at 2 ms a second.
+- **Not the same number.** Fast RX's total included the browser's
+  `outputLatency` (the "sound card"), the waterfall's does not; the page now
+  shows it apart (`N ms + card M`).
+
+On http:// from a LAN address the browser gives no AudioWorklet: the sound
+runs in a ScriptProcessor on the page's thread (256 frames now, 512
+before). HTTPS itself costs nothing measurable on a LAN — it is the secure
+context that matters: https://, http://localhost, or the address added to
+Chrome's "Insecure origins treated as secure".
 
 ## Not done yet
 

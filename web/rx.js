@@ -3,10 +3,26 @@
 // with as little delay as the link allows. The socket /ws/fastrx (fastrx.h)
 // brings 12 kHz IQ a millisecond at a time; rx-dsp.js turns it into sound
 // in an AudioWorklet (rx-worklet.js), or in a ScriptProcessor where the page
-// is not a secure context. Opened from the menu or a DX cluster's ⚡:
-// rx.html?hz=&mode=cw|usb|lsb|am|rtty&call=
+// is not a secure context. Opened from the menu or a DX cluster's ⚡ as a
+// popup of its own: rx.html?hz=&mode=cw|usb|lsb|am|rtty|jtty&call=
+//
+// The decoders' palettes are the waterfall's own (cw-palette.js,
+// rtty-palette.js, jtty-palette.js), docked under the meters: CW and RTTY
+// get this receiver's IQ as the waterfall's audio would bring it (8 kHz,
+// the tuned frequency at a 600 Hz tone — decFeed below, on the page's
+// thread, only while one is open); JTTY shows what the spotter decodes on
+// the dial near the frequency. `Wf` is what they ask the waterfall for.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
+
+/* the globals the palettes read (app.js has them on the main page) */
+let status = null;                                    // status.json: [rtty_palette], jtty dials
+let Wf = null;                                        // the palettes' waterfall: rx.js's stand-in
+function fmtKhz(khz, d = 1, sep = ' ') {
+  if (khz === undefined || khz === null || !Number.isFinite(Number(khz))) return '–';
+  const [i, f] = (d === null ? String(Number(khz)) : Number(khz).toFixed(d)).split('.');
+  return `${i.replace(/\B(?=(\d{3})+(?!\d))/g, sep)}${f !== undefined ? `.${f}` : ''}`;
+}
 
 (() => {
   const $ = (s) => document.querySelector(s);
@@ -21,18 +37,22 @@
   const SSB_LO = 150;                  // the passband from 150 Hz off the dial (Dan: 150 Hz – 3 kHz)
   const BOARD_MS = 4.6;                // the FPGA's filters 3.6 + a datagram's 1 ms (FASTRX.md)
   const RESAMPLER_MS = 0.7;
+  const RTTY_MARK = 85;                // an RTTY spot's frequency is its mark; the palettes tune the centre
   const st = {
     hz: Math.round(Number(q.get('hz')) || 7030000),
     mode: 'cw', bw: 250, pitch: 600, ph: 'gain', g: 0, p: 0, vol: 0.6,
     rx: null, ws: null, ctx: null, node: null, sp: null, dsp: null, stats: null, meters: null,
     rtt: null, ant: ['IN1', 'IN2'], quick: null, lastSend: 0, sendT: 0, err: null,
-    arr: [], samples: 0, t0: null,
+    arr: [], samples: 0, t0: null, level: null, levelAt: 0,
   };
-  // the mode a link asks for; RTTY = LSB with the mark at 2125 Hz
+  // what a link asks for: RTTY = CW-style listening on the pair's centre
+  // (mark − 85, its tones at the pitch ± 85) with the RTTY palette; JTTY = USB
+  let want = null;
   {
     const m = (q.get('mode') || '').toLowerCase();
-    if (m === 'rtty') { st.mode = 'lsb'; st.hz += 2125; st.bw = 1800; }
-    else if (BW[m]) { st.mode = m; st.bw = BW0[m]; }
+    if (m === 'rtty') { st.mode = 'cw'; st.hz -= RTTY_MARK; st.bw = 500; want = 'rtty'; }
+    else if (m === 'jtty') { st.mode = 'usb'; st.bw = BW0.usb; want = 'jtty'; }
+    else if (BW[m]) { st.mode = m; st.bw = BW0[m]; if (m === 'cw') want = 'cw'; }
     if (q.get('call')) $('#rx-call').textContent = q.get('call');
   }
   try {
@@ -77,6 +97,13 @@
     if (wait <= 0) tuneNow(); else st.sendT = setTimeout(tuneNow, wait);
     showFreq();
   }
+  // the user moved the frequency: the palettes hear another station
+  function userTune() {
+    tune();
+    decFeed.reset();
+    if (typeof CwPal !== 'undefined' && CwPal.isOpen()) CwPal.tuned();
+    if (typeof RttyPal !== 'undefined' && RttyPal.isOpen()) RttyPal.tuned();
+  }
   function dspMode() {
     const m = { t: 'mode', mode: st.mode, bw: st.bw, pitch: st.pitch, lo: SSB_LO };
     if (st.node) st.node.port.postMessage(m);
@@ -96,7 +123,7 @@
     const s = step();
     st.hz = Math.round((st.hz + n * s) / s) * s;
     st.hz = Math.max(100000, Math.min(61440000, st.hz));
-    tune();
+    userTune();
   }
   $('#rx-freq').addEventListener('wheel', (e) => { e.preventDefault(); nudge((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 10 : 1)); }, { passive: false });
   $('#rx-freq').addEventListener('click', () => {
@@ -111,27 +138,28 @@
     if (e.key === 'Enter' || e.key === 'Escape') {
       if (e.key === 'Enter') {
         const v = Number(e.target.value.replace(/\s/g, '').replace(',', '.'));
-        if (v > 100 && v < 61440) { st.hz = Math.round(v * 1000); tune(); }
+        if (v > 100 && v < 61440) { st.hz = Math.round(v * 1000); userTune(); }
       }
       e.target.hidden = true;
       $('#rx-freq').hidden = false;
     }
   });
+  const typing = (e) => e.target.tagName === 'INPUT' && e.target.type === 'text' || e.target.tagName === 'TEXTAREA';
   document.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+    if (typing(e)) return;
     if (e.key === 'ArrowRight') { nudge(1); e.preventDefault(); }
     else if (e.key === 'ArrowLeft') { nudge(-1); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { nudge(10); e.preventDefault(); }
     else if (e.key === 'ArrowDown') { nudge(-10); e.preventDefault(); }
-    else if (e.key === 'PageUp') { st.hz += 1000; tune(); e.preventDefault(); }
-    else if (e.key === 'PageDown') { st.hz -= 1000; tune(); e.preventDefault(); }
+    else if (e.key === 'PageUp') { st.hz += 1000; userTune(); e.preventDefault(); }
+    else if (e.key === 'PageDown') { st.hz -= 1000; userTune(); e.preventDefault(); }
     else if ((e.key === 'a' || e.key === 'b') && !e.repeat && !st.quick) { st.quick = e.key; tuneNow(); showPh(); }
   });
   document.addEventListener('keyup', (e) => {
     if ((e.key === 'a' || e.key === 'b') && st.quick) { st.quick = null; tuneNow(); showPh(); }
   });
 
-  // ---- mode, width, pitch, step, volume ----------------------------------------
+  // ---- mode, width; ⚙: pitch, step ----------------------------------------------
   function fillBw() {
     $('#rx-bw').innerHTML = BW[st.mode].map((b) => `<option value="${b}"${b === st.bw ? ' selected' : ''}>${
       b >= 1000 ? (b / 1000).toFixed(b % 1000 ? 2 : 0).replace(/0$/, '') + ' kHz' : b + ' Hz'}</option>`).join('');
@@ -164,13 +192,25 @@
     if (st.dsp) st.dsp.gain = st.vol;
     keep();
   });
+  $('#rx-gear').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const s = $('#rx-set');
+    s.hidden = !s.hidden;
+    $('#rx-gear').classList.toggle('on', !s.hidden);
+  });
+  document.addEventListener('click', (e) => {
+    const s = $('#rx-set');
+    if (!s.hidden && !e.target.closest('#rx-set')) { s.hidden = true; $('#rx-gear').classList.remove('on'); }
+  });
 
   // ---- phasing ------------------------------------------------------------------
   function showPh() {
     const cur = st.quick || st.ph;
     document.querySelectorAll('#rx-ph button').forEach((b) => b.classList.toggle('on', b.dataset.ph === cur));
+    const was = $('#rx-fixed').hidden;
     $('#rx-fixed').hidden = st.ph !== 'fixed';
-    $('#rx-g-lbl').textContent = cur === 'null' ? 'the passband\'s power taken off' : 'Φ over the better antenna';
+    if (was !== $('#rx-fixed').hidden) fitWindow();
+    $('#rx-g-lbl').textContent = cur === 'null' ? 'taken off' : 'Φ';
   }
   $('#rx-ph').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -199,12 +239,16 @@
   });
 
   // ---- the sound ----------------------------------------------------------------
+  // It starts by itself: the AudioContext at once, and where the browser keeps
+  // it suspended (no click in this window yet), the first click or key here
+  // resumes it — ▶ pulses until then.
   async function startAudio() {
     if (st.ctx) { if (st.ctx.state !== 'running') await st.ctx.resume(); return; }
     let ctx;
     try { ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 }); }
     catch (e) { ctx = new AudioContext({ latencyHint: 'interactive' }); }
     st.ctx = ctx;
+    ctx.onstatechange = listenBtn;
     if (ctx.audioWorklet && window.isSecureContext) {
       await ctx.audioWorklet.addModule('rx-dsp.js');
       await ctx.audioWorklet.addModule('rx-worklet.js');
@@ -213,10 +257,10 @@
       st.node.port.postMessage({ t: 'vol', v: st.vol });
       st.node.connect(ctx.destination);
     } else {
-      // no AudioWorklet (http:// on a LAN address): the page's own thread, 512 frames
+      // no AudioWorklet (http:// on a LAN address): the page's own thread, 256 frames
       st.dsp = new window.RxDsp.Rx(ctx.sampleRate);
       st.dsp.gain = st.vol;
-      st.sp = ctx.createScriptProcessor(512, 0, 1);
+      st.sp = ctx.createScriptProcessor(256, 0, 1);
       let n = 0;
       st.sp.onaudioprocess = (e) => {
         const out = e.outputBuffer.getChannelData(0);
@@ -225,34 +269,52 @@
         if (n >= ctx.sampleRate / 10) { n = 0; const s = st.dsp.stats(); s.level = st.dsp.level(); stats(s); }
       };
       st.sp.connect(ctx.destination);
-      note('this page is not a secure context (http:// on a LAN address), so its sound runs on the page\'s own thread ' +
-           'in blocks of 512 — about 11 ms more delay. Open it as https:// or on localhost for the shortest.');
+      note('http:// on a LAN address is not a secure context: the sound runs on the page\'s own thread (a little more delay, ' +
+           'gaps when the page is busy). The shortest: open the spotter as https://, as http://localhost, or tell the browser ' +
+           'this address is safe (chrome://flags → "Insecure origins treated as secure").');
     }
     dspMode();
     target(20);
-    ctx.onstatechange = listenBtn;
     listenBtn();
   }
   function listenBtn() {
-    $('#rx-listen').textContent = st.ctx && st.ctx.state === 'running' ? '■ Stop' : '▶ Listen';
+    const on = st.ctx && st.ctx.state === 'running';
+    const b = $('#rx-listen');
+    b.textContent = on ? '■' : '▶';
+    b.title = on ? 'the sound off' : 'the sound on';
+    b.classList.toggle('ask', !on && !st.userStopped);
   }
-  $('#rx-listen').addEventListener('click', async () => {
-    if (st.ctx && st.ctx.state === 'running') { await st.ctx.suspend(); return; }
-    await startAudio();
-    if (st.ctx.state !== 'running') await st.ctx.resume();
+  function flushAudio() {
     if (st.node) st.node.port.postMessage({ t: 'flush' });
     if (st.dsp) { st.dsp.r = st.dsp.w - st.dsp.target; st.dsp.lastIdx = null; }
+  }
+  $('#rx-listen').addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (st.ctx && st.ctx.state === 'running') { st.userStopped = true; await st.ctx.suspend(); listenBtn(); return; }
+    st.userStopped = false;
+    await startAudio();
+    if (st.ctx.state !== 'running') await st.ctx.resume();
+    flushAudio();
   });
+  // the first gesture in this window starts the sound the browser held back
+  const kick = async () => {
+    if (st.userStopped || !st.ctx || st.ctx.state === 'running') return;
+    try { await st.ctx.resume(); flushAudio(); } catch (e) { /* not yet */ }
+  };
+  document.addEventListener('pointerdown', kick, true);
+  document.addEventListener('keydown', kick, true);
   function target(ms) {
     st.targetMs = ms;
     if (st.node) st.node.port.postMessage({ t: 'target', ms });
     if (st.dsp) st.dsp.target = Math.max(24, Math.round(ms * 12));
   }
-  function note(t) { $('#rx-note').textContent = t || ''; }
+  function note(t) { $('#rx-note').textContent = t || ''; fitWindow(); }
 
   // the jitter buffer's target from the arrivals: how late a packet comes
   // against the samples' own clock (the newest 3 s), the 99th percentile
   // over the earliest + 3 ms; an under-run puts 5 ms on it for a while
+  // (≤ 30 ms, 2 ms a second off again — it once climbed to 60 and took two
+  // minutes to come down)
   let lastUnder = 0, underBoost = 0;
   function arrival(n) {
     const t = performance.now();
@@ -266,7 +328,7 @@
     if (st.arr.length < 50) return;
     const l = st.arr.map((x) => x[1]).sort((a, b) => a - b);
     const spread = l[Math.floor(l.length * 0.99)] - l[0];
-    underBoost = Math.max(0, underBoost - 0.25);
+    underBoost = Math.max(0, underBoost - 1);
     target(Math.min(300, Math.max(6, spread + 3 + underBoost)));
     // the clock drifts: the earliest packets' line follows it
     if (l[0] < -1) { st.t0 += l[0]; }
@@ -274,14 +336,8 @@
 
   function stats(s) {
     st.stats = s;
-    if (s.under > lastUnder) { underBoost = Math.min(60, underBoost + 5); lastUnder = s.under; }
-    if (s.level != null) {
-      const dbm = s.level + 10;                       // the Red Pitaya's full scale: +10 dBm
-      const S = dbm <= -73 ? Math.max(0, (dbm + 127) / 6) : 9 + (dbm + 73) / 10;
-      $('#rx-s').textContent = dbm <= -73 ? `S${Math.max(0, Math.round(S))}` : `S9+${Math.round(dbm + 73)}`;
-      $('#rx-s-bar').style.width = `${Math.min(100, S / 15 * 100)}%`;
-      $('#rx-s').title = `${dbm.toFixed(1)} dBm`;
-    }
+    if (s.under > lastUnder) { underBoost = Math.min(30, underBoost + 5); lastUnder = s.under; }
+    if (s.level != null) { st.level = s.level; st.levelAt = performance.now(); smeters(); }
     latency();
   }
   function latency() {
@@ -289,92 +345,183 @@
     if (!s) return;
     const net = st.rtt != null ? st.rtt / 2 : null;
     const out = st.ctx ? 1000 * ((st.ctx.baseLatency || 0) + (st.ctx.outputLatency || 0)) : 0;
-    const blk = st.sp ? 1000 * 512 / st.ctx.sampleRate : 0;
+    const blk = st.sp ? 1000 * 256 / st.ctx.sampleRate : 0;
     const parts = [['board', BOARD_MS], ['network', net], ['buffer', s.fill_ms], ['filter', s.filter_ms],
                    ['resampler', RESAMPLER_MS], ['block', blk || null], ['sound card', out || null]];
-    const total = parts.reduce((a, [, v]) => a + (v || 0), 0);
-    $('#rx-lat-total').textContent = `${total.toFixed(0)} ms`;
-    $('#rx-lat-parts').textContent = parts.filter(([, v]) => v != null).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · ') +
+    // the sound card apart: the waterfall's number leaves it out too, and
+    // the browser's guess of it (outputLatency) is often the biggest part
+    const total = parts.reduce((a, [k, v]) => a + (k === 'sound card' ? 0 : v || 0), 0);
+    $('#rx-lat-total').textContent = `${total.toFixed(0)} ms` + (out ? ` + card ${out.toFixed(0)}` : '');
+    const txt = parts.filter(([, v]) => v != null).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · ') +
       (s.under ? ` · gaps ${s.under}` : '');
-    $('#rx-lat-total').title = 'from the antenna to the speaker: the board (the FPGA\'s filters and a 1 ms datagram, ' +
-      'computed), the network (half the round trip), the jitter buffer (as short as the link allows), the channel filter ' +
-      '(its group delay), the resampler, and what the browser says its sound card adds. The waterfall\'s sound takes ' +
-      '110–260 ms the same way (docs/FASTRX.md).';
+    $('#rx-lat-parts').textContent = txt;
+    $('#rx-lat-total').title = `from the antenna to the sound card: ${txt}. The board's share is computed, the network is half ` +
+      'the round trip, the buffer as short as the link allows, the filter its group delay; "card" is what the browser says its ' +
+      'sound output adds (the waterfall\'s delay leaves it out as well).';
   }
 
-  // ---- the spectrum -------------------------------------------------------------
+  // ---- the S-meters: one an antenna --------------------------------------------
+  // The level is the receiver's own (the passband's loudest 10 ms of y, before
+  // the AGC, from the DSP); each antenna's is that plus the board's passband
+  // power of A or B against y's. The mark: the same antenna with phasing's
+  // SNR gain over it (snr_y − snr_a / snr_b) — where phasing puts it.
+  const sOf = (dbm) => (dbm <= -73 ? Math.max(0, (dbm + 127) / 6) : 9 + (dbm + 73) / 10);
+  const sText = (dbm) => (dbm <= -73 ? `S${Math.max(0, Math.round(sOf(dbm)))}` : `S9+${Math.round(dbm + 73)}`);
+  const sPct = (dbm) => `${Math.max(0, Math.min(100, sOf(dbm) / 15 * 100))}%`;
+  function smeters() {
+    const m = st.meters, L = st.level;
+    if (L == null) return;
+    const ph = st.quick || st.ph;
+    for (const [k, p, snr] of [['a', 'pa', 'snr_a'], ['b', 'pb', 'snr_b']]) {
+      const ok = m && Number.isFinite(m[p]) && Number.isFinite(m.py);
+      const dbm = ok ? L + 10 + (m[p] - m.py) : null;
+      const bar = $(`#rx-sb-${k}`), t = $(`#rx-s-${k}`), tick = $(`#rx-st-${k}`);
+      if (dbm == null) { bar.style.width = '0'; t.textContent = '–'; tick.hidden = true; continue; }
+      bar.style.width = sPct(dbm);
+      t.textContent = sText(dbm);
+      let tip = `${st.ant[k === 'a' ? 0 : 1]}: ${dbm.toFixed(1)} dBm`;
+      const real = (v) => Number.isFinite(v) && v > -100;           // −200: none measured
+      const gain = ph !== 'a' && ph !== 'b' && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
+      if (gain != null) {
+        tick.hidden = false;
+        tick.style.left = sPct(dbm + gain);
+        tip += ` — phasing ${gain >= 0 ? '+' : ''}${gain.toFixed(1)} dB over it (the mark)`;
+      } else tick.hidden = true;
+      t.title = tip;
+      bar.parentElement.title = tip;
+    }
+  }
+
+  // ---- the spectrum and the short waterfall under it ----------------------------
+  // One 1024-point FFT every 80 ms on the page's thread (≈ 0.2 ms): a line on
+  // the spectrum, a row on the waterfall — the sound never waits for it in an
+  // AudioWorklet, and little enough for the ScriptProcessor's thread.
   const SN = 1024;
   const ring = new Float32Array(2 * SN);
-  let rpos = 0;
-  const avg = new Float32Array(SN);
+  let rpos = 0, gotIq = false, fresh = 0;          // fresh: samples since the last picture
+  const avg = new Float32Array(SN), inst = new Float32Array(SN);
+  const HANN = new Float32Array(SN).map((_, k) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (k + 0.5) / SN));
+  const TW_C = new Float64Array(SN / 2), TW_S = new Float64Array(SN / 2);
+  for (let k = 0; k < SN / 2; k++) { TW_C[k] = Math.cos(-2 * Math.PI * k / SN); TW_S[k] = Math.sin(-2 * Math.PI * k / SN); }
+  const fre = new Float64Array(SN), fim = new Float64Array(SN);
   function fft(re, im) {
     const n = re.length;
     for (let i = 1, j = 0; i < n; i++) {
       let bit = n >> 1;
       for (; j & bit; bit >>= 1) j ^= bit;
       j ^= bit;
-      if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
     }
     for (let len = 2; len <= n; len <<= 1) {
-      const a = -2 * Math.PI / len;
+      const half = len >> 1, stp = n / len;
       for (let i = 0; i < n; i += len) {
-        for (let k = 0; k < len / 2; k++) {
-          const c = Math.cos(a * k), s = Math.sin(a * k);
-          const p = i + k, o = p + len / 2;
+        for (let k = 0; k < half; k++) {
+          const c = TW_C[k * stp], s = TW_S[k * stp];
+          const p = i + k, o = p + half;
           const xr = re[o] * c - im[o] * s, xi = re[o] * s + im[o] * c;
           re[o] = re[p] - xr; im[o] = im[p] - xi; re[p] += xr; im[p] += xi;
         }
       }
     }
   }
+  const LUT = (() => {                 // the waterfall's colours (waterfall.js)
+    const stops = [[0, [0, 0, 12]], [0.15, [0, 24, 90]], [0.35, [0, 80, 200]], [0.55, [0, 200, 200]],
+                   [0.72, [210, 225, 0]], [0.86, [255, 120, 0]], [1, [255, 255, 255]]];
+    const lut = new Uint8ClampedArray(256 * 3);
+    for (let i = 0; i < 256; i++) {
+      const v = i / 255;
+      let k = 0;
+      while (k < stops.length - 2 && v > stops[k + 1][0]) k++;
+      const [a, ca] = stops[k], [b, cb] = stops[k + 1], t = (v - a) / (b - a);
+      for (let c = 0; c < 3; c++) lut[i * 3 + c] = ca[c] + (cb[c] - ca[c]) * t;
+    }
+    return lut;
+  })();
+  let wfRow = null, wfFloor = null;
   function drawSpec() {
-    const cv = $('#rx-spec');
-    const w = cv.clientWidth, h = cv.clientHeight;
-    if (cv.width !== w) cv.width = w;
-    if (cv.height !== h) cv.height = h;
-    const g = cv.getContext('2d');
-    const re = new Float64Array(SN), im = new Float64Array(SN);
     for (let k = 0; k < SN; k++) {
       const p = (rpos + k) % SN;
-      const wv = 0.5 - 0.5 * Math.cos(2 * Math.PI * (k + 0.5) / SN);
-      re[k] = ring[2 * p] * wv; im[k] = ring[2 * p + 1] * wv;
+      fre[k] = ring[2 * p] * HANN[k]; fim[k] = ring[2 * p + 1] * HANN[k];
     }
-    fft(re, im);
+    fft(fre, fim);
     for (let k = 0; k < SN; k++) {
-      const p = 10 * Math.log10((re[k] * re[k] + im[k] * im[k]) / SN / SN + 1e-20);
+      const p = 10 * Math.log10((fre[k] * fre[k] + fim[k] * fim[k]) / SN / SN + 1e-20);
+      inst[k] = p;
       avg[k] = avg[k] ? avg[k] + 0.35 * (p - avg[k]) : p;
-    }
-    g.fillStyle = '#05090e';
-    g.fillRect(0, 0, w, h);
-    const span = 12000, x = (f) => (f + span / 2) / span * w;
-    const [lo, hi] = passband();
-    g.fillStyle = 'rgba(57,217,138,0.14)';
-    g.fillRect(x(lo), 0, x(hi) - x(lo), h);
-    g.strokeStyle = '#1f2e42';
-    g.lineWidth = 1;
-    for (let f = -5000; f <= 5000; f += 1000) {
-      g.beginPath(); g.moveTo(x(f) + 0.5, 0); g.lineTo(x(f) + 0.5, h); g.stroke();
     }
     const sorted = Array.from(avg).sort((a, b) => a - b);
     const floor = sorted[SN >> 2], top = Math.max(floor + 40, sorted[SN - 1] + 3);
-    const y = (p) => h - (p - floor + 10) / (top - floor + 10) * h;
-    g.strokeStyle = '#9fb4d2';
-    g.beginPath();
-    for (let k = 0; k < SN; k++) {
-      const bin = (k + SN / 2) % SN;
-      const f = (k - SN / 2) * 12000 / SN;
-      const px = x(f), py = Math.max(0, Math.min(h, y(avg[bin])));
-      if (k) g.lineTo(px, py); else g.moveTo(px, py);
+    const span = 12000;
+    const [lo, hi] = passband();
+    // the passband's mean power (Parseval over the Hann window: Σw² = 0.375 N),
+    // the S-meters' level while the sound's DSP gives none (not running yet)
+    if (!st.ctx || st.ctx.state !== 'running' || st.levelAt < performance.now() - 500) {
+      let pw = 0;
+      for (let b = Math.ceil(lo * SN / span); b <= Math.floor(hi * SN / span); b++) {
+        const k = (b + SN) % SN;
+        pw += fre[k] * fre[k] + fim[k] * fim[k];
+      }
+      st.level = 10 * Math.log10(pw / (0.375 * SN * SN) + 1e-20);
+      smeters();
     }
-    g.stroke();
-    g.strokeStyle = '#ff5d5d';
-    g.beginPath(); g.moveTo(x(0) + 0.5, 0); g.lineTo(x(0) + 0.5, h); g.stroke();
-    g.fillStyle = '#7d8fa6';
-    g.font = '11px RC, sans-serif';
-    for (let f = -4000; f <= 4000; f += 2000) g.fillText(`${f > 0 ? '+' : ''}${f / 1000} k`, x(f) + 3, h - 4);
+    // the spectrum
+    {
+      const cv = $('#rx-spec');
+      const w = cv.clientWidth, h = cv.clientHeight;
+      if (cv.width !== w) cv.width = w;
+      if (cv.height !== h) cv.height = h;
+      const g = cv.getContext('2d');
+      const x = (f) => (f + span / 2) / span * w;
+      g.fillStyle = '#05090e';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(57,217,138,0.14)';
+      g.fillRect(x(lo), 0, x(hi) - x(lo), h);
+      g.strokeStyle = '#1f2e42';
+      g.lineWidth = 1;
+      g.beginPath();
+      for (let f = -5000; f <= 5000; f += 1000) { g.moveTo(x(f) + 0.5, 0); g.lineTo(x(f) + 0.5, h); }
+      g.stroke();
+      const y = (p) => h - (p - floor + 10) / (top - floor + 10) * h;
+      g.strokeStyle = '#9fb4d2';
+      g.beginPath();
+      for (let k = 0; k < SN; k++) {
+        const bin = (k + SN / 2) % SN;
+        const px = x((k - SN / 2) * span / SN), py = Math.max(0, Math.min(h, y(avg[bin])));
+        if (k) g.lineTo(px, py); else g.moveTo(px, py);
+      }
+      g.stroke();
+      g.strokeStyle = '#ff5d5d';
+      g.beginPath(); g.moveTo(x(0) + 0.5, 0); g.lineTo(x(0) + 0.5, h); g.stroke();
+      g.fillStyle = '#7d8fa6';
+      g.font = '10px RC, sans-serif';
+      for (let f = -4000; f <= 4000; f += 2000) g.fillText(`${f > 0 ? '+' : ''}${f / 1000} k`, x(f) + 3, h - 3);
+    }
+    // the waterfall: the newest row on top, the picture moved a pixel down
+    {
+      const cv = $('#rx-wf');
+      const w = cv.clientWidth, h = cv.clientHeight;
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; wfRow = null; }
+      const g = cv.getContext('2d');
+      if (!wfRow || wfRow.width !== w) wfRow = g.createImageData(w, 1);
+      wfFloor = wfFloor == null ? floor : wfFloor + 0.05 * (floor - wfFloor);
+      const range = 45;
+      g.drawImage(cv, 0, 0, w, h - 1, 0, 1, w, h - 1);
+      const d = wfRow.data;
+      for (let px = 0; px < w; px++) {
+        const k = Math.floor(px / w * SN);
+        const bin = (k + SN / 2) % SN;
+        const v = Math.max(0, Math.min(255, Math.round((inst[bin] - wfFloor + 3) / range * 255)));
+        d[px * 4] = LUT[v * 3]; d[px * 4 + 1] = LUT[v * 3 + 1]; d[px * 4 + 2] = LUT[v * 3 + 2]; d[px * 4 + 3] = 255;
+      }
+      g.putImageData(wfRow, 0, 0);
+      // the passband's edges, faint
+      g.fillStyle = 'rgba(57,217,138,0.5)';
+      const x = (f) => Math.round((f + span / 2) / span * w);
+      g.fillRect(x(lo), 0, 1, 1); g.fillRect(x(hi), 0, 1, 1);
+    }
   }
-  setInterval(() => { if (st.rx !== null) drawSpec(); }, 80);
-  $('#rx-spec').addEventListener('click', (e) => {
+  setInterval(() => { if (st.rx !== null && fresh >= 480 && !document.hidden) { fresh = 0; drawSpec(); } }, 80);
+  function clickTune(e) {
     const cv = e.currentTarget;
     const f = (e.offsetX / cv.clientWidth - 0.5) * 12000;
     // a signal clicked: in CW to the tuned frequency; in SSB the dial so that
@@ -382,35 +529,185 @@
     const mid = st.mode === 'usb' ? SSB_LO + st.bw / 2 : st.mode === 'lsb' ? -(SSB_LO + st.bw / 2) : 0;
     const s = st.mode === 'cw' ? 10 : 50;
     st.hz = Math.round((st.hz + f - mid) / s) * s;
-    tune();
-  });
-  $('#rx-spec').addEventListener('wheel', (e) => { e.preventDefault(); nudge((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 10 : 1)); }, { passive: false });
+    userTune();
+  }
+  for (const id of ['#rx-spec', '#rx-wf']) {
+    $(id).addEventListener('click', clickTune);
+    $(id).addEventListener('wheel', (e) => { e.preventDefault(); nudge((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 10 : 1)); }, { passive: false });
+  }
 
   // ---- the meters ---------------------------------------------------------------
-  const db1 = (v) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`);
+  const db1 = (v) => (v == null || !Number.isFinite(v) || v <= -100 ? '–' : `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`);
+  const grade = (e, v, goodAt = 0.5) => {
+    e.classList.toggle('good', v != null && v >= goodAt);
+    e.classList.toggle('poor', v != null && v < -0.2);
+  };
   function meters(m) {
     st.meters = m;
     $('#rx-snr-a').textContent = db1(m.snr_a);
     $('#rx-snr-b').textContent = db1(m.snr_b);
     $('#rx-snr-y').textContent = db1(m.snr_y);
     const ref = m.ref === 'B' ? st.ant[1] : st.ant[0];
-    $('#rx-gain').textContent = m.mode === 'null' ? db1(m.drop) : m.gain == null ? '–'
-      : `${db1(m.gain)} (estimate ${db1(m.est)})${m.guard ? ` — ${ref} alone: phasing would not pay` : ''}`;
-    $('#rx-coh').textContent = `${(m.coh_noise * 100).toFixed(0)} %${m.corr ? ' — one source: its null used (MVDR)' : ''}`;
-    $('#rx-w').textContent = m.w_db == null ? `${ref} alone` : `${db1(m.w_db)}, ${m.w_deg.toFixed(0)}° · reference ${ref}`;
-    const cv = $('#rx-phasor'), g = cv.getContext('2d'), c = cv.width / 2;
-    g.clearRect(0, 0, cv.width, cv.height);
-    g.strokeStyle = '#2c3f57';
-    g.beginPath(); g.arc(c, c, c - 6, 0, 2 * Math.PI); g.stroke();
-    g.beginPath(); g.moveTo(6, c); g.lineTo(cv.width - 6, c); g.moveTo(c, 6); g.lineTo(c, cv.height - 6); g.stroke();
-    if (m.w_db != null) {
-      const r = (c - 8) * Math.min(1, Math.pow(10, m.w_db / 20) / 2), a = -m.w_deg * Math.PI / 180;
-      g.strokeStyle = '#39d98a';
-      g.lineWidth = 2;
-      g.beginPath(); g.moveTo(c, c); g.lineTo(c + r * Math.cos(a), c + r * Math.sin(a)); g.stroke();
-      g.lineWidth = 1;
+    const g = $('#rx-gain'), gx = $('#rx-gain-x');
+    if (m.mode === 'null') {
+      g.textContent = db1(m.drop); gx.textContent = 'the passband\'s power'; grade(g, m.drop == null ? null : -m.drop);
+    } else {
+      g.textContent = m.gain == null ? '–' : db1(m.gain);
+      gx.textContent = m.gain == null ? '' : `est. ${db1(m.est)}${m.guard ? ` · ${ref} alone` : ''}`;
+      gx.title = m.guard ? 'phasing would not pay here: the better antenna alone' : 'the estimate from the covariances';
+      grade(g, m.gain);
     }
+    $('#rx-coh').textContent = `${(m.coh_noise * 100).toFixed(0)} %${m.corr ? ' MVDR' : ''}`;
+    $('#rx-coh').title = m.corr ? 'the noise is one source: its null used (MVDR)' : '';
+    $('#rx-w').textContent = m.w_db == null ? `${ref} alone` : `${db1(m.w_db)} ${m.w_deg.toFixed(0)}°`;
+    $('#rx-w').title = `reference ${ref}`;
+    const cv = $('#rx-phasor'), c2 = cv.getContext('2d'), c = cv.width / 2;
+    c2.clearRect(0, 0, cv.width, cv.height);
+    c2.strokeStyle = '#2c3f57';
+    c2.beginPath(); c2.arc(c, c, c - 3, 0, 2 * Math.PI); c2.stroke();
+    c2.beginPath(); c2.moveTo(3, c); c2.lineTo(cv.width - 3, c); c2.moveTo(c, 3); c2.lineTo(c, cv.height - 3); c2.stroke();
+    if (m.w_db != null) {
+      const r = (c - 4) * Math.min(1, Math.pow(10, m.w_db / 20) / 2), a = -m.w_deg * Math.PI / 180;
+      c2.strokeStyle = '#39d98a';
+      c2.lineWidth = 2;
+      c2.beginPath(); c2.moveTo(c, c); c2.lineTo(c + r * Math.cos(a), c + r * Math.sin(a)); c2.stroke();
+      c2.lineWidth = 1;
+    }
+    smeters();
   }
+
+  // ---- the decoders' audio: 12 kHz IQ → 8 kHz, the tuned frequency at 600 Hz ----
+  // What the waterfall hands its palettes (waterfall.h SKIM_WF_AUDIO_*): a
+  // complex low-pass around the tuned frequency (Butterworth 4, ± 650 Hz),
+  // moved up 600 Hz, its real part, 12 → 8 kHz by linear interpolation (the
+  // signal is far under 4 kHz), a slow AGC. Only while CW or RTTY is open.
+  const decFeed = (() => {
+    const TONE = 600, F_IN = 12000;
+    let flt = null, ph = 0, prev = 0, pos = 0, agc = 1e-4, buf = new Float32Array(160), n = 0;
+    const dph = 2 * Math.PI * TONE / F_IN;
+    function reset() { flt = null; }
+    function push(iq, cnt) {
+      const cw = typeof CwPal !== 'undefined' && CwPal.isOpen(), rt = typeof RttyPal !== 'undefined' && RttyPal.isOpen();
+      if (!cw && !rt) return;
+      if (!flt) flt = mkFilter();
+      for (let k = 0; k < cnt; k++) {
+        flt.run(iq[2 * k], iq[2 * k + 1]);
+        ph += dph; if (ph > 2 * Math.PI) ph -= 2 * Math.PI;
+        const cur = flt.i * Math.cos(ph) - flt.q * Math.sin(ph);   // Re{(i + jq)·e^{jφ}}
+        while (pos < 1) {
+          const v = prev + (cur - prev) * pos;
+          const m = Math.abs(v);
+          agc = m > agc ? agc + (m - agc) * 0.01 : agc * 0.99995;
+          if (agc < 1e-7) agc = 1e-7;
+          buf[n++] = Math.max(-1, Math.min(1, 0.3 * v / agc));
+          if (n === buf.length) {
+            const out = buf;
+            buf = new Float32Array(160);
+            n = 0;
+            if (cw) CwPal.samples(out);
+            if (rt) RttyPal.samples(out);
+          }
+          pos += 1.5;
+        }
+        pos -= 1;
+        prev = cur;
+      }
+    }
+    function mkFilter() {
+      const s = window.RxDsp.butterLP(4, 650, F_IN);
+      const z = new Float64Array(s.length * 4);
+      const f = { i: 0, q: 0 };
+      f.run = (x, y) => {
+        let i = x, qq = y;
+        for (let k = 0; k < s.length; k++) {
+          const c = s[k], o = 4 * k;
+          const yi = c.b0 * i + z[o];
+          z[o] = c.b1 * i - c.a1 * yi + z[o + 1];
+          z[o + 1] = c.b2 * i - c.a2 * yi;
+          const yq = c.b0 * qq + z[o + 2];
+          z[o + 2] = c.b1 * qq - c.a1 * yq + z[o + 3];
+          z[o + 3] = c.b2 * qq - c.a2 * yq;
+          i = yi; qq = yq;
+        }
+        f.i = i; f.q = qq;
+      };
+      return f;
+    }
+    return { push, reset };
+  })();
+
+  // ---- the palettes' waterfall ----------------------------------------------------
+  const BANDS = [[1800, 2000, '160m'], [3500, 3800, '80m'], [5330, 5410, '60m'], [7000, 7300, '40m'], [10100, 10150, '30m'],
+    [14000, 14350, '20m'], [18068, 18168, '17m'], [21000, 21450, '15m'], [24890, 24990, '12m'], [28000, 29700, '10m'], [50000, 54000, '6m']];
+  const bandOf = (hz) => { const k = hz / 1000; const b = BANDS.find(([a, z]) => k >= a && k <= z); return b ? b[2] : 'Fast RX'; };
+  Wf = {
+    state: () => ({ live: !!st.ws && st.rx != null, f: st.hz, on: true, band: bandOf(st.hz) }),
+    retune: (hz) => { st.hz = Math.round(hz); tune(); decFeed.reset(); },
+    paletteChanged: () => decUi(),
+    idleDials: () => [],
+    ft8Opened() {}, ft8Closed() {}, ft8Focus() {}, ft8Stamp() {}, ft8Ui() { decUi(); },
+  };
+  const PALS = { cw: () => (typeof CwPal !== 'undefined' ? CwPal : null),
+                 rtty: () => (typeof RttyPal !== 'undefined' ? RttyPal : null),
+                 jtty: () => (typeof JttyPal !== 'undefined' ? JttyPal : null) };
+  let statusT = 0;
+  function loadStatus() {
+    return fetch('status.json', { headers: { 'X-Sk-Seat': seat }, cache: 'no-store' }).then((r) => r.json()).then((j) => {
+      status = j;
+      if (Array.isArray(j.antennas)) {
+        st.ant = [j.antennas[0] || 'IN1', j.antennas[1] || 'IN2'];
+        for (const id of ['#rx-ph-a', '#rx-sn-a', '#rx-na2']) $(id).textContent = st.ant[0];
+        for (const id of ['#rx-ph-b', '#rx-sn-b', '#rx-nb2']) $(id).textContent = st.ant[1];
+      }
+      return j;
+    }).catch(() => null);
+  }
+  function decUi() {
+    for (const [k, P] of Object.entries(PALS)) {
+      const b = document.querySelector(`#rx-dec [data-d="${k}"]`), p = P();
+      if (b) b.classList.toggle('on', !!(p && p.isOpen()));
+    }
+    // JTTY's dials come with status.json: fetched while it is open
+    const j = PALS.jtty();
+    if (j && j.isOpen() && !statusT) statusT = setInterval(loadStatus, 5000);
+    if (!(j && j.isOpen()) && statusT) { clearInterval(statusT); statusT = 0; }
+    fitWindow();
+  }
+  async function decToggle(k) {
+    const p = PALS[k]();
+    if (!p) return;
+    if (p.isOpen()) { p.close(); decUi(); return; }
+    if (k === 'jtty') {
+      await loadStatus();
+      if (!p.openAt(st.hz) && !p.openAt(st.hz + 1500)) {
+        note('JTTY: the spotter decodes no JTTY dial near this frequency (Settings → Bands & modes, JTTY on the band).');
+        setTimeout(() => note(''), 6000);
+        return;
+      }
+    } else {
+      p.open();
+      p.clear();
+      decFeed.reset();
+    }
+    decUi();
+  }
+  $('#rx-dec').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-d]');
+    if (b) decToggle(b.dataset.d);
+  });
+
+  // the popup as tall as the page: a palette opened or closed grows or shrinks it
+  let fitT = 0;
+  function fitWindow() {
+    clearTimeout(fitT);
+    fitT = setTimeout(() => {
+      if (!window.opener && !st.popup) return;
+      const want = Math.min(screen.availHeight - 40, document.documentElement.scrollHeight);
+      const d = want - innerHeight;
+      if (Math.abs(d) > 4) { try { resizeBy(0, d); } catch (e) { /* not a popup */ } }
+    }, 60);
+  }
+  st.popup = !!window.opener;
 
   // ---- the socket -----------------------------------------------------------------
   const WHY = {
@@ -424,6 +721,7 @@
   function state(t, bad) {
     const e = $('#rx-state');
     e.textContent = t;
+    e.title = t;
     e.classList.toggle('bad', !!bad);
   }
   function connect() {
@@ -435,12 +733,11 @@
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data);
         if (m.type === 'meters') { meters(m); return; }
-        if (m.type === 'hello') { BOARD_MS_FROM(m); return; }
+        if (m.type === 'hello') { hello(m); return; }
         if (m.type === 'tuned') {
           st.rx = m.rx;
           st.err = null;
-          $('#rx-which').textContent = m.rx == null ? '' : `receiver ${m.rx + 1}`;
-          state(m.rx == null ? 'given back' : `${(m.hz / 1000).toFixed(3)} kHz · ${m.mode}`);
+          state(m.rx == null ? 'given back' : `receiver ${m.rx + 1} · ${m.mode}`);
           return;
         }
         if (m.type === 'pong') { st.rtt = st.rtt == null ? performance.now() - st.pingAt : 0.7 * st.rtt + 0.3 * (performance.now() - st.pingAt); return; }
@@ -454,7 +751,10 @@
       const iq = new Float32Array(2 * n);
       for (let i = 0; i < 2 * n; i++) iq[i] = d.getInt16(12 + 2 * i, true) * k;
       for (let i = 0; i < n; i++) { ring[2 * rpos] = iq[2 * i]; ring[2 * rpos + 1] = iq[2 * i + 1]; rpos = (rpos + 1) % SN; }
+      gotIq = true;
+      fresh += n;
       arrival(n);
+      decFeed.push(iq, n);
       if (st.node) st.node.port.postMessage({ t: 'iq', iq, n, idx }, [iq.buffer]);
       else if (st.dsp) st.dsp.push(iq, n, idx);
     };
@@ -466,23 +766,13 @@
       if (!WHY[why] || why === 'busy') setTimeout(connect, 3000);
     };
   }
-  function BOARD_MS_FROM(m) {
+  function hello(m) {
     if (!m.receivers) state(WHY.none, true);
     else state(`${m.receivers - m.busy} of ${m.receivers} fast receivers free`);
   }
   setInterval(() => {
     if (st.ws && st.ws.readyState === 1) { st.pingAt = performance.now(); st.ws.send('p=1'); }
   }, 2000);
-  // the antennas' names (Settings → Receiver)
-  fetch('status.json', { headers: { 'X-Sk-Seat': seat } }).then((r) => r.json()).then((j) => {
-    if (Array.isArray(j.antennas)) {
-      st.ant = [j.antennas[0] || 'IN1', j.antennas[1] || 'IN2'];
-      $('#rx-ph-a').textContent = st.ant[0];
-      $('#rx-ph-b').textContent = st.ant[1];
-      $('#rx-na').textContent = st.ant[0];
-      $('#rx-nb').textContent = st.ant[1];
-    }
-  }).catch(() => { /* the names stay IN1, IN2 */ });
 
   $('#rx-step').value = STEP0[st.mode];
   fillBw();
@@ -490,7 +780,13 @@
   showPh();
   fixedShow();
   connect();
-  // a page opened by a click may start its sound at once; else the button
-  startAudio().catch(() => { /* not allowed yet: ▶ Listen */ });
+  // the antennas' names, [rtty_palette]; then the palette the link asked for
+  loadStatus().then(() => {
+    if (want === 'rtty' && PALS.rtty()) decToggle('rtty');
+    else if (want === 'cw' && PALS.cw() && PALS.cw().onSpot()) decToggle('cw');
+    else if (want === 'jtty' && PALS.jtty()) decToggle('jtty');
+  });
+  startAudio().catch(() => { /* not allowed yet: ▶, or the first click */ }).finally(listenBtn);
+  fitWindow();
   addEventListener('pagehide', () => { if (st.ws) st.ws.send('off'); });
 })();
