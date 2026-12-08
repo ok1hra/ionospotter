@@ -4901,7 +4901,9 @@ static void wspr_spot(const SkimWsprSpot *s, gpointer user) {
   }
   g_hash_table_replace(h->wspr_fold, key, GUINT_TO_POINTER(now));
   if (h->pskr && (h->cfg.pskr_more & SKIM_HD_R_WSPR)) {   /* [feed] pskreporter has WSPR */
-    skim_pskr_add(h->pskr, s->call, s->grid, s->freq_hz, s->snr, "WSPR", s->band, now);
+    /* the slot's start (s->t), as WSJT-X reports it — not the decode's time,
+     * 2 min later, which put the spot in the next slot on PSK Reporter */
+    skim_pskr_add(h->pskr, s->call, s->grid, s->freq_hz, s->snr, "WSPR", s->band, s->t);
   }
   char msg[48];                                /* as WSJT-X prints it: call grid dBm */
   g_snprintf(msg, sizeof msg, "%s%s%s %d", s->call, s->grid[0] ? " " : "", s->grid, s->dbm);
