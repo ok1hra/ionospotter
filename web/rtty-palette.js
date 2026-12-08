@@ -14,7 +14,8 @@
 // the neural decoders; classic is the choice, and the fallback without it): e04's network reads the same audio in a Web Worker
 // (drtty/deeprtty.js, drtty/deeprtty-worker.js) — the last 12 s every 4 s
 // or slower, as fast as this computer runs it — its text on the tape's
-// first line, the classic decoder on the second (DEC 2). AUTOTUNE and AFC
+// first line, the classic decoder on the second (the tape's columns are
+// named: heads()). AUTOTUNE and AFC
 // keep the pair on the markers, which DeepRTTY needs; REV is its polarity.
 //
 // Opened by a click on an RTTY spot (the DX cluster's speaker, a call over
@@ -28,8 +29,8 @@ const RttyPal = (() => {
   const TONE = 600;                  // where the tuned frequency is heard (SKIM_WF_AUDIO_BFO)
   const SHIFT = 170;
   const DEF = { open_on_spot: true, bandwidth: 400, autotune: true, afc: true, afc_max_hz: 60,
-                afc_rate: 60, reverse: false, usos: true, squelch_db: 0, second_decoder: true,
-                clean: false, sound: true, decoder: 'deep' };
+                afc_rate: 60, reverse: false, usos: true, squelch_db: 0,
+                clean: false, sound: true, deep: true, classic: true, classic_read: 'centre' };
   const KEY = 'skrtty';
   const MIN_W = 360, MIN_H = 260;
   // its size when it opens (Dan, 2026-12-06: half the waterfall was too much):
@@ -52,9 +53,18 @@ const RttyPal = (() => {
   // the config's [rtty_palette] (status.json) as the defaults, this browser's
   // own choices (the palette's ⚙, kept here) over them — Dan, 2026-11-27:
   // the palette's settings belong to the palette
+  // Two decoders, each switched on or off by itself (Dan, 2026-12-08: "dec2
+  // jde vypnout a dec1 ne … každý zvlášť, defaultně oba"): DeepRTTY and the
+  // classic one (WIFILT's, reading each bit at its centre or averaging with
+  // the character rhythm). One always stays on. A browser's choice of before
+  // (decoder = classic | deep) is read as DeepRTTY off or on.
   function cfg() {
     const s = typeof status !== 'undefined' && status && status.rtty_palette;
-    return { ...DEF, ...(s || {}), ...(mem.prefs || {}) };
+    const p = { ...(mem.prefs || {}) };
+    if (p.decoder !== undefined && p.deep === undefined) p.deep = p.decoder === 'deep';
+    const c = { ...DEF, ...(s || {}), ...p };
+    if (!c.deep && !c.classic) c.classic = true;
+    return c;
   }
   const clean = () => (typeof mem.clean === 'boolean' ? mem.clean : cfg().clean);
   const wf = () => (typeof Wf !== 'undefined' ? Wf : null);
@@ -65,7 +75,7 @@ const RttyPal = (() => {
     return {
       toneHz: TONE, txPolarity: 'normal', reverse: rev === null ? c.reverse : rev,
       squelchDb: c.squelch_db, usos: c.usos, afcEnabled: c.afc, afcRateHzPerChar: c.afc_rate,
-      afcMaxDeviationHz: c.afc_max_hz, secondDecoder: c.second_decoder, cleanText: clean(),
+      afcMaxDeviationHz: c.afc_max_hz, secondDecoder: c.classic && c.classic_read === 'average', cleanText: clean(),
     };
   }
   function apply() {
@@ -78,26 +88,47 @@ const RttyPal = (() => {
       d.setUsos(effective.usos);
       d.setToneOffset(TONE + (afc ? afc.offsetHz() : 0));
     }
-    // DEC 2 that sat out starts clean, on DEC 1's sample clock (the tape lines them up by it)
-    if (effective.secondDecoder && !dec2On) { decoder2.reset(); decoder2.totalSamples = decoder.totalSamples; }
-    dec2On = !!effective.secondDecoder;
-    rxLog.setDual(dec2On);
+    // the averaging decoder that sat out starts clean, on the other one's
+    // sample clock (the tape lines them up by it)
+    const avgNow = classicDec() === decoder2;
+    if (avgNow && !dec2On) { decoder2.reset(); decoder2.totalSamples = decoder.totalSamples; }
+    dec2On = avgNow;
     // DeepRTTY on or off: its stream starts (or ends) here
     if (deepOn() !== deepMode) {
       deepMode = deepOn();
       deepStop();
       if (deepMode && open) deepStart();
     }
+    rxLog.setDual(deepMode && !!classicDec());          // two columns while both decode
     rxLog.setClean(effective.cleanText);
+    heads();
     pills();
     if (scope) scope.drawOverlay();
   }
+  // the tape's two columns by name, not WIFILT's DEC 1 / DEC 2 (Dan,
+  // 2026-12-08: "není jasné, který je který"): DeepRTTY's text and the
+  // classic decoder's, beside each other while both are on
+  function heads() {
+    const h = el && el.querySelectorAll('.rp-rx .rtty-tape-head span');
+    if (!h || h.length < 2) return;
+    const avg = cfg().classic_read === 'average';
+    const cl = [avg ? 'Classic · averaging' : 'Classic',
+      avg ? 'WIFILT\'s decoder averaging over the middle of each bit and holding the character rhythm — strongest in noise, static and beside another station'
+          : 'WIFILT\'s decoder: reads each bit at its centre, character by character as it comes'];
+    const dp = ['DeepRTTY', 'e04\'s neural decoder: reads the last 12 s at once, about 4 dB deeper — the end of the line may still change'];
+    for (const [i, [t, tip]] of [dp, cl].entries()) {
+      if (h[i].textContent !== t) { h[i].textContent = t; h[i].title = tip; }
+    }
+  }
+  // the classic decoder in use (null: off) and its column: the second beside DeepRTTY, else the first
+  const classicDec = () => (!decoder || !cfg().classic ? null : cfg().classic_read === 'average' ? decoder2 : decoder);
+  const classicStream = () => (deepMode ? 2 : 1);
 
   // ---- the audio, from the waterfall ------------------------------------------------
   function samples(f32) {
     if (!open || !decoder) return;
-    decoder.pushSamples(f32);
-    if (dec2On && !deepMode) decoder2.pushSamples(f32);
+    decoder.pushSamples(f32);                          // always: AFC asks its squelch
+    if (classicDec() === decoder2) decoder2.pushSamples(f32);
     if (deepMode && deep) deepPush(f32);
     scope.ingest(f32);
   }
@@ -105,7 +136,7 @@ const RttyPal = (() => {
   // ---- DeepRTTY: the audio to 800 S/s IQ, windows to the worker, the merger --------
   const DEEP_WIN = 24 + 6 * 1600;          // a 12-s window: 1601 frames of 6 IQ samples
   const GRID = 12, RING = 800 * 16, FIRST = 4 * 800;
-  const deepOn = () => cfg().decoder === 'deep' && typeof DeepRtty !== 'undefined';
+  const deepOn = () => cfg().deep && typeof DeepRtty !== 'undefined';
   function deepStart() {
     if (!dworker && !dError) {
       try {
@@ -350,9 +381,10 @@ const RttyPal = (() => {
         <label title="over the noise; 0 = off (a weak caller is never cut)">Squelch <input type="number" min="0" max="10" step="1" data-p="squelch_db"> dB</label>
         <label title="mark and space swapped, for every station"><input type="checkbox" data-p="reverse"> reverse</label>
         <label title="unshift on space: letters again after a space"><input type="checkbox" data-p="usos"> USOS</label>
-        <label title="a second decoder that averages each bit and holds the rhythm"><input type="checkbox" data-p="second_decoder"> DEC 2</label>
         <label title="hear the audio while it decodes"><input type="checkbox" data-p="sound"> sound</label>
-        <label title="DeepRTTY: e04's neural decoder reads the last 12 s in this browser (about 4 dB deeper; its text on the first line, the classic decoder on the second with DEC 2)">Decoder <select data-p="decoder"><option value="classic">classic</option><option value="deep">DeepRTTY</option></select></label>
+        <label title="e04's neural decoder: reads the last 12 s in this browser, about 4 dB deeper (the first column)"><input type="checkbox" data-p="deep"> DeepRTTY</label>
+        <label title="WIFILT's decoder, character by character as it comes (the second column beside DeepRTTY)"><input type="checkbox" data-p="classic"> classic</label>
+        <label title="how the classic decoder reads a bit: at its centre, or averaging over its middle and holding the character rhythm (strongest in noise, static and beside another station)">classic reads <select data-p="classic_read"><option value="centre">at the bit's centre</option><option value="average">averaging</option></select></label>
         <button type="button" class="rp-pill rp-def" title="forget this browser's choices: IonoSpotter's settings again">defaults</button>
       </div>
       <div class="rp-scope" title="the audio, 45.45 Bd / 170 Hz: green mark, red space; click to put a pair on the markers">
@@ -367,15 +399,20 @@ const RttyPal = (() => {
     // DEC 2: the same decoder averaging over each bit, with the character rhythm (WIFILT §21)
     decoder2 = new RttyCodec.Decoder(RATE, { toneHz: TONE, reverse: c.reverse, squelchDb: c.squelchDb, usos: c.usos,
                                              bitDecision: 'integrate', dpll: true });
-    dec2On = !!c.secondDecoder;
+    dec2On = false;
     rxLog = RttyRxLog.create({
       el: el.querySelector('.rp-rx'), maxChars: 8000, floorRgb: RttyRxLog.floorRgbFrom(el),
-      dual: dec2On, clean: c.cleanText, onToken: () => {},
+      dual: false, clean: c.cleanText, onToken: () => {},
     });
-    decoder.onChar((ch, meta) => { rxLog.pushChar(ch, { ...meta, stream: deepMode ? 2 : 1 }); if (!deepMode) keep(ch); });
-    decoder2.onChar((ch, meta) => rxLog.pushChar(ch, { ...meta, stream: 2 }));
-    decoder.onEvent((e) => { if (e.type === 'shift') rxLog.pushShift({ stream: deepMode ? 2 : 1, t: e.t }); });
-    decoder2.onEvent((e) => { if (e.type === 'shift') rxLog.pushShift({ stream: 2, t: e.t }); });
+    // the classic decoder in use writes its column; the other one is silent
+    for (const d of [decoder, decoder2]) {
+      d.onChar((ch, meta) => {
+        if (classicDec() !== d) return;
+        rxLog.pushChar(ch, { ...meta, stream: classicStream() });
+        if (!deepMode) keep(ch);
+      });
+      d.onEvent((e) => { if (e.type === 'shift' && classicDec() === d) rxLog.pushShift({ stream: classicStream(), t: e.t }); });
+    }
     afc = RttyAfc.createTracker({
       settings: () => effective,
       liveValues: () => scope.waterfall.state().liveValues,
@@ -418,9 +455,14 @@ const RttyPal = (() => {
       const i = e.target.closest('[data-p]');
       if (!i) return;
       mem.prefs = { ...(mem.prefs || {}), [i.dataset.p]: i.type === 'checkbox' ? i.checked
-                    : i.dataset.p === 'decoder' ? i.value : Number(i.value) };
+                    : i.dataset.p === 'classic_read' ? i.value : Number(i.value) };
+      delete mem.prefs.decoder;                         // the choice of before: deep / classic say it now
+      // one decoder always stays on: switching the last one off turns the other on
+      if (i.dataset.p === 'deep' && !i.checked && !mem.prefs.classic) mem.prefs.classic = true;
+      if (i.dataset.p === 'classic' && !i.checked && mem.prefs.deep === false) mem.prefs.deep = true;
       save();
       apply();
+      fill();
       const w = wf();
       if (w && i.dataset.p === 'bandwidth') w.paletteChanged(open);   // the audio's passband follows
     });

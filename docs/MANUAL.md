@@ -245,7 +245,7 @@ In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepte
 
 ![The CW palette decoding S51DX in a contest, live in the browser](manual/wf-cw.jpg)
 
-**RTTY** — WIFILT's RTTY decoder on the sound: the pair's centre is tuned, the mark sits 85 Hz above it. While the palette is open the frequency field shows and takes the **mark**, as a radio's FSK display, a log and the RTTY spots (IonoSpotter's own and RBN's) give it. DeepRTTY by default, the classic decoder as a choice. AUTOTUNE centres a steady mark/space pair once, AFC follows it. Its ⚙ holds bandwidth, reverse, USOS, squelch and the second decoder.
+**RTTY** — WIFILT's RTTY decoder on the sound: the pair's centre is tuned, the mark sits 85 Hz above it. While the palette is open the frequency field shows and takes the **mark**, as a radio's FSK display, a log and the RTTY spots (IonoSpotter's own and RBN's) give it. DeepRTTY by default, the classic decoder as a choice. Both decoders run side by side, the tape's two columns named over them: *DeepRTTY* and *Classic*; pick whichever copy came through. The palette's ⚙ switches each off on its own (one always stays on), and *classic reads* chooses how the classic one reads a bit: at its centre, or averaging over its middle and keeping the character rhythm (strongest in noise, static and beside another station). AUTOTUNE centres a steady mark/space pair once, AFC follows it. Its ⚙ holds bandwidth, reverse, USOS, squelch and the second decoder.
 
 **FT8** — WSJT-X's Band Activity for the band's FT8 or FT4 dial (the selector in its head): UTC, dB, DT, audio Hz and the message, CQs highlighted. The waterfall narrows to the dial's window, marks every cycle's start and writes each sender's call upright on its trace.
 
