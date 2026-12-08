@@ -492,6 +492,26 @@ here; what was done and why is in git.
   page), status.json `offline_text` for everyone, the page keeps it in
   localStorage `skofftxt` for when the whole spotter is down
   (`offlineNote` in app.js).
+- **Settings → Receiver → Red Pitaya, four steps and Install** (0.14.0,
+  2026-12-08, Dan: "nemá tápat, má se to stát samo"): Stream moved into
+  the board's tile (`#rp-card`, `.rp-steps`: 1 connect, 2 stream, 3
+  install, 4 save); `rpGo` in app.js runs them — connect (no key yet: once
+  more with the typed password or `changeme`), install when not
+  `rpUpToDate` (fpga + SHA-256 of agent and bitstream: rp_manage's probe
+  reads the card's `sha_agent`/`sha_bit`/`sha_bit_fast`, /api/redpitaya
+  `agent_sha`/`bit_sha`/`bit_fast_sha` of this build — gate rp-manage),
+  then the form's own Save (summary, restart). Each step's state in its
+  row (`rpStep`), each its own button. The guide's install
+  (`wzInstallFpga`) is unchanged.
+- **The header** (0.14.0, Dan): no lost %, no CW engine, no version (in
+  Statistics, Details, About); **OPs** = the page's windows open now —
+  web.c `online_note` (status.json `ops`: distinct X-Sk-Seat + address
+  that asked status.json in 15 s), the server's `/api/stations` `ops` (an
+  id a window, 25 s) + `telnet`. **The server's page shares the station's
+  UI** (web-server/server.gresource.xml: app.css, map.js, cont.js,
+  dxc.js are web/'s own files) — a change there reaches it by itself; a
+  change to what both headers show is made in both (server-app.js
+  renderStations, app.js renderStatus).
 - **HTTPS** (0.14.0, 2026-12-08, Dan): `[status] https_port` (default
   8443, 0 = off) = the same page over TLS on a second port, the same
   limits and rules (`skim_hd_web_listen_tls`, `incoming()` in web.c: the

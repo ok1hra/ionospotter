@@ -20,8 +20,20 @@ const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16);
 const S = { stations: [], raw: [], list: [], skew: 0, mounted: false, shown: [], marked: null, at: 0 };
 const MAX_AGE_S = 30 * 60;
 
+// this window's own id (OPs: the page's windows open now, as the station's page counts them)
+const WIN = (() => {
+  try {
+    let id = sessionStorage.getItem('skwin');
+    if (!/^[0-9a-f]{24}$/.test(id || '')) {
+      const b = new Uint8Array(12); crypto.getRandomValues(b);
+      id = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+      sessionStorage.setItem('skwin', id);
+    }
+    return id;
+  } catch (e) { return ''; }
+})();
 async function getJSON(u) {
-  const r = await fetch(u, { cache: 'no-store' });
+  const r = await fetch(u, { cache: 'no-store', headers: WIN ? { 'X-Sk-Seat': WIN } : {} });
   if (!r.ok) throw new Error(`${u}: ${r.status}`);
   return r.json();
 }
@@ -45,7 +57,10 @@ function serverMode() {
 
 function drawHead() {
   const n = S.stations.length;
-  $('#srv-strip').innerHTML = `<b>${n}</b> station${n === 1 ? '' : 's'} online · <b>${S.raw.length}</b> spotted stations in 30 min`;
+  // the station's header's telnet and OPs, the same words (app.js renderStatus)
+  $('#srv-strip').innerHTML = `<b>${n}</b> station${n === 1 ? '' : 's'} online · <b>${S.raw.length}</b> spotted stations in 30 min` +
+    (d.telnet != null ? ` · <span title="${d.telnet} client${d.telnet === 1 ? '' : 's'} on the server's telnet port">telnet <b>${d.telnet}</b></span>` : '') +
+    (d.ops != null ? ` · <span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '');
   $('#srv-list').innerHTML = n ? S.stations.map((s) => {
     const on = (s.on || []).map((x) => x.replace(':', ' ')).join(', ');
     const tip = [`${s.call}${s.loc ? ` · ${s.loc}` : ''}${s.name ? ` · ${s.name}` : ''}`, `IonoSpotter ${s.version}`,

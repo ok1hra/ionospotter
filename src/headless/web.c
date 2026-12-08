@@ -63,6 +63,7 @@ struct _SkimHdWeb {
   SkimHdWebAccess acc;                 /* [access]; all 0 = no seats kept     */
   GHashTable    *seats;                /* "ipkey#id" → Seat                  */
   GHashTable    *seat_cut;             /* "ipkey#id" → gint64 when its time ran out */
+  GHashTable    *online;               /* "ipkey#id" → gint64 its last status.json (OPs) */
   gint64         want_at;              /* the last refusal as full (seat clock) */
   gint64         skew;                 /* the gate's hand on the seats' clock */
   GHashTable    *db_ip;                /* ip → DbRate: the database's questions */
@@ -505,6 +506,31 @@ static char *seat_key(SoupServerMessage *msg, GHashTable *query, const char *ipk
   gboolean ok = id && id[0] && strlen(id) <= SEAT_ID_MAX;
   for (const char *c = id; ok && *c; c++) { ok = g_ascii_isalnum(*c) || *c == '-' || *c == '_'; }
   return g_strdup_printf("%s#%s", ipkey, ok ? id : "-");
+}
+
+/* OPs (Dan, 2026-12-08: "online operátoři / uživatelé aktuálně připojení"):
+ * the page's windows that asked for status.json in the last 15 s — every
+ * open page does each second or two, a manager's and the LAN's too; one an
+ * id (X-Sk-Seat) and address, or one an address without an id. */
+#define ONLINE_S 15
+static guint online_note(SkimHdWeb *w, SoupServerMessage *msg, GHashTable *query) {
+  const gint64 now = g_get_monotonic_time() / G_USEC_PER_SEC;
+  char *ip = seat_ipkey(msg);
+  char *k = seat_key(msg, query, ip);
+  g_free(ip);
+  if (g_hash_table_size(w->online) < 8192) {
+    g_hash_table_replace(w->online, k, g_memdup2(&now, sizeof(now)));
+  } else {
+    g_free(k);
+  }
+  GHashTableIter it;
+  gpointer key, val;
+  guint n = 0;
+  g_hash_table_iter_init(&it, w->online);
+  while (g_hash_table_iter_next(&it, &key, &val)) {
+    if (now - *(gint64 *)val > ONLINE_S) { g_hash_table_iter_remove(&it); } else { n++; }
+  }
+  return n;
 }
 
 /* its time is up: told so from now on, its sockets closed */
@@ -1133,6 +1159,12 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                              : client_local(w, msg, admin) ? SKIM_HD_WEB_LOCAL
                                                            : SKIM_HD_WEB_PUBLIC;
       char *body = hook(query, who, &status, &type, k->user);
+      if (hook == k->status && status == SOUP_STATUS_OK && body && body[0] == '{') {
+        const guint ops = online_note(w, msg, query);        /* the windows open now */
+        char *with = g_strdup_printf("{\"ops\":%u%s%s", ops, body[1] == '}' ? "" : ",", body + 1);
+        g_free(body);
+        body = with;
+      }
       reply(msg, status, type, body);
       if (hook != k->log && hook != k->config && hook != k->spotters && hook != k->skimsrv &&
           hook != k->update && hook != k->redpitaya && hook != k->ppm && hook != k->radios &&
@@ -1662,6 +1694,7 @@ SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
   w->db_ip = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   w->defers = g_hash_table_new(g_direct_hash, g_direct_equal);
   w->seat_cut = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  w->online = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   w->srv = soup_server_new("server-header", "ionospotter", NULL);
   soup_server_add_early_handler(w->srv, NULL, early, w, NULL);
   soup_server_add_handler(w->srv, NULL, handler, w, NULL);
@@ -1799,6 +1832,7 @@ void skim_hd_web_free(SkimHdWeb *w) {
   g_hash_table_unref(w->ws_ip);
   g_hash_table_unref(w->seats);
   g_hash_table_unref(w->seat_cut);
+  g_hash_table_unref(w->online);
   /* answers still to come find no web: they free themselves */
   GHashTableIter it;
   gpointer k;

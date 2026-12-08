@@ -49,12 +49,10 @@ The bar along the top is the same on every tab: who this station is, whether the
 | `telnet host:port` | The spot feed's address; a click opens it in a telnet client |
 | Green dot, "receiving N bands" | The receiver streams; the tip names the source, the bitstream, the streams and the clock correction. Red or grey = the receiver is offline |
 | CPU %, °C | IonoSpotter's load as a share of the whole machine, its helper decoders included; the hottest CPU sensor (under 70 °C fine, 70–85 °C warm, above hot). The tip splits the spotter's own threads from its helpers |
-| lost % | IQ packets from the receiver lost on the network in the last seconds; anything above 0 is worth a look |
 | telnet N | Clients connected to the feed now |
-| `cw-v4.1` | The CW decoder the station runs |
-| `v0.11.2` | IonoSpotter's version |
+| OPs N | The operators and visitors online: the windows of this page open now, yours too |
 
-The machine readings (CPU, lost) are shown only at home and to the manager — except the CPU chart in Statistics, which visitors from outside see too (without lost IQ).
+The machine readings (CPU) are shown only at home and to the manager — except the CPU chart in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details, the version in About.
 
 ### The menu
 
@@ -244,7 +242,7 @@ There are four; a fifth window is told they are all taken. Who may use them is s
 
 Why it is quick: the waterfall's sound waits for blocks of 2048 samples, a band-wide transform and NetEq's buffer — built for a stuttering link and for showing the whole band. Fast RX has none of that: the FPGA phases each sample, a datagram is a millisecond, and the filters are short (IIR) ones.
 
-**Switching them on** (the manager): Settings → Receiver → Stream → *IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX*, then in the Red Pitaya tile below it **Reinstall the agent + IonoSpotter's own bitstream with the fast receivers** (**Connect** first only if the tile says *not connected*), then **Save**. Stream alone changes nothing on the board: until the button is pressed the tile says the board still runs the other bitstream. The board then has 16 band slots instead of 24 (a phased band takes two of them); Save refuses bands that would need more, and a fast receiver never takes a band's slot. During the install the board restarts its stream, so the page shows *receiver offline* for about a minute. *IonoSpotter's own bitstream* (24 slots) puts the plain variant back the same way.
+**Switching them on** (the manager): Settings → Receiver → Red Pitaya, step 2, Stream → *IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX*, then **Install**: it connects, puts the agent and the bitstream on the board and saves. The board then has 16 band slots instead of 24 (a phased band takes two of them); Save refuses bands that would need more, and a fast receiver never takes a band's slot. During the install the board restarts its stream, so the page shows *receiver offline* for about a minute. *IonoSpotter's own bitstream* (24 slots) puts the plain variant back the same way.
 
 ### The decoder palettes
 
@@ -382,7 +380,7 @@ A new station (no callsign yet) opens the guide by itself; later it is the guide
 | Tab | Tiles | What you set there |
 | --- | --- | --- |
 | Station | Station · Antennas · The page | Call, locator, the telnet address shown in the header; the names of IN1 and IN2 (≤ 24 characters, shown wherever phasing is); the page's picture (upload, at once) and its words |
-| Receiver | Source · Stream and rate · Red Pitaya · Fast receivers | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; stream (Pavel Demin's P1, IonoSpotter's own bitstream with 24 slots, or with 16 slots + 4 fast receivers), rate, clock ppm (with a measurement against the RBN), inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored); whether the fast receivers are on the page and who may tune one (the home network and the manager, the manager only, or every visitor who may watch the waterfall) |
+| Receiver | Source · Rate, clock and inputs · Red Pitaya · Fast receivers | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; stream (Pavel Demin's P1, IonoSpotter's own bitstream with 24 slots, or with 16 slots + 4 fast receivers), rate, clock ppm (with a measurement against the RBN), inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored); whether the fast receivers are on the page and who may tune one (the home network and the manager, the manager only, or every visitor who may watch the waterfall) |
 | Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
 | Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW recommended, v3.1, v4) and its extractor preset (fast / balanced / strict), threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
 | Spots out | Where the spots go · Telnet feed · Link · RBN · Spot archive · Filters | A matrix of mode × destination (telnet, RBN Aggregator port, PSK Reporter, WSPRnet, archive); the telnet port; the link to another web application; the RBN Aggregator port and delay; the archive directory; the callsign filter, **Bad calls** (prefixes, calls or country names) and **Good calls** (added to MASTER.SCP, file upload) |
@@ -397,7 +395,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Station](manual/set-station.png)
 
-**Receiver** — the source and host, the stream and rate, the clock with *Measure against the RBN*, the Red Pitaya: its diagram (antennas, the slots coloured by band — 24, or 16 with the fast receivers — Φ joining a phased band's pair, the IPs and who takes them), **Connect**, **Reinstall the agent + IonoSpotter's own bitstream**, **Uninstall**, and the inputs for another program (CW Skimmer Server …) on an IP IonoSpotter leaves free — on IonoSpotter's own bitstream that is counted from the slots: 24 slots leave IP B free up to 16 slots used (IP A too up to 8), the fast variant's 16 leave IP B free up to 8; and the fast receivers (on or off, who may tune one).
+**Receiver** — the source and host, the rate, the clock with *Measure against the RBN*, the inputs; then **Red Pitaya — what it runs** in four numbered steps: **1** connect to the board (over SSH with IonoSpotter's own key; the first time it tries Pavel Demin's default root password, *changeme*, and asks for the board's own only when that is refused — never stored), **2** choose what it runs (Stream: Pavel Demin's original, IonoSpotter's own bitstream, or with the fast receivers), **3** put it on the board (the agent and the bitstream; skipped when the board already runs exactly this build's files, compared by their SHA-256), **4** save (the summary of what changes, then the restart). **Install** runs them in order and says at each step how it went — green done, amber running, red where it stopped and why; each step's own button (Connect, Install the agent, Uninstall, Save and restart) runs it alone. Under the steps the board's diagram (antennas, the slots coloured by band — 24, or 16 with the fast receivers — Φ joining a phased band's pair, the IPs and who takes them) and the inputs for another program (CW Skimmer Server …) on an IP IonoSpotter leaves free — on IonoSpotter's own bitstream that is counted from the slots: 24 slots leave IP B free up to 16 slots used (IP A too up to 8), the fast variant's 16 leave IP B free up to 8; and the fast receivers (on or off, who may tune one).
 
 ![Settings → Receiver](manual/set-receiver.png)
 
@@ -470,7 +468,7 @@ Your spotter connects out to the server — no port is opened at home and no pub
 
 ### The server's page
 
-The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
+The bar at the top says how many stations are online, how many stations they spotted in 30 minutes, the clients on the server's telnet port and the OPs — the windows of this page open now. The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
 
 Under it the map and the DX cluster work as on a station's own page, with one difference: a station heard by several spotters is one row. **From** names the first; a **+N** after it opens a palette of every station that heard it — the time, frequency, SNR, speed — the loudest first. The From column's filter lists the stations. The speaker appears where a station that heard the spot shares its waterfall: a click lists those stations, the loudest first, and **its waterfall ↗** opens that station's page through the server in a new tab, tuned to the spot.
 
@@ -499,7 +497,7 @@ The server's telnet port (its manager names it) carries every spot of every stat
 | A card *The receiver is offline* over the page | The Red Pitaya is busy (another program streams from it), silent, the stream was lost, or the program is still searching; the card says which and since when | Nothing: the program retries every minute and the card goes by itself. *show the page anyway* hides it meanwhile. A manager who takes the station down on purpose writes why in Settings → Station → The page → *When the receiver is offline*: the card shows it first, in amber |
 | The map and the cluster are empty | A filter hides everything | **clear all** under the bands' legend; check the chips |
 | No sound on the Waterfall | Browsers start sound only after a click | Click the speaker or a signal once |
-| `lost` above 0 % in the header | IQ packets lost on the network | Check the cable to the board; the PC needs `net.core.rmem_max` of 8 MB or more (a warning at the top of Status says so) |
+| IQ lost above 0 in Statistics → Losses | IQ packets lost on the network | Check the cable to the board; the PC needs `net.core.rmem_max` of 8 MB or more (a warning at the top of Status says so) |
 | CPU temperature amber or red | The machine runs warm (70–85 °C) or hot | Settings → System: the thermal guard, turbo off, fewer bands or a lighter decoder |
 | A band shows *(FPGA hot)*, or the Red Pitaya's FPGA above 80 °C | The board itself runs hot | A fan on the board (see *Cooling the board* under Statistics → Red Pitaya), or fewer bands |
 | A band's status says *paused* | The thermal guard, the CW v4 guard, its schedule or *Closed bands* parked it | Its tip says which; it comes back by itself |

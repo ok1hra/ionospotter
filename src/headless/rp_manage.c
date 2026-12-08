@@ -38,6 +38,7 @@ struct _SkimHdRp {
   char   *agent;      /* the ARM agent to install, NULL = none here        */
   char   *bit;        /* the skimmer's bitstream, NULL = none here         */
   char   *bit_fast;   /* … its fast variant (docs/FASTRX.md), NULL = none  */
+  char   *sha[3];     /* SHA-256 of agent, bit, bit_fast (lazily; "" none) */
   char   *ssh, *keygen;
   char   *root;       /* SKIM_RP_ROOT ("" on a real board)                 */
   guint16 p1_port;
@@ -466,6 +467,10 @@ static gboolean probe(Job *j, GError **error) {
       "grep -q '^bit=.*ionospotter_rp_122_88_fast.bit' $C/start.sh 2>/dev/null && echo fpga=ionospotter-fast\n"
       "[ -x $D/ionospotter-rp ] && echo \"agent=$($D/ionospotter-rp ctl --ctl $CTL version 2>/dev/null)\"\n"
       "pidof sdr-receiver-hpsdr >/dev/null && echo stock=1\n"
+      /* what is on the card, to compare with this build's (Settings: the board up to date or not) */
+      "[ -f $D/ionospotter-rp ] && echo \"sha_agent=$(sha256sum $D/ionospotter-rp | cut -c1-64)\"\n"
+      "[ -f $D/ionospotter_rp_122_88.bit ] && echo \"sha_bit=$(sha256sum $D/ionospotter_rp_122_88.bit | cut -c1-64)\"\n"
+      "[ -f $D/ionospotter_rp_122_88_fast.bit ] && echo \"sha_bit_fast=$(sha256sum $D/ionospotter_rp_122_88_fast.bit | cut -c1-64)\"\n"
       "sel=$(sed -n 's/^sel=//p' $C/start.sh 2>/dev/null | head -n 1); echo \"sel=$sel\"\n"
       "for i in eth0 mvl0; do echo \"$i=$(ip -4 -o addr show $i 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1)\"; done\n"
       "exit 0\n";
@@ -1270,14 +1275,32 @@ static void kv_str(GString *o, const char *k, const char *v, gboolean comma) {
   g_string_append_c(o, '"');
 }
 
+/* A file's SHA-256 (hex), "" when it cannot be read; computed once. */
+static const char *file_sha(char **slot, const char *path) {
+  if (!*slot) {
+    char *data = NULL;
+    gsize len = 0;
+    *slot = path && g_file_get_contents(path, &data, &len, NULL)
+                ? g_compute_checksum_for_data(G_CHECKSUM_SHA256, (const guchar *)data, len) : g_strdup("");
+    g_free(data);
+  }
+  return *slot;
+}
+
 char *skim_hd_rp_json(SkimHdRp *rp) {
   static const char *ipstate[] = { "silent", "idle", "busy", "ours" };
   GString *o = g_string_new("{");
+  /* this build's files, to compare with the card's (outside the lock: a few MB read once) */
+  const char *sha_agent = file_sha(&rp->sha[0], rp->agent), *sha_bit = file_sha(&rp->sha[1], rp->bit),
+             *sha_bit_fast = file_sha(&rp->sha[2], rp->bit_fast);
   g_mutex_lock(&rp->mu);
   kv_bool(o, "ssh", rp->ssh != NULL, FALSE);
   kv_bool(o, "agent_file", rp->agent != NULL, TRUE);
   kv_bool(o, "bit_file", rp->bit != NULL, TRUE);
   kv_bool(o, "bit_fast_file", rp->bit_fast != NULL, TRUE);
+  kv_str(o, "agent_sha", sha_agent[0] ? sha_agent : NULL, TRUE);
+  kv_str(o, "bit_sha", sha_bit[0] ? sha_bit : NULL, TRUE);
+  kv_str(o, "bit_fast_sha", sha_bit_fast[0] ? sha_bit_fast : NULL, TRUE);
   kv_str(o, "host", rp->host, TRUE);
   char *key = g_build_filename(rp->dir, "id_ed25519", NULL);
   kv_bool(o, "key", g_file_test(key, G_FILE_TEST_EXISTS), TRUE);
@@ -1289,7 +1312,8 @@ char *skim_hd_rp_json(SkimHdRp *rp) {
   kv_str(o, "step", rp->step, TRUE);
   kv_str(o, "error", rp->error, TRUE);
   g_string_append(o, ",\"board\":{");
-  static const char *keys[] = { "hw", "arch", "alpine", "agent", "sel", "eth0", "mvl0", "fpga" };
+  static const char *keys[] = { "hw", "arch", "alpine", "agent", "sel", "eth0", "mvl0", "fpga",
+                                "sha_agent", "sha_bit", "sha_bit_fast" };
   for (guint i = 0; i < G_N_ELEMENTS(keys); i++) { kv_str(o, keys[i], board(rp, keys[i]), i > 0); }
   static const char *flags[] = { "xdevcfg", "pavel", "backup", "installed", "stock" };
   for (guint i = 0; i < G_N_ELEMENTS(flags); i++) { kv_bool(o, flags[i], board(rp, flags[i]) != NULL, TRUE); }
@@ -1375,6 +1399,7 @@ void skim_hd_rp_free(SkimHdRp *rp) {
   g_free(rp->agent);
   g_free(rp->bit);
   g_free(rp->bit_fast);
+  for (int i = 0; i < 3; i++) { g_free(rp->sha[i]); }
   g_free(rp->ssh);
   g_free(rp->keygen);
   g_free(rp->root);

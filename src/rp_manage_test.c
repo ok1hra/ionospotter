@@ -505,6 +505,20 @@ int main(int argc, char **argv) {
   check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
   j = skim_hd_rp_json(rp);
   check("… the board says it runs the fast variant", has(j, "\"fpga\":\"ionospotter-fast\"") && has(j, "\"bit_fast_file\":true"));
+  {
+    /* the card's files against this build's, by SHA-256 (Settings: the board up to date) */
+    char *sh = g_compute_checksum_for_string(G_CHECKSUM_SHA256, "a fast bitstream stand-in\n", -1);
+    char *want_b = g_strdup_printf("\"sha_bit_fast\":\"%s\"", sh), *want_p = g_strdup_printf("\"bit_fast_sha\":\"%s\"", sh);
+    check("… its fast bitstream's SHA-256 on the card and this build's, the same", has(j, want_b) && has(j, want_p));
+    char *ap = rpath("media/mmcblk0p1/apps/ionospotter_rp/ionospotter-rp"), *agent = NULL;
+    gsize alen = 0;
+    g_file_get_contents(ap, &agent, &alen, NULL);   /* a binary: by its length */
+    g_free(ap);
+    char *sa = agent ? g_compute_checksum_for_data(G_CHECKSUM_SHA256, (const guchar *)agent, alen) : NULL;
+    char *want_a = sa ? g_strdup_printf("\"sha_agent\":\"%s\"", sa) : NULL, *want_ap = sa ? g_strdup_printf("\"agent_sha\":\"%s\"", sa) : NULL;
+    check("… and the agent's", want_a && has(j, want_a) && has(j, want_ap));
+    g_free(sh); g_free(want_b); g_free(want_p); g_free(agent); g_free(sa); g_free(want_a); g_free(want_ap);
+  }
   g_free(j);
   check("a reinstall without a choice", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
   ss = get("media/mmcblk0p1/start.sh");

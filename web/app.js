@@ -523,9 +523,11 @@ function renderStatus(d) {
   const nTel = d.feed_port ? d.feed_clients || 0 : 0;
   $('#hdr-stats').innerHTML = (cpu ? `<span title="${esc(cpu.tip)}">CPU <b>${cpu.text}</b>${tC ? ` ${tC}` : ''}</span> `
     : tC ? `<span>CPU ${tC}</span> ` : '') +
-    (d.lost_pct != null ? `<span title="IQ packets from the receiver lost on the network, in the last seconds">lost <b>${fmt(d.lost_pct, 3)}%</b></span> ` : '') +
+    // the IQ lost, the CW decoder and the version left the header (Dan,
+    // 2026-12-08: Statistics, Details and About have them); OPs = the people
+    // on this page now (its windows open, web.c online_note)
     `<span title="${d.feed_port ? `${fmt(nTel)} client${nTel === 1 ? '' : 's'} on the telnet feed` : 'the telnet feed is off'}">telnet <b>${d.feed_port ? fmt(nTel) : 'off'}</b></span> ` +
-    `<span title="the CW decoder">${engines(d)}</span> <span title="IonoSpotter's version">v${esc(d.version || '')}</span>`;
+    (d.ops != null ? `<span title="OPs: ${fmt(d.ops)} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${fmt(d.ops)}</b></span>` : '');
   document.title = `${d.call ? `${d.call} · ` : ''}IonoSpotter`;
   const dot = $('#radio .dot');
   dot.className = `dot ${d.streaming ? 'ok' : 'bad'}`;
@@ -5313,15 +5315,18 @@ function rpRender() {
   $('#rp-sub').textContent = sub;
   const busy = !!d.job;
   const stEl = $('#rp-state');
-  stEl.classList.toggle('bad', !busy && !!d.error);
-  // the bitstream the Stream above asks for, and what the board runs now
+  // the bitstream step 2 asks for, and what the board runs now; Install's own
+  // words stay while it runs or after it stopped at a step
   const want = rpBitWant(), has = /^ionospotter(-fast)?$/.test(b.fpga || '') ? b.fpga : 'stock';
-  const mismatch = !busy && d.connected && b.installed && want !== has;
-  stEl.textContent = busy ? `${d.job}: ${d.step || '…'}` : d.error ||
-    (mismatch ? `connected · the board still runs ${rpBitName(has)}; Stream above asks for ${rpBitName(want)}. ` +
-      `Press “Reinstall the agent + ${rpBitName(want)}” below, then Save.`
-      : d.connected ? 'connected' : '');
-  stEl.classList.toggle('warn', mismatch && !d.error);
+  const mismatch = !busy && d.connected && b.installed && !rpUpToDate(d, want);
+  const held = rpRun.on || Object.values(rpRun.msg).some((m) => m && m[0] === 'fail');
+  if (!held || busy) {
+    stEl.classList.toggle('bad', !busy && !!d.error);
+    stEl.textContent = busy ? `${d.job}: ${d.step || '…'}` : d.error ||
+      (mismatch ? `the board runs ${has === want ? 'an older version of ' : ''}${rpBitName(has)}${has !== want ? `; step 2 asks for ${rpBitName(want)}` : ''} — Install puts it right`
+        : d.connected ? 'connected' : '');
+    stEl.classList.toggle('warn', mismatch && !d.error);
+  }
   const may = cfg.data && cfg.data.may_change;
   // Pavel Demin's image comes with root / changeme: filled in while asked for
   // and empty, typed over when the board has another (Dan, 2026-12-04)
@@ -5353,9 +5358,147 @@ function rpRender() {
         [...Array(8).keys()].map((r) => `<label><input type="checkbox" data-r="${r}"${m >> r & 1 ? ' checked' : ''}> RX${r + 1} IN2</label>`).join('') + '</div>';
     }).join('');
   }
+  rpSteps();
   rpDiagram();
   inlineWarn();
 }
+// ---- the four steps and Install (Dan, 2026-12-08: "nemá tápat, má se to stát samo") ----
+// Each step says where it stands; Install runs them in order (rpGo), each
+// step's own button runs it alone.
+const rpHost = () => ((($('[name="radio.host"]') || {}).value || '').split(',')[0] || '').split('@')[0].trim();
+// the board runs exactly what this build carries for the chosen stream: the
+// agent and (on IonoSpotter's bitstream) the bitstream, by SHA-256
+function rpUpToDate(d, want) {
+  const b = (d && d.board) || {};
+  if (!d || !d.connected || !b.installed) return false;
+  const has = /^ionospotter(-fast)?$/.test(b.fpga || '') ? b.fpga : 'stock';
+  if (has !== want) return false;
+  if (d.agent_sha && b.sha_agent && d.agent_sha !== b.sha_agent) return false;
+  if (want === 'ionospotter' && d.bit_sha && b.sha_bit !== d.bit_sha) return false;
+  if (want === 'ionospotter-fast' && d.bit_fast_sha && b.sha_bit_fast !== d.bit_fast_sha) return false;
+  return true;
+}
+const rpSaved = () => (cfg.data && cfg.data.values ? cfg.data.values['rp.stream'] || 'p1' : 'p1');
+const rpRun = { on: false, at: null, msg: {} };   // Install running: the step it is on, each step's words
+function rpStep(k, cls, text) {
+  const li = document.querySelector(`.rp-steps li[data-step="${k}"]`);
+  if (!li) return;
+  li.classList.remove('run', 'ok', 'fail');
+  if (cls) li.classList.add(cls);
+  li.querySelector('.rp-st').textContent = text || '';
+}
+function rpSteps() {
+  const d = rp.d;
+  if (!d || !document.querySelector('.rp-steps')) return;
+  const b = d.board || {}, want = rpBitWant(), host = rpHost();
+  $('#rp-host').textContent = host && host !== 'auto' ? host : (d.host ? `${d.host} (found)` : 'none yet — type it in Hosts');
+  const m = rpRun.msg;
+  // 1 the board
+  if (m.board) rpStep('board', m.board[0], m.board[1]);
+  else if (d.job === 'connect') rpStep('board', 'run', d.step || 'connecting…');
+  else if (d.connected) rpStep('board', 'ok', `connected · ${b.hw || 'board'}`);
+  else rpStep('board', d.error && !d.job ? 'fail' : '', d.need_password ? 'needs the root password' : 'not connected');
+  // 2 the choice
+  rpStep('stream', 'ok', rpBitName(want) + (($('[name="rp.stream"]') || {}).value !== rpSaved() ? ' — not saved yet' : ''));
+  // 3 on the board
+  const up = rpUpToDate(d, want);
+  if (m.install) rpStep('install', m.install[0], m.install[1]);
+  else if (d.job === 'install' || d.job === 'uninstall') rpStep('install', 'run', d.step || '…');
+  else if (!d.connected) rpStep('install', '', 'connect first');
+  else if (up) rpStep('install', 'ok', 'the board runs this build\'s agent and bitstream');
+  else {
+    const has = /^ionospotter(-fast)?$/.test(b.fpga || '') ? b.fpga : 'stock';
+    rpStep('install', 'fail', !b.installed ? 'not installed' : has !== want ? `the board runs ${rpBitName(has)}` : 'the board runs an older version');
+  }
+  // 4 saved
+  const dirty = cfg.dirty || ($('[name="rp.stream"]') || {}).value !== rpSaved();
+  if (m.save) rpStep('save', m.save[0], m.save[1]);
+  else rpStep('save', dirty ? '' : 'ok', dirty ? 'unsaved changes' : 'saved');
+  const may = cfg.data && cfg.data.may_change;
+  $('#rp-go').disabled = !may || rpRun.on || !!d.job || !d.ssh;
+  $('#rp-go').textContent = rpRun.on ? 'Installing…' : up && !dirty ? 'Install again' : 'Install';
+  $('#rp-save').disabled = !may || rpRun.on;
+}
+const rpWait = async () => {                           // the board's job done → its state
+  for (let i = 0; i < 900; i++) {
+    rp.d = await getJSON('api/redpitaya');
+    rpRender();
+    if (!rp.d.job) return rp.d;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new Error('the Red Pitaya does not answer');
+};
+async function rpGo() {
+  if (rpRun.on) return;
+  const want = rpBitWant();
+  rpRun.on = true;
+  rpRun.msg = {};
+  const say = (k, cls, t) => { rpRun.msg[k] = [cls, t]; rpSteps(); };
+  const fail = (k, t) => { say(k, 'fail', t); $('#rp-state').textContent = `stopped at step ${{ board: 1, install: 3, save: 4 }[k]}: ${t}`; $('#rp-state').classList.add('bad'); };
+  $('#rp-state').textContent = ''; $('#rp-state').classList.remove('bad', 'warn');
+  try {
+    // 1 connect
+    let d = await rpWait();
+    const host = rpHost();
+    if (!d.connected || (host && host !== 'auto' && d.host && d.host !== host)) {
+      const h = host && host !== 'auto' ? host : d.host;
+      if (!h) { fail('board', 'type the board\'s address in Hosts (Source, above), then Install again'); return; }
+      say('board', 'run', `connecting to ${h}…`);
+      const pwEl = $('#rp-pw');
+      let pw = pwEl.value || (d.need_password ? RP_PW_DEFAULT : '');
+      pwEl.value = '';                                 // typed once, never kept here
+      await post('api/redpitaya', new URLSearchParams({ action: 'connect', host: h, ...(pw ? { password: pw } : {}) }));
+      d = await rpWait();
+      // no key there yet: once more with the password — typed, else Pavel
+      // Demin's image's own (changeme); only a refusal of that asks for it
+      if (!d.connected && d.need_password && !pw) {
+        pw = RP_PW_DEFAULT;
+        say('board', 'run', `first time: putting IonoSpotter's key on ${h}…`);
+        await post('api/redpitaya', new URLSearchParams({ action: 'connect', host: h, password: pw }));
+        d = await rpWait();
+      }
+      if (!d.connected) {
+        fail('board', d.need_password ? 'the board asks for its root password: type it beside Connect, then Install again'
+          : d.error || 'the board did not answer');
+        if (d.need_password) { $('#rp-pw').hidden = false; $('#rp-pw').focus(); }
+        return;
+      }
+    }
+    say('board', 'ok', `connected · ${(d.board && d.board.hw) || 'board'}`);
+    // 3 put it on the board (2 is the choice itself)
+    if (rpUpToDate(d, want)) {
+      say('install', 'ok', 'already there — skipped');
+    } else {
+      const take = $('#rp-take').checked;
+      if (!confirm(`Put IonoSpotter's agent and ${rpBitName(want)} on the Red Pitaya?\n\n` +
+                   'The board\'s streams stop for about a minute' + (take ? ' — another client\'s too.' : '.') +
+                   ' Pavel Demin\'s start.sh is kept and comes back with Uninstall.')) { say('install', '', 'not done (cancelled)'); return; }
+      say('install', 'run', 'installing…');
+      await post('api/redpitaya', new URLSearchParams({ action: 'install', fpga: want, ...(take ? { take_over: '1' } : {}) }));
+      d = await rpWait();
+      if (d.error) { fail('install', d.error); return; }
+      if (!rpUpToDate(d, want)) { fail('install', 'installed, but the board does not report this build\'s files'); return; }
+      say('install', 'ok', 'done');
+    }
+    // 4 save → restart (the summary of what changes first)
+    const dirty = cfg.dirty || ($('[name="rp.stream"]') || {}).value !== rpSaved();
+    if (!dirty) { say('save', 'ok', 'nothing to save'); $('#rp-state').textContent = 'done — the board runs what Settings ask for'; return; }
+    say('save', 'run', 'saving — the summary of what changes, then IonoSpotter restarts');
+    const f = $('#settings');
+    if (f.requestSubmit) f.requestSubmit(); else $('#set-save').click();
+  } catch (e) {
+    const k = rpRun.msg.install && rpRun.msg.install[0] === 'run' ? 'install' : rpRun.msg.board && rpRun.msg.board[0] === 'run' ? 'board' : 'install';
+    fail(k, e.message);
+  } finally {
+    rpRun.on = false;
+    // a step's words stay until the board's state says more (the next refresh after a minute)
+    setTimeout(() => { if (!rpRun.on) { rpRun.msg = {}; rpSteps(); } }, 60000);
+    rpSteps();
+  }
+}
+on('#rp-go', 'click', rpGo);
+on('#rp-save', 'click', () => { const f = $('#settings'); if (f.requestSubmit) f.requestSubmit(); else $('#set-save').click(); });
+on('#settings', 'change', (e) => { if (e.target && e.target.name === 'rp.stream') rpSteps(); });
 async function rpRefresh() {
   clearTimeout(rp.timer);
   if (!cfg.data || !cfg.data.may_change || !rpOn()) return;
@@ -5377,7 +5520,8 @@ async function rpAction(fields) {
 const RP_PW_DEFAULT = 'changeme';             /* Pavel Demin's Alpine image's root password */
 on('#rp-pw', 'focus', (e) => { if (e.target.value === RP_PW_DEFAULT) e.target.select(); });
 on('#rp-connect', 'click', () => {
-  const host = (($('[name="radio.host"]').value.split(',')[0] || '').split('@')[0] || '').trim();
+  let host = rpHost();
+  if ((!host || host === 'auto') && rp.d && rp.d.host) host = rp.d.host;
   if (!host || host === 'auto') {
     $('#rp-state').textContent = 'put the board\'s address in Hosts first (not auto)';
     $('#rp-state').classList.add('bad');

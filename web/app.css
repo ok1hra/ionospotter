@@ -1665,3 +1665,26 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 /* the manager's words on the offline card ([page] offline_text) */
 .offline-note { white-space: pre-wrap; color: var(--warn); font-weight: 700; font-size: 16px; }
 .offline-note[hidden] { display: none; }
+
+/* Settings → Receiver → Red Pitaya: the steps in order, Install runs them (Dan, 2026-12-08) */
+.rp-intro { margin: 2px 0 8px; color: var(--mut); font-size: 13px; }
+.rp-steps { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.rp-steps > li { border: 1px solid var(--ln); border-left: 3px solid var(--ln2); padding: 6px 10px; background: var(--deep); }
+.rp-steps > li.run { border-left-color: var(--warn); }
+.rp-steps > li.ok { border-left-color: var(--hot); }
+.rp-steps > li.fail { border-left-color: var(--bad); }
+.rp-sh { display: flex; align-items: center; gap: 8px; }
+.rp-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ln2); color: var(--fg); font-weight: 700; font-size: 13px; flex: none; }
+li.ok .rp-n { background: var(--hot); color: var(--hot-ink); }
+li.run .rp-n { background: var(--warn); color: #1a1200; }
+li.fail .rp-n { background: var(--bad); color: #fff; }
+.rp-st { margin-left: auto; font-size: 13px; color: var(--mut); text-align: right; }
+li.ok .rp-st { color: var(--hot); }
+li.run .rp-st { color: var(--warn); }
+li.fail .rp-st { color: var(--bad); }
+.rp-sb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 2px 30px; }
+.rp-sb label { flex: 1 1 100%; }
+.rp-steps > li > small { display: block; margin-left: 30px; }
+.rp-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 10px; }
+.rp-go .primary { font-size: 15px; padding: 6px 22px; background: var(--hot); border-color: var(--hot); color: var(--hot-ink); font-weight: 700; cursor: pointer; }
+.rp-go .primary:disabled { opacity: .5; cursor: default; }

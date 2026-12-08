@@ -93,6 +93,7 @@ typedef struct {
   SkimHdUpdater *upd;
   SkimHdDbq *dbq;              /* the comparison's sandboxed helper; NULL = none */
   GHashTable *cache;           /* request line → Cached*                       */
+  GHashTable *online;          /* a window's id → gint64 its last /api/stations (OPs) */
   GMainContext *ctx;
   char *name;
   char loc[8];                  /* [page] locator: the map's centre            */
@@ -233,16 +234,45 @@ static gboolean minute(gpointer data) {
   return G_SOURCE_CONTINUE;
 }
 
-/* {"name":…,"now":…,"stations":[… "spots30":N …]} — the stations online,
- * each with the entries it spotted in 30 min (the header's bars). */
-static char *stations_json(Srv *v) {
+/* OPs, as the station's page counts them (web.c online_note): the page's
+ * windows that asked in the last 25 s (it asks every 10 s) — each sends an
+ * id of its own (X-Sk-Seat; behind apache every visitor comes from one
+ * address), a request without one counts by its forwarded address. */
+#define ONLINE_S 25
+static guint online_note(Srv *v, SoupServerMessage *msg) {
+  const gint64 now = g_get_monotonic_time() / G_USEC_PER_SEC;
+  SoupMessageHeaders *h = soup_server_message_get_request_headers(msg);
+  const char *id = soup_message_headers_get_one(h, "X-Sk-Seat");
+  const char *fwd = soup_message_headers_get_one(h, "X-Forwarded-For");
+  gboolean ok = id && id[0] && strlen(id) <= 40;
+  for (const char *c = id; ok && *c; c++) { ok = g_ascii_isalnum(*c) || *c == '-' || *c == '_'; }
+  char *k = ok ? g_strdup_printf("#%s", id) : g_strndup(fwd ? fwd : "-", 64);
+  if (!v->online) { v->online = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free); }
+  if (g_hash_table_size(v->online) < 8192) { g_hash_table_replace(v->online, k, g_memdup2(&now, sizeof(now))); }
+  else { g_free(k); }
+  GHashTableIter it;
+  gpointer key, val;
+  guint n = 0;
+  g_hash_table_iter_init(&it, v->online);
+  while (g_hash_table_iter_next(&it, &key, &val)) {
+    if (now - *(gint64 *)val > ONLINE_S) { g_hash_table_iter_remove(&it); } else { n++; }
+  }
+  return n;
+}
+
+/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"ops":N} — the
+ * stations online, each with the entries it spotted in 30 min (the header's
+ * bars); the telnet port's clients and the page's windows open now. */
+static char *stations_json(Srv *v, guint ops) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   GHashTable *n30 = skim_srv_merge_counts(v->merge, now - 1800);
   char *list = skim_srv_up_json(v->up, n30);
   GString *o = g_string_new("{\"name\":\"");
   skim_json_append(o, v->name);
-  g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s}",
-                         SKIMMER_VERSION, SKIMMER_BUILD, now, list);
+  g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s,\"ops\":%u",
+                         SKIMMER_VERSION, SKIMMER_BUILD, now, list, ops);
+  if (v->telnet) { g_string_append_printf(o, ",\"telnet\":%u", skim_srv_telnet_clients(v->telnet)); }
+  g_string_append_c(o, '}');
   g_free(list);
   g_hash_table_destroy(n30);
   return g_string_free(o, FALSE);
@@ -256,7 +286,7 @@ static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GH
     return;
   }
   if (strcmp(path, "/api/stations") == 0) {
-    skim_srv_web_reply(v->web, msg, path, 200, "application/json", stations_json(v));
+    skim_srv_web_reply(v->web, msg, path, 200, "application/json", stations_json(v, online_note(v, msg)));
   } else if (strcmp(path, "/api/spots") == 0) {
     const char *m = q ? g_hash_table_lookup(q, "minutes") : NULL;
     const gint64 minutes = CLAMP(m ? g_ascii_strtoll(m, NULL, 10) : 30, 1, 120);
@@ -654,6 +684,7 @@ int main(int argc, char **argv) {
   skim_srv_releases_free(v.releases);
   skim_srv_clients_free(v.clients);
   skim_srv_telnet_free(v.telnet);
+  if (v.online) { g_hash_table_destroy(v.online); }
   skim_hd_dbq_free(v.dbq);
   skim_srv_store_free(v.store);
   g_hash_table_destroy(v.cache);

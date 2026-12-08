@@ -476,19 +476,7 @@
               the hub that names it, or the hub's address[:port].</small></label>
           </fieldset>
           <fieldset class="rp-only">
-            <legend>Stream and rate</legend>
-            <label>Stream <select name="rp.stream" data-default="p1">
-              <option value="p1">Original from Pavel Demin (Protocol 1) — 8 receivers per IP, one rate per IP</option>
-              <option value="skrs">IonoSpotter's own bitstream — 24 slots, each band its own antenna and rate</option>
-              <option value="skrs-fast">IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX</option></select>
-              <small>What the board runs and sends — a change here changes nothing on the board by itself: <i>Reinstall
-              the agent + …</i> in the Red Pitaya tile below puts the bitstream this choice needs there (Connect first if
-              it is not connected), then Save. <b>Original</b> = Pavel Demin's receiver, 16 receivers on two IPs, the
-              stream CW Skimmer Server and other SDR programs read too; <b>IonoSpotter's own bitstream</b> = this
-              spotter's own FPGA: 24 slots, each with its own antenna (IN1 or IN2), frequency and rate, all of them in one
-              stream from the first address in Hosts; a band on both antennas takes two slots. <b>… with the fast
-              receivers</b> = the same with 16 slots, and four receivers of their own on both antennas, phased on the
-              board, for listening with little delay (Fast RX in the menu).</small></label>
+            <legend>Rate, clock and inputs</legend>
             <label>Rate <select name="radio.rate" data-default="96000" data-cost="192000=each band takes about twice the CPU of 96 kHz;;384000=each band takes about seven times the CPU of 96 kHz">
               <option value="48000">48 kHz</option><option value="96000">96 kHz</option>
               <option value="192000">192 kHz</option><option value="384000" title="4 receivers per IP; each band costs ~7× the CPU of 96 kHz on this PC (measured: 54 % of a core for CW+RTTY)">384 kHz (4 receivers)</option></select>
@@ -524,28 +512,54 @@
           </fieldset>
         </div>
         <fieldset id="rp-card" class="rp-only">
-          <legend>Red Pitaya <span class="mut" id="rp-sub">…</span></legend>
+          <legend>Red Pitaya — what it runs <span class="mut" id="rp-sub">…</span></legend>
+          <p class="rp-intro">Choose what the board runs and press <b>Install</b>: IonoSpotter connects to the board, puts
+            the agent and the bitstream there, and saves the settings — step by step, below. Each step has its own button
+            too.</p>
+          <ol class="rp-steps">
+            <li data-step="board"><div class="rp-sh"><span class="rp-n">1</span><b>Connect to the board</b><span class="rp-st"></span></div>
+              <div class="rp-sb"><span class="mut">at</span> <b id="rp-host">–</b> <span class="mut">(the first of Hosts, under Source)</span>
+                <input type="password" id="rp-pw" placeholder="root password (once)" autocomplete="new-password" hidden
+                  title="the board's root password, used once and never stored — filled in with changeme, the default of Pavel Demin's image; type over it if the board has another">
+                <button type="button" class="small" id="rp-connect" title="with IonoSpotter's own key; the first time the board's root password, never stored">Connect</button></div>
+              <small>Over SSH with IonoSpotter's own key. The first time it asks once for the board's root password (never stored)
+                and puts the key there.</small></li>
+            <li data-step="stream"><div class="rp-sh"><span class="rp-n">2</span><b>Choose what it runs</b><span class="rp-st"></span></div>
+              <div class="rp-sb">
+                <label>Stream <select name="rp.stream" data-default="p1">
+              <option value="p1">Original from Pavel Demin (Protocol 1) — 8 receivers per IP, one rate per IP</option>
+              <option value="skrs">IonoSpotter's own bitstream — 24 slots, each band its own antenna and rate</option>
+              <option value="skrs-fast">IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX</option></select>
+              <small>What the board runs and sends. <b>Original</b> = Pavel Demin's receiver, 16 receivers on two IPs,
+              the stream CW Skimmer Server and other SDR programs read too; <b>IonoSpotter's own bitstream</b> = this
+              spotter's own FPGA: 24 slots, each with its own antenna (IN1 or IN2), frequency and rate, all of them in one
+              stream from the first address in Hosts; a band on both antennas takes two slots. <b>… with the fast
+              receivers</b> = the same with 16 slots, and four receivers of their own on both antennas, phased on the
+              board, for listening with little delay (Fast RX in the menu). A change here reaches the board with
+              <i>Install</i>.</small></label>
+              </div></li>
+            <li data-step="install"><div class="rp-sh"><span class="rp-n">3</span><b>Put it on the board</b><span class="rp-st"></span></div>
+              <div class="rp-sb">
+                <button type="button" class="small" id="rp-install" title="IonoSpotter's agent in place of Pavel Demin's two servers (his start.sh kept)">Install the agent</button>
+                <button type="button" class="small" id="rp-uninstall" title="Pavel Demin's start.sh back, and run">Uninstall</button>
+                <label class="rp-take"><input type="checkbox" id="rp-take"> even while another client streams</label></div>
+              <small>The agent replaces Pavel Demin's two servers, on the bitstream step 2 asks for; both serve Protocol 1 on both
+                IPs as before (CW Skimmer Server and others work unchanged). The board's streams stop for about a minute.
+                Skipped when the board already runs exactly this build's agent and bitstream. <i>Uninstall</i> puts Pavel
+                Demin's start back.</small></li>
+            <li data-step="save"><div class="rp-sh"><span class="rp-n">4</span><b>Save — IonoSpotter restarts on it</b><span class="rp-st"></span></div>
+              <div class="rp-sb"><button type="button" class="small" id="rp-save">Save and restart</button></div>
+              <small>The settings saved (the summary of what changes first), IonoSpotter restarts and receives the new stream.</small></li>
+          </ol>
+          <div class="rp-go"><button type="button" class="primary" id="rp-go">Install</button>
+            <span id="rp-state" class="rp-state mut"></span></div>
           <div id="rp-diagram" class="rp-diag"></div>
-          <div id="rp-state" class="rp-state mut"></div>
-          <div class="rp-actions">
-            <input type="password" id="rp-pw" placeholder="root password (once)" autocomplete="new-password" hidden
-              title="the board's root password, used once and never stored — filled in with changeme, the default of Pavel Demin's image; type over it if the board has another">
-            <button type="button" class="small" id="rp-connect" title="with IonoSpotter's own key; the first time the board's root password, never stored">Connect</button>
-            <button type="button" class="small" id="rp-install" title="IonoSpotter's agent in place of Pavel Demin's two servers (his start.sh kept)">Install the agent</button>
-            <button type="button" class="small" id="rp-uninstall" title="Pavel Demin's start.sh back, and run">Uninstall</button>
-            <label class="rp-take"><input type="checkbox" id="rp-take"> even while another client streams</label>
-          </div>
           <div id="rp-ext" class="rp-ext" hidden>
             <div class="mut">Inputs for another client (an IP IonoSpotter does not take — e.g. CW Skimmer Server), kept on the board:</div>
             <div id="rp-ext-rows"></div>
             <button type="button" class="small" id="rp-ext-apply">Apply on the board</button>
           </div>
-          <small class="note-s">IonoSpotter talks to its board over SSH with its own key. Connect asks once for the board's
-            root password (it is never stored) and puts the key there. <i>Install</i> replaces Pavel Demin's two servers with
-            IonoSpotter's agent, on the bitstream Stream above asks for — Pavel Demin's original, or IonoSpotter's own bitstream. Both
-            serve Protocol 1 on both IPs as before (CW Skimmer Server and others work unchanged); the agent adds each receiver's
-            antenna and the board's state for Statistics. <i>Uninstall</i> puts Pavel Demin's start back. Nothing changes on the
-            board without one of these buttons.</small>
+          <small class="note-s">Nothing changes on the board without <i>Install</i> or one of the steps' buttons.</small>
         </fieldset>
         <fieldset>
           <legend>Fast receivers</legend>
