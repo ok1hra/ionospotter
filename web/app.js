@@ -490,8 +490,19 @@ on('#whatis-close', 'click', () => {
   try { localStorage.setItem('skwhat', '1'); } catch (e) { /* private */ }
   $('#whatis').hidden = true;
 });
+// a link that tunes (#listen=HZ&mode=CW — the IonoSpotter Server's speaker,
+// docs/SERVER.md): once, on the first status
+let hashTuned = false;
+function tuneFromHash() {
+  hashTuned = true;
+  const m = /^#listen=(\d{5,9})(?:&mode=([A-Za-z0-9]{2,4}))?$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  setTimeout(() => linkTune(Number(m[1]), (m[2] || 'CW').toUpperCase()), 0);
+}
 function renderStatus(d) {
   status = d;
+  if (!hashTuned) tuneFromHash();
   // Fast RX (rx.html): the menu's link and the DX cluster's ⚡ while this viewer may tune one
   { const fx = $('#nav-fastrx'); if (fx) fx.hidden = !d.fastrx; }
   Dxc.setFast(!!d.fastrx);
@@ -896,6 +907,7 @@ function renderUplink(u) {
     : `<span class="warn">${esc(u.state)}${u.why ? ` (${esc(u.why)})` : ''}</span>`;
   el.innerHTML = `<br>Now: ${st}${since ? ` since ${since}` : ''} · ${fmt(u.sent)} sent, ${fmt(u.acked)} taken` +
     `${u.queued ? `, ${fmt(u.queued)} waiting` : ''}${u.dropped ? `, <span class="warn">${fmt(u.dropped)} too old to send</span>` : ''}` +
+    `${u.relay ? ` · waterfall through the server: ${fmt(u.relay.viewers)} watching${u.relay.dropped ? `, <span class="warn">${fmt(u.relay.dropped)} packets over the cap</span>` : ''}` : ''}` +
     `${u.fingerprint ? ` · this installation's key <code>${esc(u.fingerprint)}</code>` : ''}`;
 }
 

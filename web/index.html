@@ -811,6 +811,17 @@
               <small>As the server's manager gives it: <code>wss://host/up</code>.</small></label>
             <label>Name there <input name="server.name" placeholder="e.g. JO60 north" maxlength="40" spellcheck="false" autocomplete="off">
               <small>A word or two the server shows beside Station → Call; empty = the call alone.</small></label>
+            <label class="check"><input type="checkbox" name="server.waterfall"> share this waterfall through the server</label>
+            <small class="note-s">The server's visitors may then watch and hear this waterfall: the server passes this
+              page to them over the connection this spotter made — no port opened here, this PC's address never shown.
+              They see what a visitor from outside sees (no Settings, no Log, no machine readings) and need no sign-in
+              here; the server logs them. A visitor's speaker on the server lists the stations that heard a spot, the
+              loudest first.</small>
+            <label class="adv">Viewers at once <input name="server.viewers" inputmode="numeric" placeholder="4" data-max="8">
+              <small>waterfalls watched through the server at the same time, 1–8 (the page's own limits apply too)</small></label>
+            <label class="adv">Upload cap <input name="server.kbps" inputmode="numeric" placeholder="0">
+              <small>kbit/s of waterfall and sound to the server; 0 = no cap. A viewer takes ~70 kbit/s for the sound
+              and 60–300 for the picture.</small></label>
             <small class="note-s">An IonoSpotter Server shows the spots of many stations as one stream — one DX cluster,
               one map, one telnet port, a station compared with another. This spotter connects to it (no public address,
               no port opened here) and sends its own spots and its workers', never a peer's; what the server missed while

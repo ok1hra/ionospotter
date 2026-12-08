@@ -93,4 +93,32 @@ gboolean skim_up_str_field(const char *msg, gsize len, const char *key, char *ou
 gboolean skim_up_state_parse(const char *msg, gsize len, gint64 *ts,
                              void (*cb)(const char *item, gpointer user), gpointer user);
 
+/* ---- the waterfall relay: binary messages ------------------------------------- *
+ * u32 channel (LE), u8 kind, then the kind's bytes (docs/SERVER.md "The
+ * waterfall through the server"). A channel is the server's: one viewer's
+ * request or socket. */
+enum {
+  SKIM_UP_R_HTTP = 1,        /* S→C {"m":"GET","p":"/path?q","ip":…,"seat":…}      */
+  SKIM_UP_R_WS_OPEN = 2,     /* S→C {"p":"/ws/waterfall?…","ip":…}                  */
+  SKIM_UP_R_WS_TEXT = 3,     /* S→C the viewer's text                               */
+  SKIM_UP_R_CLOSE = 5,       /* either way: the channel ends                        */
+  SKIM_UP_R_HEAD = 10,       /* C→S {"s":200,"t":"text/html"}                       */
+  SKIM_UP_R_BODY = 11,       /* C→S a piece of the body (≤ SKIM_UP_R_PIECE)          */
+  SKIM_UP_R_END = 12,        /* C→S the body is whole                               */
+  SKIM_UP_R_WS_UP = 13,      /* C→S the station's socket is open                    */
+  SKIM_UP_R_WS_TXT = 14,     /* C→S the station's text                              */
+  SKIM_UP_R_WS_BIN = 15,     /* C→S the station's bytes                             */
+};
+#define SKIM_UP_R_PIECE   (60 * 1024)
+#define SKIM_UP_R_MAX     (256 * 1024)    /* a relay message, either way      */
+#define SKIM_UP_R_BODY_MAX (8 << 20)      /* a whole answer                   */
+
+GBytes  *skim_up_frame(guint32 chan, guint8 kind, const void *data, gsize len);
+/* the header read: FALSE when too short; *data points into msg */
+gboolean skim_up_frame_parse(GBytes *msg, guint32 *chan, guint8 *kind, const guint8 **data, gsize *len);
+
+/* A relay request's fields ({"m","p","ip","seat"}), bounded. */
+typedef struct { char m[8], p[256], ip[64], seat[48]; } SkimUpRelayReq;
+gboolean skim_up_relay_req_parse(const char *json, gsize len, SkimUpRelayReq *r);
+
 G_END_DECLS

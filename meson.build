@@ -1046,7 +1046,7 @@ server_web_res = gnome.compile_resources('ionospotter-server-web',
   c_name : 'skim_srv_web',
 )
 ionospotter_server = executable('ionospotter-server',
-  ['src/server/server_main.c', server_sources, 'src/server/srv_web.c', server_web_res],
+  ['src/server/server_main.c', server_sources, 'src/server/srv_web.c', 'src/server/relay.c', server_web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep, sqlite_dep],
 )
@@ -1056,6 +1056,12 @@ ionospotter_server_q = executable('ionospotter-server-q',
   include_directories : [include_directories('src')],
   dependencies : [sqlite_dep, m_dep],
   c_args : ['-D_GNU_SOURCE'],
+)
+
+# server-mock's browser: the waterfall through the server, as a page opens it.
+ionospotter_server_relay_probe = executable('ionospotter-server-relay-probe',
+  ['src/server_relay_probe.c'],
+  dependencies : [glib_dep, gio_dep, soup_dep],
 )
 
 # The uplink end to end in one process: a station's spots through the
@@ -1102,7 +1108,7 @@ test('headless-mock', find_program('tests/headless-mock.sh'),
 # The uplink with both programs running: ionospotter on the mock source,
 # its spots on a running ionospotter-server (minisign signs the version).
 test('server-mock', find_program('tests/server-mock.sh'),
-  args : [ionospotter, ionospotter_server], timeout : 200)
+  args : [ionospotter, ionospotter_server, ionospotter_server_relay_probe], timeout : 200)
 
 # Two-IP gate: ionospotter on both IPs of a board that runs the agent
 # (ionospotter-rp-host --sim): B named by the agent, b_rate, in=2 through P1;

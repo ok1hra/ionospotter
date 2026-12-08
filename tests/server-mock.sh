@@ -13,6 +13,7 @@ set -uo pipefail
 
 HL=$1
 SRV=$2
+PROBE=${3:-}
 command -v minisign >/dev/null || { echo "minisign not installed: skipped"; exit 77; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-srv.XXXXXX")
 PIDS=()
@@ -70,6 +71,7 @@ http_port=$HTTP
 enabled=true
 url=ws://127.0.0.1:$SP/up
 name=mock station
+waterfall=true
 EOF
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DISCOVERY_PORT=$((35000 + RANDOM % 5000))
@@ -108,6 +110,35 @@ while ((SECONDS < end)) && IFS= read -r -t 5 l <&3; do
 done
 [[ -n $tline ]]
 check "the telnet port: the spot under the station ($tline)" $?
+
+# the waterfall through the server: the station's page as a visitor from
+# outside gets it, never what only its manager may; its socket
+code=$(curl -s -o "$T/rx.html" -w '%{http_code} %{content_type}' "http://127.0.0.1:$SP/rx/OK1GAT/")
+[[ $code == "200 text/html"* ]] && ! grep -q 'data-tab="settings"' "$T/rx.html"
+check "the station's page through the server, without Settings ($code)" $?
+s=$(curl -s "http://127.0.0.1:$SP/rx/OK1GAT/status.json")
+[[ $s == *'"bands"'* && $s != *'"url":"ws'* && $s != *'"fingerprint":"'[0-9a-f]* ]]
+check "its status.json as a visitor's (no server address, no key)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/rx/OK1GAT/api/config")
+[[ $code == 403 ]]
+check "its /api/config refused by the station ($code)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/rx/OK1GAT/api/log")
+[[ $code == 403 ]]
+check "its /api/log refused ($code)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'call=X' "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
+[[ $code == 405 ]]
+check "a POST refused by the server ($code)" $?
+v=$(curl -s "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
+[[ $v == *'"free":true'* ]]
+check "no sign-in through the server ($v)" $?
+if [[ -n $PROBE ]]; then
+  out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT 2>&1)
+  [[ $out == "hello rows="* ]]
+  check "the waterfall's socket through the server: $out" $?
+  out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT http://evil.example 2>&1)
+  [[ $out == *"another origin"* ]]
+  check "another origin refused: $out" $?
+fi
 
 if ((fails)); then
   echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10

@@ -42,6 +42,7 @@ typedef struct {
 } Conn;
 
 struct _SkimHdWeb {
+  char          *relay_key;            /* [server] waterfall: the uplink's own (uplink.c) */
   SoupServer    *srv;
   GSocketService *svc;
   GHashTable    *conns;                /* "ip|port" → Conn                   */
@@ -411,9 +412,30 @@ static gboolean client_local(SkimHdWeb *w, SoupServerMessage *msg, gboolean admi
   return admin || (w->free_nets && !via_proxy(msg) && allowed(w->free_nets, remote(msg)));
 }
 
-/* Needs this client no sign-in? One at home — or sign-in off. */
+/* A viewer an IonoSpotter Server passes on (docs/SERVER.md "The waterfall
+ * through the server"): this process's uplink asks from this machine, with
+ * the viewer's address in X-Forwarded-For and the relay's key — a random
+ * key made at each start that never leaves the process. Such a viewer needs
+ * no sign-in (the server's visitors sign in with nothing — Dan,
+ * 2026-12-08; the server logs them), and stays a visitor from outside in
+ * everything else: through a proxy, so never at home, never a manager. */
+static gboolean relayed(SkimHdWeb *w, SoupServerMessage *msg) {
+  if (!w->relay_key || !via_proxy(msg)) { return FALSE; }
+  const char *k = soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "X-Sk-Relay");
+  const gsize n = strlen(w->relay_key);
+  if (!k || strlen(k) != n) { return FALSE; }
+  guint8 d = 0;
+  for (gsize i = 0; i < n; i++) { d |= (guint8)(k[i] ^ w->relay_key[i]); }
+  GSocketAddress *sa = soup_server_message_get_remote_address(msg);
+  const gboolean lo = G_IS_INET_SOCKET_ADDRESS(sa) &&
+                      g_inet_address_get_is_loopback(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(sa)));
+  return d == 0 && lo;
+}
+
+/* Needs this client no sign-in? One at home — or sign-in off, or a viewer
+ * the IonoSpotter Server passes on. */
 static gboolean visitor_free(SkimHdWeb *w, SoupServerMessage *msg, gboolean admin) {
-  return !w->vis || client_local(w, msg, admin);
+  return !w->vis || client_local(w, msg, admin) || relayed(w, msg);
 }
 
 /* The signed-in visitor's token (and call), or NULL. */
@@ -1612,6 +1634,11 @@ SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
 
 void skim_hd_web_set_manager(SkimHdWeb *w, SkimHdManager *m) { w->mgr = m; }
 
+void skim_hd_web_set_relay_key(SkimHdWeb *w, const char *key) {
+  g_free(w->relay_key);
+  w->relay_key = key && key[0] ? g_strdup(key) : NULL;
+}
+
 void skim_hd_web_set_access(SkimHdWeb *w, const SkimHdWebAccess *a) {
   w->acc = *a;
   if (!seats_on(w)) {
@@ -1676,6 +1703,7 @@ void skim_hd_web_set_link(SkimHdWeb *w, const char *const *origins, const char *
 
 void skim_hd_web_free(SkimHdWeb *w) {
   if (!w) { return; }
+  g_free(w->relay_key);
   g_free(w->link_json);
   g_free(w->link_ancestors);
   if (w->sweep) { g_source_remove(w->sweep); }

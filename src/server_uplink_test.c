@@ -178,6 +178,23 @@ static void checks(void) {
     skim_up_type(buf, n, t, sizeof(t));
   }
   g_rand_free(r);
+
+  /* the relay's whitelist (uplink.c): what the server may ask of a station's page */
+  static const struct { const char *m, *p; gboolean ws, ok; } RL[] = {
+    { "GET", "/", FALSE, TRUE }, { "GET", "/app.js", FALSE, TRUE }, { "GET", "/status.json", FALSE, TRUE },
+    { "GET", "/api/spots?minutes=30", FALSE, TRUE }, { "GET", "/api/ft8?dial=14074000&since=0", FALSE, TRUE },
+    { "GET", "/neteq/player-worklet.js", FALSE, TRUE }, { "GET", "/cw/deepcw-v4-narrow.bin", FALSE, TRUE },
+    { "GET", "/ws/waterfall?seat=ab12-x", TRUE, TRUE },
+    { "GET", "/api/config", FALSE, FALSE }, { "GET", "/api/log", FALSE, FALSE }, { "GET", "/api/db/search?q=X", FALSE, FALSE },
+    { "GET", "/api/update", FALSE, FALSE }, { "GET", "/api/redpitaya", FALSE, FALSE }, { "GET", "/rx.html", FALSE, FALSE },
+    { "GET", "/stats.json", FALSE, FALSE }, { "POST", "/api/visitor", FALSE, FALSE }, { "GET", "/../etc/passwd", FALSE, FALSE },
+    { "GET", "//evil/app.js", FALSE, FALSE }, { "GET", "/ws/fastrx", TRUE, FALSE }, { "GET", "/ws/waterfall", FALSE, FALSE },
+    { "GET", "/status.json?x=<script>", FALSE, FALSE }, { "GET", "/app.js\r\nX: y", FALSE, FALSE },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(RL); i++) {
+    CHECK(skim_uplink_relay_allowed(RL[i].m, RL[i].p, RL[i].ws) == RL[i].ok, "the relay's whitelist: %s %s%s → %s",
+          RL[i].m, RL[i].p, RL[i].ws ? " (socket)" : "", RL[i].ok ? "allowed" : "refused");
+  }
 }
 
 int main(void) {

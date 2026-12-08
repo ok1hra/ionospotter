@@ -29,8 +29,16 @@ typedef struct {
   const char *build;        /* SKIMMER_BUILD ("" = a release)                */
   const char *key_path;     /* <state>/uplink.key                            */
   const char *name;         /* free text the server may show (≤ 40)          */
-  gboolean    waterfall;    /* shares its waterfall (phase 5)                */
+  gboolean    waterfall;    /* shares its waterfall through the server       */
   guint       retry_s;      /* 0 = 5 s (the gate: shorter)                   */
+  /* the waterfall through the server (docs/SERVER.md): this station's own
+   * page on 127.0.0.1:web_port, asked with the viewer's address in
+   * X-Forwarded-For and relay_key in X-Sk-Relay (web.c: a visitor from
+   * outside that needs no sign-in) */
+  guint16     web_port;
+  const char *relay_key;
+  guint       viewers;      /* waterfall sockets at once; 0 = 4               */
+  guint       kbps;         /* the waterfall's bytes to the server; 0 = no cap */
 } SkimUplinkConfig;
 
 typedef struct _SkimUplink SkimUplink;
@@ -47,9 +55,15 @@ void skim_uplink_spot(SkimUplink *u, const SkimUpSpot *s);
  * it changed, else every minute. */
 void skim_uplink_state(SkimUplink *u, const char *const *on);
 
+/* What the server may ask of this station's page (the relay's whitelist):
+ * GET of the page, its files and its public data, the waterfall's socket —
+ * never a POST, Settings, the log, Fast RX, the database. path with its
+ * query. */
+gboolean skim_uplink_relay_allowed(const char *method, const char *path, gboolean ws);
+
 /* {"on":true,"url":…,"state":"connected|connecting|refused|retrying",
  *  "why":…|null,"since":unix,"sent":N,"acked":N,"queued":N,"dropped":N,
- *  "fingerprint":"…","server":…|null} */
+ *  "fingerprint":"…","server":…|null,"relay":{"viewers":N,"http":N,"dropped":N}?} */
 char *skim_uplink_status_json(SkimUplink *u);
 
 G_END_DECLS

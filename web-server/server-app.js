@@ -28,13 +28,19 @@ async function getJSON(u) {
 
 // ---- the header: the stations online, a bar each ---------------------------------
 function renderStations(d) {
-  const was = S.stations.map((s) => s.call).join(' ');
+  const key = (l) => l.map((s) => `${s.call}${s.wf ? '+' : ''}`).join(' ');
+  const was = key(S.stations);
   S.stations = d.stations || [];
   $('#srv-name').textContent = d.name || 'IonoSpotter Server';
   document.title = d.name || 'IonoSpotter Server';
   $('#version').textContent = d.version ? ` ${d.version}` : '';
   drawHead();
-  if (S.mounted && S.stations.map((s) => s.call).join(' ') !== was) Dxc.setServer(S.stations.map((s) => s.call));
+  if (S.mounted && key(S.stations) !== was) serverMode();
+}
+
+// the DX cluster's server mode: the stations, and those that share their waterfall
+function serverMode() {
+  Dxc.setServer(S.stations.map((s) => s.call), S.stations.filter((s) => s.wf).map((s) => s.call));
 }
 
 function drawHead() {
@@ -46,6 +52,7 @@ function drawHead() {
       `online since ${utc(s.since)} UTC`, on ? `decodes ${on}` : 'decodes nothing now'].join('\n');
     return `<button type="button" class="srv-st${Dxc.srcOn(s.call) ? '' : ' off'}" data-st="${esc(s.call)}" title="${esc(tip)}">` +
       `<span class="dot"></span><b>${esc(s.call)}</b>${s.loc ? ` <small>${esc(s.loc)}</small>` : ''}` +
+      `${s.wf ? ' <span class="wf" title="shares its waterfall through this server">🔊</span>' : ''}` +
       `${s.name ? ` <small class="mut">${esc(s.name)}</small>` : ''}</button>`;
   }).join('') : '<span class="mut">no station online</span>';
   renderBars();
@@ -100,7 +107,7 @@ function ageSpots() {
   if (!S.mounted) {
     SkMap.mount($('#skmap'));
     Dxc.mount($('#dxc'), (shown, marked) => { S.shown = shown; S.marked = marked; mapDraw(); renderAge(); });
-    Dxc.setServer(S.stations.map((s) => s.call));
+    serverMode();
     S.mounted = true;
     SkMap.update([], { locator: S.loc || '', centre: null, call: '' });
   }
@@ -126,9 +133,27 @@ window.addEventListener('sk-reporters', (e) => {
 document.addEventListener('click', (e) => {
   const pal = $('#rep-pal');
   if (pal.hidden) return;
-  if (e.target.closest('.rp-x') || (!pal.contains(e.target) && !e.target.closest('.dxc-more'))) pal.hidden = true;
+  if (e.target.closest('.rp-x') || (!pal.contains(e.target) && !e.target.closest('.dxc-more, .dxc-play-srv'))) pal.hidden = true;
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#rep-pal').hidden = true; });
+
+// ---- the speaker: whose waterfall (those that heard it and share theirs, the loudest first)
+window.addEventListener('sk-listen-srv', (e) => {
+  const { spot, anchor, wf } = e.detail, pal = $('#rep-pal'), share = new Set(wf);
+  const reps = (spot.reporters || []).filter((r) => share.has(r.src)).sort((a, b) => (b.snr ?? -99) - (a.snr ?? -99));
+  const hz = (r) => Math.round((r.khz || spot.khz) * 1000);
+  pal.innerHTML = `<div class="rp-h">listen to <b>${esc(spot.call)}</b> ${esc(spot.band)} ${esc(spot.mode)} through` +
+    '<button type="button" class="rp-x" aria-label="close">×</button></div>' +
+    `<table class="grid"><thead><tr><th>Station</th><th>SNR</th><th>kHz</th><th></th></tr></thead><tbody>${reps.map((r) =>
+      `<tr><td><b>${esc(r.src)}</b></td><td>${r.snr ?? '–'}</td><td>${fmtKhz(r.khz)}</td>` +
+      `<td><a href="rx/${encodeURIComponent(r.src)}/#listen=${hz(r)}&amp;mode=${encodeURIComponent(spot.mode)}" target="_blank" rel="noopener" ` +
+      `title="${esc(`${r.src}'s waterfall through this server, tuned to ${spot.call} (a new tab)`)}">its waterfall ↗</a></td></tr>`).join('')}</tbody></table>` +
+    '<small class="mut">the loudest first · the station\'s own page through this server; its address is never shown</small>';
+  pal.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  pal.style.left = `${Math.max(8, Math.min(window.innerWidth - pal.offsetWidth - 8, r.left))}px`;
+  pal.style.top = `${Math.min(window.innerHeight - pal.offsetHeight - 8, r.bottom + 6) + window.scrollY}px`;
+});
 
 // ---- the polls ---------------------------------------------------------------------
 async function refresh() {

@@ -14,6 +14,7 @@
 #include "srv_web.h"
 #include "telnet.h"
 #include "store.h"
+#include "relay.h"
 #include "../headless/dbq.h"
 #include "releases.h"
 #include "up_srv.h"
@@ -71,6 +72,7 @@ typedef struct {
   SkimSrvWeb *web;
   SkimSrvTelnet *telnet;
   SkimSrvStore *store;
+  SkimSrvRelay *relay;
   SkimHdDbq *dbq;              /* the comparison's sandboxed helper; NULL = none */
   GHashTable *cache;           /* request line → Cached*                       */
   GMainContext *ctx;
@@ -83,6 +85,18 @@ static void on_spot(const SkimSrvStation *st, const SkimUpSpot *s, const char *b
   skim_srv_merge_add(v->merge, st->call, s, band);
   skim_srv_telnet_spot(v->telnet, st->call, s);    /* every spot, each under its station */
   skim_srv_store_spot(v->store, st->call, s, band);
+}
+
+static void on_relay(const char *call, GBytes *frame, gpointer user) {
+  Srv *v = user;
+  skim_srv_relay_in(v->relay, call, frame);
+}
+
+static void on_online(const SkimSrvStation *st, gboolean online, gpointer user) {
+  Srv *v = user;
+  if (!v->relay) { return; }
+  if (!online) { skim_srv_relay_gone(v->relay, st->call); }
+  skim_srv_relay_station(v->relay, st->call, online && st->wf);
 }
 
 static void on_state(const SkimSrvStation *st, const char *const *on, gpointer user) {
@@ -395,11 +409,14 @@ int main(int argc, char **argv) {
     .releases = v.releases,
     .spot_cb = on_spot,
     .state_cb = on_state,
+    .relay_cb = on_relay,
+    .online_cb = on_online,
     .user = &v,
   };
   v.up = skim_srv_up_new(v.srv, &uc);
   const gint keep = g_key_file_get_integer(kf, "log", "keep_days", NULL);
   v.web = skim_srv_web_new(v.srv, state, keep > 0 ? (guint)keep : 30);
+  v.relay = skim_srv_relay_new(v.srv, v.up, v.web);
   soup_server_add_handler(v.srv, "/api", on_api, &v, NULL);
   g_timeout_add_seconds(60, minute, &v);
   {
@@ -433,6 +450,8 @@ int main(int argc, char **argv) {
   g_unix_signal_add(SIGINT, on_signal, &v);
   g_main_loop_run(v.loop);
   g_message("stopping");
+  skim_srv_relay_free(v.relay);                    /* before the stations it talks to */
+  v.relay = NULL;
   skim_srv_up_free(v.up);
   soup_server_disconnect(v.srv);
   g_object_unref(v.srv);

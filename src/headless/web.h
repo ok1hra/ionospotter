@@ -191,4 +191,10 @@ void       skim_hd_web_access_skew(SkimHdWeb *w, gint64 s);
 /* TRUE when addr (a client address) is inside one of nets. */
 gboolean skim_hd_web_addr_allowed(const char *const *nets, GInetAddress *addr);
 
+/* [server] waterfall (docs/SERVER.md): the uplink's key — a request from
+ * this machine through a proxy that carries it in X-Sk-Relay is a viewer the
+ * IonoSpotter Server passes on (no sign-in; a visitor from outside in all
+ * else). NULL = none. */
+void skim_hd_web_set_relay_key(SkimHdWeb *w, const char *key);
+
 G_END_DECLS

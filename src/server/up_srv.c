@@ -337,7 +337,12 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
   (void)ws;
   gsize len = 0;
   const char *m = g_bytes_get_data(msg, &len);
-  if (type != SOUP_WEBSOCKET_DATA_TEXT) { return; }      /* the relay: phase 5 */
+  if (type != SOUP_WEBSOCKET_DATA_TEXT) {                /* the waterfall relay */
+    if (c->phase == C_UP && c->h.wf && len <= SKIM_UP_R_MAX && c->u->cfg.relay_cb) {
+      c->u->cfg.relay_cb(c->call, msg, c->u->cfg.user);
+    }
+    return;
+  }
   if (len > SKIM_UP_MAX_TEXT) { refuse(c, "proto", "a message too long"); return; }
   char t[24];
   if (!skim_up_type(m, len, t, sizeof(t))) {
@@ -498,6 +503,22 @@ void skim_srv_up_free(SkimSrvUp *u) {
   g_strfreev(u->hosts);
   g_free(u->name);
   g_free(u);
+}
+
+gboolean skim_srv_up_relay_send(SkimSrvUp *u, const char *call, GBytes *frame) {
+  Conn *c = call ? g_hash_table_lookup(u->online, call) : NULL;
+  if (!c || !c->h.wf || !c->ws || soup_websocket_connection_get_state(c->ws) != SOUP_WEBSOCKET_STATE_OPEN) {
+    return FALSE;
+  }
+  gsize n = 0;
+  const void *d = g_bytes_get_data(frame, &n);
+  soup_websocket_connection_send_binary(c->ws, d, n);
+  return TRUE;
+}
+
+gboolean skim_srv_up_shares(SkimSrvUp *u, const char *call) {
+  const Conn *c = call ? g_hash_table_lookup(u->online, call) : NULL;
+  return c && c->h.wf;
 }
 
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts) {

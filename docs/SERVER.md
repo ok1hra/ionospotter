@@ -228,6 +228,48 @@ Earth's land (map50.js), its colour the station that heard most of its
 stations, grey a tie, its size how many; by continent. A comparison has a
 link: `#compare?st=A,B&hours=168&band=20m&mode=CW`.
 
+## Behind NAT and firewalls
+
+A station needs no open port and no public address: it opens one outbound
+connection, `wss://server/up` (port 443 through apache — passes networks
+that allow only the web), pinged every 30 s so NAT and firewalls keep it,
+made again by itself (5 s → 60 s). Everything travels on it, the waterfall
+too: the server never reaches a station, it only asks over the connection
+the station made. The server opens 443 (apache) and, if wanted, the telnet
+port (7300); `ionospotter-server` itself listens on 127.0.0.1.
+
+## The waterfall through the server
+
+A station with `[server] waterfall = true` lets the server's visitors watch
+and hear it: `/rx/<CALL>/…` on the server is that station's own page as a
+visitor from outside sees it, passed over the uplink (`relay.c` on the
+server, the relay in `uplink.c` on the station), binary messages `u32
+channel, u8 kind, bytes` (uplink_proto.h: HTTP, WS_OPEN, WS_TEXT, CLOSE;
+HEAD, BODY, END, WS_UP, WS_TXT, WS_BIN). The station asks its own page on
+127.0.0.1 with the viewer's address in `X-Forwarded-For` and a key in
+`X-Sk-Relay` — random at each start, never written, never leaving the
+process (`skim_hd_web_set_relay_key`): web.c takes such a request as a
+visitor from outside (through a proxy: never at home, never a manager — no
+Settings, no Log, no machine readings, its seats and limits) that needs no
+sign-in (the server's visitors sign in with nothing; it logs them).
+
+Two whitelists. The server: GET only, a socket's Origin its own, an address
+2 sockets and 16 requests waiting, a station 8 sockets, an answer 20 s and
+8 MB at most; a socket handler a sharing station (`/rx/CALL/ws`: one path
+with both kinds of handler makes libsoup answer a GET 400). The station
+(`skim_uplink_relay_allowed`): the page, its static files (.js .css .svg
+.ttf .png .bin), status.json, /api/spots, /api/ft8|js8|wspr|jtty,
+/api/visitor, /api/banner, /banner.img and the socket /ws/waterfall —
+never a POST, /api/config, /api/log, /api/db, stats.json, Fast RX. `[server]
+viewers` (1–8, default 4) caps its sockets, `kbps` (0 = none) the binary
+bytes it sends (a packet over the cap is dropped).
+
+The server page's speaker: a spot heard by a station that shares its
+waterfall carries one; a click lists those stations, the loudest first, each
+a link `rx/CALL/#listen=HZ&mode=CW` — the station page tunes itself from it
+(app.js `tuneFromHash`, also a plain link on a station). The station's
+status.json `uplink.relay` {viewers, http, dropped}.
+
 ## Files
 
 - `src/headless/uplink_proto.{c,h}` — both sides: the key, the signed text,
@@ -237,12 +279,17 @@ link: `#compare?st=A,B&hours=168&band=20m&mode=CW`.
 - `src/server/` — the server: `clients.c` (keys, sessions), `releases.c`
   (is a version signed), `up_srv.c` (/up), `merge.c` (one stream),
   `srv_web.c` (the page's files, the headers, the visitors' log),
-  `telnet.c`, `store.c` (spots.db), `server_main.c`;
+  `telnet.c`, `store.c` (spots.db), `relay.c` (the waterfall through it),
+  `server_main.c`;
   `src/server_q_main.c` = ionospotter-server-q (the comparison).
 - Gates: `server-uplink` (one process: spots, sent again after the server
-  was away, every refusal, the spot checks, the readers on junk),
-  `server-mock` (both programs: ionospotter on the mock source → a running
-  server; needs `minisign`, else skipped), `server-merge` (entries:
+  was away, every refusal, the spot checks, the readers on junk, the
+  relay's whitelist), `server-mock` (both programs: ionospotter on the mock
+  source → a running server — spots, telnet, the page through the server
+  without Settings, /api/config and /api/log refused, a POST refused, no
+  sign-in, the waterfall's socket through it, another origin refused;
+  `ionospotter-server-relay-probe` is its browser; needs `minisign`, else
+  skipped), `server-merge` (entries:
   within / beyond the frequency and the time, the digital 50 Hz, the counts,
   expiry), `server-telnet` (the dialect, every station's line, not-CQ
   never, a bad call asked again, 8 an address), `server-compare` (the store

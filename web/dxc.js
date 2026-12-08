@@ -178,7 +178,7 @@ const Dxc = (() => {
   // heard shows its first one with "+N" — the others in a palette the page
   // draws ('sk-reporters'); no speaker or Fast RX (the server has no
   // receiver of its own)
-  let SRV = null;
+  let SRV = null, SRV_WF = new Set();
   const srcKind = (s) => (SRV ? s.src || '' : !s.src ? 'here' : workers.has(s.src) ? 'worker' : 'peer');
 
   function callRe() {
@@ -355,7 +355,12 @@ const Dxc = (() => {
     switch (c) {
       case 'time': return `<td class="c-time">${utc(s.t)}</td>`;
       case 'khz': return `<td class="c-khz">${fmtKhz(s.khz)}</td>`;
-      case 'play': return `<td class="c-play">${s.band && !SRV && srcKind(s) !== 'peer'
+      case 'play': if (SRV) {
+        const by = (s.reporters || []).filter((r) => SRV_WF.has(r.src));
+        return `<td class="c-play">${by.length ? `<button type="button" class="dxc-play-srv" data-call="${esc(s.call)}" data-band="${esc(s.band || '')}" data-mode="${esc(s.mode)}" data-khz="${s.khz}" ` +
+          `title="${esc(`listen through the server: ${by.map((r) => r.src).join(', ')} heard ${s.call} and share${by.length === 1 ? 's' : ''} the waterfall — pick one`)}" aria-label="listen">${SPK}</button>` : ''}</td>`;
+      }
+      return `<td class="c-play">${s.band && srcKind(s) !== 'peer'
         ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}${fastBtn(s)}</td>`;
       case 'call': return `<td class="c-call">${esc(s.call)}${voaIcon(s)}</td>`;
       // as wifilt: the distance in thousands, the bearing as an arrow turned to it
@@ -490,6 +495,14 @@ const Dxc = (() => {
       if (menu && menu.dataset.c === c) closeMenu(); else openMenu(c, b);
     });
     el.querySelector('tbody').addEventListener('click', (e) => {
+      const ps = e.target.closest('.dxc-play-srv');
+      if (ps) {                                        // the server's page: whose waterfall
+        const tr = ps.closest('tr');
+        const s = rows.find((x) => x.call === tr.dataset.call && x.band === tr.dataset.band && x.mode === tr.dataset.mode &&
+          String(x.khz) === tr.dataset.khz);
+        if (s) window.dispatchEvent(new CustomEvent('sk-listen-srv', { detail: { spot: s, anchor: ps, wf: [...SRV_WF] } }));
+        return;
+      }
       const more = e.target.closest('.dxc-more');
       if (more) {                                      // the server's page: the other stations
         const tr = more.closest('tr');
@@ -741,8 +754,9 @@ const Dxc = (() => {
            setOnly: (kind, k) => setGroup(kind, k), setAll: (kind) => setGroup(kind, null), passes,
            clear, filtered: () => Object.values(active).some((f) => f()) || (W.only && W.calls.length > 0), watched,
            chips, unchip, setFast,
-           setServer: (stations) => {
+           setServer: (stations, wf) => {
              SRV = [...(stations || [])];
+             SRV_WF = new Set(wf || []);
              if (!F.srvSeen) {                       // the server's first look: From on — it is the point there
                F.srvSeen = true;
                F.hidden.src = false;

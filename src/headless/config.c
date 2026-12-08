@@ -169,8 +169,10 @@ static const char DEFAULT_CONFIG[] =
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; [feed] call is the\n"
   "# station's name there. waterfall = visitors of the server may watch and\n"
-  "# hear this waterfall through it (later); name = a word or two shown there.\n"
-  "enabled=false\n#url=wss://spots.example.org/up\n#waterfall=false\n#name=\n"
+  "# hear this waterfall through it — the server passes them on, no address\n"
+  "# of this PC is ever shown; viewers = at once (1-8), kbps = their bytes a\n"
+  "# second to the server (0 = no cap). name = a word or two shown there.\n"
+  "enabled=false\n#url=wss://spots.example.org/up\n#waterfall=false\n#viewers=4\n#kbps=0\n#name=\n"
   "\n[cpu]\n# the CPU's turbo (on / off) and its top frequency (max_mhz; 0 = the CPU's\n"
   "# own) — set at each start, left so; empty = left as they are. A hot PC\n"
   "# decodes as well a little slower. The switches are root's: once, as root,\n"
@@ -1230,6 +1232,15 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       return bad(error, path, "[server] url: wss://host/up (the server's address as its manager gives it)");
     }
     h->server_url = u;
+  }
+  {
+    double vw = 4, kb = 0;
+    if (!opt_num(kf, "server", "viewers", 4, 1, 8, TRUE, &vw, path, error) ||
+        !opt_num(kf, "server", "kbps", 0, 0, 100000, TRUE, &kb, path, error)) {
+      return FALSE;
+    }
+    h->server_viewers = (guint)vw;
+    h->server_kbps = (guint)kb;
   }
   if (h->server_on && !h->server_url) {
     return bad(error, path, "[server] enabled needs url (wss://host/up)");
@@ -2409,7 +2420,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "decode.extractor",
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
-  "server.enabled", "server.url", "server.waterfall", "server.name",
+  "server.enabled", "server.url", "server.waterfall", "server.name", "server.viewers", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
   "status.console", "status.console_s", "status.http_port",

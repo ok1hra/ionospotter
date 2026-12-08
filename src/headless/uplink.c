@@ -40,7 +40,27 @@ struct _SkimUplink {
   gint64 state_at;
   GSource *retry;
   gboolean stopping;
+
+  /* the waterfall relay (docs/SERVER.md): the thread's own */
+  guint16 web_port;
+  char *relay_key;
+  guint viewers, kbps;
+  SoupSession *lses;                 /* to this station's own page           */
+  GHashTable *chans;                 /* id → Chan*                           */
+  double tokens;                     /* the kbps bucket, bytes                */
+  gint64 tok_at;
+  guint64 relay_dropped;             /* (under lock: the status reads it)     */
+  guint relay_ws, relay_http;
 };
+
+typedef struct {
+  guint32 id;
+  SkimUplink *u;
+  gboolean ws;
+  SoupWebsocketConnection *lws;      /* the station's socket (ws)             */
+  GCancellable *cancel;
+  GPtrArray *early;                  /* the viewer's texts before it opened   */
+} Chan;
 
 static void set_status(SkimUplink *u, const char *st, const char *why) {
   g_mutex_lock(&u->lock);
@@ -70,7 +90,10 @@ static void schedule(SkimUplink *u, guint secs) {
   g_source_attach(u->retry, u->ctx);
 }
 
+static void relay_close_all(SkimUplink *u);
+
 static void drop_ws(SkimUplink *u) {
+  relay_close_all(u);
   if (!u->ws) { return; }
   g_signal_handlers_disconnect_by_data(u->ws, u);
   if (soup_websocket_connection_get_state(u->ws) == SOUP_WEBSOCKET_STATE_OPEN) {
@@ -135,10 +158,248 @@ static void acked_to(SkimUplink *u, guint64 s) {
   g_mutex_unlock(&u->lock);
 }
 
+
+/* ---- the waterfall relay -------------------------------------------------------- */
+
+static const char *const RELAY_GET[] = {
+  "/", "/index.html", "/status.json", "/api/spots", "/api/ft8", "/api/js8", "/api/wspr", "/api/jtty",
+  "/api/visitor", "/api/banner", "/banner.img", NULL,
+};
+static const char *const RELAY_EXT[] = { ".js", ".css", ".svg", ".ttf", ".png", ".bin", NULL };   /* (no .json: stats.json is MBs — not what the relay is for) */
+
+gboolean skim_uplink_relay_allowed(const char *method, const char *path, gboolean ws) {
+  if (!method || strcmp(method, "GET") != 0 || !path || path[0] != '/' || strlen(path) > 240 ||
+      strstr(path, "..") || strstr(path, "//")) {
+    return FALSE;
+  }
+  const char *q = strchr(path, '?');
+  char *p = g_strndup(path, q ? (gsize)(q - path) : strlen(path));
+  gboolean ok = TRUE;
+  for (const char *c = p; ok && *c; c++) { ok = g_ascii_isalnum(*c) || strchr("/._-", *c); }
+  for (const char *c = q ? q + 1 : ""; ok && *c; c++) { ok = g_ascii_isalnum(*c) || strchr("=&._,:-%+", *c); }
+  if (ok) {
+    if (ws) {
+      ok = strcmp(p, "/ws/waterfall") == 0;
+    } else if (g_strv_contains(RELAY_GET, p)) {
+      ok = TRUE;
+    } else if (g_str_has_prefix(p, "/api/") || g_str_has_prefix(p, "/ws/") || strcmp(p, "/rx.html") == 0 ||
+               strcmp(p, "/link.html") == 0) {
+      ok = FALSE;                                /* any other answer of the page's */
+    } else {
+      ok = FALSE;
+      for (const char *const *e = RELAY_EXT; !ok && *e; e++) { ok = g_str_has_suffix(p, *e); }
+    }
+  }
+  g_free(p);
+  return ok;
+}
+
+static void up_send(SkimUplink *u, guint32 id, guint8 kind, const void *d, gsize n) {
+  if (!u->ws || soup_websocket_connection_get_state(u->ws) != SOUP_WEBSOCKET_STATE_OPEN) { return; }
+  GBytes *b = skim_up_frame(id, kind, d, n);
+  gsize len = 0;
+  const void *data = g_bytes_get_data(b, &len);
+  soup_websocket_connection_send_binary(u->ws, data, len);
+  g_bytes_unref(b);
+}
+
+static void chan_free(gpointer p) {
+  Chan *c = p;
+  if (c->cancel) {
+    g_cancellable_cancel(c->cancel);
+    g_object_unref(c->cancel);
+  }
+  if (c->lws) {
+    g_signal_handlers_disconnect_by_data(c->lws, c);
+    if (soup_websocket_connection_get_state(c->lws) == SOUP_WEBSOCKET_STATE_OPEN) {
+      soup_websocket_connection_close(c->lws, SOUP_WEBSOCKET_CLOSE_NORMAL, NULL);
+    }
+    g_object_unref(c->lws);
+  }
+  if (c->early) { g_ptr_array_unref(c->early); }
+  if (c->ws) { c->u->relay_ws--; } else { c->u->relay_http--; }
+  g_free(c);
+}
+
+static void chan_end(SkimUplink *u, guint32 id, gboolean tell) {
+  if (tell) { up_send(u, id, SKIM_UP_R_CLOSE, NULL, 0); }
+  g_hash_table_remove(u->chans, GUINT_TO_POINTER(id));
+}
+
+static void relay_close_all(SkimUplink *u) {
+  if (u->chans) { g_hash_table_remove_all(u->chans); }
+}
+
+static void http_answer(SkimUplink *u, guint32 id, guint status, const char *type, GBytes *body) {
+  char head[160];
+  g_snprintf(head, sizeof(head), "{\"s\":%u,\"t\":\"%s\"}", status, type);
+  up_send(u, id, SKIM_UP_R_HEAD, head, strlen(head));
+  gsize n = 0;
+  const guint8 *d = body ? g_bytes_get_data(body, &n) : NULL;
+  for (gsize o = 0; o < n; o += SKIM_UP_R_PIECE) {
+    up_send(u, id, SKIM_UP_R_BODY, d + o, MIN((gsize)SKIM_UP_R_PIECE, n - o));
+  }
+  up_send(u, id, SKIM_UP_R_END, NULL, 0);
+}
+
+static void http_done(GObject *src, GAsyncResult *res, gpointer data) {
+  Chan *c = data;
+  GError *e = NULL;
+  GBytes *body = soup_session_send_and_read_finish(SOUP_SESSION(src), res, &e);
+  if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {   /* the channel went (c is freed) */
+    g_clear_error(&e);
+    if (body) { g_bytes_unref(body); }
+    return;
+  }
+  SkimUplink *u = c->u;
+  SoupMessage *m = soup_session_get_async_result_message(SOUP_SESSION(src), res);
+  const guint st = m ? soup_message_get_status(m) : 502;
+  const char *ct = m ? soup_message_headers_get_content_type(soup_message_get_response_headers(m), NULL) : NULL;
+  char type[64] = "application/octet-stream";
+  if (ct && strlen(ct) < sizeof(type) && !strpbrk(ct, "\"\\\r\n")) { g_strlcpy(type, ct, sizeof(type)); }
+  if (body && g_bytes_get_size(body) > SKIM_UP_R_BODY_MAX) {
+    g_bytes_unref(body);
+    body = NULL;
+    http_answer(u, c->id, 502, "text/plain", NULL);
+  } else {
+    http_answer(u, c->id, body ? st : 502, type, body);
+  }
+  if (body) { g_bytes_unref(body); }
+  g_clear_error(&e);
+  chan_end(u, c->id, FALSE);
+}
+
+static gboolean ip_ok(const char *ip) {
+  GInetAddress *a = ip && ip[0] ? g_inet_address_new_from_string(ip) : NULL;
+  if (a) { g_object_unref(a); }
+  return a != NULL;
+}
+
+static gboolean seat_ok(const char *s) {
+  for (const char *c = s; *c; c++) {
+    if (!g_ascii_isalnum(*c) && *c != '-' && *c != '_') { return FALSE; }
+  }
+  return TRUE;
+}
+
+static void local_headers(SkimUplink *u, SoupMessage *m, const SkimUpRelayReq *r) {
+  SoupMessageHeaders *h = soup_message_get_request_headers(m);
+  soup_message_headers_replace(h, "X-Forwarded-For", r->ip);
+  soup_message_headers_replace(h, "X-Sk-Relay", u->relay_key);
+  if (r->seat[0] && seat_ok(r->seat)) { soup_message_headers_replace(h, "X-Sk-Seat", r->seat); }
+}
+
+static void lws_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpointer data) {
+  Chan *c = data;
+  (void)ws;
+  SkimUplink *u = c->u;
+  gsize n = 0;
+  const void *d = g_bytes_get_data(msg, &n);
+  if (n + 5 > SKIM_UP_R_MAX) { return; }
+  if (type == SOUP_WEBSOCKET_DATA_BINARY && u->kbps) {   /* the cap: a row or packet over it goes */
+    const gint64 now = g_get_monotonic_time();
+    const double rate = u->kbps * 125.0;                 /* bytes a second */
+    u->tokens = MIN(rate * 2, u->tokens + (now - u->tok_at) / 1e6 * rate);
+    u->tok_at = now;
+    if (u->tokens < n) {
+      g_mutex_lock(&u->lock);
+      u->relay_dropped++;
+      g_mutex_unlock(&u->lock);
+      return;
+    }
+    u->tokens -= n;
+  }
+  up_send(u, c->id, type == SOUP_WEBSOCKET_DATA_TEXT ? SKIM_UP_R_WS_TXT : SKIM_UP_R_WS_BIN, d, n);
+}
+
+static void lws_closed(SoupWebsocketConnection *ws, gpointer data) {
+  Chan *c = data;
+  (void)ws;
+  chan_end(c->u, c->id, TRUE);
+}
+
+static void lws_connected(GObject *src, GAsyncResult *res, gpointer data) {
+  Chan *c = data;
+  GError *e = NULL;
+  SoupWebsocketConnection *ws = soup_session_websocket_connect_finish(SOUP_SESSION(src), res, &e);
+  if (!ws) {
+    const gboolean gone = g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    g_clear_error(&e);
+    if (!gone) { chan_end(c->u, c->id, TRUE); }
+    return;
+  }
+  c->lws = ws;
+  soup_websocket_connection_set_max_incoming_payload_size(ws, SKIM_UP_R_MAX);
+  g_signal_connect(ws, "message", G_CALLBACK(lws_message), c);
+  g_signal_connect(ws, "closed", G_CALLBACK(lws_closed), c);
+  up_send(c->u, c->id, SKIM_UP_R_WS_UP, NULL, 0);
+  for (guint i = 0; c->early && i < c->early->len; i++) { soup_websocket_connection_send_text(ws, c->early->pdata[i]); }
+  g_clear_pointer(&c->early, g_ptr_array_unref);
+}
+
+static void relay_in(SkimUplink *u, GBytes *msg) {
+  guint32 id = 0;
+  guint8 kind = 0;
+  const guint8 *d = NULL;
+  gsize n = 0;
+  if (!skim_up_frame_parse(msg, &id, &kind, &d, &n)) { return; }
+  Chan *c = g_hash_table_lookup(u->chans, GUINT_TO_POINTER(id));
+  if (kind == SKIM_UP_R_CLOSE) {
+    if (c) { chan_end(u, id, FALSE); }
+    return;
+  }
+  if (kind == SKIM_UP_R_WS_TEXT) {
+    if (!c || !c->ws || n > 512) { return; }
+    char *t = g_strndup((const char *)d, n);
+    if (c->lws) { soup_websocket_connection_send_text(c->lws, t); g_free(t); }
+    else if (c->early && c->early->len < 16) { g_ptr_array_add(c->early, t); }
+    else { g_free(t); }
+    return;
+  }
+  if (kind != SKIM_UP_R_HTTP && kind != SKIM_UP_R_WS_OPEN) { return; }
+  SkimUpRelayReq r;
+  const gboolean ws = kind == SKIM_UP_R_WS_OPEN;
+  if (c || !skim_up_relay_req_parse((const char *)d, n, &r)) {   /* a channel twice, junk */
+    up_send(u, id, SKIM_UP_R_CLOSE, NULL, 0);
+    return;
+  }
+  if (ws) { g_strlcpy(r.m, "GET", sizeof(r.m)); }
+  if (!u->wf || !u->web_port || !u->relay_key || !ip_ok(r.ip) || !skim_uplink_relay_allowed(r.m, r.p, ws) ||
+      (ws && u->relay_ws >= u->viewers) || (!ws && u->relay_http >= 16)) {
+    if (ws) { up_send(u, id, SKIM_UP_R_CLOSE, NULL, 0); }
+    else { http_answer(u, id, 403, "text/plain", NULL); }
+    return;
+  }
+  c = g_new0(Chan, 1);
+  c->id = id;
+  c->u = u;
+  c->ws = ws;
+  c->cancel = g_cancellable_new();
+  if (ws) { u->relay_ws++; } else { u->relay_http++; }
+  g_hash_table_replace(u->chans, GUINT_TO_POINTER(id), c);
+  char *url = g_strdup_printf("%s://127.0.0.1:%u%s", ws ? "ws" : "http", u->web_port, r.p);
+  SoupMessage *m = soup_message_new("GET", url);
+  g_free(url);
+  if (!m) { chan_end(u, id, TRUE); return; }
+  local_headers(u, m, &r);
+  if (ws) {
+    c->early = g_ptr_array_new_with_free_func(g_free);
+    char *origin = g_strdup_printf("http://127.0.0.1:%u", u->web_port);
+    soup_session_websocket_connect_async(u->lses, m, origin, NULL, G_PRIORITY_DEFAULT, c->cancel, lws_connected, c);
+    g_free(origin);
+  } else {
+    soup_session_send_and_read_async(u->lses, m, G_PRIORITY_DEFAULT, c->cancel, http_done, c);
+  }
+  g_object_unref(m);
+}
+
 static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpointer data) {
   SkimUplink *u = data;
   (void)ws;
-  if (type != SOUP_WEBSOCKET_DATA_TEXT) { return; }      /* the relay: phase 5 */
+  if (type != SOUP_WEBSOCKET_DATA_TEXT) {               /* the waterfall relay */
+    if (u->phase == P_UP) { relay_in(u, msg); }
+    return;
+  }
   gsize len = 0;
   const char *m = g_bytes_get_data(msg, &len);
   char t[24];
@@ -262,6 +523,10 @@ static gpointer thread_main(gpointer data) {
   char *ua = g_strdup_printf("ionospotter/%s%s", u->version, u->build);
   u->ses = soup_session_new_with_options("user-agent", ua, "timeout", 30, NULL);
   g_free(ua);
+  u->lses = soup_session_new_with_options("user-agent", "ionospotter-relay", "timeout", 20,
+                                          "max-conns", 64, "max-conns-per-host", 32, NULL);
+  u->chans = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, chan_free);
+  u->tok_at = g_get_monotonic_time();
   GSource *t = g_timeout_source_new(250);
   g_source_set_callback(t, tick, u, NULL);
   g_source_attach(t, u->ctx);
@@ -269,6 +534,9 @@ static gpointer thread_main(gpointer data) {
   g_main_loop_run(u->loop);
   g_source_destroy(t);
   g_source_unref(t);
+  relay_close_all(u);
+  g_clear_pointer(&u->chans, g_hash_table_destroy);
+  g_clear_object(&u->lses);
   g_clear_object(&u->ses);
   /* what the session left pending, finished before the context goes */
   while (g_main_context_iteration(u->ctx, FALSE)) {}
@@ -304,6 +572,10 @@ SkimUplink *skim_uplink_new(const SkimUplinkConfig *cfg, GError **error) {
   u->build = g_strdup(cfg->build ? cfg->build : "");
   u->name = g_strdup(cfg->name ? cfg->name : "");
   u->wf = cfg->waterfall;
+  u->web_port = cfg->web_port;
+  u->relay_key = g_strdup(cfg->relay_key);
+  u->viewers = cfg->viewers ? cfg->viewers : 4;
+  u->kbps = cfg->kbps;
   u->retry_s = cfg->retry_s ? cfg->retry_s : 5;
   u->backoff = u->retry_s;
   u->key = key;
@@ -346,6 +618,7 @@ void skim_uplink_free(SkimUplink *u) {
   g_free(u->version);
   g_free(u->build);
   g_free(u->name);
+  g_free(u->relay_key);
   g_free(u);
 }
 
@@ -408,6 +681,10 @@ char *skim_uplink_status_json(SkimUplink *u) {
     g_string_append_c(o, '"');
   } else {
     g_string_append(o, "null");
+  }
+  if (u->wf) {
+    g_string_append_printf(o, ",\"relay\":{\"viewers\":%u,\"http\":%u,\"dropped\":%" G_GUINT64_FORMAT "}",
+                           u->relay_ws, u->relay_http, u->relay_dropped);
   }
   g_mutex_unlock(&u->lock);
   g_string_append(o, ",\"fingerprint\":\"");

@@ -188,10 +188,12 @@ typedef struct { const char *key; char t[24]; char *out; gsize sz; guint64 *u; g
 
 static int f_one(const char *key, SkimJsonR *j, gpointer user) {
   One *o = user;
+  if (strcmp(key, o->key) == 0) {              /* the field asked for (even "t") */
+    o->got = TRUE;
+    return o->out ? rd_str(j, o->out, o->sz) : rd_u64(j, o->u);
+  }
   if (strcmp(key, "t") == 0 && *j->p == '"') { return rd_str(j, o->t, sizeof(o->t)); }
-  if (strcmp(key, o->key) != 0) { return 0; }
-  o->got = TRUE;
-  return o->out ? rd_str(j, o->out, o->sz) : rd_u64(j, o->u);
+  return 0;
 }
 
 gboolean skim_up_type(const char *msg, gsize len, char *t, gsize tsz) {
@@ -379,4 +381,42 @@ gboolean skim_up_state_parse(const char *msg, gsize len, gint64 *ts,
   gint64 t = 0;
   St st = { ts ? ts : &t, cb, user };
   return walk(msg, len, f_state, &st);
+}
+
+/* ---- the relay's frames ------------------------------------------------------------ */
+
+GBytes *skim_up_frame(guint32 chan, guint8 kind, const void *data, gsize len) {
+  guint8 *b = g_malloc(5 + len);
+  b[0] = (guint8)chan;
+  b[1] = (guint8)(chan >> 8);
+  b[2] = (guint8)(chan >> 16);
+  b[3] = (guint8)(chan >> 24);
+  b[4] = kind;
+  if (len) { memcpy(b + 5, data, len); }
+  return g_bytes_new_take(b, 5 + len);
+}
+
+gboolean skim_up_frame_parse(GBytes *msg, guint32 *chan, guint8 *kind, const guint8 **data, gsize *len) {
+  gsize n = 0;
+  const guint8 *b = g_bytes_get_data(msg, &n);
+  if (!b || n < 5) { return FALSE; }
+  *chan = (guint32)b[0] | (guint32)b[1] << 8 | (guint32)b[2] << 16 | (guint32)b[3] << 24;
+  *kind = b[4];
+  *data = b + 5;
+  *len = n - 5;
+  return TRUE;
+}
+
+static int f_req(const char *key, SkimJsonR *j, gpointer user) {
+  SkimUpRelayReq *r = user;
+  if (strcmp(key, "m") == 0) { return rd_str(j, r->m, sizeof(r->m)); }
+  if (strcmp(key, "p") == 0) { return rd_str(j, r->p, sizeof(r->p)); }
+  if (strcmp(key, "ip") == 0) { return rd_str(j, r->ip, sizeof(r->ip)); }
+  if (strcmp(key, "seat") == 0) { return rd_str(j, r->seat, sizeof(r->seat)); }
+  return 0;
+}
+
+gboolean skim_up_relay_req_parse(const char *json, gsize len, SkimUpRelayReq *r) {
+  memset(r, 0, sizeof(*r));
+  return walk(json, len, f_req, r) && r->p[0] == '/';
 }

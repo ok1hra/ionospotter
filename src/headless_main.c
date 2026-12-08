@@ -96,6 +96,7 @@
 #include "headless/voacap.h"
 #include "headless/pskreporter.h"
 #include "headless/uplink.h"
+#include <openssl/rand.h>
 #include "headless/skimsrv.h"
 #include "headless/rp_manage.h"
 #include "headless/ppm_rbn.h"
@@ -346,6 +347,7 @@ typedef struct {
   gint64        prop_min;      /* the minute last handed to it                  */
   SkimPskr   *pskr;            /* [ft8]/[js8] upload: to PSK Reporter; NULL = off */
   SkimUplink *uplink;          /* [server]: the spots to an IonoSpotter Server; NULL = off */
+  char       *relay_key;       /* [server] waterfall: this start's key (web.c relayed) */
   gint64      uplink_state_s;  /* when its state was last handed in (unix s) */
   char      *archive_err;      /* the last flush error logged (no repeats)    */
   gint64    minute;            /* the unix minute being collected             */
@@ -5847,9 +5849,17 @@ int main(int argc, char **argv) {
       char *key = g_build_filename(g_get_user_state_dir(), "ionospotter", "uplink.key", NULL);
       char loc4[5] = "";
       g_strlcpy(loc4, c->locator, sizeof(loc4));
+      if (c->server_waterfall && h->http_port > 0) {       /* a key this start, never written down */
+        guint8 rnd[32];
+        if (RAND_bytes(rnd, sizeof(rnd)) == 1) {
+          h->relay_key = g_compute_checksum_for_data(G_CHECKSUM_SHA256, rnd, sizeof(rnd));
+        }
+      }
       const SkimUplinkConfig uc = {
         .url = c->server_url, .call = c->feed_call, .locator = loc4, .version = SKIMMER_VERSION,
-        .build = SKIMMER_BUILD, .key_path = key, .name = c->server_name, .waterfall = c->server_waterfall,
+        .build = SKIMMER_BUILD, .key_path = key, .name = c->server_name,
+        .waterfall = c->server_waterfall && h->relay_key, .web_port = h->http_port > 0 ? (guint16)h->http_port : 0,
+        .relay_key = h->relay_key, .viewers = c->server_viewers, .kbps = c->server_kbps,
       };
       GError *ue = NULL;
       h->uplink = skim_uplink_new(&uc, &ue);
@@ -6411,6 +6421,7 @@ int main(int argc, char **argv) {
       const SkimHdWebAccess acc = { c->access_per_ip, c->access_users, c->access_max_min,
                                     c->access_busy_min };
       skim_hd_web_set_access(web, &acc);
+      skim_hd_web_set_relay_key(web, h->relay_key);      /* [server] waterfall: the uplink's viewers */
       h->web = web;
       g_message("access: from outside %u window(s) an address, %u in all, %u min each%s (%u min while full)",
                 acc.per_ip, acc.users, acc.max_min, acc.max_min ? "" : " = no limit", acc.busy_min);
@@ -6535,6 +6546,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->jtty, skim_hd_jtty_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
   g_clear_pointer(&h->uplink, skim_uplink_free);       /* what waits stays unsent: the server never had it */
+  g_clear_pointer(&h->relay_key, g_free);
   g_clear_pointer(&h->pskr, skim_pskr_free);         /* … and what waits, sent once */
   g_clear_pointer(&h->wf, skim_hd_waterfall_free);   /* nothing pushes into it */
   skim_iq_source_set_fastrx(NULL);

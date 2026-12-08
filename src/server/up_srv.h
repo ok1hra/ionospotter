@@ -33,6 +33,9 @@ typedef struct {
 typedef void (*SkimSrvSpotCb)(const SkimSrvStation *st, const SkimUpSpot *s, const char *band,
                               gpointer user);
 typedef void (*SkimSrvOnlineCb)(const SkimSrvStation *st, gboolean online, gpointer user);
+/* A relay message from a station that shares its waterfall (binary, the
+ * frame as uplink_proto.h has it). */
+typedef void (*SkimSrvRelayCb)(const char *call, GBytes *frame, gpointer user);
 /* A station's state: what it decodes now ("20m:CW", NULL-terminated). */
 typedef void (*SkimSrvStateCb)(const SkimSrvStation *st, const char *const *on, gpointer user);
 
@@ -47,6 +50,7 @@ typedef struct {
   SkimSrvSpotCb    spot_cb;
   SkimSrvOnlineCb  online_cb;
   SkimSrvStateCb   state_cb;
+  SkimSrvRelayCb   relay_cb;
   gpointer         user;
 } SkimSrvUpConfig;
 
@@ -59,6 +63,12 @@ void       skim_srv_up_free(SkimSrvUp *u);
  *   "on":["20m:CW",…],"spots30":N?}, …] — the stations online now;
  * spots30 from counts (station → N) when given. */
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts);
+
+/* A relay message to a station online that shares its waterfall; FALSE =
+ * none such. */
+gboolean skim_srv_up_relay_send(SkimSrvUp *u, const char *call, GBytes *frame);
+/* Is call online, sharing its waterfall? */
+gboolean skim_srv_up_shares(SkimSrvUp *u, const char *call);
 
 /* The spot's band ("20m") into band; FALSE = refused, why says it. */
 gboolean skim_srv_spot_check(const SkimUpSpot *s, gint64 now, char *band, gsize bandsz,

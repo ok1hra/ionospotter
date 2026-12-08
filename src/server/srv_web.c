@@ -27,13 +27,20 @@ static const struct { const char *ext, *type; } TYPES[] = {
 
 void skim_srv_web_harden(SoupServerMessage *msg) {
   SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
+  /* the sockets of this host by name too ('self' alone leaves ws: out in
+   * older browsers); a Host of other characters gets 'self' alone */
+  const char *host = soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "Host");
+  gboolean hok = host && host[0] && strlen(host) < 100;
+  for (const char *p = host; hok && *p; p++) { hok = g_ascii_isalnum(*p) || strchr(".-:[]", *p); }
+  char *csp = g_strdup_printf("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                              "img-src 'self' data: blob:; connect-src 'self'%s%s%s%s; font-src 'self'; "
+                              "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                              hok ? " wss://" : "", hok ? host : "", hok ? " ws://" : "", hok ? host : "");
   soup_message_headers_replace(h, "X-Content-Type-Options", "nosniff");
   soup_message_headers_replace(h, "X-Frame-Options", "DENY");
   soup_message_headers_replace(h, "Referrer-Policy", "no-referrer");
-  soup_message_headers_replace(h, "Content-Security-Policy",
-                               "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                               "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; "
-                               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  soup_message_headers_replace(h, "Content-Security-Policy", csp);
+  g_free(csp);
 }
 
 static void clean(GString *o, const char *s, gsize max) {
