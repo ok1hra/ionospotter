@@ -1,7 +1,8 @@
 /* server_main.c — ionospotter-server: the IonoSpotter Server (docs/SERVER.md).
  *
- * Phase 1: the uplink — stations connect, their spots are checked and kept
- * (2 h in memory); /api/stations, /api/spots.
+ * The uplink (stations connect, their spots checked), the spots as one
+ * stream (merge.c, 2 h in memory), the page (srv_web.c): /api/stations,
+ * /api/spots.
  *
  * Exit codes as ionospotter: 0 stopped, 2 a bad config.
  *
@@ -9,6 +10,8 @@
 #include "../headless/json.h"
 #include "../headless/release_keys.h"
 #include "clients.h"
+#include "merge.h"
+#include "srv_web.h"
 #include "releases.h"
 #include "up_srv.h"
 
@@ -16,9 +19,6 @@
 #include <libsoup/soup.h>
 #include <math.h>
 #include <string.h>
-
-#define SPOT_KEEP_S (2 * 3600)
-#define SPOT_MAX    200000
 
 static const char DEFAULT_INI[] =
   "# ionospotter-server — the IonoSpotter Server (docs/SERVER.md)\n"
@@ -37,14 +37,15 @@ static const char DEFAULT_INI[] =
   "allow_dev = false\n"
   "# stations online at once, spots a minute a station\n"
   "max = 500\n"
-  "spots_per_min = 600\n";
-
-typedef struct {
-  gint64 t;
-  char station[16];
-  char band[8];
-  SkimUpSpot s;
-} Spot;
+  "spots_per_min = 600\n"
+  "\n"
+  "[page]\n"
+  "# the map's centre: a locator (4 or 6 characters); empty = JN18\n"
+  "locator =\n"
+  "\n"
+  "[log]\n"
+  "# the visitors' log (access-YYYYMMDD.tsv in the state directory): days kept\n"
+  "keep_days = 30\n";
 
 typedef struct {
   GMainLoop *loop;
@@ -52,84 +53,56 @@ typedef struct {
   SkimSrvClients *clients;
   SkimSrvReleases *releases;
   SkimSrvUp *up;
-  GQueue spots;                 /* Spot*, oldest first                        */
+  SkimSrvMerge *merge;
+  SkimSrvWeb *web;
+  char *name;
+  char loc[8];                  /* [page] locator: the map's centre            */
 } Srv;
 
 static void on_spot(const SkimSrvStation *st, const SkimUpSpot *s, const char *band, gpointer user) {
   Srv *v = user;
-  Spot *p = g_new0(Spot, 1);
-  p->t = s->ts;
-  g_strlcpy(p->station, st->call, sizeof(p->station));
-  g_strlcpy(p->band, band, sizeof(p->band));
-  p->s = *s;
-  g_queue_push_tail(&v->spots, p);
-  const gint64 old = g_get_real_time() / G_USEC_PER_SEC - SPOT_KEEP_S;
-  while (v->spots.length > SPOT_MAX || (v->spots.head && ((Spot *)v->spots.head->data)->t < old)) {
-    g_free(g_queue_pop_head(&v->spots));
-  }
+  skim_srv_merge_add(v->merge, st->call, s, band);
 }
 
-static void num(GString *o, const char *k, double v) {
-  if (isfinite(v)) { g_string_append_printf(o, ",\"%s\":%.1f", k, v); }
-  else { g_string_append_printf(o, ",\"%s\":null", k); }
+static gboolean minute(gpointer data) {
+  Srv *v = data;
+  skim_srv_merge_expire(v->merge, g_get_real_time() / G_USEC_PER_SEC);
+  return G_SOURCE_CONTINUE;
 }
 
-static char *spots_json(Srv *v, gint64 minutes) {
+/* {"name":…,"now":…,"stations":[… "spots30":N …]} — the stations online,
+ * each with the entries it spotted in 30 min (the header's bars). */
+static char *stations_json(Srv *v) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
-  GString *o = g_string_new(NULL);
-  g_string_append_printf(o, "{\"now\":%" G_GINT64_FORMAT ",\"minutes\":%" G_GINT64_FORMAT ",\"spots\":[", now,
-                         minutes);
-  guint n = 0;
-  for (GList *l = v->spots.tail; l; l = l->prev) {
-    const Spot *p = l->data;
-    if (p->t < now - minutes * 60) { break; }
-    g_string_append_printf(o, "%s{\"t\":%" G_GINT64_FORMAT ",\"call\":\"", n++ ? "," : "", p->t);
-    skim_json_append(o, p->s.call);
-    g_string_append(o, "\",\"mode\":\"");
-    skim_json_append(o, p->s.mode);
-    g_string_append_printf(o, "\",\"khz\":%.2f", p->s.hz / 1000.0);
-    num(o, "snr", p->s.snr);
-    num(o, "speed", p->s.wpm);
-    g_string_append(o, ",\"band\":\"");
-    skim_json_append(o, p->band);
-    g_string_append(o, "\",\"src\":\"");
-    skim_json_append(o, p->station);
-    g_string_append_c(o, '"');
-    if (p->s.nocq) { g_string_append(o, ",\"nocq\":true"); }
-    if (p->s.msg[0]) {
-      g_string_append(o, ",\"msg\":\"");
-      skim_json_append(o, p->s.msg);
-      g_string_append_c(o, '"');
-    }
-    g_string_append_c(o, '}');
-  }
-  g_string_append(o, "]}");
+  GHashTable *n30 = skim_srv_merge_counts(v->merge, now - 1800);
+  char *list = skim_srv_up_json(v->up, n30);
+  GString *o = g_string_new("{\"name\":\"");
+  skim_json_append(o, v->name);
+  g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s}",
+                         SKIMMER_VERSION, SKIMMER_BUILD, now, list);
+  g_free(list);
+  g_hash_table_destroy(n30);
   return g_string_free(o, FALSE);
-}
-
-static void reply(SoupServerMessage *msg, guint code, const char *type, char *body) {
-  SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
-  soup_message_headers_replace(h, "Cache-Control", "no-store");
-  soup_message_headers_replace(h, "X-Content-Type-Options", "nosniff");
-  soup_server_message_set_status(msg, code, NULL);
-  soup_server_message_set_response(msg, type, SOUP_MEMORY_TAKE, body, strlen(body));
 }
 
 static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
   Srv *v = user;
   (void)srv;
   if (strcmp(soup_server_message_get_method(msg), "GET") != 0) {
-    reply(msg, 405, "text/plain", g_strdup("GET only\n"));
+    skim_srv_web_reply(v->web, msg, path, 405, "text/plain", g_strdup("GET only\n"));
     return;
   }
   if (strcmp(path, "/api/stations") == 0) {
-    reply(msg, 200, "application/json", skim_srv_up_json(v->up));
+    skim_srv_web_reply(v->web, msg, path, 200, "application/json", stations_json(v));
   } else if (strcmp(path, "/api/spots") == 0) {
     const char *m = q ? g_hash_table_lookup(q, "minutes") : NULL;
     const gint64 minutes = CLAMP(m ? g_ascii_strtoll(m, NULL, 10) : 30, 1, 120);
-    reply(msg, 200, "application/json", spots_json(v, minutes));
+    char *j = skim_srv_merge_json(v->merge, g_get_real_time() / G_USEC_PER_SEC, minutes);
+    char *with = g_strdup_printf("{\"locator\":\"%s\",%s", v->loc, j + 1);   /* (checked: letters, digits) */
+    g_free(j);
+    skim_srv_web_reply(v->web, msg, path, 200, "application/json", with);
   } else {
-    reply(msg, 404, "text/plain", g_strdup("not here\n"));
+    skim_srv_web_reply(v->web, msg, path, 404, "text/plain", g_strdup("not here\n"));
   }
 }
 
@@ -222,7 +195,27 @@ int main(int argc, char **argv) {
   }
 
   Srv v = { 0 };
-  g_queue_init(&v.spots);
+  v.name = g_strdup(name && name[0] ? name : "IonoSpotter Server");
+  v.merge = skim_srv_merge_new();
+  {
+    char *l = g_key_file_get_string(kf, "page", "locator", NULL);
+    if (l) {
+      g_strstrip(l);
+      gboolean ok = (strlen(l) == 4 || strlen(l) == 6);
+      for (guint i = 0; ok && l[i]; i++) {
+        const char c = g_ascii_toupper(l[i]);
+        ok = (i < 2 || i >= 4) ? (c >= 'A' && c <= 'X') : g_ascii_isdigit(c);
+        l[i] = i >= 4 ? g_ascii_tolower(c) : c;
+      }
+      if (ok) {
+        g_strlcpy(v.loc, l, sizeof(v.loc));
+      } else if (l[0]) {
+        g_printerr("%s: [page] locator: 4 or 6 characters (JO60, JO60wa)\n", config);
+        return 2;
+      }
+      g_free(l);
+    }
+  }
   v.loop = g_main_loop_new(NULL, FALSE);
   v.clients = skim_srv_clients_open(state, &e);
   if (!v.clients) {
@@ -250,7 +243,10 @@ int main(int argc, char **argv) {
     .user = &v,
   };
   v.up = skim_srv_up_new(v.srv, &uc);
+  const gint keep = g_key_file_get_integer(kf, "log", "keep_days", NULL);
+  v.web = skim_srv_web_new(v.srv, state, keep > 0 ? (guint)keep : 30);
   soup_server_add_handler(v.srv, "/api", on_api, &v, NULL);
+  g_timeout_add_seconds(60, minute, &v);
   GSocketAddress *sa = g_inet_socket_address_new(la, (guint16)lport);
   if (!soup_server_listen(v.srv, sa, 0, &e)) {
     g_printerr("listen %s:%u: %s\n", lhost, lport, e->message);
@@ -268,7 +264,9 @@ int main(int argc, char **argv) {
   g_object_unref(v.srv);
   skim_srv_releases_free(v.releases);
   skim_srv_clients_free(v.clients);
-  g_queue_clear_full(&v.spots, g_free);
+  skim_srv_web_free(v.web);
+  skim_srv_merge_free(v.merge);
+  g_free(v.name);
   g_ptr_array_free(keys, TRUE);
   g_ptr_array_free(hv, TRUE);
   g_strfreev(hosts);

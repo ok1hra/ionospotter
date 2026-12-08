@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IonoSpotter Server</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="server.css">
+<link rel="icon" href="logo/ionospotter-icon.svg">
+<script src="map/map50.js" defer></script>
+<script src="map/dxcc_prefix_aliases.js" defer></script>
+<script src="map/states.js" defer></script>
+<script src="map.js" defer></script>
+<script src="cont.js" defer></script>
+<script src="dxc.js" defer></script>
+</head>
+<body>
+<!-- the IonoSpotter Server's page (docs/SERVER.md): every station's spots as one stream -->
+<header>
+  <span class="brand"><img src="logo/ionospotter-icon-dark.svg" alt="IonoSpotter" width="30" height="30"></span>
+  <div class="title"><h1 id="srv-name">IonoSpotter Server</h1><span id="version"></span></div>
+  <div class="strip"><span id="srv-strip" class="mut">…</span></div>
+  <nav><a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
+    title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)">Web ↗</a></nav>
+</header>
+<!-- the stations online, and how many stations each spotted in 30 min (a bar each; a click shows only its spots) -->
+<section class="srv-head" aria-label="the stations online">
+  <div class="srv-list" id="srv-list"></div>
+  <div class="srv-bars"><h2>Stations spotted · last 30 min <span class="mut">a bar a station · click: only its spots, again: all</span></h2>
+    <div id="srv-bars"></div></div>
+</section>
+<main>
+  <section id="tab-status">
+    <div class="st-top">
+      <div class="st-map"><h2>Spots · last <span id="map-age" class="seg age-seg" title="the age of the spots the map and the DX cluster show"><button type="button" data-age="5">5</button><button type="button" data-age="10">10</button><button type="button" data-age="15">15</button><button type="button" data-age="30" class="on">30</button></span> min <span class="mut">every station's, one dot a call</span></h2>
+        <div id="skmap"></div></div>
+      <div class="st-side"><div id="dxc"></div></div>
+    </div>
+  </section>
+</main>
+<div id="rep-pal" class="rep-pal" hidden role="dialog" aria-label="the stations that heard it"></div>
+<script src="server-app.js"></script>
+</body>
+</html>

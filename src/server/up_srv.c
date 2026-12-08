@@ -486,7 +486,7 @@ void skim_srv_up_free(SkimSrvUp *u) {
   g_free(u);
 }
 
-char *skim_srv_up_json(SkimSrvUp *u) {
+char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts) {
   GString *o = g_string_new("[");
   GList *keys = g_list_sort(g_hash_table_get_keys(u->online), (GCompareFunc)strcmp);
   for (GList *l = keys; l; l = l->next) {
@@ -502,12 +502,15 @@ char *skim_srv_up_json(SkimSrvUp *u) {
     g_string_append_printf(o, "\",\"wf\":%s,\"since\":%" G_GINT64_FORMAT ",\"spots\":%" G_GUINT64_FORMAT
                            ",\"dropped\":%" G_GUINT64_FORMAT ",\"on\":[",
                            c->h.wf ? "true" : "false", c->since, c->spots, c->dropped);
+
     for (guint i = 0; c->on && i < c->on->len; i++) {
       g_string_append_printf(o, "%s\"", i ? "," : "");
       skim_json_append(o, c->on->pdata[i]);
       g_string_append_c(o, '"');
     }
-    g_string_append(o, "]}");
+    g_string_append_c(o, ']');
+    if (counts) { g_string_append_printf(o, ",\"spots30\":%u", GPOINTER_TO_UINT(g_hash_table_lookup(counts, c->call))); }
+    g_string_append_c(o, '}');
   }
   g_list_free(keys);
   g_string_append_c(o, ']');

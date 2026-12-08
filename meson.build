@@ -1032,12 +1032,18 @@ server_sources = files(
   'src/server/clients.c',           # the stations: each call's key (TOFU), sessions
   'src/server/releases.c',          # is a version a signed release?
   'src/server/up_srv.c',            # /up: the stations' uplink
+  'src/server/merge.c',             # the stations' spots as one stream
   'src/headless/uplink_proto.c',
   'src/headless/minisign.c',
   'src/engine/callsign.c',
 )
+server_web_res = gnome.compile_resources('ionospotter-server-web',
+  'web-server/server.gresource.xml',
+  source_dir : 'web-server',
+  c_name : 'skim_srv_web',
+)
 ionospotter_server = executable('ionospotter-server',
-  ['src/server/server_main.c', server_sources],
+  ['src/server/server_main.c', server_sources, 'src/server/srv_web.c', server_web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep],
 )
@@ -1052,6 +1058,14 @@ ionospotter_server_uplink_test = executable('ionospotter-server-uplink-test',
   dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep],
 )
 test('server-uplink', ionospotter_server_uplink_test, timeout : 120)
+
+# The stations' spots as one stream: one row a station heard, its spotters.
+ionospotter_server_merge_test = executable('ionospotter-server-merge-test',
+  ['src/server_merge_test.c', 'src/server/merge.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, m_dep],
+)
+test('server-merge', ionospotter_server_merge_test, timeout : 30)
 
 # Headless gate: the whole ionospotter on the mock source (no radio) —
 # config, two bands, telnet spot, /status.json, SIGTERM, a refused config.

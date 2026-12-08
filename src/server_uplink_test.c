@@ -222,7 +222,7 @@ int main(void) {
   CHECK(wait_for(has_ack, &ak, 10), "all three acknowledged (the bad one too)");
   CHECK(got.calls->len == 2 && strcmp(got.calls->pdata[0], "OK1HRA>DL1ABC@20m") == 0 &&
         strcmp(got.calls->pdata[1], "OK1HRA>W1AW@40m") == 0, "the spots as sent");
-  char *sj = skim_srv_up_json(s.up);
+  char *sj = skim_srv_up_json(s.up, NULL);
   CHECK(strstr(sj, "\"call\":\"OK1HRA\"") && strstr(sj, "\"loc\":\"JO60\"") && strstr(sj, "\"dropped\":1"),
         "online, locator cut to 4, one dropped: %s", sj);
   g_free(sj);

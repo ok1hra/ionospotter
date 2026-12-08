@@ -173,7 +173,13 @@ const Dxc = (() => {
   const utc = (t) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
   const SPK = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 7.5h3.2L10.5 4v12L6.2 12.5H3z" fill="currentColor"/>' +
     '<path d="M13.2 7.2a4 4 0 0 1 0 5.6M15.6 5a7.2 7.2 0 0 1 0 10" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
-  const srcKind = (s) => (!s.src ? 'here' : workers.has(s.src) ? 'worker' : 'peer');
+  // the IonoSpotter Server's page (docs/SERVER.md; setServer): From is the
+  // station that spotted, its filter the stations; a spot several stations
+  // heard shows its first one with "+N" — the others in a palette the page
+  // draws ('sk-reporters'); no speaker or Fast RX (the server has no
+  // receiver of its own)
+  let SRV = null;
+  const srcKind = (s) => (SRV ? s.src || '' : !s.src ? 'here' : workers.has(s.src) ? 'worker' : 'peer');
 
   function callRe() {
     if (!F.call) return null;
@@ -255,7 +261,10 @@ const Dxc = (() => {
         `<div class="fm-t">Continents</div><div class="fm-grid">${checks('conts', CONTS.map(([c]) => c), (c) => CONTS.find(([k]) => k === c)[1])}</div>` +
         '<div class="fm-note">The same switches as the eyes over the Bands\' heat map: a continent left out is out of the ' +
         'bands\' counts, the heat map, the map and this table.</div>';
-      case 'src': return `<div class="fm-t">Made by</div>${checks('src', ['here', 'worker', 'peer'], (k) => ({ here: 'this spotter', worker: 'a worker', peer: 'a peer' }[k]))}`;
+      case 'src': return SRV
+        ? `<div class="fm-t">Station</div><div class="fm-grid">${checks('src', SRV)}</div>` +
+          '<div class="fm-act"><button type="button" data-all="src">all</button><button type="button" data-none="src">none</button></div>'
+        : `<div class="fm-t">Made by</div>${checks('src', ['here', 'worker', 'peer'], (k) => ({ here: 'this spotter', worker: 'a worker', peer: 'a peer' }[k]))}`;
       case 'time': return `<div class="fm-t">Age</div><div class="fm-act">${[5, 10, 15, 30].map((a) => `<button type="button" data-age="${a}" class="${F.age === a ? 'on' : ''}">${a} min</button>`).join('')}</div>`;
       default: return '';
     }
@@ -284,8 +293,10 @@ const Dxc = (() => {
     const t = e.target, c = menu.dataset.c;
     if (t.dataset.close !== undefined) { closeMenu(); return; }
     if (t.dataset.reset) resetCol(t.dataset.reset);
-    if (t.dataset.all) bandsKnown.forEach((b) => { F.bands[b] = true; });
-    if (t.dataset.none) bandsKnown.forEach((b) => { F.bands[b] = false; });
+    if (t.dataset.all === 'src' && SRV) SRV.forEach((k) => { F.src[k] = true; });
+    else if (t.dataset.all) bandsKnown.forEach((b) => { F.bands[b] = true; });
+    if (t.dataset.none === 'src' && SRV) SRV.forEach((k) => { F.src[k] = false; });
+    else if (t.dataset.none) bandsKnown.forEach((b) => { F.bands[b] = false; });
     if (t.dataset.age) F.age = Number(t.dataset.age);
     if (t.dataset.obj) F[t.dataset.obj][t.dataset.key] = t.checked;
     if (t.dataset.flag) F[t.dataset.flag] = t.checked;
@@ -338,13 +349,13 @@ const Dxc = (() => {
     FAST = !!on;
     draw();
   }
-  const fastBtn = (s) => (FAST && (s.mode === 'CW' || s.mode === 'RTTY') && srcKind(s) !== 'peer'
+  const fastBtn = (s) => (!SRV && FAST && (s.mode === 'CW' || s.mode === 'RTTY') && srcKind(s) !== 'peer'
     ? `<button type="button" class="dxc-fast" data-khz="${s.khz}" data-mode="${esc(s.mode)}" data-call="${esc(s.call)}" title="Fast RX: ${esc(s.call)} on ${fmtKhz(s.khz)} kHz in a window of its own — both antennas phased on the board, heard with little delay" aria-label="Fast RX">${BOLT}</button>` : '');
   function cell(c, s) {
     switch (c) {
       case 'time': return `<td class="c-time">${utc(s.t)}</td>`;
       case 'khz': return `<td class="c-khz">${fmtKhz(s.khz)}</td>`;
-      case 'play': return `<td class="c-play">${s.band && srcKind(s) !== 'peer'
+      case 'play': return `<td class="c-play">${s.band && !SRV && srcKind(s) !== 'peer'
         ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}${fastBtn(s)}</td>`;
       case 'call': return `<td class="c-call">${esc(s.call)}${voaIcon(s)}</td>`;
       // as wifilt: the distance in thousands, the bearing as an arrow turned to it
@@ -403,7 +414,8 @@ const Dxc = (() => {
       case 'mode': return `<td class="c-mode${s.mode && s.mode !== 'CW' ? ` mc mc-${esc(s.mode.toLowerCase())}` : ''}">${esc(s.mode)}${s.nocq ? '<small class="nocq" title="heard, not calling CQ (a caller, or a station in a QSO) — shown here and kept in the archive, never sent to the telnet feed, the RBN or PSK Reporter">·DE</small>' : ''}</td>`;
       case 'band': return `<td class="c-band">${esc(s.band)}</td>`;
       case 'country': return `<td class="c-country">${s.where ? esc(s.where.name) : ''}</td>`;
-      case 'src': return `<td class="c-src">${s.src ? esc(s.src) : '—'}</td>`;
+      case 'src': return `<td class="c-src">${s.src ? esc(s.src) : '—'}${SRV && s.n > 1
+        ? ` <button type="button" class="dxc-more" title="${esc(`${s.n} stations heard ${s.call} here: ${(s.reporters || []).map((r) => r.src).join(', ')} — click: each one's time, frequency, SNR`)}">+${s.n - 1}</button>` : ''}</td>`;
       default: return '<td></td>';
     }
   }
@@ -478,6 +490,14 @@ const Dxc = (() => {
       if (menu && menu.dataset.c === c) closeMenu(); else openMenu(c, b);
     });
     el.querySelector('tbody').addEventListener('click', (e) => {
+      const more = e.target.closest('.dxc-more');
+      if (more) {                                      // the server's page: the other stations
+        const tr = more.closest('tr');
+        const s = rows.find((x) => x.call === tr.dataset.call && x.band === tr.dataset.band && x.mode === tr.dataset.mode &&
+          String(x.khz) === tr.dataset.khz);
+        if (s) window.dispatchEvent(new CustomEvent('sk-reporters', { detail: { spot: s, anchor: more } }));
+        return;
+      }
       const voa = e.target.closest('.dxc-voa');
       if (voa) {                                       // the DXCC's VOACAP day (voacap.js)
         Voacap.open({ prefix: voa.dataset.p, call: voa.dataset.call, band: voa.dataset.band });
@@ -617,8 +637,9 @@ const Dxc = (() => {
   // continents): only this one of its group on, or the whole group on.
   // ONLY puts off every mode, every continent, and every band the page
   // knows — the skimmer's, the spots' (a peer's) and any set before.
-  const GROUP = { mode: ['modes', ['mode']], band: ['bands', ['khz', 'band']], cont: ['conts', ['country']] };
+  const GROUP = { mode: ['modes', ['mode']], band: ['bands', ['khz', 'band']], cont: ['conts', ['country']], src: ['src', ['src']] };
   const groupKeys = (g) => (g === 'modes' ? Object.keys(DEF.modes) : g === 'conts' ? CONTS.map(([c]) => c)
+    : g === 'src' ? [...new Set([...(SRV || []), ...rows.map((s) => s.src), ...Object.keys(F.src)].filter(Boolean))]
     : [...new Set([...bandsKnown, ...rows.map((s) => s.band), ...Object.keys(F.bands)].filter(Boolean))]);
   function setGroup(kind, only) {
     const [g, cols] = GROUP[kind] || [];
@@ -679,8 +700,14 @@ const Dxc = (() => {
     }
     if (F.spMin > 0 || F.spMax < 99) out.push({ id: 'speed', text: `${F.spMin}–${F.spMax} WPM`, tip: 'the WPM column\'s filter — × shows every speed' });
     if (F.country) out.push({ id: 'country', text: `country “${F.country}”`, tip: 'the Country column\'s filter: only countries whose name has these letters — × shows every country' });
-    for (const [k, n] of [['here', 'this spotter\'s own spots'], ['worker', 'the workers\' spots'], ['peer', 'the peers\' spots']]) {
-      if (F.src[k] === false) out.push({ id: `src:${k}`, text: `${n} hidden`, tip: `the From column's filter: ${n} are left out — × brings them back` });
+    if (SRV) {
+      for (const k of Object.keys(F.src)) {
+        if (F.src[k] === false) out.push({ id: `src:${k}`, text: `${k} hidden`, tip: `the From column's filter: ${k}'s spots are left out — × brings them back` });
+      }
+    } else {
+      for (const [k, n] of [['here', 'this spotter\'s own spots'], ['worker', 'the workers\' spots'], ['peer', 'the peers\' spots']]) {
+        if (F.src[k] === false) out.push({ id: `src:${k}`, text: `${n} hidden`, tip: `the From column's filter: ${n} are left out — × brings them back` });
+      }
     }
     return out;
   }
@@ -713,5 +740,17 @@ const Dxc = (() => {
            bandOn: (b) => F.bands[b] !== false, setBand, contOn: (c) => F.conts[c] !== false, setCont,
            setOnly: (kind, k) => setGroup(kind, k), setAll: (kind) => setGroup(kind, null), passes,
            clear, filtered: () => Object.values(active).some((f) => f()) || (W.only && W.calls.length > 0), watched,
-           chips, unchip, setFast };
+           chips, unchip, setFast,
+           setServer: (stations) => {
+             SRV = [...(stations || [])];
+             if (!F.srvSeen) {                       // the server's first look: From on — it is the point there
+               F.srvSeen = true;
+               F.hidden.src = false;
+               save();
+             }
+             const m = el && el.querySelector('.dxc-bar h2 .mut');
+             if (m) m.textContent = 'every station\'s spots, a station heard once a row · ▾ in a column filters it';
+             if (el) draw();
+           },
+           srcOn: (k) => F.src[k] !== false };
 })();

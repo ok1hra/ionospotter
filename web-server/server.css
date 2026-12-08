@@ -1,0 +1,30 @@
+/* server.css — the IonoSpotter Server's page, over app.css (the station's look) */
+.srv-head { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(300px, 2fr); gap: 18px;
+  padding: 10px 18px; border-bottom: 1px solid var(--ln); align-items: end; }
+.srv-list { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+.srv-st { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
+  border: 1px solid var(--ln2); border-radius: 12px; background: var(--panel); color: var(--fg); cursor: pointer; }
+.srv-st .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.srv-st small { color: var(--mut); }
+.srv-st.off { opacity: .45; }
+.srv-st:hover { border-color: var(--hot); }
+.srv-bars h2 { margin: 0 0 6px; }
+.bars { display: flex; align-items: flex-end; gap: 6px; min-height: 130px; overflow-x: auto; padding-bottom: 2px; }
+.bar { font: inherit; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px;
+  min-width: 34px; border: 0; background: transparent; color: var(--fg); cursor: pointer; padding: 0 2px; }
+.bar .col { display: block; width: 22px; background: var(--hot); border-radius: 2px 2px 0 0; }
+.bar .v { font-size: 12px; color: var(--mut); }
+.bar .l { font-size: 11px; color: var(--mut); writing-mode: vertical-rl; transform: rotate(180deg); max-height: 70px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar.off .col { background: var(--faint); }
+.bar:hover .col { filter: brightness(1.25); }
+.dxc-more { font: inherit; font-size: 11px; padding: 0 5px; margin-left: 4px; border: 1px solid var(--ln2); border-radius: 8px;
+  background: var(--panel); color: var(--hot); cursor: pointer; }
+.dxc-more:hover { border-color: var(--hot); }
+.rep-pal { position: absolute; z-index: 40; background: var(--deep); border: 1px solid var(--ln2); border-radius: 6px;
+  padding: 8px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); font-size: 13px; max-width: 92vw; }
+.rep-pal .rp-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.rep-pal .rp-x { margin-left: auto; font: inherit; font-size: 16px; border: 0; background: transparent; color: var(--mut); cursor: pointer; }
+.rep-pal td, .rep-pal th { padding: 2px 8px; text-align: right; }
+.rep-pal td:first-child, .rep-pal th:first-child { text-align: left; }
+@media (max-width: 760px) { .srv-head { grid-template-columns: 1fr; } }

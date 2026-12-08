@@ -1,0 +1,173 @@
+/* srv_web.c — see srv_web.h. Part of IonoSpotter. GPL-3.0-or-later. */
+#include "srv_web.h"
+
+#include "up_srv.h"
+
+#include <glib/gstdio.h>
+#include <string.h>
+
+#define RES "/ionospotter/server"
+#define API_EVERY_S 600
+
+struct _SkimSrvWeb {
+  char *dir;
+  guint keep_days;
+  GHashTable *api_seen;         /* "addr path" → monotonic s                  */
+  char day[12];
+  FILE *f;
+  gint64 swept;
+};
+
+static const struct { const char *ext, *type; } TYPES[] = {
+  { ".html", "text/html; charset=utf-8" }, { ".js", "text/javascript; charset=utf-8" },
+  { ".css", "text/css; charset=utf-8" },   { ".svg", "image/svg+xml" },
+  { ".ttf", "font/ttf" },                  { ".png", "image/png" },
+  { ".json", "application/json" },
+};
+
+void skim_srv_web_harden(SoupServerMessage *msg) {
+  SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
+  soup_message_headers_replace(h, "X-Content-Type-Options", "nosniff");
+  soup_message_headers_replace(h, "X-Frame-Options", "DENY");
+  soup_message_headers_replace(h, "Referrer-Policy", "no-referrer");
+  soup_message_headers_replace(h, "Content-Security-Policy",
+                               "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                               "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; "
+                               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+}
+
+static void clean(GString *o, const char *s, gsize max) {
+  gsize n = 0;
+  for (const char *p = s ? s : ""; *p && n < max; p++, n++) {
+    g_string_append_c(o, (guchar)*p < 0x20 || *p == 0x7f ? ' ' : *p);
+  }
+  if (!s || !s[0]) { g_string_append_c(o, '-'); }
+}
+
+static void sweep(SkimSrvWeb *w) {
+  GDir *d = g_dir_open(w->dir, 0, NULL);
+  if (!d) { return; }
+  GDateTime *now = g_date_time_new_now_utc();
+  GDateTime *old = g_date_time_add_days(now, -(gint)w->keep_days);
+  char *cut = g_date_time_format(old, "access-%Y%m%d.tsv");
+  const char *n;
+  while ((n = g_dir_read_name(d))) {
+    if (g_str_has_prefix(n, "access-") && g_str_has_suffix(n, ".tsv") && strlen(n) == strlen(cut) &&
+        strcmp(n, cut) < 0) {
+      char *p = g_build_filename(w->dir, n, NULL);
+      g_unlink(p);
+      g_free(p);
+    }
+  }
+  g_free(cut);
+  g_date_time_unref(old);
+  g_date_time_unref(now);
+  g_dir_close(d);
+}
+
+void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, guint code) {
+  if (!w) { return; }
+  char *addr = skim_srv_remote(msg);
+  const gint64 mono = g_get_monotonic_time() / G_USEC_PER_SEC;
+  if (g_str_has_prefix(path, "/api/")) {        /* the page polls: once in 10 min */
+    char *k = g_strdup_printf("%s %s", addr, path);
+    const gpointer seen = g_hash_table_lookup(w->api_seen, k);
+    if (seen && mono - GPOINTER_TO_SIZE(seen) < API_EVERY_S) {
+      g_free(k);
+      g_free(addr);
+      return;
+    }
+    g_hash_table_replace(w->api_seen, k, GSIZE_TO_POINTER((gsize)mono));
+    if (g_hash_table_size(w->api_seen) > 50000) { g_hash_table_remove_all(w->api_seen); }
+  }
+  GDateTime *now = g_date_time_new_now_utc();
+  char *day = g_date_time_format(now, "%Y%m%d");
+  if (strcmp(day, w->day) != 0 || !w->f) {
+    if (w->f) { fclose(w->f); }
+    char *name = g_strdup_printf("access-%s.tsv", day);
+    char *p = g_build_filename(w->dir, name, NULL);
+    w->f = g_fopen(p, "a");
+    if (w->f) { g_chmod(p, 0600); }
+    g_free(p);
+    g_free(name);
+    g_strlcpy(w->day, day, sizeof(w->day));
+    sweep(w);
+  }
+  if (w->f) {
+    GString *o = g_string_new(NULL);
+    g_string_append_printf(o, "%" G_GINT64_FORMAT "\t%s\t%s\t", g_date_time_to_unix(now), addr,
+                           soup_server_message_get_method(msg));
+    clean(o, path, 200);
+    g_string_append_printf(o, "\t%u\t", code);
+    clean(o, soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "User-Agent"), 120);
+    g_string_append_c(o, '\n');
+    fputs(o->str, w->f);
+    fflush(w->f);
+    g_string_free(o, TRUE);
+  }
+  g_free(day);
+  g_date_time_unref(now);
+  g_free(addr);
+}
+
+void skim_srv_web_reply(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, guint code,
+                        const char *type, char *body) {
+  skim_srv_web_harden(msg);
+  SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
+  soup_message_headers_replace(h, "Cache-Control", "no-store");
+  soup_server_message_set_status(msg, code, NULL);
+  soup_server_message_set_response(msg, type, SOUP_MEMORY_TAKE, body, strlen(body));
+  skim_srv_web_log(w, msg, path, code);
+}
+
+static void on_file(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
+  SkimSrvWeb *w = user;
+  (void)srv;
+  (void)q;
+  const char *m = soup_server_message_get_method(msg);
+  if (strcmp(m, "GET") != 0 && strcmp(m, "HEAD") != 0) {
+    skim_srv_web_reply(w, msg, path, 405, "text/plain", g_strdup("GET only\n"));
+    return;
+  }
+  const char *rel = strcmp(path, "/") == 0 ? "/index.html" : path;
+  if (strstr(rel, "..") || strlen(rel) > 120) {
+    skim_srv_web_reply(w, msg, path, 404, "text/plain", g_strdup("not here\n"));
+    return;
+  }
+  char *res = g_strconcat(RES, rel, NULL);
+  GBytes *b = g_resources_lookup_data(res, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
+  g_free(res);
+  if (!b) {
+    skim_srv_web_reply(w, msg, path, 404, "text/plain", g_strdup("not here\n"));
+    return;
+  }
+  const char *type = "application/octet-stream";
+  for (guint i = 0; i < G_N_ELEMENTS(TYPES); i++) {
+    if (g_str_has_suffix(rel, TYPES[i].ext)) { type = TYPES[i].type; }
+  }
+  skim_srv_web_harden(msg);
+  soup_message_headers_replace(soup_server_message_get_response_headers(msg), "Cache-Control", "no-cache");
+  soup_server_message_set_status(msg, 200, NULL);
+  gsize len = 0;
+  const char *data = g_bytes_get_data(b, &len);
+  soup_server_message_set_response(msg, type, SOUP_MEMORY_COPY, data, len);
+  g_bytes_unref(b);
+  if (g_str_has_suffix(rel, ".html")) { skim_srv_web_log(w, msg, path, 200); }   /* a page, not its every file */
+}
+
+SkimSrvWeb *skim_srv_web_new(SoupServer *srv, const char *state_dir, guint keep_days) {
+  SkimSrvWeb *w = g_new0(SkimSrvWeb, 1);
+  w->dir = g_strdup(state_dir);
+  w->keep_days = keep_days ? keep_days : 30;
+  w->api_seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  soup_server_add_handler(srv, "/", on_file, w, NULL);
+  return w;
+}
+
+void skim_srv_web_free(SkimSrvWeb *w) {
+  if (!w) { return; }
+  if (w->f) { fclose(w->f); }
+  g_hash_table_destroy(w->api_seen);
+  g_free(w->dir);
+  g_free(w);
+}

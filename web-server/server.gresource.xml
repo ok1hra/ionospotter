@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <!-- the IonoSpotter Server's page (docs/SERVER.md): its own files (web-server/)
+       and the station's map, DX cluster and look (web/), one copy of each -->
+  <gresource prefix="/ionospotter/server">
+    <file>index.html</file>
+    <file>server-app.js</file>
+    <file>server.css</file>
+    <file alias="app.css">../web/app.css</file>
+    <file alias="map.js">../web/map.js</file>
+    <file alias="cont.js">../web/cont.js</file>
+    <file alias="dxc.js">../web/dxc.js</file>
+    <file alias="map/map50.js" compressed="true">../web/map/map50.js</file>
+    <file alias="map/dxcc_prefix_aliases.js" compressed="true">../web/map/dxcc_prefix_aliases.js</file>
+    <file alias="map/states.js" compressed="true">../web/map/states.js</file>
+    <file alias="fonts/RC-R.ttf" compressed="true">../web/fonts/RC-R.ttf</file>
+    <file alias="fonts/RC-B.ttf" compressed="true">../web/fonts/RC-B.ttf</file>
+    <file alias="logo/ionospotter-icon.svg">../logo/ionospotter-icon.svg</file>
+    <file alias="logo/ionospotter-icon-dark.svg">../logo/ionospotter-icon-dark.svg</file>
+  </gresource>
+</gresources>

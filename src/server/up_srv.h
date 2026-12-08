@@ -53,8 +53,9 @@ SkimSrvUp *skim_srv_up_new(SoupServer *srv, const SkimSrvUpConfig *cfg);
 void       skim_srv_up_free(SkimSrvUp *u);
 
 /* [{"call","loc","name","version","wf","since","spots","dropped",
- *   "on":["20m:CW",…]}, …] — the stations online now. */
-char *skim_srv_up_json(SkimSrvUp *u);
+ *   "on":["20m:CW",…],"spots30":N?}, …] — the stations online now;
+ * spots30 from counts (station → N) when given. */
+char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts);
 
 /* The spot's band ("20m") into band; FALSE = refused, why says it. */
 gboolean skim_srv_spot_check(const SkimUpSpot *s, gint64 now, char *band, gsize bandsz,

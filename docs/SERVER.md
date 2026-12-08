@@ -126,9 +126,50 @@ release_url = …{v}…          ; where a version's .minisig is (default GitHub
 release_keys =               ; minisign public keys beside the built-in ones
 ```
 
-Phase 1 serves `/up`, `/api/stations` (the stations online: call, locator,
-name, version, since, spots, dropped, what decodes) and `/api/spots`
-(`?minutes=` 1–120, the client's shape plus `src` = the station).
+It serves `/up`, the page (`/`, web-server/ built in), `/api/stations`
+(the server's name and the stations online: call, locator, name, version,
+since, spots, dropped, what decodes, `spots30` = the entries it spotted in
+30 min) and `/api/spots` (`?minutes=` 1–120: the merged entries, below).
+
+```
+[page]
+locator = JO60               ; the map's centre (4 or 6 characters)
+[log]
+keep_days = 30               ; the visitors' log
+```
+
+## One station, many spotters
+
+`merge.c`: a spot joins the entry of the same call, band and mode while its
+frequency is within 300 Hz (CW, RTTY) or 50 Hz (the digital modes: dial +
+audio) of the entry's and it came within 10 min of the entry's newest; an
+entry keeps each spotter once, at its newest spot, and goes 2 h after its
+newest. `/api/spots` gives an entry as the station's spot (its first
+spotter's numbers, `src` = that spotter, `t` = the newest) with `n` and
+`reporters` [{src, t, khz, snr, speed, phase, how, nocq}].
+
+## The page
+
+`web-server/` (index.html, server-app.js, server.css) beside the station's
+own `app.css`, `map.js`, `cont.js`, `dxc.js` and the map's data — one copy
+of each in the tree, built into the server (`server.gresource.xml`). The
+header lists the stations online (a chip each: call, square, name; its tip
+the version, since when, what it decodes) and a bar each: the stations it
+spotted in 30 min. A click on a chip or a bar shows only its spots, again
+every station's. The map and the DX cluster are the station page's, the DX
+cluster in its server mode (`Dxc.setServer`): From = the station, on at a
+first look; its filter lists the stations; an entry several stations heard
+carries "+N" — a click opens the palette of each one's time, frequency,
+SNR, WPM and Φ, the loudest first. No speaker yet (the waterfall through
+the server is phase 5).
+
+Visitors sign in with nothing: each is logged in
+`<state>/access-YYYYMMDD.tsv` (UTC: time, address, method, path, status,
+browser cut to 120) — a page and a socket each time, an `/api/…` answer
+once an address and path in 10 min; 0600, kept `keep_days`. The page
+shows no address. Every answer: `Content-Security-Policy` (self only,
+`frame-ancestors 'none'`), `X-Frame-Options: DENY`, `nosniff`,
+`Referrer-Policy: no-referrer`.
 
 ## Files
 
@@ -137,8 +178,12 @@ name, version, since, spots, dropped, what decodes) and `/api/spots`
 - `src/headless/uplink.{c,h}` — the station: its own thread, the queue, the
   socket.
 - `src/server/` — the server: `clients.c` (keys, sessions), `releases.c`
-  (is a version signed), `up_srv.c` (/up), `server_main.c`.
+  (is a version signed), `up_srv.c` (/up), `merge.c` (one stream),
+  `srv_web.c` (the page's files, the headers, the visitors' log),
+  `server_main.c`.
 - Gates: `server-uplink` (one process: spots, sent again after the server
   was away, every refusal, the spot checks, the readers on junk),
   `server-mock` (both programs: ionospotter on the mock source → a running
-  server; needs `minisign`, else skipped), `config` ([server]).
+  server; needs `minisign`, else skipped), `server-merge` (entries:
+  within / beyond the frequency and the time, the digital 50 Hz, the counts,
+  expiry), `config` ([server]).
