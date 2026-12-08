@@ -865,6 +865,7 @@ function renderStatus(d) {
   renderDcw(dc);
   renderV4(d.v4);
   renderArchive(d.archive);
+  renderUplink(d.uplink);
   renderDb(d.db);
   if (tab === 'stats') renderStatsSummary();
   window.dispatchEvent(new CustomEvent('sk-status'));   // dbsearch.js: the counts beside the search
@@ -882,6 +883,20 @@ function renderDb(db) {
       `${db.analysis_bytes ? ` + analysis ${mb(db.analysis_bytes)}` : ''}${db.waiting ? ` · ${fmt(db.waiting)} waiting` : ''}` +
       `${db.search ? '' : ' · <span class="bad">the search helper is missing</span>'}</small>` +
       (db.error ? `<div class="bad">${esc(db.error)}</div>` : '');
+}
+
+// The IonoSpotter Server (Settings → Spots out): the connection, what went.
+function renderUplink(u) {
+  const el = $('#server-state');
+  if (!el) return;
+  if (!u || !u.on) { el.innerHTML = ''; return; }
+  const since = u.since ? new Date(u.since * 1000).toISOString().slice(11, 16) + ' UTC' : '';
+  const st = u.state === 'connected' ? `<span class="ok">connected${u.server ? ` to ${esc(u.server)}` : ''}</span>`
+    : u.state === 'refused' ? `<span class="bad">refused${u.why ? `: ${esc(u.why)}` : ''}</span>`
+    : `<span class="warn">${esc(u.state)}${u.why ? ` (${esc(u.why)})` : ''}</span>`;
+  el.innerHTML = `<br>Now: ${st}${since ? ` since ${since}` : ''} · ${fmt(u.sent)} sent, ${fmt(u.acked)} taken` +
+    `${u.queued ? `, ${fmt(u.queued)} waiting` : ''}${u.dropped ? `, <span class="warn">${fmt(u.dropped)} too old to send</span>` : ''}` +
+    `${u.fingerprint ? ` · this installation's key <code>${esc(u.fingerprint)}</code>` : ''}`;
 }
 
 // The spot archive (Settings): where today's spots go, what was written.
@@ -5891,7 +5906,7 @@ on('#radio-list', 'click', (e) => {
 // cannot take is "—". /api/config gives what the file asks for (the keys of
 // before taken over) and what each can take; every mode everywhere by default.
 const ROUTE_TO = [['telnet', 'Telnet feed'], ['rbn', 'RBN Aggregator'], ['pskreporter', 'PSK Reporter'],
-  ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive']];
+  ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive'], ['server', 'IonoSpotter Server']];
 const ROUTE_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['FT8', 'ft8'], ['FT4', 'ft4'], ['JS8', 'js8'], ['WSPR', 'wspr'], ['JTTY', 'jtty']];
 const routeSet = (t) => new Set((($(`[name="feed.${t}"]`) || {}).value || '').split(',')
   .map((x) => x.trim().toUpperCase()).filter((x) => x && x !== 'NONE'));
@@ -5904,6 +5919,7 @@ function routeState(t) {
   if (t === 'telnet') return val('feed.port') === '0' ? ['off', 'off (Port 0)'] : !call ? ['warn', 'needs Call'] : null;
   if (t === 'rbn') return !chk('rbn.enabled') ? ['off', 'off — Reverse Beacon Network below'] : !call ? ['warn', 'needs Call'] : null;
   if (t === 'archive') return !val('archive.dir') ? ['off', 'off — no Directory (advanced settings)'] : null;
+  if (t === 'server') return !chk('server.enabled') ? ['off', 'off — IonoSpotter Server below'] : !call ? ['warn', 'needs Call'] : null;
   return !call || !loc ? ['warn', `needs ${[!call ? 'Call' : '', !loc ? 'Locator' : ''].filter(Boolean).join(' and ')}`] : null;
 }
 function drawRoutes() {
@@ -5943,7 +5959,7 @@ on('#routes', 'click', (e) => {                       // a destination's name: i
 });
 // the states under the names follow the fields they read
 on('#settings', 'input', (e) => { if (/^(feed\.(call|port)|station\.locator|archive\.dir)$/.test(e.target.name || '')) drawRoutes(); });
-on('#settings', 'change', (e) => { if (e.target.name === 'rbn.enabled') drawRoutes(); });
+on('#settings', 'change', (e) => { if (e.target.name === 'rbn.enabled' || e.target.name === 'server.enabled') drawRoutes(); });
 // ---- Settings → System → CPU (Dan, 2026-11-28): what the CPU runs at now,
 // whether the skimmer may set it, and if not the one-time root command ----
 function cpuShow(c) {

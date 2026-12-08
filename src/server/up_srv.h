@@ -1,0 +1,67 @@
+/* up_srv.h — the server's end of the uplink (/up; docs/SERVER.md "The
+ * uplink protocol"): challenge, hello (signature → release → the call's
+ * key, in that order: an unsigned build never binds a call), the spots read
+ * and checked, acknowledged once a second; a station's minute state.
+ *
+ * Every spot is checked before it is handed on (skim_srv_spot_check): a
+ * valid call, an amateur band, a mode of the list, its time within the
+ * client's 2 h, numbers in range; at most spots_per_min a station (over 5×
+ * that in a minute closes it). A browser cannot open /up (an Origin header
+ * is refused), an address at most 4 sockets.
+ *
+ * Threading: the server's main loop.
+ *
+ * Part of IonoSpotter. GPL-3.0-or-later. */
+#pragma once
+
+#include "../headless/uplink_proto.h"
+#include "clients.h"
+#include "releases.h"
+
+#include <libsoup/soup.h>
+
+G_BEGIN_DECLS
+
+typedef struct {
+  const char *call;          /* the station                                  */
+  const char *loc;           /* ≤ 4 characters                               */
+  const char *name;
+  const char *version;
+  gboolean    wf;
+} SkimSrvStation;
+
+typedef void (*SkimSrvSpotCb)(const SkimSrvStation *st, const SkimUpSpot *s, const char *band,
+                              gpointer user);
+typedef void (*SkimSrvOnlineCb)(const SkimSrvStation *st, gboolean online, gpointer user);
+
+typedef struct {
+  const char *const *hosts;  /* [server] host: the names the clients sign     */
+  const char *name;          /* shown to the clients                          */
+  gboolean    allow_dev;     /* [clients] allow_dev: builds with a suffix too */
+  guint       max_stations;  /* 0 = 500                                       */
+  guint       spots_per_min; /* 0 = 600                                       */
+  SkimSrvClients  *clients;
+  SkimSrvReleases *releases; /* NULL = every version taken (allow_dev only)   */
+  SkimSrvSpotCb    spot_cb;
+  SkimSrvOnlineCb  online_cb;
+  gpointer         user;
+} SkimSrvUpConfig;
+
+typedef struct _SkimSrvUp SkimSrvUp;
+
+SkimSrvUp *skim_srv_up_new(SoupServer *srv, const SkimSrvUpConfig *cfg);
+void       skim_srv_up_free(SkimSrvUp *u);
+
+/* [{"call","loc","name","version","wf","since","spots","dropped",
+ *   "on":["20m:CW",…]}, …] — the stations online now. */
+char *skim_srv_up_json(SkimSrvUp *u);
+
+/* The spot's band ("20m") into band; FALSE = refused, why says it. */
+gboolean skim_srv_spot_check(const SkimUpSpot *s, gint64 now, char *band, gsize bandsz,
+                             const char **why);
+
+/* The address a request came from: the peer, or (the peer being this
+ * machine — apache) X-Forwarded-For's last entry. */
+char *skim_srv_remote(SoupServerMessage *msg);
+
+G_END_DECLS

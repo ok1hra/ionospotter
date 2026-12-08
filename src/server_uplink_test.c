@@ -1,0 +1,292 @@
+/* server_uplink_test.c — gate `server-uplink` (docs/SERVER.md): the uplink
+ * end to end in one process.
+ *
+ *  1. a released station's spots reach the server, acknowledged;
+ *  2. the server away: what the station spotted meanwhile comes after, once;
+ *  3. another installation under the same call: "key";
+ *  4. a development build: "dev"; a version that is no release: "version";
+ *  5. a signature for another server name: "sig";
+ *  6. the spot checks; the readers on junk (no crash, FALSE).
+ *
+ * Part of IonoSpotter. GPL-3.0-or-later. */
+#include "headless/uplink.h"
+#include "minisign_testkit.h"
+#include "server/clients.h"
+#include "server/releases.h"
+#include "server/up_srv.h"
+
+#include <glib/gstdio.h>
+#include <math.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fails++; g_printerr("FAIL %s:%d: ", __FILE__, __LINE__); \
+  g_printerr(__VA_ARGS__); g_printerr("\n"); } } while (0)
+
+typedef struct {
+  GPtrArray *calls;             /* the spots' calls, as they came             */
+} Got;
+
+static void on_spot(const SkimSrvStation *st, const SkimUpSpot *s, const char *band, gpointer user) {
+  Got *g = user;
+  g_ptr_array_add(g->calls, g_strdup_printf("%s>%s@%s", st->call, s->call, band));
+}
+
+/* Run the loop until cond holds or secs pass. */
+static gboolean wait_for(gboolean (*cond)(gpointer), gpointer data, double secs) {
+  const gint64 end = g_get_monotonic_time() + (gint64)(secs * G_USEC_PER_SEC);
+  while (g_get_monotonic_time() < end) {
+    if (cond(data)) { return TRUE; }
+    g_main_context_iteration(NULL, FALSE);
+    g_usleep(2000);
+  }
+  return cond(data);
+}
+
+typedef struct { SkimUplink *u; const char *state; const char *why; } St;
+
+static gboolean has_state(gpointer data) {
+  St *s = data;
+  char *j = skim_uplink_status_json(s->u);
+  char want[64];
+  g_snprintf(want, sizeof(want), "\"state\":\"%s\"", s->state);
+  gboolean ok = strstr(j, want) != NULL;
+  if (ok && s->why) {
+    char w[96];
+    g_snprintf(w, sizeof(w), "\"why\":\"%s", s->why);
+    ok = strstr(j, w) != NULL;
+  }
+  g_free(j);
+  return ok;
+}
+
+typedef struct { Got *g; guint n; } Count;
+static gboolean has_n(gpointer data) { Count *c = data; return c->g->calls->len >= c->n; }
+
+typedef struct { SkimUplink *u; guint64 acked; } Ack;
+static gboolean has_ack(gpointer data) {
+  Ack *a = data;
+  char *j = skim_uplink_status_json(a->u);
+  char want[48];
+  g_snprintf(want, sizeof(want), "\"acked\":%" G_GUINT64_FORMAT ",", a->acked);
+  const gboolean ok = strstr(j, want) != NULL;
+  g_free(j);
+  return ok;
+}
+
+static SkimUpSpot spot(const char *call, double hz) {
+  SkimUpSpot s = { .hz = hz, .snr = 12, .wpm = 25, .ph = NAN };
+  g_strlcpy(s.call, call, sizeof(s.call));
+  g_strlcpy(s.mode, "CW", sizeof(s.mode));
+  return s;
+}
+
+typedef struct {
+  SoupServer *srv;
+  SkimSrvUp *up;
+} Server;
+
+static Server server_start(guint port, SkimSrvClients *cl, SkimSrvReleases *rel, Got *got, guint *bound) {
+  Server s = { soup_server_new(NULL, NULL), NULL };
+  const char *hosts[] = { "127.0.0.1", NULL };
+  const SkimSrvUpConfig uc = { .hosts = hosts, .name = "gate", .clients = cl, .releases = rel,
+                               .spot_cb = on_spot, .user = got };
+  s.up = skim_srv_up_new(s.srv, &uc);
+  GError *e = NULL;
+  GInetAddress *lo = g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
+  GSocketAddress *sa = g_inet_socket_address_new(lo, (guint16)port);
+  /* the same port again after a stop: the old socket may linger a moment */
+  gboolean ok = FALSE;
+  for (int i = 0; i < 100 && !(ok = soup_server_listen(s.srv, sa, 0, &e)); i++) {
+    g_clear_error(&e);
+    g_usleep(50000);
+  }
+  CHECK(ok, "listen: %s", e ? e->message : "?");
+  g_clear_error(&e);
+  g_object_unref(sa);
+  g_object_unref(lo);
+  if (bound) {
+    GSList *uris = soup_server_get_uris(s.srv);
+    *bound = uris ? (guint)g_uri_get_port(uris->data) : 0;
+    g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
+  }
+  return s;
+}
+
+static void server_stop(Server *s) {
+  skim_srv_up_free(s->up);
+  soup_server_disconnect(s->srv);
+  g_object_unref(s->srv);
+  for (int i = 0; i < 50; i++) { g_main_context_iteration(NULL, FALSE); }
+}
+
+static SkimUplink *client(const char *url, const char *call, const char *version, const char *build,
+                          const char *key) {
+  const SkimUplinkConfig c = { .url = url, .call = call, .locator = "JO60WA", .version = version,
+                               .build = build, .key_path = key, .name = "gate", .retry_s = 1 };
+  GError *e = NULL;
+  SkimUplink *u = skim_uplink_new(&c, &e);
+  CHECK(u, "uplink: %s", e ? e->message : "?");
+  g_clear_error(&e);
+  return u;
+}
+
+static void checks(void) {
+  const gint64 now = 1800000000;
+  char band[8];
+  const char *why = NULL;
+  SkimUpSpot s = spot("DL1ABC", 14025000);
+  s.ts = now;
+  CHECK(skim_srv_spot_check(&s, now, band, sizeof(band), &why) && strcmp(band, "20m") == 0, "a good spot");
+  s = spot("DL1ABC", 14500000); s.ts = now;
+  CHECK(!skim_srv_spot_check(&s, now, band, sizeof(band), &why) && strcmp(why, "frequency") == 0, "off the band");
+  s = spot("<script>", 14025000); s.ts = now;
+  CHECK(!skim_srv_spot_check(&s, now, band, sizeof(band), &why) && strcmp(why, "call") == 0, "a bad call");
+  s = spot("DL1ABC", 14025000); s.ts = now - 3 * 3600;
+  CHECK(!skim_srv_spot_check(&s, now, band, sizeof(band), &why) && strcmp(why, "time") == 0, "too old");
+  s = spot("DL1ABC", 14025000); s.ts = now; g_strlcpy(s.mode, "SSB", sizeof(s.mode));
+  CHECK(!skim_srv_spot_check(&s, now, band, sizeof(band), &why) && strcmp(why, "mode") == 0, "a mode not listed");
+  s = spot("DL1ABC", 14025000); s.ts = now; s.snr = 400;
+  CHECK(!skim_srv_spot_check(&s, now, band, sizeof(band), &why) && strcmp(why, "range") == 0, "SNR out of range");
+  s = spot("DL1ABC", 14025000); s.ts = now; g_strlcpy(s.msg, "a\001b", sizeof(s.msg));
+  CHECK(!skim_srv_spot_check(&s, now, band, sizeof(band), &why), "a control character");
+
+  /* the readers on junk: every prefix of good messages, and noise */
+  SkimUpSpot sp = spot("DL1ABC", 7012000);
+  sp.s = 7;
+  sp.ts = now;
+  g_strlcpy(sp.msg, "CQ \"x\" \\ y", sizeof(sp.msg));
+  char *j = skim_up_spot_json(&sp);
+  SkimUpSpot back;
+  CHECK(skim_up_spot_parse(j, strlen(j), &back) && back.s == 7 && strcmp(back.msg, sp.msg) == 0 &&
+        fabs(back.hz - 7012000) < 1, "a spot round trip: %s", j);
+  for (gsize n = 0; n < strlen(j); n++) { skim_up_spot_parse(j, n, &back); }
+  g_free(j);
+  SkimUpHello h = { .proto = 1 }, hb;
+  g_strlcpy(h.call, "OK1HRA", sizeof(h.call));
+  j = skim_up_hello_json(&h);
+  CHECK(skim_up_hello_parse(j, strlen(j), &hb) && strcmp(hb.call, "OK1HRA") == 0, "a hello round trip");
+  for (gsize n = 0; n < strlen(j); n++) { skim_up_hello_parse(j, n, &hb); }
+  g_free(j);
+  GRand *r = g_rand_new_with_seed(7);
+  for (int i = 0; i < 20000; i++) {
+    char buf[64];
+    const guint n = (guint)g_rand_int_range(r, 0, sizeof(buf));
+    for (guint k = 0; k < n; k++) { buf[k] = "{}[]\":,\\ tsnu0123456789.-e"[g_rand_int_range(r, 0, 27)]; }
+    skim_up_spot_parse(buf, n, &back);
+    char t[24];
+    skim_up_type(buf, n, t, sizeof(t));
+  }
+  g_rand_free(r);
+}
+
+int main(void) {
+  checks();
+
+  char *dir = g_dir_make_tmp("skim-srv-XXXXXX", NULL);
+  char *state = g_build_filename(dir, "state", NULL);
+  char *rel = g_build_filename(dir, "rel", NULL);
+  g_mkdir_with_parents(rel, 0700);
+  /* the releases: 9.9.1 signed with the gate's key, 9.9.2 not there */
+  SkimMsKey *mk = skim_ms_key_new();
+  char *dummy = g_build_filename(dir, "dummy", NULL);
+  g_file_set_contents(dummy, "x", 1, NULL);
+  char *sig = skim_ms_sign(mk, dummy, "timestamp:0\tfile:ionospotter-9.9.1-x86_64.AppImage\thashed", TRUE);
+  char *sp = g_build_filename(rel, "9.9.1.minisig", NULL);
+  g_file_set_contents(sp, sig, -1, NULL);
+  char *tmpl = g_strdup_printf("file://%s/{v}.minisig", rel);
+  const char *keys[] = { skim_ms_key_pub(mk), NULL };
+
+  SkimSrvClients *cl = skim_srv_clients_open(state, NULL);
+  SkimSrvReleases *rr = skim_srv_releases_new(state, tmpl, keys);
+  Got got = { g_ptr_array_new_with_free_func(g_free) };
+  guint port = 0;
+  Server s = server_start(0, cl, rr, &got, &port);
+  CHECK(port > 0, "a port");
+  char *url = g_strdup_printf("ws://127.0.0.1:%u/up", port);
+  char *ka = g_build_filename(dir, "a.key", NULL), *kb = g_build_filename(dir, "b.key", NULL);
+
+  /* 1. a released station */
+  SkimUplink *a = client(url, "OK1HRA", "9.9.1", "", ka);
+  St st = { a, "connected", NULL };
+  CHECK(wait_for(has_state, &st, 10), "station A connected");
+  SkimUpSpot x = spot("DL1ABC", 14025000);
+  skim_uplink_spot(a, &x);
+  x = spot("W1AW", 7012000);
+  skim_uplink_spot(a, &x);
+  x = spot("<bad>", 7012000);                  /* dropped by the server */
+  skim_uplink_spot(a, &x);
+  Count cn = { &got, 2 };
+  CHECK(wait_for(has_n, &cn, 10), "two spots arrived (%u)", got.calls->len);
+  Ack ak = { a, 3 };
+  CHECK(wait_for(has_ack, &ak, 10), "all three acknowledged (the bad one too)");
+  CHECK(got.calls->len == 2 && strcmp(got.calls->pdata[0], "OK1HRA>DL1ABC@20m") == 0 &&
+        strcmp(got.calls->pdata[1], "OK1HRA>W1AW@40m") == 0, "the spots as sent");
+  char *sj = skim_srv_up_json(s.up);
+  CHECK(strstr(sj, "\"call\":\"OK1HRA\"") && strstr(sj, "\"loc\":\"JO60\"") && strstr(sj, "\"dropped\":1"),
+        "online, locator cut to 4, one dropped: %s", sj);
+  g_free(sj);
+
+  /* 2. the server away: spotted meanwhile, sent after, once */
+  server_stop(&s);
+  St rs = { a, "retrying", NULL };
+  CHECK(wait_for(has_state, &rs, 10), "A sees the server gone");
+  x = spot("JA1XYZ", 21020000);
+  skim_uplink_spot(a, &x);
+  x = spot("VK2ABC", 28020000);
+  skim_uplink_spot(a, &x);
+  s = server_start(port, cl, rr, &got, NULL);
+  cn.n = 4;
+  CHECK(wait_for(has_n, &cn, 15), "the two came after the restart (%u)", got.calls->len);
+  for (int i = 0; i < 300; i++) { g_main_context_iteration(NULL, FALSE); g_usleep(2000); }
+  CHECK(got.calls->len == 4 && strcmp(got.calls->pdata[2], "OK1HRA>JA1XYZ@15m") == 0 &&
+        strcmp(got.calls->pdata[3], "OK1HRA>VK2ABC@10m") == 0, "… once each (%u)", got.calls->len);
+
+  /* 3. another installation, the same call */
+  SkimUplink *b = client(url, "OK1HRA", "9.9.1", "", kb);
+  St sb = { b, "refused", "key" };
+  CHECK(wait_for(has_state, &sb, 10), "another key refused");
+  skim_uplink_free(b);
+
+  /* 4. a development build; a version that is no release */
+  char *kc = g_build_filename(dir, "c.key", NULL), *kd = g_build_filename(dir, "d.key", NULL);
+  SkimUplink *c = client(url, "OK2AAA", "9.9.1", "-gabc123", kc);
+  St sc = { c, "refused", "dev" };
+  CHECK(wait_for(has_state, &sc, 10), "a development build refused");
+  skim_uplink_free(c);
+  SkimUplink *d = client(url, "OK2BBB", "9.9.2", "", kd);
+  St sd = { d, "refused", "version" };
+  CHECK(wait_for(has_state, &sd, 10), "no release refused");
+  skim_uplink_free(d);
+  char *cj = skim_srv_clients_json(cl);
+  CHECK(!strstr(cj, "OK2AAA") && !strstr(cj, "OK2BBB"), "the refused calls bound to nothing: %s", cj);
+  g_free(cj);
+
+  /* 5. a signature for another name (the client connected to "localhost") */
+  char *url2 = g_strdup_printf("ws://localhost:%u/up", port);
+  char *ke = g_build_filename(dir, "e.key", NULL);
+  SkimUplink *e = client(url2, "OK2CCC", "9.9.1", "", ke);
+  St se = { e, "refused", "sig" };
+  CHECK(wait_for(has_state, &se, 10), "a signature for another name refused");
+  skim_uplink_free(e);
+
+  /* the key file: 0600 */
+  GStatBuf sb2;
+  CHECK(g_stat(ka, &sb2) == 0 && (sb2.st_mode & 0777) == 0600, "the key file is 0600");
+
+  skim_uplink_free(a);
+  server_stop(&s);
+  skim_srv_releases_free(rr);
+  skim_srv_clients_free(cl);
+  g_ptr_array_free(got.calls, TRUE);
+  skim_ms_key_free(mk);
+  char *rm = g_strdup_printf("rm -rf '%s'", dir);
+  if (system(rm) != 0) { g_printerr("could not remove %s\n", dir); }
+  g_free(rm);
+  if (fails) {
+    g_printerr("server-uplink: %d failed\n", fails);
+    return 1;
+  }
+  g_print("server-uplink: all passed\n");
+  return 0;
+}

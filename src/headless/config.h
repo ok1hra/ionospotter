@@ -262,8 +262,9 @@ enum {
   SKIM_HD_R_JTTY = 1 << 6,
 };
 #define SKIM_HD_R_ALL 0x7fu
-enum { SKIM_HD_TO_TELNET, SKIM_HD_TO_RBN, SKIM_HD_TO_PSKR, SKIM_HD_TO_WSPRNET, SKIM_HD_TO_ARCHIVE, SKIM_HD_TO_N };
-extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "archive" */
+enum { SKIM_HD_TO_TELNET, SKIM_HD_TO_RBN, SKIM_HD_TO_PSKR, SKIM_HD_TO_WSPRNET, SKIM_HD_TO_ARCHIVE,
+       SKIM_HD_TO_SERVER, SKIM_HD_TO_N };
+extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "server" */
 extern const guint       SKIM_HD_TO_CAN[SKIM_HD_TO_N];   /* the modes each can take */
 extern const char *const SKIM_HD_R_NAME[7];              /* "CW" … "JTTY", bit order */
 /* A spot's mode → its bit (0: none of the six) */
@@ -354,6 +355,12 @@ typedef struct {
    * listed). Both NULL: the link is off. */
   char           **link_origins;
   char            *link_app;
+  /* [server] (docs/SERVER.md): an IonoSpotter Server this station's spots
+   * go to (route[SKIM_HD_TO_SERVER] says which modes) */
+  gboolean         server_on;
+  char            *server_url;        /* wss://host/up; NULL = none          */
+  gboolean         server_waterfall;  /* visitors there may watch this one  */
+  char            *server_name;       /* shown there; NULL = none            */
   /* where each mode goes ([feed] telnet, rbn, pskreporter, wsprnet,
    * archive — Settings → Feed, the matrix): SKIM_HD_R_* bits a destination,
    * as wanted (an upload without [feed] call and [station] locator stays

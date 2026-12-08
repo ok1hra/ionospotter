@@ -947,6 +947,33 @@ int main(void) {
       const gboolean sok = skim_hd_config_parse(&sc, STAR, strlen(STAR), path, NULL);
       check("[link] origins = *: any page", sok && sc.link_origins && strcmp(sc.link_origins[0], "*") == 0 && !sc.link_origins[1]);
       if (sok) { skim_hd_config_clear(&sc); }
+      /* [server] (docs/SERVER.md): the url, the route; refusals */
+      SkimHdConfig vc = { 0 };
+      static const char SRV[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA\nserver=CW,FT8\n"
+                                "[server]\nenabled=true\nurl=wss://Spots.example.org/up\nname=JO60 north\n";
+      const gboolean vok = skim_hd_config_parse(&vc, SRV, strlen(SRV), path, NULL);
+      check("[server]: on, its url, its name; [feed] server = its modes",
+            vok && vc.server_on && g_strcmp0(vc.server_url, "wss://Spots.example.org/up") == 0 &&
+            g_strcmp0(vc.server_name, "JO60 north") == 0 && !vc.server_waterfall &&
+            vc.route[SKIM_HD_TO_SERVER] == (SKIM_HD_R_CW | SKIM_HD_R_FT8));
+      if (vok) { skim_hd_config_clear(&vc); }
+      static const char SRV0[] = "[bands]\n40m=7045500\n";
+      const gboolean v0 = skim_hd_config_parse(&vc, SRV0, strlen(SRV0), path, NULL);
+      check("[server]: off by default, every mode when on", v0 && !vc.server_on &&
+            vc.route[SKIM_HD_TO_SERVER] == SKIM_HD_R_ALL);
+      if (v0) { skim_hd_config_clear(&vc); }
+      static const char *const BADS[] = { "[bands]\n40m=7045500\n[server]\nenabled=true\n",
+                                          "[bands]\n40m=7045500\n[server]\nurl=https://a.example/up\n",
+                                          "[bands]\n40m=7045500\n[server]\nurl=wss://a.example/u\"p\n" };
+      refused = TRUE;
+      for (guint i = 0; i < G_N_ELEMENTS(BADS); i++) {
+        SkimHdConfig bc3 = { 0 };
+        if (skim_hd_config_parse(&bc3, BADS[i], strlen(BADS[i]), path, NULL)) {
+          refused = FALSE;
+          skim_hd_config_clear(&bc3);
+        }
+      }
+      check("[server]: on without a url, an https:// url, a quote in it refused", refused);
     }
     {
       GHashTable *bt = g_hash_table_new(g_str_hash, g_str_equal);

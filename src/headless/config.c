@@ -165,6 +165,12 @@ static const char DEFAULT_CONFIG[] =
   "# application's address the page's header opens in its own window. Nothing\n"
   "# set: off.\n"
   "#origins=\n#app=\n"
+  "\n[server]\n# an IonoSpotter Server (docs/SERVER.md): this station's spots go to it\n"
+  "# over one connection made from here (no public address needed) and show\n"
+  "# there with every other station's. url = wss://host/up; [feed] call is the\n"
+  "# station's name there. waterfall = visitors of the server may watch and\n"
+  "# hear this waterfall through it (later); name = a word or two shown there.\n"
+  "enabled=false\n#url=wss://spots.example.org/up\n#waterfall=false\n#name=\n"
   "\n[cpu]\n# the CPU's turbo (on / off) and its top frequency (max_mhz; 0 = the CPU's\n"
   "# own) — set at each start, left so; empty = left as they are. A hot PC\n"
   "# decodes as well a little slower. The switches are root's: once, as root,\n"
@@ -310,6 +316,8 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->page_banner_text);
   g_strfreev(cfg->link_origins);
   g_free(cfg->link_app);
+  g_free(cfg->server_url);
+  g_free(cfg->server_name);
   g_strfreev(cfg->settings_from);
   g_strfreev(cfg->visitors_free);
   g_strfreev(cfg->peers);
@@ -437,7 +445,8 @@ static gboolean bad(GError **error, const char *path, const char *fmt, ...) {
   return FALSE;
 }
 
-const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter", "wsprnet", "archive" };
+const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter", "wsprnet", "archive",
+                                                   "server" };
 /* the telnet feed and the archive take every mode; the RBN's port CW and
  * RTTY (the RBN takes the digital modes its own way); PSK Reporter FT8, FT4
  * and JS8 (as WSJT-X and JS8Call report); WSPRnet WSPR */
@@ -448,7 +457,7 @@ const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter
 /* JTTY is no ADIF mode yet: not to PSK Reporter */
 const guint SKIM_HD_TO_CAN[SKIM_HD_TO_N] = {
   SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY, SKIM_HD_R_ALL & ~SKIM_HD_R_JTTY,
-  SKIM_HD_R_WSPR, SKIM_HD_R_ALL,
+  SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL,
 };
 const char *const SKIM_HD_R_NAME[7] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY" };
 
@@ -1201,6 +1210,38 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     }
   }
   g_free(lor);
+  /* [server] (docs/SERVER.md): the IonoSpotter Server this station's
+   * spots go to. On without a ws:// / wss:// url is an error; without
+   * [feed] call it stays off and the log and the page say why. */
+  if (!opt_bool(kf, "server", "enabled", FALSE, &h->server_on, path, error) ||
+      !opt_bool(kf, "server", "waterfall", FALSE, &h->server_waterfall, path, error)) {
+    return FALSE;
+  }
+  if (given(kf, "server", "url", NULL)) {
+    char *u = g_strstrip(g_key_file_get_string(kf, "server", "url", NULL));
+    GUri *uri = g_uri_parse(u, G_URI_FLAGS_NONE, NULL);
+    const char *sch = uri ? g_uri_get_scheme(uri) : NULL;
+    const gboolean ok_u = uri && sch && (g_ascii_strcasecmp(sch, "wss") == 0 || g_ascii_strcasecmp(sch, "ws") == 0) &&
+                          g_uri_get_host(uri) && g_uri_get_host(uri)[0] && strlen(u) <= 200 &&
+                          !strpbrk(u, " \"'<>");
+    if (uri) { g_uri_unref(uri); }
+    if (!ok_u) {
+      g_free(u);
+      return bad(error, path, "[server] url: wss://host/up (the server's address as its manager gives it)");
+    }
+    h->server_url = u;
+  }
+  if (h->server_on && !h->server_url) {
+    return bad(error, path, "[server] enabled needs url (wss://host/up)");
+  }
+  if (given(kf, "server", "name", NULL)) {
+    char *n = g_strstrip(g_key_file_get_string(kf, "server", "name", NULL));
+    if (g_utf8_strlen(n, -1) > 40 || !g_utf8_validate(n, -1, NULL)) {
+      g_free(n);
+      return bad(error, path, "[server] name: 40 characters at most");
+    }
+    h->server_name = n;
+  }
   /* [page] banner_text: the words over the page's picture (Dan, 2026-11-30)
    * — for everyone, the sign-in too; text, 600 characters at most, lines
    * kept, no other control characters (the page shows it as text) */
@@ -2225,6 +2266,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       (up8 ? SKIM_HD_R_FT8 | SKIM_HD_R_FT4 : 0) | (upj ? SKIM_HD_R_JS8 : 0),
       upw ? SKIM_HD_R_WSPR : 0,
       SKIM_HD_R_ALL,
+      SKIM_HD_R_ALL,                           /* the IonoSpotter Server: every mode */
     };
     for (guint t = 0; ok && t < SKIM_HD_TO_N; t++) {
       h->route[t] = was[t] & SKIM_HD_TO_CAN[t];
@@ -2366,7 +2408,8 @@ const char *const SKIM_HD_EDITABLE[] = {
   "decode.rtty_engine", "decode.rtty_deep_hop", "decode.rtty_extractor",
   "decode.extractor",
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "link.origins", "link.app",
-  "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive",
+  "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
+  "server.enabled", "server.url", "server.waterfall", "server.name",
   "rbn.enabled", "rbn.port", "rbn.delay_s",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
   "status.console", "status.console_s", "status.http_port",

@@ -971,6 +971,8 @@ headless_sources = files(
   'src/headless/voacap.c',          # [voacap]: the VOACAP prediction (the system's voacapl)
   'src/headless/prop.c',            # each band's conditions by its own history
   'src/headless/pskreporter.c',     # [ft8] upload: to PSK Reporter (IPFIX/UDP)
+  'src/headless/uplink.c',          # [server]: the spots to an IonoSpotter Server (docs/SERVER.md)
+  'src/headless/uplink_proto.c',    # … the uplink's key and messages, both sides
   'src/headless/rp_manage.c',       # the Red Pitaya over SSH: key, install, inputs, status
 )
 
@@ -1023,10 +1025,43 @@ ionospotter = executable('ionospotter',
   link_with : engine_lib,
 )
 
+# The IonoSpotter Server (docs/SERVER.md): a program of its own, its own
+# AppImage. It shares the uplink's messages, the release check's minisign
+# and the call check with ionospotter.
+server_sources = files(
+  'src/server/clients.c',           # the stations: each call's key (TOFU), sessions
+  'src/server/releases.c',          # is a version a signed release?
+  'src/server/up_srv.c',            # /up: the stations' uplink
+  'src/headless/uplink_proto.c',
+  'src/headless/minisign.c',
+  'src/engine/callsign.c',
+)
+ionospotter_server = executable('ionospotter-server',
+  ['src/server/server_main.c', server_sources],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep],
+)
+
+# The uplink end to end in one process: a station's spots through the
+# server, sent again after the server was away, every refusal (another
+# key, a development build, no release, a signature for another name),
+# the spot checks, the messages' reader on junk.
+ionospotter_server_uplink_test = executable('ionospotter-server-uplink-test',
+  ['src/server_uplink_test.c', server_sources, 'src/headless/uplink.c', 'src/minisign_testkit.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep],
+)
+test('server-uplink', ionospotter_server_uplink_test, timeout : 120)
+
 # Headless gate: the whole ionospotter on the mock source (no radio) —
 # config, two bands, telnet spot, /status.json, SIGTERM, a refused config.
 test('headless-mock', find_program('tests/headless-mock.sh'),
   args : [ionospotter], timeout : 300)   # FT8, JS8, v4 and the rest: over 120 s in the AppImage's container
+
+# The uplink with both programs running: ionospotter on the mock source,
+# its spots on a running ionospotter-server (minisign signs the version).
+test('server-mock', find_program('tests/server-mock.sh'),
+  args : [ionospotter, ionospotter_server], timeout : 200)
 
 # Two-IP gate: ionospotter on both IPs of a board that runs the agent
 # (ionospotter-rp-host --sim): B named by the agent, b_rate, in=2 through P1;

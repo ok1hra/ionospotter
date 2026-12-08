@@ -29,4 +29,10 @@ G_BEGIN_DECLS
 gboolean skim_minisign_verify_file(const char *path, const char *sig, const char *const *keys,
                                    char **comment, GError **error);
 
+/* The trusted comment's own signature only — the file is not at hand (the
+ * IonoSpotter Server: is version X a release? The comment names the
+ * AppImage). */
+gboolean skim_minisign_verify_comment(const char *sig, const char *const *keys, char **comment,
+                                      GError **error);
+
 G_END_DECLS

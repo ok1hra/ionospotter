@@ -37,47 +37,65 @@ static gboolean blake2b512(const guint8 *d, gsize n, guint8 out[64]) {
   return EVP_Digest(d, n, out, &len, EVP_blake2b512(), NULL) == 1 && len == 64;
 }
 
-gboolean skim_minisign_verify_file(const char *path, const char *sig, const char *const *keys,
-                                   char **comment, GError **error) {
-  if (comment) { *comment = NULL; }
-  /* the four lines */
-  char **ln = g_strsplit(sig ? sig : "", "\n", -1);
+/* The signature's four lines read and its key found among keys: s (the
+ * file's signature), gs (the global one), tc (the trusted comment, inside
+ * *ln — free that). */
+static gboolean parse_sig(const char *sig, const char *const *keys, char ***ln, guint8 s[74], guint8 gs[64],
+                          const char **tc, gboolean *prehashed, PubKey *key, GError **error) {
+  *ln = g_strsplit(sig ? sig : "", "\n", -1);
   guint n = 0;
   const char *l[4] = { NULL };
-  for (char **p = ln; *p && n < 4; p++) {
+  for (char **p = *ln; *p && n < 4; p++) {
     const gsize k = strlen(*p);
     if (k && (*p)[k - 1] == '\r') { (*p)[k - 1] = '\0'; }    /* only that: a comment's spaces are signed */
     if ((*p)[0]) { l[n++] = *p; }
   }
-  guint8 s[74], gs[64];
-  const char *tc = n == 4 && g_str_has_prefix(l[2], "trusted comment: ") ? l[2] + 17 : NULL;
-  if (n < 4 || !g_str_has_prefix(l[0], "untrusted comment:") || !tc || !b64_exact(l[1], s, sizeof(s)) ||
-      !b64_exact(l[3], gs, sizeof(gs))) {
+  *tc = n == 4 && g_str_has_prefix(l[2], "trusted comment: ") ? l[2] + 17 : NULL;
+  if (n < 4 || !g_str_has_prefix(l[0], "untrusted comment:") || !*tc || !b64_exact(l[1], s, 74) ||
+      !b64_exact(l[3], gs, 64)) {
     g_set_error(error, ERR, 1, "not a minisign signature");
-    g_strfreev(ln);
     return FALSE;
   }
-  const gboolean prehashed = s[0] == 'E' && s[1] == 'D';
-  if (!prehashed && !(s[0] == 'E' && s[1] == 'd')) {
+  *prehashed = s[0] == 'E' && s[1] == 'D';
+  if (!*prehashed && !(s[0] == 'E' && s[1] == 'd')) {
     g_set_error(error, ERR, 2, "a signature of an unknown kind");
-    g_strfreev(ln);
     return FALSE;
   }
   /* the key it names, among ours */
-  PubKey key;
-  gboolean found = FALSE;
-  for (const char *const *k = keys; k && *k && !found; k++) {
+  for (const char *const *k = keys; k && *k; k++) {
     guint8 raw[42];
     if (b64_exact(*k, raw, sizeof(raw)) && raw[0] == 'E' && raw[1] == 'd' && memcmp(raw + 2, s + 2, 8) == 0) {
-      memcpy(key.alg, raw, 2);
-      memcpy(key.id, raw + 2, 8);
-      memcpy(key.pk, raw + 10, 32);
-      found = TRUE;
+      memcpy(key->alg, raw, 2);
+      memcpy(key->id, raw + 2, 8);
+      memcpy(key->pk, raw + 10, 32);
+      return TRUE;
     }
   }
-  if (!found) {
-    g_set_error(error, ERR, 3, "signed with a key this IonoSpotter does not know (id %02X%02X%02X%02X%02X%02X%02X%02X)",
-                s[9], s[8], s[7], s[6], s[5], s[4], s[3], s[2]);
+  g_set_error(error, ERR, 3, "signed with a key this IonoSpotter does not know (id %02X%02X%02X%02X%02X%02X%02X%02X)",
+              s[9], s[8], s[7], s[6], s[5], s[4], s[3], s[2]);
+  return FALSE;
+}
+
+/* the trusted comment, signed with the signature */
+static gboolean comment_ok(const PubKey *key, const guint8 s[74], const guint8 gs[64], const char *tc) {
+  const gsize tl = strlen(tc);
+  guint8 *gm = g_malloc(64 + tl);
+  memcpy(gm, s + 10, 64);
+  memcpy(gm + 64, tc, tl);
+  const gboolean ok = ed25519_ok(key->pk, gs, gm, 64 + tl);
+  g_free(gm);
+  return ok;
+}
+
+gboolean skim_minisign_verify_file(const char *path, const char *sig, const char *const *keys,
+                                   char **comment, GError **error) {
+  if (comment) { *comment = NULL; }
+  char **ln = NULL;
+  guint8 s[74], gs[64];
+  const char *tc = NULL;
+  gboolean prehashed = FALSE;
+  PubKey key;
+  if (!parse_sig(sig, keys, &ln, s, gs, &tc, &prehashed, &key, error)) {
     g_strfreev(ln);
     return FALSE;
   }
@@ -98,16 +116,28 @@ gboolean skim_minisign_verify_file(const char *path, const char *sig, const char
     g_strfreev(ln);
     return FALSE;
   }
-  /* the trusted comment, signed with the signature */
-  const gsize tl = strlen(tc);
-  guint8 *gm = g_malloc(64 + tl);
-  memcpy(gm, s + 10, 64);
-  memcpy(gm + 64, tc, tl);
-  ok = ed25519_ok(key.pk, gs, gm, 64 + tl);
-  g_free(gm);
+  ok = comment_ok(&key, s, gs, tc);
   if (!ok) {
     g_set_error(error, ERR, 5, "the trusted comment was altered");
   } else if (comment) {
+    *comment = g_strdup(tc);
+  }
+  g_strfreev(ln);
+  return ok;
+}
+
+gboolean skim_minisign_verify_comment(const char *sig, const char *const *keys, char **comment,
+                                      GError **error) {
+  if (comment) { *comment = NULL; }
+  char **ln = NULL;
+  guint8 s[74], gs[64];
+  const char *tc = NULL;
+  gboolean prehashed = FALSE;
+  PubKey key;
+  gboolean ok = parse_sig(sig, keys, &ln, s, gs, &tc, &prehashed, &key, error);
+  if (ok && !(ok = comment_ok(&key, s, gs, tc))) {
+    g_set_error(error, ERR, 5, "the trusted comment was altered");
+  } else if (ok && comment) {
     *comment = g_strdup(tc);
   }
   g_strfreev(ln);

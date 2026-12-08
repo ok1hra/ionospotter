@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Gate `server-mock` (docs/SERVER.md): the whole ionospotter on the mock
+# source sends its spots to a running ionospotter-server — the station is
+# online there, its spots are in /api/spots under its call, the
+# installation's key file is 0600, and its status says connected.
+#
+# The release check: this build's version signed with a key made here
+# (minisign), passed to the server as [clients] release_keys, the .minisig
+# found through release_url = file://. Without minisign: skipped (77).
+#
+# Part of IonoSpotter. GPL-3.0-or-later.
+set -uo pipefail
+
+HL=$1
+SRV=$2
+command -v minisign >/dev/null || { echo "minisign not installed: skipped"; exit 77; }
+T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-srv.XXXXXX")
+PIDS=()
+cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; rm -rf "$T"; }
+trap cleanup EXIT
+unset INVOCATION_ID JOURNAL_STREAM SKIM_SUPERVISED
+
+fails=0
+check() { if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi; }
+
+V=$("$HL" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+[[ -n $V ]] || { echo "no version from $HL"; exit 1; }
+
+# the release key and the version's signature
+minisign -G -W -p "$T/k.pub" -s "$T/k.key" >/dev/null 2>&1
+mkdir -p "$T/rel"
+echo x > "$T/ionospotter-$V-x86_64.AppImage"
+minisign -S -W -s "$T/k.key" -m "$T/ionospotter-$V-x86_64.AppImage" -x "$T/rel/$V.minisig" >/dev/null 2>&1
+PUB=$(sed -n 2p "$T/k.pub")
+
+SP=$((31000 + RANDOM % 4000))
+FEED=$((20000 + RANDOM % 5000))
+HTTP=$((25000 + RANDOM % 5000))
+cat > "$T/server.ini" <<EOF
+[server]
+listen=127.0.0.1:$SP
+host=127.0.0.1
+name=gate server
+[clients]
+release_url=file://$T/rel/{v}.minisig
+release_keys=$PUB
+EOF
+"$SRV" --config "$T/server.ini" --state "$T/srv-state" > "$T/srv.log" 2>&1 &
+PIDS+=($!)
+
+cat > "$T/headless.ini" <<EOF
+[radio]
+type=mock
+rate=96000
+[bands]
+40m=7045500 cw:v2,rtty
+[feed]
+call=OK1GAT
+port=$FEED
+settle_nodict_s=0
+server=CW,RTTY
+[status]
+console_s=0
+http_port=$HTTP
+[server]
+enabled=true
+url=ws://127.0.0.1:$SP/up
+name=mock station
+EOF
+export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
+export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DISCOVERY_PORT=$((35000 + RANDOM % 5000))
+"$HL" --config "$T/headless.ini" > "$T/hl.log" 2>&1 &
+PIDS+=($!)
+
+online=1 spot=1
+end=$((SECONDS + 120))
+while ((SECONDS < end)); do
+  st=$(curl -s "http://127.0.0.1:$SP/api/stations")
+  [[ $st == *'"call":"OK1GAT"'* ]] && online=0
+  sp=$(curl -s "http://127.0.0.1:$SP/api/spots")
+  [[ $sp == *'"call":"OK1MCK"'*'"src":"OK1GAT"'* ]] && spot=0
+  ((online == 0 && spot == 0)) && break
+  sleep 1
+done
+check "the station is online on the server" $online
+check "its CW spot is there under its call" $spot
+[[ $st == *'"name":"mock station"'* && $st == *'"on":["40m:CW"'* ]]
+check "its name and what it decodes (40m:CW …)" $?
+k=$(stat -c %a "$T/state/ionospotter/uplink.key" 2>/dev/null)
+[[ $k == 600 ]]
+check "the installation's key is 0600 ($k)" $?
+s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
+[[ $s == *'"uplink":{"on":true'*'"state":"connected"'* ]]
+check "the station's status: connected" $?
+[[ $(cat "$T/srv-state/clients.tsv" 2>/dev/null) == *OK1GAT* ]]
+check "the server bound OK1GAT to its key" $?
+
+if ((fails)); then
+  echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10
+  echo "server-mock: $fails failed"; exit 1
+fi
+echo "server-mock: all passed"

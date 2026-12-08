@@ -765,7 +765,7 @@
           <fieldset class="routes-fs">
             <legend>Where the spots go</legend>
             <input type="hidden" name="feed.telnet"><input type="hidden" name="feed.rbn"><input type="hidden" name="feed.pskreporter">
-            <input type="hidden" name="feed.wsprnet"><input type="hidden" name="feed.archive">
+            <input type="hidden" name="feed.wsprnet"><input type="hidden" name="feed.archive"><input type="hidden" name="feed.server">
             <div class="routes-wrap"><table class="routes" id="routes"></table></div>
             <small class="note-s">Each mode goes to each destination ticked for it (— : it cannot go there); a click on a
               destination's name ticks or clears its column. The telnet feed (its port below) carries FT8, FT4, JS8 and
@@ -773,7 +773,8 @@
               RTTY, the RBN takes the digital modes its own way; PSK Reporter (pskreporter.info) — FT8, FT4 and JS8 by default (a deep JS8 frame's
               call once confirmed), CW, RTTY and WSPR too when ticked (the CW and RTTY spots this spotter and its workers
               send, never a peer's), each station once per hour, band and mode, with its locator when it sent one, in a datagram every
-              5 minutes, as WSJT-X reports; WSPRnet (wsprnet.org) — WSPR, each spot; the spot archive below.
+              5 minutes, as WSJT-X reports; WSPRnet (wsprnet.org) — WSPR, each spot; the spot archive below;
+              the IonoSpotter Server below — every mode, the stations not calling CQ marked.
               The web page — map, DX cluster — shows every spot whatever is ticked here.
               PSK Reporter and WSPRnet get the reports under Station → Call and the first 4 characters of Station → Locator:
               without both, nothing is sent.</small>
@@ -802,6 +803,22 @@
               spots alone, this page need not be open). What an application sends and gets:
               <code>docs/LINK.md</code>, with a page to try it (<code>docs/link-demo.html</code>).
               <span id="link-state" class="mut"></span></small>
+          </fieldset>
+          <fieldset>
+            <legend>IonoSpotter Server</legend>
+            <label class="check"><input type="checkbox" name="server.enabled" data-tile> send the spots to an IonoSpotter Server</label>
+            <label>Server address <input name="server.url" placeholder="wss://spots.example.org/up" spellcheck="false" autocomplete="off" autocapitalize="off">
+              <small>As the server's manager gives it: <code>wss://host/up</code>.</small></label>
+            <label>Name there <input name="server.name" placeholder="e.g. JO60 north" maxlength="40" spellcheck="false" autocomplete="off">
+              <small>A word or two the server shows beside Station → Call; empty = the call alone.</small></label>
+            <small class="note-s">An IonoSpotter Server shows the spots of many stations as one stream — one DX cluster,
+              one map, one telnet port, a station compared with another. This spotter connects to it (no public address,
+              no port opened here) and sends its own spots and its workers', never a peer's; what the server missed while
+              away is sent again (2 hours at most). Station → Call is this station's name there: without it nothing is
+              sent. The first connection binds the call to this installation's key (<code>uplink.key</code> in the state
+              directory) — another installation cannot send under it; after a reinstall the server's manager releases it.
+              Only released versions take part. <code>docs/SERVER.md</code>.
+              <span id="server-state" class="mut"></span></small>
           </fieldset>
           <fieldset>
             <legend>Reverse Beacon Network</legend>

@@ -95,6 +95,7 @@
 #include "headless/jtty.h"
 #include "headless/voacap.h"
 #include "headless/pskreporter.h"
+#include "headless/uplink.h"
 #include "headless/skimsrv.h"
 #include "headless/rp_manage.h"
 #include "headless/ppm_rbn.h"
@@ -344,6 +345,8 @@ typedef struct {
   SkimHdProp   *prop;          /* each band's conditions by its own history (prop.h) */
   gint64        prop_min;      /* the minute last handed to it                  */
   SkimPskr   *pskr;            /* [ft8]/[js8] upload: to PSK Reporter; NULL = off */
+  SkimUplink *uplink;          /* [server]: the spots to an IonoSpotter Server; NULL = off */
+  gint64      uplink_state_s;  /* when its state was last handed in (unix s) */
   char      *archive_err;      /* the last flush error logged (no repeats)    */
   gint64    minute;            /* the unix minute being collected             */
   guint64   min_frames_prev, min_lost_prev;
@@ -2113,6 +2116,14 @@ static void status_build(Hd *h, gboolean print) {
   } else {
     g_string_append(json, "{\"on\":false,\"why\":null}");
   }
+  g_string_append(json, ",\"uplink\":");
+  if (h->uplink) {
+    char *uj = skim_uplink_status_json(h->uplink);
+    g_string_append(json, uj);
+    g_free(uj);
+  } else {
+    g_string_append(json, "{\"on\":false}");
+  }
   g_string_append(json, ",\"pskreporter\":");
   if (h->pskr) {
     char *pj = skim_pskr_status_json(h->pskr);
@@ -3013,6 +3024,34 @@ static void prop_tick(Hd *h) {
   skim_hd_prop_minute(h->prop, t, on);
 }
 
+/* [server]: what decodes now, "band:MODE" (a band's second segment counted
+ * as the band), handed to the uplink every 30 s — the server's comparison
+ * counts a station only where it was decoding. */
+static void uplink_tick(Hd *h) {
+  const gint64 t = g_get_real_time() / G_USEC_PER_SEC;
+  if (!h->uplink || t - h->uplink_state_s < 30) { return; }
+  h->uplink_state_s = t;
+  static const char *const M[7] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY" };
+  GPtrArray *on = g_ptr_array_new_with_free_func(g_free);
+  for (guint i = 0; i < h->nb; i++) {
+    const guint m = prop_on(h, i);
+    char *band = g_strdup(h->band[i].name);
+    char *dash = strchr(band, '-');
+    if (dash) { *dash = '\0'; }
+    for (guint k = 0; k < 7; k++) {
+      if (!(m & (1u << k))) { continue; }
+      char *item = g_strdup_printf("%s:%s", band, M[k]);
+      gboolean dup = FALSE;
+      for (guint j = 0; j < on->len && !dup; j++) { dup = strcmp(on->pdata[j], item) == 0; }
+      if (dup) { g_free(item); } else { g_ptr_array_add(on, item); }
+    }
+    g_free(band);
+  }
+  g_ptr_array_add(on, NULL);
+  skim_uplink_state(h->uplink, (const char *const *)on->pdata);
+  g_ptr_array_free(on, TRUE);
+}
+
 static gboolean tick(gpointer data) {
   Hd *h = data;
   skim_iq_source_tick(h->src);
@@ -3021,6 +3060,7 @@ static gboolean tick(gpointer data) {
   skim_iq_source_status(h->src, &h->src_st);
   join_tick(h);
   prop_tick(h);
+  uplink_tick(h);
   rp_tick(h);
   phase_hist_tick(h);
   phase_watch_tick(h);
@@ -3168,6 +3208,8 @@ static char *status_public(const char *full, gboolean outside) {
      * addr, archive_dir …), not only the ones there were when written */
     { "\"([a-z0-9_]*(?:host|addr|dir|path)|model|rmem_command)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
     { "\"switches\":\\{[^{}]*\\}", "\"switches\":{}" },
+    /* [server]: the server's address and this installation's key (uplink) */
+    { "\"(url|fingerprint)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
     /* the locator as its square only: six characters are nearly an address */
     { "\"locator\":\"([A-Z]{2}[0-9]{2})[A-Z]*\"", "\"locator\":\"\\1\"" },
     { "\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?\\b", "(address)" },
@@ -4482,6 +4524,19 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
     skim_hd_datalog_spot(h->dlog, g_get_real_time() / 1000, call, mode, freq_hz, snr_db, speed, band,
                          s->src, s->nocq, phase);
   }
+  /* [server]: our own spots and our workers', never a peer's (another
+   * station's — it uploads its own) */
+  if (h->uplink && !spot_peer && (!mb || (h->cfg.route[SKIM_HD_TO_SERVER] & mb))) {
+    SkimUpSpot u = { .ts = s->t, .hz = freq_hz, .snr = snr_db, .wpm = speed, .nocq = s->nocq, .ph = NAN };
+    g_strlcpy(u.call, call, sizeof(u.call));
+    g_strlcpy(u.mode, s->mode, sizeof(u.mode));
+    g_strlcpy(u.msg, s->msg, sizeof(u.msg));
+    if (s->phased) {
+      u.ph = s->phase_db;
+      if (s->how) { g_strlcpy(u.how, skim_phase_how_name((SkimPhaseHow)s->how), sizeof(u.how)); }
+    }
+    skim_uplink_spot(h->uplink, &u);
+  }
   skim_hd_spotlog_add(h->spot_log, s);
   if (!spot_origin && !s->nocq && (strcmp(mode, "CW") == 0 || strcmp(mode, "RTTY") == 0)) {
     skim_ppm_rbn_own_spot(h->ppm, call, freq_hz);   /* a ppm measurement, if one runs */
@@ -5785,6 +5840,31 @@ int main(int argc, char **argv) {
     }
   }
 
+  if (c->server_on && c->server_url) {          /* [server]: docs/SERVER.md */
+    if (!c->feed_call || !c->feed_call[0]) {
+      g_warning("server: no [feed] call — it is the station's name on the server; not connected");
+    } else {
+      char *key = g_build_filename(g_get_user_state_dir(), "ionospotter", "uplink.key", NULL);
+      char loc4[5] = "";
+      g_strlcpy(loc4, c->locator, sizeof(loc4));
+      const SkimUplinkConfig uc = {
+        .url = c->server_url, .call = c->feed_call, .locator = loc4, .version = SKIMMER_VERSION,
+        .build = SKIMMER_BUILD, .key_path = key, .name = c->server_name, .waterfall = c->server_waterfall,
+      };
+      GError *ue = NULL;
+      h->uplink = skim_uplink_new(&uc, &ue);
+      if (h->uplink) {
+        char *modes = skim_hd_route_modes(c->route[SKIM_HD_TO_SERVER]);
+        g_message("server: the %s spots to %s as %s", modes, c->server_url, c->feed_call);
+        g_free(modes);
+      } else {
+        g_warning("server: %s — not connected", ue->message);
+        g_clear_error(&ue);
+      }
+      g_free(key);
+    }
+  }
+
   char *logdir = g_build_filename(g_get_user_data_dir(), "ionospotter", "headless", NULL);
   GDateTime *now = g_date_time_new_now_local();
   char *day = g_date_time_format(now, "%Y-%m-%d");
@@ -6454,6 +6534,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->js8, skim_hd_js8_free);
   g_clear_pointer(&h->jtty, skim_hd_jtty_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
+  g_clear_pointer(&h->uplink, skim_uplink_free);       /* what waits stays unsent: the server never had it */
   g_clear_pointer(&h->pskr, skim_pskr_free);         /* … and what waits, sent once */
   g_clear_pointer(&h->wf, skim_hd_waterfall_free);   /* nothing pushes into it */
   skim_iq_source_set_fastrx(NULL);
