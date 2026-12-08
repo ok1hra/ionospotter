@@ -233,6 +233,17 @@ Where the Red Pitaya runs the fast variant of IonoSpotter's bitstream, **Fast RX
 
 There are four; a fifth window is told they are all taken. Who may use them is set in Settings → Receiver → Fast receivers. A receiver nobody listens to is off on the board. A browser allows the low-delay audio thread only on a secure page, and http:// on a LAN address is not one. So Fast RX opened from a page on http:// goes to the spotter's own https port (8443, Settings → System → Web port and console) by itself. Its certificate is self-signed: the first time the browser warns — *Advanced → Proceed* — and then remembers it (the certificate's SHA-256 is in the Log, to compare). Where there is no https port, the sound runs on the page's own thread and the page says so.
 
+**How it works.** Four places do the work, each what it does best:
+
+![Fast RX: what runs in the FPGA, on the board's ARM, in IonoSpotter and in the web application](manual/fastrx-chain.svg)
+
+- **The FPGA** (the board's logic, every sample): one oscillator tunes both antenna inputs at once, so their signals stay in step; the filters bring them down to 12 kHz, and the two antennas are combined there, sample by sample — y = ca·A + cb·B. A receiver nobody listens to does nothing at all; one listener switches on one receiver.
+- **The agent on the board's ARM** (`ionospotter-rp`, 20 times a second): looks at both antennas' spectra in and around the passband and works out the weights ca, cb for the chosen mode — *Gain*, *Null*, *Fixed*, one antenna — and writes them to the FPGA. It sends the combined sound to the PC a millisecond at a time, and the meters ten times a second.
+- **IonoSpotter on the PC** passes it on and decodes nothing: each millisecond goes to the page that holds the receiver the moment it arrives, over the page's own WebSocket; it lends a receiver to a page and gives it back (off on the board) when the page closes.
+- **The web application** (this window) does the rest: the jitter buffer (as short as your link allows), the resampler, the channel filter, the demodulator (CW, USB, LSB, AM) and the AGC in the browser's audio thread; the spectrum, the waterfall, the meters and the decoder palettes on the page.
+
+Why it is quick: the waterfall's sound waits for blocks of 2048 samples, a band-wide transform and NetEq's buffer — built for a stuttering link and for showing the whole band. Fast RX has none of that: the FPGA phases each sample, a datagram is a millisecond, and the filters are short (IIR) ones.
+
 **Switching them on** (the manager): Settings → Receiver → Stream → *IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX*, then in the Red Pitaya tile below it **Reinstall the agent + IonoSpotter's own bitstream with the fast receivers** (**Connect** first only if the tile says *not connected*), then **Save**. Stream alone changes nothing on the board: until the button is pressed the tile says the board still runs the other bitstream. The board then has 16 band slots instead of 24 (a phased band takes two of them); Save refuses bands that would need more, and a fast receiver never takes a band's slot. During the install the board restarts its stream, so the page shows *receiver offline* for about a minute. *IonoSpotter's own bitstream* (24 slots) puts the plain variant back the same way.
 
 ### The decoder palettes

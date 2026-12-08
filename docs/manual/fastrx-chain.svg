@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 900" width="1240" height="900" font-family="RC, Roboto Condensed, Arial Narrow, sans-serif">
+<title>Fast RX — what runs in the FPGA, on the board's ARM, in IonoSpotter and in the web application</title>
+<defs><marker id="m0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c39bff"/></marker><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ffb88a"/></marker><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8fb9ff"/></marker><marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#39d98a"/></marker><marker id="m4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f2b33d"/></marker></defs>
+<rect width="1240" height="900" fill="#0f1621"/>
+<text x="20" y="36" fill="#e6edf5" font-size="22" text-anchor="start" font-weight="bold">Fast RX — from both antennas to your speaker in about 25 ms</text>
+<text x="20" y="60" fill="#9fb0c4" font-size="14" text-anchor="start">One of the board&#x27;s four fast receivers. The FPGA tunes and phases it, the ARM works out the weights, IonoSpotter only passes it on, your browser filters and plays it.</text>
+<rect x="20" y="84" width="280" height="636" rx="10" fill="#1d1830" stroke="#c39bff" stroke-width="2"/>
+<text x="160.0" y="112" fill="#c39bff" font-size="19" text-anchor="middle" font-weight="bold">FPGA</text>
+<text x="160.0" y="132" fill="#9fb0c4" font-size="13" text-anchor="middle">Red Pitaya&#x27;s logic · every sample, 122.88 MHz</text>
+<rect x="32" y="148" width="256" height="42" rx="6" fill="#1b2533" stroke="#c39bff" stroke-opacity="0.55"/>
+<text x="42" y="167" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">IN1 · IN2</text>
+<text x="42" y="184" fill="#b8c6d6" font-size="12.5" text-anchor="start">16-bit ADCs, 122.88 MS/s, both antennas</text>
+<line x1="160.0" y1="190" x2="160.0" y2="204" stroke="#c39bff" stroke-width="2" marker-end="url(#m0)"/>
+<rect x="32" y="206" width="256" height="58" rx="6" fill="#1b2533" stroke="#c39bff" stroke-opacity="0.55"/>
+<text x="42" y="225" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">one DDS, two mixers</text>
+<text x="42" y="242" fill="#b8c6d6" font-size="12.5" text-anchor="start">the tuned frequency on IN1 and on IN2:</text>
+<text x="42" y="258" fill="#b8c6d6" font-size="12.5" text-anchor="start">coherent by construction · off = held</text>
+<line x1="160.0" y1="264" x2="160.0" y2="278" stroke="#c39bff" stroke-width="2" marker-end="url(#m0)"/>
+<rect x="32" y="280" width="256" height="58" rx="6" fill="#1b2533" stroke="#c39bff" stroke-opacity="0.55"/>
+<text x="42" y="299" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">CIC → CIC → FIR → half-bands</text>
+<text x="42" y="316" fill="#b8c6d6" font-size="12.5" text-anchor="start">the shared chain, as the band slots</text>
+<text x="42" y="332" fill="#b8c6d6" font-size="12.5" text-anchor="start">do it, down to 48 kHz</text>
+<line x1="160.0" y1="338" x2="160.0" y2="352" stroke="#c39bff" stroke-width="2" marker-end="url(#m0)"/>
+<rect x="32" y="354" width="256" height="58" rx="6" fill="#1b2533" stroke="#c39bff" stroke-opacity="0.55"/>
+<text x="42" y="373" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">two half-bands 48 → 24 → 12 kHz</text>
+<text x="42" y="390" fill="#b8c6d6" font-size="12.5" text-anchor="start">only the receivers that are on —</text>
+<text x="42" y="406" fill="#b8c6d6" font-size="12.5" text-anchor="start">nobody listening = nothing runs</text>
+<line x1="160.0" y1="412" x2="160.0" y2="426" stroke="#c39bff" stroke-width="2" marker-end="url(#m0)"/>
+<rect x="32" y="428" width="256" height="58" rx="6" fill="#1b2533" stroke="#c39bff" stroke-opacity="0.55"/>
+<text x="42" y="447" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">y = ca·A + cb·B</text>
+<text x="42" y="464" fill="#b8c6d6" font-size="12.5" text-anchor="start">the phasing, sample by sample,</text>
+<text x="42" y="480" fill="#b8c6d6" font-size="12.5" text-anchor="start">with the weights the ARM wrote</text>
+<line x1="160.0" y1="486" x2="160.0" y2="500" stroke="#c39bff" stroke-width="2" marker-end="url(#m0)"/>
+<rect x="32" y="502" width="256" height="42" rx="6" fill="#1b2533" stroke="#c39bff" stroke-opacity="0.55"/>
+<text x="42" y="521" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">A, B and y into the DMA ring</text>
+<text x="42" y="538" fill="#b8c6d6" font-size="12.5" text-anchor="start">tagged words, each 12 kHz vector</text>
+<text x="160.0" y="708" fill="#f2b33d" font-size="13" text-anchor="middle" font-weight="bold">delay: filters ≈ 3.6 ms</text>
+<rect x="320" y="84" width="280" height="636" rx="10" fill="#2a1d16" stroke="#ffb88a" stroke-width="2"/>
+<text x="460.0" y="112" fill="#ffb88a" font-size="19" text-anchor="middle" font-weight="bold">the agent on the ARM</text>
+<text x="460.0" y="132" fill="#9fb0c4" font-size="13" text-anchor="middle">ionospotter-rp · Linux on the board</text>
+<rect x="332" y="148" width="256" height="42" rx="6" fill="#1b2533" stroke="#ffb88a" stroke-opacity="0.55"/>
+<text x="342" y="167" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">reads the ring</text>
+<text x="342" y="184" fill="#b8c6d6" font-size="12.5" text-anchor="start">each receiver&#x27;s A, B and y</text>
+<line x1="460.0" y1="190" x2="460.0" y2="204" stroke="#ffb88a" stroke-width="2" marker-end="url(#m1)"/>
+<rect x="332" y="206" width="256" height="58" rx="6" fill="#1b2533" stroke="#ffb88a" stroke-opacity="0.55"/>
+<text x="342" y="225" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">spectra, 20 times a second</text>
+<text x="342" y="242" fill="#b8c6d6" font-size="12.5" text-anchor="start">256-point FFT of A and B, the bins&#x27;</text>
+<text x="342" y="258" fill="#b8c6d6" font-size="12.5" text-anchor="start">covariances over 0.5 s</text>
+<line x1="460.0" y1="264" x2="460.0" y2="278" stroke="#ffb88a" stroke-width="2" marker-end="url(#m1)"/>
+<rect x="332" y="280" width="256" height="74" rx="6" fill="#1b2533" stroke="#ffb88a" stroke-opacity="0.55"/>
+<text x="342" y="299" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">the weights</text>
+<text x="342" y="316" fill="#b8c6d6" font-size="12.5" text-anchor="start">Gain: MRC, MVDR when the noise is one</text>
+<text x="342" y="332" fill="#b8c6d6" font-size="12.5" text-anchor="start">source, never 1 dB under the better</text>
+<text x="342" y="348" fill="#b8c6d6" font-size="12.5" text-anchor="start">antenna · Null · Fixed · IN1 · IN2</text>
+<line x1="460.0" y1="354" x2="460.0" y2="368" stroke="#ffb88a" stroke-width="2" marker-end="url(#m1)"/>
+<rect x="332" y="370" width="256" height="58" rx="6" fill="#1b2533" stroke="#ffb88a" stroke-opacity="0.55"/>
+<text x="342" y="389" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">ca, cb → the FPGA</text>
+<text x="342" y="406" fill="#b8c6d6" font-size="12.5" text-anchor="start">turned at most 10° a step, taken</text>
+<text x="342" y="422" fill="#b8c6d6" font-size="12.5" text-anchor="start">at the next 12 kHz vector</text>
+<line x1="460.0" y1="428" x2="460.0" y2="442" stroke="#ffb88a" stroke-width="2" marker-end="url(#m1)"/>
+<rect x="332" y="444" width="256" height="42" rx="6" fill="#1b2533" stroke="#ffb88a" stroke-opacity="0.55"/>
+<text x="342" y="463" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">SKRX: y, 12 samples a datagram</text>
+<text x="342" y="480" fill="#b8c6d6" font-size="12.5" text-anchor="start">1 ms of sound, sent the moment it is in</text>
+<line x1="460.0" y1="486" x2="460.0" y2="500" stroke="#ffb88a" stroke-width="2" marker-end="url(#m1)"/>
+<rect x="332" y="502" width="256" height="58" rx="6" fill="#1b2533" stroke="#ffb88a" stroke-opacity="0.55"/>
+<text x="342" y="521" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">SKRM: the meters, 10 a second</text>
+<text x="342" y="538" fill="#b8c6d6" font-size="12.5" text-anchor="start">SNR of A, B and y · gain · coherence</text>
+<text x="342" y="554" fill="#b8c6d6" font-size="12.5" text-anchor="start">· the weight</text>
+<text x="460.0" y="708" fill="#f2b33d" font-size="13" text-anchor="middle" font-weight="bold">delay: datagram 1 ms</text>
+<rect x="640" y="84" width="270" height="636" rx="10" fill="#151f2e" stroke="#8fb9ff" stroke-width="2"/>
+<text x="775.0" y="112" fill="#8fb9ff" font-size="19" text-anchor="middle" font-weight="bold">IonoSpotter</text>
+<text x="775.0" y="132" fill="#9fb0c4" font-size="13" text-anchor="middle">the program on the PC · passes it on</text>
+<rect x="652" y="148" width="246" height="58" rx="6" fill="#1b2533" stroke="#8fb9ff" stroke-opacity="0.55"/>
+<text x="662" y="167" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">UDP receive thread</text>
+<text x="662" y="184" fill="#b8c6d6" font-size="12.5" text-anchor="start">SKRX, SKRM straight on — no blocks</text>
+<text x="662" y="200" fill="#b8c6d6" font-size="12.5" text-anchor="start">of 2048 samples, no decoder</text>
+<line x1="775.0" y1="206" x2="775.0" y2="220" stroke="#8fb9ff" stroke-width="2" marker-end="url(#m2)"/>
+<rect x="652" y="222" width="246" height="58" rx="6" fill="#1b2533" stroke="#8fb9ff" stroke-opacity="0.55"/>
+<text x="662" y="241" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">fastrx.c — a receiver a page</text>
+<text x="662" y="258" fill="#b8c6d6" font-size="12.5" text-anchor="start">takes one of the four, gives it back</text>
+<text x="662" y="274" fill="#b8c6d6" font-size="12.5" text-anchor="start">(off on the board) · [fastrx] access</text>
+<line x1="775.0" y1="280" x2="775.0" y2="294" stroke="#8fb9ff" stroke-width="2" marker-end="url(#m2)"/>
+<rect x="652" y="296" width="246" height="58" rx="6" fill="#1b2533" stroke="#8fb9ff" stroke-opacity="0.55"/>
+<text x="662" y="315" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">/ws/fastrx</text>
+<text x="662" y="332" fill="#b8c6d6" font-size="12.5" text-anchor="start">binary: 12 × int16 I/Q + its shift</text>
+<text x="662" y="348" fill="#b8c6d6" font-size="12.5" text-anchor="start">· the meters as JSON · pong</text>
+<line x1="775.0" y1="354" x2="775.0" y2="368" stroke="#8fb9ff" stroke-width="2" marker-end="url(#m2)"/>
+<rect x="652" y="370" width="246" height="58" rx="6" fill="#1b2533" stroke="#8fb9ff" stroke-opacity="0.55"/>
+<text x="662" y="389" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">the web server</text>
+<text x="662" y="406" fill="#b8c6d6" font-size="12.5" text-anchor="start">http :8074 · https :8443 — https</text>
+<text x="662" y="422" fill="#b8c6d6" font-size="12.5" text-anchor="start">gives the page its low-delay sound</text>
+<text x="775.0" y="708" fill="#f2b33d" font-size="13" text-anchor="middle" font-weight="bold">delay: LAN ≈ 1 ms</text>
+<rect x="950" y="84" width="270" height="636" rx="10" fill="#13251c" stroke="#39d98a" stroke-width="2"/>
+<text x="1085.0" y="112" fill="#39d98a" font-size="19" text-anchor="middle" font-weight="bold">the web application</text>
+<text x="1085.0" y="132" fill="#9fb0c4" font-size="13" text-anchor="middle">rx.html in the browser</text>
+<rect x="962" y="148" width="246" height="58" rx="6" fill="#1b2533" stroke="#39d98a" stroke-opacity="0.55"/>
+<text x="972" y="167" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">jitter buffer</text>
+<text x="972" y="184" fill="#b8c6d6" font-size="12.5" text-anchor="start">as short as the packets&#x27; spread</text>
+<text x="972" y="200" fill="#b8c6d6" font-size="12.5" text-anchor="start">allows: 6–20 ms on a LAN</text>
+<line x1="1085.0" y1="206" x2="1085.0" y2="220" stroke="#39d98a" stroke-width="2" marker-end="url(#m3)"/>
+<rect x="962" y="222" width="246" height="74" rx="6" fill="#1b2533" stroke="#39d98a" stroke-opacity="0.55"/>
+<text x="972" y="241" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">AudioWorklet — its own thread</text>
+<text x="972" y="258" fill="#b8c6d6" font-size="12.5" text-anchor="start">sinc resampler → IIR filter (CW</text>
+<text x="972" y="274" fill="#b8c6d6" font-size="12.5" text-anchor="start">Butterworth 4, SSB/AM Chebyshev 8)</text>
+<text x="972" y="290" fill="#b8c6d6" font-size="12.5" text-anchor="start">→ CW · USB · LSB · AM → AGC</text>
+<line x1="1085.0" y1="296" x2="1085.0" y2="310" stroke="#39d98a" stroke-width="2" marker-end="url(#m3)"/>
+<rect x="962" y="312" width="246" height="42" rx="6" fill="#1b2533" stroke="#39d98a" stroke-opacity="0.55"/>
+<text x="972" y="331" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">the speaker</text>
+<text x="972" y="348" fill="#b8c6d6" font-size="12.5" text-anchor="start">+ the sound card (shown apart)</text>
+<line x1="1085.0" y1="354" x2="1085.0" y2="368" stroke="#39d98a" stroke-width="2" marker-end="url(#m3)"/>
+<rect x="962" y="370" width="246" height="42" rx="6" fill="#1b2533" stroke="#39d98a" stroke-opacity="0.55"/>
+<text x="972" y="389" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">spectrum + short waterfall</text>
+<text x="972" y="406" fill="#b8c6d6" font-size="12.5" text-anchor="start">1024-point FFT every 80 ms</text>
+<line x1="1085.0" y1="412" x2="1085.0" y2="426" stroke="#39d98a" stroke-width="2" marker-end="url(#m3)"/>
+<rect x="962" y="428" width="246" height="58" rx="6" fill="#1b2533" stroke="#39d98a" stroke-opacity="0.55"/>
+<text x="972" y="447" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">S-meters IN1 · IN2, Φ, the arrow</text>
+<text x="972" y="464" fill="#b8c6d6" font-size="12.5" text-anchor="start">from the board&#x27;s meters; the green</text>
+<text x="972" y="480" fill="#b8c6d6" font-size="12.5" text-anchor="start">mark = where phasing puts it</text>
+<line x1="1085.0" y1="486" x2="1085.0" y2="500" stroke="#39d98a" stroke-width="2" marker-end="url(#m3)"/>
+<rect x="962" y="502" width="246" height="58" rx="6" fill="#1b2533" stroke="#39d98a" stroke-opacity="0.55"/>
+<text x="972" y="521" fill="#e6edf5" font-size="14" text-anchor="start" font-weight="bold">decoders, only while open</text>
+<text x="972" y="538" fill="#b8c6d6" font-size="12.5" text-anchor="start">CW DeepCW · RTTY DeepRTTY + classic</text>
+<text x="972" y="554" fill="#b8c6d6" font-size="12.5" text-anchor="start">· JTTY WSJT-X&#x27;s receiver · in workers</text>
+<text x="1085.0" y="708" fill="#f2b33d" font-size="13" text-anchor="middle" font-weight="bold">delay: filter 3.8 ms (CW 250 Hz)</text>
+<path d="M288,523.0 C310.0,523.0 310.0,169.0 332,169.0" stroke="#c39bff" stroke-width="3" fill="none" marker-end="url(#m0)"/>
+<path d="M588,465.0 C620.0,465.0 620.0,177.0 652,177.0" stroke="#ffb88a" stroke-width="3" fill="none" marker-end="url(#m1)"/>
+<path d="M588,531.0 C620.0,531.0 620.0,177.0 652,177.0" stroke="#ffb88a" stroke-width="3" fill="none" marker-end="url(#m1)"/>
+<path d="M898,325.0 C930.0,325.0 930.0,177.0 962,177.0" stroke="#8fb9ff" stroke-width="3" fill="none" marker-end="url(#m2)"/>
+<path d="M332,399.0 C310.0,399.0 310.0,457.0 288,457.0" stroke="#ffb88a" stroke-width="2" stroke-dasharray="6 4" fill="none" marker-end="url(#m1)"/>
+<path d="M1085.0,720 L1085.0,748 L160.0,748 L160.0,720" stroke="#9fb0c4" stroke-width="2" stroke-dasharray="7 5" fill="none" marker-end="url(#m4)"/>
+<text x="620.0" y="768" fill="#9fb0c4" font-size="13" text-anchor="middle">your tuning, mode, width and antennas: the page → /ws/fastrx (f=…&amp;mode=gain|null|fixed|a|b&amp;lo=&amp;hi=) → IonoSpotter → SKRC 5 → the agent → the DDS and the weights</text>
+<rect x="20" y="802" width="1200" height="72" rx="8" fill="#1b2533" stroke="#f2b33d" stroke-opacity="0.7"/>
+<text x="36" y="826" fill="#f2b33d" font-size="15" text-anchor="start" font-weight="bold">The delay, antenna → sound card (CW 250 Hz, on a LAN, https):</text>
+<text x="36" y="848" fill="#e6edf5" font-size="14" text-anchor="start">FPGA filters 3.6 + a datagram 1 + network ≈ 1 + jitter buffer 6–20 + filter 3.8 + resampler 0.7 + the audio block 2.7  ≈  22–35 ms,</text>
+<text x="36" y="866" fill="#9fb0c4" font-size="13" text-anchor="start">plus what the sound card adds (the page shows it apart). The waterfall&#x27;s sound takes 110–260 ms: blocks of 2048 samples, an STFT, a linear-phase filter and NetEq&#x27;s buffer.</text>
+</svg>
