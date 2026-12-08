@@ -850,7 +850,7 @@ test('skimsrv', ionospotter_skimsrv_test, timeout : 30)
 # file, the key, the probe, install refused while another client streams,
 # Pavel's start.sh kept and put back, the inputs live and kept, the status.
 ionospotter_rp_manage_test = executable('ionospotter-rp-manage-test',
-  ['src/rp_manage_test.c', 'src/headless/rp_manage.c'],
+  ['src/rp_manage_test.c', 'src/headless/rp_manage.c', 'src/headless/helper_run.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
   link_with : engine_lib,

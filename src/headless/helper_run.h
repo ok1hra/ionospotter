@@ -15,6 +15,14 @@ G_BEGIN_DECLS
 gboolean skim_hd_helper_run(const char *const *argv, const char *cwd, const char *name,
                             GCancellable *cancel, char **out, GError **error);
 
+/* Any program run to its end as skim_hd_helper_run starts one (no fork, no
+ * nice): input (NULL = /dev/null) on its stdin, its environment envp (NULL =
+ * this process's), killed after timeout_s or on a cancel (then FALSE,
+ * G_IO_ERROR_CANCELLED). TRUE once it ran: *code its exit status (−1 =
+ * killed or no exit), *out and *err (NULL = not wanted; err stripped). */
+gboolean skim_hd_spawn_run(const char *const *argv, char **envp, GBytes *input, guint timeout_s,
+                           GCancellable *cancel, char **out, char **err, int *code, GError **error);
+
 /* A helper kept running between jobs (ionospotter-js8d --serve: its decoder
  * state carries from one period to the next). Started on the first ask at
  * nice 10 in cwd, dies with the skimmer; ask writes one line to its stdin

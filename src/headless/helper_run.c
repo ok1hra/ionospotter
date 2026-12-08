@@ -73,8 +73,10 @@ static void kill_helper(GCancellable *c, gpointer p) {
 
 typedef struct {
   const char *const *argv;
+  char      **envp;                              /* NULL = this process's */
   const char *cwd;
   int         nul, out, err;
+  gboolean    nice10;
   sigset_t    mask;                              /* the parent's, before all were blocked */
   volatile int error;                            /* errno of a start that failed */
 } Child;
@@ -96,12 +98,40 @@ static int child_main(void *arg) {
     c->error = errno;
     _exit(127);
   }
-  if (nice(10) == -1) { /* as it is */ }
+  if (c->nice10 && nice(10) == -1) { /* as it is */ }
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   pthread_sigmask(SIG_SETMASK, &c->mask, NULL);
-  execvp(c->argv[0], (char *const *)c->argv);
+  if (c->envp) { execvpe(c->argv[0], (char *const *)c->argv, c->envp); }
+  else { execvp(c->argv[0], (char *const *)c->argv); }
   c->error = errno ? errno : ENOEXEC;
   _exit(127);
+}
+
+/* The child started by clone(CLONE_VM | CLONE_VFORK) on a stack of its own;
+ * its pid, or −1 with *rc = errno (also when it died before the exec: then
+ * the pid is reaped here). */
+static pid_t child_start(Child *ch, int *rc) {
+  sigset_t all;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &ch->mask);
+  /* the child's own stack, not this frame (see above) */
+  const size_t ssz = 256 * 1024;
+  void *stk = mmap(NULL, ssz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+  pid_t pid = -1;
+  *rc = 0;
+  if (stk == MAP_FAILED) {
+    *rc = errno;
+  } else {
+    pid = clone(child_main, (char *)stk + ssz, CLONE_VM | CLONE_VFORK | SIGCHLD, ch);
+    *rc = pid < 0 ? errno : ch->error;            /* CLONE_VFORK: the child has exec'd or died */
+    munmap(stk, ssz);
+  }
+  pthread_sigmask(SIG_SETMASK, &ch->mask, NULL);
+  if (*rc != 0 && pid > 0) {
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+    pid = -1;
+  }
+  return *rc != 0 ? -1 : pid;
 }
 
 static void kill_pid(GCancellable *c, gpointer p) {
@@ -126,28 +156,13 @@ gboolean skim_hd_helper_run(const char *const *argv, const char *cwd, const char
     return FALSE;
   }
   nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
-  sigset_t all;
-  sigfillset(&all);
-  Child ch = { .argv = argv, .cwd = cwd, .nul = nul, .out = po[1], .err = pe[1], .error = 0 };
-  pthread_sigmask(SIG_SETMASK, &all, &ch.mask);
-  /* the child's own stack, not this frame (see above) */
-  const size_t ssz = 256 * 1024;
-  void *stk = mmap(NULL, ssz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
-  pid_t pid = -1;
+  Child ch = { .argv = argv, .cwd = cwd, .nul = nul, .out = po[1], .err = pe[1], .nice10 = TRUE };
   int rc = 0;
-  if (stk == MAP_FAILED) {
-    rc = errno;
-  } else {
-    pid = clone(child_main, (char *)stk + ssz, CLONE_VM | CLONE_VFORK | SIGCHLD, &ch);
-    rc = pid < 0 ? errno : ch.error;              /* CLONE_VFORK: the child has exec'd or died */
-    munmap(stk, ssz);
-  }
-  pthread_sigmask(SIG_SETMASK, &ch.mask, NULL);
+  const pid_t pid = child_start(&ch, &rc);
   close(po[1]);
   close(pe[1]);
   if (nul >= 0) { close(nul); }
   if (rc != 0) {
-    if (pid > 0) { while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { } }
     close(po[0]);
     close(pe[0]);
     g_set_error(error, G_IO_ERROR, g_io_error_from_errno(rc), "%s: cannot start %s: %s", name,
@@ -193,6 +208,98 @@ gboolean skim_hd_helper_run(const char *const *argv, const char *cwd, const char
   if (ok) { *out = g_string_free(o, FALSE); } else { g_string_free(o, TRUE); }
   g_string_free(e, TRUE);
   return ok;
+}
+
+/* ---- any program run to its end the same way --------------------------------- */
+
+gboolean skim_hd_spawn_run(const char *const *argv, char **envp, GBytes *input, guint timeout_s,
+                           GCancellable *cancel, char **out, char **err, int *code, GError **error) {
+  *code = -1;
+  if (out) { *out = NULL; }
+  if (err) { *err = NULL; }
+  if (cancel && g_cancellable_set_error_if_cancelled(cancel, error)) { return FALSE; }
+  signal(SIGPIPE, SIG_IGN);                      /* a child that died while we write its stdin */
+  int pi[2] = { -1, -1 }, po[2] = { -1, -1 }, pe[2] = { -1, -1 };
+  if ((input && pipe2(pi, O_CLOEXEC) != 0) || pipe2(po, O_CLOEXEC) != 0 || pipe2(pe, O_CLOEXEC) != 0) {
+    const int e = errno;
+    g_set_error(error, G_IO_ERROR, g_io_error_from_errno(e), "pipe: %s", g_strerror(e));
+    for (int k = 0; k < 2; k++) {
+      if (pi[k] >= 0) { close(pi[k]); }
+      if (po[k] >= 0) { close(po[k]); }
+      if (pe[k] >= 0) { close(pe[k]); }
+    }
+    return FALSE;
+  }
+  const int nul = input ? -1 : open("/dev/null", O_RDONLY | O_CLOEXEC);
+  Child ch = { .argv = argv, .envp = envp, .nul = input ? pi[0] : nul, .out = po[1], .err = pe[1] };
+  int rc = 0;
+  const pid_t pid = child_start(&ch, &rc);
+  if (input) { close(pi[0]); }
+  close(po[1]);
+  close(pe[1]);
+  if (nul >= 0) { close(nul); }
+  if (rc != 0) {
+    if (input) { close(pi[1]); }
+    close(po[0]);
+    close(pe[0]);
+    g_set_error(error, G_IO_ERROR, g_io_error_from_errno(rc), "cannot start %s: %s", argv[0], g_strerror(rc));
+    return FALSE;
+  }
+  const gulong hid = cancel ? g_cancellable_connect(cancel, G_CALLBACK(kill_pid),
+                                                    GINT_TO_POINTER(pid), NULL) : 0;
+  gsize in_len = 0, in_at = 0;
+  const char *in_data = input ? g_bytes_get_data(input, &in_len) : NULL;
+  if (input) {
+    fcntl(pi[1], F_SETFL, fcntl(pi[1], F_GETFL) | O_NONBLOCK);
+    if (in_len == 0) { close(pi[1]); pi[1] = -1; }
+  }
+  GString *o = g_string_new(NULL), *e = g_string_new(NULL);
+  struct pollfd pf[3] = { { po[0], POLLIN, 0 }, { pe[0], POLLIN, 0 }, { input ? pi[1] : -1, POLLOUT, 0 } };
+  const gint64 deadline = g_get_monotonic_time() + (gint64)timeout_s * G_USEC_PER_SEC;
+  gboolean killed = FALSE;
+  char buf[4096];
+  while (pf[0].fd >= 0 || pf[1].fd >= 0) {
+    gint64 left = (deadline - g_get_monotonic_time()) / 1000;
+    if (!killed && left <= 0) { kill(pid, SIGKILL); killed = TRUE; }
+    const int r0 = poll(pf, 3, killed ? -1 : (int)MIN(left + 1, 60000));
+    if (r0 < 0) {
+      if (errno == EINTR) { continue; }
+      break;
+    }
+    for (int k = 0; k < 2; k++) {
+      if (pf[k].fd < 0 || !pf[k].revents) { continue; }
+      const ssize_t r = read(pf[k].fd, buf, sizeof(buf));
+      if (r > 0) {
+        g_string_append_len(k ? e : o, buf, r);
+      } else if (r == 0 || errno != EINTR) {
+        close(pf[k].fd);
+        pf[k].fd = -1;
+      }
+    }
+    if (pf[2].fd >= 0 && pf[2].revents) {
+      const ssize_t w = (pf[2].revents & POLLOUT) ? write(pf[2].fd, in_data + in_at, in_len - in_at) : -1;
+      if (w > 0) { in_at += (gsize)w; }
+      if (in_at >= in_len || (w < 0 && errno != EAGAIN && errno != EINTR)) {
+        close(pf[2].fd);                           /* all written, or the child stopped reading */
+        pf[2].fd = -1;
+      }
+    }
+  }
+  for (int k = 0; k < 3; k++) {
+    if (pf[k].fd >= 0) { close(pf[k].fd); }
+  }
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+  if (hid) { g_cancellable_disconnect(cancel, hid); }
+  if (WIFEXITED(status) && !killed) { *code = WEXITSTATUS(status); }
+  if (out) { *out = g_string_free(o, FALSE); } else { g_string_free(o, TRUE); }
+  if (err) { *err = g_strstrip(g_string_free(e, FALSE)); } else { g_string_free(e, TRUE); }
+  if (cancel && g_cancellable_set_error_if_cancelled(cancel, error)) {
+    if (out) { g_clear_pointer(out, g_free); }
+    if (err) { g_clear_pointer(err, g_free); }
+    return FALSE;
+  }
+  return TRUE;
 }
 
 /* ---- a helper kept running ------------------------------------------------ */

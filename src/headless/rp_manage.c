@@ -8,6 +8,7 @@
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "rp_manage.h"
+#include "helper_run.h"
 
 #include <errno.h>
 #include <math.h>
@@ -151,82 +152,14 @@ static char *sq(const char *s) {
 
 /* --- running ssh and friends ------------------------------------------------------ */
 
-typedef struct {
-  GMutex mu;
-  GCond  cond;
-  gboolean done;
-  GSubprocess *p;
-  gint64 deadline;   /* monotonic µs */
-} Watch;
-
-static gpointer watch_thread(gpointer data) {
-  Watch *w = data;
-  g_mutex_lock(&w->mu);
-  while (!w->done) {
-    if (!g_cond_wait_until(&w->cond, &w->mu, w->deadline)) {
-      if (!w->done) { g_subprocess_force_exit(w->p); }
-      break;
-    }
-  }
-  g_mutex_unlock(&w->mu);
-  return NULL;
-}
-
-static void kill_on_cancel(GCancellable *c, gpointer p) {
-  (void)c;
-  g_subprocess_force_exit(p);
-}
-
 /* argv with input on its stdin (NULL = none), killed after timeout_s or on
- * the cancel. *code = its exit status (−1 = killed or did not exit). The
- * cancellable is never handed to communicate (helper_run.c says why). */
+ * the cancel. *code = its exit status (−1 = killed or did not exit). Started
+ * by clone(CLONE_VFORK) (helper_run.c), never GSubprocess's fork: the
+ * status every 10 s forked the whole 2.6 GB process, every thread stood
+ * ~100 ms — Fast RX's packets came in a burst every 10 s (hra3 2026-12-08). */
 static gboolean run(SkimHdRp *rp, const char *const *argv, char **envp, GBytes *input,
                     guint timeout_s, char **out, char **err, int *code, GError **error) {
-  *code = -1;
-  if (out) { *out = NULL; }
-  if (err) { *err = NULL; }
-  if (g_cancellable_set_error_if_cancelled(rp->cancel, error)) { return FALSE; }
-  GSubprocessLauncher *l = g_subprocess_launcher_new(
-      (input ? G_SUBPROCESS_FLAGS_STDIN_PIPE : G_SUBPROCESS_FLAGS_STDIN_INHERIT) |
-      G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE);
-  if (envp) { g_subprocess_launcher_set_environ(l, envp); }
-  GSubprocess *p = g_subprocess_launcher_spawnv(l, argv, error);
-  g_object_unref(l);
-  if (!p) { return FALSE; }
-  Watch w = { .p = p, .deadline = g_get_monotonic_time() + (gint64)timeout_s * G_USEC_PER_SEC };
-  g_mutex_init(&w.mu);
-  g_cond_init(&w.cond);
-  GThread *wt = g_thread_new("rp-watch", watch_thread, &w);
-  const gulong hid = g_cancellable_connect(rp->cancel, G_CALLBACK(kill_on_cancel), p, NULL);
-  GBytes *o = NULL, *e = NULL;
-  gboolean ok = g_subprocess_communicate(p, input, NULL, &o, &e, error);
-  if (!ok) { g_subprocess_force_exit(p); }
-  g_cancellable_disconnect(rp->cancel, hid);
-  g_mutex_lock(&w.mu);
-  w.done = TRUE;
-  g_cond_signal(&w.cond);
-  g_mutex_unlock(&w.mu);
-  g_thread_join(wt);
-  g_mutex_clear(&w.mu);
-  g_cond_clear(&w.cond);
-  if (ok) {
-    g_subprocess_wait(p, NULL, NULL);
-    if (g_subprocess_get_if_exited(p)) { *code = g_subprocess_get_exit_status(p); }
-    /* an empty GBytes has NULL data: "" then, never NULL */
-    if (out) {
-      const char *d = o ? g_bytes_get_data(o, NULL) : NULL;
-      *out = g_strndup(d ? d : "", d ? g_bytes_get_size(o) : 0);
-    }
-    if (err) {
-      const char *d = e ? g_bytes_get_data(e, NULL) : NULL;
-      *err = g_strstrip(g_strndup(d ? d : "", d ? g_bytes_get_size(e) : 0));
-    }
-    if (g_cancellable_set_error_if_cancelled(rp->cancel, error)) { ok = FALSE; }
-  }
-  if (o) { g_bytes_unref(o); }
-  if (e) { g_bytes_unref(e); }
-  g_object_unref(p);
-  return ok;
+  return skim_hd_spawn_run(argv, envp, input, timeout_s, rp->cancel, out, err, code, error);
 }
 
 /* ssh's argv: key only (BatchMode, through the kept master) or with a
