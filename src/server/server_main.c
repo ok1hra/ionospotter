@@ -13,6 +13,8 @@
 #include "merge.h"
 #include "srv_web.h"
 #include "telnet.h"
+#include "store.h"
+#include "../headless/dbq.h"
 #include "releases.h"
 #include "up_srv.h"
 
@@ -50,6 +52,11 @@ static const char DEFAULT_INI[] =
   "# the map's centre: a locator (4 or 6 characters); empty = JN18\n"
   "locator =\n"
   "\n"
+  "[db]\n"
+  "# every station's spots kept (spots.db in the state directory) for the\n"
+  "# comparison: days\n"
+  "keep_days = 365\n"
+  "\n"
   "[log]\n"
   "# the visitors' log (access-YYYYMMDD.tsv in the state directory): days kept\n"
   "keep_days = 30\n";
@@ -63,6 +70,10 @@ typedef struct {
   SkimSrvMerge *merge;
   SkimSrvWeb *web;
   SkimSrvTelnet *telnet;
+  SkimSrvStore *store;
+  SkimHdDbq *dbq;              /* the comparison's sandboxed helper; NULL = none */
+  GHashTable *cache;           /* request line → Cached*                       */
+  GMainContext *ctx;
   char *name;
   char loc[8];                  /* [page] locator: the map's centre            */
 } Srv;
@@ -71,6 +82,117 @@ static void on_spot(const SkimSrvStation *st, const SkimUpSpot *s, const char *b
   Srv *v = user;
   skim_srv_merge_add(v->merge, st->call, s, band);
   skim_srv_telnet_spot(v->telnet, st->call, s);    /* every spot, each under its station */
+  skim_srv_store_spot(v->store, st->call, s, band);
+}
+
+static void on_state(const SkimSrvStation *st, const char *const *on, gpointer user) {
+  Srv *v = user;
+  skim_srv_store_state(v->store, st->call, on, g_get_real_time() / G_USEC_PER_SEC);
+}
+
+/* ---- the comparison (ionospotter-server-q, through dbq.c) ------------------------- */
+
+typedef struct { char *json; gint64 at; } Cached;
+
+static void cached_free(gpointer p) {
+  Cached *c = p;
+  g_free(c->json);
+  g_free(c);
+}
+
+typedef struct {
+  Srv *v;
+  SoupServerMessage *msg;
+  char *path, *line, *json;
+  guint status;
+  gint64 keep_s;
+} Ask;
+
+static gboolean ask_reply(gpointer data) {
+  Ask *a = data;
+  if (a->json && a->status != 503) {
+    Cached *c = g_new0(Cached, 1);
+    c->json = g_strdup(a->json);
+    c->at = g_get_monotonic_time();
+    if (g_hash_table_size(a->v->cache) > 200) { g_hash_table_remove_all(a->v->cache); }
+    g_hash_table_replace(a->v->cache, g_strdup(a->line), c);
+  }
+  skim_srv_web_reply(a->v->web, a->msg, a->path, a->json ? 200 : 503, a->json ? "application/json" : "text/plain",
+                     a->json ? a->json : g_strdup("the comparison is busy or down — later\n"));
+  a->json = NULL;
+  soup_server_message_unpause(a->msg);
+  g_object_unref(a->msg);
+  g_free(a->path);
+  g_free(a->line);
+  g_free(a);
+  return G_SOURCE_REMOVE;
+}
+
+static void ask_done(char *json, guint status, gpointer user) {   /* (dbq's thread) */
+  Ask *a = user;
+  a->json = json;
+  a->status = status;
+  g_main_context_invoke(a->v->ctx, ask_reply, a);
+}
+
+/* Ask the helper (paused till the answer), or the answer kept keep_s. */
+static void ask(Srv *v, SoupServerMessage *msg, const char *path, char *line, gint64 keep_s) {
+  const Cached *c = g_hash_table_lookup(v->cache, line);
+  if (c && g_get_monotonic_time() - c->at < keep_s * G_USEC_PER_SEC) {
+    skim_srv_web_reply(v->web, msg, path, 200, "application/json", g_strdup(c->json));
+    g_free(line);
+    return;
+  }
+  if (!v->dbq) {
+    skim_srv_web_reply(v->web, msg, path, 503, "text/plain", g_strdup("no comparison here (ionospotter-server-q not found)\n"));
+    g_free(line);
+    return;
+  }
+  Ask *a = g_new0(Ask, 1);
+  a->v = v;
+  a->msg = g_object_ref(msg);
+  a->path = g_strdup(path);
+  a->line = line;
+  soup_server_message_pause(msg);
+  if (!skim_hd_dbq_ask(v->dbq, line, ask_done, a)) {
+    a->json = NULL;
+    ask_reply(a);
+  }
+}
+
+static void api_compare(Srv *v, SoupServerMessage *msg, const char *path, GHashTable *q) {
+  const char *st = q ? g_hash_table_lookup(q, "st") : NULL;
+  const char *hours = q ? g_hash_table_lookup(q, "hours") : NULL;
+  const char *band = q ? g_hash_table_lookup(q, "band") : NULL;
+  const char *mode = q ? g_hash_table_lookup(q, "mode") : NULL;
+  char *dots = g_strdup(st ? st : "");
+  g_strdelimit(dots, ", ", '.');
+  const gint64 h = hours ? g_ascii_strtoll(hours, NULL, 10) : 24;
+  char hs[16];
+  g_snprintf(hs, sizeof(hs), "%" G_GINT64_FORMAT, h == 168 || h == 720 ? h : 24);
+  /* the time rounded up to 5 min: one answer for everyone in that while,
+   * the newest spots in it */
+  char to[24];
+  g_snprintf(to, sizeof(to), "%" G_GINT64_FORMAT, (g_get_real_time() / G_USEC_PER_SEC / 300 + 1) * 300);
+  const char *kv[] = { "st", dots, "hours", hs, "to", to, "band", band ? band : "", "mode", mode ? mode : "", NULL };
+  char *line = skim_hd_dbq_line("COMPARE", kv);
+  g_free(dots);
+  if (!line) {
+    skim_srv_web_reply(v->web, msg, path, 400, "text/plain", g_strdup("st=CALL,CALL hours=24|168|720 [band mode]\n"));
+    return;
+  }
+  ask(v, msg, path, line, 300);
+}
+
+static char *helper_path(void) {
+  char *self = g_file_read_link("/proc/self/exe", NULL);
+  char *dir = self ? g_path_get_dirname(self) : NULL;
+  char *p = dir ? g_build_filename(dir, "ionospotter-server-q", NULL) : NULL;
+  g_free(self);
+  g_free(dir);
+  if (p && g_file_test(p, G_FILE_TEST_IS_EXECUTABLE)) { return p; }
+  g_free(p);
+  return NULL;
 }
 
 static gboolean minute(gpointer data) {
@@ -110,6 +232,10 @@ static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GH
     char *with = g_strdup_printf("{\"locator\":\"%s\",%s", v->loc, j + 1);   /* (checked: letters, digits) */
     g_free(j);
     skim_srv_web_reply(v->web, msg, path, 200, "application/json", with);
+  } else if (strcmp(path, "/api/compare") == 0) {
+    api_compare(v, msg, path, q);
+  } else if (strcmp(path, "/api/compare/stations") == 0) {
+    ask(v, msg, path, g_strdup("INFO"), 60);
   } else {
     skim_srv_web_reply(v->web, msg, path, 404, "text/plain", g_strdup("not here\n"));
   }
@@ -206,6 +332,8 @@ int main(int argc, char **argv) {
   Srv v = { 0 };
   v.name = g_strdup(name && name[0] ? name : "IonoSpotter Server");
   v.merge = skim_srv_merge_new();
+  v.ctx = g_main_context_default();
+  v.cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, cached_free);
   {
     char *l = g_key_file_get_string(kf, "page", "locator", NULL);
     if (l) {
@@ -239,6 +367,23 @@ int main(int argc, char **argv) {
   }
   g_ptr_array_add(keys, NULL);
   v.releases = skim_srv_releases_new(state, rel_url, (const char *const *)keys->pdata);
+  {
+    const gint kd = g_key_file_get_integer(kf, "db", "keep_days", NULL);
+    v.store = skim_srv_store_open(state, kd > 0 ? (guint)kd : 365, &e);
+    if (!v.store) {
+      g_printerr("%s\n", e->message);
+      return 2;
+    }
+    char *hp = helper_path();
+    char *abs = g_canonicalize_filename(state, NULL);
+    if (hp) {
+      v.dbq = skim_hd_dbq_new(hp, abs, FALSE);
+    } else {
+      g_warning("ionospotter-server-q not found beside this program: no comparison");
+    }
+    g_free(abs);
+    g_free(hp);
+  }
   v.srv = soup_server_new("server-header", "", NULL);
   const SkimSrvUpConfig uc = {
     .hosts = (const char *const *)hv->pdata,
@@ -249,6 +394,7 @@ int main(int argc, char **argv) {
     .clients = v.clients,
     .releases = v.releases,
     .spot_cb = on_spot,
+    .state_cb = on_state,
     .user = &v,
   };
   v.up = skim_srv_up_new(v.srv, &uc);
@@ -293,6 +439,9 @@ int main(int argc, char **argv) {
   skim_srv_releases_free(v.releases);
   skim_srv_clients_free(v.clients);
   skim_srv_telnet_free(v.telnet);
+  skim_hd_dbq_free(v.dbq);
+  skim_srv_store_free(v.store);
+  g_hash_table_destroy(v.cache);
   skim_srv_web_free(v.web);
   skim_srv_merge_free(v.merge);
   g_free(v.name);

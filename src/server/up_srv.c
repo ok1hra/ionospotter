@@ -319,9 +319,17 @@ static void on_spot(Conn *c, const char *m, gsize len) {
   }
 }
 
+/* "20m:CW": a band of ours and a mode of the list, else left out */
 static void add_item(const char *item, gpointer user) {
   GPtrArray *a = user;
-  if (a->len < 128) { g_ptr_array_add(a, g_strdup(item)); }
+  const char *colon = strchr(item, ':');
+  if (!colon || a->len >= 128 || !g_strv_contains(MODES, colon + 1)) { return; }
+  for (guint i = 0; i < G_N_ELEMENTS(BANDS); i++) {
+    if ((gsize)(colon - item) == strlen(BANDS[i].band) && strncmp(item, BANDS[i].band, colon - item) == 0) {
+      g_ptr_array_add(a, g_strdup(item));
+      return;
+    }
+  }
 }
 
 static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpointer data) {
@@ -348,6 +356,12 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
       if (skim_up_state_parse(m, len, NULL, add_item, a)) {
         if (c->on) { g_ptr_array_unref(c->on); }
         c->on = a;
+        if (c->u->cfg.state_cb) {
+          g_ptr_array_add(a, NULL);
+          const SkimSrvStation st = station(c);
+          c->u->cfg.state_cb(&st, (const char *const *)a->pdata, c->u->cfg.user);
+          g_ptr_array_remove_index(a, a->len - 1);
+        }
       } else {
         g_ptr_array_unref(a);
       }

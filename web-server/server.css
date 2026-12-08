@@ -28,3 +28,22 @@
 .rep-pal td, .rep-pal th { padding: 2px 8px; text-align: right; }
 .rep-pal td:first-child, .rep-pal th:first-child { text-align: left; }
 @media (max-width: 760px) { .srv-head { grid-template-columns: 1fr; } }
+/* the comparison */
+.cmp-form h2 { margin: 0 0 8px; }
+.cmp-st { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.cmp-st label { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--ln2);
+  border-radius: 12px; background: var(--panel); font-size: 13px; cursor: pointer; }
+.cmp-st label.on { border-color: var(--hot); }
+.cmp-st .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.cmp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cmp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-top: 14px; }
+.cmp-card { background: var(--panel); border: 1px solid var(--ln); padding: 10px 12px; min-width: 0; }
+.cmp-card h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--mut); }
+.cmp-card svg { display: block; width: 100%; height: auto; }
+.cmp-card svg text { fill: var(--mut); font: 11px 'RC', sans-serif; }
+.cmp-card svg .lbl { fill: var(--fg); }
+.cmp-split { display: flex; height: 22px; border-radius: 3px; overflow: hidden; margin: 6px 0 2px; }
+.cmp-split span { display: flex; align-items: center; justify-content: center; font-size: 12px; color: #04140b; min-width: 0; }
+.cmp-key { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--mut); }
+.cmp-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.cmp-dx td .bar2 { display: flex; height: 10px; min-width: 120px; border-radius: 2px; overflow: hidden; }

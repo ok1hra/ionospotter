@@ -20,11 +20,11 @@
   <span class="brand"><img src="logo/ionospotter-icon-dark.svg" alt="IonoSpotter" width="30" height="30"></span>
   <div class="title"><h1 id="srv-name">IonoSpotter Server</h1><span id="version"></span></div>
   <div class="strip"><span id="srv-strip" class="mut">…</span></div>
-  <nav><a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
+  <nav><button data-tab="status" class="on">Spots</button><button data-tab="compare">Compare</button><a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
     title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)">Web ↗</a></nav>
 </header>
 <!-- the stations online, and how many stations each spotted in 30 min (a bar each; a click shows only its spots) -->
-<section class="srv-head" aria-label="the stations online">
+<section class="srv-head" id="srv-head" aria-label="the stations online">
   <div class="srv-list" id="srv-list"></div>
   <div class="srv-bars"><h2>Stations spotted · last 30 min <span class="mut">a bar a station · click: only its spots, again: all</span></h2>
     <div id="srv-bars"></div></div>
@@ -37,8 +37,24 @@
       <div class="st-side"><div id="dxc"></div></div>
     </div>
   </section>
+  <!-- two or more stations compared: the same station on the same band and mode at the same time,
+       only while each of them was decoding it (docs/SERVER.md "The comparison") -->
+  <section id="tab-compare" hidden>
+    <div class="pad cmp-form">
+      <h2>Compare stations <span class="mut">who heard which station — each counted only while it was decoding that band and mode</span></h2>
+      <div class="cmp-st" id="cmp-st"></div>
+      <div class="cmp-row">
+        <span class="seg" id="cmp-h"><button type="button" data-h="24" class="on">24 h</button><button type="button" data-h="168">7 days</button><button type="button" data-h="720">30 days</button></span>
+        <select id="cmp-band" aria-label="band"><option value="">every band</option></select>
+        <select id="cmp-mode" aria-label="mode"><option value="">every mode</option><option>CW</option><option>RTTY</option><option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>WSPR</option></select>
+        <button type="button" class="primary" id="cmp-go">compare</button>
+        <span id="cmp-msg" class="mut" role="status"></span>
+      </div>
+    </div>
+    <div class="pad" id="cmp-out"></div>
+  </section>
 </main>
 <div id="rep-pal" class="rep-pal" hidden role="dialog" aria-label="the stations that heard it"></div>
-<script src="server-app.js"></script>
+<script src="server-app.js" defer></script>
 </body>
 </html>

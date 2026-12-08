@@ -33,6 +33,8 @@ typedef struct {
 typedef void (*SkimSrvSpotCb)(const SkimSrvStation *st, const SkimUpSpot *s, const char *band,
                               gpointer user);
 typedef void (*SkimSrvOnlineCb)(const SkimSrvStation *st, gboolean online, gpointer user);
+/* A station's state: what it decodes now ("20m:CW", NULL-terminated). */
+typedef void (*SkimSrvStateCb)(const SkimSrvStation *st, const char *const *on, gpointer user);
 
 typedef struct {
   const char *const *hosts;  /* [server] host: the names the clients sign     */
@@ -44,6 +46,7 @@ typedef struct {
   SkimSrvReleases *releases; /* NULL = every version taken (allow_dev only)   */
   SkimSrvSpotCb    spot_cb;
   SkimSrvOnlineCb  online_cb;
+  SkimSrvStateCb   state_cb;
   gpointer         user;
 } SkimSrvUpConfig;
 

@@ -1034,6 +1034,8 @@ server_sources = files(
   'src/server/up_srv.c',            # /up: the stations' uplink
   'src/server/merge.c',             # the stations' spots as one stream
   'src/server/telnet.c',            # every station's spots on one telnet port
+  'src/server/store.c',             # every spot kept (spots.db), when each decoded what
+  'src/headless/dbq.c',             # … asked through ionospotter-server-q (the comparison)
   'src/headless/uplink_proto.c',
   'src/headless/minisign.c',
   'src/engine/callsign.c',
@@ -1046,7 +1048,14 @@ server_web_res = gnome.compile_resources('ionospotter-server-web',
 ionospotter_server = executable('ionospotter-server',
   ['src/server/server_main.c', server_sources, 'src/server/srv_web.c', server_web_res],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep],
+  dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep, sqlite_dep],
+)
+# The comparison's helper: read-only, shut in, two verbs (INFO, COMPARE).
+ionospotter_server_q = executable('ionospotter-server-q',
+  ['src/server_q_main.c', 'src/headless/sandbox.c'],
+  include_directories : [include_directories('src')],
+  dependencies : [sqlite_dep, m_dep],
+  c_args : ['-D_GNU_SOURCE'],
 )
 
 # The uplink end to end in one process: a station's spots through the
@@ -1056,7 +1065,7 @@ ionospotter_server = executable('ionospotter-server',
 ionospotter_server_uplink_test = executable('ionospotter-server-uplink-test',
   ['src/server_uplink_test.c', server_sources, 'src/headless/uplink.c', 'src/minisign_testkit.c'],
   include_directories : [include_directories('src'), engine_inc],
-  dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep],
+  dependencies : [glib_dep, gio_dep, soup_dep, curl_dep, crypto_dep, m_dep, sqlite_dep],
 )
 test('server-uplink', ionospotter_server_uplink_test, timeout : 120)
 
@@ -1075,6 +1084,15 @@ ionospotter_server_telnet_test = executable('ionospotter-server-telnet-test',
   dependencies : [glib_dep, gio_dep, m_dep],
 )
 test('server-telnet', ionospotter_server_telnet_test, timeout : 60)
+
+# The comparison: the store writes, the sandboxed helper answers (a known
+# case's counts), its walls hold.
+ionospotter_server_compare_test = executable('ionospotter-server-compare-test',
+  ['src/server_compare_test.c', 'src/server/store.c', 'src/headless/dbq.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, gio_dep, m_dep, sqlite_dep],
+)
+test('server-compare', ionospotter_server_compare_test, args : [ionospotter_server_q], timeout : 60)
 
 # Headless gate: the whole ionospotter on the mock source (no radio) —
 # config, two bands, telnet spot, /status.json, SIGTERM, a refused config.

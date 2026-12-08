@@ -134,6 +134,8 @@ since, spots, dropped, what decodes, `spots30` = the entries it spotted in
 ```
 [page]
 locator = JO60               ; the map's centre (4 or 6 characters)
+[db]
+keep_days = 365              ; spots.db: the comparison's history
 [log]
 keep_days = 30               ; the visitors' log
 ```
@@ -183,6 +185,49 @@ shows no address. Every answer: `Content-Security-Policy` (self only,
 `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `nosniff`,
 `Referrer-Policy: no-referrer`.
 
+## The database
+
+`store.c`: every station's every spot in `<state>/spots.db` (SQLite, WAL;
+`stations`, `spots` t/st/call/band/mode/hz/snr/wpm/nocq, `active` st/band/
+mode/a/b in UTC minutes) — a station's state (every 30 s, the band × mode
+it decodes, checked against the server's bands and modes) extends its open
+interval while it comes within 3 min, else opens another. A thread of its
+own writes a transaction every 2 s; spots and intervals older than
+`[db] keep_days` (365) go once a day.
+
+The server's process writes it and never answers from it: the page's
+questions go to `ionospotter-server-q` (`src/server_q_main.c`), the
+station's dbq pattern — read-only, shut in by `sandbox.c` (Landlock to
+spots.db and its -wal/-shm, seccomp: a socket or an exec kills it, limits),
+a fixed list of verbs, typed values, every statement prepared from a
+constant, 4 s a question; `dbq.c` runs it (one at a time, a queue of 16,
+restarted after a death or a hang). `/api/compare/stations` = INFO (kept 60
+s), `/api/compare` = COMPARE (kept 5 min; the range ends on the next 5-min
+boundary, so everyone in those 5 min shares one answer).
+
+## The comparison
+
+`COMPARE st=A.B[.C…] hours=24|168|720 [band mode]` (2–8 stations): their
+CQ spots (a station heard not calling CQ is left out) as events — a call
+on a band and mode, within 300 Hz (CW, RTTY) / 50 Hz (digital) of the
+event's first, no gap over 2 min. An event counts for a station only if it
+was decoding that band and mode at the event's first or last minute, and
+only an event two of them could hear at least counts at all — a station
+that was off, paused or on another band is not blamed for what it missed
+(the skimmer-compare lesson). Per station: could hear, heard, heard alone;
+per pair: both, each alone, and the SNR difference (2 dB bins, −30…+30) on
+what both heard; by band; by UTC hour; and the calls (who heard each how
+often, the 3000 heard most) — the page puts those on the DXCC map with
+map.js's own locate (no DXCC table in C).
+
+The page's Compare tab: the stations kept (online first), 24 h / 7 days /
+30 days, a band, a mode; the table; a card a pair (the split alone / both
+/ alone, the ΔSNR histogram with its median); the share heard of what it
+could hear by band and by UTC hour; the world — a dot a DXCC on Natural
+Earth's land (map50.js), its colour the station that heard most of its
+stations, grey a tie, its size how many; by continent. A comparison has a
+link: `#compare?st=A,B&hours=168&band=20m&mode=CW`.
+
 ## Files
 
 - `src/headless/uplink_proto.{c,h}` — both sides: the key, the signed text,
@@ -192,11 +237,15 @@ shows no address. Every answer: `Content-Security-Policy` (self only,
 - `src/server/` — the server: `clients.c` (keys, sessions), `releases.c`
   (is a version signed), `up_srv.c` (/up), `merge.c` (one stream),
   `srv_web.c` (the page's files, the headers, the visitors' log),
-  `server_main.c`.
+  `telnet.c`, `store.c` (spots.db), `server_main.c`;
+  `src/server_q_main.c` = ionospotter-server-q (the comparison).
 - Gates: `server-uplink` (one process: spots, sent again after the server
   was away, every refusal, the spot checks, the readers on junk),
   `server-mock` (both programs: ionospotter on the mock source → a running
   server; needs `minisign`, else skipped), `server-merge` (entries:
   within / beyond the frequency and the time, the digital 50 Hz, the counts,
   expiry), `server-telnet` (the dialect, every station's line, not-CQ
-  never, a bad call asked again, 8 an address), `config` ([server]).
+  never, a bad call asked again, 8 an address), `server-compare` (the store
+  and the helper on a known case: both, alone, a band one did not decode,
+  not-CQ, a gap, the frequency; the ΔSNR bins; the walls), `config`
+  ([server]).
