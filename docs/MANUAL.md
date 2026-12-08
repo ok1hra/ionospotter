@@ -296,7 +296,7 @@ The summary under it has three parts:
 
 ### Red Pitaya
 
-The Red Pitaya card leads with tiles: FPGA temperature, uptime, load, each input's ADC peak in dBFS (red *clipped N min ago* when it hit full scale), the bitstream, slots on, Mb/s on each of its two IPs and FIFO overflows. A row of chips shows which bands hold slots now. Below:
+The Red Pitaya card leads with tiles: FPGA temperature, uptime, load, the hardware watchdog (*armed*: a board that hangs restarts by itself within half a minute), each input's ADC peak in dBFS (red *clipped N min ago* when it hit full scale), the bitstream, slots on, Mb/s on each of its two IPs and FIFO overflows. A row of chips shows which bands hold slots now. Below:
 
 - the FPGA's hottest minute (the Zynq-7020 is rated to 85 °C, the dashed line); board restarts show as ↻;
 - Mb/s sent on IP A and IP B by every client, not only this one;

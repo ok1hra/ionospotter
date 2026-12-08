@@ -186,6 +186,8 @@ ionospotter_rp_agent_test = executable('ionospotter-rp-agent-test',
   link_with : engine_lib,
 )
 test('rp-agent', ionospotter_rp_agent_test, args : [ionospotter_rp_host], timeout : 60)
+# the agent's hardware watchdog: armed late, fed, disarmed by a clean stop, never on nowayout
+test('rp-watchdog', find_program('tests/rp-watchdog.sh'), args : [ionospotter_rp_host], timeout : 60)
 # SKRS (src/engine/rp_stream.c) from the agent on the skimmer's own
 # bitstream, simulated: 20 streams at every rate, a pair aligned by the
 # hardware index, beside P1, the stop and the keep-alive timeout.

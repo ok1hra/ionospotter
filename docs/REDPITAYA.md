@@ -102,6 +102,36 @@ One process replaces both stock servers on the same bitstream.
   `rp-agent` gate runs the real agent against the engine's client on the
   build machine.
 
+## The hardware watchdog (agent 0.9)
+
+2026-12-08, hra3's board: its kernel oopsed in `show_vfsmnt` (a corrupt
+mount list, after a day of uptime and a burst of `cdns-i2c` timeouts), so
+every read of `/proc/mounts` segfaulted. The fast-RX install's
+`mount -o remount,rw` died with exit 139, and then `df` and `sync` did too.
+A forced `reboot -f` over ssh hung the board, and nobody was at the station
+to pull the plug. So the agent now drives the Zynq's own watchdog
+(`/dev/watchdog`, cadence_wdt):
+
+- start.sh passes `--watchdog 30` where `/dev/watchdog` exists.
+- The agent arms it only after 120 s of running (`--watchdog-after`). An
+  agent that crashes at boot never arms it, so a bad install cannot become
+  a reboot loop.
+- It arms only where the kernel's `nowayout` is 0
+  (`/sys/class/watchdog/watchdog0/nowayout`, else cadence_wdt's module
+  parameter); a kernel that does not say is left alone.
+- A thread feeds it every 10 s while the P1 server's loop turns (at least
+  once a second); 10 s without a turn = no more feeding.
+- SIGTERM or SIGINT (stop.sh's killall: Uninstall, a reinstall) writes the
+  magic `V` and closes it, so Pavel Demin's servers after an Uninstall are
+  never reset by it. A crash leaves it armed: the board restarts and
+  start.sh brings the agent back.
+
+`ctl status` carries `watchdog` (off | waiting | armed | refused) and
+`watchdog_s`; status.json `redpitaya.watchdog`; Statistics → Red Pitaya
+shows a tile. Gate `rp-watchdog`, with a file as the device. Not seen on
+the board yet: whether Pavel Demin's image has `/dev/watchdog` and which
+`nowayout` it has.
+
 ## IonoSpotter's own bitstream (agent 0.6, `docs/FPGA.md`)
 
 Settings → Receiver → Stream calls it **IonoSpotter's own bitstream**

@@ -274,7 +274,10 @@ here; what was done and why is in git.
   `/api/redpitaya` (managers), `--redpitaya CMD [HOST]`. `[rp] mode`
   p1 | extended (IN1 → IP A, IN2 → IP B), `b_host`, `b_rate`; 384 kHz
   takes 4 receivers an IP and ~7× the PC's CPU a band. Settings → Receiver →
-  Red Pitaya (diagram, buttons), Statistics → Red Pitaya. After any change on
+  Red Pitaya (diagram, buttons), Statistics → Red Pitaya. Agent 0.9 feeds the
+  board's hardware watchdog (armed after 120 s, only where a clean stop can
+  disarm it; REDPITAYA.md "The hardware watchdog" — 2026-12-08 the board hung
+  after a kernel oops and a remote reboot, nobody at the station). After any change on
   the board, re-run the new-user install check (REDPITAYA.md). Two-antenna
   phasing (`docs/PHASING.md`): the engine's combiner (`combiner.c`: per
   channel Auto/MVDR/MRC/Fixed/A/B) and its meters (`phase_meter.c`: gain over
@@ -605,7 +608,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 64 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 65 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx` and `rx-dsp` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

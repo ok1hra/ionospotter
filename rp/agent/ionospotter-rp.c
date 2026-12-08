@@ -70,13 +70,14 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <linux/watchdog.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "../../src/engine/phase2x2.h"   /* the 2×2 algebra of phasing, shared with the PC */
 
 #define AGENT_MAJOR 0
-#define AGENT_MINOR 8     /* 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+#define AGENT_MINOR 9     /* 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 #define ADC_HZ      122.88e6
 #define NRX         8
 #define MODE_P1     0
@@ -2043,6 +2044,96 @@ static int open_socket(Inst *in) {
   return s;
 }
 
+/* ---- the hardware watchdog (0.9) ------------------------------------------------
+ * 2026-12-08: the board's kernel oopsed (a corrupt mount list: every read of
+ * /proc/mounts segfaulted), a forced reboot then hung it, and nobody was at
+ * the station to pull the plug. The Zynq's own watchdog (cadence_wdt,
+ * /dev/watchdog) resets the board when it is not fed: a thread feeds it while
+ * the P1 server's loop (it turns at least once a second) still turns. Armed
+ * only
+ *   - with --watchdog N (start.sh passes it; the sims never do),
+ *   - after the agent has run --watchdog-after s (120): an agent that
+ *     crashes at boot never arms it, so a bad install cannot become a reboot
+ *     loop, and
+ *   - when the kernel lets it be disarmed (its nowayout 0): a clean stop
+ *     (stop.sh's killall = SIGTERM: Uninstall, a reinstall) writes the magic
+ *     'V' and closes it, so Pavel Demin's servers after an Uninstall are not
+ *     reset by it. A crash leaves it armed: the board restarts, start.sh
+ *     brings the agent back. */
+static struct {
+  int         secs, after, fd, timeout;
+  const char *dev, *nowayout;
+  volatile unsigned beat;
+  const char *state;                   /* off | waiting | armed | refused: why */
+  char        why[96];
+} wd = { 0, 120, -1, 0, "/dev/watchdog", NULL, 0, "off", "" };
+
+static void wd_signal(int sig) {
+  if (wd.fd >= 0) {
+    (void)!write(wd.fd, "V", 1);          /* the magic close: disarmed */
+    close(wd.fd);
+  }
+  signal(sig, SIG_DFL);
+  raise(sig);
+}
+
+/* the kernel's nowayout: '0' = the magic close disarms it */
+static int wd_may_disarm(void) {
+  const char *paths[] = { wd.nowayout, "/sys/class/watchdog/watchdog0/nowayout",
+                          "/sys/module/cadence_wdt/parameters/nowayout" };
+  for (int i = 0; i < 3; i++) {
+    if (!paths[i]) { continue; }
+    FILE *f = fopen(paths[i], "r");
+    if (!f) { continue; }
+    int c = fgetc(f);
+    fclose(f);
+    return c == '0' || c == 'N';
+  }
+  return -1;                               /* nobody says: do not arm it */
+}
+
+static void *wd_thread(void *arg) {
+  (void)arg;
+  wd.state = "waiting";
+  sleep((unsigned)wd.after);
+  const int may = wd_may_disarm();
+  if (may != 1) {
+    snprintf(wd.why, sizeof(wd.why), may == 0 ? "the kernel's nowayout: it could never be disarmed"
+                                              : "the kernel does not say whether it can be disarmed");
+    wd.state = "refused";
+    logf_("watchdog not armed: %s", wd.why);
+    return NULL;
+  }
+  const int fd = open(wd.dev, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) {
+    snprintf(wd.why, sizeof(wd.why), "%s: %s", wd.dev, strerror(errno));
+    wd.state = "refused";
+    logf_("watchdog not armed: %s", wd.why);
+    return NULL;
+  }
+  int t = wd.secs;
+  if (ioctl(fd, WDIOC_SETTIMEOUT, &t) != 0 || ioctl(fd, WDIOC_GETTIMEOUT, &t) != 0) { t = wd.secs; }
+  wd.timeout = t;
+  wd.fd = fd;
+  wd.state = "armed";
+  logf_("watchdog armed: %s, %d s", wd.dev, t);
+  const int every = t >= 6 ? t / 3 : 1;
+  unsigned last = __atomic_load_n(&wd.beat, __ATOMIC_RELAXED);
+  int still = 0;                            /* seconds the server's loop stood */
+  for (;;) {
+    sleep((unsigned)every);
+    const unsigned b = __atomic_load_n(&wd.beat, __ATOMIC_RELAXED);
+    still = b == last ? still + every : 0;
+    last = b;
+    if (still >= 10) {                      /* stuck: let the board restart */
+      if (still < 10 + every) { logf_("watchdog: the server stood %d s — no longer fed", still); }
+      continue;
+    }
+    if (write(fd, "\0", 1) != 1) { logf_("watchdog: %s", strerror(errno)); }
+  }
+  return NULL;
+}
+
 static void *server_thread(void *arg) {
   Inst *in = arg;
   uint8_t reply[20] = { 0xef, 0xfe, 2, 0, 0, 0, 0, 0, 0, 25, 1, 'R', '_', 'P', 'I', 'T', 'A', 'Y', 'A', 8 };
@@ -2050,6 +2141,7 @@ static void *server_thread(void *arg) {
   for (;;) {
     struct pollfd p = { .fd = in->sock, .events = POLLIN };
     const int pr = poll(&p, 1, 1000);
+    __atomic_add_fetch(&wd.beat, 1, __ATOMIC_RELAXED);   /* the watchdog's sign of life */
     if (pr > 0 && (p.revents & POLLERR)) { read_errqueue(in); }
     check_orphan(in);
     if (pr <= 0 || !(p.revents & POLLIN)) { continue; }
@@ -2198,7 +2290,8 @@ static void status_json(FILE *f) {
   fprintf(f, "{\"agent\":\"%d.%d\",\"read_mode\":%d,\"gso\":%s,\"board\":", AGENT_MAJOR, AGENT_MINOR,
           read_mode, use_gso ? "true" : "false");
   json_str(f, rev);
-  fprintf(f, ",\"mode\":\"p1\",\"sim\":%s", hw.sim || sk.sim ? "true" : "false");
+  fprintf(f, ",\"mode\":\"p1\",\"sim\":%s,\"watchdog\":\"%s\",\"watchdog_s\":%d", hw.sim || sk.sim ? "true" : "false",
+          wd.state, wd.timeout);
   if (skrf) {
     fprintf(f, ",\"fpga\":{\"bitstream\":\"%s\",\"version\":\"%d.%d\",\"slots\":%d,\"ticks\":%llu,"
                "\"words\":%llu,\"unknown\":%llu,\"overruns\":%llu,\"syncs\":%llu,\"flags\":%u,"
@@ -2373,6 +2466,9 @@ static void usage(void) {
   fprintf(stderr,
           "ionospotter-rp serve [--sim | --sim-skrf | --sim-skrf-fast] [--fpga auto|stock|skrf] [--bind A[,B]] [--sel A,B]\n"
           "                 [--ctl PATH] [--orphan-s N] [--read 0|2] [--gso 0|1]\n"
+          "                 [--watchdog SECS [--watchdog-after S] [--watchdog-dev PATH] [--watchdog-nowayout PATH]]\n"
+          "   --watchdog: the hardware watchdog (/dev/watchdog), fed while the server runs, armed after\n"
+          "     --watchdog-after s (120) and only where the kernel lets a clean stop disarm it\n"
           "   --fpga: the bitstream start.sh loaded (auto: SKRF in its status word = IonoSpotter's)\n"
           "   --read 0: one 64-bit load a sample (default 2: NEON, 4 a load); --gso 0: no UDP GSO\n"
           "   A, B: an interface (eth0, mvl0 — port 1024) or addr:port (--sim)\n"
@@ -2411,9 +2507,15 @@ int main(int argc, char **argv) {
       if (sscanf(argv[++i], "%i,%i", &sel[0], &sel[1]) < 1) { usage(); }
     } else if (strcmp(argv[i], "--ctl") == 0 && i + 1 < argc) { ctl_path = argv[++i]; }
     else if (strcmp(argv[i], "--orphan-s") == 0 && i + 1 < argc) { orphan_s = atoi(argv[++i]); }
+    else if (strcmp(argv[i], "--watchdog") == 0 && i + 1 < argc) { wd.secs = atoi(argv[++i]); }
+    else if (strcmp(argv[i], "--watchdog-after") == 0 && i + 1 < argc) { wd.after = atoi(argv[++i]); }
+    else if (strcmp(argv[i], "--watchdog-dev") == 0 && i + 1 < argc) { wd.dev = argv[++i]; }
+    else if (strcmp(argv[i], "--watchdog-nowayout") == 0 && i + 1 < argc) { wd.nowayout = argv[++i]; }
     else { usage(); }
   }
   signal(SIGPIPE, SIG_IGN);
+  signal(SIGTERM, wd_signal);
+  signal(SIGINT, wd_signal);
   char spec[128];
   snprintf(spec, sizeof(spec), "%s", binds);
   char *second = strchr(spec, ',');
@@ -2445,6 +2547,7 @@ int main(int argc, char **argv) {
   if (skrf) { skrs_init(&inst[0]); }
   pthread_t t;
   if (pthread_create(&t, NULL, ctl_thread, NULL) == 0) { pthread_detach(t); }
+  if (wd.secs > 0 && pthread_create(&t, NULL, wd_thread, NULL) == 0) { pthread_detach(t); }
   for (int k = 1; k < ninst; k++) {
     if (pthread_create(&t, NULL, server_thread, &inst[k]) == 0) { pthread_detach(t); }
   }

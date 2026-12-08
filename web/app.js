@@ -5390,7 +5390,14 @@ function renderRp(x, g) {
   if (r && r.fpga_c != null) tile('FPGA', `<b class="temp ${fpgaClass(r.fpga_c)}">${fmt(r.fpga_c)} °C</b>`, 'the Zynq\'s own sensor (XADC); rated to 85 °C');
   if (r && r.uptime_s != null) tile('up', `${fmt(r.uptime_s / 86400, 1)} days`);
   if (r && r.rp_load != null) tile('load', fmt(r.rp_load, 2), 'the board\'s 1-minute load average (2 cores)');
-  if (r && r.bitstream === 'skrf') {
+  if (r && r.watchdog && r.watchdog !== 'off') {
+    const W = { armed: ['armed', 'the board\'s hardware watchdog: fed by the agent while it runs; a hung board restarts by itself within half a minute (agent 0.9)'],
+      waiting: ['arms in 2 min', 'the agent arms the hardware watchdog after 2 minutes of running, so an agent that crashes at boot cannot make the board restart over and over'],
+      refused: ['not armed', 'this board\'s kernel would not let a clean stop disarm the watchdog (or does not say), so the agent leaves it off — see the agent\'s log'] };
+    const [v, t] = W[r.watchdog] || [r.watchdog, ''];
+    tile('watchdog', esc(v), t);
+  }
+  if (r && /^skrf/.test(r.bitstream || '')) {
     const db = (p) => (p > 0 ? `${fmt(Math.min(0, Math.round(200 * Math.log10(p / 32768)) / 10) || 0, 1)} dBFS` : '–');
     // a tile an input (Dan, 2026-12-05: one tile for both wrapped and
     // stretched the row): its peak, and when it last clipped — the newest
@@ -5412,7 +5419,7 @@ function renderRp(x, g) {
         `IonoSpotter's own bitstream: the input's peak over the last 5 ms${when ? `; it last clipped ${when} (the newest bucket of the range with a clipped 5-ms window — the chart below has them)` : ''}` +
         `${sticky ? '; the board saw a full-scale sample since its last sync' : ''} (a null needs both inputs unclipped)`);
     }
-    tile('bitstream', `decoder · ${r.slots || 24} slots`, 'docs/FPGA.md');
+    tile('bitstream', `decoder · ${r.slots || 24} slots${r.bitstream === 'skrf-fast' ? ' + 4 fast RX' : ''}`, 'docs/FPGA.md');
   }
   const rb = status && status.rp_bands;
   if (rb && rb.length) {

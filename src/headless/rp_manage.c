@@ -773,7 +773,12 @@ static char *start_sh(guint8 a, guint8 b, int which) {
       "  mv /root/.ssh/ak.new /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys\n"
       "fi\n"
       "\n"
-      "$apps_dir/ionospotter_rp/ionospotter-rp serve --sel $sel > /var/log/ionospotter-rp.log 2>&1 &\n",
+      "# the board's hardware watchdog, where it has one: the agent feeds it and a clean\n"
+      "# stop disarms it (ionospotter-rp.c, \"the hardware watchdog\")\n"
+      "wd=\n"
+      "[ -e /dev/watchdog ] && wd=\"--watchdog 30\"\n"
+      "\n"
+      "$apps_dir/ionospotter_rp/ionospotter-rp serve --sel $sel $wd > /var/log/ionospotter-rp.log 2>&1 &\n",
       which == 2 ? "IonoSpotter's own bitstream, fast variant (ionospotter_rp_122_88_fast)"
       : which == 1 ? "IonoSpotter's own bitstream (ionospotter_rp_122_88)"
                    : "Pavel Demin's sdr_receiver_hpsdr_122_88 bitstream",
@@ -1129,6 +1134,8 @@ char *skim_hd_rp_status_block(SkimHdRp *rp) {
     if (v[0]) { g_string_append_printf(o, ",\"rp_mem_mb\":%.0f", g_ascii_strtod(v, NULL) / 1024); }
     /* the skimmer's bitstream (docs/FPGA.md): its slots, the ADC's peaks
      * (of 32768, the last 5 ms) and clips (bit 0 IN1, bit 1 IN2) */
+    jraw(st, top_end, "watchdog", v, sizeof(v));       /* agent 0.9: off | waiting | armed | refused */
+    kv_str(o, "watchdog", v[0] ? v : NULL, TRUE);
     jraw(st, top_end, "bitstream", v, sizeof(v));
     kv_str(o, "bitstream", v[0] ? v : NULL, TRUE);
     static const char *fk[] = { "slots", "peak_in1", "peak_in2", "clips" };
