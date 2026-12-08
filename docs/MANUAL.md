@@ -305,6 +305,12 @@ The Red Pitaya card leads with tiles: FPGA temperature, uptime, load, the hardwa
 
 ![The Red Pitaya card: tiles, FPGA temperature, Mb/s per IP, ADC peaks, clips and overflows](manual/st-rp.png)
 
+#### Cooling the board
+
+The Red Pitaya's small heatsink is not made for a board that receives on every slot day and night. With all bands on, the FPGA runs near the Zynq-7020's 85 °C limit; at 82 °C (Settings → System → Thermal guard) IonoSpotter starts pausing bands to cool it down. If the FPGA chart above often reaches 80 °C, give the board a fan.
+
+A ready-made 3D-printable fan holder with a DIN-rail mount is the [RedPitaya fan and DIN rail mount](https://www.printables.com/model/1946586-redpitaya-fan-and-din-rail-mount) on Printables. The model's page lists the fan, the screws and how to wire it. After fitting it, check the FPGA chart over a whole day: it should stay clearly under the dashed 85 °C line, and bands should no longer show *(FPGA hot)*.
+
 ### Phasing
 
 The Phasing card answers one question per band: **does phasing pay?** Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
@@ -442,6 +448,7 @@ When the manager enables it (Settings → Spots out → Link), the page can exch
 | No sound on the Waterfall | Browsers start sound only after a click | Click the speaker or a signal once |
 | `lost` above 0 % in the header | IQ packets lost on the network | Check the cable to the board; the PC needs `net.core.rmem_max` of 8 MB or more (a warning at the top of Status says so) |
 | CPU temperature amber or red | The machine runs warm (70–85 °C) or hot | Settings → System: the thermal guard, turbo off, fewer bands or a lighter decoder |
+| A band shows *(FPGA hot)*, or the Red Pitaya's FPGA above 80 °C | The board itself runs hot | A fan on the board (see *Cooling the board* under Statistics → Red Pitaya), or fewer bands |
 | A band's status says *paused* | The thermal guard, the CW v4 guard, its schedule or *Closed bands* parked it | Its tip says which; it comes back by itself |
 | An *access* card instead of the page | The station limits its visitors and all seats are taken, or your address already holds one | It retries every 15 s; close the station's page in your other windows |
 | *sign in as the manager first* | Settings and Log need the manager's password | **Manager** in the menu |
