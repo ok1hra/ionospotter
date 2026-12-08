@@ -332,6 +332,16 @@ function uptime(s) {
   const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
   return d ? `${d} d ${h} h` : `${h}:${String(m).padStart(2, '0')}`;
 }
+// "since the start, 04:35 UTC" (an older start: "12-07 04:35 UTC") — for
+// counters the program keeps from its start only (a restart empties them):
+// they must not read as a day's numbers (Dan, 2026-12-08)
+function sinceStart(d) {
+  const ms = d && d.started_us ? d.started_us / 1000 : d && d.uptime_s != null ? Date.now() - d.uptime_s * 1000 : 0;
+  if (!ms) return 'since the start';
+  const iso = new Date(ms).toISOString();
+  const old = Date.now() - ms > 20 * 3600 * 1000;
+  return `since the start, ${old ? `${iso.slice(5, 10)} ` : ''}${iso.slice(11, 16)} UTC`;
+}
 function tile(k, v, unit = '') {
   return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}${unit ? ` <small>${esc(unit)}</small>` : ''}</div></div>`;
 }
@@ -763,7 +773,10 @@ function renderStatus(d) {
     (d.dict_calls != null ? `<dt>MASTER.SCP</dt><dd>${fmt(d.dict_calls)} calls</dd>` : '') +
     (th ? `<dt>thermal guard</dt><dd>${thermalText(th)}</dd>` : '');
 
-  const head = '<tr><th>band</th><th class="l">mode</th><th>centre kHz</th><th>engine</th><th>decoders</th><th>active</th><th>stations</th><th>spots</th><th>drops</th><th>kS/s</th></tr>';
+  const since = sinceStart(d);
+  const head = '<tr><th>band</th><th class="l">mode</th><th>centre kHz</th><th>engine</th><th>decoders</th><th>active</th><th>stations</th>'
+    + `<th title="spots ${esc(since)} (a restart counts from 0; Statistics keeps them over time)">spots<br><small class="mut">${esc(since)}</small></th>`
+    + `<th title="drops ${esc(since)}">drops<br><small class="mut">${esc(since)}</small></th><th>kS/s</th></tr>`;
   // a band that asks for DeepCW and runs v2 (no model or no runtime) says so
   const dc = d.deepcw || {};
   const engineCell = (b) => b.worker && b.offered && b.waiting
@@ -3057,8 +3070,8 @@ function wsprShow() {
     const last = w.last_cycle ? new Date(w.last_cycle * 1000).toISOString().slice(11, 16) + ' UTC' : '';
     run = ` · running: ${w.dials.length ? w.dials.map((d) => esc(d.band)).join(', ') : 'no frequency'}` +
       (w.decoder ? '' : ' — <b class="bad">no decoder (ionospotter-wsprd) found</b>') +
-      ` · ${fmt(w.cycles)} band cycles decoded, ${fmt(w.decodes)} spots${last ? `, the last at ${last} (${fmt(w.last_decodes)})` : ''}` +
-      (w.upload ? ` · WSPRnet: ${fmt(w.uploaded)} sent${w.queued ? `, ${fmt(w.queued)} waiting` : ''}` : '') +
+      ` · ${sinceStart(status)}: ${fmt(w.cycles)} band cycles decoded, ${fmt(w.decodes)} spots${last ? `, the last at ${last} (${fmt(w.last_decodes)})` : ''}` +
+      (w.upload ? ` · WSPRnet: ${fmt(w.uploaded)} sent since the start${w.queued ? `, ${fmt(w.queued)} waiting` : ''}` : '') +
       (w.error ? ` · <span class="bad">${esc(w.error)}</span>` : '');
   }
   el.innerHTML = (got.length
@@ -3101,8 +3114,8 @@ function js8Show(bands) {
     run = ` · running: ${j.dials.length ? j.dials.map((x) => esc(x.band)).join(', ') : 'no frequency'}` +
       ` (${(j.submodes || []).map((x) => esc(x.name)).join(', ')})` +
       (j.decoder ? '' : ' — <b class="bad">no decoder (ionospotter-js8d) found</b>') +
-      ` · ${fmt(j.cycles)} periods decoded, ${fmt(j.decodes)} frames (${fmt(j.deep)} deep), ${fmt(j.spots)} spots` +
-      `, ${fmt(j.known)} calls confirmed on JS8` + (last ? ` · the last period at ${last}` : '') +
+      ` · ${sinceStart(status)}: ${fmt(j.cycles)} periods decoded, ${fmt(j.decodes)} frames (${fmt(j.deep)} deep), ${fmt(j.spots)} spots` +
+      ` · ${fmt(j.known)} calls confirmed on JS8 (kept 90 days)` + (last ? ` · the last period at ${last}` : '') +
       (j.skipped ? ` · <span class="warn">${fmt(j.skipped)} periods skipped (the decoders were behind)</span>` : '') +
       (j.error ? ` · <span class="bad">${esc(j.error)}</span>` : '');
   }
@@ -3147,14 +3160,14 @@ function ft8Show(bands) {
     const last = f.last_cycle ? new Date(f.last_cycle).toISOString().slice(11, 19) + ' UTC' : '';
     run = ` · running: ${f.dials.length ? f.dials.map((d) => `${esc(d.band)} ${esc(d.mode)}`).join(', ') : 'no frequency'}` +
       (f.decoder ? '' : ' — <b class="bad">no decoder (ionospotter-ft8d) found</b>') +
-      ` · ${fmt(f.cycles)} cycles decoded, ${fmt(f.decodes)} decodes, ${fmt(f.spots)} spots` +
+      ` · ${sinceStart(status)}: ${fmt(f.cycles)} cycles decoded, ${fmt(f.decodes)} decodes, ${fmt(f.spots)} spots` +
       (last ? `, the last cycle at ${last}` : '') +
       (f.skipped ? ` · <span class="warn">${fmt(f.skipped)} cycles skipped (the decoders were behind)</span>` : '') +
       (f.error ? ` · <span class="bad">${esc(f.error)}</span>` : '');
     const p = status.pskreporter;
     if (p && p.on) {
       const at = p.last ? new Date(p.last * 1000).toISOString().slice(11, 16) + ' UTC' : '';
-      run += ` · PSK Reporter as ${esc(p.call)} ${esc(p.locator)}: ${fmt(p.sent)} sent in ${fmt(p.datagrams)} datagrams` +
+      run += ` · PSK Reporter as ${esc(p.call)} ${esc(p.locator)}: ${fmt(p.sent)} sent in ${fmt(p.datagrams)} datagrams since the start` +
         `${at ? `, the last at ${at}` : ''}${p.queued ? `, ${fmt(p.queued)} waiting` : ''}` +
         (p.error ? ` · <span class="bad">${esc(p.error)}</span>` : '');
     }

@@ -174,7 +174,7 @@ The results open in a panel of their own, with the same search line at its top; 
 
 ### Details
 
-**Details — every band and mode** (folded at the bottom) is the engine's own table: per band and mode the centre frequency, the decoder engine, the number of channel decoders (×2 on a phased band), how many are active, stations tracked, spots and drops since the start. Under it: the receiver's state, the decoders running and links to the raw `status.json` and `stats.json`.
+**Details — every band and mode** (folded at the bottom) is the engine's own table: per band and mode the centre frequency, the decoder engine, the number of channel decoders (×2 on a phased band), how many are active, stations tracked, spots and drops since the start (the time of the start under the column's name — a restart counts from 0; Statistics keeps spots over time). Under it: the receiver's state, the decoders running and links to the raw `status.json` and `stats.json`.
 
 ![Details: every band and mode, its engine and its decoders](manual/details.png)
 
@@ -377,7 +377,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Bands & modes](manual/set-bands.png)
 
-**Decoders** — CW and RTTY engines with what they cost, the extractor presets, the RTTY palette; FT8/FT4, JS8 and WSPR each say on which dials they decode and how they are doing (cycles decoded, spots, PSK Reporter or WSPRnet uploads).
+**Decoders** — CW and RTTY engines with what they cost, the extractor presets, the RTTY palette; FT8/FT4, JS8 and WSPR each say on which dials they decode and how they are doing (cycles decoded, spots, PSK Reporter or WSPRnet uploads — counted since the start, whose time the line names).
 
 ![Settings → Decoders](manual/set-decoders.png)
 
