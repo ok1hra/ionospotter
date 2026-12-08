@@ -4062,7 +4062,7 @@ async function waitRestart(what, newPort) {
 // (the skimmer reads a blank value as the default too), so a part that is
 // not used — the hub, the RBN — never asks to be filled in.
 const HINT_IS_DEFAULT = ['radio.host', 'radio.clock_ppm', 'feed.port', 'rbn.port', 'rbn.delay_s',
-  'hub.port', 'status.http_port', 'filter.mycall_diff', 'record.minutes'];
+  'hub.port', 'status.http_port', 'status.https_port', 'filter.mycall_diff', 'record.minutes'];
 const int = (lo, hi, what) => (v) => (/^\d+$/.test(v) && +v >= lo && +v <= hi ? '' : what);
 const FIELD_CHECK = {
   'radio.clock_ppm': (v) => (/^[+-]?\d+([.,]\d+)?$/.test(v) && Math.abs(parseFloat(v.replace(',', '.'))) <= 200
@@ -4073,6 +4073,7 @@ const FIELD_CHECK = {
   'hub.port': int(0, 65535, '0 (no hub) to 65535'),
   'status.console_s': int(0, 86400, 'whole seconds, 0 = quiet'),
   'status.http_port': int(1, 65535, '1 to 65535'),
+  'status.https_port': int(0, 65535, '0 (off) to 65535'),
   'filter.mycall_diff': int(0, 3, '0 to 3'),
   'station.locator': (v) => (/^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$/.test(v) ? '' : 'a Maidenhead locator: JN18 or JN18EU'),
   'hub.name': (v) => (/^[A-Za-z0-9._-]+$/.test(v) ? '' : 'letters, digits, - _ . only'),
@@ -6123,11 +6124,18 @@ on('#wz-find', 'click', async () => {
 });
 
 // Fast RX opens as a popup of its own, as small as the page (Dan, 2026-12-08:
-// "at se přijímač otevře v novém panelu", as IP-rotator's DXC); dxc.js's ⚡ the same
+// "at se přijímač otevře v novém panelu", as IP-rotator's DXC); dxc.js's ⚡ the same.
+// From a page that is no secure context (http:// on a LAN address) it opens
+// on the spotter's https port where it has one ([status] https_port): there
+// its sound runs in an AudioWorklet — a self-signed certificate is warned
+// about once by the browser.
+function openFastRx(qs) {
+  const https = !window.isSecureContext && status && status.https_port;
+  const url = https ? `https://${location.hostname}:${status.https_port}/rx.html${qs ? `?${qs}` : ''}`
+    : `rx.html${qs ? `?${qs}` : ''}`;
+  window.open(url, 'ionofastrx', 'popup,width=600,height=520,left=40,top=40,menubar=no,location=no,status=no,toolbar=no');
+}
 {
   const fx = document.querySelector('#nav-fastrx');
-  if (fx) fx.addEventListener('click', (e) => {
-    e.preventDefault();
-    window.open(fx.href, 'ionofastrx', 'popup,width=600,height=520,left=40,top=40,menubar=no,location=no,status=no,toolbar=no');
-  });
+  if (fx) fx.addEventListener('click', (e) => { e.preventDefault(); openFastRx(''); });
 }

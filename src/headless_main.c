@@ -89,6 +89,7 @@
 #include "headless/switches.h"
 #include "headless/waterfall.h"
 #include "headless/fastrx.h"
+#include "headless/tls_cert.h"
 #include "headless/wspr.h"
 #include "headless/ft8.h"
 #include "headless/js8.h"
@@ -251,6 +252,7 @@ typedef struct {
   /* start switches: the command line wins over the config */
   int      console_s;          /* -1 = the config's (10)                      */
   int      http_port;          /* -1 = the config's (8074)                    */
+  int      https_port;         /* the page over TLS, 0 = none (tls_cert.h)    */
   gboolean take_over;          /* --take-over: the first start only           */
   char    *feed_gate;          /* learned gate ini; NULL = the built-in one   */
   char    *feed_gate_mode;     /* off | shadow | on                           */
@@ -3260,6 +3262,13 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     char *ja = skim_json_str(h->cfg.feed_address);
     char *with = g_strdup_printf("{\"feed_address\":\"%s\",%s", ja, body + 1);
     g_free(ja);
+    g_free(body);
+    body = with;
+  }
+  /* [status] https_port: the page's https address, for everyone (Fast RX
+   * opens there from an http page: a secure context for its sound) */
+  if (h->https_port > 0 && body[0] == '{') {
+    char *with = g_strdup_printf("{\"https_port\":%d%s%s", h->https_port, body[1] == '}' ? "" : ",", body + 1);
     g_free(body);
     body = with;
   }
@@ -6402,6 +6411,25 @@ int main(int argc, char **argv) {
       g_message("web: http://<this machine>:%d/ (JSON: /status.json); settings "
                 "from %s", h->http_port, from);
       g_free(from);
+      /* [status] https_port: the same page over TLS — a secure context for
+       * the LAN's browsers (Fast RX's AudioWorklet) without a proxy */
+      h->https_port = c->https_port < 0 ? 8443 : c->https_port;
+      if (h->https_port > 0 && h->https_port != h->http_port) {
+        char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL), *what = NULL;
+        GTlsCertificate *cert = skim_hd_tls_cert(c->https_cert, c->https_key, sdir, &what, &err);
+        g_free(sdir);
+        if (!cert || !skim_hd_web_listen_tls(web, (guint16)h->https_port, cert, &err)) {
+          g_warning("web: https port %d: %s — the page over http only", h->https_port, err ? err->message : "?");
+          g_clear_error(&err);
+          h->https_port = 0;
+        } else {
+          g_message("web: https://<this machine>:%d/ — %s", h->https_port, what);
+        }
+        g_free(what);
+        g_clear_object(&cert);
+      } else {
+        h->https_port = 0;
+      }
       if (c->visitors_login) {
         char *vdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
         h->vis = skim_hd_visitors_new(vdir, &err);

@@ -1,5 +1,5 @@
 project('ionospotter', 'c',
-  version : '0.13.0',
+  version : '0.14.0',
   license : 'GPL-3.0-or-later',
   default_options : [
     'c_std=c11',
@@ -960,6 +960,7 @@ headless_sources = files(
   'src/headless/waterfall.c',       # the page's waterfall (only while watched)
   'src/headless/fastrx.c',          # Fast RX: the board's low-latency receivers to the page
   'src/headless/web.c',             # the web page (libsoup 3)
+  'src/headless/tls_cert.c',        # … and its TLS certificate ([status] https_port)
   'src/headless/wspr.c',            # [wspr]: WSPR decoded beside, WSPRnet
   'src/headless/ft8.c',             # [ft8]: FT8/FT4 decoded beside, to the feed
   'src/headless/win_snr.c',         # a digital window on antenna B against A, without a decoder
@@ -1105,6 +1106,10 @@ test('server-compare', ionospotter_server_compare_test, args : [ionospotter_serv
 # config, two bands, telnet spot, /status.json, SIGTERM, a refused config.
 test('headless-mock', find_program('tests/headless-mock.sh'),
   args : [ionospotter], timeout : 300)   # FT8, JS8, v4 and the rest: over 120 s in the AppImage's container
+
+# HTTPS gate: the page over TLS beside http ([status] https_port) — a
+# self-signed certificate made once and kept, one's own PEM pair, off at 0.
+test('https', find_program('tests/https.sh'), args : [ionospotter], timeout : 120)
 
 # The uplink with both programs running: ionospotter on the mock source,
 # its spots on a running ionospotter-server (minisign signs the version).

@@ -452,6 +452,24 @@ here; what was done and why is in git.
   slices 95 %; `fpga/sim/run.sh skr_fast_tb`. `[rp] stream=skrs-fast` (16
   slots) = Settings → Stream's third choice, Install puts the fast .bit
   (`--redpitaya install-fpga-fast`, gate rp-manage). Not done: a live check.
+  Live on hra3 since 0.13.x; Dan's round 2026-12-08 (FASTRX.md "The page's
+  shape", "The delay seen on the page"): a popup of its own (`openFastRx`
+  in app.js — the https port from an http page), compact, the waterfall's
+  S-meter with a row an antenna and phasing's gain as a green mark, a short
+  waterfall, the CW/RTTY/JTTY palettes docked (rx.js's `Wf` stand-in, an
+  8 kHz feed at a 600 Hz tone). The 100-ms stall every 10 s was
+  `rp_manage`'s ssh forked by GSubprocess: it runs by clone(CLONE_VFORK)
+  now (`skim_hd_spawn_run`, helper_run.c) — never start a program from
+  the big process with GSubprocess's fork on a timer.
+- **HTTPS** (0.14.0, 2026-12-08, Dan): `[status] https_port` (default
+  8443, 0 = off) = the same page over TLS on a second port, the same
+  limits and rules (`skim_hd_web_listen_tls`, `incoming()` in web.c: the
+  handshake async, then libsoup's accept); `https_cert`/`https_key` a PEM
+  pair of one's own, else a self-signed one made once by openssl into
+  `<state>/ionospotter/tls/` (`tls_cert.c`; the SHA-256 in the log). Why: a
+  secure context for the LAN's browsers (AudioWorklet). Needs
+  glib-networking (install.sh); without it the log says so and http alone
+  serves. Gate `https`; WEB-SECURITY.md "HTTPS".
 - **The skimmer's own FPGA** (`docs/FPGA.md`, branch fpga 2026-11-27):
   `fpga/` (red-pitaya-notes' build, pinned; `fpga/build.sh`, Vivado 2025.2
   on hra2 with the service stopped) builds `ionospotter_rp_122_88`: 24 slots,
@@ -608,7 +626,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 65 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 66 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx` and `rx-dsp` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

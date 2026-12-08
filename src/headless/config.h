@@ -81,7 +81,8 @@
  *   [peers]  hosts — other skimmers' telnet feeds (host or host:port, comma
  *            separated) whose CQ spots this one sends on as its own,
  *            deduplicated (headless/peers.h)
- *   [status] console_s (0 = quiet), http_port (0 = no web page)
+ *   [status] console_s (0 = quiet), http_port (0 = no web page), https_port
+ *            (the page over TLS; 0 = off, default 8443), https_cert, https_key
  *   [web]    settings_from — the addresses / networks that may change the
  *            settings from the web page (a.b.c.d, a.b.c.d/n, ::1), default
  *            127.0.0.1,::1; editable here only, never from the page
@@ -396,6 +397,9 @@ typedef struct {
   /* [status] — -1 = not in the file */
   int              console_s;
   int              http_port;
+  int              https_port;        /* the same page over TLS (-1 = 8443, 0 = off) */
+  char            *https_cert;        /* PEM files of one's own; NULL = self-signed,  */
+  char            *https_key;         /* made in <state>/ionospotter/tls at the start */
   /* [web] */
   char           **settings_from;     /* NULL-terminated, never empty list  */
   /* [record] */

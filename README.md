@@ -824,7 +824,10 @@ discovery (UDP 8075) answers the private networks only; a
 request another site's page makes (`Sec-Fetch-Site`) never manages.
 
 **Forward only what visitors need.** 8074/tcp (the page) — better 443
-through a proxy, below — and the telnet feed's port (`[feed] port`, default 7300/tcp) if you
+through a proxy, below; the page's own https port (`[status] https_port`,
+8443/tcp, a self-signed certificate unless you give it yours with
+`https_cert` / `https_key`) is for the LAN's browsers and need not be
+forwarded — and the telnet feed's port (`[feed] port`, default 7300/tcp) if you
 publish it.
 Never 7380 (the hub's IQ), 8075/udp (discovery) or the Red Pitaya.
 

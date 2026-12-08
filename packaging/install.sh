@@ -70,7 +70,8 @@ pkg() {
 }
 say "the system's libraries (apt)"
 $SUDO apt-get update -qq
-PKGS=("$(pkg libglib2.0-0)" libsoup-3.0-0 "$(pkg libcurl4)" "$(pkg libssl3)" libsqlite3-0 fuse3 ca-certificates curl)
+PKGS=("$(pkg libglib2.0-0)" libsoup-3.0-0 "$(pkg libcurl4)" "$(pkg libssl3)" libsqlite3-0 fuse3 ca-certificates curl
+      glib-networking openssl)    # the page over https ([status] https_port): GIO's TLS, the self-signed certificate
 apt-cache show minisign >/dev/null 2>&1 && PKGS+=(minisign)
 apt-cache show voacapl >/dev/null 2>&1 && PKGS+=(voacapl)     # [voacap]: the page's prediction
 echo "    ${PKGS[*]}"

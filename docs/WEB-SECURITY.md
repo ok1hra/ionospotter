@@ -256,6 +256,25 @@ visitor's words reach a query. What keeps it narrow, in layers:
   check, and a band, mode or time only if it is one of the form's own
   options.
 
+## HTTPS (2026-12-08, Dan)
+
+`[status] https_port` (default 8443, 0 = off) serves the same page over
+TLS on a second port: the same `SkimHdWeb`, the same handlers and every rule
+above — a connection on it counts against the same limits (`incoming()` in
+web.c), the handshake must end within CONN_HEAD_S like a request's head
+(conn_sweep cuts it), then libsoup takes the TLS stream as it takes a plain
+one. TLS changes nobody's role: a manager is still judged by address, proxy
+headers, Host and the password; the cookies are the same (not `Secure`, so
+the http port keeps working). The certificate is the manager's PEM pair
+(`https_cert`, `https_key`) or a self-signed one made once with openssl into
+`<state>/tls/` (EC P-256, the key 0600, this machine's addresses as
+subjectAltName; `src/headless/tls_cert.c`); its SHA-256 goes to the log so a
+browser's warning can be checked against it. Why at all: a browser gives
+an AudioWorklet (Fast RX's sound) only to a secure context, and http:// on a
+LAN address is not one; Fast RX opened from an http page goes to the https
+port by itself. Forwarding it to the internet: the same as 8074 — a proxy
+with a real certificate in front is still the better way.
+
 ## Compression
 
 `web.c` packs answers with gzip (2026-12-06; `gzip_body`, `serve_gzip`)

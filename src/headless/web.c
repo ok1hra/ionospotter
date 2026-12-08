@@ -45,6 +45,8 @@ struct _SkimHdWeb {
   char          *relay_key;            /* [server] waterfall: the uplink's own (uplink.c) */
   SoupServer    *srv;
   GSocketService *svc;
+  GSocketService *svc_tls;          /* [status] https_port: the same page over TLS */
+  GTlsCertificate *cert;
   GHashTable    *conns;                /* "ip|port" → Conn                   */
   GHashTable    *per_ip;               /* ip → guint (connections, boxed)    */
   GHashTable    *ws_ip;                /* ip → guint (waterfall sockets)     */
@@ -1364,9 +1366,36 @@ static gboolean conn_sweep(gpointer user) {
   return G_SOURCE_CONTINUE;
 }
 
-static gboolean on_incoming(GSocketService *svc, GSocketConnection *sc, GObject *src, gpointer user) {
-  (void)svc; (void)src;
-  SkimHdWeb *w = user;
+/* A TLS connection's handshake done: libsoup takes it as a plain one. A
+ * client that never finishes it is cut by conn_sweep (CONN_HEAD_S). */
+typedef struct {
+  SkimHdWeb      *w;
+  GSocketAddress *la, *ra;
+  char           *ip;
+} TlsWait;
+
+static void tls_shaken(GObject *src, GAsyncResult *res, gpointer data) {
+  TlsWait *t = data;
+  GTlsConnection *tls = G_TLS_CONNECTION(src);
+  GError *e = NULL;
+  if (!g_tls_connection_handshake_finish(tls, res, &e)) {
+    g_debug("web: TLS from %s: %s", t->ip, e->message);       /* a browser's first refusal of a self-signed one */
+    g_clear_error(&e);
+    g_io_stream_close(G_IO_STREAM(tls), NULL, NULL);
+  } else if (!soup_server_accept_iostream(t->w->srv, G_IO_STREAM(tls), t->la, t->ra, &e)) {
+    g_warning("web: a connection from %s: %s", t->ip, e->message);
+    g_clear_error(&e);
+    g_io_stream_close(G_IO_STREAM(tls), NULL, NULL);
+  }
+  g_object_unref(tls);
+  g_object_unref(t->la);
+  g_object_unref(t->ra);
+  g_free(t->ip);
+  g_free(t);
+}
+
+/* A connection let in by the same limits on either port; tls: wrap it first. */
+static gboolean incoming(SkimHdWeb *w, GSocketConnection *sc, gboolean tls) {
   GSocketAddress *ra = g_socket_connection_get_remote_address(sc, NULL);
   GSocketAddress *la = g_socket_connection_get_local_address(sc, NULL);
   char *key = ra ? conn_key(ra) : NULL;
@@ -1393,7 +1422,21 @@ static gboolean on_incoming(GSocketService *svc, GSocketConnection *sc, GObject 
     g_hash_table_replace(w->conns, g_strdup(key), c);
     per_ip_add(w, ip, +1);
     GError *e = NULL;
-    if (!soup_server_accept_iostream(w->srv, G_IO_STREAM(sc), la, ra, &e)) {
+    if (tls) {
+      GIOStream *t = g_tls_server_connection_new(G_IO_STREAM(sc), w->cert, &e);
+      if (!t) {
+        g_warning("web: TLS for %s: %s", ip, e->message);
+        g_clear_error(&e);
+        g_io_stream_close(G_IO_STREAM(sc), NULL, NULL);
+      } else {
+        TlsWait *tw = g_new0(TlsWait, 1);
+        tw->w = w;
+        tw->la = g_object_ref(la);
+        tw->ra = g_object_ref(ra);
+        tw->ip = g_strdup(ip);
+        g_tls_connection_handshake_async(G_TLS_CONNECTION(t), G_PRIORITY_DEFAULT, NULL, tls_shaken, tw);
+      }
+    } else if (!soup_server_accept_iostream(w->srv, G_IO_STREAM(sc), la, ra, &e)) {
       g_warning("web: a connection from %s: %s", ip, e->message);
       g_clear_error(&e);
       g_io_stream_close(G_IO_STREAM(sc), NULL, NULL);
@@ -1404,6 +1447,16 @@ static gboolean on_incoming(GSocketService *svc, GSocketConnection *sc, GObject 
   g_object_unref(ra);
   g_object_unref(la);
   return TRUE;
+}
+
+static gboolean on_incoming(GSocketService *svc, GSocketConnection *sc, GObject *src, gpointer user) {
+  (void)svc; (void)src;
+  return incoming(user, sc, FALSE);
+}
+
+static gboolean on_incoming_tls(GSocketService *svc, GSocketConnection *sc, GObject *src, gpointer user) {
+  (void)svc; (void)src;
+  return incoming(user, sc, TRUE);
 }
 
 /* The request answered (or given up): one request a connection (Connection:
@@ -1632,6 +1685,21 @@ SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
   return w;
 }
 
+gboolean skim_hd_web_listen_tls(SkimHdWeb *w, guint16 port, GTlsCertificate *cert, GError **error) {
+  if (w->svc_tls) { return TRUE; }
+  GSocketService *svc = g_socket_service_new();
+  g_socket_listener_set_backlog(G_SOCKET_LISTENER(svc), 128);
+  if (!g_socket_listener_add_inet_port(G_SOCKET_LISTENER(svc), port, NULL, error)) {
+    g_object_unref(svc);
+    return FALSE;
+  }
+  w->cert = g_object_ref(cert);
+  w->svc_tls = svc;
+  g_signal_connect(svc, "incoming", G_CALLBACK(on_incoming_tls), w);
+  g_socket_service_start(svc);
+  return TRUE;
+}
+
 void skim_hd_web_set_manager(SkimHdWeb *w, SkimHdManager *m) { w->mgr = m; }
 
 void skim_hd_web_set_relay_key(SkimHdWeb *w, const char *key) {
@@ -1712,6 +1780,12 @@ void skim_hd_web_free(SkimHdWeb *w) {
     g_socket_listener_close(G_SOCKET_LISTENER(w->svc));
     g_object_unref(w->svc);
   }
+  if (w->svc_tls) {
+    g_socket_service_stop(w->svc_tls);
+    g_socket_listener_close(G_SOCKET_LISTENER(w->svc_tls));
+    g_object_unref(w->svc_tls);
+  }
+  g_clear_object(&w->cert);
   g_free(w->banner_dir);
   g_free(w->banner_text);
   if (w->free_nets) { g_ptr_array_unref(w->free_nets); }

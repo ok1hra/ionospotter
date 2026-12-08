@@ -11,7 +11,7 @@ apt-get install -y -qq --no-install-recommends \
   build-essential gfortran g++ libboost1.81-dev meson ninja-build pkg-config file ca-certificates \
   libglib2.0-dev libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libsoup-3.0-dev libssl-dev libsqlite3-dev \
   gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
-  curl python3 openssh-client >/dev/null             # (the last three: the gates — rp-manage needs ssh-keygen)
+  curl python3 openssh-client openssl glib-networking >/dev/null   # (the gates — rp-manage needs ssh-keygen, https a TLS backend)
 
 # build and gates as an ordinary user: root writes where a gate proves a
 # write must fail (the MASTER.SCP updater's read-only state file)

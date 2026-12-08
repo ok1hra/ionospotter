@@ -324,11 +324,16 @@ static void viewer_destroy(gpointer data, GClosure *closure) {
 
 /* No Nagle: a millisecond's packet goes out when it is written. */
 static void no_delay(SoupWebsocketConnection *c) {
-  GIOStream *io = soup_websocket_connection_get_io_stream(c);
+  GIOStream *io = soup_websocket_connection_get_io_stream(c), *base = NULL;
+  if (G_IS_TLS_CONNECTION(io)) {                /* https: the socket under the TLS */
+    g_object_get(io, "base-io-stream", &base, NULL);
+    io = base;
+  }
   if (G_IS_SOCKET_CONNECTION(io)) {
     GSocket *s = g_socket_connection_get_socket(G_SOCKET_CONNECTION(io));
     g_socket_set_option(s, IPPROTO_TCP, TCP_NODELAY, 1, NULL);
   }
+  g_clear_object(&base);
 }
 
 void skim_hd_fastrx_add(SkimHdFastRx *f, SoupWebsocketConnection *c, const char *peer) {

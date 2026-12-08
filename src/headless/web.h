@@ -147,6 +147,9 @@ typedef struct {
 SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
                            const SkimHdWebHooks *hooks, GError **error);
 void       skim_hd_web_free(SkimHdWeb *w);
+/* The same page over TLS on a second port (all interfaces), the same
+ * limits and rules: [status] https_port. */
+gboolean   skim_hd_web_listen_tls(SkimHdWeb *w, guint16 port, GTlsCertificate *cert, GError **error);
 
 /* Visitors from outside sign in (v: the log, kept by the caller; NULL = no
  * sign-in, everyone gets the data). free_from: the networks that need not

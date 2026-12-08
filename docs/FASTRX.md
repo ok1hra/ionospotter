@@ -203,8 +203,11 @@ slower. Two causes:
 On http:// from a LAN address the browser gives no AudioWorklet: the sound
 runs in a ScriptProcessor on the page's thread (256 frames now, 512
 before). HTTPS itself costs nothing measurable on a LAN — it is the secure
-context that matters: https://, http://localhost, or the address added to
-Chrome's "Insecure origins treated as secure".
+context that matters. So the page has an https port of its own since
+0.14.0 (`[status] https_port`, 8443, a self-signed certificate —
+`tls_cert.h`, WEB-SECURITY.md "HTTPS"), and Fast RX opened from an http
+page goes there (`openFastRx` in app.js; status.json `https_port`). Fast
+RX's TCP_NODELAY reaches the socket under the TLS (`base-io-stream`).
 
 ## Not done yet
 

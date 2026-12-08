@@ -136,7 +136,7 @@ static const char DEFAULT_CONFIG[] =
   "# their CQ spots go out on this feed under this call, duplicates dropped\n"
   "hosts=\n"
   "\n[status]\n# console table every N s (0 = off); web page port (0 = off)\n"
-  "console_s=10\nhttp_port=8074\n"
+  "console_s=10\nhttp_port=8074\nhttps_port=8443\n"
   "\n[web]\n# who may change the settings from the web page (addresses or\n"
   "# networks, comma separated); everyone else sees them read-only\n"
   "settings_from=127.0.0.1,::1\n"
@@ -327,6 +327,8 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_strfreev(cfg->hub_allow);
   g_strfreev(cfg->rec_bands);
   g_free(cfg->rec_dir);
+  g_free(cfg->https_cert);
+  g_free(cfg->https_key);
   g_free(cfg->datalog_dir);
   g_strfreev(cfg->datalog_rbn);
   g_free(cfg->archive_dir);
@@ -1907,6 +1909,15 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   }
   h->http_port = given(kf, "status", "http_port", NULL)
                      ? g_key_file_get_integer(kf, "status", "http_port", NULL) : -1;
+  h->https_port = given(kf, "status", "https_port", NULL)
+                     ? g_key_file_get_integer(kf, "status", "https_port", NULL) : -1;
+  if (h->https_port > 65535 || h->https_port < -1) {
+    return bad(error, path, "[status] https_port: 0 (off) to 65535");
+  }
+  if (given(kf, "status", "https_cert", NULL) && given(kf, "status", "https_key", NULL)) {
+    h->https_cert = g_strstrip(g_key_file_get_string(kf, "status", "https_cert", NULL));
+    h->https_key = g_strstrip(g_key_file_get_string(kf, "status", "https_key", NULL));
+  }
 
   char *sf = g_key_file_get_string(kf, "web", "settings_from", NULL);
   GPtrArray *nets = g_ptr_array_new();
@@ -2423,7 +2434,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.viewers", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
-  "status.console", "status.console_s", "status.http_port",
+  "status.console", "status.console_s", "status.http_port", "status.https_port", "status.https_cert", "status.https_key",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
   "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn",
   "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "db.candidates", "visitors.login", "visitors.free_from",

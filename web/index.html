@@ -1130,6 +1130,15 @@
             <legend>Web port and console</legend>
             <label>Web port <input name="status.http_port" inputmode="numeric" placeholder="8074">
               <small>the port of this web page (http://this-pc:8074); after Save the page moves to the new one</small></label>
+            <label>HTTPS port <input name="status.https_port" inputmode="numeric" placeholder="8443">
+              <small>the same page over https (https://this-pc:8443), 0 = off. A browser gives the low-delay sound of
+              Fast RX only to a secure page, and http:// on a LAN address is not one — Fast RX opened from here goes
+              there by itself. Without files of your own the certificate is self-signed, made at the first start: the
+              browser warns once ("Advanced → Proceed") and remembers it.</small></label>
+            <label class="wide">Certificate <input name="status.https_cert" placeholder="(self-signed)" spellcheck="false">
+              <small>a PEM certificate of your own (e.g. Let's Encrypt's fullchain.pem) with its key below, both
+              readable by IonoSpotter; empty = the self-signed one in the state directory</small></label>
+            <label class="wide">Its key <input name="status.https_key" placeholder="(self-signed)" spellcheck="false"></label>
             <label class="check"><input type="checkbox" name="status.console" data-default="true"> a status line on the terminal</label>
             <label>Every <input name="status.console_s" inputmode="numeric" placeholder="10">
               <small>seconds — only when IonoSpotter is started by hand in a terminal (the bands, spots, CPU); as a
