@@ -61,7 +61,7 @@
 
   <section class="rx-spec" aria-label="the receiver's 12 kHz">
     <canvas id="rx-spec" title="the receiver's ±6 kHz around the tuned frequency, the passband shaded — a click tunes there, the wheel tunes"></canvas>
-    <canvas id="rx-wf" title="the last seconds of the same 12 kHz — a click tunes there"></canvas>
+    <div class="rx-wfbox"><canvas id="rx-wf" title="the last seconds of the same 12 kHz — a click tunes there; with the CW palette open: its tone dashed yellow, the bin it decodes marked green"></canvas><canvas id="rx-wf-ov"></canvas></div>
   </section>
 
   <section class="rx-meters" aria-label="the antennas">
@@ -78,9 +78,10 @@
   </section>
 
   <section class="rx-row rx-dec" aria-label="decoders">
-    <span class="seg" id="rx-dec">
-      <button data-d="cw" title="CW: e04's DeepCW network, in this browser, on this receiver's sound">CW</button><button data-d="rtty" title="RTTY: DeepRTTY and WIFILT's decoder, in this browser, on this receiver's sound (the tuned frequency is the pair's centre)">RTTY</button><button data-d="jtty" title="JTTY: what the spotter decodes on the JTTY dial near this frequency (from its own receiver, not this one)">JTTY</button>
+    <span class="seg" id="rx-dec" title="one decoder at a time: a click switches to it, a click on the lit one turns it off">
+      <button data-d="cw" title="CW: e04's DeepCW network, in this browser, on this receiver's sound">CW</button><button data-d="rtty" title="RTTY: DeepRTTY and WIFILT's decoder, in this browser, on this receiver's sound (the tuned frequency is the pair's centre)">RTTY</button><button data-d="jtty" title="JTTY: WSJT-X's receiver, in this browser, on this receiver's sound (USB, the tuned frequency as the dial)">JTTY</button>
     </span>
+    <button id="rx-fold" class="rx-fold" hidden title="fold the decoder's bar and text — it keeps decoding; the window gets smaller">▴</button>
     <span class="rx-lat"><span class="rx-lbl">Delay</span> <span id="rx-lat-total" class="rx-num">–</span></span>
     <span id="rx-state" class="rx-state">…</span>
   </section>

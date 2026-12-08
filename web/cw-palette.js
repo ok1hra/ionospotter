@@ -545,6 +545,11 @@ const CwPal = (() => {
     bandwidth: () => cfg().bandwidth,
     sound: () => cfg().sound,
     samples, tuned,
+    // where it listens, for a host that draws the strip's marks itself (Fast
+    // RX, whose own waterfall is finer than the strip): Hz off the frequency
+    // heard — the tone at 0, the bin decoded at `dec`; `bw` the passband
+    marks: () => (open ? { dec: (toneBin - TONE_BIN) * BIN_HZ, bw: cfg().bandwidth,
+                           on: toneBin === TONE_BIN && snrNow >= 10 } : null),
     clear: () => { if (el) clearText(); },             // a new frequency: an empty window
     // the end of its text (soft: not decided yet), for the waterfall's palette over another tab
     tail: (n = 400) => (open && el ? { name: 'CW · DeepCW', text: el.querySelector('.cw-body').textContent.slice(-n),

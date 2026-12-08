@@ -37,12 +37,21 @@ body.rx { margin: 0; min-height: 0; font-size: 13px; }
 .rx-spec canvas { width: 100%; display: block; background: var(--well); cursor: crosshair; }
 #rx-spec { height: 84px; }
 #rx-wf { height: 56px; image-rendering: pixelated; }
+/* the CW palette's marks over it (its own strip is not shown here) */
+.rx-wfbox { position: relative; }
+.rx-wfbox #rx-wf-ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; background: none; }
 
 /* two S-meters, an antenna each, and the phasing's numbers */
-.rx-meters { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
-.rx-smeter { flex: 1 1 240px; max-width: 270px; height: 46px; border: 1px solid var(--ln2); border-radius: 2px; background: #05080c; }
-.rx-ant { display: flex; gap: 8px; align-items: center; }
-.rx-vals { display: grid; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rx-meters { display: flex; flex-wrap: nowrap; gap: 6px 12px; align-items: center; }
+/* side by side for good (Dan, 2026-12-08: the phasor and its numbers jumped
+ * under the meter and back as the numbers' width changed): the numbers'
+ * column has a fixed width, its lines cut, the meter takes what is left */
+.rx-smeter { flex: 1 1 auto; min-width: 140px; max-width: 300px; height: 46px; border: 1px solid var(--ln2); border-radius: 2px; background: #05080c; }
+.rx-ant { display: flex; gap: 8px; align-items: center; flex: none; }
+.rx-vals { display: grid; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; width: 250px; }
+.rx-vals > div { overflow: hidden; text-overflow: ellipsis; }
+.rx-vals .rx-x { display: inline-block; max-width: 6em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+@media (max-width: 440px) { .rx-meters { flex-wrap: wrap; } }
 .rx-k { color: var(--mut); font-size: 11px; letter-spacing: .08em; }
 .rx-x { color: var(--faint); font-size: 11px; }
 .rx-v { color: var(--cq); font-weight: 700; }
@@ -65,4 +74,13 @@ body.rx { margin: 0; min-height: 0; font-size: 13px; }
 .rx-pals .rtty-pal, .rx-pals .ft8-pal { position: relative !important; left: auto !important; top: auto !important;
   width: auto !important; height: 210px !important; min-width: 0; min-height: 0; resize: none; box-shadow: none; z-index: 1; }
 .rx-pals .rp-head, .rx-pals .fp-head { cursor: default; }
+/* DeepCW's strip is Fast RX's own waterfall here: its marks are drawn there */
+.rx-pals .cw-strip { display: none; }
+.rx-pals .cw-pal { height: 160px !important; }
+/* folded: the palette keeps decoding, its bar and text out of sight and the
+ * popup as small as the rest (height 0, not display: none — the palettes'
+ * canvases keep their width) */
+.rx-pals.folded { height: 0; overflow: hidden; margin-top: -5px; }
+.rx-fold[hidden] { display: none; }
+.rx-fold.on { border-color: var(--hot) !important; color: var(--hot) !important; }
 @media (max-width: 480px) { .rx-freq { font-size: 24px; } }

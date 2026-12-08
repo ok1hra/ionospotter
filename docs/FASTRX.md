@@ -202,8 +202,14 @@ in the window. The decoder palettes are the waterfall's own (`cw-palette.js`,
 `rtty-palette.js`, `jtty-palette.js`), docked: `rx.js` gives them a `Wf`
 stand-in and, while CW or RTTY is open, the IQ as the waterfall's audio (a
 complex Butterworth 4 at ± 650 Hz, + 600 Hz, the real part, 12 → 8 kHz,
-a slow AGC) on the page's thread. JTTY is the server's (`/api/jtty`), the
-dial near the frequency; no browser JTTY decoder exists.
+a slow AGC) on the page's thread. JTTY decodes in the browser too (since
+0.14.0: WIFILT's port, USB audio, the tuned frequency as its dial). Since
+0.14.1 (Dan): one palette at a time — CW / RTTY / JTTY a switch; DeepCW's
+strip is not shown, its tone and decoded bin are drawn on the page's own
+waterfall (`CwPal.marks()`, `cwMarks` in rx.js — that waterfall is finer);
+▴ folds the open palette (height 0, it keeps decoding) and the popup
+shrinks; the phasor and its numbers stand beside the S-meter for good (a
+fixed-width column, no wrap).
 
 ### The delay seen on the page (hra3, 2026-12-08)
 

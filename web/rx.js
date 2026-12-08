@@ -10,8 +10,10 @@
 // rtty-palette.js, jtty-palette.js), docked under the meters: CW and RTTY
 // get this receiver's IQ as the waterfall's audio would bring it (8 kHz,
 // the tuned frequency at a 600 Hz tone — decFeed below, on the page's
-// thread, only while one is open); JTTY shows what the spotter decodes on
-// the dial near the frequency. `Wf` is what they ask the waterfall for.
+// thread, only while one is open); JTTY its USB audio, the tuned frequency
+// as the dial. One at a time (a switch); ▴ folds it out of sight while it
+// decodes. DeepCW's strip is not shown: its marks go on this page's own
+// waterfall (cwMarks). `Wf` is what they ask the waterfall for.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 
@@ -60,9 +62,10 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     if (keep.pitch) st.pitch = keep.pitch;
     if (keep.vol != null) st.vol = keep.vol;
     if (keep.ph && !q.get('hz')) st.ph = keep.ph;
+    st.fold = !!keep.fold;
   } catch (e) { /* none */ }
   const keep = () => {
-    try { localStorage.setItem('skfastrx', JSON.stringify({ pitch: st.pitch, vol: st.vol, ph: st.ph })); } catch (e) { /* private */ }
+    try { localStorage.setItem('skfastrx', JSON.stringify({ pitch: st.pitch, vol: st.vol, ph: st.ph, fold: st.fold })); } catch (e) { /* private */ }
   };
 
   // ---- the seat: the opener's (window.open copies sessionStorage) --------------
@@ -575,6 +578,28 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       const x = (f) => Math.round((f + span / 2) / span * w);
       g.fillRect(x(lo), 0, 1, 1); g.fillRect(x(hi), 0, 1, 1);
     }
+    cwMarks();
+  }
+  // The CW palette's strip, drawn here (Dan, 2026-12-08: DeepCW needs no
+  // waterfall of its own in Fast RX, this one is finer): its tone — the
+  // frequency heard, the 600 Hz of its audio — dashed yellow, the bin it
+  // decodes green at the top and bottom, its passband's edges.
+  function cwMarks() {
+    const o = $('#rx-wf-ov'), w = o.clientWidth, h = o.clientHeight;
+    if (o.width !== w || o.height !== h) { o.width = w; o.height = h; }
+    const g = o.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    const m = typeof CwPal !== 'undefined' && CwPal.marks ? CwPal.marks() : null;
+    if (!m) return;
+    const span = 12000, x = (f) => Math.round((f + span / 2) / span * w) + 0.5;
+    g.fillStyle = 'rgba(5,9,14,.45)';
+    g.fillRect(0, 0, Math.max(0, x(-m.bw / 2)), h);
+    g.fillRect(x(m.bw / 2), 0, Math.max(0, w - x(m.bw / 2)), h);
+    g.setLineDash([3, 3]); g.strokeStyle = '#ffc440'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x(0), 0); g.lineTo(x(0), h); g.stroke();
+    g.setLineDash([]); g.strokeStyle = '#39d98a'; g.lineWidth = 2;
+    const xd = x(m.dec);
+    g.beginPath(); g.moveTo(xd, 0); g.lineTo(xd, 7); g.moveTo(xd, h - 7); g.lineTo(xd, h); g.stroke();
   }
   setInterval(() => { if (st.rx !== null && fresh >= 480 && !document.hidden) { fresh = 0; drawSpec(); } }, 80);
   function clickTune(e) {
@@ -684,20 +709,40 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     }).catch(() => null);
   }
   function decUi() {
+    let any = false;
     for (const [k, P] of Object.entries(PALS)) {
       const b = document.querySelector(`#rx-dec [data-d="${k}"]`), p = P();
-      if (b) b.classList.toggle('on', !!(p && p.isOpen()));
+      const on = !!(p && p.isOpen());
+      any = any || on;
+      if (b) b.classList.toggle('on', on);
     }
+    // the fold: the palette's bar and text out of sight, still decoding
+    $('#rx-fold').hidden = !any;
+    $('#rx-fold').classList.toggle('on', st.fold);
+    $('#rx-fold').textContent = st.fold ? '▾' : '▴';
+    $('#rx-fold').title = st.fold ? 'show the decoder\'s bar and text again'
+      : 'fold the decoder\'s bar and text — it keeps decoding; the window gets smaller';
+    $('#tab-waterfall').classList.toggle('folded', any && st.fold);
+    cwMarks();
     // JTTY's dials come with status.json: fetched while it is open
     const j = PALS.jtty();
     if (j && j.isOpen() && !statusT) statusT = setInterval(loadStatus, 5000);
     if (!(j && j.isOpen()) && statusT) { clearInterval(statusT); statusT = 0; }
     fitWindow();
   }
+  // one decoder at a time (Dan, 2026-12-08): a switch, not three toggles —
+  // the one lit goes off, another one lit closes it first
   async function decToggle(k) {
     const p = PALS[k]();
     if (!p) return;
     if (p.isOpen()) { p.close(); decUi(); return; }
+    let wasJtty = false;
+    for (const [o, P] of Object.entries(PALS)) {
+      const q2 = P();
+      if (o !== k && q2 && q2.isOpen()) { if (o === 'jtty') wasJtty = true; q2.close(); }
+    }
+    // JTTY put the receiver in USB: CW and RTTY are heard in CW again
+    if (wasJtty && k !== 'jtty' && st.mode === 'usb') setModeTo('cw');
     if (k === 'jtty') {
       await loadStatus();                              // the dials, for the palette's list
       p.openHere(st.hz, bandOf(st.hz));                // decoded here, on this frequency as the dial
@@ -712,6 +757,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     const b = e.target.closest('button[data-d]');
     if (b) decToggle(b.dataset.d);
   });
+  $('#rx-fold').addEventListener('click', () => { st.fold = !st.fold; keep(); decUi(); });
 
   // the popup as tall as the page: a palette opened or closed grows or shrinks it
   let fitT = 0;
@@ -807,5 +853,5 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   });
   startAudio().catch(() => { /* not allowed yet: ▶, or the first click */ }).finally(listenBtn);
   fitWindow();
-  addEventListener('pagehide', () => { if (st.ws) st.ws.send('off'); });
+  addEventListener('pagehide', () => { if (st.ws && st.ws.readyState === 1) st.ws.send('off'); });
 })();
