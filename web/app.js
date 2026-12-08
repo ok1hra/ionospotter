@@ -2063,6 +2063,15 @@ async function renderPhase(force) {
       phaseH.at = Date.now();
     } catch (e) { phaseH.data = null; }
   }
+  // merged FT8/FT4 and JS8 counts over Statistics' range (kept: digi_hist.h)
+  const dkey = `${stats.hours}|${stats.end || 0}`;
+  if (phaseDigiOn() && (force || dkey !== phaseD.key || Date.now() - phaseD.at > 60000)) {
+    try {
+      phaseD.data = await getJSON(`api/phase_hist?digi=1&hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
+      phaseD.key = dkey;
+      phaseD.at = Date.now();
+    } catch (e) { phaseD.data = null; }
+  }
   drawPhase();
   phaseVerdict();
   phaseDigi();
@@ -2088,11 +2097,25 @@ function phaseDigiCells(d, noun) {
     + `<td title="only this antenna decoded ${fmt(d.only_b)} of them">${fmt(d.b)}</td>`
     + `<td class="l ${cls}">${say}</td>`;
 }
+// Merged decoding's counts, kept (GET /api/phase_hist?digi=1): a band's
+// FT8/FT4 or JS8 over Statistics' range — survives a restart; status.json's
+// div (counted since the start) only says which bands decode merged, and
+// stands in while the history has nothing for the band.
+const phaseD = { at: 0, key: '', data: null };
+function phaseDigiOn() {
+  const has = (m) => m && m.on && (m.rx || []).some((r) => r.div && r.div.mode === 'merged');
+  return !!status && (has(status.ft8) || has(status.js8));
+}
+function phaseDigiKept(band, mode) {
+  const b = phaseD.data && (phaseD.data.bands || []).find((x) => x.band === band);
+  return b && b[mode] ? b[mode] : null;
+}
 function phaseDigi() {
   const el = $('#phase-digi');
   if (!el) return;
   const f = status && status.ft8, rx = f && f.on ? (f.rx || []).filter((r) => r.div) : [];
   const j8 = status && status.js8, jrx = j8 && j8.on ? (j8.rx || []).filter((r) => r.div) : [];
+  const kept = (r, mode) => (r.div.mode === 'merged' && phaseDigiKept(r.band, mode)) || null;
   if (!rx.length && !jrx.length) { el.innerHTML = ''; return; }
   const sg = (x) => (x == null ? '—' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)}`);
   const merged = rx.some((r) => r.div.mode === 'merged') || jrx.length > 0;
@@ -2110,14 +2133,33 @@ function phaseDigi() {
       return `<tr><td class="l"><b>${esc(r.band)}</b></td>${merged ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td class="l flat">measured only</td>' : ''}`
         + `<td class="l">${dials}</td></tr>`;
     }
-    return `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(d, 'messages')}<td class="l">${dials}</td></tr>`;
+    return `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(kept(r, 'ft8') || d, 'messages')}<td class="l">${dials}</td></tr>`;
   }).join('');
   // JS8, merged: its frames the same way, and of those both antennas
   // decoded the decoder's SNR on B against A
-  const jrows = ladderOrder(jrx).map((r) => `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(r.div, 'frames')}`
-    + `<td class="l">${r.div.snr_ba_db == null ? '—' : `${sg(r.div.snr_ba_db)} dB`}</td></tr>`).join('');
-  const since = Math.min(...rx.concat(jrx).map((r) => r.div.since || Infinity));
-  const from = merged && isFinite(since) ? ` since ${new Date(since * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '';
+  const jrows = ladderOrder(jrx).map((r) => {
+    const d = kept(r, 'js8') || r.div;
+    return `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(d, 'frames')}`
+      + `<td class="l">${d.snr_ba_db == null ? '—' : `${sg(d.snr_ba_db)} dB`}</td></tr>`;
+  }).join('');
+  // the range in words (Statistics' own), and where the history begins later
+  // than the range: from when it counts
+  const utc = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
+  const hrs = stats.hours || 24;
+  const span = hrs < 48 ? `${fmt(hrs)} h` : `${fmt(hrs / 24)} days`;
+  let from = '';
+  if (merged && phaseD.data) {
+    const start = (phaseD.data.end || Date.now() / 1000) - hrs * 3600;
+    const firsts = [];
+    for (const r of rx) { const k = kept(r, 'ft8'); if (k && k.since) firsts.push(k.since); }
+    for (const r of jrx) { const k = kept(r, 'js8'); if (k && k.since) firsts.push(k.since); }
+    const first = firsts.length ? Math.min(...firsts) : 0;
+    from = ` over the last ${span}${stats.end ? ` to ${utc(stats.end)} UTC` : ''}`
+      + (first > start + 900 ? ` (kept since ${utc(first)} UTC)` : '');
+  } else if (merged) {
+    const since = Math.min(...rx.concat(jrx).map((r) => r.div.since || Infinity));
+    from = isFinite(since) ? ` since ${utc(since)} UTC` : '';
+  }
   const head = (what, unit, last) => `<tr><th class="l">${what}</th>${merged
     ? `<th title="the ${unit} all three were decoded in — only those are counted">${unit}</th>`
       + '<th title="what was decoded, each once: what goes out">merged</th>'

@@ -366,7 +366,10 @@ here; what was done and why is in git.
   modes' reference antenna of the window's channels
   (`skim_combiner_set_digi_ref`); `merged` — … and A and B are decoded
   beside the combination, a message once (`SkimFt8Decode.src`), counted by
-  who decoded it (status `ft8.rx[].div`, Statistics → Phasing, datalog
+  who decoded it (status `ft8.rx[].div` — since the start; Statistics →
+  Phasing reads the kept counts, `<state>/digi-<band>.bin` a minute × 7 d +
+  a quarter hour × 90 d, `digi_hist.c`, `GET /api/phase_hist?digi=1` over
+  Statistics' range, 2026-12-08, Dan: a restart emptied the table; datalog
   `digi`). Five pairs: combined 1285 messages, window 1294 (30 m 31 → 39),
   merged 1418 (+10 %) for 3× the FT8 decoders' CPU.
   `ionospotter-ft8-replay A.cf32 --b B.cf32 --digital …` runs a pair the
@@ -602,7 +605,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 63 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 64 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx` and `rx-dsp` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

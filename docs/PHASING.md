@@ -753,6 +753,18 @@ three decoded (status.json `js8.rx[].div`, FT8's fields and `snr_ba_db`;
 Statistics → Phasing, the JS8 table). While antenna B does not come, the
 periods are decoded from what came and not counted.
 
+**The counts are kept** (2026-12-08, Dan: yesterday's FT8 table was full,
+today's empty — status.json's `div` is counted from the start, and the
+service had restarted). Every cycle (FT8/FT4) and period (JS8) all three
+streams decoded goes into `<state>/digi-<band>.bin`
+(`src/headless/digi_hist.c`): a row a UTC minute for 7 days and a quarter
+hour for 90, FT8 + FT4 as one mode and JS8 as the other, its messages by
+who decoded them and B − A summed; a row written in place as each cycle
+adds to it. `GET /api/phase_hist?digi=1&hours=&end=` sums them over
+Statistics' range, status.json's fields; the page's tables read that (the
+`div` of status.json only says which bands decode merged, and stands in
+while a band has no history). Gate `digi-hist`.
+
 What it gives on JS8 is **not measured on air**: the eight recorded pairs
 hold one JS8 frame in 24 minutes — 40 m, G5NGL at −14 dB, a deep frame.
 Only antenna A decoded it; the combination did not, so `combined` gives 0

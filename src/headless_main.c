@@ -110,6 +110,7 @@
 #include "engine/pipeline.h"
 #include "engine/band_combine.h"
 #include "headless/phase_hist.h"
+#include "headless/digi_hist.h"
 #include "engine/rbn_feed.h"
 
 /* "Active decoder": a channel decoding running text, not noise. The decoders
@@ -206,6 +207,8 @@ typedef struct {
                                 * combination (ft8.h's SKIM_FT8_DIV_*)        */
   gboolean      js8_div;       /* … and JS8, decoded on all three (merged)    */
   SkimPhaseHist *phist;        /* main loop: what phasing gave, kept (phase_hist.h) */
+  SkimDigiHist  *dhist;        /* merged FT8/FT4 and JS8 cycles, kept (digi_hist.h;
+                                * the decoders' threads add)                     */
   /* the phasing panel's state, live (main loop): what Save writes */
   gint          ph_mode;
   double        ph_gain, ph_phase;
@@ -1551,6 +1554,46 @@ static char *web_phase_hist(GHashTable *q, SkimHdWebWho who, guint *st, const ch
   const guint hours = hs ? (guint)CLAMP(g_ascii_strtoull(hs, NULL, 10), 1, 2160) : 24;
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   const gint64 end = es && *es ? MIN((gint64)g_ascii_strtoll(es, NULL, 10), now) : now;
+  if (q && g_hash_table_lookup(q, "digi")) {
+    /* digi=1: merged decoding's FT8/FT4 and JS8 counts a band over the window
+     * (digi_hist.h) — the cycles all three streams decoded, their messages
+     * by who decoded them, as status.json's ft8/js8 rx[].div names them */
+    static const char *const MODE[SKIM_DIGI_HIST_NMODE] = { "ft8", "js8" };
+    GString *o = g_string_new("{\"hours\":");
+    g_string_append_printf(o, "%u,\"end\":%" G_GINT64_FORMAT ",\"bands\":[", hours, end);
+    gboolean first = TRUE;
+    for (guint i = 0; i < h->nb; i++) {
+      if (!h->band[i].dhist) { continue; }
+      SkimDigiHistSum sm[SKIM_DIGI_HIST_NMODE];
+      skim_digi_hist_window(h->band[i].dhist, end, hours, sm);
+      g_string_append_printf(o, "%s{\"band\":\"", first ? "" : ",");
+      skim_json_append(o, h->band[i].name);
+      g_string_append_c(o, '"');
+      for (guint m = 0; m < SKIM_DIGI_HIST_NMODE; m++) {
+        guint64 all = 0, by[3] = { 0 };
+        for (guint x = 1; x < 8; x++) {
+          all += sm[m].n[x];
+          for (guint y = 0; y < 3; y++) { if (x & (1u << y)) { by[y] += sm[m].n[x]; } }
+        }
+        g_string_append_printf(o, ",\"%s\":{\"cycles\":%" G_GUINT64_FORMAT ",\"all\":%" G_GUINT64_FORMAT
+                               ",\"sum\":%" G_GUINT64_FORMAT ",\"a\":%" G_GUINT64_FORMAT
+                               ",\"b\":%" G_GUINT64_FORMAT ",\"only_sum\":%" G_GUINT64_FORMAT
+                               ",\"only_a\":%" G_GUINT64_FORMAT ",\"only_b\":%" G_GUINT64_FORMAT
+                               ",\"since\":%" G_GINT64_FORMAT,
+                               MODE[m], sm[m].cycles, all, by[0], by[1], by[2], sm[m].n[1], sm[m].n[2],
+                               sm[m].n[4], sm[m].first_s);
+        if (sm[m].snr_n) {
+          g_string_append_printf(o, ",\"snr_ba_db\":%.2f}", sm[m].snr_ba_db);
+        } else {
+          g_string_append(o, ",\"snr_ba_db\":null}");
+        }
+      }
+      g_string_append_c(o, '}');
+      first = FALSE;
+    }
+    g_string_append(o, "]}");
+    return g_string_free(o, FALSE);
+  }
   if (q && g_hash_table_lookup(q, "verdict")) {
     /* verdict=1: every phased band's window as one number a series (the
      * measured gain over the better antenna, over A, over B …: Statistics
@@ -4832,6 +4875,8 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
       if (win[i].lo_hz == c->lo_hz && win[i].hi_hz == c->hi_hz) { ref = win[i].ref; }
     }
   }
+  /* merged: the cycle the three decoded, kept for Statistics → Phasing */
+  if (c->merged) { skim_digi_hist_add(b->dhist, SKIM_DIGI_HIST_FT8, c->start_ms, c->n, c->snr_ba_db, c->snr_n); }
   /* a line a cycle: merged decoding's when the three have decoded it */
   if ((!h->dlog && !h->spotdb) || c->merged != (b->ft8_div == SKIM_FT8_DIV_MERGED)) { return; }
   GString *o = g_string_new(NULL);
@@ -4866,7 +4911,10 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
  * window hold nothing, and those are not written. */
 static void js8_cycle(const SkimHdJs8Cycle *c, gpointer user) {
   Hd *h = user;
-  if (c->band >= h->nb || (!h->dlog && !h->spotdb)) { return; }
+  if (c->band >= h->nb) { return; }
+  /* every period the three decoded, empty ones too: kept for Statistics → Phasing */
+  skim_digi_hist_add(h->band[c->band].dhist, SKIM_DIGI_HIST_JS8, c->start_ms, c->n, c->snr_ba_db, c->snr_n);
+  if (!h->dlog && !h->spotdb) { return; }
   static const char *const WHO[8] = { "", "s", "a", "sa", "b", "sb", "ab", "sab" };
   guint all = 0;
   for (guint k = 1; k < 8; k++) { all += c->n[k]; }
@@ -6067,6 +6115,16 @@ int main(int argc, char **argv) {
     g_free(sw);
   }
 
+  /* merged decoding's counts a band, kept across restarts (digi_hist.h): open
+   * before the decoders that add to them */
+  if (c->phase_digital == SKIM_FT8_DIV_MERGED && c->source != SKIM_HD_SOURCE_HUB && (c->ft8 || c->js8)) {
+    char *ddir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    for (guint i = 0; i < h->nb; i++) {
+      if (c->band[i].phased) { h->band[i].dhist = skim_digi_hist_open(ddir, h->band[i].name); }
+    }
+    g_free(ddir);
+  }
+
   if (c->ft8 && c->source == SKIM_HD_SOURCE_HUB) {   /* [ft8]: before the web page reads it */
     g_message("ft8: off on a worker — its hub decodes FT8/FT4 from the same IQ");
   } else if (c->ft8) {
@@ -6408,6 +6466,7 @@ int main(int argc, char **argv) {
     g_clear_pointer(&h->band[i].pairs, skim_rtty_pairs_unref);
     skim_rec_free(h->band[i].rec);
     g_clear_pointer(&h->band[i].phist, skim_phase_hist_free);   /* the minute in hand */
+    g_clear_pointer(&h->band[i].dhist, skim_digi_hist_free);    /* after FT8 and JS8 */
     g_free(h->band[i].dl_grp);
     if (h->band[i].dl_guard) { g_array_unref(h->band[i].dl_guard); }
     BandComb *const bcs[2] = { &h->band[i].bcd, &h->band[i].bcw };

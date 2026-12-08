@@ -504,6 +504,15 @@ ionospotter_phase_hist_test = executable('ionospotter-phase-hist-test',
 )
 test('phase-hist', ionospotter_phase_hist_test, timeout : 60)
 
+# Merged decoding's FT8/FT4 and JS8 counts, kept: minute and quarter-hour
+# rows, a window, a reopen, a file of another layout (headless/digi_hist.h).
+ionospotter_digi_hist_test = executable('ionospotter-digi-hist-test',
+  ['src/digi_hist_test.c', 'src/headless/digi_hist.c'],
+  include_directories : include_directories('src'),
+  dependencies : engine_deps,
+)
+test('digi-hist', ionospotter_digi_hist_test, timeout : 60)
+
 # P0's tool: what phasing gives on a recorded pair (rp-spike pair or
 # [record]), the same code as the skimmer; gated on a synthetic pair.
 ionospotter_phase_bench = executable('ionospotter-phase-bench',
@@ -940,6 +949,7 @@ headless_sources = files(
   'src/headless/source_mock.c',     # … synthetic CW (the headless gate)
   'src/headless/stats.c',           # the 7-day per-minute history
   'src/headless/phase_hist.c',      # what phasing gave, kept (docs/PHASING.md)
+  'src/headless/digi_hist.c',       # merged FT8/FT4 and JS8 counts, kept
   'src/headless/update.c',          # [update]: a newer release swapped in
   'src/headless/minisign.c',        # … only if signed with a key built in
   'src/headless/switches.c',        # the SKIM_* switches a start runs with
