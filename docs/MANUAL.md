@@ -10,6 +10,8 @@ IonoSpotter is a multi-band spotter without a desktop GUI: a Red Pitaya streams 
 
 Open `http://<computer>:8074/` in any current browser. The page needs no internet connection: the map, fonts and scripts are built into the program. A new browser window always starts on **Status**; a reload keeps the tab you were on.
 
+When IonoSpotter comes back as a new version (an update, a restart with another build), an open page reloads itself, so it never runs old scripts against a new program. It waits while something is in progress — unsaved changes in Settings, an open dialog or the tour, the sound playing, the cursor in a text field — and a bar at the top says a new version runs and offers **Reload**; once that is over it reloads by itself (unsaved Settings only by the button, as reloading drops them).
+
 ### Who sees what
 
 The page shows itself differently to three kinds of visitors.
@@ -56,6 +58,7 @@ The machine readings (CPU, lost) are shown only at home and to the manager — e
 - **Status** — what the station hears now: the map, the bands and the DX cluster.
 - **Statistics** — history: spots, decoders, CPU, losses, the Red Pitaya, phasing, the spot database, visitors.
 - **Waterfall** — one band live, with sound and decoders in the browser.
+- **Fast RX ↗** — one of the board's fast receivers in a window of its own, heard with little delay (see *Fast RX: a receiver of its own* under Waterfall). Shown only where the board runs the bitstream with them and this address may use them.
 - **?** — a guided tour of the tab you are on. The page dims around one part at a time and a card says what it is; *Got it — next*, *Back*, *End the tour* or Esc.
 - **Manager** — the manager's sign-in (only for addresses that may manage); once signed in, **Settings** and **Log** join the menu.
 - **About** — who made IonoSpotter and on whose decoders it runs, with every licence.
@@ -148,7 +151,7 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 | Column | Meaning |
 | --- | --- |
 | UTC, kHz | When and where the station was heard |
-| 🔊 | Listen: opens the Waterfall tuned to the spot (on a digital spot, that mode's palette) |
+| 🔊 ⚡ | Listen: 🔊 opens the Waterfall tuned to the spot (on a digital spot, that mode's palette); ⚡ beside a CW or RTTY spot opens it in Fast RX (only where the fast receivers are offered) |
 | DX | The call. Italic with ·DE = heard *not* calling CQ (see below). The wheel icon after it = its VOACAP wheel |
 | km | Distance, with an arrow for the bearing |
 | From | Which spotter heard it (the station itself, or a worker or peer) |
@@ -222,7 +225,9 @@ Where the Red Pitaya runs the fast variant of IonoSpotter's bitstream, **Fast RX
 - **The meters**: each antenna's SNR in the passband and the combination's, what phasing gives (or, with the null, how much it took away), and the weight as an arrow.
 - **Delay** adds up the parts: the board, the network, the buffer (as short as your link allows), the filter and what your browser says its sound card adds.
 
-There are four; a fifth window is told they are all taken. Who may use them is set in Settings → Receiver → Fast receivers. Opened as http:// on a LAN address the browser does not allow the low-delay audio thread, and the page says so: https:// or localhost is quicker by about 11 ms.
+There are four; a fifth window is told they are all taken. Who may use them is set in Settings → Receiver → Fast receivers. A receiver nobody listens to is off on the board. Opened as http:// on a LAN address the browser does not allow the low-delay audio thread, and the page says so: https:// or localhost is quicker by about 11 ms.
+
+**Switching them on** (the manager): Settings → Receiver → Stream → *IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX*, then **Install the agent** in the Red Pitaya tile below it, then **Save**. The board then has 16 band slots instead of 24 (a phased band takes two of them); Save refuses bands that would need more, and a fast receiver never takes a band's slot. During the install the board restarts its stream, so the page shows *receiver offline* for about a minute. *IonoSpotter's own bitstream* (24 slots) puts the plain variant back the same way.
 
 ### The decoder palettes
 
@@ -349,7 +354,7 @@ A new station (no callsign yet) opens the guide by itself; later it is the guide
 | Tab | Tiles | What you set there |
 | --- | --- | --- |
 | Station | Station · Antennas · The page | Call, locator, the telnet address shown in the header; the names of IN1 and IN2 (≤ 24 characters, shown wherever phasing is); the page's picture (upload, at once) and its words |
-| Receiver | Source · Stream and rate · Red Pitaya | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; stream (P1 or SKRS), rate, clock ppm (with a measurement against the RBN), inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored) |
+| Receiver | Source · Stream and rate · Red Pitaya · Fast receivers | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; stream (Pavel Demin's P1, IonoSpotter's own bitstream with 24 slots, or with 16 slots + 4 fast receivers), rate, clock ppm (with a measurement against the RBN), inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored); whether the fast receivers are on the page and who may tune one (the home network and the manager, the manager only, or every visitor who may watch the waterfall) |
 | Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
 | Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW recommended, v3.1, v4) and its extractor preset (fast / balanced / strict), threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
 | Spots out | Where the spots go · Telnet feed · Link · RBN · Spot archive · Filters | A matrix of mode × destination (telnet, RBN Aggregator port, PSK Reporter, WSPRnet, archive); the telnet port; the link to another web application; the RBN Aggregator port and delay; the archive directory; the callsign filter, **Bad calls** (prefixes, calls or country names) and **Good calls** (added to MASTER.SCP, file upload) |
@@ -364,7 +369,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Station](manual/set-station.png)
 
-**Receiver** — the source and host, the stream and rate, the clock with *Measure against the RBN*, and the Red Pitaya: its diagram (antennas, the 24 slots coloured by band, Φ joining a phased band's pair, the IPs and who takes them), **Connect**, **Reinstall the agent + IonoSpotter's own bitstream**, **Uninstall**, and the inputs left for another client on IP B.
+**Receiver** — the source and host, the stream and rate, the clock with *Measure against the RBN*, the Red Pitaya: its diagram (antennas, the slots coloured by band — 24, or 16 with the fast receivers — Φ joining a phased band's pair, the IPs and who takes them), **Connect**, **Reinstall the agent + IonoSpotter's own bitstream**, **Uninstall**, and the inputs left for another client on IP B; and the fast receivers (on or off, who may tune one).
 
 ![Settings → Receiver](manual/set-receiver.png)
 
@@ -428,6 +433,10 @@ When the manager enables it (Settings → Spots out → Link), the page can exch
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | The header says *helping a hub* and the page shows other bands than the ones you set | The Red Pitaya was busy and a hub on the LAN offered bands: this PC joined it as a helper (see *Several PCs on one Red Pitaya* under Settings) | Nothing, if that is what you want. Otherwise untick *help a hub by itself* (Settings → System → Other spotters) |
+| No *Fast RX ↗* in the menu and no ⚡ in the DX cluster | The board does not run the bitstream with the fast receivers, they are switched off, or this address may not use them | The manager: Settings → Receiver → Stream and Fast receivers (see *Fast RX* under Waterfall) |
+| Fast RX says *every fast receiver is taken* | All four are in use in other windows | It tries again by itself every few seconds; close a Fast RX window you no longer need |
+| Fast RX says *this page is not a secure context* | The page was opened as http:// on a LAN address, so its sound runs on the page's own thread | Open it as https:// or on localhost: about 11 ms less |
+| A bar *IonoSpotter now runs v…* at the top | A new version runs and the page waits for you to finish | **Reload**, or just carry on: it reloads by itself once you are done |
 | A card *The receiver is offline* over the page | The Red Pitaya is busy (another program streams from it), silent, the stream was lost, or the program is still searching; the card says which and since when | Nothing: the program retries every minute and the card goes by itself. *show the page anyway* hides it meanwhile |
 | The map and the cluster are empty | A filter hides everything | **clear all** under the bands' legend; check the chips |
 | No sound on the Waterfall | Browsers start sound only after a click | Click the speaker or a signal once |
