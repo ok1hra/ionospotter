@@ -1071,6 +1071,12 @@ char *skim_hd_rp_status_block(SkimHdRp *rp) {
     kv_str(o, "watchdog", v[0] ? v : NULL, TRUE);
     jraw(st, top_end, "bitstream", v, sizeof(v));
     kv_str(o, "bitstream", v[0] ? v : NULL, TRUE);
+    {                                                   /* its version: the "fpga" object's own */
+      const char *fo = g_strstr_len(st, top_end - st, "\"fpga\":{");
+      v[0] = 0;
+      if (fo) { jraw(fo, top_end, "version", v, sizeof(v)); }
+      kv_str(o, "bit_version", v[0] ? v : NULL, TRUE);
+    }
     static const char *fk[] = { "slots", "peak_in1", "peak_in2", "clips" };
     for (guint i = 0; i < G_N_ELEMENTS(fk); i++) {
       jraw(st, top_end, fk[i], v, sizeof(v));

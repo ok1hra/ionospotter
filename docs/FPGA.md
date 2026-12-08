@@ -316,6 +316,12 @@ agent's slot off: no DSP, no DMA, no datagram); `[thermal] fpga_limit_c`
 (82 °C) runs the thermal guard a second time on the board's own reading.
 The Zynq's commercial grade is specified to 85 °C junction.
 
+The fast variant (16 slots + 4 Fast RX) ran 4–7 °C hotter than this
+bitstream with the same bands (hra3, 2026-12-08): its half-bands worked on
+all four receivers' streams whether anyone listened or not. Since then a
+fast receiver that is off costs nothing there either (FASTRX.md, "Off is
+off").
+
 ## Steps
 
 | | what | done when |

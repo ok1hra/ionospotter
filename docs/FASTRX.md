@@ -127,6 +127,29 @@ works on the RF-inverted samples, so the agent writes conj(c).
 15 kHz 129 dB down, a null 136 dB deep, the weights only after an apply;
 `skr_pack_tb` unchanged.
 
+**Off is off** (Dan, 2026-12-08: "fast rx má být vypnutý, pokud se
+nepoužívá … pokud se použije jeden, má se v FPGA zapnout jen jeden"). Live
+on hra3 the fast variant, with the same 8 bands × 2 slots as the 24-slot
+one, ran the FPGA at 80 → 84 °C against 76–77 the day before at the same
+hours, and the FPGA guard paused 30 m and 17 m. A receiver that was off
+already had its DDS in reset and its mixers fed 0, and the sequencer
+skipped it — but the two half-bands took every vector of all 16 streams
+into their delay lines and computed all 16 every round, with or without a
+receiver on (14 880 writes and reads in 0.83 ms with none on, in the
+testbench). Since then (`skr_fast.v`): a stream of a receiver that is off
+is never written (`smask`), a round passes it over in a clock without a
+read (`rmask`, latched at the round's start; `out_last` with the last
+stream computed, `rlast`), and with none on no vector starts a round — the
+block's BRAMs and multipliers stand. One receiver on = its four streams.
+The testbench checks it: none on — no write, read or word for 40 vectors;
+no write or read of a receiver that is off (a round under way when `en`
+changes finishes with its mask); receiver 1 alone after 0 and 2. The fast variant
+reports version 0.7 (sts 1; the 24-slot one stays 0.6), the agent's status
+carries it (`fpga.version` → /api/redpitaya `bit_version`), and Statistics
+→ Red Pitaya marks a fast 0.6 "old — reinstall". Whether the board's
+temperature comes back to the 24-slot bitstream's is to be measured on the
+air.
+
 ## The agent's weights (rp/agent/ionospotter-rp.c, "Fast RX")
 
 Every 50 ms: the new frames of A, B, y (256-point FFT, 47 Hz bins, Hann,

@@ -41,7 +41,10 @@ if {![info exists NFAST]} {
   set NFAST [expr {[info exists ::env(SKR_FAST)] ? $::env(SKR_FAST) : 0}]
 }
 set VERSION_MAJOR 0
-set VERSION_MINOR 6
+# 0.7 (the fast variant only, 2026-12-08): a fast receiver that is off costs
+# nothing — skr_fast's half-bands skip it (FASTRX.md "Off is off"); the page
+# asks for a reinstall while the board reports a fast 0.6
+set VERSION_MINOR [expr {$NFAST > 0 ? 7 : 6}]
 
 if {$N % 4 != 0} { error "N must be a multiple of 4 (8 channels a shared CIC)" }
 if {$NFAST % 2 != 0 || $NFAST > 4} { error "NFAST: 0, 2 or 4" }

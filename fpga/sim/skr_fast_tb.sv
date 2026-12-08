@@ -10,7 +10,10 @@
 // vector numbers, only the receivers that are on, the passband's gain
 // (A at unity), the stopband (15 kHz ≥ 80 dB down), the combination
 // (a null ≥ 60 dB deep with ca = 1, cb = −e^{−j70°}), the weights taken
-// only after an apply. Ends with "PASS" or "FAIL: …".
+// only after an apply; and off is off (Dan, 2026-12-08): with none on the
+// half-bands neither write nor read and no word comes out, a receiver that
+// is off is never written or read, one receiver alone works by itself.
+// Ends with "PASS" or "FAIL: …".
 module skr_fast_tb;
 
   localparam integer NF = 4;
@@ -171,9 +174,33 @@ module skr_fast_tb;
     end
   endfunction
 
-  real a0, y0, null_db, alias_db;
-  integer m0;
+  // activity inside: writes into the delay lines and reads of them (each
+  // half-band's issue stage), in all and of receivers that are off
+  // (a round under way when en changes finishes with the mask it started
+  // with: 6 vectors after a change are not counted)
+  integer act = 0, leak = 0, quiet = 0;
+  reg [NF-1:0] en_was = 0;
+  always @(posedge aclk)
+    if(aresetn)
+    begin
+      if(en != en_was) quiet = 6 * VEC;
+      else if(quiet) quiet = quiet - 1;
+      en_was = en;
+      if(dut.in_we) begin act = act + 1; if(!quiet && !en[dut.in_idx / 4]) leak = leak + 1; end
+      if(dut.hb1.v0) begin act = act + 1; if(!quiet && !en[dut.hb1.s0 / 4]) leak = leak + 1; end
+      if(dut.hb2.v0) begin act = act + 1; if(!quiet && !en[dut.hb2.s0 / 4]) leak = leak + 1; end
+      if(dut.h1_valid && !quiet && !en[dut.h1_idx / 4]) leak = leak + 1;
+    end
+
+  real a0, y0, null_db, alias_db, a1;
+  integer m0, idle_act, idle_words, w0, n0, n2;
   initial begin
+    // nothing on: 40 vectors (0.83 ms) without a write, a read or a word
+    wait(aresetn);
+    repeat (40 * VEC) @(posedge aclk);
+    idle_act = act; idle_words = words;
+    if(idle_act != 0) fail($sformatf("none on: %0d writes/reads in the half-bands", idle_act));
+    if(idle_words != 0) fail($sformatf("none on: %0d words out", idle_words));
     // receivers 0 and 2 on, 0 with y = A; 1 and 3 off
     set_w(0, 1.0, 0.0, 0.0, 0.0);
     set_w(2, 1.0, 0.0, 0.0, 0.0);
@@ -197,9 +224,19 @@ module skr_fast_tb;
     wait(ny[0][2] >= m0 + 300);
     null_db = tone_db(0, 2, 700.0, m0 + 20, 256) - y0;
     if(null_db > -60.0) fail($sformatf("the null only %.1f dB deep", null_db));
+    // receiver 1 alone (on while 0 and 2 go off): its words come, theirs stop
+    n0 = ny[0][2]; n2 = ny[2][2];
+    set_w(1, 1.0, 0.0, 0.0, 0.0);
+    en = 4'b0010;
+    wait(ny[1][2] >= 300);
+    if(ny[0][2] > n0 + 2 || ny[2][2] > n2 + 2) fail("receivers 0 and 2 still sending once off");
+    a1 = tone_db(1, 0, 700.0, 20, 256);                    // no signal on receiver 1's inputs
+    if(a1 > -100.0) fail($sformatf("receiver 1 hears %.1f dB on silent inputs (another's data?)", a1));
+    if(leak) fail($sformatf("%0d writes/reads of a receiver that was off", leak));
     if(bad_tag) fail($sformatf("%0d words with a bad tag", bad_tag));
     if(bad_vc) fail($sformatf("%0d vector numbers out of step", bad_vc));
-    $display("A %.2f dB, y/A %.3f dB, 15 kHz %.1f dB, null %.1f dB, %0d words", a0, y0 - a0, alias_db, null_db, words);
+    $display("A %.2f dB, y/A %.3f dB, 15 kHz %.1f dB, null %.1f dB, %0d words; idle %0d, leaks %0d, rx1 alone %.1f dB",
+             a0, y0 - a0, alias_db, null_db, words, idle_act, leak, a1);
     if(fails == 0) $display("PASS");
     $finish;
   end

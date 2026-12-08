@@ -16,6 +16,11 @@
 //     (24-bit big-endian, as the slots' words: RF-inverted).
 // The samples come in at the stage's unity-gain window (bits LSB+23:LSB,
 // saturated), as the packer takes them.
+//
+// Off is off (Dan, 2026-12-08): a receiver that is off writes nothing into
+// the half-bands' delay lines and is skipped in their rounds, and with none
+// on the block does nothing at all — no vector starts a round, the BRAMs and
+// multipliers stand. One receiver on = its four streams only.
 module skr_fast #
 (
   parameter integer NF = 4,
@@ -52,15 +57,22 @@ module skr_fast #
   wire [CH_W:0] rel = {1'b0, t3_tuser} - CH_BASE;
   wire in_ours = t3_tvalid & (t3_tuser >= CH_BASE) & (t3_tuser < CH_BASE + NS);
 
+  // the streams of the receivers that are on (4r … 4r + 3 = en[r])
+  wire [NS-1:0] smask;
+  genvar g;
+  generate for(g = 0; g < NS; g = g + 1) begin : sm
+    assign smask[g] = en[g / 4];
+  end endgenerate
+
   reg in_we, in_last;
   reg [SW-1:0] in_idx;
   reg signed [23:0] in_data;
   always @(posedge aclk)
   begin
-    in_we <= in_ours & aresetn;
+    in_we <= in_ours & aresetn & smask[rel[SW-1:0]];
     in_idx <= rel[SW-1:0];
     in_data <= win;
-    in_last <= in_ours & aresetn & (rel[SW-1:0] == NS - 1);
+    in_last <= in_ours & aresetn & (rel[SW-1:0] == NS - 1) & (|en);
   end
 
   // ---- the two half-bands ----
@@ -70,12 +82,12 @@ module skr_fast #
   wire signed [23:0] h1_data, h2_data;
 
   skr_fast_hb #(.NS(NS), .SW(SW), .DL(5), .WHICH(1), .TAPS(19)) hb1 (
-    .aclk(aclk), .aresetn(aresetn),
+    .aclk(aclk), .aresetn(aresetn), .smask(smask),
     .in_we(in_we), .in_idx(in_idx), .in_data(in_data), .in_last(in_last),
     .out_valid(h1_valid), .out_idx(h1_idx), .out_data(h1_data), .out_last(h1_last));
 
   skr_fast_hb #(.NS(NS), .SW(SW), .DL(6), .WHICH(2), .TAPS(51)) hb2 (
-    .aclk(aclk), .aresetn(aresetn),
+    .aclk(aclk), .aresetn(aresetn), .smask(smask),
     .in_we(h1_valid), .in_idx(h1_idx), .in_data(h1_data), .in_last(h1_last),
     .out_valid(h2_valid), .out_idx(h2_idx), .out_data(h2_data), .out_last(h2_last));
 
@@ -262,8 +274,9 @@ endmodule
 
 // One time-shared half-band ÷2 for NS streams: each vector (NS samples,
 // in_last on its last) goes into the streams' delay lines; every second
-// vector all NS outputs are computed, one tap a clock (out_last on the
-// last stream's).
+// vector the outputs of the streams in smask (latched at the round's start)
+// are computed, one tap a clock — a stream not in it is passed over in one
+// clock without a read — and out_last comes with the last one computed.
 module skr_fast_hb #
 (
   parameter integer NS = 16,
@@ -275,6 +288,7 @@ module skr_fast_hb #
 (
   input  wire              aclk,
   input  wire              aresetn,
+  input  wire [NS-1:0]     smask,
   input  wire              in_we,
   input  wire [SW-1:0]     in_idx,
   input  wire signed [23:0] in_data,
@@ -291,6 +305,15 @@ module skr_fast_hb #
   reg phase, busy;
   reg [SW-1:0] s;
   reg [7:0] k;
+  reg [NS-1:0] rmask;                     // this round's streams
+  reg [SW-1:0] rlast;                     // … the last of them
+  reg [SW-1:0] mlast;
+  integer q;
+  always @(*)
+  begin
+    mlast = {SW{1'b0}};
+    for(q = 0; q < NS; q = q + 1) if(smask[q]) mlast = q;
+  end
 
   // the pipeline: address → read + coefficient → product → accumulate
   reg [SW+DL-1:0] a0;
@@ -340,17 +363,24 @@ module skr_fast_hb #
       begin
         wpos <= wpos + 1'b1;
         phase <= ~phase;
-        if(phase)
+        if(phase && |smask)
         begin
           base <= wpos;                    // the newest sample of every stream
           busy <= 1'b1;
           s <= {SW{1'b0}};
           k <= 8'd0;
+          rmask <= smask;
+          rlast <= mlast;
         end
       end
-      // issue
-      v0 <= busy;
-      if(busy)
+      // issue (a stream not in this round: passed over, nothing read)
+      v0 <= busy & rmask[s];
+      if(busy & ~rmask[s])
+      begin
+        if(s == NS - 1) busy <= 1'b0;
+        s <= s + 1'b1;
+      end
+      else if(busy)
       begin
         a0 <= {s, base - k[DL-1:0]};
         s0 <= s;
@@ -382,7 +412,7 @@ module skr_fast_hb #
       v4 <= v3;
       s4 <= s3;
       out_valid <= v4;
-      out_last <= v4 & (s4 == NS - 1);
+      out_last <= v4 & (s4 == rlast);
       if(v4)
       begin
         out_idx <= s4;

@@ -5459,7 +5459,12 @@ function renderRp(x, g) {
         `IonoSpotter's own bitstream: the input's peak over the last 5 ms${when ? `; it last clipped ${when} (the newest bucket of the range with a clipped 5-ms window — the chart below has them)` : ''}` +
         `${sticky ? '; the board saw a full-scale sample since its last sync' : ''} (a null needs both inputs unclipped)`);
     }
-    tile('bitstream', `decoder · ${r.slots || 24} slots${r.bitstream === 'skrf-fast' ? ' + 4 fast RX' : ''}`, 'docs/FPGA.md');
+    // the fast variant before 0.7 computed its fast receivers while nobody
+    // listened (FASTRX.md "Off is off"): hotter — a reinstall puts 0.7 on
+    const oldFast = r.bitstream === 'skrf-fast' && r.bit_version && Number(r.bit_version.split('.')[1]) < 7 && r.bit_version.startsWith('0.');
+    tile('bitstream', `decoder${r.bit_version ? ` ${esc(r.bit_version)}` : ''} · ${r.slots || 24} slots${r.bitstream === 'skrf-fast' ? ' + 4 fast RX' : ''}` +
+      (oldFast ? '<br><small class="temp hot">old — reinstall</small>' : ''),
+      oldFast ? 'this fast bitstream computes its fast receivers even while nobody listens, so the board runs hotter: Settings → Receiver → Red Pitaya → Reinstall the agent + IonoSpotter\'s own bitstream with the fast receivers (docs/FASTRX.md)' : 'docs/FPGA.md');
   }
   const rb = status && status.rp_bands;
   if (rb && rb.length) {

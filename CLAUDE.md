@@ -460,7 +460,13 @@ here; what was done and why is in git.
   8 kHz feed at a 600 Hz tone). The 100-ms stall every 10 s was
   `rp_manage`'s ssh forked by GSubprocess: it runs by clone(CLONE_VFORK)
   now (`skim_hd_spawn_run`, helper_run.c) — never start a program from
-  the big process with GSubprocess's fork on a timer.
+  the big process with GSubprocess's fork on a timer. **Off is off** (Dan,
+  2026-12-08): the fast variant ran 4–7 °C hotter than the 24-slot one on
+  the same bands — its half-bands computed all 16 streams with nobody
+  listening; since bitstream 0.7 (`skr_fast.v` `smask`/`rmask`/`rlast`,
+  testbench: none on = no write, read or word) a receiver that is off is
+  never written or read and none on = the block stands; a fast 0.6 on the
+  board shows "old — reinstall" (`bit_version`).
 - **The extractor's calls in the palettes** (0.14.0, 2026-12-08, Dan):
   `web/spotcalls.js` (`SkCalls`) — /api/spots of 30 min by mode, every
   10 s only while a CW/RTTY/JTTY palette is open; a word that is a spotted
