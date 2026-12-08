@@ -227,7 +227,7 @@ Where the Red Pitaya runs the fast variant of IonoSpotter's bitstream, **Fast RX
 
 There are four; a fifth window is told they are all taken. Who may use them is set in Settings → Receiver → Fast receivers. A receiver nobody listens to is off on the board. Opened as http:// on a LAN address the browser does not allow the low-delay audio thread, and the page says so: https:// or localhost is quicker by about 11 ms.
 
-**Switching them on** (the manager): Settings → Receiver → Stream → *IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX*, then **Install the agent** in the Red Pitaya tile below it, then **Save**. The board then has 16 band slots instead of 24 (a phased band takes two of them); Save refuses bands that would need more, and a fast receiver never takes a band's slot. During the install the board restarts its stream, so the page shows *receiver offline* for about a minute. *IonoSpotter's own bitstream* (24 slots) puts the plain variant back the same way.
+**Switching them on** (the manager): Settings → Receiver → Stream → *IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX*, then in the Red Pitaya tile below it **Reinstall the agent + IonoSpotter's own bitstream with the fast receivers** (**Connect** first only if the tile says *not connected*), then **Save**. Stream alone changes nothing on the board: until the button is pressed the tile says the board still runs the other bitstream. The board then has 16 band slots instead of 24 (a phased band takes two of them); Save refuses bands that would need more, and a fast receiver never takes a band's slot. During the install the board restarts its stream, so the page shows *receiver offline* for about a minute. *IonoSpotter's own bitstream* (24 slots) puts the plain variant back the same way.
 
 ### The decoder palettes
 
@@ -369,7 +369,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Station](manual/set-station.png)
 
-**Receiver** — the source and host, the stream and rate, the clock with *Measure against the RBN*, the Red Pitaya: its diagram (antennas, the slots coloured by band — 24, or 16 with the fast receivers — Φ joining a phased band's pair, the IPs and who takes them), **Connect**, **Reinstall the agent + IonoSpotter's own bitstream**, **Uninstall**, and the inputs left for another client on IP B; and the fast receivers (on or off, who may tune one).
+**Receiver** — the source and host, the stream and rate, the clock with *Measure against the RBN*, the Red Pitaya: its diagram (antennas, the slots coloured by band — 24, or 16 with the fast receivers — Φ joining a phased band's pair, the IPs and who takes them), **Connect**, **Reinstall the agent + IonoSpotter's own bitstream**, **Uninstall**, and the inputs for another program (CW Skimmer Server …) on an IP IonoSpotter leaves free — on IonoSpotter's own bitstream that is counted from the slots: 24 slots leave IP B free up to 16 slots used (IP A too up to 8), the fast variant's 16 leave IP B free up to 8; and the fast receivers (on or off, who may tune one).
 
 ![Settings → Receiver](manual/set-receiver.png)
 

@@ -4192,7 +4192,7 @@ const saveLines = (v) => new Map(String(v || '').split('\n').filter(Boolean).map
 function saveChanges(body) {
   const f = $('#settings'), now = saveSnap(body), was = saveBase || new Map();
   const by = {}, add = (pane, k, a, b) => { (by[pane] = by[pane] || []).push({ k, a, b }); };
-  const side = (m) => { const rp = (m.get('radio.type') || 'hpsdr-p1') === 'hpsdr-p1', p1 = rp && m.get('rp.stream') !== 'skrs'; return { rp, p1, split: p1 && m.get('rp.mode') === 'extended' }; };
+  const side = (m) => { const rp = (m.get('radio.type') || 'hpsdr-p1') === 'hpsdr-p1', p1 = rp && !/^skrs(-fast)?$/.test(m.get('rp.stream') || ''); return { rp, p1, split: p1 && m.get('rp.mode') === 'extended' }; };
   // the bands' table: a band on or off in a line, else what differs
   const bt = saveTab('bands'), b0 = saveLines(was.get('bands')), b1 = saveLines(now.get('bands')), s0 = side(was), s1 = side(now);
   for (const name of new Set([...b1.keys(), ...b0.keys()])) {
@@ -5246,6 +5246,20 @@ function rpDiagram() {
 }
 // the bitstream Stream asks for: Pavel Demin's, IonoSpotter's own, its fast variant
 const rpBitWant = () => (fastOn() ? 'ionospotter-fast' : skrsOn() ? 'ionospotter' : 'stock');
+const rpBitName = (x) => (x === 'ionospotter-fast' ? 'IonoSpotter\'s own bitstream with the fast receivers'
+  : x === 'ionospotter' ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s original bitstream');
+// The IPs another program (CW Skimmer Server …) may stream from. P1: an IP no
+// band of ours is on. IonoSpotter's own bitstream: the agent gives SKRS the
+// slots 16 … first, then IP A's eight (unless another client streams there),
+// then IP B's (ionospotter-rp.c skrs_start_locked) — the bands' IP column
+// means nothing there, so count the slots (Dan, 2026-12-08: IP B was offered
+// with every slot taken).
+function rpFreeIps(list) {
+  if (!skrsOn()) return ['a', 'b'].filter((ip) => !list.some((x) => (x.ip === 'b' ? 'b' : 'a') === ip));
+  const need = list.reduce((n, b) => n + (b.ip === 'ab' || b.input === 12 ? 2 : 1), 0);
+  const spill = Math.max(0, need - (slotsMax() - 16));
+  return spill > 8 ? [] : spill > 0 ? ['b'] : ['a', 'b'];
+}
 
 function rpRender() {
   const d = rp.d;
@@ -5262,11 +5276,10 @@ function rpRender() {
   stEl.classList.toggle('bad', !busy && !!d.error);
   // the bitstream the Stream above asks for, and what the board runs now
   const want = rpBitWant(), has = /^ionospotter(-fast)?$/.test(b.fpga || '') ? b.fpga : 'stock';
-  const bsName = (x) => (x === 'ionospotter-fast' ? 'IonoSpotter\'s own bitstream with the fast receivers'
-    : x === 'ionospotter' ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s original bitstream');
   const mismatch = !busy && d.connected && b.installed && want !== has;
   stEl.textContent = busy ? `${d.job}: ${d.step || '…'}` : d.error ||
-    (mismatch ? `the board runs ${bsName(has)}, Stream above asks for ${bsName(want)} — Install the agent puts it there`
+    (mismatch ? `connected · the board still runs ${rpBitName(has)}; Stream above asks for ${rpBitName(want)}. ` +
+      `Press “Reinstall the agent + ${rpBitName(want)}” below, then Save.`
       : d.connected ? 'connected' : '');
   stEl.classList.toggle('warn', mismatch && !d.error);
   const may = cfg.data && cfg.data.may_change;
@@ -5280,16 +5293,16 @@ function rpRender() {
   $('#rp-install').disabled = !may || busy || !d.connected || !supported || !d.agent_file;
   $('#rp-install').title = !d.agent_file ? 'this build carries no Red Pitaya agent'
     : !supported && d.connected ? 'only a STEMlab 122.88-16 SDR on Pavel Demin\'s image' : 'IonoSpotter\'s agent in place of Pavel Demin\'s two servers (his start.sh kept)';
-  $('#rp-install').textContent = `${b.installed ? 'Reinstall' : 'Install'} the agent + ${want === 'ionospotter' ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s bitstream'}`;
-  if (want === 'ionospotter' && !d.bit_file) {
+  $('#rp-install').textContent = `${b.installed ? 'Reinstall' : 'Install'} the agent + ${rpBitName(want)}`;
+  if ((want === 'ionospotter' && !d.bit_file) || (want === 'ionospotter-fast' && !d.bit_fast_file)) {
     $('#rp-install').disabled = true;
-    $('#rp-install').title = 'this build does not carry IonoSpotter\'s own bitstream';
+    $('#rp-install').title = `this build does not carry ${rpBitName(want)}`;
   }
   $('#rp-uninstall').disabled = !may || busy || !d.connected || !b.backup;
   $('.rp-take').classList.toggle('hi', /another client/.test(d.error || ''));
   // inputs for another client: on an IP this skimmer takes no band from
   const list = cfg.data ? readBands().filter((x) => x.on) : [];
-  const free = ['a', 'b'].filter((ip) => !list.some((x) => (x.ip === 'b' ? 'b' : 'a') === ip));
+  const free = rpFreeIps(list);
   const ext = $('#rp-ext');
   ext.hidden = !(b.installed && d.connected && free.length);
   if (!ext.hidden) {
@@ -5337,7 +5350,7 @@ on('#rp-connect', 'click', () => {
 on('#rp-pw', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#rp-connect').click(); } });
 on('#rp-install', 'click', () => {
   const take = $('#rp-take').checked;
-  if (!confirm(`Install IonoSpotter's agent on the Red Pitaya, on ${fastOn() ? 'IonoSpotter\'s own bitstream with the fast receivers (16 slots + 4 fast receivers)' : skrsOn() ? 'IonoSpotter\'s own bitstream' : 'Pavel Demin\'s original bitstream'}?\n\n` +
+  if (!confirm(`Install IonoSpotter's agent on the Red Pitaya, on ${rpBitName(rpBitWant())}${fastOn() ? ' (16 slots + 4 fast receivers)' : ''}?\n\n` +
                'Pavel Demin\'s start.sh is kept (start.sh.pavel) and comes back with Uninstall. ' +
                'Both IPs\' streams stop for a moment while the agent takes over' + (take ? ' — including another client\'s.' : '.'))) return;
   // the bitstream follows Stream (Dan, 2026-11-27): SKRS needs the decoder's, Original runs on Pavel Demin's
@@ -5568,7 +5581,7 @@ function wzShow() {
     const rp = st.src === 'hpsdr-p1', li = [];
     if (!rp) li.push(st.src === 'hub' ? 'The bands come from the hub — it decides them; this PC decodes.' : 'A test without a radio: a synthetic CW and RTTY signal.');
     if (rp) {
-      li.push(`The Red Pitaya at <b>${esc(st.host)}</b>, with <b>${plan.stream === 'skrs' ? 'IonoSpotter\'s own bitstream (24 slots)' : 'Pavel Demin\'s original receiver (Protocol 1)'}</b>` +
+      li.push(`The Red Pitaya at <b>${esc(st.host)}</b>, with <b>${plan.stream === 'skrs' ? `IonoSpotter's own bitstream (${wzFast ? '16 slots + 4 fast receivers' : '24 slots'})` : 'Pavel Demin\'s original receiver (Protocol 1)'}</b>` +
         `${wzFpga(plan).need ? ' — <b>the guide installs it on the board</b> (below)' : plan.stream === 'skrs' ? ' — already on the board' : ' — nothing to install'}.`);
       li.push(st.ant === 2 ? (st.phase ? `Both antennas on every band, combined (phasing) — ${st.share ? 'both on the board\'s first IP, two of its receivers per band; the second IP stays for the other program' : plan.stream === 'skrs' ? 'two slots per band' : 'one receiver on each IP per band'}.`
         : 'Two antennas, each band on IN1 for now — choose a band\'s antenna in Bands & modes → antenna.') : 'One antenna, on IN1.');
@@ -5598,14 +5611,17 @@ function wzShow() {
 }
 // the bitstream the plan needs vs what the board runs (Dan, 2026-12-04: a
 // bitstream other than the installed one is installed by the guide itself)
-const WZ_BS = { ionospotter: 'IonoSpotter\'s own bitstream', stock: 'Pavel Demin\'s original bitstream' };
+const WZ_BS = { ionospotter: 'IonoSpotter\'s own bitstream', 'ionospotter-fast': 'IonoSpotter\'s own bitstream with the fast receivers', stock: 'Pavel Demin\'s original bitstream' };
+// the guide knows "IonoSpotter's own bitstream"; a spotter on its fast variant
+// keeps the variant through the guide (it was put back to 24 slots: 0.12.1)
+let wzFast = false;
 const rpG = rp;                                      // the module's rp (a block below shadows the name)
 function wzFpga(plan) {
   const d = rpG.d, b = (d && d.board) || {}, known = !!(d && d.connected);
-  const want = plan.stream === 'skrs' ? 'ionospotter' : 'stock';
-  const has = b.installed && b.fpga === 'ionospotter' ? 'ionospotter' : 'stock';
+  const want = plan.stream === 'skrs' ? (wzFast ? 'ionospotter-fast' : 'ionospotter') : 'stock';
+  const has = b.installed && /^ionospotter(-fast)?$/.test(b.fpga || '') ? b.fpga : 'stock';
   // Pavel Demin's receiver: nothing to do unless the board runs ours; SKRS: unless it is there
-  const need = want === 'ionospotter' ? !(known && has === 'ionospotter') : known && has === 'ionospotter';
+  const need = want !== 'stock' ? !(known && has === want) : known && has !== 'stock';
   return { want, has, known, need };
 }
 const rpIdle = async () => {                          // the board's job (connect, install) done
@@ -5666,8 +5682,10 @@ function wzOpen() {
   $('#wz-n2').value = f('rp.in2_name');
   const busyB = rp.d && rp.d.ips && rp.d.ips[1] && rp.d.ips[1].state === 'busy' && !on.some((b) => b.ip === 'b' || b.ip === 'ab');
   for (const r of document.querySelectorAll('input[name="wz-share"]')) r.checked = r.value === (busyB ? '1' : '0');
-  for (const r of document.querySelectorAll('input[name="wz-stream"]')) r.checked = r.value === (f('rp.stream') === 'skrs' ? 'skrs' : 'p1');
-  for (const r of document.querySelectorAll('input[name="wz-skw"]')) r.checked = r.value === (f('rp.stream') !== 'skrs' || on.some((b) => b.rate) ? 'fit' : 'one');
+  const skrsNow = /^skrs(-fast)?$/.test(f('rp.stream'));
+  wzFast = f('rp.stream') === 'skrs-fast';
+  for (const r of document.querySelectorAll('input[name="wz-stream"]')) r.checked = r.value === (skrsNow ? 'skrs' : 'p1');
+  for (const r of document.querySelectorAll('input[name="wz-skw"]')) r.checked = r.value === (!skrsNow || on.some((b) => b.rate) ? 'fit' : 'one');
   const names = new Set(on.map((b) => b.name.replace(/-\d+$/, '')));
   $('#wz-bands').innerHTML = WZ_BANDS.map((n) => `<label><input type="checkbox" value="${n}"${names.size ? (names.has(n) ? ' checked' : '') : n !== '6m' && n !== '60m' ? ' checked' : ''}> ${n}</label>`).join('');
   for (const r of document.querySelectorAll('input[name="wz-rate"]')) r.checked = r.value === String(Number(f('radio.rate')) === 192000 ? 192000 : 96000);
@@ -5688,7 +5706,7 @@ function wzApply() {
   if (st.src === 'hpsdr-p1') {
     const cur = $('[name="radio.host"]').value, ppm = /@([+-]?[\d.]+)/.exec(cur);
     set('radio.host', st.host === 'auto' ? 'auto' : `${st.host}${ppm && cur.startsWith(st.host) ? `@${ppm[1]}` : ''}`);
-    set('rp.stream', plan.stream);
+    set('rp.stream', plan.stream === 'skrs' && wzFast ? 'skrs-fast' : plan.stream);
     set('rp.mode', 'p1');
     set('rp.b_rate', '');
   } else if (st.src === 'hub') set('radio.host', st.host === 'auto' ? 'auto' : st.host);
