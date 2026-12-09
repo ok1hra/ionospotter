@@ -671,7 +671,7 @@ int main(void) {
 
   printf("== a version 8 file (16 bands, no Red Pitaya overflows, peaks or clips)\n");
   {
-    enum { G8 = 13, NB8 = SKIM_STATS_BANDS, M8 = SKIM_STATS_MODES, N8 = NB8 * M8 * SM7 + G8 };
+    enum { G8 = 13, NB8 = SKIM_STATS_BANDS, M8 = 4, N8 = NB8 * M8 * SM7 + G8 };
     typedef struct {
       char    magic[8];
       guint32 version, minutes, bands, modes, sm_n, sg_n;
@@ -754,7 +754,7 @@ int main(void) {
 
   printf("== a version 9 file (no losses)\n");
   {
-    enum { G9 = 18, NB9 = SKIM_STATS_BANDS, M9 = SKIM_STATS_MODES, N9 = NB9 * M9 * SM7 + G9 };
+    enum { G9 = 18, NB9 = SKIM_STATS_BANDS, M9 = 4, N9 = NB9 * M9 * SM7 + G9 };
     typedef struct {
       char    magic[8];
       guint32 version, minutes, bands, modes, sm_n, sg_n;
@@ -844,7 +844,7 @@ int main(void) {
 
   printf("== a version 10 file (no CW v4 guard's pauses)\n");
   {
-    enum { G10 = 23, NB = SKIM_STATS_BANDS, M = SKIM_STATS_MODES, N10 = NB * M * SM7 + G10 };
+    enum { G10 = 23, NB = SKIM_STATS_BANDS, M = 4, N10 = NB * M * SM7 + G10 };
     typedef struct {
       char    magic[8];
       guint32 version, minutes, bands, modes, sm_n, sg_n;
@@ -930,7 +930,7 @@ int main(void) {
 
   printf("== a version 11 file (no totals behind the losses)\n");
   {
-    enum { G11 = 24, NB = SKIM_STATS_BANDS, M = SKIM_STATS_MODES, SM = SKIM_SM_N, N11 = NB * M * SM + G11 };
+    enum { G11 = 24, NB = SKIM_STATS_BANDS, M = 4, SM = SKIM_SM_N, N11 = NB * M * SM + G11 };
     typedef struct {
       char    magic[8];
       guint32 version, minutes, bands, modes, sm_n, sg_n;
@@ -1015,6 +1015,93 @@ int main(void) {
     char *keep = g_strconcat(path, ".v11", NULL);
     GStatBuf kb;
     check("… the version 11 file kept beside it, as it was (for an older build)",
+          g_stat(keep, &kb) == 0 && (gsize)kb.st_size == len);
+    g_remove(keep);
+    g_free(keep);
+    g_remove(path);
+  }
+
+  printf("== a version 12 file (no WSPR, no JTTY)\n");
+  {
+    enum { G = SKIM_SG_N, NB = SKIM_STATS_BANDS, M = 4, SM = SKIM_SM_N, N12 = NB * M * SM + G };
+    typedef struct {
+      char    magic[8];
+      guint32 version, minutes, bands, modes, sm_n, sg_n;
+      char    names[NB][16];
+      guint32 ntier, tier_res[3], tier_len[3], pad;
+    } H12;
+    typedef struct {
+      gint64 start;
+      float  band[NB][M][SM];
+      float  glob[G];
+      guint8 n[N12];
+    } S12;
+    const guint res[3] = { 1, 15, 60 }, tl[3] = { SKIM_STATS_MINUTES, 90 * 24 * 4, 2 * 365 * 24 };
+    gsize len = sizeof(H12);
+    for (int t = 0; t < 3; t++) { len += tl[t] * sizeof(S12); }
+    char *buf = g_malloc0(len);
+    H12 *h = (H12 *)buf;
+    memcpy(h->magic, "SKIMSTAT", 8);
+    h->version = 12;
+    h->bands = NB;
+    h->modes = M;
+    h->sm_n = SM;
+    h->sg_n = G;
+    h->ntier = 3;
+    for (int t = 0; t < 3; t++) { h->tier_res[t] = res[t]; h->tier_len[t] = tl[t]; }
+    g_strlcpy(h->names[0], "20m", 16);
+    g_strlcpy(h->names[1], "40m", 16);
+    gsize off = sizeof(H12);
+    for (int t = 0; t < 3; t++) {
+      S12 *sl = (S12 *)(buf + off);
+      for (guint i = 0; i < tl[t]; i++) {
+        for (guint b = 0; b < NB; b++)
+          for (guint k = 0; k < M; k++)
+            for (guint j = 0; j < SM; j++) sl[i].band[b][k][j] = NAN;
+        for (guint j = 0; j < G; j++) sl[i].glob[j] = NAN;
+      }
+      S12 *one = &sl[(now / res[t]) % tl[t]];
+      one->start = now - now % res[t];
+      /* 40m JS8 (band 1, mode 3): 4 spots, 2 heard; 7 blocks handed to the pipelines */
+      one->band[1][3][SKIM_SM_SPOTS] = 4;
+      one->n[(1 * M + 3) * SM + SKIM_SM_SPOTS] = 1;
+      one->band[1][3][SKIM_SM_ACTIVE] = 2;
+      one->n[(1 * M + 3) * SM + SKIM_SM_ACTIVE] = 1;
+      one->glob[SKIM_SG_PIPE_BLOCKS] = 7;
+      one->n[NB * M * SM + SKIM_SG_PIPE_BLOCKS] = 1;
+      off += tl[t] * sizeof(S12);
+    }
+    g_file_set_contents(path, buf, (gssize)len, NULL);
+    g_free(buf);
+    const char *bands[] = { "20m", "40m" };
+    SkimStats *s = skim_stats_open(path, bands, 2);
+    char *j = skim_stats_json(s, now, 1, 60);
+    char *js = strstr(j, "\"js8\":{");
+    char *sp = js ? series_of(js, "spots", "40m") : NULL;
+    check("40m JS8's spots and the pipelines' blocks carried over; WSPR and JTTY null (none decoded)",
+          sp && strcmp(sp, "4") == 0 && strstr(j, "\"pipe_blocks\":[7]") &&
+          strstr(j, "\"wspr\":null") && strstr(j, "\"jtty\":null"));
+    g_free(sp); g_free(j);
+    for (int i = 0; i < 2; i++) {                 /* from now on: WSPR and JTTY */
+      SkimStatsMinute m = minute_of(0, 0, 0, NAN);
+      m.band[0][SKIM_STATS_WSPR][SKIM_SM_SPOTS] = 3;
+      m.band[0][SKIM_STATS_WSPR][SKIM_SM_ACTIVE] = 5;
+      m.band[1][SKIM_STATS_JTTY][SKIM_SM_SPOTS] = 1;
+      m.band[1][SKIM_STATS_JTTY][SKIM_SM_ACTIVE] = 1;
+      skim_stats_put(s, now + 1 + i, &m);
+    }
+    skim_stats_free(s);                          /* written as this version  */
+    s = skim_stats_open(path, bands, 2);
+    j = skim_stats_json(s, now + 2, 1, 60);
+    char *ws = strstr(j, "\"wspr\":{"), *jt = strstr(j, "\"jtty\":{");
+    char *w20 = ws ? series_of(ws, "spots", "20m") : NULL, *t40 = jt ? series_of(jt, "spots", "40m") : NULL;
+    check("saved as this version and reopened: 20m WSPR 6 spots, 40m JTTY 2",
+          w20 && strcmp(w20, "6") == 0 && t40 && strcmp(t40, "2") == 0);
+    g_free(w20); g_free(t40); g_free(j);
+    skim_stats_free(s);
+    char *keep = g_strconcat(path, ".v12", NULL);
+    GStatBuf kb;
+    check("… the version 12 file kept beside it, as it was (for an older build)",
           g_stat(keep, &kb) == 0 && (gsize)kb.st_size == len);
     g_remove(keep);
     g_free(keep);

@@ -308,7 +308,7 @@ The summary under it has three parts:
 
 ### The charts
 
-- **Spots per hour, by band** — CW above the zero line and RTTY below it; then FT8/FT4 above and JS8 below, each half on its own scale, a colour per band. *linear / log* and *smooth* switch the scale and the smoothing.
+- **Spots per hour, by band** — CW above the zero line and RTTY below it; then FT8/FT4 above and JS8 below; then WSPR above and JTTY below (an older history has none), each half on its own scale, a colour per band. *linear / log* and *smooth* switch the scale and the smoothing.
 - **The time bar** under them — the whole history in miniature; drag the green window to move through time, **now** returns to the present.
 - **Active decoders, by band** — a strip per band and mode, darker = busier. Amber over the CW strip = the CW v4 guard paused the band to keep up; red = the thermal guard paused it. Under it, all bands as one line per mode on a log scale.
 - **CPU and temperature** — IonoSpotter's load, its helper decoders' load, and the hottest CPU sensor.

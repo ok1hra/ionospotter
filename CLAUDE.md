@@ -819,7 +819,10 @@ here; what was done and why is in git.
   the table's status column says what a worker or a guard does
   with the band; statistics (`stats.c`, three
   rings: 1 min × 7 d, 15 min × 90 d, 1 h × 2 y, saved in place; file
-  version 12 (2026-12-05, Dan: "samotne cislo nevypovida o tom zda jde o
+  version 13 (2026-12-09, Dan) = WSPR and JTTY as modes 4 and 5 (spots,
+  calls decoded, median SNR; `digi_min_add` from wspr_spot/jtty_spot) —
+  Statistics' third double chart, WSPR up / JTTY down; ≈ 115 MB, a v12
+  file carried over and kept as `stats.bin.v12`; version 12 (2026-12-05, Dan: "samotne cislo nevypovida o tom zda jde o
   polovinu nebo promile") = what the losses are out of — `pipe_blocks`,
   `ft8_cycles`, `js8_periods`, `rp_pkts` (sums; to everyone since
   2026-12-09, Dan — as all the losses: `stats_public` nulls only

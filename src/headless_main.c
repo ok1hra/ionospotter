@@ -187,6 +187,9 @@ typedef struct {
   guint         shed_s;        /* main loop: the minute's s the thermal guard had it off */
   guint         load_shed_s;   /* … the CW v4 guard had its CW off (the CPU behind) */
   volatile gint ft8_paused;    /* the thermal guard has the band off: no FT8 (nor JS8) either */
+  /* WSPR's and JTTY's minute for the statistics (digi_min_lock): their spots,
+   * the calls decoded (a set), the SNR of each decode */
+  struct { guint spots; GHashTable *heard; GArray *snr; } dm[2];
   /* the FT8/FT4, JS8 and WSPR front ends' own thread (digi_*): its queue of
    * IQ blocks, the frames in it, the frames dropped because it fell behind */
   GAsyncQueue  *digi_q;
@@ -2221,6 +2224,44 @@ static gint float_cmp(gconstpointer a, gconstpointer b) {
 
 static void spot_log_save(Hd *h);
 
+/* WSPR's and JTTY's minute (Band.dm: 0 = WSPR, 1 = JTTY): every decode
+ * (heard, its SNR) and every spot, from their decoder threads. */
+enum { DM_WSPR = 0, DM_JTTY = 1 };
+static GMutex digi_min_lock;
+static void digi_min_add(Hd *h, const char *band, guint k, const char *call, double snr, gboolean spot) {
+  for (guint i = 0; i < h->nb; i++) {
+    if (strcmp(h->band[i].name, band) != 0) { continue; }
+    g_mutex_lock(&digi_min_lock);
+    Band *b = &h->band[i];
+    if (!b->dm[k].heard) {
+      b->dm[k].heard = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+      b->dm[k].snr = g_array_new(FALSE, FALSE, sizeof(float));
+    }
+    g_hash_table_add(b->dm[k].heard, g_strdup(call));
+    const float f = (float)snr;
+    g_array_append_val(b->dm[k].snr, f);
+    if (spot) { b->dm[k].spots++; }
+    g_mutex_unlock(&digi_min_lock);
+    return;
+  }
+}
+/* … the minute closed into v (SKIM_SM_*) */
+static void digi_min_take(Band *b, guint k, float *v) {
+  g_mutex_lock(&digi_min_lock);
+  v[SKIM_SM_SPOTS] = (float)b->dm[k].spots;
+  v[SKIM_SM_STATIONS] = (float)b->dm[k].spots;   /* a spot = a call new in 10 min */
+  v[SKIM_SM_ACTIVE] = b->dm[k].heard ? (float)g_hash_table_size(b->dm[k].heard) : 0;
+  GArray *a = b->dm[k].snr;
+  if (a && a->len) {
+    g_array_sort(a, float_cmp);
+    v[SKIM_SM_SNR] = g_array_index(a, float, a->len / 2);
+    g_array_set_size(a, 0);
+  }
+  if (b->dm[k].heard) { g_hash_table_remove_all(b->dm[k].heard); }
+  b->dm[k].spots = 0;
+  g_mutex_unlock(&digi_min_lock);
+}
+
 /* Close the minute h->minute: what each band did in it, and the machine. */
 static void stats_minute(Hd *h) {
   SkimStatsMinute m;
@@ -2305,6 +2346,18 @@ static void stats_minute(Hd *h) {
       v[SKIM_SM_STATIONS] = (float)jm.appeared;
       v[SKIM_SM_ACTIVE] = (float)jm.heard;
       v[SKIM_SM_SNR] = jm.snr;
+      if (h->guard_s) { v[SKIM_SM_THERMAL] = (float)rb->shed_s / (float)h->guard_s; }
+    }
+    /* WSPR and JTTY (2026-12-09, Dan): the spots, the calls decoded, the
+     * median SNR — while the band has their dial */
+    if (h->wspr && skim_hd_wspr_band_used(h->wspr, i) && !g_atomic_int_get(&rb->ft8_paused)) {
+      float *v = m.band[i][SKIM_STATS_WSPR];
+      digi_min_take(rb, DM_WSPR, v);
+      if (h->guard_s) { v[SKIM_SM_THERMAL] = (float)rb->shed_s / (float)h->guard_s; }
+    }
+    if (h->jtty && skim_hd_jtty_band_used(h->jtty, i) && !g_atomic_int_get(&rb->ft8_paused)) {
+      float *v = m.band[i][SKIM_STATS_JTTY];
+      digi_min_take(rb, DM_JTTY, v);
       if (h->guard_s) { v[SKIM_SM_THERMAL] = (float)rb->shed_s / (float)h->guard_s; }
     }
     rb->shed_s = 0;
@@ -4883,9 +4936,10 @@ static char *web_voacap(GHashTable *q, SkimHdWebWho who, guint *st, const char *
  * port, not PSK Reporter — no ADIF mode yet), or the page alone. */
 static void jtty_spot(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
                       const char *msg, gpointer user) {
-  (void)band; (void)t;
+  (void)t;
   Hd *h = user;
   if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }   /* [filter] */
+  digi_min_add(h, band, DM_JTTY, call, snr_db, TRUE);   /* the statistics (folded in jtty.c) */
   spot_msg = msg;
   spot_de = !cq;
   if (h->feed) {
@@ -4933,6 +4987,7 @@ static void wspr_spot(const SkimWsprSpot *s, gpointer user) {
   Hd *h = user;
   if (!skim_hd_config_call_pass(&h->cfg, s->call)) { return; }   /* [filter] */
   const guint now = (guint)(g_get_real_time() / G_USEC_PER_SEC);
+  digi_min_add(h, s->band, DM_WSPR, s->call, s->snr, FALSE);   /* the statistics: heard */
   if (g_hash_table_size(h->wspr_fold) > 4096) {
     g_hash_table_foreach_remove(h->wspr_fold, wspr_fold_old, GUINT_TO_POINTER(now));
   }
@@ -4943,6 +4998,11 @@ static void wspr_spot(const SkimWsprSpot *s, gpointer user) {
     return;
   }
   g_hash_table_replace(h->wspr_fold, key, GUINT_TO_POINTER(now));
+  g_mutex_lock(&digi_min_lock);                /* … and spotted               */
+  for (guint i = 0; i < h->nb; i++) {
+    if (strcmp(h->band[i].name, s->band) == 0) { h->band[i].dm[DM_WSPR].spots++; }
+  }
+  g_mutex_unlock(&digi_min_lock);
   if (h->pskr && (h->cfg.pskr_more & SKIM_HD_R_WSPR)) {   /* [feed] pskreporter has WSPR */
     /* the slot's start (s->t), as WSJT-X reports it — not the decode's time,
      * 2 min later, which put the spot in the next slot on PSK Reporter */

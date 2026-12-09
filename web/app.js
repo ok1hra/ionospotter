@@ -1809,6 +1809,17 @@ function renderStats() {
        ...(d.js8 ? [{ name: 'JS8', series: perHour(d.js8), color: modeColor('js8') }] : [])],
       (v) => fmt(v, v < 10 && v % 1 ? 1 : 0), d.ft8 && d.js8 ? 160 : 110, stats.logY, stats.smooth);
   }
+  // WSPR and JTTY (stats v13, Dan 2026-12-09): a few spots an hour each — a
+  // chart of their own, WSPR up and JTTY down from one zero
+  $('#wj-spots').hidden = !d.wspr && !d.jtty;
+  if (d.wspr || d.jtty) {
+    $('#wj-spots-sub').textContent = `${d.wspr ? 'WSPR' : ''}${d.wspr && d.jtty ? ' up, JTTY down from the same zero' : d.jtty ? 'JTTY' : ''}` +
+      ', on a scale of their own — each call spotted once a band in 10 min';
+    Charts.mirror($('#chart-spots-wj'), x,
+      [...(d.wspr ? [{ name: 'WSPR', series: perHour(d.wspr), color: modeColor('wspr') }] : []),
+       ...(d.jtty ? [{ name: 'JTTY', series: perHour(d.jtty), color: modeColor('jtty') }] : [])],
+      (v) => fmt(v, v < 10 && v % 1 ? 1 : 0), d.wspr && d.jtty ? 160 : 110, stats.logY, stats.smooth);
+  }
   // a band's block: CW over RTTY (a mode the band does not decode: an empty
   // strip), both in one ramp — the strip's place says the mode, each its own scale
   const decoded = (mm, b) => mm && mm.active[b] && mm.active[b].some((v) => v != null) ? mm.active[b] : null;
