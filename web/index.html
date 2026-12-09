@@ -843,7 +843,7 @@
           <fieldset>
             <legend>IonoSpotter Server</legend>
             <label class="check"><input type="checkbox" name="server.enabled" data-tile> send the spots to an IonoSpotter Server</label>
-            <label>Server address <input name="server.url" placeholder="wss://spots.example.org/up" spellcheck="false" autocomplete="off" autocapitalize="off">
+            <label>Server address <input name="server.url" placeholder="wss://ionospotter.remoteqth.com/up" spellcheck="false" autocomplete="off" autocapitalize="off">
               <small>As the server's manager gives it: <code>wss://host/up</code>.</small></label>
             <label>Name there <input name="server.name" placeholder="e.g. JO60 north" maxlength="40" spellcheck="false" autocomplete="off">
               <small>A word or two the server shows beside Station → Call; empty = the call alone.</small></label>
@@ -1315,6 +1315,30 @@
       <label class="wz-opt"><input type="radio" name="wz-eng" value="v4" checked> <b>v4.1 DeepCW</b> <span class="rec">recommended</span> — a neural network: 3–5 dB deeper, far better in fading, about 3× the CPU of v3</label>
       <label class="wz-opt"><input type="radio" name="wz-eng" value="v3"> <b>v3.1</b> — classical, light on the CPU <small>for a small or hot PC</small></label>
       <div class="wz-cap" id="wz-cpu"></div>
+    </section>
+    <section class="wz-step" data-step="server" hidden>
+      <h3>Share the spots on the IonoSpotter Server?</h3>
+      <p class="mut small">The IonoSpotter Server shows the spots of many stations as one stream — one DX cluster, one map,
+        one telnet port, a station compared with another. This spotter connects to it itself: no public address, no port
+        opened here, this PC's address never shown.</p>
+      <label class="wz-opt"><input type="checkbox" id="wz-srv-on"> <b>Send my spots to the server</b> <span class="rec">recommended</span>
+        <small>its own spots and its workers', never a peer's; what the server missed while away is sent again (2 hours at most)</small></label>
+      <div id="wz-srv-f">
+        <label class="wz-f">Server address <input id="wz-srv-url" spellcheck="false" autocomplete="off" autocapitalize="off">
+          <small>wss://host/up — the project's own server is filled in</small></label>
+        <label class="wz-f">Name there <input id="wz-srv-name" maxlength="40" spellcheck="false" autocomplete="off" placeholder="e.g. JO60 north">
+          <small>a word or two beside your call on the server; empty = the call alone</small></label>
+        <label class="wz-opt"><input type="checkbox" id="wz-srv-wf"> <b>Share this waterfall through the server</b> <span class="rec">recommended</span>
+          <small>the server's visitors may watch and hear it, as a visitor from outside sees it here (no Settings, no Log, no
+          machine readings) — through the connection this spotter made</small></label>
+        <div class="wz-row" id="wz-srv-wf-f">
+          <label class="wz-f">Viewers at once <input id="wz-srv-viewers" inputmode="numeric" maxlength="1">
+            <small>1–8 waterfalls watched through the server at the same time</small></label>
+          <label class="wz-f">Upload cap, kbit/s <input id="wz-srv-kbps" inputmode="numeric" maxlength="6">
+            <small>0 = no cap; a viewer takes ~70 kbit/s for the sound and 60–300 for the picture</small></label>
+        </div>
+      </div>
+      <p class="mut small" id="wz-srv-note"></p>
     </section>
     <section class="wz-step" data-step="plan" hidden>
       <h3>The plan</h3>

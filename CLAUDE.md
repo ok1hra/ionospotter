@@ -700,7 +700,12 @@ here; what was done and why is in git.
   install, `wzFpga`/`wzInstallFpga`, 2026-12-04), bands + width
   (SKRS: each band as wide as its CW + digital part, `WZ_FIT` from
   FPGA.md, the centre from the band's low edge — or one width), modes +
-  CW engine (a new spotter: v4.1 DeepCW) → a plan (P1 shared: in=12 on IP A, max 4
+  CW engine (a new spotter: v4.1 DeepCW), the IonoSpotter Server (2026-12-09,
+  Dan: a step of its own, `WZ_SERVER` — never set up (no [server] url) = on,
+  `wss://ionospotter.remoteqth.com/up`, name = the locator's square until
+  typed, waterfall shared, viewers 4, kbps 0; set up = the config's values;
+  a worker (`hub`) skips it; on 2026-12-09 that host still answered as a
+  station — /up 404 — Dan: preset it anyway, the server goes there) → a plan (P1 shared: in=12 on IP A, max 4
   phased; P1 alone: ip=ab, max 8) → "Save and start" (the form filled, the
   bitstream install awaited, then the form's own submit: checks, the summary
   of what changes, the restart) or "review first" (the form, unsaved); "recommended" marks (`.rec`). The clock against the RBN

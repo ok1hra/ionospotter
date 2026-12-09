@@ -374,7 +374,7 @@ Expert settings are hidden until **advanced settings** is ticked; hidden ones ke
 
 ### The setup guide
 
-A new station (no callsign yet) opens the guide by itself; later it is the guide button at the top of Settings. It asks, step by step: callsign and locator; the source; the antennas and phasing; whether the Red Pitaya is shared with another program; Pavel Demin's stream (P1) or IonoSpotter's own bitstream (SKRS); the bands and their width; the modes and the CW engine. It ends with a plan and its diagram, then either **Save and start** (it installs a bitstream if needed and saves) or **review first** (the form filled in, unsaved).
+A new station (no callsign yet) opens the guide by itself; later it is the guide button at the top of Settings. It asks, step by step: callsign and locator; the source; the antennas and phasing; whether the Red Pitaya is shared with another program; Pavel Demin's stream (P1) or IonoSpotter's own bitstream (SKRS); the bands and their width; the modes and the CW engine; whether to share the spots on the IonoSpotter Server (a new station gets it ticked: the project's server `wss://ionospotter.remoteqth.com/up`, the locator's square as the name there, the waterfall shared, 4 viewers at once, no upload cap — every field can be changed or ticked off; a worker skips the step, its hub sends). It ends with a plan and its diagram, then either **Save and start** (it installs a bitstream if needed and saves) or **review first** (the form filled in, unsaved).
 
 ![The guide's antenna step: one or two antennas, their names, phasing yes or no](manual/wz-ant.png)
 
@@ -465,7 +465,7 @@ An IonoSpotter Server shows the spots of many IonoSpotters as one stream. It is 
 
 ### Sending your spots to a server (manager)
 
-Settings → Spots out → **IonoSpotter Server**: tick **send the spots to an IonoSpotter Server**, put the address its manager gives you into **Server address** (`wss://host/up`), optionally a **Name there** — a word or two shown beside your call. Station → Call must be filled in: it is your station's name on the server. In **Where the spots go** the IonoSpotter Server column says which modes go; every mode by default.
+The setup guide asks it as its own step (above). Or Settings → Spots out → **IonoSpotter Server**: tick **send the spots to an IonoSpotter Server**, put the address its manager gives you into **Server address** (`wss://host/up`), optionally a **Name there** — a word or two shown beside your call. Station → Call must be filled in: it is your station's name on the server. In **Where the spots go** the IonoSpotter Server column says which modes go; every mode by default.
 
 Your spotter connects out to the server — no port is opened at home and no public address is needed, it works behind any router or firewall that lets the web through. The line under the tile shows the connection: *connected to …*, how many spots were sent and taken, what waits, and this installation's key. The first connection binds your call to that key; another installation cannot send under your call. After a reinstall (a new key) ask the server's manager to release the binding. Only released versions take part — a development build is refused.
 

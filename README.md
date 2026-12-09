@@ -134,7 +134,9 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
    [how](#settings-and-the-managers-password)). With no call set yet the
    **setup guide** opens by itself: call and locator, the receiver, the
    antennas and phasing, the bands and their width, the modes and the CW
-   engine. *Save and start* applies it.
+   engine, and whether to share the spots (and the waterfall) on the
+   IonoSpotter Server — offered ticked, the project's server filled in.
+   *Save and start* applies it.
 5. **Point a logger or cluster client** at `telnet localhost 7300`.
 6. **Correct the Red Pitaya's clock** after a while — Settings → Receiver →
    *Measure against the RBN*, or by hand ([First start](#first-start)).

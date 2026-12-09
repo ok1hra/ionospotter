@@ -5761,7 +5761,10 @@ function renderRp(x, g) {
 // checks, the summary of what changes, the restart), or only fills the tabs
 // in to be looked over (review first). The call and the locator come first
 // (Dan, 2026-12-05): they are what every newcomer has ready.
-const WZ_STEPS = ['station', 'radio', 'ant', 'share', 'stream', 'bands', 'modes', 'plan'];
+const WZ_STEPS = ['station', 'radio', 'ant', 'share', 'stream', 'bands', 'modes', 'server', 'plan'];
+// the IonoSpotter Server a new spotter is offered (Dan, 2026-12-09): on, the
+// waterfall shared, the config's own defaults for the rest
+const WZ_SERVER = { url: 'wss://ionospotter.remoteqth.com/up', viewers: 4, kbps: 0 };
 // SKRS, each band as wide as its CW and digital part (docs/FPGA.md "Why"): its rate
 const WZ_FIT = { '160m': 48000, '80m': 192000, '60m': 48000, '40m': 96000, '30m': 96000, '20m': 192000, '17m': 48000, '15m': 192000,
   '12m': 48000, '10m': 384000, '6m': 384000 };
@@ -5781,7 +5784,17 @@ function wzState() {
     modes: Object.fromEntries(MX_MODES.map(([k]) => [k, !!(document.querySelector(`#wz-modes input[value="${k}"]`) || {}).checked])),
     n1: $('#wz-n1').value.trim(), n2: $('#wz-n2').value.trim(),
     call: $('#wz-call').value.trim().toUpperCase(), loc: $('#wz-loc').value.trim().toUpperCase(),
+    srv: { on: $('#wz-srv-on').checked, url: $('#wz-srv-url').value.trim(), name: $('#wz-srv-name').value.trim(),
+           wf: $('#wz-srv-wf').checked, viewers: $('#wz-srv-viewers').value.trim(), kbps: $('#wz-srv-kbps').value.trim() },
   };
+}
+// what is wrong with the server's fields ('' = nothing) — config.c's rules
+function wzSrvBad(s) {
+  if (!s.on) return '';
+  if (!/^wss?:\/\/[^\s"'<>/]+/i.test(s.url) || s.url.length > 200) return 'the server address is wss://host/up';
+  if (s.wf && !(/^[1-8]$/.test(s.viewers))) return 'viewers at once: 1–8';
+  if (s.wf && !(/^\d{1,6}$/.test(s.kbps) && Number(s.kbps) <= 100000)) return 'the upload cap: 0–100000 kbit/s';
+  return '';
 }
 function wzPlan(st) {
   const rp = st.src === 'hpsdr-p1', per = rp && st.ant === 2 && st.phase ? 2 : 1, n = st.bands.length;
@@ -5844,6 +5857,20 @@ function wzShow() {
       : `<span class="bad">${plan.need} receivers needed, ${st.share ? `8 left beside the other program${plan.per === 2 ? ' (4 bands on both antennas)' : ''}`
         : plan.stream === 'skrs' ? `${slotsMax()} at most` : `Pavel Demin's receiver has ${plan.p1Cap} — take some bands off, or go back and choose IonoSpotter's own bitstream (${slotsMax()})`}</span>`;
   }
+  $('#wz-srv-f').hidden = !st.srv.on;
+  $('#wz-srv-wf-f').hidden = !st.srv.wf;
+  if (step === 'server') {
+    // the name follows the locator's square until typed in
+    const nm = $('#wz-srv-name');
+    if (nm.dataset.auto === '1') nm.value = st.loc.slice(0, 4);
+    const bad = wzSrvBad(st.srv);
+    $('#wz-srv-note').innerHTML = bad ? `<span class="bad">${esc(bad)}</span>`
+      : !st.srv.on ? 'Settings → Spots out → IonoSpotter Server turns it on later.'
+      : `On the server as <b>${esc(st.call || 'your call')}</b>${st.srv.name ? ` · ${esc(st.srv.name)}` : ''}. The first connection binds the call to this ` +
+        'installation (its key in the state directory); after a reinstall the server\'s manager releases it. Only released versions take part.';
+    $('#wz-next').disabled = !!bad;
+    $('#wz-next').title = bad;
+  }
   if (step === 'modes') $('#wz-cpu').textContent = `≈ ${plan.cpu.toFixed(1)} CPU cores for ${st.bands.length} band${st.bands.length === 1 ? '' : 's'} (a rough figure; Statistics shows the real one)`;
   if (step === 'plan') {
     const rp = st.src === 'hpsdr-p1', li = [];
@@ -5859,6 +5886,11 @@ function wzShow() {
       (own.length ? `each its own width: ${plan.bands.map((b) => `${esc(b.name)} ${(b.rate || st.rate) / 1000} k`).join(', ')}.` : `${st.rate / 1000} kHz each.`));
     li.push(`Decoded: <b>${MX_MODES.filter(([k]) => st.modes[k]).map(([, l]) => l).join(', ') || 'nothing'}</b>${st.modes.cw ? `, CW with ${st.eng === 'v4' ? 'v4.1 DeepCW' : 'v3.1'}` : ''} — about ${plan.cpu.toFixed(1)} CPU cores. Per band and with schedules: Bands & modes → Modes and schedules.`);
     li.push(st.call ? `Spots under <b>${esc(st.call)}</b>${st.loc ? ` from ${esc(st.loc)}` : ''}.` : '<span class="bad">No call yet — the spots need one.</span>');
+    if (st.src !== 'hub') {
+      li.push(st.srv.on ? `The spots also to the <b>IonoSpotter Server</b> at ${esc(st.srv.url.replace(/^wss?:\/\//i, '').replace(/\/up$/, ''))}` +
+        `${st.srv.name ? ` as “${esc(st.srv.name)}”` : ''}${st.srv.wf ? `, the waterfall shared through it (${esc(st.srv.viewers)} viewer${st.srv.viewers === '1' ? '' : 's'} at once${Number(st.srv.kbps) ? `, ${esc(st.srv.kbps)} kbit/s at most` : ''})` : ''}.`
+        : 'Not on the IonoSpotter Server.');
+    }
     if (rp && !plan.fits) li.push('<span class="bad">Too many bands for the receivers — go back and take some off.</span>');
     $('#wz-plan').innerHTML = `<ul>${li.map((x) => `<li>${x}</li>`).join('')}</ul>`;
     $('#wz-diagram').innerHTML = rp ? wzDiagram(st, plan) : '';
@@ -5872,7 +5904,8 @@ function wzShow() {
     }
     // Save and start needs a plan that can run: a call, and bands that fit the board (the red lines above say so);
     // "review first" stays, as before
-    const why = !st.call ? 'the spots need a call — the first step' : rp && !plan.fits ? 'too many bands for the receivers — go back and take some off' : '';
+    const why = !st.call ? 'the spots need a call — the first step' : rp && !plan.fits ? 'too many bands for the receivers — go back and take some off'
+      : st.src !== 'hub' && wzSrvBad(st.srv) ? `the server: ${wzSrvBad(st.srv)} — the step before` : '';
     $('#wz-next').disabled = !!why;
     $('#wz-next').title = why;
   }
@@ -5963,6 +5996,15 @@ function wzOpen() {
   for (const r of document.querySelectorAll('input[name="wz-eng"]')) r.checked = r.value === (!f('feed.call') || f('decode.engine') === 'v4' ? 'v4' : 'v3');   /* a new spotter: DeepCW (Dan, 2026-12-04) */
   $('#wz-call').value = f('feed.call');
   $('#wz-loc').value = f('station.locator');
+  // the server: as the config has it; never set up (no address) = the presets
+  const chk = (n) => !!($(`[name="${n}"]`) || {}).checked, fresh = !f('server.url');
+  $('#wz-srv-on').checked = fresh || chk('server.enabled');
+  $('#wz-srv-url').value = f('server.url') || WZ_SERVER.url;
+  $('#wz-srv-name').value = f('server.name') || (f('station.locator') || '').slice(0, 4).toUpperCase();
+  $('#wz-srv-name').dataset.auto = !f('server.name') ? '1' : '';
+  $('#wz-srv-wf').checked = fresh || chk('server.waterfall');
+  $('#wz-srv-viewers').value = f('server.viewers') || String(WZ_SERVER.viewers);
+  $('#wz-srv-kbps').value = f('server.kbps') || String(WZ_SERVER.kbps);
   wzAt = 0;
   wzShow();
   $('#wizard').showModal();
@@ -5984,6 +6026,19 @@ function wzApply() {
   if (st.modes.cw) set('decode.engine', st.eng);
   set('feed.call', st.call);
   set('station.locator', st.loc);
+  if (st.src !== 'hub') {                             // a worker's spots go out through its hub
+    const tick = (n, v) => { const e = $(`[name="${n}"]`); if (e) { e.checked = v; e.dispatchEvent(new Event('change', { bubbles: true })); } };
+    tick('server.enabled', st.srv.on);
+    if (st.srv.on) {
+      set('server.url', st.srv.url);
+      set('server.name', st.srv.name);
+      tick('server.waterfall', st.srv.wf);
+      if (st.srv.wf) {
+        set('server.viewers', st.srv.viewers === String(WZ_SERVER.viewers) ? '' : st.srv.viewers);   // blank = the default
+        set('server.kbps', st.srv.kbps === String(WZ_SERVER.kbps) ? '' : st.srv.kbps);
+      }
+    }
+  }
   rpLayout();
   const want = new Map(plan.bands.map((b) => [b.name, b]));
   const list = readBands().map((b) => {
@@ -5997,7 +6052,7 @@ function wzApply() {
   }
   drawBands(withSegments(list, st.rate));
   setDirty(true);
-  for (const p of ['station', 'receiver', 'bands', 'decoders']) {
+  for (const p of ['station', 'receiver', 'bands', 'decoders', ...(st.src !== 'hub' ? ['spots'] : [])]) {
     const b = document.querySelector(`#set-tabs button[data-pane="${p}"]`);
     if (b) b.classList.add('chg');
   }
@@ -6031,7 +6086,7 @@ async function wzFinish(save) {
 on('#wz-review', 'click', () => wzFinish(false));
 on('#wz-open', 'click', wzOpen);
 on('#wz-close', 'click', () => $('#wizard').close());
-on('#wz-back', 'click', () => { if (wzAt > 0) { wzAt--; if (WZ_STEPS[wzAt] === 'stream' && wzVal('wz-src') !== 'hpsdr-p1') wzAt--; if (WZ_STEPS[wzAt] === 'share' && wzVal('wz-src') !== 'hpsdr-p1') wzAt--; if (WZ_STEPS[wzAt] === 'ant' && wzVal('wz-src') === 'hub') wzAt--; wzShow(); } });
+on('#wz-back', 'click', () => { if (wzAt > 0) { wzAt--; if (WZ_STEPS[wzAt] === 'stream' && wzVal('wz-src') !== 'hpsdr-p1') wzAt--; if (WZ_STEPS[wzAt] === 'share' && wzVal('wz-src') !== 'hpsdr-p1') wzAt--; if (WZ_STEPS[wzAt] === 'ant' && wzVal('wz-src') === 'hub') wzAt--; if (WZ_STEPS[wzAt] === 'server' && wzVal('wz-src') === 'hub') wzAt--; wzShow(); } });
 on('#wz-next', 'click', () => {
   if (WZ_STEPS[wzAt] === 'plan') { wzFinish(true); return; }
   wzAt++;
@@ -6039,10 +6094,15 @@ on('#wz-next', 'click', () => {
   if (WZ_STEPS[wzAt] === 'ant' && src === 'hub') wzAt++;
   if (WZ_STEPS[wzAt] === 'share' && src !== 'hpsdr-p1') wzAt++;
   if (WZ_STEPS[wzAt] === 'stream' && src !== 'hpsdr-p1') wzAt++;
+  if (WZ_STEPS[wzAt] === 'server' && src === 'hub') wzAt++;
   wzShow();
 });
 on('#wizard', 'change', wzShow);
-on('#wizard', 'input', (e) => { if (e.target.classList && e.target.classList.contains('upper')) e.target.value = e.target.value.toUpperCase(); });
+on('#wizard', 'input', (e) => {
+  if (e.target.classList && e.target.classList.contains('upper')) e.target.value = e.target.value.toUpperCase();
+  if (e.target.id === 'wz-srv-name') e.target.dataset.auto = '';    // typed: no longer the locator's square
+  if (e.target.closest && e.target.closest('[data-step="server"]')) wzShow();
+});
 
 // ---- the clock's ppm measured against the RBN (Receiver → Clock ppm) ----
 let ppmTimer = 0;
