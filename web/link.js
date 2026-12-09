@@ -54,7 +54,7 @@ const IonoLink = (() => {
   // a spot as the link sends it (docs/LINK.md) from /api/spots' row
   function spotOut(s) {
     const o = { t: s.t, call: s.call, hz: Math.round(s.khz * 1000), mode: s.mode, band: s.band || '',
-                snr_db: s.snr, cq: !s.nocq };
+                snr_db: s.snr, cq: !s.nocq && !s.de };
     if (s.speed > 0) o.speed = s.speed;                // CW: WPM, RTTY: baud
     if (s.msg) o.msg = s.msg;
     if (s.src) o.source = s.src;                       // a worker's or a peer's name; none: this spotter's own

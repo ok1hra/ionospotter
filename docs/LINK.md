@@ -87,15 +87,16 @@ A spot:
 { t: 1796480000,        // when, Unix seconds
   call: "OK1HRA", hz: 7012300, mode: "CW", band: "40m",
   snr_db: 21,           // as the page shows it
-  cq: true,             // false: heard, not calling CQ
+  cq: true,             // false: heard, not calling CQ (CW/RTTY), or a digital DE spot
   speed: 28,            // CW: WPM, RTTY: baud; absent otherwise
   msg: "CQ OK1HRA JO70",// a digital mode's message; absent otherwise
   source: "worker-2" }  // a worker's or a peer's name; absent: the spotter's own
 ```
 
 `mode` is one of CW, RTTY, FT8, FT4, JS8, WSPR, JTTY. Every spot the page
-shows goes out — also those the telnet feed leaves out (not calling CQ:
-`cq: false`).
+shows goes out — also those the telnet feed leaves out (CW/RTTY not
+calling CQ: `cq: false`); a digital mode's DE spot is `cq: false` too, and
+it IS on the feed.
 
 From the application to the link:
 

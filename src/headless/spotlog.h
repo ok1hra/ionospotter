@@ -45,6 +45,9 @@ typedef struct {
                                 * phase_db, phase_a_db are the combiner's own
                                 * estimate where it held the station        */
   gboolean nocq;               /* heard NOT calling: the page and the archive only */
+  gboolean de;                 /* a digital mode's DE spot (FT8, FT4, JS8, JTTY:
+                                * the sender not calling CQ) — it IS on the feed
+                                * ("… DE"); the page marks it as nocq        */
   char   msg[64];              /* a digital mode's message (FT8, JS8, JTTY,
                                 * WSPR; "" = none) — the DX cluster shows it  */
 } SkimHdSpot;

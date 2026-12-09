@@ -155,7 +155,7 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 | --- | --- |
 | UTC, kHz | When and where the station was heard |
 | 🔊 ⚡ | Listen: 🔊 opens the Waterfall tuned to the spot (on a digital spot, that mode's palette); ⚡ beside a CW or RTTY spot opens it in Fast RX (only where the fast receivers are offered) |
-| DX | The call. Italic with ·DE = heard *not* calling CQ (see below). The wheel icon after it = its VOACAP wheel |
+| DX | The call. Italic with ·DE = heard *not* calling CQ (see below; for FT8, FT4, JS8 and JTTY a sender answering or in a QSO). The wheel icon after it = its VOACAP wheel |
 | km | Distance, with an arrow for the bearing |
 | From | Which spotter heard it (the station itself, or a worker or peer) |
 | SNR | dB, with a small bar. For CW the SNR in 500 Hz |
@@ -166,6 +166,8 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 **Watch calls** — type the calls you are waiting for, separated by spaces (a call also matches with a /P or a prefix). Their spots turn gold in the cluster and on the map; a spot of one not seen before sounds (🔔 / 🔕 switches the sound) and **only these** shows nothing else.
 
 **not calling CQ** — also lists CW stations heard *not* calling CQ: callers in a pileup and stations in a QSO, marked ·DE. They are shown here and kept in the archive, but never sent to the telnet feed, the RBN or PSK Reporter.
+
+**digital DE** — FT8, FT4, JS8 and JTTY senders that do not call CQ (they answer, or send in a QSO: "EI5DS DE OK7PM") are marked ·DE the same way, and drawn as a ring on the map. Unlike the CW ones they *are* on the telnet feed (as `JTTY -12 dB DE`); they are shown by default and this switch hides them.
 
 ### Searching the spots
 

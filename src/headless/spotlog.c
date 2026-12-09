@@ -111,10 +111,11 @@ gboolean skim_hd_spotlog_save(SkimHdSpotLog *l, const char *path, GError **error
     }
     if (s->msg[0]) {                           /* a 10th field: the message    */
       g_string_append(o, s->phased ? "" : "\t-");
-      g_string_append(o, s->nocq ? "\tnocq\t" : "\t-\t");
+      g_string_append(o, s->nocq ? "\tnocq\t" : s->de ? "\tde\t" : "\t-\t");
       field(o, s->msg);
-    } else if (s->nocq) {
-      g_string_append(o, s->phased ? "\tnocq" : "\t-\tnocq");   /* a 9th field */
+    } else if (s->nocq || s->de) {
+      g_string_append(o, s->phased ? "" : "\t-");
+      g_string_append(o, s->nocq ? "\tnocq" : "\tde");   /* a 9th field */
     }
     g_string_append_c(o, '\n');
   }
@@ -168,6 +169,7 @@ guint skim_hd_spotlog_load(SkimHdSpotLog *l, const char *path, gint64 now) {
       }
       g_strlcpy(s.src, f[6], sizeof(s.src));
       s.nocq = nf >= 9 && strcmp(f[8], "nocq") == 0;
+      s.de = nf >= 9 && strcmp(f[8], "de") == 0;
       if (nf == 10) { g_strlcpy(s.msg, f[9], sizeof(s.msg)); }
       if (nf >= 8 && strcmp(f[7], "-") != 0) {   /* a phased band's: "G/GA[/AB/DEG[/SHARE_A[/AB_METER/HELD[/GM[/HOW]]]]]" */
         char **g = g_strsplit(f[7], "/", 9);

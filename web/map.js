@@ -608,7 +608,7 @@ const SkMap = (() => {
         continue;
       }
       const r = dotR(s);
-      if (s.nocq) {                                       // heard, not calling: a ring
+      if (s.nocq || s.de) {                               // heard, not calling (or a digital DE): a ring
         g.strokeStyle = col; g.lineWidth = 1.6; g.beginPath(); g.arc(x, y, Math.max(1.5, r - 0.8), 0, 7); g.stroke();
       } else { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
       if (s.hi) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, r + 4, 0, 7); g.stroke(); }
@@ -648,7 +648,7 @@ const SkMap = (() => {
       (vv ? `<span class="spot">you: <b>${esc(visitorCall)}</b> · ${esc(vv.w.name)} · ${fmtKm(vv.km)}</span>` : '') +
       (vd ? `<span class="spot"><b>${esc(vd.h.p)}</b> ${esc(vName)} · REL <b>${vd.h.rel} %</b> · SNR <b>${vd.h.snr} dB</b> · MUF <b>${vd.h.muf} MHz</b> — click: its day</span>` : '') +
       (hd ? `<span class="spot"><b>${esc(hd.h.prefix || '')}</b> ${esc(hd.h.name || '')} · <b>${hd.h.n}</b> spot${hd.h.n === 1 ? '' : 's'} · mean SNR <b>${Math.round(hd.h.snr)} dB</b></span>` : '') +
-      (near ? `<span class="spot" style="color:${bandColor(near.s.band)}"><b>${esc(near.s.call)}</b> ${fmtKhz(near.s.khz)} ${esc(near.s.mode)}${near.s.nocq ? " (not calling CQ)" : ""} ${esc(near.s.snr)} dB${near.s.where ? ` · ${esc(near.s.where.name)}` : ''}</span>` : '');
+      (near ? `<span class="spot" style="color:${bandColor(near.s.band)}"><b>${esc(near.s.call)}</b> ${fmtKhz(near.s.khz)} ${esc(near.s.mode)}${near.s.nocq || near.s.de ? " (not calling CQ)" : ""} ${esc(near.s.snr)} dB${near.s.where ? ` · ${esc(near.s.where.name)}` : ''}</span>` : '');
   }
 
   // ---- mounting --------------------------------------------------------------------------

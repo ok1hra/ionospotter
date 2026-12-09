@@ -203,7 +203,12 @@ here; what was done and why is in git.
   (source "(not CQ)"), once a call and band in 10 min, NEVER the telnet feed,
   the RBN port or PSK Reporter. The DX cluster marks them ·DE (italic call)
   with a "not calling CQ" switch, the map draws a ring; gates `callev`,
-  `spotlog`.
+  `spotlog`. **A digital DE spot** (2026-12-09, Dan) — FT8/FT4, JS8, JTTY
+  with cq FALSE (`spot_de` around ft8_spot/js8_spot/jtty_spot; WSPR never):
+  `SkimHdSpot.de`, /api/spots `de`, spots.tsv's 9th field `de`, spotdb flag
+  `SKIM_HD_SPOTDB_DE` (16), link `cq: false` — marked ·DE and a ring like
+  nocq, but it IS on the feed (`… DE`); its own switch "digital DE" (dxc.js
+  `F.de`, default shown, a chip when hidden).
 - **IQ sources: TCI, or HPSDR Protocol 1 direct** (Red Pitaya
   `sdr_receiver_hpsdr`, 48/96/192/384 kHz, clock ppm correction; the wire is
   RF-inverted and ingest conjugates — `docs/HPSDR-P1.md`). `ionospotter`

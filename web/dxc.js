@@ -73,7 +73,7 @@ const Dxc = (() => {
                 // WSPR, FT8 and FT4 a click away (they would bury the rest)
                 modes: { CW: true, RTTY: true, JTTY: true, JS8: true, WSPR: false, FT8: false, FT4: false }, country: '',
                 src: { here: true, worker: true, peer: true }, conts: {}, age: 30,
-                hidden: { src: true, speed: true, band: true }, nocq: false };
+                hidden: { src: true, speed: true, band: true }, nocq: false, de: true };
   // every mode on: what "clear", ALL and a column's reset mean — DEF.modes is
   // only a page's first look
   const ALL_MODES = Object.fromEntries(Object.keys(DEF.modes).map((m) => [m, true]));
@@ -207,6 +207,7 @@ const Dxc = (() => {
     if (no('src') && F.src[srcKind(s)] === false) return false;
     if (no('watch') && W.only && W.calls.length && !watched(s.call)) return false;
     if (no('nocq') && s.nocq && !F.nocq) return false;   // heard, not calling (2026-12-02)
+    if (no('nocq') && s.de && F.de === false) return false;   // a digital DE spot (2026-12-09)
     return true;
   }
   const CONTS = [['EU', 'Europe'], ['NA', 'North America'], ['SA', 'South America'], ['AS', 'Asia'], ['AF', 'Africa'], ['OC', 'Oceania']];
@@ -418,7 +419,7 @@ const Dxc = (() => {
           `<line x1="30" y1="1" x2="30" y2="13" class="mid"/>${bar}${icon}</svg></td>`;
       }
       case 'speed': return `<td class="c-speed">${s.speed || ''}</td>`;
-      case 'mode': return `<td class="c-mode${s.mode && s.mode !== 'CW' ? ` mc mc-${esc(s.mode.toLowerCase())}` : ''}">${esc(s.mode)}${s.nocq ? '<small class="nocq" title="heard, not calling CQ (a caller, or a station in a QSO) — shown here and kept in the archive, never sent to the telnet feed, the RBN or PSK Reporter">·DE</small>' : ''}</td>`;
+      case 'mode': return `<td class="c-mode${s.mode && s.mode !== 'CW' ? ` mc mc-${esc(s.mode.toLowerCase())}` : ''}">${esc(s.mode)}${s.nocq ? '<small class="nocq" title="heard, not calling CQ (a caller, or a station in a QSO) — shown here and kept in the archive, never sent to the telnet feed, the RBN or PSK Reporter">·DE</small>' : s.de ? '<small class="nocq" title="the sender is not calling CQ (it answers, or sends in a QSO) — on the telnet feed as a DE spot">·DE</small>' : ''}</td>`;
       case 'band': return `<td class="c-band">${esc(s.band)}</td>`;
       case 'country': return `<td class="c-country">${s.where ? esc(s.where.name) : ''}</td>`;
       case 'src': return `<td class="c-src">${s.src ? esc(s.src) : '—'}${SRV && s.n > 1
@@ -443,6 +444,8 @@ const Dxc = (() => {
     el.querySelector('.dxc-nocq-in').checked = F.nocq !== false;
     const nn = rows.filter((x) => x.nocq).length;
     el.querySelector('.dxc-nocq').hidden = !nn && !F.nocq;               // shown once there are any (or they are shown)
+    el.querySelector('.dxc-de-in').checked = F.de !== false;
+    el.querySelector('.dxc-de').hidden = !rows.some((x) => x.de) && F.de !== false;
     const wo = el.querySelector('.dxc-watch-only');
     wo.classList.toggle('on', W.only && W.calls.length > 0);
     wo.disabled = !W.calls.length;
@@ -456,7 +459,7 @@ const Dxc = (() => {
       c === 'ab' ? `<th class="c-ab" title="how the two antennas hear the station — its signal over each antenna's own noise, not the level an S-meter shows: the bar from the middle — left ${esc(antA())} (A) better, right ${esc(antB())} (B) better, ±12 dB to the end; the sign after it — what combined the station when it was spotted: joined arrows = MRC (the two added), a lobe with a cross = MVDR (added, with a null on what interferes), A or B = that antenna alone, F = a hand-set weight; a phased band's spots only">${n}</th>` :
       `<th data-c="${c}" class="c-${c}"><span>${n}</span><button type="button" class="fbtn${active[c] && active[c]() ? ' on' : ''}" title="filter">▾</button></th>`).join('')}</tr>`;
     el.querySelector('tbody').innerHTML = shown.length ? shown.map((s) =>
-      `<tr data-call="${esc(s.call)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" data-band="${esc(s.band || '')}" class="${s.age > 900 ? 'old' : ''}${s.call === marked ? ' hi' : ''}${watched(s.call) ? ' watch' : ''}${s.nocq ? ' nocq' : ''}">${cells(s)}</tr>`).join('')
+      `<tr data-call="${esc(s.call)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" data-band="${esc(s.band || '')}" class="${s.age > 900 ? 'old' : ''}${s.call === marked ? ' hi' : ''}${watched(s.call) ? ' watch' : ''}${s.nocq || s.de ? ' nocq' : ''}">${cells(s)}</tr>`).join('')
       : `<tr class="dxc-none"><td colspan="${vis.length}" class="mut">${rows.length
         ? `no spots pass the filters — ${rows.length} left out <button type="button" class="small dxc-clearall" title="every filter off: the modes, the bands, the continents, the age and the columns' own — the page shows everything again">clear all</button>`
         : 'no spots in the last half hour'}</td></tr>`;
@@ -480,6 +483,7 @@ const Dxc = (() => {
         <button type="button" class="small dxc-watch-snd" title="a sound when a watched call is spotted anew"></button>
         <span class="dxc-watch-n mut small"></span>
         <label class="dxc-nocq small" title="CW stations heard NOT calling CQ — callers and stations in a QSO, marked ·DE: shown on this page and kept in the archive, never sent to the telnet feed, the RBN or PSK Reporter"><input type="checkbox" class="dxc-nocq-in"> not calling CQ</label>
+        <label class="dxc-de small" title="FT8, FT4, JS8 and JTTY senders NOT calling CQ — answering, or in a QSO, marked ·DE: they are on the telnet feed as DE spots"><input type="checkbox" class="dxc-de-in"> digital DE</label>
       </div>
       <div class="wrap"><table class="dxc"><thead></thead><tbody></tbody></table></div>`;
     // the row picked — marked, or its speaker: the link tells the application
@@ -559,6 +563,7 @@ const Dxc = (() => {
     });
     el.querySelector('.dxc-watch-only').addEventListener('click', () => { W.only = !W.only; wsave(); draw(); });
     el.querySelector('.dxc-nocq-in').addEventListener('change', (e) => { F.nocq = e.target.checked; save(); draw(); });
+    el.querySelector('.dxc-de-in').addEventListener('change', (e) => { F.de = e.target.checked; save(); draw(); });
     snd.addEventListener('click', () => {
       if (!W.calls.length) return;
       W.sound = !W.sound; sndUi(); wsave();
@@ -613,8 +618,8 @@ const Dxc = (() => {
   // the cluster's own columns only (Dan, 2026-12-02: two "clear filters" on
   // one page): the modes, bands, continents and age are the whole page's
   // filters, cleared by the bands table's button
-  const OWN = ['call', 'regex', 'kmMin', 'kmMax', 'azMin', 'azMax', 'dbMin', 'dbMax', 'spMin', 'spMax', 'country', 'src', 'nocq'];
-  function ownFiltered() { return active.call() || active.km() || active.db() || active.speed() || !!F.country || active.src() || (W.only && W.calls.length > 0) || F.nocq !== DEF.nocq; }
+  const OWN = ['call', 'regex', 'kmMin', 'kmMax', 'azMin', 'azMax', 'dbMin', 'dbMax', 'spMin', 'spMax', 'country', 'src', 'nocq', 'de'];
+  function ownFiltered() { return active.call() || active.km() || active.db() || active.speed() || !!F.country || active.src() || (W.only && W.calls.length > 0) || F.nocq !== DEF.nocq || F.de !== DEF.de; }
   function clearOwn() {
     const d = JSON.parse(JSON.stringify(DEF));
     for (const k of OWN) F[k] = d[k];
@@ -714,6 +719,7 @@ const Dxc = (() => {
                  tip: 'the SNR column\'s filter — × shows every signal' });
     }
     if (F.spMin > 0 || F.spMax < 99) out.push({ id: 'speed', text: `${F.spMin}–${F.spMax} WPM`, tip: 'the WPM column\'s filter — × shows every speed' });
+    if (F.de === false) out.push({ id: 'de', text: 'digital DE hidden', tip: 'FT8, FT4, JS8 and JTTY senders not calling CQ are left out — × brings them back' });
     if (F.country) out.push({ id: 'country', text: `country “${F.country}”`, tip: 'the Country column\'s filter: only countries whose name has these letters — × shows every country' });
     if (SRV) {
       for (const k of Object.keys(F.src)) {
@@ -741,6 +747,7 @@ const Dxc = (() => {
       case 'db': F.dbMin = d.dbMin; F.dbMax = d.dbMax; break;
       case 'speed': F.spMin = d.spMin; F.spMax = d.spMax; break;
       case 'country': F.country = ''; break;
+      case 'de': F.de = true; break;
       case 'src': F.src[v] = true; break;
       default: return;
     }

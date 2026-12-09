@@ -68,6 +68,7 @@ enum {
   SKIM_HD_SPOTDB_PHASED = 1 << 1,   /* a phased band's: the phase_* columns     */
   SKIM_HD_SPOTDB_HELD   = 1 << 2,   /* the combiner held the station            */
   SKIM_HD_SPOTDB_MEAS   = 1 << 3,   /* phasing's gain measured on marks/spaces  */
+  SKIM_HD_SPOTDB_DE     = 1 << 4,   /* a digital mode's DE spot (on the feed)   */
 };
 
 /* dict.kind */

@@ -4442,6 +4442,10 @@ static _Thread_local gboolean spot_peer;
 /* … and whether it is a station heard NOT calling (heard_cb: the page and the
  * archive only) */
 static _Thread_local gboolean spot_nocq;
+/* … and whether it is a digital mode's DE spot (ft8_spot, js8_spot,
+ * jtty_spot: the sender not calling CQ — on the feed as "… DE", the page
+ * marks it ·DE) */
+static _Thread_local gboolean spot_de;
 /* … and a digital mode's message (ft8_spot, js8_spot, jtty_spot, wspr_spot
  * around their call): the DX cluster shows it where phasing's columns stay
  * empty (Dan, 2026-12-05) */
@@ -4513,6 +4517,7 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
   s->speed = speed;
   if (spot_origin) { g_strlcpy(s->src, spot_origin, sizeof(s->src)); }
   s->nocq = spot_nocq;
+  s->de = spot_de && !spot_nocq;
   if (spot_msg) { g_strlcpy(s->msg, spot_msg, sizeof(s->msg)); }
   const guint mb = skim_hd_mode_bit(mode);
   const char *band = "";
@@ -4655,6 +4660,7 @@ static gboolean spot_json(const SkimHdSpot *s, gpointer user) {
   skim_json_append(o, s->src);
   g_string_append_c(o, '"');
   if (s->nocq) { g_string_append(o, ",\"nocq\":true"); }   /* heard, not calling */
+  if (s->de) { g_string_append(o, ",\"de\":true"); }       /* a digital DE spot  */
   if (s->msg[0]) {                             /* a digital mode's message */
     g_string_append(o, ",\"msg\":\"");
     skim_json_append(o, s->msg);
@@ -4881,11 +4887,13 @@ static void jtty_spot(const char *call, double freq_hz, int snr_db, gboolean cq,
   Hd *h = user;
   if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }   /* [filter] */
   spot_msg = msg;
+  spot_de = !cq;
   if (h->feed) {
     skim_rbn_feed_spot_digital(h->feed, call, "JTTY", freq_hz, snr_db, cq);   /* tap → the log */
   } else {
     spot_log_add(h, call, "JTTY", freq_hz, snr_db, 0, NULL);
   }
+  spot_de = FALSE;
   spot_msg = NULL;
 }
 
@@ -4901,11 +4909,13 @@ static void js8_spot(const char *call, double freq_hz, int snr_db, gboolean cq, 
     skim_pskr_add(h->pskr, call, grid, freq_hz, snr_db, "JS8", band, t);
   }
   spot_msg = msg;
+  spot_de = !cq;
   if (confirmed && h->feed) {                              /* [feed] telnet decides the line */
     skim_rbn_feed_spot_digital(h->feed, call, "JS8", freq_hz, snr_db, cq);   /* tap → the log */
   } else {
     spot_log_add(h, call, "JS8", freq_hz, snr_db, 0, NULL);
   }
+  spot_de = FALSE;
   spot_msg = NULL;
 }
 
@@ -5039,11 +5049,13 @@ static void ft8_spot(const char *call, const char *mode, double freq_hz, int snr
     skim_pskr_add(h->pskr, call, grid, freq_hz, snr_db, mode, band, t);
   }
   spot_msg = msg;
+  spot_de = !cq;
   if (h->feed) {                                           /* [feed] telnet decides the line */
     skim_rbn_feed_spot_digital(h->feed, call, mode, freq_hz, snr_db, cq);   /* tap → the log */
   } else {
     spot_log_add(h, call, mode, freq_hz, snr_db, 0, NULL);
   }
+  spot_de = FALSE;
   spot_msg = NULL;
 }
 

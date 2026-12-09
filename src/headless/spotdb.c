@@ -383,6 +383,7 @@ static int put(Conn *c, const SkimHdSpot *s, const char *band, const SkimHdSpotC
   if (s->phased) { flags |= SKIM_HD_SPOTDB_PHASED; }
   if (s->held) { flags |= SKIM_HD_SPOTDB_HELD; }
   if (s->meas) { flags |= SKIM_HD_SPOTDB_MEAS; }
+  if (s->de) { flags |= SKIM_HD_SPOTDB_DE; }
   sqlite3_stmt *st = c->ins_spot;
   sqlite3_bind_int64(st, 1, s->t);
   sqlite3_bind_int64(st, 2, cid);

@@ -128,7 +128,7 @@ const Dbs = (() => {
       const extra = [src, col(r, 'msg') || ''].filter(Boolean).join(' · ');
       return `<tr data-id="${col(r, 'id')}"${mgr ? ' class="dbs-pick" title="what the decoder knew of this spot"' : ''}>` +
         `<td class="l">${esc(when(col(r, 't')))}</td><td>${fmtKhz(col(r, 'hz') / 1000)}</td>` +
-        `<td class="l"><a href="#" class="dbs-c${(f & 1) ? ' nocq' : ''}">${esc(col(r, 'call'))}</a></td>` +
+        `<td class="l"><a href="#" class="dbs-c${(f & 17) ? ' nocq' : ''}">${esc(col(r, 'call'))}</a></td>` +
         `<td class="l">${esc(col(r, 'mode'))}</td><td class="l">${esc(col(r, 'band'))}</td>` +
         `<td>${tenth(col(r, 'snr'))}</td><td>${col(r, 'speed') ? tenth(col(r, 'speed')) : '–'}</td>` +
         (phased ? `<td>${tenth(col(r, 'phase_db'), 1)}</td>` : '') +
