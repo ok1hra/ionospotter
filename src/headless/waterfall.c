@@ -728,10 +728,6 @@ void skim_hd_waterfall_set_view_cb(SkimHdWaterfall *w, SkimWfViewCb cb, gpointer
 
 void skim_hd_waterfall_add(SkimHdWaterfall *w, SoupWebsocketConnection *c, const char *peer,
                            const char *visitor) {
-  if (w->viewers->len >= SKIM_WF_MAX_VIEWERS) {
-    soup_websocket_connection_close(c, 1013, "too many waterfall viewers — try again later");
-    return;
-  }
   Viewer *v = g_new0(Viewer, 1);
   v->w = w;
   v->c = g_object_ref(c);

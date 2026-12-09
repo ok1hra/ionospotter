@@ -37,8 +37,11 @@ typedef struct {
    * outside that needs no sign-in) */
   guint16     web_port;
   const char *relay_key;
-  guint       viewers;      /* waterfall sockets at once; 0 = 4               */
   guint       kbps;         /* the waterfall's bytes to the server; 0 = no cap */
+  /* [access] users / per_ip (0 = no limit): told to the server in the hello,
+   * which caps this station's viewers by them; here the seats (web.c) do —
+   * the relay keeps no count of its own */
+  guint       users, per_ip;
 } SkimUplinkConfig;
 
 typedef struct _SkimUplink SkimUplink;

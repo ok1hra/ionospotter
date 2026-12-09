@@ -72,6 +72,11 @@ gboolean skim_srv_up_kick(SkimSrvUp *u, const char *call, const char *why, const
 
 /* Is call online, sharing its waterfall? */
 gboolean skim_srv_up_shares(SkimSrvUp *u, const char *call);
+/* How many of its visitors call takes at once and from one address — the
+ * numbers its hello brought ([access] users, per_ip: from its measured
+ * upload; 0 = no limit). FALSE = not online, or a station of before that
+ * sends none (it caps its relay itself). */
+gboolean skim_srv_up_caps(SkimSrvUp *u, const char *call, guint *users, guint *per_ip);
 
 /* The spot's band ("20m") into band; FALSE = refused, why says it. */
 gboolean skim_srv_spot_check(const SkimUpSpot *s, gint64 now, char *band, gsize bandsz,

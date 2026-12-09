@@ -11,9 +11,10 @@
  * a manager).
  *
  * Limits here: GET only; a socket's Origin must be this server's own; an
- * address at most 2 sockets and 16 requests waiting; a station at most 8
- * sockets (it has its own cap, [server] viewers). Each page and socket is
- * in the visitors' log, a socket's time when it ends.
+ * address 16 requests waiting; the sockets by the station's own numbers —
+ * [access] users at once, 2 × per_ip from one address, from its hello (its
+ * measured upload; none from a station of before, which caps itself). Each
+ * page and socket is in the visitors' log, a socket's time when it ends.
  *
  * Threading: the server's main loop.
  *

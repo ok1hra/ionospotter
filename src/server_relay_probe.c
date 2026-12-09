@@ -7,16 +7,24 @@
  *
  * Exit 0 with "hello rows=N" when the hello and two rows came within 20 s;
  * 1 otherwise (the close's reason printed). ORIGIN given: sent as it is
- * (another origin must be refused).
+ * (another origin must be refused). SKIM_PROBE_HOLD=N keeps the socket open
+ * N s more after the rows (a second viewer meanwhile meets the cap).
  *
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include <libsoup/soup.h>
+#include <stdlib.h>
 #include <string.h>
 
 static GMainLoop *loop;
 static gboolean hello;
 static guint rows;
 static char *why;
+
+static gboolean quit_cb(gpointer data) {
+  (void)data;
+  g_main_loop_quit(loop);
+  return G_SOURCE_REMOVE;
+}
 
 static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpointer data) {
   (void)data;
@@ -29,12 +37,21 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
     char a[24];
     g_snprintf(a, sizeof(a), "a=%u", (guint)(d[4] | d[5] << 8 | d[6] << 16 | (guint)d[7] << 24));
     soup_websocket_connection_send_text(ws, a);
-    if (++rows >= 2) { g_main_loop_quit(loop); }
+    if (++rows == 2) {
+      const char *hold = g_getenv("SKIM_PROBE_HOLD");
+      if (hold && atoi(hold) > 0) {
+        g_print("holding\n");
+        g_timeout_add_seconds((guint)atoi(hold), quit_cb, NULL);
+      } else {
+        g_main_loop_quit(loop);
+      }
+    }
   }
 }
 
 static void on_closed(SoupWebsocketConnection *ws, gpointer data) {
   (void)data;
+  if (rows >= 2) { g_main_loop_quit(loop); return; }   /* closed while held */
   why = g_strdup(soup_websocket_connection_get_close_data(ws));
   g_main_loop_quit(loop);
 }
@@ -66,7 +83,8 @@ int main(int argc, char **argv) {
   SoupSession *s = soup_session_new();
   SoupMessage *m = soup_message_new("GET", ws_url);
   soup_session_websocket_connect_async(s, m, argc > 3 ? argv[3] : argv[1], NULL, G_PRIORITY_DEFAULT, NULL, on_conn, NULL);
-  g_timeout_add_seconds(20, late, NULL);
+  const char *hold = g_getenv("SKIM_PROBE_HOLD");
+  g_timeout_add_seconds(20 + (hold ? (guint)atoi(hold) : 0), late, NULL);
   g_main_loop_run(loop);
   g_print("%s rows=%u%s%s\n", hello ? "hello" : "no-hello", rows, why ? " closed: " : "", why ? why : "");
   return hello && rows >= 2 ? 0 : 1;

@@ -154,8 +154,10 @@ sign-in, the seats and the cuts of this page. `GET /api/link` (the listed
 origins, the application to open) is for everyone — the bridge's header says
 the same. With `origins = *` any page a visitor has open can frame the
 bridge and read that browser's spots; the page itself stays unframable. The waterfall's WebSocket refuses a page
-from another origin. At most 8 waterfall viewers and 4 listeners at once,
-3 sockets from one address outside free_from.
+from another origin. How many watch from outside is the seats ([access]
+users, per_ip — Measure the connection fills them; 8 waterfall viewers in
+the code until 2026-12-09), 3 sockets a seat (`WS_PER_WINDOW` × per_ip) from
+one address outside free_from, at most 4 listeners at once.
 
 ## What one client may hold
 

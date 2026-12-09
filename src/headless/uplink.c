@@ -44,7 +44,7 @@ struct _SkimUplink {
   /* the waterfall relay (docs/SERVER.md): the thread's own */
   guint16 web_port;
   char *relay_key;
-  guint viewers, kbps;
+  guint users, per_ip, kbps;
   SoupSession *lses;                 /* to this station's own page           */
   GHashTable *chans;                 /* id → Chan*                           */
   double tokens;                     /* the kbps bucket, bytes                */
@@ -365,7 +365,7 @@ static void relay_in(SkimUplink *u, GBytes *msg) {
   }
   if (ws) { g_strlcpy(r.m, "GET", sizeof(r.m)); }
   if (!u->wf || !u->web_port || !u->relay_key || !ip_ok(r.ip) || !skim_uplink_relay_allowed(r.m, r.p, ws) ||
-      (ws && u->relay_ws >= u->viewers) || (!ws && u->relay_http >= 16)) {
+      (!ws && u->relay_http >= 16)) {   /* the sockets: the page's seats ([access]) */
     if (ws) { up_send(u, id, SKIM_UP_R_CLOSE, NULL, 0); }
     else { http_answer(u, id, 403, "text/plain", NULL); }
     return;
@@ -421,7 +421,7 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
       lost(u, "could not sign");
       return;
     }
-    SkimUpHello h = { .proto = SKIM_UP_PROTO, .wf = u->wf };
+    SkimUpHello h = { .proto = SKIM_UP_PROTO, .wf = u->wf, .users = u->users, .per_ip = u->per_ip };
     g_strlcpy(h.call, u->call, sizeof(h.call));
     g_strlcpy(h.version, u->version, sizeof(h.version));
     g_strlcpy(h.build, u->build, sizeof(h.build));
@@ -574,7 +574,8 @@ SkimUplink *skim_uplink_new(const SkimUplinkConfig *cfg, GError **error) {
   u->wf = cfg->waterfall;
   u->web_port = cfg->web_port;
   u->relay_key = g_strdup(cfg->relay_key);
-  u->viewers = cfg->viewers ? cfg->viewers : 4;
+  u->users = cfg->users;
+  u->per_ip = cfg->per_ip;
   u->kbps = cfg->kbps;
   u->retry_s = cfg->retry_s ? cfg->retry_s : 5;
   u->backoff = u->retry_s;

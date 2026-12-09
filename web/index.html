@@ -853,11 +853,12 @@
               They see what a visitor from outside sees (no Settings, no Log, no machine readings) and need no sign-in
               here; the server logs them. A visitor's speaker on the server lists the stations that heard a spot, the
               loudest first.</small>
-            <label class="adv">Viewers at once <input name="server.viewers" inputmode="numeric" placeholder="4" data-max="8">
-              <small>waterfalls watched through the server at the same time, 1–8 (the page's own limits apply too)</small></label>
+            <small class="note-s">How many watch at once is Visitors → Access (Visitors in all, From one address): the
+              server's visitors take the same seats as this page's, and the server itself refuses one over that number.</small>
             <label class="adv">Upload cap <input name="server.kbps" inputmode="numeric" placeholder="0">
-              <small>kbit/s of waterfall and sound to the server; 0 = no cap. A viewer takes ~70 kbit/s for the sound
-              and 60–300 for the picture.</small></label>
+              <small>kbit/s of waterfall and sound to the server; 0 = no cap. Visitors → Access → Measure the connection
+              fills it: three quarters of the upload. A viewer takes ~70 kbit/s for the sound and 60–300 for the
+              picture.</small></label>
             <small class="note-s">An IonoSpotter Server shows the spots of many stations as one stream — one DX cluster,
               one map, one telnet port, a station compared with another. This spotter connects to it (no public address,
               no port opened here) and sends its own spots and its workers', never a peer's; what the server missed while
@@ -976,13 +977,14 @@
               <small>minutes a visit lasts while every place is taken and someone waits — the oldest visit goes first;
                 0 = no such limit</small></label>
             <div class="speed">
-              <button type="button" class="small" id="speed-run">Measure the connection</button>
-              <span id="speed-state"></span>
+              <button type="button" class="small speed-run" id="speed-run">Measure the connection</button>
+              <span class="speed-state" id="speed-state"></span>
               <small>Measures this PC's download and upload in about 25 s, with
                 <a href="https://www.measurementlab.net/" target="_blank" rel="noopener">M-Lab</a>'s ndt7 at its nearest
                 server. The upload is what the visitors share: a window with the waterfall and the sound takes about
                 0.4 Mbit/s, so Visitors in all becomes what three quarters of the upload carries (and From one address
-                1 under 10 visitors) — not saved until Save. M-Lab publishes every test as open data, this PC's IP
+                1 under 10 visitors), and the IonoSpotter Server's upload cap three quarters of the upload — the server
+                takes the same numbers; not saved until Save. M-Lab publishes every test as open data, this PC's IP
                 address with it.</small>
             </div>
           </fieldset>
@@ -1331,11 +1333,16 @@
         <label class="wz-opt"><input type="checkbox" id="wz-srv-wf"> <b>Share this waterfall through the server</b> <span class="rec">recommended</span>
           <small>the server's visitors may watch and hear it, as a visitor from outside sees it here (no Settings, no Log, no
           machine readings) — through the connection this spotter made</small></label>
-        <div class="wz-row" id="wz-srv-wf-f">
-          <label class="wz-f">Viewers at once <input id="wz-srv-viewers" inputmode="numeric" maxlength="1">
-            <small>1–8 waterfalls watched through the server at the same time</small></label>
-          <label class="wz-f">Upload cap, kbit/s <input id="wz-srv-kbps" inputmode="numeric" maxlength="6">
-            <small>0 = no cap; a viewer takes ~70 kbit/s for the sound and 60–300 for the picture</small></label>
+        <div id="wz-srv-wf-f">
+          <p class="small" id="wz-srv-cap"></p>
+          <div class="speed">
+            <button type="button" class="small speed-run" id="wz-speed-run">Measure the connection</button>
+            <span class="speed-state" id="wz-speed-state"></span>
+            <small>About 25 s with <a href="https://www.measurementlab.net/" target="_blank" rel="noopener">M-Lab</a>'s
+              ndt7 (it publishes every test, this PC's IP address with it). A window with the waterfall and the sound
+              takes about 0.4 Mbit/s of the upload: how many may watch at once — here and through the server alike —
+              and the server's upload cap follow from it (Visitors → Access).</small>
+          </div>
         </div>
       </div>
       <p class="mut small" id="wz-srv-note"></p>

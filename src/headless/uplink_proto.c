@@ -264,6 +264,7 @@ char *skim_up_hello_json(const SkimUpHello *h) {
   kv(o, "sig", h->sig, TRUE);
   g_string_append_printf(o, ",\"wf\":%s", h->wf ? "true" : "false");
   kv(o, "name", h->name, TRUE);
+  g_string_append_printf(o, ",\"users\":%u,\"per_ip\":%u", h->users, h->per_ip);
   g_string_append_c(o, '}');
   return g_string_free(o, FALSE);
 }
@@ -285,6 +286,13 @@ static int f_hello(const char *key, SkimJsonR *j, gpointer user) {
   if (strcmp(key, "sig") == 0) { return rd_str(j, h->sig, sizeof(h->sig)); }
   if (strcmp(key, "wf") == 0) { return rd_bool(j, &h->wf); }
   if (strcmp(key, "name") == 0) { return rd_str(j, h->name, 41); }
+  if (strcmp(key, "users") == 0 || strcmp(key, "per_ip") == 0) {
+    double d = 0;
+    const int r = rd_num(j, &d);
+    const guint v = r > 0 && d >= 0 && d <= 100000 ? (guint)d : 0;
+    if (key[0] == 'u') { h->users = v; h->caps = TRUE; } else { h->per_ip = v; }
+    return r;
+  }
   return 0;
 }
 

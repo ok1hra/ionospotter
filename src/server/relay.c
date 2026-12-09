@@ -6,10 +6,14 @@
 #include <string.h>
 
 #define HTTP_S        20
-#define WS_PER_ADDR   2
 #define HTTP_PER_ADDR 16
-#define WS_PER_STA    8
 #define CHANS_MAX     4000
+/* how many watch a station at once, and from one address, is the station's
+ * own number — its [access] users / per_ip from its measured upload, in its
+ * hello (Dan, 2026-12-09: no cap fixed in the code; 8 a station and 2 an
+ * address until then); a window's waterfall takes one socket, and one more
+ * while a reload replaces it */
+#define WS_PER_WINDOW 2
 
 typedef struct {
   guint32 id;
@@ -225,9 +229,14 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
   if (!split(msg, path, call, &rest) || !rest || !g_str_has_prefix(rest, "/ws/waterfall")) { why = "not here"; }
   else if (!same_origin(msg)) { why = "another origin"; }
   else if (!skim_srv_up_shares(r->up, call)) { why = "the station does not share its waterfall now"; }
-  else if (count(r, addr, NULL, TRUE) >= WS_PER_ADDR || count(r, NULL, call, TRUE) >= WS_PER_STA ||
-           g_hash_table_size(r->chans) >= CHANS_MAX) {
-    why = "busy";
+  else if (g_hash_table_size(r->chans) >= CHANS_MAX) { why = "busy"; }
+  else {
+    guint users = 0, per_ip = 0;
+    if (skim_srv_up_caps(r->up, call, &users, &per_ip) &&
+        ((users && count(r, NULL, call, TRUE) >= users) ||
+         (per_ip && count(r, addr, call, TRUE) >= WS_PER_WINDOW * per_ip))) {
+      why = "busy";
+    }
   }
   if (why) {
     soup_websocket_connection_close(ws, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, why);

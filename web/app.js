@@ -3878,12 +3878,19 @@ function speedFill(up) {
   };
   set('access.users', users);
   if (users < 10) set('access.per_ip', 1);
+  // the IonoSpotter Server's upload cap from the same measurement (Dan,
+  // 2026-12-09: no cap fixed in the code — the server takes users too)
+  set('server.kbps', Math.max(1, Math.min(100000, Math.round(up * 750))));
   return users;
 }
 function speedShow(j, filled) {
-  const el = $('#speed-state'), btn = $('#speed-run');
+  // Settings → Visitors → Access and the guide's server step show the same
+  document.querySelectorAll('.speed-run').forEach((b) => { b.disabled = !!(j && j.running); });
+  document.querySelectorAll('.speed-state').forEach((el) => speedShow1(el, j, filled));
+  if (j && !j.running && $('#wizard') && $('#wizard').open) wzShow();
+}
+function speedShow1(el, j, filled) {
   if (!el || !j) return;
-  btn.disabled = !!j.running;
   const mb = (v) => v == null ? '–' : v >= 100 ? v.toFixed(0) : v.toFixed(1);
   if (j.running) {
     const what = { locate: 'finding the nearest server…', download: 'download', upload: 'upload' }[j.phase] || j.phase;
@@ -3896,6 +3903,9 @@ function speedShow(j, filled) {
   el.textContent = `↓ ${mb(j.down)} · ↑ ${mb(j.up)} Mbit/s${j.server ? ` (${j.server}, ${when})` : ''}` +
     (filled ? ` → ${filled} visitor${filled === 1 ? '' : 's'}` : '');
 }
+function speedErr(err) {
+  document.querySelectorAll('.speed-state').forEach((el) => { el.innerHTML = `<span class="bad">${esc(err.message)}</span>`; });
+}
 function speedPoll(fill) {
   clearTimeout(speedTimer);
   getJSON('api/speedtest').then((j) => {
@@ -3903,10 +3913,12 @@ function speedPoll(fill) {
     speedShow(j, fill && j.phase === 'done' && j.up != null ? speedFill(j.up) : 0);
   }).catch(() => {});
 }
-on('#speed-run', 'click', async () => {
+async function speedStart() {
   try { speedShow(await post('api/speedtest', new URLSearchParams({ action: 'start' }))); speedPoll(true); }
-  catch (err) { $('#speed-state').innerHTML = `<span class="bad">${esc(err.message)}</span>`; }
-});
+  catch (err) { speedErr(err); }
+}
+on('#speed-run', 'click', speedStart);
+on('#wz-speed-run', 'click', speedStart);
 on('#good-upload', 'click', () => $('#good-file').click());
 on('#good-file', 'change', async (e) => {
   const f = e.target.files && e.target.files[0];
@@ -5764,7 +5776,7 @@ function renderRp(x, g) {
 const WZ_STEPS = ['station', 'radio', 'ant', 'share', 'stream', 'bands', 'modes', 'server', 'plan'];
 // the IonoSpotter Server a new spotter is offered (Dan, 2026-12-09): on, the
 // waterfall shared, the config's own defaults for the rest
-const WZ_SERVER = { url: 'wss://ionospotter.remoteqth.com/up', viewers: 4, kbps: 0 };
+const WZ_SERVER = { url: 'wss://ionospotter.remoteqth.com/up' };
 // SKRS, each band as wide as its CW and digital part (docs/FPGA.md "Why"): its rate
 const WZ_FIT = { '160m': 48000, '80m': 192000, '60m': 48000, '40m': 96000, '30m': 96000, '20m': 192000, '17m': 48000, '15m': 192000,
   '12m': 48000, '10m': 384000, '6m': 384000 };
@@ -5785,15 +5797,23 @@ function wzState() {
     n1: $('#wz-n1').value.trim(), n2: $('#wz-n2').value.trim(),
     call: $('#wz-call').value.trim().toUpperCase(), loc: $('#wz-loc').value.trim().toUpperCase(),
     srv: { on: $('#wz-srv-on').checked, url: $('#wz-srv-url').value.trim(), name: $('#wz-srv-name').value.trim(),
-           wf: $('#wz-srv-wf').checked, viewers: $('#wz-srv-viewers').value.trim(), kbps: $('#wz-srv-kbps').value.trim() },
+           wf: $('#wz-srv-wf').checked },
   };
+}
+// how many may watch at once and the server's upload cap: the form's
+// Visitors → Access and server.kbps (what Measure the connection filled in)
+function wzSrvCap() {
+  const on = $('[name="access.enabled"]'), num = (n, d) => {
+    const e = $(`[name="${n}"]`), v = e && e.value.trim();
+    return v === '' || v == null ? d : Number(v) || 0;
+  };
+  const acc = !on || on.checked;
+  return { users: acc ? num('access.users', 20) : 0, perIp: acc ? num('access.per_ip', 1) : 0, kbps: num('server.kbps', 0) };
 }
 // what is wrong with the server's fields ('' = nothing) — config.c's rules
 function wzSrvBad(s) {
   if (!s.on) return '';
   if (!/^wss?:\/\/[^\s"'<>/]+/i.test(s.url) || s.url.length > 200) return 'the server address is wss://host/up';
-  if (s.wf && !(/^[1-8]$/.test(s.viewers))) return 'viewers at once: 1–8';
-  if (s.wf && !(/^\d{1,6}$/.test(s.kbps) && Number(s.kbps) <= 100000)) return 'the upload cap: 0–100000 kbit/s';
   return '';
 }
 function wzPlan(st) {
@@ -5864,6 +5884,10 @@ function wzShow() {
     const nm = $('#wz-srv-name');
     if (nm.dataset.auto === '1') nm.value = st.loc.slice(0, 4);
     const bad = wzSrvBad(st.srv);
+    const cap = wzSrvCap();
+    $('#wz-srv-cap').innerHTML = `At once: <b>${cap.users ? `${cap.users} viewer${cap.users === 1 ? '' : 's'}` : 'no limit'}</b>` +
+      `${cap.users && cap.perIp ? `, ${cap.perIp} from one address` : ''} — here and through the server alike ` +
+      `(Visitors → Access; the server takes the same number). Upload to the server: <b>${cap.kbps ? `${cap.kbps} kbit/s at most` : 'no cap'}</b>.`;
     $('#wz-srv-note').innerHTML = bad ? `<span class="bad">${esc(bad)}</span>`
       : !st.srv.on ? 'Settings → Spots out → IonoSpotter Server turns it on later.'
       : `On the server as <b>${esc(st.call || 'your call')}</b>${st.srv.name ? ` · ${esc(st.srv.name)}` : ''}. The first connection binds the call to this ` +
@@ -5888,7 +5912,7 @@ function wzShow() {
     li.push(st.call ? `Spots under <b>${esc(st.call)}</b>${st.loc ? ` from ${esc(st.loc)}` : ''}.` : '<span class="bad">No call yet — the spots need one.</span>');
     if (st.src !== 'hub') {
       li.push(st.srv.on ? `The spots also to the <b>IonoSpotter Server</b> at ${esc(st.srv.url.replace(/^wss?:\/\//i, '').replace(/\/up$/, ''))}` +
-        `${st.srv.name ? ` as “${esc(st.srv.name)}”` : ''}${st.srv.wf ? `, the waterfall shared through it (${esc(st.srv.viewers)} viewer${st.srv.viewers === '1' ? '' : 's'} at once${Number(st.srv.kbps) ? `, ${esc(st.srv.kbps)} kbit/s at most` : ''})` : ''}.`
+        `${st.srv.name ? ` as “${esc(st.srv.name)}”` : ''}${st.srv.wf ? (() => { const c = wzSrvCap(); return `, the waterfall shared through it (${c.users ? `${c.users} viewer${c.users === 1 ? '' : 's'} at once, with this page's` : 'no limit on viewers'}${c.kbps ? `, ${c.kbps} kbit/s at most` : ''})`; })() : ''}.`
         : 'Not on the IonoSpotter Server.');
     }
     if (rp && !plan.fits) li.push('<span class="bad">Too many bands for the receivers — go back and take some off.</span>');
@@ -6003,8 +6027,7 @@ function wzOpen() {
   $('#wz-srv-name').value = f('server.name') || (f('station.locator') || '').slice(0, 4).toUpperCase();
   $('#wz-srv-name').dataset.auto = !f('server.name') ? '1' : '';
   $('#wz-srv-wf').checked = fresh || chk('server.waterfall');
-  $('#wz-srv-viewers').value = f('server.viewers') || String(WZ_SERVER.viewers);
-  $('#wz-srv-kbps').value = f('server.kbps') || String(WZ_SERVER.kbps);
+  speedPoll(false);                                  // the last measurement, if any
   wzAt = 0;
   wzShow();
   $('#wizard').showModal();
@@ -6032,11 +6055,7 @@ function wzApply() {
     if (st.srv.on) {
       set('server.url', st.srv.url);
       set('server.name', st.srv.name);
-      tick('server.waterfall', st.srv.wf);
-      if (st.srv.wf) {
-        set('server.viewers', st.srv.viewers === String(WZ_SERVER.viewers) ? '' : st.srv.viewers);   // blank = the default
-        set('server.kbps', st.srv.kbps === String(WZ_SERVER.kbps) ? '' : st.srv.kbps);
-      }
+      tick('server.waterfall', st.srv.wf);   // viewers and upload cap: Access and Measure the connection
     }
   }
   rpLayout();

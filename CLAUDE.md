@@ -703,7 +703,8 @@ here; what was done and why is in git.
   CW engine (a new spotter: v4.1 DeepCW), the IonoSpotter Server (2026-12-09,
   Dan: a step of its own, `WZ_SERVER` — never set up (no [server] url) = on,
   `wss://ionospotter.remoteqth.com/up`, name = the locator's square until
-  typed, waterfall shared, viewers 4, kbps 0; set up = the config's values;
+  typed, waterfall shared; viewers and kbps from Measure the connection in
+  the step (`wzSrvCap`); set up = the config's values;
   a worker (`hub`) skips it; on 2026-12-09 that host still answered as a
   station — /up 404 — Dan: preset it anyway, the server goes there) → a plan (P1 shared: in=12 on IP A, max 4
   phased; P1 alone: ip=ab, max 8) → "Save and start" (the form filled, the
@@ -740,7 +741,15 @@ here; what was done and why is in git.
   last result `<state>/speedtest.json`; the page fills Visitors in all =
   ¾ of the upload / 0.4 Mbit/s a window (and From one address 1 under 10),
   unsaved. M-Lab publishes each test with the PC's IP — the tile says so.
-  `SKIM_NDT7_LOCATE` = the gate's stand-in; gate `speedtest`.
+  `SKIM_NDT7_LOCATE` = the gate's stand-in; gate `speedtest`. **One number
+  for everyone on the way** (2026-12-09, Dan: no cap fixed in the code):
+  the same measurement fills `[server] kbps` (¾ of the upload); `[access]
+  users`/`per_ip` go to the IonoSpotter Server in the uplink's hello and the
+  server refuses a viewer over them itself; the station's relay counts no
+  sockets (its viewers take the page's seats); `[server] viewers` read and
+  dropped; the waterfall's 8 viewers, the server's 8 a station / 2 an address
+  gone (SERVER.md "How many watch at once"). The guide's server step shows
+  the numbers and has the button too (`wzSrvCap`, `.speed-run`).
 - **The top bar** (2026-12-04, Dan): the logo or the call opens the logo's
   card (`#brand-card`, the sign-in's look, the tip's words); a click
   anywhere else on the bar but a link, button or the menu folds/unfolds the
@@ -1172,7 +1181,7 @@ here; what was done and why is in git.
   the log until one is set, `--set-password`, cookie `skm`, 5 wrong a minute
   an address) — mandatory, a TCP tunnel made everyone a manager. `web.c`
   accepts its own connections (24 an address, 1024 in all, a request whole
-  in 15 s, answered in 120 s, WS excepted, 3 WS an address outside), judges
+  in 15 s, answered in 120 s, WS excepted, 3 WS a seat (× per_ip) an address outside), judges
   bodies by their length in libsoup's early handler, refuses a manager's
   request another site made (`Sec-Fetch-Site`); the telnet feed 64 clients,
   8 an address, 512-B lines, a call in 60 s; discovery answers the private

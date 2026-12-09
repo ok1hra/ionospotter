@@ -332,15 +332,31 @@ Settings, no Log, no machine readings, its seats and limits) that needs no
 sign-in (the server's visitors sign in with nothing; it logs them).
 
 Two whitelists. The server: GET only, a socket's Origin its own, an address
-2 sockets and 16 requests waiting, a station 8 sockets, an answer 20 s and
-8 MB at most; a socket handler a sharing station (`/rx/CALL/ws`: one path
+16 requests waiting, an answer 20 s and 8 MB at most; a socket handler a sharing station (`/rx/CALL/ws`: one path
 with both kinds of handler makes libsoup answer a GET 400). The station
 (`skim_uplink_relay_allowed`): the page, its static files (.js .css .svg
 .ttf .png .bin), status.json, /api/spots, /api/ft8|js8|wspr|jtty,
 /api/visitor, /api/banner, /banner.img and the socket /ws/waterfall —
 never a POST, /api/config, /api/log, /api/db, stats.json, Fast RX. `[server]
-viewers` (1–8, default 4) caps its sockets, `kbps` (0 = none) the binary
-bytes it sends (a packet over the cap is dropped).
+kbps` (0 = none) caps the binary bytes it sends (a packet over the cap is
+dropped).
+
+How many watch at once (2026-12-09, Dan: "strop nemá být v kódu pevný, ale
+vycházet z měření, a všichni po cestě mají to číslo zvládnout použít"): ONE
+number, the station's `[access] users` and `per_ip` — what Visitors → Access
+→ Measure the connection makes of the measured upload (¾ of it, 0.4 Mbit/s a
+window; `kbps` = ¾ of the upload too). The station's relay keeps no count of
+its own: a viewer through the server takes a seat of the page like any
+visitor from outside (by its own address, X-Forwarded-For). The hello carries
+both numbers (`"users"`, `"per_ip"`, 0 = no limit; `SkimUpHello.caps`), and
+the server refuses a socket over them itself ("busy": `users` a station,
+2 × `per_ip` from one address — a reload's new socket beside the old), before
+it costs the station's uplink anything. A station of before sends none: the
+server leaves it to the station's own cap. `[server] viewers` (1–8 until
+then) is read and dropped; the server's 8 a station and 2 an address and the
+station page's 8 waterfall viewers are gone. Gate `server-mock` (users=1: a
+second viewer meanwhile refused by the server, the seat free once the first
+left), `server-uplink` (the hello's numbers, a hello of before).
 
 The server page's speaker: a spot heard by a station that shares its
 waterfall carries one; a click lists those stations, the loudest first, each

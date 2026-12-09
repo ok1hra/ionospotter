@@ -528,6 +528,14 @@ gboolean skim_srv_up_shares(SkimSrvUp *u, const char *call) {
   return c && c->h.wf;
 }
 
+gboolean skim_srv_up_caps(SkimSrvUp *u, const char *call, guint *users, guint *per_ip) {
+  const Conn *c = call ? g_hash_table_lookup(u->online, call) : NULL;
+  if (!c || !c->h.caps) { return FALSE; }
+  *users = c->h.users;
+  *per_ip = c->h.per_ip;
+  return TRUE;
+}
+
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts) {
   GString *o = g_string_new("[");
   GList *keys = g_list_sort(g_hash_table_get_keys(u->online), (GCompareFunc)strcmp);

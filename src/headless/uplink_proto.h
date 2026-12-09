@@ -63,6 +63,13 @@ typedef struct {
   char     sig[96];
   gboolean wf;                           /* shares its waterfall              */
   char     name[48];
+  /* how many of the station's visitors may watch at once and from one
+   * address — its [access] users / per_ip, which its connection's measured
+   * upload fills in (Dan, 2026-12-09: no cap fixed in the code; everyone on
+   * the way uses the station's number); 0 = no limit. caps FALSE = a station
+   * of before that sends none (it caps its relay itself). */
+  gboolean caps;
+  guint    users, per_ip;
 } SkimUpHello;
 
 typedef struct {

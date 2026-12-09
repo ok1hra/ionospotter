@@ -39,7 +39,10 @@
  *   first — so a zoom or a move is drawn sharp, never stretched.
  * A row goes out only while fewer than about two seconds' worth are
  * unacknowledged: a slow link gets fewer, longer-averaged rows instead of
- * a growing queue. At most SKIM_WF_MAX_VIEWERS viewers at once.
+ * a growing queue. How many watch at once from outside is the page's seats
+ * ([access] users, per_ip — from the connection's measured upload; web.c),
+ * the same number the IonoSpotter Server takes; no count of its own here
+ * (8 until 2026-12-09, Dan: no cap fixed in the code).
  *
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -51,7 +54,6 @@
 G_BEGIN_DECLS
 
 #define SKIM_WF_FFT          8192     /* bins at 48 and 96 kHz (192: twice)  */
-#define SKIM_WF_MAX_VIEWERS  8
 #define SKIM_WF_MAX_W        2048     /* pixels a row                         */
 #define SKIM_WF_DB_FLOOR     (-160.0) /* byte 0                               */
 #define SKIM_WF_AUDIO_RATE   8000     /* the audio's sample rate               */

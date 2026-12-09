@@ -368,7 +368,6 @@ typedef struct {
   char            *server_url;        /* wss://host/up; NULL = none          */
   gboolean         server_waterfall;  /* visitors there may watch this one  */
   char            *server_name;       /* shown there; NULL = none            */
-  guint            server_viewers;    /* waterfall viewers through it; 0 = 4 */
   guint            server_kbps;       /* their bytes a second; 0 = no cap    */
   /* where each mode goes ([feed] telnet, rbn, pskreporter, wsprnet,
    * archive — Settings → Feed, the matrix): SKIM_HD_R_* bits a destination,

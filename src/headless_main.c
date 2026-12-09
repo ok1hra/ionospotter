@@ -5984,7 +5984,8 @@ int main(int argc, char **argv) {
         .url = c->server_url, .call = c->feed_call, .locator = loc4, .version = SKIMMER_VERSION,
         .build = SKIMMER_BUILD, .key_path = key, .name = c->server_name,
         .waterfall = c->server_waterfall && h->relay_key, .web_port = h->http_port > 0 ? (guint16)h->http_port : 0,
-        .relay_key = h->relay_key, .viewers = c->server_viewers, .kbps = c->server_kbps,
+        .relay_key = h->relay_key, .kbps = c->server_kbps,
+        .users = c->access_users, .per_ip = c->access_per_ip,   /* the server caps by them too */
       };
       GError *ue = NULL;
       h->uplink = skim_uplink_new(&uc, &ue);

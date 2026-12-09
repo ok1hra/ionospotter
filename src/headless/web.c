@@ -18,7 +18,9 @@
 #define CONN_PER_IP     24        /* … from one address (loopback: no limit) */
 #define CONN_HEAD_S     15        /* a request read whole within this       */
 #define CONN_LIFE_S     120       /* any answer out within this (not a WS)  */
-#define WS_PER_IP       3         /* waterfall sockets from one address     */
+#define WS_PER_WINDOW   3         /* sockets a window may hold: the waterfall, a fast
+                                   * receiver, one being replaced — × [access] per_ip
+                                   * from one address outside (2026-12-09: no fixed cap) */
 #define BODY_MAX        (1u << 20)   /* a manager's form                    */
 #define BODY_VISITOR    256
 #define BODY_MANAGER    1024
@@ -1564,7 +1566,7 @@ static void ws_seat_destroy(gpointer data, GClosure *closure) {
 
 /* A page's socket let in — the waterfall's and a fast receiver's alike: from
  * this page, a visitor signed in, its window's seat held while it is open,
- * WS_PER_IP from one address outside. FALSE: closed already. */
+ * WS_PER_WINDOW × [access] per_ip from one address outside. FALSE: closed already. */
 static gboolean ws_admit(SkimHdWeb *w, SoupServerMessage *msg, SoupWebsocketConnection *conn,
                          gboolean *admin_out, char **token_out) {
   /* a page from elsewhere may not open it (read-only, but it costs CPU) */
@@ -1619,15 +1621,16 @@ static gboolean ws_admit(SkimHdWeb *w, SoupServerMessage *msg, SoupWebsocketConn
   Conn *cn = key ? g_hash_table_lookup(w->conns, key) : NULL;
   if (cn) { cn->ws = TRUE; }
   g_free(key);
-  /* WS_PER_IP from one address outside (a proxy's visitors by its word):
-   * anyone who types a call must not take every seat */
-  if (!client_local(w, msg, admin)) {
+  /* WS_PER_WINDOW × per_ip from one address outside (a proxy's visitors by
+   * its word): anyone who types a call must not take every seat; per_ip 0
+   * (no limit, or [access] off) = none */
+  if (!client_local(w, msg, admin) && w->acc.per_ip) {
     char *a = remote_text(msg), *f = forwarded_for(msg);
     char *ip = g_strdup_printf("%s|%s", a, f ? f : "");
     g_free(a);
     g_free(f);
     const guint n = GPOINTER_TO_UINT(g_hash_table_lookup(w->ws_ip, ip));
-    if (n >= WS_PER_IP) {
+    if (n >= WS_PER_WINDOW * w->acc.per_ip) {
       g_free(ip);
       g_free(token);
       soup_websocket_connection_close(conn, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, "busy");

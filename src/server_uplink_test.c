@@ -168,6 +168,22 @@ static void checks(void) {
   CHECK(skim_up_hello_parse(j, strlen(j), &hb) && strcmp(hb.call, "OK1HRA") == 0, "a hello round trip");
   for (gsize n = 0; n < strlen(j); n++) { skim_up_hello_parse(j, n, &hb); }
   g_free(j);
+  /* the station's caps ([access] users / per_ip) travel; a hello of before
+   * (none) says caps FALSE, 0 = no limit stays 0 */
+  h.users = 37;
+  h.per_ip = 2;
+  j = skim_up_hello_json(&h);
+  CHECK(skim_up_hello_parse(j, strlen(j), &hb) && hb.caps && hb.users == 37 && hb.per_ip == 2,
+        "the hello carries users/per_ip: %s", j);
+  g_free(j);
+  h.users = h.per_ip = 0;
+  j = skim_up_hello_json(&h);
+  CHECK(skim_up_hello_parse(j, strlen(j), &hb) && hb.caps && hb.users == 0 && hb.per_ip == 0, "no limit = 0");
+  g_free(j);
+  {
+    const char *old = "{\"t\":\"hello\",\"proto\":1,\"call\":\"OK1HRA\",\"wf\":true}";
+    CHECK(skim_up_hello_parse(old, strlen(old), &hb) && !hb.caps, "a hello of before: no caps");
+  }
   GRand *r = g_rand_new_with_seed(7);
   for (int i = 0; i < 20000; i++) {
     char buf[64];

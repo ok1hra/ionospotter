@@ -72,6 +72,8 @@ enabled=true
 url=ws://127.0.0.1:$SP/up
 name=mock station
 waterfall=true
+[access]
+users=1
 EOF
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DISCOVERY_PORT=$((35000 + RANDOM % 5000))
@@ -138,6 +140,18 @@ if [[ -n $PROBE ]]; then
   out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT http://evil.example 2>&1)
   [[ $out == *"another origin"* ]]
   check "another origin refused: $out" $?
+  # how many watch at once is the station's [access] users (1 here), told
+  # in its hello: the server itself refuses a second viewer meanwhile
+  SKIM_PROBE_HOLD=6 "$PROBE" "http://127.0.0.1:$SP" OK1GAT > "$T/hold.out" 2>&1 &
+  hp=$!
+  for _ in $(seq 100); do grep -q holding "$T/hold.out" 2>/dev/null && break; sleep 0.1; done
+  out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT 2>&1)
+  [[ $out == *"closed: busy"* ]]
+  check "a second viewer over the station's users=1 refused by the server: $out" $?
+  wait $hp
+  out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT 2>&1)
+  [[ $out == "hello rows="* ]]
+  check "the seat free again once the first left: $out" $?
 fi
 
 # the manager (admin.c): never through a proxy, a POST from its own page
