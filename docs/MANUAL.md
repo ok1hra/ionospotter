@@ -165,9 +165,7 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 
 **Watch calls** — type the calls you are waiting for, separated by spaces (a call also matches with a /P or a prefix). Their spots turn gold in the cluster and on the map; a spot of one not seen before sounds (🔔 / 🔕 switches the sound) and **only these** shows nothing else.
 
-**not calling CQ** — also lists CW stations heard *not* calling CQ: callers in a pileup and stations in a QSO, marked ·DE. They are shown here and kept in the archive, but never sent to the telnet feed, the RBN or PSK Reporter.
-
-**digital DE** — FT8, FT4, JS8 and JTTY senders that do not call CQ (they answer, or send in a QSO: "EI5DS DE OK7PM") are marked ·DE the same way, and drawn as a ring on the map. Unlike the CW ones they *are* on the telnet feed (as `JTTY -12 dB DE`); they are shown by default and this switch hides them.
+**not calling CQ** — also lists the stations heard *not* calling CQ, marked ·DE and drawn as a ring on the map: CW callers in a pileup and stations in a QSO, and FT8, FT4, JS8 and JTTY senders that answer or send in a QSO ("EI5DS DE OK7PM"). Off by default. The CW ones are shown here and kept in the archive, but never sent to the telnet feed, the RBN or PSK Reporter; the digital ones *are* on the telnet feed (as `JTTY -12 dB DE`).
 
 ### Searching the spots
 

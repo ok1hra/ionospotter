@@ -467,6 +467,8 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 /* a station heard not calling CQ (·DE): quieter */
 .dxc tbody tr.nocq td.c-call { font-style: italic; opacity: .85; }
 .dxc td.c-mode small.nocq { color: var(--mut); margin-left: 2px; }
+/* on a digital mode's coloured cell the light grey vanished (Dan, 2026-12-10) */
+.dxc td.c-mode.mc small.nocq { color: #2e3640; }
 .dxc-nocq { display: inline-flex; align-items: center; gap: 4px; color: var(--mut); }
 .dxc-watch .dxc-nocq { gap: 4px; }
 .dxc-watch .dxc-nocq input { width: auto; max-width: none; margin: 0; }
