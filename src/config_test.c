@@ -361,10 +361,16 @@ int main(void) {
     skim_hd_config_clear(&c);
     check("[visitors] free_from refused when it is no network",
           !parse(&c, "[bands]\n20m=14045500\n[visitors]\nfree_from=lan\n", NULL));
-    check("[thermal] off by default: limit from the sensor, 5 min, margin 3, a test 5 min each 30",
+    check("[thermal] off by default: limit from the sensor, 5 min, margin 3, a test 5 min each 30; FPGA 82, margin 1",
           parse(&c, "[bands]\n20m=14045500\n[thermal]\nlimit_c=\n", NULL) && !c.thermal &&
           c.thermal_limit_c == 0 && c.thermal_average_min == 5 && c.thermal_margin_c == 3 &&
-          c.thermal_probe_every_min == 30 && c.thermal_probe_min == 5);
+          c.thermal_probe_every_min == 30 && c.thermal_probe_min == 5 &&
+          c.thermal_fpga_limit_c == 82 && c.thermal_fpga_margin_c == 1);
+    skim_hd_config_clear(&c);
+    check("[thermal] fpga_restore_margin_c=2.5; 30 refused",
+          parse(&c, "[bands]\n20m=14045500\n[thermal]\nfpga_restore_margin_c=2.5\n", NULL) &&
+          c.thermal_fpga_margin_c == 2.5 &&
+          !parse(&c, "[bands]\n20m=14045500\n[thermal]\nfpga_restore_margin_c=30\n", NULL));
     skim_hd_config_clear(&c);
     check("[thermal] probe_every_min=0 (no rotation), =60 with probe_min=10",
           parse(&c, "[bands]\n20m=14045500\n[thermal]\nprobe_every_min=0\n", NULL) &&

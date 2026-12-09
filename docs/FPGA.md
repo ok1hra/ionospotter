@@ -314,6 +314,12 @@ outside its `utc=` window, parked as closed (`[idle]`: no spot for an
 hour, tested every 30 min) — has its slots off on the board (SKRC 4, the
 agent's slot off: no DSP, no DMA, no datagram); `[thermal] fpga_limit_c`
 (82 °C) runs the thermal guard a second time on the board's own reading.
+A band it paused comes back once the mean holds under the limit by that
+pause's drop, 1 °C at least, + `fpga_restore_margin_c` (1 °C) for 20 min —
+not the CPU's 5 + 3 °C: a band's slots are worth 1–1.5 °C here (hra3
+2026-12-08: two bands off took 83.3 → ~80.5 °C), and with 5 + 3 the board
+had to reach 74 °C; it sat at 77–79 °C all night with two bands off, and
+only a restart brought them back.
 The Zynq's commercial grade is specified to 85 °C junction.
 
 The fast variant (16 slots + 4 Fast RX) ran 4–7 °C hotter than this

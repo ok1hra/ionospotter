@@ -398,6 +398,61 @@ static void elsewhere(void) {
   skim_hd_governor_free(g);
 }
 
+/* The FPGA's guard: a pause counts as 1 °C at least, its margin 1 °C — the
+ * board at 77–79 °C all night with two bands off and 82 °C the limit
+ * (hra3, 2026-12-08/09): with the CPU's 5 + 3 they needed 74 °C and never
+ * came back. */
+static void fpga_floor(void) {
+  printf("the FPGA's guard: its own floor and margin\n");
+  const char *names[] = { "20m", "17m", "15m" };
+  const gboolean can[] = { TRUE, TRUE, TRUE };
+  const guint spots[] = { 20, 5, 1 };
+  SkimHdGovernorConfig cpu = { .thermal = TRUE, .limit_c = 82, .average_min = 5, .restore_margin_c = 3 };
+  SkimHdGovernorConfig fpga = { .thermal = TRUE, .limit_c = 82, .average_min = 5, .restore_margin_c = 1,
+                                .min_drop_c = SKIM_GOV_FPGA_MIN_DROP_C, .tag = "fpga-thermal",
+                                .sensor = "the Red Pitaya's FPGA" };
+  for (int k = 0; k < 2; k++) {
+    SkimHdGovernor *g = skim_hd_governor_new(k ? &fpga : &cpu, AT(10, 0));
+    skim_hd_governor_set_bands(g, 3, names, can);
+    for (int m = 0; m < 30; m++) { skim_hd_governor_minute(g, AT(10, m), 0, spots); }
+    now = AT(10, 30) * 60;
+    run(g, 84, 300);                                   /* 3 min over: 15m paused */
+    run(g, 81.8, 600);                                 /* its drop: 84 → 81.8   */
+    GString *j = g_string_new(NULL);
+    skim_hd_governor_json(g, j);
+    if (k) {
+      check("FPGA: 15m paused, its drop 2.2 °C, back at ≤ 82 − 2.2 − 1 = 78.8 °C",
+            skim_hd_governor_band_shed(g, 2) && strstr(j->str, "\"drop_c\":2.2") &&
+            strstr(j->str, "\"back_at_c\":78.8"));
+    } else {
+      check("CPU's rules: the same drop counts as 5 °C, back at ≤ 74 °C",
+            skim_hd_governor_band_shed(g, 2) && strstr(j->str, "\"back_at_c\":74.0"));
+    }
+    g_string_free(j, TRUE);
+    run(g, 78, 300 + 1200 + 60);                       /* the night: 78 °C       */
+    if (k) {
+      check("FPGA: 78 °C held 20 min — 15m back", !shed_count(g, 3));
+    } else {
+      check("CPU's rules: 78 °C all night — 15m stays off", !run(g, 78, 6 * 3600) && shed_count(g, 3) == 1);
+    }
+    skim_hd_governor_free(g);
+  }
+  /* a drop under 1 °C (the room warmed meanwhile): counted as 1 °C, back
+   * at ≤ 80 */
+  SkimHdGovernor *g = skim_hd_governor_new(&fpga, AT(10, 0));
+  skim_hd_governor_set_bands(g, 3, names, can);
+  now = AT(10, 30) * 60;
+  run(g, 83, 300);
+  run(g, 81.5, 300);
+  run(g, 82.5, 300);                                   /* 10 min on: −0.7 °C     */
+  GString *j = g_string_new(NULL);
+  skim_hd_governor_json(g, j);
+  check("FPGA: a drop of 0.7 °C counts as 1 °C, back at ≤ 80 °C",
+        strstr(j->str, "\"back_at_c\":80.0") != NULL);
+  g_string_free(j, TRUE);
+  skim_hd_governor_free(g);
+}
+
 static void idle(void) {
   printf("idle guard\n");
   SkimHdGovernorConfig c = { .idle = TRUE, .idle_after_min = 10, .idle_probe_every_min = 30,
@@ -446,6 +501,7 @@ int main(void) {
   rotation();
   load_guard();
   elsewhere();
+  fpga_floor();
   idle();
   printf("%d/%d checks passed\n", checks - fails, checks);
   return fails ? 1 : 0;

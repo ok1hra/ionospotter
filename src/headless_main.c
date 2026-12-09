@@ -6129,7 +6129,11 @@ int main(int argc, char **argv) {
         .thermal = TRUE,
         .limit_c = c->thermal_fpga_limit_c,
         .average_min = c->thermal_average_min,
-        .restore_margin_c = c->thermal_margin_c,
+        .restore_margin_c = c->thermal_fpga_margin_c,
+        /* a band's slots are worth 1–1.5 °C on the board: the CPU's 5 °C
+         * floor + 3 °C margin wanted 74 °C, and two bands stayed off all
+         * night at 77–79 °C (hra3, 2026-12-08/09) */
+        .min_drop_c = SKIM_GOV_FPGA_MIN_DROP_C,
         .probe_every_min = c->thermal_probe_every_min,
         .probe_min = c->thermal_probe_min,
       };

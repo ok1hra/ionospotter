@@ -25,6 +25,12 @@
  * limit − max(its drop, 5 °C) − restore_margin_c for 20 minutes, at most
  * one every 20 minutes: the reserve must exceed what the band itself costs,
  * so that it does not heat the CPU straight back over the limit.
+ * min_drop_c sets that 5 °C floor per instance: the FPGA's guard runs with
+ * 1 °C (SKIM_GOV_FPGA_MIN_DROP_C) and its own margin (1 °C) — a band's
+ * slots are worth 1–1.5 °C on the board, and with the CPU's 5 + 3 the
+ * board had to fall to 74 °C: on hra3 2026-12-08/09 two bands stayed off
+ * all night at 77–79 °C with all on well under 82 (only a restart brought
+ * them back).
  * "The fewest spots" is spots a minute over the minutes of the last 30 the
  * band decoded (one back from a pause 5 min ago is judged by those 5).
  *
@@ -77,6 +83,8 @@ typedef struct {
   double   limit_c;                    /* the mean's limit, °C                  */
   guint    average_min;                /* the mean's window (≥ 1 min)           */
   double   restore_margin_c;           /* reserve beyond a band's drop, °C     */
+  double   min_drop_c;                 /* a pause counts as saving at least
+                                        * this, °C (0: SKIM_GOV_MIN_DROP_C)    */
   guint    probe_every_min;            /* a paused band tested after (0: never) */
   guint    probe_min;                  /* … for this long (0: never)            */
   gboolean v4_guard;                   /* the v4 load guard                     */
@@ -98,6 +106,7 @@ typedef struct {
 #define SKIM_GOV_NEXT_S     600
 #define SKIM_GOV_RESTORE_S 1200
 #define SKIM_GOV_MIN_DROP_C 5.0
+#define SKIM_GOV_FPGA_MIN_DROP_C 1.0    /* the FPGA's guard: a band's slots     */
 #define SKIM_GOV_SPOTS_MIN  30          /* the spots that pick a band: minutes  */
 #define SKIM_GOV_MAX_BANDS  16
 /* the v4 load guard: a minute is late over this share of its ticks late */

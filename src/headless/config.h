@@ -117,7 +117,8 @@
  *            the fewest spots paused while the CPU runs hot, a paused one
  *            tested in place of the weakest now and then; fpga_limit_c
  *            (82; 0 = off): the same on the Red Pitaya's FPGA temperature,
- *            on whether enabled or not
+ *            on whether enabled or not; fpga_restore_margin_c (1): its
+ *            margin (a pause counts there as 1 °C at least, not 5)
  *   [idle]    enabled (false), after_min (60), probe_every_min (30),
  *            probe_min (5): a band without a spot for after_min minutes is
  *            parked (off; on the skimmer's own bitstream its slots off),
@@ -453,6 +454,7 @@ typedef struct {
   guint            thermal_probe_every_min;   /* 0 = no rotation              */
   guint            thermal_probe_min;
   double           thermal_fpga_limit_c;   /* the RP's FPGA guard; 0 = off      */
+  double           thermal_fpga_margin_c;  /* … its restore_margin_c (1)        */
   /* [idle] (governor.h): park the bands that spot nothing */
   gboolean         idle;
   guint            idle_after_min, idle_probe_every_min, idle_probe_min;

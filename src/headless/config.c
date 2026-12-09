@@ -201,8 +201,11 @@ static const char DEFAULT_CONFIG[] =
   "# the same for the Red Pitaya's FPGA (the agent's XADC reading, the board\n"
   "# managed): over fpga_limit_c the band with the fewest spots is paused and,\n"
   "# on IonoSpotter's own bitstream, its slots are off — whether enabled or\n"
-  "# not (the Zynq is specified to 85 C). Empty = 82, 0 = off\n"
-  "#fpga_limit_c=82\n"
+  "# not (the Zynq is specified to 85 C). Empty = 82, 0 = off. A band comes\n"
+  "# back once the mean has stayed under fpga_limit_c by what pausing it saved\n"
+  "# (1 C at least: a band's slots are worth 1-1.5 C) plus\n"
+  "# fpga_restore_margin_c for 20 minutes\n"
+  "#fpga_limit_c=82\n#fpga_restore_margin_c=1\n"
   "\n[idle]\n# park the bands that spot nothing (not all are ever open at once): a band\n"
   "# that decodes without a single CW/RTTY spot for after_min minutes is off —\n"
   "# on IonoSpotter's own bitstream its slots too, so it costs neither this PC\n"
@@ -1613,7 +1616,9 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
         !opt_num(kf, "thermal", "probe_every_min", 30, 0, 1440, TRUE, &pev, path, error) ||
         !opt_num(kf, "thermal", "probe_min", 5, 1, 30, TRUE, &pmin, path, error) ||
         !opt_num(kf, "thermal", "fpga_limit_c", 82, 0, 100, FALSE, &h->thermal_fpga_limit_c, path,
-                 error)) {
+                 error) ||
+        !opt_num(kf, "thermal", "fpga_restore_margin_c", 1, 0, 20, FALSE, &h->thermal_fpga_margin_c,
+                 path, error)) {
       return FALSE;
     }
     if (h->thermal_fpga_limit_c > 0 && h->thermal_fpga_limit_c < 50) {
@@ -2450,6 +2455,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "voacap.ssn",
   "thermal.enabled", "thermal.limit_c", "thermal.average_min",
   "thermal.restore_margin_c", "thermal.probe_every_min", "thermal.probe_min", "thermal.fpga_limit_c",
+  "thermal.fpga_restore_margin_c",
   "idle.enabled", "idle.after_min", "idle.probe_every_min", "idle.probe_min",
   "filter.call_enabled", "filter.call", "filter.regex", "filter.mycall", "filter.mycall_diff",
   "filter.bad_enabled", "filter.bad", "filter.good_enabled", "filter.good",

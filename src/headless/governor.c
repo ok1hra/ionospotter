@@ -75,6 +75,8 @@ struct _SkimHdGovernor {
   guint     idle_probe_spots;
 };
 
+static double min_drop(const SkimHdGovernor *g);
+
 static gint64 next_hour(gint64 minute) { return (minute + 59) / 60 * 60; }
 
 SkimHdGovernor *skim_hd_governor_new(const SkimHdGovernorConfig *cfg, gint64 now_min) {
@@ -126,9 +128,11 @@ void skim_hd_governor_set_bands(SkimHdGovernor *g, guint n, const char *const *n
     for (guint i = 0; i < g->nb; i++) { k += g->can[i]; }
     g_message("%s: guard on — over %.1f °C (the %u-min mean of %s) "
               "for %d of the last %d min pauses the band with the fewest spots a minute "
-              "(the last %d min), %u of %u bands may be paused (one always stays)", TAG(g), g->cfg.limit_c,
+              "(the last %d min), %u of %u bands may be paused (one always stays); one comes back "
+              "at the limit − max(its drop, %.1f °C) − %.1f °C held %d min", TAG(g), g->cfg.limit_c,
               g->cfg.average_min, g->cfg.sensor ? g->cfg.sensor : "the hottest CPU sensor", SKIM_GOV_OVER_NEED_S / 60, SKIM_GOV_OVER_S / 60,
-              SKIM_GOV_SPOTS_MIN, k > 0 ? k - 1 : 0, g->nb);
+              SKIM_GOV_SPOTS_MIN, k > 0 ? k - 1 : 0, g->nb, min_drop(g), g->cfg.restore_margin_c,
+              SKIM_GOV_RESTORE_S / 60);
     if (g->cfg.probe_every_min && g->cfg.probe_min) {
       g_message("%s: a band paused %u min is tested for %u min in place of the one with "
                 "the fewest spots; with more spots a minute (2 at least) they change places", TAG(g),
@@ -275,10 +279,16 @@ static gboolean rotate(SkimHdGovernor *g, gint64 minute, const guint *band_spots
   return TRUE;
 }
 
+/* The least a pause counts as saving: the instance's own (the FPGA's 1 °C),
+ * else 5 °C. */
+static double min_drop(const SkimHdGovernor *g) {
+  return g->cfg.min_drop_c > 0 ? g->cfg.min_drop_c : SKIM_GOV_MIN_DROP_C;
+}
+
 /* The reserve under the limit a paused band needs before it comes back:
- * what pausing it took off the mean (5 °C at least), and the margin. */
+ * what pausing it took off the mean (min_drop at least), and the margin. */
 static double need_c(const SkimHdGovernor *g, const Shed *s) {
-  const double drop = isnan(s->drop_c) ? SKIM_GOV_MIN_DROP_C : MAX(s->drop_c, SKIM_GOV_MIN_DROP_C);
+  const double drop = isnan(s->drop_c) ? min_drop(g) : MAX(s->drop_c, min_drop(g));
   return drop + g->cfg.restore_margin_c;
 }
 
@@ -305,8 +315,9 @@ gboolean skim_hd_governor_temp(SkimHdGovernor *g, gint64 now_s, double temp_c) {
                   s->at_c, g->mean, s->drop_c, lim - need_c(g, s), SKIM_GOV_RESTORE_S / 60);
       } else {
         g_message("%s: %s paused %d min: %.1f → %.1f °C, no measurable drop (counted as "
-                  "%.0f °C)", TAG(g), g->names[s->band], SKIM_GOV_NEXT_S / 60, s->at_c, g->mean,
-                  SKIM_GOV_MIN_DROP_C);
+                  "%.1f °C); it comes back once the mean stays ≤ %.1f °C for %d min", TAG(g),
+                  g->names[s->band], SKIM_GOV_NEXT_S / 60, s->at_c, g->mean, min_drop(g),
+                  lim - need_c(g, s), SKIM_GOV_RESTORE_S / 60);
       }
     }
   }

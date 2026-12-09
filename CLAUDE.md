@@ -536,7 +536,10 @@ here; what was done and why is in git.
   recording) → the source → SKRC 4, the slot off. A band's schedule
   (`[schedule]`, `utc=` of before) pauses it outside the window ("schedule"); `[thermal] fpga_limit_c` (82)
   is the thermal guard once more on the board's FPGA reading (a second
-  governor, "fpga-hot"; the guards skip a band the other has off);
+  governor, "fpga-hot"; the guards skip a band the other has off; a
+  band back at limit − max(drop, 1 °C) − `fpga_restore_margin_c` (1) —
+  `min_drop_c`, 2026-12-09: with the CPU's 5 + 3 two bands stayed off a
+  whole night at 77–79 °C);
   `[idle]` (Settings → System → Closed bands, off by default) parks a band without
   a spot for after_min (60), tested every 30 min for 5 ("idle").
   Statistics → Red Pitaya shows each band's slots on/off (`rp_bands`) and
