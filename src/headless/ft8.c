@@ -497,7 +497,9 @@ static void cycle_count(SkimHdFt8 *f, Slot *s, const Cyc *c, SkimHdFt8Cycle *rep
   s->div_cycles++;
   for (guint k = 0; k < G_N_ELEMENTS(rep->n); k++) { s->div_n[k] += rep->n[k]; }
   ema(&s->div_snr_ba, rep->snr_ba_db);
-  if (!s->div_since_ms) { s->div_since_ms = c->start_ms; }
+  /* the earliest cycle counted: two decoder threads may finish the later
+   * cycle first (a slow machine — CI 2026-12-09) */
+  if (!s->div_since_ms || c->start_ms < s->div_since_ms) { s->div_since_ms = c->start_ms; }
 }
 
 static void expire(SkimHdFt8 *f) {             /* lock held */
