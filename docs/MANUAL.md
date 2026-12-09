@@ -219,6 +219,8 @@ The sound comes in 20-ms packets through a jitter buffer (WebRTC's NetEq, transl
 
 In SSB the tuned frequency is the dial, as on a radio; LSB is picked by itself below 10 MHz. Stereo I/Q plays both channels unmixed, for your own decoder.
 
+How many may listen at once is not a fixed number: each band's sound is made on a thread of its own, which measures what it costs, and one more listener comes in only while that band's thread stays under half a CPU core and all of them under a quarter of the machine's CPUs. A listener turned away hears nothing and the bar says *too many listeners for this spotter's CPU*; one already listening can retune or switch the antenna at any time. Visitors from outside also need a seat (Visitors → Access).
+
 When you switch to another tab while listening, a small palette floats over that tab. It names the spot you are hearing, carries a live cut-out of the waterfall around it and, under it, the last lines of the decoder you had open. Drag it by its head; pull its edge to widen it.
 
 ### Fast RX: a receiver of its own
@@ -275,7 +277,7 @@ In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepte
 **JTTY** — WSJT-X 3.3's keyboard mode: messages grow frame by frame (1.9 s a frame) as they arrive. The pill in its head says where they come from:
 
 - **HERE** (the default) — your browser decodes the sound itself, with WIFILT's JavaScript port of WSJT-X's own receiver (the same version as the station's), in a background worker. The waterfall tunes its sound to the dial in USB 2.7 kHz (300–3000 Hz above the dial: the calling window, 1200–1800 Hz, and the fixed channels) while it decodes, and the passband list is locked to it; any dial works, also one the station does not decode. The CW and RTTY palettes need the sound in their own way, so opening one of them closes JTTY.
-- **STATION** — what the station's own JTTY decoder copies on that dial, all the time, also while nobody listens; a dial it does not decode says so (HERE decodes it).
+- **STATION** — what the station's own JTTY decoder copies on that dial, all the time, also while nobody listens; a dial it does not decode says so (HERE decodes it). The station spots a JTTY call only from a complete word — never the first letters of a message still growing — and a call from a message of a single frame (often a false decode) only once it is confirmed: heard in another message within 30 minutes, in MASTER.SCP, or confirmed on JTTY in the last 90 days.
 
 A click on the pill switches; the choice is kept in your browser. In Fast RX the JTTY palette always decodes HERE, on the frequency Fast RX is tuned to (switched to USB), and follows the tuning.
 
@@ -332,7 +334,7 @@ The Red Pitaya card leads with tiles: FPGA temperature, uptime, load, the hardwa
 
 #### Cooling the board
 
-The Red Pitaya's small heatsink is not made for a board that receives on every slot day and night. With all bands on, the FPGA runs near the Zynq-7020's 85 °C limit; at 82 °C (Settings → System → Thermal guard) IonoSpotter starts pausing bands to cool it down. If the FPGA chart above often reaches 80 °C, give the board a fan.
+The Red Pitaya's small heatsink is not made for a board that receives on every slot day and night. With all bands on, the FPGA runs near the Zynq-7020's 85 °C limit; at 82 °C (Settings → System → Thermal guard) IonoSpotter starts pausing bands to cool it down. A paused band comes back by itself once the FPGA has stayed for 20 minutes under the limit minus what pausing it gained (at least 1 °C) and a margin (*FPGA margin °C*, 1) — a band's slots are worth only 1–1.5 °C on the board. If the FPGA chart above often reaches 80 °C, give the board a fan.
 
 A ready-made 3D-printable fan holder with a DIN-rail mount is the [RedPitaya fan and DIN rail mount](https://www.printables.com/model/1946586-redpitaya-fan-and-din-rail-mount) on Printables. The model's page lists the fan, the screws and how to wire it. After fitting it, check the FPGA chart over a whole day: it should stay clearly under the dashed 85 °C line, and bands should no longer show *(FPGA hot)*.
 
@@ -502,6 +504,7 @@ The server's telnet port (its manager names it) carries every spot of every stat
 | A card *The receiver is offline* over the page | The Red Pitaya is busy (another program streams from it), silent, the stream was lost, or the program is still searching; the card says which and since when | Nothing: the program retries every minute and the card goes by itself. *show the page anyway* hides it meanwhile. A manager who takes the station down on purpose writes why in Settings → Station → The page → *When the receiver is offline*: the card shows it first, in amber |
 | The map and the cluster are empty | A filter hides everything | **clear all** under the bands' legend; check the chips |
 | No sound on the Waterfall | Browsers start sound only after a click | Click the speaker or a signal once |
+| The bar says *too many listeners for this spotter's CPU* | The listeners' sound already takes all the CPU the spotter gives it (half a core a band, a quarter of the machine in all) | Try again later, or listen on another band |
 | IQ lost above 0 in Statistics → Losses | IQ packets lost on the network | Check the cable to the board; the PC needs `net.core.rmem_max` of 8 MB or more (a warning at the top of Status says so) |
 | CPU temperature amber or red | The machine runs warm (70–85 °C) or hot | Settings → System: the thermal guard, turbo off, fewer bands or a lighter decoder |
 | A band shows *(FPGA hot)*, or the Red Pitaya's FPGA above 80 °C | The board itself runs hot | A fan on the board (see *Cooling the board* under Statistics → Red Pitaya), or fewer bands |
