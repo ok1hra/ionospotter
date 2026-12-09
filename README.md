@@ -39,9 +39,11 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 
 ## Highlights
 
-- **Many modes from one receiver.** CW and RTTY by their own channel
-  decoders on every band; FT8, FT4, JS8, WSPR and JTTY by the WSJT-X and
-  JS8Call decoders built in, on the same IQ — no extra receiver.
+- **Every signal on the band, in many modes.** The way a skimmer does,
+  it decodes every station across each band it receives, not one
+  frequency at a time: CW and RTTY with its own decoders, FT8, FT4, JS8,
+  WSPR and JTTY with the WSJT-X and JS8Call decoders built in — all from
+  the same receiver, no extra radio.
 - **CW decoders tuned on live air.** **v3.1** (the default) is a classical
   decoder with a weak-signal path and a call reader that confirms
   MASTER.SCP calls in the audio, with precision rules against busts; low
