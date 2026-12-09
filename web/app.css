@@ -454,6 +454,8 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 .dxc td.c-phase.up { color: var(--ok); font-weight: 700; }
 .dxc td.c-phase.dn { color: var(--bad); font-weight: 700; }
 .dxc td.c-phase.z { color: var(--mut); }
+/* an estimate, not measured over the station's keying: fainter, slanted */
+.dxc td.c-phase.est, .dxc td.c-mix.est { font-style: italic; font-weight: 400; opacity: .7; }
 .dxc td.c-db .m { letter-spacing: -1px; margin-right: 6px; font-weight: 400; opacity: .9; }
 .dxc tr.old td { opacity: .55; }
 .dxc tbody tr { cursor: pointer; }

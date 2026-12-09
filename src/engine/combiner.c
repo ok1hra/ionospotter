@@ -72,7 +72,8 @@
  * output reaches MEAS_MIN_SNR ((mark − space) / space, −6 dB) — below it
  * the ratio of two near-zero numbers. MEAS_EPS: the least an SNR counts as. */
 #define MEAS_TC_S      10.0
-#define MEAS_MIN_S     3.0
+#define MEAS_MIN_S     1.0
+#define MEAS_MIN_SPACE_S 0.5
 #define MEAS_MIN_SNR   0.25
 #define MEAS_EPS       0.02
 /* The measured noise is not every space: the channel filter rings past a
@@ -90,16 +91,73 @@
 #define SPACE_TRIM     4.0
 #define SPACE_CLIP     2.0
 #define SPACE_TC_S     0.5
-/* The measured guard: the output GUARD_DB under the better antenna for
- * GUARD_BAD_S puts the channel on that antenna alone for GUARD_HOLD_S. */
-#define GUARD_DB       1.0
-#define GUARD_BAD_S    5.0
-#define GUARD_HOLD_S   60.0
+/* The keyed measurement: a tick with marks or spaces of the channel's
+ * decoder is an entry (their sums: A's and B's covariance and the output's
+ * power, in the marks and in the spaces that count), NTICK of them kept —
+ * what a spot reads over its own word, the page over MEAS_TC_S, the
+ * candidates over tc2. A space counts only SPACE_GUARD_S after the last
+ * sample that was none and as long before the next: the channel filter's
+ * ringing past a key-up and the decoder's own late or early edge
+ * (docs/PHASING.md, "The keyed measurement"). */
+#define NTICK          32
+#define SPACE_GUARD_S  0.020
+#define MAXGUARD       16
+/* The candidates' contest: what each of the last update's weights — A
+ * alone, B alone, layer 1's, the keyed window's without and with the
+ * noise's correlation — gave on the marks and spaces that came AFTER it,
+ * summed with SCORE_TC_S, told after SCORE_MIN_S of marks and of spaces.
+ * The channel changes to another candidate only where that one measured
+ * SCORE_HYST better. */
+#define SCORE_TC_S     4.0
+#define SCORE_MIN_S    0.4
+#define SCORE_HYST     1.0715  /* 0.3 dB */
+/* A window of the channel's keying (a spot's own word) is told after this
+ * much of marks; its noise is the channel's key-up of the window and of as
+ * much around it as gives KEYED_NOISE_S, told from KEYED_MIN_NOISE_S. */
+#define KEYED_MIN_MARK_S   0.25
+/* … and reaches for the same station's other marks: a tick whose signal
+ * (both antennas, each over its own noise) is KEYED_SAME_SNR or more and
+ * lies by KEYED_SAME of its power along the window's signature. */
+#define KEYED_SAME         0.85
+#define KEYED_SAME_SNR     1.0
+#define KEYED_NOISE_S      1.5
+#define KEYED_MIN_NOISE_S  0.5
+/* The keyed window teaches a weight after this much of marks and of spaces. */
+#define L2_MIN_S       0.3
+/* A new weight is reached RAMP_S after its update where it points
+ * elsewhere (|w_oldᴴ·w_new|² / (|w_old|²·|w_new|²) under RAMP_SAME), and
+ * over the whole tick where it is the same weight retouched: a
+ * transmission is a few seconds, and a new weight only half there for its
+ * first second gives half of it away — while the same weight's update to
+ * update jitter, let through in 0.25 s, is lost on every long one. The
+ * truth bench: ten short pairs (648 transmissions, mean over the better
+ * antenna) the whole tick +0.67 dB, 0.25 s always +0.71, this +0.69; eight
+ * pairs of the live hra3's 10 and 15 m (28 770 transmissions, median /
+ * mean) +0.29 / +0.29, +0.24 / +0.24, +0.28 / +0.29. */
+#define RAMP_S         0.25
+#ifndef RAMP_SAME
+#define RAMP_SAME      0.9
+#endif
 /* A weight turns towards its anchor by at most this an update (radians). */
 #define TURN_MAX       (10.0 * G_PI / 180.0)
 
 typedef p2_cplx cplx;
 typedef P2Cov Cov;          /* r11, r22, r12 = E[a·b*] — phase2x2.h          */
+
+typedef struct {
+  double t;                  /* the combiner's clock at its end, s           */
+  float  dt;                 /* its length, s                                 */
+  float  mn, qn;             /* frames: marks, the spaces that count          */
+  float  m11, m22, m12r, m12i, my;   /* sums over the marks                  */
+  float  q11, q22, q12r, q12i, qy;   /* … over those spaces                  */
+  float  car, cai, cbr, cbi; /* the coefficients in effect (the tick's mean)  */
+  float  caa, cbb, cabr, cabi;   /* … and of |ca|², |cb|², ca·cb*: what the
+                              * output made of a noise while they moved      */
+  guint8 how;                /* what that weight was (SkimPhaseHow)           */
+} Tick;
+
+/* The candidates of a channel that holds a keyed station. */
+enum { C_A, C_B, C_L1, C_MRC2, C_MVDR2, NC };
 
 typedef struct {
   /* this tick */
@@ -128,27 +186,31 @@ typedef struct {
   gboolean steered;
   double   drop_db, share_b;
   double   drop_est_db, gain_est_db, align, sig_deg;
-  /* layer 2: the decoder's marks and spaces in this channel */
-  double   ma, mb, sa2, sb2;
-  cplx     mab, sab2;
-  guint    mn, sn;
-  double   my, sy2;            /* the output's power in them, this tick    */
-  double   qa, qb, qy;         /* … of A, B and the output in the spaces
-                                * that count for the noise (SPACE_TRIM)     */
+  /* the decoder's marks and spaces in this channel, this tick */
+  double   ma, mb, my;         /* A's, B's and the output's power in marks  */
+  cplx     mab;
+  guint    mn, sn;             /* marks; every space the decoder called     */
+  double   qa, qb, qy;         /* … in the spaces that count for the noise  */
+  cplx     qab;
   guint    qn;
-  double   sp_m;               /* their running mean, whitened and summed  */
-  /* measured: A's, B's and the output's power in marks / in spaces       */
-  double   pm[3], ps[3];
-  double   meas_s, meas_idle_s;
+  double   sp_m;               /* their running mean, whitened and summed   */
+  guint8   sp_run, pn, ppos;   /* spaces since a sample that was none; the
+                                * spaces waiting to be far from the next    */
+  float   *pend;               /* MAXGUARD × 6: pa, pb, py, re, im, whitened */
+  Tick    *ring;               /* the last NTICK ticks that held any        */
+  guint    rpos;
+  guint8   how;                /* what the weight in use is (SkimPhaseHow)  */
+  /* the candidates of the last update (y = wᴴx, unit noise) and what each
+   * gave since: its output's power in the marks and the spaces after it   */
+  cplx     cw[NC][2];
+  double   sc_pm[NC], sc_ps[NC], sc_nm, sc_ns;
+  guint8   pick;
+  gboolean single;             /* the contest put it on one antenna alone   */
   gboolean meas;
   double   meas_snr[3], meas_gain_db, meas_gain_a_db, meas_ab_db;
-  double   bad_s, guard_s;     /* the measured guard                       */
-  gint8    guard_ant;
-  Cov      rm2, rs2;           /* exponentially averaged                   */
-  double   l2_s;               /* seconds of marks learnt                  */
-  double   l2_idle_s;
-  gboolean l2_ok, layer2;
-  float   *hist;               /* the last HIST frames of A, B and y       */
+  double   share_a;            /* A's part of the station in the output     */
+  gboolean layer2;
+  float   *hist;               /* the last HIST frames of A, B and y        */
   guint    hpos;
   cplx     bw[2];          /* the band-level weight, turned and scaled:
                             * c = conj(w)                                  */
@@ -181,6 +243,8 @@ struct _SkimCombiner {
   double  ba_db;           /* the stations' power on B against A, averaged   */
   double  ba_s;            /* seconds that taught it                         */
   double  space_a;         /* SPACE_TC_S as a step a sample                  */
+  guint   guard_n;         /* SPACE_GUARD_S in frames                        */
+  double  now_s;           /* the clock: the ticks so far, s                 */
   double *ba_g, *ba_g_s;   /* … a group's own, where it holds enough stations */
   double *ba_g_idle_s;
   double *scratch;         /* nchan doubles                                  */
@@ -226,7 +290,17 @@ static guint chan_at(const SkimCombiner *c, guint pos) {
 }
 
 static void ch_reset(Ch *h) {
+  float *hist = h->hist, *pend = h->pend;      /* kept: the buffers         */
+  Tick *ring = h->ring;
   memset(h, 0, sizeof(*h));
+  h->hist = hist;
+  h->pend = pend;
+  h->ring = ring;
+  if (ring) { memset(ring, 0, NTICK * sizeof(Tick)); }
+  for (int k = 0; k < NC; k++) { h->cw[k][k == C_B ? 1 : 0] = 1.0; }
+  h->pick = C_L1;
+  h->how = SKIM_PHASE_HOW_A;
+  h->share_a = NAN;
   h->c0[0] = h->c1[0] = 1.0;
   h->drop_db = h->drop_est_db = h->gain_est_db = h->align = NAN;
   h->sig_a = h->sig_b = h->nse_a = h->nse_b = h->gain_app_db = NAN;
@@ -247,6 +321,7 @@ SkimCombiner *skim_combiner_new(guint nchan, double rate,
   c->nchan = nchan;
   c->rate  = rate;
   c->space_a = 1.0 - exp(-1.0 / (SPACE_TC_S * rate));
+  c->guard_n = (guint)CLAMP(lrint(SPACE_GUARD_S * rate), 1, MAXGUARD);
   if (cfg) { c->cfg = *cfg; } else { skim_combiner_config_default(&c->cfg); }
   if (c->cfg.group < 4) { c->cfg.group = 4; }
   if (c->cfg.group > nchan) { c->cfg.group = nchan; }
@@ -275,7 +350,11 @@ SkimCombiner *skim_combiner_new(guint nchan, double rate,
 void skim_combiner_free(SkimCombiner *c) {
   if (!c)
     return;
-  for (guint k = 0; k < c->nchan; k++) { g_free(c->ch[k].hist); }
+  for (guint k = 0; k < c->nchan; k++) {
+    g_free(c->ch[k].hist);
+    g_free(c->ch[k].pend);
+    g_free(c->ch[k].ring);
+  }
   g_free(c->ch);
   g_free(c->grp);
   g_free(c->grp_inst);
@@ -293,11 +372,8 @@ void skim_combiner_free(SkimCombiner *c) {
 }
 
 void skim_combiner_reset(SkimCombiner *c) {
-  for (guint k = 0; k < c->nchan; k++) {
-    float *hist = c->ch[k].hist;               /* kept: the history buffer */
-    ch_reset(&c->ch[k]);
-    c->ch[k].hist = hist;
-  }
+  for (guint k = 0; k < c->nchan; k++) { ch_reset(&c->ch[k]); }
+  c->now_s = 0;
   memset(c->grp, 0, c->ngroup * sizeof(Cov));
   memset(c->grp_inst, 0, c->ngroup * sizeof(Cov));
   for (guint g = 0; g < c->ngroup; g++) { c->coh[g] = c->coh_inst[g] = NAN; }
@@ -415,6 +491,30 @@ void skim_combiner_process(SkimCombiner *c, guint chan, const float *a,
 
 #define HIST 128
 
+/* A space far enough from every mark: the noise's, unless it stands out of
+ * the spaces that counted (SPACE_TRIM). */
+static inline void space_commit(const SkimCombiner *c, Ch *h, const float *q) {
+  const double t = q[5];
+  if (!(h->sp_m > 0)) { h->sp_m = 2.0; }       /* the group's noise: 1 an antenna */
+  if (t <= SPACE_TRIM * h->sp_m) {
+    h->qa += q[0];
+    h->qb += q[1];
+    h->qy += q[2];
+    h->qab += q[3] + I * q[4];
+    h->qn++;
+  }
+  h->sp_m += c->space_a * (MIN(t, SPACE_CLIP * h->sp_m) - h->sp_m);
+}
+
+/* The spaces still waiting: no mark came after them. */
+static void space_flush(const SkimCombiner *c, Ch *h) {
+  const guint G = c->guard_n;
+  for (guint j = 0; j < h->pn; j++) {
+    space_commit(c, h, h->pend + 6 * ((h->ppos + G - h->pn + j) % G));
+  }
+  h->pn = 0;
+}
+
 void skim_combiner_mark(SkimCombiner *c, guint chan, const float *a, const float *b,
                         const float *y, const float *p, guint n, guint delay) {
   if (!c || chan >= c->nchan || !p || delay > 64)
@@ -428,6 +528,7 @@ void skim_combiner_mark(SkimCombiner *c, guint chan, const float *a, const float
   }
   Ch *h = &c->ch[chan];
   if (!h->hist) { h->hist = g_new0(float, 6 * HIST); }
+  if (!h->pend) { h->pend = g_new0(float, 6 * MAXGUARD); }
   const guint start = h->hpos;                 /* the block's first frame  */
   for (guint i = 0; i < n; i++) {              /* A, B and y of this block in */
     float *x = h->hist + 6 * ((start + i) % HIST);
@@ -445,9 +546,12 @@ void skim_combiner_mark(SkimCombiner *c, guint chan, const float *a, const float
     }
   }
   h->hpos = (start + n) % HIST;
+  const guint G = c->guard_n;
   for (guint i = 0; i < n; i++) {
-    if (p[i] < 0)
+    if (p[i] < 0) {                            /* not judged: no mark follows */
+      space_flush(c, h);
       continue;
+    }
     const float *x = h->hist + 6 * ((start + i + HIST - delay % HIST) % HIST);
     const float ar = x[0], ai = x[1], br = x[2], bi = x[3];
     const double pa = (double)ar * ar + (double)ai * ai;
@@ -460,28 +564,28 @@ void skim_combiner_mark(SkimCombiner *c, guint chan, const float *a, const float
       h->my += py;
       h->mab += ab;
       h->mn++;
+      h->sp_run = 0;                           /* the spaces before it were its edge */
+      h->pn = 0;
     } else if (p[i] <= 0.25f) {
-      h->sa2 += pa;
-      h->sb2 += pb;
-      h->sy2 += py;
-      h->sab2 += ab;
       h->sn++;
-      const double t = pa * h->ia + pb * h->ib;
-      if (!(h->sp_m > 0)) { h->sp_m = 2.0; }   /* the group's noise: 1 an antenna */
-      if (t <= SPACE_TRIM * h->sp_m) {
-        h->qa += pa;
-        h->qb += pb;
-        h->qy += py;
-        h->qn++;
+      if (h->sp_run < G) {                     /* the edge after a mark    */
+        h->sp_run++;
+        continue;
       }
-      h->sp_m += c->space_a * (MIN(t, SPACE_CLIP * h->sp_m) - h->sp_m);
+      float *q = h->pend + 6 * h->ppos;        /* the oldest, once G wait  */
+      if (h->pn == G) { space_commit(c, h, q); } else { h->pn++; }
+      q[0] = (float)pa;
+      q[1] = (float)pb;
+      q[2] = (float)py;
+      q[3] = (float)creal(ab);
+      q[4] = (float)cimag(ab);
+      q[5] = (float)(pa * h->ia + pb * h->ib);
+      h->ppos = (guint8)((h->ppos + 1) % G);
+    } else {                                   /* neither: an edge         */
+      h->sp_run = 0;
+      h->pn = 0;
     }
   }
-}
-
-/* SINR of weight w for a station λ·v·vᴴ in noise r. */
-static double sinr_of(const Cov *r, double lam, const cplx v[2], const cplx w[2]) {
-  return p2_sinr(r, lam, v, w);
 }
 
 static int cmp_quiet(const void *x, const void *y) {
@@ -706,6 +810,98 @@ static double ms_snr(double pm, double ps) {
   return ps > 0 && pm > ps ? (pm - ps) / ps : 0.0;
 }
 
+/* The ring's entries that end in (t0, t1], each weighed by its age
+ * (exp(−age / tc); tc ≤ 0: alike): the sums of the marks and of the spaces
+ * that count, and their frames. */
+typedef struct {
+  Cov    m, q;
+  double my, qy, nm, nq;
+} Win;
+
+static void ring_sum(const SkimCombiner *c, const Ch *h, double t0, double t1, double tc, Win *o) {
+  memset(o, 0, sizeof(*o));
+  if (!h->ring)
+    return;
+  for (guint i = 0; i < NTICK; i++) {
+    const Tick *t = &h->ring[i];
+    if (!(t->dt > 0) || !(t->t > t0) || !(t->t <= t1))
+      continue;
+    const double a = tc > 0 ? exp(-(c->now_s - t->t) / tc) : 1.0;
+    o->m.r11 += a * t->m11;
+    o->m.r22 += a * t->m22;
+    o->m.r12 += a * (t->m12r + I * t->m12i);
+    o->my += a * t->my;
+    o->nm += a * t->mn;
+    o->q.r11 += a * t->q11;
+    o->q.r22 += a * t->q22;
+    o->q.r12 += a * (t->q12r + I * t->q12i);
+    o->qy += a * t->qy;
+    o->nq += a * t->qn;
+  }
+}
+
+/* The coefficients in effect over the tick that ends now: the ramp's mean
+ * over its samples, then the weight it reached. */
+static void coef_mean(const Ch *h, cplx out[2], double mom[2], cplx *cab) {
+  out[0] = h->c1[0];
+  out[1] = h->c1[1];
+  mom[0] = creal(h->c1[0] * conj(h->c1[0]));
+  mom[1] = creal(h->c1[1] * conj(h->c1[1]));
+  *cab = h->c1[0] * conj(h->c1[1]);
+  if (h->ramp_len == 0 || h->n == 0)
+    return;
+  const double done = MIN(h->ramp_pos, h->ramp_len);
+  if (!(done > 0))
+    return;
+  /* on the ramp c = c0 + t·d, t = k / ramp_len for k = 1 … done */
+  const double L = h->ramp_len;
+  const double t1 = (done + 1.0) / (2.0 * L);
+  const double t2 = (done + 1.0) * (2.0 * done + 1.0) / (6.0 * L * L);
+  const double fr = MIN(1.0, done / h->n);
+  const cplx d[2] = { h->c1[0] - h->c0[0], h->c1[1] - h->c0[1] };
+  for (int i = 0; i < 2; i++) {
+    const cplx m = h->c0[i] + t1 * d[i];
+    out[i] = fr * m + (1.0 - fr) * h->c1[i];
+    const double m2 = creal(h->c0[i] * conj(h->c0[i])) + 2.0 * t1 * creal(h->c0[i] * conj(d[i])) +
+                      t2 * creal(d[i] * conj(d[i]));
+    mom[i] = fr * m2 + (1.0 - fr) * mom[i];
+  }
+  const cplx x = h->c0[0] * conj(h->c0[1]) + t1 * (h->c0[0] * conj(d[1]) + d[0] * conj(h->c0[1])) +
+                 t2 * d[0] * conj(d[1]);
+  *cab = fr * x + (1.0 - fr) * *cab;
+}
+
+/* What a weight is (SkimPhaseHow): one antenna alone, or both — with the
+ * noise's correlation (a null) or without. */
+static guint8 how_of(const SkimCombiner *c, const Ch *h, const cplx ca, const cplx cb, gboolean corr,
+                     gboolean manual) {
+  const double pa = creal(ca * conj(ca)), pb = creal(cb * conj(cb));
+  return c->cfg.mode == SKIM_PHASE_FIXED || manual ? SKIM_PHASE_HOW_FIXED
+         : pb <= 1e-9 * pa ? SKIM_PHASE_HOW_A
+         : pa <= 1e-9 * pb ? SKIM_PHASE_HOW_B
+         : corr ? SKIM_PHASE_HOW_MVDR : SKIM_PHASE_HOW_MRC;
+  (void)h;
+}
+
+/* A candidate kept for the contest: its noise on r taken as 1. */
+static void cand_store(cplx dst[2], const cplx w[2], const Cov *r) {
+  const double q = quad(r, w);
+  const double k = q > 0 ? 1.0 / sqrt(q) : 1.0;
+  dst[0] = w[0] * k;
+  dst[1] = w[1] * k;
+}
+
+/* A's part of the station λ·v·vᴴ-like covariance sg in the output of the
+ * coefficients (ca, cb) — y = ca·a + cb·b: the output's signal is the sum of
+ * A's part and B's, in voltage; each one's share of its power is its own
+ * term and half of what they make together. NAN where there is none. */
+static double share_of(const Cov *sg, cplx ca, cplx cb) {
+  const double x = creal(ca * conj(cb) * sg->r12);
+  const double pa = creal(ca * conj(ca)) * sg->r11 + x;
+  const double pb = creal(cb * conj(cb)) * sg->r22 + x;
+  return pa + pb > 0 ? CLAMP(pa / (pa + pb), 0.0, 1.0) : NAN;
+}
+
 void skim_combiner_update(SkimCombiner *c) {
   /* 1. every channel's tick covariance */
   double tick_s = 0;
@@ -720,6 +916,7 @@ void skim_combiner_update(SkimCombiner *c) {
   }
   if (tick_s <= 0)
     return;
+  c->now_s += tick_s;
   const double alpha = 1.0 - exp(-tick_s / c->cfg.tc_s);
   const SkimPhaseMode mode = c->cfg.mode;
   const gboolean adapt = SKIM_PHASE_ADAPTIVE(mode);
@@ -771,7 +968,7 @@ void skim_combiner_update(SkimCombiner *c) {
 
   /* 3. every channel: R_s, the weight, its ramp */
   const double gate = pow(10.0, c->cfg.gate_db / 10.0);
-  const double a_meas = 1.0 - exp(-tick_s / MEAS_TC_S);
+  const double d_sc = exp(-tick_s / SCORE_TC_S);
   guint nba = 0;
   for (guint k = 0; k < c->nchan; k++) {
     Ch *h = &c->ch[k];
@@ -807,61 +1004,58 @@ void skim_combiner_update(SkimCombiner *c) {
     h->ib = rn.r22 > 0 ? 1.0 / rn.r22 : 0.0;
     h->thr = h->ia > 0 || h->ib > 0 ? gate : 0.0;
 
-    /* the decoder's marks and spaces of this tick: layer 2's covariances
-     * and the measured powers of A, B and the output */
-    const double min_n = MIN_GATED_S * c->rate;
-    if (h->mn >= min_n && h->sn >= min_n) {
-      if (c->cfg.layer2) {
-        const double a2 = 1.0 - exp(-tick_s / c->cfg.tc2_s);
-        const Cov xm = { h->ma / h->mn, h->mb / h->mn, h->mab / h->mn };
-        const Cov xs = { h->sa2 / h->sn, h->sb2 / h->sn, h->sab2 / h->sn };
-        if (h->l2_s <= 0) {
-          h->rm2 = xm;
-          h->rs2 = xs;
-        } else {
-          cov_ema(&h->rm2, &xm, a2);
-          cov_ema(&h->rs2, &xs, a2);
-        }
-        h->l2_s += h->mn / c->rate;
-        h->l2_idle_s = 0;
-      }
-      const double pm[3] = { h->ma / h->mn, h->mb / h->mn, h->my / h->mn };
-      const gboolean q = h->qn * 4 >= h->sn;
-      const double ps[3] = { q ? h->qa / h->qn : h->sa2 / h->sn, q ? h->qb / h->qn : h->sb2 / h->sn,
-                             q ? h->qy / h->qn : h->sy2 / h->sn };
-      for (int s = 0; s < 3; s++) {
-        if (h->meas_s <= 0) {
-          h->pm[s] = pm[s];
-          h->ps[s] = ps[s];
-        } else {
-          h->pm[s] += a_meas * (pm[s] - h->pm[s]);
-          h->ps[s] += a_meas * (ps[s] - h->ps[s]);
-        }
-      }
-      h->meas_s += h->mn / c->rate;
-      h->meas_idle_s = 0;
-    } else {
-      if (h->l2_s > 0 && (h->l2_idle_s += tick_s) > c->cfg.hold_s) {
-        h->l2_s = 0;                             /* the decoder let go of it */
-      }
-      if (h->meas_s > 0 && (h->meas_idle_s += tick_s) > c->cfg.hold_s) { h->meas_s = 0; }
+    /* the decoder's marks and spaces of this tick: an entry of the keyed
+     * measurement, and what each of the last update's candidates gave on
+     * them — the weight it would have been, on samples it never saw */
+    for (int q = 0; q < NC; q++) {
+      h->sc_pm[q] *= d_sc;
+      h->sc_ps[q] *= d_sc;
     }
-    h->ma = h->mb = h->my = h->sa2 = h->sb2 = h->sy2 = 0;
-    h->qa = h->qb = h->qy = 0;
-    h->qn = 0;
-    h->mab = h->sab2 = 0;
-    h->mn = h->sn = 0;
-    h->l2_ok = c->cfg.layer2 && h->l2_s >= 3.0;
+    h->sc_nm *= d_sc;
+    h->sc_ns *= d_sc;
+    if (h->mn + h->qn > 0) {
+      if (!h->ring) { h->ring = g_new0(Tick, NTICK); }
+      Tick *t = &h->ring[h->rpos];
+      h->rpos = (h->rpos + 1) % NTICK;
+      cplx ce[2], cab;
+      double cm[2];
+      coef_mean(h, ce, cm, &cab);
+      *t = (Tick){ .t = c->now_s, .dt = (float)tick_s, .mn = (float)h->mn, .qn = (float)h->qn,
+                   .m11 = (float)h->ma, .m22 = (float)h->mb, .m12r = (float)creal(h->mab),
+                   .m12i = (float)cimag(h->mab), .my = (float)h->my,
+                   .q11 = (float)h->qa, .q22 = (float)h->qb, .q12r = (float)creal(h->qab),
+                   .q12i = (float)cimag(h->qab), .qy = (float)h->qy,
+                   .car = (float)creal(ce[0]), .cai = (float)cimag(ce[0]),
+                   .cbr = (float)creal(ce[1]), .cbi = (float)cimag(ce[1]),
+                   .caa = (float)cm[0], .cbb = (float)cm[1], .cabr = (float)creal(cab),
+                   .cabi = (float)cimag(cab), .how = h->how };
+      const Cov sm = { h->ma, h->mb, h->mab }, sq = { h->qa, h->qb, h->qab };
+      for (int q = 0; q < NC; q++) {
+        h->sc_pm[q] += quad(&sm, h->cw[q]);
+        h->sc_ps[q] += quad(&sq, h->cw[q]);
+      }
+      h->sc_nm += h->mn;
+      h->sc_ns += h->qn;
+    }
+    h->ma = h->mb = h->my = h->qa = h->qb = h->qy = 0;
+    h->mab = h->qab = 0;
+    h->mn = h->sn = h->qn = 0;
+
+    /* measured: A's, B's and the output's power in the marks and in the
+     * spaces, the last MEAS_TC_S of them */
     h->meas = FALSE;
-    h->meas_gain_db = h->meas_gain_a_db = h->meas_ab_db = NAN;
+    h->meas_gain_db = h->meas_gain_a_db = h->meas_ab_db = h->share_a = NAN;
     h->meas_snr[0] = h->meas_snr[1] = h->meas_snr[2] = NAN;
-    if (h->meas_s >= MEAS_MIN_S) {
-      const double sn[3] = { ms_snr(h->pm[0], h->ps[0]), ms_snr(h->pm[1], h->ps[1]),
-                             ms_snr(h->pm[2], h->ps[2]) };
+    Win wm;
+    ring_sum(c, h, c->now_s - c->cfg.hold_s, c->now_s, MEAS_TC_S, &wm);
+    if (wm.nm >= MEAS_MIN_S * c->rate && wm.nq >= MEAS_MIN_SPACE_S * c->rate) {
+      const double sn[3] = { ms_snr(wm.m.r11 / wm.nm, wm.q.r11 / wm.nq),
+                             ms_snr(wm.m.r22 / wm.nm, wm.q.r22 / wm.nq),
+                             ms_snr(wm.my / wm.nm, wm.qy / wm.nq) };
       const double best = MAX(sn[0], sn[1]);
       if (MAX(best, sn[2]) >= MEAS_MIN_SNR) {
         h->meas = TRUE;
-        for (int s = 0; s < 3; s++) { h->meas_snr[s] = 10.0 * log10(MAX(sn[s], MEAS_EPS)); }
+        for (int q = 0; q < 3; q++) { h->meas_snr[q] = 10.0 * log10(MAX(sn[q], MEAS_EPS)); }
         h->meas_gain_db = h->meas_snr[2] - 10.0 * log10(MAX(best, MEAS_EPS));
         h->meas_gain_a_db = h->meas_snr[2] - h->meas_snr[0];
         h->meas_ab_db = h->meas_snr[1] - h->meas_snr[0];
@@ -869,43 +1063,14 @@ void skim_combiner_update(SkimCombiner *c) {
     }
 
     /* the reference antenna: the group's, while the channel holds nobody */
-    if (!h->rs_ok && !(h->l2_s > 0) && !(h->meas_s > 0)) { h->ref = c->ref_b[g]; }
+    const gboolean keyed = h->sc_nm >= 0.05 * c->rate;
+    if (!h->rs_ok && !keyed) { h->ref = c->ref_b[g]; }
 
+    /* layer 1: the power gate's station against the group's noise */
     cplx ad[2], v[2], w[2];
     double lam;
     adaptive(c, h, &rn, corr, ad, v, &lam);
     h->corr = corr;
-    /* layer 2: the decoder's marks and spaces steer the channel */
-    h->layer2 = FALSE;
-    if (h->l2_ok && adapt) {
-      Cov sig = { h->rm2.r11 - h->rs2.r11, h->rm2.r22 - h->rs2.r22, h->rm2.r12 - h->rs2.r12 };
-      cplx v2[2];
-      const double lam2 = principal(&sig, v2);
-      Cov r2 = h->rs2;
-      /* its own spaces' correlation (another station on the frequency:
-       * one source if ever there was one) — MVDR always, AUTO where it is
-       * COH_ON coherent, MRC never */
-      const double c2 = r2.r11 > 0 && r2.r22 > 0
-                            ? creal(r2.r12 * conj(r2.r12)) / (r2.r11 * r2.r22) : 0.0;
-      const gboolean corr2 = mode == SKIM_PHASE_MVDR || (mode == SKIM_PHASE_AUTO && c2 >= COH_ON);
-      if (!corr2) { r2.r12 = 0; }
-      LOAD(r2);
-      cplx w2[2];
-      if (lam2 > 0.02 * 0.5 * (h->rs2.r11 + h->rs2.r22) && solve(&r2, v2, w2)) {
-        /* on the same estimates, only where it is better than layer 1 */
-        const double s2 = sinr_of(&h->rs2, lam2, v2, w2), s1 = sinr_of(&h->rs2, lam2, v2, ad);
-        if (s2 > 1.122 * s1) {
-          ad[0] = w2[0];
-          ad[1] = w2[1];
-          v[0] = v2[0];
-          v[1] = v2[1];
-          lam = lam2;
-          h->layer2 = TRUE;
-          h->steered = TRUE;
-          h->corr = corr2;
-        }
-      }
-    }
     /* never below the better antenna, by the estimates (Dan, 2026-12-05):
      * a weight that leaves the noise's correlation out (r12 = 0 — no null,
      * no cancelling of the station) can give less than one antenna alone
@@ -922,40 +1087,115 @@ void skim_combiner_update(SkimCombiner *c) {
         ad[1] = sa >= sb ? 0.0 : 1.0;
       }
     }
-    /* … and by what was measured: the output's SNR on the decoder's own
-     * marks and spaces GUARD_DB under the better antenna's for GUARD_BAD_S
-     * (a stale signature, a correlation that was not one source) — that
-     * antenna alone for GUARD_HOLD_S, then the weight is tried again */
-    gboolean guarded = FALSE;
-    if (adapt && !manual_on(c, h)) {
-      if (h->guard_s > 0) {
-        h->guard_s -= tick_s;
-        if (!(h->meas_s > 0)) { h->guard_s = 0; }     /* the station is gone */
-        if (h->guard_s <= 0) {
-          h->guard_s = 0;
-          h->bad_s = -2.0 * MEAS_TC_S;                /* the average first */
-        } else {
-          if (fabs(h->meas_ab_db) > REF_HYST_DB) { h->guard_ant = h->meas_ab_db > 0; }
-          guarded = TRUE;
+
+    /* layer 2: the station's covariance in its own marks, the channel's own
+     * noise in its spaces (the last tc2 of them) — its signature where no
+     * power gate could tell it, and what disturbs it HERE, which the group's
+     * quiet channels do not know (a carrier on one antenna, the neighbour's
+     * clicks). Two weights of it: the noise taken as independent between
+     * the antennas, and with its correlation (another station on the
+     * frequency: MVDR always, AUTO where it is COH_ON coherent, MRC never).
+     * Neither below the better antenna on these same numbers. */
+    cplx v2[2] = { 1.0, 0.0 }, w_m2[2], w_v2[2];
+    double lam2 = 0;
+    gboolean have_m2 = FALSE, have_v2 = FALSE, own = FALSE;
+    Cov nq = rn, sg2 = { 0 };
+    if (c->cfg.layer2 && h->ring) {
+      Win w2;
+      ring_sum(c, h, c->now_s - c->cfg.hold_s, c->now_s, c->cfg.tc2_s, &w2);
+      if (w2.nm >= L2_MIN_S * c->rate && w2.nq >= L2_MIN_S * c->rate) {
+        const Cov nn = { w2.q.r11 / w2.nq, w2.q.r22 / w2.nq, w2.q.r12 / w2.nq };
+        sg2 = (Cov){ w2.m.r11 / w2.nm - nn.r11, w2.m.r22 / w2.nm - nn.r22, w2.m.r12 / w2.nm - nn.r12 };
+        lam2 = principal(&sg2, v2);
+        if (nn.r11 > 0 && nn.r22 > 0 && lam2 > 0.02 * 0.5 * (nn.r11 + nn.r22)) {
+          own = TRUE;
+          nq = nn;
+          const double sa = MAX(sg2.r11, 0.0) / nn.r11, sb = MAX(sg2.r22, 0.0) / nn.r22;
+          const double best = MAX(sa, sb);
+          Cov r2 = nn;
+          r2.r12 = 0;
+          LOAD(r2);
+          if (solve(&r2, v2, w_m2)) {
+            const double q = quad(&nn, w_m2);
+            if (q > 0 && quad(&sg2, w_m2) / q >= best) { have_m2 = TRUE; }
+          }
+          if (!have_m2) {                      /* that antenna alone        */
+            w_m2[0] = sa >= sb ? 1.0 : 0.0;
+            w_m2[1] = sa >= sb ? 0.0 : 1.0;
+            have_m2 = TRUE;
+          }
+          const double c2 = creal(nn.r12 * conj(nn.r12)) / (nn.r11 * nn.r22);
+          if (mode == SKIM_PHASE_MVDR || (mode == SKIM_PHASE_AUTO && c2 >= COH_ON)) {
+            Cov r3 = nn;
+            LOAD(r3);
+            if (solve(&r3, v2, w_v2)) {
+              const double q = quad(&nn, w_v2), qm = quad(&nn, w_m2);
+              if (q > 0 && qm > 0 && quad(&sg2, w_v2) / q > quad(&sg2, w_m2) / qm) { have_v2 = TRUE; }
+            }
+          }
         }
-      } else if (h->meas && h->meas_gain_db < -GUARD_DB) {
-        if ((h->bad_s += tick_s) >= GUARD_BAD_S) {
-          h->guard_s = GUARD_HOLD_S;
-          h->guard_ant = h->meas_ab_db > 0;
-          h->bad_s = 0;
-          guarded = TRUE;
-        }
-      } else if (h->bad_s > 0) {
-        h->bad_s = 0;
-      } else if (h->bad_s < 0) {
-        h->bad_s = MIN(0.0, h->bad_s + tick_s);
       }
-    } else {
-      h->guard_s = h->bad_s = 0;
     }
-    if (guarded) {
-      ad[0] = h->guard_ant ? 0.0 : 1.0;
-      ad[1] = h->guard_ant ? 1.0 : 0.0;
+
+    /* the contest: the candidate that measured best on the marks and spaces
+     * after it was made — one antenna alone among them, so the channel is
+     * never left below the better antenna for longer than it takes to see it */
+    const cplx l1[2] = { ad[0], ad[1] };
+    guint8 pick = C_L1;
+    const gboolean sc_ok = adapt && !manual_on(c, h) &&
+                           h->sc_nm >= SCORE_MIN_S * c->rate && h->sc_ns >= SCORE_MIN_S * c->rate;
+    if (sc_ok) {
+      double sc[NC];
+      gboolean can[NC];
+      for (int q = 0; q < NC; q++) { sc[q] = ms_snr(h->sc_pm[q] / h->sc_nm, h->sc_ps[q] / h->sc_ns); }
+      can[C_A] = can[C_B] = TRUE;
+      can[C_L1] = TRUE;
+      can[C_MRC2] = have_m2;
+      can[C_MVDR2] = have_v2;
+      pick = can[h->pick] ? h->pick : C_L1;
+      int top = pick;
+      for (int q = 0; q < NC; q++) {
+        if (can[q] && sc[q] > sc[top]) { top = q; }
+      }
+      if (top != pick && sc[top] > SCORE_HYST * sc[pick]) { pick = (guint8)top; }
+      if (sc[pick] < MEAS_MIN_SNR) { pick = C_L1; }  /* too weak to tell   */
+    }
+    h->pick = pick;
+    h->layer2 = FALSE;
+    h->single = FALSE;
+    switch (pick) {
+    case C_A:
+    case C_B:
+      ad[0] = pick == C_A ? 1.0 : 0.0;
+      ad[1] = pick == C_A ? 0.0 : 1.0;
+      h->corr = FALSE;
+      h->single = TRUE;
+      break;
+    case C_MRC2:
+    case C_MVDR2:
+      ad[0] = pick == C_MVDR2 ? w_v2[0] : w_m2[0];
+      ad[1] = pick == C_MVDR2 ? w_v2[1] : w_m2[1];
+      h->corr = pick == C_MVDR2;
+      h->layer2 = TRUE;
+      break;
+    default:
+      break;
+    }
+    /* what the next ticks judge */
+    h->cw[C_A][0] = 1.0;
+    h->cw[C_A][1] = 0.0;
+    h->cw[C_B][0] = 0.0;
+    h->cw[C_B][1] = 1.0;
+    cand_store(h->cw[C_L1], l1, &nq);
+    cand_store(h->cw[C_MRC2], have_m2 ? w_m2 : l1, &nq);
+    cand_store(h->cw[C_MVDR2], have_v2 ? w_v2 : have_m2 ? w_m2 : l1, &nq);
+    /* the station as the page shows it: the keyed window's where there is
+     * one (its own noise), else layer 1's against the group's */
+    if (own) {
+      v[0] = v2[0];
+      v[1] = v2[1];
+      lam = lam2;
+      h->steered = TRUE;
     }
     applied(c, ad, w);
     if (manual_on(c, h)) { manual_w(h, w); }
@@ -970,11 +1210,11 @@ void skim_combiner_update(SkimCombiner *c) {
        * eigenvector's own arbitrary phase cancels) */
       if (cabs(v[0]) > 1e-12 && cabs(v[1]) > 1e-12) { h->sig_deg = carg(v[1] / v[0]) * 180.0 / M_PI; }
       /* the station alone: λ·v·vᴴ; the SINR of A, B and the weight */
-      const double na = rn.r11, nb = rn.r22;
+      const double na = nq.r11, nb = nq.r22;
       const double sa = lam * creal(v[0] * conj(v[0])) / na;
       const double sb = lam * creal(v[1] * conj(v[1])) / nb;
       const cplx wv = conj(ad[0]) * v[0] + conj(ad[1]) * v[1];
-      const double qy = quad(&rn, ad);
+      const double qy = quad(&nq, ad);
       const double sy = qy > 0 ? lam * creal(wv * conj(wv)) / qy : 0;
       const double best = MAX(sa, sb);
       if (best > 0 && sy > 0) { h->gain_est_db = 10.0 * log10(sy / best); }
@@ -985,7 +1225,7 @@ void skim_combiner_update(SkimCombiner *c) {
       h->nse_a = na;
       h->nse_b = nb;
       const cplx wv2 = conj(w[0]) * v[0] + conj(w[1]) * v[1];
-      const double q2 = quad(&rn, w);
+      const double q2 = quad(&nq, w);
       const double s2 = q2 > 0 ? lam * creal(wv2 * conj(wv2)) / q2 : 0;
       if (best > 0 && s2 > 0) { h->gain_app_db = 10.0 * log10(s2 / best); }
       /* the station's signature against the noise's own direction */
@@ -1063,6 +1303,14 @@ void skim_combiner_update(SkimCombiner *c) {
       }
       h->ramp_pos = 0;
       h->ramp_len = h->n > 0 ? h->n : (guint)(c->rate * tick_s);
+      {
+        const double n0 = creal(h->c0[0] * conj(h->c0[0]) + h->c0[1] * conj(h->c0[1]));
+        const double n1 = creal(h->c1[0] * conj(h->c1[0]) + h->c1[1] * conj(h->c1[1]));
+        const cplx x = conj(h->c0[0]) * h->c1[0] + conj(h->c0[1]) * h->c1[1];
+        const double same = n0 > 0 && n1 > 0 ? creal(x * conj(x)) / (n0 * n1) : 0.0;
+        if (same < RAMP_SAME)
+          h->ramp_len = MAX(1u, MIN(h->ramp_len, (guint)(RAMP_S * c->rate)));
+      }
       if (h->c0[0] == h->c1[0] && h->c0[1] == h->c1[1]) { h->ramp_len = 0; }
     }
     /* the numbers of the weight the output is heading for (held or new) */
@@ -1071,6 +1319,14 @@ void skim_combiner_update(SkimCombiner *c) {
     h->drop_db = drop_of(&rn_inst, wa, h->ref);
     const double na = pa2 * rn.r11, nb = pb2 * rn.r22;
     h->share_b = na + nb > 0 ? nb / (na + nb) : 0.0;
+    h->how = how_of(c, h, h->c1[0], h->c1[1], h->corr, manual_on(c, h));
+    /* A's part of the station in the output this weight makes */
+    if (own) {
+      h->share_a = share_of(&sg2, h->c1[0], h->c1[1]);
+    } else if (h->steered) {
+      const Cov sg = { lam * creal(v[0] * conj(v[0])), lam * creal(v[1] * conj(v[1])), lam * v[0] * conj(v[1]) };
+      h->share_a = share_of(&sg, h->c1[0], h->c1[1]);
+    }
     h->sa = h->sb = h->ga = h->gb = 0;
     h->sab = h->gab = 0;
     h->n = h->gn = 0;
@@ -1161,16 +1417,159 @@ gboolean skim_combiner_chan_info(const SkimCombiner *c, guint chan,
   out->meas_gain_db = h->meas_gain_db;
   out->meas_gain_a_db = h->meas_gain_a_db;
   out->meas_ab_db = h->meas_ab_db;
-  out->guard = h->guard_s > 0;
-  /* what that weight is: a hand-set one; one antenna alone (the other's
-   * coefficient is zero — the mode, the guard, the better antenna by the
-   * estimates, nobody held and no null); else both antennas, with the
-   * noise's correlation (a null: MVDR) or without (MRC) */
-  const double pa = creal(h->c1[0] * conj(h->c1[0])), pb = creal(h->c1[1] * conj(h->c1[1]));
-  out->how = c->cfg.mode == SKIM_PHASE_FIXED || manual_on(c, h) ? SKIM_PHASE_HOW_FIXED
-             : pb <= 1e-9 * pa ? SKIM_PHASE_HOW_A
-             : pa <= 1e-9 * pb ? SKIM_PHASE_HOW_B
-             : h->corr ? SKIM_PHASE_HOW_MVDR : SKIM_PHASE_HOW_MRC;
+  out->guard = h->single;
+  out->share_a = h->share_a;
+  out->how = (SkimPhaseHow)h->how;
+  return TRUE;
+}
+
+gboolean skim_combiner_keyed(const SkimCombiner *c, guint chan, double ago0_s, double ago1_s,
+                             double reach_s, SkimCombinerKeyed *o) {
+  if (!c || chan >= c->nchan || !o)
+    return FALSE;
+  const Ch *h = &c->ch[chan];
+  if (!h->ring)
+    return FALSE;
+  /* the marks: the entries that hold any of the window (one ends dt after
+   * it began) */
+  const double t0 = c->now_s - ago0_s, t1 = c->now_s - ago1_s;
+  Cov m = { 0 };
+  double my = 0, nm = 0;
+  const Tick *in[NTICK];
+  guint nin = 0;
+  for (guint i = 0; i < NTICK; i++) {
+    const Tick *t = &h->ring[i];
+    if (!(t->dt > 0) || !(t->mn > 0) || !(t->t > t0) || !(t->t - t->dt < t1))
+      continue;
+    in[nin++] = t;
+    m.r11 += t->m11;
+    m.r22 += t->m22;
+    m.r12 += t->m12r + I * t->m12i;
+    my += t->my;
+    nm += t->mn;
+  }
+  if (nm < KEYED_MIN_MARK_S * c->rate)
+    return FALSE;
+  /* the noise: the channel's key-up of the window and, while that is under
+   * KEYED_NOISE_S, of the seconds around it — the nearest first. A word
+   * holds a second of marks and a few frames of clear space; the noise of
+   * the two antennas is the channel's, not the word's (the truth bench: a
+   * report's gain off by 2.3 dB at the 90th percentile from the window's
+   * own spaces, 2.1 with these) */
+  Cov q = { 0 };
+  double nq = 0;
+  static const double REACH[] = { 0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 1e9 };
+  for (guint r = 0; r < G_N_ELEMENTS(REACH) && nq < KEYED_NOISE_S * c->rate; r++) {
+    q = (Cov){ 0 };
+    nq = 0;
+    for (guint i = 0; i < NTICK; i++) {
+      const Tick *t = &h->ring[i];
+      if (!(t->dt > 0) || !(t->qn > 0) || c->now_s - t->t > c->cfg.hold_s)
+        continue;
+      const double d = MAX(MAX(t0 - t->t, (t->t - t->dt) - t1), 0.0);
+      if (d > REACH[r])
+        continue;
+      q.r11 += t->q11;
+      q.r22 += t->q22;
+      q.r12 += t->q12r + I * t->q12i;
+      nq += t->qn;
+    }
+  }
+  if (nq < KEYED_MIN_NOISE_S * c->rate || !(q.r11 > 0) || !(q.r22 > 0))
+    return FALSE;
+  const Cov nn = { q.r11 / nq, q.r22 / nq, q.r12 / nq };
+  /* the same station's other keying: the channel's marks within reach_s of
+   * the window that carry the window's signature — the station's amplitude
+   * and phase on B against A, each antenna in units of its own noise. A
+   * word alone is a second of marks; its station's transmission is ten.
+   * Another station on the frequency (the one it answers) has a signature
+   * of its own and stays out; one that happens to share it is heard by the
+   * two antennas alike, so it changes nothing that is read here. */
+  if (reach_s > 0) {
+    const double w1 = 1.0 / nn.r11, w2 = 1.0 / nn.r22, w12 = 1.0 / sqrt(nn.r11 * nn.r22);
+    const Cov ref = { MAX(m.r11 - nm * nn.r11, 0.0) * w1, MAX(m.r22 - nm * nn.r22, 0.0) * w2,
+                      (m.r12 - nm * nn.r12) * w12 };
+    cplx v[2];
+    if (ref.r11 + ref.r22 > 0 && p2_principal(&ref, v) > 0) {
+      for (guint i = 0; i < NTICK && nin < NTICK; i++) {
+        const Tick *t = &h->ring[i];
+        if (!(t->dt > 0) || !(t->mn > 0) || c->now_s - t->t > c->cfg.hold_s)
+          continue;
+        if ((t->t > t0) && (t->t - t->dt < t1))
+          continue;                            /* in the window already   */
+        if (MAX(t0 - t->t, (t->t - t->dt) - t1) > reach_s)
+          continue;
+        const Cov sg = { (t->m11 - t->mn * nn.r11) * w1, (t->m22 - t->mn * nn.r22) * w2,
+                         ((t->m12r + I * t->m12i) - t->mn * nn.r12) * w12 };
+        const double tr = sg.r11 + sg.r22;
+        if (!(tr > KEYED_SAME_SNR * t->mn) || !(sg.r11 > -0.5 * tr) || !(sg.r22 > -0.5 * tr))
+          continue;                            /* nothing keyed stands in it */
+        if (p2_quad(&sg, v) < KEYED_SAME * tr)
+          continue;                            /* another signature        */
+        in[nin++] = t;
+        m.r11 += t->m11;
+        m.r22 += t->m22;
+        m.r12 += t->m12r + I * t->m12i;
+        my += t->my;
+        nm += t->mn;
+      }
+    }
+  }
+  /* the output's noise under the marks: that noise through the coefficients
+   * that were in effect then, tick by tick — its key-up of another second
+   * went through other weights */
+  double ny = 0, pa = 0, pb = 0, hown[SKIM_PHASE_HOW_FIXED + 1] = { 0 };
+  for (guint i = 0; i < nin; i++) {
+    const Tick *t = in[i];
+    const cplx cab = t->cabr + I * t->cabi;
+    ny += t->mn * (t->caa * nn.r11 + t->cbb * nn.r22 + 2.0 * creal(cab * nn.r12));
+    /* each antenna's part of the station in the output */
+    const cplx ca = t->car + I * t->cai, cb = t->cbr + I * t->cbi;
+    const Cov sg = { t->m11 - t->mn * nn.r11, t->m22 - t->mn * nn.r22,
+                     (t->m12r + I * t->m12i) - t->mn * nn.r12 };
+    const double x = creal(ca * conj(cb) * sg.r12);
+    pa += creal(ca * conj(ca)) * sg.r11 + x;
+    pb += creal(cb * conj(cb)) * sg.r22 + x;
+    if (t->how <= SKIM_PHASE_HOW_FIXED) { hown[t->how] += t->mn; }
+  }
+  const double sn[3] = { ms_snr(m.r11 / nm, nn.r11), ms_snr(m.r22 / nm, nn.r22),
+                         ny > 0 ? ms_snr(my / nm, ny / nm) : 0.0 };
+  const double best = MAX(sn[0], sn[1]);
+  if (MAX(best, sn[2]) < MEAS_MIN_SNR)
+    return FALSE;
+  for (int k = 0; k < 3; k++) { o->snr_db[k] = 10.0 * log10(MAX(sn[k], MEAS_EPS)); }
+  o->gain_db = o->snr_db[2] - 10.0 * log10(MAX(best, MEAS_EPS));
+  o->gain_a_db = o->snr_db[2] - o->snr_db[0];
+  o->ab_db = o->snr_db[1] - o->snr_db[0];
+  o->mark_s = nm / c->rate;
+  o->space_s = nq / c->rate;
+  o->share_a = pa + pb > 0 ? CLAMP(pa / (pa + pb), 0.0, 1.0) : NAN;
+  guint hw = SKIM_PHASE_HOW_NONE;
+  for (guint k = SKIM_PHASE_HOW_A; k <= SKIM_PHASE_HOW_FIXED; k++) {
+    if (hown[k] > hown[hw]) { hw = k; }
+  }
+  o->how = (SkimPhaseHow)hw;
+  const Cov sg = { m.r11 / nm - nn.r11, m.r22 / nm - nn.r22, m.r12 / nm - nn.r12 };
+  const double m2 = creal(sg.r12 * conj(sg.r12));
+  o->phase_deg = m2 > 0 ? -carg(sg.r12) * 180.0 / M_PI : NAN;
+  o->coherence = sg.r11 > 0 && sg.r22 > 0 ? MIN(1.0, m2 / (sg.r11 * sg.r22)) : NAN;
+  return TRUE;
+}
+
+gboolean skim_combiner_coef_now(const SkimCombiner *c, guint chan, float ca[2], float cb[2]) {
+  if (!c || chan >= c->nchan)
+    return FALSE;
+  const Ch *h = &c->ch[chan];
+  cplx a = h->c1[0], b = h->c1[1];
+  if (h->ramp_pos < h->ramp_len) {
+    const double t = (double)h->ramp_pos / h->ramp_len;
+    a = h->c0[0] + t * (h->c1[0] - h->c0[0]);
+    b = h->c0[1] + t * (h->c1[1] - h->c0[1]);
+  }
+  ca[0] = (float)creal(a);
+  ca[1] = (float)cimag(a);
+  cb[0] = (float)creal(b);
+  cb[1] = (float)cimag(b);
   return TRUE;
 }
 

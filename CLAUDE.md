@@ -335,13 +335,14 @@ here; what was done and why is in git.
   band's own IQ; the gate and the quiet channels each antenna against its
   OWN noise; mode **Auto** (`SKIM_PHASE_AUTO` = 5, `[phase] mode=auto`):
   MRC, a null only where a group's coherence held 0.4 for 2 s, until under
-  0.3; two guards per channel — by the estimates, and by the measurement
-  (1 dB under the better antenna for 5 s → that antenna for 60 s). **Measured
+  0.3; never below the better antenna — by the estimates, and by the
+  contest (next bullet; until 2026-12-09 a guard: 1 dB under for 5 s → that
+  antenna for 60 s). **Measured
   gain** (`skim_combiner_mark`, chan_info `meas_*`; status `phase.meas_db`,
   `meas_a_db`, `meas_b_db`, `meas_n`): the power of A, B and the output on
   the samples the channel's CW decoder called key-down and key-up — the
-  number every page leads with; it reads low on strong stations (+2.2 for
-  +3.0), CW only. The band's own IQ has two sets of coefficients
+  number every page leads with; CW only (gate `phase`: +2.99 read for
+  +3.02 since 2026-12-09; before, +2.2 for +3.0). The band's own IQ has two sets of coefficients
   (`skim_combiner_band_coef` the waterfall's, `skim_combiner_digi_coef`
   FT8/JS8/WSPR/JTTY's: never a station's weight — per-station weights
   decoded 2–5 % fewer FT8 messages than one antenna). The **watchdog**
@@ -358,7 +359,9 @@ here; what was done and why is in git.
   **Any change to the combiner goes through `tools/phase-calls-bench.sh
   BUILDDIR PAIRDIR`** (recorded pairs as A / B / each mode: CW calls, FT8
   messages) — eight pairs 2026-12-05: A 36 calls / 1254 messages, B 32 /
-  1224, Auto 36 / 1276, MVDR 37 / 1275, MRC 35 / 1264. **FT8/FT4 on both
+  1224, Auto 36 / 1276, MVDR 37 / 1275, MRC 35 / 1264 — **and through
+  `tools/phase-truth-bench.sh BUILDDIR PAIRDIR [OUTDIR]`** (next bullet): the
+  calls bench cannot tell 35 calls from 36. **FT8/FT4 on both
   antennas** (`[phase] digital`, Dan 2026-12-05; Settings → Bands & modes;
   default `combined` = as before): `window` — each dial takes A's and B's
   IQ beside the combination (`skim_hd_ft8_push_div`), every cycle the
@@ -399,6 +402,54 @@ here; what was done and why is in git.
   Phasing, the seven Settings panes; the simulated board plays noise only,
   so the measured numbers there were put into the JSON the page fetched.
   Not tried: the sound, dragging the panel, a phone's width.
+- **Phasing's numbers are measured over the station's keying, its weights
+  judged on what follows** (2026-12-09, Dan: "v DX clusteru 95|5, ale na
+  S-metru ve Fast RX je druhá anténa slabší o 3 S … zda hodnota neukazuje
+  okamžitý stav namísto průměru … aby ukazoval pravdu a efektivně
+  fázoval"; PHASING.md "Numbers that are true, weights that are judged").
+  `skim_combiner_mark`: a space counts only 20 ms clear of a key edge
+  (`SPACE_GUARD_S`); an update's sums are a tick (2×2 covariances of A/B
+  in the marks and in those spaces, the output's power, the coefficients'
+  means and second moments, how), 32 kept. **The contest**: five weights a
+  channel — A alone, B alone, layer 1's, the keyed window's against the
+  channel's OWN noise without (MRC2) and with its correlation (MVDR2: mode
+  MVDR, Auto from 0.4 coherence) — each frozen at an update and scored on
+  the marks and spaces that come AFTER it (4 s decay, from 0.4 s of each);
+  the channel changes only where another measured 0.3 dB better; chan_info
+  `guard` = one antenna alone by it, `layer2` = MRC2/MVDR2. A new weight
+  is reached in 0.25 s where it points elsewhere, the same weight
+  retouched over the whole second (`RAMP_S`, `RAMP_SAME` 0.9: 0.25 s for
+  every update let its jitter through — hra3's live 10/15 m pairs, 28 770
+  transmissions, median +0.24 vs +0.28, main +0.27, the best one fixed
+  weight +0.30). **A spot**
+  reads Φ dB, A↔B, A|B %, how and the phase from ONE measurement
+  (`skim_combiner_keyed`, `phase_fill`): the marks of its own word (the
+  evidence extractor's `SkimCallevSpot.t0`/`t1`; the text path: the last
+  8 s) plus the channel's other marks within 24 s of the same signature
+  (the station's transmission, not the one it answers), the noise from the
+  channel's clear spaces around (1.5 s of them), the output's noise through
+  the coefficients in effect under each mark. **A|B % is the station's
+  signal in voltage parts** (A's |ca|²S_aa + Re(ca·cb*·S_ab); under MRC =
+  SNR_A : SNR_B — 80|20 at 6 dB, 95|5 at 12.8 dB), no longer a power share
+  ("MRC squares it" below is history). `meas` false = the estimate, drawn
+  fainter and slanted (`.est`). Fast RX's S-meter rows stand on one noise
+  floor (`pa − py − (na − ny)`): they part by how much better an antenna
+  hears, the input's level in the tip. **The truth bench**
+  (`SKIM_DUMP_PHASE=DIR` on a replay → `ionospotter-phase-truth DIR`;
+  `tools/phase-truth-sum.py OUTDIR…` compares runs on the same
+  transmissions): the keying found on the antennas alone, A, B and the
+  output measured on the same samples. Ten pairs, 648 CW transmissions,
+  Auto, main 9ccfdbe → now: median over the better antenna +0.48 → +0.67 dB
+  (a fixed MRC weight known in advance: +0.72), mean +0.29 → +0.69, 0.5 dB
+  or more under it 17.6 → 9.6 %, 3 dB under 5.2 → 3.4 %; hra3's live 10/15 m
+  pairs (28 770): median +0.27 → +0.28 (+0.30 to have), mean +0.15 →
+  +0.29, 1 dB under 5.9 → 3.5 %, 3 dB under 2.5 → 1.1 %; a spot's A|B %
+  off by 13 → 6 points (median), a spot contradicting itself 7.8 → 0.9 %
+  (live before: 8.9 % of 23 381); a spot's B − A not nearer (1.15 → 1.34 dB
+  median: no longer squeezed, a little more scatter). Not done: layer 1
+  against a channel's own floor (the pairs hold six undecoded narrow CW
+  transmissions — more recorded pairs first); the manual's Fast RX and DX
+  cluster screenshots are from before.
 - **The page for a newcomer** (2026-12-05, Dan: "očima uživatele, který o
   věci nic neví"). Status: the header says "receiving N bands" and the CPU
   as a share of the machine (status.json `cpus`); a visitor's one-sentence
@@ -455,7 +506,7 @@ here; what was done and why is in git.
   Live on hra3 since 0.13.x; Dan's round 2026-12-08 (FASTRX.md "The page's
   shape", "The delay seen on the page"): a popup of its own (`openFastRx`
   in app.js — the https port from an http page), compact, the waterfall's
-  S-meter with a row an antenna and phasing's gain as a green mark, a short
+  S-meter with a row an antenna (on one noise floor since 2026-12-09) and phasing's gain as a green mark, a short
   waterfall, the CW/RTTY/JTTY palettes docked (rx.js's `Wf` stand-in, an
   8 kHz feed at a 600 Hz tone). The 100-ms stall every 10 s was
   `rp_manage`'s ssh forked by GSubprocess: it runs by clone(CLONE_VFORK)

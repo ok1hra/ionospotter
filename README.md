@@ -1113,6 +1113,7 @@ The command line wins over the config. The log and `/status.json`
 | `ionospotter-cw-bench` | CW decoder bench on synthetic keying |
 | `ionospotter-phase-bench` | What two antennas give on a recorded pair: the combiner's numbers in time, MVDR and MRC side by side |
 | `tools/phase-calls-bench.sh` | Recorded pairs replayed as antenna A, antenna B and each phasing mode: the CW calls and FT8 messages each way decodes — and FT8/FT4 on the antenna their window hears better, and merged (`[phase] digital`) |
+| `tools/phase-truth-bench.sh`, `ionospotter-phase-truth` | Recorded pairs replayed phased with the combiner's samples dumped (`SKIM_DUMP_PHASE`), then measured: each transmission's SNR on antenna A, on antenna B and in the combination on the same samples, what one weight could have given, and what the combiner's own numbers and the spots said beside it (`tools/phase-truth-sum.py` compares runs) |
 | `ionospotter-tci-probe` | IQ ingest from a TCI server (the engine still has a TCI client) |
 | `ionospotter-callev-replay` | The evidence extractor's decisions on a word dump (`SKIM_CALLEV_TRACE`, `[datalog]`) |
 | `ionospotter-ft8-replay`, `ionospotter-js8-replay` | FT8/FT4 and JS8 on a recorded `.cf32` (`--b` a second antenna's, `--digital merged`) the product's way |

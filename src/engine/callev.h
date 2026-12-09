@@ -86,6 +86,8 @@ gboolean    skim_callev_preset_parse(const char *s, SkimCallevPreset *out);
 
 typedef struct {
   double t;                            /* wall s: when it was decided        */
+  double t0, t1;                       /* … and when the word that decided it
+                                        * was keyed: its first / last character */
   double hz;                           /* its voice's frequency              */
   char   call[SKIM_CALLEV_MAXCH + 1];
   char   corr[SKIM_CALLEV_MAXCH + 1];  /* the call it corrects ("" = none):

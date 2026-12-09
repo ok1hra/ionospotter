@@ -255,13 +255,55 @@ typedef struct {
   gboolean meas;
   double   meas_snr_db[3];
   double   meas_gain_db, meas_gain_a_db, meas_ab_db;
-  gboolean guard;          /* measured under the better antenna: the channel
-                            * is on that antenna alone for now               */
+  gboolean guard;          /* one antenna alone measured better than every
+                            * weight of both: the channel is on it for now   */
+  double   share_a;        /* A's part of the station in the output of that
+                            * weight, 0..1 (its voltage adds to B's: A's own
+                            * term and half of what the two make together),
+                            * by the keyed window's station where there is
+                            * one, else the estimates'; NAN: no station      */
   SkimPhaseHow how;        /* what the weight the ramp is heading for is     */
 } SkimCombinerChanInfo;
 
 gboolean skim_combiner_chan_info(const SkimCombiner *c, guint chan,
                                  SkimCombinerChanInfo *out);
+
+/* What a keyed station got, measured on the channel's decoder's marks and
+ * spaces (skim_combiner_mark): what a spot says about itself — not the
+ * weight's model, and not the weight of the moment the spot went out.
+ *
+ * The marks: the channel's from ago0_s to ago1_s before the last update
+ * (ago0_s > ago1_s ≥ 0: the station's own word, where the caller knows it)
+ * and, with reach_s > 0, the channel's other marks within reach_s of that
+ * window that carry the same signature (amplitude and phase on B against
+ * A, each antenna over its own noise) — the same station's other keying,
+ * not the station it answers. The noise: the channel's key-up of the
+ * window and of as much around it as gives 1.5 s. The output's noise: that
+ * noise through the coefficients that were in effect under each mark.
+ * The last 32 updates at most. FALSE: no keyed station there then (under
+ * a quarter second of marks, half a second of key-up), or too weak to
+ * tell. Any thread that may call chan_info. */
+typedef struct {
+  double snr_db[3];        /* (mark − space) / space in the channel: A, B,
+                            * the output                                     */
+  double gain_db;          /* the output's over the better antenna's         */
+  double gain_a_db;        /* … over A's                                     */
+  double ab_db;            /* B's over A's                                   */
+  double share_a;          /* A's part of the station in the output, 0..1,
+                            * with the coefficients that were in effect      */
+  SkimPhaseHow how;        /* what the weight was, most of its marks         */
+  double phase_deg;        /* the station's phase on B against A             */
+  double coherence;        /* |S_ab|² / (S_a·S_b) of the station over the
+                            * window: 1 = one signature all through          */
+  double mark_s, space_s;  /* what it was measured on: marks, key-up         */
+} SkimCombinerKeyed;
+gboolean skim_combiner_keyed(const SkimCombiner *c, guint chan, double ago0_s, double ago1_s,
+                             double reach_s, SkimCombinerKeyed *out);
+
+/* The coefficients in use right now — where the ramp stands after the last
+ * process() of the channel (y = ca·a + cb·b for its last sample). The
+ * channel's own thread, as process(). */
+gboolean skim_combiner_coef_now(const SkimCombiner *c, guint chan, float ca[2], float cb[2]);
 
 /* The band-level coefficients of a channel (y = ca·a + cb·b, as chan_info) —
  * what band_combine.h applies to the band's own IQ (the waterfall,

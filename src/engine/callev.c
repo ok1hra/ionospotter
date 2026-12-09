@@ -970,6 +970,8 @@ static void spot_out(SkimCallev *x, Track *t, const char *key, const char *call,
   if (!vv) { vv = v; }
   const SkimCallevWord *w = lastp->w->w;
   s.t = now;                             /* unrounded: a printf rounds them */
+  s.t0 = w->t0;
+  s.t1 = w->t1;
   s.hz = vv->f;                          /* as the prototype's round() does */
   g_strlcpy(s.call, call, sizeof s.call);
   /* SNR in 500 Hz as the text path's spots and CW Skimmer's (the word's
@@ -1073,6 +1075,8 @@ static void caller_out(SkimCallev *x, Track *t, const char *key, double now, con
   memset(&s, 0, sizeof s);
   const SkimCallevWord *w = lastp->w->w;
   s.t = now;
+  s.t0 = w->t0;
+  s.t1 = w->t1;
   s.hz = v->f;
   g_strlcpy(s.call, key, sizeof s.call);
   s.snr_db = isfinite(w->wsnr) ? w->wsnr

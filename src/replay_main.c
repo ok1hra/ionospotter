@@ -66,6 +66,10 @@
  * (default mvdr; a and b = one antenna, with the meters running). The
  * station table gains each station's SNR_2500 on A and B and its gain, the
  * run ends with the phase meter's summary. Noise and mutes go to both.
+ * SKIM_REPLAY_PHASE_OPT="layer2=0,tc=1,tc2=5,hold=30,gate=6" sets the
+ * combiner's own settings for a bench run (the product's defaults else);
+ * SKIM_DUMP_PHASE=<dir> (the pipeline's) dumps what ionospotter-phase-truth
+ * reads (tools/phase-truth-bench.sh).
  *
  * SKIM_REPLAY_BAND_OUT=<file.cf32> (a pair) writes the band's own IQ as
  * the product makes it for FT8/JS8/WSPR (with SKIM_REPLAY_BAND_OUT_WF=1: for
@@ -546,6 +550,25 @@ int main(int argc, char **argv) {
     if (pm && pm[0] && !skim_phase_mode_parse(pm, &pcfg.mode)) {
       fprintf(stderr, "SKIM_REPLAY_PHASE=%s: auto, mvdr, mrc, fixed, a or b\n", pm);
       return 2;
+    }
+    /* SKIM_REPLAY_PHASE_OPT="layer2=0,tc=1,tc2=5,hold=30,gate=6": the
+     * combiner's settings for a bench run (the product's defaults else) */
+    const char *po = g_getenv("SKIM_REPLAY_PHASE_OPT");
+    if (po && po[0]) {
+      gchar **kv = g_strsplit(po, ",", -1);
+      for (gchar **q = kv; *q; q++) {
+        char *eq = strchr(*q, '=');
+        if (!eq) { continue; }
+        *eq = 0;
+        const double v = g_ascii_strtod(eq + 1, NULL);
+        if (strcmp(*q, "layer2") == 0) { pcfg.layer2 = v != 0; }
+        else if (strcmp(*q, "tc") == 0) { pcfg.tc_s = v; }
+        else if (strcmp(*q, "tc2") == 0) { pcfg.tc2_s = v; }
+        else if (strcmp(*q, "hold") == 0) { pcfg.hold_s = v; }
+        else if (strcmp(*q, "gate") == 0) { pcfg.gate_db = v; }
+        else { fprintf(stderr, "SKIM_REPLAY_PHASE_OPT: %s?\n", *q); return 2; }
+      }
+      g_strfreev(kv);
     }
     cfg.phased = TRUE;
     cfg.phase = &pcfg;

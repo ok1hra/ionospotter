@@ -289,6 +289,17 @@ the group's quiet channels never see: as loud as the station, its own
 signature — layer 1 −5.6 dB SINR, layer 2 +21.1 dB (gate `phase`, true
 marks, measured on the components).
 
+**Since 2026-12-09** the channel's marks and spaces are kept a tick an
+update, a space counts only clear of a key edge, and what layer 2 learns
+from them is no longer taken on its own estimate: it is one of five
+weights whose outputs are measured on the marks that follow ("Numbers that
+are true, weights that are judged" below). The interface and `[phase]
+layer2` are as above; the τ 5 s is now the window's (`tc2_s`), told from
+0.3 s of marks and of clear spaces. The gate's own case is keyed as Morse
+since then (dit, dah, dit and a letter's gap at 25 WPM — a dit's gap alone
+is all key edge and gives no clear space): layer 1 −2.2 dB SINR, layer 2
++19.8 dB.
+
 ### What two antennas can and cannot do
 
 Two antennas give two degrees of freedom **at each frequency**. Per
@@ -332,6 +343,20 @@ The decoders see one stream, and the weights must not modulate it:
   elements.
 - **Slow adaptation**: T ≈ 0.5–2 s, to be measured on recordings.
   Faster tracks QSB better but adds amplitude noise.
+- **A new weight is reached in 0.25 s, the same weight retouched over
+  the whole second** (`RAMP_S`, `RAMP_SAME`, 2026-12-09), linearly from
+  the one in use. Until then every weight took the whole second to the
+  next update, so a weight was only half there through the first second
+  of a transmission that lasts three; but 0.25 s for every update lets
+  the same weight's jitter from update to update through, and that is
+  lost on every long transmission. So: where the new weight points
+  elsewhere (|w_oldᴴ·w_new|² / (|w_old|²·|w_new|²) under 0.9) 0.25 s,
+  else the whole tick. The truth bench, median / mean over the better
+  antenna: ten short pairs (648 transmissions) the whole second +0.65 /
+  +0.67 dB, 0.25 s always +0.69 / +0.71, by the change +0.67 / +0.69
+  (10 m +0.97 / +1.58 / +1.43); eight pairs of the live hra3's 10 and 15 m
+  (28 770 transmissions, "The truth bench" below) +0.29 / +0.29, +0.24 /
+  +0.24, +0.28 / +0.29.
 - **Normalise the output noise**, so that the band's noise floor, and
   with it the decoders' SNR thresholds and the gates, stays where it was
   with one antenna: the output's noise is scaled to antenna A's
@@ -508,16 +533,22 @@ MVDR, MRC, Fixed, A and B stay as they were, for trying things out.
 
 ### Never below the better antenna
 
-Two guards, both per channel, both only in the adaptive modes and never
-over a hand-set weight:
+Per channel, only in the adaptive modes and never over a hand-set weight:
 
 - **by the estimates**: a weight that leaves the noise's correlation out
   (no null) and that its own estimates (λ, v, R_n) put under one antenna
   alone gives way to that antenna, the same update;
-- **by the measurement**: the output measured 1 dB under the better
-  antenna (`GUARD_DB`) for 5 s (`GUARD_BAD_S`) puts the channel on that
-  antenna alone for 60 s (`GUARD_HOLD_S`), then the weight is tried again
-  (the average starts anew first). chan_info `guard`, status `guarded`.
+- **by the measurement**: antenna A alone and antenna B alone are two of
+  the weights whose output is measured on the station's keying, and the
+  channel takes one of them as soon as it measures best ("The contest"
+  below). chan_info `guard`, status `guarded` = the channels on one
+  antenna by that.
+
+Until 2026-12-09 the second was a guard of its own: the output measured
+1 dB under the better antenna for 5 s put the channel on that antenna for
+60 s, then the weight was tried again. It acted on a measurement that read
+a lost 2.6 dB as +0.7 … −0.4 (below), late, and its 60 s were blind — on
+the recorded pairs the channels it held on B alone lost a median 1.7 dB.
 
 ### The band's own IQ: two sets of coefficients
 
@@ -540,32 +571,39 @@ takes it, and one when they are identical):
 
 The three shadow SNR meters each keep their own floor, peak and history,
 and on a station that comes and goes they part by dBs: G read +1.5 dB on
-bands where nothing was gained. The number the page leads with is now
+bands where nothing was gained. The number the page leads with is
 measured with no model in it (`skim_combiner_mark`, chan_info `meas_*`):
 
 - the channel's CW decoder says which samples were key-down (p ≥ 0.75) and
   which key-up (p ≤ 0.25); on those very samples the power of A, of B and
   of the output Y is summed; (mark − space) / space is each one's SNR;
-- averaged over 10 s (`MEAS_TC_S`), told after 3 s of marks, only where the
-  best of the three reaches −6 dB;
+- a key-up sample counts for the noise only **clear of a key edge**:
+  20 ms after the last sample that was no space and as long before the
+  next (`SPACE_GUARD_S`; the channel filter rings past a key-up, and the
+  decoder's edge is a frame early or late), and within 4 × the running
+  mean of the spaces that counted (`SPACE_TRIM`);
+- an update's sums are a tick, 32 of them kept (`NTICK`); the channel's
+  number is the ticks summed by their age (exp(−age / 10 s), `MEAS_TC_S`), told
+  from 1 s of marks and 0.5 s of clear spaces, only where the best of the
+  three reaches −6 dB;
 - **meas_gain** = SNR_Y − max(SNR_A, SNR_B), **meas_gain_a** = SNR_Y −
   SNR_A, **meas_ab** = SNR_B − SNR_A; the band's medians over the stations
   measured in status.json `phase.meas_db`, `meas_a_db`, `meas_b_db`,
   `meas_ab_db`, `meas_n`, `meas_lost` (the share measured 0.5 dB or more
   under the better antenna).
 
-Its two known biases, both towards "phasing helps less than it does" or
-neutral, never a made-up gain:
+Gate `phase`: five stations, +3.0 and +1.0 dB true — read +2.99, +3.27,
++2.88, +0.88, +0.80. Until 2026-12-09 it read +2.0 … +2.3 for +3.0: every
+key-up sample counted that passed the trim, an update counted only if it
+held 25 marks AND 25 spaces, and each such update weighed the same. The
+spaces that got in were the ones beside the edges, the station's own tail
+in them, and the SNRs were squeezed: one 160 m station measured 14.4 dB
+on A where the same marks and spaces summed directly say 18.6, and a
+combination truly 2.6 dB under the better antenna read +0.7 … −0.4.
 
-- **towards 0 on strong stations**: the channel filter rings past a
-  key-up and the decoder calls those samples a space already; that leak is
-  in the output more than in one antenna. A space therefore counts for the
-  noise only within 4 × the running mean of the spaces that counted
-  (`SPACE_TRIM`, the mean clipped at 2 ×, 0.5 s). Gate `phase`: +2.0 …
-  +2.3 dB read where the truth is +3.0 (without the trim: +1.1);
-- **towards the output at the edge of copy**: the decoder heard Y, so the
-  marks it found are the ones Y carried; a station on the edge reads a
-  little in Y's favour.
+What is left of a bias, towards the output at the edge of copy: the
+decoder heard Y, so the marks it found are the ones Y carried; a station
+on the edge reads a little in Y's favour.
 
 CW stations only (v2, v3, v4 give `mark_prob`); a band with no CW held has
 no measured number, and the page says so instead of showing an estimate as
@@ -637,7 +675,9 @@ of each through the FT8 decoder (`SKIM_REPLAY_PHASE`, `SKIM_REPLAY_BAND_OUT`;
 the station table and on the feed, the FT8 senders and messages, and what
 each phased mode lost or won against A ∪ B. No SNR meter answers "should
 this band be phased"; this does. A change to the combiner is run through
-it before it is kept. `DIGI="window merged"` (the default) adds the two
+it before it is kept — and through `tools/phase-truth-bench.sh` ("The
+truth bench" below), which tells a tenth of a dB where this one tells a
+call. `DIGI="window merged"` (the default) adds the two
 other ways of `[phase] digital` (below) to the FT8 tables, each run on the
 pair as the product runs it (`ionospotter-ft8-replay A.cf32 --b B.cf32
 --phase auto --digital window|merged`).
@@ -786,6 +826,269 @@ JTTY is a stream — nothing to merge by message. The `[datalog]` item
 and merged: the messages by who decoded them; for JS8 a line for each
 period that held a frame, `"mode":"JS8"` with its `sub`) beside the
 combiner's states and events.
+
+## Numbers that are true, weights that are judged (2026-12-09)
+
+Dan, 2026-12-09: "v DX clusteru hlásí poměr 95|5, ale na S-metru ve Fast
+RX je druhá anténa slabší o 3 S"; "zahlédl jsem i hodnotu, která měla
+větší procenta vlevo, ale proužek ukazoval doprava"; "zda hodnota
+neukazuje nějaký okamžitý krátkodobý stav namísto průměru na jednotlivých
+částech (dit, dah) nosné" — and the aim: "zdokonalit algoritmus, aby
+ukazoval pravdu a efektivně fázoval". An audit of the combiner, of what
+the spots are told and of the pages, on the recorded pairs and on 23 381
+spots of the live station.
+
+### What was wrong
+
+- **A spot's three numbers came from three estimators at three moments.**
+  Φ dB was the channel's 10-s measurement or the weight's estimate; A↔B
+  the measurement, else the power gate's R_s (τ 1 s), else the meters;
+  A|B % the weight the output was *heading for* when the spot was written
+  times that R_s. Live, 8.9 % of the spots had A|B % on one side and the
+  bar on the other; on the recorded pairs 7.8 %. The live station's
+  datalog of 2026-12-08/09 (0.14.1, two nights, 1918 CW spots of phased
+  bands): 13.0 % contradicting themselves — 16 % of those measured and
+  combined by MRC, 35 % of those with a null; of the 1117 measured MRC
+  spots a third read 95|5 or more, 188 of them for a station the two
+  antennas heard within 6 dB of each other (MRC's share at 6 dB is
+  80|20). One of them, 80 m: B − A +2.4 dB, A|B 99|1.
+- **A|B % was a share of power.** Under MRC that is SNR_A² : SNR_B² ("MRC
+  squares it"): 95|5 for a station heard 6.4 dB better on A.
+- **The measured numbers were squeezed** ("Measured on the keying": the
+  spaces beside the key edges, an update a vote).
+- **Layer 2 was judged on its own estimate**, against layer 1 alone:
+  with a correlation of the spaces that was a burst's or the station's own
+  tail its MVDR weight ran 2 … 7 dB under the better antenna for a quarter
+  minute; the guard by the estimates did not look at a weight with a null.
+- **The guard by the measurement** came late and held blind ("Never
+  below the better antenna").
+- **A channel's own noise is not its group's**: 8 … 23 dB over it in some
+  channels (a carrier on one antenna, a neighbour's splatter). R_s − R_n
+  with the group's R_n then takes that for the station.
+- **Fast RX's S-meter rows are levels**, the DX cluster's columns are
+  signal over noise: a receive loop lies 10 … 20 dB under a full-size
+  antenna, noise and station alike ("What the pages show" below).
+
+### The contest
+
+Five weights a channel, made at each update and frozen until the next:
+antenna **A alone**, antenna **B alone**, **layer 1's** (the power gate's
+station against the group's noise), and two from the keyed window (the
+ticks of the last `hold_s`, summed with exp(−age / `tc2_s`), from 0.3 s of
+marks and of clear spaces, `L2_MIN_S`): the window's signature against the
+channel's OWN noise taken as independent between the antennas (**MRC2**),
+and with that noise's correlation (**MVDR2**: in mode MVDR always, in Auto
+where it is 0.4 coherent, in MRC never). Neither of the two is offered
+under the better antenna on its own numbers.
+
+Each update, the marks and the clear spaces of the tick that just ended go
+through all five as they stood BEFORE it (`cw[]`, `sc_pm`, `sc_ps`): what
+each would have given on samples it has not seen. The sums decay with 4 s
+(`SCORE_TC_S`) and count from 0.4 s of marks and of spaces
+(`SCORE_MIN_S`). The channel moves to another candidate only where that
+one measured 0.3 dB better than the one in use (`SCORE_HYST`); too weak to
+tell (the one in use under −6 dB): layer 1's. chan_info `layer2` = MRC2 or
+MVDR2 is in use, `guard` = one antenna alone is.
+
+Why out of sample: a weight fitted to a window always wins on that window
+— the old test of layer 2 was that. Why the two antennas are candidates:
+"never below the better antenna" is then a measurement of the last
+seconds and ends when it stops being true, not after a fixed time.
+
+### What a spot says
+
+One measurement for Φ dB, A↔B, A|B %, the phase and what combined it
+(`skim_combiner_keyed`, `phase_fill` in pipeline.c):
+
+- **the marks**: the channel's ticks of the station's own word — the
+  evidence extractor gives its keyed time (`SkimCallevSpot.t0`, `t1`); the
+  text path has none and takes the last 8 s — and the channel's other
+  marks within 24 s that carry the **same signature**: a tick whose signal
+  (both antennas, each over its own noise) lies by 85 % along the
+  window's principal direction (`KEYED_SAME`). That is the station's
+  transmission, an average over its dits and dahs, and not the station it
+  answers on the same frequency, whose amplitude and phase on B against A
+  are its own. A station that happens to share the signature is heard by
+  the two antennas alike and changes nothing read here;
+- **the noise**: the channel's clear spaces of that window and, while
+  they are under 1.5 s, of the seconds around it, the nearest first
+  (`KEYED_NOISE_S`): a word holds a second of marks and a few frames of
+  clear space;
+- **the output's noise**: that noise through the coefficients that were
+  in effect under each mark (a tick keeps their means and second moments
+  along the ramp) — the output's own key-up of another second went through
+  another weight;
+- **A|B %** = each antenna's part of the station's *signal* in the
+  output, the two adding up to it: A's |ca|²·S_aa + Re(ca·cb*·S_ab), B's
+  |cb|²·S_bb + the same cross term, tick by tick with that tick's
+  coefficients. Under MRC that is SNR_A : SNR_B — 50|50 where the antennas
+  hear it alike, 80|20 at 6 dB, 95|5 at 12.8 dB, the 12.8 dB the bar
+  draws;
+- its channel, else the neighbour that held more of it; no keyed
+  measurement: the channel's 10 s; none either (RTTY, a station no decoder
+  held): the weight's estimate, and the page draws it as one (`meas`
+  false: fainter, slanted).
+
+### What the pages show
+
+- **DX cluster**: A|B % and Φ dB slanted and fainter where they are the
+  estimate; the tips say what was measured and that the two parts add in
+  voltage; A↔B's head says "signal over each antenna's own noise, not the
+  level an S-meter shows".
+- **Fast RX's S-meter**: the two rows stand on ONE noise floor — each
+  antenna's passband level with its noise taken to the output's (the
+  board's `na`, `nb`, `ny`): they part by how much better one antenna
+  HEARS the station, which is what A↔B and A|B % say; the level at each
+  input is in the tip. Before, a loop 12 dB down in level and equal in SNR
+  read two S-units "weaker". The board's own weights for a fast receiver
+  (agent, spectra 20 × a second) are another estimator and were not
+  touched.
+
+### The truth bench
+
+`tools/phase-truth-bench.sh BUILDDIR PAIRDIR [OUTDIR]`, tables by
+`tools/phase-truth-sum.py OUTDIR…` (several runs on the first's
+transmissions; `--losers`, `--all`). A replay with `SKIM_DUMP_PHASE=DIR`
+writes every channel's samples of A, B and the output with the
+coefficients and the decoder's marks, the combiner's numbers after each
+update and what every station report was told;
+`ionospotter-phase-truth DIR` needs none of the combiner's estimates: it
+finds the keying itself — each antenna's power over its own floor, the two
+summed, nothing of the output or the weights in it — and measures A, B
+and the output on the same samples, a transmission (marks no more than
+0.7 s apart) at a time: `g_y` = the output over the better antenna, and
+what one fixed weight for the whole transmission would have given
+(`g_mrc`, `g_opt`). A station report is set beside the transmission keyed
+when it was read (the latest in its channel ± 1 in the 4 s before it).
+`phase-calls-bench.sh` counts what a spotter is for and cannot tell 35
+calls from 36; this one says where the dB went.
+
+Ten pairs of 3 minutes (the eight of the calls bench and two more of 160
+and 40 m; rp-f08908, 2026-11-26), CW v4, mode Auto: 648 CW transmissions
+the decoder held, the better antenna 3 … 32 dB over the noise in the
+channel.
+
+| the output over the better antenna | main 9ccfdbe | 2026-12-09 |
+|---|---|---|
+| median | +0.48 dB | +0.67 dB |
+| mean (each within ±10 dB) | +0.29 dB | +0.69 dB |
+| 0.5 dB or more under it | 17.6 % | 9.6 % |
+| 1 dB or more under it | 10.6 % | 5.9 % |
+| 3 dB or more under it | 5.2 % | 3.4 % |
+| 1 dB or more over it | 32.4 % | 38.4 % |
+
+One fixed MRC weight a transmission, known in advance, would give a median
++0.72 dB: what there is to gain on these antennas is being gained, and
+the rest of the work was not to lose. By class, median / share 0.5 dB
+under (before → now): B − A under 1 dB +1.85 / 6 % → +2.20 / 5 %; B − A
+over 10 dB −0.11 / 34 % → 0.00 / 14 % (one antenna is all there is: the
+contest puts the channel on it); 20 m +0.05 / 29 % → +0.33 / 5 %; 10 m
++0.46 / 17 % → +1.43 / 6 %; 30 m +2.34 → +5.45 (an interferer in the
+stations' own channels); the transmissions combined with a null, all
+bands: 46 at a median +0.3 dB and 39 % of them losing → 57 at +3.4 dB and
+7 %; those steered by their decoder: 115 at 0.0 dB and 32 % losing → 278
+at +1.0 dB and 3 %; transmissions under 1 s of marks +0.39 / 16 % →
++0.66 / 6 %. Not better:
+160 m (+0.04 → +0.01, nothing to gain there), the weakest (3 … 10 dB:
++0.97 / 11 % → +1.09 / 13 %, 116 transmissions), and one channel of 15 m
+that holds a steady carrier on both antennas and something keyed on B
+(30 % losing before and after; the decoder calls all of it a mark).
+
+What the numbers say against the truth:
+
+| | main 9ccfdbe | 2026-12-09 |
+|---|---|---|
+| the channel's measured gain at a transmission's end, \|error\| median / 90 % | 0.37 / 1.88 dB | 0.27 / 1.49 dB |
+| … its B − A | 0.92 / 4.04 dB | 0.73 / 3.83 dB |
+| a report's A\|B % (A's part), points | 13.3 / 34.1 | 5.6 / 22.3 |
+| a report's Φ dB | 0.66 / 2.59 dB | 0.57 / 2.30 dB |
+| a report's B − A | 1.15 / 4.62 dB | 1.34 / 6.12 dB |
+| … naming the wrong antenna better (both past 1 dB) | 4.1 % | 5.1 % |
+| a report with A\|B % on one side and B − A on the other | 7.8 % | 0.9 % |
+
+(Reports: the text extractor's, about 1100 a run, 700 with a transmission
+and a held station; the evidence extractor gives 13 in these thirty
+minutes.) A report's B − A did not get nearer the truth: it is no longer
+squeezed towards 0 (it read 0.7 dB short where the antennas differ by
+3 … 10 dB) and scatters a little more. Windows of 2 … 30 s, with and without the same-signature
+reach, all land within 1.1 … 1.6 dB median: what is left is not the
+window. Where a strong, clean station reads 6 dB off, every window agrees
+with every other and disagrees with the truth — the bench takes the noise
+from the frames clear of ANY keying, the combiner from this station's
+key-up, in which another station on the frequency is noise. For the
+decoder the second is the one that matters.
+
+The calls bench (eight pairs, above), main 9ccfdbe → 2026-12-09, both run
+the same day:
+
+| | A alone | B alone | Auto | MVDR | MRC |
+|---|---|---|---|---|---|
+| CW calls in the table | 36 → 36 | 32 → 32 | 36 → 35 | 37 → 36 | 35 → 35 |
+| CW calls on the feed | 13 → 13 | 12 → 12 | 15 → 15 | 16 → 15 | 15 → 15 |
+| FT8 messages | 1254 → 1254 | 1224 → 1224 | 1276 → 1277 | 1274 → 1276 | 1264 → 1263 |
+
+Nothing in it moved by more than its own noise. The call Auto and MVDR
+no longer find is E3WMS on 80 m, which neither antenna alone read (a bust,
+most likely); on 160 m B3WSNN became B3WSN. The digital modes were not the
+subject (their coefficients are never a station's weight).
+
+**The live pairs.** hra3's own recordings (`[record]` of its phased 10 and
+15 m: 2026-12-07 06:40 … 08:00Z, the sunrise with its PV-like interferer,
+and 12-08 15:39 … 17:00Z; eight files), main 9ccfdbe → 2026-12-09, 28 770 CW
+transmissions the decoder held:
+
+| the output over the better antenna | main 9ccfdbe | 2026-12-09 |
+|---|---|---|
+| median | +0.27 dB | +0.28 dB |
+| mean (each within ±10 dB) | +0.15 dB | +0.29 dB |
+| 0.5 dB or more under it | 10.8 % | 8.1 % |
+| 1 dB or more under it | 5.9 % | 3.5 % |
+| 3 dB or more under it | 2.5 % | 1.1 % |
+| 1 dB or more over it | 14.3 % | 14.7 % |
+
+One fixed MRC weight a transmission would give +0.30: these antennas,
+on these bands, have little to give — the work here is not to lose it.
+Every class the same or better (B − A over 10 dB −0.15 / 29 % → 0.00 /
+23 %, 6 … 10 dB −0.02 / 16 % → 0.00 / 9 %, 15 m 16 % → 11 % losing, the
+transmissions with 3 … 8 s of marks 17 % → 14 %); steered by their
+decoder 2848 at −0.15 dB and 40 % losing → 8251 at +0.30 dB and 8 %; with
+a null 7983 at +0.18 / 18 % → 5639 at +0.28 / 11 %. The measured gain at
+a transmission's end is off by 0.27 dB median (0.30 before). Where the
+contest leaves a channel on one antenna (A 661 → 3797 transmissions) it
+is on the right one: one MRC weight would give it −0.01 dB median. The
+worst losses left (−17 … −28 dB) are channels with something keyed on
+one antenna only — on 15 m every 2.5 s, 0.9 s on, the other antenna 20 dB
+lower: local pulses the combination keeps out, not a station lost.
+On the way the plain 0.25-s ramp read +0.24 / +0.24 here (the median
+under main's): the same weight's jitter, let through on every update —
+hence `RAMP_SAME` (Continuity, above).
+
+### Tried, and what is open
+
+- `SCORE_TC_S` 2 and 6 s, `SCORE_HYST` 0.1 and 0.6 dB: the truth bench
+  within ±0.05 dB of the median and the mean. With each of them, and with
+  the space guard at 12 and 32 ms, the calls bench gave 35 … 36 calls in
+  the table and 14 … 15 on the feed in Auto — the constants are not on an
+  edge, and one call is that bench's noise.
+- The contest without the two single antennas: no difference that can be
+  measured on these pairs (layer 1 and MRC2 already fall back to the
+  better antenna on their own numbers). Kept, for the reason given.
+- A choice kept for `hold_s` without fresh marks: it deadlocks on the
+  wrong antenna when the station comes back from another direction. The
+  score decays with 4 s instead and the channel is on layer 1 until 0.4 s
+  of the next transmission are in.
+- **Not done — layer 1 against the channel's own floor** (a minimum
+  statistic a channel in place of the group's R_n where the two differ by
+  6 dB or more, so a steady carrier is noise). It would serve the stations
+  no decoder holds yet, and these pairs cannot judge it: of 9259 keyed
+  things in the CW parts that no decoder held, 8195 began in a second in
+  which 12 channels or more did (broadband pulses on 160 and 80 m every
+  8 … 20 s — `phase-truth-sum.py --all`); keyed as CW, narrow and never
+  judged: six. More recorded pairs first (`[record]` of a phased band,
+  other evenings, a contest).
+- The truth tool's `snr_y` reads nothing (−99) where the weight changes
+  within 2 s of a transmission and a carrier stands in the channel: the
+  output's "noise" then holds two weights' worth of it.
 
 ## Settings and coexistence
 

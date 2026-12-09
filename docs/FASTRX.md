@@ -195,7 +195,13 @@ a short waterfall under it from one 1024-point FFT every 80 ms (only on new
 samples, never while the window is hidden); the waterfall's S-meter (its
 scale, blocks and ballistics) with a row per antenna — y's
 own level (the DSP's, or the FFT's passband power before the sound runs)
-plus the board's `pa − py` / `pb − py`, a green mark at `snr_y − snr_x`
+plus the board's `pa − py` / `pb − py`, less that antenna's noise against
+the output's (`na − ny` / `nb − ny`; 2026-12-09, Dan: the DX cluster said
+95|5 and the meter showed the other antenna 3 S weaker): the rows stand
+on one noise floor and part by how much better an antenna hears the
+station, not by the antennas' own levels (a receive loop lies 10–20 dB
+under a full-size antenna, noise and station alike); each input's level
+in the tip; a green mark at `snr_y − snr_x`
 over it; Φ coloured by whether it pays. The sound starts at load; a browser
 that holds the AudioContext suspended is resumed by the first pointer or key
 in the window. The decoder palettes are the waterfall's own (`cw-palette.js`,

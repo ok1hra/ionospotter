@@ -377,8 +377,14 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   // peak held a second), one scale over two rows. The level is the
   // receiver's own (the passband's loudest 10 ms of y, before the AGC, from
   // the DSP); each antenna's is that plus the board's passband power of A or
-  // B against y's. The green mark: the same antenna with phasing's SNR gain
-  // over it (snr_y − snr_a / snr_b) — where phasing puts it.
+  // B against y's — with its NOISE taken to y's (2026-12-09, Dan: "v DX
+  // clusteru 95|5, ale na S-metru je druhá anténa slabší o 3 S"): a receive
+  // loop's level lies 10–20 dB under a full-size antenna's, noise and
+  // station alike, and the raw levels said "weaker" of the antenna that
+  // heard the station better. So the two rows part by how much better one
+  // HEARS it (its signal + noise over its own noise) — what A↔B and A|B %
+  // say; the raw level at each input is in the tip. The green mark: the
+  // same antenna with phasing's SNR gain over it (snr_y − snr_a / snr_b).
   const SM_CAL = 10, SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
   const sm = [{ v: null, peak: null, peakT: 0, mark: null }, { v: null, peak: null, peakT: 0, mark: null }];
   let smT = 0, smTipT = 0;
@@ -434,20 +440,25 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     const ph = st.quick || st.ph;
     const real = (v) => Number.isFinite(v) && v > -100;               // −200: none measured
     const tip = [];
-    [['pa', 'snr_a'], ['pb', 'snr_b']].forEach(([p, snr], r) => {
+    [['pa', 'snr_a', 'na'], ['pb', 'snr_b', 'nb']].forEach(([p, snr, nz], r) => {
       const s = sm[r];
-      const dbm = m && Number.isFinite(m[p]) && Number.isFinite(m.py) ? Lv + SM_CAL + (m[p] - m.py) : null;
-      if (dbm == null) { s.v = null; s.peak = null; s.mark = null; return; }
+      const raw = m && Number.isFinite(m[p]) && Number.isFinite(m.py) ? Lv + SM_CAL + (m[p] - m.py) : null;
+      if (raw == null) { s.v = null; s.peak = null; s.mark = null; return; }
+      // its noise taken to the output's: the rows compare as the antennas hear
+      const some = (v) => Number.isFinite(v) && v > -190;               // −200: none measured
+      const eq = some(m[nz]) && some(m.ny) ? m[nz] - m.ny : 0;
+      const dbm = raw - eq;
       s.v = s.v == null || dbm > s.v ? dbm : Math.max(dbm, s.v - 12 * dt);   // falls 12 dB a second
       if (s.peak == null || dbm >= s.peak || now - s.peakT > 1000) { s.peak = Math.max(dbm, s.v); s.peakT = now; }
       s.mark = ph !== 'a' && ph !== 'b' && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
       tip.push(`${st.ant[r]}: ${smText(s.v)} · ${Math.round(s.v)} dBm` +
+        (Math.abs(eq) >= 0.5 ? ` (at its input ${Math.round(raw)} dBm — its noise lies ${Math.abs(eq).toFixed(0)} dB ${eq > 0 ? 'over' : 'under'} the output's, taken out here)` : '') +
         (s.mark != null ? `, phasing ${s.mark >= 0 ? '+' : ''}${s.mark.toFixed(1)} dB over it (the green mark)` : ''));
     });
     smDraw();
     if (now - smTipT > 700) {
       smTipT = now;
-      $('#rx-smeter').title = `${tip.join('\n')}\n(dBm = dBFS + ${SM_CAL}, an estimate — the Red Pitaya's full scale)`;
+      $('#rx-smeter').title = `${tip.join('\n')}\nThe two rows are on one noise floor: they part by how much better one antenna hears the station, not by the antennas' own levels.\n(dBm = dBFS + ${SM_CAL}, an estimate — the Red Pitaya's full scale)`;
     }
   }
 

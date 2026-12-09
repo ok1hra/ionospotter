@@ -219,6 +219,14 @@ struct _SkimPipeline {
   double            focus_fc;                  /* single-carrier cutoff; 0=off */
   guint             nchan;
   FILE            **chdump;                    /* SKIM_DUMP_CHAN, per channel */
+  /* SKIM_DUMP_PHASE=<dir> (a phased band; ionospotter-phase-truth reads it):
+   * every channel's A, B, output and mark probability a sample, each
+   * update's weights and numbers, and what every station report was told */
+  char             *phd_dir;
+  FILE            **phd_ch;                    /* per channel, opened at its first block */
+  guint             phd_n;
+  FILE             *phd_upd, *phd_ev;
+  guint             phd_delay;                 /* the backend's mark_prob lag (frames) */
 
   SkimStationTable *stations;
   SkimSpotOut      *spots;
@@ -615,9 +623,135 @@ static void rbn_sink_fwd(const char *call, const char *mode, double freq_hz,
   spot_ctx_now = NULL;
 }
 
-/* A phased band: what each antenna and the combination give channel c's
- * station (engine thread) — the spot's Φ dB on the page; nothing unphased. */
-static void phase_fill(SkimPipeline *p, SkimStation *st, guint c) {
+/* ---- SKIM_DUMP_PHASE: the truth bench's tap (tools only) ------------------------------ */
+
+static void phd_close(SkimPipeline *p) {
+  if (p->phd_ch) {
+    for (guint c = 0; c < p->phd_n; c++) {
+      if (p->phd_ch[c]) { fclose(p->phd_ch[c]); }
+    }
+    g_clear_pointer(&p->phd_ch, g_free);
+  }
+  g_clear_pointer(&p->phd_upd, fclose);
+  g_clear_pointer(&p->phd_ev, fclose);
+}
+
+/* The dump's files of a new bank (a rate change starts them again). */
+static void phd_open(SkimPipeline *p, double out_rate) {
+  phd_close(p);
+  if (!p->phd_dir) {
+    const char *d = g_getenv("SKIM_DUMP_PHASE");
+    if (!(d && d[0])) { return; }
+    p->phd_dir = g_strdup(d);
+    g_mkdir_with_parents(p->phd_dir, 0755);
+  }
+  p->phd_ch = g_new0(FILE *, p->nchan);
+  p->phd_n = p->nchan;
+  char *fn = g_build_filename(p->phd_dir, "upd.tsv", NULL);
+  p->phd_upd = fopen(fn, "w");
+  g_free(fn);
+  fn = g_build_filename(p->phd_dir, "ev.tsv", NULL);
+  p->phd_ev = fopen(fn, "w");
+  g_free(fn);
+  if (p->phd_upd) {
+    fputs("# t_s\tchan\thz\tca_re\tca_im\tcb_re\tcb_im\tsteered\tlayer2\tcorr\thow\tsig_a\tsig_b\tnoise_a\tnoise_b\t"
+          "gain_db\tgain_est_db\tmeas\tmsnr_a\tmsnr_b\tmsnr_y\tmgain\tmgain_a\tmab\tguard\tref_b\n", p->phd_upd);
+  }
+  if (p->phd_ev) {
+    fputs("# t_s\tchan\thz\tcall\tcq\tsnr_db\tgain_db\tgain_a_db\tab_db\tab_deg\tshare_a\theld\tmeas\thow\tsnr2_a\tsnr2_b\tmeter_db\n",
+          p->phd_ev);
+  }
+  fn = g_build_filename(p->phd_dir, "dump.meta", NULL);
+  FILE *m = fopen(fn, "w");
+  g_free(fn);
+  if (m) {
+    char r[G_ASCII_DTOSTR_BUF_SIZE], s[G_ASCII_DTOSTR_BUF_SIZE];
+    fprintf(m, "nchan %u\nrate %s\nspacing %s\nmode %s\n", p->nchan, g_ascii_dtostr(r, sizeof r, out_rate),
+            g_ascii_dtostr(s, sizeof s, p->cfg.chan_bw_hz), skim_phase_mode_name(p->phase_cfg.mode));
+    fclose(m);
+  }
+}
+
+/* One block of channel c (its own pass's thread): a, b, y and the mark
+ * probability of each frame (-2: the backend gave none). */
+static void phd_block(SkimPipeline *p, guint c, const float *a, const float *b, const float *y,
+                      const float *mp, guint n, guint delay) {
+  if (!p->phd_ch[c]) {
+    char name[32];
+    g_snprintf(name, sizeof name, "ch%04u.f32", c);
+    char *fn = g_build_filename(p->phd_dir, name, NULL);
+    p->phd_ch[c] = fopen(fn, "wb");
+    g_free(fn);
+    if (!p->phd_ch[c]) { return; }
+  }
+  if (mp && delay != p->phd_delay) { p->phd_delay = delay; }
+  /* a header a block (p = -100): its frames, and the coefficients its last
+   * frame was made with (the reader ramps between the blocks' ends) */
+  float hd[7] = { (float)MIN(n, (guint)DRAIN_FRAMES), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -100.0f };
+  skim_combiner_coef_now(p->comb, c, hd + 1, hd + 3);
+  fwrite(hd, sizeof(float), 7, p->phd_ch[c]);
+  float rec[7 * DRAIN_FRAMES];
+  for (guint i = 0; i < n && i < DRAIN_FRAMES; i++) {
+    rec[7 * i] = a[2 * i];
+    rec[7 * i + 1] = a[2 * i + 1];
+    rec[7 * i + 2] = b[2 * i];
+    rec[7 * i + 3] = b[2 * i + 1];
+    rec[7 * i + 4] = y[2 * i];
+    rec[7 * i + 5] = y[2 * i + 1];
+    rec[7 * i + 6] = mp ? mp[i] : -2.0f;
+  }
+  fwrite(rec, 7 * sizeof(float), MIN(n, (guint)DRAIN_FRAMES), p->phd_ch[c]);
+}
+
+/* After an update (engine thread): every channel that holds something. */
+static void phd_update(SkimPipeline *p, double center_hz) {
+  if (!p->phd_upd) { return; }
+  for (guint c = 0; c < p->nchan; c++) {
+    SkimCombinerChanInfo ci;
+    if (!skim_combiner_chan_info(p->comb, c, &ci) || !(ci.steered || ci.meas || ci.guard)) { continue; }
+    fprintf(p->phd_upd, "%.3f\t%u\t%.1f\t%.6g\t%.6g\t%.6g\t%.6g\t%d\t%d\t%d\t%s\t%.6g\t%.6g\t%.6g\t%.6g\t%.2f\t%.2f\t%d\t"
+            "%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%d\n",
+            p->stream_us / 1e6, c, center_hz + skim_channelizer_offset_hz(p->bank, c),
+            ci.ca[0], ci.ca[1], ci.cb[0], ci.cb[1], ci.steered, ci.layer2, ci.corr, skim_phase_how_name(ci.how),
+            ci.sig_a, ci.sig_b, ci.noise_a, ci.noise_b, ci.gain_db, ci.gain_est_db, ci.meas,
+            ci.meas_snr_db[0], ci.meas_snr_db[1], ci.meas_snr_db[2], ci.meas_gain_db, ci.meas_gain_a_db,
+            ci.meas_ab_db, ci.guard, ci.ref_b);
+  }
+  if (p->phd_delay) {
+    char *fn = g_build_filename(p->phd_dir, "delay", NULL);
+    FILE *m = fopen(fn, "w");
+    g_free(fn);
+    if (m) { fprintf(m, "%u\n%.1f\n", p->phd_delay, center_hz); fclose(m); }
+  }
+}
+
+/* What a station report was told about phasing (engine thread). */
+static void phd_event(SkimPipeline *p, const SkimStation *st, guint c) {
+  if (!p->phd_ev) { return; }
+  SkimRbnPhase ph;
+  if (!skim_pipeline_station_phase(st, &ph)) { return; }
+  fprintf(p->phd_ev, "%.3f\t%u\t%.1f\t%s\t%d\t%.1f\t%.2f\t%.2f\t%.2f\t%.1f\t%.4f\t%d\t%d\t%s\t%.2f\t%.2f\t%.2f\n",
+          p->stream_us / 1e6, c, st->freq_hz, st->call[0] ? st->call : "-", st->cq, st->snr_db,
+          ph.gain_db, ph.gain_a_db, ph.ab_db, ph.ab_deg, ph.share_a, ph.held, ph.meas,
+          skim_phase_how_name(ph.how), st->snr2_a_db, st->snr2_b_db, ph.meter_db);
+}
+
+/* A spot's phasing numbers (phase_fill): without the word's own time, the
+ * channel's last PHASE_SPOT_LAST_S; either way with the same station's other
+ * keying up to PHASE_SPOT_REACH_S away (skim_combiner_keyed). */
+#define PHASE_SPOT_LAST_S   8.0
+#define PHASE_SPOT_REACH_S  24.0
+
+/* A phased band: what each antenna and the combination gave channel c's
+ * station (engine thread) — the spot's Φ dB, A|B % and A↔B on the page;
+ * nothing unphased. From ago0 to ago1 seconds before now is when the
+ * station keyed what the spot is made of (its word; NAN: not known — the
+ * last seconds then): all three numbers are MEASURED over those marks and
+ * the spaces around them (skim_combiner_keyed), one source for all — a
+ * snapshot of the weight at the moment the spot left said 95|5 with the
+ * bar pointing the other way (Dan, 2026-12-08: "větší procenta vlevo ale
+ * proužek ukazoval doprava … okamžitý krátkodobý stav namísto průměru"). */
+static void phase_fill(SkimPipeline *p, SkimStation *st, guint c, double ago0, double ago1) {
   if (!p->pmeter) { return; }
   st->phased = TRUE;
   st->snr2_a_db = skim_phase_meter_snr(p->pmeter, SKIM_PH_A, c);
@@ -635,47 +769,79 @@ static void phase_fill(SkimPipeline *p, SkimStation *st, guint c) {
   /* what its channel's weight is — Auto's own choice there (the DX cluster's
    * A↔B); antenna B's stream missing: A alone */
   st->phase_how = (guint8)(info ? ci.how : p->b_missing ? SKIM_PHASE_HOW_A : SKIM_PHASE_HOW_NONE);
-  /* each antenna's part of the station in the output (Dan, 2026-12-04: "z
-   * jaké antény šel signál z kolika procent"): |ca|²·P_A against |cb|²·P_B —
-   * the station's power on each (the combiner's, while it steers there),
-   * else its SNR on each as the meters read it (the noise taken alike) */
   st->share_a = p->b_missing ? 1.0 : NAN;
-  /* the combiner's own B − A, where it holds the station: the one its
-   * weight (and so share_a) follows — the meters' (snr2_*) are a longer,
-   * other view, and on a weak or fading station they differ by dB
-   * (Dan, 2026-12-05: "74|26 a proužek žlutý doprava") */
-  st->held = info && ci.steered && isfinite(ci.sig_a) && isfinite(ci.sig_b) && ci.sig_a > 0 &&
-             ci.sig_b > 0 && ci.noise_a > 0 && ci.noise_b > 0;
-  st->ab_held_db = st->held ? 10.0 * log10((ci.sig_b / ci.noise_b) / (ci.sig_a / ci.noise_a)) : NAN;
-  /* what phasing gave it (Dan, 2026-12-05: "−7.9", "+21.6 at 32|68 %"): the
-   * combiner's estimate of the weight applied — the station's λ·v·vᴴ and the
-   * noise R_n alike for A, B and the output, so two antennas give what they
-   * can (MRC about +3 dB at most, MVDR more only with a null on something) */
-  if (st->held && isfinite(ci.gain_db)) {
-    const double sa = ci.sig_a / ci.noise_a, sb = ci.sig_b / ci.noise_b;
-    st->phase_gain_db = ci.gain_db;
-    st->phase_a_db = ci.gain_db + 10.0 * log10(MAX(sa, sb) / sa);
+  st->held = FALSE;
+  st->ab_held_db = NAN;
+  st->phase_meas = FALSE;
+  if (!info) {
+    if (G_UNLIKELY(p->phd_ev)) { phd_event(p, st, c); }
+    return;
   }
-  /* measured, where its decoder holds it keyed (Dan, 2026-12-05: a number
-   * that can say "it lost"): the output's, A's and B's SNR on the same
-   * marks and spaces — over the estimate, which is the weight's own model */
-  st->phase_meas = info && ci.meas;
-  if (st->phase_meas) {
-    st->held = TRUE;
+  /* measured over its own keying: its word's time (else the last seconds)
+   * and the channel's other marks of the last half minute that carry the
+   * same signature — the station's transmission, not its one word, and not
+   * the station it answers; in its channel, else the neighbour that held
+   * more of it (the voice's frequency is a mean — its decoder may sit one
+   * channel off) */
+  const double since = MAX(0.0, (double)(p->stream_us - (p->phase_due_us - G_USEC_PER_SEC)) / 1e6);
+  SkimCombinerKeyed k;
+  gboolean got = FALSE;
+  for (int pass = 0; pass < 2 && !got; pass++) {
+    double a0 = PHASE_SPOT_LAST_S, a1 = 0.0;
+    if (pass == 0) {
+      if (!(isfinite(ago0) && isfinite(ago1) && ago0 > ago1)) { continue; }
+      a0 = ago0 + 0.5;
+      a1 = ago1 - 0.5;
+    }
+    a0 = MAX(0.0, a0 - since);
+    a1 = MAX(0.0, a1 - since);
+    if (!(a0 > a1)) { a0 = a1 + 1.0; }
+    got = skim_combiner_keyed(p->comb, c, a0, a1, PHASE_SPOT_REACH_S, &k);
+    if (!got) {
+      SkimCombinerKeyed n1, n2;
+      const gboolean g1 = c + 1 < p->nchan &&
+                          skim_combiner_keyed(p->comb, c + 1, a0, a1, PHASE_SPOT_REACH_S, &n1);
+      const gboolean g2 = c > 0 && skim_combiner_keyed(p->comb, c - 1, a0, a1, PHASE_SPOT_REACH_S, &n2);
+      if (g1 && (!g2 || n1.mark_s >= n2.mark_s)) { k = n1; got = TRUE; }
+      else if (g2) { k = n2; got = TRUE; }
+    }
+  }
+  if (got) {
+    st->phase_meas = st->held = TRUE;
+    st->ab_held_db = k.ab_db;
+    st->phase_gain_db = k.gain_db;
+    st->phase_a_db = k.gain_a_db;
+    st->share_a = k.share_a;
+    st->phase_how = (guint8)k.how;
+    if (isfinite(k.phase_deg)) { st->phase_deg = k.phase_deg; }
+  } else if (ci.meas) {
+    /* the channel's last ten seconds of marks and spaces */
+    st->phase_meas = st->held = TRUE;
     st->ab_held_db = ci.meas_ab_db;
     st->phase_gain_db = ci.meas_gain_db;
     st->phase_a_db = ci.meas_gain_a_db;
-  }
-  if (info) {
-    double pa = ci.sig_a, pb = ci.sig_b;
-    if (!(isfinite(pa) && isfinite(pb))) {
-      pa = isfinite(st->snr2_a_db) ? pow(10.0, st->snr2_a_db / 10.0) : NAN;
-      pb = isfinite(st->snr2_b_db) ? pow(10.0, st->snr2_b_db / 10.0) : NAN;
+    st->share_a = ci.share_a;
+  } else {
+    /* nothing keyed was measured (no decoder's marks: RTTY, a station the
+     * decoder never held): the combiner's estimates, as its weight sees
+     * the station — λ·v·vᴴ against the noise, alike for A, B and the output */
+    st->held = ci.steered && isfinite(ci.sig_a) && isfinite(ci.sig_b) && ci.sig_a > 0 &&
+               ci.sig_b > 0 && ci.noise_a > 0 && ci.noise_b > 0;
+    if (st->held) {
+      const double sa = ci.sig_a / ci.noise_a, sb = ci.sig_b / ci.noise_b;
+      st->ab_held_db = 10.0 * log10(sb / sa);
+      if (isfinite(ci.gain_db)) {
+        st->phase_gain_db = ci.gain_db;
+        st->phase_a_db = ci.gain_db + 10.0 * log10(MAX(sa, sb) / sa);
+      }
+      st->share_a = ci.share_a;
+    } else if (ci.how == SKIM_PHASE_HOW_A) {
+      st->share_a = 1.0;
+    } else if (ci.how == SKIM_PHASE_HOW_B) {
+      st->share_a = 0.0;
     }
-    const double ya = (ci.ca[0] * ci.ca[0] + ci.ca[1] * ci.ca[1]) * pa;
-    const double yb = (ci.cb[0] * ci.cb[0] + ci.cb[1] * ci.cb[1]) * pb;
-    if (isfinite(ya) && isfinite(yb) && ya + yb > 0) { st->share_a = ya / (ya + yb); }
   }
+  if (G_UNLIKELY(p->phd_ev)) { phd_event(p, st, c); }
 }
 
 /* The channel whose centre lies nearest hz (the last block's centre). */
@@ -1235,6 +1401,8 @@ void skim_pipeline_free(SkimPipeline *p) {
     }
     g_clear_pointer(&p->chdump, g_free);
   }
+  phd_close(p);
+  g_free(p->phd_dir);
   g_clear_pointer(&p->glog, skim_gatelog_close);
   g_clear_pointer(&p->wmap, fclose);
   g_clear_pointer(&p->evtrace, fclose);
@@ -1722,6 +1890,7 @@ static void phase_build(SkimPipeline *p, double rate, double out_rate) {
     skim_snr_meter_free(p->snr);
     p->snr = skim_phase_meter_snr_meter(p->pmeter, SKIM_PH_Y);
   }
+  phd_open(p, out_rate);
   p->phase_due_us = p->stream_us + G_USEC_PER_SEC;
   g_mutex_lock(&p->phase_lock);
   g_free(p->phase_rows);
@@ -1804,6 +1973,7 @@ static void phase_update(SkimPipeline *p, double center_hz) {
   } else {
     skim_combiner_update(p->comb);
     skim_phase_meter_refresh(p->pmeter, p->comb);
+    if (G_UNLIKELY(p->phd_upd)) { phd_update(p, center_hz); }
   }
   const SkimPhaseMode mode = skim_combiner_mode(p->comb);
   /* A or B alone: the line shows what the adaptive weight would give; in
@@ -2144,7 +2314,10 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
     st.snr_db = s->snr_db;
     st.snr2_db = st.snr2_a_db = st.snr2_b_db = st.phase_gain_db = st.phase_deg = st.share_a = NAN;
     st.phase_a_db = st.phase_meter_db = NAN;
-    if (p->pmeter && p->nchan) { phase_fill(p, &st, chan_of_hz(p, s->hz)); }   /* Φ dB, A|B % */
+    if (p->pmeter && p->nchan) {           /* Φ dB, A|B %: over its own word */
+      const double now = (double)pipe_wall_us(p) / 1e6;
+      phase_fill(p, &st, chan_of_hz(p, s->hz), now - s->t0, now - s->t1);
+    }
     st.score = 1.0;
     st.cq = FALSE;
     st.last_heard = st.first_heard = st.heard_us = pipe_now_us(p);
@@ -2158,7 +2331,10 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
   st.snr2_db = NAN;
   st.snr2_a_db = st.snr2_b_db = st.phase_gain_db = st.phase_deg = st.share_a = NAN;
   st.phase_a_db = st.phase_meter_db = NAN;
-  if (p->pmeter && p->nchan) { phase_fill(p, &st, chan_of_hz(p, s->hz)); }   /* Φ dB */
+  if (p->pmeter && p->nchan) {             /* Φ dB, A|B %: over its own word */
+    const double now = (double)pipe_wall_us(p) / 1e6;
+    phase_fill(p, &st, chan_of_hz(p, s->hz), now - s->t0, now - s->t1);
+  }
   st.score = 1.0;
   st.hearings = 1;
   st.cq = TRUE;
@@ -2260,7 +2436,7 @@ static void take_text(SkimPipeline *p, guint ix, double sig_hz,
   st.speed      = d->speed;
   st.snr_db     = d->snr_db;
   st.snr2_db    = p->snr ? skim_snr_meter_db(p->snr, ix / NSLOT) : NAN;
-  phase_fill(p, &st, ix / NSLOT);
+  phase_fill(p, &st, ix / NSLOT, NAN, NAN);
   st.score      = score;
   st.hearings   = skim_callsign_extractor_hearings(p->ext[ix], call);
   st.heard_us   = skim_callsign_extractor_last_heard(p->ext[ix], call);
@@ -2571,7 +2747,12 @@ static void chan_pass(SkimPipeline *p, const SkimDecodeBackend *cw, const IqBloc
         guint delay = 0;
         if (cw->mark_prob(p->dec[SL(c, WIDE_LANE)], &mp, &delay) == n) {
           skim_combiner_mark(p->comb, c, la, lb, buf, mp, n, delay);
+        } else {
+          mp = NULL;
         }
+        if (G_UNLIKELY(p->phd_ch)) { phd_block(p, c, la, lb, buf, mp, n, delay); }
+      } else if (G_UNLIKELY(p->phd_ch) && have_ab) {
+        phd_block(p, c, la, lb, buf, NULL, n, 0);
       }
       char *aux = cw->take_aux_text
                       ? cw->take_aux_text(p->dec[SL(c, WIDE_LANE)]) : NULL;
