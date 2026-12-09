@@ -101,6 +101,10 @@ typedef struct {
                                          * work dir and its hash table)          */
   const char *decoder;                  /* NULL = skim_wspr_find_decoder()      */
   const gboolean *band_on;              /* the matrix: per receiver (NULL = all) */
+  const gboolean *band_merged;          /* per receiver: antenna A's and B's own
+                                         * decoded beside the combination, a call
+                                         * once a cycle ([phase] merged_wspr;
+                                         * NULL = none)                         */
   guint       flags;                    /* SKIM_WSPR_DEEP | SKIM_WSPR_NO_SUBTRACT
                                          * (0 = wsprd's default: subtraction on,
                                          * no deeper search)                    */
@@ -118,6 +122,12 @@ SkimHdWspr *skim_hd_wspr_new(const SkimHdWsprConfig *cfg, guint nb, const char *
                              const double *centres, const double *rates);
 void        skim_hd_wspr_free(SkimHdWspr *w);
 
+/* Merged decoding: antenna A's (src 1) or B's (src 2) own block of band b,
+ * fed after the combination's (skim_hd_wspr_push_at) with the same time. */
+enum { SKIM_WSPR_SRC_SUM = 0, SKIM_WSPR_SRC_A = 1, SKIM_WSPR_SRC_B = 2 };
+void     skim_hd_wspr_push_div(SkimHdWspr *w, guint b, guint src, const float *iq, guint n, gint64 now);
+gboolean skim_hd_wspr_band_merged(SkimHdWspr *w, guint b);
+
 /* Source thread: one IQ block of band b (returns at once without a dial). */
 void skim_hd_wspr_push(SkimHdWspr *w, guint b, const float *iq, guint n);
 /* Does receiver b hold one of its dials (its IQ is wanted)? NULL: no. */
@@ -129,6 +139,9 @@ void skim_hd_wspr_push_at(SkimHdWspr *w, guint b, const float *iq, guint n, gint
 char *skim_hd_wspr_dials_text(SkimHdWspr *w);
 
 /* {"on":true,"upload":…,"call":…,"locator":…,"decoder":…,"dials":[…],
+ *  "rx":[{band,stations,active,last[,div]}…] — div on a merged receiver:
+ *  {mode:"merged",cycles,all,sum,a,b,only_sum,only_a,only_b,since}, the
+ *  cycles all three streams were decoded in —
  *  "cycles":…,"decodes":…,"uploaded":…,"queued":…,"error":…} — any thread. */
 char *skim_hd_wspr_status_json(SkimHdWspr *w);
 

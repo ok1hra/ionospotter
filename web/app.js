@@ -2147,7 +2147,7 @@ function phaseDigiCells(d, noun) {
 const phaseD = { at: 0, key: '', data: null };
 function phaseDigiOn() {
   const has = (m) => m && m.on && (m.rx || []).some((r) => r.div && r.div.mode === 'merged');
-  return !!status && (has(status.ft8) || has(status.js8));
+  return !!status && (has(status.ft8) || has(status.js8) || has(status.wspr) || has(status.jtty));
 }
 function phaseDigiKept(band, mode) {
   const b = phaseD.data && (phaseD.data.bands || []).find((x) => x.band === band);
@@ -2159,7 +2159,21 @@ function phaseDigi() {
   const f = status && status.ft8, rx = f && f.on ? (f.rx || []).filter((r) => r.div) : [];
   const j8 = status && status.js8, jrx = j8 && j8.on ? (j8.rx || []).filter((r) => r.div) : [];
   const kept = (r, mode) => (r.div.mode === 'merged' && phaseDigiKept(r.band, mode)) || null;
-  if (!rx.length && !jrx.length) { el.innerHTML = ''; return; }
+  // WSPR and JTTY merged ([phase] merged_wspr, merged_jtty): counted since the start only
+  const wsp = status && status.wspr, wrx = wsp && wsp.on ? (wsp.rx || []).filter((r) => r.div) : [];
+  const jt = status && status.jtty, trx = jt && jt.on ? (jt.rx || []).filter((r) => r.div) : [];
+  const more = (wrx.length ? `<table class="grid">${'<tr><th class="l">WSPR</th><th title="the 2-minute cycles all three were decoded in — only those are counted">cycles</th>'
+      + '<th title="the stations decoded, each once a cycle: what goes out">merged</th><th title="what the band\'s combination alone decoded of them">the combination</th>'
+      + `<th>${esc(antIn(0))} alone</th><th>${esc(antIn(1))} alone</th><th class="l">what merging gives</th></tr>`}`
+      + ladderOrder(wrx).map((r) => `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(r.div, 'stations')}</tr>`).join('') + '</table>' : '')
+    + (trx.length ? `<table class="grid">${'<tr><th class="l">JTTY</th><th title="the minutes all three streams were decoded">minutes</th>'
+      + '<th title="the transmissions decoded, each once: what the page shows">merged</th><th title="what the band\'s combination alone decoded of them">the combination</th>'
+      + `<th>${esc(antIn(0))} alone</th><th>${esc(antIn(1))} alone</th><th class="l">what merging gives</th></tr>`}`
+      + ladderOrder(trx).map((r) => `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(r.div, 'transmissions')}</tr>`).join('') + '</table>' : '')
+    + (wrx.length || trx.length ? `<p class="sub mut">${[wrx.length ? 'WSPR' : '', trx.length ? 'JTTY' : ''].filter(Boolean).join(' and ')} counted since `
+      + `${new Date(Math.min(...wrx.concat(trx).map((r) => r.div.since || Date.now() / 1000)) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC (this run), `
+      + 'for three times those decoders\' CPU.</p>' : '');
+  if (!rx.length && !jrx.length) { el.innerHTML = more; return; }
   const sg = (x) => (x == null ? '—' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)}`);
   const merged = rx.some((r) => r.div.mode === 'merged') || jrx.length > 0;
   const rows = ladderOrder(rx).map((r) => {
@@ -2213,7 +2227,7 @@ function phaseDigi() {
     + (jrx.length ? `<table class="grid">${head('JS8', 'periods',
       `<th class="l" title="the frames both antennas decoded: the decoder's SNR on ${esc(antIn(1))} against ${esc(antIn(0))}, the last ones' mean">${esc(antIn(1))} against ${esc(antIn(0))}</th>`)}${jrows}</table>` : '')
     + `<p class="sub mut">${merged ? `Messages${from}, counted over the cycles all three were decoded in. Merging takes about three times the ${rx.length && jrx.length ? 'FT8 and JS8' : jrx.length ? 'JS8' : 'FT8'} decoders' CPU.`
-      : 'The window\'s own measure picks the antenna FT8 and FT4 decode on; Settings → Bands &amp; modes can also decode each antenna beside the combination and count what that gives.'}</p>`;
+      : 'The window\'s own measure picks the antenna FT8 and FT4 decode on; Settings → Bands &amp; modes can also decode each antenna beside the combination and count what that gives.'}</p>` + more;
 }
 // Does phasing pay? A week of each phased band, measured on the stations'
 // own keying: what the combination gave over the better antenna, over each
@@ -3058,10 +3072,11 @@ function antPicked(tr) {
 }
 // how two antennas are combined (the list under the table): asked only while a band is on both
 function phaseModeShow(list) {
-  const l = $('#phase-mode-l'), d = $('#phase-digi-l');
   const none = !(rpOn() && list.some((b) => b.on && (b.ip === 'ab' || b.input === 12)));
-  if (l) l.hidden = none;
-  if (d) d.hidden = none;
+  for (const id of ['#phase-mode-l', '#phase-digi-l', '#phase-mw-l', '#phase-mj-l']) {
+    const l = $(id);
+    if (l) l.hidden = none;
+  }
 }
 // a phased band whose antenna B does not come (status: phase.b_missing)
 function phaseMissing(name) {
@@ -3214,7 +3229,7 @@ on('#settings', 'change', (e) => {
   if (e.target.name === 'decode.engine' || e.target.name === 'decode.rtty_engine') drawMatrix();
 });
 // what stands under the digital modes' ticks follows its fields
-const MX_DIG_FIELDS = /^(ft8\.depth|js8\.submodes|js8\.serve|wspr\.deep|wspr\.subtract|phase\.digital)$/;   // (their costs: costShow)
+const MX_DIG_FIELDS = /^(ft8\.depth|js8\.submodes|js8\.serve|wspr\.deep|wspr\.subtract|phase\.digital|phase\.merged_wspr|phase\.merged_jtty)$/;   // (their costs: costShow)
 on('#settings', 'input', (e) => { if (MX_DIG_FIELDS.test(e.target.name || '')) drawMatrix(); });
 on('#settings', 'change', (e) => { if (MX_DIG_FIELDS.test(e.target.name || '')) drawMatrix(); });
 
@@ -3410,12 +3425,14 @@ function drawMatrix() {
         : k === 'rtty' ? RTTY_ENGINE_SHORT[own || defRtty] || own || defRtty : '';
       // … and under a digital mode's tick how deep its decoder goes (one setting for every band; in the accent
       // where it is off its default), with ×3 / A·B on a band on both antennas whose digital modes are decoded
-      // on each antenna too ([phase] digital — WSPR and JTTY never)
+      // on each antenna too ([phase] digital for FT8, FT4 and JS8; merged_wspr, merged_jtty — 2026-12-09)
       const dig = b[k] ? digDepth(k) : null;
-      const way = dig && both(b) ? digiWay : '';
-      const x3 = way === 'merged' && k !== 'wspr';
-      const cost = dig ? [dig.cost, x3 ? costOf($('[name="phase.digital"]')) : ''].filter(Boolean).join('; ') : '';
-      const more = x3 ? [' ×3', ' · here decoded three times — the combination and each antenna alone, the messages merged (FT8, FT4 and JS8 on both antennas, under the bands\' table)']
+      const way = b[k] && both(b) ? digiWay : '';
+      const mgField = k === 'wspr' ? $('[name="phase.merged_wspr"]') : k === 'jtty' ? $('[name="phase.merged_jtty"]') : null;
+      const x3 = !!way && (mgField ? !!mgField.checked : k !== 'cw' && k !== 'rtty' && way === 'merged');
+      const x3Cost = x3 ? costOf(mgField || $('[name="phase.digital"]')) : '';
+      const cost = dig ? [dig.cost, x3Cost].filter(Boolean).join('; ') : '';
+      const more = x3 ? [' ×3', ` · here decoded three times — the combination and each antenna alone, the ${k === 'jtty' ? 'transmissions' : 'messages'} merged (${mgField ? `${k === 'wspr' ? 'WSPR' : 'JTTY'} merged too` : 'FT8, FT4 and JS8 on both antennas'}, under the bands\' table)`]
         : way === 'window' && (k === 'ft8' || k === 'ft4') ? [' A·B', ' · here each cycle on the antenna its own window hears better (FT8, FT4 and JS8 on both antennas, under the bands\' table)'] : ['', ''];
       // an engine that costs CPU (DeepCW, DeepRTTY) is marked as a costly setting is (costShow): the default's
       // select carries what each costs
@@ -3424,7 +3441,8 @@ function drawMatrix() {
         ? `<button type="button" class="mx-t mx-eng${own ? ' own' : ''}${engCost ? ' cost' : ''}" data-band="${esc(b.name)}" data-mode="${k}"` +
           ` title="${esc(`${own ? 'this band\'s own engine' : 'the default engine (Decoders)'} — click to choose this band\'s${engCost ? ` · costs CPU: ${engCost}` : ''}`)}"${dis}>${esc(engName)}</button>`
         : dig ? `<button type="button" class="mx-t mx-eng mx-dig${dig.def ? '' : ' own'}${cost ? ' cost' : ''}" data-band="${esc(b.name)}" data-mode="${k}"` +
-          ` title="${esc(`${dig.tip} — one setting for every band${dig.def ? '' : ', not the default'}; click to change it${more[1]}${cost ? ` · costs CPU: ${cost}` : ''}`)}"${dis}>${esc(dig.text + more[0])}</button>` : '';
+          ` title="${esc(`${dig.tip} — one setting for every band${dig.def ? '' : ', not the default'}; click to change it${more[1]}${cost ? ` · costs CPU: ${cost}` : ''}`)}"${dis}>${esc(dig.text + more[0])}</button>`
+        : x3 ? `<span class="mx-t mx-eng mx-dig cost" title="${esc(`${more[1].slice(3)} · costs CPU: ${x3Cost}`)}">×3</span>` : '';
       h += `<td class="mx-c${b[k] ? ' on' : ''}${now ? ' now-off' : ''}${dial ? '' : ' nodial'}"` +
         ` title="${esc(`${b.name} ${l}`)}${dial ? '' : ' — no frequency of this mode inside the band at its rate'}${now ? ' — off now: its schedule' : ''}">` +
         `<input type="checkbox" data-band="${esc(b.name)}" data-mx="${k}"${b[k] ? ' checked' : ''}${dis}>${k === 'jtty' ? '' : clock(b.name, k, w)}` +   /* JTTY: the band's schedule only, for now */

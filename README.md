@@ -1,13 +1,15 @@
-# IonoSpotter — multi-mode, multi-band phased SDR spotter with neural decoders and a web receiver, for Linux
+# IonoSpotter — listens to the HF bands and reports who it hears
 
-IonoSpotter turns a **Red Pitaya** SDR and a Linux PC into a station that
-listens to up to sixteen HF bands at once. It decodes **CW, RTTY, FT8, FT4,
-JS8, WSPR and JTTY** and sends the spots to a **telnet DX cluster feed**, the
-**Reverse Beacon Network** (through its Aggregator), **PSK Reporter** and **WSPRnet**. Everything is
-seen and set from its own **web page**: a map, a DX cluster, a live
-waterfall with sound, two years of statistics and all the settings. It needs
-no desktop, no Windows, no GPU and no cloud. The aim is the performance of
-the legendary CW Skimmer Server by VE3NEA (TNX!).
+IonoSpotter listens to the HF bands and reports who it hears, the way
+VE3NEA's legendary CW Skimmer Server does (TNX!) — but on Linux and in more
+modes than CW. A **Red Pitaya** SDR and an ordinary Linux PC listen to up to
+sixteen bands at once, around the clock; IonoSpotter decodes **CW, RTTY and
+the digital modes** (FT8, JS8, WSPR and more) and sends the spots to its own
+**telnet DX cluster feed**, the **Reverse Beacon Network** and **PSK
+Reporter**. Everything is seen and set from its own **web page**: a map, a
+DX cluster, a live waterfall you can listen to, statistics and the settings.
+With two antennas it can **phase** them, and it measures on each band
+whether that pays. No Windows, no GPU, no cloud.
 
 > ### [The project's page →](https://ok1hra.github.io/ionospotter) · [Web interface manual →](docs/MANUAL.md)
 >
@@ -388,7 +390,11 @@ Settings and Log stay closed until the password is set once, as above.
   in as `ionospotter-jttyd`, one process a dial kept running, fed the dial's
   audio as it comes); it searches the calling window, 1200–1800 Hz above the
   dial. A message that names its sender (`… DE CALL`, `CQ … CALL`, `CALL
-  CQ`) is a spot once in 10 min a band (`JTTY -12 dB CQ`, `DE`), on the map,
+  CQ`) is a spot once in 10 min a band (`JTTY -12 dB CQ`, `DE`) — the call
+  read only once its word is whole, and a message of one frame (`CQ K1ABC
+  CQ`, `TU K1ABC CQ`: noise passes its check now and then, with a random
+  call) only once the call is confirmed: read again within 30 min, in
+  MASTER.SCP, or confirmed on JTTY before (`jtty-known.tsv`, 90 days) — on the map,
   in the DX cluster and on the telnet feed — never on the RBN Aggregator's
   port nor to PSK Reporter. The waterfall's **JTTY palette** shows the
   messages growing frame by frame, as WSJT-X does (WIFILT's receive log).
@@ -434,7 +440,11 @@ Settings and Log stay closed until the password is set once, as above.
   FT4 on the antenna their own window hears better (`window`), or decode
   each antenna beside the combination and keep every message once
   (`merged`, FT8, FT4 and JS8: about 10 % more FT8 messages for three
-  times those decoders' CPU — the page counts what each way decodes). A band that phasing costs for ten minutes runs on its better
+  times those decoders' CPU — the page counts what each way decodes);
+  "WSPR merged too" and "JTTY merged too" (`[phase] merged_wspr`,
+  `merged_jtty`, off by default) do the same for WSPR (a station once a
+  cycle, its best SNR) and JTTY (a transmission once, the copy with the
+  most text), each for three times its decoder's CPU. A band that phasing costs for ten minutes runs on its better
   antenna alone for half an hour by itself. A phased band takes a second
   receiver of the board and about twice the band's CPU.
   [`docs/PHASING.md`](docs/PHASING.md).

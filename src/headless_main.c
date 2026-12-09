@@ -209,6 +209,8 @@ typedef struct {
   guint         ft8_div;       /* FT8/FT4 here take each antenna beside the
                                 * combination (ft8.h's SKIM_FT8_DIV_*)        */
   gboolean      js8_div;       /* … and JS8, decoded on all three (merged)    */
+  gboolean      wspr_div;      /* … WSPR ([phase] merged_wspr)                */
+  gboolean      jtty_div;      /* … JTTY ([phase] merged_jtty)                */
   SkimPhaseHist *phist;        /* main loop: what phasing gave, kept (phase_hist.h) */
   SkimDigiHist  *dhist;        /* merged FT8/FT4 and JS8 cycles, kept (digi_hist.h;
                                 * the decoders' threads add)                     */
@@ -622,7 +624,13 @@ static gpointer digi_thread(gpointer data) {
   for (;;) {
     DigiBlock *d = g_async_queue_pop(b->digi_q);
     if (d == &DIGI_STOP) { break; }
-    if (d->what & DIGI_WSPR) { skim_hd_wspr_push_at(h->wspr, a->i, d->iq, d->n, d->t_us); }
+    if (d->what & DIGI_WSPR) {
+      skim_hd_wspr_push_at(h->wspr, a->i, d->iq, d->n, d->t_us);
+      if (d->div && b->wspr_div) {
+        skim_hd_wspr_push_div(h->wspr, a->i, SKIM_WSPR_SRC_A, d->iq + 2 * (gsize)d->n, d->n, d->t_us);
+        skim_hd_wspr_push_div(h->wspr, a->i, SKIM_WSPR_SRC_B, d->iq + 4 * (gsize)d->n, d->n, d->t_us);
+      }
+    }
     if (d->what & DIGI_FT8) {
       skim_hd_ft8_push_at(h->ft8, a->i, d->iq, d->n, d->t_us);
       if (d->div) {
@@ -637,7 +645,13 @@ static gpointer digi_thread(gpointer data) {
         skim_hd_js8_push_div(h->js8, a->i, SKIM_JS8_SRC_B, d->iq + 4 * (gsize)d->n, d->n, d->t_us);
       }
     }
-    if (d->what & DIGI_JTTY) { skim_hd_jtty_push_at(h->jtty, a->i, d->iq, d->n, d->t_us); }
+    if (d->what & DIGI_JTTY) {
+      skim_hd_jtty_push_at(h->jtty, a->i, d->iq, d->n, d->t_us);
+      if (d->div && b->jtty_div) {
+        skim_hd_jtty_push_div(h->jtty, a->i, SKIM_JTTY_SRC_A, d->iq + 2 * (gsize)d->n, d->n, d->t_us);
+        skim_hd_jtty_push_div(h->jtty, a->i, SKIM_JTTY_SRC_B, d->iq + 4 * (gsize)d->n, d->n, d->t_us);
+      }
+    }
     g_atomic_int_add(&b->digi_queued, -(gint)d->n);
     g_free(d);
   }
@@ -730,10 +744,11 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   }
   if (off) { return; }
   if (what) {
-    /* FT8/FT4 and JS8 on both antennas ([phase] digital): each antenna's own
-     * beside the combination — not while B is missing (the combination is A
-     * then) */
-    const gboolean div = iq_b && (((what & DIGI_FT8) && b->ft8_div) || ((what & DIGI_JS8) && b->js8_div));
+    /* FT8/FT4 and JS8 on both antennas ([phase] digital), WSPR and JTTY
+     * ([phase] merged_wspr, merged_jtty): each antenna's own beside the
+     * combination — not while B is missing (the combination is A then) */
+    const gboolean div = iq_b && (((what & DIGI_FT8) && b->ft8_div) || ((what & DIGI_JS8) && b->js8_div) ||
+                                  ((what & DIGI_WSPR) && b->wspr_div) || ((what & DIGI_JTTY) && b->jtty_div));
     digi_push(h, i, digi_iq, n, rate, what, div ? iq : NULL, div ? iq_b : NULL);
   }
   if (b->worker) {                             /* decoded on another PC     */
@@ -6164,10 +6179,13 @@ int main(int argc, char **argv) {
       rates[i] = c->band[i].rate;
     }
     char *wdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    gboolean wmerged[SKIM_HD_MAX_BANDS] = { FALSE };   /* [phase] merged_wspr */
+    for (guint i = 0; i < h->nb; i++) { wmerged[i] = c->band[i].phased && c->phase_merged_wspr; }
     const SkimHdWsprConfig wc = {
       .call = c->feed_call,
       .locator = loc4,
       .band_on = wspr_on,
+      .band_merged = wmerged,
       .upload = c->wspr_upload,
       .upload_url = c->wspr_upload_url,
       .dir = wdir,
@@ -6178,6 +6196,15 @@ int main(int argc, char **argv) {
     h->wspr_fold = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     h->wspr = skim_hd_wspr_new(&wc, h->nb, names, centres, rates);
     g_free(wdir);
+    guint nwm = 0;
+    for (guint i = 0; i < h->nb; i++) {
+      h->band[i].wspr_div = skim_hd_wspr_band_merged(h->wspr, i);
+      nwm += h->band[i].wspr_div;
+    }
+    if (nwm) {
+      g_message("wspr: %u band%s on both antennas — each antenna decoded beside the combination, "
+                "a call once a cycle ([phase] merged_wspr)", nwm, nwm == 1 ? "" : "s");
+    }
     char *dials = skim_hd_wspr_dials_text(h->wspr);
     char *wj = skim_hd_wspr_status_json(h->wspr);
     if (!*dials) {
@@ -6352,8 +6379,21 @@ int main(int argc, char **argv) {
       centres[i] = h->band[i].centre_hz;
       rates[i] = c->band[i].rate;
     }
-    const SkimHdJttyConfig tc = { .band_on = jtty_on, .spot = jtty_spot, .user = h };
+    char *tdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    gboolean tmerged[SKIM_HD_MAX_BANDS] = { FALSE };   /* [phase] merged_jtty */
+    for (guint i = 0; i < h->nb; i++) { tmerged[i] = c->band[i].phased && c->phase_merged_jtty; }
+    const SkimHdJttyConfig tc = { .band_on = jtty_on, .dir = tdir, .band_merged = tmerged, .spot = jtty_spot, .user = h };
     h->jtty = skim_hd_jtty_new(&tc, h->nb, names, centres, rates);
+    g_free(tdir);
+    guint ntm = 0;
+    for (guint i = 0; i < h->nb; i++) {
+      h->band[i].jtty_div = skim_hd_jtty_band_merged(h->jtty, i);
+      ntm += h->band[i].jtty_div;
+    }
+    if (ntm) {
+      g_message("jtty: %u band%s on both antennas — each antenna decoded beside the combination, "
+                "a transmission once ([phase] merged_jtty)", ntm, ntm == 1 ? "" : "s");
+    }
     char *tj = skim_hd_jtty_status_json(h->jtty);
     guint nd = 0;
     for (guint i = 0; i < h->nb; i++) { nd += skim_hd_jtty_band_used(h->jtty, i); }

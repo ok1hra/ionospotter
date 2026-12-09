@@ -9,8 +9,12 @@
  * no frame follows for ~8 s). A message that names its sender — "CQ … CALL",
  * "… DE CALL", "CALL CQ" — is a spot, once a call and band in 10 min, at the
  * dial + its audio frequency. JTTY checks each frame (FEC, CRC-12, the source
- * grammar) before it shows a letter, so the call is taken as decoded; it must
- * still look like a callsign.
+ * grammar) before it shows a letter; a call is read only from a closed word
+ * (a message still growing may end inside one), and a message of one frame
+ * — a call atom, which noise passes the CRC as now and then — only once the
+ * call is confirmed: another message within 30 min, MASTER.SCP, or
+ * <state>/jtty-known.tsv (confirmed on JTTY in 90 days). Two frames or more
+ * are taken as decoded. The call must look like a callsign.
  *
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -20,13 +24,16 @@
 
 G_BEGIN_DECLS
 
-#define SKIM_JTTY_MAX_SLOTS 16
+#define SKIM_JTTY_MAX_SLOTS 48          /* dials × streams (merged: 3 a dial)    */
 #define SKIM_JTTY_KEEP_S    900         /* messages kept for the page (15 min)   */
 #define SKIM_JTTY_FOLD_S    600         /* a call+band spotted once in 10 min    */
 #define SKIM_JTTY_LO_HZ     200         /* the window above each dial            */
 #define SKIM_JTTY_HI_HZ     2800
 #define SKIM_JTTY_F0        1500        /* the decoder's own channel: F0 ± FTOL  */
 #define SKIM_JTTY_FTOL      300         /* (the calling window, 1200–1800 Hz)    */
+#define SKIM_JTTY_FRAME_S   1.888       /* a frame: 59 symbols of 32 ms          */
+#define SKIM_JTTY_CONFIRM_S 1800        /* a one-frame call read again within    */
+#define SKIM_JTTY_KNOWN_DAYS 90         /* confirmed calls kept (jtty-known.tsv) */
 
 typedef struct {
   const char *band;
@@ -51,8 +58,9 @@ typedef struct {
 gboolean skim_jtty_parse_line(const char *line, SkimJttyUpdate *out);
 
 /* The sender a message's text names (a valid callsign) into call; *cq when
- * it calls CQ. FALSE: none (yet). */
-gboolean skim_jtty_sender(const char *text, char *call, gsize size, gboolean *cq);
+ * it calls CQ. whole: the message complete — else its last word counts only
+ * with a space after it. FALSE: none (yet). */
+gboolean skim_jtty_sender(const char *text, gboolean whole, char *call, gsize size, gboolean *cq);
 
 /* A spot (a reader thread): its call, RF Hz, dB, CQ or DE, band, the time,
  * the message so far (it may still grow). */
@@ -62,6 +70,11 @@ typedef void (*SkimHdJttySpotCb)(const char *call, double freq_hz, int snr_db, g
 typedef struct {
   const gboolean *band_on;             /* the matrix: per receiver (NULL = none) */
   const char     *decoder;             /* NULL = skim_jtty_find_decoder()       */
+  const char     *dir;                 /* jtty-known.tsv's folder (NULL = none)  */
+  const gboolean *band_merged;         /* per receiver: antenna A's and B's own
+                                        * decoded beside the combination, a
+                                        * transmission once ([phase]
+                                        * merged_jtty; NULL = none)             */
   SkimHdJttySpotCb spot;
   gpointer        user;
 } SkimHdJttyConfig;
@@ -75,12 +88,21 @@ void        skim_hd_jtty_free(SkimHdJtty *j);
 /* Receiver b's IQ (interleaved float), the last frame arrived at t_end_us. */
 void        skim_hd_jtty_push_at(SkimHdJtty *j, guint b, const float *iq, guint n, gint64 t_end_us);
 gboolean    skim_hd_jtty_band_used(SkimHdJtty *j, guint b);
+/* Merged decoding: antenna A's (src 1) or B's (src 2) own block of band b,
+ * fed after the combination's with the same time; each its own helper. */
+enum { SKIM_JTTY_SRC_SUM = 0, SKIM_JTTY_SRC_A = 1, SKIM_JTTY_SRC_B = 2 };
+void        skim_hd_jtty_push_div(SkimHdJtty *j, guint b, guint src, const float *iq, guint n, gint64 t_end_us);
+gboolean    skim_hd_jtty_band_merged(SkimHdJtty *j, guint b);
 /* {"on":true,"decoder":bool,"dials":[{band,dial_hz,rx,lo_hz,hi_hz}],"messages":N,
- *  "spots":N,"restarts":N,"recent":[{call,band}…]} */
+ *  "rx":[{band,div:{mode:"merged",cycles (minutes the antennas were
+ *  decoded),all,sum,a,b,only_sum,only_a,only_b,since}}…] (merged receivers),
+ *  "spots":N,"held":N (one-frame transmissions whose call was not confirmed),
+ *  "restarts":N,"recent":[{call,band}…]} */
 char       *skim_hd_jtty_status_json(SkimHdJtty *j);
 /* The messages of one dial (0 = all) updated after since_ms, for the palette:
  * {"now":ms,"messages":[{id,dial,band,audioHz,snr,startT,latestT,updated,text,
- *  complete,status,call}…]} — startT/latestT in unix ms. */
+ *  complete,status,call[,src]}…]} — startT/latestT in unix ms; a transmission
+ *  once (merged: the stream with the most text, src "SAB" = who decoded it). */
 char       *skim_hd_jtty_messages_json(SkimHdJtty *j, double dial_hz, gint64 since_ms);
 char       *skim_jtty_find_decoder(void);
 

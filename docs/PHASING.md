@@ -820,8 +820,25 @@ has the mechanism on three synthetic streams: a station on all three, one
 on each alone, a frame deep on two and clean on the third, the same deep
 frame on all three, antenna B missing.
 
-WSPR is not merged (one cycle a pair recorded: nothing to measure);
-JTTY is a stream — nothing to merge by message. The `[datalog]` item
+**WSPR and JTTY merged** (Dan, 2026-12-09: a tick each, `[phase]
+merged_wspr`, `merged_jtty`, off by default; Settings → Bands & modes under
+the digital modes' choice). WSPR: each dial of a merged band captures the
+combination, A and B (three `SkimWsprRx` fed the same blocks); the three
+captures of a cycle end in the same block and go to the decoder thread as
+one job — or with what there is when the next cycle's first one comes (B
+missing) — wsprd runs on each, a call once a cycle at its best SNR;
+`wspr.rx[].div` counts the cycles all three were decoded in (gate `wspr`:
+the combination hears nothing, A one station, B another → both, counted A
+alone 1, B alone 1). JTTY: three slots a dial — each its own front end and
+`ionospotter-jttyd` — and a new message joins the group of one on another
+stream of the dial whose frames overlap (±1 s) and whose tones lie within
+20 Hz; `/api/jtty` gives a group once (the copy with the most text, src
+"SAB" = who decoded it), a call is spotted once (the fold), and a one-frame
+call is confirmed only by another transmission — never by the same frame
+on another stream; `jtty.rx[].div` counts the transmissions by stream once
+quiet for 30 s, `cycles` = the minutes the antennas were decoded (gate
+`jtty`, fake helpers). Neither is measured on air; their counts live in
+status.json only (since the start — not in `digi-<band>.bin`). The `[datalog]` item
 `phase` keeps a `digi` line a cycle (the window's measure, the reference,
 and merged: the messages by who decoded them; for JS8 a line for each
 period that held a frame, `"mode":"JS8"` with its `sub`) beside the

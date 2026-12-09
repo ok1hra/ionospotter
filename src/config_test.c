@@ -1093,9 +1093,15 @@ int main(void) {
     check("[phase] mode mrc, tc_s 2, gate 6 dB by default; 40m's old phase=fixed read and dropped",
           ok && c.phase_mode == SKIM_PHASE_MRC && c.phase_tc_s == 2.0 && c.phase_gate_db == 6.0 &&
           c.band[0].phase_mode == -1 && c.band[1].phase_mode == -1);
+    check("WSPR and JTTY merged off by default", ok && !c.phase_merged_wspr && !c.phase_merged_jtty);
     char *m = ok ? skim_hd_band_modes(&c.band[1], c.engine) : NULL;
     check("written back without it: \"cw ip=ab\"", m && strcmp(m, "cw ip=ab") == 0);
     g_free(m);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    ok = parse(&c, "[radio]\nhost=192.0.2.7\n[phase]\nmerged_wspr=true\nmerged_jtty=true\n[bands]\n"
+                   "20m=14045500 cw,wspr,jtty ip=ab\n", &e);
+    check("[phase] merged_wspr, merged_jtty parse", ok && c.phase_merged_wspr && c.phase_merged_jtty);
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
     struct { const char *ini, *want; } bad_cases[] = {
@@ -1106,6 +1112,7 @@ int main(void) {
         "one rate on both IPs" },
       { "[radio]\nhost=a\n[bands]\n20m=14045500 ip=ab phase=best\n", "phase=auto, mvdr, mrc" },
       { "[radio]\nhost=a\n[phase]\nmode=strong\n[bands]\n20m=14045500 ip=ab\n", "[phase] mode" },
+      { "[radio]\nhost=a\n[phase]\nmerged_wspr=sometimes\n[bands]\n20m=14045500 ip=ab\n", "merged_wspr" },
     };
     for (guint i = 0; i < G_N_ELEMENTS(bad_cases); i++) {
       GError *e2 = NULL;

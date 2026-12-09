@@ -35,6 +35,115 @@ static void on_spot(const char *call, double freq_hz, int snr_db, gboolean cq, c
   got_n++;
 }
 
+/* The spots of a fake helper's lines: a script that prints them and reads its
+ * stdin to the end, as ionospotter-jttyd does — what becomes a spot, without
+ * the modulator and the decoder. */
+static char spots_seen[256];
+static void on_spot_list(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
+                         const char *msg, gpointer user) {
+  (void)freq_hz; (void)snr_db; (void)cq; (void)band; (void)t; (void)msg; (void)user;
+  g_strlcat(spots_seen, call, sizeof spots_seen);
+  g_strlcat(spots_seen, " ", sizeof spots_seen);
+}
+static char *fake_msgs;                               /* merged: the page's messages */
+static void fake_run_m(const char *dir, const char *lines, const char *known_dir, gboolean merged) {
+  char *sh = g_build_filename(dir, "fake-jttyd", NULL);
+  char *body = g_strdup_printf("#!/bin/sh\nprintf '%s'\ncat >/dev/null\n", lines);
+  g_file_set_contents(sh, body, -1, NULL);
+  g_chmod(sh, 0755);
+  const double rate = 96000, centre = 14070000;
+  const char *names[] = { "20m" };
+  const double centres[] = { centre }, rates[] = { rate };
+  const gboolean on[] = { TRUE };
+  const gboolean mg[] = { merged };
+  SkimHdJttyConfig cfg = { .band_on = on, .decoder = sh, .dir = known_dir, .band_merged = mg, .spot = on_spot_list };
+  spots_seen[0] = 0;
+  SkimHdJtty *j = skim_hd_jtty_new(&cfg, 1, names, centres, rates);
+  float *iq = g_new0(float, 2 * 960);
+  gint64 t_us = g_get_real_time();
+  for (guint i = 0; i < 200; i++) {                   /* 2 s of silence: the helpers start */
+    t_us += 10000;
+    skim_hd_jtty_push_at(j, 0, iq, 960, t_us);
+    if (merged) {
+      skim_hd_jtty_push_div(j, 0, SKIM_JTTY_SRC_A, iq, 960, t_us);
+      skim_hd_jtty_push_div(j, 0, SKIM_JTTY_SRC_B, iq, 960, t_us);
+    }
+  }
+  if (merged) {                                       /* the three helpers' lines read */
+    g_free(fake_msgs);
+    fake_msgs = NULL;
+    for (guint w = 0; w < 100; w++) {
+      g_free(fake_msgs);
+      fake_msgs = skim_hd_jtty_messages_json(j, 0, 0);
+      guint n = 0;
+      for (const char *p = fake_msgs; (p = strstr(p, "\"src\":\"SAB\"")); p++) { n++; }
+      if (n >= 4) { break; }
+      g_usleep(50000);
+    }
+  }
+  skim_hd_jtty_free(j);
+  g_free(iq);
+  g_unlink(sh);
+  g_free(sh);
+  g_free(body);
+}
+static void fake_run(const char *dir, const char *lines, const char *known_dir) {
+  fake_run_m(dir, lines, known_dir, FALSE);
+}
+static gint by_str(gconstpointer a, gconstpointer b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static void fake_decoder(const char *argv0) {
+  (void)argv0;
+  char *dir = g_dir_make_tmp("jtty-fake-XXXXXX", NULL);
+  /* 1: one frame, a call nobody knows — held; 2: growing "… DE OK7P", then
+   * complete OK7PM over three frames; 3: the same one-frame call in another
+   * message — confirmed; 4: one more unknown one-frame call — held; 5: an
+   * expired message ending inside a word */
+  fake_run(dir,
+           "U 1 1 1500.0 -17 0.500 0.500 TU KA1ABC CQ\\n"
+           "U 2 0 1400.0 -10 10.000 11.888 EI5DS DE OK7P\\n"
+           "U 2 1 1400.0 -10 10.000 13.776 EI5DS DE OK7PM\\n"
+           "U 3 1 1500.0 -17 20.000 20.000 TU KA1ABC CQ\\n"
+           "U 4 1 1600.0 -17 30.000 30.000 CQ ZZ9ZZW CQ\\n"
+           "U 5 2 1700.0 -12 40.000 43.776 CQ CQ DE G4BT\\n", dir);
+  g_print("  fake helper: spots \"%s\"\n", spots_seen);
+  check("one frame: held until its call comes again; growing: the whole call; expired: not its last word",
+        strcmp(spots_seen, "OK7PM KA1ABC ") == 0);
+  char *kp = g_build_filename(dir, "jtty-known.tsv", NULL), *kt = NULL;
+  g_file_get_contents(kp, &kt, NULL, NULL);
+  check("the calls confirmed kept in jtty-known.tsv", kt && strstr(kt, "OK7PM\t") && strstr(kt, "KA1ABC\t") &&
+                                                       !strstr(kt, "ZZ9ZZW") && !strstr(kt, "G4BT"));
+  /* a later run: a one-frame message of a call confirmed before is a spot at once */
+  fake_run(dir, "U 1 1 1500.0 -17 0.500 0.500 TU KA1ABC CQ\\nU 2 1 1500.0 -17 5.000 5.000 TU ZZ9ZZW CQ\\n", dir);
+  check("a call confirmed before (jtty-known.tsv): its one frame spotted; an unknown one not",
+        strcmp(spots_seen, "KA1ABC ") == 0);
+  /* merged: the same lines on the combination's, A's and B's helper — a
+   * transmission once on the page, a call spotted once, and the same frame
+   * on three streams confirms nothing (ZZ9ZZW) */
+  g_unlink(kp);
+  fake_run_m(dir,
+             "U 1 1 1500.0 -17 0.500 0.500 TU KA1ABC CQ\\n"
+             "U 2 1 1400.0 -10 10.000 13.776 EI5DS DE OK7PM\\n"
+             "U 3 1 1500.0 -17 20.000 20.000 TU KA1ABC CQ\\n"
+             "U 4 1 1600.0 -17 30.000 30.000 CQ ZZ9ZZW CQ\\n", dir, TRUE);
+  char **sv = g_strsplit(g_strstrip(spots_seen), " ", -1);
+  qsort(sv, g_strv_length(sv), sizeof *sv, (int (*)(const void *, const void *))by_str);
+  char *sorted = g_strjoinv(" ", sv);
+  g_strfreev(sv);
+  guint nmsg = 0, nsab = 0;
+  for (const char *p = fake_msgs; p && (p = strstr(p, "\"id\":")); p++) { nmsg++; }
+  for (const char *p = fake_msgs; p && (p = strstr(p, "\"src\":\"SAB\"")); p++) { nsab++; }
+  g_print("  merged: spots \"%s\", %u messages, %u from all three\n", sorted, nmsg, nsab);
+  check("merged: each transmission once (all three streams), each call spotted once, one frame thrice confirms nothing",
+        strcmp(sorted, "KA1ABC OK7PM") == 0 && nmsg == 4 && nsab == 4);
+  g_free(sorted);
+  g_clear_pointer(&fake_msgs, g_free);
+  g_unlink(kp);
+  g_rmdir(dir);
+  g_free(kt);
+  g_free(kp);
+  g_free(dir);
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) { g_printerr("usage: %s <ionospotter-jttyd> <ionospotter-sjtty>\n", argv[0]); return 2; }
   SkimJttyUpdate u;
@@ -45,12 +154,20 @@ int main(int argc, char **argv) {
   char c[20];
   gboolean cq;
   check("senders: DE CALL (after CQ: a CQ), CQ KA1ABC CQ, CQ TEST CALL, CALL CQ; none in an exchange",
-        skim_jtty_sender("CQ CQ DE OK1HRA OK1HRA K", c, sizeof c, &cq) && !strcmp(c, "OK1HRA") && cq &&
-        skim_jtty_sender("WB9XYZ DE KA1ABC", c, sizeof c, &cq) && !strcmp(c, "KA1ABC") && !cq &&
-        skim_jtty_sender("CQ KA1ABC CQ", c, sizeof c, &cq) && !strcmp(c, "KA1ABC") && cq &&
-        skim_jtty_sender("CQ TEST OK1ABC OK1ABC", c, sizeof c, &cq) && !strcmp(c, "OK1ABC") &&
-        skim_jtty_sender("TU KA1ABC CQ", c, sizeof c, &cq) && !strcmp(c, "KA1ABC") &&
-        !skim_jtty_sender("599 057", c, sizeof c, &cq) && !skim_jtty_sender("CQ CQ", c, sizeof c, &cq));
+        skim_jtty_sender("CQ CQ DE OK1HRA OK1HRA K", TRUE, c, sizeof c, &cq) && !strcmp(c, "OK1HRA") && cq &&
+        skim_jtty_sender("WB9XYZ DE KA1ABC", TRUE, c, sizeof c, &cq) && !strcmp(c, "KA1ABC") && !cq &&
+        skim_jtty_sender("CQ KA1ABC CQ", TRUE, c, sizeof c, &cq) && !strcmp(c, "KA1ABC") && cq &&
+        skim_jtty_sender("CQ TEST OK1ABC OK1ABC", TRUE, c, sizeof c, &cq) && !strcmp(c, "OK1ABC") &&
+        skim_jtty_sender("TU KA1ABC CQ", TRUE, c, sizeof c, &cq) && !strcmp(c, "KA1ABC") &&
+        !skim_jtty_sender("599 057", TRUE, c, sizeof c, &cq) && !skim_jtty_sender("CQ CQ", TRUE, c, sizeof c, &cq));
+  check("a message still growing: its last word is no call yet (OK7P of OK7PM), a closed one is",
+        !skim_jtty_sender("EI5DS DE OK7P", FALSE, c, sizeof c, &cq) &&
+        skim_jtty_sender("EI5DS DE OK7P", TRUE, c, sizeof c, &cq) && !strcmp(c, "OK7P") &&
+        skim_jtty_sender("EI5DS DE OK7PM ", FALSE, c, sizeof c, &cq) && !strcmp(c, "OK7PM") &&
+        skim_jtty_sender("EI5DS DE OK7PM 73", FALSE, c, sizeof c, &cq) && !strcmp(c, "OK7PM") &&
+        !skim_jtty_sender("CQ CQ I4K", FALSE, c, sizeof c, &cq) &&
+        skim_jtty_sender("TU KA1ABC CQ", FALSE, c, sizeof c, &cq) && !strcmp(c, "KA1ABC"));
+  fake_decoder(argv[0]);
   check("dials: 20 m's inside 96 kHz from 14 070 kHz, not inside 48 kHz",
         skim_jtty_covers(14070000, 96000, 14090000) && !skim_jtty_covers(14070000, 48000, 14090000));
 

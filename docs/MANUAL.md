@@ -337,7 +337,7 @@ A ready-made 3D-printable fan holder with a DIN-rail mount is the [RedPitaya fan
 
 The Phasing card answers one question per band: **does phasing pay?** Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
 
-The FT8/FT4 and JS8 tables show what decoding both antennas gives: messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
+The FT8/FT4 and JS8 tables show what decoding both antennas gives (WSPR and JTTY too, when they are merged — counted since the program started): messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
 
 At the bottom, a coarse waterfall of the band over days (a pixel a channel, the newest on top): *interference off the floor* or *gain*, with the band's medians on the right and a strip on the left that shows day (yellow) and night (dark blue) at the station. A key under the picture says what each colour means: red where the combination did worse than antenna A alone, grey around 0 dB, yellow to green up to +30 dB (+15 for gain); dimmed rows = one antenna alone (an estimate); black = nothing read.
 
@@ -401,7 +401,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Receiver](manual/set-receiver.png)
 
-**Bands & modes** — the board's diagram again, the bands' table (on, name, centre, range, antenna, rate), how the two antennas are combined, whether FT8/FT4/JS8 are decoded on both antennas, **Add band**, **From CW Skimmer**, then the band × mode matrix. Under each tick of the matrix stands its engine or depth (*v4.1 DeepCW*, *DeepRTTY*, *Deep ×3*, *4 submodes ×3*); a click opens it. Note the amber edge, *not the default setting — back to …* and the **CPU** mark on a costly choice.
+**Bands & modes** — the board's diagram again, the bands' table (on, name, centre, range, antenna, rate), how the two antennas are combined, whether FT8/FT4/JS8 are decoded on both antennas and whether WSPR and JTTY are merged too (a tick each), **Add band**, **From CW Skimmer**, then the band × mode matrix. Under each tick of the matrix stands its engine or depth (*v4.1 DeepCW*, *DeepRTTY*, *Deep ×3*, *4 submodes ×3*); a click opens it. Note the amber edge, *not the default setting — back to …* and the **CPU** mark on a costly choice.
 
 ![Settings → Bands & modes](manual/set-bands.png)
 

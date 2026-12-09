@@ -7,6 +7,19 @@
  * reader thread parses the helper's lines into the messages (kept 15 min
  * for the page) and spots their senders.
  *
+ * Which senders (2026-12-09, Dan: "zda se mit ech znacek malo"; hra3's last
+ * 200 JTTY spots): a call is read only once its word is closed — a space
+ * after it, or the message complete — never from the end of a message still
+ * growing ("… DE OK7P" became a spot before the M came, and the fold kept
+ * OK7PM out: OK7P, I4K, F8CP, EA7C, F5JD, UR4L). And a message of ONE frame
+ * ("CQ K1ABC CQ", "TU K1ABC CQ": a call atom, 32 bits under a 12-bit CRC,
+ * the receiver's list of 4 hypotheses tried on every candidate of 600 Hz
+ * every 1.9 s) is a spot only once confirmed — the call in another message
+ * within 30 min, in MASTER.SCP, or confirmed on JTTY before
+ * (<state>/jtty-known.tsv, 90 days): 124 of those 200 spots were such
+ * frames, 96 at the −16/−17 dB floor, calls like P50EKO, ZZ9ZZW, W51FKM. A
+ * message of two frames or more is taken as decoded.
+ *
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "jtty.h"
@@ -71,13 +84,16 @@ static gboolean call_like(const char *w) {
          skim_callsign_is_valid(w);
 }
 
-gboolean skim_jtty_sender(const char *text, char *call, gsize size, gboolean *cq) {
+gboolean skim_jtty_sender(const char *text, gboolean whole, char *call, gsize size, gboolean *cq) {
   char w[24][20];
   const guint n = words(text ? text : "", w, G_N_ELEMENTS(w));
   *cq = FALSE;
+  /* the last word of a message still growing may be a call's beginning */
+  const gsize tl = text ? strlen(text) : 0;
+  const guint closed = whole || (tl && text[tl - 1] == ' ') ? n : (n ? n - 1 : 0);
   /* "… DE CALL": the station sending */
   for (guint i = 0; i + 1 < n; i++) {
-    if (strcmp(w[i], "DE") == 0 && call_like(w[i + 1])) {
+    if (strcmp(w[i], "DE") == 0 && i + 1 < closed && call_like(w[i + 1])) {
       g_strlcpy(call, w[i + 1], size);
       for (guint k = 0; k < i; k++) { if (strcmp(w[k], "CQ") == 0) { *cq = TRUE; } }
       return TRUE;
@@ -86,7 +102,7 @@ gboolean skim_jtty_sender(const char *text, char *call, gsize size, gboolean *cq
   /* "CQ [TEST|DX|…] CALL …" and "CALL CQ" (JTTY's own "CQ KA1ABC CQ") */
   for (guint i = 0; i < n; i++) {
     if (strcmp(w[i], "CQ") != 0) { continue; }
-    for (guint k = i + 1; k < n && k <= i + 3; k++) {
+    for (guint k = i + 1; k < closed && k <= i + 3; k++) {
       if (call_like(w[k])) { g_strlcpy(call, w[k], size); *cq = TRUE; return TRUE; }
     }
     if (i > 0 && call_like(w[i - 1])) { g_strlcpy(call, w[i - 1], size); *cq = TRUE; return TRUE; }
@@ -131,14 +147,44 @@ typedef struct {
   gint64   start_ms, latest_ms, updated_ms;
   int      state;
   char     text[96];
-  char     call[20];
+  char     call[20];                   /* its sender, once spotted              */
+  gint64   gid;                        /* its group: the same transmission on the
+                                        * dial's other streams (merged)          */
 } Msg;
 
+/* A transmission as the dial's streams decoded it (merged: up to three
+ * messages, one a stream; else one) — the page shows it once. */
+typedef struct {
+  gint64   gid;
+  guint    base;                       /* the dial's slot (the combination's)   */
+  guint    mask;                       /* 1 << src of the streams that have it  */
+  gint64   updated_ms;
+  gboolean counted, held;              /* in the dial's counts; a call held     */
+} Group;
+
+typedef struct {
+  gint64 ms;                           /* the call last read from a message …   */
+  gint64 gid;                          /* … of this transmission …              */
+  gint64 start_ms;                     /* … which began then                    */
+} Heard;
+
 typedef struct _SkimHdJtty SkimHdJtty;
+
+/* merged decoding's counts of a dial (its combination's slot) */
+typedef struct {
+  guint64 all, n[3], only[3];          /* transmissions decoded, by stream      */
+  guint64 frames;                      /* IQ frames the antennas' streams took  */
+  gint64  since;                       /* unix s, the first counted             */
+} Div;
 
 typedef struct {
   SkimHdJtty *j;
   guint       idx, rx;
+  guint       src;                     /* SKIM_JTTY_SRC_*: the combination, A, B */
+  guint       base;                    /* the dial's combination slot           */
+  gboolean    merged;                  /* (the combination's) A and B beside it */
+  double      rate;                    /* the receiver's                        */
+  Div         div;
   char        band[16];
   double      dial_hz;
   SkimDigiRx *drx;
@@ -162,10 +208,76 @@ struct _SkimHdJtty {
   GMutex       lock;                   /* msgs, fold, counters                   */
   GHashTable  *msgs;                   /* key → Msg *                            */
   GHashTable  *fold;                   /* "CALL band" → last spot (s)            */
-  guint64      spots, restarts;
+  GHashTable  *groups;                 /* gid → Group *                          */
+  GHashTable  *heard;                  /* call → Heard *: one-frame calls held   */
+  GHashTable  *known;                  /* call → gint64 *: confirmed (unix s)    */
+  char        *known_path;             /* <state>/jtty-known.tsv, NULL = none    */
+  gboolean     known_dirty;
+  gint64       known_saved;            /* monotonic s                            */
+  guint64      spots, restarts, held;
 };
 
 static gint64 now_ms(void) { return g_get_real_time() / 1000; }
+
+/* ---- the calls confirmed on JTTY (jtty-known.tsv: CALL<TAB>unix, as JS8's) ------- */
+
+static void known_load(SkimHdJtty *j) {
+  char *text = NULL;
+  if (!j->known_path || !g_file_get_contents(j->known_path, &text, NULL, NULL)) { return; }
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+  char **lines = g_strsplit(text, "\n", -1);
+  for (char **ln = lines; *ln; ln++) {
+    char call[20];
+    long long t = 0;
+    if (sscanf(*ln, "%19s %lld", call, &t) != 2 || now - t > (gint64)SKIM_JTTY_KNOWN_DAYS * 86400 ||
+        !skim_callsign_is_valid(call)) {
+      continue;
+    }
+    gint64 *v = g_new(gint64, 1);
+    *v = t;
+    g_hash_table_replace(j->known, g_strdup(call), v);
+  }
+  g_strfreev(lines);
+  g_free(text);
+}
+
+static char *known_text(SkimHdJtty *j) {          /* lock held */
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+  GString *s = g_string_new("# calls confirmed on JTTY (ionospotter), call<TAB>unix time\n");
+  GHashTableIter it;
+  gpointer k, v;
+  g_hash_table_iter_init(&it, j->known);
+  while (g_hash_table_iter_next(&it, &k, &v)) {
+    if (now - *(gint64 *)v > (gint64)SKIM_JTTY_KNOWN_DAYS * 86400) {
+      g_hash_table_iter_remove(&it);
+      continue;
+    }
+    g_string_append_printf(s, "%s\t%" G_GINT64_FORMAT "\n", (const char *)k, *(gint64 *)v);
+  }
+  j->known_dirty = FALSE;
+  j->known_saved = g_get_monotonic_time() / G_USEC_PER_SEC;
+  return g_string_free(s, FALSE);
+}
+
+static void known_write(SkimHdJtty *j, char *text) {
+  GError *e = NULL;
+  if (text && j->known_path && !g_file_set_contents(j->known_path, text, -1, &e)) {
+    g_warning("jtty: %s", e->message);
+    g_error_free(e);
+  }
+  g_free(text);
+}
+
+static gboolean scp_has(const char *call) {
+  if (skim_callsign_dict_has(call)) { return TRUE; }
+  const char *slash = strrchr(call, '/');                 /* OK1ABC/P → OK1ABC */
+  if (slash && slash - call >= 3) {
+    char base[20];
+    g_strlcpy(base, call, MIN(sizeof base, (gsize)(slash - call) + 1));
+    return skim_callsign_dict_has(base);
+  }
+  return FALSE;
+}
 
 static void prune(SkimHdJtty *j, gint64 now) {
   GHashTableIter it;
@@ -173,6 +285,26 @@ static void prune(SkimHdJtty *j, gint64 now) {
   g_hash_table_iter_init(&it, j->msgs);
   while (g_hash_table_iter_next(&it, NULL, &v)) {
     if (((Msg *)v)->updated_ms < now - SKIM_JTTY_KEEP_S * 1000) { g_hash_table_iter_remove(&it); }
+  }
+  g_hash_table_iter_init(&it, j->heard);
+  while (g_hash_table_iter_next(&it, NULL, &v)) {
+    if (((Heard *)v)->ms < now - SKIM_JTTY_CONFIRM_S * 1000) { g_hash_table_iter_remove(&it); }
+  }
+  /* a transmission quiet for 30 s on every stream: counted (merged) */
+  g_hash_table_iter_init(&it, j->groups);
+  while (g_hash_table_iter_next(&it, NULL, &v)) {
+    Group *g = v;
+    Slot *b = &j->slot[g->base];
+    if (!g->counted && b->merged && g->updated_ms < now - 30000) {
+      g->counted = TRUE;
+      if (!b->div.since) { b->div.since = now / 1000; }
+      b->div.all++;
+      for (guint k = 0; k < 3; k++) {
+        if (g->mask & (1u << k)) { b->div.n[k]++; }
+        if (g->mask == (1u << k)) { b->div.only[k]++; }
+      }
+    }
+    if (g->updated_ms < now - SKIM_JTTY_KEEP_S * 1000) { g_hash_table_iter_remove(&it); }
   }
   if (g_hash_table_size(j->fold) > 4096) {
     g_hash_table_iter_init(&it, j->fold);
@@ -189,24 +321,95 @@ static void take(Slot *s, guint run, gint64 origin_ms, const SkimJttyUpdate *u) 
   const gint64 key = ((gint64)s->idx << 40) | ((gint64)(run & 0xff) << 32) | (u->id & 0xffffffff);
   char call[20] = "";
   gboolean cq = FALSE, spot = FALSE;
-  const gboolean has = skim_jtty_sender(u->text, call, sizeof call, &cq);
+  /* whole: complete; expired or ended may stop inside a word */
+  const gboolean has = skim_jtty_sender(u->text, u->state == 1, call, sizeof call, &cq);
+  const gboolean terminal = u->state != 0;
+  const gboolean frames2 = u->latest - u->start > SKIM_JTTY_FRAME_S / 2;   /* two frames or more */
+  char *save = NULL;
   g_mutex_lock(&j->lock);
   prune(j, now);
+  const gint64 start_ms = origin_ms + (gint64)llround(u->start * 1000);
+  const gint64 latest_ms = origin_ms + (gint64)llround(u->latest * 1000);
   Msg *m = g_hash_table_lookup(j->msgs, &key);
   if (!m) {
     m = g_new0(Msg, 1);
     m->key = key;
     m->slot = s->idx;
+    m->gid = key;
+    /* merged: the same transmission on another stream of the dial — its
+     * frames overlap (a stream may miss the first ones), its tones within
+     * 20 Hz */
+    if (j->slot[s->base].merged) {
+      GHashTableIter it;
+      gpointer v;
+      g_hash_table_iter_init(&it, j->msgs);
+      while (g_hash_table_iter_next(&it, NULL, &v)) {
+        const Msg *o = v;
+        const Slot *os = &j->slot[o->slot];
+        if (os->base == s->base && os->src != s->src && fabs(o->audio_hz - u->freq) <= 20 &&
+            o->start_ms - 1000 <= latest_ms && start_ms <= o->latest_ms + 1000) {
+          m->gid = o->gid;
+          break;
+        }
+      }
+    }
     g_hash_table_insert(j->msgs, &m->key, m);
   }
+  Group *g = g_hash_table_lookup(j->groups, &m->gid);
+  if (!g) {
+    g = g_new0(Group, 1);
+    g->gid = m->gid;
+    g->base = s->base;
+    g_hash_table_insert(j->groups, &g->gid, g);
+  }
+  g->mask |= 1u << s->src;
+  g->updated_ms = now;
   m->audio_hz = u->freq;
   m->snr = u->snr;
-  m->start_ms = origin_ms + (gint64)llround(u->start * 1000);
-  m->latest_ms = origin_ms + (gint64)llround(u->latest * 1000);
+  m->start_ms = start_ms;
+  m->latest_ms = latest_ms;
   m->updated_ms = now;
   m->state = u->state;
   g_strlcpy(m->text, u->text, sizeof m->text);
+  gboolean ok = FALSE;
   if (has && !m->call[0]) {
+    /* confirmed: two frames; else a call known (MASTER.SCP, JTTY before) or
+     * read from another message within 30 min — a one-frame message is
+     * judged once it ended, a growing one may still get its second frame */
+    gint64 *kn = g_hash_table_lookup(j->known, call);
+    ok = frames2 || kn || scp_has(call);
+    if (!ok && terminal) {
+      /* another transmission: not this one on another stream (merged: the
+       * same frame decoded thrice confirms nothing) */
+      Heard *h = g_hash_table_lookup(j->heard, call);
+      if (h && h->gid != m->gid && llabs(h->start_ms - start_ms) > (gint64)(SKIM_JTTY_FRAME_S * 500) &&
+          now - h->ms <= SKIM_JTTY_CONFIRM_S * 1000) {
+        ok = TRUE;
+      } else {
+        if (!h) {
+          h = g_new0(Heard, 1);
+          g_hash_table_insert(j->heard, g_strdup(call), h);
+        }
+        h->ms = now;
+        h->gid = m->gid;
+        h->start_ms = start_ms;
+        if (!g->held) { g->held = TRUE; j->held++; }
+      }
+    }
+    if (ok && !scp_has(call)) {                   /* kept: confirmed on JTTY */
+      if (!kn) {
+        kn = g_new(gint64, 1);
+        g_hash_table_insert(j->known, g_strdup(call), kn);
+      }
+      *kn = now / 1000;
+      j->known_dirty = TRUE;
+      if (j->known_path && g_get_monotonic_time() / G_USEC_PER_SEC - j->known_saved >= 300) {
+        save = known_text(j);
+      }
+    }
+  }
+  if (ok) {
+    if (g->held) { g->held = FALSE; j->held--; }
     g_strlcpy(m->call, call, sizeof m->call);
     char *fk = g_strdup_printf("%s %s", call, s->band);
     gpointer last;
@@ -224,6 +427,7 @@ static void take(Slot *s, guint run, gint64 origin_ms, const SkimJttyUpdate *u) 
   char text[sizeof m->text];
   g_strlcpy(text, m->text, sizeof text);       /* the message so far, outside the lock */
   g_mutex_unlock(&j->lock);
+  known_write(j, save);
   if (spot && j->cfg.spot) { j->cfg.spot(call, rf, snr, cq, s->band, now / 1000, text, j->cfg.user); }
 }
 
@@ -353,21 +557,37 @@ SkimHdJtty *skim_hd_jtty_new(const SkimHdJttyConfig *cfg, guint nb, const char *
   g_mutex_init(&j->lock);
   j->msgs = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
   j->fold = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  j->heard = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  j->groups = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
+  j->known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  if (cfg->dir) { j->known_path = g_build_filename(cfg->dir, "jtty-known.tsv", NULL); }
+  known_load(j);
+  j->known_saved = g_get_monotonic_time() / G_USEC_PER_SEC;
   for (guint b = 0; b < nb; b++) {
     if (!cfg->band_on || !cfg->band_on[b]) { continue; }
     for (const SkimJttyDial *d = SKIM_JTTY_DIALS; d->band && j->nslots < SKIM_JTTY_MAX_SLOTS; d++) {
       if (!skim_jtty_covers(centres[b], rates[b], d->dial_hz)) { continue; }
-      Slot *s = &j->slot[j->nslots];
-      s->j = j;
-      s->idx = j->nslots++;
-      s->rx = b;
-      g_strlcpy(s->band, d->band, sizeof s->band);
-      s->dial_hz = d->dial_hz;
-      s->drx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, SKIM_JTTY_LO_HZ, SKIM_JTTY_HI_HZ,
-                                NULL, 0, NULL, NULL);
-      skim_digi_rx_set_stream(s->drx, on_stream, s);
-      s->q = g_async_queue_new();
-      if (j->decoder) { s->writer = g_thread_new("skim-jtty-wr", writer_main, s); }
+      /* merged: antenna A's and B's own streams beside the combination,
+       * each its own front end and helper */
+      const gboolean mg = cfg->band_merged && cfg->band_merged[b];
+      const guint base = j->nslots;
+      for (guint src = 0; src < (mg ? 3u : 1u) && j->nslots < SKIM_JTTY_MAX_SLOTS; src++) {
+        Slot *s = &j->slot[j->nslots];
+        s->j = j;
+        s->idx = j->nslots++;
+        s->rx = b;
+        s->src = src;
+        s->base = base;
+        s->merged = mg && src == 0;
+        s->rate = rates[b];
+        g_strlcpy(s->band, d->band, sizeof s->band);
+        s->dial_hz = d->dial_hz;
+        s->drx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, SKIM_JTTY_LO_HZ, SKIM_JTTY_HI_HZ,
+                                  NULL, 0, NULL, NULL);
+        skim_digi_rx_set_stream(s->drx, on_stream, s);
+        s->q = g_async_queue_new();
+        if (j->decoder) { s->writer = g_thread_new("skim-jtty-wr", writer_main, s); }
+      }
     }
   }
   return j;
@@ -388,8 +608,13 @@ void skim_hd_jtty_free(SkimHdJtty *j) {
     g_async_queue_unref(s->q);
     skim_digi_rx_free(s->drx);
   }
+  if (j->known_dirty) { known_write(j, known_text(j)); }   /* the threads are gone */
   g_hash_table_unref(j->msgs);
   g_hash_table_unref(j->fold);
+  g_hash_table_unref(j->heard);
+  g_hash_table_unref(j->groups);
+  g_hash_table_unref(j->known);
+  g_free(j->known_path);
   g_mutex_clear(&j->lock);
   g_strfreev(j->names);
   g_free(j->decoder);
@@ -399,8 +624,28 @@ void skim_hd_jtty_free(SkimHdJtty *j) {
 void skim_hd_jtty_push_at(SkimHdJtty *j, guint b, const float *iq, guint n, gint64 t_end_us) {
   if (!j) { return; }
   for (guint i = 0; i < j->nslots; i++) {
-    if (j->slot[i].rx == b) { skim_digi_rx_feed(j->slot[i].drx, iq, n, t_end_us); }
+    if (j->slot[i].rx == b && j->slot[i].src == SKIM_JTTY_SRC_SUM) { skim_digi_rx_feed(j->slot[i].drx, iq, n, t_end_us); }
   }
+}
+
+void skim_hd_jtty_push_div(SkimHdJtty *j, guint b, guint src, const float *iq, guint n, gint64 t_end_us) {
+  if (!j || src < 1 || src > 2) { return; }
+  for (guint i = 0; i < j->nslots; i++) {
+    Slot *s = &j->slot[i];
+    if (s->rx != b || s->src != src) { continue; }
+    skim_digi_rx_feed(s->drx, iq, n, t_end_us);
+    if (src == SKIM_JTTY_SRC_A) {                 /* the time the antennas were decoded */
+      g_mutex_lock(&j->lock);
+      j->slot[s->base].div.frames += n;
+      g_mutex_unlock(&j->lock);
+    }
+  }
+}
+
+gboolean skim_hd_jtty_band_merged(SkimHdJtty *j, guint b) {
+  if (!j) { return FALSE; }
+  for (guint i = 0; i < j->nslots; i++) { if (j->slot[i].rx == b && j->slot[i].merged) { return TRUE; } }
+  return FALSE;
 }
 
 gboolean skim_hd_jtty_band_used(SkimHdJtty *j, guint b) {
@@ -419,16 +664,46 @@ char *skim_hd_jtty_status_json(SkimHdJtty *j) {
   GString *o = g_string_new("{\"on\":true,\"decoder\":");
   g_string_append(o, j->decoder ? "true" : "false");
   g_string_append(o, ",\"dials\":[");
-  for (guint i = 0; i < j->nslots; i++) {
+  for (guint i = 0, nd = 0; i < j->nslots; i++) {
     const Slot *s = &j->slot[i];
-    g_string_append_printf(o, "%s{\"band\":", i ? "," : "");
+    if (s->src != SKIM_JTTY_SRC_SUM) { continue; }
+    g_string_append_printf(o, "%s{\"band\":", nd++ ? "," : "");
     jstr(o, s->band);
     g_string_append_printf(o, ",\"mode\":\"JTTY\",\"dial_hz\":%.0f,\"rx\":%u,\"lo_hz\":%.0f,\"hi_hz\":%.0f}",
                            s->dial_hz, s->rx, s->dial_hz + SKIM_JTTY_LO_HZ, s->dial_hz + SKIM_JTTY_HI_HZ);
   }
   g_mutex_lock(&j->lock);
-  g_string_append_printf(o, "],\"messages\":%u,\"spots\":%" G_GUINT64_FORMAT ",\"restarts\":%" G_GUINT64_FORMAT
-                         ",\"recent\":[", g_hash_table_size(j->msgs), j->spots, j->restarts);
+  prune(j, now_ms());
+  /* merged: a receiver's dials' counts together (as ft8.rx[].div); cycles =
+   * the minutes the antennas' streams were decoded */
+  g_string_append(o, "],\"rx\":[");
+  for (guint b = 0, nr = 0; b < j->nb; b++) {
+    Div d = { 0 };
+    gboolean mg = FALSE;
+    for (guint i = 0; i < j->nslots; i++) {
+      const Slot *s = &j->slot[i];
+      if (s->rx != b || !s->merged) { continue; }
+      mg = TRUE;
+      d.all += s->div.all;
+      for (guint k = 0; k < 3; k++) {
+        d.n[k] += s->div.n[k];
+        d.only[k] += s->div.only[k];
+      }
+      d.frames += (guint64)(s->div.frames / s->rate);   /* s */
+      if (s->div.since && (!d.since || s->div.since < d.since)) { d.since = s->div.since; }
+    }
+    if (!mg) { continue; }
+    g_string_append_printf(o, "%s{\"band\":", nr++ ? "," : "");
+    jstr(o, j->names[b]);
+    g_string_append_printf(o, ",\"div\":{\"mode\":\"merged\",\"cycles\":%" G_GUINT64_FORMAT ",\"all\":%" G_GUINT64_FORMAT
+                           ",\"sum\":%" G_GUINT64_FORMAT ",\"a\":%" G_GUINT64_FORMAT ",\"b\":%" G_GUINT64_FORMAT
+                           ",\"only_sum\":%" G_GUINT64_FORMAT ",\"only_a\":%" G_GUINT64_FORMAT ",\"only_b\":%" G_GUINT64_FORMAT
+                           ",\"since\":%" G_GINT64_FORMAT "}}", d.frames / 60, d.all, d.n[0], d.n[1], d.n[2],
+                           d.only[0], d.only[1], d.only[2], d.since);
+  }
+  g_string_append_printf(o, "],\"messages\":%u,\"spots\":%" G_GUINT64_FORMAT ",\"held\":%" G_GUINT64_FORMAT
+                         ",\"restarts\":%" G_GUINT64_FORMAT ",\"recent\":[",
+                         g_hash_table_size(j->msgs), j->spots, j->held, j->restarts);
   GHashTableIter it;
   gpointer v;
   gboolean first = TRUE;
@@ -460,30 +735,63 @@ char *skim_hd_jtty_messages_json(SkimHdJtty *j, double dial_hz, gint64 since_ms)
   g_string_append_printf(o, "{\"now\":%" G_GINT64_FORMAT ",\"messages\":[", now);
   g_mutex_lock(&j->lock);
   prune(j, now);
-  GPtrArray *l = g_ptr_array_new();
+  /* a transmission once (merged: its streams' messages are one group): the
+   * member that holds the most text — complete before not, the combination
+   * first — under the group's id, updated when any member was */
+  GHashTable *best = g_hash_table_new(g_int64_hash, g_int64_equal);
   GHashTableIter it;
   gpointer v;
   g_hash_table_iter_init(&it, j->msgs);
   while (g_hash_table_iter_next(&it, NULL, &v)) {
     const Msg *m = v;
-    if (m->updated_ms <= since_ms) { continue; }
     if (dial_hz > 0 && fabs(j->slot[m->slot].dial_hz - dial_hz) > 1) { continue; }
+    const Msg *b = g_hash_table_lookup(best, &m->gid);
+    if (b) {
+      const gsize lm = strlen(m->text), lb = strlen(b->text);
+      const gboolean better = lm != lb ? lm > lb : (m->state == 1) != (b->state == 1) ? m->state == 1
+                              : j->slot[m->slot].src < j->slot[b->slot].src;
+      if (!better) { continue; }
+    }
+    g_hash_table_replace(best, (gpointer)&m->gid, v);
+  }
+  GPtrArray *l = g_ptr_array_new();
+  g_hash_table_iter_init(&it, best);
+  while (g_hash_table_iter_next(&it, NULL, &v)) {
+    const Msg *m = v;
+    const Group *g = g_hash_table_lookup(j->groups, &m->gid);
+    if ((g ? g->updated_ms : m->updated_ms) <= since_ms) { continue; }
     g_ptr_array_add(l, v);
   }
+  g_hash_table_unref(best);
   g_ptr_array_sort(l, by_start);
   static const char *const ST[] = { "growing", "complete", "expired", "ended" };
   for (guint i = 0; i < l->len; i++) {
     const Msg *m = l->pdata[i];
-    g_string_append_printf(o, "%s{\"id\":%" G_GINT64_FORMAT ",\"dial\":%.0f,\"band\":", i ? "," : "", m->key,
+    const Group *g = g_hash_table_lookup(j->groups, &m->gid);
+    /* the group's call: any member's that was spotted */
+    const char *call = m->call;
+    if (!call[0]) {
+      GHashTableIter mi;
+      gpointer mv;
+      g_hash_table_iter_init(&mi, j->msgs);
+      while (!call[0] && g_hash_table_iter_next(&mi, NULL, &mv)) {
+        if (((Msg *)mv)->gid == m->gid && ((Msg *)mv)->call[0]) { call = ((Msg *)mv)->call; }
+      }
+    }
+    g_string_append_printf(o, "%s{\"id\":%" G_GINT64_FORMAT ",\"dial\":%.0f,\"band\":", i ? "," : "", m->gid,
                            j->slot[m->slot].dial_hz);
     jstr(o, j->slot[m->slot].band);
     g_string_append_printf(o, ",\"audioHz\":%.1f,\"snr\":%d,\"startT\":%" G_GINT64_FORMAT ",\"latestT\":%" G_GINT64_FORMAT
                            ",\"updated\":%" G_GINT64_FORMAT ",\"text\":", m->audio_hz, m->snr, m->start_ms,
-                           m->latest_ms, m->updated_ms);
+                           m->latest_ms, g ? g->updated_ms : m->updated_ms);
     jstr(o, m->text);
     g_string_append_printf(o, ",\"complete\":%s,\"status\":\"%s\",\"call\":", m->state == 1 ? "true" : "false",
                            ST[CLAMP(m->state, 0, 3)]);
-    jstr(o, m->call);
+    jstr(o, call);
+    if (g && j->slot[g->base].merged) {           /* merged: who decoded it */
+      g_string_append_printf(o, ",\"src\":\"%s%s%s\"", g->mask & 1 ? "S" : "", g->mask & 2 ? "A" : "",
+                             g->mask & 4 ? "B" : "");
+    }
     g_string_append_c(o, '}');
   }
   g_mutex_unlock(&j->lock);

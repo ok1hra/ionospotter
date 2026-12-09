@@ -344,19 +344,37 @@ gboolean skim_wspr_decode_file(const char *decoder, const char *dir, const char 
 
 /* ---- the whole ------------------------------------------------------------------- */
 
+typedef struct _Slot Slot;
 typedef struct {
+  Slot  *s;
+  guint  src;                           /* SKIM_WSPR_SRC_*                       */
+} Stream;
+
+/* merged decoding's counts (a slot's, the decoder thread's; read under lock) */
+typedef struct {
+  guint64 cycles, all, n[3], only[3];
+  gint64  since;                        /* unix s, the first cycle counted       */
+} Div;
+
+struct _Slot {
   SkimHdWspr *w;
   SkimWsprRx *rx;
+  SkimWsprRx *rxd[2];                   /* merged: antenna A's, B's own          */
+  Stream      st[3];
+  gboolean    merged;
+  float      *pend[3];                  /* merged: a cycle's captures, gathered  */
+  gint64      pend_start;               /* … of this cycle (the feeding thread)  */
+  Div         div;
   guint       band;                     /* the receiver                          */
   const char *name;                     /* SKIM_WSPR_DIALS' band                 */
   char        rx_name[16];              /* the receiver's band name (its row)    */
   double      dial_hz;
-} Slot;
+};
 
 typedef struct {
   gint64 start_s;
   guint  slot;
-  float *iq;
+  float *iq[3];                         /* the combination, A, B (NULL: none)   */
 } Job;
 
 static Job STOP;
@@ -407,13 +425,46 @@ static void clear_error(SkimHdWspr *w) {
   g_mutex_unlock(&w->lock);
 }
 
-static void cycle_cb(gint64 start_s, float *iq, gpointer user) {
-  Slot *s = user;
-  Job *j = g_new(Job, 1);
-  j->start_s = start_s;
+static void job_free(Job *j) {
+  for (guint k = 0; k < 3; k++) { g_free(j->iq[k]); }
+  g_free(j);
+}
+
+/* merged: the captures gathered for a cycle go to the decoder together */
+static void pend_flush(Slot *s) {
+  if (!s->pend[0] && !s->pend[1] && !s->pend[2]) { return; }
+  Job *j = g_new0(Job, 1);
+  j->start_s = s->pend_start;
   j->slot = (guint)(s - s->w->slot);
-  j->iq = iq;
+  for (guint k = 0; k < 3; k++) {
+    j->iq[k] = s->pend[k];
+    s->pend[k] = NULL;
+  }
   g_async_queue_push(s->w->jobs, j);
+}
+
+/* A capture ended (the band's feeding thread). Merged: the three streams
+ * are fed the same blocks one after the other, so a cycle's three captures
+ * end in the same block — the job leaves once all three are in, or with
+ * what there is when the next cycle's first one comes (B missing). */
+static void cycle_cb(gint64 start_s, float *iq, gpointer user) {
+  Stream *st = user;
+  Slot *s = st->s;
+  if (!s->merged) {
+    Job *j = g_new0(Job, 1);
+    j->start_s = start_s;
+    j->slot = (guint)(s - s->w->slot);
+    j->iq[0] = iq;
+    g_async_queue_push(s->w->jobs, j);
+    return;
+  }
+  if (s->pend_start != start_s) {
+    pend_flush(s);
+    s->pend_start = start_s;
+  }
+  g_free(s->pend[st->src]);
+  s->pend[st->src] = iq;
+  if (s->pend[0] && s->pend[1] && s->pend[2]) { pend_flush(s); }
 }
 
 /* ---- wspr.tsv: t band dial freq snr dt drift call grid dbm -------------------------- */
@@ -514,21 +565,16 @@ static void keep(SkimHdWspr *w, GArray *got) {
   for (guint i = 0; w->spot && i < got->len; i++) { w->spot(&g_array_index(got, SkimWsprSpot, i), w->spot_user); }
 }
 
-static void decode_job(SkimHdWspr *w, Job *j) {
-  const Slot *s = &w->slot[j->slot];
-  if (!w->decoder) {
-    set_error(w, "no decoder (ionospotter-wsprd) found — nothing is decoded");
-    return;
-  }
+/* One stream of a cycle through wsprd: its decodes into got. */
+static gboolean decode_one(SkimHdWspr *w, const Slot *s, gint64 start_s, const float *iq, GArray *got) {
   GError *e = NULL;
-  char *c2 = skim_wspr_write_c2(w->work, j->start_s, s->dial_hz, j->iq, &e);
+  char *c2 = skim_wspr_write_c2(w->work, start_s, s->dial_hz, iq, &e);
   if (!c2) {
     set_error(w, "%s", e->message);
     g_clear_error(&e);
-    return;
+    return FALSE;
   }
-  GArray *got = g_array_new(FALSE, TRUE, sizeof(SkimWsprSpot));
-  const gboolean ok = skim_wspr_decode_file(w->decoder, w->work, c2, j->start_s, s->name,
+  const gboolean ok = skim_wspr_decode_file(w->decoder, w->work, c2, start_s, s->name,
                                             s->dial_hz, w->flags, got, w->cancel, &e);
   g_unlink(c2);
   g_free(c2);
@@ -538,7 +584,77 @@ static void decode_job(SkimHdWspr *w, Job *j) {
   if (!ok) {
     if (!g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED)) { set_error(w, "%s: %s", s->name, e->message); }
     g_clear_error(&e);
-  } else {
+  }
+  return ok;
+}
+
+/* Merged: the three streams' decodes, a call once (a cycle and dial: one
+ * station) — the best SNR's; counted by who decoded it while all three
+ * were there. */
+static void merge(SkimHdWspr *w, Slot *s, GArray *per[3], GArray *got, gboolean three) {
+  guint *mask = g_new0(guint, 1);
+  guint nmask = 0;
+  for (guint k = 0; k < 3; k++) {
+    for (guint i = 0; per[k] && i < per[k]->len; i++) {
+      const SkimWsprSpot *p = &g_array_index(per[k], SkimWsprSpot, i);
+      guint at = got->len;
+      for (guint m = 0; m < got->len; m++) {
+        if (strcmp(g_array_index(got, SkimWsprSpot, m).call, p->call) == 0) { at = m; break; }
+      }
+      if (at == got->len) {
+        g_array_append_val(got, *p);
+        mask = g_renew(guint, mask, ++nmask);
+        mask[at] = 0;
+      } else if (p->snr > g_array_index(got, SkimWsprSpot, at).snr) {
+        g_array_index(got, SkimWsprSpot, at) = *p;
+      }
+      mask[at] |= 1u << k;
+    }
+  }
+  if (three) {
+    g_mutex_lock(&w->lock);
+    Div *d = &s->div;
+    if (!d->cycles) { d->since = g_get_real_time() / G_USEC_PER_SEC; }
+    d->cycles++;
+    d->all += got->len;
+    for (guint m = 0; m < got->len; m++) {
+      for (guint k = 0; k < 3; k++) {
+        if (mask[m] & (1u << k)) { d->n[k]++; }
+        if (mask[m] == (1u << k)) { d->only[k]++; }
+      }
+    }
+    g_mutex_unlock(&w->lock);
+  }
+  g_free(mask);
+}
+
+static void decode_job(SkimHdWspr *w, Job *j) {
+  Slot *s = &w->slot[j->slot];
+  if (!w->decoder) {
+    set_error(w, "no decoder (ionospotter-wsprd) found — nothing is decoded");
+    return;
+  }
+  GArray *per[3] = { NULL, NULL, NULL };
+  gboolean ok = FALSE;
+  guint have = 0;
+  for (guint k = 0; k < 3; k++) {
+    if (!j->iq[k]) { continue; }
+    per[k] = g_array_new(FALSE, TRUE, sizeof(SkimWsprSpot));
+    if (decode_one(w, s, j->start_s, j->iq[k], per[k])) {
+      ok = TRUE;
+      have |= 1u << k;
+    }
+  }
+  GArray *got = g_array_new(FALSE, TRUE, sizeof(SkimWsprSpot));
+  if (s->merged) {
+    merge(w, s, per, got, have == 7u);
+  } else if (per[0]) {
+    g_array_append_vals(got, per[0]->data, per[0]->len);
+  }
+  for (guint k = 0; k < 3; k++) {
+    if (per[k]) { g_array_unref(per[k]); }
+  }
+  if (ok) {
     keep(w, got);
     g_mutex_lock(&w->lock);
     w->cycles++;
@@ -614,8 +730,7 @@ static gpointer decoder_thread(gpointer user) {
     if (j == &STOP) { break; }
     if (j) {
       decode_job(w, j);
-      g_free(j->iq);
-      g_free(j);
+      job_free(j);
       if (g_async_queue_length(w->jobs) > 0) { continue; }   /* the cycle's other bands first */
     }
     if (ss) { upload_round(w, ss); }
@@ -667,7 +782,17 @@ SkimHdWspr *skim_hd_wspr_new(const SkimHdWsprConfig *cfg, guint nb, const char *
       s->name = d->band;
       g_strlcpy(s->rx_name, names && names[b] ? names[b] : d->band, sizeof s->rx_name);
       s->dial_hz = d->dial_hz;
-      s->rx = skim_wspr_rx_new(rates[b], centres[b], d->dial_hz, cycle_cb, s);
+      for (guint k = 0; k < 3; k++) {
+        s->st[k].s = s;
+        s->st[k].src = k;
+      }
+      s->rx = skim_wspr_rx_new(rates[b], centres[b], d->dial_hz, cycle_cb, &s->st[0]);
+      if (cfg->band_merged && cfg->band_merged[b]) {     /* each antenna beside it */
+        s->merged = TRUE;
+        s->pend_start = G_MININT64;
+        s->rxd[0] = skim_wspr_rx_new(rates[b], centres[b], d->dial_hz, cycle_cb, &s->st[1]);
+        s->rxd[1] = skim_wspr_rx_new(rates[b], centres[b], d->dial_hz, cycle_cb, &s->st[2]);
+      }
       g_ptr_array_add(w->by_band[b], s);
     }
   }
@@ -688,13 +813,16 @@ void skim_hd_wspr_free(SkimHdWspr *w) {
   }
   Job *j;
   while ((j = g_async_queue_try_pop(w->jobs))) {
-    if (j != &STOP) {
-      g_free(j->iq);
-      g_free(j);
-    }
+    if (j != &STOP) { job_free(j); }
   }
   g_async_queue_unref(w->jobs);
-  for (guint k = 0; k < w->nslots; k++) { skim_wspr_rx_free(w->slot[k].rx); }
+  for (guint k = 0; k < w->nslots; k++) {
+    Slot *s = &w->slot[k];
+    skim_wspr_rx_free(s->rx);
+    skim_wspr_rx_free(s->rxd[0]);
+    skim_wspr_rx_free(s->rxd[1]);
+    for (guint i = 0; i < 3; i++) { g_free(s->pend[i]); }
+  }
   for (guint b = 0; b < G_N_ELEMENTS(w->by_band); b++) {
     if (w->by_band[b]) { g_ptr_array_free(w->by_band[b], TRUE); }
   }
@@ -717,6 +845,22 @@ void skim_hd_wspr_push_at(SkimHdWspr *w, guint b, const float *iq, guint n, gint
   for (guint k = 0; k < w->by_band[b]->len; k++) {
     skim_wspr_rx_feed(((Slot *)w->by_band[b]->pdata[k])->rx, iq, n, now);
   }
+}
+
+void skim_hd_wspr_push_div(SkimHdWspr *w, guint b, guint src, const float *iq, guint n, gint64 now) {
+  if (!w || b >= G_N_ELEMENTS(w->by_band) || !w->by_band[b] || src < 1 || src > 2) { return; }
+  for (guint k = 0; k < w->by_band[b]->len; k++) {
+    Slot *s = w->by_band[b]->pdata[k];
+    if (s->merged) { skim_wspr_rx_feed(s->rxd[src - 1], iq, n, now); }
+  }
+}
+
+gboolean skim_hd_wspr_band_merged(SkimHdWspr *w, guint b) {
+  if (!w || b >= G_N_ELEMENTS(w->by_band) || !w->by_band[b]) { return FALSE; }
+  for (guint k = 0; k < w->by_band[b]->len; k++) {
+    if (((Slot *)w->by_band[b]->pdata[k])->merged) { return TRUE; }
+  }
+  return FALSE;
 }
 
 char *skim_hd_wspr_dials_text(SkimHdWspr *w) {
@@ -788,6 +932,28 @@ char *skim_hd_wspr_status_json(SkimHdWspr *w) {
     jstr(s, w->slot[k].rx_name);
     g_string_append_printf(s, ",\"stations\":%u,\"active\":%u,\"last\":", g_hash_table_size(calls), active);
     jstr(s, last);
+    /* merged: the receiver's dials' counts together (as ft8.rx[].div) */
+    Div d = { 0 };
+    gboolean merged = FALSE;
+    for (guint j = 0; j < w->nslots; j++) {
+      const Slot *o = &w->slot[j];
+      if (o->band != w->slot[k].band || !o->merged) { continue; }
+      merged = TRUE;
+      d.cycles += o->div.cycles;
+      d.all += o->div.all;
+      for (guint i = 0; i < 3; i++) {
+        d.n[i] += o->div.n[i];
+        d.only[i] += o->div.only[i];
+      }
+      if (o->div.since && (!d.since || o->div.since < d.since)) { d.since = o->div.since; }
+    }
+    if (merged) {
+      g_string_append_printf(s, ",\"div\":{\"mode\":\"merged\",\"cycles\":%" G_GUINT64_FORMAT ",\"all\":%" G_GUINT64_FORMAT
+                             ",\"sum\":%" G_GUINT64_FORMAT ",\"a\":%" G_GUINT64_FORMAT ",\"b\":%" G_GUINT64_FORMAT
+                             ",\"only_sum\":%" G_GUINT64_FORMAT ",\"only_a\":%" G_GUINT64_FORMAT ",\"only_b\":%" G_GUINT64_FORMAT
+                             ",\"since\":%" G_GINT64_FORMAT "}", d.cycles, d.all, d.n[0], d.n[1], d.n[2],
+                             d.only[0], d.only[1], d.only[2], d.since);
+    }
     g_string_append_c(s, '}');
     g_hash_table_unref(calls);
   }

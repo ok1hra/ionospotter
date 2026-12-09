@@ -1008,6 +1008,14 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       return FALSE;
     }
     g_free(pd);
+    /* WSPR and JTTY merged too (Dan, 2026-12-09): each antenna decoded
+     * beside the combination on a band on both antennas, the decodes once —
+     * three times those decoders' CPU there; [phase] digital leaves them on
+     * the combination */
+    if (!opt_bool(kf, "phase", "merged_wspr", FALSE, &h->phase_merged_wspr, path, error) ||
+        !opt_bool(kf, "phase", "merged_jtty", FALSE, &h->phase_merged_jtty, path, error)) {
+      return FALSE;
+    }
     if (!opt_num(kf, "phase", "tc_s", 1.0, 0.1, 30, FALSE, &h->phase_tc_s, path, error) ||
         !opt_num(kf, "phase", "gate_db", 6.0, 1, 30, FALSE, &h->phase_gate_db, path, error) ||
         !opt_num(kf, "phase", "fixed_gain_db", 0.0, -40, 40, FALSE, &h->phase_fixed_gain_db, path,
@@ -2434,7 +2442,7 @@ gboolean skim_hd_config_load(SkimHdConfig *cfg, const char *path, GError **error
 
 const char *const SKIM_HD_EDITABLE[] = {
   "radio.type", "radio.host", "radio.rate", "radio.clock_ppm", "rp.mode", "rp.stream", "rp.b_host", "rp.b_rate",
-  "rp.in1_name", "rp.in2_name", "phase.mode", "phase.digital",
+  "rp.in1_name", "rp.in2_name", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty",
   "bands", "schedule",
   "decode.engine", "decode.log", "decode.suppress_cw_on_rtty", "decode.rtty_adaptive",
   "decode.rtty_adaptive_spots", "decode.rtty_adaptive_minutes", "decode.v4_workers", "decode.v4_guard",

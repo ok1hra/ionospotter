@@ -316,6 +316,80 @@ static void whole(const char *dir) {
   g_free(url);
 }
 
+/* ---- merged: antenna A's and B's own beside the combination ----------------------- */
+
+/* a stream recorded block by block, to be fed interleaved with the others */
+typedef struct {
+  GPtrArray *blk;                       /* float * (2 × 1024)                    */
+  GArray    *t;                         /* gint64 t_end_us                       */
+} Rec;
+static void rec_feed(gpointer user, const float *iq, guint n, gint64 t_end_us) {
+  Rec *r = user;
+  g_ptr_array_add(r->blk, g_memdup2(iq, 2 * n * sizeof(float)));
+  g_array_append_val(r->t, t_end_us);
+}
+
+static void merged(const char *dir) {
+  /* the combination hears nothing, A one station, B another: merged decodes
+   * both, each once, counted as A's and B's alone */
+  const double rate = 24000;
+  const gint64 cycle = (g_get_real_time() / G_USEC_PER_SEC / 120 - 2) * 120;
+  Sig none[1] = { { "OK1HRA JO70 37", 20, -18, { 0 }, 0 } };
+  Sig sa[1] = { { "OK1HRA JO70 37", 20, -18, { 0 }, 0 } };
+  Sig sb[1] = { { "DL1ABC JO62 30", -40, -18, { 0 }, 0 } };
+  encode(&sa[0]);
+  encode(&sb[0]);
+  Rec r[3];
+  for (guint k = 0; k < 3; k++) {
+    r[k].blk = g_ptr_array_new_with_free_func(g_free);
+    r[k].t = g_array_new(FALSE, FALSE, sizeof(gint64));
+  }
+  air(rate, cycle, none, 0, rec_feed, &r[0]);
+  air(rate, cycle, sa, 1, rec_feed, &r[1]);
+  air(rate, cycle, sb, 1, rec_feed, &r[2]);
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  const gboolean mg[] = { TRUE };
+  GPtrArray *heard = g_ptr_array_new_with_free_func(g_free);
+  const SkimHdWsprConfig cfg = { .dir = dir, .decoder = decoder, .band_merged = mg,
+                                 .spot = spot_seen, .spot_user = heard };
+  SkimHdWspr *w = skim_hd_wspr_new(&cfg, 1, names, centres, (const double[]){ rate });
+  check("merged: the band takes A's and B's own", skim_hd_wspr_band_merged(w, 0));
+  for (guint i = 0; i < r[0].blk->len; i++) {        /* as digi_thread: the combination, A, B */
+    const gint64 t = g_array_index(r[0].t, gint64, i);
+    skim_hd_wspr_push_at(w, 0, r[0].blk->pdata[i], 1024, t);
+    skim_hd_wspr_push_div(w, 0, SKIM_WSPR_SRC_A, r[1].blk->pdata[i], 1024, t);
+    skim_hd_wspr_push_div(w, 0, SKIM_WSPR_SRC_B, r[2].blk->pdata[i], 1024, t);
+  }
+  char *st = NULL;
+  const gint64 until = g_get_monotonic_time() + 90 * G_USEC_PER_SEC;
+  while (g_get_monotonic_time() < until) {
+    g_free(st);
+    st = skim_hd_wspr_status_json(w);
+    if (strstr(st, "\"cycles\":1,\"all\"")) { break; }
+    g_usleep(50000);
+  }
+  g_print("  merged status: %s\n", st);
+  for (guint i = 0; i < heard->len; i++) { g_print("  merged spot: %s\n", (char *)heard->pdata[i]); }
+  gboolean hra = FALSE, abc = FALSE;
+  for (guint i = 0; i < heard->len; i++) {
+    hra |= g_str_has_prefix(heard->pdata[i], "OK1HRA 20m");
+    abc |= g_str_has_prefix(heard->pdata[i], "DL1ABC 20m");
+  }
+  check("merged: A's station and B's, each once, though the combination heard neither",
+        heard->len == 2 && hra && abc);
+  check("merged: counted — one cycle, 2 merged, the combination 0, A 1, B 1, each antenna's alone 1",
+        strstr(st, "\"div\":{\"mode\":\"merged\",\"cycles\":1,\"all\":2,\"sum\":0,\"a\":1,\"b\":1,"
+                   "\"only_sum\":0,\"only_a\":1,\"only_b\":1,") != NULL);
+  g_free(st);
+  skim_hd_wspr_free(w);
+  g_ptr_array_unref(heard);
+  for (guint k = 0; k < 3; k++) {
+    g_ptr_array_unref(r[k].blk);
+    g_array_unref(r[k].t);
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     g_printerr("usage: %s IONOSPOTTER-WSPRD\n", argv[0]);
@@ -363,6 +437,9 @@ int main(int argc, char **argv) {
   end_to_end(192000, dir);
   char *wd = g_build_filename(dir, "w", NULL);
   whole(wd);
+  char *md = g_build_filename(dir, "m", NULL);
+  merged(md);
+  g_free(md);
   char *rm = g_strdup_printf("rm -rf '%s'", dir);
   if (system(rm) != 0) { g_printerr("could not remove %s\n", dir); }
   g_free(rm);

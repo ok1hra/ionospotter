@@ -392,7 +392,17 @@ here; what was done and why is in git.
   `"mode":"JS8"` for a period that held a frame. NOT measured on air: the
   pairs hold one JS8 frame (40 m, only A decoded it: combined 0, merged 1;
   `ionospotter-js8-replay A.cf32 --b B.cf32 --digital merged`); js8d CPU
-  4.7 → 14.1 s on 180 s. The js8 gate's merged part uses a fake decoder
+  4.7 → 14.1 s on 180 s. **WSPR and JTTY merged** (2026-12-09, Dan: a tick
+  each, `[phase] merged_wspr`, `merged_jtty`, default off, independent of
+  `[phase] digital`; Settings → Bands & modes, ×3 in the matrix): WSPR —
+  three captures a dial, one job a cycle (`pend_flush`), a call once at its
+  best SNR, `wspr.rx[].div`; JTTY — three slots a dial (own front end and
+  helper each, `SKIM_JTTY_MAX_SLOTS` 48), messages grouped across streams
+  (overlapping frames, tones ≤ 20 Hz: `Group`, `gid`), `/api/jtty` a group
+  once (+ `src`), a one-frame call never confirmed by the same frame on
+  another stream, `jtty.rx[].div` (cycles = minutes); Statistics → Phasing
+  shows both from status.json (since the start, not kept). Gates `wspr`,
+  `jtty`, `config`. Not measured on air. The js8 gate's merged part uses a fake decoder
   that answers by the stream's work dir for the deep-then-clean case — a
   frame on the edge of decoding (deep at −19 dB, clean at −17, nothing at
   −20) is no gate. WSPR not merged. The page was looked
@@ -1388,7 +1398,14 @@ here; what was done and why is in git.
   lines `U id state freq snr start latest text` (growing → complete /
   expired / ended). A message naming its sender ("… DE CALL", "CQ …
   CALL", "CALL CQ"; a valid call) is a spot once a call+band in 10 min, at
-  dial + freq + 47 Hz; to the telnet feed as `JTTY -12 dB CQ|DE` (route
+  dial + freq + 47 Hz — since 2026-12-09 (Dan: "zda se mit ech znacek
+  malo"; hra3's last 200 JTTY spots: 124 one-frame "TU/CQ X CQ", 96 of them
+  at −16/−17 dB with calls like P50EKO, ZZ9ZZW; OK7P, I4K, F8CP cut off a
+  growing message) only from a closed word (`skim_jtty_sender` whole), and
+  a message of one frame (latest − start < a frame: a call atom under a
+  12-bit CRC) only once confirmed — the call in another message within
+  30 min, MASTER.SCP, or `<state>/jtty-known.tsv` (90 days); status.json
+  `jtty.held` counts the ones not confirmed; to the telnet feed as `JTTY -12 dB CQ|DE` (route
   bit `SKIM_HD_R_JTTY`; never the RBN port nor PSK Reporter — no ADIF
   mode), the map, the DX cluster, the archive. status.json `jtty`,
   `/api/jtty?dial=&since=` (messages, 15 min). The JTTY palette

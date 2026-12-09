@@ -303,6 +303,9 @@ typedef struct {
   gint             phase_digital;     /* FT8/FT4 on a phased band (ft8.h's
                                        * SKIM_FT8_DIV_*): 0 combined (the
                                        * default), 1 window, 2 merged        */
+  gboolean         phase_merged_wspr; /* WSPR on a phased band: A and B decoded
+                                       * beside the combination, merged      */
+  gboolean         phase_merged_jtty; /* … JTTY the same                     */
   double           phase_tc_s;
   double           phase_gate_db;
   double           phase_fixed_gain_db;
