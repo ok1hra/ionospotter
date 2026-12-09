@@ -605,14 +605,15 @@ const Wf = (() => {
     const span = Math.round(w * (left ? 2.16 : 1.08));
     const centre = left ? d.lo_hz - w * 0.04 + span / 2 : (d.lo_hz + d.hi_hz) / 2;
     if (d.rx !== band) {
-      audioOff(true);
-      band = d.rx;
-      opt.band = hello.bands[band].name;
-      shownBand = opt.band;
-      $('#wf-band').value = String(band);
-      opt.span = span; opt.centre = centre;
+      // the band to the skimmer at once, as applyPending does: the JTTY
+      // palette tunes the audio right after this, and an audio= the server
+      // reads while it still holds the old band is out of it — the audio
+      // was stopped there, the page thought it listened, and JTTY decoded
+      // nothing until it was picked again on the same band (Dan, 2026-12-09)
+      opt.span = span;
+      setBand(d.rx, centre);
       bar();
-      reframe(true);
+      send(false);
     } else {
       opt.span = span; opt.centre = centre;
       bar();
@@ -626,10 +627,8 @@ const Wf = (() => {
     const i = hello.bands.findIndex((b) => b.name === p.band);
     opt.span = p.span; opt.centre = p.centre;
     if (i >= 0 && i !== band) {
-      band = i; opt.band = p.band; shownBand = p.band;
-      $('#wf-band').value = String(band);
+      setBand(i, p.centre);                          // the audio stays with its band
       bar();
-      reframe(true);
     } else {
       bar();
       reframe(false);
