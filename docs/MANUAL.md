@@ -4,7 +4,7 @@ As of 2026-12-06 · IonoSpotter 0.11.2
 
 ## Introduction
 
-IonoSpotter is a multi-band spotter without a desktop GUI: a Red Pitaya streams up to 16 receivers, every band runs its own decoders (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR) and the spots go out on one telnet cluster feed. Everything you see and set is in the web page the program serves itself. This manual walks through that page tab by tab. The screenshots were taken from a live station (OK1HRA, JO60, version 0.11.2) decoding real air on 160, 80 and 40 m at night.
+IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux and in more modes than CW: CW, RTTY, JTTY, FT8, FT4, JS8 and WSPR. A Red Pitaya SDR receives up to 16 bands at once, from one antenna or two phased, and the spots go to its own telnet DX cluster feed, the RBN and PSK Reporter. Everything you see and set is in the web page the program serves itself — there is no desktop program. This manual walks through that page tab by tab. The screenshots were taken from a live station (OK1HRA, JO60, version 0.11.2) decoding real air on 160, 80 and 40 m at night.
 
 > [!WARNING]
 > **IonoSpotter is designed for the Red Pitaya STEMlab 122.88-16 SDR (16-bit ADC, 122.88 MHz) only.** Its agent, its own bitstream, the fast receivers, phasing and the S-meter's calibration are built and tested on that board alone. The 14-bit STEMlab 125-14 is not supported. (Support for the 14-bit board waits for the hardware: no 125-14 board is available to test on yet.)
