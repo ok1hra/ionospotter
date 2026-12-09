@@ -372,7 +372,9 @@ const Dxc = (() => {
         const g = s.phase, ga = s.phase_a;
         const v = g != null ? g : ga;
         const cls = v == null || Math.abs(v) < 0.5 ? 'z' : v > 0 ? 'up' : 'dn';
-        return `<td class="c-phase ${cls}" title="${esc(phaseTip(s))}">${v == null ? '–' : sgn(Math.round(v * 10) / 10)}</td>`;
+        // measured over the station's own keying, or only the combiner's
+        // estimate (2026-12-09): an estimate is drawn fainter, slanted
+        return `<td class="c-phase ${cls}${v != null && !s.meas ? ' est' : ''}" title="${esc(phaseTip(s))}">${v == null ? '–' : sgn(Math.round(v * 10) / 10)}</td>`;
       }
       // A|B % (Dan, 2026-12-04): each antenna's part of the station in what
       // phasing sends on — "20|80" = a fifth from A, four fifths from B
@@ -382,11 +384,11 @@ const Dxc = (() => {
         // the combiner did not hold the station (Dan, 2026-12-05): its weight
         // there is the noise's — MRC sends A alone — so no share of the station
         if (s.held === false) {
-          const aOnly = a >= 0.995;
-          return `<td class="c-mix" title="${esc(`the combiner did not hold this station when it was spotted: the channel's weight was the noise's${aOnly ? ` — A (${antA()}) alone` : ''}, not set for the station`)}">${aOnly ? '<span class="mx-a">A</span>' : '–'}</td>`;
+          const aOnly = a >= 0.995, bOnly = a <= 0.005;
+          return `<td class="c-mix" title="${esc(`the combiner did not hold this station when it was spotted: the channel's weight was the noise's${aOnly ? ` — A (${antA()}) alone` : bOnly ? ` — B (${antB()}) alone` : ''}, not set for the station`)}">${aOnly ? '<span class="mx-a">A</span>' : bOnly ? '<span class="mx-b">B</span>' : '–'}</td>`;
         }
         const pa = Math.round(100 * a), pb = 100 - pa;
-        return `<td class="c-mix" title="${esc(`the station in the combination: ${pa} % from A (${antA()}), ${pb} % from B (${antB()})`)}">` +
+        return `<td class="c-mix${s.meas ? '' : ' est'}" title="${esc(`the station's signal in the combination: ${pa} % of it from A (${antA()}), ${pb} % from B (${antB()}) — the two add in voltage; ${s.meas ? 'measured over its own keying, with the weights that were in use then' : 'the combiner\'s estimate (not measured on its keying)'}`)}">` +
           `<span class="mx-a">${pa}</span>|<span class="mx-b">${pb}</span></td>`;
       }
       // A↔B (Dan, 2026-11-27): how the two antennas hear the station — a bar
@@ -398,7 +400,7 @@ const Dxc = (() => {
         const r = s.ab_db, d = s.ab_deg;
         const tip = [r != null ? (Math.abs(r) < 0.5 ? 'both antennas hear it alike' : `${r > 0 ? `B (${antB()})` : `A (${antA()})`} hears it ${Math.abs(r).toFixed(1)} dB stronger`) : 'no level on both antennas yet',
                      d != null ? `its phase on B ${d >= 0 ? `${Math.round(d)}° ahead of` : `${Math.round(-d)}° behind`} A` : 'no phase yet (the station not locked)',
-                     s.meas ? 'measured on the station\'s own keying'
+                     s.meas ? 'measured on the station\'s own keying: its marks against the spaces between them, each antenna in the same moments'
                      : s.held === true ? `the combiner's estimate, the one A|B % follows${s.ab_meter != null ? ` (the meters' longer view: ${Math.abs(s.ab_meter) < 0.5 ? 'alike' : `${s.ab_meter > 0 ? 'B' : 'A'} +${Math.abs(s.ab_meter).toFixed(1)} dB`})` : ''}`
                        : s.held === false ? 'the meters\' estimate (the combiner did not hold the station)' : null].filter(Boolean).join(' · ');
         const w = r == null ? 0 : Math.max(-1, Math.min(1, r / 12)) * 28;
@@ -450,8 +452,8 @@ const Dxc = (() => {
       c === 'phase' ? (phaseSeen()
         ? `<th class="c-phase" title="what combining the two antennas gave the station: its SNR over the better single antenna (+ better, − worse); a phased band's spots only. A cell's tip says which antenna heard it better, whose signal went out and what combined it — A|B % and A↔B show that as columns. A digital mode's message is written here too">${n}</th>`
         : '<th class="c-phase c-msgh" title="what the station sent: a digital mode\'s message (FT8, FT4, JS8, JTTY, WSPR)">message</th>') :
-      c === 'mix' ? `<th class="c-mix" title="where the station came from in the combination: A's (${esc(antA())}) and B's (${esc(antB())}) part of its signal in what phasing sends on, in % — 20|80 = mostly B; a phased band's spots only">${n}</th>` :
-      c === 'ab' ? `<th class="c-ab" title="how the two antennas hear the station: the bar from the middle — left ${esc(antA())} (A) stronger, right ${esc(antB())} (B) stronger, ±12 dB to the end; the sign after it — what combined the station when it was spotted: joined arrows = MRC (the two added), a lobe with a cross = MVDR (added, with a null on what interferes), A or B = that antenna alone, F = a hand-set weight; a phased band's spots only">${n}</th>` :
+      c === 'mix' ? `<th class="c-mix" title="where the station came from in the combination: A's (${esc(antA())}) and B's (${esc(antB())}) part of its signal in what phasing sends on, in % — 20|80 = mostly B. Measured over the station's own keying (the two antennas' signals add in voltage: two that hear it alike give 50|50, one 6 dB better gives 80|20); a fainter, slanted number is the combiner's estimate. A phased band's spots only">${n}</th>` :
+      c === 'ab' ? `<th class="c-ab" title="how the two antennas hear the station — its signal over each antenna's own noise, not the level an S-meter shows: the bar from the middle — left ${esc(antA())} (A) better, right ${esc(antB())} (B) better, ±12 dB to the end; the sign after it — what combined the station when it was spotted: joined arrows = MRC (the two added), a lobe with a cross = MVDR (added, with a null on what interferes), A or B = that antenna alone, F = a hand-set weight; a phased band's spots only">${n}</th>` :
       `<th data-c="${c}" class="c-${c}"><span>${n}</span><button type="button" class="fbtn${active[c] && active[c]() ? ' on' : ''}" title="filter">▾</button></th>`).join('')}</tr>`;
     el.querySelector('tbody').innerHTML = shown.length ? shown.map((s) =>
       `<tr data-call="${esc(s.call)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" data-band="${esc(s.band || '')}" class="${s.age > 900 ? 'old' : ''}${s.call === marked ? ' hi' : ''}${watched(s.call) ? ' watch' : ''}${s.nocq ? ' nocq' : ''}">${cells(s)}</tr>`).join('')

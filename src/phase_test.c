@@ -97,6 +97,10 @@ typedef struct {
   gboolean steered[8], guard[8];
   float   st_ca[8][2], st_cb[8][2];
   SkimPhaseHow how[8], q_how;    /* what each one's weight is; the +1 kHz channel's */
+  /* … and what a spot of it would be told: measured over its last 8 s of
+   * keying and its other marks of the same signature (keyed_ok: there is one) */
+  gboolean keyed_ok[8];
+  SkimCombinerKeyed keyed[8];
   /* a channel with no station (+1 kHz): its weight, the digital modes',
    * and its true noise on A over that on B */
   float   q_ca[2], q_cb[2], qd_ca[2], qd_cb[2];
@@ -390,6 +394,7 @@ static void run(const Scenario *sc, Result *res) {
     res->steered[s] = info.steered;
     res->guard[s] = info.guard;
     res->how[s] = info.how;
+    res->keyed_ok[s] = skim_combiner_keyed(comb, k, 8.0, 0.0, 24.0, &res->keyed[s]);
     memcpy(res->st_ca[s], info.ca, sizeof(info.ca));
     memcpy(res->st_cb[s], info.cb, sizeof(info.cb));
   }
@@ -723,7 +728,11 @@ static double l2_sinr(gboolean layer2) {
         const double complex na = gauss(r, 1.0), nb = gauss(r, 1.0);
         double complex xa = na, xb = nb, st = 0, it = 0;
         if (k == K) {
-          const gboolean down = ((key_t + n) / 12) % 3 != 2;   /* 2/3 key-down */
+          /* keyed as Morse is, a 48 ms dit (25 WPM): dit, dah, dit and a
+           * letter's gap — the combiner takes for the noise only the spaces
+           * that stand clear of a key edge, and a dit's gap is all edge */
+          static const guint8 KEY[10] = { 1, 0, 1, 1, 1, 0, 1, 0, 0, 0 };
+          const gboolean down = KEY[((key_t + n) / 12) % 10];
           st = down ? sqrt(ps) * cexp(I * 0.3 * (key_t + n)) : 0;
           it = gauss(r, pi);
           xa += st + it;
@@ -1331,6 +1340,26 @@ int main(int argc, char **argv) {
                "over B %+.2f", r.sum.meas_n, r.sum.meas_db, r.sum.meas_a_db, r.sum.meas_b_db);
     check(what, r.sum.meas_n == 5 && r.sum.meas_db >= 1.0 && r.sum.meas_a_db >= r.sum.meas_db &&
           r.sum.meas_b_db >= r.sum.meas_db && r.sum.guarded == 0);
+    /* what a spot is told (skim_combiner_keyed): one measurement over the
+     * station's keying for its gain, B − A and each antenna's part. The
+     * parts are of the signal and add in voltage: under MRC SNR_A : SNR_B —
+     * half and half where the antennas hear it alike, 80|20 at 6 dB */
+    gboolean kok = TRUE;
+    for (guint s = 0; s < sc.nst; s++) {
+      const SkimCombinerKeyed *k = &r.keyed[s];
+      const double ab = sc.st[s].b_rel_db;                     /* the noise alike on both */
+      const double share = 1.0 / (1.0 + pow(10.0, ab / 10.0));
+      printf("     station %u: a spot's gain %+.2f dB (true %+.2f), B − A %+.2f dB (true %+.1f), "
+             "A|B %.0f|%.0f (MRC: %.0f|%.0f), %s, %.1f s of marks\n", s, r.keyed_ok[s] ? k->gain_db : NAN,
+             r.g_true[s], r.keyed_ok[s] ? k->ab_db : NAN, ab, r.keyed_ok[s] ? 100 * k->share_a : NAN,
+             r.keyed_ok[s] ? 100 - 100 * k->share_a : NAN, 100 * share, 100 - 100 * share,
+             r.keyed_ok[s] ? skim_phase_how_name(k->how) : "-", r.keyed_ok[s] ? k->mark_s : 0.0);
+      kok = kok && r.keyed_ok[s] && fabs(k->gain_db - r.g_true[s]) <= 1.0 && fabs(k->ab_db - ab) <= 1.0 &&
+            fabs(k->share_a - share) <= 0.06 && k->how == SKIM_PHASE_HOW_MRC && k->mark_s >= 2.0 &&
+            fabs(k->gain_a_db - (k->gain_db + MAX(k->ab_db, 0.0))) <= 1e-6;
+    }
+    check("a spot's numbers over its keying: gain and B − A within 1 dB, A|B % within 6 points of "
+          "SNR_A : SNR_B, and they agree with each other", kok);
     result_free(&r);
   }
 

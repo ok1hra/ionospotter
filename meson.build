@@ -523,6 +523,13 @@ ionospotter_phase_bench = executable('ionospotter-phase-bench',
   dependencies : engine_deps,
   link_with : engine_lib,
 )
+# The truth bench's reader: what phasing really gave each transmission of a
+# replay's SKIM_DUMP_PHASE dump, measured on the samples (docs/PHASING.md).
+ionospotter_phase_truth = executable('ionospotter-phase-truth',
+  ['src/phase_truth_main.c'],
+  include_directories : include_directories('src'),
+  dependencies : [glib_dep, m_dep],
+)
 test('phase-bench', find_program('tests/phase-bench.sh'),
   args : [meson.current_build_dir()],
   depends : [ionospotter_phase_test, ionospotter_phase_bench], timeout : 300)

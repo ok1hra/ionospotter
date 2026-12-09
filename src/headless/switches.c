@@ -70,6 +70,8 @@ static const struct { const char *name; SkimSwitchKind kind; } KNOWN[] = {
   { "SKIM_RBN_MEMO", B },
   { "SKIM_ST_DEBUG", D }, { "SKIM_DLOG_LANE", D }, { "SKIM_DUMP_DIR", D },
   { "SKIM_DUMP_CHAN", D },
+  /* a phased band's samples, weights and marks for ionospotter-phase-truth */
+  { "SKIM_DUMP_PHASE", D },
   /* the RBN feed */
   { "SKIM_FEED_CONFIRM", B }, { "SKIM_GATE_DICT_MIN", B }, { "SKIM_GATE_NEAR", B },
   { "SKIM_GATE_NEAR_DICT", B }, { "SKIM_GATE_HEAD", B }, { "SKIM_GATE_NEAR_TTL", B },
