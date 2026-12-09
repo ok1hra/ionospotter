@@ -42,6 +42,10 @@
   <section id="adm-main" hidden>
     <h2>The server</h2>
     <div id="adm-server" class="adm-kv"></div>
+    <div id="adm-upd" class="adm-upd"></div>
+    <p class="mut small">The server updates itself as a station does (<code>[update]</code>, auto at 03:00 UTC by
+      default), only a signed release. <b>Check now</b> looks for a newer one, <b>Install now</b> puts it in at once
+      (downloaded and checked first) and restarts, <b>Back to</b> puts the earlier version back.</p>
     <h2>Stations kept <span class="mut">each call bound to the key of the installation that first spoke as it</span></h2>
     <div class="wrap"><table class="grid" id="adm-st"></table></div>
     <p class="mut small"><b>release key</b>: the call's next connection binds anew (after a reinstall — the station's

@@ -50,7 +50,7 @@ release_keys=$PUB
 listen=127.0.0.1
 port=$TP
 EOF
-"$SRV" --config "$T/server.ini" --state "$T/srv-state" > "$T/srv.log" 2>&1 &
+SKIM_UPDATE_URL=http://127.0.0.1:9 "$SRV" --config "$T/server.ini" --state "$T/srv-state" > "$T/srv.log" 2>&1 &   # the updater: nowhere
 PIDS+=($!)
 
 cat > "$T/headless.ini" <<EOF
@@ -201,6 +201,29 @@ check "unblocked" $?
 l=$(curl -s -b "$T/jar" "$A/access")
 [[ $l == *'"lines":[['*'/rx/OK1GAT/'* ]]
 check "the visitors' log for the manager" $?
+# the updater's buttons (2026-12-10): the manager only, from its own page; a
+# copy that is no AppImage says why it does not install; Check now looks
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$o" -X POST -d 'action=check' "$A/update")
+[[ $code == 401 ]]
+check "update: without the cookie, sign in ($code)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/jar" -X POST -d 'action=check' "$A/update")
+[[ $code == 403 ]]
+check "update: not from its own page ($code)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/jar" -H "$o" -X POST -d 'action=wipe' "$A/update")
+[[ $code == 400 ]]
+check "update: an unknown action ($code)" $?
+u=$(curl -s -w ' %{http_code}' -b "$T/jar" -H "$o" -X POST -d 'action=install' "$A/update")
+[[ $u == *'"ok":false'*' 409' ]]
+check "update: Install now refused with the reason here ($u)" $?
+u=$(curl -s -b "$T/jar" -H "$o" -X POST -d 'action=check' "$A/update")
+done_=1
+for _ in $(seq 50); do
+  s=$(curl -s -b "$T/jar" "$A/state")
+  [[ $s == *'"busy":false'* && $s == *'"result_at":'[1-9]* ]] && { done_=0; break; }
+  sleep 0.2
+done
+[[ $u == '{"ok":true}' ]] && ((done_ == 0))
+check "update: Check now looked (and its result is in the state)" $?
 
 if ((fails)); then
   echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10

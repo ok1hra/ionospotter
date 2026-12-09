@@ -397,6 +397,12 @@ static char *admin_state(gpointer user) {
 
 static gboolean exec_new;          /* the updater swapped the file: exec it at the end */
 
+/* The manager's Check now / Install now / back to the previous (admin.c). */
+static char *admin_update(const char *action, gpointer user) {
+  Srv *v = user;
+  return v->upd ? skim_hd_updater_action(v->upd, action) : g_strdup("the updater is not running yet");
+}
+
 static void on_update(const char *why, gpointer user) {
   g_message("update: %s — restarting", why);
   exec_new = TRUE;
@@ -623,7 +629,8 @@ int main(int argc, char **argv) {
   {
     char **from = g_key_file_get_string_list(kf, "admin", "from", NULL, NULL);
     const SkimSrvAdminConfig ac = { .state_dir = state, .from = (const char *const *)from, .clients = v.clients,
-                                    .up = v.up, .web = v.web, .state_cb = admin_state, .user = &v };
+                                    .up = v.up, .web = v.web, .state_cb = admin_state,
+                                    .update_cb = admin_update, .user = &v };
     v.admin = skim_srv_admin_new(v.srv, &ac, &e);
     g_strfreev(from);
     if (!v.admin) {

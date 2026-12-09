@@ -62,10 +62,84 @@ function drawServer(v) {
     ['waterfalls watched through it', v.relay_viewers],
     ['telnet clients', v.telnet_clients],
     ['kept since the start', `${v.db_spots} spots, ${v.db_intervals} decoding intervals`],
-    ['update', esc([u.mode, u.latest ? `latest ${u.latest}` : '', u.newer ? 'a newer one waits' : '', u.result,
-      u.why_not ? `this copy only reports: ${u.why_not}` : ''].filter(Boolean).join(' · ') || '–')],
+    ['update', updText(u)],
   ].map(([k, x]) => `<span class="k">${k}</span><span>${x}</span>`).join('');
+  drawUpd(u);
 }
+
+// ---- the updater: what it knows, and the station's three buttons -------------------
+function updText(u) {
+  const hh = String(u.hour_utc ?? 3).padStart(2, '0');
+  return esc([u.mode,
+    u.latest ? `latest ${u.latest}${u.newer ? ' — newer' : ' — up to date'}` : '',
+    u.ready ? `${u.ready} downloaded and checked${u.mode === 'auto' && !u.why_not ? `, goes in at ${hh}:00 UTC` : ''}` : '',
+    u.skip && u.skip === u.latest ? `${u.skip} went back once, not tried again` : '',
+    u.busy ? 'checking…' : u.result,
+    u.why_not ? `this copy only reports: ${u.why_not}` : ''].filter(Boolean).join(' · ') || '–');
+}
+function drawUpd(u) {
+  const box = $('#adm-upd');
+  if (!box) return;
+  const canInstall = !u.why_not && (u.ready || (u.newer && u.latest !== u.skip));
+  const html = `<button type="button" class="small" data-upd="check"${u.busy ? ' disabled' : ''}>Check now</button>` +
+    `<button type="button" class="small primary" data-upd="install"${!u.busy && canInstall ? '' : ' disabled'}` +
+    ` title="${esc(u.ready ? `${u.ready} in place of ${u.version}, then a restart` : 'the newer release downloaded, checked, put in place, then a restart')}">Install now</button>` +
+    (u.prev ? `<button type="button" class="small" data-upd="rollback"${u.busy ? ' disabled' : ''}>Back to ${esc(u.prev)}</button>` : '') +
+    ` <span id="adm-upd-msg" class="mut">${esc(A.updMsg || '')}</span>`;
+  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+  A.upd = u;
+}
+// the server restarts into the new file: wait until it answers again, with its version
+async function updWait(before) {
+  A.updMsg = 'restarting…';
+  if ($('#adm-upd-msg')) $('#adm-upd-msg').textContent = A.updMsg;
+  for (let i = 0; i < 180; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    let s = null;
+    try { s = await api('state'); } catch (e) { continue; }
+    if (s && s.ok && s.server && s.server.version !== before) {
+      A.updMsg = `now ${s.server.version}`;
+      start();
+      return;
+    }
+  }
+  A.updMsg = 'no answer with a new version yet — reload the page';
+  if ($('#adm-upd-msg')) $('#adm-upd-msg').textContent = A.updMsg;
+}
+$('#adm-upd').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-upd]');
+  if (!b || !A.upd) return;
+  const act = b.dataset.upd, u = A.upd;
+  if (act === 'install' && !confirm(`Install ${u.ready || u.latest} and restart the server? The stations reconnect by themselves and send what they kept meanwhile.`)) return;
+  if (act === 'rollback' && !confirm(`Put ${u.prev} back in place of ${u.version} and restart? ${u.version} is then not installed again — the next release is.`)) return;
+  b.disabled = true;
+  const d = await api('update', { action: act });
+  if (!d.ok) { A.updMsg = d.error || 'refused'; drawUpd(u); return; }
+  if (act === 'check') {
+    A.updMsg = '';
+    for (let i = 0; i < 60; i++) {           // until the look is done
+      await new Promise((r) => setTimeout(r, 1000));
+      const s = await api('state');
+      if (!s.server) return;
+      drawServer(s.server);
+      if (!s.server.update || !s.server.update.busy) return;
+    }
+    return;
+  }
+  if (act === 'rollback') { await updWait(u.version); return; }
+  // install: at once when staged, else after the download and its checks
+  A.updMsg = u.ready ? '' : 'downloading and checking…';
+  drawUpd(u);
+  for (let i = 0; i < 600; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    let s = null;
+    try { s = await api('state'); } catch (err) { await updWait(u.version); return; }
+    if (!s || !s.ok || !s.server) { await updWait(u.version); return; }
+    const n = s.server.update || {};
+    if (n.installed_at !== u.installed_at || s.server.version !== u.version) { await updWait(u.version); return; }
+    if (!n.busy) { A.updMsg = ''; drawServer(s.server); return; }   // landed without an install: its result says why
+  }
+});
 
 async function loadClients() {
   const d = await api('clients');

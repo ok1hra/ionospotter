@@ -20,7 +20,9 @@
  * online) — release a call's key (its next connection binds anew), block
  * or unblock it (a block drops it at once), drop a station now; read the
  * visitors' log (a day's last lines); the server's state; change the
- * password.
+ * password; the updater's Check now / Install now / back to the previous
+ * (POST /api/admin/update action=check|install|rollback — 2026-12-10, Dan:
+ * the station's Settings → Updates buttons, here too).
  *
  * Threading: the server's main loop.
  *
@@ -37,6 +39,9 @@ typedef struct _SkimSrvAdmin SkimSrvAdmin;
 
 /* The server's state for the manager (JSON object, owned). */
 typedef char *(*SkimSrvAdminState)(gpointer user);
+/* The updater asked to act (check | install | rollback): NULL = started or
+ * done, else why not (owned). */
+typedef char *(*SkimSrvAdminUpdate)(const char *action, gpointer user);
 
 typedef struct {
   const char *state_dir;
@@ -45,6 +50,7 @@ typedef struct {
   SkimSrvUp *up;
   SkimSrvWeb *web;
   SkimSrvAdminState state_cb;
+  SkimSrvAdminUpdate update_cb;   /* NULL: no updater (the buttons say so) */
   gpointer user;
 } SkimSrvAdminConfig;
 

@@ -118,7 +118,8 @@ As root:
 station's updater (`update.c`, `program = "ionospotter-server"`): the same
 release's `ionospotter-server-X.Y.Z-x86_64.AppImage`, its digest and its
 minisign signature checked, `--version` and `--check-config` run before the
-swap, back to `.prev` after three crashes. `tools/sign-release.sh` signs
+swap, back to `.prev` after three crashes; the manager's page has its
+buttons (below). `tools/sign-release.sh` signs
 both AppImages of a release with one key and one password. CI
 (`build.yml`) smoke-tests it in clean debian:12 and debian:13
 (`packaging/appimage/smoke-server.sh`).
@@ -293,7 +294,10 @@ ssh -L 8090:127.0.0.1:8090 the-server
 ```
 
 What a manager does there: the server's state (version, stations online,
-waterfalls watched, telnet clients, what spots.db holds, the updater); the
+waterfalls watched, telnet clients, what spots.db holds, the updater — with
+the station's **Check now**, **Install now** and **Back to …**: `POST
+/api/admin/update action=check|install|rollback`, `skim_hd_updater_action`,
+2026-12-10, Dan); the
 stations kept — call, key fingerprint, first seen, online or not — with
 **release key** (the call's next connection binds anew: a reinstall),
 **block** / **unblock** (a block drops it at once, the station shows

@@ -301,6 +301,25 @@ static void post_client(SkimSrvAdmin *a, SoupServerMessage *msg, const char *pat
   reply(a, msg, path, 200, g_strdup_printf("{\"ok\":%s}", ok ? "true" : "false"));
 }
 
+/* the updater: check, install (a staged version at once, else after its
+ * download and checks), rollback — then the process restarts by itself */
+static void post_update(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path, const char *addr, GHashTable *f) {
+  const char *act = f ? g_hash_table_lookup(f, "action") : NULL;
+  if (!act || (strcmp(act, "check") != 0 && strcmp(act, "install") != 0 && strcmp(act, "rollback") != 0)) {
+    reply_err(a, msg, path, 400, "action=check|install|rollback");
+    return;
+  }
+  if (!a->cfg.update_cb) { reply_err(a, msg, path, 409, "no updater here"); return; }
+  char *why = a->cfg.update_cb(act, a->cfg.user);
+  g_message("admin: update %s from %s%s%s", act, addr, why ? " — " : "", why ? why : "");
+  if (why) {
+    reply_err(a, msg, path, 409, why);
+    g_free(why);
+    return;
+  }
+  reply(a, msg, path, 200, g_strdup("{\"ok\":true}"));
+}
+
 static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
   SkimSrvAdmin *a = user;
   (void)srv;
@@ -331,6 +350,10 @@ static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, 
   } else if (post && strcmp(path, "/api/admin/client") == 0) {
     GHashTable *f = form(msg);
     post_client(a, msg, path, addr, f);
+    if (f) { g_hash_table_unref(f); }
+  } else if (post && strcmp(path, "/api/admin/update") == 0) {
+    GHashTable *f = form(msg);
+    post_update(a, msg, path, addr, f);
     if (f) { g_hash_table_unref(f); }
   } else if (!post && strcmp(path, "/api/admin/clients") == 0) {
     get_clients(a, msg, path);

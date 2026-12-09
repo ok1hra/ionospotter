@@ -53,5 +53,6 @@
 .adm-form label { display: grid; gap: 4px; }
 .adm-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; font-size: 14px; }
 .adm-kv .k { color: var(--mut); }
+.adm-upd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 .adm td button { margin-left: 4px; }
 .adm-pw { margin-top: 24px; }
