@@ -196,6 +196,22 @@ here; what was done and why is in git.
   Skimmer on the same stations. `skim_callev_set_callers` adds the callers it
   sees ("<call> 5NN", "R <call>", a bare call answering another voice;
   SkimCallevSpot.caller) for the pipeline's `heard_cb` only.
+- **How sure of a call** (2026-12-09, Dan): the evidence extractor's spots
+  carry `p` (the call's group posterior) and `pcal` (the calibrated P) +
+  `reads` (`SkimCallevSpot`) — into the callev trace / [datalog], analysis.db
+  `spot_ctx` (`p_call`, `pcal`, `reads`, ALTER TABLE on an old file),
+  `ionospotter-callev-replay --p`; `SKIM_CALLEV_GROUPS=1` every group update;
+  `tools/callev-cal.py` against RBN. Measured (EXTRACTOR.md "How sure"):
+  pcal is calibrated for MASTER.SCP calls (where it gates), not for others
+  (contest-fitted, caps ~0.8), and NOT a spot's certainty — 268 of 270
+  spots of the gate's band-hours were real whatever pcal said; not on the
+  page until a spot-level fit on weeks of analysis.db.
+- **Disk** (2026-12-09, Dan; `src/headless/diskuse.c`, gate `diskuse`):
+  every 10 min a walk of the state dir, db dir, [archive], [record],
+  [datalog] (each once; st_blocks) → `<state>/disk-hist.tsv` (14 d whole,
+  then hourly, 2 y); stats.json `disk` for the LAN and the manager only
+  (appended in `web_stats` after the public cut; categories, no paths) →
+  Statistics' Disk card under CPU, free space on the right.
 - **Stations heard not calling** (2026-12-02, Dan; CW): the pipeline's
   `skim_pipeline_set_heard_cb` — the text path's records with cq FALSE that
   pass the RBN gate but for the CQ, the evidence extractor's callers — go to
@@ -746,7 +762,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 67 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 68 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

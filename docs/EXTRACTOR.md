@@ -160,6 +160,46 @@ busy. The `callev` gate's fixtures were regenerated (20 m CQWW: two calls a turn
 Still missed there (40): v4 never read the call (EC1EE, HA3GU, T5ZZ…), calls read once or twice only, and a
 QSO's stations that never called CQ while we listened.
 
+## How sure (p, pcal; 2026-12-09)
+
+Dan asked whether a decoder knows, as a number 0–100 %, how sure it is that a call is right. Here it does,
+twice: **p**, the call's share of its voice group's posterior (the candidates' summed free-ends CTC over every
+reading, against "each read its own string"), and **pcal**, the logistic of "How it decides" step 2 (MASTER.SCP,
+the margin over the runner-up, ln reads) fitted against RBN on the CQWW dev band-hours. Every spot carries both
+since 2026-12-09 (`SkimCallevSpot` p, pcal, reads — of the spotted call itself, with its own margin where it is
+not its group's best; NAN where no group holds it): the pipeline's trace (`SKIM_CALLEV_TRACE`, [datalog]'s
+callev file), analysis.db's `spot_ctx` (`p_call`, `pcal`, `reads`), `ionospotter-callev-replay --p`.
+`SKIM_CALLEV_GROUPS=1` prints every group update (`grp <t1> <Hz> <id> <token> <best> <p> <pcal> <reads>
+<margin> <scp>`) — the bench's input. Nothing it decides changed (gate `callev` and golden byte for byte).
+
+Checked with `tools/callev-cal.py` against RBN's raw archive of the day, on the gate's two band-hours. The
+truth: **day** = RBN spotted the exact call that UTC day (any band), **bust** = not that, but a call within
+two edits on the band within 0.5 kHz and 10 min, **unknown** = neither (a caller RBN never hears — RBN only
+spots CQs — or junk; the truth cannot tell). A busted call that is another real call counts as right: so
+does the referee.
+
+| | 40 m off a contest (12-03, 150 min) | 20 m CQWW (11-28 19Z) |
+|---|---|---|
+| spots, RBN-confirmed that day | 87 of 89 | 181 of 181 |
+| … their pcal | 0.12–1.0 (21 in 0.6–0.7, all right) | 0.09–1.0 (ECE 0.07) |
+| group updates, MASTER.SCP calls (decided ones) | ECE 0.016: 0.99+ → 95 % day, 0 busts | ECE 0.08: 0.65 → 83 %, 0.75 → 94 %, 0.85+ → 98 % |
+| group updates, other calls | ECE 0.34: 0.5–0.6 → 22 % day (69 % unknown), 0.6–0.8 → 77–89 % | — |
+
+What it says:
+
+- **pcal is calibrated where it decides** — a MASTER.SCP call's group, the only place it is a gate (a call
+  read once). There it reads true off a contest too.
+- **Not for a call MASTER.SCP does not know.** The contest's fit caps it at ~0.8 however often it was read
+  (CQWW: a non-SCP call ≤ 51 % right even repeated) and gives a call read once with one candidate 0.53 (the
+  margin of a lone candidate is 30 by convention). Off a contest a repeated non-SCP call was right 77–89 %
+  of the time (a rare DXCC, a new call), a one-read lone one 22 %.
+- **Not as a spot's certainty.** A spot has passed the role rules and the turns (owner evidence, the runner,
+  the look-alikes) — what pcal does not see: of 270 spots, 268 were real calls (99 %), whatever pcal said.
+  Showing pcal on a spot as "70 % sure" would mislead. A spot-level number needs its own fit (P(right | pcal,
+  MASTER.SCP, reads, the band's quietness, the rule that let it out)) on many off-contest band-hours with a
+  better truth than "RBN heard it that day" — now that analysis.db keeps p, pcal and reads with every spot,
+  weeks of [db] analysis give the data.
+
 ## Rejected
 - A quiet band's "DE <call>" as the sender's own, whoever it worked (2026-12-04): a station answering a CQ
   says "ON5UK DE OZ7AEI" — held 3.5 → 11.4 % on the recording. Who calls whom (above) decides it.
@@ -239,6 +279,8 @@ balanced 25.9 %; held 22.5 / 27.9 / 2.4 %; busts 1 / 2 / 0 — the same picture 
 - `SKIM_EXTRACT=current|fast|balanced|strict` overrides the config (replays, the bench).
 - Gate `callev`: synthetic scenes, and with `/var/tmp/skimmer-iq/callev/<hour>/` real band-hours byte for byte
   (CQWW 20 m 2026-11-28 19Z; 40 m off a contest 2026-12-03 18:23Z, 2.5 h).
+- `ionospotter-callev-replay --p` adds each spot's `p`, `pcal`, `reads`; `SKIM_CALLEV_GROUPS=1` prints every
+  group update, `tools/callev-cal.py RBN.zip BAND SPOTS.p GRP.txt` judges both against RBN ("How sure").
 - `SKIM_CALLEV_WHY=1` (stderr): every turn (`turn <t> <Hz> v<voice> <kinds> | <tokens>`) and every call heard
   but not spotted with its rule (`why <t> <call> own|busy|dom|once|unknown|best-nodict|near|runner|glued …`;
   `unknown <reads> <P×100>`); `qtau <turns> <named×1000 + P×100>` = let out on a quiet band's lower proof.

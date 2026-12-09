@@ -113,7 +113,8 @@ context, never tear a row.
 ```
 spot_ctx(spot_id = spots.id, t, engine_id, extractor_id (dict kinds 4, 5),
          score, gate_p, hearings, reports, cq, addressed,
-         snr2_db, snr2_a_db, snr2_b_db, ab_deg, ab_meter_db, phase_meter_db)
+         snr2_db, snr2_a_db, snr2_b_db, ab_deg, ab_meter_db, phase_meter_db,
+         p_call, pcal, reads)
 sessions(id, t_start, t_end, version, host)
 config(id, t, session_id, origin start|live, sha256, z (zlib), diff)
 events(id, t ms, session_id, band, kind, json)
@@ -126,7 +127,10 @@ candidates(id, t ms, session_id, call, band, mode, freq, why, a, b)
   the learned gate's p, its engine and extractor to the feed's tap through
   `skim_pipeline_spot_ctx()` (a thread-local, set around the feed call in
   `rbn_sink_fwd`: no line changes — golden byte-identical); heard_cb passes
-  its own. REAL columns rounded to 0.01.
+  its own. REAL columns rounded to 0.01. `p_call`, `pcal`, `reads` (2026-12-09)
+  = the evidence extractor's certainty of the call (callev.h; EXTRACTOR.md "How
+  sure"), to 1e-4, NULL for the text extractor's spots; an analysis.db of
+  before gets the three columns at open (ALTER TABLE).
 - **config**: the whole headless.ini at each start and each live save
   (`[phase.<band>]` from the waterfall), kept only when its sha256 differs
   from the last one kept; `diff` = "group.key: before → now" a line (by

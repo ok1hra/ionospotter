@@ -276,6 +276,9 @@
       <p class="sub mut" id="cpu-sub">CPU in % of one core (left), what the CW and RTTY decoders take of it; IQ frames lost on the wire, % in the worst minute of each bucket (right); below, the hottest CPU sensor in the hottest minute of each bucket</p>
       <div id="cpu-load"><div class="legend" id="legend-cpu"></div><div class="chart" id="chart-cpu"></div></div>
       <div class="legend" id="legend-temp"></div><div class="chart" id="chart-temp"></div></div>
+    <div class="chart-card" id="card-disk" hidden><h2>Disk</h2>
+      <p class="sub mut" id="disk-sub">what IonoSpotter's own data takes on the disk, stacked (left); the space left on the disk that holds its state (right) — measured every 10 minutes, only at home</p>
+      <div class="legend" id="legend-disk"></div><div class="chart" id="chart-disk"></div></div>
     <div class="chart-card" id="card-loss" hidden><h2>What the decoders let go</h2>
       <p class="sub mut">when the machine was behind: IQ blocks the CW/RTTY decoders dropped, FT8/FT4 cycles and JS8 periods skipped, the Red Pitaya's FIFO overflows (stacked, left); the FT8/JS8/WSPR front ends' IQ dropped, % in the worst minute (right). Shown while the range has any</p>
       <div class="legend" id="legend-loss"></div><div class="chart" id="chart-loss"></div></div>

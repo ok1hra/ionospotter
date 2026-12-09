@@ -48,7 +48,8 @@ static const char SCHEMA_A[] =
   "CREATE TABLE IF NOT EXISTS a.spot_ctx(spot_id INTEGER PRIMARY KEY, t INTEGER NOT NULL,"
   " engine_id INTEGER NOT NULL, extractor_id INTEGER NOT NULL, score REAL, gate_p REAL,"
   " hearings INTEGER, reports INTEGER, cq INTEGER, addressed INTEGER, snr2_db REAL,"
-  " snr2_a_db REAL, snr2_b_db REAL, ab_deg REAL, ab_meter_db REAL, phase_meter_db REAL) STRICT;"
+  " snr2_a_db REAL, snr2_b_db REAL, ab_deg REAL, ab_meter_db REAL, phase_meter_db REAL,"
+  " p_call REAL, pcal REAL, reads INTEGER) STRICT;"
   "CREATE INDEX IF NOT EXISTS a.spot_ctx_t ON spot_ctx(t);"
   "CREATE TABLE IF NOT EXISTS a.sessions(id INTEGER PRIMARY KEY, t_start INTEGER NOT NULL,"
   " t_end INTEGER, version TEXT NOT NULL, host TEXT NOT NULL) STRICT;"
@@ -234,8 +235,22 @@ static gboolean conn_attach(Conn *c, const char *apath, GError **error) {
     g_propagate_prefixed_error(error, e, "%s: ", apath);
     return FALSE;
   }
+  /* an analysis.db of before 2026-12-09: the evidence extractor's p, pcal
+   * and reads (callev.h) as new columns at the end */
+  gboolean has_pcal = FALSE;
+  if (sqlite3_prepare_v2(c->db, "SELECT 1 FROM pragma_table_info('spot_ctx', 'a') WHERE name='pcal'", -1, &st,
+                         NULL) == SQLITE_OK) {
+    has_pcal = sqlite3_step(st) == SQLITE_ROW;
+  }
+  sqlite3_finalize(st);
+  if (!has_pcal && !exec(c->db, "ALTER TABLE a.spot_ctx ADD COLUMN p_call REAL;"
+                                "ALTER TABLE a.spot_ctx ADD COLUMN pcal REAL;"
+                                "ALTER TABLE a.spot_ctx ADD COLUMN reads INTEGER;", &e)) {
+    g_propagate_prefixed_error(error, e, "%s: ", apath);
+    return FALSE;
+  }
   struct { sqlite3_stmt **st; const char *sql; } P[] = {
-    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
+    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
     { &c->ins_event, "INSERT INTO a.events(t,session_id,band,kind,json) VALUES(?,?,?,?,?)" },
     { &c->ins_state, "INSERT OR REPLACE INTO a.phase_state VALUES(?,?,?,?)" },
     { &c->ins_cand,  "INSERT INTO a.candidates(t,session_id,call,band,mode,freq,why,a,b) VALUES(?,?,?,?,?,?,?,?,?)" },
@@ -441,6 +456,12 @@ static int put(Conn *c, const SkimHdSpot *s, const char *band, const SkimHdSpotC
       if (isfinite(m[k])) { sqlite3_bind_double(x, 11 + k, round(m[k] * 100.0) / 100.0); }
       else { sqlite3_bind_null(x, 11 + k); }
     }
+    const double q[] = { ctx->call_p, ctx->call_pcal };   /* the evidence extractor's only */
+    for (guint k = 0; k < 2; k++) {
+      if (isfinite(q[k])) { sqlite3_bind_double(x, 17 + k, round(q[k] * 1e4) / 1e4); }
+      else { sqlite3_bind_null(x, 17 + k); }
+    }
+    if (ctx->call_reads) { sqlite3_bind_int(x, 19, (int)ctx->call_reads); } else { sqlite3_bind_null(x, 19); }
     rc = sqlite3_step(x);
     sqlite3_reset(x);
     if (rc != SQLITE_DONE) { return -1; }

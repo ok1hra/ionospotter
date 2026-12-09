@@ -86,6 +86,7 @@ head -c 15139839 /dev/zero > "$T/bad/$C/model.onnx"
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
 export SKIM_DISCOVERY_PORT=$((30000 + RANDOM % 5000))   # never the LAN's instances
+export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
 "$HL" --config "$T/headless.ini" > "$T/log" 2>&1 &
 PID=$!
@@ -249,6 +250,9 @@ stj=$(curl -s "http://127.0.0.1:$HTTP/stats.json?hours=6")
 # (rtty: null until a minute with RTTY was recorded, and then never on 20m)
 [[ $(python3 -c "import json,sys; d=json.loads(sys.argv[1]); r=d['rtty']; print(d['bands'], d['n'], d['step_min'], r is None or all(v is None for v in r['spots']['20m']), len(d['cw']['spots']['20m']), sorted(d['global']), d['ft8'] is None or len(d['ft8']['active']['40m']), 'js8' in d and (d['js8'] is None or len(d['js8']['active']['40m'])))" "$stj" 2>&1) == "['20m', '40m'] 360 1 True 360 ['clients', 'cpu', 'cpu_cw', 'cpu_helpers', 'cpu_rtty', 'cpu_temp', 'digi_drop', 'digi_drop_mean', 'ft8_cycles', 'ft8_skip', 'js8_periods', 'js8_skip', 'lost', 'lost_mean', 'pipe_blocks', 'pipe_drop', 'radio', 'rp_boot', 'rp_clip1', 'rp_clip2', 'rp_load', 'rp_mbps_a', 'rp_mbps_b', 'rp_ovf', 'rp_peak1', 'rp_peak2', 'rp_pkts', 'rp_temp', 'streaming', 'v4_late', 'v4_late_mean'] "*" "* ]]
 check "web: stats.json (6 h, both bands, the global series, the helpers' CPU, FT8, JS8, the losses)" $?
+# the disk its data takes (diskuse.c): to the LAN in stats.json, on the same buckets
+[[ $(python3 -c "import json,sys; d=json.loads(sys.argv[1]); k=d['disk']; print(k['cats'], len(k['db']) == d['n'], k['now']['db'] > 0, 0 <= k['now']['free'] <= k['now']['total'])" "$stj" 2>&1) == "['db', 'analysis', 'archive', 'record', 'datalog', 'stats', 'other'] True True True" ]]
+check "web: stats.json's disk (the categories, the buckets, the spot database counted, free of total)" $?
 # the header's CPU is the process and its helper programs (v0.11.2): the helpers' part over the last half minute
 hc=$(curl -s "http://127.0.0.1:$HTTP/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); h=d['cpu_helpers_pct']; print(h is not None and 0 <= h < 100 * d['cpus'] and d['cpu_pct'] >= 0, h)")
 [[ $hc == "True "* ]]; check "status.json: the helper programs' CPU beside the process's ($hc)" $?

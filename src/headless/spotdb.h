@@ -91,6 +91,8 @@ typedef struct {
 typedef struct {
   char     engine[16], extractor[16];
   double   score, gate_p, snr2_db, snr2_a_db, snr2_b_db, ab_deg, ab_meter_db, phase_meter_db;
+  double   call_p, call_pcal;           /* the evidence extractor's (callev.h); NAN elsewhere */
+  guint    call_reads;                  /* … its group's readings, 0 = none   */
   guint    hearings, reports;
   gboolean cq, addressed;
 } SkimHdSpotCtx;

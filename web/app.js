@@ -1873,7 +1873,8 @@ function renderStats() {
   $('#card-cpu').hidden = !g.cpu && !g.cpu_temp;
   if (g.cpu || g.cpu_temp) renderCpu(d, x, g);
   renderRp(x, g);
-  ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp'].forEach((id) => loading(id, false));
+  renderDisk(x, d.disk);
+  ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
 // the CPU card: the decoders' share stacked under the total, IQ lost, and
@@ -1936,6 +1937,47 @@ function renderLoad(x, g) {
   Charts.area($('#chart-cpu'), x, layers, all, (v) => `${fmt(v)} %`, 'CPU, all, % of a core',
     g.lost ? { name: 'IQ lost, worst minute', values: g.lost, color: lostColor,
       fmtV: (v) => `${fmt(v, 3)} %`, fmtTick: (v) => `${+v.toPrecision(2)} %` } : undefined);
+}
+// the disk IonoSpotter's data takes (diskuse.c; Dan, 2026-12-09): stats.json
+// carries it to the LAN and the manager only — a visitor from outside never
+// gets "disk", the card stays hidden
+const DISK_CATS = [
+  ['record', 'IQ recordings'], ['datalog', 'data for development'], ['db', 'spot database'],
+  ['analysis', 'analysis database'], ['archive', 'spot archive'], ['stats', 'statistics and histories'],
+  ['other', 'the rest of its state (spot log, lists, VOACAP …)'],
+];
+function renderDisk(x, k) {
+  $('#card-disk').hidden = !k;
+  if (!k) return;
+  const cats = DISK_CATS.filter(([c]) => k[c] && (k[c].some((v) => v) || (k.now && k.now[c])));
+  const tot = x.t.map((_, i) => (cats.some(([c]) => k[c][i] == null) ? null : cats.reduce((a, [c]) => a + k[c][i], 0)));
+  const nowAll = k.now ? cats.reduce((a, [c]) => a + (k.now[c] || 0), 0) : 0;
+  const top = Math.max(nowAll, ...tot.filter((v) => v != null));
+  const [div, unit] = top >= 1e12 ? [1e12, 'TB'] : top >= 1e9 ? [1e9, 'GB'] : [1e6, 'MB'];
+  const dec = (v) => (v < 10 ? 2 : v < 100 ? 1 : 0);
+  const fv = (v) => `${fmt(v, dec(v))} ${unit}`;
+  $('#disk-sub').textContent = `what IonoSpotter's own data takes on the disk, stacked, in ${unit} (left); the space ` +
+    'left on the disk that holds its state, in GB (right) — measured every 10 minutes, shown only at home';
+  const gb = (b) => (b >= 1e12 ? `${fmt(b / 1e12, 2)} TB` : b >= 1e9 ? `${fmt(b / 1e9, b < 1e10 ? 2 : 1)} GB` : `${fmt(b / 1e6, 0)} MB`);
+  const layers = cats.map(([c, name], i) => ({
+    name, color: Charts.seriesColor(i), values: k[c].map((v) => (v == null ? null : v / div)) }));
+  const free = (k.free || []).map((v) => (v == null ? null : v / 1e9));
+  const right = Charts.seriesColor(7);
+  const n = k.now;
+  // the file systems now: where each category lies, when they are not all on one
+  const fsNote = n && n.fs && n.fs.length > 1
+    ? ' · ' + n.fs.map((f) => `${f.cats.map((c) => (DISK_CATS.find(([d]) => d === c) || [c, c])[1]).join(', ')}: ` +
+      `${gb(f.free)} free of ${gb(f.total)}`).join(' · ') : '';
+  $('#legend-disk').innerHTML = layers.map((l, i) => `<span><i style="background:${l.color}"></i>${esc(l.name)}` +
+      (n ? ` <span class="mut">${gb(n[cats[i][0]] || 0)}</span>` : '') + '</span>').join('') +
+    `<span><i class="line"></i>all${n ? ` <b>${gb(nowAll)}</b>` : ''}</span>` +
+    `<span><i class="line" style="border-color:${right};opacity:1"></i>free on the disk (right)` +
+    (n && n.total ? ` <b>${gb(n.free)}</b> of ${gb(n.total)} (${fmt((100 * n.free) / n.total)} %)` : '') + '</span>' +
+    (fsNote ? `<span class="mut">${esc(fsNote.slice(3))}</span>` : '');
+  Charts.area($('#chart-disk'), x, layers.length ? layers : [{ name: '', color: 'transparent', values: x.t.map(() => 0) }],
+    tot.map((v) => (v == null ? null : v / div)), fv, `IonoSpotter's data, all, ${unit}`,
+    { name: 'free on the disk', values: free, color: right, fmtV: (v) => `${fmt(v, dec(v))} GB`,
+      fmtTick: (v) => `${+v.toPrecision(3)} GB` });
 }
 function renderTemp(x, g) {
   // the CPU temperature: the hottest minute of each bucket (from v0.8.2 on);
@@ -2549,7 +2591,7 @@ tabs.stats = {
     if (!force && stats.data && !stats.sited && status) renderStats();
     // history moves by the minute: refetch at most every 30 s
     if (!force && (stats.end || Date.now() - stats.at < 30000)) return;   // a past window stays
-    ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp'].forEach((id) => $(id).classList.add('loading'));
+    ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-disk'].forEach((id) => $(id).classList.add('loading'));
     stats.at = Date.now();                     // a failed load is tried again in 30 s, not at every status
     try {
       stats.data = await stGet(`stats.json?hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);

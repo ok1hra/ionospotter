@@ -95,6 +95,14 @@ typedef struct {
   double snr_db;                       /* SNR in 500 Hz (the word's window,
                                         * wsnr), else its level over its floor */
   double wpm;
+  /* How sure the extractor is of this call (2026-12-09, Dan): p = its share
+   * of its voice's group posterior (the candidates' summed free-ends CTC over
+   * every reading, against "each read its own string"), pcal = the
+   * calibrated P that it is right (the logistic over MASTER.SCP, the margin
+   * over the group's runner-up, ln reads; docs/EXTRACTOR.md, "How sure"),
+   * reads = the group's readings. NAN / 0 where no group holds the call. */
+  double p, pcal;
+  guint  reads;
   gboolean caller;                     /* a station heard NOT calling: a caller
                                         * the frequency's owner worked ("<call>
                                         * 5NN", "R <call>") or a bare call

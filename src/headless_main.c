@@ -68,6 +68,7 @@
 #include "headless/spotdb.h"
 #include "headless/dbq.h"
 #include "headless/datalog.h"
+#include "headless/diskuse.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
 #include "headless/deepcw_model.h"
@@ -329,6 +330,7 @@ typedef struct {
   guint           ticks;
 
   SkimStats *stats;            /* the 7-day history (stats.h)                 */
+  SkimHdDisk *disk;            /* its data's disk use over time (diskuse.h)   */
   SkimHdGovernor *gov;         /* adaptive RTTY: what pauses on its own       */
   guint32         bands_used;  /* bands_in_use() as last handed to the source  */
   SkimHdGovernor *gov_fpga;    /* [thermal] fpga_limit_c: the same guard on the
@@ -3468,7 +3470,21 @@ static char *web_stats(GHashTable *q, SkimHdWebWho who, guint *st, const char **
     c_body = skim_stats_json(h->stats, end, hours, step);
     c_end = end; c_hours = hours; c_step = step; c_at = now;
   }
-  return who == SKIM_HD_WEB_PUBLIC ? stats_public(c_body) : g_strdup(c_body);
+  if (who == SKIM_HD_WEB_PUBLIC) { return stats_public(c_body); }
+  /* the LAN and the manager: the disk IonoSpotter's data takes, on the same
+   * buckets (diskuse.h; never to a visitor from outside — Dan, 2026-12-09) */
+  gint64 now_s = 0, t0 = 0;
+  guint step_min = 0, n = 0;
+  const gsize len = strlen(c_body);
+  if (h->disk && len > 1 && c_body[len - 1] == '}' &&
+      sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u",
+             &now_s, &t0, &step_min, &n) == 4) {
+    GString *o = g_string_new_len(c_body, (gssize)len - 1);
+    skim_hd_disk_json(h->disk, o, t0, step_min * 60, n);
+    g_string_append_c(o, '}');
+    return g_string_free(o, FALSE);
+  }
+  return g_strdup(c_body);
 }
 
 /* ---- settings (POST from settings_from only — web.c checks) ---------------------- */
@@ -4589,6 +4605,8 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
     const SkimPipelineSpotCtx *pc = skim_pipeline_spot_ctx();
     const SkimStation *st = pc ? pc->st : spot_station;
     SkimHdSpotCtx cx = { .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
+                         .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
+                         .call_reads = pc ? pc->call_reads : 0,
                          .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
                          .phase_meter_db = NAN };
     const gboolean known = pc || spot_station;
@@ -6142,6 +6160,18 @@ int main(int argc, char **argv) {
   g_message("stats: %s (a record a minute for 7 days, per 15 min for 90 days, per hour for "
             "2 years)", stats_path);
   g_free(stats_path);
+  {                                              /* the disk its data takes (diskuse.h) */
+    char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    char *ddir = c->db_dir ? g_strdup(c->db_dir) : g_build_filename(sdir, "db", NULL);
+    const char *dfs = g_getenv("SKIM_DISK_FIRST_S");   /* the gates': sooner than a minute */
+    const SkimHdDiskConfig dc = {
+      .state_dir = sdir, .db_dir = ddir, .archive_dir = c->archive_dir, .record_dir = c->rec_dir,
+      .datalog_dir = c->datalog_dir, .first_s = dfs ? (guint)g_ascii_strtoull(dfs, NULL, 10) : 60,
+    };
+    h->disk = skim_hd_disk_new(&dc);
+    g_free(ddir);
+    g_free(sdir);
+  }
   {                                              /* each band's conditions (prop.h) */
     double centres[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) { centres[i] = h->band[i].centre_hz; }
@@ -6725,6 +6755,7 @@ int main(int argc, char **argv) {
       g_clear_pointer(&bcs[w]->cb, g_free);
     }
   }
+  g_clear_pointer(&h->disk, skim_hd_disk_free);
   g_clear_pointer(&h->stats, skim_stats_free);  /* saves                       */
   g_clear_pointer(&h->gov, skim_hd_governor_free);
   g_clear_pointer(&h->gov_fpga, skim_hd_governor_free);

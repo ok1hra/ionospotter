@@ -304,6 +304,10 @@ typedef struct {
   const char        *engine;
   const char        *extractor;
   const char        *band;
+  /* the evidence extractor's certainty of the call (SkimCallevSpot p, pcal,
+   * reads); NAN / 0 for the text extractor's spots */
+  double             call_p, call_pcal;
+  guint              call_reads;
 } SkimPipelineSpotCtx;
 const SkimPipelineSpotCtx *skim_pipeline_spot_ctx(void);
 /* The extractor in use: a preset's name ("balanced" …) or "text". */

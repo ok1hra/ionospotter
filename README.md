@@ -192,7 +192,7 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 | --- | --- |
 | **Status** | An azimuthal map of the spots (grayline, heat map, VOACAP prediction), the bands with each mode's spots and a heat map of the continents heard, the DX cluster with watched calls, the spot search, the engine's details |
 | **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY) and, on a phased band, each antenna alone and the phasing panel |
-| **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
+| **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
 | **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System — and the setup guide |
 | **Log** | The program's log and the visitors' sign-ins (manager only) |
 | **About** | The authors and the decoders it runs on ([Credits](#credits)) |
@@ -1077,7 +1077,8 @@ what the decoders saw and decided, every line written at once —
 then status.json once a minute), `words-cw.wtap` / `words-rtty.wtap` (every
 CW v4 and DeepRTTY word as the evidence extractor gets it) with
 `words-<band>.map` (which words each band took), `callev-<band>.jsonl` (the
-extractor's decisions), `tap-<band>.log` (the text extractors' input,
+extractor's decisions, each spot with how sure it is of the call: `p`, the
+calibrated `pcal` and `reads` — docs/EXTRACTOR.md "How sure"), `tap-<band>.log` (the text extractors' input,
 `ionospotter-tap-replay`), `decodes-<band>.log`, `spots-YYYYMMDD.tsv` (every
 spot, ms; on a phased band its last columns: antenna B over A in dB as the
 combiner measured it on the station, `held` — 0 not held, 1 held, 2 held and
@@ -1094,7 +1095,8 @@ the hand-set channels) and a `digi` line for every FT8/FT4 cycle under
 roughly 20–60 MB a day a band. `what=` picks some
 (meta, words, trace, tap, decodes, spots, rbn, phase); `rbn=` other feeds
 (`telnet.reversebeacon.net:7001` is the RBN's FT8). Nothing is deleted —
-the words take a few GB a day on busy bands. To replay one band's
+the words take a few GB a day on busy bands (Statistics → *Disk* shows what
+it and the rest of IonoSpotter's data take). To replay one band's
 extractor: `words-cw.wtap` as `words.wtap` and `words-<band>.map` as
 `words.wtap.map` in a directory for `ionospotter-callev-replay`.
 

@@ -1,6 +1,6 @@
 /* ionospotter-callev-replay — the evidence extractor (callev.c) over a word dump.
  *
- *   ionospotter-callev-replay [--preset fast|balanced|strict] [--rtty] [--scp FILE] [--knob NAME=V]... DIR
+ *   ionospotter-callev-replay [--preset fast|balanced|strict] [--rtty] [--scp FILE] [--p] [--knob NAME=V]... DIR
  *
  * --rtty: DeepRTTY's words (SKIM_DRTTY_WTAP's dump) in the extractor's RTTY
  * mode (skim_callev_new_rtty); a dump whose words say "nc":33 is taken so
@@ -10,6 +10,7 @@
  * the extractor ate, in that order). The words go in as the pipeline hands
  * them over (by wall time, a block at a time); every spot comes out as a
  * line {"ev":"spot","w":…,"hz":…,"call":…,"snr":…,"wpm":…[,"corr":…]} —
+ * (--p adds "p", "pcal" and "reads": how sure it is of the call) —
  * what the live pipeline decides on the same words (SKIM_CALLEV_TRACE), in
  * the prototype's format (/var/tmp/extract/proto/run.py), so compare's
  * analysis and the bench score it the same way.
@@ -48,6 +49,8 @@ static int rec_te(const void *a, const void *b) {
   return (x->id > y->id) - (x->id < y->id);
 }
 
+static gboolean show_p;               /* --p: the spot's p, pcal and reads too */
+
 static void on_spot(const SkimCallevSpot *s, gpointer user) {
   (void)user;
   char t[G_ASCII_DTOSTR_BUF_SIZE], hz[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE];
@@ -55,6 +58,15 @@ static void on_spot(const SkimCallevSpot *s, gpointer user) {
          g_ascii_formatd(t, sizeof t, "%.3f", s->t), g_ascii_formatd(hz, sizeof hz, "%.1f", s->hz),
          s->call, g_ascii_formatd(snr, sizeof snr, "%.1f", s->snr_db), s->wpm);
   if (s->corr[0]) { printf(",\"corr\":\"%s\"", s->corr); }
+  if (show_p) {
+    char a[G_ASCII_DTOSTR_BUF_SIZE], b[G_ASCII_DTOSTR_BUF_SIZE];
+    if (isfinite(s->p)) {
+      printf(",\"p\":%s,\"pcal\":%s,\"reads\":%u", g_ascii_formatd(a, sizeof a, "%.4f", s->p),
+             g_ascii_formatd(b, sizeof b, "%.4f", s->pcal), s->reads);
+    } else {
+      printf(",\"p\":null,\"pcal\":null,\"reads\":0");
+    }
+  }
   printf("}\n");
 }
 
@@ -68,16 +80,17 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--scp") == 0 && i + 1 < argc) { scp = argv[++i]; }
     else if (strcmp(argv[i], "--proto-dedup") == 0) { proto = TRUE; }
     else if (strcmp(argv[i], "--rtty") == 0) { rtty = TRUE; }
+    else if (strcmp(argv[i], "--p") == 0) { show_p = TRUE; }
     else if (strcmp(argv[i], "--knob") == 0 && i + 1 < argc) { g_ptr_array_add(knobs, argv[++i]); }
     else if (argv[i][0] != '-' && !dir) { dir = argv[i]; }
     else {
-      g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict] [--rtty] [--scp FILE] [--proto-dedup] [--knob NAME=V]... DIR\n");
+      g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict] [--rtty] [--scp FILE] [--proto-dedup] [--p] [--knob NAME=V]... DIR\n");
       return 2;
     }
   }
   SkimCallevPreset preset;
   if (!dir || !skim_callev_preset_parse(preset_s, &preset)) {
-    g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict] [--rtty] [--scp FILE] [--proto-dedup] [--knob NAME=V]... DIR\n");
+    g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict] [--rtty] [--scp FILE] [--proto-dedup] [--p] [--knob NAME=V]... DIR\n");
     return 2;
   }
   char *scp_def = g_build_filename(g_get_user_config_dir(), "ionospotter", "master.scp", NULL);

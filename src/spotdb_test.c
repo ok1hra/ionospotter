@@ -102,7 +102,9 @@ static gpointer feeder(gpointer user) {
     if (i % 3 == 0) { g_strlcpy(s.msg, "CQ TEST", sizeof(s.msg)); }
     SkimHdSpotCtx cx = { .score = 0.95, .gate_p = NAN, .hearings = 2, .reports = 3, .cq = TRUE,
                          .snr2_db = 12.345, .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN,
-                         .ab_meter_db = NAN, .phase_meter_db = NAN };
+                         .ab_meter_db = NAN, .phase_meter_db = NAN,
+                         .call_p = i % 2 ? 0.87654 : NAN, .call_pcal = i % 2 ? 0.99123 : NAN,
+                         .call_reads = i % 2 ? 4 : 0 };
     g_strlcpy(cx.engine, "cw-v4.1", sizeof(cx.engine));
     g_strlcpy(cx.extractor, "balanced", sizeof(cx.extractor));
     skim_hd_spotdb_add(f->db, &s, bands[f->k], i % 3 ? &cx : NULL);   /* CW has a context */
@@ -201,6 +203,10 @@ int main(void) {
           q1(apath, "SELECT count(*) FROM spot_ctx WHERE score=0.95 AND hearings=2 AND reports=3 AND cq=1 "
                     "AND snr2_db=12.35 AND gate_p IS NULL AND ab_deg IS NULL") ==
           q1(apath, "SELECT count(*) FROM spot_ctx"));
+    check("the extractor's p and pcal to 1e-4, reads; none = NULL",
+          q1(apath, "SELECT count(*) FROM spot_ctx WHERE p_call=0.8765 AND pcal=0.9912 AND reads=4") > 0 &&
+          q1(apath, "SELECT count(*) FROM spot_ctx WHERE p_call IS NULL AND pcal IS NULL AND reads IS NULL") > 0 &&
+          q1(apath, "SELECT count(*) FROM spot_ctx WHERE (p_call IS NULL) != (reads IS NULL)") == 0);
     check("engine and extractor in the dictionary",
           q1(path, "SELECT count(*) FROM dict WHERE (kind=4 AND name='cw-v4.1') OR (kind=5 AND name='balanced')") == 2);
     check("three sessions, each ended", q1(apath, "SELECT count(*) FROM sessions") == 3 &&
@@ -460,6 +466,45 @@ int main(void) {
           n >= 0 && q1(kpath, "SELECT coalesce(sum(n_spots),0) FROM hourly") == n);
     printf("    (%" G_GINT64_FORMAT " spots written before the kill)\n", n);
     g_free(ok); g_free(kpath); g_free(kdir);
+  }
+
+  printf("an analysis.db of before 2026-12-09\n");
+  {
+    char *odir = g_build_filename(dir, "old", NULL);
+    g_mkdir_with_parents(odir, 0700);
+    char *oa = g_build_filename(odir, "analysis.db", NULL);
+    sqlite3 *x = NULL;
+    sqlite3_open(oa, &x);
+    sqlite3_exec(x, "CREATE TABLE spot_ctx(spot_id INTEGER PRIMARY KEY, t INTEGER NOT NULL,"
+                    " engine_id INTEGER NOT NULL, extractor_id INTEGER NOT NULL, score REAL, gate_p REAL,"
+                    " hearings INTEGER, reports INTEGER, cq INTEGER, addressed INTEGER, snr2_db REAL,"
+                    " snr2_a_db REAL, snr2_b_db REAL, ab_deg REAL, ab_meter_db REAL, phase_meter_db REAL) STRICT;"
+                    "INSERT INTO spot_ctx VALUES(999,1,1,1,1.0,NULL,1,0,1,0,NULL,NULL,NULL,NULL,NULL,NULL);",
+                 NULL, NULL, NULL);
+    sqlite3_close(x);
+    GError *e = NULL;
+    const SkimHdSpotDbOpts o = { .analysis = TRUE, .version = "test" };
+    SkimHdSpotDb *db = skim_hd_spotdb_open(odir, &o, &e);
+    check("opened, the columns added", db != NULL && q1(oa, "SELECT count(*) FROM pragma_table_info('spot_ctx') "
+                                                            "WHERE name IN ('p_call','pcal','reads')") == 3);
+    SkimHdSpot sp;
+    memset(&sp, 0, sizeof(sp));
+    sp.t = now;
+    g_strlcpy(sp.call, "OK1HRA", sizeof(sp.call));
+    g_strlcpy(sp.mode, "CW", sizeof(sp.mode));
+    sp.freq_hz = 7030000.0;
+    SkimHdSpotCtx cx = { .score = 1.0, .gate_p = NAN, .snr2_db = NAN, .snr2_a_db = NAN, .snr2_b_db = NAN,
+                         .ab_deg = NAN, .ab_meter_db = NAN, .phase_meter_db = NAN,
+                         .call_p = 0.5, .call_pcal = 0.25, .call_reads = 2 };
+    if (db) {
+      skim_hd_spotdb_add(db, &sp, "40m", &cx);
+      skim_hd_spotdb_free(db);
+    }
+    check("the old row kept (NULLs), the new one with p and pcal",
+          q1(oa, "SELECT count(*) FROM spot_ctx WHERE spot_id=999 AND pcal IS NULL") == 1 &&
+          q1(oa, "SELECT count(*) FROM spot_ctx WHERE p_call=0.5 AND pcal=0.25 AND reads=2") == 1);
+    if (e) { g_error_free(e); }
+    g_free(oa); g_free(odir);
   }
 
   char *rm = g_strdup_printf("rm -rf %s", dir);

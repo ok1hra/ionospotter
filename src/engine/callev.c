@@ -734,6 +734,42 @@ static double pcal(const Knobs *K, const Group *g) {
   return 1.0 / (1.0 + exp(-z));
 }
 
+/* How sure a group is of call (not necessarily its best): p = its posterior
+ * share and pcal = the calibration with its own margin over the strongest
+ * other candidate (negative for a call that is not the group's best) — the
+ * same sums as group_add. FALSE = the group does not hold it. */
+static gboolean group_conf(const Knobs *K, const Group *g, const char *call, double *p,
+                           double *pc) {
+  const int ci = g ? hyp_index(g, call) : -1;
+  if (ci < 0 || !g->own->len) { return FALSE; }
+  double sown = 0;
+  for (guint j = 0; j < g->own->len; j++) { sown += g_array_index(g->own, double, j); }
+  const double z_other = K->rho * (sown - K->cons * g->occ->len);
+  const double sc = g_array_index(g->sum, double, ci);
+  if (!(sc > -1e30)) { return FALSE; }
+  const double zc = K->rho * sc + prior(K, call);
+  double m = MAX(zc, z_other), rival = -INFINITY;
+  for (guint i = 0; i < g->hyps->len; i++) {
+    const double s = g_array_index(g->sum, double, i);
+    if ((int)i == ci || !(s > -1e30)) { continue; }
+    const double z = K->rho * s + prior(K, g_ptr_array_index(g->hyps, i));
+    rival = MAX(rival, z);
+    m = MAX(m, z);
+  }
+  double tot = exp(z_other - m) + exp(zc - m);
+  for (guint i = 0; i < g->hyps->len; i++) {
+    const double s = g_array_index(g->sum, double, i);
+    if ((int)i == ci || !(s > -1e30)) { continue; }
+    tot += exp(K->rho * s + prior(K, g_ptr_array_index(g->hyps, i)) - m);
+  }
+  *p = exp(zc - m) / tot;
+  Group c = *g;                          /* pcal() reads best, margin, reads */
+  g_strlcpy(c.best, call, sizeof c.best);
+  c.margin = isfinite(rival) ? zc - rival : 30.0;
+  *pc = pcal(K, &c);
+  return TRUE;
+}
+
 static gboolean known(const Knobs *K, const Group *g) {
   if (!g->best[0] || !skim_callsign_is_valid(g->best)) { return FALSE; }
   return g->p >= K->tau;
@@ -981,6 +1017,9 @@ static void spot_out(SkimCallev *x, Track *t, const char *key, const char *call,
   s.snr_db = isfinite(w->wsnr) ? w->wsnr
            : isfinite(lastp->lvl) && isfinite(w->flo) ? lastp->lvl - w->flo : 0.0;
   s.wpm = isfinite(w->dit) && w->dit > 0 ? rint(1200.0 / w->dit) : 0.0;
+  s.p = s.pcal = NAN;
+  Group *cg = sg ? sg : ki->tgroup;
+  if (group_conf(&x->K, cg, call, &s.p, &s.pcal)) { s.reads = (guint)cg->reads; }
   if (x->K.qso) {                        /* the band's activity: its spots */
     guint d = 0;
     while (d < x->spots->len && now - g_array_index(x->spots, double, d) > x->K.q_win) { d++; }
@@ -1082,6 +1121,8 @@ static void caller_out(SkimCallev *x, Track *t, const char *key, double now, con
   s.snr_db = isfinite(w->wsnr) ? w->wsnr
            : isfinite(lastp->lvl) && isfinite(w->flo) ? lastp->lvl - w->flo : 0.0;
   s.wpm = isfinite(w->dit) && w->dit > 0 ? rint(1200.0 / w->dit) : 0.0;
+  s.p = s.pcal = NAN;
+  if (group_conf(K, c->tgroup, key, &s.p, &s.pcal)) { s.reads = (guint)c->tgroup->reads; }
   s.caller = TRUE;
   x->fn(&s, x->user);
 }
@@ -1102,6 +1143,7 @@ typedef struct {
 /* SKIM_CALLEV_WHY=1: why a call heard in a turn was not spotted, one line a
  * decision to stderr (a diagnosis aid; nothing else changes) */
 static int why_on = -1;
+static int grp_on = -1;              /* SKIM_CALLEV_GROUPS (stderr)       */
 static void why_at(SkimCallev *x, double f, double now, const char *call, const char *r, guint a, guint b) {
   if (why_on < 0) { why_on = g_getenv("SKIM_CALLEV_WHY") != NULL; }
   if (why_on) { fprintf(stderr, "why %.1f %s %s %u %u\n", now, call, r, a, b); }
@@ -1138,7 +1180,14 @@ static void close_turn(SkimCallev *x, Track *t) {
         guint n;                         /* no rows: an occurrence nothing fits */
         float *rows = span_rows(p->w->w, tk[j].a, tk[j].b, &n);
         const char *fix = strcmp(tk[j].tok, tk[j].raw) != 0 ? tk[j].tok : "";
-        info_of(t, tk[j].tok)->tgroup = hear(t, K, tk[j].raw, fix, rows, n, v->id, p->t1);
+        Group *hg = hear(t, K, tk[j].raw, fix, rows, n, v->id, p->t1);
+        info_of(t, tk[j].tok)->tgroup = hg;
+        if (grp_on < 0) { grp_on = g_getenv("SKIM_CALLEV_GROUPS") != NULL; }
+        if (grp_on && hg->best[0]) {    /* the calibration's bench: every update */
+          fprintf(stderr, "grp %.3f %.1f %d %s %s %.4f %.4f %d %.2f %d\n", p->t1, v->f, hg->id,
+                  tk[j].tok, hg->best, hg->p, pcal(K, hg), hg->reads, hg->margin,
+                  skim_callsign_dict_has(hg->best) ? 1 : 0);
+        }
       }
       g_array_append_val(seq, e);
     }

@@ -197,6 +197,7 @@ struct _SkimPipeline {
   SkimRttyEngine     rtty_engine;      /* resolved once (config + env)     */
   char              *host;
   FILE              *evtrace;          /* cfg.ev_trace_path: ev_spot's lines   */
+  const SkimCallevSpot *ev_now;        /* ev_spot's spot while it sends (the tap's ctx) */
   FILE              *wmap;             /* SKIM_DCW4_WTAP: "<path>.map", a
                                         * line per v4 word the extractor eats:
                                         * stream µs, wall µs, slot, Hz, id     */
@@ -611,9 +612,11 @@ static void rbn_sink_fwd(const char *call, const char *mode, double freq_hz,
   /* a phased band: what phasing did for this station (the tap's, not the line's) */
   const SkimStation *pst = p->pmeter ? skim_station_table_lookup(p->stations, call) : NULL;
   SkimRbnPhase ph;
+  const gboolean evc = p->ev_now && strcmp(p->ev_now->call, call) == 0;
   const SkimPipelineSpotCtx ctx = {
     pst ? pst : skim_station_table_lookup(p->stations, call), p->fgate ? lr : NAN,
-    skim_pipeline_cw_engine_name(p), p->ev_name ? p->ev_name : "text", p->band };
+    skim_pipeline_cw_engine_name(p), p->ev_name ? p->ev_name : "text", p->band,
+    evc ? p->ev_now->p : NAN, evc ? p->ev_now->pcal : NAN, evc ? p->ev_now->reads : 0 };
   spot_ctx_now = &ctx;                         /* for the tap only (spotdb's context) */
   if (skim_pipeline_station_phase(pst, &ph)) {
     skim_rbn_feed_spot_phased(p->cfg.rbn, call, mode, freq_hz, snr_db, speed, &ph);
@@ -2291,10 +2294,19 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
   const gboolean trace = g_getenv("SKIM_CALLEV_TRACE") != NULL;
   if (trace || p->evtrace) {   /* ionospotter-callev-replay's line, to compare */
     char t[G_ASCII_DTOSTR_BUF_SIZE], hz[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE];
-    char *line = g_strdup_printf("{\"ev\":\"spot\",\"w\":%s,\"hz\":%s,\"call\":\"%s\",\"snr\":%s,\"wpm\":%.0f%s%s%s}\n",
+    /* + how sure it is of the call (callev.h p, pcal, reads; 2026-12-09) and
+     * whether it is a caller (the page only) */
+    char pp[G_ASCII_DTOSTR_BUF_SIZE], pc[G_ASCII_DTOSTR_BUF_SIZE];
+    char *conf = isfinite(s->p)
+      ? g_strdup_printf(",\"p\":%s,\"pcal\":%s,\"reads\":%u", g_ascii_formatd(pp, sizeof pp, "%.4f", s->p),
+                        g_ascii_formatd(pc, sizeof pc, "%.4f", s->pcal), s->reads)
+      : g_strdup(",\"p\":null,\"pcal\":null,\"reads\":0");
+    char *line = g_strdup_printf("{\"ev\":\"spot\",\"w\":%s,\"hz\":%s,\"call\":\"%s\",\"snr\":%s,\"wpm\":%.0f%s%s%s%s%s}\n",
                g_ascii_formatd(t, sizeof t, "%.3f", s->t), g_ascii_formatd(hz, sizeof hz, "%.1f", s->hz),
                s->call, g_ascii_formatd(snr, sizeof snr, "%.1f", s->snr_db), s->wpm,
-               s->corr[0] ? ",\"corr\":\"" : "", s->corr, s->corr[0] ? "\"" : "");
+               s->corr[0] ? ",\"corr\":\"" : "", s->corr, s->corr[0] ? "\"" : "", conf,
+               s->caller ? ",\"caller\":true" : "");
+    g_free(conf);
     if (trace) { g_printerr("%s", line); }
     if (p->evtrace) { fputs(line, p->evtrace); }
     g_free(line);
@@ -2349,10 +2361,12 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
   if (p->rbn_spots) {
     skim_gatelog_event(p->glog, pipe_now_us(p), pipe_wall_us(p), "send", st.call, st.freq_hz,
                        st.snr_db, st.speed);
+    p->ev_now = s;                         /* the feed's tap: how sure (spot ctx) */
     if (skim_spot_out_emit(p->rbn_spots, st.call, st.mode, st.freq_hz, st.snr_db, st.speed) &&
         p->feed_cb) {
       p->feed_cb(&st, p->feed_user);
     }
+    p->ev_now = NULL;
   }
 }
 

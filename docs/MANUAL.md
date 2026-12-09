@@ -312,6 +312,7 @@ The summary under it has three parts:
 - **The time bar** under them — the whole history in miniature; drag the green window to move through time, **now** returns to the present.
 - **Active decoders, by band** — a strip per band and mode, darker = busier. Amber over the CW strip = the CW v4 guard paused the band to keep up; red = the thermal guard paused it. Under it, all bands as one line per mode on a log scale.
 - **CPU and temperature** — IonoSpotter's load, its helper decoders' load, and the hottest CPU sensor.
+- **Disk** — what IonoSpotter's own data takes on the disk, stacked: IQ recordings, data for development, the spot database, the analysis database, the spot archive, statistics and histories, and the rest of its state; the line on the right is the space left on that disk. Measured every 10 minutes and kept for two years; shown only at home (the LAN and the manager), never to a visitor from outside.
 - **What the decoders let go** — the losses over time, shown only when the range has any.
 
 ![Spots per hour over 24 h: CW and RTTY, then FT8/FT4 and JS8, with the time bar](manual/st-spots.jpg)

@@ -851,6 +851,16 @@ ionospotter_datalog_test = executable('ionospotter-datalog-test',
 )
 test('datalog', ionospotter_datalog_test, timeout : 60)
 
+# How much disk IonoSpotter's data takes: each category once (a dir inside
+# another's, two on one dir, a symlink out), the history kept and thinned,
+# the buckets' last sample, no paths in the JSON.
+ionospotter_diskuse_test = executable('ionospotter-diskuse-test',
+  ['src/diskuse_test.c', 'src/headless/diskuse.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+)
+test('diskuse', ionospotter_diskuse_test, timeout : 30)
+
 # SkimSrv.ini under wine: found, the newest wins, only the band keys leave.
 ionospotter_skimsrv_test = executable('ionospotter-skimsrv-test',
   ['src/skimsrv_test.c', 'src/headless/skimsrv.c'],
@@ -952,6 +962,7 @@ headless_sources = files(
   'src/headless/dbq.c',             # … asked through ionospotter-dbq (the page's search)
   'src/headless/spotpack.c',        # … its old days packed into blocks
   'src/headless/datalog.c',         # [datalog]: what the decoders saw and decided, for development
+  'src/headless/diskuse.c',         # how much disk its data takes (Statistics, LAN only)
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated
   'src/headless/record.c',          # [record]: a band's IQ to disk

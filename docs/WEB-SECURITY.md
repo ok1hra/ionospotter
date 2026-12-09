@@ -59,8 +59,12 @@ A client from outside — not free in the sense above, signed in or not, and
 whether sign-in is on or off — gets no machine readings either: in
 `status.json` the CPU (total and per mode), IQ lost and packets/s are
 `null` (the workers' status the hub passes on too), and in `stats.json` the
-Red Pitaya's load (`rp_load`) is `null`; the page leaves it out (Dan,
-2026-11-20: how hard the box runs is nobody else's business). Since
+Red Pitaya's load (`rp_load`) is `null` and its `disk` (what IonoSpotter's
+data takes on the disk, diskuse.c — added after the public cut, in
+`web_stats`, only for the LAN and the manager; Dan, 2026-12-09) is not there
+at all; the page leaves them out (Dan,
+2026-11-20: how hard the box runs is nobody else's business). `disk` names
+categories, never paths (the LAN's viewers get it too). Since
 2026-12-07 (Dan) the history's CPU load (`cpu`, `cpu_cw`, `cpu_rtty`,
 `cpu_helpers`) goes to everyone signed in: the public Statistics shows the
 CPU chart; the status' CPU stays local. Since 2026-12-09 (Dan) the history's
@@ -122,7 +126,7 @@ watched); not signed in, 401.
 | `POST /api/banner` (upload the page's picture: PNG, JPEG, WebP or GIF by its first bytes, never SVG — it could carry a script on this origin —, 4 MB at most; `?remove=1`) | 403 | yes |
 | `/api/visitors` (the visitors' log) | from outside: the last 24 h's calls, start and length only (signed in); from the LAN (free_from): whole | yes |
 | `status.json` | without addresses, file paths and the `SKIM_*` values; from outside also without the CPU load and lost | whole |
-| `stats.json` | yes (from outside: once signed in, without the Red Pitaya's load; the CPU load's history included since 2026-12-07, the losses since 2026-12-09) | yes |
+| `stats.json` | yes (from outside: once signed in, without the Red Pitaya's load and the disk; the CPU load's history included since 2026-12-07, the losses since 2026-12-09) | yes |
 | `/api/spots`, `/api/wspr` (the WSPR stations of 24 h: calls and locators heard on the air), `/api/ft8` (the FT8/FT4 messages of 15 min as heard on the air — calls, locators, reports; the page escapes them), `/api/phase` (a phased band's line: one number a channel, the mode — no address, no machine reading), `/api/phase_hist` (its history: the same numbers by the minute), `/api/prop` (a band's openings: counts, medians and indices of spots heard — nothing of the machine), `/api/voacap` (the VOACAP prediction: REL/SNR/MUF numbers a DXCC, band and hour, the DXCCs' map points, the month and SSN — nothing of this station's place but what the prediction itself is; the page works out distance and bearing from the centre it already has), `/ws/waterfall`, `/ws/fastrx` (a fast receiver, `docs/FASTRX.md`: admitted as the waterfall — origin, sign-in, seat, sockets an address — then `[fastrx] access`, default the LAN and the manager; it tunes the board's own receiver, never the operator's radio) | yes (from outside free_from: once signed in) | yes |
 
 The station's locator goes to a viewer as its square only — the first
