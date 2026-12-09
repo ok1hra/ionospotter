@@ -1438,8 +1438,9 @@ function renderStatsSummary(dd) {
 // What the decoders let go (Dan, 2026-11-28) in the last hour and the last
 // 24 h, whatever range the charts show (Dan, 2026-11-30): a decoder that
 // cannot keep up shows here — 0 everywhere is a machine that keeps up. Two
-// small questions of their own (5-minute and hourly buckets); from outside
-// the LAN the series come empty, and then nothing more is asked. A share
+// small questions of their own (5-minute and hourly buckets); everyone sees
+// it since 2026-12-09 (Dan) — an older server sends the series empty from
+// outside the LAN, and then nothing more is asked. A share
 // (%) is of the column's whole time — the mean of its minutes (Dan,
 // 2026-12-02), its worst minute in the value's tip; a count is the sum, and
 // over zero it stands with what it is a part of — "12 / 34.6k" (Dan,
@@ -1881,7 +1882,7 @@ function renderCpu(d, x, g) {
   renderLoss(x, g);
 }
 // what the decoders let go, over time (Dan, 2026-11-28): only while the
-// range has any (the LAN only: the machine's readings)
+// range has any (to everyone since 2026-12-09, as the Losses table)
 function renderLoss(x, g) {
   const nul = x.t.map(() => null), css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const any = (a) => a && a.some((v) => v);

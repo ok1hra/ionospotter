@@ -806,7 +806,9 @@ here; what was done and why is in git.
   rings: 1 min × 7 d, 15 min × 90 d, 1 h × 2 y, saved in place; file
   version 12 (2026-12-05, Dan: "samotne cislo nevypovida o tom zda jde o
   polovinu nebo promile") = what the losses are out of — `pipe_blocks`,
-  `ft8_cycles`, `js8_periods`, `rp_pkts` (sums, the LAN only): the Losses
+  `ft8_cycles`, `js8_periods`, `rp_pkts` (sums; to everyone since
+  2026-12-09, Dan — as all the losses: `stats_public` nulls only
+  `rp_load`): the Losses
   table writes a count as "12 / 346k" (`lossCell`: only where every bucket
   of the column has its total — history before 12 has none; the Red
   Pitaya's overflows stand beside the packets its agent sent); version 11 (2026-12-02, Dan) = the CW v4 guard's pauses a band
@@ -818,8 +820,8 @@ here; what was done and why is in git.
   10 (2026-11-28, Dan) = what the decoders let go a minute:
   `digi_drop` (% of the FT8/JS8/WSPR front ends' IQ dropped, worst),
   `pipe_drop` (CW/RTTY pipeline blocks), `ft8_skip`, `js8_skip` (cycles,
-  periods), `v4_late` (% of CW v4 windows late, worst) — the LAN only, as
-  `lost`; Statistics' head is a summary — a row a mode (now, spots,
+  periods), `v4_late` (% of CW v4 windows late, worst) — public as `lost`
+  since 2026-12-09; Statistics' head is a summary — a row a mode (now, spots,
   calls), Station, Losses (`renderStatsSummary`) — and "What the decoders
   let go" a chart while the range has any (`renderLoss`); version 9 = 16
   bands and the Red Pitaya's series (FPGA °C, its load,

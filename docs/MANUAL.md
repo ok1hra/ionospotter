@@ -22,7 +22,7 @@ The page shows itself differently to three kinds of visitors.
 | Visitor | Who it is | What they get |
 | --- | --- | --- |
 | At home | An address from `free_from` (by default the private networks: your LAN) | Status, Statistics and the Waterfall in full, machine readings included (CPU, lost IQ) |
-| From outside | Any other address | The page, but status, spots and the waterfall only after signing in with a callsign; no machine readings; may have to wait for a free seat |
+| From outside | Any other address | The page, but status, spots and the waterfall only after signing in with a callsign; no machine readings (but the CPU chart and the Losses in Statistics); may have to wait for a free seat |
 | Manager | An address from `settings_from`, signed in with the manager's password | Everything above plus **Settings** and **Log** |
 
 ### Signing in as a visitor
@@ -52,7 +52,7 @@ The bar along the top is the same on every tab: who this station is, whether the
 | telnet N | Clients connected to the feed now |
 | OPs N | The operators and visitors online: the windows of this page open now, yours too |
 
-The machine readings (CPU) are shown only at home and to the manager — except the CPU chart in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details, the version in About.
+The machine readings (CPU) are shown only at home and to the manager — except the CPU chart and the Losses table in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details, the version in About.
 
 ### The menu
 

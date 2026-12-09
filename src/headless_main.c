@@ -3362,17 +3362,16 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
   return body;
 }
 
-/* The history without the machine readings (IQ lost, the board's load and
- * FIFO overflows, what the decoders let go) for a client from outside: those
- * series as null. The CPU temperature stays, and since 2026-12-07 the CPU
- * load too (Dan: the public statistics show the CPU chart). */
+/* The history without the Red Pitaya's load for a client from outside: that
+ * series as null. The CPU temperature stays, since 2026-12-07 the CPU load
+ * too (Dan: the public statistics show the CPU chart), and since 2026-12-09
+ * the losses — IQ lost, the board's FIFO overflows, what the decoders let
+ * go and what each is out of (Dan: "Statistics Losses se má zobrazovat i
+ * veřejným návštěvníkům"). */
 static char *stats_public(const char *full) {
   static GRegex *re;
   if (!re) {
-    re = g_regex_new("\"(lost|rp_load|rp_ovf|digi_drop|pipe_drop|ft8_skip|js8_skip|v4_late|"
-                     "pipe_blocks|ft8_cycles|js8_periods|rp_pkts)\":"
-                     "\\[[^\\]]*\\]", G_REGEX_OPTIMIZE,
-                     0, NULL);
+    re = g_regex_new("\"(rp_load)\":\\[[^\\]]*\\]", G_REGEX_OPTIMIZE, 0, NULL);
   }
   char *out = re ? g_regex_replace(re, full, -1, 0, "\"\\1\":null", 0, NULL) : NULL;
   return out ? out : g_strdup(full);
