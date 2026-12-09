@@ -157,7 +157,13 @@ bridge and read that browser's spots; the page itself stays unframable. The wate
 from another origin. How many watch from outside is the seats ([access]
 users, per_ip — Measure the connection fills them; 8 waterfall viewers in
 the code until 2026-12-09), 3 sockets a seat (`WS_PER_WINDOW` × per_ip) from
-one address outside free_from, at most 4 listeners at once.
+one address outside free_from. Listeners: each one's demodulator runs on
+its band's audio thread (never the IQ source's: a listener delays only its
+own sound, a block older than 2 s is dropped), and one more comes only while
+the measured load leaves room — that thread under half a core, all of them
+under a quarter of the CPUs (waterfall.c `skim_wf_audio_room`; 4 at most
+until 2026-12-09); status.json `waterfall_audio_cpu` (not public — a machine
+reading), `waterfall_audio_dropped`. Gates `waterfall`, `wf-listen`.
 
 ## What one client may hold
 
@@ -381,5 +387,5 @@ waterfall stay public by nature.
 
 Not changed, on purpose: the spots, the statistics and the waterfall are
 public by nature; the waterfall and its audio cost CPU (about 0.3 % of a
-core a band, ~1–2 % a listener) and are capped by the viewer and listener
-limits above.
+core a band, ~1–2 % a listener) and are capped by the seats and the
+listeners' measured load above.

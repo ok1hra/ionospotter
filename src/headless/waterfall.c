@@ -136,8 +136,8 @@ void skim_hd_wf_render_bytes(const guint8 *disp, guint n, double rate, double ce
 
 /* ---- the audio --------------------------------------------------------------- */
 
-/* One listener's demodulator (the source thread runs it, under the band's
- * lock): the band shifted so the passband's middle sits at 0, WDSP's
+/* One listener's demodulator (its band's audio thread runs it, under that
+ * thread's lock — SkimWfAudioThread below): the band shifted so the passband's middle sits at 0, WDSP's
  * resampler down to 8 kHz, a second one at 8 kHz as the passband's filter
  * (±bw/2), then up to the tone it is heard at, an AGC, G.711 µ-law out.
  * CW: the tuned carrier at 0, heard at the pitch (SKIM_WF_AUDIO_BFO unless
@@ -283,9 +283,189 @@ static GByteArray *pcm_take(Audio *a, guint32 *ts) {
 }
 GByteArray *skim_wf_audio_take(SkimWfAudio *a, guint32 *ts) { return pcm_take(a, ts); }
 
+/* ---- a band's audio thread -------------------------------------------------------
+ * The listeners' demodulators ran on the IQ source's thread, under the band's
+ * lock, until 2026-12-09 (Dan: "strop nemá být v kódu pevný, ale vycházet z
+ * měření"): each one more held up the receive path, so 4 at most. Now the
+ * source's thread copies the block into a queue and goes on; this thread feeds
+ * every listener and measures what that costs — the next listener comes only
+ * while there is room by that measurement (skim_wf_audio_room). A block older
+ * than SKIM_WF_AUDIO_LATE_S is dropped (the page's NetEq conceals the gap): a
+ * listener can delay its own sound, never the decoding. */
+
+typedef struct { gint64 t; guint n; float iq[]; } AuBlk;
+
+struct _SkimWfAudioThread {
+  GMutex     lock;                     /* the queue, load, dropped            */
+  GCond      cond;
+  GQueue     q;
+  guint64    q_samples;
+  gboolean   stop;
+  GMutex     alock;                    /* the listeners and their state       */
+  GPtrArray *audio;                    /* Audio*                              */
+  double     rate;
+  double     load;                     /* busy / IQ time, ~2 s average        */
+  double     settled_s;                /* IQ seconds fed since the listeners changed */
+  guint64    dropped;
+  guint      slow_us;                  /* the gate's stand-in                 */
+  GThread   *th;
+};
+
+static gpointer au_main(gpointer data) {
+  SkimWfAudioThread *t = data;
+  g_mutex_lock(&t->lock);
+  while (!t->stop) {
+    AuBlk *b = g_queue_pop_head(&t->q);
+    if (!b) {
+      g_cond_wait(&t->cond, &t->lock);
+      continue;
+    }
+    t->q_samples -= b->n;
+    const guint slow = t->slow_us;
+    g_mutex_unlock(&t->lock);
+    const gboolean late = g_get_monotonic_time() - b->t > (gint64)(SKIM_WF_AUDIO_LATE_S * G_USEC_PER_SEC);
+    double busy = 0;
+    guint nl = 0;
+    if (!late) {
+      g_mutex_lock(&t->alock);
+      const gint64 t0 = g_get_monotonic_time();
+      nl = t->audio->len;
+      for (guint k = 0; k < nl; k++) { audio_feed(t->audio->pdata[k], b->iq, b->n); }
+      if (slow && nl) { g_usleep((gulong)slow * nl); }
+      busy = (double)(g_get_monotonic_time() - t0) / G_USEC_PER_SEC;
+      g_mutex_unlock(&t->alock);
+    }
+    g_mutex_lock(&t->lock);
+    if (late) {
+      t->dropped++;
+    } else if (nl) {
+      const double span = b->n / t->rate;
+      t->load += (busy / span - t->load) * MIN(1.0, span / 2.0);
+      t->settled_s += span;
+    }
+    g_free(b);
+  }
+  g_mutex_unlock(&t->lock);
+  return NULL;
+}
+
+SkimWfAudioThread *skim_wf_audio_thread_new(double rate, const char *name) {
+  SkimWfAudioThread *t = g_new0(SkimWfAudioThread, 1);
+  g_mutex_init(&t->lock);
+  g_cond_init(&t->cond);
+  g_mutex_init(&t->alock);
+  g_queue_init(&t->q);
+  t->audio = g_ptr_array_new();
+  t->rate = rate;
+  const char *slow = g_getenv("SKIM_WF_AUDIO_SLOW_US");  /* the gate's costly listener */
+  t->slow_us = slow ? (guint)CLAMP(g_ascii_strtoll(slow, NULL, 10), 0, 100000) : 0;
+  t->th = g_thread_new(name ? name : "skim-wf-audio", au_main, t);
+  return t;
+}
+
+void skim_wf_audio_thread_free(SkimWfAudioThread *t) {
+  if (!t) { return; }
+  g_mutex_lock(&t->lock);
+  t->stop = TRUE;
+  g_cond_signal(&t->cond);
+  g_mutex_unlock(&t->lock);
+  g_thread_join(t->th);
+  g_queue_clear_full(&t->q, g_free);
+  g_ptr_array_unref(t->audio);
+  g_mutex_clear(&t->alock);
+  g_cond_clear(&t->cond);
+  g_mutex_clear(&t->lock);
+  g_free(t);
+}
+
+void skim_wf_audio_thread_push(SkimWfAudioThread *t, const float *iq, guint n, gint64 t_us) {
+  if (!t || !n) { return; }
+  AuBlk *b = g_malloc(sizeof(AuBlk) + (gsize)n * 2 * sizeof(float));
+  b->t = t_us;
+  b->n = n;
+  memcpy(b->iq, iq, (gsize)n * 2 * sizeof(float));
+  g_mutex_lock(&t->lock);
+  /* the queue at most what would be late anyway: the oldest goes first */
+  while (t->q_samples + n > SKIM_WF_AUDIO_LATE_S * t->rate && t->q.length) {
+    AuBlk *o = g_queue_pop_head(&t->q);
+    t->q_samples -= o->n;
+    t->dropped++;
+    g_free(o);
+  }
+  g_queue_push_tail(&t->q, b);
+  t->q_samples += n;
+  g_cond_signal(&t->cond);
+  g_mutex_unlock(&t->lock);
+}
+
+void skim_wf_audio_thread_add(SkimWfAudioThread *t, SkimWfAudio *a) {
+  g_mutex_lock(&t->alock);
+  g_ptr_array_add(t->audio, a);
+  g_mutex_unlock(&t->alock);
+  g_mutex_lock(&t->lock);
+  t->settled_s = 0;
+  g_mutex_unlock(&t->lock);
+}
+
+void skim_wf_audio_thread_remove(SkimWfAudioThread *t, SkimWfAudio *a) {
+  g_mutex_lock(&t->alock);
+  g_ptr_array_remove(t->audio, a);
+  g_mutex_unlock(&t->alock);
+  g_mutex_lock(&t->lock);
+  t->settled_s = 0;
+  g_mutex_unlock(&t->lock);
+}
+
+guint skim_wf_audio_thread_listeners(SkimWfAudioThread *t) {
+  if (!t) { return 0; }
+  g_mutex_lock(&t->alock);
+  const guint n = t->audio->len;
+  g_mutex_unlock(&t->alock);
+  return n;
+}
+
+GByteArray *skim_wf_audio_thread_take(SkimWfAudioThread *t, SkimWfAudio *a, guint32 *ts, double *level) {
+  g_mutex_lock(&t->alock);
+  GByteArray *p = pcm_take(a, ts);
+  const double lv = level_take(a);
+  g_mutex_unlock(&t->alock);
+  if (level) { *level = lv; }
+  return p;
+}
+
+/* the load, and whether it has been measured on the listeners it has now */
+static double au_load(SkimWfAudioThread *t, gboolean *settled) {
+  if (!t) { if (settled) { *settled = FALSE; } return 0; }
+  g_mutex_lock(&t->lock);
+  const double l = t->load;
+  if (settled) { *settled = t->settled_s >= 2.0; }
+  g_mutex_unlock(&t->lock);
+  return l;
+}
+double skim_wf_audio_thread_load(SkimWfAudioThread *t) { return au_load(t, NULL); }
+
+guint64 skim_wf_audio_thread_dropped(SkimWfAudioThread *t) {
+  if (!t) { return 0; }
+  g_mutex_lock(&t->lock);
+  const guint64 d = t->dropped;
+  g_mutex_unlock(&t->lock);
+  return d;
+}
+
+void skim_wf_audio_thread_set_slow(SkimWfAudioThread *t, guint us) {
+  g_mutex_lock(&t->lock);
+  t->slow_us = us;
+  g_mutex_unlock(&t->lock);
+}
+
+gboolean skim_wf_audio_room(double own_load, guint own_n, double others, double est, double cap_all) {
+  const double own = MAX(own_load, own_n * est) + est;
+  return own <= SKIM_WF_AUDIO_BUDGET && others + own <= cap_all;
+}
+
 typedef struct {
   GMutex          lock;
-  GPtrArray      *audio;               /* Audio* of its listeners            */
+  SkimWfAudioThread *at;               /* its listeners' thread (while any)  */
   gint            nsubs;               /* atomic: viewers on it              */
   SkimWfAnalyser *an;                  /* while watched                      */
   guint           n;
@@ -311,6 +491,10 @@ struct _SkimHdWaterfall {
                                         * IQ, then a phased band's antenna A
                                         * and antenna B (a viewer's source)  */
   GPtrArray *viewers;                  /* Viewer*                            */
+  double     cost_hz;                  /* a listener's cores per Hz of IQ rate:
+                                        * measured, a prior until then        */
+  double     audio_cap;                /* cores all audio threads may take   */
+  guint64    audio_gone;               /* drops of threads already ended     */
   SkimWfViewCb view_cb;                /* what a signed-in visitor watches   */
   gpointer   view_user;
 };
@@ -365,6 +549,7 @@ void skim_hd_waterfall_push3(SkimHdWaterfall *w, guint bi, const float *iq, cons
   (void)rate;
   if (!w || bi >= w->nb) { return; }
   const float *const in[SKIM_WF_SRC_N] = { iq, a ? a : iq, ib ? ib : iq };
+  const gint64 now = g_get_monotonic_time();
   for (int s = 0; s < SKIM_WF_SRC_N; s++) {
     WfBand *b = wb(w, (int)bi, s);
     if (!in[s] || !g_atomic_int_get(&b->nsubs)) { continue; }   /* nobody watches it */
@@ -373,7 +558,7 @@ void skim_hd_waterfall_push3(SkimHdWaterfall *w, guint bi, const float *iq, cons
       b->centre = centre;
       skim_wf_analyser_feed(b->an, in[s], n, frame_cb, b);
     }
-    for (guint k = 0; b->audio && k < b->audio->len; k++) { audio_feed(b->audio->pdata[k], in[s], n); }
+    if (b->at) { skim_wf_audio_thread_push(b->at, in[s], n, now); }   /* a copy: its own thread */
     g_mutex_unlock(&b->lock);
   }
 }
@@ -408,16 +593,38 @@ static void attach(Viewer *v, int bi) {
 
 static guint listeners(SkimHdWaterfall *w);
 
-/* The viewer's audio off: out of its band's list, freed. */
+/* The viewer's audio off: out of its band's thread, freed; the thread ends
+ * with its last listener. */
 static void audio_stop(Viewer *v) {
   if (v->audio_timer) { g_source_remove(v->audio_timer); v->audio_timer = 0; }
   if (!v->au) { return; }
   WfBand *b = wb(v->w, v->band, v->src);
-  g_mutex_lock(&b->lock);
-  g_ptr_array_remove(b->audio, v->au);
-  g_mutex_unlock(&b->lock);
+  SkimWfAudioThread *gone = NULL;
+  skim_wf_audio_thread_remove(b->at, v->au);
+  if (!skim_wf_audio_thread_listeners(b->at)) {
+    g_mutex_lock(&b->lock);                           /* the source no longer pushes to it */
+    gone = b->at;
+    b->at = NULL;
+    g_mutex_unlock(&b->lock);
+  }
+  if (gone) {
+    v->w->audio_gone += skim_wf_audio_thread_dropped(gone);
+    skim_wf_audio_thread_free(gone);
+  }
   audio_free(v->au);
   v->au = NULL;
+}
+
+/* a thread's load as the next listener's room counts it: measured, or its
+ * listeners at the estimated cost while that is not measured yet */
+static double au_counted(SkimHdWaterfall *w, guint i) {
+  SkimWfAudioThread *t = w->band[i].at;
+  if (!t) { return 0; }
+  gboolean settled = FALSE;
+  const double l = au_load(t, &settled);
+  const guint n = skim_wf_audio_thread_listeners(t);
+  const double est = n * w->cost_hz * w->rates[i / SKIM_WF_SRC_N];
+  return settled ? l : MAX(l, est);
 }
 
 /* What was demodulated since the last time, to the viewer (every
@@ -429,12 +636,19 @@ static gboolean audio_tick(gpointer user) {
   Viewer *v = user;
   if (!v->au) { return G_SOURCE_CONTINUE; }
   WfBand *b = wb(v->w, v->band, v->src);
-  g_mutex_lock(&b->lock);
   guint32 ts = 0;
-  GByteArray *pcm = pcm_take(v->au, &ts);
-  const float lv = (float)level_take(v->au);
-  v->ats = v->au->ts;
-  g_mutex_unlock(&b->lock);
+  double lvd = 0;
+  GByteArray *pcm = skim_wf_audio_thread_take(b->at, v->au, &ts, &lvd);
+  const float lv = (float)lvd;
+  v->ats = ts + pcm->len / v->au->bps;
+  /* a listener's measured cost, for the next one's room on any band */
+  gboolean settled = FALSE;
+  const double l = au_load(b->at, &settled);
+  const guint nl = skim_wf_audio_thread_listeners(b->at);
+  if (settled && nl) {
+    const double x = l / (nl * v->w->rates[v->band]);
+    v->w->cost_hz += (x - v->w->cost_hz) * 0.01;
+  }
   if (pcm->len) {
     /* n samples (µ-law: a byte each; I/Q: 4 bytes, version 5) */
     const guint bps = v->au->bps, all = pcm->len / bps;
@@ -460,22 +674,46 @@ static gboolean audio_tick(gpointer user) {
   return G_SOURCE_CONTINUE;
 }
 
-/* The viewer listens at v->af with passband v->bw (a new tuning restarts it). */
-static void audio_start(Viewer *v) {
+/* The viewer listens at v->af with passband v->bw (a new tuning restarts it).
+ * A new listener comes only while its band's audio thread and all of them
+ * have room by what they measured (skim_wf_audio_room); one already
+ * listening (renew: a retune, another source) is never turned away. */
+static void audio_start(Viewer *v, gboolean renew) {
   audio_stop(v);
   if (v->band < 0) { return; }
-  if (listeners(v->w) >= SKIM_WF_MAX_LISTENERS) {
-    soup_websocket_connection_send_text(v->c, "{\"type\":\"audio\",\"error\":\"too many listeners — try again later\"}");
-    return;
+  SkimHdWaterfall *w = v->w;
+  const guint bi = (guint)v->band * SKIM_WF_SRC_N + (guint)v->src;
+  WfBand *b = &w->band[bi];
+  if (!renew) {
+    double others = 0;
+    for (guint i = 0; i < w->nb * SKIM_WF_SRC_N; i++) { others += i == bi ? 0 : au_counted(w, i); }
+    gboolean settled = FALSE;
+    const double own = au_load(b->at, &settled);
+    const guint own_n = skim_wf_audio_thread_listeners(b->at);
+    const double est = MAX(w->cost_hz * w->rates[v->band], settled && own_n ? own / own_n : 0);
+    if (!skim_wf_audio_room(own, own_n, others, est, w->audio_cap)) {
+      g_message("waterfall: %s may not listen — the audio threads at %.0f %% + %.0f %% of a core here, "
+                "%.2f cores in all (%.1f at most)", v->peer, 100 * MAX(own, own_n * est), 100 * est,
+                others + MAX(own, own_n * est), w->audio_cap);
+      soup_websocket_connection_send_text(v->c, "{\"type\":\"audio\",\"error\":\"too many listeners for this "
+                                                "spotter's CPU — try again later\"}");
+      return;
+    }
   }
-  WfBand *b = wb(v->w, v->band, v->src);
-  v->au = audio_new_mode(v->w->rates[v->band], v->af - v->w->centres[v->band], v->bw, v->amode,
+  v->au = audio_new_mode(w->rates[v->band], v->af - w->centres[v->band], v->bw, v->amode,
                          v->pitch > 0 ? v->pitch : SKIM_WF_AUDIO_BFO);
   v->au->ts = v->ats;                                 /* the count goes on */
-  g_mutex_lock(&b->lock);
-  if (!b->audio) { b->audio = g_ptr_array_new(); }
-  g_ptr_array_add(b->audio, v->au);
-  g_mutex_unlock(&b->lock);
+  if (!b->at) {
+    char name[16];
+    g_snprintf(name, sizeof(name), "skim-wf-au%u", bi);
+    SkimWfAudioThread *t = skim_wf_audio_thread_new(w->rates[v->band], name);
+    skim_wf_audio_thread_add(t, v->au);
+    g_mutex_lock(&b->lock);
+    b->at = t;
+    g_mutex_unlock(&b->lock);
+  } else {
+    skim_wf_audio_thread_add(b->at, v->au);
+  }
   v->audio_timer = g_timeout_add(SKIM_WF_AUDIO_TICK_MS, audio_tick, v);
 }
 
@@ -634,7 +872,7 @@ static void on_message(SoupWebsocketConnection *c, gint type, GBytes *message, g
     detach(v);
     v->src = src;
     attach(v, (int)bi);
-    if (listening) { audio_start(v); }
+    if (listening) { audio_start(v, TRUE); }
     if (other) {
       g_message("waterfall: %s watches %s", v->peer, v->w->names[bi]);
     }
@@ -680,7 +918,7 @@ static void on_message(SoupWebsocketConnection *c, gint type, GBytes *message, g
         v->bw = bw;
         v->amode = mode;
         v->pitch = pitch;
-        audio_start(v);
+        audio_start(v, v->au != NULL);
       }
     } else {
       audio_stop(v);
@@ -764,6 +1002,18 @@ static guint listeners(SkimHdWaterfall *w) {
 }
 guint skim_hd_waterfall_listeners(SkimHdWaterfall *w) { return w ? listeners(w) : 0; }
 
+double skim_hd_waterfall_audio_load(SkimHdWaterfall *w) {
+  double l = 0;
+  for (guint i = 0; w && i < w->nb * SKIM_WF_SRC_N; i++) { l += au_load(w->band[i].at, NULL); }
+  return l;
+}
+
+guint64 skim_hd_waterfall_audio_dropped(SkimHdWaterfall *w) {
+  guint64 d = w ? w->audio_gone : 0;
+  for (guint i = 0; w && i < w->nb * SKIM_WF_SRC_N; i++) { d += skim_wf_audio_thread_dropped(w->band[i].at); }
+  return d;
+}
+
 SkimHdWaterfall *skim_hd_waterfall_new(guint nb, const char *const *names,
                                        const double *centres, const double *rates) {
   SkimHdWaterfall *w = g_new0(SkimHdWaterfall, 1);
@@ -779,6 +1029,8 @@ SkimHdWaterfall *skim_hd_waterfall_new(guint nb, const char *const *names,
   }
   for (guint i = 0; i < nb * SKIM_WF_SRC_N; i++) { g_mutex_init(&w->band[i].lock); }
   w->viewers = g_ptr_array_new_with_free_func((GDestroyNotify)viewer_free);
+  w->cost_hz = 0.02 / 96000;                          /* a prior: 2 % of a core at 96 kHz */
+  w->audio_cap = MAX(1.0, g_get_num_processors() / 4.0);
   return w;
 }
 
@@ -791,7 +1043,7 @@ void skim_hd_waterfall_free(SkimHdWaterfall *w) {
     g_free(w->band[i].hist);
     g_free(w->band[i].hist_t);
     g_free(w->band[i].hacc);
-    if (w->band[i].audio) { g_ptr_array_unref(w->band[i].audio); }
+    skim_wf_audio_thread_free(w->band[i].at);         /* none left: the viewers went first */
     g_mutex_clear(&w->band[i].lock);
   }
   g_free(w->rates);

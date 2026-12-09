@@ -275,6 +275,75 @@ int main(void) {
     skim_wf_audio_free(au);
   }
 
+  printf("== a band's audio thread (2026-12-09: off the source's thread, its load measured)\n");
+  {
+    /* the same bytes as fed directly */
+    SkimWfAudio *d = skim_wf_audio_new(rate, 12000, 100), *a = skim_wf_audio_new(rate, 12000, 100);
+    SkimWfAudioThread *t = skim_wf_audio_thread_new(rate, "wf-au-test");
+    skim_wf_audio_thread_add(t, a);
+    for (guint off = 0; off < frames;) {
+      const guint n = MIN(1023u, frames - off);
+      skim_wf_audio_feed(d, iq + 2 * off, n);
+      skim_wf_audio_thread_push(t, iq + 2 * off, n, g_get_monotonic_time());
+      off += n;
+    }
+    GByteArray *want = skim_wf_audio_take(d, NULL), *got = g_byte_array_new();
+    for (int i = 0; i < 200 && got->len < want->len; i++) {
+      GByteArray *p = skim_wf_audio_thread_take(t, a, NULL, NULL);
+      g_byte_array_append(got, p->data, p->len);
+      g_byte_array_unref(p);
+      g_usleep(10000);
+    }
+    g_snprintf(what, sizeof(what), "through the thread the same %u bytes as fed directly", want->len);
+    check(what, want->len > 0 && got->len == want->len && memcmp(got->data, want->data, want->len) == 0);
+    /* a block that waited too long is dropped, not heard late */
+    const guint64 d0 = skim_wf_audio_thread_dropped(t);
+    skim_wf_audio_thread_push(t, iq, 1023, g_get_monotonic_time() - 3 * G_USEC_PER_SEC);
+    for (int i = 0; i < 100 && skim_wf_audio_thread_dropped(t) == d0; i++) { g_usleep(5000); }
+    GByteArray *late = skim_wf_audio_thread_take(t, a, NULL, NULL);
+    g_snprintf(what, sizeof(what), "a block 3 s old dropped (%" G_GUINT64_FORMAT "), nothing heard from it (%u B)",
+               skim_wf_audio_thread_dropped(t) - d0, late->len);
+    check(what, skim_wf_audio_thread_dropped(t) == d0 + 1 && late->len == 0);
+    g_byte_array_unref(late);
+    g_byte_array_unref(want);
+    g_byte_array_unref(got);
+    /* the load measured: real time, 10 ms blocks; a costly listener (the
+     * stand-in sleeps 6 ms a block) reads well over a cheap one, and the source's
+     * push still returns at once */
+    const guint blk = (guint)(rate / 100);
+    double load_cheap = 0, load_slow = 0;
+    gint64 push_max = 0;
+    for (int pass = 0; pass < 2; pass++) {
+      skim_wf_audio_thread_set_slow(t, pass ? 6000 : 0);
+      for (int k = 0; k < 250; k++) {             /* 2.5 s */
+        const gint64 t0 = g_get_monotonic_time();
+        skim_wf_audio_thread_push(t, iq + 2 * ((k * blk) % (frames - blk)), blk, t0);
+        if (pass) { push_max = MAX(push_max, g_get_monotonic_time() - t0); }
+        g_byte_array_unref(skim_wf_audio_thread_take(t, a, NULL, NULL));
+        g_usleep(10000);
+      }
+      g_usleep(50000);
+      if (pass) { load_slow = skim_wf_audio_thread_load(t); } else { load_cheap = skim_wf_audio_thread_load(t); }
+    }
+    g_snprintf(what, sizeof(what), "the load measured: a listener %.1f %% of a core, the costly one %.0f %%; "
+               "a push %" G_GINT64_FORMAT " µs at most", 100 * load_cheap, 100 * load_slow, push_max);
+    check(what, load_cheap < 0.2 && load_slow > 0.3 && load_slow < 1.0 && push_max < 2000);
+    check("room: a cheap band takes one more",
+          skim_wf_audio_room(load_cheap, 1, 0, MAX(load_cheap, 0.001), 4));
+    check("room: the costly band does not (over half a core)", !skim_wf_audio_room(load_slow, 1, 0, load_slow, 4));
+    skim_wf_audio_thread_remove(t, a);
+    skim_wf_audio_thread_free(t);
+    skim_wf_audio_free(a);
+    skim_wf_audio_free(d);
+    /* the rule itself */
+    check("room: the first listener on an idle band", skim_wf_audio_room(0, 0, 0, 0.02, 1));
+    check("room: 24 at 2 % fit a band, the 25th does not",
+          skim_wf_audio_room(0.46, 23, 0, 0.02, 4) && !skim_wf_audio_room(0.50, 25, 0, 0.02, 4));
+    check("room: listeners not measured yet count at the estimate", !skim_wf_audio_room(0.0, 25, 0, 0.02, 4));
+    check("room: all threads together under the cap", !skim_wf_audio_room(0.1, 5, 0.95, 0.02, 1.0) &&
+          skim_wf_audio_room(0.1, 5, 0.85, 0.02, 1.0));
+  }
+
   skim_wf_analyser_free(an);
   g_free(acc.acc);
   g_free(iq);

@@ -1166,6 +1166,10 @@ if node_prog.found()
   # (CW 250 Hz ≤ 5 ms, SSB ≤ 2 ms, the other sideband 60 dB down), a
   # key-down heard within buffer + 6 ms, the jitter buffer under jitter
   test('rx-dsp', node_prog, args : [files('tests/rx-dsp.js'), files('web/rx-dsp.js')], timeout : 60)
+  # The waterfall's listeners: eight at once (4 at most until 2026-12-09),
+  # each its sound off the source's thread; with a costly listener the next
+  # one only while the measured load leaves room, a retune never refused.
+  test('wf-listen', find_program('tests/wf-listen.sh'), args : [ionospotter, node_prog], timeout : 90)
 endif
 
 # Hub gate: a hub and a worker on this machine (mock source) — a band

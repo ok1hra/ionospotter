@@ -2158,6 +2158,12 @@ static void status_build(Hd *h, gboolean print) {
   }
   g_string_append_printf(json, ",\"waterfall_viewers\":%u,\"waterfall_listeners\":%u",
                          skim_hd_waterfall_viewers(h->wf), skim_hd_waterfall_listeners(h->wf));
+  {                                     /* the listeners' audio threads: cores, blocks dropped late */
+    char al[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_formatd(al, sizeof(al), "%.3f", skim_hd_waterfall_audio_load(h->wf));
+    g_string_append_printf(json, ",\"waterfall_audio_cpu\":%s,\"waterfall_audio_dropped\":%" G_GUINT64_FORMAT,
+                           al, skim_hd_waterfall_audio_dropped(h->wf));
+  }
   g_string_append(json, ",\"archive\":");
   if (h->archive) {                            /* [archive]: where, today's file */
     char *adir = NULL, *today = NULL, *aerr = NULL;
@@ -3274,7 +3280,7 @@ static char *status_public(const char *full, gboolean outside) {
      * IQ lost — here and in the workers' status the hub passes on. The
      * temperature (the thermal guard's too) goes to everyone: Dan,
      * 2026-11-21 — the visitors see why bands go OFF */
-    { "\"(cpu_pct|cpu_helpers_pct|cpus|cpu_cw_pct|cpu_rtty_pct|lost_pct|packets_per_s|rp_load|rp_mem_mb|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
+    { "\"(cpu_pct|cpu_helpers_pct|cpus|cpu_cw_pct|cpu_rtty_pct|waterfall_audio_cpu|lost_pct|packets_per_s|rp_load|rp_mem_mb|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
       "\"\\1\":null" },
     /* CW v4's load and the compute check: machine readings too */
     { "\"v4\":\\{[^{}]*\\}", "\"v4\":null" },

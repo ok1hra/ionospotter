@@ -31,7 +31,13 @@
  *   drops the oldest and ts jumps over them), n bytes of G.711 µ-law at 8 kHz (8 kB/s), then f32
  *   the passband's level in dBFS (the loudest 10 ms of the packet, before
  *   the AGC: the page's S-meter). The page plays it through WebRTC's NetEq
- *   (web/neteq/). It runs only while on; SKIM_WF_MAX_LISTENERS at once.
+ *   (web/neteq/). It runs only while on, on a thread of its own a band and
+ *   source (SkimWfAudioThread: the source's thread only copies the block —
+ *   a listener can never hold up the IQ), as many at once as the measured
+ *   load lets: a listener more only while its band's thread stays under
+ *   SKIM_WF_AUDIO_BUDGET of a core and all of them under a quarter of the
+ *   CPUs (2026-12-09, Dan: no cap fixed in the code; 4 listeners until
+ *   then); the seats ([access]) cap visitors from outside on top.
  * History: the band keeps a full-resolution row every 0.2 s for 4 minutes
  *   while watched; "hist=ROWS" (with a new window) asks for the picture so
  *   far at the new window and width — binary: u8 version (3), u8 band, u16
@@ -62,7 +68,8 @@ G_BEGIN_DECLS
 #define SKIM_WF_SSB_LOW      300.0    /* Hz: an SSB passband's low edge        */
 enum { SKIM_WF_MODE_CW, SKIM_WF_MODE_USB, SKIM_WF_MODE_LSB, SKIM_WF_MODE_IQ };
 #define SKIM_WF_AUDIO_TICK_MS 20      /* an audio packet each (NetEq's frame)  */
-#define SKIM_WF_MAX_LISTENERS 4
+#define SKIM_WF_AUDIO_BUDGET  0.5      /* a band's audio thread: of a core       */
+#define SKIM_WF_AUDIO_LATE_S  2.0      /* a block older than this is dropped     */
 
 typedef struct _SkimHdWaterfall SkimHdWaterfall;
 
@@ -94,6 +101,10 @@ typedef void (*SkimWfViewCb)(const char *visitor, gconstpointer conn, const char
                              double hi, gboolean audio, double af, gpointer user);
 void  skim_hd_waterfall_set_view_cb(SkimHdWaterfall *w, SkimWfViewCb cb, gpointer user);
 guint skim_hd_waterfall_viewers(SkimHdWaterfall *w);
+/* the listeners' audio threads: their load summed (cores) and the blocks
+ * they dropped late (since the start) */
+double  skim_hd_waterfall_audio_load(SkimHdWaterfall *w);
+guint64 skim_hd_waterfall_audio_dropped(SkimHdWaterfall *w);
 guint skim_hd_waterfall_listeners(SkimHdWaterfall *w);
 /* Does anybody watch band b now (its IQ is wanted)? NULL: no. */
 gboolean skim_hd_waterfall_watched(SkimHdWaterfall *w, guint b);
@@ -136,5 +147,30 @@ void         skim_wf_audio_feed(SkimWfAudio *a, const float *iq, guint n);
 GByteArray  *skim_wf_audio_take(SkimWfAudio *a, guint32 *ts);
 /* the passband's level, dBFS: its loudest 10 ms since the last call */
 double       skim_wf_audio_level(SkimWfAudio *a);
+
+/* A band's (and source's) audio thread: the listeners' demodulators fed off
+ * the IQ source's thread. push copies a block (its arrival time t, µs of
+ * g_get_monotonic_time) and returns; the thread feeds every listener, drops
+ * a block older than SKIM_WF_AUDIO_LATE_S (counted), and measures its load —
+ * the time it takes over the block's IQ time, averaged over ~2 s (1 = it
+ * no longer keeps up). add/remove/take from any thread. */
+typedef struct _SkimWfAudioThread SkimWfAudioThread;
+SkimWfAudioThread *skim_wf_audio_thread_new(double rate, const char *name);
+void         skim_wf_audio_thread_free(SkimWfAudioThread *t);   /* not its listeners */
+void         skim_wf_audio_thread_push(SkimWfAudioThread *t, const float *iq, guint n, gint64 t_us);
+void         skim_wf_audio_thread_add(SkimWfAudioThread *t, SkimWfAudio *a);
+void         skim_wf_audio_thread_remove(SkimWfAudioThread *t, SkimWfAudio *a);
+guint        skim_wf_audio_thread_listeners(SkimWfAudioThread *t);
+/* what a listener demodulated since the last call (the thread's lock held) */
+GByteArray  *skim_wf_audio_thread_take(SkimWfAudioThread *t, SkimWfAudio *a, guint32 *ts, double *level);
+double       skim_wf_audio_thread_load(SkimWfAudioThread *t);
+guint64      skim_wf_audio_thread_dropped(SkimWfAudioThread *t);
+/* the gate's stand-in for a costly listener: µs slept a block a listener */
+void         skim_wf_audio_thread_set_slow(SkimWfAudioThread *t, guint us);
+
+/* May one more listener come (load: cores)? own = its band's thread's load
+ * and listeners, others = every other thread's load, est = a listener's
+ * cost there (cores), cap_all = the cores all audio threads may take. */
+gboolean     skim_wf_audio_room(double own_load, guint own_n, double others, double est, double cap_all);
 
 G_END_DECLS

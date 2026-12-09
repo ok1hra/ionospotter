@@ -776,9 +776,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 68 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 69 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další
@@ -962,7 +962,19 @@ here; what was done and why is in git.
   `askRate` — the link carries M × more), draws the ramp from those fine
   rows (`fine.cv`, ~3.5 px each) and builds the picture's row from their
   mean power (`coarseRow`); only the view (`compose()`), the picture `cv`
-  stays a row a pixel at the speed. Gate `waterfall`: a tone's pixel and level. While WSPR decodes, each
+  stays a row a pixel at the speed. Gate `waterfall`: a tone's pixel and level. **The listeners**
+  (2026-12-09, Dan: no cap fixed in the code; 4 until then): each one's
+  demodulator runs on its band × source's audio thread (`SkimWfAudioThread`,
+  `skim-wf-au<N>`, while it has listeners) — the source's thread only copies
+  the block (a push ~30 µs); a block older than 2 s is dropped; the thread
+  measures its load (busy / IQ time, ~2 s); a new listener comes while that
+  band's thread stays ≤ 0.5 core and all ≤ ¼ of the CPUs
+  (`skim_wf_audio_room`; a listener's cost = the band's measured / n, else
+  `cost_hz` learnt across bands, a 2 %-at-96-kHz prior); a retune or another
+  source never refused; status.json `waterfall_audio_cpu` (not public),
+  `waterfall_audio_dropped`; the 8 waterfall viewers went too (the seats);
+  `SKIM_WF_AUDIO_SLOW_US` = the gate's costly listener; gates `waterfall`,
+  `wf-listen` (node: 8 at once; costly: 2 come, the 3rd refused). While WSPR decodes, each
   WSPR passband of the band shown is dark red with "WSPR RX" (status.json
   `wspr.dials[].lo_hz/hi_hz`); a digital window (FT8/FT4/JS8/WSPR/JTTY) whose calls do
   not fit its width is a strip with their count (`callGroups`, 2026-12-07,
