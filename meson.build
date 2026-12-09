@@ -1170,6 +1170,10 @@ if node_prog.found()
   # each its sound off the source's thread; with a costly listener the next
   # one only while the measured load leaves room, a retune never refused.
   test('wf-listen', find_program('tests/wf-listen.sh'), args : [ionospotter, node_prog], timeout : 90)
+  # The IonoSpotter Server's page script over a stand-in DOM: the header (the
+  # stations, telnet, OPs) drawn from its answers — 0.14.0–0.15.0 threw on
+  # every refresh and the map and the cluster never came.
+  test('server-page', node_prog, args : [files('tests/server-page.js'), files('web-server/server-app.js')], timeout : 30)
 endif
 
 # Hub gate: a hub and a worker on this machine (mock source) — a band

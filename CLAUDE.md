@@ -776,9 +776,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 69 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 70 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další

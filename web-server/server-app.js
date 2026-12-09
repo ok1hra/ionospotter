@@ -43,6 +43,7 @@ function renderStations(d) {
   const key = (l) => l.map((s) => `${s.call}${s.wf ? '+' : ''}`).join(' ');
   const was = key(S.stations);
   S.stations = d.stations || [];
+  S.info = d;                       // the header's telnet and OPs (drawHead)
   $('#srv-name').textContent = d.name || 'IonoSpotter Server';
   document.title = d.name || 'IonoSpotter Server';
   $('#version').textContent = d.version ? ` ${d.version}` : '';
@@ -56,7 +57,7 @@ function serverMode() {
 }
 
 function drawHead() {
-  const n = S.stations.length;
+  const n = S.stations.length, d = S.info || {};   // sk-filter may draw it before the first answer
   // the station's header's telnet and OPs, the same words (app.js renderStatus)
   $('#srv-strip').innerHTML = `<b>${n}</b> station${n === 1 ? '' : 's'} online · <b>${S.raw.length}</b> spotted stations in 30 min` +
     (d.telnet != null ? ` · <span title="${d.telnet} client${d.telnet === 1 ? '' : 's'} on the server's telnet port">telnet <b>${d.telnet}</b></span>` : '') +
