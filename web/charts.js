@@ -450,9 +450,10 @@ const Charts = (() => {
   // layers: [{ name, values, color }] stacked from zero (a bucket where any layer is
   // null draws no area); total: the line on top. right: { name, values, color, fmtV }
   // — a second quantity as a line on its own scale, the right axis in its colour.
-  function area(box, x, layers, total, fmtV, totalName, right) {
+  // opts.yMax: the scale's top fixed (a disk's size), not the data's highest.
+  function area(box, x, layers, total, fmtV, totalName, right, opts = {}) {
     const { svg, W, H } = frame(box, 180);
-    const yMax = niceMax(Math.max(0, ...total.filter((v) => v != null)));
+    const yMax = opts.yMax > 0 ? opts.yMax : niceMax(Math.max(0, ...total.filter((v) => v != null)));
     const a = axes(svg, W, H, x, yMax, ML, MR, !right);
     night(svg, a.l, a.t, a.pw, a.ph, x);
     const n = x.t.length, px = (i) => a.l + ((i + 0.5) * a.pw) / n,
@@ -479,7 +480,7 @@ const Charts = (() => {
         }
         i = j + 1;
       }
-      if (d) el('path', { d, fill: l.color, 'fill-opacity': 0.8, stroke: 'none' }, svg);
+      if (d) el('path', { d, fill: l.color, 'fill-opacity': l.opacity ?? 0.8, stroke: 'none' }, svg);
       for (let i = 0; i < n; i++) if (ok(i)) base[i] += l.values[i];
     }
     let d = '', pen = false;

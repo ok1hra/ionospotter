@@ -1964,6 +1964,16 @@ function renderDisk(x, k) {
   const free = (k.free || []).map((v) => (v == null ? null : v / 1e9));
   const right = Charts.seriesColor(7);
   const n = k.now;
+  // the whole disk (one scale, its size: ours, the rest used, free — how full
+  // it is, at a glance) or the data alone (each axis its own highest: how
+  // ours grows); the whole disk only where everything lies on one disk
+  const oneFs = !(n && n.fs && n.fs.length > 1) && (k.total || []).some((v) => v);
+  const whole = oneFs && stats.diskView !== 'data';
+  const seg = $('#disk-view');
+  if (seg) {
+    seg.hidden = !oneFs;
+    for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', (b.dataset.v === 'data') !== whole);
+  }
   // the file systems now: where each category lies, when they are not all on one
   const fsNote = n && n.fs && n.fs.length > 1
     ? ' · ' + n.fs.map((f) => `${f.cats.map((c) => (DISK_CATS.find(([d]) => d === c) || [c, c])[1]).join(', ')}: ` +
@@ -1974,11 +1984,41 @@ function renderDisk(x, k) {
     `<span><i class="line" style="border-color:${right};opacity:1"></i>free on the disk (right)` +
     (n && n.total ? ` <b>${gb(n.free)}</b> of ${gb(n.total)} (${fmt((100 * n.free) / n.total)} %)` : '') + '</span>' +
     (fsNote ? `<span class="mut">${esc(fsNote.slice(3))}</span>` : '');
+  if (whole) {
+    const size = Math.max(...k.total.filter((v) => v));           // in % of the disk: the scale 0–100
+    const G = (v) => (v == null ? null : (100 * v) / size), fg = (p) => `${gb((p * size) / 100)} · ${fmt(p, p < 10 ? 1 : 0)} %`;
+    const rest = x.t.map((_, i) => (tot[i] == null || !k.total[i] || k.free[i] == null ? null
+      : Math.max(0, k.total[i] - k.free[i] - tot[i])));
+    const ours = cats.map(([c, name], i) => ({ name, color: Charts.seriesColor(i), values: k[c].map(G) }));
+    const used = x.t.map((_, i) => (rest[i] == null ? null : (100 * (tot[i] + rest[i])) / size));
+    $('#disk-sub').textContent = `the disk that holds IonoSpotter's state, in % of its ${gb(size)}: IonoSpotter's own data ` +
+      '(coloured), the rest of what is used (grey), free (above, faint) — measured every 10 minutes, shown only at home';
+    $('#legend-disk').innerHTML = ours.map((l, i) => `<span><i style="background:${l.color}"></i>${esc(l.name)}` +
+        (n ? ` <span class="mut">${gb(n[cats[i][0]] || 0)}</span>` : '') + '</span>').join('') +
+      `<span><i style="background:var(--mut)"></i>other programs and the system${n && n.total
+        ? ` <span class="mut">${gb(Math.max(0, n.total - n.free - nowAll))}</span>` : ''}</span>` +
+      `<span><i class="line"></i>used${n && n.total ? ` <b>${gb(n.total - n.free)}</b> of ${gb(n.total)} ` +
+        `(${fmt((100 * (n.total - n.free)) / n.total)} %) · free <b>${gb(n.free)}</b>` : ''}</span>`;
+    Charts.area($('#chart-disk'), x, [...ours,
+      { name: 'other programs and the system', color: getComputedStyle(document.documentElement).getPropertyValue('--mut').trim(),
+        values: rest.map(G), opacity: 0.45 },
+      { name: 'free', color: right, values: (k.free || []).map(G), opacity: 0.12 }],
+    used, fg, 'used on the disk', null, { yMax: 100 });
+    return;
+  }
   Charts.area($('#chart-disk'), x, layers.length ? layers : [{ name: '', color: 'transparent', values: x.t.map(() => 0) }],
     tot.map((v) => (v == null ? null : v / div)), fv, `IonoSpotter's data, all, ${unit}`,
     { name: 'free on the disk', values: free, color: right, fmtV: (v) => `${fmt(v, dec(v))} GB`,
       fmtTick: (v) => `${+v.toPrecision(3)} GB` });
 }
+stats.diskView = (() => { try { return localStorage.getItem('skdisk') || 'disk'; } catch (e) { return 'disk'; } })();
+on('#disk-view', 'click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  stats.diskView = b.dataset.v;
+  try { localStorage.setItem('skdisk', stats.diskView); } catch (err) { /* private window */ }
+  renderStats();
+});
 function renderTemp(x, g) {
   // the CPU temperature: the hottest minute of each bucket (from v0.8.2 on);
   // the line coloured by its height — green while fine, amber from 70 °C, red

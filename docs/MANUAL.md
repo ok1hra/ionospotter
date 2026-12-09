@@ -312,7 +312,7 @@ The summary under it has three parts:
 - **The time bar** under them — the whole history in miniature; drag the green window to move through time, **now** returns to the present.
 - **Active decoders, by band** — a strip per band and mode, darker = busier. Amber over the CW strip = the CW v4 guard paused the band to keep up; red = the thermal guard paused it. Under it, all bands as one line per mode on a log scale.
 - **CPU and temperature** — IonoSpotter's load, its helper decoders' load, and the hottest CPU sensor.
-- **Disk** — what IonoSpotter's own data takes on the disk, stacked: IQ recordings, data for development, the spot database, the analysis database, the spot archive, statistics and histories, and the rest of its state; the line on the right is the space left on that disk. Measured every 10 minutes and kept for two years; shown only at home (the LAN and the manager), never to a visitor from outside.
+- **Disk** — **whole disk** (the default): the disk that holds IonoSpotter's state on one scale, in % of its size — IonoSpotter's own data coloured (IQ recordings, data for development, the spot database, the analysis database, the spot archive, statistics and histories, the rest of its state), what other programs and the system use in grey, the free space faint above; the line is all that is used, the legend says how much of the disk that is. **data alone**: IonoSpotter's data on its own scale (how it grows) and the free space as a line on the right — each axis to its own highest, so a full-looking chart there says nothing about how full the disk is. Where the data lie on several disks only the second view is there. Measured every 10 minutes and kept for two years; shown only at home (the LAN and the manager), never to a visitor from outside.
 - **What the decoders let go** — the losses over time, shown only when the range has any.
 
 ![Spots per hour over 24 h: CW and RTTY, then FT8/FT4 and JS8, with the time bar](manual/st-spots.jpg)
@@ -451,7 +451,7 @@ The Log tab shows the program's own log as it runs, newest at the bottom, and th
 
 ### About
 
-**About** names the authors — IonoSpotter by Dan OK1HRA (a link to hra.remoteqth.com), on the original by Richard OK1BR — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, WSJT-X, JS8Call-improved, wsprd, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
+**About** names the authors — developed by Dan OK1HRA (a link to hra.remoteqth.com) with the generous support of Vojta OK1IAK, a derivative of the original by Richard OK1BR (at its foot) — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, WSJT-X, JS8Call-improved, wsprd, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
 
 ![About](manual/about.png)
 
@@ -483,7 +483,7 @@ Under it the map and the DX cluster work as on a station's own page, with one di
 
 ### The server's manager
 
-Whoever runs the server manages it on `admin.html` — never through its public address, only through an SSH tunnel (`ssh -L 8090:127.0.0.1:8090 the-server`, then `http://127.0.0.1:8090/admin.html`) and with the manager's password (the first one is set with the setup code from the server's log, or `ionospotter-server --set-password`). There: the stations kept with their keys — **release key** after a station's reinstall, **block**, **unblock**, **drop** — the visitors' log by day, the server's state, and the password.
+Whoever runs the server manages it on `admin.html` — never through its public address, only through an SSH tunnel (`ssh -L 8090:127.0.0.1:8090 the-server`, then `http://127.0.0.1:8090/admin.html`) and with the manager's password (the first one is set with the setup code from the server's log, or `ionospotter-server --set-password`). There: the stations kept with their keys — **release key** after a station's reinstall, **block**, **unblock**, **drop** — the visitors' log by day, the server's state, and the password. The server updates itself as a spotter does (`[update]`, auto at 03:00 UTC, a signed release only); under its state **Check now** looks for a newer release, **Install now** puts it in at once and restarts the server (the stations reconnect by themselves and send what they kept), **Back to …** puts the earlier version back.
 
 ### The telnet port
 

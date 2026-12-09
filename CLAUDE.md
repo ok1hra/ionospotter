@@ -211,7 +211,12 @@ here; what was done and why is in git.
   [datalog] (each once; st_blocks) → `<state>/disk-hist.tsv` (14 d whole,
   then hourly, 2 y); stats.json `disk` for the LAN and the manager only
   (appended in `web_stats` after the public cut; categories, no paths) →
-  Statistics' Disk card under CPU, free space on the right.
+  Statistics' Disk card under CPU. Since 2026-12-10 (Dan: "proč graf
+  obsazení disku vypadá jako by bylo zaplněno 90 %" — 91 GB of a 975-GB
+  disk drawn to its own highest, free on its own) **whole disk** is the
+  default: one scale, % of the disk (`Charts.area` opts.yMax), ours + the
+  rest used (grey) + free (faint); **data alone** = the old two scales;
+  `skdisk`; one disk only.
 - **Stations heard not calling** (2026-12-02, Dan; CW): the pipeline's
   `skim_pipeline_set_heard_cb` — the text path's records with cq FALSE that
   pass the RBN gate but for the CQ, the evidence extractor's callers — go to
@@ -596,6 +601,11 @@ here; what was done and why is in git.
   dxc.js are web/'s own files) — a change there reaches it by itself; a
   change to what both headers show is made in both (server-app.js
   renderStations, app.js renderStatus).
+- **The server's manager updates it** (2026-12-10, Dan): admin.html's
+  Check now / Install now / Back to … over `POST /api/admin/update`
+  (admin.c `post_update` → server_main `admin_update` →
+  `skim_hd_updater_action`), waits for the restart with the new version;
+  gate `server-mock`.
 - **HTTPS** (0.14.0, 2026-12-08, Dan): `[status] https_port` (default
   8443, 0 = off) = the same page over TLS on a second port, the same
   limits and rules (`skim_hd_web_listen_tls`, `incoming()` in web.c: the
