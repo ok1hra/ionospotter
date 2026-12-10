@@ -287,7 +287,7 @@ over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_marker
 "<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
 the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
 `dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
-`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)), `qsy_s`/`qsy_df`/`qsy_mode` (the QSY handoff).
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)), `qsy_s`/`qsy_df`/`qsy_mode` (the QSY handoff), `morse_scp`/`morse_n`/`morse_near` (Morse distance).
 
 Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
 
@@ -392,6 +392,27 @@ the earliest. On dev and dense v2f is v2e (dev +2 segments, dense +1, no held or
 carried a misread variant (OU5R, XM5R of OM5R; EO35UARL) that spotted nothing. The QSY set's busts are
 non-SCP calls one Morse element off (OF3DCH for JF3DCH, M8JLM for M8JLZ) and one cut short (EA3FU of
 EA3FUJ) — F2.6's question.
+
+**Morse distance (F2.6, 2026-12-10).** `morse_gen`: every string one Morse step from a call — a dot or a
+dash turned, lost or added in a character, a character split in two or two merged, an E or a T added or
+lost, up to two elements added to the last or the first character (the end or the head cut off);
+`morse_dist`: the edit distance over the elements with '|' between characters. The QSY set's busts were
+OF3DCH (JF3DCH: J's first dot lost) and M8JLM (M8JLZ: Z's two dots), both MASTER.SCP calls — the network's
+rows say O and M (the group's margin over the SCP call 9 nats): more candidates cannot fix it, a rule can.
+- `morse_scp` 1: a non-SCP call one Morse step from an SCP call is held. Synthetic sets: the two busts
+  gone, but dense −12 runners; real 40 m off a contest −8 calls RBN heard (F4VUK of F4VWK, …): real
+  non-SCP calls lie next to SCP calls often. With `morse_n` 3 (read fewer than three times): −1 real
+  (F4VUK, read twice). 2 (spot as that call when the only one): as 1.
+- **3**: … only for an SCP call read on the band within 15 min (a runner that moved, a station read
+  better elsewhere), `morse_n` 3: the QSY set's bust 2.7 → 0.9 %, nothing lost anywhere — real 20 m and
+  40 m the same spots. 4 (spot as it): no unit more.
+- `morse_near` (the look-alike rule also by Morse distance ≤ 1, 2): no spot changes anywhere.
+- Real 40 m's busts are not one step: H3GU (HA3GU, not in MASTER.SCP, its A lost: three steps), DE03T
+  (nothing near), YT3TK — "YT3T K" glued, both in MASTER.SCP: `glue_rules` bit 4 holds a call + K whose
+  stem is read on its track as often (bust 2 → 1, nothing lost).
+
+v2g = v2f + `morse_scp` 3, `morse_n` 3, `glue_rules` 7 — the QSY, dev and dense sets together (868 units):
+held 7 (0.81 %), bust 5 (0.58 %); balanced 19 (2.25 %) and 24 (2.84 %) of 845.
 
 Rejected (measured):
 - **P(role) alone in place of the rules**: some runners spotted 30–60 s later (the model learns that a runner

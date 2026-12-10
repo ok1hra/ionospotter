@@ -41,7 +41,7 @@ typedef struct {
   double scp_pmin;                     /* v2: an SCP call its own group gives under scp_pmin is not spotted (0 = off) */
   double scp_rival;                    /* v2: an SCP call whose group's best is another SCP call at p ≥ scp_rival is held (0 = off) */
   int    torn_tail;                    /* v2: a call followed by a short piece that makes another SCP call with it ("EA5T XH" → EA5GXH) is a piece (0 = off) */
-  int    glue_rules;                   /* v2 bits: 1 a non-SCP "<call>EST"/"<call>TEST", 2 a non-SCP call with a letter-digit pair twice ("KA3KA3E") */
+  int    glue_rules;                   /* v2 bits: 1 a non-SCP "<call>EST"/"<call>TEST", 2 a non-SCP call with a letter-digit pair twice ("KA3KA3E"), 4 a call + "K" whose stem is read here as often (any call) */
   double cut_df, cut_dl;               /* a word cut at a jump in offset (Hz), level (dB) */
   int    max_occ, near_n, join_short;
   int    turn_own;                     /* 1: a word closes its own track's turn only (others by the clock) */
@@ -79,6 +79,11 @@ typedef struct {
    * marker of its own here; bit 2: a call spotted there needs no new proof
    * of the call itself (the call rules skipped) */
   double qsy_s, qsy_df;
+  /* v2: Morse distance (morse_gen, morse_dist). morse_scp 1: a non-SCP
+   * call one Morse element or space from a MASTER.SCP call, read fewer than
+   * morse_n times, is held; 2: … spotted as that call when it is the only
+   * one; 3, 4: as 1, 2 for a MASTER.SCP call read on the band in 15 min. morse_near: the look-alike rule also by Morse distance ≤ it */
+  int    morse_scp, morse_n, morse_near;
   int    qsy_mode;
   int    cal_lr;
   double cal_veto;                     /* cal_lr: the rules' call is held under P(call) cal_veto (0 = off) */
@@ -630,6 +635,131 @@ static int lev(const char *a, const char *b) {
     memcpy(prev, cur, sizeof(int) * (lb + 1));
   }
   return prev[lb];
+}
+
+/* ---- Morse distance (v2, F2.6) ----------------------------------------------- */
+
+static const char *const MORSE_C = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/";
+static const char *const MORSE_E[] = {
+  ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---", "-.-", ".-..", "--",
+  "-.", "---", ".--.", "--.-", ".-.", "...", "-", "..-", "...-", ".--", "-..-", "-.--", "--..",
+  "-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----.", "-..-."};
+
+static const char *morse_of(char c) {
+  const char *q = strchr(MORSE_C, c);
+  return c && q ? MORSE_E[q - MORSE_C] : NULL;
+}
+
+static char morse_char(const char *e) {
+  for (guint i = 0; i < G_N_ELEMENTS(MORSE_E); i++) { if (strcmp(MORSE_E[i], e) == 0) { return MORSE_C[i]; } }
+  return 0;
+}
+
+/* the call as elements, '|' between its characters; FALSE: not all Morse */
+static gboolean morse_elems(const char *call, char *out, gsize size) {
+  gsize k = 0;
+  for (const char *c = call; *c; c++) {
+    const char *e = morse_of(*c);
+    if (!e || k + strlen(e) + 2 > size) { return FALSE; }
+    if (c != call) { out[k++] = '|'; }
+    memcpy(out + k, e, strlen(e));
+    k += strlen(e);
+  }
+  out[k] = 0;
+  return TRUE;
+}
+
+/* the edit distance between two calls' elements: a dot or a dash lost, added
+ * or turned, a space between characters lost or added — each 1 */
+static int morse_dist(const char *a, const char *b) {
+  char ea[160], eb[160];
+  if (!morse_elems(a, ea, sizeof ea) || !morse_elems(b, eb, sizeof eb)) { return 99; }
+  const int la = (int)strlen(ea), lb = (int)strlen(eb);
+  int prev[160], cur[160];
+  for (int j = 0; j <= lb; j++) { prev[j] = j; }
+  for (int i = 1; i <= la; i++) {
+    cur[0] = i;
+    for (int j = 1; j <= lb; j++) {
+      cur[j] = MIN(MIN(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + (ea[i - 1] != eb[j - 1]));
+    }
+    memcpy(prev, cur, sizeof(int) * (lb + 1));
+  }
+  return prev[lb];
+}
+
+static void morse_put(char (*out)[SKIM_CALLEV_MAXCH + 1], guint *n, guint max, const char *call, const char *s) {
+  if (*n >= max || !s[0] || strlen(s) > SKIM_CALLEV_MAXCH || strcmp(s, call) == 0) { return; }
+  for (guint i = 0; i < *n; i++) { if (strcmp(out[i], s) == 0) { return; } }
+  g_strlcpy(out[(*n)++], s, SKIM_CALLEV_MAXCH + 1);
+}
+
+/* every string one Morse step from call: an element turned, lost or added
+ * in a character, a character split in two or two merged, an E or a T
+ * added or lost, up to two elements added to the last character (its end
+ * cut off) or the first (its head) */
+static guint morse_gen(const char *call, char (*out)[SKIM_CALLEV_MAXCH + 1], guint max) {
+  guint n = 0;
+  const gsize len = strlen(call);
+  char buf[SKIM_CALLEV_MAXCH + 4], e[16];
+#define PUT_CHAR(i, ch)                                                                  \
+  do { g_strlcpy(buf, call, sizeof buf); buf[i] = (ch); morse_put(out, &n, max, call, buf); } while (0)
+  for (gsize i = 0; i < len; i++) {
+    const char *c = morse_of(call[i]);
+    if (!c) { continue; }
+    const gsize l = strlen(c);
+    for (gsize j = 0; j < l; j++) {                    /* turned */
+      g_strlcpy(e, c, sizeof e); e[j] = e[j] == '.' ? '-' : '.';
+      const char ch = morse_char(e); if (ch) { PUT_CHAR(i, ch); }
+    }
+    for (gsize j = 0; j < l; j++) {                    /* lost (an E or T: the character) */
+      g_strlcpy(e, c, sizeof e); memmove(e + j, e + j + 1, l - j);
+      if (!e[0]) {
+        g_strlcpy(buf, call, sizeof buf); memmove(buf + i, buf + i + 1, len - i);
+        morse_put(out, &n, max, call, buf);
+      } else { const char ch = morse_char(e); if (ch) { PUT_CHAR(i, ch); } }
+    }
+    for (gsize j = 0; j <= l && l + 1 < sizeof e; j++) {   /* added */
+      for (int d = 0; d < 2; d++) {
+        memcpy(e, c, j); e[j] = d ? '-' : '.'; memcpy(e + j + 1, c + j, l - j + 1);
+        const char ch = morse_char(e); if (ch) { PUT_CHAR(i, ch); }
+      }
+    }
+    if ((i == len - 1 || i == 0) && l + 2 < sizeof e) {   /* the end or the head cut off */
+      for (int d = 0; d < 4; d++) {
+        const char x0 = d & 1 ? '-' : '.', x1 = d & 2 ? '-' : '.';
+        if (i == len - 1) { memcpy(e, c, l); e[l] = x0; e[l + 1] = x1; e[l + 2] = 0; }
+        else { e[0] = x0; e[1] = x1; memcpy(e + 2, c, l + 1); }
+        const char ch = morse_char(e); if (ch) { PUT_CHAR(i, ch); }
+      }
+    }
+    for (gsize k = 1; k < l && len + 1 < sizeof buf; k++) {  /* split in two */
+      char a1[8], a2[8];
+      memcpy(a1, c, k); a1[k] = 0; g_strlcpy(a2, c + k, sizeof a2);
+      const char c1 = morse_char(a1), c2 = morse_char(a2);
+      if (!c1 || !c2) { continue; }
+      memcpy(buf, call, i); buf[i] = c1; buf[i + 1] = c2; g_strlcpy(buf + i + 2, call + i + 1, sizeof buf - i - 2);
+      morse_put(out, &n, max, call, buf);
+    }
+    if (i + 1 < len) {                                 /* merged with the next */
+      const char *c2 = morse_of(call[i + 1]);
+      if (c2 && l + strlen(c2) < sizeof e) {
+        g_snprintf(e, sizeof e, "%s%s", c, c2);
+        const char ch = morse_char(e);
+        if (ch) {
+          memcpy(buf, call, i); buf[i] = ch; g_strlcpy(buf + i + 1, call + i + 2, sizeof buf - i - 1);
+          morse_put(out, &n, max, call, buf);
+        }
+      }
+    }
+  }
+  for (gsize i = 0; i <= len && len + 1 < sizeof buf; i++) {   /* an E or a T added */
+    for (int d = 0; d < 2; d++) {
+      memcpy(buf, call, i); buf[i] = d ? 'T' : 'E'; g_strlcpy(buf + i + 1, call + i, sizeof buf - i - 1);
+      morse_put(out, &n, max, call, buf);
+    }
+  }
+#undef PUT_CHAR
+  return n;
 }
 
 /* ---- the call evidence: groups of one call heard on one voice (l2.py) --------- */
@@ -1246,7 +1376,7 @@ static int grp_on = -1;              /* SKIM_CALLEV_GROUPS (stderr)       */
 static void why_at(SkimCallev *x, double f, double now, const char *call, const char *r, guint a, guint b) {
   if (why_on < 0) { why_on = g_getenv("SKIM_CALLEV_WHY") != NULL; }
   if (why_on) { fprintf(stderr, "why %.1f %s %s %u %u\n", now, call, r, a, b); }
-  if (x->reject && strcmp(r, "qtau") != 0 && strcmp(r, "qsy") != 0) { x->reject(call, r, a, b, f, x->reject_user); }
+  if (x->reject && strcmp(r, "qtau") != 0 && strcmp(r, "qsy") != 0 && strcmp(r, "morse-fix") != 0) { x->reject(call, r, a, b, f, x->reject_user); }
 }
 #define why(now, call, r, a, b) why_at(x, t->f, (now), (call), (r), (a), (b))
 
@@ -1742,6 +1872,22 @@ static void close_turn(SkimCallev *x, Track *t) {
       if (pc < K->cal_veto) { why(now, call, "pcall", ki->reads, (guint)(100 * pc)); continue; }
     }
     if (K->torn_tail && (ki->torn > 0 || info_of(t, call)->torn > 0)) { why(now, call, "torn", ki->reads, (guint)ki->torn); continue; }
+    if (K->morse_scp && !skim_callsign_dict_has(call) && ki->reads < (K->morse_n > 0 ? K->morse_n : 1 << 20)) {
+      char nb[256][SKIM_CALLEV_MAXCH + 1];            /* v2: one Morse step from a MASTER.SCP call */
+      const guint nn = morse_gen(call, nb, G_N_ELEMENTS(nb));
+      guint ns = 0, first = 0;
+      for (guint q = 0; q < nn; q++) {
+        if (!skim_callsign_dict_has(nb[q])) { continue; }
+        gboolean heard = K->morse_scp <= 2;           /* 3, 4: read on the band in 15 min */
+        for (guint r = 0; !heard && r < x->tracks->len; r++) {
+          const CallInfo *hi = g_hash_table_lookup(((Track *)g_ptr_array_index(x->tracks, r))->info, nb[q]);
+          heard = hi && count_within(hi->rtimes, now, 900.0) > 0;
+        }
+        if (heard && !ns++) { first = q; }
+      }
+      if (ns && (K->morse_scp == 1 || K->morse_scp == 3 || ns > 1)) { why(now, call, "morse", ki->reads, ns); continue; }
+      if (ns) { why(now, call, "morse-fix", ki->reads, ns); g_strlcpy(call, nb[first], sizeof call); }
+    }
     if (K->scp_rival > 0 && g && g->best[0] && strcmp(g->best, call) != 0 && skim_callsign_dict_has(call) &&
         skim_callsign_dict_has(g->best) && g->p >= K->scp_rival) {
       why(now, call, "rival", ki->reads, (guint)(100 * g->p)); continue;   /* v2: its voice sends another call */
@@ -1770,6 +1916,17 @@ static void close_turn(SkimCallev *x, Track *t) {
       }
       if (glued) { why(now, call, "glued", ki->reads, 0); continue; }
     }
+    if (K->glue_rules & 4) {           /* "YT3T K" read as YT3TK (SCP or not): its stem read here as often */
+      const size_t L = strlen(call);
+      if (L > 3 && call[L - 1] == 'K') {
+        char stem[SKIM_CALLEV_MAXCH + 1];
+        g_strlcpy(stem, call, MIN(sizeof stem, L));
+        const CallInfo *si = skim_callsign_is_valid(stem) ? g_hash_table_lookup(t->info, stem) : NULL;
+        if (si && count_within(si->rtimes, now, K->caller_window) > 0 && si->reads >= ki->reads) {
+          why(now, call, "glued-k", ki->reads, (guint)si->reads); continue;
+        }
+      }
+    }
     if (K->part_track) {               /* v2: "OK5D" while "OK5DF" is read here: its part */
       GHashTableIter it;
       gpointer hk, hv;
@@ -1796,7 +1953,7 @@ static void close_turn(SkimCallev *x, Track *t) {
       while (!near && g_hash_table_iter_next(&it, &hk, &hv)) {
         const int n2 = ((CallInfo *)hv)->reads;
         near = strcmp(hk, call) != 0 && n2 >= K->near_min && n2 >= K->near_ratio * mine &&
-               lev(call, hk) <= 2;
+               (lev(call, hk) <= 2 || (K->morse_near > 0 && morse_dist(call, hk) <= K->morse_near));
       }
       if (near) { why(now, call, "near", ki->reads, 0); continue; }
     }
@@ -1882,7 +2039,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */
