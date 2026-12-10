@@ -337,6 +337,13 @@ class Scene:
             else:
                 qsy = (rng.uniform(150, 400), rng.choice([-1, 1]) * rng.uniform(150, 300)) \
                     if a.qsy and i == 0 else None
+                if a.qsy_frac > 0 and rng.random() < a.qsy_frac:
+                    # --qsy-frac: this runner moves 150–300 Hz, never within 120 Hz of another slot
+                    for _ in range(200):
+                        d = rng.choice([-1, 1]) * rng.uniform(150, 300)
+                        if all(abs(f + d - g) >= 120 for g in slots if g != f):
+                            qsy = (rng.uniform(150, 400), d)
+                            break
                 self.run(f, a.kind, callers_audible=a.audible, qsy=qsy, hoppers=hop)
 
 
@@ -403,6 +410,7 @@ def main():
     ap.add_argument('--nonscp', type=float, default=0.1)
     ap.add_argument('--hoppers', type=int, default=0)
     ap.add_argument('--qsy', action='store_true')
+    ap.add_argument('--qsy-frac', type=float, default=0.0, help='share of runners that QSY once')
     ap.add_argument('--center', type=float, default=14030000.0)
     ap.add_argument('--rate', type=int, default=48000)
     ap.add_argument('--start-unix', type=float, default=1797000000.0)

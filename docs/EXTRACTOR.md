@@ -287,7 +287,7 @@ over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_marker
 "<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
 the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
 `dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
-`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)).
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)), `qsy_s`/`qsy_df`/`qsy_mode` (the QSY handoff).
 
 Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
 
@@ -371,6 +371,27 @@ length (a short one is a fragment), the margin over the rival, the reads.
   rules' bust rate (an SCP call read twice is right far more often than its evidence alone says); as a veto
   over v2e (`cal_veto` 0.02–0.2) it changes nothing — v2e's last busts are SCP calls read many times, P(call)
   high.
+
+**The QSY handoff (F2.5, 2026-12-10).** A runner that moves more than a track's 60 Hz starts from nothing
+on the new track: too few markers of its own (`own`), a pileup around it (`busy`), its call unproven again
+(`unknown`) — 11 of the 96 moves of the QSY set (`tools/pileup-sim/README.md`) lost after the runner was
+spotted before, the others late. `qsy_s` / `qsy_df` / `qsy_mode`: a call established as a runner on
+another track (spotted, or `own_need` markers) whose reads there ended at most `qsy_s` before its first
+read here, `qsy_df` Hz away or less, brings its markers along; mode bit 2: a call spotted there is proven
+(the call rules skipped), bit 1: only once it has a marker of its own here.
+
+| QSY set (12 scenes, 96 moves) | recall | held | bust | median latency | moves found | their median latency |
+|---|---|---|---|---|---|---|
+| balanced | 52.6 | 5.1 % | 5.1 % | 68.0 s | 53 | 64 s |
+| v2e | 60.4 | 0.9 % | 2.8 % | 93.8 s | 60 | 95 s |
+| v2f = v2e + qsy_s 180, qsy_df 500, mode 2 | 65.1 | 0.9 % | 2.7 % | 57.5 s | 69 | 40 s |
+
+Window 30 / 60 / 120 / 180 / 300 s: moves found 62 / 64 / 66 / 67 / 68 (mode 3); qsy_df 1000 = 500; mode 2
+the earliest. On dev and dense v2f is v2e (dev +2 segments, dense +1, no held or bust more); real 20 m and
+40 m the same spots — 9 handoffs, each a track split by drift (62–115 Hz) or a move (270–309 Hz); three
+carried a misread variant (OU5R, XM5R of OM5R; EO35UARL) that spotted nothing. The QSY set's busts are
+non-SCP calls one Morse element off (OF3DCH for JF3DCH, M8JLM for M8JLZ) and one cut short (EA3FU of
+EA3FUJ) — F2.6's question.
 
 Rejected (measured):
 - **P(role) alone in place of the rules**: some runners spotted 30–60 s later (the model learns that a runner

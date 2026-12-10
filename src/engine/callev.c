@@ -72,6 +72,14 @@ typedef struct {
   double role_w[ROLE_NF + 1];          /* [0] the bias                       */
   /* v2: P(call) — a logistic calibration of the group's evidence for the
    * call (call_feats), in place of pcal on the spot (0 = off) */
+  /* v2: QSY handoff — a call established as a runner on another track
+   * (spotted there, or own_need markers) whose reads there ended at most
+   * qsy_s before its first read here, qsy_df Hz away or less, brings its
+   * owner evidence along (0 = off). qsy_mode bit 1: only once it has a
+   * marker of its own here; bit 2: a call spotted there needs no new proof
+   * of the call itself (the call rules skipped) */
+  double qsy_s, qsy_df;
+  int    qsy_mode;
   int    cal_lr;
   double cal_veto;                     /* cal_lr: the rules' call is held under P(call) cal_veto (0 = off) */
   double cal_gate;                     /* cal_lr: a call passes on P(call) ≥ cal_gate alone, SCP or not (0 = the rules) */
@@ -878,6 +886,7 @@ typedef struct {
   double  cspotted;                    /* as a caller (callers on), −1 = never */
   gboolean superseded;
   int     torn;                        /* v2: turns it was followed by a call's other piece (torn_tail) */
+  int     handoff;                     /* v2 qsy: 1 its evidence came from another track, 2 … of a call spotted there */
   Group  *tgroup;                      /* its last l2 group (not owned)      */
 } CallInfo;
 
@@ -1237,7 +1246,7 @@ static int grp_on = -1;              /* SKIM_CALLEV_GROUPS (stderr)       */
 static void why_at(SkimCallev *x, double f, double now, const char *call, const char *r, guint a, guint b) {
   if (why_on < 0) { why_on = g_getenv("SKIM_CALLEV_WHY") != NULL; }
   if (why_on) { fprintf(stderr, "why %.1f %s %s %u %u\n", now, call, r, a, b); }
-  if (x->reject && strcmp(r, "qtau") != 0) { x->reject(call, r, a, b, f, x->reject_user); }
+  if (x->reject && strcmp(r, "qtau") != 0 && strcmp(r, "qsy") != 0) { x->reject(call, r, a, b, f, x->reject_user); }
 }
 #define why(now, call, r, a, b) why_at(x, t->f, (now), (call), (r), (a), (b))
 
@@ -1575,6 +1584,23 @@ static void close_turn(SkimCallev *x, Track *t) {
         }
       }
     }
+    if (K->qsy_s > 0 && !ki->handoff && isfinite(ki->first) && now - ki->first <= K->caller_window &&
+        (!(K->qsy_mode & 1) || count_within(ki->own, now, K->caller_window) > 0)) {
+      for (guint q = 0; q < x->tracks->len; q++) {   /* v2: the runner QSYed here */
+        Track *o = g_ptr_array_index(x->tracks, q);
+        const double df = fabs(o->f - t->f);
+        CallInfo *oi = o != t && df <= K->qsy_df ? g_hash_table_lookup(o->info, key) : NULL;
+        if (!oi || !oi->rtimes->len || !(oi->spotted >= 0 ||
+            (int)count_within(oi->own, now, K->caller_window) >= MAX(K->own_need, 1))) { continue; }
+        double last = -INFINITY;
+        for (guint j = 0; j < oi->rtimes->len; j++) { last = MAX(last, g_array_index(oi->rtimes, double, j)); }
+        if (last >= ki->first || ki->first - last > K->qsy_s) { continue; }   /* still there, or long gone */
+        for (guint j = 0; j < oi->own->len; j++) { push_t(ki->own, g_array_index(oi->own, double, j)); }
+        ki->handoff = oi->spotted >= 0 ? 2 : 1;
+        why(now, key, "qsy", (guint)df, (guint)(ki->first - last));
+        break;
+      }
+    }
     guint nown = 0, ncal = 0;
     double omin = INFINITY, omax = -INFINITY;
     for (guint j = 0; j < ki->own->len; j++) {
@@ -1643,7 +1669,9 @@ static void close_turn(SkimCallev *x, Track *t) {
         fputc('\n', stderr);
       }
     }
-    if (K->cal_lr && K->cal_gate > 0) {
+    if ((K->qsy_mode & 2) && ki->handoff == 2) {
+      /* v2: the call spotted on the track it left: proven */
+    } else if (K->cal_lr && K->cal_gate > 0) {
       /* v2: P(call) on the group's best (else the key): one threshold */
       const char *cc = g && g->best[0] && skim_callsign_is_valid(g->best) ? g->best : key;
       double cf[CAL_NF];
@@ -1854,7 +1882,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */

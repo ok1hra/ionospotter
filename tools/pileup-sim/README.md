@@ -52,6 +52,14 @@ ccir-moderate) sits around the real curve; ccir-flutter and midlat-moderate are 
     STAGE=extract tools/pileup-sim/set.sh dev     # the variants again on the same dumps
     tools/callev-truth.py dev/contest-0 dev/contest-0/spots-balanced.jsonl --list
 
+The QSY set (F2.5: every runner moves 150–300 Hz once, never within 120 Hz of another runner):
+
+    for i in 0 1 2 3 4 5 6 7; do tools/pileup-sim/scene.py qsy/qc-$i --kind contest --seed $((6001+i)) \
+        --runs 8 --activity 1.0 --snr=-3:25 --qsy-frac 1; done
+    for i in 0 1 2 3; do tools/pileup-sim/scene.py qsy/qw-$i --kind cwt --seed $((7001+i)) \
+        --runs 8 --activity 0.8 --snr=-3:25 --qsy-frac 1; done
+    ls -d qsy/*/ | xargs -P 3 -I{} sh -c 'STAGE=render JOBS=2 MIX_THREADS=2 chrt -i 0 tools/pileup-sim/run.sh {}'
+
 The test set (`set.sh test`) has other seeds and the other part of MASTER.SCP's calls (a hash splits them);
 it is run once a candidate. Synthetic results tune and stress; they never certify a change alone — the
 real-air benches (CQWW, off a contest) stay the gate.
