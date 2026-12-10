@@ -84,6 +84,10 @@ typedef struct {
    * morse_n times, is held; 2: … spotted as that call when it is the only
    * one; 3, 4: as 1, 2 for a MASTER.SCP call read on the band in 15 min. morse_near: the look-alike rule also by Morse distance ≤ it */
   int    morse_scp, morse_n, morse_near;
+  /* v2: a copy's weight in its group (F2.7): its characters' offset and
+   * level apart (inc = cut_cost per character, cut_df / cut_dl units);
+   * w = 1 / (1 + (inc / occ_inc)²), 0 from inc ≥ occ_zero (0 = off) */
+  double occ_inc, occ_zero;
   int    qsy_mode;
   int    cal_lr;
   double cal_veto;                     /* cal_lr: the rules' call is held under P(call) cal_veto (0 = off) */
@@ -769,6 +773,7 @@ typedef struct {
   guint  n;
   gboolean rtty;                       /* DeepRTTY's rows: ITA2 code space   */
   GHashTable *memo;                    /* hypothesis → its score here        */
+  double w;                            /* its weight (occ_inc; 1 = whole)    */
 } Occ;
 
 typedef struct {
@@ -837,7 +842,7 @@ static int hyp_index(const Group *g, const char *h) {
 
 /* takes rows */
 static void group_add(Group *g, const Knobs *K, float *rows, guint n, GPtrArray *hyps, double t,
-                      const char *raw, const char *fix, double qf) {
+                      const char *raw, const char *fix, double qf, double ow) {
   g->qf = qf;
   if ((int)g->occ->len >= K->max_occ) {
     g_ptr_array_remove_index(g->occ, 0);
@@ -845,7 +850,9 @@ static void group_add(Group *g, const Knobs *K, float *rows, guint n, GPtrArray 
     for (guint i = 0; i < g->hyps->len; i++) {
       double s = 0;
       for (guint j = 0; j < g->occ->len; j++) {
-        s += occ_score(g_ptr_array_index(g->occ, j), g_ptr_array_index(g->hyps, i), K->kws);
+        Occ *oj = g_ptr_array_index(g->occ, j);
+        s += oj->w == 1.0 ? occ_score(oj, g_ptr_array_index(g->hyps, i), K->kws)
+                          : oj->w * occ_score(oj, g_ptr_array_index(g->hyps, i), K->kws);
       }
       g_array_index(g->sum, double, i) = s;
     }
@@ -854,7 +861,10 @@ static void group_add(Group *g, const Knobs *K, float *rows, guint n, GPtrArray 
     const char *h = g_ptr_array_index(hyps, i);
     if (hyp_index(g, h) >= 0) { continue; }
     double s = 0;
-    for (guint j = 0; j < g->occ->len; j++) { s += occ_score(g_ptr_array_index(g->occ, j), h, K->kws); }
+    for (guint j = 0; j < g->occ->len; j++) {
+      Occ *oj = g_ptr_array_index(g->occ, j);
+      s += oj->w == 1.0 ? occ_score(oj, h, K->kws) : oj->w * occ_score(oj, h, K->kws);
+    }
     g_ptr_array_add(g->hyps, g_strdup(h));
     g_array_append_val(g->sum, s);
   }
@@ -863,8 +873,10 @@ static void group_add(Group *g, const Knobs *K, float *rows, guint n, GPtrArray 
   o->n = n;
   o->rtty = K->rtty;
   o->memo = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  o->w = ow;
   for (guint i = 0; i < g->hyps->len; i++) {
-    g_array_index(g->sum, double, i) += occ_score(o, g_ptr_array_index(g->hyps, i), K->kws);
+    const double sc = occ_score(o, g_ptr_array_index(g->hyps, i), K->kws);
+    g_array_index(g->sum, double, i) += ow == 1.0 ? sc : ow * sc;
   }
   g_ptr_array_add(g->occ, o);
   double own = 0.0;
@@ -873,13 +885,16 @@ static void group_add(Group *g, const Knobs *K, float *rows, guint n, GPtrArray 
     if (raw[0]) { own = MAX(own, occ_score(o, raw, K->kws)); }
     if (fix[0]) { own = MAX(own, occ_score(o, fix, K->kws)); }
   }
+  if (ow != 1.0) { own *= ow; }
   g_array_append_val(g->own, own);
   g->reads++;
   g->last = t;
   /* the posterior over the candidates and "each read its own string" */
   double sown = 0;
   for (guint j = 0; j < g->own->len; j++) { sown += g_array_index(g->own, double, j); }
-  const double z_other = K->rho * (sown - K->cons * g->occ->len);
+  double nw = 0;                       /* the copies, by their weights */
+  for (guint j = 0; j < g->occ->len; j++) { nw += ((Occ *)g_ptr_array_index(g->occ, j))->w; }
+  const double z_other = K->rho * (sown - K->cons * nw);
   double zmax = -INFINITY;
   int bi = -1;
   guint nz = 0;
@@ -1162,7 +1177,7 @@ static Voice *voice_by_id(Track *t, int id) {
 
 /* One call-like token heard on a voice: its group, updated (l2.py hear). */
 static Group *hear(Track *t, const Knobs *K, const char *raw, const char *fix, float *rows,
-                   guint n, int voice, double tm) {
+                   guint n, int voice, double tm, double ow) {
   const char *key = fix[0] ? fix : raw;
   Group *g = NULL;
   for (guint i = 0; i < t->groups->len; i++) {
@@ -1212,7 +1227,7 @@ static Group *hear(Track *t, const Knobs *K, const char *raw, const char *fix, f
     }
   }
 #undef ADD_HYP
-  group_add(g, K, rows, n, hyps, tm, raw, fix, t->qf);
+  group_add(g, K, rows, n, hyps, tm, raw, fix, t->qf, ow);
   g_ptr_array_unref(hyps);
   return g;
 }
@@ -1372,6 +1387,7 @@ typedef struct {
 /* SKIM_CALLEV_WHY=1: why a call heard in a turn was not spotted, one line a
  * decision to stderr (a diagnosis aid; nothing else changes) */
 static int why_on = -1;
+static int occ_on = -1;              /* SKIM_CALLEV_OCC (stderr)          */
 static int grp_on = -1;              /* SKIM_CALLEV_GROUPS (stderr)       */
 static void why_at(SkimCallev *x, double f, double now, const char *call, const char *r, guint a, guint b) {
   if (why_on < 0) { why_on = g_getenv("SKIM_CALLEV_WHY") != NULL; }
@@ -1466,7 +1482,21 @@ static void close_turn(SkimCallev *x, Track *t) {
         guint n;                         /* no rows: an occurrence nothing fits */
         float *rows = span_rows(p->w->w, tk[j].a, tk[j].b, &n);
         const char *fix = strcmp(tk[j].tok, tk[j].raw) != 0 ? tk[j].tok : "";
-        Group *hg = hear(t, K, tk[j].raw, fix, rows, n, v->id, p->t1);
+        /* v2: its characters' offset and level apart — two voices in one copy */
+        const SkimCallevWord *cw = p->w->w;
+        double inc = NAN, ow = 1.0;
+        if (p->w->has_cl && tk[j].b >= tk[j].a && tk[j].b < cw->n) {
+          inc = cut_cost(cw, tk[j].a, tk[j].b + 1, K->cut_df, K->cut_dl) / (tk[j].b - tk[j].a + 1);
+        }
+        if (K->occ_inc > 0 && isfinite(inc)) {
+          ow = K->occ_zero > 0 && inc >= K->occ_zero ? 0.0 : 1.0 / (1.0 + (inc / K->occ_inc) * (inc / K->occ_inc));
+        }
+        if (occ_on < 0) { occ_on = g_getenv("SKIM_CALLEV_OCC") != NULL; }
+        if (occ_on) {
+          fprintf(stderr, "occ %.3f %.1f %s %s %.3f %.1f %u\n", p->t1, v->f, tk[j].raw, tk[j].tok, inc,
+                  isfinite(cw->wsnr) ? cw->wsnr : NAN, tk[j].b - tk[j].a + 1);
+        }
+        Group *hg = hear(t, K, tk[j].raw, fix, rows, n, v->id, p->t1, ow);
         info_of(t, tk[j].tok)->tgroup = hg;
         if (grp_on < 0) { grp_on = g_getenv("SKIM_CALLEV_GROUPS") != NULL; }
         if (grp_on && hg->best[0]) {    /* the calibration's bench: every update */
@@ -1934,12 +1964,16 @@ static void close_turn(SkimCallev *x, Track *t) {
       g_hash_table_iter_init(&it, t->info);
       while (!part && g_hash_table_iter_next(&it, &hk, &hv)) {
         const CallInfo *hi = hv;
+        const size_t lc = strlen(call);   /* 6: "<call>K", "<call>KN" is the call and its K */
+        if (K->part_track >= 6 && strncmp(hk, call, lc) == 0 &&
+            (strcmp((const char *)hk + lc, "K") == 0 || strcmp((const char *)hk + lc, "KN") == 0)) { continue; }
         part = strlen(hk) > strlen(call) && strstr(hk, call) && skim_callsign_is_valid(hk) &&
                count_within(hi->rtimes, now, K->caller_window) > 0 &&
                (K->part_track == 1 || (K->part_track >= 4 && !skim_callsign_dict_has(call)) ||
-                (K->part_track == 5 && skim_callsign_dict_has(hk) && hi->reads >= 2) ||
+                (K->part_track >= 5 && skim_callsign_dict_has(hk) && hi->reads >= 2) ||
                 hi->reads >= ki->reads) &&                           /* 2: read as often as this one */
-               (K->part_track != 3 || skim_callsign_dict_has(hk));  /* 3: and MASTER.SCP knows it   */
+               (K->part_track != 3 || skim_callsign_dict_has(hk)) &&  /* 3: and MASTER.SCP knows it   */
+               (K->part_track < 6 || hi->reads >= 2);                 /* 6: the longer one read twice   */
       }
       if (part) { why(now, call, "part", ki->reads, 0); continue; }
     }
@@ -2039,7 +2073,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) D(occ_inc) D(occ_zero) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */

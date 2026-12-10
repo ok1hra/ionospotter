@@ -287,7 +287,7 @@ over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_marker
 "<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
 the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
 `dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
-`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)), `qsy_s`/`qsy_df`/`qsy_mode` (the QSY handoff), `morse_scp`/`morse_n`/`morse_near` (Morse distance).
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)), `qsy_s`/`qsy_df`/`qsy_mode` (the QSY handoff), `morse_scp`/`morse_n`/`morse_near` (Morse distance), `occ_inc`/`occ_zero` (a copy's weight).
 
 Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
 
@@ -413,6 +413,37 @@ rows say O and M (the group's margin over the SCP call 9 nats): more candidates 
 
 v2g = v2f + `morse_scp` 3, `morse_n` 3, `glue_rules` 7 — the QSY, dev and dense sets together (868 units):
 held 7 (0.81 %), bust 5 (0.58 %); balanced 19 (2.25 %) and 24 (2.84 %) of 845.
+
+**A copy's weight (F2.7, 2026-12-10).** A copy whose characters' offset and level lie apart (`inc` =
+`cut_cost` per character, in cut_df / cut_dl units; `SKIM_CALLEV_OCC=1` prints it) is read wrong far more
+often — 88 % of copies under 0.1 read the call exactly, 33 % at 0.3–0.5 — and not by its SNR (in every 5-dB
+band the same fall). Weighted in its group (`occ_inc`: w = 1 / (1 + (inc/occ_inc)²)) it costs recall on
+every synthetic set (dense −2…−5 segments, dev −1…−3) and changes no held or bust: a wrong copy's rows
+still hold the call, the CTC sum uses them. Zero weight from inc ≥ 0.5 (`occ_zero`, two voices in one
+copy) is neutral everywhere — synthetic, the whole CQWW, off a contest. Left off.
+
+**Real air (F0, 2026-12-10).** The whole CQWW (159.6 band-hours) and the 2026-12-03 off-contest 80/40 m
+on hra3 (`tools/callev-bench/`): today's balanced 87.4 / 1.6 / 0.3 and 79.9 / 5.1 / 1.3 (recall / held /
+bust, RBN the referee) — EXTRACTOR.md's numbers.
+
+| | CQWW recall | held | bust | off a contest recall | held | bust |
+|---|---|---|---|---|---|---|
+| balanced | 87.4 | 1.6 % | 0.3 % | 79.9 | 5.1 % | 1.3 % |
+| v2g | 87.3 | 1.3 % | 0.2 % | 80.5 | 1.9 % | **3.1 %** |
+| v2g without prior_nonscp_q | | | | 76.8 | 2.1 % | 0.7 % |
+| v2h = … and without part_track | 87.4 | 1.3 % | 0.3 % | 79.4 | 2.7 % | 0.7 % |
+| **v2i** = … with part_track 6 | **87.4** | **1.3 %** | **0.2 %** | **79.4** | **2.0 %** | **0.7 %** |
+| CW Skimmer Server (W) | 80.5–81.1 | 1.1 % | 3.0 % | 74.1–76.3 | 0 | 1.5 % |
+
+Off a contest v2g traded busts for recall: `prior_nonscp_q` (a quiet band's non-SCP calls on less proof)
+spotted A7KW (YU7KW), S51MS (S51WS) — the synthetic set's quiet scenes did not show it. It acts only on a
+quiet band, so the CQWW does not see it go. Its other losses there were real calls held by `part_track`
+(HB9EPE, IU1BFI, G0GYY: "HB9EPEK" — the call and its K — read as a longer call) and by single noisy longer
+reads (F5VHNZ, DL8RJP): `part_track` 6 = 5, but "<call>K"/"<call>KN" is the call and its K, and the
+longer one must be read twice. Synthetic, v2i: QSY set bust 1.8 %, dev 1.2, dense 0.5 (held 0.9 / 1.2 /
+0.7) — 7 busts of 872 units together (0.8 %). The P(role) veto (fitted on synthetic) still holds a few
+real quiet-band calls (ES7GN, HB9DOS, YU7RQ); v2g without prior_nonscp_q and without the veto: off a contest
+77.1 / 4.0 / 1.4 — kept.
 
 Rejected (measured):
 - **P(role) alone in place of the rules**: some runners spotted 30–60 s later (the model learns that a runner
