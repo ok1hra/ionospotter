@@ -269,6 +269,72 @@ strong RBN stations, few of them each hour): strong recall classic 23.4 %, DeepR
 balanced 25.9 %; held 22.5 / 27.9 / 2.4 %; busts 1 / 2 / 0 — the same picture as on 40 m (text − evidence
 4.3 points of strong recall there, 4.6 here).
 
+## Extractor v2 on synthetic truth (2026-12-10, in progress)
+
+**The method is Vojta OK1IAK's**: traffic whose every transmission is known (who sent what, as runner or
+caller, when, where), through his ionospheric simulator [pathsim](https://github.com/bubnikv/pathsim) (a
+Watterson channel a station, its own preset and seed), mixed into IQ and decoded by CW v4 — then the extractor's
+spots are judged against the truth, not against RBN (whose busts and held calls are CW Skimmer agreeing with
+itself, below what our bust rate can be resolved against). `tools/pileup-sim/` (README there): `scene.py` the
+traffic (stations behaving as Morse Runner's — written from that behaviour, not its code), `run.sh` a scene's
+chain, `set.sh` a set, `sum.py` the variants side by side with McNemar's test against today's balanced
+(every synthetic number is a comparison), `tools/callev-truth.py` the verdicts. v4's clean-word rate against
+SNR on the scenes is the real CQWW's (20 m: 26/44/49/61 % at 0/10/20/30 dB; midlat-quiet 27/35/39/48,
+ccir-good 49/54/55/58).
+
+The knobs (all off = balanced byte for byte): `over_link`/`over_any` (one voice's turns within link_gap are one
+over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_markers` (CWT/SST/MST as TEST,
+"<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
+the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
+`dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's).
+
+Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
+
+| variant | recall | held | bust | median latency |
+|---|---|---|---|---|
+| balanced | 59.5 | 1.9 % | 2.5 % | 68.7 s |
+| v2b = over_link 20, over_any, more_markers, busy_s 60 | 67.2 | 5.8 % | 2.6 % | 68.7 s |
+| P(role) alone, P ≥ 0.85 | 65.3 | 3.9 % | 1.7 % | 80.3 s |
+| v2b, P(role) veto under 0.5 | 66.4 | 2.8 % | 2.2 % | 68.7 s |
+| **v2c** = that + prior_nonscp −1.5 | 67.2 | 2.7 % | 2.7 % | 67.6 s |
+
+On the two real fixtures (CQWW 20 m an hour, 40 m off a contest) against RBN: 20 m 81 → 80 calls RBN heard,
+no bust either; 40 m 48 → 54, bust 2 → 3, unknown to RBN 0 → 2. Transfer to real air is not shown by two
+band-hours: the full CQWW and the 2.5-h recording decide.
+
+A synthetic "contest" scene had ~4 spots in 5 min — a quiet band to the extractor (q_hi 25; CQWW ~70), so
+its quiet rules ran in every scene. With them off (`qso=0`, what a busy band does) v2c holds 0 of 100
+contest units against v2b's 3.8 %, recall the same. **A dense set** (8 scenes × 15 min, 90 runners in 40 kHz,
+3538 stations a scene; 12–57 spots in 5 min, mostly over 25; P(role) fitted on the dev set only):
+
+| variant (728 runner segments) | recall | held | bust | median latency |
+|---|---|---|---|---|
+| balanced | 76.8 | 1.9 % | 2.6 % | 97.2 s |
+| v2b | 81.3 | 6.4 % | 2.9 % | 98.3 s |
+| v2b, P(role) veto under 0.5 | 81.0 | 2.6 % | 3.0 % | 102.2 s |
+| v2c (prior_nonscp −1.5 everywhere) | 81.5 | 3.1 % | 4.2 % | 98.6 s |
+| **v2d** (−1.5 by the band's quietness, `prior_nonscp_q`) | 81.2 | 2.8 % | 3.6 % | 102.2 s |
+
+On a busy band a lower non-SCP prior lets fragments out (KA3KA3E, N9TA for N9TAE), off a contest it finds
+calls RBN heard — so it follows the band's quietness (`prior_nonscp_q`, as tau_q): v2d is v2c on the dev set
+(67.2 / 2.7 / 2.7) and on real 40 m (53 calls RBN heard, against balanced's 48), fewer busts than v2c on the
+dense set. Paired with balanced on the same segments the latency's median is unchanged; 11 of 559 come over
+10 s later, 89 over 10 s earlier.
+
+Rejected (measured):
+- **P(role) alone in place of the rules**: some runners spotted 30–60 s later (the model learns that a runner
+  is the one heard longest), and on real 20 m 8 calls RBN heard elsewhere against 4.
+- **Rescoring a glued word against its parts** ("SN7KEST" as SN7D + TEST, free-ends CTC over the word's rows):
+  v4 is 17–25 nats surer of its own reading than of the call; nothing to take.
+- **One posterior threshold for every call, SCP or not** (the open set): as soon as the null ("each read its
+  own string", `cons`) is weak enough to keep recall, busts go 2.5 → 7–10 % — calls cut short (CT1H for
+  CT1HIX): free-ends CTC scores a call's part wherever the call scores, and the whole call is rarely a
+  candidate of the group. Off a contest on real air it found 5–11 more calls RBN heard: sim and air disagree,
+  so not without the real benches. `prior_nonscp` −1.5 alone: +2 segments, busts the same; −1 raises them to
+  3.6 %.
+- **Time-overlap dedup** (`dedup_ov` 0.5): ~0.2 % of real words, no spot changed anywhere. Kept, off.
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their

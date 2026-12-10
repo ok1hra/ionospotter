@@ -1,0 +1,10 @@
+# NAME   PRESET    [KNOB=V …]   — run.sh runs each on the same word dump;
+# sum.py compares them side by side. The first line is the reference.
+balanced balanced
+strict   strict
+over20   balanced  over_link=20
+overany  balanced  over_link=20 over_any=1
+mark     balanced  more_markers=1
+busy60   balanced  busy_s=60
+v2a      balanced  over_link=20 over_any=1 more_markers=1
+v2b      balanced  over_link=20 over_any=1 more_markers=1 busy_s=60

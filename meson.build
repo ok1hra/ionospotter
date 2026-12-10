@@ -530,6 +530,12 @@ ionospotter_phase_truth = executable('ionospotter-phase-truth',
   include_directories : include_directories('src'),
   dependencies : [glib_dep, m_dep],
 )
+# Synthetic CW traffic with known truth for the evidence extractor (Vojta
+# OK1IAK's method: scenes → his pathsim → v4 → callev; tools/pileup-sim/).
+ionospotter_pileup_sim = executable('ionospotter-pileup-sim',
+  ['src/pileup_sim_main.c'],
+  dependencies : [glib_dep, m_dep],
+)
 test('phase-bench', find_program('tests/phase-bench.sh'),
   args : [meson.current_build_dir()],
   depends : [ionospotter_phase_test, ionospotter_phase_bench], timeout : 300)

@@ -1,0 +1,53 @@
+diff --git a/Delay.cpp b/Delay.cpp
+index fa0b4ea..831a1a4 100644
+--- a/Delay.cpp
++++ b/Delay.cpp
+@@ -1,3 +1,4 @@
++#include <cstring>
+ // Delay.cpp: implementation of the CDelay class.
+ //   ( also performs Hilbert Real to complex I/Q 3KHz filtering )
+ 
+diff --git a/NoiseGen.cpp b/NoiseGen.cpp
+index a01a1a4..acaf39d 100644
+--- a/NoiseGen.cpp
++++ b/NoiseGen.cpp
+@@ -1,3 +1,4 @@
++#include <cstring>
+ #include "NoiseGen.h"
+ 
+ #include <math.h>
+diff --git a/Path.cpp b/Path.cpp
+index 7c5244a..9e7b129 100644
+--- a/Path.cpp
++++ b/Path.cpp
+@@ -1,3 +1,4 @@
++#include <cstring>
+ #include "Path.h"
+ 
+ #include <assert.h>
+diff --git a/main.cpp b/main.cpp
+index 9aac205..8e16154 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "PathSimProcessor.h"
+ #include "PathSimParams.h"
+ 
+@@ -38,6 +39,7 @@ from a Windows GUI application by Moe Wheatley, AE4JY, 2000\n\
+ 
+ 	    options.add_options("Propagation")
+ 	        ("snr", "Signal to Noise Ratio (SNR)", cxxopts::value<double>())
++	        ("seed", "Random seed (fading and noise)", cxxopts::value<unsigned>())
+ 	        ("spread", "Frequency spread of the 1st path [Hz]", cxxopts::value<double>())
+ 	        ("offset", "Frequency offset of the 1st path [Hz]", cxxopts::value<double>())
+ 	        ("delay2", "Delay of the 2nd path [Hz]", cxxopts::value<double>())
+@@ -79,6 +81,8 @@ from a Windows GUI application by Moe Wheatley, AE4JY, 2000\n\
+                 }
+             }
+ 
++        if (result.count("seed"))
++            srand(result["seed"].as<unsigned>());
+         if (result.count("snr"))
+             params.noise = { true, result["snr"].as<double>() };
+ 
