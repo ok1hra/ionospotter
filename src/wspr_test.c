@@ -7,6 +7,7 @@
  * its decoder thread, the stations of 24 h, and the upload to a local
  * stand-in for WSPRnet.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib/gstdio.h>

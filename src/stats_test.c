@@ -11,6 +11,7 @@
  * temperature keeps each bucket's peak, a pause its share; FT8 is a mode of
  * its own.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

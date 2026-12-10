@@ -24,6 +24,7 @@
  * the stations at the end (SNR_2500 on A, B and each combination), and the
  * CPU the second channelizer costs (how many bands can be phased).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

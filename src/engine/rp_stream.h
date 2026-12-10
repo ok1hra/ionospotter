@@ -11,7 +11,8 @@
  * The wire is RF-inverted as P1's; this client conjugates, so the IQ it
  * hands on is in true orientation. Receive-only: it never keys.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #ifndef SKIMMER_RP_STREAM_H
 #define SKIMMER_RP_STREAM_H

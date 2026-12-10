@@ -24,7 +24,8 @@
  * proto/l2.py), docs/EXTRACTOR.md. A preset is a set of those knobs; the
  * three of them differ in how long a call waits for its proof.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

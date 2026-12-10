@@ -7,6 +7,7 @@
 // The signals are made with integers only (an LCG, a Q15 oscillator), so
 // they are the same bytes in every JavaScript engine and in the C++ run.
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

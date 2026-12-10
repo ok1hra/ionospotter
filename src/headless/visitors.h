@@ -24,6 +24,7 @@
  *
  * Main loop only. Time comes in from outside (unix s) — the gate drives it.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

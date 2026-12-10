@@ -8,6 +8,7 @@
  *  5. a signature for another server name: "sig";
  *  6. the spot checks; the readers on junk (no crash, FALSE).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include "headless/uplink.h"
 #include "minisign_testkit.h"

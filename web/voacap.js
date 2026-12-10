@@ -6,6 +6,7 @@
 // signal from there to here — opened from a DX cluster call (its icon after
 // the call) or a click on the map's layer; the hour now and the spot's band
 // are marked. The colours are the map's heat scale.
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

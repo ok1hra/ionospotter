@@ -23,6 +23,9 @@
 //
 // Runs in a page, a Web Worker (drtty/deeprtty-worker.js) or node (the test).
 //
+// The read-out ported from e04's rtty_stream.py (Copyright (c) 2026 e04,
+// MIT; its notice: weights/deeprtty.NOTICE); the encoder's arithmetic
+// after Vojtěch Bubník OK1IAK's SDRIAK.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

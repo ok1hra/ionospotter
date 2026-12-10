@@ -15,6 +15,7 @@
  *     confident; an unpaired one only by the window owning its half of the
  *     overlap; tokens leave in time order.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/drtty_front.h"

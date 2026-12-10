@@ -27,6 +27,7 @@
  * DEC line says who decoded it ("src"), each CYC line what the three found
  * in a period that held a frame.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib/gstdio.h>

@@ -7,6 +7,7 @@
  * malformed value stops the parse with a message that names it — the same
  * call a settings page validates with before it writes the file.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

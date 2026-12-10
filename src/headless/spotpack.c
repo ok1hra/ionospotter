@@ -1,4 +1,5 @@
-/* spotpack.c — see spotpack.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* spotpack.c — see spotpack.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "spotpack.h"
 
 #include <stdlib.h>

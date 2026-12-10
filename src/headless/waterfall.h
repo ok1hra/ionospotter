@@ -50,6 +50,7 @@
  * the same number the IonoSpotter Server takes; no count of its own here
  * (8 until 2026-12-09, Dan: no cap fixed in the code).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

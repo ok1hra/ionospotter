@@ -1,4 +1,5 @@
-/* store.c — see store.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* store.c — see store.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "store.h"
 
 #include <glib/gstdio.h>

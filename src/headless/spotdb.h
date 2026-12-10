@@ -49,6 +49,7 @@
  * (WAL: readers never block the writer) — the web page through its own
  * sandboxed helper, never in the web server's process.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

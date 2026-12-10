@@ -19,6 +19,7 @@
  * Reports wait in memory; an unreachable server keeps them for the next
  * datagram (an hour's worth at most).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

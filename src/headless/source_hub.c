@@ -14,6 +14,7 @@
  * were none) asks the owner for a restart (status.restart): the pipelines
  * are built from the fragment at the start.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "source.h"

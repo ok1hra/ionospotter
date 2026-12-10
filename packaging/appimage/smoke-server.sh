@@ -8,6 +8,7 @@
 #
 #   packaging/appimage/smoke-server.sh <AppImage> [--container [--image debian:13]]
 #
+# Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
 set -uo pipefail
 

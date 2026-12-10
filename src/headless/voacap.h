@@ -12,6 +12,7 @@
  * the release's) — or [voacap] ssn. The results are kept in <state>/voacap/ and not
  * computed again after a restart. docs/VOACAP.md.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

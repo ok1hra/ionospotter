@@ -3,6 +3,7 @@
  * drtty-kernel). Built with -ffp-contract=off, so a · b + c rounds twice
  * wherever it is compiled.
  *
+ * The vector kernels are Vojtěch Bubník OK1IAK's (SDRIAK, nn_v8_*.h).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "drtty_cf.h"

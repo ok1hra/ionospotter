@@ -24,6 +24,7 @@
  * One cycle is noisy (30 m: 2 to 14 dB a cycle, 5 to 11 stations) — whoever
  * decides by it averages several (pipeline.h, skim_pipeline_phase_ref_hint).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

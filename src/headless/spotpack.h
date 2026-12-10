@@ -15,6 +15,7 @@
  * Plain C and zlib — the writer (spotdb.c) packs, the sandboxed query
  * helper (dbq_main.c) and --db-export unpack.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

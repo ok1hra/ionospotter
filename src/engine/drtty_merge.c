@@ -2,6 +2,8 @@
  * ctc_greedy_tokens, _align and OverlapMerger (e04/DeepRTTY 8374bf8, MIT);
  * the names follow it so the two can be read side by side.
  *
+ * The ported code: Copyright (c) 2026 e04 (MIT; its notice:
+ * weights/deeprtty.NOTICE).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "drtty_merge.h"

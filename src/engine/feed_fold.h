@@ -18,7 +18,8 @@
  * dictionary and it was heard more. A twin that is better than the call it
  * resembles goes out — the feed often sends the garble first.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

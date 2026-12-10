@@ -15,6 +15,7 @@
  * waits (time) and the waiting one let in, a window given back (leave),
  * max_min for everyone, the LAN never counted.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

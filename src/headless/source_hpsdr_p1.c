@@ -51,6 +51,7 @@
  * at its own rate and input; a phased band two (IN1, IN2) at its rate,
  * which share the board's hardware index, so the same pairer lines them up.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "source.h"

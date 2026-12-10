@@ -4,6 +4,7 @@
  * sample on noise and tones, for each window the decoders use; and how much
  * faster it is.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

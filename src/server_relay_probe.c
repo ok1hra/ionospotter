@@ -10,6 +10,7 @@
  * (another origin must be refused). SKIM_PROBE_HOLD=N keeps the socket open
  * N s more after the rows (a second viewer meanwhile meets the cap).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include <libsoup/soup.h>
 #include <stdlib.h>

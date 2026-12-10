@@ -16,6 +16,7 @@
  *   - the stop frees them; a client that vanishes is stopped after 5 s;
  *   - a second SKRS client is refused while one streams; too many streams
  *     are refused.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include <arpa/inet.h>
 #include <glib.h>

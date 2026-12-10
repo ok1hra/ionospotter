@@ -1,4 +1,5 @@
-/* relay.c — see relay.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* relay.c — see relay.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "relay.h"
 
 #include "../headless/json.h"

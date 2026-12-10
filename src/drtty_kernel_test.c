@@ -14,6 +14,7 @@
  *
  *   ionospotter-drtty-kernel-test DIR   (DIR = tests/drtty)
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/drtty_kernel.h"

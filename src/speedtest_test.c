@@ -3,6 +3,7 @@
  * the locate answer and an ndt7 measurement parsed; then a whole test against
  * a stand-in on 127.0.0.1 (no internet): a locate answer naming ws:// URLs, a
  * download that sends for 2 s, an upload that reports what it took in.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "headless/speedtest.h"

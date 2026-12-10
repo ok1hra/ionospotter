@@ -7,6 +7,7 @@
  * years, this machine's name and addresses as subjectAltName) and kept in
  * <dir>/tls/{cert,key}.pem — the browser warns once and remembers.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

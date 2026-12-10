@@ -12,6 +12,7 @@
  * radio's clock error), each checked to hold digits, commas, a dot — never
  * [User] (the operator's name, call, QTH) or anything else of the file.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

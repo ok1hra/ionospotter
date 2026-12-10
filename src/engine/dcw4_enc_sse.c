@@ -5,7 +5,8 @@
  * blocks are 2 rows. No FMA: a · b + c rounds twice. A C port of SDRIAK's
  * deepcw_narrow_kernel_sse.cpp (bubnikv/sdriak 850a08d).
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * The C++ original: Vojtěch Bubník OK1IAK (SDRIAK, GPL-3.0-or-later).
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "dcw4_cf.h"
 

@@ -11,6 +11,7 @@
 // interpolator brings them up — a fixed ratio, the clocks' drift being
 // NetEq's business (Accelerate / PreemptiveExpand).
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 /* global NetEq */

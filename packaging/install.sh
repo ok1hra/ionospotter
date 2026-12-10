@@ -25,6 +25,7 @@
 #   --dir DIR          where the AppImage goes (default ~/ionospotter)
 #   --yes              no questions: no password asked, no service installed
 #
+# Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
 set -euo pipefail
 

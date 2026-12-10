@@ -12,6 +12,7 @@
  * files may be concatenated, `zcat` / `zless` read them whole, and a crash
  * loses at most the last minute, never the day.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

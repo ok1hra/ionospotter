@@ -1,4 +1,5 @@
-/* governor.c — see governor.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* governor.c — see governor.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "governor.h"
 
 /* its log lines' prefix: "thermal", or the instance's own (the FPGA's) */

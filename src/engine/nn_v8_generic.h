@@ -5,6 +5,7 @@
  * translation unit keeps its own copy. Moved unchanged from dcw4_enc_generic.c
  * (a C port of SDRIAK's deepcw_narrow_kernel_generic.cpp, bubnikv/sdriak 850a08d).
  *
+ * The C++ original: Vojtěch Bubník OK1IAK (SDRIAK, GPL-3.0-or-later).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

@@ -1,4 +1,5 @@
-/* service.c — see service.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* service.c — see service.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "service.h"
 #include "cpu_ctl.h"
 

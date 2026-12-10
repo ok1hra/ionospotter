@@ -28,6 +28,7 @@
  * stream gave is counted over the periods all three decoded (status
  * rx[].div), as FT8's.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

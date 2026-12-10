@@ -7,6 +7,7 @@
  * (the first one from the start's minute, the next from each full hour),
  * each with a .meta sidecar; `minutes` is the whole recording.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

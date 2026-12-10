@@ -5,6 +5,7 @@
  * Every reader is bounded and returns FALSE on anything it cannot follow —
  * the server reads what a stranger sent.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #pragma once
 

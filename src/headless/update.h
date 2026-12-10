@@ -30,6 +30,7 @@
  * GLib + libcurl, no web or engine code: the `update` gate runs it against a
  * file:// mirror (SKIM_UPDATE_URL) with a fake AppImage.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

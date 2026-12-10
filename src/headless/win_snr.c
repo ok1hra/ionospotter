@@ -1,4 +1,5 @@
-/* win_snr.c — see win_snr.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* win_snr.c — see win_snr.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "win_snr.h"
 
 #include <math.h>

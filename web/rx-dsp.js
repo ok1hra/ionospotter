@@ -13,6 +13,7 @@
 // IIR, not the waterfall's linear-phase FIR: the same width for a tenth of
 // the delay (CW 250 Hz ≈ 3 ms against 26; SSB ≈ 0.4 ms against 16.5).
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

@@ -1,4 +1,5 @@
-/* srv_web.c — see srv_web.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* srv_web.c — see srv_web.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "srv_web.h"
 
 #include "up_srv.h"

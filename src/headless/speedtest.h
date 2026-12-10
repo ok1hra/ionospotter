@@ -11,6 +11,7 @@
  * client_name=ionospotter and the version (M-Lab asks clients to name
  * themselves). One test at a time, its own thread; the last result is kept in
  * <state>/speedtest.json.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

@@ -1,4 +1,5 @@
-/* up_srv.c — see up_srv.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* up_srv.c — see up_srv.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "up_srv.h"
 
 #include "../engine/callsign.h"

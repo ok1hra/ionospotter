@@ -1,4 +1,5 @@
-/* web.c — see web.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* web.c — see web.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "web.h"
 
 #include <glib/gstdio.h>

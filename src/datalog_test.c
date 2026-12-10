@@ -7,6 +7,7 @@
  * in with the call, every line after its arrival in ms, the prompt not
  * taken for a line; the status JSON; a free that stops the reader.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

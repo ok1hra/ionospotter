@@ -6,6 +6,7 @@
 // Gibraltar, Franz Josef Land in EU; Aruba in SA; Grenada, Cocos I. in NA;
 // Antarctica in SA. Turkey is AS, but TA1 (Thrace) EU. A new copy of
 // map50.js with a new DXCC needs its line here (else the call has none).
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 window.Cont = (() => {

@@ -16,6 +16,7 @@
  * <state>/jtty-known.tsv (confirmed on JTTY in 90 days). Two frames or more
  * are taken as decoded. The call must look like a callsign.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

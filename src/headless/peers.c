@@ -1,4 +1,5 @@
 /* peers.c — see peers.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  *
  * One thread runs a private GMainContext; every peer's connect, reads,
  * login timer and retry timer are sources on it, so a peer's state needs a

@@ -18,6 +18,7 @@
  * up). x86_64, aarch64 and armhf have the seccomp list; elsewhere seccomp
  * is skipped and said so.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

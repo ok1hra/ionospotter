@@ -27,7 +27,8 @@
  * 850a08d, GPL-3.0-or-later). The weights are e04's (MIT, Copyright (c)
  * 2026 e04): weights/deepcw-v4-narrow.NOTICE, and the blob's own "notice".
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * The C++ original: Vojtěch Bubník OK1IAK (SDRIAK, GPL-3.0-or-later).
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

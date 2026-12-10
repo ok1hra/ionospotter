@@ -3,7 +3,8 @@
  * (tokens), measured there against CW Skimmer and RBN on CQWW 2026; the
  * names follow it so the two can be read side by side.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "callev.h"
 

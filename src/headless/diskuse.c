@@ -1,5 +1,6 @@
 /* diskuse.c — how much disk IonoSpotter's own data takes (diskuse.h).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "diskuse.h"

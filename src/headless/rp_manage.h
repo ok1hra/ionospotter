@@ -27,6 +27,7 @@
  * Jobs run one at a time on their own thread; the state is a JSON for
  * GET /api/redpitaya.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

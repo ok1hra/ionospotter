@@ -17,6 +17,7 @@
  * A line that does not read is skipped; a spot older than keep_s (or more
  * than five minutes ahead of the clock) is not taken back. Thread-safe.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

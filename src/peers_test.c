@@ -8,6 +8,7 @@
  * spot reaches the callback, and when the peer goes away the state says it
  * retries.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

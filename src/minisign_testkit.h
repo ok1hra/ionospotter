@@ -1,5 +1,6 @@
 /* minisign_testkit.h — a key pair and signatures in minisign's format, for
  * the gates only (minisign_test.c, update_test.c). The product never signs.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #pragma once
 

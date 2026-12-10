@@ -26,6 +26,7 @@
  * <dir>/prop-acc.tsv (the opening running now, so a restart loses nothing).
  * Thread-safe: spot() from any thread, the rest from the main loop.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

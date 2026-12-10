@@ -70,6 +70,7 @@
  * very page (a page from elsewhere, open in a browser ON this machine, must
  * not be able to post to 127.0.0.1).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

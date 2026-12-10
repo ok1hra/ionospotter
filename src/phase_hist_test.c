@@ -4,6 +4,7 @@
  * into quarter-hour rows, the rows read back for a window, kept across a
  * reopen, and a file of another layout set aside for a new one.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

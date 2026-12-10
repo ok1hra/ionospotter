@@ -10,6 +10,7 @@
  * Threading: new/check/free on the main loop; the fetch runs on a thread
  * of its own, the answer comes back on the loop.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #pragma once
 

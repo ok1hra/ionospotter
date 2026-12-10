@@ -20,7 +20,8 @@
  * for row — the same rounding as the gatelog prints — so an offline replay
  * with the ini reproduces the p the model was judged by.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

@@ -42,7 +42,8 @@
  *     stream.
  * After the watchdog fires we go quiet for good.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #define _DEFAULT_SOURCE                          /* getifaddrs, IFF_* (c11) */
 #include "hpsdr_p1.h"

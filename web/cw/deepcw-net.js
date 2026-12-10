@@ -20,6 +20,7 @@
 //
 // Runs in a page, a Web Worker (cw/deepcw-worker.js) or node (the test).
 //
+// The kernel after Vojtěch Bubník OK1IAK's SDRIAK (GPL-3.0-or-later).
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

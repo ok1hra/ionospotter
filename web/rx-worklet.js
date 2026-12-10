@@ -2,6 +2,7 @@
 // work; loaded into the same AudioWorkletGlobalScope first). The page posts
 // the board's packets and its settings; the processor answers with its
 // buffer, the S-meter and its counters ten times a second.
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

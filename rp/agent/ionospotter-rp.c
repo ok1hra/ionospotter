@@ -37,6 +37,8 @@
  * IN1 than on IN2, and a noise both inputs hear, a function of the sample
  * number) so the rp-agent and rp-two-ip gates run it on the build machine.
  *
+ * The Protocol 1 server follows Pavel Demin's sdr-receiver-hpsdr.c
+ * (red-pitaya-notes, MIT).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #ifndef _GNU_SOURCE

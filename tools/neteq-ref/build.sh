@@ -3,6 +3,7 @@
 # a sparse checkout — nothing of it goes into this tree) with the stub
 # headers beside this script, into two programs: ref (ref.cc) and ctl
 # (ctl.cc). Usage: build.sh WORKDIR   (WORKDIR gets webrtc/, obj/ and the programs)
+# Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
 set -e
 PIN=5c2114e251ee274c81be973d6fb09032e9cb83b4     # = web/neteq/VENDOR.md

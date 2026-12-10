@@ -4,6 +4,7 @@
  * never moves. A recorded phased pair is pushed faster than real time, then
  * silence at real time. SKIM_ENGINE_ADAPT_HOLD_S shortens the minute a
  * helper waits before it is given back. Skips (77) without the pair.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include "engine/pipeline.h"
 

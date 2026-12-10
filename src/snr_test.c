@@ -8,6 +8,7 @@
  *   off the channel centre (the ±0.24 · spacing a decode may sit at)
  *   Es/N0_dot = SNR_2500 + 21.8 dB at 20 WPM
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

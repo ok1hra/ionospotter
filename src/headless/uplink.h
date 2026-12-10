@@ -11,6 +11,7 @@
  * Threading: skim_uplink_spot / _state / _status_json from any thread;
  * new/free from one.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #pragma once
 

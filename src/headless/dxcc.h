@@ -7,6 +7,7 @@
  * (SkMap.locate in web/map.js is the same search). A binary without the web
  * resource knows no DXCC (every lookup is NULL).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

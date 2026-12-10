@@ -15,6 +15,7 @@
  * the prototype's format (/var/tmp/extract/proto/run.py), so compare's
  * analysis and the bench score it the same way.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

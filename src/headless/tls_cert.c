@@ -1,4 +1,5 @@
-/* tls_cert.c — see tls_cert.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* tls_cert.c — see tls_cert.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "tls_cert.h"
 #include "helper_run.h"
 

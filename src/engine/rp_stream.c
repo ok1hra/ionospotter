@@ -1,5 +1,6 @@
 /* rp_stream.c — the SKRS client (rp_stream.h; the wire: rp/agent/ionospotter-rp.c,
- * "SKRS"). Part of skimmer-for-linux. GPL-3.0-or-later.
+ * "SKRS"). Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  *
  * Threads: the receive thread only takes datagrams off the socket (recvmmsg)
  * and hands each to the work thread of its stream (id % NWORK, through that

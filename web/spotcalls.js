@@ -8,6 +8,7 @@
 // set of calls; a palette colours a word of its text that is one of them.
 // Fetched every 10 s only while a palette asks (want), never otherwise.
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

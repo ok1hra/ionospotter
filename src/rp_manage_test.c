@@ -9,6 +9,7 @@
  *
  *   ionospotter-rp-manage-test PATH/TO/ionospotter-rp-host
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

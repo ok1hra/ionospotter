@@ -1,4 +1,5 @@
-/* config.c — see config.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* config.c — see config.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "config.h"
 
 #include "engine/combiner.h"

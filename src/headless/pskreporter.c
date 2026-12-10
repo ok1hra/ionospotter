@@ -1,5 +1,6 @@
 /* pskreporter.c — the FT8/FT4 stations heard, to PSK Reporter (pskreporter.h).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "pskreporter.h"

@@ -1,4 +1,5 @@
-/* fftw_lock.c — see fftw_lock.h. Part of skimmer-for-linux. GPL-3.0-or-later. */
+/* fftw_lock.c — see fftw_lock.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "fftw_lock.h"
 
 static GMutex s_fftw_planner;

@@ -24,6 +24,7 @@
  *           message once: each DEC line says who decoded it ("src"), each
  *           CYC line what each of the three found.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib/gstdio.h>

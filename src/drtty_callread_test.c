@@ -14,6 +14,7 @@
  *     reading is never cut to a shorter known call; a call
  *     MASTER.SCP lacks is never written; a clean dictionary call stands.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/callsign.h"

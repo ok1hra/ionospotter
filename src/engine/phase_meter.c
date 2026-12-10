@@ -1,6 +1,7 @@
 /* phase_meter.c — see phase_meter.h.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "phase_meter.h"
 

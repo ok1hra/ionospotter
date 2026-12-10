@@ -1,4 +1,5 @@
-/* minisign_testkit.c — see minisign_testkit.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* minisign_testkit.c — see minisign_testkit.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "minisign_testkit.h"
 
 #include <openssl/evp.h>

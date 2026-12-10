@@ -4,6 +4,7 @@
  * Quote, backslash and control characters escaped, UTF-8 passed through
  * (g_strescape octal-escapes it — not JSON).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

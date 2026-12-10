@@ -182,6 +182,7 @@
  *            GitHub releases and what a newer one gets (update.h);
  *            hour_utc (0-23, default 3): when auto swaps it in
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

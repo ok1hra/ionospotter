@@ -6,6 +6,7 @@
  * of combiner.c verbatim (2026-12-07, Fast RX) — the golden gate holds it
  * byte for byte.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #ifndef SKIM_PHASE2X2_H

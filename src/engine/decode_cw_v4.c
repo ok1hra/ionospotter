@@ -7,7 +7,8 @@
  * until they close, the call reader on them, the over break, the event
  * queue, the worker pool and its load counters.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * CW v4 follows Vojtěch Bubník OK1IAK's analysis (SDRIAK's DeepCW.md).
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "decode_cw_v4.h"
 #include "callev.h"

@@ -3,6 +3,7 @@
  * follows dcw4_callread's rule (a dictionary call that beats the raw
  * reading and every other candidate by sep).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "drtty_kws.h"

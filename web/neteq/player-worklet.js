@@ -4,6 +4,7 @@
 // each audio packet, { mute }, { reset }, { stop }; the processor posts
 // { stats } once a second.
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 /* global NeteqPuller, registerProcessor, sampleRate, AudioWorkletProcessor */

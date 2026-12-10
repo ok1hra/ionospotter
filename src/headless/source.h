@@ -14,6 +14,7 @@
  * (why), so the owner keeps serving its page meanwhile. gave_up — no radio
  * ever — makes ionospotter exit with code 3; no source sets it now.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

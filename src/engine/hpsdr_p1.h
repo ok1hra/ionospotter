@@ -12,7 +12,8 @@
  * silent — no control refresh, no stop — because the server accepts both
  * from anyone and would retune/stop the new owner's stream.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #ifndef SKIMMER_HPSDR_P1_H
 #define SKIMMER_HPSDR_P1_H

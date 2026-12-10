@@ -1,4 +1,5 @@
-/* minisign.c — see minisign.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* minisign.c — see minisign.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "minisign.h"
 
 #include <openssl/evp.h>

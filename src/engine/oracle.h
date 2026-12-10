@@ -29,7 +29,8 @@
  * SKIM_ORACLE_MINPROM (dB, default 6) skips carriers the truth file could
  * not find clearly. Stream time is the replay's plus SKIM_REPLAY_FROM.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #ifndef SKIMMER_ORACLE_H
 #define SKIMMER_ORACLE_H

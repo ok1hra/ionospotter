@@ -31,6 +31,7 @@
  * clips), 9 (no losses), 10 (no CW v4 guard's pauses), 11 (no totals
  * behind the losses) and 12 (no WSPR, no JTTY) with those empty.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

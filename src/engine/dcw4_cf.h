@@ -1,6 +1,7 @@
 /* dcw4_cf.h — DeepCW v2 narrow's shapes for conformer.inc (the CW v4
  * encoders dcw4_enc_{generic,sse,avx2}.c include it before the encoder).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

@@ -32,6 +32,7 @@
  * header with engine=rtty (an RTTY decoder's tap) replays in RTTY mode —
  * its spots say RTTY — and without the learned gate (a CW model).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

@@ -7,7 +7,8 @@
  * block — and crashed inside fftwf's planner (2026-09-29). Every plan
  * create/destroy in the engine takes this lock.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #ifndef SKIMMER_FFTW_LOCK_H
 #define SKIMMER_FFTW_LOCK_H

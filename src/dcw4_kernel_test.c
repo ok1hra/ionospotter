@@ -14,6 +14,7 @@
  *     the model itself — |Δ p| ≤ 1e-4, the same greedy text. Without
  *     them D is skipped and said so (the gate still passes on A–C).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/dcw4_kernel.h"

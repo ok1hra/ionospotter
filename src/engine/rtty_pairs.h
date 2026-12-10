@@ -15,7 +15,8 @@
  * own pipeline clock — live both monotonic, offline both the stream time of
  * the one IQ they are fed in lockstep. Thread-safe.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

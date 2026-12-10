@@ -3,6 +3,7 @@
 // ctl-<case>.ev (the calls) and ctl-<case>.js.txt (the JS answers) here.
 // NetEq's Mode/Operation numbers differ where the JS left values out
 // (kError, kUndefined) — mapped to upstream's.
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 const NetEq = require(process.argv[2]);

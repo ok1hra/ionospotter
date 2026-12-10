@@ -5,6 +5,7 @@
  * disabled), and ionospotter-wsprd is never started with -o. Reached anyway,
  * it says so and reports no codeword (dmin huge: wsprd rejects it).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <stdio.h>

@@ -6,6 +6,7 @@
  * minute. A row is reset when a cycle of another minute (quarter) lands in
  * its slot — a ring.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "digi_hist.h"

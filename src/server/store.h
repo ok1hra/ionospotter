@@ -15,6 +15,7 @@
  * Threading: add/state from any thread (a queue); a thread of its own
  * writes a transaction every 2 s.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #pragma once
 

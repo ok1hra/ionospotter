@@ -25,6 +25,7 @@
  * <state>/disk-hist.tsv keeps the samples: every one for 14 days, then one an
  * hour, 2 years.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

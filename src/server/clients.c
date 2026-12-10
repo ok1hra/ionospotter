@@ -1,4 +1,5 @@
-/* clients.c — see clients.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* clients.c — see clients.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "clients.h"
 
 #include "../headless/json.h"

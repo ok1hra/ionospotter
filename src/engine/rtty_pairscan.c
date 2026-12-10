@@ -3,6 +3,7 @@
  * explained); decode_rtty.c keeps its own copy, so the classic engine stays
  * byte for byte as it was.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "rtty_pairscan.h"

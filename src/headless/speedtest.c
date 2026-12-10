@@ -6,6 +6,7 @@
  * measurements — TCPInfo.BytesReceived over its ElapsedTime — say what got
  * through). libsoup's WebSocket has no buffered amount, so the upload keeps
  * at most WINDOW bytes beyond what the server last said it took in.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "headless/speedtest.h"

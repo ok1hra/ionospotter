@@ -5,6 +5,7 @@
  *   SKIM_RP_ROOT     a prefix for every path on the board
  *   SKIM_RP_P1_PORT  the boards' Protocol 1 port (default 1024)
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "rp_manage.h"

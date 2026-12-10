@@ -14,6 +14,7 @@
  * The idle guard: bands without a spot for after_min parked (one stays),
  * tested every probe_every_min for probe_min, kept on when they spotted.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

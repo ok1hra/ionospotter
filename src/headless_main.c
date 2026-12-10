@@ -50,6 +50,7 @@
  * for exit 75. Under systemd the console table is off (the journal is no
  * place for it; the web page and /status.json have it).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

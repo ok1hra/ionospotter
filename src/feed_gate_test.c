@@ -6,6 +6,7 @@
  *     within near_khz, a similar neighbour, call shape, band, night
  *   likeness agrees with skimcmp.match.similar()
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

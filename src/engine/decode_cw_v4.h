@@ -35,7 +35,8 @@
  * DRAFT (1), CALLREAD (1), CALL_SEP (2 nats), DROP_P (0 = off), BREAK
  * (3 s), DEBUG (0), ISA (dcw4_kernel.h).
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * CW v4 follows Vojtěch Bubník OK1IAK's analysis (SDRIAK's DeepCW.md).
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

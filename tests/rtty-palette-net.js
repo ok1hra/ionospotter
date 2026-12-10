@@ -13,6 +13,7 @@
 //
 //   node rtty-palette-net.js <deeprtty.js> <deeprtty.bin> <tests/drtty>
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 const fs = require('fs'), path = require('path');

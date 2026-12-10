@@ -1,4 +1,5 @@
-/* rtty_pairs.c — see rtty_pairs.h. Part of skimmer-for-linux. GPL-3.0-or-later. */
+/* rtty_pairs.c — see rtty_pairs.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "rtty_pairs.h"
 
 #include <math.h>

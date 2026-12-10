@@ -9,6 +9,7 @@
  * 2 (a head is 5 vectors: 10 accumulators) — ~10 % on the window. The
  * depthwise conv 9 vectors a pass.
  *
+ * The vector kernels are Vojtěch Bubník OK1IAK's (SDRIAK, nn_v8_*.h).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "drtty_cf.h"

@@ -1,5 +1,6 @@
 /* wspr.c — WSPR beside the skimmer (wspr.h).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "wspr.h"

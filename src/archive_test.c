@@ -6,6 +6,7 @@
  * `gzip -dc` reads with the rest; the header opens a day's file once; a
  * flush the disk refuses keeps the lines and writes them at the next one.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

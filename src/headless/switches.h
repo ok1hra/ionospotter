@@ -11,6 +11,7 @@
  * The table of known switches must follow the engine: the switches gate
  * compares it with every SKIM_ name the sources read.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

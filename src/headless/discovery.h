@@ -9,6 +9,7 @@
  * $SKIM_DISCOVERY_PORT moves both sides elsewhere (the gates, so they never
  * meet the real instances on the LAN).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

@@ -9,6 +9,7 @@
 # names what is missing and how to get it, then runs the program in its
 # place (exec: systemd's signals reach it, the PID stays).
 #
+# Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
 HERE=$(dirname "$(readlink -f "$0")")
 NEED="libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libsoup-3.0.so.0 libcurl.so.4 libssl.so.3 libcrypto.so.3 libsqlite3.so.0"

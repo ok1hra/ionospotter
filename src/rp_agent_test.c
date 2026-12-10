@@ -21,6 +21,7 @@
  *
  * Usage: ionospotter-rp-agent-test PATH/TO/ionospotter-rp-host
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <arpa/inet.h>

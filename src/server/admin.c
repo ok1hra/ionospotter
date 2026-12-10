@@ -1,4 +1,5 @@
-/* admin.c — see admin.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* admin.c — see admin.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "admin.h"
 
 #include "../headless/json.h"

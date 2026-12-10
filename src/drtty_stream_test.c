@@ -12,6 +12,7 @@
  *  E. A station 300 Hz off the centre (the neighbouring channel's): nothing.
  *  F. Noise alone: nothing.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/decode_rtty_deep.h"

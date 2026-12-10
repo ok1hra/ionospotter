@@ -1,4 +1,5 @@
-/* datalog.c — see datalog.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* datalog.c — see datalog.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "datalog.h"
 
 #include <errno.h>

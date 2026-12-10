@@ -3,6 +3,7 @@
  * one query an attention block (a head is 5 vectors), the depthwise conv
  * 3 vectors a pass. No FMA: a · b + c rounds twice.
  *
+ * The vector kernels are Vojtěch Bubník OK1IAK's (SDRIAK, nn_v8_*.h).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "drtty_cf.h"

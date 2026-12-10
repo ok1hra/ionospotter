@@ -17,6 +17,7 @@
  * <state>/manager.key); a new password makes a new key, so every session
  * ends. Wrong passwords are counted a minute: 5 from one address, 30 in all.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #pragma once
 

@@ -7,6 +7,7 @@
 #     them replayed into upstream's (ctlrec.js vs ctl.cc).
 # Prints the sha256 the gate (tests/neteq-js.js) keeps for 1.
 # Usage: compare.sh WORKDIR   (build.sh's; built first if need be)
+# Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)

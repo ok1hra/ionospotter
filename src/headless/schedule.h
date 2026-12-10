@@ -16,6 +16,7 @@
  * 24:00, so night is the whole day; where it does not set, the other way.
  * A window as long as a day or longer is the whole day; A = B (UTC) too.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

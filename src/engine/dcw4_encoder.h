@@ -10,7 +10,8 @@
  * A C port of SDRIAK's deepcw_narrow_kernel.h (bubnikv/sdriak 850a08d,
  * GPL-3.0-or-later); docs/DEEPCW-V4.md has the provenance.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * The C++ original: Vojtěch Bubník OK1IAK (SDRIAK, GPL-3.0-or-later).
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

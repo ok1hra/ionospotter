@@ -10,6 +10,7 @@
  * ionospotter-voacap-test FIXTURE.out
  * ionospotter-voacap-test --card   the fixture's input (voacapl makes the .out)
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

@@ -8,6 +8,7 @@
 # (minisign), passed to the server as [clients] release_keys, the .minisig
 # found through release_url = file://. Without minisign: skipped (77).
 #
+# Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
 set -uo pipefail
 

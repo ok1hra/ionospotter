@@ -2,7 +2,7 @@
  * minisign's prehashed and legacy signatures accepted with the right key;
  * another key, a changed file, an altered trusted comment, a broken or empty
  * signature and an empty key list refused. Part of IonoSpotter.
- * GPL-3.0-or-later. */
+ * GPL-3.0-or-later. Copyright (C) 2026 Dan Pech OK1HRA. */
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <stdio.h>

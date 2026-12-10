@@ -42,6 +42,7 @@
  *
  * Plain C + GLib; reads a channel at a time.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <complex.h>

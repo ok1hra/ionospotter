@@ -16,6 +16,7 @@
  * master.scp, spots.jsonl): ionospotter-callev-replay's decisions, byte for byte
  * — skipped (exit 77) without it.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

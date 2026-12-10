@@ -16,6 +16,7 @@
  *               base64( Ed25519(signature (64) | trusted comment) (64) )
  * "Ed" (the legacy, not prehashed: Ed25519 over the file itself) is read too.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #pragma once
 

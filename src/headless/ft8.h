@@ -36,6 +36,7 @@
  *     combination alone, A alone and B alone gave is counted over the
  *     cycles all three decoded (SkimHdFt8Cycle, the status' "div").
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

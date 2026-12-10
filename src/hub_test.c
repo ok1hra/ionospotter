@@ -13,6 +13,7 @@
  * left (NONE); one that drops frees its bands for the next; "auto" is no
  * worker's name. The hub is freed with a worker still on the link.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

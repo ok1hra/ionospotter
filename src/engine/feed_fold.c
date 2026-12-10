@@ -1,6 +1,7 @@
 /* feed_fold.c — see feed_fold.h.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "feed_fold.h"
 

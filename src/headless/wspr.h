@@ -19,6 +19,7 @@
  *     (function=wspr, as WSJT-X does) from the same thread; a refused or
  *     unreachable server keeps them for the next cycle (24 h at most).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

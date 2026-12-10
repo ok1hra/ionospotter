@@ -9,6 +9,7 @@
  * days, then one an hour, none past 2 years); the buckets' last sample, null
  * where a bucket has none; no paths in the JSON.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

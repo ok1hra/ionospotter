@@ -6,6 +6,7 @@
  * Its size: skim_nn_pool_set_workers before the first task ([decode]
  * v4_workers, SKIM_DCW4_WORKERS — CW v4's knobs, kept), else half the CPUs.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

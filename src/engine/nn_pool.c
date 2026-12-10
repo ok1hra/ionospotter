@@ -1,6 +1,7 @@
 /* nn_pool.c — see nn_pool.h. Lifted out of decode_cw_v4.c (its pool_ensure
  * and job_run's queue), so the DeepRTTY engine shares it.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "nn_pool.h"

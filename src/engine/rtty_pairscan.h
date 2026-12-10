@@ -10,6 +10,7 @@
  * 0.3 of the way to the tones' floor-subtracted centroids each scan), and
  * released once the ratio has stayed under rel_ratio for rel_secs.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

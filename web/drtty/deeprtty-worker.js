@@ -4,6 +4,7 @@
 // the tone), centre (Hz, the AFC's offset), reversed } and answers { id, lp
 // (log-probs [T1][33]), T, ms }. deeprtty.js does the work.
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 /* global DeepRtty */

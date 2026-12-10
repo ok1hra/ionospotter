@@ -10,6 +10,7 @@
  * frequency) tap order, one FMA chain from zero as MLAS's SGEMM; each
  * GroupNorm as ONNX Runtime's InstanceNormalization with Eigen's sums.
  *
+ * Built on CW v4's kernel, after Vojtěch Bubník OK1IAK's SDRIAK.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "drtty_kernel.h"

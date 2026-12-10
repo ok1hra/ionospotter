@@ -4,6 +4,7 @@
  * level, text) and passes every message on to the default writer, so the
  * console and the journal see exactly what they saw before.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

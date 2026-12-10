@@ -11,6 +11,7 @@
  * the decoder is screened in seconds against real channels
  * (skimmer-compare/cqww/corpus.py bench) before a full replay confirms it.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

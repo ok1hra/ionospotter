@@ -8,6 +8,7 @@
  * part itself. The tables are parsed from the resource's JS once. A new
  * special case in dxcc_prefix_aliases.js needs its line here too.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "headless/dxcc.h"

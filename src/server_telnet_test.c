@@ -3,6 +3,7 @@
  * feed's dialect; a station heard not calling CQ never; a bad login asked
  * again; the 9th connection from one address refused.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include "server/telnet.h"
 

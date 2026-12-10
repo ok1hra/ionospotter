@@ -33,7 +33,8 @@
  * is UTC, what compare's logs are stamped with. Engine thread only (or the
  * offline caller's thread). GLib-only.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #ifndef SKIMMER_GATELOG_H
 #define SKIMMER_GATELOG_H

@@ -9,6 +9,7 @@
  * first three datagrams, a call once an hour a band and mode, a locator
  * heard before filled in, the status.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <gio/gio.h>

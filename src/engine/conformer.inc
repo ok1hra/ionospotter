@@ -44,6 +44,7 @@
  * template did. Everything is static: each ISA's copy stays in its own
  * translation unit.
  *
+ * The C++ original: Vojtěch Bubník OK1IAK (SDRIAK, GPL-3.0-or-later).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 

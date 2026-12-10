@@ -53,6 +53,7 @@
  * exec) or a crash loses nothing written. Nothing is rotated or deleted:
  * the words take the most (a few GB a day on busy bands) — mind the disk.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

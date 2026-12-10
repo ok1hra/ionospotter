@@ -7,6 +7,7 @@
  *   not folded: another frequency, past the window, an unlike call,
  *     a call whose own run of lines goes on
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

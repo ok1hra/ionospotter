@@ -19,6 +19,7 @@
  *   the board's, low 32 bits) | u16 n (LE) | u16 0 | n × { i16 I, i16 Q } (LE)
  * a sample = v · 2^shift / 2²³ of full scale, 12 kHz, TRUE orientation.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

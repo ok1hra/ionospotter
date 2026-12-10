@@ -1,4 +1,5 @@
 /* hub.c — see hub.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  *
  * The accept side is a GThreadedSocketService on the hub's own context
  * thread; each connection runs in a service thread of its own (link_run):

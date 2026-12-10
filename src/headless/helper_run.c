@@ -15,6 +15,7 @@
  * systemd signals the skimmer alone (service.c). A kept helper still comes
  * from GSubprocess (once, at its first job).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "helper_run.h"

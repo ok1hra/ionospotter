@@ -1,4 +1,5 @@
-/* merge.c — see merge.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* merge.c — see merge.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "merge.h"
 
 #include "../headless/json.h"

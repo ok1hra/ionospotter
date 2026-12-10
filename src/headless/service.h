@@ -22,6 +22,7 @@
  * UDP receive buffer (skim_hd_rmem_max) is said too and, on a terminal,
  * offered with sudo — a yes runs it, nothing else does.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

@@ -20,6 +20,7 @@
  * frames, 96 at the −16/−17 dB floor, calls like P50EKO, ZZ9ZZW, W51FKM. A
  * message of two frames or more is taken as decoded.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "jtty.h"

@@ -1,4 +1,5 @@
-/* uplink.c — see uplink.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* uplink.c — see uplink.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "uplink.h"
 
 #include "json.h"

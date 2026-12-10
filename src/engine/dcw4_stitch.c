@@ -31,7 +31,9 @@
  * USE OR OTHER DEALINGS IN THE SOFTWARE.
  * ------------------------------------------------------------------------------
  *
- * Part of skimmer-for-linux.
+ * The stitcher: Copyright (c) 2026 e04 (MIT), through Vojtěch Bubník OK1IAK's
+ * C++ (SDRIAK, GPL-3.0-or-later).
+ * Part of IonoSpotter.
  */
 #include "dcw4_stitch.h"
 #include "dcw4_kernel.h"

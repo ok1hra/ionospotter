@@ -4,6 +4,7 @@
 // { id, chars: [{ ch, start, end, p }] (CTC frames, one a 2 input frames), ms }.
 // deepcw-net.js does the work.
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 /* global DeepCwNet */

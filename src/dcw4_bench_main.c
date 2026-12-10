@@ -12,6 +12,7 @@
  *
  *   ionospotter-dcw4-bench [--secs 3] [--threads N] [--win 6] [--step 3] [--isa auto|avx2|sse|generic]
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/dcw4_kernel.h"

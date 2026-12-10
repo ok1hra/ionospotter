@@ -3,7 +3,8 @@
  * Numbers go out through g_ascii_formatd: the process may run under a
  * locale with a decimal comma, and both files are parsed by machines.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "gatelog.h"
 

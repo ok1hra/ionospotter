@@ -14,6 +14,7 @@
 // as the dial. One at a time (a switch); ▴ folds it out of sight while it
 // decodes. DeepCW's strip is not shown: its marks go on this page's own
 // waterfall (cwMarks). `Wf` is what they ask the waterfall for.
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 

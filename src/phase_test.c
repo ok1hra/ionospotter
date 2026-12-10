@@ -17,6 +17,7 @@
  *   the meters: the per-channel gain G = SNR_Y − max(SNR_A, SNR_B), the
  *     floor drop and the coherence's D_max read what the truth says.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

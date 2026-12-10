@@ -12,6 +12,7 @@
  *
  * argv: IONOSPOTTER-FT8D IONOSPOTTER-FT8CODE IONOSPOTTER-FT4CODE
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib/gstdio.h>

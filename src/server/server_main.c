@@ -6,6 +6,7 @@
  *
  * Exit codes as ionospotter: 0 stopped, 2 a bad config.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include "../headless/json.h"
 #include "../headless/release_keys.h"

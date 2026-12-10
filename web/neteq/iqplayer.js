@@ -16,6 +16,7 @@
 // API: const p = IqPlayer.create(ctx); p.push(ts, Float32Array I,Q,I,Q…);
 //      p.mute(bool); p.reset(); p.stats(); p.close(); p.kind
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 /* global registerProcessor, sampleRate, AudioWorkletProcessor */

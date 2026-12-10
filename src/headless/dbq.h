@@ -8,6 +8,7 @@
  * of JSON back within SKIM_HD_DBQ_TIMEOUT_MS — or the helper is killed and
  * the question answered 503. Never on the main loop.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

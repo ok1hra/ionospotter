@@ -4,6 +4,7 @@
  * another; a digital mode's 50 Hz; a station spotting it again is still
  * one spotter at its newest; the counts; 2 h old entries go.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include "server/merge.h"
 

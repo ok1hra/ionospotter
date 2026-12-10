@@ -21,6 +21,7 @@
  * NEVER run this against a radio another client is using: a start takes
  * its stream over (the probe refuses a busy radio).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

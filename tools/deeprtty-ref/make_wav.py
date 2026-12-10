@@ -5,6 +5,7 @@ compare.sh — mono 16-bit 3200 S/s, RTTY centred at 800 Hz (mark 715, space
 between them, long enough for many 12-s windows and the tail window.
 
 Uses tools/deeprtty_extract.py's synthesiser (rtty_audio, ita2_encode).
+Copyright (C) 2026 Dan Pech OK1HRA.
 Part of IonoSpotter. GPL-3.0-or-later."""
 import argparse
 import importlib.util

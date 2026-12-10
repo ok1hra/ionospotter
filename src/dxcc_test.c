@@ -4,6 +4,7 @@
  * names. The DXCCs are the ones SkMap.locate (web/map.js) gives the page;
  * with a file of calls it prints each one's, to be set beside the page's.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

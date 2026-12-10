@@ -6,6 +6,7 @@
  * spectrum is in true orientation (a tone below the centre on the left),
  * and a window outside the band is empty.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

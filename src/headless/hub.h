@@ -42,6 +42,7 @@
  * Threading: a thread per worker plus the accept thread; push() from the
  * source's thread, json() and the rest from the main loop.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

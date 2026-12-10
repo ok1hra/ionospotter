@@ -1,4 +1,5 @@
-/* spotdb.c — see spotdb.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* spotdb.c — see spotdb.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "spotdb.h"
 #include "spotpack.h"
 

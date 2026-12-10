@@ -4,6 +4,7 @@
  * LOGP. The reference the web page's JavaScript port of the network
  * (web/cw/deepcw-net.js) is held to (gate cw-palette-net).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/dcw4_kernel.h"

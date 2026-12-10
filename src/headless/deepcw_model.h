@@ -14,6 +14,7 @@
  * GLib + libcurl; blocking — run it on a worker thread where a main loop
  * must not wait.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

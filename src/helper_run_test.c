@@ -11,6 +11,7 @@
  *     threads end when idle (live hra2 2026-11-24: 11 kills in an hour) —
  *     and ends when its stdin closes (the skimmer gone, or the server freed).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <signal.h>

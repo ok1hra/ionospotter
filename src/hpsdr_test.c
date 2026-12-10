@@ -33,6 +33,7 @@
  *     tone arrives on RX r's callback only — and more receivers than the
  *     radio has are refused.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

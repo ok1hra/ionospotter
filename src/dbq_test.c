@@ -12,6 +12,7 @@
  * and writing are refused (Landlock), a socket and an exec kill the
  * helper (seccomp).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

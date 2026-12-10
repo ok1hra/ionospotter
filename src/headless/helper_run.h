@@ -1,6 +1,7 @@
 /* helper_run.h — run a decoder helper (ionospotter-ft8d, ionospotter-wsprd) and
  * read what it prints.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

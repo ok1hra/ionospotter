@@ -11,6 +11,7 @@
  * floats); a version-1 file of the same channels is carried over at open,
  * its rows' new series empty.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "phase_hist.h"

@@ -12,6 +12,7 @@
  *
  *   ionospotter-drtty-bench [--secs 3] [--threads N] [--win 12] [--step 4] [--isa auto|avx2|sse|generic]
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "engine/drtty_kernel.h"

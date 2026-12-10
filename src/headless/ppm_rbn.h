@@ -12,6 +12,7 @@
  * offset = a higher ppm, as config.c's note says: 53 Hz low at 14 045 kHz =
  * +3.77).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

@@ -1,4 +1,5 @@
-/* deepcw_model.c — see deepcw_model.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* deepcw_model.c — see deepcw_model.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "deepcw_model.h"
 
 #include <curl/curl.h>

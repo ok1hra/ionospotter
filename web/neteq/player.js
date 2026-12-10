@@ -14,6 +14,7 @@
 //      p.push(ts, samples); p.mute(bool); p.reset(); p.stats(); p.close();
 //      p.kind — 'worklet' | 'script'
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 /* global NeteqPuller */

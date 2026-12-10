@@ -9,6 +9,7 @@
 //
 //   node cw-palette-net.js <deepcw-net.js> <deepcw-v4-narrow.bin> <ionospotter-dcw4-ref>
 //
+// Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path');

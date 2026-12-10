@@ -65,6 +65,7 @@
  * engine thread idles, the stations age out); it asks here after each call.
  * Time comes in from outside (unix minutes) — the gate drives it.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

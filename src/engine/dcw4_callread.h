@@ -14,7 +14,8 @@
  * written in (as v3's reader: decode_cw_v3.c rs_reread), so the feed never
  * gets a call the audio and MASTER.SCP did not both confirm.
  *
- * Part of skimmer-for-linux. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA.
+ * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once
 

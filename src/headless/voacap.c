@@ -9,6 +9,7 @@
  * end. NOAA SWPC's predicted SSN is fetched once a month (ssn.json kept
  * beside), never with anything of this station in the request.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "headless/voacap.h"

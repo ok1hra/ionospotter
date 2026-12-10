@@ -12,6 +12,7 @@
  * a filler taking the frames around it), so it is comparable across calls
  * on the same rows.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

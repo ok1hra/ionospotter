@@ -6,6 +6,7 @@
  * tab in a peer's name does not split its line; the log keeps max spots;
  * a save with nothing new writes nothing; a missing file is no spots.
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>

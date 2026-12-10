@@ -1,5 +1,6 @@
 /* js8.c — JS8 beside the skimmer (js8.h).
  *
+ * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "js8.h"

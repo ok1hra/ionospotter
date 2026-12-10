@@ -13,6 +13,7 @@
 #   SEEDS     the recordings' seeds (default "1 2 3")
 #
 # Not a meson gate: it needs ONNX Runtime and e04's checkout.
+# Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
 set -eu
 PY=$1; UP=$2; B=$3; SEEDS=${4:-"1 2 3"}

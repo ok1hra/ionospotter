@@ -1,4 +1,5 @@
-/* fastrx.c — see fastrx.h. Part of IonoSpotter. GPL-3.0-or-later. */
+/* fastrx.c — see fastrx.h. Part of IonoSpotter. GPL-3.0-or-later.
+ * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "fastrx.h"
 
 #include <gio/gio.h>
