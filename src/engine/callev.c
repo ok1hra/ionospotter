@@ -36,6 +36,7 @@ typedef struct {
   /* the call evidence */
   double rho, prior_nonscp, prior_invalid, tau, cons, kws;
   double prior_nonscp_q;               /* v2: a non-SCP call's prior on a quiet band (0 = prior_nonscp everywhere) */
+  int    part_track;                   /* v2: a call inside a longer one read on its track lately is a part of it (0 = off; 2 read as often, 3 + SCP) */
   double cut_df, cut_dl;               /* a word cut at a jump in offset (Hz), level (dB) */
   int    max_occ, near_n, join_short;
   int    turn_own;                     /* 1: a word closes its own track's turn only (others by the clock) */
@@ -1603,6 +1604,20 @@ static void close_turn(SkimCallev *x, Track *t) {
         g_strlcpy(call, g->best, sizeof call);
       }
     }
+    if (K->part_track) {               /* v2: "OK5D" while "OK5DF" is read here: its part */
+      GHashTableIter it;
+      gpointer hk, hv;
+      gboolean part = FALSE;
+      g_hash_table_iter_init(&it, t->info);
+      while (!part && g_hash_table_iter_next(&it, &hk, &hv)) {
+        const CallInfo *hi = hv;
+        part = strlen(hk) > strlen(call) && strstr(hk, call) && skim_callsign_is_valid(hk) &&
+               count_within(hi->rtimes, now, K->caller_window) > 0 &&
+               (K->part_track < 2 || hi->reads >= ki->reads) &&      /* 2: read as often as this one */
+               (K->part_track < 3 || skim_callsign_dict_has(hk));   /* 3: and MASTER.SCP knows it   */
+      }
+      if (part) { why(now, call, "part", ki->reads, 0); continue; }
+    }
     {                                  /* a look-alike read more on the track */
       CallInfo *ci = g_hash_table_lookup(t->info, call);
       const int mine = MAX(ci ? ci->reads : 0, 1);
@@ -1697,7 +1712,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(track_hz) D(track_ttl) D(vf) D(vl) D(vmax) D(turn_gap) D(caller_window) D(own_ratio)
   D(link_gap) D(link_df) D(link_dl) D(other_df) D(other_dl) D(respot) D(voice_live)
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
-  D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) D(prior_invalid) D(tau)
+  D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
   I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
 #undef D

@@ -287,7 +287,7 @@ over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_marker
 "<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
 the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
 `dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
-`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's).
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track).
 
 Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
 
@@ -314,12 +314,18 @@ contest units against v2b's 3.8 %, recall the same. **A dense set** (8 scenes ×
 | v2b | 81.3 | 6.4 % | 2.9 % | 98.3 s |
 | v2b, P(role) veto under 0.5 | 81.0 | 2.6 % | 3.0 % | 102.2 s |
 | v2c (prior_nonscp −1.5 everywhere) | 81.5 | 3.1 % | 4.2 % | 98.6 s |
-| **v2d** (−1.5 by the band's quietness, `prior_nonscp_q`) | 81.2 | 2.8 % | 3.6 % | 102.2 s |
+| v2d (−1.5 by the band's quietness, `prior_nonscp_q`) | 81.2 | 2.8 % | 3.6 % | 102.2 s |
+| **v2d + `part_track` 2** | 81.2 | 2.9 % | 3.0 % | 102.2 s |
 
 On a busy band a lower non-SCP prior lets fragments out (KA3KA3E, N9TA for N9TAE), off a contest it finds
 calls RBN heard — so it follows the band's quietness (`prior_nonscp_q`, as tau_q): v2d is v2c on the dev set
 (67.2 / 2.7 / 2.7) and on real 40 m (53 calls RBN heard, against balanced's 48), fewer busts than v2c on the
-dense set. Paired with balanced on the same segments the latency's median is unchanged; 11 of 559 come over
+dense set. Its extra busts over balanced were mostly calls cut short whose whole call was read on the same
+track (OK5D for OK5DF, V2WD for PV2WD, G0W for SG0W): `part_track` 2 holds a call inside a longer valid one
+read there lately as often as it — dense 3.6 → 3.0 % (balanced 2.6), dev 2.7 → 2.2 (balanced 2.5), real 40 m
+bust 3 → 2 (balanced 2) with its 53 calls RBN heard; no segment lost. Mode 1 (any longer read) cut busts to
+1.8 % but lost 17–20 runners whose call sits inside some longer reading. **Still not a win**: against
+balanced, dense +4.4 recall for +1.0 held and +0.4 bust. Paired with balanced on the same segments the latency's median is unchanged; 11 of 559 come over
 10 s later, 89 over 10 s earlier.
 
 Rejected (measured):
