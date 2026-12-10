@@ -197,6 +197,7 @@ def main():
         'bust_calls': sorted('%s:%s' % (u['call'], u['info']) for u in units.values() if u['cls'] == 'bust'),
         'recall_by_snr': {str(k): v for k, v in sorted(bins.items())},
         'pcal_bins': {'%.1f' % (k / 10): v for k, v in sorted(cal.items())},
+        'units_pc': [[u['p'], u['pcal'], int(u['right']), int(u['scp']), u['reads']] for u in units.values()],
     }
     if a.json:
         print(json.dumps(out))

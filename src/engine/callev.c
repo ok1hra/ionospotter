@@ -23,6 +23,7 @@
 /* ---- the knobs (ev.py DEF, l2.py DEF) ----------------------------------------- */
 
 #define ROLE_NF 14                     /* P(role)'s features (role_feats)    */
+#define CAL_NF 9                       /* P(call)'s features (call_feats)    */
 
 typedef struct {
   double track_hz, track_ttl, vf, vl, vmax, turn_gap;
@@ -69,6 +70,12 @@ typedef struct {
   double open_part;                    /* open set: the best inside a longer candidate scored within open_part nats is a part of it (0 = off) */
   int    open_n;                       /* open set: a non-SCP call read at least open_n times (0 = any) */          /* role_lr 3: the rules, vetoed under role_veto */
   double role_w[ROLE_NF + 1];          /* [0] the bias                       */
+  /* v2: P(call) — a logistic calibration of the group's evidence for the
+   * call (call_feats), in place of pcal on the spot (0 = off) */
+  int    cal_lr;
+  double cal_veto;                     /* cal_lr: the rules' call is held under P(call) cal_veto (0 = off) */
+  double cal_gate;                     /* cal_lr: a call passes on P(call) ≥ cal_gate alone, SCP or not (0 = the rules) */
+  double cal_w[CAL_NF + 1];
   /* a quiet band (fewer than q_hi of its spots in the last q_win s): the
    * rules of a QSO ("<call> DE <call2>", "CQ SKCC", "… K") and a lower
    * proof for a call MASTER.SCP does not know — tau down to tau_q at q_lo
@@ -807,6 +814,46 @@ static gboolean group_conf(const Knobs *K, const Group *g, const char *call, dou
   return TRUE;
 }
 
+/* P(call)'s evidence (Knobs.cal_lr; SKIM_CALLEV_CFEAT=1 prints it for
+ * tools/pileup-sim/cal-fit.py): the call's summed CTC score against "each
+ * read its own string" and against the strongest other candidate, a read's
+ * worth each and in all, the readings, MASTER.SCP, its length, the band's
+ * quietness. FALSE: the group does not hold the call. */
+static gboolean call_feats(const Group *g, const char *call, double qf, double *f) {
+  const int ci = g ? hyp_index(g, call) : -1;
+  if (ci < 0 || !g->own->len) { return FALSE; }
+  const double sc = g_array_index(g->sum, double, ci);
+  if (!(sc > -1e30)) { return FALSE; }
+  double sown = 0, rival = -INFINITY;
+  for (guint j = 0; j < g->own->len; j++) { sown += g_array_index(g->own, double, j); }
+  for (guint i = 0; i < g->hyps->len; i++) {
+    const double s = g_array_index(g->sum, double, i);
+    if ((int)i != ci && s > -1e30) { rival = MAX(rival, s); }
+  }
+  const double n = MAX(1.0, (double)g->occ->len);
+  const double scp = skim_callsign_dict_has(call) ? 1.0 : 0.0;
+  const double dnull = CLAMP((sc - sown) / n, -10.0, 5.0);
+  const double lr = log(MAX(g->reads, 1));
+  f[0] = dnull;
+  f[1] = isfinite(rival) ? CLAMP((sc - rival) / n, -10.0, 10.0) : 10.0;
+  f[2] = lr;
+  f[3] = scp;
+  f[4] = (double)strlen(call);
+  f[5] = qf;
+  f[6] = scp * dnull;
+  f[7] = scp * lr;
+  f[8] = CLAMP(sc - sown, -30.0, 10.0) / 10.0;
+  return TRUE;
+}
+
+static double cal_p(const Knobs *K, const double *f) {
+  double z = K->cal_w[0];
+  for (int i = 0; i < CAL_NF; i++) { z += K->cal_w[i + 1] * f[i]; }
+  return 1.0 / (1.0 + exp(-z));
+}
+
+static int cfeat_on = -1;
+
 static gboolean known(const Knobs *K, const Group *g) {
   if (!g->best[0] || !skim_callsign_is_valid(g->best)) { return FALSE; }
   return g->p >= K->tau;
@@ -1061,6 +1108,8 @@ static void spot_out(SkimCallev *x, Track *t, const char *key, const char *call,
   s.p = s.pcal = NAN;
   Group *cg = sg ? sg : ki->tgroup;
   if (group_conf(&x->K, cg, call, &s.p, &s.pcal)) { s.reads = (guint)cg->reads; }
+  double cf[CAL_NF];
+  if (x->K.cal_lr && call_feats(cg, call, t->qf, cf)) { s.pcal = cal_p(&x->K, cf); }
   if (x->K.qso) {                        /* the band's activity: its spots */
     guint d = 0;
     while (d < x->spots->len && now - g_array_index(x->spots, double, d) > x->K.q_win) { d++; }
@@ -1582,7 +1631,26 @@ static void close_turn(SkimCallev *x, Track *t) {
     char call[SKIM_CALLEV_MAXCH + 1];
     g_strlcpy(call, key, sizeof call);
     Group *g = ki->tgroup;
-    if (K->open_tau > 0) {
+    if (cfeat_on < 0) { cfeat_on = g_getenv("SKIM_CALLEV_CFEAT") != NULL; }
+    if (cfeat_on && g) {               /* P(call)'s evidence for its key and the group's best */
+      for (int q = 0; q < 2; q++) {
+        const char *cc = q ? g->best : key;
+        if (!cc[0] || (q && strcmp(cc, key) == 0)) { continue; }
+        double cf[CAL_NF];
+        if (!call_feats(g, cc, qf, cf)) { continue; }
+        fprintf(stderr, "cfe %.3f %.1f %s", now, t->f, cc);
+        for (int j = 0; j < CAL_NF; j++) { fprintf(stderr, " %.4g", cf[j]); }
+        fputc('\n', stderr);
+      }
+    }
+    if (K->cal_lr && K->cal_gate > 0) {
+      /* v2: P(call) on the group's best (else the key): one threshold */
+      const char *cc = g && g->best[0] && skim_callsign_is_valid(g->best) ? g->best : key;
+      double cf[CAL_NF];
+      const double pc = g && skim_callsign_is_valid(cc) && call_feats(g, cc, qf, cf) ? cal_p(K, cf) : 0.0;
+      if (pc < K->cal_gate) { why(now, cc, "pcall", ki->reads, (guint)(100 * pc)); continue; }
+      g_strlcpy(call, cc, sizeof call);
+    } else if (K->open_tau > 0) {
       /* the open set: the group's best, on its posterior over every
        * candidate and "each read its own string" */
       if (!g || !g->best[0] || !skim_callsign_is_valid(g->best) ||
@@ -1639,6 +1707,11 @@ static void close_turn(SkimCallev *x, Track *t) {
     if (K->scp_pmin > 0 && g && skim_callsign_dict_has(call)) {
       double pc = 0, pp = 0;           /* v2: its group reads it as something else */
       if (group_conf(K, g, call, &pp, &pc) && pp < K->scp_pmin) { why(now, call, "scp-p", ki->reads, (guint)(100 * pp)); continue; }
+    }
+    if (K->cal_lr && K->cal_veto > 0 && g) {
+      double cf[CAL_NF];
+      const double pc = call_feats(g, call, qf, cf) ? cal_p(K, cf) : 0.0;
+      if (pc < K->cal_veto) { why(now, call, "pcall", ki->reads, (guint)(100 * pc)); continue; }
     }
     if (K->torn_tail && (ki->torn > 0 || info_of(t, call)->torn > 0)) { why(now, call, "torn", ki->reads, (guint)ki->torn); continue; }
     if (K->scp_rival > 0 && g && g->best[0] && strcmp(g->best, call) != 0 && skim_callsign_dict_has(call) &&
@@ -1781,9 +1854,14 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
 #undef D
 #undef I
+  if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */
+    char *end = NULL;
+    const long i = strtol(name + 2, &end, 10);
+    if (end != name + 2 && !*end && i >= 0 && i <= CAL_NF) { K->cal_w[i] = v; return TRUE; }
+  }
   if (g_str_has_prefix(name, "rw")) {    /* rw0 the bias, rw1… the features */
     char *end = NULL;
     const long i = strtol(name + 2, &end, 10);

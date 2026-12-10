@@ -287,7 +287,7 @@ over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_marker
 "<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
 the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
 `dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
-`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`.
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)).
 
 Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
 
@@ -351,6 +351,26 @@ Both sets: held 6 of 754 units (0.8 %), bust 4 (0.5 %); balanced 14 (1.9 %) and 
 read once or twice, vetoed by P(role); LZ9V not spotted — LZ9W runs that track). **The price is time**: the
 veto waits — paired on the same segments 91 of 553 come over 10 s later, 81 earlier, p90 +33 s. Paired with balanced on the same segments the latency's median is unchanged; 11 of 559 come over
 10 s later, 89 over 10 s earlier.
+
+**P(call), the posterior calibrated (F2.3, 2026-12-10).** The group's p is no probability: 27 % of right SCP
+spots have p < 0.001 (the null "each read its own string" wins on noisy reads, ρ = 1 whatever the copies).
+`call_feats` takes what the posterior is made of — the call's CTC sum over "each read its own string" and
+over its strongest rival, each per read (a temperature: the weights are 1/τ) and in all, ln reads,
+MASTER.SCP, the call's length, the band's quietness — and `tools/pileup-sim/cal-fit.py` fits P(call right)
+on synthetic truth (any role; `SKIM_CALLEV_CFEAT=1`); `cal_lr` + `cw0…cw9` put it on the spot in place of
+pcal (`tools/pileup-sim/variants.txt` v2ec, fitted on dev + dense). What weighs: MASTER.SCP, the call's
+length (a short one is a fragment), the margin over the rival, the reads.
+- Between synthetic sets (fitted on one, judged on the other's candidates): ECE 0.02–0.03, AUC 0.96.
+- Real air (CQWW 20 m, 40 m off a contest; right = RBN heard the call within 1 kHz and 30 min, wrong = a bust
+  of an RBN call, the rest left out): AUC 0.97 / 0.90, the upper half calibrated (0.84 → 0.96, 0.97 → 1.00),
+  the lower half too low (0.00–0.07 → 12–33 % right); ECE 0.14 / 0.21. It ranks on real air; its numbers need
+  a rescale fitted there (two parameters on the full CQWW) before a page shows them.
+- **Not a spot's certainty** either (as pcal): a spot passed the rules and 99–99.7 % of spots are right; with
+  2–4 wrong spots a set nothing at the spot level can be fitted.
+- **Not a gate**: P(call) ≥ θ alone in place of the rules (`cal_gate`) loses 46–154 dense segments at the
+  rules' bust rate (an SCP call read twice is right far more often than its evidence alone says); as a veto
+  over v2e (`cal_veto` 0.02–0.2) it changes nothing — v2e's last busts are SCP calls read many times, P(call)
+  high.
 
 Rejected (measured):
 - **P(role) alone in place of the rules**: some runners spotted 30–60 s later (the model learns that a runner
