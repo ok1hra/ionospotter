@@ -287,7 +287,7 @@ over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_marker
 "<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
 the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
 `dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
-`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track).
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`.
 
 Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
 
@@ -325,7 +325,31 @@ track (OK5D for OK5DF, V2WD for PV2WD, G0W for SG0W): `part_track` 2 holds a cal
 read there lately as often as it — dense 3.6 → 3.0 % (balanced 2.6), dev 2.7 → 2.2 (balanced 2.5), real 40 m
 bust 3 → 2 (balanced 2) with its 53 calls RBN heard; no segment lost. Mode 1 (any longer read) cut busts to
 1.8 % but lost 17–20 runners whose call sits inside some longer reading. **Still not a win**: against
-balanced, dense +4.4 recall for +1.0 held and +0.4 bust. Paired with balanced on the same segments the latency's median is unchanged; 11 of 559 come over
+balanced, dense +4.4 recall for +1.0 held and +0.4 bust.
+
+**Under 1 % (v2e, 2026-12-10; Dan: held and bust under balanced, under 1 %).** The busts left were all SCP
+calls or glued strings, each a mechanism of its own: `glue_rules` 1 a non-SCP "<call>EST/TEST" (WR0UEST),
+2 a non-SCP call with a letter-digit pair twice (KA3KA3E, IS0RS0A); `torn_tail` a call followed in its turn
+by a 2–3-character piece that makes another SCP call with it ("EA5T XH" of EA5GXH, "GI5I DX") — not a
+piece of TEST/5NN/QRZ, of the call itself or a QSO word (as first written it took TEST's pieces and lost 8
+runners); `part_track` 5 an SCP call inside a longer SCP call read twice on the track (OK5D of OK5DF). The
+held left were CWT runners' "N2WLY DAN" with the number lost or misread: `more_markers` 2 takes
+"<call> <name>" at a turn's end or before a token with a digit as an exchange. Tried and dropped: a floor
+on the group's p for SCP calls (`scp_pmin`) — 27 % of right SCP spots have p < 0.001 (the null "each read
+its own string" wins on noisy reads; the posterior needs its temperature, F2.3), 0.1 cost 77 runners;
+`scp_rival` (the group's best another SCP call) changed nothing.
+
+| v2e: over_link 20, over_any, more_markers 2, busy_s 60, P(role) veto 0.75, prior_nonscp_q −1.5, part_track 5, torn_tail, glue_rules 3 | recall | held | bust | median latency |
+|---|---|---|---|---|
+| dense, balanced | 76.8 | 1.9 % | 2.6 % | 97.2 s |
+| dense, v2e | 79.5 | 0.7 % | 0.3 % | 116.8 s |
+| dev (P(role) two-fold), balanced | 59.5 | 1.9 % | 2.5 % | 68.7 s |
+| dev, v2e | 63.7 | 1.2 % | 1.2 % | 81.4 s |
+
+Both sets: held 6 of 754 units (0.8 %), bust 4 (0.5 %); balanced 14 (1.9 %) and 19 (2.5 %). Real: 40 m
+48 → 50 calls RBN heard, RBN-elsewhere 4 → 0, bust 2 → 2, unknown 0 → 1; CQWW 20 m 81 → 79 (W3GH, ZL4TT
+read once or twice, vetoed by P(role); LZ9V not spotted — LZ9W runs that track). **The price is time**: the
+veto waits — paired on the same segments 91 of 553 come over 10 s later, 81 earlier, p90 +33 s. Paired with balanced on the same segments the latency's median is unchanged; 11 of 559 come over
 10 s later, 89 over 10 s earlier.
 
 Rejected (measured):

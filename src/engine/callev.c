@@ -36,7 +36,11 @@ typedef struct {
   /* the call evidence */
   double rho, prior_nonscp, prior_invalid, tau, cons, kws;
   double prior_nonscp_q;               /* v2: a non-SCP call's prior on a quiet band (0 = prior_nonscp everywhere) */
-  int    part_track;                   /* v2: a call inside a longer one read on its track lately is a part of it (0 = off; 2 read as often, 3 + SCP) */
+  int    part_track;                   /* v2: a call inside a longer one read on its track lately is a part of it (0 = off; 2 read as often, 3 + SCP; 4 = 2 for an SCP call, any read for another) */
+  double scp_pmin;                     /* v2: an SCP call its own group gives under scp_pmin is not spotted (0 = off) */
+  double scp_rival;                    /* v2: an SCP call whose group's best is another SCP call at p ≥ scp_rival is held (0 = off) */
+  int    torn_tail;                    /* v2: a call followed by a short piece that makes another SCP call with it ("EA5T XH" → EA5GXH) is a piece (0 = off) */
+  int    glue_rules;                   /* v2 bits: 1 a non-SCP "<call>EST"/"<call>TEST", 2 a non-SCP call with a letter-digit pair twice ("KA3KA3E") */
   double cut_df, cut_dl;               /* a word cut at a jump in offset (Hz), level (dB) */
   int    max_occ, near_n, join_short;
   int    turn_own;                     /* 1: a word closes its own track's turn only (others by the clock) */
@@ -48,7 +52,7 @@ typedef struct {
    * ("CQ CQ DE" | "VE3NB" | "VE3NB K": v4's 3-s windows; 0 = off) */
   double over_link;
   int    over_any;                     /* over_link: a turn without an exchange (P, N, U) takes it, not only bare calls */
-  int    more_markers;                 /* v2: CWT, SST, MST are markers as TEST (CW; 0 = off) */
+  int    more_markers;                 /* v2: CWT, SST, MST are markers as TEST (CW; 0 = off; 2 + "<call> <name>" without its number) */
   /* v2: P(role) — a logistic model over the role's evidence (role_feats)
    * in place of the hard rules: 1 = own, busy and dom, 2 = the runner rule
    * too; a call passes at P ≥ role_thr (0 = off) */
@@ -826,6 +830,7 @@ typedef struct {
   double  spotted;                     /* −1 = never                         */
   double  cspotted;                    /* as a caller (callers on), −1 = never */
   gboolean superseded;
+  int     torn;                        /* v2: turns it was followed by a call's other piece (torn_tail) */
   Group  *tgroup;                      /* its last l2 group (not owned)      */
 } CallInfo;
 
@@ -1417,6 +1422,16 @@ static void close_turn(SkimCallev *x, Track *t) {
       wexch = strlen(nm) >= 2 && strlen(nm) <= 10;
       for (const char *q = nm; wexch && *q; q++) { wexch = g_ascii_isalpha(*q); }
     }
+    /* more_markers 2: the number lost or misread — "<call> <name>" at the
+     * turn's end or before a token with a digit ("N2WLY DAN", "4K0T ANN 82SA") */
+    if (!wexch && K->more_markers >= 2 && !K->rtty && nxt == K_X) {
+      const char *nm = g_array_index(seq, SeqEnt, i + 1).tok;
+      const gboolean last = i + 2 >= seq->len;
+      const char *after = last ? "" : g_array_index(seq, SeqEnt, i + 2).tok;
+      gboolean name = strlen(nm) >= 3 && strlen(nm) <= 10 && !strstr("TEST", nm) && !in_list(nm, QSO_END);
+      for (const char *q = nm; name && *q; q++) { name = g_ascii_isalpha(*q); }
+      wexch = name && (last || g_array_index(seq, SeqEnt, i + 2).k == K_N || strpbrk(after, "0123456789"));
+    }
     if (nxt == K_P || wexch || strcmp(prvt, "R") == 0 || strcmp(prvt, "RR") == 0) {
       push_t(c->caller, t_end);        /* "<call> 5NN", "R <call>": a caller */
       push_t(v->runner, t_end);
@@ -1494,6 +1509,23 @@ static void close_turn(SkimCallev *x, Track *t) {
     g_hash_table_add(done, e->key);
     const char *key = e->key;
     CallInfo *ki = info_of(t, key);
+    if (K->torn_tail) {                /* v2: "EA5T XH": a piece of EA5GXH */
+      for (guint j = i; j + 1 < seq->len; j++) {
+        const SeqEnt *a = &g_array_index(seq, SeqEnt, j), *b = &g_array_index(seq, SeqEnt, j + 1);
+        const size_t bl = strlen(b->tok);
+        if (a->k != K_C || strcmp(a->key, key) != 0 || b->k != K_X || bl < 2 || bl > 3) { continue; }
+        /* a piece of TEST, 5NN, QRZ or of the call itself is no other call's tail */
+        if (strstr("TEST", b->tok) || strstr("5NN", b->tok) || strstr("QRZ", b->tok) ||
+            strncmp(key, b->tok, bl) == 0 || in_list(b->tok, QSO_END)) { continue; }
+        char joined[2 * SKIM_CALLEV_MAXCH + 2];
+        g_snprintf(joined, sizeof joined, "%s%s", key, b->tok);
+        char nb[8][SKIM_CALLSIGN_NEAR_LEN];
+        const guint nn = skim_callsign_dict_near(joined, nb, 8);
+        for (guint q = 0; q < nn; q++) {
+          if (strcmp(nb[q], key) != 0 && lev(nb[q], joined) <= 1) { ki->torn++; break; }
+        }
+      }
+    }
     guint nown = 0, ncal = 0;
     double omin = INFINITY, omax = -INFINITY;
     for (guint j = 0; j < ki->own->len; j++) {
@@ -1604,6 +1636,39 @@ static void close_turn(SkimCallev *x, Track *t) {
         g_strlcpy(call, g->best, sizeof call);
       }
     }
+    if (K->scp_pmin > 0 && g && skim_callsign_dict_has(call)) {
+      double pc = 0, pp = 0;           /* v2: its group reads it as something else */
+      if (group_conf(K, g, call, &pp, &pc) && pp < K->scp_pmin) { why(now, call, "scp-p", ki->reads, (guint)(100 * pp)); continue; }
+    }
+    if (K->torn_tail && (ki->torn > 0 || info_of(t, call)->torn > 0)) { why(now, call, "torn", ki->reads, (guint)ki->torn); continue; }
+    if (K->scp_rival > 0 && g && g->best[0] && strcmp(g->best, call) != 0 && skim_callsign_dict_has(call) &&
+        skim_callsign_dict_has(g->best) && g->p >= K->scp_rival) {
+      why(now, call, "rival", ki->reads, (guint)(100 * g->p)); continue;   /* v2: its voice sends another call */
+    }
+    if (K->glue_rules && !skim_callsign_dict_has(call)) {
+      gboolean glued = FALSE;
+      const size_t L = strlen(call);
+      if (K->glue_rules & 1) {         /* "WR0UEST": a call and TEST read as one */
+        char stem[SKIM_CALLEV_MAXCH + 1];
+        for (int k = 0; k < 2 && !glued; k++) {
+          const char *tail = k ? "TEST" : "EST";
+          const size_t tl = strlen(tail);
+          if (L > tl + 2 && strcmp(call + L - tl, tail) == 0) {
+            g_strlcpy(stem, call, MIN(sizeof stem, L - tl + 1));
+            glued = skim_callsign_is_valid(stem);
+          }
+        }
+      }
+      if (!glued && (K->glue_rules & 2)) { /* "KA3KA3E", "IS0RS0A": a call read into itself */
+        for (size_t i = 0; i + 1 < L && !glued; i++) {
+          const gboolean dig = g_ascii_isdigit(call[i]) != g_ascii_isdigit(call[i + 1]);
+          for (size_t j = i + 2; dig && j + 1 < L && !glued; j++) {
+            glued = call[j] == call[i] && call[j + 1] == call[i + 1];
+          }
+        }
+      }
+      if (glued) { why(now, call, "glued", ki->reads, 0); continue; }
+    }
     if (K->part_track) {               /* v2: "OK5D" while "OK5DF" is read here: its part */
       GHashTableIter it;
       gpointer hk, hv;
@@ -1613,8 +1678,10 @@ static void close_turn(SkimCallev *x, Track *t) {
         const CallInfo *hi = hv;
         part = strlen(hk) > strlen(call) && strstr(hk, call) && skim_callsign_is_valid(hk) &&
                count_within(hi->rtimes, now, K->caller_window) > 0 &&
-               (K->part_track < 2 || hi->reads >= ki->reads) &&      /* 2: read as often as this one */
-               (K->part_track < 3 || skim_callsign_dict_has(hk));   /* 3: and MASTER.SCP knows it   */
+               (K->part_track == 1 || (K->part_track >= 4 && !skim_callsign_dict_has(call)) ||
+                (K->part_track == 5 && skim_callsign_dict_has(hk) && hi->reads >= 2) ||
+                hi->reads >= ki->reads) &&                           /* 2: read as often as this one */
+               (K->part_track != 3 || skim_callsign_dict_has(hk));  /* 3: and MASTER.SCP knows it   */
       }
       if (part) { why(now, call, "part", ki->reads, 0); continue; }
     }
@@ -1712,7 +1779,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(track_hz) D(track_ttl) D(vf) D(vl) D(vmax) D(turn_gap) D(caller_window) D(own_ratio)
   D(link_gap) D(link_df) D(link_dl) D(other_df) D(other_dl) D(respot) D(voice_live)
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
-  D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(prior_invalid) D(tau)
+  D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
   I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
 #undef D

@@ -1,10 +1,4 @@
-# NAME   PRESET    [KNOB=V …]   — run.sh runs each on the same word dump;
-# sum.py compares them side by side. The first line is the reference.
+# NAME PRESET KNOB=V… — today's balanced first: every result is a comparison against it.
+# v2e (2026-12-10): P(role) weights fitted on the dev set (role-fit.py --feat feat-v2.log).
 balanced balanced
-strict   strict
-over20   balanced  over_link=20
-overany  balanced  over_link=20 over_any=1
-mark     balanced  more_markers=1
-busy60   balanced  busy_s=60
-v2a      balanced  over_link=20 over_any=1 more_markers=1
-v2b      balanced  over_link=20 over_any=1 more_markers=1 busy_s=60
+v2e      balanced over_link=20 over_any=1 more_markers=2 busy_s=60 role_lr=3 role_thr=2 role_veto=0.75 rw0=-4.0529 rw1=3.7590 rw2=-1.1457 rw3=1.3046 rw4=-0.1245 rw5=-1.5480 rw6=-0.6619 rw7=-0.0788 rw8=-0.4370 rw9=1.0706 rw10=-0.4978 rw11=-1.9830 rw12=0.1588 rw13=-0.2437 rw14=1.2704 prior_nonscp_q=-1.5 part_track=5 torn_tail=1 glue_rules=3
