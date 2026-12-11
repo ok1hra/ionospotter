@@ -373,6 +373,15 @@ ionospotter_dcw4_ref = executable('ionospotter-dcw4-ref',
   dependencies : engine_deps,
   link_with : engine_lib,
 )
+# The 125-MHz boards' chain to an exact 768 kHz (docs/BOARDS.md): exact,
+# flat, aliasing no worse than the 122.88 chain — with numpy only (no
+# Vivado needed; the coefficients it checks are the ones the bitstream takes)
+py3_prog = find_program('python3', required : false)
+if py3_prog.found() and run_command(py3_prog, '-c', 'import numpy', check : false).returncode() == 0
+  test('fpga-chain125', py3_prog,
+    args : [files('fpga/projects/ionospotter_rp_122_88/filters/chain125.py'), '--check'],
+    timeout : 300)
+endif
 node_prog = find_program('node', required : false)
 if node_prog.found()
   test('cw-palette-net', node_prog,
