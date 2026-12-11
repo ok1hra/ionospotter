@@ -5,3 +5,5 @@ set ADC_MHZ 125
 set ADC_W 14
 set CHAIN 125
 set N_DEFAULT 24
+# the NCO in 2 DSPs (hdl/skr_dds.v), bit for bit Pavel Demin's dds
+set DDS skr_dds
