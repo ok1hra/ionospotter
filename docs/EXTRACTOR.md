@@ -579,6 +579,25 @@ test`, 110 new scenes, run only while the live service is calm. Files (sha256): 
 set.sh 9853bbd5…, run.sh 450e061e…, callev-truth.py 60aec69b…, sum.py eb84f817…. Every scene must
 render; a failed one voids the set again.
 
+**Result (run once, 2026-12-11; all 110 rendered, 888 runner segments): v2k fails criterion 1 by one
+held unit, passes 2–4.**
+
+| | units | held | bust | recall | lat s (median) |
+|---|---|---|---|---|---|
+| balanced | 570 | 2.8 % (16; ≤ 4.2) | 3.2 % (18; ≤ 4.6) | 61.6 | 64.5 |
+| v2j | 570 | 1.1 % (6; ≤ 2.1) | 1.1 % (6; ≤ 2.1) | 64.2 | 78.0 |
+| v2k | 568 | 1.1 % (6; ≤ 2.07) | 0.7 % (4; ≤ 1.6) | 64.2 | 78.0 |
+
+v2k: 1. bust passes; held 6 of 568 = 1.06 %, bound 2.07 % — **fails** (five would have passed); 2. passes
+(6 vs 16, 4 vs 18); 3. passes (recall +2.6, McNemar +51 −28, p = 0.01); 4. passes (contest 5 vs 13, CWT 3
+vs 15, flutter 0 vs 2, ragchew 2 vs 2, skip 0 vs 2). glue_rules 16 / part_track 7 took CWT's bust 3.6 →
+1.8 % (v2j → v2k), nothing else moved.
+
+Its six held: callers spotted as runners, all SCP — R8PD, SP2EOA, OK1AMF (2 reads, 21–24 s into the
+scene), DL1RCD (3), DK4KH (1 read, ragchew), DL4PT (5, ragchew). Its four busts: one Morse step or a torn
+read between SCP calls — EA4DW (EA4LW), 9A5D (9A5BWW), LY4A (LY4RLS), K9J (K9JK, non-SCP, 5 reads, where
+K9JK was not read on the track within 900 s).
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
