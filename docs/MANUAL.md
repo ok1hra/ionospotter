@@ -387,7 +387,7 @@ A new station (no callsign yet) opens the guide by itself; later it is the guide
 | Station | Station · Antennas · The page | Call, locator, the telnet address shown in the header; the names of IN1 and IN2 (≤ 24 characters, shown wherever phasing is); the page's picture (upload, at once) and its words |
 | Receiver | Source · Rate, clock and inputs · Red Pitaya · Fast receivers | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; stream (Pavel Demin's P1, IonoSpotter's own bitstream with 24 slots, or with 16 slots + 4 fast receivers), rate, clock ppm (with a measurement against the RBN), inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored); whether the fast receivers are on the page and who may tune one (the home network and the manager, the manager only, or every visitor who may watch the waterfall) |
 | Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
-| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW — the default, v3.1 for a small or hot PC) and its extractor preset (fast / balanced / strict), threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
+| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW — the default, v3.1 for a small or hot PC), its extractor (fast / balanced / strict / v2 — [compared](#extractors)) and a shadow extractor for comparison, threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
 | Spots out | Where the spots go · Telnet feed · Link · RBN · Spot archive · Filters | A matrix of mode × destination (telnet, RBN Aggregator port, PSK Reporter, WSPRnet, archive); the telnet port; the link to another web application; the RBN Aggregator port and delay; the archive directory; the callsign filter, **Bad calls** (prefixes, calls or country names) and **Good calls** (added to MASTER.SCP, file upload) |
 | Visitors | Visitors · Access · Manager | Whether visitors sign in and which addresses are free; seats (per address, in all, the length of a visit, while full) and **Measure the connection** (M-Lab's ndt7 fills in sensible numbers — also the IonoSpotter Server's upload cap; the server takes the same seats); the manager's password |
 | System | CPU · Thermal guard · Closed bands · Propagation · Updates · Recording · Spot database · Data for development · Workers and peers · Web port | Turbo and top frequency; the thermal guard (CPU and the board's FPGA limits); parking bands with no spots; VOACAP's assumptions; automatic updates and their hour; raw IQ recording; how long spots are kept and packed; logging for development; hub, workers and peers; the web port, the https port (and a certificate of your own) and the console line |
@@ -408,7 +408,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Bands & modes](manual/set-bands.png)
 
-**Decoders** — CW and RTTY engines with what they cost, the extractor presets, the RTTY palette; FT8/FT4, JS8 and WSPR each say on which dials they decode and how they are doing (cycles decoded, spots, PSK Reporter or WSPRnet uploads — counted since the start, whose time the line names).
+**Decoders** — CW and RTTY engines with what they cost, the extractor presets and the shadow extractor ([Extractors](#extractors)), the RTTY palette; FT8/FT4, JS8 and WSPR each say on which dials they decode and how they are doing (cycles decoded, spots, PSK Reporter or WSPRnet uploads — counted since the start, whose time the line names).
 
 ![Settings → Decoders](manual/set-decoders.png)
 
@@ -437,6 +437,23 @@ The routes matrix says *where* a mode goes; how often the same station is sent a
 **System** (here without advanced settings) — the CPU's turbo and top frequency (with the one-time command that lets IonoSpotter set them), VOACAP, updates (running and latest release, **Check now**, **Install now**, **Back to** the previous version) and the spot database.
 
 ![Settings → System](manual/set-system.png)
+
+### Extractors
+
+With CW v4 (*v4.1 DeepCW*) the **extractor** decides which of the decoded calls is spotted: the station that owns its frequency, read well enough. Settings → Decoders → **CW v4 extractor** chooses it for every CW v4 band.
+
+| Extractor | CQ WW CW 2026: found / held / wrong | Off a contest: found / held / wrong | Synthetic locked test: held / wrong | What it is |
+|---|---|---|---|---|
+| Fast | 87.7 % / 2.3 % / 0.3 % | — | — | spots a call read once sooner |
+| **Balanced** (default) | 87.4 % / 1.6 % / 0.3 % | 79.9 % / 5.1 % / 1.3 % | 2.8 % / 3.2 % | the evidence extractor as released |
+| Strict | 87.4 % / 1.7 % / 0.3 % | — | — | waits for a second read |
+| **v2** | 87.4 % / 1.3 % / 0.2 % | 79.4 % / 2.0 % / 0.7 % | 1.1 % / 0.7 % | fewer callers spotted as runners and fewer wrong calls; it spots later (synthetic: a median of 78 s from the first CQ, against 64.5 s for balanced) — [how it was made](EXTRACTOR-V2.md) |
+| Text (benches only, `SKIM_EXTRACT=current`) | 91.6 % / 28.1 % / 0.9 % | 86.8 % / 9.2 % / 7.1 % | — | the text extractor of before; left the choices in December 2026 |
+| *CW Skimmer Server, for comparison* | 80.5–81.1 % / 1.1 % / 3.0 % | 74.1 % / 0 / 1.5 % | — | recorded live beside it on the same receiver |
+
+*Found* = of the real stations (those the RBN confirms or both spotters heard), *held* = a pileup's caller spotted on the runner's frequency as if it were the runner, *wrong* = a busted call; the RBN is the referee. CQ WW: the whole contest, 254 pieces, 159.6 band-hours, 160–15 m; off a contest: 80 and 40 m on an evening of 2026-12-03, 2.5 hours. The synthetic locked test: 110 scenes nobody had looked at, every sent character known (Vojta OK1IAK's method), run once — see [Extractor v2](EXTRACTOR-V2.md). — = not measured. The text extractor's numbers are from 2026-12-01, before the later changes of the pipeline.
+
+**Shadow extractor** (Settings → Decoders, under the extractor): a second extractor runs on the same CW v4 words and sends nothing. What it would have spotted goes to the analysis database — each spot of the extractor in use says whether the shadow had already spotted the call (`shadow`), each spot of the shadow is an event of kind `shadow` with whether the extractor in use had (`seen`) — to the datalog's extractor trace and to the status of each CW band (both extractors' spots, how many of each the other had within 15 minutes, before or after). It is how to try v2 on your own station before choosing it. *None* (the default), or the same one as the extractor in use, runs no shadow.
 
 ### Several PCs on one Red Pitaya: helpers
 

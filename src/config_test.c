@@ -115,6 +115,28 @@ int main(void) {
     g_clear_error(&err);
   }
 
+  printf("== the extractor v2 and the shadow extractor\n");
+  {
+    SkimHdConfig c;
+    GError *err = NULL;
+    check("extractor=v2 parses; no shadow by default",
+          parse(&c, "[decode]\nextractor=v2\n[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_V2 &&
+          !c.ev_shadow);
+    check("extractor_shadow=v2 beside balanced runs it",
+          parse(&c, "[decode]\nextractor_shadow=v2\n[bands]\n40m=7045500\n", NULL) && c.ev_preset == SKIM_CALLEV_BALANCED &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_V2);
+    check("the shadow the same as the extractor = none; empty = none",
+          parse(&c, "[decode]\nextractor=v2\nextractor_shadow=v2\n[bands]\n40m=7045500\n", NULL) && !c.ev_shadow &&
+          parse(&c, "[decode]\nextractor_shadow=\n[bands]\n40m=7045500\n", NULL) && !c.ev_shadow);
+    check("extractor_shadow=bogus is refused",
+          !parse(&c, "[decode]\nextractor_shadow=bogus\n[bands]\n40m=7045500\n", &err) && err &&
+          strstr(err->message, "extractor_shadow"));
+    g_clear_error(&err);
+    check("rtty_extractor=v2 is refused (measured on CW only)",
+          !parse(&c, "[decode]\nrtty_extractor=v2\n[bands]\n40m=7045500\n", &err));
+    g_clear_error(&err);
+  }
+
   printf("== the RTTY engine\n");
   {
     SkimHdConfig c;

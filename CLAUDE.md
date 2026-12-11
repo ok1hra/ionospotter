@@ -198,6 +198,27 @@ here; what was done and why is in git.
   Skimmer on the same stations. `skim_callev_set_callers` adds the callers it
   sees ("<call> 5NN", "R <call>", a bare call answering another voice;
   SkimCallevSpot.caller) for the pipeline's `heard_cb` only.
+- **Extractor v2** (2026-12-11, Dan: "přijmi v2k"; `[decode] extractor=v2`,
+  `SKIM_CALLEV_V2`, `V2_KNOBS` in callev.c = balanced + the v2 knobs, all
+  off in the other presets; CW only — rtty_extractor refuses v2): P(role)
+  logistic veto, the runner's over, QSY handoff, Morse-step and glued /
+  torn-piece rules. CQWW 87.4 / held 1.3 / bust 0.2 (balanced 87.4 / 1.6 /
+  0.3), off a contest 79.4 / 2.0 / 0.7 (79.9 / 5.1 / 1.3); 4th locked
+  synthetic test held 1.06 % (one unit over its bound), bust 0.7 %.
+  Validated on synthetic truth by Vojta OK1IAK's method (`tools/pileup-sim/`
+  → pathsim → v4; `tools/callev-bench/` for the real recordings, now on
+  hra2's NFS /mnt/hra2); the idea Rudy N2WQ's two proposals — credit both
+  and Dan wherever v2 is described (`docs/EXTRACTOR-V2.md`, MANUAL.md
+  "Extractors", README Credits, About). **The shadow extractor**
+  (`[decode] extractor_shadow`, `SKIM_EXTRACT_SHADOW`; empty / same as the
+  extractor = none): a second callev on copies of the same words, never
+  sent — trace `"ev":"shadow"` ("main" = the one in use had spotted the
+  call on the band in the 15 min before), analysis.db `spot_ctx.shadow`
+  (1/0 the shadow had it before, NULL = none) and events kind `shadow`
+  (`seen` = main had it before), status.json bands `extractor` + `shadow`
+  {x, spots, also_main, main_spots, main_also — the other had it within
+  15 min, before or after}. Balanced stays the default (golden
+  unchanged); a default change = after a shadow week on real air.
 - **How sure of a call** (2026-12-09, Dan): the evidence extractor's spots
   carry `p` (the call's group posterior) and `pcal` (the calibrated P) +
   `reads` (`SkimCallevSpot`) — into the callev trace / [datalog], analysis.db

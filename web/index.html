@@ -676,13 +676,20 @@
               &amp; modes → Modes and schedules</a>, the engine's name under its CW tick.</small>
               <small class="warn" id="v4-warn">v4.1 DeepCW reads 3–5 dB deeper than v3 and far better in fading, at about three times its CPU on a busy band — see its compute check below</small></label>
             <label>CW v4 extractor <select name="decode.extractor" data-default="balanced">
-              <option value="fast" title="q13 · held 2.3 %">Fast — spots sooner, a few more wrong calls</option><option value="balanced" title="q12 · held 1.7 %">Balanced (recommended)</option><option value="strict" title="q10 · held 1.7 %">Strict — waits for a second read</option></select>
+              <option value="fast" title="q13 · held 2.3 %">Fast — spots sooner, a few more wrong calls</option><option value="balanced" title="q12 · held 1.7 %">Balanced (recommended)</option><option value="strict" title="q10 · held 1.7 %">Strict — waits for a second read</option><option value="v2" title="v2 · held 1.3 %, bust 0.2 %">v2 — fewer callers and wrong calls (new)</option></select>
               <small>How sure CW v4 must be of a call before it spots it. The evidence extractor follows each station's
               voice (its own frequency and level) and turns, weighs a call over its repeats and spots only the station
               that owns the frequency (CQ, TEST, TU); its presets differ in how long a call read once waits for its
               proof. Measured on CQ WW 2026 (160 band-hours, against the RBN) as <b>held</b> = spots of a pileup's caller on
-              the runner's frequency, as a share of the stations spotted: Fast 2.3 % (q13), Balanced 1.7 % (q12), Strict
-              1.7 % (q10); CW Skimmer 1.1 %.</small></label>
+              the runner's frequency, as a share of the stations spotted: Fast 2.3 % (q13), Balanced 1.6 % (q12), Strict
+              1.7 % (q10), v2 1.3 %; CW Skimmer 1.1 %. v2 also halves the wrong calls off a contest (1.3 → 0.7 %). The
+              comparison and v2's story: <a href="https://github.com/ok1hra/ionospotter/blob/main/docs/MANUAL.md#extractors" target="_blank" rel="noopener">the manual</a>.</small></label>
+            <label>Shadow extractor <select name="decode.extractor_shadow" data-default="">
+              <option value="">none</option><option value="v2">v2</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
+              <small>A second extractor on the same CW v4 words, for comparison only: its spots are never sent. What it
+              would have spotted goes to the analysis database (events "shadow"; each spot's <i>shadow</i>: had it spotted the
+              call already), the datalog's extractor trace and the status (each band's spots of both and how many the other
+              had). Costs little: the extractor is light beside the decoder. The same as the extractor in use = none.</small></label>
             <label class="adv">v4 threads <input name="decode.v4_workers" inputmode="numeric" placeholder="0">
               <small>CW v4's inference threads; 0 = half the CPUs</small></label>
             <label class="adv">Threads per band <input name="decode.engine_threads" inputmode="numeric" placeholder="0">
@@ -1451,7 +1458,9 @@
       <dt>CW v4 (DeepCW v2)</dt><dd>the narrow network and its stitcher by <b>e04</b>
         (<a href="https://github.com/e04/deepcw-engine" target="_blank" rel="noopener">deepcw-engine</a>, MIT); its CPU kernel
         ported from <a href="https://github.com/bubnikv/sdriak" target="_blank" rel="noopener">SDRIAK</a> by <b>Vojtěch Bubník OK1IAK</b> (GPL-3.0), whose DeepCW analysis CW v4
-        follows; the call reader and the evidence extractor by <b>Dan OK1HRA</b></dd>
+        follows; the call reader and the evidence extractor by <b>Dan OK1HRA</b>; extractor v2 from the proposals of
+        <b>Rudy N2WQ</b>, measured on Vojtěch Bubník OK1IAK's synthetic truth (his
+        <a href="https://github.com/bubnikv/pathsim" target="_blank" rel="noopener">pathsim</a>, after AE4JY's PathSim)</dd>
       <dt>DeepRTTY</dt><dd>the network and its stream read-out by <b>e04</b>
         (<a href="https://github.com/e04/DeepRTTY" target="_blank" rel="noopener">DeepRTTY</a>, MIT), run on the CPU by CW v4's kernel,
         and in the RTTY palette in plain JavaScript</dd>

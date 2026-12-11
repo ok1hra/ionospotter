@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""scene.py — a synthetic CW scene with known truth (docs/EXTRACTOR.md,
+"Synthetic truth"; Vojta OK1IAK's method).
+
+Writes into OUTDIR:
+  stations.tsv   sta, call, rf_hz, pitch_hz, snr_db, gain_db, preset, seed
+                 ("#dur S" first) — ionospotter-pileup-sim's input
+  keys.tsv       sta, t_on, t_off — every key-down of every AUDIBLE station
+  truth.jsonl    one line a transmission: sta, call, role (runner | caller |
+                 qso), text, t0, t1, hz, wpm, snr, audible
+  segments.jsonl one line a runner's stay on a frequency: call, hz, t0, t1,
+                 first_cq (the first CQ/TEST/QRZ it sent there), kind
+  scene.json     the parameters
+
+The stations behave as Morse Runner's do (a runner, a pileup answering its CQ,
+the one it picks, the exchange, TU, the tail-enders right after it); the code
+is written from that behaviour, not taken from Morse Runner's sources.
+
+Kinds (--kind): contest (CQWW-like runs with pileups), cwt (runners that
+seldom send CQ: "TU <call>" between QSOs), ragchew (CQ, "<A> DE <B>" QSOs,
+long overs, some QSOs already running), split (the DX not heard: its callers
+only), skip (a runner whose callers are not heard). Extras: --hoppers N (S&P
+stations calling one runner after another), --qsy (a runner moves 150–300 Hz
+once), --nonscp F (share of calls MASTER.SCP does not know).
+
+Time is the scene's, from 0; wall = start_unix + t.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+import random
+import re
+
+MORSE = {
+    'A': '.-', 'B': '-...', 'C': '-.-.', 'D': '-..', 'E': '.', 'F': '..-.',
+    'G': '--.', 'H': '....', 'I': '..', 'J': '.---', 'K': '-.-', 'L': '.-..',
+    'M': '--', 'N': '-.', 'O': '---', 'P': '.--.', 'Q': '--.-', 'R': '.-.',
+    'S': '...', 'T': '-', 'U': '..-', 'V': '...-', 'W': '.--', 'X': '-..-',
+    'Y': '-.--', 'Z': '--..', '0': '-----', '1': '.----', '2': '..---',
+    '3': '...--', '4': '....-', '5': '.....', '6': '-....', '7': '--...',
+    '8': '---..', '9': '----.', '/': '-..-.', '?': '..--..', '=': '-...-',
+}
+
+CALL_RE = re.compile(r'^([A-Z0-9]{1,3}/)?[A-Z]{1,2}[0-9][A-Z]{1,4}(/[A-Z0-9]{1,3})?$|'
+                     r'^[0-9][A-Z][0-9][A-Z]{1,4}$|^[A-Z][0-9][A-Z]{1,4}$')
+
+
+class Op:
+    """How a station keys: speed, weight, jitter (0 = a keyer)."""
+
+    def __init__(self, rng, wpm_lo, wpm_hi, hand=0.0):
+        self.wpm = rng.uniform(wpm_lo, wpm_hi)
+        self.dah = rng.uniform(2.8, 3.3)
+        self.gap = rng.uniform(0.9, 1.15)          # element space / dit
+        self.word = rng.uniform(6.0, 7.5)          # word space / dit
+        self.jit = hand
+        self.rng = rng
+
+    def key(self, text, t0):
+        """Key-downs of text from t0 → ([(on, off)], t_end)."""
+        dit = 1.2 / self.wpm
+        t = t0
+        keys = []
+        words = text.split()
+        for wi, w in enumerate(words):
+            for ci, ch in enumerate(w):
+                code = MORSE.get(ch)
+                if not code:
+                    continue
+                for ei, el in enumerate(code):
+                    d = dit * (self.dah if el == '-' else 1.0)
+                    if self.jit:
+                        d *= max(0.5, self.rng.gauss(1.0, self.jit))
+                    keys.append((t, t + d))
+                    t += d
+                    if ei + 1 < len(code):
+                        g = dit * self.gap
+                        if self.jit:
+                            g *= max(0.5, self.rng.gauss(1.0, self.jit))
+                        t += g
+                if ci + 1 < len(w):
+                    t += dit * 3.0 * (max(0.6, self.rng.gauss(1.0, self.jit)) if self.jit else 1.0)
+            if wi + 1 < len(words):
+                t += dit * self.word
+        return keys, t
+
+
+class Station:
+    def __init__(self, sid, call, op, snr, preset, seed, audible=True):
+        self.sid, self.call, self.op, self.snr = sid, call, op, snr
+        self.preset, self.seed, self.audible = preset, seed, audible
+        self.hz = None                              # last frequency it used
+
+
+class Scene:
+    def __init__(self, args, rng, calls):
+        self.a, self.rng, self.calls = args, rng, calls
+        self.stations = []
+        self.keys = []
+        self.truth = []
+        self.segments = []
+        self.used = set()
+
+    def new_call(self):
+        for _ in range(1000):
+            if self.rng.random() < self.a.nonscp:
+                c = self.calls.fake(self.rng)
+            else:
+                c = self.rng.choice(self.calls.scp_pool)
+            if c not in self.used:
+                self.used.add(c)
+                return c
+        raise RuntimeError('call pool exhausted')
+
+    def station(self, op, snr, audible=True, call=None):
+        sid = len(self.stations) + 1
+        preset = self.rng.choice(self.a.presets)
+        st = Station(sid, call or self.new_call(), op, snr, preset,
+                     self.a.seed * 1000 + sid, audible)
+        self.stations.append(st)
+        return st
+
+    def send(self, st, text, t0, hz, role):
+        """st keys text at t0 on hz → its end time."""
+        keys, t1 = st.op.key(text, t0)
+        if t1 > self.a.dur - 0.5:
+            return None
+        st.hz = hz
+        if st.audible:
+            self.keys.extend((st.sid, round(hz, 1), a, b) for a, b in keys)
+        self.truth.append({'sta': st.sid, 'call': st.call, 'role': role, 'text': text,
+                           't0': round(t0, 3), 't1': round(t1, 3), 'hz': round(hz, 1),
+                           'wpm': round(st.op.wpm, 1), 'snr': round(st.snr, 1),
+                           'audible': st.audible})
+        return t1
+
+    # ---- a contest run ---------------------------------------------------
+    def run(self, hz, kind='contest', runner_audible=True, callers_audible=1.0,
+            t_start=0.0, t_end=None, qsy=None, hoppers=()):
+        """One runner on hz with its pileup, from t_start to t_end."""
+        a, rng = self.a, self.rng
+        t_end = t_end or a.dur
+        lo, hi = a.snr
+        R = self.station(Op(rng, 26, 38) if kind == 'contest' else Op(rng, 24, 32),
+                         rng.uniform(lo, hi), audible=runner_audible)
+        cq_style = rng.choice(['TEST {r}', 'CQ TEST {r}', '{r} TEST', 'CQ {r} {r} TEST', 'TEST {r} {r}'])
+        if kind == 'cwt':
+            cq_style = rng.choice(['CQ CWT {r}', 'CWT {r}', 'CQ CWT {r} {r}'])
+        tu_style = rng.choice(['TU {r}', 'TU {r} TEST', 'TU', 'TU {r}']) if kind == 'contest' \
+            else rng.choice(['TU {r}', 'TU {r}', 'TU'])
+        exch = lambda c: '5NN ' + str(1 + int(hashlib.md5(c.encode()).hexdigest(), 16) % 40) \
+            if kind == 'contest' else self.calls.name(c) + ' ' + str(rng.randint(1, 3999))
+        pool = []                                     # callers waiting here
+        t = t_start + rng.uniform(0.0, 4.0)
+        seg = {'call': R.call, 'hz': hz, 't0': t, 'first_cq': None, 'kind': kind}
+        lam = a.activity
+        cq_due = True
+        qsy_done = False
+        last_cq = -1e9
+        while t < t_end - 5:
+            if qsy and not qsy_done and t >= qsy[0]:
+                seg['t1'] = t
+                if R.audible:
+                    self.segments.append(seg)
+                hz = hz + qsy[1]
+                seg = {'call': R.call, 'hz': hz, 't0': t, 'first_cq': None, 'kind': kind + '-qsy'}
+                qsy_done = True
+                cq_due = True
+            # a CWT runner calls CQ now and then; a contest runner when idle
+            if cq_due or (kind == 'cwt' and t - last_cq > rng.uniform(40, 120)):
+                e = self.send(R, cq_style.format(r=R.call), t, hz, 'runner')
+                if e is None:
+                    break
+                if seg['first_cq'] is None:
+                    seg['first_cq'] = t
+                last_cq = t
+                t = e
+            # callers come
+            for h in hoppers:
+                if h['at'] <= t < h['at'] + 90 and h['st'] not in pool and not h.get('done'):
+                    pool.append(h['st'])
+            n_new = poisson(rng, lam)
+            for _ in range(n_new):
+                c = self.station(Op(rng, 22, 36), rng.uniform(lo - 6, hi + 6),
+                                 audible=rng.random() < callers_audible)
+                c.off = max(-40.0, min(40.0, rng.gauss(0.0, 15.0)))
+                pool.append(c)
+            if not pool:
+                t += rng.uniform(1.5, 3.5)
+                cq_due = True
+                continue
+            # the pileup answers: each its call, once or twice
+            ends = []
+            callers = rng.sample(pool, min(len(pool), 1 + poisson(rng, 1.0)))
+            for c in callers:
+                off = getattr(c, 'off', 0.0)
+                txt = c.call if rng.random() < 0.7 else c.call + ' ' + c.call
+                e = self.send(c, txt, t + rng.uniform(0.1, 1.2), hz + off, 'caller')
+                if e:
+                    ends.append(e)
+            if not ends:
+                break
+            t = max(ends) + rng.uniform(0.2, 0.6)
+            pick = max(callers, key=lambda c: c.snr + rng.gauss(0, 4))
+            # a partial, now and then: "K1?" — the picked one sends again
+            if rng.random() < 0.15:
+                part = pick.call[:max(2, len(pick.call) - 2)] + '?'
+                e = self.send(R, part, t, hz, 'runner')
+                if e is None:
+                    break
+                e = self.send(pick, pick.call + ' ' + pick.call, e + rng.uniform(0.2, 0.5),
+                              hz + getattr(pick, 'off', 0.0), 'caller')
+                if e is None:
+                    break
+                t = e + rng.uniform(0.2, 0.5)
+            e = self.send(R, pick.call + ' ' + exch(R.call), t, hz, 'runner')
+            if e is None:
+                break
+            t = e + rng.uniform(0.2, 0.6)
+            rep = rng.choice(['TU {x}', '{x}', 'R {x}', 'TU {x}']).format(x=exch(pick.call))
+            e = self.send(pick, rep, t, hz + getattr(pick, 'off', 0.0), 'caller')
+            if e is None:
+                break
+            t = e + rng.uniform(0.2, 0.5)
+            pool.remove(pick)
+            for h in hoppers:
+                if h['st'] is pick:
+                    h['done'] = True
+            e = self.send(R, tu_style.format(r=R.call), t, hz, 'runner')
+            if e is None:
+                break
+            t = e
+            cq_due = False
+            # the tail-enders: right after the TU (11–20 % of the calls after
+            # a TU are not the runner's, SparkGap's CWT test)
+            pool = [c for c in pool if rng.random() < 0.6]
+            if pool and rng.random() < 0.5:
+                c = rng.choice(pool)
+                e = self.send(c, c.call, t + rng.uniform(0.05, 0.4), hz + getattr(c, 'off', 0.0), 'caller')
+                if e:
+                    t = e + rng.uniform(0.2, 0.5)
+                    pick = c
+                    e = self.send(R, pick.call + ' ' + exch(R.call), t, hz, 'runner')
+                    if e is None:
+                        break
+                    t = e + rng.uniform(0.2, 0.6)
+                    e = self.send(pick, 'TU ' + exch(pick.call), t, hz + getattr(pick, 'off', 0.0), 'caller')
+                    if e is None:
+                        break
+                    t = e + rng.uniform(0.2, 0.5)
+                    pool.remove(pick)
+                    e = self.send(R, tu_style.format(r=R.call), t, hz, 'runner')
+                    if e is None:
+                        break
+                    t = e
+            if not pool and rng.random() < 0.6:
+                cq_due = True
+        seg['t1'] = min(t, t_end)
+        if R.audible and seg['first_cq'] is not None:
+            self.segments.append(seg)
+        return R
+
+    # ---- a ragchew --------------------------------------------------------
+    def ragchew(self, hz, t_start, running=False):
+        a, rng = self.a, self.rng
+        lo, hi = a.snr
+        A = self.station(Op(rng, 16, 26, hand=rng.choice([0.0, 0.0, 0.08, 0.12])), rng.uniform(lo, hi))
+        B = self.station(Op(rng, 16, 26, hand=rng.choice([0.0, 0.08, 0.12])), rng.uniform(lo, hi))
+        offb = rng.uniform(-30, 30)
+        t = t_start
+        seg = {'call': A.call, 'hz': hz, 't0': t, 'first_cq': None, 'kind': 'ragchew'}
+        if not running:
+            for _ in range(rng.randint(1, 3)):
+                e = self.send(A, 'CQ CQ CQ DE {a} {a} {a} K'.format(a=A.call), t, hz, 'runner')
+                if e is None:
+                    return
+                if seg['first_cq'] is None:
+                    seg['first_cq'] = t
+                t = e + rng.uniform(1.0, 3.0)
+            e = self.send(B, '{a} DE {b} {b} K'.format(a=A.call, b=B.call), t, hz + offb, 'caller')
+            if e is None:
+                return
+            t = e + rng.uniform(0.8, 2.0)
+        words = ['GM', 'GE', 'TNX', 'FER', 'CALL', 'UR', 'RST', '579', '599', 'NAME', 'IS',
+                 'QTH', 'NR', 'WX', 'HR', 'CLOUDY', 'RIG', 'ANT', 'DIPOLE', 'PWR', '100W',
+                 'HW', 'CPY', 'OM', 'FB', 'ES', 'BK']
+        for over in range(rng.randint(2, 5)):
+            for (S, O, off) in ((A, B, 0.0), (B, A, offb)):
+                body = ' '.join(rng.choice(words) for _ in range(rng.randint(6, 16)))
+                txt = '{o} DE {s} {b} {o} DE {s} K'.format(o=O.call, s=S.call, b=body)
+                role = 'runner' if S is A and not running else ('caller' if not running else 'qso')
+                e = self.send(S, txt, t, hz + off, role)
+                if e is None:
+                    seg['t1'] = t
+                    if seg['first_cq'] is not None:
+                        self.segments.append(seg)
+                    return
+                t = e + rng.uniform(1.0, 3.0)
+        self.send(A, '{b} DE {a} TU 73 SK'.format(a=A.call, b=B.call), t, hz, 'runner' if not running else 'qso')
+        seg['t1'] = t
+        if seg['first_cq'] is not None:
+            self.segments.append(seg)
+
+    # ---- layout ----------------------------------------------------------
+    def build(self):
+        a, rng = self.a, self.rng
+        span = a.rate * 0.42
+        slots = []
+        tries = 0
+        while len(slots) < a.runs:
+            tries += 1
+            if tries > 200000:
+                raise SystemExit('%d runners %g Hz apart do not fit in %g Hz' % (a.runs, a.spacing, 2 * span))
+            f = a.center + rng.uniform(-span, span)
+            if all(abs(f - g) > a.spacing for g in slots):
+                slots.append(round(f, 1))
+        hoppers = []
+        for _ in range(a.hoppers):
+            st = self.station(Op(rng, 22, 34), rng.uniform(a.snr[0], a.snr[1]))
+            st.off = rng.uniform(-20, 20)
+            for k in range(min(4, a.runs)):
+                hoppers.append({'st': st, 'at': 60.0 + k * 120.0 + rng.uniform(0, 30)})
+        for i, f in enumerate(slots):
+            if a.kind == 'ragchew':
+                t = rng.uniform(0, 60)
+                while t < a.dur - 120:
+                    self.ragchew(f, t, running=rng.random() < 0.3)
+                    t = self.truth[-1]['t1'] + rng.uniform(5, 60) if self.truth else a.dur
+                continue
+            hop = [h for h in hoppers if hoppers.index(h) % max(1, a.runs) == i] if hoppers else []
+            if a.kind == 'split':
+                self.run(f, 'contest', runner_audible=False, hoppers=hop)
+            elif a.kind == 'skip':
+                self.run(f, 'contest', callers_audible=0.0, hoppers=hop)
+            else:
+                qsy = (rng.uniform(150, 400), rng.choice([-1, 1]) * rng.uniform(150, 300)) \
+                    if a.qsy and i == 0 else None
+                if a.qsy_frac > 0 and rng.random() < a.qsy_frac:
+                    # --qsy-frac: this runner moves 150–300 Hz, never within 120 Hz of another slot
+                    for _ in range(200):
+                        d = rng.choice([-1, 1]) * rng.uniform(150, 300)
+                        if all(abs(f + d - g) >= 120 for g in slots if g != f):
+                            qsy = (rng.uniform(150, 400), d)
+                            break
+                self.run(f, a.kind, callers_audible=a.audible, qsy=qsy, hoppers=hop)
+
+
+def poisson(rng, lam):
+    L, k, p = math.exp(-lam), 0, 1.0
+    while True:
+        p *= rng.random()
+        if p <= L:
+            return k
+        k += 1
+
+
+class Calls:
+    """MASTER.SCP's calls split into a dev and a test pool by a hash (a call
+    is in one pool only), plus look-alike calls MASTER.SCP does not know."""
+
+    def __init__(self, scp, split):
+        allc = []
+        with open(scp, errors='replace') as f:
+            for line in f:
+                c = line.strip().upper()
+                if not c or c.startswith('#') or not CALL_RE.match(c):
+                    continue
+                allc.append(c)
+        self.scp = set(allc)
+        h = lambda c: int(hashlib.sha1(c.encode()).hexdigest(), 16) % 10
+        self.scp_pool = [c for c in allc if (h(c) < 7) == (split == 'dev')]
+        self.prefixes = sorted({re.match(r'^[A-Z0-9]*?[0-9]', c).group(0) for c in allc
+                                if re.match(r'^[A-Z0-9]*?[0-9]', c)})
+        self.split, self.h = split, h
+
+    def fake(self, rng):
+        for _ in range(1000):
+            p = rng.choice(self.prefixes)
+            s = ''.join(rng.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ') for _ in range(rng.randint(1, 3)))
+            c = p + s
+            if rng.random() < 0.05:
+                c += '/P'
+            if c not in self.scp and CALL_RE.match(c) and (self.h(c) < 7) == (self.split == 'dev'):
+                return c
+        raise RuntimeError('no fake call')
+
+    @staticmethod
+    def name(c):
+        names = ['DAN', 'JOHN', 'PETE', 'BOB', 'JAN', 'TOM', 'ANN', 'JIM', 'MIKE', 'LEE', 'RON', 'JOE']
+        return names[int(hashlib.md5(c.encode()).hexdigest(), 16) % len(names)]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('outdir')
+    ap.add_argument('--kind', default='contest', choices=['contest', 'cwt', 'ragchew', 'split', 'skip'])
+    ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--split', default='dev', choices=['dev', 'test'])
+    ap.add_argument('--scp', default='/var/tmp/skimmer-iq/callev/20m-20261128-19/master.scp')
+    ap.add_argument('--dur', type=float, default=600.0)
+    ap.add_argument('--runs', type=int, default=8, help='runners (or QSO frequencies)')
+    ap.add_argument('--spacing', type=float, default=400.0, help='min Hz between runners')
+    ap.add_argument('--activity', type=float, default=0.8, help='new callers a cycle (mean)')
+    ap.add_argument('--audible', type=float, default=0.8, help='share of callers heard')
+    ap.add_argument('--snr', default='0:25', help='runners\' SNR range, dB in 500 Hz')
+    ap.add_argument('--presets', default='ccir-good,midlat-quiet,ccir-good,midlat-quiet,ccir-moderate',
+                    help='a station draws one (repeat one to weigh it)')
+    ap.add_argument('--nonscp', type=float, default=0.1)
+    ap.add_argument('--hoppers', type=int, default=0)
+    ap.add_argument('--qsy', action='store_true')
+    ap.add_argument('--qsy-frac', type=float, default=0.0, help='share of runners that QSY once')
+    ap.add_argument('--center', type=float, default=14030000.0)
+    ap.add_argument('--rate', type=int, default=48000)
+    ap.add_argument('--start-unix', type=float, default=1797000000.0)
+    a = ap.parse_args()
+    a.snr = tuple(float(x) for x in a.snr.split(':'))
+    a.presets = a.presets.split(',')
+    rng = random.Random(a.seed * 7919 + (0 if a.split == 'dev' else 104729))
+    sc = Scene(a, rng, Calls(a.scp, a.split))
+    sc.build()
+    os.makedirs(a.outdir, exist_ok=True)
+    # one mixer station a (station, frequency): a runner that QSYs or a
+    # hopper calling several runners gets an id (vid) — its own WAV and its
+    # own channel realisation — for each frequency it used
+    vids = {}
+    for sid, hz, on, off in sc.keys:
+        vids.setdefault((sid, hz), len(vids) + 1)
+    by_sid = {st.sid: st for st in sc.stations}
+    with open(os.path.join(a.outdir, 'stations.tsv'), 'w') as f:
+        f.write('#dur %.1f\n' % a.dur)
+        for (sid, hz), vid in sorted(vids.items(), key=lambda kv: kv[1]):
+            st = by_sid[sid]
+            f.write('%d\t%s\t%.1f\t1000\t%.1f\t0\t%s\t%d\n'
+                    % (vid, st.call, hz, st.snr, st.preset, a.seed * 100000 + vid))
+    with open(os.path.join(a.outdir, 'keys.tsv'), 'w') as f:
+        for sid, hz, on, off in sorted(sc.keys, key=lambda k: (vids[(k[0], k[1])], k[2])):
+            f.write('%d\t%.4f\t%.4f\n' % (vids[(sid, hz)], on, off))
+    for t in sc.truth:
+        t['vid'] = vids.get((t['sta'], t['hz']))
+    with open(os.path.join(a.outdir, 'truth.jsonl'), 'w') as f:
+        for t in sorted(sc.truth, key=lambda t: t['t0']):
+            f.write(json.dumps(t) + '\n')
+    with open(os.path.join(a.outdir, 'segments.jsonl'), 'w') as f:
+        for s in sc.segments:
+            s['t0'], s['t1'] = round(s['t0'], 3), round(s['t1'], 3)
+            f.write(json.dumps(s) + '\n')
+    p = dict(vars(a))
+    p['scp_calls'] = len(sc.calls.scp)
+    p['scp_in_scene'] = sum(1 for s in sc.stations if s.call in sc.calls.scp)
+    p['stations'] = len(sc.stations)
+    with open(os.path.join(a.outdir, 'scene.json'), 'w') as f:
+        json.dump(p, f, indent=1)
+
+
+if __name__ == '__main__':
+    main()

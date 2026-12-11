@@ -179,8 +179,10 @@ static void synthetic(const char *dir) {
   check(skim_callev_preset_parse("balanced", &p) && p == SKIM_CALLEV_BALANCED &&
         skim_callev_preset_parse("FAST", &p) && p == SKIM_CALLEV_FAST &&
         skim_callev_preset_parse("strict", &p) && p == SKIM_CALLEV_STRICT &&
+        skim_callev_preset_parse("v2", &p) && p == SKIM_CALLEV_V2 &&
+        strcmp(skim_callev_preset_name(SKIM_CALLEV_V2), "v2") == 0 &&
         !skim_callev_preset_parse("current", &p),
-        "fast / balanced / strict parse, current is not a preset");
+        "fast / balanced / strict / v2 parse, current is not a preset");
 
   printf("=== free-ends CTC: a call inside a glued word\n");
   SkimCallevWord *g = word("TESTK5GN", 0, 0, -60, 3);
