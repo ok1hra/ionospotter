@@ -106,6 +106,9 @@ static void client(int ports_r, int ready_w) {
   STEP(11, cwait(&a1, 0, "OK1ONE") == 1);
   STEP(12, cwait(&t1, 0, "OK1ONE") == 1);
   const size_t ma = a1.len, mt = t1.len;
+  STEP(23, write(ready_w, "O", 1) == 1);                 /* read: phase 1 may exec now —
+                                                          * else OK2TWO could come in the
+                                                          * same read (debian:12's CI) */
   /* phase 1 execs; phase 2 takes them back and sends the second spot */
   STEP(13, cwait(&a1, ma, "OK2TWO") == 1);
   STEP(14, strstr(a1.buf + ma, "call:") == NULL);        /* no greeting again  */
@@ -243,7 +246,11 @@ int main(int argc, char **argv) {
   skim_rbn_feed_spot(fa, "OK1ONE", "CW", 7046500, 21, 25);
   const SkimUpSpot s1 = spot("OK1ONE");
   skim_srv_telnet_spot(t, "OK1STN", &s1);
-  for (int i = 0; i < 300 && skim_rbn_feed_lines(fa) < 1; i++) { g_usleep(10000); }
+  if (wait_byte(ready[0], 30) != 'O') {           /* the client has read OK1ONE on A and T */
+    g_printerr("FAIL: the client did not get the first spot\n");
+    kill(kid, SIGKILL);
+    return 1;
+  }
 
   skim_handoff_arm();
   skim_rbn_feed_free(fa);
