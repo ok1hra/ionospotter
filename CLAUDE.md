@@ -554,7 +554,11 @@ here; what was done and why is in git.
   the restart overlay is open, the audio plays or a text field has the focus:
   then the bar `#newver` offers Reload and the page takes it once that is
   over (unsaved Settings only by the button). The page's files go out
-  `Cache-Control: no-cache` (`serve_static`), so the reload gets the new ones.
+  `Cache-Control: no-cache` (`serve_static`), and the reload is Ctrl-F5's
+  (2026-12-11, Dan: a plain one did not get the new files): `hardReload`
+  fetches every file of the page — resource timing, the tags, `HARD_EXTRA`'s
+  workers, worklets and weights (a new one of those goes into that list) —
+  with `cache: 'reload'`, then reloads.
 - **Fast RX** (2026-12-07, Dan; branch fastrx; `docs/FASTRX.md`): four
   low-latency receivers on an alternative bitstream
   (`ionospotter_rp_122_88_fast` = 16 slots + 4 fast receivers — NOT built

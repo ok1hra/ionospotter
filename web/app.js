@@ -4728,19 +4728,45 @@ function newVersionBusy() {
   if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|password|number|)$/.test(a.type || '')))) return 'busy';
   return '';
 }
+// The reload a new version asks for is Ctrl-F5's, not F5's (Dan, 2026-12-11:
+// "běžný refresh nefunguje"): a page cannot ask for a hard reload
+// (location.reload(true) is ignored), so every file of the page — the ones it
+// loaded, and the workers, worklets and weights it fetches only later — is
+// fetched past the browser's cache first (cache: 'reload' puts the new copy
+// into it), then the page reloads. Data (status.json, api/…) is never cached.
+const HARD_EXTRA = ['cw/deepcw-worker.js', 'cw/deepcw-v4-narrow.bin', 'drtty/deeprtty-worker.js',
+  'drtty/deeprtty.bin', 'js8/js8-jsc.bin', 'jtty/jtty-modem.js', 'jtty/jtty-codec.js',
+  'neteq/player-worklet.js', 'rx.html', 'rx.js', 'rx-dsp.js', 'rx-worklet.js'];
+async function hardReload() {
+  if (hardReload.on) return;
+  hardReload.on = true;
+  const urls = new Set([location.href.split('#')[0]]);
+  const add = (u) => {
+    try {
+      const x = new URL(u, location.href);
+      if (x.origin === location.origin && /\.(m?js|css|html|svg|bin|woff2?|png|jpe?g|webp|gif|wasm)$/.test(x.pathname)) urls.add(x.href);
+    } catch (e) { /* not a URL */ }
+  };
+  try { performance.getEntriesByType('resource').forEach((e) => add(e.name)); } catch (e) { /* none */ }
+  document.querySelectorAll('script[src], link[rel="stylesheet"][href], img[src]').forEach((el) => add(el.src || el.href));
+  HARD_EXTRA.forEach(add);
+  const one = (u) => fetch(u, { cache: 'reload', credentials: 'same-origin' }).then((r) => r.arrayBuffer()).catch(() => null);
+  await Promise.race([Promise.all([...urls].map(one)), new Promise((ok) => setTimeout(ok, 20000))]);
+  location.reload();
+}
 function newVersion(d) {
   if (!d || !d.build) return;
   if (!newver.build) { newver.build = d.build; return; }
   if (d.build === newver.build) { $('#newver').hidden = true; return; }
   const why = newVersionBusy();
-  if (!why) { location.reload(); return; }
+  if (!why) { hardReload(); return; }
   $('#newver-text').textContent = `IonoSpotter now runs v${d.version} — this page is the earlier one. ` +
     (why === 'dirty' ? 'Reloading drops the unsaved changes in Settings.'
       : why === 'listen' ? 'It reloads by itself once you stop listening.'
         : 'It reloads by itself once you are done.');
   $('#newver').hidden = false;
 }
-on('#newver-go', 'click', () => location.reload());
+on('#newver-go', 'click', () => hardReload());
 
 async function checkRollback(d) {
   const box = $('#rollback');
