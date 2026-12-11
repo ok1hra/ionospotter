@@ -154,5 +154,7 @@ void skim_callev_tick(SkimCallev *x, double now);
 
 /* The end of the input (a replay): every turn closes. */
 void skim_callev_flush(SkimCallev *x);
+/* SKIM_CALLEV_HYP=FILE: the learned extractor's rows (tools/pileup-sim/nn/) — closed and flushed here */
+void skim_callev_hyp_close(void);
 
 G_END_DECLS

@@ -183,7 +183,8 @@ class Scene:
                     pool.append(h['st'])
             n_new = poisson(rng, lam)
             for _ in range(n_new):
-                c = self.station(Op(rng, 22, 36), rng.uniform(lo - 6, hi + 6),
+                clo, chi = (lo - 6, hi + 6) if a.caller_snr is None else (lo + a.caller_snr[0], hi + a.caller_snr[1])
+                c = self.station(Op(rng, 22, 36), rng.uniform(clo, chi),
                                  audible=rng.random() < callers_audible)
                 c.off = max(-40.0, min(40.0, rng.gauss(0.0, 15.0)))
                 pool.append(c)
@@ -320,6 +321,12 @@ class Scene:
         for _ in range(a.hoppers):
             st = self.station(Op(rng, 22, 34), rng.uniform(a.snr[0], a.snr[1]))
             st.off = rng.uniform(-20, 20)
+            if a.hop_every:             # S&P over the whole scene, one runner every ~hop_every s
+                k, at = 0, rng.uniform(0, a.hop_every)
+                while at < a.dur - 120:
+                    hoppers.append({'st': st, 'at': at, 'slot': rng.randrange(len(slots))})
+                    at += rng.uniform(0.5, 1.5) * a.hop_every
+                continue
             for k in range(min(4, a.runs)):
                 hoppers.append({'st': st, 'at': 60.0 + k * 120.0 + rng.uniform(0, 30)})
         for i, f in enumerate(slots):
@@ -329,7 +336,10 @@ class Scene:
                     self.ragchew(f, t, running=rng.random() < 0.3)
                     t = self.truth[-1]['t1'] + rng.uniform(5, 60) if self.truth else a.dur
                 continue
-            hop = [h for h in hoppers if hoppers.index(h) % max(1, a.runs) == i] if hoppers else []
+            if a.hop_every:
+                hop = [h for h in hoppers if h['slot'] == i]
+            else:
+                hop = [h for h in hoppers if hoppers.index(h) % max(1, a.runs) == i] if hoppers else []
             if a.kind == 'split':
                 self.run(f, 'contest', runner_audible=False, hoppers=hop)
             elif a.kind == 'skip':
@@ -344,7 +354,49 @@ class Scene:
                         if all(abs(f + d - g) >= 120 for g in slots if g != f):
                             qsy = (rng.uniform(150, 400), d)
                             break
-                self.run(f, a.kind, callers_audible=a.audible, qsy=qsy, hoppers=hop)
+                if a.runner_life is None:
+                    self.run(f, a.kind, callers_audible=a.audible, qsy=qsy, hoppers=hop)
+                    continue
+                # --runner-life: runners come and go on this slot (a contest hour)
+                t = rng.uniform(0.0, a.runner_gap[1])
+                first = True
+                while t < a.dur - 60:
+                    life = rng.uniform(*a.runner_life)
+                    self.run(f, a.kind, callers_audible=a.audible, qsy=qsy if first else None,
+                             t_start=t, t_end=min(a.dur, t + life), hoppers=hop)
+                    first = False
+                    t += life + rng.uniform(*a.runner_gap)
+        self.junk_stations(slots)
+
+    # ---- junk: what a real band adds that is no call (--junk N) ----------
+    def junk_stations(self, slots):
+        a, rng = self.a, self.rng
+        if not a.junk:
+            return
+        span = a.rate * 0.42
+        frags = ['EEE', 'TTT', 'QRL?', 'QRL', '?', 'AGN', 'NR?', 'CL?', 'TU', 'R', '5NN', 'QRZ?', 'E E', 'II',
+                 'TEST', 'K', 'DE', '73']
+        for j in range(a.junk):
+            st = Station(len(self.stations) + 1, '#J%d' % j,
+                         Op(rng, 12, 40, hand=rng.choice([0.0, 0.1, 0.2])),
+                         rng.uniform(a.snr[0] - 8, a.snr[1]), rng.choice(a.presets),
+                         a.seed * 1000 + len(self.stations) + 1)
+            self.stations.append(st)
+            f = rng.choice(slots) + rng.gauss(0, 60) if rng.random() < 0.5 else a.center + rng.uniform(-span, span)
+            t = rng.uniform(0, a.dur)
+            while t < a.dur - 10:
+                r = rng.random()
+                if r < 0.4:
+                    txt = rng.choice(frags)
+                elif r < 0.8:
+                    txt = ' '.join(''.join(rng.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')
+                                           for _ in range(rng.randint(1, 6))) for _ in range(rng.randint(1, 3)))
+                else:
+                    txt = 'T' * rng.randint(1, 3)               # a tune-up, a carrier's bits
+                e = self.send(st, txt, t, f + rng.gauss(0, 5), 'junk')
+                if e is None:
+                    break
+                t = e + rng.expovariate(1.0 / rng.choice([5.0, 30.0, 120.0]))
 
 
 def poisson(rng, lam):
@@ -414,9 +466,16 @@ def main():
     ap.add_argument('--center', type=float, default=14030000.0)
     ap.add_argument('--rate', type=int, default=48000)
     ap.add_argument('--start-unix', type=float, default=1797000000.0)
+    ap.add_argument('--runner-life', default=None, help='LO:HI s a runner stays on its slot (default: the whole scene)')
+    ap.add_argument('--runner-gap', default='30:600', help='LO:HI s between runners on a slot (with --runner-life)')
+    ap.add_argument('--caller-snr', default=None, help='LO:HI dB callers\' SNR against the runners\' range (default -6:6)')
+    ap.add_argument('--junk', type=int, default=0, help='stations that send no call: fragments, random letters, tune-ups')
+    ap.add_argument('--hop-every', type=float, default=0.0, help='S&P hoppers over the whole scene, a runner every ~S s')
     a = ap.parse_args()
     a.snr = tuple(float(x) for x in a.snr.split(':'))
     a.presets = a.presets.split(',')
+    pr = lambda v: tuple(float(x) for x in v.split(':')) if v else None
+    a.runner_life, a.runner_gap, a.caller_snr = pr(a.runner_life), pr(a.runner_gap), pr(a.caller_snr)
     rng = random.Random(a.seed * 7919 + (0 if a.split == 'dev' else 104729))
     sc = Scene(a, rng, Calls(a.scp, a.split))
     sc.build()

@@ -1433,6 +1433,171 @@ static double role_p(const Knobs *K, const double *f) {
   return 1.0 / (1.0 + exp(-z));
 }
 
+/* ---- the hypothesis dump (SKIM_CALLEV_HYP=FILE) ---------------------------------
+ * The learned extractor's data (tools/pileup-sim/nn/): at every decision —
+ * a call read in a closing turn, before any rule — a row for the read call
+ * and one for its group's best, every number the rules look at and more.
+ * Read-only: nothing here may touch the extractor's state (no info_of(),
+ * which creates; occ_score's memo only caches), so the spots stay
+ * byte-identical with the dump on or off. */
+static FILE *hyp_fp;
+static int hyp_on = -1;
+
+static const char *const HYP_COLS =
+  "t\ttf\tvf\tkey\tcand"
+  "\tr0\tr1\tr2\tr3\tr4\tr5\tr6\tr7\tr8\tr9\tr10\tr11\tr12\tr13"
+  "\tnown\tncal\tkreads\tkturns\thandoff\ttorn\tkspot_age\tnvoices\tncalls\tqf\tvrun\trvoice\trbest"
+  "\th_own\th_busy\th_dom\tspan"
+  "\tis_key\tis_best\tscp\tvalid\tclen\tingrp\tc0\tc1\tc2\tc3\tc4\tc5\tc6\tc7\tc8"
+  "\tgp\tgpcal\tgreads\tgbp\tgmargin\tnhyps"
+  "\tcreads\tcown\tccal\tcment\tcspot_age\tcsuper"
+  "\tpart_n\tpart_scp\tsub_n\tnear_n\tnear_m\tmorse_ns\tglue1\tglue2\tglue_k\tde_pref"
+  "\tot_own\tot_spot\tot_df\n";
+
+static guint cnt_within(const CallInfo *c, const GArray *a, double now, double win) {
+  return c ? count_within(a, now, win) : 0;
+}
+
+static void hyp_row(SkimCallev *x, Track *t, CallInfo *ki, const char *key, const char *cand,
+                    double now, double t_end, double qf, const Voice *runner, guint rbest, const Voice *tv) {
+  const Knobs *K = &x->K;
+  Group *g = ki->tgroup;
+  double rf[ROLE_NF];
+  role_feats(K, t, ki, key, now, t_end, qf, runner, rbest, rf);
+  guint nown = 0;
+  double omin = INFINITY, omax = -INFINITY;
+  for (guint j = 0; j < ki->own->len; j++) {
+    const double tt = g_array_index(ki->own, double, j);
+    if (now - tt <= K->caller_window) { nown++; omin = MIN(omin, tt); omax = MAX(omax, tt); }
+  }
+  const guint ncal = count_within(ki->caller, now, K->caller_window);
+  guint ncalls = 0;
+  gboolean busy = FALSE, dom = FALSE;
+  const guint kmine = count_within(ki->rtimes, now, K->dom_s);
+  GHashTableIter it;
+  gpointer hk, hv;
+  g_hash_table_iter_init(&it, t->info);
+  while (g_hash_table_iter_next(&it, &hk, &hv)) {
+    const CallInfo *o = hv;
+    ncalls += count_within(o->rtimes, now, K->caller_window) > 0;
+    if (strcmp(hk, key) == 0) { continue; }
+    busy = busy || count_within(o->caller, now, K->busy_s) > 0;
+    if (skim_callsign_dict_has(hk) && lev(hk, key) > 2 &&
+        count_within(o->rtimes, now, K->dom_s) >= MAX((double)MAX(K->dom, 1), K->dom_ratio * kmine)) { dom = TRUE; }
+  }
+  const Voice *kv = ki->voice_of >= 0 ? voice_by_id(t, ki->voice_of) : NULL;
+  const guint rvoice = kv && t_end - kv->last <= K->voice_live ? count_within(kv->runner, t_end, K->runner_window) : 0;
+  /* the candidate */
+  const CallInfo *ci = g_hash_table_lookup(t->info, cand);
+  const gboolean scp = skim_callsign_dict_has(cand), valid = skim_callsign_is_valid(cand);
+  double cf[CAL_NF] = { 0 };
+  const gboolean ingrp = call_feats(g, cand, qf, cf);
+  double gp = 0, gpc = 0;
+  if (!group_conf(K, g, cand, &gp, &gpc)) { gp = gpc = 0; }
+  const size_t L = strlen(cand);
+  int part_n = 0, part_scp = 0, sub_n = 0, near_n = 0, near_m = 0;
+  g_hash_table_iter_init(&it, t->info);
+  while (g_hash_table_iter_next(&it, &hk, &hv)) {
+    const CallInfo *o = hv;
+    if (strcmp(hk, cand) == 0 || count_within(o->rtimes, now, K->caller_window) == 0) { continue; }
+    const size_t l2 = strlen(hk);
+    if (l2 > L && strstr(hk, cand) && skim_callsign_is_valid(hk)) {
+      if (o->reads > part_n) { part_n = o->reads; part_scp = skim_callsign_dict_has(hk); }
+    }
+    if (l2 < L && l2 >= 3 && strstr(cand, hk) && skim_callsign_is_valid(hk)) { sub_n = MAX(sub_n, o->reads); }
+    if (lev(cand, hk) <= 2) { near_n = MAX(near_n, o->reads); }
+    if (morse_dist(cand, hk) <= 1) { near_m = MAX(near_m, o->reads); }
+  }
+  int morse_ns = 0;
+  if (valid && L <= 10) {
+    char nb[256][SKIM_CALLEV_MAXCH + 1];
+    const guint nn = morse_gen(cand, nb, G_N_ELEMENTS(nb));
+    for (guint q = 0; q < nn; q++) {
+      if (!skim_callsign_dict_has(nb[q])) { continue; }
+      gboolean heard = FALSE;
+      for (guint r = 0; !heard && r < x->tracks->len; r++) {
+        const CallInfo *hi = g_hash_table_lookup(((Track *)g_ptr_array_index(x->tracks, r))->info, nb[q]);
+        heard = hi && count_within(hi->rtimes, now, 900.0) > 0;
+      }
+      morse_ns += heard;
+    }
+  }
+  int glue1 = 0, glue2 = 0;
+  double glue_k = 0;
+  for (int k = 0; k < 2 && !glue1; k++) {
+    const char *tail = k ? "TEST" : "EST";
+    const size_t tl = strlen(tail);
+    if (L > tl + 2 && strcmp(cand + L - tl, tail) == 0) {
+      char stem[SKIM_CALLEV_MAXCH + 1];
+      g_strlcpy(stem, cand, MIN(sizeof stem, L - tl + 1));
+      glue1 = skim_callsign_is_valid(stem);
+    }
+  }
+  for (size_t i = 0; i + 1 < L && !glue2; i++) {
+    const gboolean dig = g_ascii_isdigit(cand[i]) != g_ascii_isdigit(cand[i + 1]);
+    for (size_t j = i + 2; dig && j + 1 < L && !glue2; j++) { glue2 = cand[j] == cand[i] && cand[j + 1] == cand[i + 1]; }
+  }
+  if (L > 3 && cand[L - 1] == 'K') {
+    char stem[SKIM_CALLEV_MAXCH + 1];
+    g_strlcpy(stem, cand, MIN(sizeof stem, L));
+    const CallInfo *si = skim_callsign_is_valid(stem) ? g_hash_table_lookup(t->info, stem) : NULL;
+    if (si && count_within(si->rtimes, now, K->caller_window) > 0) {
+      glue_k = log((1.0 + si->reads) / (1.0 + (ci ? ci->reads : 0)));
+    }
+  }
+  int ot_own = 0, ot_spot = 0;
+  double ot_df = 5000.0;
+  for (guint q = 0; q < x->tracks->len; q++) {
+    const Track *o = g_ptr_array_index(x->tracks, q);
+    if (o == t) { continue; }
+    const CallInfo *oi = g_hash_table_lookup(o->info, cand);
+    if (!oi || !count_within(oi->rtimes, now, 900.0)) { continue; }
+    ot_own += count_within(oi->own, now, K->caller_window) > 0;
+    ot_spot += oi->spotted >= 0 && now - oi->spotted < K->respot;
+    ot_df = MIN(ot_df, fabs(o->f - t->f));
+  }
+  fprintf(hyp_fp, "%.3f\t%.1f\t%.1f\t%s\t%s", now, t->f, kv ? kv->f : tv->f, key, cand);
+  for (int j = 0; j < ROLE_NF; j++) { fprintf(hyp_fp, "\t%.5g", rf[j]); }
+  fprintf(hyp_fp, "\t%u\t%u\t%d\t%u\t%d\t%d\t%.1f\t%u\t%u\t%.4g\t%d\t%u\t%u",
+          nown, ncal, ki->reads, turns_within(ki->rtimes, now, K->caller_window), ki->handoff, ki->torn,
+          ki->spotted >= 0 ? now - ki->spotted : -1.0, t->voices->len, ncalls, qf,
+          runner && kv == runner, rvoice, rbest);
+  fprintf(hyp_fp, "\t%d\t%d\t%d\t%.1f",
+          (int)nown < K->own_need || nown < K->own_ratio * ncal, busy, dom,
+          nown ? MIN(omax - omin, 600.0) : 0.0);
+  fprintf(hyp_fp, "\t%d\t%d\t%d\t%d\t%zu\t%d", strcmp(cand, key) == 0, g && strcmp(cand, g->best) == 0,
+          scp, valid, L, ingrp);
+  for (int j = 0; j < CAL_NF; j++) { fprintf(hyp_fp, "\t%.5g", cf[j]); }
+  fprintf(hyp_fp, "\t%.5g\t%.5g\t%d\t%.5g\t%.4g\t%u", gp, gpc, g ? g->reads : 0, g ? g->p : 0.0,
+          g ? g->margin : 0.0, g ? g->hyps->len : 0);
+  fprintf(hyp_fp, "\t%d\t%u\t%u\t%u\t%.1f\t%d", ci ? ci->reads : 0,
+          cnt_within(ci, ci ? ci->own : NULL, now, K->caller_window),
+          cnt_within(ci, ci ? ci->caller : NULL, now, K->caller_window),
+          cnt_within(ci, ci ? ci->ment : NULL, now, K->caller_window),
+          ci && ci->spotted >= 0 ? now - ci->spotted : -1.0, ci ? ci->superseded : 0);
+  fprintf(hyp_fp, "\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.4g\t%d", part_n, part_scp, sub_n, near_n, near_m,
+          morse_ns, glue1, glue2, glue_k, strncmp(cand, "DE", 2) == 0);
+  fprintf(hyp_fp, "\t%d\t%d\t%.1f\n", ot_own, ot_spot, ot_df);
+}
+
+static void hyp_dump(SkimCallev *x, Track *t, CallInfo *ki, const char *key, double now, double t_end,
+                     double qf, const Voice *runner, guint rbest, const Voice *tv) {
+  if (hyp_on < 0) {
+    const char *p = g_getenv("SKIM_CALLEV_HYP");
+    hyp_fp = p && *p ? fopen(p, "w") : NULL;
+    hyp_on = hyp_fp != NULL;
+    if (hyp_fp) { fputs("#", hyp_fp); fputs(HYP_COLS, hyp_fp); }
+  }
+  if (!hyp_on) { return; }
+  hyp_row(x, t, ki, key, key, now, t_end, qf, runner, rbest, tv);
+  const Group *g = ki->tgroup;
+  if (g && g->best[0] && strcmp(g->best, key) != 0) { hyp_row(x, t, ki, key, g->best, now, t_end, qf, runner, rbest, tv); }
+}
+
+void skim_callev_hyp_close(void) {
+  if (hyp_fp) { fclose(hyp_fp); hyp_fp = NULL; }
+}
+
 static void close_turn(SkimCallev *x, Track *t) {
   if (!t->turn_v) { return; }
   const Knobs *K = &x->K;
@@ -1731,6 +1896,7 @@ static void close_turn(SkimCallev *x, Track *t) {
         break;
       }
     }
+    hyp_dump(x, t, ki, key, now, t_end, qf, runner, rbest, v);
     guint nown = 0, ncal = 0;
     double omin = INFINITY, omax = -INFINITY;
     for (guint j = 0; j < ki->own->len; j++) {

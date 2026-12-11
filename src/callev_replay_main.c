@@ -204,6 +204,7 @@ int main(int argc, char **argv) {
   }
   skim_callev_flush(x);
   skim_callev_free(x);
+  skim_callev_hyp_close();
   g_free(batch);
   g_array_unref(keep);
   return 0;
