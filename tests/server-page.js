@@ -59,6 +59,7 @@ setTimeout(() => {
   check('… the stations online', /<b>1<\/b> station online/.test(strip));
   check('… telnet and OPs from /api/stations', /telnet <b>2<\/b>/.test(strip) && /OPs <b>3<\/b>/.test(strip));
   check('… the station\'s chip', /OK1GAT/.test(el('#srv-list').innerHTML));
+  check('… the version after OPs', /OPs <b>3<\/b><\/span> · <span class="hdr-ver"[^>]*>v0\.15\.0</.test(strip));
   check('… the name', el('#srv-name').textContent === 'Test server');
   check('… the manager\'s note shown', !el('#srv-note').hidden && el('#srv-note-t').textContent === 'Down on Saturday\n08-10 UTC');
   console.log(fails ? `FAIL (${fails})` : 'PASS');

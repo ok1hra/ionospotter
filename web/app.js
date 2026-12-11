@@ -523,11 +523,13 @@ function renderStatus(d) {
   const nTel = d.feed_port ? d.feed_clients || 0 : 0;
   $('#hdr-stats').innerHTML = (cpu ? `<span title="${esc(cpu.tip)}">CPU <b>${cpu.text}</b>${tC ? ` ${tC}` : ''}</span> `
     : tC ? `<span>CPU ${tC}</span> ` : '') +
-    // the IQ lost, the CW decoder and the version left the header (Dan,
-    // 2026-12-08: Statistics, Details and About have them); OPs = the people
-    // on this page now (its windows open, web.c online_note)
+    // the IQ lost and the CW decoder left the header (Dan, 2026-12-08:
+    // Statistics, Details and About have them); OPs = the people on this page
+    // now (its windows open, web.c online_note); the version after OPs (Dan,
+    // 2026-12-11 — the server's header the same, server-app.js drawHead)
     `<span title="${d.feed_port ? `${fmt(nTel)} client${nTel === 1 ? '' : 's'} on the telnet feed` : 'the telnet feed is off'}">telnet <b>${d.feed_port ? fmt(nTel) : 'off'}</b></span> ` +
-    (d.ops != null ? `<span title="OPs: ${fmt(d.ops)} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${fmt(d.ops)}</b></span>` : '');
+    (d.ops != null ? `<span title="OPs: ${fmt(d.ops)} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${fmt(d.ops)}</b></span>` : '') +
+    (d.version ? ` <span class="hdr-ver" title="${esc(`IonoSpotter ${d.build || d.version}`)}">v${esc(d.version)}</span>` : '');
   document.title = `${d.call ? `${d.call} · ` : ''}IonoSpotter`;
   const dot = $('#radio .dot');
   dot.className = `dot ${d.streaming ? 'ok' : 'bad'}`;

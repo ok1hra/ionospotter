@@ -51,8 +51,9 @@ The bar along the top is the same on every tab: who this station is, whether the
 | CPU %, °C | IonoSpotter's load as a share of the whole machine, its helper decoders included; the hottest CPU sensor (under 70 °C fine, 70–85 °C warm, above hot). The tip splits the spotter's own threads from its helpers |
 | telnet N | Clients connected to the feed now |
 | OPs N | The operators and visitors online: the windows of this page open now, yours too |
+| vX.Y.Z | The version of IonoSpotter running; the tip gives the whole build |
 
-The machine readings (CPU) are shown only at home and to the manager — except the CPU chart and the Losses table in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details, the version in About.
+The machine readings (CPU) are shown only at home and to the manager — except the CPU chart and the Losses table in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details.
 
 ### The menu
 
@@ -513,7 +514,7 @@ Your spotter connects out to the server — no port is opened at home and no pub
 
 ### The server's page
 
-The bar at the top says how many stations are online, how many stations they spotted in 30 minutes, the clients on the server's telnet port and the OPs — the windows of this page open now. The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
+The bar at the top says how many stations are online, how many stations they spotted in 30 minutes, the clients on the server's telnet port, the OPs — the windows of this page open now — and the server's version. The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
 
 Under it the map and the DX cluster work as on a station's own page, with one difference: a station heard by several spotters is one row. **From** names the first; a **+N** after it opens a palette of every station that heard it — the time, frequency, SNR, speed — the loudest first. The merged-decoding mark (the mast with A or B at the end of a digital message) is the first spotter's, as its other numbers; in the palette each station that heard it only on one antenna says *A alone* or *B alone*. The From column's filter lists the stations. The speaker appears where a station that heard the spot shares its waterfall: a click lists those stations, the loudest first, and **its waterfall ↗** opens that station's page through the server in a new tab, tuned to the spot.
 

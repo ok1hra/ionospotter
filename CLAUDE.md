@@ -667,11 +667,13 @@ here; what was done and why is in git.
   then the form's own Save (summary, restart). Each step's state in its
   row (`rpStep`), each its own button. The guide's install
   (`wzInstallFpga`) is unchanged.
-- **The header** (0.14.0, Dan): no lost %, no CW engine, no version (in
+- **The header** (0.14.0, Dan): no lost %, no CW engine (in
   Statistics, Details, About); **OPs** = the page's windows open now —
   web.c `online_note` (status.json `ops`: distinct X-Sk-Seat + address
   that asked status.json in 15 s), the server's `/api/stations` `ops` (an
-  id a window, 25 s) + `telnet`. **The server's page shares the station's
+  id a window, 25 s) + `telnet`; after OPs the version, `v0.15.1`
+  (`.hdr-ver`, 2026-12-11, Dan — on the server's page it left the title's
+  side). **The server's page shares the station's
   UI** (web-server/server.gresource.xml: app.css, map.js, cont.js,
   dxc.js are web/'s own files) — a change there reaches it by itself; a
   change to what both headers show is made in both (server-app.js

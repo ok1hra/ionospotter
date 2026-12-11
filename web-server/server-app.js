@@ -46,7 +46,6 @@ function renderStations(d) {
   S.info = d;                       // the header's telnet and OPs (drawHead)
   $('#srv-name').textContent = d.name || 'IonoSpotter Server';
   document.title = d.name || 'IonoSpotter Server';
-  $('#version').textContent = d.version ? ` ${d.version}` : '';
   newVersion(d.version);
   drawNote(d.note);
   drawHead();
@@ -93,7 +92,9 @@ function drawHead() {
   // the station's header's telnet and OPs, the same words (app.js renderStatus)
   $('#srv-strip').innerHTML = `<b>${n}</b> station${n === 1 ? '' : 's'} online · <b>${S.raw.length}</b> spotted stations in 30 min` +
     (d.telnet != null ? ` · <span title="${d.telnet} client${d.telnet === 1 ? '' : 's'} on the server's telnet port">telnet <b>${d.telnet}</b></span>` : '') +
-    (d.ops != null ? ` · <span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '');
+    (d.ops != null ? ` · <span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '') +
+    // the version after OPs (Dan, 2026-12-11 — the station's header the same, app.js renderStatus)
+    (d.version ? ` · <span class="hdr-ver" title="${esc(`IonoSpotter Server ${d.version}`)}">v${esc(d.version.replace(/-.*/, ''))}</span>` : '');
   $('#srv-list').innerHTML = n ? S.stations.map((s) => {
     const on = (s.on || []).map((x) => x.replace(':', ' ')).join(', ');
     const tip = [`${s.call}${s.loc ? ` · ${s.loc}` : ''}${s.name ? ` · ${s.name}` : ''}`, `IonoSpotter ${s.version}`,
