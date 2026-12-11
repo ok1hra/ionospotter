@@ -227,6 +227,11 @@ right before):
 - **Which bitstream.** `--fpga auto` (the default) reads status word 0:
   `SKRF` = ours, anything else = stock. `--sim-skrf` simulates ours (the
   packer as a thread writing the ring), so every gate runs on both.
+  Since bitstream 0.8 (2026-12-11) status word 8 says whose it is —
+  `"BD" << 16 | board << 8 | ADC bits` (the ids of `fpga/boards/README.md`:
+  1 the 122.88-16, 2 the 125-14, 3 the 125-14 Z7020, 4 the TRX-duo) — and
+  word 9 the ADC clock in kHz; a 0.6/0.7 has neither and is a 122.88-16's
+  (docs/BOARDS.md).
 - **Protocol 1 on slots.** Both P1 instances stay as on stock (eth0, mvl0;
   discovery, EP2, EP6, the marker, pairing, the orphan stop): instance k
   takes slots 8k … 8k+7 at its rate, each receiver's frequency and input

@@ -1,11 +1,20 @@
-# The skimmer's own bitstream for the STEMlab 122.88-16 (docs/FPGA.md).
+# IonoSpotter's own bitstream (docs/FPGA.md), for every board of
+# fpga/boards/ (docs/BOARDS.md): a project sets BOARD (default 122_16, the
+# STEMlab 122.88-16), the board file the part, the ADC's clock and bits and
+# the chain to 768 kHz.
 #
-# N slots (a multiple of 4), each: input select → NCO × mixer → CIC ÷8
-# (3 stages, per I and Q); then CICs ÷20 (6 stages) each shared by 8 of
-# those channels; all slots through one time-shared FIR ÷2 (384 kHz) and
-# three half-bands ÷2 (192, 96, 48 kHz), unity gain; the packer takes each
-# slot at its own rate into tagged 64-bit words, the DMA writer puts them
-# into a ring in DDR (ACP).
+# N slots (a multiple of 4), each: input select → NCO × mixer → the first
+# CIC (per I and Q); then second CICs each shared by 8 of those channels
+# — 768 kHz exactly:
+#   CHAIN 122 (122.88 MHz): CIC ÷8 (3 stages), CIC ÷20 (6 stages)
+#   CHAIN 125 (125 MHz): CIC ÷25 (4 stages), CIC ÷5 (6 stages) → 1 MS/s,
+#     then FIR 24/25 → 960 kS/s and FIR 4/5 → 768 kS/s, all slots
+#     time-shared (filters/chain125.py)
+# then all slots through one time-shared FIR ÷2 (384 kHz) and three
+# half-bands ÷2 (192, 96, 48 kHz), unity gain; the packer takes each slot
+# at its own rate into tagged 64-bit words, the DMA writer puts them into a
+# ring in DDR (ACP). A 14-bit converter's samples are aligned to the 16-bit
+# scale first (skr_align), so every board's numbers are the same.
 #
 # cfg (32-bit words, at 0x40000000):
 #   0 control: bit 0 run (0 = every slot held: the sync), bit 1 apply (a
@@ -27,10 +36,18 @@
 # sts (at 0x41000000): 0 "SKRF", 1 version (7:0 minor, 15:8 major,
 #   23:16 MIX_W, 31:24 N), 2 the writer's position (128-byte bursts),
 #   3 flags, 4 peaks (15:0 IN1, 31:16 IN2), 5–6 ticks since the sync,
-#   7 "FA" << 16 | NFAST (0 without fast receivers).
+#   7 "FA" << 16 | NFAST (0 without fast receivers), 8 (0.8) "BD" << 16 |
+#   the board's id << 8 | the ADC's bits (fpga/boards/), 9 (0.8) the ADC
+#   clock in kHz (122880, 125000).
 
+if {![info exists BOARD]} { set BOARD 122_16 }
+source boards/$BOARD.tcl
+if {[get_property PART [current_project]] ne $PART} {
+  error "board $BOARD is a $PART, the project is a [get_property PART [current_project]] (Makefile PART_<project>)"
+}
+if {$CHAIN ne "122" && $CHAIN ne "125"} { error "CHAIN: 122 or 125" }
 if {![info exists N]} {
-  set N [expr {[info exists ::env(SKR_N)] ? $::env(SKR_N) : 24}]
+  set N [expr {[info exists ::env(SKR_N)] ? $::env(SKR_N) : $N_DEFAULT}]
 }
 # the mixer's output, the first CIC's input: whole bytes (an AXIS tdata
 # narrower than its bytes would leave the padding unconnected)
@@ -44,7 +61,9 @@ set VERSION_MAJOR 0
 # 0.7 (the fast variant only, 2026-12-08): a fast receiver that is off costs
 # nothing — skr_fast's half-bands skip it (FASTRX.md "Off is off"); the page
 # asks for a reinstall while the board reports a fast 0.6
-set VERSION_MINOR [expr {$NFAST > 0 ? 7 : 6}]
+# 0.8 (every variant, 2026-12-11): the board's word (sts 8, 9) and the
+# boards of fpga/boards/ — the agent refuses a bitstream of another board
+set VERSION_MINOR 8
 
 if {$N % 4 != 0} { error "N must be a multiple of 4 (8 channels a shared CIC)" }
 if {$NFAST % 2 != 0 || $NFAST > 4} { error "NFAST: 0, 2 or 4" }
@@ -54,7 +73,7 @@ set CH [expr {2 * $NT}]
 set CH_W [expr {int(ceil(log($CH) / log(2)))}]
 set FX_CFG [expr {11 + $N}]
 set CFG_W [expr {32 * ($FX_CFG + 8 * $NFAST)}]
-set STS_W 256
+set STS_W 320
 # the second CICs: NG of them, 8 channels each — CIC g takes the channels
 # g, g + NG, …, g + 7·NG, so their outputs side by side are channels
 # NG·k … NG·k + NG − 1, in order
@@ -65,17 +84,31 @@ set dir projects/ionospotter_rp_122_88
 # projects/NAME/*.v only after it, as top-level sources)
 add_files -norecurse [glob $dir/hdl/*.v]
 update_compile_order -fileset sources_1
-source $dir/filters/fir.tcl
+if {$CHAIN eq "122"} {
+  source $dir/filters/fir.tcl
+} else {
+  # fir_0 compensating this chain's CICs and fractional FIRs, and those
+  source $dir/filters/fir125.tcl
+  source $dir/filters/frac125.tcl
+}
 source $dir/filters/hb.tcl
+puts "ionospotter_rp: board $BOARD ($PART, $ADC_MHZ MHz, $ADC_W bits, chain $CHAIN), $N slots, $NFAST fast"
+# the chain's rates (MHz): the first CIC's output, the second's
+if {$CHAIN eq "122"} {
+  set R1 8;  set S1 3; set R2 20; set S2 6
+} else {
+  set R1 25; set S1 4; set R2 5;  set S2 6
+}
+set F1 [expr {double($ADC_MHZ) / $R1}]
 
 # Create clk_wiz
 cell xilinx.com:ip:clk_wiz pll_0 {
   PRIMITIVE PLL
   PRIM_IN_FREQ.VALUE_SRC USER
-  PRIM_IN_FREQ 122.88
+  PRIM_IN_FREQ $ADC_MHZ
   PRIM_SOURCE Differential_clock_capable_pin
   CLKOUT1_USED true
-  CLKOUT1_REQUESTED_OUT_FREQ 122.88
+  CLKOUT1_REQUESTED_OUT_FREQ $ADC_MHZ
   USE_RESET false
 } {
   clk_in1_p adc_clk_p_i
@@ -113,12 +146,19 @@ cell xilinx.com:ip:proc_sys_reset rst_0 {} {
 
 # Create axis_red_pitaya_adc
 cell axis_red_pitaya_adc adc_0 {
-  ADC_DATA_WIDTH 16
+  ADC_DATA_WIDTH $ADC_W
 } {
   aclk pll_0/clk_out1
   adc_dat_a adc_dat_a_i
   adc_dat_b adc_dat_b_i
   adc_csn adc_csn_o
+}
+
+# Create skr_align: both lanes on the 16-bit scale (wires only)
+cell skr_align align_0 {
+  ADC_W $ADC_W
+} {
+  din adc_0/m_axis_tdata
 }
 
 # HUB
@@ -220,7 +260,7 @@ for {set s 0} {$s < $NT} {incr s} {
     run_n ctrl_0/run_n
     sel $sel
     en $ena
-    din adc_0/m_axis_tdata
+    din align_0/dout
   }
 
   if {$own_dds} {
@@ -269,18 +309,20 @@ for {set s 0} {$s < $NT} {incr s} {
       CLK pll_0/clk_out1
     }
 
-    # Create cic_compiler: ÷8, 122.88 → 15.36 MS/s. 0.5: 3 stages (alias
-    # rejection at the 384-k edge 113 dB, was 151) on a 16-bit mixer (was
-    # 24: its quantization is 21 dB under the ADC's own noise in a CW
-    # channel) — a slot cost 0.73 °C on rp-f08908, the CIC half of it
+    # Create cic_compiler: CHAIN 122 ÷8, 122.88 → 15.36 MS/s. 0.5: 3 stages
+    # (alias rejection at the 384-k edge 113 dB, was 151) on a 16-bit mixer
+    # (was 24: its quantization is 21 dB under the ADC's own noise in a CW
+    # channel) — a slot cost 0.73 °C on rp-f08908, the CIC half of it.
+    # CHAIN 125 ÷25, 125 → 5 MS/s, 4 stages (3 would leave -84 dB at the
+    # 384-k edge, 4 give -114: docs/BOARDS.md)
     cell xilinx.com:ip:cic_compiler cic_$c {
       INPUT_DATA_WIDTH.VALUE_SRC USER
       FILTER_TYPE Decimation
-      NUMBER_OF_STAGES 3
+      NUMBER_OF_STAGES $S1
       SAMPLE_RATE_CHANGES Fixed
-      FIXED_OR_INITIAL_RATE 8
-      INPUT_SAMPLE_FREQUENCY 122.88
-      CLOCK_FREQUENCY 122.88
+      FIXED_OR_INITIAL_RATE $R1
+      INPUT_SAMPLE_FREQUENCY $ADC_MHZ
+      CLOCK_FREQUENCY $ADC_MHZ
       INPUT_DATA_WIDTH $MIX_W
       QUANTIZATION Truncation
       OUTPUT_DATA_WIDTH 24
@@ -295,7 +337,8 @@ for {set s 0} {$s < $NT} {incr s} {
   }
 }
 
-# The second CICs: ÷20, 15.36 MS/s → 768 kS/s, 8 channels each
+# The second CICs, 8 channels each: CHAIN 122 ÷20, 15.36 MS/s → 768 kS/s;
+# CHAIN 125 ÷5, 5 MS/s → 1 MS/s
 
 for {set g 0} {$g < $NG} {incr g} {
   set ports {}
@@ -322,12 +365,12 @@ for {set g 0} {$g < $NG} {incr g} {
   cell xilinx.com:ip:cic_compiler cic2_$g {
     INPUT_DATA_WIDTH.VALUE_SRC USER
     FILTER_TYPE Decimation
-    NUMBER_OF_STAGES 6
+    NUMBER_OF_STAGES $S2
     SAMPLE_RATE_CHANGES Fixed
-    FIXED_OR_INITIAL_RATE 20
+    FIXED_OR_INITIAL_RATE $R2
     NUMBER_OF_CHANNELS 8
-    INPUT_SAMPLE_FREQUENCY 15.36
-    CLOCK_FREQUENCY 122.88
+    INPUT_SAMPLE_FREQUENCY $F1
+    CLOCK_FREQUENCY $ADC_MHZ
     INPUT_DATA_WIDTH 24
     QUANTIZATION Truncation
     OUTPUT_DATA_WIDTH 24
@@ -370,6 +413,7 @@ cell xilinx.com:ip:axis_dwidth_converter conv_all {
 
 proc fir_cell {name coef rate} {
   upvar CH CH
+  upvar ADC_MHZ ADC_MHZ
   cell xilinx.com:ip:fir_compiler $name {
     DATA_WIDTH.VALUE_SRC USER
     DATA_WIDTH 24
@@ -383,7 +427,7 @@ proc fir_cell {name coef rate} {
     NUMBER_CHANNELS $CH
     NUMBER_PATHS 1
     SAMPLE_FREQUENCY $rate
-    CLOCK_FREQUENCY 122.88
+    CLOCK_FREQUENCY $ADC_MHZ
     OUTPUT_ROUNDING_MODE Full_Precision
     M_DATA_HAS_TUSER Chan_ID_Field
     HAS_ARESETN true
@@ -394,7 +438,52 @@ proc fir_cell {name coef rate} {
 }
 
 fir_cell fir_0 $fir_coef 0.768
-connect_bd_intf_net [get_bd_intf_pins conv_all/M_AXIS] [get_bd_intf_pins fir_0/S_AXIS_DATA]
+if {$CHAIN eq "122"} {
+  connect_bd_intf_net [get_bd_intf_pins conv_all/M_AXIS] [get_bd_intf_pins fir_0/S_AXIS_DATA]
+} else {
+  # CHAIN 125: 1 MS/s → FIR 24/25 → 960 kS/s → FIR 4/5 → 768 kS/s, every
+  # channel time-shared; each at unity gain a phase (sum(h) = L), its full
+  # precision cut to the 24-bit window by skr_win (saturated); the
+  # handshake carried back to conv_all, as fir_0's is in CHAIN 122
+  set frac_in conv_all/M_AXIS
+  foreach {name coef L M rate} [list frac_0 $frac0_coef 24 25 1.0 frac_1 $frac1_coef 4 5 0.96] {
+    cell xilinx.com:ip:fir_compiler $name {
+      DATA_WIDTH.VALUE_SRC USER
+      DATA_WIDTH 24
+      COEFFICIENTVECTOR {$coef}
+      COEFFICIENT_WIDTH 24
+      QUANTIZATION Quantize_Only
+      BESTPRECISION false
+      COEFFICIENT_FRACTIONAL_BITS 23
+      FILTER_TYPE Decimation
+      RATE_CHANGE_TYPE Fixed_Fractional
+      INTERPOLATION_RATE $L
+      DECIMATION_RATE $M
+      NUMBER_CHANNELS $CH
+      NUMBER_PATHS 1
+      SAMPLE_FREQUENCY $rate
+      CLOCK_FREQUENCY $ADC_MHZ
+      OUTPUT_ROUNDING_MODE Full_Precision
+      M_DATA_HAS_TREADY true
+      HAS_ARESETN true
+    } {
+      aclk pll_0/clk_out1
+      aresetn ctrl_0/run_n
+    }
+    connect_bd_intf_net [get_bd_intf_pins $frac_in] [get_bd_intf_pins $name/S_AXIS_DATA]
+    set w [get_property CONFIG.OUTPUT_WIDTH [get_bd_cells $name]]
+    puts "ionospotter_rp: $name output $w bits"
+    cell skr_win win_$name {
+      D_W [expr {8 * (($w + 7) / 8)}]
+      LSB 23
+    } {
+      aclk pll_0/clk_out1
+    }
+    connect_bd_intf_net [get_bd_intf_pins $name/M_AXIS_DATA] [get_bd_intf_pins win_$name/S_AXIS]
+    set frac_in win_$name/M_AXIS
+  }
+  connect_bd_intf_net [get_bd_intf_pins $frac_in] [get_bd_intf_pins fir_0/S_AXIS_DATA]
+}
 fir_cell hb_1 $hb_coef 0.384
 fir_cell hb_2 $hb_coef 0.192
 fir_cell hb_3 $hb_coef 0.096
@@ -416,6 +505,7 @@ cell skr_pack pack_0 {
   D_W2 $DW(2)
   D_W3 $DW(3)
   LSB 23
+  ADC_W $ADC_W
 } {
   aclk pll_0/clk_out1
   aresetn ctrl_0/run_n
@@ -424,7 +514,7 @@ cell skr_pack pack_0 {
   mask_2 slice_mask_2/dout
   mask_3 slice_mask_3/dout
   shifts slice_shifts/dout
-  adc_data adc_0/m_axis_tdata
+  adc_data align_0/dout
   S_AXIS_0 fir_0/M_AXIS_DATA
   S_AXIS_1 hb_1/M_AXIS_DATA
   S_AXIS_2 hb_2/M_AXIS_DATA
@@ -509,9 +599,19 @@ cell constant const_fast {
   CONST_VALUE [expr {$NFAST > 0 ? ((0x4641 << 16) | $NFAST) : 0}]
 }
 
+cell constant const_board {
+  CONST_WIDTH 32
+  CONST_VALUE [expr {(0x4244 << 16) | ($BOARD_ID << 8) | $ADC_W}]
+}
+
+cell constant const_clock {
+  CONST_WIDTH 32
+  CONST_VALUE [expr {int(round($ADC_MHZ * 1000))}]
+}
+
 # Create xlconcat
 cell xilinx.com:ip:xlconcat concat_sts {
-  NUM_PORTS 8
+  NUM_PORTS 10
   IN0_WIDTH 32
   IN1_WIDTH 32
   IN2_WIDTH 16
@@ -520,6 +620,8 @@ cell xilinx.com:ip:xlconcat concat_sts {
   IN5_WIDTH 32
   IN6_WIDTH 64
   IN7_WIDTH 32
+  IN8_WIDTH 32
+  IN9_WIDTH 32
 } {
   In0 const_magic/dout
   In1 const_version/dout
@@ -529,6 +631,8 @@ cell xilinx.com:ip:xlconcat concat_sts {
   In5 pack_0/peaks
   In6 pack_0/ticks
   In7 const_fast/dout
+  In8 const_board/dout
+  In9 const_clock/dout
   dout hub_0/sts_data
 }
 

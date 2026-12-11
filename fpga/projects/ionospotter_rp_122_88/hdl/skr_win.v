@@ -12,6 +12,11 @@ module skr_win #
   parameter integer LSB = 23
 )
 (
+  // no register: the clock only ties the two AXIS ports to it (the block
+  // design checks their FREQ_HZ against the FIRs')
+  (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 aclk CLK" *)
+  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_axis:m_axis" *)
+  input  wire           aclk,
   input  wire [D_W-1:0] s_axis_tdata,
   input  wire           s_axis_tvalid,
   output wire           s_axis_tready,

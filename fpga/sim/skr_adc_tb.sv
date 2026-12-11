@@ -78,7 +78,7 @@ module skr_adc_tb;
   reg [47:0] wd = 0;
   wire [23:0] wo;
   wire wv, wr;
-  skr_win #(.D_W(48), .LSB(23)) win (.s_axis_tdata(wd), .s_axis_tvalid(1'b1), .s_axis_tready(wr),
+  skr_win #(.D_W(48), .LSB(23)) win (.aclk(aclk), .s_axis_tdata(wd), .s_axis_tvalid(1'b1), .s_axis_tready(wr),
     .m_axis_tdata(wo), .m_axis_tvalid(wv), .m_axis_tready(1'b1));
 
   // the core's own sample (two's complement, ADC_W bits) from a pin word
