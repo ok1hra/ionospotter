@@ -433,7 +433,9 @@ class Scene:
             roamers.append((st, [(0.0, a.dur)], None))
         for r in runs:
             if a.runner_sp and rng.random() < a.runner_sp:
-                roamers.append((r['R'], [(0.0, r['t0'] - 30.0), (r['t1'] + 30.0, a.dur)], r))
+                sp = a.runner_sp_span
+                roamers.append((r['R'], [(0.0 if sp is None else r['t0'] - 30.0 - sp, r['t0'] - 30.0),
+                                         (r['t1'] + 30.0, a.dur if sp is None else r['t1'] + 30.0 + sp)], r))
         for st, spans, own in roamers:
             for s0, s1 in spans:
                 t = s0 + rng.uniform(0.0, a.roam_gap[1])
@@ -568,6 +570,8 @@ def main():
     ap.add_argument('--roam-gap', default='5:60', help='LO:HI s a roaming caller takes to find the next runner')
     ap.add_argument('--runner-sp', type=float, default=0.0,
                     help='share of runners that call others (as --roam) before and after their own run')
+    ap.add_argument('--runner-sp-span', type=float, default=None,
+                    help='those runners call others only this many s before and after their run (default: the whole scene)')
     ap.add_argument('--attract', type=float, default=0.0,
                     help='with --roam: each run a lognormal weight (sigma S) for the callers it draws — busy and idle runners')
     ap.add_argument('--off-wide', type=float, default=0.0, help='share of callers 40–250 Hz off the runner')

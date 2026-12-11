@@ -14,7 +14,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCENE = os.path.join(HERE, '..', 'scene.py')
 CQWW_LEN = '3:.03,4:.57,5:.27,6:.13'
-ACT_SCALE, ROAM_PER_RUN, RUNNER_SP = 0.25, (1.0, 3.0), (0.3, 0.7)   # gen 2, from f2/cal
+# gen 2, from f2/cal (2026-12-11): one-off callers rare (activity ~0.1), a roaming
+# S&P population ~0.4-1x the runs, runs of unequal pull (lognormal sigma
+# 1-1.6: 2-25 QSOs a 10 min as real air), runners that live long
+ACT_SCALE, ROAM_PER_RUN, RUNNER_SP, ATTRACT = 0.2, (0.4, 1.0), (0.3, 0.6), (1.0, 1.6)
 
 
 def draw(rng, gen=1):
@@ -29,12 +32,14 @@ def draw(rng, gen=1):
          '--junk', str(rng.randint(10, 40))]
     if gen == 1:
         p += ['--hoppers', str(rng.randint(3, 10)), '--hop-every', str(rng.randint(150, 400))]
-    p += ['--audible', '%.2f' % rng.uniform(0.08, 0.3), '--pile', '%.2f' % rng.uniform(0.2, 0.8)]
+    p += ['--audible', '%.2f' % rng.uniform(0.08, 0.3) if gen == 1 else '%.2f' % rng.uniform(0.05, 0.2),
+          '--pile', '%.2f' % rng.uniform(0.2, 0.8)]
     g0 = rng.uniform(0, 4)
     p += ['--qso-gap', '%.1f:%.1f' % (g0, g0 + rng.uniform(4, 16))]
     if kind == 'busy':
         p += ['--runs', str(rng.randint(40, 90)), '--activity', '%.2f' % rng.uniform(0.3, 0.9),
-              '--runner-life', '60:%d' % rng.randint(600, 1800), '--runner-gap', '10:%d' % rng.randint(120, 400),
+              '--runner-life', ('60:%d' % rng.randint(600, 1800)) if gen == 1 else
+              '%d:%d' % (rng.randint(60, 600), rng.randint(1200, 3600)), '--runner-gap', '10:%d' % rng.randint(120, 400),
               '--call-len', CQWW_LEN]
     elif kind == 'quiet':
         p += ['--runs', str(rng.randint(6, 20)), '--activity', '%.2f' % rng.uniform(0.15, 0.5),
@@ -50,7 +55,9 @@ def draw(rng, gen=1):
         i = p.index('--activity')
         p[i + 1] = '%.2f' % (float(p[i + 1]) * ACT_SCALE)
         p += ['--roam', str(int(runs * rng.uniform(*ROAM_PER_RUN))), '--runner-sp', '%.2f' % rng.uniform(*RUNNER_SP),
-              '--off-wide', '%.2f' % rng.uniform(0.1, 0.35)]
+              '--off-wide', '%.2f' % rng.uniform(0.1, 0.35), '--attract', '%.2f' % rng.uniform(*ATTRACT)]
+        if rng.random() < 0.5:
+            p += ['--runner-sp-span', str(rng.randint(120, 600))]
     return kind, p
 
 
