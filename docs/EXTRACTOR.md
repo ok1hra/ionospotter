@@ -556,6 +556,22 @@ new seeds, generated for the first time for this run, run only while the live se
 eb84f817…. The criteria are the second test's 1–4, unchanged (at ~600 units up to 6 errors each).
 v2k is the candidate to go on with if it passes; v2j's line is reported only.
 
+**The third set is void (2026-12-11).** 70 of its 110 scenes (every non-contest kind) never rendered:
+their station seeds (seed × 10⁵ + n, from 30100100001) passed 2³² and pathsim's option parser refused
+them, while it took smaller overflows wrapped mod 2³² — the earlier sets (dev, both locked sets, QSY,
+dense) all rendered, so all wrapped, and run.sh now passes the seed mod 2³² (their scenes the same,
+byte for byte). The runner's summary printed the 40 contest scenes before this was seen (v2j = v2k
+there: held 1.0 %, bust 0.6 %; balanced 2.2 / 2.6); nothing was changed after it. A run.sh changed
+after the plan and a set partly seen: the set is not finished — a fourth one replaces it.
+
+### The fourth locked test, v2k — written before it ran (2026-12-11)
+
+As the third: the candidates v2k and v2j (variants.txt in df51ce3), balanced the reference, criteria
+1–4 of the second, v2k the one to go on with. The set: `SEED=400001 N=10 tools/pileup-sim/set.sh test4
+test`, 110 new scenes, run only while the live service is calm. Files (sha256): scene.py e9efcb69…,
+set.sh 9853bbd5…, run.sh 450e061e…, callev-truth.py 60aec69b…, sum.py eb84f817…. Every scene must
+render; a failed one voids the set again.
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their

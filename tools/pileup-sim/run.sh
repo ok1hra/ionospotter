@@ -67,13 +67,14 @@ if stage_at render; then stamp render
   "$SIM" render "$D/keys.tsv" "$D/stations.tsv" "$W"
 fi
 if stage_at pathsim; then stamp pathsim
-  # one run a station: its own preset and seed (pathsim fades one channel)
+  # one run a station: its own preset and seed (pathsim fades one channel); the seed mod 2^32 —
+  # pathsim's cxxopts took a larger one wrapped, and refused some (30100100001)
   awk -F'\t' '!/^#/ {print $1, $7, $8}' "$D/stations.tsv" |
     xargs -P "$JOBS" -n 3 sh -c '
       q=$1; [ "$1" = lowlat-quiet ] && q=lowlat-queit
       [ -f "$W/s$0.wav" ] || exit 0          # never keyed (render writes no file)
       if [ "$1" = direct ]; then cp "$W/s$0.wav" "$W/s$0.ps.wav"
-      else "$PATHSIM" --$q --seed "$2" "$W/s$0.wav" "$W/s$0.ps.wav" >/dev/null || exit 255; fi'
+      else "$PATHSIM" --$q --seed $(($2 % 4294967296)) "$W/s$0.wav" "$W/s$0.ps.wav" >/dev/null || exit 255; fi'
 fi
 if stage_at mix; then stamp mix
   # the preset's gain into column 6
