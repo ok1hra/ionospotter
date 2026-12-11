@@ -13,7 +13,7 @@ IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW S
 
 Open `http://<computer>:8074/` in any current browser. The page needs no internet connection: the map, fonts and scripts are built into the program. A new browser window always starts on **Status**; a reload keeps the tab you were on.
 
-When IonoSpotter comes back as a new version (an update, a restart with another build), an open page reloads itself, so it never runs old scripts against a new program. It waits while something is in progress — unsaved changes in Settings, an open dialog or the tour, the sound playing, the cursor in a text field — and a bar at the top says a new version runs and offers **Reload**; once that is over it reloads by itself (unsaved Settings only by the button, as reloading drops them).
+When IonoSpotter comes back as a new version (an update, a restart with another build), an open page reloads itself, so it never runs old scripts against a new program. It waits while something is in progress — unsaved changes in Settings, an open dialog or the tour, the sound playing, the cursor in a text field — and a bar at the top says a new version runs and offers **Reload**; once that is over it reloads by itself (unsaved Settings only by the button, as reloading drops them). The reload is a hard one, as Ctrl-F5: every file of the page is fetched anew, past the browser's cache. An update and a restart from the page also keep the telnet connections — the spot feed's clients and the RBN Aggregator stay connected and logged in and only miss the spots of the restart's seconds (a crash, systemd's restart or a reboot still drop them).
 
 ### Who sees what
 
