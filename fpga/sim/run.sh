@@ -19,8 +19,9 @@ if [ -d "$XILINX_DIR/../locale/en_US.UTF-8" ]; then export LOCPATH=$(cd "$XILINX
 export LIBRARY_PATH=/usr/lib/x86_64-linux-gnu${LIBRARY_PATH:+:$LIBRARY_PATH}
 W=../tmp/sim-$TB
 rm -rf "$W"; mkdir -p "$W"; cd "$W"
-xvlog -sv -L xpm ../../projects/ionospotter_rp_122_88/hdl/skr_*.v ../../sim/$TB.sv > xvlog.log
+xvlog -sv -L xpm ../../projects/ionospotter_rp_122_88/hdl/skr_*.v ../../cores/axis_red_pitaya_adc.v ../../sim/$TB.sv > xvlog.log
 xvlog -sv "$XILINX_VIVADO/data/verilog/src/glbl.v" >> xvlog.log
-xelab -L xpm -L unisims_ver -debug off $TB glbl -s $TB > xelab.log
+# SIM_GENERICS: e.g. "-generic_top VEC=2604" (a testbench's parameters)
+xelab -L xpm -L unisims_ver -debug off $SIM_GENERICS $TB glbl -s $TB > xelab.log
 xsim $TB -R | tee xsim.log | grep -E "PASS|FAIL|Error|ERROR"
 grep -q "^PASS" xsim.log
