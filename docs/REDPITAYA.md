@@ -132,6 +132,54 @@ shows a tile. Gate `rp-watchdog`, with a file as the device. Not seen on
 the board yet: whether Pavel Demin's image has `/dev/watchdog` and which
 `nowayout` it has.
 
+## The boards (agent 0.10, docs/BOARDS.md)
+
+The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
+7020) and the TRX-duo (Red Pitaya-compatible); one binary, one table
+(`rp/agent/boards.h`, the same file the PC reads).
+
+- **Which board** it finds itself at start: the Zynq's id (SLCR
+  `PSS_IDCODE` at `0xF8000530`, 7z010 / 7z020), the EEPROM's `hw_rev`, and
+  for a 7z010 without a Red Pitaya `hw_rev` the card's hints (hostname
+  `trx-duo`, a `_trx_duo` app, `trx-duo.apkovl.tar.gz`) — `sk_board_detect`,
+  `source` hw_rev | zynq | guess | conflict | unsupported. `--board KEY`
+  (122-16, 125-14, 125-14-z20, trx-duo) overrides it; `--sim-board` and
+  `--sim-bit-board` are the gates' stand-ins.
+- **Its bitstream must be the board's**: IonoSpotter's 0.8 says whose it
+  is in status word 8 and its clock in word 9 (a 0.6/0.7 is the
+  122.88-16's). Another board's bitstream is **not driven** — no register
+  written, no Protocol 1, `mode` monitor, `fpga.mismatch` true — and the log
+  says to reinstall. An unknown board takes the bitstream's (the
+  configuration logic took it, so it is for this part).
+- **The clock** of every phase increment, rate and Nyquist clamp is the
+  bitstream's word 9 (else the board's): 125 MHz on the 125-14 and the
+  TRX-duo.
+- **8 slots** (the Zynq-7010's bitstreams): Protocol 1 instance A only (it
+  serves slots 0–7); the second IP stays free and SKRS serves all eight.
+- **Watching only** (`--fpga none`, and by itself on a 125-MHz board's
+  stock bitstream or another board's bitstream): no Protocol 1, no
+  register, no FIFO — the board's own receiver (Pavel Demin's
+  `sdr_receiver_hpsdr`, fventuri's `_trx_duo` / `_125M`: one IP, its own
+  register map) keeps its server; `ctl status` (temperature, load, uptime,
+  the board) and the watchdog go on, `ctl sel` is refused.
+- **The SKRP reply** adds 0x24 the board's id, 0x25 the ADC's bits, 0x26–0x29
+  its clock in Hz (big-endian). A plain discovery is still Pavel's reply
+  byte for byte.
+- **`ctl status`** adds `hw` {id, key, name, zynq, idcode, source,
+  trx_image, adc_bits, adc_hz}, `mode` p1 | monitor (+ `monitor`, why),
+  `needs_reboot` (fventuri's `/tmp/needs-reboot`), and in `fpga` the
+  bitstream's `board` and `adc_khz`; `board` stays the `hw_rev` string.
+- **A stop turns the DMA off**: SIGTERM / SIGINT on IonoSpotter's bitstream
+  writes control word 0 = 0 (slots and the ring writer off) before it
+  goes, so a reload of the PL never meets the ACP writing (BOARDS.md
+  "fventuri's reboot guard").
+
+Gate `rp-boards` (`rp_agent_test --boards`): the detection on every
+`hw_rev` and Zynq, the agent as a TRX-duo (8 slots, one instance, a stream's
+tones), a 125-14 (14 bits), `--board`, another board's bitstream, a
+125-MHz board's stock receiver and `--fpga none`. Nothing of it has run
+on a 125-14 or a TRX-duo yet.
+
 ## IonoSpotter's own bitstream (agent 0.6, `docs/FPGA.md`)
 
 Settings → Receiver → Stream calls it **IonoSpotter's own bitstream**
