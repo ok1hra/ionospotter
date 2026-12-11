@@ -1231,6 +1231,165 @@ int main(void) {
     g_clear_error(&e);
   }
 
+  printf("== [rp] board, fs_dbm: the board's slots, IPs and rate (docs/BOARDS.md)\n");
+  {
+    /* N bands of 20 kHz steps from 3.5 MHz, the first PHASED of them ip=ab */
+    GString *ini = g_string_new(NULL);
+#define BANDS(head, n, phased) do {                                                  \
+      g_string_assign(ini, head);                                                     \
+      g_string_append(ini, "\n[bands]\n");                                            \
+      for (int q = 0; q < (n); q++) {                                                 \
+        g_string_append_printf(ini, "b%d=%d%s\n", q, 3500000 + q * 1000000,           \
+                               q < (phased) ? " ip=ab" : "");                         \
+      }                                                                               \
+    } while (0)
+    SkimHdConfig c;
+    GError *e = NULL;
+    gboolean ok;
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=auto\n[bands]\n20m=14045500\n", &e);
+    check("board=auto: no board named, fs_dbm the board's (NAN)", ok && !c.rp_board && isnan(c.rp_fs_dbm));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-15\n[bands]\n20m=14045500\n", &e);
+    check("an unknown board refused, the keys named", !ok && e && strstr(e->message, "trx-duo"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs\nboard=trx-duo\nfs_dbm=-2.5", 9, 0);
+    ok = parse(&c, ini->str, &e);
+    check("TRX-duo, SKRS: a ninth band refused — its bitstream's 8 slots, the board named",
+          !ok && e && strstr(e->message, "band b8") && strstr(e->message, "TRX-duo") &&
+          strstr(e->message, "8 slots"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs\nboard=trx-duo\nfs_dbm=-2.5", 6, 2);
+    ok = parse(&c, ini->str, &e);
+    check("TRX-duo, SKRS: 6 bands, 2 of them phased = 8 slots; fs_dbm kept",
+          ok && c.nslots == 8 && strcmp(c.rp_board, "trx-duo") == 0 && c.rp_fs_dbm == -2.5);
+    if (!ok) { printf("       (%s)\n", e ? e->message : "?"); }
+    if (ok) {
+      char *m = skim_hd_config_board_misfit(&c, "trx-duo");
+      check("… it fits its board", !m);
+      g_free(m);
+      skim_hd_config_clear(&c);
+    }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs\nboard=125-14-z20", 14, 10);
+    ok = parse(&c, ini->str, &e);
+    check("125-14 Z7020, SKRS: 24 slots", ok && c.nslots == 24);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs", 10, 1);
+    ok = parse(&c, ini->str, &e);
+    check("board=auto, SKRS: 11 slots pass (24 at most)", ok && c.nslots == 11);
+    if (ok) {
+      char *m = skim_hd_config_board_misfit(&c, "trx-duo");
+      check("… but not the TRX-duo found: misfit names 11 slots of its 8",
+            m && strstr(m, "11 slots") && strstr(m, "has 8"));
+      g_free(m);
+      m = skim_hd_config_board_misfit(&c, "122-16");
+      check("… the 122-16 takes them", !m);
+      g_free(m);
+      m = skim_hd_config_board_misfit(&c, "nonsense");
+      check("… no board, no word", !m);
+      g_free(m);
+      skim_hd_config_clear(&c);
+    }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs-fast\nboard=125-14\n[bands]\n20m=14045500\n", &e);
+    check("skrs-fast on a 125-14 refused: no fast variant", !ok && e && strstr(e->message, "no fast variant"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs-fast\nboard=122-16\n[bands]\n20m=14045500\n", &e);
+    check("skrs-fast on the 122-16 passes", ok && c.rp_fast);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=trx-duo\n[bands]\n20m=14045500\n40m=7045500 ip=b\n", &e);
+    check("TRX-duo's own receiver: ip=b refused (one IP)",
+          !ok && e && strstr(e->message, "band 40m") && strstr(e->message, "second IP"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-14\n[bands]\n20m=14045500 ip=ab\n", &e);
+    check("125-14's own receiver: ip=ab refused", !ok && e && strstr(e->message, "ip=ab"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-14\n[bands]\n20m=14045500 in=12\n", &e);
+    check("… in=12 phases on its one IP", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=trx-duo\nmode=extended\n[bands]\n20m=14045500\n", &e);
+    check("TRX-duo: mode=extended refused", !ok && e && strstr(e->message, "mode=extended"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\nrate=384000\n[rp]\nboard=trx-duo\n[bands]\n20m=14045500\n", &e);
+    check("TRX-duo's own receiver at 384 kHz refused (192 kHz at most)",
+          !ok && e && strstr(e->message, "192 kHz"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\nrate=384000\n[rp]\nboard=trx-duo\nstream=skrs\n[bands]\n20m=14045500\n", &e);
+    check("… on IonoSpotter's bitstream 384 kHz passes", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-14-z20\n[bands]\n20m=14045500\n", &e);
+    check("125-14 Z7020 with stream=p1 refused: no receiver of its own",
+          !ok && e && strstr(e->message, "no HPSDR receiver"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=122-16\nmode=extended\n[bands]\n20m=14045500\n40m=7045500 ip=b\n", &e);
+    check("the 122-16: two IPs as before", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nfs_dbm=45\n[bands]\n20m=14045500\n", &e);
+    check("fs_dbm out of range refused", !ok && e && strstr(e->message, "fs_dbm"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\ntype=mock\n[rp]\nboard=trx-duo\n[bands]\n20m=14045500 ip=b\n", &e);
+    check("a board named but no Red Pitaya as the source: not counted",
+          ok || (e && !strstr(e->message, "TRX-duo")));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    static const char INI[] = "[radio]\nhost=a\n[bands]\n20m=14045500\n";
+    GHashTable *f = g_hash_table_new(g_str_hash, g_str_equal);
+    g_hash_table_insert(f, "rp.board", "trx-duo");
+    g_hash_table_insert(f, "rp.fs_dbm", "-2");
+    char *out = skim_hd_config_apply_form(INI, strlen(INI), f, &e);
+    ok = out && parse(&c, out, &e);
+    check("the page sets rp.board and rp.fs_dbm", ok && c.rp_board && strcmp(c.rp_board, "trx-duo") == 0 &&
+          c.rp_fs_dbm == -2.0);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    g_free(out);
+    g_hash_table_insert(f, "rp.board", "");
+    g_hash_table_insert(f, "rp.fs_dbm", "");
+    out = skim_hd_config_apply_form(INI, strlen(INI), f, &e);
+    ok = out && parse(&c, out, &e);
+    check("… and back to auto, the board's scale", ok && !c.rp_board && isnan(c.rp_fs_dbm));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    g_free(out);
+    g_hash_table_unref(f);
+#undef BANDS
+    g_string_free(ini, TRUE);
+  }
+
   printf("\n%s (%d of %d checks failed)\n", fails ? "FAIL" : "PASS", fails, checks);
   return fails ? 1 : 0;
 }

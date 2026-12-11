@@ -4080,8 +4080,11 @@ static void rp_tick(Hd *h) {
     if (k && g_strcmp0(k, h->rp_last_board) != 0) {
       g_free(h->rp_last_board);
       h->rp_last_board = k;
-      skim_iq_source_set_board(k);
+      if (!h->cfg.rp_board) { skim_iq_source_set_board(k); }   /* [rp] board stays the word */
       g_message("redpitaya: the board is a %s", sk_board_by_key(k)->name);
+      char *m = skim_hd_config_board_misfit(&h->cfg, k);
+      if (m) { g_warning("redpitaya: the config does not fit the %s: %s", sk_board_by_key(k)->name, m); }
+      g_free(m);
     } else {
       g_free(k);
     }
@@ -4219,9 +4222,12 @@ static char *web_redpitaya_post(GHashTable *form, guint *st, gpointer user) {
 
 /* The board this spotter's Red Pitaya is (docs/BOARDS.md), as
  * status.json "rp_board" {key, name, from, adc_bits, adc_hz, f_max,
- * fs_dbm, slots, fast, stock_rate_max} (null: not known): its agent's
- * word (the discovery), else the last probe (rp_manage), else what a
- * probe found in an earlier run. */
+ * fs_dbm, fs_dbm_board, slots, fast, stock_rate_max, misfit} (null: not
+ * known): its agent's word (the discovery), else [rp] board, else the
+ * last probe (rp_manage), else what a probe found in an earlier run.
+ * fs_dbm is the S-meter's scale in effect ([rp] fs_dbm over the
+ * board's); misfit = why the config does not fit that board (null: it
+ * does). Also "fs_dbm" for the page beside it, the board known or not. */
 static void board_json(Hd *h, GString *json) {
   const SkBoard *b = NULL;
   const char *from = NULL;
@@ -4232,6 +4238,10 @@ static void board_json(Hd *h, GString *json) {
     adc_bits = h->src_st.adc_bits;
     adc_hz = h->src_st.adc_hz;
   }
+  if ((!b || b->id == SK_BOARD_UNKNOWN) && h->cfg.rp_board) {
+    b = sk_board_by_key(h->cfg.rp_board);
+    from = "config";
+  }
   char *k = !b || b->id == SK_BOARD_UNKNOWN ? (h->rp ? skim_hd_rp_board_key(h->rp) : NULL) : NULL;
   if (k) {
     b = sk_board_by_key(k);
@@ -4241,20 +4251,34 @@ static void board_json(Hd *h, GString *json) {
     from = "last";
   }
   g_free(k);
-  if (!b || b->id == SK_BOARD_UNKNOWN) {
+  const gboolean known = b && b->id != SK_BOARD_UNKNOWN;
+  const double fs_use = !isnan(h->cfg.rp_fs_dbm) ? h->cfg.rp_fs_dbm : known ? b->fs_dbm
+                        : sk_boards[SK_BOARD_122_16].fs_dbm;
+  char fs[G_ASCII_DTOSTR_BUF_SIZE];
+  g_ascii_formatd(fs, sizeof(fs), "%.1f", fs_use);
+  g_string_append_printf(json, ",\"fs_dbm\":%s", fs);
+  if (!known) {
     g_string_append(json, ",\"rp_board\":null");
     return;
   }
-  char fs[G_ASCII_DTOSTR_BUF_SIZE];
-  g_ascii_formatd(fs, sizeof(fs), "%.1f", b->fs_dbm);
+  char fsb[G_ASCII_DTOSTR_BUF_SIZE];
+  g_ascii_formatd(fsb, sizeof(fsb), "%.1f", b->fs_dbm);
   if (!adc_hz) { adc_hz = b->adc_hz; }
   if (!adc_bits) { adc_bits = (guint)b->adc_bits; }
   g_string_append_printf(json,
                          ",\"rp_board\":{\"key\":\"%s\",\"name\":\"%s\",\"from\":\"%s\",\"adc_bits\":%u,"
-                         "\"adc_hz\":%u,\"f_max\":%u,\"fs_dbm\":%s,\"slots\":%d,\"fast\":%d,"
-                         "\"stock_rate_max\":%u}",
-                         b->key, b->name, from, adc_bits, adc_hz, adc_hz / 2, fs, b->slots, b->fast,
+                         "\"adc_hz\":%u,\"f_max\":%u,\"fs_dbm\":%s,\"fs_dbm_board\":%s,\"slots\":%d,"
+                         "\"fast\":%d,\"stock_rate_max\":%u,\"misfit\":",
+                         b->key, b->name, from, adc_bits, adc_hz, adc_hz / 2, fs, fsb, b->slots, b->fast,
                          b->stock_rate_max);
+  char *m = skim_hd_config_board_misfit(&h->cfg, b->key);
+  if (m) {
+    skim_json_append(json, m);
+  } else {
+    g_string_append(json, "null");
+  }
+  g_free(m);
+  g_string_append_c(json, '}');
 }
 
 static gboolean cli_job_over, cli_job_ok;
@@ -4334,6 +4358,7 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
   char *state = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
   SkimHdRp *rp = skim_hd_rp_new(state, NULL, host);
   g_free(state);
+  if (c && c->rp_board) { skim_hd_rp_set_board(rp, c->rp_board); }   /* --board still wins */
   SkimHdRpArgs a = { .host = host, .take_over = take_over, .board = board };
   /* every job needs the key working: connect (with its probe) first */
   gboolean ok = cli_job(rp, SKIM_HD_RP_CONNECT, &a);
@@ -6665,9 +6690,16 @@ int main(int argc, char **argv) {
     char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     h->rp = skim_hd_rp_new(sdir, NULL, rp_default_host(c));
     /* the board a probe found before: the source's limits until the next
-     * probe or the agent says it (docs/BOARDS.md) */
+     * probe or the agent says it (docs/BOARDS.md); [rp] board, the
+     * manager's word, before both — the probe takes it too */
     h->rp_last_board = skim_hd_rp_last_board(sdir);
-    skim_iq_source_set_board(h->rp_last_board);
+    if (c->rp_board) { skim_hd_rp_set_board(h->rp, c->rp_board); }
+    skim_iq_source_set_board(c->rp_board ? c->rp_board : h->rp_last_board);
+    if (!c->rp_board && h->rp_last_board) {
+      char *m = skim_hd_config_board_misfit(c, h->rp_last_board);
+      if (m) { g_warning("redpitaya: the config does not fit the %s found before: %s", sk_board_by_key(h->rp_last_board)->name, m); }
+      g_free(m);
+    }
     g_free(sdir);
   }
   SkimHdWeb *web = NULL;

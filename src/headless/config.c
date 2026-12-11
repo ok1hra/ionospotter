@@ -5,12 +5,70 @@
 #include "engine/combiner.h"
 #include "headless/datalog.h"
 #include "headless/dxcc.h"
+#include "../../rp/agent/boards.h"
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+/* A board's slots for the bands: its bitstream's (the fast variant's 16
+ * on the 122-16; none where it has no fast variant); no board named =
+ * the most any board's has. */
+static guint board_slots(const SkimHdConfig *h, const SkBoard *b) {
+  if (!b) { return h->rp_fast ? SKIM_HD_SLOTS_FAST : SKIM_HD_SLOTS; }
+  if (h->rp_fast) { return b->bit_fast ? SKIM_HD_SLOTS_FAST : 0; }
+  return (guint)b->slots;
+}
+
+/* A second IP (macvlan) on the board: Pavel Demin's 122.88 receiver's,
+ * or the agent's on a bitstream of 16 slots or more; the 125-MHz stock
+ * receiver and the 8-slot bitstreams have one (docs/BOARDS.md). */
+static gboolean board_two_ips(const SkBoard *b) {
+  return b->stock == SK_STOCK_P1_122 || b->slots >= 16;
+}
+
+char *skim_hd_config_board_misfit(const SkimHdConfig *h, const char *key) {
+  const SkBoard *b = sk_board_by_key(key);
+  if (!b || h->source != SKIM_HD_SOURCE_HPSDR_P1) { return NULL; }
+  if (h->rp_skrs) {
+    if (h->rp_fast && !b->bit_fast) {
+      return g_strdup_printf("[rp] stream=skrs-fast: IonoSpotter's bitstream has no fast variant for "
+                             "the %s (Fast RX is the 122-16's)", b->name);
+    }
+    const guint slots = board_slots(h, b);
+    if (h->nslots > slots) {
+      return g_strdup_printf("the bands take %u slots (a phased band two), the bitstream on the %s "
+                             "has %u — turn bands off", h->nslots, b->name, slots);
+    }
+    return NULL;
+  }
+  if (b->stock == SK_STOCK_NONE) {
+    return g_strdup_printf("the %s has no HPSDR receiver of its own — [rp] stream=skrs "
+                           "(IonoSpotter's bitstream)", b->name);
+  }
+  if (!board_two_ips(b)) {
+    if (h->rp_split) {
+      return g_strdup_printf("[rp] mode=extended takes the board's second IP — the %s's receiver "
+                             "has one", b->name);
+    }
+    for (guint i = 0; i < h->nb; i++) {
+      const SkimHdBand *d = &h->band[i];
+      if (d->ip || (d->phased && !d->same_ip)) {
+        return g_strdup_printf("band %s: %s takes the board's second IP — the %s's receiver has one "
+                               "(in=12 phases on one IP)", d->name, d->ip ? "ip=b" : "ip=ab",
+                               b->name);
+      }
+    }
+  }
+  if (b->stock == SK_STOCK_P1_125 && h->rate > b->stock_rate_max) {
+    return g_strdup_printf("[radio] rate %u: the %s's own receiver gives %u kHz at most — 384 kHz "
+                           "is IonoSpotter's bitstream's ([rp] stream=skrs)", h->rate, b->name,
+                           b->stock_rate_max / 1000);
+  }
+  return NULL;
+}
 
 /* The default config. Its %s is the radios a broadcast discovery found when
  * it was written (comment lines, or "" — skim_hd_config_write_default). */
@@ -33,14 +91,21 @@ static const char DEFAULT_CONFIG[] =
   "# 3.77). Or a known carrier: (true - shown) / true * 1e6. clock_ppm is for\n"
   "# every radio; host=ADDRESS@ppm gives one radio its own.\n"
   "clock_ppm=0\n"
+  "\n[rp]\n"
+  "# which board: auto (found when IonoSpotter connects to it), 122-16 (STEMlab\n"
+  "# 122.88-16 SDR), 125-14 (STEMlab 125-14), 125-14-z20 (its Z7020) or trx-duo\n"
+  "#board=auto\n"
+  "# the input's full scale in dBm (the S-meter's 0 dBFS); empty = the board's\n"
+  "#fs_dbm=\n"
   "\n[bands]\n"
   "# name=centre Hz [modes], in receiver order (RX1 first). At 96 kHz a band\n"
   "# spans its centre +-48 kHz. modes (the band x mode matrix of Settings ->\n"
   "# Bands): cw, rtty, ft8, ft4, js8, wspr, jtty (cw:v2 = the v0.7 decoder, cw:v4 =\n"
   "# DeepCW v2 narrow, cw:deepcw = DeepCW v1); none = received, nothing\n"
   "# decoded; off keeps the band here without receiving it. At most 8 on — the\n"
-  "# Red Pitaya has 8 receivers: to have 12 m, take off from it and put it on\n"
-  "# another band.\n"
+  "# board's own receiver has 8 an IP (IonoSpotter's bitstream, [rp] stream=skrs:\n"
+  "# as many as the board has slots, 24 on a 122-16, 8 on a 125-14 or a TRX-duo):\n"
+  "# to have 12 m, take off from it and put it on another band.\n"
   "160m=1845500 cw,rtty,ft8,ft4,js8,wspr,jtty\n80m=3545500 cw,rtty,ft8,ft4,js8,wspr,jtty\n"
   "40m=7045500 cw,rtty,ft8,ft4,js8,wspr,jtty\n30m=10125000 cw,rtty,ft8,ft4,js8,wspr,jtty\n"
   "20m=14045500 cw,rtty,ft8,ft4,js8,wspr,jtty\n17m=18113500 cw,rtty,ft8,ft4,js8,wspr,jtty\n"
@@ -324,6 +389,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->rp_b_host);
   g_free(cfg->rp_in_name[0]);
   g_free(cfg->rp_in_name[1]);
+  g_free(cfg->rp_board);
   g_free(cfg->feed_call);
   g_free(cfg->feed_gate);
   g_free(cfg->feed_gate_mode);
@@ -948,6 +1014,35 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   }
   if (h->rp_skrs && h->source != SKIM_HD_SOURCE_HPSDR_P1) {
     return bad(error, path, "[rp] stream=skrs is a Red Pitaya's (type=hpsdr-p1)");
+  }
+  /* [rp] board: which board it is (docs/BOARDS.md) — blank or auto = what
+   * the probe or the agent finds; a key = the manager's word, and the
+   * bands are counted against that board's slots and IPs */
+  {
+    char *bd = g_key_file_get_string(kf, "rp", "board", NULL);
+    if (bd) { g_strstrip(bd); }
+    if (bd && bd[0] && g_ascii_strcasecmp(bd, "auto") != 0) {
+      const SkBoard *sb = sk_board_by_key(bd);
+      if (!sb) {
+        bad(error, path, "[rp] board \"%s\" (auto, 122-16, 125-14, 125-14-z20 or trx-duo)", bd);
+        g_free(bd);
+        return FALSE;
+      }
+      h->rp_board = bd;
+      if (h->rp_fast && !sb->bit_fast) {
+        return bad(error, path, "[rp] stream=skrs-fast: IonoSpotter's bitstream has no fast variant "
+                   "for the %s (Fast RX is the 122-16's) — stream=skrs", sb->name);
+      }
+    } else {
+      g_free(bd);
+    }
+  }
+  /* [rp] fs_dbm: the input's full scale (the S-meter's 0 dBFS), blank = the board's */
+  h->rp_fs_dbm = NAN;
+  if (given(kf, "rp", "fs_dbm", NULL)) {
+    if (!opt_num(kf, "rp", "fs_dbm", 10.0, -30, 30, FALSE, &h->rp_fs_dbm, path, error)) {
+      return FALSE;
+    }
   }
   char *bh = g_key_file_get_string(kf, "rp", "b_host", NULL);
   if (bh) { g_strstrip(bh); }
@@ -2239,10 +2334,12 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (b->off) { continue; }
     if (h->rp_skrs) {                          /* slots, not IPs: 1 a band, 2 phased */
       const guint need = b->phased ? 2 : 1;
-      const guint slots = h->rp_fast ? SKIM_HD_SLOTS_FAST : SKIM_HD_SLOTS;
+      const SkBoard *sb = sk_board_by_key(h->rp_board);
+      const guint slots = board_slots(h, sb);
       if (h->nslots + need > slots) {
-        ok = bad(error, path, "band %s: the bitstream%s has %u slots and %u are taken (a phased "
-                 "band takes two)", keys[i], h->rp_fast ? "'s fast variant" : "", slots, h->nslots);
+        ok = bad(error, path, "band %s: the bitstream%s%s%s has %u slots and %u are taken (a phased "
+                 "band takes two)", keys[i], h->rp_fast ? "'s fast variant" : "", sb ? " on the " : "",
+                 sb ? sb->name : "", slots, h->nslots);
         break;
       }
       if (h->nb == SKIM_HD_MAX_BANDS) {
@@ -2283,6 +2380,11 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     h->band[h->nb++] = *b;
   }
   g_strfreev(keys);
+  if (ok && h->rp_board) {                     /* the board the manager named: its IPs, its rate */
+    char *why = skim_hd_config_board_misfit(h, h->rp_board);
+    if (why) { ok = bad(error, path, "%s", why); }
+    g_free(why);
+  }
   {                                            /* [schedule]: each key a band (and mode) listed */
     gsize ns = 0;
     char **sk = g_key_file_get_keys(kf, "schedule", &ns, NULL);
@@ -2469,7 +2571,7 @@ gboolean skim_hd_config_load(SkimHdConfig *cfg, const char *path, GError **error
 
 const char *const SKIM_HD_EDITABLE[] = {
   "radio.type", "radio.host", "radio.rate", "radio.clock_ppm", "rp.mode", "rp.stream", "rp.b_host", "rp.b_rate",
-  "rp.in1_name", "rp.in2_name", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty",
+  "rp.in1_name", "rp.in2_name", "rp.board", "rp.fs_dbm", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty",
   "bands", "schedule",
   "decode.engine", "decode.log", "decode.suppress_cw_on_rtty", "decode.rtty_adaptive",
   "decode.rtty_adaptive_spots", "decode.rtty_adaptive_minutes", "decode.v4_workers", "decode.v4_guard",
