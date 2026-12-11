@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Audit spotů — poslech</title>
+<style>
+  body { font-family: "Roboto Condensed", system-ui, sans-serif; margin: 0; background: #f4f4f2; color: #222; }
+  header { position: sticky; top: 0; background: #23313f; color: #fff; padding: 10px 18px; display: flex;
+           gap: 18px; align-items: center; z-index: 2; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header .sp { flex: 1; }
+  header button { font: inherit; padding: 5px 12px; border: 0; border-radius: 4px; cursor: pointer; }
+  #help { max-width: 980px; margin: 14px auto 0; padding: 0 18px; font-size: 15px; line-height: 1.45; }
+  #list { max-width: 980px; margin: 0 auto; padding: 10px 18px 80px; }
+  .it { background: #fff; border-radius: 6px; padding: 12px 16px; margin: 10px 0; border-left: 6px solid #ccc;
+        box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .it.cur { outline: 2px solid #4a90d9; }
+  .it.v-ok { border-left-color: #2e9d4f; } .it.v-held { border-left-color: #d99a1e; }
+  .it.v-bust { border-left-color: #c8372d; } .it.v-unk { border-left-color: #888; }
+  .row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .n { color: #888; width: 42px; }
+  .call { font-size: 24px; font-weight: 700; letter-spacing: .5px; min-width: 130px; }
+  .meta { color: #555; }
+  audio { height: 34px; }
+  .v button { font: inherit; padding: 6px 12px; margin-right: 6px; border: 1px solid #bbb; background: #fafafa;
+              border-radius: 4px; cursor: pointer; }
+  .v button.on.ok { background: #2e9d4f; color: #fff; border-color: #2e9d4f; }
+  .v button.on.held { background: #d99a1e; color: #fff; border-color: #d99a1e; }
+  .v button.on.bust { background: #c8372d; color: #fff; border-color: #c8372d; }
+  .v button.on.unk { background: #888; color: #fff; border-color: #888; }
+  input.note { font: inherit; width: 260px; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; }
+  details { margin-top: 6px; color: #444; } details pre { font-size: 13px; margin: 4px 0 0; white-space: pre-wrap; }
+  textarea { width: 100%; height: 160px; }
+  kbd { background: #eee; border: 1px solid #ccc; border-radius: 3px; padding: 0 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Audit spotů</h1>
+  <span id="prog"></span>
+  <span class="sp"></span>
+  <button id="exp">Export výsledků (TSV)</button>
+</header>
+<div id="help">
+  <p>Každá položka tvrdí: <b>„stanice ZNAČKA je na téhle frekvenci a volá tu CQ / vede tu provoz“</b>. Zvuk je
+  posledních 30 s před spotem na jeho frekvenci (tón 600 Hz, ±250 Hz). Kdo spot navrhl, není vidět, a mezi
+  položkami jsou schválně i kontrolní.</p>
+  <p><b>OK</b>: značka správně a stanice tu volá CQ / vede provoz. <b>HELD</b>: značka správně, ale stanice tu
+  jen volá někoho jiného (frekvence jí nepatří). <b>BUST</b>: značka je špatně (jiná stanice nebo zkomolenina).
+  <b>?</b>: nedá se poznat. Klávesy: <kbd>mezera</kbd> přehrát/zastavit, <kbd>1</kbd> OK, <kbd>2</kbd> HELD,
+  <kbd>3</kbd> BUST, <kbd>4</kbd> ?, <kbd>j</kbd>/<kbd>k</kbd> další/předchozí. Verdikty se ukládají v prohlížeči,
+  na konci stiskni Export.</p>
+</div>
+<div id="list"></div>
+<script>
+const ITEMS = /*ITEMS*/[];
+const KEY = 'skaudit:' + location.pathname;
+const st = JSON.parse(localStorage.getItem(KEY) || '{}');
+const LAB = { ok: 'OK', held: 'HELD', bust: 'BUST', unk: '?' };
+let cur = 0;
+const list = document.getElementById('list');
+function save() { localStorage.setItem(KEY, JSON.stringify(st)); prog(); }
+function prog() {
+  const n = ITEMS.filter(it => st[it.id] && st[it.id].v).length;
+  document.getElementById('prog').textContent = n + ' / ' + ITEMS.length + ' posouzeno';
+}
+ITEMS.forEach((it, k) => {
+  const d = document.createElement('div');
+  d.className = 'it'; d.id = it.id;
+  d.innerHTML = `<div class="row"><span class="n">${k + 1}.</span><span class="call">${it.call}</span>
+    <span class="meta">${it.khz} kHz · ${it.utc} UTC</span>
+    <audio controls preload="none" src="wav/${it.id}.wav"></audio></div>
+    <div class="row" style="margin-top:8px"><span class="n"></span><span class="v">
+    ${Object.keys(LAB).map(v => `<button data-v="${v}" class="${v}">${LAB[v]}</button>`).join('')}</span>
+    <input class="note" placeholder="poznámka (nepovinná)"></div>
+    <details><summary>co četl dekodér (±120 Hz)</summary><pre>${(it.words || []).join('\n') || '—'}</pre></details>`;
+  d.querySelectorAll('.v button').forEach(b => b.onclick = () => { cur = k; verdict(b.dataset.v); });
+  const note = d.querySelector('.note');
+  note.value = (st[it.id] && st[it.id].note) || '';
+  note.oninput = () => { (st[it.id] = st[it.id] || {}).note = note.value; save(); };
+  d.onclick = () => { cur = k; mark(); };
+  list.appendChild(d);
+  paint(it);
+});
+function paint(it) {
+  const d = document.getElementById(it.id), v = st[it.id] && st[it.id].v;
+  d.className = 'it' + (v ? ' v-' + v : '') + (ITEMS[cur] === it ? ' cur' : '');
+  d.querySelectorAll('.v button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+}
+function mark() { ITEMS.forEach(paint); }
+function verdict(v) {
+  const it = ITEMS[cur];
+  (st[it.id] = st[it.id] || {}).v = v; save();
+  const a = document.getElementById(it.id).querySelector('audio'); a.pause();
+  if (cur + 1 < ITEMS.length) { cur++; document.getElementById(ITEMS[cur].id).scrollIntoView({ block: 'center' }); }
+  mark();
+}
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const a = document.getElementById(ITEMS[cur].id).querySelector('audio');
+  if (e.key === ' ') { e.preventDefault(); a.paused ? a.play() : a.pause(); }
+  else if (e.key === '1') verdict('ok'); else if (e.key === '2') verdict('held');
+  else if (e.key === '3') verdict('bust'); else if (e.key === '4') verdict('unk');
+  else if (e.key === 'j' && cur + 1 < ITEMS.length) { a.pause(); cur++; mark(); document.getElementById(ITEMS[cur].id).scrollIntoView({ block: 'center' }); }
+  else if (e.key === 'k' && cur > 0) { a.pause(); cur--; mark(); document.getElementById(ITEMS[cur].id).scrollIntoView({ block: 'center' }); }
+});
+document.getElementById('exp').onclick = () => {
+  const rows = ['id\tverdict\tnote'].concat(ITEMS.map(it => [it.id, (st[it.id] && st[it.id].v) || '',
+    ((st[it.id] && st[it.id].note) || '').replace(/[\t\n]/g, ' ')].join('\t')));
+  const b = new Blob([rows.join('\n') + '\n'], { type: 'text/tab-separated-values' });
+  const l = document.createElement('a'); l.href = URL.createObjectURL(b); l.download = 'audit-verdicts.tsv'; l.click();
+};
+prog(); mark();
+</script>
+</body>
+</html>
