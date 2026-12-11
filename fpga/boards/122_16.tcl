@@ -1,0 +1,7 @@
+# STEMlab 122.88-16 SDR: Zynq-7020, 2 × LTC2185 16 bit at 122.88 MHz
+set BOARD_ID 1
+set PART xc7z020clg400-1
+set ADC_MHZ 122.88
+set ADC_W 16
+set CHAIN 122
+set N_DEFAULT 24
