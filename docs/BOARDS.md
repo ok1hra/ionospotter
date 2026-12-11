@@ -100,7 +100,8 @@ FPGA.md "The 125-MHz boards".
   defaults the clock to 125 then). Weak hints only: hostname `trx-duo` and
   `trx-duo.apkovl.tar.gz` on the card — **fventuri's combined image v0.7.x
   sets hostname `trx-duo` on a 122-16 too**, so neither proves the board.
-- Unsure → the manager confirms in Settings; kept as `[rp] board`.
+- Unsure → the manager confirms in Settings; kept as `[rp] board` (blank /
+  auto = found; a key = the manager's word, the config counted against it).
 
 ## Stock firmware on each board
 
@@ -229,7 +230,8 @@ about 5 DSP a slot. The routed fit decides (WNS ≥ 0).
 +10 dBm (`web/waterfall.js` `SM_CAL = 10`, "±1 V into 50 Ω"; `web/rx.js`
 the same), the Red Pitaya profile says 0.25 V. If the profile is right the
 S-meter reads 12 dB high on the 122-16. Not changed here: to be checked with
-a generator at a known level, and settled per board as `fs_dbm` (F5).
+a generator at a known level; until then the table's `fs_dbm`, and `[rp]
+fs_dbm` sets a station's own (REDPITAYA.md "The config").
 
 ## Credits — who is to be named
 

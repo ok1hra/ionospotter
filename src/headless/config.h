@@ -200,6 +200,9 @@ G_BEGIN_DECLS
 #define SKIM_HD_IP_RX_384 4           /* … of them at 384 kHz (the board's ARM) */
 #define SKIM_HD_SLOTS     24          /* the skimmer's own bitstream's DDCs (SKRS) */
 #define SKIM_HD_SLOTS_FAST 16         /* … its fast variant: 16 + 4 fast receivers (FASTRX.md) */
+/* (SKIM_HD_SLOTS is the most a board's bitstream has — the 122-16's and the
+ * 125-14 Z7020's; with [rp] board set the config counts the board's own:
+ * 8 on a 125-14 or a TRX-duo, docs/BOARDS.md) */
 #define SKIM_HD_MAX_LISTED 32         /* [bands] lines, the ones off included */
 #define SKIM_HD_HOST_AUTO "auto"      /* [radio] host: what a broadcast finds */
 
@@ -292,6 +295,13 @@ typedef struct {
                                        * and IN2, as the user names them (NULL =
                                        * none) — the page's labels only        */
   gboolean         rp_fast;           /* stream=skrs-fast: its fast variant (FASTRX.md) */
+  char            *rp_board;          /* [rp] board: a key of rp/agent/boards.h
+                                       * (122-16, 125-14, 125-14-z20, trx-duo) —
+                                       * the manager's word; NULL = auto (the
+                                       * probe's or the agent's, docs/BOARDS.md) */
+  double           rp_fs_dbm;         /* [rp] fs_dbm: the input's full scale in
+                                       * dBm, the S-meter's 0 dBFS (NAN = the
+                                       * board's, boards.h)                  */
   gboolean         rp_skrs;           /* stream=skrs: the skimmer's bitstream —
                                        * every band its own slot(s) and rate,
                                        * SKRS from [radio] host (docs/FPGA.md) */
@@ -536,6 +546,14 @@ gboolean skim_hd_config_parse(SkimHdConfig *cfg, const char *text, gsize len,
 gboolean skim_hd_config_load(SkimHdConfig *cfg, const char *path, GError **error);
 
 void skim_hd_config_clear(SkimHdConfig *cfg);
+
+/* Why the config does not fit the board KEY (a key of rp/agent/boards.h),
+ * newly allocated — the slots its bands take, a second IP the board has
+ * not, a rate above its own receiver's — or NULL: it fits (or KEY is no
+ * board, or the source is no Red Pitaya). The parse refuses a config that
+ * does not fit [rp] board; with board=auto the board found is checked by
+ * this (docs/BOARDS.md). */
+char *skim_hd_config_board_misfit(const SkimHdConfig *cfg, const char *key);
 
 /* ---- editing (the settings page) ---------------------------------------------- */
 

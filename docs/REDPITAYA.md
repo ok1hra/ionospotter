@@ -177,6 +177,24 @@ The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
   fast variant exists there only). Gates `rp-boards` (the PC's discovery,
   the stock limit, the agent without it), `rp-skrs` (the TRX-duo's slots,
   `rp_board`).
+- **The config** (F5): `[rp] board` = auto (blank, the default: found) or
+  a key — `122-16`, `125-14`, `125-14-z20`, `trx-duo`. Named, it is the
+  manager's word for rp_manage (`skim_hd_rp_set_board`, `--redpitaya` too,
+  `--board` still wins), the source and `rp_board` (`from` config, after
+  the agent's own word), and the config is counted against that board
+  (`skim_hd_config_board_misfit`): SKRS's bands against its bitstream's
+  slots (`band b9: the bitstream on the TRX-duo … has 8 slots`), no
+  `skrs-fast` where it has no fast variant, on the board's own receiver
+  no second IP on a 125-MHz board (no `ip=b`, `ip=ab`, `mode=extended`;
+  `in=12` phases on its one IP), 192 kHz at most there, and none at all on
+  the 125-14 Z7020 (stream=skrs). With auto the bands count against 24
+  (`SKIM_HD_SLOTS`, the most a board has) and the board found is checked
+  by the same function: a warning in the log, `rp_board.misfit` in
+  status.json (null = it fits). `[rp] fs_dbm` (−30…+30, blank = the
+  board's, boards.h) is the input's full scale for the S-meter:
+  status.json `fs_dbm` (in effect, the board known or not),
+  `rp_board.fs_dbm` and `fs_dbm_board`. Both keys are the page's to edit.
+  Gates `config`, `rp-skrs`.
 - **`ctl status`** adds `hw` {id, key, name, zynq, idcode, source,
   trx_image, adc_bits, adc_hz}, `mode` p1 | monitor (+ `monitor`, why),
   `needs_reboot` (fventuri's `/tmp/needs-reboot`), and in `fpga` the

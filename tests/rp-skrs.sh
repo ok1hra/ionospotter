@@ -153,6 +153,22 @@ mlogin "$HTTP" "$T/jar"
 check "status.json rp_board: the TRX-duo as its agent says, 16 bits, 125 MHz, −2 dBm full scale" $?
 kill "$PID"; wait "$PID" 2>/dev/null; PID=
 
+# [rp] board (F5): the manager's word counts the bands against the board's
+# slots before anything runs; fs_dbm moves the S-meter's scale
+{ base | sed 's/^stream=skrs$/stream=skrs\nboard=trx-duo/'; printf '[bands]\n'; for i in $(seq 1 9); do echo "b$i=$((1800000 + i * 1000000))"; done; } > "$T/trx9.ini"
+"$HL" --config "$T/trx9.ini" --check-config > "$T/trx9.out" 2>&1
+[[ $? == 2 ]] && grep -q "band b9: the bitstream on the TRX-duo (Red Pitaya-compatible) has 8 slots" "$T/trx9.out"
+check "[rp] board=trx-duo: a ninth band refused by --check-config" $?
+{ base | sed 's/^stream=skrs$/stream=skrs\nboard=trx-duo\nfs_dbm=-3.5/'; printf '[bands]\n40m=7040000 ip=ab\n20m=14050000 rate=192\n'; } > "$T/trxb.ini"
+"$HL" --config "$T/trxb.ini" > "$T/log" 2>&1 &
+PID=$!
+for _ in $(seq 100); do grep -q "radio: streaming" "$T/log" && break; sleep 0.1; done
+sleep 1
+mlogin "$HTTP" "$T/jar"
+[[ $(curl -s -b "$T/jar" "http://127.0.0.1:$HTTP/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); b=d['rp_board']; print((b['key'], b['fs_dbm'], b['fs_dbm_board'], b['misfit'], d['fs_dbm']))") == "('trx-duo', -3.5, -2.0, None, -3.5)" ]]
+check "[rp] board=trx-duo, fs_dbm=-3.5: status.json's scale -3.5 (the board's -2), the config fits" $?
+kill "$PID"; wait "$PID" 2>/dev/null; PID=
+
 if [[ $fails -gt 0 ]]; then
   echo "--- headless log"; tail -20 "$T/log"; echo "--- agent log"; tail -5 "$T/agent.log"
 fi
