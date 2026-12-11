@@ -16,6 +16,10 @@
  *   GET  /api/js8               the JS8 frames of the last 15 min (?dial=Hz, &since=
  *                               as /api/ft8 — js8.h)
  *   GET  /api/jtty              the JTTY messages of the last 15 min (?dial=, &since= — jtty.h)
+ *   GET  /api/ohf               what OHF heard in the last 2 h (?dial=, &since= — ohf.h): sizes
+ *                               only; the texts and file names for the manager
+ *   GET  /api/ohf/saved         the OHF messages kept on disk (?day=YYYYMMDD: that day's) — manager
+ *   GET  /api/ohf/file?path=    a file of a link OHF heard, as an attachment — manager
  *   GET  /api/prop?band=        a band's openings and their conditions index (prop.h)
  *   GET  /api/voacap            the VOACAP prediction: ?band=&hour= the map's layer, ?p= a DXCC's
  *                               day (voacap.h)
@@ -126,7 +130,10 @@ typedef void (*SkimHdWebDb)(const char *what, GHashTable *query, SkimHdWebWho wh
 typedef struct {
   SkimHdWebGet  status, stats, log, config, spotters, spots, skimsrv, wspr, ft8, js8, jtty, update,
                 redpitaya, phase, phase_hist, ppm, radios, goodcalls, voacap, speedtest,
-                prop;
+                prop, ohf, ohf_saved;
+  /* GET /api/ohf/file (the manager's): a saved file's bytes and its name, or
+   * NULL (404) — sent as an attachment, never rendered */
+  GBytes     *(*ohf_file)(const char *path, char **name, gpointer user);
   SkimHdWebPost config_post, config_import, restart, rollback, deepcw, update_post, v4bench,
                 redpitaya_post, phase_post, ppm_post, goodcalls_post, speedtest_post;
   /* a WebSocket viewer of the waterfall (peer: its address, for the log;

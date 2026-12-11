@@ -1109,6 +1109,90 @@ int main(void) {
     g_remove(path);
   }
 
+  printf("== a version 13 file (no OHF)\n");
+  {
+    enum { G = SKIM_SG_N, NB = SKIM_STATS_BANDS, M = 6, SM = SKIM_SM_N, N13 = NB * M * SM + G };
+    typedef struct {
+      char    magic[8];
+      guint32 version, minutes, bands, modes, sm_n, sg_n;
+      char    names[NB][16];
+      guint32 ntier, tier_res[3], tier_len[3], pad;
+    } H13;
+    typedef struct {
+      gint64 start;
+      float  band[NB][M][SM];
+      float  glob[G];
+      guint8 n[N13];
+    } S13;
+    const guint res[3] = { 1, 15, 60 }, tl[3] = { SKIM_STATS_MINUTES, 90 * 24 * 4, 2 * 365 * 24 };
+    gsize len = sizeof(H13);
+    for (int t = 0; t < 3; t++) { len += tl[t] * sizeof(S13); }
+    char *buf = g_malloc0(len);
+    H13 *h = (H13 *)buf;
+    memcpy(h->magic, "SKIMSTAT", 8);
+    h->version = 13;
+    h->bands = NB;
+    h->modes = M;
+    h->sm_n = SM;
+    h->sg_n = G;
+    h->ntier = 3;
+    for (int t = 0; t < 3; t++) { h->tier_res[t] = res[t]; h->tier_len[t] = tl[t]; }
+    g_strlcpy(h->names[0], "20m", 16);
+    g_strlcpy(h->names[1], "40m", 16);
+    gsize off = sizeof(H13);
+    for (int t = 0; t < 3; t++) {
+      S13 *sl = (S13 *)(buf + off);
+      for (guint i = 0; i < tl[t]; i++) {
+        for (guint b = 0; b < NB; b++)
+          for (guint k = 0; k < M; k++)
+            for (guint j = 0; j < SM; j++) sl[i].band[b][k][j] = NAN;
+        for (guint j = 0; j < G; j++) sl[i].glob[j] = NAN;
+      }
+      S13 *one = &sl[(now / res[t]) % tl[t]];
+      one->start = now - now % res[t];
+      /* 40m JS8 (band 1, mode 3): 4 spots, 2 heard; 7 blocks handed to the pipelines */
+      one->band[1][3][SKIM_SM_SPOTS] = 4;
+      one->n[(1 * M + 3) * SM + SKIM_SM_SPOTS] = 1;
+      one->band[1][3][SKIM_SM_ACTIVE] = 2;
+      one->n[(1 * M + 3) * SM + SKIM_SM_ACTIVE] = 1;
+      one->glob[SKIM_SG_PIPE_BLOCKS] = 7;
+      one->n[NB * M * SM + SKIM_SG_PIPE_BLOCKS] = 1;
+      off += tl[t] * sizeof(S13);
+    }
+    g_file_set_contents(path, buf, (gssize)len, NULL);
+    g_free(buf);
+    const char *bands[] = { "20m", "40m" };
+    SkimStats *s = skim_stats_open(path, bands, 2);
+    char *j = skim_stats_json(s, now, 1, 60);
+    char *js = strstr(j, "\"js8\":{");
+    char *sp = js ? series_of(js, "spots", "40m") : NULL;
+    check("40m JS8's spots and the pipelines' blocks carried over; OHF null (none decoded)",
+          sp && strcmp(sp, "4") == 0 && strstr(j, "\"pipe_blocks\":[7]") && strstr(j, "\"ohf\":null"));
+    g_free(sp); g_free(j);
+    for (int i = 0; i < 2; i++) {                 /* from now on: OHF */
+      SkimStatsMinute m = minute_of(0, 0, 0, NAN);
+      m.band[0][SKIM_STATS_OHF][SKIM_SM_SPOTS] = 2;
+      m.band[0][SKIM_STATS_OHF][SKIM_SM_ACTIVE] = 3;
+      skim_stats_put(s, now + 1 + i, &m);
+    }
+    skim_stats_free(s);                          /* written as this version  */
+    s = skim_stats_open(path, bands, 2);
+    j = skim_stats_json(s, now + 2, 1, 60);
+    char *oh = strstr(j, "\"ohf\":{"), *js2 = strstr(j, "\"js8\":{");
+    char *o20 = oh ? series_of(oh, "spots", "20m") : NULL, *j40 = js2 ? series_of(js2, "spots", "40m") : NULL;
+    check("saved as this version and reopened: 20m OHF 4 spots, 40m JS8's 4 still there",
+          o20 && strcmp(o20, "4") == 0 && j40 && strcmp(j40, "4") == 0);
+    g_free(o20); g_free(j40); g_free(j);
+    skim_stats_free(s);
+    char *keep = g_strconcat(path, ".v13", NULL);
+    GStatBuf kb;
+    check("… the version 13 file kept beside it, as it was (for an older build)",
+          g_stat(keep, &kb) == 0 && (gsize)kb.st_size == len);
+    g_remove(keep);
+    g_free(keep);
+    g_remove(path);
+  }
+
   printf("== the 15-minute and hour rings\n");
   {
     char *p2 = g_build_filename(dir, "tiers.bin", NULL);

@@ -486,13 +486,26 @@ int main(void) {
       check("the matrix from the keys of before: RTTY off the telnet feed and the RBN's port, FT8/FT4 "
             "the page only, PSK Reporter FT8/FT4 not JS8, no WSPRnet; WSPR on the telnet feed",
             parse(&c, t1, NULL) &&
-            c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY) &&
+            c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY | SKIM_HD_R_OHF) &&
             c.route[SKIM_HD_TO_RBN] == SKIM_HD_R_CW &&
             c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4) && c.route[SKIM_HD_TO_WSPRNET] == 0 &&
             !c.feed_rtty && !c.ft8_feed && c.js8_feed);
       g_free(t1);
       t1 = g_strconcat(st, "[feed]\nrtty=false\ntelnet=cw, rtty,FT4\nrbn=none\npskreporter=JS8\nwsprnet=\n"
                        "archive=CW\n[js8]\nenabled=true\nupload=false\n", NULL);
+      check("[ohf]: the trial dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
+            "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed, never PSK Reporter",
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n", NULL) && !c.ohf_dials && c.ohf_narrow && c.ohf_save &&
+            c.ohf_keep_days == 90 && c.ohf_max_mb == 1000 && c.band[0].ohf && c.ohf &&
+            (c.route[SKIM_HD_TO_TELNET] & SKIM_HD_R_OHF) && !(c.route[SKIM_HD_TO_PSKR] & SKIM_HD_R_OHF));
+      check("[ohf] dials read (MHz, kHz, Hz, n), the switches and limits",
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=7.088 10133n 14115000\nnarrow=false\nsave=false\n"
+                      "keep_days=7\nmax_mb=50\n", NULL) && g_strcmp0(c.ohf_dials, "7.088 10133n 14115000") == 0 &&
+            !c.ohf_narrow && !c.ohf_save && c.ohf_keep_days == 7 && c.ohf_max_mb == 50);
+      check("[ohf] refused: a bad dial, 0 days, OHF to PSK Reporter",
+            !parse(&c, "[bands]\n40m=7088000\n[ohf]\ndials=7.088 banana\n", NULL) &&
+            !parse(&c, "[bands]\n40m=7088000\n[ohf]\nkeep_days=0\n", NULL) &&
+            !parse(&c, "[bands]\n40m=7088000\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=OHF\n", NULL));
       check("the matrix keys win over the keys of before; none = nothing, blank = the default, any case",
             parse(&c, t1, NULL) && c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT4) &&
             c.route[SKIM_HD_TO_RBN] == 0 && c.route[SKIM_HD_TO_PSKR] == SKIM_HD_R_JS8 &&
@@ -1116,15 +1129,17 @@ int main(void) {
     check("[phase] mode mrc, tc_s 2, gate 6 dB by default; 40m's old phase=fixed read and dropped",
           ok && c.phase_mode == SKIM_PHASE_MRC && c.phase_tc_s == 2.0 && c.phase_gate_db == 6.0 &&
           c.band[0].phase_mode == -1 && c.band[1].phase_mode == -1);
-    check("WSPR and JTTY merged off by default", ok && !c.phase_merged_wspr && !c.phase_merged_jtty);
+    check("WSPR, JTTY and OHF merged off by default", ok && !c.phase_merged_wspr && !c.phase_merged_jtty &&
+          !c.phase_merged_ohf);
     char *m = ok ? skim_hd_band_modes(&c.band[1], c.engine) : NULL;
     check("written back without it: \"cw ip=ab\"", m && strcmp(m, "cw ip=ab") == 0);
     g_free(m);
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
-    ok = parse(&c, "[radio]\nhost=192.0.2.7\n[phase]\nmerged_wspr=true\nmerged_jtty=true\n[bands]\n"
-                   "20m=14045500 cw,wspr,jtty ip=ab\n", &e);
-    check("[phase] merged_wspr, merged_jtty parse", ok && c.phase_merged_wspr && c.phase_merged_jtty);
+    ok = parse(&c, "[radio]\nhost=192.0.2.7\n[phase]\nmerged_wspr=true\nmerged_jtty=true\nmerged_ohf=true\n[bands]\n"
+                   "20m=14045500 cw,wspr,jtty,ohf ip=ab\n", &e);
+    check("[phase] merged_wspr, merged_jtty, merged_ohf parse",
+          ok && c.phase_merged_wspr && c.phase_merged_jtty && c.phase_merged_ohf);
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
     struct { const char *ini, *want; } bad_cases[] = {

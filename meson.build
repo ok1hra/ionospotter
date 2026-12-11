@@ -47,6 +47,7 @@ subdir('vendor/wsjtx-ft')
 subdir('vendor/wsjtx-jtty')
 # JS8Call-improved's JS8 decoder (C++20, a helper program) — VENDOR.md there.
 subdir('vendor/js8call')
+subdir('src/ohf')        # OHF: open-hf-2800's receiver (PHY) ported to C — ohf_lib, gate ohf
 
 engine_inc = include_directories('src/engine', 'vendor/onnxruntime')
 # ONNX Runtime is NEVER linked: decode_deepcw dlopen()s it at run time
@@ -611,7 +612,7 @@ test('rbn-feed', ionospotter_rbn_test, timeout : 120)
 
 # headless.ini parsing: defaults, band modes, host@ppm, refusals with reasons.
 ionospotter_config_test = executable('ionospotter-config-test',
-  ['src/config_test.c', 'src/headless/config.c', 'src/headless/schedule.c', 'src/headless/dxcc.c'],
+  ['src/config_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -628,7 +629,7 @@ test('peers', ionospotter_peers_test, timeout : 60)
 
 # The hub's side of the hub ↔ worker link: handshake, int24 IQ, lines, lag.
 ionospotter_hub_test = executable('ionospotter-hub-test',
-  ['src/hub_test.c', 'src/headless/hub.c', 'src/headless/config.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', 'src/headless/web.c',
+  ['src/hub_test.c', 'src/headless/hub.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', 'src/headless/web.c',
    'src/headless/visitors.c', 'src/headless/manager.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps + [soup_dep, crypto_dep, zlib_dep],
@@ -963,7 +964,7 @@ test('minisign', ionospotter_minisign_test, timeout : 30)
 # up to 8 RX, one pipeline per band, one telnet feed, console + web status.
 # The product layer (src/headless/): config, IQ sources, recording, switches.
 headless_sources = files(
-  'src/headless/config.c',          # headless.ini, parsed and checked
+  'src/headless/config.c', 'src/headless/ohf_dials.c',          # headless.ini, parsed and checked
   'src/headless/schedule.c',        # [schedule]: UTC and sun windows
   'src/headless/ppm_rbn.c',         # the clock's ppm measured against the RBN
   'src/headless/speedtest.c',       # the connection's speed: M-Lab ndt7
@@ -1008,6 +1009,7 @@ headless_sources = files(
   'src/headless/digi_rx.c',         # a dial's 12 kHz USB audio in UTC periods (FT8, JS8)
   'src/headless/js8.c',             # [js8]: JS8 decoded beside, to the feed
   'src/headless/jtty.c',            # JTTY (a band's `jtty`): WSJT-X's receiver beside, to the feed
+  'src/headless/ohf.c',             # OHF (a band's `ohf`): open-hf-2800's receiver beside, what was sent kept
   'src/headless/js8_unpack.c',      # what a JS8 frame says (callsigns, grid)
   'src/headless/helper_run.c',      # the decoder helpers run (ft8d, wsprd)
   'src/headless/voacap.c',          # [voacap]: the VOACAP prediction (the system's voacapl)
@@ -1035,7 +1037,7 @@ web_res = gnome.compile_resources('ionospotter-web',
 # A call's DXCC from the map's data (dxcc.c = SkMap.locate) and the bad
 # calls of [filter] by prefix, call and country name.
 ionospotter_dxcc_test = executable('ionospotter-dxcc-test',
-  ['src/dxcc_test.c', 'src/headless/config.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+  ['src/dxcc_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -1066,6 +1068,46 @@ ionospotter = executable('ionospotter',
   dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep, sqlite_dep, zlib_dep],
   link_with : engine_lib,
 )
+
+# OHF's helper (ohf.h): open-hf-2800's receiver (src/ohf, the C port) and its
+# layer 2 on one dial's audio — one process a dial, kept running. zstd only
+# where the system has it: upstream stations that both offer it use it on a
+# link (a datagram never).
+zstd_dep = dependency('libzstd', required : false)
+ohfd_args = zstd_dep.found() ? ['-DHAVE_ZSTD'] : []
+ionospotter_ohfd = executable('ionospotter-ohfd',
+  ['src/ohfd_main.c', 'src/headless/ohf_l2.c'],
+  include_directories : [include_directories('src')],
+  c_args : ohfd_args,
+  dependencies : [glib_dep, zlib_dep, zstd_dep, ohf_dep],
+  install : true,
+)
+# gate ohf-l2: upstream's L2 vectors and the monitor (a DGRAM's text, a file
+# of someone else's link put together from zlib chunks out of order, a hole)
+test('ohf-l2', executable('ionospotter-ohf-l2-test', ['src/headless/ohf_l2_test.c', 'src/headless/ohf_l2.c'],
+  include_directories : [include_directories('src')], c_args : ohfd_args,
+  dependencies : [glib_dep, zlib_dep, zstd_dep]))
+# gate ohf-product: open-hf-2800's transmitter → a band's IQ → ohf.c → ionospotter-ohfd → spots
+# (kind and size only) and the disk (the day's log, a link's file whole, the manager's download)
+test('ohf-product', executable('ionospotter-ohf-product-test',
+  ['src/ohf_product_test.c', 'src/headless/ohf.c', 'src/headless/ohf_dials.c', 'src/headless/digi_rx.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps + [ohf_dep, zlib_dep], link_with : engine_lib),
+  args : [ionospotter_ohfd], timeout : 180)
+# gate ohf-js: the browser's receiver (WIFILT's JS, web/ohf/) on the C gate's stream — the same bursts
+if node_prog.found()
+  test('ohf-js', node_prog,
+    args : [meson.project_source_root() / 'tests/ohf/ohf-js.js',
+            ionospotter_ohf_test.full_path(),
+            meson.project_source_root() / 'tests/ohf'],
+    depends : ionospotter_ohf_test, timeout : 300)
+  # gate ohf-browser: the palette's HERE — the waterfall's 8 kHz µ-law (tuned 200 Hz under the dial)
+  # and Fast RX's IQ through RxDsp.feed — read every burst the C receiver read
+  test('ohf-browser', node_prog,
+    args : [meson.project_source_root() / 'tests/ohf-browser.js', ionospotter_ohf_test.full_path(),
+            meson.project_source_root() / 'tests/ohf', meson.project_source_root() / 'web'],
+    depends : ionospotter_ohf_test, timeout : 300)
+endif
 
 # The IonoSpotter Server (docs/SERVER.md): a program of its own, its own
 # AppImage. It shares the uplink's messages, the release check's minisign

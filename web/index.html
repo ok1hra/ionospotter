@@ -33,6 +33,11 @@
 <script src="jtty/jtty-rxlog.js" defer></script>
 <script src="jtty/jtty-rx.js" defer></script>
 <script src="jtty-palette.js" defer></script>
+<script src="ohf/ohf-core.js" defer></script>
+<script src="ohf/ohf-zlib.js" defer></script>
+<script src="ohf/ohf-l2.js" defer></script>
+<script src="ohf/ohf-rx.js" defer></script>
+<script src="ohf-palette.js" defer></script>
 <script src="neteq/neteq.js" defer></script>
 <script src="neteq/puller.js" defer></script>
 <script src="neteq/player.js" defer></script>
@@ -179,7 +184,7 @@
             class="dbs-x" hidden title="clear the field" aria-label="clear the field">×</button></span>
         <select id="dbs-band" aria-label="band"><option value="">every band</option></select>
         <select id="dbs-mode" aria-label="mode"><option value="">every mode</option><option>CW</option><option>RTTY</option>
-          <option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>WSPR</option></select>
+          <option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>OHF</option><option>WSPR</option></select>
         <select id="dbs-when" aria-label="since"><option value="">all the time kept</option><option value="1">the last 24 h</option>
           <option value="7">7 days</option><option value="30">30 days</option><option value="365">a year</option></select>
         <button type="submit" class="primary dbs-go">search</button>
@@ -363,6 +368,7 @@
       <button type="button" class="wf-auto wf-js8" id="wf-js8" hidden title="the JS8 palette: what IonoSpotter decodes on this band's JS8 dial, every submode, the frames put back into messages (the dial's window in the left half, the palette in the right)">JS8</button>
       <button type="button" class="wf-auto wf-wsprp" id="wf-wsprp" hidden title="the WSPR palette: what IonoSpotter decodes on this band's WSPR dial, as WSJT-X lists it (the dial's window in the left half, the palette in the right)">WSPR</button>
       <button type="button" class="wf-auto wf-jtty" id="wf-jtty" hidden title="the JTTY palette: what IonoSpotter decodes on this band's JTTY dial (WSJT-X 3.3's receiver), its messages growing as they arrive (the dial's window in the left half, the palette in the right)">JTTY</button>
+      <button type="button" class="wf-auto wf-ohf" id="wf-ohf" hidden title="the OHF palette: open-hf-2800's bursts and frames on this band's OHF dial — decoded in this browser (HERE) or by IonoSpotter (STATION); what was sent only for the manager, the rest see its kind and size (the dial's window in the left half, the palette in the right)">OHF</button>
       </span></span>
       <span class="wf-grp wf-phase-ctl" data-grp="ant" id="wf-phase-ctl" hidden><span class="wf-grp-l">Antennas</span><span class="wf-grp-c">
         <button type="button" class="wf-auto wf-phase" id="wf-phase" title="phasing: this band from both antennas (IN1 + IN2), combined — a click opens the phasing panel">Φ</button>
@@ -634,6 +640,10 @@
             data-cost="on=three JTTY decoders a frequency on a band on both antennas, about 8 % of a CPU core each">
             JTTY merged too <small>— each antenna decoded beside the combination all the time, a transmission once (the copy with the most
             text). Statistics → Phasing counts what each antenna adds.</small></label>
+          <label id="phase-mo-l" class="check phase-mode rp-only" hidden><input type="checkbox" name="phase.merged_ohf" data-default="false"
+            data-cost="on=three OHF receivers a frequency on a band on both antennas, about 7 % of a CPU core each">
+            OHF merged too <small>— each antenna decoded beside the combination by the same decoder, a burst once (its best SNR), and a link's
+            file put together from the chunks either antenna heard. Statistics → Phasing counts what each antenna adds.</small></label>
           <button type="button" id="band-add" class="small">Add band</button>
           <button type="button" id="band-skimsrv" class="small" title="the bands CW Skimmer Server uses: its rate and the segments ticked there, from its SkimSrv.ini — found on this PC (wine), or a file you choose">From CW Skimmer</button>
           <input type="file" id="band-skimsrv-file" accept=".ini" hidden>
@@ -743,7 +753,7 @@
               its ⚙, kept in each browser.</small>
           </fieldset>
         </div>
-        <h3 class="set-h">FT8 · FT4 · JS8 · WSPR</h3>
+        <h3 class="set-h">FT8 · FT4 · JS8 · WSPR · OHF</h3>
         <!-- the file's keys of before: the page keeps them in step with the matrix (formBody) -->
         <input type="hidden" name="ft8.enabled"><input type="hidden" name="ft8.ft8"><input type="hidden" name="ft8.ft4">
         <input type="hidden" name="ft8.bands"><input type="hidden" name="ft8.call"><input type="hidden" name="ft8.locator">
@@ -806,6 +816,28 @@
               minute — from the radio's IQ, no extra receiver. WSJT-X's own decoder (wsprd) runs one band after the
               other. A frequency counts when its 300 Hz lie inside 45 % of the rate around a band's centre (Bands &amp;
               modes). The stations heard in the last 24 h: Statistics, under the bands' table.</small>
+          </fieldset>
+          <fieldset>
+            <legend>OHF</legend>
+            <div class="dig-now" id="ohf-note"></div>
+            <label>Frequencies <input name="ohf.dials" placeholder="7.088 10.133n 14.115 28.110" spellcheck="false" size="30">
+              <small>the dials (USB), in MHz, kHz or Hz, spaces or commas; an n after one = narrow bursts only (500 Hz slots);
+                empty = open-hf-2800's trial frequencies: 7.088, 10.133 (narrow), 14.115, 28.110 MHz</small></label>
+            <label class="adv check"><input type="checkbox" name="ohf.narrow" data-default="true"> Narrow slots too
+              <small>(the four 500 Hz slots — 600, 1150, 1700, 2250 Hz — searched beside the 2.8 kHz channel; off = wide bursts only, except on a narrow dial)</small></label>
+            <label class="check"><input type="checkbox" name="ohf.save" data-default="true"> Keep what was sent on the disk</label>
+            <small class="note-s">(every frame a day's log, the files put together from the links heard — in IonoSpotter's own state folder, never /tmp: it outlives a reboot)</small>
+            <label class="adv">Keep <input name="ohf.keep_days" inputmode="numeric" placeholder="90" size="5"> days, at most
+              <input name="ohf.max_mb" inputmode="numeric" placeholder="1000" size="6"> MB
+              <small>the oldest days go first (today's never); the Disk card in Statistics counts it</small></label>
+            <button type="button" id="ohf-saved-open">What was kept…</button>
+            <small class="note-s">open-hf-2800 (NT7S's open HF data modem: single-carrier bursts with LDPC and HARQ, 2.8 kHz
+              wide or 500 Hz narrow; no time slots) — its receiver ported to C (built in) on each OHF frequency a band holds,
+              all the time, from the radio's IQ. A burst's header names its sender (24-bit CRC): a spot once per band in
+              10 min, its message only what was sent and how big ("DGRAM 42 B", "FILE 8.6 kB", "BEACON") — never what;
+              on the telnet feed as "OHF 12 dB CQ" (DE for a station sending to another), never on the RBN's port nor
+              PSK Reporter. What was sent — texts, the files of a link — only the manager reads, here and in the OHF
+              palette over the waterfall. Not on a worker (its hub decodes OHF).</small>
           </fieldset>
         </div>
       </div>
@@ -1448,7 +1480,7 @@
     <button type="button" class="ab-close" id="about-close" title="close" aria-label="close">×</button></div>
   <div class="ab-body">
     <p>IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux
-      and in more modes than CW: CW, RTTY, FT8, FT4, JS8, WSPR and JTTY. A Red Pitaya SDR receives up to sixteen bands at
+      and in more modes than CW: CW, RTTY, FT8, FT4, JS8, WSPR, JTTY and OHF. A Red Pitaya SDR receives up to sixteen bands at
       once, from one antenna or two phased, and the spots go to a telnet DX cluster feed, the RBN, PSK Reporter and this page.</p>
     <p><b>Not a cloud service.</b> This page comes from one station's own IonoSpotter — its operator's PC and
       receiver, nothing in between. Anyone can run their own; everything needed is free:
@@ -1486,6 +1518,9 @@
       <dt>JTTY</dt><dd>WSJT-X 3.3's JTTY receiver (<a href="https://github.com/WSJTX/wsjtx" target="_blank" rel="noopener">WSJTX/wsjtx</a>,
         v3.3.0-beta5) by <b>Joe Taylor K1JT</b> and the WSJT-X team (GPL-3.0); the palette's receive log from
         <a href="https://github.com/ok1hra/wifilt" target="_blank" rel="noopener">WIFILT</a> by <b>Dan OK1HRA</b> (GPL-3.0)</dd>
+      <dt>OHF</dt><dd><a href="https://github.com/NT7S/open-hf-2800" target="_blank" rel="noopener">open-hf-2800</a> by
+        <b>Jason Milldrum NT7S</b> (MIT); its receiver in C after the JavaScript port of
+        <a href="https://github.com/ok1hra/wifilt" target="_blank" rel="noopener">WIFILT</a> by <b>Dan OK1HRA</b> (GPL-3.0), which the palette runs</dd>
       <dt>RTTY palette</dt><dd>RTTY-ICOM of <a href="https://github.com/ok1hra/wifilt" target="_blank" rel="noopener">WIFILT</a> by <b>Dan OK1HRA</b> (GPL-3.0); decoders A and B of <a href="https://github.com/ok2zaw/IonoTTY" target="_blank" rel="noopener">IonoTTY</a> by <b>Jan OK2ZAW</b> (GPL-3.0)</dd>
       <dt>DSP</dt><dd>WDSP by <b>Warren Pratt NR0V</b> (Linux port John Melton G0ORX/N6LYT), FFTW by Matteo Frigo and Steven G. Johnson</dd>
       <dt>Map · calls</dt><dd>the map and the DXCC prefixes of <a href="https://github.com/ok1hra/IP-rotator" target="_blank" rel="noopener">IP-rotator</a> (OK1HRA),
@@ -1516,5 +1551,11 @@
   </div>
 </dialog>
 <script src="app.js"></script>
+<dialog id="ohf-saved" class="ohf-saved">
+  <div class="os-head"><b>OHF — what was kept</b> <select id="os-day" aria-label="day"></select>
+    <span class="mut" id="os-sum"></span><button type="button" class="fp-close" id="os-close" aria-label="close">×</button></div>
+  <div class="os-list" id="os-list"></div>
+  <p class="mut small">Received from the air, unverified: a file is downloaded, never opened here.</p>
+</dialog>
 </body>
 </html>

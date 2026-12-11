@@ -16,6 +16,7 @@
  *   datalog   [datalog] dir (data for development)
  *   stats     the state dir's histories: stats.bin*, phase-*.bin, digi-*.bin,
  *             prop-*.tsv, disk-hist.tsv
+ *   ohf       what OHF kept (<state>/ohf: the frames' day logs, a link's files)
  *   other     the rest of the state dir (spot log, WSPR/JS8/JTTY lists,
  *             VOACAP, TLS, …)
  *
@@ -36,7 +37,9 @@ G_BEGIN_DECLS
 
 enum {
   SKIM_DISK_DB, SKIM_DISK_ANALYSIS, SKIM_DISK_ARCHIVE, SKIM_DISK_RECORD, SKIM_DISK_DATALOG,
-  SKIM_DISK_STATS, SKIM_DISK_OTHER, SKIM_DISK_NCAT
+  SKIM_DISK_STATS, SKIM_DISK_OTHER,
+  SKIM_DISK_OHF,                       /* last: a history file of before (7 categories) still reads */
+  SKIM_DISK_NCAT
 };
 
 typedef struct {
@@ -45,6 +48,7 @@ typedef struct {
   const char *archive_dir;
   const char *record_dir;
   const char *datalog_dir;
+  const char *ohf_dir;                 /* NULL: none (OHF keeps nothing)     */
   const char *hist_path;               /* NULL: <state_dir>/disk-hist.tsv    */
   guint       every_s;                 /* 0: 600; G_MAXUINT: 600, no thread (a gate samples) */
   guint       first_s;                 /* the first sample after the start (0: at once) */

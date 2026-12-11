@@ -19,7 +19,7 @@
 #define KEEP_S      (730 * 86400)      /* then one an hour, 2 years          */
 
 static const char *const CAT[SKIM_DISK_NCAT] = {
-  "db", "analysis", "archive", "record", "datalog", "stats", "other",
+  "db", "analysis", "archive", "record", "datalog", "stats", "other", "ohf",
 };
 
 typedef struct {
@@ -123,7 +123,7 @@ static void du_root(const char *path, guint def, const Root *skip, guint ns, gui
 /* the roots, each walked once: db (→ db, analysis), archive, record,
  * datalog, state (→ stats, other) */
 static const guint ROOT_CAT[] = { SKIM_DISK_DB, SKIM_DISK_ARCHIVE, SKIM_DISK_RECORD, SKIM_DISK_DATALOG,
-                                  SKIM_DISK_OTHER };
+                                  SKIM_DISK_OHF, SKIM_DISK_OTHER };
 #define NROOT G_N_ELEMENTS(ROOT_CAT)
 
 static void measure(SkimHdDisk *d, Sample *out, Fs *fs, guint *nfs) {
@@ -226,12 +226,15 @@ static void load(SkimHdDisk *d) {
   for (guint i = 0; ln[i]; i++) {
     if (!ln[i][0] || ln[i][0] == '#') { continue; }
     char **f = g_strsplit(ln[i], "\t", -1);
-    if (g_strv_length(f) == SKIM_DISK_NCAT + 3) {
+    const guint nf = g_strv_length(f);
+    if (nf == SKIM_DISK_NCAT + 3 || nf == SKIM_DISK_NCAT + 2) {   /* + 2: before "ohf" (2026-12-11) */
+      const guint nc = nf - 3;
       Sample x;
+      memset(&x, 0, sizeof x);
       x.t = g_ascii_strtoll(f[0], NULL, 10);
-      for (guint c = 0; c < SKIM_DISK_NCAT; c++) { x.b[c] = g_ascii_strtoull(f[c + 1], NULL, 10); }
-      x.free = g_ascii_strtoull(f[SKIM_DISK_NCAT + 1], NULL, 10);
-      x.total = g_ascii_strtoull(f[SKIM_DISK_NCAT + 2], NULL, 10);
+      for (guint c = 0; c < nc; c++) { x.b[c] = g_ascii_strtoull(f[c + 1], NULL, 10); }
+      x.free = g_ascii_strtoull(f[nc + 1], NULL, 10);
+      x.total = g_ascii_strtoull(f[nc + 2], NULL, 10);
       if (x.t > 0 && (!d->s->len || x.t > g_array_index(d->s, Sample, d->s->len - 1).t)) {
         g_array_append_val(d->s, x);
       }
@@ -311,6 +314,7 @@ static SkimHdDisk *disk_new(const SkimHdDiskConfig *cfg) {
   d->dir[SKIM_DISK_ARCHIVE] = canon(cfg->archive_dir);
   d->dir[SKIM_DISK_RECORD] = canon(cfg->record_dir);
   d->dir[SKIM_DISK_DATALOG] = canon(cfg->datalog_dir);
+  d->dir[SKIM_DISK_OHF] = canon(cfg->ohf_dir);
   d->dir[SKIM_DISK_OTHER] = canon(cfg->state_dir);
   d->hist = cfg->hist_path ? g_strdup(cfg->hist_path)
                            : g_build_filename(cfg->state_dir, "disk-hist.tsv", NULL);

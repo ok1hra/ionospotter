@@ -1,0 +1,20 @@
+# OHF: open-hf-2800's receiver (and, for the gates, its transmitter) ported to
+# C from WIFILT's JavaScript port at upstream 5ae4fb7. libm + pthreads only.
+# -ffp-contract=off: no fused multiply-adds, so the sums stay the JS's (and
+# upstream NumPy's) in order — the gate compares against their vectors.
+ohf_lib = static_library('ohf',
+  ['ohf_core.c', 'ohf_demod.c', 'ohf_rx.c', 'ohf_tx.c'],
+  c_args : ['-O3', '-ffp-contract=off'],   # -O3: 8.6 → 6.9 % of a core on noise
+  dependencies : [cc.find_library('m', required : false), threads_dep])
+ohf_dep = declare_dependency(link_with : ohf_lib, include_directories : include_directories('.'),
+  dependencies : [cc.find_library('m', required : false), threads_dep])
+
+# The gate: upstream's golden vectors and RX captures (tests/ohf/, converted
+# from WIFILT's tools/fixtures/ohf by tests/ohf/convert.py), TX → RX loopback
+# at 12 kHz for every gear, the streaming detector, IR-HARQ repair.
+ionospotter_ohf_test = executable('ionospotter-ohf-test', 'ohf_test.c',
+  c_args : ['-ffp-contract=off'],
+  dependencies : [ohf_dep, glib_dep])
+test('ohf', ionospotter_ohf_test,
+  args : [meson.project_source_root() / 'tests' / 'ohf'],
+  timeout : 300)

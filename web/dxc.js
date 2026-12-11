@@ -87,8 +87,8 @@ const Dxc = (() => {
   const DEF = { bands: {}, call: '', regex: false, kmMin: 0, kmMax: 20000, azMin: 0, azMax: 360,
                 dbMin: -30, dbMax: 60, spMin: 0, spMax: 99,
                 // on a page's first look the keyboard modes (Dan, 2026-12-05): CW, RTTY, JTTY, JS8 —
-                // WSPR, FT8 and FT4 a click away (they would bury the rest)
-                modes: { CW: true, RTTY: true, JTTY: true, JS8: true, WSPR: false, FT8: false, FT4: false }, country: '',
+                // WSPR, FT8 and FT4 a click away (they would bury the rest); OHF on too (Dan, 2026-12-11)
+                modes: { CW: true, RTTY: true, JTTY: true, JS8: true, OHF: true, WSPR: false, FT8: false, FT4: false }, country: '',
                 src: { here: true, worker: true, peer: true }, conts: {}, age: 30,
                 hidden: { src: true, speed: true, band: true }, nocq: false };
   // every mode on: what "clear", ALL and a column's reset mean — DEF.modes is
@@ -119,8 +119,10 @@ const Dxc = (() => {
   // v7 (Dan, 2026-12-05): every phasing column on — Φ dB, A|B % and A↔B shown
   // once (v6 had put the last two off); switched off after it, they stay off
   if (!(F.v >= 7)) F.hidden = { ...(F.hidden || {}), phase: false, mix: false, ab: false };
+  // v8 (Dan, 2026-12-11): OHF, a new mode, shown once — off after it, it stays off
+  if (!(F.v >= 8)) F.modes = { ...(F.modes || {}), OHF: true };
   delete F.de;                                             // its own switch until 2026-12-10
-  F.v = 7;
+  F.v = 8;
   // every change is the user's: the ladder and the map's age buttons follow
   const save = () => {
     try { localStorage.setItem('skdxc', JSON.stringify(F)); } catch (e) { /* private window */ }
@@ -274,7 +276,7 @@ const Dxc = (() => {
         `<div class="fm-t">Bearing (a sector; 300 to 60 crosses north)</div>${range('azMin', 'azMax', 0, 360, 5, '°')}`;
       case 'db': return `<div class="fm-t">Signal (FT8/FT4, JS8: the SNR in 2500 Hz)</div>${range('dbMin', 'dbMax', -30, 60, 1, 'dB')}`;
       case 'speed': return `<div class="fm-t">Speed (WPM; RTTY: baud)</div>${range('spMin', 'spMax', 0, 99, 1, '')}`;
-      case 'mode': return `<div class="fm-t">Mode</div>${checks('modes', ['CW', 'RTTY', 'JTTY', 'JS8', 'WSPR', 'FT8', 'FT4'])}` +
+      case 'mode': return `<div class="fm-t">Mode</div>${checks('modes', ['CW', 'RTTY', 'JTTY', 'JS8', 'OHF', 'WSPR', 'FT8', 'FT4'])}` +
         '<div class="fm-note">The same switches as the eyes in the Bands legend: a mode left out is out of the ' +
         'bands\' counts, the heat map, the map and this table. WSPR: a row a station and band in 10 min, as FT8.</div>';
       case 'country': return `<div class="fm-t">Country contains</div><input data-f="country" value="${esc(F.country)}" placeholder="Japan, Russia…">` +
@@ -381,7 +383,7 @@ const Dxc = (() => {
           `title="${esc(`listen through the server: ${by.map((r) => r.src).join(', ')} heard ${s.call} and share${by.length === 1 ? 's' : ''} the waterfall — pick one`)}" aria-label="listen">${SPK}</button>` : ''}</td>`;
       }
       return `<td class="c-play">${s.band && srcKind(s) !== 'peer'
-        ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}${fastBtn(s)}</td>`;
+        ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : s.mode === 'OHF' ? `the OHF palette: open-hf-2800 at ${fmtKhz(s.khz)} kHz, its bursts and frames, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}${fastBtn(s)}</td>`;
       case 'call': return `<td class="c-call">${esc(s.call)}${voaIcon(s)}</td>`;
       // as wifilt: the distance in thousands, the bearing as an arrow turned to it
       case 'km': return s.km != null ? `<td class="c-km"${tone(s.km, kmR)} title="${Math.round(s.az)}°"><span class="km">${thousands(Math.round(s.km))}</span>` +
@@ -471,7 +473,7 @@ const Dxc = (() => {
     el.querySelector('thead').innerHTML = `<tr>${vis.map(([c, n]) => c === 'play' ? '<th class="c-play"></th>' :
       c === 'phase' ? (phaseSeen()
         ? `<th class="c-phase" title="what combining the two antennas gave the station: its SNR over the better single antenna (+ better, − worse); a phased band's spots only. A cell's tip says which antenna heard it better, whose signal went out and what combined it — A|B % and A↔B show that as columns. A digital mode's message is written here too">${n}</th>`
-        : '<th class="c-phase c-msgh" title="what the station sent: a digital mode\'s message (FT8, FT4, JS8, JTTY, WSPR)">message</th>') :
+        : '<th class="c-phase c-msgh" title="what the station sent: a digital mode\'s message (FT8, FT4, JS8, JTTY, WSPR); OHF: only what kind and how big, never what">message</th>') :
       c === 'mix' ? `<th class="c-mix" title="where the station came from in the combination: A's (${esc(antA())}) and B's (${esc(antB())}) part of its signal in what phasing sends on, in % — 20|80 = mostly B. Measured over the station's own keying (the two antennas' signals add in voltage: two that hear it alike give 50|50, one 6 dB better gives 80|20); a fainter, slanted number is the combiner's estimate. A phased band's spots only">${n}</th>` :
       c === 'ab' ? `<th class="c-ab" title="how the two antennas hear the station — its signal over each antenna's own noise, not the level an S-meter shows: the bar from the middle — left ${esc(antA())} (A) better, right ${esc(antB())} (B) better, ±12 dB to the end; the sign after it — what combined the station when it was spotted: joined arrows = MRC (the two added), a lobe with a cross = MVDR (added, with a null on what interferes), A or B = that antenna alone, F = a hand-set weight; a phased band's spots only">${n}</th>` :
       `<th data-c="${c}" class="c-${c}"><span>${n}</span><button type="button" class="fbtn${active[c] && active[c]() ? ' on' : ''}" title="filter">▾</button></th>`).join('')}</tr>`;
@@ -499,7 +501,7 @@ const Dxc = (() => {
         <button type="button" class="small dxc-watch-only" title="show only the watched calls — in the cluster, on the map and in the bands' counts (one more filter; its chip under the bands' legend, or clear all, puts it off)">only these</button>
         <button type="button" class="small dxc-watch-snd" title="a sound when a watched call is spotted anew"></button>
         <span class="dxc-watch-n mut small"></span>
-        <label class="dxc-nocq small" title="stations heard NOT calling CQ, marked ·DE — CW callers and stations in a QSO (shown on this page and kept in the archive, never sent to the telnet feed, the RBN or PSK Reporter), and FT8, FT4, JS8 and JTTY senders answering or in a QSO (on the telnet feed as DE spots)"><input type="checkbox" class="dxc-nocq-in"> not calling CQ</label>
+        <label class="dxc-nocq small" title="stations heard NOT calling CQ, marked ·DE — CW callers and stations in a QSO (shown on this page and kept in the archive, never sent to the telnet feed, the RBN or PSK Reporter), and FT8, FT4, JS8, JTTY and OHF senders answering or in a QSO (on the telnet feed as DE spots)"><input type="checkbox" class="dxc-nocq-in"> not calling CQ</label>
       </div>
       <div class="wrap"><table class="dxc"><thead></thead><tbody></tbody></table></div>`;
     // the row picked — marked, or its speaker: the link tells the application

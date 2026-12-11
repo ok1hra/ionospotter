@@ -844,6 +844,24 @@ and merged: the messages by who decoded them; for JS8 a line for each
 period that held a frame, `"mode":"JS8"` with its `sub`) beside the
 combiner's states and events.
 
+**OHF merged** (Dan, 2026-12-11: "doplň slučování"; `[phase] merged_ohf`,
+off by default, a tick beside JTTY's). Unlike JTTY, ONE helper a dial takes
+all three streams: `ionospotter-ohfd --streams 3` reads framed chunks
+("OHF" + the stream + a count + samples; "OHJ" = that stream jumped on, a
+fresh receiver for it), runs a receiver a stream and groups their bursts —
+the same header (call, seq, gear, beacon, rv) within 3 s of the streams'
+clocks, a headerless one by time and carrier — flushed 3 s after the first
+stream reported it; the B line carries three masks (detected, header,
+payload; bit 0 the combination, 1 A, 2 B) and the best SNR. The payload
+goes to the one L2 reader once, so a link's file is put together from the
+chunks either antenna heard (gate `ohf-product`: a beacon on A only, a
+datagram on all three, a file whose first two chunks only A and the rest
+only B heard — three spots, alone A / none / alone B, the file whole). A
+spot's `alone` is the header's mask for a beacon or a bare header, the
+payload's for a frame or a file; `ohf.rx[].div` counts the bursts by
+stream (`cycles` = the minutes all three were fed). Not measured on air;
+counted since the start (status.json only).
+
 ## Numbers that are true, weights that are judged (2026-12-09)
 
 Dan, 2026-12-09: "v DX clusteru hlásí poměr 95|5, ale na S-metru ve Fast

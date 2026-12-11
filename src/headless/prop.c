@@ -12,7 +12,7 @@
 #include "json.h"
 #include "schedule.h"
 
-const char *const SKIM_PROP_MODE[SKIM_PROP_MODES] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY" };
+const char *const SKIM_PROP_MODE[SKIM_PROP_MODES] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
 
 #define HIST_N        30             /* openings a rank is taken against     */
 #define HIST_MIN      5              /* … at least, else "learning"          */

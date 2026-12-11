@@ -246,6 +246,7 @@ typedef struct {
   gint         phase_mode;            /* phase=: a SkimPhaseMode, -1 = [phase] */
   gboolean     ft8, ft4, js8, wspr;   /* the digital modes on its dials      */
   gboolean     jtty;                  /* JTTY on its dials (WSJT-X 3.3)       */
+  gboolean     ohf;                   /* OHF (open-hf-2800) on its dials       */
   gboolean     digi_named;            /* the line names one (or "none")      */
   SkimSchedule sched[SKIM_HD_SCHED_N];/* [schedule] <band>[.<mode>] (utc= is
                                        * the band's): none = always          */
@@ -262,14 +263,14 @@ typedef struct {
 enum {
   SKIM_HD_R_CW = 1 << 0, SKIM_HD_R_RTTY = 1 << 1, SKIM_HD_R_FT8 = 1 << 2,
   SKIM_HD_R_FT4 = 1 << 3, SKIM_HD_R_JS8 = 1 << 4, SKIM_HD_R_WSPR = 1 << 5,
-  SKIM_HD_R_JTTY = 1 << 6,
+  SKIM_HD_R_JTTY = 1 << 6, SKIM_HD_R_OHF = 1 << 7,
 };
-#define SKIM_HD_R_ALL 0x7fu
+#define SKIM_HD_R_ALL 0xffu
 enum { SKIM_HD_TO_TELNET, SKIM_HD_TO_RBN, SKIM_HD_TO_PSKR, SKIM_HD_TO_WSPRNET, SKIM_HD_TO_ARCHIVE,
        SKIM_HD_TO_SERVER, SKIM_HD_TO_N };
 extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "server" */
 extern const guint       SKIM_HD_TO_CAN[SKIM_HD_TO_N];   /* the modes each can take */
-extern const char *const SKIM_HD_R_NAME[7];              /* "CW" … "JTTY", bit order */
+extern const char *const SKIM_HD_R_NAME[8];              /* "CW" … "JTTY", "OHF", bit order */
 /* A spot's mode → its bit (0: none of the six) */
 guint skim_hd_mode_bit(const char *mode);
 /* The bits as mode names, "CW,RTTY" ("" = none) */
@@ -307,6 +308,8 @@ typedef struct {
   gboolean         phase_merged_wspr; /* WSPR on a phased band: A and B decoded
                                        * beside the combination, merged      */
   gboolean         phase_merged_jtty; /* … JTTY the same                     */
+  gboolean         phase_merged_ohf;  /* … OHF: one helper a dial takes all three
+                                       * streams, a burst once (Dan, 2026-12-11) */
   double           phase_tc_s;
   double           phase_gate_db;
   double           phase_fixed_gain_db;
@@ -506,6 +509,12 @@ typedef struct {
   /* [js8] (js8.h) */
   gboolean         js8;               /* decode JS8 beside                    */
   gboolean         jtty;              /* decode JTTY beside (a band's jtty)    */
+  /* [ohf] (ohf.h): a band's ohf decodes it on its dials */
+  gboolean         ohf;               /* decode OHF beside (a band's ohf)      */
+  char            *ohf_dials;         /* NULL = open-hf-2800's trial frequencies */
+  gboolean         ohf_narrow;        /* the four 500 Hz slots listened to too */
+  gboolean         ohf_save;          /* what was sent kept on disk            */
+  guint            ohf_keep_days, ohf_max_mb;
   guint            js8_submodes;      /* SKIM_JS8_M_* bits                    */
   gboolean         js8_feed;          /* the senders to the telnet feed       */
   guint            js8_lo_hz, js8_hi_hz; /* the audio window above the dial   */

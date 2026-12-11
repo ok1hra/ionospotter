@@ -4,7 +4,7 @@ As of 2026-12-06 · IonoSpotter 0.11.2
 
 ## Introduction
 
-IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux and in more modes than CW: CW, RTTY, JTTY, FT8, FT4, JS8 and WSPR. A Red Pitaya SDR receives up to 16 bands at once, from one antenna or two phased, and the spots go to its own telnet DX cluster feed, the RBN and PSK Reporter. Everything you see and set is in the web page the program serves itself — there is no desktop program. This manual walks through that page tab by tab. The screenshots were taken from a live station (OK1HRA, JO60, version 0.11.2) decoding real air on 160, 80 and 40 m at night.
+IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux and in more modes than CW: CW, RTTY, JTTY, FT8, FT4, JS8, WSPR and OHF. A Red Pitaya SDR receives up to 16 bands at once, from one antenna or two phased, and the spots go to its own telnet DX cluster feed, the RBN and PSK Reporter. Everything you see and set is in the web page the program serves itself — there is no desktop program. This manual walks through that page tab by tab. The screenshots were taken from a live station (OK1HRA, JO60, version 0.11.2) decoding real air on 160, 80 and 40 m at night.
 
 > [!WARNING]
 > **IonoSpotter is designed for the Red Pitaya STEMlab 122.88-16 SDR (16-bit ADC, 122.88 MHz) only.** Its agent, its own bitstream, the fast receivers, phasing and the S-meter's calibration are built and tested on that board alone. The 14-bit STEMlab 125-14 is not supported. (Support for the 14-bit board waits for the hardware: no 125-14 board is available to test on yet.)
@@ -88,7 +88,7 @@ Status is what the station hears now: an azimuthal map on the left, the bands an
 The map, the bands' counts, the continents' heat map and the DX cluster always show the same spots. A filter set in one place applies everywhere:
 
 - **Age** — the 5 / 10 / 15 / 30 MIN buttons over the map (the DX cluster's UTC filter).
-- **Modes** — the eyes in the bands' legend: CW, RTTY, JTTY, JS8, WSPR, FT8, FT4. A first visit has CW, RTTY, JTTY and JS8 on; a mode left out says *hidden ×* under its name, and the × brings it back.
+- **Modes** — the eyes in the bands' legend: CW, RTTY, JTTY, JS8, OHF, WSPR, FT8, FT4. A first visit has CW, RTTY, JTTY, JS8 and OHF on; a mode left out says *hidden ×* under its name, and the × brings it back.
 - **Bands** — the eye in front of each band's row.
 - **Continents** — the eyes over the heat map (EU, NA, SA, AS, AF, OC).
 - **Watched calls only** — *only these* by the DX cluster's watch field.
@@ -195,7 +195,7 @@ The bar above the picture is four named groups.
 | --- | --- |
 | View | **Band** (each band with its centre and width), **Span** (the whole band down to a few kHz; also the mouse wheel), ⚙ for the picture: speed in rows per second, range, floor, AUTO, the spectrum on or off, the calls over the spectrum, the fast top |
 | Listen | The speaker (on/off), the **frequency** field (type kHz and Enter; works for any band shown), the **passband** (CW 50–500 Hz, SSB 2.4/2.7 kHz, USB, LSB, stereo I/Q 3/6 kHz), the CW **pitch** (300–1200 Hz, default 600), the **S-meter** and **REC** |
-| Decode here | The palettes: **CW**, **RTTY**, **FT8**, **JS8**, **WSPR**, **JTTY** |
+| Decode here | The palettes: **CW**, **RTTY**, **FT8**, **JS8**, **WSPR**, **JTTY**, **OHF** |
 | Antennas | On a phased band only: **Φ** with the measured gain (opens the phasing panel) and **Σ \| A \| B** |
 
 ![The ⚙ settings of the picture: speed, range, floor, spectrum, calls, fast top](manual/wf-gear.jpg)
@@ -209,7 +209,7 @@ At the right edge of the bar: the link's kB/s, the round trip in ms and, while l
 - **Drag** — move along the band. **Double click** — centre.
 - Hovering a trace shows the calls spotted near the cursor.
 
-Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY (each labelled *… RX*). When a window's calls do not fit its width, a strip as wide as the window stands in their place with their count on it; the mouse over it lists the calls of the decoder's last run, the strongest first. On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin).
+Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY, yellow-green for OHF (each labelled *… RX*; OHF's narrow-only dial shows its four slots). When a window's calls do not fit its width, a strip as wide as the window stands in their place with their count on it; the mouse over it lists the calls of the decoder's last run, the strongest first. On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin).
 
 ### Listening
 
@@ -279,6 +279,15 @@ In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepte
 
 A click on the pill switches; the choice is kept in your browser. In Fast RX the JTTY palette always decodes HERE, on the frequency Fast RX is tuned to (switched to USB), and follows the tuning.
 
+**OHF** — [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's open HF data modem: bursts of a few seconds, 2.8 kHz wide (gears G0–G7) or in one of four 500-Hz slots (N1–N3), with no time slots. A line a burst: the time, SNR, the audio frequency, the sender, and what it carried — *BEACON* (with its locator and power), *DGRAM*, *DATA*, *CHAT* or *FILE* and its size. The pill works as JTTY's:
+
+- **HERE** (the default) — your browser decodes the sound itself with WIFILT's JavaScript port of open-hf-2800's receiver (the same version as the station's C one). The waterfall tunes its sound 200 Hz under the dial, USB 3 kHz, so the whole 2.8-kHz channel and the four narrow slots are heard; any dial works. Opening CW, RTTY or JTTY closes it, and the other way round.
+- **STATION** — what the station's own OHF decoder hears on that dial, all the time.
+
+What a burst carried — a datagram's or a chat's text, a file — is shown only to the manager (a visitor sees its kind and size, as in the DX cluster); a file the station put together has a ⤓ to download it. In Fast RX the OHF palette decodes HERE, on the frequency Fast RX is tuned to.
+
+On a band on both antennas, **OHF merged too** (Settings → Bands & modes, under the bands' table) decodes each antenna beside the combination: a burst counts once, at its best SNR, and a file is put together from the chunks either antenna heard. A spot that only an antenna alone gave carries the mast and the letter in the DX cluster; Statistics → Phasing counts what each antenna adds.
+
 ### Phasing: two antennas as one
 
 A band received from both antennas (IN1 and IN2, here *TX ANT* and *RX Loop*) is decoded from their combination. **Φ +0.4 dB** in the bar is what that combination measurably gives over the better antenna alone, on the stations' own keying.
@@ -300,7 +309,7 @@ The buttons at the top pick the range: **6 h**, **24 h**, **3 days**, **7 days**
 
 The summary under it has three parts:
 
-- **Mode** — one row per mode: how many decoders are active now (FT8 and JS8: senders in the last minute; WSPR: stations in its newest cycle), spots and calls decoded in the range.
+- **Mode** — one row per mode: how many decoders are active now (FT8 and JS8: senders in the last minute; WSPR: stations in its newest cycle; JTTY and OHF: calls in the last 30 minutes), spots and calls decoded in the range (OHF: the stations whose burst header was read).
 - **Station** — telnet clients now and their mean and peak, and the share of time the radio streamed.
 - **Losses** — what got lost, for the last hour and the range: IQ lost on the wire, IQ the FT8/JS8/WSPR front ends dropped, CW/RTTY decoder blocks dropped, CW v4 windows decoded late, FT8/FT4 cycles and JS8 periods skipped, the Red Pitaya's FIFO overflows. A count stands as "lost / out of how many"; the worst minute is in each value's tip. Green zero is what you want.
 
@@ -308,7 +317,7 @@ The summary under it has three parts:
 
 ### The charts
 
-- **Spots per hour, by band** — CW above the zero line and RTTY below it; then FT8/FT4 above and JS8 below; then WSPR above and JTTY below (an older history has none), each half on its own scale, a colour per band. *linear / log* and *smooth* switch the scale and the smoothing.
+- **Spots per hour, by band** — CW above the zero line and RTTY below it; then FT8/FT4 above and JS8 below; then WSPR above and JTTY with OHF below — the two summed a band, each apart in the summary (an older history has none), each half on its own scale, a colour per band. *linear / log* and *smooth* switch the scale and the smoothing.
 - **The time bar** under them — the whole history in miniature; drag the green window to move through time, **now** returns to the present.
 - **Active decoders, by band** — a strip per band and mode, darker = busier. Amber over the CW strip = the CW v4 guard paused the band to keep up; red = the thermal guard paused it. Under it, all bands as one line per mode on a log scale.
 - **CPU and temperature** — IonoSpotter's load, its helper decoders' load, and the hottest CPU sensor.
@@ -338,9 +347,9 @@ A ready-made 3D-printable fan holder with a DIN-rail mount is the [RedPitaya fan
 
 ### Phasing
 
-The Phasing card answers one question per band: **does phasing pay?** Its head sums the tables under it in three numbers: the **average gain** of CW over the better antenna (7 days, the bands weighed by how long each was measured), how many messages **merging decoded more** than the combination alone (FT8/FT4 and JS8 over the range, WSPR and JTTY since the start), and the **spots one antenna alone gave** — spots that exist only thanks to merged decoding, counted since the program started and marked in the DX cluster. Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
+The Phasing card answers one question per band: **does phasing pay?** Its head sums the tables under it in three numbers: the **average gain** of CW over the better antenna (7 days, the bands weighed by how long each was measured), how many messages **merging decoded more** than the combination alone (FT8/FT4 and JS8 over the range, WSPR, JTTY and OHF since the start), and the **spots one antenna alone gave** — spots that exist only thanks to merged decoding, counted since the program started and marked in the DX cluster. Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
 
-The FT8/FT4 and JS8 tables show what decoding both antennas gives (WSPR and JTTY too, when they are merged — counted since the program started): messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
+The FT8/FT4 and JS8 tables show what decoding both antennas gives (WSPR, JTTY and OHF too, when they are merged — counted since the program started): messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
 
 At the bottom, a coarse waterfall of the band over days (a pixel a channel, the newest on top): *interference off the floor* or *gain*, with the band's medians on the right and a strip on the left that shows day (yellow) and night (dark blue) at the station. A key under the picture says what each colour means: red where the combination did worse than antenna A alone, grey around 0 dB, yellow to green up to +30 dB (+15 for gain); dimmed rows = one antenna alone (an estimate); black = nothing read.
 
@@ -386,8 +395,8 @@ A new station (no callsign yet) opens the guide by itself; later it is the guide
 | --- | --- | --- |
 | Station | Station · Antennas · The page | Call, locator, the telnet address shown in the header; the names of IN1 and IN2 (≤ 24 characters, shown wherever phasing is); the page's picture (upload, at once) and its words |
 | Receiver | Source · Rate, clock and inputs · Red Pitaya · Fast receivers | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; stream (Pavel Demin's P1, IonoSpotter's own bitstream with 24 slots, or with 16 slots + 4 fast receivers), rate, clock ppm (with a measurement against the RBN), inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored); whether the fast receivers are on the page and who may tune one (the home network and the manager, the manager only, or every visitor who may watch the waterfall) |
-| Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
-| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW — the default, v3.1 for a small or hot PC), its extractor (fast / balanced / strict / v2 — [compared](#extractors)) and a shadow extractor for comparison, threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
+| Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, OHF, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
+| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR · OHF | CW engine (v4.1 DeepCW — the default, v3.1 for a small or hot PC), its extractor (fast / balanced / strict / v2 — [compared](#extractors)) and a shadow extractor for comparison, threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction; OHF's dial frequencies (blank = open-hf-2800's trial ones; an `n` after a frequency = its narrow slots only), whether its messages and files are kept on the disk, for how many days and up to how many MB, and **Saved messages** — a day's texts and files to read and download |
 | Spots out | Where the spots go · Telnet feed · Link · RBN · Spot archive · Filters | A matrix of mode × destination (telnet, RBN Aggregator port, PSK Reporter, WSPRnet, archive); the telnet port; the link to another web application; the RBN Aggregator port and delay; the archive directory; the callsign filter, **Bad calls** (prefixes, calls or country names) and **Good calls** (added to MASTER.SCP, file upload) |
 | Visitors | Visitors · Access · Manager | Whether visitors sign in and which addresses are free; seats (per address, in all, the length of a visit, while full) and **Measure the connection** (M-Lab's ndt7 fills in sensible numbers — also the IonoSpotter Server's upload cap; the server takes the same seats); the manager's password |
 | System | CPU · Thermal guard · Closed bands · Propagation · Updates · Recording · Spot database · Data for development · Workers and peers · Web port | Turbo and top frequency; the thermal guard (CPU and the board's FPGA limits); parking bands with no spots; VOACAP's assumptions; automatic updates and their hour; raw IQ recording; how long spots are kept and packed; logging for development; hub, workers and peers; the web port, the https port (and a certificate of your own) and the console line |
@@ -404,7 +413,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Receiver](manual/set-receiver.png)
 
-**Bands & modes** — the board's diagram again, the bands' table (on, name, centre, range, antenna, rate), how the two antennas are combined, whether FT8/FT4/JS8 are decoded on both antennas and whether WSPR and JTTY are merged too (a tick each), **Add band**, **From CW Skimmer**, then the band × mode matrix. Under each tick of the matrix stands its engine or depth (*v4.1 DeepCW*, *DeepRTTY*, *Deep ×3*, *4 submodes ×3*); a click opens it. Note the amber edge, *not the default setting — back to …* and the **CPU** mark on a costly choice.
+**Bands & modes** — the board's diagram again, the bands' table (on, name, centre, range, antenna, rate), how the two antennas are combined, whether FT8/FT4/JS8 are decoded on both antennas and whether WSPR, JTTY and OHF are merged too (a tick each), **Add band**, **From CW Skimmer**, then the band × mode matrix. Under each tick of the matrix stands its engine or depth (*v4.1 DeepCW*, *DeepRTTY*, *Deep ×3*, *4 submodes ×3*); a click opens it. Note the amber edge, *not the default setting — back to …* and the **CPU** mark on a costly choice.
 
 ![Settings → Bands & modes](manual/set-bands.png)
 
@@ -423,7 +432,7 @@ The routes matrix says *where* a mode goes; how often the same station is sent a
 | Destination | How often |
 | --- | --- |
 | Telnet feed and RBN Aggregator port — CW, RTTY | A call again after 10 minutes, or sooner when it moved by more than 100 Hz (a QSY); at most 5 spots a second in all. A call MASTER.SCP does not know waits 60 s first (`[feed] settle_nodict_s`); `fresh_s` (120 s: the call must have been read lately) and `fold_s` (600 s: a call alike to one just sent, near its frequency, is held back) are set in `[feed]` too. The RBN port can hold each line `[rbn] delay_s` (0–99 s) first |
-| Telnet feed — FT8, FT4, JS8, JTTY, WSPR | A call once a band and mode in 10 minutes; JS8 and a one-frame JTTY message only once confirmed (the page shows them before) |
+| Telnet feed — FT8, FT4, JS8, JTTY, WSPR, OHF | A call once a band and mode in 10 minutes (OHF: a station's file once more beside its beacon); JS8 and a one-frame JTTY message only once confirmed (the page shows them before) |
 | Not calling CQ (CW, ·DE) | The page and the archive only, a call once a band in 10 minutes — never the telnet feed, the RBN or PSK Reporter |
 | A worker's or a peer's spot | Dropped when this feed sent the call within 10 minutes and 300 Hz, whoever spotted it |
 | PSK Reporter | A datagram at most every 5 minutes (sooner only when full); each call once an hour a band and mode |
@@ -482,7 +491,7 @@ The Log tab shows the program's own log as it runs, newest at the bottom, and th
 
 ### About
 
-**About** names the authors — developed by Dan OK1HRA (a link to hra.remoteqth.com) with the generous support of Vojta OK1IAK, a derivative of the original by Richard OK1BR (at its foot) — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, Vojta OK1IAK's SDRIAK (CW v4 follows its DeepCW analysis), WSJT-X, JS8Call-improved, wsprd, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
+**About** names the authors — developed by Dan OK1HRA (a link to hra.remoteqth.com) with the generous support of Vojta OK1IAK, a derivative of the original by Richard OK1BR (at its foot) — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, Vojta OK1IAK's SDRIAK (CW v4 follows its DeepCW analysis), WSJT-X, JS8Call-improved, wsprd, Jason Milldrum NT7S's open-hf-2800 (OHF), Jan OK2ZAW's IonoTTY (the RTTY palette's decoders A and B), Rudy N2WQ's proposals behind extractor v2, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
 
 ![About](manual/about.png)
 

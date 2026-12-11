@@ -69,7 +69,7 @@ out=$("$AI" --help 2>&1); rc=$?
 R=$T/squashfs-root
 miss=$(ldd "$R/usr/bin/ionospotter" "$R/usr/lib/libonnxruntime.so.1" 2>&1 | grep "not found")
 [[ -x $R/usr/bin/ionospotter && -z $miss ]]; check "every library found (ldd) ${miss:+— $miss}" $?
-[[ -f $R/usr/share/doc/onnxruntime/LICENSE && -f $R/usr/share/doc/ionospotter/LICENSE ]]
+[[ -f $R/usr/share/doc/onnxruntime/LICENSE && -f $R/usr/share/doc/ionospotter/LICENSE && -f $R/usr/share/doc/open-hf-2800/LICENSE ]]
 check "licences inside" $?
 # WSJT-X's FT8/FT4 decoder: its own libgfortran found, and it runs (usage = exit 2)
 miss=$(ldd "$R/usr/bin/ionospotter-ft8d" 2>&1 | grep "not found")
@@ -87,6 +87,12 @@ miss=$(ldd "$R/usr/bin/ionospotter-jttyd" 2>&1 | grep "not found")
 out=$("$R/usr/bin/ionospotter-jttyd" 99999 1 2>&1); rc=$?
 [[ $rc == 2 && $out == *usage:\ ionospotter-jttyd* ]] && head -c 96000 /dev/zero | "$R/usr/bin/ionospotter-jttyd" >/dev/null
 check "ionospotter-jttyd runs" $?
+# OHF's receiver: its libraries found, and it runs (silence in, nothing out, exit 0; a bad rate: usage, 2)
+miss=$(ldd "$R/usr/bin/ionospotter-ohfd" 2>&1 | grep "not found")
+[[ -x $R/usr/bin/ionospotter-ohfd && -z $miss ]]; check "ionospotter-ohfd's libraries found ${miss:+— $miss}" $?
+out=$("$R/usr/bin/ionospotter-ohfd" --rate 1 2>&1); rc=$?
+[[ $rc == 2 ]] && head -c 240000 /dev/zero | "$R/usr/bin/ionospotter-ohfd" >/dev/null
+check "ionospotter-ohfd runs" $?
 # the spot database's query helper: its libraries (the system's SQLite), its usage
 miss=$(ldd "$R/usr/bin/ionospotter-dbq" 2>&1 | grep "not found")
 [[ -x $R/usr/bin/ionospotter-dbq && -z $miss ]]; check "ionospotter-dbq's libraries found ${miss:+— $miss}" $?

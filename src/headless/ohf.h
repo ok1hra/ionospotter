@@ -1,0 +1,119 @@
+/* ohf.h — OHF (open-hf-2800) beside the skimmer (a band's `ohf` in [bands]).
+ *
+ * open-hf-2800 (Jason Milldrum NT7S, MIT) is an HF data modem for a 2.8 kHz
+ * SSB channel: bursts with no time slots (sent whenever the channel is
+ * clear), gears G1–G7 wide (dial + 200…2800 Hz, the carrier at 1500 Hz) and
+ * G0, N1–N3 in four 500 Hz slots (600, 1150, 1700, 2250 Hz). There is no
+ * channel plan yet: the dials are upstream's suggested trial frequencies
+ * (SKIM_OHF_DIALS) or the manager's own ([ohf] dials).
+ *
+ * Every dial a received band holds is decoded all the time: its 12 kHz USB
+ * audio (digi_rx.c, as a stream) goes to ionospotter-ohfd's stdin — the C
+ * port of open-hf-2800's receiver (src/ohf) and its layer 2 (ohf_l2.c), one
+ * process a dial, kept running — which prints the bursts, frames, texts and
+ * files it heard. A burst header's sender (CRC-24 over an R=1/4 LDPC code,
+ * a callsign that looks like one) is a spot, once a call and band in 10 min,
+ * at the dial + the burst's carrier; the spot's message says only what was
+ * sent and how big ("DGRAM 42 B", "FILE 8768 B", "BEACON") — never what.
+ * What was sent is kept on disk ([ohf] save, default on):
+ * <state>/ionospotter/ohf/YYYYMMDD.tsv a line a frame / text / file, and
+ * the files of overheard links under ohf/files/YYYYMMDD/ — for the manager
+ * only (/api/ohf/saved, /api/ohf/file).
+ *
+ * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
+ */
+#pragma once
+
+#include <glib.h>
+
+G_BEGIN_DECLS
+
+#define SKIM_OHF_MAX_SLOTS  32
+#define SKIM_OHF_KEEP_S     7200        /* events kept for the page (2 h)        */
+#define SKIM_OHF_KEEP_N     4000
+#define SKIM_OHF_FOLD_S     600         /* a call+band spotted once in 10 min    */
+#define SKIM_OHF_LO_HZ      200         /* the window above each dial            */
+#define SKIM_OHF_HI_HZ      2800
+
+typedef struct {
+  const char *band;
+  double      dial_hz;
+  gboolean    narrow;                   /* 500 Hz only (30 m)                    */
+} SkimOhfDial;
+
+/* open-hf-2800's suggested trial frequencies (README, v0.4.0-beta.7),
+ * NULL-terminated: 40 m 7.088, 30 m 10.133 (500 Hz only), 20 m 14.115,
+ * 10 m 28.110 MHz USB-D. */
+extern const SkimOhfDial SKIM_OHF_DIALS[];
+/* "7.088 10.133n 14.115 28110" (MHz, or kHz over 1000; a trailing n = 500 Hz
+ * only) → up to max dials, the band named from the frequency ("" when
+ * outside every band). NULL or blank = SKIM_OHF_DIALS. Returns the count;
+ * *bad = the first word not read (NULL = none; free it). */
+guint skim_ohf_parse_dials(const char *text, SkimOhfDial *out, char (*bands)[8], guint max, char **bad);
+/* The default list as [ohf] dials would write it. */
+char *skim_ohf_default_dials(void);
+
+gboolean skim_ohf_covers(double centre, double rate, double dial_hz);
+
+/* A spot (a reader thread): its call, RF Hz, dB, CQ or DE, band, the time,
+ * what was sent ("DGRAM 42 B"), and — merged decoding — the antennas that
+ * alone had it, the combination not (bit 0 A, bit 1 B; 0 = the combination
+ * had it, or not merged). */
+typedef void (*SkimHdOhfSpotCb)(const char *call, double freq_hz, int snr_db, gboolean cq,
+                                const char *band, gint64 t, const char *msg, guint alone, gpointer user);
+
+/* A sender heard (a reader thread): a burst whose header was read, its call
+ * (SSID gone), band and SNR — the statistics' "calls decoded". */
+typedef void (*SkimHdOhfHeardCb)(const char *call, const char *band, double snr_db, gpointer user);
+
+typedef struct {
+  const gboolean *band_on;             /* the matrix: per receiver (NULL = none) */
+  const char     *dials;               /* [ohf] dials (NULL/blank = the default) */
+  gboolean        narrow;              /* listen to the 500 Hz slots too ([ohf] narrow) */
+  const char     *decoder;             /* NULL = skim_ohf_find_decoder()        */
+  const char     *save_dir;            /* where messages are kept (NULL = not)   */
+  guint           keep_days;           /* 0 = 90                                 */
+  guint           max_mb;              /* 0 = 1000                               */
+  const gboolean *band_merged;         /* per receiver: antenna A's and B's own
+                                        * decoded beside the combination, a burst
+                                        * once ([phase] merged_ohf; NULL = none) */
+  SkimHdOhfSpotCb spot;
+  SkimHdOhfHeardCb heard;              /* NULL = none                            */
+  gpointer        user;
+} SkimHdOhfConfig;
+
+typedef struct _SkimHdOhf SkimHdOhf;
+
+SkimHdOhf *skim_hd_ohf_new(const SkimHdOhfConfig *cfg, guint nb, const char *const *names,
+                           const double *centres, const double *rates);
+void       skim_hd_ohf_free(SkimHdOhf *o);
+void       skim_hd_ohf_push_at(SkimHdOhf *o, guint b, const float *iq, guint n, gint64 t_end_us);
+gboolean   skim_hd_ohf_band_used(SkimHdOhf *o, guint b);
+/* Merged decoding: antenna A's (src 1) or B's (src 2) own block of band b,
+ * fed after the combination's with the same time — one helper a dial takes
+ * all three (ionospotter-ohfd --streams 3), a burst once, its payload into
+ * the one layer 2 (a file put together from what each antenna heard). */
+enum { SKIM_OHF_SRC_SUM = 0, SKIM_OHF_SRC_A = 1, SKIM_OHF_SRC_B = 2 };
+void       skim_hd_ohf_push_div(SkimHdOhf *o, guint b, guint src, const float *iq, guint n, gint64 t_end_us);
+gboolean   skim_hd_ohf_band_merged(SkimHdOhf *o, guint b);
+/* {"on":true,"decoder":bool,"save":bool,"dials":[{band,mode:"OHF",dial_hz,rx,
+ *  lo_hz,hi_hz,narrow}],"rx":[{band,div:{mode:"merged",cycles (minutes all
+ *  three streams were fed),all,sum,a,b,only_sum,only_a,only_b (bursts whose
+ *  header was read),since}}…] (merged receivers),"bursts":N,"headers":N,"payloads":N,"frames":N,
+ *  "texts":N,"files":N,"spots":N,"restarts":N,"saved_bytes":N,
+ *  "recent":[{call,band}…]} */
+char      *skim_hd_ohf_status_json(SkimHdOhf *o);
+/* What was heard on one dial (0 = all) after since_ms, for the palette:
+ * {"now":ms,"items":[{id,t,dial,band,hz,snr,kind (burst|frame|text|file),
+ *  call,gear,ft,src,dst,st,bytes,…}]} — with_content: a text's "text" and a
+ *  file's name and id (the manager); without, sizes only. */
+char      *skim_hd_ohf_items_json(SkimHdOhf *o, double dial_hz, gint64 since_ms, gboolean with_content);
+/* The manager's: the days kept ({"days":[{day,bytes,lines}]}), or one day's
+ * lines ({"day":…,"items":[…]} with the texts). NULL day = the list. */
+char      *skim_hd_ohf_saved_json(SkimHdOhf *o, const char *day);
+/* A saved file by its path under files/ (as the day's lines name it):
+ * its bytes and base name, or NULL. */
+GBytes    *skim_hd_ohf_file(SkimHdOhf *o, const char *rel, char **name);
+char      *skim_ohf_find_decoder(void);
+
+G_END_DECLS

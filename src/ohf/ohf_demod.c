@@ -1,0 +1,1832 @@
+/* ohf_demod.c — see ohf_demod.h. A port of WIFILT data/ohf-demod.js
+ * (open-hf-2800 5ae4fb7: bench/open_hf_bench/{sync,modem,audio_io}.py,
+ * sim/open_hf_sim/blanker.py, modem/open_hf_l2/phy_bridge.py,
+ * modem/open_hf_l2/rig_io.py), function for function.
+ *
+ * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
+ * Ported from open-hf-2800 (C) Jason Milldrum NT7S, MIT (src/ohf/LICENSE).
+ */
+#include "ohf_demod.h"
+#include "ohf_rx.h"
+
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define FS     OHF_FS_BB
+#define TWO_PI (2 * M_PI)
+
+static pthread_mutex_t dmu = PTHREAD_MUTEX_INITIALIZER;
+
+/* ── small helpers ──────────────────────────────────────────────────────── */
+static int dcmp(const void *a, const void *b) {
+  double x = *(const double *)a, y = *(const double *)b;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+static double median(const double *arr, int n) {
+  if (n <= 0) return 0;
+  double *a = malloc(sizeof(double) * n);
+  if (!a) abort();
+  memcpy(a, arr, sizeof(double) * n);
+  qsort(a, n, sizeof(double), dcmp);
+  double r = (n & 1) ? a[n >> 1] : 0.5 * (a[n / 2 - 1] + a[n / 2]);
+  free(a);
+  return r;
+}
+static double clip(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
+static double parabolic(double ym1, double y0, double yp1) {
+  double d = ym1 - 2 * y0 + yp1;
+  if (fabs(d) < 1e-18) return 0;
+  return clip(0.5 * (ym1 - yp1) / d, -0.5, 0.5);
+}
+static int next_pow2(int n) { int m = 1; while (m < n) m <<= 1; return m; }
+static double dmax(double a, double b) { return a > b ? a : b; }
+static double dmin(double a, double b) { return a < b ? a : b; }
+static int imax(int a, int b) { return a > b ? a : b; }
+static int imin(int a, int b) { return a < b ? a : b; }
+
+/* x * exp(-j 2 pi f t), t = i / fs (new array) */
+static OhfCx rotate(OhfArena *a, OhfCx x, double f, double fs) {
+  int n = x.n;
+  OhfCx out = ohf_cx(a, n);
+  double w = -TWO_PI * f / (fs ? fs : FS);
+  for (int i = 0; i < n; i++) {
+    double c = cos(w * i), s = sin(w * i);
+    out.re[i] = x.re[i] * c - x.im[i] * s; out.im[i] = x.re[i] * s + x.im[i] * c;
+  }
+  return out;
+}
+
+/* FFT linear convolution of complex x with real h, 'same' centered */
+static OhfCx conv_same_real(OhfArena *a, OhfCx x, const double *h, int nh, double scale) {
+  int nx = x.n, outLen = nx + nh - 1, n = next_pow2(outLen);
+  double *ar = calloc(n, sizeof(double)), *ai = calloc(n, sizeof(double));
+  double *br = calloc(n, sizeof(double)), *bi = calloc(n, sizeof(double));
+  if (!ar || !ai || !br || !bi) abort();
+  memcpy(ar, x.re, sizeof(double) * nx); memcpy(ai, x.im, sizeof(double) * nx);
+  memcpy(br, h, sizeof(double) * nh);
+  ohf_fft_pow2(ar, ai, n, false); ohf_fft_pow2(br, bi, n, false);
+  for (int k = 0; k < n; k++) { double r = ar[k] * br[k] - ai[k] * bi[k]; ai[k] = ar[k] * bi[k] + ai[k] * br[k]; ar[k] = r; }
+  ohf_fft_pow2(ar, ai, n, true);
+  int half = (nh - 1) >> 1;
+  OhfCx out = ohf_cx(a, nx);
+  for (int i = 0; i < nx; i++) { out.re[i] = ar[half + i] * scale; out.im[i] = ai[half + i] * scale; }
+  free(ar); free(ai); free(br); free(bi);
+  return out;
+}
+
+/* Matched filter at 19.2 kHz ('same', / sqrt(sps)) evaluated lazily */
+typedef struct {
+  OhfCx bb; const double *h; int nh, half; double g; int n;
+  double *re, *im; uint8_t *ok;
+} LazyMF;
+
+static LazyMF *lazymf(OhfArena *a, OhfCx bb, int sps, double alpha) {
+  LazyMF *m = OA_NEW(a, LazyMF, 1);
+  m->bb = bb; m->h = ohf_rrc_taps(sps, alpha, OHF_RRC_SPAN, &m->nh); m->half = (m->nh - 1) >> 1;
+  m->g = 1 / sqrt((double)sps); m->n = bb.n;
+  m->re = OA_NEW(a, double, m->n); m->im = OA_NEW(a, double, m->n); m->ok = OA_NEW(a, uint8_t, m->n);
+  return m;
+}
+static int mf_at(LazyMF *m, long long ii) {
+  int i;
+  if (ii < 0) i = 0; else if (ii >= m->n) i = m->n - 1; else i = (int)ii;
+  if (m->n <= 0) return 0;
+  if (!m->ok[i]) {
+    const double *h = m->h, *xr = m->bb.re, *xi = m->bb.im;
+    int c = i + m->half;
+    int k0 = imax(0, c - (m->n - 1)), k1 = imin(m->nh - 1, c);
+    double sr = 0, si = 0;
+    for (int k = k0; k <= k1; k++) { int j = c - k; sr += h[k] * xr[j]; si += h[k] * xi[j]; }
+    m->re[i] = sr * m->g; m->im[i] = si * m->g; m->ok[i] = 1;
+  }
+  return i;
+}
+/* conj(uw) . mf[idx0 + j*step] */
+static void mf_vdot_uw(LazyMF *m, OhfCx uw, long long idx0, int step, double *outr, double *outi) {
+  double sr = 0, si = 0;
+  for (int j = 0; j < uw.n; j++) {
+    int i = mf_at(m, idx0 + (long long)j * step);
+    double ur = uw.re[j], ui = uw.im[j], yr = m->re[i], yi = m->im[i];
+    sr += ur * yr + ui * yi; si += ur * yi - ui * yr;
+  }
+  *outr = sr; *outi = si;
+}
+
+static OhfCx sample_symbols(OhfArena *a, LazyMF *mf, double start, int nSym, int sps) {
+  OhfCx out = ohf_cx(a, nSym);
+  for (int s = 0; s < nSym; s++) {
+    double t = start + (double)s * sps, k0d = floor(t), f = t - k0d, f2 = f * f, f3 = f2 * f;
+    long long k0 = (long long)k0d;
+    int i0 = mf_at(mf, k0 - 1), i1 = mf_at(mf, k0), i2 = mf_at(mf, k0 + 1), i3 = mf_at(mf, k0 + 2);
+    for (int part = 0; part < 2; part++) {
+      const double *ar = part ? mf->im : mf->re;
+      double p0 = ar[i0], p1 = ar[i1], p2 = ar[i2], p3 = ar[i3];
+      double v = 0.5 * (2 * p1 + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2 + (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
+      if (part) out.im[s] = v; else out.re[s] = v;
+    }
+  }
+  return out;
+}
+
+/* ── complex dense linear algebra (row-major) ──────────────────────────── */
+typedef struct { double *re, *im; int r, c; } CM;
+static CM cm(OhfArena *a, int r, int c) { CM m = { OA_NEW(a, double, r * c), OA_NEW(a, double, r * c), r, c }; return m; }
+
+/* Solve A X = B (A n×n, B n×m), Gaussian elimination, partial pivoting */
+static CM csolve(OhfArena *a, CM A, CM B) {
+  int n = A.r, m = B.c;
+  double *ar = OA_NEW(a, double, n * n), *ai = OA_NEW(a, double, n * n);
+  double *br = OA_NEW(a, double, n * m), *bi = OA_NEW(a, double, n * m);
+  memcpy(ar, A.re, sizeof(double) * n * n); memcpy(ai, A.im, sizeof(double) * n * n);
+  memcpy(br, B.re, sizeof(double) * n * m); memcpy(bi, B.im, sizeof(double) * n * m);
+  for (int k = 0; k < n; k++) {
+    int p = k; double best = -1;
+    for (int i = k; i < n; i++) { double v = ar[i * n + k] * ar[i * n + k] + ai[i * n + k] * ai[i * n + k]; if (v > best) { best = v; p = i; } }
+    if (p != k) {
+      for (int j = 0; j < n; j++) { double t = ar[k * n + j]; ar[k * n + j] = ar[p * n + j]; ar[p * n + j] = t; t = ai[k * n + j]; ai[k * n + j] = ai[p * n + j]; ai[p * n + j] = t; }
+      for (int j = 0; j < m; j++) { double t = br[k * m + j]; br[k * m + j] = br[p * m + j]; br[p * m + j] = t; t = bi[k * m + j]; bi[k * m + j] = bi[p * m + j]; bi[p * m + j] = t; }
+    }
+    double pr = ar[k * n + k], pi = ai[k * n + k], d = pr * pr + pi * pi;
+    if (d == 0) d = 1e-300;
+    double ir = pr / d, ii = -pi / d;
+    for (int i = k + 1; i < n; i++) {
+      double xr = ar[i * n + k], xi = ai[i * n + k];
+      if (xr == 0 && xi == 0) continue;
+      double fr = xr * ir - xi * ii, fi = xr * ii + xi * ir;
+      for (int j = k; j < n; j++) {
+        double yr = ar[k * n + j], yi = ai[k * n + j];
+        ar[i * n + j] -= fr * yr - fi * yi; ai[i * n + j] -= fr * yi + fi * yr;
+      }
+      for (int j = 0; j < m; j++) {
+        double yr = br[k * m + j], yi = bi[k * m + j];
+        br[i * m + j] -= fr * yr - fi * yi; bi[i * m + j] -= fr * yi + fi * yr;
+      }
+    }
+  }
+  CM X = cm(a, n, m);
+  for (int j = 0; j < m; j++) {
+    for (int i = n - 1; i >= 0; i--) {
+      double sr = br[i * m + j], si = bi[i * m + j];
+      for (int k = i + 1; k < n; k++) {
+        double a_r = ar[i * n + k], a_i = ai[i * n + k], xr = X.re[k * m + j], xi = X.im[k * m + j];
+        sr -= a_r * xr - a_i * xi; si -= a_r * xi + a_i * xr;
+      }
+      double pr = ar[i * n + i], pi = ai[i * n + i], d = pr * pr + pi * pi;
+      if (d == 0) d = 1e-300;
+      X.re[i * m + j] = (sr * pr + si * pi) / d; X.im[i * m + j] = (si * pr - sr * pi) / d;
+    }
+  }
+  return X;
+}
+/* A^H A + reg I */
+static CM gram(OhfArena *a, CM A, double reg) {
+  int r = A.r, c = A.c;
+  CM G = cm(a, c, c);
+  for (int i = 0; i < c; i++) for (int j = i; j < c; j++) {
+    double sr = 0, si = 0;
+    for (int k = 0; k < r; k++) {
+      double xr = A.re[k * c + i], xi = -A.im[k * c + i], yr = A.re[k * c + j], yi = A.im[k * c + j];
+      sr += xr * yr - xi * yi; si += xr * yi + xi * yr;
+    }
+    G.re[i * c + j] = sr; G.im[i * c + j] = si; G.re[j * c + i] = sr; G.im[j * c + i] = -si;
+  }
+  for (int i = 0; i < c; i++) G.re[i * c + i] += reg;
+  return G;
+}
+static CM herm(OhfArena *a, CM A) {
+  int r = A.r, c = A.c;
+  CM H = cm(a, c, r);
+  for (int i = 0; i < r; i++) for (int j = 0; j < c; j++) { H.re[j * r + i] = A.re[i * c + j]; H.im[j * r + i] = -A.im[i * c + j]; }
+  return H;
+}
+/* A (r×c) times x (c) → r */
+static OhfCx mul_vec(OhfArena *a, CM A, const double *xr, const double *xi) {
+  int r = A.r, c = A.c;
+  OhfCx o = ohf_cx(a, r);
+  for (int i = 0; i < r; i++) {
+    double sr = 0, si = 0;
+    for (int k = 0; k < c; k++) { double ar = A.re[i * c + k], ai = A.im[i * c + k]; sr += ar * xr[k] - ai * xi[k]; si += ar * xi[k] + ai * xr[k]; }
+    o.re[i] = sr; o.im[i] = si;
+  }
+  return o;
+}
+
+/* ── UW channel model (uw_sc_fde._uw_toeplitz_matrix) ───────────────────── */
+#define PINV_MAX 64
+typedef struct UwModel {
+  struct UwModel *next;
+  int nUw, lPre, lPost;
+  CM U, Uh;
+  int nStart, nObs, nTaps;
+  OhfCx uw;
+  OhfArena *ar;                         /* the model's own memory */
+  int npinv; char pkey[PINV_MAX][24]; CM pinv[PINV_MAX]; OhfArena *par;
+} UwModel;
+static UwModel *uw_list;
+
+static UwModel *uw_model(int nUw, int lPre, int lPost) {
+  pthread_mutex_lock(&dmu);
+  for (UwModel *m = uw_list; m; m = m->next)
+    if (m->nUw == nUw && m->lPre == lPre && m->lPost == lPost) { pthread_mutex_unlock(&dmu); return m; }
+  UwModel *m = calloc(1, sizeof(UwModel));
+  if (!m) abort();
+  m->nUw = nUw; m->lPre = lPre; m->lPost = lPost;
+  m->ar = ohf_arena_new(); m->par = ohf_arena_new();
+  m->uw = ohf_zadoff_chu(nUw, OHF_ZC_ROOT);
+  m->nStart = lPost; m->nObs = nUw - lPre - lPost; m->nTaps = lPre + lPost + 1;
+  m->U = cm(m->ar, m->nObs, m->nTaps);
+  for (int row = 0; row < m->nObs; row++) for (int col = 0; col < m->nTaps; col++) {
+    int lag = col - lPre, src = m->nStart + row - lag;
+    m->U.re[row * m->nTaps + col] = m->uw.re[src]; m->U.im[row * m->nTaps + col] = m->uw.im[src];
+  }
+  m->Uh = herm(m->ar, m->U);
+  m->next = uw_list; uw_list = m;
+  pthread_mutex_unlock(&dmu);
+  return m;
+}
+/* the regularised pseudo-inverse, copied into the caller's arena */
+static CM uw_pinv(OhfArena *a, UwModel *m, double reg) {
+  char key[24];
+  snprintf(key, sizeof key, "%.11e", reg);   /* 12 significant digits, as toPrecision(12) */
+  pthread_mutex_lock(&dmu);
+  int hit = -1;
+  for (int i = 0; i < m->npinv; i++) if (!strcmp(m->pkey[i], key)) { hit = i; break; }
+  if (hit < 0) {
+    if (m->npinv == PINV_MAX) { ohf_arena_free(m->par); m->par = ohf_arena_new(); m->npinv = 0; }
+    hit = m->npinv++;
+    snprintf(m->pkey[hit], sizeof m->pkey[hit], "%s", key);
+    m->pinv[hit] = csolve(m->par, gram(m->par, m->U, reg), m->Uh);
+  }
+  CM src = m->pinv[hit], out = cm(a, src.r, src.c);
+  memcpy(out.re, src.re, sizeof(double) * src.r * src.c); memcpy(out.im, src.im, sizeof(double) * src.r * src.c);
+  pthread_mutex_unlock(&dmu);
+  return out;
+}
+static OhfCx uw_obs(OhfCx rx, int k, int nBlock, const UwModel *m) {
+  int off = k * nBlock + m->nStart;
+  OhfCx v = { rx.re + off, rx.im + off, m->nObs };
+  return v;
+}
+static double resid_power(OhfArena *a, const UwModel *m, OhfCx y, OhfCx h) {
+  OhfCx yh = mul_vec(a, m->U, h.re, h.im);
+  double e = 0;
+  for (int i = 0; i < m->nObs; i++) { double dr = y.re[i] - yh.re[i], di = y.im[i] - yh.im[i]; e += dr * dr + di * di; }
+  return e;
+}
+static double coherence(const OhfCx *hs, int nh) {
+  double nr = 0, ni = 0, den = 0;
+  for (int k = 0; k + 1 < nh; k++) {
+    OhfCx a = hs[k], b = hs[k + 1];
+    for (int t = 0; t < a.n; t++) {
+      nr += a.re[t] * b.re[t] + a.im[t] * b.im[t]; ni += a.re[t] * b.im[t] - a.im[t] * b.re[t];
+      den += hypot(a.re[t], a.im[t]) * hypot(b.re[t], b.im[t]);
+    }
+  }
+  return hypot(nr, ni) / dmax(den, 1e-12);
+}
+
+typedef struct {
+  OhfCx *hUws; int nH;                  /* nBlocks + 1 */
+  OhfCx *Hb;                            /* nBlocks */
+  double noise, snrDb, coh;
+  UwModel *m;
+} UwEst;
+
+/* _estimate_uw_cirs */
+static UwEst estimate_uw_cirs(OhfArena *a, OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost) {
+  int nBlock = nData + nUw;
+  UwModel *m = uw_model(nUw, lPre, lPost);
+  CM pls = uw_pinv(a, m, 1e-4);
+  double *resid = OA_NEW(a, double, nBlocks + 1), *sigp = OA_NEW(a, double, nBlocks + 1);
+  for (int k = 0; k <= nBlocks; k++) {
+    OhfCx y = uw_obs(rx, k, nBlock, m), h = mul_vec(a, pls, y.re, y.im);
+    resid[k] = resid_power(a, m, y, h) / imax(m->nObs - m->nTaps, 1);
+    double s = 0; for (int t = 0; t < m->nTaps; t++) s += h.re[t] * h.re[t] + h.im[t] * h.im[t];
+    sigp[k] = s;
+  }
+  double sig = dmax(median(sigp, nBlocks + 1), 1e-18);
+  double noise = dmax(dmax(median(resid, nBlocks + 1), sig * 1e-6), 1e-18);
+  double snrDb = 10 * log10(sig / noise);
+  double reg = clip(noise / dmax(sig / m->nTaps, 1e-18), 1e-6, 4.0);
+  CM pl = uw_pinv(a, m, reg);
+  UwEst e;
+  e.nH = nBlocks + 1;
+  e.hUws = OA_NEW(a, OhfCx, nBlocks + 1);
+  for (int k = 0; k <= nBlocks; k++) { OhfCx y = uw_obs(rx, k, nBlock, m); e.hUws[k] = mul_vec(a, pl, y.re, y.im); }
+  double coh = nBlocks >= 2 ? coherence(e.hUws, nBlocks + 1) : 0;
+  e.Hb = OA_NEW(a, OhfCx, nBlocks);
+  for (int k = 0; k < nBlocks; k++) {
+    OhfCx hm = ohf_cx(a, m->nTaps);
+    if (coh > 0.96) {
+      int lo = imax(0, k - 2), hi = imin(nBlocks + 1, k + 4);
+      for (int j = lo; j < hi; j++) for (int t = 0; t < m->nTaps; t++) { hm.re[t] += e.hUws[j].re[t] / (hi - lo); hm.im[t] += e.hUws[j].im[t] / (hi - lo); }
+    } else {
+      for (int t = 0; t < m->nTaps; t++) { hm.re[t] = 0.5 * (e.hUws[k].re[t] + e.hUws[k + 1].re[t]); hm.im[t] = 0.5 * (e.hUws[k].im[t] + e.hUws[k + 1].im[t]); }
+    }
+    OhfCx circ = ohf_cx(a, nBlock);
+    for (int t = 0; t < m->nTaps; t++) { int lag = t - lPre, idx = ((lag % nBlock) + nBlock) % nBlock; circ.re[idx] = hm.re[t]; circ.im[idx] = hm.im[t]; }
+    e.Hb[k] = ohf_fft(a, circ, false);
+  }
+  e.noise = noise; e.snrDb = snrDb; e.coh = coh; e.m = m;
+  return e;
+}
+
+typedef struct { CM H; OhfCx yc; } TvBlk;
+
+/* _build_tv_mmse_blocks */
+static TvBlk *build_tv_blocks(OhfArena *a, OhfCx rx, const UwEst *est, int nBlocks, int nData, int nUw, int lPre, int lPost) {
+  const UwModel *m = est->m;
+  int nBlock = nData + nUw, nTaps = m->nTaps;
+  OhfCx uw = m->uw;
+  double uwCenter = m->nStart + 0.5 * (m->nObs - 1);
+  int yLo = nUw - lPre, yHi = nUw + nData + lPost, nY = yHi - yLo;
+  TvBlk *out = OA_NEW(a, TvBlk, nBlocks);
+  double *hr = OA_NEW(a, double, nY * nTaps), *hi_ = OA_NEW(a, double, nY * nTaps);
+  OhfCx avg = ohf_cx(a, nTaps);
+  for (int k = 0; k < nBlocks; k++) {
+    bool mean = (est->coh > 0.985 && nBlocks >= 4);
+    if (mean) {
+      memset(avg.re, 0, sizeof(double) * nTaps); memset(avg.im, 0, sizeof(double) * nTaps);
+      int lo = imax(0, k - 2), hi = imin(nBlocks + 1, k + 4);
+      for (int j = lo; j < hi; j++) for (int t = 0; t < nTaps; t++) { avg.re[t] += est->hUws[j].re[t] / (hi - lo); avg.im[t] += est->hUws[j].im[t] / (hi - lo); }
+    }
+    OhfCx p0 = est->hUws[imax(0, k - 1)], p1 = est->hUws[k], p2 = est->hUws[k + 1], p3 = est->hUws[imin(nBlocks, k + 2)];
+    for (int row = 0; row < nY; row++) {
+      double t = (yLo + row - uwCenter) / nBlock, t2 = t * t, t3 = t2 * t;
+      for (int q = 0; q < nTaps; q++) {
+        double vr, vi;
+        if (mean) { vr = avg.re[q]; vi = avg.im[q]; }
+        else if (nBlocks >= 3 && est->snrDb >= 10) {
+#define F4(a0, a1, a2, a3) (0.5 * (2 * (a1) + (-(a0) + (a2)) * t + (2 * (a0) - 5 * (a1) + 4 * (a2) - (a3)) * t2 + (-(a0) + 3 * (a1) - 3 * (a2) + (a3)) * t3))
+          vr = F4(p0.re[q], p1.re[q], p2.re[q], p3.re[q]); vi = F4(p0.im[q], p1.im[q], p2.im[q], p3.im[q]);
+#undef F4
+        } else { vr = (1 - t) * p1.re[q] + t * p2.re[q]; vi = (1 - t) * p1.im[q] + t * p2.im[q]; }
+        hr[row * nTaps + q] = vr; hi_[row * nTaps + q] = vi;
+      }
+    }
+    CM H = cm(a, nY, nData);
+    OhfCx yc = ohf_cx(a, nY);
+    int base = k * nBlock;
+    for (int row = 0; row < nY; row++) {
+      int r = yLo + row;
+      double ur = 0, ui = 0;
+      for (int q = 0; q < nTaps; q++) {
+        int lag = q - lPre, src = r - lag;
+        double vr = hr[row * nTaps + q], vi = hi_[row * nTaps + q];
+        if (src >= 0 && src < nUw) { ur += vr * uw.re[src] - vi * uw.im[src]; ui += vr * uw.im[src] + vi * uw.re[src]; }
+        else if (src >= nUw && src < nUw + nData) { H.re[row * nData + src - nUw] += vr; H.im[row * nData + src - nUw] += vi; }
+        else if (src >= nUw + nData && src < nUw + nData + nUw) {
+          int s2 = src - nUw - nData; ur += vr * uw.re[s2] - vi * uw.im[s2]; ui += vr * uw.im[s2] + vi * uw.re[s2];
+        }
+      }
+      yc.re[row] = rx.re[base + r] - ur; yc.im[row] = rx.im[base + r] - ui;
+    }
+    out[k].H = H; out[k].yc = yc;
+  }
+  return out;
+}
+
+/* TV-MMSE pass 0 for one block */
+static void tv_pass0(OhfArena *a, const TvBlk *blk, double noise, int nData, double *xr, double *xi, double *v) {
+  CM H = blk->H;
+  CM A = gram(a, H, noise), Hh = herm(a, H);
+  OhfCx rhs = mul_vec(a, Hh, blk->yc.re, blk->yc.im);
+  CM B = cm(a, nData, nData + 1);
+  for (int i = 0; i < nData; i++) { B.re[i * (nData + 1) + i] = 1; B.re[i * (nData + 1) + nData] = rhs.re[i]; B.im[i * (nData + 1) + nData] = rhs.im[i]; }
+  CM X = csolve(a, A, B);
+  for (int i = 0; i < nData; i++) {
+    double d = dmax(X.re[i * (nData + 1) + i], 1e-12), bias = clip(1 - noise * d, 1e-6, 1 - 1e-9);
+    xr[i] = X.re[i * (nData + 1) + nData] / bias; xi[i] = X.im[i * (nData + 1) + nData] / bias;
+    v[i] = dmax((1 - bias) / bias, 1e-6);
+  }
+}
+/* Wang-Poor soft-IC TV-MMSE pass for one block */
+static void tv_pass_ic(OhfArena *a, const TvBlk *blk, double noise, int nData, const double *smr, const double *smi,
+                       const double *sv, double *xr, double *xi, double *ov) {
+  CM H = blk->H;
+  int nY = H.r;
+  double *v = OA_NEW(a, double, nData);
+  for (int i = 0; i < nData; i++) v[i] = dmax(sv[i], 1e-5);
+  OhfCx hs = mul_vec(a, H, smr, smi);
+  CM Cy = cm(a, nY, nY);
+  for (int p = 0; p < nY; p++) for (int b = p; b < nY; b++) {
+    double sr = 0, si = 0;
+    for (int k = 0; k < nData; k++) {
+      double ar = H.re[p * nData + k], ai = H.im[p * nData + k], br = H.re[b * nData + k], bi = -H.im[b * nData + k];
+      sr += v[k] * (ar * br - ai * bi); si += v[k] * (ar * bi + ai * br);
+    }
+    Cy.re[p * nY + b] = sr; Cy.im[p * nY + b] = si; Cy.re[b * nY + p] = sr; Cy.im[b * nY + p] = -si;
+  }
+  for (int p = 0; p < nY; p++) Cy.re[p * nY + p] += noise;
+  CM B = cm(a, nY, nData + 1);
+  for (int p = 0; p < nY; p++) {
+    for (int k = 0; k < nData; k++) { B.re[p * (nData + 1) + k] = H.re[p * nData + k]; B.im[p * (nData + 1) + k] = H.im[p * nData + k]; }
+    B.re[p * (nData + 1) + nData] = blk->yc.re[p] - hs.re[p]; B.im[p * (nData + 1) + nData] = blk->yc.im[p] - hs.im[p];
+  }
+  CM X = csolve(a, Cy, B);
+  for (int k = 0; k < nData; k++) {
+    double beta = 0, nr = 0, ni = 0;
+    for (int p = 0; p < nY; p++) {
+      double hr = H.re[p * nData + k], hi = -H.im[p * nData + k];
+      double cr = X.re[p * (nData + 1) + k], ci = X.im[p * (nData + 1) + k];
+      beta += hr * cr - hi * ci;
+      double rr = X.re[p * (nData + 1) + nData], ri = X.im[p * (nData + 1) + nData];
+      nr += hr * rr - hi * ri; ni += hr * ri + hi * rr;
+    }
+    beta = dmax(beta, 1e-6);
+    xr[k] = smr[k] + nr / beta; xi[k] = smi[k] + ni / beta;
+    ov[k] = dmax(1 / beta - v[k], 1e-5);
+  }
+}
+
+typedef struct { OhfCx m; double *v; } SoftF;
+
+/* FFT-FDE pass over all blocks; soft = NULL for pass 0 */
+static void fde_pass(OhfArena *a, OhfCx rx, const UwEst *est, int nBlocks, int nData, int nUw, const SoftF *soft,
+                     OhfCx eq, double *ev) {
+  int nBlock = nData + nUw;
+  double noise = est->noise;
+  OhfCx W = ohf_cx(a, nBlock), X = ohf_cx(a, nBlock), R = ohf_cx(a, nBlock);
+  for (int k = 0; k < nBlocks; k++) {
+    OhfCx Y = ohf_fft(a, ohf_cx_view(rx, nUw + k * nBlock, nUw + (k + 1) * nBlock), false);
+    OhfCx H = est->Hb[k];
+    double alpha = 0, vbar = 1;
+    if (soft) {
+      double s = 0; for (int i = 0; i < nBlock; i++) s += soft->v[k * nBlock + i];
+      vbar = dmax(s / nBlock, 1e-4);
+    }
+    for (int i = 0; i < nBlock; i++) {
+      double a2 = H.re[i] * H.re[i] + H.im[i] * H.im[i], d = (soft ? vbar * a2 : a2) + noise;
+      W.re[i] = H.re[i] / d; W.im[i] = -H.im[i] / d;
+      alpha += W.re[i] * H.re[i] - W.im[i] * H.im[i];
+    }
+    alpha = dmax(alpha / nBlock, 1e-6);
+    OhfCx Rr = Y;
+    if (soft) {
+      OhfCx S = ohf_fft(a, ohf_cx_view(soft->m, k * nBlock, (k + 1) * nBlock), false);
+      for (int i = 0; i < nBlock; i++) {
+        R.re[i] = Y.re[i] - (H.re[i] * S.re[i] - H.im[i] * S.im[i]);
+        R.im[i] = Y.im[i] - (H.re[i] * S.im[i] + H.im[i] * S.re[i]);
+      }
+      Rr = R;
+    }
+    for (int i = 0; i < nBlock; i++) { X.re[i] = W.re[i] * Rr.re[i] - W.im[i] * Rr.im[i]; X.im[i] = W.re[i] * Rr.im[i] + W.im[i] * Rr.re[i]; }
+    OhfCx x = ohf_fft(a, X, true);
+    double pv = soft ? dmax(1 / alpha - vbar, 1e-5) : dmax((1 - alpha) / alpha, 1e-6);
+    for (int i = 0; i < nData; i++) {
+      double r = x.re[i] / alpha, im = x.im[i] / alpha;
+      if (soft) { r += soft->m.re[k * nBlock + i]; im += soft->m.im[k * nBlock + i]; }
+      eq.re[k * nData + i] = r; eq.im[k * nData + i] = im; ev[k * nData + i] = pv;
+    }
+  }
+}
+
+static double evm_db(OhfCx eq, const OhfConst *cst) {
+  int n = eq.n;
+  if (!n) return 0;
+  double e = 0;
+  for (int s = 0; s < n; s++) {
+    double yr = eq.re[s], yi = eq.im[s];
+    if (cst->pi2 && (s & 1)) { double t = yr; yr = yi; yi = -t; }
+    double best = INFINITY;
+    for (int k = 0; k < cst->order; k++) { double dr = yr - cst->re[k], di = yi - cst->im[k], d = dr * dr + di * di; if (d < best) best = d; }
+    e += best;
+  }
+  return 10 * log10(dmax(e / n, 1e-12));
+}
+
+typedef struct { double *llrs; OhfCx eq; double noise, snrDb, evmDb; } EqLlr;
+
+/* equalize_blocks_to_llrs (1 pass) */
+static EqLlr equalize_to_llrs(OhfArena *a, OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost,
+                              const char *constName, double llrClip) {
+  const OhfConst *cst = ohf_const(constName);
+  UwEst est = estimate_uw_cirs(a, rx, nBlocks, nData, nUw, lPre, lPost);
+  bool useTv = nData <= 32 || (est.coh <= 0.96 && est.snrDb >= 6);
+  OhfCx eq = ohf_cx(a, nBlocks * nData);
+  double *ev = OA_NEW(a, double, nBlocks * nData);
+  if (useTv) {
+    TvBlk *blks = build_tv_blocks(a, rx, &est, nBlocks, nData, nUw, lPre, lPost);
+    for (int k = 0; k < nBlocks; k++) tv_pass0(a, &blks[k], est.noise, nData, eq.re + k * nData, eq.im + k * nData, ev + k * nData);
+  } else fde_pass(a, rx, &est, nBlocks, nData, nUw, NULL, eq, ev);
+  EqLlr r;
+  r.llrs = OA_NEW(a, double, nBlocks * nData * cst->bps);
+  ohf_demap_llr(eq, 0, ev, cst, 0, llrClip, r.llrs);
+  r.eq = eq; r.noise = est.noise; r.snrDb = est.snrDb; r.evmDb = evm_db(eq, cst);
+  return r;
+}
+
+typedef struct { uint8_t *bits; OhfCx eq; bool allConv; double snrDb, evmDb; } EqDec;
+
+/* _equalize_and_decode_blocks: Turbo TV-MMSE / FDE + QC-LDPC */
+static EqDec equalize_and_decode(OhfArena *a, OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost,
+                                 const char *constName, const char *codeRate, int nCw, int tag, int turboPasses,
+                                 double llrClip, int maxIter) {
+  int nBlock = nData + nUw;
+  const OhfConst *cst = ohf_const(constName);
+  const OhfLdpc *ldpc = ohf_ldpc(codeRate);
+  UwEst est = estimate_uw_cirs(a, rx, nBlocks, nData, nUw, lPre, lPost);
+  int total = nCw * ldpc->N;
+  const OhfIlv *il = ohf_interleaver(total, tag);
+  int m = cst->bps, slotBits = nBlocks * nData * m;
+  bool useTv = nData <= 32 || (est.coh <= 0.96 && est.snrDb >= 6);
+  int iters = imax(25, maxIter ? maxIter : 15);
+  OhfCx eq = ohf_cx(a, nBlocks * nData);
+  double *ev = OA_NEW(a, double, nBlocks * nData);
+  uint8_t *info = OA_NEW(a, uint8_t, nCw * ldpc->K);
+  bool *conv = OA_NEW(a, bool, nCw);
+  TvBlk *blks = useTv ? build_tv_blocks(a, rx, &est, nBlocks, nData, nUw, lPre, lPost) : NULL;
+  OhfCx softTvM = { 0 }; double *softTvV = NULL;
+  SoftF softF = { { 0 }, NULL };
+  bool haveSoftF = false;
+  int passes = imax(1, turboPasses);
+  double *llrAll = OA_NEW(a, double, slotBits), *ext = OA_NEW(a, double, total), *l = OA_NEW(a, double, ldpc->N);
+  uint8_t *coded = OA_NEW(a, uint8_t, ldpc->N);
+  double *extc = OA_NEW(a, double, ldpc->N);
+  for (int p = 0; p < passes; p++) {
+    if (useTv) {
+      for (int k = 0; k < nBlocks; k++) {
+        if (p == 0) tv_pass0(a, &blks[k], est.noise, nData, eq.re + k * nData, eq.im + k * nData, ev + k * nData);
+        else tv_pass_ic(a, &blks[k], est.noise, nData, softTvM.re + k * nData, softTvM.im + k * nData, softTvV + k * nData,
+                        eq.re + k * nData, eq.im + k * nData, ev + k * nData);
+      }
+    } else fde_pass(a, rx, &est, nBlocks, nData, nUw, (p == 0 || !haveSoftF) ? NULL : &softF, eq, ev);
+    ohf_demap_llr(eq, 0, ev, cst, 0, llrClip, llrAll);
+    bool all = true;
+    for (int c = 0; c < nCw; c++) {
+      for (int i = 0; i < ldpc->N; i++) l[i] = llrAll[il->inv[c * ldpc->N + i]];
+      conv[c] = ohf_ldpc_decode(ldpc, l, iters, 0.75, llrClip, coded, extc);
+      memcpy(info + c * ldpc->K, coded, ldpc->K);
+      memcpy(ext + c * ldpc->N, extc, sizeof(double) * ldpc->N);
+      if (!conv[c]) all = false;
+    }
+    if (all || p == passes - 1) break;
+    double *extFull = OA_NEW(a, double, slotBits);
+    for (int i = 0; i < total; i++) extFull[i] = 0.85 * ext[il->perm[i]];
+    int nsym = slotBits / m;
+    OhfCx ssm = ohf_cx(a, nsym);
+    double *ssv = OA_NEW(a, double, nsym);
+    ohf_soft_symbols(extFull, slotBits, cst, 0, ssm, ssv);
+    if (useTv) { softTvM = ssm; softTvV = ssv; }
+    else {
+      OhfCx sm = ohf_cx(a, nBlocks * nBlock);
+      double *sv = OA_NEW(a, double, nBlocks * nBlock);
+      OhfCx uw = ohf_zadoff_chu(nUw, OHF_ZC_ROOT);
+      for (int k = 0; k < nBlocks; k++) {
+        for (int i = 0; i < nData; i++) { sm.re[k * nBlock + i] = ssm.re[k * nData + i]; sm.im[k * nBlock + i] = ssm.im[k * nData + i]; sv[k * nBlock + i] = ssv[k * nData + i]; }
+        for (int i = 0; i < nUw; i++) { sm.re[k * nBlock + nData + i] = uw.re[i]; sm.im[k * nBlock + nData + i] = uw.im[i]; }
+      }
+      softF.m = sm; softF.v = sv; haveSoftF = true;
+    }
+  }
+  EqDec r;
+  r.bits = info; r.eq = eq; r.snrDb = est.snrDb; r.evmDb = evm_db(eq, cst);
+  r.allConv = true;
+  for (int c = 0; c < nCw; c++) if (!conv[c]) r.allConv = false;
+  return r;
+}
+
+/* ── channel metrics + hum ─────────────────────────────────────────────── */
+static void channel_metrics(OhfArena *a, OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost, int baud,
+                            double *tauMs, double *cohOut) {
+  int nBlock = nData + nUw;
+  *tauMs = 0; *cohOut = 0;
+  if (nBlocks < 1 || rx.n < nUw + nBlocks * nBlock) return;
+  UwModel *m = uw_model(nUw, lPre, lPost);
+  CM pls = uw_pinv(a, m, 1e-4);
+  OhfCx *hs = OA_NEW(a, OhfCx, nBlocks + 1);
+  double *res = OA_NEW(a, double, nBlocks + 1);
+  for (int k = 0; k <= nBlocks; k++) {
+    OhfCx y = uw_obs(rx, k, nBlock, m), h = mul_vec(a, pls, y.re, y.im);
+    hs[k] = h; res[k] = resid_power(a, m, y, h) / imax(m->nObs - m->nTaps, 1);
+  }
+  double noise = dmax(median(res, nBlocks + 1), 1e-8);
+  double coh = nBlocks >= 2 ? clip(coherence(hs, nBlocks + 1), 0, 1) : 1;
+  double *pdp = OA_NEW(a, double, m->nTaps);
+  for (int k = 0; k <= nBlocks; k++) for (int t = 0; t < m->nTaps; t++) pdp[t] += (hs[k].re[t] * hs[k].re[t] + hs[k].im[t] * hs[k].im[t]) / (nBlocks + 1);
+  double pmax = 0;
+  for (int t = 0; t < m->nTaps; t++) if (pdp[t] > pmax) pmax = pdp[t];
+  double th = dmax(0.05 * pmax, 3 * noise / imax(m->nObs, 1));
+  double ps = 0, mu = 0;
+  for (int t = 0; t < m->nTaps; t++) if (pdp[t] >= th) { ps += pdp[t]; mu += pdp[t] * ((double)(t - lPre) / baud * 1000); }
+  *cohOut = coh;
+  if (ps <= 1e-12) return;
+  mu /= ps;
+  double vr = 0;
+  for (int t = 0; t < m->nTaps; t++) if (pdp[t] >= th) { double d = (double)(t - lPre) / baud * 1000 - mu; vr += pdp[t] * d * d; }
+  *tauMs = sqrt(dmax(vr / ps, 0));
+}
+
+/* least squares via normal equations */
+static OhfCx lstsq(OhfArena *a, const OhfCx *cols, int n, OhfCx y) {
+  int N = y.n;
+  CM A = cm(a, n, n), b = cm(a, n, 1);
+  for (int i = 0; i < n; i++) {
+    for (int j = 0; j < n; j++) {
+      double sr = 0, si = 0;
+      for (int k = 0; k < N; k++) { double ar = cols[i].re[k], ai = -cols[i].im[k], br = cols[j].re[k], bi = cols[j].im[k]; sr += ar * br - ai * bi; si += ar * bi + ai * br; }
+      A.re[i * n + j] = sr; A.im[i * n + j] = si;
+    }
+    double sr = 0, si = 0;
+    for (int k = 0; k < N; k++) { double ar = cols[i].re[k], ai = -cols[i].im[k]; sr += ar * y.re[k] - ai * y.im[k]; si += ar * y.im[k] + ai * y.re[k]; }
+    b.re[i] = sr; b.im[i] = si;
+    A.re[i * n + i] += 1e-12;
+  }
+  CM x = csolve(a, A, b);
+  OhfCx r = { x.re, x.im, n };
+  return r;
+}
+
+/* _cancel_uw_mains_hum */
+static OhfCx cancel_hum(OhfArena *a, OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost, int baud,
+                        double *f0Out, double *gainOut) {
+  int nBlock = nData + nUw;
+  *f0Out = 0; *gainOut = 0;
+  if (nBlocks < 4 || rx.n < nUw + nBlocks * nBlock) return rx;
+  UwModel *m = uw_model(nUw, lPre, lPost);
+  CM pls = uw_pinv(a, m, 1e-4);
+  int nObs = m->nObs, K = nBlocks + 1, N = K * nObs;
+  OhfCx *hs = OA_NEW(a, OhfCx, K);
+  OhfCx y = ohf_cx(a, N);
+  double *t = OA_NEW(a, double, N);
+  for (int k = 0; k < K; k++) {
+    OhfCx o = uw_obs(rx, k, nBlock, m);
+    hs[k] = mul_vec(a, pls, o.re, o.im);
+    for (int i = 0; i < nObs; i++) { y.re[k * nObs + i] = o.re[i]; y.im[k * nObs + i] = o.im[i]; t[k * nObs + i] = (double)(k * nBlock + m->nStart + i) / baud; }
+  }
+  if (coherence(hs, K) < 0.94) return rx;
+  OhfCx hMean = ohf_cx(a, m->nTaps);
+  for (int k = 0; k < K; k++) for (int q = 0; q < m->nTaps; q++) { hMean.re[q] += hs[k].re[q] / K; hMean.im[q] += hs[k].im[q] / K; }
+#define TILE(h, o) do { OhfCx u_ = mul_vec(a, m->U, (h).re, (h).im); o = ohf_cx(a, N); \
+    for (int k_ = 0; k_ < K; k_++) { memcpy(o.re + k_ * nObs, u_.re, sizeof(double) * nObs); memcpy(o.im + k_ * nObs, u_.im, sizeof(double) * nObs); } } while (0)
+  OhfCx yhat;
+  TILE(hMean, yhat);
+  OhfCx r0 = ohf_cx(a, N);
+  double yn = 0;
+  for (int i = 0; i < N; i++) { r0.re[i] = y.re[i] - yhat.re[i]; r0.im[i] = y.im[i] - yhat.im[i]; yn += yhat.re[i] * yhat.re[i] + yhat.im[i] * yhat.im[i]; }
+  yn = dmax(yn, 1e-12);
+  double bestF = 60, bestS = -1;
+  static const double fns[2] = { 60, 50 };
+  for (int fi = 0; fi < 2; fi++) {
+    double fn = fns[fi];
+    if (2 * (fn + 0.4) >= 0.45 * baud) continue;
+    for (int s = 0; s < 33; s++) {
+      double f0 = fn - 0.4 + 0.8 * s / 32;
+      double pr = 0, pi = 0, mr = 0, mi = 0;
+      for (int i = 0; i < N; i++) {
+        double an = TWO_PI * 2 * f0 * t[i], c = cos(an), sn = sin(an);
+        double epr = yhat.re[i] * c - yhat.im[i] * sn, epi = yhat.re[i] * sn + yhat.im[i] * c;
+        double emr = yhat.re[i] * c + yhat.im[i] * sn, emi = -yhat.re[i] * sn + yhat.im[i] * c;
+        pr += epr * r0.re[i] + epi * r0.im[i]; pi += epr * r0.im[i] - epi * r0.re[i];
+        mr += emr * r0.re[i] + emi * r0.im[i]; mi += emr * r0.im[i] - emi * r0.re[i];
+      }
+      double sc = (pr * pr + pi * pi + mr * mr + mi * mi) / yn;
+      if (sc > bestS) { bestS = sc; bestF = f0; }
+    }
+  }
+  if (bestS < 0) return rx;
+  double harm[8]; int nH = 0;
+  static const int hk[8] = { -4, -3, -2, -1, 1, 2, 3, 4 };
+  for (int i = 0; i < 8; i++) { double f = hk[i] * bestF; if (fabs(f) < 0.45 * baud) harm[nH++] = f; }
+  if (!nH || N < 4 * (m->nTaps + nH)) return rx;
+  OhfCx g = ohf_cx(a, N);
+  for (int i = 0; i < N; i++) g.re[i] = 1;
+  OhfCx c = ohf_cx(a, nH);
+  OhfCx *cols = OA_NEW(a, OhfCx, nH);
+  for (int it = 0; it < 3; it++) {
+    OhfCx avg = ohf_cx(a, nObs);
+    for (int i = 0; i < N; i++) {
+      double d = g.re[i] * g.re[i] + g.im[i] * g.im[i];
+      double qr = (y.re[i] * g.re[i] + y.im[i] * g.im[i]) / d, qi = (y.im[i] * g.re[i] - y.re[i] * g.im[i]) / d;
+      avg.re[i % nObs] += qr / K; avg.im[i % nObs] += qi / K;
+    }
+    OhfCx hm = mul_vec(a, pls, avg.re, avg.im);
+    TILE(hm, yhat);
+    OhfCx rn = ohf_cx(a, N);
+    for (int i = 0; i < N; i++) { rn.re[i] = y.re[i] - yhat.re[i]; rn.im[i] = y.im[i] - yhat.im[i]; }
+    for (int h = 0; h < nH; h++) {
+      OhfCx col = ohf_cx(a, N);
+      for (int i = 0; i < N; i++) { double an = TWO_PI * harm[h] * t[i], cc = cos(an), ss = sin(an); col.re[i] = yhat.re[i] * cc - yhat.im[i] * ss; col.im[i] = yhat.re[i] * ss + yhat.im[i] * cc; }
+      cols[h] = col;
+    }
+    c = lstsq(a, cols, nH, rn);
+    g = ohf_cx(a, N);
+    for (int i = 0; i < N; i++) g.re[i] = 1;
+    for (int h = 0; h < nH; h++) for (int i = 0; i < N; i++) { double an = TWO_PI * harm[h] * t[i], cc = cos(an), ss = sin(an); g.re[i] += c.re[h] * cc - c.im[h] * ss; g.im[i] += c.re[h] * ss + c.im[h] * cc; }
+  }
+#undef TILE
+  double pb = 0, pa = 0, maxMod = 0;
+  for (int i = 0; i < N; i++) {
+    pb += r0.re[i] * r0.re[i] + r0.im[i] * r0.im[i];
+    double er = y.re[i] - (g.re[i] * yhat.re[i] - g.im[i] * yhat.im[i]), ei = y.im[i] - (g.re[i] * yhat.im[i] + g.im[i] * yhat.re[i]);
+    pa += er * er + ei * ei;
+    maxMod = dmax(maxMod, hypot(g.re[i] - 1, g.im[i]));
+  }
+  double f = ((pb - pa) / nH) / dmax(pa / imax(N - m->nTaps - nH, 1), 1e-12);
+  double gainDb = 10 * log10(dmax(pb, 1e-12) / dmax(pa, 1e-12));
+  if (f < 8 || gainDb < 0.8 || maxMod > 0.35) return rx;
+  OhfCx out = ohf_cx(a, rx.n);
+  for (int i = 0; i < rx.n; i++) {
+    double gr = 1, gi = 0, tt = (double)i / baud;
+    for (int h = 0; h < nH; h++) { double an = TWO_PI * harm[h] * tt, cc = cos(an), ss = sin(an); gr += c.re[h] * cc - c.im[h] * ss; gi += c.re[h] * ss + c.im[h] * cc; }
+    double d = gr * gr + gi * gi;
+    out.re[i] = (rx.re[i] * gr + rx.im[i] * gi) / d; out.im[i] = (rx.im[i] * gr - rx.re[i] * gi) / d;
+  }
+  *f0Out = bestF; *gainOut = gainDb;
+  return out;
+}
+
+/* ── QRN blanker (sim/open_hf_sim/blanker.py) ───────────────────────────── */
+#define BLANKER_SIGMA 4.5
+#define BLANKER_LLR_CLIP 20
+#define BLANKER_KURT 2.5
+static double blanker(OhfCx x, int a0, int b0) {
+  int n = b0 - a0;
+  if (n <= 0) return 0;
+  double m2 = 0, m4 = 0;
+  for (int i = a0; i < b0; i++) { double p = x.re[i] * x.re[i] + x.im[i] * x.im[i]; m2 += p; m4 += p * p; }
+  m2 /= n; m4 /= n;
+  if (m2 <= 1e-18 || (m4 / (m2 * m2)) - 2 < BLANKER_KURT) return 0;
+  double *mags = malloc(sizeof(double) * n);
+  if (!mags) abort();
+  for (int i = 0; i < n; i++) mags[i] = hypot(x.re[a0 + i], x.im[a0 + i]);
+  double th = BLANKER_SIGMA * dmax(median(mags, n) / 0.8325546111576977, 1e-12);
+  int cnt = 0;
+  for (int i = 0; i < n; i++) if (mags[i] > th) { double s = th / mags[i]; x.re[a0 + i] *= s; x.im[a0 + i] *= s; cnt++; }
+  free(mags);
+  return (double)cnt / n;
+}
+
+/* ── preamble acquisition (sync.acquire_preamble) ───────────────────────── */
+typedef struct { OhfCx p; double e; } Pre2x;
+static Pre2x pre2x_cache[2];
+static bool pre2x_ok[2];
+static Pre2x preamble2x(bool narrow) {
+  pthread_mutex_lock(&dmu);
+  int k = narrow ? 1 : 0;
+  if (!pre2x_ok[k]) {
+    OhfArena *a = ohf_arena_new();
+    OhfCx sym = ohf_preamble(narrow), up = ohf_rrc_upsample(a, sym, 2, narrow ? 0.18 : 0.15, 12);
+    int trim = 24, n = up.n - 2 * trim;
+    OhfCx p = { malloc(sizeof(double) * n), malloc(sizeof(double) * n), n };
+    if (!p.re || !p.im) abort();
+    memcpy(p.re, up.re + trim, sizeof(double) * n); memcpy(p.im, up.im + trim, sizeof(double) * n);
+    double e = 0; for (int i = 0; i < n; i++) e += p.re[i] * p.re[i] + p.im[i] * p.im[i];
+    pre2x_cache[k].p = p; pre2x_cache[k].e = e; pre2x_ok[k] = true;
+    ohf_arena_free(a);
+  }
+  Pre2x r = pre2x_cache[k];
+  pthread_mutex_unlock(&dmu);
+  return r;
+}
+typedef struct LpfNode { struct LpfNode *next; double cut, beta; int nTaps; double *h; double enbw; } LpfNode;
+static LpfNode *lpf_list;
+static const LpfNode *decim_lpf(double cut, int nTaps, double beta) {
+  pthread_mutex_lock(&dmu);
+  for (LpfNode *l = lpf_list; l; l = l->next)
+    if (l->cut == cut && l->nTaps == nTaps && l->beta == beta) { pthread_mutex_unlock(&dmu); return l; }
+  LpfNode *l = calloc(1, sizeof(LpfNode));
+  if (!l) abort();
+  l->cut = cut; l->nTaps = nTaps; l->beta = beta;
+  l->h = calloc(nTaps, sizeof(double));
+  ohf_kaiser_lpf(cut, nTaps, beta, l->h);
+  double s2 = 0, s = 0; for (int i = 0; i < nTaps; i++) { s2 += l->h[i] * l->h[i]; s += l->h[i]; }
+  l->enbw = s2 / dmax(s * s, 1e-18);
+  l->next = lpf_list; lpf_list = l;
+  pthread_mutex_unlock(&dmu);
+  return l;
+}
+
+static void vdot(OhfCx a, int aOff, OhfCx b, int bOff, int n, double *outr, double *outi) {
+  double sr = 0, si = 0;
+  for (int i = 0; i < n; i++) { double ar = a.re[aOff + i], ai = a.im[aOff + i], br = b.re[bOff + i], bi = b.im[bOff + i]; sr += ar * br + ai * bi; si += ar * bi - ai * br; }
+  *outr = sr; *outi = si;
+}
+
+/* prod[k] = conj(PF[(k - b) mod n]) * RX[k] */
+static void shift_mul(OhfCx PF, OhfCx RX, int b, OhfCx prod) {
+  int n = RX.n;
+  const double *pr = PF.re, *pi = PF.im, *xr = RX.re, *xi = RX.im;
+  double *orr = prod.re, *oi = prod.im;
+  int sh = ((b % n) + n) % n;
+  for (int k = 0; k < n; k++) {
+    int j = k >= sh ? k - sh : k - sh + n;
+    double a = pr[j], c = -pi[j];
+    orr[k] = a * xr[k] - c * xi[k]; oi[k] = a * xi[k] + c * xr[k];
+  }
+}
+
+#define ACQ_COARSE 3
+static double sinc_sq(double x) { if (fabs(x) < 1e-9) return 1; double v = sin(M_PI * x) / (M_PI * x); return v * v; }
+
+typedef struct { OhfCx F; int off; double *inv; } Tpl;
+typedef struct { double z; int idx; double cfo; } BankRes;
+
+typedef struct {
+  OhfCx RX, prod; const Tpl *tpls; int ntpl, valid, maxBins, stepBins;
+  double *zsum; uint8_t *done;
+  double bestZ, bestB; int bestIdx;
+} Bank;
+
+static double bank_eval(Bank *B, int m) {
+  B->done[m] = 1;
+  int b = -B->maxBins + m * B->stepBins;
+  if (B->ntpl == 1) {
+    const Tpl *t = &B->tpls[0];
+    shift_mul(t->F, B->RX, b, B->prod); ohf_fft_pow2(B->prod.re, B->prod.im, B->prod.n, true);
+    double mz = -1; int mi = 0;
+    for (int i = 0; i < B->valid; i++) { double z = (B->prod.re[i] * B->prod.re[i] + B->prod.im[i] * B->prod.im[i]) * t->inv[i]; if (z > mz) { mz = z; mi = i; } }
+    if (mz > B->bestZ) { B->bestZ = mz; B->bestIdx = mi; B->bestB = b; }
+    return mz;
+  }
+  memset(B->zsum, 0, sizeof(double) * B->valid);
+  for (int q = 0; q < B->ntpl; q++) {
+    const Tpl *t = &B->tpls[q];
+    shift_mul(t->F, B->RX, b, B->prod); ohf_fft_pow2(B->prod.re, B->prod.im, B->prod.n, true);
+    int off = t->off;
+    for (int i = 0; i < B->valid; i++) { int a = off + i; B->zsum[i] += (B->prod.re[a] * B->prod.re[a] + B->prod.im[a] * B->prod.im[a]) * t->inv[i]; }
+  }
+  double mz = -1; int mi = 0;
+  for (int i = 0; i < B->valid; i++) if (B->zsum[i] > mz) { mz = B->zsum[i]; mi = i; }
+  if (mz > B->bestZ) { B->bestZ = mz; B->bestIdx = mi; B->bestB = b; }
+  return mz;
+}
+
+static BankRes cfo_bank(OhfArena *a, OhfCx RX, const Tpl *tpls, int ntpl, int valid, int maxBins, int stepBins,
+                        double df, double tCoh, double thresholdZ, int k, OhfCx prod) {
+  int M = (int)floor(2.0 * maxBins / stepBins) + 1;
+  Bank B = { RX, prod, tpls, ntpl, valid, maxBins, stepBins, OA_NEW(a, double, valid), OA_NEW(a, uint8_t, M), -1, 0, 0 };
+  double u = stepBins * df * tCoh;
+  double pre = k > 1 ? thresholdZ * 0.75 * sinc_sq(k * u / 2) / sinc_sq(u / 2) : -1;
+  if (k <= 1) for (int m = 0; m < M; m++) bank_eval(&B, m);
+  else {
+    int *hot = OA_NEW(a, int, M + 1), nhot = 0;
+    for (int m = 0; m < M; m += k) if (bank_eval(&B, m) >= pre) hot[nhot++] = m;
+    if ((M - 1) % k && bank_eval(&B, M - 1) >= pre) hot[nhot++] = M - 1;
+    for (int h = 0; h < nhot; h++) {
+      int m = hot[h];
+      for (int j = imax(0, m - k + 1); j <= imin(M - 1, m + k - 1); j++) if (!B.done[j]) bank_eval(&B, j);
+    }
+  }
+  BankRes r = { B.bestZ, B.bestIdx, B.bestB * df };
+  return r;
+}
+
+OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo, double thresholdZ) {
+  if (maxCfo <= 0) maxCfo = 250;
+  if (thresholdZ <= 0) thresholdZ = 19.5;
+  int baud = narrow ? 400 : 2400;
+  double alpha = narrow ? 0.18 : 0.15;
+  int sps = (int)ohf_jsround(FS / baud);
+  OhfCx preSym = ohf_preamble(narrow);
+  int nPre = preSym.n;
+  int decim = sps >> 1;
+  double fs2x = FS / decim;
+  Pre2x P2 = preamble2x(narrow);
+  OhfCx pre2x = P2.p;
+  double ePre = P2.e;
+  int L = pre2x.n;
+  int nIn = sig.n, n2x = nIn / decim;
+  OhfSync fail = { false, narrow, false, 0, thresholdZ, 0, 0, 0 };
+  if (n2x < L + 4) return fail;
+  double bwKeep = dmin((narrow ? 0.41 : 0.45) * fs2x, (narrow ? 0.55 : 0.60) * baud + maxCfo + (narrow ? 0 : 150));
+  int nTapsLp = narrow ? 513 : 65;
+  double betaLp = narrow ? 9 : 8;
+  const LpfNode *lp = decim_lpf(ohf_jsround(bwKeep / FS * 1e6) / 1e6, nTapsLp, betaLp);
+  OhfCx lpOut = conv_same_real(a, sig, lp->h, nTapsLp, 1);
+  OhfCx rx2 = ohf_cx(a, n2x);
+  for (int i = 0; i < n2x; i++) { rx2.re[i] = lpOut.re[i * decim]; rx2.im[i] = lpOut.im[i * decim]; }
+  double *csum = OA_NEW(a, double, n2x + 1);
+  double mp2 = 0;
+  for (int i = 0; i < n2x; i++) { double p = rx2.re[i] * rx2.re[i] + rx2.im[i] * rx2.im[i]; csum[i + 1] = csum[i] + p; mp2 += p; }
+  mp2 /= n2x;
+  double inPwr = 0; for (int i = 0; i < nIn; i++) inPwr += sig.re[i] * sig.re[i] + sig.im[i] * sig.im[i]; inPwr /= nIn;
+  int valid = n2x - L + 1;
+  double eFloor = dmax(dmax(1e-12, 1e-6 * mp2 * L), 1e-4 * inPwr * L);
+  double enbwHz = FS * lp->enbw, norm = (enbwHz / fs2x) * L / dmax(ePre, 1e-18);
+  double *invE = OA_NEW(a, double, valid);
+  for (int i = 0; i < valid; i++) invE[i] = norm / dmax(csum[L + i] - csum[i], eFloor);
+  int nFft = next_pow2(n2x + L);
+  double df = fs2x / nFft, tPre = (double)nPre / baud;
+  double stepHz = dmax(df, dmin(3.5, 0.35 / tPre));
+  int stepBins = imax(1, (int)ohf_jsround(stepHz / df)), maxBins = (int)ceil(maxCfo / df);
+  OhfCx RX = ohf_cx(a, nFft);
+  memcpy(RX.re, rx2.re, sizeof(double) * n2x); memcpy(RX.im, rx2.im, sizeof(double) * n2x);
+  ohf_fft_pow2(RX.re, RX.im, nFft, false);
+  OhfCx PF = ohf_cx(a, nFft);
+  memcpy(PF.re, pre2x.re, sizeof(double) * L); memcpy(PF.im, pre2x.im, sizeof(double) * L);
+  ohf_fft_pow2(PF.re, PF.im, nFft, false);
+  OhfCx prod = ohf_cx(a, nFft);
+  int k = ACQ_COARSE;
+  Tpl t0 = { PF, 0, invE };
+  BankRes full = cfo_bank(a, RX, &t0, 1, valid, maxBins, stepBins, df, L / fs2x, thresholdZ, k, prod);
+  double bestZ = full.z, bestCfo = full.cfo;
+  int bestIdx = full.idx;
+  bool useSeg = false;
+  int nSegs = 4, segLen = L / nSegs;
+  double segThr = thresholdZ + 20.5;
+  if (bestZ < thresholdZ && narrow && segLen >= 16) {
+    double tSeg = (segLen / 2.0) / baud, stepS = dmax(df, dmin(3.5, 0.35 / tSeg));
+    int stepBinsS = imax(1, (int)ohf_jsround(stepS / df));
+    Tpl tpls[4];
+    double normS = (enbwHz / fs2x) * segLen;
+    for (int s = 0; s < nSegs; s++) {
+      OhfCx f = ohf_cx(a, nFft);
+      double e = 0;
+      for (int i = 0; i < segLen; i++) { f.re[i] = pre2x.re[s * segLen + i]; f.im[i] = pre2x.im[s * segLen + i]; e += f.re[i] * f.re[i] + f.im[i] * f.im[i]; }
+      ohf_fft_pow2(f.re, f.im, nFft, false);
+      e = dmax(e, 1e-18);
+      double *inv = OA_NEW(a, double, valid);
+      for (int i = 0; i < valid; i++) inv[i] = normS / (dmax(csum[(s + 1) * segLen + i] - csum[s * segLen + i], eFloor / nSegs) * e);
+      tpls[s].F = f; tpls[s].off = s * segLen; tpls[s].inv = inv;
+    }
+    BankRes sg = cfo_bank(a, RX, tpls, 4, valid, maxBins, stepBinsS, df, segLen / fs2x, segThr, k, prod);
+    if (sg.z >= segThr) { bestZ = sg.z; bestIdx = sg.idx; bestCfo = sg.cfo; stepHz = stepS; useSeg = true; }
+  }
+  if (!useSeg && bestZ < thresholdZ) {
+    fail.metricZ = bestZ; fail.cfoHz = bestCfo; fail.startSample = (double)bestIdx * decim;
+    fail.payloadStart = (double)bestIdx * decim + (double)nPre * sps;
+    return fail;
+  }
+  /* fine CFO on the 2x segment */
+  OhfCx seg = ohf_cx_slice(a, rx2, bestIdx, bestIdx + L);
+  double scores[17], grid[17];
+  for (int f = 0; f < 17; f++) {
+    grid[f] = bestCfo - 1.5 * stepHz + 3 * stepHz * f / 16;
+    OhfCx d = rotate(a, seg, grid[f], fs2x);
+    if (useSeg) {
+      double s = 0;
+      for (int q = 0; q < nSegs; q++) { double x, y; vdot(pre2x, q * segLen, d, q * segLen, segLen, &x, &y); s += x * x + y * y; }
+      scores[f] = s;
+    } else { double x, y; vdot(pre2x, 0, d, 0, L, &x, &y); scores[f] = x * x + y * y; }
+  }
+  int fb = 0; for (int f = 1; f < 17; f++) if (scores[f] > scores[fb]) fb = f;
+  double cfo = grid[fb];
+  if (fb > 0 && fb < 16) cfo += parabolic(scores[fb - 1], scores[fb], scores[fb + 1]) * (grid[1] - grid[0]);
+  /* full-rate timing + earliest path */
+  int coarse = bestIdx * decim, rad = imax(24, 14 * sps);
+  int lo = imax(0, coarse - rad), hi = imin(nIn, coarse + (nPre + 16) * sps + rad);
+  OhfCx loc = rotate(a, ohf_cx_view(sig, lo, hi), cfo, FS);
+  int nrrc;
+  const double *rrc = ohf_rrc_taps(sps, alpha, 24, &nrrc);
+  OhfCx mf = conv_same_real(a, loc, rrc, nrrc, 1 / sqrt((double)sps));
+  int nValid = mf.n - (nPre - 1) * sps;
+  double start;
+  if (nValid <= 4) start = coarse;
+  else {
+    double *mag2 = OA_NEW(a, double, nValid);
+    int segSyms = useSeg ? nPre / nSegs : nPre;
+    for (int s = 0; s < (useSeg ? nSegs : 1); s++) {
+      int so = s * segSyms;
+      for (int i = 0; i < nValid; i++) {
+        double cr = 0, ci = 0;
+        for (int j = 0; j < segSyms; j++) {
+          int q = i + (so + j) * sps;
+          if (q >= mf.n) break;
+          double pr = preSym.re[so + j], pi = preSym.im[so + j];
+          cr += pr * mf.re[q] + pi * mf.im[q]; ci += pr * mf.im[q] - pi * mf.re[q];
+        }
+        mag2[i] += cr * cr + ci * ci;
+      }
+    }
+    int pk = 0; for (int i = 1; i < nValid; i++) if (mag2[i] > mag2[pk]) pk = i;
+    double vmax = mag2[pk];
+    int er = (narrow ? 4 : 12) * sps, chosen = pk;
+    for (int i = imax(1, pk - er); i <= pk; i++) {
+      if (mag2[i] >= 0.22 * vmax && mag2[i] >= mag2[i - 1] && mag2[i] >= mag2[imin(i + 1, nValid - 1)]) { chosen = i; break; }
+    }
+    double frac = 0;
+    if (chosen > 0 && chosen < nValid - 1) frac = parabolic(sqrt(mag2[chosen - 1]), sqrt(mag2[chosen]), sqrt(mag2[chosen + 1]));
+    start = lo + chosen + frac;
+  }
+  OhfSync r = { true, narrow, useSeg, bestZ, thresholdZ, cfo, start, start + (double)nPre * sps };
+  return r;
+}
+
+/* ── UW refinement / tracking (sync.py) ─────────────────────────────────── */
+static double uw_fit_residual(OhfArena *a, LazyMF *mf, double start, int nBlocks, int nData, int nUw, int sps, int lPre, int lPost) {
+  UwModel *m = uw_model(nUw, lPre, lPost);
+  CM pls = uw_pinv(a, m, 0);
+  double tot = 0;
+  OhfCx y = ohf_cx(a, m->nObs);
+  for (int k = 0; k <= nBlocks; k++) {
+    long long base = (long long)ohf_jsround(start) + (long long)(k * (nData + nUw) + m->nStart) * sps;
+    for (int i = 0; i < m->nObs; i++) { int q = mf_at(mf, base + (long long)i * sps); y.re[i] = mf->re[q]; y.im[i] = mf->im[q]; }
+    OhfCx h = mul_vec(a, pls, y.re, y.im);
+    tot += resid_power(a, m, y, h);
+  }
+  return tot;
+}
+
+static double refine_earliest_path(OhfArena *a, LazyMF *mf, double payStart, int nBlocks, int nData, int nUw, int sps, int lPre, int lPost) {
+  int nBlock = nData + nUw, nUws = nBlocks + 1;
+  if (nUws < 2) return payStart;
+  OhfCx uw = ohf_zadoff_chu(nUw, OHF_ZC_ROOT);
+  int maxSh = imax(3, imin(12, lPost));
+  int nsh = maxSh + 3, shifts[32];
+  for (int s = -maxSh, i = 0; s < 3; s++, i++) shifts[i] = s;
+  double pdp[32];
+  for (int is = 0; is < nsh; is++) {
+    int sh = shifts[is];
+    double acc = 0; int cnt = 0;
+    for (int k = 0; k < nUws; k++) {
+      long long base = (long long)ohf_jsround(payStart + (double)(k * nBlock + sh) * sps);
+      if (base < 0 || base + (long long)(nUw - 1) * sps >= mf->n) continue;
+      double x, y; mf_vdot_uw(mf, uw, base, sps, &x, &y);
+      acc += x * x + y * y; cnt++;
+    }
+    pdp[is] = acc / imax(cnt, 1);
+  }
+  double pk = 0; for (int i = 0; i < nsh; i++) if (pdp[i] > pk) pk = pdp[i];
+  if (pk <= 1e-12) return payStart;
+  double th = dmax(0.15 * pk, 6 * median(pdp, nsh));
+  int chosen = 0;
+  for (int is = 0; is < nsh; is++) {
+    if (pdp[is] >= th && (is == 0 || pdp[is] >= pdp[is - 1]) && (is == nsh - 1 || pdp[is] >= pdp[is + 1])) { chosen = shifts[is]; break; }
+  }
+  if (chosen < -(lPre - 1) || chosen > 1) {
+    double sh = payStart + (double)chosen * sps;
+    if (uw_fit_residual(a, mf, sh, nBlocks, nData, nUw, sps, lPre, lPost) < uw_fit_residual(a, mf, payStart, nBlocks, nData, nUw, sps, lPre, lPost)) return sh;
+  }
+  return payStart;
+}
+
+typedef struct { double fineCfoHz, sroPpm, coherence; } Track;
+static Track track_cfo_sro(OhfArena *a, LazyMF *mf, double payStart, int nTotBlocks, int nData, int nUw, int baud) {
+  int sps = (int)ohf_jsround(FS / baud), nBlock = nData + nUw, nUws = nTotBlocks + 1;
+  OhfCx uw = ohf_zadoff_chu(nUw, OHF_ZC_ROOT);
+  int sh = imax(6, (int)ohf_jsround(1.5 * sps));
+  double *peaks = OA_NEW(a, double, nUws), *cr = OA_NEW(a, double, nUws), *ci = OA_NEW(a, double, nUws), *wts = OA_NEW(a, double, nUws);
+  double *mags = OA_NEW(a, double, 2 * sh + 1);
+  for (int k = 0; k < nUws; k++) {
+    double nomd = ohf_jsround(payStart + (double)k * nBlock * sps);
+    long long nom = (long long)nomd;
+    double bm = -1, bcr = 0, bci = 0;
+    int bi = 0;
+    memset(mags, 0, sizeof(double) * (2 * sh + 1));
+    for (int i = 0; i <= 2 * sh; i++) {
+      long long idx = nom + i - sh;
+      if (idx < 0 || idx + (long long)(nUw - 1) * sps >= mf->n) continue;
+      double x, y; mf_vdot_uw(mf, uw, idx, sps, &x, &y);
+      double m2 = x * x + y * y;
+      mags[i] = sqrt(m2);
+      if (m2 > bm) { bm = m2; bcr = x; bci = y; bi = i; }
+    }
+    double frac = 0;
+    if (bi > 0 && bi < 2 * sh) frac = parabolic(mags[bi - 1], mags[bi], mags[bi + 1]);
+    peaks[k] = (nomd + bi - sh) + frac - (payStart + (double)k * nBlock * sps);
+    cr[k] = bcr; ci[k] = bci; wts[k] = dmax(bm, 1e-12);
+  }
+  double ar = 0, ai = 0, den = 0;
+  for (int k = 0; k + 1 < nUws; k++) {
+    ar += cr[k] * cr[k + 1] + ci[k] * ci[k + 1]; ai += cr[k] * ci[k + 1] - ci[k] * cr[k + 1];
+    den += hypot(cr[k], ci[k]) * hypot(cr[k + 1], ci[k + 1]);
+  }
+  Track t;
+  t.coherence = clip(hypot(ar, ai) / dmax(den, 1e-12), 0, 1);
+  t.fineCfoHz = atan2(ai, ar) / (TWO_PI * nBlock / baud);
+  t.sroPpm = 0;
+  if (nUws >= 3) {
+    double ws = 0; for (int k = 0; k < nUws; k++) ws += wts[k];
+    ws = dmax(ws, 1e-18);
+    double kb = 0, yb = 0;
+    for (int k = 0; k < nUws; k++) { kb += wts[k] / ws * k; yb += wts[k] / ws * peaks[k]; }
+    double num = 0, dd = 0;
+    for (int k = 0; k < nUws; k++) { double w = wts[k] / ws, d = k - kb; dd += w * d * d; num += w * d * (peaks[k] - yb); }
+    t.sroPpm = clip((num / dmax(dd, 1e-12)) / ((double)nBlock * sps) * 1e6, -250, 250);
+  }
+  return t;
+}
+
+static OhfCx resample_sro(OhfArena *a, OhfCx x, double ratio) {
+  if (fabs(ratio - 1) < 1e-8) return ohf_cx_copy(a, x);
+  int n = x.n, nOut = (int)floor((n - 1) / ratio);
+  if (nOut <= 0) return ohf_cx_copy(a, x);
+  OhfCx out = ohf_cx(a, nOut);
+  const int R = 8;
+  for (int o = 0; o < nOut; o++) {
+    double t = o * ratio, k0d = floor(t), fr = t - k0d;
+    int k0 = (int)k0d;
+    double sr = 0, si = 0, ks = 0;
+    for (int off = -R + 1; off <= R; off++) {
+      double dt = fr - off;
+      if (fabs(dt) >= R) continue;
+      double w = 0.5 * (1 + cos(M_PI * dt / R)) * ohf_sinc(dt);
+      int idx = (int)clip(k0 + off, 0, n - 1);
+      sr += x.re[idx] * w; si += x.im[idx] * w; ks += w;
+    }
+    ks = dmax(ks, 1e-12);
+    out.re[o] = sr / ks; out.im[o] = si / ks;
+  }
+  return out;
+}
+
+/* ── HARQ-aware burst decoder (phy_bridge.HARQPhyModem) ─────────────────── */
+#define HDR_COMBINE_TTL 25.0
+#define HDR_N 576
+typedef struct { char key[48]; OhfHarqEntry *e; } SoftSlot;
+typedef struct { double ts; double llr[HDR_N]; } HdrHist;
+typedef struct { char key[16]; int n; HdrHist h[4]; } HdrSlot;
+
+struct OhfHarqRx {
+  int maxEntries, turboPasses;
+  SoftSlot *soft; int nsoft;            /* insertion order */
+  HdrSlot *hdr; int nhdr;
+};
+
+OhfHarqRx *ohf_harqrx_new(int turboPasses) {
+  OhfHarqRx *h = calloc(1, sizeof(OhfHarqRx));
+  if (!h) abort();
+  h->maxEntries = 16;
+  h->turboPasses = turboPasses > 0 ? turboPasses : 3;
+  h->soft = calloc(h->maxEntries + 1, sizeof(SoftSlot));
+  return h;
+}
+void ohf_harqrx_free(OhfHarqRx *h) {
+  if (!h) return;
+  for (int i = 0; i < h->nsoft; i++) ohf_harq_entry_free(h->soft[i].e);
+  free(h->soft); free(h->hdr); free(h);
+}
+void ohf_harqrx_set_turbo(OhfHarqRx *h, int t) { h->turboPasses = t > 0 ? t : 3; }
+int ohf_harqrx_entries(const OhfHarqRx *h) { return h->nsoft; }
+
+static int soft_find(OhfHarqRx *h, const char *key) {
+  for (int i = 0; i < h->nsoft; i++) if (!strcmp(h->soft[i].key, key)) return i;
+  return -1;
+}
+static void soft_delete(OhfHarqRx *h, int i) {
+  ohf_harq_entry_free(h->soft[i].e);
+  memmove(h->soft + i, h->soft + i + 1, sizeof(SoftSlot) * (h->nsoft - i - 1));
+  h->nsoft--;
+}
+static HdrSlot *hdr_find(OhfHarqRx *h, const char *key, bool create) {
+  for (int i = 0; i < h->nhdr; i++) if (!strcmp(h->hdr[i].key, key)) return &h->hdr[i];
+  if (!create) return NULL;
+  h->hdr = realloc(h->hdr, sizeof(HdrSlot) * (h->nhdr + 1));
+  if (!h->hdr) abort();
+  HdrSlot *s = &h->hdr[h->nhdr++];
+  memset(s, 0, sizeof *s);
+  snprintf(s->key, sizeof s->key, "%s", key);
+  return s;
+}
+static void hdr_delete(OhfHarqRx *h, const char *key) {
+  for (int i = 0; i < h->nhdr; i++) if (!strcmp(h->hdr[i].key, key)) {
+    memmove(h->hdr + i, h->hdr + i + 1, sizeof(HdrSlot) * (h->nhdr - i - 1));
+    h->nhdr--;
+    return;
+  }
+}
+
+static bool decode_header(OhfArena *a, OhfHarqRx *h, OhfCx hdrSyms, OhfGeom g, bool narrow, double carrierHz, double now,
+                          OhfHdr *hdr, double *snrDb, double *evmDb) {
+  EqDec r = equalize_and_decode(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", "1/4", 1, OHF_TAG_HEADER, 2, BLANKER_LLR_CLIP, 0);
+  uint8_t raw[18];
+  ohf_bits_to_bytes(r.bits, 144, raw);
+  char key[16];
+  snprintf(key, sizeof key, "%c%d", narrow ? 'n' : 'w', (int)ohf_jsround(carrierHz / 50));
+  if (ohf_unpack_header(raw, hdr)) { hdr_delete(h, key); *snrDb = r.snrDb; *evmDb = r.evmDb; return true; }
+  EqLlr e = equalize_to_llrs(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", BLANKER_LLR_CLIP);
+  const OhfLdpc *ldpc = ohf_ldpc("1/4");
+  const OhfIlv *il = ohf_interleaver(ldpc->N, OHF_TAG_HEADER);
+  double cur[HDR_N], acc[HDR_N];
+  for (int i = 0; i < ldpc->N; i++) cur[i] = e.llrs[il->inv[i]];
+  *snrDb = e.snrDb; *evmDb = e.evmDb;
+  /* hist = the slot's entries within the TTL, oldest first */
+  HdrSlot *slot = hdr_find(h, key, false);
+  HdrHist hist[5]; int nh = 0;
+  if (slot) for (int i = 0; i < slot->n; i++) if (now - slot->h[i].ts <= HDR_COMBINE_TTL) hist[nh++] = slot->h[i];
+  memcpy(acc, cur, sizeof acc);
+  uint8_t coded[HDR_N];
+  int first = nh > 3 ? nh - 3 : 0;
+  for (int i = nh - 1; i >= first; i--) {
+    for (int j = 0; j < HDR_N; j++) acc[j] += hist[i].llr[j];
+    ohf_ldpc_decode(ldpc, acc, 35, 0.75, BLANKER_LLR_CLIP, coded, NULL);
+    ohf_bits_to_bytes(coded, 144, raw);
+    if (ohf_unpack_header(raw, hdr)) { hdr_delete(h, key); return true; }
+  }
+  hist[nh].ts = now; memcpy(hist[nh].llr, cur, sizeof cur); nh++;
+  slot = hdr_find(h, key, true);
+  int keep = nh > 4 ? 4 : nh;
+  slot->n = keep;
+  for (int i = 0; i < keep; i++) slot->h[i] = hist[nh - keep + i];
+  return false;
+}
+
+void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecodeResult *res) {
+  memset(res, 0, sizeof *res);
+  OhfArena *a = ohf_arena_new();
+  double maxCfo = o->maxCfoHz > 0 ? o->maxCfoHz : 250, carrierHz = o->carrierHz > 0 ? o->carrierHz : OHF_CARRIER_HZ;
+  int win = o->acqWindowSec > 0 ? imin(sig.n, (int)ohf_jsround(o->acqWindowSec * FS)) : sig.n;
+  OhfCx acqSig = win < sig.n ? ohf_cx_view(sig, 0, win) : sig;
+  OhfSync sync;
+  if (o->mode == 1) sync = ohf_acquire_preamble(a, acqSig, false, maxCfo, 0);
+  else if (o->mode == 2) sync = ohf_acquire_preamble(a, acqSig, true, maxCfo, 0);
+  else {
+    OhfSync w = ohf_acquire_preamble(a, acqSig, false, maxCfo, 0), n = ohf_acquire_preamble(a, acqSig, true, maxCfo, 0);
+    sync = (w.detected && n.detected) ? (w.metricZ >= n.metricZ ? w : n) : w.detected ? w : n.detected ? n : (w.metricZ >= n.metricZ ? w : n);
+  }
+  res->totalCfoHz = sync.cfoHz; res->snrDb = -30;
+  if (!sync.detected) { ohf_arena_free(a); return; }
+  res->detected = true;
+  bool narrow = sync.narrow;
+  OhfGeom g = ohf_mode_geom(narrow);
+  int sps = g.sps, nBlock = g.nData + g.nUw;
+  /* header window blanking */
+  OhfCx clean = ohf_cx_copy(a, sig);
+  int hLo = imax(0, (int)floor(sync.payloadStart) - 2 * sps);
+  int hHi = imin(clean.n, (int)ceil(sync.payloadStart + (double)(g.nUw + g.hdrBlocks * nBlock + 4) * sps));
+  if (hHi > hLo + 64) blanker(clean, hLo, hHi);
+  OhfCx c1 = rotate(a, clean, sync.cfoHz, FS);
+  LazyMF *mf1 = lazymf(a, c1, sps, g.alpha);
+  double hdrStart = refine_earliest_path(a, mf1, sync.payloadStart, g.hdrBlocks, g.nData, g.nUw, sps, g.lPre, g.lPost);
+  Track trkH = track_cfo_sro(a, mf1, hdrStart, g.hdrBlocks, g.nData, g.nUw, g.baud);
+  double fineH = (trkH.coherence >= 0.70 || fabs(trkH.fineCfoHz) < 1.2) ? trkH.fineCfoHz : 0;
+  double cfo1 = sync.cfoHz + fineH;
+  LazyMF *mfH = lazymf(a, rotate(a, clean, cfo1, FS), sps, g.alpha);
+  OhfCx hdrSyms = sample_symbols(a, mfH, hdrStart, g.nUw + g.hdrBlocks * nBlock, sps);
+  OhfHdr hdr;
+  double hSnr, hEvm;
+  bool hok = decode_header(a, h, hdrSyms, g, narrow, carrierHz, o->now, &hdr, &hSnr, &hEvm);
+  res->totalCfoHz = cfo1; res->sroPpm = trkH.sroPpm; res->snrDb = hSnr;
+  if (!hok) { ohf_arena_free(a); return; }
+  res->headerOk = true; res->header = hdr;
+  if (hdr.isBeacon || hdr.nPayloadBlocks == 0) {
+    double tau, coh;
+    channel_metrics(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &tau, &coh);
+    res->payloadOk = true; res->harqRvCount = 1; res->evmDb = hEvm; res->delaySpreadMs = tau; res->dopplerCoherence = coh;
+    ohf_arena_free(a);
+    return;
+  }
+  /* full burst */
+  int nTot = g.hdrBlocks + hdr.nPayloadBlocks;
+  int bLo = imax(0, (int)floor(hdrStart) - 4 * sps);
+  int bHi = imin(sig.n, (int)ceil(hdrStart + (double)(g.nUw + nTot * nBlock + 4) * sps));
+  clean = ohf_cx_copy(a, sig);
+  if (bHi > bLo + 64) blanker(clean, bLo, bHi);
+  OhfCx c2 = rotate(a, clean, cfo1, FS);
+  LazyMF *mf2 = lazymf(a, c2, sps, g.alpha);
+  double payOrigin = refine_earliest_path(a, mf2, hdrStart, nTot, g.nData, g.nUw, sps, g.lPre, g.lPost);
+  Track trk = track_cfo_sro(a, mf2, payOrigin, nTot, g.nData, g.nUw, g.baud);
+  double fine = (trk.coherence >= 0.70 || fabs(trk.fineCfoHz) < 1.0) ? trk.fineCfoHz : 0;
+  double totalCfo = cfo1 + fine, sro = trk.sroPpm;
+  OhfCx fin = rotate(a, clean, totalCfo, FS);
+  LazyMF *mfF;
+  double startF;
+  double drift = fabs(sro) * 1e-6 * nTot * nBlock;
+  if (drift > 0.04 && fabs(sro) > 5 && trk.coherence >= 0.65) {
+    int prePad = imin((int)floor(payOrigin), 256), anchor = (int)floor(payOrigin) - prePad;
+    double ratio = 1 + sro * 1e-6;
+    OhfCx sub = resample_sro(a, ohf_cx_view(fin, anchor, fin.n), ratio);
+    double ls = (payOrigin - anchor) / ratio;
+    Track tp = track_cfo_sro(a, lazymf(a, sub, sps, g.alpha), ls, nTot, g.nData, g.nUw, g.baud);
+    totalCfo += tp.fineCfoHz;
+    sub = rotate(a, sub, tp.fineCfoHz, FS);
+    mfF = lazymf(a, sub, sps, g.alpha); startF = ls;
+  } else { mfF = lazymf(a, fin, sps, g.alpha); startF = payOrigin; }
+  OhfCx all = sample_symbols(a, mfF, startF, g.nUw + nTot * nBlock, sps);
+  double humF, humG;
+  all = cancel_hum(a, all, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &humF, &humG);
+  double tau, coh;
+  channel_metrics(a, all, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &tau, &coh);
+  OhfCx pay = ohf_cx_view(all, g.hdrBlocks * nBlock, all.n);
+  const OhfGear *gear = &OHF_GEARS[hdr.gearIdx];
+  const OhfHarq *codec = ohf_harq(gear->rate);
+  int K = codec->base->K;
+  int nCw = imax(1, (int)ceil((double)(hdr.payloadLen + 4) * 8 / K)), rv = hdr.rv;
+  int per = ohf_harq_rv_len(codec, rv), total = nCw * per, tag = (rv & 3) + 1;
+  res->rv = rv; res->totalCfoHz = totalCfo; res->sroPpm = sro; res->humHz = humF; res->humGainDb = humG;
+  res->delaySpreadMs = tau; res->dopplerCoherence = coh;
+  char key[48];
+  snprintf(key, sizeof key, "%s|%u|%s|%u", hdr.callsign, hdr.seqNum, gear->id, hdr.payloadLen);
+  int ei = soft_find(h, key);
+  size_t rawN = ((size_t)nCw * K + 7) / 8;
+  uint8_t *bytes = OA_NEW(a, uint8_t, rawN);
+  if ((rv == 0 || rv == 3) && ei < 0) {
+    EqDec d = equalize_and_decode(a, pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, gear->rate, nCw, tag, h->turboPasses, BLANKER_LLR_CLIP, 0);
+    ohf_bits_to_bytes(d.bits, (size_t)nCw * K, bytes);
+    if (ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen)) {
+      res->payloadOk = true; res->harqRvCount = 1; res->snrDb = d.snrDb; res->evmDb = d.evmDb;
+      res->payload = malloc(hdr.payloadLen ? hdr.payloadLen : 1);
+      if (!res->payload) abort();
+      memcpy(res->payload, bytes, hdr.payloadLen); res->payload_n = hdr.payloadLen;
+      ohf_arena_free(a);
+      return;
+    }
+  }
+  EqLlr e = equalize_to_llrs(a, pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, BLANKER_LLR_CLIP);
+  const OhfIlv *il = ohf_interleaver(total, tag);
+  double *cws = OA_NEW(a, double, total);
+  for (int c = 0; c < nCw; c++) for (int i = 0; i < per; i++) cws[c * per + i] = e.llrs[il->inv[c * per + i]];
+  if (ei < 0) {
+    if (h->nsoft >= h->maxEntries) soft_delete(h, 0);
+    ei = h->nsoft++;
+    snprintf(h->soft[ei].key, sizeof h->soft[ei].key, "%s", key);
+    h->soft[ei].e = ohf_harq_entry_new(hdr.seqNum, hdr.gearIdx, hdr.payloadLen, gear->rate, nCw);
+  }
+  OhfHarqEntry *entry = h->soft[ei].e;
+  ohf_harq_entry_add(entry, rv, cws);
+  uint8_t *info = OA_NEW(a, uint8_t, nCw * K);
+  ohf_harq_entry_decode(entry, 35, BLANKER_LLR_CLIP, info);
+  ohf_bits_to_bytes(info, (size_t)nCw * K, bytes);
+  bool ok = ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen);
+  int rvCount = entry->rvCount, next = ohf_harq_entry_next_rv(entry);
+  if (ok) soft_delete(h, ei);
+  res->payloadOk = ok; res->harqCombined = rvCount > 1; res->harqRvCount = rvCount;
+  res->nextRvNeeded = ok ? 0 : next; res->snrDb = e.snrDb; res->evmDb = e.evmDb;
+  if (ok) {
+    res->payload = malloc(hdr.payloadLen ? hdr.payloadLen : 1);
+    if (!res->payload) abort();
+    memcpy(res->payload, bytes, hdr.payloadLen); res->payload_n = hdr.payloadLen;
+  }
+  ohf_arena_free(a);
+}
+
+/* ── audio front end (audio_io.usb_audio_to_baseband, general path) ─────── */
+OhfCx ohf_resample_fft_arbitrary(OhfArena *a, OhfCx x, double fsIn, double fsOut) {
+  if (fabs(fsIn - fsOut) < 1e-3) return ohf_cx_copy(a, x);
+  int n = x.n, pad = imin(512, imax(64, n / 16));
+  int nIn = n + pad, nOutPad = (int)ohf_jsround(nIn * fsOut / fsIn), nOut = (int)ohf_jsround(n * fsOut / fsIn);
+  OhfCx xp = ohf_cx(a, nIn);
+  memcpy(xp.re, x.re, sizeof(double) * n); memcpy(xp.im, x.im, sizeof(double) * n);
+  OhfCx X = ohf_fft(a, xp, false), Y = ohf_cx(a, nOutPad);
+  int keep = imin(nIn, nOutPad), nPos = (keep + 1) >> 1, nNeg = keep - nPos;
+  for (int i = 0; i < nPos; i++) { Y.re[i] = X.re[i]; Y.im[i] = X.im[i]; }
+  for (int i = 1; i <= nNeg; i++) { Y.re[nOutPad - i] = X.re[nIn - i]; Y.im[nOutPad - i] = X.im[nIn - i]; }
+  OhfCx y = ohf_fft(a, Y, true);
+  double s = (double)nOutPad / nIn;
+  OhfCx out = ohf_cx(a, nOut);
+  for (int i = 0; i < nOut && i < y.n; i++) { out.re[i] = y.re[i] * s; out.im[i] = y.im[i] * s; }
+  return out;
+}
+
+OhfCx ohf_audio_to_baseband(OhfArena *a, const double *audio, int n, double fsAudio, double carrierHz) {
+  if (n <= 0 || fsAudio < 7500) return ohf_cx(a, 0);
+  int nFft = next_pow2(n + 512);
+  double *ar = calloc(nFft, sizeof(double)), *ai = calloc(nFft, sizeof(double));
+  if (!ar || !ai) abort();
+  memcpy(ar, audio, sizeof(double) * n);
+  ohf_fft_pow2(ar, ai, nFft, false);
+  for (int k = 1; k < nFft / 2; k++) { ar[k] *= 2; ai[k] *= 2; }
+  for (int k = nFft / 2 + 1; k < nFft; k++) { ar[k] = 0; ai[k] = 0; }
+  ohf_fft_pow2(ar, ai, nFft, true);
+  OhfCx z = ohf_cx(a, n);
+  double w = -TWO_PI * carrierHz / fsAudio;
+  for (int i = 0; i < n; i++) {
+    double c = cos(w * i), s = sin(w * i);
+    z.re[i] = ar[i] * c - ai[i] * s; z.im[i] = ar[i] * s + ai[i] * c;
+  }
+  free(ar); free(ai);
+  return ohf_resample_fft_arbitrary(a, z, fsAudio, FS);
+}
+
+/* Streaming real audio → complex 19.2 kHz baseband around carrierHz */
+static long long gcd_ll(double a, double b) {
+  long long x = llround(a), y = llround(b);
+  while (y) { long long t = x % y; x = y; y = t; }
+  return x;
+}
+typedef struct {
+  double fs, carrierHz;
+  int up, down, T;
+  double *hp;                           /* up × T */
+  double delayAudio;
+  double *xr, *xi; int xlen;            /* history, mixed */
+  long long x0, nIn, nOut;
+  double w; long long period;
+} BbStream;
+
+static void bbs_init(BbStream *b, double fsAudio, double carrierHz) {
+  memset(b, 0, sizeof *b);
+  long long g = gcd_ll(FS, fsAudio);
+  b->fs = fsAudio; b->up = (int)(llround(FS) / g); b->down = (int)(llround(fsAudio) / g); b->carrierHz = carrierHz;
+  double fHi = fsAudio * b->up, df = 240, A = 60, beta = 0.1102 * (A - 8.7);
+  int nt = (int)ceil((A - 7.95) / (2.285 * 2 * M_PI * df / fHi)) + 1;
+  nt += b->up - (nt % b->up);
+  if (!(nt & 1)) nt += b->up;
+  double *h = calloc(nt, sizeof(double));
+  if (!h) abort();
+  ohf_kaiser_lpf(1510 / fHi, nt, beta, h);
+  b->T = nt / b->up;
+  b->hp = calloc((size_t)b->up * b->T, sizeof(double));
+  for (int p = 0; p < b->up; p++) for (int t = 0; t < b->T; t++) b->hp[p * b->T + t] = h[p + t * b->up] * b->up;
+  free(h);
+  b->delayAudio = (nt - 1) / 2.0 / b->up;
+  b->w = -TWO_PI * carrierHz / fsAudio;
+  long long gc = gcd_ll(fsAudio, carrierHz);
+  b->period = gc ? llround(fsAudio / (double)gc) : 0;
+  if (fabs(carrierHz - round(carrierHz)) > 1e-9 || b->period > (1 << 20)) b->period = 0;
+}
+static void bbs_free(BbStream *b) { free(b->hp); free(b->xr); free(b->xi); memset(b, 0, sizeof *b); }
+
+/* returns the new complex samples (malloc'd re/im into *out) */
+static int bbs_push(BbStream *b, const double *x, int n, double **outRe, double **outIm) {
+  int keep = b->T + 2, old = b->xlen - imax(0, b->xlen - keep);
+  double *xr = malloc(sizeof(double) * (old + n)), *xi = malloc(sizeof(double) * (old + n));
+  if (!xr || !xi) abort();
+  if (old) { memcpy(xr, b->xr + b->xlen - old, sizeof(double) * old); memcpy(xi, b->xi + b->xlen - old, sizeof(double) * old); }
+  b->x0 = b->nIn - old;
+  for (int i = 0; i < n; i++) {
+    long long k = b->nIn + i, ph = b->period ? (k % b->period) : k;
+    double c = cos(b->w * ph), sn = sin(b->w * ph);
+    xr[old + i] = x[i] * c; xi[old + i] = x[i] * sn;
+  }
+  b->nIn += n;
+  free(b->xr); free(b->xi);
+  b->xr = xr; b->xi = xi; b->xlen = old + n;
+  long long last = ((b->nIn - 1) * b->up) / b->down;
+  int cnt = (int)(last - b->nOut + 1 > 0 ? last - b->nOut + 1 : 0);
+  double *orr = malloc(sizeof(double) * (cnt ? cnt : 1)), *oi = malloc(sizeof(double) * (cnt ? cnt : 1));
+  if (!orr || !oi) abort();
+  int T = b->T;
+  for (int q = 0; q < cnt; q++) {
+    long long m = (b->nOut + q) * b->down;
+    int ph = (int)(m % b->up);
+    long long j = (m - ph) / b->up - b->x0;
+    const double *hp = b->hp + ph * T;
+    double sr = 0, si = 0;
+    for (int t = 0; t < T; t++) { long long jj = j - t; if (jj < 0) break; sr += hp[t] * xr[jj]; si += hp[t] * xi[jj]; }
+    orr[q] = sr; oi[q] = si;
+  }
+  b->nOut += cnt;
+  *outRe = orr; *outIm = oi;
+  return cnt;
+}
+
+/* ── channel busy detector (rig_io.ChannelBusyDetector, simplified) ─────── */
+typedef struct {
+  double fs; int block;
+  double offsetDb; int votesNeeded, votesWindow;
+  bool haveFloor; double floor;
+  double acc; int cnt;
+  int votes[16], nvotes;
+  double hangUntil, t, lastDb;
+} Busy;
+static void busy_init(Busy *b, double fs, double offsetDb) {
+  memset(b, 0, sizeof *b);
+  b->fs = fs; b->block = (int)ohf_jsround(0.1 * fs);
+  b->offsetDb = offsetDb; b->votesNeeded = 5; b->votesWindow = 7; b->lastDb = -120;
+}
+static void busy_push(Busy *b, const double *x, int n) {
+  for (int i = 0; i < n; i++) {
+    b->acc += x[i] * x[i]; b->cnt++;
+    if (b->cnt >= b->block) {
+      double db = 10 * log10(b->acc / b->cnt + 1e-20);
+      b->acc = 0; b->cnt = 0; b->t += b->block / b->fs; b->lastDb = db;
+      if (db < -100) continue;
+      if (!b->haveFloor) { b->floor = db; b->haveFloor = true; }
+      b->floor = db < b->floor ? b->floor + 0.3 * (db - b->floor) : b->floor + 0.01 * (db - b->floor);
+      int hot = db > b->floor + 6 + b->offsetDb;
+      if (b->nvotes == b->votesWindow) { memmove(b->votes, b->votes + 1, sizeof(int) * (b->nvotes - 1)); b->nvotes--; }
+      b->votes[b->nvotes++] = hot;
+      int s = 0; for (int k = 0; k < b->nvotes; k++) s += b->votes[k];
+      if (s >= b->votesNeeded) b->hangUntil = b->t + 1.5;
+    }
+  }
+}
+static bool busy_is(const Busy *b) { return b->t < b->hangUntil; }
+static void busy_reset_transient(Busy *b) { b->nvotes = 0; b->acc = 0; b->cnt = 0; }
+
+/* ── a growing audio buffer (logical [off, off+len)) ────────────────────── */
+typedef struct { double *d; int off, len, cap; } DBuf;
+static void dbuf_append(DBuf *b, const double *x, int n) {
+  if (b->off + b->len + n > b->cap) {
+    if (b->off) { memmove(b->d, b->d + b->off, sizeof(double) * b->len); b->off = 0; }
+    if (b->len + n > b->cap) {
+      int cap = imax(b->cap * 2, b->len + n + 4096);
+      b->d = realloc(b->d, sizeof(double) * cap);
+      if (!b->d) abort();
+      b->cap = cap;
+    }
+  }
+  memcpy(b->d + b->off + b->len, x, sizeof(double) * n);
+  b->len += n;
+}
+static void dbuf_drop(DBuf *b, int k) { if (k > b->len) k = b->len; b->off += k; b->len -= k; if (!b->len) b->off = 0; }
+static double *dbuf_ptr(DBuf *b) { return b->d ? b->d + b->off : NULL; }
+
+/* ── streaming burst detector (rig_io.StreamingBurstDetector) ───────────── */
+#define NARROW_MAX_CADENCE 0.75
+#define WIDE_SCAN_SEC 0.74
+
+typedef struct {
+  double fs, carrierHz, maxCfo;
+  int step, everyN;
+  bool enableWide, enableNarrow;
+  DBuf buf; long long bufStart;
+  int sinceScan, scanCount;
+  bool active, activeNarrow, headerParsed, headerOk;
+  long long burstStart, payStart, targetEnd, ignoreBefore;
+  double activeCfo;
+} SDet;
+
+static void sdet_init(SDet *d, double fs, double carrierHz, double maxCfo, double scanIntervalSec, int checkNarrowEvery,
+                      bool enableWide, bool enableNarrow) {
+  memset(d, 0, sizeof *d);
+  d->fs = fs; d->carrierHz = carrierHz; d->maxCfo = maxCfo > 0 ? maxCfo : 250;
+  d->step = imax(1, (int)ohf_jsround((scanIntervalSec > 0 ? scanIntervalSec : 0.25) * fs));
+  d->everyN = imax(1, checkNarrowEvery > 0 ? checkNarrowEvery : 2);
+  d->enableWide = enableWide; d->enableNarrow = enableNarrow;
+  if (enableNarrow) d->everyN = imin(d->everyN, imax(1, (int)floor(NARROW_MAX_CADENCE / (d->step / fs) + 1e-9)));
+}
+static void sdet_reset(SDet *d) {
+  long long a = d->bufStart + d->buf.len;
+  d->bufStart = a > d->ignoreBefore ? a : d->ignoreBefore;
+  d->buf.len = 0; d->buf.off = 0;
+  d->ignoreBefore = d->bufStart; d->sinceScan = 0; d->active = false; d->headerParsed = false;
+}
+
+static bool try_hdr(OhfArena *a, OhfCx bb, OhfGeom g, int nBlock, double pStart, double cfo, OhfHdr *hdr) {
+  OhfCx c1 = rotate(a, bb, cfo, FS);
+  LazyMF *mf = lazymf(a, c1, g.sps, g.alpha);
+  double st = refine_earliest_path(a, mf, pStart, g.hdrBlocks, g.nData, g.nUw, g.sps, g.lPre, g.lPost);
+  Track trk = track_cfo_sro(a, mf, st, g.hdrBlocks, g.nData, g.nUw, g.baud);
+  LazyMF *m2 = mf;
+  if (trk.coherence >= 0.70 || fabs(trk.fineCfoHz) < 1.2) m2 = lazymf(a, rotate(a, c1, trk.fineCfoHz, FS), g.sps, g.alpha);
+  OhfCx hs = sample_symbols(a, m2, st, g.nUw + g.hdrBlocks * nBlock, g.sps);
+  EqDec r = equalize_and_decode(a, hs, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", "1/4", 1, 0, 2, 20, 0);
+  uint8_t raw[18];
+  ohf_bits_to_bytes(r.bits, 144, raw);
+  return ohf_unpack_header(raw, hdr);
+}
+
+static void sdet_parse_header_end(SDet *d) {
+  OhfGeom g = ohf_mode_geom(d->activeNarrow);
+  int nBlock = g.nData + g.nUw;
+  long long hdrEnd = d->payStart + (long long)ceil((g.nUw + g.hdrBlocks * nBlock + 32) / (double)g.baud * d->fs);
+  if (d->bufStart + d->buf.len < hdrEnd) return;
+  int s0 = (int)(d->burstStart - d->bufStart > 0 ? d->burstStart - d->bufStart : 0);
+  int s1 = (int)(hdrEnd - d->bufStart < d->buf.len ? hdrEnd - d->bufStart : d->buf.len);
+  int pad = (int)floor(0.05 * d->fs);
+  int segN = s1 - s0 + 2 * pad;
+  OhfArena *a = ohf_arena_new();
+  double *seg = OA_NEW(a, double, segN);
+  if (s1 > s0) memcpy(seg + pad, dbuf_ptr(&d->buf) + s0, sizeof(double) * (s1 - s0));
+  OhfCx bb = ohf_audio_to_baseband(a, seg, segN, d->fs, d->carrierHz);
+  double payBb = (double)((d->payStart - (d->bufStart + s0)) + pad) * (FS / d->fs);
+  OhfHdr hdr;
+  bool ok = try_hdr(a, bb, g, nBlock, payBb, d->activeCfo, &hdr);
+  if (!ok) {
+    OhfSync rs = ohf_acquire_preamble(a, bb, d->activeNarrow, d->maxCfo, 24);
+    if (rs.detected) {
+      payBb = rs.payloadStart;
+      d->payStart = (d->bufStart + s0) + (long long)ohf_jsround(payBb * (d->fs / FS)) - pad;
+      d->activeCfo = rs.cfoHz;
+      ok = try_hdr(a, bb, g, nBlock, payBb, d->activeCfo, &hdr);
+    }
+  }
+  d->headerParsed = true; d->headerOk = ok;
+  if (ok) {
+    int tot = g.hdrBlocks + hdr.nPayloadBlocks;
+    d->targetEnd = d->payStart + (long long)ceil(((g.nUw + tot * nBlock + 36) / (double)g.baud + 0.08) * d->fs);
+  } else d->targetEnd = hdrEnd;
+  ohf_arena_free(a);
+}
+
+typedef struct { OhfCx bb; double carrierHz, delayAudio; bool have; } Shared;
+
+static void pkt_add(OhfPacket **out, int *count, OhfPacket p) {
+  *out = realloc(*out, sizeof(OhfPacket) * (*count + 1));
+  if (!*out) abort();
+  (*out)[(*count)++] = p;
+}
+
+static void sdet_push(SDet *d, const double *c, int n, const Shared *shared, bool skipIdle, OhfPacket **out, int *count) {
+  if (!n) return;
+  dbuf_append(&d->buf, c, n);
+  d->sinceScan += n;
+  if (!d->active) {
+    int maxIdle = (int)floor(1.85 * d->fs);
+    if (d->buf.len > maxIdle) { int drop = d->buf.len - maxIdle; dbuf_drop(&d->buf, drop); d->bufStart += drop; }
+  }
+  if (d->active) {
+    if (!d->headerParsed) sdet_parse_header_end(d);
+    long long curEnd = d->bufStart + d->buf.len;
+    if (curEnd >= d->targetEnd) {
+      int s0 = (int)(d->burstStart - d->bufStart > 0 ? d->burstStart - d->bufStart : 0);
+      int s1 = (int)(d->targetEnd - d->bufStart < d->buf.len ? d->targetEnd - d->bufStart : d->buf.len);
+      int pad = (int)floor(0.1 * d->fs);
+      OhfPacket p;
+      memset(&p, 0, sizeof p);
+      p.n = s1 - s0 + 2 * pad;
+      p.samples = calloc(p.n, sizeof(double));
+      if (!p.samples) abort();
+      if (s1 > s0) memcpy(p.samples + pad, dbuf_ptr(&d->buf) + s0, sizeof(double) * (s1 - s0));
+      p.fsHz = d->fs; p.carrierHz = d->carrierHz; p.narrow = d->activeNarrow; p.headerPrecheckOk = d->headerOk;
+      p.startAbs = d->bufStart + s0 - pad;
+      pkt_add(out, count, p);
+      d->ignoreBefore = d->targetEnd - (long long)floor(0.05 * d->fs);
+      int keep = imax(0, s1 - (int)floor(0.15 * d->fs));
+      dbuf_drop(&d->buf, keep); d->bufStart += keep;
+      d->active = false; d->headerParsed = false; d->sinceScan = 0;
+    }
+    return;
+  }
+  if (skipIdle) { if (d->sinceScan >= d->step) d->sinceScan = 0; return; }
+  if (d->sinceScan < d->step || d->buf.len < (int)floor(0.45 * d->fs)) return;
+  d->sinceScan = 0; d->scanCount++;
+  bool doNarrow = d->enableNarrow && (d->scanCount % d->everyN == 0);
+  if (!d->enableWide && !doNarrow) return;
+  bool wideOnly = d->enableWide && !doNarrow;
+  double target = wideOnly ? WIDE_SCAN_SEC : 1.55;
+  OhfArena *a = ohf_arena_new();
+  OhfCx bb;
+  long long scanStart;
+  int segLen;
+  if (shared && shared->have && shared->bb.n) {
+    OhfCx src = shared->bb;
+    if (wideOnly) { int mx = (int)ohf_jsround(target * FS); if (src.n > mx) src = ohf_cx_view(src, src.n - mx, src.n); }
+    double shift = d->carrierHz - shared->carrierHz;
+    bb = fabs(shift) < 1e-6 ? src : rotate(a, src, shift, FS);
+    segLen = (int)ohf_jsround(bb.n * (d->fs / FS));
+    scanStart = (d->bufStart + d->buf.len) - segLen - (long long)ohf_jsround(shared->delayAudio);
+  } else {
+    segLen = imin(d->buf.len, (int)floor(target * d->fs));
+    int off = d->buf.len - segLen;
+    bb = ohf_audio_to_baseband(a, dbuf_ptr(&d->buf) + off, segLen, d->fs, d->carrierHz);
+    scanStart = d->bufStart + off;
+  }
+  OhfSync sync; bool have = false;
+  if (d->enableWide) {
+    int mx = (int)ohf_jsround(WIDE_SCAN_SEC * FS);
+    OhfCx bw = bb;
+    long long trim = 0;
+    if (bb.n > mx) { bw = ohf_cx_view(bb, bb.n - mx, bb.n); trim = (long long)ohf_jsround((bb.n - mx) * (d->fs / FS)); }
+    OhfSync sw = ohf_acquire_preamble(a, bw, false, d->maxCfo, 28);
+    if (sw.detected) { sync = sw; have = true; scanStart += trim; }
+  }
+  if (!have && doNarrow && segLen >= (int)floor(1.1 * d->fs)) {
+    OhfSync sn = ohf_acquire_preamble(a, bb, true, d->maxCfo, 28);
+    if (sn.detected) { sync = sn; have = true; }
+  }
+  if (have) {
+    double scale = d->fs / FS;
+    int spsM = sync.narrow ? 48 : 8;
+    long long preStartAbs = scanStart + (long long)ohf_jsround((sync.payloadStart - 256.0 * spsM) * scale);
+    long long payAbs = scanStart + (long long)ohf_jsround(sync.payloadStart * scale), curEnd = d->bufStart + d->buf.len;
+    long long edge = (long long)floor((sync.narrow ? 0.08 : 0.03) * d->fs);
+    if (payAbs > curEnd - edge) { if (sync.narrow && d->everyN > 1) d->scanCount--; ohf_arena_free(a); return; }
+    if (preStartAbs >= d->ignoreBefore) {
+      d->active = true; d->headerParsed = false; d->activeNarrow = sync.narrow; d->activeCfo = sync.cfoHz;
+      long long bs = preStartAbs - (long long)floor(0.1 * d->fs);
+      d->burstStart = bs > d->bufStart ? bs : d->bufStart;
+      d->payStart = payAbs;
+      d->targetEnd = payAbs + (long long)ohf_jsround((sync.narrow ? 5.5 : 2.2) * d->fs);
+      ohf_arena_free(a);
+      sdet_parse_header_end(d);
+      return;
+    }
+  }
+  ohf_arena_free(a);
+}
+
+/* rig_io.MultiSlotBurstDetector: wide at 1500 Hz + 500 Hz slots, one shared baseband per tick */
+struct OhfMultiDet {
+  double fs, wideHz;
+  int nSlots; double slots[OHF_MAX_NARROW_SLOTS + 1];
+  int step;
+  long long sharedLen; int sinceScan;
+  Busy busy;
+  BbStream bbs;
+  double *bbr, *bbi; int bbn;           /* the last 1.85 s of baseband */
+  SDet *dets; int ndet;
+  double scanInterval, maxCfo, busyOffset; bool enableWide;
+};
+
+static void mdet_build(OhfMultiDet *m) {
+  double si = m->scanInterval, maxCfo = m->maxCfo;
+  m->dets = calloc(m->nSlots + 3, sizeof(SDet));
+  if (!m->dets) abort();
+  m->ndet = 0;
+  if (!m->nSlots) {
+    sdet_init(&m->dets[m->ndet++], m->fs, m->wideHz, maxCfo > 0 ? maxCfo : 250, si, 0, m->enableWide, true);
+  } else {
+    if (m->enableWide) sdet_init(&m->dets[m->ndet++], m->fs, m->wideHz, maxCfo > 0 ? maxCfo : 250, si, 0, true, false);
+    int ni = 0;
+    bool near = false;
+    for (int i = 0; i <= m->nSlots; i++) {
+      double hz;
+      if (i < m->nSlots) { hz = m->slots[i]; if (fabs(hz - m->wideHz) <= 50) near = true; }
+      else { if (near) break; hz = m->wideHz; }
+      SDet *d = &m->dets[m->ndet++];
+      sdet_init(d, m->fs, hz, dmin(120, maxCfo > 0 ? maxCfo : 120), si, 2, false, true);
+      d->scanCount = ni % d->everyN; ni++;
+    }
+  }
+}
+
+OhfMultiDet *ohf_mdet_new(double fs, double wideHz, const double *slots, int nSlots, bool enableWide,
+                          double maxCfo, double scanIntervalSec, double busyOffsetDb) {
+  OhfMultiDet *m = calloc(1, sizeof(OhfMultiDet));
+  if (!m) abort();
+  m->fs = fs; m->wideHz = wideHz > 0 ? wideHz : OHF_CARRIER_HZ;
+  if (nSlots > OHF_MAX_NARROW_SLOTS) nSlots = OHF_MAX_NARROW_SLOTS;
+  m->nSlots = nSlots > 0 ? nSlots : 0;
+  for (int i = 0; i < m->nSlots; i++) m->slots[i] = slots[i];
+  m->scanInterval = scanIntervalSec > 0 ? scanIntervalSec : 0.35;
+  m->step = imax(1, (int)ohf_jsround(m->scanInterval * fs));
+  m->maxCfo = maxCfo; m->busyOffset = busyOffsetDb; m->enableWide = enableWide;
+  busy_init(&m->busy, fs, busyOffsetDb);
+  bbs_init(&m->bbs, fs, m->wideHz);
+  mdet_build(m);
+  return m;
+}
+void ohf_mdet_free(OhfMultiDet *m) {
+  if (!m) return;
+  for (int i = 0; i < m->ndet; i++) free(m->dets[i].buf.d);
+  free(m->dets); bbs_free(&m->bbs); free(m->bbr); free(m->bbi); free(m);
+}
+void ohf_mdet_reset(OhfMultiDet *m) {
+  m->sharedLen = 0; m->sinceScan = 0; busy_reset_transient(&m->busy);
+  bbs_free(&m->bbs); bbs_init(&m->bbs, m->fs, m->wideHz);
+  free(m->bbr); free(m->bbi); m->bbr = m->bbi = NULL; m->bbn = 0;
+  for (int i = 0; i < m->ndet; i++) { sdet_reset(&m->dets[i]); m->dets[i].bufStart = 0; m->dets[i].ignoreBefore = 0; }
+}
+bool ohf_mdet_active(const OhfMultiDet *m) { for (int i = 0; i < m->ndet; i++) if (m->dets[i].active) return true; return false; }
+bool ohf_mdet_busy(const OhfMultiDet *m) { return ohf_mdet_active(m) || busy_is(&m->busy); }
+void ohf_mdet_levels(const OhfMultiDet *m, double *levelDb, double *floorDb, bool *channelBusy) {
+  *levelDb = m->busy.lastDb; *floorDb = m->busy.haveFloor ? m->busy.floor : -120; *channelBusy = busy_is(&m->busy);
+}
+void ohf_packets_free(OhfPacket *p, int n) {
+  for (int i = 0; i < n; i++) free(p[i].samples);
+  free(p);
+}
+
+static int mdet_push1(OhfMultiDet *m, const double *c, int n, bool skipIdle, OhfPacket **out, int count) {
+  if (skipIdle) m->busy.t += n / m->fs;
+  else busy_push(&m->busy, c, n);
+  long long maxKeep = (long long)floor(1.85 * m->fs);
+  m->sharedLen += n;
+  if (m->sharedLen > maxKeep) m->sharedLen = maxKeep;
+  m->sinceScan += n;
+  double *nr, *ni;
+  int nn = bbs_push(&m->bbs, c, n, &nr, &ni);
+  int keepBb = (int)floor(1.85 * FS), oldBb = imin(m->bbn, imax(0, keepBb - nn));
+  double *br = malloc(sizeof(double) * (oldBb + nn + 1)), *bi = malloc(sizeof(double) * (oldBb + nn + 1));
+  if (!br || !bi) abort();
+  if (oldBb) { memcpy(br, m->bbr + m->bbn - oldBb, sizeof(double) * oldBb); memcpy(bi, m->bbi + m->bbn - oldBb, sizeof(double) * oldBb); }
+  if (nn) { memcpy(br + oldBb, nr, sizeof(double) * nn); memcpy(bi + oldBb, ni, sizeof(double) * nn); }
+  free(nr); free(ni); free(m->bbr); free(m->bbi);
+  m->bbr = br; m->bbi = bi; m->bbn = oldBb + nn;
+  bool wideActive = false;
+  for (int i = 0; i < m->ndet; i++) if (m->dets[i].active && m->dets[i].enableWide) wideActive = true;
+  Shared sh = { { 0 }, 0, 0, false };
+  if (!skipIdle && m->sharedLen >= (long long)floor(0.45 * m->fs)) {
+    bool anyN = false, anyW = false;
+    for (int i = 0; i < m->ndet; i++) {
+      SDet *d = &m->dets[i];
+      if (d->active || d->sinceScan + n < d->step) continue;
+      if (d->enableWide) anyW = true;
+      if (d->enableNarrow && !wideActive && ((d->scanCount + 1) % d->everyN == 0)) anyN = true;
+    }
+    if (anyW || anyN) {
+      double target = anyN ? 1.55 : WIDE_SCAN_SEC;
+      int len = imin(m->bbn, (int)ohf_jsround(target * FS));
+      OhfCx all = { m->bbr, m->bbi, m->bbn };
+      sh.bb = ohf_cx_view(all, m->bbn - len, m->bbn);
+      sh.carrierHz = m->wideHz; sh.delayAudio = m->bbs.delayAudio; sh.have = true;
+      m->sinceScan = 0;
+    }
+  }
+  int before = count;
+  for (int i = 0; i < m->ndet; i++) {
+    SDet *d = &m->dets[i];
+    sdet_push(d, c, n, sh.have ? &sh : NULL, skipIdle || (wideActive && !d->enableWide), out, &count);
+  }
+  if (m->nSlots && count > before) {
+    /* activeN + the valid narrow packets: their carriers */
+    double validN[64]; int nv = 0;
+    for (int i = before; i < count && nv < 64; i++) if ((*out)[i].narrow && (*out)[i].headerPrecheckOk) validN[nv++] = (*out)[i].carrierHz;
+    bool anyActiveN = false;
+    for (int i = 0; i < m->ndet; i++) {
+      SDet *d = &m->dets[i];
+      if (d->active && d->enableNarrow && !d->enableWide) {
+        anyActiveN = true;
+        if ((!d->headerParsed || d->headerOk) && nv < 64) validN[nv++] = d->carrierHz;
+      }
+    }
+    bool nBusy = nv > 0 || anyActiveN;
+    int w = before;
+    for (int i = before; i < count; i++) {
+      OhfPacket *p = &(*out)[i];
+      bool drop = (nBusy && !p->narrow && !p->headerPrecheckOk);
+      if (!drop && p->narrow && !p->headerPrecheckOk)
+        for (int k = 0; k < nv; k++) if (fabs(validN[k] - p->carrierHz) > 1) { drop = true; break; }
+      if (drop) free(p->samples);
+      else (*out)[w++] = *p;
+    }
+    count = w;
+  }
+  return count;
+}
+
+int ohf_mdet_push(OhfMultiDet *m, const double *c, int n, bool skipIdle, OhfPacket **out, int count) {
+  if (n <= 0) return count;
+  if (n > m->step) {
+    for (int i = 0; i < n; i += m->step) count = mdet_push1(m, c + i, imin(m->step, n - i), skipIdle, out, count);
+    return count;
+  }
+  return mdet_push1(m, c, n, skipIdle, out, count);
+}

@@ -13,7 +13,9 @@
  * senders that appeared, senders heard, median SNR, thermal share. WSPR
  * and JTTY (v13, Dan 2026-12-09) the same: their spots, the calls that
  * appeared (spotted: once a call and band in 10 min), the calls decoded in
- * the minute, the median SNR of the decodes.
+ * the minute, the median SNR of the decodes. OHF (v14, Dan 2026-12-11) the
+ * same: its spots, the calls whose burst header was read in the minute, the
+ * median SNR of those bursts.
  * Globally: CPU (this process, the CW and RTTY pipelines' share, and the
  * helper programs it runs: ionospotter-ft8d, ionospotter-js8d, ionospotter-wsprd), the
  * CPU temperature (peak), lost
@@ -29,7 +31,8 @@
  * temperature), 4 (no thermal pauses), 5 (no FT8, no helpers' CPU), 6
  * (no JS8), 7 (8 bands, no Red Pitaya series), 8 (no overflows, peaks,
  * clips), 9 (no losses), 10 (no CW v4 guard's pauses), 11 (no totals
- * behind the losses) and 12 (no WSPR, no JTTY) with those empty.
+ * behind the losses), 12 (no WSPR, no JTTY) and 13 (no OHF) with those
+ * empty.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -42,12 +45,13 @@ G_BEGIN_DECLS
 
 #define SKIM_STATS_MINUTES (7 * 24 * 60)
 #define SKIM_STATS_BANDS   16             /* both IPs of a Red Pitaya (v8; 8 before) */
-#define SKIM_STATS_MODES   6              /* 0 = CW, 1 = RTTY, 2 = FT8 (+FT4), 3 = JS8,
-                                           * 4 = WSPR, 5 = JTTY (v13) */
+#define SKIM_STATS_MODES   7              /* 0 = CW, 1 = RTTY, 2 = FT8 (+FT4), 3 = JS8,
+                                           * 4 = WSPR, 5 = JTTY (v13), 6 = OHF (v14) */
 #define SKIM_STATS_FT8     2
 #define SKIM_STATS_JS8     3
 #define SKIM_STATS_WSPR    4
 #define SKIM_STATS_JTTY    5
+#define SKIM_STATS_OHF     6
 
 typedef enum {
   SKIM_SM_SPOTS,           /* sent to the feed in the minute                 */

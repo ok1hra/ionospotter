@@ -396,7 +396,7 @@ function renderFeedAddress(a) {
 // class (m-cw …); whether one is counted is the page's one mode filter,
 // kept by dxc.js with the DX cluster's Mode column. The keyboard modes
 // first, then the beacons and FT8/FT4 (Dan, 2026-12-05)
-const LADDER_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['JTTY', 'jtty'], ['JS8', 'js8'], ['WSPR', 'wspr'], ['FT8', 'ft8'], ['FT4', 'ft4']];
+const LADDER_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['JTTY', 'jtty'], ['JS8', 'js8'], ['OHF', 'ohf'], ['WSPR', 'wspr'], ['FT8', 'ft8'], ['FT4', 'ft4']];
 const modeOn = (m) => typeof Dxc === 'undefined' || Dxc.modeOn(m);
 // a continent the eye over the heat map leaves out (the DX cluster keeps it,
 // beside its Country filter): out of the counts, the heat map, the map, the cluster
@@ -436,8 +436,8 @@ function cpuLoad(d, worker = false) {
   const cores = (v) => { const t = fmt(v / 100, 1); return `${t} core${t === '1.0' || t === '1' ? '' : 's'}`; };
   // no reading of the helpers: the first seconds, or a worker older than 0.11.2
   const parts = d.cpu_helpers_pct != null
-    ? ` — the spotter's own threads ${cores(own)}, its helper decoders (FT8, JS8, WSPR, JTTY) ${cores(help)} over the last half minute`
-    : ' — its own process; the helper decoders (FT8, JS8, WSPR, JTTY) are not in this figure';
+    ? ` — the spotter's own threads ${cores(own)}, its helper decoders (FT8, JS8, WSPR, JTTY, OHF) ${cores(help)} over the last half minute`
+    : ' — its own process; the helper decoders (FT8, JS8, WSPR, JTTY, OHF) are not in this figure';
   if (d.cpus > 0) {
     return { text: `${fmt(all / d.cpus)} %`,
              tip: `IonoSpotter's load: ${fmt(all / d.cpus)} % of ${worker ? "the worker's" : "this PC's"} ${d.cpus} CPU${d.cpus === 1 ? '' : 's'} (${cores(all)} busy)${parts}` };
@@ -577,8 +577,12 @@ function renderStatus(d) {
   const jtOn = !!(d.jtty && d.jtty.on && d.jtty.decoder && (d.jtty.dials || []).length);
   const jtBand = (band) => (jtOn ? d.jtty.dials.some((x) => x.band === band) : false);
   const jtRecent = (band) => (jtOn ? new Set((d.jtty.recent || []).filter((x) => x.band === band).map((x) => x.call)).size : 0);
+  // OHF the same: active = the senders of 30 min
+  const ohOn = !!(d.ohf && d.ohf.on && d.ohf.decoder && (d.ohf.dials || []).length);
+  const ohBand = (band) => (ohOn ? d.ohf.dials.some((x) => x.band === band) : false);
+  const ohRecent = (band) => (ohOn ? new Set((d.ohf.recent || []).filter((x) => x.band === band).map((x) => x.call)).size : 0);
   const present = LADDER_MODES.filter(([m]) => (m === 'CW' ? decoded.some((b) => b.cw !== false)
-    : m === 'RTTY' ? decoded.some((b) => b.rtty) : m === 'WSPR' ? wsprOn : m === 'JS8' ? js8On : m === 'JTTY' ? jtOn : dialModes.has(m)));
+    : m === 'RTTY' ? decoded.some((b) => b.rtty) : m === 'WSPR' ? wsprOn : m === 'JS8' ? js8On : m === 'JTTY' ? jtOn : m === 'OHF' ? ohOn : dialModes.has(m)));
   renderWhatIs(d, present.map(([m]) => m));
   const wsprSeen = (band) => (wsprOn && wspr.data && wspr.data.stations
     ? wspr.data.stations.filter((x) => x.seen && now - x.seen[band] <= ageS && passes(x, keepW)).length : 0);
@@ -594,6 +598,7 @@ function renderStatus(d) {
       JS8: jr || n('JS8') ? [n('JS8'), jr ? jr.active_js8 || 0 : 0] : null,
       WSPR: wr ? [wsprSeen(b.band), wr.active || 0] : null,
       JTTY: jtBand(b.band) || n('JTTY') ? [n('JTTY'), jtRecent(b.band)] : null,
+      OHF: ohBand(b.band) || n('OHF') ? [n('OHF'), ohRecent(b.band)] : null,
     };
     return { b, v };
   });
@@ -1395,6 +1400,9 @@ function renderStatsSummary(dd) {
   const ft8Now = rxSum(st && st.ft8, (r) => (r.active_ft8 || 0) + (r.active_ft4 || 0));
   const js8Now = rxSum(st && st.js8, (r) => r.active_js8);
   const wsNow = rxSum(st && st.wspr, (r) => r.active);
+  // JTTY and OHF: the calls of their last 30 min (status.json recent)
+  const recentN = (o) => (o && o.on && o.decoder && (o.dials || []).length ? new Set((o.recent || []).map((x) => `${x.call} ${x.band}`)).size : null);
+  const jtNow = recentN(st && st.jtty), ohNow = recentN(st && st.ohf);
   const w24 = wspr.data && st && st.wspr && st.wspr.on ? wspr.data : null;
   const rows = [
     ['CW', 'cw', live.some((b) => b.cw !== false) || d.cw, cwrt(live.filter((b) => b.cw !== false), (b) => b), d.cw,
@@ -1407,6 +1415,10 @@ function renderStatsSummary(dd) {
       'JS8, every submode: the stations heard sending in the last minute'],
     ['WSPR', 'wspr', wsNow != null, wsNow == null ? '–' : `<b>${fmt(wsNow)}</b><small>stations, its newest cycle</small>`, null,
       'WSPR: the stations its newest 2-minute cycle decoded'],
+    ['JTTY', 'jtty', jtNow != null || d.jtty, jtNow == null ? '–' : `<b>${fmt(jtNow)}</b><small>calls in 30 min</small>`, d.jtty,
+      'JTTY: the calls spotted in the last 30 minutes'],
+    ['OHF', 'ohf', ohNow != null || d.ohf, ohNow == null ? '–' : `<b>${fmt(ohNow)}</b><small>calls in 30 min</small>`, d.ohf,
+      'OHF: the stations whose burst header was read in the last 30 minutes'],
   ].filter((r) => r[2]);
   const cell = (mm, k, mode) => {
     if (mode === 'WSPR') {                     // its own list, of 24 h
@@ -1809,16 +1821,25 @@ function renderStats() {
        ...(d.js8 ? [{ name: 'JS8', series: perHour(d.js8), color: modeColor('js8') }] : [])],
       (v) => fmt(v, v < 10 && v % 1 ? 1 : 0), d.ft8 && d.js8 ? 160 : 110, stats.logY, stats.smooth);
   }
-  // WSPR and JTTY (stats v13, Dan 2026-12-09): a few spots an hour each — a
-  // chart of their own, WSPR up and JTTY down from one zero
-  $('#wj-spots').hidden = !d.wspr && !d.jtty;
-  if (d.wspr || d.jtty) {
-    $('#wj-spots-sub').textContent = `${d.wspr ? 'WSPR' : ''}${d.wspr && d.jtty ? ' up, JTTY down from the same zero' : d.jtty ? 'JTTY' : ''}` +
+  // WSPR, JTTY and OHF (stats v13, Dan 2026-12-09; OHF v14, 2026-12-11: "přidej
+  // k nějaké řídké statistice, třeba jtty"): a few spots an hour each — a chart
+  // of their own, WSPR up, JTTY and OHF down from one zero (summed a band; the
+  // summary above has each mode apart)
+  const low = d.jtty && d.ohf ? {
+    spots: Object.fromEntries(d.bands.map((b) => [b, d.jtty.spots[b].map((v, i) => {
+      const w = d.ohf.spots[b][i];
+      return v == null && w == null ? null : (v || 0) + (w || 0);
+    })])),
+  } : d.jtty || d.ohf;
+  const lowName = d.jtty && d.ohf ? 'JTTY + OHF' : d.jtty ? 'JTTY' : 'OHF';
+  $('#wj-spots').hidden = !d.wspr && !low;
+  if (d.wspr || low) {
+    $('#wj-spots-sub').textContent = `${d.wspr ? 'WSPR' : ''}${d.wspr && low ? ` up, ${lowName} down from the same zero` : low ? lowName : ''}` +
       ', on a scale of their own — each call spotted once a band in 10 min';
     Charts.mirror($('#chart-spots-wj'), x,
       [...(d.wspr ? [{ name: 'WSPR', series: perHour(d.wspr), color: modeColor('wspr') }] : []),
-       ...(d.jtty ? [{ name: 'JTTY', series: perHour(d.jtty), color: modeColor('jtty') }] : [])],
-      (v) => fmt(v, v < 10 && v % 1 ? 1 : 0), d.wspr && d.jtty ? 160 : 110, stats.logY, stats.smooth);
+       ...(low ? [{ name: lowName, series: perHour(low), color: modeColor(d.jtty ? 'jtty' : 'ohf') }] : [])],
+      (v) => fmt(v, v < 10 && v % 1 ? 1 : 0), d.wspr && low ? 160 : 110, stats.logY, stats.smooth);
   }
   // a band's block: CW over RTTY (a mode the band does not decode: an empty
   // strip), both in one ramp — the strip's place says the mode, each its own scale
@@ -1927,7 +1948,7 @@ function renderLoad(x, g) {
     { name: 'rest (IQ in, feed, web)', color: getComputedStyle(document.documentElement).getPropertyValue('--axis').trim(),
       values: g.cpu.map((v, i) => v == null || cpuCw[i] == null ? null
         : Math.max(0, v - cpuCw[i] - (anyRt ? cpuRt[i] || 0 : 0))) },
-    ...(anyHelp ? [{ name: 'FT8, JS8, WSPR and JTTY decoders (helper programs)', color: modeColor('ft8'), values: help }] : []),
+    ...(anyHelp ? [{ name: 'FT8, JS8, WSPR, JTTY and OHF decoders (helper programs)', color: modeColor('ft8'), values: help }] : []),
   ];
   const all = anyHelp ? g.cpu.map((v, i) => (v == null ? null : v + (help[i] || 0))) : g.cpu;
   const lostColor = Charts.seriesColor(7);
@@ -1943,7 +1964,8 @@ function renderLoad(x, g) {
 // gets "disk", the card stays hidden
 const DISK_CATS = [
   ['record', 'IQ recordings'], ['datalog', 'data for development'], ['db', 'spot database'],
-  ['analysis', 'analysis database'], ['archive', 'spot archive'], ['stats', 'statistics and histories'],
+  ['analysis', 'analysis database'], ['archive', 'spot archive'], ['ohf', 'OHF messages and files'],
+  ['stats', 'statistics and histories'],
   ['other', 'the rest of its state (spot log, lists, VOACAP …)'],
 ];
 function renderDisk(x, k) {
@@ -2241,7 +2263,7 @@ function phaseDigiCells(d, noun) {
 const phaseD = { at: 0, key: '', data: null };
 function phaseDigiOn() {
   const has = (m) => m && m.on && (m.rx || []).some((r) => r.div && r.div.mode === 'merged');
-  return !!status && (has(status.ft8) || has(status.js8) || has(status.wspr) || has(status.jtty));
+  return !!status && (has(status.ft8) || has(status.js8) || has(status.wspr) || has(status.jtty) || has(status.ohf));
 }
 function phaseDigiKept(band, mode) {
   const b = phaseD.data && (phaseD.data.bands || []).find((x) => x.band === band);
@@ -2253,9 +2275,10 @@ function phaseDigi() {
   const f = status && status.ft8, rx = f && f.on ? (f.rx || []).filter((r) => r.div) : [];
   const j8 = status && status.js8, jrx = j8 && j8.on ? (j8.rx || []).filter((r) => r.div) : [];
   const kept = (r, mode) => (r.div.mode === 'merged' && phaseDigiKept(r.band, mode)) || null;
-  // WSPR and JTTY merged ([phase] merged_wspr, merged_jtty): counted since the start only
+  // WSPR, JTTY and OHF merged ([phase] merged_wspr, merged_jtty, merged_ohf): counted since the start only
   const wsp = status && status.wspr, wrx = wsp && wsp.on ? (wsp.rx || []).filter((r) => r.div) : [];
   const jt = status && status.jtty, trx = jt && jt.on ? (jt.rx || []).filter((r) => r.div) : [];
+  const oh = status && status.ohf, orx = oh && oh.on ? (oh.rx || []).filter((r) => r.div) : [];
   const more = (wrx.length ? `<table class="grid">${'<tr><th class="l">WSPR</th><th title="the 2-minute cycles all three were decoded in — only those are counted">cycles</th>'
       + '<th title="the stations decoded, each once a cycle: what goes out">merged</th><th title="what the band\'s combination alone decoded of them">the combination</th>'
       + `<th>${esc(antIn(0))} alone</th><th>${esc(antIn(1))} alone</th><th class="l">what merging gives</th></tr>`}`
@@ -2264,8 +2287,12 @@ function phaseDigi() {
       + '<th title="the transmissions decoded, each once: what the page shows">merged</th><th title="what the band\'s combination alone decoded of them">the combination</th>'
       + `<th>${esc(antIn(0))} alone</th><th>${esc(antIn(1))} alone</th><th class="l">what merging gives</th></tr>`}`
       + ladderOrder(trx).map((r) => `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(r.div, 'transmissions')}</tr>`).join('') + '</table>' : '')
-    + (wrx.length || trx.length ? `<p class="sub mut">${[wrx.length ? 'WSPR' : '', trx.length ? 'JTTY' : ''].filter(Boolean).join(' and ')} counted since `
-      + `${new Date(Math.min(...wrx.concat(trx).map((r) => r.div.since || Date.now() / 1000)) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC (this run), `
+    + (orx.length ? `<table class="grid">${'<tr><th class="l">OHF</th><th title="the minutes all three streams were decoded">minutes</th>'
+      + '<th title="the bursts whose header was read, each once: what the page shows">merged</th><th title="what the band\'s combination alone read of them">the combination</th>'
+      + `<th>${esc(antIn(0))} alone</th><th>${esc(antIn(1))} alone</th><th class="l">what merging gives</th></tr>`}`
+      + ladderOrder(orx).map((r) => `<tr><td class="l"><b>${esc(r.band)}</b></td>${phaseDigiCells(r.div, 'bursts')}</tr>`).join('') + '</table>' : '')
+    + (wrx.length || trx.length || orx.length ? `<p class="sub mut">${[wrx.length ? 'WSPR' : '', trx.length ? 'JTTY' : '', orx.length ? 'OHF' : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')} counted since `
+      + `${new Date(Math.min(...wrx.concat(trx, orx).map((r) => r.div.since || Date.now() / 1000)) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC (this run), `
       + 'for three times those decoders\' CPU.</p>' : '');
   if (!rx.length && !jrx.length) { el.innerHTML = more; return; }
   const sg = (x) => (x == null ? '—' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)}`);
@@ -2408,12 +2435,13 @@ function phaseSummary() {
     add('JS8', rxOf(status.js8), 'js8');
     add('WSPR', rxOf(status.wspr));
     add('JTTY', rxOf(status.jtty));
+    add('OHF', rxOf(status.ohf));
   }
   if (more.length) {
     const n = more.reduce((a, m) => a + m.n, 0), base = more.reduce((a, m) => a + m.base, 0);
     t('merging decoded more', `+${fmt(n)}`,
       `messages${base ? ` (+${(100 * n / base).toFixed(n * 10 < base ? 1 : 0)} %)` : ''}${more.length > 1 ? ` · ${more.map((m) => `${m.mode} +${fmt(m.n)}`).join(', ')}` : ` · ${more[0].mode}`}`,
-      'the messages decoded on the antennas alone that the band\'s combination did not — FT8/FT4 and JS8 over Statistics\' range, WSPR and JTTY since this run started; counted over the cycles all three streams were decoded in (the tables below)',
+      'the messages decoded on the antennas alone that the band\'s combination did not — FT8/FT4 and JS8 over Statistics\' range, WSPR, JTTY and OHF since this run started; counted over the cycles all three streams were decoded in (the tables below)',
       n > 0 ? 'good' : 'flat');
   }
   // the spots that came of it
@@ -3070,14 +3098,14 @@ function setUp(b) {
 // The band × mode matrix (Dan, 2026-11-27): what a band decodes, each mode
 // with an optional schedule (schedule.h), CW with its engine. A new band
 // decodes everything; the row of Bands carries it (tr.dataset.modes).
-const MX_MODES = [['cw', 'CW'], ['rtty', 'RTTY'], ['ft8', 'FT8'], ['ft4', 'FT4'], ['js8', 'JS8'], ['wspr', 'WSPR'], ['jtty', 'JTTY']];
-const defModes = () => ({ cw: true, engine: '', rtty: true, rtty_engine: '', ft8: true, ft4: true, js8: true, wspr: true, jtty: true, sched: {} });
+const MX_MODES = [['cw', 'CW'], ['rtty', 'RTTY'], ['ft8', 'FT8'], ['ft4', 'FT4'], ['js8', 'JS8'], ['wspr', 'WSPR'], ['jtty', 'JTTY'], ['ohf', 'OHF']];
+const defModes = () => ({ cw: true, engine: '', rtty: true, rtty_engine: '', ft8: true, ft4: true, js8: true, wspr: true, jtty: true, ohf: true, sched: {} });
 function modesOf(tr) {
   try { return { ...defModes(), ...JSON.parse(tr.dataset.modes || '{}') }; } catch (e) { return defModes(); }
 }
 const modesPick = (b) => ({ cw: !!b.cw, engine: b.engine || '', rtty: !!b.rtty, rtty_engine: b.rtty_engine || '',
   ft8: !!b.ft8, ft4: !!b.ft4,
-  js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, sched: { ...(b.sched || {}) } });
+  js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, sched: { ...(b.sched || {}) } });
 // the board's two IPs: a Red Pitaya source only; extended = IN1 → A, IN2 → B
 const rpOn = () => $('[name="radio.type"]').value === 'hpsdr-p1';
 const rpSplit = () => !skrsOn() && $('[name="rp.mode"]').value === 'extended';
@@ -3234,7 +3262,7 @@ function antPicked(tr) {
 // how two antennas are combined (the list under the table): asked only while a band is on both
 function phaseModeShow(list) {
   const none = !(rpOn() && list.some((b) => b.on && (b.ip === 'ab' || b.input === 12)));
-  for (const id of ['#phase-mode-l', '#phase-digi-l', '#phase-mw-l', '#phase-mj-l']) {
+  for (const id of ['#phase-mode-l', '#phase-digi-l', '#phase-mw-l', '#phase-mj-l', '#phase-mo-l']) {
     const l = $(id);
     if (l) l.hidden = none;
   }
@@ -3290,13 +3318,79 @@ function wsprShow() {
     .filter((b) => Number.isFinite(b.hz) && b.hz > 0);
   ft8Show(named);
   js8Show(named);
+  ohfShow(named);
 }
+// OHF (Settings → Decoders → OHF): its dials the bands as edited take, and how it runs
+function ohfShow(bands) {
+  const el = $('#ohf-note');
+  if (!el) return;
+  const got = [];
+  for (const b of bands) {
+    if (!b.ohf) continue;
+    const edge = 0.45 * bandOwnRate(b);
+    for (const d of ohfDialsEdited()) {
+      if (d + 200 >= b.hz - edge && d + 2800 <= b.hz + edge && !got.some((x) => x[1] === d)) got.push([b.name, d]);
+    }
+  }
+  const o = status && status.ohf;
+  let run = '';
+  if (o && o.on) {
+    const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(0)} kB` : `${n} B`);
+    run = ` · running: ${o.dials.length ? o.dials.map((d) => `${esc(d.band)}${d.narrow ? ' narrow' : ''}`).join(', ') : 'no frequency'}` +
+      (o.decoder ? '' : ' — <b class="bad">no decoder (ionospotter-ohfd) found</b>') +
+      ` · ${sinceStart(status)}: ${fmt(o.bursts)} bursts, ${fmt(o.headers)} headers read, ${fmt(o.payloads)} payloads, ` +
+      `${fmt(o.files)} files, ${fmt(o.spots)} spots` +
+      (o.save ? ` · kept on the disk: ${size(o.saved_bytes || 0)}` : ' · nothing kept on the disk');
+  }
+  el.innerHTML = (got.length
+    ? `Decoded on ${got.map(([b, d]) => `<b>${esc(b)}</b> ${fmtKhz(d / 1000)}`).join(', ')}`
+    : 'Not decoded now: no OHF frequency inside the bands ticked for OHF at their rate') + DIG_LINK + digRun(run);
+}
+on('#settings', 'input', (e) => { if (e.target.name === 'ohf.dials') { wsprShow(); drawMatrix(); } });
+
+// What OHF kept on the disk (the manager's: /api/ohf/saved, /api/ohf/file) —
+// a day a page; a text as it was sent, a file a download (never opened here)
+async function ohfSaved(day) {
+  const dlg = $('#ohf-saved');
+  if (!dlg) return;
+  if (!dlg.open) dlg.showModal();
+  const list = $('#os-list'), sel = $('#os-day'), sum = $('#os-sum');
+  const size = (n) => (n >= 10485760 ? `${(n / 1048576).toFixed(1)} MB` : n >= 10000 ? `${(n / 1024).toFixed(1)} kB` : `${n} B`);   // as the spots (ohf.c fmt_size)
+  try {
+    const days = await (await fetch('api/ohf/saved', { cache: 'no-store' })).json();
+    const ds = (days.days || []).slice().sort((a, b) => (a.day < b.day ? 1 : -1));
+    sel.innerHTML = ds.map((d) => `<option value="${esc(d.day)}">${esc(d.day.replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3'))} · ${size(d.bytes)}${d.files ? ` · ${d.files} file${d.files === 1 ? '' : 's'}` : ''}</option>`).join('');
+    if (!ds.length) { list.innerHTML = '<p class="mut">nothing kept yet</p>'; sum.textContent = ''; return; }
+    day = day || ds[0].day;
+    sel.value = day;
+    const j = await (await fetch(`api/ohf/saved?day=${encodeURIComponent(day)}`, { cache: 'no-store' })).json();
+    const items = j.items || [];
+    sum.textContent = `${items.length} line${items.length === 1 ? '' : 's'}`;
+    list.innerHTML = items.map((it) => {
+      const t = new Date(it.t).toISOString().slice(11, 19);
+      const what = it.kind === 'file'
+        ? `FILE ${esc(it.name || (it.path || '').split('/').pop().replace(/^\d{6}-[A-Z0-9_]+-/, '').replace(/\.incomplete$/, ' (part)'))} ${size(it.size || 0)}${it.complete ? '' : ' (part)'}${it.complete && !it.sha_ok ? ' · SHA-256 wrong' : ''}` +
+          (it.path ? ` <a href="api/ohf/file?path=${encodeURIComponent(it.path)}" download>download</a>` : '')
+        : `${esc(it.ft || it.kind)}${it.st && it.st !== '-' ? ` ${esc(it.st)}` : ''} ${size(it.bytes || 0)}${it.dst && it.dst !== '-' ? ` → ${esc(it.dst)}` : ''}` +
+          (it.text ? `<span class="oh-text">${esc(it.text)}</span>` : '');
+      return `<div class="oh-line os-line"><span>${t}</span><span>${esc(it.band || '')}</span><span>${Math.round(it.snr || 0)}</span>` +
+        `<span class="oh-call">${esc(it.src || it.call || '–')}</span><span class="oh-what">${what}</span></div>`;
+    }).join('') || '<p class="mut">nothing that day</p>';
+  } catch (e) {
+    list.innerHTML = `<p class="bad">${esc(e.message || String(e))}</p>`;
+  }
+}
+on('#settings', 'click', (e) => { if (e.target.closest('#ohf-saved-open')) ohfSaved(); });
+if ($('#os-day')) $('#os-day').addEventListener('change', (e) => ohfSaved(e.target.value));
+if ($('#os-close')) $('#os-close').addEventListener('click', () => $('#ohf-saved').close());
 
 // JS8 (Settings → Decoders → JS8): JS8Call's dials that the bands as edited take — the
 // same rule as FT8's (js8.c) — and, from status, how it runs
 // JTTY: WSJT-X 3.3's dials (models/FrequencyList.cpp; src/headless/jtty.c)
 const JTTY_DIALS = [['160m', 1839000], ['80m', 3572000], ['40m', 7078000], ['30m', 10140000], ['20m', 14090000],
   ['17m', 18104000], ['15m', 21090000], ['12m', 24920000], ['10m', 28090000], ['6m', 50160000]];
+// OHF: open-hf-2800's trial dials (USB-D; 30 m narrow only — src/headless/ohf_dials.c)
+const OHF_DIALS = [['40m', 7088000], ['30m', 10133000, true], ['20m', 14115000], ['10m', 28110000]];
 const JS8_DIALS = [['160m', 1842000], ['80m', 3578000], ['40m', 7078000], ['30m', 10130000],
   ['20m', 14078000], ['17m', 18104000], ['15m', 21078000], ['12m', 24922000], ['10m', 28078000],
   ['6m', 50318000]];
@@ -3390,7 +3484,7 @@ on('#settings', 'change', (e) => {
   if (e.target.name === 'decode.engine' || e.target.name === 'decode.rtty_engine') drawMatrix();
 });
 // what stands under the digital modes' ticks follows its fields
-const MX_DIG_FIELDS = /^(ft8\.depth|js8\.submodes|js8\.serve|wspr\.deep|wspr\.subtract|phase\.digital|phase\.merged_wspr|phase\.merged_jtty)$/;   // (their costs: costShow)
+const MX_DIG_FIELDS = /^(ft8\.depth|js8\.submodes|js8\.serve|wspr\.deep|wspr\.subtract|phase\.digital|phase\.merged_wspr|phase\.merged_jtty|phase\.merged_ohf)$/;   // (their costs: costShow)
 on('#settings', 'input', (e) => { if (MX_DIG_FIELDS.test(e.target.name || '')) drawMatrix(); });
 on('#settings', 'change', (e) => { if (MX_DIG_FIELDS.test(e.target.name || '')) drawMatrix(); });
 
@@ -3537,6 +3631,14 @@ function sunText() {
   return `the sun at ${loc} today: rises ${hhmm(sun.rise_min)}, sets ${hhmm(sun.set_min)} UTC`;
 }
 const rowByName = (name) => [...document.querySelectorAll('#band-rows tr')].find((tr) => rowName(tr) === name);
+// OHF's dials as Settings → Decoders → OHF has them (blank: the trial list);
+// the same reading as ohf_dials.c: MHz under 1000, kHz under 10^6, else Hz, an n after = narrow
+function ohfDialsEdited() {
+  const t = (($('[name="ohf.dials"]') || {}).value || '').trim();
+  if (!t) return OHF_DIALS.map(([, d]) => d);
+  return t.split(/[\s,;]+/).map((w) => { const v = parseFloat(w); return !(v > 0) ? 0 : v < 1000 ? v * 1e6 : v < 1e6 ? v * 1e3 : v; })
+    .filter((v) => v > 0);
+}
 // Does band b (its centre, its rate) hold a dial of this mode?
 function mxDial(k, b) {
   const hz = bandHz(b), rate = bandOwnRate(b);
@@ -3546,9 +3648,10 @@ function mxDial(k, b) {
     const num = (n, d) => { const v = Number(($(`[name="ft8.${n}"]`) || {}).value); return Number.isFinite(v) && v > 0 ? v : d; };
     return ft8Dials([hz], rate, num('lo_hz', 200), num('hi_hz', 3500), { FT8: k === 'ft8', FT4: k === 'ft4' }).length > 0;
   }
-  if (k === 'jtty') {                              // WSJT-X's dials, dial + 200…2800 Hz
+  if (k === 'jtty' || k === 'ohf') {               // WSJT-X's / OHF's dials, dial + 200…2800 Hz
     const edge = 0.45 * rate;
-    return JTTY_DIALS.some(([, d]) => d + 200 >= hz - edge && d + 2800 <= hz + edge);
+    const list = k === 'jtty' ? JTTY_DIALS.map(([, d]) => d) : ohfDialsEdited();
+    return list.some((d) => d + 200 >= hz - edge && d + 2800 <= hz + edge);
   }
   if (k === 'js8') {
     const num = (n, d) => { const v = Number(($(`[name="js8.${n}"]`) || {}).value); return Number.isFinite(v) && v > 0 ? v : d; };
@@ -3586,14 +3689,15 @@ function drawMatrix() {
         : k === 'rtty' ? RTTY_ENGINE_SHORT[own || defRtty] || own || defRtty : '';
       // … and under a digital mode's tick how deep its decoder goes (one setting for every band; in the accent
       // where it is off its default), with ×3 / A·B on a band on both antennas whose digital modes are decoded
-      // on each antenna too ([phase] digital for FT8, FT4 and JS8; merged_wspr, merged_jtty — 2026-12-09)
+      // on each antenna too ([phase] digital for FT8, FT4 and JS8; merged_wspr, merged_jtty — 2026-12-09; merged_ohf — 2026-12-11)
       const dig = b[k] ? digDepth(k) : null;
       const way = b[k] && both(b) ? digiWay : '';
-      const mgField = k === 'wspr' ? $('[name="phase.merged_wspr"]') : k === 'jtty' ? $('[name="phase.merged_jtty"]') : null;
+      const mgField = k === 'wspr' ? $('[name="phase.merged_wspr"]') : k === 'jtty' ? $('[name="phase.merged_jtty"]')
+        : k === 'ohf' ? $('[name="phase.merged_ohf"]') : null;
       const x3 = !!way && (mgField ? !!mgField.checked : k !== 'cw' && k !== 'rtty' && way === 'merged');
       const x3Cost = x3 ? costOf(mgField || $('[name="phase.digital"]')) : '';
       const cost = dig ? [dig.cost, x3Cost].filter(Boolean).join('; ') : '';
-      const more = x3 ? [' ×3', ` · here decoded three times — the combination and each antenna alone, the ${k === 'jtty' ? 'transmissions' : 'messages'} merged (${mgField ? `${k === 'wspr' ? 'WSPR' : 'JTTY'} merged too` : 'FT8, FT4 and JS8 on both antennas'}, under the bands\' table)`]
+      const more = x3 ? [' ×3', ` · here decoded three times — the combination and each antenna alone, the ${k === 'jtty' ? 'transmissions' : k === 'ohf' ? 'bursts' : 'messages'} merged (${mgField ? `${{ wspr: 'WSPR', jtty: 'JTTY', ohf: 'OHF' }[k]} merged too` : 'FT8, FT4 and JS8 on both antennas'}, under the bands\' table)`]
         : way === 'window' && (k === 'ft8' || k === 'ft4') ? [' A·B', ' · here each cycle on the antenna its own window hears better (FT8, FT4 and JS8 on both antennas, under the bands\' table)'] : ['', ''];
       // an engine that costs CPU (DeepCW, DeepRTTY) is marked as a costly setting is (costShow): the default's
       // select carries what each costs
@@ -3606,7 +3710,7 @@ function drawMatrix() {
         : x3 ? `<span class="mx-t mx-eng mx-dig cost" title="${esc(`${more[1].slice(3)} · costs CPU: ${x3Cost}`)}">×3</span>` : '';
       h += `<td class="mx-c${b[k] ? ' on' : ''}${now ? ' now-off' : ''}${dial ? '' : ' nodial'}"` +
         ` title="${esc(`${b.name} ${l}`)}${dial ? '' : ' — no frequency of this mode inside the band at its rate'}${now ? ' — off now: its schedule' : ''}">` +
-        `<input type="checkbox" data-band="${esc(b.name)}" data-mx="${k}"${b[k] ? ' checked' : ''}${dis}>${k === 'jtty' ? '' : clock(b.name, k, w)}` +   /* JTTY: the band's schedule only, for now */
+        `<input type="checkbox" data-band="${esc(b.name)}" data-mx="${k}"${b[k] ? ' checked' : ''}${dis}>${k === 'jtty' || k === 'ohf' ? '' : clock(b.name, k, w)}` +   /* JTTY, OHF: the band's schedule only, for now */
         `${eng}${w ? `<small>${esc(w)}</small>` : ''}</td>`;
     }
     h += '</tr>';
@@ -4125,7 +4229,7 @@ function fillSettings(d) {
   drawBands(withSegments(d.bands.map((b) => ({ name: b.name, khz: fmtKhz(b.centre_hz / 1000, null, ' '), cw: b.cw,
                                   engine: b.engine === fileEngine ? '' : b.engine, rtty: b.rtty,
                                   rtty_engine: b.rtty_engine || '', ft8: !!b.ft8,
-                                  ft4: !!b.ft4, js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, sched: b.sched || {}, on: b.on !== false,
+                                  ft4: !!b.ft4, js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, sched: b.sched || {}, on: b.on !== false,
                                   worker: b.worker || '', ip: b.ip || 'a', input: b.input || 1,
                                   rate: b.rate || 0, phase: b.phase || '' })), bandRate()));
   rpLayout();
@@ -4183,7 +4287,7 @@ function formBody() {
     const modes = [];
     if (b.cw) modes.push(b.engine ? `cw:${b.engine}` : 'cw');
     if (b.rtty) modes.push(b.rtty_engine ? `rtty:${b.rtty_engine}` : 'rtty');
-    for (const k of ['ft8', 'ft4', 'js8', 'wspr', 'jtty']) if (b[k]) modes.push(k);
+    for (const k of ['ft8', 'ft4', 'js8', 'wspr', 'jtty', 'ohf']) if (b[k]) modes.push(k);
     if (!modes.length) modes.push('none');          // received, nothing decoded
     for (const [k, v] of Object.entries(b.sched || {})) {
       if (v) sched.push(`${b.name}${k === 'band' ? '' : `.${k}`}=${v}`);
@@ -4732,6 +4836,7 @@ function newVersionBusy() {
 // later — workers, worklets, weights — are named here (a new one goes in).
 const HARD_EXTRA = ['cw/deepcw-worker.js', 'cw/deepcw-v4-narrow.bin', 'drtty/deeprtty-worker.js',
   'drtty/deeprtty.bin', 'js8/js8-jsc.bin', 'jtty/jtty-modem.js', 'jtty/jtty-codec.js',
+  'ohf/ohf-modem.js', 'ohf/ohf-core.js', 'ohf/ohf-phy.js', 'ohf/ohf-demod.js',
   'neteq/player-worklet.js', 'rx.html', 'rx.js', 'rx-dsp.js', 'rx-worklet.js'];
 const hardReload = () => window.skHardReload(HARD_EXTRA);
 function newVersion(d) {
@@ -5895,7 +6000,7 @@ const WZ_SERVER = { url: 'wss://ionospotter.remoteqth.com/up' };
 const WZ_FIT = { '160m': 48000, '80m': 192000, '60m': 48000, '40m': 96000, '30m': 96000, '20m': 192000, '17m': 48000, '15m': 192000,
   '12m': 48000, '10m': 384000, '6m': 384000 };
 const WZ_BANDS = SEG_BANDS.map((b) => b[0]);
-const WZ_CPU = { cw: 0.13, rtty: 0.075, ft8: 0.12, ft4: 0.08, js8: 0.03, wspr: 0.02, jtty: 0.03 };   // cores a band at 96 kHz, rough
+const WZ_CPU = { cw: 0.13, rtty: 0.075, ft8: 0.12, ft4: 0.08, js8: 0.03, wspr: 0.02, jtty: 0.03, ohf: 0.03 };   // cores a band at 96 kHz, rough
 let wzAt = 0, wzAuto = false;
 const wzVal = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
 function wzState() {
@@ -6129,7 +6234,7 @@ function wzOpen() {
   $('#wz-bands').innerHTML = WZ_BANDS.map((n) => `<label><input type="checkbox" value="${n}"${names.size ? (names.has(n) ? ' checked' : '') : n !== '6m' && n !== '60m' ? ' checked' : ''}> ${n}</label>`).join('');
   for (const r of document.querySelectorAll('input[name="wz-rate"]')) r.checked = r.value === String(Number(f('radio.rate')) === 192000 ? 192000 : 96000);
   const any = (k) => !on.length || on.some((b) => b[k]);
-  const tips = { cw: 'Morse', rtty: '45.45 Bd', ft8: '15 s cycles', ft4: '7.5 s cycles', js8: 'all 4 speeds', wspr: 'beacons, 2 min', jtty: 'WSJT-X 3.3 keyboard' };
+  const tips = { cw: 'Morse', rtty: '45.45 Bd', ft8: '15 s cycles', ft4: '7.5 s cycles', js8: 'all 4 speeds', wspr: 'beacons, 2 min', jtty: 'WSJT-X 3.3 keyboard', ohf: 'open-hf-2800 data' };
   $('#wz-modes').innerHTML = MX_MODES.map(([k, l]) => `<label><input type="checkbox" value="${k}"${any(k) ? ' checked' : ''}> ${l}<small>${tips[k]}</small></label>`).join('');
   for (const r of document.querySelectorAll('input[name="wz-eng"]')) r.checked = r.value === (!f('feed.call') || f('decode.engine') === 'v4' ? 'v4' : 'v3');   /* a new spotter: DeepCW (Dan, 2026-12-04) */
   $('#wz-call').value = f('feed.call');
@@ -6346,7 +6451,7 @@ on('#radio-list', 'click', (e) => {
 // before taken over) and what each can take; every mode everywhere by default.
 const ROUTE_TO = [['telnet', 'Telnet feed'], ['rbn', 'RBN Aggregator'], ['pskreporter', 'PSK Reporter'],
   ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive'], ['server', 'IonoSpotter Server']];
-const ROUTE_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['FT8', 'ft8'], ['FT4', 'ft4'], ['JS8', 'js8'], ['WSPR', 'wspr'], ['JTTY', 'jtty']];
+const ROUTE_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['FT8', 'ft8'], ['FT4', 'ft4'], ['JS8', 'js8'], ['WSPR', 'wspr'], ['JTTY', 'jtty'], ['OHF', 'ohf']];
 const routeSet = (t) => new Set((($(`[name="feed.${t}"]`) || {}).value || '').split(',')
   .map((x) => x.trim().toUpperCase()).filter((x) => x && x !== 'NONE'));
 const routeCan = (t) => new Set(((cfg.data && cfg.data.routes && cfg.data.routes[t] && cfg.data.routes[t].can) || '').split(',').filter(Boolean));

@@ -1068,7 +1068,8 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
         strcmp(path, "/api/spotters") == 0 || strcmp(path, "/api/skimsrv") == 0 ||
         strcmp(path, "/api/update") == 0 || strcmp(path, "/api/redpitaya") == 0 ||
         strcmp(path, "/api/ppm") == 0 || strcmp(path, "/api/radios") == 0 ||
-        strcmp(path, "/api/goodcalls") == 0 || strcmp(path, "/api/speedtest") == 0) {
+        strcmp(path, "/api/goodcalls") == 0 || strcmp(path, "/api/speedtest") == 0 ||
+        strcmp(path, "/api/ohf/saved") == 0 || strcmp(path, "/api/ohf/file") == 0) {
       if (!admin || fetch_foreign(msg)) {
         reply_error(msg, SOUP_STATUS_FORBIDDEN, !addr_ok(w, msg)
                     ? "only from an address that may change the settings"
@@ -1090,6 +1091,32 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
       return;
     }
     if (strcmp(path, "/api/banner") == 0) { banner_get_json(w, msg); return; }
+    if (strcmp(path, "/api/ohf/file") == 0) {          /* the manager's (checked above) */
+      char *name = NULL;
+      GBytes *b = k->ohf_file ? k->ohf_file(query ? g_hash_table_lookup(query, "path") : NULL, &name, k->user) : NULL;
+      if (!b) {
+        reply_error(msg, SOUP_STATUS_NOT_FOUND, "no such file");
+        return;
+      }
+      /* bytes from the air: an attachment, never rendered by the browser */
+      SoupMessageHeaders *rh = soup_server_message_get_response_headers(msg);
+      soup_message_headers_replace(rh, "Cache-Control", "no-store");
+      GString *cd = g_string_new("attachment; filename=\"");
+      for (const char *c = name ? name : "file"; *c; c++) {
+        g_string_append_c(cd, g_ascii_isalnum(*c) || *c == '.' || *c == '-' || *c == '_' ? *c : '_');
+      }
+      g_string_append_c(cd, '"');
+      soup_message_headers_replace(rh, "Content-Disposition", cd->str);
+      soup_message_headers_replace(rh, "Content-Security-Policy", "sandbox; default-src 'none'");
+      g_string_free(cd, TRUE);
+      g_free(name);
+      soup_server_message_set_status(msg, SOUP_STATUS_OK, NULL);
+      gsize n = 0;
+      const void *d = g_bytes_get_data(b, &n);
+      soup_server_message_set_response(msg, "application/octet-stream", SOUP_MEMORY_COPY, d, n);
+      g_bytes_unref(b);
+      return;
+    }
     if (g_str_has_prefix(path, "/api/db/")) { db_get(w, msg, path + 8, query, admin); return; }
     if (strcmp(path, "/banner.img") == 0) { banner_get_image(w, msg); return; }
     /* the visitors' log: whole at home (a manager, the LAN — Dan,
@@ -1113,6 +1140,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     if ((strcmp(path, "/status.json") == 0 || strcmp(path, "/stats.json") == 0 ||
          strcmp(path, "/api/spots") == 0 || strcmp(path, "/api/wspr") == 0 ||
          strcmp(path, "/api/ft8") == 0 || strcmp(path, "/api/js8") == 0 || strcmp(path, "/api/jtty") == 0 ||
+         strcmp(path, "/api/ohf") == 0 ||
          strcmp(path, "/api/voacap") == 0 || strcmp(path, "/api/prop") == 0 ||
          strcmp(path, "/api/phase") == 0 || strcmp(path, "/api/phase_hist") == 0) &&
         !may_see(w, msg, admin)) {
@@ -1123,6 +1151,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     if (strcmp(path, "/status.json") == 0 || strcmp(path, "/stats.json") == 0 ||
         strcmp(path, "/api/spots") == 0 || strcmp(path, "/api/wspr") == 0 ||
         strcmp(path, "/api/ft8") == 0 || strcmp(path, "/api/js8") == 0 || strcmp(path, "/api/jtty") == 0 ||
+        strcmp(path, "/api/ohf") == 0 ||
         strcmp(path, "/api/voacap") == 0 || strcmp(path, "/api/phase") == 0 ||
         strcmp(path, "/api/phase_hist") == 0 || strcmp(path, "/api/prop") == 0) {
       const char *why = NULL;
@@ -1150,6 +1179,8 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                       : strcmp(path, "/api/ft8") == 0      ? k->ft8
                       : strcmp(path, "/api/js8") == 0      ? k->js8
                       : strcmp(path, "/api/jtty") == 0     ? k->jtty
+                      : strcmp(path, "/api/ohf") == 0      ? k->ohf
+                      : strcmp(path, "/api/ohf/saved") == 0 ? k->ohf_saved
                       : strcmp(path, "/api/voacap") == 0   ? k->voacap
                       : strcmp(path, "/api/prop") == 0     ? k->prop
                       : strcmp(path, "/api/phase") == 0    ? k->phase
@@ -1171,7 +1202,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
       reply(msg, status, type, body);
       if (hook != k->log && hook != k->config && hook != k->spotters && hook != k->skimsrv &&
           hook != k->update && hook != k->redpitaya && hook != k->ppm && hook != k->radios &&
-          hook != k->goodcalls && hook != k->speedtest) {
+          hook != k->goodcalls && hook != k->speedtest && hook != k->ohf_saved && !(hook == k->ohf && admin)) {
         gzip_body(msg, NULL);                      /* the data anyone who may see it gets */
       }
       return;

@@ -112,6 +112,10 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       clearTimeout(st.jttyT);
       st.jttyT = setTimeout(() => { if (JttyPal.hearing()) JttyPal.openHere(st.hz, bandOf(st.hz)); }, 400);
     }
+    if (typeof OhfPal !== 'undefined' && OhfPal.hearing && OhfPal.hearing()) {
+      clearTimeout(st.ohfT);
+      st.ohfT = setTimeout(() => { if (OhfPal.hearing()) OhfPal.openHere(st.hz, bandOf(st.hz)); }, 400);
+    }
   }
   function dspMode() {
     const m = { t: 'mode', mode: st.mode, bw: st.bw, pitch: st.pitch, lo: SSB_LO };
@@ -685,6 +689,11 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   const usbFeed = makeFeed(1650, 1400, 1650,
     () => typeof JttyPal !== 'undefined' && JttyPal.hearing && JttyPal.hearing(),
     (out) => JttyPal.samples(out));
+  //   OHF:      shift 1500, ± 1450 Hz, out 1700 — the 2.8 kHz channel as the waterfall
+  //             gives it (200 Hz under the dial: the carrier at 1700 Hz, ohf-palette.js)
+  const ohfFeed = makeFeed(1500, 1450, 1500 + (typeof OhfPal !== 'undefined' ? OhfPal.OFF : 200),
+    () => typeof OhfPal !== 'undefined' && OhfPal.hearing && OhfPal.hearing(),
+    (out) => OhfPal.samples(out));
 
   // ---- the palettes' waterfall ----------------------------------------------------
   const BANDS = [[1800, 2000, '160m'], [3500, 3800, '80m'], [5330, 5410, '60m'], [7000, 7300, '40m'], [10100, 10150, '30m'],
@@ -702,12 +711,22 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       usbFeed.reset();
       decUi();
     },
+    // the OHF palette the same way (the tuned frequency is the dial: no offset here)
+    ohfListen: (hz) => {
+      if (!hz) { decUi(); return; }
+      if (st.mode !== 'usb') setModeTo('usb');
+      if (Math.abs(hz - st.hz) > 1) { st.hz = Math.round(hz); tune(); }
+      ohfFeed.reset();
+      decUi();
+    },
+    ohfOff: 0,
     idleDials: () => [],
     ft8Opened() {}, ft8Closed() {}, ft8Focus() {}, ft8Stamp() {}, ft8Ui() { decUi(); },
   };
   const PALS = { cw: () => (typeof CwPal !== 'undefined' ? CwPal : null),
                  rtty: () => (typeof RttyPal !== 'undefined' ? RttyPal : null),
-                 jtty: () => (typeof JttyPal !== 'undefined' ? JttyPal : null) };
+                 jtty: () => (typeof JttyPal !== 'undefined' ? JttyPal : null),
+                 ohf: () => (typeof OhfPal !== 'undefined' ? OhfPal : null) };
   let statusT = 0;
   function loadStatus() {
     return fetch('status.json', { headers: { 'X-Sk-Seat': seat }, cache: 'no-store' }).then((r) => r.json()).then((j) => {
@@ -737,9 +756,9 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     $('#tab-waterfall').classList.toggle('folded', any && st.fold);
     cwMarks();
     // JTTY's dials come with status.json: fetched while it is open
-    const j = PALS.jtty();
-    if (j && j.isOpen() && !statusT) statusT = setInterval(loadStatus, 5000);
-    if (!(j && j.isOpen()) && statusT) { clearInterval(statusT); statusT = 0; }
+    const j = PALS.jtty(), o = PALS.ohf(), dOpen = !!((j && j.isOpen()) || (o && o.isOpen()));
+    if (dOpen && !statusT) statusT = setInterval(loadStatus, 5000);
+    if (!dOpen && statusT) { clearInterval(statusT); statusT = 0; }
     fitWindow();
   }
   // one decoder at a time (Dan, 2026-12-08): a switch, not three toggles —
@@ -751,11 +770,11 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     let wasJtty = false;
     for (const [o, P] of Object.entries(PALS)) {
       const q2 = P();
-      if (o !== k && q2 && q2.isOpen()) { if (o === 'jtty') wasJtty = true; q2.close(); }
+      if (o !== k && q2 && q2.isOpen()) { if (o === 'jtty' || o === 'ohf') wasJtty = true; q2.close(); }
     }
     // JTTY put the receiver in USB: CW and RTTY are heard in CW again
-    if (wasJtty && k !== 'jtty' && st.mode === 'usb') setModeTo('cw');
-    if (k === 'jtty') {
+    if (wasJtty && k !== 'jtty' && k !== 'ohf' && st.mode === 'usb') setModeTo('cw');
+    if (k === 'jtty' || k === 'ohf') {
       await loadStatus();                              // the dials, for the palette's list
       p.openHere(st.hz, bandOf(st.hz));                // decoded here, on this frequency as the dial
     } else {
@@ -831,6 +850,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       arrival(n);
       decFeed.push(iq, n);
       usbFeed.push(iq, n);
+      ohfFeed.push(iq, n);
       if (st.node) st.node.port.postMessage({ t: 'iq', iq, n, idx }, [iq.buffer]);
       else if (st.dsp) st.dsp.push(iq, n, idx);
     };

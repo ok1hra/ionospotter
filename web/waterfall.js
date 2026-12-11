@@ -48,6 +48,10 @@ const Wf = (() => {
   // in USB 2.7 kHz (300–3000 Hz over the dial: the calling window and the
   // fixed channels), every packet to it — after CW and RTTY, one at a time
   const jp = () => typeof JttyPal !== 'undefined' && JttyPal.hearing && JttyPal.hearing();
+  // the OHF palette decoding HERE (ohf-palette.js) the same way: the audio
+  // 200 Hz under its dial in USB 3 kHz (dial + 100…3100 Hz: a wide burst is
+  // 2.8 kHz around 1500), every packet to it
+  const op = () => typeof OhfPal !== 'undefined' && OhfPal.hearing && OhfPal.hearing();
   // RTTY's frequency is its MARK, the pair's upper tone (a radio's FSK
   // display, a log, RBN, IonoSpotter's own spots): the palette keeps the
   // pair's centre on the tuned frequency, so while it is open the field
@@ -63,20 +67,22 @@ const Wf = (() => {
     const other = P === RttyPal ? (typeof CwPal !== 'undefined' ? CwPal : null) : (typeof RttyPal !== 'undefined' ? RttyPal : null);
     if (other && other.isOpen()) other.close();
     if (jp()) JttyPal.close();                         // one palette has the sound
+    if (op()) OhfPal.close();
     P.open();
   }
   const ft8 = () => typeof Ft8Pal !== 'undefined' && Ft8Pal.isOpen();
   // the digital palette open over the picture (FT8, JS8 or WSPR, one at a
   // time): it draws its period lines and stamps the senders
   const DPALS = () => [typeof Ft8Pal !== 'undefined' ? Ft8Pal : null, typeof Js8Pal !== 'undefined' ? Js8Pal : null,
-    typeof WsprPal !== 'undefined' ? WsprPal : null, typeof JttyPal !== 'undefined' ? JttyPal : null].filter(Boolean);
+    typeof WsprPal !== 'undefined' ? WsprPal : null, typeof JttyPal !== 'undefined' ? JttyPal : null,
+    typeof OhfPal !== 'undefined' ? OhfPal : null].filter(Boolean);
   const dpal = () => DPALS().find((p) => p.isOpen()) || null;
-  const abw = () => (apal() ? apal().bandwidth() : jp() ? 2700 : (opt.amode || 'cw') === 'cw' ? opt.abw : opt.wbw);
+  const abw = () => (apal() ? apal().bandwidth() : jp() ? 2700 : op() ? 3000 : (opt.amode || 'cw') === 'cw' ? opt.abw : opt.wbw);
   // what the demodulator runs: a palette always hears CW at 600 Hz (its
   // markers and its tone search stand there)
   const amode = () => {
     if (apal()) return 'cw';
-    if (jp()) return 'usb';
+    if (jp() || op()) return 'usb';
     const m = opt.amode || 'cw';
     return m === 'ssb' ? (au.f && au.f < 10e6 ? 'lsb' : 'usb') : m;
   };
@@ -87,7 +93,7 @@ const Wf = (() => {
     const m = amode(), w = abw();
     return m === 'usb' ? [au.f + 300, au.f + 300 + w] : m === 'lsb' ? [au.f - 300 - w, au.f - 300] : [au.f - w / 2, au.f + w / 2];
   };
-  const aoptVal = () => (jp() ? 'usb:2700' : `${apal() ? 'cw' : opt.amode || 'cw'}:${abw()}`);
+  const aoptVal = () => (jp() ? 'usb:2700' : op() ? 'usb:3000' : `${apal() ? 'cw' : opt.amode || 'cw'}:${abw()}`);
 
   let ws = null, active = false, retry = 0, hello = null, band = -1, shownBand = '', leaveT = 0, away = false;
   // cv/g: the picture, a row a pixel (offscreen); vis/vg: what the page
@@ -259,17 +265,25 @@ const Wf = (() => {
     if (band < 0 || !j || !j.on || !j.decoder || !j.dials) return [];
     return j.dials.filter((d) => d.rx === band).map((d) => ({ ...d, lo_hz: d.dial_hz + 1200, hi_hz: d.dial_hz + 1800 }));
   }
-  const PASS = { jtty: { fill: 'rgba(20,140,120,.26)', text: '#7fe0d0', foot: '#1f9c88' }, wspr: { fill: 'rgba(120,10,10,.45)', text: '#e05a5a', foot: '#8a1414' },
+  // OHF yellow-green: each dial's channel (status.json "ohf"), "OHF RX"
+  function ohfHere() {
+    const j = typeof status !== 'undefined' && status && status.ohf;
+    if (band < 0 || !j || !j.on || !j.decoder || !j.dials) return [];
+    return j.dials.filter((d) => d.rx === band && d.lo_hz && d.hi_hz);
+  }
+  const PASS = { ohf: { fill: 'rgba(120,150,20,.24)', text: '#c8e06b', foot: '#7f9c1a' },
+                 jtty: { fill: 'rgba(20,140,120,.26)', text: '#7fe0d0', foot: '#1f9c88' }, wspr: { fill: 'rgba(120,10,10,.45)', text: '#e05a5a', foot: '#8a1414' },
                  ft8: { fill: 'rgba(90,40,150,.26)', text: '#c59bff', foot: '#6b3fb0' },
                  js8: { fill: 'rgba(160,130,20,.26)', text: '#f2d46b', foot: '#a88a12' } };
   function passes() {
     const p = dpal(), d = p && p.dial();
     const idle = d && d.off && d.rx === band
-      ? [{ ...d, kind: d.mode === 'WSPR' ? 'wspr' : d.mode === 'JS8' ? 'js8' : d.mode === 'JTTY' ? 'jtty' : 'ft8', label: `${d.mode} · not decoded` }] : [];
+      ? [{ ...d, kind: d.mode === 'WSPR' ? 'wspr' : d.mode === 'JS8' ? 'js8' : d.mode === 'JTTY' ? 'jtty' : d.mode === 'OHF' ? 'ohf' : 'ft8', label: `${d.mode} · not decoded` }] : [];
     return [...wsprHere().map((d) => ({ ...d, kind: 'wspr', label: 'WSPR RX' })),
             ...ft8Here().map((d) => ({ ...d, kind: 'ft8', label: `${d.mode} RX` })),
             ...js8Here().map((d) => ({ ...d, kind: 'js8', label: 'JS8 RX' })),
-            ...jttyHere().map((d) => ({ ...d, kind: 'jtty', label: 'JTTY RX' })), ...idle];
+            ...jttyHere().map((d) => ({ ...d, kind: 'jtty', label: 'JTTY RX' })),
+            ...ohfHere().map((d) => ({ ...d, kind: 'ohf', label: d.narrow ? 'OHF RX narrow' : 'OHF RX' })), ...idle];
   }
   // A mode's dials on the bands received that the skimmer does not decode
   // now (the matrix has the mode off there, or it is off altogether): its
@@ -279,16 +293,17 @@ const Wf = (() => {
   // receiver's rate around its centre, as the decoders take them.
   function idleDials(kind, decoded) {
     if (!hello || typeof FT8_DIALS === 'undefined') return [];
-    const list = kind === 'jtty' ? JTTY_DIALS.map(([, hz]) => ['JTTY', hz]) : kind === 'js8' ? JS8_DIALS.map(([, hz]) => ['JS8', hz])
+    const list = kind === 'ohf' ? OHF_DIALS.map(([, hz]) => ['OHF', hz]) : kind === 'jtty' ? JTTY_DIALS.map(([, hz]) => ['JTTY', hz]) : kind === 'js8' ? JS8_DIALS.map(([, hz]) => ['JS8', hz])
       : kind === 'wspr' ? WSPR_DIALS.map(([, hz]) => ['WSPR', hz]) : FT8_DIALS.map(([, m, hz]) => [m, hz]);
-    const lo = kind === 'wspr' ? 1350 : 200, hi = kind === 'wspr' ? 1650 : kind === 'jtty' ? 2800 : 3500;
+    const lo = kind === 'wspr' ? 1350 : 200, hi = kind === 'wspr' ? 1650 : kind === 'jtty' || kind === 'ohf' ? 2800 : 3500;
     const out = [];
     hello.bands.forEach((b, rx) => {
       const edge = 0.45 * (b.rate || hello.rate);
       for (const [mode, dial] of list) {
         if (dial + lo < b.centre_hz - edge || dial + hi > b.centre_hz + edge) continue;
         if (decoded.some((d) => d.dial_hz === dial && d.mode === mode)) continue;
-        out.push({ rx, band: b.name, mode, dial_hz: dial, lo_hz: dial + lo, hi_hz: dial + hi, off: true });
+        out.push({ rx, band: b.name, mode, dial_hz: dial, lo_hz: dial + lo, hi_hz: dial + hi, off: true,
+                   narrow: kind === 'ohf' && OHF_DIALS.some(([, hz, n]) => hz === dial && n) });
       }
     });
     return out;
@@ -579,6 +594,18 @@ const Wf = (() => {
     rttyUi();
     audioUi();
   }
+  // the OHF palette decoding HERE: the sound 200 Hz under its dial (hz), or as it was chosen (0)
+  function ohfListen(hz) {
+    if (hz) {
+      for (const P of [typeof RttyPal !== 'undefined' ? RttyPal : null, typeof CwPal !== 'undefined' ? CwPal : null,
+        typeof JttyPal !== 'undefined' ? JttyPal : null]) {
+        if (P && P.isOpen()) P.close();
+      }
+      audioTune(hz - (typeof OhfPal !== 'undefined' ? OhfPal.OFF : 200));
+    } else if (au.on) audioSend();
+    rttyUi();
+    audioUi();
+  }
   // the JTTY palette decoding HERE: the sound on its dial (hz), or as it was chosen (0)
   function jttyListen(hz) {
     if (hz) {
@@ -643,7 +670,8 @@ const Wf = (() => {
     for (const [id, P] of [['#wf-ft8', typeof Ft8Pal !== 'undefined' ? Ft8Pal : null],
                            ['#wf-js8', typeof Js8Pal !== 'undefined' ? Js8Pal : null],
                            ['#wf-wsprp', typeof WsprPal !== 'undefined' ? WsprPal : null],
-                           ['#wf-jtty', typeof JttyPal !== 'undefined' ? JttyPal : null]]) {
+                           ['#wf-jtty', typeof JttyPal !== 'undefined' ? JttyPal : null],
+                           ['#wf-ohf', typeof OhfPal !== 'undefined' ? OhfPal : null]]) {
       const b = $(id);
       if (!b) continue;
       b.hidden = !P;
@@ -661,10 +689,12 @@ const Wf = (() => {
     if (own) own.remove();
     if (apal() && !BWS.includes(abw())) bw.insertAdjacentHTML('beforeend', `<option data-pal value="cw:${abw()}">CW ${abw()} Hz</option>`);
     if (jp()) bw.insertAdjacentHTML('beforeend', '<option data-pal value="usb:2700">USB 2.7 kHz (JTTY)</option>');
+    if (op()) bw.insertAdjacentHTML('beforeend', '<option data-pal value="usb:3000">USB 3 kHz (OHF)</option>');
     bw.value = aoptVal();
-    bw.disabled = !!apal() || jp();
+    bw.disabled = !!apal() || jp() || op();
     bw.title = pal() ? `the RTTY palette's passband, ${abw()} Hz (its ⚙)` : cwp() ? `the CW palette's passband, ${abw()} Hz (its ⚙)`
       : jp() ? 'the JTTY palette decodes the dial here: USB 2.7 kHz, 300–3000 Hz over the dial'
+      : op() ? 'the OHF palette decodes the dial here: USB 3 kHz tuned 200 Hz under the dial, 100–3100 Hz over it'
       : amode() === 'usb' || amode() === 'lsb' ? `${amode().toUpperCase()}: the frequency heard is the dial, the passband ${abw() / 1000} kHz from 300 Hz ${amode() === 'usb' ? 'above' : 'below'} it${(opt.amode || 'cw') === 'ssb' ? ' (SSB: LSB under 10 MHz, USB over it)' : ''}`
       : amode() === 'iq' ? `stereo I/Q: the ${abw() / 1000} kHz around the frequency heard as I (left) and Q (right), 8 kHz int16 — for a program behind a virtual sound card; no NetEq, one jitter buffer for both channels`
       : "the audio's passband";
@@ -768,6 +798,7 @@ const Wf = (() => {
       if (t - markT > 400) { markT = t; drawScale(); }
     } else if (cwp()) CwPal.samples(d);
     else if (jp()) JttyPal.samples(d, ts);
+    else if (op()) OhfPal.samples(d, ts);
     if (au.iqp) au.iqp.reset();                     // back from I/Q: its buffer empty
     if (!au.player) return;
     au.player.mute(!!(apal() && !apal().sound()));  // muted, NetEq still runs: its buffer stays right
@@ -1470,7 +1501,7 @@ const Wf = (() => {
   // the mouse over it lists the calls of the decoder's last run
   // (Dan, 2026-12-07)
   const STRIP_H = 12;
-  const KIND_OF = { FT8: 'ft8', FT4: 'ft8', JS8: 'js8', WSPR: 'wspr', JTTY: 'jtty' };
+  const KIND_OF = { FT8: 'ft8', FT4: 'ft8', JS8: 'js8', WSPR: 'wspr', JTTY: 'jtty', OHF: 'ohf' };
   function callGroups(w) {
     const b = bandInfo();
     if (!b || !view.hi) return { list: [], strips: [], now: 0, keep: 60 };
@@ -1519,7 +1550,7 @@ const Wf = (() => {
       callHits.push({ x, s: c.s });
       spg.globalAlpha = 1 - 0.6 * Math.min(1, (now - c.s.t) / keep);
       spg.fillStyle = c.s.mode === 'RTTY' ? '#ffb88a' : c.s.mode === 'FT8' || c.s.mode === 'FT4' ? '#c59bff'
-        : c.s.mode === 'JS8' ? '#f2d46b' : c.s.mode === 'WSPR' ? '#ff8a96' : c.s.mode === 'JTTY' ? '#7fe0d0' : '#e8eef6';
+        : c.s.mode === 'JS8' ? '#f2d46b' : c.s.mode === 'WSPR' ? '#ff8a96' : c.s.mode === 'JTTY' ? '#7fe0d0' : c.s.mode === 'OHF' ? '#c8e06b' : '#e8eef6';
       spg.fillRect(Math.round(c.x), 0, 1, 3);           // its frequency
       spg.save();
       spg.translate(Math.round(x) + 0.5, 4);
@@ -1600,7 +1631,7 @@ const Wf = (() => {
     const ft8In = ft8Here().filter((d) => f >= d.lo_hz && f <= d.hi_hz).map((d) => `${d.mode} RX`);
     const js8In = js8Here().some((d) => f >= d.lo_hz && f <= d.hi_hz);
     el.innerHTML = near.slice(0, 4).map((s) =>
-      `<b class="${s.mode === 'RTTY' ? 'rtty' : s.mode === 'FT8' || s.mode === 'FT4' ? 'ft8' : s.mode === 'JS8' ? 'js8' : s.mode === 'WSPR' ? 'wspr' : s.mode === 'JTTY' ? 'jtty' : ''}">${esc(s.call)}</b>`).join('') +
+      `<b class="${s.mode === 'RTTY' ? 'rtty' : s.mode === 'FT8' || s.mode === 'FT4' ? 'ft8' : s.mode === 'JS8' ? 'js8' : s.mode === 'WSPR' ? 'wspr' : s.mode === 'JTTY' ? 'jtty' : s.mode === 'OHF' ? 'ohf' : ''}">${esc(s.call)}</b>`).join('') +
       (near.length > 4 ? `<span class="mut">+${near.length - 4}</span>` : '') +
       (wsprIn ? '<b class="wspr">WSPR RX</b>' : '') +
       ft8In.map((l) => `<b class="ft8">${l}</b>`).join('') +
@@ -1772,6 +1803,8 @@ const Wf = (() => {
     // a JTTY spot: the JTTY palette on its dial, and its sound (Dan,
     // 2026-12-05: nothing was heard — the palette returned before the audio)
     if (p.mode === 'JTTY' && typeof JttyPal !== 'undefined' && JttyPal.openAt(p.hz)) { audioTune(p.hz); return; }
+    // an OHF spot: the OHF palette on its dial (it tunes the sound itself)
+    if (p.mode === 'OHF' && typeof OhfPal !== 'undefined' && OhfPal.openAt(p.hz)) return;
     if (p.zoom) opt.span = LISTEN_SPAN;                // the spot in the middle of 16 kHz
     // an RTTY spot is its mark: the palette wants the pair's centre tuned
     const f = p.mode === 'RTTY' && typeof RttyPal !== 'undefined' && RttyPal.onSpot() ? p.hz - RTTY_MARK : p.hz;
@@ -1793,7 +1826,7 @@ const Wf = (() => {
       audioCtx();
     } catch (e) { /* no audio here */ }
     // a palette's mode (FT8/FT4, JS8, WSPR, JTTY) frames its dial itself
-    const zoom = !['FT8', 'FT4', 'JS8', 'WSPR', 'JTTY'].includes(mode || '');
+    const zoom = !['FT8', 'FT4', 'JS8', 'WSPR', 'JTTY', 'OHF'].includes(mode || '');
     pending = { name, hz: Math.round(hz), mode: mode || '', zoom };
     if (hello && ws && ws.readyState === 1) applyPending();
   }
@@ -1929,6 +1962,7 @@ const Wf = (() => {
     $('#wf-js8').addEventListener('click', () => { if (typeof Js8Pal !== 'undefined') Js8Pal.toggleOn(band); });
     $('#wf-wsprp').addEventListener('click', () => { if (typeof WsprPal !== 'undefined') WsprPal.toggleOn(band); });
     $('#wf-jtty').addEventListener('click', () => { if (typeof JttyPal !== 'undefined') JttyPal.toggleOn(band); });
+    if ($('#wf-ohf')) $('#wf-ohf').addEventListener('click', () => { if (typeof OhfPal !== 'undefined') OhfPal.toggleOn(band); });
     ft8Ui();
     const panelToggle = () => { panelOpen = !panelOpen; panelUi(); phaseUi(); phaseFetch(); };
     $('#wf-phase').addEventListener('click', panelToggle);
@@ -2379,6 +2413,6 @@ const Wf = (() => {
     p.remove();
     return Math.ceil(need);
   }
-  return { enter, leave, listen, retune, state, paletteChanged, jttyListen, ft8Opened, ft8Focus, ft8Closed, ft8Ui, ft8Stamp,
+  return { enter, leave, listen, retune, state, paletteChanged, jttyListen, ohfListen, ft8Opened, ft8Focus, ft8Closed, ft8Ui, ft8Stamp,
            idleDials, rightHalf, leftHalf, palNeed };
 })();

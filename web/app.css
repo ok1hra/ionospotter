@@ -17,11 +17,11 @@
   /* the two modes, the same everywhere on Statistics: CW a pastel blue,
      RTTY a pastel peach — apart at a glance; the active-decoders heatmap
      has one calm ramp for both (the strip's place in a band says the mode) */
-  --cw: #8fb9ff; --rtty: #ffb88a; --ft8: #c59bff; --ft4: #ff8fd0; --js8: #f2d46b; --wspr: #e05a5a; --jtty: #7fe0d0;
+  --cw: #8fb9ff; --rtty: #ffb88a; --ft8: #c59bff; --ft4: #ff8fd0; --js8: #f2d46b; --wspr: #e05a5a; --jtty: #7fe0d0; --ohf: #c8e06b;
   /* the bands table's stacked bars: six modes side by side in one bar, so
      six hues far apart at one weight — not the pastels above, whose blue,
      violet and pink run together when they touch */
-  --m-cw: #4f9dff; --m-rtty: #ff9838; --m-ft8: #a46bff; --m-ft4: #2fcf9f; --m-js8: #e3c22a; --m-wspr: #f0485e; --m-jtty: #3fc9b4;
+  --m-cw: #4f9dff; --m-rtty: #ff9838; --m-ft8: #a46bff; --m-ft4: #2fcf9f; --m-js8: #e3c22a; --m-wspr: #f0485e; --m-jtty: #3fc9b4; --m-ohf: #9fbf2a;
   --seq-lo: #121b28; --seq-hi: #9fb4d2;
   --grid: #1a283a; --axis: #2f4560; --tick: #6a7d96;
 }
@@ -340,6 +340,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .m-wspr { background: var(--m-wspr) !important; }
 .m-js8 { background: var(--m-js8) !important; }
 .m-jtty { background: var(--m-jtty) !important; }
+.m-ohf { background: var(--m-ohf) !important; }
 /* a mode left out: the number counted, then all of them in dark grey */
 .ladder td.n .all { color: var(--faint); margin-left: 3px; }
 .ladder td.bar.stack i.x { background: var(--faint) !important; opacity: .55; }
@@ -1021,6 +1022,7 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .wf-bar .wf-jtty { font-size: 12px; font-weight: 700; letter-spacing: .1em; color: var(--jtty);
                   border: 1px solid var(--jtty); border-radius: 2px; padding: 3px 9px; background: rgba(127,224,208,.08); }
 .wf-bar .wf-jtty:hover { color: var(--fg); background: rgba(127,224,208,.2); }
+.wf-bar .wf-ohf:hover { color: var(--fg); background: rgba(200,224,107,.2); }
 .wf-bar .wf-jtty.on { color: var(--hot-ink); background: var(--jtty); border-color: var(--jtty); }
 .wf-bar .wf-jtty[hidden] { display: none; }
 .wf-wspr > div.jtty { background: rgba(20,140,120,.08); border-left-color: rgba(63,201,180,.7); border-right-color: rgba(63,201,180,.7); }
@@ -1042,6 +1044,30 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .jtty-rx .jtty-tok:hover { text-decoration: underline; }
 .jtty-rx .jtty-tok.hl { color: var(--jtty); font-weight: 700; }
 .jtty-rx .jtty-rx-empty { color: var(--muted); font: 12px RC, sans-serif; padding-top: 6px; }
+/* the OHF palette (ohf-palette.js): the FT8 one's frame, a line a burst or a frame */
+.wf-bar .wf-ohf { font-size: 12px; font-weight: 700; letter-spacing: .1em; color: var(--ohf);
+                  border: 1px solid var(--ohf); border-radius: 2px; padding: 3px 9px; background: rgba(200,224,107,.08); }
+.wf-bar .wf-ohf.on { color: var(--hot-ink); background: var(--ohf); border-color: var(--ohf); }
+.wf-bar .wf-ohf[hidden] { display: none; }
+.wf-wspr > div.ohf { background: rgba(120,150,20,.08); border-left-color: rgba(159,191,42,.7); border-right-color: rgba(159,191,42,.7); }
+.wf-tip b.ohf { color: var(--ohf); }
+.ohf-pal .fp-title { color: var(--ohf); }
+.ohf-pal .oh-cols, .oh-line { display: grid; grid-template-columns: 4.6em 2.4em 3.2em 6.4em 1fr; column-gap: 6px; }
+.ohf-pal .fp-cols.oh-cols span:nth-child(-n+3) { text-align: right; }
+.oh-line { font: 12px/1.45 RC, sans-serif; }
+.oh-line > span:nth-child(-n+3) { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.oh-line .oh-call { font-weight: 700; color: var(--ohf); overflow: hidden; text-overflow: ellipsis; }
+.oh-line .oh-what { word-break: break-word; }
+.oh-line .oh-text { display: block; color: var(--fg); white-space: pre-wrap; opacity: .9; }
+.oh-line.oh-cq { background: rgba(57,217,138,.10); }
+.oh-line.oh-weak { opacity: .6; }
+.oh-line.oh-file .oh-what { color: #ffd88a; }
+.oh-line a { color: var(--link, #8fb9ff); margin-left: .4em; }
+.ohf-saved { width: min(900px, 94vw); max-height: 86vh; background: var(--bg2, #10161f); color: var(--fg); border: 1px solid var(--line, #2a3442); }
+.ohf-saved .os-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.ohf-saved .os-head .fp-close { margin-left: auto; }
+.ohf-saved .os-list { max-height: 68vh; overflow: auto; }
+.ohf-saved .os-line { grid-template-columns: 4.6em 3em 2.4em 6.4em 1fr; }
 .wf-bar .wf-phase-ctl { display: inline-flex; }
 .wf-bar .wf-phase-ctl[hidden] { display: none; }
 .wf-bar .wf-phase-ant { font-size: 12px; color: #ffd24a; text-transform: none; letter-spacing: .02em; white-space: nowrap; max-width: 22em; overflow: hidden; text-overflow: ellipsis; }
@@ -1575,6 +1601,7 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dxc tbody tr td.mc-js8 { background: color-mix(in srgb, var(--m-js8) 80%, transparent); }
 .dxc tbody tr td.mc-wspr { background: color-mix(in srgb, var(--m-wspr) 80%, transparent); }
 .dxc tbody tr td.mc-jtty { background: color-mix(in srgb, var(--m-jtty) 80%, transparent); }
+.dxc tbody tr td.mc-ohf { background: color-mix(in srgb, var(--m-ohf) 80%, transparent); }
 .dxc td.c-msg { max-width: 24em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, monospace; font-size: .85em; color: var(--mut); }
 /* … over the one phasing column a first look shows (Φ dB): narrower, the whole message in its tip */

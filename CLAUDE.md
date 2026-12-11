@@ -863,9 +863,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 90 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 95 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další
@@ -936,7 +936,12 @@ here; what was done and why is in git.
   the table's status column says what a worker or a guard does
   with the band; statistics (`stats.c`, three
   rings: 1 min × 7 d, 15 min × 90 d, 1 h × 2 y, saved in place; file
-  version 13 (2026-12-09, Dan) = WSPR and JTTY as modes 4 and 5 (spots,
+  version 14 (2026-12-11, Dan: "přidej k nějaké řídké statistice, třeba
+  jtty") = OHF as mode 6 (`ohf_heard` = a burst's header read, `ohf_spot`
+  the spots; the third chart's lower half JTTY + OHF summed a band, each
+  its row in the summary), a v13 file carried over as `stats.bin.v13`,
+  ≈ 168 MB (v13 ≈ 145, counted from the slot size — the 115 below was
+  short); version 13 (2026-12-09, Dan) = WSPR and JTTY as modes 4 and 5 (spots,
   calls decoded, median SNR; `digi_min_add` from wspr_spot/jtty_spot) —
   Statistics' third double chart, WSPR up / JTTY down; ≈ 115 MB, a v12
   file carried over and kept as `stats.bin.v12`; version 12 (2026-12-05, Dan: "samotne cislo nevypovida o tom zda jde o
@@ -1548,9 +1553,48 @@ here; what was done and why is in git.
   `/api/jtty?dial=&since=` (messages, 15 min). The JTTY palette
   (`web/jtty-palette.js`) shows them with WIFILT's receive log
   (`web/jtty/jtty-rxlog.js`, unchanged — `web/jtty/VENDOR.md`), the window
-  left, the palette right. Per-mode schedules (`20m.jtty=`) and Statistics
-  rings are not there yet. Gate `jtty` (upstream's sjtty → IQ → spot).
+  left, the palette right. Per-mode schedules (`20m.jtty=`) are not there
+  yet (Statistics: v13). Gate `jtty` (upstream's sjtty → IQ → spot).
   ~8 % of a core a dial on noise. Needs a live check on air.
+- **OHF** (2026-12-11, Dan: "přidat nový dekodér OHF z WIFILT — originální
+  verzi do core, wifilt portovanou do js do prohlížeče … v DX clusteru jen
+  velikost … zprávy ukládat na disk (ne do tmp)"; then "po prvním přihlášení
+  defaultně aktivovaný/viditelný mód"): NT7S's open-hf-2800 (MIT, pin
+  5ae4fb7 = WIFILT dee586d's) receive path ported to C in `src/ohf/`
+  (ohf_core/ohf_demod/ohf_rx, ohf_tx only for the gates; `-O3
+  -ffp-contract=off`; gate `ohf`: upstream's vectors and WIFILT's captures,
+  `ohf-js`: the browser's `web/ohf/` on the same stream, burst for burst).
+  `ionospotter-ohfd` (src/ohfd_main.c + `src/headless/ohf_l2.c`: L2 Wire v2,
+  CBOR, zlib/zstd, files put together from overheard DATA bursts, SHA-256
+  checked; gate `ohf-l2`) — one kept-running helper a dial on digi_rx's
+  12 kHz stream, lines B/F/T/X/S (ohfd_main.c's head), as JTTY
+  (`src/headless/ohf.c`). Dials `[ohf] dials` (blank = 7.088, 10.133n,
+  14.115, 28.110 MHz; `n` = narrow slots only), `narrow`; a band's `ohf`
+  token, matrix column, route bit `SKIM_HD_R_OHF` (telnet, archive; never
+  RBN, PSK Reporter); in the default ini on every band, the DX cluster's
+  OHF on at a first look (skdxc v8 once). A spot: a beacon (CQ, msg
+  `BEACON`), a DGRAM to CQ (CQ), a file/chat/data's sender (DE) — the msg is
+  the kind + size only (`DGRAM 21 B`, `FILE 8768 B`), once a call+band in
+  10 min, a file once more (fold key " file"); SSID stripped. `[ohf] save`
+  (on), `keep_days` 90, `max_mb` 1000: `<state>/ionospotter/ohf/YYYYMMDD.tsv`
+  (texts b64) + `files/YYYYMMDD/HHMMSS-<src>-<name>[.incomplete]`;
+  `/api/ohf` everyone (no text/name; the manager's has them, not gzipped),
+  `/api/ohf/saved`, `/api/ohf/file` managers only (attachment, CSP
+  sandbox; WEB-SECURITY.md); Statistics' Disk card category `ohf`
+  (disk-hist.tsv a column more, the old 7 still read). The palette
+  (`web/ohf-palette.js`): HERE = WIFILT's port in a worker on the
+  waterfall's audio tuned 200 Hz under the dial, USB 3 kHz (`OhfPal.OFF`),
+  or Fast RX (`RxDsp.feed(1500, 1450, 1700)`); STATION = /api/ohf; texts
+  only for the manager. Gates `ohf-product` (synthetic beacon, DGRAM, a
+  4-burst zlib file through 96 kHz IQ → spots, disk, download, `../`
+  refused), `ohf-browser`. C ~7 % of a core a dial (JS ~18 %). **Merged**
+  (`[phase] merged_ohf`, Dan "doplň slučování"): one helper a dial,
+  `--streams 3`, framed chunks, a burst grouped across the streams and fed
+  to one L2 reader (a file from both antennas' chunks), B line + det/hdr/pay
+  masks → `alone`, `ohf.rx[].div` (PHASING.md "OHF merged"; gate
+  `ohf-product`'s second half). Stats v14 mode 6 (above). Not done:
+  per-mode schedule, HARQ rv2 in the streaming receiver ungated; an
+  existing config gets OHF only once ticked.
 - **Updates** (`[update]`, default `mode=auto`, `hour_utc=3`;
   `src/headless/update.c`, 2026-11-22 at Dan's request): once a day the
   GitHub API's latest release of ok1hra/ionospotter; a newer one is

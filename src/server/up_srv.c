@@ -54,7 +54,7 @@ static const struct { const char *band; double lo, hi; } BANDS[] = {
   { "15m", 21.0e6, 21.45e6 },    { "12m", 24.89e6, 24.99e6 }, { "10m", 28.0e6, 29.7e6 },
   { "6m", 50.0e6, 54.0e6 },
 };
-static const char *const MODES[] = { "CW", "RTTY", "FT8", "FT4", "JS8", "JTTY", "WSPR", NULL };
+static const char *const MODES[] = { "CW", "RTTY", "FT8", "FT4", "JS8", "JTTY", "WSPR", "OHF", NULL };
 
 gboolean skim_srv_spot_check(const SkimUpSpot *s, gint64 now, char *band, gsize bandsz,
                              const char **why) {

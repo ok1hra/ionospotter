@@ -114,7 +114,7 @@ footer img{height:24px;width:auto}
     <h1>Every band.<br>Every signal.<br>In your browser.</h1>
     <p class="lead"><b>IonoSpotter</b> listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux and in more modes than CW. A Red Pitaya SDR and an ordinary PC listen to up to 16 bands from 160 to 6&nbsp;m at once, around the clock, and send the spots to a DX cluster, the RBN and PSK Reporter; you see and hear it all in your browser. Not a cloud service: your receiver, your PC.</p>
     <ul class="modes" aria-label="decoded modes">
-      <li style="color:#5b9cf5">CW</li><li style="color:#f2994a">RTTY</li><li style="color:#b18cff">FT8</li><li style="color:#8fd6c4">FT4</li><li style="color:#f2c94c">JS8</li><li style="color:#ef6b6b">WSPR</li><li style="color:#45d0c0">JTTY</li>
+      <li style="color:#5b9cf5">CW</li><li style="color:#f2994a">RTTY</li><li style="color:#b18cff">FT8</li><li style="color:#8fd6c4">FT4</li><li style="color:#f2c94c">JS8</li><li style="color:#ef6b6b">WSPR</li><li style="color:#45d0c0">JTTY</li><li style="color:#9fbf2a">OHF</li>
     </ul>
     <div class="cta">
       <a class="btn primary" href="https://ionospotter.remoteqth.com">See a live station</a>
@@ -134,7 +134,7 @@ footer img{height:24px;width:auto}
       <h2>A whole spotting station, run from a web page</h2>
       <p>IonoSpotter is not a service somewhere else. It is the web control of the receiver on your desk: a Red Pitaya on your LAN, a PC beside it, and one page that shows everything they hear.</p>
       <ul>
-        <li>CW, RTTY, FT8, FT4, JS8, WSPR and JTTY on the same IQ: each band decodes every mode whose frequencies it covers</li>
+        <li>CW, RTTY, FT8, FT4, JS8, WSPR, JTTY and OHF on the same IQ: each band decodes every mode whose frequencies it covers</li>
         <li>An azimuthal map, the bands with a heat map of the continents heard, a DX cluster with one set of filters for all of them</li>
         <li>Spots out to a telnet DX cluster feed, the RBN, PSK Reporter and WSPRnet</li>
         <li>Two years of statistics and a searchable database of every spot</li>
@@ -215,8 +215,8 @@ footer img{height:24px;width:auto}
       <h2>Not just spots: hear them, decode them yourself</h2>
       <p>Click a spot and the waterfall tunes to it. The sound comes to your browser through a jitter buffer that rides out a poor link, with an S-meter, CW, SSB and I/Q passbands.</p>
       <ul>
-        <li><b>CW and RTTY palettes</b> decode what you hear, in the browser: DeepCW, DeepRTTY or the classic decoder</li>
-        <li><b>FT8, JS8, WSPR and JTTY palettes</b> show what the station's decoders copy on that dial; FT8 writes each sender onto its trace</li>
+        <li><b>CW and RTTY palettes</b> decode what you hear, in the browser: DeepCW, DeepRTTY, IonoTTY's decoders or the classic one, merged into one line</li>
+        <li><b>FT8, JS8, WSPR, JTTY and OHF palettes</b> show what the station's decoders copy on that dial; FT8 writes each sender onto its trace; JTTY and OHF also decode in the browser</li>
         <li>Visitors sign in with their callsign; the owner decides how many may watch</li>
       </ul>
     </div>
@@ -271,10 +271,13 @@ footer img{height:24px;width:auto}
     <h2>Credits</h2>
     <dl>
       <div><dt>Skimmer for Linux</dt><dd>The original engine, channelizer, CW and RTTY decoders and spot pipeline by Richard Fakenberg, OK1BR.</dd></div>
-      <div><dt>Vojtěch Bubník, OK1IAK</dt><dd>Generous support of the project, and <a href="https://github.com/bubnikv/sdriak">SDRIAK</a>, whose fused DeepCW kernel became the CPU forward pass of CW v4 and DeepRTTY.</dd></div>
+      <div><dt>Vojtěch Bubník, OK1IAK</dt><dd>Generous support of the project, and <a href="https://github.com/bubnikv/sdriak">SDRIAK</a>, whose fused DeepCW kernel became the CPU forward pass of CW v4 and DeepRTTY, and the synthetic truth (<a href="https://github.com/bubnikv/pathsim">pathsim</a>) the extractor's version 2 was measured on.</dd></div>
       <div><dt>DeepCW and DeepRTTY</dt><dd>The neural networks and their read-out by e04 (MIT).</dd></div>
+      <div><dt>Rudy N2WQ</dt><dd>The proposals behind the evidence extractor's version 2: callsigns and their roles, from first principles, measured on a known truth.</dd></div>
       <div><dt>WSJT-X</dt><dd>FT8, FT4, WSPR and JTTY decoders by Joe Taylor K1JT, Steven Franke K9AN, Bill Somerville G4WJS and the WSJT-X team.</dd></div>
       <div><dt>JS8Call-improved</dt><dd>The JS8 decoder, after JS8Call by Jordan Sherer KN4CRD.</dd></div>
+      <div><dt>open-hf-2800</dt><dd>The OHF data modem by Jason Milldrum NT7S (MIT), whose receiver IonoSpotter runs in C and in the browser.</dd></div>
+      <div><dt>IonoTTY</dt><dd>RTTY decoders A and B of the RTTY palette by Jan OK2ZAW.</dd></div>
       <div><dt>Red Pitaya notes</dt><dd>Pavel Demin's SDR receiver and FPGA cores, the base of IonoSpotter's bitstream.</dd></div>
       <div><dt>WDSP, VOACAP, WebRTC</dt><dd>DSP by Warren Pratt NR0V; propagation by VOACAP and voacapl (James Watson HZ1JW); the audio's jitter buffer from WebRTC's NetEq.</dd></div>
     </dl>

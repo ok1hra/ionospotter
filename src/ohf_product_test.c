@@ -1,0 +1,413 @@
+/* ohf_product_test.c — gate 'ohf-product': OHF the way the product runs it.
+ *
+ * open-hf-2800's own transmitter (src/ohf/ohf_tx.c, the C port) makes a
+ * beacon, a datagram to CQ and a link's file in four DATA bursts; they go up
+ * into a band's IQ (96 kHz, the dial 20 kHz above the centre, as USB),
+ * through digi_rx's stream (ohf.c) and ionospotter-ohfd, and come back as
+ * spots — the beacon and the CQ as CQ, the file's sender as DE — whose
+ * messages carry only a kind and a size, and as what was kept on the disk:
+ * the day's log with the datagram's text, the file put together whole
+ * (SHA-256 right), its name the sender's, never a path of its own.
+ *
+ * Then merged decoding ([phase] merged_ohf): the combination and antennas A
+ * and B as three streams into one helper — a beacon only A heard, a
+ * datagram all three heard, a file whose first two chunks only A and last
+ * two only B heard: one spot each, "alone" where the combination did not
+ * have it, the file put together from both antennas, the counts right.
+ *
+ *   ionospotter-ohf-product-test <ionospotter-ohfd>
+ *
+ * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
+ */
+#include <glib.h>
+#include <glib/gstdio.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <zlib.h>
+
+#include "headless/ohf.h"
+#include "headless/ohf_l2.h"
+#include "ohf_tx.h"
+
+static int fails;
+static void check(const char *what, gboolean ok) {
+  g_print("  %s %s\n", ok ? "ok  " : "FAIL", what);
+  if (!ok) { fails++; }
+}
+
+/* ---- what came out --------------------------------------------------------------- */
+static GMutex lock;
+static GString *spots;                       /* "CALL|cq|msg|hz\n" … */
+static GString *spots_m;                     /* merged: "CALL|cq|msg|alone\n" … */
+static void on_spot(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
+                    const char *msg, guint alone, gpointer user) {
+  (void)snr_db; (void)band; (void)t;
+  g_mutex_lock(&lock);
+  if (user) { g_string_append_printf(spots_m, "%s|%s|%s|%u\n", call, cq ? "CQ" : "DE", msg ? msg : "", alone); }
+  else { g_string_append_printf(spots, "%s|%s|%s|%.0f\n", call, cq ? "CQ" : "DE", msg ? msg : "", freq_hz); }
+  g_mutex_unlock(&lock);
+}
+
+/* ---- L2 frames, as a sender packs them (frames.py) ------------------------------- */
+static const char ALPHA[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/";
+static void put_addr(GByteArray *b, const char *call, int ssid, gboolean broadcast) {
+  guint64 v = 0;
+  for (int i = 0; i < 11; i++) {
+    const char ch = i < (int)strlen(call) ? call[i] : ' ';
+    v = v * 38 + (guint64)(strchr(ALPHA, ch) - ALPHA);
+  }
+  const guint64 w = (v << 6) | ((guint64)(ssid & 15) << 2) | (broadcast ? 1 : 0);
+  for (int i = 7; i >= 0; i--) { const guint8 x = (guint8)(w >> (8 * i)); g_byte_array_append(b, &x, 1); }
+}
+static void put16(GByteArray *b, guint v) { const guint8 x[2] = { (guint8)(v >> 8), (guint8)v }; g_byte_array_append(b, x, 2); }
+static void put32(GByteArray *b, guint32 v) {
+  const guint8 x[4] = { (guint8)(v >> 24), (guint8)(v >> 16), (guint8)(v >> 8), (guint8)v };
+  g_byte_array_append(b, x, 4);
+}
+static void cbor_text(GByteArray *b, const char *s) {
+  const gsize n = strlen(s);
+  guint8 h = (guint8)(0x60 | n);
+  if (n < 24) { g_byte_array_append(b, &h, 1); }
+  else { h = 0x78; g_byte_array_append(b, &h, 1); const guint8 l = (guint8)n; g_byte_array_append(b, &l, 1); }
+  g_byte_array_append(b, (const guint8 *)s, (guint)n);
+}
+static GByteArray *dgram(const char *text) {
+  GByteArray *f = g_byte_array_new();
+  const guint8 h[4] = { OHF_L2_MAGIC, OHF_FT_DGRAM, 0, OHF_ST_CHAT };
+  g_byte_array_append(f, h, 4);
+  put16(f, 7);
+  put_addr(f, "OK2DGR", 0, FALSE);
+  put_addr(f, "CQ", 0, TRUE);
+  g_byte_array_append(f, (const guint8 *)text, (guint)strlen(text));
+  return f;
+}
+static GByteArray *data_frame(guint seq, guint32 off, const guint8 *p, gsize n, gboolean fin) {
+  uLongf zn = compressBound((uLong)n);
+  guint8 *z = g_malloc(zn);
+  compress2(z, &zn, p, (uLong)n, 6);
+  GByteArray *f = g_byte_array_new();
+  const guint8 h[4] = { OHF_L2_MAGIC, OHF_FT_DATA, (guint8)(OHF_COMP_ZLIB | (fin ? OHF_FLAG_FIN : 0)), OHF_ST_FILE };
+  g_byte_array_append(f, h, 4);
+  put16(f, seq);
+  put16(f, 0x4242);
+  put_addr(f, "OK1HRA", 1, FALSE);
+  put_addr(f, "OK2ABC", 0, FALSE);
+  put32(f, off);
+  g_byte_array_append(f, z, (guint)zn);
+  g_free(z);
+  return f;
+}
+
+/* ---- the air: bursts one after the other, 1.5 s apart, 96 kHz real USB ----------- */
+static GArray *air;                          /* float, 96 kHz */
+static GArray *air12;                        /* s16, 12 kHz: OHF_GATE_DUMP=file writes it (the helper's input) */
+static void silence(double s) {
+  const guint n = (guint)(s * 96000);
+  const guint at = air->len;
+  g_array_set_size(air, at + n);
+  memset(&g_array_index(air, float, at), 0, n * sizeof(float));
+  const guint a12 = air12->len, n12 = n / 8;
+  g_array_set_size(air12, a12 + n12);
+  memset(&g_array_index(air12, gint16, a12), 0, n12 * sizeof(gint16));
+}
+static void burst(const OhfTxBurst *b) {
+  size_t n = 0;
+  float *a = ohf_tx_audio(b, 96000, 1500, -6, &n);
+  g_array_append_vals(air, a, (guint)n);
+  free(a);
+  float *a12 = ohf_tx_audio(b, 12000, 1500, -6, &n);
+  for (size_t i = 0; i < n; i++) { const gint16 v = (gint16)lrintf(a12[i] * 16000); g_array_append_val(air12, v); }
+  free(a12);
+  silence(1.5);
+}
+
+/* merged: the three streams (0 the combination, 1 A, 2 B), each burst into
+ * those of mask, silence in the others */
+static GArray *mair[3];
+static void msilence(double sec) {
+  const guint n = (guint)(sec * 96000);
+  for (guint k = 0; k < 3; k++) {
+    const guint at = mair[k]->len;
+    g_array_set_size(mair[k], at + n);
+    memset(&g_array_index(mair[k], float, at), 0, n * sizeof(float));
+  }
+}
+static void mburst(const OhfTxBurst *b, guint mask) {
+  size_t n = 0;
+  float *a = ohf_tx_audio(b, 96000, 1500, -6, &n);
+  for (guint k = 0; k < 3; k++) {
+    const guint at = mair[k]->len;
+    if (mask & (1u << k)) { g_array_append_vals(mair[k], a, (guint)n); }
+    else { g_array_set_size(mair[k], at + (guint)n); memset(&g_array_index(mair[k], float, at), 0, n * sizeof(float)); }
+  }
+  free(a);
+  msilence(1.5);
+}
+static void rm_tree(const char *p) {
+  if (g_file_test(p, G_FILE_TEST_IS_DIR)) {
+    GDir *d = g_dir_open(p, 0, NULL);
+    const char *n;
+    while (d && (n = g_dir_read_name(d))) { char *c = g_build_filename(p, n, NULL); rm_tree(c); g_free(c); }
+    if (d) { g_dir_close(d); }
+    g_rmdir(p);
+  } else {
+    g_unlink(p);
+  }
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2) { g_printerr("usage: %s <ionospotter-ohfd>\n", argv[0]); return 2; }
+  spots = g_string_new(NULL);
+
+  /* the dials */
+  SkimOhfDial d[8];
+  char bands[8][8];
+  char *bad = NULL;
+  guint nd = skim_ohf_parse_dials("", d, bands, 8, &bad);
+  check("dials: blank = the four trial frequencies, 30 m narrow", nd == 4 && d[0].dial_hz == 7088000 &&
+        d[1].dial_hz == 10133000 && d[1].narrow && !d[2].narrow && strcmp(bands[3], "10m") == 0);
+  nd = skim_ohf_parse_dials("14.115, 7088n 3580000", d, bands, 8, &bad);
+  check("dials: MHz, kHz with n, Hz; their bands", nd == 3 && d[0].dial_hz == 14115000 && d[1].narrow &&
+        d[1].dial_hz == 7088000 && d[2].dial_hz == 3580000 && strcmp(bands[2], "80m") == 0);
+  g_free(bad);
+  bad = NULL;
+  skim_ohf_parse_dials("14.115 x7", d, bands, 8, &bad);
+  check("dials: a word that is no frequency named (the config refuses it)", bad && strcmp(bad, "x7") == 0);
+  g_free(bad);
+  check("a dial inside 45 % of 96 kHz from the centre, not inside 48 kHz",
+        skim_ohf_covers(14095000, 96000, 14115000) && !skim_ohf_covers(14095000, 48000, 14115000));
+
+  /* what goes on the air */
+  guint8 file[2600];
+  for (gsize i = 0; i < sizeof file; i++) { file[i] = (guint8)((i * 13) ^ (i >> 4)); }
+  char *sha = g_compute_checksum_for_data(G_CHECKSUM_SHA256, file, sizeof file);
+  GByteArray *meta = g_byte_array_new();
+  const guint8 m3 = 0xa3, u16t = 0x19;
+  g_byte_array_append(meta, &m3, 1);
+  cbor_text(meta, "name"); cbor_text(meta, "../../evil/log.adi");
+  cbor_text(meta, "size"); g_byte_array_append(meta, &u16t, 1); put16(meta, sizeof file);
+  cbor_text(meta, "sha256"); cbor_text(meta, sha);
+  GByteArray *st = g_byte_array_new();
+  put32(st, meta->len);
+  g_byte_array_append(st, meta->data, meta->len);
+  g_byte_array_append(st, file, sizeof file);
+
+  air = g_array_new(FALSE, FALSE, sizeof(float));
+  air12 = g_array_new(FALSE, FALSE, sizeof(gint16));
+  silence(3);
+  OhfTxBurst b;
+  check("tx: a beacon", ohf_tx_beacon(FALSE, "OK1HRA", "JO70", 30, 0, 1, &b));
+  burst(&b);
+  ohf_tx_free(&b);
+  const char *text = "CQ CQ de OK1HRA pse k";
+  GByteArray *dg = dgram(text);
+  check("tx: a datagram to CQ (G2)", ohf_tx_burst(dg->data, dg->len, "G2", "OK2DGR", 2, 0, &b));
+  burst(&b);
+  ohf_tx_free(&b);
+  const gsize CH = 700, nch = (st->len + CH - 1) / CH;
+  for (gsize i = 0; i < nch; i++) {
+    const gsize n = MIN(CH, st->len - i * CH);
+    GByteArray *f = data_frame((guint)i, (guint32)(i * CH), st->data + i * CH, n, i == nch - 1);
+    check("tx: a file's chunk (G4)", ohf_tx_burst(f->data, f->len, "G4", "OK1HRA-1", 10 + (unsigned)i, 0, &b));
+    burst(&b);
+    ohf_tx_free(&b);
+    g_byte_array_unref(f);
+  }
+  silence(4);
+  if (g_getenv("OHF_GATE_DUMP")) { g_file_set_contents(g_getenv("OHF_GATE_DUMP"), air12->data, air12->len * 2, NULL); }
+
+  /* through the product: IQ at 96 kHz, the dial 20 kHz above the centre */
+  char *dir = g_dir_make_tmp("ohf-gate-XXXXXX", NULL);
+  char *save = g_build_filename(dir, "ohf", NULL);
+  char *od = g_canonicalize_filename(argv[1], NULL);
+  const double rate = 96000, centre = 14095000, dial = 14115000, off = dial - centre;
+  const char *names[] = { "20m" };
+  const double centres[] = { centre }, rates[] = { rate };
+  const gboolean on[] = { TRUE };
+  SkimHdOhfConfig cfg = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = save,
+                          .spot = on_spot };
+  SkimHdOhf *o = skim_hd_ohf_new(&cfg, 1, names, centres, rates);
+  check("the band holds its dial", skim_hd_ohf_band_used(o, 0));
+  const guint blk = 960;
+  float *iq = g_new(float, 2 * blk);
+  gint64 t_us = g_get_real_time();
+  double ph = 0;
+  const double dph = 2 * G_PI * off / rate;
+  const float *a = (const float *)air->data;
+  for (guint i0 = 0; i0 + blk <= air->len; i0 += blk) {
+    for (guint k = 0; k < blk; k++) {
+      const double s = a[i0 + k] * 0.5;
+      iq[2 * k] = (float)(s * cos(ph));
+      iq[2 * k + 1] = (float)(s * sin(ph));
+      ph += dph;
+      if (ph > G_PI) { ph -= 2 * G_PI; }
+    }
+    t_us += (gint64)(blk * 1e6 / rate);
+    skim_hd_ohf_push_at(o, 0, iq, blk, t_us);
+    if (i0 % (blk * 50) == 0) { g_usleep(2000); }     /* the helper keeps up as on air */
+  }
+  for (guint w = 0; w < 200; w++) {                   /* its last bursts decoded */
+    char *sj = skim_hd_ohf_status_json(o);
+    const gboolean done = strstr(sj, "\"payloads\":6,") && strstr(sj, "\"files\":1,");
+    g_free(sj);
+    if (done) { break; }
+    g_usleep(50000);
+  }
+  char *items = skim_hd_ohf_items_json(o, dial, 0, FALSE), *items_m = skim_hd_ohf_items_json(o, dial, 0, TRUE);
+  char *sj = skim_hd_ohf_status_json(o);
+  skim_hd_ohf_free(o);                                /* the helper's end: a file still open written */
+  g_print("  status: %s\n", sj);
+  g_print("  spots:\n%s", spots->str);
+  check("six bursts, six headers, six payloads", strstr(sj, "\"bursts\":6,") && strstr(sj, "\"headers\":6,") &&
+        strstr(sj, "\"payloads\":6,"));
+  check("the beacon spotted: OK1HRA, CQ, BEACON", strstr(spots->str, "OK1HRA|CQ|BEACON") != NULL);
+  check("the datagram: CQ, its kind and size only, never its text",
+        strstr(spots->str, "OK2DGR|CQ|DGRAM 21 B") != NULL && !strstr(spots->str, "pse k"));
+  check("the file: its sender as DE (beside its beacon's spot), FILE and its size",
+        strstr(spots->str, "OK1HRA|DE|FILE 2600 B") != NULL);
+  check("the file's DATA bursts folded into the beacon's spot: three spots in all",
+        g_strv_length(g_strsplit(spots->str, "\n", -1)) == 4);
+  check("the spots at the dial + ~1500 Hz", strstr(spots->str, "|14116500\n") != NULL ||
+        strstr(spots->str, "|14116499\n") != NULL || strstr(spots->str, "|14116501\n") != NULL);
+  check("/api/ohf for everyone: sizes, no text, no file name", !strstr(items, "pse k") && !strstr(items, "log.adi") &&
+        strstr(items, "\"kind\":\"file\"") != NULL);
+  check("/api/ohf for the manager: the text, the file's name", strstr(items_m, "pse k") && strstr(items_m, "log.adi"));
+
+  /* the disk */
+  GDateTime *now = g_date_time_new_now_utc();
+  char *day = g_date_time_format(now, "%Y%m%d");
+  g_date_time_unref(now);
+  char *log = g_strdup_printf("%s/%s.tsv", save, day), *lt = NULL;
+  check("the day's log kept", g_file_get_contents(log, &lt, NULL, NULL));
+  char *b64 = g_base64_encode((const guchar *)text, strlen(text));
+  check("… the datagram's text in it", lt && strstr(lt, b64) != NULL);
+  char *fdir = g_build_filename(save, "files", day, NULL);
+  GDir *gd = g_dir_open(fdir, 0, NULL);
+  const char *fn = gd ? g_dir_read_name(gd) : NULL;
+  char *fpath = fn ? g_build_filename(fdir, fn, NULL) : NULL, *fdata = NULL;
+  gsize flen = 0;
+  g_print("  file: %s\n", fn ? fn : "(none)");
+  check("the file kept under its own name (no path of the sender's), whole",
+        fn && g_str_has_suffix(fn, "-OK1HRA_1-log.adi") && !strstr(fn, "..") &&
+        g_file_get_contents(fpath, &fdata, &flen, NULL) && flen == sizeof file && memcmp(fdata, file, flen) == 0);
+  char *rel = fn ? g_strdup_printf("files/%s/%s", day, fn) : NULL;
+  SkimHdOhfConfig cfg2 = { .band_on = on, .dials = "14.115", .decoder = "/nonexistent", .save_dir = save };
+  SkimHdOhf *o2 = skim_hd_ohf_new(&cfg2, 1, names, centres, rates);
+  char *nm = NULL;
+  GBytes *got = rel ? skim_hd_ohf_file(o2, rel, &nm) : NULL;
+  check("the manager's download: the file's bytes and name", got && g_bytes_get_size(got) == sizeof file &&
+        nm && strcmp(nm, "log.adi") == 0);
+  char *nm2 = NULL;
+  GBytes *esc = skim_hd_ohf_file(o2, "../../etc/passwd", &nm2);
+  GBytes *esc2 = skim_hd_ohf_file(o2, "files/../20260101.tsv", &nm2);
+  check("… nothing outside files/<day>/", !esc && !esc2);
+  char *sv = skim_hd_ohf_saved_json(o2, day);
+  check("the saved day lists the text and the file", sv && strstr(sv, "pse k") && strstr(sv, "\"kind\":\"file\""));
+  g_free(sv);
+  skim_hd_ohf_free(o2);
+  if (got) { g_bytes_unref(got); }
+  g_free(nm);
+  g_free(nm2);
+
+  /* ---- merged decoding: three streams, one helper ---- */
+  spots_m = g_string_new(NULL);
+  for (guint k = 0; k < 3; k++) { mair[k] = g_array_new(FALSE, FALSE, sizeof(float)); }
+  msilence(3);
+  check("tx: a beacon (A only)", ohf_tx_beacon(FALSE, "OK3BEA", "JN99", 20, 0, 4, &b));
+  mburst(&b, 2);
+  ohf_tx_free(&b);
+  check("tx: a datagram (all three)", ohf_tx_burst(dg->data, dg->len, "G2", "OK2DGR", 3, 0, &b));
+  mburst(&b, 7);
+  ohf_tx_free(&b);
+  for (gsize i = 0; i < nch; i++) {
+    const gsize n = MIN(CH, st->len - i * CH);
+    GByteArray *f = data_frame((guint)i, (guint32)(i * CH), st->data + i * CH, n, i == nch - 1);
+    check("tx: a file's chunk (A the first two, B the rest)",
+          ohf_tx_burst(f->data, f->len, "G4", "OK1HRA-1", 20 + (unsigned)i, 0, &b));
+    mburst(&b, i < 2 ? 2 : 4);
+    ohf_tx_free(&b);
+    g_byte_array_unref(f);
+  }
+  msilence(4);
+  char *mdir = g_dir_make_tmp("ohf-gate-m-XXXXXX", NULL);
+  char *msave = g_build_filename(mdir, "ohf", NULL);
+  const gboolean mg[] = { TRUE };
+  SkimHdOhfConfig cm = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = msave,
+                         .band_merged = mg, .spot = on_spot, .user = GINT_TO_POINTER(1) };
+  SkimHdOhf *om = skim_hd_ohf_new(&cm, 1, names, centres, rates);
+  check("merged: the band decodes merged", skim_hd_ohf_band_merged(om, 0));
+  float *iq3 = g_new(float, 3 * 2 * blk);
+  t_us = g_get_real_time();
+  ph = 0;
+  for (guint i0 = 0; i0 + blk <= mair[0]->len; i0 += blk) {
+    for (guint k = 0; k < blk; k++) {
+      const double c = cos(ph), sn = sin(ph);
+      for (guint q = 0; q < 3; q++) {
+        const double v = g_array_index(mair[q], float, i0 + k) * 0.5;
+        iq3[q * 2 * blk + 2 * k] = (float)(v * c);
+        iq3[q * 2 * blk + 2 * k + 1] = (float)(v * sn);
+      }
+      ph += dph;
+      if (ph > G_PI) { ph -= 2 * G_PI; }
+    }
+    t_us += (gint64)(blk * 1e6 / rate);
+    skim_hd_ohf_push_at(om, 0, iq3, blk, t_us);
+    skim_hd_ohf_push_div(om, 0, SKIM_OHF_SRC_A, iq3 + 2 * blk, blk, t_us);
+    skim_hd_ohf_push_div(om, 0, SKIM_OHF_SRC_B, iq3 + 4 * blk, blk, t_us);
+    if (i0 % (blk * 50) == 0) { g_usleep(4000); }
+  }
+  for (guint w = 0; w < 300; w++) {
+    char *mj = skim_hd_ohf_status_json(om);
+    const gboolean done = strstr(mj, "\"files\":1,") && strstr(mj, "\"headers\":6,");
+    g_free(mj);
+    if (done) { break; }
+    g_usleep(50000);
+  }
+  char *mj = skim_hd_ohf_status_json(om);
+  skim_hd_ohf_free(om);
+  g_print("  merged status: %s\n", mj);
+  g_print("  merged spots:\n%s", spots_m->str);
+  check("merged: six bursts once each (not 6 × the streams that heard them)",
+        strstr(mj, "\"bursts\":6,") && strstr(mj, "\"headers\":6,") && strstr(mj, "\"payloads\":6,"));
+  check("merged: the counts — all 6, the combination 1, A 4, B 3, A alone 3, B alone 2",
+        strstr(mj, "\"all\":6,\"sum\":1,\"a\":4,\"b\":3,\"only_sum\":0,\"only_a\":3,\"only_b\":2") != NULL);
+  check("merged: the beacon only A heard — spotted, alone A",
+        strstr(spots_m->str, "OK3BEA|CQ|BEACON|1\n") != NULL);
+  check("merged: the datagram all three heard — one spot, not alone",
+        strstr(spots_m->str, "OK2DGR|CQ|DGRAM 21 B|0\n") != NULL && !strstr(spots_m->str, "OK2DGR|CQ|DGRAM 21 B|0\nOK2DGR"));
+  check("merged: the file from both antennas' chunks — whole, its spot alone B (its last chunk)",
+        strstr(spots_m->str, "OK1HRA|DE|FILE 2600 B|2\n") != NULL);
+  char *mfd = g_build_filename(msave, "files", day, NULL);
+  GDir *mgd = g_dir_open(mfd, 0, NULL);
+  const char *mfn = mgd ? g_dir_read_name(mgd) : NULL;
+  char *mfp = mfn ? g_build_filename(mfd, mfn, NULL) : NULL, *mdata = NULL;
+  gsize mlen = 0;
+  check("merged: the file on the disk whole (no .incomplete)",
+        mfn && !g_str_has_suffix(mfn, ".incomplete") && g_file_get_contents(mfp, &mdata, &mlen, NULL) &&
+        mlen == sizeof file && memcmp(mdata, file, mlen) == 0);
+  if (mgd) { g_dir_close(mgd); }
+  g_free(mfp); g_free(mdata); g_free(mfd); g_free(mj); g_free(iq3);
+  rm_tree(mdir);
+  g_free(msave); g_free(mdir);
+  for (guint k = 0; k < 3; k++) { g_array_unref(mair[k]); }
+
+  /* clean up */
+  if (gd) { g_dir_close(gd); }
+  if (fpath) { g_unlink(fpath); }
+  g_rmdir(fdir);
+  char *fd2 = g_build_filename(save, "files", NULL);
+  g_rmdir(fd2);
+  g_unlink(log);
+  g_rmdir(save);
+  g_rmdir(dir);
+  g_free(fd2); g_free(rel); g_free(fpath); g_free(fdata); g_free(fdir); g_free(b64); g_free(lt); g_free(log);
+  g_free(day); g_free(sj); g_free(items); g_free(items_m); g_free(iq); g_free(od); g_free(save); g_free(dir);
+  g_free(sha);
+  g_byte_array_unref(meta);
+  g_byte_array_unref(st);
+  g_byte_array_unref(dg);
+  g_array_unref(air);
+  g_print(fails ? "FAIL (%d)\n" : "PASS\n", fails);
+  return fails ? 1 : 0;
+}

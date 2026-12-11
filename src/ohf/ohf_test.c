@@ -1,0 +1,457 @@
+/* ohf_test.c — the `ohf` gate: the C port of open-hf-2800's PHY against
+ * upstream's own golden vectors and RX captures (tests/ohf/vectors.txt,
+ * cap-*.s16 — converted from WIFILT's tools/fixtures/ohf by convert.py), the
+ * same receiver checks as WIFILT's tools/ohf-demod-test.js (same PRNG, so the
+ * same noise), and the streaming Receiver at 12 kHz — IonoSpotter's rate —
+ * for every gear, a beacon and the narrow slots, plus IR-HARQ repair.
+ *
+ *   ionospotter-ohf-test TESTDIR                 the gate
+ *   ionospotter-ohf-test TESTDIR --emit OUTDIR    also write the 12 kHz stream
+ *                                                and the C decodes for ohf-js
+ *   ionospotter-ohf-test --bench SECONDS          CPU of the Receiver at 12 kHz
+ *
+ * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
+ */
+#include "ohf_core.h"
+#include "ohf_demod.h"
+#include "ohf_rx.h"
+#include "ohf_tx.h"
+
+#include <glib.h>
+#include <stdarg.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static int pass, fail;
+static void check(const char *name, bool ok, const char *fmt, ...) G_GNUC_PRINTF(3, 4);
+static void check(const char *name, bool ok, const char *fmt, ...) {
+  if (ok) { pass++; return; }
+  fail++;
+  printf("FAIL %s", name);
+  if (fmt && *fmt) {
+    va_list ap; va_start(ap, fmt);
+    printf(": ");
+    vprintf(fmt, ap);
+    va_end(ap);
+  }
+  printf("\n");
+}
+
+/* ── helpers ──────────────────────────────────────────────────────────── */
+static char *hex(const uint8_t *b, size_t n) {
+  char *s = g_malloc(2 * n + 1);
+  for (size_t i = 0; i < n; i++) sprintf(s + 2 * i, "%02x", b[i]);
+  s[2 * n] = 0;
+  return s;
+}
+static uint8_t *unhex(const char *h, size_t *n) {
+  size_t l = strlen(h) / 2;
+  uint8_t *b = g_malloc(l ? l : 1);
+  for (size_t i = 0; i < l; i++) { unsigned v; sscanf(h + 2 * i, "%2x", &v); b[i] = (uint8_t)v; }
+  *n = l;
+  return b;
+}
+static char *sha_hex(const void *d, size_t n) {
+  return g_compute_checksum_for_data(G_CHECKSUM_SHA256, d, n);
+}
+/* np.round(x*1e6).astype(int64), column_stack(re, im) → sha256 */
+static char *sha_cx(const double *re, const double *im, int n) {
+  int64_t *q = g_new(int64_t, 2 * (size_t)n);
+  for (int i = 0; i < n; i++) { q[2 * i] = (int64_t)nearbyint(re[i] * 1e6); q[2 * i + 1] = (int64_t)nearbyint(im[i] * 1e6); }
+  char *s = sha_hex(q, sizeof(int64_t) * 2 * (size_t)n);
+  g_free(q);
+  return s;
+}
+static double *parse_list(const char *s, int *n) {
+  gchar **p = g_strsplit(s, ",", -1);
+  int c = (int)g_strv_length(p);
+  double *v = g_new(double, c ? c : 1);
+  for (int i = 0; i < c; i++) v[i] = g_ascii_strtod(p[i], NULL);
+  g_strfreev(p);
+  *n = c;
+  return v;
+}
+
+/* xorshift + Box-Muller, the JS test's own, so the noise is the same */
+static uint32_t seed = 0x2800;
+static double rnd(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed / 4294967296.0; }
+static double gauss(void) { double u = 0; while (u == 0) u = rnd(); return sqrt(-2 * log(u)) * cos(2 * M_PI * rnd()); }
+
+/* complex 19.2 kHz baseband → real audio at fs with CFO and AWGN at snrDb (2.5 kHz ref) */
+static double *to_audio(const OhfTxBurst *tx, double fs, double snrDb, double cfoHz, double leadSec, int *nOut) {
+  OhfArena *a = ohf_arena_new();
+  int lead = (int)ohf_jsround(leadSec * OHF_FS_BB);
+  OhfCx x = ohf_cx(a, tx->n + 2 * lead);
+  memcpy(x.re + lead, tx->re, sizeof(double) * tx->n); memcpy(x.im + lead, tx->im, sizeof(double) * tx->n);
+  OhfCx y = ohf_resample_fft_arbitrary(a, x, OHF_FS_BB, fs);
+  int n = y.n;
+  double *out = g_new(double, n), w = 2 * M_PI * (OHF_CARRIER_HZ + cfoHz) / fs;
+  for (int i = 0; i < n; i++) out[i] = y.re[i] * cos(w * i) - y.im[i] * sin(w * i);
+  double sigP = 0.5, noiseP = sigP / pow(10, snrDb / 10) * (fs / 2) / 2500, sd = sqrt(noiseP);
+  for (int i = 0; i < n; i++) out[i] += sd * gauss();
+  ohf_arena_free(a);
+  *nOut = n;
+  return out;
+}
+
+static void decode_audio(OhfHarqRx *h, const double *audio, int n, double fs, int mode, OhfDecodeResult *r) {
+  OhfArena *a = ohf_arena_new();
+  OhfCx bb = ohf_audio_to_baseband(a, audio, n, fs, OHF_CARRIER_HZ);
+  OhfDecodeOpts o = { mode, 0, 0, 0, 0 };
+  ohf_harqrx_decode(h, bb, &o, r);
+  ohf_arena_free(a);
+}
+
+/* ── 1. vectors ───────────────────────────────────────────────────────── */
+static void vectors(const char *dir) {
+  char *path = g_build_filename(dir, "vectors.txt", NULL), *txt = NULL;
+  if (!g_file_get_contents(path, &txt, NULL, NULL)) { check("vectors.txt", false, "%s", path); g_free(path); return; }
+  gchar **lines = g_strsplit(txt, "\n", -1);
+  OhfHarqRx *rx = ohf_harqrx_new(3);
+  const char *msgTxt = "CQ CQ DE NT7S OPEN-HF-2800 L1 V2 GOLDEN VECTOR 73";
+  for (int li = 0; lines[li]; li++) {
+    if (!lines[li][0]) continue;
+    gchar **f = g_strsplit(lines[li], " ", -1);
+    int nf = (int)g_strv_length(f);
+    char name[96];
+    snprintf(name, sizeof name, "%s %s%s%s", f[0], nf > 1 ? f[1] : "", nf > 2 ? " " : "", nf > 2 && strlen(f[2]) < 12 ? f[2] : "");
+    if (!strcmp(f[0], "ldpc")) {
+      const OhfLdpc *c = ohf_ldpc(f[1]);
+      uint8_t *info = g_new0(uint8_t, c->K), *cw = g_new0(uint8_t, c->N), *by = g_new0(uint8_t, (c->N + 7) / 8);
+      for (int i = 0; i < c->K; i++) info[i] = ((i * 7 + 3) >> 2) & 1;
+      ohf_ldpc_encode(c, info, cw);
+      ohf_bits_to_bytes(cw, c->N, by);
+      char *hx = hex(by, (c->N + 7) / 8), *sh = sha_hex(by, (c->N + 7) / 8);
+      check(name, c->N == atoi(f[2]) && c->K == atoi(f[3]) && !strcmp(hx, f[4]) && !strcmp(sh, f[5]), "n %d k %d", c->N, c->K);
+      g_free(hx); g_free(sh); g_free(info); g_free(cw); g_free(by);
+    } else if (!strcmp(f[0], "harq")) {
+      const OhfHarq *h = ohf_harq(f[1]);
+      int rv = atoi(f[2]), len = ohf_harq_rv_len(h, rv);
+      uint8_t *info = g_new0(uint8_t, h->base->K), *cw = g_new0(uint8_t, len), *by = g_new0(uint8_t, (len + 7) / 8);
+      for (int i = 0; i < h->base->K; i++) info[i] = ((i * 11 + 5) >> 1) & 1;
+      ohf_harq_encode_rv(h, info, rv, cw);
+      ohf_bits_to_bytes(cw, len, by);
+      char *sh = sha_hex(by, (len + 7) / 8), *pre = hex(by, 16);
+      check(name, len == atoi(f[3]) && !strcmp(sh, f[4]) && !strcmp(pre, f[5]), "len %d", len);
+      g_free(sh); g_free(pre); g_free(info); g_free(cw); g_free(by);
+    } else if (!strcmp(f[0], "ilv")) {
+      const OhfIlv *il = ohf_interleaver(atoi(f[1]), atoi(f[2]));
+      int32_t *p = g_new(int32_t, il->n ? il->n : 1);
+      for (int i = 0; i < il->n; i++) p[i] = il->perm[i];
+      char *sh = sha_hex(p, sizeof(int32_t) * il->n);
+      GString *first = g_string_new(NULL);
+      for (int i = 0; i < 16 && i < il->n; i++) g_string_append_printf(first, i ? ",%d" : "%d", il->perm[i]);
+      check(name, !strcmp(sh, f[3]) && !strcmp(first->str, f[4]), "%s", first->str);
+      g_free(sh); g_free(p); g_string_free(first, TRUE);
+    } else if (!strcmp(f[0], "filler")) {
+      uint8_t bits[128], by[16];
+      ohf_filler_bits(128, atoi(f[1]), bits);
+      ohf_bits_to_bytes(bits, 128, by);
+      char *hx = hex(by, 16);
+      check(name, !strcmp(hx, f[2]), "%s", hx);
+      g_free(hx);
+    } else if (!strcmp(f[0], "preamble")) {
+      OhfCx p = ohf_preamble(!strcmp(f[1], "narrow"));
+      char *sh = sha_cx(p.re, p.im, p.n);
+      check(name, !strcmp(sh, f[2]), NULL);
+      g_free(sh);
+    } else if (!strcmp(f[0], "hdr")) {
+      OhfHdr h = { 0 };
+      h.gearIdx = ohf_gear_index(f[3]); h.narrow = atoi(f[4]); h.nPayloadBlocks = atoi(f[5]); h.payloadLen = (unsigned)atoi(f[6]);
+      snprintf(h.callsign, sizeof h.callsign, "%s", strcmp(f[7], "-") ? f[7] : "");
+      h.seqNum = (unsigned)atoi(f[8]); h.rv = atoi(f[9]); h.isBeacon = atoi(f[10]);
+      snprintf(h.grid, sizeof h.grid, "%s", strcmp(f[11], "-") ? f[11] : "");
+      h.pwrDbm = atoi(f[12]); h.caps = (unsigned)atoi(f[13]); h.beaconSeq = (unsigned)atoi(f[14]);
+      uint8_t raw[18];
+      bool ok = ohf_pack_header(&h, raw);
+      char *hx = hex(raw, 18);
+      check(name, ok && !strcmp(hx, f[2]), "%s vs %s", hx, f[2]);
+      g_free(hx);
+      size_t n; uint8_t *b = unhex(f[2], &n);
+      OhfHdr back;
+      bool u = ohf_unpack_header(b, &back);
+      char un[96]; snprintf(un, sizeof un, "hdr unpack %s", f[1]);
+      check(un, u && !strcmp(back.callsign, h.callsign) && back.gearIdx == h.gearIdx &&
+                back.seqNum == (h.isBeacon ? h.beaconSeq : h.seqNum) &&
+                (!h.isBeacon || (!strcmp(back.grid, h.grid) && back.caps == h.caps && back.pwrDbm == h.pwrDbm)),
+            "%s %s", back.callsign, back.grid);
+      g_free(b);
+    } else if (!strcmp(f[0], "const")) {
+      const OhfConst *c = ohf_const(f[1]);
+      int nr, ni; double *re = parse_list(f[2], &nr), *im = parse_list(f[3], &ni);
+      double me = 0;
+      for (int i = 0; i < nr && c; i++) me = fmax(me, fmax(fabs(c->re[i] - re[i]), fabs(c->im[i] - im[i])));
+      check(name, c && c->order == nr && me < 1e-12, "maxErr %g", me);
+      g_free(re); g_free(im);
+    } else if (!strcmp(f[0], "demap16")) {
+      double nv = g_ascii_strtod(f[1], NULL);
+      int n, n2, nl; double *yr = parse_list(f[2], &n), *yi = parse_list(f[3], &n2), *ll = parse_list(f[4], &nl);
+      double *out = g_new(double, nl);
+      OhfCx y = { yr, yi, n };
+      ohf_demap_llr(y, nv, NULL, ohf_const("16apsk"), 0, 20, out);
+      double me = 0; for (int i = 0; i < nl; i++) me = fmax(me, fabs(out[i] - ll[i]));
+      check("demap 16apsk", me < 1e-9, "maxErr %g", me);
+      g_free(yr); g_free(yi); g_free(ll); g_free(out);
+    } else if (!strcmp(f[0], "ldpcdec")) {
+      const OhfLdpc *c = ohf_ldpc(f[1]);
+      int n; double *llr = parse_list(f[4], &n);
+      uint8_t *cw = g_new0(uint8_t, c->N), *by = g_new0(uint8_t, (c->N + 7) / 8);
+      bool conv = ohf_ldpc_decode(c, llr, 15, 0.75, 25, cw, NULL);
+      ohf_bits_to_bytes(cw, c->N, by);
+      char *hx = hex(by, (c->N + 7) / 8);
+      check(name, !strcmp(hx, f[3]) && conv == (bool)atoi(f[2]), "conv %d/%s", conv, f[2]);
+      g_free(hx); g_free(llr); g_free(cw); g_free(by);
+    } else if (!strcmp(f[0], "burst")) {
+      char gid[4]; int rv;
+      sscanf(f[1], "%2s_rv%d", gid, &rv);
+      OhfTxBurst tx;
+      bool ok = ohf_tx_burst((const uint8_t *)msgTxt, strlen(msgTxt), gid, "NT7S-7", 1234, rv, &tx);
+      char *hh = hex(tx.header, 18), *sh = sha_cx(tx.re, tx.im, tx.n);
+      double est = ohf_tx_burst_seconds(gid, strlen(msgTxt), rv);
+      check(name, ok && !strcmp(hh, f[2]) && tx.n_payload_blocks == atoi(f[3]) && tx.n == atoi(f[4]) && !strcmp(sh, f[5]) &&
+                  fabs(est - tx.duration_sec) < 1e-9,
+            "hdr %s blocks %d n %d sha %s", hh, tx.n_payload_blocks, tx.n, sh);
+      g_free(hh); g_free(sh);
+      ohf_tx_free(&tx);
+    } else if (!strcmp(f[0], "beacon")) {
+      OhfTxBurst tx;
+      bool ok = ohf_tx_beacon(g_str_has_prefix(f[1], "narrow"), "NT7S/P", "CN85kc", 37, 0x83, 42, &tx);
+      char *hh = hex(tx.header, 18), *sh = sha_cx(tx.re, tx.im, tx.n);
+      check(name, ok && !strcmp(hh, f[2]) && !strcmp(sh, f[3]), "hdr %s", hh);
+      g_free(hh); g_free(sh);
+      ohf_tx_free(&tx);
+    } else if (!strcmp(f[0], "cap")) {
+      char *p = g_strdup_printf("%s/cap-%s.s16", dir, f[1]), *raw = NULL;
+      gsize len = 0;
+      if (!g_file_get_contents(p, &raw, &len, NULL)) { check(name, false, "no %s", p); g_free(p); g_strfreev(f); continue; }
+      int n = (int)(len / 2);
+      double *audio = g_new(double, n);
+      for (int i = 0; i < n; i++) { int16_t v; memcpy(&v, raw + 2 * i, 2); audio[i] = v / 32768.0; }
+      OhfDecodeResult r;
+      double t0 = g_get_monotonic_time();
+      decode_audio(rx, audio, n, atof(f[2]), 0, &r);
+      if (g_getenv("OHF_VERBOSE")) printf("cap %s det %d hdr %d pay %d snr %.1f cfo %.2f %.0f ms\n", f[1], r.detected, r.headerOk, r.payloadOk, r.snrDb, r.totalCfoHz, (g_get_monotonic_time() - t0) / 1e3);
+      if (!strcmp(f[3], "beacon")) {
+        check(name, r.headerOk && r.header.isBeacon && !strcmp(r.header.callsign, "OK1HRA") && !strcmp(r.header.grid, f[4]) &&
+                    r.header.caps == (unsigned)atoi(f[6]) && r.header.pwrDbm == atoi(f[5]),
+              "hdr %d call %s grid %s", r.headerOk, r.header.callsign, r.header.grid);
+      } else {
+        char *ph = r.payloadOk ? hex(r.payload, r.payload_n) : g_strdup("");
+        bool ok = r.payloadOk && !strcmp(ph, f[6]) && !strcmp(r.header.callsign, "OK1HRA-1") && r.header.seqNum == 77;
+        check(name, ok, "det %d hdr %d pay %d cfo %.2f", r.detected, r.headerOk, r.payloadOk, r.totalCfoHz);
+        if (ok) { char cn[64]; snprintf(cn, sizeof cn, "cap %s cfo", f[1]); check(cn, fabs(r.totalCfoHz - atof(f[5])) < 1.0, "%.3f", r.totalCfoHz); }
+        g_free(ph);
+      }
+      free(r.payload);
+      g_free(audio); g_free(raw); g_free(p);
+    }
+    g_strfreev(f);
+  }
+  /* CRCs, FFT */
+  check("crc32", ohf_crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u, NULL);
+  check("crc16", ohf_crc16ccitt((const uint8_t *)"123456789", 9) == 0x29B1, NULL);
+  check("crc24q", ohf_crc24q((const uint8_t *)"123456789", 9) == 0x21CF02, NULL);
+  static const int fsz[3] = { 40, 128, 300 };
+  for (int t = 0; t < 3; t++) {
+    int n = fsz[t];
+    OhfArena *a = ohf_arena_new();
+    OhfCx x = ohf_cx(a, n);
+    for (int i = 0; i < n; i++) { x.re[i] = sin(i * 0.37); x.im[i] = cos(i * 1.1); }
+    OhfCx y = ohf_fft(a, ohf_fft(a, x, false), true);
+    double e = 0; for (int i = 0; i < n; i++) e = fmax(e, fmax(fabs(y.re[i] - x.re[i]), fabs(y.im[i] - x.im[i])));
+    char nm[32]; snprintf(nm, sizeof nm, "fft roundtrip %d", n);
+    check(nm, e < 1e-9, "err %g", e);
+    ohf_arena_free(a);
+  }
+  /* 2. the JS test's loopback (16 kHz, one shot decode), every gear */
+  static const char *msg = "OHF loopback: the quick brown fox jumps over the lazy dog 0123456789 73";
+  static const struct { const char *g; double snr; } cases[] = {
+    { "G0", 2 }, { "G1", 4 }, { "G2", 10 }, { "G3", 14 }, { "G4", 18 }, { "G5", 22 }, { "G6", 27 }, { "G7", 31 },
+    { "N1", 6 }, { "N2", 11 }, { "N3", 15 } };
+  for (size_t c = 0; c < G_N_ELEMENTS(cases); c++) {
+    OhfTxBurst tx;
+    ohf_tx_burst((const uint8_t *)msg, strlen(msg), cases[c].g, "OK1HRA-7", 4242, 0, &tx);
+    int n; double *audio = to_audio(&tx, 16000, cases[c].snr, 17.5, 0.4, &n);
+    OhfDecodeResult r;
+    double t0 = g_get_monotonic_time();
+    decode_audio(rx, audio, n, 16000, 0, &r);
+    if (g_getenv("OHF_VERBOSE")) printf("loop %s %.0f dB pay %d snr %.1f evm %.1f %.0f ms\n", cases[c].g, cases[c].snr, r.payloadOk, r.snrDb, r.evmDb, (g_get_monotonic_time() - t0) / 1e3);
+    char nm[48]; snprintf(nm, sizeof nm, "loopback16k %s @%.0f dB", cases[c].g, cases[c].snr);
+    check(nm, r.payloadOk && r.payload_n == strlen(msg) && !memcmp(r.payload, msg, r.payload_n),
+          "det %d hdr %d cfo %.2f snr %.1f", r.detected, r.headerOk, r.totalCfoHz, r.snrDb);
+    free(r.payload); g_free(audio); ohf_tx_free(&tx);
+  }
+  /* 4. IR-HARQ repair (the JS test's numbers) */
+  {
+    OhfHarqRx *h = ohf_harqrx_new(3);
+    uint8_t big[200];
+    for (int i = 0; i < 200; i++) big[i] = (uint8_t)((i * 37 + 11) & 0xFF);
+    double snr = 14.5;
+    bool firstOk = false, comb = false, combOk = false;
+    for (int att = 0; att < 4 && !comb; att++) {
+      OhfTxBurst t0, t1;
+      ohf_tx_burst(big, 200, "G4", "OK1HRA", 900 + att, 0, &t0);
+      int n0; double *a0 = to_audio(&t0, 16000, snr - 4, 0, 0.3, &n0);
+      OhfDecodeResult r0;
+      decode_audio(h, a0, n0, 16000, 1, &r0);
+      g_free(a0); ohf_tx_free(&t0);
+      if (r0.payloadOk) { firstOk = true; free(r0.payload); continue; }
+      if (!r0.headerOk) continue;
+      check("harq rv0 asks for rv1", r0.nextRvNeeded == 1, "next %d", r0.nextRvNeeded);
+      ohf_tx_burst(big, 200, "G4", "OK1HRA", 900 + att, 1, &t1);
+      int n1; double *a1 = to_audio(&t1, 16000, snr, 0, 0.3, &n1);
+      OhfDecodeResult r1;
+      decode_audio(h, a1, n1, 16000, 1, &r1);
+      comb = true; combOk = r1.payloadOk && r1.harqCombined && r1.payload_n == 200 && !memcmp(r1.payload, big, 200);
+      free(r1.payload); g_free(a1); ohf_tx_free(&t1);
+    }
+    check("harq rv0+rv1 combined decode", comb && combOk, "comb %d first ok %d", comb, firstOk);
+    ohf_harqrx_free(h);
+  }
+  ohf_harqrx_free(rx);
+  g_strfreev(lines); g_free(txt); g_free(path);
+}
+
+/* ── 3. the streaming Receiver at 12 kHz ────────────────────────────────── */
+typedef struct { const char *gear; double carrier, snr, cfo; bool beacon; } StreamCase;
+static const StreamCase SCASES[] = {
+  { "G0", 600, 3, 4.0, false },  { "G1", 1500, 6, -6.5, false }, { "G2", 1500, 12, 3.0, false },
+  { "G3", 1500, 16, 5.5, false }, { "G4", 1500, 20, -2.0, false }, { "G5", 1500, 24, 7.0, false },
+  { "G6", 1500, 29, -4.5, false }, { "G7", 1500, 33, 2.5, false },
+  { "N1", 1150, 9, -3.0, false }, { "N2", 1700, 13, 6.0, false }, { "N3", 2250, 17, -5.0, false },
+  { "G0", 1700, 6, 2.0, true },   { "G1", 1500, 8, -3.0, true },
+};
+#define FS12 12000.0
+
+static void stream12k(const char *emitDir) {
+  /* one continuous 12 kHz stream: noise, then each case's burst with 1.3–2.1 s of
+   * noise between (a random length, so the symbol grid lands anywhere) */
+  GArray *s = g_array_new(FALSE, FALSE, sizeof(float));
+  double noiseSd = 0.01;               /* the floor; each burst's SNR in 2.5 kHz over it */
+  int nCases = (int)G_N_ELEMENTS(SCASES);
+  char payload[64];
+  for (int c = 0; c < nCases; c++) {
+    int gap = (int)((1.3 + 0.8 * rnd()) * FS12);
+    for (int i = 0; i < gap; i++) { float v = (float)(noiseSd * gauss()); g_array_append_val(s, v); }
+    OhfTxBurst tx;
+    bool ok;
+    if (SCASES[c].beacon) ok = ohf_tx_beacon(SCASES[c].gear[1] == '0', "OK1HRA/P", "JO60wa", 30 + c, 0x81, c, &tx);
+    else {
+      snprintf(payload, sizeof payload, "OHF stream case %02d %s at %.0f Hz", c, SCASES[c].gear, SCASES[c].carrier);
+      ok = ohf_tx_burst((const uint8_t *)payload, strlen(payload), SCASES[c].gear, "OK1HRA-3", 100 + c, 0, &tx);
+    }
+    if (!ok) { check("stream tx", false, "case %d", c); continue; }
+    size_t n;
+    float *au = ohf_tx_audio(&tx, FS12, SCASES[c].carrier + SCASES[c].cfo, -1.5, &n);
+    /* scale to the SNR: noise power in 2.5 kHz = sd² · 2500 / (fs/2) */
+    double p = 0; for (size_t i = 0; i < n; i++) p += (double)au[i] * au[i];
+    p /= n;
+    bool nar = OHF_GEARS[ohf_gear_index(SCASES[c].gear)].narrow;
+    double bw = nar ? 500 : 2500;      /* narrow: its SNR in its own 500 Hz */
+    double nP = noiseSd * noiseSd * bw / (FS12 / 2), want = nP * pow(10, SCASES[c].snr / 10), g = sqrt(want / p);
+    for (size_t i = 0; i < n; i++) { float v = (float)(au[i] * g + noiseSd * gauss()); g_array_append_val(s, v); }
+    free(au);
+    ohf_tx_free(&tx);
+  }
+  for (int i = 0; i < (int)(3 * FS12); i++) { float v = (float)(noiseSd * gauss()); g_array_append_val(s, v); }
+
+  OhfRxConfig cfg;
+  ohf_rx_config_default(&cfg);
+  cfg.fs_audio = FS12;
+  OhfRx *rx = ohf_rx_new(&cfg);
+  bool *got = g_new0(bool, nCases);
+  FILE *res = NULL;
+  if (emitDir) {
+    char *p = g_build_filename(emitDir, "stream-12k.f32", NULL);
+    g_file_set_contents(p, (const char *)s->data, (gssize)(s->len * sizeof(float)), NULL);
+    g_free(p);
+    p = g_build_filename(emitDir, "c-decodes.txt", NULL);
+    res = fopen(p, "w");
+    g_free(p);
+  }
+  const float *x = (const float *)s->data;
+  size_t chunk = 1200;                 /* 100 ms, as digi_rx's stream blocks */
+  double t0 = (double)clock() / CLOCKS_PER_SEC;
+  for (size_t i = 0; i < s->len; i += chunk) {
+    OhfBurst *b;
+    size_t nb = ohf_rx_push(rx, x + i, MIN(chunk, s->len - i), &b);
+    for (size_t k = 0; k < nb; k++) {
+      if (g_getenv("OHF_VERBOSE"))
+        printf("burst t %.2f %s@%.0f det %d hdr %d pay %d %s %s seq %u snr %.1f evm %.1f cfo %.2f\n", b[k].t, b[k].narrow ? "n" : "w",
+               b[k].carrier_hz, b[k].detected, b[k].header_ok, b[k].payload_ok, b[k].header.gear, b[k].header.callsign,
+               b[k].header.seq, b[k].snr_db, b[k].evm_db, b[k].cfo_hz);
+      if (res && b[k].header_ok) {
+        char *ph = b[k].payload_ok ? hex(b[k].payload, b[k].payload_n) : g_strdup("-");
+        fprintf(res, "%s %s %u %d %.0f %d %s %.3f %s %d %u\n", b[k].header.gear, b[k].header.callsign, b[k].header.seq,
+                b[k].payload_ok, b[k].carrier_hz, b[k].header.is_beacon, b[k].header.is_beacon ? b[k].header.grid : "-",
+                b[k].snr_db, ph, b[k].header.pwr_dbm, b[k].header.caps);
+        g_free(ph);
+      }
+      if (!b[k].payload_ok || !b[k].header_ok) continue;
+      for (int c = 0; c < nCases; c++) {
+        if (got[c] || strcmp(SCASES[c].gear, b[k].header.gear) || fabs(SCASES[c].carrier - b[k].carrier_hz) > 1) continue;
+        if (SCASES[c].beacon) {
+          if (b[k].header.is_beacon && b[k].header.seq == (unsigned)c && !strcmp(b[k].header.grid, "JO60wa") &&
+              b[k].header.caps == 0x81 && b[k].header.pwr_dbm == 30 + c && !strcmp(b[k].header.callsign, "OK1HRA/P")) got[c] = true;
+        } else {
+          snprintf(payload, sizeof payload, "OHF stream case %02d %s at %.0f Hz", c, SCASES[c].gear, SCASES[c].carrier);
+          if (!b[k].header.is_beacon && b[k].header.seq == (unsigned)(100 + c) && b[k].payload_n == strlen(payload) &&
+              !memcmp(b[k].payload, payload, b[k].payload_n) && !strcmp(b[k].header.callsign, "OK1HRA-3")) got[c] = true;
+        }
+      }
+    }
+    ohf_bursts_free(b, nb);
+  }
+  double cpu = (double)clock() / CLOCKS_PER_SEC - t0;
+  if (res) fclose(res);
+  for (int c = 0; c < nCases; c++) {
+    char nm[64];
+    snprintf(nm, sizeof nm, "stream12k %s%s @%.0f Hz %.0f dB", SCASES[c].beacon ? "beacon " : "", SCASES[c].gear, SCASES[c].carrier, SCASES[c].snr);
+    check(nm, got[c], "not decoded");
+  }
+  OhfRxStats st;
+  ohf_rx_stats(rx, &st);
+  printf("stream12k: %.1f s of audio, %llu bursts framed, %llu headers, %llu payloads, CPU %.2f s\n",
+         s->len / FS12, (unsigned long long)st.bursts, (unsigned long long)st.headers, (unsigned long long)st.payloads, cpu);
+  ohf_rx_free(rx);
+  g_free(got);
+  g_array_free(s, TRUE);
+}
+
+/* ── the CPU bench: noise only at 12 kHz, wide + 4 slots ───────────────── */
+static void bench(double secs) {
+  OhfRxConfig cfg;
+  ohf_rx_config_default(&cfg);
+  cfg.fs_audio = FS12;
+  OhfRx *rx = ohf_rx_new(&cfg);
+  size_t n = (size_t)(secs * FS12), chunk = 1200;
+  float *x = g_new(float, chunk);
+  clock_t t0 = clock();
+  size_t bursts = 0;
+  for (size_t i = 0; i < n; i += chunk) {
+    for (size_t k = 0; k < chunk; k++) x[k] = (float)(0.01 * gauss());
+    OhfBurst *b;
+    size_t nb = ohf_rx_push(rx, x, chunk, &b);
+    bursts += nb;
+    ohf_bursts_free(b, nb);
+  }
+  double cpu = (double)(clock() - t0) / CLOCKS_PER_SEC;
+  printf("bench: %.0f s of noise at 12 kHz (wide + 4 slots): CPU %.2f s = %.2f %% of a core, %zu false bursts framed\n",
+         secs, cpu, 100 * cpu / secs, bursts);
+  g_free(x);
+  ohf_rx_free(rx);
+}
+
+int main(int argc, char **argv) {
+  if (argc >= 3 && !strcmp(argv[1], "--bench")) { bench(atof(argv[2])); return 0; }
+  if (argc < 2) { fprintf(stderr, "usage: %s TESTDIR [--emit OUTDIR] | --bench SECONDS\n", argv[0]); return 2; }
+  const char *emit = (argc >= 4 && !strcmp(argv[2], "--emit")) ? argv[3] : NULL;
+  double t0 = g_get_monotonic_time();
+  if (!g_getenv("OHF_ONLY_STREAM")) vectors(argv[1]);
+  stream12k(emit);
+  printf("%d/%d checks passed (%.1f s)\n", pass, pass + fail, (g_get_monotonic_time() - t0) / 1e6);
+  return fail ? 1 : 0;
+}

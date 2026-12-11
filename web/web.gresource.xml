@@ -48,6 +48,15 @@
     <file>jtty/jtty-rx.js</file>
     <file>jtty/jtty-modem.js</file>
     <file>jtty/jtty-codec.js</file>
+    <file>ohf-palette.js</file>
+    <file>ohf/ohf-core.js</file>
+    <file>ohf/ohf-phy.js</file>
+    <file>ohf/ohf-demod.js</file>
+    <file>ohf/ohf-modem.js</file>
+    <file>ohf/ohf-rx.js</file>
+    <file>ohf/ohf-l2.js</file>
+    <file>ohf/ohf-zlib.js</file>
+    <file>ohf/ohf-files.js</file>
     <file>js8/js8-protocol.js</file>
     <file compressed="true">js8/js8-jsc.bin</file>
     <file>rtty/rtty-codec.js</file>

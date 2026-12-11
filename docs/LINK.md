@@ -93,7 +93,7 @@ A spot:
   source: "worker-2" }  // a worker's or a peer's name; absent: the spotter's own
 ```
 
-`mode` is one of CW, RTTY, FT8, FT4, JS8, WSPR, JTTY. Every spot the page
+`mode` is one of CW, RTTY, FT8, FT4, JS8, WSPR, JTTY, OHF. Every spot the page
 shows goes out — also those the telnet feed leaves out (CW/RTTY not
 calling CQ: `cq: false`); a digital mode's DE spot is `cq: false` too, and
 it IS on the feed.
