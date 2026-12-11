@@ -497,6 +497,28 @@ spotted as runners (DL1ALX, R9AE, VE4MA: SCP, 2 reads each; R9AE balanced spots 
 contest recall 75.8 vs 72.7, CWT 75.0 vs 50.0, ragchew, skip, flutter the same; split 0 units on both (no
 caller spotted where the DX is not heard).
 
+### The second locked test, v2j and v2i — written before it ran (2026-12-11)
+
+After the first: **v2j** = v2i + `glue_rules` 8 (a non-SCP call ending in the event's word CWT/SST/MST/TEST
+while a call that starts with the rest is read on the track as often — the spent set's EW8CWT for EW8K);
+on dev, dense, QSY, the whole CQWW and off a contest it is v2i's result (the CQWW byte for byte). The
+candidates are v2j and v2i as `tools/pileup-sim/variants.txt` stands in commit dc2b57b, the reference
+balanced. The set: `SEED=200001 N=10 tools/pileup-sim/set.sh test2 test` — 110 scenes (40 contest, 20 CWT,
+20 ragchew, 10 split, 10 skip, 10 flutter), new seeds, the test half of MASTER.SCP's calls, generated
+for the first time for this run; ~630 units expected. Files (sha256): scene.py e9efcb69…, set.sh
+9853bbd5…, run.sh 539c70ed…, callev-truth.py 60aec69b…, sum.py eb84f817…. Run once.
+
+The bound is now within reach (worked out first, this time): at 600 units, up to 6 errors keep the
+Clopper–Pearson 95 % upper bound under 2.0 % (6 → 1.96 %, 7 → 2.18 %) and the rate at 1.0 %. A
+candidate passes when all hold, pooled over the set (sum.py's ALL line):
+1. held ≤ 1.0 % and bust ≤ 1.0 %, each with its upper bound ≤ 2.0 %;
+2. held and bust each no higher than balanced's;
+3. recall ≥ balanced's − 1 point, McNemar's test against balanced not significantly worse;
+4. in no kind more held + bust units than balanced by more than 3 (ten times the scenes of a kind).
+
+v2j is the candidate to go on with if both pass; v2i only if v2j fails and it passes. Reported, not
+judged: the latency, recall and errors per kind.
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
