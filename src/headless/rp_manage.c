@@ -26,6 +26,7 @@
 
 #include "../engine/hpsdr_p1.h"
 #include "json.h"
+#include "rp_boards.h"
 
 #define RP_CARD   "/media/mmcblk0p1"
 #define RP_DIR    RP_CARD "/apps/ionospotter_rp"
@@ -37,9 +38,12 @@ struct _SkimHdRp {
   char   *dir;        /* <state>/rp: key, known_hosts                     */
   char   *rundir;     /* <runtime>/ionospotter-rp: the master, askpass sockets */
   char   *agent;      /* the ARM agent to install, NULL = none here        */
-  char   *bit;        /* the skimmer's bitstream, NULL = none here         */
-  char   *bit_fast;   /* … its fast variant (docs/FASTRX.md), NULL = none  */
-  char   *sha[3];     /* SHA-256 of agent, bit, bit_fast (lazily; "" none) */
+  /* each board's bitstream in this build ([id][0] its own, [1] the fast
+   * variant — docs/FASTRX.md; NULL = none here) and their SHA-256 (lazily;
+   * "" = none) */
+  char   *bits[SK_BOARD_N][2];
+  char   *bsha[SK_BOARD_N][2];
+  char   *sha_agent;  /* the agent's (lazily)                              */
   char   *ssh, *keygen;
   char   *root;       /* SKIM_RP_ROOT ("" on a real board)                 */
   guint16 p1_port;
@@ -52,7 +56,8 @@ struct _SkimHdRp {
   char   *step, *error;
   gboolean need_password, connected;
   gboolean host_changed;  /* the board showed another host key than known  */
-  GHashTable *board;  /* the probe's key=value                           */
+  GHashTable *board;  /* the probe's key=value, and the board it found     */
+  char   *board_cfg;  /* [rp] board: the manager's word (NULL = detect)    */
   struct { char host[16]; int state; gboolean agent; } ip[2]; /* see IP_* */
   char   *status;     /* the agent's last `ctl status`                     */
   gint64  status_t;   /* g_get_monotonic_time() of it                      */
@@ -138,8 +143,17 @@ static char *bit_path(const char *envname, const char *file) {
   return found;
 }
 
-char *skim_hd_rp_bit_path(void) { return bit_path("SKIM_RP_BIT", "ionospotter_rp_122_88.bit"); }
-char *skim_hd_rp_bit_fast_path(void) { return bit_path("SKIM_RP_BIT_FAST", "ionospotter_rp_122_88_fast.bit"); }
+char *skim_hd_rp_board_bit_path(const char *key, gboolean fast) {
+  const SkBoard *b = sk_board_by_key(key);
+  const char *file = b ? (fast ? b->bit_fast : b->bit) : NULL;
+  if (!file) { return NULL; }
+  char *env = skim_hd_rp_board_bit_env(b, fast);
+  char *p = bit_path(env, file);
+  g_free(env);
+  return p;
+}
+char *skim_hd_rp_bit_path(void) { return skim_hd_rp_board_bit_path("122-16", FALSE); }
+char *skim_hd_rp_bit_fast_path(void) { return skim_hd_rp_board_bit_path("122-16", TRUE); }
 
 /* A shell single-quoted word. */
 static char *sq(const char *s) {
@@ -429,6 +443,7 @@ typedef struct {
   gboolean take_over, persist, sel_given;
   guint8 sel_a, sel_b;
   gint fpga;
+  char *board_key;    /* the board, the job's word (--board), else rp->board_cfg */
   char **ours;
   void (*done)(SkimHdRp *, SkimHdRpJob, gboolean, gpointer);
   gpointer user;
@@ -451,32 +466,103 @@ static const char *board(SkimHdRp *rp, const char *k) {
   return rp->board ? g_hash_table_lookup(rp->board, k) : NULL;
 }
 
+/* The board the probe's answers say (docs/BOARDS.md "Telling the boards
+ * apart"), into the same table: key, name, why (hw_rev | zynq | guess |
+ * conflict | unsupported | config), zynq, stock_app, the card's files of
+ * this board (sha_bit, sha_bit_fast), the bitstream its start.sh loads
+ * (fpga = ionospotter | ionospotter-fast; fpga_board = whose). key "" =
+ * not known. */
+static void resolve_board(GHashTable *b, const char *cfg_key) {
+  const char *idc = g_hash_table_lookup(b, "idcode");
+  const unsigned idcode = idc && *idc ? (unsigned)g_ascii_strtoull(idc, NULL, 0) : 0;
+  const int zynq = sk_zynq_of_idcode(idcode);
+  const char *hw = g_hash_table_lookup(b, "hw");
+  const char *host = g_hash_table_lookup(b, "hostname");
+  char **apps = g_strsplit(g_hash_table_lookup(b, "apps") ? g_hash_table_lookup(b, "apps") : "", " ", -1);
+  gboolean trx = (host && strcmp(host, "trx-duo") == 0) || g_hash_table_contains(b, "apkovl_trx");
+  for (char **a = apps; *a; a++) { trx = trx || strcmp(*a, "sdr_receiver_hpsdr_trx_duo") == 0; }
+  const char *why = NULL;
+  int id = sk_board_detect(zynq, hw && *hw ? hw : NULL, trx, &why);
+  const SkBoard *cfg = skim_hd_rp_board_by_key(cfg_key);
+  if (cfg) {
+    /* the manager's word, unless the silicon says another part: a
+     * bitstream for the other Zynq leaves the PL empty (BOARDS.md) */
+    if (zynq && cfg->zynq != zynq) { g_hash_table_replace(b, g_strdup("zynq_conflict"), g_strdup(cfg->key)); }
+    id = cfg->id;
+    why = "config";
+  }
+  const SkBoard *bd = sk_board(id);
+  g_hash_table_replace(b, g_strdup("key"), g_strdup(bd->key));
+  g_hash_table_replace(b, g_strdup("name"), g_strdup(bd->name));
+  g_hash_table_replace(b, g_strdup("why"), g_strdup(why ? why : "guess"));
+  if (zynq) { g_hash_table_replace(b, g_strdup("zynq"), g_strdup_printf("%d", zynq)); }
+  const char *sa = skim_hd_rp_board_stock_app(bd, (const char *const *)apps);
+  if (sa) { g_hash_table_replace(b, g_strdup("stock_app"), g_strdup(sa)); }
+  g_strfreev(apps);
+  for (int f = 0; f < 2; f++) {
+    const char *file = f ? bd->bit_fast : bd->bit;
+    char *k = file ? g_strdup_printf("sha:%s", file) : NULL;
+    const char *v = k ? g_hash_table_lookup(b, k) : NULL;
+    if (v) { g_hash_table_replace(b, g_strdup(f ? "sha_bit_fast" : "sha_bit"), g_strdup(v)); }
+    g_free(k);
+  }
+  const char *fb = g_hash_table_lookup(b, "fpga_bit");
+  if (g_hash_table_contains(b, "installed") && fb && g_str_has_prefix(fb, "ionospotter_rp_")) {
+    g_hash_table_replace(b, g_strdup("fpga"),
+                         g_strdup(g_str_has_suffix(fb, "_fast.bit") ? "ionospotter-fast" : "ionospotter"));
+    for (int i = 1; i < SK_BOARD_N; i++) {
+      if (!strcmp(fb, sk_boards[i].bit) || (sk_boards[i].bit_fast && !strcmp(fb, sk_boards[i].bit_fast))) {
+        g_hash_table_replace(b, g_strdup("fpga_board"), g_strdup(sk_boards[i].key));
+      }
+    }
+  }
+}
+
+/* The board found (under rp->mu), the unknown one before a probe. */
+static const SkBoard *found_board(SkimHdRp *rp) {
+  const char *k = board(rp, "key");
+  const SkBoard *b = k ? sk_board_by_key(k) : NULL;
+  return b ? b : sk_board(SK_BOARD_UNKNOWN);
+}
+
 static gboolean probe(Job *j, GError **error) {
   SkimHdRp *rp = j->rp;
   set_step(rp, "reading the board");
-  static const char script[] =
+  char **stock = skim_hd_rp_board_all_stock_apps();
+  char *stock_list = g_strjoinv(" ", stock);
+  g_strfreev(stock);
+  char *script = g_strdup_printf(
       "hw=$(dd if=$R/sys/bus/i2c/devices/0-0050/eeprom bs=2048 skip=3 count=1 2>/dev/null"
       " | tr '\\000' '\\n' | sed -n 's/^hw_rev=//p' | head -n 1)\n"
       "echo \"hw=$hw\"\n"
+      /* the Zynq (BOARDS.md): SLCR PSS_IDCODE; busybox's devmem */
+      "echo \"idcode=$(devmem 0xF8000530 32 2>/dev/null)\"\n"
+      "echo \"hostname=$(cat $R/etc/hostname 2>/dev/null)\"\n"
+      "[ -f $C/trx-duo.apkovl.tar.gz ] && echo apkovl_trx=1\n"
+      "apps=; for a in %s; do [ -d $C/apps/$a ] && apps=\"$apps $a\"; done; echo \"apps=${apps# }\"\n"
       "echo \"arch=$(uname -m)\"\n"
       "echo \"alpine=$(cat $R/etc/alpine-release 2>/dev/null)\"\n"
       "[ -e $R/dev/xdevcfg ] && echo xdevcfg=1\n"
+      "[ -e $R/tmp/needs-reboot ] && echo needs_reboot=1\n"
       "[ -f $C/apps/sdr_receiver_hpsdr_122_88/sdr_receiver_hpsdr_122_88.bit ] && echo pavel=1\n"
-      "[ -f $C/start.sh.pavel ] && echo backup=1\n"
+      "[ -f $C/start.sh.pavel ] && echo backup=start.sh.pavel\n"
+      "[ -f $C/start.sh.stock ] && echo backup=start.sh.stock\n"
       "grep -q " RP_TAG " $C/start.sh 2>/dev/null && echo installed=1\n"
-      "grep -q '^bit=.*ionospotter_rp_122_88.bit' $C/start.sh 2>/dev/null && echo fpga=ionospotter\n"
-      "grep -q '^bit=.*ionospotter_rp_122_88_fast.bit' $C/start.sh 2>/dev/null && echo fpga=ionospotter-fast\n"
+      "b=$(sed -n 's/^bit=//p' $C/start.sh 2>/dev/null | head -n 1); echo \"fpga_bit=${b##*/}\"\n"
       "[ -x $D/ionospotter-rp ] && echo \"agent=$($D/ionospotter-rp ctl --ctl $CTL version 2>/dev/null)\"\n"
       "pidof sdr-receiver-hpsdr >/dev/null && echo stock=1\n"
       /* what is on the card, to compare with this build's (Settings: the board up to date or not) */
       "[ -f $D/ionospotter-rp ] && echo \"sha_agent=$(sha256sum $D/ionospotter-rp | cut -c1-64)\"\n"
-      "[ -f $D/ionospotter_rp_122_88.bit ] && echo \"sha_bit=$(sha256sum $D/ionospotter_rp_122_88.bit | cut -c1-64)\"\n"
-      "[ -f $D/ionospotter_rp_122_88_fast.bit ] && echo \"sha_bit_fast=$(sha256sum $D/ionospotter_rp_122_88_fast.bit | cut -c1-64)\"\n"
+      "for f in $D/ionospotter_rp_*.bit; do [ -f \"$f\" ] && echo \"sha:${f##*/}=$(sha256sum \"$f\" | cut -c1-64)\"; done\n"
       "sel=$(sed -n 's/^sel=//p' $C/start.sh 2>/dev/null | head -n 1); echo \"sel=$sel\"\n"
       "for i in eth0 mvl0; do echo \"$i=$(ip -4 -o addr show $i 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1)\"; done\n"
-      "exit 0\n";
+      "exit 0\n",
+      stock_list);
+  g_free(stock_list);
   char *out = NULL;
-  if (!ssh_script(rp, j->host, script, 30, &out, error)) { return FALSE; }
+  const gboolean ran = ssh_script(rp, j->host, script, 30, &out, error);
+  g_free(script);
+  if (!ran) { return FALSE; }
   GHashTable *b = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   char **lines = g_strsplit(out, "\n", -1);
   for (char **l = lines; *l; l++) {
@@ -485,6 +571,11 @@ static gboolean probe(Job *j, GError **error) {
   }
   g_strfreev(lines);
   g_free(out);
+  g_mutex_lock(&rp->mu);
+  char *cfg = g_strdup(j->board_key ? j->board_key : rp->board_cfg);
+  g_mutex_unlock(&rp->mu);
+  resolve_board(b, cfg);
+  g_free(cfg);
 
   /* who streams from each IP (Protocol 1's busy byte) */
   const char *ips[2] = { g_hash_table_lookup(b, "eth0"), g_hash_table_lookup(b, "mvl0") };
@@ -603,21 +694,52 @@ static gboolean job_connect(Job *j, GError **error) {
   return probe(j, error);
 }
 
-/* What the install needs from the board, or why not. */
-static gboolean supported(SkimHdRp *rp, GError **error) {
+/* What the install of `which` (0 the board's own receiver, 1 IonoSpotter's
+ * bitstream, 2 its fast variant) needs from the board, or why not. */
+static gboolean supported(SkimHdRp *rp, int which, GError **error) {
   g_mutex_lock(&rp->mu);
-  const char *hw = board(rp, "hw"), *arch = board(rp, "arch");
-  const char *why = !hw || !g_str_has_prefix(hw, "STEM_122-16SDR")
-                        ? "only the STEMlab 122.88-16 SDR is supported (EEPROM hw_rev)"
-                  : !arch || !g_str_has_prefix(arch, "armv7") ? "not an ARMv7 board"
-                  : !board(rp, "xdevcfg") ? "no /dev/xdevcfg — not Pavel Demin's image?"
-                  : !board(rp, "pavel") ? "Pavel Demin's sdr_receiver_hpsdr_122_88 is not on the card"
-                                        : NULL;
-  char *hwc = g_strdup(hw ? hw : "?");
+  const char *hw = board(rp, "hw"), *arch = board(rp, "arch"), *why_found = board(rp, "why");
+  const SkBoard *b = found_board(rp);
+  const char *bit = which ? rp->bits[b->id][which == 2] : NULL;
+  char *why = NULL;
+  if (why_found && !strcmp(why_found, "unsupported")) {
+    why = g_strdup("a Red Pitaya model IonoSpotter does not run (EEPROM hw_rev; docs/BOARDS.md)");
+  } else if (b->id == SK_BOARD_UNKNOWN) {
+    why = g_strdup("the board is not known — name it in Settings ([rp] board)");
+  } else if (board(rp, "zynq_conflict")) {
+    why = g_strdup_printf("[rp] board says %s, but the board's Zynq is a 7z0%s — its bitstream would "
+                          "not load", b->name, board(rp, "zynq"));
+  } else if (!arch || !g_str_has_prefix(arch, "armv7")) {
+    why = g_strdup("not an ARMv7 board");
+  } else if (!board(rp, "xdevcfg")) {
+    why = g_strdup("no /dev/xdevcfg — not a Red Pitaya Alpine image?");
+  } else if (board(rp, "needs_reboot")) {
+    /* fventuri's guard (BOARDS.md): a reload after a design that streamed
+     * through the ACP may hang the board; never a remote reboot */
+    why = g_strdup("the board asks to be switched off and on first (/tmp/needs-reboot: its image ran a "
+                   "Protocol 2 design) — IonoSpotter never reboots it remotely");
+  } else if (which == 0 && b->stock == SK_STOCK_NONE) {
+    why = g_strdup_printf("the %s has no stock HPSDR receiver — only IonoSpotter's bitstream", b->name);
+  } else if (which == 0 && !board(rp, "stock_app")) {
+    why = g_strdup_printf("the board's own receiver (%s) is not on the card", b->stock_apps);
+  } else if (which == 2 && !b->bit_fast) {
+    why = g_strdup_printf("the %s has no fast variant of IonoSpotter's bitstream", b->name);
+  } else if (which && !bit) {
+    why = g_strdup_printf("this build carries no IonoSpotter bitstream for the %s (%s)", b->name,
+                          which == 2 ? b->bit_fast : b->bit);
+  } else if (b->id == SK_BOARD_122_16 && !board(rp, "stock_app")) {
+    /* its start.sh falls back to Pavel's bitstream */
+    why = g_strdup("Pavel Demin's sdr_receiver_hpsdr_122_88 is not on the card");
+  }
+  char *hwc = g_strdup(hw && *hw ? hw : "no hw_rev");
+  char *name = g_strdup(b->name);
   g_mutex_unlock(&rp->mu);
-  if (why) { g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "%s (board: %s)", why, hwc); }
+  if (why) { g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "%s (board: %s, %s)", why, name, hwc); }
   g_free(hwc);
-  return why == NULL;
+  g_free(name);
+  const gboolean ok = why == NULL;
+  g_free(why);
+  return ok;
 }
 
 /* Another client streams from one of the IPs: no install or uninstall
@@ -644,12 +766,18 @@ static gboolean others_stream(Job *j, GError **error) {
   return busy;
 }
 
-static gboolean switch_and_wait(Job *j, gboolean expect_agent, GError **error) {
+/* start.sh run, then wait for what it starts: the agent, the board's own
+ * receiver (stock_name; NULL = a board without one: nothing to wait for). */
+static gboolean switch_and_wait(Job *j, gboolean expect_agent, const char *stock_name, GError **error) {
   SkimHdRp *rp = j->rp;
-  set_step(rp, "starting %s", expect_agent ? "the agent" : "Pavel Demin's servers");
+  set_step(rp, "starting %s", expect_agent ? "the agent" : stock_name ? stock_name : "the board's start.sh");
   if (!ssh_script(rp, j->host, "setsid $C/start.sh </dev/null >/dev/null 2>&1 &\n", 20, NULL,
                   error)) {
     return FALSE;
+  }
+  if (!expect_agent && !stock_name) {
+    g_usleep(2 * G_USEC_PER_SEC);
+    return probe(j, error);
   }
   for (int t = 0; t < 20; t++) {
     g_usleep(500 * 1000);
@@ -666,65 +794,125 @@ static gboolean switch_and_wait(Job *j, gboolean expect_agent, GError **error) {
     if (up) { return probe(j, error); }
   }
   g_set_error(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "%s did not come up in 10 s%s",
-              expect_agent ? "the agent" : "Pavel Demin's servers",
-              expect_agent ? "" : " — reboot the board (its start.sh runs again at boot), then Status");
+              expect_agent ? "the agent" : stock_name,
+              expect_agent ? "" : " — switch the board off and on (its start.sh runs again at boot), then Status");
   return FALSE;
 }
 
-/* which: 0 Pavel's, 1 IonoSpotter's own, 2 its fast variant */
-static char *start_sh(guint8 a, guint8 b, int which) {
-  return g_strdup_printf(
-      "#! /bin/sh\n"
-      "# " RP_TAG ": IonoSpotter's agent, in place of Pavel Demin's two servers, on\n"
-      "# %s. His own start.sh is start.sh.pavel\n"
-      "# beside this one; IonoSpotter's Uninstall puts it back.\n"
-      "\n"
-      "# the inputs of eth0's and mvl0's receivers (bit r set = receiver r on IN2)\n"
-      "sel=0x%02x,0x%02x\n"
-      "\n"
-      "apps_dir=/media/mmcblk0p1/apps\n"
-      "\n"
-      "source $apps_dir/stop.sh\n"
-      "\n"
-      "# the bitstream (IonoSpotter's own: docs/FPGA.md — Pavel's if it is missing)\n"
-      "bit=%s\n"
-      "[ -f $bit ] || bit=$apps_dir/sdr_receiver_hpsdr_122_88/sdr_receiver_hpsdr_122_88.bit\n"
-      "cat $bit > /dev/xdevcfg\n"
-      "\n"
-      "address=`awk -F : '$5=\"FF\"' OFS=: /sys/class/net/eth0/address`\n"
-      "ip link add mvl0 link eth0 address $address type macvlan mode passthru\n"
-      "echo 1 > /proc/sys/net/ipv4/conf/all/arp_filter\n"
-      "echo 2 > /proc/sys/net/ipv4/conf/all/rp_filter\n"
-      "\n"
-      "# the board's SSH host keys, kept on the card at the install: the image makes new\n"
-      "# ones at every boot, and IonoSpotter would no longer know its board\n"
-      "if ls $apps_dir/ionospotter_rp/hostkeys/ssh_host_*_key >/dev/null 2>&1; then\n"
-      "  if ! cmp -s $apps_dir/ionospotter_rp/hostkeys/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key; then\n"
-      "    cp $apps_dir/ionospotter_rp/hostkeys/ssh_host_* /etc/ssh/ && chmod 600 /etc/ssh/ssh_host_*_key\n"
-      "    /etc/init.d/sshd restart > /dev/null 2>&1\n"
-      "  fi\n"
-      "fi\n"
-      "\n"
-      "# IonoSpotter's key, kept on the card (the board runs from RAM)\n"
-      "if [ -f $apps_dir/ionospotter_rp/authorized_keys ]; then\n"
-      "  mkdir -p /root/.ssh && chmod 700 /root/.ssh\n"
-      "  cat $apps_dir/ionospotter_rp/authorized_keys /root/.ssh/authorized_keys 2>/dev/null | sort -u > /root/.ssh/ak.new\n"
-      "  mv /root/.ssh/ak.new /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys\n"
-      "fi\n"
-      "\n"
-      "# the board's hardware watchdog, where it has one: the agent feeds it and a clean\n"
-      "# stop disarms it (ionospotter-rp.c, \"the hardware watchdog\")\n"
-      "wd=\n"
-      "[ -e /dev/watchdog ] && wd=\"--watchdog 30\"\n"
-      "\n"
-      "$apps_dir/ionospotter_rp/ionospotter-rp serve --sel $sel $wd > /var/log/ionospotter-rp.log 2>&1 &\n",
-      which == 2 ? "IonoSpotter's own bitstream, fast variant (ionospotter_rp_122_88_fast)"
-      : which == 1 ? "IonoSpotter's own bitstream (ionospotter_rp_122_88)"
-                   : "Pavel Demin's sdr_receiver_hpsdr_122_88 bitstream",
-      a, b,
-      which == 2 ? "$apps_dir/ionospotter_rp/ionospotter_rp_122_88_fast.bit"
-      : which == 1 ? "$apps_dir/ionospotter_rp/ionospotter_rp_122_88.bit"
-                   : "$apps_dir/sdr_receiver_hpsdr_122_88/sdr_receiver_hpsdr_122_88.bit");
+/* What every start.sh of ours ends with: the board's host keys and
+ * IonoSpotter's key back from the card, the watchdog. */
+static const char start_sh_keys[] =
+    "# the board's SSH host keys, kept on the card at the install: the image makes new\n"
+    "# ones at every boot, and IonoSpotter would no longer know its board\n"
+    "if ls $apps_dir/ionospotter_rp/hostkeys/ssh_host_*_key >/dev/null 2>&1; then\n"
+    "  if ! cmp -s $apps_dir/ionospotter_rp/hostkeys/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key; then\n"
+    "    cp $apps_dir/ionospotter_rp/hostkeys/ssh_host_* /etc/ssh/ && chmod 600 /etc/ssh/ssh_host_*_key\n"
+    "    /etc/init.d/sshd restart > /dev/null 2>&1\n"
+    "  fi\n"
+    "fi\n"
+    "\n"
+    "# IonoSpotter's key, kept on the card (the board runs from RAM)\n"
+    "if [ -f $apps_dir/ionospotter_rp/authorized_keys ]; then\n"
+    "  mkdir -p /root/.ssh && chmod 700 /root/.ssh\n"
+    "  cat $apps_dir/ionospotter_rp/authorized_keys /root/.ssh/authorized_keys 2>/dev/null | sort -u > /root/.ssh/ak.new\n"
+    "  mv /root/.ssh/ak.new /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys\n"
+    "fi\n"
+    "\n"
+    "# the board's hardware watchdog, where it has one: the agent feeds it and a clean\n"
+    "# stop disarms it (ionospotter-rp.c, \"the hardware watchdog\")\n"
+    "wd=\n"
+    "[ -e /dev/watchdog ] && wd=\"--watchdog 30\"\n"
+    "\n";
+
+/* The card's start.sh for the board bd. which: 0 the board's own receiver
+ * (stock_app; the 122-16: Pavel's bitstream, the agent in place of his
+ * servers — a 125-MHz board: its own start.sh, the agent watching only),
+ * 1 IonoSpotter's own bitstream, 2 its fast variant. */
+static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const char *stock_app,
+                      const char *backup) {
+  const char *own = which == 2 ? bd->bit_fast : bd->bit;
+  if (!stock_app && bd->stock == SK_STOCK_P1_122) { stock_app = "sdr_receiver_hpsdr_122_88"; }
+  char *stock_bit = stock_app ? g_strdup_printf("$apps_dir/%s/%s.bit", stock_app, stock_app) : NULL;
+  char *what = which ? g_strdup_printf("IonoSpotter's own bitstream%s (%.*s)", which == 2 ? ", fast variant" : "",
+                                       (int)(strlen(own) - 4), own)
+                     : g_strdup_printf("%s%s%s", skim_hd_rp_board_stock_name(bd), stock_app ? ", " : "",
+                                       stock_app ? stock_app : "");
+  GString *o = g_string_new(NULL);
+  g_string_append_printf(o,
+                         "#! /bin/sh\n"
+                         "# " RP_TAG ": IonoSpotter's agent on the %s, with\n"
+                         "# %s. The card's own start.sh is %s\n"
+                         "# beside this one; IonoSpotter's Uninstall puts it back.\n"
+                         "\n"
+                         "# the inputs of eth0's and mvl0's receivers (bit r set = receiver r on IN2)\n"
+                         "sel=0x%02x,0x%02x\n"
+                         "\n"
+                         "apps_dir=/media/mmcblk0p1/apps\n"
+                         "\n"
+                         "source $apps_dir/stop.sh\n"
+                         "# the agent gone (its DMA stopped) before the FPGA is loaded anew\n"
+                         "[ -x $apps_dir/ionospotter_rp/stop.sh ] && $apps_dir/ionospotter_rp/stop.sh\n"
+                         "\n",
+                         bd->name, what, backup, a, b);
+  if (bd->stock == SK_STOCK_P1_122) {
+    /* the 122.88: the agent serves Protocol 1 on both IPs, whatever is loaded */
+    g_string_append_printf(o,
+                           "# the bitstream (IonoSpotter's own: docs/FPGA.md — Pavel's if it is missing)\n"
+                           "bit=%s%s\n"
+                           "[ -f $bit ] || bit=%s\n"
+                           "[ -f $bit ] || bit=$(ls $apps_dir/%s/*.bit 2>/dev/null | head -n 1)\n"
+                           "cat $bit > /dev/xdevcfg\n"
+                           "fpga=\n"
+                           "bind=eth0,mvl0\n"
+                           "\n",
+                           which ? "$apps_dir/ionospotter_rp/" : "", which ? own : stock_bit,
+                           stock_bit, stock_app);
+  } else {
+    /* a 125-MHz board: IonoSpotter's bitstream, or the board's own
+     * receiver with its own server and the agent watching (--fpga none) */
+    GString *stock = g_string_new(NULL);
+    if (stock_app) { g_string_append_printf(stock, "  sh $apps_dir/%s/start.sh\n", stock_app); }
+    else { g_string_append(stock, "  : # no receiver of its own: the agent watches only\n"); }
+    if (which) {
+      g_string_append_printf(o,
+                             "# the bitstream (IonoSpotter's own: docs/FPGA.md — the board's own receiver if it is\n"
+                             "# missing, or while the board asks for a power cycle: BOARDS.md \"fventuri's reboot guard\")\n"
+                             "bit=$apps_dir/ionospotter_rp/%s\n"
+                             "if [ ! -e /tmp/needs-reboot ] && [ -f $bit ]; then\n"
+                             "  cat $bit > /dev/xdevcfg\n"
+                             "  fpga=\n"
+                             "else\n"
+                             "%s"
+                             "  fpga=\"--fpga none\"\n"
+                             "fi\n",
+                             own, stock->str);
+    } else {
+      g_string_append_printf(o,
+                             "# the board's own receiver streams with its own server; the agent watches\n"
+                             "if true; then\n"
+                             "%s"
+                             "  fpga=\"--fpga none\"\n"
+                             "fi\n",
+                             stock->str);
+    }
+    g_string_free(stock, TRUE);
+    /* 8 slots (the Zynq-7010): Protocol 1 on eth0 alone, no mvl0 */
+    g_string_append(o, bd->slots >= 16 && which ? "bind=eth0,mvl0\n\n" : "bind=eth0\n\n");
+  }
+  if (bd->stock == SK_STOCK_P1_122 || (bd->slots >= 16 && which)) {
+    g_string_append(o,
+                    "address=`awk -F : '$5=\"FF\"' OFS=: /sys/class/net/eth0/address`\n"
+                    "ip link add mvl0 link eth0 address $address type macvlan mode passthru\n"
+                    "echo 1 > /proc/sys/net/ipv4/conf/all/arp_filter\n"
+                    "echo 2 > /proc/sys/net/ipv4/conf/all/rp_filter\n"
+                    "\n");
+  }
+  g_string_append(o, start_sh_keys);
+  g_string_append(o, "$apps_dir/ionospotter_rp/ionospotter-rp serve --bind $bind $fpga --sel $sel $wd "
+                     "> /var/log/ionospotter-rp.log 2>&1 &\n");
+  g_free(stock_bit);
+  g_free(what);
+  return g_string_free(o, FALSE);
 }
 
 /* A file to the board's /tmp, checked by its sha256 on arrival. */
@@ -760,7 +948,7 @@ static gboolean job_install(Job *j, GError **error) {
                 "this build carries no Red Pitaya agent (ionospotter-rp-armhf)");
     return FALSE;
   }
-  if (!probe(j, error) || !supported(rp, error) || others_stream(j, error)) { return FALSE; }
+  if (!probe(j, error)) { return FALSE; }
   if (!j->sel_given) {
     /* a reinstall keeps the inputs the card's start.sh has */
     unsigned a = 0, b = 0;
@@ -774,32 +962,43 @@ static gboolean job_install(Job *j, GError **error) {
   }
 
   /* which bitstream: asked, or what the card's start.sh loads now
-   * (0 Pavel's, 1 IonoSpotter's own, 2 its fast variant) */
+   * (0 the board's own receiver's, 1 IonoSpotter's own, 2 its fast
+   * variant); a board without a receiver of its own takes IonoSpotter's */
   g_mutex_lock(&rp->mu);
+  const SkBoard *bd = found_board(rp);
   const char *had = board(rp, "fpga");
-  const int had_which = !had ? 0 : !strcmp(had, "ionospotter-fast") ? 2 : 1;
+  const int had_which = !had ? (bd->stock == SK_STOCK_NONE ? 1 : 0) : !strcmp(had, "ionospotter-fast") ? 2 : 1;
+  char *stock_app = g_strdup(board(rp, "stock_app"));
+  const char *bk = board(rp, "backup");
+  /* the backup of the card's own start.sh: start.sh.pavel on the 122-16
+   * (as since 2026-11-25), start.sh.stock on the others */
+  char *backup = g_strdup(bk ? bk : bd->id == SK_BOARD_122_16 ? "start.sh.pavel" : "start.sh.stock");
   g_mutex_unlock(&rp->mu);
   const int which = j->fpga == 1 ? 1 : j->fpga == 3 ? 2 : j->fpga == 2 ? 0 : had_which;
-  const char *bit = which == 2 ? rp->bit_fast : which == 1 ? rp->bit : NULL;
-  const char *bit_name = which == 2 ? "ionospotter_rp_122_88_fast.bit" : "ionospotter_rp_122_88.bit";
-  if (which && !bit) {
-    g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "this build carries no IonoSpotter bitstream (%s)",
-                bit_name);
+  if (!supported(rp, which, error) || others_stream(j, error)) {
+    g_free(stock_app);
+    g_free(backup);
     return FALSE;
   }
+  const char *bit = which ? rp->bits[bd->id][which == 2] : NULL;
+  const char *bit_name = which == 2 ? bd->bit_fast : bd->bit;
   set_step(rp, "copying the agent");
-  if (!copy_checked(rp, j->host, rp->agent, "ionospotter-rp.new", "the agent", error)) { return FALSE; }
-  if (which) {
+  gboolean ok = copy_checked(rp, j->host, rp->agent, "ionospotter-rp.new", "the agent", error);
+  if (ok && which) {
     set_step(rp, which == 2 ? "copying IonoSpotter's own bitstream (fast variant)"
                             : "copying IonoSpotter's own bitstream");
     char *tmpname = g_strdup_printf("%s.new", bit_name);
-    const gboolean ok = copy_checked(rp, j->host, bit, tmpname, "the bitstream", error);
+    ok = copy_checked(rp, j->host, bit, tmpname, "the bitstream", error);
     g_free(tmpname);
-    if (!ok) { return FALSE; }
+  }
+  if (!ok) {
+    g_free(stock_app);
+    g_free(backup);
+    return FALSE;
   }
 
   set_step(rp, "writing the card");
-  char *ss = start_sh(j->sel_a, j->sel_b, which);
+  char *ss = start_sh(j->sel_a, j->sel_b, which, bd, stock_app, backup);
   char *pub = read_pub(rp);
   char **kp = pub && g_str_has_prefix(pub, "ssh-ed25519 ") && !strchr(pub, '\'')
                   ? g_strsplit(pub, " ", 3) : NULL;
@@ -810,17 +1009,20 @@ static gboolean job_install(Job *j, GError **error) {
       "mount -o remount,rw $C\n"
       "trap ro EXIT\n"
       "mkdir -p $D\n"
-      "for b in ionospotter_rp_122_88.bit ionospotter_rp_122_88_fast.bit; do\n"
-      "  if [ -f $R/tmp/$b.new ]; then\n"
-      "    cp $R/tmp/$b.new $D/$b.new\n"
-      "    mv $D/$b.new $D/$b\n"
-      "    rm -f $R/tmp/$b.new\n"
-      "  fi\n"
+      "for t in $R/tmp/ionospotter_rp_*.bit.new; do\n"
+      "  [ -f \"$t\" ] || continue\n"
+      "  b=${t##*/}; b=${b%%.new}\n"
+      "  cp \"$t\" $D/$b.new\n"
+      "  mv $D/$b.new $D/$b\n"
+      "  rm -f \"$t\"\n"
       "done\n"
       "cp $R/tmp/ionospotter-rp.new $D/ionospotter-rp.new\n"
       "chmod 755 $D/ionospotter-rp.new 2>/dev/null || true\n"
       "mv $D/ionospotter-rp.new $D/ionospotter-rp\n"
-      "printf '#! /bin/sh\\nkillall ionospotter-rp 2>/dev/null\\nexit 0\\n' > $D/stop.sh\n"
+      /* the agent gone before start.sh loads the FPGA anew: a SIGTERM makes it
+       * stop the DMA (control word 0), a killall does not wait for that */
+      "printf '#! /bin/sh\\nkillall ionospotter-rp 2>/dev/null\\n"
+      "for i in 1 2 3 4 5; do pidof ionospotter-rp >/dev/null || break; sleep 1; done\\nexit 0\\n' > $D/stop.sh\n"
       "chmod 755 $D/stop.sh 2>/dev/null || true\n"
       /* the decoder's keys onto the card: this decoder's own by its body
        * (a key made before the rename says skimmer-for-linux@…), any other
@@ -829,43 +1031,59 @@ static gboolean job_install(Job *j, GError **error) {
       "$R/root/.ssh/authorized_keys 2>/dev/null; } | sort -u > $D/authorized_keys.new || true\n"
       "mv $D/authorized_keys.new $D/authorized_keys\n"
       "mkdir -p $D/hostkeys && cp $R/etc/ssh/ssh_host_*_key $R/etc/ssh/ssh_host_*_key.pub $D/hostkeys/ 2>/dev/null || true\n"
-      "if [ ! -f $C/start.sh.pavel ] && ! grep -q " RP_TAG " $C/start.sh; then cp $C/start.sh $C/start.sh.pavel; fi\n"
+      "if [ ! -f $C/start.sh.pavel ] && [ ! -f $C/start.sh.stock ] && ! grep -q " RP_TAG " $C/start.sh; then\n"
+      "  cp $C/start.sh $C/%s\n"
+      "fi\n"
       "cat > $C/start.sh.new <<'SKIMMER_EOF'\n%sSKIMMER_EOF\n"
       "chmod 755 $C/start.sh.new 2>/dev/null || true\n"
       "mv $C/start.sh.new $C/start.sh\n"
       "sync\n"
       "rm -f $R/tmp/ionospotter-rp.new\n"
       "echo written\n",
-      body ? " -e '" : "", body ? body : "", body ? "'" : "", ss);
+      body ? " -e '" : "", body ? body : "", body ? "'" : "", backup, ss);
   g_free(ss);
   g_strfreev(kp);
   g_free(pub);
-  const gboolean ok = ssh_script(rp, j->host, script, 60, NULL, error);
+  g_free(stock_app);
+  g_free(backup);
+  ok = ssh_script(rp, j->host, script, 60, NULL, error);
   g_free(script);
-  return ok && switch_and_wait(j, TRUE, error);
+  return ok && switch_and_wait(j, TRUE, NULL, error);
 }
 
 static gboolean job_uninstall(Job *j, GError **error) {
   SkimHdRp *rp = j->rp;
   if (!probe(j, error)) { return FALSE; }
   g_mutex_lock(&rp->mu);
-  const gboolean backup = board(rp, "backup") != NULL;
+  char *backup = g_strdup(board(rp, "backup"));
+  const SkBoard *bd = found_board(rp);
+  const gboolean reboot = board(rp, "needs_reboot") != NULL;
   g_mutex_unlock(&rp->mu);
   if (!backup) {
     g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                "no start.sh.pavel on the card — nothing to put back");
+                "no start.sh.pavel or start.sh.stock on the card — nothing to put back");
     return FALSE;
   }
-  if (others_stream(j, error)) { return FALSE; }
-  set_step(rp, "putting Pavel Demin's start.sh back");
-  static const char script[] =
+  if (reboot) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                "the board asks to be switched off and on first (/tmp/needs-reboot) — IonoSpotter "
+                "never reboots it remotely");
+    g_free(backup);
+    return FALSE;
+  }
+  if (others_stream(j, error)) {
+    g_free(backup);
+    return FALSE;
+  }
+  set_step(rp, "putting the card's own start.sh back (%s)", backup);
+  char *script = g_strdup_printf(
       "set -e\n"
       "ro() { mount -o remount,ro $C 2>/dev/null || true; }\n"
       "mount -o remount,rw $C\n"
       "trap ro EXIT\n"
-      "cp $C/start.sh.pavel $C/start.sh.new\n"
+      "cp $C/%s $C/start.sh.new\n"
       "mv $C/start.sh.new $C/start.sh\n"
-      "rm -f $C/start.sh.pavel\n"
+      "rm -f $C/%s\n"
       "killall ionospotter-rp 2>/dev/null || true\n"
       /* gone before Pavel Demin's start.sh reloads the FPGA and makes mvl0
        * at once (a killall does not wait) */
@@ -879,8 +1097,13 @@ static gboolean job_uninstall(Job *j, GError **error) {
        * Not when this very session came in on mvl0's address. */
       "set -- $SSH_CONNECTION\n"
       "m=$(ip -4 -o addr show mvl0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1)\n"
-      "if [ -z \"$m\" ] || [ \"${3:-}\" != \"$m\" ]; then ip link del mvl0 2>/dev/null || true; fi\n";
-  return ssh_script(rp, j->host, script, 60, NULL, error) && switch_and_wait(j, FALSE, error);
+      "if [ -z \"$m\" ] || [ \"${3:-}\" != \"$m\" ]; then ip link del mvl0 2>/dev/null || true; fi\n",
+      backup, backup);
+  g_free(backup);
+  const gboolean ok = ssh_script(rp, j->host, script, 60, NULL, error);
+  g_free(script);
+  return ok && switch_and_wait(j, FALSE, bd->stock == SK_STOCK_NONE ? NULL : skim_hd_rp_board_stock_name(bd),
+                               error);
 }
 
 static gboolean job_sel(Job *j, GError **error) {
@@ -1052,10 +1275,14 @@ char *skim_hd_rp_status_block(SkimHdRp *rp) {
     return NULL;
   }
   GString *o = g_string_new("{");
-  kv_str(o, "board", board(rp, "hw"), FALSE);
+  const SkBoard *bd = found_board(rp);
+  const char *hw = board(rp, "hw");
+  kv_str(o, "board", hw && *hw ? hw : bd->name, FALSE);       /* the EEPROM's model, else ours */
+  kv_str(o, "model", bd->id != SK_BOARD_UNKNOWN ? bd->key : NULL, TRUE);
+  kv_str(o, "model_name", bd->name, TRUE);
   const char *ag = board(rp, "agent");
   const gboolean agent = board(rp, "installed") && ag && g_str_has_prefix(ag, "ionospotter-rp ");
-  kv_str(o, "firmware", agent ? ag : board(rp, "stock") ? "Pavel Demin's servers" : "none running", TRUE);
+  kv_str(o, "firmware", agent ? ag : board(rp, "stock") ? skim_hd_rp_board_stock_name(bd) : "none running", TRUE);
   kv_bool(o, "managed", agent, TRUE);
   const gboolean fresh = rp->status && g_get_monotonic_time() - rp->status_t < 30 * G_USEC_PER_SEC;
   char v[64];
@@ -1151,6 +1378,7 @@ static gboolean job_done_idle(gpointer data) {
   if (j->done) { j->done(j->rp, j->job, j->ok, j->user); }
   g_free(j->host);
   g_strfreev(j->ours);
+  g_free(j->board_key);
   g_free(j);
   return G_SOURCE_REMOVE;
 }
@@ -1203,6 +1431,11 @@ gboolean skim_hd_rp_start(SkimHdRp *rp, SkimHdRpJob job, const SkimHdRpArgs *arg
     g_mutex_unlock(&rp->mu);
     return FALSE;
   }
+  if (args->board && *args->board && !skim_hd_rp_board_by_key(args->board) && strcmp(args->board, "auto") != 0) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "not a board: %s", args->board);
+    g_mutex_unlock(&rp->mu);
+    return FALSE;
+  }
   if (job == SKIM_HD_RP_CONNECT && args->host && *args->host) {
     if (args->host[0] == '-' ||
         (!g_hostname_is_ip_address(args->host) &&
@@ -1241,6 +1474,7 @@ gboolean skim_hd_rp_start(SkimHdRp *rp, SkimHdRpJob job, const SkimHdRpArgs *arg
   j->sel_b = args->sel_b;
   j->sel_given = args->sel_given || job == SKIM_HD_RP_SEL;
   j->fpga = args->fpga;
+  j->board_key = args->board && *args->board ? g_strdup(args->board) : NULL;
   j->ours = args->ours ? g_strdupv((char **)args->ours) : NULL;
   j->done = done;
   j->user = user;
@@ -1251,6 +1485,13 @@ gboolean skim_hd_rp_start(SkimHdRp *rp, SkimHdRpJob job, const SkimHdRpArgs *arg
   rp->thread = t;
   g_mutex_unlock(&rp->mu);
   return TRUE;
+}
+
+void skim_hd_rp_set_board(SkimHdRp *rp, const char *key) {
+  g_mutex_lock(&rp->mu);
+  g_free(rp->board_cfg);
+  rp->board_cfg = skim_hd_rp_board_by_key(key) ? g_strdup(key) : NULL;
+  g_mutex_unlock(&rp->mu);
 }
 
 gboolean skim_hd_rp_managed(SkimHdRp *rp) {
@@ -1292,13 +1533,20 @@ char *skim_hd_rp_json(SkimHdRp *rp) {
   static const char *ipstate[] = { "silent", "idle", "busy", "ours" };
   GString *o = g_string_new("{");
   /* this build's files, to compare with the card's (outside the lock: a few MB read once) */
-  const char *sha_agent = file_sha(&rp->sha[0], rp->agent), *sha_bit = file_sha(&rp->sha[1], rp->bit),
-             *sha_bit_fast = file_sha(&rp->sha[2], rp->bit_fast);
+  g_mutex_lock(&rp->mu);
+  const SkBoard *bd = found_board(rp);
+  g_mutex_unlock(&rp->mu);
+  /* the board's files (before a probe found it: the 122-16's, as ever) */
+  const int bid = bd->id != SK_BOARD_UNKNOWN ? bd->id : SK_BOARD_122_16;
+  const char *sha_agent = file_sha(&rp->sha_agent, rp->agent),
+             *sha_bit = file_sha(&rp->bsha[bid][0], rp->bits[bid][0]),
+             *sha_bit_fast = file_sha(&rp->bsha[bid][1], rp->bits[bid][1]);
+  char *boards = skim_hd_rp_boards_json();
   g_mutex_lock(&rp->mu);
   kv_bool(o, "ssh", rp->ssh != NULL, FALSE);
   kv_bool(o, "agent_file", rp->agent != NULL, TRUE);
-  kv_bool(o, "bit_file", rp->bit != NULL, TRUE);
-  kv_bool(o, "bit_fast_file", rp->bit_fast != NULL, TRUE);
+  kv_bool(o, "bit_file", rp->bits[bid][0] != NULL, TRUE);
+  kv_bool(o, "bit_fast_file", rp->bits[bid][1] != NULL, TRUE);
   kv_str(o, "agent_sha", sha_agent[0] ? sha_agent : NULL, TRUE);
   kv_str(o, "bit_sha", sha_bit[0] ? sha_bit : NULL, TRUE);
   kv_str(o, "bit_fast_sha", sha_bit_fast[0] ? sha_bit_fast : NULL, TRUE);
@@ -1314,11 +1562,23 @@ char *skim_hd_rp_json(SkimHdRp *rp) {
   kv_str(o, "error", rp->error, TRUE);
   g_string_append(o, ",\"board\":{");
   static const char *keys[] = { "hw", "arch", "alpine", "agent", "sel", "eth0", "mvl0", "fpga",
-                                "sha_agent", "sha_bit", "sha_bit_fast" };
+                                "sha_agent", "sha_bit", "sha_bit_fast",
+                                /* the board (docs/BOARDS.md): which, how sure, its own receiver */
+                                "key", "name", "why", "zynq", "idcode", "hostname", "stock_app",
+                                "backup", "fpga_bit", "fpga_board", "zynq_conflict" };
   for (guint i = 0; i < G_N_ELEMENTS(keys); i++) { kv_str(o, keys[i], board(rp, keys[i]), i > 0); }
-  static const char *flags[] = { "xdevcfg", "pavel", "backup", "installed", "stock" };
+  static const char *flags[] = { "xdevcfg", "pavel", "installed", "stock", "needs_reboot" };
   for (guint i = 0; i < G_N_ELEMENTS(flags); i++) { kv_bool(o, flags[i], board(rp, flags[i]) != NULL, TRUE); }
-  g_string_append(o, "},\"ips\":[");
+  g_string_append(o, "},\"board_cfg\":");
+  if (rp->board_cfg) {
+    g_string_append_c(o, '"');
+    skim_json_append(o, rp->board_cfg);
+    g_string_append_c(o, '"');
+  } else {
+    g_string_append(o, "null");
+  }
+  g_string_append_printf(o, ",\"boards\":%s", boards);
+  g_string_append(o, ",\"ips\":[");
   for (int k = 0; k < 2; k++) {
     g_string_append_printf(o, "%s{", k ? "," : "");
     kv_str(o, "host", rp->ip[k].host[0] ? rp->ip[k].host : NULL, FALSE);
@@ -1332,6 +1592,7 @@ char *skim_hd_rp_json(SkimHdRp *rp) {
                            (g_get_monotonic_time() - rp->status_t) / 1e6);
   }
   g_mutex_unlock(&rp->mu);
+  g_free(boards);
   g_string_append_c(o, '}');
   return g_string_free(o, FALSE);
 }
@@ -1365,8 +1626,9 @@ SkimHdRp *skim_hd_rp_new(const char *state_dir, const char *agent, const char *h
   g_chmod(rp->dir, 0700);
   rp->rundir = run_dir();
   rp->agent = agent ? g_strdup(agent) : skim_hd_rp_agent_path();
-  rp->bit = skim_hd_rp_bit_path();
-  rp->bit_fast = skim_hd_rp_bit_fast_path();
+  for (int i = 1; i < SK_BOARD_N; i++) {
+    for (int f = 0; f < 2; f++) { rp->bits[i][f] = skim_hd_rp_board_bit_path(sk_boards[i].key, f); }
+  }
   const char *ssh = g_getenv("SKIM_RP_SSH");
   rp->ssh = ssh && *ssh ? g_strdup(ssh) : g_find_program_in_path("ssh");
   rp->keygen = g_find_program_in_path("ssh-keygen");
@@ -1398,9 +1660,14 @@ void skim_hd_rp_free(SkimHdRp *rp) {
   g_free(rp->dir);
   g_free(rp->rundir);
   g_free(rp->agent);
-  g_free(rp->bit);
-  g_free(rp->bit_fast);
-  for (int i = 0; i < 3; i++) { g_free(rp->sha[i]); }
+  for (int i = 0; i < SK_BOARD_N; i++) {
+    for (int f = 0; f < 2; f++) {
+      g_free(rp->bits[i][f]);
+      g_free(rp->bsha[i][f]);
+    }
+  }
+  g_free(rp->sha_agent);
+  g_free(rp->board_cfg);
   g_free(rp->ssh);
   g_free(rp->keygen);
   g_free(rp->root);

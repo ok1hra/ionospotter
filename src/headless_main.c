@@ -7,7 +7,7 @@
  *                    [--list-switches] [--fetch-deepcw-model]
  *                    [--install-service] [--uninstall-service] [--find-radios]
  *                    [--find-spotters]
- *                    [--redpitaya connect|probe|status|install|install-fpga|install-fpga-fast|install-stock|uninstall [HOST]]
+ *                    [--redpitaya connect|probe|status|install|install-fpga|install-fpga-fast|install-stock|uninstall [--board KEY] [HOST]]
  *
  * An IQ source (headless/source.h — a Red Pitaya running sdr_receiver_hpsdr,
  * up to 8 receivers at once) feeds one engine pipeline per band and mode
@@ -4099,8 +4099,9 @@ static guint8 form_mask(GHashTable *form, const char *k) {
 }
 
 /* POST /api/redpitaya (managers): action=connect (host, password — only
- * the first time) | probe | status | install (take_over, sel_a, sel_b) |
- * uninstall (take_over) | sel (sel_a, sel_b, persist). The job runs on;
+ * the first time) | probe | status | install (take_over, sel_a, sel_b, fpga) |
+ * uninstall (take_over) | sel (sel_a, sel_b, persist); any of them board=KEY
+ * (in place of the probe's and [rp] board, docs/BOARDS.md). The job runs on;
  * GET /api/redpitaya follows it. */
 /* GET /api/speedtest: this PC's connection (speedtest.h), managers only. */
 static char *web_speedtest(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
@@ -4183,6 +4184,7 @@ static char *web_redpitaya_post(GHashTable *form, guint *st, gpointer user) {
             : !g_strcmp0(g_hash_table_lookup(form, "fpga"), "ionospotter-fast") ? 3
             : !g_strcmp0(g_hash_table_lookup(form, "fpga"), "stock") ? 2 : 0,
     .ours = ours,
+    .board = g_hash_table_lookup(form, "board"),
   };
   GError *e = NULL;
   const gboolean ok = skim_hd_rp_start(h->rp, (SkimHdRpJob)job, &a, NULL, NULL, &e);
@@ -4245,7 +4247,7 @@ static char *read_password(const char *prompt) {
 
 /* --redpitaya CMD [HOST]: the same jobs as the web page, in the foreground. */
 static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *c,
-                         gboolean take_over) {
+                         gboolean take_over, const char *board) {
   static const struct { const char *name; SkimHdRpJob job; } acts[] = {
     { "connect", SKIM_HD_RP_CONNECT }, { "probe", SKIM_HD_RP_PROBE },
     { "status", SKIM_HD_RP_STATUS },   { "install", SKIM_HD_RP_INSTALL },
@@ -4256,8 +4258,9 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
   for (guint i = 0; i < G_N_ELEMENTS(acts); i++) {
     if (strcmp(cmd, acts[i].name) == 0) { job = (int)acts[i].job; }
   }
-  /* install keeps the card's bitstream; install-fpga the skimmer's own,
-   * install-stock Pavel's (docs/FPGA.md) */
+  /* install keeps the card's bitstream; install-fpga the skimmer's own for
+   * the board, install-stock the board's own receiver (Pavel's on the
+   * 122-16; docs/FPGA.md, BOARDS.md) */
   const gint fpga = !strcmp(cmd, "install-fpga") ? 1 : !strcmp(cmd, "install-fpga-fast") ? 3
                   : !strcmp(cmd, "install-stock") ? 2 : 0;
   if (job < 0) {
@@ -4272,7 +4275,7 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
   char *state = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
   SkimHdRp *rp = skim_hd_rp_new(state, NULL, host);
   g_free(state);
-  SkimHdRpArgs a = { .host = host, .take_over = take_over };
+  SkimHdRpArgs a = { .host = host, .take_over = take_over, .board = board };
   /* every job needs the key working: connect (with its probe) first */
   gboolean ok = cli_job(rp, SKIM_HD_RP_CONNECT, &a);
   char *st = skim_hd_rp_json(rp);
@@ -4291,7 +4294,8 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
     }
   }
   if (ok && job != SKIM_HD_RP_CONNECT && job != SKIM_HD_RP_PROBE) {
-    const SkimHdRpArgs b = { .take_over = take_over, .fpga = fpga };   /* install: the card's inputs kept */
+    /* install: the card's inputs kept; the bitstream the board's (install-fpga) */
+    const SkimHdRpArgs b = { .take_over = take_over, .fpga = fpga, .board = board };
     ok = cli_job(rp, (SkimHdRpJob)job, &b);
   }
   char *j = skim_hd_rp_json(rp);
@@ -5520,7 +5524,7 @@ int main(int argc, char **argv) {
   char *db_export = NULL;
   gboolean install_service = FALSE, uninstall_service = FALSE, find_radios = FALSE;
   gboolean find_spotters = FALSE, version = FALSE, set_password = FALSE;
-  char *rp_cmd = NULL;
+  char *rp_cmd = NULL, *rp_board = NULL;
   GOptionEntry opts[] = {
     { "config", 'c', 0, G_OPTION_ARG_FILENAME, &cfg,
       "Config file (default ~/.config/ionospotter/headless.ini)", "FILE" },
@@ -5564,6 +5568,9 @@ int main(int argc, char **argv) {
       "install (the decoder agent in place of Pavel Demin's two servers; --take-over "
       "even while another client streams), uninstall (Pavel Demin's start.sh back). The "
       "board: HOST after the options, else the first [radio] host", "CMD" },
+    { "board", 0, 0, G_OPTION_ARG_STRING, &rp_board,
+      "With --redpitaya: which board it is (122-16, 125-14, 125-14-z20, trx-duo) in place of "
+      "what the board says and of [rp] board (docs/BOARDS.md)", "KEY" },
     { "install-service", 0, 0, G_OPTION_ARG_NONE, &install_service,
       "Write a systemd user service that runs this program (with --config, "
       "that config) and exit — it starts nothing; the next steps are printed", NULL },
@@ -5649,7 +5656,7 @@ int main(int argc, char **argv) {
     g_printerr("config: %s\n", err->message);
     return EXIT_CONFIG;
   }
-  if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over); }
+  if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over, rp_board); }
   if (db_import) { return db_import_cli(c, db_import); }
   if (db_pack) { return db_pack_cli(c); }
   if (db_export) { return db_export_cli(c, db_export); }
