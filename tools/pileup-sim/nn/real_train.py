@@ -98,8 +98,10 @@ def decide_arr(meta, p, idx, theta):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('base')
-    ap.add_argument('--root', default='/mnt/sda/skimmer-sim/real-cqww')
-    ap.add_argument('--rbn', default='/mnt/sda/skimmer-sim/rbn-cqww.pkl')
+    ap.add_argument('--root', default='/mnt/sda/skimmer-sim/real-cqww', help='band-hour roots, joined by commas')
+    ap.add_argument('--rbn', default='/mnt/sda/skimmer-sim/rbn-cqww.pkl', help='an RBN index a root, commas')
+    ap.add_argument('--model', default=None, help='apply this model (no training)')
+    ap.add_argument('--out', default=None, help='where p-/model- files go (default the first root)')
     ap.add_argument('--sets', nargs='+', default=['/mnt/sda/skimmer-cqww2026/extract-bench/sets.txt',
                                                   '/mnt/sda/skimmer-cqww2026/extract-bench/sets2.txt'])
     ap.add_argument('--sim', nargs='*', default=[], help='synthetic scene dirs added to the training')
@@ -115,7 +117,22 @@ def main():
     import lightgbm as lgb
     from sklearn.model_selection import GroupKFold
 
-    names, X, lab, grp, meta, bh = load_real(a.root, a.base, a.rbn, os.path.join(a.root, 'cache-%s.npz' % a.base))
+    roots, rbns = a.root.split(','), a.rbn.split(',')
+    assert len(roots) == len(rbns), '--root and --rbn: one index a root'
+    out_dir = a.out or roots[0]
+    parts, bh, broot = [], [], []
+    for ri, root in enumerate(roots):
+        nm, X1, l1, g1, m1, b1 = load_real(root, a.base, rbns[ri], os.path.join(root, 'cache-%s.npz' % a.base))
+        parts.append((nm, X1, l1, g1 + len(bh), m1))
+        bh += b1
+        broot += [ri] * len(b1)
+    names = parts[0][0]
+    assert all(q[0] == names for q in parts), 'roots differ in columns'
+    X = np.vstack([q[1] for q in parts]) if len(parts) > 1 else parts[0][1]
+    lab = np.concatenate([q[2] for q in parts])
+    grp = np.concatenate([q[3] for q in parts])
+    meta = tuple(np.concatenate([q[4][j] for q in parts]) for j in range(5))
+    parts = None
     sets = []
     for p in a.sets:
         sets += R.load_sets(p)
@@ -145,11 +162,15 @@ def main():
 
     p = np.zeros(len(lab))
     is_h2 = np.array([bset[g] == 'hold2' for g in grp])
-    pfile = os.path.join(a.root, 'p-%s.npy' % a.tag)
+    pfile = os.path.join(out_dir, 'p-%s.npy' % a.tag)
     if a.load_p:
         p = np.load(pfile)
     open_idx = np.where(~is_h2)[0]
-    if not a.load_p:
+    if a.model:
+        names_m = lgb.Booster(model_file=a.model)
+        p = names_m.predict(X)
+        np.save(pfile, p)
+    elif not a.load_p:
         gkf = GroupKFold(n_splits=a.folds, shuffle=True, random_state=1)
         imp = np.zeros(X.shape[1])
         for tr, te in gkf.split(open_idx, groups=grp[open_idx]):
@@ -157,7 +178,7 @@ def main():
             p[open_idx[te]] = m.predict(X[open_idx[te]])
             imp += m.feature_importance('gain')
         m = fit(open_idx)
-        m.save_model(os.path.join(a.root, 'model-%s.txt' % a.tag))
+        m.save_model(os.path.join(out_dir, 'model-%s.txt' % a.tag))
         h2 = np.where(is_h2)[0]
         if len(h2):
             p[h2] = m.predict(X[h2])
@@ -168,7 +189,7 @@ def main():
     ok = (lk >= 0) & ~is_h2
     print('labelled-row AUC out of fold %.4f' % roc_auc_score(lk[ok], p[ok]))
 
-    rbn = R.Rbn(a.rbn)
+    rbn_of = [R.Rbn(x) for x in rbns]
     by_bh = defaultdict(list)
     for i, g in enumerate(grp):
         by_bh[g].append(i)
@@ -178,10 +199,10 @@ def main():
         for g in gis:
             band = R.band_of(bh[g])
             if theta is None:
-                sp = load_spots(os.path.join(a.root, bh[g], 'spots-%s.jsonl' % a.base))
+                sp = load_spots(os.path.join(roots[broot[g]], bh[g], 'spots-%s.jsonl' % a.base))
             else:
                 sp = decide_arr(meta, p, by_bh[g], theta)
-            for k, v in R.judge_spots(rbn, band, sp).items():
+            for k, v in R.judge_spots(rbn_of[broot[g]], band, sp).items():
                 tot[k] += v
         n = sum(tot.values())
         return '%5d calls  rbn %5d  day %4d  bust %3d  other %4d   day+bust %4.1f %%  (+other %4.1f %%)' % (
@@ -193,28 +214,33 @@ def main():
         groups[s].append(g)
     show = ['dev', 'hold', 'rest'] + (['hold2'] if a.hold2 else [])
     allopen = [g for g, s in enumerate(bset) if s != 'hold2']
-    for sname, gis in [('open (all but hold2)', allopen)] + [(s, groups[s]) for s in show]:
+    secs = [('open (all but hold2)', allopen)]
+    if len(roots) > 1:
+        secs += [('open %s' % os.path.basename(roots[ri].rstrip('/')), [g for g in allopen if broot[g] == ri])
+                 for ri in range(len(roots))]
+    for sname, gis in secs + [(s, groups[s]) for s in show if groups[s]]:
         print('\n== %s: %d band-hours' % (sname, len(gis)))
         print('  rules %-6s %s' % (a.base, judged(gis)))
         for th in (0.8, 0.9, 0.95, 0.97, 0.98, 0.99):
             print('  gbdt θ %-5g %s' % (th, judged(gis, th)))
     if a.write is not None:
-        od = os.path.join(os.path.dirname(a.root.rstrip('/')), 'nn-%s-%g' % (a.tag, a.write))
-        os.makedirs(od, exist_ok=True)
-        rd = os.path.join(os.path.dirname(a.root.rstrip('/')), 'rules-%s-open' % a.base)
-        os.makedirs(rd, exist_ok=True)
         for g in range(len(bh)):
             if bset[g] == 'hold2' and not a.hold2:
                 continue                       # the locked test stays out of the arbiter's files
+            up = os.path.dirname(roots[broot[g]].rstrip('/'))
+            od = os.path.join(up, 'nn-%s-%g' % (a.tag, a.write))
+            rd = os.path.join(up, 'rules-%s-open' % a.base)
+            os.makedirs(od, exist_ok=True)
+            os.makedirs(rd, exist_ok=True)
             with open(os.path.join(od, bh[g] + '.jsonl'), 'w') as f:
                 for w, hz, call in decide_arr(meta, p, by_bh[g], a.write):
                     f.write(json.dumps({'ev': 'spot', 'w': round(float(w), 3), 'hz': round(float(hz), 1),
                                         'call': call}, separators=(',', ':')) + '\n')
-            src = os.path.join(a.root, bh[g], 'spots-%s.jsonl' % a.base)
+            src = os.path.join(roots[broot[g]], bh[g], 'spots-%s.jsonl' % a.base)
             dst = os.path.join(rd, bh[g] + '.jsonl')
             if not os.path.exists(dst):
                 os.symlink(src, dst)
-        print('wrote', od)
+        print('wrote nn-%s-%g' % (a.tag, a.write))
 
 
 if __name__ == '__main__':

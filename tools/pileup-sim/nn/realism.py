@@ -56,8 +56,14 @@ def main():
     top = np.argsort(-imp)[:12]
     print('giveaways: ' + ', '.join('%s %.0f' % (names[i], 1000 * imp[i] / imp.sum()) for i in top))
     ix = {n: i for i, n in enumerate(names)}
+    uni = []
+    for j, n in enumerate(names):
+        u = roc_auc_score(y, X[:, j])
+        uni.append((abs(u - 0.5), n, u))
+    uni.sort(reverse=True)
+    print('one feature alone (AUC, >0.5 = real higher): ' + ', '.join('%s %.2f' % (n, u) for _, n, u in uni[:14]))
     print('median (mean)  sim → real')
-    for n in SHOW:
+    for n in SHOW + [n for _, n, _ in uni[:10] if n not in SHOW]:
         j = ix[n]
         print('  %-8s %6.3g (%6.3g) → %6.3g (%6.3g)' % (n, np.median(S[:, j]), S[:, j].mean(),
                                                     np.median(Rr[:, j]), Rr[:, j].mean()))

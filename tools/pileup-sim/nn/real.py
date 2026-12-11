@@ -106,9 +106,9 @@ def band_of(name):
 
 
 def start_of(name):
-    """extract-full dir name 20m-20261128-190000Z → unix start"""
+    """extract-full dir name 20m-20261128-190000Z (or a datalog band-hour 20m-20261128-19) → unix start"""
     s = name.split('-', 1)[1].rstrip('Z')
-    return calendar.timegm(time.strptime(s, '%Y%m%d-%H%M%S'))
+    return calendar.timegm(time.strptime(s, '%Y%m%d-%H%M%S' if len(s) == 15 else '%Y%m%d-%H'))
 
 
 def load_sets(path):

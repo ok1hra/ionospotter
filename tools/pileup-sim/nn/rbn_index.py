@@ -13,14 +13,15 @@ import time
 
 import numpy as np
 
-BANDS = {'160m': (1800, 2000), '80m': (3500, 3800), '40m': (7000, 7300), '20m': (14000, 14350),
-         '15m': (21000, 21450), '10m': (28000, 28300)}
-RX = re.compile(r'^(\S+Z)\tDX de (\S+?):\s+([\d.]+)\s+(\S+)\s+CW\s')
+BANDS = {'160m': (1800, 2000), '80m': (3500, 3800), '40m': (7000, 7300), '30m': (10100, 10150),
+         '20m': (14000, 14350), '17m': (18068, 18168), '15m': (21000, 21450), '10m': (28000, 28300)}
+# skimmer-compare's log (ISO time) or a [datalog] session's raw telnet (epoch ms)
+RX = re.compile(r'^(\S+Z|\d{13})\tDX de (\S+?):\s+([\d.]+)\s+(\S+)\s+CW\s')
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('log')
+    ap.add_argument('log', help='a log, or several joined by commas')
     ap.add_argument('out')
     ap.add_argument('days', nargs='*', default=['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30'])
     ap.add_argument('--skip', default='OK1HRA')
@@ -28,12 +29,15 @@ def main():
     out = {b: [] for b in BANDS}
     pre = tuple(a.days)
     n = skipped = 0
-    with open(a.log, errors='replace') as f:
+    for log in a.log.split(','):
+      with open(log, errors='replace') as f:
         for line in f:
-            if not line.startswith(pre):
-                continue
             m = RX.match(line)
             if not m:
+                continue
+            ts = m.group(1)
+            t = int(ts) / 1000.0 if ts.isdigit() else calendar.timegm(time.strptime(ts, '%Y-%m-%dT%H:%M:%SZ'))
+            if not time.strftime('%Y-%m-%d', time.gmtime(t)).startswith(pre):
                 continue
             if m.group(2).startswith(a.skip):
                 skipped += 1
@@ -41,7 +45,6 @@ def main():
             khz = float(m.group(3))
             for b, (lo, hi) in BANDS.items():
                 if lo <= khz <= hi:
-                    t = calendar.timegm(time.strptime(m.group(1), '%Y-%m-%dT%H:%M:%SZ'))
                     out[b].append((t, khz, m.group(4).upper()))
                     n += 1
                     break

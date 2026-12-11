@@ -107,6 +107,9 @@ class Scene:
         for _ in range(1000):
             if self.rng.random() < self.a.nonscp:
                 c = self.calls.fake(self.rng)
+            elif self.a.call_len:
+                L = self.rng.choices(*zip(*self.a.call_len))[0]
+                c = self.rng.choice(self.calls.by_len(L))
             else:
                 c = self.rng.choice(self.calls.scp_pool)
             if c not in self.used:
@@ -194,7 +197,7 @@ class Scene:
                 continue
             # the pileup answers: each its call, once or twice
             ends = []
-            callers = rng.sample(pool, min(len(pool), 1 + poisson(rng, 1.0)))
+            callers = rng.sample(pool, min(len(pool), 1 + poisson(rng, a.pile)))
             for c in callers:
                 off = getattr(c, 'off', 0.0)
                 txt = c.call if rng.random() < 0.7 else c.call + ' ' + c.call
@@ -233,6 +236,8 @@ class Scene:
             if e is None:
                 break
             t = e
+            if a.qso_gap:                    # a slower run: the runner listens, the pileup sorts itself out
+                t += rng.uniform(*a.qso_gap)
             cq_due = False
             # the tail-enders: right after the TU (11–20 % of the calls after
             # a TU are not the runner's, SparkGap's CWT test)
@@ -426,6 +431,12 @@ class Calls:
         self.prefixes = sorted({re.match(r'^[A-Z0-9]*?[0-9]', c).group(0) for c in allc
                                 if re.match(r'^[A-Z0-9]*?[0-9]', c)})
         self.split, self.h = split, h
+        self._by_len = {}
+
+    def by_len(self, L):
+        if L not in self._by_len:
+            self._by_len[L] = [c for c in self.scp_pool if len(c) == L] or self.scp_pool
+        return self._by_len[L]
 
     def fake(self, rng):
         for _ in range(1000):
@@ -470,12 +481,18 @@ def main():
     ap.add_argument('--runner-gap', default='30:600', help='LO:HI s between runners on a slot (with --runner-life)')
     ap.add_argument('--caller-snr', default=None, help='LO:HI dB callers\' SNR against the runners\' range (default -6:6)')
     ap.add_argument('--junk', type=int, default=0, help='stations that send no call: fragments, random letters, tune-ups')
+    ap.add_argument('--call-len', default=None,
+                    help='calls\' lengths as LEN:WEIGHT,… (CQWW 2026 spotted: 3:.03,4:.57,5:.27,6:.13)')
+    ap.add_argument('--qso-gap', default=None, help='LO:HI s more after each QSO (a slower run)')
+    ap.add_argument('--pile', type=float, default=1.0, help='extra callers answering at once (mean)')
     ap.add_argument('--hop-every', type=float, default=0.0, help='S&P hoppers over the whole scene, a runner every ~S s')
     a = ap.parse_args()
     a.snr = tuple(float(x) for x in a.snr.split(':'))
     a.presets = a.presets.split(',')
     pr = lambda v: tuple(float(x) for x in v.split(':')) if v else None
     a.runner_life, a.runner_gap, a.caller_snr = pr(a.runner_life), pr(a.runner_gap), pr(a.caller_snr)
+    a.qso_gap = pr(a.qso_gap)
+    a.call_len = [(int(x.split(':')[0]), float(x.split(':')[1])) for x in a.call_len.split(',')] if a.call_len else None
     rng = random.Random(a.seed * 7919 + (0 if a.split == 'dev' else 104729))
     sc = Scene(a, rng, Calls(a.scp, a.split))
     sc.build()
