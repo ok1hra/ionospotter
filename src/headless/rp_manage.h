@@ -128,6 +128,12 @@ char     *skim_hd_rp_status_block(SkimHdRp *rp);
  * NULL / "" / "auto" = what the probe finds (the Zynq id, the EEPROM). */
 void      skim_hd_rp_set_board(SkimHdRp *rp, const char *key);
 
+/* The board the last probe found (its key), NULL before one / not known. */
+char     *skim_hd_rp_board_key(SkimHdRp *rp);
+/* … and what a probe found in an earlier run (<state>/rp/board, written
+ * after each probe that knew it from the board itself): NULL = none. */
+char     *skim_hd_rp_last_board(const char *state_dir);
+
 /* TRUE once a probe found the agent installed and running. */
 gboolean  skim_hd_rp_managed(SkimHdRp *rp);
 

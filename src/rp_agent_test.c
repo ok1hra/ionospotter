@@ -456,6 +456,26 @@ static void check_detect(void) {
   CHECK(ok && sk_board_by_key("122-88") == NULL && sk_board(9)->id == SK_BOARD_UNKNOWN, "the table: ids in order, keys unique");
 }
 
+/* A plain 125-MHz stock server's discovery (BOARDS.md: the 122.88 server's
+ * reply byte for byte, no SKRP), answering once on ADDR_A. */
+static gpointer stock_answer(gpointer data) {
+  (void)data;
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port) };
+  inet_pton(AF_INET, ADDR_A, &a.sin_addr);
+  if (bind(s, (struct sockaddr *)&a, sizeof(a)) == 0) {
+    struct pollfd pf = { .fd = s, .events = POLLIN };
+    guint8 req[64], out[60] = { 0xef, 0xfe, 2, 0, 0x26, 0x32, 1, 2, 3, 25, 1, 'R', '_', 'P', 'I', 'T', 'A', 'Y', 'A', 8 };
+    struct sockaddr_in from;
+    socklen_t fl = sizeof(from);
+    if (poll(&pf, 1, 3000) == 1 && recvfrom(s, req, sizeof(req), 0, (struct sockaddr *)&from, &fl) > 0) {
+      sendto(s, out, sizeof(out), 0, (struct sockaddr *)&from, fl);
+    }
+  }
+  close(s);
+  return NULL;
+}
+
 static int run_boards(void) {
   check_detect();
   char *dir = g_dir_make_tmp("rp-boards-XXXXXX", NULL);
@@ -477,6 +497,14 @@ static int run_boards(void) {
         "status: the board, its bitstream 0.8 of 8 slots at 125 MHz");
   g_free(st);
   {
+    SkimHpsdrInfo info;
+    ok = skim_hpsdr_discover(ADDR_A, port, 500, &info, NULL);
+    CHECK(ok && info.agent && info.agent_board == SK_BOARD_TRX_DUO && info.agent_adc_bits == 16 &&
+              info.agent_adc_hz == 125000000u && info.agent_slots == 8,
+          "the PC's discovery reads it: board %u, %u bits, %u Hz", info.agent_board, info.agent_adc_bits,
+          info.agent_adc_hz);
+  }
+  {
     static Rx rx[2];
     const double c[2] = { 7030000, 14030000 };
     SkimHpsdrClient *a = skim_hpsdr_client_new(ADDR_A, port);
@@ -488,10 +516,45 @@ static int run_boards(void) {
     const double t1 = tone_amp(&rx[0], 1000.0), t2 = tone_amp(&rx[1], 2000.0), m = tone_amp(&rx[0], -1000.0);
     CHECK(ok && fabs(t1 - 0.25) < 0.03 && fabs(t2 - 0.25) < 0.03 && m < 0.01 && rx[0].rate == 192000,
           "2 RX × 192 kHz on its slots: tones %.3f, %.3f, mirror %.4f", t1, t2, m);
+    SkimHpsdrInfo ci;
+    skim_hpsdr_client_info(a, &ci);
+    CHECK(ci.agent_board == SK_BOARD_TRX_DUO, "the client keeps the start's reply (board %u)", ci.agent_board);
+    skim_hpsdr_client_stop(a);
+    skim_hpsdr_client_free(a);
+  }
+  {
+    /* the agent's own Protocol 1 has no stock limit: 384 kHz on its slots */
+    static Rx rx1;
+    const double c1 = 7030000;
+    SkimHpsdrClient *a = skim_hpsdr_client_new(ADDR_A, port);
+    skim_hpsdr_client_set_rx_iq_cb(a, 0, iq_cb, &rx1);
+    skim_hpsdr_client_set_rate_max(a, 192000);
+    GError *err = NULL;
+    ok = skim_hpsdr_client_start_multi(a, 384000, &c1, 1, 0, FALSE, &err);
+    if (ok) { wait_frames(&rx1, NBUF); }
+    CHECK(ok && rx1.rate == 384000, "384 kHz from the agent despite the stock limit: %s",
+          ok ? "streams" : err->message);
+    g_clear_error(&err);
     skim_hpsdr_client_stop(a);
     skim_hpsdr_client_free(a);
   }
   agent_stop(p);
+
+  printf("a 125-MHz board's own server (no agent):\n");
+  {
+    GThread *t = g_thread_new("stock", stock_answer, NULL);
+    g_usleep(100 * 1000);
+    const double c1 = 7030000;
+    SkimHpsdrClient *a = skim_hpsdr_client_new(ADDR_A, port);
+    skim_hpsdr_client_set_rate_max(a, 192000);
+    GError *err = NULL;
+    ok = skim_hpsdr_client_start_multi(a, 384000, &c1, 1, 0, FALSE, &err);
+    CHECK(!ok && err && strstr(err->message, "192 kHz at most"), "384 kHz refused: %s",
+          err ? err->message : "started");
+    g_clear_error(&err);
+    skim_hpsdr_client_free(a);
+    g_thread_join(t);
+  }
 
   printf("a 125-14 on its bitstream:\n");
   const char *s14[] = { "--sim-skrf", "--sim-board", "125-14", NULL };
