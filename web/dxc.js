@@ -63,6 +63,23 @@ const Dxc = (() => {
                     fixed: 'Fixed — a hand-set gain and phase on B', a: 'A alone', b: 'B alone' };
   const HOW_SHORT = { mrc: 'MRC', mvdr: 'MVDR (a null)', fixed: 'a hand-set weight', a: 'antenna A alone', b: 'antenna B alone' };
   const sgn = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v).toFixed(1)}`;
+  // Merged decoding (Dan, 2026-12-11): a digital spot the band's combination
+  // did not decode — an antenna alone did (/api/spots "alone": a, b or ab).
+  // A mast and the antenna's letter in its input's colour, at the right end
+  // of the message — where A↔B's icon stands on a CW row
+  // on the server (SRV) the row's station's antennas: their names are not known here
+  const aloneText = (s) => (SRV
+    ? `merged decoding at ${s.src}: only its ${s.alone === 'ab' ? 'two antennas each alone' : `antenna ${s.alone === 'b' ? 'B' : 'A'}`} decoded it, its combination did not${s.n > 1 ? ' (the other stations\' own in the +N list)' : ''}`
+    : `merged decoding: only ${s.alone === 'ab' ? `the two antennas each alone (${antA()} and ${antB()})`
+      : s.alone === 'b' ? `antenna B (${antB()})` : `antenna A (${antA()})`} decoded it — the combination did not; without merging this spot would not be here`);
+  const aloneIcon = (s) => {
+    if (!s.alone) return '';
+    const L = (k, x) => `<text x="${x}" y="11.5" class="al-${k}">${k.toUpperCase()}</text>`;
+    const w = s.alone === 'ab' ? 30 : 21;
+    return `<svg class="dx-alone" viewBox="0 0 ${w} 14" width="${w}" height="14" role="img" aria-label="${esc(aloneText(s))}">` +
+      '<path d="M4.5 13.5 V4.5 M1 1 L4.5 4.5 L8 1"/>' +
+      (s.alone === 'ab' ? L('a', 11) + L('b', 20.5) : L(s.alone === 'b' ? 'b' : 'a', 11)) + '</svg>';
+  };
   const antA = () => (typeof antIn === 'function' ? antIn(0) : 'IN1');
   const antB = () => (typeof antIn === 'function' ? antIn(1) : 'IN2');
   // an antenna in a sentence: its name where it has one ("RX Loop"), else its input
@@ -436,7 +453,7 @@ const Dxc = (() => {
     // a row's cells; a digital mode's message spans the phasing columns
     const cells = (s) => vis.map(([c]) => {
       if (!PCOLS.has(c) || !msgRow(s)) return cell(c, s);
-      return c === pvis[0] ? `<td class="c-msg" colspan="${pvis.length}" title="${esc(`${s.mode}: ${s.msg}`)}">${esc(s.msg)}</td>` : '';
+      return c === pvis[0] ? `<td class="c-msg" colspan="${pvis.length}" title="${esc(`${s.mode}: ${s.msg}${s.alone ? ` — ${aloneText(s)}` : ''}`)}">${aloneIcon(s)}${esc(s.msg)}</td>` : '';
     }).join('');
     const shown = rows.filter((s) => pass(s));
     kmR = spanOf(shown.filter((s) => s.km != null).map((s) => s.km));

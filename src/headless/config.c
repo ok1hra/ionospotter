@@ -49,12 +49,13 @@ static const char DEFAULT_CONFIG[] =
   "\n[schedule]\n# when a band (40m=…) or one of its modes (40m.rtty=…) decodes: UTC\n"
   "# windows (2000-0600) and the sun at [station] locator (sunset-60..sunrise+60,\n"
   "# night, day, grayline), \",\" between them; none = always\n"
-  "\n[decode]\n# v3 (classical, weak-signal front end), v4 (DeepCW v2 narrow, neural, on\n"
-  "# the CPU: 3-5 dB more sensitive, far more under fading, ~3x v3's CPU on a\n"
-  "# keyed channel), v2 (classical, as in v0.7) or deepcw (DeepCW v1: needs\n"
-  "# ONNX Runtime + the model: ionospotter --fetch-deepcw-model; without\n"
-  "# them a band runs v3)\n"
-  "engine=v3\n"
+  "\n[decode]\n# v4 (v4.1 DeepCW: DeepCW v2 narrow, neural, on the CPU, with the\n"
+  "# evidence extractor — 3-5 dB more sensitive than v3, far more under fading,\n"
+  "# ~3x v3's CPU on a keyed channel; the default), v3 (v3.1, classical,\n"
+  "# weak-signal front end: for a small or hot PC), v2 (classical, as in v0.7)\n"
+  "# or deepcw (DeepCW v1: needs ONNX Runtime + the model: ionospotter\n"
+  "# --fetch-deepcw-model; without them a band runs v3)\n"
+  "engine=v4\n"
   "# v4's inference threads (0 = half the CPUs); v4_guard: when they cannot keep\n"
   "# up, the v4 band with the fewest spots is paused (one always stays)\n"
   "#v4_workers=0\n#v4_guard=true\n"
@@ -1039,7 +1040,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
 
   char *eng = g_key_file_get_string(kf, "decode", "engine", NULL);
   if (eng) { g_strstrip(eng); }
-  h->engine = SKIM_CW_ENGINE_V3;
+  h->engine = SKIM_CW_ENGINE_V4;             /* v4.1 DeepCW since 2026-12-11 (Dan): v3.1 before */
   if (eng && eng[0] && !engine_of(eng, &h->engine)) {
     bad(error, path, "[decode] engine \"%s\" (v3, v4, v2 or deepcw)", eng);
     g_free(eng);

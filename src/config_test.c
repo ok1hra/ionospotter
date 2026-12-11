@@ -49,10 +49,10 @@ int main(void) {
     check("a Red Pitaya at 96 kHz, found on the LAN (host=auto)",
           ok && c.source == SKIM_HD_SOURCE_HPSDR_P1 && c.rate == 96000 &&
           g_strv_length(c.hosts) == 1 && strcmp(c.hosts[0], "auto") == 0);
-    check("eight bands on (160 … 10 m), CW v3 and RTTY on each; 12 m listed, off",
+    check("eight bands on (160 … 10 m), CW v4 and RTTY on each; 12 m listed, off",
           ok && c.nb == 8 && c.nlisted == 9 && c.listed[8].off &&
           strcmp(c.listed[8].name, "12m") == 0 && c.listed[8].rtty && c.band[0].cw && c.band[0].rtty && c.band[7].rtty &&
-          c.band[0].cw_engine == SKIM_CW_ENGINE_V3 && strcmp(c.band[2].name, "40m") == 0 &&
+          c.band[0].cw_engine == SKIM_CW_ENGINE_V4 && strcmp(c.band[2].name, "40m") == 0 &&
           c.band[2].centre_hz == 7045500 && strcmp(c.band[7].name, "10m") == 0);
     {
       char *text = NULL;
@@ -596,9 +596,9 @@ int main(void) {
     skim_hd_config_clear(&c);
     {
       char *m = NULL;
-      parse(&c, "[bands]\n20m=14045500 cw:v4,rtty,ft8,js8,off\n40m=7045500\n", NULL);
+      parse(&c, "[bands]\n20m=14045500 cw:v3,rtty,ft8,js8,off\n40m=7045500\n", NULL);
       m = skim_hd_band_modes(&c.listed[0], c.engine);
-      check("matrix: the line written back (cw:v4,rtty,ft8,js8,off)", g_strcmp0(m, "cw:v4,rtty,ft8,js8,off") == 0);
+      check("matrix: the line written back (cw:v3,rtty,ft8,js8,off)", g_strcmp0(m, "cw:v3,rtty,ft8,js8,off") == 0);
       g_free(m);
       skim_hd_config_clear(&c);
       parse(&c, "[bands]\n20m=14045500 none\n40m=7045500\n", NULL);

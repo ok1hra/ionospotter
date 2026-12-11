@@ -83,6 +83,9 @@ typedef struct {
   char    msg[64];
   double  ph;                            /* NAN = not phased                  */
   char    how[8];
+  char    alone[4];                      /* merged decoding: the antennas that
+                                          * alone decoded it, "a", "b", "ab";
+                                          * "" = none (SkimHdSpot.alone)      */
 } SkimUpSpot;
 
 char    *skim_up_challenge_json(const SkimUpChallenge *c);

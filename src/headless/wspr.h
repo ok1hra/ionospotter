@@ -80,6 +80,9 @@ typedef struct {
   char   call[16];
   char   grid[8];                       /* "" = none sent (type 2)               */
   int    dbm;
+  guint8 alone;                         /* merged decoding: the band's combination
+                                         * did not decode it — the antennas that
+                                         * did, bit 0 A, bit 1 B (0 else)        */
 } SkimWsprSpot;
 
 /* One line of wsprd's stdout ("HHMM snr dt MHz drift message") to a spot

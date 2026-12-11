@@ -427,7 +427,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
             box-shadow: 0 6px 18px rgba(0,0,0,.5); font-size: 14px; }
 table.dxc { border-collapse: collapse; width: 100%; background: var(--well); font-variant-numeric: tabular-nums; }
 .dxc th { text-align: left; color: #dcffdf; background: var(--deep); font-size: 12px; font-weight: 700;
-          padding: 4px 6px 4px 8px; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap;
+          padding: 4px 3px 4px 4px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
           border-bottom: 1px solid #285230; }
 .dxc th .fbtn { font: inherit; font-size: 10px; border: 0; background: transparent; color: var(--faint);
                 margin-left: 3px; padding: 0 3px; cursor: pointer; vertical-align: 1px; }
@@ -436,14 +436,14 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 /* the cells' colours are wifilt's DX cluster's (ok1hra/wifilt data/dxc.html):
  * one light green for every cell, the rows striped, distance and dB toned
  * by dxc.js from dark to bright over the rows shown */
-.dxc td { padding: 3px 8px; color: #b8f7c0; font-size: 16px; border-bottom: 1px solid #0d1d11; white-space: nowrap; }
+.dxc td { padding: 3px 4px; color: #b8f7c0; font-size: 16px; border-bottom: 1px solid #0d1d11; white-space: nowrap; }
 .dxc tbody tr:nth-child(2n) td { background: #0a100b; }
 /* wifilt's alignment: UTC and DX left, the numbers and the mode right; a gap
  * between kHz and DX (here the speaker sits in it) */
 .dxc .c-khz, .dxc .c-km, .dxc .c-db, .dxc .c-speed, .dxc .c-mode { text-align: right; }
 .dxc th.c-khz, .dxc th.c-km, .dxc th.c-db, .dxc th.c-speed, .dxc th.c-mode { text-align: right; }
-.dxc .c-khz { padding-right: 8px; }
-.dxc td.c-call { padding-left: 8px; }
+.dxc .c-khz { padding-right: 4px; }
+.dxc td.c-call { padding-left: 4px; }
 .dxc td.c-km .arr { display: inline-block; margin-left: 4px; font-size: 1.3em; line-height: 1; color: #d8ffd8; transform-origin: 50% 50%; }
 .dxc td.c-db .v { display: inline-block; min-width: 3ch; text-align: right; }
 .dxc td.c-db .m { display: inline-block; min-width: 6ch; text-align: right; }
@@ -456,7 +456,7 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 .dxc td.c-phase.z { color: var(--mut); }
 /* an estimate, not measured over the station's keying: fainter, slanted */
 .dxc td.c-phase.est, .dxc td.c-mix.est { font-style: italic; font-weight: 400; opacity: .7; }
-.dxc td.c-db .m { letter-spacing: -1px; margin-right: 6px; font-weight: 400; opacity: .9; }
+.dxc td.c-db .m { letter-spacing: -1px; margin-right: 4px; font-weight: 400; opacity: .9; }
 .dxc tr.old td { opacity: .55; }
 .dxc tbody tr { cursor: pointer; }
 .dxc tbody tr:hover td { background: #142619; }
@@ -1260,6 +1260,9 @@ td.rxl { white-space: nowrap; }
 .phase-key .pk-sw b.ln { height: 2px; width: 14px; border: 0; }
 /* Statistics → Phasing: does it pay, band by band */
 .phase-verdict { margin: 4px 0 10px; }
+.phase-sum { margin: 4px 0 10px; overflow: hidden; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.phase-sum .tile .k { white-space: normal; }
+.phase-sum .v.good { color: var(--ok); } .phase-sum .v.bad { color: var(--bad); } .phase-sum .v.flat { color: var(--mut); }
 .phase-verdict table { width: auto; }
 .phase-verdict td, .phase-verdict th { padding: 3px 10px 3px 0; font-size: 13px; text-align: right; white-space: nowrap; }
 .phase-verdict td.l, .phase-verdict th.l { text-align: left; white-space: normal; }
@@ -1559,10 +1562,17 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dxc tbody tr td.mc-js8 { background: color-mix(in srgb, var(--m-js8) 80%, transparent); }
 .dxc tbody tr td.mc-wspr { background: color-mix(in srgb, var(--m-wspr) 80%, transparent); }
 .dxc tbody tr td.mc-jtty { background: color-mix(in srgb, var(--m-jtty) 80%, transparent); }
-.dxc td.c-msg { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.dxc td.c-msg { max-width: 24em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, monospace; font-size: .85em; color: var(--mut); }
 /* … over the one phasing column a first look shows (Φ dB): narrower, the whole message in its tip */
-.dxc td.c-msg[colspan="1"] { max-width: 12em; text-align: left; }
+.dxc td.c-msg[colspan="1"] { max-width: 18em; text-align: left; }
+/* merged decoding: an antenna alone decoded it (dxc.js aloneIcon) — at the
+ * message's right end, the letter in its input's colour as A↔B's */
+.dxc td.c-msg .dx-alone { float: right; margin-left: 6px; vertical-align: middle; }
+.dxc .dx-alone path { fill: none; stroke: var(--mut); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.dxc .dx-alone text { font: 700 11px 'RC', sans-serif; }
+.dxc .dx-alone .al-a { fill: #18b0c9; }
+.dxc .dx-alone .al-b { fill: #ffb21f; }
 .dxc th.c-msgh { text-align: left; }
 .dxc tr.dxc-none td { white-space: normal; cursor: default; }
 .dxc tr.dxc-none .dxc-clearall { margin: 0 0 0 8px; }

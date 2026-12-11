@@ -51,6 +51,9 @@ typedef struct {
                                 * ("… DE"); the page marks it as nocq        */
   char   msg[64];              /* a digital mode's message (FT8, JS8, JTTY,
                                 * WSPR; "" = none) — the DX cluster shows it  */
+  guint8 alone;                /* merged decoding: the band's combination did
+                                * not decode it — the antennas that did, bit 0
+                                * A, bit 1 B (the DX cluster marks it)         */
 } SkimHdSpot;
 
 typedef struct _SkimHdSpotLog SkimHdSpotLog;

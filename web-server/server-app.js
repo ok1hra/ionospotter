@@ -138,7 +138,9 @@ window.addEventListener('sk-reporters', (e) => {
   pal.innerHTML = `<div class="rp-h"><b>${esc(spot.call)}</b> ${esc(spot.band)} ${esc(spot.mode)} — ${reps.length} stations` +
     `<button type="button" class="rp-x" aria-label="close">×</button></div>` +
     `<table class="grid"><thead><tr><th>Station</th><th>UTC</th><th>kHz</th><th>SNR</th><th>${spot.mode === 'CW' ? 'WPM' : ''}</th><th>Φ dB</th></tr></thead><tbody>` +
-    reps.map((r) => `<tr><td><b>${esc(r.src)}</b>${r.nocq ? ' <small class="mut">·DE</small>' : ''}</td><td>${utc(r.t)}</td>` +
+    reps.map((r) => `<tr><td><b>${esc(r.src)}</b>${r.nocq ? ' <small class="mut">·DE</small>' : ''}` +
+      // merged decoding: only that station's antenna A / B decoded it (dxc.js's mark)
+      `${r.alone ? ` <small class="rp-alone" title="merged decoding: only its antenna ${esc(r.alone.toUpperCase().split('').join(' and '))} decoded it, its combination did not">${esc(r.alone.toUpperCase())} alone</small>` : ''}</td><td>${utc(r.t)}</td>` +
       `<td>${fmtKhz(r.khz)}</td><td>${r.snr ?? '–'}</td><td>${r.speed ?? ''}</td><td>${r.phase != null ? r.phase : ''}</td></tr>`).join('') +
     '</tbody></table><small class="mut">the loudest first · SNR as each station measures it</small>';
   pal.hidden = false;

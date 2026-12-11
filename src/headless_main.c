@@ -185,6 +185,8 @@ typedef struct {
   Rec          *rec;           /* [record]: this band's IQ tap, or NULL       */
   const char   *worker;        /* "@name": decoded by that worker, or NULL    */
   volatile gint remote_spots[M_N]; /* … the spots it sent, CW / RTTY (link thread) */
+  volatile gint alone_spots[4];   /* merged decoding: the spots an antenna alone gave,
+                                   * FT8, FT4, JS8, WSPR, since the start (spot_log_add) */
   gint          remote_prev[M_N];   /* main loop: at the last minute's end    */
   guint         shed_s;        /* main loop: the minute's s the thermal guard had it off */
   guint         load_shed_s;   /* … the CW v4 guard had its CW off (the CPU behind) */
@@ -2079,6 +2081,10 @@ static void status_build(Hd *h, gboolean print) {
       g_string_append_printf(json, ",\"prop\":%s,", pj);
       g_free(pj);
     }
+    /* merged decoding: the spots an antenna alone gave, since the start */
+    g_string_append_printf(json, "\"alone\":{\"FT8\":%d,\"FT4\":%d,\"JS8\":%d,\"WSPR\":%d},",
+                           g_atomic_int_get(&b->alone_spots[0]), g_atomic_int_get(&b->alone_spots[1]),
+                           g_atomic_int_get(&b->alone_spots[2]), g_atomic_int_get(&b->alone_spots[3]));
     g_free(jname);
     dec_json(json, &b->dec[M_CW], b->dec[M_CW].p ? paused_why(h, i, M_CW) : NULL, now);
     g_string_append(json, ",\"rtty\":");
@@ -4526,6 +4532,9 @@ static _Thread_local gboolean spot_de;
  * around their call): the DX cluster shows it where phasing's columns stay
  * empty (Dan, 2026-12-05) */
 static _Thread_local const char *spot_msg;
+/* … and, merged decoding, the antennas that alone decoded it (bit 0 A, bit 1
+ * B; ft8_spot, js8_spot, wspr_spot): the DX cluster marks it (Dan, 2026-12-11) */
+static _Thread_local guint spot_alone;
 /* heard_cb's station and engine, for the spot database's context (the
  * pipeline's own spots carry theirs: skim_pipeline_spot_ctx) */
 static _Thread_local const SkimStation *spot_station;
@@ -4595,11 +4604,18 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
   s->nocq = spot_nocq;
   s->de = spot_de && !spot_nocq;
   if (spot_msg) { g_strlcpy(s->msg, spot_msg, sizeof(s->msg)); }
+  s->alone = (guint8)(spot_alone & 3u);
   const guint mb = skim_hd_mode_bit(mode);
   const char *band = "";
   for (guint i = 0; i < h->nb; i++) {
     if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) {
       band = h->band[i].name;
+      if (s->alone) {                          /* counted: what merging gave (Statistics → Phasing) */
+        static const char *const AM[4] = { "FT8", "FT4", "JS8", "WSPR" };
+        for (guint k = 0; k < 4; k++) {
+          if (strcmp(mode, AM[k]) == 0) { g_atomic_int_inc(&h->band[i].alone_spots[k]); }
+        }
+      }
       skim_hd_prop_spot(h->prop, s->t, i, mode, call, snr_db);   /* its opening's conditions */
       break;
     }
@@ -4652,6 +4668,9 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
     if (s->phased) {
       u.ph = s->phase_db;
       if (s->how) { g_strlcpy(u.how, skim_phase_how_name((SkimPhaseHow)s->how), sizeof(u.how)); }
+    }
+    if (s->alone) {                            /* merged decoding: an antenna alone decoded it */
+      g_snprintf(u.alone, sizeof(u.alone), "%s%s", s->alone & 1 ? "a" : "", s->alone & 2 ? "b" : "");
     }
     skim_uplink_spot(h->uplink, &u);
   }
@@ -4744,6 +4763,8 @@ static gboolean spot_json(const SkimHdSpot *s, gpointer user) {
     skim_json_append(o, s->msg);
     g_string_append_c(o, '"');
   }
+  /* merged decoding: an antenna alone decoded it, the combination did not */
+  if (s->alone) { g_string_append_printf(o, ",\"alone\":\"%s%s\"", s->alone & 1 ? "a" : "", s->alone & 2 ? "b" : ""); }
   if (s->phased) {                             /* a phased band's: phasing's gain */
     const double v[7] = { s->phase_db, s->phase_a_db, s->ab_db, s->ab_deg, s->share_a, s->ab_meter_db,
                           s->phase_meter_db };
@@ -4981,7 +5002,8 @@ static void jtty_spot(const char *call, double freq_hz, int snr_db, gboolean cq,
  * telnet feed (never the RBN's port); a deep call not confirmed yet, or
  * [js8] feed=false, or no feed: the page alone. */
 static void js8_spot(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band,
-                     const char *grid, gint64 t, gboolean confirmed, const char *msg, gpointer user) {
+                     const char *grid, gint64 t, gboolean confirmed, const char *msg, guint alone,
+                     gpointer user) {
   Hd *h = user;
   if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }   /* [filter] */
   if (confirmed && h->pskr && h->cfg.js8_upload) {        /* [feed] pskreporter has JS8 */
@@ -4989,6 +5011,7 @@ static void js8_spot(const char *call, double freq_hz, int snr_db, gboolean cq, 
   }
   spot_msg = msg;
   spot_de = !cq;
+  spot_alone = alone;
   if (confirmed && h->feed) {                              /* [feed] telnet decides the line */
     skim_rbn_feed_spot_digital(h->feed, call, "JS8", freq_hz, snr_db, cq);   /* tap → the log */
   } else {
@@ -4996,6 +5019,7 @@ static void js8_spot(const char *call, double freq_hz, int snr_db, gboolean cq, 
   }
   spot_de = FALSE;
   spot_msg = NULL;
+  spot_alone = 0;
 }
 
 /* A WSPR decode (wspr.c's decoder thread): [filter], then the page alone —
@@ -5036,12 +5060,14 @@ static void wspr_spot(const SkimWsprSpot *s, gpointer user) {
   char msg[48];                                /* as WSJT-X prints it: call grid dBm */
   g_snprintf(msg, sizeof msg, "%s%s%s %d", s->call, s->grid[0] ? " " : "", s->grid, s->dbm);
   spot_msg = msg;
+  spot_alone = s->alone;
   if (h->feed) {
     skim_rbn_feed_spot_digital(h->feed, s->call, "WSPR", s->freq_hz, s->snr, FALSE);   /* tap → the log */
   } else {
     spot_log_add(h, s->call, "WSPR", s->freq_hz, s->snr, 0, NULL);
   }
   spot_msg = NULL;
+  spot_alone = 0;
 }
 
 /* A cycle of an FT8/FT4 dial that takes both antennas ([phase] digital;
@@ -5127,7 +5153,8 @@ static void js8_cycle(const SkimHdJs8Cycle *c, gpointer user) {
  * mode, pskreporter.h) and the telnet feed — never the RBN's port — or, with
  * [ft8] feed=false or no feed, the page alone. */
 static void ft8_spot(const char *call, const char *mode, double freq_hz, int snr_db, gboolean cq,
-                     const char *band, const char *grid, gint64 t, const char *msg, gpointer user) {
+                     const char *band, const char *grid, gint64 t, const char *msg, guint alone,
+                     gpointer user) {
   Hd *h = user;
   if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }   /* [filter] */
   if (h->pskr && h->cfg.ft8_upload && (h->cfg.route[SKIM_HD_TO_PSKR] & skim_hd_mode_bit(mode))) {
@@ -5135,6 +5162,7 @@ static void ft8_spot(const char *call, const char *mode, double freq_hz, int snr
   }
   spot_msg = msg;
   spot_de = !cq;
+  spot_alone = alone;
   if (h->feed) {                                           /* [feed] telnet decides the line */
     skim_rbn_feed_spot_digital(h->feed, call, mode, freq_hz, snr_db, cq);   /* tap → the log */
   } else {
@@ -5142,6 +5170,7 @@ static void ft8_spot(const char *call, const char *mode, double freq_hz, int snr
   }
   spot_de = FALSE;
   spot_msg = NULL;
+  spot_alone = 0;
 }
 
 /* Every spot the feed sends (the spotting thread): into the log, and a

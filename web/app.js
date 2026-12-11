@@ -2209,8 +2209,9 @@ async function renderPhase(force) {
     } catch (e) { phaseD.data = null; }
   }
   drawPhase();
-  phaseVerdict();
   phaseDigi();
+  await phaseVerdict();
+  phaseSummary();
 }
 // FT8 / FT4 and JS8 on a band on both antennas (Settings → Bands & modes,
 // [phase] digital): what the FT8 window measures on B against A and the
@@ -2362,6 +2363,73 @@ async function phaseVerdict() {
     + '<th title="the combination\'s SNR over the better antenna\'s, on the stations\' own keying (dB, the mean of the minutes\' medians)">over the better</th>'
     + `<th>over ${esc(antIn(0))}</th><th>over ${esc(antIn(1))}</th><th class="l">does it pay?</th></tr>${rows}</table>`
     + '<p class="sub mut">dB of SNR, measured on the stations\' own keying (CW). Against it stands what a phased band takes: a second receiver of the board and about twice the band\'s CPU.</p>';
+}
+// The card's head (Dan, 2026-12-11: "na začátku shrnutí, kolik je průměrný
+// přínos a absolutní počet spotů navíc"): the bands' and modes' tables in
+// three numbers — CW's gain over the better antenna (7 days, the bands'
+// measured minutes weighing it), what merged decoding decoded more than the
+// combination alone (FT8/FT4 and JS8 over Statistics' range, WSPR and JTTY
+// since the start) and the spots an antenna alone gave (status.json bands[]
+// alone, since the start — the DX cluster marks each).
+function phaseSummary() {
+  const el = $('#phase-sum');
+  if (!el) return;
+  const sg = (x, d = 1) => `${x > 0 ? '+' : x < 0 ? '−' : '±'}${Math.abs(x).toFixed(d)}`;
+  const tiles = [];
+  const t = (k, v, small, tip, cls = '') => tiles.push(`<div class="tile" title="${esc(tip)}"><div class="k">${esc(k)}</div>` +
+    `<div class="v${cls ? ` ${cls}` : ''}">${v}${small ? ` <small>${small}</small>` : ''}</div></div>`);
+  // CW: the measured gain, weighed by the minutes each band measured
+  const vb = ((phaseV.data && phaseV.data.bands) || []).filter((v) => v.meas_db != null && (v.meas_minutes || 0) >= 60);
+  if (vb.length) {
+    const w = vb.reduce((a, v) => a + v.meas_minutes, 0);
+    const g = vb.reduce((a, v) => a + v.meas_db * v.meas_minutes, 0) / w;
+    const best = vb.reduce((a, v) => (v.meas_db > a.meas_db ? v : a));
+    t('average gain · CW, 7 days', `${sg(g)} dB`,
+      `over the better antenna · ${vb.length} band${vb.length === 1 ? '' : 's'}${vb.length > 1 ? `, best ${esc(best.band)} ${sg(best.meas_db)}` : ''}`,
+      `the combination's SNR over the better antenna alone, measured on the CW stations' own keying, the bands' means weighed by the time each measured (${fmt(Math.round(w / 60))} h in all) — the table below has each band`,
+      g >= 0.5 ? 'good' : g <= -0.5 ? 'bad' : 'flat');
+  }
+  // merged decoding: decoded more than the combination alone
+  const more = [];
+  const add = (mode, rx, kept) => {
+    let n = 0, base = 0, any = false;
+    for (const r of rx) {
+      const d = (kept && phaseDigiKept(r.band, kept)) || r.div;
+      if (!d || !d.cycles || !d.all) continue;
+      any = true;
+      n += d.all - d.sum;
+      base += d.sum;
+    }
+    if (any) more.push({ mode, n, base });
+  };
+  const rxOf = (m, merged) => (m && m.on ? (m.rx || []).filter((r) => r.div && (!merged || r.div.mode === 'merged')) : []);
+  if (status) {
+    add('FT8/FT4', rxOf(status.ft8, true), 'ft8');
+    add('JS8', rxOf(status.js8), 'js8');
+    add('WSPR', rxOf(status.wspr));
+    add('JTTY', rxOf(status.jtty));
+  }
+  if (more.length) {
+    const n = more.reduce((a, m) => a + m.n, 0), base = more.reduce((a, m) => a + m.base, 0);
+    t('merging decoded more', `+${fmt(n)}`,
+      `messages${base ? ` (+${(100 * n / base).toFixed(n * 10 < base ? 1 : 0)} %)` : ''}${more.length > 1 ? ` · ${more.map((m) => `${m.mode} +${fmt(m.n)}`).join(', ')}` : ` · ${more[0].mode}`}`,
+      'the messages decoded on the antennas alone that the band\'s combination did not — FT8/FT4 and JS8 over Statistics\' range, WSPR and JTTY since this run started; counted over the cycles all three streams were decoded in (the tables below)',
+      n > 0 ? 'good' : 'flat');
+  }
+  // the spots that came of it
+  const sp = {};
+  for (const b of (status && status.bands) || []) {
+    for (const [m, n] of Object.entries(b.alone || {})) if (n) sp[m] = (sp[m] || 0) + n;
+  }
+  const nsp = Object.values(sp).reduce((a, n) => a + n, 0);
+  if (nsp || more.length) {
+    t('spots one antenna alone gave', fmt(nsp),
+      `since the start${nsp ? ` · ${Object.entries(sp).map(([m, n]) => `${m} ${fmt(n)}`).join(', ')}` : ''}`,
+      'spots (a call once a band and mode in 10 min) whose message only antenna A or B decoded, not the combination — without merged decoding they would not be there; the DX cluster marks each with the antenna\'s letter at the end of its message. Counted since this run started',
+      nsp ? 'good' : 'flat');
+  }
+  el.hidden = !tiles.length;
+  el.innerHTML = tiles.join('');
 }
 // "run it on one antenna alone": the band's row in Settings → Bands & modes, changed and not saved
 on('#phase-verdict', 'click', async (e) => {
@@ -3026,7 +3094,7 @@ const ipRate = (ip) => (ip === 'b' && Number($('[name="rp.b_rate"]').value)) || 
 // "cw", so a band on the default's engine reads back as the default.
 const ENGINE_SHORT = { v3: 'v3.1', v4: 'v4.1 DeepCW', v2: 'v2', deepcw: 'DeepCW v1' };
 function defaultEngineText() {
-  const e = $('[name="decode.engine"]').value || 'v3';
+  const e = $('[name="decode.engine"]').value || 'v4';
   return `default (${ENGINE_SHORT[e] || e})`;
 }
 // A digital mode's depth under its tick, as the engine's name under CW's and
@@ -3500,7 +3568,7 @@ function drawMatrix() {
   // each column's own switch (Dan, 2026-12-02): on = the mode on every band,
   // off = on none; half-checked while some bands have it
   const colState = (k) => (list.length && list.every((b) => b[k]) ? 'all' : list.some((b) => b[k]) ? 'some' : 'none');
-  const defCw = $('[name="decode.engine"]').value || 'v3', defRtty = $('[name="decode.rtty_engine"]').value || 'classic';
+  const defCw = $('[name="decode.engine"]').value || 'v4', defRtty = $('[name="decode.rtty_engine"]').value || 'classic';
   const both = (b) => rpOn() && (b.ip === 'ab' || b.input === 12);     // a band on both antennas
   const digiWay = ($('[name="phase.digital"]') || {}).value || 'combined';
   let h = `<thead><tr><th>band</th>${MX_MODES.map(([k, l]) => `<th><label class="mx-col" title="${esc(l)} on every band, or on none"><span>${l}</span>` +
@@ -4053,7 +4121,7 @@ function fillSettings(d) {
   f.classList.toggle('locked', !d.may_change);
   $('#set-export').disabled = false;                 // anyone may read the file
   $('#lan-find').disabled = false;                   // a search changes nothing
-  const fileEngine = d.values['decode.engine'] || 'v3';
+  const fileEngine = d.values['decode.engine'] || 'v4';
   drawBands(withSegments(d.bands.map((b) => ({ name: b.name, khz: fmtKhz(b.centre_hz / 1000, null, ' '), cw: b.cw,
                                   engine: b.engine === fileEngine ? '' : b.engine, rtty: b.rtty,
                                   rtty_engine: b.rtty_engine || '', ft8: !!b.ft8,

@@ -112,7 +112,10 @@ gboolean skim_hd_spotlog_save(SkimHdSpotLog *l, const char *path, GError **error
     }
     if (s->msg[0]) {                           /* a 10th field: the message    */
       g_string_append(o, s->phased ? "" : "\t-");
-      g_string_append(o, s->nocq ? "\tnocq\t" : s->de ? "\tde\t" : "\t-\t");
+      g_string_append(o, s->nocq ? "\tnocq" : s->de ? "\tde" : "\t-");
+      /* … the 9th's second word: the antennas that alone decoded it */
+      if (s->alone) { g_string_append_printf(o, ",%s%s", s->alone & 1 ? "a" : "", s->alone & 2 ? "b" : ""); }
+      g_string_append_c(o, '\t');
       field(o, s->msg);
     } else if (s->nocq || s->de) {
       g_string_append(o, s->phased ? "" : "\t-");
@@ -169,8 +172,15 @@ guint skim_hd_spotlog_load(SkimHdSpotLog *l, const char *path, gint64 now) {
         if (!g_ascii_isalnum(*x)) { *x = '?'; }
       }
       g_strlcpy(s.src, f[6], sizeof(s.src));
-      s.nocq = nf >= 9 && strcmp(f[8], "nocq") == 0;
-      s.de = nf >= 9 && strcmp(f[8], "de") == 0;
+      if (nf >= 9) {                           /* "nocq" | "de" | "-" [",a" | ",b" | ",ab"] */
+        char *alone = strchr(f[8], ',');
+        if (alone) {
+          *alone++ = '\0';
+          s.alone = (guint8)((strchr(alone, 'a') ? 1u : 0u) | (strchr(alone, 'b') ? 2u : 0u));
+        }
+        s.nocq = strcmp(f[8], "nocq") == 0;
+        s.de = strcmp(f[8], "de") == 0;
+      }
       if (nf == 10) { g_strlcpy(s.msg, f[9], sizeof(s.msg)); }
       if (nf >= 8 && strcmp(f[7], "-") != 0) {   /* a phased band's: "G/GA[/AB/DEG[/SHARE_A[/AB_METER/HELD[/GM[/HOW]]]]]" */
         char **g = g_strsplit(f[7], "/", 9);

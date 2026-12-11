@@ -155,11 +155,12 @@ static GMutex spot_lock;
 static GString *spots;
 
 static void spot_cb(const char *call, const char *mode, double freq_hz, int snr, gboolean cq,
-                    const char *band, const char *grid, gint64 t, const char *msg, gpointer user) {
+                    const char *band, const char *grid, gint64 t, const char *msg, guint alone, gpointer user) {
   (void)user; (void)t; (void)msg;
   g_mutex_lock(&spot_lock);
-  g_string_append_printf(spots, "%s %s %.0f %d %s %s %s;", call, mode, freq_hz, snr,
-                         cq ? "CQ" : "DE", band, grid && *grid ? grid : "-");
+  g_string_append_printf(spots, "%s %s %.0f %d %s %s %s%s;", call, mode, freq_hz, snr,
+                         cq ? "CQ" : "DE", band, grid && *grid ? grid : "-",
+                         alone == 1 ? " alone-a" : alone == 2 ? " alone-b" : alone == 3 ? " alone-ab" : "");
   g_mutex_unlock(&spot_lock);
 }
 
@@ -348,6 +349,11 @@ static void merged(const char *dir) {
   check("… each sender spotted once: the one only antenna A heard too",
         nspots == 3 && spot_of("OK1HRA", "FT8", &fr, &snr, kind) && spot_of("DL1ABC", "FT8", &fr, &snr, kind) &&
             spot_of("K1ABC", "FT8", &fr, &snr, kind));
+  g_mutex_lock(&spot_lock);
+  const gboolean al = strstr(spots->str, " CQ 20m JO62 alone-a;") && strstr(spots->str, " CQ 20m JO70;") &&
+                      strstr(spots->str, " CQ 20m FN42;") && count(spots->str, "alone") == 1;
+  g_mutex_unlock(&spot_lock);
+  check("… marked: DL1ABC (antenna A alone) alone = A; OK1HRA and K1ABC (the combination had them) not", al);
   g_mutex_lock(&cyc_lock);
   guint nwin = 0, nmer = 0;
   gboolean cok = TRUE;

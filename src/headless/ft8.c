@@ -299,6 +299,17 @@ struct _Slot {
   gint64      div_since_ms;
 };
 
+/* a spot handed to the feed outside the lock */
+typedef struct {
+  char   call[16], grid[8], msg[40];
+  double freq_hz;
+  int    snr;
+  gboolean cq;
+  gint64 t;
+  guint  alone;                         /* SkimHdFt8SpotCb's                     */
+  SkimFt8Decode key;                    /* held: the decode it came of (find_same) */
+} Out;
+
 struct _Job {
   gint64  start_ms;
   guint   slot, src;
@@ -325,6 +336,8 @@ struct _SkimHdFt8 {
   GCond    idle;                        /* pending reached 0                     */
   guint    pending;                     /* jobs handed over, not finished        */
   GArray  *decodes;                     /* SkimFt8Decode, the last 15 min, oldest first */
+  GArray  *held;                        /* Out: merged spots an antenna alone gave,
+                                         * until their cycle's three streams ended */
   GHashTable *fed;                      /* "CALL|band|mode" → gint64 *: last spot (ms) */
   gint64   newest_ms;                   /* the newest cycle decoded              */
   /* the minute's history, per receiver (skim_hd_ft8_minute) */
@@ -520,13 +533,30 @@ static void expire(SkimHdFt8 *f) {             /* lock held */
   }
 }
 
-typedef struct {
-  char   call[16], grid[8], msg[40];
-  double freq_hz;
-  int    snr;
-  gboolean cq;
-  gint64 t;
-} Out;
+/* The held spots whose cycle is over (lock held): the streams that came
+ * ended, or the cycle is gone from the slot's entries, or a minute passed. An
+ * antenna alone gave it where the combination's stream decoded the cycle
+ * and has not the message: alone = the antennas that have it. NULL: none. */
+#define HELD_MAX_MS 60000
+static GArray *held_due(SkimHdFt8 *f) {
+  GArray *due = NULL;
+  const guint8 sum = 1u << SKIM_FT8_SRC_SUM;
+  for (guint i = 0; i < f->held->len;) {
+    Out *o = &g_array_index(f->held, Out, i);
+    Slot *s = &f->slot[o->key.slot];
+    const Cyc *c = cyc_get(s, o->key.t_ms, FALSE);
+    /* over: the combination's stream and every other that came ended (an
+     * antenna that gives nothing never comes) */
+    const gboolean over = !c || ((c->done & sum) && (c->done & c->seen) == c->seen);
+    if (!over && o->key.t_ms >= f->newest_ms - HELD_MAX_MS) { i++; continue; }
+    const SkimFt8Decode *e = find_same(f, o->key.slot, &o->key);
+    o->alone = c && (c->ok & sum) && e && !(e->src & sum) ? (e->src >> SKIM_FT8_SRC_A) & 3u : 0;
+    if (!due) { due = g_array_new(FALSE, TRUE, sizeof(Out)); }
+    g_array_append_val(due, *o);
+    g_array_remove_index(f->held, i);
+  }
+  return due;
+}
 
 static void decode_job(gpointer data, gpointer user) {
   Job *j = data;
@@ -644,12 +674,14 @@ static void decode_job(gpointer data, gpointer user) {
       }
       *last = MAX(*last, d->t_ms);
       f->min[s->band].spots++;
-      Out o = { .freq_hz = s->dial_hz + d->df, .snr = d->snr, .cq = d->cq, .t = d->t_ms / 1000 };
+      Out o = { .freq_hz = s->dial_hz + d->df, .snr = d->snr, .cq = d->cq, .t = d->t_ms / 1000, .key = *d };
       g_strlcpy(o.call, d->call, sizeof o.call);
       g_strlcpy(o.msg, d->msg, sizeof o.msg);
       const char *g = d->grid[0] ? d->grid : g_hash_table_lookup(f->grids, d->call);
       g_strlcpy(o.grid, g ? g : "", sizeof o.grid);
-      g_array_append_val(out, o);
+      /* merged: a message the combination has not given (yet) waits for
+       * the cycle's other streams — did an antenna alone decode it? */
+      g_array_append_val(merged && !(d->src & (1u << SKIM_FT8_SRC_SUM)) ? f->held : out, o);
     }
     expire(f);
     if (src == SKIM_FT8_SRC_SUM) { f->cycles++; }
@@ -675,12 +707,20 @@ static void decode_job(gpointer data, gpointer user) {
       }
     }
   }
+  GArray *late = held_due(f);
   g_mutex_unlock(&f->lock);
   for (guint i = 0; i < out->len; i++) {        /* outside the lock: the feed's own */
     const Out *o = &g_array_index(out, Out, i);
     f->spot(o->call, skim_ft8_mode_name(s->mode), o->freq_hz, o->snr, o->cq, s->name, o->grid, o->t,
-            o->msg, f->user);
+            o->msg, 0, f->user);
   }
+  for (guint i = 0; late && i < late->len; i++) {
+    const Out *o = &g_array_index(late, Out, i);
+    const Slot *hs = &f->slot[o->key.slot];
+    f->spot(o->call, skim_ft8_mode_name(hs->mode), o->freq_hz, o->snr, o->cq, hs->name, o->grid, o->t,
+            o->msg, o->alone, f->user);
+  }
+  if (late) { g_array_unref(late); }
   if (tell) { f->cycle(&rep, f->user); }
   g_array_unref(out);
   g_array_unref(got);
@@ -710,6 +750,7 @@ SkimHdFt8 *skim_hd_ft8_new(const SkimHdFt8Config *cfg, guint nb, const char *con
   f->work = g_build_filename(cfg->dir, "ft8", NULL);
   f->decoder = cfg->decoder ? g_strdup(cfg->decoder) : skim_ft8_find_decoder();
   f->decodes = g_array_new(FALSE, TRUE, sizeof(SkimFt8Decode));
+  f->held = g_array_new(FALSE, TRUE, sizeof(Out));
   f->fed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   f->seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   f->grids = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
@@ -842,6 +883,7 @@ void skim_hd_ft8_free(SkimHdFt8 *f) {
   }
   g_object_unref(f->cancel);
   g_array_unref(f->decodes);
+  g_array_unref(f->held);
   g_hash_table_unref(f->fed);
   g_hash_table_unref(f->seen);
   g_hash_table_unref(f->grids);

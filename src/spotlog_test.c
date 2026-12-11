@@ -20,6 +20,10 @@
 #include <math.h>
 
 static int fails, checks;
+static gboolean alone_of(const SkimHdSpot *s, gpointer user) {
+  g_string_append_printf(user, "%s%u%s ", s->call, s->alone, s->de ? "+" : "");
+  return TRUE;
+}
 static gboolean msg_of(const SkimHdSpot *s, gpointer user) {
   g_string_append_printf(user, "%s%s[%s] ", s->call, s->nocq ? "*" : "", s->msg);
   return TRUE;
@@ -283,6 +287,43 @@ int main(void) {
     check("… both DE, neither nocq", strcmp(ds->str, "OK1FT+ OK7PM+ ") == 0);
     printf("       (%s)\n", ds->str);
     g_string_free(ds, TRUE);
+    skim_hd_spotlog_free(p);
+  }
+
+  printf("== merged decoding: a spot an antenna alone gave (alone) kept across a restart\n");
+  {
+    SkimHdSpotLog *p = skim_hd_spotlog_new(7200, 100);
+    SkimHdSpot a1 = spot(now - 30, "JA1ABC", 14075900, "");
+    g_strlcpy(a1.mode, "FT8", sizeof a1.mode);
+    g_strlcpy(a1.msg, "CQ JA1ABC PM95", sizeof a1.msg);
+    a1.alone = 2;
+    SkimHdSpot a2 = spot(now - 20, "W1AW", 14078500, "");
+    g_strlcpy(a2.mode, "JS8", sizeof a2.mode);
+    g_strlcpy(a2.msg, "EI5DS DE W1AW", sizeof a2.msg);
+    a2.de = TRUE;
+    a2.alone = 3;
+    SkimHdSpot a3 = spot(now - 10, "DL1ABC", 14097100, "");
+    g_strlcpy(a3.mode, "WSPR", sizeof a3.mode);
+    g_strlcpy(a3.msg, "DL1ABC JO62 37", sizeof a3.msg);
+    skim_hd_spotlog_add(p, &a1);
+    skim_hd_spotlog_add(p, &a2);
+    skim_hd_spotlog_add(p, &a3);
+    check("saved", skim_hd_spotlog_save(p, path, NULL));
+    char *text = NULL;
+    g_file_get_contents(path, &text, NULL, NULL);
+    check("the 9th field's second word: ,b / ,ab; none without",
+          text && strstr(text, "\tJA1ABC\tFT8\t17.0\t25.0\t\t-\t-,b\tCQ JA1ABC PM95\n") &&
+              strstr(text, "\tW1AW\tJS8\t17.0\t25.0\t\t-\tde,ab\tEI5DS DE W1AW\n") &&
+              strstr(text, "\tDL1ABC\tWSPR\t17.0\t25.0\t\t-\t-\tDL1ABC JO62 37\n"));
+    g_free(text);
+    skim_hd_spotlog_free(p);
+    p = skim_hd_spotlog_new(7200, 100);
+    check("all three back", skim_hd_spotlog_load(p, path, now) == 3);
+    GString *as = g_string_new(NULL);
+    skim_hd_spotlog_foreach_newest(p, alone_of, as);
+    check("… alone 0, 3 (and DE), 2", strcmp(as->str, "DL1ABC0 W1AW3+ JA1ABC2 ") == 0);
+    printf("       (%s)\n", as->str);
+    g_string_free(as, TRUE);
     skim_hd_spotlog_free(p);
   }
 

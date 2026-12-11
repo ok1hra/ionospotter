@@ -161,7 +161,7 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 | SNR | dB, with a small bar. For CW the SNR in 500 Hz |
 | Φ dB, A\|B %, A↔B | Phasing only, each measured over the station's own keying — its marks against the gaps between them, averaged over its transmission, not a reading of the moment the spot went out. **Φ dB**: what the two antennas together gave over the better one alone. **A\|B %**: where the station's signal in the output came from; the two parts add in voltage, so antennas that hear it alike give 50\|50, 6 dB apart 80\|20, 13 dB apart 95\|5. **A↔B**: a bar towards the antenna that hears the station better — its signal over that antenna's own noise, not the level an S-meter shows — and an icon for the method the combiner actually applied (MRC, MVDR, A or B alone, fixed). A fainter, slanted number is the combiner's estimate: nothing keyed was measured (RTTY, or a station no CW decoder held) |
 | WPM | CW speed |
-| Band, Mode, Country | Mode in its colour; a digital spot's message spans the empty phasing columns |
+| Band, Mode, Country | Mode in its colour; a digital spot's message spans the empty phasing columns. A small mast with **A** or **B** (in the input's colour) at the message's right end = merged decoding: only that antenna decoded the message, the combination did not — without merging the spot would not be there (FT8, FT4, JS8, WSPR) |
 
 **Watch calls** — type the calls you are waiting for, separated by spaces (a call also matches with a /P or a prefix). Their spots turn gold in the cluster and on the map; a spot of one not seen before sounds (🔔 / 🔕 switches the sound) and **only these** shows nothing else.
 
@@ -338,7 +338,7 @@ A ready-made 3D-printable fan holder with a DIN-rail mount is the [RedPitaya fan
 
 ### Phasing
 
-The Phasing card answers one question per band: **does phasing pay?** Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
+The Phasing card answers one question per band: **does phasing pay?** Its head sums the tables under it in three numbers: the **average gain** of CW over the better antenna (7 days, the bands weighed by how long each was measured), how many messages **merging decoded more** than the combination alone (FT8/FT4 and JS8 over the range, WSPR and JTTY since the start), and the **spots one antenna alone gave** — spots that exist only thanks to merged decoding, counted since the program started and marked in the DX cluster. Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
 
 The FT8/FT4 and JS8 tables show what decoding both antennas gives (WSPR and JTTY too, when they are merged — counted since the program started): messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
 
@@ -387,7 +387,7 @@ A new station (no callsign yet) opens the guide by itself; later it is the guide
 | Station | Station · Antennas · The page | Call, locator, the telnet address shown in the header; the names of IN1 and IN2 (≤ 24 characters, shown wherever phasing is); the page's picture (upload, at once) and its words |
 | Receiver | Source · Rate, clock and inputs · Red Pitaya · Fast receivers | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; stream (Pavel Demin's P1, IonoSpotter's own bitstream with 24 slots, or with 16 slots + 4 fast receivers), rate, clock ppm (with a measurement against the RBN), inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored); whether the fast receivers are on the page and who may tune one (the home network and the manager, the manager only, or every visitor who may watch the waterfall) |
 | Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
-| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW recommended, v3.1, v4) and its extractor preset (fast / balanced / strict), threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
+| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW — the default, v3.1 for a small or hot PC) and its extractor preset (fast / balanced / strict), threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
 | Spots out | Where the spots go · Telnet feed · Link · RBN · Spot archive · Filters | A matrix of mode × destination (telnet, RBN Aggregator port, PSK Reporter, WSPRnet, archive); the telnet port; the link to another web application; the RBN Aggregator port and delay; the archive directory; the callsign filter, **Bad calls** (prefixes, calls or country names) and **Good calls** (added to MASTER.SCP, file upload) |
 | Visitors | Visitors · Access · Manager | Whether visitors sign in and which addresses are free; seats (per address, in all, the length of a visit, while full) and **Measure the connection** (M-Lab's ndt7 fills in sensible numbers — also the IonoSpotter Server's upload cap; the server takes the same seats); the manager's password |
 | System | CPU · Thermal guard · Closed bands · Propagation · Updates · Recording · Spot database · Data for development · Workers and peers · Web port | Turbo and top frequency; the thermal guard (CPU and the board's FPGA limits); parking bands with no spots; VOACAP's assumptions; automatic updates and their hour; raw IQ recording; how long spots are kept and packed; logging for development; hub, workers and peers; the web port, the https port (and a certificate of your own) and the console line |
@@ -415,6 +415,20 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 **Spots out** — the routes matrix (a click on a destination's name ticks or clears its column; – = cannot go there), the telnet port, the link, the RBN Aggregator, and the filters.
 
 ![Settings → Spots out](manual/set-spots.png)
+
+#### How often a spot goes out
+
+The routes matrix says *where* a mode goes; how often the same station is sent again is fixed in the program:
+
+| Destination | How often |
+| --- | --- |
+| Telnet feed and RBN Aggregator port — CW, RTTY | A call again after 10 minutes, or sooner when it moved by more than 100 Hz (a QSY); at most 5 spots a second in all. A call MASTER.SCP does not know waits 60 s first (`[feed] settle_nodict_s`); `fresh_s` (120 s: the call must have been read lately) and `fold_s` (600 s: a call alike to one just sent, near its frequency, is held back) are set in `[feed]` too. The RBN port can hold each line `[rbn] delay_s` (0–99 s) first |
+| Telnet feed — FT8, FT4, JS8, JTTY, WSPR | A call once a band and mode in 10 minutes; JS8 and a one-frame JTTY message only once confirmed (the page shows them before) |
+| Not calling CQ (CW, ·DE) | The page and the archive only, a call once a band in 10 minutes — never the telnet feed, the RBN or PSK Reporter |
+| A worker's or a peer's spot | Dropped when this feed sent the call within 10 minutes and 300 Hz, whoever spotted it |
+| PSK Reporter | A datagram at most every 5 minutes (sooner only when full); each call once an hour a band and mode |
+| WSPRnet | Each spot after its 2-minute cycle; a failed post is tried again with the next cycle |
+| IonoSpotter Server | Each spot as it goes out, in order; after a lost connection the spots of the last 2 hours not yet confirmed are sent again |
 
 **Visitors** — sign-in and free networks, seats with the connection test, and the manager's password with **Change the password** and **Sign out**.
 
@@ -475,7 +489,7 @@ Your spotter connects out to the server — no port is opened at home and no pub
 
 The bar at the top says how many stations are online, how many stations they spotted in 30 minutes, the clients on the server's telnet port and the OPs — the windows of this page open now. The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
 
-Under it the map and the DX cluster work as on a station's own page, with one difference: a station heard by several spotters is one row. **From** names the first; a **+N** after it opens a palette of every station that heard it — the time, frequency, SNR, speed — the loudest first. The From column's filter lists the stations. The speaker appears where a station that heard the spot shares its waterfall: a click lists those stations, the loudest first, and **its waterfall ↗** opens that station's page through the server in a new tab, tuned to the spot.
+Under it the map and the DX cluster work as on a station's own page, with one difference: a station heard by several spotters is one row. **From** names the first; a **+N** after it opens a palette of every station that heard it — the time, frequency, SNR, speed — the loudest first. The merged-decoding mark (the mast with A or B at the end of a digital message) is the first spotter's, as its other numbers; in the palette each station that heard it only on one antenna says *A alone* or *B alone*. The From column's filter lists the stations. The speaker appears where a station that heard the spot shares its waterfall: a click lists those stations, the loudest first, and **its waterfall ↗** opens that station's page through the server in a new tab, tuned to the spot.
 
 ### Comparing stations
 

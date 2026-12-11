@@ -127,7 +127,9 @@ here; what was done and why is in git.
   classical, v2 semi-Markov Viterbi), callsign extraction/validation, the spot
   pipeline, the local telnet feed, RTTY (45.45 Bd). M8 (the waterfall) went
   with the GUI, and so did the engine's spectrum tap.
-- **CW backend: v3.1 is the default (v0.8.1).** v3 = v2 verbatim for stations
+- **CW backend: v4.1 DeepCW is the default since 2026-12-11** (Dan: "po
+  instalaci"; `[decode] engine` blank or missing = v4, the written ini
+  says `engine=v4`; v3.1 was the default from v0.8.1). v3 = v2 verbatim for stations
   above 8 dB SNR500 plus a weak view (carrier detector, matched filter,
   calibrated LLR) and an audio-confirmed call reader (FIX tokens to the
   extractor); v3.1 = v3 with the precision rules on (`SKIM_V3_KR_RIVAL`,
@@ -143,7 +145,7 @@ here; what was done and why is in git.
 - **CW v4 ("v4.1 DeepCW" since v0.10.1 = v4 + the evidence extractor, reported
   `cw-v4.1`; with the text extractor, `SKIM_EXTRACT=current`, it is `cw-v4`;
   `[decode] engine=v4` / `cw:v4`, 2026-11-22 at
-  Dan's request; default stays v3.1)**: e04's DeepCW v2 narrow network
+  Dan's request; the default since 2026-12-11)**: e04's DeepCW v2 narrow network
   (MIT) as a C forward pass on the CPU — a bit-exact port of SDRIAK's
   fused kernel, AVX2/SSE2/generic picked at run time, the weights built in
   (`weights/deepcw-v4-narrow.bin`, `dcw4_kernel.c`); e04's posterior
@@ -430,7 +432,24 @@ here; what was done and why is in git.
   once (+ `src`), a one-frame call never confirmed by the same frame on
   another stream, `jtty.rx[].div` (cycles = minutes); Statistics → Phasing
   shows both from status.json (since the start, not kept). Gates `wspr`,
-  `jtty`, `config`. Not measured on air. The js8 gate's merged part uses a fake decoder
+  `jtty`, `config`. Not measured on air. **A spot an antenna alone gave**
+  (2026-12-11, Dan): merged FT8/FT4, JS8 and WSPR hand the spot callback
+  `alone` (bit 0 A, bit 1 B: the combination did not decode it) — ft8.c and
+  js8.c hold such a spot (`held`, `held_due`) until the cycle's streams that
+  came have ended (or 1 / 2 min), so the bits are whole; a spot the
+  combination gave goes out at once, as before. `SkimHdSpot.alone`,
+  /api/spots `alone` ("a"/"b"/"ab"), spots.tsv's 9th field `…,a`, status
+  bands[] `alone` {FT8,FT4,JS8,WSPR} since the start; the DX cluster draws a
+  mast + the letter at the message's right end (`aloneIcon`), Statistics →
+  Phasing's head (`phaseSummary`: CW's mean gain, merging's extra messages,
+  these spots). JTTY not (a message grows on each stream on its own; no
+  moment says the combination will not have it). The server gets it too:
+  SkimUpSpot `alone` ("a"/"b"/"ab", anything else dropped on parse),
+  merge.c's row (its first spotter's, as its numbers) and each reporter,
+  server-app.js's +N palette "A alone"; gates `server-uplink`,
+  `server-merge`. How often a spot goes out: MANUAL.md "How often a spot
+  goes out" (keep it in step with RBN_RESPOT_S, the FOLD_S and PSK
+  Reporter's timer). The js8 gate's merged part uses a fake decoder
   that answers by the stream's work dir for the deep-then-clean case — a
   frame on the edge of decoding (deep at −19 dB, clean at −17, nothing at
   −20) is no gate. WSPR not merged. The page was looked

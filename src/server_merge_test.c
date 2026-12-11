@@ -54,11 +54,19 @@ int main(void) {
   CHECK(skim_srv_merge_add(m, "OK1BR", &s, "40m"), "another band: another entry");
 
   s = sp("JA1XYZ", "FT8", 14075600, T, -12);
+  g_strlcpy(s.alone, "a", sizeof(s.alone));          /* merged decoding: only its antenna A */
   CHECK(skim_srv_merge_add(m, "OK1HRA", &s, "20m"), "FT8: new");
   s = sp("JA1XYZ", "FT8", 14075640, T + 15, -8);
   CHECK(!skim_srv_merge_add(m, "OK1BR", &s, "20m"), "FT8 40 Hz off: the same");
   s = sp("JA1XYZ", "FT8", 14075700, T + 30, -8);
   CHECK(skim_srv_merge_add(m, "OK1BR", &s, "20m"), "FT8 100 Hz off: another");
+  {
+    char *ja = skim_srv_merge_json(m, T + 60, 30);
+    const char *row = strstr(ja, "\"call\":\"JA1XYZ\"");
+    CHECK(row && strstr(row, "\"alone\":\"a\",\"reporters\"") && count(ja, "\"alone\":\"a\"") == 2 &&
+          count(ja, "\"alone\"") == 2, "FT8: the first spotter's antenna A alone, on the row and its reporter: %s", ja);
+    g_free(ja);
+  }
 
   GHashTable *c = skim_srv_merge_counts(m, T - 1);
   CHECK(GPOINTER_TO_UINT(g_hash_table_lookup(c, "OK1HRA")) == 2 && GPOINTER_TO_UINT(g_hash_table_lookup(c, "OK1BR")) == 7,

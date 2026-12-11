@@ -135,10 +135,14 @@ void skim_ft8_sender_grid(const char *msg, char grid[8]);
 
 /* A station to spot (a decoder thread): mode "FT8"/"FT4", its RF, its
  * locator ("" unknown), the cycle's start (unix s), the message it sent
- * (as WSJT-X prints it — the DX cluster shows it). */
+ * (as WSJT-X prints it — the DX cluster shows it). alone: merged decoding,
+ * a message the band's combination did not decode — the antennas that did,
+ * bit 0 A, bit 1 B (the DX cluster marks it; Dan, 2026-12-11); 0 for every
+ * other. Such a message is spotted once its cycle's streams that came are
+ * decoded (or a minute later), so the bits are whole. */
 typedef void (*SkimHdFt8SpotCb)(const char *call, const char *mode, double freq_hz, int snr_db,
                                 gboolean cq, const char *band, const char *grid, gint64 t,
-                                const char *msg, gpointer user);
+                                const char *msg, guint alone, gpointer user);
 
 /* A cycle of a dial that takes both antennas. Told at the cycle's end with
  * the window's measure (merged FALSE; the band's front-end thread), and —
