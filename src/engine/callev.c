@@ -141,7 +141,45 @@ static const double PCAL_W_RTTY[6] = {
   1.6638169370067024, 0.41311032957922056, 0.6881439010596779,
 };
 
-static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict" };
+static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict", "v2" };
+
+/* Extractor v2 (2026-12-11, Dan; docs/EXTRACTOR-V2.md): balanced + these
+ * knobs — variants.txt's v2k, the candidate of the fourth locked test
+ * (docs/EXTRACTOR.md). The idea: Rudy N2WQ's two proposals; the synthetic
+ * truth it was tuned on: Vojta OK1IAK's method. A knob changed here is a new
+ * extractor: measure it again (tools/pileup-sim, tools/callev-bench). */
+static const struct { const char *name; double v; } V2_KNOBS[] = {
+  { "over_link", 20 },
+  { "over_any", 1 },
+  { "more_markers", 2 },
+  { "busy_s", 60 },
+  { "role_lr", 3 },
+  { "role_thr", 2 },
+  { "role_veto", 0.75 },
+  { "rw0", -4.0529 },
+  { "rw1", 3.7590 },
+  { "rw2", -1.1457 },
+  { "rw3", 1.3046 },
+  { "rw4", -0.1245 },
+  { "rw5", -1.5480 },
+  { "rw6", -0.6619 },
+  { "rw7", -0.0788 },
+  { "rw8", -0.4370 },
+  { "rw9", 1.0706 },
+  { "rw10", -0.4978 },
+  { "rw11", -1.9830 },
+  { "rw12", 0.1588 },
+  { "rw13", -0.2437 },
+  { "rw14", 1.2704 },
+  { "part_track", 7 },
+  { "torn_tail", 1 },
+  { "glue_rules", 31 },
+  { "qsy_s", 180 },
+  { "qsy_df", 500 },
+  { "qsy_mode", 2 },
+  { "morse_scp", 3 },
+  { "morse_n", 3 },
+};
 
 const char *skim_callev_preset_name(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_NAME[p] : "balanced";
@@ -213,6 +251,13 @@ SkimCallevWord *skim_callev_word_new(void) {
   w->fps = FPS;
   for (guint i = 0; i < SKIM_CALLEV_MAXCH; i++) { w->cl[i] = w->co[i] = NAN; }
   return w;
+}
+
+SkimCallevWord *skim_callev_word_copy(const SkimCallevWord *w) {
+  SkimCallevWord *c = g_new(SkimCallevWord, 1);
+  *c = *w;
+  c->q = w->q && w->nrows && w->nc ? g_memdup2(w->q, (gsize)w->nrows * w->nc) : NULL;
+  return c;
 }
 
 void skim_callev_word_free(SkimCallevWord *w) {
@@ -2085,11 +2130,19 @@ static SkimCallev *callev_new(Knobs K, SkimCallevSpotFn fn, gpointer user) {
 }
 
 SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user) {
-  return callev_new(preset_knobs(preset), fn, user);
+  if (preset != SKIM_CALLEV_V2) { return callev_new(preset_knobs(preset), fn, user); }
+  SkimCallev *x = callev_new(preset_knobs(SKIM_CALLEV_BALANCED), fn, user);
+  for (guint i = 0; i < G_N_ELEMENTS(V2_KNOBS); i++) {
+    if (!skim_callev_set_knob(x, V2_KNOBS[i].name, V2_KNOBS[i].v)) {
+      g_warning("callev: v2 knob %s unknown", V2_KNOBS[i].name);
+    }
+  }
+  return x;
 }
 
 SkimCallev *skim_callev_new_rtty(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user) {
-  return callev_new(preset_knobs_rtty(preset), fn, user);
+  /* v2 was measured on CW only: RTTY keeps balanced */
+  return callev_new(preset_knobs_rtty(preset == SKIM_CALLEV_V2 ? SKIM_CALLEV_BALANCED : preset), fn, user);
 }
 
 gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {

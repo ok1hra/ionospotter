@@ -73,15 +73,20 @@ SkimCallevWord *skim_callev_word_new(void);
  * replay; te, t0, t1, slot and hz are the caller's. NULL: no word. */
 SkimCallevWord *skim_callev_word_parse(const char *rec);
 void            skim_callev_word_free(SkimCallevWord *w);
+/* A copy of its own (rows too): the shadow extractor's (pipeline.c). */
+SkimCallevWord *skim_callev_word_copy(const SkimCallevWord *w);
 
 typedef enum {
   SKIM_CALLEV_FAST = 0,                /* a call read once: P ≥ 0.85         */
   SKIM_CALLEV_BALANCED,                /* P ≥ 0.90, dominance 2× (default)   */
   SKIM_CALLEV_STRICT,                  /* P ≥ 0.95                           */
+  SKIM_CALLEV_V2,                      /* extractor v2 (2026-12-11): balanced +
+                                        * the v2 rules (docs/EXTRACTOR-V2.md);
+                                        * CW only — RTTY takes balanced       */
   SKIM_CALLEV_N_PRESETS
 } SkimCallevPreset;
 
-/* "fast" / "balanced" / "strict" (the config's names) */
+/* "fast" / "balanced" / "strict" / "v2" (the config's names) */
 const char *skim_callev_preset_name(SkimCallevPreset p);
 gboolean    skim_callev_preset_parse(const char *s, SkimCallevPreset *out);
 

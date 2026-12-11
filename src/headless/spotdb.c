@@ -50,7 +50,7 @@ static const char SCHEMA_A[] =
   " engine_id INTEGER NOT NULL, extractor_id INTEGER NOT NULL, score REAL, gate_p REAL,"
   " hearings INTEGER, reports INTEGER, cq INTEGER, addressed INTEGER, snr2_db REAL,"
   " snr2_a_db REAL, snr2_b_db REAL, ab_deg REAL, ab_meter_db REAL, phase_meter_db REAL,"
-  " p_call REAL, pcal REAL, reads INTEGER) STRICT;"
+  " p_call REAL, pcal REAL, reads INTEGER, shadow INTEGER) STRICT;"
   "CREATE INDEX IF NOT EXISTS a.spot_ctx_t ON spot_ctx(t);"
   "CREATE TABLE IF NOT EXISTS a.sessions(id INTEGER PRIMARY KEY, t_start INTEGER NOT NULL,"
   " t_end INTEGER, version TEXT NOT NULL, host TEXT NOT NULL) STRICT;"
@@ -250,8 +250,19 @@ static gboolean conn_attach(Conn *c, const char *apath, GError **error) {
     g_propagate_prefixed_error(error, e, "%s: ", apath);
     return FALSE;
   }
+  /* … and of before 2026-12-11: the shadow extractor's verdict */
+  gboolean has_shadow = FALSE;
+  if (sqlite3_prepare_v2(c->db, "SELECT 1 FROM pragma_table_info('spot_ctx', 'a') WHERE name='shadow'", -1, &st,
+                         NULL) == SQLITE_OK) {
+    has_shadow = sqlite3_step(st) == SQLITE_ROW;
+  }
+  sqlite3_finalize(st);
+  if (!has_shadow && !exec(c->db, "ALTER TABLE a.spot_ctx ADD COLUMN shadow INTEGER;", &e)) {
+    g_propagate_prefixed_error(error, e, "%s: ", apath);
+    return FALSE;
+  }
   struct { sqlite3_stmt **st; const char *sql; } P[] = {
-    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
+    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
     { &c->ins_event, "INSERT INTO a.events(t,session_id,band,kind,json) VALUES(?,?,?,?,?)" },
     { &c->ins_state, "INSERT OR REPLACE INTO a.phase_state VALUES(?,?,?,?)" },
     { &c->ins_cand,  "INSERT INTO a.candidates(t,session_id,call,band,mode,freq,why,a,b) VALUES(?,?,?,?,?,?,?,?,?)" },
@@ -463,6 +474,7 @@ static int put(Conn *c, const SkimHdSpot *s, const char *band, const SkimHdSpotC
       else { sqlite3_bind_null(x, 17 + k); }
     }
     if (ctx->call_reads) { sqlite3_bind_int(x, 19, (int)ctx->call_reads); } else { sqlite3_bind_null(x, 19); }
+    if (ctx->shadow >= 0) { sqlite3_bind_int(x, 20, ctx->shadow); } else { sqlite3_bind_null(x, 20); }
     rc = sqlite3_step(x);
     sqlite3_reset(x);
     if (rc != SQLITE_DONE) { return -1; }

@@ -269,7 +269,7 @@ strong RBN stations, few of them each hour): strong recall classic 23.4 %, DeepR
 balanced 25.9 %; held 22.5 / 27.9 / 2.4 %; busts 1 / 2 / 0 — the same picture as on 40 m (text − evidence
 4.3 points of strong recall there, 4.6 here).
 
-## Extractor v2 on synthetic truth (2026-12-10, in progress)
+## Extractor v2 on synthetic truth (2026-12-10 … 12-11)
 
 **The method is Vojta OK1IAK's**: traffic whose every transmission is known (who sent what, as runner or
 caller, when, where), through his ionospheric simulator [pathsim](https://github.com/bubnikv/pathsim) (a
@@ -598,6 +598,16 @@ scene), DL1RCD (3), DK4KH (1 read, ragchew), DL4PT (5, ragchew). Its four busts:
 read between SCP calls — EA4DW (EA4LW), 9A5D (9A5BWW), LY4A (LY4RLS), K9J (K9JK, non-SCP, 5 reads, where
 K9JK was not read on the track within 900 s).
 
+### Accepted as preset v2 (2026-12-11, Dan)
+
+Dan accepted v2k with its missed mark (held 6 of 568, one over the bound) as the preset **v2**
+(`[decode] extractor = v2`; `V2_KNOBS` in callev.c = variants.txt's v2k line; `--preset v2` gave v2k's
+spots on both real fixtures and on test4 scenes). Balanced stays the default, byte for byte. Its story for a
+user, with the credits (Rudy N2WQ's proposals, Vojta OK1IAK's method): [EXTRACTOR-V2.md](EXTRACTOR-V2.md).
+`[decode] extractor_shadow` (`SKIM_EXTRACT_SHADOW`) runs a second preset on the same words, recorded only —
+the callev trace's `"ev":"shadow"` lines, analysis.db `spot_ctx.shadow` and events kind `shadow`, status.json
+bands `shadow` — to refit P(role) on real air and to see v2 live beside balanced before any default changes.
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
@@ -605,7 +615,8 @@ K9JK was not read on the track within 900 s).
 - `ionospotter-callev-replay [--preset P] [--scp FILE] DIR` = what the live pipeline decides on those words
   (`SKIM_CALLEV_TRACE=1` prints the pipeline's own decisions: identical, 163 of 163 on a full IQ replay);
   `--proto-dedup` drops a word two slots took as the prototype did.
-- `SKIM_EXTRACT=current|fast|balanced|strict` overrides the config (replays, the bench).
+- `SKIM_EXTRACT=current|fast|balanced|strict|v2` overrides the config (replays, the bench);
+  `SKIM_EXTRACT_SHADOW=PRESET` runs a shadow beside it (`none` = off).
 - Gate `callev`: synthetic scenes, and with `/var/tmp/skimmer-iq/callev/<hour>/` real band-hours byte for byte
   (CQWW 20 m 2026-11-28 19Z; 40 m off a contest 2026-12-03 18:23Z, 2.5 h).
 - `ionospotter-callev-replay --p` adds each spot's `p`, `pcal`, `reads`; `SKIM_CALLEV_GROUPS=1` prints every

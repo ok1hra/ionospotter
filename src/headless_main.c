@@ -1224,6 +1224,17 @@ static void dec_json(GString *json, Dec *d, const char *paused, gint64 now) {
       "\"recent\":[",
       d->p ? skim_pipeline_cw_engine_name(d->p) : "", s.channels, s.active, s.stations,
       s.spots, s.drops, d->p ? skim_pipeline_threads(d->p) : 0);
+  /* the shadow extractor beside the one in use (2026-12-11, Dan): who spotted
+   * what, and how much of it the other had too (call and band, 15 min) */
+  const char *sx = d->p ? skim_pipeline_shadow_name(d->p) : NULL;
+  if (sx) {
+    guint mn, mb, sn, sb;
+    skim_pipeline_shadow_counts(d->p, &mn, &mb, &sn, &sb);
+    g_string_truncate(json, json->len - strlen("\"recent\":["));
+    g_string_append_printf(json, "\"extractor\":\"%s\",\"shadow\":{\"x\":\"%s\",\"spots\":%u,\"also_main\":%u,"
+                           "\"main_spots\":%u,\"main_also\":%u},\"recent\":[",
+                           skim_pipeline_extractor_name(d->p), sx, sn, sb, mn, mb);
+  }
   GPtrArray *rec = d->p ? band_recent(d, RECENT_STATIONS) : g_ptr_array_new();
   for (guint k = 0; k < rec->len; k++) {
     const SkimStation *st = rec->pdata[k];
@@ -4614,6 +4625,7 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
     SkimHdSpotCtx cx = { .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
                          .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
                          .call_reads = pc ? pc->call_reads : 0,
+                         .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
                          .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
                          .phase_meter_db = NAN };
     const gboolean known = pc || spot_station;
@@ -4703,6 +4715,27 @@ static void reject_cb(const char *call, const char *mode, double freq_hz, const 
   Dec *d = user;
   Hd *h = d->hd;
   if (h) { skim_hd_spotdb_candidate(h->spotdb, call, mode, d->band, freq_hz, why, a, b); }
+}
+
+/* The shadow extractor's spot (engine thread): never sent — analysis.db's
+ * events (kind "shadow"), to be compared with what the extractor in use
+ * spotted (spot_ctx.shadow). */
+static void shadow_cb(const SkimPipelineShadowSpot *s, gpointer user) {
+  Dec *d = user;
+  Hd *h = d->hd;
+  if (!h || !h->spotdb) { return; }
+  char f[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE], pp[G_ASCII_DTOSTR_BUF_SIZE],
+       pc[G_ASCII_DTOSTR_BUF_SIZE];
+  char *json = g_strdup_printf("\"call\":\"%s\",\"x\":\"%s\",\"main\":\"%s\",\"seen\":%s,\"freq\":%s,"
+                               "\"snr\":%s,\"wpm\":%.0f,\"p\":%s,\"pcal\":%s,\"reads\":%u",
+                               s->call, s->preset, s->main ? s->main : "", s->main_seen ? "true" : "false",
+                               g_ascii_formatd(f, sizeof f, "%.0f", s->freq_hz),
+                               isfinite(s->snr_db) ? g_ascii_formatd(snr, sizeof snr, "%.1f", s->snr_db) : "null",
+                               isfinite(s->wpm) ? s->wpm : 0.0,
+                               isfinite(s->p) ? g_ascii_formatd(pp, sizeof pp, "%.4f", s->p) : "null",
+                               isfinite(s->pcal) ? g_ascii_formatd(pc, sizeof pc, "%.4f", s->pcal) : "null", s->reads);
+  skim_hd_spotdb_event(h->spotdb, d->band, "shadow", json);
+  g_free(json);
 }
 
 /* Save the spot log (each minute and at the end): a restart keeps the page. */
@@ -5270,6 +5303,8 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
     .ev_preset = c->ev_preset,
     .rtty_ev = c->rtty_ev,
     .rtty_ev_preset = c->rtty_ev_preset,
+    .ev_shadow = c->ev_shadow,
+    .ev_shadow_preset = c->ev_shadow_preset,
     .threads = c->engine_threads,
     .decode_log_path = dlog,
     /* the local feed relays to the RBN's port; without it the RBN's alone —
@@ -5323,6 +5358,7 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
   d->hd = h;
   if (k == M_CW) { skim_pipeline_set_heard_cb(d->p, heard_cb, d); }   /* the page's not-CQ stations */
   if (h->spotdb && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }   /* [db] candidates */
+  if (h->spotdb && k == M_CW) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] extractor_shadow */
   return skim_pipeline_start(d->p, error);
 }
 
