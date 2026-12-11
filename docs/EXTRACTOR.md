@@ -540,6 +540,22 @@ call (C8WC for AC8WC, W3I for W3IK, 5–6 reads); one Morse step between SCP cal
 for VK6T on flutter, EU4E for EU4EK); OK2W for OK2PEM on a ragchew. Its five held: callers spotted as
 runners, SCP, 1–3 reads (UA4WAU, KQ4COV, N5YJZ, DV9IHK, OZ7P).
 
+### The third locked test, v2k — written before it ran (2026-12-11)
+
+**v2k** = v2j + `part_track` 7 (a non-SCP call inside an SCP call read on its track within 900 s is its
+piece: W3I of W3IK, C8WC of AC8WC) + `glue_rules` 16 ("WT" after the call or after the call less one
+character, while a call starting with that is read here as often: DF3XRWT, RN1ORWT, IP4NWT — CWT's C run
+into the call's last character). Found on the second set's errors, which made that set dev: there v2k's
+bust is 0.9 % (v2j 1.5), dense 0.3 (0.5), dev and QSY unchanged. Not yet on real air (the CQWW
+recording left hra3 the same day) — that check stays a gate of its own, before any preset.
+
+The candidates: v2k, and v2j beside it, as variants.txt stands in commit df51ce3; the reference
+balanced. The set: `SEED=300001 N=10 tools/pileup-sim/set.sh test3 test` — 110 scenes as the second's,
+new seeds, generated for the first time for this run, run only while the live service is calm. Files
+(sha256): scene.py e9efcb69…, set.sh 9853bbd5…, run.sh 539c70ed…, callev-truth.py 60aec69b…, sum.py
+eb84f817…. The criteria are the second test's 1–4, unchanged (at ~600 units up to 6 errors each).
+v2k is the candidate to go on with if it passes; v2j's line is reported only.
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
