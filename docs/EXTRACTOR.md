@@ -519,6 +519,27 @@ candidate passes when all hold, pooled over the set (sum.py's ALL line):
 v2j is the candidate to go on with if both pass; v2i only if v2j fails and it passes. Reported, not
 judged: the latency, recall and errors per kind.
 
+**Result (run once, 2026-12-11; 873 runner segments): neither passes — bust over 1 %.** (The run was
+paused for two hours: one scene beside the live service's sunrise load dropped its 10 m blocks; the
+scenes are deterministic and nothing was scored before all 110 were done.)
+
+| | units | held | bust | recall | lat s (median) |
+|---|---|---|---|---|---|
+| balanced | 569 | 1.2 % (7; ≤ 2.3) | 5.4 % (31; ≤ 7.3) | 61.4 | 66.1 |
+| v2i | 591 | 0.8 % (5; ≤ 1.8) | 2.2 % (13; ≤ 3.5) | 66.2 | 83.9 |
+| v2j | 587 | 0.9 % (5; ≤ 1.8) | 1.5 % (9; ≤ 2.7) | 66.2 | 83.9 |
+
+v2j: 1. held passes, bust 1.5 % (bound 2.7 %) **fails**; 2. passes (5 vs 7, 9 vs 31); 3. passes (recall
++4.8, McNemar +55 −13, p < 0.01); 4. passes (contest 6 vs 20, CWT 5 vs 13, flutter 2 vs 2, ragchew 1 vs 1,
+skip 0 vs 2). v2i fails 1 the same way (2.2 %). Bust per kind, v2j vs balanced: contest 0.3 vs 4.9 %,
+CWT 4.0 vs 10.8, flutter 10.0 vs 9.5, ragchew 1.6 vs 0, skip 0 vs 3.6.
+
+v2j's nine busts: three more glued CWTs whose C ran into the call's last character — DF3XRWT (DF3XP),
+RN1ORWT (RN1ON), IP4NWT (IP4C): glue_rules 8 wants the whole word; a torn head or tail of a non-SCP
+call (C8WC for AC8WC, W3I for W3IK, 5–6 reads); one Morse step between SCP calls (NE7D for GE7D, VK5T
+for VK6T on flutter, EU4E for EU4EK); OK2W for OK2PEM on a ragchew. Its five held: callers spotted as
+runners, SCP, 1–3 reads (UA4WAU, KQ4COV, N5YJZ, DV9IHK, OZ7P).
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
