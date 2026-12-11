@@ -321,11 +321,30 @@ brm=$(curl -s -b "$T/jar" -H "Origin: $U" -X POST "$U/api/banner?remove=1")
 [[ $b0 == *'"own":false'* && $bt == "200 image/svg+xml" && $bup == *'"own":true'* && $bt2 == "200 image/png" &&
    $bsv == 415 && $bev == 403 && $brm == *'"own":false'* ]]
 check "the page's picture: the diagram, a PNG uploaded and served, an SVG refused (415), another Host 403, removed" $?
+# a telnet client logged in before the restart (handoff.h)
+tn_ok=1
+if exec 7<>"/dev/tcp/127.0.0.1/$FEED"; then
+  IFS= read -r -t 5 -d ':' _ <&7 && printf 'OK1TN\r\n' >&7 &&
+    IFS= read -r -t 5 tl <&7 && [[ $tl == *"Hello OK1TN"* ]] && tn_ok=0
+fi
 u0=$(started)
 code=$(curl -s -b "$T/jar" -o "$T/r.json" -w '%{http_code}' -H "Origin: $U" \
        --data-urlencode $'bands=20m=14045500\n40m=7045500 cw:v2,rtty\n17m=18113500' "$U/api/config")
 [[ $code == 200 ]] && grep -q '"restart":true' "$T/r.json"; check "settings: saved (200, restart)" $?
 restarted "$u0"; check "settings: the skimmer restarted itself (exec, no supervisor)" $?
+# … still on: nothing (no EOF, no greeting) in a second, then "bye" is read
+# by the new process, which closes it
+if [[ $tn_ok == 0 ]]; then
+  while :; do                                  # spots may come; a greeting or EOF may not
+    IFS= read -r -t 1 tl <&7; st=$?
+    if [[ $st -gt 128 ]]; then break; fi
+    if [[ $st != 0 || $tl == *"call:"* || $tl == *"telnet feed"* ]]; then tn_ok=1; echo "telnet: [$st] $tl"; break; fi
+  done
+  grep -q "telnet: port $FEED .* 1 connection kept over the restart" "$T/log" || tn_ok=2
+  printf 'bye\r\n' >&7 2>/dev/null; IFS= read -r -t 5 _ <&7; [[ $? == 1 ]] || tn_ok=3
+fi
+exec 7<&- 7>&- 2>/dev/null
+[[ $tn_ok == 0 ]]; check "settings: a telnet client logged in before the restart is still on after it ($tn_ok)" $?
 [[ $(nbands) == 3 ]]; check "settings: … and runs the new config (3 bands)" $?
 bak=$(cd "$T" && ls headless.ini.bak-* 2>/dev/null | head -1)
 [[ -n $bak ]] && ! grep -q 17m "$T/$bak"; check "settings: the previous file kept as $bak" $?

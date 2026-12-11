@@ -421,7 +421,7 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 
 ![Settings → Decoders](manual/set-decoders.png)
 
-**Spots out** — the routes matrix (a click on a destination's name ticks or clears its column; – = cannot go there), the telnet port, the link, the RBN Aggregator, and the filters.
+**Spots out** — the routes matrix (a click on a destination's name ticks or clears its column; – = cannot go there), the telnet port, the link, the RBN Aggregator, and the filters. Saving (and an update) restarts the spotter, but the telnet clients and the RBN Aggregator stay connected: they only get no spots for the seconds of the restart.
 
 ![Settings → Spots out](manual/set-spots.png)
 
@@ -527,7 +527,7 @@ Whoever runs the server manages it on `admin.html` — never through its public 
 
 ### The telnet port
 
-The server's telnet port (its manager names it) carries every spot of every station, each under its own call, in the usual cluster format.
+The server's telnet port (its manager names it) carries every spot of every station, each under its own call, in the usual cluster format. An update of the server keeps the connection: a logger stays connected and only gets no spots for the seconds of the restart.
 
 ## Troubleshooting
 

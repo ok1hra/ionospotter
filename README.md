@@ -698,6 +698,13 @@ first version with the manager's password updates by itself like any
 other; only Settings and Log wait until the password is set once
 ([how](#settings-and-the-managers-password)).
 
+An update and a restart from the page keep the telnet connections: the
+program execs itself in place and hands its telnet ports' sockets — the
+feed's, the RBN Aggregator's, the IonoSpotter Server's — to the new
+version, so a logger or the Aggregator stays connected and logged in and
+only gets no spots for the seconds of the restart. A crash, a restart by
+systemd and a reboot still drop them.
+
 Only a release AppImage in a directory it may write updates itself. A
 development build (an AppImage built from a commit without its tag) or a
 program from a build tree only reports a newer release. The state is in

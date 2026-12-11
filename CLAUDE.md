@@ -863,7 +863,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 95 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 96 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -1269,6 +1269,27 @@ here; what was done and why is in git.
   writes the systemd user unit on them (RestartSec=60 for 3 and crashes, 2
   stays down); a web restart execs in place even under systemd, so it never
   waits out RestartSec.
+- **Telnet connections survive an update** (2026-12-11, Dan: "upgradovat
+  aplikaci tak, aby se nerozpadla telnet připojení? týká se i serveru";
+  `src/engine/handoff.c`): an update and a restart from the page exec in
+  place; with the process armed (`skim_handoff_arm`: EXIT_RESTART without
+  SKIM_SUPERVISED, the server's `exec_new`) every `SkimRbnFeed` (the telnet
+  feed, the RBN Aggregator port) and the server's telnet port give a dup of
+  their listener and of each client's socket (key `telnet:<port>`,
+  `srvtelnet:<addr>:<port>`, the login), `skim_handoff_export` (in
+  `skim_hd_update_exec` and before the /proc/self/exe exec) clears their
+  close-on-exec and names them in `IONOSPOTTER_HANDOFF`; the new process
+  (`skim_handoff_init` first in main) takes them back on the same port —
+  logged in, no greeting, one at the prompt stays at it — and
+  `skim_handoff_close_rest` shuts down what nobody took (a port changed or
+  off). The AppImage runtime keeps a copy of every inherited fd (FUSE: its
+  server; extract-and-run: the process that waits for the program — both
+  seen in /proc, 2026-12-11), so a client's socket is `shutdown()` before
+  it is closed (`skim_handoff_shutdown`), else no FIN. Spots of the restart's
+  seconds (and a delay's held lines) are lost; a crash, systemd's restart
+  and a reboot still drop the connections. Gates `telnet-handoff` (two
+  phases across an exec, a holder process with copies), `headless-mock` (a
+  client through the page's restart).
 - **The receiver offline** (2026-12-01, Dan): a busy or silent Red Pitaya,
   or a lost stream, no longer exits 3 — the source searches again every
   minute (`RADIO_RETRY_S`), the process and its page stay up; status.json

@@ -193,6 +193,9 @@ the digital modes `FT8  -12 dB  CQ` (`DE` when the message does not start
 with CQ). A station heard not calling CQ never goes out. Limits: 256
 clients, 8 an address, a call within 60 s, a line at most 512 bytes, a
 client that cannot take a line dropped; `bye` / `quit`, the rest ignored.
+An update keeps the port and its clients (`src/engine/handoff.h`, as the
+station's feed): the listener and every client's socket go through the
+exec, logged in, no greeting again; gate `telnet-handoff`.
 
 ## One station, many spotters
 

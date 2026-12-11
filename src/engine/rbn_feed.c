@@ -20,6 +20,11 @@
  * (without peers or workers the feed sends exactly what it did before). A sink
  * (skim_rbn_feed_new_sink) listens nowhere; with a tap it hands its spots on.
  *
+ * An exec of ourselves (an update, a restart from the page) keeps the
+ * listener and every client (handoff.h): a feed freed while the process is
+ * armed gives their sockets, a feed made on the same port takes them back —
+ * logged in, no greeting.
+ *
  * A delay (skim_rbn_feed_set_delay) holds each formatted line on a timeout
  * source of the feed's context; a relay feed gets every spot too, through
  * its own skim_rbn_feed_spot() (and its own delay).
@@ -27,6 +32,7 @@
  * Part of skimmer-for-linux. GPL-3.0-or-later.
  */
 #include "rbn_feed.h"
+#include "handoff.h"
 
 #include <gio/gio.h>
 #include <math.h>
@@ -65,6 +71,7 @@ typedef struct {
   char               ip[64];
   gboolean           loop;
   char               login[24];                /* empty until logged in      */
+  gboolean           handed;                   /* given to the next exec     */
 } Client;
 
 struct _SkimRbnFeed {
@@ -73,6 +80,7 @@ struct _SkimRbnFeed {
   GMainLoop      *loop;
   GThread        *thread;
   GSocketService *svc;
+  GSocket        *ls;                          /* the listener (owned)       */
   guint16         port;
   GPtrArray      *clients;                     /* Client* — feed thread only */
   volatile gint   nclients;                    /* logged-in (any thread)     */
@@ -105,6 +113,7 @@ static void client_free(gpointer data) {
     g_source_destroy(c->login_to);
     g_source_unref(c->login_to);
   }
+  if (!c->handed) { skim_handoff_shutdown(c->sock); }      /* a FIN, whoever holds a copy */
   g_io_stream_close(G_IO_STREAM(c->conn), NULL, NULL);
   g_object_unref(c->conn);
   g_string_free(c->rxbuf, TRUE);
@@ -213,21 +222,54 @@ static gboolean login_timeout_cb(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+static void remote_of(GSocketConnection *conn, char ip[64], gboolean *loop) {
+  ip[0] = '\0';
+  *loop = FALSE;
+  GSocketAddress *ra = g_socket_connection_get_remote_address(conn, NULL);
+  if (G_IS_INET_SOCKET_ADDRESS(ra)) {
+    GInetAddress *a = g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(ra));
+    *loop = g_inet_address_get_is_loopback(a);
+    char *t = g_inet_address_to_string(a);
+    g_strlcpy(ip, t, 64);
+    g_free(t);
+  }
+  g_clear_object(&ra);
+}
+
+/* A client in the list, its sources on the feed's context: at the prompt
+ * (login NULL or "") or logged in. */
+static Client *client_add(SkimRbnFeed *f, GSocketConnection *conn, const char *ip, gboolean loop,
+                          const char *login) {
+  Client *c = g_new0(Client, 1);
+  c->f     = f;
+  c->conn  = g_object_ref(conn);
+  c->sock  = g_socket_connection_get_socket(conn);
+  c->rxbuf = g_string_new(NULL);
+  c->loop  = loop;
+  g_strlcpy(c->ip, ip, sizeof(c->ip));
+  g_socket_set_blocking(c->sock, FALSE);
+  g_ptr_array_add(f->clients, c);
+  if (login && login[0]) {
+    g_strlcpy(c->login, login, sizeof(c->login));
+    g_atomic_int_inc(&f->nclients);
+  } else {
+    c->login_to = g_timeout_source_new_seconds(LOGIN_S);
+    g_source_set_callback(c->login_to, login_timeout_cb, c, NULL);
+    g_source_attach(c->login_to, f->ctx);
+  }
+  c->rx = g_socket_create_source(c->sock, G_IO_IN | G_IO_HUP | G_IO_ERR, NULL);
+  g_source_set_callback(c->rx, G_SOURCE_FUNC(client_rx_cb), c, NULL);
+  g_source_attach(c->rx, f->ctx);
+  return c;
+}
+
 static gboolean incoming_cb(GSocketService *svc, GSocketConnection *conn,
                             GObject *source, gpointer user) {
   (void)svc; (void)source;
   SkimRbnFeed *f = user;
-  char ip[64] = "";
-  gboolean loop = FALSE;
-  GSocketAddress *ra = g_socket_connection_get_remote_address(conn, NULL);
-  if (G_IS_INET_SOCKET_ADDRESS(ra)) {
-    GInetAddress *a = g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(ra));
-    loop = g_inet_address_get_is_loopback(a);
-    char *t = g_inet_address_to_string(a);
-    g_strlcpy(ip, t, sizeof(ip));
-    g_free(t);
-  }
-  g_clear_object(&ra);
+  char ip[64];
+  gboolean loop;
+  remote_of(conn, ip, &loop);
   guint same = 0;
   for (guint i = 0; i < f->clients->len; i++) {
     const Client *o = g_ptr_array_index(f->clients, i);
@@ -241,25 +283,8 @@ static gboolean incoming_cb(GSocketService *svc, GSocketConnection *conn,
     g_io_stream_close(G_IO_STREAM(conn), NULL, NULL);
     return TRUE;
   }
-  Client *c = g_new0(Client, 1);
-  c->f     = f;
-  c->conn  = g_object_ref(conn);
-  c->sock  = g_socket_connection_get_socket(conn);
-  c->rxbuf = g_string_new(NULL);
-  c->loop  = loop;
-  g_strlcpy(c->ip, ip, sizeof(c->ip));
-  g_socket_set_blocking(c->sock, FALSE);
-  g_ptr_array_add(f->clients, c);
-  if (!client_send(c, RBN_GREETING RBN_PROMPT)) {
-    client_drop(c);
-    return TRUE;
-  }
-  c->login_to = g_timeout_source_new_seconds(LOGIN_S);
-  g_source_set_callback(c->login_to, login_timeout_cb, c, NULL);
-  g_source_attach(c->login_to, f->ctx);
-  c->rx = g_socket_create_source(c->sock, G_IO_IN | G_IO_HUP | G_IO_ERR, NULL);
-  g_source_set_callback(c->rx, G_SOURCE_FUNC(client_rx_cb), c, NULL);
-  g_source_attach(c->rx, f->ctx);
+  Client *c = client_add(f, conn, ip, loop, NULL);
+  if (!client_send(c, RBN_GREETING RBN_PROMPT)) { client_drop(c); }
   return TRUE;
 }
 
@@ -523,21 +548,36 @@ SkimRbnFeed *skim_rbn_feed_new(const char *mycall, guint16 port, GError **error)
    * its accept sources — and thus ::incoming — dispatch on the feed thread. */
   g_main_context_push_thread_default(f->ctx);
   f->svc = g_socket_service_new();
-  gboolean ok;
-  if (port == 0) {
-    guint16 got = g_socket_listener_add_any_inet_port(
-        G_SOCKET_LISTENER(f->svc), NULL, error);
-    f->port = got;
-    ok = got != 0;
-  } else {
-    ok = g_socket_listener_add_inet_port(G_SOCKET_LISTENER(f->svc), port,
-                                         NULL, error);
-    f->port = port;
+  char key[32];
+  g_snprintf(key, sizeof(key), "telnet:%u", port);
+  f->ls = skim_handoff_listen(key, NULL, port, error);
+  gboolean ok = f->ls && g_socket_listener_add_socket(G_SOCKET_LISTENER(f->svc), f->ls, NULL, error);
+  if (ok) {
+    GSocketAddress *la = g_socket_get_local_address(f->ls, NULL);
+    f->port = G_IS_INET_SOCKET_ADDRESS(la) ? g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(la)) : port;
+    g_clear_object(&la);
   }
   g_signal_connect(f->svc, "incoming", G_CALLBACK(incoming_cb), f);
+  /* the clients of before an exec of ourselves: on, as they were */
+  GPtrArray *came = ok ? skim_handoff_take_clients(key) : NULL;
+  for (guint i = 0; came && i < came->len; i++) {
+    const SkimHandoffClient *hc = g_ptr_array_index(came, i);
+    GSocketConnection *conn = g_socket_connection_factory_create_connection(hc->sock);
+    char ip[64];
+    gboolean loop;
+    remote_of(conn, ip, &loop);
+    client_add(f, conn, ip, loop, hc->login);
+    g_object_unref(conn);
+  }
+  if (came) {
+    g_message("telnet: port %u — %u connection%s kept over the restart", f->port, came->len,
+              came->len == 1 ? "" : "s");
+    g_ptr_array_unref(came);
+  }
   g_main_context_pop_thread_default(f->ctx);
 
   if (!ok) {
+    g_clear_object(&f->ls);
     g_object_unref(f->svc);
     feed_dealloc(f);
     return NULL;
@@ -548,8 +588,19 @@ SkimRbnFeed *skim_rbn_feed_new(const char *mycall, guint16 port, GError **error)
 
 static gboolean shutdown_cb(gpointer data) {
   SkimRbnFeed *f = data;
+  if (f->ls && skim_handoff_armed()) {          /* the process execs itself next */
+    char key[32];
+    g_snprintf(key, sizeof(key), "telnet:%u", f->port);
+    skim_handoff_give_listener(key, f->ls);
+    for (guint i = 0; i < f->clients->len; i++) {
+      Client *c = g_ptr_array_index(f->clients, i);
+      skim_handoff_give_client(key, c->sock, c->login);
+      c->handed = TRUE;
+    }
+  }
   if (f->svc) {
     g_socket_service_stop(f->svc);
+    if (f->ls) { skim_handoff_shutdown(f->ls); }  /* a copy elsewhere listens no more */
     g_socket_listener_close(G_SOCKET_LISTENER(f->svc));
   }
   g_main_loop_quit(f->loop);
@@ -562,6 +613,7 @@ void skim_rbn_feed_free(SkimRbnFeed *f) {
   g_main_context_invoke(f->ctx, shutdown_cb, f);
   g_thread_join(f->thread);
   if (f->svc) { g_object_unref(f->svc); }
+  g_clear_object(&f->ls);
   feed_dealloc(f);                             /* thread is gone — safe      */
 }
 

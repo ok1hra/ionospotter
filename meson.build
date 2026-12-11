@@ -87,6 +87,7 @@ engine_sources = [
   'src/engine/callsign.c',     # M4: extraction + validation
   'src/engine/spot_out.c',     # M5/M6: spot policy — dedup, rate, sinks
   'src/engine/rbn_feed.c',     # M6: RBN telnet server (CW Skimmer dialect)
+  'src/engine/handoff.c',      # the telnet ports' sockets kept over an exec of ourselves
   'src/engine/pipeline.c',     # M5: the engine assembled end to end
   'src/engine/gatelog.c',      # feed-gate learning logs (decode tap + rows)
   'src/engine/feed_gate.c',    # the learned feed gate (shadow mode)
@@ -944,7 +945,8 @@ test('scp-update', ionospotter_scp_test, timeout : 180)
 # size, the preflight's version and config), the install hour, a crash loop
 # rolled back, the rollback asked for.
 ionospotter_update_test = executable('ionospotter-update-test',
-  ['src/update_test.c', 'src/headless/update.c', 'src/headless/minisign.c', 'src/minisign_testkit.c'],
+  ['src/update_test.c', 'src/headless/update.c', 'src/headless/minisign.c', 'src/minisign_testkit.c',
+   'src/engine/handoff.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, gio_dep, curl_dep, crypto_dep],
 )
@@ -1118,6 +1120,7 @@ server_sources = files(
   'src/server/up_srv.c',            # /up: the stations' uplink
   'src/server/merge.c',             # the stations' spots as one stream
   'src/server/telnet.c',            # every station's spots on one telnet port
+  'src/engine/handoff.c',           # … its sockets kept over an exec of ourselves
   'src/server/store.c',             # every spot kept (spots.db), when each decoded what
   'src/headless/dbq.c',             # … asked through ionospotter-server-q (the comparison)
   'src/headless/uplink_proto.c',
@@ -1170,11 +1173,23 @@ test('server-merge', ionospotter_server_merge_test, timeout : 30)
 
 # The telnet port: every spot under its station, not-CQ never, the limits.
 ionospotter_server_telnet_test = executable('ionospotter-server-telnet-test',
-  ['src/server_telnet_test.c', 'src/server/telnet.c'],
+  ['src/server_telnet_test.c', 'src/server/telnet.c', 'src/engine/handoff.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, gio_dep, m_dep],
 )
 test('server-telnet', ionospotter_server_telnet_test, timeout : 60)
+
+# The telnet ports through an exec of ourselves (handoff.h): the station's
+# feed and the server's port keep their listeners and clients — logged in,
+# no greeting, a client at the prompt still there — a port no longer made
+# is closed, and a socket that came over still closes with a copy elsewhere.
+ionospotter_handoff_test = executable('ionospotter-handoff-test',
+  ['src/handoff_test.c', 'src/server/telnet.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('telnet-handoff', ionospotter_handoff_test, timeout : 90)
 
 # The comparison: the store writes, the sandboxed helper answers (a known
 # case's counts), its walls hold.

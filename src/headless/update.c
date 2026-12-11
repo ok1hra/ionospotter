@@ -4,6 +4,7 @@
 
 #include "minisign.h"
 #include "release_keys.h"
+#include "../engine/handoff.h"
 
 #include <curl/curl.h>
 #include <dirent.h>
@@ -1057,6 +1058,7 @@ void skim_hd_update_exec(const char *path, char *const *argv) {
     }
     closedir(d);
   }
+  skim_handoff_export();                       /* the telnet ports' sockets go on */
   g_unsetenv("APPDIR");
   GPtrArray *av = g_ptr_array_new();
   g_ptr_array_add(av, (gpointer)path);

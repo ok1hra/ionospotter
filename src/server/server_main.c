@@ -20,6 +20,7 @@
 #include "../headless/manager.h"
 #include "../headless/dbq.h"
 #include "../headless/update.h"
+#include "../engine/handoff.h"
 #include "releases.h"
 #include "up_srv.h"
 
@@ -434,6 +435,7 @@ int main(int argc, char **argv) {
     { "version", 0, 0, G_OPTION_ARG_NONE, &version, "print the version", NULL },
     { NULL, 0, 0, 0, NULL, NULL, NULL },
   };
+  skim_handoff_init();                         /* the telnet sockets of before an exec */
   GOptionContext *oc = g_option_context_new("— the IonoSpotter Server");
   g_option_context_add_main_entries(oc, opts, NULL);
   GError *e = NULL;
@@ -659,6 +661,7 @@ int main(int argc, char **argv) {
       g_message("telnet: every station's spots on port %u", skim_srv_telnet_port(v.telnet));
     }
     g_free(tl);
+    skim_handoff_close_rest();                 /* a telnet port no longer here: its clients told */
   }
   GSocketAddress *sa = g_inet_socket_address_new(la, (guint16)lport);
   if (!soup_server_listen(v.srv, sa, 0, &e)) {
@@ -680,6 +683,7 @@ int main(int argc, char **argv) {
     g_free(why);
   }
   g_main_loop_run(v.loop);
+  if (exec_new && uenv.appimage) { skim_handoff_arm(); }   /* telnet's sockets to the next process */
   v.upd = NULL;
   skim_hd_updater_free(upd);
   g_message("stopping");

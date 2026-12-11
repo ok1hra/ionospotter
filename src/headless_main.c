@@ -117,6 +117,7 @@
 #include "engine/band_combine.h"
 #include "headless/phase_hist.h"
 #include "headless/digi_hist.h"
+#include "engine/handoff.h"
 #include "engine/rbn_feed.h"
 
 /* "Active decoder": a channel decoding running text, not noise. The decoders
@@ -5606,6 +5607,7 @@ static int db_import_cli(const SkimHdConfig *c, char **files) {
 
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
+  skim_handoff_init();                        /* the telnet sockets of before an exec */
   skim_log_ring_install();
   Hd *h = g_new0(Hd, 1);
   h->console_s = -1;
@@ -6100,6 +6102,8 @@ int main(int argc, char **argv) {
       }
     }
   }
+
+  skim_handoff_close_rest();                    /* a telnet port no longer here: its clients told */
 
   /* every spot that goes out, whatever made it: the page's map and DXC */
   h->spot_log = skim_hd_spotlog_new(SPOT_KEEP_S, SPOT_MAX);
@@ -6923,6 +6927,12 @@ int main(int argc, char **argv) {
     g_main_loop_run(h->loop);
   }
 
+  /* main execs itself at the end (an update, a restart from the page): the
+   * telnet feeds give their listeners and clients to the next process */
+  if (h->exit_code == EXIT_RESTART && g_strcmp0(g_getenv("SKIM_SUPERVISED"), "1") != 0) {
+    skim_handoff_arm();
+  }
+
   /* Teardown: the radio first (stop — only if the stream is still ours),
    * then the engines, then the feed they spot into. */
   h->web = NULL;
@@ -6994,6 +7004,7 @@ int main(int argc, char **argv) {
               h->exec_path ? h->exec_path : "");
     fflush(stdout);
     if (h->exec_path) { skim_hd_update_exec(h->exec_path, h->argv); }
+    skim_handoff_export();
     execv("/proc/self/exe", h->argv);
     g_printerr("restart: exec failed: %s — exiting %d\n", g_strerror(errno), EXIT_RESTART);
   }
