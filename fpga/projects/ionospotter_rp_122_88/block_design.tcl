@@ -46,6 +46,8 @@ if {[get_property PART [current_project]] ne $PART} {
   error "board $BOARD is a $PART, the project is a [get_property PART [current_project]] (Makefile PART_<project>)"
 }
 if {$CHAIN ne "122" && $CHAIN ne "125"} { error "CHAIN: 122 or 125" }
+# the NCO: Pavel Demin's dds (3 DSPs) or skr_dds, the same numbers on 2
+if {![info exists DDS]} { set DDS dds }
 if {![info exists N]} {
   set N [expr {[info exists ::env(SKR_N)] ? $::env(SKR_N) : $N_DEFAULT}]
 }
@@ -74,10 +76,12 @@ set CH_W [expr {int(ceil(log($CH) / log(2)))}]
 set FX_CFG [expr {11 + $N}]
 set CFG_W [expr {32 * ($FX_CFG + 8 * $NFAST)}]
 set STS_W 320
-# the second CICs: NG of them, 8 channels each — CIC g takes the channels
-# g, g + NG, …, g + 7·NG, so their outputs side by side are channels
-# NG·k … NG·k + NG − 1, in order
-set NG [expr {$CH / 8}]
+# the second CICs: NG of them, GS channels each (CHAIN 122: 8 at 15.36 MS/s,
+# CHAIN 125: 4 at 25 MS/s — what a 122.88/125-MHz clock serves) — CIC g
+# takes the channels g, g + NG, …, g + (GS − 1)·NG, so their outputs side by
+# side are channels NG·k … NG·k + NG − 1, in order
+set GS [expr {$CHAIN eq "122" ? 8 : 4}]
+set NG [expr {$CH / $GS}]
 
 set dir projects/ionospotter_rp_122_88
 # our modules: before the block design refers to them (project.tcl adds
@@ -96,8 +100,14 @@ puts "ionospotter_rp: board $BOARD ($PART, $ADC_MHZ MHz, $ADC_W bits, chain $CHA
 # the chain's rates (MHz): the first CIC's output, the second's
 if {$CHAIN eq "122"} {
   set R1 8;  set S1 3; set R2 20; set S2 6
+  set W1 24
 } else {
-  set R1 25; set S1 4; set R2 5;  set S2 6
+  # ÷5 × 3 a slot's own, ÷25 × 6 shared (filters/chain125.py: its alias
+  # check holds these numbers; ÷25 × 4 then ÷5 × 6 did not fit the 7z010)
+  lassign $cic125 R1 S1 R2 S2
+  # its full precision (23 bits, sign-extended into the 24-bit lane); the
+  # level is made up after frac_0 (frac0_shift) and in fir_0's DC gain
+  set W1 $cic125_w1
 }
 set F1 [expr {double($ADC_MHZ) / $R1}]
 
@@ -276,7 +286,7 @@ for {set s 0} {$s < $NT} {incr s} {
 
     # Create dds (NEGATIVE_SINE FALSE: the stream RF-inverted, as the stock
     # bitstream's — measured 2026-11-27 — so P1 clients see what they expect)
-    cell dds dds_$s {
+    cell $DDS dds_$s {
       NEGATIVE_SINE FALSE
     } {
       pinc latch_$s/dout
@@ -325,7 +335,7 @@ for {set s 0} {$s < $NT} {incr s} {
       CLOCK_FREQUENCY $ADC_MHZ
       INPUT_DATA_WIDTH $MIX_W
       QUANTIZATION Truncation
-      OUTPUT_DATA_WIDTH 24
+      OUTPUT_DATA_WIDTH $W1
       USE_XTREME_DSP_SLICE false
       HAS_ARESETN true
     } {
@@ -337,24 +347,24 @@ for {set s 0} {$s < $NT} {incr s} {
   }
 }
 
-# The second CICs, 8 channels each: CHAIN 122 ÷20, 15.36 MS/s → 768 kS/s;
-# CHAIN 125 ÷5, 5 MS/s → 1 MS/s
+# The second CICs, GS channels each: CHAIN 122 ÷20, 15.36 MS/s → 768 kS/s;
+# CHAIN 125 ÷25, 25 MS/s → 1 MS/s
 
 for {set g 0} {$g < $NG} {incr g} {
   set ports {}
-  for {set k 0} {$k < 8} {incr k} {
+  for {set k 0} {$k < $GS} {incr k} {
     lappend ports [format S%02d_AXIS $k] cic_[expr {$g + $NG * $k}]/M_AXIS_DATA
   }
   lappend ports aclk pll_0/clk_out1 aresetn ctrl_0/run_n
   cell xilinx.com:ip:axis_combiner comb_$g {
     TDATA_NUM_BYTES.VALUE_SRC USER
     TDATA_NUM_BYTES 3
-    NUM_SI 8
+    NUM_SI $GS
   } $ports
 
   cell xilinx.com:ip:axis_dwidth_converter conv_$g {
     S_TDATA_NUM_BYTES.VALUE_SRC USER
-    S_TDATA_NUM_BYTES 24
+    S_TDATA_NUM_BYTES [expr {3 * $GS}]
     M_TDATA_NUM_BYTES 3
   } {
     S_AXIS comb_$g/M_AXIS
@@ -368,7 +378,7 @@ for {set g 0} {$g < $NG} {incr g} {
     NUMBER_OF_STAGES $S2
     SAMPLE_RATE_CHANGES Fixed
     FIXED_OR_INITIAL_RATE $R2
-    NUMBER_OF_CHANNELS 8
+    NUMBER_OF_CHANNELS $GS
     INPUT_SAMPLE_FREQUENCY $F1
     CLOCK_FREQUENCY $ADC_MHZ
     INPUT_DATA_WIDTH 24
@@ -444,17 +454,19 @@ if {$CHAIN eq "122"} {
   # CHAIN 125: 1 MS/s → FIR 24/25 → 960 kS/s → FIR 4/5 → 768 kS/s, every
   # channel time-shared; each at unity gain a phase (sum(h) = L), its full
   # precision cut to the 24-bit window by skr_win (saturated); the
-  # handshake carried back to conv_all, as fir_0's is in CHAIN 122
+  # handshake carried back to conv_all, as fir_0's is in CHAIN 122.
+  # 18-bit coefficients (frac_w, frac_frac from frac125.tcl): one DSP a
+  # product, the rounding under -105 dB (chain125.py)
   set frac_in conv_all/M_AXIS
-  foreach {name coef L M rate} [list frac_0 $frac0_coef 24 25 1.0 frac_1 $frac1_coef 4 5 0.96] {
+  foreach {name coef L M rate up} [list frac_0 $frac0_coef 24 25 1.0 $frac0_shift frac_1 $frac1_coef 4 5 0.96 0] {
     cell xilinx.com:ip:fir_compiler $name {
       DATA_WIDTH.VALUE_SRC USER
       DATA_WIDTH 24
       COEFFICIENTVECTOR {$coef}
-      COEFFICIENT_WIDTH 24
+      COEFFICIENT_WIDTH $frac_w
       QUANTIZATION Quantize_Only
       BESTPRECISION false
-      COEFFICIENT_FRACTIONAL_BITS 23
+      COEFFICIENT_FRACTIONAL_BITS $frac_frac
       FILTER_TYPE Decimation
       RATE_CHANGE_TYPE Fixed_Fractional
       INTERPOLATION_RATE $L
@@ -475,7 +487,7 @@ if {$CHAIN eq "122"} {
     puts "ionospotter_rp: $name output $w bits"
     cell skr_win win_$name {
       D_W [expr {8 * (($w + 7) / 8)}]
-      LSB 23
+      LSB [expr {$frac_frac - $up}]
     } {
       aclk pll_0/clk_out1
     }

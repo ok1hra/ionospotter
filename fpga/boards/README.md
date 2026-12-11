@@ -12,6 +12,7 @@ One file a board, sourced by `projects/ionospotter_rp_122_88/block_design.tcl`
 | `ADC_MHZ` | the ADC clock = the fabric clock |
 | `ADC_W` | the converter's bits (`axis_red_pitaya_adc`, `skr_align`, `skr_pack`) |
 | `CHAIN` | `122` = CIC ÷8 ÷20 to 768 kHz; `125` = CIC ÷25 ÷5, FIR 24/25, 4/5 (`filters/chain125.py`) |
+| `DDS` | the NCO: `dds` (Pavel Demin's, 3 DSPs, the default) or `skr_dds` (the same numbers on 2 — the 7z010 has 80 DSPs) |
 | `N_DEFAULT` | the slots when the project sets none (a multiple of 4: 8 channels a shared CIC) |
 
 | id | file | board | part | project(s) |
