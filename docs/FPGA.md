@@ -194,10 +194,38 @@ agent and its simulation follow them.
 | 0.1: one CIC ÷160, 18-bit coefficients | 36 653 (69 %) | 58 036 | 96 % | 107 (76 %) | 174 (79 %) | 3.38 W | +0.194 ns |
 | 0.2/0.3: two CICs, 24-bit coefficients | 30 932 (58 %) | 46 675 | 90 % | 122.5 (88 %) | 201 (91 %) | 3.20 W | +0.316 ns |
 | 0.6 fast: 16 slots + 4 fast receivers (2026-12-07, FASTRX.md) | 30 548 (57 %) | 42 340 | 95 % | 116 (83 %) | 190 (86 %) | 2.69 W | +0.041 ns |
+| 0.8: the board's status word (2026-12-11, BOARDS.md) | 28 704 (54 %) | 40 820 | 93 % | 121 (86 %) | 198 (90 %) | 2.71 W | +0.288 ns |
+| 0.8 fast | 30 527 (57 %) | 42 440 | 95 % | 116 (83 %) | 190 (86 %) | 2.68 W | +0.263 ns |
 
 The DSPs are the DDS (3 each, 72), the mixers (48) and the filters (24 × 24
 bits: 2 a multiply). Power is Vivado's estimate at default activity; the
 board's XADC is the real figure (below).
+
+**The 125-MHz boards** (0.8, 2026-12-11, routed, the same tree; docs/BOARDS.md):
+
+| project | part | slots | LUT | FF | slices | BRAM36 | DSP | power | WNS |
+|---|---|---|---|---|---|---|---|---|---|
+| `ionospotter_rp_trx_duo` | xc7z010 | 8 | 13 396 (76 %) | 18 930 | 100 % | 47 (78 %) | 68 (85 %) | 1.96 W | +0.327 ns |
+| `ionospotter_rp_125_14` | xc7z010 | 8 | 13 366 (76 %) | 18 895 | 100 % | 47 (78 %) | 68 (85 %) | 1.96 W | +0.193 ns |
+| `ionospotter_rp_125_14_z20` | xc7z020 | 24 | 35 480 (67 %) | 49 305 | 98 % | 134 (96 %) | 189 (86 %) | 2.92 W | +0.462 ns |
+
+Their chain (`filters/chain125.py`): CIC ÷5 × 3 a slot's own (125 →
+25 MS/s), CIC ÷25 × 6 shared by 4 channels (→ 1 MS/s), FIR 24/25 and 4/5
+with 18-bit coefficients (→ 960 k → 768 kS/s exactly), then the 122.88
+chain's FIR ÷2 and half-bands; aliasing in the passband no worse than the
+122.88 chain's at any rate (−78.3 dB at the 384-k edge, −97.2 / −97.2 /
+−100.9 below), the level the same (−0.412 dB: frac_0's window one bit up,
+fir_0's DC gain 1.0737). The first try — CIC ÷25 × 4 a slot, ÷5 × 6 by 8
+channels, 24-bit fractional coefficients, Pavel's DDS — needed 84 DSPs of
+the 7z010's 80, its CICs 478 LUTs a channel. What fitted it: the CICs
+split the other way (a channel's first CIC 3× smaller), 18-bit
+coefficients in the fractional FIRs (one DSP a product), and `skr_dds`
+(Pavel's DDS with its constant multiplier in fabric, 2 DSPs a slot, bit
+for bit his — `sim/skr_dds_tb`). The 7z010 is full (slices 100 %): 8 slots
+is its number; a ninth slot or a fast receiver does not go in. The 14-bit
+board's converter is aligned to the 16-bit scale (`skr_align`) and gets
+its own bitstream (its core takes pins 15:2) rather than sharing the
+TRX-duo's.
 
 **On the board** (rp-f08908, the bitstream loaded from RAM with the agent
 stopped, `rp/spike/skrf`, stock reference captures with `rp-spike`
