@@ -10,13 +10,16 @@
 // settings are the config's [rtty_palette] (Settings → Decoders, in
 // status.json), not a page of their own.
 //
-// DeepRTTY (⚙ Decoder, the default since 2026-12-04 — Dan: the palettes on
-// the neural decoders; classic is the choice, and the fallback without it): e04's network reads the same audio in a Web Worker
-// (drtty/deeprtty.js, drtty/deeprtty-worker.js) — the last 12 s every 4 s
-// or slower, as fast as this computer runs it — its text on the tape's
-// first line, the classic decoder on the second (the tape's columns are
-// named: heads()). AUTOTUNE and AFC
-// keep the pair on the markers, which DeepRTTY needs; REV is its polarity.
+// Four decoders read the same audio, each switched on or off in ⚙ (all on
+// by default): DeepRTTY — e04's network in a Web Worker (drtty/deeprtty.js,
+// drtty/deeprtty-worker.js), the last 12 s every 4 s or slower, as fast as
+// this computer runs it; WIFILT's classic decoder (at the bit's centre or
+// averaging); IonoTTY's A (ML) and B (ATC + Bayes), OK2ZAW's
+// (ionotty/rtty-dec.js). The merge (rtty-merge.js, 2026-12-11, Dan) picks
+// from them for the operator, and the tape (rtty-tape.js) shows each
+// decoder's line with its share and the merged line under them. AUTOTUNE
+// and AFC keep the pair on the markers, which DeepRTTY needs; REV is its
+// polarity.
 //
 // Opened by a click on an RTTY spot (the DX cluster's speaker, a call over
 // the waterfall) or by RTTY in the waterfall's bar. It lives inside the
@@ -30,40 +33,38 @@ const RttyPal = (() => {
   const SHIFT = 170;
   const DEF = { open_on_spot: true, bandwidth: 400, autotune: true, afc: true, afc_max_hz: 60,
                 afc_rate: 60, reverse: false, usos: true, squelch_db: 0,
-                clean: false, sound: true, deep: true, classic: true, classic_read: 'centre' };
+                clean: false, sound: true, deep: true, classic: true, classic_read: 'centre', ml: true, bayes: true };
   const KEY = 'skrtty';
   const MIN_W = 360, MIN_H = 260;
   // its size when it opens (Dan, 2026-12-06: half the waterfall was too much):
   // the head, the scope and a few lines of text — bigger only by the hand
-  const FIT_W = 420, FIT_H = 300;
+  const FIT_W = 420, FIT_H = 300, FIT_H_LINES = 380;   // taller with each decoder's line (DEC)
   let setW = 0, setH = 0;                               // the size place() gave it
   const mem = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* private */ } };
 
   let el = null, open = false;
-  let decoder = null, decoder2 = null, dec2On = false, rxLog = null, scope = null, afc = null, autotune = null;
+  let decoder = null, decoder2 = null, dec2On = false, scope = null, afc = null, autotune = null;
+  let merge = null, tape = null, iono = { A: null, B: null }, drawT = 0;
   let effective = null, cfgSeen = '', rev = null;     // rev: REV pressed in this palette (null = the config's)
   let autoDone = false, lastAutoValues = null, flash = null, flashT = 0, stateT = 0;
   let deep = null, dworker = null, dError = '', deepMode = false;
-  // the tape's first line (DeepRTTY, else the classic decoder) as plain text,
-  // for the waterfall's palette over another tab
-  let tape = '';
-  const keep = (ch) => { if (ch !== '\r') tape = (tape + ch).slice(-1000); };
 
   // the config's [rtty_palette] (status.json) as the defaults, this browser's
   // own choices (the palette's ⚙, kept here) over them — Dan, 2026-11-27:
   // the palette's settings belong to the palette
-  // Two decoders, each switched on or off by itself (Dan, 2026-12-08: "dec2
-  // jde vypnout a dec1 ne … každý zvlášť, defaultně oba"): DeepRTTY and the
-  // classic one (WIFILT's, reading each bit at its centre or averaging with
-  // the character rhythm). One always stays on. A browser's choice of before
-  // (decoder = classic | deep) is read as DeepRTTY off or on.
+  // The decoders, each switched on or off by itself (Dan, 2026-12-08: "dec2
+  // jde vypnout a dec1 ne … každý zvlášť, defaultně oba"; IonoTTY's A and B
+  // since 2026-12-11): DeepRTTY, the classic one (WIFILT's, reading each bit
+  // at its centre or averaging with the character rhythm), A, B. One always
+  // stays on. A browser's choice of before (decoder = classic | deep) is
+  // read as DeepRTTY off or on.
   function cfg() {
     const s = typeof status !== 'undefined' && status && status.rtty_palette;
     const p = { ...(mem.prefs || {}) };
     if (p.decoder !== undefined && p.deep === undefined) p.deep = p.decoder === 'deep';
     const c = { ...DEF, ...(s || {}), ...p };
-    if (!c.deep && !c.classic) c.classic = true;
+    if (!c.deep && !c.classic && !c.ml && !c.bayes) c.classic = true;
     return c;
   }
   const clean = () => (typeof mem.clean === 'boolean' ? mem.clean : cfg().clean);
@@ -88,6 +89,14 @@ const RttyPal = (() => {
       d.setUsos(effective.usos);
       d.setToneOffset(TONE + (afc ? afc.offsetHz() : 0));
     }
+    // IonoTTY's A and B: on, off, the pair's place and polarity
+    for (const k of ['A', 'B']) {
+      const on = cfg()[k === 'A' ? 'ml' : 'bayes'];
+      if (on && !iono[k]) iono[k] = IonoRtty.create(k, { toneHz: TONE + (afc ? afc.offsetHz() : 0), reverse: effective.reverse,
+                                                          usos: effective.usos, origin: decoder.totalSamples });
+      else if (!on) iono[k] = null;
+      if (iono[k]) { iono[k].setReverse(effective.reverse); iono[k].setUsos(effective.usos); }
+    }
     // the averaging decoder that sat out starts clean, on the other one's
     // sample clock (the tape lines them up by it)
     const avgNow = classicDec() === decoder2;
@@ -99,30 +108,29 @@ const RttyPal = (() => {
       deepStop();
       if (deepMode && open) deepStart();
     }
-    rxLog.setDual(deepMode && !!classicDec());          // two columns while both decode
-    rxLog.setClean(effective.cleanText);
-    heads();
+    merge.setActive(inUse());
+    tape.setClean(effective.cleanText);
+    draw(true);
     pills();
     if (scope) scope.drawOverlay();
   }
-  // the tape's two columns by name, not WIFILT's DEC 1 / DEC 2 (Dan,
-  // 2026-12-08: "není jasné, který je který"): DeepRTTY's text and the
-  // classic decoder's, beside each other while both are on
-  function heads() {
-    const h = el && el.querySelectorAll('.rp-rx .rtty-tape-head span');
-    if (!h || h.length < 2) return;
-    const avg = cfg().classic_read === 'average';
-    const cl = [avg ? 'Classic · averaging' : 'Classic',
-      avg ? 'WIFILT\'s decoder averaging over the middle of each bit and holding the character rhythm — strongest in noise, static and beside another station'
-          : 'WIFILT\'s decoder: reads each bit at its centre, character by character as it comes'];
-    const dp = ['DeepRTTY', 'e04\'s neural decoder: reads the last 12 s at once, about 4 dB deeper — the end of the line may still change'];
-    for (const [i, [t, tip]] of [dp, cl].entries()) {
-      if (h[i].textContent !== t) { h[i].textContent = t; h[i].title = tip; }
-    }
+  // the decoders in use, by the merge's keys
+  const inUse = () => [deepMode && 'D', classicDec() && 'W', iono.A && 'A', iono.B && 'B'].filter(Boolean);
+  // the decoders' names on the tape
+  function decName(k) {
+    if (k === 'W') return cfg().classic_read === 'average' ? 'Classic · averaging' : 'Classic';
+    return RttyMerge.DEC[k].name;
+  }
+  // the merge re-voted and the tape redrawn, at most 4 times a second
+  function draw(now) {
+    if (!merge) return;
+    merge.update(decoder ? decoder.totalSamples : 0);
+    if (!now && drawT) return;
+    tape.render();
+    drawT = setTimeout(() => { drawT = 0; if (open) tape.render(); }, 250);
   }
   // the classic decoder in use (null: off) and its column: the second beside DeepRTTY, else the first
   const classicDec = () => (!decoder || !cfg().classic ? null : cfg().classic_read === 'average' ? decoder2 : decoder);
-  const classicStream = () => (deepMode ? 2 : 1);
 
   // ---- the audio, from the waterfall ------------------------------------------------
   function samples(f32) {
@@ -130,7 +138,12 @@ const RttyPal = (() => {
     decoder.pushSamples(f32);                          // always: AFC asks its squelch
     if (classicDec() === decoder2) decoder2.pushSamples(f32);
     if (deepMode && deep) deepPush(f32);
+    const at = decoder.totalSamples;
+    for (const k of ['A', 'B']) {
+      if (iono[k]) for (const c of iono[k].push(f32)) merge.push(k, c.ch, c.t, c.p, at);
+    }
     scope.ingest(f32);
+    draw(false);
   }
 
   // ---- DeepRTTY: the audio to 800 S/s IQ, windows to the worker, the merger --------
@@ -153,9 +166,9 @@ const RttyPal = (() => {
   }
   function deepChar(t) {
     const ch = deep.d.step(t.code);
-    // the tape's clock: audio samples (10 a IQ sample, the low-pass 60 late); a
-    // token sits on its character's end, the classic decoder on its start bit
-    if (ch) { rxLog.pushChar(ch, { stream: 1, t: deep.origin + Math.round(t.sample * 2.5) - 60 - 1320 }); keep(ch); }
+    // the merge's clock: audio samples (2.5 a model sample), the start bit's
+    // first one (RttyMerge.DEEP_T: where the token's spike sits)
+    if (ch) merge.push('D', ch, deep.origin + Math.round(t.sample * 2.5) - RttyMerge.DEEP_T, t.score, decoder.totalSamples);
   }
   function deepStop() {
     if (!deep) return;
@@ -189,8 +202,11 @@ const RttyPal = (() => {
     if (!deep || r.id !== deep.id) return;                  // a window of before a tuning
     deep.busy = false;
     deep.ms = r.ms;
+    // the merge waits for DeepRTTY's slowest character: its 12-s window and what one takes here
+    merge.setLag('D', Math.round((12 + deep.ms / 1000 + 0.5) * 8000));
     const start = 4 * deep.s + 48, T1 = (r.T + 1) >> 1;
     for (const t of deep.m.push(start, (r.T - 1) * 24, DeepRtty.tokens(r.lp, T1, start))) deepChar(t);
+    draw(false);
     state();
   }
 
@@ -210,6 +226,8 @@ const RttyPal = (() => {
   function tuned() {
     autoDone = false;
     if (deepMode && deep) { deepStop(); deepStart(); }   // another station: a new stream
+    for (const k of ['A', 'B']) if (iono[k]) iono[k] = null;
+    if (merge) { apply(); merge.resetStats(); }          // the shares since this tuning
     if (!afc) return;
     afc.reset();
     autotune.clear(RttyAfc.AUTOTUNE.holdoffMs);
@@ -291,7 +309,9 @@ const RttyPal = (() => {
   }
   function pills() {
     if (!el) return;
-    const c = el.querySelector('.rp-clean'), r = el.querySelector('.rp-rev');
+    const c = el.querySelector('.rp-clean'), r = el.querySelector('.rp-rev'), l = el.querySelector('.rp-lines');
+    l.classList.toggle('on', mem.lines !== false);
+    l.setAttribute('aria-pressed', String(mem.lines !== false));
     c.classList.toggle('on', effective.cleanText);
     c.setAttribute('aria-pressed', String(effective.cleanText));
     r.classList.toggle('on', effective.reverse);
@@ -331,7 +351,7 @@ const RttyPal = (() => {
     if (w && w.leftHalf) w.leftHalf();
     if (!r || !el) return;
     const pw = mem.hand ? mem.w : Math.min(FIT_W, Math.max(MIN_W, r.w));
-    const ph = mem.hand ? mem.h : Math.min(FIT_H, Math.max(MIN_H, r.h));
+    const ph = mem.hand ? mem.h : Math.min(mem.lines === false ? FIT_H : FIT_H_LINES, Math.max(MIN_H, r.h));
     Object.assign(mem, { x: r.x + Math.max(MIN_W, r.w) - pw, y: r.y, w: pw, h: ph });
     place();
     save();
@@ -366,7 +386,8 @@ const RttyPal = (() => {
         <span class="rp-zoom" role="group" aria-label="zoom" title="zoom the audio scope around the tone">
           <button type="button" data-zoom="100" class="on">100%</button><button type="button" data-zoom="200">200%</button></span>
         <button type="button" class="rp-pill rp-rev" aria-pressed="false" title="REV: mark and space swapped (this palette, until it closes)">REV</button>
-        <button type="button" class="rp-pill rp-clean" aria-pressed="false" title="CLEAN: each decoder's text in the order decoded, no time slots (kept in this browser). Off: the time-aligned tape">CLEAN</button>
+        <button type="button" class="rp-pill rp-lines" aria-pressed="true" title="each decoder's own line above the merge, with its share (kept in this browser). Off: the merged line alone">DEC</button>
+        <button type="button" class="rp-pill rp-clean" aria-pressed="false" title="CLEAN: the merged text alone as running text, the calls set apart (kept in this browser). Off: the time-aligned tape">CLEAN</button>
         <button type="button" class="rp-pill rp-auto">AUTOTUNE</button>
         <span class="rp-state"></span>
         <button type="button" class="rp-gear" title="the palette's settings (kept in this browser)" aria-label="settings">⚙</button>
@@ -382,8 +403,10 @@ const RttyPal = (() => {
         <label title="mark and space swapped, for every station"><input type="checkbox" data-p="reverse"> reverse</label>
         <label title="unshift on space: letters again after a space"><input type="checkbox" data-p="usos"> USOS</label>
         <label title="hear the audio while it decodes"><input type="checkbox" data-p="sound"> sound</label>
-        <label title="e04's neural decoder: reads the last 12 s in this browser, about 4 dB deeper (the first column)"><input type="checkbox" data-p="deep"> DeepRTTY</label>
-        <label title="WIFILT's decoder, character by character as it comes (the second column beside DeepRTTY)"><input type="checkbox" data-p="classic"> classic</label>
+        <label title="e04's neural decoder: reads the last 12 s in this browser, about 4 dB deeper (line D)"><input type="checkbox" data-p="deep"> DeepRTTY</label>
+        <label title="WIFILT's decoder, character by character as it comes (line C)"><input type="checkbox" data-p="classic"> classic</label>
+        <label title="IonoTTY's decoder A (OK2ZAW): each tone's likelihood with its own level and noise, soft character sync (line A)"><input type="checkbox" data-p="ml"> A · ML</label>
+        <label title="IonoTTY's decoder B (OK2ZAW): ATC, each bit averaged over the character's likely timings (line B)"><input type="checkbox" data-p="bayes"> B · Bayes</label>
         <label title="how the classic decoder reads a bit: at its centre, or averaging over its middle and holding the character rhythm (strongest in noise, static and beside another station)">classic reads <select data-p="classic_read"><option value="centre">at the bit's centre</option><option value="average">averaging</option></select></label>
         <button type="button" class="rp-pill rp-def" title="forget this browser's choices: IonoSpotter's settings again">defaults</button>
       </div>
@@ -400,18 +423,18 @@ const RttyPal = (() => {
     decoder2 = new RttyCodec.Decoder(RATE, { toneHz: TONE, reverse: c.reverse, squelchDb: c.squelchDb, usos: c.usos,
                                              bitDecision: 'integrate', dpll: true });
     dec2On = false;
-    rxLog = RttyRxLog.create({
-      el: el.querySelector('.rp-rx'), maxChars: 8000, floorRgb: RttyRxLog.floorRgbFrom(el),
-      dual: false, clean: c.cleanText, onToken: () => {},
-    });
-    // the classic decoder in use writes its column; the other one is silent
+    // the merge and its tape; a call the spotter has on the band (spotcalls.js) is a known one
+    const known = (call) => typeof SkCalls !== 'undefined' && SkCalls.has(call, 'RTTY');
+    merge = RttyMerge.create({ known });
+    tape = RttyTape.create({ el: el.querySelector('.rp-rx'), merge, name: decName, known });
+    tape.setLines(mem.lines !== false);
+    // the classic decoder in use feeds the merge; the other one is silent.
+    // Its certainty: how far apart its two tones stood (WIFILT's colour scale, 15 dB = sure)
     for (const d of [decoder, decoder2]) {
       d.onChar((ch, meta) => {
         if (classicDec() !== d) return;
-        rxLog.pushChar(ch, { ...meta, stream: classicStream() });
-        if (!deepMode) keep(ch);
+        merge.push('W', ch, meta.t - RttyMerge.CLASSIC_T, Math.min(1, Math.abs(meta.snrDb || 0) / 15), decoder.totalSamples);
       });
-      d.onEvent((e) => { if (e.type === 'shift' && classicDec() === d) rxLog.pushShift({ stream: classicStream(), t: e.t }); });
     }
     afc = RttyAfc.createTracker({
       settings: () => effective,
@@ -419,7 +442,10 @@ const RttyPal = (() => {
       window: () => ({ lowHz: scope.waterfall.lowHz, highHz: scope.waterfall.highHz }),
       markSpace: () => RttyScope.expectedMarkSpaceHz(effective),
       squelchOpen: () => decoder.squelchOpen,
-      onOffset: (off) => { decoder.setToneOffset(TONE + off); decoder2.setToneOffset(TONE + off); },
+      onOffset: (off) => {
+        decoder.setToneOffset(TONE + off); decoder2.setToneOffset(TONE + off);
+        for (const k of ['A', 'B']) if (iono[k]) iono[k].setTone(TONE + off);
+      },
       charDurationMs: RttyCodec.CHAR_DURATION_MS,
     });
     autotune = RttyAfc.createAutotune();
@@ -440,6 +466,7 @@ const RttyPal = (() => {
       if (b) zoom(Number(b.dataset.zoom));
     });
     el.querySelector('.rp-clean').addEventListener('click', () => { mem.clean = !clean(); save(); apply(); });
+    el.querySelector('.rp-lines').addEventListener('click', () => { mem.lines = mem.lines === false; save(); tape.setLines(mem.lines); pills(); draw(true); });
     el.querySelector('.rp-rev').addEventListener('click', () => { rev = !effective.reverse; apply(); });
     el.querySelector('.rp-auto').addEventListener('click', runAutotune);
     // ⚙: the palette's settings, this browser's
@@ -457,9 +484,9 @@ const RttyPal = (() => {
       mem.prefs = { ...(mem.prefs || {}), [i.dataset.p]: i.type === 'checkbox' ? i.checked
                     : i.dataset.p === 'classic_read' ? i.value : Number(i.value) };
       delete mem.prefs.decoder;                         // the choice of before: deep / classic say it now
-      // one decoder always stays on: switching the last one off turns the other on
-      if (i.dataset.p === 'deep' && !i.checked && !mem.prefs.classic) mem.prefs.classic = true;
-      if (i.dataset.p === 'classic' && !i.checked && mem.prefs.deep === false) mem.prefs.deep = true;
+      // one decoder always stays on: switching the last one off turns DeepRTTY (or the classic one) on
+      const c = cfg();
+      if (!c.deep && !c.classic && !c.ml && !c.bayes) mem.prefs[i.dataset.p === 'deep' ? 'classic' : 'deep'] = true;
       save();
       apply();
       fill();
@@ -477,26 +504,6 @@ const RttyPal = (() => {
       save();
     }).observe(el);
     addEventListener('resize', () => { if (open) { place(); scope.resize(); } });
-  }
-
-  // the call the spotter's extractor named (spotcalls.js) in another colour:
-  // the tape's words are WIFILT's .rtty-tok spans (one data-tok a word, also
-  // where a row wrapped it) — a class added to them, the tape untouched
-  // (web/rtty/VENDOR.md). Its rows follow the air's time, so a CQ cannot be
-  // moved to a line of its own here.
-  function markCalls() {
-    if (!el || typeof SkCalls === 'undefined') return;
-    const toks = el.querySelectorAll('.rp-rx .rtty-tok');
-    const words = new Map();
-    for (let i = Math.max(0, toks.length - 800); i < toks.length; i++) {
-      const t = toks[i], id = t.dataset.tok;
-      if (!words.has(id)) words.set(id, []);
-      words.get(id).push(t);
-    }
-    for (const spans of words.values()) {
-      const on = SkCalls.has(spans.map((x) => x.textContent).join(''), 'RTTY');
-      for (const x of spans) if (x.classList.contains('sk-call') !== on) x.classList.toggle('sk-call', on);
-    }
   }
 
   // ---- open / close -----------------------------------------------------------------------
@@ -519,7 +526,7 @@ const RttyPal = (() => {
       stateT = setInterval(() => {
         if (JSON.stringify(cfg()) !== cfgSeen) apply();   // Settings saved: the next status brings it
         state();
-        markCalls();
+        draw(true);                                     // the calls spotted meanwhile, the horizon
       }, 500);
     } else {
       scope.stop();
@@ -543,7 +550,8 @@ const RttyPal = (() => {
     markers: () => ({ mark: SHIFT / 2 + (afc ? afc.offsetHz() : 0), space: -SHIFT / 2 + (afc ? afc.offsetHz() : 0),
                       reverse: !!(effective && effective.reverse) }),
     samples, tuned,
-    clear: () => { if (rxLog) rxLog.clear(); tape = ''; },   // a new frequency: an empty window
-    tail: (n = 400) => (open ? { name: deepMode ? 'RTTY · DeepRTTY' : 'RTTY', text: tape.slice(-n) } : null),
+    clear: () => { if (merge) { merge.clear(); tape.clear(); draw(true); } },   // a new frequency: an empty window
+    tail: (n = 400) => (open && merge ? { name: merge.active().length > 1 ? 'RTTY · merge' : 'RTTY',
+                                          text: merge.text().replace(/ {2,}/g, ' ').slice(-n) } : null),
   };
 })();

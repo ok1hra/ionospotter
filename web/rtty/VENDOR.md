@@ -1,6 +1,6 @@
 # web/rtty — RTTY modules from WIFILT
 
-A copy (not a submodule) of five browser modules of WIFILT's RTTY-ICOM,
+A copy (not a submodule) of four browser modules of WIFILT's RTTY-ICOM,
 used unchanged by the waterfall's RTTY palette (`web/rtty-palette.js`):
 
 | file           | what                                                      |
@@ -9,7 +9,6 @@ used unchanged by the waterfall's RTTY palette (`web/rtty-palette.js`):
 | rtty-afc.js    | AFC tracker and AUTOTUNE (mark/space pair finder)          |
 | spectrum.js    | the audio FFT and its small waterfall                      |
 | rtty-scope.js  | live spectrum + waterfall + the mark/space markers         |
-| rtty-rxlog.js  | the two-column RX tape                                     |
 
 - Upstream: https://github.com/ok1hra/wifilt, `data/`
 - Pinned commit: fd86b55057e44d2f650f163995517ee9e97e21cf (2026-11-17)
@@ -18,3 +17,7 @@ used unchanged by the waterfall's RTTY palette (`web/rtty-palette.js`):
 Do not edit these files here: a fix goes to WIFILT first and is copied back
 (same policy as `vendor/wdsp`). What is IonoSpotter's own — the audio
 source, tuning, settings — lives in `web/rtty-palette.js`.
+
+WIFILT's two-column tape (`rtty-rxlog.js`) left on 2026-12-11: the palette
+runs four decoders and a merge, and lays them out on a tape of its own
+(`web/rtty-tape.js`, `web/rtty-merge.js`).

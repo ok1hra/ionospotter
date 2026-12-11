@@ -23,6 +23,9 @@
     <file>rx-dsp.js</file>
     <file>rx-worklet.js</file>
     <file>rtty-palette.js</file>
+    <file>rtty-merge.js</file>
+    <file>rtty-tape.js</file>
+    <file>ionotty/rtty-dec.js</file>
     <file>cw-palette.js</file>
     <file>spotcalls.js</file>
     <file>neteq/neteq.js</file>
@@ -51,7 +54,6 @@
     <file>rtty/rtty-afc.js</file>
     <file>rtty/spectrum.js</file>
     <file>rtty/rtty-scope.js</file>
-    <file>rtty/rtty-rxlog.js</file>
     <file compressed="true">map/map50.js</file>
     <file compressed="true">map/dxcc_prefix_aliases.js</file>
     <file compressed="true">map/states.js</file>

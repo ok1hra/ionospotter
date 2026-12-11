@@ -607,10 +607,38 @@ here; what was done and why is in git.
   `web/spotcalls.js` (`SkCalls`) — /api/spots of 30 min by mode, every
   10 s only while a CW/RTTY/JTTY palette is open; a word that is a spotted
   call of that mode gets `.sk-call` (the call colour, bold): CW in
-  cw-palette.js (`wordEnd`/`remark`), RTTY and JTTY as a class on WIFILT's
-  `.rtty-tok`/`.jtty-tok` spans (the vendored files untouched). CW: a CQ not
-  in a CQ run opens its own line; RTTY's tape is time-aligned — no forced
-  line (it would need a change in WIFILT's rtty-rxlog.js first).
+  cw-palette.js (`wordEnd`/`remark`), RTTY on the merged line's call box
+  (`rt-call sk-call`, rtty-tape.js), JTTY as a class on WIFILT's
+  `.jtty-tok` spans (the vendored files untouched). CW: a CQ not in a CQ
+  run opens its own line; RTTY's tape is time-aligned — no forced line.
+- **The RTTY palette's merge** (2026-12-11, Dan: "automatický merge pod
+  RTTY dekodéry … zvýraznění a oddělení značek … za každý řádek %"):
+  four decoders on the palette's audio — D DeepRTTY, C WIFILT's classic,
+  A and B = IonoTTY's (Jan OK2ZAW, GPL-3.0-or-later, c5d6a1c; a JS port
+  of core/rtty_dec.c + front.c, itself a port of our decode_rtty.c —
+  `web/ionotty/rtty-dec.js`, byte-identical characters and confidence
+  with the C build, VENDOR.md) — each a switch in ⚙ (one stays on);
+  `web/rtty-merge.js` (`RttyMerge`) puts their characters into slots on
+  one clock (the audio sample; DeepRTTY's −756, the classic's −100 —
+  `DEEP_T`/`CLASSIC_T`, measured), votes each slot by calibrated
+  log-likelihoods (per decoder: accuracy by certainty, by its neighbours'
+  certainty, its silence — counted only where it has delivered), the
+  classical three as one witness (max + BETA 0.45 × the rest, × GAMMA
+  0.35), a known call (SkCalls, or the merged text twice) taken whole
+  from one decoder, final once the slowest decoder passed (each one's
+  measured lag, 60 s window; DeepRTTY's floor from its compute time,
+  `setLag`); `web/rtty-tape.js` (`RttyTape`) — a block a stretch of air,
+  a line a decoder with its share (% of the merged characters it had the
+  same; "…" not reached yet), amber where not taken, Σ the merge
+  (provisional grey, calls boxed), head Σ since tuning + "· only"; DEC
+  hides the decoders' lines, CLEAN = running text. WIFILT's rtty-rxlog.js
+  left. Measured on synthetic RTTY (42 runs, AWGN, flat and selective
+  fading; `tests/rtty-synth.js`, `tests/rtty-merge-run.js`): merged
+  CER 18.2 % = DeepRTTY 18.2 % (classic 46.5, A 48.6, B 48.8; without
+  Deep merged 44.0 %) — DeepRTTY reads all the others do, the merge gains
+  speed and a reading while Deep is off; on air not measured yet. Gate
+  `rtty-merge` (node): A/B vs the C build (tests/rtty-merge/ionotty-c.txt),
+  the vote on made-up characters, audio (merged ≤ best + 2 characters).
 - **JTTY in the browser** (0.14.0, 2026-12-08, Dan): the JTTY palette's
   pill HERE (default, localStorage `skjtty` src) | STATION (/api/jtty as
   before). HERE = WIFILT's JS port of the same WSJT-X receiver
@@ -835,9 +863,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 70 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 90 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další

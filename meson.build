@@ -386,6 +386,16 @@ if node_prog.found()
     args : [files('tests/rtty-palette-net.js'), files('web/drtty/deeprtty.js'),
             files('weights/deeprtty.bin'), meson.current_source_dir() / 'tests' / 'drtty'],
     timeout : 600)
+  # The RTTY palette's merge (web/rtty-merge.js) and IonoTTY's decoders A
+  # and B in JavaScript (web/ionotty/rtty-dec.js): A and B against the C
+  # build's characters (tests/rtty-merge/ionotty-c.txt), the vote on made-up
+  # characters, and all four decoders + the merge on synthetic audio — the
+  # merged text no worse than the best single decoder's (2 characters).
+  test('rtty-merge', node_prog,
+    args : [files('tests/rtty-merge.js'), meson.current_source_dir() / 'web',
+            files('weights/deeprtty.bin'), meson.current_source_dir() / 'tests' / 'rtty-merge'],
+    workdir : meson.current_source_dir() / 'tests',
+    timeout : 600)
   # The waterfall's audio through WebRTC's NetEq in JavaScript (web/neteq/):
   # drift, stalls, gaps, the tone across stretches, and its DSP parts
   # bit-exact with upstream's C++ (tools/neteq-ref/compare.sh).
