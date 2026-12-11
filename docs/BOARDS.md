@@ -164,9 +164,13 @@ board (fventuri's commit message). His Protocol 2 start.sh touches
 bitstream while it exists. IonoSpotter on the TRX-duo honours it: no
 install, no switch of bitstream while it is there — the manager is told to
 power-cycle the board, never a remote reboot (REDPITAYA.md "The hardware
-watchdog", 2026-12-08). IonoSpotter's own ring writes through HP0 (Pavel's
-`axis_ram_writer`, `SK_RING 0x1E000000`); the agent still stops the DMA
-before any reload.
+watchdog", 2026-12-08). **IonoSpotter's own bitstream writes its ring
+through the ACP too** (`skr_ram_writer` → `ps_0/S_AXI_ACP`, the ring at
+`0x1E000000`) — the very case of fventuri's warning. On the 122-16 a reload
+after it has never hung (installs switch bitstreams), but on the TRX-duo's
+kernel it is not known: the agent stops the DMA (control word 0, `dma_n`
+low, the writer drained) before any reload, and the first switch of
+bitstreams on the TRX-duo is made with someone at the board.
 
 ## 125 MHz to exact rates
 
