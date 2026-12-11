@@ -477,6 +477,26 @@ v2i passes when all hold, pooled over the set (sum.py's ALL line):
 Reported, not judged: the latency (Dan: not critical), recall and errors per kind. A failure is written
 here as it stands; a fix after it is a new candidate, judged on a new locked set.
 
+**Result (run once, 2026-12-11): v2i fails criterion 1, passes 2–4.**
+
+| test set, 264 runner segments | units | held | bust | recall | lat s (median) |
+|---|---|---|---|---|---|
+| balanced | 179 | 3.4 % (6; ≤ 6.5) | 2.8 % (5; ≤ 5.8) | 64.0 | 94.6 |
+| v2i | 188 | 1.6 % (3; ≤ 4.1) | 1.6 % (3; ≤ 4.1) | 70.1 | 111.3 |
+
+1. held 1.6 %, bust 1.6 % — over 1.0 %, the upper bounds 4.1 % over 2.0 %: **failed**. The criterion
+   could not be met with an error at all: 188 units give an upper bound of 1.6 % with none and 2.9 % with
+   one — the set is too small for a 2 % bound; that was not worked out before (it should have been).
+2. held 3 vs 6, bust 3 vs 5: passed.
+3. recall 70.1 vs 64.0, McNemar +21 −5, p < 0.01 in v2i's favour: passed.
+4. per kind held + bust: contest 5 vs 9, CWT 1 vs 2, the rest 0 vs 0: passed.
+
+v2i's six errors: three busts balanced makes too — T6A for EU6A (SCP, 2 reads), PA3NQ for PA3C (non-SCP,
+4 reads), EW8CWT for EW8K (the CWT's name glued to the call, non-SCP, 4 reads) — and three callers
+spotted as runners (DL1ALX, R9AE, VE4MA: SCP, 2 reads each; R9AE balanced spots too). Per kind
+contest recall 75.8 vs 72.7, CWT 75.0 vs 50.0, ragchew, skip, flutter the same; split 0 units on both (no
+caller spotted where the DX is not heard).
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
