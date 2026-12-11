@@ -37,11 +37,11 @@ typedef struct {
   /* the call evidence */
   double rho, prior_nonscp, prior_invalid, tau, cons, kws;
   double prior_nonscp_q;               /* v2: a non-SCP call's prior on a quiet band (0 = prior_nonscp everywhere) */
-  int    part_track;                   /* v2: a call inside a longer one read on its track lately is a part of it (0 = off; 2 read as often, 3 + SCP; 4 = 2 for an SCP call, any read for another) */
+  int    part_track;                   /* v2: a call inside a longer one read on its track lately is a part of it (0 = off; 2 read as often, 3 + SCP; 4 = 2 for an SCP call, any read for another; 5 + an SCP call read twice; 6 not "<call>K"/"KN", the longer read twice; 7 + a non-SCP piece of an SCP call read here in 900 s) */
   double scp_pmin;                     /* v2: an SCP call its own group gives under scp_pmin is not spotted (0 = off) */
   double scp_rival;                    /* v2: an SCP call whose group's best is another SCP call at p ≥ scp_rival is held (0 = off) */
   int    torn_tail;                    /* v2: a call followed by a short piece that makes another SCP call with it ("EA5T XH" → EA5GXH) is a piece (0 = off) */
-  int    glue_rules;                   /* v2 bits: 1 a non-SCP "<call>EST"/"<call>TEST", 2 a non-SCP call with a letter-digit pair twice ("KA3KA3E"), 4 a call + "K" whose stem is read here as often (any call), 8 a non-SCP call + CWT/SST/MST/TEST while a call starting with the rest is read here as often */
+  int    glue_rules;                   /* v2 bits: 1 a non-SCP "<call>EST"/"<call>TEST", 2 a non-SCP call with a letter-digit pair twice ("KA3KA3E"), 4 a call + "K" whose stem is read here as often (any call), 8 a non-SCP call + CWT/SST/MST/TEST while a call starting with the rest is read here as often, 16 also "WT" after the call or the call less one character */
   double cut_df, cut_dl;               /* a word cut at a jump in offset (Hz), level (dB) */
   int    max_occ, near_n, join_short;
   int    turn_own;                     /* 1: a word closes its own track's turn only (others by the clock) */
@@ -1963,9 +1963,13 @@ static void close_turn(SkimCallev *x, Track *t) {
       static const char *const TAILS[] = { "CWT", "SST", "MST", "TEST", NULL };
       const size_t L = strlen(call);
       gboolean glued = FALSE;
-      for (int k = 0; TAILS[k] && !glued; k++) {
-        const size_t tl = strlen(TAILS[k]);
-        if (L < tl + 2 || strcmp(call + L - tl, TAILS[k]) != 0) { continue; }
+      for (int k = 0; k < 6 && !glued; k++) {
+        /* 16: also "DF3XP CWT" read as DF3XRWT — the word's first letter run into the call's last:
+         * "WT" after the call less one character */
+        const char *tail = k < 4 ? TAILS[k] : "WT";
+        if (k >= 4 && !(K->glue_rules & 16)) { break; }
+        const size_t tl = strlen(tail) + (k == 5 ? 1 : 0);
+        if (L < tl + (k < 4 ? 2 : 3) || strcmp(call + L - strlen(tail), tail) != 0) { continue; }
         const size_t sl = L - tl;
         GHashTableIter it;
         gpointer hk, hv;
@@ -1988,6 +1992,9 @@ static void close_turn(SkimCallev *x, Track *t) {
         const size_t lc = strlen(call);   /* 6: "<call>K", "<call>KN" is the call and its K */
         if (K->part_track >= 6 && strncmp(hk, call, lc) == 0 &&
             (strcmp((const char *)hk + lc, "K") == 0 || strcmp((const char *)hk + lc, "KN") == 0)) { continue; }
+        /* 7: a non-SCP piece of an SCP call read on this track in 900 s ("W3I", "C8WC" of W3IK, AC8WC) */
+        if (K->part_track >= 7 && strlen(hk) > lc && strstr(hk, call) && !skim_callsign_dict_has(call) &&
+            skim_callsign_dict_has(hk) && count_within(hi->rtimes, now, 900.0) > 0) { part = TRUE; break; }
         part = strlen(hk) > strlen(call) && strstr(hk, call) && skim_callsign_is_valid(hk) &&
                count_within(hi->rtimes, now, K->caller_window) > 0 &&
                (K->part_track == 1 || (K->part_track >= 4 && !skim_callsign_dict_has(call)) ||
