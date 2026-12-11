@@ -999,6 +999,7 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
       if (g_ascii_strcasecmp(e, "current") == 0) { on = FALSE; }
       else if (skim_callev_preset_parse(e, &pre)) { on = TRUE; }
     }
+    if (pre == SKIM_CALLEV_LEARNED) { pre = SKIM_CALLEV_BALANCED; }   /* the GBDT is CW's */
     if (on) {
       p->ev = skim_callev_new_rtty(pre, ev_spot, p);
       p->ev_name = skim_callev_preset_name(pre);

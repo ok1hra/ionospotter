@@ -96,6 +96,12 @@ typedef struct {
   int    qso;                          /* bits: QSO_* (0 = off)              */
   double q_lo, q_hi, q_win, tau_q;
   int    q_turns;
+  /* the learned decision layer (2026-12-11, Dan; tools/pileup-sim/nn/): the
+   * rules run as ever — their state is what the model was trained on — but
+   * their spots stay inside; a decision's hypothesis rows go through the
+   * GBDT (callev_gbdt_tables.h) and the first one at P ≥ learned is spotted,
+   * once a call within 150 Hz and respot s (0 = off: the rules spot) */
+  double learned;
   /* the mode: CW v4's words or DeepRTTY's */
   gboolean rtty;
   const double *pcal;                  /* the calibration's weights          */
@@ -137,7 +143,7 @@ static const double PCAL_W_RTTY[6] = {
   1.6638169370067024, 0.41311032957922056, 0.6881439010596779,
 };
 
-static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict" };
+static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict", "learned" };
 
 const char *skim_callev_preset_name(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_NAME[p] : "balanced";
@@ -174,6 +180,29 @@ static Knobs preset_knobs(SkimCallevPreset p) {
   switch (p) {
   case SKIM_CALLEV_FAST:   k.dom = 3; k.dom_ratio = 3.0; k.scp_tau = 0.85; break;   /* q13 */
   case SKIM_CALLEV_STRICT: k.dom = 3; k.dom_ratio = 3.0; k.scp_tau = 0.95; break;   /* q10 */
+  case SKIM_CALLEV_LEARNED: {          /* extractor v2's knobs (variants.txt v2g) + the GBDT */
+    k.dom = 2; k.dom_ratio = 2.0; k.scp_tau = 0.90;
+    k.over_link = 20;
+    k.over_any = 1;
+    k.more_markers = 2;
+    k.busy_s = 60;
+    k.role_lr = 3;
+    k.role_thr = 2;
+    k.role_veto = 0.75;
+    k.prior_nonscp_q = -1.5;
+    k.part_track = 5;
+    k.torn_tail = 1;
+    k.glue_rules = 7;
+    k.qsy_s = 180;
+    k.qsy_df = 500;
+    k.qsy_mode = 2;
+    k.morse_scp = 3;
+    k.morse_n = 3;
+    static const double RW[ROLE_NF + 1] = { -4.0529, 3.7590, -1.1457, 1.3046, -0.1245, -1.5480, -0.6619, -0.0788, -0.4370, 1.0706, -0.4978, -1.9830, 0.1588, -0.2437, 1.2704 };
+    memcpy(k.role_w, RW, sizeof RW);
+    k.learned = 0.97;                  /* CQWW + hra3 datalog: day+bust as v2g, more calls */
+    break;
+  }
   default:                 k.dom = 2; k.dom_ratio = 2.0; k.scp_tau = 0.90; break;   /* q12 */
   }
   return k;
@@ -187,7 +216,7 @@ static Knobs preset_knobs(SkimCallevPreset p) {
  * went out as busts). JARTS 40 m, 6 dev band-hours against RBN (docs/
  * EXTRACTOR.md, RTTY). */
 static Knobs preset_knobs_rtty(SkimCallevPreset p) {
-  Knobs k = preset_knobs(p);
+  Knobs k = preset_knobs(p == SKIM_CALLEV_LEARNED ? SKIM_CALLEV_BALANCED : p);   /* a CW model */
   k.rtty = TRUE;
   k.pcal = PCAL_W_RTTY;
   k.cq_glue = 0;                       /* CW's off-contest changes: not RTTY's */
@@ -1042,6 +1071,11 @@ typedef struct {
   GPtrArray  *groups;                  /* Group*                             */
 } Track;
 
+typedef struct {                       /* a spot of the learned layer        */
+  char   call[SKIM_CALLEV_MAXCH + 1];
+  double t, hz;                        /* as its hypothesis line reads them  */
+} NnSent;
+
 struct _SkimCallev {
   Knobs  K;
   double pcal_own[6];                  /* skim_callev_set_knob's pcalN       */
@@ -1055,6 +1089,7 @@ struct _SkimCallev {
   double last_te, last_prune;
   GArray *spots;                       /* double: the band's spots' times (qso) */
   double first_te;                     /* the first word's (NAN: none yet)   */
+  GArray *nn_sent;                     /* NnSent: the learned layer's spots of late */
 };
 
 static void voice_free(gpointer p) {
@@ -1255,7 +1290,7 @@ static void spot_out(SkimCallev *x, Track *t, const char *key, const char *call,
     if (d) { g_array_remove_range(x->spots, 0, d); }
     g_array_append_val(x->spots, now);
   }
-  if (x->fn) { x->fn(&s, x->user); }
+  if (x->fn && !(x->K.learned > 0)) { x->fn(&s, x->user); }   /* learned: the model spots */
 }
 
 /* How quiet the band is: 1 at q_lo spots or fewer in the last q_win s, 0 at
@@ -1458,7 +1493,7 @@ static guint cnt_within(const CallInfo *c, const GArray *a, double now, double w
   return c ? count_within(a, now, win) : 0;
 }
 
-static void hyp_row(SkimCallev *x, Track *t, CallInfo *ki, const char *key, const char *cand,
+static void hyp_row(GString *o, SkimCallev *x, Track *t, CallInfo *ki, const char *key, const char *cand,
                     double now, double t_end, double qf, const Voice *runner, guint rbest, const Voice *tv) {
   const Knobs *K = &x->K;
   Group *g = ki->tgroup;
@@ -1556,42 +1591,143 @@ static void hyp_row(SkimCallev *x, Track *t, CallInfo *ki, const char *key, cons
     ot_spot += oi->spotted >= 0 && now - oi->spotted < K->respot;
     ot_df = MIN(ot_df, fabs(o->f - t->f));
   }
-  fprintf(hyp_fp, "%.3f\t%.1f\t%.1f\t%s\t%s", now, t->f, kv ? kv->f : tv->f, key, cand);
-  for (int j = 0; j < ROLE_NF; j++) { fprintf(hyp_fp, "\t%.5g", rf[j]); }
-  fprintf(hyp_fp, "\t%u\t%u\t%d\t%u\t%d\t%d\t%.1f\t%u\t%u\t%.4g\t%d\t%u\t%u",
+  g_string_append_printf(o, "%.3f\t%.1f\t%.1f\t%s\t%s", now, t->f, kv ? kv->f : tv->f, key, cand);
+  for (int j = 0; j < ROLE_NF; j++) { g_string_append_printf(o, "\t%.5g", rf[j]); }
+  g_string_append_printf(o, "\t%u\t%u\t%d\t%u\t%d\t%d\t%.1f\t%u\t%u\t%.4g\t%d\t%u\t%u",
           nown, ncal, ki->reads, turns_within(ki->rtimes, now, K->caller_window), ki->handoff, ki->torn,
           ki->spotted >= 0 ? now - ki->spotted : -1.0, t->voices->len, ncalls, qf,
           runner && kv == runner, rvoice, rbest);
-  fprintf(hyp_fp, "\t%d\t%d\t%d\t%.1f",
+  g_string_append_printf(o, "\t%d\t%d\t%d\t%.1f",
           (int)nown < K->own_need || nown < K->own_ratio * ncal, busy, dom,
           nown ? MIN(omax - omin, 600.0) : 0.0);
-  fprintf(hyp_fp, "\t%d\t%d\t%d\t%d\t%zu\t%d", strcmp(cand, key) == 0, g && strcmp(cand, g->best) == 0,
+  g_string_append_printf(o, "\t%d\t%d\t%d\t%d\t%zu\t%d", strcmp(cand, key) == 0, g && strcmp(cand, g->best) == 0,
           scp, valid, L, ingrp);
-  for (int j = 0; j < CAL_NF; j++) { fprintf(hyp_fp, "\t%.5g", cf[j]); }
-  fprintf(hyp_fp, "\t%.5g\t%.5g\t%d\t%.5g\t%.4g\t%u", gp, gpc, g ? g->reads : 0, g ? g->p : 0.0,
+  for (int j = 0; j < CAL_NF; j++) { g_string_append_printf(o, "\t%.5g", cf[j]); }
+  g_string_append_printf(o, "\t%.5g\t%.5g\t%d\t%.5g\t%.4g\t%u", gp, gpc, g ? g->reads : 0, g ? g->p : 0.0,
           g ? g->margin : 0.0, g ? g->hyps->len : 0);
-  fprintf(hyp_fp, "\t%d\t%u\t%u\t%u\t%.1f\t%d", ci ? ci->reads : 0,
+  g_string_append_printf(o, "\t%d\t%u\t%u\t%u\t%.1f\t%d", ci ? ci->reads : 0,
           cnt_within(ci, ci ? ci->own : NULL, now, K->caller_window),
           cnt_within(ci, ci ? ci->caller : NULL, now, K->caller_window),
           cnt_within(ci, ci ? ci->ment : NULL, now, K->caller_window),
           ci && ci->spotted >= 0 ? now - ci->spotted : -1.0, ci ? ci->superseded : 0);
-  fprintf(hyp_fp, "\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.4g\t%d", part_n, part_scp, sub_n, near_n, near_m,
+  g_string_append_printf(o, "\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.4g\t%d", part_n, part_scp, sub_n, near_n, near_m,
           morse_ns, glue1, glue2, glue_k, strncmp(cand, "DE", 2) == 0);
-  fprintf(hyp_fp, "\t%d\t%d\t%.1f\n", ot_own, ot_spot, ot_df);
+  g_string_append_printf(o, "\t%d\t%d\t%.1f\n", ot_own, ot_spot, ot_df);
+}
+
+/* the GBDT's P of one hypothesis line: its fields read back from the text
+ * (strtod → float → double, as numpy's float32 into LightGBM), its trees
+ * summed in order, the sigmoid — the Python model's P bit for bit */
+#include "callev_gbdt_tables.h"
+
+static double gbdt_p(const char *line, double *t, double *vf) {
+  double fld[96];
+  guint nf = 0;
+  const char *q = line;
+  while (nf < G_N_ELEMENTS(fld)) {
+    char *end = NULL;
+    fld[nf++] = g_ascii_strtod(q, &end);
+    q = strchr(end ? end : q, '\t');
+    if (!q) { break; }
+    q++;
+  }
+  *t = fld[0];
+  *vf = fld[2];
+  double v[GBDT_NF];
+  for (int i = 0; i < GBDT_NF; i++) {
+    const double d = GBDT_FIELD[i] < nf ? fld[GBDT_FIELD[i]] : 0.0;
+    v[i] = isnan(d) ? 0.0 : (double)(float)d;          /* missing type None: NaN is 0 */
+  }
+  double raw = 0;
+  for (int k = 0; k < GBDT_NT; k++) {
+    int leaf = 0;
+    if (GBDT_N0[k + 1] > GBDT_N0[k]) {
+      const GbdtNode *nd = GBDT_NODE + GBDT_N0[k];
+      int i = 0;
+      for (;;) {
+        const int c = v[nd[i].f] <= nd[i].th ? nd[i].l : nd[i].r;
+        if (c < 0) { leaf = ~c; break; }
+        i = c;
+      }
+    }
+    raw += GBDT_LEAF[GBDT_L0[k] + leaf];
+  }
+  return 1.0 / (1.0 + exp(-raw));
+}
+
+/* the learned layer's decision: the best of its rows (the read call's,
+ * then its group's best — a later one only when strictly better), spotted
+ * at P ≥ learned unless the same call went out within 150 Hz and respot s
+ * (g0.py decide) */
+static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const cand[2], GString *const row[2],
+                      double now, const Piece *lastp, Voice *v) {
+  double bp = -1, bt = 0, bvf = 0;
+  int bi = -1;
+  for (int r = 0; r < 2; r++) {
+    if (!cand[r]) { continue; }
+    double tt, vf;
+    const double p = gbdt_p(row[r]->str, &tt, &vf);
+    if (p > bp) { bp = p; bi = r; bt = tt; bvf = vf; }
+  }
+  if (bi < 0 || bp < x->K.learned) { return; }
+  /* decisions come in the tracks' order, not quite the clock's (a turn
+   * closed late): the list forgets a spot an hour past the respot window */
+  guint d = 0;
+  while (d < x->nn_sent->len && bt - g_array_index(x->nn_sent, NnSent, d).t >= x->K.respot + 3600.0) { d++; }
+  if (d) { g_array_remove_range(x->nn_sent, 0, d); }
+  for (guint i = 0; i < x->nn_sent->len; i++) {
+    const NnSent *e = &g_array_index(x->nn_sent, NnSent, i);
+    if (strcmp(e->call, cand[bi]) == 0 && fabs(bvf - e->hz) <= 150.0 && bt - e->t < x->K.respot) { return; }
+  }
+  NnSent e;
+  g_strlcpy(e.call, cand[bi], sizeof e.call);
+  e.t = bt;
+  e.hz = bvf;
+  g_array_append_val(x->nn_sent, e);
+  SkimCallevSpot s;
+  memset(&s, 0, sizeof s);
+  const Voice *kv = ki->voice_of >= 0 ? voice_by_id(t, ki->voice_of) : NULL;
+  const SkimCallevWord *w = lastp->w->w;
+  s.t = now;
+  s.t0 = w->t0;
+  s.t1 = w->t1;
+  s.hz = kv ? kv->f : v->f;
+  g_strlcpy(s.call, cand[bi], sizeof s.call);
+  s.snr_db = isfinite(w->wsnr) ? w->wsnr
+           : isfinite(lastp->lvl) && isfinite(w->flo) ? lastp->lvl - w->flo : 0.0;
+  s.wpm = isfinite(w->dit) && w->dit > 0 ? rint(1200.0 / w->dit) : 0.0;
+  s.p = NAN;
+  if (group_conf(&x->K, ki->tgroup, s.call, &s.p, &s.pcal)) { s.reads = (guint)ki->tgroup->reads; }
+  s.pcal = bp;                         /* the model's P that it is right */
+  if (x->fn) { x->fn(&s, x->user); }
+}
+
+double skim_callev_gbdt_p(const char *line) {
+  double t, vf;
+  return gbdt_p(line, &t, &vf);
 }
 
 static void hyp_dump(SkimCallev *x, Track *t, CallInfo *ki, const char *key, double now, double t_end,
-                     double qf, const Voice *runner, guint rbest, const Voice *tv) {
+                     double qf, const Voice *runner, guint rbest, Voice *tv, const Piece *lastp) {
   if (hyp_on < 0) {
     const char *p = g_getenv("SKIM_CALLEV_HYP");
     hyp_fp = p && *p ? fopen(p, "w") : NULL;
     hyp_on = hyp_fp != NULL;
     if (hyp_fp) { fputs("#", hyp_fp); fputs(HYP_COLS, hyp_fp); }
   }
-  if (!hyp_on) { return; }
-  hyp_row(x, t, ki, key, key, now, t_end, qf, runner, rbest, tv);
+  const gboolean nn = x->K.learned > 0;
+  if (!hyp_on && !nn) { return; }
   const Group *g = ki->tgroup;
-  if (g && g->best[0] && strcmp(g->best, key) != 0) { hyp_row(x, t, ki, key, g->best, now, t_end, qf, runner, rbest, tv); }
+  const char *cand[2] = { key, g && g->best[0] && strcmp(g->best, key) != 0 ? g->best : NULL };
+  GString *row[2] = { g_string_sized_new(512), g_string_sized_new(512) };
+  for (int r = 0; r < 2; r++) {
+    if (!cand[r]) { continue; }
+    hyp_row(row[r], x, t, ki, key, cand[r], now, t_end, qf, runner, rbest, tv);
+    if (hyp_on) { fputs(row[r]->str, hyp_fp); }
+  }
+  if (nn) { nn_decide(x, t, ki, cand, row, now, lastp, tv); }
+  g_string_free(row[0], TRUE);
+  g_string_free(row[1], TRUE);
 }
 
 void skim_callev_hyp_close(void) {
@@ -1896,7 +2032,7 @@ static void close_turn(SkimCallev *x, Track *t) {
         break;
       }
     }
-    hyp_dump(x, t, ki, key, now, t_end, qf, runner, rbest, v);
+    hyp_dump(x, t, ki, key, now, t_end, qf, runner, rbest, v, lastp);
     guint nown = 0, ncal = 0;
     double omin = INFINITY, omax = -INFINITY;
     for (guint j = 0; j < ki->own->len; j++) {
@@ -2185,6 +2321,7 @@ static SkimCallev *callev_new(Knobs K, SkimCallevSpotFn fn, gpointer user) {
   x->recent = g_ptr_array_new_with_free_func((GDestroyNotify)word_unref);
   x->spots = g_array_new(FALSE, FALSE, sizeof(double));
   x->first_te = NAN;
+  x->nn_sent = g_array_new(FALSE, FALSE, sizeof(NnSent));
   return x;
 }
 
@@ -2205,7 +2342,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n) D(learned)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */
@@ -2234,6 +2371,7 @@ void skim_callev_free(SkimCallev *x) {
   g_ptr_array_unref(x->tracks);
   g_ptr_array_unref(x->recent);
   g_array_unref(x->spots);
+  g_array_unref(x->nn_sent);
   g_free(x);
 }
 

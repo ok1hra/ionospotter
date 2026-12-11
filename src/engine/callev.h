@@ -78,10 +78,13 @@ typedef enum {
   SKIM_CALLEV_FAST = 0,                /* a call read once: P ≥ 0.85         */
   SKIM_CALLEV_BALANCED,                /* P ≥ 0.90, dominance 2× (default)   */
   SKIM_CALLEV_STRICT,                  /* P ≥ 0.95                           */
+  SKIM_CALLEV_LEARNED,                 /* extractor v2's rules inside, a GBDT
+                                        * decides (tools/pileup-sim/nn/; CW
+                                        * only — RTTY takes balanced)        */
   SKIM_CALLEV_N_PRESETS
 } SkimCallevPreset;
 
-/* "fast" / "balanced" / "strict" (the config's names) */
+/* "fast" / "balanced" / "strict" / "learned" (the config's names) */
 const char *skim_callev_preset_name(SkimCallevPreset p);
 gboolean    skim_callev_preset_parse(const char *s, SkimCallevPreset *out);
 
@@ -129,6 +132,9 @@ void        skim_callev_free(SkimCallev *x);
  * weights), before the first word: the replay tool's tuning. FALSE = no
  * such knob. */
 gboolean    skim_callev_set_knob(SkimCallev *x, const char *name, double v);
+/* The learned layer's P of one hypothesis line (SKIM_CALLEV_HYP's format,
+ * without its newline or with it) — for the gate. */
+double      skim_callev_gbdt_p(const char *line);
 
 /* Also the callers (SkimCallevSpot.caller), each call once a respot window:
  * one MASTER.SCP knows or read twice. Off by default — the owners' spots

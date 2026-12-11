@@ -439,6 +439,7 @@ gboolean skim_hd_config_call_pass(const SkimHdConfig *cfg, const char *call) {
 static gboolean ev_preset_of(const char *s, SkimCallevPreset *out) {
   static const struct { const char *name; SkimCallevPreset p; } T[] = {
     { "fast", SKIM_CALLEV_FAST }, { "balanced", SKIM_CALLEV_BALANCED }, { "strict", SKIM_CALLEV_STRICT },
+    { "learned", SKIM_CALLEV_LEARNED },
   };
   for (guint i = 0; i < G_N_ELEMENTS(T); i++) {
     if (g_ascii_strcasecmp(s, T[i].name) == 0) { *out = T[i].p; return TRUE; }

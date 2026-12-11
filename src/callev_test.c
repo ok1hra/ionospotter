@@ -15,6 +15,8 @@
  * Fixture (/var/tmp/skimmer-iq/callev/<hour>/: words.wtap, words.wtap.map,
  * master.scp, spots.jsonl): ionospotter-callev-replay's decisions, byte for byte
  * — skipped (exit 77) without it.
+ * The learned preset (a GBDT over the hypothesis rows): four rows' P as
+ * Python's, and with a fixture's spots-learned.ref its spots as Python's.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -429,6 +431,59 @@ static void synthetic_rtty(const char *dir) {
   g_ptr_array_unref(got.calls);
 }
 
+/* the learned layer (preset learned): four hypothesis lines of the 40 m
+ * fixture and the P the Python model (LightGBM, float32 input) gave them —
+ * the C trees must agree; a new model (callev_gbdt_tables.h) = new lines
+ * (tools/pileup-sim/nn/export_c.py's model, real_train.py --model) */
+static const struct { const char *line; double p; } GBDT_ROWS[] = {
+  { "1796326615.899\t7020996.8\t7020996.9\tEA7GG\tA7GG\t0\t0\t0\t0\t0.69315\t0\t1.0986\t1\t0\t0\t0.69315\t0\t1\t1.304\t0\t0\t1\t1\t0\t0\t-1.0\t4\t25\t1\t0\t0\t2\t1\t0\t1\t0.0\t0\t1\t0\t1\t4\t1\t-0.80044\t2.7457\t0.69315\t0\t4\t1\t-0\t0\t-0.16009\t0.47066\t0.09368\t2\t0.47066\t3.991\t14\t1\t0\t0\t0\t-1.0\t0\t1\t1\t0\t1\t0\t1\t0\t0\t0\t0\t0\t0\t5000.0",
+    0.020022631304868657 },
+  { "1796326296.155\t7021991.6\t7021994.4\tOX7AM\tOX7AM\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0.69315\t1\t1\t1.3465\t0\t0\t1\t1\t0\t0\t-1.0\t3\t5\t1\t0\t0\t0\t1\t0\t0\t0.0\t1\t1\t1\t1\t5\t1\t0\t2.0503\t0\t1\t5\t1\t0\t0\t0\t0.73974\t0.68823\t1\t0.73974\t2.05\t3\t1\t0\t0\t1\t-1.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t1\t995.2",
+    0.5006044639930177 },
+  { "1796328132.443\t7006993.9\t7006990.3\tIZ3GOA\tIZ3GOA\t1.3863\t0\t0.14773\t0\t-1.3863\t1.3863\t0\t1\t1\t0\t1.3863\t0\t0\t2.629\t3\t0\t3\t3\t0\t0\t6.0\t3\t8\t1\t1\t3\t3\t0\t0\t0\t8.9\t1\t1\t0\t1\t6\t1\t0\t10\t1.0986\t0\t6\t1\t0\t0\t0\t0.95257\t0.6393\t3\t0.95257\t33.35\t3\t3\t3\t0\t0\t6.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0",
+    0.9700045659835642 },
+  { "1796329259.931\t7020997.1\t7020997.0\tOX7AM\tOX7AM\t1.7918\t1.0986\t2\t1.6094\t-0.69315\t1.0986\t0\t1\t0\t0\t2.3979\t0\t1\t8.0912\t5\t2\t48\t10\t0\t0\t294.8\t11\t24\t1\t1\t2\t2\t0\t1\t0\t529.0\t1\t1\t1\t1\t5\t1\t-0.63167\t1.6657\t4.1271\t1\t5\t1\t-0.63167\t4.1271\t-0.758\t0.99997\t0.99866\t62\t0.99997\t19.99\t77\t48\t5\t2\t0\t294.8\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0",
+    0.9990017554686034 },
+};
+
+static void gbdt_rows(void) {
+  for (guint i = 0; i < G_N_ELEMENTS(GBDT_ROWS); i++) {
+    const double p = skim_callev_gbdt_p(GBDT_ROWS[i].line);
+    char *msg = g_strdup_printf("learned: row %u P %.15f as Python's %.15f", i, p, GBDT_ROWS[i].p);
+    check(fabs(p - GBDT_ROWS[i].p) <= 1e-12, msg);
+    g_free(msg);
+  }
+}
+
+/* the fixture's learned spots against Python's (spots-learned.ref: when,
+ * where and the call of each, g0.py decide over the full model's P) */
+static void fixture_learned(const char *tool, const char *name, const char *hd, const char *scp) {
+  char *ref_p = g_build_filename(hd, "spots-learned.ref", NULL);
+  char *ref = NULL;
+  if (g_file_get_contents(ref_p, &ref, NULL, NULL)) {
+    char *argv[] = { (char *)tool, "--preset", "learned", "--scp", (char *)scp, (char *)hd, NULL };
+    char *out = NULL;
+    gint st = -1;
+    g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, &out, NULL, &st, NULL);
+    /* each line up to its call: the reference's lines are those prefixes */
+    GString *got = g_string_new(NULL);
+    for (char *l = out; l && *l;) {
+      char *nl = strchr(l, '\n');
+      char *c = strstr(l, "\"call\":\"");
+      char *q = c ? strchr(c + 8, '"') : NULL;
+      if (q && (!nl || q < nl)) { g_string_append_len(got, l, q + 2 - l); g_string_append_c(got, '\n'); }
+      l = nl ? nl + 1 : NULL;
+    }
+    char *msg = g_strdup_printf("%s: the learned preset's spots as Python's (%zu bytes)", name, got->len);
+    check(st == 0 && strcmp(got->str, ref) == 0, msg);
+    g_free(msg);
+    g_string_free(got, TRUE);
+    g_free(out);
+    g_free(ref);
+  }
+  g_free(ref_p);
+}
+
 /* the fixture: ionospotter-callev-replay's lines, byte for byte */
 static int fixture(const char *tool) {
   const char *root = g_getenv("SKIM_CALLEV_FIXTURE");
@@ -454,6 +509,7 @@ static int fixture(const char *tool) {
       g_free(msg);
       g_free(out);
       n++;
+      fixture_learned(tool, e, hd, scp);
     }
     g_free(want);
     g_free(scp);
@@ -468,6 +524,7 @@ int main(int argc, char **argv) {
   char *dir = g_dir_make_tmp("callev-XXXXXX", NULL);
   synthetic(dir);
   synthetic_rtty(dir);
+  gbdt_rows();
   char *scp = g_build_filename(dir, "master.scp", NULL);
   g_unlink(scp);
   g_free(scp);
