@@ -47,8 +47,23 @@ function renderStations(d) {
   $('#srv-name').textContent = d.name || 'IonoSpotter Server';
   document.title = d.name || 'IonoSpotter Server';
   $('#version').textContent = d.version ? ` ${d.version}` : '';
+  newVersion(d.version);
   drawHead();
   if (S.mounted && key(S.stations) !== was) serverMode();
+}
+
+// A new version of the server: the page reloads itself, Ctrl-F5's way
+// (hardreload.js; Dan, 2026-12-11) — not while a text field has the focus,
+// a dialog or the reporters' palette is open: the next poll (10 s) tries again.
+let seenVersion = '';
+function newVersion(v) {
+  if (!v) return;
+  if (!seenVersion) { seenVersion = v; return; }
+  if (v === seenVersion) return;
+  const a = document.activeElement;
+  if (document.querySelector('dialog[open]') || !$('#rep-pal').hidden ||
+      (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|password|number|)$/.test(a.type || ''))))) return;
+  window.skHardReload();
 }
 
 // the DX cluster's server mode: the stations, and those that share their waterfall

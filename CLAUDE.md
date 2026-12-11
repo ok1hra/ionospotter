@@ -555,10 +555,13 @@ here; what was done and why is in git.
   then the bar `#newver` offers Reload and the page takes it once that is
   over (unsaved Settings only by the button). The page's files go out
   `Cache-Control: no-cache` (`serve_static`), and the reload is Ctrl-F5's
-  (2026-12-11, Dan: a plain one did not get the new files): `hardReload`
-  fetches every file of the page — resource timing, the tags, `HARD_EXTRA`'s
-  workers, worklets and weights (a new one of those goes into that list) —
-  with `cache: 'reload'`, then reloads.
+  (2026-12-11, Dan: a plain one did not get the new files): `web/hardreload.js`
+  (`skHardReload`) fetches every file of the page — resource timing, the tags,
+  app.js's `HARD_EXTRA` workers, worklets and weights (a new one of those goes
+  into that list) — with `cache: 'reload'`, then reloads. The server's page
+  does the same on a new `/api/stations` version (`newVersion` in
+  server-app.js, not while a field has the focus or a palette is open), its
+  manager page once an update answers with the new version (admin.js).
 - **Fast RX** (2026-12-07, Dan; branch fastrx; `docs/FASTRX.md`): four
   low-latency receivers on an alternative bitstream
   (`ionospotter_rp_122_88_fast` = 16 slots + 4 fast receivers — NOT built

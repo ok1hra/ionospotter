@@ -99,7 +99,8 @@ async function updWait(before) {
     try { s = await api('state'); } catch (e) { continue; }
     if (s && s.ok && s.server && s.server.version !== before) {
       A.updMsg = `now ${s.server.version}`;
-      start();
+      if ($('#adm-upd-msg')) $('#adm-upd-msg').textContent = A.updMsg;
+      window.skHardReload();             // the new version's own page, Ctrl-F5's way (hardreload.js)
       return;
     }
   }

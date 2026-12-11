@@ -12,6 +12,7 @@
     <file alias="map.js">../web/map.js</file>
     <file alias="cont.js">../web/cont.js</file>
     <file alias="dxc.js">../web/dxc.js</file>
+    <file alias="hardreload.js">../web/hardreload.js</file>
     <file alias="map/map50.js" compressed="true">../web/map/map50.js</file>
     <file alias="map/dxcc_prefix_aliases.js" compressed="true">../web/map/dxcc_prefix_aliases.js</file>
     <file alias="map/states.js" compressed="true">../web/map/states.js</file>
