@@ -21,7 +21,11 @@ seldom send CQ: "TU <call>" between QSOs), ragchew (CQ, "<A> DE <B>" QSOs,
 long overs, some QSOs already running), split (the DX not heard: its callers
 only), skip (a runner whose callers are not heard). Extras: --hoppers N (S&P
 stations calling one runner after another), --qsy (a runner moves 150–300 Hz
-once), --nonscp F (share of calls MASTER.SCP does not know).
+once), --nonscp F (share of calls MASTER.SCP does not know), --roam N (a
+population of S&P stations calling one live runner after another, each heard
+or not as a station), --runner-sp F (runners that call others before and after
+their run), --off-wide F (callers 40–250 Hz off zero beat). Without --roam,
+--runner-sp and --off-wide a scene is the same as before them, byte for byte.
 
 Time is the scene's, from 0; wall = start_unix + t.
 """
@@ -140,14 +144,24 @@ class Scene:
         return t1
 
     # ---- a contest run ---------------------------------------------------
+    def caller_off(self):
+        """A caller's offset from the runner, Hz: near zero beat, or with
+        --off-wide F that share of callers 40–250 Hz off (real pileups)."""
+        if self.a.off_wide and self.rng.random() < self.a.off_wide:
+            return self.rng.choice([-1, 1]) * self.rng.uniform(40.0, 250.0)
+        return max(-40.0, min(40.0, self.rng.gauss(0.0, 15.0)))
+
     def run(self, hz, kind='contest', runner_audible=True, callers_audible=1.0,
-            t_start=0.0, t_end=None, qsy=None, hoppers=()):
-        """One runner on hz with its pileup, from t_start to t_end."""
+            t_start=0.0, t_end=None, qsy=None, hoppers=(), R=None, draw=1.0):
+        """One runner on hz with its pileup, from t_start to t_end (R: a
+        runner made beforehand, --roam's layout; draw: how many one-off
+        callers it draws against --activity, --attract's weight)."""
         a, rng = self.a, self.rng
         t_end = t_end or a.dur
         lo, hi = a.snr
-        R = self.station(Op(rng, 26, 38) if kind == 'contest' else Op(rng, 24, 32),
-                         rng.uniform(lo, hi), audible=runner_audible)
+        if R is None:
+            R = self.station(Op(rng, 26, 38) if kind == 'contest' else Op(rng, 24, 32),
+                             rng.uniform(lo, hi), audible=runner_audible)
         cq_style = rng.choice(['TEST {r}', 'CQ TEST {r}', '{r} TEST', 'CQ {r} {r} TEST', 'TEST {r} {r}'])
         if kind == 'cwt':
             cq_style = rng.choice(['CQ CWT {r}', 'CWT {r}', 'CQ CWT {r} {r}'])
@@ -158,7 +172,7 @@ class Scene:
         pool = []                                     # callers waiting here
         t = t_start + rng.uniform(0.0, 4.0)
         seg = {'call': R.call, 'hz': hz, 't0': t, 'first_cq': None, 'kind': kind}
-        lam = a.activity
+        lam = a.activity * draw
         cq_due = True
         qsy_done = False
         last_cq = -1e9
@@ -182,14 +196,19 @@ class Scene:
                 t = e
             # callers come
             for h in hoppers:
-                if h['at'] <= t < h['at'] + 90 and h['st'] not in pool and not h.get('done'):
+                if h['at'] <= t < h.get('until', h['at'] + 90) and h['st'] not in pool and not h.get('done'):
+                    if 'off' in h:
+                        h['st'].off = h['off']
                     pool.append(h['st'])
+                elif 'until' in h and t >= h['until'] and not h.get('done') and h['st'] in pool:
+                    pool.remove(h['st'])           # a roaming caller not worked moves on
+                    h['done'] = True
             n_new = poisson(rng, lam)
             for _ in range(n_new):
                 clo, chi = (lo - 6, hi + 6) if a.caller_snr is None else (lo + a.caller_snr[0], hi + a.caller_snr[1])
                 c = self.station(Op(rng, 22, 36), rng.uniform(clo, chi),
                                  audible=rng.random() < callers_audible)
-                c.off = max(-40.0, min(40.0, rng.gauss(0.0, 15.0)))
+                c.off = self.caller_off()
                 pool.append(c)
             if not pool:
                 t += rng.uniform(1.5, 3.5)
@@ -322,6 +341,10 @@ class Scene:
             f = a.center + rng.uniform(-span, span)
             if all(abs(f - g) > a.spacing for g in slots):
                 slots.append(round(f, 1))
+        if a.roam or a.runner_sp:
+            self.build_roam(slots)
+            self.junk_stations(slots)
+            return
         hoppers = []
         for _ in range(a.hoppers):
             st = self.station(Op(rng, 22, 34), rng.uniform(a.snr[0], a.snr[1]))
@@ -372,6 +395,59 @@ class Scene:
                     first = False
                     t += life + rng.uniform(*a.runner_gap)
         self.junk_stations(slots)
+
+    # ---- a band of runners and roaming S&P callers (--roam, --runner-sp) --
+    def build_roam(self, slots):
+        """Every run planned first (slot, time, its runner), then a population
+        of S&P stations that call one live runner after another — each heard
+        at the skimmer or not as a station, not as a call — and runners that
+        call others before and after their own run: a call is heard on
+        several frequencies as on a real contest band."""
+        a, rng = self.a, self.rng
+        lo, hi = a.snr
+        runs = []
+        for f in slots:
+            if a.runner_life is None:
+                spans = [(0.0, a.dur)]
+            else:
+                spans, t = [], rng.uniform(0.0, a.runner_gap[1])
+                while t < a.dur - 60:
+                    life = rng.uniform(*a.runner_life)
+                    spans.append((t, min(a.dur, t + life)))
+                    t += life + rng.uniform(*a.runner_gap)
+            for k, (t0, t1) in enumerate(spans):
+                qsy = None
+                if k == 0 and a.qsy_frac > 0 and rng.random() < a.qsy_frac:
+                    for _ in range(200):
+                        d = rng.choice([-1, 1]) * rng.uniform(150, 300)
+                        if all(abs(f + d - g) >= 120 for g in slots if g != f):
+                            qsy = (rng.uniform(150, 400), d)
+                            break
+                R = self.station(Op(rng, 26, 38) if a.kind == 'contest' else Op(rng, 24, 32), rng.uniform(lo, hi))
+                w = math.exp(rng.gauss(0.0, a.attract)) if a.attract else 1.0
+                runs.append({'f': f, 't0': t0, 't1': t1, 'R': R, 'qsy': qsy, 'visits': [], 'w': w})
+        clo, chi = (lo - 6, hi + 6) if a.caller_snr is None else (lo + a.caller_snr[0], hi + a.caller_snr[1])
+        roamers = []
+        for _ in range(a.roam):
+            st = self.station(Op(rng, 22, 36), rng.uniform(clo, chi), audible=rng.random() < a.audible)
+            roamers.append((st, [(0.0, a.dur)], None))
+        for r in runs:
+            if a.runner_sp and rng.random() < a.runner_sp:
+                roamers.append((r['R'], [(0.0, r['t0'] - 30.0), (r['t1'] + 30.0, a.dur)], r))
+        for st, spans, own in roamers:
+            for s0, s1 in spans:
+                t = s0 + rng.uniform(0.0, a.roam_gap[1])
+                while t < s1 - 20:
+                    live = [r for r in runs if r is not own and r['t0'] <= t < r['t1'] - 20]
+                    if live:
+                        r = rng.choices(live, [q['w'] for q in live])[0] if a.attract else rng.choice(live)
+                        wait = rng.uniform(*a.roam_wait)
+                        r['visits'].append({'st': st, 'at': t, 'until': min(t + wait, s1), 'off': self.caller_off()})
+                        t += wait
+                    t += rng.uniform(*a.roam_gap)
+        for r in runs:
+            self.run(r['f'], a.kind, callers_audible=a.audible, qsy=r['qsy'], t_start=r['t0'],
+                     t_end=r['t1'], hoppers=r['visits'], R=r['R'], draw=r['w'])
 
     # ---- junk: what a real band adds that is no call (--junk N) ----------
     def junk_stations(self, slots):
@@ -486,12 +562,22 @@ def main():
     ap.add_argument('--qso-gap', default=None, help='LO:HI s more after each QSO (a slower run)')
     ap.add_argument('--pile', type=float, default=1.0, help='extra callers answering at once (mean)')
     ap.add_argument('--hop-every', type=float, default=0.0, help='S&P hoppers over the whole scene, a runner every ~S s')
+    ap.add_argument('--roam', type=int, default=0,
+                    help='S&P stations calling one live runner after another (each heard or not as a station)')
+    ap.add_argument('--roam-wait', default='20:90', help='LO:HI s a roaming caller waits on a runner before it moves on')
+    ap.add_argument('--roam-gap', default='5:60', help='LO:HI s a roaming caller takes to find the next runner')
+    ap.add_argument('--runner-sp', type=float, default=0.0,
+                    help='share of runners that call others (as --roam) before and after their own run')
+    ap.add_argument('--attract', type=float, default=0.0,
+                    help='with --roam: each run a lognormal weight (sigma S) for the callers it draws — busy and idle runners')
+    ap.add_argument('--off-wide', type=float, default=0.0, help='share of callers 40–250 Hz off the runner')
     a = ap.parse_args()
     a.snr = tuple(float(x) for x in a.snr.split(':'))
     a.presets = a.presets.split(',')
     pr = lambda v: tuple(float(x) for x in v.split(':')) if v else None
     a.runner_life, a.runner_gap, a.caller_snr = pr(a.runner_life), pr(a.runner_gap), pr(a.caller_snr)
     a.qso_gap = pr(a.qso_gap)
+    a.roam_wait, a.roam_gap = pr(a.roam_wait), pr(a.roam_gap)
     a.call_len = [(int(x.split(':')[0]), float(x.split(':')[1])) for x in a.call_len.split(',')] if a.call_len else None
     rng = random.Random(a.seed * 7919 + (0 if a.split == 'dev' else 104729))
     sc = Scene(a, rng, Calls(a.scp, a.split))

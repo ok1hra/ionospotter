@@ -218,7 +218,12 @@ def main():
     if len(roots) > 1:
         secs += [('open %s' % os.path.basename(roots[ri].rstrip('/')), [g for g in allopen if broot[g] == ri])
                  for ri in range(len(roots))]
-    for sname, gis in secs + [(s, groups[s]) for s in show if groups[s]]:
+    shown = [(s, groups[s]) for s in show if groups[s]]
+    if len(roots) > 1:
+        shown += [('%s %s' % (s, os.path.basename(roots[ri].rstrip('/'))), [g for g in groups[s] if broot[g] == ri])
+                  for s in show if s != 'rest' for ri in range(len(roots))]
+        shown = [q for q in shown if q[1]]
+    for sname, gis in secs + shown:
         print('\n== %s: %d band-hours' % (sname, len(gis)))
         print('  rules %-6s %s' % (a.base, judged(gis)))
         for th in (0.8, 0.9, 0.95, 0.97, 0.98, 0.99):
