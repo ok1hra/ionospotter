@@ -102,6 +102,7 @@
 #include <openssl/rand.h>
 #include "headless/skimsrv.h"
 #include "headless/rp_manage.h"
+#include "headless/rp_boards.h"
 #include "headless/ppm_rbn.h"
 #include "headless/speedtest.h"
 #include "headless/visitors.h"
@@ -403,11 +404,15 @@ typedef struct {
   GThread      *dcw_thread;
   GCancellable *dcw_cancel;
   SkimHdRp     *rp;            /* the Red Pitaya over SSH (rp_manage.h)       */
+  char         *rp_last_board; /* the board a probe found: the source's limits
+                                * (rp_boards.h key; NULL = not known)        */
   SkimPpmRbn   *ppm;           /* the clock's ppm against the RBN (ppm_rbn.h) */
   SkimHdSpeedtest *speedtest;  /* this PC's connection, M-Lab ndt7 (speedtest.h) */
   guint         rp_tick;       /* seconds since its last status read          */
   gboolean      rp_probed;
 } Hd;
+
+static void board_json(Hd *h, GString *json);   /* "rp_board" in status.json */
 
 /* ---- pipeline callbacks (engine threads) ----------------------------------------- */
 
@@ -2022,6 +2027,7 @@ static void status_build(Hd *h, gboolean print) {
     g_string_append_printf(json, ",\"redpitaya\":%s", rpj ? rpj : "null");
     g_free(rpj);
   }
+  board_json(h, json);                         /* "rp_board": which board, its limits */
   g_string_append(json, ",\"bands\":[");
   g_free(jstate);
   g_free(jcall);
@@ -4067,6 +4073,19 @@ static void rp_tick(Hd *h) {
     return;
   }
   ++h->rp_tick;
+  {
+    /* a probe found the board (another one than before): the source's
+     * limits follow at its next start */
+    char *k = skim_hd_rp_board_key(h->rp);
+    if (k && g_strcmp0(k, h->rp_last_board) != 0) {
+      g_free(h->rp_last_board);
+      h->rp_last_board = k;
+      skim_iq_source_set_board(k);
+      g_message("redpitaya: the board is a %s", sk_board_by_key(k)->name);
+    } else {
+      g_free(k);
+    }
+  }
   if (h->rp_tick % 10 == 0 && skim_hd_rp_managed(h->rp)) {
     skim_hd_rp_start(h->rp, SKIM_HD_RP_STATUS, NULL, NULL, NULL, NULL);   /* busy: next time */
   } else if (h->rp_tick % 60 == 0 && !skim_hd_rp_managed(h->rp)) {
@@ -4196,6 +4215,46 @@ static char *web_redpitaya_post(GHashTable *form, guint *st, gpointer user) {
   }
   g_message("redpitaya: %s started from the web page", action);
   return g_strdup("{\"ok\":true}");
+}
+
+/* The board this spotter's Red Pitaya is (docs/BOARDS.md), as
+ * status.json "rp_board" {key, name, from, adc_bits, adc_hz, f_max,
+ * fs_dbm, slots, fast, stock_rate_max} (null: not known): its agent's
+ * word (the discovery), else the last probe (rp_manage), else what a
+ * probe found in an earlier run. */
+static void board_json(Hd *h, GString *json) {
+  const SkBoard *b = NULL;
+  const char *from = NULL;
+  guint adc_bits = 0, adc_hz = 0;
+  if (h->src_st.board_id) {
+    b = sk_board((int)h->src_st.board_id);
+    from = "agent";
+    adc_bits = h->src_st.adc_bits;
+    adc_hz = h->src_st.adc_hz;
+  }
+  char *k = !b || b->id == SK_BOARD_UNKNOWN ? (h->rp ? skim_hd_rp_board_key(h->rp) : NULL) : NULL;
+  if (k) {
+    b = sk_board_by_key(k);
+    from = "probe";
+  } else if ((!b || b->id == SK_BOARD_UNKNOWN) && h->rp_last_board) {
+    b = sk_board_by_key(h->rp_last_board);
+    from = "last";
+  }
+  g_free(k);
+  if (!b || b->id == SK_BOARD_UNKNOWN) {
+    g_string_append(json, ",\"rp_board\":null");
+    return;
+  }
+  char fs[G_ASCII_DTOSTR_BUF_SIZE];
+  g_ascii_formatd(fs, sizeof(fs), "%.1f", b->fs_dbm);
+  if (!adc_hz) { adc_hz = b->adc_hz; }
+  if (!adc_bits) { adc_bits = (guint)b->adc_bits; }
+  g_string_append_printf(json,
+                         ",\"rp_board\":{\"key\":\"%s\",\"name\":\"%s\",\"from\":\"%s\",\"adc_bits\":%u,"
+                         "\"adc_hz\":%u,\"f_max\":%u,\"fs_dbm\":%s,\"slots\":%d,\"fast\":%d,"
+                         "\"stock_rate_max\":%u}",
+                         b->key, b->name, from, adc_bits, adc_hz, adc_hz / 2, fs, b->slots, b->fast,
+                         b->stock_rate_max);
 }
 
 static gboolean cli_job_over, cli_job_ok;
@@ -6605,6 +6664,10 @@ int main(int argc, char **argv) {
   if (c->source != SKIM_HD_SOURCE_HUB && c->source != SKIM_HD_SOURCE_MOCK) {
     char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     h->rp = skim_hd_rp_new(sdir, NULL, rp_default_host(c));
+    /* the board a probe found before: the source's limits until the next
+     * probe or the agent says it (docs/BOARDS.md) */
+    h->rp_last_board = skim_hd_rp_last_board(sdir);
+    skim_iq_source_set_board(h->rp_last_board);
     g_free(sdir);
   }
   SkimHdWeb *web = NULL;
@@ -6796,6 +6859,7 @@ int main(int argc, char **argv) {
   h->web = NULL;
   g_clear_pointer(&web, skim_hd_web_free);
   g_clear_pointer(&h->rp, skim_hd_rp_free);     /* a job in flight is cancelled */
+  g_clear_pointer(&h->rp_last_board, g_free);
   g_clear_pointer(&h->ppm, skim_ppm_rbn_free);
   g_clear_pointer(&h->speedtest, skim_hd_speedtest_free);
   g_clear_pointer(&h->disco, skim_hd_discovery_free);

@@ -1,6 +1,7 @@
 /* fastrx.c — see fastrx.h. Part of IonoSpotter. GPL-3.0-or-later.
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "fastrx.h"
+#include "rp_boards.h"
 
 #include <gio/gio.h>
 #include <netinet/in.h>
@@ -267,7 +268,9 @@ static void on_message(SoupWebsocketConnection *c, gint type, GBytes *msg, gpoin
     set.phase_deg = CLAMP(qnum(q, "ph", set.phase_deg), -360, 360);
     const char *why = NULL;
     int rx = -1;
-    if (!(set.hz >= 100000 && set.hz <= 61440000)) {
+    /* the fast variant exists on the 122.88-16 only (FASTRX.md, BOARDS.md):
+     * up to its Nyquist */
+    if (!(set.hz >= 100000 && set.hz <= sk_boards[SK_BOARD_122_16].adc_hz / 2)) {
       why = "frequency";
     } else {
       g_mutex_lock(&f->mu);

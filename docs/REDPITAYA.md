@@ -164,7 +164,19 @@ The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
   the board) and the watchdog go on, `ctl sel` is refused.
 - **The SKRP reply** adds 0x24 the board's id, 0x25 the ADC's bits, 0x26–0x29
   its clock in Hz (big-endian). A plain discovery is still Pavel's reply
-  byte for byte.
+  byte for byte. The PC reads them (`SkimHpsdrInfo.agent_board`,
+  `agent_adc_bits`, `agent_adc_hz`) into the source's status.
+- **The PC's side** (F4): status.json `rp_board` {key, name, from, adc_bits,
+  adc_hz, f_max, fs_dbm, slots, fast, stock_rate_max} — the board as its
+  agent says (`from` agent), else rp_manage's probe (`probe`), else the
+  probe of an earlier run (`last`, `<state>/rp/board`); null = not known.
+  The source takes the board's limits: on SKRS the bands' streams against
+  the bitstream's slots (a TRX-duo's 8: "the bands take 11 slots …, the
+  bitstream on the TRX-duo has 8"), on a 125-MHz board's own receiver
+  192 kHz at most. Fast RX's tuning stops at the 122.88-16's Nyquist (its
+  fast variant exists there only). Gates `rp-boards` (the PC's discovery,
+  the stock limit, the agent without it), `rp-skrs` (the TRX-duo's slots,
+  `rp_board`).
 - **`ctl status`** adds `hw` {id, key, name, zynq, idcode, source,
   trx_image, adc_bits, adc_hz}, `mode` p1 | monitor (+ `monitor`, why),
   `needs_reboot` (fventuri's `/tmp/needs-reboot`), and in `fpga` the

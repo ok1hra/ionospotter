@@ -576,6 +576,19 @@ static gboolean probe(Job *j, GError **error) {
   g_mutex_unlock(&rp->mu);
   resolve_board(b, cfg);
   g_free(cfg);
+  {
+    /* what the board said, kept for the next start (before any probe: the
+     * source's limits, the page) — not the manager's word, which is the
+     * config's */
+    const char *k = g_hash_table_lookup(b, "key"), *w = g_hash_table_lookup(b, "why");
+    if (k && *k && w && strcmp(w, "config") != 0 && strcmp(w, "guess") != 0) {
+      char *f = g_build_filename(rp->dir, "board", NULL);
+      char *txt = g_strdup_printf("%s\n", k);
+      g_file_set_contents(f, txt, -1, NULL);
+      g_free(txt);
+      g_free(f);
+    }
+  }
 
   /* who streams from each IP (Protocol 1's busy byte) */
   const char *ips[2] = { g_hash_table_lookup(b, "eth0"), g_hash_table_lookup(b, "mvl0") };
@@ -1485,6 +1498,23 @@ gboolean skim_hd_rp_start(SkimHdRp *rp, SkimHdRpJob job, const SkimHdRpArgs *arg
   rp->thread = t;
   g_mutex_unlock(&rp->mu);
   return TRUE;
+}
+
+char *skim_hd_rp_last_board(const char *state_dir) {
+  char *f = g_build_filename(state_dir, "rp", "board", NULL), *txt = NULL;
+  g_file_get_contents(f, &txt, NULL, NULL);
+  g_free(f);
+  if (txt) { g_strstrip(txt); }
+  if (txt && !sk_board_by_key(txt)) { g_clear_pointer(&txt, g_free); }
+  return txt;
+}
+
+char *skim_hd_rp_board_key(SkimHdRp *rp) {
+  g_mutex_lock(&rp->mu);
+  const SkBoard *b = found_board(rp);
+  char *k = b->id != SK_BOARD_UNKNOWN ? g_strdup(b->key) : NULL;
+  g_mutex_unlock(&rp->mu);
+  return k;
 }
 
 void skim_hd_rp_set_board(SkimHdRp *rp, const char *key) {

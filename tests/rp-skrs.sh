@@ -5,7 +5,9 @@
 # a phased band two (IN1, IN2) lined up by the board's hardware index —
 # the common noise coherent and nulled, as on two IPs; the P1 instance whose
 # slots SKRS holds answers busy; SIGTERM stops SKRS (no stream left). A
-# config past the slots is refused, rate= without stream=skrs too.
+# config past the slots is refused, rate= without stream=skrs too. A
+# TRX-duo's 8 slots (docs/BOARDS.md): more refused by the source, by name;
+# status.json "rp_board" from its agent.
 #
 #   rp-skrs.sh <ionospotter> <ionospotter-rp-host>
 set -uo pipefail
@@ -124,6 +126,32 @@ check "rate= without stream=skrs refused" $?
 "$HL" --config "$T/utc.ini" --check-config > "$T/utc.out" 2>&1
 [[ $? == 2 ]] && grep -q "utc=HHMM-HHMM" "$T/utc.out"
 check "utc= with no window refused" $?
+
+# a TRX-duo (docs/BOARDS.md): its bitstream has 8 slots; the config's ten
+# bands (11 streams) do not fit — the source says so; three do, and
+# status.json names the board as its agent says it
+kill "$APID"; wait "$APID" 2>/dev/null
+rm -f "$T/ctl.sock"
+"$AG" serve --sim-skrf --sim-board trx-duo --bind 127.0.0.8:$P,127.0.0.9:$P --ctl "$T/ctl.sock" > "$T/agent.log" 2>&1 &
+APID=$!
+for _ in $(seq 50); do [[ -S $T/ctl.sock ]] && break; sleep 0.1; done
+"$HL" --config "$T/headless.ini" > "$T/log" 2>&1 &
+PID=$!
+for _ in $(seq 50); do grep -q "slots (a phased band two)" "$T/log" && break; sleep 0.1; done
+grep -q "the bands take 11 slots (a phased band two), the bitstream on the TRX-duo (Red Pitaya-compatible) has 8" "$T/log"
+check "TRX-duo: 11 streams on its 8 slots refused, by name" $?
+kill "$PID"; wait "$PID" 2>/dev/null; PID=
+{ base; printf '[bands]\n40m=7040000 ip=ab\n20m=14050000 rate=192\n'; } > "$T/trx.ini"
+"$HL" --config "$T/trx.ini" > "$T/log" 2>&1 &
+PID=$!
+for _ in $(seq 100); do grep -q "radio: streaming" "$T/log" && break; sleep 0.1; done
+grep -Eq "radio: streaming .{1,3} Red Pitaya 127.0.0.8, IonoSpotter's own bitstream, 3 streams of 8 slots" "$T/log"
+check "TRX-duo: 2 bands (3 streams) on its 8 slots" $?
+sleep 2
+mlogin "$HTTP" "$T/jar"
+[[ $(curl -s -b "$T/jar" "http://127.0.0.1:$HTTP/status.json" | python3 -c "import json,sys; b=json.load(sys.stdin)['rp_board']; print((b['key'], b['from'], b['adc_bits'], b['adc_hz'], b['f_max'], b['fs_dbm'], b['slots']))") == "('trx-duo', 'agent', 16, 125000000, 62500000, -2.0, 8)" ]]
+check "status.json rp_board: the TRX-duo as its agent says, 16 bits, 125 MHz, −2 dBm full scale" $?
+kill "$PID"; wait "$PID" 2>/dev/null; PID=
 
 if [[ $fails -gt 0 ]]; then
   echo "--- headless log"; tail -20 "$T/log"; echo "--- agent log"; tail -5 "$T/agent.log"

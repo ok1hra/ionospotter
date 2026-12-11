@@ -56,6 +56,9 @@ typedef struct {
                                   * kept: lost_pct goes by band 0's frames) */
   gboolean restart;              /* the source wants a restart (a worker's
                                   * hub assigned other bands)               */
+  /* the board, as its agent says it (agent 0.10, rp/agent/boards.h): id
+   * (0 = not said: Pavel's server, an older agent), ADC bits and clock */
+  guint    board_id, adc_bits, adc_hz;
 } SkimIqSourceStatus;
 
 typedef struct {
@@ -97,6 +100,10 @@ static inline void skim_iq_source_set_bands_active(SkimIqSource *s, guint32 band
  * SKRS streams (source_hpsdr_p1.c attaches and detaches it). Once, at start. */
 typedef struct _SkimHdFastRx SkimHdFastRx;
 void skim_iq_source_set_fastrx(SkimHdFastRx *f);
+/* The board the owner knows ([rp] board, or what rp_manage found:
+ * rp/agent/boards.h key; NULL = not known): the limits of what its own
+ * receiver gives (the 125-MHz boards': 192 kHz at most). */
+void skim_iq_source_set_board(const char *key);
 
 /* The implementations (source_hpsdr_p1.c, source_mock.c). */
 SkimIqSource *skim_iq_source_hpsdr_p1_new(const SkimHdConfig *cfg, gboolean take_over);
