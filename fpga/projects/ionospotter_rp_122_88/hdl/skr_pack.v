@@ -38,7 +38,8 @@ module skr_pack #
   parameter integer D_W2 = 48,
   parameter integer D_W3 = 48,
   parameter integer LSB = 23,
-  parameter integer FAST = 0
+  parameter integer FAST = 0,
+  parameter integer ADC_W = 16        // the converter's bits (adc_data aligned to 16: skr_align)
 )
 (
   input  wire            aclk,
@@ -134,8 +135,10 @@ module skr_pack #
   wire [15:0] adc2 = adc_data[31:16];
   wire [15:0] abs1 = adc1[15] ? -adc1 : adc1;
   wire [15:0] abs2 = adc2[15] ? -adc2 : adc2;
-  wire clip1 = (adc1 == 16'h7fff) | (adc1 == 16'h8000);
-  wire clip2 = (adc2 == 16'h7fff) | (adc2 == 16'h8000);
+  // full scale: a 14-bit converter's +8191, aligned, is 16'h7ffc
+  localparam [15:0] FS_POS = 16'h7fff & ~((16'd1 << (16 - ADC_W)) - 16'd1);
+  wire clip1 = (adc1 == FS_POS) | (adc1 == 16'h8000);
+  wire clip2 = (adc2 == FS_POS) | (adc2 == 16'h8000);
 
   reg [15:0] int_max1_reg, int_max2_reg;
   reg [1:0] int_wclip_reg;
@@ -308,7 +311,8 @@ module skr_pack #
       begin : HDR
         // the tick and peak words share this tap's FIFO: they go in a
         // cycle without a sample (the 48 kHz vector ends with its last
-        // channel; the next one comes 2560 clocks later)
+        // channel; the next one comes 2560 clocks later at 122.88 MHz,
+        // about 2604 at 125 MHz, unevenly after the fractional FIRs)
         always @(posedge aclk)
         begin
           if(~aresetn)
