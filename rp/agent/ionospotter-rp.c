@@ -1,5 +1,10 @@
-/* ionospotter-rp — the skimmer's agent on a Red Pitaya STEMlab 122.88-16
- * (docs/REDPITAYA.md). It replaces the two sdr-receiver-hpsdr processes of
+/* ionospotter-rp — IonoSpotter's agent on the receiver board (docs/REDPITAYA.md,
+ * docs/BOARDS.md): a STEMlab 122.88-16, a STEMlab 125-14 (Zynq-7010 or
+ * 7020) or a TRX-duo (Red Pitaya-compatible). Which one it is the agent
+ * reads itself (the Zynq's id, the EEPROM's hw_rev — rp/agent/boards.h) and
+ * checks against the bitstream's own word; on IonoSpotter's bitstream it
+ * serves every board alike. On the 122.88-16's stock bitstream it replaces
+ * the two sdr-receiver-hpsdr processes of
  * Pavel Demin's sdr_receiver_hpsdr_122_88 app (red-pitaya-notes, MIT) on the
  * same bitstream:
  *
@@ -77,10 +82,15 @@
 #include <unistd.h>
 
 #include "../../src/engine/phase2x2.h"   /* the 2×2 algebra of phasing, shared with the PC */
+#include "boards.h"                       /* the boards, shared with the PC */
 
 #define AGENT_MAJOR 0
-#define AGENT_MINOR 9     /* 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
-#define ADC_HZ      122.88e6
+#define AGENT_MINOR 10    /* 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+/* the ADC's clock: the board's (boards.h), on IonoSpotter's bitstream its
+ * status word 9 — every phase increment and rate is reckoned from it */
+static unsigned adc_hz = 122880000u;
+#define ADC_HZ      ((double)adc_hz)
+#define ADC_NYQ     (adc_hz / 2u)
 #define NRX         8
 #define MODE_P1     0
 
@@ -100,6 +110,24 @@ typedef struct {
 
 static Hw hw;
 static int skrf;                     /* the skimmer's own bitstream (FPGA.md)   */
+
+/* the board (docs/BOARDS.md "Telling the boards apart") */
+static struct {
+  int         id;                    /* SK_BOARD_*                              */
+  const char *why;                   /* hw_rev | zynq | guess | conflict | unsupported | given | sim | bitstream */
+  int         zynq;                  /* 10 / 20, 0 = not read                   */
+  unsigned    idcode;
+  char        rev[64];               /* hw_rev ("" = none)                      */
+  int         trx_hint;              /* the card is a TRX-duo image             */
+  const char *opt;                   /* --board KEY                             */
+  const char *sim;                   /* --sim-board KEY                         */
+  const char *sim_bit;               /* --sim-bit-board KEY (default: sim's)    */
+} brd;
+/* watching only: the board's own receiver streams (a 125-MHz board's stock
+ * server), or a bitstream this agent must not drive (another board's) —
+ * no Protocol 1, no register, no FIFO; status and the watchdog go on */
+static int monitor;
+static char monitor_why[96];
 
 struct Inst {
   int                k;                    /* 0 = eth0 (DDC 0–7), 1 = mvl0      */
@@ -175,13 +203,52 @@ static void logf_(const char *fmt, ...) {
 #define SK_STS_ADDR 0x41000000u      /* the skimmer's bitstream's status words */
 
 /* --fpga: which bitstream the board runs (start.sh loaded it) */
-static int fpga_opt = 0;             /* 0 auto, 1 stock, 2 skrf, 3 skrf simulated, 4 its fast variant simulated */
+static int fpga_opt = 0;             /* 0 auto, 1 stock, 2 skrf, 3 skrf simulated, 4 its fast variant simulated, 5 none (watch only) */
 
 /* auto's look at SK_STS_ADDR: on Pavel's bitstream nothing answers there and
  * the read is a synchronous external abort — SIGBUS (seen on rp-f08908,
  * 2026-11-27: agent 0.6 died at once on his bitstream) — so it is caught */
 static sigjmp_buf probe_jb;
 static void probe_bus(int sig) { (void)sig; siglongjmp(probe_jb, 1); }
+
+static void board_rev(char *out, size_t room);
+
+/* Which board: --board, else --sim-board, else the Zynq's id (SLCR
+ * PSS_IDCODE, 0xF8000530 — as Pavel Demin's own server reads it), the
+ * EEPROM's hw_rev and the card's hints, by sk_board_detect (boards.h). */
+static void board_find(void) {
+  if (brd.opt) {
+    const SkBoard *b = sk_board_by_key(brd.opt);
+    brd.id = b ? b->id : SK_BOARD_UNKNOWN;
+    brd.why = "given";
+  } else if (hw.sim || fpga_opt >= 3) {
+    const SkBoard *b = sk_board_by_key(brd.sim ? brd.sim : "122-16");
+    brd.id = b ? b->id : SK_BOARD_122_16;
+    brd.zynq = sk_board(brd.id)->zynq;
+    brd.why = "sim";
+  } else {
+    int fd = open("/dev/mem", O_RDONLY | O_SYNC);
+    if (fd >= 0) {
+      volatile uint32_t *slcr = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0xF8000000);
+      if (slcr != MAP_FAILED) {
+        brd.idcode = slcr[0x530 / 4];
+        munmap((void *)slcr, 4096);
+      }
+      close(fd);
+    }
+    brd.zynq = sk_zynq_of_idcode(brd.idcode);
+    char rev[64];
+    board_rev(rev, sizeof(rev));
+    snprintf(brd.rev, sizeof(brd.rev), "%s", strcmp(rev, "?") ? rev : "");
+    char host[64] = "";
+    gethostname(host, sizeof(host) - 1);
+    brd.trx_hint = strcmp(host, "trx-duo") == 0 ||
+                   access("/media/mmcblk0p1/apps/sdr_receiver_hpsdr_trx_duo", F_OK) == 0 ||
+                   access("/media/mmcblk0p1/trx-duo.apkovl.tar.gz", F_OK) == 0;
+    brd.id = sk_board_detect(brd.zynq, brd.rev, brd.trx_hint, &brd.why);
+  }
+  if (brd.id != SK_BOARD_UNKNOWN) { adc_hz = sk_board(brd.id)->adc_hz; }
+}
 
 static void hw_map(void) {
   if (fpga_opt == 0 && !hw.sim) {    /* auto: the skimmer's bitstream says SKRF */
@@ -202,6 +269,14 @@ static void hw_map(void) {
     fpga_opt = magic == 0x46524B53u ? 2 : 1;
     close(fd);
   }
+  /* a stock bitstream the agent serves only on the 122.88-16: the 125-MHz
+   * boards' own receiver (one IP, its own register map) keeps its server */
+  if ((fpga_opt == 1 || (fpga_opt == 0 && hw.sim)) && sk_board(brd.id)->stock != SK_STOCK_P1_122) {
+    fpga_opt = 5;
+    snprintf(monitor_why, sizeof(monitor_why), "the %s's own receiver streams; watching only",
+             sk_board(brd.id)->name);
+  }
+  if (fpga_opt == 5) { monitor = 1; }
   if (fpga_opt >= 2) {               /* registers are shadows; the slots get them */
     for (int k = 0; k < 2; k++) {
       Inst *in = &inst[k];
@@ -460,9 +535,12 @@ typedef struct {
   int               on, sim;
   int               nslots, version;
   int               nfast;             /* fast receivers (the _fast variant; 0 = none) */
+  int               bit_board;         /* whose bitstream (status word 8; 0.6/0.7: the 122.88-16) */
+  int               bit_adc_bits;
+  unsigned          bit_adc_khz;       /* its ADC clock (status word 9)              */
   volatile uint32_t *cfg, *sts;
   volatile uint64_t *ring;
-  uint32_t          sim_cfg[128], sim_sts[16];
+  uint32_t          sim_cfg[128], sim_sts[16];   /* sts: as many words as the bitstream's (10) */
   uint64_t          *sim_ring;
   SkSlot            *slot;
   pthread_mutex_t   lock;              /* register writes (and the sim's packer)    */
@@ -784,18 +862,24 @@ static void *sk_sim_thread(void *arg) {
 
 static void fx_init(void);
 
-static void sk_init(int sim, int sim_fast) {
-  sk.on = skrf = 1;
+/* IonoSpotter's bitstream: 0 = serving it, -1 = not (another board's:
+ * the agent watches only, monitor_why says why). */
+static int sk_init(int sim, int sim_fast) {
   sk.sim = sim;
   pthread_mutex_init(&sk.lock, NULL);
   if (sim) {
+    /* a bitstream of the board --sim-bit-board names (default: the board) */
+    const SkBoard *bb = brd.sim_bit ? sk_board_by_key(brd.sim_bit) : NULL;
+    if (!bb) { bb = sk_board(brd.id ? brd.id : SK_BOARD_122_16); }
     sk.cfg = sk.sim_cfg;
     sk.sts = sk.sim_sts;
     sk.sim_ring = calloc(1, SK_RING_SIZE);
     sk.ring = sk.sim_ring;
     sk.sim_sts[0] = SK_MAGIC;
-    sk.sim_sts[1] = (sim_fast ? 16u : 24u) << 24 | 16u << 16 | 5u;
+    sk.sim_sts[1] = (unsigned)(sim_fast ? 16 : bb->slots) << 24 | 16u << 16 | 8u;
     sk.sim_sts[7] = sim_fast ? 0x46410000u | 4u : 0;
+    sk.sim_sts[8] = 0x42440000u | (unsigned)bb->id << 8 | (unsigned)bb->adc_bits;
+    sk.sim_sts[9] = bb->adc_hz / 1000u;
   } else {
     int fd = open("/dev/mem", O_RDWR | O_SYNC);
     if (fd < 0) { perror("/dev/mem"); exit(1); }
@@ -811,6 +895,29 @@ static void sk_init(int sim, int sim_fast) {
   }
   sk.nslots = (int)(sk.sts[1] >> 24);
   sk.version = (int)(sk.sts[1] & 0xffff);
+  /* whose bitstream: 0.8 says it in word 8 ("BD", board, ADC bits) and its
+   * clock in word 9; a 0.6/0.7 is the 122.88-16's (the only one there was) */
+  if (sk.version >= 0x0008 && (sk.sts[8] >> 16) == 0x4244u) {
+    sk.bit_board = (int)((sk.sts[8] >> 8) & 0xff);
+    sk.bit_adc_bits = (int)(sk.sts[8] & 0xff);
+    sk.bit_adc_khz = sk.sts[9];
+  } else {
+    sk.bit_board = SK_BOARD_122_16;
+    sk.bit_adc_bits = 16;
+    sk.bit_adc_khz = 122880;
+  }
+  if (brd.id == SK_BOARD_UNKNOWN) {
+    /* the configuration logic took it, so it is for this part: its board */
+    brd.id = sk.bit_board;
+    brd.why = "bitstream";
+  } else if (sk.bit_board != brd.id) {
+    snprintf(monitor_why, sizeof(monitor_why), "a bitstream for the %s on a %s: not driven",
+             sk_board(sk.bit_board)->name, sk_board(brd.id)->name);
+    logf_("%s (reinstall IonoSpotter's bitstream for this board)", monitor_why);
+    return -1;
+  }
+  if (sk.bit_adc_khz >= 1000u) { adc_hz = sk.bit_adc_khz * 1000u; }
+  sk.on = skrf = 1;
   /* the fast variant says "FA" and its receivers in status word 7 */
   sk.nfast = (sk.sts[7] >> 16) == 0x4641u ? (int)(sk.sts[7] & 0xff) : 0;
   if (sk.nfast > 4) { sk.nfast = 4; }
@@ -823,6 +930,7 @@ static void sk_init(int sim, int sim_fast) {
   pthread_t t;
   if (pthread_create(&t, NULL, sk_reader, NULL) == 0) { pthread_detach(t); }
   if (sim && pthread_create(&t, NULL, sk_sim_thread, NULL) == 0) { pthread_detach(t); }
+  return 0;
 }
 
 /* An instance's receivers' buffers: the samples every one of them has from
@@ -914,7 +1022,7 @@ static int skrs_start_locked(const struct sockaddr_in *from, const uint8_t *b, s
     memset(x, 0, sizeof(*x));
     x->id = e[0];
     x->hz = (uint32_t)e[1] << 24 | (uint32_t)e[2] << 16 | (uint32_t)e[3] << 8 | e[4];
-    if (x->hz > 61440000u) { x->hz = 61440000u; }
+    if (x->hz > ADC_NYQ) { x->hz = ADC_NYQ; }
     x->stage = (uint8_t)(3 - (e[5] & 3));      /* 0 = 48 k on the wire, stage 3 */
     x->in2 = e[6] == 2;
     x->slot = order[i];
@@ -1555,7 +1663,7 @@ static void fx_command_locked(const uint8_t *b, ssize_t len, uint8_t ans[8]) {
   }
   if (len < 20) { ans[7] = 3; return; }
   uint32_t hz = (uint32_t)b[7] << 24 | (uint32_t)b[8] << 16 | (uint32_t)b[9] << 8 | b[10];
-  if (hz > 61440000u) { hz = 61440000u; }
+  if (hz > ADC_NYQ) { hz = ADC_NYQ; }
   const int mode = b[11] < FX_NMODE ? b[11] : FX_GAIN;
   const int16_t g = (int16_t)(b[12] << 8 | b[13]), ph = (int16_t)(b[14] << 8 | b[15]);
   const int16_t lo = (int16_t)(b[16] << 8 | b[17]), hi = (int16_t)(b[18] << 8 | b[19]);
@@ -1964,7 +2072,7 @@ static void ep2_frame(Inst *in, const uint8_t *f, const struct sockaddr_in *from
   uint32_t hz;
   memcpy(&hz, f + 1, 4);
   hz = ntohl(hz);
-  if (hz > 61440000u) { return; }
+  if (hz > ADC_NYQ) { return; }
   const int rx = rx_of[f[0]] - 1;
   const uint32_t was = in->freq_hz[rx];
   in->freq_hz[rx] = hz;
@@ -2071,6 +2179,13 @@ static struct {
 } wd = { 0, 120, -1, 0, "/dev/watchdog", NULL, 0, "off", "" };
 
 static void wd_signal(int sig) {
+  /* IonoSpotter's bitstream: the DMA and the slots off before the agent goes
+   * — a reload of the PL must never meet the ACP writing (fventuri's warning
+   * for the TRX-duo, docs/BOARDS.md "fventuri's reboot guard") */
+  if (skrf && !sk.sim && sk.cfg) {
+    sk.cfg[0] = 0;
+    usleep(2000);
+  }
   if (wd.fd >= 0) {
     (void)!write(wd.fd, "V", 1);          /* the magic close: disarmed */
     close(wd.fd);
@@ -2184,6 +2299,13 @@ static void *server_thread(void *arg) {
           out[0x22] = (uint8_t)(sp >> 8);
           out[0x23] = (uint8_t)sp;
         }
+        /* 0.10: the board (boards.h), its ADC's bits and clock (Hz, big-endian) */
+        out[0x24] = (uint8_t)brd.id;
+        out[0x25] = (uint8_t)(skrf ? sk.bit_adc_bits : sk_board(brd.id)->adc_bits);
+        out[0x26] = (uint8_t)(adc_hz >> 24);
+        out[0x27] = (uint8_t)(adc_hz >> 16);
+        out[0x28] = (uint8_t)(adc_hz >> 8);
+        out[0x29] = (uint8_t)adc_hz;
       }
       sendto(in->sock, out, sizeof(out), 0, (struct sockaddr *)&from, fl);
       break;
@@ -2292,19 +2414,34 @@ static void status_json(FILE *f) {
   fprintf(f, "{\"agent\":\"%d.%d\",\"read_mode\":%d,\"gso\":%s,\"board\":", AGENT_MAJOR, AGENT_MINOR,
           read_mode, use_gso ? "true" : "false");
   json_str(f, rev);
-  fprintf(f, ",\"mode\":\"p1\",\"sim\":%s,\"watchdog\":\"%s\",\"watchdog_s\":%d", hw.sim || sk.sim ? "true" : "false",
-          wd.state, wd.timeout);
+  fprintf(f, ",\"mode\":\"%s\",\"sim\":%s,\"watchdog\":\"%s\",\"watchdog_s\":%d", monitor ? "monitor" : "p1",
+          hw.sim || sk.sim ? "true" : "false", wd.state, wd.timeout);
+  /* 0.10: the board as the agent found it (boards.h; "board" above stays the hw_rev) */
+  const SkBoard *bd = sk_board(brd.id);
+  fprintf(f, ",\"hw\":{\"id\":%d,\"key\":", brd.id);
+  json_str(f, bd->key);
+  fprintf(f, ",\"name\":");
+  json_str(f, bd->name);
+  fprintf(f, ",\"zynq\":%d,\"idcode\":\"0x%08x\",\"source\":", brd.zynq, brd.idcode);
+  json_str(f, brd.why ? brd.why : "");
+  fprintf(f, ",\"trx_image\":%s,\"adc_bits\":%d,\"adc_hz\":%u}", brd.trx_hint ? "true" : "false",
+          skrf ? sk.bit_adc_bits : bd->adc_bits, adc_hz);
+  if (monitor) {
+    fprintf(f, ",\"monitor\":");
+    json_str(f, monitor_why);
+  }
+  fprintf(f, ",\"needs_reboot\":%s", access("/tmp/needs-reboot", F_OK) == 0 ? "true" : "false");
   if (skrf) {
     fprintf(f, ",\"fpga\":{\"bitstream\":\"%s\",\"version\":\"%d.%d\",\"slots\":%d,\"ticks\":%llu,"
                "\"words\":%llu,\"unknown\":%llu,\"overruns\":%llu,\"syncs\":%llu,\"flags\":%u,"
                "\"peak_in1\":%u,\"peak_in2\":%u,\"clips\":%u,\"clip_n1\":%llu,\"clip_n2\":%llu,"
-               "\"clip_windows\":[%llu,%llu],\"clip_last\":[%lld,%lld]}",
+               "\"clip_windows\":[%llu,%llu],\"clip_last\":[%lld,%lld],\"board\":\"%s\",\"adc_khz\":%u}",
             sk.nfast ? "skrf-fast" : "skrf", (sk.version >> 8) & 0xff, sk.version & 0xff, sk.nslots, (unsigned long long)sk.ticks,
             (unsigned long long)sk.words, (unsigned long long)sk.unknown, (unsigned long long)sk.overruns,
             (unsigned long long)sk.syncs, sk.flags, sk.peak1, sk.peak2, sk.clips,
             (unsigned long long)sk.clip_n[0], (unsigned long long)sk.clip_n[1],
             (unsigned long long)sk.clip_n[0], (unsigned long long)sk.clip_n[1],
-            (long long)sk.clip_last[0], (long long)sk.clip_last[1]);
+            (long long)sk.clip_last[0], (long long)sk.clip_last[1], sk_board(sk.bit_board)->key, sk.bit_adc_khz);
     pthread_mutex_lock(&skrs.lock);
     char a[32] = "";
     if (skrs.on) { inet_ntop(AF_INET, &skrs.to.sin_addr, a, sizeof(a)); }
@@ -2319,6 +2456,10 @@ static void status_json(FILE *f) {
     fprintf(f, "]}");
     fx_status_json(f);
     pthread_mutex_unlock(&skrs.lock);
+  } else if (sk.sts && sk.bit_board) {      /* IonoSpotter's, another board's: not driven */
+    fprintf(f, ",\"fpga\":{\"bitstream\":\"skrf\",\"version\":\"%d.%d\",\"slots\":%d,\"board\":\"%s\","
+               "\"adc_khz\":%u,\"mismatch\":true}",
+            (sk.version >> 8) & 0xff, sk.version & 0xff, sk.nslots, sk_board(sk.bit_board)->key, sk.bit_adc_khz);
   } else {
     fprintf(f, ",\"fpga\":{\"bitstream\":\"stock\"}");
   }
@@ -2378,6 +2519,8 @@ static void ctl_handle(int c) {
     status_json(f);
   } else if (strcmp(line, "version") == 0) {
     fprintf(f, "ionospotter-rp %d.%d\n", AGENT_MAJOR, AGENT_MINOR);
+  } else if (monitor && strncmp(line, "sel ", 4) == 0) {
+    fprintf(f, "error: watching only (%s)\n", monitor_why);
   } else if (sscanf(line, "sel %c %i", &which, &mask) == 2 && (which == 'a' || which == 'b') &&
              mask <= 0xff && (which == 'a' || ninst > 1)) {
     Inst *in = &inst[which == 'b'];
@@ -2466,12 +2609,16 @@ static void parse_bind(Inst *in, const char *spec) {
 
 static void usage(void) {
   fprintf(stderr,
-          "ionospotter-rp serve [--sim | --sim-skrf | --sim-skrf-fast] [--fpga auto|stock|skrf] [--bind A[,B]] [--sel A,B]\n"
+          "ionospotter-rp serve [--sim | --sim-skrf | --sim-skrf-fast] [--fpga auto|stock|skrf|none] [--bind A[,B]] [--sel A,B]\n"
+          "                 [--board KEY] [--sim-board KEY] [--sim-bit-board KEY]\n"
           "                 [--ctl PATH] [--orphan-s N] [--read 0|2] [--gso 0|1]\n"
           "                 [--watchdog SECS [--watchdog-after S] [--watchdog-dev PATH] [--watchdog-nowayout PATH]]\n"
           "   --watchdog: the hardware watchdog (/dev/watchdog), fed while the server runs, armed after\n"
           "     --watchdog-after s (120) and only where the kernel lets a clean stop disarm it\n"
-          "   --fpga: the bitstream start.sh loaded (auto: SKRF in its status word = IonoSpotter's)\n"
+          "   --fpga: the bitstream start.sh loaded (auto: SKRF in its status word = IonoSpotter's);\n"
+          "     none: watch only (status, the watchdog) — a 125-MHz board's own receiver keeps streaming\n"
+          "   --board: 122-16 | 125-14 | 125-14-z20 | trx-duo, in place of what the board says (Zynq id, hw_rev)\n"
+          "   --sim-board, --sim-bit-board: the simulated board, and whose bitstream it runs (default: its own)\n"
           "   --read 0: one 64-bit load a sample (default 2: NEON, 4 a load); --gso 0: no UDP GSO\n"
           "   A, B: an interface (eth0, mvl0 — port 1024) or addr:port (--sim)\n"
           "   --sel: each instance's input mask (bit r set = receiver r on IN2)\n"
@@ -2499,10 +2646,20 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--sim-skrf-fast") == 0) { fpga_opt = 4; }
     else if (strcmp(argv[i], "--fpga") == 0 && i + 1 < argc) {
       const char *v = argv[++i];
-      fpga_opt = !strcmp(v, "stock") ? 1 : !strcmp(v, "skrf") ? 2 : !strcmp(v, "auto") ? 0 : -1;
+      fpga_opt = !strcmp(v, "stock") ? 1 : !strcmp(v, "skrf") ? 2 : !strcmp(v, "auto") ? 0 : !strcmp(v, "none") ? 5 : -1;
       if (fpga_opt < 0) { usage(); }
     }
     else if (strcmp(argv[i], "--bind") == 0 && i + 1 < argc) { binds = argv[++i]; }
+    else if (strcmp(argv[i], "--board") == 0 && i + 1 < argc) {
+      brd.opt = argv[++i];
+      if (!sk_board_by_key(brd.opt)) { usage(); }
+    } else if (strcmp(argv[i], "--sim-board") == 0 && i + 1 < argc) {
+      brd.sim = argv[++i];
+      if (!sk_board_by_key(brd.sim)) { usage(); }
+    } else if (strcmp(argv[i], "--sim-bit-board") == 0 && i + 1 < argc) {
+      brd.sim_bit = argv[++i];
+      if (!sk_board_by_key(brd.sim_bit)) { usage(); }
+    }
     else if (strcmp(argv[i], "--read") == 0 && i + 1 < argc) { read_mode = atoi(argv[++i]) == 2 ? 2 : 0; }
     else if (strcmp(argv[i], "--gso") == 0 && i + 1 < argc) { use_gso = atoi(argv[++i]) != 0; }
     else if (strcmp(argv[i], "--sel") == 0 && i + 1 < argc) {
@@ -2530,8 +2687,16 @@ int main(int argc, char **argv) {
   }
   parse_bind(&inst[0], spec);
   if (second) { parse_bind(&inst[1], second); }
+  board_find();
   hw_map();
-  if (fpga_opt >= 2) { sk_init(fpga_opt >= 3, fpga_opt == 4); }
+  if (fpga_opt >= 2 && fpga_opt <= 4 && sk_init(fpga_opt >= 3, fpga_opt == 4) < 0) { monitor = 1; }
+  if (skrf && ninst > 1 && sk.nslots < 16) {
+    /* P1 instance k serves slots 8k … 8k+7: an 8-slot bitstream (the
+     * Zynq-7010's) has instance A only — B's IP stays free, SKRS serves all */
+    logf_("%d slots: Protocol 1 on %s only", sk.nslots, inst[0].name);
+    ninst = 1;
+  }
+  if (monitor) { ninst = 0; }
   for (int k = 0; k < 2; k++) {                     /* Pavel's defaults */
     for (int i = 0; i < NRX; i++) {
       *inst[k].freq[i] = phase_word(600000);
@@ -2550,10 +2715,19 @@ int main(int argc, char **argv) {
   pthread_t t;
   if (pthread_create(&t, NULL, ctl_thread, NULL) == 0) { pthread_detach(t); }
   if (wd.secs > 0 && pthread_create(&t, NULL, wd_thread, NULL) == 0) { pthread_detach(t); }
+  if (monitor) {
+    logf_("%d.%d on a %s (%s): %s", AGENT_MAJOR, AGENT_MINOR, sk_board(brd.id)->name,
+          brd.why ? brd.why : "?", monitor_why[0] ? monitor_why : "watching only (--fpga none)");
+    for (;;) {                                     /* the watchdog's sign of life */
+      sleep(1);
+      __atomic_add_fetch(&wd.beat, 1, __ATOMIC_RELAXED);
+    }
+  }
   for (int k = 1; k < ninst; k++) {
     if (pthread_create(&t, NULL, server_thread, &inst[k]) == 0) { pthread_detach(t); }
   }
-  logf_("%d.%d serving %s%s%s (%s), orphan stop after %d s", AGENT_MAJOR, AGENT_MINOR,
+  logf_("%d.%d on a %s (%s), serving %s%s%s (%s), orphan stop after %d s", AGENT_MAJOR, AGENT_MINOR,
+        sk_board(brd.id)->name, brd.why ? brd.why : "?",
         inst[0].name, ninst > 1 ? ", " : "", ninst > 1 ? inst[1].name : "",
         skrf ? (sk.sim ? "IonoSpotter's bitstream, simulated" : "IonoSpotter's bitstream (SKRF)")
              : hw.sim ? "simulated FIFOs" : "/dev/mem, the stock bitstream", orphan_s);

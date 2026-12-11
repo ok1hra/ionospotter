@@ -201,6 +201,10 @@ test('rp-stream', ionospotter_rp_stream_test, args : [ionospotter_rp_host], time
 # … and the same on the skimmer's own bitstream (docs/FPGA.md), simulated:
 # slots, the ring, hardware indices
 test('rp-agent-skrf', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '--sim-skrf'], timeout : 60)
+# … and as each board (docs/BOARDS.md): the detection table, a TRX-duo's
+# and a 125-14's bitstream, --board, another board's bitstream and a
+# 125-MHz board's stock receiver (watching only)
+test('rp-boards', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '--boards'], timeout : 90)
 
 # … and the same source for the board: static armhf (Pavel's Alpine is musl,
 # so nothing shared), shipped in the AppImage for rp_manage to install.
@@ -220,6 +224,7 @@ if arm_cc.found()
     output : 'ionospotter-rp-armhf',
     command : [arm_cc, '-O2', '-Wall', '-Wextra', '-static', '-march=armv7-a', '-mfpu=neon',
                '-mfloat-abi=hard', '-s', '-o', '@OUTPUT@', '@INPUT@', '-lm'],
+    depend_files : files('rp/agent/boards.h', 'src/engine/phase2x2.h'),
     build_by_default : true,
   )
 endif
