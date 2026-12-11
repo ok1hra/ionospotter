@@ -1,0 +1,248 @@
+# The boards — STEMlab 122.88-16, STEMlab 125-14 and TRX-duo
+
+IonoSpotter runs one kind of board today, the STEMlab 122.88-16 SDR
+(`docs/REDPITAYA.md`). This file keeps what was established from the sources
+before two more are supported: the **STEMlab 125-14** (Zynq-7010 and
+Zynq-7020) and the **TRX-duo**, a Red Pitaya-compatible board. It holds the
+facts that decide the design (clock, ADC, pins, identity, the stock firmware
+on each), the decisions taken on them and who is to be credited. The plan
+for the work is `~/.claude/plans/vytvor-navrh-implementace-pro-abundant-kazoo-of-49e1f850-62b3-4c74-a7fb-3ae13496ac80.md`
+(Dan, 2026-12-11).
+
+Dan's decisions (2026-12-11): both 125-14 variants (Z7010 and Z7020); on the
+TRX-duo the stock firmware is Franco Venturi's Protocol 1 receiver and the
+main path IonoSpotter's own bitstream with SKRS — no Protocol 2 client; only
+the TRX-duo is at hand for live checks (the 125-14 is simulation, synthesis
+and timing, then a `needs-live-check` issue).
+
+## Sources read (2026-12-11)
+
+| what | where | pinned at |
+|---|---|---|
+| Pavel Demin's red-pitaya-notes (MIT) | github.com/pavel-demin/red-pitaya-notes | `71c3402a` (2026-09-20) — the pin `fpga/VENDOR.md` already has |
+| Franco Venturi's TRX-duo port, branch `TRX-duo` | github.com/fventuri/red-pitaya-notes | `85f9a294` = tag v0.6.5 (2026-08-07), merge base `cc13b6aa` |
+| the same, combined 125M/122M88 image, branch `TRX-duo-125M-122M88` | ditto | `2bc16364` = tag v0.7.2 (2026-11-07), rebased on `71c3402a` |
+| Red Pitaya OS, hardware profiles | github.com/RedPitaya/RedPitaya `rp-api/api-hw-profiles/` | `0e46d643` (2026-07-20) |
+| Red Pitaya FPGA, board constraints | github.com/RedPitaya/RedPitaya-FPGA `sdc/` | `728a4f37` (2026-07-20) |
+| TRX-duo's published specs | cq.sk/en/trx-duo-sdr-zynq7010; Hackaday 2022-10-09; sdrstore.eu | — |
+
+Nothing of these is copied into the tree yet; a file taken later keeps its
+header and gets its row in `fpga/VENDOR.md` and README's Credits.
+
+## The boards
+
+| | STEMlab 122.88-16 SDR | STEMlab 125-14 | STEMlab 125-14 Z7020 | TRX-duo |
+|---|---|---|---|---|
+| Zynq | xc7z020 (220 DSP, 140 BRAM36, 53 k LUT) | xc7z010 (80 DSP, 60 BRAM36, 17.6 k LUT) | xc7z020 | xc7z010 (`xc7z010clg400-1`) |
+| Zynq id (`PSS_IDCODE` 16:12) | 7 | 2 | 7 | 2 |
+| ADC | 2 × LTC2185, 16 bit | 2 × LTC2145-14, 14 bit | 14 bit | 2 × LTC2208, 16 bit (sellers; one reader's review disputes it) |
+| clock | 122.88 MHz | 125 MHz | 125 MHz | 125 MHz |
+| first Nyquist zone | 0–61.44 MHz | 0–62.5 MHz | 0–62.5 MHz | 0–62.5 MHz |
+| input full scale (profile / spec) | 0.25 V (≈ 0.5 Vpp, −2 dBm in 50 Ω) | 1 V at LV, 20 V at HV (jumpers) | as 125-14 | 0.5 Vpp, −2 dBm (cq.sk) |
+| input | 50 Ω, transformer | **1 MΩ**, LV/HV jumpers, 50 MHz anti-alias (profile `fast_adc_low_pass_filter`) | as 125-14 | RF transformer, AC coupled |
+| RAM | 512 MB | 512 MB | 512 MB (1 GB: Pro, Ind) | 512 MB |
+| EEPROM `hw_rev` | `STEM_122-16SDR_v1.0/v1.1` | `STEM_125-14_v1.0`, `_v1.1`, `_LN_v1.1`, `_LN_BO_v1.1`, `_LN_CE1/CE2_v1.1`, Gen 2 `_v2.0`, `_BO_v2.0`, `_Pro_v2.0`, `_Pro_BO_v2.0` | `STEM_125-14_Z7020_v1.0`, `_Z7020_LN_v1.1`, `_Z7020_Pro_v1.0/v2.0`, `_Z7020_Pro_BO_v2.0`, `_Z7020_Ind_v2.0` | none known (24c64 at 0x50 in its device tree; contents to be read) |
+
+**The ADC pins are the same on all of them.** fventuri's branch leaves
+`cfg/ports.xdc`, `cfg/ports.tcl`, `cfg/clocks.xdc` and `cfg/red_pitaya.xml`
+as upstream's (diff `cc13b6a..85f9a29` and `71c3402a..v0.7.2`: none), and Red
+Pitaya's own constraints put both ADCs' 16 data lines, the clock (U18/U19),
+the encode outputs (N20/P20) and CS (V18) on the same pins for the 125-14
+(`red_pitaya.xdc`), Gen 2 (`red_pitaya_G2.xdc`), the Z7020 125-14
+(`red_pitaya_z20_14.xdc`) and the 122-16 (`red_pitaya_z20.xdc`). One
+`cfg/` serves every board here; the boards differ in part, clock and ADC
+width only.
+
+**Not supported** (each needs its own design, none is asked for): the
+125-14 **LL** and **TI** (16-bit serial LVDS ADCs on other pins —
+`red_pitaya_z20_ll.xdc`: `adc_dclk_i`, `adc_fclk_i`, an SPI-programmed
+ADC), the **4-Input** (four channels, `red_pitaya_4ADC.xdc`), the 125-10,
+the 250-12 and the 65-16. The Gen 2 125-14 (v2.0, Pro, BO, Ind) has the
+same ADC pins, clock and width as Gen 1: expected to work, not seen.
+
+### 14 bits on 16 pins
+
+`cores/axis_red_pitaya_adc.v` takes `adc_dat[15:PADDING_WIDTH]` — with
+`ADC_DATA_WIDTH 14` the top 14 pins, the 125-14's converter sitting on
+bits 15:2 — and sign-extends to a 16-bit lane, so a 14-bit board's full
+scale reads ±8192 there. fventuri's combined image builds one `_125M` set
+with `ADC_DATA_WIDTH 16` for every Zynq-7010 board: on a 125-14 its two
+low bits then come from pins the converter does not drive.
+
+**Decision:** IonoSpotter's bitstream takes the 14-bit core on a 125-14
+and shifts left by 2 in `skr_insel.v`; the 16-bit full scale, the gains,
+the clip test (adjusted to `0x7ffc`/`0x8000`) and every dBFS downstream
+stay as on the 122-16. Whether the 125-14 and the TRX-duo can share one
+Zynq-7010 bitstream (16-bit core + `PULLDOWN` on bits 1:0, the clip test
+at ≥ `0x7ffc`) is F1's call: it saves a file, but needs the 125-14's
+unconnected pins to be truly unconnected — not knowable without one.
+
+## Telling the boards apart
+
+- **The Zynq id** — SLCR `PSS_IDCODE` at `0xF8000530` (`slcr[332]` of the
+  page at `0xF8000000`), bits 16:12: **2 = xc7z010, 7 = xc7z020**. Pavel's
+  own `alpine/apps/server/server.c` reads it so to choose
+  `index_122_88.html`; fventuri's v0.7.2 adds `index_125M.html` for id 2.
+  Independent of the EEPROM, and the one fact that keeps a bitstream for
+  the other part off the board (a 7z020 bitstream into a 7z010 is
+  refused by the configuration logic — the bitstream's own IDCODE check —
+  and leaves the PL empty, where a read of the agent's registers may hang
+  the bus instead of raising the SIGBUS `hw_map()` catches on Pavel's
+  bitstream: the part is checked before anything is loaded).
+- **`hw_rev`** — the U-Boot environment in the EEPROM at offset 0x1800
+  (what `fw_printenv -n hw_rev` reads and what the agent's `board_rev()`
+  reads today). Its second field, before the `-`, is the clock: `122` or
+  `125` (Pavel's and fventuri's `apps.start`). The model string decides
+  Z7010 vs Z7020 (as a check on the id) and the variants above.
+- **The TRX-duo** = id 2 and no Red Pitaya `hw_rev` (fventuri's server
+  defaults the clock to 125 then). Weak hints only: hostname `trx-duo` and
+  `trx-duo.apkovl.tar.gz` on the card — **fventuri's combined image v0.7.x
+  sets hostname `trx-duo` on a 122-16 too**, so neither proves the board.
+- Unsure → the manager confirms in Settings; kept as `[rp] board`.
+
+## Stock firmware on each board
+
+### What the boards ship with
+
+| image | apps for | names |
+|---|---|---|
+| Pavel Demin's Alpine (one image for both boards; `helpers/build-all.sh` builds the plain projects for xc7z010 and `_122_88` for xc7z020) | 125-14 Z7010 and 122-16 | `sdr_receiver_hpsdr` (125 MHz, 14 bit), `sdr_receiver_hpsdr_122_88` |
+| fventuri ≤ v0.6.5 (branch `TRX-duo`) | TRX-duo only | `sdr_receiver_hpsdr_trx_duo` (+ `hpsdr2_*` Protocol 2) |
+| fventuri v0.7.x (branch `TRX-duo-125M-122M88`, combined) | TRX-duo / any Zynq-7010, and 122-16 | `sdr_receiver_hpsdr_125M` (= `_trx_duo` renamed), `sdr_receiver_hpsdr_122M88` (= Pavel's `_122_88`, its start.sh renamed) |
+
+So the presence of `apps/sdr_receiver_hpsdr_122_88` (rp_manage's `pavel`
+check today) says which image, not which board. The stock app is looked for
+under every name its board can carry: 122-16 `sdr_receiver_hpsdr_122_88` |
+`sdr_receiver_hpsdr_122M88`; 125-14 Z7010 `sdr_receiver_hpsdr` |
+`sdr_receiver_hpsdr_125M`; TRX-duo `sdr_receiver_hpsdr_trx_duo` |
+`sdr_receiver_hpsdr_125M` (| Pavel's `sdr_receiver_hpsdr`, 14 of its 16
+bits). **The 125-14 Z7020 has no stock HPSDR receiver** (Pavel's 125 MHz
+projects are built for xc7z010 only; the `_122_88` ones would run their
+122.88-MHz design on a 125-MHz clock): on it only IonoSpotter's stream.
+
+### Pavel's 125 MHz receiver = fventuri's TRX-duo receiver
+
+`projects/sdr_receiver_hpsdr_trx_duo` (and `_125M`) is Pavel's
+`sdr_receiver_hpsdr` with two lines changed — `ADC_DATA_WIDTH 16` in
+`block_design.tcl`, the mixers' `B_WIDTH 16` in `rx.tcl` — and its start.sh
+refusing to run after a Protocol 2 design was loaded (below). **The server
+is byte for byte Pavel's.** One description covers both:
+
+- **Chain**: DDS (`NEGATIVE_SINE TRUE`) × mixer → CIC programmable
+  250…2000 (6 stages, 125 MHz) → FIR 24/25 (`SAMPLE_FREQUENCY 0.5`) →
+  FIR 2/5 (0.48): rate register 1000 / 500 / 250 = **48 / 96 / 192 kHz
+  exactly** (125e6/1000 · 24/25 · 2/5 = 48 000). Rate code 3 (384 kHz) is
+  ignored — the register keeps its last value.
+- **One IP, 8 receivers** (one `rx_0` module; no `mvl0`, no second server),
+  `sdr-receiver-hpsdr 1|2 ×8` = each receiver's input. The 122.88 server
+  takes an interface name first and runs twice (eth0 and mvl0).
+- **Registers** (as the 122.88's instance 0): cfg at `0x40000000` — +0 reset,
+  +1 input select (bit i = receiver i on IN2), +2 rate (u16), +4 phase
+  increments (u32 × 8, `f / 125e6 · 2³²`); sts at `0x41000000` — +0 the
+  FIFO's fill (u16, read at ≥ 1024, the 122.88's at ≥ 2048); data at
+  `0x42000000` (16 pages; the 122.88 maps 32).
+- **Discovery**: `{0xef,0xfe,2, MAC, 25, 1, "R_PITAYA", 8}` — **byte for
+  byte the 122.88 server's**. A client cannot tell the 125-MHz server from
+  the 122.88-MHz one on the wire; the board comes from the probe or the
+  config, never from the discovery.
+- **Orientation**: the sample path (`handler_ep6`) is the 122.88 server's
+  with larger buffers only, and the DDS has the same `NEGATIVE_SINE TRUE`;
+  so the stream should be RF-inverted exactly as stock 122.88 is, and
+  `hpsdr_p1.c`'s conjugate right. **To be measured on the TRX-duo with a
+  known carrier before it is relied on** — the 2026-07-15 mirror was an
+  assumption of this kind. (fventuri's Protocol 2 receivers also have
+  `NEGATIVE_SINE TRUE`, with their own server.)
+- Frequencies: the client sends Hz, the server converts against its
+  nominal clock (`freq / 125.0e6`), so `hpsdr_p1.c` needs no change; the
+  ppm correction stays the client's.
+
+### fventuri's reboot guard
+
+Reloading the PL after a design that streams through the ACP port hangs the
+board (fventuri's commit message). His Protocol 2 start.sh touches
+`/tmp/needs-reboot`; every other TRX-duo start.sh refuses to load a
+bitstream while it exists. IonoSpotter on the TRX-duo honours it: no
+install, no switch of bitstream while it is there — the manager is told to
+power-cycle the board, never a remote reboot (REDPITAYA.md "The hardware
+watchdog", 2026-12-08). IonoSpotter's own ring writes through HP0 (Pavel's
+`axis_ram_writer`, `SK_RING 0x1E000000`); the agent still stops the DMA
+before any reload.
+
+## 125 MHz to exact rates
+
+The PC keeps 48 / 96 / 192 / 384 kHz exact (the pipeline, the golden gate,
+FT8 and the others count on them). From 125 MHz the 768 kHz of today's chain
+is 125e6 / 768e3 = 15625/96 = 5⁶ / (2⁵·3): a rational stage cannot be
+avoided. The chain for the 125-MHz boards:
+
+```
+125 MHz → CIC ÷25 (a slot's own, 4 stages) → 5 MS/s
+        → CIC ÷5 (shared; 8 channels × 5 MS/s = 40 M/s, room for more) → 1 MS/s
+        → FIR 24/25 → 960 kS/s → FIR 4/5 → 768 kS/s
+        → today's FIR ÷2 (384) and three half-bands (192, 96, 48)
+```
+
+125e6 · 1/25 · 1/5 · 24/25 · 4/5 = 768 000 exactly. The fractions are those
+Pavel's and fventuri's 125-MHz receivers use (24/25, then 2/5 to 192 kHz;
+fventuri's extrawide uses 4/5). The first CIC's alias rejection at
+5 MHz ± 192 kHz is ≈ −112 dB with 4 stages (−84 with 3), today's ÷8 with
+3 stages ≈ −113 dB. To be computed exactly by `fpga/filters/chain125.py`
+(F1), which also designs both fractional FIRs with the CICs' droop.
+
+### fventuri's work for the Zynq-7010
+
+His narrow receiver fits 16 DDCs on the xc7z010, with three cores of his
+(MIT, `cores/` of the TRX-duo branch) that F1 may take if the 7z010 fit
+needs them — credited if so:
+
+- `dds_phase.v`: a phase-truncation NCO, no DSP (a quarter-wave 4096 × 18
+  ROM, `cfg/dds_phase12.mem`, ~−84 dBc worst spur, LFSR dither on the
+  truncated bits). Today's DDS costs 3 DSP a slot (72 of 201 at 24 slots).
+- `mixer_ts_bank.v`: one DSP a DDC for I and Q at 250 MHz (2 × the sample
+  clock), bit-identical to the parallel `dsp48` mixers.
+- `cic_ts_bank125.v`: a multichannel CIC in the 125-MHz domain, unfolded
+  integrators (timing on the −1 part).
+
+At ~8.4 DSP a slot today and 80 DSP on the 7z010, the plain design fits
+about 8 slots before the two fractional FIRs; with `dds_phase` it is
+about 5 DSP a slot. The routed fit decides (WNS ≥ 0).
+
+## Levels
+
+| board | full scale | source |
+|---|---|---|
+| 122-16 | 0.25 V → 0.5 Vpp ≈ −2 dBm into 50 Ω | Red Pitaya profile `fast_adc_full_scale` 0.25 |
+| 125-14 | 1 V (LV), 20 V (HV) — into 1 MΩ: dBm only with a 50 Ω termination | profile 1, gain {1, 20} |
+| TRX-duo | 0.5 Vpp, −2 dBm | cq.sk spec |
+
+**Found on the way**: the page's S-meter takes the 122-16's full scale as
++10 dBm (`web/waterfall.js` `SM_CAL = 10`, "±1 V into 50 Ω"; `web/rx.js`
+the same), the Red Pitaya profile says 0.25 V. If the profile is right the
+S-meter reads 12 dB high on the 122-16. Not changed here: to be checked with
+a generator at a known level, and settled per board as `fs_dbm` (F5).
+
+## Credits — who is to be named
+
+| who | for | licence | where it goes |
+|---|---|---|---|
+| **Pavel Demin** | red-pitaya-notes: the cores, `cfg/`, the build, the 125-14's `sdr_receiver_hpsdr` (stock on the 125-14), the basis of all IonoSpotter bitstreams | MIT, "Copyright (c) 2014-2025 Pavel Demin" (`fpga/LICENSE.red-pitaya-notes`) | README Credits (the row exists — add the 125-14), About |
+| **Franco Venturi, K4VZ** (fventuri) | the TRX-duo port of red-pitaya-notes (`TRX-duo`, `TRX-duo-125M-122M88`): the 7z010 build of the HPSDR receiver at 16 bits (stock on the TRX-duo), the TRX-duo device tree (two PHY addresses), the Zynq-id/clock selection of apps, the reboot guard; and, if taken, `dds_phase`, `mixer_ts_bank`, `cic_ts_bank125` | MIT, inherited — the repository's LICENSE names Pavel only, so Franco is named by us explicitly, with the link and the pin | README Credits (new row), About (new entry), `fpga/VENDOR.md` (a second pin), a LICENSE beside anything copied |
+| Red Pitaya d.d. | the boards, the EEPROM `hw_rev` scheme and the model list used to tell the variants apart (`rp-api/api-hw-profiles`, read, not copied) | — | README Credits (a line); "Red Pitaya" and "STEMlab" are their trademarks, named only to say which board |
+| the TRX-duo's designer | the board | — | **not known**: no page names the designer or maker (Hackaday 2022-10-09, cq.sk, sdrstore.eu are resellers or press; a reader's comment calls it "the Chinese designer"). The page says "TRX-duo (Red Pitaya-compatible)", never "Red Pitaya TRX-duo" |
+
+- The callsign K4VZ: swling.com tags Franco Venturi's posts "Franco
+  Venturi (K4VZ)"; his GitHub commits carry the name and
+  his email address (never published by us).
+- Rick Koch (N1GP) wrote the Protocol 2 microphone thread of fventuri's
+  branch (PR #1); IonoSpotter takes nothing of Protocol 2 — not credited
+  as a source.
+- fventuri's commits carry `Co-Authored-By: Claude Opus 4.8`; that changes
+  nothing in who is credited.
+
+## Open — on the TRX-duo itself (F0, point 2; with Dan's go)
+
+Read-only over ssh: the EEPROM's 8 kB (is there a `hw_rev`?), the Zynq id,
+hostname, the image's version and `apps/`, `start.sh`, `/dev/watchdog`
+(cadence_wdt, `nowayout`), the XADC, `/tmp/needs-reboot`, which PHY answers,
+the kernel. Then, with a generator or a known carrier: the stock receiver's
+orientation, its rates and its level (0.5 Vpp?), the two inputs' coherence.
