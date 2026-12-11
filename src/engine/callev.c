@@ -100,8 +100,12 @@ typedef struct {
    * rules run as ever — their state is what the model was trained on — but
    * their spots stay inside; a decision's hypothesis rows go through the
    * GBDT (callev_gbdt_tables.h) and the first one at P ≥ learned is spotted,
-   * once a call within 150 Hz and respot s (0 = off: the rules spot) */
+   * once a call within 150 Hz and respot s (0 = off: the rules spot);
+   * a row whose call was read fewer than learned_reads times on its track
+   * (creads) waits: the audit of 2026-12-11 found the model's busts were SCP
+   * calls spotted on their first read (E74R for E74A, NX6T for RX6MY) */
   double learned;
+  int    learned_reads;
   /* the mode: CW v4's words or DeepRTTY's */
   gboolean rtty;
   const double *pcal;                  /* the calibration's weights          */
@@ -201,6 +205,7 @@ static Knobs preset_knobs(SkimCallevPreset p) {
     static const double RW[ROLE_NF + 1] = { -4.0529, 3.7590, -1.1457, 1.3046, -0.1245, -1.5480, -0.6619, -0.0788, -0.4370, 1.0706, -0.4978, -1.9830, 0.1588, -0.2437, 1.2704 };
     memcpy(k.role_w, RW, sizeof RW);
     k.learned = 0.97;                  /* CQWW + hra3 datalog: day+bust as v2g, more calls */
+    k.learned_reads = 2;               /* open sets: day+bust 1.3 → 0.9 %, 44651 → 43904 RBN calls */
     break;
   }
   default:                 k.dom = 2; k.dom_ratio = 2.0; k.scp_tau = 0.90; break;   /* q12 */
@@ -1489,6 +1494,18 @@ static const char *const HYP_COLS =
   "\tpart_n\tpart_scp\tsub_n\tnear_n\tnear_m\tmorse_ns\tglue1\tglue2\tglue_k\tde_pref"
   "\tot_own\tot_spot\tot_df\n";
 
+/* a column's index in a hypothesis row, -1 if none */
+static int hyp_col(const char *name) {
+  const size_t n = strlen(name);
+  int i = 0;
+  for (const char *q = HYP_COLS;; i++) {
+    const char *e = q + strcspn(q, "\t\n");
+    if ((size_t)(e - q) == n && strncmp(q, name, n) == 0) { return i; }
+    if (*e != '\t') { return -1; }
+    q = e + 1;
+  }
+}
+
 static guint cnt_within(const CallInfo *c, const GArray *a, double now, double win) {
   return c ? count_within(a, now, win) : 0;
 }
@@ -1620,7 +1637,9 @@ static void hyp_row(GString *o, SkimCallev *x, Track *t, CallInfo *ki, const cha
  * summed in order, the sigmoid — the Python model's P bit for bit */
 #include "callev_gbdt_tables.h"
 
-static double gbdt_p(const char *line, double *t, double *vf) {
+static int hyp_col(const char *name);
+
+static double gbdt_p(const char *line, double *t, double *vf, double *creads) {
   double fld[96];
   guint nf = 0;
   const char *q = line;
@@ -1633,6 +1652,9 @@ static double gbdt_p(const char *line, double *t, double *vf) {
   }
   *t = fld[0];
   *vf = fld[2];
+  static int ci = -2;
+  if (ci == -2) { ci = hyp_col("creads"); }
+  *creads = ci >= 0 && (guint)ci < nf ? fld[ci] : 0.0;
   double v[GBDT_NF];
   for (int i = 0; i < GBDT_NF; i++) {
     const double d = GBDT_FIELD[i] < nf ? fld[GBDT_FIELD[i]] : 0.0;
@@ -1665,8 +1687,9 @@ static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const c
   int bi = -1;
   for (int r = 0; r < 2; r++) {
     if (!cand[r]) { continue; }
-    double tt, vf;
-    const double p = gbdt_p(row[r]->str, &tt, &vf);
+    double tt, vf, cr;
+    double p = gbdt_p(row[r]->str, &tt, &vf, &cr);
+    if (cr < x->K.learned_reads) { p = 0.0; }          /* real_train.py --min-reads */
     if (p > bp) { bp = p; bi = r; bt = tt; bvf = vf; }
   }
   if (bi < 0 || bp < x->K.learned) { return; }
@@ -1703,8 +1726,8 @@ static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const c
 }
 
 double skim_callev_gbdt_p(const char *line) {
-  double t, vf;
-  return gbdt_p(line, &t, &vf);
+  double t, vf, cr;
+  return gbdt_p(line, &t, &vf, &cr);
 }
 
 static void hyp_dump(SkimCallev *x, Track *t, CallInfo *ki, const char *key, double now, double t_end,
@@ -2342,7 +2365,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n) D(learned)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n) D(learned) I(learned_reads)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */

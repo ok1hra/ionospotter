@@ -461,6 +461,18 @@ Measured (θ 0.97 unless said; L = IonoSpotter, judged as scorefull/callev-rbn-q
 | synthetic, 16 randomized scenes (F1 knobs, 2618 runner segments), recall / bust+held | 91.8 / 0.5 % | 93.8 / 0.4 % (θ 0.98: 93.0 / 0.3 %) |
 | 2026-12-03 off a contest, 40 + 80 m, RBN-confirmed calls | 165 | 166 |
 
+**The second read** (`learned_reads` 2, after audit 1 below; `real_train.py --min-reads 2` over the same
+out-of-fold P, hold2 not read): a row whose call was read once on its track (creads 1) waits. RBN-confirmed calls
+/ day+bust, all open band-hours:
+
+| | v2g rules | learned θ 0.97 | learned θ 0.97, 2 reads | learned θ 0.98, 2 reads |
+|---|---|---|---|---|
+| CQWW, 243 band-hours | 39537 / 1.2 % | 40628 / 1.2 % | 39979 / 0.8 % | 39375 / 0.5 % |
+| hra3 datalog, 341 band-hours | 3870 / 3.1 % | 4023 / 1.8 % | 3925 / 1.6 % | 3683 / 1.2 % |
+
+On CQWW it moves the curve (θ 0.98 without it: 39797 / 0.8 %); off a contest it slides along it. The spot comes
+one read later — in a run the next QSO, 10–30 s.
+
 **Audit 1** (2026-12-11; blind, 80 spots of 2026-12-03 40 + 80 m where the two differ or agree, each taken apart
 from the IQ with `listen.py` and the day's RBN file; `/mnt/sda/skimmer-sim/audit-1/verdicts-claude.tsv`, Dan's
 14 verdicts agree but for a014 (he heard E74R once, then E74A, and left it open), and a008 (he: unknown; ON7DQ's

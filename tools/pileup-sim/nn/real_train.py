@@ -113,6 +113,7 @@ def main():
     ap.add_argument('--write', type=float, default=None)
     ap.add_argument('--tag', default='gbdt')
     ap.add_argument('--load-p', action='store_true', help='reuse REALROOT/p-<tag>.npy (no training)')
+    ap.add_argument('--min-reads', type=int, default=0, help='no spot before the call was read N times on its track (creads)')
     a = ap.parse_args()
     import lightgbm as lgb
     from sklearn.model_selection import GroupKFold
@@ -185,6 +186,11 @@ def main():
         np.save(pfile, p)
         top = np.argsort(-imp)[:15]
         print('top features: ' + ', '.join('%s %.0f' % (names[i], 1000 * imp[i] / imp.sum()) for i in top))
+    if a.min_reads:
+        cr = X[:, names.index('creads')]
+        held = cr < a.min_reads
+        print('min-reads %d: %d rows (%.1f %%) wait' % (a.min_reads, held.sum(), 100.0 * held.mean()))
+        p = np.where(held, 0.0, p)
     from sklearn.metrics import roc_auc_score
     ok = (lk >= 0) & ~is_h2
     print('labelled-row AUC out of fold %.4f' % roc_auc_score(lk[ok], p[ok]))
