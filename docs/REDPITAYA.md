@@ -286,8 +286,8 @@ bands on IP A, SkimSrv on IP B), with its own copy of the state.
 ## Managing the board from the skimmer (`src/headless/rp_manage.c`)
 
 Settings (`/api/redpitaya`, managers) or `ionospotter --redpitaya
-connect|probe|status|install|uninstall [HOST]` — the system's `ssh`, no SSH
-library:
+connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
+`ssh`, no SSH library:
 
 - **Connect.** The skimmer's own ed25519 key (`<state>/rp/id_ed25519`), the
   board's host key accepted on the first connect and checked after
@@ -312,11 +312,47 @@ library:
   the decoder could no longer reach it — no FPGA °C, load or Mb/s in the
   Statistics. A password connect with the agent installed now writes the
   key to the card too, so the one password repairs such a board.
-- **Probe.** EEPROM `hw_rev`, `uname -m`, Alpine's release, `/dev/xdevcfg`,
-  Pavel's bitstream on the card, whether start.sh is ours, the agent's
-  version, the stock servers, eth0's and mvl0's addresses — and Protocol 1's
-  busy byte from each IP.
-- **Install** (STEMlab 122.88-16 on Pavel's image only): the agent to
+- **Probe.** EEPROM `hw_rev`, the Zynq's id (busybox `devmem 0xF8000530`),
+  the hostname, `trx-duo.apkovl.tar.gz`, the stock apps on the card (every
+  name any board's receiver has), `uname -m`, Alpine's release,
+  `/dev/xdevcfg`, `/tmp/needs-reboot`, whether start.sh is ours and which
+  bitstream it loads, the agent's version, the stock servers, the SHA-256 of
+  every `ionospotter_rp_*.bit` on the card, eth0's and mvl0's addresses —
+  and Protocol 1's busy byte from each IP. From these the board
+  (`sk_board_detect`, the agent's own function — rp/agent/boards.h through
+  `src/headless/rp_boards.c`): `board` {key, name, why, zynq, stock_app,
+  fpga_board, …} in `/api/redpitaya`, with the table of every board
+  (`boards`) and this build's file for the board found (`bit_file`,
+  `bit_sha`). The manager's word wins: `[rp] board` (`skim_hd_rp_set_board`)
+  or a job's `board=` / `--board` (why `config`) — unless the Zynq says the
+  other part (`zynq_conflict`: that board's bitstream would not load).
+- **Install, by the board** (docs/BOARDS.md). It refuses: a Red Pitaya
+  model IonoSpotter does not run, a board not known (name it), `[rp] board`
+  against the Zynq, a card without `/dev/xdevcfg`, **`/tmp/needs-reboot`**
+  (fventuri's guard: the manager switches the board off and on — never a
+  remote reboot), the board's own receiver where it has none (the 125-14
+  Z7020) or is not on the card, a fast variant the board has not (only the
+  122.88-16 has one), a bitstream this build does not carry. What it
+  writes:
+  - **the 122.88-16**: as below — the agent in place of Pavel's two
+    servers on his bitstream or IonoSpotter's, mvl0, both IPs; the backup
+    `start.sh.pavel`.
+  - **a 125-MHz board's own receiver** (the 125-14's Pavel
+    `sdr_receiver_hpsdr`, the TRX-duo's fventuri receiver): start.sh runs
+    that app's own start.sh (its bitstream, its server, its reboot guard),
+    then the agent with `--fpga none` — watching only, eth0, no mvl0.
+  - **IonoSpotter's bitstream for a 125-MHz board**
+    (`ionospotter_rp_125_14.bit`, `_125_14_z20.bit`, `_trx_duo.bit`):
+    loaded unless `/tmp/needs-reboot` is there or the file went missing —
+    then the board's own receiver and the agent watching; 8 slots = eth0
+    alone, no mvl0; the Z7020's 24 = both IPs. A board without a receiver
+    of its own takes IonoSpotter's bitstream by default.
+  - the backup on these boards is `start.sh.stock`; Uninstall puts back
+    whichever is there (on the Z7020 nothing of its own is waited for).
+  - every start.sh of ours stops the agent and waits for it (its `stop.sh`
+    waits up to 5 s: a SIGTERM makes it stop the DMA) before the FPGA is
+    loaded anew.
+- **Install** (the 122.88-16 in detail): the agent to
   `apps/ionospotter_rp/` (sha256 checked after the copy) with a `stop.sh`, so
   that starting one of Pavel's apps from his web page stops it like any
   other; his start.sh kept once as `start.sh.pavel`; a start.sh that loads
@@ -369,7 +405,12 @@ library:
 - **Status**: `ctl status` every 10 s while the agent runs the board.
 
 The gate `rp-manage` runs all of it against a fake board (a fake ssh, the
-real agent in `--sim`).
+real agent in `--sim`): the 122.88-16 as before, then the same card as a
+TRX-duo (its receiver kept and watched, its bitstream, no fast variant,
+`/tmp/needs-reboot`, `[rp] board` against the Zynq, an unknown key), a
+125-14 (a build without its bitstream), a 125-14 Z7020 (no stock receiver,
+24 slots on both IPs) and a 250-12 (refused). Nothing of it has met a
+125-14 or a TRX-duo.
 
 ## F0 — what the stock bitstream can do beyond Protocol 1
 

@@ -18,11 +18,16 @@
  * pending in the board's /etc.
  *
  * Install (a manager's explicit action): the agent to
- * apps/ionospotter_rp/ on the card, Pavel's start.sh kept once as
- * start.sh.pavel, a start.sh that loads the same bitstream and starts the
- * agent, then that start.sh run. A stream from another client on either IP
- * refuses the install unless take_over. Uninstall puts start.sh.pavel back
- * and runs it.
+ * apps/ionospotter_rp/ on the card, the card's own start.sh kept once (as
+ * start.sh.pavel on the 122-16, start.sh.stock on the other boards —
+ * docs/BOARDS.md), a start.sh that loads the board's bitstream and starts
+ * the agent, then that start.sh run. On the 122-16 the agent serves in
+ * place of Pavel's two servers on either bitstream; on a 125-MHz board the
+ * board's own receiver keeps its server and the agent watches (--fpga
+ * none), or IonoSpotter's bitstream for that board runs. A stream from
+ * another client on either IP refuses the install unless take_over; so
+ * does /tmp/needs-reboot (a power cycle first, never a remote reboot).
+ * Uninstall puts the kept start.sh back and runs it.
  *
  * Jobs run one at a time on their own thread; the state is a JSON for
  * GET /api/redpitaya.
@@ -55,9 +60,15 @@ typedef struct {
   gboolean    sel_given; /* INSTALL: use sel_a/b — else the card's start.sh's (or 0) */
   gboolean    persist;   /* SEL: also into start.sh                                  */
   gint        fpga;      /* INSTALL: 0 = the bitstream the card's start.sh loads now
-                          * (a first install: Pavel's), 1 = the skimmer's own
-                          * (docs/FPGA.md), 2 = Pavel's stock one, 3 = the skimmer's
-                          * fast variant (16 slots + 4 fast receivers, FASTRX.md)     */
+                          * (a first install: the board's own receiver; the 125-14
+                          * Z7020, which has none: the skimmer's), 1 = the skimmer's
+                          * own for the board (docs/FPGA.md, BOARDS.md), 2 = the
+                          * board's own receiver (Pavel's stock one on the 122-16),
+                          * 3 = the skimmer's fast variant (16 slots + 4 fast
+                          * receivers, FASTRX.md; the 122-16 only)                    */
+  const char *board;     /* any job: the board (122-16 | 125-14 | 125-14-z20 | trx-duo)
+                          * in place of what the probe finds and of [rp] board —
+                          * --redpitaya --board; NULL = those                          */
   /* INSTALL/UNINSTALL: the addresses this skimmer streams from itself (its
    * own stream is no reason to refuse), NULL-terminated or NULL */
   const char *const *ours;
@@ -113,6 +124,10 @@ void      skim_hd_rp_take_minute(SkimHdRp *rp, SkimHdRpMinute *out);
  * caller's status_public scrubs the addresses and the readings for others. */
 char     *skim_hd_rp_status_block(SkimHdRp *rp);
 
+/* [rp] board: the manager's word on which board it is (docs/BOARDS.md),
+ * NULL / "" / "auto" = what the probe finds (the Zynq id, the EEPROM). */
+void      skim_hd_rp_set_board(SkimHdRp *rp, const char *key);
+
 /* TRUE once a probe found the agent installed and running. */
 gboolean  skim_hd_rp_managed(SkimHdRp *rp);
 
@@ -121,10 +136,13 @@ gboolean  skim_hd_rp_managed(SkimHdRp *rp);
  * ../share/ionospotter/ (the AppImage);
  * NULL when there is none. */
 char     *skim_hd_rp_agent_path(void);
-/* The skimmer's own bitstream to install (ionospotter_rp_122_88.bit beside the
- * binary, ../share/ionospotter, or SKIM_RP_BIT); NULL = none here. */
+/* The skimmer's own bitstream for a board (rp/agent/boards.h: key, fast =
+ * its fast variant) beside the binary or in ../share/ionospotter, or where
+ * the gates' SKIM_RP_BIT_<KEY>[_FAST] say (the 122-16: SKIM_RP_BIT,
+ * SKIM_RP_BIT_FAST); NULL = none here. */
+char     *skim_hd_rp_board_bit_path(const char *key, gboolean fast);
+/* … the 122-16's (ionospotter_rp_122_88.bit, …_fast.bit). */
 char     *skim_hd_rp_bit_path(void);
-/* … its fast variant (ionospotter_rp_122_88_fast.bit, or SKIM_RP_BIT_FAST). */
 char     *skim_hd_rp_bit_fast_path(void);
 
 /* Call first in main(): when this process is ssh's askpass (SKIM_ASKPASS_SOCK

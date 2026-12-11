@@ -5526,10 +5526,15 @@ function rpRender() {
   if (d.need_password && pwEl.hidden && !pwEl.value) pwEl.value = RP_PW_DEFAULT;
   pwEl.hidden = !d.need_password;
   $('#rp-connect').disabled = !may || busy || !d.ssh;
-  const supported = (b.hw || '').startsWith('STEM_122-16SDR') && b.pavel && b.xdevcfg;
+  // the board rp_manage found (docs/BOARDS.md); the job itself says why not
+  const supported = !!b.key && b.why !== 'unsupported' && !b.zynq_conflict && b.xdevcfg && !b.needs_reboot &&
+    (!!b.stock_app || b.key === '125-14-z20');
   $('#rp-install').disabled = !may || busy || !d.connected || !supported || !d.agent_file;
   $('#rp-install').title = !d.agent_file ? 'this build carries no Red Pitaya agent'
-    : !supported && d.connected ? 'only a STEMlab 122.88-16 SDR on Pavel Demin\'s image' : 'IonoSpotter\'s agent in place of Pavel Demin\'s two servers (his start.sh kept)';
+    : b.needs_reboot ? 'the board asks to be switched off and on first (/tmp/needs-reboot)'
+    : !supported && d.connected ? 'a STEMlab 122.88-16, 125-14 or TRX-duo on its own Alpine image'
+    : b.key === '122-16' ? 'IonoSpotter\'s agent in place of Pavel Demin\'s two servers (his start.sh kept)'
+    : `IonoSpotter's agent on the ${b.name} (its own start.sh kept)`;
   $('#rp-install').textContent = `${b.installed ? 'Reinstall' : 'Install'} the agent + ${rpBitName(want)}`;
   if ((want === 'ionospotter' && !d.bit_file) || (want === 'ionospotter-fast' && !d.bit_fast_file)) {
     $('#rp-install').disabled = true;

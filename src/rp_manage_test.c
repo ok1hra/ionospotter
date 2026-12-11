@@ -54,6 +54,25 @@ static char *get(const char *rel) {
   return s;
 }
 
+/* The board's EEPROM: the U-Boot environment at 0x1800, hw_rev in it (NULL: none). */
+static void eeprom(const char *hw) {
+  GString *ee = g_string_sized_new(8192);
+  for (int i = 0; i < 6144; i++) { g_string_append_c(ee, '\xff'); }
+  g_string_append(ee, "dummy=1");
+  g_string_append_c(ee, '\0');
+  if (hw) {
+    g_string_append_printf(ee, "hw_rev=%s", hw);
+    g_string_append_c(ee, '\0');
+  }
+  char *p = rpath("sys/bus/i2c/devices/0-0050/eeprom");
+  char *d = g_path_get_dirname(p);
+  g_mkdir_with_parents(d, 0755);
+  g_file_set_contents(p, ee->str, (gssize)ee->len, NULL);
+  g_free(d);
+  g_free(p);
+  g_string_free(ee, TRUE);
+}
+
 static gboolean exists(const char *rel) {
   char *p = rpath(rel);
   gboolean e = g_file_test(p, G_FILE_TEST_EXISTS);
@@ -107,8 +126,12 @@ static const char fake_ssh[] =
     "      if grep -q ionospotter \"$R/media/mmcblk0p1/start.sh\"; then\n"
     "        sel=$(sed -n 's/^sel=//p' \"$R/media/mmcblk0p1/start.sh\")\n"
     "        sim=--sim\n"
-    "        grep -q '^bit=.*ionospotter_rp_122_88.bit' \"$R/media/mmcblk0p1/start.sh\" && "
-    "[ -f \"$R/media/mmcblk0p1/apps/ionospotter_rp/ionospotter_rp_122_88.bit\" ] && sim=--sim-skrf\n"
+    "        b=$(sed -n 's/^bit=//p' \"$R/media/mmcblk0p1/start.sh\" | head -n 1); b=${b##*/}\n"
+    "        own=0; case \"$b\" in ionospotter_rp_*.bit) [ -f \"$R/media/mmcblk0p1/apps/ionospotter_rp/$b\" ] && own=1;; esac\n"
+    "        case \"$b\" in *_fast.bit) ;; *) [ $own = 1 ] && sim=--sim-skrf;; esac\n"
+    /* a 125-MHz board's own receiver: its app's start.sh starts its server */
+    "        [ $own = 0 ] && grep -q '^  sh $apps_dir/' \"$R/media/mmcblk0p1/start.sh\" && touch \"$R/stock\"\n"
+    "        [ -f \"$R/simboard\" ] && sim=\"$sim --sim-board $(cat \"$R/simboard\")\"\n"
     "        \"$R/media/mmcblk0p1/apps/ionospotter_rp/ionospotter-rp\" serve $sim --sel \"$sel\" "
     "--bind 127.0.0.4:$SKIM_RP_P1_PORT,127.0.0.5:$SKIM_RP_P1_PORT --ctl \"$R/run/ionospotter-rp.sock\" "
     "--orphan-s 2 </dev/null >\"$R/agent.log\" 2>&1 &\n"
@@ -197,24 +220,11 @@ int main(int argc, char **argv) {
   put("etc/ssh/ssh_host_ed25519_key", "HOSTKEY-PRIVATE\n", 0600);
   put("etc/ssh/ssh_host_ed25519_key.pub", "ssh-ed25519 HOSTKEY board\n", 0);
   put("stock", "", 0);
-  {
-    GString *ee = g_string_sized_new(8192);
-    for (int i = 0; i < 6144; i++) { g_string_append_c(ee, '\xff'); }
-    g_string_append(ee, "dummy=1");
-    g_string_append_c(ee, '\0');
-    g_string_append(ee, "hw_rev=STEM_122-16SDR_v1.1");
-    g_string_append_c(ee, '\0');
-    char *p = rpath("sys/bus/i2c/devices/0-0050/eeprom");
-    char *d = g_path_get_dirname(p);
-    g_mkdir_with_parents(d, 0755);
-    g_file_set_contents(p, ee->str, (gssize)ee->len, NULL);
-    g_free(d);
-    g_free(p);
-    g_string_free(ee, TRUE);
-  }
+  eeprom("STEM_122-16SDR_v1.1");
   shim("ssh-fake", fake_ssh);
   shim("mount", "echo \"mount $*\" >> \"$R/mount.log\"\n");
   shim("uname", "echo armv7l\n");
+  shim("devmem", "[ \"$1\" = 0xF8000530 ] && [ -f \"$R/idcode\" ] && exec cat \"$R/idcode\"\nexit 1\n");
   shim("pidof", "[ \"$1\" = sdr-receiver-hpsdr ] && [ -f \"$R/stock\" ] && exit 0\n"
                 "[ \"$1\" = ionospotter-rp ] && [ -f \"$R/agent.pid\" ] && exit 0\nexit 1\n");
   shim("killall", "[ \"$1\" = ionospotter-rp ] && [ -f \"$R/agent.pid\" ] && kill $(cat \"$R/agent.pid\") && rm -f \"$R/agent.pid\"\nexit 0\n");
@@ -363,7 +373,8 @@ int main(int argc, char **argv) {
   }
   char *ss = get("media/mmcblk0p1/start.sh"), *bak = get("media/mmcblk0p1/start.sh.pavel");
   check("start.sh is the skimmer's, with the inputs",
-        has(ss, "ionospotter") && has(ss, "sel=0x00,0x02") && has(ss, "ionospotter-rp serve --sel $sel"));
+        has(ss, "ionospotter") && has(ss, "sel=0x00,0x02") && has(ss, "ionospotter-rp serve --bind $bind $fpga --sel $sel $wd") && has(ss, "bind=eth0,mvl0") &&
+            has(ss, "ip link add mvl0") && has(ss, "$apps_dir/ionospotter_rp/stop.sh"));
   check("Pavel's start.sh kept as start.sh.pavel", bak && strcmp(bak, pavel_start) == 0);
   g_free(ss);
   char *ak2 = get("media/mmcblk0p1/apps/ionospotter_rp/authorized_keys");
@@ -553,6 +564,173 @@ int main(int argc, char **argv) {
   g_free(j);
   check("not managed", !skim_hd_rp_managed(rp));
   check("a second uninstall has nothing to put back", !run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+  j = skim_hd_rp_json(rp);
+  check("the 122-16 by its hw_rev (no devmem answer: the Zynq not known), Pavel's app its own",
+        has(j, "\"key\":\"122-16\"") && has(j, "\"why\":\"hw_rev\"") &&
+            has(j, "\"stock_app\":\"sdr_receiver_hpsdr_122_88\"") && has(j, "\"boards\":[{\"key\":\"122-16\""));
+  g_free(j);
+
+  /* ---- the TRX-duo (docs/BOARDS.md): a 7z010, no Red Pitaya hw_rev,
+   * fventuri's image with his receiver; its server stays, or IonoSpotter's
+   * bitstream for it */
+  static const char trx_start[] =
+      "#! /bin/sh\n\napps_dir=/media/mmcblk0p1/apps\n\n"
+      "source $apps_dir/sdr_receiver_hpsdr_trx_duo/start.sh\n";
+  if (exists("agent.pid")) {
+    char *p = get("agent.pid");
+    kill(atoi(p), SIGTERM);
+    g_free(p);
+    char *ap = rpath("agent.pid");
+    g_unlink(ap);
+    g_free(ap);
+  }
+  eeprom(NULL);
+  put("idcode", "0x03722093\n", 0);
+  put("etc/hostname", "trx-duo\n", 0);
+  put("simboard", "trx-duo", 0);
+  put("media/mmcblk0p1/start.sh", trx_start, 0755);
+  put("media/mmcblk0p1/apps/sdr_receiver_hpsdr_trx_duo/start.sh", "#! /bin/sh\n", 0755);
+  put("media/mmcblk0p1/apps/sdr_receiver_hpsdr_trx_duo/sdr_receiver_hpsdr_trx_duo.bit", "bit", 0);
+  {
+    char *d = rpath("media/mmcblk0p1/apps/sdr_receiver_hpsdr_122_88");
+    gchar *rmv[] = { "rm", "-rf", d, NULL };
+    g_spawn_sync(NULL, rmv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, NULL, NULL);
+    g_free(d);
+  }
+  char *trxbit = g_build_filename(R, "..", "ionospotter_rp_trx_duo.bit", NULL);
+  g_file_set_contents(trxbit, "a TRX-duo bitstream stand-in\n", -1, NULL);
+  g_setenv("SKIM_RP_BIT_TRX_DUO", trxbit, TRUE);
+  g_free(trxbit);
+  skim_hd_rp_free(rp);                      /* a new run: the build's files found anew */
+  rp = skim_hd_rp_new(state, agent, "127.0.0.4");
+  check("trx-duo: probe", run_job(rp, SKIM_HD_RP_PROBE, NULL));
+  j = skim_hd_rp_json(rp);
+  check("… the TRX-duo by its Zynq and image, fventuri's receiver its own, this build's file for it",
+        has(j, "\"key\":\"trx-duo\"") && has(j, "\"why\":\"zynq\"") && has(j, "\"zynq\":\"10\"") &&
+            has(j, "\"stock_app\":\"sdr_receiver_hpsdr_trx_duo\"") && has(j, "\"bit_file\":true") &&
+            has(j, "\"bit_fast_file\":false"));
+  if (!has(j, "\"key\":\"trx-duo\"")) { printf("     %s\n", j); }
+  g_free(j);
+  check("trx-duo: install keeps the board's own receiver", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+  ss = get("media/mmcblk0p1/start.sh");
+  bak = get("media/mmcblk0p1/start.sh.stock");
+  check("… its own start.sh kept as start.sh.stock",
+        bak && strcmp(bak, trx_start) == 0 && !exists("media/mmcblk0p1/start.sh.pavel"));
+  check("… start.sh runs its receiver, the agent watching on eth0 alone, no mvl0",
+        has(ss, "sh $apps_dir/sdr_receiver_hpsdr_trx_duo/start.sh") && has(ss, "--fpga none") &&
+            has(ss, "bind=eth0\n") && !has(ss, "ip link add mvl0") && !has(ss, "\nbit="));
+  g_free(bak);
+  g_free(ss);
+  check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
+  j = skim_hd_rp_json(rp);
+  check("… the agent watches the TRX-duo's receiver", has(j, "\"mode\":\"monitor\"") && has(j, "\"stock\":true"));
+  if (!has(j, "\"mode\":\"monitor\"")) { printf("     %s\n", j); }
+  g_free(j);
+  j = skim_hd_rp_status_block(rp);
+  check("… Statistics' block names the board", has(j, "\"model\":\"trx-duo\"") &&
+        has(j, "\"board\":\"TRX-duo (Red Pitaya-compatible)\""));
+  g_free(j);
+  check("trx-duo: no fast variant", !run_job(rp, SKIM_HD_RP_INSTALL, &fast));
+  check("trx-duo: install with IonoSpotter's bitstream", run_job(rp, SKIM_HD_RP_INSTALL, &fp));
+  bitc = get("media/mmcblk0p1/apps/ionospotter_rp/ionospotter_rp_trx_duo.bit");
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… the TRX-duo's file on the card, start.sh loads it (the board's receiver while it asks for a power cycle)",
+        bitc && strcmp(bitc, "a TRX-duo bitstream stand-in\n") == 0 &&
+            has(ss, "bit=$apps_dir/ionospotter_rp/ionospotter_rp_trx_duo.bit") && has(ss, "/tmp/needs-reboot") &&
+            has(ss, "bind=eth0\n") && !has(ss, "ip link add mvl0") && !exists("tmp/ionospotter_rp_trx_duo.bit.new"));
+  g_free(bitc);
+  g_free(ss);
+  check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
+  j = skim_hd_rp_json(rp);
+  {
+    char *sh = g_compute_checksum_for_string(G_CHECKSUM_SHA256, "a TRX-duo bitstream stand-in\n", -1);
+    char *want = g_strdup_printf("\"sha_bit\":\"%s\"", sh), *want2 = g_strdup_printf("\"bit_sha\":\"%s\"", sh);
+    check("… the agent streams its 8 slots, the card's file and this build's alike",
+          has(j, "\"bitstream\":\"skrf\"") && has(j, "\"fpga_board\":\"trx-duo\"") && has(j, want) && has(j, want2));
+    if (!has(j, "\"bitstream\":\"skrf\"")) { printf("     %s\n", j); }
+    g_free(sh);
+    g_free(want);
+    g_free(want2);
+  }
+  g_free(j);
+  put("tmp/needs-reboot", "", 0);
+  check("trx-duo: no install while it asks for a power cycle", !run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+  j = skim_hd_rp_json(rp);
+  check("… says so", has(j, "switched off and on") && has(j, "\"needs_reboot\":true"));
+  g_free(j);
+  check("… nor an uninstall", !run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+  {
+    char *nr = rpath("tmp/needs-reboot");
+    g_unlink(nr);
+    g_free(nr);
+  }
+  skim_hd_rp_set_board(rp, "122-16");
+  check("trx-duo: [rp] board naming another Zynq's board refuses the install", !run_job(rp, SKIM_HD_RP_INSTALL, &fp));
+  j = skim_hd_rp_json(rp);
+  check("… the silicon wins", has(j, "\"zynq_conflict\":\"122-16\"") && has(j, "would not load"));
+  g_free(j);
+  skim_hd_rp_set_board(rp, NULL);
+  {
+    SkimHdRpArgs nb = { .board = "125-15" };
+    check("a board nobody knows is refused", !skim_hd_rp_start(rp, SKIM_HD_RP_PROBE, &nb, NULL, NULL, &e));
+    g_clear_error(&e);
+  }
+  check("trx-duo: uninstall", run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… its own start.sh back, the backup and the agent gone",
+        ss && strcmp(ss, trx_start) == 0 && !exists("media/mmcblk0p1/start.sh.stock") &&
+            !exists("media/mmcblk0p1/apps/ionospotter_rp"));
+  g_free(ss);
+
+  /* ---- the 125-14 (Zynq-7010): Pavel's own 125-MHz receiver */
+  eeprom("STEM_125-14_v1.1");
+  put("etc/hostname", "rp-f0aa11\n", 0);
+  put("simboard", "125-14", 0);
+  put("media/mmcblk0p1/apps/sdr_receiver_hpsdr/start.sh", "#! /bin/sh\n", 0755);
+  g_setenv("SKIM_RP_BIT_125_14", "/nonexistent/ionospotter_rp_125_14.bit", TRUE);   /* a build without it */
+  skim_hd_rp_free(rp);
+  rp = skim_hd_rp_new(state, agent, "127.0.0.4");
+  check("125-14: probe", run_job(rp, SKIM_HD_RP_PROBE, NULL));
+  j = skim_hd_rp_json(rp);
+  check("… the 125-14 by its hw_rev, Pavel's sdr_receiver_hpsdr its own, no bitstream of it here",
+        has(j, "\"key\":\"125-14\"") && has(j, "\"why\":\"hw_rev\"") &&
+            has(j, "\"stock_app\":\"sdr_receiver_hpsdr\"") && has(j, "\"bit_file\":false"));
+  g_free(j);
+  check("125-14: no install of a bitstream this build lacks", !run_job(rp, SKIM_HD_RP_INSTALL, &fp));
+  j = skim_hd_rp_json(rp);
+  check("… names the file", has(j, "ionospotter_rp_125_14.bit"));
+  g_free(j);
+
+  /* ---- the 125-14 Z7020: no stock HPSDR receiver, IonoSpotter's 24 slots */
+  eeprom("STEM_125-14_Z7020_v1.0");
+  put("idcode", "0x03727093\n", 0);
+  put("simboard", "125-14-z20", 0);
+  char *z20bit = g_build_filename(R, "..", "ionospotter_rp_125_14_z20.bit", NULL);
+  g_file_set_contents(z20bit, "a Z7020 125-14 bitstream stand-in\n", -1, NULL);
+  g_setenv("SKIM_RP_BIT_125_14_Z20", z20bit, TRUE);
+  g_free(z20bit);
+  skim_hd_rp_free(rp);
+  rp = skim_hd_rp_new(state, agent, "127.0.0.4");
+  check("125-14-z20: probe", run_job(rp, SKIM_HD_RP_PROBE, NULL));
+  j = skim_hd_rp_json(rp);
+  check("… by its hw_rev and Zynq", has(j, "\"key\":\"125-14-z20\"") && has(j, "\"zynq\":\"20\""));
+  g_free(j);
+  check("125-14-z20: no stock receiver to install", !run_job(rp, SKIM_HD_RP_INSTALL, &stock));
+  check("125-14-z20: install without a choice takes IonoSpotter's bitstream", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… its file, both IPs (24 slots: mvl0)",
+        has(ss, "bit=$apps_dir/ionospotter_rp/ionospotter_rp_125_14_z20.bit") && has(ss, "bind=eth0,mvl0") &&
+            has(ss, "ip link add mvl0") && exists("media/mmcblk0p1/start.sh.stock"));
+  g_free(ss);
+  check("125-14-z20: uninstall (nothing of its own to wait for)", run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+
+  /* ---- a Red Pitaya IonoSpotter does not run */
+  eeprom("STEM_250-12_v1.0");
+  check("250-12: probe", run_job(rp, SKIM_HD_RP_PROBE, NULL));
+  check("250-12: no install", !run_job(rp, SKIM_HD_RP_INSTALL, &fp));
+  j = skim_hd_rp_json(rp);
+  check("… a model IonoSpotter does not run", has(j, "\"why\":\"unsupported\"") && has(j, "does not run"));
+  g_free(j);
 
   skim_hd_rp_free(rp);
   if (exists("agent.pid")) {

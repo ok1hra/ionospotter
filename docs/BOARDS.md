@@ -179,21 +179,25 @@ bitstreams on the TRX-duo is made with someone at the board.
 The PC keeps 48 / 96 / 192 / 384 kHz exact (the pipeline, the golden gate,
 FT8 and the others count on them). From 125 MHz the 768 kHz of today's chain
 is 125e6 / 768e3 = 15625/96 = 5⁶ / (2⁵·3): a rational stage cannot be
-avoided. The chain for the 125-MHz boards:
+avoided. The chain as built (F1; FPGA.md "The 125-MHz boards" has its
+numbers):
 
 ```
-125 MHz → CIC ÷25 (a slot's own, 4 stages) → 5 MS/s
-        → CIC ÷5 (shared; 8 channels × 5 MS/s = 40 M/s, room for more) → 1 MS/s
-        → FIR 24/25 → 960 kS/s → FIR 4/5 → 768 kS/s
+125 MHz → CIC ÷5, 3 stages (a slot's own) → 25 MS/s
+        → CIC ÷25, 6 stages (shared by 4 channels) → 1 MS/s
+        → FIR 24/25 → 960 kS/s → FIR 4/5 → 768 kS/s   (18-bit coefficients)
         → today's FIR ÷2 (384) and three half-bands (192, 96, 48)
 ```
 
-125e6 · 1/25 · 1/5 · 24/25 · 4/5 = 768 000 exactly. The fractions are those
+125e6 · 1/5 · 1/25 · 24/25 · 4/5 = 768 000 exactly. The fractions are those
 Pavel's and fventuri's 125-MHz receivers use (24/25, then 2/5 to 192 kHz;
-fventuri's extrawide uses 4/5). The first CIC's alias rejection at
-5 MHz ± 192 kHz is ≈ −112 dB with 4 stages (−84 with 3), today's ÷8 with
-3 stages ≈ −113 dB. To be computed exactly by `fpga/filters/chain125.py`
-(F1), which also designs both fractional FIRs with the CICs' droop.
+fventuri's extrawide uses 4/5). The first plan (÷25 by 4 stages a slot,
+then a shared ÷5) did not fit the Zynq-7010's 80 DSPs; split the other way
+round, with 18-bit fractional coefficients and `skr_dds` (the DDS's
+constant multiply in fabric), 8 slots fit. `fpga/projects/
+ionospotter_rp_122_88/filters/chain125.py` designs both fractional FIRs
+with the CICs' droop and checks the ratio, the passband, the level (that
+of the 122.88 chain) and the aliases (gate `fpga-chain125`).
 
 ### fventuri's work for the Zynq-7010
 

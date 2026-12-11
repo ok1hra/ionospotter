@@ -216,6 +216,10 @@ ionospotter_rp_bit = configure_file(input : 'fpga/bin/ionospotter_rp_122_88.bit'
 # … and its fast variant: 16 slots + 4 fast receivers (docs/FASTRX.md)
 ionospotter_rp_bit_fast = configure_file(input : 'fpga/bin/ionospotter_rp_122_88_fast.bit',
   output : 'ionospotter_rp_122_88_fast.bit', copy : true)
+# … and the other boards' (rp/agent/boards.h, docs/BOARDS.md)
+foreach b : ['ionospotter_rp_125_14', 'ionospotter_rp_125_14_z20', 'ionospotter_rp_trx_duo']
+  configure_file(input : 'fpga/bin/' + b + '.bit', output : b + '.bit', copy : true)
+endforeach
 
 arm_cc = find_program('arm-linux-gnueabihf-gcc', required : get_option('rp_agent'))
 if arm_cc.found()
@@ -894,7 +898,7 @@ test('skimsrv', ionospotter_skimsrv_test, timeout : 30)
 # file, the key, the probe, install refused while another client streams,
 # Pavel's start.sh kept and put back, the inputs live and kept, the status.
 ionospotter_rp_manage_test = executable('ionospotter-rp-manage-test',
-  ['src/rp_manage_test.c', 'src/headless/rp_manage.c', 'src/headless/helper_run.c'],
+  ['src/rp_manage_test.c', 'src/headless/rp_manage.c', 'src/headless/rp_boards.c', 'src/headless/helper_run.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
   link_with : engine_lib,
@@ -1020,6 +1024,7 @@ headless_sources = files(
   'src/headless/uplink.c',          # [server]: the spots to an IonoSpotter Server (docs/SERVER.md)
   'src/headless/uplink_proto.c',    # … the uplink's key and messages, both sides
   'src/headless/rp_manage.c',       # the Red Pitaya over SSH: key, install, inputs, status
+  'src/headless/rp_boards.c',       # the boards (rp/agent/boards.h) on the PC's side
 )
 
 # Data built in, not served (data/): NOAA's sunspot prediction for VOACAP.
