@@ -458,6 +458,25 @@ Rejected (measured):
   3.6 %.
 - **Time-overlap dedup** (`dedup_ov` 0.5): ~0.2 % of real words, no spot changed anywhere. Kept, off.
 
+### The locked test of v2i — written before it ran (2026-12-11)
+
+The candidate is v2i exactly as `tools/pileup-sim/variants.txt` line `v2i` stands in commit 8124597; the
+reference is balanced. The set: `N=3 tools/pileup-sim/set.sh test test` — 33 scenes (12 contest with
+hoppers and QSY, 6 CWT, 6 ragchew, 3 split, 3 skip, 3 flutter), seeds from 100001, the test half of
+MASTER.SCP's calls (scene.py's hash), generated for the first time for this run. Files as they stand
+(sha256): scene.py e9efcb69…, set.sh e301252d…, run.sh 539c70ed…, callev-truth.py 60aec69b…, sum.py
+eb84f817…. Run once; nothing in callev.c, the knobs or the scorer changes after it has.
+
+v2i passes when all hold, pooled over the set (sum.py's ALL line):
+1. held ≤ 1.0 % and bust ≤ 1.0 %, each with its Clopper–Pearson 95 % upper bound ≤ 2.0 %;
+2. held and bust each no higher than balanced's on the same set;
+3. recall ≥ balanced's − 1 point, and McNemar's test against balanced not significantly worse (p < 0.05
+   with more units lost than won);
+4. in no kind more held + bust units than balanced by more than 2.
+
+Reported, not judged: the latency (Dan: not critical), recall and errors per kind. A failure is written
+here as it stands; a fix after it is a new candidate, judged on a new locked set.
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
