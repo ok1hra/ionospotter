@@ -433,6 +433,8 @@ bust, RBN the referee) — EXTRACTOR.md's numbers.
 | v2g without prior_nonscp_q | | | | 76.8 | 2.1 % | 0.7 % |
 | v2h = … and without part_track | 87.4 | 1.3 % | 0.3 % | 79.4 | 2.7 % | 0.7 % |
 | **v2i** = … with part_track 6 | **87.4** | **1.3 %** | **0.2 %** | **79.4** | **2.0 %** | **0.7 %** |
+| v2j = v2i + glue_rules 8 | 87.4 | 1.3 % | 0.2 % | 79.4 | 2.0 % | 0.7 % |
+| v2k = v2j + part_track 7, glue_rules 16 | 87.4 | 1.3 % | 0.2 % | 79.4 | 2.0 % | 0.7 % |
 | CW Skimmer Server (W) | 80.5–81.1 | 1.1 % | 3.0 % | 74.1–76.3 | 0 | 1.5 % |
 
 Off a contest v2g traded busts for recall: `prior_nonscp_q` (a quiet band's non-SCP calls on less proof)
@@ -555,6 +557,11 @@ new seeds, generated for the first time for this run, run only while the live se
 (sha256): scene.py e9efcb69…, set.sh 9853bbd5…, run.sh 539c70ed…, callev-truth.py 60aec69b…, sum.py
 eb84f817…. The criteria are the second test's 1–4, unchanged (at ~600 units up to 6 errors each).
 v2k is the candidate to go on with if it passes; v2j's line is reported only.
+
+v2k on real air (the recording from hra2's disk over NFS, 2026-12-11): off a contest v2j's spots; on the
+CQWW 12 spots fewer in 20 of 254 band-hours, each a non-SCP piece of an SCP call — SP1AE (SP1AEN, 4×),
+L4TT (ZL4TT), B0DX (HB0DX), B2GV (YB2GV), M2WQ (OM2WQ), EC7W, DM5R, F5Y, VA1E — RBN's count one call
+fewer (23 248 → 23 247), held 251 of 19 747.
 
 **The third set is void (2026-12-11).** 70 of its 110 scenes (every non-contest kind) never rendered:
 their station seeds (seed × 10⁵ + n, from 30100100001) passed 2³² and pathsim's option parser refused
