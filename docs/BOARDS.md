@@ -69,13 +69,15 @@ scale reads ±8192 there. fventuri's combined image builds one `_125M` set
 with `ADC_DATA_WIDTH 16` for every Zynq-7010 board: on a 125-14 its two
 low bits then come from pins the converter does not drive.
 
-**Decision:** IonoSpotter's bitstream takes the 14-bit core on a 125-14
-and shifts left by 2 in `skr_insel.v`; the 16-bit full scale, the gains,
-the clip test (adjusted to `0x7ffc`/`0x8000`) and every dBFS downstream
-stay as on the 122-16. Whether the 125-14 and the TRX-duo can share one
-Zynq-7010 bitstream (16-bit core + `PULLDOWN` on bits 1:0, the clip test
-at ≥ `0x7ffc`) is F1's call: it saves a file, but needs the 125-14's
-unconnected pins to be truly unconnected — not knowable without one.
+**Decision (F1, 2026-12-11):** IonoSpotter's bitstream for the 125-14
+takes the 14-bit core (`ADC_DATA_WIDTH 14`, pins 15:2) and `skr_align`
+shifts both lanes left by 2 right after it, so the 16-bit full scale, the
+gains, the clip test (`0x7ffc` / `0x8000`, `skr_pack` `ADC_W`) and every
+dBFS downstream stay as on the 122-16 (`sim/skr_adc_tb`). The 125-14 and
+the TRX-duo do **not** share a Zynq-7010 bitstream: a 16-bit core on the
+125-14 would read two pins its converter does not drive, which nobody can
+check without the board; two files cost 1.2 MB. Built and measured:
+FPGA.md "The 125-MHz boards".
 
 ## Telling the boards apart
 
