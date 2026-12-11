@@ -680,7 +680,11 @@ here; what was done and why is in git.
   Check now / Install now / Back to … over `POST /api/admin/update`
   (admin.c `post_update` → server_main `admin_update` →
   `skim_hd_updater_action`), waits for the restart with the new version;
-  gate `server-mock`.
+  gate `server-mock`. Its **note** (2026-12-11, Dan): admin.html's Note →
+  `POST /api/admin/note` → `<state>/note.ini`; while on, `/api/stations`
+  `note` → the public page's `#srv-note` strip under the top bar (the
+  `.unsaved` amber), × remembers that text (localStorage `sknote`); gates
+  `server-mock`, `server-page`.
 - **HTTPS** (0.14.0, 2026-12-08, Dan): `[status] https_port` (default
   8443, 0 = off) = the same page over TLS on a second port, the same
   limits and rules (`skim_hd_web_listen_tls`, `incoming()` in web.c: the

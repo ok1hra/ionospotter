@@ -24,7 +24,7 @@ const el = (q) => {
 const noop = () => {};
 const stub = (over) => new Proxy(over, { get: (o, k) => (k in o ? o[k] : noop) });
 const answers = {
-  'api/stations': { name: 'Test server', version: '0.15.0', telnet: 2, ops: 3,
+  'api/stations': { name: 'Test server', version: '0.15.0', telnet: 2, ops: 3, note: 'Down on Saturday\n08-10 UTC',
     stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW'], spots30: 4, wf: true }] },
   'api/spots': { now: Date.now() / 1000, locator: 'JO60', spots: [] },
 };
@@ -60,6 +60,7 @@ setTimeout(() => {
   check('… telnet and OPs from /api/stations', /telnet <b>2<\/b>/.test(strip) && /OPs <b>3<\/b>/.test(strip));
   check('… the station\'s chip', /OK1GAT/.test(el('#srv-list').innerHTML));
   check('… the name', el('#srv-name').textContent === 'Test server');
+  check('… the manager\'s note shown', !el('#srv-note').hidden && el('#srv-note-t').textContent === 'Down on Saturday\n08-10 UTC');
   console.log(fails ? `FAIL (${fails})` : 'PASS');
   process.exit(fails ? 1 : 0);
 }, 200);

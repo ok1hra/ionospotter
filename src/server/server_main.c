@@ -262,9 +262,10 @@ static guint online_note(Srv *v, SoupServerMessage *msg) {
   return n;
 }
 
-/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"ops":N} — the
+/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"ops":N,"note":…} — the
  * stations online, each with the entries it spotted in 30 min (the header's
- * bars); the telnet port's clients and the page's windows open now. */
+ * bars); the telnet port's clients and the page's windows open now; the
+ * manager's note while it is on (a strip under the page's top bar). */
 static char *stations_json(Srv *v, guint ops) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   GHashTable *n30 = skim_srv_merge_counts(v->merge, now - 1800);
@@ -274,6 +275,12 @@ static char *stations_json(Srv *v, guint ops) {
   g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s,\"ops\":%u",
                          SKIMMER_VERSION, SKIMMER_BUILD, now, list, ops);
   if (v->telnet) { g_string_append_printf(o, ",\"telnet\":%u", skim_srv_telnet_clients(v->telnet)); }
+  const char *note = skim_srv_admin_note(v->admin);     /* the manager's note, while it is on */
+  if (note) {
+    g_string_append(o, ",\"note\":\"");
+    skim_json_append(o, note);
+    g_string_append_c(o, '"');
+  }
   g_string_append_c(o, '}');
   g_free(list);
   g_hash_table_destroy(n30);

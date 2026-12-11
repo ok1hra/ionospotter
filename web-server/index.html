@@ -24,6 +24,9 @@
   <nav><button data-tab="status" class="on">Spots</button><button data-tab="compare">Compare</button><a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
     title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)">Web ↗</a></nav>
 </header>
+<!-- the manager's note (admin.html → /api/stations "note"): a planned outage and such; × hides that text -->
+<div class="srv-note" id="srv-note" role="status" hidden><span id="srv-note-t"></span>
+  <button type="button" id="srv-note-x" title="close — a new note shows again" aria-label="close">×</button></div>
 <!-- the stations online, and how many stations each spotted in 30 min (a bar each; a click shows only its spots) -->
 <section class="srv-head" id="srv-head" aria-label="the stations online">
   <div class="srv-list" id="srv-list"></div>

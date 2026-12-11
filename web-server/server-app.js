@@ -48,6 +48,7 @@ function renderStations(d) {
   document.title = d.name || 'IonoSpotter Server';
   $('#version').textContent = d.version ? ` ${d.version}` : '';
   newVersion(d.version);
+  drawNote(d.note);
   drawHead();
   if (S.mounted && key(S.stations) !== was) serverMode();
 }
@@ -65,6 +66,22 @@ function newVersion(v) {
       (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|password|number|)$/.test(a.type || ''))))) return;
   window.skHardReload();
 }
+
+// The manager's note (admin.html; Dan, 2026-12-11): a strip under the top bar
+// while the server gives one; × hides that text (localStorage sknote), a
+// changed text shows again.
+function drawNote(t) {
+  const el = $('#srv-note');
+  if (!el) return;
+  let closed = '';
+  try { closed = localStorage.getItem('sknote') || ''; } catch (e) { /* private mode */ }
+  el.hidden = !t || t === closed;
+  if (t && $('#srv-note-t').textContent !== t) $('#srv-note-t').textContent = t;
+}
+$('#srv-note-x')?.addEventListener('click', () => {
+  try { localStorage.setItem('sknote', $('#srv-note-t').textContent); } catch (e) { /* private mode */ }
+  $('#srv-note').hidden = true;
+});
 
 // the DX cluster's server mode: the stations, and those that share their waterfall
 function serverMode() {

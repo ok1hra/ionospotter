@@ -202,6 +202,20 @@ check "unblocked" $?
 l=$(curl -s -b "$T/jar" "$A/access")
 [[ $l == *'"lines":[['*'/rx/OK1GAT/'* ]]
 check "the visitors' log for the manager" $?
+# the note (2026-12-11): the manager's only, on /api/stations while it is on
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$o" -X POST -d 'on=1&text=x' "$A/note")
+[[ $code == 401 ]]
+check "note: without the cookie, sign in ($code)" $?
+n=$(curl -s -b "$T/jar" -H "$o" -X POST --data-urlencode 'on=1' --data-urlencode $'text=Down on Saturday\r\n08-10 UTC "x"' "$A/note")
+s=$(curl -s "http://127.0.0.1:$SP/api/stations")
+[[ $n == *'"on":true'* && $s == *'"note":"Down on Saturday\u000a08-10 UTC \"x\""'* ]] && grep -q 'on=true' "$T/srv-state/note.ini"
+check "note: shown on /api/stations, kept in note.ini ($s)" $?
+st=$(curl -s -b "$T/jar" "$A/state")
+[[ $st == *'"note":{"on":true,"text":"Down on Saturday'* ]]
+check "note: in the manager's state" $?
+curl -s -b "$T/jar" -H "$o" -X POST -d 'on=0&text=kept' "$A/note" > /dev/null
+[[ $(curl -s "http://127.0.0.1:$SP/api/stations") != *'"note"'* ]]
+check "note: off = not on /api/stations" $?
 # the updater's buttons (2026-12-10): the manager only, from its own page; a
 # copy that is no AppImage says why it does not install; Check now looks
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "$o" -X POST -d 'action=check' "$A/update")

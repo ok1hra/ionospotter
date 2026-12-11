@@ -39,6 +39,7 @@ async function start() {
   }
   show('adm-main');
   drawServer(s.server);
+  drawNote(s.note);
   await Promise.all([loadClients(), loadLog()]);
   clearInterval(A.timer);
   A.timer = setInterval(refresh, 15000);
@@ -140,6 +141,24 @@ $('#adm-upd').addEventListener('click', async (e) => {
     if (n.installed_at !== u.installed_at || s.server.version !== u.version) { await updWait(u.version); return; }
     if (!n.busy) { A.updMsg = ''; drawServer(s.server); return; }   // landed without an install: its result says why
   }
+});
+
+// ---- the note: a strip on the public page (/api/stations "note" while it is on) -------
+function drawNote(n) {
+  const f = $('#adm-note');
+  if (!n || !f || f.dataset.edited) return;     // never over what the manager is typing
+  f.on.checked = !!n.on;
+  f.text.value = n.text || '';
+}
+$('#adm-note').addEventListener('input', (e) => { e.currentTarget.dataset.edited = '1'; $('#adm-note-msg').textContent = 'not saved'; });
+$('#adm-note').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const d = await api('note', { on: f.on.checked ? '1' : '0', text: f.text.value });
+  if (!d.ok) { $('#adm-note-msg').innerHTML = `<span class="bad">${esc(d.error || 'refused')}</span>`; return; }
+  delete f.dataset.edited;
+  f.on.checked = !!d.on;
+  $('#adm-note-msg').innerHTML = d.on ? '<span class="ok">saved — shown on the public page</span>' : 'saved — not shown';
 });
 
 async function loadClients() {

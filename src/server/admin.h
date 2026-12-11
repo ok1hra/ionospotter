@@ -22,7 +22,10 @@
  * visitors' log (a day's last lines); the server's state; change the
  * password; the updater's Check now / Install now / back to the previous
  * (POST /api/admin/update action=check|install|rollback — 2026-12-10, Dan:
- * the station's Settings → Updates buttons, here too).
+ * the station's Settings → Updates buttons, here too); the note — a text
+ * shown on the public page as a strip under its top bar while it is on
+ * (POST /api/admin/note on=1|0 text=…, ≤ 1000 characters, kept in
+ * <state>/note.ini; 2026-12-11, Dan: a station's planned outage and such).
  *
  * Threading: the server's main loop.
  *
@@ -59,5 +62,8 @@ typedef struct {
  * of from is wrong. */
 SkimSrvAdmin *skim_srv_admin_new(SoupServer *srv, const SkimSrvAdminConfig *cfg, GError **error);
 void          skim_srv_admin_free(SkimSrvAdmin *a);
+/* The note while it is on (owned by the admin), else NULL — /api/stations
+ * gives it to everyone. */
+const char   *skim_srv_admin_note(SkimSrvAdmin *a);
 
 G_END_DECLS

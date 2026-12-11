@@ -300,7 +300,13 @@ What a manager does there: the server's state (version, stations online,
 waterfalls watched, telnet clients, what spots.db holds, the updater — with
 the station's **Check now**, **Install now** and **Back to …**: `POST
 /api/admin/update action=check|install|rollback`, `skim_hd_updater_action`,
-2026-12-10, Dan); the
+2026-12-10, Dan); the **note** (2026-12-11, Dan: a planned outage and
+such) — `POST /api/admin/note on=1|0 text=…` (≤ 1000 characters, CR LF →
+LF, other control characters out; on with an empty text = off), kept in
+`<state>/note.ini`; while it is on `/api/stations` carries `note` and the
+public page shows it as a strip under its top bar in Settings' "unsaved
+changes" amber, × hides that text in the visitor's browser (localStorage
+`sknote`), a changed text shows again; the
 stations kept — call, key fingerprint, first seen, online or not — with
 **release key** (the call's next connection binds anew: a reinstall),
 **block** / **unblock** (a block drops it at once, the station shows
