@@ -11,6 +11,7 @@ PARALLEL=${PARALLEL:-4}
 export IDLE
 mkdir -p "$OUT"
 S=1; [ "$SPLIT" = test ] && S=100001
+S=${SEED:-$S}   # a new locked set: other seeds (SEED=200001 — the second one, 2026-12-11)
 gen() { # name args…
   n=$1; shift
   [ -s "$OUT/$n/scene.json" ] || python3 "$HERE/scene.py" "$OUT/$n" --split "$SPLIT" "$@"

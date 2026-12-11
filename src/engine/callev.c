@@ -41,7 +41,7 @@ typedef struct {
   double scp_pmin;                     /* v2: an SCP call its own group gives under scp_pmin is not spotted (0 = off) */
   double scp_rival;                    /* v2: an SCP call whose group's best is another SCP call at p ≥ scp_rival is held (0 = off) */
   int    torn_tail;                    /* v2: a call followed by a short piece that makes another SCP call with it ("EA5T XH" → EA5GXH) is a piece (0 = off) */
-  int    glue_rules;                   /* v2 bits: 1 a non-SCP "<call>EST"/"<call>TEST", 2 a non-SCP call with a letter-digit pair twice ("KA3KA3E"), 4 a call + "K" whose stem is read here as often (any call) */
+  int    glue_rules;                   /* v2 bits: 1 a non-SCP "<call>EST"/"<call>TEST", 2 a non-SCP call with a letter-digit pair twice ("KA3KA3E"), 4 a call + "K" whose stem is read here as often (any call), 8 a non-SCP call + CWT/SST/MST/TEST while a call starting with the rest is read here as often */
   double cut_df, cut_dl;               /* a word cut at a jump in offset (Hz), level (dB) */
   int    max_occ, near_n, join_short;
   int    turn_own;                     /* 1: a word closes its own track's turn only (others by the clock) */
@@ -1956,6 +1956,27 @@ static void close_turn(SkimCallev *x, Track *t) {
           why(now, call, "glued-k", ki->reads, (guint)si->reads); continue;
         }
       }
+    }
+    if ((K->glue_rules & 8) && !skim_callsign_dict_has(call)) {
+      /* "EW8K CWT" read as EW8CWT: a non-SCP call ending in the event's word, while a call that starts
+       * with what is left of it is read here as often */
+      static const char *const TAILS[] = { "CWT", "SST", "MST", "TEST", NULL };
+      const size_t L = strlen(call);
+      gboolean glued = FALSE;
+      for (int k = 0; TAILS[k] && !glued; k++) {
+        const size_t tl = strlen(TAILS[k]);
+        if (L < tl + 2 || strcmp(call + L - tl, TAILS[k]) != 0) { continue; }
+        const size_t sl = L - tl;
+        GHashTableIter it;
+        gpointer hk, hv;
+        g_hash_table_iter_init(&it, t->info);
+        while (!glued && g_hash_table_iter_next(&it, &hk, &hv)) {
+          const CallInfo *hi = hv;
+          glued = strcmp(hk, call) != 0 && strncmp(hk, call, sl) == 0 && skim_callsign_is_valid(hk) &&
+                  hi->reads >= ki->reads && count_within(hi->rtimes, now, K->caller_window) > 0;
+        }
+      }
+      if (glued) { why(now, call, "glued-m", ki->reads, 0); continue; }
     }
     if (K->part_track) {               /* v2: "OK5D" while "OK5DF" is read here: its part */
       GHashTableIter it;
