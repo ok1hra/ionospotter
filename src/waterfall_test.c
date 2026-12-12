@@ -12,11 +12,16 @@
 #include <glib.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "headless/waterfall.h"
 
 static int fails, checks;
+static int cmp_i64(const void *a, const void *b) {
+  const gint64 x = *(const gint64 *)a, y = *(const gint64 *)b;
+  return (x > y) - (x < y);
+}
 static void check(const char *what, int ok) {
   checks++;
   if (!ok) { fails++; }
@@ -310,25 +315,30 @@ int main(void) {
     g_byte_array_unref(got);
     /* the load measured: real time, 10 ms blocks; a costly listener (the
      * stand-in sleeps 6 ms a block) reads well over a cheap one, and the source's
-     * push still returns at once */
+     * push still returns at once — judged by the median push: one demodulated
+     * in the source's thread would take the stand-in's 6 ms every time, while
+     * the slowest of 250 on a shared CI machine is the scheduler's (2.2 and
+     * 2.6 ms there, 2026-12-12, against a 2 ms bound on the maximum) */
     const guint blk = (guint)(rate / 100);
     double load_cheap = 0, load_slow = 0;
-    gint64 push_max = 0;
+    gint64 push_max = 0, push_us[250];
     for (int pass = 0; pass < 2; pass++) {
       skim_wf_audio_thread_set_slow(t, pass ? 6000 : 0);
       for (int k = 0; k < 250; k++) {             /* 2.5 s */
         const gint64 t0 = g_get_monotonic_time();
         skim_wf_audio_thread_push(t, iq + 2 * ((k * blk) % (frames - blk)), blk, t0);
-        if (pass) { push_max = MAX(push_max, g_get_monotonic_time() - t0); }
+        if (pass) { push_us[k] = g_get_monotonic_time() - t0; push_max = MAX(push_max, push_us[k]); }
         g_byte_array_unref(skim_wf_audio_thread_take(t, a, NULL, NULL));
         g_usleep(10000);
       }
       g_usleep(50000);
       if (pass) { load_slow = skim_wf_audio_thread_load(t); } else { load_cheap = skim_wf_audio_thread_load(t); }
     }
+    qsort(push_us, 250, sizeof push_us[0], cmp_i64);
     g_snprintf(what, sizeof(what), "the load measured: a listener %.1f %% of a core, the costly one %.0f %%; "
-               "a push %" G_GINT64_FORMAT " µs at most", 100 * load_cheap, 100 * load_slow, push_max);
-    check(what, load_cheap < 0.2 && load_slow > 0.3 && load_slow < 1.0 && push_max < 2000);
+               "a push %" G_GINT64_FORMAT " µs (median), %" G_GINT64_FORMAT " at most",
+               100 * load_cheap, 100 * load_slow, push_us[125], push_max);
+    check(what, load_cheap < 0.2 && load_slow > 0.3 && load_slow < 1.0 && push_us[125] < 1000);
     check("room: a cheap band takes one more",
           skim_wf_audio_room(load_cheap, 1, 0, MAX(load_cheap, 0.001), 4));
     check("room: the costly band does not (over half a core)", !skim_wf_audio_room(load_slow, 1, 0, load_slow, 4));
