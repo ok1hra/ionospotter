@@ -3602,7 +3602,12 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     skim_json_append(o, h->cfg.settings_from[i]);
     g_string_append_c(o, '"');
   }
-  g_string_append(o, "],\"values\":{");
+  {                                                   /* the boards IonoSpotter knows (docs/BOARDS.md) */
+    char *bj = skim_hd_rp_boards_json();
+    g_string_append_printf(o, "],\"boards\":%s", bj);
+    g_free(bj);
+  }
+  g_string_append(o, ",\"values\":{");
   GKeyFile *kf = g_key_file_new();
   g_key_file_load_from_data(kf, text, len, G_KEY_FILE_NONE, NULL);
   gboolean first = TRUE;

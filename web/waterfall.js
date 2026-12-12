@@ -411,10 +411,13 @@ const Wf = (() => {
   // As an ICOM transceiver draws it: thin blocks along a scale S1 … S9, then
   // +20 … +60 dB in red. The level is the skimmer's: the passband's loudest
   // 10 ms of each audio packet, before the AGC, in dBFS (waterfall.h). dBm
-  // = dBFS + SM_CAL: the Red Pitaya's ADC full scale (±1 V into 50 Ω) is
-  // +10 dBm — an estimate, as a transceiver's meter is. S9 = −73 dBm, 6 dB
-  // an S-unit; fast up, 12 dB/s down, the peak held a second.
-  const SM_CAL = 10, SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
+  // = dBFS + smCal(): the board's ADC full scale in dBm — status.json
+  // fs_dbm, [rp] fs_dbm over the board's own (docs/BOARDS.md "Levels"; +10
+  // where the page has no status: the 122-16's old figure) — an estimate,
+  // as a transceiver's meter is. S9 = −73 dBm, 6 dB an S-unit; fast up,
+  // 12 dB/s down, the peak held a second.
+  const SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
+  const smCal = () => (typeof status !== 'undefined' && status && Number.isFinite(status.fs_dbm) ? status.fs_dbm : 10);
   const sm = { v: null, peak: null, peakT: 0, tipT: 0 };
   function smX(dbm, w) {
     const v = Math.max(SM_S0, Math.min(SM_TOP, dbm));
@@ -452,14 +455,14 @@ const Wf = (() => {
     }
   }
   function smLevel(dbfs, n) {                        // n: the packet's samples (8 kHz)
-    const dbm = dbfs + SM_CAL, now = Date.now();
+    const cal = smCal(), dbm = dbfs + cal, now = Date.now();
     sm.v = sm.v == null || dbm > sm.v ? dbm : Math.max(dbm, sm.v - 12 * n / 8000);   // falls 12 dB a second
     if (sm.peak == null || dbm >= sm.peak || now - sm.peakT > 1000) { sm.peak = Math.max(dbm, sm.v); sm.peakT = now; }
     smDraw();
     if (now - sm.tipT > 700) {
       sm.tipT = now;
       const c = $('#wf-smeter');
-      if (c) c.title = `${smText(sm.v)} · ${Math.round(sm.v)} dBm (${Math.round(sm.v - SM_CAL)} dBFS in the passband; dBm = dBFS + ${SM_CAL}, an estimate — the Red Pitaya's full scale)`;
+      if (c) c.title = `${smText(sm.v)} · ${Math.round(sm.v)} dBm (${Math.round(sm.v - cal)} dBFS in the passband; dBm = dBFS ${cal < 0 ? '−' : '+'} ${Math.abs(cal)}, an estimate — the board's full scale${typeof status !== 'undefined' && status && status.rp_board ? `, ${status.rp_board.name}` : ''})`;
     }
   }
   function smOff() {

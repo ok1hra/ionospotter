@@ -438,12 +438,13 @@
           <fieldset id="ant-card" class="rp-only">
             <legend>Antennas</legend>
             <div class="ant-grid">
-            <label>IN1 — the rightmost input <input name="rp.in1_name" maxlength="24" placeholder="e.g. Beverage NE" spellcheck="false" autocomplete="off">
+            <label>IN1<span id="ant-where1"> — the rightmost input</span> <input name="rp.in1_name" maxlength="24" placeholder="e.g. Beverage NE" spellcheck="false" autocomplete="off">
               <small>the antenna on IN1 (antenna A where a band combines both)</small></label>
-            <label>IN2 — the second from the right <input name="rp.in2_name" maxlength="24" placeholder="e.g. wideband RX loop" spellcheck="false" autocomplete="off">
+            <label>IN2<span id="ant-where2"> — the second from the right</span> <input name="rp.in2_name" maxlength="24" placeholder="e.g. wideband RX loop" spellcheck="false" autocomplete="off">
               <small>the antenna on IN2 (antenna B)</small></label>
             </div>
-            <small class="note-s">Names only, at most 24 characters, for the two inputs of the Red Pitaya. They label the
+            <small class="note-s" id="ant-board-note"></small>
+            <small class="note-s">Names only, at most 24 characters, for the board's two inputs. They label the
               inputs wherever an antenna is chosen or shown — Bands &amp; modes, the waterfall's Φ and its panel,
               Statistics, the board's diagram. Empty = IN1, IN2. Which antenna a band listens to, or both combined:
               Bands &amp; modes → antenna.</small>
@@ -519,10 +520,14 @@
               <small>the receivers 9–16 (the board's second IP); a band combined over both IPs (A + B) needs one rate on both</small></label>
             <label class="adv p1-only">Address IP B <input name="rp.b_host" placeholder="the agent names it" autocomplete="off" spellcheck="false">
               <small>the board's second address; empty = the one the agent reports</small></label>
+            <label class="adv">S-meter full scale, dBm <input name="rp.fs_dbm" inputmode="decimal" placeholder="the board's">
+              <small>The input level, in dBm into 50 Ω, that fills the ADC: the S-meter's dBm = dBFS + this (waterfall, Fast RX).
+              Empty = the board's figure (docs/BOARDS.md “Levels”); measure it with a generator at a known level and put
+              the difference in. −30 to +30.</small></label>
           </fieldset>
         </div>
         <fieldset id="rp-card" class="rp-only">
-          <legend>Red Pitaya — what it runs <span class="mut" id="rp-sub">…</span></legend>
+          <legend>The board (Red Pitaya or compatible) — what it runs <span class="mut" id="rp-sub">…</span></legend>
           <p class="rp-intro">Choose what the board runs and press <b>Install</b>: IonoSpotter connects to the board, puts
             the agent and the bitstream there, and saves the settings — step by step, below. Each step has its own button
             too.</p>
@@ -536,15 +541,28 @@
                 and puts the key there.</small></li>
             <li data-step="stream"><div class="rp-sh"><span class="rp-n">2</span><b>Choose what it runs</b><span class="rp-st"></span></div>
               <div class="rp-sb">
+                <label>Board <select name="rp.board" data-default="">
+              <option value="">auto — found when IonoSpotter connects to it</option>
+              <option value="122-16">STEMlab 122.88-16 SDR</option>
+              <option value="125-14">STEMlab 125-14 (Zynq-7010)</option>
+              <option value="125-14-z20">STEMlab 125-14 Z7020</option>
+              <option value="trx-duo">TRX-duo (Red Pitaya-compatible)</option></select>
+              <small id="rp-board-note"></small>
+              <small>Which board it is. <b>auto</b> = what IonoSpotter finds when it connects — the Zynq's own id and the
+              board's EEPROM. Name it only when it is found wrong, or not at all (a TRX-duo is told by its Zynq-7010 and
+              the missing Red Pitaya EEPROM): the bands are then counted against that board's slots and IPs, and Install
+              takes its bitstream — never one for another Zynq.</small></label>
                 <label>Stream <select name="rp.stream" data-default="p1">
               <option value="p1">Original from Pavel Demin (Protocol 1) — 8 receivers per IP, one rate per IP</option>
               <option value="skrs">IonoSpotter's own bitstream — 24 slots, each band its own antenna and rate</option>
               <option value="skrs-fast">IonoSpotter's own bitstream with the fast receivers — 16 slots + 4 Fast RX</option></select>
-              <small>What the board runs and sends. <b>Original</b> = Pavel Demin's receiver, 16 receivers on two IPs,
-              the stream CW Skimmer Server and other SDR programs read too; <b>IonoSpotter's own bitstream</b> = this
-              spotter's own FPGA: 24 slots, each with its own antenna (IN1 or IN2), frequency and rate, all of them in one
+              <small>What the board runs and sends. <b>Original</b> = the board's own receiver — on a 122.88-16 Pavel
+              Demin's, 16 receivers on two IPs; on a 125-14 or a TRX-duo 8 on one IP, up to 192 kHz — the stream CW
+              Skimmer Server and other SDR programs read too; <b>IonoSpotter's own bitstream</b> = this spotter's own
+              FPGA: its slots (24 on a 122.88-16 or a 125-14 Z7020, 8 on a 125-14 or a TRX-duo), each with its own
+              antenna (IN1 or IN2), frequency and rate, all of them in one
               stream from the first address in Hosts; a band on both antennas takes two slots. <b>… with the fast
-              receivers</b> = the same with 16 slots, and four receivers of their own on both antennas, phased on the
+              receivers</b> (the 122.88-16 only) = the same with 16 slots, and four receivers of their own on both antennas, phased on the
               board, for listening with little delay (Fast RX in the menu). A change here reaches the board with
               <i>Install</i>.</small></label>
               </div></li>
@@ -553,7 +571,7 @@
                 <button type="button" class="small" id="rp-install" title="IonoSpotter's agent in place of Pavel Demin's two servers (his start.sh kept)">Install the agent</button>
                 <button type="button" class="small" id="rp-uninstall" title="Pavel Demin's start.sh back, and run">Uninstall</button>
                 <label class="rp-take"><input type="checkbox" id="rp-take"> even while another client streams</label></div>
-              <small>The agent replaces Pavel Demin's two servers, on the bitstream step 2 asks for; both serve Protocol 1 on both
+              <small id="rp-install-note">The agent replaces Pavel Demin's two servers, on the bitstream step 2 asks for; both serve Protocol 1 on both
                 IPs as before (CW Skimmer Server and others work unchanged). The board's streams stop for about a minute.
                 Skipped when the board already runs exactly this build's agent and bitstream. <i>Uninstall</i> puts Pavel
                 Demin's start back.</small></li>
@@ -571,7 +589,7 @@
           </div>
           <small class="note-s">Nothing changes on the board without <i>Install</i> or one of the steps' buttons.</small>
         </fieldset>
-        <fieldset>
+        <fieldset id="fastrx-card">
           <legend>Fast receivers</legend>
           <label class="check"><input type="checkbox" name="fastrx.enabled" data-tile data-default="true"> the board's fast receivers on the page</label>
           <small>Four receivers of their own on IonoSpotter's bitstream with them (16 slots + 4 fast receivers): both
@@ -1260,7 +1278,7 @@
     <section class="wz-step" data-step="radio" hidden>
       <h3>Where does the signal come from?</h3>
       <label class="wz-opt"><input type="radio" name="wz-src" value="hpsdr-p1" checked> <b>A Red Pitaya</b> on this network
-        <small>the SDR this spotter runs on (STEMlab 122.88-16 SDR with Pavel Demin's image)</small></label>
+        <small>the SDR this spotter runs on — a STEMlab 122.88-16 SDR, a STEMlab 125-14 or a TRX-duo, on its own Alpine image</small></label>
       <label class="wz-opt"><input type="radio" name="wz-src" value="hub"> <b>Another spotter</b> passes me its bands
         <small>this PC only decodes; the other one (the hub) owns the radio and says which bands</small></label>
       <label class="wz-opt"><input type="radio" name="wz-src" value="mock"> <b>No radio</b> — a test with a synthetic signal</label>
@@ -1294,11 +1312,11 @@
     </section>
     <section class="wz-step" data-step="stream" hidden>
       <h3>Which receiver on the Red Pitaya?</h3>
-      <label class="wz-opt"><input type="radio" name="wz-stream" value="p1" checked> <b>Pavel Demin's original</b> (HPSDR Protocol 1) <span class="rec" id="wz-rec-p1">recommended</span>
-        <small>nothing to install — the Red Pitaya as it comes; 8 receivers on each of its two IPs (16; at 384 kHz 4 each), one width for
+      <label class="wz-opt" id="wz-p1-l"><input type="radio" name="wz-stream" value="p1" checked> <b id="wz-p1-name">Pavel Demin's original</b> (HPSDR Protocol 1) <span class="rec" id="wz-rec-p1">recommended</span>
+        <small id="wz-p1-sub">nothing to install — the Red Pitaya as it comes; 8 receivers on each of its two IPs (16; at 384 kHz 4 each), one width for
           every band; another program can take the second IP</small></label>
       <label class="wz-opt" id="wz-skrs-l"><input type="radio" name="wz-stream" value="skrs"> <b>IonoSpotter's own bitstream</b> <span class="rec" id="wz-rec-skrs" hidden>recommended</span>
-        <small>24 receivers ("slots"), each band its own width (48–384 kHz) and either antenna; a band IonoSpotter does not use now
+        <small><span id="wz-skrs-n">24</span> receivers ("slots"), each band its own width (48–384 kHz) and either antenna; a band IonoSpotter does not use now
           costs the board nothing; the ADC's levels and clipping in Statistics. It has to be installed on the board once: the guide does it at its end (the root password once, never kept);
           <i>Uninstall</i> in Settings → Receiver puts Pavel Demin's back</small></label>
       <p class="mut small" id="wz-stream-note"></p>

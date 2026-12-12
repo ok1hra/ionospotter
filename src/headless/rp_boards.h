@@ -36,7 +36,8 @@ char **skim_hd_rp_board_all_stock_apps(void);
 
 /* The table for the page: [{"key","name","zynq","adc_hz","adc_bits","f_max",
  * "stock","stock_rate_max","slots","fast","bit","bit_fast","fs_dbm",
- * "inputs"}…]. */
+ * "inputs","stock_name"}…] — stock_name: the board's own receiver, null
+ * where it has none. */
 char *skim_hd_rp_boards_json(void);
 
 G_END_DECLS
