@@ -447,7 +447,13 @@ decision stays algorithmic (tracks, voices, turns, candidate groups, CTC scores)
   contest); folds by band-hour, a locked set of whole UTC hours each (sets2.txt hold2, sets-dl.txt).
   LightGBM, 400 trees of 31 leaves.
 - **Synthetic truth** (pileup-sim) does not train it: the default scene mix was far harsher than air at the
-  hypothesis level (adversarial AUC 0.995 → 0.965 after the F1 knobs) and adding 16 randomized scenes (159 k rows) to the real training moved the curve by little: weight 1 +81 CQWW calls RBN heard at θ 0.97, the same error; weight 3 +249 at θ 0.98 (0.8 % both), off a contest about the same curve. Their adversarial AUC is still 0.94: the scenes have too many calls a track (17 vs 9) and no station heard on two tracks at once (`ot_own`, `ot_df`) — S&P callers and QSY are what the generator lacks.
+  hypothesis level (adversarial AUC 0.995 → 0.965 after the F1 knobs) and adding 16 randomized scenes (159 k rows) to the real training moved the curve by little: weight 1 +81 CQWW calls RBN heard at θ 0.97, the same error; weight 3 +249 at θ 0.98 (0.8 % both), off a contest about the same curve. Their adversarial AUC is still 0.94: the scenes have too many calls a track (17 vs 9) and no station heard on two tracks at once (`ot_own`, `ot_df`) — S&P callers and QSY are what the generator lacks. Generation 2 (2026-12-12: ex-runners S&P before and after their run, roamers, wide off-frequency callers,
+callers drawn to a loud run, a runner's life 1–60 min, `randset.py` gen 2 + `scene.py --runner-sp-span`; 24 scenes,
+316 k rows, 2 reads) brought the call's age and the rows a candidate to the air's, but its AUC stayed 0.95–0.98 and
+it adds nothing: RBN-confirmed calls at the same day+bust, interpolated over θ, real only / + sim weight 1 / weight 3
+— CQWW at 0.5 % 39259 / 39070 / 38982, at 0.8 % 39991 / 40047 / 39899; datalog at 1.3 % 3755 / 3705 / 3740. The
+scenes still misread twice as often next to a call read more (variant rows 0.17 vs 0.085). Synthetic truth stays a
+test of the structure, not training data.
 
 Measured (θ 0.97 unless said; L = IonoSpotter, judged as scorefull/callev-rbn-quick):
 
