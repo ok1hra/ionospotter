@@ -115,7 +115,7 @@ for _ in $(seq 60); do
   st=$(get "$HTTP" /status.json 2>/dev/null) && [[ $st == *'"streaming":true'* ]] && break
   sleep 0.5
 done
-[[ $st == *'"streaming":true'* && $st == *'"engine":"cw-v3.1"'* && $st == *'"engine":"rtty"'* ]]
+[[ $st == *'"streaming":true'* && $st == *'"engine":"cw-v4.1"'* && $st == *'"engine":"rtty"'* ]]
 check "mock source: streaming, CW and RTTY, /status.json" $?
 page=$(get "$HTTP" / 2>/dev/null)
 [[ $page == *"<title>IonoSpotter</title>"* ]]; check "the web page (built in)" $?
