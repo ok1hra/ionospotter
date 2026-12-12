@@ -40,6 +40,7 @@ def main():
     ap.add_argument('--min-reads', type=int, default=2)
     ap.add_argument('--control', type=int, default=15)
     ap.add_argument('--seed', type=int, default=2)
+    ap.add_argument('--diff', action='store_true', help='CASE carries a second P (ROOT:RBN:P:OFF:P2): the spots only one makes, blind; key says which')
     ap.add_argument('--sets', nargs='*', default=[], help='band-hours of their hold2 stay out (the locked test)')
     a = ap.parse_args()
     sets = []
@@ -47,13 +48,18 @@ def main():
         sets += R.load_sets(sp)
     items = []
     for case in a.cases:
-        root, rbn_path, pfile, *off = case.split(':')
-        off = int(off[0]) if off else 0
+        root, rbn_path, pfile, *more = case.split(':')
+        off = int(more[0]) if more else 0
         z = np.load(os.path.join(root, 'cache-v2g.npz'), allow_pickle=True)
         names = list(z['names'])
         n = len(z['t'])
+        wait = z['X'][:, names.index('creads')] < a.min_reads
         p = np.load(pfile)[off:off + n].copy()
-        p[z['X'][:, names.index('creads')] < a.min_reads] = 0.0
+        p[wait] = 0.0
+        p2 = None
+        if a.diff:
+            p2 = np.load(more[1])[off:off + n].copy()
+            p2[wait] = 0.0
         meta = (z['t'], z['tf'], z['vf'], z['key'], z['cand'])
         rbn = R.Rbn(rbn_path)
         by = defaultdict(list)
@@ -63,18 +69,27 @@ def main():
             if R.set_of(bh, sets) == 'hold2':
                 continue
             band = R.band_of(bh)
-            seen = set()
-            for w, hz, call in decide_arr(meta, p, by[g], a.theta):
-                if call in seen:
-                    continue
-                seen.add(call)
-                cls = rbn.judge_call(band, w, hz, call)
-                items.append(dict(dir=os.path.join(root, bh), band=band, w=float(w), hz=float(hz),
-                                  call=str(call), cls=cls, rbn=rbn))
+            sides = [('a', p)] + ([('b', p2)] if p2 is not None else [])
+            got = {}
+            for side, pp in sides:
+                seen = {}
+                for w, hz, call in decide_arr(meta, pp, by[g], a.theta):
+                    seen.setdefault(call, (w, hz))
+                got[side] = seen
+            for side, seen in got.items():
+                for call, (w, hz) in seen.items():
+                    if p2 is not None and all(call in got[o] for o in got):
+                        continue                        # both made it: not a difference
+                    cls = rbn.judge_call(band, w, hz, call)
+                    items.append(dict(dir=os.path.join(root, bh), band=band, w=float(w), hz=float(hz),
+                                      call=str(call), cls=cls + ('/' + side if p2 is not None else ''), rbn=rbn))
     bad = [x for x in items if x['cls'] != 'rbn']
     good = [x for x in items if x['cls'] == 'rbn']
     rnd = random.Random(a.seed)
     pick = bad + rnd.sample(good, min(a.control, len(good)))
+    if a.diff:
+        bad = items
+        pick = list(items)
     rnd.shuffle(pick)
     os.makedirs(os.path.join(a.out, 'items'), exist_ok=True)
     with open(os.path.join(a.out, 'key.tsv'), 'w') as key:
