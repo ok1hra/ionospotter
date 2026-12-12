@@ -20,6 +20,8 @@
 
 /* the globals the palettes read (app.js has them on the main page) */
 let status = null;                                    // status.json: [rtty_palette], jtty dials
+// the board's top frequency (its Nyquist; Fast RX is the 122.88-16's: 61.44 MHz)
+const fMax = () => (status && status.rp_board && status.rp_board.f_max) || 61440000;
 let Wf = null;                                        // the palettes' waterfall: rx.js's stand-in
 function fmtKhz(khz, d = 1, sep = ' ') {
   if (khz === undefined || khz === null || !Number.isFinite(Number(khz))) return '–';
@@ -131,7 +133,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   function nudge(n) {
     const s = step();
     st.hz = Math.round((st.hz + n * s) / s) * s;
-    st.hz = Math.max(100000, Math.min(61440000, st.hz));
+    st.hz = Math.max(100000, Math.min(fMax(), st.hz));
     userTune();
   }
   $('#rx-freq').addEventListener('wheel', (e) => { e.preventDefault(); nudge((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 10 : 1)); }, { passive: false });
@@ -386,7 +388,9 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   // HEARS it (its signal + noise over its own noise) — what A↔B and A|B %
   // say; the raw level at each input is in the tip. The green mark: the
   // same antenna with phasing's SNR gain over it (snr_y − snr_a / snr_b).
-  const SM_CAL = 10, SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
+  const SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
+  // the board's full scale in dBm (status.json fs_dbm: [rp] fs_dbm over the board's)
+  const smCal = () => (status && Number.isFinite(status.fs_dbm) ? status.fs_dbm : 10);
   const sm = [{ v: null, peak: null, peakT: 0, mark: null }, { v: null, peak: null, peakT: 0, mark: null }];
   let smT = 0, smTipT = 0;
   function smX(dbm, w) {
@@ -443,7 +447,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     const tip = [];
     [['pa', 'snr_a', 'na'], ['pb', 'snr_b', 'nb']].forEach(([p, snr, nz], r) => {
       const s = sm[r];
-      const raw = m && Number.isFinite(m[p]) && Number.isFinite(m.py) ? Lv + SM_CAL + (m[p] - m.py) : null;
+      const raw = m && Number.isFinite(m[p]) && Number.isFinite(m.py) ? Lv + smCal() + (m[p] - m.py) : null;
       if (raw == null) { s.v = null; s.peak = null; s.mark = null; return; }
       // its noise taken to the output's: the rows compare as the antennas hear
       const some = (v) => Number.isFinite(v) && v > -190;               // −200: none measured
@@ -459,7 +463,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     smDraw();
     if (now - smTipT > 700) {
       smTipT = now;
-      $('#rx-smeter').title = `${tip.join('\n')}\nThe two rows are on one noise floor: they part by how much better one antenna hears the station, not by the antennas' own levels.\n(dBm = dBFS + ${SM_CAL}, an estimate — the Red Pitaya's full scale)`;
+      $('#rx-smeter').title = `${tip.join('\n')}\nThe two rows are on one noise floor: they part by how much better one antenna hears the station, not by the antennas' own levels.\n(dBm = dBFS ${smCal() < 0 ? '−' : '+'} ${Math.abs(smCal())}, an estimate — the board's full scale)`;
     }
   }
 
@@ -791,7 +795,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     access: 'this spotter\'s fast receivers are not for this address (Settings → Receiver → Fast receivers: who may)',
     off: 'the fast receivers are switched off in Settings',
     login: 'sign in on the spotter\'s page first',
-    frequency: 'that frequency is outside 0.1–61.44 MHz',
+    get frequency() { return `that frequency is outside 0.1–${(fMax() / 1e6).toFixed(2)} MHz`; },
   };
   function state(t, bad) {
     const e = $('#rx-state');

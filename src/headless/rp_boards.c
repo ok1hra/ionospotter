@@ -102,6 +102,7 @@ char *skim_hd_rp_boards_json(void) {
     str_or_null(o, "bit_fast", b->bit_fast);
     g_string_append_printf(o, ",\"fs_dbm\":%s", fs);
     str_or_null(o, "inputs", inputs_note(b));
+    str_or_null(o, "stock_name", b->stock != SK_STOCK_NONE ? skim_hd_rp_board_stock_name(b) : NULL);
     g_string_append_c(o, '}');
   }
   g_string_append_c(o, ']');

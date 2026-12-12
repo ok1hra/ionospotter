@@ -195,6 +195,30 @@ The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
   status.json `fs_dbm` (in effect, the board known or not),
   `rp_board.fs_dbm` and `fs_dbm_board`. Both keys are the page's to edit.
   Gates `config`, `rp-skrs`.
+- **The page** (F6): `/api/config` carries the boards' table (`boards`, with
+  `stock_name`); app.js's `boardNow()` = Settings → Receiver → Board (step 2,
+  `rp.board`) or the board found (status.json `rp_board` from the agent or
+  the probe, else `/api/redpitaya`'s probe — never `[rp] board`'s own echo).
+  From it: `slotsMax()` (the board's slots, 16 on the fast variant), `twoIps()`
+  (config.c's rule: on a 125-MHz board's own receiver IP B's receivers are
+  0, the IP column's B and A + B disabled, the diagram one row), Stream's
+  choices (the board's own receiver by its name and top rate, none on the
+  125-14 Z7020; the fast variant only where it exists), the 384 kHz rate
+  disabled on a 125-MHz board's own receiver, the free IPs for another
+  client (an 8-slot bitstream has IP A's eight only), the inputs' note
+  (the 125-14's 1 MΩ / LV-HV jumper also as a warning on Antennas), the
+  `fs_dbm` field (advanced, under Rate, clock and inputs; its placeholder
+  the board's), Install's words (beside the board's own receiver, not in
+  place of it), the Fast receivers tile hidden without them; a warning
+  under Board where the form does not fit it (config.c's misfit, by the
+  form) or IonoSpotter found another board. The guide: the original
+  receiver's name, size and rate by the board (one IP of 8 at most 192 kHz;
+  shared = nothing left — it says so), the bitstream's slots. The
+  S-meters (waterfall, Fast RX) are dBFS + status.json `fs_dbm`; Fast RX
+  tunes up to `rp_board.f_max`. Statistics → Red Pitaya: a tile with the
+  board, its ADC's bits and clock. Looked at in headless Chromium against
+  the simulated TRX-duo and 122.88-16 (agent `--sim-board`) and with `[rp]
+  board` naming another board than the one found.
 - **`ctl status`** adds `hw` {id, key, name, zynq, idcode, source,
   trx_image, adc_bits, adc_hz}, `mode` p1 | monitor (+ `monitor`, why),
   `needs_reboot` (fventuri's `/tmp/needs-reboot`), and in `fpga` the
