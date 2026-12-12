@@ -6,6 +6,13 @@ before (what IonoSpotter would keep from RBN's telnet feed, path (b) — Dan,
   known.py build OUT.pkl ZIP…   RBN's daily archives (data.reversebeacon.net/
                                  rbn_history/YYYYMMDD.zip) → {call: {day: spots}}
                                  (spotters OK1HRA* left out: Dan's own)
+  known.py export PKL DIR [FROM TO] [--calls FILE]
+                                 → DIR/YYYYMMDD.tsv, IonoSpotter's day files
+                                 (src/engine/known_calls.h: "# seconds 86400",
+                                 CALL<TAB>N); FILE = only these calls
+  known.py feats PKL|DIR DAYS CANDS.tsv
+                                 CANDS "cand<TAB>t" → "cand t kn ke1 ke2 kedge"
+                                 (%.9g of float32: the gate known-calls)
 
 Known(pkl, days=30).feats(cand, t) → (kn, ke1, ke2, kedge): log1p of RBN spots
 in the `days` UTC days before t's day (never t's own day: no echo of the label)
@@ -44,6 +51,42 @@ def build(out, zips, skip='OK1HRA'):
     pickle.dump({c: dict(d) for c, d in calls.items()}, open(out, 'wb'))
 
 
+def load_dir(d):
+    """IonoSpotter's day files → {call: {yyyymmdd: spots}}"""
+    raw = defaultdict(dict)
+    for name in sorted(os.listdir(d)):
+        if len(name) != 12 or not name.endswith('.tsv') or not name[:8].isdigit():
+            continue
+        day = int(name[:8])
+        for line in open(os.path.join(d, name)):
+            if line.startswith('#') or '\t' not in line:
+                continue
+            c, n = line.rstrip('\n').split('\t')
+            if int(n) > 0:
+                raw[c][day] = raw[c].get(day, 0) + int(n)
+    return dict(raw)
+
+
+def export(pkl, out, first=None, last=None, calls=None):
+    raw = pickle.load(open(pkl, 'rb'))
+    keep = None
+    if calls:
+        keep = {l.strip() for l in open(calls) if l.strip()}
+    byday = defaultdict(dict)
+    for c, v in raw.items():
+        if keep is not None and c not in keep:
+            continue
+        for d, n in v.items():
+            if (first is None or d >= first) and (last is None or d <= last):
+                byday[d][c] = n
+    os.makedirs(out, exist_ok=True)
+    for d, cs in sorted(byday.items()):
+        with open(os.path.join(out, '%08d.tsv' % d), 'w') as o:
+            o.write('# seconds 86400\n')
+            for c in sorted(cs, key=lambda x: x.encode()):
+                o.write('%s\t%d\n' % (c, cs[c]))
+
+
 def lev(a, b, cap=3):
     if abs(len(a) - len(b)) >= cap:
         return cap
@@ -64,7 +107,7 @@ class Known:
     def __init__(self, path, days=30):
         import datetime
         self.days = days
-        raw = pickle.load(open(path, 'rb'))
+        raw = load_dir(path) if os.path.isdir(path) else pickle.load(open(path, 'rb'))
         alld = sorted({d for v in raw.values() for d in v})
         self.d0 = datetime.date(alld[0] // 10000, alld[0] // 100 % 100, alld[0] % 100).toordinal()
         self.cnt = {}
@@ -130,7 +173,22 @@ class Known:
 
 
 if __name__ == '__main__':
-    if len(sys.argv) > 2 and sys.argv[1] == 'build':
-        build(sys.argv[2], sys.argv[3:])
+    av = sys.argv[1:]
+    if len(av) > 1 and av[0] == 'build':
+        build(av[1], av[2:])
+    elif len(av) >= 3 and av[0] == 'export':
+        calls = None
+        if '--calls' in av:
+            i = av.index('--calls')
+            calls = av[i + 1]
+            av = av[:i] + av[i + 2:]
+        export(av[1], av[2], *(int(x) for x in av[3:5]), calls=calls)
+    elif len(av) == 4 and av[0] == 'feats':
+        import numpy as np
+        K = Known(av[1], int(av[2]))
+        for line in open(av[3]):
+            c, t = line.split()
+            f = np.array(K.feats(c, float(t)), dtype=np.float32)
+            print('%s\t%s\t%s' % (c, t, '\t'.join('%.9g' % v for v in f)))
     else:
         sys.exit(__doc__)

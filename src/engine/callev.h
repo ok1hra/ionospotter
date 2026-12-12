@@ -133,8 +133,9 @@ void        skim_callev_free(SkimCallev *x);
  * such knob. */
 gboolean    skim_callev_set_knob(SkimCallev *x, const char *name, double v);
 /* The learned layer's P of one hypothesis line (SKIM_CALLEV_HYP's format,
- * without its newline or with it) — for the gate. */
-double      skim_callev_gbdt_p(const char *line);
+ * without its newline or with it) — for the gate; known = the model with the
+ * air's dictionary (the line's kn … kedge, known_calls.h). */
+double      skim_callev_gbdt_p(const char *line, gboolean known);
 
 /* Also the callers (SkimCallevSpot.caller), each call once a respot window:
  * one MASTER.SCP knows or read twice. Off by default — the owners' spots

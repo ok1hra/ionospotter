@@ -115,6 +115,8 @@ def main():
     ap.add_argument('--load-p', action='store_true', help='reuse REALROOT/p-<tag>.npy (no training)')
     ap.add_argument('--known', default=None, help="known.py's RBN calls of the days before (adds kn, ke1, ke2, kedge)")
     ap.add_argument('--known-days', type=int, default=30)
+    ap.add_argument('--known-days-eval', type=int, default=None,
+                    help='out of fold, predict from a shorter history (a young collector) — trained on --known-days')
     ap.add_argument('--min-reads', type=int, default=0, help='no spot before the call was read N times on its track (creads)')
     a = ap.parse_args()
     import lightgbm as lgb
@@ -124,19 +126,24 @@ def main():
     assert len(roots) == len(rbns), '--root and --rbn: one index a root'
     out_dir = a.out or roots[0]
     parts, bh, broot = [], [], []
-    KN = [None]
+    KN = {}
+    KE = []
+    def known_cols(root, m1, days):
+        kf = os.path.join(root, 'known-%d.npy' % days)
+        if os.path.exists(kf):
+            return np.load(kf)
+        if days not in KN:
+            from known import Known
+            KN[days] = Known(a.known, days)
+        K1 = np.array([KN[days].feats(c, t) for c, t in zip(m1[4], m1[0])], dtype=np.float32)
+        np.save(kf, K1)
+        return K1
     for ri, root in enumerate(roots):
         nm, X1, l1, g1, m1, b1 = load_real(root, a.base, rbns[ri], os.path.join(root, 'cache-%s.npz' % a.base))
         if a.known:
-            kf = os.path.join(root, 'known-%d.npy' % a.known_days)
-            if os.path.exists(kf):
-                K1 = np.load(kf)
-            else:
-                if KN[0] is None:
-                    from known import Known
-                    KN[0] = Known(a.known, a.known_days)
-                K1 = np.array([KN[0].feats(c, t) for c, t in zip(m1[4], m1[0])], dtype=np.float32)
-                np.save(kf, K1)
+            K1 = known_cols(root, m1, a.known_days)
+            if a.known_days_eval:
+                KE.append(known_cols(root, m1, a.known_days_eval))
             X1 = np.hstack([X1, K1])
             nm = list(nm) + ['kn', 'ke1', 'ke2', 'kedge']
         parts.append((nm, X1, l1, g1 + len(bh), m1))
@@ -149,6 +156,11 @@ def main():
     grp = np.concatenate([q[3] for q in parts])
     meta = tuple(np.concatenate([q[4][j] for q in parts]) for j in range(5))
     parts = None
+    Xe = X
+    if KE:
+        Xe = X.copy()
+        Xe[:, -4:] = np.vstack(KE)
+        KE = None
     sets = []
     for p in a.sets:
         sets += R.load_sets(p)
@@ -191,7 +203,7 @@ def main():
         imp = np.zeros(X.shape[1])
         for tr, te in gkf.split(open_idx, groups=grp[open_idx]):
             m = fit(open_idx[tr])
-            p[open_idx[te]] = m.predict(X[open_idx[te]])
+            p[open_idx[te]] = m.predict(Xe[open_idx[te]])
             imp += m.feature_importance('gain')
         m = fit(open_idx)
         m.save_model(os.path.join(out_dir, 'model-%s.txt' % a.tag))

@@ -18,7 +18,10 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import Scene, load_hyp, load_spots, sum_judged  # noqa: E402
 
-DROP = {'t', 'tf', 'vf', 'key', 'cand', 'kspot_age', 'cspot_age', 'ot_spot', 'csuper'}
+# the air's dictionary (callev.c's kn … kedge, nan without one): the
+# training takes them from known.py (real_train.py --known), never the dump
+KNOWN = ['kn', 'ke1', 'ke2', 'kedge']
+DROP = {'t', 'tf', 'vf', 'key', 'cand', 'kspot_age', 'cspot_age', 'ot_spot', 'csuper'} | set(KNOWN)
 RESPOT = 600.0
 
 
