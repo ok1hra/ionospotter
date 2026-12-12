@@ -135,6 +135,21 @@ int main(void) {
     check("rtty_extractor=v2 is refused (measured on CW only)",
           !parse(&c, "[decode]\nrtty_extractor=v2\n[bands]\n40m=7045500\n", &err));
     g_clear_error(&err);
+    check("rtty_extractor_shadow: none by default, strict beside balanced runs it",
+          parse(&c, "[bands]\n40m=7045500\n", NULL) && !c.rtty_ev_shadow &&
+          parse(&c, "[decode]\nrtty_extractor_shadow=strict\n[bands]\n40m=7045500\n", NULL) && c.rtty_ev &&
+          c.rtty_ev_shadow && c.rtty_ev_shadow_preset == SKIM_CALLEV_STRICT);
+    check("rtty_extractor_shadow: the same preset or the text extractor = none",
+          parse(&c, "[decode]\nrtty_extractor_shadow=balanced\n[bands]\n40m=7045500\n", NULL) && !c.rtty_ev_shadow &&
+          parse(&c, "[decode]\nrtty_extractor=current\nrtty_extractor_shadow=fast\n[bands]\n40m=7045500\n", NULL) &&
+          !c.rtty_ev_shadow);
+    check("rtty_extractor_shadow=v2 is refused (not tuned for RTTY yet)",
+          !parse(&c, "[decode]\nrtty_extractor_shadow=v2\n[bands]\n40m=7045500\n", &err));
+    g_clear_error(&err);
+    check("rtty_extractor_shadow=bogus is refused",
+          !parse(&c, "[decode]\nrtty_extractor_shadow=bogus\n[bands]\n40m=7045500\n", &err) && err &&
+          strstr(err->message, "rtty_extractor_shadow"));
+    g_clear_error(&err);
   }
 
   printf("== the RTTY engine\n");

@@ -1,7 +1,8 @@
 #!/bin/sh
 # run.sh SCENEDIR — a scene (scene.py's output) through the whole chain:
 #   render → pathsim a station (its preset, its seed) → mix → IQ (cf32)
-#   → ionospotter-replay on CW v4 (the word dump) → ionospotter-callev-replay
+#   → ionospotter-replay on CW v4 — or DeepRTTY for an RTTY scene (scene.py
+#   --mode rtty) — (the word dump) → ionospotter-callev-replay
 #   (the spots, with p/pcal/reads) → tools/callev-truth.py (the verdict).
 # Vojta OK1IAK's method (docs/EXTRACTOR.md, "Synthetic truth").
 #
@@ -10,7 +11,8 @@
 #   PATHSIM  pathsim with --seed (tools/pileup-sim/README.md)
 #   VARIANTS a file of extractor variants, a line each: NAME PRESET [KNOB=V…]
 #            (default tools/pileup-sim/variants.txt: today's balanced beside
-#            the new one — every synthetic result is a comparison)
+#            the new one — every synthetic result is a comparison; an RTTY
+#            scene: variants-rtty.txt)
 #   STAGE    from where to (re)start: render | pathsim | mix | decode | extract | score
 #   JOBS     parallel pathsim runs (2)
 #   MIX_THREADS  the mix's threads (4; the file is the same on any number)
@@ -22,7 +24,9 @@ D=$(cd "$1" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
 BUILD=${BUILD:-$HERE/../../builddir}
 PATHSIM=${PATHSIM:-$HOME/inst/pathsim/build/pathsim}
-VARIANTS=${VARIANTS:-$HERE/variants.txt}
+MODE=$(python3 -c "import json;print(json.load(open('$1/scene.json')).get('mode','cw'))")
+if [ "$MODE" = rtty ]; then VARIANTS=${VARIANTS:-$HERE/variants-rtty.txt}; RFLAG=--rtty
+else VARIANTS=${VARIANTS:-$HERE/variants.txt}; RFLAG=; fi
 STAGE=${STAGE:-render}
 JOBS=${JOBS:-2}
 # beside a live IonoSpotter: v4's pool is half the CPUs unless told (2026-12-10:
@@ -84,17 +88,22 @@ if stage_at mix; then stamp mix
   [ -n "${KEEP_WAV:-}" ] || rm -rf "$W"    # ~10 MB a station twice: not kept
 fi
 if stage_at decode; then stamp decode
-  # CW v4 inline (SYNC), the words dumped as the live pipeline hands them over
+  # CW v4 (DeepRTTY) inline (SYNC), the words dumped as the live pipeline hands them over
   rm -f "$D/words.wtap" "$D/words.wtap.map"
-  SKIM_CW_ENGINE=v4 SKIM_EXTRACT=current SKIM_DCW4_WTAP="$D/words.wtap" \
-    "$BUILD/ionospotter-replay" "$D/iq.cf32" > "$D/replay.log" 2>&1
+  if [ "$MODE" = rtty ]; then
+    SKIM_MODE=rtty SKIM_RTTY_ENGINE=deep SKIM_EXTRACT_RTTY=current SKIM_DRTTY_WTAP="$D/words.wtap" \
+      "$BUILD/ionospotter-replay" "$D/iq.cf32" > "$D/replay.log" 2>&1
+  else
+    SKIM_CW_ENGINE=v4 SKIM_EXTRACT=current SKIM_DCW4_WTAP="$D/words.wtap" \
+      "$BUILD/ionospotter-replay" "$D/iq.cf32" > "$D/replay.log" 2>&1
+  fi
 fi
 if stage_at extract; then stamp extract
   grep -v '^#' "$VARIANTS" | while read -r name preset knobs; do
     [ -n "$name" ] || continue
     k=""; for kv in $knobs; do k="$k --knob $kv"; done
     # shellcheck disable=SC2086
-    "$BUILD/ionospotter-callev-replay" --preset "$preset" --scp "$SCP" --p $k "$D" \
+    "$BUILD/ionospotter-callev-replay" $RFLAG --preset "$preset" --scp "$SCP" --p $k "$D" \
       > "$D/spots-$name.jsonl" 2> "$D/callev-$name.log"
   done
 fi

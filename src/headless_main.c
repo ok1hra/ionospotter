@@ -4774,9 +4774,10 @@ static void shadow_cb(const SkimPipelineShadowSpot *s, gpointer user) {
   if (!h || !h->spotdb) { return; }
   char f[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE], pp[G_ASCII_DTOSTR_BUF_SIZE],
        pc[G_ASCII_DTOSTR_BUF_SIZE];
-  char *json = g_strdup_printf("\"call\":\"%s\",\"x\":\"%s\",\"main\":\"%s\",\"seen\":%s,\"freq\":%s,"
-                               "\"snr\":%s,\"wpm\":%.0f,\"p\":%s,\"pcal\":%s,\"reads\":%u",
-                               s->call, s->preset, s->main ? s->main : "", s->main_seen ? "true" : "false",
+  /* "mode": CW or RTTY — a band's two pipelines each have their shadow */
+  char *json = g_strdup_printf("\"mode\":\"%s\",\"call\":\"%s\",\"x\":\"%s\",\"main\":\"%s\",\"seen\":%s,"
+                               "\"freq\":%s,\"snr\":%s,\"wpm\":%.0f,\"p\":%s,\"pcal\":%s,\"reads\":%u",
+                               d->mode == M_RTTY ? "RTTY" : "CW", s->call, s->preset, s->main ? s->main : "", s->main_seen ? "true" : "false",
                                g_ascii_formatd(f, sizeof f, "%.0f", s->freq_hz),
                                isfinite(s->snr_db) ? g_ascii_formatd(snr, sizeof snr, "%.1f", s->snr_db) : "null",
                                isfinite(s->wpm) ? s->wpm : 0.0,
@@ -5432,6 +5433,8 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
     .rtty_ev_preset = c->rtty_ev_preset,
     .ev_shadow = c->ev_shadow,
     .ev_shadow_preset = c->ev_shadow_preset,
+    .rtty_ev_shadow = c->rtty_ev_shadow,
+    .rtty_ev_shadow_preset = c->rtty_ev_shadow_preset,
     .threads = c->engine_threads,
     .decode_log_path = dlog,
     /* the local feed relays to the RBN's port; without it the RBN's alone —
@@ -5485,7 +5488,7 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
   d->hd = h;
   if (k == M_CW) { skim_pipeline_set_heard_cb(d->p, heard_cb, d); }   /* the page's not-CQ stations */
   if (h->spotdb && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }   /* [db] candidates */
-  if (h->spotdb && k == M_CW) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] extractor_shadow */
+  if (h->spotdb) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] (rtty_)extractor_shadow */
   return skim_pipeline_start(d->p, error);
 }
 

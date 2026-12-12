@@ -1026,6 +1026,18 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
       p->ev_name = skim_callev_preset_name(pre);
       p->ev_batch = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
       skim_decode_rtty_deep_words(TRUE);
+      /* its shadow (cfg.rtty_ev_shadow, SKIM_EXTRACT_RTTY_SHADOW) */
+      SkimCallevPreset sp = p->cfg.rtty_ev_shadow_preset;
+      const char *se = g_getenv("SKIM_EXTRACT_RTTY_SHADOW");
+      gboolean son = p->cfg.rtty_ev_shadow;
+      if (se && *se) { son = skim_callev_preset_parse(se, &sp); }
+      if (son) {
+        p->ev2 = skim_callev_new_rtty(sp, ev2_spot, p);
+        p->ev2_name = skim_callev_preset_name(sp);
+        p->ev2_batch = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
+        p->ev_seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+        p->ev2_seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+      }
     }
   }
   if (p->cfg.tap_path || p->cfg.gatelog_path) {

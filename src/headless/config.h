@@ -340,6 +340,8 @@ typedef struct {
   SkimCallevPreset rtty_ev_preset;    /* … words to the evidence extractor    */
   gboolean         ev_shadow;         /* [decode] extractor_shadow: a second  */
   SkimCallevPreset ev_shadow_preset;  /* … extractor for comparison only      */
+  gboolean         rtty_ev_shadow;    /* [decode] rtty_extractor_shadow: the  */
+  SkimCallevPreset rtty_ev_shadow_preset;   /* … same for DeepRTTY's words   */
   /* [feed] — 0 = the pipeline's default, < 0 = off, as SkimPipelineConfig */
   char            *feed_call;
   int              feed_port;

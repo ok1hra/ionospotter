@@ -1,0 +1,16 @@
+# NAME PRESET KNOB=V… — RTTY scenes (scene.py --mode rtty): today's balanced first, every result a comparison.
+balanced balanced
+fast     fast
+strict   strict
+# CW's v2 knob groups one by one on RTTY (2026-12-12; the Morse distance left out: a CW thing)
+over     balanced over_link=20 over_any=1
+markers  balanced more_markers=2
+busy     balanced busy_s=60
+part     balanced part_track=7 torn_tail=1
+glue     balanced glue_rules=31
+qsy      balanced qsy_s=180 qsy_df=500 qsy_mode=2
+rolecw   balanced role_lr=3 role_thr=2 role_veto=0.75 rw0=-4.0529 rw1=3.7590 rw2=-1.1457 rw3=1.3046 rw4=-0.1245 rw5=-1.5480 rw6=-0.6619 rw7=-0.0788 rw8=-0.4370 rw9=1.0706 rw10=-0.4978 rw11=-1.9830 rw12=0.1588 rw13=-0.2437 rw14=1.2704
+# all of v2 but the Morse distance, P(role) as fitted on CW
+v2cw     balanced over_link=20 over_any=1 more_markers=2 busy_s=60 role_lr=3 role_thr=2 role_veto=0.75 rw0=-4.0529 rw1=3.7590 rw2=-1.1457 rw3=1.3046 rw4=-0.1245 rw5=-1.5480 rw6=-0.6619 rw7=-0.0788 rw8=-0.4370 rw9=1.0706 rw10=-0.4978 rw11=-1.9830 rw12=0.1588 rw13=-0.2437 rw14=1.2704 part_track=7 torn_tail=1 glue_rules=31 qsy_s=180 qsy_df=500 qsy_mode=2
+# the same without P(role)
+v2nr     balanced over_link=20 over_any=1 more_markers=2 busy_s=60 part_track=7 torn_tail=1 glue_rules=31 qsy_s=180 qsy_df=500 qsy_mode=2

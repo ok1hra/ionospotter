@@ -210,6 +210,11 @@ typedef struct {
    * byte for byte as before. */
   gboolean     ev_shadow;
   SkimCallevPreset ev_shadow_preset;
+  /* The same for DeepRTTY's words (2026-12-12, Dan; rtty_ev only;
+   * SKIM_EXTRACT_RTTY_SHADOW overrides): a second RTTY extractor, never
+   * sent. FALSE: byte for byte as before. */
+  gboolean     rtty_ev_shadow;
+  SkimCallevPreset rtty_ev_shadow_preset;
 
   /* Threads a block's channels are spread over (the engine thread and
    * threads - 1 helpers): the channelizers of A and B side by side, then

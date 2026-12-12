@@ -734,6 +734,12 @@
               ("TU DE call", "call DE call2"). Measured on JARTS 2026 (40 m, 13 band-hours, against the RBN) as <b>held</b>,
               as for CW v4: Fast 4.7 %, Balanced 4.0 %, Strict 4.5 %, Text 29 %. Text spots more of the callers the RBN
               spots from one or two stations — on the runner's frequency too.</small></label>
+            <label class="adv">DeepRTTY shadow extractor <select name="decode.rtty_extractor_shadow" data-default="">
+              <option value="">none</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
+              <small>As the CW shadow extractor, on DeepRTTY's words: a second RTTY extractor for comparison only, its
+              spots never sent — the analysis database (events "shadow", mode RTTY), the datalog's trace and the status
+              keep what it would have spotted. The same as the DeepRTTY extractor in use, or the text one, = none. An
+              RTTY v2 comes once it is tuned on recorded RTTY contests.</small></label>
             <label class="adv check"><input type="checkbox" name="decode.suppress_cw_on_rtty"> CW off the RTTY stations
               (bands with CW and RTTY)</label>
             <label class="adv check"><input type="checkbox" name="decode.rtty_adaptive"> adaptive RTTY — the RTTY

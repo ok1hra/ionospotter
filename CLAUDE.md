@@ -217,7 +217,13 @@ here; what was done and why is in git.
   (1/0 the shadow had it before, NULL = none) and events kind `shadow`
   (`seen` = main had it before), status.json bands `extractor` + `shadow`
   {x, spots, also_main, main_spots, main_also — the other had it within
-  15 min, before or after}. Balanced stays the default (golden
+  15 min, before or after}. **RTTY's shadow** (2026-12-12, Dan): `[decode]
+  rtty_extractor_shadow` fast/balanced/strict (`SKIM_EXTRACT_RTTY_SHADOW`; v2
+  refused — not tuned for RTTY, it would run as balanced), the same outputs,
+  analysis.db's shadow events carry `mode`. Tools for an RTTY v2:
+  `tools/pileup-sim --mode rtty` (ITA2 FSK, `realism.py`),
+  `tools/callev-bench/rttyrun.sh` (JARTS 40 m vs RBN); tuned only on the
+  recorded RTTY contests' datalog (Dan: after 12-12/13 and the next weekend). Balanced stays the default (golden
   unchanged); a default change = after a shadow week on real air.
 - **How sure of a call** (2026-12-09, Dan): the evidence extractor's spots
   carry `p` (the call's group posterior) and `pcal` (the calibrated P) +

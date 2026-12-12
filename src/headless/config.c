@@ -93,6 +93,9 @@ static const char DEFAULT_CONFIG[] =
   "# strict) or current (the text extractor: more callers spotted, on the\n"
   "# runner's frequency)\n"
   "#rtty_extractor=balanced\n"
+  "# a second DeepRTTY extractor on the same words, for comparison only (fast,\n"
+  "# balanced or strict; empty = none), as extractor_shadow\n"
+  "#rtty_extractor_shadow=\n"
   "\n[feed]\n# telnet spot feed (validated CQ spots only); port 0 = off.\n"
   "# call = YOUR callsign: the feed stays OFF until it is set.\n"
   "call=\nport=7300\n"
@@ -1160,6 +1163,25 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
         return FALSE;
       }
       h->rtty_ev = TRUE;
+    }
+    g_free(ex);
+  }
+  {
+    /* DeepRTTY's shadow extractor (2026-12-12, Dan): as extractor_shadow,
+     * on the RTTY words; nothing to compare with the text extractor. v2 is
+     * refused as in rtty_extractor: skim_callev_new_rtty runs it as balanced
+     * until an RTTY v2 is tuned (on the recorded RTTY contests) */
+    char *ex = g_key_file_get_string(kf, "decode", "rtty_extractor_shadow", NULL);
+    h->rtty_ev_shadow = FALSE;
+    h->rtty_ev_shadow_preset = SKIM_CALLEV_BALANCED;
+    if (ex) { g_strstrip(ex); }
+    if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
+      if (!ev_preset_of(ex, &h->rtty_ev_shadow_preset) || h->rtty_ev_shadow_preset == SKIM_CALLEV_V2) {
+        bad(error, path, "[decode] rtty_extractor_shadow \"%s\" (fast, balanced, strict or empty)", ex);
+        g_free(ex);
+        return FALSE;
+      }
+      h->rtty_ev_shadow = h->rtty_ev && h->rtty_ev_shadow_preset != h->rtty_ev_preset;
     }
     g_free(ex);
   }
@@ -2521,7 +2543,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "decode.rtty_adaptive_spots", "decode.rtty_adaptive_minutes", "decode.v4_workers", "decode.v4_guard",
   "decode.engine_threads",
   "decode.rtty_engine", "decode.rtty_deep_hop", "decode.rtty_extractor",
-  "decode.extractor", "decode.extractor_shadow",
+  "decode.extractor", "decode.extractor_shadow", "decode.rtty_extractor_shadow",
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",

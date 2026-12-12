@@ -12,7 +12,12 @@
  *   render KEYS.tsv STATIONS.tsv DIR
  *       each station's keying (KEYS.tsv: sta, t_on, t_off) as an 8 kHz,
  *       16-bit mono WAV at its audio pitch — DIR/s<sta>.wav, the length of
- *       the scene — for pathsim (which assumes 8 kHz audio);
+ *       the scene — for pathsim (which assumes 8 kHz audio). A line with a
+ *       fourth column (Hz off the pitch: RTTY's mark +85, space −85) is a
+ *       piece of an FSK transmission: one oscillator a station, its phase
+ *       continuous, the tone switched where the piece starts; the edges are
+ *       raised only where the transmission starts or ends (a piece that does
+ *       not touch the station's previous or next one);
  *   mix STATIONS.tsv DIR OUT.cf32 RATE CENTER_HZ START_UNIX SEED
  *       every station's faded audio (DIR/s<sta>.ps.wav, else s<sta>.wav)
  *       at its RF frequency and SNR into complex IQ (cf32, TRUE orientation)
@@ -148,6 +153,67 @@ static float *wav_read(const char *path, gsize *n_out) {
 
 /* ---- render ------------------------------------------------------------- */
 
+/* the key line's sta, t_on, t_off (and its tone's offset, Hz) */
+static gboolean key_row(char **l, int *sta, double *a, double *b, double *df) {
+  char **f = g_strsplit(*l, "\t", -1);
+  const gboolean ok = g_strv_length(f) >= 4;
+  if (ok) {
+    *sta = atoi(f[0]);
+    *a = g_ascii_strtod(f[1], NULL);
+    *b = g_ascii_strtod(f[2], NULL);
+    *df = g_ascii_strtod(f[3], NULL);
+  }
+  g_strfreev(f);
+  return ok;
+}
+
+/* An FSK piece (KEYS.tsv's four-column line *l, split in f): the station's
+ * one oscillator at pitch + df from t_on to t_off, its phase carried over
+ * from the piece before (sta → phase in fsk); an edge rises only where the
+ * line before is not this station's piece ending here, falls only where the
+ * line after is not its piece starting here (scene.py writes a station's
+ * pieces in order, one after another). */
+static void fsk_row(GArray *st, GHashTable *buf, GHashTable *span, GHashTable *fsk, char **f, char **l,
+                    gsize n, int rise) {
+  const int sta = atoi(f[0]);
+  float *x = g_hash_table_lookup(buf, GINT_TO_POINTER(sta));
+  double pitch = 1000;
+  for (guint i = 0; i < st->len; i++) {
+    if (g_array_index(st, Sta, i).sta == sta) { pitch = g_array_index(st, Sta, i).pitch_hz; }
+  }
+  const double t0 = g_ascii_strtod(f[1], NULL), t1 = g_ascii_strtod(f[2], NULL);
+  const double df = g_ascii_strtod(f[3], NULL);
+  int ps; double pa, pb, pdf;
+  gboolean rise_here = TRUE, fall_here = TRUE;
+  double *ph = g_hash_table_lookup(fsk, GINT_TO_POINTER(sta));
+  if (ph && fabs(ph[1] - t0) < 1e-6) { rise_here = FALSE; }   /* the station's last piece ended here */
+  if (l[1] && key_row(l + 1, &ps, &pa, &pb, &pdf) && ps == sta && fabs(pa - t1) < 1e-6) { fall_here = FALSE; }
+  if (!ph) {
+    ph = g_new0(double, 2);                                    /* phase, the last piece's end */
+    g_hash_table_insert(fsk, GINT_TO_POINTER(sta), ph);
+  }
+  gssize a = (gssize)lrint(t0 * FS_AUDIO), b = (gssize)lrint(t1 * FS_AUDIO);
+  gssize *sp = g_hash_table_lookup(span, GINT_TO_POINTER(sta));
+  if (!sp) {
+    sp = g_new(gssize, 2);
+    sp[0] = a; sp[1] = b + rise;
+    g_hash_table_insert(span, GINT_TO_POINTER(sta), sp);
+  }
+  sp[0] = MIN(sp[0], a);
+  sp[1] = MAX(sp[1], b + (fall_here ? rise : 0));
+  const double w = 2 * M_PI * (pitch + df) / FS_AUDIO;
+  const gssize end = fall_here ? b + rise : b;
+  for (gssize k = a; x && k < end; k++) {
+    double e = 1.0;
+    if (rise_here && k - a < rise) { e = 0.5 - 0.5 * cos(M_PI * (k - a) / rise); }
+    if (fall_here && k >= b) { e = 0.5 + 0.5 * cos(M_PI * (k - b) / rise); }
+    if (k >= 0 && k < (gssize)n) { x[k] += (float)(AMP * e * sin(ph[0])); }
+    ph[0] += w;
+  }
+  ph[0] = fmod(ph[0], 2 * M_PI);
+  ph[1] = t1;
+}
+
 static int cmd_render(const char *keys, const char *stations, const char *dir) {
   GArray *st = read_stations(stations);
   if (g_dur <= 0) { fprintf(stderr, "no #dur in %s\n", stations); return 2; }
@@ -164,11 +230,14 @@ static int cmd_render(const char *keys, const char *stations, const char *dir) {
    * filters' tails) goes to a file — a caller on for 20 s of a 600-s scene
    * costs pathsim 22 s, not 600; DIR/s<sta>.t0 = the span's first sample */
   GHashTable *span = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_free);
+  GHashTable *fsk = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_free);   /* sta → phase */
   char **lines = g_strsplit(txt, "\n", -1);
   for (char **l = lines; *l; l++) {
     if (!**l || **l == '#') { continue; }
     char **f = g_strsplit(*l, "\t", -1);
-    if (g_strv_length(f) >= 3) {
+    if (g_strv_length(f) >= 4) {
+      fsk_row(st, buf, span, fsk, f, l, n, rise);
+    } else if (g_strv_length(f) >= 3) {
       int sta = atoi(f[0]);
       float *x = g_hash_table_lookup(buf, GINT_TO_POINTER(sta));
       double pitch = 1000;
@@ -218,6 +287,7 @@ static int cmd_render(const char *keys, const char *stations, const char *dir) {
   }
   g_hash_table_destroy(buf);
   g_hash_table_destroy(span);
+  g_hash_table_destroy(fsk);
   g_array_free(st, TRUE);
   return 0;
 }
