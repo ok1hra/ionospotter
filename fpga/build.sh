@@ -1,6 +1,8 @@
 #!/bin/bash
-# fpga/build.sh [NAME] — build a bitstream with Vivado 2025.2 and print what
-# it costs (utilisation, timing, power) into tmp/NAME.summary.
+# fpga/build.sh [NAME] [--bin] — build a bitstream with Vivado 2025.2 and print
+# what it costs (utilisation, timing, power) into tmp/NAME.summary; --bin also
+# puts it into bin/ with its .sha256 (what meson, the AppImage and gate rp-bits
+# take — commit both; docs/FPGA.md "Shipping").
 set -e
 cd "$(dirname "$0")"
 NAME=${1:-ionospotter_rp_122_88}
@@ -19,3 +21,7 @@ rm -rf "tmp/$NAME.xpr" "tmp/$NAME.runs" "tmp/$NAME.bit"
 make NAME="$NAME" bit
 vivado -nolog -nojournal -mode batch -source scripts/report.tcl -tclargs "$NAME"
 sha256sum "tmp/$NAME.bit" | tee -a "tmp/$NAME.summary"
+if [ "${2:-}" = --bin ]; then
+  cp "tmp/$NAME.bit" bin/ && (cd bin && sha256sum "$NAME.bit" > "$NAME.bit.sha256")
+  echo "bin/$NAME.bit and its .sha256 written"
+fi

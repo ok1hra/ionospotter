@@ -71,6 +71,18 @@ miss=$(ldd "$R/usr/bin/ionospotter" "$R/usr/lib/libonnxruntime.so.1" 2>&1 | grep
 [[ -x $R/usr/bin/ionospotter && -z $miss ]]; check "every library found (ldd) ${miss:+— $miss}" $?
 [[ -f $R/usr/share/doc/onnxruntime/LICENSE && -f $R/usr/share/doc/ionospotter/LICENSE ]]
 check "licences inside" $?
+# the Red Pitaya side, which rp_manage installs from usr/share/ionospotter:
+# the agent (static ARM: ELF, e_machine 0x28) and a bitstream for every board
+# (docs/BOARDS.md; the build checks their sha256 — gate rp-bits)
+S=$R/usr/share/ionospotter
+[[ $(od -An -tx1 -j0 -N4 "$S/ionospotter-rp-armhf" 2>/dev/null | tr -d ' ') == 7f454c46 &&
+   $(od -An -tx1 -j18 -N1 "$S/ionospotter-rp-armhf" 2>/dev/null | tr -d ' ') == 28 ]]
+check "the Red Pitaya agent inside (ARM ELF)" $?
+miss=
+for b in 122_88 122_88_fast 125_14 125_14_z20 trx_duo; do
+  [[ $(stat -c %s "$S/ionospotter_rp_$b.bit" 2>/dev/null || echo 0) -gt 1000000 ]] || miss+=" $b"
+done
+[[ -z $miss ]]; check "a bitstream for every board inside${miss:+ — missing:$miss}" $?
 # WSJT-X's FT8/FT4 decoder: its own libgfortran found, and it runs (usage = exit 2)
 miss=$(ldd "$R/usr/bin/ionospotter-ft8d" 2>&1 | grep "not found")
 [[ -x $R/usr/bin/ionospotter-ft8d && -z $miss ]]; check "ionospotter-ft8d's libraries found ${miss:+— $miss}" $?
