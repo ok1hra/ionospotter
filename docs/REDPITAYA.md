@@ -5,7 +5,9 @@ image the board shipped with: it installs its agent (`rp/agent/ionospotter-rp.c`
 on Pavel Demin's Alpine image, sets the board's mode and each receiver's ADC
 input, and reads the board's state for the Statistics page. This file keeps
 the board facts, the agent's protocol and the measurements behind the
-choices. Protocol 1 itself is in `docs/HPSDR-P1.md`.
+choices. Protocol 1 itself is in `docs/HPSDR-P1.md`. Written for the STEMlab
+122.88-16; the STEMlab 125-14 and the TRX-duo are "The boards" below and
+`docs/BOARDS.md`.
 
 ## The board (measured on rp-f08908, 2026-11-24)
 

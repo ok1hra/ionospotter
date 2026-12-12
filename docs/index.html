@@ -233,6 +233,7 @@ footer img{height:24px;width:auto}
       <span class="tag">Its own FPGA bitstream</span>
       <h2>12 bands on both antennas, or 16 on one</h2>
       <p>Pavel Demin's receiver is enough to start. IonoSpotter can install its own agent and bitstream on the Red Pitaya from the web page: 24 slots, each with its own antenna input, frequency and rate from 48 to 384 kHz. A phased band takes two: up to 12 bands on both antennas, or 16 on one — every band from 160 to 6 m on both antennas fits.</p>
+      <p>One bitstream for each board: 24 slots on the STEMlab 122.88-16 and the STEMlab 125-14 Z7020, 8 on the STEMlab 125-14 and the TRX-duo (Red Pitaya-compatible), the same exact rates from their 125&nbsp;MHz clock. IonoSpotter finds the board by itself.</p>
       <p>The board reports back: FPGA temperature, each input's ADC peak and clipping, the stream on each IP, FIFO overflows. A band nobody uses costs the board nothing.</p>
     </div>
     <figure>
@@ -248,7 +249,7 @@ footer img{height:24px;width:auto}
 <section class="end">
   <div class="wrap">
     <h2>Run your own, or watch one first</h2>
-    <p>You need a Red Pitaya STEMlab 122.88-16, an HF antenna, an Ethernet cable and an x86_64 Linux PC. One command installs it; the setup guide on the page asks for your call, locator, bands and modes.</p>
+    <p>You need a Red Pitaya STEMlab 122.88-16 (or a STEMlab 125-14 or a TRX-duo — supported, not yet seen on the air), an HF antenna, an Ethernet cable and an x86_64 Linux PC. One command installs it; the setup guide on the page asks for your call, locator, bands and modes.</p>
     <div class="cards">
       <a class="card" href="https://github.com/ok1hra/ionospotter/releases/latest">
         <h3>Download</h3>
@@ -275,7 +276,7 @@ footer img{height:24px;width:auto}
       <div><dt>DeepCW and DeepRTTY</dt><dd>The neural networks and their read-out by e04 (MIT).</dd></div>
       <div><dt>WSJT-X</dt><dd>FT8, FT4, WSPR and JTTY decoders by Joe Taylor K1JT, Steven Franke K9AN, Bill Somerville G4WJS and the WSJT-X team.</dd></div>
       <div><dt>JS8Call-improved</dt><dd>The JS8 decoder, after JS8Call by Jordan Sherer KN4CRD.</dd></div>
-      <div><dt>Red Pitaya notes</dt><dd>Pavel Demin's SDR receiver and FPGA cores, the base of IonoSpotter's bitstream.</dd></div>
+      <div><dt>Red Pitaya notes</dt><dd>Pavel Demin's SDR receiver and FPGA cores, the base of IonoSpotter's bitstream; its TRX-duo port by Franco Venturi, K4VZ.</dd></div>
       <div><dt>WDSP, VOACAP, WebRTC</dt><dd>DSP by Warren Pratt NR0V; propagation by VOACAP and voacapl (James Watson HZ1JW); the audio's jitter buffer from WebRTC's NetEq.</dd></div>
     </dl>
     <p class="note">The full list, with every licence, is in the <a href="https://github.com/ok1hra/ionospotter#credits">README</a>.</p>

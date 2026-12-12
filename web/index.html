@@ -1519,10 +1519,17 @@
         <a href="https://webrtc.org" target="_blank" rel="noopener">WebRTC</a> by <b>the WebRTC project authors</b> (BSD-3-Clause and
         the WebRTC patent grant), translated to JavaScript — bit for bit, checked against the original</dd>
       <dt>Receiver</dt><dd><a href="https://github.com/pavel-demin/red-pitaya-notes" target="_blank" rel="noopener">red-pitaya-notes</a>'
-        <code>sdr_receiver_hpsdr</code> by <b>Pavel Demin</b> — the Red Pitaya's stock receiver bitstream and its Protocol 1 servers (MIT)</dd>
-      <dt>IonoSpotter's own bitstream</dt><dd>our modification of Pavel Demin's receiver: 24 slots, each its own input, frequency and rate,
-        a DMA ring with a hardware index in every word, ADC peaks and clips — built on <b>Pavel Demin</b>'s red-pitaya-notes cores and
-        build (MIT), by <b>Dan OK1HRA</b> (GPL-3.0); the agent on the board replaces his servers</dd>
+        <code>sdr_receiver_hpsdr</code> by <b>Pavel Demin</b> — the stock receiver bitstream and its Protocol 1 servers of the STEMlab
+        122.88-16 and the STEMlab 125-14 (MIT); on the TRX-duo its port by <b>Franco Venturi K4VZ</b>
+        (<a href="https://github.com/fventuri/red-pitaya-notes/tree/TRX-duo" target="_blank" rel="noopener">fventuri/red-pitaya-notes</a>,
+        branch TRX-duo, MIT), which IonoSpotter keeps on the board and talks to</dd>
+      <dt>Boards</dt><dd>the STEMlab 122.88-16 SDR and the STEMlab 125-14 by <b>Red Pitaya d.d.</b> (Red Pitaya and STEMlab are their
+        trademarks), told apart by the model list of their hardware profiles; the TRX-duo, a Red Pitaya-compatible board</dd>
+      <dt>IonoSpotter's own bitstream</dt><dd>our modification of Pavel Demin's receiver: 24 slots on a 122.88-16 or a 125-14 Z7020, 8 on a
+        125-14 or a TRX-duo, each its own input, frequency and rate, a DMA ring with a hardware index in every word, ADC peaks and clips;
+        on the 125-MHz boards the exact rates come through the fractions 24/25 and 4/5, as in Pavel Demin's and Franco Venturi's
+        125-MHz receivers — built on <b>Pavel Demin</b>'s red-pitaya-notes cores and build (MIT), by <b>Dan OK1HRA</b> (GPL-3.0); the
+        agent on the board replaces his servers, or watches the board's own receiver</dd>
     </dl>
     <p class="ab-dev">A derivative of the original <a href="https://github.com/OK1BR/skimmer-for-linux" target="_blank" rel="noopener">Skimmer
       for Linux</a> by <b>Richard Fakenberg, OK1BR</b>.</p>

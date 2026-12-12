@@ -51,11 +51,13 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   CPU, built in, with an evidence extractor: 3–5 dB deeper than v3 and far
   better in fading, for about three times its CPU. The setup guide
   recommends it for a new spotter.
-- **The Red Pitaya, managed.** Pavel Demin's `sdr_receiver_hpsdr` is enough
-  to start. IonoSpotter can install its own agent and its own bitstream on
-  the board from the web page: 24 slots, each band its own antenna input,
-  frequency and rate (48–384 kHz), up to sixteen bands on two IPs, the
-  ADC's peaks and clips in the statistics.
+- **The Red Pitaya, managed.** A STEMlab 122.88-16 SDR, a STEMlab 125-14
+  (Zynq-7010 or 7020) or a TRX-duo (Red Pitaya-compatible); the board's own
+  HPSDR receiver (Pavel Demin's `sdr_receiver_hpsdr`) is enough to start.
+  IonoSpotter can install its own agent and its own bitstream on the board
+  from the web page: 24 slots on a 122.88-16 or a 125-14 Z7020, 8 on a
+  125-14 or a TRX-duo, each band its own antenna input, frequency and rate
+  (48–384 kHz), the ADC's peaks and clips in the statistics.
 - **Two antennas, phased.** A band can be received from IN1 and IN2 at once
   and combined station by station; the page measures what it gives and
   says after a week whether it pays on each band.
@@ -91,11 +93,20 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 
 <!-- the Red Pitaya's photo: docs/red-pitaya.jpg (Dan's board, to be added) -->
 
-1. **A Red Pitaya STEMlab 122.88-16 SDR** — the receiver, and the only one
-   supported. Pavel Demin's `sdr_receiver_hpsdr`
-   ([red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)) on
-   its card is enough to start; IonoSpotter can install its own agent and
-   bitstream on it later, from the web page.
+1. **A Red Pitaya** — the receiver. The **STEMlab 122.88-16 SDR** is the
+   board IonoSpotter is built and run on. The **STEMlab 125-14** (Zynq-7010
+   or Zynq-7020) and the **TRX-duo** (a Red Pitaya-compatible board) are
+   supported too — the board is found when IonoSpotter connects and
+   Settings counts the bands against it — but neither has received a band
+   with IonoSpotter yet ([`docs/BOARDS.md`](docs/BOARDS.md)). The board's
+   own receiver on its card is enough to start: Pavel Demin's
+   `sdr_receiver_hpsdr`
+   ([red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)),
+   on the TRX-duo Franco Venturi's port of it; IonoSpotter can install its
+   own agent and bitstream on it later, from the web page. On a 125-14 set
+   both inputs' jumpers to LV and terminate them in 50 Ω: they are 1 MΩ
+   inputs. The 125-14 LL, TI and 4-Input, the 125-10, the 250-12 and the
+   65-16 are not supported (other converters).
 2. **An HF antenna** into its IN1 — a wideband receive antenna is fine — and,
    for two-antenna phasing, a second one into IN2. A low-pass filter
    (≤ 30 MHz) in front of the inputs keeps strong FM and TV signals out.
@@ -154,8 +165,11 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
   8 receivers an IP (4 at 384 kHz), one rate an IP (48, 96, 192 or 384 kHz —
   the width each band covers around its centre); the antenna input is fixed
   by Pavel's start.sh, and with IonoSpotter's agent each receiver picks its own.
-  With IonoSpotter's own bitstream: 24 slots, each band its own input,
-  frequency and rate up to 384 kHz; a phased band takes two.
+  On a 125-14 or a TRX-duo the board's own receiver has 8 receivers on one
+  IP and 192 kHz at most; the 125-14 Z7020 has none of its own.
+  With IonoSpotter's own bitstream: 24 slots (8 on a 125-14 or a TRX-duo),
+  each band its own input, frequency and rate up to 384 kHz; a phased band
+  takes two. The fast receivers (Fast RX) are the 122.88-16's only.
 - **One client at a time.** IonoSpotter takes only an idle Red Pitaya, and
   a busy one only with `--take-over`. If another program (Quisk, CW Skimmer
   Server) takes the radio over, IonoSpotter keeps running, tries again
@@ -439,7 +453,8 @@ Settings and Log stay closed until the password is set once, as above.
   with about a tenth of the waterfall's delay: ~25–35 ms from the antenna to
   the browser's sound against the waterfall's 110–260. 160–6 m, CW, USB,
   LSB, AM, 150 Hz – 3 kHz; a receiver nobody listens to is off on the board;
-  `[fastrx] access` says who may tune one. [`docs/FASTRX.md`](docs/FASTRX.md).
+  `[fastrx] access` says who may tune one. The STEMlab 122.88-16 only: on
+  the Zynq-7010 boards there is no room for it. [`docs/FASTRX.md`](docs/FASTRX.md).
 - **Two antennas, phased:** a band set to *both — combined Φ* (Settings →
   Bands & modes) is received from IN1 and IN2 at once and combined station
   by station. **Auto** (the default) adds the two for the most signal, puts
@@ -509,7 +524,7 @@ the frequencies where RTTY copies a station.
 
 `ionospotter` takes IQ from one **Red Pitaya** — Pavel Demin's
 `sdr_receiver_hpsdr` (HPSDR Protocol 1, up to 8 receivers an IP) or
-IonoSpotter's own bitstream (24 slots, one stream) — one band a receiver,
+IonoSpotter's own bitstream (24 slots, 8 on a Zynq-7010, one stream) — one band a receiver,
 two for a phased band. Every band runs its own pipeline: a channelizer splits
 the band into 125 Hz channels, each channel runs a CW decoder (and, on the
 bands that ask for it, a second pipeline decodes RTTY from the same IQ), and
@@ -686,7 +701,7 @@ ionospotter [--config FILE] [--take-over] [--status-every S]
                  [--fetch-deepcw-model]
                  [--install-service] [--uninstall-service]
                  [--set-password] [--version] [--find-spotters]
-                 [--redpitaya connect|probe|status|install|install-fpga|install-stock|uninstall [HOST]]
+                 [--redpitaya connect|probe|status|install|install-fpga|install-fpga-fast|install-stock|uninstall [--board KEY] [HOST]]
                  [--db-import FILE] [--db-export DAYS] [--db-pack]
 ```
 
@@ -1179,7 +1194,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/banner.img`, `speedtest.json`, `voacap/pred.bin`, `phase-<band>.bin` | The page's picture; the last connection test; the VOACAP prediction; a phased band's history |
-| `~/.local/state/ionospotter/rp/` | The Red Pitaya's SSH key and host keys (managed board) |
+| `~/.local/state/ionospotter/rp/` | The Red Pitaya's SSH key and host keys (managed board), the board last found (`board`) |
 
 ### Environment variables
 
@@ -1346,8 +1361,9 @@ written with the help of Claude Code.
 | [WIFILT](https://github.com/ok1hra/wifilt) RTTY-ICOM modules (`web/rtty/`) | the web page's RTTY palette | Dan OK1HRA | GPL-3.0 |
 | [WIFILT](https://github.com/ok1hra/wifilt) JTTY receive log (`web/jtty/`) | the JTTY palette: messages growing as WSJT-X shows them | Dan OK1HRA (RemoteQTH.com) | GPL-3.0 |
 | [IP-rotator](https://github.com/ok1hra/IP-rotator) map data, DXCC prefix aliases, DX filter (`web/map/`) | the azimuthal map, a call's DXCC, the callsign filter | Dan OK1HRA | the author's own, here GPL-3.0-or-later |
-| [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes) FPGA build (`fpga/`: cores, modules, cfg, scripts; pinned in `fpga/VENDOR.md`) | the base of IonoSpotter's own bitstream; the stock `sdr_receiver_hpsdr_122_88`, built from this tree | Pavel Demin | MIT |
-| IonoSpotter's own bitstream (`fpga/projects/ionospotter_rp_122_88/`, its blocks; `ionospotter_rp_122_88.bit` shipped in the AppImage) | our modification of Pavel Demin's receiver: 24 slots, each its own input, frequency and rate, a DMA ring with a hardware index in every word, ADC peaks and clips (`docs/FPGA.md`) | Dan OK1HRA, on Pavel Demin's cores | GPL-3.0-or-later (his cores in it: MIT) |
+| [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes) FPGA build (`fpga/`: cores, modules, cfg, scripts; pinned in `fpga/VENDOR.md`) | the base of IonoSpotter's own bitstream for every board; the stock `sdr_receiver_hpsdr_122_88`, built from this tree | Pavel Demin | MIT |
+| [fventuri/red-pitaya-notes](https://github.com/fventuri/red-pitaya-notes), branches `TRX-duo` (pinned 85f9a294 = v0.6.5) and `TRX-duo-125M-122M88` (2bc16364 = v0.7.2) — read, nothing copied (`docs/BOARDS.md`, `fpga/VENDOR.md`) | the TRX-duo's stock receiver (the port of Pavel Demin's 125-MHz `sdr_receiver_hpsdr` to the TRX-duo at 16 bits), which IonoSpotter keeps on the board, talks to and watches; how the board and its image are told apart, its reboot guard; the 24/25 and 4/5 fractions of the 125-MHz chain as in Pavel's and his receivers | Franco Venturi K4VZ | MIT |
+| IonoSpotter's own bitstream (`fpga/projects/ionospotter_rp_*`, its blocks, `fpga/boards/`; a `.bit` a board shipped in the AppImage) | our modification of Pavel Demin's receiver: 24 slots on a 122.88-16 or a 125-14 Z7020, 8 on a 125-14 or a TRX-duo, each its own input, frequency and rate, the 125-MHz boards' exact rates by fractional filters (`fpga/projects/ionospotter_rp_122_88/filters/chain125.py`), a DMA ring with a hardware index in every word, ADC peaks and clips (`docs/FPGA.md`) | Dan OK1HRA, on Pavel Demin's cores | GPL-3.0-or-later (his cores in it: MIT) |
 | [Natural Earth](https://www.naturalearthdata.com) 1:50m countries and borders (in `web/map/map50.js`) | the map's land and borders | Natural Earth contributors | public domain |
 | [Roboto Condensed](https://fonts.google.com/specimen/Roboto+Condensed) (`web/fonts/`) | the web page's font | Christian Robertson, Google | Apache-2.0 |
 | [ONNX Runtime](https://onnxruntime.ai) C API header (`vendor/onnxruntime/`); the CPU runtime in the AppImage | DeepCW v1 (loaded with `dlopen`) | Microsoft | MIT |
@@ -1378,7 +1394,14 @@ it is shipped but the `.bit` it makes).
   [supercheckpartial.com](https://www.supercheckpartial.com), fetched and
   kept up to date at run time.
 - **Pavel Demin** wrote [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)
-  (MIT) and its `sdr_receiver_hpsdr`, the receiver IonoSpotter talks to.
+  (MIT) and its `sdr_receiver_hpsdr`, the receiver IonoSpotter talks to on
+  the STEMlab 122.88-16 and the STEMlab 125-14; **Franco Venturi, K4VZ**,
+  ported it to the TRX-duo ([fventuri/red-pitaya-notes](https://github.com/fventuri/red-pitaya-notes/tree/TRX-duo)).
+- **Red Pitaya d.d.** makes the STEMlab boards; the model list of its
+  hardware profiles ([RedPitaya](https://github.com/RedPitaya/RedPitaya),
+  `rp-api/api-hw-profiles`, read, not copied) tells their variants apart.
+  Red Pitaya and STEMlab are its trademarks, named here only to say which
+  board. The TRX-duo is a Red Pitaya-compatible board, not Red Pitaya's.
 - **The [Reverse Beacon Network](https://www.reversebeacon.net)** takes the
   CW and RTTY spots through its RBN Aggregator (the `[rbn]` port), and its
   telnet feed (`telnet.reversebeacon.net`, under `[feed] call`) is what

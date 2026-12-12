@@ -9,6 +9,13 @@ slots.
 
 ## Decisions
 
+- **The STEMlab 122.88-16 only** (2026-12-11, docs/BOARDS.md): the
+  Zynq-7010 boards (the STEMlab 125-14 and the TRX-duo) are full at 8 slots,
+  and the 125-14 Z7020's 24-slot bitstream takes 98 % of the slices and
+  96 % of the BRAM (FPGA.md "The 125-MHz boards"), so no fast variant is
+  built for them. On another board the page hides the Fast receivers tile
+  and Stream's third choice, and `[rp] stream=skrs-fast` with that board
+  named is a config error.
 - **An alternative bitstream, not slots borrowed from the 24** (Dan):
   `ionospotter_rp_122_88_fast` = 16 band slots + 4 fast receivers. The
   24-slot bitstream stays; Settings → Receiver → Stream picks one. Each
