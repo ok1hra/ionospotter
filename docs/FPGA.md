@@ -361,7 +361,22 @@ all four receivers' streams whether anyone listened or not. Since then a
 fast receiver that is off costs nothing there either (FASTRX.md, "Off is
 off").
 
-## Steps
+## Shipping (2026-12-12, docs/BOARDS.md F8)
+
+A bitstream is built by hand and kept in git: `fpga/build.sh NAME --bin`
+writes `fpga/bin/NAME.bit` and `NAME.bit.sha256` (the sum and the bare file
+name). Every file `rp/agent/boards.h` names — a board's bitstream and its
+fast variant, five today (122_88, 122_88_fast, 125_14, 125_14_z20, trx_duo)
+— is copied beside the binaries by meson (`configure_file`; rp_manage looks
+there, then in `../share/ionospotter`) and into the AppImage's
+`usr/share/ionospotter/` by `inside.sh` (`b/ionospotter_rp_*.bit`): about
+11 MB, 4.4 MB of it the three 125-MHz boards'. Gate `rp-bits` holds them
+together: each named file in `fpga/bin`, its sha256, the build's copy byte
+for byte, nothing in `fpga/bin` that no board takes; the AppImage's smoke
+test finds the agent (an ARM ELF) and a bitstream for every board inside.
+A new board = its row in `boards.h`, its project, `--bin`, and its name in
+meson's list and the smoke test's.
+
 
 | | what | done when |
 |---|---|---|

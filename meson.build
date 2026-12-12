@@ -205,6 +205,10 @@ test('rp-agent-skrf', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '-
 # and a 125-14's bitstream, --board, another board's bitstream and a
 # 125-MHz board's stock receiver (watching only)
 test('rp-boards', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '--boards'], timeout : 90)
+# … and the bitstreams this build ships: each board's in fpga/bin, its
+# sha256, the build's copy, the AppImage's glob (docs/BOARDS.md, F8)
+test('rp-bits', find_program('tests/rp-bits.sh'),
+  args : [meson.project_source_root(), meson.project_build_root()], timeout : 30)
 
 # … and the same source for the board: static armhf (Pavel's Alpine is musl,
 # so nothing shared), shipped in the AppImage for rp_manage to install.
