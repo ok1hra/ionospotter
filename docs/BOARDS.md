@@ -1,11 +1,16 @@
 # The boards — STEMlab 122.88-16, STEMlab 125-14 and TRX-duo
 
-IonoSpotter runs one kind of board today, the STEMlab 122.88-16 SDR
-(`docs/REDPITAYA.md`). This file keeps what was established from the sources
-before two more are supported: the **STEMlab 125-14** (Zynq-7010 and
-Zynq-7020) and the **TRX-duo**, a Red Pitaya-compatible board. It holds the
-facts that decide the design (clock, ADC, pins, identity, the stock firmware
-on each), the decisions taken on them and who is to be credited. The plan
+IonoSpotter was built for the STEMlab 122.88-16 SDR (`docs/REDPITAYA.md`)
+and since 2026-12 supports two more: the **STEMlab 125-14** (Zynq-7010 and
+Zynq-7020) and the **TRX-duo**, a Red Pitaya-compatible board — a bitstream
+for each (FPGA.md "The 125-MHz boards"), the agent and the install by
+board (REDPITAYA.md "The boards"), Settings counting the bands against
+the board found (MANUAL.md "The board"). Neither of the two has received a
+band with IonoSpotter yet: the 125-14 is simulation, synthesis and timing
+only, the TRX-duo waits for its live checks. This file keeps what was
+established from the sources: the facts that decide the design (clock,
+ADC, pins, identity, the stock firmware on each), the decisions taken on
+them and who is credited. The plan
 for the work is `~/.claude/plans/vytvor-navrh-implementace-pro-abundant-kazoo-of-49e1f850-62b3-4c74-a7fb-3ae13496ac80.md`
 (Dan, 2026-12-11).
 
@@ -26,8 +31,9 @@ and timing, then a `needs-live-check` issue).
 | Red Pitaya FPGA, board constraints | github.com/RedPitaya/RedPitaya-FPGA `sdc/` | `728a4f37` (2026-07-20) |
 | TRX-duo's published specs | cq.sk/en/trx-duo-sdr-zynq7010; Hackaday 2022-10-09; sdrstore.eu | — |
 
-Nothing of these is copied into the tree yet; a file taken later keeps its
-header and gets its row in `fpga/VENDOR.md` and README's Credits.
+Nothing of these is copied into the tree (the 125-MHz chain's filters are
+designed here, `chain125.py`); a file taken later keeps its header and
+gets its row in `fpga/VENDOR.md` and README's Credits.
 
 ## The boards
 
@@ -233,13 +239,13 @@ S-meter reads 12 dB high on the 122-16. Not changed here: to be checked with
 a generator at a known level; until then the table's `fs_dbm`, and `[rp]
 fs_dbm` sets a station's own (REDPITAYA.md "The config").
 
-## Credits — who is to be named
+## Credits — who is named, and where
 
 | who | for | licence | where it goes |
 |---|---|---|---|
-| **Pavel Demin** | red-pitaya-notes: the cores, `cfg/`, the build, the 125-14's `sdr_receiver_hpsdr` (stock on the 125-14), the basis of all IonoSpotter bitstreams | MIT, "Copyright (c) 2014-2025 Pavel Demin" (`fpga/LICENSE.red-pitaya-notes`) | README Credits (the row exists — add the 125-14), About |
-| **Franco Venturi, K4VZ** (fventuri) | the TRX-duo port of red-pitaya-notes (`TRX-duo`, `TRX-duo-125M-122M88`): the 7z010 build of the HPSDR receiver at 16 bits (stock on the TRX-duo), the TRX-duo device tree (two PHY addresses), the Zynq-id/clock selection of apps, the reboot guard; and, if taken, `dds_phase`, `mixer_ts_bank`, `cic_ts_bank125` | MIT, inherited — the repository's LICENSE names Pavel only, so Franco is named by us explicitly, with the link and the pin | README Credits (new row), About (new entry), `fpga/VENDOR.md` (a second pin), a LICENSE beside anything copied |
-| Red Pitaya d.d. | the boards, the EEPROM `hw_rev` scheme and the model list used to tell the variants apart (`rp-api/api-hw-profiles`, read, not copied) | — | README Credits (a line); "Red Pitaya" and "STEMlab" are their trademarks, named only to say which board |
+| **Pavel Demin** | red-pitaya-notes: the cores, `cfg/`, the build, the 125-14's `sdr_receiver_hpsdr` (stock on the 125-14), the basis of all IonoSpotter bitstreams | MIT, "Copyright (c) 2014-2025 Pavel Demin" (`fpga/LICENSE.red-pitaya-notes`) | README Credits (both tables), About "Receiver" and "IonoSpotter's own bitstream", the project page |
+| **Franco Venturi, K4VZ** (fventuri) | the TRX-duo port of red-pitaya-notes (`TRX-duo`, `TRX-duo-125M-122M88`): the 7z010 build of the HPSDR receiver at 16 bits (stock on the TRX-duo), the TRX-duo device tree (two PHY addresses), the Zynq-id/clock selection of apps, the reboot guard; and, if taken, `dds_phase`, `mixer_ts_bank`, `cic_ts_bank125` | MIT, inherited — the repository's LICENSE names Pavel only, so Franco is named by us explicitly, with the link and the pin | README Credits (a row of its own with both pins, and in Data and services), About "Receiver", the project page; `fpga/VENDOR.md` says nothing of his is copied — a LICENSE beside anything copied later |
+| Red Pitaya d.d. | the boards, the EEPROM `hw_rev` scheme and the model list used to tell the variants apart (`rp-api/api-hw-profiles`, read, not copied) | — | README Credits (Data and services), About "Boards"; "Red Pitaya" and "STEMlab" are their trademarks, named only to say which board |
 | the TRX-duo's designer | the board | — | **not known**: no page names the designer or maker (Hackaday 2022-10-09, cq.sk, sdrstore.eu are resellers or press; a reader's comment calls it "the Chinese designer"). The page says "TRX-duo (Red Pitaya-compatible)", never "Red Pitaya TRX-duo" |
 
 - The callsign K4VZ: swling.com tags Franco Venturi's posts "Franco

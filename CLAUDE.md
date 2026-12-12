@@ -684,6 +684,37 @@ here; what was done and why is in git.
   /etc/sysctl.d; `--install-service` offers it, the page warns locally). Settings → Receiver → Red Pitaya installs it
   (the .bit in `fpga/bin/`, shipped like the agent; `--redpitaya
   install-fpga|install-stock`); Statistics shows the ADC peaks and clips.
+- **The boards** (2026-12-11, Dan; branch `boards`; `docs/BOARDS.md`):
+  besides the STEMlab 122.88-16, the **STEMlab 125-14** (Zynq-7010, and the
+  Z7020) and the **TRX-duo** (Red Pitaya-compatible: Zynq-7010, 16-bit ADC,
+  125 MHz). One table, `rp/agent/boards.h` (`sk_boards[]`, header-only,
+  shared by the agent and the PC; `src/headless/rp_boards.c` its JSON): key,
+  name, Zynq, ADC clock and bits, the stock receiver (122-16 Pavel's two-IP
+  P1 ≤ 384 k; 125-14 and TRX-duo a 125-MHz P1, one IP, 8 receivers,
+  ≤ 192 k — Franco Venturi K4VZ's port on the TRX-duo; the Z7020 none), the
+  bitstream's slots (24 / 8 / 24 / 8), the fast variant (122-16 only),
+  `fs_dbm` (the S-meter's full scale: +10, the TRX-duo −2 — none measured).
+  The board is found from the Zynq's IDCODE + the EEPROM's `hw_rev`
+  (TRX-duo = 7z010 without one; its hostname is no proof), the agent (0.10)
+  says it in the discovery (SKRP 0x24–0x29) and checks the bitstream's
+  board word (sts[8], bit_version 0.8); `[rp] board` (auto | key) names
+  it — named, config.c refuses what the board cannot do
+  (`skim_hd_config_board_misfit`), auto warns; status.json `rp_board`
+  (from agent > config > probe > last, `<state>/rp/board`) + top-level
+  `fs_dbm`. On a 125-MHz board's own receiver the agent only watches
+  (monitor mode, start.sh.stock); fventuri's `/tmp/needs-reboot` blocks an
+  install, never a remote reboot. The 125-MHz chain makes exact 768 kHz
+  in the FPGA (CIC ÷5, ÷25, FIR 24/25, 4/5; `filters/chain125.py`, gate
+  `fpga-chain125`); the 14-bit ADC is shifted to the 16-bit scale
+  (`skr_align`). The page: Settings → Receiver → Board, slots/IPs/Stream/
+  rate by the board (`boardNow`, `slotsMax`, `twoIps`, `stockName` in
+  app.js), the S-meter = dBFS + `status.fs_dbm`. NOTHING of it has run on a
+  125-14 or a TRX-duo yet: the TRX-duo's live checks (orientation, rates,
+  level, coherence, the first bitstream switch with someone at the board)
+  wait for Dan's go; the 125-14 → a `needs-live-check` issue. Credits:
+  Pavel Demin, Franco Venturi K4VZ (his email never published), Red Pitaya
+  d.d. (trademarks nominative only); the TRX-duo's maker is not known —
+  always "TRX-duo (Red Pitaya-compatible)", never "Red Pitaya TRX-duo".
 - **The band × mode matrix** (2026-11-27 at Dan's request; Settings →
   Bands & modes → Modes and schedules, `drawMatrix` in app.js; since v0.11.2
   under a digital mode's tick stands how deep it decodes — FT8/FT4 Fast /
@@ -1596,7 +1627,7 @@ in every clone and worktree (hra2 too) show what is still only local.
   files are not rendered there; the manual is linked on GitHub). Six key
   features each with a screenshot (own receiver not a cloud, two antenna
   inputs, Auto phasing, neural decoders vs CW Skimmer, the web receiver, the
-  own bitstream — "up to 24 slots"), then release / manual / live station
+  own bitstream — "up to 24 slots", a bitstream for each board), then release / manual / live station
   (https://ionospotter.remoteqth.com); credits, NEVER the author (Dan's
   word). Dark, the app's green, Roboto Condensed. Screenshots for it come
   from Dan's `~/ionospotter/` (hra3) — crop the browser's bar and any
