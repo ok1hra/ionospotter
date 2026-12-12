@@ -17,7 +17,7 @@
 // averaging); IonoTTY's A (ML) and B (ATC + Bayes), OK2ZAW's
 // (ionotty/rtty-dec.js). The merge (rtty-merge.js, 2026-12-11, Dan) picks
 // from them for the operator, and the tape (rtty-tape.js) shows each
-// decoder's line with its share and the merged line under them. AUTOTUNE
+// decoder's column with its share and the merge (Σ) under them. AUTOTUNE
 // and AFC keep the pair on the markers, which DeepRTTY needs; REV is its
 // polarity.
 //
@@ -38,7 +38,8 @@ const RttyPal = (() => {
   const MIN_W = 360, MIN_H = 260;
   // its size when it opens (Dan, 2026-12-06: half the waterfall was too much):
   // the head, the scope and a few lines of text — bigger only by the hand
-  const FIT_W = 420, FIT_H = 300, FIT_H_LINES = 380;   // taller with each decoder's line (DEC)
+  const FIT_W = 420, FIT_H = 300;
+  const FIT_W_LINES = 640, FIT_H_LINES = 420;          // the decoders' columns over Σ (DEC): wider, taller
   let setW = 0, setH = 0;                               // the size place() gave it
   const mem = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* private */ } };
@@ -350,7 +351,7 @@ const RttyPal = (() => {
     const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
     if (w && w.leftHalf) w.leftHalf();
     if (!r || !el) return;
-    const pw = mem.hand ? mem.w : Math.min(FIT_W, Math.max(MIN_W, r.w));
+    const pw = mem.hand ? mem.w : Math.min(mem.lines === false ? FIT_W : FIT_W_LINES, Math.max(MIN_W, r.w));
     const ph = mem.hand ? mem.h : Math.min(mem.lines === false ? FIT_H : FIT_H_LINES, Math.max(MIN_H, r.h));
     Object.assign(mem, { x: r.x + Math.max(MIN_W, r.w) - pw, y: r.y, w: pw, h: ph });
     place();
@@ -386,7 +387,7 @@ const RttyPal = (() => {
         <span class="rp-zoom" role="group" aria-label="zoom" title="zoom the audio scope around the tone">
           <button type="button" data-zoom="100" class="on">100%</button><button type="button" data-zoom="200">200%</button></span>
         <button type="button" class="rp-pill rp-rev" aria-pressed="false" title="REV: mark and space swapped (this palette, until it closes)">REV</button>
-        <button type="button" class="rp-pill rp-lines" aria-pressed="true" title="each decoder's own line above the merge, with its share (kept in this browser). Off: the merged line alone">DEC</button>
+        <button type="button" class="rp-pill rp-lines" aria-pressed="true" title="each decoder's own column above the merge, with its share (kept in this browser). Off: the merge alone">DEC</button>
         <button type="button" class="rp-pill rp-clean" aria-pressed="false" title="CLEAN: the merged text alone as running text, the calls set apart (kept in this browser). Off: the time-aligned tape">CLEAN</button>
         <button type="button" class="rp-pill rp-auto">AUTOTUNE</button>
         <span class="rp-state"></span>

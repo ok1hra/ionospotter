@@ -1,23 +1,26 @@
-// rtty-tape.js — the RTTY palette's tape: each decoder's text on a line of
-// its own and under them the merge (rtty-merge.js), all on one time grid, so
-// a character every decoder read stands in one column (Dan, 2026-12-11:
+// rtty-tape.js — the RTTY palette's tape: each decoder's text in a column
+// of its own and under them the merge (rtty-merge.js), all on one time grid,
+// so a character every decoder read stands at one height (Dan, 2026-12-11:
 // "automatický merge pod dva RTTY dekodéry … zvýraznění a oddělení značek …
 // v jednotlivých dekodérech přidat za každý řádek %").
 //
-//  - a block is one stretch of the air as wide as the palette: a line a
-//    decoder in use (its letter at the left, dim; a character the merge did
-//    not take on an amber ground), then the merged line (bright). A slot is
-//    one character on the air; a pause of up to three characters stays as
-//    blanks, a longer one starts a new block under a rule.
-//  - each decoder's line ends with its share of the block: the merged
-//    characters it had the same (rtty-merge.js share()); the head keeps the
-//    whole count since tuning — that share and how many it alone had.
-//  - the merged line: what is not final yet (a slower decoder may still
-//    change it) grey; a call in a box — bold in the call colour when the
-//    spotter has it on the band (spotcalls.js), a known call glued to the
-//    words around it boxed on its own; a call taken whole from one decoder
-//    marked with that decoder's letter in its tip.
-//  - CLEAN: the merged text alone, running, calls with a space either side.
+//  - the decoders in use stand side by side, a column each (Dan, 2026-12-12:
+//    "4 dekodéry jako 4 sloupce a pod nimi sum jako okénko přes všechny
+//    čtyři"): its letter, name and share since tuning over it, its text
+//    dim, a character the merge did not take on an amber ground. A row is
+//    one stretch of the air as wide as a column, the same in every column,
+//    so a character every decoder read stands at the same height in each;
+//    a pause of up to three characters stays as blanks, a longer one starts
+//    a new row under a rule. A row's share (the merged characters the
+//    decoder had the same, rtty-merge.js share()) is in its tip.
+//  - under the columns, as wide as all of them, the window Σ: the merged
+//    text (bright), a line a stretch of the air as wide as the window. What
+//    is not final yet (a slower decoder may still change it) grey; a call in
+//    a box — bold in the call colour when the spotter has it on the band
+//    (spotcalls.js), a known call glued to the words around it boxed on its
+//    own; a call taken whole from one decoder marked with that decoder's
+//    letter in its tip. DEC off or one decoder: Σ alone.
+//  - CLEAN: Σ as running text, calls with a space either side.
 //
 // Plain DOM, no library. The palette (rtty-palette.js) owns the decoders and
 // the merge; this only draws.
@@ -31,6 +34,7 @@ const RttyTape = (() => {
   const PAUSE = 12;                  // characters of silence that start a new block (~2 s)
   const MAX_SKIP = 3;                // a shorter pause is kept as blanks, up to this many
   const LETTER = { D: 'D', W: 'C', A: 'A', B: 'B' };
+  const GAP_PX = 8;                  // between two decoders' columns (app.css .rt-row gap)
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   // o.el: the scrolling box; o.merge: RttyMerge; o.name(k): a decoder's name;
@@ -42,17 +46,20 @@ const RttyTape = (() => {
     let clean = false, lines = true;
     el.classList.add('rt-tape');
     el.innerHTML = '<div class="rt-head"></div><div class="rt-empty">Waiting for signal…</div>' +
+                   '<div class="rt-cols" hidden></div>' +
+                   '<div class="rt-sumh" hidden title="the merge: what the decoders agree on, weighed by how sure each one was">Σ merge</div>' +
                    '<div class="rt-body"></div><span class="rt-probe" aria-hidden="true">0000000000</span>';
     const head = el.querySelector('.rt-head'), body = el.querySelector('.rt-body');
+    const cols = el.querySelector('.rt-cols'), sumHead = el.querySelector('.rt-sumh');
     const empty = el.querySelector('.rt-empty'), probe = el.querySelector('.rt-probe');
-    let rows = [];                   // { sig, el }
-    let width = 0, headSig = '';
+    let rows = [], crows = [];       // { sig, el }: Σ's lines, the columns' rows
+    let width = 0, colW = 0, colKeys = '', headSig = '', wasSplit = false;
 
+    // Σ's characters a line
     function columns() {
       const ch = probe.getBoundingClientRect().width / 10;
       const w = body.clientWidth || el.clientWidth;
-      // the line's letter (2 characters) and its share (5) beside the text
-      return ch > 0 && w > 0 ? Math.max(12, Math.floor(w / ch) - 7) : 40;
+      return ch > 0 && w > 0 ? Math.max(12, Math.floor(w / ch) - 1) : 40;
     }
 
     // the slots into blocks: { from, to, cells: [slot index | -1], rule }
@@ -146,68 +153,109 @@ const RttyTape = (() => {
       return h;
     }
 
-    function render() {
-      const s = merge.slots(), act = merge.active();
-      empty.hidden = s.length > 0;
-      renderHead(act);
-      if (clean) { renderClean(s); return; }
-      const W = columns();
-      if (W !== width) { width = W; body.textContent = ''; rows = []; }
+    // the decoders' columns: a row of every column is the same stretch of
+    // the air (layout() at one column's width), so a character every decoder
+    // read stands at the same height in each; a row's share in its tip
+    function colWidth(n) {
+      const ch = probe.getBoundingClientRect().width / 10;
+      const w = cols.clientWidth || el.clientWidth;
+      const per = (w - (n - 1) * GAP_PX) / n - 6;       // the column's left rule and padding
+      return ch > 0 && per > 0 ? Math.max(6, Math.floor(per / ch)) : 12;
+    }
+    function renderCols(s, show) {
+      const W = colWidth(show.length);
+      if (W !== colW || show.join('') !== colKeys) { colW = W; colKeys = show.join(''); cols.textContent = ''; crows = []; }
+      cols.style.setProperty('--rt-n', show.length);
       const blocks = layout(W);
-      const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-      const show = lines && act.length > 1 ? act : [];
+      const atEnd = cols.scrollHeight - cols.scrollTop - cols.clientHeight < 30;
       for (let r = 0; r < blocks.length; r++) {
         const b = blocks[r];
-        let sig = `${b.rule ? 1 : 0}|${show.join('')}|`;
+        let sig = `${b.rule ? 1 : 0}|`;
+        for (let c = 0; c < W; c++) {
+          const i = b.cells[c];
+          if (i < 0) { sig += '.'; continue; }
+          sig += s[i].out || '_';
+          for (const k of show) sig += s[i].by[k] ? s[i].by[k].ch : '_';
+        }
+        const shares = show.map((k) => merge.share(k, b.from, b.to));
+        for (const sh of shares) sig += `|${sh.agree}/${sh.total}/${sh.wait ? 1 : 0}`;
+        if (crows[r] && crows[r].sig === sig) continue;
+        let h = '';
+        show.forEach((k, n) => {
+          const sh = shares[n];
+          const tip = sh.total ? `${Math.round(100 * sh.agree / sh.total)} % — ${sh.agree} of the ${sh.total} merged characters of this row read the same` +
+                                 (sh.wait ? `; ${sh.wait} not reached yet` : '') : 'not reached this row yet';
+          h += `<span class="rt-c rt-${k}" title="${esc(name(k))}: ${tip}">${lineHtml(b.cells, s, k, W)}</span>`;
+        });
+        let row = crows[r];
+        if (!row) { row = { el: document.createElement('div') }; crows[r] = row; cols.appendChild(row.el); }
+        row.sig = sig;
+        row.el.className = `rt-row${b.rule ? ' rt-rule' : ''}`;
+        row.el.innerHTML = h;
+      }
+      while (crows.length > blocks.length) crows.pop().el.remove();
+      if (atEnd) cols.scrollTop = cols.scrollHeight;
+    }
+
+    // Σ: the merged line alone, a line a stretch of the air as wide as the window
+    function renderSum(s) {
+      if (clean) { renderClean(s); return; }
+      const W = columns();
+      if (W !== width || body.dataset.clean === '1') { width = W; body.textContent = ''; rows = []; delete body.dataset.clean; }
+      const blocks = layout(W);
+      const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 30;
+      for (let r = 0; r < blocks.length; r++) {
+        const b = blocks[r];
+        let sig = `${b.rule ? 1 : 0}|`;
         for (let c = 0; c < W; c++) {
           const i = b.cells[c];
           if (i < 0) { sig += '.'; continue; }
           const x = s[i];
           sig += `${x.out || '_'}${x.final ? 1 : 0}${x.why}`;
-          for (const k of show) sig += x.by[k] ? x.by[k].ch : '_';
         }
-        const shares = show.map((k) => merge.share(k, b.from, b.to));
-        for (const sh of shares) sig += `|${sh.agree}/${sh.total}/${sh.wait ? 1 : 0}`;
         if (rows[r] && rows[r].sig === sig) continue;
-        let h = '';
-        show.forEach((k, n) => {
-          const sh = shares[n];
-          const pct = sh.total ? `${Math.round(100 * sh.agree / sh.total)}%` : sh.wait ? '…' : '';
-          const tip = sh.total ? `${sh.agree} of the ${sh.total} merged characters of this line read the same` +
-                                 (sh.wait ? `; ${sh.wait} not reached yet` : '') : 'not reached this line yet';
-          h += `<div class="rt-line rt-${k}"><b title="${esc(name(k))}">${LETTER[k]}</b><span class="rt-t">${lineHtml(b.cells, s, k, W)}</span>` +
-               `<i title="${esc(name(k))}: ${tip}">${pct}</i></div>`;
-        });
-        h += `<div class="rt-line rt-m"><b title="the merge: what the decoders agree on, weighed by how sure each one was">${show.length ? 'Σ' : ''}</b>` +
-             `<span class="rt-t">${mergedHtml(b.cells, s, W)}</span><i></i></div>`;
         let row = rows[r];
-        if (!row) {
-          row = { el: document.createElement('div') };
-          rows[r] = row;
-          body.appendChild(row.el);
-        }
+        if (!row) { row = { el: document.createElement('div') }; rows[r] = row; body.appendChild(row.el); }
         row.sig = sig;
-        row.el.className = `rt-block${b.rule ? ' rt-rule' : ''}`;
-        row.el.innerHTML = h;
+        row.el.className = `rt-sline${b.rule ? ' rt-rule' : ''}`;
+        row.el.innerHTML = mergedHtml(b.cells, s, W);
       }
       while (rows.length > blocks.length) rows.pop().el.remove();
-      if (atEnd) el.scrollTop = el.scrollHeight;
+      if (atEnd) body.scrollTop = body.scrollHeight;
     }
 
-    function renderHead(act) {
+    function render() {
+      const s = merge.slots(), act = merge.active();
+      const show = lines && act.length > 1 ? act : [];
+      const split = show.length > 0;
+      if (split !== wasSplit) { wasSplit = split; el.classList.toggle('rt-split', split); cols.hidden = !split; sumHead.hidden = !split; }
+      empty.hidden = s.length > 0;
+      renderHead(act, show);
+      if (split) renderCols(s, show);
+      renderSum(s);
+    }
+
+    // over the columns: each decoder's name, its share since tuning and how
+    // many characters it alone gave; without the columns the same in a row
+    function renderHead(act, show) {
       const st = merge.stats();
       const parts = act.length > 1 ? act.map((k) => {
         const x = st[k], pct = x.total ? `${Math.round(100 * x.agree / x.total)} %` : '–';
         return `<span class="rt-h rt-${k}" title="${esc(name(k))}: since tuning it read ${x.agree} of the ${x.total} merged characters the same; ${x.only} of them it alone had">` +
                `<b>${LETTER[k]}</b> ${esc(name(k).replace(/^[A-Z] · /, ''))} ${pct}<small>· ${x.only}</small></span>`;
       }) : [`<span class="rt-h">${esc(act.length ? name(act[0]) : '')}</span>`];
-      const sig = parts.join('');
-      if (sig !== headSig) { headSig = sig; head.innerHTML = sig; }
+      const sig = `${show.length}|${parts.join('')}`;
+      if (sig !== headSig) {
+        headSig = sig;
+        head.classList.toggle('rt-hcols', show.length > 0);
+        head.style.setProperty('--rt-n', show.length || 1);
+        head.innerHTML = parts.join('');
+      }
     }
 
     // CLEAN: the merged text alone, running; a call with a space either side
     function renderClean(s) {
-      const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 30;
       let h = '', w = [], prevT = null;
       const flush = () => {
         if (!w.length) return;
@@ -230,18 +278,20 @@ const RttyTape = (() => {
       h = h.replace(/ {2,}/g, ' ');
       if (rows.length || body.dataset.clean !== '1') { body.textContent = ''; rows = []; width = 0; body.dataset.clean = '1'; }
       if (body.innerHTML !== h) body.innerHTML = h;
-      if (atEnd) el.scrollTop = el.scrollHeight;
+      if (atEnd) body.scrollTop = body.scrollHeight;
     }
 
+    const reset = () => { body.textContent = ''; rows = []; width = 0; delete body.dataset.clean;
+                          cols.textContent = ''; crows = []; colW = 0; };
     return {
       render,
       setClean(v) {
         clean = !!v;
         el.classList.toggle('rt-clean', clean);
-        body.textContent = ''; rows = []; width = 0; delete body.dataset.clean;
+        reset();
       },
-      setLines(v) { lines = !!v; body.textContent = ''; rows = []; width = 0; },
-      clear() { body.textContent = ''; rows = []; width = 0; headSig = ''; },
+      setLines(v) { lines = !!v; reset(); },
+      clear() { reset(); headSig = ''; },
     };
   }
 

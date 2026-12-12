@@ -627,11 +627,14 @@ here; what was done and why is in git.
   0.35), a known call (SkCalls, or the merged text twice) taken whole
   from one decoder, final once the slowest decoder passed (each one's
   measured lag, 60 s window; DeepRTTY's floor from its compute time,
-  `setLag`); `web/rtty-tape.js` (`RttyTape`) — a block a stretch of air,
-  a line a decoder with its share (% of the merged characters it had the
-  same; "…" not reached yet), amber where not taken, Σ the merge
-  (provisional grey, calls boxed), head Σ since tuning + "· only"; DEC
-  hides the decoders' lines, CLEAN = running text. WIFILT's rtty-rxlog.js
+  `setLag`); `web/rtty-tape.js` (`RttyTape`) — since 2026-12-12 (Dan:
+  "4 dekodéry jako 4 sloupce a pod nimi sum jako okénko přes všechny
+  čtyři") a column a decoder (rows time-aligned across the columns:
+  `layout()` at one column's width; a row's share in its tip, the
+  column's head its share since tuning + "· only"), amber where not
+  taken, and under them the window Σ as wide as all (provisional grey,
+  calls boxed); the palette opens 640 × 420 with DEC; DEC off = Σ alone,
+  CLEAN = Σ as running text. WIFILT's rtty-rxlog.js
   left. Measured on synthetic RTTY (42 runs, AWGN, flat and selective
   fading; `tests/rtty-synth.js`, `tests/rtty-merge-run.js`): merged
   CER 18.2 % = DeepRTTY 18.2 % (classic 46.5, A 48.6, B 48.8; without
