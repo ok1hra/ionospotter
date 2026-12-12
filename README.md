@@ -1148,6 +1148,7 @@ The command line wins over the config. The log and `/status.json`
 | Binary | What |
 | --- | --- |
 | `ionospotter-hpsdr-probe` | Live check of a receiver: discovery, packet loss, effective rate, the strongest peaks at absolute frequencies, optional IQ dump |
+| `tools/board-facts.sh HOST DIR` | What a Red Pitaya (or a compatible board) is, read over ssh with nothing written: the Zynq's id, the EEPROM, the image and its apps, the watchdog, the XADC — [`docs/BOARDS.md`](docs/BOARDS.md) |
 | `ionospotter-replay` | Decode a recorded `.cf32` offline through the whole pipeline, with the feed traced |
 | `ionospotter-tap-replay` | Replay a decode tap through the feed policy and the learned gate |
 | `ionospotter-cw-bench` | CW decoder bench on synthetic keying |

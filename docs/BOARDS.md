@@ -257,10 +257,71 @@ fs_dbm` sets a station's own (REDPITAYA.md "The config").
 - fventuri's commits carry `Co-Authored-By: Claude Opus 4.8`; that changes
   nothing in who is credited.
 
-## Open — on the TRX-duo itself (F0, point 2; with Dan's go)
+## Live checks (F9) — the TRX-duo, with Dan's go
 
-Read-only over ssh: the EEPROM's 8 kB (is there a `hw_rev`?), the Zynq id,
-hostname, the image's version and `apps/`, `start.sh`, `/dev/watchdog`
-(cadence_wdt, `nowayout`), the XADC, `/tmp/needs-reboot`, which PHY answers,
-the kernel. Then, with a generator or a known carrier: the stock receiver's
-orientation, its rates and its level (0.5 Vpp?), the two inputs' coherence.
+Done without a board (2026-12-12): every gate (`meson test`), the five
+testbenches (`fpga/sim/run.sh skr_pack_tb | skr_fast_tb | skr_dds_tb |
+skr_adc_tb`, `skr_fast_tb` with `VEC=2604`), `chain125.py --check`, the agent
+0.10 and `skrf` built for ARM (`rp/build-arm.sh`: no warning). Not done: the
+ARM agent run (no qemu on hra3) — its first run is on the board. What follows
+needs the board, each step its own go; never a remote reboot; the first
+switch of bitstreams with someone at the board.
+
+**Before the board goes on the LAN**: hra3's live service must name its own
+board's address in `[radio] host`, not `auto`. The TRX-duo's stock discovery
+answer is byte for byte a 122.88-16's (above): a live service restarting on
+`auto` (the 03 UTC update) could take the TRX-duo instead of its own board.
+
+1. **What the board is** — reads only, nothing written:
+   `tools/board-facts.sh <IP> ~/trx-duo-facts` (the root password typed into
+   ssh, the host key kept in that directory). Expected: Zynq id 2 (xc7z010),
+   no Red Pitaya `hw_rev` (the raw EEPROM in `eeprom-1.bin`), hostname
+   `trx-duo`, an app `sdr_receiver_hpsdr_trx_duo` or `_125M`, no
+   `/tmp/needs-reboot`, `cadence_wdt` (is it `nowayout`?), one XADC. A
+   different answer → `sk_board_detect` (rp/agent/boards.h) and this file
+   first.
+2. **Its own receiver, from the PC** (nothing on the board changes; the
+   stock server streams to whoever asks — no other client then):
+   - orientation: `ionospotter-hpsdr-probe <IP> 192 9996000 20` then
+     `… 192 10001000 20` — RWM's carrier (4996 / 9996 / 14996 kHz) at the same
+     absolute frequency both times = the ingest's conjugate is right for this
+     firmware; moved by twice the step = mirrored (then `IQ_CONJ` by firmware,
+     `hpsdr_p1.c`, before anything else). Its error after the ppm, ±0.25 Hz.
+     (The probe's dump is in TRUE orientation: read it with the probe's own
+     peaks, not `rp/spike/analyze.py`, which conjugates once more.)
+   - rates: 48 / 96 / 192 — the probe's effective rate = nominal; 384 is
+     never asked on this board (the stock server ignores rate code 3).
+   - level: the probe's noise floor in dBFS on the same antenna as the
+     122.88-16's (REDPITAYA.md), for the S-meter's −2 dBm.
+3. **IonoSpotter on it** — a test instance on the PC, never the live one's
+   files: its own config and `XDG_*` directories, other web/telnet ports,
+   `[hub] enabled=false`, `[update] mode=off`, `host=<IP>` (Dan's OK: a
+   second IonoSpotter beside the live service). Settings → Receiver:
+   - Board says *auto — found: TRX-duo*; Statistics' board tile from the
+     probe, then from the agent (status.json `rp_board.from`).
+   - Stream = the board's own receiver, **Install**: the agent beside it
+     (`start.sh.stock` kept), the receiver streams as before, the agent
+     only watches — `ctl status` board `trx-duo`, the watchdog armed after
+     120 s, the XADC in Statistics.
+   - Stream = IonoSpotter's own bitstream, **Install**, someone at the board
+     (the first PL reload after fventuri's ACP design, above): `rp_board`
+     from the agent, `adc_khz` 125000, 8 slots at mixed rates, 48 000 ticks
+     a second, no FIFO overflow in 10 min; orientation again on RWM.
+   - With the agent stopped, on the board: `skrf info` (board 4, 16 bits,
+     125000 kHz), `skrf run 10 /tmp/t 9996000:96:1 9996000:96:1` — the two
+     slots' files byte for byte equal; `skrf run 30 /tmp/c 7030000:96:1
+     7030000:96:2` with one signal split into both inputs →
+     `rp/spike/analyze.py pair` constant phase (coherent: phasing works).
+     `skrf` is built by `rp/build-arm.sh rp/spike/skrf.c skrf`.
+   - the S-meter: a generator at a known level → `[rp] fs_dbm` measured
+     (the table's −2 is the seller's).
+   - an hour with all 8 slots: the FPGA's temperature (XADC) against the
+     thermal guard's 82 °C.
+4. **Uninstall**: `start.sh.stock` back, the board's receiver streams as
+   before; then the power cycled at the board, never from here.
+5. **The new-user install** (REDPITAYA.md, memory "RP fresh-install check"):
+   the board as new, the password once, install, power cycle, host key kept.
+
+The 125-14 (both variants) has no board here: simulation, synthesis and
+timing only, and a `needs-live-check` + `at-the-radio` issue for whoever
+has one.
