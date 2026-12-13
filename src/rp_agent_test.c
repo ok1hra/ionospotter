@@ -611,6 +611,17 @@ static int run_boards(void) {
   CHECK(!raw_discovery(ADDR_A, TRUE, d) && strstr(st, "\"mode\":\"monitor\""), "--fpga none: watching only");
   g_free(st);
   agent_stop(p);
+  /* a real board (no --sim): it looks for the board itself — 0.10's first
+   * run on the TRX-duo (2026-12-13) said "sim" and the 122.88-16 */
+  const char *none_real[] = { "--fpga", "none", NULL };
+  p = agent_start(dir, none_real);
+  st = ctl("status");
+  CHECK(st && strstr(st, "\"mode\":\"monitor\"") && !strstr(st, "\"source\":\"sim\"") &&
+            !strstr(st, "\"fpga_c\":-273"),
+        "--fpga none on a board: found, not simulated; no −273 °C");
+  if (st && strstr(st, "\"source\":\"sim\"")) { printf("     %s\n", st); }
+  g_free(st);
+  agent_stop(p);
 
   printf("the 122.88-16 as before:\n");
   const char *def[] = { "--sim-skrf", NULL };

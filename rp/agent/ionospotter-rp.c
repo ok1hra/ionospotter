@@ -221,7 +221,7 @@ static void board_find(void) {
     const SkBoard *b = sk_board_by_key(brd.opt);
     brd.id = b ? b->id : SK_BOARD_UNKNOWN;
     brd.why = "given";
-  } else if (hw.sim || fpga_opt >= 3) {
+  } else if (hw.sim || fpga_opt == 3 || fpga_opt == 4) {      /* --sim-skrf[-fast]; 5 (none) is a real board */
     const SkBoard *b = sk_board_by_key(brd.sim ? brd.sim : "122-16");
     brd.id = b ? b->id : SK_BOARD_122_16;
     brd.zynq = sk_board(brd.id)->zynq;
@@ -2371,7 +2371,10 @@ static double fpga_temp(void) {
   const double off = read_num(p, NAN);
   snprintf(p, sizeof(p), "%sscale", d);
   const double sc = read_num(p, NAN);
-  return isnan(raw) || isnan(off) || isnan(sc) ? NAN : (raw + off) * sc / 1000.0;
+  /* a code of 0 is no reading: Dan's TRX-duo (2026-12-13) answers 0 on every
+   * XADC channel, the supplies too — −273 °C would reach the page and the
+   * thermal guard */
+  return isnan(raw) || isnan(off) || isnan(sc) || raw <= 0 ? NAN : (raw + off) * sc / 1000.0;
 }
 
 /* hw_rev=… from the board's EEPROM (the factory environment at 0x1800). */
