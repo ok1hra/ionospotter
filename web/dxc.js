@@ -237,12 +237,13 @@ const Dxc = (() => {
   const placeCache = new Map();
   function placed(s) {
     if (s.where !== undefined) return s;
-    let p = placeCache.get(s.call);
+    const key = `${s.call}|${SkMap.gridOf(s) || ''}`;     // a JS8 station's own locator places it
+    let p = placeCache.get(key);
     if (!p) {
-      const where = SkMap.locate(s.call), g = where ? SkMap.geo(SkMap.center(), where.lat, where.lon) : null;
+      const where = SkMap.place(s), g = where ? SkMap.geo(SkMap.center(), where.lat, where.lon) : null;
       p = { where, km: g ? g.km : null, az: g ? g.az : null };
       if (placeCache.size > 5000) placeCache.clear();
-      placeCache.set(s.call, p);
+      placeCache.set(key, p);
     }
     return { ...s, ...p };
   }
@@ -442,7 +443,8 @@ const Dxc = (() => {
       case 'speed': return `<td class="c-speed">${s.speed || ''}</td>`;
       case 'mode': return `<td class="c-mode${s.mode && s.mode !== 'CW' ? ` mc mc-${esc(s.mode.toLowerCase())}` : ''}">${esc(s.mode)}${s.nocq ? '<small class="nocq" title="heard, not calling CQ (a caller, or a station in a QSO) — shown here and kept in the archive, never sent to the telnet feed, the RBN or PSK Reporter">·DE</small>' : s.de ? '<small class="nocq" title="the sender is not calling CQ (it answers, or sends in a QSO) — on the telnet feed as a DE spot">·DE</small>' : ''}</td>`;
       case 'band': return `<td class="c-band">${esc(s.band)}</td>`;
-      case 'country': return `<td class="c-country">${s.where ? esc(s.where.name) : ''}</td>`;
+      case 'country': return `<td class="c-country">${s.where ? esc(s.where.name) : ''}${s.where && s.where.grid
+        ? ` <span class="mut" title="its own locator, from its message: the map and the distance use it">${esc(s.where.grid)}</span>` : ''}</td>`;
       case 'src': return `<td class="c-src">${s.src ? esc(s.src) : '—'}${SRV && s.n > 1
         ? ` <button type="button" class="dxc-more" title="${esc(`${s.n} stations heard ${s.call} here: ${(s.reporters || []).map((r) => r.src).join(', ')} — click: each one's time, frequency, SNR`)}">+${s.n - 1}</button>` : ''}</td>`;
       default: return '<td></td>';
@@ -613,7 +615,7 @@ const Dxc = (() => {
     workers = new Set(workerNames || []);
     const c = SkMap.center();
     rows = spots.map((s) => {
-      const where = SkMap.locate(s.call), g = where ? SkMap.geo(c, where.lat, where.lon) : null;
+      const where = SkMap.place(s), g = where ? SkMap.geo(c, where.lat, where.lon) : null;
       return { ...s, where, km: g ? g.km : null, az: g ? g.az : null };
     });
     watchNew(rows);

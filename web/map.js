@@ -71,6 +71,22 @@ const SkMap = (() => {
     }
     return null;
   }
+  // A JS8 station's own locator, when its message names one — "@HB EM24", "CQ CQ
+  // EM24", "GRID EM24AB" (the frame's sender is the spot's call): the map puts it
+  // there and the distance is counted to it, not to its DXCC's middle (Dan,
+  // 2026-12-13). The DXCC stays its country (name, prefix: the Country column,
+  // its filter, VOACAP).
+  const GRID_RE = /(?:^|[\s,])([A-R]{2}[0-9]{2}(?:[A-X]{2})?)(?=[\s,]|$)/;
+  function gridOf(s) {
+    if (!s || s.mode !== 'JS8' || !s.msg) return null;
+    const m = String(s.msg).toUpperCase().match(GRID_RE);
+    return m && m[1] !== 'RR73' ? m[1] : null;
+  }
+  function place(s) {
+    const d = locate(s.call), g = gridOf(s), ll = g && locToLL(g);
+    if (!ll) return d;
+    return { lat: ll.lat, lon: ll.lon, name: d ? d.name : g, prefix: d ? d.prefix : '', grid: g };
+  }
   // the sun: subsolar point and altitude (IP-rotator's formulae)
   function subsolar(t) {
     const jd = t / 86400 + 2440587.5, n = jd - 2451545;
@@ -746,12 +762,12 @@ const SkMap = (() => {
       home = station.locator || ''; homeLL = station.centre || null;
       homeCall = station.call || ''; visitorCall = station.visitor || '';
     }
-    spots = list.map((s) => ({ ...s, where: s.where !== undefined ? s.where : locate(s.call) }));
+    spots = list.map((s) => ({ ...s, where: s.where !== undefined ? s.where : place(s) }));
     draw();
   }
 
   // site: where the station is for a locator and a call, as the map's centre
   // (Statistics shades the night there); subsolar, sunAlt: the sun, for it
-  return { mount, update, redraw: () => draw(), locate, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
+  return { mount, update, redraw: () => draw(), locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
            site: (loc, call) => centerFor(loc, call).ll, subsolar, sunAlt };
 })();
