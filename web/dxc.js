@@ -237,7 +237,7 @@ const Dxc = (() => {
   const placeCache = new Map();
   function placed(s) {
     if (s.where !== undefined) return s;
-    const key = `${s.call}|${SkMap.gridOf(s) || ''}`;     // a JS8 station's own locator places it
+    const key = `${s.call}|${SkMap.gridOf(s) || ''}`;     // a JS8 / FT8 / FT4 station's own locator places it
     let p = placeCache.get(key);
     if (!p) {
       const where = SkMap.place(s), g = where ? SkMap.geo(SkMap.center(), where.lat, where.lon) : null;

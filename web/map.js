@@ -71,16 +71,19 @@ const SkMap = (() => {
     }
     return null;
   }
-  // A JS8 station's own locator, when its message names one — "@HB EM24", "CQ CQ
-  // EM24", "GRID EM24AB" (the frame's sender is the spot's call): the map puts it
+  // A station's own locator, when its message names one — JS8 "@HB EM24", "CQ CQ
+  // EM24", "GRID EM24AB" (the frame's sender is the spot's call); FT8 / FT4 "CQ
+  // F4HDR JO10", "K8Y K1INE EL88", "… R EN37" (the spot's call is the sender, its
+  // locator the message's last word; RR73 and reports are none): the map puts it
   // there and the distance is counted to it, not to its DXCC's middle (Dan,
-  // 2026-12-13). The DXCC stays its country (name, prefix: the Country column,
-  // its filter, VOACAP).
+  // 2026-12-13: JS8, then FT8). The DXCC stays its country (name, prefix: the
+  // Country column, its filter, VOACAP).
+  const GRID_MODES = new Set(['JS8', 'FT8', 'FT4']);
   const GRID_RE = /(?:^|[\s,])([A-R]{2}[0-9]{2}(?:[A-X]{2})?)(?=[\s,]|$)/;
   function gridOf(s) {
-    if (!s || s.mode !== 'JS8' || !s.msg) return null;
+    if (!s || !GRID_MODES.has(s.mode) || !s.msg) return null;
     const m = String(s.msg).toUpperCase().match(GRID_RE);
-    return m && m[1] !== 'RR73' ? m[1] : null;
+    return m && m[1] !== 'RR73' && m[1] !== String(s.call).toUpperCase() ? m[1] : null;
   }
   function place(s) {
     const d = locate(s.call), g = gridOf(s), ll = g && locToLL(g);
