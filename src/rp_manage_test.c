@@ -682,6 +682,36 @@ int main(int argc, char **argv) {
             !exists("media/mmcblk0p1/apps/ionospotter_rp"));
   g_free(ss);
 
+  /* ---- Dan's TRX-duo as it is (2026-12-13, docs/BOARDS.md): its EEPROM a
+   * STEMlab 125-14's whole environment, a Red Pitaya hostname, no devmem in
+   * busybox — the Zynq from the kernel's soc_id, the board from its apps */
+  eeprom("STEM_125-14_v1.1");
+  put("etc/hostname", "rp-f01aca\n", 0);
+  {
+    char *ip = rpath("idcode");
+    g_unlink(ip);
+    g_free(ip);
+  }
+  put("sys/devices/soc0/soc_id", "0x2\n", 0);
+  skim_hd_rp_free(rp);
+  rp = skim_hd_rp_new(state, agent, "127.0.0.4");
+  check("trx-duo with a 125-14's EEPROM: probe", run_job(rp, SKIM_HD_RP_PROBE, NULL));
+  j = skim_hd_rp_json(rp);
+  check("… the TRX-duo by its apps over the copied hw_rev, the Zynq from soc_id",
+        has(j, "\"key\":\"trx-duo\"") && has(j, "\"why\":\"image\"") && has(j, "\"zynq\":\"10\"") &&
+            has(j, "\"idcode\":\"0x00002000\""));
+  if (!has(j, "\"why\":\"image\"")) { printf("     %s\n", j); }
+  g_free(j);
+  {
+    char *d = rpath("media/mmcblk0p1/apps/sdr_receiver_hpsdr_trx_duo");
+    char *sd = rpath("sys/devices/soc0");
+    gchar *rmv[] = { "rm", "-rf", d, sd, NULL };
+    g_spawn_sync(NULL, rmv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, NULL, NULL);
+    g_free(d);
+    g_free(sd);
+  }
+  put("idcode", "0x03722093\n", 0);
+
   /* ---- the 125-14 (Zynq-7010): Pavel's own 125-MHz receiver */
   eeprom("STEM_125-14_v1.1");
   put("etc/hostname", "rp-f0aa11\n", 0);

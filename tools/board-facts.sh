@@ -26,6 +26,7 @@ sec uname;      uname -a
 sec image;      cat /etc/alpine-release 2>/dev/null; grep PRETTY /etc/os-release 2>/dev/null
 sec hostname;   hostname
 sec idcode;     devmem 0xF8000530 32 2>&1
+sec soc_id;     cat /sys/devices/soc0/family /sys/devices/soc0/revision /sys/devices/soc0/soc_id 2>&1
 sec hw_rev;     fw_printenv -n hw_rev 2>&1
 sec env;        fw_printenv 2>&1 | head -40
 sec eeprom
@@ -71,6 +72,8 @@ done
 
 sec() { awk -v s="== $1" '$0==s{f=1; next} /^== /{f=0} f' "$OUT/facts.txt"; }
 id=$(sec idcode | grep -o '0x[0-9A-Fa-f]*' | head -1)
+# no devmem in busybox (fventuri's image): the kernel's soc_id = PSS_IDCODE 16:12
+[[ -z $id ]] && sid=$(sec soc_id | grep -o '^0x[0-9A-Fa-f]*' | tail -1) && [[ -n $sid ]] && id=$(printf '0x%08x' $(( (sid & 0x1f) << 12 )))
 part=?; [[ -n $id ]] && case $(( (id >> 12) & 0x1f )) in 2) part=xc7z010 ;; 7) part=xc7z020 ;; *) part="other ($(( (id >> 12) & 0x1f )))" ;; esac
 echo "  Zynq        ${id:-?} → $part"
 echo "  hw_rev      $(sec hw_rev | head -1)"

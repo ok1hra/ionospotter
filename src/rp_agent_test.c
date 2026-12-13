@@ -425,6 +425,12 @@ static void check_detect(void) {
     { 20, "STEM_125-14_Z7020_Ind_v2.0", 0, SK_BOARD_125_14_Z20, "hw_rev" },
     { 0, "STEM_125-14_v2.0", 0, SK_BOARD_125_14, "hw_rev" },
     { 10, "", 1, SK_BOARD_TRX_DUO, "zynq" },
+    { 10, "", 2, SK_BOARD_TRX_DUO, "zynq" },
+    { 10, "STEM_125-14_v1.1", 2, SK_BOARD_TRX_DUO, "image" },    /* Dan's TRX-duo: a 125-14's EEPROM copied */
+    { 0, "STEM_125-14_v1.1", 2, SK_BOARD_TRX_DUO, "image" },     /* … and no devmem, no soc_id */
+    { 10, "STEM_125-14_v1.1", 1, SK_BOARD_125_14, "hw_rev" },    /* a hostname alone does not */
+    { 20, "STEM_125-14_Z7020_v1.0", 2, SK_BOARD_125_14_Z20, "hw_rev" },
+    { 20, "STEM_122-16SDR_v1.1", 2, SK_BOARD_122_16, "hw_rev" },
     { 10, "", 0, SK_BOARD_TRX_DUO, "guess" },
     { 20, "", 0, SK_BOARD_122_16, "guess" },
     { 10, "STEM_125-14_Z7020_v1.0", 0, SK_BOARD_125_14, "conflict" },
@@ -440,13 +446,13 @@ static void check_detect(void) {
     const char *why = NULL;
     const int id = sk_board_detect(t[i].zynq, t[i].rev, t[i].hint, &why);
     if (id != t[i].id || strcmp(why, t[i].why) != 0) {
-      printf("  FAIL zynq %d, \"%s\"%s: %s (%s), want %s (%s)\n", t[i].zynq, t[i].rev, t[i].hint ? ", trx hint" : "",
+      printf("  FAIL zynq %d, \"%s\", trx hint %d: %s (%s), want %s (%s)\n", t[i].zynq, t[i].rev, t[i].hint,
              sk_board(id)->key, why, sk_board(t[i].id)->key, t[i].why);
       bad++;
     }
   }
   fails += bad;
-  CHECK(bad == 0, "%u cases: every model, the TRX-duo, a conflict, the unsupported", (guint)G_N_ELEMENTS(t));
+  CHECK(bad == 0, "%u cases: every model, the TRX-duo (its 125-14 EEPROM too), a conflict, the unsupported", (guint)G_N_ELEMENTS(t));
   CHECK(sk_zynq_of_idcode(0x03722093u) == 10 && sk_zynq_of_idcode(0x13727093u) == 20 && sk_zynq_of_idcode(0x0372c093u) == 0,
         "PSS_IDCODE: xc7z010 → 10, xc7z020 (another revision) → 20, xc7z030 → 0");
   int ok = 1;
