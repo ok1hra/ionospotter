@@ -264,7 +264,7 @@ static const char DEFAULT_CONFIG[] =
   "# clean = plain text instead of the time tape; sound = heard while decoding\n"
   "#open_on_spot=true\n#bandwidth=400\n#autotune=true\n#afc=true\n#afc_max_hz=60\n"
   "#afc_rate=60\n#reverse=false\n#usos=true\n#squelch_db=0\n"
-  "#clean=false\n#sound=true\n"
+  "#clean=true\n#sound=true\n"
   "\n[wspr]\n# WSPR decoded beside CW/RTTY: every WSPR-2 frequency (dial + 1400-1600 Hz)\n"
   "# inside a band received, each even minute (WSJT-X's wsprd, built in);\n"
   "# the stations heard in the last 24 h are on the web page (Statistics).\n"
@@ -1809,7 +1809,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
         !opt_bool(kf, "rtty_palette", "usos", TRUE, &h->rtty_palette.usos, path, error) ||
         !opt_bool(kf, "rtty_palette", "second_decoder", TRUE, &h->rtty_palette.second_decoder, path,
                   error) ||
-        !opt_bool(kf, "rtty_palette", "clean", FALSE, &h->rtty_palette.clean, path, error) ||
+        !opt_bool(kf, "rtty_palette", "clean", TRUE, &h->rtty_palette.clean, path, error) ||
         !opt_bool(kf, "rtty_palette", "sound", TRUE, &h->rtty_palette.sound, path, error) ||
         !opt_num(kf, "rtty_palette", "bandwidth", 400, 250, 500, TRUE, &bw, path, error) ||
         !opt_num(kf, "rtty_palette", "afc_max_hz", 60, 10, 180, TRUE, &mx, path, error) ||

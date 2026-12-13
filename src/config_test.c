@@ -684,28 +684,28 @@ int main(void) {
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n30m=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m.psk=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m=0800\n", NULL));
-    check("[rtty_palette] defaults: on a spot, 400 Hz, autotune, AFC 60/60, squelch off, sound",
+    check("[rtty_palette] defaults: on a spot, 400 Hz, autotune, AFC 60/60, squelch off, clean, sound",
           parse(&c, "[bands]\n20m=14045500\n[rtty_palette]\nbandwidth=\n", NULL) &&
           c.rtty_palette.open_on_spot && c.rtty_palette.bandwidth == 400 && c.rtty_palette.autotune &&
           c.rtty_palette.afc && c.rtty_palette.afc_max_hz == 60 && c.rtty_palette.afc_rate == 60 &&
           !c.rtty_palette.reverse && c.rtty_palette.usos && c.rtty_palette.squelch_db == 0 &&
-          c.rtty_palette.second_decoder && !c.rtty_palette.clean && c.rtty_palette.sound);
+          c.rtty_palette.second_decoder && c.rtty_palette.clean && c.rtty_palette.sound);
     {
       char *j = skim_hd_config_rtty_palette_json(&c);
       check("[rtty_palette] as JSON for the page",
             strcmp(j, "{\"open_on_spot\":true,\"bandwidth\":400,\"autotune\":true,\"afc\":true,"
                       "\"afc_max_hz\":60,\"afc_rate\":60,\"reverse\":false,\"usos\":true,"
-                      "\"squelch_db\":0,\"second_decoder\":true,\"clean\":false,\"sound\":true}") == 0);
+                      "\"squelch_db\":0,\"second_decoder\":true,\"clean\":true,\"sound\":true}") == 0);
       g_free(j);
     }
     skim_hd_config_clear(&c);
-    check("[rtty_palette] set: 300 Hz, AFC 120 Hz at 20, squelch 3, reverse, clean, silent",
+    check("[rtty_palette] set: 300 Hz, AFC 120 Hz at 20, squelch 3, reverse, not clean, silent",
           parse(&c, "[bands]\n20m=14045500\n[rtty_palette]\nopen_on_spot=false\nbandwidth=300\n"
-                    "afc_max_hz=120\nafc_rate=20\nsquelch_db=3\nreverse=true\nclean=true\nsound=false\n",
+                    "afc_max_hz=120\nafc_rate=20\nsquelch_db=3\nreverse=true\nclean=false\nsound=false\n",
                 NULL) &&
           !c.rtty_palette.open_on_spot && c.rtty_palette.bandwidth == 300 &&
           c.rtty_palette.afc_max_hz == 120 && c.rtty_palette.afc_rate == 20 &&
-          c.rtty_palette.squelch_db == 3 && c.rtty_palette.reverse && c.rtty_palette.clean &&
+          c.rtty_palette.squelch_db == 3 && c.rtty_palette.reverse && !c.rtty_palette.clean &&
           !c.rtty_palette.sound);
     skim_hd_config_clear(&c);
     check("[rtty_palette] refused: 200 Hz, AFC 200 Hz, squelch 11, sound=maybe",

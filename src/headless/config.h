@@ -148,7 +148,7 @@
  *            pair is centred once by itself), afc (true), afc_max_hz (60,
  *            10–180), afc_rate (60 Hz a character, 5–85), reverse (false),
  *            usos (true), squelch_db (0 = off, 1–10), second_decoder (true),
- *            clean (false: the time-aligned tape), sound (true: heard too)
+ *            clean (true: running text; false: the time-aligned tape), sound (true: heard too)
  *   [wspr]   enabled (default false): WSPR-2 decoded on every WSPR frequency
  *            inside a band received (wspr.h); upload (false): the spots to
  *            WSPRnet under call (empty = [feed] call) and locator (empty =

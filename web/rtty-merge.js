@@ -31,8 +31,18 @@
 // A slot is final once every decoder in use has passed its time (each one's
 // delay is learnt: DeepRTTY reads 12-s windows, so it lags by seconds); until
 // then the vote may still change. Each decoder's share is counted over the
-// final slots: AGREE = the merged characters it had the same, ONLY = those it
-// alone had.
+// final slots against the vote of the OTHER decoders, without it (Dan,
+// 2026-12-13: against the merge DeepRTTY stood at 100 % for good, with
+// visibly less text — the merge follows it, so it was measured against
+// itself): TOTAL = the characters the others' vote printed, AGREE = those it
+// read the same, ONLY = the merged characters it alone had. A decoder silent
+// where the others read text loses there; one reading alone under the noise
+// neither wins nor loses (the others' vote is empty).
+//
+// A line feed is a character of its own ('\n', a CR is dropped): the tape
+// starts a new line on it. IonoTTY's A and B print a space for it, so a
+// space and a line feed are the same reading in the vote, and a line feed
+// wins a tie.
 //
 // What it gives, measured 2026-12-11 on synthetic RTTY (tests/rtty-synth.js,
 // 42 runs of 9 contest lines: +10 … −11 dB, flat fading 0.8 Hz and selective
@@ -123,6 +133,9 @@ const RttyMerge = (() => {
   // (W1AW, OK1HRA/P, 9A1A, 3D2XX, VP2E/W1XX)
   const CALL = /^(?:[A-Z0-9]{1,4}\/)?(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}[A-Z]{1,4}(?:\/[A-Z0-9]{1,4})?$/;
   const isCallShape = (w) => w.length >= 3 && w.length <= 13 && CALL.test(w);
+  // a space or a line feed: between words
+  const sep = (c) => c === ' ' || c === '\n';
+  const same = (a, b) => a === b || (sep(a) && sep(b));
 
   // opts.known(call) → true for a call the palette knows (spotted calls)
   function create(opts = {}) {
@@ -164,7 +177,6 @@ const RttyMerge = (() => {
     // sample of its start bit), p (its certainty 0..1), at (when it came)
     function push(k, ch, t, p, at) {
       if (!DEC[k] || !ch || ch === '\r') return;
-      if (ch === '\n') ch = ' ';
       now = Math.max(now, at);
       // how late this decoder hands a character over: the most of the last
       // minute (DeepRTTY's first characters of a window come 10 s late, its
@@ -220,7 +232,7 @@ const RttyMerge = (() => {
       if (!x) return Math.log(1 - (c ? wc : wn));
       if (!c) return Math.log(wn / K);
       const a = accOf(k, x.p);
-      return Math.log(wc) + (x.ch === c ? Math.log(a) : Math.log((1 - a) / K));
+      return Math.log(wc) + (same(x.ch, c) ? Math.log(a) : Math.log((1 - a) / K));
     }
     function score(i, c, ks) {
       let v = 0;
@@ -236,10 +248,13 @@ const RttyMerge = (() => {
       }
       return v;
     }
-    function vote(i) {
-      const s = slots[i], ks = ORDER.filter((k) => active.has(k));
+    function vote(i, ks) {
+      const s = slots[i];
       const cands = [];
       for (const k of ks) if (s.by[k] && !cands.includes(s.by[k].ch)) cands.push(s.by[k].ch);
+      // a line feed and a space score the same: the line feed first, it wins the tie
+      const lf = cands.indexOf('\n');
+      if (lf > 0) { cands.splice(lf, 1); cands.unshift('\n'); }
       let best = '', bs = score(i, '', ks);
       for (const c of cands) {
         const v = score(i, c, ks);
@@ -247,16 +262,23 @@ const RttyMerge = (() => {
       }
       return best;
     }
+    // slot i voted: the merge, and for each decoder the others' vote without it (s.lo)
+    function voteAll(i) {
+      const s = slots[i], ks = ORDER.filter((k) => active.has(k));
+      s.lo = {};
+      if (ks.length > 1) for (const k of ks) s.lo[k] = vote(i, ks.filter((x) => x !== k));
+      return vote(i, ks);
+    }
 
     // a word's slots [i, j]: a decoder's text over them holding a known call
     // that the vote made something else of → that decoder's characters
     function words(from) {
       let i = from;
-      while (i > 0 && slots[i - 1].out && slots[i - 1].out !== ' ') i--;
+      while (i > 0 && slots[i - 1].out && !sep(slots[i - 1].out)) i--;
       for (; i < slots.length;) {
-        if (!slots[i].out || slots[i].out === ' ') { i++; continue; }
+        if (!slots[i].out || sep(slots[i].out)) { i++; continue; }
         let j = i;
-        while (j + 1 < slots.length && slots[j + 1].out && slots[j + 1].out !== ' ' && slots[j + 1].t - slots[j].t < WORD_GAP) j++;
+        while (j + 1 < slots.length && slots[j + 1].out && !sep(slots[j + 1].out) && slots[j + 1].t - slots[j].t < WORD_GAP) j++;
         wordFix(i, j);
         i = j + 1;
       }
@@ -264,7 +286,7 @@ const RttyMerge = (() => {
     function textOf(k, i, j) {
       let s = '';
       const at = [];
-      for (let x = i; x <= j; x++) { const c = slots[x].by[k]; if (c && c.ch !== ' ') { s += c.ch; at.push(x); } }
+      for (let x = i; x <= j; x++) { const c = slots[x].by[k]; if (c && !sep(c.ch)) { s += c.ch; at.push(x); } }
       return { s, at };
     }
     function wordFix(i, j) {
@@ -310,7 +332,7 @@ const RttyMerge = (() => {
       const changed = dirty;
       if (Number.isFinite(dirty)) {
         const from = Math.max(0, dirty - NEAR - 1);
-        for (let i = Math.max(from, nFinal); i < slots.length; i++) { slots[i].v = slots[i].out = vote(i); slots[i].why = ''; }
+        for (let i = Math.max(from, nFinal); i < slots.length; i++) { slots[i].v = slots[i].out = voteAll(i); slots[i].why = ''; }
         words(from);
         dirty = Infinity;
       }
@@ -323,7 +345,7 @@ const RttyMerge = (() => {
       let j = nFinal, rv = Infinity;
       while (j < slots.length && slots[j].t < edge) j++;
       for (let i = nFinal; i < j; i++) {
-        const o = vote(i);
+        const o = voteAll(i);
         if (o !== slots[i].v) { slots[i].v = slots[i].out = o; slots[i].why = ''; rv = Math.min(rv, i); }
       }
       if (rv < Infinity) words(Math.max(0, rv - NEAR - 1));
@@ -337,7 +359,7 @@ const RttyMerge = (() => {
       s.final = true;
       s.act = [...active];
       const d = s.by.D;
-      if (d && d.p >= ANCHOR && d.ch !== ' ') {
+      if (d && d.p >= ANCHOR && !sep(d.ch)) {
         for (const k of s.act) {
           if (k === 'D' || !s.by[k]) continue;
           const r = rel[k] === undefined ? 0.9 : rel[k];
@@ -345,32 +367,35 @@ const RttyMerge = (() => {
         }
       }
       const o = s.out;
-      if (o && o !== ' ') {
+      if (o && !sep(o)) {
         let n = 0;
         for (const k of s.act) if (s.by[k] && s.by[k].ch === o) n++;
-        for (const k of s.act) {
-          stats[k].total++;
-          if (s.by[k] && s.by[k].ch === o) { stats[k].agree++; if (n === 1) stats[k].only++; }
-        }
+        if (n === 1) for (const k of s.act) if (s.by[k] && s.by[k].ch === o) stats[k].only++;
+      }
+      for (const k of s.act) {
+        const lo = s.lo && s.lo[k];
+        if (!lo || sep(lo)) continue;
+        stats[k].total++;
+        if (s.by[k] && s.by[k].ch === lo) stats[k].agree++;
       }
       // the merged text's calls, to know a call heard twice
-      if (!o || o === ' ') {
+      if (!o || sep(o)) {
         let w = '', j = i - 1;
-        while (j >= 0 && slots[j].out && slots[j].out !== ' ' && slots[j].final &&
+        while (j >= 0 && slots[j].out && !sep(slots[j].out) && slots[j].final &&
                (j === i - 1 || slots[j + 1].t - slots[j].t < WORD_GAP)) { w = slots[j].out + w; j--; }
         if (isCallShape(w)) heard.set(w, (heard.get(w) || 0) + 1);
       }
     }
 
-    // a row's share for decoder k over slots [i, j] (provisional ones too)
-    // decoder k's share of slots i…j: of the merged characters it has passed
-    // (agree, total), and how many it has not reached yet (wait: DeepRTTY
-    // seconds behind)
+    // decoder k's share of slots i…j (provisional ones too): of the
+    // characters the others' vote printed without it, those it has passed
+    // (total) and read the same (agree), and how many it has not reached yet
+    // (wait: DeepRTTY seconds behind)
     function share(k, i, j) {
       let agree = 0, total = 0, wait = 0;
       for (let x = i; x <= j; x++) {
-        const s = slots[x], o = s.out;
-        if (!o || o === ' ') continue;
+        const s = slots[x], o = s.lo && s.lo[k];
+        if (!o || sep(o)) continue;
         if (!s.by[k] && !s.final && s.t > Math.max(last[k], now - lag[k])) { wait++; continue; }
         total++;
         if (s.by[k] && s.by[k].ch === o) agree++;
@@ -401,15 +426,16 @@ const RttyMerge = (() => {
         let s = '', pt = null;
         for (const x of slots) {
           if (!x.out) continue;
-          if (pt !== null && x.t - pt > WORD_GAP && x.out !== ' ' && s[s.length - 1] !== ' ') s += ' ';
-          s += x.out; pt = x.t;
+          const c = x.out === '\n' ? ' ' : x.out;
+          if (pt !== null && x.t - pt > WORD_GAP && c !== ' ' && s[s.length - 1] !== ' ') s += ' ';
+          s += c; pt = x.t;
         }
         return s;
       },
     };
   }
 
-  return { create, DEC, ORDER, CHAR, WORD_GAP, isCallShape, DEEP_T, CLASSIC_T };
+  return { create, DEC, ORDER, CHAR, WORD_GAP, isCallShape, sep, DEEP_T, CLASSIC_T };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = RttyMerge;

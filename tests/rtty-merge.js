@@ -107,6 +107,25 @@ const word = (k, s, n0, p, lag, jitter = 0) => [...s].map((ch, i) =>
   check(m.text() === 'DL5XYZ' && m.stats().D.only === 6, `DeepRTTY alone: "${m.text()}", only ${m.stats().D.only}`);
 }
 {
+  // a share is against the OTHER decoders' vote, not the merge (which
+  // follows DeepRTTY): DeepRTTY silent over a word the three classical
+  // decoders read alike loses there, they keep theirs whole
+  const items = [...word('D', 'CQ', 0, 0.98, 40), ...word('D', 'TEST', 10, 0.98, 40),
+                 ...['W', 'A', 'B'].flatMap((k) => [...word(k, 'CQ', 0, 0.97, 1), ...word(k, 'OK1ABC', 4, 0.97, 1), ...word(k, 'TEST', 10, 0.97, 1)])];
+  const st = feed(items).stats();
+  check(st.D.total > st.D.agree && ['W', 'A', 'B'].every((k) => st[k].total > 0 && st[k].agree === st[k].total),
+        `shares by the others' vote: ${['D', 'W', 'A', 'B'].map((k) => `${k} ${st[k].agree}/${st[k].total}`).join(' ')}`);
+}
+{
+  // a line feed: DeepRTTY's and the classic's '\n', A's and B's space (IonoTTY
+  // prints one for it) — the merge keeps the line feed
+  const items = [...word('D', 'CQ\nTEST', 0, 0.98, 40), ...word('W', 'CQ\nTEST', 0, 0.9, 1),
+                 ...word('A', 'CQ TEST', 0, 0.9, 10), ...word('B', 'CQ TEST', 0, 0.9, 10)];
+  const out = feed(items).slots().map((x) => x.out).join('');
+  const noD = feed(items, { use: ['W', 'A', 'B'] }).slots().map((x) => x.out).join('');
+  check(out === 'CQ\nTEST' && noD === 'CQ\nTEST', `a line feed kept: ${JSON.stringify(out)}, without DeepRTTY ${JSON.stringify(noD)}`);
+}
+{
   // the classic decoder's noise while DeepRTTY, A and B are silent: not printed
   const m = feed(word('W', 'XQ3JE', 0, 0.4, 1));
   check(m.text().trim() === '', `classic noise alone: "${m.text()}"`);

@@ -11,8 +11,10 @@
 //    one stretch of the air as wide as a column, the same in every column,
 //    so a character every decoder read stands at the same height in each;
 //    a pause of up to three characters stays as blanks, a longer one starts
-//    a new row under a rule. A row's share (the merged characters the
-//    decoder had the same, rtty-merge.js share()) is in its tip.
+//    a new row under a rule, and so does the merge's line feed (Dan,
+//    2026-12-13: "v textu nevidim zadne entry"), without one. A row's share
+//    (of the characters the other decoders' vote read without it, those it
+//    read the same, rtty-merge.js share()) is in its tip.
 //  - under the columns, as wide as all of them, the window Σ: the merged
 //    text (bright), a line a stretch of the air as wide as the window. What
 //    is not final yet (a slower decoder may still change it) grey; a call in
@@ -20,7 +22,8 @@
 //    (spotcalls.js), a known call glued to the words around it boxed on its
 //    own; a call taken whole from one decoder marked with that decoder's
 //    letter in its tip. DEC off or one decoder: Σ alone.
-//  - CLEAN: Σ as running text, calls with a space either side.
+//  - CLEAN (on by default since 2026-12-13): Σ as running text, a line feed
+//    a new line, calls with a space either side.
 //
 // Plain DOM, no library. The palette (rtty-palette.js) owns the decoders and
 // the merge; this only draws.
@@ -65,15 +68,21 @@ const RttyTape = (() => {
     // the slots into blocks: { from, to, cells: [slot index | -1], rule }
     function layout(W) {
       const s = merge.slots(), out = [];
-      let cur = null, col = 0, prevT = null;
+      let cur = null, col = 0, prevT = null, lf = false, held = false;
       for (let i = 0; i < s.length; i++) {
-        let rule = false;
+        let rule = held;
         if (prevT !== null) {
           const gap = (s[i].t - prevT) / CHAR;
           if (gap > PAUSE) { cur = null; rule = true; }
           // one character's time with nothing printed is a FIGS/LTRS code: no blank
           else col += gap < RttyMerge.WORD_GAP / CHAR ? 1 : Math.min(MAX_SKIP + 1, Math.round(gap));
         }
+        prevT = s[i].t;
+        // the merge's line feed: the next character on a new row (a row
+        // already new stays; the line feed itself takes no cell)
+        if (s[i].out === '\n') { if (cur) lf = true; held = rule; continue; }
+        if (lf && cur) cur = null;
+        lf = held = false;
         if (!cur || col >= W) {
           cur = { from: i, to: i, cells: new Array(W).fill(-1), rule };
           out.push(cur);
@@ -81,7 +90,6 @@ const RttyTape = (() => {
         }
         cur.cells[col] = i;
         cur.to = i;
-        prevT = s[i].t;
       }
       return out;
     }
@@ -113,7 +121,7 @@ const RttyTape = (() => {
       };
       for (let c = 0; c < cells.length; c++) {
         const i = cells[c], ch = i >= 0 ? s[i].out : '';
-        if (!ch || ch === ' ') { flush(); continue; }
+        if (!ch || RttyMerge.sep(ch)) { flush(); continue; }
         if (a < 0) a = c;
         w += ch; at.push(c);
       }
@@ -128,9 +136,9 @@ const RttyTape = (() => {
         if (i < 0) { h += ' '; continue; }
         const x = s[i].by[k];
         if (!x) { h += ' '; continue; }
-        const o = s[i].out;
-        const ch = x.ch === ' ' ? ' ' : esc(x.ch);
-        h += o === x.ch || (x.ch === ' ' && !o) ? ch : `<span class="rt-diff">${ch}</span>`;
+        const o = s[i].out, sp = RttyMerge.sep(x.ch);
+        const ch = sp ? ' ' : esc(x.ch);
+        h += o === x.ch || (sp && (!o || RttyMerge.sep(o))) ? ch : `<span class="rt-diff">${ch}</span>`;
       }
       return h;
     }
@@ -146,7 +154,7 @@ const RttyTape = (() => {
           h += `<span class="rt-call${k.known ? ' sk-call' : ''}" title="${esc(tip)}">`;
         }
         const i = cells[c];
-        const ch = i >= 0 && s[i].out ? s[i].out : ' ';
+        const ch = i >= 0 && s[i].out && s[i].out !== '\n' ? s[i].out : ' ';
         h += i >= 0 && !s[i].final && ch !== ' ' ? `<span class="rt-prov">${esc(ch)}</span>` : esc(ch);
         if (mi < m.length && c === m[mi].b) { h += '</span>'; mi++; }
       }
@@ -183,8 +191,8 @@ const RttyTape = (() => {
         let h = '';
         show.forEach((k, n) => {
           const sh = shares[n];
-          const tip = sh.total ? `${Math.round(100 * sh.agree / sh.total)} % — ${sh.agree} of the ${sh.total} merged characters of this row read the same` +
-                                 (sh.wait ? `; ${sh.wait} not reached yet` : '') : 'not reached this row yet';
+          const tip = sh.total ? `${Math.round(100 * sh.agree / sh.total)} % — of the ${sh.total} characters the other decoders read in this row without it, ${sh.agree} read the same` +
+                                 (sh.wait ? `; ${sh.wait} not reached yet` : '') : sh.wait ? 'not reached this row yet' : 'the others read nothing in this row';
           h += `<span class="rt-c rt-${k}" title="${esc(name(k))}: ${tip}">${lineHtml(b.cells, s, k, W)}</span>`;
         });
         let row = crows[r];
@@ -235,13 +243,15 @@ const RttyTape = (() => {
       renderSum(s);
     }
 
-    // over the columns: each decoder's name, its share since tuning and how
-    // many characters it alone gave; without the columns the same in a row
+    // over the columns: each decoder's name, its share since tuning (against
+    // the others' vote without it — not against the merge, which follows the
+    // deepest decoder) and how many characters it alone gave; without the
+    // columns the same in a row
     function renderHead(act, show) {
       const st = merge.stats();
       const parts = act.length > 1 ? act.map((k) => {
         const x = st[k], pct = x.total ? `${Math.round(100 * x.agree / x.total)} %` : '–';
-        return `<span class="rt-h rt-${k}" title="${esc(name(k))}: since tuning it read ${x.agree} of the ${x.total} merged characters the same; ${x.only} of them it alone had">` +
+        return `<span class="rt-h rt-${k}" title="${esc(name(k))}: since tuning the other decoders read ${x.total} characters without it, it read ${x.agree} of them the same; ${x.only} characters of the merge it alone had">` +
                `<b>${LETTER[k]}</b> ${esc(name(k).replace(/^[A-Z] · /, ''))} ${pct}<small>· ${x.only}</small></span>`;
       }) : [`<span class="rt-h">${esc(act.length ? name(act[0]) : '')}</span>`];
       const sig = `${show.length}|${parts.join('')}`;
@@ -272,10 +282,12 @@ const RttyTape = (() => {
         prevT = x.t;
         if (!x.out) continue;
         if (x.out === ' ') { flush(); h += ' '; continue; }
+        if (x.out === '\n') { flush(); h += '\n'; continue; }
         w.push({ ch: x.out, final: x.final });
       }
       flush();
-      h = h.replace(/ {2,}/g, ' ');
+      // one line feed for CR LF LF and a pause together; no blanks at a line's ends
+      h = h.replace(/ {2,}/g, ' ').replace(/ *\n[ \n]*/g, '\n').replace(/^\n/, '');
       if (rows.length || body.dataset.clean !== '1') { body.textContent = ''; rows = []; width = 0; body.dataset.clean = '1'; }
       if (body.innerHTML !== h) body.innerHTML = h;
       if (atEnd) body.scrollTop = body.scrollHeight;

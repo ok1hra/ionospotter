@@ -33,7 +33,7 @@ const RttyPal = (() => {
   const SHIFT = 170;
   const DEF = { open_on_spot: true, bandwidth: 400, autotune: true, afc: true, afc_max_hz: 60,
                 afc_rate: 60, reverse: false, usos: true, squelch_db: 0,
-                clean: false, sound: true, deep: true, classic: true, classic_read: 'centre', ml: true, bayes: true };
+                clean: true, sound: true, deep: true, classic: true, classic_read: 'centre', ml: true, bayes: true };
   const KEY = 'skrtty';
   const MIN_W = 360, MIN_H = 260;
   // its size when it opens (Dan, 2026-12-06: half the waterfall was too much):

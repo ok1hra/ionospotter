@@ -560,8 +560,10 @@ here; what was done and why is in git.
   (live before: 8.9 % of 23 381); a spot's B − A not nearer (1.15 → 1.34 dB
   median: no longer squeezed, a little more scatter). Not done: layer 1
   against a channel's own floor (the pairs hold six undecoded narrow CW
-  transmissions — more recorded pairs first); the manual's Fast RX and DX
-  cluster screenshots are from before.
+  transmissions — more recorded pairs first); the manual's Fast RX
+  screenshot is from before (DX cluster and Statistics → Phasing retaken
+  2026-12-13 from hra3 with headless Chromium + the puppeteer-core inside
+  ~/Xilinx/2025.2/Vitis/ide/browser-app/lnx64/node_modules).
 - **The page for a newcomer** (2026-12-05, Dan: "očima uživatele, který o
   věci nic neví"). Status: the header says "receiving N bands" and the CPU
   as a share of the machine (status.json `cpus`); a visitor's one-sentence
@@ -673,7 +675,14 @@ here; what was done and why is in git.
   fading; `tests/rtty-synth.js`, `tests/rtty-merge-run.js`): merged
   CER 18.2 % = DeepRTTY 18.2 % (classic 46.5, A 48.6, B 48.8; without
   Deep merged 44.0 %) — DeepRTTY reads all the others do, the merge gains
-  speed and a reading while Deep is off; on air not measured yet. Gate
+  speed and a reading while Deep is off; on air not measured yet. The
+  shares (2026-12-13, Dan: DeepRTTY stood at 100 % for good with visibly
+  less text) are against the OTHER decoders' vote without the decoder
+  (`s.lo`, `voteAll` in rtty-merge.js), never against the merge, which
+  follows DeepRTTY. A line feed is a character ('\n'; A/B print a space
+  for it, `same()` = one reading, the LF wins the tie): a new row in the
+  columns and Σ, a new line in CLEAN — on by default since then
+  (`[rtty_palette] clean` TRUE). Gate
   `rtty-merge` (node): A/B vs the C build (tests/rtty-merge/ionotty-c.txt),
   the vote on made-up characters, audio (merged ≤ best + 2 characters).
 - **JTTY in the browser** (0.14.0, 2026-12-08, Dan): the JTTY palette's
