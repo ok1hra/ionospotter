@@ -367,6 +367,37 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    `/sys/class/watchdog/watchdog0/` has no attributes on this kernel, the
    module parameter answers); the receiver streams on as before (192 kHz,
    no frame lost).
+   **2' with wires** (2026-12-13, a piece of wire on each input — no
+   antenna; the board in its box, so no hand on its heatsink either): RMS
+   −75 dBFS at 192 kHz; the strongest carriers (9 938.4, 9 968.9,
+   9 999.4, 10 060.5 kHz) at the same absolute frequency with the centre at
+   9 996 and 10 001 kHz (within the probe's 16 Hz) — the board's receiver
+   is RF-inverted like the 122.88's, the ingest's conjugate is right. No
+   RWM heard, so not to ±0.25 Hz.
+   **3b, IonoSpotter's bitstream, 2026-12-13** (`--redpitaya install-fpga`,
+   Dan at the board): loaded and served — `ctl status` bitstream `skrf`
+   0.8, board `trx-duo`, `adc_khz` 125000, 8 slots; 47 998 ticks a second
+   over 60 s (`/proc/uptime`, ±8); P1 through the agent at 48 / 96 / 192 /
+   384 kHz with no frame lost, the same carriers at the same frequencies as
+   the board's receiver (orientation right); `skrf run` with 8 slots at
+   mixed rates (48…384 k): every slot at its rate, 0 index jumps, 0 unknown
+   words, the reader 22.6 % of a core. `skrf temp` −273: the XADC reads 0
+   whatever is loaded. A reload of our bitstream over itself (`install`
+   keeps what is loaded) and the switch back to the board's receiver
+   (`install-stock`, the DMA stopped by the agent before) both went
+   through: fventuri's ACP warning did not bite on this image.
+   **But the slots are mixed up — bitstream 0.8 of the 125-MHz chain is
+   wrong.** Twin slots are not byte-equal (coherence 0.707, one 3 dB down
+   with only two slots on). Eight slots tuned around one carrier at +5,
+   +10 … +40 kHz: slot s holds its own carrier AND slot s+1's at the same
+   level, each mirrored (±5 and ±10 kHz in slot 0) — every output is one
+   real part of its own slot and one of a neighbour's, the time-shared
+   channel order slipped by an odd count. Six starts in a row gave six
+   different slips (1, 2–3 channels, none visible, …): a race at the release
+   of `run_n` in the shared chain (second CICs → `comb_all` → `conv_all` →
+   the fractional FIRs, which have a `tready` the CICs do not honour). The
+   122.88 chain, with the same structure but no fractional FIRs, never
+   showed it. Coherence of IN1/IN2 and the level wait for the fix.
 4. **Uninstall**: `start.sh.stock` back, the board's receiver streams as
    before; then the power cycled at the board, never from here.
 5. **The new-user install** (REDPITAYA.md, memory "RP fresh-install check"):
