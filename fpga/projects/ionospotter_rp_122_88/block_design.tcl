@@ -65,7 +65,11 @@ set VERSION_MAJOR 0
 # asks for a reinstall while the board reports a fast 0.6
 # 0.8 (every variant, 2026-12-11): the board's word (sts 8, 9) and the
 # boards of fpga/boards/ — the agent refuses a bitstream of another board
-set VERSION_MINOR 8
+# 0.9 (every variant, 2026-12-13): a stop drains before it resets — skr_ctrl's
+# flow holds the first CICs' input, run_n follows 131 µs later: reset in the
+# middle of the flow, the Compilers' SRLs let a sample of the last run out
+# and the time-shared channels slipped (the TRX-duo, docs/BOARDS.md)
+set VERSION_MINOR 9
 
 if {$N % 4 != 0} { error "N must be a multiple of 4 (8 channels a shared CIC)" }
 if {$NFAST % 2 != 0 || $NFAST > 4} { error "NFAST: 0, 2 or 4" }
@@ -340,7 +344,7 @@ for {set s 0} {$s < $NT} {incr s} {
       HAS_ARESETN true
     } {
       s_axis_data_tdata mult_$c/P
-      s_axis_data_tvalid const_0/dout
+      s_axis_data_tvalid ctrl_0/flow
       aclk pll_0/clk_out1
       aresetn ctrl_0/run_n
     }
