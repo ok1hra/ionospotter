@@ -356,6 +356,17 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
      (the table's −2 is the seller's).
    - an hour with all 8 slots: the FPGA's temperature (XADC) against the
      thermal guard's 82 °C.
+   **3a done 2026-12-13** (the CLI, `ionospotter --redpitaya connect|install
+   192.168.1.96` with its own `XDG_*` dirs — no second service): connect with
+   the password once, the probe `trx-duo` (why `image`, Zynq 10 from
+   `soc_id`, stock app `sdr_receiver_hpsdr_trx_duo`); install = the agent
+   beside the board's receiver (`start.sh.stock` kept, the new start.sh runs
+   the TRX-duo app's own start.sh, then `serve --bind eth0 --fpga none
+   --watchdog 30`); `ctl status` board `trx-duo`, `fpga_c` null; the
+   watchdog armed after 120 s, 30 s (`cadence_wdt` nowayout 0 —
+   `/sys/class/watchdog/watchdog0/` has no attributes on this kernel, the
+   module parameter answers); the receiver streams on as before (192 kHz,
+   no frame lost).
 4. **Uninstall**: `start.sh.stock` back, the board's receiver streams as
    before; then the power cycled at the board, never from here.
 5. **The new-user install** (REDPITAYA.md, memory "RP fresh-install check"):
