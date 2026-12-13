@@ -506,6 +506,8 @@ function renderStatus(d) {
   // Fast RX (rx.html): the menu's link and the DX cluster's ⚡ while this viewer may tune one
   { const fx = $('#nav-fastrx'); if (fx) fx.hidden = !d.fastrx; }
   Dxc.setFast(!!d.fastrx);
+  // the extractors' comparison (extractors.html) while a shadow extractor runs
+  { const xl = $('#xc-link'); if (xl) xl.hidden = !(d.extcmp && d.extcmp.modes && d.extcmp.modes.length); }
   $('#call').textContent = d.call || 'IONOSPOTTER';
   $('#version').textContent = d.locator || (d.version ? `v${d.version}` : '');
   renderFeedAddress(d.feed_address);
@@ -1825,23 +1827,20 @@ function renderStats() {
   }
   // WSPR, JTTY and OHF (stats v13, Dan 2026-12-09; OHF v14, 2026-12-11: "přidej
   // k nějaké řídké statistice, třeba jtty"): a few spots an hour each — a chart
-  // of their own, WSPR up, JTTY and OHF down from one zero (summed a band; the
-  // summary above has each mode apart)
-  const low = d.jtty && d.ohf ? {
-    spots: Object.fromEntries(d.bands.map((b) => [b, d.jtty.spots[b].map((v, i) => {
-      const w = d.ohf.spots[b][i];
-      return v == null && w == null ? null : (v || 0) + (w || 0);
-    })])),
-  } : d.jtty || d.ohf;
-  const lowName = d.jtty && d.ohf ? 'JTTY + OHF' : d.jtty ? 'JTTY' : 'OHF';
-  $('#wj-spots').hidden = !d.wspr && !low;
-  if (d.wspr || low) {
-    $('#wj-spots-sub').textContent = `${d.wspr ? 'WSPR' : ''}${d.wspr && low ? ` up, ${lowName} down from the same zero` : low ? lowName : ''}` +
+  // of their own, WSPR up, JTTY down from the zero and OHF up from the bottom
+  // (2026-12-13, Dan: "jtty ma zustat jak je, ale ohf a byt zespoda nahoru"),
+  // the two of the lower half on one scale
+  const wj = [...(d.wspr ? [{ name: 'WSPR', series: perHour(d.wspr), color: modeColor('wspr') }] : []),
+              ...(d.jtty ? [{ name: 'JTTY', series: perHour(d.jtty), color: modeColor('jtty') }] : []),
+              ...(d.ohf ? [{ name: 'OHF', series: perHour(d.ohf), color: modeColor('ohf'), bottom: true }] : [])];
+  $('#wj-spots').hidden = !wj.length;
+  if (wj.length) {
+    const facing = wj.length === 3;
+    $('#wj-spots-sub').textContent = (facing ? 'WSPR up; JTTY down from the same zero, OHF up from the bottom, the two on one scale'
+      : wj.length === 2 ? `${wj[0].name} up, ${wj[1].name} down from the same zero` : wj[0].name) +
       ', on a scale of their own — each call spotted once a band in 10 min';
-    Charts.mirror($('#chart-spots-wj'), x,
-      [...(d.wspr ? [{ name: 'WSPR', series: perHour(d.wspr), color: modeColor('wspr') }] : []),
-       ...(low ? [{ name: lowName, series: perHour(low), color: modeColor(d.jtty ? 'jtty' : 'ohf') }] : [])],
-      (v) => fmt(v, v < 10 && v % 1 ? 1 : 0), d.wspr && low ? 160 : 110, stats.logY, stats.smooth);
+    Charts.mirror($('#chart-spots-wj'), x, wj, (v) => fmt(v, v < 10 && v % 1 ? 1 : 0),
+      wj.length > 1 ? 160 : 110, stats.logY, stats.smooth);
   }
   // a band's block: CW over RTTY (a mode the band does not decode: an empty
   // strip), both in one ramp — the strip's place says the mode, each its own scale

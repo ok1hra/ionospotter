@@ -308,9 +308,14 @@ Settings and Log stay closed until the password is set once, as above.
   off a contest 0.7 % wrong calls against balanced's 1.3 % — the
   [manual's comparison](docs/MANUAL.md#extractors) and
   [how v2 was made](docs/EXTRACTOR-V2.md), from Rudy N2WQ's proposals on
-  Vojta OK1IAK's synthetic truth). `[decode] extractor_shadow` runs a
-  second one on the same words for comparison only: its spots are never
-  sent, they go to the analysis database, the datalog and the status.
+  Vojta OK1IAK's synthetic truth), or **gated** — Fred Krause WF8Z's
+  Gated Rule from his SparkGap skimmer, ported to C
+  ([`docs/EXTRACTOR-GATED.md`](docs/EXTRACTOR-GATED.md)).
+  `[decode] extractor_shadow` and `extractor_shadow2` run one or two more on
+  the same words for comparison only: their spots are never sent, they go
+  to the analysis database, the datalog, the status and a page that
+  compares all of them against the RBN hour by hour (`extractors.html`,
+  linked from Statistics).
   The decoder and the RBN feed are tuned on live air against CW Skimmer
   Server (v0.6.0): IQ recorded beside live decoding was replayed and scored on
   the same antenna, and the winners became the defaults. Method, numbers and
@@ -1374,6 +1379,8 @@ written with the help of Claude Code.
 | [SDRIAK](https://github.com/bubnikv/sdriak) fused DeepCW kernel (`dcw4_kernel.c`, `dcw4_enc_*.c`, a C port; its encoder now `conformer.inc`, shared with DeepRTTY) and `tools/deepcw_narrow_extract.py` | the CW v4 forward pass on the CPU; CW v4 follows SDRIAK's DeepCW analysis ([DeepCW.md](https://github.com/bubnikv/sdriak/blob/master/decoder_modules/cw_engine/DeepCW.md)) | Vojtěch Bubník OK1IAK | GPL-3.0-or-later |
 | CW v4's call reader (`dcw4_callread.c`) and the evidence extractor (`callev.c`) | calls read against MASTER.SCP; spots from the words as evidence | Dan OK1HRA | GPL-3.0-or-later |
 | Extractor v2 (preset `v2` of `callev.c`) and its synthetic bench (`tools/pileup-sim/`, `tools/callev-bench/`) | fewer callers spotted as runners, fewer wrong calls — [`docs/EXTRACTOR-V2.md`](docs/EXTRACTOR-V2.md) | the idea: Rudy N2WQ's proposals *CW/RTTY Skimmer from First Principles* and *Getting callsigns and roles right: from skimmer to cluster*; the synthetic-truth method and [pathsim](https://github.com/bubnikv/pathsim) (a C++ port of AE4JY's PathSim, run as an external tool): Vojtěch Bubník OK1IAK; the direction, the recordings and the choices: Dan OK1HRA | GPL-3.0-or-later |
+| [SparkGap](https://github.com/hotairfred/SparkGap)'s Gated Rule (`spot_rule2.py` and the `spot_rule.py` parts it uses, ported to C as `src/engine/gated.c`; checked spot for spot against the Python by `tools/gated-diff.py` and the gate `gated`) | the extractor `gated` — [`docs/EXTRACTOR-GATED.md`](docs/EXTRACTOR-GATED.md) | Fred Krause WF8Z | GPL-3.0 |
+| The Reverse Beacon Network's call patterns ([patt3ch.lst](https://data.reversebeacon.net/downloads/patt3ch/patt3ch.lst)), **not shipped**, fetched weekly when the Gated Rule runs | the Gated Rule's reads by a call's shape | the RBN (CW Skimmer's pattern list, kept for RBN) | — |
 | [DeepRTTY](https://github.com/e04/DeepRTTY) model (`weights/deeprtty.bin`) and its stream read-out (`drtty_merge.c`, `web/drtty/deeprtty.js`: the tokens, the overlap merger, ITA2 — a port of `rtty_stream.py`) | the DeepRTTY engine (`rtty:deep`) and the RTTY palette's DeepRTTY | e04 | MIT |
 | [deepcw-engine](https://github.com/e04/deepcw-engine) model — **not shipped**, fetched on request | DeepCW v1 (`cw:deepcw`) | e04 | AGPL-3.0-only |
 | [WebRTC](https://webrtc.googlesource.com/src) NetEq (`modules/audio_coding/neteq/`) and the signal-processing routines it calls (`common_audio/signal_processing/`, `third_party/spl_sqrt_floor/`), translated to JavaScript (`web/neteq/neteq.js`; pinned in `web/neteq/VENDOR.md`, checked bit for bit against the C++ by `tools/neteq-ref/`) | the waterfall's audio: the adaptive jitter buffer, time stretching and concealment between the socket and the loudspeaker | the WebRTC project authors; WebRtcSpl_SqrtFloor Wilco Dijkstra | BSD-3-Clause + the WebRTC patent grant (`web/neteq/LICENSE`, `PATENTS`); SqrtFloor public domain |

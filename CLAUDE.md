@@ -225,6 +225,34 @@ here; what was done and why is in git.
   `tools/callev-bench/rttyrun.sh` (JARTS 40 m vs RBN); tuned only on the
   recorded RTTY contests' datalog (Dan: after 12-12/13 and the next weekend). Balanced stays the default (golden
   unchanged); a default change = after a shadow week on real air.
+- **The Gated Rule (WF8Z)** (2026-12-13, Dan, after Fred Krause WF8Z's
+  mail comparing our extractors with his rule: balanced 906 real / 1.20 %
+  unconfirmed, v2 909 / 1.35 %, his 842 / 0.52 %, 29–53 s later):
+  `[decode] extractor=gated` = SparkGap's `spot_rule2.py` (GPL-3.0) ported
+  to C, `src/engine/gated.c` (preset `SKIM_CALLEV_GATED` in callev.c
+  dispatches to it; CW only — RTTY refuses it). A slot's v4 words in 30-s
+  windows by arrival (Fred's converter), all slots one pass; each word its
+  own level (lvl − flo − 8 dB) for gate 7. Calls' shapes from the RBN's
+  `patt3ch.lst`, fetched weekly into the state dir while gated runs
+  (`src/headless/patt3ch.c`, `SKIM_PATT3CH_URL`), else SCP = "+". Identical
+  to the Python spot for spot (`SKIM_GATED_DUMP` + `tools/gated-diff.py`:
+  CQWW 20 m 137 = 137, 40 m 72 = 72; gate `gated` on `tests/gated/` made by
+  `tools/gated-fixture.py`). **Two shadows**: `[decode] extractor_shadow`
+  and `extractor_shadow2` (`SKIM_EXTRACT_SHADOW2`; never the one in use nor
+  shadow 1's) — pipeline.c `ev2[2]`, status bands `shadow2`, analysis.db
+  `spot_ctx.shadow2`, events `shadow` carry `slot`. **The comparison**
+  (`src/headless/extcmp.c`, gate `extcmp`): while a shadow runs, every
+  extractor's spot (`skim_pipeline_set_xspot_cb`) is judged 30 min later
+  against the RBN telnet (logged in under [feed] call, own spots out, the
+  link up from 10 min before) — episodes, confirmed / bust / held /
+  unconfirmed, recall — hourly rows in `<state>/extcmp.tsv` (90 d), public
+  `GET /api/extcmp?mode=&hours=`, the page `web/extractors.html` (three
+  charts in time, totals, bands; CW / RTTY while the RTTY shadow runs),
+  linked over Statistics' CW chart while status.json `extcmp` names a mode.
+  Credits (Fred WF8Z, SparkGap) in About, README, the page and the sources.
+  `docs/EXTRACTOR-GATED.md`. Same day: the third spots chart has JTTY down
+  from the zero and OHF up from the bottom on one scale (`bottom: true` in
+  Charts.mirror), every half's mode name at both edges.
 - **How sure of a call** (2026-12-09, Dan): the evidence extractor's spots
   carry `p` (the call's group posterior) and `pcal` (the calibrated P) +
   `reads` (`SkimCallevSpot`) — into the callev trace / [datalog], analysis.db
