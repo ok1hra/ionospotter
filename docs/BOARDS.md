@@ -304,6 +304,21 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    `cdns-wdt` 10 s (`/dev/watchdog`), one XADC (`in_temp0_raw` 0 with the
    PL empty), 512 MB, PHY Intel XWAY PHY11G at address 1, gigabit. The USB
    cable to hra3 shows no device (no console).
+   **The XADC reads 0 on every channel** — the temperature and the supplies
+   (vccint …), with fventuri's receiver loaded too: no FPGA temperature on
+   this board (the agent says `fpga_c: null`, never −273 °C; the FPGA
+   thermal guard has nothing to act on — the CPU's stays).
+   The agent 0.10 run by hand from `/tmp` (monitor, no watchdog): `trx-duo`
+   (why `image`), PSS_IDCODE 0x13722093 by its `mmap` of the SLCR (a
+   `read()` of `/dev/mem` is what fails), `fpga_c` null — after two fixes
+   its first run showed: `--fpga none` was taken for `--sim-skrf` (the
+   122.88-16, "sim"), and the zero XADC read −273 °C.
+2'. **Its own receiver, first look** (2026-12-13, no antenna on the inputs):
+   started by its own `start.sh` (RAM only), discovery `R_PITAYA` code 25
+   board 1, idle; 48 / 96 / 192 kHz at 48 011 / 96 004 / 191 994 Hz over
+   10–20 s, no frame lost; RMS −111.8 / −108.8 / −105.8 dBFS (white:
+   −3 dB a halving — the inputs' own noise). Orientation and level wait for
+   an antenna.
 2. **Its own receiver, from the PC** (nothing on the board changes; the
    stock server streams to whoever asks — no other client then):
    - orientation: `ionospotter-hpsdr-probe <IP> 192 9996000 20` then
