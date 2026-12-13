@@ -78,6 +78,7 @@ users=1
 EOF
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DISCOVERY_PORT=$((35000 + RANDOM % 5000))
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 "$HL" --config "$T/headless.ini" > "$T/hl.log" 2>&1 &
 PIDS+=($!)
 

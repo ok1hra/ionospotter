@@ -1116,7 +1116,7 @@ struct _SkimCallev {
   double last_te, last_prune;
   GArray *spots;                       /* double: the band's spots' times (qso) */
   double first_te;                     /* the first word's (NAN: none yet)   */
-  SkimGated *gated;                    /* preset "gated": the Gated Rule (WF8Z)
+  SkimGated *gated;                    /* preset "gated": the Gated Rule (WX7V/WF8Z)
                                         * decides, the rest stands idle       */
 };
 
@@ -2137,7 +2137,7 @@ static SkimCallev *callev_new(Knobs K, SkimCallevSpotFn fn, gpointer user) {
 }
 
 SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user) {
-  if (preset == SKIM_CALLEV_GATED) {           /* WF8Z's rule on the same words */
+  if (preset == SKIM_CALLEV_GATED) {           /* WX7V/WF8Z's rule on the same words */
     SkimCallev *x = callev_new(preset_knobs(SKIM_CALLEV_BALANCED), fn, user);
     x->gated = skim_gated_new(fn, user);
     return x;

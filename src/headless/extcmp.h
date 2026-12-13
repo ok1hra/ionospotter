@@ -59,14 +59,23 @@ void skim_hd_extcmp_spot(SkimHdExtcmp *x, int slot, const char *extractor, const
 /* An RBN spot (the link's thread; a gate feeds its own). */
 void skim_hd_extcmp_rbn(SkimHdExtcmp *x, const char *spotter, const char *mode, const char *call,
                         double khz, gint64 t);
+/* A replay's (ionospotter-extcmp-retro: the datalog's words and RBN feed
+ * judged after the fact): no link of its own — skim_hd_extcmp_link() drives
+ * it —, the hours counted from `start` (unix s) on, the RBN's spots by `call`
+ * (this station's own) left out. */
+SkimHdExtcmp *skim_hd_extcmp_new_replay(const char *dir, const char *call, gint64 start);
+/* A line of the RBN's telnet feed at t (unix s): TRUE = a spot, taken. */
+gboolean skim_hd_extcmp_rbn_line(SkimHdExtcmp *x, const char *line, gint64 t);
+
 /* The gate's clock: the RBN link up since `since` (0 = down). */
 void skim_hd_extcmp_link(SkimHdExtcmp *x, gint64 since);
 
 /* Each minute (main loop): judge what is due, close hours. */
 void skim_hd_extcmp_tick(SkimHdExtcmp *x, gint64 now);
 
-/* GET /api/extcmp?mode=CW&hours=48: the page's data — counts, the page
- * makes the shares. Public (no address, no path). */
+/* GET /api/extcmp?mode=CW&hours=48[&end=T]: the page's data — counts, the
+ * page makes the shares; the hours up to now (the range's end: the hour
+ * holding it, the last). Public (no address, no path). */
 char *skim_hd_extcmp_json(SkimHdExtcmp *x, const char *mode, guint hours, gint64 now);
 
 /* status.json's "extcmp": the modes compared now ({"modes":["CW"]}), or

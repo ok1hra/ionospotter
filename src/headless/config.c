@@ -68,15 +68,15 @@ static const char DEFAULT_CONFIG[] =
   "# who decides a v4 band's spots: the evidence extractor (fast, balanced or\n"
   "# strict: how long a call waits for its proof; v2: extractor v2, fewer\n"
   "# callers and busts — docs/EXTRACTOR-V2.md)\n"
-  "#extractor=balanced\n"
-  "# or gated: WF8Z's Gated Rule (SparkGap's spot rule on the same words)\n"
+  "#extractor=strict\n"
+  "# or gated: WX7V/WF8Z's Gated Rule (SparkGap's spot rule on the same words)\n"
   "# a second extractor on the same words, for comparison only (fast, balanced,\n"
-  "# strict, v2 or gated; empty = none): its spots are never sent, they go to the\n"
-  "# datalog's callev trace, the analysis database, the status and the page\n"
-  "# comparing the extractors against the RBN (/extractors.html)\n"
-  "#extractor_shadow=\n"
-  "# … and a second one beside it, the same way\n"
-  "#extractor_shadow2=\n# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
+  "# strict, v2 or gated; none = none, empty = v2): its spots are never sent,\n"
+  "# they go to the datalog's callev trace, the analysis database, the status\n"
+  "# and the page comparing the extractors against the RBN (/extractors.html)\n"
+  "#extractor_shadow=v2\n"
+  "# … and a second one beside it, the same way (empty = gated)\n"
+  "#extractor_shadow2=gated\n# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
   "log=false\n"
   "# on a band that decodes RTTY too, keep its CW decoders off the RTTY stations\n"
   "# it copies (an FSK tone reads as junk CW); off until measured live\n"
@@ -1119,7 +1119,9 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   {
     char *ex = g_key_file_get_string(kf, "decode", "extractor", NULL);
     h->ev = TRUE;
-    h->ev_preset = SKIM_CALLEV_BALANCED;
+    /* strict unless said (2026-12-13, Dan: the main extractor strict, v2 and
+     * the Gated Rule its shadows — compared against the RBN from the start) */
+    h->ev_preset = SKIM_CALLEV_STRICT;
     if (ex) { g_strstrip(ex); }
     /* "current" (the text extractor) left the choices on 2026-12-04 (Dan):
      * off a contest it spots callers (held 9 %) and busts (7 %); a config
@@ -1137,11 +1139,12 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   {
     /* the shadow extractor (2026-12-11, Dan): its spots only compared */
     char *ex = g_key_file_get_string(kf, "decode", "extractor_shadow", NULL);
+    /* v2 unless said, "none" = none (2026-12-13, Dan) */
     h->ev_shadow = FALSE;
     h->ev_shadow_preset = SKIM_CALLEV_V2;
     if (ex) { g_strstrip(ex); }
-    if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
-      if (!ev_preset_of(ex, &h->ev_shadow_preset)) {
+    if (!ex || g_ascii_strcasecmp(ex, "none") != 0) {
+      if (ex && ex[0] && !ev_preset_of(ex, &h->ev_shadow_preset)) {
         bad(error, path, "[decode] extractor_shadow \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
         g_free(ex);
         return FALSE;
@@ -1154,11 +1157,12 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     /* … and a second shadow beside it (2026-12-13, Dan: "budou dva 1 a 2"):
      * none where it names the one in use or the first shadow's */
     char *ex = g_key_file_get_string(kf, "decode", "extractor_shadow2", NULL);
+    /* the Gated Rule unless said, "none" = none (2026-12-13, Dan) */
     h->ev_shadow2 = FALSE;
     h->ev_shadow2_preset = SKIM_CALLEV_GATED;
     if (ex) { g_strstrip(ex); }
-    if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
-      if (!ev_preset_of(ex, &h->ev_shadow2_preset)) {
+    if (!ex || g_ascii_strcasecmp(ex, "none") != 0) {
+      if (ex && ex[0] && !ev_preset_of(ex, &h->ev_shadow2_preset)) {
         bad(error, path, "[decode] extractor_shadow2 \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
         g_free(ex);
         return FALSE;

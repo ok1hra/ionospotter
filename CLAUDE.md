@@ -223,9 +223,13 @@ here; what was done and why is in git.
   analysis.db's shadow events carry `mode`. Tools for an RTTY v2:
   `tools/pileup-sim --mode rtty` (ITA2 FSK, `realism.py`),
   `tools/callev-bench/rttyrun.sh` (JARTS 40 m vs RBN); tuned only on the
-  recorded RTTY contests' datalog (Dan: after 12-12/13 and the next weekend). Balanced stays the default (golden
-  unchanged); a default change = after a shadow week on real air.
-- **The Gated Rule (WF8Z)** (2026-12-13, Dan, after Fred Krause WF8Z's
+  recorded RTTY contests' datalog (Dan: after 12-12/13 and the next weekend). The default is **strict** since
+  2026-12-13 (Dan: "hlavni extraktor byl strict, prvni shadow v2 a druhy
+  shadow ten novy od Freda" — config.c only; the golden runs the engine's
+  own default, unchanged), shadow 1 **v2** and shadow 2 **gated** by default
+  (blank = the default, `none` = none; tests that start the product point
+  `SKIM_EXTCMP_RBN` / `SKIM_PATT3CH_URL` at 127.0.0.1:9).
+- **The Gated Rule (WX7V/WF8Z)** (2026-12-13, Dan, after Fred Krause WF8Z's
   mail comparing our extractors with his rule: balanced 906 real / 1.20 %
   unconfirmed, v2 909 / 1.35 %, his 842 / 0.52 %, 29–53 s later):
   `[decode] extractor=gated` = SparkGap's `spot_rule2.py` (GPL-3.0) ported
@@ -249,7 +253,14 @@ here; what was done and why is in git.
   `GET /api/extcmp?mode=&hours=`, the page `web/extractors.html` (three
   charts in time, totals, bands; CW / RTTY while the RTTY shadow runs),
   linked over Statistics' CW chart while status.json `extcmp` names a mode.
-  Credits (Fred WF8Z, SparkGap) in About, README, the page and the sources.
+  Credits (Chris White WX7V — the rule's author —, Fred Krause WF8Z — his
+  additions; SparkGap) in About, README, the page and the sources; its name
+  everywhere "Gated rule (WX7V/WF8Z)" (Fred's mail, 2026-12-13).
+  The page has Statistics' time bar (`end=` on /api/extcmp). **After the
+  fact**: `tools/extcmp-retro.sh` → `ionospotter-extcmp-retro spots|judge`
+  (src/extcmp_retro_main.c) makes extcmp.tsv from [datalog] sessions (words
+  + rbn=; hra3's from 2026-12-08 19:25Z — the datalog before lived in the
+  service's PrivateTmp and is gone); EXTRACTOR-GATED.md "After the fact".
   `docs/EXTRACTOR-GATED.md`. Same day: the third spots chart has JTTY down
   from the zero and OHF up from the bottom on one scale (`bottom: true` in
   Charts.mirror), every half's mode name at both edges.

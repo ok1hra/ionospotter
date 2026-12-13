@@ -85,6 +85,7 @@ head -c 15139839 /dev/zero > "$T/bad/$C/model.onnx"
 # DeepCW fetch the bad mirror; no model where the engine looks
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((30000 + RANDOM % 5000))   # never the LAN's instances
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE

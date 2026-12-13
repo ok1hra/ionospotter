@@ -1,6 +1,6 @@
 /* patt3ch.h — the RBN's call patterns for the Gated Rule (engine/gated.h).
  *
- * The Gated Rule (Fred Krause WF8Z's, from SparkGap) asks how common a
+ * The Gated Rule (Chris White WX7V's and Fred Krause WF8Z's, from SparkGap) asks how common a
  * call's shape is: a pattern flagged "+" in the Reverse Beacon Network's
  * patt3ch.lst wants 2 reads, an unflagged one 3, a call of no pattern 5.
  * This keeps <dir>/patt3ch.lst from

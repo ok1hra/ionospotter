@@ -1,4 +1,4 @@
-/* gated.c — the Gated Rule (WF8Z) on CW v4's words. See gated.h.
+/* gated.c — the Gated Rule (WX7V/WF8Z) on CW v4's words. See gated.h.
  *
  * A port of SparkGap's spot_rule2.py (GateSpotRule) and the parts of
  * spot_rule.py it calls (split_runs, tokens, slash_reads, is_exchange,
@@ -9,8 +9,8 @@
  * at SparkGap's defaults (gated.h), and how the words reach it (30-s windows
  * of a pipeline slot).
  *
- * Copyright (C) 2026 Dan Pech OK1HRA; the rule: Fred Krause WF8Z (SparkGap,
- * GPL-3.0).
+ * Copyright (C) 2026 Dan Pech OK1HRA; the rule: Chris White WX7V, with
+ * additions by Fred Krause WF8Z (SparkGap, GPL-3.0).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "gated.h"

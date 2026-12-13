@@ -80,7 +80,7 @@ engine_sources = [
   'src/engine/decode_rtty_deep.c', # the DeepRTTY engine (rtty:deep)
   'src/engine/drtty_kws.c',    # DeepRTTY: calls on the posteriors in ITA2 code space
   'src/engine/callev.c',       # CW v4: the evidence extractor (voices, roles)
-  'src/engine/gated.c',        # … its preset gated: WF8Z's Gated Rule (SparkGap)
+  'src/engine/gated.c',        # … its preset gated: WX7V/WF8Z's Gated Rule (SparkGap)
   'src/engine/cw_reader.c',    # neural over re-reader (TCN+CTC, pane-only)
   'src/engine/tone_split.c',   # per-channel carrier splitter (multi-signal)
   'src/engine/snr_meter.c',    # shadow SNR against the band floor
@@ -274,7 +274,7 @@ ionospotter_callev_test = executable('ionospotter-callev-test',
 )
 test('callev', ionospotter_callev_test, args : [ionospotter_callev_replay], timeout : 120)
 
-# Gate gated: the Gated Rule's C port (Fred Krause WF8Z's, from SparkGap)
+# Gate gated: the Gated Rule's C port (Chris White WX7V's and Fred Krause WF8Z's, from SparkGap)
 # against spot_rule2.py's own spots on 40 passes of CQ WW 20 m (tests/gated,
 # tools/gated-fixture.py).
 ionospotter_gated_test = executable('ionospotter-gated-test',
@@ -1086,6 +1086,17 @@ ionospotter_extcmp_test = executable('ionospotter-extcmp-test',
   dependencies : engine_deps,
 )
 test('extcmp', ionospotter_extcmp_test, timeout : 60)
+
+# The comparison after the fact, from [datalog] sessions (extcmp_retro_main.c):
+# each session's words through the named extractors, then their spots and the
+# session's RBN feed through one extcmp in replay.
+ionospotter_extcmp_retro = executable('ionospotter-extcmp-retro',
+  ['src/extcmp_retro_main.c', 'src/headless/extcmp.c', 'src/headless/config.c', 'src/headless/ohf_dials.c',
+   'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
 
 ionospotter = executable('ionospotter',
   ['src/headless_main.c', headless_sources, weights_res, web_res, data_res],

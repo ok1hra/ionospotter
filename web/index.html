@@ -690,8 +690,8 @@
               <small data-nofold>The CW decoder of every band that does not name its own. A band's own engine: <a href="#" class="set-link" data-goto="mx">Bands
               &amp; modes → Modes and schedules</a>, the engine's name under its CW tick.</small>
               <small class="warn" id="v4-warn">v4.1 DeepCW reads 3–5 dB deeper than v3 and far better in fading, at about three times its CPU on a busy band — see its compute check below</small></label>
-            <label>CW v4 extractor <select name="decode.extractor" data-default="balanced">
-              <option value="fast" title="q13 · held 2.3 %">Fast — spots sooner, a few more wrong calls</option><option value="balanced" title="q12 · held 1.7 %">Balanced (recommended)</option><option value="strict" title="q10 · held 1.7 %">Strict — waits for a second read</option><option value="v2" title="v2 · held 1.3 %, bust 0.2 %">v2 — fewer callers and wrong calls (new)</option><option value="gated" title="Fred Krause WF8Z's rule from SparkGap">Gated rule (WF8Z) — SparkGap's spot rule</option></select>
+            <label>CW v4 extractor <select name="decode.extractor" data-default="strict">
+              <option value="fast" title="q13 · held 2.3 %">Fast — spots sooner, a few more wrong calls</option><option value="balanced" title="q12 · held 1.7 %">Balanced</option><option value="strict" title="q10 · held 1.7 %">Strict — waits for a second read (recommended)</option><option value="v2" title="v2 · held 1.3 %, bust 0.2 %">v2 — fewer callers and wrong calls (new)</option><option value="gated" title="Chris White WX7V's and Fred Krause WF8Z's rule from SparkGap">Gated rule (WX7V/WF8Z) — SparkGap's spot rule</option></select>
               <small>How sure CW v4 must be of a call before it spots it. The evidence extractor follows each station's
               voice (its own frequency and level) and turns, weighs a call over its repeats and spots only the station
               that owns the frequency (CQ, TEST, TU); its presets differ in how long a call read once waits for its
@@ -699,21 +699,21 @@
               the runner's frequency, as a share of the stations spotted: Fast 2.3 % (q13), Balanced 1.6 % (q12), Strict
               1.7 % (q10), v2 1.3 %; CW Skimmer 1.1 %. v2 also halves the wrong calls off a contest (1.3 → 0.7 %). The
               comparison and v2's story: <a href="https://github.com/ok1hra/ionospotter/blob/main/docs/MANUAL.md#extractors" target="_blank" rel="noopener">the manual</a>.
-              <b>Gated rule (WF8Z)</b> is Fred Krause WF8Z's spot rule from his SparkGap skimmer (GPL-3.0), ported to C:
+              <b>Gated rule (WX7V/WF8Z)</b> is SparkGap's spot rule (GPL-3.0) — Chris White WX7V's, with Fred Krause WF8Z's additions — ported to C:
               the same words in 30-s windows through 13 gates — reads by RBN's call patterns, keyword ties, the
               frequency's owner; on four recordings fewer wrong spots than balanced, some 30–50 s later.</small></label>
-            <label>Shadow extractor 1 <select name="decode.extractor_shadow" data-default="">
-              <option value="">none</option><option value="v2">v2</option><option value="gated">Gated rule (WF8Z)</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
+            <label>Shadow extractor 1 <select name="decode.extractor_shadow" data-default="v2">
+              <option value="none">none</option><option value="v2">v2</option><option value="gated">Gated rule (WX7V/WF8Z)</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
               <small>A second extractor on the same CW v4 words, for comparison only: its spots are never sent. What it
               would have spotted goes to the analysis database (events "shadow"; each spot's <i>shadow</i>: had it spotted the
               call already), the datalog's extractor trace and the status (each band's spots of both and how many the other
               had), and while one runs, a page compares them all against the RBN, hour by hour (Statistics, over
               "Spots per hour, by band"; it logs in to the RBN's telnet under your call). Costs little: the extractor is
-              light beside the decoder. The same as the extractor in use = none.</small></label>
-            <label>Shadow extractor 2 <select name="decode.extractor_shadow2" data-default="">
-              <option value="">none</option><option value="gated">Gated rule (WF8Z)</option><option value="v2">v2</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
+              light beside the decoder. On by default (v2), so the comparison runs from the start. The same as the extractor in use = none.</small></label>
+            <label>Shadow extractor 2 <select name="decode.extractor_shadow2" data-default="gated">
+              <option value="none">none</option><option value="gated">Gated rule (WX7V/WF8Z)</option><option value="v2">v2</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
               <small>A second shadow beside the first, the same way — three extractors side by side on the
-              comparison page. The same as the extractor in use or as shadow 1 = none.</small></label>
+              comparison page; on by default (the Gated rule). The same as the extractor in use or as shadow 1 = none.</small></label>
             <label class="adv">v4 threads <input name="decode.v4_workers" inputmode="numeric" placeholder="0">
               <small>CW v4's inference threads; 0 = half the CPUs</small></label>
             <label class="adv">Threads per band <input name="decode.engine_threads" inputmode="numeric" placeholder="0">
@@ -1513,7 +1513,7 @@
         follows; the call reader and the evidence extractor by <b>Dan OK1HRA</b>; extractor v2 from the proposals of
         <b>Rudy N2WQ</b>, measured on Vojtěch Bubník OK1IAK's synthetic truth (his
         <a href="https://github.com/bubnikv/pathsim" target="_blank" rel="noopener">pathsim</a>, after AE4JY's PathSim);
-        the Gated Rule extractor is <b>Fred Krause WF8Z</b>'s spot rule from his
+        the Gated Rule extractor is <b>Chris White WX7V</b>'s spot rule, with additions by <b>Fred Krause WF8Z</b>, from their
         <a href="https://github.com/hotairfred/SparkGap" target="_blank" rel="noopener">SparkGap</a> (GPL-3.0), ported to C,
         with the Reverse Beacon Network's call patterns (patt3ch.lst)</dd>
       <dt>DeepRTTY</dt><dd>the network and its stream read-out by <b>e04</b>

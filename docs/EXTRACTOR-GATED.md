@@ -1,8 +1,9 @@
-# The Gated Rule (WF8Z) as an extractor
+# The Gated Rule (WX7V/WF8Z) as an extractor
 
 The extractor `gated` (`[decode] extractor=gated`, or a shadow:
-`extractor_shadow=gated`, `extractor_shadow2=gated`) is **Fred Krause WF8Z's
-Gated Rule** — the spot rule of his skimmer
+`extractor_shadow=gated`, `extractor_shadow2=gated`) is **the Gated Rule** —
+**Chris White WX7V**'s, with later additions by **Fred Krause WF8Z** (both work
+on SparkGap; Fred's word, 2026-12-13) — the spot rule of their skimmer
 [SparkGap](https://github.com/hotairfred/SparkGap) (`spot_rule2.py`, its
 `docs/SPOT_RULES.md`; GPL-3.0) — ported to C in `src/engine/gated.c` and run
 on CW v4's words beside the evidence extractor. Added 2026-12-13 at Dan's
@@ -71,6 +72,30 @@ recall = of the stations any extractor confirmed). The page
 `extractors.html` (Statistics → over "Spots per hour, by band") draws recall,
 held and bust in time, totals and bands; CW / RTTY while the RTTY shadow
 runs too. The rows are kept 90 days in `<state>/extcmp.tsv`.
+
+Since 2026-12-13 (Dan) the shadows run by default — the extractor in use
+strict, shadow 1 v2, shadow 2 gated — so every station compares them from its
+first start. The page's range has Statistics' time bar under it (the whole
+history, the window dragged; `GET /api/extcmp?…&end=T`).
+
+## After the fact, from the datalog
+
+`tools/extcmp-retro.sh BUILDDIR OUTDIR SCP PATT3CH X CALL SESSION…` makes the
+same rows from [datalog] sessions (the words and `rbn=` on):
+`ionospotter-extcmp-retro spots` feeds a session's `words-cw.wtap` to one
+extractor of each preset a band, in the order and the blocks its live
+extractor ate them (the band's `words-<band>.map`; the ids are a band's own,
+the band is the map holding the id nearest the word's `fhz`), ticked on the
+blocks' wall clock, the session's own [filter] applied (`--config`, from
+meta.jsonl) — on 20261212-081926Z balanced and v2 gave the spots the live
+callev trace holds (151 of 153, 156 of 158; the rest seconds apart at a
+session's end or an idle tick). `… judge` puts every session's spots and its
+RBN telnet log (`rbn-*.txt`) through one extcmp in replay
+(`skim_hd_extcmp_new_replay`: no link of its own, the hours from the first
+event, the link up from the first spot line after a connect, down after
+5 min silent or at a session's end) and writes `extcmp.tsv`. Put into
+`<state>/ionospotter/` only while no IonoSpotter with a shadow runs: a
+running one rewrites the file from what it holds.
 
 Not done: RTTY (the rule refuses nothing, but it was written for CW; the
 RTTY extractors stay fast/balanced/strict), SparkGap's other node options.

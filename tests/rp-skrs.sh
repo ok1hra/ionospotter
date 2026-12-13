@@ -64,6 +64,7 @@ INI
 } > "$T/headless.ini"
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_HPSDR_DISCOVER=127.0.0.8:$P
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((40000 + RANDOM % 5000))
 # the manager's password, set before the start; its session for every call
 # below (they read the manager's status.json and post as the manager)

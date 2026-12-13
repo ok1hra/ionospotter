@@ -285,6 +285,28 @@ SkimHdExtcmp *skim_hd_extcmp_new(const char *dir, const char *call, const char *
   return x;
 }
 
+SkimHdExtcmp *skim_hd_extcmp_new_replay(const char *dir, const char *call, gint64 start) {
+  SkimHdExtcmp *x = skim_hd_extcmp_new(dir, NULL, NULL);
+  if (call && *call) {
+    x->call = g_ascii_strup(call, -1);
+    char *dash = strchr(x->call, '-');
+    if (dash) { *dash = '\0'; }
+  }
+  x->closed_to = start - start % 3600;
+  x->link_fixed = TRUE;
+  x->link_since = 0;
+  return x;
+}
+
+gboolean skim_hd_extcmp_rbn_line(SkimHdExtcmp *x, const char *line, gint64 t) {
+  char spotter[32] = "", call[16] = "";
+  double khz = 0;
+  int mode = -1;
+  if (!x || !parse_line(line, spotter, sizeof spotter, call, sizeof call, &khz, &mode)) { return FALSE; }
+  skim_hd_extcmp_rbn(x, spotter, MODE[mode], call, khz, t);
+  return TRUE;
+}
+
 void skim_hd_extcmp_free(SkimHdExtcmp *x) {
   if (!x) { return; }
   g_atomic_int_set(&x->stop, 1);
@@ -598,6 +620,7 @@ static void json_vec(GString *s, const guint *v) {
 }
 
 char *skim_hd_extcmp_json(SkimHdExtcmp *x, const char *mode, guint hours, gint64 now) {
+  /* now: the range's end (the page's time bar moves it back) */
   int m = mode_ix(mode);
   if (m < 0) { m = 0; }
   hours = CLAMP(hours ? hours : 48, 1, KEEP_DAYS * 24);
@@ -626,7 +649,7 @@ char *skim_hd_extcmp_json(SkimHdExtcmp *x, const char *mode, guint hours, gint64
   GPtrArray *bands = g_ptr_array_new();
   for (guint i = 0; i < x->rows->len; i++) {
     const Row *r = &g_array_index(x->rows, Row, i);
-    if (r->mode != m || r->hour < from) { continue; }
+    if (r->mode != m || r->hour < from || r->hour > now) { continue; }
     gboolean have = FALSE;
     for (guint j = 0; j < xs->len && !have; j++) { have = strcmp(xs->pdata[j], r->x) == 0; }
     if (!have) { g_ptr_array_add(xs, (gpointer)r->x); }
@@ -659,7 +682,7 @@ char *skim_hd_extcmp_json(SkimHdExtcmp *x, const char *mode, guint hours, gint64
     gboolean *got = g_new0(gboolean, nh + 1);
     for (guint i = 0; i < x->rows->len; i++) {
       const Row *r = &g_array_index(x->rows, Row, i);
-      if (r->mode != m || r->hour < from || strcmp(r->x, xs->pdata[j]) != 0) { continue; }
+      if (r->mode != m || r->hour < from || r->hour > now || strcmp(r->x, xs->pdata[j]) != 0) { continue; }
       for (guint h = 0; h < nh; h++) {
         if (g_array_index(hrs, gint64, h) != r->hour) { continue; }
         got[h] = TRUE;
@@ -685,7 +708,7 @@ char *skim_hd_extcmp_json(SkimHdExtcmp *x, const char *mode, guint hours, gint64
       gboolean got = FALSE;
       for (guint i = 0; i < x->rows->len; i++) {
         const Row *r = &g_array_index(x->rows, Row, i);
-        if (r->mode != m || r->hour < from || strcmp(r->x, xs->pdata[j]) != 0 ||
+        if (r->mode != m || r->hour < from || r->hour > now || strcmp(r->x, xs->pdata[j]) != 0 ||
             strcmp(r->band, bands->pdata[b]) != 0) {
           continue;
         }

@@ -1,8 +1,9 @@
 // extractors.js — the extractors compared against the RBN (2026-12-13, Dan):
 // /api/extcmp's hourly counts (src/headless/extcmp.c) drawn as three charts in
 // time — recall, held, bust — with one crosshair through them, a totals table
-// and a table by band; CW / RTTY while both are compared. Plain SVG, no
-// library (the page works offline).
+// and a table by band; CW / RTTY while both are compared; under the range the
+// whole history in miniature with the charts' window on it, dragged as
+// Statistics' time bar. Plain SVG, no library (the page works offline).
 'use strict';
 
 (() => {
@@ -34,13 +35,18 @@
     strict: 'The evidence extractor, a call read once waits longer: fewer wrong spots, later.',
     v2: 'Balanced and v2\'s rules: who calls whom by P(role), the runner\'s over, a QSY handed over, Morse-step, '
       + 'glued and torn pieces — Rudy N2WQ\'s proposals, measured by Vojta OK1IAK\'s method.',
-    gated: 'WF8Z\'s Gated Rule — SparkGap\'s spot rule by Fred Krause WF8Z (GPL-3.0), ported to C: the same words '
+    gated: 'The Gated Rule (WX7V/WF8Z) — SparkGap\'s spot rule by Chris White WX7V, with additions by Fred Krause WF8Z '
+      + '(GPL-3.0), ported to C: the same words '
       + 'in 30-s windows, a call through 13 gates — RBN\'s patt3ch reads, keyword ties, the frequency\'s owner.',
     current: 'The text extractor: calls read from the decoded text.',
   };
   const ROLE = ['in use', 'shadow 1', 'shadow 2'];
-  const st = { mode: 'CW', h: 48, data: null };
-  try { Object.assign(st, JSON.parse(localStorage.getItem('skxc') || '{}')); } catch (e) { /* private */ }
+  const st = { mode: 'CW', h: 48, data: null, end: null, over: null, overAt: 0, overMode: '', drag: false };
+  try {
+    const k = JSON.parse(localStorage.getItem('skxc') || '{}');
+    if (k.mode) st.mode = k.mode;
+    if (k.h) st.h = k.h;
+  } catch (e) { /* private */ }
   const qm = new URLSearchParams(location.search).get('mode');
   if (qm) st.mode = qm.toUpperCase();
   const keep = () => { try { localStorage.setItem('skxc', JSON.stringify({ mode: st.mode, h: st.h })); } catch (e) { /* private */ } };
@@ -65,11 +71,14 @@
     return c;
   }
 
+  // the window's end (exclusive, a whole hour): the time bar's, else the last hour judged
+  const nowH = () => { const now = Math.floor(Date.now() / 1000); return now - (now % 3600); };
+  const winEnd = (d) => (st.end ? st.end : Math.min(d ? d.closed_to : nowH(), nowH()));
+
   // the hours as buckets: an hour up to 2 days, then 3 h, 12 h, a day
   function buckets(d) {
     const step = st.h <= 48 ? 1 : st.h <= 168 ? 3 : st.h <= 720 ? 12 : 24;
-    const now = Math.floor(Date.now() / 1000);
-    const end = Math.min(d.closed_to, now - (now % 3600));
+    const end = winEnd(d);
     const t0 = end - st.h * 3600;
     const n = Math.max(1, Math.ceil(st.h / step));
     const t = Array.from({ length: n }, (_, i) => t0 + i * step * 3600);
@@ -101,10 +110,24 @@
       vals[name] = b.ser[name].map((v) => (v ? M[key](v) : null));
       for (const y of vals[name]) if (y != null) max = Math.max(max, y);
     }
-    const top = key === 'recall' ? 100 : [1, 2, 5, 10, 20, 30, 50, 100].find((s) => s >= max) || 100;
-    const px = (i) => m.l + ((i + 0.5) * pw) / n, py = (y) => m.t + ph - (ph * y) / top;
-    for (let k = 0; k <= 4; k++) {
-      const y = (top * k) / 4, yy = Math.round(py(y)) + 0.5;
+    // the scale: the lines' own range, not from zero (Dan, 2026-12-13: "zoom na
+    // rozsah" — the difference between the lines is what the page is for),
+    // on a round step, within 0–100 %
+    let min = Infinity;
+    for (const name of d.x) for (const y of vals[name]) if (y != null) min = Math.min(min, y);
+    if (!Number.isFinite(min)) { min = 0; max = key === 'recall' ? 100 : 1; }
+    const nice = (x) => {
+      const p = 10 ** Math.floor(Math.log10(x)), f = x / p;
+      return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+    };
+    const step = nice(Math.max(max - min, key === 'recall' ? 2 : 0.2) / 4);
+    let lo = Math.max(0, Math.floor(min / step) * step), hi = Math.min(100, Math.ceil(max / step) * step);
+    if (hi - lo < step) hi = Math.min(100, lo + step);
+    if (hi - lo < step) lo = Math.max(0, hi - step);
+    const px = (i) => m.l + ((i + 0.5) * pw) / n, py = (y) => m.t + ph - (ph * (y - lo)) / (hi - lo);
+    const nt = Math.round((hi - lo) / step);
+    for (let k = 0; k <= nt; k++) {
+      const y = lo + k * step, yy = Math.round(py(y)) + 0.5;
       el('line', { x1: m.l, x2: W - m.r, y1: yy, y2: yy, stroke: k ? css('--grid') : css('--axis'),
                    'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, svg);
       for (const [x, a] of [[m.l - 6, 'end'], [W - m.r + 6, 'start']]) {
@@ -112,13 +135,17 @@
         t.textContent = `${+y.toFixed(2)} %`;
       }
     }
-    const lab = Math.max(1, Math.ceil(n / 8));
-    for (let i = 0; i < n; i += lab) {
-      const t = el('text', { x: px(i), y: H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: css('--tick') }, svg);
-      const dt = new Date(b.t[i] * 1000);
-      t.textContent = b.step >= 24 || (st.h > 48 && dt.getUTCHours() === 0) || i === 0
-        ? `${dt.getUTCDate()}.${dt.getUTCMonth() + 1}.` + (b.step >= 24 ? '' : ` ${String(dt.getUTCHours()).padStart(2, '0')}Z`)
-        : `${String(dt.getUTCHours()).padStart(2, '0')}Z`;
+    // the time axis on round marks: whole hours (3 h, 6 h …) or days at UTC
+    // midnight, at most ~9 of them; a mark where its moment falls in a bucket
+    const L = [1, 2, 3, 6, 12, 24, 48, 72, 168, 240, 336].find((h) => st.h / h <= 9) || 720;
+    for (let i = 0; i < n; i++) {
+      const a = b.t[i], z = a + b.step * 3600, mark = Math.ceil(a / (L * 3600)) * L * 3600;
+      if (mark >= z) continue;
+      const x = px(i) + ((mark - a) / (b.step * 3600) - 0.5) * (pw / n);
+      const t = el('text', { x, y: H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: css('--tick') }, svg);
+      const dt = new Date(mark * 1000);
+      t.textContent = L >= 24 ? `${dt.getUTCDate()}.${dt.getUTCMonth() + 1}.`
+        : dt.getUTCHours() === 0 ? `${dt.getUTCDate()}.${dt.getUTCMonth() + 1}.` : `${String(dt.getUTCHours()).padStart(2, '0')}Z`;
     }
     let any = false;
     for (const name of d.x) {
@@ -248,13 +275,68 @@
     }
   }
 
+  // ---- the time bar: the whole history, the charts' window on it -------------------------
+  function overSpan() {
+    const t1 = nowH() + 3600;
+    let t0 = t1 - st.h * 3600;
+    const o = st.over;
+    if (o && o.hours.length) t0 = Math.min(t0, o.hours[0]);
+    return { t0, t1 };
+  }
+  function drawOver() {
+    const box = $('xc-over');
+    const W = Math.max(200, box.clientWidth), H = 44;
+    const { t0, t1 } = overSpan(), xt = (t) => ((t - t0) / (t1 - t0)) * W;
+    const o = st.over;
+    let bars = '';
+    if (o && o.hours.length) {
+      const tot = o.hours.map((_, i) => o.x.reduce((a, n) => a + ((o.series[n] || [])[i] ? o.series[n][i][0] : 0), 0));
+      const mx = Math.max(1, ...tot), bw = Math.max(1, xt(t0 + 3600) - xt(t0));
+      tot.forEach((v, i) => {
+        if (!v) return;
+        const x = xt(o.hours[i]), h = Math.max(1, (H - 4) * Math.sqrt(v / mx));
+        bars += `M${x.toFixed(1)},${H}v${(-h).toFixed(1)}h${bw.toFixed(1)}v${h.toFixed(1)}Z`;
+      });
+    }
+    const end = winEnd(st.data), a = Math.max(0, xt(end - st.h * 3600)), b = Math.min(W, xt(end));
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" preserveAspectRatio="none">`
+      + `<defs><clipPath id="xc-win"><rect x="${a.toFixed(1)}" y="0" width="${Math.max(2, b - a).toFixed(1)}" height="${H}"/></clipPath></defs>`
+      + `<path d="${bars}" fill="var(--axis)" opacity=".7"/>`
+      + `<rect class="win" x="${a.toFixed(1)}" y="1" width="${Math.max(3, b - a).toFixed(1)}" height="${H - 2}"/>`
+      + `<path d="${bars}" fill="var(--fg)" opacity=".8" clip-path="url(#xc-win)"/>`
+      + (o ? '' : `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-size="11" fill="var(--tick)">loading the history…</text>`)
+      + '</svg>';
+    const f = (t) => { const x = new Date(t * 1000); return `${x.getUTCDate()}.${x.getUTCMonth() + 1}. ${String(x.getUTCHours()).padStart(2, '0')}:00`; };
+    $('xc-tlabel').textContent = st.end ? `${f(end - st.h * 3600)} – ${f(end)} UTC`
+      : `the last ${st.h >= 48 ? `${st.h / 24} days` : `${st.h} h`}, up to now`;
+    $('xc-now').disabled = !st.end;
+  }
+  // press or drag puts the window's middle under the pointer, a whole hour, inside the history
+  function overPick(e) {
+    const box = $('xc-over'), r = box.getBoundingClientRect(), { t0 } = overSpan();
+    const t = t0 + ((e.clientX - r.left) / r.width) * (overSpan().t1 - t0) + (st.h * 3600) / 2;
+    let end = Math.round(t / 3600) * 3600;
+    end = Math.max(t0 + st.h * 3600, Math.min(end, nowH()));
+    st.end = end >= Math.min(st.data ? st.data.closed_to : nowH(), nowH()) ? null : end;
+    drawOver();
+  }
+  async function loadOver() {
+    if (st.overMode === st.mode && Date.now() - st.overAt < 300000) { drawOver(); return; }
+    try {
+      const r = await fetch(`api/extcmp?mode=${encodeURIComponent(st.mode)}&hours=2160`,
+                            { headers: { 'X-Sk-Seat': seat }, cache: 'no-store' });
+      if (r.ok) { st.over = await r.json(); st.overAt = Date.now(); st.overMode = st.mode; }
+    } catch (e) { /* the charts say it */ }
+    drawOver();
+  }
+
   function draw() {
     const d = st.data;
     if (!d) return;
     const col = colours(d);
     if (d.modes.length > 1) {
       $('xc-mode').hidden = false;
-      seg($('xc-mode'), d.modes.map((m) => [m, m]), d.mode, (m) => { st.mode = m; keep(); load(); });
+      seg($('xc-mode'), d.modes.map((m) => [m, m]), d.mode, (m) => { st.mode = m; st.end = null; keep(); load(); });
     } else {
       $('xc-mode').hidden = true;
     }
@@ -270,6 +352,7 @@
     chart($('xc-c-held'), b, d, col, 'held');
     chart($('xc-c-bust'), b, d, col, 'bust');
     byBand(d, col);
+    loadOver();
   }
 
   function say(text) {
@@ -279,7 +362,8 @@
 
   async function load() {
     try {
-      const r = await fetch(`api/extcmp?mode=${encodeURIComponent(st.mode)}&hours=${st.h}`,
+      const r = await fetch(`api/extcmp?mode=${encodeURIComponent(st.mode)}&hours=${st.h}`
+                            + (st.end ? `&end=${st.end - 1}` : ''),
                             { headers: { 'X-Sk-Seat': seat }, cache: 'no-store' });
       if (r.status === 401) { say('Sign in on <a href="./">the main page</a> first, then come back.'); return; }
       if (r.status === 429) { say('All the seats are taken now — <a href="./">the main page</a> says more.'); return; }
@@ -298,8 +382,16 @@
   }
 
   for (const b of $('xc-range').children) {
-    b.addEventListener('click', () => { st.h = Number(b.dataset.h); keep(); load(); });
+    b.addEventListener('click', () => { st.h = Number(b.dataset.h); st.end = null; keep(); load(); });
   }
+  const over = $('xc-over');
+  over.addEventListener('pointerdown', (e) => { st.drag = true; over.setPointerCapture(e.pointerId); overPick(e); });
+  over.addEventListener('pointermove', (e) => { if (st.drag) overPick(e); });
+  const overDone = () => { if (!st.drag) return; st.drag = false; load(); };
+  over.addEventListener('pointerup', overDone);
+  over.addEventListener('pointercancel', overDone);
+  $('xc-now').addEventListener('click', () => { st.end = null; load(); });
+  window.addEventListener('resize', drawOver);
   load();
   setInterval(load, 5 * 60 * 1000);
 })();

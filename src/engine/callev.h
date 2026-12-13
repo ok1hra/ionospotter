@@ -83,7 +83,7 @@ typedef enum {
   SKIM_CALLEV_V2,                      /* extractor v2 (2026-12-11): balanced +
                                         * the v2 rules (docs/EXTRACTOR-V2.md);
                                         * CW only — RTTY takes balanced       */
-  SKIM_CALLEV_GATED,                   /* the Gated Rule (WF8Z, 2026-12-13):
+  SKIM_CALLEV_GATED,                   /* the Gated Rule (WX7V/WF8Z, 2026-12-13):
                                         * SparkGap's spot rule on the same
                                         * words (gated.h); CW only            */
   SKIM_CALLEV_N_PRESETS

@@ -1,9 +1,10 @@
-/* gated.h — the Gated Rule (WF8Z): SparkGap's spot rule (spot_rule2.py,
+/* gated.h — the Gated Rule (WX7V/WF8Z): SparkGap's spot rule (spot_rule2.py,
  * GateSpotRule) on CW v4's words, as one of the evidence extractor's presets
  * ("gated", callev.h).
  *
- * Fred Krause WF8Z's rule for SparkGap (github.com/hotairfred/SparkGap,
- * spot_rule2.py and docs/SPOT_RULES.md, GPL-3.0): a call is spotted only when
+ * Chris White WX7V's rule for SparkGap, with Fred Krause WF8Z's later
+ * additions (github.com/hotairfred/SparkGap, spot_rule2.py and
+ * docs/SPOT_RULES.md, GPL-3.0; both work on SparkGap): a call is spotted only when
  * every gate is true, checked in order — S the buffer (a signal's last 256
  * characters), 1 the call's shape, 2 not banned, 3 reads (patt3ch.lst: 2 for
  * a "+" pattern, 3 unflagged, 5 none), 4 the best reading (busted copies,
@@ -25,7 +26,8 @@
  * only), no RBN clip strengths.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA; the rule's design and its Python
- * original: Fred Krause WF8Z (SparkGap, GPL-3.0).
+ * original: Chris White WX7V, with additions by Fred Krause WF8Z (SparkGap,
+ * GPL-3.0).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #pragma once

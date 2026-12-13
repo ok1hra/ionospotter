@@ -5058,7 +5058,7 @@ static GBytes *web_ohf_file(const char *path, char **name, gpointer user) {
   return h->ohf ? skim_hd_ohf_file(h->ohf, path, name) : NULL;
 }
 
-/* GET /api/extcmp?mode=CW&hours=48 (extcmp.h): the extractors against the
+/* GET /api/extcmp?mode=CW&hours=48[&end=T] (extcmp.h): the extractors against the
  * RBN, hour by hour — spots counted, nothing of the machine */
 static char *web_extcmp(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
   (void)who; (void)type;
@@ -5069,7 +5069,11 @@ static char *web_extcmp(GHashTable *q, SkimHdWebWho who, guint *st, const char *
   }
   const char *m = q ? g_hash_table_lookup(q, "mode") : NULL, *hr = q ? g_hash_table_lookup(q, "hours") : NULL;
   const guint hours = hr ? (guint)CLAMP(g_ascii_strtoll(hr, NULL, 10), 1, 90 * 24) : 48;
-  return skim_hd_extcmp_json(h->extcmp, m, hours, g_get_real_time() / G_USEC_PER_SEC);
+  /* end=T: the range ends there (the page's time bar), never after now */
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+  const char *en = q ? g_hash_table_lookup(q, "end") : NULL;
+  const gint64 end = en ? CLAMP(g_ascii_strtoll(en, NULL, 10), now - 90 * 86400, now) : now;
+  return skim_hd_extcmp_json(h->extcmp, m, hours, end);
 }
 
 /* GET /api/prop?band=20m[&days=90] (prop.h): the band's openings and their

@@ -1,5 +1,5 @@
 /* gated_test.c — gate "gated": the Gated Rule's C port (engine/gated.c)
- * against Fred Krause WF8Z's own spot_rule2.py (SparkGap, GPL-3.0).
+ * against SparkGap's own spot_rule2.py (Chris White WX7V, Fred Krause WF8Z) (SparkGap, GPL-3.0).
  *
  *   ionospotter-gated-test DIR   (DIR = tests/gated)
  *
