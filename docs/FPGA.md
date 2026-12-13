@@ -250,6 +250,44 @@ right before):
   core and never fell behind more than 161 bursts (20 kB) of the 8 MB
   ring. With 64-bit loads (and saving every sample) it could not keep up.
 
+### A stop drains before it resets (0.9, 2026-12-13)
+
+On the TRX-duo, 0.8 mixed its slots up — at random, at the sync: eight
+slots tuned around one carrier (+5, +10 … +40 kHz) showed, start after
+start, every slot holding its own channels, or the slot two further on
+(the time-shared order moved by 4 channels, one word of the second CICs),
+or one real part of its own and one of its neighbour's (moved by one
+channel, the output's I = Q_s, Q = I_s+1); fixed for the whole run, a new
+draw at the next sync; the first sync after a bitstream load was always
+right. The whole chain in xsim, the project's own generated IP, two
+syncs, the second with the reset in the middle of the flow: no word lost,
+every channel in place — the behavioural models start clean.
+
+The cause, as far as it can be seen from outside: the FIR and CIC
+Compilers keep part of their pipeline control in shift registers (SRL)
+that `aresetn` does not clear. Reset while samples flow, a stage lets one
+of the last run's words out after the next sync, and every channel behind
+it in a time-shared stream moves — for good, as every core counts its
+channels from the sync. A bitstream load zeroes the SRLs, hence the clean
+first sync. The 122.88 chain has the same cores and never showed it (its
+syncs on rp-f08908 were right, twin slots bit-identical) — its latencies
+may leave nothing in flight where it matters; it gets the same cure.
+
+The cure (`skr_ctrl`, every variant): run 1 → 0 takes `flow` — the first
+CICs' input valid, which was a constant 1 — down at once and `run_n`
+16 384 clocks (131 µs) later, when every stage has let out what it held;
+run 0 → 1 releases `run_n` and `flow` a clock after it. Nothing is in
+flight when the reset comes, so nothing stale survives it. A run back
+within the 131 µs only pauses the chain (`sim/skr_ctrl_tb`). The agent
+and skrf hold run 0 for milliseconds: nothing changes on the ARM side.
+
+On the TRX-duo with 0.9: 12 syncs in a row (6 × 384 k, 6 × 48 k, eight
+slots), every slot its own carrier alone; twin slots bit-identical, four
+pairs at 48 / 96 / 192 k on both inputs, three syncs. (Twin slots right
+after a run that had them on other frequencies differ for the filters'
+length: the FIRs' data memory is not cleared either — the channel's past,
+harmless, the same on every board.)
+
 ## The ARM side (agent 0.6, `rp/agent/ionospotter-rp.c`)
 
 - **Which bitstream.** `--fpga auto` (the default) reads status word 0:

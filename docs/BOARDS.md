@@ -393,11 +393,18 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    level, each mirrored (±5 and ±10 kHz in slot 0) — every output is one
    real part of its own slot and one of a neighbour's, the time-shared
    channel order slipped by an odd count. Six starts in a row gave six
-   different slips (1, 2–3 channels, none visible, …): a race at the release
-   of `run_n` in the shared chain (second CICs → `comb_all` → `conv_all` →
-   the fractional FIRs, which have a `tready` the CICs do not honour). The
-   122.88 chain, with the same structure but no fractional FIRs, never
-   showed it. Coherence of IN1/IN2 and the level wait for the fix.
+   different slips (1, 2–3 channels, none visible, …), drawn at the sync
+   and kept for the run; the first sync after a bitstream load was right.
+   (A lost word at the CICs' `tready`-less hops was the first guess; the
+   chain in xsim lost none.) The 122.88 chain never showed it. **Fixed in 0.9** (FPGA.md "A stop drains before it
+   resets"): the Compilers' SRLs survive a reset in the middle of the
+   flow; `skr_ctrl` now stops the first CICs' input and resets 131 µs
+   later. 0.9 on the TRX-duo: 12 syncs, every slot its own carrier alone;
+   twin slots bit-identical (four pairs, three syncs). Coherence: a wire on
+   each input is not one signal — a carrier both hear came and went by
+   10–20 dB a second, its phase B − A scattered 16° (sd); it waits for a
+   splitter (one ADC clock for both converters, the chain now
+   deterministic: no reason to expect otherwise).
 4. **Uninstall**: `start.sh.stock` back, the board's receiver streams as
    before; then the power cycled at the board, never from here.
 5. **The new-user install** (REDPITAYA.md, memory "RP fresh-install check"):
