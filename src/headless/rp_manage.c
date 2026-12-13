@@ -474,13 +474,20 @@ static const char *board(SkimHdRp *rp, const char *k) {
  * not known. */
 static void resolve_board(GHashTable *b, const char *cfg_key) {
   const char *idc = g_hash_table_lookup(b, "idcode");
-  const unsigned idcode = idc && *idc ? (unsigned)g_ascii_strtoull(idc, NULL, 0) : 0;
+  unsigned idcode = idc && *idc ? (unsigned)g_ascii_strtoull(idc, NULL, 0) : 0;
+  const char *sid = g_hash_table_lookup(b, "socid");
+  if (!sk_zynq_of_idcode(idcode) && sid && *sid) {
+    idcode = ((unsigned)g_ascii_strtoull(sid, NULL, 16) & 0x1fu) << 12;
+    if (sk_zynq_of_idcode(idcode)) { g_hash_table_replace(b, g_strdup("idcode"), g_strdup_printf("0x%08x", idcode)); }
+  }
   const int zynq = sk_zynq_of_idcode(idcode);
   const char *hw = g_hash_table_lookup(b, "hw");
   const char *host = g_hash_table_lookup(b, "hostname");
   char **apps = g_strsplit(g_hash_table_lookup(b, "apps") ? g_hash_table_lookup(b, "apps") : "", " ", -1);
-  gboolean trx = (host && strcmp(host, "trx-duo") == 0) || g_hash_table_contains(b, "apkovl_trx");
-  for (char **a = apps; *a; a++) { trx = trx || strcmp(*a, "sdr_receiver_hpsdr_trx_duo") == 0; }
+  /* 2 = the TRX-duo-only image's app (outweighs a 125-14 hw_rev: a
+   * TRX-duo's EEPROM may be a 125-14's copy), 1 = a name only */
+  int trx = (host && strcmp(host, "trx-duo") == 0) || g_hash_table_contains(b, "apkovl_trx") ? 1 : 0;
+  for (char **a = apps; *a; a++) { if (strcmp(*a, "sdr_receiver_hpsdr_trx_duo") == 0) { trx = 2; } }
   const char *why = NULL;
   int id = sk_board_detect(zynq, hw && *hw ? hw : NULL, trx, &why);
   const SkBoard *cfg = skim_hd_rp_board_by_key(cfg_key);
@@ -537,6 +544,9 @@ static gboolean probe(Job *j, GError **error) {
       "echo \"hw=$hw\"\n"
       /* the Zynq (BOARDS.md): SLCR PSS_IDCODE; busybox's devmem */
       "echo \"idcode=$(devmem 0xF8000530 32 2>/dev/null)\"\n"
+      /* the kernel's copy of its bits 16:12, where busybox has no devmem
+       * (fventuri's TRX-duo image, 2026-12-13) */
+      "echo \"socid=$(cat $R/sys/devices/soc0/soc_id 2>/dev/null)\"\n"
       "echo \"hostname=$(cat $R/etc/hostname 2>/dev/null)\"\n"
       "[ -f $C/trx-duo.apkovl.tar.gz ] && echo apkovl_trx=1\n"
       "apps=; for a in %s; do [ -d $C/apps/$a ] && apps=\"$apps $a\"; done; echo \"apps=${apps# }\"\n"

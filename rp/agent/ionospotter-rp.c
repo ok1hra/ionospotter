@@ -118,7 +118,7 @@ static struct {
   int         zynq;                  /* 10 / 20, 0 = not read                   */
   unsigned    idcode;
   char        rev[64];               /* hw_rev ("" = none)                      */
-  int         trx_hint;              /* the card is a TRX-duo image             */
+  int         trx_hint;              /* a TRX-duo image: 2 its apps, 1 a name   */
   const char *opt;                   /* --board KEY                             */
   const char *sim;                   /* --sim-board KEY                         */
   const char *sim_bit;               /* --sim-bit-board KEY (default: sim's)    */
@@ -236,15 +236,25 @@ static void board_find(void) {
       }
       close(fd);
     }
+    if (sk_zynq_of_idcode(brd.idcode) == 0) {
+      /* the kernel's copy of the same bits (arch/arm/mach-zynq: soc_id =
+       * PSS_IDCODE 16:12) — where /dev/mem refuses the SLCR page */
+      FILE *sf = fopen("/sys/devices/soc0/soc_id", "r");
+      unsigned dev = 0;
+      if (sf) {
+        if (fscanf(sf, "%x", &dev) == 1 && dev) { brd.idcode = (dev & 0x1fu) << 12; }
+        fclose(sf);
+      }
+    }
     brd.zynq = sk_zynq_of_idcode(brd.idcode);
     char rev[64];
     board_rev(rev, sizeof(rev));
     snprintf(brd.rev, sizeof(brd.rev), "%s", strcmp(rev, "?") ? rev : "");
     char host[64] = "";
     gethostname(host, sizeof(host) - 1);
-    brd.trx_hint = strcmp(host, "trx-duo") == 0 ||
-                   access("/media/mmcblk0p1/apps/sdr_receiver_hpsdr_trx_duo", F_OK) == 0 ||
-                   access("/media/mmcblk0p1/trx-duo.apkovl.tar.gz", F_OK) == 0;
+    brd.trx_hint = access("/media/mmcblk0p1/apps/sdr_receiver_hpsdr_trx_duo", F_OK) == 0 ? 2
+                   : strcmp(host, "trx-duo") == 0 ||
+                     access("/media/mmcblk0p1/trx-duo.apkovl.tar.gz", F_OK) == 0 ? 1 : 0;
     brd.id = sk_board_detect(brd.zynq, brd.rev, brd.trx_hint, &brd.why);
   }
   if (brd.id != SK_BOARD_UNKNOWN) { adc_hz = sk_board(brd.id)->adc_hz; }

@@ -106,6 +106,20 @@ FPGA.md "The 125-MHz boards".
   defaults the clock to 125 then). Weak hints only: hostname `trx-duo` and
   `trx-duo.apkovl.tar.gz` on the card — **fventuri's combined image v0.7.x
   sets hostname `trx-duo` on a 122-16 too**, so neither proves the board.
+- **A TRX-duo may say it is a STEMlab 125-14** (Dan's, 2026-12-13): its
+  EEPROM holds a 125-14's whole U-Boot environment — `hw_rev=STEM_125-14_v1.1`,
+  `ethaddr` 00:26:32:… (Red Pitaya's OUI), `prod_date`, `nav_code`, the
+  calibration block — and the hostname is `rp-f01aca`. On the silicon (7z010)
+  and in the EEPROM it is a 125-14; only the card tells it apart: apps named
+  `*_trx_duo` (fventuri ≤ v0.6.5, the TRX-duo-only image). So
+  `sk_board_detect` takes such an app on a Zynq-7010 over a 125-14 `hw_rev`
+  (why `image`); a hostname alone does not. A real 125-14 carrying that
+  image would be taken for a TRX-duo — the manager's `[rp] board` then.
+- **No `devmem` in fventuri's busybox**, and `/dev/mem` refuses a `read()`
+  of the SLCR ("Bad address"). The kernel publishes the same bits:
+  `/sys/devices/soc0/soc_id` = PSS_IDCODE 16:12 (`arch/arm/mach-zynq`;
+  `0x2` there), `revision` the silicon's (0x3). The probe, the agent (after
+  its `mmap`) and `tools/board-facts.sh` fall back to it.
 - Unsure → the manager confirms in Settings; kept as `[rp] board` (blank /
   auto = found; a key = the manager's word, the config counted against it).
 
@@ -280,6 +294,16 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    `/tmp/needs-reboot`, `cadence_wdt` (is it `nowayout`?), one XADC. A
    different answer → `sk_board_detect` (rp/agent/boards.h) and this file
    first.
+   **Done 2026-12-13** (`~/trx-duo-facts`): 192.168.1.96 on the house LAN
+   (DHCP), xc7z010 (soc_id 2), the EEPROM a 125-14's (above — detection
+   fixed for it), hostname `rp-f01aca`, Alpine 3.20.2 on kernel
+   6.9.9-xilinx (fventuri, 2024-07), the apps of the TRX-duo-only image
+   (`sdr_receiver_hpsdr_trx_duo` … `vna_trx_duo`), a start.sh that loads a
+   `sdr_transceiver_ft8_trx_duo` the card does not have (so nothing runs
+   after boot and the stock discovery is silent), no `/tmp/needs-reboot`,
+   `cdns-wdt` 10 s (`/dev/watchdog`), one XADC (`in_temp0_raw` 0 with the
+   PL empty), 512 MB, PHY Intel XWAY PHY11G at address 1, gigabit. The USB
+   cable to hra3 shows no device (no console).
 2. **Its own receiver, from the PC** (nothing on the board changes; the
    stock server streams to whoever asks — no other client then):
    - orientation: `ionospotter-hpsdr-probe <IP> 192 9996000 20` then
