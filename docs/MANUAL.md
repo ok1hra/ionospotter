@@ -100,7 +100,7 @@ A click on any eye opens a small menu by it: **OFF** (or ON), **ONLY** (this one
 
 ### The map
 
-The map is azimuthal around the station: distance and bearing from the centre are true. Each call is drawn once, at its newest spot, in its mode's colour. A spot stands in the middle of its call's DXCC entity — except a JS8, FT8 or FT4 station whose message names its own locator (JS8 `@HB EM24`, `CQ CQ EM24`, `GRID EM24AB`; FT8 `CQ F4HDR JO10`, `K8Y K1INE EL88`): it stands on that locator, and the DX cluster counts its distance and bearing to it (the locator shows beside its country).
+The map is azimuthal around the station: distance and bearing from the centre are true. Each call is drawn once, at its newest spot, in its mode's colour. A spot stands in the middle of its call's DXCC entity — except a JS8, FT8, FT4 or WSPR station whose message names its own locator (JS8 `@HB EM24`, `CQ CQ EM24`, `GRID EM24AB`; FT8 `CQ F4HDR JO10`, `K8Y K1INE EL88`; WSPR `EA5UV IM99 23`): it stands on that locator, and the DX cluster counts its distance and bearing to it (the locator shows beside its country).
 
 ![The map at night: 160, 80 and 40 m spots from North America and Europe, with SNR](manual/map.png)
 

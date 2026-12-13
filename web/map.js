@@ -74,11 +74,12 @@ const SkMap = (() => {
   // A station's own locator, when its message names one — JS8 "@HB EM24", "CQ CQ
   // EM24", "GRID EM24AB" (the frame's sender is the spot's call); FT8 / FT4 "CQ
   // F4HDR JO10", "K8Y K1INE EL88", "… R EN37" (the spot's call is the sender, its
-  // locator the message's last word; RR73 and reports are none): the map puts it
+  // locator the message's last word; RR73 and reports are none); WSPR "EA5UV IM99
+  // 23", "CT1ETL/1 IM58OB 37" (the call, its locator, dBm): the map puts it
   // there and the distance is counted to it, not to its DXCC's middle (Dan,
-  // 2026-12-13: JS8, then FT8). The DXCC stays its country (name, prefix: the
+  // 2026-12-13: JS8, then FT8, then WSPR). The DXCC stays its country (name, prefix: the
   // Country column, its filter, VOACAP).
-  const GRID_MODES = new Set(['JS8', 'FT8', 'FT4']);
+  const GRID_MODES = new Set(['JS8', 'FT8', 'FT4', 'WSPR']);
   const GRID_RE = /(?:^|[\s,])([A-R]{2}[0-9]{2}(?:[A-X]{2})?)(?=[\s,]|$)/;
   function gridOf(s) {
     if (!s || !GRID_MODES.has(s.mode) || !s.msg) return null;
