@@ -1,0 +1,305 @@
+// extractors.js — the extractors compared against the RBN (2026-12-13, Dan):
+// /api/extcmp's hourly counts (src/headless/extcmp.c) drawn as three charts in
+// time — recall, held, bust — with one crosshair through them, a totals table
+// and a table by band; CW / RTTY while both are compared. Plain SVG, no
+// library (the page works offline).
+'use strict';
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const el = (tag, attrs = {}, parent) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // the seat the main page holds in this tab (web.c's [access]); a tab of its own gets one
+  let seat = '';
+  try { seat = sessionStorage.getItem('skseat') || ''; } catch (e) { /* private */ }
+  if (!/^[0-9a-f]{24}$/.test(seat)) {
+    const b = new Uint8Array(12);
+    crypto.getRandomValues(b);
+    seat = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    try { sessionStorage.setItem('skseat', seat); } catch (e) { /* private */ }
+  }
+
+  const ABOUT = {
+    balanced: 'The evidence extractor\'s default: CW v4\'s words as events — tracks, voices and turns; a call by '
+      + 'its CTC score summed over repeats, the frequency\'s owner from CQ / TEST / TU.',
+    fast: 'The evidence extractor, a call read once waits less: earlier spots, more of them wrong.',
+    strict: 'The evidence extractor, a call read once waits longer: fewer wrong spots, later.',
+    v2: 'Balanced and v2\'s rules: who calls whom by P(role), the runner\'s over, a QSY handed over, Morse-step, '
+      + 'glued and torn pieces — Rudy N2WQ\'s proposals, measured by Vojta OK1IAK\'s method.',
+    gated: 'WF8Z\'s Gated Rule — SparkGap\'s spot rule by Fred Krause WF8Z (GPL-3.0), ported to C: the same words '
+      + 'in 30-s windows, a call through 13 gates — RBN\'s patt3ch reads, keyword ties, the frequency\'s owner.',
+    current: 'The text extractor: calls read from the decoded text.',
+  };
+  const ROLE = ['in use', 'shadow 1', 'shadow 2'];
+  const st = { mode: 'CW', h: 48, data: null };
+  try { Object.assign(st, JSON.parse(localStorage.getItem('skxc') || '{}')); } catch (e) { /* private */ }
+  const qm = new URLSearchParams(location.search).get('mode');
+  if (qm) st.mode = qm.toUpperCase();
+  const keep = () => { try { localStorage.setItem('skxc', JSON.stringify({ mode: st.mode, h: st.h })); } catch (e) { /* private */ } };
+
+  // ---- the numbers ------------------------------------------------------------------
+  // a row: [eps, conf, held, bust, unconf, found, basis]
+  const pct = (a, b) => (b ? (100 * a) / b : null);
+  const M = {
+    recall: (v) => pct(v[5], v[6]), held: (v) => pct(v[2], v[0]), bust: (v) => pct(v[3], v[0]),
+    unconf: (v) => pct(v[4], v[0]),
+  };
+  const N = { recall: (v) => v[6], held: (v) => v[0], bust: (v) => v[0] };
+  const add = (a, b) => { for (let i = 0; i < 7; i++) a[i] += b[i]; return a; };
+  const fmtP = (v) => (v == null ? '–' : `${v.toFixed(v < 10 ? 1 : 0)} %`);
+
+  function colours(d) {
+    const c = {};
+    d.x.forEach((name, i) => {
+      const r = d.roles.indexOf(name);
+      c[name] = css(`--s${(r >= 0 ? r : 3 + i) % 8 + 1}`);
+    });
+    return c;
+  }
+
+  // the hours as buckets: an hour up to 2 days, then 3 h, 12 h, a day
+  function buckets(d) {
+    const step = st.h <= 48 ? 1 : st.h <= 168 ? 3 : st.h <= 720 ? 12 : 24;
+    const now = Math.floor(Date.now() / 1000);
+    const end = Math.min(d.closed_to, now - (now % 3600));
+    const t0 = end - st.h * 3600;
+    const n = Math.max(1, Math.ceil(st.h / step));
+    const t = Array.from({ length: n }, (_, i) => t0 + i * step * 3600);
+    const ser = {};
+    for (const name of d.x) {
+      const v = Array.from({ length: n }, () => null);
+      (d.series[name] || []).forEach((row, i) => {
+        if (!row) return;
+        const k = Math.floor((d.hours[i] - t0) / (step * 3600));
+        if (k < 0 || k >= n) return;
+        v[k] = add(v[k] || [0, 0, 0, 0, 0, 0, 0], row);
+      });
+      ser[name] = v;
+    }
+    return { t, step, ser };
+  }
+
+  // ---- the charts: one crosshair through all three ------------------------------------
+  const charts = [];
+  function chart(box, b, d, col, key) {
+    box.textContent = '';
+    const W = 1000, H = 170, m = { l: 46, r: 46, t: 8, b: 22 };
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img',
+                            'aria-label': key }, box);
+    const pw = W - m.l - m.r, ph = H - m.t - m.b, n = b.t.length;
+    const vals = {};
+    let max = 0;
+    for (const name of d.x) {
+      vals[name] = b.ser[name].map((v) => (v ? M[key](v) : null));
+      for (const y of vals[name]) if (y != null) max = Math.max(max, y);
+    }
+    const top = key === 'recall' ? 100 : [1, 2, 5, 10, 20, 30, 50, 100].find((s) => s >= max) || 100;
+    const px = (i) => m.l + ((i + 0.5) * pw) / n, py = (y) => m.t + ph - (ph * y) / top;
+    for (let k = 0; k <= 4; k++) {
+      const y = (top * k) / 4, yy = Math.round(py(y)) + 0.5;
+      el('line', { x1: m.l, x2: W - m.r, y1: yy, y2: yy, stroke: k ? css('--grid') : css('--axis'),
+                   'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, svg);
+      for (const [x, a] of [[m.l - 6, 'end'], [W - m.r + 6, 'start']]) {
+        const t = el('text', { x, y: yy + 4, 'text-anchor': a, 'font-size': 11, fill: css('--tick') }, svg);
+        t.textContent = `${+y.toFixed(2)} %`;
+      }
+    }
+    const lab = Math.max(1, Math.ceil(n / 8));
+    for (let i = 0; i < n; i += lab) {
+      const t = el('text', { x: px(i), y: H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: css('--tick') }, svg);
+      const dt = new Date(b.t[i] * 1000);
+      t.textContent = b.step >= 24 || (st.h > 48 && dt.getUTCHours() === 0) || i === 0
+        ? `${dt.getUTCDate()}.${dt.getUTCMonth() + 1}.` + (b.step >= 24 ? '' : ` ${String(dt.getUTCHours()).padStart(2, '0')}Z`)
+        : `${String(dt.getUTCHours()).padStart(2, '0')}Z`;
+    }
+    let any = false;
+    for (const name of d.x) {
+      let p = '', pen = false;
+      vals[name].forEach((y, i) => {
+        if (y == null) { pen = false; return; }
+        any = true;
+        p += `${pen ? 'L' : 'M'}${px(i).toFixed(1)},${py(y).toFixed(1)}`;
+        pen = true;
+        if (vals[name][i - 1] == null && vals[name][i + 1] == null) {
+          el('circle', { cx: px(i), cy: py(y), r: 2.5, fill: col[name] }, svg);
+        }
+      });
+      el('path', { d: p, fill: 'none', stroke: col[name], 'stroke-width': 2, 'stroke-linejoin': 'round',
+                   'vector-effect': 'non-scaling-stroke' }, svg);
+    }
+    if (!any) {
+      const t = el('text', { x: m.l + pw / 2, y: m.t + ph / 2, 'text-anchor': 'middle', 'font-size': 13,
+                             fill: css('--tick') }, svg);
+      t.textContent = 'nothing judged in this range yet';
+    }
+    const cross = el('line', { y1: m.t, y2: m.t + ph, stroke: css('--mut'), 'stroke-width': 1,
+                               'vector-effect': 'non-scaling-stroke', visibility: 'hidden' }, svg);
+    const tip = document.createElement('div');
+    tip.className = 'tip';
+    box.appendChild(tip);
+    const c = {
+      at(i) { cross.setAttribute('x1', px(i)); cross.setAttribute('x2', px(i)); cross.setAttribute('visibility', 'visible'); },
+      off() { cross.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; },
+    };
+    charts.push(c);
+    const hit = el('rect', { x: m.l, y: m.t, width: pw, height: ph, fill: 'transparent' }, svg);
+    hit.addEventListener('pointermove', (e) => {
+      const r = svg.getBoundingClientRect();
+      const mx = ((e.clientX - r.left) * W) / r.width;
+      const i = Math.min(n - 1, Math.max(0, Math.floor(((mx - m.l) * n) / pw)));
+      for (const o of charts) o.at(i);
+      const dt = new Date(b.t[i] * 1000), de = new Date((b.t[i] + b.step * 3600) * 1000);
+      const hh = (x) => `${String(x.getUTCHours()).padStart(2, '0')}Z`;
+      let h = `<div class="h">${dt.getUTCDate()}.${dt.getUTCMonth() + 1}. ${hh(dt)}–${hh(de)}</div>`;
+      for (const name of d.x) {
+        const v = b.ser[name][i];
+        h += `<div><span class="dot" style="background:${col[name]}"></span><b>${fmtP(v ? M[key](v) : null)}</b> ${esc(name)}`
+          + (v ? ` <span class="note">(n ${N[key](v)})</span>` : '') + '</div>';
+      }
+      tip.innerHTML = h;
+      tip.style.display = 'block';
+      const bx = box.getBoundingClientRect();
+      const x = e.clientX - bx.left;
+      tip.style.left = `${Math.min(x + 14, bx.width - tip.offsetWidth - 4)}px`;
+      tip.style.top = `${e.clientY - bx.top + 12}px`;
+    });
+    hit.addEventListener('pointerleave', () => { for (const o of charts) o.off(); });
+  }
+
+  // ---- the tables -------------------------------------------------------------------
+  function totals(d, col) {
+    const tot = {};
+    for (const name of d.x) {
+      tot[name] = (d.series[name] || []).reduce((a, r) => (r ? add(a, r) : a), [0, 0, 0, 0, 0, 0, 0]);
+    }
+    const cols = [
+      ['Recall ↑', (v) => M.recall(v), 'hi'], ['Held ↓', (v) => M.held(v), 'lo'],
+      ['Bust ↓', (v) => M.bust(v), 'lo'], ['Unconfirmed', (v) => M.unconf(v), ''],
+    ];
+    const best = cols.map(([, f, w]) => {
+      if (!w) return null;
+      const xs = d.x.map((n) => f(tot[n])).filter((y) => y != null);
+      return xs.length > 1 ? (w === 'hi' ? Math.max(...xs) : Math.min(...xs)) : null;
+    });
+    let h = '<tr><th>Extractor</th><th>Role</th>' + cols.map((c) => `<th>${c[0]}</th>`).join('')
+      + '<th>Stations found</th><th>Episodes</th></tr>';
+    for (const name of d.x) {
+      const v = tot[name], r = d.roles.indexOf(name);
+      h += `<tr><td><span class="dot" style="background:${col[name]}"></span>${esc(name)}</td>`
+        + `<td>${r >= 0 ? ROLE[r] : 'earlier'}</td>`
+        + cols.map(([, f], k) => {
+          const y = f(v);
+          return `<td class="${best[k] != null && y === best[k] ? 'best' : ''}">${fmtP(y)}</td>`;
+        }).join('')
+        + `<td>${v[5]} / ${v[6]}</td><td>${v[0]}</td></tr>`;
+    }
+    $('xc-tot').innerHTML = h;
+  }
+
+  const BAND_ORDER = ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m'];
+  function byBand(d, col) {
+    const bands = Object.keys(d.bands).sort((a, b) => {
+      const ia = BAND_ORDER.indexOf(a.replace(/-.*/, '')), ib = BAND_ORDER.indexOf(b.replace(/-.*/, ''));
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    let h = '<tr><th>Band</th>' + d.x.map((n) => `<th colspan="3"><span class="dot" style="background:${col[n]}"></span>${esc(n)}</th>`).join('')
+      + '</tr><tr><th></th>' + d.x.map(() => '<th>recall</th><th>held</th><th>bust</th>').join('') + '</tr>';
+    for (const b of bands) {
+      const row = d.bands[b];
+      const bestOf = (f, hi) => {
+        const ys = d.x.map((n) => (row[n] ? f(row[n]) : null)).filter((y) => y != null);
+        return ys.length > 1 ? (hi ? Math.max(...ys) : Math.min(...ys)) : null;
+      };
+      const bR = bestOf(M.recall, true), bH = bestOf(M.held, false), bB = bestOf(M.bust, false);
+      h += `<tr><td>${esc(b)}</td>` + d.x.map((n) => {
+        const v = row[n];
+        if (!v) return '<td>–</td><td>–</td><td>–</td>';
+        const cell = (y, best) => `<td class="${best != null && y === best ? 'best' : ''}">${fmtP(y)}</td>`;
+        return cell(M.recall(v), bR) + cell(M.held(v), bH) + cell(M.bust(v), bB);
+      }).join('') + '</tr>';
+    }
+    $('xc-band').innerHTML = bands.length ? h : '<tr><td class="empty">nothing judged in this range yet</td></tr>';
+  }
+
+  function who(d, col) {
+    $('xc-who').innerHTML = d.x.map((n) => {
+      const r = d.roles.indexOf(n);
+      return `<div><span class="dot" style="background:${col[n]}"></span><b>${esc(n)}</b> `
+        + `<span class="r">${r >= 0 ? ROLE[r] : 'earlier in this range'}</span><div class="d">${esc(ABOUT[n] || '')}</div></div>`;
+    }).join('') || '<div class="d">No extractor judged in this range yet.</div>';
+  }
+
+  function seg(box, items, cur, pick) {
+    box.textContent = '';
+    for (const [v, label] of items) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.setAttribute('aria-pressed', String(v === cur));
+      b.addEventListener('click', () => pick(v));
+      box.appendChild(b);
+    }
+  }
+
+  function draw() {
+    const d = st.data;
+    if (!d) return;
+    const col = colours(d);
+    if (d.modes.length > 1) {
+      $('xc-mode').hidden = false;
+      seg($('xc-mode'), d.modes.map((m) => [m, m]), d.mode, (m) => { st.mode = m; keep(); load(); });
+    } else {
+      $('xc-mode').hidden = true;
+    }
+    for (const b of $('xc-range').children) b.setAttribute('aria-pressed', String(Number(b.dataset.h) === st.h));
+    const link = d.rbn.link ? (d.rbn.since ? `RBN link up since ${new Date(d.rbn.since * 1000).toISOString().slice(11, 16)}Z`
+      : 'RBN link: connecting') : 'no RBN link ([feed] call not set)';
+    $('xc-state').textContent = `${d.mode} · ${link}`;
+    who(d, col);
+    totals(d, col);
+    const b = buckets(d);
+    charts.length = 0;
+    chart($('xc-c-recall'), b, d, col, 'recall');
+    chart($('xc-c-held'), b, d, col, 'held');
+    chart($('xc-c-bust'), b, d, col, 'bust');
+    byBand(d, col);
+  }
+
+  function say(text) {
+    $('xc-state').textContent = '';
+    $('xc-sub').innerHTML = text;
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(`api/extcmp?mode=${encodeURIComponent(st.mode)}&hours=${st.h}`,
+                            { headers: { 'X-Sk-Seat': seat }, cache: 'no-store' });
+      if (r.status === 401) { say('Sign in on <a href="./">the main page</a> first, then come back.'); return; }
+      if (r.status === 429) { say('All the seats are taken now — <a href="./">the main page</a> says more.'); return; }
+      if (r.status === 404) {
+        say('No shadow extractor runs on this spotter now: the comparison needs one (Settings → Decoders → '
+          + 'Shadow extractor).');
+        return;
+      }
+      const d = await r.json();
+      if (d.mode !== st.mode && !d.modes.includes(st.mode)) st.mode = d.mode;
+      st.data = d;
+      draw();
+    } catch (e) {
+      say('The spotter does not answer.');
+    }
+  }
+
+  for (const b of $('xc-range').children) {
+    b.addEventListener('click', () => { st.h = Number(b.dataset.h); keep(); load(); });
+  }
+  load();
+  setInterval(load, 5 * 60 * 1000);
+})();

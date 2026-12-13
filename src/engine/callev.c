@@ -7,6 +7,7 @@
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "callev.h"
+#include "gated.h"
 
 #include <stdio.h>
 #include <math.h>
@@ -141,7 +142,7 @@ static const double PCAL_W_RTTY[6] = {
   1.6638169370067024, 0.41311032957922056, 0.6881439010596779,
 };
 
-static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict", "v2" };
+static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict", "v2", "gated" };
 
 /* Extractor v2 (2026-12-11, Dan; docs/EXTRACTOR-V2.md): balanced + these
  * knobs — variants.txt's v2k, the candidate of the fourth locked test
@@ -1115,6 +1116,8 @@ struct _SkimCallev {
   double last_te, last_prune;
   GArray *spots;                       /* double: the band's spots' times (qso) */
   double first_te;                     /* the first word's (NAN: none yet)   */
+  SkimGated *gated;                    /* preset "gated": the Gated Rule (WF8Z)
+                                        * decides, the rest stands idle       */
 };
 
 static void voice_free(gpointer p) {
@@ -1416,8 +1419,12 @@ static void caller_out(SkimCallev *x, Track *t, const char *key, double now, con
   x->fn(&s, x->user);
 }
 
-void skim_callev_set_callers(SkimCallev *x, gboolean on) { x->callers = on; }
+void skim_callev_set_callers(SkimCallev *x, gboolean on) {
+  x->callers = on;
+  if (x->gated) { skim_gated_set_callers(x->gated, on); }
+}
 void skim_callev_set_reject(SkimCallev *x, SkimCallevRejectFn fn, gpointer user) {
+  if (x->gated) { skim_gated_set_reject(x->gated, fn, user); }
   x->reject = fn;
   x->reject_user = user;
 }
@@ -2130,6 +2137,11 @@ static SkimCallev *callev_new(Knobs K, SkimCallevSpotFn fn, gpointer user) {
 }
 
 SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user) {
+  if (preset == SKIM_CALLEV_GATED) {           /* WF8Z's rule on the same words */
+    SkimCallev *x = callev_new(preset_knobs(SKIM_CALLEV_BALANCED), fn, user);
+    x->gated = skim_gated_new(fn, user);
+    return x;
+  }
   if (preset != SKIM_CALLEV_V2) { return callev_new(preset_knobs(preset), fn, user); }
   SkimCallev *x = callev_new(preset_knobs(SKIM_CALLEV_BALANCED), fn, user);
   for (guint i = 0; i < G_N_ELEMENTS(V2_KNOBS); i++) {
@@ -2142,10 +2154,12 @@ SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpoint
 
 SkimCallev *skim_callev_new_rtty(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user) {
   /* v2 was measured on CW only: RTTY keeps balanced */
-  return callev_new(preset_knobs_rtty(preset == SKIM_CALLEV_V2 ? SKIM_CALLEV_BALANCED : preset), fn, user);
+  return callev_new(preset_knobs_rtty(preset == SKIM_CALLEV_V2 || preset == SKIM_CALLEV_GATED
+                                         ? SKIM_CALLEV_BALANCED : preset), fn, user);
 }
 
 gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
+  if (x->gated) { return FALSE; }              /* the Gated Rule has none */
   Knobs *K = &x->K;
 #define D(f) if (strcmp(name, #f) == 0) { K->f = v; return TRUE; }
 #define I(f) if (strcmp(name, #f) == 0) { K->f = (int)v; return TRUE; }
@@ -2180,6 +2194,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
 
 void skim_callev_free(SkimCallev *x) {
   if (!x) { return; }
+  skim_gated_free(x->gated);
   g_ptr_array_unref(x->tracks);
   g_ptr_array_unref(x->recent);
   g_array_unref(x->spots);
@@ -2261,6 +2276,10 @@ static int ord_cmp(const void *a, const void *b) {
 }
 
 void skim_callev_feed(SkimCallev *x, SkimCallevWord **in, guint n) {
+  if (x->gated) {
+    skim_gated_feed(x->gated, in, n);
+    return;
+  }
   GArray *ps = g_array_new(FALSE, FALSE, sizeof(Ord));
   double te = x->last_te;
   for (guint k = 0; k < n; k++) { te = MAX(te, in[k]->te); }
@@ -2318,6 +2337,10 @@ void skim_callev_feed(SkimCallev *x, SkimCallevWord **in, guint n) {
  * every feed as well, so a live run and a dump's replay close it alike. */
 
 void skim_callev_tick(SkimCallev *x, double now) {
+  if (x->gated) {
+    skim_gated_tick(x->gated, now);
+    return;
+  }
   for (guint i = 0; i < x->tracks->len; i++) {
     Track *t = g_ptr_array_index(x->tracks, i);
     if (t->turn_v && now - TICK_LATE_S - g_array_index(t->turn, Piece, t->turn->len - 1).t1 > x->K.turn_gap) {
@@ -2327,5 +2350,9 @@ void skim_callev_tick(SkimCallev *x, double now) {
 }
 
 void skim_callev_flush(SkimCallev *x) {
+  if (x->gated) {
+    skim_gated_flush(x->gated);
+    return;
+  }
   for (guint i = 0; i < x->tracks->len; i++) { close_turn(x, g_ptr_array_index(x->tracks, i)); }
 }

@@ -69,10 +69,14 @@ static const char DEFAULT_CONFIG[] =
   "# strict: how long a call waits for its proof; v2: extractor v2, fewer\n"
   "# callers and busts — docs/EXTRACTOR-V2.md)\n"
   "#extractor=balanced\n"
+  "# or gated: WF8Z's Gated Rule (SparkGap's spot rule on the same words)\n"
   "# a second extractor on the same words, for comparison only (fast, balanced,\n"
-  "# strict or v2; empty = none): its spots are never sent, they go to the\n"
-  "# datalog's callev trace, the analysis database and the status\n"
-  "#extractor_shadow=\n# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
+  "# strict, v2 or gated; empty = none): its spots are never sent, they go to the\n"
+  "# datalog's callev trace, the analysis database, the status and the page\n"
+  "# comparing the extractors against the RBN (/extractors.html)\n"
+  "#extractor_shadow=\n"
+  "# … and a second one beside it, the same way\n"
+  "#extractor_shadow2=\n# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
   "log=false\n"
   "# on a band that decodes RTTY too, keep its CW decoders off the RTTY stations\n"
   "# it copies (an FSK tone reads as junk CW); off until measured live\n"
@@ -458,7 +462,7 @@ gboolean skim_hd_config_call_pass(const SkimHdConfig *cfg, const char *call) {
 static gboolean ev_preset_of(const char *s, SkimCallevPreset *out) {
   static const struct { const char *name; SkimCallevPreset p; } T[] = {
     { "fast", SKIM_CALLEV_FAST }, { "balanced", SKIM_CALLEV_BALANCED }, { "strict", SKIM_CALLEV_STRICT },
-    { "v2", SKIM_CALLEV_V2 },
+    { "v2", SKIM_CALLEV_V2 }, { "gated", SKIM_CALLEV_GATED },
   };
   for (guint i = 0; i < G_N_ELEMENTS(T); i++) {
     if (g_ascii_strcasecmp(s, T[i].name) == 0) { *out = T[i].p; return TRUE; }
@@ -1123,7 +1127,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
      * the benches. */
     if (ex && ex[0] && g_ascii_strcasecmp(ex, "current") != 0) {
       if (!ev_preset_of(ex, &h->ev_preset)) {
-        bad(error, path, "[decode] extractor \"%s\" (fast, balanced, strict or v2)", ex);
+        bad(error, path, "[decode] extractor \"%s\" (fast, balanced, strict, v2 or gated)", ex);
         g_free(ex);
         return FALSE;
       }
@@ -1138,11 +1142,29 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (ex) { g_strstrip(ex); }
     if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
       if (!ev_preset_of(ex, &h->ev_shadow_preset)) {
-        bad(error, path, "[decode] extractor_shadow \"%s\" (fast, balanced, strict, v2 or empty)", ex);
+        bad(error, path, "[decode] extractor_shadow \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
         g_free(ex);
         return FALSE;
       }
       h->ev_shadow = h->ev_shadow_preset != h->ev_preset;   /* the same one twice compares nothing */
+    }
+    g_free(ex);
+  }
+  {
+    /* … and a second shadow beside it (2026-12-13, Dan: "budou dva 1 a 2"):
+     * none where it names the one in use or the first shadow's */
+    char *ex = g_key_file_get_string(kf, "decode", "extractor_shadow2", NULL);
+    h->ev_shadow2 = FALSE;
+    h->ev_shadow2_preset = SKIM_CALLEV_GATED;
+    if (ex) { g_strstrip(ex); }
+    if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
+      if (!ev_preset_of(ex, &h->ev_shadow2_preset)) {
+        bad(error, path, "[decode] extractor_shadow2 \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
+        g_free(ex);
+        return FALSE;
+      }
+      h->ev_shadow2 = h->ev_shadow2_preset != h->ev_preset &&
+                      !(h->ev_shadow && h->ev_shadow2_preset == h->ev_shadow_preset);
     }
     g_free(ex);
   }
@@ -1157,7 +1179,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (ex && g_ascii_strcasecmp(ex, "current") == 0) {
       h->rtty_ev = FALSE;
     } else if (ex && ex[0]) {
-      if (!ev_preset_of(ex, &h->rtty_ev_preset) || h->rtty_ev_preset == SKIM_CALLEV_V2) {
+      if (!ev_preset_of(ex, &h->rtty_ev_preset) || h->rtty_ev_preset == SKIM_CALLEV_V2 ||
+          h->rtty_ev_preset == SKIM_CALLEV_GATED) {
         bad(error, path, "[decode] rtty_extractor \"%s\" (fast, balanced, strict or current)", ex);
         g_free(ex);
         return FALSE;
@@ -1176,7 +1199,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     h->rtty_ev_shadow_preset = SKIM_CALLEV_BALANCED;
     if (ex) { g_strstrip(ex); }
     if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
-      if (!ev_preset_of(ex, &h->rtty_ev_shadow_preset) || h->rtty_ev_shadow_preset == SKIM_CALLEV_V2) {
+      if (!ev_preset_of(ex, &h->rtty_ev_shadow_preset) || h->rtty_ev_shadow_preset == SKIM_CALLEV_V2 ||
+          h->rtty_ev_shadow_preset == SKIM_CALLEV_GATED) {
         bad(error, path, "[decode] rtty_extractor_shadow \"%s\" (fast, balanced, strict or empty)", ex);
         g_free(ex);
         return FALSE;
@@ -2543,7 +2567,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "decode.rtty_adaptive_spots", "decode.rtty_adaptive_minutes", "decode.v4_workers", "decode.v4_guard",
   "decode.engine_threads",
   "decode.rtty_engine", "decode.rtty_deep_hop", "decode.rtty_extractor",
-  "decode.extractor", "decode.extractor_shadow", "decode.rtty_extractor_shadow",
+  "decode.extractor", "decode.extractor_shadow", "decode.extractor_shadow2", "decode.rtty_extractor_shadow",
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",

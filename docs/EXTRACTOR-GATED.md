@@ -1,0 +1,76 @@
+# The Gated Rule (WF8Z) as an extractor
+
+The extractor `gated` (`[decode] extractor=gated`, or a shadow:
+`extractor_shadow=gated`, `extractor_shadow2=gated`) is **Fred Krause WF8Z's
+Gated Rule** — the spot rule of his skimmer
+[SparkGap](https://github.com/hotairfred/SparkGap) (`spot_rule2.py`, its
+`docs/SPOT_RULES.md`; GPL-3.0) — ported to C in `src/engine/gated.c` and run
+on CW v4's words beside the evidence extractor. Added 2026-12-13 at Dan's
+request, after Fred's mail "DeepCW in SparkGap: results, and data for your
+extractor", which compared our extractors with his rule on four recordings
+(CQ WW 15 m and 20 m, CWT 20 m, ARRL 160; build 39172b5, CW v4.1):
+
+| Extractor | Real calls | Unconfirmed |
+|---|---|---|
+| balanced | 906 | 37 (1.20 %) |
+| v2 | 909 | 42 (1.35 %) |
+| Gated Rule | 842 | 14 (0.52 %) |
+
+— fewer wrong spots, fewer real ones, and 29–53 s later; of the errors he
+looked at, callers spotted as runners were the largest group.
+
+## What it does
+
+A slot's words (one pipeline channel = SparkGap's "bin") are put together in
+30-s windows by their arrival, as Fred's converter
+(`tools/eval/ionospotter_to_raw.py`) did; all slots' windows close together:
+one pass, then `end_pass`. Each window's text goes through the rule's gates
+in its order — S (a 256-character buffer a bin), 1 shape, 2 banned, 3 reads
+(by RBN's `patt3ch.lst`: a "+" pattern 2 reads, an unflagged one 3, none 5),
+4 Morse neighbours, busted and clipped copies, a fuzzy rival, 5–8 keyword
+ties (who sends before DE, TU call TEST, not an exchange, level ties, QSO
+sign-offs), 9 the strongest copy, 10 a re-spot (615 s, 1 kHz), 12 beacons,
+13 the frequency's owner. The C keeps the Python's constants and its
+function names in comments, so a change upstream can be followed.
+
+What goes beyond Fred's converter: each word carries its own level (its
+`lvl − flo` less 8 dB — our level over the floor reads 7–9 dB over CW
+Skimmer's SNR on the same stations), so gate 7's level ties work as on
+SparkGap's own decoder. The node's options are SparkGap's defaults:
+validation normal, no known-call list, no SCP filter, no Bad Calls or
+Notched files, no RBN beacon list, no clip strengths.
+
+**patt3ch.lst** is the RBN's (CW Skimmer's pattern list, kept for RBN) and is
+not shipped: where an extractor runs the Gated Rule, IonoSpotter fetches
+`https://data.reversebeacon.net/downloads/patt3ch/patt3ch.lst` into its
+state dir and again when it is a week old (`src/headless/patt3ch.c`; a
+download that does not look like the list leaves the old one). Without it
+the rule takes MASTER.SCP's calls as the "+" shapes and any other as
+unflagged.
+
+## Checked against the original
+
+`tools/gated-diff.py SPARKGAP_DIR SCP DUMP [PATT3CH]` feeds the windows the
+port judged (`SKIM_GATED_DUMP=FILE` on a replay,
+`ionospotter-callev-replay --preset gated [--patterns patt3ch.lst]`) to
+SparkGap's own `GateSpotRule` and compares the spots. 2026-12-13: CQ WW 20 m
+(the callev gate's band-hour) 137 = 137, 40 m off a contest 72 = 72 (76 = 76
+with patt3ch.lst) — the same calls, frequencies and passes. The gate `gated`
+keeps it so: 40 passes of that 20 m hour (`tests/gated/`, made by
+`tools/gated-fixture.py`) against the Python's spots.
+
+## Comparing it live
+
+With a shadow extractor on, every extractor's spots are judged against the
+RBN's telnet feed, hour by hour (`src/headless/extcmp.c`; the referee of
+"Extractor v2 beside balanced, live": an episode = a call on a band by an
+extractor with spots under 20 min apart; confirmed = the RBN had the call
+within 1 kHz and 30 min; bust = a call 1–2 edits away within 1 kHz and
+15 min; held = another call within 0.3 kHz and 3 min from 2 skimmers;
+recall = of the stations any extractor confirmed). The page
+`extractors.html` (Statistics → over "Spots per hour, by band") draws recall,
+held and bust in time, totals and bands; CW / RTTY while the RTTY shadow
+runs too. The rows are kept 90 days in `<state>/extcmp.tsv`.
+
+Not done: RTTY (the rule refuses nothing, but it was written for CW; the
+RTTY extractors stay fast/balanced/strict), SparkGap's other node options.

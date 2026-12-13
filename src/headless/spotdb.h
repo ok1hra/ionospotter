@@ -27,10 +27,11 @@
  *
  *   spot_ctx(spot_id = spots.id, t, engine_id, extractor_id, score, gate_p,
  *            hearings, reports, cq, addressed, snr2_db, snr2_a_db, snr2_b_db,
- *            ab_deg, ab_meter_db, phase_meter_db, p_call, pcal, reads, shadow) —
+ *            ab_deg, ab_meter_db, phase_meter_db, p_call, pcal, reads, shadow, shadow2) —
  *            what the decoder knew (shadow: the shadow extractor had spotted
  *            the call on the band in the 15 min before, 1/0; NULL = no
- *            shadow — one it spots later is its event's seen)
+ *            shadow — one it spots later is its event's seen; shadow2 the
+ *            second shadow's, 2026-12-13)
  *   sessions(id, t_start, t_end, version, host) — each start
  *   config(id, t, session_id, origin, sha256, z, n, diff) — headless.ini as it
  *            was (zlib), each start that changed it and each live save;
@@ -39,7 +40,7 @@
  *            ran: phasing (mode, watchdog, ref, corr, guard, b_missing,
  *            manual), a band or mode paused and why, the receiver offline,
  *            the digital cycles' "who decoded" (digi), the shadow extractor's
- *            spots (shadow: call, x = its preset, main = the one in use,
+ *            spots (shadow: call, x = its preset, slot 1/2, main = the one in use,
  *            seen = that one had the call in the last 15 min, freq, snr,
  *            wpm, p, pcal, reads)
  *   candidates(id, t ms, session_id, call, band, mode, freq, why, a, b) —
@@ -102,6 +103,7 @@ typedef struct {
   guint    call_reads;                  /* … its group's readings, 0 = none   */
   int      shadow;                      /* the shadow extractor spotted it too
                                          * (1) or not (0); -1 = no shadow     */
+  int      shadow2;                     /* … the second shadow, the same way  */
   guint    hearings, reports;
   gboolean cq, addressed;
 } SkimHdSpotCtx;

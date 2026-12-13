@@ -16,6 +16,9 @@
     <file>link.js</file>
     <file>dbsearch.js</file>
     <file>link.html</file>
+    <!-- the extractors against the RBN while a shadow extractor runs (extcmp.c) -->
+    <file>extractors.html</file>
+    <file>extractors.js</file>
     <!-- Fast RX (docs/FASTRX.md): the board's low-latency receivers, a page of their own -->
     <file>rx.html</file>
     <file>rx.css</file>

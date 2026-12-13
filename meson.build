@@ -80,6 +80,7 @@ engine_sources = [
   'src/engine/decode_rtty_deep.c', # the DeepRTTY engine (rtty:deep)
   'src/engine/drtty_kws.c',    # DeepRTTY: calls on the posteriors in ITA2 code space
   'src/engine/callev.c',       # CW v4: the evidence extractor (voices, roles)
+  'src/engine/gated.c',        # … its preset gated: WF8Z's Gated Rule (SparkGap)
   'src/engine/cw_reader.c',    # neural over re-reader (TCN+CTC, pane-only)
   'src/engine/tone_split.c',   # per-channel carrier splitter (multi-signal)
   'src/engine/snr_meter.c',    # shadow SNR against the band floor
@@ -272,6 +273,17 @@ ionospotter_callev_test = executable('ionospotter-callev-test',
   link_with : engine_lib,
 )
 test('callev', ionospotter_callev_test, args : [ionospotter_callev_replay], timeout : 120)
+
+# Gate gated: the Gated Rule's C port (Fred Krause WF8Z's, from SparkGap)
+# against spot_rule2.py's own spots on 40 passes of CQ WW 20 m (tests/gated,
+# tools/gated-fixture.py).
+ionospotter_gated_test = executable('ionospotter-gated-test',
+  ['src/gated_test.c'],
+  include_directories : include_directories('src'),
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('gated', ionospotter_gated_test, args : [meson.current_source_dir() / 'tests' / 'gated'], timeout : 60)
 
 # Decoder benchmark: the CW backend alone on dumped channelizer channels
 # (ionospotter-replay SKIM_DUMP_CHAN) — skimmer-compare/cqww/corpus.py.
@@ -1016,6 +1028,8 @@ headless_sources = files(
   'src/headless/helper_run.c',      # the decoder helpers run (ft8d, wsprd)
   'src/headless/voacap.c',          # [voacap]: the VOACAP prediction (the system's voacapl)
   'src/headless/prop.c',            # each band's conditions by its own history
+  'src/headless/extcmp.c',          # the extractors against the RBN (a shadow runs)
+  'src/headless/patt3ch.c',         # the RBN's call patterns for the Gated Rule
   'src/headless/pskreporter.c',     # [ft8] upload: to PSK Reporter (IPFIX/UDP)
   'src/headless/uplink.c',          # [server]: the spots to an IonoSpotter Server (docs/SERVER.md)
   'src/headless/uplink_proto.c',    # … the uplink's key and messages, both sides
@@ -1063,6 +1077,15 @@ ionospotter_prop_test = executable('ionospotter-prop-test',
   dependencies : engine_deps,
 )
 test('prop', ionospotter_prop_test, timeout : 60)
+
+# The extractors against the RBN (extcmp.h): confirmed, bust, held,
+# unconfirmed, an episode, the link's rule, the hour's rows, the file.
+ionospotter_extcmp_test = executable('ionospotter-extcmp-test',
+  ['src/extcmp_test.c', 'src/headless/extcmp.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+)
+test('extcmp', ionospotter_extcmp_test, timeout : 60)
 
 ionospotter = executable('ionospotter',
   ['src/headless_main.c', headless_sources, weights_res, web_res, data_res],

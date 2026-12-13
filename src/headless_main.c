@@ -76,6 +76,8 @@
 #include "headless/hub.h"
 #include "headless/discovery.h"
 #include "headless/prop.h"
+#include "headless/extcmp.h"
+#include "headless/patt3ch.h"
 #include "headless/governor.h"
 #include "headless/json.h"
 #include "headless/logring.h"
@@ -360,6 +362,8 @@ typedef struct {
   SkimHdOhf  *ohf;             /* OHF decoded beside (a band's ohf); NULL = off */
   SkimHdVoacap *voacap;        /* [voacap]: the propagation prediction; NULL = off */
   SkimHdProp   *prop;          /* each band's conditions by its own history (prop.h) */
+  SkimHdExtcmp *extcmp;        /* the extractors against the RBN while a shadow runs (extcmp.h) */
+  gboolean      gated_used;    /* an extractor runs the Gated Rule: patt3ch.lst kept (patt3ch.h) */
   gint64        prop_min;      /* the minute last handed to it                  */
   SkimPskr   *pskr;            /* [ft8]/[js8] upload: to PSK Reporter; NULL = off */
   SkimUplink *uplink;          /* [server]: the spots to an IonoSpotter Server; NULL = off */
@@ -1241,14 +1245,19 @@ static void dec_json(GString *json, Dec *d, const char *paused, gint64 now) {
       s.spots, s.drops, d->p ? skim_pipeline_threads(d->p) : 0);
   /* the shadow extractor beside the one in use (2026-12-11, Dan): who spotted
    * what, and how much of it the other had too (call and band, 15 min) */
-  const char *sx = d->p ? skim_pipeline_shadow_name(d->p) : NULL;
-  if (sx) {
+  /* … and the second shadow (2026-12-13): "shadow2" the same way */
+  for (int k = 0; k < 2; k++) {
+    const char *sx = d->p ? skim_pipeline_shadow_name(d->p, k) : NULL;
+    if (!sx) { continue; }
     guint mn, mb, sn, sb;
-    skim_pipeline_shadow_counts(d->p, &mn, &mb, &sn, &sb);
+    skim_pipeline_shadow_counts(d->p, k, &mn, &mb, &sn, &sb);
     g_string_truncate(json, json->len - strlen("\"recent\":["));
-    g_string_append_printf(json, "\"extractor\":\"%s\",\"shadow\":{\"x\":\"%s\",\"spots\":%u,\"also_main\":%u,"
+    if (!k || !skim_pipeline_shadow_name(d->p, 0)) {
+      g_string_append_printf(json, "\"extractor\":\"%s\",", skim_pipeline_extractor_name(d->p));
+    }
+    g_string_append_printf(json, "\"%s\":{\"x\":\"%s\",\"spots\":%u,\"also_main\":%u,"
                            "\"main_spots\":%u,\"main_also\":%u},\"recent\":[",
-                           skim_pipeline_extractor_name(d->p), sx, sn, sb, mn, mb);
+                           k ? "shadow2" : "shadow", sx, sn, sb, mn, mb);
   }
   GPtrArray *rec = d->p ? band_recent(d, RECENT_STATIONS) : g_ptr_array_new();
   for (guint k = 0; k < rec->len; k++) {
@@ -2002,6 +2011,11 @@ static void status_build(Hd *h, gboolean print) {
       h->feed ? h->cfg.feed_port : 0, h->cfg.feed_rtty ? "true" : "false", fclients, flines,
       (guint)skim_callsign_dict_size(), up_s, joffline, h->joined ? "true" : "false");
   g_free(joffline);
+  if (h->extcmp) {                             /* the extractors' comparison page: its modes */
+    char *xj = skim_hd_extcmp_status_json(h->extcmp);
+    g_string_append_printf(json, ",\"extcmp\":%s", xj);
+    g_free(xj);
+  }
   if (h->cfg.source == SKIM_HD_SOURCE_HPSDR_P1) {     /* the UDP buffer the board's streams want */
     g_string_append_printf(json, ",\"rmem_max\":%ld,\"rmem_want\":%d,\"rmem_min\":%d,\"rmem_command\":\"",
                            skim_hd_rmem_max(), SKIM_HD_RMEM_WANT, SKIM_HD_RMEM_MIN);
@@ -3186,6 +3200,8 @@ static gboolean tick(gpointer data) {
   skim_iq_source_status(h->src, &h->src_st);
   join_tick(h);
   prop_tick(h);
+  if (h->extcmp) { skim_hd_extcmp_tick(h->extcmp, g_get_real_time() / G_USEC_PER_SEC); }
+  if (h->gated_used) { skim_hd_patt3ch_start(NULL); }       /* a week old: fetched again */
   uplink_tick(h);
   rp_tick(h);
   phase_hist_tick(h);
@@ -4671,6 +4687,7 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
                          .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
                          .call_reads = pc ? pc->call_reads : 0,
                          .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
+                         .shadow2 = pc && pc->shadow2 ? (pc->shadow2_seen ? 1 : 0) : -1,
                          .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
                          .phase_meter_db = NAN };
     const gboolean known = pc || spot_station;
@@ -4775,9 +4792,9 @@ static void shadow_cb(const SkimPipelineShadowSpot *s, gpointer user) {
   char f[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE], pp[G_ASCII_DTOSTR_BUF_SIZE],
        pc[G_ASCII_DTOSTR_BUF_SIZE];
   /* "mode": CW or RTTY — a band's two pipelines each have their shadow */
-  char *json = g_strdup_printf("\"mode\":\"%s\",\"call\":\"%s\",\"x\":\"%s\",\"main\":\"%s\",\"seen\":%s,"
+  char *json = g_strdup_printf("\"mode\":\"%s\",\"call\":\"%s\",\"x\":\"%s\",\"slot\":%d,\"main\":\"%s\",\"seen\":%s,"
                                "\"freq\":%s,\"snr\":%s,\"wpm\":%.0f,\"p\":%s,\"pcal\":%s,\"reads\":%u",
-                               d->mode == M_RTTY ? "RTTY" : "CW", s->call, s->preset, s->main ? s->main : "", s->main_seen ? "true" : "false",
+                               d->mode == M_RTTY ? "RTTY" : "CW", s->call, s->preset, s->slot, s->main ? s->main : "", s->main_seen ? "true" : "false",
                                g_ascii_formatd(f, sizeof f, "%.0f", s->freq_hz),
                                isfinite(s->snr_db) ? g_ascii_formatd(snr, sizeof snr, "%.1f", s->snr_db) : "null",
                                isfinite(s->wpm) ? s->wpm : 0.0,
@@ -5039,6 +5056,20 @@ static char *web_ohf_saved(GHashTable *q, SkimHdWebWho who, guint *st, const cha
 static GBytes *web_ohf_file(const char *path, char **name, gpointer user) {
   Hd *h = user;
   return h->ohf ? skim_hd_ohf_file(h->ohf, path, name) : NULL;
+}
+
+/* GET /api/extcmp?mode=CW&hours=48 (extcmp.h): the extractors against the
+ * RBN, hour by hour — spots counted, nothing of the machine */
+static char *web_extcmp(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)who; (void)type;
+  Hd *h = user;
+  if (!h->extcmp) {
+    *st = 404;
+    return g_strdup("{\"error\":\"no shadow extractor runs\"}");
+  }
+  const char *m = q ? g_hash_table_lookup(q, "mode") : NULL, *hr = q ? g_hash_table_lookup(q, "hours") : NULL;
+  const guint hours = hr ? (guint)CLAMP(g_ascii_strtoll(hr, NULL, 10), 1, 90 * 24) : 48;
+  return skim_hd_extcmp_json(h->extcmp, m, hours, g_get_real_time() / G_USEC_PER_SEC);
 }
 
 /* GET /api/prop?band=20m[&days=90] (prop.h): the band's openings and their
@@ -5381,6 +5412,19 @@ static gboolean on_signal(gpointer user) {
   return G_SOURCE_REMOVE;
 }
 
+/* Every extractor's spot, the one in use and its shadows (engine thread):
+ * to the comparison against the RBN, at the wall clock's second */
+static void xspot_cb(int slot, const char *extractor, const char *mode, const char *band, const char *call,
+                     double freq_hz, double t, gpointer user) {
+  (void)t;
+  Dec *d = user;
+  Hd *h = d->hd;
+  if (h && h->extcmp) {
+    skim_hd_extcmp_spot(h->extcmp, slot, extractor, mode, band, call, freq_hz,
+                        g_get_real_time() / G_USEC_PER_SEC);
+  }
+}
+
 /* Start one mode of a band: its pipeline on the band's IQ, its logs (the
  * CW ones keep their old names, RTTY's carry "-rtty"). learndir NULL = no
  * tap. RTTY spots the feed only with [feed] rtty, and never through the
@@ -5433,6 +5477,8 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
     .rtty_ev_preset = c->rtty_ev_preset,
     .ev_shadow = c->ev_shadow,
     .ev_shadow_preset = c->ev_shadow_preset,
+    .ev_shadow2 = c->ev_shadow2,
+    .ev_shadow2_preset = c->ev_shadow2_preset,
     .rtty_ev_shadow = c->rtty_ev_shadow,
     .rtty_ev_shadow_preset = c->rtty_ev_shadow_preset,
     .threads = c->engine_threads,
@@ -5489,6 +5535,25 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
   if (k == M_CW) { skim_pipeline_set_heard_cb(d->p, heard_cb, d); }   /* the page's not-CQ stations */
   if (h->spotdb && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }   /* [db] candidates */
   if (h->spotdb) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] (rtty_)extractor_shadow */
+  {                                              /* the Gated Rule: the RBN's call patterns */
+    const char *xn[3] = { skim_pipeline_extractor_name(d->p), skim_pipeline_shadow_name(d->p, 0),
+                          skim_pipeline_shadow_name(d->p, 1) };
+    for (int q = 0; q < 3; q++) {
+      if (xn[q] && strcmp(xn[q], "gated") == 0 && !h->gated_used) {
+        char *gdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+        skim_hd_patt3ch_start(gdir);
+        g_free(gdir);
+        h->gated_used = TRUE;
+      }
+    }
+  }
+  if (h->extcmp && (skim_pipeline_shadow_name(d->p, 0) || skim_pipeline_shadow_name(d->p, 1))) {
+    /* every extractor's spots, judged against the RBN (extcmp.h) */
+    const char *const roles[3] = { skim_pipeline_extractor_name(d->p), skim_pipeline_shadow_name(d->p, 0),
+                                   skim_pipeline_shadow_name(d->p, 1) };
+    skim_hd_extcmp_set_roles(h->extcmp, rtty ? "RTTY" : "CW", roles);
+    skim_pipeline_set_xspot_cb(d->p, xspot_cb, d);
+  }
   return skim_pipeline_start(d->p, error);
 }
 
@@ -5972,6 +6037,17 @@ int main(int argc, char **argv) {
     } else {
       g_warning("archive: %s — no spot archive", aerr->message);
       g_clear_error(&aerr);
+    }
+  }
+  /* the extractors' comparison (extcmp.h): while a shadow extractor is
+   * asked for — the pipelines say which run (dec_start) */
+  {
+    const char *e1 = g_getenv("SKIM_EXTRACT_SHADOW"), *e2 = g_getenv("SKIM_EXTRACT_SHADOW2"),
+               *e3 = g_getenv("SKIM_EXTRACT_RTTY_SHADOW");
+    if (c->ev_shadow || c->ev_shadow2 || c->rtty_ev_shadow || (e1 && *e1) || (e2 && *e2) || (e3 && *e3)) {
+      char *xdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+      h->extcmp = skim_hd_extcmp_new(xdir, c->feed_call, NULL);
+      g_free(xdir);
     }
   }
   /* [db] too: every spot from the first one */
@@ -6760,7 +6836,7 @@ int main(int argc, char **argv) {
     const SkimHdWebHooks hooks = {
       .status = web_status, .stats = web_stats, .log = web_log, .config = web_config,
       .spotters = web_spotters, .spots = web_spots, .skimsrv = web_skimsrv, .wspr = web_wspr,
-      .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap, .prop = web_prop,
+      .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap, .prop = web_prop, .extcmp = web_extcmp,
       .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
@@ -6998,6 +7074,7 @@ int main(int argc, char **argv) {
   spot_log_save(h);                  /* nothing spots any more: the page's spots kept */
   g_clear_pointer(&h->spot_log, skim_hd_spotlog_free);
   g_clear_pointer(&h->prop, skim_hd_prop_free);      /* the opening running now kept */
+  g_clear_pointer(&h->extcmp, skim_hd_extcmp_free);
   g_clear_pointer(&h->spot_path, g_free);
   g_clear_pointer(&h->scp, skim_scp_updater_free);
   g_clear_pointer(&h->upd, skim_hd_updater_free);

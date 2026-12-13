@@ -21,6 +21,7 @@
  *   GET  /api/ohf/saved         the OHF messages kept on disk (?day=YYYYMMDD: that day's) — manager
  *   GET  /api/ohf/file?path=    a file of a link OHF heard, as an attachment — manager
  *   GET  /api/prop?band=        a band's openings and their conditions index (prop.h)
+ *   GET  /api/extcmp?mode=&hours= the extractors against the RBN, hourly (extcmp.h)
  *   GET  /api/voacap            the VOACAP prediction: ?band=&hour= the map's layer, ?p= a DXCC's
  *                               day (voacap.h)
  *   GET  /api/spotters          the skimmer instances on the LAN (a 0.8 s search)
@@ -130,7 +131,7 @@ typedef void (*SkimHdWebDb)(const char *what, GHashTable *query, SkimHdWebWho wh
 typedef struct {
   SkimHdWebGet  status, stats, log, config, spotters, spots, skimsrv, wspr, ft8, js8, jtty, update,
                 redpitaya, phase, phase_hist, ppm, radios, goodcalls, voacap, speedtest,
-                prop, ohf, ohf_saved;
+                prop, ohf, ohf_saved, extcmp;
   /* GET /api/ohf/file (the manager's): a saved file's bytes and its name, or
    * NULL (404) — sent as an attachment, never rendered */
   GBytes     *(*ohf_file)(const char *path, char **name, gpointer user);
