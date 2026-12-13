@@ -196,10 +196,16 @@ agent and its simulation follow them.
 | 0.6 fast: 16 slots + 4 fast receivers (2026-12-07, FASTRX.md) | 30 548 (57 %) | 42 340 | 95 % | 116 (83 %) | 190 (86 %) | 2.69 W | +0.041 ns |
 | 0.8: the board's status word (2026-12-11, BOARDS.md) | 28 704 (54 %) | 40 820 | 93 % | 121 (86 %) | 198 (90 %) | 2.71 W | +0.288 ns |
 | 0.8 fast | 30 527 (57 %) | 42 440 | 95 % | 116 (83 %) | 190 (86 %) | 2.68 W | +0.263 ns |
+| 0.9: a stop drains before it resets (2026-12-13) | 28 947 (54 %) | 40 861 | 94 % | 121 (86 %) | 198 (90 %) | 2.92 W | +0.342 ns |
+| 0.9 fast | 30 773 (58 %) | 42 354 | 96 % | 116 (83 %) | 190 (86 %) | 2.87 W | +0.076 ns |
 
 The DSPs are the DDS (3 each, 72), the mixers (48) and the filters (24 × 24
 bits: 2 a multiply). Power is Vivado's estimate at default activity; the
 board's XADC is the real figure (below).
+0.9's estimates are 0.1–0.3 W over 0.8's for the same logic: the first
+CICs' input valid is a signal now (`flow`), where 0.8 had a constant 1, and
+Vivado gives a signal its default toggle rate; on the board it is 1 for the
+whole run, as before.
 
 **The 125-MHz boards** (0.8, 2026-12-11, routed, the same tree; docs/BOARDS.md):
 
@@ -208,6 +214,9 @@ board's XADC is the real figure (below).
 | `ionospotter_rp_trx_duo` | xc7z010 | 8 | 13 396 (76 %) | 18 930 | 100 % | 47 (78 %) | 68 (85 %) | 1.96 W | +0.327 ns |
 | `ionospotter_rp_125_14` | xc7z010 | 8 | 13 366 (76 %) | 18 895 | 100 % | 47 (78 %) | 68 (85 %) | 1.96 W | +0.193 ns |
 | `ionospotter_rp_125_14_z20` | xc7z020 | 24 | 35 480 (67 %) | 49 305 | 98 % | 134 (96 %) | 189 (86 %) | 2.92 W | +0.462 ns |
+| 0.9 `ionospotter_rp_trx_duo` | xc7z010 | 8 | 13 352 (76 %) | 18 947 | 100 % | 47 (78 %) | 68 (85 %) | 2.04 W | +0.348 ns |
+| 0.9 `ionospotter_rp_125_14` | xc7z010 | 8 | 13 307 (76 %) | 18 921 | 100 % | 47 (78 %) | 68 (85 %) | 2.04 W | +0.284 ns |
+| 0.9 `ionospotter_rp_125_14_z20` | xc7z020 | 24 | 36 075 (68 %) | 49 348 | 97 % | 134 (96 %) | 189 (86 %) | 3.18 W | +0.241 ns |
 
 Their chain (`filters/chain125.py`): CIC ÷5 × 3 a slot's own (125 →
 25 MS/s), CIC ÷25 × 6 shared by 4 channels (→ 1 MS/s), FIR 24/25 and 4/5
