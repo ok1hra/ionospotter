@@ -4,7 +4,7 @@ As of 2026-12-06 · IonoSpotter 0.11.2
 
 ## Introduction
 
-IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux and in more modes than CW: CW, RTTY, JTTY, FT8, FT4, JS8 and WSPR. A Red Pitaya SDR receives up to 16 bands at once, from one antenna or two phased, and the spots go to its own telnet DX cluster feed, the RBN and PSK Reporter. Everything you see and set is in the web page the program serves itself — there is no desktop program. This manual walks through that page tab by tab. The screenshots were taken from a live station (OK1HRA, JO60, version 0.11.2) decoding real air on 160, 80 and 40 m at night.
+IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux and in more modes than CW: CW, RTTY, JTTY, FT8, FT4, JS8, WSPR and OHF. A Red Pitaya SDR receives up to 16 bands at once, from one antenna or two phased, and the spots go to its own telnet DX cluster feed, the RBN and PSK Reporter. Everything you see and set is in the web page the program serves itself — there is no desktop program. This manual walks through that page tab by tab. The screenshots were taken from a live station (OK1HRA, JO60, version 0.11.2) decoding real air on 160, 80 and 40 m at night.
 
 > [!WARNING]
 > **IonoSpotter is built and run on the Red Pitaya STEMlab 122.88-16 SDR (16-bit ADC, 122.88 MHz).** It also supports the **STEMlab 125-14** (14-bit ADC, 125 MHz; the Zynq-7010 board and the Z7020) and the **TRX-duo** (a Red Pitaya-compatible board, 16-bit ADC, 125 MHz) — each with its own bitstream, found when IonoSpotter connects ([The board](#the-board)) — but neither has decoded a band on the air with IonoSpotter yet: the TRX-duo's agent and bitstreams were checked on a real board (2026-12), the 125-14's are simulated and timed. The fast receivers (Fast RX) have a bitstream of their own on every board: 16 band slots + 4 fast receivers on the 122.88-16 and the 125-14 Z7020, the 4 fast receivers alone (no band decoded) on the Zynq-7010 boards. The 125-14 LL, TI and 4-Input, the 125-10, the 250-12 and the 65-16 are not supported.
@@ -13,7 +13,7 @@ IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW S
 
 Open `http://<computer>:8074/` in any current browser. The page needs no internet connection: the map, fonts and scripts are built into the program. A new browser window always starts on **Status**; a reload keeps the tab you were on.
 
-When IonoSpotter comes back as a new version (an update, a restart with another build), an open page reloads itself, so it never runs old scripts against a new program. It waits while something is in progress — unsaved changes in Settings, an open dialog or the tour, the sound playing, the cursor in a text field — and a bar at the top says a new version runs and offers **Reload**; once that is over it reloads by itself (unsaved Settings only by the button, as reloading drops them).
+When IonoSpotter comes back as a new version (an update, a restart with another build), an open page reloads itself, so it never runs old scripts against a new program. It waits while something is in progress — unsaved changes in Settings, an open dialog or the tour, the sound playing, the cursor in a text field — and a bar at the top says a new version runs and offers **Reload**; once that is over it reloads by itself (unsaved Settings only by the button, as reloading drops them). The reload is a hard one, as Ctrl-F5: every file of the page is fetched anew, past the browser's cache. An update and a restart from the page also keep the telnet connections — the spot feed's clients and the RBN Aggregator stay connected and logged in and only miss the spots of the restart's seconds (a crash, systemd's restart or a reboot still drop them).
 
 ### Who sees what
 
@@ -51,8 +51,9 @@ The bar along the top is the same on every tab: who this station is, whether the
 | CPU %, °C | IonoSpotter's load as a share of the whole machine, its helper decoders included; the hottest CPU sensor (under 70 °C fine, 70–85 °C warm, above hot). The tip splits the spotter's own threads from its helpers |
 | telnet N | Clients connected to the feed now |
 | OPs N | The operators and visitors online: the windows of this page open now, yours too |
+| vX.Y.Z | The version of IonoSpotter running; the tip gives the whole build |
 
-The machine readings (CPU) are shown only at home and to the manager — except the CPU chart and the Losses table in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details, the version in About.
+The machine readings (CPU) are shown only at home and to the manager — except the CPU chart and the Losses table in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details.
 
 ### The menu
 
@@ -88,7 +89,7 @@ Status is what the station hears now: an azimuthal map on the left, the bands an
 The map, the bands' counts, the continents' heat map and the DX cluster always show the same spots. A filter set in one place applies everywhere:
 
 - **Age** — the 5 / 10 / 15 / 30 MIN buttons over the map (the DX cluster's UTC filter).
-- **Modes** — the eyes in the bands' legend: CW, RTTY, JTTY, JS8, WSPR, FT8, FT4. A first visit has CW, RTTY, JTTY and JS8 on; a mode left out says *hidden ×* under its name, and the × brings it back.
+- **Modes** — the eyes in the bands' legend: CW, RTTY, JTTY, JS8, OHF, WSPR, FT8, FT4. A first visit has CW, RTTY, JTTY, JS8 and OHF on; a mode left out says *hidden ×* under its name, and the × brings it back.
 - **Bands** — the eye in front of each band's row.
 - **Continents** — the eyes over the heat map (EU, NA, SA, AS, AF, OC).
 - **Watched calls only** — *only these* by the DX cluster's watch field.
@@ -99,7 +100,7 @@ A click on any eye opens a small menu by it: **OFF** (or ON), **ONLY** (this one
 
 ### The map
 
-The map is azimuthal around the station: distance and bearing from the centre are true. Each call is drawn once, at its newest spot, in its mode's colour.
+The map is azimuthal around the station: distance and bearing from the centre are true. Each call is drawn once, at its newest spot, in its mode's colour. A spot stands in the middle of its call's DXCC entity — except a JS8, FT8, FT4 or WSPR station whose message names its own locator (JS8 `@HB EM24`, `CQ CQ EM24`, `GRID EM24AB`; FT8 `CQ F4HDR JO10`, `K8Y K1INE EL88`; WSPR `EA5UV IM99 23`): it stands on that locator, and the DX cluster counts its distance and bearing to it (the locator shows beside its country).
 
 ![The map at night: 160, 80 and 40 m spots from North America and Europe, with SNR](manual/map.png)
 
@@ -149,7 +150,7 @@ Under the table: links to the station's WSPR and PSK Reporter maps while it repo
 
 The DX cluster lists this station's own spots, newest first. The ▾ in a column's header filters it (a range for km, SNR or WPM, words for the country or the call); **clear column filters** clears only these, **columns** shows or hides columns. The count at the top right says how many of all the spots pass the filters.
 
-![The DX cluster: CW spots with phasing columns, JS8 spots with their messages](manual/dxc.png)
+![The DX cluster: CW and RTTY spots with phasing columns, JS8 spots with their messages](manual/dxc.png)
 
 | Column | Meaning |
 | --- | --- |
@@ -159,7 +160,7 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 | km | Distance, with an arrow for the bearing |
 | From | Which spotter heard it (the station itself, or a worker or peer) |
 | SNR | dB, with a small bar. For CW the SNR in 500 Hz |
-| Φ dB, A\|B %, A↔B | Phasing only, each measured over the station's own keying — its marks against the gaps between them, averaged over its transmission, not a reading of the moment the spot went out. **Φ dB**: what the two antennas together gave over the better one alone. **A\|B %**: where the station's signal in the output came from; the two parts add in voltage, so antennas that hear it alike give 50\|50, 6 dB apart 80\|20, 13 dB apart 95\|5. **A↔B**: a bar towards the antenna that hears the station better — its signal over that antenna's own noise, not the level an S-meter shows — and an icon for the method the combiner actually applied (MRC, MVDR, A or B alone, fixed). A fainter, slanted number is the combiner's estimate: nothing keyed was measured (RTTY, or a station no CW decoder held) |
+| Φ dB, A\|B %, A↔B | Phasing only, each measured over the station's own keying — its marks against the gaps between them, averaged over its transmission, not a reading of the moment the spot went out. **Φ dB**: what the two antennas together gave over the better one alone; underlined with dots where it is more than combining can give (see *Combining and cancelling* under the waterfall's phasing), its tip then says how much of it was noise both antennas hear alike, cancelled. **A\|B %**: where the station's signal in the output came from; the two parts add in voltage, so antennas that hear it alike give 50\|50, 6 dB apart 80\|20, 13 dB apart 95\|5. **A↔B**: a bar towards the antenna that hears the station better — its signal over that antenna's own noise, not the level an S-meter shows — and an icon for the method the combiner actually applied (MRC, MVDR, A or B alone, fixed). A fainter, slanted number is the combiner's estimate: nothing keyed was measured (RTTY, or a station no CW decoder held) |
 | WPM | CW speed |
 | Band, Mode, Country | Mode in its colour; a digital spot's message spans the empty phasing columns. A small mast with **A** or **B** (in the input's colour) at the message's right end = merged decoding: only that antenna decoded the message, the combination did not — without merging the spot would not be there (FT8, FT4, JS8, WSPR) |
 
@@ -195,7 +196,7 @@ The bar above the picture is four named groups.
 | --- | --- |
 | View | **Band** (each band with its centre and width), **Span** (the whole band down to a few kHz; also the mouse wheel), ⚙ for the picture: speed in rows per second, range, floor, AUTO, the spectrum on or off, the calls over the spectrum, the fast top |
 | Listen | The speaker (on/off), the **frequency** field (type kHz and Enter; works for any band shown), the **passband** (CW 50–500 Hz, SSB 2.4/2.7 kHz, USB, LSB, stereo I/Q 3/6 kHz), the CW **pitch** (300–1200 Hz, default 600), the **S-meter** and **REC** |
-| Decode here | The palettes: **CW**, **RTTY**, **FT8**, **JS8**, **WSPR**, **JTTY** |
+| Decode here | The palettes: **CW**, **RTTY**, **FT8**, **JS8**, **WSPR**, **JTTY**, **OHF** |
 | Antennas | On a phased band only: **Φ** with the measured gain (opens the phasing panel) and **Σ \| A \| B** |
 
 ![The ⚙ settings of the picture: speed, range, floor, spectrum, calls, fast top](manual/wf-gear.jpg)
@@ -209,7 +210,7 @@ At the right edge of the bar: the link's kB/s, the round trip in ms and, while l
 - **Drag** — move along the band. **Double click** — centre.
 - Hovering a trace shows the calls spotted near the cursor.
 
-Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY (each labelled *… RX*). When a window's calls do not fit its width, a strip as wide as the window stands in their place with their count on it; the mouse over it lists the calls of the decoder's last run, the strongest first. On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin).
+Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY, yellow-green for OHF (each labelled *… RX*; OHF's narrow-only dial shows its four slots). When a window's calls do not fit its width, a strip as wide as the window stands in their place with their count on it; the mouse over it lists the calls of the decoder's last run, the strongest first. On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin).
 
 ### Listening
 
@@ -230,7 +231,7 @@ Where the Red Pitaya runs the fast variant of IonoSpotter's bitstream (on the 12
 - **Tuning**: the wheel over the frequency, the spectrum or the waterfall under it (Shift ×10), the arrow keys, a click on a signal, or click the frequency and type it in kHz. CW, USB, LSB, AM; the width from 50 Hz to 2.85 kHz (SSB from 150 Hz off the dial). ⚙ holds the CW pitch and the tuning step.
 - **Antennas**: *Gain* phases them for the most signal over the noise around it (and keeps the better antenna alone where that would not pay); *Null* takes the strongest steady source in the passband away — a carrier or a noise over the station; *Fixed* is a gain and a phase of your own (*Take the null* starts from the one the board found); the two antennas alone. Holding A or B is a quick listen.
 - **The meters**: the waterfall's S-meter with a row for each antenna, each with a green mark where phasing puts that antenna's signal (its SNR gain over it). The two rows stand on one noise floor: they differ by how much better one antenna *hears* the station, as the DX cluster's A↔B and A\|B % do — a small receive antenna that delivers 12 dB less of everything, noise included, is not "two S-units weaker". The level at each input is in the meter's tip; Φ — what phasing gives over the better antenna, green when it pays, amber when it does not (with the null: how much it took away); each antenna's SNR and the combination's, the noise's coherence and the weight, also as an arrow.
-- **Decode**: the CW (DeepCW), RTTY (DeepRTTY and WIFILT's decoder) and JTTY (WSJT-X's receiver, WIFILT's port) palettes under the meters decode this receiver's own sound in your browser; JTTY takes the tuned frequency as its dial and switches Fast RX to USB. One runs at a time: CW, RTTY and JTTY are a switch — a click on another one moves to it, a click on the lit one turns it off. The CW palette has no strip of its own here: its tone (dashed yellow) and the bin it decodes (green) are marked on Fast RX's own waterfall under the spectrum, which is finer. ▴ beside the switch folds the palette's bar and text out of sight and makes the window smaller, while it keeps decoding; ▾ shows it again. A palette runs only while open. An RTTY spot's ⚡ tunes the pair's centre and opens the RTTY palette.
+- **Decode**: the CW (DeepCW), RTTY (DeepRTTY, WIFILT's and IonoTTY's decoders and their merge) and JTTY (WSJT-X's receiver, WIFILT's port) palettes under the meters decode this receiver's own sound in your browser; JTTY takes the tuned frequency as its dial and switches Fast RX to USB. One runs at a time: CW, RTTY and JTTY are a switch — a click on another one moves to it, a click on the lit one turns it off. The CW palette has no strip of its own here: its tone (dashed yellow) and the bin it decodes (green) are marked on Fast RX's own waterfall under the spectrum, which is finer. ▴ beside the switch folds the palette's bar and text out of sight and makes the window smaller, while it keeps decoding; ▾ shows it again. A palette runs only while open. An RTTY spot's ⚡ tunes the pair's centre and opens the RTTY palette.
 - **Delay** adds up the parts from the antenna to your sound card: the board, the network, the buffer (as short as your link allows) and the filter; *+ card* is what your browser says its sound output adds (the waterfall's delay leaves that out too). ⚙ lists the parts.
 
 There are four; a fifth window is told they are all taken. Who may use them is set in Settings → Receiver → Fast receivers. A receiver nobody listens to is off on the board. A browser allows the low-delay audio thread only on a secure page, and http:// on a LAN address is not one. So Fast RX opened from a page on http:// goes to the spotter's own https port (8443, Settings → System → Web port and console) by itself. Its certificate is self-signed: the first time the browser warns — *Advanced → Proceed* — and then remembers it (the certificate's SHA-256 is in the Log, to compare). Where there is no https port, the sound runs on the page's own thread and the page says so.
@@ -252,13 +253,15 @@ Why it is quick: the waterfall's sound waits for blocks of 2048 samples, a band-
 
 Each button under *Decode here* opens a palette over the waterfall. CW, RTTY and JTTY decode in your browser, on the sound you hear (JTTY can also show the station's own decoder); FT8, JS8 and WSPR show what the station's own decoders copy on that band's dial. A click on a spot in the DX cluster opens the matching palette by itself.
 
-In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepted — one it spotted in that mode in the last 30 minutes — is drawn in the DX cluster's call colour, bold, so the station heard stands out of the text. In the CW palette a CQ starts a new line (a run of *CQ CQ CQ* stays on one); RTTY's tape follows the air's time line by line, so its CQ stays where it falls.
+In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepted — one it spotted in that mode in the last 30 minutes — is drawn in the DX cluster's call colour, bold, so the station heard stands out of the text. In the CW palette a CQ starts a new line (a run of *CQ CQ CQ* stays on one); RTTY's tape follows the air's time line by line, so its CQ stays where it falls; there a call is boxed on the merged line.
 
 **CW** — e04's DeepCW neural network running in the browser on the frequency heard. It shows a strip of the audio around 600 Hz and the text: the last 8 s are re-read every second, so the end of the line is grey until it settles. AUTOTUNE centres the loudest keyed tone once after each tuning; CLEAR empties the text; ⚙ keeps the palette's settings in the browser.
 
 ![The CW palette decoding S51DX in a contest, live in the browser](manual/wf-cw.jpg)
 
-**RTTY** — WIFILT's RTTY decoder on the sound: the pair's centre is tuned, the mark sits 85 Hz above it. While the palette is open the frequency field shows and takes the **mark**, as a radio's FSK display, a log and the RTTY spots (IonoSpotter's own and RBN's) give it. DeepRTTY by default, the classic decoder as a choice. Both decoders run side by side, the tape's two columns named over them: *DeepRTTY* and *Classic*; pick whichever copy came through. The palette's ⚙ switches each off on its own (one always stays on), and *classic reads* chooses how the classic one reads a bit: at its centre, or averaging over its middle and keeping the character rhythm (strongest in noise, static and beside another station). AUTOTUNE centres a steady mark/space pair once, AFC follows it. Its ⚙ holds bandwidth, reverse, USOS, squelch and the second decoder.
+**RTTY** — four RTTY decoders read the sound at once and a merge picks from them for you. The pair's centre is tuned, the mark sits 85 Hz above it; while the palette is open the frequency field shows and takes the **mark**, as a radio's FSK display, a log and the RTTY spots (IonoSpotter's own and RBN's) give it. The decoders: **D** DeepRTTY (e04's neural network, reads 12 s at once, about 4 dB deeper, seconds late), **C** WIFILT's classic decoder (*classic reads* in ⚙: at the bit's centre, or averaging over its middle and keeping the character rhythm), **A** and **B** — IonoTTY's two decoders by Jan OK2ZAW (A weighs each tone by its own level and noise, B averages each bit over the character's likely timings). The decoders stand side by side, a column each, and under them, as wide as all of them, the window **Σ** with the merged text, bright. A row of the columns is the same stretch of the air in every column, so a character every decoder read stands at the same height in each; one the merge did not take is on amber in its decoder's column. Over each column stands the decoder's letter and name, its share since you tuned — of the characters the *other* decoders read without it, how many it read the same (against the merge itself the deepest decoder would always stand at 100 %, the merge follows it) — and, after the dot, how many characters of the merge that decoder alone gave; a row's own share is in its tip. A decoder silent where the others read text loses there; one reading alone under the noise neither wins nor loses. The merge weighs each decoder's character by how sure that decoder was (calibrated per decoder), takes a decoder's silence as evidence only when it was writing around, counts the three classical decoders as one witness (one noise makes them err alike), and takes a call the station has spotted whole from the decoder that read it. What a slower decoder may still change is grey; a call stands in a box of its own (bold in the call colour when the station spotted it), so it never runs into the words beside it. A line feed the station sends (CR LF) starts a new line, in the columns and in Σ. **DEC** hides the decoders' columns (Σ alone); **CLEAN** (on until you switch it off; the browser keeps your choice) shows Σ as running text, a line feed a new line, calls set apart. ⚙ switches each decoder off on its own (one always stays on) and holds bandwidth, reverse, USOS and squelch; AUTOTUNE centres a steady mark/space pair once, AFC follows it. Measured on synthetic RTTY (AWGN, flat and selective fading), DeepRTTY read everything the others did and more, so with it on the merged line follows it and takes from the others where it wrote nothing or was unsure — what they add there is speed (their text at once) and a reading while DeepRTTY is off or still loading; on the air the shares say what each one gave on the station heard.
+
+![The RTTY palette on SE6K in a contest: DeepRTTY, A, B and the classic decoder side by side, the merge Σ under them, PA4GDR calling](manual/wf-rtty.jpg)
 
 **FT8** — WSJT-X's Band Activity for the band's FT8 or FT4 dial (the selector in its head): UTC, dB, DT, audio Hz and the message, CQs highlighted. The waterfall narrows to the dial's window, marks every cycle's start and writes each sender's call upright on its trace.
 
@@ -279,14 +282,25 @@ In the CW, RTTY and JTTY palettes a callsign the station's own extractor accepte
 
 A click on the pill switches; the choice is kept in your browser. In Fast RX the JTTY palette always decodes HERE, on the frequency Fast RX is tuned to (switched to USB), and follows the tuning.
 
+**OHF** — [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's open HF data modem: bursts of a few seconds, 2.8 kHz wide (gears G0–G7) or in one of four 500-Hz slots (N1–N3), with no time slots. A line a burst: the time, SNR, the audio frequency, the sender, and what it carried — *BEACON* (with its locator and power), *DGRAM*, *DATA*, *CHAT* or *FILE* and its size. The pill works as JTTY's:
+
+- **HERE** (the default) — your browser decodes the sound itself with WIFILT's JavaScript port of open-hf-2800's receiver (the same version as the station's C one). The waterfall tunes its sound 200 Hz under the dial, USB 3 kHz, so the whole 2.8-kHz channel and the four narrow slots are heard; any dial works. Opening CW, RTTY or JTTY closes it, and the other way round.
+- **STATION** — what the station's own OHF decoder hears on that dial, all the time.
+
+What a burst carried — a datagram's or a chat's text, a file — is shown only to the manager (a visitor sees its kind and size, as in the DX cluster); a file the station put together has a ⤓ to download it. In Fast RX the OHF palette decodes HERE, on the frequency Fast RX is tuned to.
+
+On a band on both antennas, **OHF merged too** (Settings → Bands & modes, under the bands' table) decodes each antenna beside the combination: a burst counts once, at its best SNR, and a file is put together from the chunks either antenna heard. A spot that only an antenna alone gave carries the mast and the letter in the DX cluster; Statistics → Phasing counts what each antenna adds.
+
 ### Phasing: two antennas as one
 
 A band received from both antennas (IN1 and IN2, here *TX ANT* and *RX Loop*) is decoded from their combination. **Φ +0.4 dB** in the bar is what that combination measurably gives over the better antenna alone, on the stations' own keying.
 
 - **Σ | A | B** switches *your* picture and sound to the combination, antenna A or antenna B. The decoding always stays on Σ. Holding the A or B key on the keyboard is a quick listen.
-- **Φ** opens the phasing panel: bars of A, B and Σ for the tuned station (its SNR in 500 Hz on its own keying), the band's gain now over each antenna, how many stations it was measured on and which antenna listens where no station is held. *Φ line over the spectrum* picks what the gold line shows. Under *Expert*: a fixed weight, memories and the tuned channel's phasor. The manager also gets a try of the methods (Auto, MRC, MVDR) and **Save**.
+- **Φ** opens the phasing panel: bars of A, B and Σ for the tuned station (its SNR in 500 Hz on its own keying), the band's gain now over each antenna, how many stations it was measured on and which antenna listens where no station is held. Under the bars the gain is taken apart (next paragraph); the striped end of the Σ bar is the cancelled noise. *Φ line over the spectrum* picks what the gold line shows. Under *Expert*: a fixed weight, memories and the tuned channel's phasor. The manager also gets a try of the methods (Auto, MRC, MVDR) and **Save**.
 
 ![The phasing panel for the tuned station: A, B and the combination, and the band's gain now](manual/wf-phase.jpg)
+
+**Combining and cancelling.** Two antennas whose noise is independent give at most the sum of their SNRs: +3 dB over the better one where both hear the station alike, +1 dB where one is 6 dB worse. That is *combining*, and the panel never counts more than that limit as combining. A gain beyond it is possible only when both antennas hear the **same noise** — a local source such as an inverter, a power supply or the feedline's common mode — and a null subtracts it: the panel shows that part as **cancelled**, with the noise's coherence |γ|² (0 = independent, 1 = one source). Such a gain is real for that station, but it is a local noise taken out, not the antennas' gain: an antenna without that noise would not need it. And no weight can give more than the best one weight on the same samples; a reading over that is no measurement and is not shown (the panel falls back to the combiner's estimate).
 
 What phasing gave over days is in Statistics → Phasing; how a band is phased is set in Settings → Bands & modes.
 
@@ -300,7 +314,7 @@ The buttons at the top pick the range: **6 h**, **24 h**, **3 days**, **7 days**
 
 The summary under it has three parts:
 
-- **Mode** — one row per mode: how many decoders are active now (FT8 and JS8: senders in the last minute; WSPR: stations in its newest cycle), spots and calls decoded in the range.
+- **Mode** — one row per mode: how many decoders are active now (FT8 and JS8: senders in the last minute; WSPR: stations in its newest cycle; JTTY and OHF: calls in the last 30 minutes), spots and calls decoded in the range (OHF: the stations whose burst header was read).
 - **Station** — telnet clients now and their mean and peak, and the share of time the radio streamed.
 - **Losses** — what got lost, for the last hour and the range: IQ lost on the wire, IQ the FT8/JS8/WSPR front ends dropped, CW/RTTY decoder blocks dropped, CW v4 windows decoded late, FT8/FT4 cycles and JS8 periods skipped, the Red Pitaya's FIFO overflows. A count stands as "lost / out of how many"; the worst minute is in each value's tip. Green zero is what you want.
 
@@ -308,7 +322,7 @@ The summary under it has three parts:
 
 ### The charts
 
-- **Spots per hour, by band** — CW above the zero line and RTTY below it; then FT8/FT4 above and JS8 below; then WSPR above and JTTY below (an older history has none), each half on its own scale, a colour per band. *linear / log* and *smooth* switch the scale and the smoothing.
+- **Spots per hour, by band** — CW above the zero line and RTTY below it; then FT8/FT4 above and JS8 below; then WSPR above, JTTY hanging down from the zero line and OHF growing up from the bottom edge, the two facing each other on one scale (an older history has none); every other half on its own scale, a colour per band, each mode's name at both ends of the chart. *linear / log* and *smooth* switch the scale and the smoothing. While a shadow extractor runs, a link over the CW chart opens **the extractors compared against the RBN** (see [Extractors](#extractors)).
 - **The time bar** under them — the whole history in miniature; drag the green window to move through time, **now** returns to the present.
 - **Active decoders, by band** — a strip per band and mode, darker = busier. Amber over the CW strip = the CW v4 guard paused the band to keep up; red = the thermal guard paused it. Under it, all bands as one line per mode on a log scale.
 - **CPU and temperature** — IonoSpotter's load, its helper decoders' load, and the hottest CPU sensor.
@@ -338,13 +352,13 @@ A ready-made 3D-printable fan holder with a DIN-rail mount is the [RedPitaya fan
 
 ### Phasing
 
-The Phasing card answers one question per band: **does phasing pay?** Its head sums the tables under it in three numbers: the **average gain** of CW over the better antenna (7 days, the bands weighed by how long each was measured), how many messages **merging decoded more** than the combination alone (FT8/FT4 and JS8 over the range, WSPR and JTTY since the start), and the **spots one antenna alone gave** — spots that exist only thanks to merged decoding, counted since the program started and marked in the DX cluster. Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
+The Phasing card answers one question per band: **does phasing pay?** Its head sums the tables under it in three numbers: the **average gain** of CW over the better antenna (7 days, the bands weighed by how long each was measured), how many messages **merging decoded more** than the combination alone (FT8/FT4 and JS8 over the range, WSPR, JTTY and OHF since the start), and the **spots one antenna alone gave** — spots that exist only thanks to merged decoding, counted since the program started and marked in the DX cluster. Its first table covers 7 days: the measured gain of the combination over the better antenna and over each antenna alone, and a verdict in words — for example *pays: +0.7 dB over the better antenna*, or *nothing either way: IN2 alone gives the same and frees a receiver of the board*. A button by a band that does not pay sets it to its better antenna in Settings (unsaved, for you to review).
 
-The FT8/FT4 and JS8 tables show what decoding both antennas gives (WSPR and JTTY too, when they are merged — counted since the program started): messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
+The FT8/FT4 and JS8 tables show what decoding both antennas gives (WSPR, JTTY and OHF too, when they are merged — counted since the program started): messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
 
 At the bottom, a coarse waterfall of the band over days (a pixel a channel, the newest on top): *interference off the floor* or *gain*, with the band's medians on the right and a strip on the left that shows day (yellow) and night (dark blue) at the station. A key under the picture says what each colour means: red where the combination did worse than antenna A alone, grey around 0 dB, yellow to green up to +30 dB (+15 for gain); dimmed rows = one antenna alone (an estimate); black = nothing read.
 
-![The Phasing card: the 7-day verdict per band, FT8 and JS8 on both antennas, and the band's waterfall of interference](manual/st-phase.png)
+![The Phasing card: the summary, the 7-day verdict per band, FT8/FT4, JS8, WSPR, JTTY and OHF on both antennas, and the band's waterfall of interference](manual/st-phase.png)
 
 ### The folded tables
 
@@ -390,8 +404,8 @@ A new station (no callsign yet) opens the guide by itself; later it is the guide
 | --- | --- | --- |
 | Station | Station · Antennas · The page | Call, locator, the telnet address shown in the header; the names of IN1 and IN2 (≤ 24 characters, shown wherever phasing is); the page's picture (upload, at once) and its words |
 | Receiver | Source · Rate, clock and inputs · The board · Fast receivers | TCI or HPSDR P1 (Red Pitaya), its host (`auto` = the first idle board found), **Find Red Pitayas**; the board (found, or named: STEMlab 122.88-16, 125-14, 125-14 Z7020, TRX-duo); stream (the board's own receiver, IonoSpotter's own bitstream with the board's slots, or with the fast receivers: 16 slots + 4 fast receivers, on the Zynq-7010 boards the 4 alone), rate, clock ppm (with a measurement against the RBN), the S-meter's full scale, inputs, IP B; the board's diagram, installing or removing IonoSpotter's agent and bitstream (asks for the board's root password once, never stored); whether the fast receivers are on the page and who may tune one (the home network and the manager, the manager only, or every visitor who may watch the waterfall) |
-| Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
-| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR | CW engine (v4.1 DeepCW — the default, v3.1 for a small or hot PC), its extractor (fast / balanced / strict / v2 — [compared](#extractors)) and a shadow extractor for comparison, threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction |
+| Bands & modes | Bands · Modes and schedules | The bands' table: each band's segment, its antenna (IN1, IN2 or both — combined Φ) and how phasing is done; the band × mode matrix (CW, RTTY, JTTY, FT8, FT4, JS8, WSPR, OHF, a column switch each), the depth of each digital mode, and schedules (UTC windows, sunrise/sunset, night/day/grayline) per band or per mode. *From CW Skimmer* imports SkimSrv's segments |
+| Decoders | CW · RTTY · RTTY palette · FT8/FT4 · JS8 · WSPR · OHF | CW engine (v4.1 DeepCW — the default, v3.1 for a small or hot PC), its extractor (fast / balanced / strict — the default / v2 / Gated rule — [compared](#extractors)) and two shadow extractors for comparison (v2 and the Gated rule by default), threads; RTTY engine (DeepRTTY or classic); the palette's defaults; FT8 depth and decoder threads; JS8 submodes and the clean threshold; WSPR deep search and subtraction; OHF's dial frequencies (blank = open-hf-2800's trial ones; an `n` after a frequency = its narrow slots only), whether its messages and files are kept on the disk, for how many days and up to how many MB, and **Saved messages** — a day's texts and files to read and download |
 | Spots out | Where the spots go · Telnet feed · Link · RBN · Spot archive · Filters | A matrix of mode × destination (telnet, RBN Aggregator port, PSK Reporter, WSPRnet, archive); the telnet port; the link to another web application; the RBN Aggregator port and delay; the archive directory; the callsign filter, **Bad calls** (prefixes, calls or country names) and **Good calls** (added to MASTER.SCP, file upload) |
 | Visitors | Visitors · Access · Manager | Whether visitors sign in and which addresses are free; seats (per address, in all, the length of a visit, while full) and **Measure the connection** (M-Lab's ndt7 fills in sensible numbers — also the IonoSpotter Server's upload cap; the server takes the same seats); the manager's password |
 | System | CPU · Thermal guard · Closed bands · Propagation · Updates · Recording · Spot database · Data for development · Workers and peers · Web port | Turbo and top frequency; the thermal guard (CPU and the board's FPGA limits); parking bands with no spots; VOACAP's assumptions; automatic updates and their hour; raw IQ recording; how long spots are kept and packed; logging for development; hub, workers and peers; the web port, the https port (and a certificate of your own) and the console line |
@@ -430,7 +444,7 @@ What changes with the board:
 
 ![The board's card on a TRX-duo: Board auto — found: TRX-duo, IonoSpotter's own bitstream with 8 slots, the diagram with one row and IP A](manual/set-board-trx.png)
 
-**Bands & modes** — the board's diagram again, the bands' table (on, name, centre, range, antenna, rate), how the two antennas are combined, whether FT8/FT4/JS8 are decoded on both antennas and whether WSPR and JTTY are merged too (a tick each), **Add band**, **From CW Skimmer**, then the band × mode matrix. Under each tick of the matrix stands its engine or depth (*v4.1 DeepCW*, *DeepRTTY*, *Deep ×3*, *4 submodes ×3*); a click opens it. Note the amber edge, *not the default setting — back to …* and the **CPU** mark on a costly choice.
+**Bands & modes** — the board's diagram again, the bands' table (on, name, centre, range, antenna, rate), how the two antennas are combined, whether FT8/FT4/JS8 are decoded on both antennas and whether WSPR, JTTY and OHF are merged too (a tick each), **Add band**, **From CW Skimmer**, then the band × mode matrix. Under each tick of the matrix stands its engine or depth (*v4.1 DeepCW*, *DeepRTTY*, *Deep ×3*, *4 submodes ×3*); a click opens it. Note the amber edge, *not the default setting — back to …* and the **CPU** mark on a costly choice.
 
 ![Settings → Bands & modes](manual/set-bands.png)
 
@@ -438,7 +452,7 @@ What changes with the board:
 
 ![Settings → Decoders](manual/set-decoders.png)
 
-**Spots out** — the routes matrix (a click on a destination's name ticks or clears its column; – = cannot go there), the telnet port, the link, the RBN Aggregator, and the filters.
+**Spots out** — the routes matrix (a click on a destination's name ticks or clears its column; – = cannot go there), the telnet port, the link, the RBN Aggregator, and the filters. Saving (and an update) restarts the spotter, but the telnet clients and the RBN Aggregator stay connected: they only get no spots for the seconds of the restart.
 
 ![Settings → Spots out](manual/set-spots.png)
 
@@ -449,7 +463,7 @@ The routes matrix says *where* a mode goes; how often the same station is sent a
 | Destination | How often |
 | --- | --- |
 | Telnet feed and RBN Aggregator port — CW, RTTY | A call again after 10 minutes, or sooner when it moved by more than 100 Hz (a QSY); at most 5 spots a second in all. A call MASTER.SCP does not know waits 60 s first (`[feed] settle_nodict_s`); `fresh_s` (120 s: the call must have been read lately) and `fold_s` (600 s: a call alike to one just sent, near its frequency, is held back) are set in `[feed]` too. The RBN port can hold each line `[rbn] delay_s` (0–99 s) first |
-| Telnet feed — FT8, FT4, JS8, JTTY, WSPR | A call once a band and mode in 10 minutes; JS8 and a one-frame JTTY message only once confirmed (the page shows them before) |
+| Telnet feed — FT8, FT4, JS8, JTTY, WSPR, OHF | A call once a band and mode in 10 minutes (OHF: a station's file once more beside its beacon); JS8 and a one-frame JTTY message only once confirmed (the page shows them before) |
 | Not calling CQ (CW, ·DE) | The page and the archive only, a call once a band in 10 minutes — never the telnet feed, the RBN or PSK Reporter |
 | A worker's or a peer's spot | Dropped when this feed sent the call within 10 minutes and 300 Hz, whoever spotted it |
 | PSK Reporter | A datagram at most every 5 minutes (sooner only when full); each call once an hour a band and mode |
@@ -471,15 +485,18 @@ With CW v4 (*v4.1 DeepCW*) the **extractor** decides which of the decoded calls 
 | Extractor | CQ WW CW 2026: found / held / wrong | Off a contest: found / held / wrong | Synthetic locked test: held / wrong | What it is |
 |---|---|---|---|---|
 | Fast | 87.7 % / 2.3 % / 0.3 % | — | — | spots a call read once sooner |
-| **Balanced** (default) | 87.4 % / 1.6 % / 0.3 % | 79.9 % / 5.1 % / 1.3 % | 2.8 % / 3.2 % | the evidence extractor as released |
-| Strict | 87.4 % / 1.7 % / 0.3 % | — | — | waits for a second read |
+| Balanced | 87.4 % / 1.6 % / 0.3 % | 79.9 % / 5.1 % / 1.3 % | 2.8 % / 3.2 % | the evidence extractor as released |
+| **Strict** (default) | 87.4 % / 1.7 % / 0.3 % | — | — | waits for a second read; the default since December 2026, with v2 and the Gated rule beside it as shadows |
 | **v2** | 87.4 % / 1.3 % / 0.2 % | 79.4 % / 2.0 % / 0.7 % | 1.1 % / 0.7 % | fewer callers spotted as runners and fewer wrong calls; it spots later (synthetic: a median of 78 s from the first CQ, against 64.5 s for balanced) — [how it was made](EXTRACTOR-V2.md) |
+| **Gated rule (WX7V/WF8Z)** | — | — | — | the SparkGap skimmer's spot rule — Chris White WX7V's, with Fred Krause WF8Z's additions — ported to C: the words in 30-s windows through 13 gates (reads by the RBN's call patterns, keyword ties, the frequency's owner). On Fred's four recordings it spotted fewer real calls than balanced (842 / 906) with fewer unconfirmed (0.52 % / 1.20 %), 30–50 s later — [what it is](EXTRACTOR-GATED.md) |
 | Text (benches only, `SKIM_EXTRACT=current`) | 91.6 % / 28.1 % / 0.9 % | 86.8 % / 9.2 % / 7.1 % | — | the text extractor of before; left the choices in December 2026 |
 | *CW Skimmer Server, for comparison* | 80.5–81.1 % / 1.1 % / 3.0 % | 74.1 % / 0 / 1.5 % | — | recorded live beside it on the same receiver |
 
 *Found* = of the real stations (those the RBN confirms or both spotters heard), *held* = a pileup's caller spotted on the runner's frequency as if it were the runner, *wrong* = a busted call; the RBN is the referee. CQ WW: the whole contest, 254 pieces, 159.6 band-hours, 160–15 m; off a contest: 80 and 40 m on an evening of 2026-12-03, 2.5 hours. The synthetic locked test: 110 scenes nobody had looked at, every sent character known (Vojta OK1IAK's method), run once — see [Extractor v2](EXTRACTOR-V2.md). — = not measured. The text extractor's numbers are from 2026-12-01, before the later changes of the pipeline.
 
-**Shadow extractor** (Settings → Decoders, under the extractor): a second extractor runs on the same CW v4 words and sends nothing. What it would have spotted goes to the analysis database — each spot of the extractor in use says whether the shadow had already spotted the call (`shadow`), each spot of the shadow is an event of kind `shadow` with whether the extractor in use had (`seen`) — to the datalog's extractor trace and to the status of each CW band (both extractors' spots, how many of each the other had within 15 minutes, before or after). It is how to try v2 on your own station before choosing it. *None* (the default), or the same one as the extractor in use, runs no shadow.
+**Shadow extractor 1** and **2** (Settings → Decoders, under the extractor): one or two more extractors run on the same CW v4 words and send nothing. What it would have spotted goes to the analysis database — each spot of the extractor in use says whether the shadow had already spotted the call (`shadow`), each spot of the shadow is an event of kind `shadow` with whether the extractor in use had (`seen`) — to the datalog's extractor trace and to the status of each CW band (both extractors' spots, how many of each the other had within 15 minutes, before or after). It is how to try v2 or the Gated rule on your own station before choosing it. By default shadow 1 is **v2** and shadow 2 the **Gated rule**, so the comparison runs from the first start; *none*, or the same one as the extractor in use (or, for shadow 2, as shadow 1), runs no shadow.
+
+**The extractors against the RBN.** While a shadow runs, IonoSpotter logs in to the Reverse Beacon Network's telnet feed under your call and judges every spot of every extractor against it; Statistics then shows a link over *Spots per hour, by band* — **The extractors compared against the RBN** — to a page of its own, open to everyone who may see the Statistics. It draws three charts in time, one line per extractor and one crosshair through them: **recall** (of the stations any extractor had and the RBN confirmed, the share this one found), **held** (episodes on a frequency another station holds — a caller or a misread) and **bust** (the RBN heard another call 1–2 letters off); under them the totals and the same by band. The range buttons (24 h … 90 days) and the **time bar** under them work as in Statistics: the bar is the whole history in miniature, the green frame the window the charts, the totals and the bands show — drag it, or click where it should be; **now** returns to the present. *CW / RTTY* switches the mode while the DeepRTTY shadow runs too. An hour shows about 1 h 50 min after it ends (its spots are judged 30 minutes after them); a restart or a lost RBN link costs the spots of those minutes, every extractor alike. The history is kept 90 days. **DeepRTTY shadow extractor** (advanced, under the DeepRTTY extractor) does the same on DeepRTTY's words (fast, balanced or strict; the events carry the mode RTTY).
 
 ### Several PCs on one Red Pitaya: helpers
 
@@ -508,7 +525,7 @@ The Log tab shows the program's own log as it runs, newest at the bottom, and th
 
 ### About
 
-**About** names the authors — developed by Dan OK1HRA (a link to hra.remoteqth.com) with the generous support of Vojta OK1IAK, a derivative of the original by Richard OK1BR (at its foot) — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, Vojta OK1IAK's SDRIAK (CW v4 follows its DeepCW analysis), WSJT-X, JS8Call-improved, wsprd, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
+**About** names the authors — developed by Dan OK1HRA (a link to hra.remoteqth.com) with the generous support of Vojta OK1IAK, a derivative of the original by Richard OK1BR (at its foot) — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, Vojta OK1IAK's SDRIAK (CW v4 follows its DeepCW analysis), WSJT-X, JS8Call-improved, wsprd, Jason Milldrum NT7S's open-hf-2800 (OHF), Jan OK2ZAW's IonoTTY (the RTTY palette's decoders A and B), Rudy N2WQ's proposals behind extractor v2, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
 
 ![About](manual/about.png)
 
@@ -530,7 +547,7 @@ Your spotter connects out to the server — no port is opened at home and no pub
 
 ### The server's page
 
-The bar at the top says how many stations are online, how many stations they spotted in 30 minutes, the clients on the server's telnet port and the OPs — the windows of this page open now. The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
+The bar at the top says how many stations are online, how many stations they spotted in 30 minutes, the clients on the server's telnet port, the OPs — the windows of this page open now — and the server's version. The header lists the stations online — a chip each with its call, square and name (a speaker when it shares its waterfall; its tip says the version, since when and what it decodes) — and **Stations spotted · last 30 min**, a bar each. A click on a chip or a bar shows only that station's spots; again, every station's.
 
 Under it the map and the DX cluster work as on a station's own page, with one difference: a station heard by several spotters is one row. **From** names the first; a **+N** after it opens a palette of every station that heard it — the time, frequency, SNR, speed — the loudest first. The merged-decoding mark (the mast with A or B at the end of a digital message) is the first spotter's, as its other numbers; in the palette each station that heard it only on one antenna says *A alone* or *B alone*. The From column's filter lists the stations. The speaker appears where a station that heard the spot shares its waterfall: a click lists those stations, the loudest first, and **its waterfall ↗** opens that station's page through the server in a new tab, tuned to the spot.
 
@@ -540,11 +557,11 @@ Under it the map and the DX cluster work as on a station's own page, with one di
 
 ### The server's manager
 
-Whoever runs the server manages it on `admin.html` — never through its public address, only through an SSH tunnel (`ssh -L 8090:127.0.0.1:8090 the-server`, then `http://127.0.0.1:8090/admin.html`) and with the manager's password (the first one is set with the setup code from the server's log, or `ionospotter-server --set-password`). There: the stations kept with their keys — **release key** after a station's reinstall, **block**, **unblock**, **drop** — the visitors' log by day, the server's state, and the password. The server updates itself as a spotter does (`[update]`, auto at 03:00 UTC, a signed release only); under its state **Check now** looks for a newer release, **Install now** puts it in at once and restarts the server (the stations reconnect by themselves and send what they kept), **Back to …** puts the earlier version back.
+Whoever runs the server manages it on `admin.html` — never through its public address, only through an SSH tunnel (`ssh -L 8090:127.0.0.1:8090 the-server`, then `http://127.0.0.1:8090/admin.html`) and with the manager's password (the first one is set with the setup code from the server's log, or `ionospotter-server --set-password`). There: the stations kept with their keys — **release key** after a station's reinstall, **block**, **unblock**, **drop** — the visitors' log by day, the server's state, and the password. The server updates itself as a spotter does (`[update]`, auto at 03:00 UTC, a signed release only); under its state **Check now** looks for a newer release, **Install now** puts it in at once and restarts the server (the stations reconnect by themselves and send what they kept), **Back to …** puts the earlier version back. **Note** puts a text on the public page as an amber strip under its top bar — a planned outage, say: tick **show it to everyone on the public page**, type it (lines are kept, 1000 characters at most) and **save**; the page shows it within 10 s. A visitor closes it with ×; a changed text shows again.
 
 ### The telnet port
 
-The server's telnet port (its manager names it) carries every spot of every station, each under its own call, in the usual cluster format.
+The server's telnet port (its manager names it) carries every spot of every station, each under its own call, in the usual cluster format. An update of the server keeps the connection: a logger stays connected and only gets no spots for the seconds of the restart.
 
 ## Troubleshooting
 

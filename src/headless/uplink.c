@@ -163,7 +163,7 @@ static void acked_to(SkimUplink *u, guint64 s) {
 /* ---- the waterfall relay -------------------------------------------------------- */
 
 static const char *const RELAY_GET[] = {
-  "/", "/index.html", "/status.json", "/api/spots", "/api/ft8", "/api/js8", "/api/wspr", "/api/jtty",
+  "/", "/index.html", "/status.json", "/api/spots", "/api/ft8", "/api/js8", "/api/wspr", "/api/jtty", "/api/ohf",
   "/api/visitor", "/api/banner", "/banner.img", NULL,
 };
 static const char *const RELAY_EXT[] = { ".js", ".css", ".svg", ".ttf", ".png", ".bin", NULL };   /* (no .json: stats.json is MBs — not what the relay is for) */

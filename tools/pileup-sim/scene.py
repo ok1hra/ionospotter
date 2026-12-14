@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scene.py — a synthetic CW scene with known truth (docs/EXTRACTOR.md,
+"""scene.py — a synthetic CW or RTTY scene with known truth (docs/EXTRACTOR.md,
 "Synthetic truth"; Vojta OK1IAK's method).
 
 Writes into OUTDIR:
@@ -22,6 +22,15 @@ long overs, some QSOs already running), split (the DX not heard: its callers
 only), skip (a runner whose callers are not heard). Extras: --hoppers N (S&P
 stations calling one runner after another), --qsy (a runner moves 150–300 Hz
 once), --nonscp F (share of calls MASTER.SCP does not know).
+
+--mode rtty (2026-12-12, Dan): the same traffic in RTTY — 45.45 Bd, ITA2,
+1.5 (some 2) stop bits, 170 Hz (±5) shift, continuous-phase FSK with a mark
+carrier before and after the text, CR LF around it, as N1MM/MMTTY macros send
+it; RTTY's own exchanges ("CQ TEST X X", "X X", "DE X X", "X 599 15 15",
+"TU 599 15 15 X", "TU X QRZ?"). keys.tsv then has a fourth column, the tone
+off the station's frequency (mark +85, space −85); stations.tsv's frequency
+is the pair's centre, truth.jsonl's and segments.jsonl's hz the MARK, as
+IonoSpotter spots RTTY. Kinds contest, ragchew, split, skip (cwt is CW's).
 
 Time is the scene's, from 0; wall = start_unix + t.
 """
@@ -87,6 +96,73 @@ class Op:
         return keys, t
 
 
+# ITA2: the letters and figures shifts (US TTY); 31 LTRS, 27 FIGS, 4 space, 8 CR, 2 LF
+ITA2_L = {c: i for i, c in enumerate('\x00E\nA SIU\rDRJNFCKTZLWHYPQOBG\x00MXV\x00') if c not in '\x00'}
+ITA2_F = {c: i for i, c in enumerate('\x003\n- \x0787\r$4\',!:(5")2#6019?&\x00./;\x00') if c not in '\x00\x07'}
+LTRS, FIGS = 31, 27
+
+
+def ita2(text):
+    """text → ITA2 codes: LTRS first, a shift wherever the case changes,
+    USOS (a space puts the receiver back in letters: the sender shifts
+    to figures again after one, as MMTTY does)."""
+    out, figs = [LTRS], False
+    for ch in text:
+        if ch in ' \r\n':
+            out.append(ITA2_L[ch])
+            if ch == ' ':
+                figs = False
+            continue
+        if ch in ITA2_L:
+            if figs:
+                out.append(LTRS)
+                figs = False
+            out.append(ITA2_L[ch])
+        elif ch in ITA2_F:
+            if not figs:
+                out.append(FIGS)
+                figs = True
+            out.append(ITA2_F[ch])
+    return out
+
+
+class RttyOp:
+    """How an RTTY station sends: its baud rate (a sound card's clock off by
+    a little), stop bits, shift, the carrier before and after."""
+
+    def __init__(self, rng):
+        self.baud = 45.45 * rng.uniform(0.998, 1.002)
+        self.stop = rng.choice([1.5] * 8 + [2.0] * 2)
+        self.shift = rng.uniform(165.0, 175.0)
+        self.pre = rng.uniform(0.1, 0.5)
+        self.post = rng.uniform(0.05, 0.3)
+        self.wpm = 45.45                            # truth's "wpm": the baud rate
+        self.rng = rng
+
+    def key(self, text, t0):
+        """FSK pieces of text from t0 → ([(on, off, df)], t_end): the mark
+        carrier, CR LF, the text, CR LF, the mark again. One piece a run of
+        the same tone."""
+        bit = 1.0 / self.baud
+        m, sp = self.shift / 2, -self.shift / 2
+        seq = [(m, self.pre)]
+        for c in ita2('\r\n' + text + '\r\n'):
+            seq.append((sp, bit))
+            for b in range(5):
+                seq.append((m if (c >> b) & 1 else sp, bit))
+            seq.append((m, bit * self.stop))
+        seq.append((m, self.post))
+        keys, t, cur, start = [], t0, None, t0
+        for df, d in seq:
+            if df != cur:
+                if cur is not None:
+                    keys.append((start, t, cur))
+                cur, start = df, t
+            t += d
+        keys.append((start, t, cur))
+        return keys, t
+
+
 class Station:
     def __init__(self, sid, call, op, snr, preset, seed, audible=True):
         self.sid, self.call, self.op, self.snr = sid, call, op, snr
@@ -97,6 +173,7 @@ class Station:
 class Scene:
     def __init__(self, args, rng, calls):
         self.a, self.rng, self.calls = args, rng, calls
+        self.rtty = args.mode == 'rtty'
         self.stations = []
         self.keys = []
         self.truth = []
@@ -122,6 +199,10 @@ class Scene:
         self.stations.append(st)
         return st
 
+    def op(self, lo, hi, hand=0.0):
+        """a station's way of sending: CW at lo…hi WPM (hand: its jitter), or RTTY"""
+        return RttyOp(self.rng) if self.rtty else Op(self.rng, lo, hi, hand)
+
     def send(self, st, text, t0, hz, role):
         """st keys text at t0 on hz → its end time."""
         keys, t1 = st.op.key(text, t0)
@@ -129,7 +210,7 @@ class Scene:
             return None
         st.hz = hz
         if st.audible:
-            self.keys.extend((st.sid, round(hz, 1), a, b) for a, b in keys)
+            self.keys.extend((st.sid, round(hz, 1)) + tuple(k) for k in keys)
         self.truth.append({'sta': st.sid, 'call': st.call, 'role': role, 'text': text,
                            't0': round(t0, 3), 't1': round(t1, 3), 'hz': round(hz, 1),
                            'wpm': round(st.op.wpm, 1), 'snr': round(st.snr, 1),
@@ -143,7 +224,7 @@ class Scene:
         a, rng = self.a, self.rng
         t_end = t_end or a.dur
         lo, hi = a.snr
-        R = self.station(Op(rng, 26, 38) if kind == 'contest' else Op(rng, 24, 32),
+        R = self.station(self.op(26, 38) if kind == 'contest' else self.op(24, 32),
                          rng.uniform(lo, hi), audible=runner_audible)
         cq_style = rng.choice(['TEST {r}', 'CQ TEST {r}', '{r} TEST', 'CQ {r} {r} TEST', 'TEST {r} {r}'])
         if kind == 'cwt':
@@ -152,6 +233,15 @@ class Scene:
             else rng.choice(['TU {r}', 'TU {r}', 'TU'])
         exch = lambda c: '5NN ' + str(1 + int(hashlib.md5(c.encode()).hexdigest(), 16) % 40) \
             if kind == 'contest' else self.calls.name(c) + ' ' + str(rng.randint(1, 3999))
+        # RTTY: its macros (N1MM/MMTTY style): the exchange twice, the call around it
+        if self.rtty:
+            cq_style = rng.choice(['CQ TEST {r} {r}', 'CQ TEST {r} {r} CQ', 'CQ CQ TEST {r} {r}',
+                                   '{r} {r} TEST', 'CQ {r} {r} TEST', 'TEST {r} {r} CQ'])
+            tu_style = rng.choice(['TU {r} TEST', 'TU {r}', 'TU QRZ? {r}', 'TU DE {r} QRZ?', 'TU {r} CQ'])
+            x_of = lambda c: '%02d' % (1 + int(hashlib.md5(c.encode()).hexdigest(), 16) % 40)
+            r_exch = rng.choice(['{c} 599 {x} {x}', '{c} 599 {x} {x} {c}', '{c} 599-{x}-{x}', '{c} UR 599 {x} {x} BK'])
+            c_exch = ['TU 599 {x} {x}', '599 {x} {x} {c}', 'R 599 {x} {x} DE {c}', '{r} 599 {x} {x} {c}',
+                      'TU 599 {x} {x} {c}']
         pool = []                                     # callers waiting here
         t = t_start + rng.uniform(0.0, 4.0)
         seg = {'call': R.call, 'hz': hz, 't0': t, 'first_cq': None, 'kind': kind}
@@ -183,7 +273,7 @@ class Scene:
                     pool.append(h['st'])
             n_new = poisson(rng, lam)
             for _ in range(n_new):
-                c = self.station(Op(rng, 22, 36), rng.uniform(lo - 6, hi + 6),
+                c = self.station(self.op(22, 36), rng.uniform(lo - 6, hi + 6),
                                  audible=rng.random() < callers_audible)
                 c.off = max(-40.0, min(40.0, rng.gauss(0.0, 15.0)))
                 pool.append(c)
@@ -196,7 +286,10 @@ class Scene:
             callers = rng.sample(pool, min(len(pool), 1 + poisson(rng, 1.0)))
             for c in callers:
                 off = getattr(c, 'off', 0.0)
-                txt = c.call if rng.random() < 0.7 else c.call + ' ' + c.call
+                if self.rtty:
+                    txt = rng.choice(['{c} {c}', '{c} {c}', '{c} {c}', '{c}', 'DE {c} {c}']).format(c=c.call)
+                else:
+                    txt = c.call if rng.random() < 0.7 else c.call + ' ' + c.call
                 e = self.send(c, txt, t + rng.uniform(0.1, 1.2), hz + off, 'caller')
                 if e:
                     ends.append(e)
@@ -207,6 +300,8 @@ class Scene:
             # a partial, now and then: "K1?" — the picked one sends again
             if rng.random() < 0.15:
                 part = pick.call[:max(2, len(pick.call) - 2)] + '?'
+                if self.rtty:
+                    part = rng.choice(['{p} {p}', '{p} AGN', 'AGN AGN']).format(p=part)
                 e = self.send(R, part, t, hz, 'runner')
                 if e is None:
                     break
@@ -215,11 +310,11 @@ class Scene:
                 if e is None:
                     break
                 t = e + rng.uniform(0.2, 0.5)
-            e = self.send(R, pick.call + ' ' + exch(R.call), t, hz, 'runner')
+            e = self.send(R, self.r_ex(pick.call, R.call, exch, locals()), t, hz, 'runner')
             if e is None:
                 break
             t = e + rng.uniform(0.2, 0.6)
-            rep = rng.choice(['TU {x}', '{x}', 'R {x}', 'TU {x}']).format(x=exch(pick.call))
+            rep = self.c_ex(pick.call, R.call, exch, locals())
             e = self.send(pick, rep, t, hz + getattr(pick, 'off', 0.0), 'caller')
             if e is None:
                 break
@@ -238,15 +333,17 @@ class Scene:
             pool = [c for c in pool if rng.random() < 0.6]
             if pool and rng.random() < 0.5:
                 c = rng.choice(pool)
-                e = self.send(c, c.call, t + rng.uniform(0.05, 0.4), hz + getattr(c, 'off', 0.0), 'caller')
+                e = self.send(c, c.call + (' ' + c.call if self.rtty else ''), t + rng.uniform(0.05, 0.4),
+                              hz + getattr(c, 'off', 0.0), 'caller')
                 if e:
                     t = e + rng.uniform(0.2, 0.5)
                     pick = c
-                    e = self.send(R, pick.call + ' ' + exch(R.call), t, hz, 'runner')
+                    e = self.send(R, self.r_ex(pick.call, R.call, exch, locals()), t, hz, 'runner')
                     if e is None:
                         break
                     t = e + rng.uniform(0.2, 0.6)
-                    e = self.send(pick, 'TU ' + exch(pick.call), t, hz + getattr(pick, 'off', 0.0), 'caller')
+                    e = self.send(pick, self.c_ex(pick.call, R.call, exch, locals(), tu=True), t,
+                                  hz + getattr(pick, 'off', 0.0), 'caller')
                     if e is None:
                         break
                     t = e + rng.uniform(0.2, 0.5)
@@ -262,24 +359,40 @@ class Scene:
             self.segments.append(seg)
         return R
 
+    def r_ex(self, call, rcall, exch, L):
+        """the runner's exchange to call"""
+        if self.rtty:
+            return L['r_exch'].format(c=call, x=L['x_of'](rcall))
+        return call + ' ' + exch(rcall)
+
+    def c_ex(self, call, rcall, exch, L, tu=False):
+        """the caller's exchange back"""
+        if self.rtty:
+            return self.rng.choice(L['c_exch']).format(c=call, r=rcall, x=L['x_of'](call))
+        if tu:
+            return 'TU ' + exch(call)
+        return self.rng.choice(['TU {x}', '{x}', 'R {x}', 'TU {x}']).format(x=exch(call))
+
     # ---- a ragchew --------------------------------------------------------
     def ragchew(self, hz, t_start, running=False):
         a, rng = self.a, self.rng
         lo, hi = a.snr
-        A = self.station(Op(rng, 16, 26, hand=rng.choice([0.0, 0.0, 0.08, 0.12])), rng.uniform(lo, hi))
-        B = self.station(Op(rng, 16, 26, hand=rng.choice([0.0, 0.08, 0.12])), rng.uniform(lo, hi))
+        A = self.station(self.op(16, 26, hand=rng.choice([0.0, 0.0, 0.08, 0.12])), rng.uniform(lo, hi))
+        B = self.station(self.op(16, 26, hand=rng.choice([0.0, 0.08, 0.12])), rng.uniform(lo, hi))
         offb = rng.uniform(-30, 30)
         t = t_start
         seg = {'call': A.call, 'hz': hz, 't0': t, 'first_cq': None, 'kind': 'ragchew'}
         if not running:
             for _ in range(rng.randint(1, 3)):
-                e = self.send(A, 'CQ CQ CQ DE {a} {a} {a} K'.format(a=A.call), t, hz, 'runner')
+                cq = 'CQ CQ CQ DE {a} {a} {a} PSE K' if self.rtty else 'CQ CQ CQ DE {a} {a} {a} K'
+                e = self.send(A, cq.format(a=A.call), t, hz, 'runner')
                 if e is None:
                     return
                 if seg['first_cq'] is None:
                     seg['first_cq'] = t
                 t = e + rng.uniform(1.0, 3.0)
-            e = self.send(B, '{a} DE {b} {b} K'.format(a=A.call, b=B.call), t, hz + offb, 'caller')
+            ans = '{a} {a} DE {b} {b} {b} PSE K' if self.rtty else '{a} DE {b} {b} K'
+            e = self.send(B, ans.format(a=A.call, b=B.call), t, hz + offb, 'caller')
             if e is None:
                 return
             t = e + rng.uniform(0.8, 2.0)
@@ -288,7 +401,7 @@ class Scene:
                  'HW', 'CPY', 'OM', 'FB', 'ES', 'BK']
         for over in range(rng.randint(2, 5)):
             for (S, O, off) in ((A, B, 0.0), (B, A, offb)):
-                body = ' '.join(rng.choice(words) for _ in range(rng.randint(6, 16)))
+                body = ' '.join(rng.choice(words) for _ in range(rng.randint(6, 16) * (2 if self.rtty else 1)))
                 txt = '{o} DE {s} {b} {o} DE {s} K'.format(o=O.call, s=S.call, b=body)
                 role = 'runner' if S is A and not running else ('caller' if not running else 'qso')
                 e = self.send(S, txt, t, hz + off, role)
@@ -318,7 +431,7 @@ class Scene:
                 slots.append(round(f, 1))
         hoppers = []
         for _ in range(a.hoppers):
-            st = self.station(Op(rng, 22, 34), rng.uniform(a.snr[0], a.snr[1]))
+            st = self.station(self.op(22, 34), rng.uniform(a.snr[0], a.snr[1]))
             st.off = rng.uniform(-20, 20)
             for k in range(min(4, a.runs)):
                 hoppers.append({'st': st, 'at': 60.0 + k * 120.0 + rng.uniform(0, 30)})
@@ -396,6 +509,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('outdir')
     ap.add_argument('--kind', default='contest', choices=['contest', 'cwt', 'ragchew', 'split', 'skip'])
+    ap.add_argument('--mode', default='cw', choices=['cw', 'rtty'])
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--split', default='dev', choices=['dev', 'test'])
     ap.add_argument('--scp', default='/var/tmp/skimmer-iq/callev/20m-20261128-19/master.scp')
@@ -416,6 +530,8 @@ def main():
     ap.add_argument('--start-unix', type=float, default=1797000000.0)
     a = ap.parse_args()
     a.snr = tuple(float(x) for x in a.snr.split(':'))
+    if a.mode == 'rtty' and a.kind == 'cwt':
+        raise SystemExit('cwt is a CW kind')
     a.presets = a.presets.split(',')
     rng = random.Random(a.seed * 7919 + (0 if a.split == 'dev' else 104729))
     sc = Scene(a, rng, Calls(a.scp, a.split))
@@ -425,8 +541,8 @@ def main():
     # hopper calling several runners gets an id (vid) — its own WAV and its
     # own channel realisation — for each frequency it used
     vids = {}
-    for sid, hz, on, off in sc.keys:
-        vids.setdefault((sid, hz), len(vids) + 1)
+    for k in sc.keys:
+        vids.setdefault((k[0], k[1]), len(vids) + 1)
     by_sid = {st.sid: st for st in sc.stations}
     with open(os.path.join(a.outdir, 'stations.tsv'), 'w') as f:
         f.write('#dur %.1f\n' % a.dur)
@@ -435,10 +551,18 @@ def main():
             f.write('%d\t%s\t%.1f\t1000\t%.1f\t0\t%s\t%d\n'
                     % (vid, st.call, hz, st.snr, st.preset, a.seed * 100000 + vid))
     with open(os.path.join(a.outdir, 'keys.tsv'), 'w') as f:
-        for sid, hz, on, off in sorted(sc.keys, key=lambda k: (vids[(k[0], k[1])], k[2])):
-            f.write('%d\t%.4f\t%.4f\n' % (vids[(sid, hz)], on, off))
+        for k in sorted(sc.keys, key=lambda k: (vids[(k[0], k[1])], k[2])):
+            if len(k) > 4:                           # RTTY: a piece of FSK, its tone off the centre
+                f.write('%d\t%.5f\t%.5f\t%.1f\n' % (vids[(k[0], k[1])], k[2], k[3], k[4]))
+            else:
+                f.write('%d\t%.4f\t%.4f\n' % (vids[(k[0], k[1])], k[2], k[3]))
     for t in sc.truth:
         t['vid'] = vids.get((t['sta'], t['hz']))
+    if sc.rtty:                                      # an RTTY frequency is its mark (as spotted)
+        for t in sc.truth:
+            t['hz'] = round(t['hz'] + 85.0, 1)
+        for g in sc.segments:
+            g['hz'] = round(g['hz'] + 85.0, 1)
     with open(os.path.join(a.outdir, 'truth.jsonl'), 'w') as f:
         for t in sorted(sc.truth, key=lambda t: t['t0']):
             f.write(json.dumps(t) + '\n')

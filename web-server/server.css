@@ -47,6 +47,15 @@
 .cmp-key { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--mut); }
 .cmp-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 .cmp-dx td .bar2 { display: flex; height: 10px; min-width: 120px; border-radius: 2px; overflow: hidden; }
+/* the manager's note: a strip under the top bar, Settings' "unsaved changes" colour (app.css .unsaved) */
+.srv-note { display: flex; align-items: flex-start; gap: 12px; padding: 6px 18px; background: var(--warn); color: #111;
+  font-size: 14px; letter-spacing: .02em; line-height: 1.4; }
+.srv-note[hidden] { display: none; }
+.srv-note span { flex: 1; white-space: pre-line; overflow-wrap: anywhere; }
+.srv-note button { font: inherit; font-size: 18px; line-height: 1; padding: 0 4px; border: 0; background: transparent;
+  color: #111; cursor: pointer; }
+.srv-note button:hover { color: #000; }
+@media (max-width: 760px) { .srv-note { padding: 6px 10px; } }
 /* the manager's page */
 .adm h2 { margin: 22px 0 8px; }
 .adm-form { display: grid; gap: 10px; max-width: 420px; }
@@ -56,6 +65,9 @@
 .adm-upd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 .adm td button { margin-left: 4px; }
 .adm-pw { margin-top: 24px; }
+.adm-note { max-width: 640px; }
+.adm-note .chk { display: flex; align-items: center; gap: 8px; }
+.adm-note textarea { font: inherit; width: 100%; box-sizing: border-box; }
 
 /* "+N": a station whose antenna alone decoded the spot (merged decoding) */
 .rep-pal .rp-alone { color: #ffb21f; }

@@ -3,6 +3,8 @@
 # kind, several seeds; then run.sh on each (PARALLEL scenes at once) and
 # sum.py over the verdicts. The test set uses other seeds and the other
 # half of MASTER.SCP's calls; it is locked: run it once a candidate.
+# MODE=rtty: the same set in RTTY (scene.py --mode rtty; no cwt — a CW kind;
+# 20 m's RTTY part, variants-rtty.txt).
 set -eu
 OUT=$1
 SPLIT=${2:-dev}
@@ -12,8 +14,13 @@ export IDLE
 mkdir -p "$OUT"
 S=1; [ "$SPLIT" = test ] && S=100001
 S=${SEED:-$S}   # a new locked set: other seeds (SEED=200001 — the second one, 2026-12-11)
+MODE=${MODE:-cw}
 gen() { # name args…
   n=$1; shift
+  if [ "$MODE" = rtty ]; then
+    [ "${n%%-*}" = cwt ] && return 0
+    set -- "$@" --mode rtty --center 14085000
+  fi
   [ -s "$OUT/$n/scene.json" ] || python3 "$HERE/scene.py" "$OUT/$n" --split "$SPLIT" "$@"
 }
 N=${N:-1}   # scale: N=3 = three times the scenes of each kind
@@ -31,4 +38,5 @@ i=0; while [ $i -lt $N ]; do
   i=$((i + 1)); done
 IDLE=""; command -v chrt >/dev/null && IDLE="chrt -i 0"   # SCHED_IDLE: the live service first
 ls -d "$OUT"/*/ | xargs -P "$PARALLEL" -I{} sh -c 'STAGE=${STAGE:-render} JOBS=2 $IDLE "$0" {} > {}/run.out 2>&1 || echo "FAIL {}"' "$HERE/run.sh"
-python3 "$HERE/sum.py" "$OUT"/*/ --variants "${VARIANTS:-$HERE/variants.txt}"
+V=$HERE/variants.txt; [ "$MODE" = rtty ] && V=$HERE/variants-rtty.txt
+python3 "$HERE/sum.py" "$OUT"/*/ --variants "${VARIANTS:-$V}"

@@ -9,12 +9,15 @@
 
 #define BODY_MAX   4096
 #define LOG_LINES  2000
+#define NOTE_MAX   1000         /* the note's characters (UTF-8)             */
 
 struct _SkimSrvAdmin {
   SkimSrvAdminConfig cfg;
   char *dir;
   GPtrArray *nets;              /* GInetAddressMask                          */
   SkimHdManager *mgr;
+  gboolean note_on;             /* the note shown on the public page          */
+  char *note;                   /* its text ("" = none), kept while it is off */
 };
 
 /* ---- who asks -------------------------------------------------------------------- */
@@ -130,6 +133,38 @@ static gboolean call_ok(const char *c) {
   return TRUE;
 }
 
+/* ---- the note: a strip under the public page's top bar ------------------------------ */
+
+/* <state>/note.ini, [note] on + text (GKeyFile escapes the lines) */
+static char *note_path(SkimSrvAdmin *a) { return g_build_filename(a->dir, "note.ini", NULL); }
+
+static void note_load(SkimSrvAdmin *a) {
+  char *p = note_path(a);
+  GKeyFile *k = g_key_file_new();
+  if (g_key_file_load_from_file(k, p, G_KEY_FILE_NONE, NULL)) {
+    a->note_on = g_key_file_get_boolean(k, "note", "on", NULL);
+    a->note = g_key_file_get_string(k, "note", "text", NULL);
+  }
+  if (!a->note || !g_utf8_validate(a->note, -1, NULL)) { g_free(a->note); a->note = g_strdup(""); }
+  g_key_file_unref(k);
+  g_free(p);
+}
+
+static gboolean note_save(SkimSrvAdmin *a, GError **error) {
+  GKeyFile *k = g_key_file_new();
+  g_key_file_set_boolean(k, "note", "on", a->note_on);
+  g_key_file_set_string(k, "note", "text", a->note);
+  char *p = note_path(a);
+  const gboolean ok = g_key_file_save_to_file(k, p, error);
+  g_free(p);
+  g_key_file_unref(k);
+  return ok;
+}
+
+const char *skim_srv_admin_note(SkimSrvAdmin *a) {
+  return a && a->note_on && a->note && a->note[0] ? a->note : NULL;
+}
+
 /* ---- the answers ----------------------------------------------------------------- */
 
 static void get_state(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path, const char *addr) {
@@ -141,6 +176,11 @@ static void get_state(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path,
     char *st = a->cfg.state_cb(a->cfg.user);
     g_string_append_printf(o, ",\"server\":%s", st);
     g_free(st);
+  }
+  if (mgr) {
+    g_string_append_printf(o, ",\"note\":{\"on\":%s,\"text\":\"", a->note_on ? "true" : "false");
+    skim_json_append(o, a->note);
+    g_string_append(o, "\"}");
   }
   g_string_append_c(o, '}');
   reply(a, msg, path, 200, g_string_free(o, FALSE));
@@ -321,6 +361,38 @@ static void post_update(SkimSrvAdmin *a, SoupServerMessage *msg, const char *pat
   reply(a, msg, path, 200, g_strdup("{\"ok\":true}"));
 }
 
+/* the note: on=1|0, text=… (≤ NOTE_MAX characters; CR LF → LF, other
+ * control characters out); on with an empty text = off */
+static void post_note(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path, const char *addr, GHashTable *f) {
+  const char *on = f ? g_hash_table_lookup(f, "on") : NULL, *text = f ? g_hash_table_lookup(f, "text") : NULL;
+  if (!on || !text || !g_utf8_validate(text, -1, NULL)) { reply_err(a, msg, path, 400, "on=1|0 text=…"); return; }
+  if (g_utf8_strlen(text, -1) > NOTE_MAX) {
+    char *w = g_strdup_printf("the note: %d characters at most", NOTE_MAX);
+    reply_err(a, msg, path, 400, w);
+    g_free(w);
+    return;
+  }
+  GString *t = g_string_new(NULL);
+  for (const char *c = text; *c; c++) {
+    if (*c == '\r') { continue; }
+    if ((guchar)*c < 0x20 && *c != '\n' && *c != '\t') { continue; }
+    g_string_append_c(t, *c == '\t' ? ' ' : *c);
+  }
+  char *clean = g_strstrip(g_string_free(t, FALSE));
+  g_free(a->note);
+  a->note = clean;
+  a->note_on = strcmp(on, "1") == 0 && clean[0];
+  GError *e = NULL;
+  if (!note_save(a, &e)) {
+    g_warning("admin: the note not saved: %s", e->message);
+    reply_err(a, msg, path, 500, e->message);
+    g_clear_error(&e);
+    return;
+  }
+  g_message("admin: the note %s from %s", a->note_on ? "shown" : "hidden", addr);
+  reply(a, msg, path, 200, g_strdup_printf("{\"ok\":true,\"on\":%s}", a->note_on ? "true" : "false"));
+}
+
 static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
   SkimSrvAdmin *a = user;
   (void)srv;
@@ -355,6 +427,10 @@ static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, 
   } else if (post && strcmp(path, "/api/admin/update") == 0) {
     GHashTable *f = form(msg);
     post_update(a, msg, path, addr, f);
+    if (f) { g_hash_table_unref(f); }
+  } else if (post && strcmp(path, "/api/admin/note") == 0) {
+    GHashTable *f = form(msg);
+    post_note(a, msg, path, addr, f);
     if (f) { g_hash_table_unref(f); }
   } else if (!post && strcmp(path, "/api/admin/clients") == 0) {
     get_clients(a, msg, path);
@@ -392,6 +468,7 @@ SkimSrvAdmin *skim_srv_admin_new(SoupServer *srv, const SkimSrvAdminConfig *cfg,
     g_message("admin: no manager's password yet — open /admin.html and set one with the setup code %s "
               "(also in %s), or --set-password", skim_hd_manager_setup_code(a->mgr), skim_hd_manager_setup_path(a->mgr));
   }
+  note_load(a);
   soup_server_add_handler(srv, "/api/admin", on_admin, a, NULL);
   return a;
 }
@@ -400,6 +477,7 @@ void skim_srv_admin_free(SkimSrvAdmin *a) {
   if (!a) { return; }
   skim_hd_manager_free(a->mgr);
   g_ptr_array_unref(a->nets);
+  g_free(a->note);
   g_free(a->dir);
   g_free(a);
 }

@@ -9,7 +9,7 @@ export ARCH=x86_64   # appimagetool: the armhf agent in usr/share is a second ar
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential gfortran g++ libboost1.81-dev meson ninja-build pkg-config file ca-certificates \
-  libglib2.0-dev libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libsoup-3.0-dev libssl-dev libsqlite3-dev \
+  libglib2.0-dev libwebsockets-dev libfftw3-dev libcurl4-openssl-dev libsoup-3.0-dev libssl-dev libsqlite3-dev libzstd-dev \
   gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
   curl python3 openssh-client openssl glib-networking >/dev/null   # (the gates — rp-manage needs ssh-keygen, https a TLS backend)
 
@@ -27,11 +27,12 @@ runuser -u builder -- meson test -C b --print-errorlogs
 # libonnxruntime.so.1 there; SKIM_ORT_LIB still wins — a system runtime
 # with CUDA), the licences
 A=/build/AppDir
-mkdir -p $A/usr/bin $A/usr/lib $A/usr/share/doc/ionospotter $A/usr/share/doc/onnxruntime
+mkdir -p $A/usr/bin $A/usr/lib $A/usr/share/doc/ionospotter $A/usr/share/doc/onnxruntime $A/usr/share/doc/open-hf-2800
 cp b/ionospotter b/vendor/wsprd/ionospotter-wsprd $A/usr/bin/   # + WSJT-X's wsprd ([wspr])
 cp b/vendor/wsjtx-ft/ionospotter-ft8d $A/usr/bin/   # + WSJT-X's FT8/FT4 ([ft8]; brings libgfortran)
 cp b/vendor/js8call/ionospotter-js8d $A/usr/bin/    # + JS8Call-improved's JS8 ([js8]; libstdc++)
 cp b/vendor/wsjtx-jtty/ionospotter-jttyd $A/usr/bin/ # + WSJT-X 3.3's JTTY (a band's jtty; libgfortran)
+cp b/ionospotter-ohfd $A/usr/bin/  # + OHF (a band's ohf): open-hf-2800's receiver ported to C
 cp b/ionospotter-dbq $A/usr/bin/                     # + the spot database's sandboxed query helper ([db])
 # + the Red Pitaya agent (static armhf, for the board — rp_manage.c installs
 # it); in share/, where linuxdeploy does not look for x86 libraries
@@ -41,6 +42,7 @@ ORT=/build/onnxruntime-linux-x64-1.21.0
 cp $ORT/lib/libonnxruntime.so.1.21.0 $A/usr/lib/
 cp $ORT/LICENSE $ORT/ThirdPartyNotices.txt $A/usr/share/doc/onnxruntime/
 cp src/LICENSE src/README.md $A/usr/share/doc/ionospotter/
+cp src/src/ohf/LICENSE $A/usr/share/doc/open-hf-2800/   # MIT: its notice goes with ionospotter-ohfd
 
 # The libraries that face the network — and all they bring — come from the
 # system, not from here (since 0.11; the audit of 2026-12-03): a fix of
@@ -70,6 +72,7 @@ cp /dl/linuxdeploy-x86_64.AppImage /build/linuxdeploy && chmod +x /build/linuxde
   -e $A/usr/bin/ionospotter-ft8d \
   -e $A/usr/bin/ionospotter-js8d \
   -e $A/usr/bin/ionospotter-jttyd \
+  -e $A/usr/bin/ionospotter-ohfd \
   -e $A/usr/bin/ionospotter-dbq \
   -l $A/usr/lib/libonnxruntime.so.1.21.0 \
   -d /pkg/ionospotter.desktop -i /pkg/ionospotter.svg \

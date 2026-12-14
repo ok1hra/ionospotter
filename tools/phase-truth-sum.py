@@ -55,7 +55,8 @@ def load(path):
                     gopt=num(f[13]), ab=num(f[14]), share=num(f[15]), coh=num(f[16]),
                     meas=f[18], single=f[19], l2=f[20], how=f[21], mgain=num(f[25]), mab=num(f[26]),
                     steered=f[35], nel=int(f[36]) if len(f) > 36 else 0,
-                    elmed=num(f[37]) if len(f) > 37 else NAN, elmax=num(f[38]) if len(f) > 38 else NAN))
+                    elmed=num(f[37]) if len(f) > 37 else NAN, elmax=num(f[38]) if len(f) > 38 else NAN,
+                    wchg=num(f[39]) if len(f) > 39 else NAN))
             elif f[0] == 'S' and len(f) >= 25:
                 S.append(dict(
                     pair=f[1], call=f[5], gain=num(f[8]), ab=num(f[9]), share=num(f[10]), held=f[11],
@@ -195,10 +196,14 @@ def main():
         for cname, sel in (('MRC', lambda t: t['how'] == 'mrc'), ('MVDR (a null)', lambda t: t['how'] == 'mvdr'),
                            ('A alone', lambda t: t['how'] == 'a'), ('B alone', lambda t: t['how'] == 'b'),
                            ('steered by its decoder', lambda t: t['l2'] == '1'),
+                           ('weight steady (< 0.1)', lambda t: t['wchg'] < 0.1),
+                           ('weight moved (>= 0.1)', lambda t: t['wchg'] >= 0.1),
+                           ('weight turned (>= 0.5)', lambda t: t['wchg'] >= 0.5),
                            ('measured', lambda t: t['meas'] == '1'), ('not measured', lambda t: t['meas'] != '1')):
             g = [clamp(t['gy']) for t in rows if sel(t)]
             if g:
-                print('  %-24s %4d  median %+5.2f  under -0.5 dB %3.0f%%' % (cname, len(g), med(g), share(g, lambda v: v < -0.5)))
+                print('  %-24s %4d  median %+5.2f  under -0.5 dB %3.0f%%  under -3 dB %4.1f%%' % (
+                    cname, len(g), med(g), share(g, lambda v: v < -0.5), share(g, lambda v: v < -3)))
         M = [t for t in rows if t['meas'] == '1' and t['mgain'] == t['mgain']]
         if M:
             eg = [abs(t['mgain'] - t['gy']) for t in M]

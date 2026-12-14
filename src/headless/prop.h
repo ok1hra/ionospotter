@@ -35,7 +35,7 @@
 
 G_BEGIN_DECLS
 
-#define SKIM_PROP_MODES 7            /* CW RTTY FT8 FT4 JS8 WSPR JTTY        */
+#define SKIM_PROP_MODES 8            /* CW RTTY FT8 FT4 JS8 WSPR JTTY OHF    */
 extern const char *const SKIM_PROP_MODE[SKIM_PROP_MODES];
 
 typedef struct _SkimHdProp SkimHdProp;

@@ -27,6 +27,7 @@ check() {
 R=$((20000 + RANDOM % 9000))
 HFEED=$R HHTTP=$((R + 1)) HUB=$((R + 2)) WHTTP=$((R + 4))
 export SKIM_DISCOVERY_PORT=$((R + 5)) SKIM_SCP_URL=http://127.0.0.1:9/
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_HPSDR_DISCOVER=127.0.0.1:$((R + 6)) SKIM_HUB_JOIN_S=3,3,8
 unset SKIM_CW_ENGINE SKIM_DEEPCW_MODEL
 

@@ -83,10 +83,13 @@ typedef enum {
   SKIM_CALLEV_V2,                      /* extractor v2 (2026-12-11): balanced +
                                         * the v2 rules (docs/EXTRACTOR-V2.md);
                                         * CW only — RTTY takes balanced       */
+  SKIM_CALLEV_GATED,                   /* the Gated Rule (WX7V/WF8Z, 2026-12-13):
+                                        * SparkGap's spot rule on the same
+                                        * words (gated.h); CW only            */
   SKIM_CALLEV_N_PRESETS
 } SkimCallevPreset;
 
-/* "fast" / "balanced" / "strict" / "v2" (the config's names) */
+/* "fast" / "balanced" / "strict" / "v2" / "gated" (the config's names) */
 const char *skim_callev_preset_name(SkimCallevPreset p);
 gboolean    skim_callev_preset_parse(const char *s, SkimCallevPreset *out);
 

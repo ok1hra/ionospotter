@@ -119,21 +119,46 @@ int main(void) {
   {
     SkimHdConfig c;
     GError *err = NULL;
-    check("extractor=v2 parses; no shadow by default",
+    check("by default: strict, v2 and the Gated Rule beside it (2026-12-13)",
+          parse(&c, "[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_STRICT &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_V2 && c.ev_shadow2 &&
+          c.ev_shadow2_preset == SKIM_CALLEV_GATED);
+    check("extractor=v2 parses; shadow 1 (v2) the same = none, shadow 2 gated",
           parse(&c, "[decode]\nextractor=v2\n[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_V2 &&
-          !c.ev_shadow);
-    check("extractor_shadow=v2 beside balanced runs it",
-          parse(&c, "[decode]\nextractor_shadow=v2\n[bands]\n40m=7045500\n", NULL) && c.ev_preset == SKIM_CALLEV_BALANCED &&
-          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_V2);
-    check("the shadow the same as the extractor = none; empty = none",
+          !c.ev_shadow && c.ev_shadow2 && c.ev_shadow2_preset == SKIM_CALLEV_GATED);
+    check("extractor_shadow=balanced beside strict runs it",
+          parse(&c, "[decode]\nextractor_shadow=balanced\n[bands]\n40m=7045500\n", NULL) && c.ev_preset == SKIM_CALLEV_STRICT &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_BALANCED);
+    check("the shadow the same as the extractor = none; empty = the default; none = none",
           parse(&c, "[decode]\nextractor=v2\nextractor_shadow=v2\n[bands]\n40m=7045500\n", NULL) && !c.ev_shadow &&
-          parse(&c, "[decode]\nextractor_shadow=\n[bands]\n40m=7045500\n", NULL) && !c.ev_shadow);
+          parse(&c, "[decode]\nextractor_shadow=\nextractor_shadow2=\n[bands]\n40m=7045500\n", NULL) && c.ev_shadow &&
+          c.ev_shadow_preset == SKIM_CALLEV_V2 && c.ev_shadow2 &&
+          parse(&c, "[decode]\nextractor_shadow=none\nextractor_shadow2=none\n[bands]\n40m=7045500\n", NULL) &&
+          !c.ev_shadow && !c.ev_shadow2);
+    check("shadow 2 the same as shadow 1 = none",
+          parse(&c, "[decode]\nextractor_shadow=gated\n[bands]\n40m=7045500\n", NULL) && c.ev_shadow &&
+          c.ev_shadow_preset == SKIM_CALLEV_GATED && !c.ev_shadow2);
     check("extractor_shadow=bogus is refused",
           !parse(&c, "[decode]\nextractor_shadow=bogus\n[bands]\n40m=7045500\n", &err) && err &&
           strstr(err->message, "extractor_shadow"));
     g_clear_error(&err);
     check("rtty_extractor=v2 is refused (measured on CW only)",
           !parse(&c, "[decode]\nrtty_extractor=v2\n[bands]\n40m=7045500\n", &err));
+    g_clear_error(&err);
+    check("rtty_extractor_shadow: none by default, strict beside balanced runs it",
+          parse(&c, "[bands]\n40m=7045500\n", NULL) && !c.rtty_ev_shadow &&
+          parse(&c, "[decode]\nrtty_extractor_shadow=strict\n[bands]\n40m=7045500\n", NULL) && c.rtty_ev &&
+          c.rtty_ev_shadow && c.rtty_ev_shadow_preset == SKIM_CALLEV_STRICT);
+    check("rtty_extractor_shadow: the same preset or the text extractor = none",
+          parse(&c, "[decode]\nrtty_extractor_shadow=balanced\n[bands]\n40m=7045500\n", NULL) && !c.rtty_ev_shadow &&
+          parse(&c, "[decode]\nrtty_extractor=current\nrtty_extractor_shadow=fast\n[bands]\n40m=7045500\n", NULL) &&
+          !c.rtty_ev_shadow);
+    check("rtty_extractor_shadow=v2 is refused (not tuned for RTTY yet)",
+          !parse(&c, "[decode]\nrtty_extractor_shadow=v2\n[bands]\n40m=7045500\n", &err));
+    g_clear_error(&err);
+    check("rtty_extractor_shadow=bogus is refused",
+          !parse(&c, "[decode]\nrtty_extractor_shadow=bogus\n[bands]\n40m=7045500\n", &err) && err &&
+          strstr(err->message, "rtty_extractor_shadow"));
     g_clear_error(&err);
   }
 
@@ -486,13 +511,26 @@ int main(void) {
       check("the matrix from the keys of before: RTTY off the telnet feed and the RBN's port, FT8/FT4 "
             "the page only, PSK Reporter FT8/FT4 not JS8, no WSPRnet; WSPR on the telnet feed",
             parse(&c, t1, NULL) &&
-            c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY) &&
+            c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY | SKIM_HD_R_OHF) &&
             c.route[SKIM_HD_TO_RBN] == SKIM_HD_R_CW &&
             c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4) && c.route[SKIM_HD_TO_WSPRNET] == 0 &&
             !c.feed_rtty && !c.ft8_feed && c.js8_feed);
       g_free(t1);
       t1 = g_strconcat(st, "[feed]\nrtty=false\ntelnet=cw, rtty,FT4\nrbn=none\npskreporter=JS8\nwsprnet=\n"
                        "archive=CW\n[js8]\nenabled=true\nupload=false\n", NULL);
+      check("[ohf]: the trial dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
+            "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed, never PSK Reporter",
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n", NULL) && !c.ohf_dials && c.ohf_narrow && c.ohf_save &&
+            c.ohf_keep_days == 90 && c.ohf_max_mb == 1000 && c.band[0].ohf && c.ohf &&
+            (c.route[SKIM_HD_TO_TELNET] & SKIM_HD_R_OHF) && !(c.route[SKIM_HD_TO_PSKR] & SKIM_HD_R_OHF));
+      check("[ohf] dials read (MHz, kHz, Hz, n), the switches and limits",
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=7.088 10133n 14115000\nnarrow=false\nsave=false\n"
+                      "keep_days=7\nmax_mb=50\n", NULL) && g_strcmp0(c.ohf_dials, "7.088 10133n 14115000") == 0 &&
+            !c.ohf_narrow && !c.ohf_save && c.ohf_keep_days == 7 && c.ohf_max_mb == 50);
+      check("[ohf] refused: a bad dial, 0 days, OHF to PSK Reporter",
+            !parse(&c, "[bands]\n40m=7088000\n[ohf]\ndials=7.088 banana\n", NULL) &&
+            !parse(&c, "[bands]\n40m=7088000\n[ohf]\nkeep_days=0\n", NULL) &&
+            !parse(&c, "[bands]\n40m=7088000\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=OHF\n", NULL));
       check("the matrix keys win over the keys of before; none = nothing, blank = the default, any case",
             parse(&c, t1, NULL) && c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT4) &&
             c.route[SKIM_HD_TO_RBN] == 0 && c.route[SKIM_HD_TO_PSKR] == SKIM_HD_R_JS8 &&
@@ -656,28 +694,28 @@ int main(void) {
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n30m=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m.psk=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m=0800\n", NULL));
-    check("[rtty_palette] defaults: on a spot, 400 Hz, autotune, AFC 60/60, squelch off, sound",
+    check("[rtty_palette] defaults: on a spot, 400 Hz, autotune, AFC 60/60, squelch off, clean, sound",
           parse(&c, "[bands]\n20m=14045500\n[rtty_palette]\nbandwidth=\n", NULL) &&
           c.rtty_palette.open_on_spot && c.rtty_palette.bandwidth == 400 && c.rtty_palette.autotune &&
           c.rtty_palette.afc && c.rtty_palette.afc_max_hz == 60 && c.rtty_palette.afc_rate == 60 &&
           !c.rtty_palette.reverse && c.rtty_palette.usos && c.rtty_palette.squelch_db == 0 &&
-          c.rtty_palette.second_decoder && !c.rtty_palette.clean && c.rtty_palette.sound);
+          c.rtty_palette.second_decoder && c.rtty_palette.clean && c.rtty_palette.sound);
     {
       char *j = skim_hd_config_rtty_palette_json(&c);
       check("[rtty_palette] as JSON for the page",
             strcmp(j, "{\"open_on_spot\":true,\"bandwidth\":400,\"autotune\":true,\"afc\":true,"
                       "\"afc_max_hz\":60,\"afc_rate\":60,\"reverse\":false,\"usos\":true,"
-                      "\"squelch_db\":0,\"second_decoder\":true,\"clean\":false,\"sound\":true}") == 0);
+                      "\"squelch_db\":0,\"second_decoder\":true,\"clean\":true,\"sound\":true}") == 0);
       g_free(j);
     }
     skim_hd_config_clear(&c);
-    check("[rtty_palette] set: 300 Hz, AFC 120 Hz at 20, squelch 3, reverse, clean, silent",
+    check("[rtty_palette] set: 300 Hz, AFC 120 Hz at 20, squelch 3, reverse, not clean, silent",
           parse(&c, "[bands]\n20m=14045500\n[rtty_palette]\nopen_on_spot=false\nbandwidth=300\n"
-                    "afc_max_hz=120\nafc_rate=20\nsquelch_db=3\nreverse=true\nclean=true\nsound=false\n",
+                    "afc_max_hz=120\nafc_rate=20\nsquelch_db=3\nreverse=true\nclean=false\nsound=false\n",
                 NULL) &&
           !c.rtty_palette.open_on_spot && c.rtty_palette.bandwidth == 300 &&
           c.rtty_palette.afc_max_hz == 120 && c.rtty_palette.afc_rate == 20 &&
-          c.rtty_palette.squelch_db == 3 && c.rtty_palette.reverse && c.rtty_palette.clean &&
+          c.rtty_palette.squelch_db == 3 && c.rtty_palette.reverse && !c.rtty_palette.clean &&
           !c.rtty_palette.sound);
     skim_hd_config_clear(&c);
     check("[rtty_palette] refused: 200 Hz, AFC 200 Hz, squelch 11, sound=maybe",
@@ -1116,15 +1154,17 @@ int main(void) {
     check("[phase] mode mrc, tc_s 2, gate 6 dB by default; 40m's old phase=fixed read and dropped",
           ok && c.phase_mode == SKIM_PHASE_MRC && c.phase_tc_s == 2.0 && c.phase_gate_db == 6.0 &&
           c.band[0].phase_mode == -1 && c.band[1].phase_mode == -1);
-    check("WSPR and JTTY merged off by default", ok && !c.phase_merged_wspr && !c.phase_merged_jtty);
+    check("WSPR, JTTY and OHF merged off by default", ok && !c.phase_merged_wspr && !c.phase_merged_jtty &&
+          !c.phase_merged_ohf);
     char *m = ok ? skim_hd_band_modes(&c.band[1], c.engine) : NULL;
     check("written back without it: \"cw ip=ab\"", m && strcmp(m, "cw ip=ab") == 0);
     g_free(m);
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
-    ok = parse(&c, "[radio]\nhost=192.0.2.7\n[phase]\nmerged_wspr=true\nmerged_jtty=true\n[bands]\n"
-                   "20m=14045500 cw,wspr,jtty ip=ab\n", &e);
-    check("[phase] merged_wspr, merged_jtty parse", ok && c.phase_merged_wspr && c.phase_merged_jtty);
+    ok = parse(&c, "[radio]\nhost=192.0.2.7\n[phase]\nmerged_wspr=true\nmerged_jtty=true\nmerged_ohf=true\n[bands]\n"
+                   "20m=14045500 cw,wspr,jtty,ohf ip=ab\n", &e);
+    check("[phase] merged_wspr, merged_jtty, merged_ohf parse",
+          ok && c.phase_merged_wspr && c.phase_merged_jtty && c.phase_merged_ohf);
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
     struct { const char *ini, *want; } bad_cases[] = {

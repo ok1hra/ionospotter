@@ -83,6 +83,12 @@ typedef struct {
   guint  meas_n;           /* stations measured                              */
   double meas_lost;        /* share of them the output is 0.5 dB or more
                             * under the better antenna for                  */
+  /* … taken apart (combiner.h SkimCombinerSplit): the median of what
+   * combining gave (never over the independent-noise bound) and of the
+   * noise both antennas hear alike that a null cancelled; how many of the
+   * stations got ≥ 0.5 dB of the latter */
+  double meas_div_db, meas_canc_db;
+  guint  meas_canc_n;
   guint  guarded;          /* channels the measured guard holds on one antenna */
   double ref_b;            /* share of the groups whose reference antenna is B */
   double ref_ba_db;        /* the stations' power on B against A the
