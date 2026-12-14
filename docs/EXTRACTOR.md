@@ -219,6 +219,12 @@ LZ/KY6AA; BV4CT on 17 m (one turn "BV4CT D V4CT": DV4CT took a read) the one rea
 spotted; E6BB still is. The `callev` gate's 40 m fixture was regenerated (UA4ANV 7 min earlier); 20 m
 CQWW and golden byte for byte.
 
+The CW presets' spots are reported since as **fast-0.1, balanced-0.1, strict-0.1, v2.1** (Dan: "otherwise we
+will not know later what we compare with what") — status.json's `extractor` / `shadow`, analysis.db, extcmp.tsv
+and its page, the trace (`skim_callev_preset_tag`); the config keeps the bare names (`extractor=strict`),
+RTTY's presets theirs (unchanged), the Gated rule is `gated`. A next change of what a preset spots takes the
+next number there.
+
 ## How sure (p, pcal; 2026-12-09)
 
 Dan asked whether a decoder knows, as a number 0–100 %, how sure it is that a call is right. Here it does,

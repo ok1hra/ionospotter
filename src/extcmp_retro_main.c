@@ -151,7 +151,7 @@ static int cmd_spots(int argc, char **argv) {
   SkimCallevPreset pre[MAXX];
   for (char **q = xv; *q; q++) {
     if (!skim_callev_preset_parse(*q, &pre[nx])) { g_printerr("extcmp-retro: no extractor %s\n", *q); return 2; }
-    xname[nx] = skim_callev_preset_name(pre[nx]);
+    xname[nx] = skim_callev_preset_tag(pre[nx]);
     nx++;
   }
   GError *err = NULL;

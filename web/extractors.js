@@ -260,7 +260,7 @@
     $('xc-who').innerHTML = d.x.map((n) => {
       const r = d.roles.indexOf(n);
       return `<div><span class="dot" style="background:${col[n]}"></span><b>${esc(n)}</b> `
-        + `<span class="r">${r >= 0 ? ROLE[r] : 'earlier in this range'}</span><div class="d">${esc(ABOUT[n] || '')}</div></div>`;
+        + `<span class="r">${r >= 0 ? ROLE[r] : 'earlier in this range'}</span><div class="d">${esc(ABOUT[n] || ABOUT[n.replace(/(-\d+)?\.\d+$/, '')] || '')}</div></div>`;
     }).join('') || '<div class="d">No extractor judged in this range yet.</div>';
   }
 

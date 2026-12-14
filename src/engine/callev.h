@@ -91,6 +91,11 @@ typedef enum {
 
 /* "fast" / "balanced" / "strict" / "v2" / "gated" (the config's names) */
 const char *skim_callev_preset_name(SkimCallevPreset p);
+/* the name a CW preset's spots are reported under — status.json, analysis.db,
+ * extcmp.tsv, the trace: its version since a change of what it spots, so
+ * history tells one from the other ("v2.1", "strict-0.1"; 2026-12-14, Dan).
+ * RTTY's presets keep the config's names. */
+const char *skim_callev_preset_tag(SkimCallevPreset p);
 gboolean    skim_callev_preset_parse(const char *s, SkimCallevPreset *out);
 
 typedef struct {
