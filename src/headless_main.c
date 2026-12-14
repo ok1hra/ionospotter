@@ -811,20 +811,22 @@ static void phase_json(GString *json, Band *b) {
   const double v[] = { u->gain_db, u->gain_a_db, u->drop_db, u->drop_p90_db, u->drop_share,
                        u->coherence, u->dmax_db, u->share_b, u->same_dir, u->gain_est_db,
                        u->drop_est_db, u->meas_db, u->meas_a_db, u->meas_b_db, u->meas_ab_db,
-                       u->meas_lost, u->ref_b, u->ref_ba_db, u->corr };
+                       u->meas_lost, u->ref_b, u->ref_ba_db, u->corr, u->meas_div_db,
+                       u->meas_canc_db };
   static const char *const k[] = { "gain_db", "gain_a_db", "drop_db", "drop_p90_db", "drop_share",
                                    "coherence", "dmax_db", "share_b", "same_dir", "gain_est_db",
                                    "drop_est_db", "meas_db", "meas_a_db", "meas_b_db", "meas_ab_db",
-                                   "meas_lost", "ref_b", "ref_ba_db", "corr" };
+                                   "meas_lost", "ref_b", "ref_ba_db", "corr", "meas_div_db",
+                                   "meas_canc_db" };
   g_string_append_printf(json, "{\"mode\":\"%s\",\"preset\":\"%s\",\"live\":%s,\"manual\":%u,"
                          "\"b_missing\":%s,\"est\":%s,"
                          "\"updates\":%" G_GUINT64_FORMAT ",\"stations\":%u,\"layer2\":%u,"
-                         "\"meas_n\":%u,\"guarded\":%u",
+                         "\"meas_n\":%u,\"meas_canc_n\":%u,\"guarded\":%u",
                          skim_phase_mode_name(ph.mode),
                          skim_phase_mode_name((SkimPhaseMode)b->ph_conf_mode),
                          b->ph_live ? "true" : "false", b->ph_nman, ph.b_missing ? "true" : "false",
                          ph.est ? "true" : "false", ph.updates, u->stations, u->layer2,
-                         u->meas_n, u->guarded);
+                         u->meas_n, u->meas_canc_n, u->guarded);
   if (b->wd_ant >= 0) {                        /* the watchdog holds the band on one antenna */
     g_string_append_printf(json, ",\"watchdog\":{\"ant\":\"%s\",\"until\":%" G_GINT64_FORMAT
                            ",\"gain_db\":%.2f}", b->wd_ant == SKIM_PHASE_B ? "b" : "a",
@@ -1516,19 +1518,20 @@ static char *web_phase_get(GHashTable *q, SkimHdWebWho who, guint *st, const cha
         g_string_append(o, ",\"adapt_gain_db\":null,\"adapt_phase_deg\":null,\"adapt_coh\":null");
       }
       {
-        char num[8][G_ASCII_DTOSTR_BUF_SIZE];
+        char num[10][G_ASCII_DTOSTR_BUF_SIZE];
         const SkimPhaseSummary *u = &ph.sum;
-        const double v[8] = { u->meas_db, u->meas_a_db, u->meas_b_db, u->meas_ab_db, u->meas_lost,
-                              u->ref_b, u->corr, u->coherence };
-        for (guint k = 0; k < 8; k++) {
+        const double v[10] = { u->meas_db, u->meas_a_db, u->meas_b_db, u->meas_ab_db, u->meas_lost,
+                               u->ref_b, u->corr, u->coherence, u->meas_div_db, u->meas_canc_db };
+        for (guint k = 0; k < 10; k++) {
           if (isfinite(v[k])) { g_ascii_formatd(num[k], sizeof num[k], "%.3f", v[k]); }
           else { g_strlcpy(num[k], "null", sizeof num[k]); }
         }
         g_string_append_printf(o, ",\"sum\":{\"meas_db\":%s,\"meas_a_db\":%s,\"meas_b_db\":%s,"
                                "\"meas_ab_db\":%s,\"meas_lost\":%s,\"ref_b\":%s,\"corr\":%s,"
-                               "\"coherence\":%s,\"meas_n\":%u,\"guarded\":%u}",
+                               "\"coherence\":%s,\"meas_div_db\":%s,\"meas_canc_db\":%s,"
+                               "\"meas_n\":%u,\"meas_canc_n\":%u,\"guarded\":%u}",
                                num[0], num[1], num[2], num[3], num[4], num[5], num[6], num[7],
-                               u->meas_n, u->guarded);
+                               num[8], num[9], u->meas_n, u->meas_canc_n, u->guarded);
       }
       g_string_append_printf(o, ",\"preset\":\"%s\",\"live\":%s,\"watchdog\":%s",
                              skim_phase_mode_name((SkimPhaseMode)b->ph_conf_mode),
@@ -1573,10 +1576,22 @@ static char *web_phase_get(GHashTable *q, SkimHdWebWho who, guint *st, const cha
       if (ci.meas) {
         const double to500 = ph.enbw_hz > 0 ? 10.0 * log10(ph.enbw_hz / 500.0) : 0.0;
         g_string_append_printf(o, ",\"meas\":{\"a\":%.2f,\"b\":%.2f,\"y\":%.2f,\"gain_db\":%.2f,"
-                               "\"gain_a_db\":%.2f,\"ab_db\":%.2f}",
+                               "\"gain_a_db\":%.2f,\"ab_db\":%.2f",
                                ci.meas_snr_db[0] + to500, ci.meas_snr_db[1] + to500,
                                ci.meas_snr_db[2] + to500, ci.meas_gain_db, ci.meas_gain_a_db,
                                ci.meas_ab_db);
+        /* … taken apart: combining (at most bound_db, what independent
+         * noise allows), the noise both antennas hear alike that a null
+         * cancelled, the best one weight on these samples, the noise's
+         * |γ|² (combiner.h SkimCombinerSplit) */
+        const SkimCombinerSplit *sp = &ci.meas_split;
+        const double sv[5] = { sp->div_db, sp->canc_db, sp->bound_db, sp->best_db, sp->ncoh };
+        static const char *const sk[5] = { "div_db", "canc_db", "bound_db", "best_db", "ncoh" };
+        for (guint q = 0; q < 5; q++) {
+          if (isfinite(sv[q])) { g_string_append_printf(o, ",\"%s\":%.3f", sk[q], sv[q]); }
+          else { g_string_append_printf(o, ",\"%s\":null", sk[q]); }
+        }
+        g_string_append_c(o, '}');
       } else {
         g_string_append(o, ",\"meas\":null");
       }
@@ -2809,6 +2824,9 @@ static void dl_chan(GString *o, double hz, const SkimCombinerChanInfo *c) {
     dl_num(o, "meas_gain_db", c->meas_gain_db, "%.1f");
     dl_num(o, "meas_gain_a_db", c->meas_gain_a_db, "%.1f");
     dl_num(o, "meas_ab_db", c->meas_ab_db, "%.1f");
+    dl_num(o, "meas_canc_db", c->meas_split.canc_db, "%.1f");
+    dl_num(o, "meas_best_db", c->meas_split.best_db, "%.1f");
+    dl_num(o, "meas_ncoh", c->meas_split.ncoh, "%.3f");
   }
 }
 

@@ -575,6 +575,32 @@ here; what was done and why is in git.
   screenshot is from before (DX cluster and Statistics → Phasing retaken
   2026-12-13 from hra3 with headless Chromium + the puppeteer-core inside
   ~/Xilinx/2025.2/Vitis/ide/browser-app/lnx64/node_modules).
+- **Combining vs cancelling** (2026-12-13, Dan: "+15,7 dB … podle
+  vážených odborníků to není možné"; PHASING.md "Combining and
+  cancelling"): two antennas with independent noise give at most
+  (SNR_A + SNR_B) / max — +3 dB; more is noise both hear alike nulled.
+  `skim_combiner_split` takes every measured gain apart — `div_db` (≤
+  `bound_db`), `canc_db`, `ncoh` (the spaces' |γ|²), `best_db` (λ_max of
+  R_n⁻¹R_s, R_s made PSD): a channel's `meas` and a spot's keyed reading
+  over `best_db` + 1 dB (`MEAS_OVER_DB`) are no measurement (a 160 m spot
+  read +16.6 dB for a −9.0 transmission: both antennas' SNRs at
+  `MEAS_EPS`). The panel stripes Σ's cancelled part and writes it out,
+  status.json `meas_div_db`/`meas_canc_db`/`meas_canc_n`, /api/phase
+  `chan.meas` `div_db`…`ncoh`, the DX cluster's Φ dB tip (from Φ dB and
+  A↔B alone; dotted underline). A spot's output noise stays wᴴR_nw —
+  measured was tried, a little worse on the truth bench. Gate `phase`.
+  **A pulse teaches the noise nothing** (2026-12-14, Dan: "spoty na
+  160 m pořád hlásí kolem 0 dB tam, kde truth bench vidí −7 až −9 dB"):
+  the truth was right — a broadband pulse (0.5 s, 18 dB, every 8–20 s
+  on 160/80 m) lifted the group's coherence, Auto nulled it and the null
+  took K4PN 9 dB down; the text extractor's 8 s averaged that with MRC's
+  seconds. A tick whose quiet channels stand 6 dB over the group's noise
+  (`PULSE_REL`) no longer teaches the noise or its coherence, up to 3 s
+  (`PULSE_MAX_S`): short pairs mean +0.69 → +0.71, under −1 dB 5.7 →
+  4.9 %, 160 m under −0.5 dB 15 → 8 %; sunrise pairs unchanged. Holding a
+  keyed channel's new layer-1 weight until judged was tried: worse. The
+  truth bench's `wchg` (how far the weight moved over a transmission and
+  the 2 s before) splits the summary steady / moved / turned.
 - **The page for a newcomer** (2026-12-05, Dan: "očima uživatele, který o
   věci nic neví"). Status: the header says "receiving N bands" and the CPU
   as a share of the machine (status.json `cpus`); a visitor's one-sentence

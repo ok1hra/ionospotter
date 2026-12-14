@@ -923,7 +923,8 @@ const Wf = (() => {
     else if (wd) tip.push(`the watchdog: phasing measured ${sgn(wd.gain_db)} dB against the better antenna over 10 min of stations — `
       + `${name} runs on ${antAB(wd.ant === 'b' ? 1 : 0)} alone until ${until} UTC, then phased again`);
     else if (!one && ph.meas_db != null && ph.meas_n) tip.push(`measured on ${ph.meas_n} station${ph.meas_n > 1 ? 's' : ''} now (their own keying): `
-      + `${sgn(ph.meas_db)} dB over the better antenna — ${sgn(ph.meas_a_db)} over ${antIn(0)} alone, ${sgn(ph.meas_b_db)} over ${antIn(1)} alone`);
+      + `${sgn(ph.meas_db)} dB over the better antenna — ${sgn(ph.meas_a_db)} over ${antIn(0)} alone, ${sgn(ph.meas_b_db)} over ${antIn(1)} alone`
+      + cancNote(ph, true));
     else if (!one) tip.push('no station measured now (the CW stations a decoder holds)');
     if (!one && ph.ref_b != null) tip.push(`where no station is held, and for FT8 and the other digital modes, the band listens on `
       + (ph.ref_b >= 0.95 ? antIn(1) : ph.ref_b <= 0.05 ? antIn(0) : `${antIn(1)} in ${Math.round(ph.ref_b * 100)} % of it, ${antIn(0)} in the rest`)
@@ -955,6 +956,16 @@ const Wf = (() => {
   const MODES = [['auto', 'Auto', 'the most signal from both antennas, and a null only where a steady interferer sits — the setting to leave on'],
                  ['mrc', 'MRC', 'always the most signal, never a null'],
                  ['mvdr', 'MVDR', 'nulls what both antennas hear alike, everywhere — costs signal where the noise is diffuse']];
+  // the band's measured gain taken apart: combining alone gives at most
+  // +3 dB over the better antenna (independent noise); a station that got
+  // more had noise both antennas hear alike cancelled by a null
+  function cancNote(ph, plain) {
+    if (!(ph.meas_canc_n > 0) || ph.meas_canc_db == null) return '';
+    const n = ph.meas_canc_n, all = ph.meas_n;
+    const t = ` — combining ${sgn(ph.meas_div_db)} dB (never over +3), ${n === all ? 'every station' : `${n} of the ${all} stations`} also had noise both antennas hear alike cancelled`
+      + (ph.meas_canc_db >= 0.5 ? ` (median ${sgn(ph.meas_canc_db)} dB)` : '');
+    return plain ? t : esc(t);
+  }
   // the three bars: the tuned station's SNR (dB in 500 Hz, as the spots') on
   // antenna A, on antenna B and in the combination
   function barsUi(d) {
@@ -984,11 +995,39 @@ const Wf = (() => {
       + `<span class="pp-bar-t"><span class="pp-bar-f" style="width:${pct(v)}%;background:${col}"></span></span>`
       + `<span class="pp-bar-v">${sgn(v)} dB</span></div>`;
     const better = a >= b ? 0 : 1;
+    // the measured gain taken apart (combiner.h SkimCombinerSplit): what
+    // combining gives — never more than the sum of the two SNRs, +3 dB at
+    // most — and the noise both antennas hear alike that a null cancelled
+    // (the estimate's taken apart the same way, from its own A and B)
+    let sp = c.meas && c.meas.canc_db != null ? c.meas : null;
+    if (!sp && !c.meas) {
+      const bound = 10 * Math.log10(1 + Math.pow(10, -Math.abs(a - b) / 10));
+      sp = { bound_db: bound, div_db: Math.min(g, bound), canc_db: g - Math.min(g, bound), ncoh: null, best_db: null };
+    }
+    const canc = sp && sp.canc_db >= 0.5 ? sp.canc_db : 0;
+    const top = canc ? y - canc : y;
+    const sum = canc
+      ? `<div class="pp-bar"><span class="pp-bar-l" style="color:#ffd24a">Σ combined</span>`
+        + `<span class="pp-bar-t pp-bar-split"><span class="pp-bar-f" style="width:${pct(top)}%;background:#ffd24a"></span>`
+        + `<span class="pp-bar-c" style="left:${pct(top)}%;width:${(pct(y) - pct(top)).toFixed(1)}%" title="noise both antennas hear alike, cancelled"></span></span>`
+        + `<span class="pp-bar-v">${sgn(y)} dB</span></div>`
+      : row('Σ combined', y, '#ffd24a');
+    let parts = '';
+    if (sp) {
+      const bound = `two antennas with independent noise add their SNRs: at most ${sgn(sp.bound_db)} dB over the better one here`;
+      parts = canc
+        ? `<div class="pp-bars-g">= <b>${sgn(sp.div_db)}</b> combining (${esc(bound)}) + <b class="pp-canc">${sgn(canc)} cancelled</b>: `
+          + `noise both antennas hear alike${sp.ncoh != null ? ` (its coherence |γ|² ${sp.ncoh.toFixed(2)})` : ''}, nulled — a local noise source taken out, not the antennas' gain</div>`
+        : `<div class="pp-bars-g">all of it combining — ${esc(bound)}</div>`;
+      if (sp.best_db != null && g > sp.best_db + 1)
+        parts += `<div class="pp-bars-g warn">over what the best weight gives on these samples (${sgn(sp.best_db)} dB): the measurement is off here, not phasing</div>`;
+    }
     el.innerHTML = `<div class="pp-bars-h"><b>${esc(fk(c.hz))} kHz</b> <span class="mut">SNR in 500 Hz · ${esc(how)}${c.guard ? ' · held on one antenna: combining measured worse here' : ''}</span></div>`
       + row(`A · ${antShort(0)}`, a, inCol(0))
       + row(`B · ${antShort(1)}`, b, inCol(1))
-      + row('Σ combined', y, '#ffd24a')
-      + `<div class="pp-bars-g">combined: <b class="pp-g ${cls}">${sgn(g)} dB</b> over the better antenna here (${esc(antShort(better))})</div>`;
+      + sum
+      + `<div class="pp-bars-g">combined: <b class="pp-g ${cls}">${sgn(g)} dB</b> over the better antenna here (${esc(antShort(better))})</div>`
+      + parts;
   }
   function panelUi() {
     const p = $('#wf-phase-panel'), ph = phaseOf();
@@ -1009,7 +1048,7 @@ const Wf = (() => {
       else if (wd) parts.push(`<b class="warn">watchdog</b>: phasing measured ${sgn(wd.gain_db)} dB against the better antenna — on ${esc(antAB(wd.ant === 'b' ? 1 : 0))} alone until ${new Date(wd.until * 1000).toISOString().slice(11, 16)} UTC`);
       else if (one) parts.push(`${esc(antAB(mode === 'b' ? 1 : 0))} alone, not combined`);
       else if (ph.meas_db != null && ph.meas_n) parts.push(`<b>${esc(name)} now: ${sgn(phSm.v != null ? phSm.v : ph.meas_db)} dB</b> over the better antenna on ${ph.meas_n} station${ph.meas_n > 1 ? 's' : ''} `
-        + `(${sgn(ph.meas_a_db)} over ${esc(antShort(0))}, ${sgn(ph.meas_b_db)} over ${esc(antShort(1))})`);
+        + `(${sgn(ph.meas_a_db)} over ${esc(antShort(0))}, ${sgn(ph.meas_b_db)} over ${esc(antShort(1))})` + cancNote(ph));
       else parts.push(`${esc(name)}: no station measured now`);
       if (!one && !wd && ph.ref_b != null) parts.push(`no station held: listens on ${esc(ph.ref_b >= 0.5 ? antShort(1) : antShort(0))}`);
       if (!one && !wd && ph.corr > 0) parts.push(`a null in ${Math.round(ph.corr * 100)} % of the band`);

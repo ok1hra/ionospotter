@@ -342,11 +342,26 @@ const Dxc = (() => {
   // gave, which antenna heard the station better and by how much, whose signal
   // went out, what combined it, and the gain over antenna A alone (the band
   // unphased)
+  // a measured gain taken apart (combiner.h SkimCombinerSplit, from the
+  // spot's own numbers): combining gives at most (SNR_A + SNR_B) / the
+  // better's — +3 dB where both hear it alike, +0.8 dB where one is 7 dB
+  // worse; anything over that is noise both antennas hear alike, cancelled.
+  // null: nothing to take apart (an estimate, or within the bound)
+  function phaseCanc(s) {
+    if (!s.meas || s.phase == null || s.ab_db == null) return null;
+    const bound = 10 * Math.log10(1 + Math.pow(10, -Math.abs(s.ab_db) / 10));
+    const canc = s.phase - bound;
+    return canc >= 0.5 ? { bound, canc } : null;
+  }
   function phaseTip(s) {
     const A = antShort(0), B = antShort(1), g = s.phase, ga = s.phase_a, r = s.ab_db, a = s.share_a;
     const t = [g != null ? `the two antennas together gave this station ${sgn(g)} dB over the better one alone`
                            + (s.meas ? ' — measured on its own keying' : ' — the combiner\'s estimate (not measured on its keying)')
                          : 'no reading over the better antenna alone'];
+    const c = phaseCanc(s);
+    if (c) t.push(`of that at most ${sgn(c.bound)} dB is combining — two antennas with independent noise give no more `
+      + `than the sum of their SNRs; the other ${sgn(c.canc)} dB is noise both antennas hear alike, cancelled by a null `
+      + '(a local noise source taken out, not the antennas\' gain)');
     if (r != null) {
       t.push(Math.abs(r) < 0.5 ? `${A} and ${B} heard it alike`
         : `${r > 0 ? B : A} heard it ${Math.abs(r).toFixed(1)} dB better than ${r > 0 ? A : B}`);
@@ -397,7 +412,7 @@ const Dxc = (() => {
         const cls = v == null || Math.abs(v) < 0.5 ? 'z' : v > 0 ? 'up' : 'dn';
         // measured over the station's own keying, or only the combiner's
         // estimate (2026-12-09): an estimate is drawn fainter, slanted
-        return `<td class="c-phase ${cls}${v != null && !s.meas ? ' est' : ''}" title="${esc(phaseTip(s))}">${v == null ? '–' : sgn(Math.round(v * 10) / 10)}</td>`;
+        return `<td class="c-phase ${cls}${v != null && !s.meas ? ' est' : ''}${phaseCanc(s) ? ' canc' : ''}" title="${esc(phaseTip(s))}">${v == null ? '–' : sgn(Math.round(v * 10) / 10)}</td>`;
       }
       // A|B % (Dan, 2026-12-04): each antenna's part of the station in what
       // phasing sends on — "20|80" = a fifth from A, four fifths from B

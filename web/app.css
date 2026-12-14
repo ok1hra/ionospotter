@@ -456,6 +456,7 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 .dxc td.c-phase.up { color: var(--ok); font-weight: 700; }
 .dxc td.c-phase.dn { color: var(--bad); font-weight: 700; }
 .dxc td.c-phase.z { color: var(--mut); }
+.dxc td.c-phase.canc { text-decoration: underline dotted; text-underline-offset: 3px; }
 /* an estimate, not measured over the station's keying: fainter, slanted */
 .dxc td.c-phase.est, .dxc td.c-mix.est { font-style: italic; font-weight: 400; opacity: .7; }
 .dxc td.c-db .m { letter-spacing: -1px; margin-right: 4px; font-weight: 400; opacity: .9; }
@@ -1347,6 +1348,11 @@ td.rxl { white-space: nowrap; }
 .pp-bar-f { display: block; height: 100%; opacity: .85; }
 .pp-bar-v { font-variant-numeric: tabular-nums; white-space: nowrap; width: 64px; text-align: right; }
 .pp-bars-g { color: var(--mut); }
+.pp-bars-g.warn { color: var(--bad); }
+.pp-bar-split { position: relative; display: block; }
+.pp-bar-c { position: absolute; top: 0; height: 100%; opacity: .85;
+  background: repeating-linear-gradient(135deg, #ffd24a 0 3px, transparent 3px 6px); }
+.pp-canc { color: #ffd24a; }
 .pp-g.good { color: var(--ok); } .pp-g.bad { color: var(--bad); } .pp-g.flat { color: var(--mut); font-weight: 400; }
 .wf-phase-panel[hidden] { display: none; }
 .wf-phase-panel .pp-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
