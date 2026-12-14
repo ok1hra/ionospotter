@@ -875,7 +875,18 @@ static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const ch
                          "\n"
                          "apps_dir=/media/mmcblk0p1/apps\n"
                          "\n"
-                         "source $apps_dir/stop.sh\n"
+                         /* every app's stop.sh as the card's own apps/stop.sh runs them,
+                          * but never their `ip link del mvl0` (Pavel Demin's 122.88 one
+                          * has it): deleting the macvlan oopsed the board's kernel
+                          * (5.4.49-xilinx, NULL in neigh_sysctl_unregister, rtnl held —
+                          * every `ip` after it in state D, the agent never started; a
+                          * reinstall on rp-f08908, 2026-12-14). mvl0 is kept as it is. */
+                         "# the other programs stopped: every app's stop.sh, but never its\n"
+                         "# `ip link del mvl0` — deleting the macvlan can oops this kernel\n"
+                         "for s in $apps_dir/*/stop.sh; do\n"
+                         "  grep -v 'link del.*mvl0' $s | sh &\n"
+                         "done\n"
+                         "wait\n"
                          "# the agent gone (its DMA stopped) before the FPGA is loaded anew\n"
                          "[ -x $apps_dir/ionospotter_rp/stop.sh ] && $apps_dir/ionospotter_rp/stop.sh\n"
                          "\n",
@@ -927,8 +938,13 @@ static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const ch
   }
   if (bd->stock == SK_STOCK_P1_122 || (bd->slots >= 16 && which)) {
     g_string_append(o,
-                    "address=`awk -F : '$5=\"FF\"' OFS=: /sys/class/net/eth0/address`\n"
-                    "ip link add mvl0 link eth0 address $address type macvlan mode passthru\n"
+                    /* made once a boot: a second `ip link add` on top of the old one
+                     * hung in state D (2026-12-02), deleting it first oopsed (12-14) */
+                    "# mvl0, IP B: made once a boot, an existing one kept\n"
+                    "if ! ip link show mvl0 >/dev/null 2>&1; then\n"
+                    "  address=`awk -F : '$5=\"FF\"' OFS=: /sys/class/net/eth0/address`\n"
+                    "  ip link add mvl0 link eth0 address $address type macvlan mode passthru\n"
+                    "fi\n"
                     "echo 1 > /proc/sys/net/ipv4/conf/all/arp_filter\n"
                     "echo 2 > /proc/sys/net/ipv4/conf/all/rp_filter\n"
                     "\n");

@@ -176,6 +176,42 @@ static gboolean run_job(SkimHdRp *rp, SkimHdRpJob job, const SkimHdRpArgs *a) {
 
 static gboolean has(const char *hay, const char *needle) { return hay && strstr(hay, needle) != NULL; }
 
+/* The generated start.sh's stop and mvl0 parts run in a sandbox: a stand-in
+ * apps dir (Pavel Demin's stop.sh deletes mvl0) and an `ip` that logs; mvl0
+ * there or not. Returns the ip log. */
+static char *run_start_parts(const char *ss, gboolean mvl0_there) {
+  char *d = g_build_filename(T, "shrun", NULL);
+  char *script = g_strdup_printf(
+      "d=%s; rm -rf $d; mkdir -p $d/apps/sdr_receiver_hpsdr_122_88 $d/apps/ionospotter_rp $d/bin\n"
+      "printf '#! /bin/sh\\nkillall -q sdr-receiver-hpsdr\\nip link del mvl0\\n' > $d/apps/sdr_receiver_hpsdr_122_88/stop.sh\n"
+      "printf '#! /bin/sh\\nexit 0\\n' > $d/apps/ionospotter_rp/stop.sh\n"
+      "chmod 755 $d/apps/*/stop.sh\n"
+      "printf '#!/bin/sh\\necho \"ip $*\" >> %s/ip.log\\n"
+      "[ \"$1 $2\" = \"link show\" ] && { [ -f %s/mvl0 ] && exit 0 || exit 1; }\\nexit 0\\n' > $d/bin/ip\n"
+      "printf '#!/bin/sh\\nexit 0\\n' > $d/bin/killall\n"
+      "chmod 755 $d/bin/*\n"
+      "%s"
+      "cat > $d/start.sh\n"
+      "sed -n '/^for s in \\$apps_dir/,/^wait$/p' $d/start.sh > $d/stop-part\n"
+      "sed -n '/^if ! ip link show mvl0/,/^fi$/p' $d/start.sh > $d/mvl-part\n"
+      "[ -s $d/stop-part ] && [ -s $d/mvl-part ] || { echo 'parts missing' >> $d/ip.log; exit 0; }\n"
+      "PATH=$d/bin:$PATH apps_dir=$d/apps sh $d/stop-part\n"
+      "PATH=$d/bin:$PATH apps_dir=$d/apps sh $d/mvl-part 2>/dev/null\n",
+      d, d, d, mvl0_there ? "touch $d/mvl0\n" : "");
+  char *argv[] = { "sh", "-c", script, NULL };
+  GSubprocess *sp = g_subprocess_newv((const char *const *)argv, G_SUBPROCESS_FLAGS_STDIN_PIPE, NULL);
+  if (sp) {
+    g_subprocess_communicate_utf8(sp, ss, NULL, NULL, NULL, NULL);
+    g_object_unref(sp);
+  }
+  char *lp = g_build_filename(d, "ip.log", NULL), *log = NULL;
+  if (!g_file_get_contents(lp, &log, NULL, NULL)) { log = g_strdup(""); }
+  g_free(lp);
+  g_free(script);
+  g_free(d);
+  return log;
+}
+
 /* A raw Protocol 1 start from a socket of ours: the IP is then busy. */
 static int busy_stream(const char *ip, guint16 port) {
   int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -376,6 +412,18 @@ int main(int argc, char **argv) {
         has(ss, "ionospotter") && has(ss, "sel=0x00,0x02") && has(ss, "ionospotter-rp serve --bind $bind $fpga --sel $sel $wd") && has(ss, "bind=eth0,mvl0") &&
             has(ss, "ip link add mvl0") && has(ss, "$apps_dir/ionospotter_rp/stop.sh"));
   check("Pavel's start.sh kept as start.sh.pavel", bak && strcmp(bak, pavel_start) == 0);
+  check("start.sh no longer sources the card's apps/stop.sh", ss && !has(ss, "source $apps_dir/stop.sh"));
+  {
+    /* deleting mvl0 oopsed the board's kernel on a reinstall (2026-12-14):
+     * the stop scripts run without their `ip link del mvl0`, mvl0 made once */
+    char *il = run_start_parts(ss, TRUE);
+    check("a reinstall: the apps' stop.sh run, mvl0 never deleted, the existing one kept",
+          has(il, "ip link show mvl0") && !has(il, "link del") && !has(il, "link add") && !has(il, "parts missing"));
+    g_free(il);
+    il = run_start_parts(ss, FALSE);
+    check("at boot: mvl0 made", has(il, "ip link add mvl0 link eth0") && !has(il, "link del"));
+    g_free(il);
+  }
   g_free(ss);
   char *ak2 = get("media/mmcblk0p1/apps/ionospotter_rp/authorized_keys");
   check("the key kept on the card", ak2 && pub && has(ak2, pub));
