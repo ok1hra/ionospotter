@@ -140,7 +140,43 @@ static gboolean designator_ok(const char *s, gsize n) {
   return n < 3 || !letters || strncmp(s, "QRP", 3) == 0;
 }
 
+/* A six-character Maidenhead locator — JN36EQ: field A–R, square 0–9,
+ * subsquare A–X. JN36EQ is a Japanese call by its shape (JN3 + 6EQ), and a
+ * beacon sending "HB4FV/B JN36EQ" every ten minutes put it on the feed for a
+ * week, 30 m, "Japan" (hra3, 2026-12-06…14). Such a word is a call only
+ * where MASTER.SCP or the good calls name it (HB50SH, PC38EU). */
+static gboolean is_locator6(const char *s, gsize n) {
+  return n == 6 && s[0] >= 'A' && s[0] <= 'R' && s[1] >= 'A' && s[1] <= 'R' &&
+         is_digit(s[2]) && is_digit(s[3]) && s[4] >= 'A' && s[4] <= 'X' &&
+         s[5] >= 'A' && s[5] <= 'X';
+}
+
+static gboolean dict_has(const char *call);
+
+/* A side of the call that is a locator and no known call. */
+static gboolean locator_not_call(const char *s, gsize n) {
+  if (!is_locator6(s, n))
+    return FALSE;
+  char c[8];
+  memcpy(c, s, n);
+  c[n] = '\0';
+  return !dict_has(c);
+}
+
+static gboolean shape_valid(const char *s);
+
 gboolean skim_callsign_is_valid(const char *s) {
+  if (!shape_valid(s))
+    return FALSE;
+  const char *slash = strchr(s, '/');
+  if (!slash)
+    return !locator_not_call(s, strlen(s));
+  return !locator_not_call(s, (gsize)(slash - s)) &&
+         !locator_not_call(slash + 1, strlen(slash + 1));
+}
+
+/* The structural parse alone: the shapes real callsigns take. */
+static gboolean shape_valid(const char *s) {
   if (!s || !s[0])
     return FALSE;
   const char *slash = strchr(s, '/');
@@ -244,7 +280,7 @@ static void dict_parse(const char *data, gsize len, GHashTable *into,
     }
     for (char *c = line; *c; c++) { *c = g_ascii_toupper(*c); }
     z.calls++;
-    if (skim_callsign_is_valid(line)) { z.valid++; }
+    if (shape_valid(line)) { z.valid++; }   /* the file is the authority */
     if (into) { g_hash_table_add(into, g_strdup(line)); }
   }
   if (info) { *info = z; }

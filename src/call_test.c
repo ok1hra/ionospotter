@@ -81,6 +81,7 @@ int main(void) {
     "OK1BR/P/M",                 /* two designators                          */
     "F5TLF/P+", "HB9TVK/P+K",    /* designators read off glued text          */
     "SM7FBJ/PIN", "PHB/SM7FBJ",  /* three letters are only ever QRP          */
+    "JN36EQ", "JO60WA", "JN36EQ/P", /* a locator (HB4FV/B's beacon text)     */
   };
   int bad_ok = 0;
   for (guint i = 0; i < G_N_ELEMENTS(BAD); i++) {
@@ -90,7 +91,7 @@ int main(void) {
       printf("       accepted garbage: %s\n", BAD[i]);
     }
   }
-  check("rejects garbage and decode-error shapes (25/25)",
+  check("rejects garbage, decode-error shapes and locators (28/28)",
         bad_ok == (int)G_N_ELEMENTS(BAD));
 
   /* -- labelled corpus: realistic decoder lines ------------------------------ */
@@ -510,6 +511,15 @@ int main(void) {
     double boosted = skim_callsign_extract("HB9CV", got, sizeof(got));
     check("dictionary hit lifts a lone call over the threshold",
           boosted >= SKIM_CALLSIGN_SPOT_THRESHOLD && strcmp(got, "HB9CV") == 0);
+
+    /* A locator-shaped call is one only where the dictionary names it:
+     * HB50SH and PC38EU are in MASTER.SCP, JN36EQ is a beacon's locator. */
+    g_file_set_contents(dict, "HB9CV\nHB50SH\n", -1, NULL);
+    check("a locator-shaped call is valid only in the dictionary",
+          skim_callsign_dict_load(dict, &err) && skim_callsign_is_valid("HB50SH") &&
+          skim_callsign_is_valid("HB50SH/P") && !skim_callsign_is_valid("JN36EQ") &&
+          !skim_callsign_is_valid("PC38EU"));
+    g_clear_error(&err);
 
     /* The real file's head, byte for byte (CRLF, the "!!Order" directive,
      * the '#' block) — gh#7: the directive used to count as a call. */
