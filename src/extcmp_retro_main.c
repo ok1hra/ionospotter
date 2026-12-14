@@ -3,7 +3,7 @@
  * zpětné srovnání z datalogu").
  *
  *   ionospotter-extcmp-retro spots --x strict,v2,gated --scp FILE [--patterns patt3ch.lst]
- *                            [--config INI] SESSION > spots.tsv
+ *                            [--config INI] [--knob NAME=V]... [--p] SESSION > spots.tsv
  *   ionospotter-extcmp-retro judge --call CALL --out DIR SESSION=spots.tsv...
  *
  * spots: a session's CW v4 words (words-cw.wtap, a JSON line a word, every
@@ -72,13 +72,20 @@ static guint nx;
 static SkimHdConfig *filter_cfg;
 static guint64 n_spots[MAXX];
 
+static gboolean show_p;
+
 static void on_spot(const SkimCallevSpot *s, gpointer user) {
   const XRef *r = user;
   if (s->caller) { return; }
   if (filter_cfg && !skim_hd_config_call_pass(filter_cfg, s->call)) { return; }
   char t[G_ASCII_DTOSTR_BUF_SIZE], hz[G_ASCII_DTOSTR_BUF_SIZE];
-  printf("%s\t%d\t%s\t%s\t%s\t%s\n", g_ascii_formatd(t, sizeof t, "%.3f", s->t), r->k, xname[r->k], r->b->name,
+  printf("%s\t%d\t%s\t%s\t%s\t%s", g_ascii_formatd(t, sizeof t, "%.3f", s->t), r->k, xname[r->k], r->b->name,
          s->call, g_ascii_formatd(hz, sizeof hz, "%.1f", s->hz));
+  if (show_p) {                        /* --p: how sure (callev's p, pcal, reads) */
+    char a[G_ASCII_DTOSTR_BUF_SIZE], c[G_ASCII_DTOSTR_BUF_SIZE];
+    printf("\t%s\t%s\t%u", g_ascii_formatd(a, sizeof a, "%.4f", s->p), g_ascii_formatd(c, sizeof c, "%.4f", s->pcal), s->reads);
+  }
+  putchar('\n');
   n_spots[r->k]++;
 }
 
@@ -127,8 +134,12 @@ static void band_drain(Band *b, gboolean force, guint max_wait) {
 
 static int cmd_spots(int argc, char **argv) {
   const char *xs = "strict,v2,gated", *scp = NULL, *patt = NULL, *ini = NULL, *dir = NULL;
+  const char *knob[16];
+  guint nknob = 0;
   for (int i = 0; i < argc; i++) {
     if (strcmp(argv[i], "--x") == 0 && i + 1 < argc) { xs = argv[++i]; }
+    else if (strcmp(argv[i], "--p") == 0) { show_p = TRUE; }
+    else if (strcmp(argv[i], "--knob") == 0 && i + 1 < argc && nknob < G_N_ELEMENTS(knob)) { knob[nknob++] = argv[++i]; }
     else if (strcmp(argv[i], "--scp") == 0 && i + 1 < argc) { scp = argv[++i]; }
     else if (strcmp(argv[i], "--patterns") == 0 && i + 1 < argc) { patt = argv[++i]; }
     else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) { ini = argv[++i]; }
@@ -140,7 +151,7 @@ static int cmd_spots(int argc, char **argv) {
   SkimCallevPreset pre[MAXX];
   for (char **q = xv; *q; q++) {
     if (!skim_callev_preset_parse(*q, &pre[nx])) { g_printerr("extcmp-retro: no extractor %s\n", *q); return 2; }
-    xname[nx] = skim_callev_preset_name(pre[nx]);
+    xname[nx] = skim_callev_preset_tag(pre[nx]);
     nx++;
   }
   GError *err = NULL;
@@ -185,6 +196,11 @@ static int cmd_spots(int argc, char **argv) {
     for (guint k = 0; k < nx; k++) {
       b->ref[k] = (XRef){ b, (int)k };
       b->ev[k] = skim_callev_new(pre[k], on_spot, &b->ref[k]);
+      for (guint q = 0; q < nknob; q++) {   /* every named preset: a bench's what-if */
+        char **kv = g_strsplit(knob[q], "=", 2);
+        if (kv[0] && kv[1]) { skim_callev_set_knob(b->ev[k], kv[0], g_ascii_strtod(kv[1], NULL)); }
+        g_strfreev(kv);
+      }
     }
     g_ptr_array_add(bands, b);
     g_printerr("extcmp-retro: %s %s: %u words\n", dir, b->name, b->recs->len);
