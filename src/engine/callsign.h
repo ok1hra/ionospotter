@@ -22,7 +22,9 @@ G_BEGIN_DECLS
 #define SKIM_CALLSIGN_SPOT_THRESHOLD 0.70
 
 /* TRUE if s is a structurally valid amateur callsign with an allocated
- * prefix. Portable designators are understood (OK1BR/P, F/OK1BR, OK1BR/4). */
+ * prefix. Portable designators are understood (OK1BR/P, F/OK1BR, OK1BR/4).
+ * A six-character Maidenhead locator (JN36EQ) is a call only where the
+ * dictionary (MASTER.SCP + the good calls) names it. */
 gboolean skim_callsign_is_valid(const char *s);
 
 /* Optional known-call dictionary (MASTER.SCP style: one call per line, '#'
@@ -50,7 +52,7 @@ char    *skim_callsign_dict_release(void);
  * bytes (no terminator needed, NULs and endless lines are junk). */
 typedef struct {
   guint calls;                 /* lines carrying a call                      */
-  guint valid;                 /* of those, skim_callsign_is_valid()         */
+  guint valid;                 /* of those, of a callsign's shape           */
   guint junk;                  /* neither call, blank, '#' nor "!!" line     */
   char  release[32];           /* "2026.09.18", "" when the file names none  */
 } SkimCallsignDictInfo;
