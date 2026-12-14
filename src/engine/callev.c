@@ -101,6 +101,30 @@ typedef struct {
   int    qso;                          /* bits: QSO_* (0 = off)              */
   double q_lo, q_hi, q_win, tau_q;
   int    q_turns;
+  /* a portable call's piece (2026-12-14, Dan: "SV1/4L6MM" read as "SV1/"
+   * and "D6MM" went out as D6MM, Comoros): a call read next to a portable
+   * prefix ("SV1/", "F/" — slash_pre) or suffix ("/P", "/QRP", "/3" —
+   * slash_suf) in half its reads or more within caller_window is not spotted
+   * alone (a runner a portable caller calls, "UY7LA IK3/…", is read without
+   * the slash far more often) (0 = off) */
+  int    slash_hold;
+  /* a call the decoder cut in two words (2026-12-14, Dan: E6BB, D6MM; the
+   * datalog's busts against RBN: half of strict's were a call less its head
+   * or tail, the rest of it the word before or after — "U" "Y7RM", "DL4L"
+   * "AP", "SP1AE" "N"): two neighbouring tokens of a turn, each a piece of
+   * its own, whose concatenation is a valid call are read as it where the
+   * whole's shape is no rarer than the piece's (MASTER.SCP 3, else gated.c's
+   * patt3ch shape), the suffix after the last digit ≤ 3 letters, and not the
+   * call's own repetition ("YT7FT" "Y"). A whole MASTER.SCP does not know
+   * joins once it was read whole or joined alike before, within
+   * caller_window — noise's fragments seldom join alike twice: in CQWW's
+   * pileups a first join let F6BP take F6KOP's group and another call hold
+   * TM9R's frequency. Bits: 1 a piece to a call MASTER.SCP does not know,
+   * 2 also to a MASTER.SCP call when the whole is a common shape ("+"),
+   * 4 two non-calls ("HB9" "DCL": more busts than calls), 8 on a busy band
+   * too (else a quiet band's only, `qso`), 16 a new call at its first join
+   * too. CW presets 9 (EXTRACTOR.md "A call cut in two"; 0 = off) */
+  int    join_pieces;
   /* the mode: CW v4's words or DeepRTTY's */
   gboolean rtty;
   const double *pcal;                  /* the calibration's weights          */
@@ -186,6 +210,15 @@ const char *skim_callev_preset_name(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_NAME[p] : "balanced";
 }
 
+/* -0.1 / .1: a call cut in two joined, a portable call's piece held
+ * (join_pieces, slash_hold; 2026-12-14) — before it the bare names. A new
+ * change of what a preset spots takes the next number here. */
+static const char *const PRESET_TAG[SKIM_CALLEV_N_PRESETS] = { "fast-0.1", "balanced-0.1", "strict-0.1", "v2.1", "gated" };
+
+const char *skim_callev_preset_tag(SkimCallevPreset p) {
+  return p < SKIM_CALLEV_N_PRESETS ? PRESET_TAG[p] : PRESET_TAG[SKIM_CALLEV_BALANCED];
+}
+
 gboolean skim_callev_preset_parse(const char *s, SkimCallevPreset *out) {
   for (int i = 0; s && i < SKIM_CALLEV_N_PRESETS; i++) {
     if (g_ascii_strcasecmp(s, PRESET_NAME[i]) == 0) { *out = (SkimCallevPreset)i; return TRUE; }
@@ -214,6 +247,8 @@ static Knobs preset_knobs(SkimCallevPreset p) {
   k.q_win = 300.0;
   k.tau_q = 0.60;
   k.q_turns = 2;
+  k.slash_hold = 1;
+  k.join_pieces = 9;                   /* a piece to a call, on every band, a new call joined twice */
   switch (p) {
   case SKIM_CALLEV_FAST:   k.dom = 3; k.dom_ratio = 3.0; k.scp_tau = 0.85; break;   /* q13 */
   case SKIM_CALLEV_STRICT: k.dom = 3; k.dom_ratio = 3.0; k.scp_tau = 0.95; break;   /* q10 */
@@ -234,6 +269,8 @@ static Knobs preset_knobs_rtty(SkimCallevPreset p) {
   k.rtty = TRUE;
   k.pcal = PCAL_W_RTTY;
   k.cq_glue = 0;                       /* CW's off-contest changes: not RTTY's */
+  k.slash_hold = 0;                    /* RTTY prints "SV1/4L6MM" whole: not measured there */
+  k.join_pieces = 0;                   /* … and its words are its own: not measured either   */
   k.qso = 0;
   k.turn_gap = BASE.turn_gap;
   k.track_hz = 100.0;
@@ -1077,6 +1114,7 @@ typedef struct {
   double  cspotted;                    /* as a caller (callers on), −1 = never */
   gboolean superseded;
   int     torn;                        /* v2: turns it was followed by a call's other piece (torn_tail) */
+  GArray *slash;                       /* double: read next to a slash token (slash_hold) */
   int     handoff;                     /* v2 qsy: 1 its evidence came from another track, 2 … of a call spotted there */
   Group  *tgroup;                      /* its last l2 group (not owned)      */
 } CallInfo;
@@ -1101,6 +1139,7 @@ typedef struct {
   double     over_m_t;                 /* its last marker turn's end (−inf: none) */
   GHashTable *info;                    /* call → CallInfo                    */
   GPtrArray  *groups;                  /* Group*                             */
+  GHashTable *joins;                   /* join_pieces: a joined call → when first seen (double*) */
 } Track;
 
 struct _SkimCallev {
@@ -1132,6 +1171,7 @@ static void info_free(gpointer p) {
   g_array_unref(c->caller);
   g_array_unref(c->rtimes);
   g_array_unref(c->ment);
+  g_array_unref(c->slash);
   g_free(c);
 }
 
@@ -1148,6 +1188,7 @@ static void track_free(gpointer p) {
   if (t->prev.calls) { g_ptr_array_unref(t->prev.calls); }
   g_hash_table_unref(t->info);
   g_ptr_array_unref(t->groups);
+  g_hash_table_unref(t->joins);
   g_free(t);
 }
 
@@ -1159,6 +1200,7 @@ static Track *track_new(const Piece *w) {
   t->turn = g_array_new(FALSE, FALSE, sizeof(Piece));
   t->info = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, info_free);
   t->groups = g_ptr_array_new_with_free_func(group_free);
+  t->joins = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   return t;
 }
 
@@ -1170,6 +1212,7 @@ static CallInfo *info_of(Track *t, const char *call) {
     c->caller = g_array_new(FALSE, FALSE, sizeof(double));
     c->rtimes = g_array_new(FALSE, FALSE, sizeof(double));
     c->ment = g_array_new(FALSE, FALSE, sizeof(double));
+    c->slash = g_array_new(FALSE, FALSE, sizeof(double));
     c->first = NAN;
     c->voice_of = -1;
     c->spotted = -1;
@@ -1444,7 +1487,8 @@ static int grp_on = -1;              /* SKIM_CALLEV_GROUPS (stderr)       */
 static void why_at(SkimCallev *x, double f, double now, const char *call, const char *r, guint a, guint b) {
   if (why_on < 0) { why_on = g_getenv("SKIM_CALLEV_WHY") != NULL; }
   if (why_on) { fprintf(stderr, "why %.1f %s %s %u %u\n", now, call, r, a, b); }
-  if (x->reject && strcmp(r, "qtau") != 0 && strcmp(r, "qsy") != 0 && strcmp(r, "morse-fix") != 0) { x->reject(call, r, a, b, f, x->reject_user); }
+  if (x->reject && strcmp(r, "qtau") != 0 && strcmp(r, "qsy") != 0 && strcmp(r, "morse-fix") != 0 &&
+      strcmp(r, "join") != 0) { x->reject(call, r, a, b, f, x->reject_user); }
 }
 #define why(now, call, r, a, b) why_at(x, t->f, (now), (call), (r), (a), (b))
 
@@ -1501,6 +1545,51 @@ static double role_p(const Knobs *K, const double *f) {
   return 1.0 / (1.0 + exp(-z));
 }
 
+/* a token one of a call's pieces may be: 1–4 letters and digits, no word of
+ * the QSO (K, TU, R, DE, CQ, 5NN …) */
+static gboolean join_piece(const Token *t, gsize max) {
+  static const char *const NOT[] = { "K", "KN", "BK", "AR", "SK", "DE", "R", "RR", "TU", "TNX", "TKS",
+                                     "CQ", "QRZ", "TEST", "UR", "OP", "FB", "GL", "GM", "GA", "GE",
+                                     "73", "599", "5NN", "NN", "ES", "HW", "PSE", "AGN", "BT", "QSL", NULL };
+  const gsize n = strlen(t->tok);
+  if (!n || n > max || t->k == K_M || t->k == K_U || t->k == K_P || in_list(t->tok, NOT)) { return FALSE; }
+  for (const char *c = t->tok; *c; c++) { if (!g_ascii_isalnum(*c)) { return FALSE; } }
+  return TRUE;
+}
+
+/* how common a call is: MASTER.SCP 3, else its patt3ch shape (2 "+", 1
+ * listed, 0 none — without the list MASTER.SCP's calls are "+", any other
+ * listed: gated.c) */
+static int call_rank(const char *c) {
+  if (skim_callsign_dict_has(c)) { return 3; }
+  return skim_gated_shape(c);
+}
+
+/* a portable call's prefix read as a word of its own: "SV1/", "EA8/", "F/",
+ * "VP2E/" — 1–4 letters and digits, a digit or two letters in it (a lone
+ * letter only where the ITU gives one: B F G I K M N R W); never a lone "/"
+ * nor "A/" (v4 reads noise as either) */
+static gboolean slash_pre(const char *t) {
+  const gsize n = strlen(t);
+  if (n < 2 || n > 5 || t[n - 1] != '/') { return FALSE; }
+  guint dig = 0, let = 0;
+  for (gsize i = 0; i + 1 < n; i++) {
+    if (g_ascii_isdigit(t[i])) { dig++; }
+    else if (g_ascii_isupper(t[i])) { let++; }
+    else { return FALSE; }
+  }
+  if (!let) { return FALSE; }
+  return n == 2 ? strchr("BFGIKMNRW", t[0]) != NULL : dig > 0 || let >= 2;
+}
+
+/* … or its suffix: "/P", "/M", "/MM", "/AM", "/QRP", "/QRPP", "/A", "/B", "/<digit>" */
+static gboolean slash_suf(const char *t) {
+  static const char *const S[] = { "/P", "/M", "/MM", "/AM", "/QRP", "/QRPP", "/A", "/B", NULL };
+  if (t[0] != '/') { return FALSE; }
+  if (t[1] && g_ascii_isdigit(t[1]) && !t[2]) { return TRUE; }
+  return in_list(t, S);
+}
+
 static void close_turn(SkimCallev *x, Track *t) {
   if (!t->turn_v) { return; }
   const Knobs *K = &x->K;
@@ -1514,11 +1603,70 @@ static void close_turn(SkimCallev *x, Track *t) {
   const gboolean quiet = qf > 0.0;
   t->qf = qf;
   GArray *seq = g_array_new(FALSE, TRUE, sizeof(SeqEnt));
+  /* the turn's tokens, each with its piece; a call cut in two joined */
+  typedef struct { Token t; guint pi; int pj; Token u; } TT;   /* pj ≥ 0: joined with piece pj's u */
+  GArray *tts = g_array_new(FALSE, TRUE, sizeof(TT));
   for (guint i = 0; i < ws->len; i++) {
-    const Piece *p = &g_array_index(ws, Piece, i);
     Token tk[2];
-    const guint nt = tokens(p, tk, K->cq_glue && !K->rtty);
+    const guint nt = tokens(&g_array_index(ws, Piece, i), tk, K->cq_glue && !K->rtty);
     for (guint j = 0; j < nt; j++) {
+      TT e;
+      memset(&e, 0, sizeof e);
+      e.t = tk[j];
+      e.pi = i;
+      e.pj = -1;
+      g_array_append_val(tts, e);
+    }
+  }
+  if (K->join_pieces && (quiet || (K->join_pieces & 8))) {
+    for (guint i = 0; i + 1 < tts->len; i++) {
+      TT *a = &g_array_index(tts, TT, i), *b = &g_array_index(tts, TT, i + 1);
+      if (a->pi == b->pi) { continue; }  /* two pieces, not one word's own parts */
+      const gboolean ac = a->t.k == K_C, bc = b->t.k == K_C;
+      if (!join_piece(&a->t, ac ? SKIM_CALLEV_MAXCH : (bc ? 3 : 4)) ||
+          !join_piece(&b->t, bc ? SKIM_CALLEV_MAXCH : (ac ? 3 : 4)) || (ac && bc)) { continue; }
+      if (!ac && !bc && !(K->join_pieces & 4)) { continue; }   /* two non-calls: a pileup's noise joins too */
+      char j[SKIM_CALLEV_MAXCH + 1];
+      if (g_snprintf(j, sizeof j, "%s%s", a->t.tok, b->t.tok) >= (int)sizeof j || !skim_callsign_is_valid(j)) { continue; }
+      const char *part = ac ? a->t.tok : bc ? b->t.tok : NULL;
+      /* the call's next or last repetition, not its rest: "YT7FT" "Y", "T" "YT7FT" */
+      if (ac && g_str_has_prefix(a->t.tok, b->t.tok)) { continue; }
+      if (bc && g_str_has_suffix(b->t.tok, a->t.tok)) { continue; }
+      const int rj = call_rank(j), rp = part ? call_rank(part) : -1;
+      if (rj < 3) {                      /* a suffix of 4 letters and more: rare, a word glued on ("HA8LCA" "K") */
+        const char *d = NULL;
+        for (const char *q = j; *q; q++) { if (g_ascii_isdigit(*q)) { d = q; } }
+        if (!d || strlen(d + 1) > 3) { continue; }
+      }
+      gboolean ok = rj == 3 || (rp < 3 && rj >= rp);
+      if (!ok && (K->join_pieces & 2) && rp == 3 && rj == 2) { ok = TRUE; }
+      if (!ok) { continue; }
+      if (rj < 3 && !(K->join_pieces & 16)) {
+        /* a call nobody knows joins once it was met before: read whole or
+         * joined the same way (noise's fragments seldom join alike twice) */
+        const CallInfo *ji = g_hash_table_lookup(t->info, j);
+        const double *seen = g_hash_table_lookup(t->joins, j);
+        if (!(ji && count_within(ji->rtimes, now, K->caller_window) > 0) &&
+            !(seen && now - *seen <= K->caller_window)) {
+          if (!seen) { g_hash_table_insert(t->joins, g_strdup(j), g_memdup2(&now, sizeof now)); }
+          continue;
+        }
+      }
+      why(now, j, "join", a->pi, b->pi);   /* not a refusal: the reading */
+      a->u = b->t;
+      a->pj = (int)b->pi;
+      g_strlcpy(a->t.tok, j, sizeof a->t.tok);
+      g_strlcpy(a->t.raw, j, sizeof a->t.raw);
+      a->t.k = K_C;
+      g_array_remove_index(tts, i + 1);
+    }
+  }
+  for (guint ti = 0; ti < tts->len; ti++) {
+    const TT *tt = &g_array_index(tts, TT, ti);
+    const Piece *p = &g_array_index(ws, Piece, tt->pi);
+    const Token *tk = &tt->t;
+    {
+      const guint j = 0;
       SeqEnt e;
       memset(&e, 0, sizeof e);
       g_strlcpy(e.key, tk[j].tok, sizeof e.key);
@@ -1533,6 +1681,18 @@ static void close_turn(SkimCallev *x, Track *t) {
       if (e.k == K_C) {                  /* l2filter + fold: every call */
         guint n;                         /* no rows: an occurrence nothing fits */
         float *rows = span_rows(p->w->w, tk[j].a, tk[j].b, &n);
+        if (tt->pj >= 0) {               /* joined: the first piece's rows, then the second's */
+          const Piece *q = &g_array_index(ws, Piece, tt->pj);
+          guint n2;
+          float *r2 = span_rows(q->w->w, tt->u.a, tt->u.b, &n2);
+          const guint nc = p->w->w->nc;
+          if (r2 && q->w->w->nc == nc) {
+            rows = g_realloc(rows, sizeof(float) * (gsize)(n + n2) * nc);
+            memcpy(rows + (gsize)n * nc, r2, sizeof(float) * (gsize)n2 * nc);
+            n += n2;
+          }
+          g_free(r2);
+        }
         const char *fix = strcmp(tk[j].tok, tk[j].raw) != 0 ? tk[j].tok : "";
         /* v2: its characters' offset and level apart — two voices in one copy */
         const SkimCallevWord *cw = p->w->w;
@@ -1560,6 +1720,7 @@ static void close_turn(SkimCallev *x, Track *t) {
       g_array_append_val(seq, e);
     }
   }
+  g_array_unref(tts);
   char kinds[64];
   guint nk = 0;
   for (guint i = 0; i < seq->len && nk < sizeof kinds - 1; i++) { kinds[nk++] = g_array_index(seq, SeqEnt, i).k; }
@@ -1581,6 +1742,11 @@ static void close_turn(SkimCallev *x, Track *t) {
     c->reads++;
     if (isnan(c->first)) { c->first = t_end; }
     push_t(c->rtimes, t_end);
+    if (K->slash_hold) {               /* "SV1/ D6MM", "D6MM /P": a portable call's piece */
+      const char *pv = i > 0 ? g_array_index(seq, SeqEnt, i - 1).tok : "";
+      const char *nx = i + 1 < seq->len ? g_array_index(seq, SeqEnt, i + 1).tok : "";
+      if (slash_pre(pv) || slash_suf(nx)) { push_t(c->slash, t_end); }
+    }
     if (!first) { first = e->tok; }
   }
   /* RTTY: "TU DE <call> QRZ?", "CQ TEST DE <call>": the call after DE sends
@@ -2057,6 +2223,16 @@ static void close_turn(SkimCallev *x, Track *t) {
       }
       if (part) { why(now, call, "part", ki->reads, 0); continue; }
     }
+    if (K->slash_hold) {               /* a portable call's piece: never the call alone */
+      const CallInfo *si = g_hash_table_lookup(t->info, call);
+      const guint ns = count_within(ki->slash, now, K->caller_window) +
+                       (si && si != ki ? count_within(si->slash, now, K->caller_window) : 0);
+      const guint nr = count_within(ki->rtimes, now, K->caller_window) +
+                       (si && si != ki ? count_within(si->rtimes, now, K->caller_window) : 0);
+      /* in half its reads at least: a runner a portable caller calls ("UY7LA
+       * IK3/…") is read without the slash far more often */
+      if (ns > 0 && 2 * ns >= nr) { why(now, call, "slash", nr, ns); continue; }
+    }
     {                                  /* a look-alike read more on the track */
       CallInfo *ci = g_hash_table_lookup(t->info, call);
       const int mine = MAX(ci ? ci->reads : 0, 1);
@@ -2097,8 +2273,8 @@ static void track_prune(Track *t, double now) {
   g_hash_table_iter_init(&it, t->info);
   while (g_hash_table_iter_next(&it, NULL, &hv)) {
     CallInfo *c = hv;
-    GArray *a[4] = { c->own, c->caller, c->rtimes, c->ment };
-    for (int k = 0; k < 4; k++) {
+    GArray *a[5] = { c->own, c->caller, c->rtimes, c->ment, c->slash };
+    for (int k = 0; k < 5; k++) {
       guint d = 0;
       while (d < a[k]->len && now - g_array_index(a[k], double, d) > 900.0) { d++; }
       if (d) { g_array_remove_range(a[k], 0, d); }
@@ -2115,6 +2291,10 @@ static void track_prune(Track *t, double now) {
     } else {
       i++;
     }
+  }
+  g_hash_table_iter_init(&it, t->joins);
+  while (g_hash_table_iter_next(&it, NULL, &hv)) {
+    if (now - *(double *)hv > 900.0) { g_hash_table_iter_remove(&it); }
   }
   for (guint i = 0; i < t->voices->len; i++) {
     Voice *v = g_ptr_array_index(t->voices, i);
@@ -2168,7 +2348,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) D(occ_inc) D(occ_zero) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(slash_hold) I(join_pieces) D(occ_inc) D(occ_zero) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */

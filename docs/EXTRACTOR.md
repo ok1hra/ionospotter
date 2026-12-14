@@ -160,6 +160,71 @@ busy. The `callev` gate's fixtures were regenerated (20 m CQWW: two calls a turn
 Still missed there (40): v4 never read the call (EC1EE, HA3GU, T5ZZ…), calls read once or twice only, and a
 QSO's stations that never called CQ while we listened.
 
+## A call cut in two, a portable call's piece (2026-12-14, Dan)
+
+Two spots off a contest Dan saw on the page — E6BB (Niue) on 18 MHz at midnight, D6MM (Comoros) — were busts
+every extractor made: v4 read EA6BB as "E6BB" in three of four turns, and SV1/4L6MM as the two words "SV1/"
+and "D6MM". "Find an algorithm for the second — offline, as the Windows skimmers do; exotic one-character
+prefixes less likely, but with a statistical footing, and never throw the real ones away."
+
+The datalog of 12-08 … 12-14 (27 sessions, every band, contests and quiet hours) replayed through
+`ionospotter-extcmp-retro spots --p` and judged an episode (a call × band, spots < 20 min apart) at a time
+against the sessions' RBN telnet: **conf** = an RBN spotter has the call within 1 kHz, 30 min — unless
+the RBN's majority reads another call one or two edits away (≥ 3× its spotters, ≥ 3), then **bust**, as
+where only such a call is there; **held**, **unconf** as extcmp. (RBN alone is no referee for this:
+E6BB had 8 RBN spots — other skimmers bust alike — EA6BB 3280.)
+
+What strict's 533 busts were: a call less its head or tail 246 (171 tail, 75 head), a letter for a letter
+55, mixed 48 — and of the 246 cut ones 172 had the missing piece as the word **next to it** in the same
+turn (SP1AE "N", DL4L "AP", "U" Y7RM, "D" K5LN, "E" W3DI, HB9 "DCL", OK "0EN"): v4 put a word space into the
+call. The class a bust falls in (MASTER.SCP; patt3ch's shape: 2 "+", 1 listed, 0 none):
+
+| strict, before | SCP "+" | non-SCP "+" | non-SCP listed | non-SCP none |
+|---|---|---|---|---|
+| busts of the episodes | 1.9 % | 6.1 % | 30.8 % | 7.9 % |
+
+A prior against rare shapes does not pay on its own: held where non-SCP and listed or none, a one-character
+prefix — 49 busts for 55 confirmed calls lost; held where a longer call heard here before is more
+frequent — 51 for 21; CW Skimmer's 2 / 3 / 4 reads by shape on top of ours — 35 for 120. The word gap
+does not tell a cut call from a word space (the distributions overlap). E6BB itself (an inner letter lost,
+8 nats against EA6BB after four reads) needs knowing that EA6BB exists — nothing here does that.
+
+**What was done** (callev.c, CW presets; RTTY off — not measured):
+
+- `slash_hold`: a call read next to a portable prefix ("SV1/", "F/" — 1–4 characters, a digit or two
+  letters, a lone letter only where the ITU gives one) or suffix ("/P", "/QRP", "/3") in half its reads
+  or more within `caller_window` is not spotted alone. Half, because a runner a portable caller calls
+  ("UY7LA IK3/…") is read without the slash far more often — "any read" lost UY7LA's six episodes.
+- `join_pieces` (9): two neighbouring tokens, each a piece of its own, whose concatenation is a valid
+  call are read as that call where its shape is no rarer than the piece's, its suffix after the last
+  digit ≤ 3 letters ("HA8LCA" "K" is not HA8LCAK) and it is not the call's own repetition ("YT7FT" "Y"). A
+  call MASTER.SCP does not know joins only once it was read whole or joined alike before (within
+  `caller_window`) — the first version joined at once and, in CQWW's 20 m pileups, made calls of noise:
+  F6BP took F6KOP's group, another call held TM9R's frequency; both are back. Two non-calls ("HB9"
+  "DCL", bit 4) and a join refused where the whole is one edit from another call of the turn (BV4CT "D"
+  "V4CT" → DV4CT) were measured and left off: more busts than calls.
+
+| | datalog strict | datalog v2 | CQWW strict | CQWW v2 |
+|---|---|---|---|---|
+| confirmed episodes | 11542 → **11861** | 11529 → **11831** | 43706 → **43762** | 43665 → **43723** |
+| busts | 533 → **408** | 297 → **239** | 676 → **625** | 513 → **489** |
+| bust rate | 4.32 → **3.26 %** | 2.46 → **1.94 %** | 1.51 → **1.39 %** | 1.15 → **1.10 %** |
+| held | 178 → 177 | 182 → 183 | 451 → 446 | 317 → 317 |
+
+(CQWW = the 254 band-hours of `extract-full` replayed by `ionospotter-callev-replay` with the pinned
+MASTER.SCP, judged the same way against the contest's RBN telnet log.) A call × band confirmed in the
+datalog: strict 4827 → 4927, v2 4842 → 4924; lost there strict 5, v2 9 — N3TWX (IN3TWX), N3NJB (IN3NJB),
+LA9NE (LA9NEA), G0U, F4I, SP2H, W2R: pieces RBN "confirmed" because others bust alike; KY6AA was
+LZ/KY6AA; BV4CT on 17 m (one turn "BV4CT D V4CT": DV4CT took a read) the one real call. D6MM is not
+spotted; E6BB still is. The `callev` gate's 40 m fixture was regenerated (UA4ANV 7 min earlier); 20 m
+CQWW and golden byte for byte.
+
+The CW presets' spots are reported since as **fast-0.1, balanced-0.1, strict-0.1, v2.1** (Dan: "otherwise we
+will not know later what we compare with what") — status.json's `extractor` / `shadow`, analysis.db, extcmp.tsv
+and its page, the trace (`skim_callev_preset_tag`); the config keeps the bare names (`extractor=strict`),
+RTTY's presets theirs (unchanged), the Gated rule is `gated`. A next change of what a preset spots takes the
+next number there.
+
 ## How sure (p, pcal; 2026-12-09)
 
 Dan asked whether a decoder knows, as a number 0–100 %, how sure it is that a call is right. Here it does,

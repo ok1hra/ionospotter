@@ -1020,7 +1020,7 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
     }
     if (on && p->cw_engine == SKIM_CW_ENGINE_V4 && p->cfg.mode == SKIM_PIPELINE_MODE_CW) {
       p->ev = skim_callev_new(pre, ev_spot, p);
-      p->ev_name = skim_callev_preset_name(pre);
+      p->ev_name = skim_callev_preset_tag(pre);
       if (p->heard_cb) { skim_callev_set_callers(p->ev, TRUE); }
       p->ev_batch = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
       skim_decode_cw_v4_words(TRUE);
@@ -1034,8 +1034,8 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
         gboolean son = con[k];
         const char *se = g_getenv(envs[k]);
         if (se && *se) { son = skim_callev_preset_parse(se, &sp); }
-        if (son && sp != pre && !(k && p->ev2[0] && strcmp(p->ev2_name[0], skim_callev_preset_name(sp)) == 0)) {
-          shadow_open(p, k, skim_callev_new(sp, ev2_spot, &p->ev2_ref[k]), skim_callev_preset_name(sp));
+        if (son && sp != pre && !(k && p->ev2[0] && strcmp(p->ev2_name[0], skim_callev_preset_tag(sp)) == 0)) {
+          shadow_open(p, k, skim_callev_new(sp, ev2_spot, &p->ev2_ref[k]), skim_callev_preset_tag(sp));
         }
       }
     }
