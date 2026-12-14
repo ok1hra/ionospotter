@@ -73,6 +73,19 @@ recall = of the stations any extractor confirmed). The page
 held and bust in time, totals and bands; CW / RTTY while the RTTY shadow
 runs too. The rows are kept 90 days in `<state>/extcmp.tsv`.
 
+**Across a restart** (2026-12-14, Dan): an hour is judged 1 h 50 min after
+it begins (the hour, 20 min for its last episodes, 30 min for their RBN), and
+until then everything is in memory — before this, every restart in that
+window (an update, a save of the settings) lost the hour for good: five of
+hra3's 143 hours from 12-08 to 12-14. Now the comparison writes what it holds
+— the spots waiting, the episodes not done with, the RBN's last hour, the
+hour to close next, the link's start — to `<state>/extcmp-state.tsv` at
+every end and every 5 min (a crash), and a start within 10 min takes it back;
+the RBN link counts as unbroken when it is back within 2 min of the save (the
+seconds between have no RBN lines — a spot only they would have confirmed is
+unconfirmed). Older than 10 min = a first start (the hours between were not
+watched). Gate `extcmp`.
+
 Since 2026-12-13 (Dan) the shadows run by default — the extractor in use
 strict, shadow 1 v2, shadow 2 gated — so every station compares them from its
 first start. The page's range has Statistics' time bar under it (the whole

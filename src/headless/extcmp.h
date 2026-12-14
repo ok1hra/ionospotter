@@ -44,7 +44,9 @@ typedef struct _SkimHdExtcmp SkimHdExtcmp;
 
 /* dir: where extcmp.tsv lives; call: the RBN login ([feed] call; NULL/empty
  * = no RBN link: history only); rbn: "host:port" (NULL = the RBN's, or
- * SKIM_EXTCMP_RBN — the gate's stand-in). */
+ * SKIM_EXTCMP_RBN — the gate's stand-in). With a call it goes on from
+ * dir/extcmp-state.tsv when that is under 10 min old (written by _free and
+ * every 5 min by _tick): an hour open across a restart is still judged. */
 SkimHdExtcmp *skim_hd_extcmp_new(const char *dir, const char *call, const char *rbn);
 void          skim_hd_extcmp_free(SkimHdExtcmp *x);
 

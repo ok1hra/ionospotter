@@ -23,6 +23,9 @@
 #define RBN_KEEP_S 3700
 #define RBN_MAX    300000
 #define KEEP_DAYS  90
+#define SAVE_S     300            /* the state on disk: every 5 min and at the end */
+#define RESUME_S   600            /* … taken back by a start within 10 min        */
+#define RESUME_LINK_S 120         /* the RBN link one, if back within 2 min        */
 #define NMODES     2
 
 enum { F_CONF = 1, F_BUST = 2, F_HELD = 4 };
@@ -85,7 +88,12 @@ struct _SkimHdExtcmp {
   char      *roles[NMODES][3];
   GArray    *rows;                /* Row                                    */
   gint64     closed_to;           /* hours before this are summed           */
+  char      *state_path;          /* extcmp-state.tsv: a restart goes on    */
+  gint64     saved_at;
+  gint64     resume_since, resume_until;   /* the link before the restart    */
 };
+
+static guint8 xname_ix(SkimHdExtcmp *x, const char *name);
 
 /* ---- the RBN's telnet feed ------------------------------------------------------------- */
 
@@ -182,7 +190,11 @@ static gpointer rbn_thread(gpointer data) {
             const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
             quiet = g_get_monotonic_time();
             g_mutex_lock(&x->lock);
-            if (!x->link_since && !x->link_fixed) { x->link_since = now; }
+            if (!x->link_since && !x->link_fixed) {
+              /* back within RESUME_LINK_S of the run before: the same link */
+              x->link_since = x->resume_since && now <= x->resume_until ? x->resume_since : now;
+              x->resume_since = 0;
+            }
             g_mutex_unlock(&x->lock);
             skim_hd_extcmp_rbn(x, spotter, MODE[mode], call, khz, now);
           }
@@ -249,6 +261,149 @@ static void rows_load(SkimHdExtcmp *x, gint64 now) {
   if (dropped) { rows_write_all(x); }
 }
 
+/* ---- the state across a restart ------------------------------------------------------ */
+
+/* What only memory held — the spots waiting for their judgment, the episodes
+ * not done with, the RBN's last hour, the hour to close next and the link's
+ * start — in extcmp-state.tsv, so a restart (an update, a save of the
+ * settings) loses no hour: before, every hour still open when the process
+ * ended was never judged. A line a thing, tab-separated:
+ *   S saved_at closed_to link_since
+ *   X name                                   (an extractor; its index = order)
+ *   R t khz mode call spotter
+ *   E xi mode role first last hour flags njudged counted band call
+ *   P t khz episode                         (the episode's index = E order) */
+static GString *state_text(SkimHdExtcmp *x, gint64 now) {
+  GString *s = g_string_new("# extcmp state v1\n");
+  g_string_append_printf(s, "S\t%" G_GINT64_FORMAT "\t%" G_GINT64_FORMAT "\t%" G_GINT64_FORMAT "\n", now,
+                         x->closed_to, x->link_fixed ? 0 : x->link_since);
+  for (guint i = 0; i < x->xnames->len; i++) { g_string_append_printf(s, "X\t%s\n", (char *)x->xnames->pdata[i]); }
+  char kb[G_ASCII_DTOSTR_BUF_SIZE];
+  for (guint i = 0; i < x->rbn->len; i++) {
+    const Rbn *r = &g_array_index(x->rbn, Rbn, i);
+    g_string_append_printf(s, "R\t%" G_GINT64_FORMAT "\t%s\t%u\t%s\t%s\n", r->t,
+                           g_ascii_formatd(kb, sizeof kb, "%.2f", r->khz), r->mode, r->call, r->spotter);
+  }
+  GHashTable *ix = g_hash_table_new(NULL, NULL);
+  for (guint i = 0; i < x->eps->len; i++) {
+    const Ep *ep = x->eps->pdata[i];
+    g_hash_table_insert(ix, (gpointer)ep, GUINT_TO_POINTER(i));
+    g_string_append_printf(s, "E\t%u\t%u\t%d\t%" G_GINT64_FORMAT "\t%" G_GINT64_FORMAT "\t%" G_GINT64_FORMAT
+                           "\t%u\t%u\t%d\t%s\t%s\n", ep->xi, ep->mode, ep->role, ep->first, ep->last, ep->hour,
+                           ep->flags, ep->njudged, ep->counted ? 1 : 0, ep->band, ep->call);
+  }
+  for (GList *l = x->pend.head; l; l = l->next) {
+    const Pend *p = l->data;
+    g_string_append_printf(s, "P\t%" G_GINT64_FORMAT "\t%s\t%u\n", p->t,
+                           g_ascii_formatd(kb, sizeof kb, "%.4f", p->khz),
+                           GPOINTER_TO_UINT(g_hash_table_lookup(ix, p->ep)));
+  }
+  g_hash_table_unref(ix);
+  return s;
+}
+
+static void state_save(SkimHdExtcmp *x, gint64 now) {
+  if (!x->state_path) { return; }
+  g_mutex_lock(&x->lock);
+  GString *s = state_text(x, now);
+  x->saved_at = now;
+  g_mutex_unlock(&x->lock);
+  GError *e = NULL;
+  if (!g_file_set_contents(x->state_path, s->str, (gssize)s->len, &e)) {
+    g_warning("extractors' comparison: %s", e->message);
+    g_clear_error(&e);
+  }
+  g_string_free(s, TRUE);
+}
+
+static void state_load(SkimHdExtcmp *x, gint64 now) {
+  char *text = NULL;
+  if (!g_file_get_contents(x->state_path, &text, NULL, NULL)) { return; }
+  char **lines = g_strsplit(text, "\n", -1);
+  g_free(text);
+  gint64 saved = 0, closed = 0, link = 0;
+  GPtrArray *names = g_ptr_array_new();       /* the saved xi → this run's */
+  GPtrArray *eps = g_ptr_array_new();         /* the saved episodes, in order */
+  guint nr = 0, np = 0;
+  gboolean ok = FALSE;
+  for (char **l = lines; *l; l++) {
+    char **f = g_strsplit(*l, "\t", -1);
+    const guint n = g_strv_length(f);
+    if (n == 4 && strcmp(f[0], "S") == 0) {
+      saved = g_ascii_strtoll(f[1], NULL, 10);
+      closed = g_ascii_strtoll(f[2], NULL, 10);
+      link = g_ascii_strtoll(f[3], NULL, 10);
+      /* too old: the hours between were not watched — as a first start */
+      ok = saved >= now - RESUME_S && closed > 0;
+      if (!ok) {
+        g_strfreev(f);
+        break;
+      }
+    } else if (!ok) {
+      /* nothing before S */
+    } else if (n == 2 && strcmp(f[0], "X") == 0 && x->xnames->len <= 32) {
+      g_ptr_array_add(names, GUINT_TO_POINTER(xname_ix(x, f[1])));
+    } else if (n == 6 && strcmp(f[0], "R") == 0 && x->rbn->len < RBN_MAX) {
+      Rbn r = { .t = g_ascii_strtoll(f[1], NULL, 10), .khz = g_ascii_strtod(f[2], NULL),
+                .mode = (guint8)g_ascii_strtoull(f[3], NULL, 10) };
+      g_strlcpy(r.call, f[4], sizeof r.call);
+      g_strlcpy(r.spotter, f[5], sizeof r.spotter);
+      if (r.mode < NMODES) {
+        g_array_append_val(x->rbn, r);
+        nr++;
+      }
+    } else if (n == 12 && strcmp(f[0], "E") == 0) {
+      const guint xi = (guint)g_ascii_strtoull(f[1], NULL, 10), m = (guint)g_ascii_strtoull(f[2], NULL, 10);
+      if (xi >= names->len || m >= NMODES) {
+        g_ptr_array_add(eps, NULL);
+        g_strfreev(f);
+        continue;
+      }
+      Ep *ep = g_new0(Ep, 1);
+      ep->xi = (guint8)GPOINTER_TO_UINT(names->pdata[xi]);
+      ep->mode = (guint8)m;
+      ep->role = (gint8)g_ascii_strtoll(f[3], NULL, 10);
+      ep->first = g_ascii_strtoll(f[4], NULL, 10);
+      ep->last = g_ascii_strtoll(f[5], NULL, 10);
+      ep->hour = g_ascii_strtoll(f[6], NULL, 10);
+      ep->flags = (guint8)g_ascii_strtoull(f[7], NULL, 10);
+      ep->njudged = (guint)g_ascii_strtoull(f[8], NULL, 10);
+      ep->counted = g_ascii_strtoll(f[9], NULL, 10) != 0;
+      g_strlcpy(ep->band, f[10], sizeof ep->band);
+      g_strlcpy(ep->call, f[11], sizeof ep->call);
+      g_snprintf(ep->key, sizeof ep->key, "%u\t%d\t%s\t%s", ep->xi, ep->mode, ep->band, ep->call);
+      g_ptr_array_add(x->eps, ep);
+      g_ptr_array_add(eps, ep);
+      /* the key's episode now: the latest begun */
+      Ep *was = g_hash_table_lookup(x->cur, ep->key);
+      if (!was || was->first <= ep->first) { g_hash_table_replace(x->cur, ep->key, ep); }
+    } else if (n == 4 && strcmp(f[0], "P") == 0) {
+      const guint e = (guint)g_ascii_strtoull(f[3], NULL, 10);
+      Ep *ep = e < eps->len ? eps->pdata[e] : NULL;
+      if (ep) {
+        Pend *p = g_new(Pend, 1);
+        *p = (Pend){ g_ascii_strtoll(f[1], NULL, 10), g_ascii_strtod(f[2], NULL), ep };
+        ep->npend++;
+        g_queue_push_tail(&x->pend, p);
+        np++;
+      }
+    }
+    g_strfreev(f);
+  }
+  g_strfreev(lines);
+  if (ok) {
+    x->closed_to = closed;
+    if (link) {
+      x->resume_since = link;
+      x->resume_until = saved + RESUME_LINK_S;
+    }
+    g_message("extractors' comparison: went on from %" G_GINT64_FORMAT " s ago — %u spots waiting, "
+              "%u episodes, %u RBN spots", now - saved, np, eps->len, nr);
+  }
+  g_ptr_array_free(names, TRUE);
+  g_ptr_array_free(eps, TRUE);
+}
+
 /* ---- life ------------------------------------------------------------------------------ */
 
 SkimHdExtcmp *skim_hd_extcmp_new(const char *dir, const char *call, const char *rbn) {
@@ -279,6 +434,11 @@ SkimHdExtcmp *skim_hd_extcmp_new(const char *dir, const char *call, const char *
       g_free(x->host);
       x->host = colon ? g_strndup(rbn, (gsize)(colon - rbn)) : g_strdup(rbn);
       if (colon) { x->port = (guint16)g_ascii_strtoull(colon + 1, NULL, 10); }
+    }
+    /* a live one (its own link) goes on from the run before */
+    if (x->path) {
+      x->state_path = g_build_filename(dir, "extcmp-state.tsv", NULL);
+      state_load(x, now);
     }
     x->thread = g_thread_new("skim-extcmp", rbn_thread, x);
   }
@@ -311,6 +471,7 @@ void skim_hd_extcmp_free(SkimHdExtcmp *x) {
   if (!x) { return; }
   g_atomic_int_set(&x->stop, 1);
   if (x->thread) { g_thread_join(x->thread); }
+  state_save(x, g_get_real_time() / G_USEC_PER_SEC);   /* the next run goes on */
   g_queue_clear_full(&x->pend, g_free);
   g_array_unref(x->rbn);
   g_hash_table_unref(x->cur);
@@ -321,6 +482,7 @@ void skim_hd_extcmp_free(SkimHdExtcmp *x) {
     for (int k = 0; k < 3; k++) { g_free(x->roles[m][k]); }
   }
   g_free(x->path);
+  g_free(x->state_path);
   g_free(x->call);
   g_free(x->host);
   g_mutex_clear(&x->lock);
@@ -569,8 +731,10 @@ void skim_hd_extcmp_tick(SkimHdExtcmp *x, gint64 now) {
       fclose(f);
     }
   }
+  const gboolean save = x->state_path && now - x->saved_at >= SAVE_S;
   g_mutex_unlock(&x->lock);
   g_string_free(out, TRUE);
+  if (save) { state_save(x, now); }     /* a crash loses at most SAVE_S */
 }
 
 /* ---- the page's data ------------------------------------------------------------------- */
