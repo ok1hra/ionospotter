@@ -190,7 +190,15 @@ here; what was done and why is in git.
   and a non-SCP call needs P down to 0.60 (three clean reads, not four) in
   two turns or named by its partner — the recording 70.7 → 79.9 (W 74.1),
   held 5.1, bust 1.3; CQWW unchanged (EXTRACTOR.md "A quiet band");
-  `SKIM_CALLEV_WHY=1` says why a call was not spotted. hra2 runs
+  `SKIM_CALLEV_WHY=1` says why a call was not spotted. A call cut in two and a
+  portable call's piece (2026-12-14, Dan: E6BB, D6MM; CW presets, Knobs
+  `join_pieces` 9, `slash_hold`): two neighbouring tokens whose
+  concatenation is a valid call no rarer by patt3ch's shape are read as it
+  (a non-SCP whole only once read or joined alike before — CQWW's noise
+  joined otherwise), a call read beside "SV1/" or "/P" in half its reads is
+  not spotted alone; datalog strict busts 4.32 → 3.26 %, v2 2.46 → 1.94 %,
+  CQWW 1.51 → 1.39 / 1.15 → 1.10 %, more confirmed (EXTRACTOR.md "A call
+  cut in two"). hra2 runs
   `extractor=current` since 2026-12-03 until a build with this (which reads
   it as balanced). Its spot
   SNR is the word window's SNR in 500 Hz (`wsnr`, as the text path) since
