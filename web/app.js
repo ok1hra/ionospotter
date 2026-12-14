@@ -3085,7 +3085,7 @@ const rpSplit = () => !skrsOn() && $('[name="rp.mode"]').value === 'extended';
 // SKRS (the skimmer's own bitstream): no IPs — slots, each band its own rate
 // ---- the board (docs/BOARDS.md): Receiver → Board ([rp] board), else the one found ----
 // /api/config's boards: {key, name, zynq, adc_hz, adc_bits, f_max, stock
-// none|p1-122|p1-125, stock_rate_max, slots, fast, bit, bit_fast, fs_dbm,
+// none|p1-122|p1-125, stock_rate_max, slots, fast, fast_slots, bit, bit_fast, fs_dbm,
 // inputs, stock_name}
 const boardTab = () => (cfg.data && cfg.data.boards) || [];
 const boardByKey = (k) => (k && boardTab().find((b) => b.key === k)) || null;
@@ -3105,9 +3105,10 @@ const stockName = (b = boardNow()) => (!b || b.key === '122-16' ? 'Pavel Demin\'
 // a board's name inside a sentence (the TRX-duo without its "(Red Pitaya-compatible)")
 const boardShort = (b) => (b ? b.name.replace(/ \(Red Pitaya-compatible\)$/, '') : 'board');
 const stockRateMax = () => { const b = boardNow(); return b ? b.stock_rate_max : 384000; };
-// the bitstream's slots: the board's (24 not known), or 16 on the fast variant (+ 4 fast receivers, docs/FASTRX.md)
+// the bitstream's slots: the board's (24 not known), or its fast variant's beside the 4 fast
+// receivers (16 on a Zynq-7020, 4 on a Zynq-7010 — docs/FASTRX.md, BOARDS.md)
 const fastOn = () => rpOn() && ($('[name="rp.stream"]') || {}).value === 'skrs-fast';
-const slotsMax = () => (fastOn() ? 16 : (boardNow() || { slots: 24 }).slots);
+const slotsMax = () => (fastOn() ? ((boardNow() || {}).fast_slots ?? 16) : (boardNow() || { slots: 24 }).slots);
 const skrsOn = () => rpOn() && /^skrs(-fast)?$/.test(($('[name="rp.stream"]') || {}).value || '');
 const bandOwnRate = (b) => (skrsOn() && b.rate) || bandRate();
 const ipRate = (ip) => (ip === 'b' && Number($('[name="rp.b_rate"]').value)) || bandRate();
@@ -5427,7 +5428,7 @@ function boardSvg(list) {
          `<text class="who ${cls}" x="${right + 108}" y="${gy - 3}">${who}</text><text class="mut" x="${right + 108}" y="${gy + 13}">${n} of ${slotsMax()} slots</text>`;
     H = Math.max(y0 + rows * (ch + 20) + 22, y0 + ch / 2 + 70 + 44);
     const bd = boardNow();
-    g += `<text class="mut legend" x="${gx}" y="${H - 6}">IonoSpotter's own bitstream${bd ? ` on the ${svgEsc(boardShort(bd))}` : ''} · ${fastOn() ? '16 slots + 4 fast receivers' : `${slotsMax()} slots`}, each its own antenna, frequency and rate · one stream</text>`;
+    g += `<text class="mut legend" x="${gx}" y="${H - 6}">IonoSpotter's own bitstream${bd ? ` on the ${svgEsc(boardShort(bd))}` : ''} · ${fastOn() ? `${slotsMax()} slots + ${(bd && bd.fast) || 4} fast receivers` : `${slotsMax()} slots`}, each its own antenna, frequency and rate · one stream</text>`;
   } else {
     // Read left to right (Dan, 2026-11-30: without the context the dashed
     // line into an empty row of cells meant nothing): the antennas, the
@@ -5606,12 +5607,12 @@ function boardUi() {
     note.textContent = !bd ? 'Not known yet: Connect (step 1) finds it — by its Zynq and its EEPROM.'
       : `${bd.adc_bits}-bit ADC at ${bd.adc_hz / 1e6} MHz, up to ${(bd.f_max / 1e6).toFixed(2)} MHz` +
         ` · its own receiver: ${bd.stock === 'none' ? 'none' : `${stockName(bd)}, up to ${bd.stock_rate_max / 1000} kHz`}` +
-        ` · IonoSpotter's own bitstream: ${bd.slots} slots${bd.fast ? ` (or 16 + ${bd.fast} fast receivers)` : ''}` +
+        ` · IonoSpotter's own bitstream: ${bd.slots} slots${bd.fast ? (bd.fast_slots ? ` (or ${bd.fast_slots} + ${bd.fast} fast receivers)` : ` (or ${bd.fast} fast receivers alone)`) : ''}` +
         (bd.zynq === 10 ? ' — a Zynq-7010: no Fast RX' : '');
   }
   const opt = (n, v) => $(`[name="${n}"] option[value="${v}"]`);
   const keepText = (o) => { if (o && !o.dataset.orig) o.dataset.orig = o.textContent; return o; };
-  const p1 = keepText(opt('rp.stream', 'p1')), sk = keepText(opt('rp.stream', 'skrs')), fs = opt('rp.stream', 'skrs-fast');
+  const p1 = keepText(opt('rp.stream', 'p1')), sk = keepText(opt('rp.stream', 'skrs')), fs = keepText(opt('rp.stream', 'skrs-fast'));
   const cur = ($('[name="rp.stream"]') || {}).value;
   if (p1) {
     p1.textContent = !bd || bd.key === '122-16' ? p1.dataset.orig
@@ -5619,7 +5620,12 @@ function boardUi() {
     p1.disabled = !!bd && bd.stock === 'none' && cur !== 'p1';
   }
   if (sk) sk.textContent = !bd ? sk.dataset.orig : `IonoSpotter's own bitstream — ${bd.slots} slots, each band its own antenna and rate`;
-  if (fs) fs.hidden = fs.disabled = !!bd && !bd.bit_fast && cur !== 'skrs-fast';
+  if (fs) {
+    fs.hidden = fs.disabled = !!bd && !bd.bit_fast && cur !== 'skrs-fast';
+    if (bd && bd.bit_fast) fs.textContent = bd.fast_slots ? `IonoSpotter's own bitstream with the fast receivers — ${bd.fast_slots} slots + ${bd.fast} Fast RX`
+      : `IonoSpotter's own bitstream with the fast receivers alone — ${bd.fast} Fast RX, no band decoded`;
+    else if (!bd) fs.textContent = fs.dataset.orig;
+  }
   // the 384 kHz rate: not on a 125-MHz board's own receiver (it ignores the code: 192 stays)
   const top = rpOn() && !skrsOn() ? stockRateMax() : 384000;
   for (const n of ['radio.rate', 'rp.b_rate']) {
@@ -5645,7 +5651,7 @@ function boardUi() {
       'exactly this build\'s agent and bitstream. <i>Uninstall</i> puts the board\'s own start back. A board that asks to be ' +
       'switched off and on first (the TRX-duo image\'s /tmp/needs-reboot) is never restarted from here: switch it off and on by hand.';
   const fc = $('#fastrx-card');
-  if (fc) fc.hidden = !!bd && !bd.bit_fast;              // Fast RX: the 122.88-16's fast variant only
+  if (fc) fc.hidden = !!bd && !bd.bit_fast;              // Fast RX: a board with a fast variant only
 }
 // ---- the four steps and Install (Dan, 2026-12-08: "nemá tápat, má se to stát samo") ----
 // Each step says where it stands; Install runs them in order (rpGo), each
@@ -6561,7 +6567,7 @@ function inlineWarn() {
   if (rpOn() && bd) {
     const on = readBands().filter((x) => x.on), rateB = Number(val('rp.b_rate')) || bandRate();
     if (skrsOn()) {
-      if (fastOn() && !bd.bit_fast) mis = `IonoSpotter's bitstream has no fast variant for the ${boardShort(bd)} (Fast RX is the 122.88-16's) — Stream: IonoSpotter's own bitstream`;
+      if (fastOn() && !bd.bit_fast) mis = `IonoSpotter's bitstream has no fast variant for the ${boardShort(bd)} — Stream: IonoSpotter's own bitstream`;
     } else if (bd.stock === 'none') {
       mis = `the ${boardShort(bd)} has no receiver of its own — Stream: IonoSpotter's own bitstream`;
     } else if (!twoIps() && (rpSplit() || on.some((x) => x.ip === 'b' || x.ip === 'ab'))) {

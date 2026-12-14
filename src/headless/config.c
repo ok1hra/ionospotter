@@ -13,12 +13,12 @@
 #include <stdio.h>
 #include <string.h>
 
-/* A board's slots for the bands: its bitstream's (the fast variant's 16
- * on the 122-16; none where it has no fast variant); no board named =
- * the most any board's has. */
+/* A board's slots for the bands: its bitstream's (the fast variant's
+ * beside its 4 fast receivers: 16 on a Zynq-7020, 4 on a Zynq-7010; none
+ * where it has no fast variant); no board named = the most any board's has. */
 static guint board_slots(const SkimHdConfig *h, const SkBoard *b) {
   if (!b) { return h->rp_fast ? SKIM_HD_SLOTS_FAST : SKIM_HD_SLOTS; }
-  if (h->rp_fast) { return b->bit_fast ? SKIM_HD_SLOTS_FAST : 0; }
+  if (h->rp_fast) { return b->bit_fast ? (guint)b->fast_slots : 0; }
   return (guint)b->slots;
 }
 
@@ -35,7 +35,7 @@ char *skim_hd_config_board_misfit(const SkimHdConfig *h, const char *key) {
   if (h->rp_skrs) {
     if (h->rp_fast && !b->bit_fast) {
       return g_strdup_printf("[rp] stream=skrs-fast: IonoSpotter's bitstream has no fast variant for "
-                             "the %s (Fast RX is the 122-16's)", b->name);
+                             "the %s", b->name);
     }
     const guint slots = board_slots(h, b);
     if (h->nslots > slots) {
@@ -1031,7 +1031,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       h->rp_board = bd;
       if (h->rp_fast && !sb->bit_fast) {
         return bad(error, path, "[rp] stream=skrs-fast: IonoSpotter's bitstream has no fast variant "
-                   "for the %s (Fast RX is the 122-16's) — stream=skrs", sb->name);
+                   "for the %s — stream=skrs", sb->name);
       }
     } else {
       g_free(bd);
@@ -2482,11 +2482,14 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     h->pskr_more = nocall ? 0 : r[SKIM_HD_TO_PSKR] & (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_WSPR);
     h->wspr_upload = !nocall && (r[SKIM_HD_TO_WSPRNET] & SKIM_HD_R_WSPR);
   }
-  /* a worker learns its bands from its hub: none of its own is fine */
-  if (ok && h->nlisted == 0 && h->source != SKIM_HD_SOURCE_HUB) {
+  /* a worker learns its bands from its hub: none of its own is fine; and
+   * the fast variant can run its fast receivers alone (on a Zynq-7010 it
+   * has no band slot beside them — docs/BOARDS.md "Fast RX alone") */
+  const gboolean fast_alone = h->source == SKIM_HD_SOURCE_HPSDR_P1 && h->rp_skrs && h->rp_fast;
+  if (ok && h->nlisted == 0 && h->source != SKIM_HD_SOURCE_HUB && !fast_alone) {
     ok = bad(error, path, "no [bands] entries");
   }
-  if (ok && h->nlisted && h->nb == 0) { ok = bad(error, path, "every band is off"); }
+  if (ok && h->nlisted && h->nb == 0 && !fast_alone) { ok = bad(error, path, "every band is off"); }
   for (guint i = 0; ok && i < h->nb; i++) {
     for (guint k = 0; ok && k < i; k++) {
       /* @auto: any helper — the hub gives one helper bands of one rate */

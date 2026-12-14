@@ -43,6 +43,8 @@ typedef struct {
                                 name an image can give it, ':' between        */
   int         slots;         /* IonoSpotter's bitstream: band slots           */
   int         fast;          /* … its fast variant's receivers (0 = none)     */
+  int         fast_slots;    /* … and the band slots beside them (0 on a
+                                Zynq-7010: its fast receivers alone)          */
   const char *bit;           /* its file (fpga/bin, the card's apps dir)      */
   const char *bit_fast;      /* the fast variant's (NULL = none)              */
   double      fs_dbm;        /* full scale at the input, dBm into 50 Ω: the
@@ -54,19 +56,19 @@ typedef struct {
  * "Levels"); the 125-14's is 1 V at LV into a 50-Ω termination; the
  * TRX-duo's the seller's −2 dBm. Each to be checked with a generator. */
 static const SkBoard sk_boards[SK_BOARD_N] = {
-  { SK_BOARD_UNKNOWN, "", "unknown board", 0, 0, 0, SK_STOCK_NONE, 0, "", 0, 0, NULL, NULL, 10.0 },
+  { SK_BOARD_UNKNOWN, "", "unknown board", 0, 0, 0, SK_STOCK_NONE, 0, "", 0, 0, 0, NULL, NULL, 10.0 },
   { SK_BOARD_122_16, "122-16", "STEMlab 122.88-16 SDR", 20, 122880000u, 16, SK_STOCK_P1_122, 384000u,
-    "sdr_receiver_hpsdr_122_88:sdr_receiver_hpsdr_122M88", 24, 4,
+    "sdr_receiver_hpsdr_122_88:sdr_receiver_hpsdr_122M88", 24, 4, 16,
     "ionospotter_rp_122_88.bit", "ionospotter_rp_122_88_fast.bit", 10.0 },
   { SK_BOARD_125_14, "125-14", "STEMlab 125-14", 10, 125000000u, 14, SK_STOCK_P1_125, 192000u,
-    "sdr_receiver_hpsdr:sdr_receiver_hpsdr_125M", 8, 0,
-    "ionospotter_rp_125_14.bit", NULL, 10.0 },
+    "sdr_receiver_hpsdr:sdr_receiver_hpsdr_125M", 8, 4, 0,
+    "ionospotter_rp_125_14.bit", "ionospotter_rp_125_14_fast.bit", 10.0 },
   { SK_BOARD_125_14_Z20, "125-14-z20", "STEMlab 125-14 Z7020", 20, 125000000u, 14, SK_STOCK_NONE, 0,
-    "", 24, 0,
-    "ionospotter_rp_125_14_z20.bit", NULL, 10.0 },
+    "", 24, 4, 16,
+    "ionospotter_rp_125_14_z20.bit", "ionospotter_rp_125_14_z20_fast.bit", 10.0 },
   { SK_BOARD_TRX_DUO, "trx-duo", "TRX-duo (Red Pitaya-compatible)", 10, 125000000u, 16, SK_STOCK_P1_125, 192000u,
-    "sdr_receiver_hpsdr_trx_duo:sdr_receiver_hpsdr_125M:sdr_receiver_hpsdr", 8, 0,
-    "ionospotter_rp_trx_duo.bit", NULL, -2.0 },
+    "sdr_receiver_hpsdr_trx_duo:sdr_receiver_hpsdr_125M:sdr_receiver_hpsdr", 8, 4, 0,
+    "ionospotter_rp_trx_duo.bit", "ionospotter_rp_trx_duo_fast.bit", -2.0 },
 };
 
 static inline const SkBoard *sk_board(int id) {

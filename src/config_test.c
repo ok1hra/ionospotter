@@ -1302,8 +1302,18 @@ int main(void) {
     }
     g_clear_error(&e);
 
+    /* the Zynq-7010's fast variant: its fast receivers alone, no band slot (BOARDS.md) */
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs-fast\nboard=125-14\n[bands]\n", &e);
+    check("skrs-fast on a 125-14: no band at all is fine (Fast RX alone)", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
     ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs-fast\nboard=125-14\n[bands]\n20m=14045500\n", &e);
-    check("skrs-fast on a 125-14 refused: no fast variant", !ok && e && strstr(e->message, "no fast variant"));
+    check("… a band refused: no slot beside the fast receivers", !ok && e && strstr(e->message, "has 0"));
+    if (!ok && e && !strstr(e->message, "has 0")) { printf("     %s\n", e->message); }
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs\nboard=125-14\n[bands]\n", &e);
+    check("… no band without the fast variant: still an error", !ok && e && strstr(e->message, "no [bands]"));
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
 

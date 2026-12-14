@@ -79,7 +79,7 @@ S=$R/usr/share/ionospotter
    $(od -An -tx1 -j18 -N1 "$S/ionospotter-rp-armhf" 2>/dev/null | tr -d ' ') == 28 ]]
 check "the Red Pitaya agent inside (ARM ELF)" $?
 miss=
-for b in 122_88 122_88_fast 125_14 125_14_z20 trx_duo; do
+for b in 122_88 122_88_fast 125_14 125_14_fast 125_14_z20 125_14_z20_fast trx_duo trx_duo_fast; do
   [[ $(stat -c %s "$S/ionospotter_rp_$b.bit" 2>/dev/null || echo 0) -gt 1000000 ]] || miss+=" $b"
 done
 [[ -z $miss ]]; check "a bitstream for every board inside${miss:+ — missing:$miss}" $?

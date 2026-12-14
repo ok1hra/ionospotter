@@ -221,7 +221,10 @@ ionospotter_rp_bit = configure_file(input : 'fpga/bin/ionospotter_rp_122_88.bit'
 ionospotter_rp_bit_fast = configure_file(input : 'fpga/bin/ionospotter_rp_122_88_fast.bit',
   output : 'ionospotter_rp_122_88_fast.bit', copy : true)
 # … and the other boards' (rp/agent/boards.h, docs/BOARDS.md)
-foreach b : ['ionospotter_rp_125_14', 'ionospotter_rp_125_14_z20', 'ionospotter_rp_trx_duo']
+# (their fast variants: 16 slots + 4 fast receivers on the Z7020, the 4 fast
+# receivers alone on the Zynq-7010s — docs/FASTRX.md)
+foreach b : ['ionospotter_rp_125_14', 'ionospotter_rp_125_14_z20', 'ionospotter_rp_trx_duo',
+             'ionospotter_rp_125_14_fast', 'ionospotter_rp_125_14_z20_fast', 'ionospotter_rp_trx_duo_fast']
   configure_file(input : 'fpga/bin/' + b + '.bit', output : b + '.bit', copy : true)
 endforeach
 

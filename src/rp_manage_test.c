@@ -601,6 +601,10 @@ int main(int argc, char **argv) {
   g_file_set_contents(trxbit, "a TRX-duo bitstream stand-in\n", -1, NULL);
   g_setenv("SKIM_RP_BIT_TRX_DUO", trxbit, TRUE);
   g_free(trxbit);
+  char *trxfast = g_build_filename(R, "..", "ionospotter_rp_trx_duo_fast.bit", NULL);
+  g_file_set_contents(trxfast, "a TRX-duo fast bitstream stand-in\n", -1, NULL);
+  g_setenv("SKIM_RP_BIT_TRX_DUO_FAST", trxfast, TRUE);
+  g_free(trxfast);
   skim_hd_rp_free(rp);                      /* a new run: the build's files found anew */
   rp = skim_hd_rp_new(state, agent, "127.0.0.4");
   check("trx-duo: probe", run_job(rp, SKIM_HD_RP_PROBE, NULL));
@@ -608,7 +612,7 @@ int main(int argc, char **argv) {
   check("… the TRX-duo by its Zynq and image, fventuri's receiver its own, this build's file for it",
         has(j, "\"key\":\"trx-duo\"") && has(j, "\"why\":\"zynq\"") && has(j, "\"zynq\":\"10\"") &&
             has(j, "\"stock_app\":\"sdr_receiver_hpsdr_trx_duo\"") && has(j, "\"bit_file\":true") &&
-            has(j, "\"bit_fast_file\":false"));
+            has(j, "\"bit_fast_file\":true"));
   if (!has(j, "\"key\":\"trx-duo\"")) { printf("     %s\n", j); }
   g_free(j);
   check("trx-duo: install keeps the board's own receiver", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
@@ -630,7 +634,16 @@ int main(int argc, char **argv) {
   check("… Statistics' block names the board", has(j, "\"model\":\"trx-duo\"") &&
         has(j, "\"board\":\"TRX-duo (Red Pitaya-compatible)\""));
   g_free(j);
-  check("trx-duo: no fast variant", !run_job(rp, SKIM_HD_RP_INSTALL, &fast));
+  /* its fast variant (4 slots + 4 fast receivers on the Zynq-7010, BOARDS.md) */
+  check("trx-duo: install the fast variant", run_job(rp, SKIM_HD_RP_INSTALL, &fast));
+  bitc = get("media/mmcblk0p1/apps/ionospotter_rp/ionospotter_rp_trx_duo_fast.bit");
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… the TRX-duo's fast file on the card, start.sh loads it, eth0 alone",
+        bitc && strcmp(bitc, "a TRX-duo fast bitstream stand-in\n") == 0 &&
+            has(ss, "bit=$apps_dir/ionospotter_rp/ionospotter_rp_trx_duo_fast.bit") && has(ss, "bind=eth0\n") &&
+            !has(ss, "ip link add mvl0"));
+  g_free(bitc);
+  g_free(ss);
   check("trx-duo: install with IonoSpotter's bitstream", run_job(rp, SKIM_HD_RP_INSTALL, &fp));
   bitc = get("media/mmcblk0p1/apps/ionospotter_rp/ionospotter_rp_trx_duo.bit");
   ss = get("media/mmcblk0p1/start.sh");

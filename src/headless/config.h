@@ -199,7 +199,7 @@ G_BEGIN_DECLS
 #define SKIM_HD_IP_RX     8           /* sdr_receiver_hpsdr's receivers an IP */
 #define SKIM_HD_IP_RX_384 4           /* … of them at 384 kHz (the board's ARM) */
 #define SKIM_HD_SLOTS     24          /* the skimmer's own bitstream's DDCs (SKRS) */
-#define SKIM_HD_SLOTS_FAST 16         /* … its fast variant: 16 + 4 fast receivers (FASTRX.md) */
+#define SKIM_HD_SLOTS_FAST 16         /* … its fast variant: 16 + 4 fast receivers (FASTRX.md); a Zynq-7010's 0 + 4 (boards.h fast_slots) */
 /* (SKIM_HD_SLOTS is the most a board's bitstream has — the 122-16's and the
  * 125-14 Z7020's; with [rp] board set the config counts the board's own:
  * 8 on a 125-14 or a TRX-duo, docs/BOARDS.md) */

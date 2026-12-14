@@ -268,9 +268,14 @@ static void on_message(SoupWebsocketConnection *c, gint type, GBytes *msg, gpoin
     set.phase_deg = CLAMP(qnum(q, "ph", set.phase_deg), -360, 360);
     const char *why = NULL;
     int rx = -1;
-    /* the fast variant exists on the 122.88-16 only (FASTRX.md, BOARDS.md):
-     * up to its Nyquist */
-    if (!(set.hz >= 100000 && set.hz <= sk_boards[SK_BOARD_122_16].adc_hz / 2)) {
+    /* up to the highest Nyquist of a board with a fast variant (61.44 MHz
+     * on the 122.88-16, 62.5 on the 125-MHz boards; the agent holds its
+     * own board's) */
+    unsigned nyq = 0;
+    for (int i = 1; i < SK_BOARD_N; i++) {
+      if (sk_boards[i].bit_fast && sk_boards[i].adc_hz / 2 > nyq) { nyq = sk_boards[i].adc_hz / 2; }
+    }
+    if (!(set.hz >= 100000 && set.hz <= nyq)) {
       why = "frequency";
     } else {
       g_mutex_lock(&f->mu);

@@ -198,8 +198,11 @@ proc cfg_slice {name w from to} {
 }
 
 cfg_slice slice_ctrl 0 31 0
-cfg_slice slice_ins 1 [expr {$N - 1}] 0
-cfg_slice slice_ena 2 [expr {$N - 1}] 0
+# (no band slot — a Zynq-7010's fast variant, BOARDS.md: its fast receivers alone)
+if {$N > 0} {
+  cfg_slice slice_ins 1 [expr {$N - 1}] 0
+  cfg_slice slice_ena 2 [expr {$N - 1}] 0
+}
 # the packer's masks span the chain's slots (a fast receiver's never set)
 for {set r 0} {$r < 4} {incr r} {
   cfg_slice slice_mask_$r [expr {3 + $r}] [expr {$NT - 1}] 0
