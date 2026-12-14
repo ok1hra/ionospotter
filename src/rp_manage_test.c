@@ -702,6 +702,28 @@ int main(int argc, char **argv) {
             has(j, "\"idcode\":\"0x00002000\""));
   if (!has(j, "\"why\":\"image\"")) { printf("     %s\n", j); }
   g_free(j);
+  /* its card's start.sh starts fventuri's FT8 transceiver, no HPSDR
+   * receiver: the uninstall puts it back and waits for nothing of it
+   * (live 2026-12-14: it waited 10 s and said "switch the board off") */
+  {
+    static const char ft8_start[] =
+        "#! /bin/sh\n\napps_dir=/media/mmcblk0p1/apps\n\nsource $apps_dir/stop.sh\n"
+        "# not sdr_receiver_hpsdr_trx_duo any more\n"
+        "cat $apps_dir/sdr_transceiver_ft8_trx_duo/sdr_transceiver_ft8_trx_duo.bit > /dev/xdevcfg\n"
+        "ln -sf $apps_dir/sdr_transceiver_ft8_trx_duo/ft8.cron /etc/cron.d/ft8\n";
+    put("media/mmcblk0p1/start.sh", ft8_start, 0755);
+    char *sp = rpath("stock");
+    g_unlink(sp);
+    g_free(sp);
+    check("trx-duo with the FT8 image: install", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+    const gint64 t0 = g_get_monotonic_time();
+    check("trx-duo with the FT8 image: uninstall", run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+    check("… at once, no wait for a receiver its start.sh never starts",
+          g_get_monotonic_time() - t0 < 8 * G_USEC_PER_SEC);
+    ss = get("media/mmcblk0p1/start.sh");
+    check("… its own start.sh back", ss && strcmp(ss, ft8_start) == 0 && !exists("media/mmcblk0p1/start.sh.stock"));
+    g_free(ss);
+  }
   {
     char *d = rpath("media/mmcblk0p1/apps/sdr_receiver_hpsdr_trx_duo");
     char *sd = rpath("sys/devices/soc0");
