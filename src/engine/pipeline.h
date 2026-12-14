@@ -151,6 +151,10 @@ typedef struct {
    * time. NULL = off (the environment's way stays). */
   const char  *wmap_path;
   const char  *ev_trace_path;
+  /* [datalog]'s session directory: tap_path, decode_log_path, wmap_path and
+   * ev_trace_path inside it drop their lines while the datalog holds (the
+   * disk full — devlog.h). NULL = none held. */
+  const char  *devlog_dir;
 
   /* The learned feed gate (feed_gate.h), SHADOW mode: p is computed for
    * every line the RBN feed sends and only reported — gatelog "spot" rows,

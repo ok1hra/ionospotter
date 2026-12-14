@@ -384,8 +384,10 @@ static const char DEFAULT_CONFIG[] =
   "# (the evidence extractor's decisions), tap (the text extractors' input),\n"
   "# decodes, spots, rbn (the RBN's telnet feed under [feed] call; rbn= its\n"
   "# host:port list), phase (a band on both antennas: its combiner every 10 s\n"
-  "# and each event); empty = all. Nothing is deleted — mind the disk\n"
-  "enabled=false\ndir=/var/tmp/ionospotter-data\nwhat=\nrbn=\n";
+  "# and each event); empty = all. when_full: the disk under dir 80 %% full —\n"
+  "# stop = keep nothing more until it is under 78 %%; delete = delete the\n"
+  "# oldest start directories (never the running one), then stop when none is left\n"
+  "enabled=false\ndir=/var/tmp/ionospotter-data\nwhat=\nrbn=\nwhen_full=stop\n";
 
 gboolean skim_hd_config_write_default(const char *path, const char *radios, GError **error) {
   char *dir = g_path_get_dirname(path);
@@ -2310,6 +2312,17 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     g_free(dr);
     g_ptr_array_add(hl, NULL);
     h->datalog_rbn = (char **)g_ptr_array_free(hl, FALSE);
+    /* the disk 80 % full: stop keeping, or delete the oldest sessions — no other choice */
+    char *wf = given(kf, "datalog", "when_full", NULL) ? g_key_file_get_string(kf, "datalog", "when_full", NULL) : NULL;
+    if (wf) { g_strstrip(wf); }
+    h->datalog_full = !wf || strcmp(wf, "stop") == 0 ? SKIM_DL_FULL_STOP
+                      : strcmp(wf, "delete") == 0 ? SKIM_DL_FULL_DELETE : -1;
+    if (h->datalog_full < 0) {
+      gboolean r = bad(error, path, "[datalog] when_full \"%s\": stop or delete", wf);
+      g_free(wf);
+      return r;
+    }
+    g_free(wf);
   }
 
   gsize n = 0;
@@ -2684,7 +2697,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
   "status.console", "status.console_s", "status.http_port", "status.https_port", "status.https_cert", "status.https_key",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
-  "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn",
+  "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn", "datalog.when_full",
   "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "db.candidates", "visitors.login", "visitors.free_from",
   "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "fastrx.enabled", "fastrx.access", "cpu.turbo", "cpu.max_mhz",
   "voacap.enabled", "voacap.power_w", "voacap.gain_dbi", "voacap.noise", "voacap.min_angle", "voacap.req_snr",

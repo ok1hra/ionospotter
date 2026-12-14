@@ -5616,6 +5616,7 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
     .tap_path = tap,
     .wmap_path = dl_map,
     .ev_trace_path = dl_trace,
+    .devlog_dir = h->dlog ? skim_hd_datalog_dir(h->dlog) : NULL,
     .feed_gate = rtty ? NULL : h->gate,
     .feed_gate_on = gate_on(h),
     .band = b->name,
@@ -6219,6 +6220,7 @@ int main(int argc, char **argv) {
       if (wr) { skim_decode_rtty_deep_set_wtap(wr); }
       g_free(wc);
       g_free(wr);
+      skim_hd_datalog_guard_start(h->dlog, (SkimDlFull)c->datalog_full);   /* the disk 80 % full */
       if (!skim_hd_datalog_rbn_start(h->dlog, (const char *const *)c->datalog_rbn, c->feed_call, &derr)) {
         g_warning("datalog: %s — no RBN data", derr->message);
         g_clear_error(&derr);

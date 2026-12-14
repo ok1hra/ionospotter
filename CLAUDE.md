@@ -1372,7 +1372,19 @@ here; what was done and why is in git.
   (2026-12-05): `phase-<band>.jsonl` of a phased band — a `state` line
   every 10 s (phase_json, the noise groups, the held channels:
   `phase_dlog_tick`), a line per event (mode, watchdog, b_missing, ref,
-  corr, guard, manual) and `digi` per FT8/FT4 cycle (`ft8_cycle`).
+  corr, guard, manual) and `digi` per FT8/FT4 cycle (`ft8_cycle`). **The disk 80 % full**
+  (2026-12-14, Dan: "v settings bude jen volba … přestat ukládat, nebo
+  mazat staré, žádná jiná možnost"): `[datalog] when_full` stop (default) |
+  delete — nothing else, the 80 % fixed (`SKIM_DL_FULL_PCT`, back under
+  78 %). A thread reads the disk every 10 s (statvfs, df's Use%); stop =
+  the hold (`src/engine/devlog.h`, a global flag): every writer handed a
+  path in the session (CW v4/DeepRTTY wtap via set_wtap, the pipeline's
+  map/trace/tap/decodes via `SkimPipelineConfig.devlog_dir`, datalog.c's
+  own) drops its lines; env-switch files are never held, so the golden is
+  untouched; delete = the oldest `YYYYMMDD-HHMMSSZ` dir under dir (never the
+  running one, no symlink followed) a tick, then the hold when none is left.
+  meta.jsonl `disk` lines, status.json `datalog.disk`, Settings' `#dl-state`;
+  gates `datalog`, `config`.
 - **Good calls** (2026-12-02, Dan; Settings → Spots out → Good calls): `[filter] good=`
   (calls, spaces or commas) and `<config>/ionospotter/good-calls.txt`
   (uploaded on the page — `POST /api/goodcalls` text= / remove=1, managers,

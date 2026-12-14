@@ -18,6 +18,7 @@
 #include "dcw4_stitch.h"
 #include "nn_pool.h"
 #include "snr_meter.h"
+#include "devlog.h"
 
 #include <gio/gio.h>
 
@@ -94,6 +95,7 @@ static GMutex g_wtap_lock;
 static gsize  g_wtap_once;
 static guint64 g_wtap_id;
 static char  *g_wtap_path;             /* skim_decode_cw_v4_set_wtap's       */
+static gboolean g_wtap_dl;             /* the datalog's: held while full (devlog.h) */
 
 void skim_decode_cw_v4_set_wtap(const char *path) {
   g_free(g_wtap_path);
@@ -109,6 +111,7 @@ static gboolean wtap_on(void) {
       g_wtap = fopen(path, set ? "a" : "w");
       if (!g_wtap) { g_warning("cw-v4: SKIM_DCW4_WTAP %s: cannot write", path); }
       else if (set) { setvbuf(g_wtap, NULL, _IOLBF, 0); }   /* a restart execs: nothing waits in a buffer */
+      g_wtap_dl = set;
     }
     g_once_init_leave(&g_wtap_once, 1);
   }
@@ -1433,7 +1436,9 @@ static gboolean v4_process(gpointer state, const float *iq, guint nframes, SkimD
     const gint64 now = w ? g_get_monotonic_time() : 0;
     g_mutex_lock(&g_wtap_lock);
     out->word_id = ++g_wtap_id;
-    if (g_wtap) { fprintf(g_wtap, "{\"id\":%" G_GUINT64_FORMAT ",%s\n", out->word_id, line + 1); }
+    if (g_wtap && !(g_wtap_dl && skim_devlog_held())) {
+      fprintf(g_wtap, "{\"id\":%" G_GUINT64_FORMAT ",%s\n", out->word_id, line + 1);
+    }
     if (w && g_words) {
       GHashTableIter it;
       gpointer v;

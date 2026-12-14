@@ -2,19 +2,26 @@
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "datalog.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 
 #include "engine/combiner.h"
+#include "engine/devlog.h"
 #include "json.h"
 
 #define RBN_HOST    "telnet.reversebeacon.net"
 #define RBN_PORT    7000
 #define RBN_RETRY_S 60
+#define GUARD_S     10                 /* the disk read every 10 s            */
 
 char *skim_hd_datalog_what_text(guint what) {
   GString *o = g_string_new(NULL);
@@ -37,6 +44,17 @@ typedef struct {
 
 struct _SkimHdDatalog {
   char      *dir;                      /* the session's                       */
+  char      *root;                     /* [datalog] dir: the sessions' parent */
+  char      *name;                     /* the session's directory name        */
+  GThread   *guard;                    /* the disk's (skim_hd_datalog_guard_start) */
+  SkimDlFull full;
+  GHashTable *undeletable;             /* old sessions a delete failed on     */
+  /* under lock: the disk */
+  double     pct;
+  gboolean   held;
+  gint64     held_since;               /* unix s                              */
+  guint      deleted;
+  guint64    deleted_bytes;
   guint      what;
   GMutex     lock;                     /* the files below, the readers' state */
   FILE      *meta;
@@ -69,6 +87,10 @@ SkimHdDatalog *skim_hd_datalog_new(const char *dir, guint what, GError **error) 
   }
   SkimHdDatalog *d = g_new0(SkimHdDatalog, 1);
   d->dir = sdir;
+  d->root = g_strdup(dir);
+  d->name = g_path_get_basename(sdir);
+  d->pct = NAN;
+  d->undeletable = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   d->what = what;
   g_mutex_init(&d->lock);
   d->rbn = g_ptr_array_new();
@@ -90,7 +112,7 @@ char *skim_hd_datalog_path(const SkimHdDatalog *d, guint bit, const char *name) 
 }
 
 void skim_hd_datalog_meta(SkimHdDatalog *d, const char *kind, const char *json) {
-  if (!d || !d->meta) { return; }
+  if (!d || !d->meta || skim_devlog_held()) { return; }
   g_mutex_lock(&d->lock);
   fprintf(d->meta, "{\"t\":%" G_GINT64_FORMAT ",\"kind\":\"%s\",\"data\":%s}\n",
           g_get_real_time() / 1000, kind, json && json[0] ? json : "null");
@@ -106,7 +128,7 @@ static void tsv(GString *o, const char *s) {
 void skim_hd_datalog_spot(SkimHdDatalog *d, gint64 t_ms, const char *call, const char *mode,
                           double freq_hz, double snr_db, double speed, const char *band,
                           const char *src, gboolean nocq, const SkimRbnPhase *ph) {
-  if (!d || !(d->what & SKIM_DL_SPOTS)) { return; }
+  if (!d || !(d->what & SKIM_DL_SPOTS) || skim_devlog_held()) { return; }
   GDateTime *t = g_date_time_new_from_unix_utc(t_ms / 1000);
   char *day = g_date_time_format(t, "%Y%m%d");
   g_date_time_unref(t);
@@ -153,7 +175,7 @@ void skim_hd_datalog_spot(SkimHdDatalog *d, gint64 t_ms, const char *call, const
 
 void skim_hd_datalog_phase(SkimHdDatalog *d, const char *band, const char *kind,
                            const char *members) {
-  if (!d || !(d->what & SKIM_DL_PHASE) || !band || !*band) { return; }
+  if (!d || !(d->what & SKIM_DL_PHASE) || !band || !*band || skim_devlog_held()) { return; }
   g_mutex_lock(&d->lock);
   FILE *f = NULL;
   if (!g_hash_table_lookup_extended(d->phase, band, NULL, (gpointer *)&f)) {
@@ -170,6 +192,152 @@ void skim_hd_datalog_phase(SkimHdDatalog *d, const char *band, const char *kind,
             members && members[0] ? "," : "", members && members[0] ? members : "");
   }
   g_mutex_unlock(&d->lock);
+}
+
+/* ---- the disk (datalog.h "The disk") ------------------------------------------ */
+
+double skim_hd_datalog_disk_pct(const char *dir) {
+  struct statvfs v;
+  if (!dir || statvfs(dir, &v) != 0) { return NAN; }
+  const double used = (double)(v.f_blocks - v.f_bfree), avail = (double)v.f_bavail;
+  return used + avail > 0 ? 100.0 * used / (used + avail) : NAN;
+}
+
+/* YYYYMMDD-HHMMSSZ: a session's name, and nothing else is ever deleted */
+static gboolean session_name(const char *n) {
+  if (strlen(n) != 16 || n[8] != '-' || n[15] != 'Z') { return FALSE; }
+  for (int i = 0; i < 15; i++) {
+    if (i != 8 && !g_ascii_isdigit(n[i])) { return FALSE; }
+  }
+  return TRUE;
+}
+
+/* the oldest session under root but this one (free it); NULL = none */
+static char *oldest_other(SkimHdDatalog *d) {
+  GDir *g = g_dir_open(d->root, 0, NULL);
+  char *best = NULL;
+  for (const char *n; g && (n = g_dir_read_name(g));) {
+    if (!session_name(n) || strcmp(n, d->name) == 0 || g_hash_table_contains(d->undeletable, n)) { continue; }
+    char *p = g_build_filename(d->root, n, NULL);
+    struct stat st;
+    const gboolean dir = lstat(p, &st) == 0 && S_ISDIR(st.st_mode);   /* a symlink is not followed */
+    g_free(p);
+    if (dir && (!best || strcmp(n, best) < 0)) {
+      g_free(best);
+      best = g_strdup(n);
+    }
+  }
+  if (g) { g_dir_close(g); }
+  return best;
+}
+
+/* path and all under it, never following a symlink; the bytes freed in
+ * *bytes; FALSE when anything stayed */
+static gboolean rm_tree(const char *path, guint64 *bytes) {
+  struct stat st;
+  if (lstat(path, &st) != 0) { return errno == ENOENT; }
+  gboolean ok = TRUE;
+  if (S_ISDIR(st.st_mode)) {
+    GDir *g = g_dir_open(path, 0, NULL);
+    for (const char *n; g && (n = g_dir_read_name(g));) {
+      char *p = g_build_filename(path, n, NULL);
+      ok = rm_tree(p, bytes) && ok;
+      g_free(p);
+    }
+    if (g) { g_dir_close(g); }
+    if (rmdir(path) != 0) { ok = FALSE; }
+  } else if (unlink(path) == 0) {
+    *bytes += (guint64)st.st_blocks * 512u;
+  } else {
+    ok = FALSE;
+  }
+  return ok;
+}
+
+/* meta.jsonl's "disk" line, written whatever the hold says (its own edges) */
+static void meta_disk(SkimHdDatalog *d, const char *json) {
+  if (!d->meta) { return; }
+  g_mutex_lock(&d->lock);
+  fprintf(d->meta, "{\"t\":%" G_GINT64_FORMAT ",\"kind\":\"disk\",\"data\":%s}\n", g_get_real_time() / 1000, json);
+  g_mutex_unlock(&d->lock);
+}
+
+gboolean skim_hd_datalog_guard_tick(SkimHdDatalog *d, SkimDlFull when_full, double pct) {
+  char b[G_ASCII_DTOSTR_BUF_SIZE];
+  g_mutex_lock(&d->lock);
+  d->pct = pct;
+  const gboolean held = d->held;
+  g_mutex_unlock(&d->lock);
+  if (!isfinite(pct)) { return FALSE; }
+  g_ascii_formatd(b, sizeof b, "%.1f", pct);
+  if (pct >= SKIM_DL_FULL_PCT) {
+    char *old = when_full == SKIM_DL_FULL_DELETE ? oldest_other(d) : NULL;
+    if (old) {
+      char *p = g_build_filename(d->root, old, NULL);
+      guint64 bytes = 0;
+      const gboolean ok = rm_tree(p, &bytes);
+      if (ok) {
+        g_message("datalog: the disk %s %% full — deleted the oldest session %s (%.1f MB)", b, old, bytes / 1e6);
+      } else {
+        g_warning("datalog: the disk %s %% full — %s could not be deleted whole (%.1f MB freed); left alone from now",
+                  b, p, bytes / 1e6);
+        g_hash_table_add(d->undeletable, g_strdup(old));
+      }
+      char *jn = skim_json_str(old);
+      char *j = g_strdup_printf("{\"pct\":%s,\"deleted\":\"%s\",\"bytes\":%" G_GUINT64_FORMAT ",\"whole\":%s}", b, jn,
+                                bytes, ok ? "true" : "false");
+      if (!held) { meta_disk(d, j); }
+      g_free(j);
+      g_free(jn);
+      g_mutex_lock(&d->lock);
+      d->deleted++;
+      d->deleted_bytes += bytes;
+      g_mutex_unlock(&d->lock);
+      g_free(p);
+      g_free(old);
+      return TRUE;
+    }
+    if (!held) {
+      char *j = g_strdup_printf("{\"pct\":%s,\"held\":true}", b);
+      meta_disk(d, j);                         /* before: the line still goes */
+      g_free(j);
+      g_mutex_lock(&d->lock);
+      d->held = TRUE;
+      d->held_since = g_get_real_time() / G_USEC_PER_SEC;
+      g_mutex_unlock(&d->lock);
+      skim_devlog_hold(TRUE);
+      g_warning("datalog: the disk under %s is %s %% full — %s; nothing more kept until it is under %.0f %%",
+                d->root, b, when_full == SKIM_DL_FULL_DELETE ? "no older session left to delete" : "stopped",
+                SKIM_DL_FULL_PCT - SKIM_DL_RESUME_GAP);
+    }
+  } else if (held && pct < SKIM_DL_FULL_PCT - SKIM_DL_RESUME_GAP) {
+    skim_devlog_hold(FALSE);
+    g_mutex_lock(&d->lock);
+    d->held = FALSE;
+    g_mutex_unlock(&d->lock);
+    char *j = g_strdup_printf("{\"pct\":%s,\"held\":false}", b);
+    meta_disk(d, j);
+    g_free(j);
+    g_message("datalog: the disk %s %% full — keeping again", b);
+  }
+  return FALSE;
+}
+
+static gpointer guard_run(gpointer data) {
+  SkimHdDatalog *d = data;
+  while (!g_atomic_int_get(&d->stop)) {
+    for (int n = 0; n < 256 && !g_atomic_int_get(&d->stop) &&
+                    skim_hd_datalog_guard_tick(d, d->full, skim_hd_datalog_disk_pct(d->dir));
+         n++) { }
+    for (int i = 0; i < GUARD_S && !g_atomic_int_get(&d->stop); i++) { g_usleep(G_USEC_PER_SEC); }
+  }
+  return NULL;
+}
+
+void skim_hd_datalog_guard_start(SkimHdDatalog *d, SkimDlFull when_full) {
+  if (!d || d->guard) { return; }
+  d->full = when_full;
+  d->guard = g_thread_new("skim-datalog-disk", guard_run, d);
 }
 
 /* ---- the RBN's telnet feed ---------------------------------------------------- */
@@ -256,7 +424,7 @@ static gpointer rbn_run(gpointer data) {
             g_strlcpy(day, today, sizeof day);
           }
           g_free(today);
-          if (f) { fprintf(f, "%" G_GINT64_FORMAT "\t%s\n", ms, buf->str); }
+          if (f && !skim_devlog_held()) { fprintf(f, "%" G_GINT64_FORMAT "\t%s\n", ms, buf->str); }
           g_mutex_lock(&d->lock);
           r->lines++;
           g_mutex_unlock(&d->lock);
@@ -323,8 +491,14 @@ char *skim_hd_datalog_json(SkimHdDatalog *d) {
     g_free(h);
     g_free(e);
   }
+  char pb[G_ASCII_DTOSTR_BUF_SIZE];
+  g_string_append_printf(o, "],\"disk\":{\"pct\":%s,\"limit\":%.0f,\"when_full\":\"%s\",\"held\":%s,\"held_since\":",
+                         isfinite(d->pct) ? g_ascii_formatd(pb, sizeof pb, "%.1f", d->pct) : "null", SKIM_DL_FULL_PCT,
+                         d->full == SKIM_DL_FULL_DELETE ? "delete" : "stop", d->held ? "true" : "false");
+  if (d->held) { g_string_append_printf(o, "%" G_GINT64_FORMAT, d->held_since); }
+  else { g_string_append(o, "null"); }
+  g_string_append_printf(o, ",\"deleted\":%u,\"deleted_bytes\":%" G_GUINT64_FORMAT "}}", d->deleted, d->deleted_bytes);
   g_mutex_unlock(&d->lock);
-  g_string_append(o, "]}");
   g_free(dir);
   g_free(what);
   return g_string_free(o, FALSE);
@@ -334,6 +508,8 @@ void skim_hd_datalog_free(SkimHdDatalog *d) {
   if (!d) { return; }
   g_atomic_int_set(&d->stop, 1);
   g_cancellable_cancel(d->cancel);
+  if (d->guard) { g_thread_join(d->guard); }
+  if (d->held) { skim_devlog_hold(FALSE); }    /* nothing of it is left to hold */
   for (guint i = 0; i < d->rbn->len; i++) {
     Rbn *r = d->rbn->pdata[i];
     if (r->thread) { g_thread_join(r->thread); }
@@ -353,5 +529,8 @@ void skim_hd_datalog_free(SkimHdDatalog *d) {
   g_object_unref(d->cancel);
   g_free(d->call);
   g_free(d->dir);
+  g_free(d->root);
+  g_free(d->name);
+  g_hash_table_unref(d->undeletable);
   g_free(d);
 }

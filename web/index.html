@@ -1217,15 +1217,21 @@
               Each start makes a directory <code>YYYYMMDD-HHMMSSZ</code> with the metadata (the config, the status once a
               minute), the CW v4 and DeepRTTY words and the evidence extractor's decisions, the text extractors' input,
               the raw decodes, every spot sent, the RBN's own telnet feed and — of a band on both antennas — what
-              its phasing did (every 10 s and at each event) — each line written at once. Nothing is
-              deleted: the words take a few GB per day on busy bands.</small>
+              its phasing did (every 10 s and at each event) — each line written at once. The words take a few GB
+              per day on busy bands; once the disk is 80 % full, the choice below decides.</small>
             <div class="set-grid">
               <label>Directory <input name="datalog.dir" placeholder="/var/tmp/ionospotter-data"></label>
               <label>What <input name="datalog.what" placeholder="everything" spellcheck="false"><small>meta, words, trace,
                 tap, decodes, spots, rbn, phase — comma separated; empty = all</small></label>
               <label class="wide">The RBN's feed <input name="datalog.rbn" placeholder="telnet.reversebeacon.net:7000" spellcheck="false">
                 <small>host:port, comma separated (7001: the RBN's FT8/FT4 feed); logged in under Station → Call</small></label>
+              <label class="wide">When the disk is 80 % full <select name="datalog.when_full" data-default="stop">
+                <option value="stop">stop keeping — keep nothing more until the disk is under 78 %</option>
+                <option value="delete">delete the oldest — whole start directories, the oldest first</option></select>
+                <small>The disk under the directory, read every 10 s. Delete removes only the directories named
+                  <code>YYYYMMDD-HHMMSSZ</code> there, never the running one; with none left it stops keeping too.</small></label>
             </div>
+            <div class="arch" id="dl-state"></div>
           </fieldset>
           <fieldset class="adv">
             <legend>Other spotters: workers and peers</legend>

@@ -16,6 +16,7 @@
 #include "drtty_merge.h"
 #include "nn_pool.h"
 #include "rtty_pairscan.h"
+#include "devlog.h"
 
 #define RATE        SKIM_DRTTY_IQ_RATE          /* 800 S/s                       */
 #define RING_S      22.0                        /* IQ kept: a window + lag, and a word's oldest character (its level) */
@@ -89,6 +90,7 @@ SkimCallevWord *skim_decode_rtty_deep_take_word(guint64 id) {
 /* SKIM_DRTTY_WTAP=FILE: every word's record, a JSON line with its id (the
  * evidence extractor's replay reads it, as CW v4's SKIM_DCW4_WTAP) */
 static char *g_wtap_path;              /* skim_decode_rtty_deep_set_wtap's   */
+static gboolean g_wtap_dl;             /* the datalog's: held while full (devlog.h) */
 void skim_decode_rtty_deep_set_wtap(const char *path) {
   g_free(g_wtap_path);
   g_wtap_path = g_strdup(path);
@@ -100,6 +102,7 @@ static gboolean wtap_on(void) {
     if (set) { p = g_wtap_path; }
     if (p && *p) { g_wtap = fopen(p, set ? "a" : "w"); }
     if (g_wtap && set) { setvbuf(g_wtap, NULL, _IOLBF, 0); }
+    g_wtap_dl = g_wtap && set;
     g_once_init_leave(&g_wtap_once, 1);
   }
   return g_wtap != NULL;
@@ -815,7 +818,7 @@ static gboolean deep_process(gpointer state, const float *iq, guint n, SkimDecod
     const gint64 now = g_get_monotonic_time();
     g_mutex_lock(&g_words_lock);
     out->word_id = ++g_word_id;
-    if (g_wtap) {
+    if (g_wtap && !(g_wtap_dl && skim_devlog_held())) {
       fprintf(g_wtap, "{\"id\":%" G_GUINT64_FORMAT ",%s}\n", out->word_id, u->rec);
       fflush(g_wtap);
     }
