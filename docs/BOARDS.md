@@ -18,7 +18,7 @@ Dan's decisions (2026-12-11): both 125-14 variants (Z7010 and Z7020); on the
 TRX-duo the stock firmware is Franco Venturi's Protocol 1 receiver and the
 main path IonoSpotter's own bitstream with SKRS — no Protocol 2 client; only
 the TRX-duo is at hand for live checks (the 125-14 is simulation, synthesis
-and timing, then a `needs-live-check` issue).
+and timing, then a check on a real board by someone who has one).
 
 ## Sources read (2026-12-11)
 
@@ -441,8 +441,8 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    8-slot bitstream.
 
 The 125-14 (both variants) has no board here: simulation, synthesis and
-timing only, and a `needs-live-check` + `at-the-radio` issue for whoever
-has one. **A colleague's check**: the skill
+timing only, and a check written down for whoever has one (no GitHub
+issue: ok1hra/ionospotter takes none — 2026-12-14, Dan). **A colleague's check**: the skill
 `.claude/skills/ionospotter-board-check/SKILL.md` walks a 125-14's owner
 (and their Claude) through every step above — the board's facts, its own
 receiver, the install, `tools/rp-slot-check.sh` (every slot its own
