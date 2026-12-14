@@ -4044,6 +4044,11 @@ static char *web_radios(GHashTable *q, SkimHdWebWho who, guint *st, const char *
       g_string_append_printf(o, ",\"agent_version\":\"%u.%u\",\"inst\":%u,\"peer\":\"%s\",\"slots\":%u",
                              f->info.agent_major, f->info.agent_minor, f->info.agent_inst, f->info.agent_peer,
                              f->info.agent_slots);
+      /* the agent's board (0.10: the Zynq's id + EEPROM + image) — the setup
+       * guide takes it as found; a stock receiver's reply cannot tell */
+      if (f->info.agent_board > 0 && f->info.agent_board < SK_BOARD_N) {
+        g_string_append_printf(o, ",\"board\":\"%s\"", sk_boards[f->info.agent_board].key);
+      }
     }
     g_string_append_c(o, '}');
   }
