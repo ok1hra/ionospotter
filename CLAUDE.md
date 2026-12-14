@@ -808,7 +808,7 @@ here; what was done and why is in git.
   /etc/sysctl.d; `--install-service` offers it, the page warns locally). Settings → Receiver → Red Pitaya installs it
   (the .bit in `fpga/bin/`, shipped like the agent; `--redpitaya
   install-fpga|install-stock`); Statistics shows the ADC peaks and clips.
-- **The boards** (2026-12-11, Dan; branch `boards`; `docs/BOARDS.md`):
+- **The boards** (2026-12-11, Dan; released in v0.16.0; `docs/BOARDS.md`):
   besides the STEMlab 122.88-16, the **STEMlab 125-14** (Zynq-7010, and the
   Z7020) and the **TRX-duo** (Red Pitaya-compatible: Zynq-7010, 16-bit ADC,
   125 MHz). One table, `rp/agent/boards.h` (`sk_boards[]`, header-only,
@@ -816,7 +816,10 @@ here; what was done and why is in git.
   name, Zynq, ADC clock and bits, the stock receiver (122-16 Pavel's two-IP
   P1 ≤ 384 k; 125-14 and TRX-duo a 125-MHz P1, one IP, 8 receivers,
   ≤ 192 k — Franco Venturi K4VZ's port on the TRX-duo; the Z7020 none), the
-  bitstream's slots (24 / 8 / 24 / 8), the fast variant (122-16 only),
+  bitstream's slots (24 / 8 / 24 / 8), the fast variant (`fast_slots`:
+  16 + 4 on the 122-16 and the Z7020, the 4 Fast RX ALONE on the Zynq-7010s —
+  4 + 4 did not fit; IonoSpotter then runs with no band: empty [bands] OK with
+  `stream=skrs-fast`, an SKRS session of n = 0), 
   `fs_dbm` (the S-meter's full scale: +10, the TRX-duo −2 — none measured).
   The board is found from the Zynq's IDCODE + the EEPROM's `hw_rev`
   (TRX-duo = 7z010 without one; its hostname is no proof), the agent (0.10)
@@ -832,10 +835,21 @@ here; what was done and why is in git.
   `fpga-chain125`); the 14-bit ADC is shifted to the 16-bit scale
   (`skr_align`). The page: Settings → Receiver → Board, slots/IPs/Stream/
   rate by the board (`boardNow`, `slotsMax`, `twoIps`, `stockName` in
-  app.js), the S-meter = dBFS + `status.fs_dbm`. NOTHING of it has run on a
-  125-14 or a TRX-duo yet: the TRX-duo's live checks (orientation, rates,
-  level, coherence, the first bitstream switch with someone at the board)
-  wait for Dan's go; the 125-14 → a `needs-live-check` issue. Credits:
+  app.js), the S-meter = dBFS + `status.fs_dbm`; the setup guide's step
+  "Which board is it?" (2026-12-14: a card a board from /api/config boards,
+  found by the agent / probe / Detect it over SSH, the boards compared; the
+  pick saved as [rp] board). **Bitstream 0.9** (2026-12-14): `skr_ctrl` stops
+  the first CICs' input and resets 131 µs later — the Compilers' SRLs survive
+  aresetn, and a reset mid-flow slipped the 125-MHz chain's slots at a sync.
+  **Run on Dan's TRX-duo** (192.168.1.96, 2026-12-13/14): stock P1 and our
+  bitstream (rates, orientation, slots, twins, PL switches), uninstall, the
+  new-user install and a power cycle, Fast RX alone — BOARDS.md "Live
+  checks". Not done: its level (`fs_dbm`) and IN1/IN2 coherence (need a
+  generator and a splitter); its XADC never converts (DRP alive, every reading
+  0, no FPGA temperature — hardware, 2026-12-14). `tools/rp-slot-check.sh` +
+  `tools/skrf-check.c` check a bitstream's slots on a board; the skill
+  `.claude/skills/ionospotter-board-check/` walks a 125-14 owner through the
+  same (ok1hra/ionospotter takes no GitHub issues — the report goes to Dan). Credits:
   Pavel Demin, Franco Venturi K4VZ (his email never published), Red Pitaya
   d.d. (trademarks nominative only); the TRX-duo's maker is not known —
   always "TRX-duo (Red Pitaya-compatible)", never "Red Pitaya TRX-duo".

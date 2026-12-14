@@ -1,6 +1,6 @@
 ---
 name: ionospotter-board-check
-description: First run of IonoSpotter on a Red Pitaya STEMlab 125-14 (Zynq-7010 or Z7020) — or another Red Pitaya-compatible board it has not been run on — step by step, safely, and the report to send back to the IonoSpotter developers. Use when the user has such a board to test, mentions the 125-14 check or the GitHub issue "STEMlab 125-14 (Zynq-7010 and Z7020): first run on a real board", or asks what to send back from a board test.
+description: First run of IonoSpotter on a Red Pitaya STEMlab 125-14 (Zynq-7010 or Z7020) — or another Red Pitaya-compatible board it has not been run on — step by step, safely, and the report to send back to the IonoSpotter developers. Use when the user has such a board to test, mentions the 125-14 check, or asks what to send back from a board test.
 ---
 
 # IonoSpotter on a board it has not met: the check and the report
@@ -53,7 +53,7 @@ does and whether it writes anything to the board.
   Without one: an antenna and a steady carrier the user can name (a time
   signal — RWM 4996/9996/14996 kHz, WWV 5/10/15 MHz, a broadcast carrier).
   The slot check needs the carrier ≥ 15 dB over the noise at 48 kHz.
-- IonoSpotter: the release AppImage that names this issue in its notes (it
+- IonoSpotter: the release AppImage of 0.16.0 or newer (it
   has the agent and the bitstreams inside) — `ISP=./ionospotter-X.Y.Z-x86_64.AppImage`.
   And this repository at that release's tag, built natively (README "Build",
   `meson setup builddir && ninja -C builddir`) for `builddir/ionospotter-hpsdr-probe`
@@ -210,9 +210,8 @@ What should change in IonoSpotter: <each finding as one line: what, where seen, 
 Then pack it: `tar czf board-check-<board>-<date>.tar.gz -C ~/board-check report`
 (the notes, every JSON, `facts/`, the slot-check logs, the temperature log;
 no `.cf32`, no keys — `facts/known_hosts` may go). Show REPORT.md to the
-user. They send it: as a comment on the GitHub issue "STEMlab 125-14
-(Zynq-7010 and Z7020): first run on a real board" in ok1hra/ionospotter
-(the tarball attached), or to the developers directly.
+user. They send it, with the tarball, to the IonoSpotter developers who
+asked for the check (the repository takes no GitHub issues).
 
 What the developers take from it into the code — make sure these are in it,
 exactly as seen: the `hw_rev` string(s) and the Zynq id; the stock receiver's
