@@ -209,7 +209,10 @@ static GPtrArray *ssh_argv(SkimHdRp *rp, const char *host, gboolean password) {
       const char *m[] = { "-o", "ControlMaster=auto", "-o", "ControlPersist=600" };
       for (guint i = 0; i < G_N_ELEMENTS(m); i++) { g_ptr_array_add(a, g_strdup(m[i])); }
       g_ptr_array_add(a, g_strdup("-o"));
-      g_ptr_array_add(a, g_strdup_printf("ControlPath=%s/cm-%%C", rp->rundir));
+      /* %C is local host, board, port and user — not the key: two states of
+       * one user (a test beside a service) would share a master, and the
+       * second would get in on the first one's key (2026-12-14) */
+      g_ptr_array_add(a, g_strdup_printf("ControlPath=%s/cm-%08x-%%C", rp->rundir, g_str_hash(rp->dir)));
     } else {
       g_ptr_array_add(a, g_strdup("-o"));
       g_ptr_array_add(a, g_strdup("ControlPath=none"));
@@ -1120,12 +1123,20 @@ static gboolean job_uninstall(Job *j, GError **error) {
        * Not when this very session came in on mvl0's address. */
       "set -- $SSH_CONNECTION\n"
       "m=$(ip -4 -o addr show mvl0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1)\n"
-      "if [ -z \"$m\" ] || [ \"${3:-}\" != \"$m\" ]; then ip link del mvl0 2>/dev/null || true; fi\n",
+      "if [ -z \"$m\" ] || [ \"${3:-}\" != \"$m\" ]; then ip link del mvl0 2>/dev/null || true; fi\n"
+      /* what the card's own start.sh starts: not always an HPSDR receiver —
+       * Dan's TRX-duo image starts fventuri's FT8 transceiver (2026-12-14),
+       * and waiting for a receiver that never comes said "switch it off" */
+      "if grep -v '^[[:space:]]*#' $C/start.sh | grep -q sdr_receiver_hpsdr; then echo hpsdr; else echo other; fi\n",
       backup, backup);
   g_free(backup);
-  const gboolean ok = ssh_script(rp, j->host, script, 60, NULL, error);
+  char *out = NULL;
+  const gboolean ok = ssh_script(rp, j->host, script, 60, &out, error);
   g_free(script);
-  return ok && switch_and_wait(j, FALSE, bd->stock == SK_STOCK_NONE ? NULL : skim_hd_rp_board_stock_name(bd),
+  const gboolean hpsdr = out && strstr(out, "hpsdr") != NULL;
+  g_free(out);
+  return ok && switch_and_wait(j, FALSE,
+                               bd->stock == SK_STOCK_NONE || !hpsdr ? NULL : skim_hd_rp_board_stock_name(bd),
                                error);
 }
 
@@ -1637,7 +1648,7 @@ char *skim_hd_rp_json(SkimHdRp *rp) {
   return g_string_free(o, FALSE);
 }
 
-/* A private dir for ssh's master socket ("cm-" + 40 hex) and the askpass's:
+/* A private dir for ssh's master socket ("cm-" + 8 hex + "-" + 40 hex) and the askpass's:
  * <runtime>/ionospotter-rp, or — a socket path has 108 bytes at most — a
  * /tmp/ionospotter-rp-<uid> of our own (0700, ours, no symlink); NULL: none
  * fits, ssh then runs without a kept master. */
@@ -1650,7 +1661,7 @@ static gboolean private_dir(const char *d) {
 
 static char *run_dir(void) {
   char *d = g_build_filename(g_get_user_runtime_dir(), "ionospotter-rp", NULL);
-  if (strlen(d) + 45 < sizeof(((struct sockaddr_un *)0)->sun_path) && private_dir(d)) { return d; }
+  if (strlen(d) + 54 < sizeof(((struct sockaddr_un *)0)->sun_path) && private_dir(d)) { return d; }
   g_free(d);
   d = g_strdup_printf("/tmp/ionospotter-rp-%u", (unsigned)getuid());
   if (private_dir(d)) { return d; }

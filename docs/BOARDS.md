@@ -407,8 +407,23 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    deterministic: no reason to expect otherwise).
 4. **Uninstall**: `start.sh.stock` back, the board's receiver streams as
    before; then the power cycled at the board, never from here.
+   **Done 2026-12-14** (twice): the card's own start.sh back, the agent's
+   directory gone. That start.sh starts no HPSDR receiver (the FT8
+   transceiver the card lacks, above), and the first uninstall waited 10 s
+   for `sdr-receiver-hpsdr` and told the manager to switch the board off —
+   now the uninstall waits only for a receiver the restored start.sh names
+   (gate `rp-manage`, "the FT8 image"). The power cycle is still to come.
 5. **The new-user install** (REDPITAYA.md, memory "RP fresh-install check"):
    the board as new, the password once, install, power cycle, host key kept.
+   **Done up to the power cycle, 2026-12-14**: a state with no key and no
+   known_hosts asked the root password once (status alone waits at the
+   prompt), `install-fpga` put agent 0.10 and bitstream 0.9 on the card with
+   its host keys and the key, P1 at 96 kHz with no frame lost. The first try
+   proved nothing: ssh's kept master is named by `%C` (this machine, the
+   board, port, user — not the key), so the fresh state got in on the other
+   state's open master; the socket's name now carries the state dir's hash.
+   Left: the power cycle at the board — the agent up by itself, the same
+   host key, the key still taken.
 
 The 125-14 (both variants) has no board here: simulation, synthesis and
 timing only, and a `needs-live-check` + `at-the-radio` issue for whoever
