@@ -1415,6 +1415,16 @@ td.mx-c.now-off small, th.mx-b.now-off small { color: var(--warn); }
 .wz-opt small { display: block; color: var(--mut); margin: 2px 0 0 22px; }
 .wz-opt.big { flex: 1; }
 .wz-opt.dis { opacity: .45; cursor: not-allowed; }
+/* the guide's board step: a card a board, a mark how far IonoSpotter ran on it, the boards side by side */
+.wz-bd .wz-bd-chk { font-size: .82em; margin-left: 6px; }
+.wz-bd-detect { align-items: center; }
+.wz-bd-detect > * { flex: 0 1 auto; min-width: 0; }
+.wz-bd-cmp { margin: 8px 0; }
+.wz-bd-cmp > summary { cursor: pointer; }
+.wz-bd-cmp > div { overflow-x: auto; }
+.wz-bd-tab { border-collapse: collapse; font-size: .85em; margin-top: 6px; }
+.wz-bd-tab th, .wz-bd-tab td { border: 1px solid var(--ln); padding: 3px 6px; text-align: left; vertical-align: top; }
+.wz-bd-tab tbody th { font-weight: normal; color: var(--mut); white-space: nowrap; }
 .wz-row { display: flex; gap: 10px; flex-wrap: wrap; }
 .wz-row > * { flex: 1; min-width: 200px; }
 .wz-f { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; font-size: 13px; color: var(--mut); }

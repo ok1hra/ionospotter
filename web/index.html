@@ -1287,12 +1287,28 @@
       <div id="wz-find-b"><button type="button" class="small" id="wz-find">Find Red Pitayas</button> <span class="mut" id="wz-find-msg"></span>
         <div id="wz-radios" class="radio-list"></div></div>
     </section>
+    <section class="wz-step" data-step="board" hidden>
+      <h3>Which board is it?</h3>
+      <p class="small" id="wz-bd-found"></p>
+      <div class="wz-row wz-bd-detect" id="wz-bd-detect">
+        <button type="button" class="small" id="wz-bd-go">Detect it over SSH</button>
+        <label class="wz-f" id="wz-bd-pw-l">its root password <input type="password" id="wz-bd-pw" value="changeme" autocomplete="new-password"></label>
+        <span class="mut small" id="wz-bd-msg"></span>
+      </div>
+      <p class="mut small" id="wz-bd-how">IonoSpotter tells the boards apart for sure only by looking at the board itself: its Zynq chip, its EEPROM
+        and the image on its card. With IonoSpotter's agent on it, the board says so by itself; with the board's own receiver it
+        answers the network as any Red Pitaya does — then <i>Detect it over SSH</i> logs in once as root (the password is not
+        kept) and leaves IonoSpotter's key there, as Install does; nothing else on the board changes. Or pick it below.</p>
+      <div id="wz-bd-list"></div>
+      <details class="wz-bd-cmp"><summary>Compare the boards</summary><div id="wz-bd-table"></div></details>
+    </section>
     <section class="wz-step" data-step="ant" hidden>
       <h3>How many antennas are connected to the Red Pitaya?</h3>
       <div class="wz-row"><label class="wz-opt big"><input type="radio" name="wz-ant" value="1" checked> <b>One</b> <small>on IN1, the rightmost input</small></label>
         <label class="wz-opt big"><input type="radio" name="wz-ant" value="2"> <b>Two</b> <small>on IN1 and IN2</small></label></div>
       <div class="wz-row"><label class="wz-f">IN1 is <input id="wz-n1" maxlength="24" placeholder="e.g. Vertical"></label>
         <label class="wz-f" id="wz-n2-l">IN2 is <input id="wz-n2" maxlength="24" placeholder="e.g. RX loop"></label></div>
+      <p class="small" id="wz-ant-note"></p>
       <div id="wz-phase-q">
         <h3>Combine the two antennas on each band (phasing)?</h3>
         <label class="wz-opt"><input type="radio" name="wz-ph" value="1" checked> <b>Yes</b> <span class="rec">recommended</span> — each station is taken
@@ -1318,7 +1334,9 @@
       <label class="wz-opt" id="wz-skrs-l"><input type="radio" name="wz-stream" value="skrs"> <b>IonoSpotter's own bitstream</b> <span class="rec" id="wz-rec-skrs" hidden>recommended</span>
         <small><span id="wz-skrs-n">24</span> receivers ("slots"), each band its own width (48–384 kHz) and either antenna; a band IonoSpotter does not use now
           costs the board nothing; the ADC's levels and clipping in Statistics. It has to be installed on the board once: the guide does it at its end (the root password once, never kept);
-          <i>Uninstall</i> in Settings → Receiver puts Pavel Demin's back</small></label>
+          <i>Uninstall</i> in Settings → Receiver puts <span id="wz-skrs-back">Pavel Demin's receiver</span> back</small></label>
+      <label class="wz-opt" id="wz-fast-l"><input type="radio" name="wz-stream" value="skrs-fast"> <b>IonoSpotter's own bitstream with the fast receivers</b>
+        <small id="wz-fast-sub"></small></label>
       <p class="mut small" id="wz-stream-note"></p>
     </section>
     <section class="wz-step" data-step="bands" hidden>

@@ -73,6 +73,13 @@ static const char *inputs_note(const SkBoard *b) {
   }
 }
 
+/* How far IonoSpotter has been on the board itself (docs/BOARDS.md "Live
+ * checks"): "board" = run on a real one, "sim" = simulation, synthesis and
+ * timing only (the setup guide says so beside the board's name). */
+static const char *checked_on(const SkBoard *b) {
+  return b->id == SK_BOARD_122_16 || b->id == SK_BOARD_TRX_DUO ? "board" : "sim";
+}
+
 static void str_or_null(GString *o, const char *k, const char *v) {
   g_string_append_printf(o, ",\"%s\":", k);
   if (!v) {
@@ -103,6 +110,9 @@ char *skim_hd_rp_boards_json(void) {
     g_string_append_printf(o, ",\"fs_dbm\":%s", fs);
     str_or_null(o, "inputs", inputs_note(b));
     str_or_null(o, "stock_name", b->stock != SK_STOCK_NONE ? skim_hd_rp_board_stock_name(b) : NULL);
+    str_or_null(o, "checked", checked_on(b));
+    /* the TRX-duo's XADC reads 0 on every channel (BOARDS.md): no FPGA temperature */
+    g_string_append_printf(o, ",\"fpga_temp\":%s", b->id == SK_BOARD_TRX_DUO ? "false" : "true");
     g_string_append_c(o, '}');
   }
   g_string_append_c(o, ']');
