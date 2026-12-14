@@ -7,6 +7,7 @@
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "gatelog.h"
+#include "devlog.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +15,12 @@
 struct _SkimGateLog {
   FILE *tap;
   FILE *rows;
+  gboolean tap_dl;   /* the tap is the datalog's: held while full (devlog.h) */
 };
+
+void skim_gatelog_tap_devlog(SkimGateLog *g, gboolean on) {
+  if (g) { g->tap_dl = on; }
+}
 
 static FILE *open_append(const char *path, const char *what) {
   if (!path)
@@ -74,7 +80,7 @@ void skim_gatelog_tap_text(SkimGateLog *g, gint64 t_us, gint64 wall_us,
                            guint ix, double hz, double wpm, double snr_db,
                            double confidence, gboolean contested,
                            const char *text) {
-  if (!g || !g->tap)
+  if (!g || !g->tap || (g->tap_dl && skim_devlog_held()))
     return;
   fprintf(g->tap, "T %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %u %s %s %s %s %d |",
           t_us, wall_us, ix, exact(hz), exact(wpm), exact(snr_db),
@@ -87,7 +93,7 @@ void skim_gatelog_tap_text(SkimGateLog *g, gint64 t_us, gint64 wall_us,
 }
 
 void skim_gatelog_tap_clock(SkimGateLog *g, gint64 t_us, gint64 wall_us) {
-  if (!g || !g->tap)
+  if (!g || !g->tap || (g->tap_dl && skim_devlog_held()))
     return;
   fprintf(g->tap, "C %" G_GINT64_FORMAT " %" G_GINT64_FORMAT "\n", t_us, wall_us);
   fflush(g->tap);
@@ -95,7 +101,7 @@ void skim_gatelog_tap_clock(SkimGateLog *g, gint64 t_us, gint64 wall_us) {
 
 void skim_gatelog_tap_reset(SkimGateLog *g, gint64 t_us, gint64 wall_us,
                             gint ix) {
-  if (!g || !g->tap)
+  if (!g || !g->tap || (g->tap_dl && skim_devlog_held()))
     return;
   fprintf(g->tap, "R %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %d\n", t_us,
           wall_us, ix);

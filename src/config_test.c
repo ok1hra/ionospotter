@@ -18,6 +18,7 @@
 
 #include "engine/combiner.h"
 #include "headless/config.h"
+#include "headless/datalog.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -356,7 +357,27 @@ int main(void) {
           ok && g_strv_length(c.rec_bands) == 2 && strcmp(c.rec_bands[1], "40m") == 0 &&
           c.rec_minutes == 10 && strcmp(c.rec_dir, "/var/tmp/ionospotter-iq") == 0);
     check("no rtty= in [feed]: RTTY on the feed", ok && c.feed_rtty);
+    check("[datalog] when_full: stop without the key", ok && c.datalog_full == SKIM_DL_FULL_STOP);
     skim_hd_config_clear(&c);
+    {
+      SkimHdConfig w;
+      GError *e = NULL;
+      static const char WD[] = "[bands]\n20m=14045500\n[datalog]\nwhen_full= delete \n";
+      const gboolean wok = skim_hd_config_parse(&w, WD, strlen(WD), "/tmp/w.ini", &e);
+      check("[datalog] when_full=delete", wok && w.datalog_full == SKIM_DL_FULL_DELETE);
+      if (wok) { skim_hd_config_clear(&w); }
+      g_clear_error(&e);
+      static const char WS[] = "[bands]\n20m=14045500\n[datalog]\nwhen_full=\n";
+      const gboolean sok = skim_hd_config_parse(&w, WS, strlen(WS), "/tmp/w.ini", &e);
+      check("… blank = stop", sok && w.datalog_full == SKIM_DL_FULL_STOP);
+      if (sok) { skim_hd_config_clear(&w); }
+      g_clear_error(&e);
+      static const char WB[] = "[bands]\n20m=14045500\n[datalog]\nwhen_full=rotate\n";
+      const gboolean bok = skim_hd_config_parse(&w, WB, strlen(WB), "/tmp/w.ini", &e);
+      check("… anything else refused, the two named", !bok && e && strstr(e->message, "stop or delete"));
+      if (bok) { skim_hd_config_clear(&w); }
+      g_clear_error(&e);
+    }
     /* each tile's switch (2026-12-04): off keeps the values, without the key as before */
     check("switches off: no seats, no archive, no filters, no hub or peers, a quiet console",
           parse(&c, "[bands]\n20m=14045500\n[access]\nenabled=false\nper_ip=3\n"

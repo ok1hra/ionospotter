@@ -91,6 +91,7 @@ engine_sources = [
   'src/engine/handoff.c',      # the telnet ports' sockets kept over an exec of ourselves
   'src/engine/pipeline.c',     # M5: the engine assembled end to end
   'src/engine/gatelog.c',      # feed-gate learning logs (decode tap + rows)
+  'src/engine/devlog.c',       # [datalog] held: its writers drop lines (disk full)
   'src/engine/feed_gate.c',    # the learned feed gate (shadow mode)
   'src/engine/feed_fold.c',    # RBN feed: busted twins of a sent call
   'src/engine/oracle.c',       # measurement only: R's stations → v2 (SKIM_ORACLE)
@@ -900,7 +901,7 @@ test('visitors', ionospotter_visitors_test, timeout : 60)
 # [datalog]: what= parsed, the session, meta and spots files, the RBN reader
 # against a fake feed on loopback.
 ionospotter_datalog_test = executable('ionospotter-datalog-test',
-  ['src/datalog_test.c', 'src/headless/datalog.c'],
+  ['src/datalog_test.c', 'src/headless/datalog.c', 'src/engine/devlog.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )

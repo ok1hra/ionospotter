@@ -50,8 +50,25 @@
  *               antenna and the combination decoded — headless_main.c)
  *
  * Every file is appended a line at a time and flushed, so a restart (an
- * exec) or a crash loses nothing written. Nothing is rotated or deleted:
- * the words take the most (a few GB a day on busy bands) — mind the disk.
+ * exec) or a crash loses nothing written. The words take the most (a few
+ * GB a day on busy bands).
+ *
+ * The disk (2026-12-14, Dan: "mazat staré záznamy po překročení zaplnění
+ * 80 % disku — v settings jen volba, zda se má po naplnění 80 % přestat
+ * ukládat, nebo mazat staré, žádná jiná možnost"): every 10 s the
+ * filesystem under dir is read (df's Use%: used / (used + available to us)).
+ * At SKIM_DL_FULL_PCT or more, `when_full` decides:
+ *   stop    the datalog HOLDS (devlog.h): every one of its files drops its
+ *           lines — the session stays as it is — until the disk is under
+ *           SKIM_DL_FULL_PCT − SKIM_DL_RESUME_GAP; meta.jsonl says when
+ *           ("disk" {"held":true|false,"pct":…})
+ *   delete  the oldest session directory under dir is deleted (only a
+ *           directory named YYYYMMDD-HHMMSSZ, never the running session),
+ *           then the disk read again, until it is under the limit; with no
+ *           old session left it holds as stop does. meta.jsonl's "disk"
+ *           {"deleted":"<name>","bytes":…} a directory.
+ * Nothing else is ever deleted: another program filling the disk costs the
+ * old sessions too — that is what "delete" asks for.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -74,6 +91,11 @@ enum {
   SKIM_DL_PHASE = 1 << 7,
   SKIM_DL_ALL = (1 << 8) - 1,
 };
+
+/* [datalog] when_full */
+typedef enum { SKIM_DL_FULL_STOP = 0, SKIM_DL_FULL_DELETE = 1 } SkimDlFull;
+#define SKIM_DL_FULL_PCT    80.0       /* the disk's Use% that is full        */
+#define SKIM_DL_RESUME_GAP   2.0       /* held until under 78 %               */
 
 /* The bits' names, in their order. */
 static const char *const SKIM_DL_NAMES[] = { "meta", "words", "trace", "tap", "decodes", "spots", "rbn", "phase", NULL };
@@ -130,7 +152,19 @@ void skim_hd_datalog_phase(SkimHdDatalog *d, const char *band, const char *kind,
 gboolean skim_hd_datalog_rbn_start(SkimHdDatalog *d, const char *const *hosts, const char *call,
                                    GError **error);
 
-/* {"dir","what":"meta,…","rbn":[{"host","connected","lines","error"}]} */
+/* The disk's guard: a thread reads the disk every 10 s and acts as
+ * when_full says (above). Call once, after new. */
+void skim_hd_datalog_guard_start(SkimHdDatalog *d, SkimDlFull when_full);
+/* One look with the disk at used_pct (the guard's thread; the gate calls it
+ * with made-up numbers and no thread). delete: deletes at most ONE old
+ * session and returns TRUE when it did — read the disk again then. */
+gboolean skim_hd_datalog_guard_tick(SkimHdDatalog *d, SkimDlFull when_full, double used_pct);
+/* The disk's Use% under dir (df's), NAN when it cannot be read. */
+double skim_hd_datalog_disk_pct(const char *dir);
+
+/* {"dir","what":"meta,…","rbn":[{"host","connected","lines","error"}],
+ *  "disk":{"pct","limit","when_full":"stop|delete","held","held_since",
+ *  "deleted","deleted_bytes"}} */
 char *skim_hd_datalog_json(SkimHdDatalog *d);
 
 G_END_DECLS

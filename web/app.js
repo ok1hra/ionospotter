@@ -889,6 +889,7 @@ function renderStatus(d) {
   renderArchive(d.archive);
   renderUplink(d.uplink);
   renderDb(d.db);
+  renderDatalog(d.datalog);
   if (tab === 'stats') renderStatsSummary();
   window.dispatchEvent(new CustomEvent('sk-status'));   // dbsearch.js: the counts beside the search
 }
@@ -905,6 +906,21 @@ function renderDb(db) {
       `${db.analysis_bytes ? ` + analysis ${mb(db.analysis_bytes)}` : ''}${db.waiting ? ` · ${fmt(db.waiting)} waiting` : ''}` +
       `${db.search ? '' : ' · <span class="bad">the search helper is missing</span>'}</small>` +
       (db.error ? `<div class="bad">${esc(db.error)}</div>` : '');
+}
+
+// Data for development (Settings → System): the disk under it, held or not, deleted.
+function renderDatalog(dl) {
+  const box = $('#dl-state');
+  if (!box) return;
+  const k = dl && dl.disk;
+  if (!k) { box.innerHTML = dl ? '' : '<span class="mut">off</span>'; return; }
+  const pct = k.pct == null ? '–' : `${fmt(k.pct, 1)} %`;
+  const since = k.held_since ? new Date(k.held_since * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+  box.innerHTML = (k.held
+    ? `<span class="bad">not keeping</span> — the disk is ${pct} full${since ? ` (since ${since})` : ''}; again under ${fmt(k.limit - 2)} %`
+    : `<span class="ok">keeping</span> <span class="mut">${esc(dl.dir || '')}</span>`) +
+    `<small class="mut"> · the disk ${pct} of ${fmt(k.limit)} %` +
+    `${k.deleted ? ` · ${fmt(k.deleted)} old ${k.deleted === 1 ? 'directory' : 'directories'} deleted (${fmt(k.deleted_bytes / 1e9, 1)} GB)` : ''}</small>`;
 }
 
 // The IonoSpotter Server (Settings → Spots out): the connection, what went.

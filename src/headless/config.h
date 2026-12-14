@@ -436,6 +436,7 @@ typedef struct {
   char            *datalog_dir;       /* never NULL after parsing            */
   guint            datalog_what;      /* SKIM_DL_* bits                      */
   char           **datalog_rbn;       /* host:port …, NULL-terminated (may be empty) */
+  int              datalog_full;      /* SkimDlFull: the disk 80 % full → stop | delete */
   gint64           rec_at_us;         /* real time to start, 0 = at once     */
   /* [archive] */
   char            *archive_dir;       /* absolute; NULL = off                */

@@ -16,6 +16,7 @@
  * Part of skimmer-for-linux. GPL-3.0-or-later.
  */
 #include "pipeline.h"
+#include "devlog.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -200,6 +201,7 @@ struct _SkimPipeline {
   SkimRttyEngine     rtty_engine;      /* resolved once (config + env)     */
   char              *host;
   FILE              *evtrace;          /* cfg.ev_trace_path: ev_spot's lines   */
+  gboolean           dl_wmap, dl_evtrace, dl_dlog;   /* the datalog's (devlog.h) */
   const SkimCallevSpot *ev_now;        /* ev_spot's spot while it sends (the tap's ctx) */
   FILE              *wmap;             /* SKIM_DCW4_WTAP: "<path>.map", a
                                         * line per v4 word the extractor eats:
@@ -999,11 +1001,14 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
     } else if (cfg->wmap_path && words) {
       p->wmap = fopen(cfg->wmap_path, "a");
       if (p->wmap) { setvbuf(p->wmap, NULL, _IOLBF, 0); }
+      p->dl_wmap = skim_devlog_inside(cfg->wmap_path, cfg->devlog_dir);
     }
     if (cfg->ev_trace_path) {
       p->evtrace = fopen(cfg->ev_trace_path, "a");
       if (p->evtrace) { setvbuf(p->evtrace, NULL, _IOLBF, 0); }
+      p->dl_evtrace = skim_devlog_inside(cfg->ev_trace_path, cfg->devlog_dir);
     }
+    p->dl_dlog = skim_devlog_inside(cfg->decode_log_path, cfg->devlog_dir);
   }
   {
     gboolean on = p->cfg.ev;
@@ -1059,6 +1064,7 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
   if (p->cfg.tap_path || p->cfg.gatelog_path) {
     p->glog = skim_gatelog_open(p->cfg.tap_path, p->cfg.gatelog_path,
                                 skim_pipeline_cw_engine_name(p), NSLOT);
+    skim_gatelog_tap_devlog(p->glog, skim_devlog_inside(p->cfg.tap_path, cfg->devlog_dir));
   }
   p->band = g_strdup(cfg->band);
   p->cfg.band = p->band;
@@ -2434,7 +2440,7 @@ static void ev2_spot(const SkimCallevSpot *s, gpointer user) {
                main_seen ? "true" : "false");
     g_free(conf);
     if (trace) { g_printerr("%s", line); }
-    if (p->evtrace) { fputs(line, p->evtrace); }
+    if (p->evtrace && !(p->dl_evtrace && skim_devlog_held())) { fputs(line, p->evtrace); }
     g_free(line);
   }
   if (p->shadow_cb) {
@@ -2468,7 +2474,7 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
                s->caller ? ",\"caller\":true" : "");
     g_free(conf);
     if (trace) { g_printerr("%s", line); }
-    if (p->evtrace) { fputs(line, p->evtrace); }
+    if (p->evtrace && !(p->dl_evtrace && skim_devlog_held())) { fputs(line, p->evtrace); }
     g_free(line);
   }
   if (p->cfg.call_pass && !p->cfg.call_pass(s->call, p->cfg.call_pass_user)) {
@@ -2541,7 +2547,7 @@ static void take_text(SkimPipeline *p, guint ix, double sig_hz,
   skim_gatelog_tap_text(p->glog, pipe_now_us(p), pipe_wall_us(p), ix, sig_hz,
                         d->speed, d->snr_db, d->confidence, contested,
                         d->text);
-  if (p->wmap && d->word_id) {
+  if (p->wmap && d->word_id && !(p->dl_wmap && skim_devlog_held())) {
     char hz[G_ASCII_DTOSTR_BUF_SIZE];
     fprintf(p->wmap, "%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %u %s %" G_GUINT64_FORMAT "\n",
             pipe_now_us(p), pipe_wall_us(p), ix, g_ascii_formatd(hz, sizeof hz, "%.1f", sig_hz),
@@ -2754,7 +2760,7 @@ static void dispatch_hits_inner(SkimPipeline *p, const IqBlock *b,
                    "conf %.2f |%s|\n", c, h->slot, h->eff_off, raw_hz, sig_hz,
                    p->lvl[SL(c, h->slot)], d.confidence, d.text);
       }
-      if (p->dlog) {
+      if (p->dlog && !(p->dl_dlog && skim_devlog_held())) {
         char tbuf[24];
         pipe_log_stamp(p, b, tbuf, sizeof(tbuf));
         char khz[G_ASCII_DTOSTR_BUF_SIZE];   /* C locale — parseable dot     */
@@ -2817,7 +2823,7 @@ static void dispatch_hits_inner(SkimPipeline *p, const IqBlock *b,
          * a full-state SET never re-logs the whole over. */
         for (guint k = 0; k < h->ops->len; k++) {
           const SkimPaneOp *op = &g_array_index(h->ops, SkimPaneOp, k);
-          if (p->dlog && op->fresh && op->fresh[0]) {
+          if (p->dlog && op->fresh && op->fresh[0] && !(p->dl_dlog && skim_devlog_held())) {
             char tbuf2[24];
             char khz2[G_ASCII_DTOSTR_BUF_SIZE];
             pipe_log_stamp(p, b, tbuf2, sizeof(tbuf2));

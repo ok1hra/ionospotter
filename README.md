@@ -1163,9 +1163,16 @@ the hand-set channels) and a `digi` line for every FT8/FT4 cycle under
 `[phase] digital` (merged JS8: for each period that held a frame) —
 roughly 20–60 MB a day a band. `what=` picks some
 (meta, words, trace, tap, decodes, spots, rbn, phase); `rbn=` other feeds
-(`telnet.reversebeacon.net:7001` is the RBN's FT8). Nothing is deleted —
-the words take a few GB a day on busy bands (Statistics → *Disk* shows what
-it and the rest of IonoSpotter's data take). To replay one band's
+(`telnet.reversebeacon.net:7001` is the RBN's FT8). The words take a few GB
+a day on busy bands (Statistics → *Disk* shows what it and the rest of
+IonoSpotter's data take). Once the disk under `dir` is **80 % full**
+(df's Use%, read every 10 s) `when_full=` decides, and nothing else can be
+set: `stop` (the default) keeps nothing more — every file of the running
+session drops its lines — until the disk is under 78 %; `delete` deletes
+the oldest session directories, one at a time (only directories named
+`YYYYMMDD-HHMMSSZ` under `dir`, never the running one), and stops as `stop`
+does once none is left. Each change is a `disk` line in `meta.jsonl`, and
+Settings → System → Data for development shows the state. To replay one band's
 extractor: `words-cw.wtap` as `words.wtap` and `words-<band>.map` as
 `words.wtap.map` in a directory for `ionospotter-callev-replay`.
 
