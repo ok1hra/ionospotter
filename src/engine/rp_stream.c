@@ -360,8 +360,9 @@ static gpointer rx_thread(gpointer data) {
 gboolean skim_rp_stream_start(SkimRpStream *s, const SkimRpStreamSpec *specs, guint n,
                               double clock_ppm, GError **error) {
   skim_rp_stream_stop(s);
-  if (n < 1 || n > SKIM_RP_STREAM_MAX) {
-    g_set_error(error, SKIM_RP_STREAM_ERROR, SKIM_RP_STREAM_ERROR_FAILED, "%u streams (1–%d)", n,
+  /* n = 0: no band — the fast variant's fast receivers alone (BOARDS.md) */
+  if (n > SKIM_RP_STREAM_MAX) {
+    g_set_error(error, SKIM_RP_STREAM_ERROR, SKIM_RP_STREAM_ERROR_FAILED, "%u streams (0–%d)", n,
                 SKIM_RP_STREAM_MAX);
     return FALSE;
   }

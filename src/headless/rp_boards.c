@@ -95,9 +95,9 @@ char *skim_hd_rp_boards_json(void) {
     str_or_null(o, "name", b->name);
     g_string_append_printf(o,
                            ",\"zynq\":%d,\"adc_hz\":%u,\"adc_bits\":%d,\"f_max\":%u,\"stock\":\"%s\","
-                           "\"stock_rate_max\":%u,\"slots\":%d,\"fast\":%d",
+                           "\"stock_rate_max\":%u,\"slots\":%d,\"fast\":%d,\"fast_slots\":%d",
                            b->zynq, b->adc_hz, b->adc_bits, b->adc_hz / 2, stock[b->stock],
-                           b->stock_rate_max, b->slots, b->fast);
+                           b->stock_rate_max, b->slots, b->fast, b->fast_slots);
     str_or_null(o, "bit", b->bit);
     str_or_null(o, "bit_fast", b->bit_fast);
     g_string_append_printf(o, ",\"fs_dbm\":%s", fs);

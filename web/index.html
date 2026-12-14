@@ -562,7 +562,7 @@
               FPGA: its slots (24 on a 122.88-16 or a 125-14 Z7020, 8 on a 125-14 or a TRX-duo), each with its own
               antenna (IN1 or IN2), frequency and rate, all of them in one
               stream from the first address in Hosts; a band on both antennas takes two slots. <b>… with the fast
-              receivers</b> (the 122.88-16 only) = the same with 16 slots, and four receivers of their own on both antennas, phased on the
+              receivers</b> = the same with 16 slots (on a Zynq-7010 board none: Fast RX alone), and four receivers of their own on both antennas, phased on the
               board, for listening with little delay (Fast RX in the menu). A change here reaches the board with
               <i>Install</i>.</small></label>
               </div></li>
@@ -592,7 +592,7 @@
         <fieldset id="fastrx-card">
           <legend>Fast receivers</legend>
           <label class="check"><input type="checkbox" name="fastrx.enabled" data-tile data-default="true"> the board's fast receivers on the page</label>
-          <small>Four receivers of their own on IonoSpotter's bitstream with them (16 slots + 4 fast receivers): both
+          <small>Four receivers of their own on IonoSpotter's bitstream with them (16 slots + 4 fast receivers; on a Zynq-7010 board the 4 alone, no band): both
             antennas phased on the board, for the most signal or a null on the interference, heard in a window of their
             own (Fast RX in the menu, ⚡ by a CW or RTTY spot) with about a tenth of the waterfall's delay. A receiver
             nobody listens to is off on the board.</small>

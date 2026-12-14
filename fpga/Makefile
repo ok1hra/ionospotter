@@ -13,6 +13,8 @@ NAME = ionospotter_rp_122_88
 # checks the two agree); a project not named here is a Zynq-7020's
 PART_ionospotter_rp_125_14 = xc7z010clg400-1
 PART_ionospotter_rp_trx_duo = xc7z010clg400-1
+PART_ionospotter_rp_125_14_fast = xc7z010clg400-1
+PART_ionospotter_rp_trx_duo_fast = xc7z010clg400-1
 PART = $(or $(PART_$(NAME)),xc7z020clg400-1)
 
 VIVADO = vivado -nolog -nojournal -mode batch

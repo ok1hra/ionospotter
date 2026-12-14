@@ -1011,7 +1011,9 @@ static void skrs_stop_locked(const char *why) {
 /* A start: the slots for n streams, or 0 when they do not fit. */
 static int skrs_start_locked(const struct sockaddr_in *from, const uint8_t *b, ssize_t len) {
   const int n = b[6];
-  if (n < 1 || n > sk.nslots || len < 7 + 7 * n) { return 0; }
+  /* n = 0: no band stream — a client of the fast receivers alone (the
+   * Zynq-7010's fast variant has no band slot beside them, BOARDS.md) */
+  if (n < (sk.nfast ? 0 : 1) || n > sk.nslots || len < 7 + 7 * n) { return 0; }
   /* free slots: 16 … first, then an idle instance's */
   int order[SK_MAX], no = 0;
   for (int sl = 16; sl < sk.nslots; sl++) { order[no++] = sl; }

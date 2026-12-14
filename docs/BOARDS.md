@@ -429,6 +429,41 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    password asked; P1 at 48 / 192 / 384 kHz with no frame lost; the
    watchdog armed at 120 s of uptime.
 
+6. **The fast variant, Fast RX alone** (2026-12-14): `install-fpga-fast`
+   put `ionospotter_rp_trx_duo_fast.bit` on the card (`skrf-fast` 0.9,
+   slots 0, fast receivers 4); IonoSpotter with `stream=skrs-fast`,
+   `board=trx-duo` and no band started, the SKRS session of no band stream
+   taken; `/ws/fastrx` (a node client): hello 4 receivers at 12 kHz, a
+   receiver tuned 1 kHz under a carrier — 3000 packets in 3 s, 12 000
+   samples a second, none lost, the carrier at +1000 Hz and its mirror
+   25 dB under it (A), B and phasing the same; the meters live (gain
+   +0.55 dB with a wire on each input). Then `install-fpga` back to the
+   8-slot bitstream.
+
 The 125-14 (both variants) has no board here: simulation, synthesis and
 timing only, and a `needs-live-check` + `at-the-radio` issue for whoever
-has one.
+has one. **A colleague's check**: the skill
+`.claude/skills/ionospotter-board-check/SKILL.md` walks a 125-14's owner
+(and their Claude) through every step above — the board's facts, its own
+receiver, the install, `tools/rp-slot-check.sh` (every slot its own
+carrier, twins bit-equal, over several starts; `tools/skrf-check.c` reads
+the captures), the level, IN1/IN2, the fast variant, an hour's heat,
+uninstall and a power cycle — and says what to send back (REPORT.md + the
+captures).
+
+## Fast RX alone
+
+The fast variant (4 fast receivers, FASTRX.md) on a Zynq-7010 leaves no
+band slot: 4 slots + 4 fast receivers needed 94 of its 80 DSPs, 20.4 k of
+its 17.6 k LUTs and 133 of its 120 BRAM18. So `ionospotter_rp_125_14_fast`
+and `ionospotter_rp_trx_duo_fast` are built with N = 0 (the wrappers'
+`SKR_N`, the chain's slice of band slots left out), and fit only for area
+(their `runs.tcl`: synthesis AreaOptimized_high, opt ExploreArea, place
+Explore; the TRX-duo's also without power_opt_design — 6 slices short
+with it). The software runs with no band then: `[bands]` empty is no
+error with `[rp] stream=skrs-fast` (config.c), the source opens an SKRS
+session of no stream when the agent has an SKRS port (`agent_slots` 0),
+`skim_rp_stream_start` takes n = 0, and the agent 0.10 accepts it while it
+has fast receivers. `boards.h` `fast_slots` 0; the page writes the choice
+"… with the fast receivers alone — 4 Fast RX, no band decoded". The
+125-14 Z7020's fast variant keeps 16 slots, as the 122.88-16's.

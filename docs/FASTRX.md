@@ -9,13 +9,18 @@ slots.
 
 ## Decisions
 
-- **The STEMlab 122.88-16 only** (2026-12-11, docs/BOARDS.md): the
-  Zynq-7010 boards (the STEMlab 125-14 and the TRX-duo) are full at 8 slots,
-  and the 125-14 Z7020's 24-slot bitstream takes 98 % of the slices and
-  96 % of the BRAM (FPGA.md "The 125-MHz boards"), so no fast variant is
-  built for them. On another board the page hides the Fast receivers tile
-  and Stream's third choice, and `[rp] stream=skrs-fast` with that board
-  named is a config error.
+- **Every board has a fast variant** (2026-12-14, Dan: "alternativa s 4
+  fast rx pro všechny typy HW … neřešíme, kolik zbude slotů, je to varianta,
+  která se může a nemusí použít"; until then the 122.88-16 only). The 4 fast
+  receivers ride the shared chain as 8 slots, so what is left for the bands
+  depends on the chip: the 122.88-16 and the 125-14 Z7020 keep **16** band
+  slots, the Zynq-7010 boards (the 125-14 and the TRX-duo) **none** — 4
+  slots + 4 fast receivers needed 94 of its 80 DSPs, 20.4 k of its 17.6 k
+  LUTs and 133 of its 120 BRAM18 (2026-12-14, routed). There the fast
+  variant is **Fast RX alone**: IonoSpotter runs with no band (`[bands]`
+  empty is fine with `[rp] stream=skrs-fast`), the agent takes an SKRS
+  session of no band stream (agent 0.10), and the page has Fast RX and
+  nothing to decode. `rp/agent/boards.h` `fast_slots` says each board's.
 - **An alternative bitstream, not slots borrowed from the 24** (Dan):
   `ionospotter_rp_122_88_fast` = 16 band slots + 4 fast receivers. The
   24-slot bitstream stays; Settings → Receiver → Stream picks one. Each

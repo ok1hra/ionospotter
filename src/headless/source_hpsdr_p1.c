@@ -450,7 +450,9 @@ static gboolean start_skrs(P1 *p, const char *host, double ppm) {
     g_clear_error(&err);
     return FALSE;
   }
-  if (!info.agent || !info.agent_slots || !info.agent_skrs_port) {
+  /* agent_slots 0 with an SKRS port: the fast variant with no band slot
+   * (the Zynq-7010's) — its fast receivers alone */
+  if (!info.agent || !info.agent_skrs_port) {
     p1_state(p, "%s: Stream is IonoSpotter's own bitstream ([rp] stream=skrs), but the board "
              "runs %s — install it in Settings → Red Pitaya", host,
              info.agent ? "the stock bitstream" : "no decoder agent");

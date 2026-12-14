@@ -217,6 +217,14 @@ whole run, as before.
 | 0.9 `ionospotter_rp_trx_duo` | xc7z010 | 8 | 13 352 (76 %) | 18 947 | 100 % | 47 (78 %) | 68 (85 %) | 2.04 W | +0.348 ns |
 | 0.9 `ionospotter_rp_125_14` | xc7z010 | 8 | 13 307 (76 %) | 18 921 | 100 % | 47 (78 %) | 68 (85 %) | 2.04 W | +0.284 ns |
 | 0.9 `ionospotter_rp_125_14_z20` | xc7z020 | 24 | 36 075 (68 %) | 49 348 | 97 % | 134 (96 %) | 189 (86 %) | 3.18 W | +0.241 ns |
+| 0.9 `ionospotter_rp_125_14_z20_fast` | xc7z020 | 16 + 4 fast | 37 419 (70 %) | 50 472 | 99 % | 129 (92 %) | 185 (84 %) | 3.15 W | +0.346 ns |
+| 0.9 `ionospotter_rp_125_14_fast` | xc7z010 | 0 + 4 fast | 13 613 (77 %) | 20 137 | 100 % | 43.5 (73 %) | 64 (80 %) | 2.04 W | +0.174 ns |
+| 0.9 `ionospotter_rp_trx_duo_fast` | xc7z010 | 0 + 4 fast | 12 836 (73 %) | 20 136 | 99 % | 43.5 (73 %) | 64 (80 %) | 2.03 W | +0.199 ns |
+
+The fast variants of 2026-12-14 (Dan: one for every board). On the
+Zynq-7010, 4 slots + 4 fast receivers did not fit (94 / 80 DSP, 20.4 k /
+17.6 k LUT, 133 / 120 BRAM18), so the 4 fast receivers alone, placed for
+area (BOARDS.md "Fast RX alone").
 
 Their chain (`filters/chain125.py`): CIC ÷5 × 3 a slot's own (125 →
 25 MS/s), CIC ÷25 × 6 shared by 4 channels (→ 1 MS/s), FIR 24/25 and 4/5
