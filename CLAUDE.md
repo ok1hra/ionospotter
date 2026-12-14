@@ -198,7 +198,9 @@ here; what was done and why is in git.
   joined otherwise), a call read beside "SV1/" or "/P" in half its reads is
   not spotted alone; datalog strict busts 4.32 → 3.26 %, v2 2.46 → 1.94 %,
   CQWW 1.51 → 1.39 / 1.15 → 1.10 %, more confirmed (EXTRACTOR.md "A call
-  cut in two"). hra2 runs
+  cut in two"). Reported since as fast-0.1 / balanced-0.1 / strict-0.1 /
+  v2.1 (`skim_callev_preset_tag`; the config keeps the bare names, RTTY
+  its own) — a next change of what a preset spots = the next number. hra2 runs
   `extractor=current` since 2026-12-03 until a build with this (which reads
   it as balanced). Its spot
   SNR is the word window's SNR in 500 Hz (`wsnr`, as the text path) since

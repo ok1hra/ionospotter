@@ -210,6 +210,15 @@ const char *skim_callev_preset_name(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_NAME[p] : "balanced";
 }
 
+/* -0.1 / .1: a call cut in two joined, a portable call's piece held
+ * (join_pieces, slash_hold; 2026-12-14) — before it the bare names. A new
+ * change of what a preset spots takes the next number here. */
+static const char *const PRESET_TAG[SKIM_CALLEV_N_PRESETS] = { "fast-0.1", "balanced-0.1", "strict-0.1", "v2.1", "gated" };
+
+const char *skim_callev_preset_tag(SkimCallevPreset p) {
+  return p < SKIM_CALLEV_N_PRESETS ? PRESET_TAG[p] : PRESET_TAG[SKIM_CALLEV_BALANCED];
+}
+
 gboolean skim_callev_preset_parse(const char *s, SkimCallevPreset *out) {
   for (int i = 0; s && i < SKIM_CALLEV_N_PRESETS; i++) {
     if (g_ascii_strcasecmp(s, PRESET_NAME[i]) == 0) { *out = (SkimCallevPreset)i; return TRUE; }
