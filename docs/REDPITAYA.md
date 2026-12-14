@@ -456,6 +456,22 @@ connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
   in state D, his two servers up, mvl0 back on 192.168.1.71 by DHCP, the
   board's load 0.5; IonoSpotter back on his server within 1 s; Install again
   (take_over) — agent 0.7 on both IPs, both clients streaming.
+- **mvl0 is made once a boot and never deleted by IonoSpotter's start.sh**
+  (0.16.1). Until then it ran the card's `apps/stop.sh`, which runs every
+  app's stop.sh — Pavel's 122.88 one ends with `ip link del mvl0` — and
+  then added mvl0 anew. On a reinstall from 0.16.0 (hra3's board,
+  2026-12-14 12:22Z) that delete oopsed the board's kernel (5.4.49-xilinx:
+  NULL pointer in `unregister_sysctl_table` ← `neigh_sysctl_unregister`,
+  process `ip`) with the network's lock held: the next `ip link add mvl0`
+  and every `ip` after it in state D, the agent never started, IP B gone,
+  the board answering ping and ssh but no discovery — a power cycle at the
+  station brought it back. Now start.sh runs each app's stop.sh without its
+  `ip link del … mvl0` line and adds mvl0 only where `ip link show mvl0`
+  finds none (at boot), keeping the one there on a reinstall, a switch of
+  bitstream or of the inputs. Gate `rp-manage` runs the generated parts in a
+  sandbox. The uninstall still deletes it (Pavel's own start.sh and stop.sh
+  do so anyway); a board whose reinstall hung like this needs a power cycle,
+  never a remote reboot (`ip` holds the lock a reboot needs).
 - **Inputs** (`sel`): live through `ctl sel`, and into start.sh's `sel=`
   when kept.
 - **Status**: `ctl status` every 10 s while the agent runs the board.
