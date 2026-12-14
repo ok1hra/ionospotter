@@ -337,46 +337,37 @@ const Dxc = (() => {
   }
 
   // ---- the table ------------------------------------------------------------------------
-  // The Φ dB cell's tip says in words what the other two phasing columns
-  // (A↔B, A|B %) draw, for a page that has them off — what the combination
-  // gave, which antenna heard the station better and by how much, whose signal
-  // went out, what combined it, and the gain over antenna A alone (the band
-  // unphased)
   // a measured gain taken apart (combiner.h SkimCombinerSplit, from the
   // spot's own numbers): combining gives at most (SNR_A + SNR_B) / the
   // better's — +3 dB where both hear it alike, +0.8 dB where one is 7 dB
   // worse; anything over that is noise both antennas hear alike, cancelled.
-  // null: nothing to take apart (an estimate, or within the bound)
+  // Rounded so the two parts add up to the gain shown. null: nothing to take
+  // apart (an estimate, or within the bound)
   function phaseCanc(s) {
     if (!s.meas || s.phase == null || s.ab_db == null) return null;
     const bound = 10 * Math.log10(1 + Math.pow(10, -Math.abs(s.ab_db) / 10));
-    const canc = s.phase - bound;
-    return canc >= 0.5 ? { bound, canc } : null;
+    if (s.phase - bound < 0.5) return null;
+    const b = Math.round(bound * 10) / 10;
+    return { bound: b, canc: Math.round(s.phase * 10) / 10 - b };
   }
+  // The Φ dB cell's tip: a short line a fact, for a page that has the other
+  // two phasing columns (A↔B, A|B %) off
   function phaseTip(s) {
-    const A = antShort(0), B = antShort(1), g = s.phase, ga = s.phase_a, r = s.ab_db, a = s.share_a;
-    const t = [g != null ? `the two antennas together gave this station ${sgn(g)} dB over the better one alone`
-                           + (s.meas ? ' — measured on its own keying' : ' — the combiner\'s estimate (not measured on its keying)')
-                         : 'no reading over the better antenna alone'];
+    const A = antShort(0), B = antShort(1), g = s.phase, r = s.ab_db, a = s.share_a;
+    const t = [g != null ? `Φ ${sgn(g)} dB over the better antenna${s.meas ? '' : ' (estimate, not measured)'}` : 'Φ: no reading'];
     const c = phaseCanc(s);
-    if (c) t.push(`of that at most ${sgn(c.bound)} dB is combining — two antennas with independent noise give no more `
-      + `than the sum of their SNRs; the other ${sgn(c.canc)} dB is noise both antennas hear alike, cancelled by a null `
-      + '(a local noise source taken out, not the antennas\' gain)');
-    if (r != null) {
-      t.push(Math.abs(r) < 0.5 ? `${A} and ${B} heard it alike`
-        : `${r > 0 ? B : A} heard it ${Math.abs(r).toFixed(1)} dB better than ${r > 0 ? A : B}`);
-    }
+    if (c) t.push(`${sgn(c.bound)} dB combining (the most two antennas can give)`,
+      `⊘ ${sgn(c.canc)} dB cancelled noise (a local noise both antennas hear)`);
+    if (r != null) t.push(Math.abs(r) < 0.5 ? `${A} and ${B} hear it alike` : `${r > 0 ? B : A} hears it ${Math.abs(r).toFixed(1)} dB better`);
     if (a != null && s.held === false) {
-      t.push(`the combiner did not hold this station when it was spotted${a >= 0.995 ? ` — what went out was ${A} alone` : ''}`);
+      t.push(`not held by the combiner${a >= 0.995 ? ` — ${A} alone went out` : ''}`);
     } else if (a != null) {
       const pa = Math.round(100 * a), pb = 100 - pa;
-      t.push(pa === pb ? 'half of what went out came from each antenna'
-        : Math.min(pa, pb) === 0 ? `what went out came from ${pb > pa ? B : A} alone`
-        : `${Math.max(pa, pb)} % of what went out came from ${pb > pa ? B : A}, ${Math.min(pa, pb)} % from ${pb > pa ? A : B}`);
+      t.push(Math.min(pa, pb) === 0 ? `out: ${pb > pa ? B : A} alone` : `out: ${A} ${pa} % · ${B} ${pb} %`);
     }
-    if (s.how) t.push(`combined by ${HOW_SHORT[s.how] || s.how}`);
-    if (ga != null) t.push(`over ${A} alone (the band unphased) ${sgn(ga)} dB`);
-    return `phasing: ${t.join(' · ')}`;
+    if (s.how) t.push(`method: ${HOW_SHORT[s.how] || s.how}`);
+    if (s.phase_a != null) t.push(`over ${A} alone (unphased) ${sgn(s.phase_a)} dB`);
+    return t.join('\n');
   }
   // Fast RX (rx.html, docs/FASTRX.md): a CW or RTTY spot gets a ⚡ beside its
   // speaker while this viewer may tune one of the board's fast receivers
@@ -412,7 +403,10 @@ const Dxc = (() => {
         const cls = v == null || Math.abs(v) < 0.5 ? 'z' : v > 0 ? 'up' : 'dn';
         // measured over the station's own keying, or only the combiner's
         // estimate (2026-12-09): an estimate is drawn fainter, slanted
-        return `<td class="c-phase ${cls}${v != null && !s.meas ? ' est' : ''}${phaseCanc(s) ? ' canc' : ''}" title="${esc(phaseTip(s))}">${v == null ? '–' : sgn(Math.round(v * 10) / 10)}</td>`;
+        // over what combining can give: the two parts, "+2.9 ⊘+1.9"
+        const c = phaseCanc(s);
+        const txt = c ? `${sgn(c.bound)} <span class="cx">⊘${sgn(c.canc)}</span>` : v == null ? '–' : sgn(Math.round(v * 10) / 10);
+        return `<td class="c-phase ${cls}${v != null && !s.meas ? ' est' : ''}" title="${esc(phaseTip(s))}">${txt}</td>`;
       }
       // A|B % (Dan, 2026-12-04): each antenna's part of the station in what
       // phasing sends on — "20|80" = a fifth from A, four fifths from B
