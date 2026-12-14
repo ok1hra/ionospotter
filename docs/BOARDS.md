@@ -412,7 +412,8 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    transceiver the card lacks, above), and the first uninstall waited 10 s
    for `sdr-receiver-hpsdr` and told the manager to switch the board off —
    now the uninstall waits only for a receiver the restored start.sh names
-   (gate `rp-manage`, "the FT8 image"). The power cycle is still to come.
+   (gate `rp-manage`, "the FT8 image"). (The power cycle after it is step
+   5's.)
 5. **The new-user install** (REDPITAYA.md, memory "RP fresh-install check"):
    the board as new, the password once, install, power cycle, host key kept.
    **Done up to the power cycle, 2026-12-14**: a state with no key and no
@@ -422,8 +423,11 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    proved nothing: ssh's kept master is named by `%C` (this machine, the
    board, port, user — not the key), so the fresh state got in on the other
    state's open master; the socket's name now carries the state dir's hash.
-   Left: the power cycle at the board — the agent up by itself, the same
-   host key, the key still taken.
+   **The power cycle** (Dan at the board, 2026-12-14): the agent up by
+   itself on bitstream 0.9 (`trx-duo`, one sync, no overrun), the same host
+   key (known_hosts unchanged, strict checking), the key taken — no
+   password asked; P1 at 48 / 192 / 384 kHz with no frame lost; the
+   watchdog armed at 120 s of uptime.
 
 The 125-14 (both variants) has no board here: simulation, synthesis and
 timing only, and a `needs-live-check` + `at-the-radio` issue for whoever
