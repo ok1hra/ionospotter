@@ -250,7 +250,9 @@ here; what was done and why is in git.
   against the RBN telnet (logged in under [feed] call, own spots out, the
   link up from 10 min before) — episodes, confirmed / bust / held /
   unconfirmed, recall — hourly rows in `<state>/extcmp.tsv` (90 d), public
-  `GET /api/extcmp?mode=&hours=`, the page `web/extractors.html` (three
+  `GET /api/extcmp?mode=&hours=` (what waits for its judgment kept across
+  a restart in `<state>/extcmp-state.tsv`, 2026-12-14 — a restart lost the
+  hour before), the page `web/extractors.html` (three
   charts in time, totals, bands; CW / RTTY while the RTTY shadow runs),
   linked over Statistics' CW chart while status.json `extcmp` names a mode.
   Credits (Chris White WX7V — the rule's author —, Fred Krause WF8Z — his
