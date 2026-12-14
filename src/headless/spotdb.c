@@ -50,7 +50,7 @@ static const char SCHEMA_A[] =
   " engine_id INTEGER NOT NULL, extractor_id INTEGER NOT NULL, score REAL, gate_p REAL,"
   " hearings INTEGER, reports INTEGER, cq INTEGER, addressed INTEGER, snr2_db REAL,"
   " snr2_a_db REAL, snr2_b_db REAL, ab_deg REAL, ab_meter_db REAL, phase_meter_db REAL,"
-  " p_call REAL, pcal REAL, reads INTEGER, shadow INTEGER) STRICT;"
+  " p_call REAL, pcal REAL, reads INTEGER, shadow INTEGER, shadow2 INTEGER) STRICT;"
   "CREATE INDEX IF NOT EXISTS a.spot_ctx_t ON spot_ctx(t);"
   "CREATE TABLE IF NOT EXISTS a.sessions(id INTEGER PRIMARY KEY, t_start INTEGER NOT NULL,"
   " t_end INTEGER, version TEXT NOT NULL, host TEXT NOT NULL) STRICT;"
@@ -261,8 +261,19 @@ static gboolean conn_attach(Conn *c, const char *apath, GError **error) {
     g_propagate_prefixed_error(error, e, "%s: ", apath);
     return FALSE;
   }
+  /* … and of before 2026-12-13: the second shadow's */
+  gboolean has_shadow2 = FALSE;
+  if (sqlite3_prepare_v2(c->db, "SELECT 1 FROM pragma_table_info('spot_ctx', 'a') WHERE name='shadow2'", -1, &st,
+                         NULL) == SQLITE_OK) {
+    has_shadow2 = sqlite3_step(st) == SQLITE_ROW;
+  }
+  sqlite3_finalize(st);
+  if (!has_shadow2 && !exec(c->db, "ALTER TABLE a.spot_ctx ADD COLUMN shadow2 INTEGER;", &e)) {
+    g_propagate_prefixed_error(error, e, "%s: ", apath);
+    return FALSE;
+  }
   struct { sqlite3_stmt **st; const char *sql; } P[] = {
-    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
+    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
     { &c->ins_event, "INSERT INTO a.events(t,session_id,band,kind,json) VALUES(?,?,?,?,?)" },
     { &c->ins_state, "INSERT OR REPLACE INTO a.phase_state VALUES(?,?,?,?)" },
     { &c->ins_cand,  "INSERT INTO a.candidates(t,session_id,call,band,mode,freq,why,a,b) VALUES(?,?,?,?,?,?,?,?,?)" },
@@ -475,6 +486,7 @@ static int put(Conn *c, const SkimHdSpot *s, const char *band, const SkimHdSpotC
     }
     if (ctx->call_reads) { sqlite3_bind_int(x, 19, (int)ctx->call_reads); } else { sqlite3_bind_null(x, 19); }
     if (ctx->shadow >= 0) { sqlite3_bind_int(x, 20, ctx->shadow); } else { sqlite3_bind_null(x, 20); }
+    if (ctx->shadow2 >= 0) { sqlite3_bind_int(x, 21, ctx->shadow2); } else { sqlite3_bind_null(x, 21); }
     rc = sqlite3_step(x);
     sqlite3_reset(x);
     if (rc != SQLITE_DONE) { return -1; }

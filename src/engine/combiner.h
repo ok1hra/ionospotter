@@ -211,6 +211,35 @@ void skim_combiner_update(SkimCombiner *c);
 void skim_combiner_reset(SkimCombiner *c);
 
 /* What the meters and the page read about one channel. */
+/* A measured gain over the better antenna taken apart (docs/PHASING.md
+ * "Combining and cancelling"). Two antennas whose noise is independent give
+ * at most the sum of their SNRs — MRC, (SNR_A + SNR_B) / max: +3 dB where
+ * they hear the station alike, +0.8 dB where one is 7 dB worse. Anything
+ * over that comes from noise the two antennas hear ALIKE (a local source:
+ * an inverter, a power supply, the coax's common mode), which a weight
+ * subtracts — a canceller, not combining. And no weight can give more than
+ * the largest eigenvalue of R_n⁻¹·R_s on the same samples: a gain over that
+ * is a measurement gone wrong, never phasing. */
+typedef struct {
+  double div_db;           /* the part combining gives: the gain, at most
+                            * the independent-noise bound below             */
+  double canc_db;          /* the rest: noise both antennas hear alike,
+                            * cancelled (0 where the gain is within the
+                            * bound)                                         */
+  double bound_db;         /* (SNR_A + SNR_B) / max(SNR_A, SNR_B), dB         */
+  double best_db;          /* what the best one weight gives on these same
+                            * marks and spaces over the better antenna, dB
+                            * (NAN: the noise one source through and through) */
+  double ncoh;             /* |γ|² of the noise in the spaces: 0 independent,
+                            * 1 one source                                   */
+} SkimCombinerSplit;
+
+/* gain_db (over the better antenna) taken apart, from the marks' and the
+ * spaces' covariances of A and B (per frame: mark power, noise power). */
+void skim_combiner_split(double gain_db, double m11, double m22, double m12r, double m12i,
+                         double n11, double n22, double n12r, double n12i,
+                         SkimCombinerSplit *o);
+
 typedef struct {
   float    ca[2], cb[2];   /* the coefficients the ramp is heading for:
                             * y = ca·a + cb·b ({re, im})                     */
@@ -256,6 +285,7 @@ typedef struct {
   gboolean meas;
   double   meas_snr_db[3];
   double   meas_gain_db, meas_gain_a_db, meas_ab_db;
+  SkimCombinerSplit meas_split;  /* meas_gain_db taken apart              */
   gboolean guard;          /* one antenna alone measured better than every
                             * weight of both: the channel is on it for now   */
   double   share_a;        /* A's part of the station in the output of that
@@ -281,6 +311,9 @@ gboolean skim_combiner_chan_info(const SkimCombiner *c, guint chan,
  * not the station it answers. The noise: the channel's key-up of the
  * window and of as much around it as gives 1.5 s. The output's noise: that
  * noise through the coefficients that were in effect under each mark.
+ * FALSE too where the gain is over what the best one weight gives on the
+ * same marks and spaces (split.best_db + 1 dB): no measurement then — a
+ * 160 m spot read +16.6 dB for a transmission that had −9.0 (2026-12-13).
  * The last 32 updates at most. FALSE: no keyed station there then (under
  * a quarter second of marks, half a second of key-up), or too weak to
  * tell. Any thread that may call chan_info. */
@@ -297,6 +330,7 @@ typedef struct {
   double coherence;        /* |S_ab|² / (S_a·S_b) of the station over the
                             * window: 1 = one signature all through          */
   double mark_s, space_s;  /* what it was measured on: marks, key-up         */
+  SkimCombinerSplit split; /* gain_db taken apart                            */
 } SkimCombinerKeyed;
 gboolean skim_combiner_keyed(const SkimCombiner *c, guint chan, double ago0_s, double ago1_s,
                              double reach_s, SkimCombinerKeyed *out);

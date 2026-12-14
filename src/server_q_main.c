@@ -182,7 +182,7 @@ static void v_info(void) {
 
 static const char *const BANDS[] = { "2200m", "630m", "160m", "80m", "60m", "40m", "30m", "20m", "17m",
                                      "15m", "12m", "10m", "6m" };
-static const char *const MODES[] = { "CW", "RTTY", "FT8", "FT4", "JS8", "JTTY", "WSPR" };
+static const char *const MODES[] = { "CW", "RTTY", "FT8", "FT4", "JS8", "JTTY", "WSPR", "OHF" };
 #define NB ((int)(sizeof(BANDS) / sizeof(BANDS[0])))
 #define NM ((int)(sizeof(MODES) / sizeof(MODES[0])))
 

@@ -269,6 +269,15 @@ strong RBN stations, few of them each hour): strong recall classic 23.4 %, DeepR
 balanced 25.9 %; held 22.5 / 27.9 / 2.4 %; busts 1 / 2 / 0 — the same picture as on 40 m (text − evidence
 4.3 points of strong recall there, 4.6 here).
 
+**Tools and the shadow (2026-12-12, Dan).** The bench above is `tools/callev-bench/rttyrun.sh` +
+`rttysum.py`; synthetic RTTY with known truth is `tools/pileup-sim` `--mode rtty` (its README). `[decode]
+rtty_extractor_shadow = fast | balanced | strict` (`SKIM_EXTRACT_RTTY_SHADOW`) runs a second extractor on
+DeepRTTY's words as `extractor_shadow` does on CW v4's: never sent, the trace's `"ev":"shadow"`, analysis.db's
+events `shadow` (`mode` RTTY), the status. v2 is refused for RTTY (it would run as balanced): an RTTY v2 is
+tuned on recorded RTTY contests' datalog — one contest (JARTS) is too little. A first look on 18 synthetic
+scenes (not a choice): CW v2's knobs without the Morse distance found 83 % of the runners against balanced's
+73 %, busts 0.7 against 1.7 %, held 8.5 against 5.0 %; P(role) alone, fitted on CW, held 2.6 %.
+
 ## Extractor v2 on synthetic truth (2026-12-10 … 12-11)
 
 **The method is Vojta OK1IAK's**: traffic whose every transmission is known (who sent what, as runner or

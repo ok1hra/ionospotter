@@ -33,6 +33,11 @@
  *   coh                   |S_ab|² / (S_aa·S_bb) of the signal: under 1 = its
  *                         phase or the antennas' ratio moved meanwhile
  *   m_*                   the combiner's own measured numbers at its end
+ *   wchg                  how far the weight moved over it and the 2 s
+ *                         before (whose spaces are its noise): the largest
+ *                         1 − |w₀ᴴw|² / (|w₀|²·|w|²) against the weight 2 s
+ *                         before it (0 = one weight all through, 1 = a
+ *                         weight at right angles — a null turned on or off)
  * and the same with the decoder's marks in place of mask E ("D" lines): what
  * the combiner's measurement converges to.
  *
@@ -90,6 +95,7 @@ typedef struct {
    * many and short; a noise pulse or a carrier is one long one */
   guint  n_el;
   double el_med_ms, el_max_ms;
+  double wchg;
 } Tx;
 
 typedef struct {
@@ -386,6 +392,20 @@ static void transmissions(const Chan *ch, guint c, double hz, const guint8 *mk, 
       while (b2 > 0 && els[b2 - 1] > v) { els[b2] = els[b2 - 1]; b2--; }
       els[b2] = v;
     }
+    double wchg = 0;
+    {
+      const guint w0 = i0 > pad ? i0 - pad : 0;
+      const double complex a0 = ch->ca[2 * w0] + I * ch->ca[2 * w0 + 1];
+      const double complex b0 = ch->cb[2 * w0] + I * ch->cb[2 * w0 + 1];
+      const double n0 = creal(a0 * conj(a0)) + creal(b0 * conj(b0));
+      for (guint j = w0; j < i1 && n0 > 0; j++) {
+        const double complex aj = ch->ca[2 * j] + I * ch->ca[2 * j + 1];
+        const double complex bj = ch->cb[2 * j] + I * ch->cb[2 * j + 1];
+        const double nj = creal(aj * conj(aj)) + creal(bj * conj(bj));
+        const double complex d = conj(a0) * aj + conj(b0) * bj;
+        if (nj > 0) { wchg = MAX(wchg, 1.0 - creal(d * conj(d)) / (n0 * nj)); }
+      }
+    }
     acc_mean(&m);
     acc_mean(&s);
     const P2Cov S = { m.r.r11 - s.r.r11, m.r.r22 - s.r.r22, m.r.r12 - s.r.r12 };
@@ -394,7 +414,7 @@ static void transmissions(const Chan *ch, guint c, double hz, const guint8 *mk, 
              .d_mark = dmj ? (double)dmm / dmj : NAN, .d_space = dsj ? (double)dss / dsj : NAN,
              .d_held = m.n ? (double)dmj / m.n : 0.0,
              .n_el = nel, .el_med_ms = nel ? 1e3 * els[nel / 2] / g_rate : 0.0,
-             .el_max_ms = 1e3 * elmax / g_rate };
+             .el_max_ms = 1e3 * elmax / g_rate, .wchg = wchg };
     const double sa = S.r11 / s.r.r11, sb = S.r22 / s.r.r22, sy = (m.py - s.py) / s.py;
     const double best = MAX(sa, sb);
     if (!(best > 0.05)) { continue; }                /* nothing there on either antenna */
@@ -569,7 +589,7 @@ int main(int argc, char **argv) {
   g_tx = g_array_new(FALSE, TRUE, sizeof(Tx));
   printf("# %s: %u channels at %.0f Hz, mode %s, mark_prob lag %u frames\n", dir, g_nchan, g_rate, mode, g_delay);
   printf("# T label kind chan hz t0 t1 mark_s snr_a snr_b snr_y g_y g_mrc g_opt ab share_a coh deg | "
-         "m_meas m_guard m_layer2 m_how m_a m_b m_y m_gain m_ab | rec_err d_held d_mark d_space n_ba m_n_ba m_est_ab m_est_gain m_steered n_el el_med_ms el_max_ms\n");
+         "m_meas m_guard m_layer2 m_how m_a m_b m_y m_gain m_ab | rec_err d_held d_mark d_space n_ba m_n_ba m_est_ab m_est_gain m_steered n_el el_med_ms el_max_ms wchg\n");
   double worst = 0;
   for (guint c = 0; c < g_nchan; c++) {
     Chan ch;
@@ -596,7 +616,7 @@ int main(int argc, char **argv) {
       }
       printf("\t%.2g\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%d", t->rec_err, t->d_held, t->d_mark, t->d_space,
              t->n_ba, t->m_n_ba, t->m_est_ab, t->m_est_gain, t->m_steered);
-      printf("\t%u\t%.0f\t%.0f\n", t->n_el, t->el_med_ms, t->el_max_ms);
+      printf("\t%u\t%.0f\t%.0f\t%.3f\n", t->n_el, t->el_med_ms, t->el_max_ms, t->wchg);
       if (t->rec_err > worst) { worst = t->rec_err; }
     }
     g_free(mk);

@@ -217,8 +217,53 @@ here; what was done and why is in git.
   (1/0 the shadow had it before, NULL = none) and events kind `shadow`
   (`seen` = main had it before), status.json bands `extractor` + `shadow`
   {x, spots, also_main, main_spots, main_also — the other had it within
-  15 min, before or after}. Balanced stays the default (golden
-  unchanged); a default change = after a shadow week on real air.
+  15 min, before or after}. **RTTY's shadow** (2026-12-12, Dan): `[decode]
+  rtty_extractor_shadow` fast/balanced/strict (`SKIM_EXTRACT_RTTY_SHADOW`; v2
+  refused — not tuned for RTTY, it would run as balanced), the same outputs,
+  analysis.db's shadow events carry `mode`. Tools for an RTTY v2:
+  `tools/pileup-sim --mode rtty` (ITA2 FSK, `realism.py`),
+  `tools/callev-bench/rttyrun.sh` (JARTS 40 m vs RBN); tuned only on the
+  recorded RTTY contests' datalog (Dan: after 12-12/13 and the next weekend). The default is **strict** since
+  2026-12-13 (Dan: "hlavni extraktor byl strict, prvni shadow v2 a druhy
+  shadow ten novy od Freda" — config.c only; the golden runs the engine's
+  own default, unchanged), shadow 1 **v2** and shadow 2 **gated** by default
+  (blank = the default, `none` = none; tests that start the product point
+  `SKIM_EXTCMP_RBN` / `SKIM_PATT3CH_URL` at 127.0.0.1:9).
+- **The Gated Rule (WX7V/WF8Z)** (2026-12-13, Dan, after Fred Krause WF8Z's
+  mail comparing our extractors with his rule: balanced 906 real / 1.20 %
+  unconfirmed, v2 909 / 1.35 %, his 842 / 0.52 %, 29–53 s later):
+  `[decode] extractor=gated` = SparkGap's `spot_rule2.py` (GPL-3.0) ported
+  to C, `src/engine/gated.c` (preset `SKIM_CALLEV_GATED` in callev.c
+  dispatches to it; CW only — RTTY refuses it). A slot's v4 words in 30-s
+  windows by arrival (Fred's converter), all slots one pass; each word its
+  own level (lvl − flo − 8 dB) for gate 7. Calls' shapes from the RBN's
+  `patt3ch.lst`, fetched weekly into the state dir while gated runs
+  (`src/headless/patt3ch.c`, `SKIM_PATT3CH_URL`), else SCP = "+". Identical
+  to the Python spot for spot (`SKIM_GATED_DUMP` + `tools/gated-diff.py`:
+  CQWW 20 m 137 = 137, 40 m 72 = 72; gate `gated` on `tests/gated/` made by
+  `tools/gated-fixture.py`). **Two shadows**: `[decode] extractor_shadow`
+  and `extractor_shadow2` (`SKIM_EXTRACT_SHADOW2`; never the one in use nor
+  shadow 1's) — pipeline.c `ev2[2]`, status bands `shadow2`, analysis.db
+  `spot_ctx.shadow2`, events `shadow` carry `slot`. **The comparison**
+  (`src/headless/extcmp.c`, gate `extcmp`): while a shadow runs, every
+  extractor's spot (`skim_pipeline_set_xspot_cb`) is judged 30 min later
+  against the RBN telnet (logged in under [feed] call, own spots out, the
+  link up from 10 min before) — episodes, confirmed / bust / held /
+  unconfirmed, recall — hourly rows in `<state>/extcmp.tsv` (90 d), public
+  `GET /api/extcmp?mode=&hours=`, the page `web/extractors.html` (three
+  charts in time, totals, bands; CW / RTTY while the RTTY shadow runs),
+  linked over Statistics' CW chart while status.json `extcmp` names a mode.
+  Credits (Chris White WX7V — the rule's author —, Fred Krause WF8Z — his
+  additions; SparkGap) in About, README, the page and the sources; its name
+  everywhere "Gated rule (WX7V/WF8Z)" (Fred's mail, 2026-12-13).
+  The page has Statistics' time bar (`end=` on /api/extcmp). **After the
+  fact**: `tools/extcmp-retro.sh` → `ionospotter-extcmp-retro spots|judge`
+  (src/extcmp_retro_main.c) makes extcmp.tsv from [datalog] sessions (words
+  + rbn=; hra3's from 2026-12-08 19:25Z — the datalog before lived in the
+  service's PrivateTmp and is gone); EXTRACTOR-GATED.md "After the fact".
+  `docs/EXTRACTOR-GATED.md`. Same day: the third spots chart has JTTY down
+  from the zero and OHF up from the bottom on one scale (`bottom: true` in
+  Charts.mirror), every half's mode name at both edges.
 - **How sure of a call** (2026-12-09, Dan): the evidence extractor's spots
   carry `p` (the call's group posterior) and `pcal` (the calibrated P) +
   `reads` (`SkimCallevSpot`) — into the callev trace / [datalog], analysis.db
@@ -526,8 +571,36 @@ here; what was done and why is in git.
   (live before: 8.9 % of 23 381); a spot's B − A not nearer (1.15 → 1.34 dB
   median: no longer squeezed, a little more scatter). Not done: layer 1
   against a channel's own floor (the pairs hold six undecoded narrow CW
-  transmissions — more recorded pairs first); the manual's Fast RX and DX
-  cluster screenshots are from before.
+  transmissions — more recorded pairs first); the manual's Fast RX
+  screenshot is from before (DX cluster and Statistics → Phasing retaken
+  2026-12-13 from hra3 with headless Chromium + the puppeteer-core inside
+  ~/Xilinx/2025.2/Vitis/ide/browser-app/lnx64/node_modules).
+- **Combining vs cancelling** (2026-12-13, Dan: "+15,7 dB … podle
+  vážených odborníků to není možné"; PHASING.md "Combining and
+  cancelling"): two antennas with independent noise give at most
+  (SNR_A + SNR_B) / max — +3 dB; more is noise both hear alike nulled.
+  `skim_combiner_split` takes every measured gain apart — `div_db` (≤
+  `bound_db`), `canc_db`, `ncoh` (the spaces' |γ|²), `best_db` (λ_max of
+  R_n⁻¹R_s, R_s made PSD): a channel's `meas` and a spot's keyed reading
+  over `best_db` + 1 dB (`MEAS_OVER_DB`) are no measurement (a 160 m spot
+  read +16.6 dB for a −9.0 transmission: both antennas' SNRs at
+  `MEAS_EPS`). The panel stripes Σ's cancelled part and writes it out,
+  status.json `meas_div_db`/`meas_canc_db`/`meas_canc_n`, /api/phase
+  `chan.meas` `div_db`…`ncoh`, the DX cluster's Φ dB tip (from Φ dB and
+  A↔B alone; dotted underline). A spot's output noise stays wᴴR_nw —
+  measured was tried, a little worse on the truth bench. Gate `phase`.
+  **A pulse teaches the noise nothing** (2026-12-14, Dan: "spoty na
+  160 m pořád hlásí kolem 0 dB tam, kde truth bench vidí −7 až −9 dB"):
+  the truth was right — a broadband pulse (0.5 s, 18 dB, every 8–20 s
+  on 160/80 m) lifted the group's coherence, Auto nulled it and the null
+  took K4PN 9 dB down; the text extractor's 8 s averaged that with MRC's
+  seconds. A tick whose quiet channels stand 6 dB over the group's noise
+  (`PULSE_REL`) no longer teaches the noise or its coherence, up to 3 s
+  (`PULSE_MAX_S`): short pairs mean +0.69 → +0.71, under −1 dB 5.7 →
+  4.9 %, 160 m under −0.5 dB 15 → 8 %; sunrise pairs unchanged. Holding a
+  keyed channel's new layer-1 weight until judged was tried: worse. The
+  truth bench's `wchg` (how far the weight moved over a transmission and
+  the 2 s before) splits the summary steady / moved / turned.
 - **The page for a newcomer** (2026-12-05, Dan: "očima uživatele, který o
   věci nic neví"). Status: the header says "receiving N bands" and the CPU
   as a share of the machine (status.json `cpus`); a visitor's one-sentence
@@ -554,7 +627,14 @@ here; what was done and why is in git.
   the restart overlay is open, the audio plays or a text field has the focus:
   then the bar `#newver` offers Reload and the page takes it once that is
   over (unsaved Settings only by the button). The page's files go out
-  `Cache-Control: no-cache` (`serve_static`), so the reload gets the new ones.
+  `Cache-Control: no-cache` (`serve_static`), and the reload is Ctrl-F5's
+  (2026-12-11, Dan: a plain one did not get the new files): `web/hardreload.js`
+  (`skHardReload`) fetches every file of the page — resource timing, the tags,
+  app.js's `HARD_EXTRA` workers, worklets and weights (a new one of those goes
+  into that list) — with `cache: 'reload'`, then reloads. The server's page
+  does the same on a new `/api/stations` version (`newVersion` in
+  server-app.js, not while a field has the focus or a palette is open), its
+  manager page once an update answers with the new version (admin.js).
 - **Fast RX** (2026-12-07, Dan; branch fastrx; `docs/FASTRX.md`): four
   low-latency receivers on an alternative bitstream
   (`ionospotter_rp_122_88_fast` = 16 slots + 4 fast receivers — NOT built
@@ -600,10 +680,48 @@ here; what was done and why is in git.
   `web/spotcalls.js` (`SkCalls`) — /api/spots of 30 min by mode, every
   10 s only while a CW/RTTY/JTTY palette is open; a word that is a spotted
   call of that mode gets `.sk-call` (the call colour, bold): CW in
-  cw-palette.js (`wordEnd`/`remark`), RTTY and JTTY as a class on WIFILT's
-  `.rtty-tok`/`.jtty-tok` spans (the vendored files untouched). CW: a CQ not
-  in a CQ run opens its own line; RTTY's tape is time-aligned — no forced
-  line (it would need a change in WIFILT's rtty-rxlog.js first).
+  cw-palette.js (`wordEnd`/`remark`), RTTY on the merged line's call box
+  (`rt-call sk-call`, rtty-tape.js), JTTY as a class on WIFILT's
+  `.jtty-tok` spans (the vendored files untouched). CW: a CQ not in a CQ
+  run opens its own line; RTTY's tape is time-aligned — no forced line.
+- **The RTTY palette's merge** (2026-12-11, Dan: "automatický merge pod
+  RTTY dekodéry … zvýraznění a oddělení značek … za každý řádek %"):
+  four decoders on the palette's audio — D DeepRTTY, C WIFILT's classic,
+  A and B = IonoTTY's (Jan OK2ZAW, GPL-3.0-or-later, c5d6a1c; a JS port
+  of core/rtty_dec.c + front.c, itself a port of our decode_rtty.c —
+  `web/ionotty/rtty-dec.js`, byte-identical characters and confidence
+  with the C build, VENDOR.md) — each a switch in ⚙ (one stays on);
+  `web/rtty-merge.js` (`RttyMerge`) puts their characters into slots on
+  one clock (the audio sample; DeepRTTY's −756, the classic's −100 —
+  `DEEP_T`/`CLASSIC_T`, measured), votes each slot by calibrated
+  log-likelihoods (per decoder: accuracy by certainty, by its neighbours'
+  certainty, its silence — counted only where it has delivered), the
+  classical three as one witness (max + BETA 0.45 × the rest, × GAMMA
+  0.35), a known call (SkCalls, or the merged text twice) taken whole
+  from one decoder, final once the slowest decoder passed (each one's
+  measured lag, 60 s window; DeepRTTY's floor from its compute time,
+  `setLag`); `web/rtty-tape.js` (`RttyTape`) — since 2026-12-12 (Dan:
+  "4 dekodéry jako 4 sloupce a pod nimi sum jako okénko přes všechny
+  čtyři") a column a decoder (rows time-aligned across the columns:
+  `layout()` at one column's width; a row's share in its tip, the
+  column's head its share since tuning + "· only"), amber where not
+  taken, and under them the window Σ as wide as all (provisional grey,
+  calls boxed); the palette opens 640 × 420 with DEC; DEC off = Σ alone,
+  CLEAN = Σ as running text. WIFILT's rtty-rxlog.js
+  left. Measured on synthetic RTTY (42 runs, AWGN, flat and selective
+  fading; `tests/rtty-synth.js`, `tests/rtty-merge-run.js`): merged
+  CER 18.2 % = DeepRTTY 18.2 % (classic 46.5, A 48.6, B 48.8; without
+  Deep merged 44.0 %) — DeepRTTY reads all the others do, the merge gains
+  speed and a reading while Deep is off; on air not measured yet. The
+  shares (2026-12-13, Dan: DeepRTTY stood at 100 % for good with visibly
+  less text) are against the OTHER decoders' vote without the decoder
+  (`s.lo`, `voteAll` in rtty-merge.js), never against the merge, which
+  follows DeepRTTY. A line feed is a character ('\n'; A/B print a space
+  for it, `same()` = one reading, the LF wins the tie): a new row in the
+  columns and Σ, a new line in CLEAN — on by default since then
+  (`[rtty_palette] clean` TRUE). Gate
+  `rtty-merge` (node): A/B vs the C build (tests/rtty-merge/ionotty-c.txt),
+  the vote on made-up characters, audio (merged ≤ best + 2 characters).
 - **JTTY in the browser** (0.14.0, 2026-12-08, Dan): the JTTY palette's
   pill HERE (default, localStorage `skjtty` src) | STATION (/api/jtty as
   before). HERE = WIFILT's JS port of the same WSJT-X receiver
@@ -632,11 +750,13 @@ here; what was done and why is in git.
   then the form's own Save (summary, restart). Each step's state in its
   row (`rpStep`), each its own button. The guide's install
   (`wzInstallFpga`) is unchanged.
-- **The header** (0.14.0, Dan): no lost %, no CW engine, no version (in
+- **The header** (0.14.0, Dan): no lost %, no CW engine (in
   Statistics, Details, About); **OPs** = the page's windows open now —
   web.c `online_note` (status.json `ops`: distinct X-Sk-Seat + address
   that asked status.json in 15 s), the server's `/api/stations` `ops` (an
-  id a window, 25 s) + `telnet`. **The server's page shares the station's
+  id a window, 25 s) + `telnet`; after OPs the version, `v0.15.1`
+  (`.hdr-ver`, 2026-12-11, Dan — on the server's page it left the title's
+  side). **The server's page shares the station's
   UI** (web-server/server.gresource.xml: app.css, map.js, cont.js,
   dxc.js are web/'s own files) — a change there reaches it by itself; a
   change to what both headers show is made in both (server-app.js
@@ -645,7 +765,11 @@ here; what was done and why is in git.
   Check now / Install now / Back to … over `POST /api/admin/update`
   (admin.c `post_update` → server_main `admin_update` →
   `skim_hd_updater_action`), waits for the restart with the new version;
-  gate `server-mock`.
+  gate `server-mock`. Its **note** (2026-12-11, Dan): admin.html's Note →
+  `POST /api/admin/note` → `<state>/note.ini`; while on, `/api/stations`
+  `note` → the public page's `#srv-note` strip under the top bar (the
+  `.unsaved` amber), × remembers that text (localStorage `sknote`); gates
+  `server-mock`, `server-page`.
 - **HTTPS** (0.14.0, 2026-12-08, Dan): `[status] https_port` (default
   8443, 0 = off) = the same page over TLS on a second port, the same
   limits and rules (`skim_hd_web_listen_tls`, `incoming()` in web.c: the
@@ -859,9 +983,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 70 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 96 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page` and `jtty-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další
@@ -932,7 +1056,12 @@ here; what was done and why is in git.
   the table's status column says what a worker or a guard does
   with the band; statistics (`stats.c`, three
   rings: 1 min × 7 d, 15 min × 90 d, 1 h × 2 y, saved in place; file
-  version 13 (2026-12-09, Dan) = WSPR and JTTY as modes 4 and 5 (spots,
+  version 14 (2026-12-11, Dan: "přidej k nějaké řídké statistice, třeba
+  jtty") = OHF as mode 6 (`ohf_heard` = a burst's header read, `ohf_spot`
+  the spots; the third chart's lower half JTTY + OHF summed a band, each
+  its row in the summary), a v13 file carried over as `stats.bin.v13`,
+  ≈ 168 MB (v13 ≈ 145, counted from the slot size — the 115 below was
+  short); version 13 (2026-12-09, Dan) = WSPR and JTTY as modes 4 and 5 (spots,
   calls decoded, median SNR; `digi_min_add` from wspr_spot/jtty_spot) —
   Statistics' third double chart, WSPR up / JTTY down; ≈ 115 MB, a v12
   file carried over and kept as `stats.bin.v12`; version 12 (2026-12-05, Dan: "samotne cislo nevypovida o tom zda jde o
@@ -1260,6 +1389,27 @@ here; what was done and why is in git.
   writes the systemd user unit on them (RestartSec=60 for 3 and crashes, 2
   stays down); a web restart execs in place even under systemd, so it never
   waits out RestartSec.
+- **Telnet connections survive an update** (2026-12-11, Dan: "upgradovat
+  aplikaci tak, aby se nerozpadla telnet připojení? týká se i serveru";
+  `src/engine/handoff.c`): an update and a restart from the page exec in
+  place; with the process armed (`skim_handoff_arm`: EXIT_RESTART without
+  SKIM_SUPERVISED, the server's `exec_new`) every `SkimRbnFeed` (the telnet
+  feed, the RBN Aggregator port) and the server's telnet port give a dup of
+  their listener and of each client's socket (key `telnet:<port>`,
+  `srvtelnet:<addr>:<port>`, the login), `skim_handoff_export` (in
+  `skim_hd_update_exec` and before the /proc/self/exe exec) clears their
+  close-on-exec and names them in `IONOSPOTTER_HANDOFF`; the new process
+  (`skim_handoff_init` first in main) takes them back on the same port —
+  logged in, no greeting, one at the prompt stays at it — and
+  `skim_handoff_close_rest` shuts down what nobody took (a port changed or
+  off). The AppImage runtime keeps a copy of every inherited fd (FUSE: its
+  server; extract-and-run: the process that waits for the program — both
+  seen in /proc, 2026-12-11), so a client's socket is `shutdown()` before
+  it is closed (`skim_handoff_shutdown`), else no FIN. Spots of the restart's
+  seconds (and a delay's held lines) are lost; a crash, systemd's restart
+  and a reboot still drop the connections. Gates `telnet-handoff` (two
+  phases across an exec, a holder process with copies), `headless-mock` (a
+  client through the page's restart).
 - **The receiver offline** (2026-12-01, Dan): a busy or silent Red Pitaya,
   or a lost stream, no longer exits 3 — the source searches again every
   minute (`RADIO_RETRY_S`), the process and its page stay up; status.json
@@ -1544,9 +1694,48 @@ here; what was done and why is in git.
   `/api/jtty?dial=&since=` (messages, 15 min). The JTTY palette
   (`web/jtty-palette.js`) shows them with WIFILT's receive log
   (`web/jtty/jtty-rxlog.js`, unchanged — `web/jtty/VENDOR.md`), the window
-  left, the palette right. Per-mode schedules (`20m.jtty=`) and Statistics
-  rings are not there yet. Gate `jtty` (upstream's sjtty → IQ → spot).
+  left, the palette right. Per-mode schedules (`20m.jtty=`) are not there
+  yet (Statistics: v13). Gate `jtty` (upstream's sjtty → IQ → spot).
   ~8 % of a core a dial on noise. Needs a live check on air.
+- **OHF** (2026-12-11, Dan: "přidat nový dekodér OHF z WIFILT — originální
+  verzi do core, wifilt portovanou do js do prohlížeče … v DX clusteru jen
+  velikost … zprávy ukládat na disk (ne do tmp)"; then "po prvním přihlášení
+  defaultně aktivovaný/viditelný mód"): NT7S's open-hf-2800 (MIT, pin
+  5ae4fb7 = WIFILT dee586d's) receive path ported to C in `src/ohf/`
+  (ohf_core/ohf_demod/ohf_rx, ohf_tx only for the gates; `-O3
+  -ffp-contract=off`; gate `ohf`: upstream's vectors and WIFILT's captures,
+  `ohf-js`: the browser's `web/ohf/` on the same stream, burst for burst).
+  `ionospotter-ohfd` (src/ohfd_main.c + `src/headless/ohf_l2.c`: L2 Wire v2,
+  CBOR, zlib/zstd, files put together from overheard DATA bursts, SHA-256
+  checked; gate `ohf-l2`) — one kept-running helper a dial on digi_rx's
+  12 kHz stream, lines B/F/T/X/S (ohfd_main.c's head), as JTTY
+  (`src/headless/ohf.c`). Dials `[ohf] dials` (blank = 7.088, 10.133n,
+  14.115, 28.110 MHz; `n` = narrow slots only), `narrow`; a band's `ohf`
+  token, matrix column, route bit `SKIM_HD_R_OHF` (telnet, archive; never
+  RBN, PSK Reporter); in the default ini on every band, the DX cluster's
+  OHF on at a first look (skdxc v8 once). A spot: a beacon (CQ, msg
+  `BEACON`), a DGRAM to CQ (CQ), a file/chat/data's sender (DE) — the msg is
+  the kind + size only (`DGRAM 21 B`, `FILE 8768 B`), once a call+band in
+  10 min, a file once more (fold key " file"); SSID stripped. `[ohf] save`
+  (on), `keep_days` 90, `max_mb` 1000: `<state>/ionospotter/ohf/YYYYMMDD.tsv`
+  (texts b64) + `files/YYYYMMDD/HHMMSS-<src>-<name>[.incomplete]`;
+  `/api/ohf` everyone (no text/name; the manager's has them, not gzipped),
+  `/api/ohf/saved`, `/api/ohf/file` managers only (attachment, CSP
+  sandbox; WEB-SECURITY.md); Statistics' Disk card category `ohf`
+  (disk-hist.tsv a column more, the old 7 still read). The palette
+  (`web/ohf-palette.js`): HERE = WIFILT's port in a worker on the
+  waterfall's audio tuned 200 Hz under the dial, USB 3 kHz (`OhfPal.OFF`),
+  or Fast RX (`RxDsp.feed(1500, 1450, 1700)`); STATION = /api/ohf; texts
+  only for the manager. Gates `ohf-product` (synthetic beacon, DGRAM, a
+  4-burst zlib file through 96 kHz IQ → spots, disk, download, `../`
+  refused), `ohf-browser`. C ~7 % of a core a dial (JS ~18 %). **Merged**
+  (`[phase] merged_ohf`, Dan "doplň slučování"): one helper a dial,
+  `--streams 3`, framed chunks, a burst grouped across the streams and fed
+  to one L2 reader (a file from both antennas' chunks), B line + det/hdr/pay
+  masks → `alone`, `ohf.rx[].div` (PHASING.md "OHF merged"; gate
+  `ohf-product`'s second half). Stats v14 mode 6 (above). Not done:
+  per-mode schedule, HARQ rv2 in the streaming receiver ungated; an
+  existing config gets OHF only once ticked.
 - **Updates** (`[update]`, default `mode=auto`, `hour_utc=3`;
   `src/headless/update.c`, 2026-11-22 at Dan's request): once a day the
   GitHub API's latest release of ok1hra/ionospotter; a newer one is

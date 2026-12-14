@@ -22,7 +22,7 @@ env:
   DEBIAN_FRONTEND: noninteractive
   APT_DEPS: >-
     meson ninja-build gfortran g++ libboost-dev libglib2.0-dev libsoup-3.0-dev libwebsockets-dev libfftw3-dev
-    libcurl4-openssl-dev libssl-dev libsqlite3-dev glib-networking openssl
+    libcurl4-openssl-dev libssl-dev libsqlite3-dev libzstd-dev glib-networking openssl
 
 jobs:
   gates:

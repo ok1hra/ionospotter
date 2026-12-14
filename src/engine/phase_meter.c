@@ -44,7 +44,7 @@ SkimPhaseMeter *skim_phase_meter_new(guint nchan, double rate, double enbw_hz) {
   m->gain_est = g_new(double, nchan);
   m->drop_est = g_new(double, nchan);
   m->meas = g_new(double, nchan);
-  m->scratch = g_new(double, 4 * nchan);
+  m->scratch = g_new(double, 6 * nchan);
   for (guint k = 0; k < nchan; k++) {
     m->gain[k] = m->gain_a[k] = m->drop[k] = m->gain_est[k] = m->drop_est[k] = m->meas[k] = NAN;
   }
@@ -55,6 +55,7 @@ SkimPhaseMeter *skim_phase_meter_new(guint nchan, double rate, double enbw_hz) {
   m->sum.gain_est_db = m->sum.drop_est_db = m->sum.same_dir = NAN;
   m->sum.meas_db = m->sum.meas_a_db = m->sum.meas_b_db = m->sum.meas_ab_db = NAN;
   m->sum.meas_lost = m->sum.ref_b = m->sum.ref_ba_db = m->sum.corr = NAN;
+  m->sum.meas_div_db = m->sum.meas_canc_db = NAN;
   return m;
 }
 
@@ -101,8 +102,9 @@ void skim_phase_meter_refresh(SkimPhaseMeter *m, const SkimCombiner *c) {
   if (!m || !c)
     return;
   for (guint s = 0; s < SKIM_PH_N; s++) { skim_snr_meter_refresh(m->snr[s]); }
-  guint ns = 0, nb = 0, nsame = 0, nal = 0, nl2 = 0, nm = 0, nlost = 0, nguard = 0;
+  guint ns = 0, nb = 0, nsame = 0, nal = 0, nl2 = 0, nm = 0, nlost = 0, nguard = 0, ncanc = 0;
   double *ma = m->scratch + m->nchan, *mb = m->scratch + 2 * m->nchan, *mab = m->scratch + 3 * m->nchan;
+  double *mdiv = m->scratch + 4 * m->nchan, *mcanc = m->scratch + 5 * m->nchan;
   for (guint k = 0; k < m->nchan; k++) {
     SkimCombinerChanInfo info;
     m->gain[k] = m->gain_a[k] = m->drop[k] = m->gain_est[k] = m->drop_est[k] = m->meas[k] = NAN;
@@ -115,6 +117,9 @@ void skim_phase_meter_refresh(SkimPhaseMeter *m, const SkimCombiner *c) {
       ma[nm] = info.meas_gain_a_db;
       mb[nm] = info.meas_snr_db[2] - info.meas_snr_db[1];
       mab[nm] = info.meas_ab_db;
+      mdiv[nm] = info.meas_split.div_db;
+      mcanc[nm] = info.meas_split.canc_db;
+      if (info.meas_split.canc_db >= 0.5) { ncanc++; }
       nm++;
       if (info.meas_gain_db <= -0.5) { nlost++; }
     }
@@ -149,6 +154,9 @@ void skim_phase_meter_refresh(SkimPhaseMeter *m, const SkimCombiner *c) {
   o->meas_a_db = quantile(ma, nm, 0.5);
   o->meas_b_db = quantile(mb, nm, 0.5);
   o->meas_ab_db = quantile(mab, nm, 0.5);
+  o->meas_div_db = quantile(mdiv, nm, 0.5);
+  o->meas_canc_db = quantile(mcanc, nm, 0.5);
+  o->meas_canc_n = ncanc;
   guint n = 0;
   for (guint k = 0; k < m->nchan; k++) {
     if (!isnan(m->meas[k])) { m->scratch[n++] = m->meas[k]; }

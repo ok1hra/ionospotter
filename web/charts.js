@@ -236,6 +236,12 @@ const Charts = (() => {
   // the averaged values. It rounds the columns off, it does not redraw the
   // chart: σ = 1/100 of the range (15 min of a day) flattened the peaks and
   // turned a quiet hour into a slope (Dan, 2026-11-30).
+  //
+  // A half with `bottom: true` (2026-12-13, Dan: "ohf a byt zespoda nahoru …
+  // grafy proti sobe v jednom") shares the lower half with the one hanging
+  // from the zero: it grows up from the bottom edge, the two on one scale
+  // that never lets them meet. Each half's name stands at the left and the
+  // right edge (Dan, the same day).
   function mirror(box, x, halves, fmtV, halfH = 160, log = false, smooth = false) {
     if (smooth) {
       const sg = 1;
@@ -249,37 +255,48 @@ const Charts = (() => {
     const slot = pw / n, bw = Math.min(24, Math.max(1, slot - (slot > 4 ? 2 : 0)));
     const tot = halves.map((h) => x.t.map((_, i) => h.series.reduce((a, s) => a + (s.values[i] || 0), 0)));
     const max = tot.map((t) => Math.max(0, ...t) || 1);
+    const kb = halves.findIndex((h, k) => k > 1 && h.bottom);      // the one from the bottom
+    const kd = kb > 0 ? 1 : -1;                                     // … and the one it faces
+    if (kb > 0) {                          // one scale for both: their columns never meet
+      const both = x.t.map((_, i) => (log ? (1 + tot[kd][i]) * (1 + tot[kb][i]) - 1 : tot[kd][i] + tot[kb][i]));
+      max[kd] = max[kb] = Math.max(0, ...both) || 1;
+    }
+    const baseOf = (k) => (k === kb ? zero + halfH : zero);
+    const dirOf = (k) => (k === kb ? -1 : k ? 1 : -1);
     night(svg, m.l, m.t, pw, halfH * (two ? 2 : 1), x);
     // a column's length in px for a total v of half k
     const len = (k, v) => (log ? (halfH * Math.log10(1 + Math.max(0, v))) / Math.log10(1 + max[k])
       : (halfH * v) / max[k]);
     halves.forEach((h, k) => {
-      const dir = k ? 1 : -1;                                   // up for the first
-      const yv = (v) => zero + dir * len(k, v);
+      const dir = dirOf(k), base = baseOf(k);                   // up for the first
+      const yv = (v) => base + dir * len(k, v);
       // grid: 0, 50 %, 100 % of this half's maximum — or the powers of ten
       const marks = [];
       if (log) { for (let p = 1; p <= max[k]; p *= 10) marks.push(p); if (max[k] / marks[marks.length - 1] > 3) marks.push(max[k]); }
       else marks.push(max[k] * 0.5, max[k]);
-      for (const v of marks) {
+      for (const v of (k === kb ? [] : marks)) {               // the bottom one: its facing half's marks
         const y = yv(v);
         el('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: css('--grid'), 'stroke-width': 1,
                      'shape-rendering': 'crispEdges' }, svg);
         yLab(svg, m, W, y + 4, compact(v), { 'font-size': 11, fill: css('--tick') });
       }
-      const lab = el('text', { x: m.l + 6, y: k ? zero + halfH - 6 : m.t + 12, 'font-size': 11,
-                               'font-weight': 700, fill: h.color || css('--mut'), stroke: css('--panel'),
-                               'stroke-width': 3, 'paint-order': 'stroke' }, svg);
-      lab.textContent = h.name;
-      h.lab = lab;
+      const ly = k === kb ? zero + halfH - 6 : k === kd ? zero + 14 : k ? zero + halfH - 6 : m.t + 12;
+      h.lab = [[m.l + 6, 'start'], [W - m.r - 6, 'end']].map(([lx, anchor]) => {
+        const lab = el('text', { x: lx, y: ly, 'text-anchor': anchor, 'font-size': 11, 'font-weight': 700,
+                                 fill: h.color || css('--mut'), stroke: css('--panel'), 'stroke-width': 3,
+                                 'paint-order': 'stroke' }, svg);
+        lab.textContent = h.name;
+        return lab;
+      });
       if (smooth) {                                            // stacked areas, round edges
         const cx = (i) => m.l + (i + 0.5) * slot;
         const acc = x.t.map(() => 0);
-        let below = x.t.map((_, i) => [cx(i), zero]);
+        let below = x.t.map((_, i) => [cx(i), base]);
         h.series.forEach((s) => {
           if (!s.values.some((v) => v > 0)) return;
           const top = x.t.map((_, i) => {
             acc[i] += s.values[i] || 0;
-            return [cx(i), tot[k][i] > 0 ? zero + (dir * len(k, tot[k][i]) * acc[i]) / tot[k][i] : zero];
+            return [cx(i), tot[k][i] > 0 ? base + (dir * len(k, tot[k][i]) * acc[i]) / tot[k][i] : base];
           });
           const back = [...below].reverse();
           el('path', { d: `M${top[0][0].toFixed(1)},${top[0][1].toFixed(1)}${curve(top)}` +
@@ -299,12 +316,12 @@ const Charts = (() => {
           const sl = (col * v) / tot[k][i];
           const gap = j === top ? 0 : Math.min(2, sl / 2);       // surface gap before the next one
           const ll = Math.max(0.5, sl - gap);
-          const inner = zero + dir * (col * acc) / tot[k][i];     // the end nearer zero
+          const inner = base + dir * (col * acc) / tot[k][i];     // the end nearer its base
           acc += v;
-          const y0 = k ? inner : inner - ll;                      // top edge of the segment
+          const y0 = dir > 0 ? inner : inner - ll;                // top edge of the segment
           if (j === top && ll > 4 && bw >= 6) {                   // 4 px rounded data end
             const r = 4;
-            el('path', { d: k
+            el('path', { d: dir > 0
               ? `M${x0},${y0}V${y0 + ll - r}q0,${r} ${r},${r}h${bw - 2 * r}q${r},0 ${r},-${r}V${y0}Z`
               : `M${x0},${y0 + ll}V${y0 + r}q0,-${r} ${r},-${r}h${bw - 2 * r}q${r},0 ${r},${r}V${y0 + ll}Z`,
             fill: s.color }, svg);
@@ -316,7 +333,7 @@ const Charts = (() => {
     });
     el('line', { x1: m.l, x2: W - m.r, y1: zero, y2: zero, stroke: css('--axis'), 'stroke-width': 1,
                  'shape-rendering': 'crispEdges' }, svg);
-    for (const h of halves) { svg.appendChild(h.lab); delete h.lab; }       // above the columns
+    for (const h of halves) { for (const l of h.lab) svg.appendChild(l); delete h.lab; }   // above the columns
     yLab(svg, m, W, zero + 4, '0', { 'font-size': 11, fill: css('--tick') });
     xAxis(svg, x, m.l, pw, H - m.b, H);
     // hit targets: the whole slot, both halves

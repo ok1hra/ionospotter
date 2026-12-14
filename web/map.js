@@ -71,6 +71,26 @@ const SkMap = (() => {
     }
     return null;
   }
+  // A station's own locator, when its message names one — JS8 "@HB EM24", "CQ CQ
+  // EM24", "GRID EM24AB" (the frame's sender is the spot's call); FT8 / FT4 "CQ
+  // F4HDR JO10", "K8Y K1INE EL88", "… R EN37" (the spot's call is the sender, its
+  // locator the message's last word; RR73 and reports are none); WSPR "EA5UV IM99
+  // 23", "CT1ETL/1 IM58OB 37" (the call, its locator, dBm): the map puts it
+  // there and the distance is counted to it, not to its DXCC's middle (Dan,
+  // 2026-12-13: JS8, then FT8, then WSPR). The DXCC stays its country (name, prefix: the
+  // Country column, its filter, VOACAP).
+  const GRID_MODES = new Set(['JS8', 'FT8', 'FT4', 'WSPR']);
+  const GRID_RE = /(?:^|[\s,])([A-R]{2}[0-9]{2}(?:[A-X]{2})?)(?=[\s,]|$)/;
+  function gridOf(s) {
+    if (!s || !GRID_MODES.has(s.mode) || !s.msg) return null;
+    const m = String(s.msg).toUpperCase().match(GRID_RE);
+    return m && m[1] !== 'RR73' && m[1] !== String(s.call).toUpperCase() ? m[1] : null;
+  }
+  function place(s) {
+    const d = locate(s.call), g = gridOf(s), ll = g && locToLL(g);
+    if (!ll) return d;
+    return { lat: ll.lat, lon: ll.lon, name: d ? d.name : g, prefix: d ? d.prefix : '', grid: g };
+  }
   // the sun: subsolar point and altitude (IP-rotator's formulae)
   function subsolar(t) {
     const jd = t / 86400 + 2440587.5, n = jd - 2451545;
@@ -746,12 +766,12 @@ const SkMap = (() => {
       home = station.locator || ''; homeLL = station.centre || null;
       homeCall = station.call || ''; visitorCall = station.visitor || '';
     }
-    spots = list.map((s) => ({ ...s, where: s.where !== undefined ? s.where : locate(s.call) }));
+    spots = list.map((s) => ({ ...s, where: s.where !== undefined ? s.where : place(s) }));
     draw();
   }
 
   // site: where the station is for a locator and a call, as the map's centre
   // (Statistics shades the night there); subsolar, sunAlt: the sun, for it
-  return { mount, update, redraw: () => draw(), locate, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
+  return { mount, update, redraw: () => draw(), locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
            site: (loc, call) => centerFor(loc, call).ll, subsolar, sunAlt };
 })();

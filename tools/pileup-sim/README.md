@@ -1,4 +1,4 @@
-# pileup-sim — synthetic CW traffic with known truth
+# pileup-sim — synthetic CW and RTTY traffic with known truth
 
 The evidence extractor (`src/engine/callev.c`, docs/EXTRACTOR.md) is judged here on traffic whose every
 transmission is known: who sent what, when, on which frequency, as a runner or a caller. The method is
@@ -64,6 +64,26 @@ The test set (`set.sh test`) has other seeds and the other part of MASTER.SCP's 
 it is run once a candidate. A spent set is never run again: the next one takes other seeds (`SEED=200001 N=10
 tools/pileup-sim/set.sh test2 test`, 2026-12-11). Synthetic results tune and stress; they never certify a change alone — the
 real-air benches (CQWW, off a contest) stay the gate.
+
+## RTTY (2026-12-12)
+
+`scene.py --mode rtty` writes the same scenes in RTTY (contest, ragchew, split, skip; cwt is CW's): RTTY's
+texts ("CQ CQ TEST <r> <r>", "<c> <c>", "DE <c> <c>", "<c> 599 <nr> <nr> <c>", "TU <r> QRZ?"…), each over in
+ITA2 (LTRS first, USOS) at 45.45 Bd ± 0.2 %, 1.5 or 2 stop bits, a 165–175 Hz shift, mark before and after.
+keys.tsv has a fourth column, the tone's offset from the station's frequency (mark +shift/2, space −shift/2),
+and `ionospotter-pileup-sim render` keys an FSK piece with one continuous phase a station. The truth's `hz` is
+the MARK (the pair's centre + 85 Hz), as IonoSpotter spots RTTY. `run.sh` reads the mode from scene.json:
+DeepRTTY decodes (`SKIM_DRTTY_WTAP`), `ionospotter-callev-replay --rtty` extracts, `variants-rtty.txt` lists the
+variants. `MODE=rtty tools/pileup-sim/set.sh dev` makes the set on 20 m's RTTY part.
+
+Is it like the air? `realism.py --scp MASTER.SCP REAL… -- SIM…` puts the clean-word share by SNR side by side.
+JARTS 2026's 40 m DeepRTTY words against a first synthetic contest (2026-12-12): real 20 / 42 / 63 / 71 / 75 %
+at 5 / 10 / 15 / 20 / 25 dB, synthetic 17 / 39 / 66 / 68 / 54 % — close up to 20 dB.
+
+The real-air RTTY bench is `tools/callev-bench/rttyrun.sh NAME [PRESET] [KNOB=V…]` (JARTS 2026, 40 m, 13
+band-hours of DeepRTTY word dumps against the RBN, `rtty_referee.py`) and `rttysum.py` (dev hours and two
+holdout sets); balanced reproduces EXTRACTOR.md's RTTY table. An RTTY preset is tuned on the recorded RTTY
+contests' datalog (word dumps + the RBN feed), not on one contest alone.
 
 The stations behave as Morse Runner's do; the code is written from that behaviour, not taken from Morse
 Runner's sources (MPL-2.0). Morse Runner CE under Wine, its own recording, is the realism check beside it:

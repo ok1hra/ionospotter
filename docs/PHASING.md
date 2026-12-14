@@ -844,6 +844,24 @@ and merged: the messages by who decoded them; for JS8 a line for each
 period that held a frame, `"mode":"JS8"` with its `sub`) beside the
 combiner's states and events.
 
+**OHF merged** (Dan, 2026-12-11: "doplň slučování"; `[phase] merged_ohf`,
+off by default, a tick beside JTTY's). Unlike JTTY, ONE helper a dial takes
+all three streams: `ionospotter-ohfd --streams 3` reads framed chunks
+("OHF" + the stream + a count + samples; "OHJ" = that stream jumped on, a
+fresh receiver for it), runs a receiver a stream and groups their bursts —
+the same header (call, seq, gear, beacon, rv) within 3 s of the streams'
+clocks, a headerless one by time and carrier — flushed 3 s after the first
+stream reported it; the B line carries three masks (detected, header,
+payload; bit 0 the combination, 1 A, 2 B) and the best SNR. The payload
+goes to the one L2 reader once, so a link's file is put together from the
+chunks either antenna heard (gate `ohf-product`: a beacon on A only, a
+datagram on all three, a file whose first two chunks only A and the rest
+only B heard — three spots, alone A / none / alone B, the file whole). A
+spot's `alone` is the header's mask for a beacon or a bare header, the
+payload's for a frame or a file; `ohf.rx[].div` counts the bursts by
+stream (`cycles` = the minutes all three were fed). Not measured on air;
+counted since the start (status.json only).
+
 ## Numbers that are true, weights that are judged (2026-12-09)
 
 Dan, 2026-12-09: "v DX clusteru hlásí poměr 95|5, ale na S-metru ve Fast
@@ -1106,6 +1124,119 @@ hence `RAMP_SAME` (Continuity, above).
 - The truth tool's `snr_y` reads nothing (−99) where the weight changes
   within 2 s of a transmission and a carrier stands in the channel: the
   output's "noise" then holds two weights' worth of it.
+
+## Combining and cancelling (2026-12-13)
+
+Dan posted the panel of a 40 m station — A (TX ANT) 13.3 dB, B (RX Loop)
+5.9 dB, Σ 28.9 dB in 500 Hz, "+15.7 dB over the better antenna" — and was
+told by people who know arrays that this cannot be: two channels with
+uncorrelated noise give at most 3 dB (S +6 dB, N +3 dB). They are right for
+uncorrelated noise, and the page did not say which kind of gain it showed.
+
+**The bound.** With independent noise the best weight (MRC) gives the sum
+of the two SNRs: (SNR_A + SNR_B) / max(SNR_A, SNR_B) over the better
+antenna — +3.0 dB where both hear the station alike, +1.0 dB at 6 dB
+apart, and +0.7 dB for 13.3 against 5.9 dB. Beyond it a weight can only
+gain where the two antennas' noise is one source (coherence |γ|² near 1):
+the weight then subtracts it, a canceller (MFJ-1026, the NCC-2) rather
+than combining. In the screenshot the weight was "B, and A × 0.26 at 84°"
+with "a null in 100 % of the band": the RX loop as a noise reference for
+the TX antenna. For +15.7 dB the noise in that channel had to be
+|γ|² ≈ 0.94–0.99 coherent — A's floor dominated by about 15 dB by a local
+source the loop hears too. Half an hour later 40 m read |γ|² 0.21, no
+null, +0.55 dB.
+
+**What the page says now** (`SkimCombinerSplit`, `skim_combiner_split`):
+a measured gain is taken apart into
+
+- `div_db` — combining: the gain, but never more than `bound_db`, the
+  independent-noise bound above, from the same measurement's SNR_A and
+  SNR_B;
+- `canc_db` — the rest: noise both antennas hear alike, cancelled; with
+  `ncoh`, the measured |γ|² of the noise in the same spaces;
+- `best_db` — what the best one weight gives on the same marks and
+  spaces: the largest eigenvalue of R_n⁻¹·R_s (R_s = marks − noise, made
+  positive semi-definite), over the better antenna. A fixed weight's
+  measured SNR can never exceed it; a reading over it by more than
+  `MEAS_OVER_DB` (1 dB) compared marks and noise through different weights
+  or different noise, and is **no measurement**: the channel's `meas` and a
+  spot's keyed reading are dropped (the page then shows the estimate, a spot
+  takes the channel's last ten seconds or the estimate).
+
+The panel splits Σ's bar (the cancelled part striped) and writes "= +0.7
+combining (…) + +15.0 cancelled: noise both antennas hear alike (|γ|² …)";
+the band's line and Φ's tip add how many stations had noise cancelled
+(status.json `meas_div_db`, `meas_canc_db`, `meas_canc_n`; /api/phase's
+`chan.meas` `div_db` … `ncoh`; the datalog's channel `meas_canc_db`,
+`meas_best_db`, `meas_ncoh`). The DX cluster's Φ dB tip takes a spot apart
+from its own Φ dB and A↔B (the bound needs only B − A), the number
+underlined with dots where part of it was cancelled.
+
+**The spot that was not a measurement.** The truth bench (eight 3-minute
+pairs, 555 station reports measured on their keying, the text extractor)
+held one report under MVDR, K4PN on 160 m: +16.6 dB over the better
+antenna for a transmission that had **−9.0**. Its window's marks on A and
+on B stood under the noise of the seconds around: both SNRs fell to
+`MEAS_EPS` (−17 dB), B − A read 0.00, and the output's SNR + 17 dB became
+the "gain". The best weight on those samples gives nothing, so the report
+is refused now; it reads −0.5 dB from the channel's last seconds. The
+largest over-report of the bench fell from +24.5 to +10.2 dB; the rest
+unchanged (|err| median 0.52 dB, p90 1.91).
+
+**The −9 dB was true** (2026-12-14). Taken frame by frame (the dump's
+coefficients, A, B and the output a quarter second at a time), K4PN's
+channel ran MRC (B against A at 54°, measured +0.9 … +1.2 dB) until a
+broadband pulse — 0.5 s, 18 dB over the floor on both antennas alike;
+on 160 and 80 m one every 8–20 s — made the group's noise "one source":
+its coherence stayed over `COH_ON` for the 2 s Auto waits, Auto put a null
+on it (MVDR, 143°) a quarter second before his call, the null took part
+of his signal with it, and B's noise came in 7 dB over the spaces before.
+At 49 s the coherence fell and MRC came back. The reports read about 0
+because the text extractor measures the last 8 s: MRC's good seconds and
+the null's bad ones together. The truth bench says now how far a
+transmission's weight moved over it and the 2 s before (`wchg`, the
+largest 1 − |w₀ᴴw|² / (|w₀|²·|w|²); phase-truth-sum.py splits steady /
+moved / turned): on the short pairs 154 of 631 moved by 0.1 or more,
+21 % of them under −0.5 dB (steady ones 6 %), 6.5 % under −3 dB (2.3 %).
+
+**A pulse teaches the noise nothing** (`PULSE_REL`, `PULSE_MAX_S`): a
+tick in which the group's quiet channels stand together 6 dB over their
+averaged noise (A and B each against its own) leaves the group's noise
+and coherence as they were, up to 3 s in a row — a noise that stays is
+the noise, 3 s later. K4PN −9.0 → −6.8 dB (the rest is the channel's
+weight, made for the station before him). Ten short pairs, 631
+transmissions: median +0.67 either way, mean +0.69 → +0.71, under −1 dB
+5.7 → 4.9 %, under −3 dB 3.3 → 3.2 %; 160 m under −0.5 dB 15 → 8 %. The
+reports: gain |err| median 0.57 → 0.54 dB, A's part 5.8 → 4.9 points.
+hra3's sunrise pairs (7347 transmissions, an interferer that stays):
+unchanged — median +0.00, mean +0.11, under −1 dB 7.3 → 7.2 %, the
+reports' gain |err| median 0.50 → 0.42 dB. Gate `phase`: pulses 20 dB over a weak noise of the
+same source (|γ|² 0.33) held Auto's null on all along; now MRC — and an
+interferer that comes to stay is still nulled.
+
+**Tried and not taken**: a keyed channel holding its layer-1 weight until
+a new one that points elsewhere (by 0.1) measured 0.3 dB better, as the
+contest's candidates are. K4PN −2.9 dB, but the short pairs got worse:
+under −3 dB 3.3 → 4.0 %, median +0.63 — the weight held is more often the
+stale one (another station's) than the new one is wrong.
+
+**Tried and not taken**: the output's noise in a spot's measurement
+measured (its own power in the spaces) instead of A's and B's noise through
+the coefficients (wᴴ·R_n·w) — the suspect under a null, as a difference of
+two large numbers. On a steady synthetic interferer both read the truth
+within 1.5 dB; on the pairs the model was a little better (|err| median
+0.52 vs 0.56 dB, bias +0.06 vs +0.12). Kept as it was.
+
+**On the air.** hra3's sunrise pairs (2026-12-09, 12-10, 12-12 15 m and
+12-09 10 m, 20 min each, the inverter-like interferer coherent on both
+antennas; 7347 CW transmissions): the best one fixed weight on a
+transmission's own samples gave more than +3 dB over the better antenna
+for 635 of the 18 945 transmissions both antennas heard at 0 dB or more,
+more than +6 dB for 226, up to +12.7 dB (15 m, A 10.7 and B 10.1 dB) —
+the bound broken where the noise is one source, as it should be; the
+median under a null stays +0.04 dB. The check dropped 166 of 5792
+channel measurements there (|err| against the truth median 0.27 → 0.26,
+p90 1.54 → 1.33 dB) and none of the 411 station reports.
 
 ## Settings and coexistence
 

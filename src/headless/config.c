@@ -1,6 +1,7 @@
 /* config.c — see config.h. Part of IonoSpotter. GPL-3.0-or-later.
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "config.h"
+#include "ohf.h"
 
 #include "engine/combiner.h"
 #include "headless/datalog.h"
@@ -100,17 +101,17 @@ static const char DEFAULT_CONFIG[] =
   "\n[bands]\n"
   "# name=centre Hz [modes], in receiver order (RX1 first). At 96 kHz a band\n"
   "# spans its centre +-48 kHz. modes (the band x mode matrix of Settings ->\n"
-  "# Bands): cw, rtty, ft8, ft4, js8, wspr, jtty (cw:v2 = the v0.7 decoder, cw:v4 =\n"
+  "# Bands): cw, rtty, ft8, ft4, js8, wspr, jtty, ohf (cw:v2 = the v0.7 decoder, cw:v4 =\n"
   "# DeepCW v2 narrow, cw:deepcw = DeepCW v1); none = received, nothing\n"
   "# decoded; off keeps the band here without receiving it. At most 8 on — the\n"
   "# board's own receiver has 8 an IP (IonoSpotter's bitstream, [rp] stream=skrs:\n"
   "# as many as the board has slots, 24 on a 122-16, 8 on a 125-14 or a TRX-duo):\n"
   "# to have 12 m, take off from it and put it on another band.\n"
-  "160m=1845500 cw,rtty,ft8,ft4,js8,wspr,jtty\n80m=3545500 cw,rtty,ft8,ft4,js8,wspr,jtty\n"
-  "40m=7045500 cw,rtty,ft8,ft4,js8,wspr,jtty\n30m=10125000 cw,rtty,ft8,ft4,js8,wspr,jtty\n"
-  "20m=14045500 cw,rtty,ft8,ft4,js8,wspr,jtty\n17m=18113500 cw,rtty,ft8,ft4,js8,wspr,jtty\n"
-  "15m=21045500 cw,rtty,ft8,ft4,js8,wspr,jtty\n10m=28045500 cw,rtty,ft8,ft4,js8,wspr,jtty\n"
-  "12m=24915500 cw,rtty,ft8,ft4,js8,wspr,jtty,off\n"
+  "160m=1845500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n80m=3545500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n"
+  "40m=7045500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n30m=10125000 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n"
+  "20m=14045500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n17m=18113500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n"
+  "15m=21045500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n10m=28045500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf\n"
+  "12m=24915500 cw,rtty,ft8,ft4,js8,wspr,jtty,ohf,off\n"
   "\n[schedule]\n# when a band (40m=…) or one of its modes (40m.rtty=…) decodes: UTC\n"
   "# windows (2000-0600) and the sun at [station] locator (sunset-60..sunrise+60,\n"
   "# night, day, grayline), \",\" between them; none = always\n"
@@ -132,11 +133,15 @@ static const char DEFAULT_CONFIG[] =
   "# who decides a v4 band's spots: the evidence extractor (fast, balanced or\n"
   "# strict: how long a call waits for its proof; v2: extractor v2, fewer\n"
   "# callers and busts — docs/EXTRACTOR-V2.md)\n"
-  "#extractor=balanced\n"
+  "#extractor=strict\n"
+  "# or gated: WX7V/WF8Z's Gated Rule (SparkGap's spot rule on the same words)\n"
   "# a second extractor on the same words, for comparison only (fast, balanced,\n"
-  "# strict or v2; empty = none): its spots are never sent, they go to the\n"
-  "# datalog's callev trace, the analysis database and the status\n"
-  "#extractor_shadow=\n# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
+  "# strict, v2 or gated; none = none, empty = v2): its spots are never sent,\n"
+  "# they go to the datalog's callev trace, the analysis database, the status\n"
+  "# and the page comparing the extractors against the RBN (/extractors.html)\n"
+  "#extractor_shadow=v2\n"
+  "# … and a second one beside it, the same way (empty = gated)\n"
+  "#extractor_shadow2=gated\n# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
   "log=false\n"
   "# on a band that decodes RTTY too, keep its CW decoders off the RTTY stations\n"
   "# it copies (an FSK tone reads as junk CW); off until measured live\n"
@@ -157,6 +162,9 @@ static const char DEFAULT_CONFIG[] =
   "# strict) or current (the text extractor: more callers spotted, on the\n"
   "# runner's frequency)\n"
   "#rtty_extractor=balanced\n"
+  "# a second DeepRTTY extractor on the same words, for comparison only (fast,\n"
+  "# balanced or strict; empty = none), as extractor_shadow\n"
+  "#rtty_extractor_shadow=\n"
   "\n[feed]\n# telnet spot feed (validated CQ spots only); port 0 = off.\n"
   "# call = YOUR callsign: the feed stays OFF until it is set.\n"
   "call=\nport=7300\n"
@@ -186,8 +194,8 @@ static const char DEFAULT_CONFIG[] =
   "# (WSPR), the spot archive ([archive]); mode names comma-separated, none =\n"
   "# nothing. The web page shows every spot. An upload goes under call above\n"
   "# and [station] locator (its first 4 characters) — without both, none\n"
-  "telnet=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY\nrbn=CW,RTTY\npskreporter=FT8,FT4,JS8\nwsprnet=WSPR\n"
-  "archive=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY\n"
+  "telnet=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY,OHF\nrbn=CW,RTTY\npskreporter=FT8,FT4,JS8\nwsprnet=WSPR\n"
+  "archive=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY,OHF\n"
   "# the learned feed gate (skimmer-compare gate/learn.py) is built in; gate=FILE\n"
   "# runs another model (it must name every feature). gate_mode: shadow scores\n"
   "# every spot and only reports, on holds back the ones below its threshold,\n"
@@ -321,7 +329,7 @@ static const char DEFAULT_CONFIG[] =
   "# clean = plain text instead of the time tape; sound = heard while decoding\n"
   "#open_on_spot=true\n#bandwidth=400\n#autotune=true\n#afc=true\n#afc_max_hz=60\n"
   "#afc_rate=60\n#reverse=false\n#usos=true\n#squelch_db=0\n"
-  "#clean=false\n#sound=true\n"
+  "#clean=true\n#sound=true\n"
   "\n[wspr]\n# WSPR decoded beside CW/RTTY: every WSPR-2 frequency (dial + 1400-1600 Hz)\n"
   "# inside a band received, each even minute (WSJT-X's wsprd, built in);\n"
   "# the stations heard in the last 24 h are on the web page (Statistics).\n"
@@ -353,6 +361,14 @@ static const char DEFAULT_CONFIG[] =
   "# decoded (empty = all)\n"
   "enabled=false\nsubmodes=normal,fast,turbo,slow\nlo_hz=200\nhi_hz=3500\n"
   "threads=0\nbands=\nserve=true\nclean=0.80\n"
+  "\n[ohf]\n# OHF (open-hf-2800, NT7S) decoded on its frequencies where a band's line\n"
+  "# names ohf: bursts at the dial + 200-2800 Hz (2.8 kHz wide gears) and in\n"
+  "# four 500 Hz slots. dials = USB-D dial frequencies (MHz, a trailing n = 500 Hz\n"
+  "# only); empty = open-hf-2800's trial frequencies 7.088 10.133n 14.115 28.110.\n"
+  "# Each station heard is a spot (what it sent and how big, never what);\n"
+  "# save=true keeps what was sent - texts and the files of links heard - in the\n"
+  "# state dir (ohf/), for the manager, keep_days and max_mb at most\n"
+  "dials=\nnarrow=true\nsave=true\nkeep_days=90\nmax_mb=1000\n"
   "\n[update]\n# once a day a look at the releases on GitHub (ok1hra/ionospotter):\n"
   "# auto = a newer version is downloaded, checked (sha256, a trial run on\n"
   "# this config) and swapped in for the running AppImage at hour_utc, the old\n"
@@ -425,6 +441,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_strfreev(cfg->ft8_bands);
   g_free(cfg->ft8_pskr_host);
   g_strfreev(cfg->js8_bands);
+  g_free(cfg->ohf_dials);
   if (cfg->filter_re) { g_regex_unref(cfg->filter_re); }
   memset(cfg, 0, sizeof(*cfg));
 }
@@ -511,7 +528,7 @@ gboolean skim_hd_config_call_pass(const SkimHdConfig *cfg, const char *call) {
 static gboolean ev_preset_of(const char *s, SkimCallevPreset *out) {
   static const struct { const char *name; SkimCallevPreset p; } T[] = {
     { "fast", SKIM_CALLEV_FAST }, { "balanced", SKIM_CALLEV_BALANCED }, { "strict", SKIM_CALLEV_STRICT },
-    { "v2", SKIM_CALLEV_V2 },
+    { "v2", SKIM_CALLEV_V2 }, { "gated", SKIM_CALLEV_GATED },
   };
   for (guint i = 0; i < G_N_ELEMENTS(T); i++) {
     if (g_ascii_strcasecmp(s, T[i].name) == 0) { *out = T[i].p; return TRUE; }
@@ -539,12 +556,12 @@ const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter
  * "One of the ADIF values for MODE or SUBMODE"; it asks for panoramic RTTY
  * decoders by name) — CW, RTTY and WSPR too since 2026-11-30 (Dan), its
  * default stays FT8/FT4/JS8 */
-/* JTTY is no ADIF mode yet: not to PSK Reporter */
+/* JTTY and OHF are no ADIF modes yet: not to PSK Reporter */
 const guint SKIM_HD_TO_CAN[SKIM_HD_TO_N] = {
-  SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY, SKIM_HD_R_ALL & ~SKIM_HD_R_JTTY,
+  SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY, SKIM_HD_R_ALL & ~(SKIM_HD_R_JTTY | SKIM_HD_R_OHF),
   SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL,
 };
-const char *const SKIM_HD_R_NAME[7] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY" };
+const char *const SKIM_HD_R_NAME[8] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
 
 guint skim_hd_mode_bit(const char *mode) {
   for (guint k = 0; mode && k < G_N_ELEMENTS(SKIM_HD_R_NAME); k++) {
@@ -668,6 +685,7 @@ char *skim_hd_band_modes(const SkimHdBand *b, SkimCwEngine dflt) {
   if (b->js8) { g_string_append_printf(s, "%sjs8", s->len ? "," : ""); }
   if (b->wspr) { g_string_append_printf(s, "%swspr", s->len ? "," : ""); }
   if (b->jtty) { g_string_append_printf(s, "%sjtty", s->len ? "," : ""); }
+  if (b->ohf) { g_string_append_printf(s, "%sohf", s->len ? "," : ""); }
   if (!s->len) { g_string_append(s, "none"); }
   if (b->off) { g_string_append(s, ",off"); }
   if (b->worker[0]) { g_string_append_printf(s, " @%s", b->worker); }
@@ -839,6 +857,8 @@ static gboolean band_parse(SkimHdBand *b, const char *name, const char *value,
         b->wspr = b->digi_named = TRUE;
       } else if (g_strcmp0(t, "jtty") == 0) {
         b->jtty = b->digi_named = TRUE;
+      } else if (g_strcmp0(t, "ohf") == 0) {
+        b->ohf = b->digi_named = TRUE;
       } else if (g_strcmp0(t, "none") == 0) {
         b->digi_named = TRUE;                   /* nothing decoded: the matrix's empty row */
       } else if (g_strcmp0(t, "off") == 0) {
@@ -896,7 +916,7 @@ static gboolean band_parse(SkimHdBand *b, const char *name, const char *value,
         }
       } else {
         ok = bad(error, path, "band %s: mode \"%s\" (cw, cw:v3, cw:v4, cw:v2, cw:deepcw, rtty, ft8, "
-                 "ft4, js8, wspr, jtty, none, off, "
+                 "ft4, js8, wspr, jtty, ohf, none, off, "
                  "@worker, ip=a|b|ab, in=1|2, rate=…, phase=…, utc=…)", name, t);
       }
     }
@@ -1118,7 +1138,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
      * three times those decoders' CPU there; [phase] digital leaves them on
      * the combination */
     if (!opt_bool(kf, "phase", "merged_wspr", FALSE, &h->phase_merged_wspr, path, error) ||
-        !opt_bool(kf, "phase", "merged_jtty", FALSE, &h->phase_merged_jtty, path, error)) {
+        !opt_bool(kf, "phase", "merged_jtty", FALSE, &h->phase_merged_jtty, path, error) ||
+        !opt_bool(kf, "phase", "merged_ohf", FALSE, &h->phase_merged_ohf, path, error)) {
       return FALSE;
     }
     if (!opt_num(kf, "phase", "tc_s", 1.0, 0.1, 30, FALSE, &h->phase_tc_s, path, error) ||
@@ -1193,7 +1214,9 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   {
     char *ex = g_key_file_get_string(kf, "decode", "extractor", NULL);
     h->ev = TRUE;
-    h->ev_preset = SKIM_CALLEV_BALANCED;
+    /* strict unless said (2026-12-13, Dan: the main extractor strict, v2 and
+     * the Gated Rule its shadows — compared against the RBN from the start) */
+    h->ev_preset = SKIM_CALLEV_STRICT;
     if (ex) { g_strstrip(ex); }
     /* "current" (the text extractor) left the choices on 2026-12-04 (Dan):
      * off a contest it spots callers (held 9 %) and busts (7 %); a config
@@ -1201,7 +1224,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
      * the benches. */
     if (ex && ex[0] && g_ascii_strcasecmp(ex, "current") != 0) {
       if (!ev_preset_of(ex, &h->ev_preset)) {
-        bad(error, path, "[decode] extractor \"%s\" (fast, balanced, strict or v2)", ex);
+        bad(error, path, "[decode] extractor \"%s\" (fast, balanced, strict, v2 or gated)", ex);
         g_free(ex);
         return FALSE;
       }
@@ -1211,16 +1234,36 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   {
     /* the shadow extractor (2026-12-11, Dan): its spots only compared */
     char *ex = g_key_file_get_string(kf, "decode", "extractor_shadow", NULL);
+    /* v2 unless said, "none" = none (2026-12-13, Dan) */
     h->ev_shadow = FALSE;
     h->ev_shadow_preset = SKIM_CALLEV_V2;
     if (ex) { g_strstrip(ex); }
-    if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
-      if (!ev_preset_of(ex, &h->ev_shadow_preset)) {
-        bad(error, path, "[decode] extractor_shadow \"%s\" (fast, balanced, strict, v2 or empty)", ex);
+    if (!ex || g_ascii_strcasecmp(ex, "none") != 0) {
+      if (ex && ex[0] && !ev_preset_of(ex, &h->ev_shadow_preset)) {
+        bad(error, path, "[decode] extractor_shadow \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
         g_free(ex);
         return FALSE;
       }
       h->ev_shadow = h->ev_shadow_preset != h->ev_preset;   /* the same one twice compares nothing */
+    }
+    g_free(ex);
+  }
+  {
+    /* … and a second shadow beside it (2026-12-13, Dan: "budou dva 1 a 2"):
+     * none where it names the one in use or the first shadow's */
+    char *ex = g_key_file_get_string(kf, "decode", "extractor_shadow2", NULL);
+    /* the Gated Rule unless said, "none" = none (2026-12-13, Dan) */
+    h->ev_shadow2 = FALSE;
+    h->ev_shadow2_preset = SKIM_CALLEV_GATED;
+    if (ex) { g_strstrip(ex); }
+    if (!ex || g_ascii_strcasecmp(ex, "none") != 0) {
+      if (ex && ex[0] && !ev_preset_of(ex, &h->ev_shadow2_preset)) {
+        bad(error, path, "[decode] extractor_shadow2 \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
+        g_free(ex);
+        return FALSE;
+      }
+      h->ev_shadow2 = h->ev_shadow2_preset != h->ev_preset &&
+                      !(h->ev_shadow && h->ev_shadow2_preset == h->ev_shadow_preset);
     }
     g_free(ex);
   }
@@ -1235,12 +1278,33 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (ex && g_ascii_strcasecmp(ex, "current") == 0) {
       h->rtty_ev = FALSE;
     } else if (ex && ex[0]) {
-      if (!ev_preset_of(ex, &h->rtty_ev_preset) || h->rtty_ev_preset == SKIM_CALLEV_V2) {
+      if (!ev_preset_of(ex, &h->rtty_ev_preset) || h->rtty_ev_preset == SKIM_CALLEV_V2 ||
+          h->rtty_ev_preset == SKIM_CALLEV_GATED) {
         bad(error, path, "[decode] rtty_extractor \"%s\" (fast, balanced, strict or current)", ex);
         g_free(ex);
         return FALSE;
       }
       h->rtty_ev = TRUE;
+    }
+    g_free(ex);
+  }
+  {
+    /* DeepRTTY's shadow extractor (2026-12-12, Dan): as extractor_shadow,
+     * on the RTTY words; nothing to compare with the text extractor. v2 is
+     * refused as in rtty_extractor: skim_callev_new_rtty runs it as balanced
+     * until an RTTY v2 is tuned (on the recorded RTTY contests) */
+    char *ex = g_key_file_get_string(kf, "decode", "rtty_extractor_shadow", NULL);
+    h->rtty_ev_shadow = FALSE;
+    h->rtty_ev_shadow_preset = SKIM_CALLEV_BALANCED;
+    if (ex) { g_strstrip(ex); }
+    if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
+      if (!ev_preset_of(ex, &h->rtty_ev_shadow_preset) || h->rtty_ev_shadow_preset == SKIM_CALLEV_V2 ||
+          h->rtty_ev_shadow_preset == SKIM_CALLEV_GATED) {
+        bad(error, path, "[decode] rtty_extractor_shadow \"%s\" (fast, balanced, strict or empty)", ex);
+        g_free(ex);
+        return FALSE;
+      }
+      h->rtty_ev_shadow = h->rtty_ev && h->rtty_ev_shadow_preset != h->rtty_ev_preset;
     }
     g_free(ex);
   }
@@ -1844,7 +1908,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
         !opt_bool(kf, "rtty_palette", "usos", TRUE, &h->rtty_palette.usos, path, error) ||
         !opt_bool(kf, "rtty_palette", "second_decoder", TRUE, &h->rtty_palette.second_decoder, path,
                   error) ||
-        !opt_bool(kf, "rtty_palette", "clean", FALSE, &h->rtty_palette.clean, path, error) ||
+        !opt_bool(kf, "rtty_palette", "clean", TRUE, &h->rtty_palette.clean, path, error) ||
         !opt_bool(kf, "rtty_palette", "sound", TRUE, &h->rtty_palette.sound, path, error) ||
         !opt_num(kf, "rtty_palette", "bandwidth", 400, 250, 500, TRUE, &bw, path, error) ||
         !opt_num(kf, "rtty_palette", "afc_max_hz", 60, 10, 180, TRUE, &mx, path, error) ||
@@ -1892,6 +1956,35 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
      * (Dan, 2026-11-27) */
     h->wspr_upload_url = wu && *wu ? g_strdup(wu) : NULL;
     g_free(wc); g_free(wl); g_free(wu);
+  }
+
+  {
+    /* [ohf] (ohf.h): the dials, the 500 Hz slots, what is kept and how long */
+    double kd = 90, mm = 1000;
+    if (!opt_bool(kf, "ohf", "narrow", TRUE, &h->ohf_narrow, path, error) ||
+        !opt_bool(kf, "ohf", "save", TRUE, &h->ohf_save, path, error) ||
+        !opt_num(kf, "ohf", "keep_days", 90, 1, 3650, TRUE, &kd, path, error) ||
+        !opt_num(kf, "ohf", "max_mb", 1000, 10, 1000000, TRUE, &mm, path, error)) {
+      return FALSE;
+    }
+    h->ohf_keep_days = (guint)kd;
+    h->ohf_max_mb = (guint)mm;
+    char *od = g_key_file_get_string(kf, "ohf", "dials", NULL);
+    if (od && *g_strstrip(od)) {
+      SkimOhfDial d[SKIM_OHF_MAX_SLOTS];
+      char bands[SKIM_OHF_MAX_SLOTS][8], *badw = NULL;
+      const guint n = skim_ohf_parse_dials(od, d, bands, SKIM_OHF_MAX_SLOTS, &badw);
+      if (badw || !n) {
+        bad(error, path, "[ohf] dials: \"%s\" (dial frequencies in MHz, e.g. 14.115, a trailing n = 500 Hz only)",
+            badw ? badw : od);
+        g_free(badw);
+        g_free(od);
+        return FALSE;
+      }
+      h->ohf_dials = od;
+    } else {
+      g_free(od);
+    }
   }
 
   {
@@ -2230,7 +2323,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     char **tk = g_strsplit_set(v ? v : "", ", \t", -1);
     for (char **t = tk; *t && !h->digi_matrix; t++) {
       h->digi_matrix = !strcmp(*t, "ft8") || !strcmp(*t, "ft4") || !strcmp(*t, "js8") ||
-                       !strcmp(*t, "wspr") || !strcmp(*t, "jtty") || !strcmp(*t, "none");
+                       !strcmp(*t, "wspr") || !strcmp(*t, "jtty") || !strcmp(*t, "ohf") ||
+                       !strcmp(*t, "none");
     }
     g_strfreev(tk);
     g_free(v);
@@ -2404,9 +2498,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   }
   if (ok) {                                    /* what runs, from the bands received */
     gboolean a8 = FALSE, a4 = FALSE, aj = FALSE, aw = FALSE;
-    h->jtty = FALSE;
+    h->jtty = h->ohf = FALSE;
     for (guint i = 0; i < h->nb; i++) {
       h->jtty |= h->band[i].jtty;
+      h->ohf |= h->band[i].ohf;
       a8 |= h->band[i].ft8;
       a4 |= h->band[i].ft4;
       aj |= h->band[i].js8;
@@ -2432,7 +2527,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     const gboolean upw = given(kf, "wspr", "upload", NULL) ? h->wspr_upload : TRUE;
     const guint was[SKIM_HD_TO_N] = {
       SKIM_HD_R_CW | (h->feed_rtty ? SKIM_HD_R_RTTY : 0) | (h->ft8_feed ? SKIM_HD_R_FT8 | SKIM_HD_R_FT4 : 0) |
-          (h->js8_feed ? SKIM_HD_R_JS8 : 0) | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY,
+          (h->js8_feed ? SKIM_HD_R_JS8 : 0) | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY | SKIM_HD_R_OHF,
       SKIM_HD_R_CW | (h->feed_rtty ? SKIM_HD_R_RTTY : 0),
       (up8 ? SKIM_HD_R_FT8 | SKIM_HD_R_FT4 : 0) | (upj ? SKIM_HD_R_JS8 : 0),
       upw ? SKIM_HD_R_WSPR : 0,
@@ -2449,7 +2544,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
         if (!**x || g_ascii_strcasecmp(*x, "none") == 0) { continue; }
         const guint b = skim_hd_mode_bit(*x);
         if (!b) {
-          ok = bad(error, path, "[feed] %s: \"%s\" is no mode (CW, RTTY, FT8, FT4, JS8, WSPR, JTTY, or none)",
+          ok = bad(error, path, "[feed] %s: \"%s\" is no mode (CW, RTTY, FT8, FT4, JS8, WSPR, JTTY, OHF, or none)",
                    SKIM_HD_TO_KEY[t], *x);
         } else if (!(b & SKIM_HD_TO_CAN[t])) {
           char *can = skim_hd_route_modes(SKIM_HD_TO_CAN[t]);
@@ -2574,13 +2669,14 @@ gboolean skim_hd_config_load(SkimHdConfig *cfg, const char *path, GError **error
 
 const char *const SKIM_HD_EDITABLE[] = {
   "radio.type", "radio.host", "radio.rate", "radio.clock_ppm", "rp.mode", "rp.stream", "rp.b_host", "rp.b_rate",
-  "rp.in1_name", "rp.in2_name", "rp.board", "rp.fs_dbm", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty",
+  "rp.in1_name", "rp.in2_name", "rp.board", "rp.fs_dbm", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty", "phase.merged_ohf",
+  "ohf.dials", "ohf.narrow", "ohf.save", "ohf.keep_days", "ohf.max_mb",
   "bands", "schedule",
   "decode.engine", "decode.log", "decode.suppress_cw_on_rtty", "decode.rtty_adaptive",
   "decode.rtty_adaptive_spots", "decode.rtty_adaptive_minutes", "decode.v4_workers", "decode.v4_guard",
   "decode.engine_threads",
   "decode.rtty_engine", "decode.rtty_deep_hop", "decode.rtty_extractor",
-  "decode.extractor", "decode.extractor_shadow",
+  "decode.extractor", "decode.extractor_shadow", "decode.extractor_shadow2", "decode.rtty_extractor_shadow",
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",

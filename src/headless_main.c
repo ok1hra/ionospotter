@@ -76,6 +76,8 @@
 #include "headless/hub.h"
 #include "headless/discovery.h"
 #include "headless/prop.h"
+#include "headless/extcmp.h"
+#include "headless/patt3ch.h"
 #include "headless/governor.h"
 #include "headless/json.h"
 #include "headless/logring.h"
@@ -96,6 +98,7 @@
 #include "headless/ft8.h"
 #include "headless/js8.h"
 #include "headless/jtty.h"
+#include "headless/ohf.h"
 #include "headless/voacap.h"
 #include "headless/pskreporter.h"
 #include "headless/uplink.h"
@@ -117,6 +120,7 @@
 #include "engine/band_combine.h"
 #include "headless/phase_hist.h"
 #include "headless/digi_hist.h"
+#include "engine/handoff.h"
 #include "engine/rbn_feed.h"
 
 /* "Active decoder": a channel decoding running text, not noise. The decoders
@@ -186,15 +190,15 @@ typedef struct {
   Rec          *rec;           /* [record]: this band's IQ tap, or NULL       */
   const char   *worker;        /* "@name": decoded by that worker, or NULL    */
   volatile gint remote_spots[M_N]; /* … the spots it sent, CW / RTTY (link thread) */
-  volatile gint alone_spots[4];   /* merged decoding: the spots an antenna alone gave,
-                                   * FT8, FT4, JS8, WSPR, since the start (spot_log_add) */
+  volatile gint alone_spots[5];   /* merged decoding: the spots an antenna alone gave,
+                                   * FT8, FT4, JS8, WSPR, OHF, since the start (spot_log_add) */
   gint          remote_prev[M_N];   /* main loop: at the last minute's end    */
   guint         shed_s;        /* main loop: the minute's s the thermal guard had it off */
   guint         load_shed_s;   /* … the CW v4 guard had its CW off (the CPU behind) */
   volatile gint ft8_paused;    /* the thermal guard has the band off: no FT8 (nor JS8) either */
   /* WSPR's and JTTY's minute for the statistics (digi_min_lock): their spots,
    * the calls decoded (a set), the SNR of each decode */
-  struct { guint spots; GHashTable *heard; GArray *snr; } dm[2];
+  struct { guint spots; GHashTable *heard; GArray *snr; } dm[3];
   /* the FT8/FT4, JS8 and WSPR front ends' own thread (digi_*): its queue of
    * IQ blocks, the frames in it, the frames dropped because it fell behind */
   GAsyncQueue  *digi_q;
@@ -219,6 +223,7 @@ typedef struct {
   gboolean      js8_div;       /* … and JS8, decoded on all three (merged)    */
   gboolean      wspr_div;      /* … WSPR ([phase] merged_wspr)                */
   gboolean      jtty_div;      /* … JTTY ([phase] merged_jtty)                */
+  gboolean      ohf_div;       /* … OHF ([phase] merged_ohf)                  */
   SkimPhaseHist *phist;        /* main loop: what phasing gave, kept (phase_hist.h) */
   SkimDigiHist  *dhist;        /* merged FT8/FT4 and JS8 cycles, kept (digi_hist.h;
                                 * the decoders' threads add)                     */
@@ -355,8 +360,11 @@ typedef struct {
   SkimHdFt8  *ft8;             /* [ft8]: FT8/FT4 decoded beside; NULL = off   */
   SkimHdJs8  *js8;             /* [js8]: JS8 decoded beside; NULL = off       */
   SkimHdJtty *jtty;            /* JTTY decoded beside (a band's jtty); NULL = off */
+  SkimHdOhf  *ohf;             /* OHF decoded beside (a band's ohf); NULL = off */
   SkimHdVoacap *voacap;        /* [voacap]: the propagation prediction; NULL = off */
   SkimHdProp   *prop;          /* each band's conditions by its own history (prop.h) */
+  SkimHdExtcmp *extcmp;        /* the extractors against the RBN while a shadow runs (extcmp.h) */
+  gboolean      gated_used;    /* an extractor runs the Gated Rule: patt3ch.lst kept (patt3ch.h) */
   gint64        prop_min;      /* the minute last handed to it                  */
   SkimPskr   *pskr;            /* [ft8]/[js8] upload: to PSK Reporter; NULL = off */
   SkimUplink *uplink;          /* [server]: the spots to an IonoSpotter Server; NULL = off */
@@ -619,7 +627,7 @@ static void phase_band_iq(Band *b, const float *a, const float *bb, guint n, dou
  * DIGI_BEHIND_S behind drops the block and counts it — the decoders see a
  * gap there, as for IQ lost on the wire. */
 #define DIGI_BEHIND_S 2.0
-enum { DIGI_WSPR = 1, DIGI_FT8 = 2, DIGI_JS8 = 4, DIGI_JTTY = 8 };
+enum { DIGI_WSPR = 1, DIGI_FT8 = 2, DIGI_JS8 = 4, DIGI_JTTY = 8, DIGI_OHF = 16 };
 typedef struct {
   guint   n, what;          /* frames; DIGI_* the band's modes want it       */
   gboolean div;             /* … then antenna A's and B's own (FT8/FT4 and
@@ -663,6 +671,13 @@ static gpointer digi_thread(gpointer data) {
       if (d->div && b->jtty_div) {
         skim_hd_jtty_push_div(h->jtty, a->i, SKIM_JTTY_SRC_A, d->iq + 2 * (gsize)d->n, d->n, d->t_us);
         skim_hd_jtty_push_div(h->jtty, a->i, SKIM_JTTY_SRC_B, d->iq + 4 * (gsize)d->n, d->n, d->t_us);
+      }
+    }
+    if (d->what & DIGI_OHF) {
+      skim_hd_ohf_push_at(h->ohf, a->i, d->iq, d->n, d->t_us);
+      if (d->div && b->ohf_div) {
+        skim_hd_ohf_push_div(h->ohf, a->i, SKIM_OHF_SRC_A, d->iq + 2 * (gsize)d->n, d->n, d->t_us);
+        skim_hd_ohf_push_div(h->ohf, a->i, SKIM_OHF_SRC_B, d->iq + 4 * (gsize)d->n, d->n, d->t_us);
       }
     }
     g_atomic_int_add(&b->digi_queued, -(gint)d->n);
@@ -739,6 +754,7 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
                                                   * by their schedules inside */
     if (h->js8 && !shed && !(mo & (1u << SKIM_HD_M_JS8)) && skim_hd_js8_band_used(h->js8, i)) { what |= DIGI_JS8; }
     if (h->jtty && !shed && skim_hd_jtty_band_used(h->jtty, i)) { what |= DIGI_JTTY; }
+    if (h->ohf && !shed && skim_hd_ohf_band_used(h->ohf, i)) { what |= DIGI_OHF; }
   }
   /* what the band's own IQ is: a phased band's two combinations, each made
    * only while something takes it — the digital modes' decoders, a viewer
@@ -758,10 +774,11 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   if (off) { return; }
   if (what) {
     /* FT8/FT4 and JS8 on both antennas ([phase] digital), WSPR and JTTY
-     * ([phase] merged_wspr, merged_jtty): each antenna's own beside the
+     * ([phase] merged_wspr, merged_jtty, merged_ohf): each antenna's own beside the
      * combination — not while B is missing (the combination is A then) */
     const gboolean div = iq_b && (((what & DIGI_FT8) && b->ft8_div) || ((what & DIGI_JS8) && b->js8_div) ||
-                                  ((what & DIGI_WSPR) && b->wspr_div) || ((what & DIGI_JTTY) && b->jtty_div));
+                                  ((what & DIGI_WSPR) && b->wspr_div) || ((what & DIGI_JTTY) && b->jtty_div) ||
+                                  ((what & DIGI_OHF) && b->ohf_div));
     digi_push(h, i, digi_iq, n, rate, what, div ? iq : NULL, div ? iq_b : NULL);
   }
   if (b->worker) {                             /* decoded on another PC     */
@@ -799,20 +816,22 @@ static void phase_json(GString *json, Band *b) {
   const double v[] = { u->gain_db, u->gain_a_db, u->drop_db, u->drop_p90_db, u->drop_share,
                        u->coherence, u->dmax_db, u->share_b, u->same_dir, u->gain_est_db,
                        u->drop_est_db, u->meas_db, u->meas_a_db, u->meas_b_db, u->meas_ab_db,
-                       u->meas_lost, u->ref_b, u->ref_ba_db, u->corr };
+                       u->meas_lost, u->ref_b, u->ref_ba_db, u->corr, u->meas_div_db,
+                       u->meas_canc_db };
   static const char *const k[] = { "gain_db", "gain_a_db", "drop_db", "drop_p90_db", "drop_share",
                                    "coherence", "dmax_db", "share_b", "same_dir", "gain_est_db",
                                    "drop_est_db", "meas_db", "meas_a_db", "meas_b_db", "meas_ab_db",
-                                   "meas_lost", "ref_b", "ref_ba_db", "corr" };
+                                   "meas_lost", "ref_b", "ref_ba_db", "corr", "meas_div_db",
+                                   "meas_canc_db" };
   g_string_append_printf(json, "{\"mode\":\"%s\",\"preset\":\"%s\",\"live\":%s,\"manual\":%u,"
                          "\"b_missing\":%s,\"est\":%s,"
                          "\"updates\":%" G_GUINT64_FORMAT ",\"stations\":%u,\"layer2\":%u,"
-                         "\"meas_n\":%u,\"guarded\":%u",
+                         "\"meas_n\":%u,\"meas_canc_n\":%u,\"guarded\":%u",
                          skim_phase_mode_name(ph.mode),
                          skim_phase_mode_name((SkimPhaseMode)b->ph_conf_mode),
                          b->ph_live ? "true" : "false", b->ph_nman, ph.b_missing ? "true" : "false",
                          ph.est ? "true" : "false", ph.updates, u->stations, u->layer2,
-                         u->meas_n, u->guarded);
+                         u->meas_n, u->meas_canc_n, u->guarded);
   if (b->wd_ant >= 0) {                        /* the watchdog holds the band on one antenna */
     g_string_append_printf(json, ",\"watchdog\":{\"ant\":\"%s\",\"until\":%" G_GINT64_FORMAT
                            ",\"gain_db\":%.2f}", b->wd_ant == SKIM_PHASE_B ? "b" : "a",
@@ -890,7 +909,7 @@ static guint32 bands_in_use(Hd *h) {
       const guint mo = (guint)g_atomic_int_get(&b->mode_off);
       use = skim_hd_ft8_band_used(h->ft8, i) ||
             (skim_hd_js8_band_used(h->js8, i) && !(mo & (1u << SKIM_HD_M_JS8))) ||
-            skim_hd_jtty_band_used(h->jtty, i) ||
+            skim_hd_jtty_band_used(h->jtty, i) || skim_hd_ohf_band_used(h->ohf, i) ||
             (skim_hd_wspr_band_used(h->wspr, i) && !(mo & (1u << SKIM_HD_M_WSPR)));
     }
     if (use) { m |= 1u << i; }
@@ -1233,14 +1252,19 @@ static void dec_json(GString *json, Dec *d, const char *paused, gint64 now) {
       s.spots, s.drops, d->p ? skim_pipeline_threads(d->p) : 0);
   /* the shadow extractor beside the one in use (2026-12-11, Dan): who spotted
    * what, and how much of it the other had too (call and band, 15 min) */
-  const char *sx = d->p ? skim_pipeline_shadow_name(d->p) : NULL;
-  if (sx) {
+  /* … and the second shadow (2026-12-13): "shadow2" the same way */
+  for (int k = 0; k < 2; k++) {
+    const char *sx = d->p ? skim_pipeline_shadow_name(d->p, k) : NULL;
+    if (!sx) { continue; }
     guint mn, mb, sn, sb;
-    skim_pipeline_shadow_counts(d->p, &mn, &mb, &sn, &sb);
+    skim_pipeline_shadow_counts(d->p, k, &mn, &mb, &sn, &sb);
     g_string_truncate(json, json->len - strlen("\"recent\":["));
-    g_string_append_printf(json, "\"extractor\":\"%s\",\"shadow\":{\"x\":\"%s\",\"spots\":%u,\"also_main\":%u,"
+    if (!k || !skim_pipeline_shadow_name(d->p, 0)) {
+      g_string_append_printf(json, "\"extractor\":\"%s\",", skim_pipeline_extractor_name(d->p));
+    }
+    g_string_append_printf(json, "\"%s\":{\"x\":\"%s\",\"spots\":%u,\"also_main\":%u,"
                            "\"main_spots\":%u,\"main_also\":%u},\"recent\":[",
-                           skim_pipeline_extractor_name(d->p), sx, sn, sb, mn, mb);
+                           k ? "shadow2" : "shadow", sx, sn, sb, mn, mb);
   }
   GPtrArray *rec = d->p ? band_recent(d, RECENT_STATIONS) : g_ptr_array_new();
   for (guint k = 0; k < rec->len; k++) {
@@ -1499,19 +1523,20 @@ static char *web_phase_get(GHashTable *q, SkimHdWebWho who, guint *st, const cha
         g_string_append(o, ",\"adapt_gain_db\":null,\"adapt_phase_deg\":null,\"adapt_coh\":null");
       }
       {
-        char num[8][G_ASCII_DTOSTR_BUF_SIZE];
+        char num[10][G_ASCII_DTOSTR_BUF_SIZE];
         const SkimPhaseSummary *u = &ph.sum;
-        const double v[8] = { u->meas_db, u->meas_a_db, u->meas_b_db, u->meas_ab_db, u->meas_lost,
-                              u->ref_b, u->corr, u->coherence };
-        for (guint k = 0; k < 8; k++) {
+        const double v[10] = { u->meas_db, u->meas_a_db, u->meas_b_db, u->meas_ab_db, u->meas_lost,
+                               u->ref_b, u->corr, u->coherence, u->meas_div_db, u->meas_canc_db };
+        for (guint k = 0; k < 10; k++) {
           if (isfinite(v[k])) { g_ascii_formatd(num[k], sizeof num[k], "%.3f", v[k]); }
           else { g_strlcpy(num[k], "null", sizeof num[k]); }
         }
         g_string_append_printf(o, ",\"sum\":{\"meas_db\":%s,\"meas_a_db\":%s,\"meas_b_db\":%s,"
                                "\"meas_ab_db\":%s,\"meas_lost\":%s,\"ref_b\":%s,\"corr\":%s,"
-                               "\"coherence\":%s,\"meas_n\":%u,\"guarded\":%u}",
+                               "\"coherence\":%s,\"meas_div_db\":%s,\"meas_canc_db\":%s,"
+                               "\"meas_n\":%u,\"meas_canc_n\":%u,\"guarded\":%u}",
                                num[0], num[1], num[2], num[3], num[4], num[5], num[6], num[7],
-                               u->meas_n, u->guarded);
+                               num[8], num[9], u->meas_n, u->meas_canc_n, u->guarded);
       }
       g_string_append_printf(o, ",\"preset\":\"%s\",\"live\":%s,\"watchdog\":%s",
                              skim_phase_mode_name((SkimPhaseMode)b->ph_conf_mode),
@@ -1556,10 +1581,22 @@ static char *web_phase_get(GHashTable *q, SkimHdWebWho who, guint *st, const cha
       if (ci.meas) {
         const double to500 = ph.enbw_hz > 0 ? 10.0 * log10(ph.enbw_hz / 500.0) : 0.0;
         g_string_append_printf(o, ",\"meas\":{\"a\":%.2f,\"b\":%.2f,\"y\":%.2f,\"gain_db\":%.2f,"
-                               "\"gain_a_db\":%.2f,\"ab_db\":%.2f}",
+                               "\"gain_a_db\":%.2f,\"ab_db\":%.2f",
                                ci.meas_snr_db[0] + to500, ci.meas_snr_db[1] + to500,
                                ci.meas_snr_db[2] + to500, ci.meas_gain_db, ci.meas_gain_a_db,
                                ci.meas_ab_db);
+        /* … taken apart: combining (at most bound_db, what independent
+         * noise allows), the noise both antennas hear alike that a null
+         * cancelled, the best one weight on these samples, the noise's
+         * |γ|² (combiner.h SkimCombinerSplit) */
+        const SkimCombinerSplit *sp = &ci.meas_split;
+        const double sv[5] = { sp->div_db, sp->canc_db, sp->bound_db, sp->best_db, sp->ncoh };
+        static const char *const sk[5] = { "div_db", "canc_db", "bound_db", "best_db", "ncoh" };
+        for (guint q = 0; q < 5; q++) {
+          if (isfinite(sv[q])) { g_string_append_printf(o, ",\"%s\":%.3f", sk[q], sv[q]); }
+          else { g_string_append_printf(o, ",\"%s\":null", sk[q]); }
+        }
+        g_string_append_c(o, '}');
       } else {
         g_string_append(o, ",\"meas\":null");
       }
@@ -1994,6 +2031,11 @@ static void status_build(Hd *h, gboolean print) {
       h->feed ? h->cfg.feed_port : 0, h->cfg.feed_rtty ? "true" : "false", fclients, flines,
       (guint)skim_callsign_dict_size(), up_s, joffline, h->joined ? "true" : "false");
   g_free(joffline);
+  if (h->extcmp) {                             /* the extractors' comparison page: its modes */
+    char *xj = skim_hd_extcmp_status_json(h->extcmp);
+    g_string_append_printf(json, ",\"extcmp\":%s", xj);
+    g_free(xj);
+  }
   if (h->cfg.source == SKIM_HD_SOURCE_HPSDR_P1) {     /* the UDP buffer the board's streams want */
     g_string_append_printf(json, ",\"rmem_max\":%ld,\"rmem_want\":%d,\"rmem_min\":%d,\"rmem_command\":\"",
                            skim_hd_rmem_max(), SKIM_HD_RMEM_WANT, SKIM_HD_RMEM_MIN);
@@ -2099,9 +2141,10 @@ static void status_build(Hd *h, gboolean print) {
       g_free(pj);
     }
     /* merged decoding: the spots an antenna alone gave, since the start */
-    g_string_append_printf(json, "\"alone\":{\"FT8\":%d,\"FT4\":%d,\"JS8\":%d,\"WSPR\":%d},",
+    g_string_append_printf(json, "\"alone\":{\"FT8\":%d,\"FT4\":%d,\"JS8\":%d,\"WSPR\":%d,\"OHF\":%d},",
                            g_atomic_int_get(&b->alone_spots[0]), g_atomic_int_get(&b->alone_spots[1]),
-                           g_atomic_int_get(&b->alone_spots[2]), g_atomic_int_get(&b->alone_spots[3]));
+                           g_atomic_int_get(&b->alone_spots[2]), g_atomic_int_get(&b->alone_spots[3]),
+                           g_atomic_int_get(&b->alone_spots[4]));
     g_free(jname);
     dec_json(json, &b->dec[M_CW], b->dec[M_CW].p ? paused_why(h, i, M_CW) : NULL, now);
     g_string_append(json, ",\"rtty\":");
@@ -2153,6 +2196,14 @@ static void status_build(Hd *h, gboolean print) {
     char *tj = skim_hd_jtty_status_json(h->jtty);
     g_string_append(json, tj);
     g_free(tj);
+  } else {
+    g_string_append(json, "{\"on\":false}");
+  }
+  g_string_append(json, ",\"ohf\":");
+  if (h->ohf) {
+    char *oj = skim_hd_ohf_status_json(h->ohf);
+    g_string_append(json, oj);
+    g_free(oj);
   } else {
     g_string_append(json, "{\"on\":false}");
   }
@@ -2256,9 +2307,9 @@ static gint float_cmp(gconstpointer a, gconstpointer b) {
 
 static void spot_log_save(Hd *h);
 
-/* WSPR's and JTTY's minute (Band.dm: 0 = WSPR, 1 = JTTY): every decode
- * (heard, its SNR) and every spot, from their decoder threads. */
-enum { DM_WSPR = 0, DM_JTTY = 1 };
+/* WSPR's, JTTY's and OHF's minute (Band.dm: 0 = WSPR, 1 = JTTY, 2 = OHF):
+ * every decode (heard, its SNR) and every spot, from their decoder threads. */
+enum { DM_WSPR = 0, DM_JTTY = 1, DM_OHF = 2 };
 static GMutex digi_min_lock;
 static void digi_min_add(Hd *h, const char *band, guint k, const char *call, double snr, gboolean spot) {
   for (guint i = 0; i < h->nb; i++) {
@@ -2390,6 +2441,11 @@ static void stats_minute(Hd *h) {
     if (h->jtty && skim_hd_jtty_band_used(h->jtty, i) && !g_atomic_int_get(&rb->ft8_paused)) {
       float *v = m.band[i][SKIM_STATS_JTTY];
       digi_min_take(rb, DM_JTTY, v);
+      if (h->guard_s) { v[SKIM_SM_THERMAL] = (float)rb->shed_s / (float)h->guard_s; }
+    }
+    if (h->ohf && skim_hd_ohf_band_used(h->ohf, i) && !g_atomic_int_get(&rb->ft8_paused)) {   /* OHF (v14) */
+      float *v = m.band[i][SKIM_STATS_OHF];
+      digi_min_take(rb, DM_OHF, v);
       if (h->guard_s) { v[SKIM_SM_THERMAL] = (float)rb->shed_s / (float)h->guard_s; }
     }
     rb->shed_s = 0;
@@ -2774,6 +2830,9 @@ static void dl_chan(GString *o, double hz, const SkimCombinerChanInfo *c) {
     dl_num(o, "meas_gain_db", c->meas_gain_db, "%.1f");
     dl_num(o, "meas_gain_a_db", c->meas_gain_a_db, "%.1f");
     dl_num(o, "meas_ab_db", c->meas_ab_db, "%.1f");
+    dl_num(o, "meas_canc_db", c->meas_split.canc_db, "%.1f");
+    dl_num(o, "meas_best_db", c->meas_split.best_db, "%.1f");
+    dl_num(o, "meas_ncoh", c->meas_split.ncoh, "%.3f");
   }
 }
 
@@ -3116,6 +3175,7 @@ static guint prop_on(Hd *h, guint i) {
   if (skim_hd_js8_band_used(h->js8, i) && !(mo & (1u << SKIM_HD_M_JS8))) { m |= 1u << 4; }
   if (skim_hd_wspr_band_used(h->wspr, i) && !(mo & (1u << SKIM_HD_M_WSPR))) { m |= 1u << 5; }
   if (skim_hd_jtty_band_used(h->jtty, i)) { m |= 1u << 6; }
+  if (skim_hd_ohf_band_used(h->ohf, i)) { m |= 1u << 7; }
   return m;
 }
 
@@ -3135,14 +3195,14 @@ static void uplink_tick(Hd *h) {
   const gint64 t = g_get_real_time() / G_USEC_PER_SEC;
   if (!h->uplink || t - h->uplink_state_s < 30) { return; }
   h->uplink_state_s = t;
-  static const char *const M[7] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY" };
+  static const char *const M[8] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
   GPtrArray *on = g_ptr_array_new_with_free_func(g_free);
   for (guint i = 0; i < h->nb; i++) {
     const guint m = prop_on(h, i);
     char *band = g_strdup(h->band[i].name);
     char *dash = strchr(band, '-');
     if (dash) { *dash = '\0'; }
-    for (guint k = 0; k < 7; k++) {
+    for (guint k = 0; k < 8; k++) {
       if (!(m & (1u << k))) { continue; }
       char *item = g_strdup_printf("%s:%s", band, M[k]);
       gboolean dup = FALSE;
@@ -3164,6 +3224,8 @@ static gboolean tick(gpointer data) {
   skim_iq_source_status(h->src, &h->src_st);
   join_tick(h);
   prop_tick(h);
+  if (h->extcmp) { skim_hd_extcmp_tick(h->extcmp, g_get_real_time() / G_USEC_PER_SEC); }
+  if (h->gated_used) { skim_hd_patt3ch_start(NULL); }       /* a week old: fetched again */
   uplink_tick(h);
   rp_tick(h);
   phase_hist_tick(h);
@@ -3662,9 +3724,10 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
       g_string_append_printf(o, ",\"rtty_engine\":\"%s\"",
                              !b->rtty_named ? "" : b->rtty_engine == SKIM_RTTY_ENGINE_DEEP ? "deep"
                                                                                        : "classic");
-      g_string_append_printf(o, ",\"ft8\":%s,\"ft4\":%s,\"js8\":%s,\"wspr\":%s,\"jtty\":%s,\"sched\":{",
+      g_string_append_printf(o, ",\"ft8\":%s,\"ft4\":%s,\"js8\":%s,\"wspr\":%s,\"jtty\":%s,\"ohf\":%s,\"sched\":{",
                              b->ft8 ? "true" : "false", b->ft4 ? "true" : "false",
-                             b->js8 ? "true" : "false", b->wspr ? "true" : "false", b->jtty ? "true" : "false");
+                             b->js8 ? "true" : "false", b->wspr ? "true" : "false", b->jtty ? "true" : "false",
+                             b->ohf ? "true" : "false");
       gboolean sf = TRUE;
       for (guint k = 0; k < SKIM_HD_SCHED_N; k++) {
         if (!b->sched[k].n) { continue; }
@@ -4720,8 +4783,8 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
     if (fabs(freq_hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) {
       band = h->band[i].name;
       if (s->alone) {                          /* counted: what merging gave (Statistics → Phasing) */
-        static const char *const AM[4] = { "FT8", "FT4", "JS8", "WSPR" };
-        for (guint k = 0; k < 4; k++) {
+        static const char *const AM[5] = { "FT8", "FT4", "JS8", "WSPR", "OHF" };
+        for (guint k = 0; k < 5; k++) {
           if (strcmp(mode, AM[k]) == 0) { g_atomic_int_inc(&h->band[i].alone_spots[k]); }
         }
       }
@@ -4740,6 +4803,7 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
                          .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
                          .call_reads = pc ? pc->call_reads : 0,
                          .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
+                         .shadow2 = pc && pc->shadow2 ? (pc->shadow2_seen ? 1 : 0) : -1,
                          .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
                          .phase_meter_db = NAN };
     const gboolean known = pc || spot_station;
@@ -4843,9 +4907,10 @@ static void shadow_cb(const SkimPipelineShadowSpot *s, gpointer user) {
   if (!h || !h->spotdb) { return; }
   char f[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE], pp[G_ASCII_DTOSTR_BUF_SIZE],
        pc[G_ASCII_DTOSTR_BUF_SIZE];
-  char *json = g_strdup_printf("\"call\":\"%s\",\"x\":\"%s\",\"main\":\"%s\",\"seen\":%s,\"freq\":%s,"
-                               "\"snr\":%s,\"wpm\":%.0f,\"p\":%s,\"pcal\":%s,\"reads\":%u",
-                               s->call, s->preset, s->main ? s->main : "", s->main_seen ? "true" : "false",
+  /* "mode": CW or RTTY — a band's two pipelines each have their shadow */
+  char *json = g_strdup_printf("\"mode\":\"%s\",\"call\":\"%s\",\"x\":\"%s\",\"slot\":%d,\"main\":\"%s\",\"seen\":%s,"
+                               "\"freq\":%s,\"snr\":%s,\"wpm\":%.0f,\"p\":%s,\"pcal\":%s,\"reads\":%u",
+                               d->mode == M_RTTY ? "RTTY" : "CW", s->call, s->preset, s->slot, s->main ? s->main : "", s->main_seen ? "true" : "false",
                                g_ascii_formatd(f, sizeof f, "%.0f", s->freq_hz),
                                isfinite(s->snr_db) ? g_ascii_formatd(snr, sizeof snr, "%.1f", s->snr_db) : "null",
                                isfinite(s->wpm) ? s->wpm : 0.0,
@@ -5077,6 +5142,56 @@ static char *web_jtty(GHashTable *q, SkimHdWebWho who, guint *st, const char **t
   return skim_hd_jtty_messages_json(h->jtty, dial > 0 ? dial : 0, since > 0 ? since : 0);
 }
 
+/* GET /api/ohf: what OHF heard in the last 2 h (ohf.h) — ?dial=Hz one dial,
+ * &since=<unix ms> newer only. Sizes only; what was sent (texts, the files'
+ * names) for the manager alone (Dan, 2026-12-11). */
+static char *web_ohf(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)st; (void)type;
+  Hd *h = user;
+  if (!h->ohf) { return g_strdup("{\"off\":true}"); }
+  const char *d = q ? g_hash_table_lookup(q, "dial") : NULL, *s = q ? g_hash_table_lookup(q, "since") : NULL;
+  const double dial = d ? g_ascii_strtod(d, NULL) : 0;
+  const gint64 since = s ? g_ascii_strtoll(s, NULL, 10) : 0;
+  return skim_hd_ohf_items_json(h->ohf, dial > 0 ? dial : 0, since > 0 ? since : 0, who == SKIM_HD_WEB_MANAGER);
+}
+
+/* GET /api/ohf/saved[?day=YYYYMMDD] (the manager's, web.c checks): the days
+ * kept, or one day's frames, texts and files */
+static char *web_ohf_saved(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)who; (void)type;
+  Hd *h = user;
+  if (!h->ohf) { return g_strdup("{\"off\":true,\"days\":[]}"); }
+  char *j = skim_hd_ohf_saved_json(h->ohf, q ? g_hash_table_lookup(q, "day") : NULL);
+  if (!j) {
+    *st = 400;
+    return g_strdup("{\"error\":\"day=YYYYMMDD\"}");
+  }
+  return j;
+}
+
+static GBytes *web_ohf_file(const char *path, char **name, gpointer user) {
+  Hd *h = user;
+  return h->ohf ? skim_hd_ohf_file(h->ohf, path, name) : NULL;
+}
+
+/* GET /api/extcmp?mode=CW&hours=48[&end=T] (extcmp.h): the extractors against the
+ * RBN, hour by hour — spots counted, nothing of the machine */
+static char *web_extcmp(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)who; (void)type;
+  Hd *h = user;
+  if (!h->extcmp) {
+    *st = 404;
+    return g_strdup("{\"error\":\"no shadow extractor runs\"}");
+  }
+  const char *m = q ? g_hash_table_lookup(q, "mode") : NULL, *hr = q ? g_hash_table_lookup(q, "hours") : NULL;
+  const guint hours = hr ? (guint)CLAMP(g_ascii_strtoll(hr, NULL, 10), 1, 90 * 24) : 48;
+  /* end=T: the range ends there (the page's time bar), never after now */
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+  const char *en = q ? g_hash_table_lookup(q, "end") : NULL;
+  const gint64 end = en ? CLAMP(g_ascii_strtoll(en, NULL, 10), now - 90 * 86400, now) : now;
+  return skim_hd_extcmp_json(h->extcmp, m, hours, end);
+}
+
 /* GET /api/prop?band=20m[&days=90] (prop.h): the band's openings and their
  * conditions — spots counted, nothing of the machine */
 static char *web_prop(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
@@ -5126,6 +5241,42 @@ static void jtty_spot(const char *call, double freq_hz, int snr_db, gboolean cq,
   }
   spot_de = FALSE;
   spot_msg = NULL;
+}
+
+/* An OHF sender (a reader thread of ohf.c, folded there): [filter], then
+ * the telnet feed ([feed] telnet decides: "OHF  12 dB  CQ"; never the RBN's
+ * port, not PSK Reporter — no ADIF mode), or the page alone. Its message is
+ * what was sent and how big, never what (Dan, 2026-12-11). */
+static void ohf_spot(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
+                     const char *msg, guint alone, gpointer user) {
+  (void)t;
+  Hd *h = user;
+  if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }   /* [filter] */
+  spot_msg = msg;
+  spot_de = !cq;
+  spot_alone = alone;
+  for (guint i = 0; i < h->nb; i++) {            /* the statistics: a spot (the decode: ohf_heard) */
+    if (strcmp(h->band[i].name, band) == 0) {
+      g_mutex_lock(&digi_min_lock);
+      h->band[i].dm[DM_OHF].spots++;
+      g_mutex_unlock(&digi_min_lock);
+    }
+  }
+  if (h->feed) {
+    skim_rbn_feed_spot_digital(h->feed, call, "OHF", freq_hz, snr_db, cq);   /* tap → the log */
+  } else {
+    spot_log_add(h, call, "OHF", freq_hz, snr_db, 0, NULL);
+  }
+  spot_alone = 0;
+  spot_de = FALSE;
+  spot_msg = NULL;
+}
+
+/* An OHF burst whose header was read (ohf.c's reader): the statistics' calls decoded, its SNR */
+static void ohf_heard(const char *call, const char *band, double snr_db, gpointer user) {
+  Hd *h = user;
+  if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }
+  digi_min_add(h, band, DM_OHF, call, snr_db, FALSE);
 }
 
 /* A station JS8 heard sending (a decoder thread of js8.c, folded there):
@@ -5360,7 +5511,8 @@ static void peer_spot(const char *peer, const char *call, const char *mode, doub
   /* a peer's FT8/FT4/JS8 CQ: a digital line on the telnet feed, never on the
    * RBN Aggregator's port (as our own) — not a "0 BPS CQ" CW-style line */
   const gboolean digi = g_strcmp0(mode, "FT8") == 0 || g_strcmp0(mode, "FT4") == 0 ||
-                        g_strcmp0(mode, "JS8") == 0 || g_strcmp0(mode, "JTTY") == 0;
+                        g_strcmp0(mode, "JS8") == 0 || g_strcmp0(mode, "JTTY") == 0 ||
+                        g_strcmp0(mode, "OHF") == 0;
   if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }           /* [filter] */
   if (digi && !h->feed) { return; }                  /* the RBN port takes none */
   spot_origin = peer;
@@ -5378,6 +5530,19 @@ static gboolean on_signal(gpointer user) {
   g_message("signal — stopping");
   g_main_loop_quit(((Hd *)user)->loop);
   return G_SOURCE_REMOVE;
+}
+
+/* Every extractor's spot, the one in use and its shadows (engine thread):
+ * to the comparison against the RBN, at the wall clock's second */
+static void xspot_cb(int slot, const char *extractor, const char *mode, const char *band, const char *call,
+                     double freq_hz, double t, gpointer user) {
+  (void)t;
+  Dec *d = user;
+  Hd *h = d->hd;
+  if (h && h->extcmp) {
+    skim_hd_extcmp_spot(h->extcmp, slot, extractor, mode, band, call, freq_hz,
+                        g_get_real_time() / G_USEC_PER_SEC);
+  }
 }
 
 /* Start one mode of a band: its pipeline on the band's IQ, its logs (the
@@ -5432,6 +5597,10 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
     .rtty_ev_preset = c->rtty_ev_preset,
     .ev_shadow = c->ev_shadow,
     .ev_shadow_preset = c->ev_shadow_preset,
+    .ev_shadow2 = c->ev_shadow2,
+    .ev_shadow2_preset = c->ev_shadow2_preset,
+    .rtty_ev_shadow = c->rtty_ev_shadow,
+    .rtty_ev_shadow_preset = c->rtty_ev_shadow_preset,
     .threads = c->engine_threads,
     .decode_log_path = dlog,
     /* the local feed relays to the RBN's port; without it the RBN's alone —
@@ -5485,7 +5654,26 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
   d->hd = h;
   if (k == M_CW) { skim_pipeline_set_heard_cb(d->p, heard_cb, d); }   /* the page's not-CQ stations */
   if (h->spotdb && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }   /* [db] candidates */
-  if (h->spotdb && k == M_CW) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] extractor_shadow */
+  if (h->spotdb) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] (rtty_)extractor_shadow */
+  {                                              /* the Gated Rule: the RBN's call patterns */
+    const char *xn[3] = { skim_pipeline_extractor_name(d->p), skim_pipeline_shadow_name(d->p, 0),
+                          skim_pipeline_shadow_name(d->p, 1) };
+    for (int q = 0; q < 3; q++) {
+      if (xn[q] && strcmp(xn[q], "gated") == 0 && !h->gated_used) {
+        char *gdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+        skim_hd_patt3ch_start(gdir);
+        g_free(gdir);
+        h->gated_used = TRUE;
+      }
+    }
+  }
+  if (h->extcmp && (skim_pipeline_shadow_name(d->p, 0) || skim_pipeline_shadow_name(d->p, 1))) {
+    /* every extractor's spots, judged against the RBN (extcmp.h) */
+    const char *const roles[3] = { skim_pipeline_extractor_name(d->p), skim_pipeline_shadow_name(d->p, 0),
+                                   skim_pipeline_shadow_name(d->p, 1) };
+    skim_hd_extcmp_set_roles(h->extcmp, rtty ? "RTTY" : "CW", roles);
+    skim_pipeline_set_xspot_cb(d->p, xspot_cb, d);
+  }
   return skim_pipeline_start(d->p, error);
 }
 
@@ -5607,6 +5795,7 @@ static int db_import_cli(const SkimHdConfig *c, char **files) {
 
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
+  skim_handoff_init();                        /* the telnet sockets of before an exec */
   skim_log_ring_install();
   Hd *h = g_new0(Hd, 1);
   h->console_s = -1;
@@ -5973,6 +6162,17 @@ int main(int argc, char **argv) {
       g_clear_error(&aerr);
     }
   }
+  /* the extractors' comparison (extcmp.h): while a shadow extractor is
+   * asked for — the pipelines say which run (dec_start) */
+  {
+    const char *e1 = g_getenv("SKIM_EXTRACT_SHADOW"), *e2 = g_getenv("SKIM_EXTRACT_SHADOW2"),
+               *e3 = g_getenv("SKIM_EXTRACT_RTTY_SHADOW");
+    if (c->ev_shadow || c->ev_shadow2 || c->rtty_ev_shadow || (e1 && *e1) || (e2 && *e2) || (e3 && *e3)) {
+      char *xdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+      h->extcmp = skim_hd_extcmp_new(xdir, c->feed_call, NULL);
+      g_free(xdir);
+    }
+  }
   /* [db] too: every spot from the first one */
   if (c->db_dir) {
     GError *derr = NULL;
@@ -6104,6 +6304,8 @@ int main(int argc, char **argv) {
       }
     }
   }
+
+  skim_handoff_close_rest();                    /* a telnet port no longer here: its clients told */
 
   /* every spot that goes out, whatever made it: the page's map and DXC */
   h->spot_log = skim_hd_spotlog_new(SPOT_KEEP_S, SPOT_MAX);
@@ -6337,13 +6539,16 @@ int main(int argc, char **argv) {
   {                                              /* the disk its data takes (diskuse.h) */
     char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     char *ddir = c->db_dir ? g_strdup(c->db_dir) : g_build_filename(sdir, "db", NULL);
+    char *odir_disk = g_build_filename(sdir, "ohf", NULL);   /* ohf.c's save_dir (a missing one counts nothing) */
     const char *dfs = g_getenv("SKIM_DISK_FIRST_S");   /* the gates': sooner than a minute */
     const SkimHdDiskConfig dc = {
       .state_dir = sdir, .db_dir = ddir, .archive_dir = c->archive_dir, .record_dir = c->rec_dir,
       .datalog_dir = c->datalog_dir, .first_s = dfs ? (guint)g_ascii_strtoull(dfs, NULL, 10) : 60,
+      .ohf_dir = odir_disk,
     };
     h->disk = skim_hd_disk_new(&dc);
     g_free(ddir);
+    g_free(odir_disk);
     g_free(sdir);
   }
   {                                              /* each band's conditions (prop.h) */
@@ -6440,12 +6645,13 @@ int main(int argc, char **argv) {
    * znaky) z globálního nastavení"), on the bands the matrix gives them */
   char loc4[5] = "";
   g_strlcpy(loc4, c->locator, sizeof loc4);
-  gboolean wspr_on[SKIM_HD_MAX_BANDS], js8_on[SKIM_HD_MAX_BANDS], jtty_on[SKIM_HD_MAX_BANDS];
+  gboolean wspr_on[SKIM_HD_MAX_BANDS], js8_on[SKIM_HD_MAX_BANDS], jtty_on[SKIM_HD_MAX_BANDS], ohf_on[SKIM_HD_MAX_BANDS];
   guint8 ft8_modes[SKIM_HD_MAX_BANDS];
   for (guint i = 0; i < h->nb; i++) {
     wspr_on[i] = c->band[i].wspr;
     js8_on[i] = c->band[i].js8;
     jtty_on[i] = c->band[i].jtty;
+    ohf_on[i] = c->band[i].ohf;
     ft8_modes[i] = (guint8)((c->band[i].ft8 ? 1u : 0) | (c->band[i].ft4 ? 2u : 0));
   }
   if (c->wspr) {                               /* [wspr]: before the web page reads it */
@@ -6679,6 +6885,43 @@ int main(int argc, char **argv) {
                      : "WSJT-X's receiver on each JTTY frequency the bands hold (1200-1800 Hz above the dial)");
     g_free(tj);
   }
+  if (c->ohf && c->source == SKIM_HD_SOURCE_HUB) {
+    g_message("ohf: off on a worker — its hub decodes OHF from the same IQ");
+  } else if (c->ohf) {                         /* a band's ohf: before the web page reads it */
+    double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
+    for (guint i = 0; i < h->nb; i++) {
+      centres[i] = h->band[i].centre_hz;
+      rates[i] = c->band[i].rate;
+    }
+    /* what was sent, kept in the state dir — never /tmp, it outlives a reboot */
+    char *odir = c->ohf_save ? g_build_filename(g_get_user_state_dir(), "ionospotter", "ohf", NULL) : NULL;
+    gboolean omerged[SKIM_HD_MAX_BANDS] = { FALSE };   /* [phase] merged_ohf */
+    for (guint i = 0; i < h->nb; i++) { omerged[i] = c->band[i].phased && c->phase_merged_ohf; }
+    const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow,
+                                 .save_dir = odir, .keep_days = c->ohf_keep_days, .max_mb = c->ohf_max_mb,
+                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .user = h };
+    h->ohf = skim_hd_ohf_new(&oc, h->nb, names, centres, rates);
+    guint nom = 0;
+    for (guint i = 0; i < h->nb; i++) {
+      h->band[i].ohf_div = skim_hd_ohf_band_merged(h->ohf, i);
+      nom += h->band[i].ohf_div;
+    }
+    if (nom) {
+      g_message("ohf: %u band%s on both antennas — each antenna decoded beside the combination by the same "
+                "helper, a burst once, a file put together from what each heard ([phase] merged_ohf)",
+                nom, nom == 1 ? "" : "s");
+    }
+    char *oj = skim_hd_ohf_status_json(h->ohf);
+    guint nd = 0;
+    for (guint i = 0; i < h->nb; i++) { nd += skim_hd_ohf_band_used(h->ohf, i); }
+    g_message("ohf: %s%s%s", !nd ? "no OHF frequency inside the bands received (dial + 200-2800 Hz within 45 % of "
+                                  "the rate around a centre) — nothing to decode"
+                       : !strstr(oj, "\"decoder\":true") ? "its frequencies are received, but no decoder (ionospotter-ohfd) found"
+                       : "open-hf-2800's receiver on each OHF frequency the bands hold",
+              nd && odir ? "; what was sent kept in " : "", nd && odir ? odir : "");
+    g_free(oj);
+    g_free(odir);
+  }
   if (c->voacap) {                             /* the prediction: its own thread, a minute after the start */
     SkimHdVoacapConfig vc = {
       .power_w = c->voacap_power_w, .gain_dbi = c->voacap_gain_dbi, .noise_dbw = c->voacap_noise,
@@ -6727,7 +6970,8 @@ int main(int argc, char **argv) {
     const SkimHdWebHooks hooks = {
       .status = web_status, .stats = web_stats, .log = web_log, .config = web_config,
       .spotters = web_spotters, .spots = web_spots, .skimsrv = web_skimsrv, .wspr = web_wspr,
-      .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap, .prop = web_prop,
+      .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap, .prop = web_prop, .extcmp = web_extcmp,
+      .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw,
@@ -6896,6 +7140,12 @@ int main(int argc, char **argv) {
     g_main_loop_run(h->loop);
   }
 
+  /* main execs itself at the end (an update, a restart from the page): the
+   * telnet feeds give their listeners and clients to the next process */
+  if (h->exit_code == EXIT_RESTART && g_strcmp0(g_getenv("SKIM_SUPERVISED"), "1") != 0) {
+    skim_handoff_arm();
+  }
+
   /* Teardown: the radio first (stop — only if the stream is still ours),
    * then the engines, then the feed they spot into. */
   h->web = NULL;
@@ -6915,6 +7165,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->ft8, skim_hd_ft8_free);        /* … before the feed it spots to */
   g_clear_pointer(&h->js8, skim_hd_js8_free);
   g_clear_pointer(&h->jtty, skim_hd_jtty_free);
+  g_clear_pointer(&h->ohf, skim_hd_ohf_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
   g_clear_pointer(&h->uplink, skim_uplink_free);       /* what waits stays unsent: the server never had it */
   g_clear_pointer(&h->relay_key, g_free);
@@ -6958,6 +7209,7 @@ int main(int argc, char **argv) {
   spot_log_save(h);                  /* nothing spots any more: the page's spots kept */
   g_clear_pointer(&h->spot_log, skim_hd_spotlog_free);
   g_clear_pointer(&h->prop, skim_hd_prop_free);      /* the opening running now kept */
+  g_clear_pointer(&h->extcmp, skim_hd_extcmp_free);
   g_clear_pointer(&h->spot_path, g_free);
   g_clear_pointer(&h->scp, skim_scp_updater_free);
   g_clear_pointer(&h->upd, skim_hd_updater_free);
@@ -6967,6 +7219,7 @@ int main(int argc, char **argv) {
               h->exec_path ? h->exec_path : "");
     fflush(stdout);
     if (h->exec_path) { skim_hd_update_exec(h->exec_path, h->argv); }
+    skim_handoff_export();
     execv("/proc/self/exe", h->argv);
     g_printerr("restart: exec failed: %s — exiting %d\n", g_strerror(errno), EXIT_RESTART);
   }

@@ -467,8 +467,11 @@ const Dbs = (() => {
     tabs.search = {
       enter() {
         place(true);
-        // a reload on the panel: the last question again; else the field
-        if (!S.rows.length && restore()) {
+        // a reload on the panel: the last question again; else the field.
+        // Not when a search opens it (S.busy): the first search after the
+        // page loaded took the stored question over the one just typed
+        // (2026-12-13, Dan: "ok3kw … seznam předchozího hledání ok1cf")
+        if (!S.rows.length && !S.busy && restore()) {
           if (status && status.db && status.db.search) search(false); else S.pending = true;   // after the first status
         } else if (!S.rows.length) $('#dbs-call').focus();
         drawCharts();
