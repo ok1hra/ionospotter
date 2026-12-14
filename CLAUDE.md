@@ -587,7 +587,7 @@ here; what was done and why is in git.
   `MEAS_EPS`). The panel stripes Σ's cancelled part and writes it out,
   status.json `meas_div_db`/`meas_canc_db`/`meas_canc_n`, /api/phase
   `chan.meas` `div_db`…`ncoh`, the DX cluster's Φ dB tip (from Φ dB and
-  A↔B alone; dotted underline). A spot's output noise stays wᴴR_nw —
+  A↔B alone; the cell "+2.9 ⊘+1.9" since 2026-12-14, Dan). A spot's output noise stays wᴴR_nw —
   measured was tried, a little worse on the truth bench. Gate `phase`.
   **A pulse teaches the noise nothing** (2026-12-14, Dan: "spoty na
   160 m pořád hlásí kolem 0 dB tam, kde truth bench vidí −7 až −9 dB"):
