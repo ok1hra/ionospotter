@@ -8,6 +8,7 @@
  */
 #include "callev.h"
 #include "gated.h"
+#include "own_calls.h"
 
 #include <stdio.h>
 #include <math.h>
@@ -138,6 +139,11 @@ typedef struct {
    * time (Dan, 2026-12-15: every function works offline) */
   double learned;
   int    learned_reads;
+  /* … and the station's own dictionary (own_calls.h; 2026-12-15, Dan:
+   * "udělej slovník z vlastních spotů a přeuč model"): with skim_own_global()
+   * holding own_days days of spots in the 30 before, the model trained with
+   * its features decides (callev_gbdo_tables.h), else the one without */
+  int    own_days;
   /* the mode: CW v4's words or DeepRTTY's */
   gboolean rtty;
   const double *pcal;                  /* the calibration's weights          */
@@ -227,6 +233,9 @@ const char *skim_callev_preset_name(SkimCallevPreset p) {
  * (join_pieces, slash_hold; 2026-12-14) — before it the bare names. A new
  * change of what a preset spots takes the next number here. */
 static const char *const PRESET_TAG[SKIM_CALLEV_N_PRESETS] = { "fast-0.1", "balanced-0.1", "strict-0.1", "v2.1", "gated", "learned-0.1" };
+/* learned's tag with an "o" while the model with its own dictionary decides:
+ * the extractors' page marks the change as a version's. Moves with PRESET_TAG. */
+static const char *const LEARNED_TAG_O = "learned-0.1o";
 
 const char *skim_callev_preset_tag(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_TAG[p] : PRESET_TAG[SKIM_CALLEV_BALANCED];
@@ -1174,6 +1183,7 @@ struct _SkimCallev {
   GArray *spots;                       /* double: the band's spots' times (qso) */
   double first_te;                     /* the first word's (NAN: none yet)   */
   GArray *nn_sent;                     /* NnSent: the learned layer's spots of late */
+  gboolean nn_own;                     /* its last spot came from the model with its own dictionary */
   SkimGated *gated;                    /* preset "gated": the Gated Rule (WX7V/WF8Z)
                                         * decides, the rest stands idle       */
 };
@@ -1583,7 +1593,8 @@ static const char *const HYP_COLS =
   "\tgp\tgpcal\tgreads\tgbp\tgmargin\tnhyps"
   "\tcreads\tcown\tccal\tcment\tcspot_age\tcsuper"
   "\tpart_n\tpart_scp\tsub_n\tnear_n\tnear_m\tmorse_ns\tglue1\tglue2\tglue_k\tde_pref"
-  "\tot_own\tot_spot\tot_df\n";
+  "\tot_own\tot_spot\tot_df"
+  "\tob\tod\tog\te1b\te1g\te2b\te2g\teeb\teeg\n";
 
 /* a column's index in a hypothesis row, -1 if none */
 static int hyp_col(const char *name) {
@@ -1601,7 +1612,7 @@ static guint cnt_within(const CallInfo *c, const GArray *a, double now, double w
   return c ? count_within(a, now, win) : 0;
 }
 
-static void hyp_row(GString *o, SkimCallev *x, Track *t, CallInfo *ki, const char *key, const char *cand,
+static gboolean hyp_row(GString *o, SkimCallev *x, Track *t, CallInfo *ki, const char *key, const char *cand,
                         double now, double t_end, double qf, const Voice *runner, guint rbest, const Voice *tv) {
   const Knobs *K = &x->K;
   Group *g = ki->tgroup;
@@ -1721,13 +1732,23 @@ static void hyp_row(GString *o, SkimCallev *x, Track *t, CallInfo *ki, const cha
   g_string_append_printf(o, "\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.4g\t%d", part_n, part_scp, sub_n, near_n, near_m,
           morse_ns, glue1, glue2, glue_k, strncmp(cand, "DE", 2) == 0);
   g_string_append_printf(o, "\t%d\t%d\t%.1f", ot_own, ot_spot, ot_df);
+  /* the station's own dictionary (own_calls.h): small counts, exact as text */
+  double of[SKIM_OWN_NF];
+  SkimOwn *od = x->K.learned > 0 ? skim_own_global() : NULL;
+  const gboolean ook = od && skim_own_feats(od, cand, now, (guint)MAX(0, x->K.own_days), of);
+  for (int j = 0; j < SKIM_OWN_NF; j++) {
+    if (ook) { g_string_append_printf(o, "\t%.9g", of[j]); }
+    else { g_string_append(o, "\tnan"); }
+  }
   g_string_append_c(o, '\n');
+  return ook;
 }
 
 /* the GBDT's P of one hypothesis line: its fields read back from the text
  * (strtod → float → double, as numpy's float32 into LightGBM), its trees
  * summed in order, the sigmoid — the Python model's P bit for bit */
 #include "callev_gbdt_tables.h"
+#include "callev_gbdo_tables.h"
 
 typedef struct {
   int nf, nt;
@@ -1738,6 +1759,7 @@ typedef struct {
 } GbdtModel;
 
 static const GbdtModel GBDT_PLAIN = { GBDT_NF, GBDT_NT, GBDT_FIELD, GBDT_NODE, GBDT_LEAF, GBDT_N0, GBDT_L0 };
+static const GbdtModel GBDT_OWN = { GBDO_NF, GBDO_NT, GBDO_FIELD, GBDO_NODE, GBDO_LEAF, GBDO_N0, GBDO_L0 };
 
 static int hyp_col(const char *name);
 
@@ -1785,13 +1807,13 @@ static double gbdt_p(const GbdtModel *M, const char *line, double *t, double *vf
  * at P ≥ learned unless the same call went out within 150 Hz and respot s
  * (g0.py decide) */
 static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const cand[2], GString *const row[2],
-                      double now, const Piece *lastp, Voice *v) {
+                      const gboolean own[2], double now, const Piece *lastp, Voice *v) {
   double bp = -1, bt = 0, bvf = 0;
   int bi = -1;
   for (int r = 0; r < 2; r++) {
     if (!cand[r]) { continue; }
     double tt, vf, cr;
-    double p = gbdt_p(&GBDT_PLAIN, row[r]->str, &tt, &vf, &cr);
+    double p = gbdt_p(own[r] ? &GBDT_OWN : &GBDT_PLAIN, row[r]->str, &tt, &vf, &cr);
     if (cr < x->K.learned_reads) { p = 0.0; }          /* real_train.py --min-reads */
     if (p > bp) { bp = p; bi = r; bt = tt; bvf = vf; }
   }
@@ -1810,6 +1832,7 @@ static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const c
   e.t = bt;
   e.hz = bvf;
   g_array_append_val(x->nn_sent, e);
+  x->nn_own = own[bi];
   SkimCallevSpot s;
   memset(&s, 0, sizeof s);
   const Voice *kv = ki->voice_of >= 0 ? voice_by_id(t, ki->voice_of) : NULL;
@@ -1828,9 +1851,14 @@ static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const c
   if (x->fn) { x->fn(&s, x->user); }
 }
 
-double skim_callev_gbdt_p(const char *line) {
+const char *skim_callev_learned_tag(const SkimCallev *x) {
+  if (!x || !(x->K.learned > 0)) { return NULL; }
+  return x->nn_own ? LEARNED_TAG_O : PRESET_TAG[SKIM_CALLEV_LEARNED];
+}
+
+double skim_callev_gbdt_p(const char *line, gboolean own) {
   double t, vf, cr;
-  return gbdt_p(&GBDT_PLAIN, line, &t, &vf, &cr);
+  return gbdt_p(own ? &GBDT_OWN : &GBDT_PLAIN, line, &t, &vf, &cr);
 }
 
 static void hyp_dump(SkimCallev *x, Track *t, CallInfo *ki, const char *key, double now, double t_end,
@@ -1846,12 +1874,13 @@ static void hyp_dump(SkimCallev *x, Track *t, CallInfo *ki, const char *key, dou
   const Group *g = ki->tgroup;
   const char *cand[2] = { key, g && g->best[0] && strcmp(g->best, key) != 0 ? g->best : NULL };
   GString *row[2] = { g_string_sized_new(512), g_string_sized_new(512) };
+  gboolean own[2] = { FALSE, FALSE };
   for (int r = 0; r < 2; r++) {
     if (!cand[r]) { continue; }
-    hyp_row(row[r], x, t, ki, key, cand[r], now, t_end, qf, runner, rbest, tv);
+    own[r] = hyp_row(row[r], x, t, ki, key, cand[r], now, t_end, qf, runner, rbest, tv);
     if (hyp_on) { fputs(row[r]->str, hyp_fp); }
   }
-  if (nn) { nn_decide(x, t, ki, cand, row, now, lastp, tv); }
+  if (nn) { nn_decide(x, t, ki, cand, row, own, now, lastp, tv); }
   g_string_free(row[0], TRUE);
   g_string_free(row[1], TRUE);
 }
@@ -2649,6 +2678,7 @@ SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpoint
   if (preset == SKIM_CALLEV_LEARNED) { /* v2.1's rules inside, their spots kept in: the GBDT decides */
     x->K.learned = 0.97;               /* CQWW + hra3 datalog (EXTRACTOR.md "The learned decision layer") */
     x->K.learned_reads = 2;            /* a call read once on its track waits */
+    x->K.own_days = 7;                 /* a week of its own spots: its dictionary's model */
   }
   return x;
 }
@@ -2669,7 +2699,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(slash_hold) I(join_pieces) D(occ_inc) D(occ_zero) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n) D(learned) I(learned_reads)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(slash_hold) I(join_pieces) D(occ_inc) D(occ_zero) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n) D(learned) I(learned_reads) I(own_days)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */

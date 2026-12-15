@@ -117,6 +117,8 @@ def main():
     ap.add_argument('--known-days', type=int, default=30)
     ap.add_argument('--known-days-eval', type=int, default=None,
                     help='out of fold, predict from a shorter history (a young collector) — trained on --known-days')
+    ap.add_argument('--own', default=None, help="own.py's own spots of the days before (adds ob … eeg)")
+    ap.add_argument('--own-days', type=int, default=30)
     ap.add_argument('--min-reads', type=int, default=0, help='no spot before the call was read N times on its track (creads)')
     a = ap.parse_args()
     import lightgbm as lgb
@@ -140,6 +142,19 @@ def main():
         K1 = np.array([KN[days].feats(c, t) for c, t in zip(m1[4], m1[0])], dtype=np.float32)
         np.save(kf, K1)
         return K1
+    OWN = {}
+    def own_cols(root, m1, days):
+        kf = os.path.join(root, 'own-%s-%d.npy' % (a.base, days))
+        if os.path.exists(kf):
+            K1 = np.load(kf)
+            if len(K1) == len(m1[0]):
+                return K1
+        if days not in OWN:
+            from own import Own
+            OWN[days] = Own(a.own, days)
+        K1 = np.array([OWN[days].feats(c, t) for c, t in zip(m1[4], m1[0])], dtype=np.float32)
+        np.save(kf, K1)
+        return K1
     for ri, root in enumerate(roots):
         nm, X1, l1, g1, m1, b1 = load_real(root, a.base, rbns[ri], os.path.join(root, 'cache-%s.npz' % a.base))
         if a.known:
@@ -148,6 +163,10 @@ def main():
                 KE.append(known_cols(root, m1, a.known_days_eval))
             X1 = np.hstack([X1, K1])
             nm = list(nm) + ['kn', 'ke1', 'ke2', 'kedge']
+        if a.own:
+            from own import FEATS as OWNF
+            X1 = np.hstack([X1, own_cols(root, m1, a.own_days)])
+            nm = list(nm) + OWNF
         parts.append((nm, X1, l1, g1 + len(bh), m1))
         bh += b1
         broot += [ri] * len(b1)

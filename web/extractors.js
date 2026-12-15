@@ -43,8 +43,9 @@
       + '(GPL-3.0), ported to C: the same words '
       + 'in 30-s windows, a call through 13 gates — RBN\'s patt3ch reads, keyword ties, the frequency\'s owner.',
     learned: 'v2.1\'s rules inside, a model decides (LightGBM, trained on CQWW and off-contest air judged by the RBN): '
-      + 'a call goes out at P ≥ 0.97 after its second read. It needs no internet: it reads the words, MASTER.SCP and '
-      + 'the good calls only.',
+      + 'a call goes out at P ≥ 0.97 after its second read. It needs no internet: it reads the words, MASTER.SCP, '
+      + 'the good calls and the station\'s own spots of the 30 days before; "o" = with that dictionary (from 7 days of '
+      + 'spots on).',
     current: 'The text extractor: calls read from the decoded text.',
   };
   const ROLE = ['in use', 'shadow 1', 'shadow 2'];
@@ -71,7 +72,7 @@
 
   // ---- one extractor across its versions --------------------------------------------
   // a preset's tag = its name + the version of what it spots (callev.c PRESET_TAG)
-  const fam = (n) => n.replace(/(-\d+)?\.\d+k?$/, '');   // learned-0.1k: the RBN dictionary's few hours (2026-12-15)
+  const fam = (n) => n.replace(/(-\d+)?\.\d+[ko]?$/, '');   // learned-0.1o: its own dictionary (0.1k: the RBN's, a few hours 2026-12-15)
   // two versions in one hour (the upgrade's, all bands summed): their episodes
   // add; the stations any extractor confirmed (basis) are the band-hour's, the
   // same for both — counted once — and those found no more than them
