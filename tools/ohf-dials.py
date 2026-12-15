@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tomllib
 
+SHORT = {"iaru-r1": "R1", "iaru-r2": "R2", "iaru-r3": "R3", "uk-rsgb": "UK", "us-fcc": "US", "unrestricted": "any"}
 BANDS = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"]
 
 
@@ -35,9 +36,11 @@ def main() -> int:
             if band["band"] not in BANDS:
                 continue
             for c in band.get("calling", []):
-                d = dials.setdefault(int(c["dial_hz"]), {"band": band["band"], "narrow": True, "who": []})
+                d = dials.setdefault(int(c["dial_hz"]), {"band": band["band"], "narrow": True, "who": [], "tip": []})
                 d["narrow"] = d["narrow"] and c.get("mode") == "narrow"
                 d["who"].append(prof["id"])
+                d["tip"].append(f"{prof.get('name', prof['id'])}: {c.get('label', '')}, {c.get('mode', '')}"
+                                f"{' — ' + c['note'] if c.get('note') else ''}")
     try:
         commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short=7", "HEAD"], capture_output=True,
                                 text=True, check=True).stdout.strip()
@@ -48,8 +51,20 @@ def main() -> int:
         d = dials[hz]
         print(f'  {{ "{d["band"]}", {hz}, {"TRUE" if d["narrow"] else "FALSE"} }},   /* {", ".join(d["who"])} */')
     print()
-    print("const OHF_DIALS = [" + ", ".join(
-        f"['{dials[hz]['band']}', {hz}{', true' if dials[hz]['narrow'] else ''}]" for hz in sorted(dials)) + "];")
+    # web/app.js: [band, Hz, narrow, the band plans in short, each one's own words]
+    def short(who):
+        if len(who) == len(revs):
+            return "all"
+        return " ".join(SHORT[w] for w in sorted(who, key=list(SHORT).index))
+
+    def js(t):
+        return t.replace("\\", "\\\\").replace("'", "\\'")
+    print("const OHF_DIALS = [")
+    for hz in sorted(dials):
+        d = dials[hz]
+        print(f"  ['{d['band']}', {hz}, {'true' if d['narrow'] else 'false'}, '{short(d['who'])}',"
+              f" '{js(chr(10).join(d['tip']))}'],".replace("\n", "\\n"))
+    print("];")
     print()
     print(" ".join(f"{hz / 1e6:g}{'n' if dials[hz]['narrow'] else ''}" for hz in sorted(dials)))
     return 0

@@ -65,8 +65,9 @@ guint skim_ohf_parse_dials(const char *text, SkimOhfDial *out, char (*bands)[8],
   if (bad) { *bad = NULL; }
   guint n = 0;
   char *trim = g_strstrip(g_strdup(text ? text : ""));
-  const gboolean blank = !*trim;
+  const gboolean blank = !*trim, none = !g_ascii_strcasecmp(trim, "none");
   g_free(trim);
+  if (none) { return 0; }                           /* every dial off (Settings' table) */
   if (blank) {
     for (const SkimOhfDial *d = SKIM_OHF_DIALS; d->band && n < max; d++) {
       out[n] = *d;

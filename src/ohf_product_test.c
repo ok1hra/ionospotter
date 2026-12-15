@@ -190,15 +190,15 @@ int main(int argc, char **argv) {
     GString *want = g_string_new(NULL), *got = g_string_new(NULL);
     for (guint i = 0; i < nd; i++) { g_string_append_printf(want, "%s %.0f%s;", bands[i], d[i].dial_hz, d[i].narrow ? "n" : ""); }
     const char *at = g_file_get_contents(argv[2], &js, NULL, NULL) ? strstr(js, "const OHF_DIALS = [") : NULL;
-    const char *end = at ? strstr(at, "]];") : NULL;
-    GRegex *re = g_regex_new("\\['([0-9]+m)', ([0-9]+)(, true)?\\]", 0, 0, NULL);
+    const char *end = at ? strstr(at, "\n];") : NULL;
+    GRegex *re = g_regex_new("\\['([0-9]+m)', ([0-9]+), (true|false), '", 0, 0, NULL);
     GMatchInfo *mi = NULL;
     if (at && end) {
       char *list = g_strndup(at, (gsize)(end - at + 2));
       g_regex_match(re, list, 0, &mi);
       while (g_match_info_matches(mi)) {
         char *b = g_match_info_fetch(mi, 1), *hz = g_match_info_fetch(mi, 2), *n = g_match_info_fetch(mi, 3);
-        g_string_append_printf(got, "%s %s%s;", b, hz, n && *n ? "n" : "");
+        g_string_append_printf(got, "%s %s%s;", b, hz, n && !strcmp(n, "true") ? "n" : "");
         g_free(b); g_free(hz); g_free(n);
         g_match_info_next(mi, NULL);
       }
@@ -225,6 +225,9 @@ int main(int argc, char **argv) {
   skim_ohf_parse_dials("14.115 x7", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
   check("dials: a word that is no frequency named (the config refuses it)", bad && strcmp(bad, "x7") == 0);
   g_free(bad);
+  bad = NULL;
+  nd = skim_ohf_parse_dials(" None ", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
+  check("dials: none = none (Settings' table with every tick off)", nd == 0 && !bad);
   check("a dial inside 45 % of 96 kHz from the centre, not inside 48 kHz",
         skim_ohf_covers(14095000, 96000, 14115000) && !skim_ohf_covers(14095000, 48000, 14115000));
 
