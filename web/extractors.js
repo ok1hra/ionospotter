@@ -42,6 +42,9 @@
     gated: 'The Gated Rule (WX7V/WF8Z) — SparkGap\'s spot rule by Chris White WX7V, with additions by Fred Krause WF8Z '
       + '(GPL-3.0), ported to C: the same words '
       + 'in 30-s windows, a call through 13 gates — RBN\'s patt3ch reads, keyword ties, the frequency\'s owner.',
+    learned: 'v2.1\'s rules inside, a model decides (LightGBM, trained on CQWW and off-contest air judged by the RBN): '
+      + 'a call goes out at P ≥ 0.97 after its second read; "k" = with the air\'s dictionary, the RBN\'s CW calls of the '
+      + '30 days before (from 7 collected) — the RBN judges here too, so its bust may look better than it is.',
     current: 'The text extractor: calls read from the decoded text.',
   };
   const ROLE = ['in use', 'shadow 1', 'shadow 2'];
@@ -68,7 +71,7 @@
 
   // ---- one extractor across its versions --------------------------------------------
   // a preset's tag = its name + the version of what it spots (callev.c PRESET_TAG)
-  const fam = (n) => n.replace(/(-\d+)?\.\d+$/, '');
+  const fam = (n) => n.replace(/(-\d+)?\.\d+k?$/, '');   // learned-0.1k: with the dictionary
   // two versions in one hour (the upgrade's, all bands summed): their episodes
   // add; the stations any extractor confirmed (basis) are the band-hour's, the
   // same for both — counted once — and those found no more than them
@@ -145,10 +148,10 @@
   }
 
   // an extractor's colour is its own, whatever its role (a role swapped keeps it)
-  const FAM_COL = { strict: 1, v2: 2, gated: 3, balanced: 4, fast: 5, current: 6, text: 6 };
+  const FAM_COL = { strict: 1, v2: 2, gated: 3, balanced: 4, fast: 5, current: 6, text: 6, learned: 7 };
   function colours(d) {
     const c = {};
-    let free = 7;
+    let free = 8;
     for (const f of d.x) c[f] = css(`--s${FAM_COL[f] || ((free++ - 1) % 8) + 1}`);
     return c;
   }

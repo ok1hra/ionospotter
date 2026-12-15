@@ -721,6 +721,170 @@ user, with the credits (Rudy N2WQ's proposals, Vojta OK1IAK's method): [EXTRACTO
 the callev trace's `"ev":"shadow"` lines, analysis.db `spot_ctx.shadow` and events kind `shadow`, status.json
 bands `shadow` — to refit P(role) on real air and to see v2 live beside balanced before any default changes.
 
+## The learned decision layer (preset `learned`, 2026-12-11, Dan)
+
+Dan: "the output may come later, but it should catch the most at an error under 1 %". The rules' tree
+(own/busy/dom/once/unknown/near/runner/part/torn/glue/veto) is replaced by a GBDT; everything before the
+decision stays algorithmic (tracks, voices, turns, candidate groups, CTC scores).
+- **Rows**: at every decision (a call read in a closing turn) `hyp_row` writes one line for the read call and
+  one for its group's best — 67 numbers the rules look at and more (`SKIM_CALLEV_HYP=FILE` dumps them; the
+  columns are `HYP_COLS`). The spot-state columns (`kspot_age`, `cspot_age`, `ot_spot`, `csuper`) are not
+  features: in the product they would be the model's own spots, in training the rules'.
+- **Decision** (`nn_decide`, `g0.py decide`): the better of the two rows (the read call's unless the best's P is
+  strictly higher) is spotted at P ≥ θ (0.97), once a call within 150 Hz and `respot` s. The v2g rules run
+  inside as before — their state is what the model was trained on — but their spots never leave
+  (`spot_out` keeps its bookkeeping, no callback). RTTY takes balanced (a CW model).
+- **Labels**: real air judged by RBN (`tools/pileup-sim/nn/real.py`): pos = RBN spotted the call within
+  ±0.5 kHz and 15 min; held = RBN knew the call those days but not within 2 kHz and 30 min; bust = never
+  spotted, another call within Levenshtein 2 spotted nearby; OK1HRA's own spotters left out. Data: CQWW 2026
+  (262 band-hours, `extract-full`) and hra3's `[datalog]` sessions of 2026-12-09/11 (400 band-hours off a
+  contest); folds by band-hour, a locked set of whole UTC hours each (sets2.txt hold2, sets-dl.txt).
+  LightGBM, 400 trees of 31 leaves.
+- **Synthetic truth** (pileup-sim) does not train it: the default scene mix was far harsher than air at the
+  hypothesis level (adversarial AUC 0.995 → 0.965 after the F1 knobs) and adding 16 randomized scenes (159 k rows) to the real training moved the curve by little: weight 1 +81 CQWW calls RBN heard at θ 0.97, the same error; weight 3 +249 at θ 0.98 (0.8 % both), off a contest about the same curve. Their adversarial AUC is still 0.94: the scenes have too many calls a track (17 vs 9) and no station heard on two tracks at once (`ot_own`, `ot_df`) — S&P callers and QSY are what the generator lacks. Generation 2 (2026-12-12: ex-runners S&P before and after their run, roamers, wide off-frequency callers,
+callers drawn to a loud run, a runner's life 1–60 min, `randset.py` gen 2 + `scene.py --runner-sp-span`; 24 scenes,
+316 k rows, 2 reads) brought the call's age and the rows a candidate to the air's, but its AUC stayed 0.95–0.98 and
+it adds nothing: RBN-confirmed calls at the same day+bust, interpolated over θ, real only / + sim weight 1 / weight 3
+— CQWW at 0.5 % 39259 / 39070 / 38982, at 0.8 % 39991 / 40047 / 39899; datalog at 1.3 % 3755 / 3705 / 3740. The
+scenes still misread twice as often next to a call read more (variant rows 0.17 vs 0.085). Synthetic truth stays a
+test of the structure, not training data.
+
+Measured (θ 0.97 unless said; L = IonoSpotter, judged as scorefull/callev-rbn-quick):
+
+| | v2g rules | learned |
+|---|---|---|
+| CQWW, 243 open band-hours, scorefull recall / bust / held | 87.6 / 0.2 / 1.3 | 88.6 / 0.1 / 1.2 (θ 0.98: 87.9 / 0.0 / 0.7) |
+| CQWW hold2 (read once, θ 0.98, the CQWW-only model) | 85.4 / 0.3 / 0.9 | 85.4 / 0.1 / 1.1 |
+| hold2, the shipped model (CQWW + datalog), read once: CQWW 6 band-hours, RBN-confirmed calls / day+bust | 1332 / 1.3 % | 1357 / 1.8 % (θ 0.98: 1338 / 1.3 %) |
+| hold2, the shipped model, read once: hra3 datalog 56 band-hours off a contest | 664 / 2.5 % | 694 / 1.0 % (θ 0.98: 643 / 0.9 %) |
+| hra3 datalog, 341 open band-hours, RBN-confirmed calls / day+bust | 3870 / 3.1 % | 4023 / 1.8 % (out of fold) |
+| synthetic, 16 randomized scenes (F1 knobs, 2618 runner segments), recall / bust+held | 91.8 / 0.5 % | 93.8 / 0.4 % (θ 0.98: 93.0 / 0.3 %) |
+| 2026-12-03 off a contest, 40 + 80 m, RBN-confirmed calls | 165 | 166 |
+
+**The second read** (`learned_reads` 2, after audit 1 below; `real_train.py --min-reads 2` over the same
+out-of-fold P, hold2 not read): a row whose call was read once on its track (creads 1) waits. RBN-confirmed calls
+/ day+bust, all open band-hours:
+
+| | v2g rules | learned θ 0.97 | learned θ 0.97, 2 reads | learned θ 0.98, 2 reads |
+|---|---|---|---|---|
+| CQWW, 243 band-hours | 39537 / 1.2 % | 40628 / 1.2 % | 39979 / 0.8 % | 39375 / 0.5 % |
+| hra3 datalog, 341 band-hours | 3870 / 3.1 % | 4023 / 1.8 % | 3925 / 1.6 % | 3683 / 1.2 % |
+
+On CQWW it moves the curve (θ 0.98 without it: 39797 / 0.8 %); off a contest it slides along it. The spot comes
+one read later — in a run the next QSO, 10–30 s.
+
+**Audit 1** (2026-12-11; blind, 80 spots of 2026-12-03 40 + 80 m where the two differ or agree, each taken apart
+from the IQ with `listen.py` and the day's RBN file; `/mnt/sda/skimmer-sim/audit-1/verdicts-claude.tsv`, Dan's
+14 verdicts agree but for a014 (he heard E74R once, then E74A, and left it open), and a008 (he: unknown; ON7DQ's
+"CQ SKSE DE ON7DQ" is plain on the air)):
+
+| spotted by | spots | right | bust | held (a caller) | named only |
+|---|---|---|---|---|---|
+| the model only | 25 | 23 | 2 (E74R → E74A, NX6T → RX6MY: an SCP call read once, its true form read within seconds) | 0 | 0 |
+| the rules only | 30 | 21 | 6 (H3GU, S51MS, DE03T, DK2N, A7KW, PI3NTC: glued or one element off) | 3 | 0 |
+| both | 25 | 24 | 0 | 0 | 1 (F5IYJ, in a QSL bulletin's list) |
+
+The differences favour the model 23 : 21 right with 2 : 9 errors. Its errors are one kind — the rule
+"an SCP neighbour one element away is being read here too: wait for the second read" (docs/CW-OPERATING.md)
+would have held both. A station in a ragchew without a CQ heard was counted right when RBN had it calling CQ on
+that frequency the same hour (a040, a043).
+
+**More air** (2026-12-12): hra3's other [datalog] sessions (12-08 … 12-11, v4 unchanged since 0.13.0) gave 123
+band-hours more (`hra3-dl2`, 1315 calls the rules spot). The shipped model on them, never seen: rules 1263 RBN-confirmed
+/ 2.8 %, model θ 0.97 + 2 reads 1291 / 1.4 % — as out of fold. Trained with them (+33 % off-contest rows), the first
+datalog's curve moved: at 1.3 % day+bust 3755 → 3828 calls, CQWW unchanged.
+
+**Audit 2** (2026-12-12; the model's spots off a contest that RBN does not confirm — 109 of 5325 spots, θ 0.97 + 2
+reads, datalog out of fold and hra3-dl2 fresh, hold2 left out — and 15 confirmed ones blind; judged from v4's words
+± 250 Hz and RBN's spots, no IQ there; `nn/audit2.py`, `/mnt/sda/skimmer-sim/audit-2/`):
+
+| RBN's class | items | right | bust | caller | named | unclear |
+|---|---|---|---|---|---|---|
+| confirmed (control) | 15 | 14 | 1 (EA1E for EA1EYL — RBN's skimmers split it too) | 0 | 0 | 0 |
+| day | 56 | 21 | 15 | 13 | 5 | 2 |
+| bust | 26 | 0 | 25 | 0 | 0 | 1 |
+| other | 27 | 10 | 7 | 6 | 3 | 1 |
+
+So 31 of RBN's 109 "errors" are right (a short CQ, a QSY, a ragchew without CQ) and the model's real error off a
+contest is ~75 / 5325 = 1.4 % (+ busts RBN shares). The 47 busts: a call split or glued at its edge ~20 (EA1E YL,
+I N3TWX, P A2BM, R2S CO, ON5SE+CQ, EA5EX+EA), one element or regrouped letters ~13 (DJ1TI, HJ3GU, G4CV for G4XRV,
+IZ8S8K for IZ8SYI, EA2HE), one sloppy operator read OK1DR/OK0DR for OK1DWF on four days (9), and a beacon's locator
+JN36EQ (3). Almost all are non-SCP, read 3–16 times on the track (creads), and their true call is an RBN regular not
+in MASTER.SCP — repeats do not catch them, a dictionary of the air's calls would. The 28 role errors: a caller right
+after the runner's K/TU (19), a call the owner sent (9).
+
+**The air's dictionary** (2026-12-12, Dan: path (b) — IonoSpotter keeps the calls RBN's telnet feed spots): four
+features from RBN's CW spots of the 30 UTC days before the row's day (never its own day — no echo of the label;
+`nn/known.py`, `real_train.py --known`): log1p of the candidate's own spots (kn), of the best other call one edit away
+(ke1), two edits (ke2, calls ≥ 5), and one or two characters longer or shorter at the edges (kedge). Out of fold,
+RBN-confirmed calls at the same day+bust, without → with: CQWW at 0.5 % 39224 → 39598; datalog 1 at 1.3 % 3828 → 4249;
+datalog 2 at 1.0 % 1244 → 1374; busts at θ 0.97 30 → 8. RBN judges a model that leans on RBN, so **audit 3** read
+the spots only one of the two makes (697 off a contest; all 72 unconfirmed and 40 confirmed, blind):
+
+| only the model … | spots | sample | right | bust | caller | named |
+|---|---|---|---|---|---|---|
+| without the dictionary, RBN-confirmed | 126 | 20 | 19 | 1 (OK1ZTP — RBN's own split) | 0 | 0 |
+| without, unconfirmed | 49 | 49 | 10 (PA4F, PA0RLM, DL2DT, R3ZCE… — RBN never had them) | 25 | 8 | 6 |
+| with the dictionary, RBN-confirmed | 499 | 20 | 20 | 0 | 0 | 0 |
+| with, unconfirmed | 23 | 23 | 16 | 2 | 4 | 1 |
+
+Net ≈ +385 right spots and −38 errors on ~5300: the error off a contest ~1.4 % → ~0.7 %; the price is ~10 real
+stations RBN never spotted.
+
+**In the product** (path (b)): `src/headless/rbn_calls.c` reads the RBN's telnet feed under `[feed] call` while
+IonoSpotter runs (with `extractor = learned` and `[decode] rbn_calls`, default on) and counts each call's CW spots a
+UTC day, its own skimmer's spots left out, into `<state>/rbn-calls/YYYYMMDD.tsv` ("# seconds" listened, then
+"CALL<TAB>N"; today's every 10 minutes, 31 days kept). The telnet feed is the archive: 2026-12-11 15:02–24:00Z,
+187084 telnet spots vs 186202 in the day's zip; of 4533 calls, 43 differ by more than 0.5 in log1p, the mean difference 0.004. `src/engine/known_calls.c`
+computes kn … kedge from those files as `known.py` does (a scan of the window's calls behind a character-set filter,
+~1.3 ms a new candidate, memoised for the day; gate `known-calls`: 17717 real candidates identical, 2952 kept as its
+fixture). The hypothesis rows carry them as four more columns (`nan` without a dictionary); with 7 days or more
+listened in the 30 before, the model trained with them decides (`callev_gbdk_tables.h`, model-both2k), else the one
+without (`callev_gbdt_tables.h`, model-both2: CQWW + both datalogs, `--min-reads 2`); θ 0.97 for both.
+A young collector: the 30-day model asked with only 7 days of history (`real_train.py --known-days-eval 7`, out of
+fold) still beats the model without — CQWW at 0.5 % 39465 (30 days 39598, without 39224), datalog 1 at 1.3 % 4053
+(4249, 3828); at θ 0.97 day+bust 0.7 % on all open sets (30 days 0.7, without 0.9), busts 10 (8, 30). A model trained
+on 7 days (both2k7) does a little better at 7 days (39510, 4187) than the 30-day one asked with 7; one model (30 days)
+switched on at 7 days gives up that little for the first three weeks only.
+
+The C trees (`callev_gbdt_tables.h`, generated by `tools/pileup-sim/nn/export_c.py MODEL HYP OUT`) read each
+row's text back (strtod → float → double, as numpy float32 into LightGBM) and sum the trees in LightGBM's
+order: the same P to the last bit, the same spots as Python on 30 random real band-hours (6303 of 6303) and
+the 2.5-h recording (305 of 305). A new model = `real_train.py` (`--root`, `--rbn`, `--sets`; its
+model-<tag>.txt), `export_c.py MODEL HYP OUT PREFIX` (GBDT without the dictionary, GBDK with it), new rows in
+`callev_test.c`'s `GBDT_ROWS` (both models' P) and new `spots-learned.ref` / `spots-learned-known.ref` in the fixtures
+(`nn/fixture_ref.py`: Python's spots must equal the replay's; with the fixture's `known/`, its 30 days of RBN calls,
+for the second). Gate `callev` checks them all.
+
+**On v2.1** (2026-12-15, Dan: "slouč main a přeuč na v2.1"): the learned preset now runs v2.1's rules inside
+(balanced-0.1 + `V2_KNOBS`: a call cut in two joined, a portable call's piece held; reported as `learned-0.1`),
+its rows dumped by `--preset v2` (variants.txt `v21`) and both models retrained as before (`real_train.py v21`,
+the same roots and sets, `--min-reads 2`; the dictionary's with `--known-days 30 --known-days-eval 7`). Out of
+fold, all open band-hours, RBN-confirmed calls / day+bust: v2.1's rules 44640 / 1.3 %, the model without the
+dictionary at θ 0.97 45280 / 0.8 %, with it 45172 / 0.6 % (CQWW 39593 / 1.1 → 40013 / 0.8 and 39777 / 0.6 %;
+datalog 1 3797 / 2.2 → 3967 / 1.5 and 4064 / 1.1 %). θ stays 0.97.
+
+A fresh test, never trained on: hra3's [datalog] of 2026-12-11 15Z … 12-15 10Z (646 band-hours, off a contest;
+`/mnt/sda/skimmer-sim/hra3-dl3`, the dictionary from RBN's archive of the 30 days before each row), every preset
+on the same words, judged against RBN's telnet feed (real.py's classes):
+
+| | calls | RBN-confirmed | day | bust | day+bust |
+|---|---|---|---|---|---|
+| balanced-0.1 | 9763 | 9436 | 188 | 86 | 2.8 % |
+| v2.1 | 9556 | 9302 | 143 | 55 | 2.1 % |
+| learned on v2g, with the dictionary | 10198 | 10054 | 119 | 4 | 1.2 % |
+| learned on v2.1, without | 9863 | 9665 | 105 | 58 | 1.7 % |
+| learned on v2.1, with the dictionary | 10314 | 10174 | 112 | 10 | 1.2 % |
+
+Every day the same order (with the dictionary 0.8–1.7 %, v2.1 1.7–2.4 %); 10 m had no spots there.
+
+**In Settings and on the extractors' page** (2026-12-15, Dan): `learned` is a choice of the extractor in use and
+of both shadows (CW; RTTY refuses it — a CW model). Its spots are reported as `learned-0.1`, and as `learned-0.1k`
+while the model with the air's dictionary decides (`skim_callev_learned_tag`: the last spot's model; the pipeline
+renames its extractor per spot), so `/extractors.html` draws one line with a version mark where the dictionary
+came in. The RBN collector runs for learned in any role. The page judges by the RBN, which the dictionary leans on
+(the days before, never the same day): its bust there may look better than it is (audit 3).
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their

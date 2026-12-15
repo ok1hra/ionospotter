@@ -86,10 +86,13 @@ typedef enum {
   SKIM_CALLEV_GATED,                   /* the Gated Rule (WX7V/WF8Z, 2026-12-13):
                                         * SparkGap's spot rule on the same
                                         * words (gated.h); CW only            */
+  SKIM_CALLEV_LEARNED,                 /* v2.1's rules inside, a GBDT decides
+                                        * (tools/pileup-sim/nn/; CW only —
+                                        * RTTY takes balanced)                */
   SKIM_CALLEV_N_PRESETS
 } SkimCallevPreset;
 
-/* "fast" / "balanced" / "strict" / "v2" / "gated" (the config's names) */
+/* "fast" / "balanced" / "strict" / "v2" / "gated" / "learned" (the config's names) */
 const char *skim_callev_preset_name(SkimCallevPreset p);
 /* the name a CW preset's spots are reported under — status.json, analysis.db,
  * extcmp.tsv, the trace: its version since a change of what it spots, so
@@ -132,6 +135,10 @@ typedef struct _SkimCallev SkimCallev;
 /* One a band (a pipeline). MASTER.SCP is the engine's dictionary
  * (skim_callsign_dict_*). */
 SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user);
+/* learned's name for its spots: "learned-0.1", "learned-0.1k" while the
+ * model with the air's dictionary decides (its last spot's); NULL for
+ * another preset (skim_callev_preset_tag is its name) */
+const char *skim_callev_learned_tag(const SkimCallev *x);
 /* The same for DeepRTTY's words (33 classes in ITA2 code space, the calls
  * scored by drtty_kws.c, a lost shift's other reading among the
  * hypotheses) with RTTY's own presets and calibration (docs/EXTRACTOR.md,
@@ -142,6 +149,10 @@ void        skim_callev_free(SkimCallev *x);
  * weights), before the first word: the replay tool's tuning. FALSE = no
  * such knob. */
 gboolean    skim_callev_set_knob(SkimCallev *x, const char *name, double v);
+/* The learned layer's P of one hypothesis line (SKIM_CALLEV_HYP's format,
+ * without its newline or with it) — for the gate; known = the model with the
+ * air's dictionary (the line's kn … kedge, known_calls.h). */
+double      skim_callev_gbdt_p(const char *line, gboolean known);
 
 /* Also the callers (SkimCallevSpot.caller), each call once a respot window:
  * one MASTER.SCP knows or read twice. Off by default — the owners' spots
@@ -167,5 +178,7 @@ void skim_callev_tick(SkimCallev *x, double now);
 
 /* The end of the input (a replay): every turn closes. */
 void skim_callev_flush(SkimCallev *x);
+/* SKIM_CALLEV_HYP=FILE: the learned extractor's rows (tools/pileup-sim/nn/) — closed and flushed here */
+void skim_callev_hyp_close(void);
 
 G_END_DECLS
