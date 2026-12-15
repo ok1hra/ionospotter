@@ -151,7 +151,10 @@ TCP, `[hub] port` (7380). The worker says
 assigned — the link stays, idle) or `SKIMHUB 1 REFUSED <why>` (an address
 outside `allow`, a second link under one name). Then IQ frames: a 32-byte
 little-endian header — `u32` magic `SKIQ`, `u8` band (index in the
-fragment's `[bands]`), `u8` flags, `u16` 0, `u32` frames, `u32` rate, `u64`
+fragment's `[bands]`), `u8` flags (bit 0: the hub's station was
+transmitting as the block came in — its PTT, `POST /api/ptt`; the worker
+holds its CW and RTTY on that block as the hub does; an older worker
+ignores it), `u16` 0, `u32` frames, `u32` rate, `u64`
 seq (the band's frames before this block, dropped ones included), `f64`
 centre Hz — then frames × (I, Q) as 24-bit little-endian integers. The
 worker sends lines: `SPOT <call> <mode> <Hz> <snr> <speed>`,

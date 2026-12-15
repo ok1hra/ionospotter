@@ -28,7 +28,11 @@
  *   GET  /api/update            the updates: running, latest, staged, kept (settings_from)
  *   POST /api/config            a new config (settings_from only)
  *   POST /api/config/import    an exported ini (ini=…) as the config (settings_from)
- *   POST /api/ptt               {"tx":true|false} for local CW/RTTY pipelines (settings_from)
+ *   POST /api/ptt               {"tx":true|false}: the station's PTT holds every CW and RTTY
+ *                               pipeline while it transmits — from the local network only
+ *                               (the private networks, no proxy, this machine asked for by
+ *                               its address or name, no other site's page), no sign-in
+ *                               (docs/WEB-SECURITY.md "The station's PTT")
  *   POST /api/restart           restart with the config on disk (settings_from)
  *   POST /api/rollback          the previous config back, restart (settings_from)
  *   POST /api/deepcw            fetch the DeepCW model (settings_from)
@@ -138,7 +142,9 @@ typedef struct {
   GBytes     *(*ohf_file)(const char *path, char **name, gpointer user);
   SkimHdWebPost config_post, config_import, restart, rollback, deepcw, update_post, v4bench,
                 redpitaya_post, phase_post, ppm_post, goodcalls_post, speedtest_post;
-  void        (*ptt)(gboolean tx, gpointer user);
+  /* POST /api/ptt: the station transmits (tx) or not; from = the client's
+   * address, for the log */
+  void        (*ptt)(gboolean tx, const char *from, gpointer user);
   /* a WebSocket viewer of the waterfall (peer: its address, for the log;
    * visitor: its sign-in token, NULL for a free client); the hook takes its
    * own reference */

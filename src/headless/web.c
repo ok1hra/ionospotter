@@ -24,6 +24,7 @@
                                    * from one address outside (2026-12-09: no fixed cap) */
 #define BODY_MAX        (1u << 20)   /* a manager's form                    */
 #define BODY_VISITOR    256
+#define BODY_PTT        64          /* {"tx":false} and some spaces          */
 #define BODY_MANAGER    1024
 #define BANNER_MAX      (4u << 20)
 
@@ -59,6 +60,7 @@ struct _SkimHdWeb {
   SkimHdVisitors *vis;                 /* sign-in on; NULL = off             */
   SkimHdManager *mgr;                  /* the manager's password; NULL = none may manage */
   GPtrArray     *free_nets;            /* [visitors] free_from               */
+  GPtrArray     *ptt_nets;             /* POST /api/ptt: the local network   */
   char          *banner_dir;           /* the page's picture: <dir>/banner.img */
   char          *banner_text;          /* [page] banner_text                 */
   char          *link_json;            /* GET /api/link                      */
@@ -471,6 +473,7 @@ static gboolean may_see(SkimHdWeb *w, SoupServerMessage *msg, gboolean admin) {
 static void reply(SoupServerMessage *msg, guint status, const char *type, char *body);
 static void reply_error(SoupServerMessage *msg, guint status, const char *what);
 static const char *origin_refused(SoupServerMessage *msg);
+static const char *ptt_refused(SkimHdWeb *w, SoupServerMessage *msg);
 static void db_get(SkimHdWeb *w, SoupServerMessage *msg, const char *what, GHashTable *query, gboolean admin);
 
 /* ---- the seats ([access]) ----------------------------------------------------------
@@ -1021,13 +1024,17 @@ static void early(SoupServer *srv, SoupServerMessage *msg, const char *path, GHa
   } else if (enc != SOUP_ENCODING_CONTENT_LENGTH && enc != SOUP_ENCODING_NONE) {
     st = SOUP_STATUS_LENGTH_REQUIRED; why = "a body with its length only";
   } else {
+    const gboolean ptt = strcmp(path, "/api/ptt") == 0;
     const gboolean open = strcmp(path, "/api/visitor") == 0 || strcmp(path, "/api/manager") == 0 ||
-                          strcmp(path, "/api/seat") == 0;
+                          strcmp(path, "/api/seat") == 0 || ptt;
     const goffset max = strcmp(path, "/api/visitor") == 0 || strcmp(path, "/api/seat") == 0 ? BODY_VISITOR
+                      : ptt ? BODY_PTT
                       : strcmp(path, "/api/manager") == 0 ? BODY_MANAGER
                       : strcmp(path, "/api/banner") == 0  ? BANNER_MAX
                                                           : BODY_MAX;
-    if (!open && !addr_ok(w, msg)) {
+    if (ptt && (why = ptt_refused(w, msg))) {
+      st = SOUP_STATUS_FORBIDDEN;
+    } else if (!open && !addr_ok(w, msg)) {
       st = SOUP_STATUS_FORBIDDEN;
       why = "settings are read-only from this address ([web] settings_from; not through a proxy; the "
             "page asked for by this machine's address or name)";
@@ -1042,6 +1049,30 @@ static void early(SoupServer *srv, SoupServerMessage *msg, const char *path, GHa
     harden(msg, NULL);
     reply_error(msg, st, why);
   }
+}
+
+/* ---- the station's PTT (S53ZO's PR #1; Dan, 2026-12-15: "jen v lokální síti
+ * bez loginu") ----------------------------------------------------------------------
+ * POST /api/ptt {"tx":true|false} from the station's controller (a logger, a
+ * sequencer, a script): no sign-in — a controller has no cookie — but only
+ * from the local network, whatever settings_from and free_from say: the
+ * private networks (as free_from's default), never through a proxy (its
+ * address is the proxy's), this machine asked for by an address or its name
+ * (DNS rebinding) and never a page of another site (a browser's cross-site
+ * POST; a JSON body needs a preflight this server never answers). The worst
+ * it can do is hold the decoding, 30 s at most an over (pipeline.c). */
+static const char *const PTT_LAN[] = { "127.0.0.0/8", "::1", "10.0.0.0/8", "172.16.0.0/12",
+                                       "192.168.0.0/16", "169.254.0.0/16", "fc00::/7",
+                                       "fe80::/10", NULL };
+
+static const char *ptt_refused(SkimHdWeb *w, SoupServerMessage *msg) {
+  if (via_proxy(msg)) { return "the station's PTT is not taken through a proxy"; }
+  if (!allowed(w->ptt_nets, remote(msg))) {
+    return "the station's PTT is taken from the local network only";
+  }
+  if (!host_ok(msg)) { return "ask for this machine by its address or name"; }
+  if (fetch_foreign(msg) || origin_refused(msg)) { return "not for another site's page"; }
+  return NULL;
 }
 
 /* Match the fixed PTT message grammar against the full, length-delimited body. */
@@ -1078,7 +1109,9 @@ static void ptt_post(SkimHdWeb *w, SoupServerMessage *msg) {
     reply_error(msg, SOUP_STATUS_BAD_REQUEST, "expected an object with one boolean tx field");
     return;
   }
-  w->hooks.ptt(tx, w->hooks.user);
+  char *from = remote_text(msg);
+  w->hooks.ptt(tx, from, w->hooks.user);
+  g_free(from);
   reply(msg, SOUP_STATUS_OK, "application/json", g_strdup(tx ? "{\"tx\":true}" : "{\"tx\":false}"));
 }
 
@@ -1268,6 +1301,17 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     }
     return;
   }
+  if (post && strcmp(path, "/api/ptt") == 0) {
+    const char *why = k->ptt ? ptt_refused(w, msg) : NULL;
+    if (!k->ptt) {
+      reply_error(msg, SOUP_STATUS_NOT_FOUND, "not found");
+    } else if (why) {
+      reply_error(msg, SOUP_STATUS_FORBIDDEN, why);
+    } else {
+      ptt_post(w, msg);
+    }
+    return;
+  }
   if (post && strcmp(path, "/api/visitor") == 0) {
     if (fetch_foreign(msg)) {
       reply_error(msg, SOUP_STATUS_FORBIDDEN, "not for another site's page");
@@ -1292,18 +1336,13 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                        : strcmp(path, "/api/goodcalls") == 0 ? k->goodcalls_post
                        : strcmp(path, "/api/speedtest") == 0 ? k->speedtest_post
                                                             : NULL;
-    gboolean ptt = strcmp(path, "/api/ptt") == 0 && k->ptt;
-    if (!hook && !ptt) {
+    if (!hook) {
       reply_error(msg, SOUP_STATUS_NOT_FOUND, "not found");
       return;
     }
     const char *why = post_refused(w, msg);
     if (why) {
       reply_error(msg, SOUP_STATUS_FORBIDDEN, why);
-      return;
-    }
-    if (ptt) {
-      ptt_post(w, msg);
       return;
     }
     SoupMessageBody *b = soup_server_message_get_request_body(msg);
@@ -1768,6 +1807,7 @@ SkimHdWeb *skim_hd_web_new(guint16 port, const char *const *settings_from,
   SkimHdWeb *w = g_new0(SkimHdWeb, 1);
   w->hooks = *hooks;
   w->nets = nets_parse(settings_from);
+  w->ptt_nets = nets_parse(PTT_LAN);
   w->conns = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, conn_free);
   w->per_ip = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   w->ws_ip = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
@@ -1908,6 +1948,7 @@ void skim_hd_web_free(SkimHdWeb *w) {
     g_object_unref(w->srv);
   }
   g_ptr_array_unref(w->nets);
+  g_ptr_array_unref(w->ptt_nets);
   g_hash_table_unref(w->conns);
   g_hash_table_unref(w->per_ip);
   g_hash_table_unref(w->ws_ip);

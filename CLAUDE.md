@@ -1063,6 +1063,23 @@ here; what was done and why is in git.
   holds them (`held[]`), freed when the link drops. No IQ 2 min → note
   deleted, restart on its own config. A helper runs no hub server: one
   layer. Gates `hub` (offered part), `hub-join`.
+- **The station's PTT** (2026-12-15, S53ZO's pull request #1, merged with
+  Dan's changes: "jen v lokální síti bez loginu"; README "The station's
+  PTT", WEB-SECURITY.md "The station's PTT"): `POST /api/ptt`
+  `{"tx":true|false}` holds every CW and RTTY pipeline while the station
+  transmits — the engine's TX hold of the TCI days (`skim_pipeline_set_tx_hold`:
+  blocks swallowed, decoders frozen, resync ~300 ms after, a 30-s cap). No
+  sign-in; only the private networks (fixed `PTT_LAN` in web.c, never
+  settings_from/free_from), no proxy, `host_ok`, no other site's page,
+  64-B body (`ptt_refused`, also in `early()`). `rx_iq2_cb` sets each
+  pipeline's hold before every push (a block takes it at ingress —
+  `IqBlock.tx`, the PR's: the engine thread may lag seconds), so a decoder
+  started mid-over holds too; a hub sets `SKIM_HD_HUB_F_TX` (frame flags
+  bit 0) and the worker's `source_hub` calls `tx_cb` before the block.
+  The pipeline's hold/release lines are g_debug (thousands an hour in a
+  contest); the first over is logged once; status.json `ptt` {tx, n, last,
+  via http|hub, holding, of}, Status → Details "station PTT". Digital modes
+  and the waterfall are not held. Gates `headless-mock`, `hub`, `hub-mock`.
 - **Hub, workers, peers** (`docs/HUB.md`): the PC with the radio passes the
   IQ of `@name` bands as int24 over TCP :7380 (`src/headless/hub.c`) to
   workers (`[radio] type=hub`, `source_hub.c`) whose bands and policy come
