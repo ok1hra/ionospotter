@@ -896,7 +896,15 @@ here; what was done and why is in git.
   {band: ["band"|mode…]}; /api/config bands carry ft8/ft4/js8/wspr and
   `sched`. The default ini: every mode on every band. A new viewer's map:
   calls on (2026-12-06, Dan; skmap v4 turns them on once for a kept map). A portable call's DXCC is its shorter part (9A/OK1XYZ
-  = Croatia; map.js `locate`, dxcc.c the same).
+  = Croatia; map.js `locate`, dxcc.c the same). A label the call itself
+  begins with outranks the alias's when it is not shorter, and the US
+  territories go by their own prefix (AH/KH/NH/WH, KP/NP/WP; KH7 Hawaii,
+  KH7K Kure, KG4 Guantanamo only with a 2-letter suffix) — 2026-12-15, Dan
+  ("oprav KH6 a KP4"): IP-rotator's aliases ("K", "F", "VK", "PY", "YU"'s
+  "4O") had made 62 of the 342 DXCCs unreachable (KH6 → USA, FG → France,
+  VK9N → Australia, 4O → Serbia…); the vendored alias file is unchanged,
+  dxcc.c's `LOCATE_REV` is in its signature (the spot database's continents
+  made again).
 - **Where each mode goes** (2026-11-28 at Dan's request; Settings → Spots out →
   Where the spots go, `drawRoutes` in app.js): `[feed] telnet=`, `rbn=`,
   `pskreporter=`, `wsprnet=`, `archive=` — mode names (CW, RTTY, FT8, FT4,
