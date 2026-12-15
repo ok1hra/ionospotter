@@ -5134,7 +5134,20 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     spot_origin = worker;
     skim_hd_jtty_inject_line(h->jtty, line + 6);
     spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "OHFX ")) {
+    spot_origin = worker;
+    skim_hd_ohf_inject_line(h->ohf, line + 5);
+    spot_origin = NULL;
   }
+}
+
+/* A worker: each line of its OHF helpers, up the link (a reader thread) —
+ * the files it puts together are kept on the hub. */
+static void ohf_tap(const SkimHdOhfTap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_ohf_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
 }
 
 /* A worker: each line of its JTTY helpers, up the link (a reader thread). */
@@ -7303,9 +7316,7 @@ int main(int argc, char **argv) {
                      : "WSJT-X's receiver on each JTTY frequency the bands hold (1200-1800 Hz above the dial)");
     g_free(tj);
   }
-  if (c->ohf && c->source == SKIM_HD_SOURCE_HUB) {
-    g_message("ohf: off on a worker — its hub decodes OHF from the same IQ");
-  } else if (c->ohf) {                         /* a band's ohf: before the web page reads it */
+  if (c->ohf) {                                /* a band's ohf: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -7317,7 +7328,9 @@ int main(int argc, char **argv) {
     for (guint i = 0; i < h->nb; i++) { omerged[i] = c->band[i].phased && c->phase_merged_ohf; }
     const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow,
                                  .save_dir = odir, .keep_days = c->ohf_keep_days, .max_mb = c->ohf_max_mb,
-                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .user = h };
+                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .user = h,
+                                 .band_remote = remote,
+                                 .tap = c->source == SKIM_HD_SOURCE_HUB ? ohf_tap : NULL };
     h->ohf = skim_hd_ohf_new(&oc, h->nb, names, centres, rates);
     guint nom = 0;
     for (guint i = 0; i < h->nb; i++) {

@@ -113,6 +113,8 @@ struct _Slot {
   guint       pend_len, pend_alone, last_alone;
   gboolean    pending;
   OhfDiv      div;                     /* lock held                              */
+  gboolean    remote;                  /* a worker decodes it (no IQ, no helper) */
+  guint       rrun;                    /* … the worker's run of its last line    */
 };
 
 struct _SkimHdOhf {
@@ -634,6 +636,10 @@ static gpointer reader_main(gpointer p) {
     gsize len = 0;
     char *line = g_data_input_stream_read_line(d, &len, NULL, NULL);
     if (!line) { break; }
+    if (a->s->o->cfg.tap) {                    /* a worker: the line for its hub */
+      const SkimHdOhfTap t = { a->s->dial_hz, a->run, a->origin_ms, line };
+      a->s->o->cfg.tap(&t, a->s->o->cfg.user);
+    }
     take_line(a->s, a->run, a->origin_ms, line);
     g_free(line);
   }
@@ -788,8 +794,11 @@ SkimHdOhf *skim_hd_ohf_new(const SkimHdOhfConfig *cfg, guint nb, const char *con
       g_strlcpy(s->band, d->band && d->band[0] ? d->band : names[b], sizeof s->band);
       s->dial_hz = d->dial_hz;
       s->narrow = d->narrow;
-      s->drx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, SKIM_OHF_LO_HZ, SKIM_OHF_HI_HZ, NULL, 0, NULL, NULL);
       for (guint k = 0; k < 3; k++) { s->ctx[k].s = s; s->ctx[k].src = k; }
+      s->q = g_async_queue_new();
+      s->remote = cfg->band_remote && cfg->band_remote[b];
+      if (s->remote) { continue; }              /* a worker's: no IQ here */
+      s->drx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, SKIM_OHF_LO_HZ, SKIM_OHF_HI_HZ, NULL, 0, NULL, NULL);
       skim_digi_rx_set_stream(s->drx, on_stream, &s->ctx[0]);
       s->merged = cfg->band_merged && cfg->band_merged[b];
       for (guint k = 0; s->merged && k < 2; k++) {
@@ -797,7 +806,6 @@ SkimHdOhf *skim_hd_ohf_new(const SkimHdOhfConfig *cfg, guint nb, const char *con
                                         NULL, NULL);
         skim_digi_rx_set_stream(s->drx_ab[k], on_stream, &s->ctx[k + 1]);
       }
-      s->q = g_async_queue_new();
       if (o->decoder) { s->writer = g_thread_new("skim-ohf-wr", writer_main, s); }
     }
   }
@@ -838,7 +846,7 @@ void skim_hd_ohf_free(SkimHdOhf *o) {
 void skim_hd_ohf_push_at(SkimHdOhf *o, guint b, const float *iq, guint n, gint64 t_end_us) {
   if (!o) { return; }
   for (guint i = 0; i < o->nslots; i++) {
-    if (o->slot[i].rx == b) { skim_digi_rx_feed(o->slot[i].drx, iq, n, t_end_us); }
+    if (o->slot[i].rx == b && o->slot[i].drx) { skim_digi_rx_feed(o->slot[i].drx, iq, n, t_end_us); }
   }
 }
 
@@ -853,6 +861,40 @@ gboolean skim_hd_ohf_band_merged(SkimHdOhf *o, guint b) {
   if (!o) { return FALSE; }
   for (guint i = 0; i < o->nslots; i++) { if (o->slot[i].rx == b && o->slot[i].merged) { return TRUE; } }
   return FALSE;
+}
+
+gboolean skim_hd_ohf_inject_line(SkimHdOhf *o, const char *line) {
+  if (!o || !line) { return FALSE; }
+  const char *tab = strchr(line, '\t');
+  double dial = 0;
+  guint run = 0;
+  gint64 origin = 0;
+  if (!tab || !tab[1] || sscanf(line, "%lf %u %" G_GINT64_FORMAT, &dial, &run, &origin) != 3) { return FALSE; }
+  Slot *s = NULL;
+  for (guint i = 0; i < o->nslots && !s; i++) {
+    if (o->slot[i].remote && fabs(o->slot[i].dial_hz - dial) < 1) { s = &o->slot[i]; }
+  }
+  if (!s) { return FALSE; }
+  /* the worker's helper: a new run, or the worker started again */
+  g_mutex_lock(&o->lock);
+  if (run != s->rrun || origin != s->origin_ms) {
+    s->run++;
+    s->rrun = run;
+    s->origin_ms = origin;
+    s->pending = FALSE;                         /* a burst of the run before: gone */
+  }
+  const guint myrun = s->run;
+  g_mutex_unlock(&o->lock);
+  char *l = g_strdup(tab + 1);
+  take_line(s, myrun, origin, l);
+  g_free(l);
+  return TRUE;
+}
+
+char *skim_hd_ohf_tap_line(const SkimHdOhfTap *t) {
+  char n[G_ASCII_DTOSTR_BUF_SIZE];
+  return g_strdup_printf("OHFX %s %u %" G_GINT64_FORMAT "\t%s\n", g_ascii_formatd(n, sizeof n, "%.1f", t->dial_hz),
+                         t->run, t->origin_ms, t->line);
 }
 
 gboolean skim_hd_ohf_band_used(SkimHdOhf *o, guint b) {

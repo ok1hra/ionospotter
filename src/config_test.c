@@ -342,10 +342,10 @@ int main(void) {
           !strstr(frag, "phase.80m") && !strstr(frag, "[visitors]") && !strstr(frag, "banner"));
     merged = frag ? skim_hd_config_worker_merge(OWN, strlen(OWN), frag, strlen(frag), &err) : NULL;
     mok = merged && parse(&c, merged, &err);
-    check("merged: the hub's modes, guards and filter; uploads, the database and the RBN's raw "
-          "feed off at the worker",
+    check("merged: the hub's modes, guards and filter; uploads, the database, OHF's saving (the hub "
+          "keeps them) and the RBN's raw feed off at the worker",
           mok && c.nb == 2 && c.ft8_depth == 3 && c.thermal && c.idle && c.cpu_turbo == 0 &&
-          c.band[0].ft8 && c.band[0].ohf && !c.ft8_upload && !c.wspr_upload && !c.db_dir &&
+          c.band[0].ft8 && c.band[0].ohf && !c.ohf_save && !c.ft8_upload && !c.wspr_upload && !c.db_dir &&
           c.db_candidates && c.datalog_on && strcmp(c.datalog_dir, "/tmp/pc2-dl") == 0 &&
           (!c.datalog_rbn || !c.datalog_rbn[0]) && c.filter_bad && c.good_calls &&
           g_strv_length(c.good_calls) == 2 && strcmp(c.locator, "JO60") == 0 &&

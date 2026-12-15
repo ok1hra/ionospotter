@@ -2890,7 +2890,8 @@ const char *const SKIM_HD_CLUSTER_OFF[][2] = {
   { "rbn.enabled", "false" },    { "archive.enabled", "false" }, { "db.enabled", "false" },
   { "server.enabled", "false" }, { "peers.enabled", "false" },  { "record.enabled", "false" },
   { "voacap.enabled", "false" }, { "ft8.upload", "false" },     { "js8.upload", "false" },
-  { "wspr.upload", "false" },    { "datalog.rbn", "" },         { NULL, NULL },
+  { "wspr.upload", "false" },    { "datalog.rbn", "" },         { "ohf.save", "false" },   /* the hub keeps them */
+  { NULL, NULL },
 };
 
 static gboolean cluster_keep_group(const char *g) {
