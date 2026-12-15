@@ -151,7 +151,7 @@
  *            pair is centred once by itself), afc (true), afc_max_hz (60,
  *            10–180), afc_rate (60 Hz a character, 5–85), reverse (false),
  *            usos (true), squelch_db (0 = off, 1–10), second_decoder (true),
- *            clean (false: the time-aligned tape), sound (true: heard too)
+ *            clean (true: running text; false: the time-aligned tape), sound (true: heard too)
  *   [wspr]   enabled (default false): WSPR-2 decoded on every WSPR frequency
  *            inside a band received (wspr.h); upload (false): the spots to
  *            WSPRnet under call (empty = [feed] call) and locator (empty =
@@ -202,7 +202,10 @@ G_BEGIN_DECLS
 #define SKIM_HD_IP_RX     8           /* sdr_receiver_hpsdr's receivers an IP */
 #define SKIM_HD_IP_RX_384 4           /* … of them at 384 kHz (the board's ARM) */
 #define SKIM_HD_SLOTS     24          /* the skimmer's own bitstream's DDCs (SKRS) */
-#define SKIM_HD_SLOTS_FAST 16         /* … its fast variant: 16 + 4 fast receivers (FASTRX.md) */
+#define SKIM_HD_SLOTS_FAST 16         /* … its fast variant: 16 + 4 fast receivers (FASTRX.md); a Zynq-7010's 0 + 4 (boards.h fast_slots) */
+/* (SKIM_HD_SLOTS is the most a board's bitstream has — the 122-16's and the
+ * 125-14 Z7020's; with [rp] board set the config counts the board's own:
+ * 8 on a 125-14 or a TRX-duo, docs/BOARDS.md) */
 #define SKIM_HD_MAX_LISTED 32         /* [bands] lines, the ones off included */
 #define SKIM_HD_HOST_AUTO "auto"      /* [radio] host: what a broadcast finds */
 
@@ -249,6 +252,7 @@ typedef struct {
   gint         phase_mode;            /* phase=: a SkimPhaseMode, -1 = [phase] */
   gboolean     ft8, ft4, js8, wspr;   /* the digital modes on its dials      */
   gboolean     jtty;                  /* JTTY on its dials (WSJT-X 3.3)       */
+  gboolean     ohf;                   /* OHF (open-hf-2800) on its dials       */
   gboolean     digi_named;            /* the line names one (or "none")      */
   SkimSchedule sched[SKIM_HD_SCHED_N];/* [schedule] <band>[.<mode>] (utc= is
                                        * the band's): none = always          */
@@ -265,14 +269,14 @@ typedef struct {
 enum {
   SKIM_HD_R_CW = 1 << 0, SKIM_HD_R_RTTY = 1 << 1, SKIM_HD_R_FT8 = 1 << 2,
   SKIM_HD_R_FT4 = 1 << 3, SKIM_HD_R_JS8 = 1 << 4, SKIM_HD_R_WSPR = 1 << 5,
-  SKIM_HD_R_JTTY = 1 << 6,
+  SKIM_HD_R_JTTY = 1 << 6, SKIM_HD_R_OHF = 1 << 7,
 };
-#define SKIM_HD_R_ALL 0x7fu
+#define SKIM_HD_R_ALL 0xffu
 enum { SKIM_HD_TO_TELNET, SKIM_HD_TO_RBN, SKIM_HD_TO_PSKR, SKIM_HD_TO_WSPRNET, SKIM_HD_TO_ARCHIVE,
        SKIM_HD_TO_SERVER, SKIM_HD_TO_N };
 extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "server" */
 extern const guint       SKIM_HD_TO_CAN[SKIM_HD_TO_N];   /* the modes each can take */
-extern const char *const SKIM_HD_R_NAME[7];              /* "CW" … "JTTY", bit order */
+extern const char *const SKIM_HD_R_NAME[8];              /* "CW" … "JTTY", "OHF", bit order */
 /* A spot's mode → its bit (0: none of the six) */
 guint skim_hd_mode_bit(const char *mode);
 /* The bits as mode names, "CW,RTTY" ("" = none) */
@@ -295,6 +299,13 @@ typedef struct {
                                        * and IN2, as the user names them (NULL =
                                        * none) — the page's labels only        */
   gboolean         rp_fast;           /* stream=skrs-fast: its fast variant (FASTRX.md) */
+  char            *rp_board;          /* [rp] board: a key of rp/agent/boards.h
+                                       * (122-16, 125-14, 125-14-z20, trx-duo) —
+                                       * the manager's word; NULL = auto (the
+                                       * probe's or the agent's, docs/BOARDS.md) */
+  double           rp_fs_dbm;         /* [rp] fs_dbm: the input's full scale in
+                                       * dBm, the S-meter's 0 dBFS (NAN = the
+                                       * board's, boards.h)                  */
   gboolean         rp_skrs;           /* stream=skrs: the skimmer's bitstream —
                                        * every band its own slot(s) and rate,
                                        * SKRS from [radio] host (docs/FPGA.md) */
@@ -310,6 +321,8 @@ typedef struct {
   gboolean         phase_merged_wspr; /* WSPR on a phased band: A and B decoded
                                        * beside the combination, merged      */
   gboolean         phase_merged_jtty; /* … JTTY the same                     */
+  gboolean         phase_merged_ohf;  /* … OHF: one helper a dial takes all three
+                                       * streams, a burst once (Dan, 2026-12-11) */
   double           phase_tc_s;
   double           phase_gate_db;
   double           phase_fixed_gain_db;
@@ -340,6 +353,12 @@ typedef struct {
   SkimCallevPreset ev_preset;         /* extractor and its preset (callev.h) */
   gboolean         rtty_ev;           /* [decode] rtty_extractor: DeepRTTY's  */
   SkimCallevPreset rtty_ev_preset;    /* … words to the evidence extractor    */
+  gboolean         ev_shadow;         /* [decode] extractor_shadow: a second  */
+  SkimCallevPreset ev_shadow_preset;  /* … extractor for comparison only      */
+  gboolean         ev_shadow2;        /* [decode] extractor_shadow2: a second */
+  SkimCallevPreset ev_shadow2_preset; /* … shadow beside it (2026-12-13)      */
+  gboolean         rtty_ev_shadow;    /* [decode] rtty_extractor_shadow: the  */
+  SkimCallevPreset rtty_ev_shadow_preset;   /* … same for DeepRTTY's words   */
   /* [feed] — 0 = the pipeline's default, < 0 = off, as SkimPipelineConfig */
   char            *feed_call;
   int              feed_port;
@@ -422,6 +441,7 @@ typedef struct {
   char            *datalog_dir;       /* never NULL after parsing            */
   guint            datalog_what;      /* SKIM_DL_* bits                      */
   char           **datalog_rbn;       /* host:port …, NULL-terminated (may be empty) */
+  int              datalog_full;      /* SkimDlFull: the disk 80 % full → stop | delete */
   gint64           rec_at_us;         /* real time to start, 0 = at once     */
   /* [archive] */
   char            *archive_dir;       /* absolute; NULL = off                */
@@ -509,6 +529,12 @@ typedef struct {
   /* [js8] (js8.h) */
   gboolean         js8;               /* decode JS8 beside                    */
   gboolean         jtty;              /* decode JTTY beside (a band's jtty)    */
+  /* [ohf] (ohf.h): a band's ohf decodes it on its dials */
+  gboolean         ohf;               /* decode OHF beside (a band's ohf)      */
+  char            *ohf_dials;         /* NULL = open-hf-2800's trial frequencies */
+  gboolean         ohf_narrow;        /* the four 500 Hz slots listened to too */
+  gboolean         ohf_save;          /* what was sent kept on disk            */
+  guint            ohf_keep_days, ohf_max_mb;
   guint            js8_submodes;      /* SKIM_JS8_M_* bits                    */
   gboolean         js8_feed;          /* the senders to the telnet feed       */
   guint            js8_lo_hz, js8_hi_hz; /* the audio window above the dial   */
@@ -539,6 +565,14 @@ gboolean skim_hd_config_parse(SkimHdConfig *cfg, const char *text, gsize len,
 gboolean skim_hd_config_load(SkimHdConfig *cfg, const char *path, GError **error);
 
 void skim_hd_config_clear(SkimHdConfig *cfg);
+
+/* Why the config does not fit the board KEY (a key of rp/agent/boards.h),
+ * newly allocated — the slots its bands take, a second IP the board has
+ * not, a rate above its own receiver's — or NULL: it fits (or KEY is no
+ * board, or the source is no Red Pitaya). The parse refuses a config that
+ * does not fit [rp] board; with board=auto the board found is checked by
+ * this (docs/BOARDS.md). */
+char *skim_hd_config_board_misfit(const SkimHdConfig *cfg, const char *key);
 
 /* ---- editing (the settings page) ---------------------------------------------- */
 

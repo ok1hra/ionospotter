@@ -50,7 +50,7 @@ static const char SCHEMA_A[] =
   " engine_id INTEGER NOT NULL, extractor_id INTEGER NOT NULL, score REAL, gate_p REAL,"
   " hearings INTEGER, reports INTEGER, cq INTEGER, addressed INTEGER, snr2_db REAL,"
   " snr2_a_db REAL, snr2_b_db REAL, ab_deg REAL, ab_meter_db REAL, phase_meter_db REAL,"
-  " p_call REAL, pcal REAL, reads INTEGER) STRICT;"
+  " p_call REAL, pcal REAL, reads INTEGER, shadow INTEGER, shadow2 INTEGER) STRICT;"
   "CREATE INDEX IF NOT EXISTS a.spot_ctx_t ON spot_ctx(t);"
   "CREATE TABLE IF NOT EXISTS a.sessions(id INTEGER PRIMARY KEY, t_start INTEGER NOT NULL,"
   " t_end INTEGER, version TEXT NOT NULL, host TEXT NOT NULL) STRICT;"
@@ -101,7 +101,7 @@ static void rec_free(gpointer p) {
 /* One connection and what it keeps: the statements, the dictionaries. */
 typedef struct {
   sqlite3      *db;
-  sqlite3_stmt *ins_spot, *ins_call, *get_call, *ins_dict, *get_dict, *hourly, *dup;
+  sqlite3_stmt *ins_spot, *ins_call, *get_call, *ins_dict, *get_dict, *hourly, *dup, *upd_cont;
   sqlite3_stmt *ins_ctx, *ins_event, *ins_state, *ins_cand;   /* analysis.db's (NULL without) */
   GHashTable   *calls;                /* call → id                            */
   GHashTable   *dict;                 /* "kind\x1fname" → id                  */
@@ -145,6 +145,16 @@ struct _SkimHdSpotDb {
 
 /* ---- the connection ------------------------------------------------------------ */
 
+/* a call's continent (skim_hd_spotdb_set_cont) */
+static SkimHdSpotDbContFn cont_fn;
+static char *cont_sig;
+
+void skim_hd_spotdb_set_cont(SkimHdSpotDbContFn fn, const char *sig) {
+  cont_fn = fn;
+  g_free(cont_sig);
+  cont_sig = g_strdup(sig ? sig : "");
+}
+
 static gboolean sql_err(sqlite3 *db, const char *what, GError **error) {
   g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s: %s", what, sqlite3_errmsg(db));
   return FALSE;
@@ -162,7 +172,7 @@ static gboolean exec(sqlite3 *db, const char *sql, GError **error) {
 
 static void conn_close(Conn *c) {
   sqlite3_stmt *st[] = { c->ins_spot, c->ins_call, c->get_call, c->ins_dict, c->get_dict,
-                         c->hourly, c->dup, c->ins_ctx, c->ins_event, c->ins_state, c->ins_cand };
+                         c->hourly, c->dup, c->upd_cont, c->ins_ctx, c->ins_event, c->ins_state, c->ins_cand };
   for (guint i = 0; i < G_N_ELEMENTS(st); i++) { sqlite3_finalize(st[i]); }
   if (c->db) { sqlite3_close(c->db); }
   g_clear_pointer(&c->calls, g_hash_table_unref);
@@ -195,7 +205,21 @@ static gboolean conn_open(Conn *c, const char *path, GError **error) {
     conn_close(c);
     return FALSE;
   }
+  /* a spots.db of before 2026-12-15: the calls' continent (the search's filter) */
+  sqlite3_stmt *ck = NULL;
+  gboolean has_cont = FALSE;
+  if (sqlite3_prepare_v2(c->db, "SELECT 1 FROM pragma_table_info('calls') WHERE name='cont'", -1, &ck,
+                         NULL) == SQLITE_OK) {
+    has_cont = sqlite3_step(ck) == SQLITE_ROW;
+  }
+  sqlite3_finalize(ck);
+  if (!has_cont && !exec(c->db, "ALTER TABLE calls ADD COLUMN cont TEXT;", &e)) {
+    g_propagate_prefixed_error(error, e, "%s: ", path);
+    conn_close(c);
+    return FALSE;
+  }
   struct { sqlite3_stmt **st; const char *sql; } P[] = {
+    { &c->upd_cont, "UPDATE calls SET cont=?1 WHERE id=?2 AND cont IS NULL" },
     { &c->ins_spot, "INSERT INTO spots(t,call_id,freq,band_id,mode_id,snr,speed,src_id,flags,"
                     "phase_db,phase_a_db,ab_db,share_a,msg) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
     { &c->ins_call, "INSERT OR IGNORE INTO calls(call) VALUES(?)" },
@@ -250,8 +274,30 @@ static gboolean conn_attach(Conn *c, const char *apath, GError **error) {
     g_propagate_prefixed_error(error, e, "%s: ", apath);
     return FALSE;
   }
+  /* … and of before 2026-12-11: the shadow extractor's verdict */
+  gboolean has_shadow = FALSE;
+  if (sqlite3_prepare_v2(c->db, "SELECT 1 FROM pragma_table_info('spot_ctx', 'a') WHERE name='shadow'", -1, &st,
+                         NULL) == SQLITE_OK) {
+    has_shadow = sqlite3_step(st) == SQLITE_ROW;
+  }
+  sqlite3_finalize(st);
+  if (!has_shadow && !exec(c->db, "ALTER TABLE a.spot_ctx ADD COLUMN shadow INTEGER;", &e)) {
+    g_propagate_prefixed_error(error, e, "%s: ", apath);
+    return FALSE;
+  }
+  /* … and of before 2026-12-13: the second shadow's */
+  gboolean has_shadow2 = FALSE;
+  if (sqlite3_prepare_v2(c->db, "SELECT 1 FROM pragma_table_info('spot_ctx', 'a') WHERE name='shadow2'", -1, &st,
+                         NULL) == SQLITE_OK) {
+    has_shadow2 = sqlite3_step(st) == SQLITE_ROW;
+  }
+  sqlite3_finalize(st);
+  if (!has_shadow2 && !exec(c->db, "ALTER TABLE a.spot_ctx ADD COLUMN shadow2 INTEGER;", &e)) {
+    g_propagate_prefixed_error(error, e, "%s: ", apath);
+    return FALSE;
+  }
   struct { sqlite3_stmt **st; const char *sql; } P[] = {
-    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
+    { &c->ins_ctx,   "INSERT OR REPLACE INTO a.spot_ctx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" },
     { &c->ins_event, "INSERT INTO a.events(t,session_id,band,kind,json) VALUES(?,?,?,?,?)" },
     { &c->ins_state, "INSERT OR REPLACE INTO a.phase_state VALUES(?,?,?,?)" },
     { &c->ins_cand,  "INSERT INTO a.candidates(t,session_id,call,band,mode,freq,why,a,b) VALUES(?,?,?,?,?,?,?,?,?)" },
@@ -326,7 +372,68 @@ static gint64 lookup(sqlite3 *db, GHashTable *cache, const char *key, sqlite3_st
 }
 
 static gint64 call_id(Conn *c, const char *call) {
-  return lookup(c->db, c->calls, call, c->ins_call, c->get_call, 0, call);
+  const gboolean known = g_hash_table_contains(c->calls, call);
+  const gint64 id = lookup(c->db, c->calls, call, c->ins_call, c->get_call, 0, call);
+  if (id && !known && cont_fn) {               /* a new call (or new to this connection) */
+    sqlite3_bind_text(c->upd_cont, 1, cont_fn(call), -1, SQLITE_STATIC);
+    sqlite3_bind_int64(c->upd_cont, 2, id);
+    sqlite3_step(c->upd_cont);
+    sqlite3_reset(c->upd_cont);
+  }
+  return id;
+}
+
+/* Every call's continent that is not there yet — all of them when the data
+ * it stands on changed (cont_sig): the writer's first work. Under wlock. */
+static void cont_fill(Conn *c) {
+  if (!cont_fn) { return; }
+  sqlite3_stmt *st = NULL;
+  char *was = NULL;
+  if (sqlite3_prepare_v2(c->db, "SELECT v FROM meta WHERE k='cont_sig'", -1, &st, NULL) == SQLITE_OK &&
+      sqlite3_step(st) == SQLITE_ROW) {
+    was = g_strdup((const char *)sqlite3_column_text(st, 0));
+  }
+  sqlite3_finalize(st);
+  GError *e = NULL;
+  const gint64 t0 = g_get_monotonic_time();
+  guint n = 0;
+  gboolean ok = exec(c->db, "BEGIN IMMEDIATE;", &e);
+  if (ok && g_strcmp0(was, cont_sig) != 0) { ok = exec(c->db, "UPDATE calls SET cont=NULL;", &e); }
+  /* read first, then write: no update of the table under its own scan */
+  GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+  GPtrArray *calls = g_ptr_array_new_with_free_func(g_free);
+  if (ok && sqlite3_prepare_v2(c->db, "SELECT id, call FROM calls WHERE cont IS NULL", -1, &st, NULL) == SQLITE_OK) {
+    while (sqlite3_step(st) == SQLITE_ROW) {
+      const gint64 id = sqlite3_column_int64(st, 0);
+      g_array_append_val(ids, id);
+      g_ptr_array_add(calls, g_strdup((const char *)sqlite3_column_text(st, 1)));
+    }
+    sqlite3_finalize(st);
+  }
+  for (guint i = 0; ok && i < ids->len; i++, n++) {
+    sqlite3_bind_text(c->upd_cont, 1, cont_fn(g_ptr_array_index(calls, i)), -1, SQLITE_STATIC);
+    sqlite3_bind_int64(c->upd_cont, 2, g_array_index(ids, gint64, i));
+    if (sqlite3_step(c->upd_cont) != SQLITE_DONE) { ok = FALSE; }
+    sqlite3_reset(c->upd_cont);
+  }
+  g_array_unref(ids);
+  g_ptr_array_unref(calls);
+  if (ok) {
+    if (sqlite3_prepare_v2(c->db, "INSERT OR REPLACE INTO meta VALUES('cont_sig',?)", -1, &st, NULL) == SQLITE_OK) {
+      sqlite3_bind_text(st, 1, cont_sig, -1, SQLITE_STATIC);
+      ok = sqlite3_step(st) == SQLITE_DONE;
+    }
+    sqlite3_finalize(st);
+  }
+  if (ok) { ok = exec(c->db, "COMMIT;", &e); }
+  if (!ok) {
+    g_warning("spotdb: the calls' continents: %s", e ? e->message : sqlite3_errmsg(c->db));
+    exec(c->db, "ROLLBACK;", NULL);
+  } else if (n) {
+    g_message("spotdb: %u calls' continents in %.1f s", n, (g_get_monotonic_time() - t0) / 1e6);
+  }
+  g_clear_error(&e);
+  g_free(was);
 }
 
 static gint64 dict_id(Conn *c, int kind, const char *name) {
@@ -463,6 +570,8 @@ static int put(Conn *c, const SkimHdSpot *s, const char *band, const SkimHdSpotC
       else { sqlite3_bind_null(x, 17 + k); }
     }
     if (ctx->call_reads) { sqlite3_bind_int(x, 19, (int)ctx->call_reads); } else { sqlite3_bind_null(x, 19); }
+    if (ctx->shadow >= 0) { sqlite3_bind_int(x, 20, ctx->shadow); } else { sqlite3_bind_null(x, 20); }
+    if (ctx->shadow2 >= 0) { sqlite3_bind_int(x, 21, ctx->shadow2); } else { sqlite3_bind_null(x, 21); }
     rc = sqlite3_step(x);
     sqlite3_reset(x);
     if (rc != SQLITE_DONE) { return -1; }
@@ -954,6 +1063,9 @@ static gboolean drain(SkimHdSpotDb *db, GError **error) {
 static gpointer writer(gpointer user) {
   SkimHdSpotDb *db = user;
   gint64 failed_at = 0;
+  g_mutex_lock(&db->wlock);
+  cont_fill(&db->c);
+  g_mutex_unlock(&db->wlock);
   for (;;) {
     g_mutex_lock(&db->lock);
     const gint64 until = g_get_monotonic_time() + BATCH_WAIT;

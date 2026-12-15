@@ -34,6 +34,7 @@
  *     "ft8":  { … } | null              (FT8 + FT4; null while none decoded)
  *     "js8":  { … } | null              (all submodes; null while none decoded)
  *     "wspr": { … } | null, "jtty": { … } | null   (v13; null while none decoded)
+ *     "ohf": { … } | null                           (v14; the same)
  *     "global": { "cpu": [ … ], "lost": …, "clients": …, "streaming": …, "radio": …,
  *                 "cpu_cw": …, "cpu_rtty": …, "cpu_temp": …, "cpu_helpers": …,
  *                 "rp_temp": …, "rp_load": …, "rp_mbps_a": …, "rp_mbps_b": …,
@@ -60,7 +61,7 @@
 #include "json.h"
 
 #define MAGIC   "SKIMSTAT"
-#define VERSION 13                   /* 3: the 15-minute and hour rings;
+#define VERSION 14                   /* 3: the 15-minute and hour rings;
                                       * 4: the CPU temperature;
                                       * 5: the thermal guard's pauses;
                                       * 6: FT8, the helpers' CPU;
@@ -71,7 +72,8 @@
                                       * 11: the CW v4 guard's pauses, the
                                       *     Red Pitaya's restarts;
                                       * 12: the totals behind the losses;
-                                      * 13: WSPR and JTTY                  */
+                                      * 13: WSPR and JTTY;
+                                      * 14: OHF                            */
 #define V11_SG_N 24                  /* version 11's global metrics          */
 #define V10_SM_N 7                   /* versions 5–10's band metrics         */
 #define V10_SG_N 23                  /* version 10's global metrics          */
@@ -82,6 +84,7 @@
 #define OLD_MODES 2                  /* versions 1–5: CW, RTTY               */
 #define V6_MODES 3                   /* version 6: CW, RTTY, FT8             */
 #define V7_MODES 4                   /* versions 7–12: CW, RTTY, FT8, JS8     */
+#define V13_MODES 6                  /* version 13: … WSPR, JTTY              */
 #define V4_SM_N 6                    /* versions 1–4's band metrics          */
 #define V5_SG_N 8                    /* version 5's global metrics           */
 #define V1_SG_N 5                    /* version 1's global metrics           */
@@ -265,6 +268,18 @@ typedef struct {
   MinuteV12 m;
   guint8    n[NV12];
 } SlotV12;
+
+/* Version 13: this version's bands, band and global metrics, 6 modes (no OHF). */
+typedef struct {
+  float band[SKIM_STATS_BANDS][V13_MODES][SKIM_SM_N];
+  float glob[SKIM_SG_N];
+} MinuteV13;
+#define NV13 (SKIM_STATS_BANDS * V13_MODES * SKIM_SM_N + SKIM_SG_N)
+typedef struct {
+  gint64    start;
+  MinuteV13 m;
+  guint8    n[NV13];
+} SlotV13;
 
 /* Version 3: a ring slot of those. */
 typedef struct {
@@ -478,7 +493,8 @@ static gboolean load(SkimStats *s) {
   const Header *h = (const Header *)data;
   const gboolean head_ok = len >= sizeof(Header) && memcmp(h->magic, MAGIC, 8) == 0 &&
                            h->bands == (h->version >= 8 ? SKIM_STATS_BANDS : OLD_BANDS) &&
-                           h->modes == (h->version >= 13 ? SKIM_STATS_MODES : h->version >= 7 ? V7_MODES
+                           h->modes == (h->version >= 14 ? SKIM_STATS_MODES : h->version == 13 ? V13_MODES
+                                        : h->version >= 7 ? V7_MODES
                                         : h->version == 6 ? V6_MODES : OLD_MODES) &&
                            h->sm_n == (h->version >= 11 ? SKIM_SM_N : h->version >= 5 ? V10_SM_N : V4_SM_N);
   const gboolean v1 = head_ok && h->version == 1 && h->sg_n == V1_SG_N &&
@@ -517,7 +533,9 @@ static gboolean load(SkimStats *s) {
                        len == file_len8_of(sizeof(SlotV11));
   const gboolean v12 = head_ok && rings8_ok && h->version == 12 && h->sg_n == SKIM_SG_N &&
                        len == file_len8_of(sizeof(SlotV12));
-  const gboolean v13 = head_ok && rings8_ok && h->version == VERSION && h->sg_n == SKIM_SG_N &&
+  const gboolean v13 = head_ok && rings8_ok && h->version == 13 && h->sg_n == SKIM_SG_N &&
+                       len == file_len8_of(sizeof(SlotV13));
+  const gboolean v14 = head_ok && rings8_ok && h->version == VERSION && h->sg_n == SKIM_SG_N &&
                        len == file_len();
   gboolean same = FALSE;
   if (v1 || v2) {
@@ -674,7 +692,28 @@ static gboolean load(SkimStats *s) {
     g_message("stats: %s is a version 12 history — carried over, WSPR and JTTY start now "
               "(the old file kept as %s, for an older build)", s->path, kept);
     g_free(kept);
-  } else if (v13) {
+  } else if (v13) {                            /* slot by slot, OHF empty */
+    int from[SKIM_STATS_BANDS];
+    columns(h8->names, SKIM_STATS_BANDS, s, from);
+    for (guint t = 0; t < NTIER; t++) {
+      const SlotV13 *in = (const SlotV13 *)(data + ring_offset8_of(t, sizeof(SlotV13)));
+      for (guint i = 0; i < TIER[t].len; i++) {
+        SkimStatsMinute m;
+        guint8 n[NV];
+        from_older(&m, n, SKIM_STATS_BANDS, &in[i].m.band[0][0][0], SKIM_SM_N, in[i].m.glob, SKIM_SG_N,
+                   in[i].n, V13_MODES);
+        Slot *o = &s->ring[t][i];
+        o->start = in[i].start;
+        remap(&o->m, &m, from, s->nb, o->n, n);
+      }
+    }
+    s->dirty = TRUE;                           /* written as this version   */
+    char *kept;
+    keep_old(s, data, len, h->version, &kept);
+    g_message("stats: %s is a version 13 history — carried over, OHF starts now "
+              "(the old file kept as %s, for an older build)", s->path, kept);
+    g_free(kept);
+  } else if (v14) {
     int from[SKIM_STATS_BANDS];
     columns(h8->names, SKIM_STATS_BANDS, s, from);
     for (guint t = 0; t < NTIER; t++) {
@@ -911,7 +950,7 @@ char *skim_stats_json(SkimStats *s, gint64 now_minute, guint hours, guint step) 
     g_string_append_c(o, '"');
   }
   g_string_append_c(o, ']');
-  static const char *MODE[SKIM_STATS_MODES] = { "cw", "rtty", "ft8", "js8", "wspr", "jtty" };
+  static const char *MODE[SKIM_STATS_MODES] = { "cw", "rtty", "ft8", "js8", "wspr", "jtty", "ohf" };
   for (guint k = 0; k < SKIM_STATS_MODES; k++) {
     g_string_append_printf(o, ",\"%s\":", MODE[k]);
     if (k && !mode_used(s, t, k)) { g_string_append(o, "null"); continue; }

@@ -86,6 +86,12 @@
  * I + jQ, a 5 kHz centre step moved every carrier by 10 kHz
  * (docs/HPSDR-P1.md). */
 #define IQ_CONJ          1
+/* The 125-MHz boards' own receiver (Pavel's sdr_receiver_hpsdr, fventuri's
+ * TRX-duo port) has the 122.88 server's sample path and the same DDS sign
+ * (NEGATIVE_SINE): it should be inverted the same way — to be measured on
+ * the TRX-duo with a known carrier before it is relied on (BOARDS.md
+ * "Pavel's 125 MHz receiver = fventuri's TRX-duo receiver"). IonoSpotter's
+ * bitstream (SKRS, rp_stream.c) is the same on every board. */
 
 typedef struct {
   SkimHpsdrIqCb cb;
@@ -120,6 +126,8 @@ struct _SkimHpsdrClient {
   guint8   rate_code;
   guint    nrx;
   guint8   adc_mask;             /* bit r = receiver r on IN2 (agent only)   */
+  guint    rate_max;             /* the board's own server's top rate (0 = any) */
+  SkimHpsdrInfo info;            /* the last start's discovery reply          */
   gboolean agent;                /* the board runs the skimmer's agent       */
   gboolean paired;               /* the start asks for a paired stream       */
   gint     ix_epoch;             /* receive thread: -1 = no stamp seen yet   */
@@ -270,6 +278,11 @@ static gboolean parse_discovery(const guint8 *d, gssize n, SkimHpsdrInfo *out) {
     if (n >= 0x24) {                       /* the skimmer's bitstream (0.6+) */
       out->agent_slots = d[0x21];
       out->agent_skrs_port = (guint16)(d[0x22] << 8 | d[0x23]);
+    }
+    if (n >= 0x2A) {                       /* the board (0.10+): id, ADC bits, clock */
+      out->agent_board = d[0x24];
+      out->agent_adc_bits = d[0x25];
+      out->agent_adc_hz = (guint)d[0x26] << 24 | (guint)d[0x27] << 16 | (guint)d[0x28] << 8 | d[0x29];
     }
     if (n >= 0x21 && (d[0x1D] | d[0x1E] | d[0x1F] | d[0x20])) {   /* the other IP (0.2+) */
       g_snprintf(out->agent_peer, sizeof(out->agent_peer), "%u.%u.%u.%u", d[0x1D], d[0x1E],
@@ -795,12 +808,21 @@ gboolean skim_hpsdr_client_start_multi(SkimHpsdrClient *c, guint rate,
                 "no HPSDR discovery reply from %s:%u", c->host, c->port);
     goto fail;
   }
+  c->info = info;
   const gboolean rp = strcmp(info.name, "R_PITAYA") == 0;
   g_snprintf(c->device, sizeof(c->device), "%s %s (HPSDR P1)",
              rp ? "Red Pitaya" : "HPSDR", c->host);
   if (info.nrx > 0 && nrx > info.nrx) {
     g_set_error(error, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_FAILED,
                 "%s has %u receivers, %u requested", c->device, info.nrx, nrx);
+    goto fail;
+  }
+  if (!info.agent && c->rate_max && rate > c->rate_max) {
+    /* the 125-MHz boards' own receiver would keep its last rate (BOARDS.md) */
+    g_set_error(error, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_FAILED,
+                "%s: the board's own receiver gives %u kHz at most, %u kHz asked (384 kHz needs "
+                "IonoSpotter's bitstream, or its agent on a 122.88-16)", c->device, c->rate_max / 1000,
+                rate / 1000);
     goto fail;
   }
   if (info.busy && !take_over) {
@@ -919,6 +941,10 @@ guint64 skim_hpsdr_client_lost_frames(SkimHpsdrClient *c) {
 void skim_hpsdr_client_set_inputs(SkimHpsdrClient *c, guint8 mask) { c->adc_mask = mask; }
 
 gboolean skim_hpsdr_client_agent(SkimHpsdrClient *c) { return c->agent; }
+
+void skim_hpsdr_client_set_rate_max(SkimHpsdrClient *c, guint rate_max) { c->rate_max = rate_max; }
+
+void skim_hpsdr_client_info(SkimHpsdrClient *c, SkimHpsdrInfo *out) { *out = c->info; }
 
 guint16 skim_hpsdr_client_local_port(SkimHpsdrClient *c) {
   if (c->fd < 0) { return 0; }

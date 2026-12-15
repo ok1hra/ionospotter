@@ -28,10 +28,12 @@ void          skim_srv_merge_free(SkimSrvMerge *m);
 gboolean skim_srv_merge_add(SkimSrvMerge *m, const char *station, const SkimUpSpot *s, const char *band);
 
 /* {"now":…,"minutes":…,"spots":[{"t","call","mode","khz","snr","speed",
- *   "band","src","n","nocq"?,"msg"?,"phase"?,"how"?,
- *   "reporters":[{"src","t","khz","snr","speed","phase"?,"how"?},…]},…]}
+ *   "band","src","n","nocq"?,"msg"?,"phase"?,"how"?,"alone"?,
+ *   "reporters":[{"src","t","khz","snr","speed","phase"?,"how"?,"alone"?},…]},…]}
  * — the entries with a spot in the last `minutes`, newest first; a row's
- * numbers are its first spotter's, the reporters oldest first. */
+ * numbers are its first spotter's, the reporters oldest first. alone:
+ * merged decoding, only that station's antenna A and/or B decoded it, its
+ * combination did not ("a", "b", "ab"). */
 char *skim_srv_merge_json(SkimSrvMerge *m, gint64 now, gint64 minutes);
 
 /* The entries each station spotted since `since` (station → count, the

@@ -193,6 +193,9 @@ the digital modes `FT8  -12 dB  CQ` (`DE` when the message does not start
 with CQ). A station heard not calling CQ never goes out. Limits: 256
 clients, 8 an address, a call within 60 s, a line at most 512 bytes, a
 client that cannot take a line dropped; `bye` / `quit`, the rest ignored.
+An update keeps the port and its clients (`src/engine/handoff.h`, as the
+station's feed): the listener and every client's socket go through the
+exec, logged in, no greeting again; gate `telnet-handoff`.
 
 ## One station, many spotters
 
@@ -297,7 +300,13 @@ What a manager does there: the server's state (version, stations online,
 waterfalls watched, telnet clients, what spots.db holds, the updater — with
 the station's **Check now**, **Install now** and **Back to …**: `POST
 /api/admin/update action=check|install|rollback`, `skim_hd_updater_action`,
-2026-12-10, Dan); the
+2026-12-10, Dan); the **note** (2026-12-11, Dan: a planned outage and
+such) — `POST /api/admin/note on=1|0 text=…` (≤ 1000 characters, CR LF →
+LF, other control characters out; on with an empty text = off), kept in
+`<state>/note.ini`; while it is on `/api/stations` carries `note` and the
+public page shows it as a strip under its top bar in Settings' "unsaved
+changes" amber, × hides that text in the visitor's browser (localStorage
+`sknote`), a changed text shows again; the
 stations kept — call, key fingerprint, first seen, online or not — with
 **release key** (the call's next connection binds anew: a reinstall),
 **block** / **unblock** (a block drops it at once, the station shows

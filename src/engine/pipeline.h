@@ -151,6 +151,10 @@ typedef struct {
    * time. NULL = off (the environment's way stays). */
   const char  *wmap_path;
   const char  *ev_trace_path;
+  /* [datalog]'s session directory: tap_path, decode_log_path, wmap_path and
+   * ev_trace_path inside it drop their lines while the datalog holds (the
+   * disk full — devlog.h). NULL = none held. */
+  const char  *devlog_dir;
 
   /* The learned feed gate (feed_gate.h), SHADOW mode: p is computed for
    * every line the RBN feed sends and only reported — gatelog "spot" rows,
@@ -202,6 +206,23 @@ typedef struct {
    * overrides. FALSE (the classic engine always): the text extractor. */
   gboolean     rtty_ev;
   SkimCallevPreset rtty_ev_preset;
+  /* The shadow extractor (2026-12-11, Dan): a second evidence extractor on
+   * the same v4 words (ev_shadow_preset), for comparison only — its
+   * decisions never reach the station table, a sink or the feed; they go to
+   * the callev trace ("ev":"shadow"), skim_pipeline_set_shadow_cb and the
+   * spots' context (SkimPipelineSpotCtx.shadow). CW v4 with ev only. FALSE:
+   * byte for byte as before. */
+  gboolean     ev_shadow;
+  SkimCallevPreset ev_shadow_preset;
+  /* … and a second one beside it (2026-12-13, Dan: two shadows, 1 and 2;
+   * SKIM_EXTRACT_SHADOW2 overrides) — never the one in use or shadow 1's */
+  gboolean     ev_shadow2;
+  SkimCallevPreset ev_shadow2_preset;
+  /* The same for DeepRTTY's words (2026-12-12, Dan; rtty_ev only;
+   * SKIM_EXTRACT_RTTY_SHADOW overrides): a second RTTY extractor, never
+   * sent. FALSE: byte for byte as before. */
+  gboolean     rtty_ev_shadow;
+  SkimCallevPreset rtty_ev_shadow_preset;
 
   /* Threads a block's channels are spread over (the engine thread and
    * threads - 1 helpers): the channelizers of A and B side by side, then
@@ -273,6 +294,37 @@ void skim_pipeline_set_heard_cb(SkimPipeline *p, SkimPipelineFeedCb cb, gpointer
 typedef void (*SkimPipelineRejectCb)(const char *call, const char *mode, double freq_hz, const char *why,
                                      double a, double b, gpointer user);
 void skim_pipeline_set_reject_cb(SkimPipeline *p, SkimPipelineRejectCb cb, gpointer user);
+/* The shadow extractor's spot (cfg.ev_shadow): what it would have sent —
+ * never sent. main_seen: the extractor in use spotted the call on this band
+ * in the last 15 min. Engine thread. Set before skim_pipeline_start. */
+typedef struct {
+  const char *call;
+  const char *band;
+  const char *preset;                  /* the shadow's ("v2" …)              */
+  const char *main;                    /* the one in use ("balanced" …)      */
+  double      freq_hz, snr_db, wpm;
+  double      p, pcal;                 /* NAN where no group holds it        */
+  guint       reads;
+  gboolean    main_seen;
+  int         slot;                    /* 1 or 2: which shadow                */
+} SkimPipelineShadowSpot;
+typedef void (*SkimPipelineShadowCb)(const SkimPipelineShadowSpot *s, gpointer user);
+void skim_pipeline_set_shadow_cb(SkimPipeline *p, SkimPipelineShadowCb cb, gpointer user);
+/* Every extractor's spot of an owner (the extractor in use: slot 0, its
+ * shadows: 1 and 2), after the operator's filter — the comparison of
+ * extractors against the RBN (headless/extcmp.h). Engine thread. Set before
+ * skim_pipeline_start. */
+typedef void (*SkimPipelineXSpotCb)(int slot, const char *extractor, const char *mode, const char *band,
+                                    const char *call, double freq_hz, double t, gpointer user);
+void skim_pipeline_set_xspot_cb(SkimPipeline *p, SkimPipelineXSpotCb cb, gpointer user);
+/* Shadow k's counts (k 0 = shadow 1, 1 = shadow 2) since the start: the spots
+ * of the extractor in use and of the shadow, and of each how many the other
+ * had spotted (call and band, 15 min before). All 0 without that shadow. Any
+ * thread. */
+void skim_pipeline_shadow_counts(const SkimPipeline *p, int k, guint *main_n, guint *main_both,
+                                 guint *shadow_n, guint *shadow_both);
+const char *skim_pipeline_shadow_name(const SkimPipeline *p, int k);   /* NULL: none */
+
 /* What phasing did for a phased band's station (the spot tap's numbers);
  * FALSE when st is NULL or not phased. */
 gboolean skim_pipeline_station_phase(const SkimStation *st, SkimRbnPhase *out);
@@ -308,6 +360,13 @@ typedef struct {
    * reads); NAN / 0 for the text extractor's spots */
   double             call_p, call_pcal;
   guint              call_reads;
+  /* the shadow extractor (cfg.ev_shadow): its preset's name (NULL: none) and
+   * whether it had spotted this call on this band in the 15 min before (a
+   * shadow spot after it shows in the shadow's own record, main = true) */
+  const char        *shadow;
+  gboolean           shadow_seen;
+  const char        *shadow2;          /* … the second shadow's, the same way */
+  gboolean           shadow2_seen;
 } SkimPipelineSpotCtx;
 const SkimPipelineSpotCtx *skim_pipeline_spot_ctx(void);
 /* The extractor in use: a preset's name ("balanced" …) or "text". */

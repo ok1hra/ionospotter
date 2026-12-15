@@ -117,6 +117,8 @@ A(f'<line x1="{LX}" y1="50" x2="{LX + 24}" y2="50" stroke="{C["mut"]}" stroke-wi
 label(LX + 32, 54, 'control, feedback, side taps')
 
 # ---- the Red Pitaya: the board as it is (STEMlab 122.88-16 SDR, 60 × 107 mm, upright) ---------
+# The STEMlab 125-14 and the TRX-duo (docs/BOARDS.md) are named under it only: the same
+# inputs, a 125-MHz clock, 8 slots on a Zynq-7010.
 # The SMA edge is a convex arc, the four SMAs on it splay out (OUT2, OUT1, IN2, IN1 from the
 # left); Ethernet, USB and the microSD card are on the bottom edge, power and console on the
 # right one. Left out: the heatsink and the E1 / E2 headers (GPIO).
@@ -131,6 +133,9 @@ for hx, hy in ((RX + 20, RY + 64), (RX + RW - 20, RY + 64), (RX + 20, RY + RH - 
     A(f'<circle cx="{hx}" cy="{hy}" r="8" fill="{C["bg"]}" stroke="{GOLD}" stroke-width="3"/>')
 text(RX + 50, RY + 84, 'Red Pitaya', 'big', color=SILK)
 text(RX + 50, RY + 100, 'STEMlab 122.88-16 SDR', 'k', color='#d9a0a4')
+# the other boards (docs/BOARDS.md), in the free corner under IP A's way to the PHY
+label(RX + 160, RY + 622, 'also: STEMlab 125-14 (Zynq-7010/7020),')
+label(RX + 160, RY + 638, 'TRX-duo: 125 MHz, 8 slots on a 7010')
 
 def sma(dx, name, col):
     """An SMA on the arc dx from its middle, splayed along the radius; returns its tip."""
@@ -182,7 +187,7 @@ line([(CKX + 86, CKY + 31), (ADX - 2, CKY + 31)], C['y'], sw=1.4, dash=True)
 PX0, PX1 = RX + 44, RX + RW - 44
 PLY0, PLY1 = RY + 194, RY + 404
 PSY0, PSY1 = RY + 414, RY + 552
-for y0, y1, t0, s0 in ((PLY0, PLY1, 'FPGA (PL) — own bitstream', 'Zynq-7020 · base: Pavel Demin (MIT)'),
+for y0, y1, t0, s0 in ((PLY0, PLY1, 'FPGA (PL) — own bitstream', 'Zynq-7020 (7010: 8 slots) · base: Pavel Demin (MIT)'),
                        (PSY0, PSY1, 'ARM (PS) · ionospotter-rp agent', 'Protocol 1 for CW Skimmer, Quisk; ctl')):
     rect(PX0, y0, PX1 - PX0, y1 - y0, stroke=C['y'], fill='none', dash=True)
     text(PX0 + 22, y0 + 18, t0, 't', color=C['y'])

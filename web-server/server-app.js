@@ -46,10 +46,41 @@ function renderStations(d) {
   S.info = d;                       // the header's telnet and OPs (drawHead)
   $('#srv-name').textContent = d.name || 'IonoSpotter Server';
   document.title = d.name || 'IonoSpotter Server';
-  $('#version').textContent = d.version ? ` ${d.version}` : '';
+  newVersion(d.version);
+  drawNote(d.note);
   drawHead();
   if (S.mounted && key(S.stations) !== was) serverMode();
 }
+
+// A new version of the server: the page reloads itself, Ctrl-F5's way
+// (hardreload.js; Dan, 2026-12-11) — not while a text field has the focus,
+// a dialog or the reporters' palette is open: the next poll (10 s) tries again.
+let seenVersion = '';
+function newVersion(v) {
+  if (!v) return;
+  if (!seenVersion) { seenVersion = v; return; }
+  if (v === seenVersion) return;
+  const a = document.activeElement;
+  if (document.querySelector('dialog[open]') || !$('#rep-pal').hidden ||
+      (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|password|number|)$/.test(a.type || ''))))) return;
+  window.skHardReload();
+}
+
+// The manager's note (admin.html; Dan, 2026-12-11): a strip under the top bar
+// while the server gives one; × hides that text (localStorage sknote), a
+// changed text shows again.
+function drawNote(t) {
+  const el = $('#srv-note');
+  if (!el) return;
+  let closed = '';
+  try { closed = localStorage.getItem('sknote') || ''; } catch (e) { /* private mode */ }
+  el.hidden = !t || t === closed;
+  if (t && $('#srv-note-t').textContent !== t) $('#srv-note-t').textContent = t;
+}
+$('#srv-note-x')?.addEventListener('click', () => {
+  try { localStorage.setItem('sknote', $('#srv-note-t').textContent); } catch (e) { /* private mode */ }
+  $('#srv-note').hidden = true;
+});
 
 // the DX cluster's server mode: the stations, and those that share their waterfall
 function serverMode() {
@@ -61,7 +92,9 @@ function drawHead() {
   // the station's header's telnet and OPs, the same words (app.js renderStatus)
   $('#srv-strip').innerHTML = `<b>${n}</b> station${n === 1 ? '' : 's'} online · <b>${S.raw.length}</b> spotted stations in 30 min` +
     (d.telnet != null ? ` · <span title="${d.telnet} client${d.telnet === 1 ? '' : 's'} on the server's telnet port">telnet <b>${d.telnet}</b></span>` : '') +
-    (d.ops != null ? ` · <span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '');
+    (d.ops != null ? ` · <span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '') +
+    // the version after OPs (Dan, 2026-12-11 — the station's header the same, app.js renderStatus)
+    (d.version ? ` · <span class="hdr-ver" title="${esc(`IonoSpotter Server ${d.version}`)}">v${esc(d.version.replace(/-.*/, ''))}</span>` : '');
   $('#srv-list').innerHTML = n ? S.stations.map((s) => {
     const on = (s.on || []).map((x) => x.replace(':', ' ')).join(', ');
     const tip = [`${s.call}${s.loc ? ` · ${s.loc}` : ''}${s.name ? ` · ${s.name}` : ''}`, `IonoSpotter ${s.version}`,
@@ -138,7 +171,9 @@ window.addEventListener('sk-reporters', (e) => {
   pal.innerHTML = `<div class="rp-h"><b>${esc(spot.call)}</b> ${esc(spot.band)} ${esc(spot.mode)} — ${reps.length} stations` +
     `<button type="button" class="rp-x" aria-label="close">×</button></div>` +
     `<table class="grid"><thead><tr><th>Station</th><th>UTC</th><th>kHz</th><th>SNR</th><th>${spot.mode === 'CW' ? 'WPM' : ''}</th><th>Φ dB</th></tr></thead><tbody>` +
-    reps.map((r) => `<tr><td><b>${esc(r.src)}</b>${r.nocq ? ' <small class="mut">·DE</small>' : ''}</td><td>${utc(r.t)}</td>` +
+    reps.map((r) => `<tr><td><b>${esc(r.src)}</b>${r.nocq ? ' <small class="mut">·DE</small>' : ''}` +
+      // merged decoding: only that station's antenna A / B decoded it (dxc.js's mark)
+      `${r.alone ? ` <small class="rp-alone" title="merged decoding: only its antenna ${esc(r.alone.toUpperCase().split('').join(' and '))} decoded it, its combination did not">${esc(r.alone.toUpperCase())} alone</small>` : ''}</td><td>${utc(r.t)}</td>` +
       `<td>${fmtKhz(r.khz)}</td><td>${r.snr ?? '–'}</td><td>${r.speed ?? ''}</td><td>${r.phase != null ? r.phase : ''}</td></tr>`).join('') +
     '</tbody></table><small class="mut">the loudest first · SNR as each station measures it</small>';
   pal.hidden = false;

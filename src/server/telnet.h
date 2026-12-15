@@ -10,6 +10,8 @@
  * cannot take a line is dropped. Commands after the login: bye / quit; the
  * rest is read and ignored.
  *
+ * An update keeps the listener and the clients (handoff.h).
+ *
  * Threading: the server's main loop.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.

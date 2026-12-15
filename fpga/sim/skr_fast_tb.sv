@@ -14,7 +14,9 @@
 // half-bands neither write nor read and no word comes out, a receiver that
 // is off is never written or read, one receiver alone works by itself.
 // Ends with "PASS" or "FAIL: …".
-module skr_fast_tb;
+// VEC: clocks a 48 kHz vector — 2560 at 122.88 MHz, 2604 at 125 MHz
+// (SIM_GENERICS="-generic_top VEC=2604" fpga/sim/run.sh skr_fast_tb)
+module skr_fast_tb #(parameter integer VEC = 2560);
 
   localparam integer NF = 4;
   localparam integer N = 16;
@@ -23,7 +25,6 @@ module skr_fast_tb;
   localparam integer CH_W = 6;
   localparam integer CH_BASE = 2 * N;
   localparam integer D_W = 48;
-  localparam integer VEC = 2560;          // clocks a 48 kHz vector (122.88 MHz)
   localparam real FS48 = 48000.0;
   localparam real AMP = 0.25;
 

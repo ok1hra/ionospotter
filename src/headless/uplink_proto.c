@@ -320,6 +320,7 @@ char *skim_up_spot_json(const SkimUpSpot *s) {
   if (s->msg[0]) { kv(o, "msg", s->msg, TRUE); }
   num(o, "ph", s->ph);
   if (s->how[0]) { kv(o, "how", s->how, TRUE); }
+  if (s->alone[0]) { kv(o, "alone", s->alone, TRUE); }
   g_string_append_c(o, '}');
   return g_string_free(o, FALSE);
 }
@@ -344,6 +345,11 @@ static int f_spot(const char *key, SkimJsonR *j, gpointer user) {
   if (strcmp(key, "msg") == 0) { return rd_str(j, s->msg, sizeof(s->msg)); }
   if (strcmp(key, "ph") == 0) { r = rd_num(j, &d); s->ph = d; return r; }
   if (strcmp(key, "how") == 0) { return rd_str(j, s->how, sizeof(s->how)); }
+  if (strcmp(key, "alone") == 0) {               /* "a", "b" or "ab" — nothing else */
+    r = rd_str(j, s->alone, sizeof(s->alone));
+    if (strcmp(s->alone, "a") != 0 && strcmp(s->alone, "b") != 0 && strcmp(s->alone, "ab") != 0) { s->alone[0] = '\0'; }
+    return r;
+  }
   return 0;
 }
 

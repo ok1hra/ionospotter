@@ -18,6 +18,7 @@
 
 #include "engine/combiner.h"
 #include "headless/config.h"
+#include "headless/datalog.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -49,10 +50,10 @@ int main(void) {
     check("a Red Pitaya at 96 kHz, found on the LAN (host=auto)",
           ok && c.source == SKIM_HD_SOURCE_HPSDR_P1 && c.rate == 96000 &&
           g_strv_length(c.hosts) == 1 && strcmp(c.hosts[0], "auto") == 0);
-    check("eight bands on (160 … 10 m), CW v3 and RTTY on each; 12 m listed, off",
+    check("eight bands on (160 … 10 m), CW v4 and RTTY on each; 12 m listed, off",
           ok && c.nb == 8 && c.nlisted == 9 && c.listed[8].off &&
           strcmp(c.listed[8].name, "12m") == 0 && c.listed[8].rtty && c.band[0].cw && c.band[0].rtty && c.band[7].rtty &&
-          c.band[0].cw_engine == SKIM_CW_ENGINE_V3 && strcmp(c.band[2].name, "40m") == 0 &&
+          c.band[0].cw_engine == SKIM_CW_ENGINE_V4 && strcmp(c.band[2].name, "40m") == 0 &&
           c.band[2].centre_hz == 7045500 && strcmp(c.band[7].name, "10m") == 0);
     {
       char *text = NULL;
@@ -112,6 +113,53 @@ int main(void) {
           !parse(&c, "[decode]\nengine_threads=65\n[bands]\n40m=7045500\n", NULL));
     check("engine=v5 is refused, the message names v4",
           !parse(&c, "[decode]\nengine=v5\n[bands]\n40m=7045500\n", &err) && err && strstr(err->message, "v4"));
+    g_clear_error(&err);
+  }
+
+  printf("== the extractor v2 and the shadow extractor\n");
+  {
+    SkimHdConfig c;
+    GError *err = NULL;
+    check("by default: strict, v2 and the Gated Rule beside it (2026-12-13)",
+          parse(&c, "[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_STRICT &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_V2 && c.ev_shadow2 &&
+          c.ev_shadow2_preset == SKIM_CALLEV_GATED);
+    check("extractor=v2 parses; shadow 1 (v2) the same = none, shadow 2 gated",
+          parse(&c, "[decode]\nextractor=v2\n[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_V2 &&
+          !c.ev_shadow && c.ev_shadow2 && c.ev_shadow2_preset == SKIM_CALLEV_GATED);
+    check("extractor_shadow=balanced beside strict runs it",
+          parse(&c, "[decode]\nextractor_shadow=balanced\n[bands]\n40m=7045500\n", NULL) && c.ev_preset == SKIM_CALLEV_STRICT &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_BALANCED);
+    check("the shadow the same as the extractor = none; empty = the default; none = none",
+          parse(&c, "[decode]\nextractor=v2\nextractor_shadow=v2\n[bands]\n40m=7045500\n", NULL) && !c.ev_shadow &&
+          parse(&c, "[decode]\nextractor_shadow=\nextractor_shadow2=\n[bands]\n40m=7045500\n", NULL) && c.ev_shadow &&
+          c.ev_shadow_preset == SKIM_CALLEV_V2 && c.ev_shadow2 &&
+          parse(&c, "[decode]\nextractor_shadow=none\nextractor_shadow2=none\n[bands]\n40m=7045500\n", NULL) &&
+          !c.ev_shadow && !c.ev_shadow2);
+    check("shadow 2 the same as shadow 1 = none",
+          parse(&c, "[decode]\nextractor_shadow=gated\n[bands]\n40m=7045500\n", NULL) && c.ev_shadow &&
+          c.ev_shadow_preset == SKIM_CALLEV_GATED && !c.ev_shadow2);
+    check("extractor_shadow=bogus is refused",
+          !parse(&c, "[decode]\nextractor_shadow=bogus\n[bands]\n40m=7045500\n", &err) && err &&
+          strstr(err->message, "extractor_shadow"));
+    g_clear_error(&err);
+    check("rtty_extractor=v2 is refused (measured on CW only)",
+          !parse(&c, "[decode]\nrtty_extractor=v2\n[bands]\n40m=7045500\n", &err));
+    g_clear_error(&err);
+    check("rtty_extractor_shadow: none by default, strict beside balanced runs it",
+          parse(&c, "[bands]\n40m=7045500\n", NULL) && !c.rtty_ev_shadow &&
+          parse(&c, "[decode]\nrtty_extractor_shadow=strict\n[bands]\n40m=7045500\n", NULL) && c.rtty_ev &&
+          c.rtty_ev_shadow && c.rtty_ev_shadow_preset == SKIM_CALLEV_STRICT);
+    check("rtty_extractor_shadow: the same preset or the text extractor = none",
+          parse(&c, "[decode]\nrtty_extractor_shadow=balanced\n[bands]\n40m=7045500\n", NULL) && !c.rtty_ev_shadow &&
+          parse(&c, "[decode]\nrtty_extractor=current\nrtty_extractor_shadow=fast\n[bands]\n40m=7045500\n", NULL) &&
+          !c.rtty_ev_shadow);
+    check("rtty_extractor_shadow=v2 is refused (not tuned for RTTY yet)",
+          !parse(&c, "[decode]\nrtty_extractor_shadow=v2\n[bands]\n40m=7045500\n", &err));
+    g_clear_error(&err);
+    check("rtty_extractor_shadow=bogus is refused",
+          !parse(&c, "[decode]\nrtty_extractor_shadow=bogus\n[bands]\n40m=7045500\n", &err) && err &&
+          strstr(err->message, "rtty_extractor_shadow"));
     g_clear_error(&err);
   }
 
@@ -309,7 +357,27 @@ int main(void) {
           ok && g_strv_length(c.rec_bands) == 2 && strcmp(c.rec_bands[1], "40m") == 0 &&
           c.rec_minutes == 10 && strcmp(c.rec_dir, "/var/tmp/ionospotter-iq") == 0);
     check("no rtty= in [feed]: RTTY on the feed", ok && c.feed_rtty);
+    check("[datalog] when_full: stop without the key", ok && c.datalog_full == SKIM_DL_FULL_STOP);
     skim_hd_config_clear(&c);
+    {
+      SkimHdConfig w;
+      GError *e = NULL;
+      static const char WD[] = "[bands]\n20m=14045500\n[datalog]\nwhen_full= delete \n";
+      const gboolean wok = skim_hd_config_parse(&w, WD, strlen(WD), "/tmp/w.ini", &e);
+      check("[datalog] when_full=delete", wok && w.datalog_full == SKIM_DL_FULL_DELETE);
+      if (wok) { skim_hd_config_clear(&w); }
+      g_clear_error(&e);
+      static const char WS[] = "[bands]\n20m=14045500\n[datalog]\nwhen_full=\n";
+      const gboolean sok = skim_hd_config_parse(&w, WS, strlen(WS), "/tmp/w.ini", &e);
+      check("… blank = stop", sok && w.datalog_full == SKIM_DL_FULL_STOP);
+      if (sok) { skim_hd_config_clear(&w); }
+      g_clear_error(&e);
+      static const char WB[] = "[bands]\n20m=14045500\n[datalog]\nwhen_full=rotate\n";
+      const gboolean bok = skim_hd_config_parse(&w, WB, strlen(WB), "/tmp/w.ini", &e);
+      check("… anything else refused, the two named", !bok && e && strstr(e->message, "stop or delete"));
+      if (bok) { skim_hd_config_clear(&w); }
+      g_clear_error(&e);
+    }
     /* each tile's switch (2026-12-04): off keeps the values, without the key as before */
     check("switches off: no seats, no archive, no filters, no hub or peers, a quiet console",
           parse(&c, "[bands]\n20m=14045500\n[access]\nenabled=false\nper_ip=3\n"
@@ -464,13 +532,26 @@ int main(void) {
       check("the matrix from the keys of before: RTTY off the telnet feed and the RBN's port, FT8/FT4 "
             "the page only, PSK Reporter FT8/FT4 not JS8, no WSPRnet; WSPR on the telnet feed",
             parse(&c, t1, NULL) &&
-            c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY) &&
+            c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY | SKIM_HD_R_OHF) &&
             c.route[SKIM_HD_TO_RBN] == SKIM_HD_R_CW &&
             c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4) && c.route[SKIM_HD_TO_WSPRNET] == 0 &&
             !c.feed_rtty && !c.ft8_feed && c.js8_feed);
       g_free(t1);
       t1 = g_strconcat(st, "[feed]\nrtty=false\ntelnet=cw, rtty,FT4\nrbn=none\npskreporter=JS8\nwsprnet=\n"
                        "archive=CW\n[js8]\nenabled=true\nupload=false\n", NULL);
+      check("[ohf]: the trial dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
+            "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed, never PSK Reporter",
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n", NULL) && !c.ohf_dials && c.ohf_narrow && c.ohf_save &&
+            c.ohf_keep_days == 90 && c.ohf_max_mb == 1000 && c.band[0].ohf && c.ohf &&
+            (c.route[SKIM_HD_TO_TELNET] & SKIM_HD_R_OHF) && !(c.route[SKIM_HD_TO_PSKR] & SKIM_HD_R_OHF));
+      check("[ohf] dials read (MHz, kHz, Hz, n), the switches and limits",
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=7.088 10133n 14115000\nnarrow=false\nsave=false\n"
+                      "keep_days=7\nmax_mb=50\n", NULL) && g_strcmp0(c.ohf_dials, "7.088 10133n 14115000") == 0 &&
+            !c.ohf_narrow && !c.ohf_save && c.ohf_keep_days == 7 && c.ohf_max_mb == 50);
+      check("[ohf] refused: a bad dial, 0 days, OHF to PSK Reporter",
+            !parse(&c, "[bands]\n40m=7088000\n[ohf]\ndials=7.088 banana\n", NULL) &&
+            !parse(&c, "[bands]\n40m=7088000\n[ohf]\nkeep_days=0\n", NULL) &&
+            !parse(&c, "[bands]\n40m=7088000\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=OHF\n", NULL));
       check("the matrix keys win over the keys of before; none = nothing, blank = the default, any case",
             parse(&c, t1, NULL) && c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT4) &&
             c.route[SKIM_HD_TO_RBN] == 0 && c.route[SKIM_HD_TO_PSKR] == SKIM_HD_R_JS8 &&
@@ -596,9 +677,9 @@ int main(void) {
     skim_hd_config_clear(&c);
     {
       char *m = NULL;
-      parse(&c, "[bands]\n20m=14045500 cw:v4,rtty,ft8,js8,off\n40m=7045500\n", NULL);
+      parse(&c, "[bands]\n20m=14045500 cw:v3,rtty,ft8,js8,off\n40m=7045500\n", NULL);
       m = skim_hd_band_modes(&c.listed[0], c.engine);
-      check("matrix: the line written back (cw:v4,rtty,ft8,js8,off)", g_strcmp0(m, "cw:v4,rtty,ft8,js8,off") == 0);
+      check("matrix: the line written back (cw:v3,rtty,ft8,js8,off)", g_strcmp0(m, "cw:v3,rtty,ft8,js8,off") == 0);
       g_free(m);
       skim_hd_config_clear(&c);
       parse(&c, "[bands]\n20m=14045500 none\n40m=7045500\n", NULL);
@@ -634,28 +715,28 @@ int main(void) {
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n30m=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m.psk=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m=0800\n", NULL));
-    check("[rtty_palette] defaults: on a spot, 400 Hz, autotune, AFC 60/60, squelch off, sound",
+    check("[rtty_palette] defaults: on a spot, 400 Hz, autotune, AFC 60/60, squelch off, clean, sound",
           parse(&c, "[bands]\n20m=14045500\n[rtty_palette]\nbandwidth=\n", NULL) &&
           c.rtty_palette.open_on_spot && c.rtty_palette.bandwidth == 400 && c.rtty_palette.autotune &&
           c.rtty_palette.afc && c.rtty_palette.afc_max_hz == 60 && c.rtty_palette.afc_rate == 60 &&
           !c.rtty_palette.reverse && c.rtty_palette.usos && c.rtty_palette.squelch_db == 0 &&
-          c.rtty_palette.second_decoder && !c.rtty_palette.clean && c.rtty_palette.sound);
+          c.rtty_palette.second_decoder && c.rtty_palette.clean && c.rtty_palette.sound);
     {
       char *j = skim_hd_config_rtty_palette_json(&c);
       check("[rtty_palette] as JSON for the page",
             strcmp(j, "{\"open_on_spot\":true,\"bandwidth\":400,\"autotune\":true,\"afc\":true,"
                       "\"afc_max_hz\":60,\"afc_rate\":60,\"reverse\":false,\"usos\":true,"
-                      "\"squelch_db\":0,\"second_decoder\":true,\"clean\":false,\"sound\":true}") == 0);
+                      "\"squelch_db\":0,\"second_decoder\":true,\"clean\":true,\"sound\":true}") == 0);
       g_free(j);
     }
     skim_hd_config_clear(&c);
-    check("[rtty_palette] set: 300 Hz, AFC 120 Hz at 20, squelch 3, reverse, clean, silent",
+    check("[rtty_palette] set: 300 Hz, AFC 120 Hz at 20, squelch 3, reverse, not clean, silent",
           parse(&c, "[bands]\n20m=14045500\n[rtty_palette]\nopen_on_spot=false\nbandwidth=300\n"
-                    "afc_max_hz=120\nafc_rate=20\nsquelch_db=3\nreverse=true\nclean=true\nsound=false\n",
+                    "afc_max_hz=120\nafc_rate=20\nsquelch_db=3\nreverse=true\nclean=false\nsound=false\n",
                 NULL) &&
           !c.rtty_palette.open_on_spot && c.rtty_palette.bandwidth == 300 &&
           c.rtty_palette.afc_max_hz == 120 && c.rtty_palette.afc_rate == 20 &&
-          c.rtty_palette.squelch_db == 3 && c.rtty_palette.reverse && c.rtty_palette.clean &&
+          c.rtty_palette.squelch_db == 3 && c.rtty_palette.reverse && !c.rtty_palette.clean &&
           !c.rtty_palette.sound);
     skim_hd_config_clear(&c);
     check("[rtty_palette] refused: 200 Hz, AFC 200 Hz, squelch 11, sound=maybe",
@@ -1094,15 +1175,17 @@ int main(void) {
     check("[phase] mode mrc, tc_s 2, gate 6 dB by default; 40m's old phase=fixed read and dropped",
           ok && c.phase_mode == SKIM_PHASE_MRC && c.phase_tc_s == 2.0 && c.phase_gate_db == 6.0 &&
           c.band[0].phase_mode == -1 && c.band[1].phase_mode == -1);
-    check("WSPR and JTTY merged off by default", ok && !c.phase_merged_wspr && !c.phase_merged_jtty);
+    check("WSPR, JTTY and OHF merged off by default", ok && !c.phase_merged_wspr && !c.phase_merged_jtty &&
+          !c.phase_merged_ohf);
     char *m = ok ? skim_hd_band_modes(&c.band[1], c.engine) : NULL;
     check("written back without it: \"cw ip=ab\"", m && strcmp(m, "cw ip=ab") == 0);
     g_free(m);
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
-    ok = parse(&c, "[radio]\nhost=192.0.2.7\n[phase]\nmerged_wspr=true\nmerged_jtty=true\n[bands]\n"
-                   "20m=14045500 cw,wspr,jtty ip=ab\n", &e);
-    check("[phase] merged_wspr, merged_jtty parse", ok && c.phase_merged_wspr && c.phase_merged_jtty);
+    ok = parse(&c, "[radio]\nhost=192.0.2.7\n[phase]\nmerged_wspr=true\nmerged_jtty=true\nmerged_ohf=true\n[bands]\n"
+                   "20m=14045500 cw,wspr,jtty,ohf ip=ab\n", &e);
+    check("[phase] merged_wspr, merged_jtty, merged_ohf parse",
+          ok && c.phase_merged_wspr && c.phase_merged_jtty && c.phase_merged_ohf);
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
     struct { const char *ini, *want; } bad_cases[] = {
@@ -1207,6 +1290,175 @@ int main(void) {
     check("a name over 24 characters refused", !ok2 && e && strstr(e->message, "in2_name"));
     if (ok2) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
+  }
+
+  printf("== [rp] board, fs_dbm: the board's slots, IPs and rate (docs/BOARDS.md)\n");
+  {
+    /* N bands of 20 kHz steps from 3.5 MHz, the first PHASED of them ip=ab */
+    GString *ini = g_string_new(NULL);
+#define BANDS(head, n, phased) do {                                                  \
+      g_string_assign(ini, head);                                                     \
+      g_string_append(ini, "\n[bands]\n");                                            \
+      for (int q = 0; q < (n); q++) {                                                 \
+        g_string_append_printf(ini, "b%d=%d%s\n", q, 3500000 + q * 1000000,           \
+                               q < (phased) ? " ip=ab" : "");                         \
+      }                                                                               \
+    } while (0)
+    SkimHdConfig c;
+    GError *e = NULL;
+    gboolean ok;
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=auto\n[bands]\n20m=14045500\n", &e);
+    check("board=auto: no board named, fs_dbm the board's (NAN)", ok && !c.rp_board && isnan(c.rp_fs_dbm));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-15\n[bands]\n20m=14045500\n", &e);
+    check("an unknown board refused, the keys named", !ok && e && strstr(e->message, "trx-duo"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs\nboard=trx-duo\nfs_dbm=-2.5", 9, 0);
+    ok = parse(&c, ini->str, &e);
+    check("TRX-duo, SKRS: a ninth band refused — its bitstream's 8 slots, the board named",
+          !ok && e && strstr(e->message, "band b8") && strstr(e->message, "TRX-duo") &&
+          strstr(e->message, "8 slots"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs\nboard=trx-duo\nfs_dbm=-2.5", 6, 2);
+    ok = parse(&c, ini->str, &e);
+    check("TRX-duo, SKRS: 6 bands, 2 of them phased = 8 slots; fs_dbm kept",
+          ok && c.nslots == 8 && strcmp(c.rp_board, "trx-duo") == 0 && c.rp_fs_dbm == -2.5);
+    if (!ok) { printf("       (%s)\n", e ? e->message : "?"); }
+    if (ok) {
+      char *m = skim_hd_config_board_misfit(&c, "trx-duo");
+      check("… it fits its board", !m);
+      g_free(m);
+      skim_hd_config_clear(&c);
+    }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs\nboard=125-14-z20", 14, 10);
+    ok = parse(&c, ini->str, &e);
+    check("125-14 Z7020, SKRS: 24 slots", ok && c.nslots == 24);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    BANDS("[radio]\nhost=a\n[rp]\nstream=skrs", 10, 1);
+    ok = parse(&c, ini->str, &e);
+    check("board=auto, SKRS: 11 slots pass (24 at most)", ok && c.nslots == 11);
+    if (ok) {
+      char *m = skim_hd_config_board_misfit(&c, "trx-duo");
+      check("… but not the TRX-duo found: misfit names 11 slots of its 8",
+            m && strstr(m, "11 slots") && strstr(m, "has 8"));
+      g_free(m);
+      m = skim_hd_config_board_misfit(&c, "122-16");
+      check("… the 122-16 takes them", !m);
+      g_free(m);
+      m = skim_hd_config_board_misfit(&c, "nonsense");
+      check("… no board, no word", !m);
+      g_free(m);
+      skim_hd_config_clear(&c);
+    }
+    g_clear_error(&e);
+
+    /* the Zynq-7010's fast variant: its fast receivers alone, no band slot (BOARDS.md) */
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs-fast\nboard=125-14\n[bands]\n", &e);
+    check("skrs-fast on a 125-14: no band at all is fine (Fast RX alone)", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs-fast\nboard=125-14\n[bands]\n20m=14045500\n", &e);
+    check("… a band refused: no slot beside the fast receivers", !ok && e && strstr(e->message, "has 0"));
+    if (!ok && e && !strstr(e->message, "has 0")) { printf("     %s\n", e->message); }
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs\nboard=125-14\n[bands]\n", &e);
+    check("… no band without the fast variant: still an error", !ok && e && strstr(e->message, "no [bands]"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nstream=skrs-fast\nboard=122-16\n[bands]\n20m=14045500\n", &e);
+    check("skrs-fast on the 122-16 passes", ok && c.rp_fast);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=trx-duo\n[bands]\n20m=14045500\n40m=7045500 ip=b\n", &e);
+    check("TRX-duo's own receiver: ip=b refused (one IP)",
+          !ok && e && strstr(e->message, "band 40m") && strstr(e->message, "second IP"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-14\n[bands]\n20m=14045500 ip=ab\n", &e);
+    check("125-14's own receiver: ip=ab refused", !ok && e && strstr(e->message, "ip=ab"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-14\n[bands]\n20m=14045500 in=12\n", &e);
+    check("… in=12 phases on its one IP", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=trx-duo\nmode=extended\n[bands]\n20m=14045500\n", &e);
+    check("TRX-duo: mode=extended refused", !ok && e && strstr(e->message, "mode=extended"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\nrate=384000\n[rp]\nboard=trx-duo\n[bands]\n20m=14045500\n", &e);
+    check("TRX-duo's own receiver at 384 kHz refused (192 kHz at most)",
+          !ok && e && strstr(e->message, "192 kHz"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\nrate=384000\n[rp]\nboard=trx-duo\nstream=skrs\n[bands]\n20m=14045500\n", &e);
+    check("… on IonoSpotter's bitstream 384 kHz passes", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=125-14-z20\n[bands]\n20m=14045500\n", &e);
+    check("125-14 Z7020 with stream=p1 refused: no receiver of its own",
+          !ok && e && strstr(e->message, "no HPSDR receiver"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=122-16\nmode=extended\n[bands]\n20m=14045500\n40m=7045500 ip=b\n", &e);
+    check("the 122-16: two IPs as before", ok);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\nhost=a\n[rp]\nfs_dbm=45\n[bands]\n20m=14045500\n", &e);
+    check("fs_dbm out of range refused", !ok && e && strstr(e->message, "fs_dbm"));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    ok = parse(&c, "[radio]\ntype=mock\n[rp]\nboard=trx-duo\n[bands]\n20m=14045500 ip=b\n", &e);
+    check("a board named but no Red Pitaya as the source: not counted",
+          ok || (e && !strstr(e->message, "TRX-duo")));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+
+    static const char INI[] = "[radio]\nhost=a\n[bands]\n20m=14045500\n";
+    GHashTable *f = g_hash_table_new(g_str_hash, g_str_equal);
+    g_hash_table_insert(f, "rp.board", "trx-duo");
+    g_hash_table_insert(f, "rp.fs_dbm", "-2");
+    char *out = skim_hd_config_apply_form(INI, strlen(INI), f, &e);
+    ok = out && parse(&c, out, &e);
+    check("the page sets rp.board and rp.fs_dbm", ok && c.rp_board && strcmp(c.rp_board, "trx-duo") == 0 &&
+          c.rp_fs_dbm == -2.0);
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    g_free(out);
+    g_hash_table_insert(f, "rp.board", "");
+    g_hash_table_insert(f, "rp.fs_dbm", "");
+    out = skim_hd_config_apply_form(INI, strlen(INI), f, &e);
+    ok = out && parse(&c, out, &e);
+    check("… and back to auto, the board's scale", ok && !c.rp_board && isnan(c.rp_fs_dbm));
+    if (ok) { skim_hd_config_clear(&c); }
+    g_clear_error(&e);
+    g_free(out);
+    g_hash_table_unref(f);
+#undef BANDS
+    g_string_free(ini, TRUE);
   }
 
   printf("\n%s (%d of %d checks failed)\n", fails ? "FAIL" : "PASS", fails, checks);

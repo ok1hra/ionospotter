@@ -115,10 +115,13 @@ const char *skim_js8_body(const SkimJs8Frame *f);
 
 /* A spot: `confirmed` FALSE = the page only (a deep call not confirmed
  * yet); `cq` = heartbeat/CQ, else DE; msg = the frame as JS8Call renders
- * it (SkimJs8Frame.text). Runs on a decoder thread. */
+ * it (SkimJs8Frame.text); alone: merged decoding, a frame the band's
+ * combination did not decode — the antennas that did, bit 0 A, bit 1 B
+ * (0 for every other; such a frame is spotted once its period's streams
+ * that came are decoded, or two minutes later). Runs on a decoder thread. */
 typedef void (*SkimHdJs8SpotCb)(const char *call, double freq_hz, int snr_db, gboolean cq,
                                 const char *band, const char *grid, gint64 t,
-                                gboolean confirmed, const char *msg, gpointer user);
+                                gboolean confirmed, const char *msg, guint alone, gpointer user);
 
 /* Merged decoding: a period of a dial that all three streams decoded —
  * its frames by who decoded them (n[bits of 1 << SKIM_JS8_SRC_*], each frame

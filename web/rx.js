@@ -20,6 +20,8 @@
 
 /* the globals the palettes read (app.js has them on the main page) */
 let status = null;                                    // status.json: [rtty_palette], jtty dials
+// the board's top frequency (its Nyquist; Fast RX is the 122.88-16's: 61.44 MHz)
+const fMax = () => (status && status.rp_board && status.rp_board.f_max) || 61440000;
 let Wf = null;                                        // the palettes' waterfall: rx.js's stand-in
 function fmtKhz(khz, d = 1, sep = ' ') {
   if (khz === undefined || khz === null || !Number.isFinite(Number(khz))) return '–';
@@ -112,6 +114,10 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       clearTimeout(st.jttyT);
       st.jttyT = setTimeout(() => { if (JttyPal.hearing()) JttyPal.openHere(st.hz, bandOf(st.hz)); }, 400);
     }
+    if (typeof OhfPal !== 'undefined' && OhfPal.hearing && OhfPal.hearing()) {
+      clearTimeout(st.ohfT);
+      st.ohfT = setTimeout(() => { if (OhfPal.hearing()) OhfPal.openHere(st.hz, bandOf(st.hz)); }, 400);
+    }
   }
   function dspMode() {
     const m = { t: 'mode', mode: st.mode, bw: st.bw, pitch: st.pitch, lo: SSB_LO };
@@ -131,7 +137,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   function nudge(n) {
     const s = step();
     st.hz = Math.round((st.hz + n * s) / s) * s;
-    st.hz = Math.max(100000, Math.min(61440000, st.hz));
+    st.hz = Math.max(100000, Math.min(fMax(), st.hz));
     userTune();
   }
   $('#rx-freq').addEventListener('wheel', (e) => { e.preventDefault(); nudge((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 10 : 1)); }, { passive: false });
@@ -386,7 +392,9 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   // HEARS it (its signal + noise over its own noise) — what A↔B and A|B %
   // say; the raw level at each input is in the tip. The green mark: the
   // same antenna with phasing's SNR gain over it (snr_y − snr_a / snr_b).
-  const SM_CAL = 10, SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
+  const SM_S0 = -127, SM_S9 = -73, SM_TOP = -13, SM_SPLIT = 0.56;
+  // the board's full scale in dBm (status.json fs_dbm: [rp] fs_dbm over the board's)
+  const smCal = () => (status && Number.isFinite(status.fs_dbm) ? status.fs_dbm : 10);
   const sm = [{ v: null, peak: null, peakT: 0, mark: null }, { v: null, peak: null, peakT: 0, mark: null }];
   let smT = 0, smTipT = 0;
   function smX(dbm, w) {
@@ -443,7 +451,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     const tip = [];
     [['pa', 'snr_a', 'na'], ['pb', 'snr_b', 'nb']].forEach(([p, snr, nz], r) => {
       const s = sm[r];
-      const raw = m && Number.isFinite(m[p]) && Number.isFinite(m.py) ? Lv + SM_CAL + (m[p] - m.py) : null;
+      const raw = m && Number.isFinite(m[p]) && Number.isFinite(m.py) ? Lv + smCal() + (m[p] - m.py) : null;
       if (raw == null) { s.v = null; s.peak = null; s.mark = null; return; }
       // its noise taken to the output's: the rows compare as the antennas hear
       const some = (v) => Number.isFinite(v) && v > -190;               // −200: none measured
@@ -451,7 +459,10 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       const dbm = raw - eq;
       s.v = s.v == null || dbm > s.v ? dbm : Math.max(dbm, s.v - 12 * dt);   // falls 12 dB a second
       if (s.peak == null || dbm >= s.peak || now - s.peakT > 1000) { s.peak = Math.max(dbm, s.v); s.peakT = now; }
-      s.mark = ph !== 'a' && ph !== 'b' && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
+      // only from a measurement (agent 0.11): no station in the passband, or a
+      // reading no one weight could give there, puts no mark
+      const meas = m.mode === 'null' || m.gain != null;
+      s.mark = ph !== 'a' && ph !== 'b' && meas && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
       tip.push(`${st.ant[r]}: ${smText(s.v)} · ${Math.round(s.v)} dBm` +
         (Math.abs(eq) >= 0.5 ? ` (at its input ${Math.round(raw)} dBm — its noise lies ${Math.abs(eq).toFixed(0)} dB ${eq > 0 ? 'over' : 'under'} the output's, taken out here)` : '') +
         (s.mark != null ? `, phasing ${s.mark >= 0 ? '+' : ''}${s.mark.toFixed(1)} dB over it (the green mark)` : ''));
@@ -459,7 +470,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     smDraw();
     if (now - smTipT > 700) {
       smTipT = now;
-      $('#rx-smeter').title = `${tip.join('\n')}\nThe two rows are on one noise floor: they part by how much better one antenna hears the station, not by the antennas' own levels.\n(dBm = dBFS + ${SM_CAL}, an estimate — the Red Pitaya's full scale)`;
+      $('#rx-smeter').title = `${tip.join('\n')}\nThe two rows are on one noise floor: they part by how much better one antenna hears the station, not by the antennas' own levels.\n(dBm = dBFS ${smCal() < 0 ? '−' : '+'} ${Math.abs(smCal())}, an estimate — the board's full scale)`;
     }
   }
 
@@ -631,6 +642,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
 
   // ---- the meters ---------------------------------------------------------------
   const db1 = (v) => (v == null || !Number.isFinite(v) || v <= -100 ? '–' : `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`);
+  const sg1 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`;
   const grade = (e, v, goodAt = 0.5) => {
     e.classList.toggle('good', v != null && v >= goodAt);
     e.classList.toggle('poor', v != null && v < -0.2);
@@ -645,13 +657,36 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     if (m.mode === 'null') {
       g.textContent = db1(m.drop); gx.textContent = 'the passband\'s power'; grade(g, m.drop == null ? null : -m.drop);
     } else {
-      g.textContent = m.gain == null ? '–' : db1(m.gain);
-      gx.textContent = m.gain == null ? '' : `est. ${db1(m.est)}${m.guard ? ` · ${ref} alone` : ''}`;
-      gx.title = m.guard ? 'phasing would not pay here: the better antenna alone' : 'the estimate from the covariances';
+      // the gain taken apart (agent 0.11; phase2x2.h p2_split, the PC's
+      // combiner's): two antennas whose noise is independent give at most the
+      // sum of their SNRs, +3 dB; more is noise both hear alike, cancelled by
+      // a null — "+2.9 ⊘+1.9" as the DX cluster's Φ dB. Measured only with a
+      // station in the passband; a reading over what the best one weight
+      // gives on the same bins is refused (`off`)
+      const split = m.gain != null && m.canc != null && m.canc >= 0.5;
+      if (split) {
+        const b = Math.round(m.div * 10) / 10, c = Math.round(m.gain * 10) / 10 - b;
+        g.innerHTML = `${sg1(b)} <span class="cx">⊘${sg1(c)}</span> dB`;
+      } else {
+        g.textContent = m.gain == null ? '–' : db1(m.gain);
+      }
+      g.title = m.gain != null
+        ? (split
+          ? `${db1(m.gain)} over the better antenna = ${db1(m.div)} combining (the most two antennas with independent noise give here) `
+            + `and ${db1(m.canc)} cancelled: noise both antennas hear alike (its coherence |γ|² ${(m.coh_noise || 0).toFixed(2)}), nulled — `
+            + 'a local noise source taken out, not the antennas\' gain'
+          : `${db1(m.gain)} over the better antenna, all of it combining`
+            + (m.bound != null ? ` (two antennas with independent noise give at most ${db1(m.bound)} here)` : ''))
+        : m.off != null
+          ? `${db1(m.off)} read — more than the best one weight gives on these bins (${db1(m.best)}): the measurement is off here, not phasing`
+          : 'no station in the passband: neither antenna nor Σ stands −6 dB over the noise — nothing to measure the gain on';
+      gx.textContent = m.gain != null ? `est. ${db1(m.est)}${m.guard ? ` · ${ref} alone` : ''}` : m.off != null ? 'not measured' : '';
+      gx.title = m.gain == null ? g.title : m.guard ? 'phasing would not pay here: the better antenna alone' : 'the estimate from the covariances';
       grade(g, m.gain);
     }
-    $('#rx-coh').textContent = `${(m.coh_noise * 100).toFixed(0)} %${m.corr ? ' MVDR' : ''}`;
-    $('#rx-coh').title = m.corr ? 'the noise is one source: its null used (MVDR)' : '';
+    $('#rx-coh').textContent = `${(m.coh_noise * 100).toFixed(0)} %${m.corr ? ' MVDR' : ''}${m.pulse ? ' · pulse' : ''}`;
+    $('#rx-coh').title = (m.corr ? 'the noise is one source: its null used (MVDR)' : '')
+      + (m.pulse ? `${m.corr ? '\n' : ''}a broadband pulse (a spark, the mains): nothing learnt from it, the weight holds (3 s at most)` : '');
     $('#rx-w').textContent = m.w_db == null ? `${ref} alone` : `${db1(m.w_db)} ${m.w_deg.toFixed(0)}°`;
     $('#rx-w').title = `reference ${ref}`;
     const cv = $('#rx-phasor'), c2 = cv.getContext('2d'), c = cv.width / 2;
@@ -685,6 +720,11 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   const usbFeed = makeFeed(1650, 1400, 1650,
     () => typeof JttyPal !== 'undefined' && JttyPal.hearing && JttyPal.hearing(),
     (out) => JttyPal.samples(out));
+  //   OHF:      shift 1500, ± 1450 Hz, out 1700 — the 2.8 kHz channel as the waterfall
+  //             gives it (200 Hz under the dial: the carrier at 1700 Hz, ohf-palette.js)
+  const ohfFeed = makeFeed(1500, 1450, 1500 + (typeof OhfPal !== 'undefined' ? OhfPal.OFF : 200),
+    () => typeof OhfPal !== 'undefined' && OhfPal.hearing && OhfPal.hearing(),
+    (out) => OhfPal.samples(out));
 
   // ---- the palettes' waterfall ----------------------------------------------------
   const BANDS = [[1800, 2000, '160m'], [3500, 3800, '80m'], [5330, 5410, '60m'], [7000, 7300, '40m'], [10100, 10150, '30m'],
@@ -702,12 +742,22 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       usbFeed.reset();
       decUi();
     },
+    // the OHF palette the same way (the tuned frequency is the dial: no offset here)
+    ohfListen: (hz) => {
+      if (!hz) { decUi(); return; }
+      if (st.mode !== 'usb') setModeTo('usb');
+      if (Math.abs(hz - st.hz) > 1) { st.hz = Math.round(hz); tune(); }
+      ohfFeed.reset();
+      decUi();
+    },
+    ohfOff: 0,
     idleDials: () => [],
     ft8Opened() {}, ft8Closed() {}, ft8Focus() {}, ft8Stamp() {}, ft8Ui() { decUi(); },
   };
   const PALS = { cw: () => (typeof CwPal !== 'undefined' ? CwPal : null),
                  rtty: () => (typeof RttyPal !== 'undefined' ? RttyPal : null),
-                 jtty: () => (typeof JttyPal !== 'undefined' ? JttyPal : null) };
+                 jtty: () => (typeof JttyPal !== 'undefined' ? JttyPal : null),
+                 ohf: () => (typeof OhfPal !== 'undefined' ? OhfPal : null) };
   let statusT = 0;
   function loadStatus() {
     return fetch('status.json', { headers: { 'X-Sk-Seat': seat }, cache: 'no-store' }).then((r) => r.json()).then((j) => {
@@ -737,9 +787,9 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     $('#tab-waterfall').classList.toggle('folded', any && st.fold);
     cwMarks();
     // JTTY's dials come with status.json: fetched while it is open
-    const j = PALS.jtty();
-    if (j && j.isOpen() && !statusT) statusT = setInterval(loadStatus, 5000);
-    if (!(j && j.isOpen()) && statusT) { clearInterval(statusT); statusT = 0; }
+    const j = PALS.jtty(), o = PALS.ohf(), dOpen = !!((j && j.isOpen()) || (o && o.isOpen()));
+    if (dOpen && !statusT) statusT = setInterval(loadStatus, 5000);
+    if (!dOpen && statusT) { clearInterval(statusT); statusT = 0; }
     fitWindow();
   }
   // one decoder at a time (Dan, 2026-12-08): a switch, not three toggles —
@@ -751,11 +801,11 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     let wasJtty = false;
     for (const [o, P] of Object.entries(PALS)) {
       const q2 = P();
-      if (o !== k && q2 && q2.isOpen()) { if (o === 'jtty') wasJtty = true; q2.close(); }
+      if (o !== k && q2 && q2.isOpen()) { if (o === 'jtty' || o === 'ohf') wasJtty = true; q2.close(); }
     }
     // JTTY put the receiver in USB: CW and RTTY are heard in CW again
-    if (wasJtty && k !== 'jtty' && st.mode === 'usb') setModeTo('cw');
-    if (k === 'jtty') {
+    if (wasJtty && k !== 'jtty' && k !== 'ohf' && st.mode === 'usb') setModeTo('cw');
+    if (k === 'jtty' || k === 'ohf') {
       await loadStatus();                              // the dials, for the palette's list
       p.openHere(st.hz, bandOf(st.hz));                // decoded here, on this frequency as the dial
     } else {
@@ -791,7 +841,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     access: 'this spotter\'s fast receivers are not for this address (Settings → Receiver → Fast receivers: who may)',
     off: 'the fast receivers are switched off in Settings',
     login: 'sign in on the spotter\'s page first',
-    frequency: 'that frequency is outside 0.1–61.44 MHz',
+    get frequency() { return `that frequency is outside 0.1–${(fMax() / 1e6).toFixed(2)} MHz`; },
   };
   function state(t, bad) {
     const e = $('#rx-state');
@@ -831,6 +881,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       arrival(n);
       decFeed.push(iq, n);
       usbFeed.push(iq, n);
+      ohfFeed.push(iq, n);
       if (st.node) st.node.port.postMessage({ t: 'iq', iq, n, idx }, [iq.buffer]);
       else if (st.dsp) st.dsp.push(iq, n, idx);
     };

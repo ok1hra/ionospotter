@@ -85,6 +85,7 @@ head -c 15139839 /dev/zero > "$T/bad/$C/model.onnx"
 # DeepCW fetch the bad mirror; no model where the engine looks
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((30000 + RANDOM % 5000))   # never the LAN's instances
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
@@ -251,7 +252,7 @@ stj=$(curl -s "http://127.0.0.1:$HTTP/stats.json?hours=6")
 [[ $(python3 -c "import json,sys; d=json.loads(sys.argv[1]); r=d['rtty']; print(d['bands'], d['n'], d['step_min'], r is None or all(v is None for v in r['spots']['20m']), len(d['cw']['spots']['20m']), sorted(d['global']), d['ft8'] is None or len(d['ft8']['active']['40m']), 'js8' in d and (d['js8'] is None or len(d['js8']['active']['40m'])))" "$stj" 2>&1) == "['20m', '40m'] 360 1 True 360 ['clients', 'cpu', 'cpu_cw', 'cpu_helpers', 'cpu_rtty', 'cpu_temp', 'digi_drop', 'digi_drop_mean', 'ft8_cycles', 'ft8_skip', 'js8_periods', 'js8_skip', 'lost', 'lost_mean', 'pipe_blocks', 'pipe_drop', 'radio', 'rp_boot', 'rp_clip1', 'rp_clip2', 'rp_load', 'rp_mbps_a', 'rp_mbps_b', 'rp_ovf', 'rp_peak1', 'rp_peak2', 'rp_pkts', 'rp_temp', 'streaming', 'v4_late', 'v4_late_mean'] "*" "* ]]
 check "web: stats.json (6 h, both bands, the global series, the helpers' CPU, FT8, JS8, the losses)" $?
 # the disk its data takes (diskuse.c): to the LAN in stats.json, on the same buckets
-[[ $(python3 -c "import json,sys; d=json.loads(sys.argv[1]); k=d['disk']; print(k['cats'], len(k['db']) == d['n'], k['now']['db'] > 0, 0 <= k['now']['free'] <= k['now']['total'])" "$stj" 2>&1) == "['db', 'analysis', 'archive', 'record', 'datalog', 'stats', 'other'] True True True" ]]
+[[ $(python3 -c "import json,sys; d=json.loads(sys.argv[1]); k=d['disk']; print(k['cats'], len(k['db']) == d['n'], k['now']['db'] > 0, 0 <= k['now']['free'] <= k['now']['total'])" "$stj" 2>&1) == "['db', 'analysis', 'archive', 'record', 'datalog', 'stats', 'other', 'ohf'] True True True" ]]
 check "web: stats.json's disk (the categories, the buckets, the spot database counted, free of total)" $?
 # the header's CPU is the process and its helper programs (v0.11.2): the helpers' part over the last half minute
 hc=$(curl -s "http://127.0.0.1:$HTTP/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); h=d['cpu_helpers_pct']; print(h is not None and 0 <= h < 100 * d['cpus'] and d['cpu_pct'] >= 0, h)")
@@ -321,11 +322,30 @@ brm=$(curl -s -b "$T/jar" -H "Origin: $U" -X POST "$U/api/banner?remove=1")
 [[ $b0 == *'"own":false'* && $bt == "200 image/svg+xml" && $bup == *'"own":true'* && $bt2 == "200 image/png" &&
    $bsv == 415 && $bev == 403 && $brm == *'"own":false'* ]]
 check "the page's picture: the diagram, a PNG uploaded and served, an SVG refused (415), another Host 403, removed" $?
+# a telnet client logged in before the restart (handoff.h)
+tn_ok=1
+if exec 7<>"/dev/tcp/127.0.0.1/$FEED"; then
+  IFS= read -r -t 5 -d ':' _ <&7 && printf 'OK1TN\r\n' >&7 &&
+    IFS= read -r -t 5 tl <&7 && [[ $tl == *"Hello OK1TN"* ]] && tn_ok=0
+fi
 u0=$(started)
 code=$(curl -s -b "$T/jar" -o "$T/r.json" -w '%{http_code}' -H "Origin: $U" \
        --data-urlencode $'bands=20m=14045500\n40m=7045500 cw:v2,rtty\n17m=18113500' "$U/api/config")
 [[ $code == 200 ]] && grep -q '"restart":true' "$T/r.json"; check "settings: saved (200, restart)" $?
 restarted "$u0"; check "settings: the skimmer restarted itself (exec, no supervisor)" $?
+# … still on: nothing (no EOF, no greeting) in a second, then "bye" is read
+# by the new process, which closes it
+if [[ $tn_ok == 0 ]]; then
+  while :; do                                  # spots may come; a greeting or EOF may not
+    IFS= read -r -t 1 tl <&7; st=$?
+    if [[ $st -gt 128 ]]; then break; fi
+    if [[ $st != 0 || $tl == *"call:"* || $tl == *"telnet feed"* ]]; then tn_ok=1; echo "telnet: [$st] $tl"; break; fi
+  done
+  grep -q "telnet: port $FEED .* 1 connection kept over the restart" "$T/log" || tn_ok=2
+  printf 'bye\r\n' >&7 2>/dev/null; IFS= read -r -t 5 _ <&7; [[ $? == 1 ]] || tn_ok=3
+fi
+exec 7<&- 7>&- 2>/dev/null
+[[ $tn_ok == 0 ]]; check "settings: a telnet client logged in before the restart is still on after it ($tn_ok)" $?
 [[ $(nbands) == 3 ]]; check "settings: … and runs the new config (3 bands)" $?
 bak=$(cd "$T" && ls headless.ini.bak-* 2>/dev/null | head -1)
 [[ -n $bak ]] && ! grep -q 17m "$T/$bak"; check "settings: the previous file kept as $bak" $?

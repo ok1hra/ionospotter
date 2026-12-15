@@ -163,6 +163,18 @@ static void checks(void) {
         fabs(back.hz - 7012000) < 1, "a spot round trip: %s", j);
   for (gsize n = 0; n < strlen(j); n++) { skim_up_spot_parse(j, n, &back); }
   g_free(j);
+  /* merged decoding's mark travels; anything but a, b, ab is dropped */
+  g_strlcpy(sp.alone, "b", sizeof(sp.alone));
+  j = skim_up_spot_json(&sp);
+  CHECK(strstr(j, "\"alone\":\"b\"") && skim_up_spot_parse(j, strlen(j), &back) && strcmp(back.alone, "b") == 0,
+        "a spot's alone round trip: %s", j);
+  g_free(j);
+  const char *bad = "{\"t\":\"spot\",\"s\":8,\"ts\":1,\"call\":\"DL1ABC\",\"mode\":\"FT8\",\"hz\":7074000,\"alone\":\"x\"}";
+  CHECK(skim_up_spot_parse(bad, strlen(bad), &back) && back.alone[0] == '\0', "alone \"x\": dropped");
+  sp.alone[0] = '\0';
+  j = skim_up_spot_json(&sp);
+  CHECK(!strstr(j, "alone"), "no alone, no key");
+  g_free(j);
   SkimUpHello h = { .proto = 1 }, hb;
   g_strlcpy(h.call, "OK1HRA", sizeof(h.call));
   j = skim_up_hello_json(&h);

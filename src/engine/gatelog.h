@@ -53,6 +53,8 @@ typedef struct _SkimGateLog SkimGateLog;
 SkimGateLog *skim_gatelog_open(const char *tap_path, const char *rows_path,
                                const char *engine, guint nslot);
 void         skim_gatelog_close(SkimGateLog *g);
+/* The tap is the datalog's (devlog.h): its lines are dropped while held. */
+void         skim_gatelog_tap_devlog(SkimGateLog *g, gboolean on);
 
 void skim_gatelog_tap_text(SkimGateLog *g, gint64 t_us, gint64 wall_us,
                            guint ix, double hz, double wpm, double snr_db,

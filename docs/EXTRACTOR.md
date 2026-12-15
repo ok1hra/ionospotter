@@ -160,6 +160,108 @@ busy. The `callev` gate's fixtures were regenerated (20 m CQWW: two calls a turn
 Still missed there (40): v4 never read the call (EC1EE, HA3GU, T5ZZ…), calls read once or twice only, and a
 QSO's stations that never called CQ while we listened.
 
+## A call cut in two, a portable call's piece (2026-12-14, Dan)
+
+Two spots off a contest Dan saw on the page — E6BB (Niue) on 18 MHz at midnight, D6MM (Comoros) — were busts
+every extractor made: v4 read EA6BB as "E6BB" in three of four turns, and SV1/4L6MM as the two words "SV1/"
+and "D6MM". "Find an algorithm for the second — offline, as the Windows skimmers do; exotic one-character
+prefixes less likely, but with a statistical footing, and never throw the real ones away."
+
+The datalog of 12-08 … 12-14 (27 sessions, every band, contests and quiet hours) replayed through
+`ionospotter-extcmp-retro spots --p` and judged an episode (a call × band, spots < 20 min apart) at a time
+against the sessions' RBN telnet: **conf** = an RBN spotter has the call within 1 kHz, 30 min — unless
+the RBN's majority reads another call one or two edits away (≥ 3× its spotters, ≥ 3), then **bust**, as
+where only such a call is there; **held**, **unconf** as extcmp. (RBN alone is no referee for this:
+E6BB had 8 RBN spots — other skimmers bust alike — EA6BB 3280.)
+
+What strict's 533 busts were: a call less its head or tail 246 (171 tail, 75 head), a letter for a letter
+55, mixed 48 — and of the 246 cut ones 172 had the missing piece as the word **next to it** in the same
+turn (SP1AE "N", DL4L "AP", "U" Y7RM, "D" K5LN, "E" W3DI, HB9 "DCL", OK "0EN"): v4 put a word space into the
+call. The class a bust falls in (MASTER.SCP; patt3ch's shape: 2 "+", 1 listed, 0 none):
+
+| strict, before | SCP "+" | non-SCP "+" | non-SCP listed | non-SCP none |
+|---|---|---|---|---|
+| busts of the episodes | 1.9 % | 6.1 % | 30.8 % | 7.9 % |
+
+A prior against rare shapes does not pay on its own: held where non-SCP and listed or none, a one-character
+prefix — 49 busts for 55 confirmed calls lost; held where a longer call heard here before is more
+frequent — 51 for 21; CW Skimmer's 2 / 3 / 4 reads by shape on top of ours — 35 for 120. The word gap
+does not tell a cut call from a word space (the distributions overlap). E6BB itself (an inner letter lost,
+8 nats against EA6BB after four reads) needs knowing that EA6BB exists — nothing here does that.
+
+**What was done** (callev.c, CW presets; RTTY off — not measured):
+
+- `slash_hold`: a call read next to a portable prefix ("SV1/", "F/" — 1–4 characters, a digit or two
+  letters, a lone letter only where the ITU gives one) or suffix ("/P", "/QRP", "/3") in half its reads
+  or more within `caller_window` is not spotted alone. Half, because a runner a portable caller calls
+  ("UY7LA IK3/…") is read without the slash far more often — "any read" lost UY7LA's six episodes.
+- `join_pieces` (9): two neighbouring tokens, each a piece of its own, whose concatenation is a valid
+  call are read as that call where its shape is no rarer than the piece's, its suffix after the last
+  digit ≤ 3 letters ("HA8LCA" "K" is not HA8LCAK) and it is not the call's own repetition ("YT7FT" "Y"). A
+  call MASTER.SCP does not know joins only once it was read whole or joined alike before (within
+  `caller_window`) — the first version joined at once and, in CQWW's 20 m pileups, made calls of noise:
+  F6BP took F6KOP's group, another call held TM9R's frequency; both are back. Two non-calls ("HB9"
+  "DCL", bit 4) and a join refused where the whole is one edit from another call of the turn (BV4CT "D"
+  "V4CT" → DV4CT) were measured and left off: more busts than calls.
+
+| | datalog strict | datalog v2 | CQWW strict | CQWW v2 |
+|---|---|---|---|---|
+| confirmed episodes | 11542 → **11861** | 11529 → **11831** | 43706 → **43762** | 43665 → **43723** |
+| busts | 533 → **408** | 297 → **239** | 676 → **625** | 513 → **489** |
+| bust rate | 4.32 → **3.26 %** | 2.46 → **1.94 %** | 1.51 → **1.39 %** | 1.15 → **1.10 %** |
+| held | 178 → 177 | 182 → 183 | 451 → 446 | 317 → 317 |
+
+(CQWW = the 254 band-hours of `extract-full` replayed by `ionospotter-callev-replay` with the pinned
+MASTER.SCP, judged the same way against the contest's RBN telnet log.) A call × band confirmed in the
+datalog: strict 4827 → 4927, v2 4842 → 4924; lost there strict 5, v2 9 — N3TWX (IN3TWX), N3NJB (IN3NJB),
+LA9NE (LA9NEA), G0U, F4I, SP2H, W2R: pieces RBN "confirmed" because others bust alike; KY6AA was
+LZ/KY6AA; BV4CT on 17 m (one turn "BV4CT D V4CT": DV4CT took a read) the one real call. D6MM is not
+spotted; E6BB still is. The `callev` gate's 40 m fixture was regenerated (UA4ANV 7 min earlier); 20 m
+CQWW and golden byte for byte.
+
+The CW presets' spots are reported since as **fast-0.1, balanced-0.1, strict-0.1, v2.1** (Dan: "otherwise we
+will not know later what we compare with what") — status.json's `extractor` / `shadow`, analysis.db, extcmp.tsv
+and its page, the trace (`skim_callev_preset_tag`); the config keeps the bare names (`extractor=strict`),
+RTTY's presets theirs (unchanged), the Gated rule is `gated`. A next change of what a preset spots takes the
+next number there.
+
+### The weakest character's cp — rejected (2026-12-15, Fred WF8Z)
+
+Fred's mail of 2026-12-14, from the Gated rule's eight worst hours of hra3's datalog: v4's confidence of each
+character (the word record's `cp`) tells a bust — hold a call MASTER.SCP does not know where the median over
+its reads of its weakest character's cp is low (0.35–0.45), or swap that character for the one letter that
+makes a MASTER.SCP call. On his hours ten busts went for each real call.
+
+Measured on the bench above (main 22524cc's strict and v2, `join_pieces` 9), judged the same way. A spot's
+reads: the words on its band within 150 Hz and the 900 s before it that hold the call (a word decoded in two
+neighbouring slots counted once), each read's lowest cp over the call's characters, the median over the reads.
+Held where that is under the threshold, the call is not in MASTER.SCP and not a beacon (/B); **fix** = the
+weakest position (the commonest over the reads) swapped where exactly one MASTER.SCP call comes out, else
+held. 335 of the datalog's 49 972 spots had no read found (kept).
+
+| datalog | strict confirmed | strict busts | v2 confirmed | v2 busts |
+|---|---|---|---|---|
+| as now | 11895 | 408 | 11865 | 239 |
+| held under 0.35 | −10 | −15 | −11 | −14 |
+| held under 0.40 | −14 | −19 | −15 | −17 |
+| held under 0.45 | −25 | −29 | −26 | −26 |
+
+(The confirmed counts are this judge run's: the sessions' RBN log has grown since the table above.)
+
+- **About one real call for each bust.** The busts held are a few stations — at 0.35 seven of the fifteen
+  are DJ1TI (DJ2TI), the rest B9DT, F8NY, HJ3GU, OK1ZTP, SM6JR; the real calls lost are ordinary ones:
+  DF4BV, DL5TT, EA3CC, EA4BL, G0DJA, G0NXA, M0SHM, M1EDF, SV1SXA, VU2GSM, at 0.45 also IT9JLX, PA3BYW, S55S,
+  GM0GOV, JI2XLN and HA3GU — HJ3GU's own station.
+- **Nothing in a contest.** CQWW's 254 band-hours: not one bust held at any threshold, 1–4 confirmed lost.
+  98 % of its spots are MASTER.SCP calls (off a contest 67 %), which the rule does not touch; its busts are
+  mostly another real call, and the others read a median cp of 0.75.
+- **The fix corrected nothing** and made busts: 9 episodes at 0.35, 14 at 0.45 — DJ1TI → DJ4TI (the pinned
+  MASTER.SCP has no DJ2TI), real DF4BV → DF0BV, EA3CC → EG3CC, S59AW → SQ9AW, E3CC → E7CC (EA3CC: a
+  letter missing, none wrong), F5PJA → F5PJG (F5POJ, the same). The weakest character is often not the wrong
+  one.
+- Why his hours said ten to one: the thresholds were chosen on the same eight hours, the Gated rule's worst,
+  and part of those busts (N3TWX for IN3TWX) `join_pieces` now takes away first.
+
 ## How sure (p, pcal; 2026-12-09)
 
 Dan asked whether a decoder knows, as a number 0–100 %, how sure it is that a call is right. Here it does,
@@ -212,6 +314,8 @@ What it says:
 - **Hopping** (a call read on another track ≥ 400 Hz away lately is hunting, not running; also only when it was
   addressed as a caller there): held −10 to −50 %, recall −5 to −13 points — S&P stations that run later
   lose.
+- **The weakest character's cp** (Fred WF8Z, 2026-12-15): about a real call for every bust off a contest,
+  nothing in CQWW, the SCP fix only busts — "A call cut in two" above.
 
 - **A word closes only its own track's turn** (`turn_own`, others by the clock after `turn_lag`; 2026-12-04):
   words reach the extractor by emission time, up to 8 s late, so another track's later word closed a turn too
@@ -269,7 +373,16 @@ strong RBN stations, few of them each hour): strong recall classic 23.4 %, DeepR
 balanced 25.9 %; held 22.5 / 27.9 / 2.4 %; busts 1 / 2 / 0 — the same picture as on 40 m (text − evidence
 4.3 points of strong recall there, 4.6 here).
 
-## Extractor v2 on synthetic truth (2026-12-10, in progress)
+**Tools and the shadow (2026-12-12, Dan).** The bench above is `tools/callev-bench/rttyrun.sh` +
+`rttysum.py`; synthetic RTTY with known truth is `tools/pileup-sim` `--mode rtty` (its README). `[decode]
+rtty_extractor_shadow = fast | balanced | strict` (`SKIM_EXTRACT_RTTY_SHADOW`) runs a second extractor on
+DeepRTTY's words as `extractor_shadow` does on CW v4's: never sent, the trace's `"ev":"shadow"`, analysis.db's
+events `shadow` (`mode` RTTY), the status. v2 is refused for RTTY (it would run as balanced): an RTTY v2 is
+tuned on recorded RTTY contests' datalog — one contest (JARTS) is too little. A first look on 18 synthetic
+scenes (not a choice): CW v2's knobs without the Morse distance found 83 % of the runners against balanced's
+73 %, busts 0.7 against 1.7 %, held 8.5 against 5.0 %; P(role) alone, fitted on CW, held 2.6 %.
+
+## Extractor v2 on synthetic truth (2026-12-10 … 12-11)
 
 **The method is Vojta OK1IAK's**: traffic whose every transmission is known (who sent what, as runner or
 caller, when, where), through his ionospheric simulator [pathsim](https://github.com/bubnikv/pathsim) (a
@@ -287,7 +400,7 @@ over: "CQ CQ DE" | "VE3NB" | "VE3NB K" as v4's 3-s windows cut it), `more_marker
 "<call> NAME NR" an exchange), `role_lr` + `rw0…rw14` + `role_thr`/`role_veto` (P(role), a logistic model over
 the role's evidence — `role_feats`, `SKIM_CALLEV_FEAT=1`, fitted by `tools/pileup-sim/role-fit.py`),
 `dedup_ov` (one copy by time overlap, whatever the text), `open_tau`/`open_part`/`open_n` (the open set),
-`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)), `qsy_s`/`qsy_df`/`qsy_mode` (the QSY handoff), `morse_scp`/`morse_n`/`morse_near` (Morse distance).
+`prior_nonscp` (existing), `prior_nonscp_q` (a quiet band's), `part_track` (a call inside a longer one read on its track), `glue_rules`, `torn_tail`, `scp_pmin`, `scp_rival`, `cal_lr`/`cw0…cw9`/`cal_gate`/`cal_veto` (P(call)), `qsy_s`/`qsy_df`/`qsy_mode` (the QSY handoff), `morse_scp`/`morse_n`/`morse_near` (Morse distance), `occ_inc`/`occ_zero` (a copy's weight).
 
 Dev set, 33 scenes, 262 runner segments; P(role) two-fold (weights fitted on one half, run on the other):
 
@@ -414,6 +527,39 @@ rows say O and M (the group's margin over the SCP call 9 nats): more candidates 
 v2g = v2f + `morse_scp` 3, `morse_n` 3, `glue_rules` 7 — the QSY, dev and dense sets together (868 units):
 held 7 (0.81 %), bust 5 (0.58 %); balanced 19 (2.25 %) and 24 (2.84 %) of 845.
 
+**A copy's weight (F2.7, 2026-12-10).** A copy whose characters' offset and level lie apart (`inc` =
+`cut_cost` per character, in cut_df / cut_dl units; `SKIM_CALLEV_OCC=1` prints it) is read wrong far more
+often — 88 % of copies under 0.1 read the call exactly, 33 % at 0.3–0.5 — and not by its SNR (in every 5-dB
+band the same fall). Weighted in its group (`occ_inc`: w = 1 / (1 + (inc/occ_inc)²)) it costs recall on
+every synthetic set (dense −2…−5 segments, dev −1…−3) and changes no held or bust: a wrong copy's rows
+still hold the call, the CTC sum uses them. Zero weight from inc ≥ 0.5 (`occ_zero`, two voices in one
+copy) is neutral everywhere — synthetic, the whole CQWW, off a contest. Left off.
+
+**Real air (F0, 2026-12-10).** The whole CQWW (159.6 band-hours) and the 2026-12-03 off-contest 80/40 m
+on hra3 (`tools/callev-bench/`): today's balanced 87.4 / 1.6 / 0.3 and 79.9 / 5.1 / 1.3 (recall / held /
+bust, RBN the referee) — EXTRACTOR.md's numbers.
+
+| | CQWW recall | held | bust | off a contest recall | held | bust |
+|---|---|---|---|---|---|---|
+| balanced | 87.4 | 1.6 % | 0.3 % | 79.9 | 5.1 % | 1.3 % |
+| v2g | 87.3 | 1.3 % | 0.2 % | 80.5 | 1.9 % | **3.1 %** |
+| v2g without prior_nonscp_q | | | | 76.8 | 2.1 % | 0.7 % |
+| v2h = … and without part_track | 87.4 | 1.3 % | 0.3 % | 79.4 | 2.7 % | 0.7 % |
+| **v2i** = … with part_track 6 | **87.4** | **1.3 %** | **0.2 %** | **79.4** | **2.0 %** | **0.7 %** |
+| v2j = v2i + glue_rules 8 | 87.4 | 1.3 % | 0.2 % | 79.4 | 2.0 % | 0.7 % |
+| v2k = v2j + part_track 7, glue_rules 16 | 87.4 | 1.3 % | 0.2 % | 79.4 | 2.0 % | 0.7 % |
+| CW Skimmer Server (W) | 80.5–81.1 | 1.1 % | 3.0 % | 74.1–76.3 | 0 | 1.5 % |
+
+Off a contest v2g traded busts for recall: `prior_nonscp_q` (a quiet band's non-SCP calls on less proof)
+spotted A7KW (YU7KW), S51MS (S51WS) — the synthetic set's quiet scenes did not show it. It acts only on a
+quiet band, so the CQWW does not see it go. Its other losses there were real calls held by `part_track`
+(HB9EPE, IU1BFI, G0GYY: "HB9EPEK" — the call and its K — read as a longer call) and by single noisy longer
+reads (F5VHNZ, DL8RJP): `part_track` 6 = 5, but "<call>K"/"<call>KN" is the call and its K, and the
+longer one must be read twice. Synthetic, v2i: QSY set bust 1.8 %, dev 1.2, dense 0.5 (held 0.9 / 1.2 /
+0.7) — 7 busts of 872 units together (0.8 %). The P(role) veto (fitted on synthetic) still holds a few
+real quiet-band calls (ES7GN, HB9DOS, YU7RQ); v2g without prior_nonscp_q and without the veto: off a contest
+77.1 / 4.0 / 1.4 — kept.
+
 Rejected (measured):
 - **P(role) alone in place of the rules**: some runners spotted 30–60 s later (the model learns that a runner
   is the one heard longest), and on real 20 m 8 calls RBN heard elsewhere against 4.
@@ -426,6 +572,154 @@ Rejected (measured):
   so not without the real benches. `prior_nonscp` −1.5 alone: +2 segments, busts the same; −1 raises them to
   3.6 %.
 - **Time-overlap dedup** (`dedup_ov` 0.5): ~0.2 % of real words, no spot changed anywhere. Kept, off.
+
+### The locked test of v2i — written before it ran (2026-12-11)
+
+The candidate is v2i exactly as `tools/pileup-sim/variants.txt` line `v2i` stands in commit 8124597; the
+reference is balanced. The set: `N=3 tools/pileup-sim/set.sh test test` — 33 scenes (12 contest with
+hoppers and QSY, 6 CWT, 6 ragchew, 3 split, 3 skip, 3 flutter), seeds from 100001, the test half of
+MASTER.SCP's calls (scene.py's hash), generated for the first time for this run. Files as they stand
+(sha256): scene.py e9efcb69…, set.sh e301252d…, run.sh 539c70ed…, callev-truth.py 60aec69b…, sum.py
+eb84f817…. Run once; nothing in callev.c, the knobs or the scorer changes after it has.
+
+v2i passes when all hold, pooled over the set (sum.py's ALL line):
+1. held ≤ 1.0 % and bust ≤ 1.0 %, each with its Clopper–Pearson 95 % upper bound ≤ 2.0 %;
+2. held and bust each no higher than balanced's on the same set;
+3. recall ≥ balanced's − 1 point, and McNemar's test against balanced not significantly worse (p < 0.05
+   with more units lost than won);
+4. in no kind more held + bust units than balanced by more than 2.
+
+Reported, not judged: the latency (Dan: not critical), recall and errors per kind. A failure is written
+here as it stands; a fix after it is a new candidate, judged on a new locked set.
+
+**Result (run once, 2026-12-11): v2i fails criterion 1, passes 2–4.**
+
+| test set, 264 runner segments | units | held | bust | recall | lat s (median) |
+|---|---|---|---|---|---|
+| balanced | 179 | 3.4 % (6; ≤ 6.5) | 2.8 % (5; ≤ 5.8) | 64.0 | 94.6 |
+| v2i | 188 | 1.6 % (3; ≤ 4.1) | 1.6 % (3; ≤ 4.1) | 70.1 | 111.3 |
+
+1. held 1.6 %, bust 1.6 % — over 1.0 %, the upper bounds 4.1 % over 2.0 %: **failed**. The criterion
+   could not be met with an error at all: 188 units give an upper bound of 1.6 % with none and 2.9 % with
+   one — the set is too small for a 2 % bound; that was not worked out before (it should have been).
+2. held 3 vs 6, bust 3 vs 5: passed.
+3. recall 70.1 vs 64.0, McNemar +21 −5, p < 0.01 in v2i's favour: passed.
+4. per kind held + bust: contest 5 vs 9, CWT 1 vs 2, the rest 0 vs 0: passed.
+
+v2i's six errors: three busts balanced makes too — T6A for EU6A (SCP, 2 reads), PA3NQ for PA3C (non-SCP,
+4 reads), EW8CWT for EW8K (the CWT's name glued to the call, non-SCP, 4 reads) — and three callers
+spotted as runners (DL1ALX, R9AE, VE4MA: SCP, 2 reads each; R9AE balanced spots too). Per kind
+contest recall 75.8 vs 72.7, CWT 75.0 vs 50.0, ragchew, skip, flutter the same; split 0 units on both (no
+caller spotted where the DX is not heard).
+
+### The second locked test, v2j and v2i — written before it ran (2026-12-11)
+
+After the first: **v2j** = v2i + `glue_rules` 8 (a non-SCP call ending in the event's word CWT/SST/MST/TEST
+while a call that starts with the rest is read on the track as often — the spent set's EW8CWT for EW8K);
+on dev, dense, QSY, the whole CQWW and off a contest it is v2i's result (the CQWW byte for byte). The
+candidates are v2j and v2i as `tools/pileup-sim/variants.txt` stands in commit dc2b57b, the reference
+balanced. The set: `SEED=200001 N=10 tools/pileup-sim/set.sh test2 test` — 110 scenes (40 contest, 20 CWT,
+20 ragchew, 10 split, 10 skip, 10 flutter), new seeds, the test half of MASTER.SCP's calls, generated
+for the first time for this run; ~630 units expected. Files (sha256): scene.py e9efcb69…, set.sh
+9853bbd5…, run.sh 539c70ed…, callev-truth.py 60aec69b…, sum.py eb84f817…. Run once.
+
+The bound is now within reach (worked out first, this time): at 600 units, up to 6 errors keep the
+Clopper–Pearson 95 % upper bound under 2.0 % (6 → 1.96 %, 7 → 2.18 %) and the rate at 1.0 %. A
+candidate passes when all hold, pooled over the set (sum.py's ALL line):
+1. held ≤ 1.0 % and bust ≤ 1.0 %, each with its upper bound ≤ 2.0 %;
+2. held and bust each no higher than balanced's;
+3. recall ≥ balanced's − 1 point, McNemar's test against balanced not significantly worse;
+4. in no kind more held + bust units than balanced by more than 3 (ten times the scenes of a kind).
+
+v2j is the candidate to go on with if both pass; v2i only if v2j fails and it passes. Reported, not
+judged: the latency, recall and errors per kind.
+
+**Result (run once, 2026-12-11; 873 runner segments): neither passes — bust over 1 %.** (The run was
+paused for two hours: one scene beside the live service's sunrise load dropped its 10 m blocks; the
+scenes are deterministic and nothing was scored before all 110 were done.)
+
+| | units | held | bust | recall | lat s (median) |
+|---|---|---|---|---|---|
+| balanced | 569 | 1.2 % (7; ≤ 2.3) | 5.4 % (31; ≤ 7.3) | 61.4 | 66.1 |
+| v2i | 591 | 0.8 % (5; ≤ 1.8) | 2.2 % (13; ≤ 3.5) | 66.2 | 83.9 |
+| v2j | 587 | 0.9 % (5; ≤ 1.8) | 1.5 % (9; ≤ 2.7) | 66.2 | 83.9 |
+
+v2j: 1. held passes, bust 1.5 % (bound 2.7 %) **fails**; 2. passes (5 vs 7, 9 vs 31); 3. passes (recall
++4.8, McNemar +55 −13, p < 0.01); 4. passes (contest 6 vs 20, CWT 5 vs 13, flutter 2 vs 2, ragchew 1 vs 1,
+skip 0 vs 2). v2i fails 1 the same way (2.2 %). Bust per kind, v2j vs balanced: contest 0.3 vs 4.9 %,
+CWT 4.0 vs 10.8, flutter 10.0 vs 9.5, ragchew 1.6 vs 0, skip 0 vs 3.6.
+
+v2j's nine busts: three more glued CWTs whose C ran into the call's last character — DF3XRWT (DF3XP),
+RN1ORWT (RN1ON), IP4NWT (IP4C): glue_rules 8 wants the whole word; a torn head or tail of a non-SCP
+call (C8WC for AC8WC, W3I for W3IK, 5–6 reads); one Morse step between SCP calls (NE7D for GE7D, VK5T
+for VK6T on flutter, EU4E for EU4EK); OK2W for OK2PEM on a ragchew. Its five held: callers spotted as
+runners, SCP, 1–3 reads (UA4WAU, KQ4COV, N5YJZ, DV9IHK, OZ7P).
+
+### The third locked test, v2k — written before it ran (2026-12-11)
+
+**v2k** = v2j + `part_track` 7 (a non-SCP call inside an SCP call read on its track within 900 s is its
+piece: W3I of W3IK, C8WC of AC8WC) + `glue_rules` 16 ("WT" after the call or after the call less one
+character, while a call starting with that is read here as often: DF3XRWT, RN1ORWT, IP4NWT — CWT's C run
+into the call's last character). Found on the second set's errors, which made that set dev: there v2k's
+bust is 0.9 % (v2j 1.5), dense 0.3 (0.5), dev and QSY unchanged. Not yet on real air (the CQWW
+recording left hra3 the same day) — that check stays a gate of its own, before any preset.
+
+The candidates: v2k, and v2j beside it, as variants.txt stands in commit df51ce3; the reference
+balanced. The set: `SEED=300001 N=10 tools/pileup-sim/set.sh test3 test` — 110 scenes as the second's,
+new seeds, generated for the first time for this run, run only while the live service is calm. Files
+(sha256): scene.py e9efcb69…, set.sh 9853bbd5…, run.sh 539c70ed…, callev-truth.py 60aec69b…, sum.py
+eb84f817…. The criteria are the second test's 1–4, unchanged (at ~600 units up to 6 errors each).
+v2k is the candidate to go on with if it passes; v2j's line is reported only.
+
+v2k on real air (the recording from hra2's disk over NFS, 2026-12-11): off a contest v2j's spots; on the
+CQWW 12 spots fewer in 20 of 254 band-hours, each a non-SCP piece of an SCP call — SP1AE (SP1AEN, 4×),
+L4TT (ZL4TT), B0DX (HB0DX), B2GV (YB2GV), M2WQ (OM2WQ), EC7W, DM5R, F5Y, VA1E — RBN's count one call
+fewer (23 248 → 23 247), held 251 of 19 747.
+
+**The third set is void (2026-12-11).** 70 of its 110 scenes (every non-contest kind) never rendered:
+their station seeds (seed × 10⁵ + n, from 30100100001) passed 2³² and pathsim's option parser refused
+them, while it took smaller overflows wrapped mod 2³² — the earlier sets (dev, both locked sets, QSY,
+dense) all rendered, so all wrapped, and run.sh now passes the seed mod 2³² (their scenes the same,
+byte for byte). The runner's summary printed the 40 contest scenes before this was seen (v2j = v2k
+there: held 1.0 %, bust 0.6 %; balanced 2.2 / 2.6); nothing was changed after it. A run.sh changed
+after the plan and a set partly seen: the set is not finished — a fourth one replaces it.
+
+### The fourth locked test, v2k — written before it ran (2026-12-11)
+
+As the third: the candidates v2k and v2j (variants.txt in df51ce3), balanced the reference, criteria
+1–4 of the second, v2k the one to go on with. The set: `SEED=400001 N=10 tools/pileup-sim/set.sh test4
+test`, 110 new scenes, run only while the live service is calm. Files (sha256): scene.py e9efcb69…,
+set.sh 9853bbd5…, run.sh 450e061e…, callev-truth.py 60aec69b…, sum.py eb84f817…. Every scene must
+render; a failed one voids the set again.
+
+**Result (run once, 2026-12-11; all 110 rendered, 888 runner segments): v2k fails criterion 1 by one
+held unit, passes 2–4.**
+
+| | units | held | bust | recall | lat s (median) |
+|---|---|---|---|---|---|
+| balanced | 570 | 2.8 % (16; ≤ 4.2) | 3.2 % (18; ≤ 4.6) | 61.6 | 64.5 |
+| v2j | 570 | 1.1 % (6; ≤ 2.1) | 1.1 % (6; ≤ 2.1) | 64.2 | 78.0 |
+| v2k | 568 | 1.1 % (6; ≤ 2.07) | 0.7 % (4; ≤ 1.6) | 64.2 | 78.0 |
+
+v2k: 1. bust passes; held 6 of 568 = 1.06 %, bound 2.07 % — **fails** (five would have passed); 2. passes
+(6 vs 16, 4 vs 18); 3. passes (recall +2.6, McNemar +51 −28, p = 0.01); 4. passes (contest 5 vs 13, CWT 3
+vs 15, flutter 0 vs 2, ragchew 2 vs 2, skip 0 vs 2). glue_rules 16 / part_track 7 took CWT's bust 3.6 →
+1.8 % (v2j → v2k), nothing else moved.
+
+Its six held: callers spotted as runners, all SCP — R8PD, SP2EOA, OK1AMF (2 reads, 21–24 s into the
+scene), DL1RCD (3), DK4KH (1 read, ragchew), DL4PT (5, ragchew). Its four busts: one Morse step or a torn
+read between SCP calls — EA4DW (EA4LW), 9A5D (9A5BWW), LY4A (LY4RLS), K9J (K9JK, non-SCP, 5 reads, where
+K9JK was not read on the track within 900 s).
+
+### Accepted as preset v2 (2026-12-11, Dan)
+
+Dan accepted v2k with its missed mark (held 6 of 568, one over the bound) as the preset **v2**
+(`[decode] extractor = v2`; `V2_KNOBS` in callev.c = variants.txt's v2k line; `--preset v2` gave v2k's
+spots on both real fixtures and on test4 scenes). Balanced stays the default, byte for byte. Its story for a
+user, with the credits (Rudy N2WQ's proposals, Vojta OK1IAK's method): [EXTRACTOR-V2.md](EXTRACTOR-V2.md).
+`[decode] extractor_shadow` (`SKIM_EXTRACT_SHADOW`) runs a second preset on the same words, recorded only —
+the callev trace's `"ev":"shadow"` lines, analysis.db `spot_ctx.shadow` and events kind `shadow`, status.json
+bands `shadow` — to refit P(role) on real air and to see v2 live beside balanced before any default changes.
 
 ## The learned decision layer (preset `learned`, 2026-12-11, Dan)
 
@@ -569,7 +863,8 @@ for the second). Gate `callev` checks them all.
 - `ionospotter-callev-replay [--preset P] [--scp FILE] DIR` = what the live pipeline decides on those words
   (`SKIM_CALLEV_TRACE=1` prints the pipeline's own decisions: identical, 163 of 163 on a full IQ replay);
   `--proto-dedup` drops a word two slots took as the prototype did.
-- `SKIM_EXTRACT=current|fast|balanced|strict` overrides the config (replays, the bench).
+- `SKIM_EXTRACT=current|fast|balanced|strict|v2` overrides the config (replays, the bench);
+  `SKIM_EXTRACT_SHADOW=PRESET` runs a shadow beside it (`none` = off).
 - Gate `callev`: synthetic scenes, and with `/var/tmp/skimmer-iq/callev/<hour>/` real band-hours byte for byte
   (CQWW 20 m 2026-11-28 19Z; 40 m off a contest 2026-12-03 18:23Z, 2.5 h).
 - `ionospotter-callev-replay --p` adds each spot's `p`, `pcal`, `reads`; `SKIM_CALLEV_GROUPS=1` prints every

@@ -60,11 +60,12 @@ static void cycle_cb(const SkimHdJs8Cycle *c, gpointer user) {
 }
 
 static void spot_cb(const char *call, double freq_hz, int snr, gboolean cq, const char *band,
-                    const char *grid, gint64 t, gboolean confirmed, const char *msg, gpointer user) {
+                    const char *grid, gint64 t, gboolean confirmed, const char *msg, guint alone, gpointer user) {
   (void)user; (void)t; (void)msg;
   g_mutex_lock(&lock);
-  printf("SPOT %-12s JS8 %9.1f kHz %4d dB %s %s %s %s\n", call, freq_hz / 1e3, snr, cq ? "CQ" : "DE",
-         band, grid && *grid ? grid : "-", confirmed ? "FEED" : "PAGE");
+  printf("SPOT %-12s JS8 %9.1f kHz %4d dB %s %s %s %s%s\n", call, freq_hz / 1e3, snr, cq ? "CQ" : "DE",
+         band, grid && *grid ? grid : "-", confirmed ? "FEED" : "PAGE",
+         alone == 1 ? " ALONE-A" : alone == 2 ? " ALONE-B" : alone == 3 ? " ALONE-AB" : "");
   nspots++;
   g_mutex_unlock(&lock);
 }

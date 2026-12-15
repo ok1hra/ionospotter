@@ -42,7 +42,8 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - **Every signal on the band, in many modes.** The way a skimmer does,
   it decodes every station across each band it receives, not one
   frequency at a time: CW and RTTY with its own decoders, FT8, FT4, JS8,
-  WSPR and JTTY with the WSJT-X and JS8Call decoders built in — all from
+  WSPR and JTTY with the WSJT-X and JS8Call decoders built in, OHF with
+  open-hf-2800's receiver ported to C — all from
   the same receiver, no extra radio.
 - **CW decoders tuned on live air.** **v3.1** (the default) is a classical
   decoder with a weak-signal path and a call reader that confirms
@@ -51,11 +52,13 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   CPU, built in, with an evidence extractor: 3–5 dB deeper than v3 and far
   better in fading, for about three times its CPU. The setup guide
   recommends it for a new spotter.
-- **The Red Pitaya, managed.** Pavel Demin's `sdr_receiver_hpsdr` is enough
-  to start. IonoSpotter can install its own agent and its own bitstream on
-  the board from the web page: 24 slots, each band its own antenna input,
-  frequency and rate (48–384 kHz), up to sixteen bands on two IPs, the
-  ADC's peaks and clips in the statistics.
+- **The Red Pitaya, managed.** A STEMlab 122.88-16 SDR, a STEMlab 125-14
+  (Zynq-7010 or 7020) or a TRX-duo (Red Pitaya-compatible); the board's own
+  HPSDR receiver (Pavel Demin's `sdr_receiver_hpsdr`) is enough to start.
+  IonoSpotter can install its own agent and its own bitstream on the board
+  from the web page: 24 slots on a 122.88-16 or a 125-14 Z7020, 8 on a
+  125-14 or a TRX-duo, each band its own antenna input, frequency and rate
+  (48–384 kHz), the ADC's peaks and clips in the statistics.
 - **Two antennas, phased.** A band can be received from IN1 and IN2 at once
   and combined station by station; the page measures what it gives and
   says after a week whether it pays on each band.
@@ -91,11 +94,20 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 
 <!-- the Red Pitaya's photo: docs/red-pitaya.jpg (Dan's board, to be added) -->
 
-1. **A Red Pitaya STEMlab 122.88-16 SDR** — the receiver, and the only one
-   supported. Pavel Demin's `sdr_receiver_hpsdr`
-   ([red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)) on
-   its card is enough to start; IonoSpotter can install its own agent and
-   bitstream on it later, from the web page.
+1. **A Red Pitaya** — the receiver. The **STEMlab 122.88-16 SDR** is the
+   board IonoSpotter is built and run on. The **STEMlab 125-14** (Zynq-7010
+   or Zynq-7020) and the **TRX-duo** (a Red Pitaya-compatible board) are
+   supported too — the board is found when IonoSpotter connects and
+   Settings counts the bands against it — but neither has received a band
+   with IonoSpotter yet ([`docs/BOARDS.md`](docs/BOARDS.md)). The board's
+   own receiver on its card is enough to start: Pavel Demin's
+   `sdr_receiver_hpsdr`
+   ([red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)),
+   on the TRX-duo Franco Venturi's port of it; IonoSpotter can install its
+   own agent and bitstream on it later, from the web page. On a 125-14 set
+   both inputs' jumpers to LV and terminate them in 50 Ω: they are 1 MΩ
+   inputs. The 125-14 LL, TI and 4-Input, the 125-10, the 250-12 and the
+   65-16 are not supported (other converters).
 2. **An HF antenna** into its IN1 — a wideband receive antenna is fine — and,
    for two-antenna phasing, a second one into IN2. A low-pass filter
    (≤ 30 MHz) in front of the inputs keeps strong FM and TV signals out.
@@ -154,8 +166,11 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
   8 receivers an IP (4 at 384 kHz), one rate an IP (48, 96, 192 or 384 kHz —
   the width each band covers around its centre); the antenna input is fixed
   by Pavel's start.sh, and with IonoSpotter's agent each receiver picks its own.
-  With IonoSpotter's own bitstream: 24 slots, each band its own input,
-  frequency and rate up to 384 kHz; a phased band takes two.
+  On a 125-14 or a TRX-duo the board's own receiver has 8 receivers on one
+  IP and 192 kHz at most; the 125-14 Z7020 has none of its own.
+  With IonoSpotter's own bitstream: 24 slots (8 on a 125-14 or a TRX-duo),
+  each band its own input, frequency and rate up to 384 kHz; a phased band
+  takes two. The fast receivers (Fast RX) are the 122.88-16's only.
 - **One client at a time.** IonoSpotter takes only an idle Red Pitaya, and
   a busy one only with `--take-over`. If another program (Quisk, CW Skimmer
   Server) takes the radio over, IonoSpotter keeps running, tries again
@@ -176,8 +191,8 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
   by the manager: from an address in `[web] settings_from` (default the
   machine itself; from elsewhere, an SSH tunnel) and with the manager's
   password.
-- **Modes:** CW, RTTY (45.45 Bd, 170 Hz), FT8, FT4, JS8, WSPR-2 and JTTY —
-  no PSK, no other RTTY speeds.
+- **Modes:** CW, RTTY (45.45 Bd, 170 Hz), FT8, FT4, JS8, WSPR-2, JTTY and
+  OHF (receive only) — no PSK, no other RTTY speeds.
 - **CPU:** six 96 kHz CW bands with v3.1 used 70–85 % of one core on an
   i5-10210U; RTTY adds about 7.5 % of a core a band. CW v4.1 costs about
   0.6 ms of CPU per keyed channel and second of audio on AVX2 (about three
@@ -193,7 +208,7 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 | Tab | What it shows |
 | --- | --- |
 | **Status** | An azimuthal map of the spots (grayline, heat map, VOACAP prediction), the bands with each mode's spots and a heat map of the continents heard, the DX cluster with watched calls, the spot search, the engine's details |
-| **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY) and, on a phased band, each antenna alone and the phasing panel |
+| **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY, OHF) and, on a phased band, each antenna alone and the phasing panel |
 | **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
 | **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System — and the setup guide |
 | **Log** | The program's log and the visitors' sign-ins (manager only) |
@@ -301,6 +316,23 @@ Settings and Log stay closed until the password is set once, as above.
   with 0.22 % busted calls (3.01 %) —
   [the comparison, hour by hour](https://ok1hra.github.io/ionospotter/cqww2026-extractors.html)
   ([source](docs/cqww2026-extractors.html)).
+  The extractor is chosen in Settings → Decoders (`[decode] extractor`:
+  fast, balanced, strict — the default —, or **v2**: on CQ WW as many
+  stations with 1.3 % callers spotted as runners and 0.2 % wrong calls,
+  off a contest 0.7 % wrong calls against balanced's 1.3 % — the
+  [manual's comparison](docs/MANUAL.md#extractors) and
+  [how v2 was made](docs/EXTRACTOR-V2.md), from Rudy N2WQ's proposals on
+  Vojta OK1IAK's synthetic truth), or **gated** — the Gated Rule
+  (WX7V/WF8Z) of the SparkGap skimmer, Chris White WX7V's with Fred Krause
+  WF8Z's additions, ported to C
+  ([`docs/EXTRACTOR-GATED.md`](docs/EXTRACTOR-GATED.md)).
+  `[decode] extractor_shadow` and `extractor_shadow2` (v2 and gated by
+  default, `none` = none) run two more on the same words for comparison
+  only: their spots are never sent, they go to the analysis database, the
+  datalog, the status and a page that compares all of them against the RBN
+  hour by hour (`extractors.html`, linked from Statistics);
+  `tools/extcmp-retro.sh` makes the same comparison after the fact from
+  [datalog] sessions.
   The decoder and the RBN feed are tuned on live air against CW Skimmer
   Server (v0.6.0): IQ recorded beside live decoding was replayed and scored on
   the same antenna, and the winners became the defaults. Method, numbers and
@@ -323,7 +355,7 @@ Settings and Log stay closed until the password is set once, as above.
   JARTS 2026 40 m 4 % of its spots were a caller on the runner's frequency,
   29 % with the text extractor — [`docs/EXTRACTOR.md`](docs/EXTRACTOR.md).
 - **Which band decodes what, and when:** Settings → Bands & modes → *Modes and
-  schedules* is a band × mode matrix (CW, RTTY, FT8, FT4, JS8, WSPR, JTTY; a
+  schedules* is a band × mode matrix (CW, RTTY, FT8, FT4, JS8, WSPR, JTTY, OHF; a
   new band has every mode on). In the file each `[bands]` line names its modes
   (`40m=7045500 cw:v4,rtty,ft8,ft4,js8,wspr,jtty`; `none` = received, nothing
   decoded), and `[schedule]` gives a band (`40m=`) or one of its modes
@@ -338,8 +370,8 @@ Settings and Log stay closed until the password is set once, as above.
   characters of `[station] locator`.
 - **Where each mode goes:** Settings → Spots out → *Where the spots go* is a
   mode × destination matrix — the telnet feed (every mode), the RBN
-  Aggregator's port (CW, RTTY), PSK Reporter (every mode but JTTY, which has
-  no ADIF mode yet; FT8, FT4 and JS8 by default, CW, RTTY and WSPR when
+  Aggregator's port (CW, RTTY), PSK Reporter (every mode but JTTY and OHF,
+  which have no ADIF mode yet; FT8, FT4 and JS8 by default, CW, RTTY and WSPR when
   ticked — the CW and RTTY spots of this spotter and its workers, never a
   peer's, each call once an hour a band and mode), WSPRnet (WSPR) and the spot
   archive (every mode); a mode goes everywhere it can by default except
@@ -403,6 +435,32 @@ Settings and Log stay closed until the password is set once, as above.
   port nor to PSK Reporter. The waterfall's **JTTY palette** shows the
   messages growing frame by frame, as WSJT-X does (WIFILT's receive log).
   About 8 % of a core a dial.
+- **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new
+  config): [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's
+  open HF data modem (single-carrier bursts, LDPC with incremental
+  redundancy, gears G0–G7 2.8 kHz wide and N1–N3 in four 500-Hz slots; no UTC
+  cycles). Every dial of `[ohf] dials` inside a band ticked for OHF (blank =
+  upstream's trial frequencies 7088, 10133 — narrow only —, 14115 and
+  28110 kHz) is decoded all the time by `ionospotter-ohfd`, a C port of its
+  receiver (`src/ohf/`, upstream 5ae4fb7, the same pin as WIFILT's
+  JavaScript, checked burst for burst against it). A burst's header names its
+  sender: a beacon is a spot (`OHF -8 dB CQ`, text `BEACON`), so is a
+  datagram to CQ, and a station sending a file or a chat (`DE`); the DX
+  cluster shows only the kind and size of what was sent (`DGRAM 21 B`,
+  `FILE 8768 B`), never its text. Once a call and band in 10 minutes, on the
+  map, the DX cluster, the telnet feed and the archive — never the RBN port
+  nor PSK Reporter. With `[ohf] save` (on) the frames' texts are kept a UTC
+  day a file and the files the stations sent each other (put together from
+  the overheard link's DATA bursts, zlib or zstd, checked against their
+  SHA-256) under `<state>/ionospotter/ohf/` — never `/tmp` — for
+  `keep_days` (90) within `max_mb` (1000); only the manager reads them
+  (Settings → Decoders → OHF → *Saved messages*). The waterfall's **OHF
+  palette** decodes the sound in your browser (WIFILT's port, HERE) or shows
+  the station's decoder (STATION). About 7 % of a core a dial. On a band on
+  both antennas `[phase] merged_ohf` (off) decodes each antenna beside the
+  combination in the same helper — a burst once, a file from the chunks
+  either antenna heard, a spot only an antenna gave marked "alone".
+  Statistics counts its spots and stations (chart: JTTY + OHF under WSPR).
 - **The RBN feed** sends only validated CQ calls that were read twice (or are
   in MASTER.SCP), settled in the station table, and were read lately. A
   **learned feed gate** (a logistic model over what the pipeline knew when it
@@ -422,15 +480,17 @@ Settings and Log stay closed until the password is set once, as above.
   gone — one layer under the hub, never a chain
   ([the manual](docs/MANUAL.md#several-pcs-on-one-red-pitaya-helpers)).
   [`docs/HUB.md`](docs/HUB.md).
-- **Fast RX** (in progress — the bitstream with it is not built yet): four
+- **Fast RX**: four
   receivers of their own on the fast variant of IonoSpotter's bitstream (16
-  band slots + 4 fast receivers), each from both inputs at once, phased on
+  band slots + 4 fast receivers; on the Zynq-7010 boards the 4 alone), each from both inputs at once, phased on
   the board — for the most signal, or a null on the interference — and heard
   in a window of its own (*Fast RX* in the menu, ⚡ by a CW or RTTY spot)
   with about a tenth of the waterfall's delay: ~25–35 ms from the antenna to
   the browser's sound against the waterfall's 110–260. 160–6 m, CW, USB,
   LSB, AM, 150 Hz – 3 kHz; a receiver nobody listens to is off on the board;
-  `[fastrx] access` says who may tune one. [`docs/FASTRX.md`](docs/FASTRX.md).
+  `[fastrx] access` says who may tune one. Every board has it; on the
+  STEMlab 125-14 and the TRX-duo (Zynq-7010) no band slot fits beside the
+  four, so IonoSpotter serves Fast RX alone there. [`docs/FASTRX.md`](docs/FASTRX.md).
 - **Two antennas, phased:** a band set to *both — combined Φ* (Settings →
   Bands & modes) is received from IN1 and IN2 at once and combined station
   by station. **Auto** (the default) adds the two for the most signal, puts
@@ -500,7 +560,7 @@ the frequencies where RTTY copies a station.
 
 `ionospotter` takes IQ from one **Red Pitaya** — Pavel Demin's
 `sdr_receiver_hpsdr` (HPSDR Protocol 1, up to 8 receivers an IP) or
-IonoSpotter's own bitstream (24 slots, one stream) — one band a receiver,
+IonoSpotter's own bitstream (24 slots, 8 on a Zynq-7010, one stream) — one band a receiver,
 two for a phased band. Every band runs its own pipeline: a channelizer splits
 the band into 125 Hz channels, each channel runs a CW decoder (and, on the
 bands that ask for it, a second pipeline decodes RTTY from the same IQ), and
@@ -662,6 +722,13 @@ first version with the manager's password updates by itself like any
 other; only Settings and Log wait until the password is set once
 ([how](#settings-and-the-managers-password)).
 
+An update and a restart from the page keep the telnet connections: the
+program execs itself in place and hands its telnet ports' sockets — the
+feed's, the RBN Aggregator's, the IonoSpotter Server's — to the new
+version, so a logger or the Aggregator stays connected and logged in and
+only gets no spots for the seconds of the restart. A crash, a restart by
+systemd and a reboot still drop them.
+
 Only a release AppImage in a directory it may write updates itself. A
 development build (an AppImage built from a commit without its tag) or a
 program from a build tree only reports a newer release. The state is in
@@ -677,7 +744,7 @@ ionospotter [--config FILE] [--take-over] [--status-every S]
                  [--fetch-deepcw-model]
                  [--install-service] [--uninstall-service]
                  [--set-password] [--version] [--find-spotters]
-                 [--redpitaya connect|probe|status|install|install-fpga|install-stock|uninstall [HOST]]
+                 [--redpitaya connect|probe|status|install|install-fpga|install-fpga-fast|install-stock|uninstall [--board KEY] [HOST]]
                  [--db-import FILE] [--db-export DAYS] [--db-pack]
 ```
 
@@ -1096,9 +1163,16 @@ the hand-set channels) and a `digi` line for every FT8/FT4 cycle under
 `[phase] digital` (merged JS8: for each period that held a frame) —
 roughly 20–60 MB a day a band. `what=` picks some
 (meta, words, trace, tap, decodes, spots, rbn, phase); `rbn=` other feeds
-(`telnet.reversebeacon.net:7001` is the RBN's FT8). Nothing is deleted —
-the words take a few GB a day on busy bands (Statistics → *Disk* shows what
-it and the rest of IonoSpotter's data take). To replay one band's
+(`telnet.reversebeacon.net:7001` is the RBN's FT8). The words take a few GB
+a day on busy bands (Statistics → *Disk* shows what it and the rest of
+IonoSpotter's data take). Once the disk under `dir` is **80 % full**
+(df's Use%, read every 10 s) `when_full=` decides, and nothing else can be
+set: `stop` (the default) keeps nothing more — every file of the running
+session drops its lines — until the disk is under 78 %; `delete` deletes
+the oldest session directories, one at a time (only directories named
+`YYYYMMDD-HHMMSSZ` under `dir`, never the running one), and stops as `stop`
+does once none is left. Each change is a `disk` line in `meta.jsonl`, and
+Settings → System → Data for development shows the state. To replay one band's
 extractor: `words-cw.wtap` as `words.wtap` and `words-<band>.map` as
 `words.wtap.map` in a directory for `ionospotter-callev-replay`.
 
@@ -1124,6 +1198,7 @@ The command line wins over the config. The log and `/status.json`
 | Binary | What |
 | --- | --- |
 | `ionospotter-hpsdr-probe` | Live check of a receiver: discovery, packet loss, effective rate, the strongest peaks at absolute frequencies, optional IQ dump |
+| `tools/board-facts.sh HOST DIR` | What a Red Pitaya (or a compatible board) is, read over ssh with nothing written: the Zynq's id, the EEPROM, the image and its apps, the watchdog, the XADC — [`docs/BOARDS.md`](docs/BOARDS.md) |
 | `ionospotter-replay` | Decode a recorded `.cf32` offline through the whole pipeline, with the feed traced |
 | `ionospotter-tap-replay` | Replay a decode tap through the feed policy and the learned gate |
 | `ionospotter-cw-bench` | CW decoder bench on synthetic keying |
@@ -1136,7 +1211,7 @@ The command line wins over the config. The log and `/status.json`
 | `ionospotter-dcw4-bench`, `ionospotter-drtty-bench` | CW v4 and DeepRTTY speed and output on recorded IQ |
 | `ionospotter-dcw4-ref`, `ionospotter-drtty-ref` | The networks' plain reference forward pass, for the gates |
 | `ionospotter-rp-host` | The Red Pitaya agent built for this PC, run with `--sim` as a simulated board (the gates, page tests) |
-| `ionospotter-wsprd`, `-ft8d`, `-js8d`, `-jttyd`, `-dbq` | Helper programs the spotter runs itself: the WSPR, FT8/FT4, JS8 and JTTY decoders, the sandboxed spot-database search |
+| `ionospotter-wsprd`, `-ft8d`, `-js8d`, `-jttyd`, `-ohfd`, `-dbq` | Helper programs the spotter runs itself: the WSPR, FT8/FT4, JS8, JTTY and OHF decoders, the sandboxed spot-database search |
 
 ### Compare two skimmers (`skimmer-compare/`)
 
@@ -1170,7 +1245,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/banner.img`, `speedtest.json`, `voacap/pred.bin`, `phase-<band>.bin` | The page's picture; the last connection test; the VOACAP prediction; a phased band's history |
-| `~/.local/state/ionospotter/rp/` | The Red Pitaya's SSH key and host keys (managed board) |
+| `~/.local/state/ionospotter/rp/` | The Red Pitaya's SSH key and host keys (managed board), the board last found (`board`) |
 
 ### Environment variables
 
@@ -1192,6 +1267,11 @@ name the engine does not read is warned about.
 | `SKIM_DEEPCW_URL=<url>` | Fetch the DeepCW v1 model from a mirror |
 | `SKIM_VOACAPL=<path>` | Run this voacapl instead of the one on PATH |
 | `SKIM_VOACAP_SSN_URL=<url>` | Take NOAA's predicted sunspot numbers from somewhere else |
+| `SKIM_EXTRACT=fast\|balanced\|strict\|v2\|current` | CW v4's extractor for this run (`current` = the text extractor, benches only) |
+| `SKIM_EXTRACT_SHADOW=<preset>\|none` | A shadow extractor for this run (overrides `[decode] extractor_shadow`) |
+| `SKIM_EXTRACT_SHADOW2=<preset>\|none` | The second shadow extractor for this run (overrides `[decode] extractor_shadow2`) |
+| `SKIM_EXTCMP_RBN=host:port` | The RBN telnet the extractors' comparison logs in to (the gates' stand-in) |
+| `SKIM_PATT3CH_URL=URL` | Where the Gated Rule's `patt3ch.lst` is fetched from (the gates' stand-in) |
 | `SKIM_ENGINE_THREADS=N` | Threads a band's engine uses, fixed (overrides `[decode] engine_threads`; 0 = automatic, as by default) |
 | `SKIM_SUPERVISED=1` | A restart exits with code 75 for the supervisor instead of re-executing |
 
@@ -1328,14 +1408,21 @@ written with the help of Claude Code.
 | deepcw-engine's posterior stitcher (`dcw4_stitch.c`, a port) | CW v4: the network's output to characters | e04 | MIT |
 | [SDRIAK](https://github.com/bubnikv/sdriak) fused DeepCW kernel (`dcw4_kernel.c`, `dcw4_enc_*.c`, a C port; its encoder now `conformer.inc`, shared with DeepRTTY) and `tools/deepcw_narrow_extract.py` | the CW v4 forward pass on the CPU; CW v4 follows SDRIAK's DeepCW analysis ([DeepCW.md](https://github.com/bubnikv/sdriak/blob/master/decoder_modules/cw_engine/DeepCW.md)) | Vojtěch Bubník OK1IAK | GPL-3.0-or-later |
 | CW v4's call reader (`dcw4_callread.c`) and the evidence extractor (`callev.c`) | calls read against MASTER.SCP; spots from the words as evidence | Dan OK1HRA | GPL-3.0-or-later |
+| Extractor v2 (preset `v2` of `callev.c`) and its synthetic bench (`tools/pileup-sim/`, `tools/callev-bench/`) | fewer callers spotted as runners, fewer wrong calls — [`docs/EXTRACTOR-V2.md`](docs/EXTRACTOR-V2.md) | the idea: Rudy N2WQ's proposals *CW/RTTY Skimmer from First Principles* and *Getting callsigns and roles right: from skimmer to cluster*; the synthetic-truth method and [pathsim](https://github.com/bubnikv/pathsim) (a C++ port of AE4JY's PathSim, run as an external tool): Vojtěch Bubník OK1IAK; the direction, the recordings and the choices: Dan OK1HRA | GPL-3.0-or-later |
+| [SparkGap](https://github.com/hotairfred/SparkGap)'s Gated Rule (`spot_rule2.py` and the `spot_rule.py` parts it uses, ported to C as `src/engine/gated.c`; checked spot for spot against the Python by `tools/gated-diff.py` and the gate `gated`) | the extractor `gated` — [`docs/EXTRACTOR-GATED.md`](docs/EXTRACTOR-GATED.md) | Chris White WX7V (the rule), with additions by Fred Krause WF8Z | GPL-3.0 |
+| The Reverse Beacon Network's call patterns ([patt3ch.lst](https://data.reversebeacon.net/downloads/patt3ch/patt3ch.lst)), **not shipped**, fetched weekly when the Gated Rule runs | the Gated Rule's reads by a call's shape | the RBN (CW Skimmer's pattern list, kept for RBN) | — |
 | [DeepRTTY](https://github.com/e04/DeepRTTY) model (`weights/deeprtty.bin`) and its stream read-out (`drtty_merge.c`, `web/drtty/deeprtty.js`: the tokens, the overlap merger, ITA2 — a port of `rtty_stream.py`) | the DeepRTTY engine (`rtty:deep`) and the RTTY palette's DeepRTTY | e04 | MIT |
 | [deepcw-engine](https://github.com/e04/deepcw-engine) model — **not shipped**, fetched on request | DeepCW v1 (`cw:deepcw`) | e04 | AGPL-3.0-only |
 | [WebRTC](https://webrtc.googlesource.com/src) NetEq (`modules/audio_coding/neteq/`) and the signal-processing routines it calls (`common_audio/signal_processing/`, `third_party/spl_sqrt_floor/`), translated to JavaScript (`web/neteq/neteq.js`; pinned in `web/neteq/VENDOR.md`, checked bit for bit against the C++ by `tools/neteq-ref/`) | the waterfall's audio: the adaptive jitter buffer, time stretching and concealment between the socket and the loudspeaker | the WebRTC project authors; WebRtcSpl_SqrtFloor Wilco Dijkstra | BSD-3-Clause + the WebRTC patent grant (`web/neteq/LICENSE`, `PATENTS`); SqrtFloor public domain |
-| [WIFILT](https://github.com/ok1hra/wifilt) RTTY-ICOM modules (`web/rtty/`) | the web page's RTTY palette | Dan OK1HRA | GPL-3.0 |
+| [WIFILT](https://github.com/ok1hra/wifilt) RTTY-ICOM modules (`web/rtty/`) | the web page's RTTY palette and its classic decoder, whose ATC (automatic threshold correction) follows Kok Chen W7AY's "optimal ATC", as fldigi has it (the method, not its code) | Dan OK1HRA; the ATC's method: Kok Chen W7AY | GPL-3.0 |
+| [IonoTTY](https://github.com/ok2zaw/IonoTTY) decoders A (ML) and B (ATC + Bayes) (`web/ionotty/rtty-dec.js`, a JavaScript port of `core/rtty_dec.c` and `core/front.c`, itself a port of this project's `decode_rtty.c`) | the RTTY palette's decoders A and B beside DeepRTTY and the classic one, and so the merge | Jan OK2ZAW | GPL-3.0-or-later |
 | [WIFILT](https://github.com/ok1hra/wifilt) JTTY receive log (`web/jtty/`) | the JTTY palette: messages growing as WSJT-X shows them | Dan OK1HRA (RemoteQTH.com) | GPL-3.0 |
+| [open-hf-2800](https://github.com/NT7S/open-hf-2800) (commit 5ae4fb7): its receiver ported to C (`src/ohf/`), its test vectors (`tests/ohf/`) | the OHF decoder (`ionospotter-ohfd`) | Jason Milldrum NT7S | MIT (`src/ohf/LICENSE`) |
+| [WIFILT](https://github.com/ok1hra/wifilt) OHF port (`web/ohf/`, dee586d — the source the C port follows) and its L2 Wire v2 reading (`src/headless/ohf_l2.c` after `ohf-l2.js`) | the OHF palette in the browser; the frames, files and chats the station reads | Dan OK1HRA (RemoteQTH.com), after NT7S's open-hf-2800 | GPL-3.0 |
 | [IP-rotator](https://github.com/ok1hra/IP-rotator) map data, DXCC prefix aliases, DX filter (`web/map/`) | the azimuthal map, a call's DXCC, the callsign filter | Dan OK1HRA | the author's own, here GPL-3.0-or-later |
-| [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes) FPGA build (`fpga/`: cores, modules, cfg, scripts; pinned in `fpga/VENDOR.md`) | the base of IonoSpotter's own bitstream; the stock `sdr_receiver_hpsdr_122_88`, built from this tree | Pavel Demin | MIT |
-| IonoSpotter's own bitstream (`fpga/projects/ionospotter_rp_122_88/`, its blocks; `ionospotter_rp_122_88.bit` shipped in the AppImage) | our modification of Pavel Demin's receiver: 24 slots, each its own input, frequency and rate, a DMA ring with a hardware index in every word, ADC peaks and clips (`docs/FPGA.md`) | Dan OK1HRA, on Pavel Demin's cores | GPL-3.0-or-later (his cores in it: MIT) |
+| [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes) FPGA build (`fpga/`: cores, modules, cfg, scripts; pinned in `fpga/VENDOR.md`) | the base of IonoSpotter's own bitstream for every board; the stock `sdr_receiver_hpsdr_122_88`, built from this tree | Pavel Demin | MIT |
+| [fventuri/red-pitaya-notes](https://github.com/fventuri/red-pitaya-notes), branches `TRX-duo` (pinned 85f9a294 = v0.6.5) and `TRX-duo-125M-122M88` (2bc16364 = v0.7.2) — read, nothing copied (`docs/BOARDS.md`, `fpga/VENDOR.md`) | the TRX-duo's stock receiver (the port of Pavel Demin's 125-MHz `sdr_receiver_hpsdr` to the TRX-duo at 16 bits), which IonoSpotter keeps on the board, talks to and watches; how the board and its image are told apart, its reboot guard; the 24/25 and 4/5 fractions of the 125-MHz chain as in Pavel's and his receivers | Franco Venturi K4VZ | MIT |
+| IonoSpotter's own bitstream (`fpga/projects/ionospotter_rp_*`, its blocks, `fpga/boards/`; a `.bit` a board shipped in the AppImage) | our modification of Pavel Demin's receiver: 24 slots on a 122.88-16 or a 125-14 Z7020, 8 on a 125-14 or a TRX-duo, each its own input, frequency and rate, the 125-MHz boards' exact rates by fractional filters (`fpga/projects/ionospotter_rp_122_88/filters/chain125.py`), a DMA ring with a hardware index in every word, ADC peaks and clips (`docs/FPGA.md`) | Dan OK1HRA, on Pavel Demin's cores | GPL-3.0-or-later (his cores in it: MIT) |
 | [Natural Earth](https://www.naturalearthdata.com) 1:50m countries and borders (in `web/map/map50.js`) | the map's land and borders | Natural Earth contributors | public domain |
 | [Roboto Condensed](https://fonts.google.com/specimen/Roboto+Condensed) (`web/fonts/`) | the web page's font | Christian Robertson, Google | Apache-2.0 |
 | [ONNX Runtime](https://onnxruntime.ai) C API header (`vendor/onnxruntime/`); the CPU runtime in the AppImage | DeepCW v1 (loaded with `dlopen`) | Microsoft | MIT |
@@ -1353,7 +1440,7 @@ password, the releases' signatures),
 [libwebsockets](https://libwebsockets.org) (MIT),
 [SQLite](https://sqlite.org) (public domain), [zlib](https://zlib.net)
 (zlib licence), libgfortran for
-`ionospotter-ft8d` and libstdc++ for `ionospotter-js8d` (GPL-3.0-or-later with the
+`ionospotter-ft8d` and `ionospotter-jttyd` and libstdc++ for `ionospotter-js8d` (GPL-3.0-or-later with the
 GCC runtime library exception); Boost's headers at build time (BSL-1.0).
 The AppImage is put together with
 [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) (MIT). The decoder
@@ -1366,7 +1453,14 @@ it is shipped but the `.bit` it makes).
   [supercheckpartial.com](https://www.supercheckpartial.com), fetched and
   kept up to date at run time.
 - **Pavel Demin** wrote [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)
-  (MIT) and its `sdr_receiver_hpsdr`, the receiver IonoSpotter talks to.
+  (MIT) and its `sdr_receiver_hpsdr`, the receiver IonoSpotter talks to on
+  the STEMlab 122.88-16 and the STEMlab 125-14; **Franco Venturi, K4VZ**,
+  ported it to the TRX-duo ([fventuri/red-pitaya-notes](https://github.com/fventuri/red-pitaya-notes/tree/TRX-duo)).
+- **Red Pitaya d.d.** makes the STEMlab boards; the model list of its
+  hardware profiles ([RedPitaya](https://github.com/RedPitaya/RedPitaya),
+  `rp-api/api-hw-profiles`, read, not copied) tells their variants apart.
+  Red Pitaya and STEMlab are its trademarks, named here only to say which
+  board. The TRX-duo is a Red Pitaya-compatible board, not Red Pitaya's.
 - **The [Reverse Beacon Network](https://www.reversebeacon.net)** takes the
   CW and RTTY spots through its RBN Aggregator (the `[rbn]` port), and its
   telnet feed (`telnet.reversebeacon.net`, under `[feed] call`) is what

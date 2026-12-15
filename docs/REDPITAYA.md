@@ -5,7 +5,9 @@ image the board shipped with: it installs its agent (`rp/agent/ionospotter-rp.c`
 on Pavel Demin's Alpine image, sets the board's mode and each receiver's ADC
 input, and reads the board's state for the Statistics page. This file keeps
 the board facts, the agent's protocol and the measurements behind the
-choices. Protocol 1 itself is in `docs/HPSDR-P1.md`.
+choices. Protocol 1 itself is in `docs/HPSDR-P1.md`. Written for the STEMlab
+122.88-16; the STEMlab 125-14 and the TRX-duo are "The boards" below and
+`docs/BOARDS.md`.
 
 ## The board (measured on rp-f08908, 2026-11-24)
 
@@ -132,6 +134,108 @@ shows a tile. Gate `rp-watchdog`, with a file as the device. Not seen on
 the board yet: whether Pavel Demin's image has `/dev/watchdog` and which
 `nowayout` it has.
 
+## The boards (agent 0.10, docs/BOARDS.md)
+
+The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
+7020) and the TRX-duo (Red Pitaya-compatible); one binary, one table
+(`rp/agent/boards.h`, the same file the PC reads).
+
+- **Which board** it finds itself at start: the Zynq's id (SLCR
+  `PSS_IDCODE` at `0xF8000530`, 7z010 / 7z020), the EEPROM's `hw_rev`, and
+  for a 7z010 without a Red Pitaya `hw_rev` the card's hints (hostname
+  `trx-duo`, a `_trx_duo` app, `trx-duo.apkovl.tar.gz`) — `sk_board_detect`,
+  `source` hw_rev | zynq | guess | conflict | unsupported. `--board KEY`
+  (122-16, 125-14, 125-14-z20, trx-duo) overrides it; `--sim-board` and
+  `--sim-bit-board` are the gates' stand-ins.
+- **Its bitstream must be the board's**: IonoSpotter's 0.8 says whose it
+  is in status word 8 and its clock in word 9 (a 0.6/0.7 is the
+  122.88-16's). Another board's bitstream is **not driven** — no register
+  written, no Protocol 1, `mode` monitor, `fpga.mismatch` true — and the log
+  says to reinstall. An unknown board takes the bitstream's (the
+  configuration logic took it, so it is for this part).
+- **The clock** of every phase increment, rate and Nyquist clamp is the
+  bitstream's word 9 (else the board's): 125 MHz on the 125-14 and the
+  TRX-duo.
+- **8 slots** (the Zynq-7010's bitstreams): Protocol 1 instance A only (it
+  serves slots 0–7); the second IP stays free and SKRS serves all eight.
+- **Watching only** (`--fpga none`, and by itself on a 125-MHz board's
+  stock bitstream or another board's bitstream): no Protocol 1, no
+  register, no FIFO — the board's own receiver (Pavel Demin's
+  `sdr_receiver_hpsdr`, fventuri's `_trx_duo` / `_125M`: one IP, its own
+  register map) keeps its server; `ctl status` (temperature, load, uptime,
+  the board) and the watchdog go on, `ctl sel` is refused.
+- **The SKRP reply** adds 0x24 the board's id, 0x25 the ADC's bits, 0x26–0x29
+  its clock in Hz (big-endian). A plain discovery is still Pavel's reply
+  byte for byte. The PC reads them (`SkimHpsdrInfo.agent_board`,
+  `agent_adc_bits`, `agent_adc_hz`) into the source's status.
+- **The PC's side** (F4): status.json `rp_board` {key, name, from, adc_bits,
+  adc_hz, f_max, fs_dbm, slots, fast, stock_rate_max} — the board as its
+  agent says (`from` agent), else rp_manage's probe (`probe`), else the
+  probe of an earlier run (`last`, `<state>/rp/board`); null = not known.
+  The source takes the board's limits: on SKRS the bands' streams against
+  the bitstream's slots (a TRX-duo's 8: "the bands take 11 slots …, the
+  bitstream on the TRX-duo has 8"), on a 125-MHz board's own receiver
+  192 kHz at most. Fast RX's tuning stops at the 122.88-16's Nyquist (its
+  fast variant exists there only). Gates `rp-boards` (the PC's discovery,
+  the stock limit, the agent without it), `rp-skrs` (the TRX-duo's slots,
+  `rp_board`).
+- **The config** (F5): `[rp] board` = auto (blank, the default: found) or
+  a key — `122-16`, `125-14`, `125-14-z20`, `trx-duo`. Named, it is the
+  manager's word for rp_manage (`skim_hd_rp_set_board`, `--redpitaya` too,
+  `--board` still wins), the source and `rp_board` (`from` config, after
+  the agent's own word), and the config is counted against that board
+  (`skim_hd_config_board_misfit`): SKRS's bands against its bitstream's
+  slots (`band b9: the bitstream on the TRX-duo … has 8 slots`), no
+  `skrs-fast` where it has no fast variant, on the board's own receiver
+  no second IP on a 125-MHz board (no `ip=b`, `ip=ab`, `mode=extended`;
+  `in=12` phases on its one IP), 192 kHz at most there, and none at all on
+  the 125-14 Z7020 (stream=skrs). With auto the bands count against 24
+  (`SKIM_HD_SLOTS`, the most a board has) and the board found is checked
+  by the same function: a warning in the log, `rp_board.misfit` in
+  status.json (null = it fits). `[rp] fs_dbm` (−30…+30, blank = the
+  board's, boards.h) is the input's full scale for the S-meter:
+  status.json `fs_dbm` (in effect, the board known or not),
+  `rp_board.fs_dbm` and `fs_dbm_board`. Both keys are the page's to edit.
+  Gates `config`, `rp-skrs`.
+- **The page** (F6): `/api/config` carries the boards' table (`boards`, with
+  `stock_name`); app.js's `boardNow()` = Settings → Receiver → Board (step 2,
+  `rp.board`) or the board found (status.json `rp_board` from the agent or
+  the probe, else `/api/redpitaya`'s probe — never `[rp] board`'s own echo).
+  From it: `slotsMax()` (the board's slots, 16 on the fast variant), `twoIps()`
+  (config.c's rule: on a 125-MHz board's own receiver IP B's receivers are
+  0, the IP column's B and A + B disabled, the diagram one row), Stream's
+  choices (the board's own receiver by its name and top rate, none on the
+  125-14 Z7020; the fast variant only where it exists), the 384 kHz rate
+  disabled on a 125-MHz board's own receiver, the free IPs for another
+  client (an 8-slot bitstream has IP A's eight only), the inputs' note
+  (the 125-14's 1 MΩ / LV-HV jumper also as a warning on Antennas), the
+  `fs_dbm` field (advanced, under Rate, clock and inputs; its placeholder
+  the board's), Install's words (beside the board's own receiver, not in
+  place of it), the Fast receivers tile hidden without them; a warning
+  under Board where the form does not fit it (config.c's misfit, by the
+  form) or IonoSpotter found another board. The guide: the original
+  receiver's name, size and rate by the board (one IP of 8 at most 192 kHz;
+  shared = nothing left — it says so), the bitstream's slots. The
+  S-meters (waterfall, Fast RX) are dBFS + status.json `fs_dbm`; Fast RX
+  tunes up to `rp_board.f_max`. Statistics → Red Pitaya: a tile with the
+  board, its ADC's bits and clock. Looked at in headless Chromium against
+  the simulated TRX-duo and 122.88-16 (agent `--sim-board`) and with `[rp]
+  board` naming another board than the one found.
+- **`ctl status`** adds `hw` {id, key, name, zynq, idcode, source,
+  trx_image, adc_bits, adc_hz}, `mode` p1 | monitor (+ `monitor`, why),
+  `needs_reboot` (fventuri's `/tmp/needs-reboot`), and in `fpga` the
+  bitstream's `board` and `adc_khz`; `board` stays the `hw_rev` string.
+- **A stop turns the DMA off**: SIGTERM / SIGINT on IonoSpotter's bitstream
+  writes control word 0 = 0 (slots and the ring writer off) before it
+  goes, so a reload of the PL never meets the ACP writing (BOARDS.md
+  "fventuri's reboot guard").
+
+Gate `rp-boards` (`rp_agent_test --boards`): the detection on every
+`hw_rev` and Zynq, the agent as a TRX-duo (8 slots, one instance, a stream's
+tones), a 125-14 (14 bits), `--board`, another board's bitstream, a
+125-MHz board's stock receiver and `--fpga none`. Nothing of it has run
+on a 125-14 or a TRX-duo yet.
+
 ## IonoSpotter's own bitstream (agent 0.6, `docs/FPGA.md`)
 
 Settings → Receiver → Stream calls it **IonoSpotter's own bitstream**
@@ -238,8 +342,8 @@ bands on IP A, SkimSrv on IP B), with its own copy of the state.
 ## Managing the board from the skimmer (`src/headless/rp_manage.c`)
 
 Settings (`/api/redpitaya`, managers) or `ionospotter --redpitaya
-connect|probe|status|install|uninstall [HOST]` — the system's `ssh`, no SSH
-library:
+connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
+`ssh`, no SSH library:
 
 - **Connect.** The skimmer's own ed25519 key (`<state>/rp/id_ed25519`), the
   board's host key accepted on the first connect and checked after
@@ -264,11 +368,47 @@ library:
   the decoder could no longer reach it — no FPGA °C, load or Mb/s in the
   Statistics. A password connect with the agent installed now writes the
   key to the card too, so the one password repairs such a board.
-- **Probe.** EEPROM `hw_rev`, `uname -m`, Alpine's release, `/dev/xdevcfg`,
-  Pavel's bitstream on the card, whether start.sh is ours, the agent's
-  version, the stock servers, eth0's and mvl0's addresses — and Protocol 1's
-  busy byte from each IP.
-- **Install** (STEMlab 122.88-16 on Pavel's image only): the agent to
+- **Probe.** EEPROM `hw_rev`, the Zynq's id (busybox `devmem 0xF8000530`),
+  the hostname, `trx-duo.apkovl.tar.gz`, the stock apps on the card (every
+  name any board's receiver has), `uname -m`, Alpine's release,
+  `/dev/xdevcfg`, `/tmp/needs-reboot`, whether start.sh is ours and which
+  bitstream it loads, the agent's version, the stock servers, the SHA-256 of
+  every `ionospotter_rp_*.bit` on the card, eth0's and mvl0's addresses —
+  and Protocol 1's busy byte from each IP. From these the board
+  (`sk_board_detect`, the agent's own function — rp/agent/boards.h through
+  `src/headless/rp_boards.c`): `board` {key, name, why, zynq, stock_app,
+  fpga_board, …} in `/api/redpitaya`, with the table of every board
+  (`boards`) and this build's file for the board found (`bit_file`,
+  `bit_sha`). The manager's word wins: `[rp] board` (`skim_hd_rp_set_board`)
+  or a job's `board=` / `--board` (why `config`) — unless the Zynq says the
+  other part (`zynq_conflict`: that board's bitstream would not load).
+- **Install, by the board** (docs/BOARDS.md). It refuses: a Red Pitaya
+  model IonoSpotter does not run, a board not known (name it), `[rp] board`
+  against the Zynq, a card without `/dev/xdevcfg`, **`/tmp/needs-reboot`**
+  (fventuri's guard: the manager switches the board off and on — never a
+  remote reboot), the board's own receiver where it has none (the 125-14
+  Z7020) or is not on the card, a fast variant the board has not (only the
+  122.88-16 has one), a bitstream this build does not carry. What it
+  writes:
+  - **the 122.88-16**: as below — the agent in place of Pavel's two
+    servers on his bitstream or IonoSpotter's, mvl0, both IPs; the backup
+    `start.sh.pavel`.
+  - **a 125-MHz board's own receiver** (the 125-14's Pavel
+    `sdr_receiver_hpsdr`, the TRX-duo's fventuri receiver): start.sh runs
+    that app's own start.sh (its bitstream, its server, its reboot guard),
+    then the agent with `--fpga none` — watching only, eth0, no mvl0.
+  - **IonoSpotter's bitstream for a 125-MHz board**
+    (`ionospotter_rp_125_14.bit`, `_125_14_z20.bit`, `_trx_duo.bit`):
+    loaded unless `/tmp/needs-reboot` is there or the file went missing —
+    then the board's own receiver and the agent watching; 8 slots = eth0
+    alone, no mvl0; the Z7020's 24 = both IPs. A board without a receiver
+    of its own takes IonoSpotter's bitstream by default.
+  - the backup on these boards is `start.sh.stock`; Uninstall puts back
+    whichever is there (on the Z7020 nothing of its own is waited for).
+  - every start.sh of ours stops the agent and waits for it (its `stop.sh`
+    waits up to 5 s: a SIGTERM makes it stop the DMA) before the FPGA is
+    loaded anew.
+- **Install** (the 122.88-16 in detail): the agent to
   `apps/ionospotter_rp/` (sha256 checked after the copy) with a `stop.sh`, so
   that starting one of Pavel's apps from his web page stops it like any
   other; his start.sh kept once as `start.sh.pavel`; a start.sh that loads
@@ -316,12 +456,33 @@ library:
   in state D, his two servers up, mvl0 back on 192.168.1.71 by DHCP, the
   board's load 0.5; IonoSpotter back on his server within 1 s; Install again
   (take_over) — agent 0.7 on both IPs, both clients streaming.
+- **mvl0 is made once a boot and never deleted by IonoSpotter's start.sh**
+  (0.16.1). Until then it ran the card's `apps/stop.sh`, which runs every
+  app's stop.sh — Pavel's 122.88 one ends with `ip link del mvl0` — and
+  then added mvl0 anew. On a reinstall from 0.16.0 (hra3's board,
+  2026-12-14 12:22Z) that delete oopsed the board's kernel (5.4.49-xilinx:
+  NULL pointer in `unregister_sysctl_table` ← `neigh_sysctl_unregister`,
+  process `ip`) with the network's lock held: the next `ip link add mvl0`
+  and every `ip` after it in state D, the agent never started, IP B gone,
+  the board answering ping and ssh but no discovery — a power cycle at the
+  station brought it back. Now start.sh runs each app's stop.sh without its
+  `ip link del … mvl0` line and adds mvl0 only where `ip link show mvl0`
+  finds none (at boot), keeping the one there on a reinstall, a switch of
+  bitstream or of the inputs. Gate `rp-manage` runs the generated parts in a
+  sandbox. The uninstall still deletes it (Pavel's own start.sh and stop.sh
+  do so anyway); a board whose reinstall hung like this needs a power cycle,
+  never a remote reboot (`ip` holds the lock a reboot needs).
 - **Inputs** (`sel`): live through `ctl sel`, and into start.sh's `sel=`
   when kept.
 - **Status**: `ctl status` every 10 s while the agent runs the board.
 
 The gate `rp-manage` runs all of it against a fake board (a fake ssh, the
-real agent in `--sim`).
+real agent in `--sim`): the 122.88-16 as before, then the same card as a
+TRX-duo (its receiver kept and watched, its bitstream, no fast variant,
+`/tmp/needs-reboot`, `[rp] board` against the Zynq, an unknown key), a
+125-14 (a build without its bitstream), a 125-14 Z7020 (no stock receiver,
+24 slots on both IPs) and a 250-12 (refused). Nothing of it has met a
+125-14 or a TRX-duo.
 
 ## F0 — what the stock bitstream can do beyond Protocol 1
 

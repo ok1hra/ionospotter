@@ -57,7 +57,14 @@ receivers, see below.
     file was first written from had not. `C4[5:3]` sets the number of
     receivers minus one. (The skimmer's config stays at ≤ 192 kHz until the
     engine is measured at 384 k; `docs/REDPITAYA.md` has what the board's ARM
-    carries.)
+    carries.) **The 125-MHz boards' own receiver** (the 125-14's
+    `sdr_receiver_hpsdr`, the TRX-duo's fventuri port — docs/BOARDS.md)
+    ignores code 3 and keeps its last rate, and its discovery reply is the
+    122.88 server's byte for byte: the client cannot tell. The owner, who
+    knows the board (`[rp] board`, rp_manage's probe, kept in
+    `<state>/rp/board`), sets `skim_hpsdr_client_set_rate_max` (192 kHz);
+    a start above it fails with the reason. IonoSpotter's agent (its SKRP
+    reply) has no such limit.
   - `C0=0x04`: the RX1 frequency, **in Hz, big-endian**. RX2…RX7 are
     `0x06…0x10` and RX8 is `0x24`. The server itself turns Hz into a phase
     increment against its **nominal ADC clock** (122.88 MHz on the STEMlab
@@ -84,6 +91,9 @@ carriers kept their absolute frequency across both centres
 the HPSDR family: the raw DDC feed is RF-inverted, and sdr-for-linux
 conjugates the same way before it puts IQ on TCI. `IQ_CONJ` in `hpsdr_p1.c` is
 the one place this lives, and the `hpsdr-client` gate fails if it is flipped.
+The 125-MHz boards' own receiver has the same sample path and DDS sign, so
+it should be inverted the same way — not measured yet (BOARDS.md; F9 on the
+TRX-duo with a known carrier).
 
 ## Clock correction (ppm)
 

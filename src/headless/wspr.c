@@ -623,6 +623,8 @@ static void merge(SkimHdWspr *w, Slot *s, GArray *per[3], GArray *got, gboolean 
         if (mask[m] & (1u << k)) { d->n[k]++; }
         if (mask[m] == (1u << k)) { d->only[k]++; }
       }
+      /* an antenna alone gave it (the DX cluster marks it) */
+      if (!(mask[m] & 1u)) { g_array_index(got, SkimWsprSpot, m).alone = (guint8)((mask[m] >> 1) & 3u); }
     }
     g_mutex_unlock(&w->lock);
   }

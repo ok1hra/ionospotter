@@ -6,7 +6,12 @@
  * hand, as the JS has them, then the longest alias prefix), and the label
  * of that prefix, or of its first 4, 3, 2, 1 characters; the same for the
  * part itself. The tables are parsed from the resource's JS once. A new
- * special case in dxcc_prefix_aliases.js needs its line here too.
+ * special case in dxcc_prefix_aliases.js needs its line here too. The
+ * continents are web/cont.js's LIST (Cont.of), its TA1 rule here by hand.
+ * Since 2026-12-15 (Dan) a label the call itself begins with outranks the
+ * alias's when it is not shorter, and the US territories go by their own
+ * prefix (us_territory) — map.js's locate the same; a change to that logic
+ * = a new LOCATE_REV (the spot database's continents are made again).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -17,6 +22,8 @@
 #include <string.h>
 
 #define RES "/ionospotter/web/map/"
+#define RES_CONT "/ionospotter/web/cont.js"
+#define LOCATE_REV "locate 2026-12-15"   /* in the signature: this file's own logic */
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
@@ -24,6 +31,9 @@ static GHashTable *pfx;      /* prefix → Dxcc (the first label of a prefix) */
 static GHashTable *alias;    /* alias prefix → canonical prefix             */
 static guint alias_max;      /* the longest alias prefix                    */
 static GPtrArray *order;     /* the Dxcc in the labels' order (skim_hd_dxcc_nth) */
+static GHashTable *cont;     /* DXCC prefix → its continent (cont.js's LIST) */
+static char *sig;            /* the data's SHA-256 (skim_hd_dxcc_sig)       */
+static GChecksum *sum;       /* … while it is read                          */
 
 /* Other names a DXCC goes by, for the bad-calls filter's country names. */
 static const struct { const char *prefix, *also; } ALSO[] = {
@@ -37,6 +47,7 @@ static char *res_text(const char *file) {
   if (!b) { return NULL; }
   gsize n = 0;
   const char *d = g_bytes_get_data(b, &n);
+  if (sum) { g_checksum_update(sum, (const guchar *)d, (gssize)n); }
   char *s = g_strndup(d, n);
   g_bytes_unref(b);
   return s;
@@ -110,13 +121,50 @@ static void load_aliases(void) {
   g_free(js);
 }
 
+/* cont.js: "  EU: '1A 3A …'," inside LIST = { … } */
+static void load_cont(void) {
+  char *js = res_text(RES_CONT);
+  if (!js) { return; }
+  const char *p = strstr(js, "LIST = {");
+  const char *end = p ? strstr(p, "};") : NULL;
+  if (p && end) {
+    char *sect = g_strndup(p, (gsize)(end - p));
+    GRegex *re = g_regex_new("\\b(AF|AS|EU|NA|OC|SA): '([^']*)'", 0, 0, NULL);
+    GMatchInfo *mi = NULL;
+    g_regex_match(re, sect, 0, &mi);
+    while (g_match_info_matches(mi)) {
+      char *c = g_match_info_fetch(mi, 1), *list = g_match_info_fetch(mi, 2);
+      const char *k = g_intern_string(c);
+      char **ps = g_strsplit(list, " ", -1);
+      for (char **q = ps; *q; q++) {
+        if (**q) { g_hash_table_replace(cont, g_strdup(*q), (gpointer)k); }
+      }
+      g_strfreev(ps);
+      g_free(c);
+      g_free(list);
+      g_match_info_next(mi, NULL);
+    }
+    g_match_info_free(mi);
+    g_regex_unref(re);
+    g_free(sect);
+  }
+  g_free(js);
+}
+
 static gpointer load(gpointer unused) {
   (void)unused;
   pfx = g_hash_table_new(g_str_hash, g_str_equal);
   order = g_ptr_array_new();
   alias = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  cont = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  sum = g_checksum_new(G_CHECKSUM_SHA256);
   load_labels();
   load_aliases();
+  load_cont();
+  g_checksum_update(sum, (const guchar *)LOCATE_REV, -1);
+  sig = g_hash_table_size(pfx) ? g_strdup(g_checksum_get_string(sum)) : g_strdup("");
+  g_checksum_free(sum);
+  sum = NULL;
   return NULL;
 }
 
@@ -179,6 +227,27 @@ static const Dxcc *by_prefix(const char *cand) {
   return NULL;
 }
 
+/* AH, KH, NH, WH + digit (KH7 is Hawaii, KH7K Kure); KP, NP, WP 1–5 (3 is
+ * Puerto Rico): the label, else FALSE — the alias "K" took them all */
+static gboolean us_territory(const char *s, char out[8]) {
+  if ((s[0] == 'A' || s[0] == 'K' || s[0] == 'N' || s[0] == 'W') && s[1] == 'H' && g_ascii_isdigit(s[2])) {
+    if (starts(s, "KH7K")) { g_strlcpy(out, "KH7K", 8); }
+    else if (s[2] == '7') { g_strlcpy(out, "KH6", 8); }
+    else { g_snprintf(out, 8, "KH%c", s[2]); }
+    return TRUE;
+  }
+  if ((s[0] == 'K' || s[0] == 'N' || s[0] == 'W') && s[1] == 'P' && s[2] >= '1' && s[2] <= '5') {
+    g_snprintf(out, 8, "KP%c", s[2] == '3' ? '4' : s[2]);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+/* KG4 is Guantanamo only with a 2-letter suffix (KG4AB); KG4ABC is the USA */
+static gboolean kg4_two(const char *s) {
+  return starts(s, "KG4") && g_ascii_isupper(s[3]) && g_ascii_isupper(s[4]) && !s[5];
+}
+
 static const Dxcc *locate(const char *call) {
   load_once();
   if (!g_hash_table_size(pfx)) { return NULL; }
@@ -201,10 +270,21 @@ static const Dxcc *locate(const char *call) {
   for (const char *c = base; *c; c++) {
     if (g_ascii_isupper(*c) || g_ascii_isdigit(*c) || *c == '/') { g_string_append_c(b, *c); }
   }
-  char *canon = canonical(b->str);
-  const Dxcc *d = *canon ? by_prefix(canon) : NULL;
-  if (!d && *base) { d = by_prefix(base); }
-  g_free(canon);
+  char terr[8];
+  const Dxcc *d = us_territory(b->str, terr) ? g_hash_table_lookup(pfx, terr) : NULL;
+  if (!d) {
+    /* a label the call itself begins with outranks the alias's when it is
+     * not shorter ("K", "F", "VK", "PY" … took KH6, FG, VK9N, PY0F …) */
+    char *canon = canonical(b->str);
+    const Dxcc *via = *canon ? by_prefix(canon) : NULL, *own = *b->str ? by_prefix(b->str) : NULL;
+    if (own && own != via && (!via || strlen(own->prefix) >= strlen(via->prefix)) &&
+        !(strcmp(own->prefix, "KG4") == 0 && !kg4_two(b->str))) {
+      d = own;
+    } else {
+      d = via ? via : *base ? by_prefix(base) : NULL;
+    }
+    g_free(canon);
+  }
   g_string_free(b, TRUE);
   g_strfreev(parts);
   g_free(up);
@@ -245,4 +325,17 @@ static gboolean has_caseless(const char *hay, const char *needle_upper) {
 gboolean skim_hd_dxcc_name_has(const char *call, const char *text_upper) {
   const Dxcc *d = call ? locate(call) : NULL;
   return d && (has_caseless(d->name, text_upper) || has_caseless(d->also, text_upper));
+}
+
+const char *skim_hd_dxcc_cont(const char *call) {
+  if (!call) { return ""; }
+  if (g_ascii_strncasecmp(call, "TA1", 3) == 0) { return "EU"; }    /* Thrace: cont.js's rule */
+  const Dxcc *d = locate(call);
+  const char *c = d ? g_hash_table_lookup(cont, d->prefix) : NULL;
+  return c ? c : "";
+}
+
+const char *skim_hd_dxcc_sig(void) {
+  load_once();
+  return sig;
 }

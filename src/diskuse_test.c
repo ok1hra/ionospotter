@@ -71,6 +71,11 @@ int main(void) {
   g_mkdir_with_parents(vo, 0700);
   put(vo, "pred.bin", 40 * 1024);
   put(arch, "20261209-spots.gz", 24 * 1024);
+  char *ohf = g_build_filename(state, "ohf", NULL);          /* inside the state dir, as headless_main sets it */
+  char *ohff = g_build_filename(ohf, "files", "20261209", NULL);
+  g_mkdir_with_parents(ohff, 0700);
+  put(ohf, "20261209.tsv", 4 * 1024);
+  put(ohff, "183114-OK1HRA_1-log.adi", 12 * 1024);
   put(iq, "20261209-20m-1800Z.cf32", 512 * 1024);
   put(out, "big", 1024 * 1024);
   char *ln = g_build_filename(state, "link", NULL);
@@ -79,7 +84,7 @@ int main(void) {
   char *hist = g_build_filename(state, "disk-hist.tsv", NULL);
   SkimHdDiskConfig cfg = {
     .state_dir = state, .db_dir = db, .archive_dir = arch, .record_dir = iq, .datalog_dir = iq,
-    .every_s = G_MAXUINT,             /* no thread: the gate samples itself */
+    .ohf_dir = ohf, .every_s = G_MAXUINT,             /* no thread: the gate samples itself */
   };
   SkimHdDisk *d = skim_hd_disk_new(&cfg);
   GString *o = g_string_new(NULL);
@@ -96,6 +101,7 @@ int main(void) {
   check("the archive", about(now_of(o->str, "archive"), 24 * 1024));
   check("the IQ recordings", about(now_of(o->str, "record"), 512 * 1024));
   check("[datalog] on the record dir: counted once", now_of(o->str, "datalog") == 0);
+  check("OHF's day logs and files, apart from the rest of the state dir", about(now_of(o->str, "ohf"), 16 * 1024));
   const guint64 st = now_of(o->str, "stats");
   check("the histories: stats.bin, phase-*.bin and the history file itself",
         st >= 288 * 1024 && st <= 288 * 1024 + 64 * 1024);
@@ -136,9 +142,13 @@ int main(void) {
   skim_hd_disk_free(d);
   g_file_get_contents(hist, &txt, NULL, NULL);
   char **lines = g_strsplit(txt, "\n", -1);
-  guint old = 0, recent = 0, ancient = 0;
+  guint old = 0, recent = 0, ancient = 0, n11 = 0, nl = 0;
   for (guint i = 0; lines[i]; i++) {
     if (!lines[i][0] || lines[i][0] == '#') { continue; }
+    char **ff = g_strsplit(lines[i], "\t", -1);
+    nl++;
+    if (g_strv_length(ff) == SKIM_DISK_NCAT + 3) { n11++; }
+    g_strfreev(ff);
     const gint64 t = g_ascii_strtoll(lines[i], NULL, 10);
     if (t < T - 700 * 86400) { ancient++; }
     else if (t < T - 14 * 86400) { old++; }
@@ -146,6 +156,7 @@ int main(void) {
   }
   g_strfreev(lines);
   g_free(txt);
+  check("a history of before (7 categories, no ohf) read, rewritten with 8", nl && n11 == nl && SKIM_DISK_NCAT == 8);
   check("past 2 years: gone", ancient == 0);
   check("past 14 days: one an hour (48 of 288)", old == 48);
   check("the last 14 days: every sample (6 + the new one)", recent == 7);

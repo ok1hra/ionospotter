@@ -19,7 +19,15 @@
  *     one side starts a new epoch on both, aligned again; an unmarked stream
  *     keeps Pavel's C&C, and a paired start beside it never resets it
  *
- * Usage: ionospotter-rp-agent-test PATH/TO/ionospotter-rp-host
+ *   - --boards (docs/BOARDS.md): the board table's detection (boards.h) on
+ *     every hw_rev and Zynq the boards give, and the agent as each board —
+ *     a TRX-duo's bitstream (8 slots: one P1 instance, its board, 16 bits,
+ *     125 MHz in the SKRP reply and the status, a stream's tone right), a
+ *     125-14's (14 bits), --board over what it finds, another board's
+ *     bitstream (not driven: watching only), a 125-MHz board's stock
+ *     receiver (watching only)
+ *
+ * Usage: ionospotter-rp-agent-test PATH/TO/ionospotter-rp-host [--sim|--sim-skrf|--boards]
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -37,6 +45,7 @@
 #include <unistd.h>
 
 #include "engine/hpsdr_p1.h"
+#include "../rp/agent/boards.h"
 
 static int fails;
 #define CHECK(cond, ...)                                                   \
@@ -371,6 +380,262 @@ static void check_paired(void) {
   close(rp.s);
 }
 
+/* ---- --boards ------------------------------------------------------------- */
+
+static GSubprocess *agent_start(const char *dir, const char *const *extra) {
+  char *bind = g_strdup_printf(ADDR_A ":%u," ADDR_B ":%u", port, port);
+  GPtrArray *a = g_ptr_array_new();
+  g_ptr_array_add(a, (gpointer)agent);
+  g_ptr_array_add(a, (gpointer)"serve");
+  for (int i = 0; extra[i]; i++) { g_ptr_array_add(a, (gpointer)extra[i]); }
+  g_ptr_array_add(a, (gpointer)"--bind");
+  g_ptr_array_add(a, bind);
+  g_ptr_array_add(a, (gpointer)"--ctl");
+  g_ptr_array_add(a, ctl_path);
+  g_ptr_array_add(a, NULL);
+  GError *err = NULL;
+  GSubprocess *p = g_subprocess_newv((const char *const *)a->pdata, G_SUBPROCESS_FLAGS_STDERR_SILENCE, &err);
+  if (!p) { printf("  FAIL cannot start the agent: %s\n", err->message); fails++; g_clear_error(&err); }
+  g_ptr_array_free(a, TRUE);
+  g_free(bind);
+  (void)dir;
+  g_usleep(300000);
+  return p;
+}
+
+static void agent_stop(GSubprocess *p) {
+  if (!p) { return; }
+  g_subprocess_force_exit(p);
+  g_subprocess_wait(p, NULL, NULL);
+  g_object_unref(p);
+  g_unlink(ctl_path);
+}
+
+static guint32 be32(const guint8 *b) { return (guint32)b[0] << 24 | (guint32)b[1] << 16 | (guint32)b[2] << 8 | b[3]; }
+
+static void check_detect(void) {
+  printf("boards.h, sk_board_detect:\n");
+  static const struct { int zynq; const char *rev; int hint; int id; const char *why; } t[] = {
+    { 20, "STEM_122-16SDR_v1.0", 0, SK_BOARD_122_16, "hw_rev" },
+    { 20, "STEM_122-16SDR_v1.1", 1, SK_BOARD_122_16, "hw_rev" },   /* fventuri's combined image says trx-duo */
+    { 10, "STEM_125-14_v1.1", 0, SK_BOARD_125_14, "hw_rev" },
+    { 10, "STEM_125-14_LN_BO_v1.1", 0, SK_BOARD_125_14, "hw_rev" },
+    { 10, "STEM_125-14_Pro_v2.0", 0, SK_BOARD_125_14, "hw_rev" },
+    { 20, "STEM_125-14_Z7020_LN_v1.1", 0, SK_BOARD_125_14_Z20, "hw_rev" },
+    { 20, "STEM_125-14_Z7020_Ind_v2.0", 0, SK_BOARD_125_14_Z20, "hw_rev" },
+    { 0, "STEM_125-14_v2.0", 0, SK_BOARD_125_14, "hw_rev" },
+    { 10, "", 1, SK_BOARD_TRX_DUO, "zynq" },
+    { 10, "", 2, SK_BOARD_TRX_DUO, "zynq" },
+    { 10, "STEM_125-14_v1.1", 2, SK_BOARD_TRX_DUO, "image" },    /* Dan's TRX-duo: a 125-14's EEPROM copied */
+    { 0, "STEM_125-14_v1.1", 2, SK_BOARD_TRX_DUO, "image" },     /* … and no devmem, no soc_id */
+    { 10, "STEM_125-14_v1.1", 1, SK_BOARD_125_14, "hw_rev" },    /* a hostname alone does not */
+    { 20, "STEM_125-14_Z7020_v1.0", 2, SK_BOARD_125_14_Z20, "hw_rev" },
+    { 20, "STEM_122-16SDR_v1.1", 2, SK_BOARD_122_16, "hw_rev" },
+    { 10, "", 0, SK_BOARD_TRX_DUO, "guess" },
+    { 20, "", 0, SK_BOARD_122_16, "guess" },
+    { 10, "STEM_125-14_Z7020_v1.0", 0, SK_BOARD_125_14, "conflict" },
+    { 20, "STEM_125-14_v1.0", 0, SK_BOARD_122_16, "conflict" },
+    { 20, "STEM_125-14_LL_v1.0", 0, SK_BOARD_UNKNOWN, "unsupported" },
+    { 20, "STEM_125-14_Z7020_TI_v1.3", 0, SK_BOARD_UNKNOWN, "unsupported" },
+    { 20, "STEM_125-14_Z7020_4IN_v1.0", 0, SK_BOARD_UNKNOWN, "unsupported" },
+    { 20, "STEM_250-12_v1.0", 0, SK_BOARD_UNKNOWN, "unsupported" },
+    { 0, "", 0, SK_BOARD_UNKNOWN, "guess" },
+  };
+  int bad = 0;
+  for (guint i = 0; i < G_N_ELEMENTS(t); i++) {
+    const char *why = NULL;
+    const int id = sk_board_detect(t[i].zynq, t[i].rev, t[i].hint, &why);
+    if (id != t[i].id || strcmp(why, t[i].why) != 0) {
+      printf("  FAIL zynq %d, \"%s\", trx hint %d: %s (%s), want %s (%s)\n", t[i].zynq, t[i].rev, t[i].hint,
+             sk_board(id)->key, why, sk_board(t[i].id)->key, t[i].why);
+      bad++;
+    }
+  }
+  fails += bad;
+  CHECK(bad == 0, "%u cases: every model, the TRX-duo (its 125-14 EEPROM too), a conflict, the unsupported", (guint)G_N_ELEMENTS(t));
+  CHECK(sk_zynq_of_idcode(0x03722093u) == 10 && sk_zynq_of_idcode(0x13727093u) == 20 && sk_zynq_of_idcode(0x0372c093u) == 0,
+        "PSS_IDCODE: xc7z010 → 10, xc7z020 (another revision) → 20, xc7z030 → 0");
+  int ok = 1;
+  for (int i = 1; i < SK_BOARD_N; i++) {
+    ok &= sk_boards[i].id == i && sk_board_by_key(sk_boards[i].key) == &sk_boards[i] && sk_boards[i].slots % 4 == 0;
+  }
+  CHECK(ok && sk_board_by_key("122-88") == NULL && sk_board(9)->id == SK_BOARD_UNKNOWN, "the table: ids in order, keys unique");
+}
+
+/* A plain 125-MHz stock server's discovery (BOARDS.md: the 122.88 server's
+ * reply byte for byte, no SKRP), answering once on ADDR_A. */
+static gpointer stock_answer(gpointer data) {
+  (void)data;
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port) };
+  inet_pton(AF_INET, ADDR_A, &a.sin_addr);
+  if (bind(s, (struct sockaddr *)&a, sizeof(a)) == 0) {
+    struct pollfd pf = { .fd = s, .events = POLLIN };
+    guint8 req[64], out[60] = { 0xef, 0xfe, 2, 0, 0x26, 0x32, 1, 2, 3, 25, 1, 'R', '_', 'P', 'I', 'T', 'A', 'Y', 'A', 8 };
+    struct sockaddr_in from;
+    socklen_t fl = sizeof(from);
+    if (poll(&pf, 1, 3000) == 1 && recvfrom(s, req, sizeof(req), 0, (struct sockaddr *)&from, &fl) > 0) {
+      sendto(s, out, sizeof(out), 0, (struct sockaddr *)&from, fl);
+    }
+  }
+  close(s);
+  return NULL;
+}
+
+static int run_boards(void) {
+  check_detect();
+  char *dir = g_dir_make_tmp("rp-boards-XXXXXX", NULL);
+  ctl_path = g_build_filename(dir, "ctl.sock", NULL);
+  guint8 d[60];
+  char *st;
+
+  printf("a TRX-duo on its bitstream (simulated):\n");
+  const char *trx[] = { "--sim-skrf", "--sim-board", "trx-duo", NULL };
+  GSubprocess *p = agent_start(dir, trx);
+  gboolean ok = raw_discovery(ADDR_A, TRUE, d);
+  CHECK(ok && d[0x24] == SK_BOARD_TRX_DUO && d[0x25] == 16 && be32(d + 0x26) == 125000000u && d[0x21] == 8,
+        "SKRP reply: board %u, %u bits, %u Hz, %u slots", d[0x24], d[0x25], be32(d + 0x26), d[0x21]);
+  CHECK(!raw_discovery(ADDR_B, TRUE, d), "8 slots: no Protocol 1 on the second IP");
+  st = ctl("status");
+  CHECK(strstr(st, "\"key\":\"trx-duo\"") && strstr(st, "\"source\":\"sim\"") && strstr(st, "\"mode\":\"p1\"") &&
+            strstr(st, "\"adc_hz\":125000000") && strstr(st, "\"board\":\"trx-duo\",\"adc_khz\":125000") &&
+            strstr(st, "\"slots\":8") && strstr(st, "\"version\":\"0.8\""),
+        "status: the board, its bitstream 0.8 of 8 slots at 125 MHz");
+  g_free(st);
+  {
+    SkimHpsdrInfo info;
+    ok = skim_hpsdr_discover(ADDR_A, port, 500, &info, NULL);
+    CHECK(ok && info.agent && info.agent_board == SK_BOARD_TRX_DUO && info.agent_adc_bits == 16 &&
+              info.agent_adc_hz == 125000000u && info.agent_slots == 8,
+          "the PC's discovery reads it: board %u, %u bits, %u Hz", info.agent_board, info.agent_adc_bits,
+          info.agent_adc_hz);
+  }
+  {
+    static Rx rx[2];
+    const double c[2] = { 7030000, 14030000 };
+    SkimHpsdrClient *a = skim_hpsdr_client_new(ADDR_A, port);
+    for (guint r = 0; r < 2; r++) { skim_hpsdr_client_set_rx_iq_cb(a, r, iq_cb, &rx[r]); }
+    GError *err = NULL;
+    ok = skim_hpsdr_client_start_multi(a, 192000, c, 2, 0, FALSE, &err);
+    g_clear_error(&err);
+    for (guint r = 0; r < 2; r++) { wait_frames(&rx[r], 3 * NBUF); }
+    const double t1 = tone_amp(&rx[0], 1000.0), t2 = tone_amp(&rx[1], 2000.0), m = tone_amp(&rx[0], -1000.0);
+    CHECK(ok && fabs(t1 - 0.25) < 0.03 && fabs(t2 - 0.25) < 0.03 && m < 0.01 && rx[0].rate == 192000,
+          "2 RX × 192 kHz on its slots: tones %.3f, %.3f, mirror %.4f", t1, t2, m);
+    SkimHpsdrInfo ci;
+    skim_hpsdr_client_info(a, &ci);
+    CHECK(ci.agent_board == SK_BOARD_TRX_DUO, "the client keeps the start's reply (board %u)", ci.agent_board);
+    skim_hpsdr_client_stop(a);
+    skim_hpsdr_client_free(a);
+  }
+  {
+    /* the agent's own Protocol 1 has no stock limit: 384 kHz on its slots */
+    static Rx rx1;
+    const double c1 = 7030000;
+    SkimHpsdrClient *a = skim_hpsdr_client_new(ADDR_A, port);
+    skim_hpsdr_client_set_rx_iq_cb(a, 0, iq_cb, &rx1);
+    skim_hpsdr_client_set_rate_max(a, 192000);
+    GError *err = NULL;
+    ok = skim_hpsdr_client_start_multi(a, 384000, &c1, 1, 0, FALSE, &err);
+    if (ok) { wait_frames(&rx1, NBUF); }
+    CHECK(ok && rx1.rate == 384000, "384 kHz from the agent despite the stock limit: %s",
+          ok ? "streams" : err->message);
+    g_clear_error(&err);
+    skim_hpsdr_client_stop(a);
+    skim_hpsdr_client_free(a);
+  }
+  agent_stop(p);
+
+  printf("a 125-MHz board's own server (no agent):\n");
+  {
+    GThread *t = g_thread_new("stock", stock_answer, NULL);
+    g_usleep(100 * 1000);
+    const double c1 = 7030000;
+    SkimHpsdrClient *a = skim_hpsdr_client_new(ADDR_A, port);
+    skim_hpsdr_client_set_rate_max(a, 192000);
+    GError *err = NULL;
+    ok = skim_hpsdr_client_start_multi(a, 384000, &c1, 1, 0, FALSE, &err);
+    CHECK(!ok && err && strstr(err->message, "192 kHz at most"), "384 kHz refused: %s",
+          err ? err->message : "started");
+    g_clear_error(&err);
+    skim_hpsdr_client_free(a);
+    g_thread_join(t);
+  }
+
+  printf("a 125-14 on its bitstream:\n");
+  const char *s14[] = { "--sim-skrf", "--sim-board", "125-14", NULL };
+  p = agent_start(dir, s14);
+  ok = raw_discovery(ADDR_A, TRUE, d);
+  CHECK(ok && d[0x24] == SK_BOARD_125_14 && d[0x25] == 14 && be32(d + 0x26) == 125000000u,
+        "SKRP reply: board %u, %u bits", d[0x24], d[0x25]);
+  agent_stop(p);
+
+  printf("--board over what the board says:\n");
+  const char *given[] = { "--sim-skrf", "--board", "125-14-z20", NULL };
+  p = agent_start(dir, given);
+  st = ctl("status");
+  ok = raw_discovery(ADDR_B, TRUE, d);
+  CHECK(strstr(st, "\"key\":\"125-14-z20\"") && strstr(st, "\"source\":\"given\"") && strstr(st, "\"slots\":24") &&
+            ok && d[0x24] == SK_BOARD_125_14_Z20 && d[0x25] == 14,
+        "the 125-14 Z7020 as given, its 24 slots on both IPs");
+  g_free(st);
+  agent_stop(p);
+
+  printf("another board's bitstream:\n");
+  const char *wrong[] = { "--sim-skrf", "--sim-board", "125-14-z20", "--sim-bit-board", "122-16", NULL };
+  p = agent_start(dir, wrong);
+  CHECK(!raw_discovery(ADDR_A, TRUE, d), "the 122.88-16's bitstream on a 125-14 Z7020: no Protocol 1");
+  st = ctl("status");
+  CHECK(strstr(st, "\"mode\":\"monitor\"") && strstr(st, "\"mismatch\":true") && strstr(st, "\"board\":\"122-16\"") &&
+            strstr(st, "\"inst\":[]"),
+        "status: watching only, the bitstream's board named");
+  g_free(st);
+  st = ctl("sel a 0x01");
+  CHECK(g_str_has_prefix(st, "error"), "ctl sel refused while watching");
+  g_free(st);
+  agent_stop(p);
+
+  printf("a 125-MHz board's own receiver:\n");
+  const char *stock[] = { "--sim", "--sim-board", "trx-duo", NULL };
+  p = agent_start(dir, stock);
+  CHECK(!raw_discovery(ADDR_A, TRUE, d), "the TRX-duo's stock server keeps the port: the agent does not answer");
+  st = ctl("status");
+  CHECK(strstr(st, "\"mode\":\"monitor\"") && strstr(st, "\"bitstream\":\"stock\"") && strstr(st, "\"fpga_c\"") &&
+            strstr(st, "\"key\":\"trx-duo\""),
+        "status: watching only, temperature and load still there");
+  g_free(st);
+  agent_stop(p);
+  const char *none[] = { "--sim-skrf", "--fpga", "none", NULL };
+  p = agent_start(dir, none);
+  st = ctl("status");
+  CHECK(!raw_discovery(ADDR_A, TRUE, d) && strstr(st, "\"mode\":\"monitor\""), "--fpga none: watching only");
+  g_free(st);
+  agent_stop(p);
+  /* a real board (no --sim): it looks for the board itself — 0.10's first
+   * run on the TRX-duo (2026-12-13) said "sim" and the 122.88-16 */
+  const char *none_real[] = { "--fpga", "none", NULL };
+  p = agent_start(dir, none_real);
+  st = ctl("status");
+  CHECK(st && strstr(st, "\"mode\":\"monitor\"") && !strstr(st, "\"source\":\"sim\"") &&
+            !strstr(st, "\"fpga_c\":-273"),
+        "--fpga none on a board: found, not simulated; no −273 °C");
+  if (st && strstr(st, "\"source\":\"sim\"")) { printf("     %s\n", st); }
+  g_free(st);
+  agent_stop(p);
+
+  printf("the 122.88-16 as before:\n");
+  const char *def[] = { "--sim-skrf", NULL };
+  p = agent_start(dir, def);
+  ok = raw_discovery(ADDR_A, TRUE, d);
+  CHECK(ok && d[0x24] == SK_BOARD_122_16 && d[0x25] == 16 && be32(d + 0x26) == 122880000u && d[0x21] == 24,
+        "SKRP reply: board 1, 16 bits, 122.88 MHz, 24 slots");
+  agent_stop(p);
+
+  g_rmdir(dir);
+  printf("\n%s (%d failure%s)\n", fails ? "FAIL" : "PASS", fails, fails == 1 ? "" : "s");
+  return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     fprintf(stderr, "usage: ionospotter-rp-agent-test PATH/TO/ionospotter-rp-host [--sim|--sim-skrf]\n");
@@ -378,6 +643,7 @@ int main(int argc, char **argv) {
   }
   agent = argv[1];
   port = (guint16)(20000 + getpid() % 20000);
+  if (argc > 2 && strcmp(argv[2], "--boards") == 0) { return run_boards(); }
   char *dir = g_dir_make_tmp("rp-agent-XXXXXX", NULL);
   ctl_path = g_build_filename(dir, "ctl.sock", NULL);
   char *bind = g_strdup_printf(ADDR_A ":%u," ADDR_B ":%u", port, port);

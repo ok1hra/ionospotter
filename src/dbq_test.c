@@ -7,7 +7,10 @@
  * statistics, the sizes; what it refuses — a pattern without its prefix, a
  * limit out of range, a stray character, an unknown or the manager's
  * question from the public helper, an over-long line; the manager's helper
- * answers a spot's context, the config of its time and the events. Then
+ * answers a spot's context, the config of its time and the events;
+ * unique=1 page after page = the first row of each call in the plain
+ * search's order (live rows, packed days, old live rows under packed ones).
+ * Then
  * the sandbox itself (--self-test): another file, the config's directory
  * and writing are refused (Landlock), a socket and an exec kill the
  * helper (seccomp).
@@ -43,6 +46,107 @@ static void drop(char *json, guint status, gpointer user) { (void)status; (void)
 
 static gboolean has(const char *s, const char *what) { return s && strstr(s, what) != NULL; }
 
+/* a stand-in for dxcc.h's continent: OK… Europe, DL… "North America", SP… Asia */
+static const char *cont_of(const char *call) {
+  return call[0] == 'O' ? "EU" : call[0] == 'D' ? "NA" : call[0] == 'S' ? "AS" : "";
+}
+
+/* a SEARCH answer's rows (none holds a nested array) */
+static int rows_of(const char *s) {
+  const char *r = s ? strstr(s, "\"rows\":[") : NULL;
+  if (!r) { return -1; }
+  r += 8;
+  if (*r == ']') { return 0; }
+  int n = 1;
+  for (const char *p = r; (p = strstr(p, "],[")) && p < strstr(r, "]]"); p += 3) { n++; }
+  return n;
+}
+
+/* a SEARCH answer's rows: id, t, call (a msg holds no bracket here) */
+typedef struct { gint64 id, t; char call[24]; } TRow;
+static int parse_rows(const char *s, GArray *out) {
+  const char *r = s ? strstr(s, "\"rows\":[") : NULL;
+  if (!r) { return -1; }
+  r += 8;
+  int n = 0;
+  while (*r == '[') {
+    TRow x;
+    memset(&x, 0, sizeof(x));
+    char *e;
+    x.id = g_ascii_strtoll(r + 1, &e, 10);
+    if (*e != ',') { return -1; }
+    x.t = g_ascii_strtoll(e + 1, &e, 10);
+    if (e[0] != ',' || e[1] != '"') { return -1; }
+    const char *c = e + 2, *q = strchr(c, '"');
+    if (!q || q - c >= (long)sizeof(x.call)) { return -1; }
+    memcpy(x.call, c, (size_t)(q - c));
+    g_array_append_val(out, x);
+    n++;
+    const char *next = strstr(q, "],["), *fin = strstr(q, "]]");
+    if (!next || (fin && fin < next)) { break; }
+    r = next + 2;
+  }
+  return n;
+}
+
+/* every row of a question, page after page of `limit`, in order */
+static gboolean collect(SkimHdDbq *q, const char *base, int limit, GArray *out) {
+  gint64 bt = 0, bid = 0;
+  for (int page = 0; page < 1000; page++) {
+    char *line = page ? g_strdup_printf("%s limit=%d before_t=%" G_GINT64_FORMAT " before_id=%" G_GINT64_FORMAT,
+                                        base, limit, bt, bid)
+                      : g_strdup_printf("%s limit=%d", base, limit);
+    char *a = ask(q, line);
+    g_free(line);
+    const guint n0 = out->len;
+    const int n = parse_rows(a, out);
+    const gboolean more = has(a, "\"more\":true");
+    g_free(a);
+    if (n < 0) { return FALSE; }
+    if (!more) { return TRUE; }
+    if (out->len == n0) { return FALSE; }
+    const TRow *last = &g_array_index(out, TRow, out->len - 1);
+    bt = last->t;
+    bid = last->id;
+  }
+  return FALSE;
+}
+
+/* unique=1, 7 calls a page, against the plain search's first row of each
+ * call: the same rows in the same order, and more than one page */
+static void check_unique(SkimHdDbq *q, const char *base, const char *what) {
+  GArray *all = g_array_new(FALSE, FALSE, sizeof(TRow)), *uq = g_array_new(FALSE, FALSE, sizeof(TRow));
+  GHashTable *seen = g_hash_table_new(g_str_hash, g_str_equal);
+  GArray *ref = g_array_new(FALSE, FALSE, sizeof(TRow));
+  const gboolean ok_all = collect(q, base, 200, all);
+  for (guint i = 0; i < all->len; i++) {
+    TRow *x = &g_array_index(all, TRow, i);
+    if (g_hash_table_contains(seen, x->call)) { continue; }
+    g_hash_table_add(seen, x->call);
+    g_array_append_val(ref, *x);
+  }
+  char *ub = g_strdup_printf("%s unique=1", base);
+  const gboolean ok_uq = collect(q, ub, 7, uq);
+  gboolean same = ok_all && ok_uq && ref->len == uq->len && ref->len > 7;
+  for (guint i = 0; same && i < ref->len; i++) {
+    same = g_array_index(ref, TRow, i).id == g_array_index(uq, TRow, i).id;
+    if (!same) {
+      printf("    row %u: plain %s id %" G_GINT64_FORMAT ", unique %s id %" G_GINT64_FORMAT "\n", i,
+             g_array_index(ref, TRow, i).call, g_array_index(ref, TRow, i).id,
+             g_array_index(uq, TRow, i).call, g_array_index(uq, TRow, i).id);
+    }
+  }
+  if (!same) { printf("    %s: %u rows, %u calls; unique %u\n", base, all->len, ref->len, uq->len); }
+  char *w = g_strdup_printf("unique, page after page: %s (%u calls)", what, ref->len);
+  check(w, same);
+  g_free(w);
+  g_free(ub);
+  g_hash_table_destroy(seen);
+  g_array_free(all, TRUE);
+  g_array_free(uq, TRUE);
+  g_array_free(ref, TRUE);
+}
+
 /* run the helper with --self-test: its stdout, and how it ended */
 static char *self_test(const char *exe, const char *dir, const char *role, const char *what, int *sig) {
   const char *argv[] = { exe, "--dir", dir, "--role", role, "--self-test", what, NULL };
@@ -60,6 +164,7 @@ int main(int argc, char **argv) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
 
   /* the database: 300 spots of 30 calls, CW (a context each) and FT8 */
+  skim_hd_spotdb_set_cont(cont_of, "test");
   const SkimHdSpotDbOpts o = { .analysis = TRUE, .version = "test" };
   GError *e = NULL;
   SkimHdSpotDb *db = skim_hd_spotdb_open(dir, &o, &e);
@@ -117,9 +222,47 @@ int main(int argc, char **argv) {
     a = ask(pub, "SEARCH call=*");
     check("refused: * alone", has(a, "\"ok\":false"));
     g_free(a);
+    /* an SNR range (the page's * sends no call): 10 + i % 20 dB, 12…13 = 30 of the 300 */
+    a = ask(pub, "SEARCH snr_min=12 snr_max=13 limit=200");
+    check("SEARCH an SNR range, no call: 30 spots, each 12 or 13 dB",
+          rows_of(a) == 30 && has(a, "\"more\":false") && !has(a, ",110,") && !has(a, ",140,"));
+    g_free(a);
+    a = ask(pub, "SEARCH band=40m mode=CW snr_max=10 limit=200");
+    check("SEARCH SNR at most 10 dB, band and mode: 10 CW spots", rows_of(a) == 10 && !has(a, "\"FT8\""));
+    g_free(a);
+    a = ask(pub, "SEARCH snr_min=20 snr_max=10");
+    check("refused: an SNR range upside down", has(a, "\"ok\":false"));
+    g_free(a);
+    /* a continent (calls.cont): DL2B… are "NA" here, 150 of the 300 */
+    a = ask(pub, "SEARCH cont=NA limit=200");
+    check("SEARCH a continent, no call: DL2B's 150 spots", rows_of(a) == 150 && !has(a, "OK1A") && has(a, "\"more\":false"));
+    g_free(a);
+    a = ask(pub, "SEARCH cont=EU mode=FT8 snr_min=25 limit=200");
+    check("SEARCH a continent + mode + SNR: OK1A's FT8 over 25 dB", rows_of(a) > 0 && !has(a, "DL2B") && !has(a, "\"CW\""));
+    g_free(a);
+    a = ask(pub, "SEARCH cont=EU call=DL2B* limit=200");
+    check("SEARCH a continent and a call of another: nothing", rows_of(a) == 0);
+    g_free(a);
+    a = ask(pub, "SEARCH cont=OC");
+    check("SEARCH a continent of no call: nothing", rows_of(a) == 0 && has(a, "\"ok\":true"));
+    g_free(a);
+    a = ask(pub, "SEARCH cont=XX");
+    check("refused: a continent not of the six", has(a, "\"ok\":false"));
+    g_free(a);
     a = ask(pub, "SEARCH call=O*");
     check("refused: a prefix of one character (public)", has(a, "\"ok\":false"));
     g_free(a);
+    a = ask(pub, "SEARCH call=OK1A* unique=1 limit=200");
+    check("SEARCH unique: OK1A*'s 15 calls, each once", rows_of(a) == 15 && has(a, "\"more\":false") && !has(a, "DL2B"));
+    g_free(a);
+    a = ask(pub, "SEARCH call=OK1A3 unique=1");
+    check("SEARCH unique, a whole call: its newest spot", rows_of(a) == 1 && has(a, "\"OK1A3\""));
+    g_free(a);
+    a = ask(pub, "SEARCH band=40m unique=2");
+    check("refused: unique not 0 or 1", has(a, "\"ok\":false"));
+    g_free(a);
+    check_unique(pub, "SEARCH band=40m", "a band, live rows");
+    check_unique(pub, "SEARCH call=OK1A*", "a prefix, live rows");
     a = ask(pub, "SEARCH call=OK*1");
     check("refused: * inside the call", has(a, "\"ok\":false"));
     g_free(a);
@@ -284,9 +427,11 @@ int main(int argc, char **argv) {
     const char *qs[] = {
       "SEARCH call=OK1B* limit=200", "SEARCH call=OK1B7", "SEARCH call=SP9C1 mode=FT8",
       "SEARCH band=40m mode=CW limit=200", "SEARCH call=OK1B* snr_min=10 limit=200", "SEARCH call=OK1* phased=1 limit=200",
-      "SEARCH call=OK1B* nocq=1 limit=200", "SEARCH limit=37", "CALL call=OK1B3", "CALL call=SP9C0",
+      "SEARCH call=OK1B* nocq=1 limit=200", "SEARCH limit=37", "SEARCH band=40m snr_min=0 snr_max=5 limit=200",
+      "SEARCH cont=AS limit=200", "SEARCH cont=EU mode=FT8 limit=200", "CALL call=OK1B3", "CALL call=SP9C0",
+      "SEARCH call=OK1B* unique=1 limit=200", "SEARCH unique=1 limit=25", "SEARCH band=40m unique=1 snr_min=5 limit=30",
       "COUNTS", "COUNTS band=40m mode=CW", "COUNTS mode=FT8", NULL };
-    char *before[16] = { 0 };
+    char *before[24] = { 0 };
     for (guint k = 0; qs[k]; k++) { before[k] = ask(pq, qs[k]); }
     /* a page boundary deep in the old days */
     char *pg1 = ask(pq, "SEARCH call=OK1B* limit=150");
@@ -318,6 +463,43 @@ int main(int argc, char **argv) {
     char *spot_after = ask(mq, sid);
     check("SPOT of a packed spot: the same row", strcmp(spot_before, spot_after) == 0 && has(spot_after, "\"spot\":[[5,"));
     g_free(pg1); g_free(pl); g_free(page_before); g_free(page_after); g_free(sid); g_free(spot_before); g_free(spot_after);
+    check_unique(pq, "SEARCH call=OK1B*", "a prefix across packed days");
+    check_unique(pq, "SEARCH band=40m mode=CW", "band + mode across packed days");
+    check_unique(pq, "SEARCH snr_min=20", "SNR, no call, across packed days");
+    /* live rows older than the packed days (an import after a pack): a
+     * call's newest is in a block, its live rows older */
+    for (guint i = 0; i < 60; i++) {
+      SkimHdSpot s;
+      memset(&s, 0, sizeof(s));
+      s.t = d0 * 86400 - 5000 + i;
+      g_snprintf(s.call, sizeof(s.call), "%s%u", i % 2 ? "OK1B" : "SP9C", i % 40);
+      g_strlcpy(s.mode, "CW", sizeof(s.mode));
+      s.freq_hz = 7020000 + i;
+      s.snr_db = 30;
+      s.speed = 20;
+      skim_hd_spotdb_add(pdb, &s, "40m", NULL);
+    }
+    /* and calls with old live rows only, older still: on the last pages,
+     * after every call of the blocks */
+    for (guint i = 0; i < 10; i++) {
+      SkimHdSpot s;
+      memset(&s, 0, sizeof(s));
+      s.t = d0 * 86400 - 9000 + i;
+      g_snprintf(s.call, sizeof(s.call), "OK1Z%u", i);
+      g_strlcpy(s.mode, "CW", sizeof(s.mode));
+      s.freq_hz = 7021000 + i;
+      s.snr_db = 30;
+      s.speed = 20;
+      skim_hd_spotdb_add(pdb, &s, "40m", NULL);
+    }
+    skim_hd_spotdb_flush(pdb, &e);
+    check_unique(pq, "SEARCH band=40m mode=CW", "old live rows under packed days");
+    check_unique(pq, "SEARCH snr_min=29", "old live rows first by SNR");
+    /* to the end of the packed days: each call's live rows are the old ones,
+     * its newest is in a block (taken over the live row found first) */
+    char *tq = g_strdup_printf("SEARCH band=40m mode=CW to=%" G_GINT64_FORMAT, (d0 + 4) * 86400 - 1);
+    check_unique(pq, tq, "a call's newest in a block, older live rows");
+    g_free(tq);
     skim_hd_dbq_free(pq);
     skim_hd_dbq_free(mq);
     skim_hd_spotdb_free(pdb);
