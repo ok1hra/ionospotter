@@ -441,7 +441,8 @@ Settings and Log stay closed until the password is set once, as above.
   redundancy, gears G0–G7 2.8 kHz wide and N1–N3 in four 500-Hz slots; no UTC
   cycles). Every dial of `[ohf] dials` inside a band ticked for OHF (blank =
   every calling frequency of upstream's band plan profiles — US, UK, IARU
-  regions 1–3 —, 29 dials from 1840 to 50320 kHz, 7 of them narrow only;
+  regions 1–3 —, 29 dials from 1840 to 50320 kHz, 7 of them narrow only,
+  each with its own tick in Settings → Decoders → OHF;
   `tools/ohf-dials.py` makes the list from an upstream checkout) is decoded
   all the time by `ionospotter-ohfd`, a C port of its receiver (`src/ohf/`,
   upstream v0.5.2-beta.3 915d574, the same pin as WIFILT's JavaScript,

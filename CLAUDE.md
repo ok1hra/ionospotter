@@ -1804,7 +1804,12 @@ here; what was done and why is in git.
   naming it says narrow; `tools/ohf-dials.py UPSTREAM` prints the table for
   ohf_dials.c and app.js's `OHF_DIALS`, which must stay equal;
   `SKIM_OHF_MAX_SLOTS` 48; until 2026-12-15 the four trial dials 7.088,
-  10.133n, 14.115, 28.110; `n` = narrow slots only), `narrow`; a band's `ohf`
+  10.133n, 14.115, 28.110; `n` = narrow slots only; `none` = none). Settings
+  → Decoders → OHF shows them as a table, a tick each (Dan, 2026-12-15:
+  "seznam kmitoctu a zaskrtavatko pro enable"; `ohfDialsFill`/`Compose` in
+  app.js, the hidden `ohf.dials` field): every tick on and no own dial =
+  blank (a new band plan dial comes by itself), else the ticked + "Other
+  frequencies" written out; Save's summary says which go on / off. `narrow`; a band's `ohf`
   token, matrix column, route bit `SKIM_HD_R_OHF` (telnet, archive; never
   RBN, PSK Reporter); in the default ini on every band, the DX cluster's
   OHF on at a first look (skdxc v8 once). A spot: a beacon (CQ, msg

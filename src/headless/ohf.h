@@ -47,7 +47,8 @@ typedef struct {
 extern const SkimOhfDial SKIM_OHF_DIALS[];
 /* "7.088 10.133n 14.115 28110" (MHz, or kHz over 1000; a trailing n = the
  * 500 Hz slots only) → up to max dials, the band named from the frequency ("" when
- * outside every band). NULL or blank = SKIM_OHF_DIALS. Returns the count;
+ * outside every band). NULL or blank = SKIM_OHF_DIALS, "none" = none (0).
+ * Returns the count;
  * *bad = the first word not read (NULL = none; free it). */
 guint skim_ohf_parse_dials(const char *text, SkimOhfDial *out, char (*bands)[8], guint max, char **bad);
 /* The default list as [ohf] dials would write it. */
