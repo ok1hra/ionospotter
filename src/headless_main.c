@@ -3405,6 +3405,16 @@ static char *status_public(const char *full, gboolean outside) {
 
 static gboolean fastrx_may(const Hd *h, SkimHdWebWho who);
 
+static void web_ptt(gboolean tx, gpointer user) {
+  Hd *h = user;
+  for (guint i = 0; i < h->nb; i++) {
+    for (guint k = 0; k < M_N; k++) {
+      SkimPipeline *p = h->band[i].dec[k].p;
+      if (p) { skim_pipeline_set_tx_hold(p, tx); }
+    }
+  }
+}
+
 static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char **type,
                         gpointer user) {
   (void)q; (void)st; (void)type;
@@ -7125,7 +7135,7 @@ int main(int argc, char **argv) {
       .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
-      .deepcw = web_deepcw,
+      .deepcw = web_deepcw, .ptt = web_ptt,
       .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post,
       .speedtest = web_speedtest, .speedtest_post = web_speedtest_post,
       .v4bench = web_v4bench,
