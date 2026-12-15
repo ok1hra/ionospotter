@@ -17,6 +17,7 @@
 #include "callsign.h"
 #include "dcw4_callread.h"
 #include "drtty_kws.h"
+#include "known_calls.h"
 
 #define NC     42                      /* CW v4's classes, its blank 41:     */
 #define FPS    31.25                   /* … a word's own nc / fps say (RTTY) */
@@ -125,6 +126,21 @@ typedef struct {
    * too (else a quiet band's only, `qso`), 16 a new call at its first join
    * too. CW presets 9 (EXTRACTOR.md "A call cut in two"; 0 = off) */
   int    join_pieces;
+  /* the learned decision layer (2026-12-11, Dan; tools/pileup-sim/nn/): the
+   * rules run as ever — their state is what the model was trained on — but
+   * their spots stay inside; a decision's hypothesis rows go through the
+   * GBDT (callev_gbdt_tables.h) and the first one at P ≥ learned is spotted,
+   * once a call within 150 Hz and respot s (0 = off: the rules spot);
+   * a row whose call was read fewer than learned_reads times on its track
+   * (creads) waits: the audit of 2026-12-11 found the model's busts were SCP
+   * calls spotted on their first read (E74R for E74A, NX6T for RX6MY) */
+  double learned;
+  int    learned_reads;
+  /* … and the air's dictionary (2026-12-12, Dan; known_calls.h): with
+   * skim_known_global() listened to for known_days days of the 30 before,
+   * the rows carry kn, ke1, ke2, kedge and the model trained with them
+   * decides (callev_gbdk_tables.h), else the one without */
+  double known_days;
   /* the mode: CW v4's words or DeepRTTY's */
   gboolean rtty;
   const double *pcal;                  /* the calibration's weights          */
@@ -166,7 +182,7 @@ static const double PCAL_W_RTTY[6] = {
   1.6638169370067024, 0.41311032957922056, 0.6881439010596779,
 };
 
-static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict", "v2", "gated" };
+static const char *const PRESET_NAME[SKIM_CALLEV_N_PRESETS] = { "fast", "balanced", "strict", "v2", "gated", "learned" };
 
 /* Extractor v2 (2026-12-11, Dan; docs/EXTRACTOR-V2.md): balanced + these
  * knobs — variants.txt's v2k, the candidate of the fourth locked test
@@ -213,11 +229,16 @@ const char *skim_callev_preset_name(SkimCallevPreset p) {
 /* -0.1 / .1: a call cut in two joined, a portable call's piece held
  * (join_pieces, slash_hold; 2026-12-14) — before it the bare names. A new
  * change of what a preset spots takes the next number here. */
-static const char *const PRESET_TAG[SKIM_CALLEV_N_PRESETS] = { "fast-0.1", "balanced-0.1", "strict-0.1", "v2.1", "gated" };
+static const char *const PRESET_TAG[SKIM_CALLEV_N_PRESETS] = { "fast-0.1", "balanced-0.1", "strict-0.1", "v2.1", "gated", "learned-0.1" };
 
 const char *skim_callev_preset_tag(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_TAG[p] : PRESET_TAG[SKIM_CALLEV_BALANCED];
 }
+
+/* learned's tag with a "k" while its model with the air's dictionary decides
+ * (7 days of the RBN's calls in the 30 before): the extractors' page marks
+ * the change as a version's (Dan, 2026-12-15). Moves with PRESET_TAG. */
+static const char *const LEARNED_TAG_K = "learned-0.1k";
 
 gboolean skim_callev_preset_parse(const char *s, SkimCallevPreset *out) {
   for (int i = 0; s && i < SKIM_CALLEV_N_PRESETS; i++) {
@@ -1142,6 +1163,11 @@ typedef struct {
   GHashTable *joins;                   /* join_pieces: a joined call → when first seen (double*) */
 } Track;
 
+typedef struct {                       /* a spot of the learned layer        */
+  char   call[SKIM_CALLEV_MAXCH + 1];
+  double t, hz;                        /* as its hypothesis line reads them  */
+} NnSent;
+
 struct _SkimCallev {
   Knobs  K;
   double pcal_own[6];                  /* skim_callev_set_knob's pcalN       */
@@ -1155,6 +1181,8 @@ struct _SkimCallev {
   double last_te, last_prune;
   GArray *spots;                       /* double: the band's spots' times (qso) */
   double first_te;                     /* the first word's (NAN: none yet)   */
+  GArray *nn_sent;                     /* NnSent: the learned layer's spots of late */
+  gboolean nn_known;                   /* its last spot came from the model with the air's dictionary */
   SkimGated *gated;                    /* preset "gated": the Gated Rule (WX7V/WF8Z)
                                         * decides, the rest stands idle       */
 };
@@ -1361,7 +1389,7 @@ static void spot_out(SkimCallev *x, Track *t, const char *key, const char *call,
     if (d) { g_array_remove_range(x->spots, 0, d); }
     g_array_append_val(x->spots, now);
   }
-  if (x->fn) { x->fn(&s, x->user); }
+  if (x->fn && !(x->K.learned > 0)) { x->fn(&s, x->user); }   /* learned: the model spots */
 }
 
 /* How quiet the band is: 1 at q_lo spots or fewer in the last q_win s, 0 at
@@ -1543,6 +1571,321 @@ static double role_p(const Knobs *K, const double *f) {
   double z = K->role_w[0];
   for (int i = 0; i < ROLE_NF; i++) { z += K->role_w[i + 1] * f[i]; }
   return 1.0 / (1.0 + exp(-z));
+}
+
+/* ---- the hypothesis dump (SKIM_CALLEV_HYP=FILE) ---------------------------------
+ * The learned extractor's data (tools/pileup-sim/nn/): at every decision —
+ * a call read in a closing turn, before any rule — a row for the read call
+ * and one for its group's best, every number the rules look at and more.
+ * Read-only: nothing here may touch the extractor's state (no info_of(),
+ * which creates; occ_score's memo only caches), so the spots stay
+ * byte-identical with the dump on or off. */
+static FILE *hyp_fp;
+static int hyp_on = -1;
+
+static const char *const HYP_COLS =
+  "t\ttf\tvf\tkey\tcand"
+  "\tr0\tr1\tr2\tr3\tr4\tr5\tr6\tr7\tr8\tr9\tr10\tr11\tr12\tr13"
+  "\tnown\tncal\tkreads\tkturns\thandoff\ttorn\tkspot_age\tnvoices\tncalls\tqf\tvrun\trvoice\trbest"
+  "\th_own\th_busy\th_dom\tspan"
+  "\tis_key\tis_best\tscp\tvalid\tclen\tingrp\tc0\tc1\tc2\tc3\tc4\tc5\tc6\tc7\tc8"
+  "\tgp\tgpcal\tgreads\tgbp\tgmargin\tnhyps"
+  "\tcreads\tcown\tccal\tcment\tcspot_age\tcsuper"
+  "\tpart_n\tpart_scp\tsub_n\tnear_n\tnear_m\tmorse_ns\tglue1\tglue2\tglue_k\tde_pref"
+  "\tot_own\tot_spot\tot_df"
+  "\tkn\tke1\tke2\tkedge\n";
+
+/* a column's index in a hypothesis row, -1 if none */
+static int hyp_col(const char *name) {
+  const size_t n = strlen(name);
+  int i = 0;
+  for (const char *q = HYP_COLS;; i++) {
+    const char *e = q + strcspn(q, "\t\n");
+    if ((size_t)(e - q) == n && strncmp(q, name, n) == 0) { return i; }
+    if (*e != '\t') { return -1; }
+    q = e + 1;
+  }
+}
+
+static guint cnt_within(const CallInfo *c, const GArray *a, double now, double win) {
+  return c ? count_within(a, now, win) : 0;
+}
+
+static gboolean hyp_row(GString *o, SkimCallev *x, Track *t, CallInfo *ki, const char *key, const char *cand,
+                        double now, double t_end, double qf, const Voice *runner, guint rbest, const Voice *tv) {
+  const Knobs *K = &x->K;
+  Group *g = ki->tgroup;
+  double rf[ROLE_NF];
+  role_feats(K, t, ki, key, now, t_end, qf, runner, rbest, rf);
+  guint nown = 0;
+  double omin = INFINITY, omax = -INFINITY;
+  for (guint j = 0; j < ki->own->len; j++) {
+    const double tt = g_array_index(ki->own, double, j);
+    if (now - tt <= K->caller_window) { nown++; omin = MIN(omin, tt); omax = MAX(omax, tt); }
+  }
+  const guint ncal = count_within(ki->caller, now, K->caller_window);
+  guint ncalls = 0;
+  gboolean busy = FALSE, dom = FALSE;
+  const guint kmine = count_within(ki->rtimes, now, K->dom_s);
+  GHashTableIter it;
+  gpointer hk, hv;
+  g_hash_table_iter_init(&it, t->info);
+  while (g_hash_table_iter_next(&it, &hk, &hv)) {
+    const CallInfo *o = hv;
+    ncalls += count_within(o->rtimes, now, K->caller_window) > 0;
+    if (strcmp(hk, key) == 0) { continue; }
+    busy = busy || count_within(o->caller, now, K->busy_s) > 0;
+    if (skim_callsign_dict_has(hk) && lev(hk, key) > 2 &&
+        count_within(o->rtimes, now, K->dom_s) >= MAX((double)MAX(K->dom, 1), K->dom_ratio * kmine)) { dom = TRUE; }
+  }
+  const Voice *kv = ki->voice_of >= 0 ? voice_by_id(t, ki->voice_of) : NULL;
+  const guint rvoice = kv && t_end - kv->last <= K->voice_live ? count_within(kv->runner, t_end, K->runner_window) : 0;
+  /* the candidate */
+  const CallInfo *ci = g_hash_table_lookup(t->info, cand);
+  const gboolean scp = skim_callsign_dict_has(cand), valid = skim_callsign_is_valid(cand);
+  double cf[CAL_NF] = { 0 };
+  const gboolean ingrp = call_feats(g, cand, qf, cf);
+  double gp = 0, gpc = 0;
+  if (!group_conf(K, g, cand, &gp, &gpc)) { gp = gpc = 0; }
+  const size_t L = strlen(cand);
+  int part_n = 0, part_scp = 0, sub_n = 0, near_n = 0, near_m = 0;
+  g_hash_table_iter_init(&it, t->info);
+  while (g_hash_table_iter_next(&it, &hk, &hv)) {
+    const CallInfo *o = hv;
+    if (strcmp(hk, cand) == 0 || count_within(o->rtimes, now, K->caller_window) == 0) { continue; }
+    const size_t l2 = strlen(hk);
+    if (l2 > L && strstr(hk, cand) && skim_callsign_is_valid(hk)) {
+      if (o->reads > part_n) { part_n = o->reads; part_scp = skim_callsign_dict_has(hk); }
+    }
+    if (l2 < L && l2 >= 3 && strstr(cand, hk) && skim_callsign_is_valid(hk)) { sub_n = MAX(sub_n, o->reads); }
+    if (lev(cand, hk) <= 2) { near_n = MAX(near_n, o->reads); }
+    if (morse_dist(cand, hk) <= 1) { near_m = MAX(near_m, o->reads); }
+  }
+  int morse_ns = 0;
+  if (valid && L <= 10) {
+    char nb[256][SKIM_CALLEV_MAXCH + 1];
+    const guint nn = morse_gen(cand, nb, G_N_ELEMENTS(nb));
+    for (guint q = 0; q < nn; q++) {
+      if (!skim_callsign_dict_has(nb[q])) { continue; }
+      gboolean heard = FALSE;
+      for (guint r = 0; !heard && r < x->tracks->len; r++) {
+        const CallInfo *hi = g_hash_table_lookup(((Track *)g_ptr_array_index(x->tracks, r))->info, nb[q]);
+        heard = hi && count_within(hi->rtimes, now, 900.0) > 0;
+      }
+      morse_ns += heard;
+    }
+  }
+  int glue1 = 0, glue2 = 0;
+  double glue_k = 0;
+  for (int k = 0; k < 2 && !glue1; k++) {
+    const char *tail = k ? "TEST" : "EST";
+    const size_t tl = strlen(tail);
+    if (L > tl + 2 && strcmp(cand + L - tl, tail) == 0) {
+      char stem[SKIM_CALLEV_MAXCH + 1];
+      g_strlcpy(stem, cand, MIN(sizeof stem, L - tl + 1));
+      glue1 = skim_callsign_is_valid(stem);
+    }
+  }
+  for (size_t i = 0; i + 1 < L && !glue2; i++) {
+    const gboolean dig = g_ascii_isdigit(cand[i]) != g_ascii_isdigit(cand[i + 1]);
+    for (size_t j = i + 2; dig && j + 1 < L && !glue2; j++) { glue2 = cand[j] == cand[i] && cand[j + 1] == cand[i + 1]; }
+  }
+  if (L > 3 && cand[L - 1] == 'K') {
+    char stem[SKIM_CALLEV_MAXCH + 1];
+    g_strlcpy(stem, cand, MIN(sizeof stem, L));
+    const CallInfo *si = skim_callsign_is_valid(stem) ? g_hash_table_lookup(t->info, stem) : NULL;
+    if (si && count_within(si->rtimes, now, K->caller_window) > 0) {
+      glue_k = log((1.0 + si->reads) / (1.0 + (ci ? ci->reads : 0)));
+    }
+  }
+  int ot_own = 0, ot_spot = 0;
+  double ot_df = 5000.0;
+  for (guint q = 0; q < x->tracks->len; q++) {
+    const Track *o = g_ptr_array_index(x->tracks, q);
+    if (o == t) { continue; }
+    const CallInfo *oi = g_hash_table_lookup(o->info, cand);
+    if (!oi || !count_within(oi->rtimes, now, 900.0)) { continue; }
+    ot_own += count_within(oi->own, now, K->caller_window) > 0;
+    ot_spot += oi->spotted >= 0 && now - oi->spotted < K->respot;
+    ot_df = MIN(ot_df, fabs(o->f - t->f));
+  }
+  g_string_append_printf(o, "%.3f\t%.1f\t%.1f\t%s\t%s", now, t->f, kv ? kv->f : tv->f, key, cand);
+  for (int j = 0; j < ROLE_NF; j++) { g_string_append_printf(o, "\t%.5g", rf[j]); }
+  g_string_append_printf(o, "\t%u\t%u\t%d\t%u\t%d\t%d\t%.1f\t%u\t%u\t%.4g\t%d\t%u\t%u",
+          nown, ncal, ki->reads, turns_within(ki->rtimes, now, K->caller_window), ki->handoff, ki->torn,
+          ki->spotted >= 0 ? now - ki->spotted : -1.0, t->voices->len, ncalls, qf,
+          runner && kv == runner, rvoice, rbest);
+  g_string_append_printf(o, "\t%d\t%d\t%d\t%.1f",
+          (int)nown < K->own_need || nown < K->own_ratio * ncal, busy, dom,
+          nown ? MIN(omax - omin, 600.0) : 0.0);
+  g_string_append_printf(o, "\t%d\t%d\t%d\t%d\t%zu\t%d", strcmp(cand, key) == 0, g && strcmp(cand, g->best) == 0,
+          scp, valid, L, ingrp);
+  for (int j = 0; j < CAL_NF; j++) { g_string_append_printf(o, "\t%.5g", cf[j]); }
+  g_string_append_printf(o, "\t%.5g\t%.5g\t%d\t%.5g\t%.4g\t%u", gp, gpc, g ? g->reads : 0, g ? g->p : 0.0,
+          g ? g->margin : 0.0, g ? g->hyps->len : 0);
+  g_string_append_printf(o, "\t%d\t%u\t%u\t%u\t%.1f\t%d", ci ? ci->reads : 0,
+          cnt_within(ci, ci ? ci->own : NULL, now, K->caller_window),
+          cnt_within(ci, ci ? ci->caller : NULL, now, K->caller_window),
+          cnt_within(ci, ci ? ci->ment : NULL, now, K->caller_window),
+          ci && ci->spotted >= 0 ? now - ci->spotted : -1.0, ci ? ci->superseded : 0);
+  g_string_append_printf(o, "\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.4g\t%d", part_n, part_scp, sub_n, near_n, near_m,
+          morse_ns, glue1, glue2, glue_k, strncmp(cand, "DE", 2) == 0);
+  g_string_append_printf(o, "\t%d\t%d\t%.1f", ot_own, ot_spot, ot_df);
+  /* the air's dictionary: %.9g = the float32 exactly (known.py's) */
+  double kf[SKIM_KNOWN_NF];
+  SkimKnown *kd = x->K.learned > 0 ? skim_known_global() : NULL;
+  const gboolean kok = kd && skim_known_feats(kd, cand, now, x->K.known_days, kf);
+  for (int j = 0; j < SKIM_KNOWN_NF; j++) {
+    if (kok) { g_string_append_printf(o, "\t%.9g", kf[j]); }
+    else { g_string_append(o, "\tnan"); }
+  }
+  g_string_append_c(o, '\n');
+  return kok;
+}
+
+/* the GBDT's P of one hypothesis line: its fields read back from the text
+ * (strtod → float → double, as numpy's float32 into LightGBM), its trees
+ * summed in order, the sigmoid — the Python model's P bit for bit */
+#include "callev_gbdt_tables.h"
+#include "callev_gbdk_tables.h"
+
+typedef struct {
+  int nf, nt;
+  const unsigned char *field;
+  const GbdtNode *node;
+  const double *leaf;
+  const int *n0, *l0;
+} GbdtModel;
+
+static const GbdtModel GBDT_PLAIN = { GBDT_NF, GBDT_NT, GBDT_FIELD, GBDT_NODE, GBDT_LEAF, GBDT_N0, GBDT_L0 };
+static const GbdtModel GBDT_KNOWN = { GBDK_NF, GBDK_NT, GBDK_FIELD, GBDK_NODE, GBDK_LEAF, GBDK_N0, GBDK_L0 };
+
+static int hyp_col(const char *name);
+
+static double gbdt_p(const GbdtModel *M, const char *line, double *t, double *vf, double *creads) {
+  double fld[128];
+  guint nf = 0;
+  const char *q = line;
+  while (nf < G_N_ELEMENTS(fld)) {
+    char *end = NULL;
+    fld[nf++] = g_ascii_strtod(q, &end);
+    q = strchr(end ? end : q, '\t');
+    if (!q) { break; }
+    q++;
+  }
+  *t = fld[0];
+  *vf = fld[2];
+  static int ci = -2;
+  if (ci == -2) { ci = hyp_col("creads"); }
+  *creads = ci >= 0 && (guint)ci < nf ? fld[ci] : 0.0;
+  double v[128];
+  g_assert(M->nf <= (int)G_N_ELEMENTS(v));
+  for (int i = 0; i < M->nf; i++) {
+    const double d = M->field[i] < nf ? fld[M->field[i]] : 0.0;
+    v[i] = isnan(d) ? 0.0 : (double)(float)d;          /* missing type None: NaN is 0 */
+  }
+  double raw = 0;
+  for (int k = 0; k < M->nt; k++) {
+    int leaf = 0;
+    if (M->n0[k + 1] > M->n0[k]) {
+      const GbdtNode *nd = M->node + M->n0[k];
+      int i = 0;
+      for (;;) {
+        const int c = v[nd[i].f] <= nd[i].th ? nd[i].l : nd[i].r;
+        if (c < 0) { leaf = ~c; break; }
+        i = c;
+      }
+    }
+    raw += M->leaf[M->l0[k] + leaf];
+  }
+  return 1.0 / (1.0 + exp(-raw));
+}
+
+/* the learned layer's decision: the best of its rows (the read call's,
+ * then its group's best — a later one only when strictly better), spotted
+ * at P ≥ learned unless the same call went out within 150 Hz and respot s
+ * (g0.py decide) */
+static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const cand[2], GString *const row[2],
+                      const gboolean known[2], double now, const Piece *lastp, Voice *v) {
+  double bp = -1, bt = 0, bvf = 0;
+  int bi = -1;
+  for (int r = 0; r < 2; r++) {
+    if (!cand[r]) { continue; }
+    double tt, vf, cr;
+    double p = gbdt_p(known[r] ? &GBDT_KNOWN : &GBDT_PLAIN, row[r]->str, &tt, &vf, &cr);
+    if (cr < x->K.learned_reads) { p = 0.0; }          /* real_train.py --min-reads */
+    if (p > bp) { bp = p; bi = r; bt = tt; bvf = vf; }
+  }
+  if (bi < 0 || bp < x->K.learned) { return; }
+  /* decisions come in the tracks' order, not quite the clock's (a turn
+   * closed late): the list forgets a spot an hour past the respot window */
+  guint d = 0;
+  while (d < x->nn_sent->len && bt - g_array_index(x->nn_sent, NnSent, d).t >= x->K.respot + 3600.0) { d++; }
+  if (d) { g_array_remove_range(x->nn_sent, 0, d); }
+  for (guint i = 0; i < x->nn_sent->len; i++) {
+    const NnSent *e = &g_array_index(x->nn_sent, NnSent, i);
+    if (strcmp(e->call, cand[bi]) == 0 && fabs(bvf - e->hz) <= 150.0 && bt - e->t < x->K.respot) { return; }
+  }
+  NnSent e;
+  g_strlcpy(e.call, cand[bi], sizeof e.call);
+  e.t = bt;
+  e.hz = bvf;
+  g_array_append_val(x->nn_sent, e);
+  x->nn_known = known[bi];
+  SkimCallevSpot s;
+  memset(&s, 0, sizeof s);
+  const Voice *kv = ki->voice_of >= 0 ? voice_by_id(t, ki->voice_of) : NULL;
+  const SkimCallevWord *w = lastp->w->w;
+  s.t = now;
+  s.t0 = w->t0;
+  s.t1 = w->t1;
+  s.hz = kv ? kv->f : v->f;
+  g_strlcpy(s.call, cand[bi], sizeof s.call);
+  s.snr_db = isfinite(w->wsnr) ? w->wsnr
+           : isfinite(lastp->lvl) && isfinite(w->flo) ? lastp->lvl - w->flo : 0.0;
+  s.wpm = isfinite(w->dit) && w->dit > 0 ? rint(1200.0 / w->dit) : 0.0;
+  s.p = NAN;
+  if (group_conf(&x->K, ki->tgroup, s.call, &s.p, &s.pcal)) { s.reads = (guint)ki->tgroup->reads; }
+  s.pcal = bp;                         /* the model's P that it is right */
+  if (x->fn) { x->fn(&s, x->user); }
+}
+
+const char *skim_callev_learned_tag(const SkimCallev *x) {
+  if (!x || !(x->K.learned > 0)) { return NULL; }
+  return x->nn_known ? LEARNED_TAG_K : PRESET_TAG[SKIM_CALLEV_LEARNED];
+}
+
+double skim_callev_gbdt_p(const char *line, gboolean known) {
+  double t, vf, cr;
+  return gbdt_p(known ? &GBDT_KNOWN : &GBDT_PLAIN, line, &t, &vf, &cr);
+}
+
+static void hyp_dump(SkimCallev *x, Track *t, CallInfo *ki, const char *key, double now, double t_end,
+                     double qf, const Voice *runner, guint rbest, Voice *tv, const Piece *lastp) {
+  if (hyp_on < 0) {
+    const char *p = g_getenv("SKIM_CALLEV_HYP");
+    hyp_fp = p && *p ? fopen(p, "w") : NULL;
+    hyp_on = hyp_fp != NULL;
+    if (hyp_fp) { fputs("#", hyp_fp); fputs(HYP_COLS, hyp_fp); }
+  }
+  const gboolean nn = x->K.learned > 0;
+  if (!hyp_on && !nn) { return; }
+  const Group *g = ki->tgroup;
+  const char *cand[2] = { key, g && g->best[0] && strcmp(g->best, key) != 0 ? g->best : NULL };
+  GString *row[2] = { g_string_sized_new(512), g_string_sized_new(512) };
+  gboolean known[2] = { FALSE, FALSE };
+  for (int r = 0; r < 2; r++) {
+    if (!cand[r]) { continue; }
+    known[r] = hyp_row(row[r], x, t, ki, key, cand[r], now, t_end, qf, runner, rbest, tv);
+    if (hyp_on) { fputs(row[r]->str, hyp_fp); }
+  }
+  if (nn) { nn_decide(x, t, ki, cand, row, known, now, lastp, tv); }
+  g_string_free(row[0], TRUE);
+  g_string_free(row[1], TRUE);
+}
+
+void skim_callev_hyp_close(void) {
+  if (hyp_fp) { fclose(hyp_fp); hyp_fp = NULL; }
 }
 
 /* a token one of a call's pieces may be: 1–4 letters and digits, no word of
@@ -1979,6 +2322,7 @@ static void close_turn(SkimCallev *x, Track *t) {
         break;
       }
     }
+    hyp_dump(x, t, ki, key, now, t_end, qf, runner, rbest, v, lastp);
     guint nown = 0, ncal = 0;
     double omin = INFINITY, omax = -INFINITY;
     for (guint j = 0; j < ki->own->len; j++) {
@@ -2313,6 +2657,7 @@ static SkimCallev *callev_new(Knobs K, SkimCallevSpotFn fn, gpointer user) {
   x->recent = g_ptr_array_new_with_free_func((GDestroyNotify)word_unref);
   x->spots = g_array_new(FALSE, FALSE, sizeof(double));
   x->first_te = NAN;
+  x->nn_sent = g_array_new(FALSE, FALSE, sizeof(NnSent));
   return x;
 }
 
@@ -2322,12 +2667,17 @@ SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpoint
     x->gated = skim_gated_new(fn, user);
     return x;
   }
-  if (preset != SKIM_CALLEV_V2) { return callev_new(preset_knobs(preset), fn, user); }
+  if (preset != SKIM_CALLEV_V2 && preset != SKIM_CALLEV_LEARNED) { return callev_new(preset_knobs(preset), fn, user); }
   SkimCallev *x = callev_new(preset_knobs(SKIM_CALLEV_BALANCED), fn, user);
   for (guint i = 0; i < G_N_ELEMENTS(V2_KNOBS); i++) {
     if (!skim_callev_set_knob(x, V2_KNOBS[i].name, V2_KNOBS[i].v)) {
       g_warning("callev: v2 knob %s unknown", V2_KNOBS[i].name);
     }
+  }
+  if (preset == SKIM_CALLEV_LEARNED) { /* v2.1's rules inside, their spots kept in: the GBDT decides */
+    x->K.learned = 0.97;               /* CQWW + hra3 datalog (EXTRACTOR.md "The learned decision layer") */
+    x->K.learned_reads = 2;            /* a call read once on its track waits */
+    x->K.known_days = 7;               /* a 7-day history keeps most of the dictionary's gain */
   }
   return x;
 }
@@ -2335,7 +2685,7 @@ SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpoint
 SkimCallev *skim_callev_new_rtty(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user) {
   /* v2 was measured on CW only: RTTY keeps balanced */
   return callev_new(preset_knobs_rtty(preset == SKIM_CALLEV_V2 || preset == SKIM_CALLEV_GATED
-                                         ? SKIM_CALLEV_BALANCED : preset), fn, user);
+                                         || preset == SKIM_CALLEV_LEARNED ? SKIM_CALLEV_BALANCED : preset), fn, user);
 }
 
 gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
@@ -2348,7 +2698,7 @@ gboolean skim_callev_set_knob(SkimCallev *x, const char *name, double v) {
   D(runner_window) I(own_need) I(near_min) D(near_ratio) D(persist) D(busy_s) I(dom)
   D(dom_ratio) D(dom_s) D(scp_tau) I(scp_n) D(rho) D(prior_nonscp) D(prior_nonscp_q) I(part_track) D(scp_pmin) D(scp_rival) I(glue_rules) I(torn_tail) D(prior_invalid) D(tau)
   D(cons) D(kws) D(cut_df) D(cut_dl) I(max_occ) I(near_n) I(join_short) I(turn_own) I(cq_glue) D(turn_lag) D(over_link) I(over_any) I(more_markers)
-  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(slash_hold) I(join_pieces) D(occ_inc) D(occ_zero) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n)
+  I(qso) D(q_lo) D(q_hi) D(q_win) D(tau_q) I(q_turns) I(role_lr) D(qsy_s) D(qsy_df) I(qsy_mode) I(morse_scp) I(morse_n) I(morse_near) I(slash_hold) I(join_pieces) D(occ_inc) D(occ_zero) I(cal_lr) D(cal_gate) D(cal_veto) D(role_thr) D(role_veto) D(dedup_ov) D(open_tau) D(open_part) I(open_n) D(learned) I(learned_reads) D(known_days)
 #undef D
 #undef I
   if (g_str_has_prefix(name, "cw")) {    /* cw0 the bias, cw1… P(call)'s features */
@@ -2378,6 +2728,7 @@ void skim_callev_free(SkimCallev *x) {
   g_ptr_array_unref(x->tracks);
   g_ptr_array_unref(x->recent);
   g_array_unref(x->spots);
+  g_array_unref(x->nn_sent);
   g_free(x);
 }
 

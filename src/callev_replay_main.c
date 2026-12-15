@@ -1,7 +1,11 @@
 /* ionospotter-callev-replay — the evidence extractor (callev.c) over a word dump.
  *
- *   ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated] [--rtty] [--scp FILE] [--patterns patt3ch.lst] [--p] [--knob NAME=V]... DIR
+ *   ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated|learned] [--rtty] [--scp FILE] [--patterns patt3ch.lst]
+ *                             [--known DIR] [--p] [--knob NAME=V]... DIR
  *
+ * --known DIR: the air's dictionary for the learned preset — the RBN's calls of
+ * the days before, IonoSpotter's day files (YYYYMMDD.tsv, known_calls.h;
+ * tools/pileup-sim/nn/known.py export makes them from the RBN's archives).
  * --rtty: DeepRTTY's words (SKIM_DRTTY_WTAP's dump) in the extractor's RTTY
  * mode (skim_callev_new_rtty); a dump whose words say "nc":33 is taken so
  * anyway.
@@ -27,6 +31,7 @@
 #include "engine/callev.h"
 #include "engine/gated.h"
 #include "engine/callsign.h"
+#include "engine/known_calls.h"
 
 typedef struct {
   double te, hz;
@@ -73,13 +78,14 @@ static void on_spot(const SkimCallevSpot *s, gpointer user) {
 }
 
 int main(int argc, char **argv) {
-  const char *preset_s = "balanced", *scp = NULL, *patt = NULL;
+  const char *preset_s = "balanced", *scp = NULL, *patt = NULL, *known = NULL;
   gboolean proto = FALSE, rtty = FALSE;
   const char *dir = NULL;
   GPtrArray *knobs = g_ptr_array_new();
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--preset") == 0 && i + 1 < argc) { preset_s = argv[++i]; }
     else if (strcmp(argv[i], "--scp") == 0 && i + 1 < argc) { scp = argv[++i]; }
+    else if (strcmp(argv[i], "--known") == 0 && i + 1 < argc) { known = argv[++i]; }
     else if (strcmp(argv[i], "--patterns") == 0 && i + 1 < argc) { patt = argv[++i]; }
     else if (strcmp(argv[i], "--proto-dedup") == 0) { proto = TRUE; }
     else if (strcmp(argv[i], "--rtty") == 0) { rtty = TRUE; }
@@ -87,13 +93,13 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--knob") == 0 && i + 1 < argc) { g_ptr_array_add(knobs, argv[++i]); }
     else if (argv[i][0] != '-' && !dir) { dir = argv[i]; }
     else {
-      g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated] [--rtty] [--scp FILE] [--patterns patt3ch.lst] [--proto-dedup] [--p] [--knob NAME=V]... DIR\n");
+      g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated|learned] [--rtty] [--scp FILE] [--patterns patt3ch.lst] [--known DIR] [--proto-dedup] [--p] [--knob NAME=V]... DIR\n");
       return 2;
     }
   }
   SkimCallevPreset preset;
   if (!dir || !skim_callev_preset_parse(preset_s, &preset)) {
-    g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated] [--rtty] [--scp FILE] [--patterns patt3ch.lst] [--proto-dedup] [--p] [--knob NAME=V]... DIR\n");
+    g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated|learned] [--rtty] [--scp FILE] [--patterns patt3ch.lst] [--known DIR] [--proto-dedup] [--p] [--knob NAME=V]... DIR\n");
     return 2;
   }
   char *scp_def = g_build_filename(g_get_user_config_dir(), "ionospotter", "master.scp", NULL);
@@ -106,6 +112,15 @@ int main(int argc, char **argv) {
   if (patt && !skim_gated_load_patterns(patt, &err)) {   /* the Gated Rule's patt3ch.lst */
     g_printerr("%s\n", err->message);
     return 2;
+  }
+  SkimKnown *kd = NULL;
+  if (known) {
+    kd = skim_known_new(30);
+    if (!skim_known_load_dir(kd, known)) {
+      g_printerr("ionospotter-callev-replay: %s: no day files (YYYYMMDD.tsv)\n", known);
+      return 2;
+    }
+    skim_known_set_global(kd);
   }
 
   /* the map: which words the extractor ate, when, from which slot */
@@ -210,6 +225,8 @@ int main(int argc, char **argv) {
   }
   skim_callev_flush(x);
   skim_callev_free(x);
+  skim_callev_hyp_close();
+  skim_known_free(kd);
   g_free(batch);
   g_array_unref(keep);
   return 0;

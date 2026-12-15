@@ -62,7 +62,7 @@ static const struct { const char *name; SkimSwitchKind kind; } KNOWN[] = {
   { "SKIM_DRTTY_DEBUG", D }, { "SKIM_DRTTY_ACQ", B }, { "SKIM_DRTTY_REL", B }, { "SKIM_DRTTY_REL_S", B },
   { "SKIM_DRTTY_ISA", S },
   /* the evidence extractor (callev.c) */
-  { "SKIM_EXTRACT", B }, { "SKIM_EXTRACT_RTTY", B }, { "SKIM_EXTRACT_SHADOW", B }, { "SKIM_EXTRACT_SHADOW2", B }, { "SKIM_GATED_DUMP", D }, { "SKIM_EXTCMP_RBN", D }, { "SKIM_PATT3CH_URL", D }, { "SKIM_EXTRACT_RTTY_SHADOW", B }, { "SKIM_CALLEV_TRACE", D }, { "SKIM_CALLEV_WHY", D }, { "SKIM_CALLEV_GROUPS", D }, { "SKIM_CALLEV_FEAT", D }, { "SKIM_CALLEV_CFEAT", D }, { "SKIM_CALLEV_OCC", D }, { "SKIM_CALLEV_DUP", D }, { "SKIM_DISK_FIRST_S", D }, { "SKIM_WF_AUDIO_SLOW_US", D },
+  { "SKIM_EXTRACT", B }, { "SKIM_EXTRACT_RTTY", B }, { "SKIM_EXTRACT_SHADOW", B }, { "SKIM_EXTRACT_SHADOW2", B }, { "SKIM_GATED_DUMP", D }, { "SKIM_EXTCMP_RBN", D }, { "SKIM_PATT3CH_URL", D }, { "SKIM_EXTRACT_RTTY_SHADOW", B }, { "SKIM_CALLEV_TRACE", D }, { "SKIM_CALLEV_WHY", D }, { "SKIM_CALLEV_GROUPS", D }, { "SKIM_CALLEV_FEAT", D }, { "SKIM_CALLEV_CFEAT", D }, { "SKIM_CALLEV_OCC", D }, { "SKIM_CALLEV_DUP", D }, { "SKIM_CALLEV_HYP", D }, { "SKIM_DISK_FIRST_S", D }, { "SKIM_WF_AUDIO_SLOW_US", D },
   { "SKIM_DRTTY_WTAP", D },
   /* RTTY, channels, the tone splitter */
   { "SKIM_TONE_FOCUS", B }, { "SKIM_TONE_SPLIT", B }, { "SKIM_TS_RATIO", B },
@@ -85,6 +85,7 @@ static const struct { const char *name; SkimSwitchKind kind; } KNOWN[] = {
   /* MASTER.SCP; the supervisor */
   { "SKIM_SCP_URL", S }, { "SKIM_DEEPCW_URL", S }, { "SKIM_HPSDR_DISCOVER", S },
   { "SKIM_PPM_RBN_HOST", S },             /* a stand-in RBN telnet for the ppm measurement */
+  { "SKIM_RBN_CALLS_HOST", S },           /* a stand-in RBN telnet for the learned extractor's dictionary */
   { "SKIM_NDT7_LOCATE", S },              /* a stand-in for M-Lab's ndt7 locate API (the speedtest gate) */
   { "SKIM_CPU_SYSFS", S },                /* cpu_ctl.c: a stand-in /sys/devices/system/cpu */
   { "SKIM_VOACAP_DELAY_S", S },          /* voacap.c: the first prediction after N s (60) */

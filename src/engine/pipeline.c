@@ -1048,6 +1048,7 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
       if (g_ascii_strcasecmp(e, "current") == 0) { on = FALSE; }
       else if (skim_callev_preset_parse(e, &pre)) { on = TRUE; }
     }
+    if (pre == SKIM_CALLEV_LEARNED) { pre = SKIM_CALLEV_BALANCED; }   /* the GBDT is CW's */
     if (on) {
       p->ev = skim_callev_new_rtty(pre, ev_spot, p);
       p->ev_name = skim_callev_preset_name(pre);
@@ -2422,6 +2423,8 @@ static void ev2_spot(const SkimCallevSpot *s, gpointer user) {
   const ShadowRef *ref = user;
   SkimPipeline *p = ref->p;
   const int k = ref->k;
+  const char *lt = skim_callev_learned_tag(p->ev2[k]);   /* learned: "k" with the dictionary */
+  if (lt) { p->ev2_name[k] = lt; }
   if (s->caller) { return; }
   if (p->cfg.call_pass && !p->cfg.call_pass(s->call, p->cfg.call_pass_user)) { return; }
   const gboolean main_seen = shadow_note(p, k, s);
@@ -2457,6 +2460,8 @@ static void ev2_spot(const SkimCallevSpot *s, gpointer user) {
  * the call and its role already (callev.h). */
 static void ev_spot(const SkimCallevSpot *s, gpointer user) {
   SkimPipeline *p = user;
+  const char *lt = skim_callev_learned_tag(p->ev);        /* learned: "k" with the dictionary */
+  if (lt) { p->ev_name = lt; }
   const gboolean trace = g_getenv("SKIM_CALLEV_TRACE") != NULL;
   if (trace || p->evtrace) {   /* ionospotter-callev-replay's line, to compare */
     char t[G_ASCII_DTOSTR_BUF_SIZE], hz[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE];
