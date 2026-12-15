@@ -54,12 +54,9 @@
  *            falls behind): the threads a band's channels are spread over
  *            (SkimPipelineConfig.threads),
  *            v4_guard (default true): the governor's v4 load guard,
- *            extractor = fast|balanced|strict|learned|current (default balanced): who
+ *            extractor = fast|balanced|strict|v2|gated|learned|current (default balanced): who
  *            decides a CW v4 band's spots — the evidence extractor with that
  *            preset (callev.h), or current = the text extractor (callsign.c),
- *            rbn_calls (default true): with extractor = learned and [feed]
- *            call, the RBN's telnet feed is read for the calls it spotted on
- *            CW a day, the learned extractor's dictionary (rbn_calls.h),
  *            suppress_cw_on_rtty (default false: rtty_pairs.h),
  *            rtty_adaptive (default false), rtty_adaptive_spots (100),
  *            rtty_adaptive_minutes (2): the RTTY decoders on at each full
@@ -347,8 +344,6 @@ typedef struct {
   guint            v4_workers;        /* CW v4's inference threads (0 auto)  */
   guint            engine_threads;    /* a band's channels' threads (0 auto) */
   gboolean         v4_guard;          /* pause v4 bands when it is late      */
-  gboolean         rbn_calls;         /* [decode] rbn_calls: the learned
-                                       * extractor's dictionary from the RBN */
   gboolean         ev;                /* [decode] extractor: v4's evidence   */
   SkimCallevPreset ev_preset;         /* extractor and its preset (callev.h) */
   gboolean         rtty_ev;           /* [decode] rtty_extractor: DeepRTTY's  */

@@ -135,10 +135,6 @@ typedef struct _SkimCallev SkimCallev;
 /* One a band (a pipeline). MASTER.SCP is the engine's dictionary
  * (skim_callsign_dict_*). */
 SkimCallev *skim_callev_new(SkimCallevPreset preset, SkimCallevSpotFn fn, gpointer user);
-/* learned's name for its spots: "learned-0.1", "learned-0.1k" while the
- * model with the air's dictionary decides (its last spot's); NULL for
- * another preset (skim_callev_preset_tag is its name) */
-const char *skim_callev_learned_tag(const SkimCallev *x);
 /* The same for DeepRTTY's words (33 classes in ITA2 code space, the calls
  * scored by drtty_kws.c, a lost shift's other reading among the
  * hypotheses) with RTTY's own presets and calibration (docs/EXTRACTOR.md,
@@ -150,9 +146,8 @@ void        skim_callev_free(SkimCallev *x);
  * such knob. */
 gboolean    skim_callev_set_knob(SkimCallev *x, const char *name, double v);
 /* The learned layer's P of one hypothesis line (SKIM_CALLEV_HYP's format,
- * without its newline or with it) — for the gate; known = the model with the
- * air's dictionary (the line's kn … kedge, known_calls.h). */
-double      skim_callev_gbdt_p(const char *line, gboolean known);
+ * without its newline or with it) — for the gate */
+double      skim_callev_gbdt_p(const char *line);
 
 /* Also the callers (SkimCallevSpot.caller), each call once a respot window:
  * one MASTER.SCP knows or read twice. Off by default — the owners' spots
