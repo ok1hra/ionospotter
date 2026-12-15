@@ -86,8 +86,8 @@ static void shape_unit_rms(OhfArena *a, OhfCx stream, bool narrow, OhfTxBurst *o
   out->duration_sec = n / OHF_FS_BB;
 }
 
-bool ohf_tx_burst(const uint8_t *payload, size_t n, const char *gearId, const char *callsign,
-                  unsigned seq, int rv, OhfTxBurst *out) {
+static bool tx_burst(const uint8_t *payload, size_t n, const char *gearId, const char *callsign,
+                     unsigned seq, int rv, size_t claimLen, OhfTxBurst *out) {
   memset(out, 0, sizeof *out);
   int gi = ohf_gear_index(gearId ? gearId : "G4");
   if (gi < 0 || rv < 0 || rv > 3) return false;
@@ -97,7 +97,7 @@ bool ohf_tx_burst(const uint8_t *payload, size_t n, const char *gearId, const ch
   OhfCx pay; int nBlocks, nCw;
   if (!payload_symbols(a, payload, n, gear, rv, &pay, &nBlocks, &nCw)) { ohf_arena_free(a); return false; }
   OhfHdr h = { 0 };
-  h.gearIdx = gi; h.narrow = gear->narrow; h.nPayloadBlocks = nBlocks; h.payloadLen = (unsigned)n;
+  h.gearIdx = gi; h.narrow = gear->narrow; h.nPayloadBlocks = nBlocks; h.payloadLen = (unsigned)claimLen;
   snprintf(h.callsign, sizeof h.callsign, "%s", callsign ? callsign : "NOCALL");
   h.seqNum = seq & 0xFFFF; h.rv = rv;
   if (!ohf_pack_header(&h, out->header)) { ohf_arena_free(a); return false; }
@@ -110,6 +110,16 @@ bool ohf_tx_burst(const uint8_t *payload, size_t n, const char *gearId, const ch
   out->n_payload_blocks = nBlocks; out->n_cw = nCw;
   ohf_arena_free(a);
   return true;
+}
+
+bool ohf_tx_burst(const uint8_t *payload, size_t n, const char *gearId, const char *callsign,
+                  unsigned seq, int rv, OhfTxBurst *out) {
+  return tx_burst(payload, n, gearId, callsign, seq, rv, n, out);
+}
+
+bool ohf_tx_burst_claim(const uint8_t *payload, size_t n, const char *gearId, const char *callsign,
+                        unsigned seq, int rv, size_t claim_len, OhfTxBurst *out) {
+  return claim_len <= 0xFFFF && tx_burst(payload, n, gearId, callsign, seq, rv, claim_len, out);
 }
 
 bool ohf_tx_beacon(bool narrow, const char *callsign, const char *grid, int pwr_dbm,

@@ -1168,7 +1168,7 @@ test('ohf-product', executable('ionospotter-ohf-product-test',
   ['src/ohf_product_test.c', 'src/headless/ohf.c', 'src/headless/ohf_dials.c', 'src/headless/digi_rx.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps + [ohf_dep, zlib_dep], link_with : engine_lib),
-  args : [ionospotter_ohfd], timeout : 180)
+  args : [ionospotter_ohfd, meson.project_source_root() / 'web/app.js'], timeout : 180)
 # gate ohf-js: the browser's receiver (WIFILT's JS, web/ohf/) on the C gate's stream — the same bursts
 if node_prog.found()
   test('ohf-js', node_prog,

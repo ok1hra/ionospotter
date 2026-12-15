@@ -1776,16 +1776,35 @@ here; what was done and why is in git.
   verzi do core, wifilt portovanou do js do prohlížeče … v DX clusteru jen
   velikost … zprávy ukládat na disk (ne do tmp)"; then "po prvním přihlášení
   defaultně aktivovaný/viditelný mód"): NT7S's open-hf-2800 (MIT, pin
-  5ae4fb7 = WIFILT dee586d's) receive path ported to C in `src/ohf/`
+  915d574 v0.5.2-beta.3 = WIFILT 1b34d67's; 5ae4fb7 / dee586d until
+  2026-12-15) receive path ported to C in `src/ohf/`
   (ohf_core/ohf_demod/ohf_rx, ohf_tx only for the gates; `-O3
-  -ffp-contract=off`; gate `ohf`: upstream's vectors and WIFILT's captures,
+  -ffp-contract=off`; gate `ohf`: upstream's vectors, its RX fixtures
+  (`tests/ohf/rx/`, v0.5's Rust golden_parity) and WIFILT's captures,
   `ohf-js`: the browser's `web/ohf/` on the same stream, burst for burst).
+  Upstream v0.5 is Rust (its Python is the reference no more); the wire
+  is unchanged; its receiver fixes are in the C (2026-12-15, Dan: "co je v
+  novem vydani OHF … aktualizovany seznam kmitoctu"): a header whose
+  block count does not add up refused (`header_is_consistent` — the C read
+  past its LLRs before), a CW carrier in the wide channel notched
+  (`suppress_narrowband_qrm`, ≤ 2 notches, the raw burst tried too:
+  `OhfDecodeResult.notches`), the coherence over the active taps debiased,
+  each HARQ candidate on its own entry copy (`ohf_harq_entry_clone`).
   `ionospotter-ohfd` (src/ohfd_main.c + `src/headless/ohf_l2.c`: L2 Wire v2,
   CBOR, zlib/zstd, files put together from overheard DATA bursts, SHA-256
-  checked; gate `ohf-l2`) — one kept-running helper a dial on digi_rx's
+  checked; v0.5's QSY_REQ/QSY_ACK, streams BULLETIN 13 / RELAY 14 — a
+  relay's text "from ORIG: …", a bulletin's header "BULLETIN title — N B
+  in K blocks, by ORIG" (`ohf_l2_dgram_text`), its blocks not put
+  together —, 16 KiB unpacked a subframe at most (`OHF_L2_MAX_DECOMP`);
+  gate `ohf-l2`) — one kept-running helper a dial on digi_rx's
   12 kHz stream, lines B/F/T/X/S (ohfd_main.c's head), as JTTY
-  (`src/headless/ohf.c`). Dials `[ohf] dials` (blank = 7.088, 10.133n,
-  14.115, 28.110 MHz; `n` = narrow slots only), `narrow`; a band's `ohf`
+  (`src/headless/ohf.c`). Dials `[ohf] dials` (blank = every calling
+  frequency of upstream's band plan profiles — us-fcc, uk-rsgb, iaru-r1/r2/
+  r3, unrestricted —, 29 dials 1.840–50.320 MHz, `n` where every profile
+  naming it says narrow; `tools/ohf-dials.py UPSTREAM` prints the table for
+  ohf_dials.c and app.js's `OHF_DIALS`, which must stay equal;
+  `SKIM_OHF_MAX_SLOTS` 48; until 2026-12-15 the four trial dials 7.088,
+  10.133n, 14.115, 28.110; `n` = narrow slots only), `narrow`; a band's `ohf`
   token, matrix column, route bit `SKIM_HD_R_OHF` (telnet, archive; never
   RBN, PSK Reporter); in the default ini on every band, the DX cluster's
   OHF on at a first look (skdxc v8 once). A spot: a beacon (CQ, msg

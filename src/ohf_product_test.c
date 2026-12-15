@@ -15,7 +15,7 @@
  * two only B heard: one spot each, "alone" where the combination did not
  * have it, the file put together from both antennas, the counts right.
  *
- *   ionospotter-ohf-product-test <ionospotter-ohfd>
+ *   ionospotter-ohf-product-test <ionospotter-ohfd> [web/app.js]
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -161,18 +161,68 @@ int main(int argc, char **argv) {
   spots = g_string_new(NULL);
 
   /* the dials */
-  SkimOhfDial d[8];
-  char bands[8][8];
+  SkimOhfDial d[SKIM_OHF_MAX_SLOTS];
+  char bands[SKIM_OHF_MAX_SLOTS][8];
   char *bad = NULL;
-  guint nd = skim_ohf_parse_dials("", d, bands, 8, &bad);
-  check("dials: blank = the four trial frequencies, 30 m narrow", nd == 4 && d[0].dial_hz == 7088000 &&
-        d[1].dial_hz == 10133000 && d[1].narrow && !d[2].narrow && strcmp(bands[3], "10m") == 0);
-  nd = skim_ohf_parse_dials("14.115, 7088n 3580000", d, bands, 8, &bad);
+  guint nd = skim_ohf_parse_dials("", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
+  gboolean bands_ok = nd > 0;
+  for (guint i = 0; i < nd; i++) {
+    SkimOhfDial r[1];
+    char rb[1][8];
+    char mhz[24];
+    g_snprintf(mhz, sizeof mhz, "%.4f", d[i].dial_hz / 1e6);
+    if (skim_ohf_parse_dials(mhz, r, rb, 1, NULL) != 1 || strcmp(rb[0], bands[i]) != 0 || r[0].dial_hz != d[i].dial_hz ||
+        (i && d[i].dial_hz <= d[i - 1].dial_hz)) { bands_ok = FALSE; }
+  }
+  check("dials: blank = the band plans' 29 calling frequencies, 160 to 6 m, each in its band, rising",
+        nd == 29 && d[0].dial_hz == 1840000 && strcmp(bands[0], "160m") == 0 && d[nd - 1].dial_hz == 50320000 &&
+        strcmp(bands[nd - 1], "6m") == 0 && bands_ok);
+  guint nn = 0;
+  for (guint i = 0; i < nd; i++) {
+    nn += d[i].narrow;
+    if (d[i].dial_hz == 10133000 && !d[i].narrow) { nn = 99; }
+    if ((d[i].dial_hz == 7088000 || d[i].dial_hz == 14115000 || d[i].dial_hz == 28110000) && d[i].narrow) { nn = 99; }
+  }
+  check("dials: 30 m and the R1 narrow callers 500 Hz only, 7.088 / 14.115 / 28.110 whole", nn == 7);
+  /* the page's list (web/app.js OHF_DIALS: the waterfall's idle dials, the matrix) = this one */
+  if (argc > 2) {
+    gchar *js = NULL;
+    GString *want = g_string_new(NULL), *got = g_string_new(NULL);
+    for (guint i = 0; i < nd; i++) { g_string_append_printf(want, "%s %.0f%s;", bands[i], d[i].dial_hz, d[i].narrow ? "n" : ""); }
+    const char *at = g_file_get_contents(argv[2], &js, NULL, NULL) ? strstr(js, "const OHF_DIALS = [") : NULL;
+    const char *end = at ? strstr(at, "]];") : NULL;
+    GRegex *re = g_regex_new("\\['([0-9]+m)', ([0-9]+)(, true)?\\]", 0, 0, NULL);
+    GMatchInfo *mi = NULL;
+    if (at && end) {
+      char *list = g_strndup(at, (gsize)(end - at + 2));
+      g_regex_match(re, list, 0, &mi);
+      while (g_match_info_matches(mi)) {
+        char *b = g_match_info_fetch(mi, 1), *hz = g_match_info_fetch(mi, 2), *n = g_match_info_fetch(mi, 3);
+        g_string_append_printf(got, "%s %s%s;", b, hz, n && *n ? "n" : "");
+        g_free(b); g_free(hz); g_free(n);
+        g_match_info_next(mi, NULL);
+      }
+      g_match_info_free(mi);
+      g_free(list);
+    }
+    check("dials: web/app.js's OHF_DIALS the same list", strcmp(want->str, got->str) == 0);
+    if (strcmp(want->str, got->str)) { g_print("    C:  %s\n    JS: %s\n", want->str, got->str); }
+    g_regex_unref(re);
+    g_string_free(want, TRUE);
+    g_string_free(got, TRUE);
+    g_free(js);
+  }
+  char *def = skim_ohf_default_dials();
+  check("dials: the default as [ohf] dials writes it — 60 m's half kHz kept",
+        def && g_str_has_prefix(def, "1.840 1.842 3.581") && strstr(def, " 5.3305 ") && strstr(def, " 10.133n ") &&
+        g_str_has_suffix(def, " 50.320"));
+  g_free(def);
+  nd = skim_ohf_parse_dials("14.115, 7088n 3580000", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
   check("dials: MHz, kHz with n, Hz; their bands", nd == 3 && d[0].dial_hz == 14115000 && d[1].narrow &&
         d[1].dial_hz == 7088000 && d[2].dial_hz == 3580000 && strcmp(bands[2], "80m") == 0);
   g_free(bad);
   bad = NULL;
-  skim_ohf_parse_dials("14.115 x7", d, bands, 8, &bad);
+  skim_ohf_parse_dials("14.115 x7", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
   check("dials: a word that is no frequency named (the config refuses it)", bad && strcmp(bad, "x7") == 0);
   g_free(bad);
   check("a dial inside 45 % of 96 kHz from the centre, not inside 48 kHz",
