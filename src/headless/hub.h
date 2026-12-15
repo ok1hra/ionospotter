@@ -34,9 +34,11 @@
  * included, f64 centre Hz), then frames × (I, Q) as 24-bit little-endian
  * integers: the Red Pitaya's own samples, lossless (a float block that came
  * off the wire is n / 2^23 exactly).
- * The worker sends lines: "SPOT <call> <mode> <Hz> <snr dB> <speed>",
+ * The worker sends lines: "SPOTX {…}" (a spot whole: its kind — cq, nocq —,
+ * its message, the extractor's context; an older worker's "SPOT <call>
+ * <mode> <Hz> <snr dB> <speed>" is read too),
  * "STAT <band> <cw|rtty> <decoders> <active> <stations> <spots>" and
- * "STATUS <its /status.json>".
+ * "STATUS <its /status.json>"; any other line goes to the line callback.
  *
  * A worker that cannot keep up loses blocks, never the radio: each link has
  * a queue of WORKER_QUEUE_S seconds; what does not fit is dropped and
@@ -102,6 +104,12 @@ char *skim_hd_hub_json(SkimHdHub *h);
 /* The active decoders a worker last reported for hub band `band`, mode 0 =
  * CW, 1 = RTTY; -1 when none did. */
 int skim_hd_hub_band_active(SkimHdHub *h, guint band, guint mode);
+
+/* Every other line a worker sends (its link's thread): "SPOTX {…}" and
+ * whatever a later worker adds — the owner reads what it knows. Set once,
+ * before a worker connects. */
+typedef void (*SkimHdHubLine)(const char *worker, const char *line, gpointer user);
+void skim_hd_hub_set_line_cb(SkimHdHub *h, SkimHdHubLine cb, gpointer user);
 
 /* Workers connected with nothing assigned (newly allocated names). */
 char **skim_hd_hub_idle_workers(SkimHdHub *h);

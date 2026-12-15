@@ -59,6 +59,8 @@ struct _SkimHdHub {
   SkimHdHubAssign  assign;
   SkimHdHubSpot    spot;
   gpointer         user;
+  SkimHdHubLine    line_cb;          /* every other line (set before a link) */
+  gpointer         line_user;
   GMutex           lock;             /* links                                */
   GPtrArray       *links;            /* Link*                                */
   volatile gint    stopping;
@@ -126,6 +128,13 @@ static void link_line(Link *l, const char *line, char **names) {
     g_free(l->status_json);
     l->status_json = g_strdup(line + 7);
     g_mutex_unlock(&l->lock);
+  } else {
+    if (g_str_has_prefix(line, "SPOTX ")) {
+      g_mutex_lock(&l->lock);
+      l->spots++;
+      g_mutex_unlock(&l->lock);
+    }
+    if (h->line_cb) { h->line_cb(l->name, line, h->line_user); }
   }
 }
 
@@ -481,6 +490,11 @@ void skim_hd_hub_free(SkimHdHub *h) {
 }
 
 guint16 skim_hd_hub_port(const SkimHdHub *h) { return h->port; }
+
+void skim_hd_hub_set_line_cb(SkimHdHub *h, SkimHdHubLine cb, gpointer user) {
+  h->line_cb = cb;
+  h->line_user = user;
+}
 
 char *skim_hd_hub_json(SkimHdHub *h) {
   GString *o = g_string_new(NULL);
