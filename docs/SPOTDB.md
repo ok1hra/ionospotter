@@ -39,11 +39,24 @@ spots(id INTEGER PRIMARY KEY, t unix s, call_id, freq Hz, band_id, mode_id,
       snr 0.1 dB | NULL, speed 0.1 WPM/Bd | NULL, src_id (0 = this spotter),
       flags (1 not CQ, 2 phased, 4 held, 8 measured),
       phase_db, phase_a_db, ab_db 0.1 dB | NULL, share_a ‰ | NULL, msg | NULL)
-calls(id, call UNIQUE)                 dict(id, kind 1 band | 2 mode | 3 source, name)
+calls(id, call UNIQUE, cont)           dict(id, kind 1 band | 2 mode | 3 source, name)
 hourly(hour = t/3600, band_id, mode_id, n_spots, snr_sum, snr_n, phase_sum, phase_n)
-meta(k, v)  — version, n_spots, n_calls, oldest_t, updated_t (each write)
+meta(k, v)  — version, n_spots, n_calls, oldest_t, updated_t (each write), cont_sig
 indexes: spots(t), spots(call_id, t), spots(band_id, mode_id, t)
 ```
+
+`calls.cont` (2026-12-15, Dan: the search's continent filter) is the
+call's continent as the page's `web/cont.js` has it — "EU", "AS", "AF",
+"NA", "SA", "OC", "" unknown — from `skim_hd_dxcc_cont` (dxcc.c: the map's
+DXCC + cont.js's LIST read from the web resource; equal to `Cont.of` on
+39 315 calls of every prefix). The sandboxed helper cannot work it out
+(no web resource, no GLib), so ionospotter keeps it with the call: a new
+call gets it as it is made (the writer and `--db-import`), an older file
+gets the column (ALTER TABLE) and its calls filled by the writer at its
+start; `meta.cont_sig` (`skim_hd_dxcc_sig`: a SHA-256 of map50.js, the
+aliases and cont.js) names the data it stands on — a new map or cont.js
+= every call's continent again at the next start (218 calls in
+< 0.1 s).
 
 - Small integers — and still, measured (2026-12-05, 60 000 spots in time
   order, `dbstat`): the table 36 B a spot, its three indexes 49 B
@@ -205,9 +218,14 @@ for the other writer; its totals catch up within 10 min).
 ## The page
 
 - **Status**: the search field under the DX cluster (`web/dbsearch.js`):
-  a whole call or its start with `*`, a band, a mode, a time; beside it
+  a whole call or its start with `*`, a band, a mode, a continent
+  (`cont`, the spotted call's, `calls.cont`), a time, an SNR range
+  (`snr_min`, `snr_max`: whole dB, either end open); beside it
   the spots and calls the database holds (status.json `db`, or
-  `/api/db/counts` for a band/mode/time picked). The results newest first,
+  `/api/db/counts` for a band/mode/time picked). A `*` alone (or the
+  field empty) sends no call: the newest 200 spots of the other filters,
+  and only once one of them is picked (2026-12-15, Dan) — a rare SNR
+  range scans every row: 500 k live rows 0.13 s, packed 0.05 s. The results newest first,
   "older spots" pages by (t, id), CSV made in the browser; a whole call
   gets its history (by band and mode, the hours of the day it is heard).
   A manager's click on a row: what the decoder knew, the config then (its

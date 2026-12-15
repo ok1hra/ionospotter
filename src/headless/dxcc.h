@@ -31,4 +31,14 @@ gboolean skim_hd_dxcc_name_has(const char *call, const char *text_upper);
 guint    skim_hd_dxcc_count(void);
 gboolean skim_hd_dxcc_nth(guint i, const char **prefix, const char **name, double *lat, double *lon);
 
+/* The continent of a call as the page's cont.js has it (Cont.of): "EU",
+ * "AS", "AF", "NA", "SA", "OC", or "" when its DXCC is not known (or the
+ * resource is missing). Thread-safe. */
+const char *skim_hd_dxcc_cont(const char *call);
+
+/* What the answers above stand on: a SHA-256 of the map's labels, its
+ * aliases and cont.js — a new one = new answers for some calls. "" without
+ * the web resource. Thread-safe. */
+const char *skim_hd_dxcc_sig(void);
+
 G_END_DECLS

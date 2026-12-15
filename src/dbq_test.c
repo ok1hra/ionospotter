@@ -43,6 +43,22 @@ static void drop(char *json, guint status, gpointer user) { (void)status; (void)
 
 static gboolean has(const char *s, const char *what) { return s && strstr(s, what) != NULL; }
 
+/* a stand-in for dxcc.h's continent: OK… Europe, DL… "North America", SP… Asia */
+static const char *cont_of(const char *call) {
+  return call[0] == 'O' ? "EU" : call[0] == 'D' ? "NA" : call[0] == 'S' ? "AS" : "";
+}
+
+/* a SEARCH answer's rows (none holds a nested array) */
+static int rows_of(const char *s) {
+  const char *r = s ? strstr(s, "\"rows\":[") : NULL;
+  if (!r) { return -1; }
+  r += 8;
+  if (*r == ']') { return 0; }
+  int n = 1;
+  for (const char *p = r; (p = strstr(p, "],[")) && p < strstr(r, "]]"); p += 3) { n++; }
+  return n;
+}
+
 /* run the helper with --self-test: its stdout, and how it ended */
 static char *self_test(const char *exe, const char *dir, const char *role, const char *what, int *sig) {
   const char *argv[] = { exe, "--dir", dir, "--role", role, "--self-test", what, NULL };
@@ -60,6 +76,7 @@ int main(int argc, char **argv) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
 
   /* the database: 300 spots of 30 calls, CW (a context each) and FT8 */
+  skim_hd_spotdb_set_cont(cont_of, "test");
   const SkimHdSpotDbOpts o = { .analysis = TRUE, .version = "test" };
   GError *e = NULL;
   SkimHdSpotDb *db = skim_hd_spotdb_open(dir, &o, &e);
@@ -116,6 +133,33 @@ int main(int argc, char **argv) {
     g_free(line);
     a = ask(pub, "SEARCH call=*");
     check("refused: * alone", has(a, "\"ok\":false"));
+    g_free(a);
+    /* an SNR range (the page's * sends no call): 10 + i % 20 dB, 12…13 = 30 of the 300 */
+    a = ask(pub, "SEARCH snr_min=12 snr_max=13 limit=200");
+    check("SEARCH an SNR range, no call: 30 spots, each 12 or 13 dB",
+          rows_of(a) == 30 && has(a, "\"more\":false") && !has(a, ",110,") && !has(a, ",140,"));
+    g_free(a);
+    a = ask(pub, "SEARCH band=40m mode=CW snr_max=10 limit=200");
+    check("SEARCH SNR at most 10 dB, band and mode: 10 CW spots", rows_of(a) == 10 && !has(a, "\"FT8\""));
+    g_free(a);
+    a = ask(pub, "SEARCH snr_min=20 snr_max=10");
+    check("refused: an SNR range upside down", has(a, "\"ok\":false"));
+    g_free(a);
+    /* a continent (calls.cont): DL2B… are "NA" here, 150 of the 300 */
+    a = ask(pub, "SEARCH cont=NA limit=200");
+    check("SEARCH a continent, no call: DL2B's 150 spots", rows_of(a) == 150 && !has(a, "OK1A") && has(a, "\"more\":false"));
+    g_free(a);
+    a = ask(pub, "SEARCH cont=EU mode=FT8 snr_min=25 limit=200");
+    check("SEARCH a continent + mode + SNR: OK1A's FT8 over 25 dB", rows_of(a) > 0 && !has(a, "DL2B") && !has(a, "\"CW\""));
+    g_free(a);
+    a = ask(pub, "SEARCH cont=EU call=DL2B* limit=200");
+    check("SEARCH a continent and a call of another: nothing", rows_of(a) == 0);
+    g_free(a);
+    a = ask(pub, "SEARCH cont=OC");
+    check("SEARCH a continent of no call: nothing", rows_of(a) == 0 && has(a, "\"ok\":true"));
+    g_free(a);
+    a = ask(pub, "SEARCH cont=XX");
+    check("refused: a continent not of the six", has(a, "\"ok\":false"));
     g_free(a);
     a = ask(pub, "SEARCH call=O*");
     check("refused: a prefix of one character (public)", has(a, "\"ok\":false"));
@@ -284,9 +328,10 @@ int main(int argc, char **argv) {
     const char *qs[] = {
       "SEARCH call=OK1B* limit=200", "SEARCH call=OK1B7", "SEARCH call=SP9C1 mode=FT8",
       "SEARCH band=40m mode=CW limit=200", "SEARCH call=OK1B* snr_min=10 limit=200", "SEARCH call=OK1* phased=1 limit=200",
-      "SEARCH call=OK1B* nocq=1 limit=200", "SEARCH limit=37", "CALL call=OK1B3", "CALL call=SP9C0",
+      "SEARCH call=OK1B* nocq=1 limit=200", "SEARCH limit=37", "SEARCH band=40m snr_min=0 snr_max=5 limit=200",
+      "SEARCH cont=AS limit=200", "SEARCH cont=EU mode=FT8 limit=200", "CALL call=OK1B3", "CALL call=SP9C0",
       "COUNTS", "COUNTS band=40m mode=CW", "COUNTS mode=FT8", NULL };
-    char *before[16] = { 0 };
+    char *before[24] = { 0 };
     for (guint k = 0; qs[k]; k++) { before[k] = ask(pq, qs[k]); }
     /* a page boundary deep in the old days */
     char *pg1 = ask(pq, "SEARCH call=OK1B* limit=150");

@@ -1890,7 +1890,12 @@ in every clone and worktree (hra2 too) show what is still only local.
   lighter ground (`#dbs`), × clears the field; the results open in
   `#tab-search` (no nav button; a history step, Back closes it; the form
   moves there — `place()` in dbsearch.js — so one field, one state; the
-  last question in sessionStorage `skdbs`, re-checked on a reload): a whole
+  last question in sessionStorage `skdbs`, re-checked on a reload; since
+  2026-12-15 (Dan) an SNR range `snr_min`/`snr_max`, a continent `cont`
+  (`calls.cont` = cont.js's via dxcc.c `skim_hd_dxcc_cont`, kept by the
+  writer — the helper cannot work it out; `meta.cont_sig` changed = all
+  again; SPOTDB.md) and a `*` alone = no call, the newest 200 spots of the
+  other filters — none picked, nothing): a whole
   call's charts (spots × band over time — Charts.columns up to 90
   buckets, else Charts.area — and Charts.line the mean SNR, from CALL's new
   `series` [[t, band, n, snr]] + `series_s`: an hour a bucket while the
