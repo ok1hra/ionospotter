@@ -8,6 +8,12 @@
 // them, so there is one field, one state. What is typed reaches nothing but
 // URLSearchParams after the same check the helper makes (callOk), and
 // comes back to the page only through esc()/textContent.
+// Since 2026-12-15 (Dan) a * alone (or nothing typed) lists the newest spots
+// of the band, mode, continent, time or SNR picked — 200 of them, then
+// "older spots"; with none of those picked it lists nothing. The SNR range
+// (from … to, in whole dB, either end may stay empty) and the continent (the
+// spotted call's, as cont.js has it — the database keeps it with the call)
+// narrow every search.
 // Everything comes from GET /api/db/* — the server asks its sandboxed
 // helper; nothing here is SQL. Plain JS, uses app.js's $, esc, fmt,
 // fmtKhz, getJSON and status.
@@ -24,9 +30,22 @@ const Dbs = (() => {
   const bytes = (n) => (n == null ? '–' : n >= 1e9 ? `${fmt(n / 1e9, 2)} GB` : n >= 1e6 ? `${fmt(n / 1e6, 1)} MB`
     : n >= 1e3 ? `${fmt(n / 1e3, 0)} kB` : `${fmt(n)} B`);
 
-  // a call as the helper takes it: letters, digits, / and one * at the end
+  // a call as the helper takes it: letters, digits, / and one * at the end;
+  // a * alone (or nothing) = every call, sent as no call at all
   const clean = (v) => v.toUpperCase().replace(/\s+/g, '');
-  const callOk = (v) => !v || /^[A-Z0-9/]{1,15}\*?$/.test(v) || /^[A-Z0-9/]{1,14}\*$/.test(v);
+  const callOk = (v) => !v || v === '*' || /^[A-Z0-9/]{1,15}\*?$/.test(v) || /^[A-Z0-9/]{1,14}\*$/.test(v);
+  const anyCall = (v) => !v || v === '*';
+
+  // the SNR range's ends: whole dB, null = open
+  const snrOf = (id) => {
+    const v = $(id).value.trim();
+    if (v === '') return null;
+    const x = Number(v);
+    return Number.isFinite(x) ? Math.max(-99, Math.min(99, Math.round(x))) : NaN;
+  };
+  // a filter besides the call: what a * alone needs
+  const narrowed = () => !!($('#dbs-band').value || $('#dbs-mode').value || $('#dbs-cont').value || $('#dbs-when').value ||
+    snrOf('#dbs-snr-lo') !== null || snrOf('#dbs-snr-hi') !== null);
 
   // the error the server gave (400/429/503 carry {"error": …})
   async function ask(url) {
@@ -42,11 +61,15 @@ const Dbs = (() => {
   function params(extra = {}) {
     const p = new URLSearchParams();
     const call = clean($('#dbs-call').value);
-    if (call) p.set('call', call);
+    if (!anyCall(call)) p.set('call', call);
     if ($('#dbs-band').value) p.set('band', $('#dbs-band').value);
     if ($('#dbs-mode').value) p.set('mode', $('#dbs-mode').value);
+    if ($('#dbs-cont').value) p.set('cont', $('#dbs-cont').value);
     const days = Number($('#dbs-when').value);
     if (days) p.set('from', String(Math.floor(Date.now() / 1000) - days * 86400));
+    const lo = snrOf('#dbs-snr-lo'), hi = snrOf('#dbs-snr-hi');
+    if (Number.isFinite(lo)) p.set('snr_min', String(lo));
+    if (Number.isFinite(hi)) p.set('snr_max', String(hi));
     for (const [k, v] of Object.entries(extra)) p.set(k, String(v));
     return p;
   }
@@ -58,7 +81,7 @@ const Dbs = (() => {
     const el = $('#dbs-count');
     if (!el || !status || !status.db || status.db.spots === undefined) return;
     const p = params();
-    p.delete('call');
+    for (const k of ['call', 'cont', 'snr_min', 'snr_max']) p.delete(k);   // the counts are by band, mode and time
     const key = p.toString();
     let spots = status.db.spots, calls = status.db.calls, since = status.db.oldest_t;
     if (key) {
@@ -83,13 +106,21 @@ const Dbs = (() => {
   async function search(next) {
     const call = clean($('#dbs-call').value);
     const msg = $('#dbs-msg');
-    if (!callOk(call)) { msg.textContent = 'a call: letters, digits, / and one * at its end'; return; }
+    if (!callOk(call)) { msg.textContent = 'a call: letters, digits, / and one * at its end — or * alone'; return; }
+    const lo = snrOf('#dbs-snr-lo'), hi = snrOf('#dbs-snr-hi');
+    if (Number.isNaN(lo) || Number.isNaN(hi)) { msg.textContent = 'SNR: a number of dB'; return; }
+    if (lo !== null && hi !== null && lo > hi) { msg.textContent = 'SNR: from is over to'; return; }
+    if (anyCall(call) && !narrowed()) {
+      msg.textContent = call ? '* alone: pick a band, mode, continent, time or SNR too' : '';
+      if (!call) $('#dbs-call').focus();
+      return;
+    }
     if (S.busy) return;
     S.busy = true;
     if (!next) open();
     keep();
     msg.textContent = 'searching…';
-    const extra = { limit: manager() ? 200 : 100 };
+    const extra = { limit: anyCall(call) || manager() ? 200 : 100 };
     if (next && S.rows.length) {
       const last = S.rows[S.rows.length - 1];
       extra.before_t = col(last, 't');
@@ -103,7 +134,7 @@ const Dbs = (() => {
       draw();
       // a whole call: its history and charts over the list; a prefix or
       // nothing typed: the calls found, each a click away
-      if (!next && call && !call.endsWith('*')) { callBox(call); $('#dbs-calls').hidden = true; }
+      if (!next && !anyCall(call) && !call.endsWith('*')) { callBox(call); $('#dbs-calls').hidden = true; }
       else if (!next) { $('#dbs-callbox').hidden = true; S.call = null; callsBox(); }
       else callsBox();
     } catch (e) {
@@ -251,7 +282,9 @@ const Dbs = (() => {
   // the last question, for a reload of the panel (this browser tab only);
   // read back only through the same checks a typed one passes
   function keep() {
-    const q = { call: clean($('#dbs-call').value), band: $('#dbs-band').value, mode: $('#dbs-mode').value, when: $('#dbs-when').value };
+    const q = { call: clean($('#dbs-call').value), band: $('#dbs-band').value, mode: $('#dbs-mode').value, cont: $('#dbs-cont').value,
+                when: $('#dbs-when').value,
+                snr_lo: $('#dbs-snr-lo').value, snr_hi: $('#dbs-snr-hi').value };
     try { sessionStorage.setItem('skdbs', JSON.stringify(q)); } catch (e) { /* private window */ }
   }
   function restore() {
@@ -261,9 +294,14 @@ const Dbs = (() => {
     const call = typeof q.call === 'string' ? clean(q.call).slice(0, 16) : '';
     if (!callOk(call)) return false;
     $('#dbs-call').value = call;
-    for (const [id, v] of [['#dbs-band', q.band], ['#dbs-mode', q.mode], ['#dbs-when', q.when]]) {
+    for (const [id, v] of [['#dbs-band', q.band], ['#dbs-mode', q.mode], ['#dbs-cont', q.cont], ['#dbs-when', q.when]]) {
       const sel = $(id);
       if (typeof v === 'string' && [...sel.options].some((o) => o.value === v)) sel.value = v;
+    }
+    // the bands come with the first status: picked once they are there (bandsFill)
+    S.wantBand = typeof q.band === 'string' && q.band && $('#dbs-band').value !== q.band ? q.band : null;
+    for (const [id, v] of [['#dbs-snr-lo', q.snr_lo], ['#dbs-snr-hi', q.snr_hi]]) {
+      $(id).value = typeof v === 'string' && /^-?\d{1,2}$/.test(v) ? v : '';
     }
     clearShow();
     return true;
@@ -363,7 +401,8 @@ const Dbs = (() => {
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
-    a.download = `spots-${clean($('#dbs-call').value).replace(/[*/]/g, '_') || 'all'}.csv`;
+    const call = clean($('#dbs-call').value);
+    a.download = `spots-${anyCall(call) ? 'all' : call.replace(/[*/]/g, '_')}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -422,6 +461,8 @@ const Dbs = (() => {
     sel.dataset.filled = '1';
     const names = [...new Set(status.bands.map((b) => b.band))];
     sel.insertAdjacentHTML('beforeend', names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join(''));
+    if (S.wantBand && names.includes(S.wantBand)) sel.value = S.wantBand;
+    S.wantBand = null;
   }
 
   function tick() {                                   // after each status.json
@@ -433,8 +474,8 @@ const Dbs = (() => {
       if (tab === 'search' && status) show('status');   // no database (any more): nothing to show there
       return;
     }
+    bandsFill();                                      // before a pending search: its band may be one of them
     if (S.pending) { S.pending = false; if (tab === 'search') search(false); }
-    bandsFill();
     counts();
   }
 

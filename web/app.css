@@ -1668,6 +1668,10 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dbs-x:hover, .dbs-x:focus-visible { color: var(--fg); }
 .dbs-x[hidden] { display: none; }
 .dbs-bar select { font-size: 13px; padding: 2px 4px; }
+.dbs-snr { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dbs-snr label { color: var(--mut); font-size: 12px; }
+.dbs-snr input { width: 4.2em; font-size: 13px; padding: 2px 4px; }
+.dbs-snr input::placeholder { color: var(--mut); }
 .dbs-bar .dbs-go { padding: 3px 14px; background: var(--hot); border: 1px solid var(--hot); color: var(--hot-ink); font-weight: 700; cursor: pointer; }
 .dbs-count { color: var(--mut); font-size: 12px; }
 .dbs-count b { color: var(--fg); font-weight: 600; }
