@@ -1,7 +1,10 @@
 /* ohf_demod.c — see ohf_demod.h. A port of WIFILT data/ohf-demod.js
  * (open-hf-2800 5ae4fb7: bench/open_hf_bench/{sync,modem,audio_io}.py,
  * sim/open_hf_sim/blanker.py, modem/open_hf_l2/phy_bridge.py,
- * modem/open_hf_l2/rig_io.py), function for function.
+ * modem/open_hf_l2/rig_io.py), function for function; WIFILT 1b34d67's
+ * receiver fixes of v0.5.2-beta.3 (915d574): the header consistency check,
+ * the narrowband QRM notcher with an un-notched retry, the debiased
+ * coherence.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
  * Ported from open-hf-2800 (C) Jason Milldrum NT7S, MIT (src/ohf/LICENSE).
@@ -604,12 +607,31 @@ static void channel_metrics(OhfArena *a, OhfCx rx, int nBlocks, int nData, int n
     hs[k] = h; res[k] = resid_power(a, m, y, h) / imax(m->nObs - m->nTaps, 1);
   }
   double noise = dmax(median(res, nBlocks + 1), 1e-8);
-  double coh = nBlocks >= 2 ? clip(coherence(hs, nBlocks + 1), 0, 1) : 1;
   double *pdp = OA_NEW(a, double, m->nTaps);
   for (int k = 0; k <= nBlocks; k++) for (int t = 0; t < m->nTaps; t++) pdp[t] += (hs[k].re[t] * hs[k].re[t] + hs[k].im[t] * hs[k].im[t]) / (nBlocks + 1);
   double pmax = 0;
-  for (int t = 0; t < m->nTaps; t++) if (pdp[t] > pmax) pmax = pdp[t];
+  int argmax = 0;
+  for (int t = 0; t < m->nTaps; t++) if (pdp[t] > pmax) { pmax = pdp[t]; argmax = t; }
   double th = dmax(0.05 * pmax, 3 * noise / imax(m->nObs, 1));
+  /* v0.5: adjacent-UW coherence over the active taps, debiased by the LS noise (ohf-phy::equalizer) */
+  int *active = OA_NEW(a, int, m->nTaps), na = 0;
+  for (int t = 0; t < m->nTaps; t++) if (pdp[t] >= th) active[na++] = t;
+  if (!na && m->nTaps > 0) active[na++] = argmax;
+  double coh = 1;
+  if (nBlocks >= 2) {
+    double nr = 0, ni = 0, pt = 0;
+    for (int k = 0; k < nBlocks; k++) {
+      const OhfCx A = hs[k], B = hs[k + 1];
+      for (int q = 0; q < na; q++) {
+        int t = active[q];
+        nr += A.re[t] * B.re[t] + A.im[t] * B.im[t]; ni += A.re[t] * B.im[t] - A.im[t] * B.re[t];
+        pt += A.re[t] * A.re[t] + A.im[t] * A.im[t] + B.re[t] * B.re[t] + B.im[t] * B.im[t];
+      }
+    }
+    double numMean = hypot(nr, ni) / nBlocks, pTot = 0.5 * pt / nBlocks, tr = 0;
+    for (int q = 0; q < na; q++) for (int j = 0; j < pls.c; j++) { int i = active[q] * pls.c + j; tr += pls.re[i] * pls.re[i] + pls.im[i] * pls.im[i]; }
+    coh = clip(numMean / dmax(dmax(pTot - noise * tr, 0.15 * pTot), 1e-12), 0, 1);
+  }
   double ps = 0, mu = 0;
   for (int t = 0; t < m->nTaps; t++) if (pdp[t] >= th) { ps += pdp[t]; mu += pdp[t] * ((double)(t - lPre) / baud * 1000); }
   *cohOut = coh;
@@ -1124,6 +1146,79 @@ static OhfCx resample_sro(OhfArena *a, OhfCx x, double ratio) {
   return out;
 }
 
+/* ── narrowband CW/carrier QRM notcher (BenchModem._suppress_narrowband_qrm, v0.5) ──
+ * Spectral-outlier gated, at most two one-pole notches, wide 2400-baud streams only. It can fire on a
+ * low-entropy payload (no TX scrambler): the decoder then also tries the stream un-notched. The input
+ * is never touched; with no notch the copy is returned. */
+#define QRM_NFFT 128
+#define QRM_HOP 64
+static OhfCx suppress_narrowband_qrm(OhfArena *a, OhfCx rx, bool narrow, int *notchesOut) {
+  const double poleR = 0.86;
+  const int n = rx.n;
+  *notchesOut = 0;
+  if (narrow || n < QRM_NFFT * 4) return rx;
+  double hann[QRM_NFFT];
+  for (int i = 0; i < QRM_NFFT; i++) hann[i] = 0.5 * (1 - cos(2 * M_PI * i / QRM_NFFT));
+  OhfCx cur = ohf_cx_copy(a, rx);
+  int notches = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    double psd[QRM_NFFT] = { 0 }, sr[QRM_NFFT], si[QRM_NFFT];
+    int nSeg = 0;
+    for (int off = 0; off + QRM_NFFT <= n; off += QRM_HOP) {
+      for (int i = 0; i < QRM_NFFT; i++) { sr[i] = cur.re[off + i] * hann[i]; si[i] = cur.im[off + i] * hann[i]; }
+      ohf_fft_pow2(sr, si, QRM_NFFT, false);
+      for (int i = 0; i < QRM_NFFT; i++) psd[i] += sr[i] * sr[i] + si[i] * si[i];
+      nSeg++;
+    }
+    if (!nSeg) break;
+    const double gMed = dmax(median(psd, QRM_NFFT), 1e-18);
+    int best = 0;
+    double bestLocal = 0;
+    static const int offs[4] = { -3, -2, 2, 3 };
+    for (int b = 0; b < QRM_NFFT; b++) {
+      if (psd[b] / gMed < 5.0) continue;
+      double coll[4];
+      for (int q = 0; q < 4; q++) coll[q] = psd[(b + offs[q] + QRM_NFFT) % QRM_NFFT];
+      double lr = psd[b] / dmax(median(coll, 4), 1e-18);
+      if (lr > bestLocal) { bestLocal = lr; best = b; }
+    }
+    if (bestLocal < 4.0) break;
+    double ym = log(dmax(psd[(best - 1 + QRM_NFFT) % QRM_NFFT], 1e-30)), y0 = log(dmax(psd[best], 1e-30)),
+           yp = log(dmax(psd[(best + 1) % QRM_NFFT], 1e-30));
+    double den = ym - 2 * y0 + yp, delta = fabs(den) > 1e-12 ? clip(0.5 * (ym - yp) / den, -0.5, 0.5) : 0;
+    double w0 = 2 * M_PI * (best + delta) / QRM_NFFT, zr = cos(w0), zi = sin(w0), pr = zr * poleR, pi = zi * poleR,
+           gain = 0.5 * (1 + poleR);
+    double xpr = 0, xpi = 0, ypr = 0, ypi = 0;
+    for (int i = 0; i < n; i++) {
+      double xr = cur.re[i], xi = cur.im[i];
+      double dr = xr - (zr * xpr - zi * xpi), di = xi - (zr * xpi + zi * xpr);
+      double yr = dr * gain + (pr * ypr - pi * ypi), yi = di * gain + (pr * ypi + pi * ypr);
+      xpr = xr; xpi = xi; ypr = yr; ypi = yi;
+      cur.re[i] = yr; cur.im[i] = yi;
+    }
+    notches++;
+  }
+  *notchesOut = notches;
+  return cur;
+}
+
+/* header_is_consistent (v0.5): a CRC-valid header whose gear, mode or block count does not add up
+ * would index past the equalized LLR buffer, so it counts as a failed header. */
+static int expected_payload_blocks(const OhfGear *gear, unsigned payloadLen, int rv, int nData) {
+  const OhfLdpc *ldpc = ohf_ldpc(gear->rate);
+  int nCw = imax(1, (int)ceil((double)(payloadLen + 4) * 8 / ldpc->K));
+  int perCw = (rv == 0 || rv == 3) ? ldpc->N : OHF_IR_EXT_BITS;
+  double syms = ceil((double)nCw * perCw / ohf_const(gear->modulation)->bps);
+  return imax(1, (int)ceil(syms / nData));
+}
+static bool header_is_consistent(const OhfHdr *hdr, bool rxNarrow, int nData) {
+  if (hdr->isBeacon || hdr->nPayloadBlocks == 0) return true;
+  if (hdr->gearIdx < 0 || hdr->gearIdx >= OHF_N_GEARS || hdr->rv < 0 || hdr->rv > 3) return false;
+  const OhfGear *gear = &OHF_GEARS[hdr->gearIdx];
+  if (gear->narrow != rxNarrow || hdr->narrow != rxNarrow) return false;
+  return hdr->nPayloadBlocks == expected_payload_blocks(gear, hdr->payloadLen, hdr->rv, nData);
+}
+
 /* ── HARQ-aware burst decoder (phy_bridge.HARQPhyModem) ─────────────────── */
 #define HDR_COMBINE_TTL 25.0
 #define HDR_N 576
@@ -1215,6 +1310,21 @@ static bool decode_header(OhfArena *a, OhfHarqRx *h, OhfCx hdrSyms, OhfGeom g, b
   return false;
 }
 
+/* a candidate symbol stream of the payload: the hum cancelled, its metrics, the payload's part */
+typedef struct {
+  OhfCx  pay;
+  double humF, humG, tau, coh;
+} Prep;
+static void prep_payload(OhfArena *a, Prep *p, OhfCx syms, int nTot, OhfGeom g) {
+  int nBlock = g.nData + g.nUw;
+  OhfCx all = cancel_hum(a, syms, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &p->humF, &p->humG);
+  channel_metrics(a, all, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &p->tau, &p->coh);
+  p->pay = ohf_cx_view(all, g.hdrBlocks * nBlock, all.n);
+}
+static void with_prep(OhfDecodeResult *res, const Prep *p) {
+  res->humHz = p->humF; res->humGainDb = p->humG; res->delaySpreadMs = p->tau; res->dopplerCoherence = p->coh;
+}
+
 void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecodeResult *res) {
   memset(res, 0, sizeof *res);
   OhfArena *a = ohf_arena_new();
@@ -1246,7 +1356,9 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
   double fineH = (trkH.coherence >= 0.70 || fabs(trkH.fineCfoHz) < 1.2) ? trkH.fineCfoHz : 0;
   double cfo1 = sync.cfoHz + fineH;
   LazyMF *mfH = lazymf(a, rotate(a, clean, cfo1, FS), sps, g.alpha);
-  OhfCx hdrSyms = sample_symbols(a, mfH, hdrStart, g.nUw + g.hdrBlocks * nBlock, sps);
+  int hdrNotches;
+  OhfCx hdrSyms = suppress_narrowband_qrm(a, sample_symbols(a, mfH, hdrStart, g.nUw + g.hdrBlocks * nBlock, sps),
+                                          narrow, &hdrNotches);
   OhfHdr hdr;
   double hSnr, hEvm;
   bool hok = decode_header(a, h, hdrSyms, g, narrow, carrierHz, o->now, &hdr, &hSnr, &hEvm);
@@ -1257,6 +1369,11 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
     double tau, coh;
     channel_metrics(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &tau, &coh);
     res->payloadOk = true; res->harqRvCount = 1; res->evmDb = hEvm; res->delaySpreadMs = tau; res->dopplerCoherence = coh;
+    ohf_arena_free(a);
+    return;
+  }
+  if (!header_is_consistent(&hdr, narrow, g.nData)) {
+    res->headerOk = false; memset(&res->header, 0, sizeof res->header); res->evmDb = hEvm;
     ohf_arena_free(a);
     return;
   }
@@ -1286,60 +1403,88 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
     sub = rotate(a, sub, tp.fineCfoHz, FS);
     mfF = lazymf(a, sub, sps, g.alpha); startF = ls;
   } else { mfF = lazymf(a, fin, sps, g.alpha); startF = payOrigin; }
-  OhfCx all = sample_symbols(a, mfF, startF, g.nUw + nTot * nBlock, sps);
-  double humF, humG;
-  all = cancel_hum(a, all, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &humF, &humG);
-  double tau, coh;
-  channel_metrics(a, all, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &tau, &coh);
-  OhfCx pay = ohf_cx_view(all, g.hdrBlocks * nBlock, all.n);
+  OhfCx raw = sample_symbols(a, mfF, startF, g.nUw + nTot * nBlock, sps);
+  int notches;
+  OhfCx notched = suppress_narrowband_qrm(a, raw, narrow, &notches);
+  /* A notch that fired may have hit a data line, not QRM: keep the un-notched stream as a fallback. */
+  Prep preps[2];
+  int np = 0;
+  prep_payload(a, &preps[np++], notched, nTot, g);
+  if (notches > 0) prep_payload(a, &preps[np++], raw, nTot, g);
   const OhfGear *gear = &OHF_GEARS[hdr.gearIdx];
   const OhfHarq *codec = ohf_harq(gear->rate);
   int K = codec->base->K;
   int nCw = imax(1, (int)ceil((double)(hdr.payloadLen + 4) * 8 / K)), rv = hdr.rv;
   int per = ohf_harq_rv_len(codec, rv), total = nCw * per, tag = (rv & 3) + 1;
-  res->rv = rv; res->totalCfoHz = totalCfo; res->sroPpm = sro; res->humHz = humF; res->humGainDb = humG;
-  res->delaySpreadMs = tau; res->dopplerCoherence = coh;
+  res->rv = rv; res->totalCfoHz = totalCfo; res->sroPpm = sro; res->notches = notches;
+  with_prep(res, &preps[0]);
   char key[48];
   snprintf(key, sizeof key, "%s|%u|%s|%u", hdr.callsign, hdr.seqNum, gear->id, hdr.payloadLen);
   int ei = soft_find(h, key);
   size_t rawN = ((size_t)nCw * K + 7) / 8;
-  uint8_t *bytes = OA_NEW(a, uint8_t, rawN);
   if ((rv == 0 || rv == 3) && ei < 0) {
-    EqDec d = equalize_and_decode(a, pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, gear->rate, nCw, tag, h->turboPasses, BLANKER_LLR_CLIP, 0);
-    ohf_bits_to_bytes(d.bits, (size_t)nCw * K, bytes);
-    if (ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen)) {
-      res->payloadOk = true; res->harqRvCount = 1; res->snrDb = d.snrDb; res->evmDb = d.evmDb;
-      res->payload = malloc(hdr.payloadLen ? hdr.payloadLen : 1);
-      if (!res->payload) abort();
-      memcpy(res->payload, bytes, hdr.payloadLen); res->payload_n = hdr.payloadLen;
-      ohf_arena_free(a);
-      return;
+    uint8_t *bytes = OA_NEW(a, uint8_t, rawN);
+    for (int q = 0; q < np; q++) {
+      EqDec d = equalize_and_decode(a, preps[q].pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, gear->rate, nCw, tag, h->turboPasses, BLANKER_LLR_CLIP, 0);
+      ohf_bits_to_bytes(d.bits, (size_t)nCw * K, bytes);
+      if (ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen)) {
+        with_prep(res, &preps[q]);
+        res->payloadOk = true; res->harqRvCount = 1; res->snrDb = d.snrDb; res->evmDb = d.evmDb;
+        res->payload = malloc(hdr.payloadLen ? hdr.payloadLen : 1);
+        if (!res->payload) abort();
+        memcpy(res->payload, bytes, hdr.payloadLen); res->payload_n = hdr.payloadLen;
+        ohf_arena_free(a);
+        return;
+      }
     }
   }
-  EqLlr e = equalize_to_llrs(a, pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, BLANKER_LLR_CLIP);
+  /* Soft combining: each candidate goes into a copy of the entry; the first that passes CRC wins,
+   * otherwise the one with the best post-EQ EVM is kept in the HARQ buffer. */
   const OhfIlv *il = ohf_interleaver(total, tag);
-  double *cws = OA_NEW(a, double, total);
-  for (int c = 0; c < nCw; c++) for (int i = 0; i < per; i++) cws[c * per + i] = e.llrs[il->inv[c * per + i]];
-  if (ei < 0) {
+  int chosen = -1;
+  OhfHarqEntry *chosenE = NULL;
+  bool chosenOk = false;
+  double chosenSnr = 0, chosenEvm = 0;
+  uint8_t *chosenBytes = NULL;
+  for (int q = 0; q < np; q++) {
+    EqLlr e = equalize_to_llrs(a, preps[q].pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, BLANKER_LLR_CLIP);
+    double *cws = OA_NEW(a, double, total);
+    for (int c = 0; c < nCw; c++) for (int i = 0; i < per; i++) cws[c * per + i] = e.llrs[il->inv[c * per + i]];
+    OhfHarqEntry *entry = ei >= 0 ? ohf_harq_entry_clone(h->soft[ei].e)
+                                  : ohf_harq_entry_new(hdr.seqNum, hdr.gearIdx, hdr.payloadLen, gear->rate, nCw);
+    ohf_harq_entry_add(entry, rv, cws);
+    uint8_t *info = OA_NEW(a, uint8_t, nCw * K), *bytes = OA_NEW(a, uint8_t, rawN);
+    ohf_harq_entry_decode(entry, 35, BLANKER_LLR_CLIP, info);
+    ohf_bits_to_bytes(info, (size_t)nCw * K, bytes);
+    bool ok = ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen);
+    if (chosen < 0 || ok || (!chosenOk && e.evmDb < chosenEvm)) {
+      ohf_harq_entry_free(chosenE);
+      chosen = q; chosenE = entry; chosenOk = ok; chosenSnr = e.snrDb; chosenEvm = e.evmDb; chosenBytes = bytes;
+    } else {
+      ohf_harq_entry_free(entry);
+    }
+    if (ok) break;
+  }
+  int rvCount = chosenE->rvCount, next = ohf_harq_entry_next_rv(chosenE);
+  if (chosenOk) {
+    if (ei >= 0) soft_delete(h, ei);
+    ohf_harq_entry_free(chosenE);
+  } else if (ei >= 0) {
+    ohf_harq_entry_free(h->soft[ei].e);
+    h->soft[ei].e = chosenE;
+  } else {
     if (h->nsoft >= h->maxEntries) soft_delete(h, 0);
     ei = h->nsoft++;
     snprintf(h->soft[ei].key, sizeof h->soft[ei].key, "%s", key);
-    h->soft[ei].e = ohf_harq_entry_new(hdr.seqNum, hdr.gearIdx, hdr.payloadLen, gear->rate, nCw);
+    h->soft[ei].e = chosenE;
   }
-  OhfHarqEntry *entry = h->soft[ei].e;
-  ohf_harq_entry_add(entry, rv, cws);
-  uint8_t *info = OA_NEW(a, uint8_t, nCw * K);
-  ohf_harq_entry_decode(entry, 35, BLANKER_LLR_CLIP, info);
-  ohf_bits_to_bytes(info, (size_t)nCw * K, bytes);
-  bool ok = ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen);
-  int rvCount = entry->rvCount, next = ohf_harq_entry_next_rv(entry);
-  if (ok) soft_delete(h, ei);
-  res->payloadOk = ok; res->harqCombined = rvCount > 1; res->harqRvCount = rvCount;
-  res->nextRvNeeded = ok ? 0 : next; res->snrDb = e.snrDb; res->evmDb = e.evmDb;
-  if (ok) {
+  with_prep(res, &preps[chosen]);
+  res->payloadOk = chosenOk; res->harqCombined = rvCount > 1; res->harqRvCount = rvCount;
+  res->nextRvNeeded = chosenOk ? 0 : next; res->snrDb = chosenSnr; res->evmDb = chosenEvm;
+  if (chosenOk) {
     res->payload = malloc(hdr.payloadLen ? hdr.payloadLen : 1);
     if (!res->payload) abort();
-    memcpy(res->payload, bytes, hdr.payloadLen); res->payload_n = hdr.payloadLen;
+    memcpy(res->payload, chosenBytes, hdr.payloadLen); res->payload_n = hdr.payloadLen;
   }
   ohf_arena_free(a);
 }

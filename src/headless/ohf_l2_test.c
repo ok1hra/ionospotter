@@ -5,7 +5,8 @@
  * frame unpacked; then the monitor — a DGRAM's text, a frame heard twice, a
  * file of someone else's link put together from zlib chunks that came out
  * of order (whole, its SHA-256 right), one with a chunk missing (given up
- * on after the idle time), a DATA_BURST with a broken subframe.
+ * on after the idle time), a DATA_BURST with a broken subframe; v0.5.2's QSY
+ * frames, a #TALKGROUP relay's author, a bulletin's header, the 16 KiB cap.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -115,6 +116,122 @@ static GByteArray *data_frame(int stream, guint seq, guint32 off, const guint8 *
   g_byte_array_append(f, z, (guint)zn);
   g_free(z);
   return f;
+}
+
+/* small CBOR writers for v0.5's envelopes */
+static void cbor_head(GByteArray *b, int major, guint v) {
+  guint8 h;
+  if (v < 24) { h = (guint8)((major << 5) | v); g_byte_array_append(b, &h, 1); }
+  else if (v < 256) { h = (guint8)((major << 5) | 24); g_byte_array_append(b, &h, 1); guint8 x = (guint8)v; g_byte_array_append(b, &x, 1); }
+  else { h = (guint8)((major << 5) | 25); g_byte_array_append(b, &h, 1); put16(b, v); }
+}
+static void cbor_uint(GByteArray *b, const char *key, guint v) { cbor_text(b, key); cbor_head(b, 0, v); }
+static void cbor_str(GByteArray *b, const char *key, const char *v) { cbor_text(b, key); cbor_text(b, v); }
+static void cbor_bytes(GByteArray *b, const char *key, const void *p, gsize n) {
+  cbor_text(b, key); cbor_head(b, 2, (guint)n); g_byte_array_append(b, p, (guint)n);
+}
+/* a DGRAM on a stream: NT7S-1 → CQ, uncompressed */
+static GByteArray *dgram(int stream, const GByteArray *payload) {
+  GByteArray *f = g_byte_array_new();
+  const guint8 head[4] = { OHF_L2_MAGIC, OHF_FT_DGRAM, OHF_COMP_NONE, (guint8)stream };
+  g_byte_array_append(f, head, 4);
+  put16(f, 7);
+  GByteArray *a = hex("8a43a3a6e254e004"), *b = hex("4c73c71942858001");
+  g_byte_array_append(f, a->data, 8); g_byte_array_append(f, b->data, 8);
+  g_byte_array_unref(a); g_byte_array_unref(b);
+  g_byte_array_append(f, payload->data, payload->len);
+  return f;
+}
+static void feed_one(const GByteArray *frame, Got *g) {
+  got_init(g);
+  OhfMon *m = ohf_mon_new(on_ev, g);
+  ohf_mon_feed(m, "NT7S-1", frame->data, frame->len, 1.0);
+  ohf_mon_free(m);
+}
+
+/* v0.5.2: QSY frames, the Rust-only streams, the 16 KiB cap */
+static void v05(void) {
+  /* QSY_REQ: a control frame (24-byte header + CBOR meta) */
+  {
+    GByteArray *f = g_byte_array_new();
+    const guint8 head[4] = { OHF_L2_MAGIC, OHF_FT_QSY_REQ, 0, 0 };
+    g_byte_array_append(f, head, 4);
+    put16(f, 3); put16(f, 0x1234);
+    GByteArray *a = hex("8a43a3a6e254e004"), *b = hex("77c597751714a908");
+    g_byte_array_append(f, a->data, 8); g_byte_array_append(f, b->data, 8);
+    g_byte_array_unref(a); g_byte_array_unref(b);
+    cbor_head(f, 5, 3);
+    cbor_uint(f, "qid", 9); cbor_text(f, "freq_hz"); guint8 u = 0x1a; g_byte_array_append(f, &u, 1); put32(f, 14105000);
+    cbor_text(f, "narrow"); u = 0xf4; g_byte_array_append(f, &u, 1);
+    OhfFrame fr;
+    CHECK(ohf_l2_unpack(f->data, f->len, &fr) && fr.ftype == OHF_FT_QSY_REQ && fr.session == 0x1234 &&
+          g_strcmp0(ohf_l2_frame_name(fr.ftype), "QSY_REQ") == 0 && g_strcmp0(ohf_l2_frame_name(OHF_FT_QSY_ACK), "QSY_ACK") == 0,
+          "QSY_REQ: type %d", fr.ftype);
+    Got g;
+    feed_one(f, &g);
+    CHECK(g.frames == 1 && g.texts == 0, "QSY_REQ in the monitor: %d frames, %d texts", g.frames, g.texts);
+    got_clear(&g);
+    g_byte_array_unref(f);
+  }
+  CHECK(g_strcmp0(ohf_l2_stream_name(OHF_ST_BULLETIN), "BULLETIN") == 0 && g_strcmp0(ohf_l2_stream_name(OHF_ST_RELAY), "RELAY") == 0 &&
+        g_strcmp0(ohf_l2_stream_name(15), "S15") == 0, "stream names");
+  /* a #TALKGROUP relay: the relaying station's frame, the author inside */
+  {
+    GByteArray *env = g_byte_array_new();
+    cbor_head(env, 5, 6);
+    cbor_uint(env, "v", 1); cbor_str(env, "orig", "W1AW"); cbor_uint(env, "seq", 5); cbor_uint(env, "hop", 1);
+    cbor_uint(env, "sid", OHF_ST_CHAT); cbor_bytes(env, "data", "net check-in 73", 15);
+    GByteArray *f = dgram(OHF_ST_RELAY, env);
+    Got g;
+    feed_one(f, &g);
+    CHECK(g.texts == 1 && strcmp(g.text->str, "from W1AW: net check-in 73") == 0, "relay: %d texts '%s'", g.texts, g.text->str);
+    got_clear(&g);
+    g_byte_array_unref(f);
+    g_byte_array_unref(env);
+  }
+  /* a bulletin: its header shown, its blocks not */
+  {
+    GByteArray *h = g_byte_array_new();
+    cbor_head(h, 5, 9);
+    cbor_str(h, "op", "hdr"); cbor_uint(h, "bid", 7); cbor_str(h, "orig", "NT7S"); cbor_str(h, "title", "Net news");
+    cbor_uint(h, "size", 1234); cbor_uint(h, "nblk", 4); cbor_uint(h, "bsz", 384); cbor_uint(h, "comp", 0);
+    cbor_bytes(h, "sha8", "01234567", 8);
+    GByteArray *f = dgram(OHF_ST_BULLETIN, h);
+    Got g;
+    feed_one(f, &g);
+    CHECK(g.texts == 1 && strcmp(g.text->str, "BULLETIN Net news — 1234 B in 4 blocks, by NT7S") == 0,
+          "bulletin header: %d texts '%s'", g.texts, g.text->str);
+    got_clear(&g);
+    g_byte_array_unref(f);
+    GByteArray *k = g_byte_array_new();
+    cbor_head(k, 5, 6);
+    cbor_str(k, "op", "blk"); cbor_uint(k, "bid", 7); cbor_str(k, "orig", "NT7S"); cbor_uint(k, "idx", 1);
+    cbor_uint(k, "nblk", 4); cbor_bytes(k, "data", "block one", 9);
+    f = dgram(OHF_ST_BULLETIN, k);
+    feed_one(f, &g);
+    CHECK(g.frames == 1 && g.texts == 0, "bulletin block: %d frames, %d texts", g.frames, g.texts);
+    got_clear(&g);
+    g_byte_array_unref(f);
+    g_byte_array_unref(k);
+    g_byte_array_unref(h);
+  }
+  /* the cap: 16384 bytes unpack, one more does not */
+  {
+    static guint8 big[OHF_L2_MAX_DECOMP + 1];
+    memset(big, 'A', sizeof big);
+    for (int k = 0; k < 2; k++) {
+      const gsize n = OHF_L2_MAX_DECOMP + (gsize)k;
+      uLongf zn = compressBound((uLong)n);
+      guint8 *z = g_malloc(zn);
+      compress2(z, &zn, big, (uLong)n, 9);
+      GBytes *b = ohf_l2_decompress(z, zn, OHF_COMP_ZLIB, OHF_L2_MAX_DECOMP);
+      CHECK(k ? b == NULL : (b && g_bytes_get_size(b) == n), "zlib %zu bytes from %lu: %s", n, (unsigned long)zn,
+            b ? "unpacked" : "refused");
+      if (b) { g_bytes_unref(b); }
+      g_free(z);
+    }
+    CHECK(ohf_l2_decompress(big, sizeof big, OHF_COMP_NONE, OHF_L2_MAX_DECOMP) == NULL, "uncompressed over the cap");
+  }
 }
 
 int main(void) {
@@ -235,6 +352,7 @@ int main(void) {
     got_clear(&g);
   }
   g_byte_array_unref(st);
+  v05();
   if (fails) { fprintf(stderr, "ohf-l2: %d failed\n", fails); return 1; }
   printf("ohf-l2: ok\n");
   return 0;

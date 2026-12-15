@@ -246,7 +246,7 @@ const OhfPal = (() => {
       orx = OhfRx.create({
         modemUrl: 'ohf/ohf-modem.js',
         scripts: [abs('ohf/ohf-core.js'), abs('ohf/ohf-phy.js'), abs('ohf/ohf-demod.js')],
-        // a narrow dial (30 m) has no wide bursts
+        // a narrow dial (30 m, the band plans' R1 narrow callers) has no wide bursts
         config: { fsAudio: 8000, wide: !d.narrow, narrowSlots: true, narrowSlotsHz: narrow, wideCarrierHz: 1500 + OFF },
         onEvents: (events, stats) => {
           if (stats) here.stats = stats;

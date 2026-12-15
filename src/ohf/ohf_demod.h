@@ -1,6 +1,7 @@
 /* ohf_demod.h — the open-hf-2800 receiver internals (C port of WIFILT
- * data/ohf-demod.js at upstream 5ae4fb7): preamble acquisition, the HARQ-aware
- * burst decoder, the audio front ends and the streaming burst detectors.
+ * data/ohf-demod.js at upstream 5ae4fb7 + v0.5.2-beta.3's receiver fixes):
+ * preamble acquisition, the HARQ-aware burst decoder, the audio front ends and
+ * the streaming burst detectors.
  * Internal to src/ohf (ohf_rx.c and the gates).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
@@ -42,6 +43,7 @@ typedef struct {
   uint8_t *payload;                     /* malloc'd when payloadOk (payload_n bytes) */
   size_t   payload_n;
   int      rv, harqRvCount, nextRvNeeded;
+  int      notches;                     /* the payload's narrowband QRM notches (0–2) */
   double   totalCfoHz, sroPpm, snrDb, evmDb, humHz, humGainDb, delaySpreadMs, dopplerCoherence;
 } OhfDecodeResult;
 

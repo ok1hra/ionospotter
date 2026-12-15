@@ -3,9 +3,9 @@
  * open-hf-2800 (Jason Milldrum NT7S, MIT) is an HF data modem for a 2.8 kHz
  * SSB channel: bursts with no time slots (sent whenever the channel is
  * clear), gears G1–G7 wide (dial + 200…2800 Hz, the carrier at 1500 Hz) and
- * G0, N1–N3 in four 500 Hz slots (600, 1150, 1700, 2250 Hz). There is no
- * channel plan yet: the dials are upstream's suggested trial frequencies
- * (SKIM_OHF_DIALS) or the manager's own ([ohf] dials).
+ * G0, N1–N3 in four 500 Hz slots (600, 1150, 1700, 2250 Hz). The dials are
+ * the calling frequencies of upstream's band plan profiles, every region's
+ * (SKIM_OHF_DIALS), or the manager's own ([ohf] dials).
  *
  * Every dial a received band holds is decoded all the time: its 12 kHz USB
  * audio (digi_rx.c, as a stream) goes to ionospotter-ohfd's stdin — the C
@@ -28,7 +28,7 @@
 
 G_BEGIN_DECLS
 
-#define SKIM_OHF_MAX_SLOTS  32
+#define SKIM_OHF_MAX_SLOTS  48          /* the default list is 29 dials          */
 #define SKIM_OHF_KEEP_S     7200        /* events kept for the page (2 h)        */
 #define SKIM_OHF_KEEP_N     4000
 #define SKIM_OHF_FOLD_S     600         /* a call+band spotted once in 10 min    */
@@ -38,16 +38,17 @@ G_BEGIN_DECLS
 typedef struct {
   const char *band;
   double      dial_hz;
-  gboolean    narrow;                   /* 500 Hz only (30 m)                    */
+  gboolean    narrow;                   /* the four 500 Hz slots only            */
 } SkimOhfDial;
 
-/* open-hf-2800's suggested trial frequencies (README, v0.4.0-beta.7),
- * NULL-terminated: 40 m 7.088, 30 m 10.133 (500 Hz only), 20 m 14.115,
- * 10 m 28.110 MHz USB-D. */
+/* open-hf-2800's calling frequencies, 160 to 6 m, the union of its band
+ * plan profiles (v0.5.2-beta.3: us-fcc, uk-rsgb, iaru-r1/r2/r3,
+ * unrestricted), NULL-terminated; tools/ohf-dials.py makes it. */
 extern const SkimOhfDial SKIM_OHF_DIALS[];
-/* "7.088 10.133n 14.115 28110" (MHz, or kHz over 1000; a trailing n = 500 Hz
- * only) → up to max dials, the band named from the frequency ("" when
- * outside every band). NULL or blank = SKIM_OHF_DIALS. Returns the count;
+/* "7.088 10.133n 14.115 28110" (MHz, or kHz over 1000; a trailing n = the
+ * 500 Hz slots only) → up to max dials, the band named from the frequency ("" when
+ * outside every band). NULL or blank = SKIM_OHF_DIALS, "none" = none (0).
+ * Returns the count;
  * *bad = the first word not read (NULL = none; free it). */
 guint skim_ohf_parse_dials(const char *text, SkimOhfDial *out, char (*bands)[8], guint max, char **bad);
 /* The default list as [ohf] dials would write it. */
