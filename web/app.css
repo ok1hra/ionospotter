@@ -1651,6 +1651,15 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 /* the spot database's search (dbsearch.js) */
 .dbs-rh { display: flex; gap: 12px; align-items: baseline; margin: 8px 0 4px; }
 .dbs-t td.l a.nocq { font-style: italic; }
+/* a column head sorts the results loaded: ▴ ascending, ▾ descending, the one in use lit */
+.dbs-t th.sort { cursor: pointer; user-select: none; white-space: nowrap; }
+.dbs-t th.sort.on { color: var(--fg); }
+.dbs-t th .sa { display: inline-flex; flex-direction: column; vertical-align: middle; margin-left: 3px; font-size: 10px; line-height: 8px; }
+.dbs-t th .sa i { font-style: normal; color: var(--faint); padding: 0 2px; }
+.dbs-t th .sa i:hover { color: var(--fg); }
+.dbs-t th .sa i.on { color: var(--hot); }
+.dbs-uniq { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; user-select: none; white-space: nowrap; }
+.dbs-uniq.off { opacity: .45; cursor: default; }
 .dbs-t tr.dbs-pick { cursor: pointer; }
 .dbs-t tr.dbs-pick:hover td { background: rgba(127, 127, 127, .08); }
 /* the search (Dan, 2026-12-06): one low line over the DX cluster on a
@@ -1673,6 +1682,9 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dbs-snr input { width: 4.2em; font-size: 13px; padding: 2px 4px; }
 .dbs-snr input::placeholder { color: var(--mut); }
 .dbs-bar .dbs-go { padding: 3px 14px; background: var(--hot); border: 1px solid var(--hot); color: var(--hot-ink); font-weight: 700; cursor: pointer; }
+.dbs-bar .dbs-reset { padding: 3px 10px; background: transparent; border: 1px solid var(--ln); color: var(--mut); font-size: 12px; cursor: pointer; }
+.dbs-bar .dbs-reset:hover, .dbs-bar .dbs-reset:focus-visible { color: var(--fg); border-color: var(--mut); }
+.dbs-bar .dbs-reset[hidden] { display: none; }
 .dbs-count { color: var(--mut); font-size: 12px; }
 .dbs-count b { color: var(--fg); font-weight: 600; }
 .dbs-msg { color: var(--mut); font-size: 12px; }

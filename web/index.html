@@ -191,10 +191,12 @@
         <select id="dbs-when" aria-label="since"><option value="">all the time kept</option><option value="1">the last 24 h</option>
           <option value="7">7 days</option><option value="30">30 days</option><option value="365">a year</option></select>
         <span class="dbs-snr" title="the spot's SNR in dB, from … to (either may stay empty)"><label for="dbs-snr-lo">SNR</label>
-          <input id="dbs-snr-lo" type="number" inputmode="numeric" step="1" min="-99" max="99" placeholder="from"
-            aria-label="SNR from, dB">–<input id="dbs-snr-hi" type="number" inputmode="numeric" step="1" min="-99" max="99"
+          <input id="dbs-snr-lo" type="number" step="1" min="-99" max="99" placeholder="from"
+            aria-label="SNR from, dB">–<input id="dbs-snr-hi" type="number" step="1" min="-99" max="99"
             placeholder="to" aria-label="SNR to, dB"><span class="mut">dB</span></span>
         <button type="submit" class="primary dbs-go">search</button>
+        <button type="button" id="dbs-reset" class="dbs-reset" hidden
+          title="empty every field of the search: the call, band, mode, continent, time and SNR">clear all</button>
         <span id="dbs-count" class="dbs-count" title="what the spot database holds (for the band, mode and time picked)"></span>
         <span id="dbs-msg" class="dbs-msg" role="status"></span>
       </form>
@@ -226,6 +228,8 @@
       <div id="dbs-calls" class="dbs-calls" hidden></div>
       <div id="dbs-res" hidden>
         <div class="dbs-rh"><span id="dbs-n" class="mut"></span>
+          <label class="dbs-uniq" title="each call once: its newest spot the search finds — for a call's start or a * alone"><input
+            type="checkbox" id="dbs-uniq">unique calls</label>
           <button type="button" id="dbs-csv" class="small" hidden title="these results as a CSV file">CSV</button></div>
         <div class="wrap"><table id="dbs-t" class="grid dbs-t"></table></div>
         <button type="button" id="dbs-more" class="small" hidden>older spots</button>

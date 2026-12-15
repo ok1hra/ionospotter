@@ -13,14 +13,20 @@
 // "older spots"; with none of those picked it lists nothing. The SNR range
 // (from … to, in whole dB, either end may stay empty) and the continent (the
 // spotted call's, as cont.js has it — the database keeps it with the call)
-// narrow every search.
+// narrow every search. "clear all" empties every field of the form at once.
+// The results (2026-12-15, Dan): "unique calls" asks the helper for each call
+// once — its newest spot the search finds, a page of calls at a time (a call
+// on one page never comes back on the next); a whole call ignores it (every
+// spot of it). Each column head sorts the results loaded — ▴ ascending, ▾
+// descending, a click on the head turns it round; ties stay newest first.
 // Everything comes from GET /api/db/* — the server asks its sandboxed
 // helper; nothing here is SQL. Plain JS, uses app.js's $, esc, fmt,
 // fmtKhz, getJSON and status.
 'use strict';
 
 const Dbs = (() => {
-  const S = { q: null, rows: [], more: false, busy: false, counted: '', countAt: 0, info: null, infoAt: 0, call: null };
+  const S = { q: null, rows: [], more: false, busy: false, counted: '', countAt: 0, info: null, infoAt: 0, call: null,
+              uniq: false, sort: { k: 't', down: true } };
   const manager = () => !!document.getElementById('hdr-update');   // the manager's page has the update badge
   const COLS = ['id', 't', 'call', 'hz', 'band', 'mode', 'snr', 'speed', 'src', 'flags', 'phase_db', 'phase_a_db',
                 'ab_db', 'share_a', 'msg'];
@@ -35,6 +41,9 @@ const Dbs = (() => {
   const clean = (v) => v.toUpperCase().replace(/\s+/g, '');
   const callOk = (v) => !v || v === '*' || /^[A-Z0-9/]{1,15}\*?$/.test(v) || /^[A-Z0-9/]{1,14}\*$/.test(v);
   const anyCall = (v) => !v || v === '*';
+  const wholeCall = (v) => !anyCall(v) && !v.endsWith('*');
+  // "unique calls": ticked, and the call not a whole one
+  const uniqOn = () => $('#dbs-uniq').checked && !wholeCall(clean($('#dbs-call').value));
 
   // the SNR range's ends: whole dB, null = open
   const snrOf = (id) => {
@@ -70,6 +79,7 @@ const Dbs = (() => {
     const lo = snrOf('#dbs-snr-lo'), hi = snrOf('#dbs-snr-hi');
     if (Number.isFinite(lo)) p.set('snr_min', String(lo));
     if (Number.isFinite(hi)) p.set('snr_max', String(hi));
+    if (uniqOn()) p.set('unique', '1');
     for (const [k, v] of Object.entries(extra)) p.set(k, String(v));
     return p;
   }
@@ -81,7 +91,7 @@ const Dbs = (() => {
     const el = $('#dbs-count');
     if (!el || !status || !status.db || status.db.spots === undefined) return;
     const p = params();
-    for (const k of ['call', 'cont', 'snr_min', 'snr_max']) p.delete(k);   // the counts are by band, mode and time
+    for (const k of ['call', 'cont', 'snr_min', 'snr_max', 'unique']) p.delete(k);   // the counts are by band, mode and time
     const key = p.toString();
     let spots = status.db.spots, calls = status.db.calls, since = status.db.oldest_t;
     if (key) {
@@ -121,6 +131,7 @@ const Dbs = (() => {
     keep();
     msg.textContent = 'searching…';
     const extra = { limit: anyCall(call) || manager() ? 200 : 100 };
+    const uniq = uniqOn();
     if (next && S.rows.length) {
       const last = S.rows[S.rows.length - 1];
       extra.before_t = col(last, 't');
@@ -130,6 +141,7 @@ const Dbs = (() => {
       const j = await ask(`api/db/search?${params(extra)}`);
       S.rows = next ? S.rows.concat(j.rows) : j.rows;
       S.more = j.more;
+      if (!next) S.uniq = uniq;
       msg.textContent = '';
       draw();
       // a whole call: its history and charts over the list; a prefix or
@@ -144,19 +156,59 @@ const Dbs = (() => {
     }
   }
 
+  // ---- the results' columns: key, head, class, tip, what it sorts by --------------------
+  const fromText = (r) => [(col(r, 'flags') & 1) ? 'not CQ' : (col(r, 'src') || ''), col(r, 'msg') || ''].filter(Boolean).join(' · ');
+  const COLDEF = [
+    ['t', 'UTC', 'l', 'when it was spotted', (r) => col(r, 't')],
+    ['hz', 'kHz', '', 'the frequency', (r) => col(r, 'hz')],
+    ['call', 'call', 'l', 'the station spotted', (r) => col(r, 'call')],
+    ['mode', 'mode', 'l', 'the mode', (r) => col(r, 'mode')],
+    // a band by its frequency: 160 m before 80 m (a band's name is its wavelength)
+    ['band', 'band', 'l', 'the band', (r) => { const m = parseFloat(col(r, 'band')); return Number.isFinite(m) && m > 0 ? 1 / m : null; }],
+    ['snr', 'SNR', '', 'dB', (r) => col(r, 'snr')],
+    ['speed', 'WPM', '', 'CW: words a minute', (r) => col(r, 'speed') || null],
+    ['phase_db', 'Φ dB', '', 'what phasing gave: dB over the better antenna', (r) => col(r, 'phase_db')],
+    ['from', 'from · message', 'l', 'where the spot came from, a digital spot\'s message', (r) => fromText(r)],
+  ];
+  const UP_FIRST = new Set(['hz', 'call', 'mode', 'band', 'from']);   // a new column: these A → Z, the rest highest first
+  // the rows loaded, as the column heads sort them (an empty value last either way)
+  function sorted() {
+    const c = COLDEF.find((d) => d[0] === S.sort.k) || COLDEF[0];
+    if (c[0] === 't' && S.sort.down) return S.rows;                    // the helper's own order
+    const dir = S.sort.down ? -1 : 1;
+    const none = (v) => v === null || v === undefined || v === '' || Number.isNaN(v);
+    return S.rows.map((r, i) => [r, c[4](r), i]).sort((a, b) => {
+      const x = a[1], y = b[1];
+      if (none(x) || none(y)) return none(x) && none(y) ? a[2] - b[2] : none(x) ? 1 : -1;
+      return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir || a[2] - b[2];
+    }).map((x) => x[0]);
+  }
+  function sortWords() {
+    const { k, down } = S.sort;
+    if (k === 't') return down ? 'newest first' : 'oldest first';
+    const c = COLDEF.find((d) => d[0] === k);
+    const name = c ? c[1] : k;
+    return `sorted by ${name}, ${k === 'call' || k === 'mode' || k === 'from' ? (down ? 'Z → A' : 'A → Z')
+      : down ? 'highest first' : 'lowest first'}${S.more ? ` — the ${fmt(S.rows.length)} loaded` : ''}`;
+  }
+
   function draw() {
     const box = $('#dbs-res');
     box.hidden = false;
     $('#srch-empty').hidden = true;
     const mgr = manager();
     const phased = S.rows.some((r) => col(r, 'phase_db') !== null);
-    const head = '<tr><th class="l">UTC</th><th>kHz</th><th class="l">call</th><th class="l">mode</th>' +
-      '<th class="l">band</th><th>SNR</th><th>WPM</th>' + (phased ? '<th title="what phasing gave: dB over the better antenna">Φ dB</th>' : '') +
-      '<th class="l">from · message</th></tr>';
-    const body = S.rows.map((r) => {
+    const cols = COLDEF.filter((d) => d[0] !== 'phase_db' || phased);
+    const head = '<tr>' + cols.map(([k, name, c, tip]) => {
+      const on = S.sort.k === k;
+      return `<th class="${c} sort${on ? ' on' : ''}" data-k="${k}" title="${esc(tip)} — a click sorts by it"` +
+        ` aria-sort="${on ? (S.sort.down ? 'descending' : 'ascending') : 'none'}">${name}<span class="sa" aria-hidden="true">` +
+        `<i data-d="up"${on && !S.sort.down ? ' class="on"' : ''} title="ascending">▴</i>` +
+        `<i data-d="dn"${on && S.sort.down ? ' class="on"' : ''} title="descending">▾</i></span></th>`;
+    }).join('') + '</tr>';
+    const body = sorted().map((r) => {
       const f = col(r, 'flags');
-      const src = (f & 1) ? 'not CQ' : (col(r, 'src') || '');
-      const extra = [src, col(r, 'msg') || ''].filter(Boolean).join(' · ');
+      const extra = fromText(r);
       return `<tr data-id="${col(r, 'id')}"${mgr ? ' class="dbs-pick" title="what the decoder knew of this spot"' : ''}>` +
         `<td class="l">${esc(when(col(r, 't')))}</td><td>${fmtKhz(col(r, 'hz') / 1000)}</td>` +
         `<td class="l"><a href="#" class="dbs-c${(f & 17) ? ' nocq' : ''}">${esc(col(r, 'call'))}</a></td>` +
@@ -165,10 +217,21 @@ const Dbs = (() => {
         (phased ? `<td>${tenth(col(r, 'phase_db'), 1)}</td>` : '') +
         `<td class="l mut">${esc(extra)}</td></tr>`;
     }).join('');
-    $('#dbs-t').innerHTML = head + (body || `<tr><td colspan="${phased ? 9 : 8}" class="mut">no spot found</td></tr>`);
+    $('#dbs-t').innerHTML = head + (body || `<tr><td colspan="${cols.length}" class="mut">no spot found</td></tr>`);
     $('#dbs-more').hidden = !S.more;
-    $('#dbs-n').textContent = S.rows.length ? `${fmt(S.rows.length)}${S.more ? '+' : ''} spot${S.rows.length === 1 ? '' : 's'}, newest first` : '';
-    $('#dbs-csv').hidden = !S.rows.length;
+    $('#dbs-more').textContent = S.uniq ? 'more calls' : 'older spots';
+    const n = S.rows.length;
+    $('#dbs-n').textContent = !n ? '' : S.uniq
+      ? `${fmt(n)}${S.more ? '+' : ''} call${n === 1 ? '' : 's'}, each its newest spot · ${sortWords()}`
+      : `${fmt(n)}${S.more ? '+' : ''} spot${n === 1 ? '' : 's'}, ${sortWords()}`;
+    $('#dbs-csv').hidden = !n;
+    uniqShow();
+  }
+  // a whole call: every spot of it, "unique calls" has nothing to do
+  function uniqShow() {
+    const whole = wholeCall(clean($('#dbs-call').value));
+    $('#dbs-uniq').disabled = whole;
+    $('#dbs-uniq').parentElement.classList.toggle('off', whole);
   }
 
   // ---- a call's history ---------------------------------------------------------------
@@ -254,6 +317,7 @@ const Dbs = (() => {
   // a prefix (or nothing typed): the calls in the results, the most spots first
   function callsBox() {
     const box = $('#dbs-calls');
+    if (S.uniq) { box.hidden = true; return; }                       // each call once already: the list says it
     const cnt = new Map();
     for (const r of S.rows) cnt.set(col(r, 'call'), (cnt.get(col(r, 'call')) || 0) + 1);
     if (cnt.size < 2) { box.hidden = true; return; }
@@ -306,7 +370,31 @@ const Dbs = (() => {
     clearShow();
     return true;
   }
-  const clearShow = () => { $('#dbs-clear').hidden = !$('#dbs-call').value; };
+  // the field's × and the form's "clear all": shown while there is something to clear
+  const FIELDS = ['#dbs-call', '#dbs-band', '#dbs-mode', '#dbs-cont', '#dbs-when', '#dbs-snr-lo', '#dbs-snr-hi'];
+  const clearShow = () => {
+    $('#dbs-clear').hidden = !$('#dbs-call').value;
+    $('#dbs-reset').hidden = !FIELDS.some((id) => $(id).value !== '' || ($(id).validity && $(id).validity.badInput));
+  };
+  function resetAll() {
+    for (const id of FIELDS) $(id).value = '';
+    S.wantBand = null;
+    $('#dbs-msg').textContent = '';
+    clearShow();
+    counts();
+    $('#dbs-call').focus();
+  }
+  // the results' view: unique calls and the sort, for this browser tab
+  function viewKeep() {
+    try { sessionStorage.setItem('skdbsv', JSON.stringify({ u: $('#dbs-uniq').checked, k: S.sort.k, d: S.sort.down })); } catch (e) { /* private window */ }
+  }
+  function viewRestore() {
+    let v = null;
+    try { v = JSON.parse(sessionStorage.getItem('skdbsv') || 'null'); } catch (e) { v = null; }
+    if (!v || typeof v !== 'object') return;
+    $('#dbs-uniq').checked = v.u === true;
+    if (COLDEF.some((d) => d[0] === v.k)) S.sort = { k: v.k, down: v.d === true };
+  }
 
   // ---- a spot's context (the manager) ---------------------------------------------------
   async function spotBox(id) {
@@ -393,7 +481,7 @@ const Dbs = (() => {
   function csv() {
     const q = (v) => (v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     const lines = ['utc,khz,call,mode,band,snr_db,speed,source,phase_db,message'];
-    for (const r of S.rows) {
+    for (const r of sorted()) {
       lines.push([when(col(r, 't')), (col(r, 'hz') / 1000).toFixed(1), col(r, 'call'), col(r, 'mode'), col(r, 'band'),
                   col(r, 'snr') == null ? '' : col(r, 'snr') / 10, col(r, 'speed') ? col(r, 'speed') / 10 : '',
                   (col(r, 'flags') & 1) ? 'not CQ' : col(r, 'src'), col(r, 'phase_db') == null ? '' : col(r, 'phase_db') / 10,
@@ -484,12 +572,21 @@ const Dbs = (() => {
     $('#dbs-form').addEventListener('submit', (e) => { e.preventDefault(); search(false); });
     $('#dbs-more').addEventListener('click', () => search(true));
     $('#dbs-csv').addEventListener('click', csv);
-    $('#dbs-call').addEventListener('input', clearShow);
+    $('#dbs-form').addEventListener('input', clearShow);
+    $('#dbs-form').addEventListener('change', clearShow);
+    $('#dbs-call').addEventListener('input', uniqShow);
     $('#dbs-clear').addEventListener('click', () => {
       $('#dbs-call').value = '';
       $('#dbs-msg').textContent = '';
       clearShow();
+      uniqShow();
       $('#dbs-call').focus();
+    });
+    $('#dbs-reset').addEventListener('click', () => { resetAll(); uniqShow(); });
+    viewRestore();
+    $('#dbs-uniq').addEventListener('change', () => {
+      viewKeep();
+      if (S.rows.length || !$('#dbs-res').hidden) search(false);   // the same question, each call once (or not)
     });
     $('#srch-back').addEventListener('click', back);
     $('#dbs-calls').addEventListener('click', (e) => {
@@ -522,6 +619,16 @@ const Dbs = (() => {
     if (tab === 'search') tabs.search.enter();
     for (const id of ['#dbs-band', '#dbs-mode', '#dbs-when']) $(id).addEventListener('change', () => counts());
     $('#dbs-t').addEventListener('click', (e) => {
+      const th = e.target.closest('th[data-k]');
+      if (th) {
+        const k = th.dataset.k, d = e.target.closest('i[data-d]');
+        if (d) S.sort = { k, down: d.dataset.d === 'dn' };
+        else if (S.sort.k === k) S.sort = { k, down: !S.sort.down };
+        else S.sort = { k, down: !UP_FIRST.has(k) };
+        viewKeep();
+        draw();
+        return;
+      }
       const a = e.target.closest('a.dbs-c');
       if (a) {
         e.preventDefault();
