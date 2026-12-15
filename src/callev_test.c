@@ -16,8 +16,11 @@
  * master.scp, spots.jsonl): ionospotter-callev-replay's decisions, byte for byte
  * — skipped (exit 77) without it.
  * The learned preset (a GBDT over the hypothesis rows): four rows' P as
- * Python's, and with a fixture's spots-learned.ref its spots as Python's
- * (tools/pileup-sim/nn/fixture_ref.py writes it).
+ * Python's (both models: without the station's own dictionary and with it),
+ * and with a fixture's spots-learned.ref its spots as Python's — with its
+ * own/ (the station's own spots of the days before) and
+ * spots-learned-own.ref the same with the dictionary
+ * (tools/pileup-sim/nn/fixture_ref.py writes both).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -435,38 +438,46 @@ static void synthetic_rtty(const char *dir) {
 }
 
 /* the learned layer (preset learned): four hypothesis lines of the 40 m
- * fixture (their last four fields, the air's dictionary of before, are
- * read by no model now) and the P the Python model (LightGBM, float32
- * input; model-v21p) gave them: the C trees must agree; a new model
- * (callev_gbdt_tables.h) = new lines (tools/pileup-sim/nn/export_c.py's
- * model, real_train.py --model) */
-static const struct { const char *line; double p; } GBDT_ROWS[] = {
-  { "1796330372.913\t7020997.2\t7020997.8\tEA1C\tEA1C\t0\t0\t0\t1.0986\t0.40547\t0\t0.69315\t1\t0\t0\t0.69315\t0\t0\t1.3517\t0\t0\t1\t1\t0\t1\t-1.0\t13\t27\t1\t0\t0\t1\t1\t1\t1\t0.0\t1\t1\t0\t1\t4\t1\t0\t9.4821\t0\t0\t4\t1\t0\t0\t0\t0.49981\t0.10475\t1\t0.49981\t7.982\t25\t1\t0\t0\t0\t-1.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t2.19722462\t9.12956429\t0\t8.70350647",
-    0.031502553918093576 },
-  { "1796327769.521\t7025984.0\t7025983.6\tR1CCE\tR1CCE\t0\t0\t0\t0\t-1.0986\t0\t0.69315\t1\t0\t0\t1.0986\t1\t0\t4.0108\t0\t0\t2\t2\t0\t0\t-1.0\t11\t3\t1\t0\t0\t1\t1\t0\t0\t0.0\t1\t1\t0\t1\t5\t1\t0\t10\t0.69315\t0\t5\t1\t0\t0\t0\t0.81757\t0.32403\t2\t0.81757\t18.91\t4\t2\t0\t0\t1\t-1.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t5.51342869\t6.16751671\t8.41582489\t1.9459101",
-    0.5609763345673989 },
-  { "1796324656.859\t7031990.5\t7031989.0\tIZ7E6YK\tIZ7EBY\t0\t0\t0\t0\t-0.69315\t0\t0\t1\t0\t0\t0.69315\t0\t0\t1.9879\t0\t0\t1\t1\t0\t0\t-1.0\t5\t5\t1\t0\t0\t0\t1\t0\t0\t0.0\t0\t1\t0\t1\t6\t1\t-0.89478\t9.2122\t2.3026\t0\t6\t1\t-0\t0\t-0.89478\t0.98957\t0.74454\t10\t0.98957\t90.62\t5\t8\t4\t0\t0\t358.0\t0\t1\t0\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t7.54062176\t1.38629436\t6.76619148\t4.34380531",
-    0.972998029864132 },
-  { "1796322851.099\t7029708.8\t7029708.6\tYU7KW\tYU7KW\t2.4849\t0\t2\t0.69315\t-0.69315\t1.0986\t0\t1\t1\t0\t1.7918\t0\t1\t5.6084\t11\t0\t11\t5\t0\t0\t267.7\t2\t6\t1\t1\t2\t2\t0\t1\t0\t267.5\t1\t1\t1\t1\t5\t1\t-4.8926\t9.2464\t2.7081\t1\t5\t1\t-4.8926\t2.7081\t-3\t2.0866e-18\t0.99933\t15\t2.0866e-18\t111\t24\t11\t11\t0\t0\t267.7\t0\t0\t0\t0\t2\t2\t0\t0\t0\t0\t0\t0\t0\t5000.0\t9.19309235\t8.76841831\t10.0307808\t6.27664328",
-    0.9986202395875152 },
+ * fixture (with the station's own dictionary: ob … eeg filled from its
+ * own/) and the P the Python models (LightGBM, float32 input) gave them —
+ * without the dictionary (model-v21p) and with it (model-v21o): the C trees
+ * must agree; a new model (callev_gbdt_tables.h, callev_gbdo_tables.h) = new
+ * lines (tools/pileup-sim/nn/export_c.py's model, real_train.py --model) */
+static const struct { const char *line; double p, po; } GBDT_ROWS[] = {
+  { "1796324318.107\t7023991.3\t7023996.7\tRR5NN\tRR5NN\t0\t0\t0\t0\t0.40547\t0\t0\t1\t0\t0\t0.69315\t0\t0\t1.9791\t0\t0\t1\t1\t0\t0\t-1.0\t12\t23\t1\t0\t0\t0\t1\t0\t1\t0.0\t1\t1\t0\t1\t5\t1\t0\t10\t0\t0\t5\t1\t0\t0\t0\t0.18241\t0.099206\t1\t0.18241\t7.393\t2\t1\t0\t0\t0\t-1.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t0\t0\t0\t4\t1\t5\t2\t0\t0",
+    0.047387558934610594, 0.029853682758718882 },
+  { "1796324811.931\t7009990.3\t7009986.0\tYT3M\tYT3T\t0\t0\t0\t0\t-0.69315\t0\t0\t1\t0\t0\t0.69315\t0\t1\t1.6886\t0\t0\t1\t1\t0\t0\t-1.0\t3\t2\t1\t0\t0\t0\t1\t0\t0\t0.0\t0\t1\t1\t1\t4\t1\t-0.00044785\t3.3099\t1.3863\t1\t4\t1\t-0.00044785\t1.3863\t-0.00017914\t0.99752\t0.9736\t4\t0.99752\t13.24\t45\t3\t0\t0\t0\t-1.0\t0\t0\t0\t0\t1\t1\t1\t0\t0\t0\t0\t1\t0\t5000.0\t1\t6\t0\t5\t2\t0\t0\t0\t0",
+    0.4623977853882559, 0.5006161980989458 },
+  { "1796328752.987\t7029447.3\t7029449.4\tG4YWL\tG4YWL\t0.69315\t0\t0\t0\t-0.69315\t1.3863\t0\t1\t1\t0\t0.69315\t0\t0\t1.3297\t1\t0\t1\t1\t0\t0\t-1.0\t1\t3\t1\t1\t3\t3\t0\t0\t0\t0.0\t1\t1\t0\t1\t5\t1\t-2.5989\t0.1612\t0.69315\t0\t5\t1\t-0\t0\t-0.51978\t0.0054476\t0.064356\t2\t0.0054476\t0.03031\t7\t1\t1\t0\t0\t-1.0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t3\t3\t0\t0\t0\t5\t6\t1\t0",
+    0.21187090138164258, 0.8668062272487153 },
+  { "1796328912.987\t7025485.4\t7025478.8\tR4FDH\tR4FDH\t2.9957\t0\t2\t0\t-0.40547\t1.0986\t0\t1\t1\t0\t2.6391\t0\t1\t5.9912\t19\t0\t19\t13\t0\t0\t391.0\t6\t5\t1\t1\t2\t2\t0\t0\t0\t394.7\t1\t1\t1\t1\t5\t1\t0\t1.491\t2.9444\t1\t5\t1\t0\t2.9444\t0\t1\t0.99574\t19\t1\t17.89\t6\t19\t19\t0\t0\t391.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t0\t0\t0\t0\t0\t2\t2\t0\t0",
+    0.9995522172348001, 0.9989996502386154 },
 };
 
 static void gbdt_rows(void) {
   for (guint i = 0; i < G_N_ELEMENTS(GBDT_ROWS); i++) {
-    const double p = skim_callev_gbdt_p(GBDT_ROWS[i].line);
+    const double p = skim_callev_gbdt_p(GBDT_ROWS[i].line, FALSE);
     char *msg = g_strdup_printf("learned: row %u P %.15f as Python's %.15f", i, p, GBDT_ROWS[i].p);
     check(fabs(p - GBDT_ROWS[i].p) <= 1e-12, msg);
+    g_free(msg);
+    const double po = skim_callev_gbdt_p(GBDT_ROWS[i].line, TRUE);
+    msg = g_strdup_printf("learned with its own dictionary: row %u P %.15f as Python's %.15f", i, po,
+                          GBDT_ROWS[i].po);
+    check(fabs(po - GBDT_ROWS[i].po) <= 1e-12, msg);
     g_free(msg);
   }
 }
 
 /* the fixture's learned spots against Python's (spots-learned.ref: when,
  * where and the call of each, g0.py decide over the full model's P) */
-static void fixture_learned(const char *tool, const char *name, const char *hd, const char *scp) {
-  char *ref_p = g_build_filename(hd, "spots-learned.ref", NULL);
+static void fixture_learned1(const char *tool, const char *name, const char *hd, const char *scp, gboolean own) {
+  char *ref_p = g_build_filename(hd, own ? "spots-learned-own.ref" : "spots-learned.ref", NULL);
+  char *odir = g_build_filename(hd, "own", NULL);
   char *ref = NULL;
   if (g_file_get_contents(ref_p, &ref, NULL, NULL)) {
-    char *argv[] = { (char *)tool, "--preset", "learned", "--scp", (char *)scp, (char *)hd, NULL };
+    char *plain[] = { (char *)tool, "--preset", "learned", "--scp", (char *)scp, (char *)hd, NULL };
+    char *witho[] = { (char *)tool, "--preset", "learned", "--scp", (char *)scp, "--own", odir, (char *)hd, NULL };
+    char **argv = own ? witho : plain;
     char *out = NULL;
     gint st = -1;
     g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, &out, NULL, &st, NULL);
@@ -479,14 +490,23 @@ static void fixture_learned(const char *tool, const char *name, const char *hd, 
       if (q && (!nl || q < nl)) { g_string_append_len(got, l, q + 2 - l); g_string_append_c(got, '\n'); }
       l = nl ? nl + 1 : NULL;
     }
-    char *msg = g_strdup_printf("%s: the learned preset's spots as Python's (%zu bytes)", name, got->len);
+    char *msg = g_strdup_printf("%s: the learned preset's spots%s as Python's (%zu bytes)", name,
+                                own ? " with its own dictionary" : "", got->len);
     check(st == 0 && strcmp(got->str, ref) == 0, msg);
     g_free(msg);
     g_string_free(got, TRUE);
     g_free(out);
     g_free(ref);
   }
+  g_free(odir);
   g_free(ref_p);
+}
+
+/* … without the dictionary, and with the fixture's (own/: the station's own
+ * spots of the days before, spots-learned-own.ref) */
+static void fixture_learned(const char *tool, const char *name, const char *hd, const char *scp) {
+  fixture_learned1(tool, name, hd, scp, FALSE);
+  fixture_learned1(tool, name, hd, scp, TRUE);
 }
 
 /* the fixture: ionospotter-callev-replay's lines, byte for byte */
@@ -526,11 +546,22 @@ static int fixture(const char *tool) {
 }
 
 /* the learned preset's names: in the config "learned", its spots
- * "learned-0.1" */
+ * "learned-0.1" ("o" once the model with its own dictionary decided); any
+ * other preset has none of its own here */
 static void learned_names(void) {
   SkimCallevPreset p;
   check(skim_callev_preset_parse("learned", &p) && p == SKIM_CALLEV_LEARNED, "learned: the config's name");
   check(strcmp(skim_callev_preset_tag(SKIM_CALLEV_LEARNED), "learned-0.1") == 0, "learned: its tag learned-0.1");
+  SkimCallev *x = skim_callev_new(SKIM_CALLEV_LEARNED, NULL, NULL);
+  const char *t = skim_callev_learned_tag(x);
+  check(t && strcmp(t, "learned-0.1") == 0, "learned: no spot yet, no dictionary: learned-0.1");
+  skim_callev_free(x);
+  x = skim_callev_new(SKIM_CALLEV_V2, NULL, NULL);
+  check(skim_callev_learned_tag(x) == NULL, "learned: v2 has no learned tag");
+  skim_callev_free(x);
+  x = skim_callev_new_rtty(SKIM_CALLEV_LEARNED, NULL, NULL);
+  check(skim_callev_learned_tag(x) == NULL, "learned: RTTY runs balanced, no learned tag");
+  skim_callev_free(x);
 }
 
 int main(int argc, char **argv) {
