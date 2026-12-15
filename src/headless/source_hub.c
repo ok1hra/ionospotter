@@ -181,7 +181,7 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
     g_free(hello);
     char *ans = sent ? read_line(sock) : NULL;
     gsize n = 0;
-    if (ans && sscanf(ans, SKIM_HD_HUB_PROTO " CONFIG %zu", &n) == 1 && n < 65536) {
+    if (ans && sscanf(ans, SKIM_HD_HUB_PROTO " CONFIG %zu", &n) == 1 && n < SKIM_HD_HUB_FRAG_MAX) {
       char *frag = g_malloc0(n + 1);
       if (read_n(sock, frag, n)) {
         *fragment = frag;

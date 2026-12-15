@@ -608,19 +608,38 @@ gboolean skim_hd_config_restore(const char *path, const char *backup, GError **e
 
 /* ---- hub and worker ------------------------------------------------------------ */
 
-/* What a hub tells the worker "worker": the bands assigned to it ("@worker",
- * on), the rate, [decode] and the feed policy of hub_text — an ini
- * fragment; NULL when nothing is assigned to it. */
+/* What a hub tells the worker "worker" (docs/HUB.md "The cluster"): its
+ * whole config but its own machine — the bands assigned to it ("@worker",
+ * on) with their [schedule], the rate, and every group but SKIM_HD_CLUSTER_KEEP
+ * (a group added later goes too: nothing is forgotten), its [filter] good
+ * joined with `good` (the hub's good-calls file; NULL = none), a [cluster]
+ * group naming the hub — an ini fragment; NULL when nothing is assigned. */
 char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char *worker);
 /* … the hub bands in mask (bit = band index: named for it and the offered
  * @auto ones the hub gave it); mask 0 = by name as above. */
 char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const char *worker,
-                                          guint32 mask);
+                                          guint32 mask, const char *const *good);
 
-/* The worker's own ini with a hub's fragment over it: [bands] and [decode]
- * from the fragment, its [feed] keys and [radio] rate set; everything else
- * (radio type/host, [hub], [status], [web], its feed port…) stays the
- * worker's. NULL + error when either is no key file. */
+/* The groups a hub keeps to itself — its radio and board, its hub server,
+ * its page and its outward services: a worker keeps its own values of them
+ * (its name, its address, its own page). NULL-terminated. */
+extern const char *const SKIM_HD_CLUSTER_KEEP[];
+/* … the keys of a shared group each side keeps ("group.key": its ports, its
+ * logs' directories, its address). */
+extern const char *const SKIM_HD_CLUSTER_KEEP_KEYS[];
+/* What a worker never does, whatever its hub's config or its own file says
+ * ("group.key", value pairs, NULL-terminated): every outward service runs at
+ * the hub, on the spots the worker sends up. */
+extern const char *const SKIM_HD_CLUSTER_OFF[][2];
+
+/* The worker's own ini with a hub's fragment over it. A fragment with a
+ * [cluster] group (a hub of 2026-12-16 on): every group the fragment may
+ * carry is the hub's (the worker's own of them are dropped, even where the
+ * fragment has none: the defaults then, as at the hub), the worker keeps
+ * SKIM_HD_CLUSTER_KEEP and SKIM_HD_CLUSTER_KEEP_KEYS ([radio] rate from the
+ * fragment), and SKIM_HD_CLUSTER_OFF is set over all. An older hub's
+ * fragment: [bands] and [decode] from it, its [feed] keys and [radio] rate
+ * set, the rest the worker's. NULL + error when either is no key file. */
 char *skim_hd_config_worker_merge(const char *own, gsize own_len, const char *frag,
                                   gsize frag_len, GError **error);
 

@@ -59,6 +59,7 @@ G_BEGIN_DECLS
 #define SKIM_HD_HUB_HDR      32
 #define SKIM_HD_HUB_FULLSCALE 8388608.0f      /* 2^23: int24 ↔ float          */
 #define SKIM_HD_HUB_F_TX     0x01u            /* flags: the station transmits */
+#define SKIM_HD_HUB_FRAG_MAX (16u << 20)      /* a CONFIG's bytes at most (the good calls) */
 
 typedef struct _SkimHdHub SkimHdHub;
 

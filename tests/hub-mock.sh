@@ -3,9 +3,9 @@
 # mock source with 40m decoded here and 20m passed to the worker "pc2"; the
 # worker ([radio] type=hub) gets its band and policy from the hub, decodes
 # the IQ it is sent and its spot leaves on the HUB's feed under the hub's
-# call. The worker's own telnet feed is also one of the hub's peers, so its
-# spot reaches the hub twice — once goes out, the other is a counted
-# duplicate. Then the hub assigns 40m to pc2 too: the worker restarts by
+# call. The worker runs no telnet feed of its own (the cluster: every
+# outward service at the hub — docs/HUB.md), whatever its file says. Then
+# the hub assigns 40m to pc2 too: the worker restarts by
 # itself and decodes both. Discovery lists the hub and the worker in their
 # roles; SIGTERM stops both cleanly.
 #
@@ -44,8 +44,6 @@ settle_nodict_s=0
 name=central
 port=$HUB
 allow=127.0.0.0/8
-[peers]
-hosts=127.0.0.1:$WFEED
 [status]
 console_s=0
 http_port=$HHTTP
@@ -110,7 +108,7 @@ fi
 [[ -n $got40 ]]; check "the hub's own band (40m) is spotted on its feed" $?
 [[ -n $got20 ]]; check "pc2's band (20m) is spotted on the hub's feed, under the hub's call" $?
 sleep 3
-[[ $(grep -c "14046.5" "$T/feed") == 1 ]]; check "… once: the same spot through the peer feed was a duplicate" $?
+[[ $(grep -c "14046.5" "$T/feed") == 1 ]]; check "… once" $?
 
 mlogin "$HHTTP" "$T/jarh"; mlogin "$WHTTP" "$T/jarw"
 sh=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/status.json")
@@ -121,8 +119,9 @@ v=$(py "$sh" 'd["hub"]["workers"][0]["name"], d["hub"]["workers"][0]["bands"]')
 check "… IQ at ~4.6 Mb/s, nothing dropped" $?
 v=$(py "$sh" '[b.get("worker") for b in d["bands"]], d["bands"][1]["remote_spots"] >= 1')
 [[ $v == "[None, 'pc2'] True" ]]; check "… 20m decoded by pc2, its spots counted" $? "$v"
-[[ $(py "$sh" 'd["external_dups"] >= 1 and d["peers"][0]["connected"]') == True ]]
-check "… the worker's feed is a peer, its copy a counted duplicate" $?
+! { exec 4<>/dev/tcp/127.0.0.1/$WFEED; } 2>/dev/null
+check "… the worker runs no telnet feed of its own (its file's port: the hub's feed only)" $?
+exec 4>&- 2>/dev/null
 [[ $(py "$sh" 'd["hub"]["workers"][0]["status"]["bands"][0]["band"]') == 20m ]]
 check "… the worker's own status comes with it" $?
 ws=$(curl -s -b "$T/jarw" "http://127.0.0.1:$WHTTP/status.json")
@@ -149,9 +148,8 @@ curl -s -o /dev/null --json '{"tx":false}' "http://127.0.0.1:$HHTTP/api/ptt"
 wptt "$HHTTP" "0 1" && wptt "$WHTTP" "0 1"; check "… and both resume after it" $?
 
 v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/spots")" '[(x["band"], x["src"]) for x in d["spots"] if x["call"] == "OK1MCK"]')
-# 20m comes from pc2 — over the link or through its feed (the peer), whichever is first
-[[ ( $v == *"('20m', 'pc2')"* || $v == *"('20m', '127.0.0.1:$WFEED')"* ) && $v == *"('40m', '')"* ]]
-check "hub /api/spots: 20m made by pc2 (link or peer), 40m here" $? "$v"
+[[ $v == *"('20m', 'pc2')"* && $v == *"('40m', '')"* ]]
+check "hub /api/spots: 20m made by pc2, 40m here" $? "$v"
 
 out=$("$HL" --find-spotters 2>&1)
 [[ $out == *"central"*" hub "*"OK1HUB"* && $out == *"pc2"*" worker "* ]]
