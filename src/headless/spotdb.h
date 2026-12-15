@@ -108,6 +108,14 @@ typedef struct {
   gboolean cq, addressed;
 } SkimHdSpotCtx;
 
+/* A call's continent for calls.cont ("EU" … "OC", "" unknown; the search's
+ * continent filter) and what its answers stand on: a sig other than the one
+ * the file was filled by = every call's continent again, by the writer at
+ * its start (2026-12-15). Set once, before any open or import; unset = the
+ * column stays NULL (dxcc.h's skim_hd_dxcc_cont / _sig in ionospotter). */
+typedef const char *(*SkimHdSpotDbContFn)(const char *call);
+void          skim_hd_spotdb_set_cont(SkimHdSpotDbContFn fn, const char *sig);
+
 /* Open (or make) <dir>/spots.db (and analysis.db) and start its writer;
  * retention is checked at open and hourly. NULL + error when it cannot be. */
 SkimHdSpotDb *skim_hd_spotdb_open(const char *dir, const SkimHdSpotDbOpts *o, GError **error);

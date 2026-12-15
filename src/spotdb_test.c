@@ -78,6 +78,10 @@ static char *qs(const char *path, const char *sql) {
 
 typedef struct { SkimHdSpotDb *db; guint k; gint64 t0; } Feeder;
 
+/* stand-ins for dxcc.h's continent: by the call's 2nd character, or one for all */
+static const char *cont_a(const char *call) { return (call[1] - '0') % 2 ? "AS" : "EU"; }
+static const char *cont_b(const char *call) { (void)call; return "OC"; }
+
 #define PER_THREAD 20000   /* 4 × under SKIM_HD_SPOTDB_WAIT_MAX: none dropped */
 
 static gpointer feeder(gpointer user) {
@@ -162,6 +166,58 @@ int main(void) {
     sqlite3_finalize(st);
     sqlite3_close(x);
     check("a call's search takes its index", idx);
+  }
+
+  printf("the calls' continents (calls.cont)\n");
+  {
+    GError *e = NULL;
+    const SkimHdSpotDbOpts o = { .version = "test" };
+    char *cdir = g_dir_make_tmp("spotdb-cont-XXXXXX", NULL);
+    char *path = g_build_filename(cdir, "spots.db", NULL), *dir = cdir;   /* a file of its own */
+    SkimHdSpotDb *db0 = skim_hd_spotdb_open(dir, &o, &e);
+    for (guint i = 0; i < 2000; i++) {
+      SkimHdSpot s;
+      memset(&s, 0, sizeof(s));
+      s.t = now - 600 + i % 300;
+      g_snprintf(s.call, sizeof(s.call), "T%uAA%u", i % 4, i / 4);
+      g_strlcpy(s.mode, "CW", sizeof(s.mode));
+      s.freq_hz = 14000000.0 + i;
+      s.snr_db = 10;
+      skim_hd_spotdb_add(db0, &s, "20m", NULL);
+    }
+    skim_hd_spotdb_free(db0);
+    check("no continent without the function", q1(path, "SELECT count(*) FROM calls WHERE cont IS NULL") == 2000);
+    skim_hd_spotdb_set_cont(cont_a, "sig-a");
+    SkimHdSpotDb *db = skim_hd_spotdb_open(dir, &o, &e);
+    skim_hd_spotdb_free(db);                    /* the writer filled them first */
+    check("filled at the writer's start: 1000 EU, 1000 AS",
+          q1(path, "SELECT count(*) FROM calls WHERE cont='EU'") == 1000 &&
+          q1(path, "SELECT count(*) FROM calls WHERE cont='AS'") == 1000);
+    char *sig = qs(path, "SELECT v FROM meta WHERE k='cont_sig'");
+    check("… and the data it stands on kept", g_strcmp0(sig, "sig-a") == 0);
+    g_free(sig);
+    /* a new call by an import (no writer): its continent as it is made */
+    char *imp = g_build_filename(dir, "imp.tsv", NULL);
+    char *line = g_strdup_printf("2026-12-15 10:00:00\t14025.0\tX1NEW\tCW\t12\t25\t20m\tlocal\n");
+    g_file_set_contents(imp, line, -1, NULL);
+    guint64 added = 0, skipped = 0;
+    check("an import's new call gets its continent at once",
+          skim_hd_spotdb_import(dir, imp, &added, &skipped, &e) && added == 1 &&
+          q1(path, "SELECT count(*) FROM calls WHERE call='X1NEW' AND cont='AS'") == 1);
+    g_free(line);
+    g_unlink(imp);
+    g_free(imp);
+    skim_hd_spotdb_set_cont(cont_b, "sig-b");   /* new data: every call again */
+    db = skim_hd_spotdb_open(dir, &o, &e);
+    skim_hd_spotdb_free(db);
+    check("another signature: every call's continent again",
+          q1(path, "SELECT count(*) FROM calls WHERE cont='OC'") == 2001);
+    skim_hd_spotdb_set_cont(NULL, NULL);
+    g_free(path);
+    char *rm = g_strdup_printf("rm -rf %s", cdir);
+    if (system(rm) != 0) { /* a tmp dir left */ }
+    g_free(rm);
+    g_free(cdir);
   }
 
   printf("status and retention\n");

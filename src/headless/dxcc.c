@@ -6,7 +6,8 @@
  * hand, as the JS has them, then the longest alias prefix), and the label
  * of that prefix, or of its first 4, 3, 2, 1 characters; the same for the
  * part itself. The tables are parsed from the resource's JS once. A new
- * special case in dxcc_prefix_aliases.js needs its line here too.
+ * special case in dxcc_prefix_aliases.js needs its line here too. The
+ * continents are web/cont.js's LIST (Cont.of), its TA1 rule here by hand.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -17,6 +18,7 @@
 #include <string.h>
 
 #define RES "/ionospotter/web/map/"
+#define RES_CONT "/ionospotter/web/cont.js"
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
@@ -24,6 +26,9 @@ static GHashTable *pfx;      /* prefix → Dxcc (the first label of a prefix) */
 static GHashTable *alias;    /* alias prefix → canonical prefix             */
 static guint alias_max;      /* the longest alias prefix                    */
 static GPtrArray *order;     /* the Dxcc in the labels' order (skim_hd_dxcc_nth) */
+static GHashTable *cont;     /* DXCC prefix → its continent (cont.js's LIST) */
+static char *sig;            /* the data's SHA-256 (skim_hd_dxcc_sig)       */
+static GChecksum *sum;       /* … while it is read                          */
 
 /* Other names a DXCC goes by, for the bad-calls filter's country names. */
 static const struct { const char *prefix, *also; } ALSO[] = {
@@ -37,6 +42,7 @@ static char *res_text(const char *file) {
   if (!b) { return NULL; }
   gsize n = 0;
   const char *d = g_bytes_get_data(b, &n);
+  if (sum) { g_checksum_update(sum, (const guchar *)d, (gssize)n); }
   char *s = g_strndup(d, n);
   g_bytes_unref(b);
   return s;
@@ -110,13 +116,49 @@ static void load_aliases(void) {
   g_free(js);
 }
 
+/* cont.js: "  EU: '1A 3A …'," inside LIST = { … } */
+static void load_cont(void) {
+  char *js = res_text(RES_CONT);
+  if (!js) { return; }
+  const char *p = strstr(js, "LIST = {");
+  const char *end = p ? strstr(p, "};") : NULL;
+  if (p && end) {
+    char *sect = g_strndup(p, (gsize)(end - p));
+    GRegex *re = g_regex_new("\\b(AF|AS|EU|NA|OC|SA): '([^']*)'", 0, 0, NULL);
+    GMatchInfo *mi = NULL;
+    g_regex_match(re, sect, 0, &mi);
+    while (g_match_info_matches(mi)) {
+      char *c = g_match_info_fetch(mi, 1), *list = g_match_info_fetch(mi, 2);
+      const char *k = g_intern_string(c);
+      char **ps = g_strsplit(list, " ", -1);
+      for (char **q = ps; *q; q++) {
+        if (**q) { g_hash_table_replace(cont, g_strdup(*q), (gpointer)k); }
+      }
+      g_strfreev(ps);
+      g_free(c);
+      g_free(list);
+      g_match_info_next(mi, NULL);
+    }
+    g_match_info_free(mi);
+    g_regex_unref(re);
+    g_free(sect);
+  }
+  g_free(js);
+}
+
 static gpointer load(gpointer unused) {
   (void)unused;
   pfx = g_hash_table_new(g_str_hash, g_str_equal);
   order = g_ptr_array_new();
   alias = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  cont = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  sum = g_checksum_new(G_CHECKSUM_SHA256);
   load_labels();
   load_aliases();
+  load_cont();
+  sig = g_hash_table_size(pfx) ? g_strdup(g_checksum_get_string(sum)) : g_strdup("");
+  g_checksum_free(sum);
+  sum = NULL;
   return NULL;
 }
 
@@ -245,4 +287,17 @@ static gboolean has_caseless(const char *hay, const char *needle_upper) {
 gboolean skim_hd_dxcc_name_has(const char *call, const char *text_upper) {
   const Dxcc *d = call ? locate(call) : NULL;
   return d && (has_caseless(d->name, text_upper) || has_caseless(d->also, text_upper));
+}
+
+const char *skim_hd_dxcc_cont(const char *call) {
+  if (!call) { return ""; }
+  if (g_ascii_strncasecmp(call, "TA1", 3) == 0) { return "EU"; }    /* Thrace: cont.js's rule */
+  const Dxcc *d = locate(call);
+  const char *c = d ? g_hash_table_lookup(cont, d->prefix) : NULL;
+  return c ? c : "";
+}
+
+const char *skim_hd_dxcc_sig(void) {
+  load_once();
+  return sig;
 }
