@@ -167,6 +167,18 @@ typedef struct {
 } SkimHdFt8Cycle;
 typedef void (*SkimHdFt8CycleCb)(const SkimHdFt8Cycle *c, gpointer user);
 
+/* The cluster (docs/HUB.md): a dial's cycle as a worker decoded it — the
+ * decodes (t_ms, slot, call, grid, cq are the hub's to fill again) */
+typedef struct {
+  double      dial_hz;
+  SkimFt8Mode mode;
+  gint64      start_ms;
+  gboolean    ok;                       /* the decoder ran (FALSE: it failed)    */
+  const SkimFt8Decode *d;
+  guint       n;
+} SkimHdFt8Tap;
+typedef void (*SkimHdFt8TapCb)(const SkimHdFt8Tap *t, gpointer user);
+
 typedef struct {
   gboolean    ft8, ft4;                 /* which dials                           */
   guint       depth;                    /* 1–3 (WSJT-X's Fast / Normal / Deep)   */
@@ -183,6 +195,12 @@ typedef struct {
   SkimHdFt8SpotCb spot;                 /* NULL = no spots                       */
   const guint8 *band_div;               /* per receiver SKIM_FT8_DIV_* (NULL: OFF) */
   SkimHdFt8CycleCb cycle;               /* a both-antenna dial's cycle; NULL     */
+  /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
+   * cycles come in by skim_hd_ft8_inject (NULL = none) */
+  const gboolean *band_remote;
+  /* … a worker's: every cycle a dial decoded, for its hub (a decoder
+   * thread; NULL = none) */
+  SkimHdFt8TapCb tap;
   gpointer    user;
 } SkimHdFt8Config;
 
@@ -196,7 +214,8 @@ void       skim_hd_ft8_free(SkimHdFt8 *f);
 
 /* Source thread: one IQ block of band b (returns at once without a dial). */
 void skim_hd_ft8_push(SkimHdFt8 *f, guint b, const float *iq, guint n);
-/* Does receiver b hold one of its dials (its IQ is wanted)? NULL: no. */
+/* Does receiver b hold one of its dials (its IQ is wanted — a remote one's
+ * at its worker)? NULL: no. */
 gboolean skim_hd_ft8_band_used(SkimHdFt8 *f, guint b);
 /* Receiver b's FT8 (bit 0) / FT4 (bit 1) dials paused (a schedule): fed
  * nothing; skim_hd_ft8_band_used() is FALSE once all of them are. */
@@ -240,6 +259,14 @@ guint64 skim_hd_ft8_skipped(SkimHdFt8 *f);
 /* Every cycle handed to the decoders since the start, the skipped ones too
  * (merged decoding: each antenna's own) — what the skipped are a part of. */
 guint64 skim_hd_ft8_offered(SkimHdFt8 *f);
+
+/* The cluster: a worker's cycle (skim_hd_ft8_tap_line's text after its
+ * "FT8X "), taken as if decoded here — on the dial of that frequency and
+ * mode; FALSE when the line does not parse or no dial has it. Any thread. */
+gboolean skim_hd_ft8_inject_line(SkimHdFt8 *f, const char *line);
+/* … the line of a cycle, "FT8X <dial Hz> <FT8|FT4> <start ms> <ok>" then a
+ * TAB and "<snr> <dt> <df> <ap> <doubt> <message>" for each decode. */
+char    *skim_hd_ft8_tap_line(const SkimHdFt8Tap *t);
 
 /* Wait until every cycle handed over so far is decoded (the gate). */
 void skim_hd_ft8_drain(SkimHdFt8 *f);
