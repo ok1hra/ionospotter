@@ -85,6 +85,39 @@ int main(int argc, char **argv) {
   dx("OK1XYZ/P", "OK");
   dx("W1AW/4", "K");
   dx("QQQ", NULL);
+  /* a label the call begins with outranks the alias's (2026-12-15): the
+   * aliases "K", "F", "VK", "PY", "YU"'s "4O" … had taken these */
+  dx("KH6AB", "KH6");
+  dx("WH6ABC", "KH6");
+  dx("KH7XX", "KH6");
+  dx("AH7A", "KH6");
+  dx("KH7KA", "KH7K");
+  dx("KH0AB", "KH0");
+  dx("KH2AB", "KH2");
+  dx("KP4AA", "KP4");
+  dx("KP3AA", "KP4");
+  dx("NP4A", "KP4");
+  dx("WP2AB", "KP2");
+  dx("KP5X", "KP5");
+  dx("KG4AB", "KG4");
+  dx("KG4ABC", "K");
+  dx("FG5AB", "FG");
+  dx("FR5DX", "FR");
+  dx("F5ABC", "F");
+  dx("TM1A", "F");
+  dx("VK9NA", "VK9N");
+  dx("VK2AB", "VK");
+  dx("PY0FF", "PY0F");
+  dx("CE0YAB", "CE0Y");
+  dx("HB0X", "HB0");
+  dx("HB9X", "HB");
+  dx("OH0X", "OH0");
+  dx("4O3A", "4O");
+  dx("YU1AA", "YU");
+  dx("R1FJL", "R1FJ");
+  dx("CY0A", "CY0");
+  dx("VA3AB", "VE");
+  dx("FO/OK1HRA", "FO");
 
   printf("== a call's continent (cont.js)\n");
   ct("OK1HRA", "EU");
@@ -99,6 +132,9 @@ int main(int argc, char **argv) {
   ct("TA2AB", "AS");
   ct("5B4AB", "AS");
   ct("9A/OK1XYZ", "EU");
+  ct("KH6AB", "OC");
+  ct("KP4AA", "NA");
+  ct("FR5DX", "AF");
   ct("QQQ", "");
   check("the data's signature: a SHA-256", strlen(skim_hd_dxcc_sig()) == 64);
 

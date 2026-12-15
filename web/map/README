@@ -9,3 +9,10 @@ states.js       STATE_ABBR_LABELS — US states / VE provinces for the prefix la
 
 Taken from the IP-rotator web filesystem of 2026-09-13; a new copy replaces
 these files as they are.
+
+The aliases alone take a call away from a longer label of its own ("K" took
+KH6 and KP4, "F" FG and FR, "VK" VK9N, "YU"'s "4O" Montenegro — 62 of the 342
+DXCCs). IonoSpotter does not edit them: its locate (web/map.js, and
+src/headless/dxcc.c the same) lets a label the call itself begins with outrank
+the alias's when it is not shorter, and takes the US territories by their own
+prefix (2026-12-15).
