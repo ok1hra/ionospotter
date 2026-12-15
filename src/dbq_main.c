@@ -15,7 +15,7 @@
  *   VERB key=value key=value …     (≤ 1024 bytes; a value: A-Z a-z 0-9 / * . _ -, ≤ 40)
  *
  *   COUNTS  [band mode from to]
- *   SEARCH  [call band mode cont from to snr_min snr_max phased nocq before_t before_id limit]
+ *   SEARCH  [call band mode cont from to snr_min snr_max phased nocq unique before_t before_id limit]
  *   CALL    call
  *   STATS   from to [group=day|hour band mode]
  *   INFO
@@ -495,15 +495,104 @@ static sqlite3_stmt *blocks_for(int by_call, int exact, const char *lo, const ch
   return st;
 }
 
-/* a block's rows into a, through the filter; 0 = damaged or too late */
-static int block_rows(sqlite3_stmt *bs, const RowF *f, Rows *a) {
+/* SEARCH unique=1 (2026-12-15, Dan: "zaškrtávátko unique callsign"): each
+ * call once, its newest spot the filters pass. A call's place is that
+ * spot's (t, id): a page holds the calls whose newest is older than the
+ * cursor, so a call shown on one page never comes back on the next. The
+ * map: call_id → its row in a Rows (open addressing; a call id is ≥ 1). */
+typedef struct { int64_t *k; size_t *ix; size_t cap, n; } CallMap;
+static size_t call_hash(int64_t k) { return (size_t)((uint64_t)k * UINT64_C(0x9E3779B97F4A7C15) >> 17); }
+static size_t *cmap_slot(CallMap *m, int64_t k) {
+  if ((m->n + 1) * 2 > m->cap) {
+    const size_t c = m->cap ? m->cap * 2 : 1024;
+    int64_t *nk = calloc(c, sizeof(int64_t));
+    size_t *ni = malloc(c * sizeof(size_t));
+    if (!nk || !ni) { free(nk); free(ni); return NULL; }
+    for (size_t i = 0; i < m->cap; i++) {
+      if (!m->k[i]) { continue; }
+      size_t h = call_hash(m->k[i]) & (c - 1);
+      while (nk[h]) { h = (h + 1) & (c - 1); }
+      nk[h] = m->k[i];
+      ni[h] = m->ix[i];
+    }
+    free(m->k);
+    free(m->ix);
+    m->k = nk;
+    m->ix = ni;
+    m->cap = c;
+  }
+  size_t h = call_hash(k) & (m->cap - 1);
+  while (m->k[h] && m->k[h] != k) { h = (h + 1) & (m->cap - 1); }
+  if (!m->k[h]) {
+    m->k[h] = k;
+    m->ix[h] = SIZE_MAX;                      /* new: the caller fills it */
+    m->n++;
+  }
+  return &m->ix[h];
+}
+/* x as its call's newest row: 1 a new call, 2 a newer row of one, 0 an
+ * older one (dropped), -1 out of memory */
+static int uniq_take(Rows *a, CallMap *m, const Row *x) {
+  size_t *s = cmap_slot(m, x->r.call_id);
+  if (!s) { return -1; }
+  if (*s == SIZE_MAX) {
+    const size_t n = a->n;
+    rows_add(a, x);
+    if (a->n == n) { return -1; }
+    *s = n;
+    return 1;
+  }
+  if (row_newer(x, &a->v[*s]) < 0) { a->v[*s] = *x; return 2; }
+  return 0;
+}
+static int before_cur(const Row *x, int64_t bt, int64_t bid) { return x->r.t < bt || (x->r.t == bt && x->r.id < bid); }
+static int cmp_t_desc(const void *a, const void *b) {
+  const int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+  return x < y ? 1 : x > y ? -1 : 0;
+}
+/* the time of the (limit+1)-th call before the cursor, newest first
+ * (INT64_MIN while there are not that many): an older block holds no call
+ * of the page */
+static int64_t uniq_cut(const Rows *a, int64_t bt, int64_t bid, int64_t limit) {
+  size_t below = 0;
+  for (size_t i = 0; i < a->n; i++) { below += (size_t)before_cur(&a->v[i], bt, bid); }
+  if (below <= (size_t)limit) { return INT64_MIN; }
+  int64_t *t = malloc(below * sizeof(int64_t));
+  if (!t) { return INT64_MIN; }
+  size_t k = 0;
+  for (size_t i = 0; i < a->n; i++) { if (before_cur(&a->v[i], bt, bid)) { t[k++] = a->v[i].r.t; } }
+  qsort(t, k, sizeof(int64_t), cmp_t_desc);
+  const int64_t cut = t[limit];
+  free(t);
+  return cut;
+}
+
+/* every live row newer than every packed one? The usual (a pack takes the
+ * oldest days), not after an import of older days into a packed database:
+ * then a call counted by its live rows may have a newer row in a block,
+ * which puts it on an earlier page — the live rows must be read whole */
+static int live_after_blocks(void) {
+  sqlite3_stmt *st = prep("SELECT NOT EXISTS (SELECT 1 FROM blocks) OR NOT EXISTS (SELECT 1 FROM spots)"
+                          " OR (SELECT max(t1) FROM blocks) < (SELECT min(t) FROM spots)");
+  int v = 0;
+  if (st && sqlite3_step(st) == SQLITE_ROW) { v = sqlite3_column_int(st, 0); }
+  sqlite3_finalize(st);
+  return v;
+}
+
+/* a block's rows into a, through the filter (m: each call once, *grew set
+ * when a call came or got a newer row); 0 = damaged, too late or no memory */
+static int block_rows(sqlite3_stmt *bs, const RowF *f, Rows *a, CallMap *m, int *grew) {
   size_t n = 0;
   SkimPackRow *v = skim_unpack(sqlite3_column_blob(bs, 5), (size_t)sqlite3_column_bytes(bs, 5), 5000000, &n);
   if (!v) { return 0; }
   for (size_t i = 0; i < n; i++) {
     if (!row_pass(f, &v[i])) { continue; }
     Row x = { .r = v[i], .band = sqlite3_column_int64(bs, 1), .mode = sqlite3_column_int64(bs, 2) };
-    rows_add(a, &x);
+    if (!m) { rows_add(a, &x); continue; }
+    const int k = uniq_take(a, m, &x);
+    if (k < 0) { free(v); return 0; }
+    if (k) { *grew = 1; }
   }
   free(v);
   return now_ms() <= deadline_ms;
@@ -558,10 +647,10 @@ static void v_search(const Req *r) {
   const char *why = NULL;
   const int fr = filt(r, &f, &why);
   if (fr == 0) { fail(why); return; }
-  int64_t snr_min, snr_max, phased, nocq, before_t, before_id, limit;
+  int64_t snr_min, snr_max, phased, nocq, uniq, before_t, before_id, limit;
   if (!get_int(r, "snr_min", -999, -999, 999, &snr_min) || !get_int(r, "snr_max", 999, -999, 999, &snr_max) ||
       snr_max < snr_min || !get_int(r, "phased", 0, 0, 1, &phased) ||
-      !get_int(r, "nocq", 2, 0, 2, &nocq) ||
+      !get_int(r, "nocq", 2, 0, 2, &nocq) || !get_int(r, "unique", 0, 0, 1, &uniq) ||
       !get_int(r, "before_t", INT64_MAX, 0, INT64_MAX, &before_t) ||
       !get_int(r, "before_id", INT64_MAX, 0, INT64_MAX, &before_id) ||
       !get_int(r, "limit", 50, 1, manager ? 1000 : 200, &limit)) {
@@ -610,9 +699,12 @@ static void v_search(const Req *r) {
     answer(&b);
     return;
   }
+  /* unique: every row the filters pass, whatever the cursor — a call whose
+   * newest is past the cursor was on an earlier page */
   const RowF rf = { by_call ? &ids : NULL, cont ? &cids : NULL, f.from, f.to, snr_min, snr_max, phased, nocq,
-                    before_t, before_id };
+                    uniq ? INT64_MAX : before_t, uniq ? INT64_MAX : before_id };
   Rows a = { 0 };
+  CallMap cm = { 0 };
   int rc = SQLITE_DONE;
   /* the live rows: SQL does the work, through its index */
   static const char *const WHERE =
@@ -640,37 +732,57 @@ static void v_search(const Req *r) {
   sqlite3_bind_int64(st, 5, snr_min);
   sqlite3_bind_int64(st, 6, phased);
   sqlite3_bind_int64(st, 7, nocq);
-  sqlite3_bind_int64(st, 8, before_t);
-  sqlite3_bind_int64(st, 9, before_id);
-  sqlite3_bind_int64(st, 10, limit + 1);
+  sqlite3_bind_int64(st, 8, uniq ? INT64_MAX : before_t);
+  sqlite3_bind_int64(st, 9, uniq ? INT64_MAX : before_id);
+  sqlite3_bind_int64(st, 10, uniq ? -1 : limit + 1);       /* unique: until the page's calls are found */
   sqlite3_bind_int64(st, 13, snr_max);
   if (cont) { sqlite3_bind_text(st, 14, cont, -1, SQLITE_STATIC); } else { sqlite3_bind_null(st, 14); }
   if (by_call) { sqlite3_bind_text(st, 11, lo, -1, SQLITE_STATIC); }
   if (by_call && !exact) { sqlite3_bind_text(st, 12, hi, -1, SQLITE_STATIC); }
+  size_t below = 0;                           /* unique: the calls found before the cursor */
+  const int early = uniq && live_after_blocks();   /* unique: may stop at the page's calls */
   while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
     Row x;
     row_of(st, &x);
-    rows_add(&a, &x);
+    if (!uniq) { rows_add(&a, &x); continue; }
+    /* newest first: a call's first row is its newest (live) */
+    const int k = uniq_take(&a, &cm, &x);
+    if (k < 0) { rc = SQLITE_NOMEM; break; }
+    if (k == 1 && early && before_cur(&x, before_t, before_id) && ++below > (size_t)limit) { rc = SQLITE_DONE; break; }
   }
   sqlite3_finalize(st);
   /* the packed days, newest first, until the page is full and no older
-   * block can hold a newer row */
+   * block can hold a newer row (unique: a call of the page) */
   if (rc == SQLITE_DONE) {
-    sqlite3_stmt *bs = blocks_for(by_call, exact, lo, hi, f.band, f.mode, f.from, MIN(f.to, before_t));
+    sqlite3_stmt *bs = blocks_for(by_call, exact, lo, hi, f.band, f.mode, f.from, uniq ? f.to : MIN(f.to, before_t));
     if (!bs) { rc = SQLITE_ERROR; }
+    int64_t cut = INT64_MIN;
+    int grew = 1;
     while (bs && (rc = sqlite3_step(bs)) == SQLITE_ROW) {
-      if (a.n > (size_t)limit) {
+      const int64_t t1 = sqlite3_column_int64(bs, 4);
+      if (uniq) {
+        /* the cut only rises: recounted once the calls changed */
+        if (t1 >= cut && grew) { cut = uniq_cut(&a, before_t, before_id, limit); grew = 0; }
+        if (t1 < cut) { rc = SQLITE_DONE; break; }
+      } else if (a.n > (size_t)limit) {
         qsort(a.v, a.n, sizeof(Row), row_newer);
         a.n = (size_t)limit + 1;
-        if (sqlite3_column_int64(bs, 4) < a.v[limit].r.t) { rc = SQLITE_DONE; break; }
+        if (t1 < a.v[limit].r.t) { rc = SQLITE_DONE; break; }
       }
-      if (!block_rows(bs, &rf, &a)) { rc = SQLITE_INTERRUPT; break; }
+      if (!block_rows(bs, &rf, &a, uniq ? &cm : NULL, &grew)) { rc = SQLITE_INTERRUPT; break; }
     }
     sqlite3_finalize(bs);
   }
   free(ids.v);
   free(cids.v);
+  free(cm.k);
+  free(cm.ix);
   if (rc != SQLITE_DONE) { free(a.v); free(b.s); fail(step_err(rc)); return; }
+  if (uniq) {                                   /* the calls whose newest is before the cursor */
+    size_t w = 0;
+    for (size_t i = 0; i < a.n; i++) { if (before_cur(&a.v[i], before_t, before_id)) { a.v[w++] = a.v[i]; } }
+    a.n = w;
+  }
   qsort(a.v, a.n, sizeof(Row), row_newer);
   names_reset();
   const size_t shown = MIN(a.n, (size_t)limit);
@@ -726,7 +838,7 @@ static void v_call(const Req *r) {
     const RowF rf = { &ids, NULL, 0, INT64_MAX, -999, 999, 0, 2, INT64_MAX, INT64_MAX };
     sqlite3_stmt *bs = rc == SQLITE_DONE ? blocks_for(1, 1, lo, hi, 0, 0, 0, INT64_MAX) : NULL;
     while (bs && (rc = sqlite3_step(bs)) == SQLITE_ROW) {
-      if (!block_rows(bs, &rf, &a)) { rc = SQLITE_INTERRUPT; break; }
+      if (!block_rows(bs, &rf, &a, NULL, NULL)) { rc = SQLITE_INTERRUPT; break; }
       if (a.n > 500000) { rc = SQLITE_DONE; break; }
     }
     sqlite3_finalize(bs);
@@ -976,7 +1088,7 @@ static void v_spot(const Req *r) {
     const RowF rf = { NULL, NULL, 0, INT64_MAX, -999, 999, 0, 2, INT64_MAX, INT64_MAX };
     while (!found && sqlite3_step(st) == SQLITE_ROW) {
       Rows a = { 0 };
-      block_rows(st, &rf, &a);
+      block_rows(st, &rf, &a, NULL, NULL);
       for (size_t i = 0; i < a.n && !found; i++) { if (a.v[i].r.id == id) { x = a.v[i]; found = 1; } }
       free(a.v);
     }

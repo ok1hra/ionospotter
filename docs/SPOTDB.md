@@ -228,6 +228,19 @@ for the other writer; its totals catch up within 10 min).
   range scans every row: 500 k live rows 0.13 s, packed 0.05 s. The results newest first,
   "older spots" pages by (t, id), CSV made in the browser; a whole call
   gets its history (by band and mode, the hours of the day it is heard).
+  "clear all" empties the form. **unique calls** (2026-12-15, Dan;
+  `unique=1`, not for a whole call): each call once, its newest spot the
+  filters pass, newest first — a page holds the calls whose newest is older
+  than the cursor, so a call never comes back on the next page. The helper
+  reads the live rows newest first and stops at limit + 1 calls under the
+  cursor, then the packed blocks (t1 descending) until a block ends before
+  the (limit + 1)-th call. After an import of older days into a packed
+  database (a live row older than a block) a call's newest may be in a
+  block: the live rows are then read whole, and a block's newer row takes
+  the live one's place. 1.26 M synthetic spots (627 k
+  packed, 30 k calls): a first page 4–36 ms, five pages on at most 0.75 s.
+  The column heads sort the rows loaded (in the browser; ties newest
+  first), sessionStorage `skdbsv` keeps the sort and the box.
   A manager's click on a row: what the decoder knew, the config then (its
   diff, the whole file), the events ±10 min.
 - **Statistics → The spot database**: spots, calls, since when, the
