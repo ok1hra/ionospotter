@@ -764,7 +764,7 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   const guint mo = (guint)g_atomic_int_get(&b->mode_off);
   const gboolean shed = g_atomic_int_get(&b->ft8_paused);   /* the thermal guard's band */
   guint what = 0;                              /* the front ends, on their own thread */
-  if (!off) {
+  if (!off && !b->worker) {                    /* a worker's band: it decodes those too */
     if (!(mo & (1u << SKIM_HD_M_WSPR)) && skim_hd_wspr_band_used(h->wspr, i)) { what |= DIGI_WSPR; }
     if (h->ft8 && !shed && skim_hd_ft8_band_used(h->ft8, i)) { what |= DIGI_FT8; }   /* FT8 / FT4
                                                   * by their schedules inside */
@@ -925,7 +925,7 @@ static guint32 bands_in_use(Hd *h) {
     gboolean use = band_passed(h, i) || b->rec || skim_hd_waterfall_watched(h->wf, i);
     const gboolean shed = band_shed(h, i) || g_atomic_int_get(&b->sched_off);
     for (guint k = 0; k < M_N && !use; k++) { use = b->dec[k].p && !paused_why(h, i, k); }
-    if (!use && !shed) {
+    if (!use && !shed && !b->worker) {         /* a worker's digital modes: there */
       const guint mo = (guint)g_atomic_int_get(&b->mode_off);
       use = skim_hd_ft8_band_used(h->ft8, i) ||
             (skim_hd_js8_band_used(h->js8, i) && !(mo & (1u << SKIM_HD_M_JS8))) ||
@@ -5111,10 +5111,26 @@ static void hub_spotx(Hd *h, const char *worker, const char *json) {
   g_hash_table_unref(t);
 }
 
-/* Every line of a worker the hub does not read itself (its link's thread). */
+/* Every line of a worker the hub does not read itself (its link's thread):
+ * its spots whole, its digital modes' cycles into this hub's modules — as
+ * if decoded here (the palettes, the statistics, the spots, the uploads). */
 static void hub_line(const char *worker, const char *line, gpointer user) {
   Hd *h = user;
-  if (g_str_has_prefix(line, "SPOTX ")) { hub_spotx(h, worker, line + 6); }
+  if (g_str_has_prefix(line, "SPOTX ")) {
+    hub_spotx(h, worker, line + 6);
+  } else if (g_str_has_prefix(line, "FT8X ")) {
+    spot_origin = worker;
+    skim_hd_ft8_inject_line(h->ft8, line + 5);
+    spot_origin = NULL;
+  }
+}
+
+/* A worker: each FT8/FT4 cycle a dial decoded, up the link (a decoder thread). */
+static void ft8_tap(const SkimHdFt8Tap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_ft8_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
 }
 
 /* A candidate the pipeline did not spot (engine thread): [db] candidates. */
@@ -7110,9 +7126,11 @@ int main(int argc, char **argv) {
     g_free(ddir);
   }
 
-  if (c->ft8 && c->source == SKIM_HD_SOURCE_HUB) {   /* [ft8]: before the web page reads it */
-    g_message("ft8: off on a worker — its hub decodes FT8/FT4 from the same IQ");
-  } else if (c->ft8) {
+  /* the cluster (docs/HUB.md): a band a worker decodes — its digital modes
+   * too; their decoders' output comes up the link into these modules */
+  gboolean remote[SKIM_HD_MAX_BANDS] = { FALSE };
+  for (guint i = 0; i < h->nb; i++) { remote[i] = h->band[i].worker != NULL; }
+  if (c->ft8) {                                      /* [ft8]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -7130,6 +7148,7 @@ int main(int argc, char **argv) {
       .lo_hz = c->ft8_lo_hz, .hi_hz = c->ft8_hi_hz, .threads = c->ft8_threads,
       .band_modes = ft8_modes,
       .dir = fdir, .spot = ft8_spot, .band_div = div, .cycle = ft8_cycle, .user = h,
+      .band_remote = remote, .tap = c->source == SKIM_HD_SOURCE_HUB ? ft8_tap : NULL,
     };
     h->ft8 = skim_hd_ft8_new(&fc, h->nb, names, centres, rates);
     g_free(fdir);
