@@ -459,7 +459,10 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       const dbm = raw - eq;
       s.v = s.v == null || dbm > s.v ? dbm : Math.max(dbm, s.v - 12 * dt);   // falls 12 dB a second
       if (s.peak == null || dbm >= s.peak || now - s.peakT > 1000) { s.peak = Math.max(dbm, s.v); s.peakT = now; }
-      s.mark = ph !== 'a' && ph !== 'b' && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
+      // only from a measurement (agent 0.11): no station in the passband, or a
+      // reading no one weight could give there, puts no mark
+      const meas = m.mode === 'null' || m.gain != null;
+      s.mark = ph !== 'a' && ph !== 'b' && meas && real(m[snr]) && real(m.snr_y) ? m.snr_y - m[snr] : null;
       tip.push(`${st.ant[r]}: ${smText(s.v)} · ${Math.round(s.v)} dBm` +
         (Math.abs(eq) >= 0.5 ? ` (at its input ${Math.round(raw)} dBm — its noise lies ${Math.abs(eq).toFixed(0)} dB ${eq > 0 ? 'over' : 'under'} the output's, taken out here)` : '') +
         (s.mark != null ? `, phasing ${s.mark >= 0 ? '+' : ''}${s.mark.toFixed(1)} dB over it (the green mark)` : ''));
@@ -639,6 +642,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
 
   // ---- the meters ---------------------------------------------------------------
   const db1 = (v) => (v == null || !Number.isFinite(v) || v <= -100 ? '–' : `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`);
+  const sg1 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`;
   const grade = (e, v, goodAt = 0.5) => {
     e.classList.toggle('good', v != null && v >= goodAt);
     e.classList.toggle('poor', v != null && v < -0.2);
@@ -653,13 +657,36 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     if (m.mode === 'null') {
       g.textContent = db1(m.drop); gx.textContent = 'the passband\'s power'; grade(g, m.drop == null ? null : -m.drop);
     } else {
-      g.textContent = m.gain == null ? '–' : db1(m.gain);
-      gx.textContent = m.gain == null ? '' : `est. ${db1(m.est)}${m.guard ? ` · ${ref} alone` : ''}`;
-      gx.title = m.guard ? 'phasing would not pay here: the better antenna alone' : 'the estimate from the covariances';
+      // the gain taken apart (agent 0.11; phase2x2.h p2_split, the PC's
+      // combiner's): two antennas whose noise is independent give at most the
+      // sum of their SNRs, +3 dB; more is noise both hear alike, cancelled by
+      // a null — "+2.9 ⊘+1.9" as the DX cluster's Φ dB. Measured only with a
+      // station in the passband; a reading over what the best one weight
+      // gives on the same bins is refused (`off`)
+      const split = m.gain != null && m.canc != null && m.canc >= 0.5;
+      if (split) {
+        const b = Math.round(m.div * 10) / 10, c = Math.round(m.gain * 10) / 10 - b;
+        g.innerHTML = `${sg1(b)} <span class="cx">⊘${sg1(c)}</span> dB`;
+      } else {
+        g.textContent = m.gain == null ? '–' : db1(m.gain);
+      }
+      g.title = m.gain != null
+        ? (split
+          ? `${db1(m.gain)} over the better antenna = ${db1(m.div)} combining (the most two antennas with independent noise give here) `
+            + `and ${db1(m.canc)} cancelled: noise both antennas hear alike (its coherence |γ|² ${(m.coh_noise || 0).toFixed(2)}), nulled — `
+            + 'a local noise source taken out, not the antennas\' gain'
+          : `${db1(m.gain)} over the better antenna, all of it combining`
+            + (m.bound != null ? ` (two antennas with independent noise give at most ${db1(m.bound)} here)` : ''))
+        : m.off != null
+          ? `${db1(m.off)} read — more than the best one weight gives on these bins (${db1(m.best)}): the measurement is off here, not phasing`
+          : 'no station in the passband: neither antenna nor Σ stands −6 dB over the noise — nothing to measure the gain on';
+      gx.textContent = m.gain != null ? `est. ${db1(m.est)}${m.guard ? ` · ${ref} alone` : ''}` : m.off != null ? 'not measured' : '';
+      gx.title = m.gain == null ? g.title : m.guard ? 'phasing would not pay here: the better antenna alone' : 'the estimate from the covariances';
       grade(g, m.gain);
     }
-    $('#rx-coh').textContent = `${(m.coh_noise * 100).toFixed(0)} %${m.corr ? ' MVDR' : ''}`;
-    $('#rx-coh').title = m.corr ? 'the noise is one source: its null used (MVDR)' : '';
+    $('#rx-coh').textContent = `${(m.coh_noise * 100).toFixed(0)} %${m.corr ? ' MVDR' : ''}${m.pulse ? ' · pulse' : ''}`;
+    $('#rx-coh').title = (m.corr ? 'the noise is one source: its null used (MVDR)' : '')
+      + (m.pulse ? `${m.corr ? '\n' : ''}a broadband pulse (a spark, the mains): nothing learnt from it, the weight holds (3 s at most)` : '');
     $('#rx-w').textContent = m.w_db == null ? `${ref} alone` : `${db1(m.w_db)} ${m.w_deg.toFixed(0)}°`;
     $('#rx-w').title = `reference ${ref}`;
     const cv = $('#rx-phasor'), c2 = cv.getContext('2d'), c = cv.width / 2;

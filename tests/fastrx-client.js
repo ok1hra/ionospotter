@@ -2,7 +2,10 @@
 //   node --experimental-websocket fastrx-client.js PORT
 // The simulated board (ionospotter-rp-host --sim-skrf-fast) puts a station
 // 700 Hz above the tuned frequency (on B 70° ahead) and a carrier at
-// +1500 Hz (9 dB over it; on B 0.8 × at −110°) in each receiver's 12 kHz.
+// +1500 Hz (9 dB over it; on B 0.8 × at −110°) in each receiver's 12 kHz;
+// tuned on 160 m broadband pulses besides (1.5 s every 8 s, 18 dB over the
+// noise, B 60° ahead), on 80 m a local noise both antennas hear (6 dB over
+// their own, B 0.9 × at −100°).
 'use strict';
 const port = process.argv[2];
 const url = `ws://127.0.0.1:${port}/ws/fastrx`;
@@ -17,11 +20,11 @@ function open() {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, { headers: { Origin: `http://127.0.0.1:${port}` } });
     ws.binaryType = 'arraybuffer';
-    const s = { ws, msgs: [], meters: null, iq: [], arrivals: [], hello: null, lost: 0 };
+    const s = { ws, msgs: [], meters: null, mlog: [], iq: [], arrivals: [], hello: null, lost: 0 };
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data);
-        if (m.type === 'meters') { s.meters = m; } else { s.msgs.push(m); }
+        if (m.type === 'meters') { s.meters = m; s.mlog.push(m); } else { s.msgs.push(m); }
         if (m.type === 'hello') { s.hello = m; resolve(s); }
         return;
       }
@@ -92,6 +95,45 @@ function tone(iq, f, n = 4096) {
   await sleep(3000);
   check('gain: ≥ +2 dB over the better antenna, measured', s.meters && s.meters.mode === 'gain' && s.meters.gain >= 2,
         s.meters ? `gain ${s.meters.gain} dB, estimate ${s.meters.est} dB` : 'no meters');
+  // … taken apart (agent 0.11): the noise independent, so all of it is
+  // combining — within (SNR_A + SNR_B) / max, +3 dB for a station heard alike
+  const g7 = s.meters || {};
+  check('gain: all of it combining, within the bound, nothing cancelled',
+        g7.div != null && g7.canc < 0.5 && g7.bound > 2.5 && g7.bound < 3.02 && Math.abs(g7.div + g7.canc - g7.gain) < 0.02 && g7.off == null,
+        `gain ${g7.gain}, combining ${g7.div} (bound ${g7.bound}), cancelled ${g7.canc}, best ${g7.best}`);
+  // an empty passband: no station on either antenna — no gain (until 0.11 the
+  // ratio of two near-zero SNRs)
+  send(s, 'f=7030000&mode=gain&lo=-1000&hi=-700');
+  await sleep(2500);
+  const ge = s.meters || {};
+  check('an empty passband: no gain measured', ge.mode === 'gain' && ge.gain == null && ge.div == null,
+        `gain ${ge.gain}, SNR ${ge.snr_a} / ${ge.snr_b} / ${ge.snr_y} dB`);
+  // 80 m: a local noise both antennas hear — its phase across them lies 170°
+  // from the station's, so the weight for the station takes most of it out
+  // even before Auto adds its correlation (MVDR, after 2 s of coherence):
+  // the gain over what combining can give is the cancelled part
+  send(s, 'f=3530000&mode=gain&lo=550&hi=850');
+  await sleep(5000);
+  const g8 = s.meters || {};
+  check('a local noise: the gain over the bound cancelled, within what one weight gives',
+        g8.gain > g8.bound + 0.5 && g8.canc >= 1 && Math.abs(g8.div - g8.bound) < 0.02 && g8.best >= g8.gain - 1 && g8.off == null,
+        `gain ${g8.gain}, combining ${g8.div} (bound ${g8.bound}), cancelled ${g8.canc}, best ${g8.best}, coherence ${g8.coh_noise}${g8.corr ? ', MVDR' : ''}`);
+  // 160 m: broadband pulses from near the station's direction — a pulse
+  // teaches nothing (the weight holds), never nulled, the gain kept (learnt,
+  // 2026-12-15: 26 meters of 169 with a null, the gain down to −0.35 dB, the
+  // weight's phase over 355°)
+  send(s, 'f=1830000&mode=gain&lo=550&hi=850');
+  await sleep(2500);
+  const k0 = s.mlog.length;
+  await sleep(17000);
+  const ml = s.mlog.slice(k0).filter((m) => m.mode === 'gain');
+  const held = ml.filter((m) => m.pulse).length, corr = ml.filter((m) => m.corr).length;
+  const gs = ml.map((m) => m.gain).filter((v) => v != null);
+  const ws = ml.map((m) => m.w_deg).filter((v) => v != null);
+  const wSpan = ws.length ? Math.max(...ws) - Math.min(...ws) : NaN;
+  check('pulses: held (nothing learnt), never nulled, the gain and the weight steady',
+        ml.length > 100 && held >= 4 && corr === 0 && gs.length > 0.9 * ml.length && Math.min(...gs) >= 1.5 && wSpan < 10,
+        `${ml.length} meters, ${held} held for a pulse, ${corr} with a null, gain ${Math.min(...gs).toFixed(2)}…${Math.max(...gs).toFixed(2)} dB, the weight's phase over ${wSpan.toFixed(1)}°`);
   // the ping
   send(s, 'p=7');
   await sleep(200);

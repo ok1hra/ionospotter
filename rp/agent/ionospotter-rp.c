@@ -85,7 +85,7 @@
 #include "boards.h"                       /* the boards, shared with the PC */
 
 #define AGENT_MAJOR 0
-#define AGENT_MINOR 10    /* 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+#define AGENT_MINOR 11    /* 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 /* the ADC's clock: the board's (boards.h), on IonoSpotter's bitstream its
  * status word 9 — every phase increment and rate is reckoned from it */
 static unsigned adc_hz = 122880000u;
@@ -1230,7 +1230,17 @@ static void *skrs_send_thread(void *arg) {
  * every weight turned to the one in use and scaled to the reference
  * antenna's noise (phase2x2.h: the PC's combiner's algebra). The client
  * gets y as SKRX datagrams of FX_PER_DG samples (1 ms) the moment they are
- * in, and the meters as SKRM (JSON) ten times a second. */
+ * in, and the meters as SKRM (JSON) ten times a second.
+ *
+ * The gain over the better antenna is the combiner's measurement (0.11,
+ * 2026-12-15, Dan): only where the better antenna or y stands −6 dB over
+ * the noise, taken apart into combining (at most the sum of the two SNRs,
+ * +3 dB) and noise both antennas hear alike cancelled, and refused where it
+ * is over what the best one weight gives on the same bins (p2_split,
+ * docs/PHASING.md "Combining and cancelling"). A tick whose quiet bins
+ * stand 6 dB over the noise is a broadband pulse (a spark, the mains): it
+ * teaches the estimates nothing and the weight holds, up to FX_PULSE_MAX_S
+ * in a row — a noise that stays is the noise (combiner.c's PULSE_REL). */
 
 #define FX_MAX     4
 #define FX_RATE    12000.0
@@ -1245,6 +1255,8 @@ static void *skrs_send_thread(void *arg) {
 #define FX_EDGE_HZ 4500.0                  /* the half-bands' passband (filters/fast_hb.py) */
 #define FX_TC_S    0.5
 #define FX_GUARD_DB 1.0
+#define FX_PULSE_REL 4.0                   /* 6 dB: a pulse (combiner.c's PULSE_REL) */
+#define FX_PULSE_MAX_S 3.0
 
 enum { FX_GAIN = 0, FX_NULL, FX_FIXED, FX_A, FX_B, FX_NMODE };
 static const char *const fx_mode_name[FX_NMODE] = { "gain", "null", "fixed", "a", "b" };
@@ -1281,6 +1293,11 @@ typedef struct {
   double            pa, pb, py, na, nb, ny, snr_a, snr_b, snr_y, gain_db, est_db, coh_n, coh_p;
   double            drop_db;                /* the passband's power off the reference antenna's */
   int               guard;
+  P2Split           split;                  /* gain_db taken apart (phase2x2.h)   */
+  double            off_db;                 /* a gain refused: over what one weight can give */
+  double            pulse_s;                /* how long the quiet bins have stood over the noise */
+  int               pulse;                  /* this tick was a pulse: nothing learnt */
+  uint64_t          pulses;                 /* ticks held for a pulse (status)    */
 } Fx;
 
 static Fx *fx;                             /* sk.nfast of them                   */
@@ -1398,6 +1415,73 @@ static void fx_turn(const Fx *x, p2_cplx w[2]) {
   w[1] *= rot;
 }
 
+/* The noise: the quietest 30 % of the bins outside the passband (100 Hz
+ * off its edges, inside the half-bands' passband) of the estimates, A's, B's
+ * and y's per bin. The bins' count; 0 = too few to tell. */
+static int fx_noise(const Fx *x, int lo, int hi, P2Cov *rn, double *yn) {
+  double key[FX_NFFT];
+  int nn = 0;
+  for (int k = 0; k < FX_NFFT; k++) {
+    const double f = fx_bin_hz(k);
+    if (fabs(f) > FX_EDGE_HZ || (f >= lo - 100 && f <= hi + 100)) { continue; }
+    key[nn++] = x->c11[k] + x->c22[k];
+  }
+  if (nn < 4) { return 0; }
+  double sorted[FX_NFFT];
+  memcpy(sorted, key, sizeof(double) * (size_t)nn);
+  qsort(sorted, (size_t)nn, sizeof(double), fx_cmp_dbl);
+  const double thr = sorted[(nn * 3) / 10];
+  P2Cov n = { 0, 0, 0 };
+  double y = 0;
+  int nq = 0;
+  for (int k = 0; k < FX_NFFT; k++) {
+    const double f = fx_bin_hz(k);
+    if (fabs(f) > FX_EDGE_HZ || (f >= lo - 100 && f <= hi + 100)) { continue; }
+    if (x->c11[k] + x->c22[k] > thr) { continue; }
+    n.r11 += x->c11[k]; n.r22 += x->c22[k]; n.r12 += x->c12[k];
+    y += x->cy[k];
+    nq++;
+  }
+  if (!nq) { return 0; }
+  rn->r11 = n.r11 / nq; rn->r22 = n.r22 / nq; rn->r12 = n.r12 / nq;
+  *yn = y / nq;
+  return nq;
+}
+
+typedef struct { double t, a, b; } FxQ;
+
+static int fx_cmp_q(const void *a, const void *b) {
+  const double x = ((const FxQ *)a)->t, y = ((const FxQ *)b)->t;
+  return x < y ? -1 : x > y;
+}
+
+/* A broadband pulse: the tick's own quietest bins outside the passband, each
+ * antenna against the estimates' noise, together over 2 × FX_PULSE_REL — the
+ * PC's combiner's rule (a group's quiet channels against its noise). 160 and
+ * 80 m, 2026-11-26: a pulse every 8–20 s, 0.5 s long, 15–20 dB over the floor
+ * on both antennas alike; on the PC it made the noise coherent and Auto
+ * nulled it, the station 9 dB down. Here a pulse also lifts the passband:
+ * nothing is learnt, the weight holds (fx_estimate). */
+static int fx_is_pulse(const Fx *x, const double *s11, const double *s22, int frames, int lo, int hi) {
+  P2Cov rn;
+  double yn;
+  if (!fx_noise(x, lo, hi, &rn, &yn) || !(rn.r11 > 0) || !(rn.r22 > 0)) { return 0; }
+  FxQ q[FX_NFFT];
+  int nn = 0;
+  for (int k = 0; k < FX_NFFT; k++) {
+    const double f = fx_bin_hz(k);
+    if (fabs(f) > FX_EDGE_HZ || (f >= lo - 100 && f <= hi + 100)) { continue; }
+    const double a = s11[k] / frames, b = s22[k] / frames;
+    q[nn++] = (FxQ){ a / rn.r11 + b / rn.r22, a, b };
+  }
+  if (nn < 4) { return 0; }
+  qsort(q, (size_t)nn, sizeof(FxQ), fx_cmp_q);
+  const int m = (nn * 3) / 10 + 1;
+  double a = 0, b = 0;
+  for (int i = 0; i < m; i++) { a += q[i].a; b += q[i].b; }
+  return (a / m) / rn.r11 + (b / m) / rn.r22 > 2.0 * FX_PULSE_REL;
+}
+
 /* One receiver's look: new frames into the bins' estimates, the weight. */
 static void fx_estimate(int r, double dt) {
   Fx *x = &fx[r];
@@ -1411,7 +1495,7 @@ static void fx_estimate(int r, double dt) {
   const uint32_t tg = __atomic_load_n(&x->tgen, __ATOMIC_SEQ_CST);
   if (x->est_tgen != tg || x->est_gen != gen || wr < x->est_rd || wr - x->est_rd > FX_BUF / 2) {
     x->est_tgen = tg;
-    if (x->est_gen != gen) { x->est_ok = 0; x->coh_hi_s = 0; x->corr = 0; }
+    if (x->est_gen != gen) { x->est_ok = 0; x->coh_hi_s = 0; x->corr = 0; x->pulse_s = 0; x->pulse = 0; }
     x->est_gen = gen;
     x->est_rd = wr > FX_NFFT ? wr - FX_NFFT : 0;
   }
@@ -1444,7 +1528,15 @@ static void fx_estimate(int r, double dt) {
     x->est_rd += FX_HOP;
   }
   if (frames) {
-    double al = frames * FX_HOP / FX_RATE / FX_TC_S;
+    const double tick_s = frames * FX_HOP / FX_RATE;
+    const int pulse = x->est_ok && fx_is_pulse(x, s11, s22, frames, lo, hi);
+    x->pulse_s = pulse ? x->pulse_s + tick_s : 0.0;
+    x->pulse = pulse && x->pulse_s <= FX_PULSE_MAX_S;
+    if (x->pulse) {                                   /* the estimates and the weight as they were */
+      x->pulses++;
+      return;
+    }
+    double al = tick_s / FX_TC_S;
     if (!x->est_ok || al > 1) { al = 1; }
     for (int k = 0; k < FX_NFFT; k++) {
       x->c11[k] += al * (s11[k] / frames - x->c11[k]);
@@ -1455,11 +1547,10 @@ static void fx_estimate(int r, double dt) {
     x->est_ok = 1;
   }
   if (!x->est_ok) { return; }
-  /* the passband's bins summed; the noise = the quietest 30 % of the bins
-   * outside it (100 Hz off its edges, inside the half-bands' passband) */
-  P2Cov rp = { 0, 0, 0 }, rn = { 0, 0, 0 };
-  double yp = 0, yn = 0, key[FX_NFFT];
-  int np = 0, nn = 0;
+  /* the passband's bins summed; the noise = the quietest bins outside it */
+  P2Cov rp = { 0, 0, 0 }, rn;
+  double yp = 0, yn;
+  int np = 0;
   for (int k = 0; k < FX_NFFT; k++) {
     const double f = fx_bin_hz(k);
     if (fabs(f) > FX_EDGE_HZ) { continue; }
@@ -1467,34 +1558,35 @@ static void fx_estimate(int r, double dt) {
       rp.r11 += x->c11[k]; rp.r22 += x->c22[k]; rp.r12 += x->c12[k];
       yp += x->cy[k];
       np++;
-    } else if (f < lo - 100 || f > hi + 100) {
-      key[nn++] = x->c11[k] + x->c22[k];
     }
   }
-  if (!np || nn < 4) { return; }
-  double sorted[FX_NFFT];
-  memcpy(sorted, key, sizeof(double) * (size_t)nn);
-  qsort(sorted, (size_t)nn, sizeof(double), fx_cmp_dbl);
-  const double thr = sorted[(nn * 3) / 10];
-  int nq = 0;
-  for (int k = 0; k < FX_NFFT; k++) {
-    const double f = fx_bin_hz(k);
-    if (fabs(f) > FX_EDGE_HZ || (f >= lo - 100 && f <= hi + 100)) { continue; }
-    if (x->c11[k] + x->c22[k] > thr) { continue; }
-    rn.r11 += x->c11[k]; rn.r22 += x->c22[k]; rn.r12 += x->c12[k];
-    yn += x->cy[k];
-    nq++;
-  }
-  if (!nq) { return; }
-  rn.r11 /= nq; rn.r22 /= nq; rn.r12 /= nq; yn /= nq;
+  if (!np || !fx_noise(x, lo, hi, &rn, &yn)) { return; }
   const P2Cov rs = { rp.r11 - np * rn.r11, rp.r22 - np * rn.r22, rp.r12 - np * rn.r12 };
   x->pa = rp.r11; x->pb = rp.r22; x->py = yp;
   x->na = rn.r11; x->nb = rn.r22; x->ny = yn;
   x->snr_a = rn.r11 > 0 ? (rp.r11 - np * rn.r11) / (np * rn.r11) : 0;
   x->snr_b = rn.r22 > 0 ? (rp.r22 - np * rn.r22) / (np * rn.r22) : 0;
   x->snr_y = yn > 0 ? (yp - np * yn) / (np * yn) : 0;
+  /* the gain, measured as the PC's combiner measures it: only where the
+   * better antenna or y stands over P2_MEAS_MIN_SNR, then taken apart into
+   * combining and cancelling — and refused where no one weight could give it
+   * on these bins (until 0.11 an empty passband read the ratio of two
+   * near-zero SNRs as the gain) */
   const double best = x->snr_a > x->snr_b ? x->snr_a : x->snr_b;
-  x->gain_db = best > 0 && x->snr_y > 0 ? 10 * log10(x->snr_y / best) : NAN;
+  x->gain_db = x->off_db = NAN;
+  p2_split(NAN, &rp, &rn, &x->split);
+  if ((best > x->snr_y ? best : x->snr_y) >= P2_MEAS_MIN_SNR) {
+    const double g = 10 * log10(x->snr_y > P2_MEAS_EPS ? x->snr_y : P2_MEAS_EPS) -
+                     10 * log10(best > P2_MEAS_EPS ? best : P2_MEAS_EPS);
+    const P2Cov rpm = { rp.r11 / np, rp.r22 / np, rp.r12 / np };   /* a bin's, as rn */
+    p2_split(g, &rpm, &rn, &x->split);
+    if (p2_split_ok(&x->split, g)) {
+      x->gain_db = g;
+    } else {
+      x->off_db = g;
+      p2_split(NAN, &rp, &rn, &x->split);
+    }
+  }
   x->coh_n = p2_coherence(&rn);
   x->coh_p = p2_coherence(&rp);
   /* the reference antenna: the better passband SNR, 1 dB either way */
@@ -1550,7 +1642,10 @@ static void fx_estimate(int r, double dt) {
   x->ca[0] = creal(conj(w[0]) * s); x->ca[1] = cimag(conj(w[0]) * s);
   x->cb[0] = creal(conj(w[1]) * s); x->cb[1] = cimag(conj(w[1]) * s);
   x->drop_db = yp > 0 ? 10 * log10((x->ref ? rp.r22 : rp.r11) / yp) : NAN;
-  if (mode == FX_NULL) { x->gain_db = NAN; }     /* the "signal" there is what it nulls */
+  if (mode == FX_NULL) {                          /* the "signal" there is what it nulls */
+    x->gain_db = x->off_db = NAN;
+    p2_split(NAN, &rp, &rn, &x->split);
+  }
   pthread_mutex_lock(&sk.lock);
   fx_write_locked(r);
   pthread_mutex_unlock(&sk.lock);
@@ -1572,7 +1667,7 @@ static void fx_meters(int r) {
   const int both = cabs(ca) > 0 && cabs(cb) > 0;
   const double ab_db = both ? 20 * log10(cabs(cb) / cabs(ca)) : NAN;
   const double ab_deg = both ? carg(cb / ca) * 180 / M_PI : NAN;
-  char g[24], e[24], dr[24], wd[24], wp[24];
+  char g[24], e[24], dr[24], wd[24], wp[24], dv[24], cn[24], bd[24], bs[24], of[24];
   memcpy(d, "SKRM", 4);
   d[4] = 1;
   d[5] = (uint8_t)r;
@@ -1580,14 +1675,20 @@ static void fx_meters(int r) {
                          "{\"rx\":%d,\"mode\":\"%s\",\"ref\":\"%s\",\"corr\":%s,\"guard\":%s,"
                          "\"coh_noise\":%.3f,\"coh_pass\":%.3f,\"pa\":%.1f,\"pb\":%.1f,\"py\":%.1f,"
                          "\"na\":%.1f,\"nb\":%.1f,\"ny\":%.1f,\"snr_a\":%.1f,\"snr_b\":%.1f,\"snr_y\":%.1f,"
-                         "\"gain\":%s,\"est\":%s,\"drop\":%s,\"w_db\":%s,\"w_deg\":%s}",
+                         "\"gain\":%s,\"est\":%s,\"drop\":%s,\"w_db\":%s,\"w_deg\":%s,"
+                         "\"div\":%s,\"canc\":%s,\"bound\":%s,\"best\":%s,\"off\":%s,\"pulse\":%s}",
                          r, fx_mode_name[x->mode], x->ref ? "B" : "A", x->corr ? "true" : "false",
                          x->guard ? "true" : "false", x->coh_n, x->coh_p, fx_db(x->pa), fx_db(x->pb),
                          fx_db(x->py), fx_db(x->na), fx_db(x->nb), fx_db(x->ny), fx_db(x->snr_a),
                          fx_db(x->snr_b), fx_db(x->snr_y), fx_num(g, sizeof(g), "%.2f", x->gain_db),
                          fx_num(e, sizeof(e), "%.2f", x->est_db), fx_num(dr, sizeof(dr), "%.2f", x->drop_db),
                          fx_num(wd, sizeof(wd), "%.2f", ab_db),
-                         fx_num(wp, sizeof(wp), "%.1f", ab_deg));
+                         fx_num(wp, sizeof(wp), "%.1f", ab_deg),
+                         fx_num(dv, sizeof(dv), "%.2f", x->split.div_db),
+                         fx_num(cn, sizeof(cn), "%.2f", x->split.canc_db),
+                         fx_num(bd, sizeof(bd), "%.2f", x->split.bound_db),
+                         fx_num(bs, sizeof(bs), "%.2f", x->split.best_db),
+                         fx_num(of, sizeof(of), "%.2f", x->off_db), x->pulse ? "true" : "false");
   if (n <= 0 || (size_t)n >= sizeof(d) - 6) { return; }
   pthread_mutex_lock(&skrs.lock);
   if (skrs.on) { sendto(skrs.sock, d, (size_t)n + 6, 0, (struct sockaddr *)&skrs.to, sizeof(skrs.to)); }
@@ -1721,7 +1822,14 @@ static void fx_program_locked(void) {
 /* --sim-skrf-fast: the fast block's words — each receiver's A and B as a
  * scene in its 12 kHz (a station 700 Hz up, on B 70° ahead; a carrier 1500 Hz
  * up, 9 dB over the station on A, on B 0.8 × at −110°; each input's own
- * noise), y from the registers as the FPGA forms it. */
+ * noise), y from the registers as the FPGA forms it. Tuned on 160 m the
+ * scene has broadband pulses besides (1.5 s every 8 s, 18 dB over the noise,
+ * both antennas alike, from near the station's direction: B 60° ahead —
+ * longer than the 0.5 s heard on 160 m, so that learnt they would also
+ * bring Auto's null: without the pulse rule the station fell to −0.4 dB
+ * over the better antenna and the weight turned round), on
+ * 80 m a local noise source both antennas hear, 6 dB over their own noise
+ * (B 0.9 × at −100°) — the gate fastrx. */
 static void sim_put(uint64_t w);
 
 static double sim_noise(uint64_t t, unsigned salt) {
@@ -1751,8 +1859,18 @@ static void sim_fx(uint64_t t) {
     const p2_cplx cr = 0.0112 * cexp(I * 2 * M_PI * 1500.0 * ts);
     const p2_cplx na = 0.0012 * (sim_noise(t, 11u + 4u * r) + I * sim_noise(t, 12u + 4u * r));
     const p2_cplx nb = 0.0012 * (sim_noise(t, 13u + 4u * r) + I * sim_noise(t, 14u + 4u * r));
-    const p2_cplx a = st + cr + na;
-    const p2_cplx b = st * cexp(I * 70.0 * M_PI / 180) + 0.8 * cr * cexp(-I * 110.0 * M_PI / 180) + nb;
+    p2_cplx a = st + cr + na;
+    p2_cplx b = st * cexp(I * 70.0 * M_PI / 180) + 0.8 * cr * cexp(-I * 110.0 * M_PI / 180) + nb;
+    const uint32_t hz = fx[r].hz;
+    if (hz >= 1800000 && hz < 2000000 && t % 96000 < 18000) {            /* 160 m: a pulse */
+      const p2_cplx pl = 0.0095 * (sim_noise(t, 31u + 4u * r) + I * sim_noise(t, 32u + 4u * r));
+      a += pl;
+      b += pl * cexp(I * 60.0 * M_PI / 180);
+    } else if (hz >= 3500000 && hz < 4000000) {                          /* 80 m: a local noise */
+      const p2_cplx ln = 0.0024 * (sim_noise(t, 33u + 4u * r) + I * sim_noise(t, 34u + 4u * r));
+      a += ln;
+      b += 0.9 * ln * cexp(-I * 100.0 * M_PI / 180);
+    }
     /* as the block: y_inv = c_reg·conj(x) — in true orientation conj(c_reg)·x */
     const volatile uint32_t *c = sk.sim_cfg + FX_CFG + 8 * r;
     const p2_cplx ca = (int32_t)c[1] / FX_ONE + I * ((int32_t)c[2] / FX_ONE);
@@ -1768,9 +1886,9 @@ static void fx_status_json(FILE *f) {
   fprintf(f, ",\"fast\":{\"receivers\":%d,\"rx\":[", sk.nfast);
   for (int r = 0; r < sk.nfast; r++) {
     const Fx *x = &fx[r];
-    fprintf(f, "%s{\"on\":%s,\"hz\":%u,\"mode\":\"%s\",\"lo\":%d,\"hi\":%d,\"packets\":%llu}", r ? "," : "",
-            x->on ? "true" : "false", x->hz, fx_mode_name[x->mode], x->lo, x->hi,
-            (unsigned long long)x->packets);
+    fprintf(f, "%s{\"on\":%s,\"hz\":%u,\"mode\":\"%s\",\"lo\":%d,\"hi\":%d,\"packets\":%llu,\"pulses\":%llu}",
+            r ? "," : "", x->on ? "true" : "false", x->hz, fx_mode_name[x->mode], x->lo, x->hi,
+            (unsigned long long)x->packets, (unsigned long long)x->pulses);
   }
   fprintf(f, "]}");
 }
@@ -1779,7 +1897,12 @@ static void fx_init(void) {
   if (!sk.nfast) { return; }
   fx = calloc((size_t)sk.nfast, sizeof(Fx));
   if (!fx) { perror("calloc"); exit(1); }
-  for (int r = 0; r < sk.nfast; r++) { fx[r].ca[0] = 1; fx[r].wcur[0] = 1; }
+  for (int r = 0; r < sk.nfast; r++) {
+    fx[r].ca[0] = 1;
+    fx[r].wcur[0] = 1;
+    fx[r].gain_db = fx[r].off_db = NAN;          /* nothing measured yet */
+    p2_split(NAN, &(P2Cov){ 0, 0, 0 }, &(P2Cov){ 0, 0, 0 }, &fx[r].split);
+  }
 }
 
 static void skrs_init(const Inst *a) {

@@ -596,7 +596,7 @@ here; what was done and why is in git.
   `skim_combiner_split` takes every measured gain apart — `div_db` (≤
   `bound_db`), `canc_db`, `ncoh` (the spaces' |γ|²), `best_db` (λ_max of
   R_n⁻¹R_s, R_s made PSD): a channel's `meas` and a spot's keyed reading
-  over `best_db` + 1 dB (`MEAS_OVER_DB`) are no measurement (a 160 m spot
+  over `best_db` + 1 dB (`P2_MEAS_OVER_DB`, phase2x2.h) are no measurement (a 160 m spot
   read +16.6 dB for a −9.0 transmission: both antennas' SNRs at
   `MEAS_EPS`). The panel stripes Σ's cancelled part and writes it out,
   status.json `meas_div_db`/`meas_canc_db`/`meas_canc_n`, /api/phase
@@ -615,6 +615,21 @@ here; what was done and why is in git.
   keyed channel's new layer-1 weight until judged was tried: worse. The
   truth bench's `wchg` (how far the weight moved over a transmission and
   the 2 s before) splits the summary steady / moved / turned.
+  **Fast RX too** (2026-12-15, Dan: "je ve fast rx také opraven výpočet
+  fázování?" — it was not: the board's agent has its own estimator): the
+  split and its check moved to phase2x2.h (`p2_split`, `p2_split_ok`,
+  `P2_MEAS_EPS`/`_MIN_SNR`/`_OVER_DB`; `skim_combiner_split` calls it,
+  golden byte for byte); agent 0.11's fast receivers measure the gain
+  only with a station in the passband (−6 dB), take it apart, refuse it
+  over the best one weight (SKRM `div`, `canc`, `bound`, `best`, `off`),
+  and a tick whose quiet bins stand 6 dB over the noise teaches NONE of
+  their estimates (passband included — there the noise alone frozen made
+  the pulse the "station"), the weight held ≤ 3 s (`FX_PULSE_REL`, SKRM
+  `pulse`, ctl status `pulses`); rx.js: Φ "+2.9 ⊘+1.9", – with no
+  measurement, green marks only on one, "· pulse" by the coherence. Gate
+  `fastrx`: simulated 80 m local noise (+8.8 = 2.7 + 6.1 cancelled), 160 m
+  1.5-s pulses (without the rule: Auto's null, −0.35 dB). Needs the agent
+  reinstalled on the board.
 - **The page for a newcomer** (2026-12-05, Dan: "očima uživatele, který o
   věci nic neví"). Status: the header says "receiving N bands" and the CPU
   as a share of the machine (status.json `cpus`); a visitor's one-sentence
