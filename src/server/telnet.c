@@ -1,6 +1,7 @@
 /* telnet.c — see telnet.h. Part of IonoSpotter. GPL-3.0-or-later.
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "telnet.h"
+#include "../engine/handoff.h"
 
 #include <gio/gio.h>
 #include <math.h>
@@ -20,12 +21,15 @@ typedef struct {
   GString *rxbuf;
   char ip[64];
   char login[16];
+  gboolean handed;             /* given to the next exec                      */
 } Client;
 
 struct _SkimSrvTelnet {
   GSocketService *svc;
+  GSocket *ls;                 /* the listener (owned)                        */
   GPtrArray *clients;          /* Client*                                     */
   char *name;
+  char *key;                   /* handoff.h's, with the port bound            */
   guint16 port;
 };
 
@@ -33,6 +37,7 @@ static void client_free(gpointer p) {
   Client *c = p;
   if (c->rx) { g_source_destroy(c->rx); g_source_unref(c->rx); }
   if (c->login_to) { g_source_destroy(c->login_to); g_source_unref(c->login_to); }
+  if (!c->handed) { skim_handoff_shutdown(c->sock); }      /* a FIN, whoever holds a copy */
   g_io_stream_close(G_IO_STREAM(c->conn), NULL, NULL);
   g_object_unref(c->conn);
   g_string_free(c->rxbuf, TRUE);
@@ -123,18 +128,47 @@ static gboolean on_login_late(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+static void remote_of(GSocketConnection *conn, char ip[64]) {
+  g_strlcpy(ip, "?", 64);
+  GSocketAddress *ra = g_socket_connection_get_remote_address(conn, NULL);
+  if (G_IS_INET_SOCKET_ADDRESS(ra)) {
+    char *s = g_inet_address_to_string(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(ra)));
+    g_strlcpy(ip, s, 64);
+    g_free(s);
+  }
+  g_clear_object(&ra);
+}
+
+/* A client in the list, its sources on: at the prompt (login NULL or "") or
+ * logged in (one from before an exec of ourselves). */
+static Client *client_add(SkimSrvTelnet *t, GSocketConnection *conn, const char *ip, const char *login) {
+  Client *c = g_new0(Client, 1);
+  c->t = t;
+  c->conn = g_object_ref(conn);
+  c->sock = g_socket_connection_get_socket(conn);
+  c->rxbuf = g_string_new(NULL);
+  g_strlcpy(c->ip, ip, sizeof(c->ip));
+  g_socket_set_blocking(c->sock, FALSE);
+  g_ptr_array_add(t->clients, c);
+  if (login && login[0]) {
+    g_strlcpy(c->login, login, sizeof(c->login));
+  } else {
+    c->login_to = g_timeout_source_new_seconds(LOGIN_S);
+    g_source_set_callback(c->login_to, on_login_late, c, NULL);
+    g_source_attach(c->login_to, NULL);
+  }
+  c->rx = g_socket_create_source(c->sock, G_IO_IN | G_IO_HUP | G_IO_ERR, NULL);
+  g_source_set_callback(c->rx, G_SOURCE_FUNC(on_rx), c, NULL);
+  g_source_attach(c->rx, NULL);
+  return c;
+}
+
 static gboolean on_incoming(GSocketService *svc, GSocketConnection *conn, GObject *src, gpointer user) {
   SkimSrvTelnet *t = user;
   (void)svc;
   (void)src;
-  char ip[64] = "?";
-  GSocketAddress *ra = g_socket_connection_get_remote_address(conn, NULL);
-  if (G_IS_INET_SOCKET_ADDRESS(ra)) {
-    char *s = g_inet_address_to_string(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(ra)));
-    g_strlcpy(ip, s, sizeof(ip));
-    g_free(s);
-  }
-  g_clear_object(&ra);
+  char ip[64];
+  remote_of(conn, ip);
   guint same = 0;
   for (guint i = 0; i < t->clients->len; i++) { same += strcmp(((Client *)t->clients->pdata[i])->ip, ip) == 0; }
   GSocket *s = g_socket_connection_get_socket(conn);
@@ -145,23 +179,11 @@ static gboolean on_incoming(GSocketService *svc, GSocketConnection *conn, GObjec
     g_io_stream_close(G_IO_STREAM(conn), NULL, NULL);
     return TRUE;
   }
-  Client *c = g_new0(Client, 1);
-  c->t = t;
-  c->conn = g_object_ref(conn);
-  c->sock = s;
-  c->rxbuf = g_string_new(NULL);
-  g_strlcpy(c->ip, ip, sizeof(c->ip));
-  g_ptr_array_add(t->clients, c);
+  Client *c = client_add(t, conn, ip, NULL);
   char *greet = g_strdup_printf("%s — every station's spots (IonoSpotter Server)\r\n" PROMPT, t->name);
   const gboolean ok = send_all(c, greet);
   g_free(greet);
-  if (!ok) { drop(c); return TRUE; }
-  c->login_to = g_timeout_source_new_seconds(LOGIN_S);
-  g_source_set_callback(c->login_to, on_login_late, c, NULL);
-  g_source_attach(c->login_to, NULL);
-  c->rx = g_socket_create_source(s, G_IO_IN | G_IO_HUP | G_IO_ERR, NULL);
-  g_source_set_callback(c->rx, G_SOURCE_FUNC(on_rx), c, NULL);
-  g_source_attach(c->rx, NULL);
+  if (!ok) { drop(c); }
   return TRUE;
 }
 
@@ -170,28 +192,35 @@ SkimSrvTelnet *skim_srv_telnet_new(const char *addr, guint16 port, const char *n
   t->svc = g_socket_service_new();
   t->clients = g_ptr_array_new_with_free_func(client_free);
   t->name = g_strdup(name && name[0] ? name : "IonoSpotter Server");
-  gboolean ok;
-  if (addr && addr[0]) {
-    GInetAddress *a = g_inet_address_new_from_string(addr);
-    GSocketAddress *sa = a ? g_inet_socket_address_new(a, port) : NULL;
-    GSocketAddress *eff = NULL;
-    ok = sa && g_socket_listener_add_address(G_SOCKET_LISTENER(t->svc), sa, G_SOCKET_TYPE_STREAM,
-                                             G_SOCKET_PROTOCOL_TCP, NULL, &eff, error);
-    if (!sa && error && !*error) { g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s: not an address", addr); }
-    if (ok && G_IS_INET_SOCKET_ADDRESS(eff)) { t->port = g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(eff)); }
-    g_clear_object(&eff);
-    g_clear_object(&sa);
-    g_clear_object(&a);
-  } else if (port) {
-    ok = g_socket_listener_add_inet_port(G_SOCKET_LISTENER(t->svc), port, NULL, error);
-    t->port = port;
-  } else {
-    t->port = g_socket_listener_add_any_inet_port(G_SOCKET_LISTENER(t->svc), NULL, error);
-    ok = t->port != 0;
-  }
+  /* the listener (and the clients) of before an exec of ourselves, by the
+   * address asked and the port */
+  const char *ad = addr && addr[0] ? addr : "";
+  char *key = g_strdup_printf("srvtelnet:%s:%u", ad, port);
+  t->ls = skim_handoff_listen(key, ad, port, error);
+  const gboolean ok = t->ls && g_socket_listener_add_socket(G_SOCKET_LISTENER(t->svc), t->ls, NULL, error);
   if (!ok) {
+    g_free(key);
     skim_srv_telnet_free(t);
     return NULL;
+  }
+  GSocketAddress *la = g_socket_get_local_address(t->ls, NULL);
+  t->port = G_IS_INET_SOCKET_ADDRESS(la) ? g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(la)) : port;
+  g_clear_object(&la);
+  t->key = g_strdup_printf("srvtelnet:%s:%u", ad, t->port);
+  GPtrArray *came = skim_handoff_take_clients(key);
+  g_free(key);
+  for (guint i = 0; came && i < came->len; i++) {
+    const SkimHandoffClient *hc = g_ptr_array_index(came, i);
+    GSocketConnection *conn = g_socket_connection_factory_create_connection(hc->sock);
+    char ip[64];
+    remote_of(conn, ip);
+    client_add(t, conn, ip, hc->login);
+    g_object_unref(conn);
+  }
+  if (came) {
+    g_message("telnet: port %u — %u connection%s kept over the restart", t->port, came->len,
+              came->len == 1 ? "" : "s");
+    g_ptr_array_unref(came);
   }
   g_signal_connect(t->svc, "incoming", G_CALLBACK(on_incoming), t);
   g_socket_service_start(t->svc);
@@ -200,11 +229,22 @@ SkimSrvTelnet *skim_srv_telnet_new(const char *addr, guint16 port, const char *n
 
 void skim_srv_telnet_free(SkimSrvTelnet *t) {
   if (!t) { return; }
+  if (t->ls && t->key && skim_handoff_armed()) {   /* the process execs itself next */
+    skim_handoff_give_listener(t->key, t->ls);
+    for (guint i = 0; i < t->clients->len; i++) {
+      Client *c = t->clients->pdata[i];
+      skim_handoff_give_client(t->key, c->sock, c->login);
+      c->handed = TRUE;
+    }
+  }
   g_socket_service_stop(t->svc);
+  if (t->ls) { skim_handoff_shutdown(t->ls); }    /* a copy elsewhere listens no more */
   g_socket_listener_close(G_SOCKET_LISTENER(t->svc));
   g_object_unref(t->svc);
+  g_clear_object(&t->ls);
   g_ptr_array_free(t->clients, TRUE);
   g_free(t->name);
+  g_free(t->key);
   g_free(t);
 }
 

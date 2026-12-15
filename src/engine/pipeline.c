@@ -16,6 +16,7 @@
  * Part of skimmer-for-linux. GPL-3.0-or-later.
  */
 #include "pipeline.h"
+#include "devlog.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -191,12 +192,16 @@ static void hit_free_ops(GArray *ops) {
   g_array_free(ops, TRUE);
 }
 
+/* a shadow extractor's spots know which of the two it is */
+typedef struct { struct _SkimPipeline *p; int k; } ShadowRef;
+
 struct _SkimPipeline {
   SkimPipelineConfig cfg;
   SkimCwEngine       cw_engine;        /* resolved once (config + env)     */
   SkimRttyEngine     rtty_engine;      /* resolved once (config + env)     */
   char              *host;
   FILE              *evtrace;          /* cfg.ev_trace_path: ev_spot's lines   */
+  gboolean           dl_wmap, dl_evtrace, dl_dlog;   /* the datalog's (devlog.h) */
   const SkimCallevSpot *ev_now;        /* ev_spot's spot while it sends (the tap's ctx) */
   FILE              *wmap;             /* SKIM_DCW4_WTAP: "<path>.map", a
                                         * line per v4 word the extractor eats:
@@ -206,6 +211,19 @@ struct _SkimPipeline {
                                         * NULL: the text extractor decides    */
   GPtrArray         *ev_batch;         /* SkimCallevWord*: this block's words  */
   double             ev_te;            /* … the wall s they reached it        */
+  /* the shadow extractors (cfg.ev_shadow, ev_shadow2; RTTY: rtty_ev_shadow
+   * in [0]) — NULL where none */
+  SkimCallev        *ev2[2];
+  GPtrArray         *ev2_batch[2];     /* … their copies of the block's words */
+  const char        *ev2_name[2];
+  ShadowRef          ev2_ref[2];
+  GHashTable        *ev_seen;          /* call → ShadowSeen: the main's last spot */
+  GHashTable        *ev2_seen[2];      /* … each shadow's                     */
+  gint               ev_n, ev_both[2], ev2_n[2], ev2_both[2];   /* skim_pipeline_shadow_counts */
+  SkimPipelineShadowCb shadow_cb;
+  gpointer           shadow_user;
+  SkimPipelineXSpotCb xspot_cb;        /* every extractor's spots (the comparison) */
+  gpointer           xspot_user;
 
   SkimTciClient    *tci;
   SkimHpsdrClient  *hpsdr;                     /* source HPSDR (tci is NULL) */
@@ -516,6 +534,7 @@ static const char *pipe_mode_str(const SkimPipeline *p) {
 static void station_gone_fwd(const SkimStation *st, gpointer user);
 
 static _Thread_local const SkimPipelineSpotCtx *spot_ctx_now;
+static gboolean shadow_seen(SkimPipeline *p, int k, const char *call);
 
 const SkimPipelineSpotCtx *skim_pipeline_spot_ctx(void) { return spot_ctx_now; }
 
@@ -616,7 +635,9 @@ static void rbn_sink_fwd(const char *call, const char *mode, double freq_hz,
   const SkimPipelineSpotCtx ctx = {
     pst ? pst : skim_station_table_lookup(p->stations, call), p->fgate ? lr : NAN,
     skim_pipeline_cw_engine_name(p), p->ev_name ? p->ev_name : "text", p->band,
-    evc ? p->ev_now->p : NAN, evc ? p->ev_now->pcal : NAN, evc ? p->ev_now->reads : 0 };
+    evc ? p->ev_now->p : NAN, evc ? p->ev_now->pcal : NAN, evc ? p->ev_now->reads : 0,
+    p->ev2[0] && evc ? p->ev2_name[0] : NULL, evc && shadow_seen(p, 0, call),
+    p->ev2[1] && evc ? p->ev2_name[1] : NULL, evc && shadow_seen(p, 1, call) };
   spot_ctx_now = &ctx;                         /* for the tap only (spotdb's context) */
   if (skim_pipeline_station_phase(pst, &ph)) {
     skim_rbn_feed_spot_phased(p->cfg.rbn, call, mode, freq_hz, snr_db, speed, &ph);
@@ -859,6 +880,17 @@ static guint chan_of_hz(const SkimPipeline *p, double hz) {
 }
 
 static void ev_spot(const SkimCallevSpot *s, gpointer user);
+static void ev2_spot(const SkimCallevSpot *s, gpointer user);
+
+/* shadow k: its extractor, its batch and the tables that say who had a call */
+static void shadow_open(SkimPipeline *p, int k, SkimCallev *x, const char *name) {
+  p->ev2[k] = x;
+  p->ev2_name[k] = name;
+  p->ev2_ref[k] = (ShadowRef){ p, k };
+  p->ev2_batch[k] = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
+  if (!p->ev_seen) { p->ev_seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free); }
+  p->ev2_seen[k] = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+}
 
 SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
   SkimPipeline *p = g_new0(SkimPipeline, 1);
@@ -969,11 +1001,14 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
     } else if (cfg->wmap_path && words) {
       p->wmap = fopen(cfg->wmap_path, "a");
       if (p->wmap) { setvbuf(p->wmap, NULL, _IOLBF, 0); }
+      p->dl_wmap = skim_devlog_inside(cfg->wmap_path, cfg->devlog_dir);
     }
     if (cfg->ev_trace_path) {
       p->evtrace = fopen(cfg->ev_trace_path, "a");
       if (p->evtrace) { setvbuf(p->evtrace, NULL, _IOLBF, 0); }
+      p->dl_evtrace = skim_devlog_inside(cfg->ev_trace_path, cfg->devlog_dir);
     }
+    p->dl_dlog = skim_devlog_inside(cfg->decode_log_path, cfg->devlog_dir);
   }
   {
     gboolean on = p->cfg.ev;
@@ -985,10 +1020,24 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
     }
     if (on && p->cw_engine == SKIM_CW_ENGINE_V4 && p->cfg.mode == SKIM_PIPELINE_MODE_CW) {
       p->ev = skim_callev_new(pre, ev_spot, p);
-      p->ev_name = skim_callev_preset_name(pre);
+      p->ev_name = skim_callev_preset_tag(pre);
       if (p->heard_cb) { skim_callev_set_callers(p->ev, TRUE); }
       p->ev_batch = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
       skim_decode_cw_v4_words(TRUE);
+      /* its shadows (cfg.ev_shadow, ev_shadow2; SKIM_EXTRACT_SHADOW, _SHADOW2):
+       * neither the one in use nor the same one twice */
+      const SkimCallevPreset cp[2] = { p->cfg.ev_shadow_preset, p->cfg.ev_shadow2_preset };
+      const gboolean con[2] = { p->cfg.ev_shadow, p->cfg.ev_shadow2 };
+      const char *const envs[2] = { "SKIM_EXTRACT_SHADOW", "SKIM_EXTRACT_SHADOW2" };
+      for (int k = 0; k < 2; k++) {
+        SkimCallevPreset sp = cp[k];
+        gboolean son = con[k];
+        const char *se = g_getenv(envs[k]);
+        if (se && *se) { son = skim_callev_preset_parse(se, &sp); }
+        if (son && sp != pre && !(k && p->ev2[0] && strcmp(p->ev2_name[0], skim_callev_preset_tag(sp)) == 0)) {
+          shadow_open(p, k, skim_callev_new(sp, ev2_spot, &p->ev2_ref[k]), skim_callev_preset_tag(sp));
+        }
+      }
     }
   }
   if (p->cfg.mode == SKIM_PIPELINE_MODE_RTTY && p->rtty_engine == SKIM_RTTY_ENGINE_DEEP) {
@@ -1005,11 +1054,18 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
       p->ev_name = skim_callev_preset_name(pre);
       p->ev_batch = g_ptr_array_new_with_free_func((GDestroyNotify)skim_callev_word_free);
       skim_decode_rtty_deep_words(TRUE);
+      /* its shadow (cfg.rtty_ev_shadow, SKIM_EXTRACT_RTTY_SHADOW) */
+      SkimCallevPreset sp = p->cfg.rtty_ev_shadow_preset;
+      const char *se = g_getenv("SKIM_EXTRACT_RTTY_SHADOW");
+      gboolean son = p->cfg.rtty_ev_shadow;
+      if (se && *se) { son = skim_callev_preset_parse(se, &sp); }
+      if (son) { shadow_open(p, 0, skim_callev_new_rtty(sp, ev2_spot, &p->ev2_ref[0]), skim_callev_preset_name(sp)); }
     }
   }
   if (p->cfg.tap_path || p->cfg.gatelog_path) {
     p->glog = skim_gatelog_open(p->cfg.tap_path, p->cfg.gatelog_path,
                                 skim_pipeline_cw_engine_name(p), NSLOT);
+    skim_gatelog_tap_devlog(p->glog, skim_devlog_inside(p->cfg.tap_path, cfg->devlog_dir));
   }
   p->band = g_strdup(cfg->band);
   p->cfg.band = p->band;
@@ -1410,6 +1466,12 @@ void skim_pipeline_free(SkimPipeline *p) {
   g_clear_pointer(&p->glog, skim_gatelog_close);
   g_clear_pointer(&p->wmap, fclose);
   g_clear_pointer(&p->evtrace, fclose);
+  for (int k = 0; k < 2; k++) {
+    g_clear_pointer(&p->ev2[k], skim_callev_free);
+    g_clear_pointer(&p->ev2_batch[k], g_ptr_array_unref);
+    g_clear_pointer(&p->ev2_seen[k], g_hash_table_unref);
+  }
+  g_clear_pointer(&p->ev_seen, g_hash_table_unref);
   if (p->ev) {
     g_clear_pointer(&p->ev, skim_callev_free);
     g_clear_pointer(&p->ev_batch, g_ptr_array_unref);
@@ -2286,6 +2348,110 @@ static void gatelog_cand(SkimPipeline *p, guint ix, double sig_hz,
                     st && p->rbn_spots && rbn_gate(p, st));
 }
 
+/* The shadow extractor (cfg.ev_shadow): a call spotted by one extractor,
+ * and whether the other spotted it on this band in the last 15 min. */
+#define SHADOW_SEEN_S 900.0
+/* matched[k]: in the main's table, shadow k had it; in a shadow's, [0] = the
+ * main had it */
+typedef struct { double t; gboolean matched[2]; } ShadowSeen;
+
+static ShadowSeen *seen_get(GHashTable *h, const char *call, double t) {
+  ShadowSeen *o = h ? g_hash_table_lookup(h, call) : NULL;
+  return o && t - o->t <= SHADOW_SEEN_S ? o : NULL;
+}
+
+static ShadowSeen *seen_put(GHashTable *h, const char *call, double t) {
+  if (g_hash_table_size(h) > 20000) {          /* weeks of calls: keep the last 15 min */
+    GHashTableIter it;
+    gpointer k, v;
+    g_hash_table_iter_init(&it, h);
+    while (g_hash_table_iter_next(&it, &k, &v)) {
+      if (t - ((ShadowSeen *)v)->t > SHADOW_SEEN_S) { g_hash_table_iter_remove(&it); }
+    }
+  }
+  ShadowSeen *m = g_new0(ShadowSeen, 1);
+  m->t = t;
+  g_hash_table_replace(h, g_strdup(call), m);
+  return m;
+}
+
+/* The shadow extractors: a call spotted by one extractor, and whether the
+ * other spotted it on this band in the last 15 min — "seen"; a spot of the
+ * other's that this one now matches counts as "both" for it too, so either
+ * side's share is "the other had it within 15 min, before or after"
+ * whichever spots first (v2 waits longer than balanced). Each shadow is
+ * compared with the extractor in use, never with the other shadow. */
+static void shadow_note_main(SkimPipeline *p, const SkimCallevSpot *s) {
+  g_atomic_int_inc(&p->ev_n);
+  gboolean seen[2] = { FALSE, FALSE };
+  for (int k = 0; k < 2; k++) {
+    if (!p->ev2[k]) { continue; }
+    ShadowSeen *o = seen_get(p->ev2_seen[k], s->call, s->t);
+    seen[k] = o != NULL;
+    if (o && !o->matched[0]) {
+      o->matched[0] = TRUE;
+      g_atomic_int_inc(&p->ev2_both[k]);
+    }
+    if (seen[k]) { g_atomic_int_inc(&p->ev_both[k]); }
+  }
+  ShadowSeen *m = seen_put(p->ev_seen, s->call, s->t);
+  m->matched[0] = seen[0];
+  m->matched[1] = seen[1];
+}
+
+static gboolean shadow_note(SkimPipeline *p, int k, const SkimCallevSpot *s) {
+  g_atomic_int_inc(&p->ev2_n[k]);
+  ShadowSeen *o = seen_get(p->ev_seen, s->call, s->t);
+  if (o && !o->matched[k]) {
+    o->matched[k] = TRUE;
+    g_atomic_int_inc(&p->ev_both[k]);
+  }
+  if (o) { g_atomic_int_inc(&p->ev2_both[k]); }
+  seen_put(p->ev2_seen[k], s->call, s->t)->matched[0] = o != NULL;
+  return o != NULL;
+}
+
+static gboolean shadow_seen(SkimPipeline *p, int k, const char *call) {
+  return p->ev2_seen[k] && p->ev_now && seen_get(p->ev2_seen[k], call, p->ev_now->t);
+}
+
+/* The shadow's decision: written down, never sent — the trace line (as the
+ * main's, "ev":"shadow" and "main": whether the extractor in use had it),
+ * the shadow callback (the spot database) and the comparison's. A caller is
+ * not a spot. */
+static void ev2_spot(const SkimCallevSpot *s, gpointer user) {
+  const ShadowRef *ref = user;
+  SkimPipeline *p = ref->p;
+  const int k = ref->k;
+  if (s->caller) { return; }
+  if (p->cfg.call_pass && !p->cfg.call_pass(s->call, p->cfg.call_pass_user)) { return; }
+  const gboolean main_seen = shadow_note(p, k, s);
+  const gboolean trace = g_getenv("SKIM_CALLEV_TRACE") != NULL;
+  if (trace || p->evtrace) {
+    char t[G_ASCII_DTOSTR_BUF_SIZE], hz[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE];
+    char pp[G_ASCII_DTOSTR_BUF_SIZE], pc[G_ASCII_DTOSTR_BUF_SIZE];
+    char *conf = isfinite(s->p)
+      ? g_strdup_printf(",\"p\":%s,\"pcal\":%s,\"reads\":%u", g_ascii_formatd(pp, sizeof pp, "%.4f", s->p),
+                        g_ascii_formatd(pc, sizeof pc, "%.4f", s->pcal), s->reads)
+      : g_strdup(",\"p\":null,\"pcal\":null,\"reads\":0");
+    char *line = g_strdup_printf("{\"ev\":\"shadow\",\"x\":\"%s\",\"slot\":%d,\"w\":%s,\"hz\":%s,\"call\":\"%s\",\"snr\":%s,"
+                                 "\"wpm\":%.0f%s,\"main\":%s}\n", p->ev2_name[k], k + 1,
+               g_ascii_formatd(t, sizeof t, "%.3f", s->t), g_ascii_formatd(hz, sizeof hz, "%.1f", s->hz),
+               s->call, g_ascii_formatd(snr, sizeof snr, "%.1f", s->snr_db), s->wpm, conf,
+               main_seen ? "true" : "false");
+    g_free(conf);
+    if (trace) { g_printerr("%s", line); }
+    if (p->evtrace && !(p->dl_evtrace && skim_devlog_held())) { fputs(line, p->evtrace); }
+    g_free(line);
+  }
+  if (p->shadow_cb) {
+    const SkimPipelineShadowSpot sh = { s->call, p->band, p->ev2_name[k], p->ev_name, out_hz(p, s->hz), s->snr_db,
+                                        s->wpm, s->p, s->pcal, s->reads, main_seen, k + 1 };
+    p->shadow_cb(&sh, p->shadow_user);
+  }
+  if (p->xspot_cb) { p->xspot_cb(k + 1, p->ev2_name[k], pipe_mode_str(p), p->band, s->call, out_hz(p, s->hz), s->t, p->xspot_user); }
+}
+
 /* The evidence extractor's decision (engine thread, inside skim_callev_feed
  * or _tick): the operator's filter, then the station table, the TCI sinks
  * and the feed — no RBN gate, no hold, no fold: the extractor has weighed
@@ -2309,7 +2475,7 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
                s->caller ? ",\"caller\":true" : "");
     g_free(conf);
     if (trace) { g_printerr("%s", line); }
-    if (p->evtrace) { fputs(line, p->evtrace); }
+    if (p->evtrace && !(p->dl_evtrace && skim_devlog_held())) { fputs(line, p->evtrace); }
     g_free(line);
   }
   if (p->cfg.call_pass && !p->cfg.call_pass(s->call, p->cfg.call_pass_user)) {
@@ -2337,6 +2503,8 @@ static void ev_spot(const SkimCallevSpot *s, gpointer user) {
     p->heard_cb(&st, p->heard_user);
     return;
   }
+  if (p->ev2[0] || p->ev2[1]) { shadow_note_main(p, s); }
+  if (p->xspot_cb) { p->xspot_cb(0, p->ev_name, pipe_mode_str(p), p->band, s->call, out_hz(p, s->hz), s->t, p->xspot_user); }
   g_strlcpy(st.mode, pipe_mode_str(p), sizeof(st.mode));
   st.freq_hz = out_hz(p, s->hz);
   st.speed = p->cfg.mode == SKIM_PIPELINE_MODE_RTTY ? 45.45 : s->wpm;   /* RTTY: its baud */
@@ -2380,7 +2548,7 @@ static void take_text(SkimPipeline *p, guint ix, double sig_hz,
   skim_gatelog_tap_text(p->glog, pipe_now_us(p), pipe_wall_us(p), ix, sig_hz,
                         d->speed, d->snr_db, d->confidence, contested,
                         d->text);
-  if (p->wmap && d->word_id) {
+  if (p->wmap && d->word_id && !(p->dl_wmap && skim_devlog_held())) {
     char hz[G_ASCII_DTOSTR_BUF_SIZE];
     fprintf(p->wmap, "%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %u %s %" G_GUINT64_FORMAT "\n",
             pipe_now_us(p), pipe_wall_us(p), ix, g_ascii_formatd(hz, sizeof hz, "%.1f", sig_hz),
@@ -2400,6 +2568,9 @@ static void take_text(SkimPipeline *p, guint ix, double sig_hz,
       w->t1 = w->te - w->d1;
       w->slot = ix;
       w->hz = g_ascii_strtod(g_ascii_formatd(hz, sizeof hz, "%.1f", sig_hz), NULL);  /* as the map */
+      for (int k = 0; k < 2; k++) {
+        if (p->ev2[k]) { g_ptr_array_add(p->ev2_batch[k], skim_callev_word_copy(w)); }
+      }
       g_ptr_array_add(p->ev_batch, w);
     }
     return;
@@ -2509,6 +2680,13 @@ static void dispatch_hits(SkimPipeline *p, const IqBlock *b,
     skim_callev_feed(p->ev, ws, (guint)n);
     g_free(ws);
   }
+  for (int k = 0; k < 2; k++) {           /* the shadows: the same words, after */
+    if (!p->ev2[k] || !p->ev2_batch[k]->len) { continue; }
+    gsize n = 0;
+    SkimCallevWord **ws = (SkimCallevWord **)g_ptr_array_steal(p->ev2_batch[k], &n);
+    skim_callev_feed(p->ev2[k], ws, (guint)n);
+    g_free(ws);
+  }
 }
 
 static void dispatch_hits_inner(SkimPipeline *p, const IqBlock *b,
@@ -2583,7 +2761,7 @@ static void dispatch_hits_inner(SkimPipeline *p, const IqBlock *b,
                    "conf %.2f |%s|\n", c, h->slot, h->eff_off, raw_hz, sig_hz,
                    p->lvl[SL(c, h->slot)], d.confidence, d.text);
       }
-      if (p->dlog) {
+      if (p->dlog && !(p->dl_dlog && skim_devlog_held())) {
         char tbuf[24];
         pipe_log_stamp(p, b, tbuf, sizeof(tbuf));
         char khz[G_ASCII_DTOSTR_BUF_SIZE];   /* C locale — parseable dot     */
@@ -2646,7 +2824,7 @@ static void dispatch_hits_inner(SkimPipeline *p, const IqBlock *b,
          * a full-state SET never re-logs the whole over. */
         for (guint k = 0; k < h->ops->len; k++) {
           const SkimPaneOp *op = &g_array_index(h->ops, SkimPaneOp, k);
-          if (p->dlog && op->fresh && op->fresh[0]) {
+          if (p->dlog && op->fresh && op->fresh[0] && !(p->dl_dlog && skim_devlog_held())) {
             char tbuf2[24];
             char khz2[G_ASCII_DTOSTR_BUF_SIZE];
             pipe_log_stamp(p, b, tbuf2, sizeof(tbuf2));
@@ -3018,6 +3196,9 @@ static gpointer engine_thread(gpointer data) {
     }
     rbn_settle_tick(p, now);
     if (p->ev) { skim_callev_tick(p->ev, (double)g_get_real_time() / 1e6); }
+    for (int k = 0; k < 2; k++) {
+      if (p->ev2[k]) { skim_callev_tick(p->ev2[k], (double)g_get_real_time() / 1e6); }
+    }
     tap_clock(p);
     struct timespec ts;                          /* skim_pipeline_cpu_ns()   */
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
@@ -3358,6 +3539,9 @@ void skim_pipeline_feed2(SkimPipeline *p, const float *iq, const float *iq_b,
   }
   rbn_settle_tick(p, p->stream_us);
   if (p->ev) { skim_callev_tick(p->ev, (double)pipe_wall_us(p) / 1e6); }
+  for (int k = 0; k < 2; k++) {
+    if (p->ev2[k]) { skim_callev_tick(p->ev2[k], (double)pipe_wall_us(p) / 1e6); }
+  }
   tap_clock(p);
 }
 
@@ -3476,6 +3660,26 @@ void skim_pipeline_set_reject_cb(SkimPipeline *p, SkimPipelineRejectCb cb, gpoin
   p->reject_user = user;
   if (p->ev) { skim_callev_set_reject(p->ev, cb ? ev_reject : NULL, p); }
 }
+
+void skim_pipeline_set_shadow_cb(SkimPipeline *p, SkimPipelineShadowCb cb, gpointer user) {
+  p->shadow_cb = cb;
+  p->shadow_user = user;
+}
+
+void skim_pipeline_set_xspot_cb(SkimPipeline *p, SkimPipelineXSpotCb cb, gpointer user) {
+  p->xspot_cb = cb;
+  p->xspot_user = user;
+}
+
+void skim_pipeline_shadow_counts(const SkimPipeline *p, int k, guint *main_n, guint *main_both,
+                                 guint *shadow_n, guint *shadow_both) {
+  *main_n = (guint)g_atomic_int_get(&p->ev_n);
+  *main_both = (guint)g_atomic_int_get(&p->ev_both[k]);
+  *shadow_n = (guint)g_atomic_int_get(&p->ev2_n[k]);
+  *shadow_both = (guint)g_atomic_int_get(&p->ev2_both[k]);
+}
+
+const char *skim_pipeline_shadow_name(const SkimPipeline *p, int k) { return p->ev2[k] ? p->ev2_name[k] : NULL; }
 
 void skim_pipeline_set_spot_cq_only(SkimPipeline *p, gboolean cq_only) {
   g_atomic_int_set(&p->cq_only, cq_only ? 1 : 0);

@@ -1,4 +1,5 @@
-/* skrf — measurements on the skimmer's own bitstream (docs/FPGA.md, S3).
+/* skrf — measurements on the skimmer's own bitstream (docs/FPGA.md, S3; any board's
+ * since 0.8: the ADC clock from its status word 9 — docs/BOARDS.md).
  *
  *   skrf info                       what the FPGA says (needs our bitstream)
  *   skrf run SECS OUTPREFIX|- [cached] SLOT...   (- = count only)
@@ -30,7 +31,9 @@
 #include <time.h>
 #include <unistd.h>
 
-#define ADC_HZ 122.88e6
+/* the ADC clock: a 0.8 bitstream says it in status word 9 (kHz, word 8 =
+ * "BD" << 16 | board << 8 | ADC bits — docs/BOARDS.md); before, 122.88 */
+static double adc_hz = 122.88e6;
 #define CFG_BASE 0x40000000u
 #define STS_BASE 0x41000000u
 #define RING_BASE 0x1E000000u
@@ -58,6 +61,9 @@ static void map_regs(int need_ring) {
     fprintf(stderr, "not IonoSpotter's bitstream (sts[0] = %08x)\n", sts[0]);
     exit(2);
   }
+  if ((sts[1] & 0xffff) >= 0x0008 && (sts[8] >> 16) == 0x4244u && sts[9] >= 1000u) {
+    adc_hz = sts[9] * 1e3;
+  }
 }
 
 static int nslots(void) { return sts[1] >> 24; }
@@ -76,13 +82,17 @@ static void cmd_info(void) {
   printf("ctrl %08x, writer at burst %u, flags %02x, peaks IN1 %u IN2 %u, ticks %llu\n", cfg[0],
          sts[2] & 0xffff, sts[3] & 0xff, sts[4] & 0xffff, sts[4] >> 16,
          (unsigned long long)sts[5] | (unsigned long long)sts[6] << 32);
+  if ((sts[8] >> 16) == 0x4244u) {
+    printf("board %u (1 122.88-16, 2 125-14, 3 125-14 Z7020, 4 TRX-duo), ADC %u bits at %u kHz\n",
+           (sts[8] >> 8) & 0xff, sts[8] & 0xff, sts[9]);
+  }
 }
 
 static void cmd_tone(int argc, char **argv) {
   if (argc < 4) { fprintf(stderr, "skrf tone HZ AMP\n"); exit(1); }
   map_regs(0);
   double hz = atof(argv[2]);
-  cfg[9] = (uint32_t)llround(hz / ADC_HZ * 4294967296.0);
+  cfg[9] = (uint32_t)llround(hz / adc_hz * 4294967296.0);
   cfg[10] = (uint32_t)atoi(argv[3]) & 0xffff;
   printf("OUT1: %.0f Hz, amplitude %u\n", hz, cfg[10]);
 }
@@ -158,7 +168,7 @@ static void cmd_run(int argc, char **argv) {
   cfg[7] = shifts;
   cfg[8] = RING_BASE;
   for (int s = 0; s < n; s++)
-    cfg[11 + s] = s < ns ? (uint32_t)llround(sl[s].hz / ADC_HZ * 4294967296.0) : 0;
+    cfg[11 + s] = s < ns ? (uint32_t)llround(sl[s].hz / adc_hz * 4294967296.0) : 0;
   memset((void *)ring, 0, RING_SIZE);
   cfg[0] = 4u | (cached ? 8u : 0u);
   usleep(1000);
@@ -299,7 +309,7 @@ static void cmd_spin(int argc, char **argv) {
     ena |= 1u << s;
     if (in == 2) ins |= 1u << s;
     mask[rate_index(rk)] |= 1u << s;
-    cfg[11 + s] = (uint32_t)llround(hz / ADC_HZ * 4294967296.0);
+    cfg[11 + s] = (uint32_t)llround(hz / adc_hz * 4294967296.0);
   }
   cfg[1] = ins;
   cfg[2] = ena;

@@ -4,6 +4,7 @@
 
 #include "minisign.h"
 #include "release_keys.h"
+#include "../engine/handoff.h"
 
 #include <curl/curl.h>
 #include <dirent.h>
@@ -649,7 +650,11 @@ static gboolean stage(const SkimHdUpdateEnv *e, const SkimHdRelease *r, gboolean
     return FALSE;
   }
   char *part = staged_path(e->appimage, ".part"), *dest = staged_path(e->appimage, "");
-  FILE *f = g_fopen(part, "wb");
+  /* "e" = O_CLOEXEC: a helper the decoders start while this downloads (ft8d,
+   * wsprd, jttyd, ohfd …) inherited the open write descriptor otherwise and
+   * kept it — then running the file failed "Text file busy" (hra3, 0.15.4,
+   * three times in a row) */
+  FILE *f = g_fopen(part, "wbe");
   if (!f) {
     g_set_error(error, ERR, 9, "%s: %s", part, g_strerror(errno));
     g_free(part);
@@ -1057,6 +1062,7 @@ void skim_hd_update_exec(const char *path, char *const *argv) {
     }
     closedir(d);
   }
+  skim_handoff_export();                       /* the telnet ports' sockets go on */
   g_unsetenv("APPDIR");
   GPtrArray *av = g_ptr_array_new();
   g_ptr_array_add(av, (gpointer)path);

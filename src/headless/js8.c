@@ -226,6 +226,8 @@ struct _SkimHdJs8 {
   GCond    idle;
   guint    pending;
   GArray  *frames;                      /* SkimJs8Decode, the last 15 min, oldest first */
+  GArray  *held;                        /* Out: merged spots an antenna alone gave,
+                                         * until their period's three streams ended */
   GHashTable *fed_feed, *fed_page;      /* "CALL|band" → gint64 *: last spot (ms) */
   GHashTable *heard;                    /* call → Heard: the second-decode check */
   GHashTable *known;                    /* call → gint64 *: confirmed (unix s)   */
@@ -440,6 +442,8 @@ typedef struct {
   int    snr;
   gboolean cq, confirmed;
   gint64 t;
+  guint  alone;                         /* SkimHdJs8SpotCb's                     */
+  SkimJs8Decode key;                    /* the frame it came of (find_same)      */
 } Out;
 
 /* A confirmed frame's call (lock held): counted, and kept as confirmed on
@@ -477,7 +481,7 @@ static void spot_frame(SkimHdJs8 *j, Slot *s, const SkimJs8Decode *d, GArray *ou
     *fp = d->t_ms;
     j->min[s->band].spots++;
     Out o = { .freq_hz = s->dial_hz + d->df, .snr = d->snr, .cq = d->f.kind == SKIM_JS8_HEARTBEAT,
-              .confirmed = d->confirmed, .t = d->t_ms / 1000 };
+              .confirmed = d->confirmed, .t = d->t_ms / 1000, .key = *d };
     g_strlcpy(o.call, d->call, sizeof o.call);
     g_strlcpy(o.msg, skim_js8_body(&d->f), sizeof o.msg);
     const char *g = d->f.grid[0] ? d->f.grid : g_hash_table_lookup(j->grids, d->call);
@@ -586,6 +590,32 @@ static void merge_frame(SkimHdJs8 *j, Slot *s, SkimJs8Decode *same, const SkimJs
 }
 
 #define DIV_EMA 0.25                    /* the last frames' mean: about four */
+
+/* The held spots whose period is over (lock held): the streams that came
+ * ended, or the period is gone from the slot's entries, or two minutes
+ * passed. An antenna alone gave it where the combination's stream decoded
+ * the period and has not the frame: alone = the antennas that have it.
+ * NULL: none. */
+#define HELD_MAX_MS 120000
+static GArray *held_due(SkimHdJs8 *j) {
+  GArray *due = NULL;
+  const guint8 sum = 1u << SKIM_JS8_SRC_SUM;
+  for (guint i = 0; i < j->held->len;) {
+    Out *o = &g_array_index(j->held, Out, i);
+    Slot *s = &j->slot[o->key.slot];
+    const Cyc *c = cyc_get(s, o->key.sub, o->key.t_ms, FALSE);
+    /* over: the combination's stream and every other that came ended (an
+     * antenna that gives nothing never comes) */
+    const gboolean over = !c || ((c->done & sum) && (c->done & c->seen) == c->seen);
+    if (!over && o->key.t_ms >= j->newest_ms - HELD_MAX_MS) { i++; continue; }
+    const SkimJs8Decode *e = find_same(j, &o->key);
+    o->alone = c && (c->ok & sum) && e && !(e->src & sum) ? (e->src >> SKIM_JS8_SRC_A) & 3u : 0;
+    if (!due) { due = g_array_new(FALSE, TRUE, sizeof(Out)); }
+    g_array_append_val(due, *o);
+    g_array_remove_index(j->held, i);
+  }
+  return due;
+}
 
 /* A merged dial's period that all three streams decoded (lock held): what
  * each found, into the counts and the report. */
@@ -722,12 +752,27 @@ static void decode_job(gpointer data, gpointer user) {
       }
     }
   }
+  /* merged: a frame the combination has not given (yet) waits for the
+   * period's other streams — did an antenna alone decode it? */
+  for (guint i = 0; s->merged && i < out->len;) {
+    const Out *o = &g_array_index(out, Out, i);
+    if (o->key.src & (1u << SKIM_JS8_SRC_SUM)) { i++; continue; }
+    g_array_append_val(j->held, *o);
+    g_array_remove_index(out, i);
+  }
+  GArray *late = held_due(j);
   g_mutex_unlock(&j->lock);
   known_write(j, save);
   for (guint i = 0; i < out->len; i++) {        /* outside the lock: the feed's own */
     const Out *o = &g_array_index(out, Out, i);
-    j->spot(o->call, o->freq_hz, o->snr, o->cq, s->name, o->grid, o->t, o->confirmed, o->msg, j->user);
+    j->spot(o->call, o->freq_hz, o->snr, o->cq, s->name, o->grid, o->t, o->confirmed, o->msg, 0, j->user);
   }
+  for (guint i = 0; late && i < late->len; i++) {
+    const Out *o = &g_array_index(late, Out, i);
+    j->spot(o->call, o->freq_hz, o->snr, o->cq, j->slot[o->key.slot].name, o->grid, o->t, o->confirmed,
+            o->msg, o->alone, j->user);
+  }
+  if (late) { g_array_unref(late); }
   if (tell) { j->cycle(&rep, j->user); }
   g_array_unref(out);
   g_array_unref(got);
@@ -758,6 +803,7 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
   j->decoder = cfg->decoder ? g_strdup(cfg->decoder) : skim_js8_find_decoder();
   if (!cfg->no_known) { j->known_path = g_build_filename(cfg->dir, "js8-known.tsv", NULL); }
   j->frames = g_array_new(FALSE, TRUE, sizeof(SkimJs8Decode));
+  j->held = g_array_new(FALSE, TRUE, sizeof(Out));
   j->fed_feed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   j->fed_page = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   j->heard = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
@@ -897,6 +943,7 @@ void skim_hd_js8_free(SkimHdJs8 *j) {
   }
   g_object_unref(j->cancel);
   g_array_unref(j->frames);
+  g_array_unref(j->held);
   g_hash_table_unref(j->fed_feed);
   g_hash_table_unref(j->fed_page);
   g_hash_table_unref(j->heard);

@@ -27,7 +27,11 @@
  *
  *   spot_ctx(spot_id = spots.id, t, engine_id, extractor_id, score, gate_p,
  *            hearings, reports, cq, addressed, snr2_db, snr2_a_db, snr2_b_db,
- *            ab_deg, ab_meter_db, phase_meter_db) — what the decoder knew
+ *            ab_deg, ab_meter_db, phase_meter_db, p_call, pcal, reads, shadow, shadow2) —
+ *            what the decoder knew (shadow: the shadow extractor had spotted
+ *            the call on the band in the 15 min before, 1/0; NULL = no
+ *            shadow — one it spots later is its event's seen; shadow2 the
+ *            second shadow's, 2026-12-13)
  *   sessions(id, t_start, t_end, version, host) — each start
  *   config(id, t, session_id, origin, sha256, z, n, diff) — headless.ini as it
  *            was (zlib), each start that changed it and each live save;
@@ -35,7 +39,10 @@
  *   events(id, t ms, session_id, band, kind, json) — what changed while it
  *            ran: phasing (mode, watchdog, ref, corr, guard, b_missing,
  *            manual), a band or mode paused and why, the receiver offline,
- *            the digital cycles' "who decoded" (digi)
+ *            the digital cycles' "who decoded" (digi), the shadow extractor's
+ *            spots (shadow: call, x = its preset, slot 1/2, main = the one in use,
+ *            seen = that one had the call in the last 15 min, freq, snr,
+ *            wpm, p, pcal, reads)
  *   candidates(id, t ms, session_id, call, band, mode, freq, why, a, b) —
  *            what the decoders read but did not spot, and why ([db]
  *            candidates, off by default: ~10× the spots)
@@ -94,9 +101,20 @@ typedef struct {
   double   score, gate_p, snr2_db, snr2_a_db, snr2_b_db, ab_deg, ab_meter_db, phase_meter_db;
   double   call_p, call_pcal;           /* the evidence extractor's (callev.h); NAN elsewhere */
   guint    call_reads;                  /* … its group's readings, 0 = none   */
+  int      shadow;                      /* the shadow extractor spotted it too
+                                         * (1) or not (0); -1 = no shadow     */
+  int      shadow2;                     /* … the second shadow, the same way  */
   guint    hearings, reports;
   gboolean cq, addressed;
 } SkimHdSpotCtx;
+
+/* A call's continent for calls.cont ("EU" … "OC", "" unknown; the search's
+ * continent filter) and what its answers stand on: a sig other than the one
+ * the file was filled by = every call's continent again, by the writer at
+ * its start (2026-12-15). Set once, before any open or import; unset = the
+ * column stays NULL (dxcc.h's skim_hd_dxcc_cont / _sig in ionospotter). */
+typedef const char *(*SkimHdSpotDbContFn)(const char *call);
+void          skim_hd_spotdb_set_cont(SkimHdSpotDbContFn fn, const char *sig);
 
 /* Open (or make) <dir>/spots.db (and analysis.db) and start its writer;
  * retention is checked at open and hourly. NULL + error when it cannot be. */

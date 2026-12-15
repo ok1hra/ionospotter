@@ -78,6 +78,9 @@ typedef struct {
   gboolean marks;          /* a keyed station's own keying is its channel's
                             * decoder (skim_combiner_mark): the measured gain */
   gboolean no_layer2;
+  /* the first interferer there from in_on_s until in_off_s (0: always);
+   * pulses: in_len_s of every in_every_s (0: steady) */
+  double  in_on_s, in_off_s, in_every_s, in_len_s;
 } Scenario;
 
 /* What a run leaves for the checks. */
@@ -95,6 +98,7 @@ typedef struct {
   /* per station, at the end: the combiner's measured gain (NAN: none), its
    * channel steered, held by the measured guard, its coefficients */
   double  meas[8];
+  SkimCombinerSplit split[8];    /* … taken apart                           */
   gboolean steered[8], guard[8];
   float   st_ca[8][2], st_cb[8][2];
   SkimPhaseHow how[8], q_how;    /* what each one's weight is; the +1 kHz channel's */
@@ -191,6 +195,7 @@ typedef struct {
   Fir     fir[2];
   double  ipow[2];
   double complex ih[2];
+  guint64 n;               /* samples so far                                 */
 } Gen;
 
 static void gen_init(Gen *g, const Scenario *sc) {
@@ -223,8 +228,13 @@ static void gen_step(Gen *g, double complex v[C_N]) {
     sa += x;
     sb += x * g->bsig[s];
   }
+  const double t = (double)g->n++ / FS;
   for (guint j = 0; j < sc->nin; j++) {
-    const double complex x = fir_step(&g->fir[j], gauss(g->r, g->ipow[j]));
+    double complex x = fir_step(&g->fir[j], gauss(g->r, g->ipow[j]));
+    if (j == 0 && (t < sc->in_on_s || (sc->in_off_s > 0 && t >= sc->in_off_s) ||
+        (sc->in_every_s > 0 && fmod(t - sc->in_on_s, sc->in_every_s) >= sc->in_len_s))) {
+      x = 0;
+    }
     ia += x;
     ib += x * g->ih[j];
   }
@@ -392,6 +402,7 @@ static void run(const Scenario *sc, Result *res) {
     SkimCombinerChanInfo info;
     skim_combiner_chan_info(comb, k, &info);
     res->meas[s] = info.meas ? info.meas_gain_db : NAN;
+    res->split[s] = info.meas_split;
     res->steered[s] = info.steered;
     res->guard[s] = info.guard;
     res->how[s] = info.how;
@@ -1361,7 +1372,120 @@ int main(int argc, char **argv) {
     }
     check("a spot's numbers over its keying: gain and B − A within 1 dB, A|B % within 6 points of "
           "SNR_A : SNR_B, and they agree with each other", kok);
+    /* independent noise: all of it is combining, within its bound */
+    gboolean ind = TRUE;
+    for (guint s = 0; s < sc.nst; s++) {
+      const SkimCombinerSplit *p = &r.split[s];
+      printf("     station %u: combining %+.2f of at most %+.2f, cancelled %+.2f, the best weight %+.2f, "
+             "noise |γ|² %.3f\n", s, p->div_db, p->bound_db, p->canc_db, p->best_db, p->ncoh);
+      ind = ind && p->canc_db <= 0.5 && p->ncoh <= 0.05 && r.keyed[s].split.canc_db <= 0.5 &&
+            p->bound_db <= 3.02 && r.meas[s] <= p->best_db + 0.5;
+    }
+    check("independent noise: the gain is combining (cancelled ≤ 0.5 dB, noise |γ|² ≤ 0.05), "
+          "within the best weight's", ind);
     result_free(&r);
+  }
+
+  printf("== the measured gain under a null: an interferer 20 dB over the noise, alike on both antennas\n");
+  {
+    /* Dan, 2026-12-13: a spot and the panel read +15.7 dB over the better
+     * antenna on 40 m — far over the +0.7 dB two antennas give with
+     * independent noise. Here the noise IS one source on both, so a null
+     * pays for real: the measured numbers must follow the truth, and say
+     * that the gain is cancelled noise, not combining */
+    const Scenario sc = { "measured-null", {
+        { -17000 + 5, 26, 0, 40, TRUE },  { -9000 + 5, 26, -7, -120, TRUE },
+        { 3000 + 5, 24, -3, 170, TRUE },  { 11000 + 5, 26, -7, 75, TRUE }, }, 4,
+        { { 20, 0.8, 57, 0, 0 } }, 1, 0.0, FALSE, FALSE, SKIM_PHASE_AUTO, 0, 0, .hold_at = 20,
+        .marks = TRUE };
+    Result r = { 0 };
+    run(&sc, &r);
+    gboolean ok = TRUE, kok = TRUE, sok = TRUE;
+    for (guint s = 0; s < sc.nst; s++) {
+      const SkimCombinerKeyed *k = &r.keyed[s];
+      const SkimCombinerSplit *p = &r.split[s];
+      printf("     station %u: true %+.2f dB; measured %+.2f (combining %+.2f of at most %+.2f, "
+             "cancelled %+.2f, the best weight %+.2f, noise |γ|² %.3f); a spot's %+.2f (cancelled %+.2f)\n",
+             s, r.g_true[s], r.meas[s], p->div_db, p->bound_db, p->canc_db, p->best_db, p->ncoh,
+             r.keyed_ok[s] ? k->gain_db : NAN, r.keyed_ok[s] ? k->split.canc_db : NAN);
+      ok = ok && isfinite(r.meas[s]) && fabs(r.meas[s] - r.g_true[s]) <= 1.5;
+      kok = kok && r.keyed_ok[s] && fabs(k->gain_db - r.g_true[s]) <= 2.0;
+      sok = sok && p->bound_db <= 3.02 && p->canc_db >= 3.0 && p->ncoh >= 0.9 &&
+            fabs(p->div_db + p->canc_db - r.meas[s]) <= 1e-9 && r.meas[s] <= p->best_db + 1.0 &&
+            r.keyed_ok[s] && k->split.canc_db >= 3.0 && k->gain_db <= k->split.best_db + 1.0;
+    }
+    check("every station's measured gain is the true one (±1.5 dB)", ok);
+    check("a spot's too (±2 dB)", kok);
+    check("taken apart: combining ≤ its +3 dB bound, the rest cancelled noise of |γ|² ≥ 0.9, "
+          "never over what the best weight gives", sok);
+    result_free(&r);
+  }
+
+  printf("== broadband pulses, alike on both antennas, along one station's signature\n");
+  {
+    /* the truth bench, 2026-12-14: on 160 m a pulse 15–20 dB over the
+     * floor every 8–20 s made the group's noise "one source" for a few
+     * seconds; Auto put a null on it, and K4PN went 9 dB under the better
+     * antenna for his call. A pulse teaches the group's noise nothing
+     * (PULSE_REL). The
+     * pulses end before the truth is summed: it judges the weight they
+     * left, on the noise alone. Between them a weak noise from the same
+     * source (|γ|² 0.33, under COH_ON — on its own no null): the pulses
+     * lifted the group's coherence to 0.5–0.93 and held Auto's null on
+     * all along (each station MVDR at the hold). Here the null costs the
+     * station along them nothing — its signature is known exactly, which
+     * on the air it was not (the channel's weight was another station's);
+     * what is checked is that the pulses no longer switch it on */
+    const Scenario sc = { "pulses", {
+        { 3000 + 5, 12, -0.9, 40, TRUE },  { -9000 + 5, 12, 0, -120, TRUE },
+        { 11000 + 5, 12, 0, 75, TRUE }, }, 3,
+        { { 20, 0.9, 40, 0, 0 }, { 1.9, 0.9, 40, 0, 0 } }, 2, 0.0, FALSE, FALSE, SKIM_PHASE_AUTO, 0, 0,
+        .hold_at = 21.4,
+        .marks = TRUE, .in_on_s = 3, .in_off_s = 20, .in_every_s = 4, .in_len_s = 0.5 };
+    Result r = { 0 };
+    run(&sc, &r);
+    printf("     along the pulses %+.2f dB (%s), the others %+.2f (%s), %+.2f (%s)\n", r.g_true[0],
+           skim_phase_how_name(r.how[0]), r.g_true[1], skim_phase_how_name(r.how[1]), r.g_true[2], skim_phase_how_name(r.how[2]));
+    check("the pulses switch no null on: every station MRC, ≥ +0.5 dB over its better antenna",
+          r.how[0] == SKIM_PHASE_HOW_MRC && r.how[1] == SKIM_PHASE_HOW_MRC && r.how[2] == SKIM_PHASE_HOW_MRC &&
+          r.g_true[0] >= 0.5 && r.g_true[1] >= 0.5 && r.g_true[2] >= 0.5);
+    result_free(&r);
+  }
+
+  printf("== an interferer that comes to stay, after the stations are keyed\n");
+  {
+    /* … and a noise that IS one source still gets its null: PULSE_MAX_S
+     * after it came, the group's noise takes it */
+    const Scenario sc = { "late-null", {
+        { -17000 + 5, 26, 0, 40, TRUE },  { 3000 + 5, 24, -3, 170, TRUE },
+        { 11000 + 5, 26, -7, 75, TRUE }, }, 3,
+        { { 20, 0.8, 57, 0, 0 } }, 1, 0.0, FALSE, FALSE, SKIM_PHASE_AUTO, 0, 0, .hold_at = 30,
+        .marks = TRUE, .in_on_s = 12 };
+    Result r = { 0 };
+    run(&sc, &r);
+    printf("     %+.2f (%s), %+.2f (%s), %+.2f (%s) dB over the better antenna\n", r.g_true[0],
+           skim_phase_how_name(r.how[0]), r.g_true[1], skim_phase_how_name(r.how[1]), r.g_true[2], skim_phase_how_name(r.how[2]));
+    check("every station nulled (MVDR, ≥ +6 dB over its better antenna)",
+          r.g_true[0] >= 6.0 && r.g_true[1] >= 6.0 && r.g_true[2] >= 6.0 &&
+          r.how[0] == SKIM_PHASE_HOW_MVDR && r.how[1] == SKIM_PHASE_HOW_MVDR && r.how[2] == SKIM_PHASE_HOW_MVDR);
+    result_free(&r);
+  }
+
+  printf("== a gain no weight can give: neither antenna's marks over the noise\n");
+  {
+    /* the truth bench, 2026-12-13: a 160 m spot read +16.6 dB over the
+     * better antenna for a transmission that had −9.0 — its marks on A and
+     * on B under the noise of the seconds around, both SNRs at their floor,
+     * a coherent noise and a cross term the diagonal does not allow */
+    SkimCombinerSplit sp;
+    skim_combiner_split(16.6, 0.98, 1.95, 0.9, 0.3, 1.0, 2.0, 1.3, 0.2, &sp);
+    g_snprintf(what, sizeof(what), "the best weight gives nothing (%.1f dB): no measurement", sp.best_db);
+    check(what, isinf(sp.best_db) && sp.best_db < 0);
+    skim_combiner_split(2.5, 4.0, 4.0, 3.0, 0.0, 1.0, 1.0, 0.0, 0.0, &sp);
+    g_snprintf(what, sizeof(what), "alike on both, independent noise: the bound +3 dB (%.2f), the best "
+               "weight +3 dB (%.2f), all of 2.5 dB combining", sp.bound_db, sp.best_db);
+    check(what, fabs(sp.bound_db - 3.01) < 0.01 && fabs(sp.best_db - 3.01) < 0.01 &&
+          sp.canc_db == 0.0 && sp.div_db == 2.5 && sp.ncoh == 0.0);
   }
 
   printf("== the measured guard: a carrier on B alone in the station's channel misleads the weight\n");

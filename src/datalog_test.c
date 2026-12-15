@@ -5,7 +5,10 @@
  * the start's UTC second; meta.jsonl's lines; spots-<day>.tsv with its
  * header once; the RBN reader against a fake telnet feed on loopback: logs
  * in with the call, every line after its arrival in ms, the prompt not
- * taken for a line; the status JSON; a free that stops the reader.
+ * taken for a line; the status JSON; a free that stops the reader. The disk
+ * 80 % full (made-up numbers, no thread): stop holds every file and lets go
+ * under 78 %; delete takes the oldest session first, only YYYYMMDD-HHMMSSZ
+ * directories, never the running one nor a symlink's target, then holds.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -15,8 +18,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "engine/combiner.h"
+#include "engine/devlog.h"
 #include "headless/datalog.h"
 
 static int fails, checks;
@@ -149,6 +154,83 @@ int main(void) {
   const gint64 t0 = g_get_monotonic_time();
   skim_hd_datalog_free(d);
   check("free stops the reader at once", g_get_monotonic_time() - t0 < 3 * G_USEC_PER_SEC);
+
+  /* ---- the disk 80 % full ---------------------------------------------------- */
+  {
+    char *r3 = g_dir_make_tmp("skim-dl3-XXXXXX", NULL);
+    /* two old sessions, a stranger's directory, a file, a symlink to a dir outside */
+    const char *const OLD[] = { "20261201-000000Z", "20261202-120000Z", NULL };
+    for (int i = 0; OLD[i]; i++) {
+      char *od = g_build_filename(r3, OLD[i], NULL);
+      g_mkdir_with_parents(od, 0755);
+      char *f = g_build_filename(od, "words-cw.wtap", NULL);
+      g_file_set_contents(f, "0123456789", -1, NULL);
+      g_free(f);
+      g_free(od);
+    }
+    char *mine = g_build_filename(r3, "keepme", NULL), *myfile = g_build_filename(r3, "20261130-000000Z.txt", NULL);
+    g_mkdir_with_parents(mine, 0755);
+    g_file_set_contents(myfile, "x", -1, NULL);
+    char *outside = g_dir_make_tmp("skim-dl3o-XXXXXX", NULL), *link = g_build_filename(r3, "20261101-000000Z", NULL);
+    check("a symlink named as a session", symlink(outside, link) == 0);
+    SkimHdDatalog *d3 = skim_hd_datalog_new(r3, SKIM_DL_META | SKIM_DL_SPOTS, NULL);
+    const char *s3 = skim_hd_datalog_dir(d3);
+    char *o1 = g_build_filename(r3, OLD[0], NULL), *o2 = g_build_filename(r3, OLD[1], NULL);
+
+    check("stop, 79.9 %: keeps", !skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_STOP, 79.9) && !skim_devlog_held());
+    check("stop, 80 %: holds, deletes nothing", !skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_STOP, 80.0) &&
+          skim_devlog_held() && g_file_test(o1, G_FILE_TEST_IS_DIR) && g_file_test(o2, G_FILE_TEST_IS_DIR));
+    skim_hd_datalog_meta(d3, "status", "{\"x\":1}");
+    skim_hd_datalog_spot(d3, 1796376217228, "OK1MCK", "CW", 14046500, 41.6, 25, "20m", NULL, FALSE, NULL);
+    char *m3 = slurp_glob(s3, "meta.jsonl"), *sp3 = slurp_glob(s3, "spots-");
+    check("… held: no meta line, no spot — the hold's own line written",
+          !strstr(m3, "\"status\"") && !sp3[0] && strstr(m3, "\"kind\":\"disk\",\"data\":{\"pct\":80.0,\"held\":true}"));
+    g_free(m3);
+    g_free(sp3);
+    char *j3 = skim_hd_datalog_json(d3);
+    check("… the status says held", strstr(j3, "\"disk\":{\"pct\":80.0,\"limit\":80,") && strstr(j3, "\"held\":true,\"held_since\":1"));
+    g_free(j3);
+    skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_STOP, 78.5);
+    check("… 78.5 %: still held", skim_devlog_held());
+    skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_STOP, 77.9);
+    skim_hd_datalog_meta(d3, "status", "{\"x\":2}");
+    m3 = slurp_glob(s3, "meta.jsonl");
+    check("… 77.9 %: keeps again, said so", !skim_devlog_held() && strstr(m3, "{\"pct\":77.9,\"held\":false}") &&
+          strstr(m3, "\"data\":{\"x\":2}"));
+    g_free(m3);
+
+    check("delete, 85 %: the oldest session goes", skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_DELETE, 85.0) &&
+          !g_file_test(o1, G_FILE_TEST_EXISTS) && g_file_test(o2, G_FILE_TEST_IS_DIR) && !skim_devlog_held());
+    check("… then the next", skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_DELETE, 84.0) && !g_file_test(o2, G_FILE_TEST_EXISTS));
+    check("… none left: holds, the running session, the stranger's, the file and the symlink stay",
+          !skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_DELETE, 83.0) && skim_devlog_held() &&
+          g_file_test(s3, G_FILE_TEST_IS_DIR) && g_file_test(mine, G_FILE_TEST_IS_DIR) &&
+          g_file_test(myfile, G_FILE_TEST_EXISTS) && g_file_test(link, G_FILE_TEST_IS_SYMLINK) &&
+          g_file_test(outside, G_FILE_TEST_IS_DIR));
+    m3 = slurp_glob(s3, "meta.jsonl");
+    check("… each deletion in meta.jsonl", strstr(m3, "\"deleted\":\"20261201-000000Z\",\"bytes\":") &&
+          strstr(m3, "\"deleted\":\"20261202-120000Z\","));
+    g_free(m3);
+    j3 = skim_hd_datalog_json(d3);
+    check("… the status counts them", strstr(j3, "\"when_full\":\"stop\"") && strstr(j3, "\"deleted\":2,"));
+    g_free(j3);
+    skim_hd_datalog_free(d3);
+    check("free lets the hold go", !skim_devlog_held());
+    check("a session's path is inside it, its neighbour's not",
+          skim_devlog_inside("/a/b/20261201-000000Z/x", "/a/b/20261201-000000Z/") &&
+          !skim_devlog_inside("/a/b/20261201-000000Zx/x", "/a/b/20261201-000000Z") &&
+          !skim_devlog_inside("/a/x", NULL));
+    g_free(o1);
+    g_free(o2);
+    g_free(mine);
+    g_free(myfile);
+    g_free(link);
+    char *rm3 = g_strdup_printf("rm -rf '%s' '%s'", r3, outside);
+    if (system(rm3) != 0) { /* left in /tmp */ }
+    g_free(rm3);
+    g_free(outside);
+    g_free(r3);
+  }
 
   g_free(host);
   g_object_unref(bound);

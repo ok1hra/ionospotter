@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IonoSpotter — the extractors against the RBN</title>
+<link rel="icon" href="logo/ionospotter-icon.svg">
+<link rel="stylesheet" href="app.css">
+<style>
+  .xc { max-width: 1100px; margin: 0 auto; padding: 14px 18px 40px; }
+  .xc h1 { font-size: 22px; font-weight: 600; margin: 4px 0 2px; letter-spacing: .02em; }
+  .xc h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; color: var(--fg); letter-spacing: .03em; }
+  .xc .sub { color: var(--mut); margin: 0 0 14px; }
+  .xc .back { color: var(--cq); text-decoration: none; font-size: 14px; }
+  .xc .bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 10px 0 14px; }
+  .xc .seg { display: inline-flex; border: 1px solid var(--ln2); border-radius: 6px; overflow: hidden; }
+  .xc .seg button { background: var(--panel); color: var(--mut); border: 0; padding: 4px 12px; font: inherit;
+                    cursor: pointer; }
+  .xc .seg button + button { border-left: 1px solid var(--ln2); }
+  .xc .seg button[aria-pressed="true"] { background: var(--hot); color: var(--hot-ink); }
+  .xc .card { background: var(--panel); border: 1px solid var(--ln); border-radius: 8px; padding: 12px 14px;
+              margin: 0 0 14px; }
+  .xc .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .xc .grid2 { grid-template-columns: 1fr; } }
+  .xc dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; }
+  .xc dt { font-weight: 600; }
+  .xc dd { margin: 0; color: var(--mut); }
+  .xc .who { display: grid; gap: 8px; font-size: 14px; }
+  .xc .who b { font-weight: 600; }
+  .xc .who .r { color: var(--mut); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .xc .who .d { color: var(--mut); }
+  .xc .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px;
+             vertical-align: 0; }
+  .xc table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .xc th, .xc td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--ln); white-space: nowrap; }
+  .xc th:first-child, .xc td:first-child { text-align: left; }
+  .xc th { color: var(--mut); font-weight: 500; }
+  .xc td.best { color: var(--hot); font-weight: 600; }
+  .xc .tw { overflow-x: auto; }
+  .xc .chart { position: relative; margin: 0 0 6px; }
+  .xc .chart svg { display: block; width: 100%; height: 170px; }
+  .xc .tip { position: absolute; pointer-events: none; background: var(--deep); border: 1px solid var(--ln2);
+             border-radius: 6px; padding: 6px 9px; font-size: 13px; line-height: 1.35; display: none; z-index: 3;
+             box-shadow: 0 6px 18px rgba(0,0,0,.45); white-space: nowrap; }
+  .xc .tip .h { color: var(--mut); margin-bottom: 2px; }
+  .xc .note { color: var(--mut); font-size: 13px; }
+  .xc .empty { color: var(--mut); padding: 24px 0; text-align: center; }
+  .xc .tbar { margin: -4px 0 14px; }
+  .xc .tbar .tl { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+  .xc .mini { background: var(--panel); color: var(--mut); border: 1px solid var(--ln2); border-radius: 5px;
+              padding: 1px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  .xc .mini:disabled { opacity: .45; cursor: default; }
+  .xc .credit { color: var(--mut); font-size: 13px; margin-top: 18px; }
+</style>
+<script src="extractors.js" defer></script>
+</head>
+<body>
+<main class="xc">
+  <a class="back" href="./">← IonoSpotter</a>
+  <h1>The extractors against the RBN</h1>
+  <p class="sub" id="xc-sub">The extractor in use and its shadow extractors, judged hour by hour against the
+    Reverse Beacon Network.</p>
+  <div class="bar">
+    <span class="seg" id="xc-mode" role="group" aria-label="mode" hidden></span>
+    <span class="seg" id="xc-range" role="group" aria-label="range">
+      <button data-h="24">24 h</button><button data-h="48">48 h</button><button data-h="168">7 days</button><button
+        data-h="720">30 days</button><button data-h="2160">90 days</button>
+    </span>
+    <span class="note" id="xc-state"></span>
+  </div>
+  <div class="tbar">
+    <div id="xc-over" class="t-over" title="the whole history — the green frame is the window the charts show: drag it, or click where it should be"></div>
+    <div class="tl"><span class="note" id="xc-tlabel"></span><button id="xc-now" class="mini" disabled>now</button></div>
+  </div>
+
+  <div class="grid2">
+    <section class="card"><h2>Who is who</h2><div class="who" id="xc-who"></div>
+      <p class="note">An extractor keeps its line and colour whatever its role; a new version of what it spots
+        (strict → strict-0.1, v2 → v2.1) goes on in the same line, a dashed mark where it changed.</p></section>
+    <section class="card">
+      <h2>The referee: the RBN</h2>
+      <dl>
+        <dt>Episode</dt><dd>one call on one band by one extractor, its spots less than 20 min apart; it counts in
+          the UTC hour it began</dd>
+        <dt>Confirmed</dt><dd>the RBN spotted that call within 1 kHz, from 30 min before to 30 min after</dd>
+        <dt>Bust</dt><dd>else: the RBN had a call 1–2 letters different within 1 kHz and 15 min</dd>
+        <dt>Held</dt><dd>else: another call within 0.3 kHz and 3 min, heard by at least 2 skimmers</dd>
+        <dt>Unconfirmed</dt><dd>none of these</dd>
+        <dt>Recall</dt><dd>of the stations (call, band, hour) any of the extractors had confirmed, the share this one
+          found</dd>
+      </dl>
+      <p class="note">This station's own RBN spots are left out. A spot is judged 30 min after it, while the RBN
+        link held from 10 min before; an hour shows about 1 h 50 min after its end.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Totals</h2>
+    <div class="tw"><table id="xc-tot"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Recall ↑ <span class="note">— the share of the confirmed stations found</span></h2>
+    <div class="chart" id="xc-c-recall"></div>
+    <h2>Held ↓ <span class="note">— episodes on a frequency another station holds</span></h2>
+    <div class="chart" id="xc-c-held"></div>
+    <h2>Bust ↓ <span class="note">— episodes the RBN heard as another call</span></h2>
+    <div class="chart" id="xc-c-bust"></div>
+  </section>
+
+  <section class="card">
+    <h2>By band</h2>
+    <div class="tw"><table id="xc-band"></table></div>
+  </section>
+
+  <p class="credit">The Gated Rule is Chris White WX7V's, with additions by Fred Krause WF8Z, from SparkGap (GPL-3.0), ported to C; extractor v2 is
+    built on Rudy N2WQ's two proposals and measured by Vojta OK1IAK's method. The RBN is the Reverse Beacon
+    Network's, its skimmers' operators'.</p>
+</main>
+</body>
+</html>

@@ -29,22 +29,30 @@ static void dx(const char *call, const char *want) {
   g_free(what);
 }
 
+static void ct(const char *call, const char *want) {
+  const char *c = skim_hd_dxcc_cont(call);
+  char *what = g_strdup_printf("%s → %s (got %s)", call, *want ? want : "none", *c ? c : "none");
+  check(what, strcmp(c, want) == 0);
+  g_free(what);
+}
+
 static gboolean parse(SkimHdConfig *c, const char *text, GError **err) {
   return skim_hd_config_parse(c, text, strlen(text), "/etc/skim/test.ini", err);
 }
 
 int main(int argc, char **argv) {
-  /* ionospotter-dxcc-test CALLS: each call's DXCC prefix ("-" none) — set beside
-   * SkMap.locate's for the same file, the port is checked call by call */
+  /* ionospotter-dxcc-test CALLS: each call's DXCC prefix and continent ("-"
+   * none) — set beside SkMap.locate's and Cont.of's for the same file, the
+   * port is checked call by call */
   if (argc > 1) {
     char *text = NULL;
     if (!g_file_get_contents(argv[1], &text, NULL, NULL)) { return 2; }
     char **lines = g_strsplit(text, "\n", -1);
     for (char **l = lines; *l; l++) {
       if (!**l) { continue; }
-      const char *p = NULL;
+      const char *p = NULL, *c = skim_hd_dxcc_cont(*l);
       skim_hd_dxcc_find(*l, &p, NULL);
-      printf("%s\t%s\n", *l, p ? p : "-");
+      printf("%s\t%s\t%s\n", *l, p ? p : "-", *c ? c : "-");
     }
     g_strfreev(lines);
     g_free(text);
@@ -77,6 +85,58 @@ int main(int argc, char **argv) {
   dx("OK1XYZ/P", "OK");
   dx("W1AW/4", "K");
   dx("QQQ", NULL);
+  /* a label the call begins with outranks the alias's (2026-12-15): the
+   * aliases "K", "F", "VK", "PY", "YU"'s "4O" … had taken these */
+  dx("KH6AB", "KH6");
+  dx("WH6ABC", "KH6");
+  dx("KH7XX", "KH6");
+  dx("AH7A", "KH6");
+  dx("KH7KA", "KH7K");
+  dx("KH0AB", "KH0");
+  dx("KH2AB", "KH2");
+  dx("KP4AA", "KP4");
+  dx("KP3AA", "KP4");
+  dx("NP4A", "KP4");
+  dx("WP2AB", "KP2");
+  dx("KP5X", "KP5");
+  dx("KG4AB", "KG4");
+  dx("KG4ABC", "K");
+  dx("FG5AB", "FG");
+  dx("FR5DX", "FR");
+  dx("F5ABC", "F");
+  dx("TM1A", "F");
+  dx("VK9NA", "VK9N");
+  dx("VK2AB", "VK");
+  dx("PY0FF", "PY0F");
+  dx("CE0YAB", "CE0Y");
+  dx("HB0X", "HB0");
+  dx("HB9X", "HB");
+  dx("OH0X", "OH0");
+  dx("4O3A", "4O");
+  dx("YU1AA", "YU");
+  dx("R1FJL", "R1FJ");
+  dx("CY0A", "CY0");
+  dx("VA3AB", "VE");
+  dx("FO/OK1HRA", "FO");
+
+  printf("== a call's continent (cont.js)\n");
+  ct("OK1HRA", "EU");
+  ct("W1AW", "NA");
+  ct("PY2AA", "SA");
+  ct("ZS6AB", "AF");
+  ct("JA1ABC", "AS");
+  ct("VK2AB", "OC");
+  ct("UA3ABC", "EU");
+  ct("RA9XY", "AS");
+  ct("TA1AB", "EU");
+  ct("TA2AB", "AS");
+  ct("5B4AB", "AS");
+  ct("9A/OK1XYZ", "EU");
+  ct("KH6AB", "OC");
+  ct("KP4AA", "NA");
+  ct("FR5DX", "AF");
+  ct("QQQ", "");
+  check("the data's signature: a SHA-256", strlen(skim_hd_dxcc_sig()) == 64);
 
   printf("== [filter] bad\n");
   {

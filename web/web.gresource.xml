@@ -5,6 +5,7 @@
     <file>index.html</file>
     <file>app.css</file>
     <file>app.js</file>
+    <file>hardreload.js</file>
     <file>charts.js</file>
     <file>map.js</file>
     <file>cont.js</file>
@@ -15,6 +16,9 @@
     <file>link.js</file>
     <file>dbsearch.js</file>
     <file>link.html</file>
+    <!-- the extractors against the RBN while a shadow extractor runs (extcmp.c) -->
+    <file>extractors.html</file>
+    <file>extractors.js</file>
     <!-- Fast RX (docs/FASTRX.md): the board's low-latency receivers, a page of their own -->
     <file>rx.html</file>
     <file>rx.css</file>
@@ -22,6 +26,9 @@
     <file>rx-dsp.js</file>
     <file>rx-worklet.js</file>
     <file>rtty-palette.js</file>
+    <file>rtty-merge.js</file>
+    <file>rtty-tape.js</file>
+    <file>ionotty/rtty-dec.js</file>
     <file>cw-palette.js</file>
     <file>spotcalls.js</file>
     <file>neteq/neteq.js</file>
@@ -44,13 +51,21 @@
     <file>jtty/jtty-rx.js</file>
     <file>jtty/jtty-modem.js</file>
     <file>jtty/jtty-codec.js</file>
+    <file>ohf-palette.js</file>
+    <file>ohf/ohf-core.js</file>
+    <file>ohf/ohf-phy.js</file>
+    <file>ohf/ohf-demod.js</file>
+    <file>ohf/ohf-modem.js</file>
+    <file>ohf/ohf-rx.js</file>
+    <file>ohf/ohf-l2.js</file>
+    <file>ohf/ohf-zlib.js</file>
+    <file>ohf/ohf-files.js</file>
     <file>js8/js8-protocol.js</file>
     <file compressed="true">js8/js8-jsc.bin</file>
     <file>rtty/rtty-codec.js</file>
     <file>rtty/rtty-afc.js</file>
     <file>rtty/spectrum.js</file>
     <file>rtty/rtty-scope.js</file>
-    <file>rtty/rtty-rxlog.js</file>
     <file compressed="true">map/map50.js</file>
     <file compressed="true">map/dxcc_prefix_aliases.js</file>
     <file compressed="true">map/states.js</file>

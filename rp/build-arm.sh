@@ -10,6 +10,9 @@ FROM docker.io/library/debian:12
 RUN apt-get update && apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross && rm -rf /var/lib/apt/lists/*
 DOCKER
 fi
-podman run --rm -v "$(dirname "$src")":/src:ro,Z -v "$(dirname "$out")":/out:Z ionospotter-rp-cross \
+# the whole tree: the agent includes src/engine/phase2x2.h
+top=$(realpath "$(dirname "$0")/..")
+case $src in "$top"/*) rel=${src#"$top"/} ;; *) echo "build-arm.sh: $src is outside $top" >&2; exit 2 ;; esac
+podman run --rm -v "$top":/src:ro,Z -v "$(dirname "$out")":/out:Z ionospotter-rp-cross \
   arm-linux-gnueabihf-gcc -O2 -Wall -Wextra -static -march=armv7-a -mfpu=neon -mfloat-abi=hard -s \
-  -o "/out/$(basename "$out")" "/src/$(basename "$src")" -lm
+  -o "/out/$(basename "$out")" "/src/$rel" -lm

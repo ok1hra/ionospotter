@@ -53,6 +53,10 @@ typedef struct {
   /* … on the skimmer's own bitstream (agent 0.6 on, docs/FPGA.md): */
   guint8   agent_slots;          /* its DDC slots (0 = the stock bitstream)   */
   guint16  agent_skrs_port;      /* SKRS's UDP port (0 = none): rp_stream.h   */
+  /* … the board (agent 0.10 on, rp/agent/boards.h, docs/BOARDS.md): */
+  guint8   agent_board;          /* its id (1 = 122-16 … 4 = trx-duo; 0 = not said) */
+  guint8   agent_adc_bits;       /* the ADC's bits (0 = not said)             */
+  guint    agent_adc_hz;         /* the ADC's clock, Hz (0 = not said)        */
 } SkimHpsdrInfo;
 
 /* Unicast discovery to host:port; blocks up to timeout_ms. */
@@ -124,6 +128,16 @@ gboolean skim_hpsdr_client_stamped(SkimHpsdrClient *c);
  * sent is center_hz / (1 + clock_ppm·1e-6), so a sampling clock that runs
  * clock_ppm fast still lands the DDC on center_hz. A busy radio fails with
  * SKIM_HPSDR_ERROR_BUSY unless take_over. */
+/* The highest rate the board's own server gives when the board does not
+ * run IonoSpotter's agent (0 = no limit, the default): the 125-MHz boards'
+ * stock receiver gives 48/96/192 kHz and ignores 384 kHz's code, keeping its
+ * last rate — its discovery reply is the 122.88 server's byte for byte, so
+ * only the owner (who knows the board: docs/BOARDS.md) can say. A start
+ * above it fails. */
+void        skim_hpsdr_client_set_rate_max(SkimHpsdrClient *c, guint rate_max);
+/* The discovery reply of the last start (zeroed before one). */
+void        skim_hpsdr_client_info(SkimHpsdrClient *c, SkimHpsdrInfo *out);
+
 gboolean skim_hpsdr_client_start(SkimHpsdrClient *c, guint rate, double center_hz,
                                  double clock_ppm, gboolean take_over,
                                  GError **error);

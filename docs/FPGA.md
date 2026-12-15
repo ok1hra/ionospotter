@@ -194,10 +194,55 @@ agent and its simulation follow them.
 | 0.1: one CIC ÷160, 18-bit coefficients | 36 653 (69 %) | 58 036 | 96 % | 107 (76 %) | 174 (79 %) | 3.38 W | +0.194 ns |
 | 0.2/0.3: two CICs, 24-bit coefficients | 30 932 (58 %) | 46 675 | 90 % | 122.5 (88 %) | 201 (91 %) | 3.20 W | +0.316 ns |
 | 0.6 fast: 16 slots + 4 fast receivers (2026-12-07, FASTRX.md) | 30 548 (57 %) | 42 340 | 95 % | 116 (83 %) | 190 (86 %) | 2.69 W | +0.041 ns |
+| 0.8: the board's status word (2026-12-11, BOARDS.md) | 28 704 (54 %) | 40 820 | 93 % | 121 (86 %) | 198 (90 %) | 2.71 W | +0.288 ns |
+| 0.8 fast | 30 527 (57 %) | 42 440 | 95 % | 116 (83 %) | 190 (86 %) | 2.68 W | +0.263 ns |
+| 0.9: a stop drains before it resets (2026-12-13) | 28 947 (54 %) | 40 861 | 94 % | 121 (86 %) | 198 (90 %) | 2.92 W | +0.342 ns |
+| 0.9 fast | 30 773 (58 %) | 42 354 | 96 % | 116 (83 %) | 190 (86 %) | 2.87 W | +0.076 ns |
 
 The DSPs are the DDS (3 each, 72), the mixers (48) and the filters (24 × 24
 bits: 2 a multiply). Power is Vivado's estimate at default activity; the
 board's XADC is the real figure (below).
+0.9's estimates are 0.1–0.3 W over 0.8's for the same logic: the first
+CICs' input valid is a signal now (`flow`), where 0.8 had a constant 1, and
+Vivado gives a signal its default toggle rate; on the board it is 1 for the
+whole run, as before.
+
+**The 125-MHz boards** (0.8, 2026-12-11, routed, the same tree; docs/BOARDS.md):
+
+| project | part | slots | LUT | FF | slices | BRAM36 | DSP | power | WNS |
+|---|---|---|---|---|---|---|---|---|---|
+| `ionospotter_rp_trx_duo` | xc7z010 | 8 | 13 396 (76 %) | 18 930 | 100 % | 47 (78 %) | 68 (85 %) | 1.96 W | +0.327 ns |
+| `ionospotter_rp_125_14` | xc7z010 | 8 | 13 366 (76 %) | 18 895 | 100 % | 47 (78 %) | 68 (85 %) | 1.96 W | +0.193 ns |
+| `ionospotter_rp_125_14_z20` | xc7z020 | 24 | 35 480 (67 %) | 49 305 | 98 % | 134 (96 %) | 189 (86 %) | 2.92 W | +0.462 ns |
+| 0.9 `ionospotter_rp_trx_duo` | xc7z010 | 8 | 13 352 (76 %) | 18 947 | 100 % | 47 (78 %) | 68 (85 %) | 2.04 W | +0.348 ns |
+| 0.9 `ionospotter_rp_125_14` | xc7z010 | 8 | 13 307 (76 %) | 18 921 | 100 % | 47 (78 %) | 68 (85 %) | 2.04 W | +0.284 ns |
+| 0.9 `ionospotter_rp_125_14_z20` | xc7z020 | 24 | 36 075 (68 %) | 49 348 | 97 % | 134 (96 %) | 189 (86 %) | 3.18 W | +0.241 ns |
+| 0.9 `ionospotter_rp_125_14_z20_fast` | xc7z020 | 16 + 4 fast | 37 419 (70 %) | 50 472 | 99 % | 129 (92 %) | 185 (84 %) | 3.15 W | +0.346 ns |
+| 0.9 `ionospotter_rp_125_14_fast` | xc7z010 | 0 + 4 fast | 13 613 (77 %) | 20 137 | 100 % | 43.5 (73 %) | 64 (80 %) | 2.04 W | +0.174 ns |
+| 0.9 `ionospotter_rp_trx_duo_fast` | xc7z010 | 0 + 4 fast | 12 836 (73 %) | 20 136 | 99 % | 43.5 (73 %) | 64 (80 %) | 2.03 W | +0.199 ns |
+
+The fast variants of 2026-12-14 (Dan: one for every board). On the
+Zynq-7010, 4 slots + 4 fast receivers did not fit (94 / 80 DSP, 20.4 k /
+17.6 k LUT, 133 / 120 BRAM18), so the 4 fast receivers alone, placed for
+area (BOARDS.md "Fast RX alone").
+
+Their chain (`filters/chain125.py`): CIC ÷5 × 3 a slot's own (125 →
+25 MS/s), CIC ÷25 × 6 shared by 4 channels (→ 1 MS/s), FIR 24/25 and 4/5
+with 18-bit coefficients (→ 960 k → 768 kS/s exactly), then the 122.88
+chain's FIR ÷2 and half-bands; aliasing in the passband no worse than the
+122.88 chain's at any rate (−78.3 dB at the 384-k edge, −97.2 / −97.2 /
+−100.9 below), the level the same (−0.412 dB: frac_0's window one bit up,
+fir_0's DC gain 1.0737). The first try — CIC ÷25 × 4 a slot, ÷5 × 6 by 8
+channels, 24-bit fractional coefficients, Pavel's DDS — needed 84 DSPs of
+the 7z010's 80, its CICs 478 LUTs a channel. What fitted it: the CICs
+split the other way (a channel's first CIC 3× smaller), 18-bit
+coefficients in the fractional FIRs (one DSP a product), and `skr_dds`
+(Pavel's DDS with its constant multiplier in fabric, 2 DSPs a slot, bit
+for bit his — `sim/skr_dds_tb`). The 7z010 is full (slices 100 %): 8 slots
+is its number; a ninth slot or a fast receiver does not go in. The 14-bit
+board's converter is aligned to the 16-bit scale (`skr_align`) and gets
+its own bitstream (its core takes pins 15:2) rather than sharing the
+TRX-duo's.
 
 **On the board** (rp-f08908, the bitstream loaded from RAM with the agent
 stopped, `rp/spike/skrf`, stock reference captures with `rp-spike`
@@ -222,11 +267,54 @@ right before):
   core and never fell behind more than 161 bursts (20 kB) of the 8 MB
   ring. With 64-bit loads (and saving every sample) it could not keep up.
 
+### A stop drains before it resets (0.9, 2026-12-13)
+
+On the TRX-duo, 0.8 mixed its slots up — at random, at the sync: eight
+slots tuned around one carrier (+5, +10 … +40 kHz) showed, start after
+start, every slot holding its own channels, or the slot two further on
+(the time-shared order moved by 4 channels, one word of the second CICs),
+or one real part of its own and one of its neighbour's (moved by one
+channel, the output's I = Q_s, Q = I_s+1); fixed for the whole run, a new
+draw at the next sync; the first sync after a bitstream load was always
+right. The whole chain in xsim, the project's own generated IP, two
+syncs, the second with the reset in the middle of the flow: no word lost,
+every channel in place — the behavioural models start clean.
+
+The cause, as far as it can be seen from outside: the FIR and CIC
+Compilers keep part of their pipeline control in shift registers (SRL)
+that `aresetn` does not clear. Reset while samples flow, a stage lets one
+of the last run's words out after the next sync, and every channel behind
+it in a time-shared stream moves — for good, as every core counts its
+channels from the sync. A bitstream load zeroes the SRLs, hence the clean
+first sync. The 122.88 chain has the same cores and never showed it (its
+syncs on rp-f08908 were right, twin slots bit-identical) — its latencies
+may leave nothing in flight where it matters; it gets the same cure.
+
+The cure (`skr_ctrl`, every variant): run 1 → 0 takes `flow` — the first
+CICs' input valid, which was a constant 1 — down at once and `run_n`
+16 384 clocks (131 µs) later, when every stage has let out what it held;
+run 0 → 1 releases `run_n` and `flow` a clock after it. Nothing is in
+flight when the reset comes, so nothing stale survives it. A run back
+within the 131 µs only pauses the chain (`sim/skr_ctrl_tb`). The agent
+and skrf hold run 0 for milliseconds: nothing changes on the ARM side.
+
+On the TRX-duo with 0.9: 12 syncs in a row (6 × 384 k, 6 × 48 k, eight
+slots), every slot its own carrier alone; twin slots bit-identical, four
+pairs at 48 / 96 / 192 k on both inputs, three syncs. (Twin slots right
+after a run that had them on other frequencies differ for the filters'
+length: the FIRs' data memory is not cleared either — the channel's past,
+harmless, the same on every board.)
+
 ## The ARM side (agent 0.6, `rp/agent/ionospotter-rp.c`)
 
 - **Which bitstream.** `--fpga auto` (the default) reads status word 0:
   `SKRF` = ours, anything else = stock. `--sim-skrf` simulates ours (the
   packer as a thread writing the ring), so every gate runs on both.
+  Since bitstream 0.8 (2026-12-11) status word 8 says whose it is —
+  `"BD" << 16 | board << 8 | ADC bits` (the ids of `fpga/boards/README.md`:
+  1 the 122.88-16, 2 the 125-14, 3 the 125-14 Z7020, 4 the TRX-duo) — and
+  word 9 the ADC clock in kHz; a 0.6/0.7 has neither and is a 122.88-16's
+  (docs/BOARDS.md).
 - **Protocol 1 on slots.** Both P1 instances stay as on stock (eth0, mvl0;
   discovery, EP2, EP6, the marker, pairing, the orphan stop): instance k
   takes slots 8k … 8k+7 at its rate, each receiver's frequency and input
@@ -328,7 +416,22 @@ all four receivers' streams whether anyone listened or not. Since then a
 fast receiver that is off costs nothing there either (FASTRX.md, "Off is
 off").
 
-## Steps
+## Shipping (2026-12-12, docs/BOARDS.md F8)
+
+A bitstream is built by hand and kept in git: `fpga/build.sh NAME --bin`
+writes `fpga/bin/NAME.bit` and `NAME.bit.sha256` (the sum and the bare file
+name). Every file `rp/agent/boards.h` names — a board's bitstream and its
+fast variant, five today (122_88, 122_88_fast, 125_14, 125_14_z20, trx_duo)
+— is copied beside the binaries by meson (`configure_file`; rp_manage looks
+there, then in `../share/ionospotter`) and into the AppImage's
+`usr/share/ionospotter/` by `inside.sh` (`b/ionospotter_rp_*.bit`): about
+11 MB, 4.4 MB of it the three 125-MHz boards'. Gate `rp-bits` holds them
+together: each named file in `fpga/bin`, its sha256, the build's copy byte
+for byte, nothing in `fpga/bin` that no board takes; the AppImage's smoke
+test finds the agent (an ARM ELF) and a bitstream for every board inside.
+A new board = its row in `boards.h`, its project, `--bin`, and its name in
+meson's list and the smoke test's.
+
 
 | | what | done when |
 |---|---|---|

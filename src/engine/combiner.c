@@ -75,8 +75,11 @@
 #define MEAS_TC_S      10.0
 #define MEAS_MIN_S     1.0
 #define MEAS_MIN_SPACE_S 0.5
-#define MEAS_MIN_SNR   0.25
-#define MEAS_EPS       0.02
+#define MEAS_MIN_SNR   P2_MEAS_MIN_SNR
+#define MEAS_EPS       P2_MEAS_EPS
+/* … and a gain over what the best one weight gives on the same marks and
+ * spaces by more than P2_MEAS_OVER_DB is no measurement (split_ok;
+ * phase2x2.h, shared with the Red Pitaya's fast receivers). */
 /* The measured noise is not every space: the channel filter rings past a
  * key-up, and the decoder calls those samples a space already — at 15 dB
  * (2500 Hz) that leak is several times the noise, in the output more than
@@ -112,6 +115,24 @@
 #define SCORE_TC_S     4.0
 #define SCORE_MIN_S    0.4
 #define SCORE_HYST     1.0715  /* 0.3 dB */
+/* A group's quiet channels together this many times over their averaged
+ * noise (on both antennas, each against its own: the sum over 2 ×) are a
+ * broadband pulse — a spark, a click of the mains — and that tick does not
+ * teach the group's noise or its coherence, up to PULSE_MAX_S of them in a
+ * row: a noise that stays is the noise. 160 and 80 m, 2026-11-26: a pulse
+ * every 8–20 s, 0.5 s long, 15–20 dB over the floor on both antennas
+ * alike: it lifted the group's coherence over COH_ON for seconds, Auto
+ * put a null on it, and K4PN went 9 dB under the better antenna for his
+ * call (with this −6.8: the rest is the channel's weight, made for the
+ * station before him). The truth bench, ten short pairs, 631
+ * transmissions (2026-12-14): median +0.67 dB either way, mean +0.69 →
+ * +0.71, under −1 dB 5.7 → 4.9 %; 160 m under −0.5 dB 15 → 8 %. Tried and
+ * not taken: holding a keyed channel's layer-1 weight until a new one that
+ * points elsewhere measured better (as the contest's candidates) — under
+ * −3 dB 3.3 → 4.0 %, median +0.63: the weight held was more often the
+ * stale one (another station's) than the new one was wrong. */
+#define PULSE_REL      4.0     /* 6 dB */
+#define PULSE_MAX_S    3.0
 /* A window of the channel's keying (a spot's own word) is told after this
  * much of marks; its noise is the channel's key-up of the window and of as
  * much around it as gives KEYED_NOISE_S, told from KEYED_MIN_NOISE_S. */
@@ -209,6 +230,7 @@ typedef struct {
   gboolean single;             /* the contest put it on one antenna alone   */
   gboolean meas;
   double   meas_snr[3], meas_gain_db, meas_gain_a_db, meas_ab_db;
+  SkimCombinerSplit meas_split;
   double   share_a;            /* A's part of the station in the output     */
   gboolean layer2;
   float   *hist;               /* the last HIST frames of A, B and y        */
@@ -239,6 +261,8 @@ struct _SkimCombiner {
   double *coh;             /* per group                                     */
   double *coh_inst;        /* … of the last tick alone                      */
   double *coh_hi_s;        /* AUTO: how long the group's coherence held COH_ON */
+  double *pulse_s;         /* how long the group's quiet channels stood as a
+                            * pulse (PULSE_REL), in a row                    */
   gboolean *corr_on;       /* AUTO: the group's noise is one source          */
   gint8  *ref_b;           /* per group: the reference antenna is B          */
   double  ba_db;           /* the stations' power on B against A, averaged   */
@@ -307,6 +331,7 @@ static void ch_reset(Ch *h) {
   h->sig_a = h->sig_b = h->nse_a = h->nse_b = h->gain_app_db = NAN;
   h->meas_gain_db = h->meas_gain_a_db = h->meas_ab_db = NAN;
   h->meas_snr[0] = h->meas_snr[1] = h->meas_snr[2] = NAN;
+  skim_combiner_split(NAN, 0, 0, 0, 0, 0, 0, 0, 0, &h->meas_split);
   h->share_b = 0.0;
   h->bw[0] = 1.0;
   h->bw[1] = 0.0;
@@ -337,6 +362,7 @@ SkimCombiner *skim_combiner_new(guint nchan, double rate,
   c->coh = g_new(double, c->ngroup);
   c->coh_inst = g_new(double, c->ngroup);
   c->coh_hi_s = g_new0(double, c->ngroup);
+  c->pulse_s = g_new0(double, c->ngroup);
   c->corr_on = g_new0(gboolean, c->ngroup);
   c->ref_b = g_new0(gint8, c->ngroup);
   c->ba_g = g_new0(double, c->ngroup);
@@ -362,6 +388,7 @@ void skim_combiner_free(SkimCombiner *c) {
   g_free(c->coh);
   g_free(c->coh_inst);
   g_free(c->coh_hi_s);
+  g_free(c->pulse_s);
   g_free(c->corr_on);
   g_free(c->ref_b);
   g_free(c->ba_g);
@@ -379,6 +406,7 @@ void skim_combiner_reset(SkimCombiner *c) {
   memset(c->grp_inst, 0, c->ngroup * sizeof(Cov));
   for (guint g = 0; g < c->ngroup; g++) { c->coh[g] = c->coh_inst[g] = NAN; }
   memset(c->coh_hi_s, 0, c->ngroup * sizeof(double));
+  memset(c->pulse_s, 0, c->ngroup * sizeof(double));
   memset(c->corr_on, 0, c->ngroup * sizeof(gboolean));
   memset(c->ref_b, 0, c->ngroup * sizeof(gint8));
   memset(c->ba_g, 0, c->ngroup * sizeof(double));
@@ -808,7 +836,27 @@ static int cmp_dbl(const void *x, const void *y) {
 
 /* (mark − space) / space of one stream; 0 where there is none. */
 static double ms_snr(double pm, double ps) {
-  return ps > 0 && pm > ps ? (pm - ps) / ps : 0.0;
+  return p2_ms_snr(pm, ps);
+}
+
+void skim_combiner_split(double gain_db, double m11, double m22, double m12r, double m12i,
+                         double n11, double n22, double n12r, double n12i,
+                         SkimCombinerSplit *o) {
+  const Cov m = { m11, m22, m12r + I * m12i }, n = { n11, n22, n12r + I * n12i };
+  P2Split p;
+  p2_split(gain_db, &m, &n, &p);
+  o->div_db = p.div_db;
+  o->canc_db = p.canc_db;
+  o->bound_db = p.bound_db;
+  o->best_db = p.best_db;
+  o->ncoh = p.ncoh;
+}
+
+/* A measured gain no weight can give on its own samples (as phase2x2.h's
+ * p2_split_ok): the marks and the spaces went through different weights,
+ * or the noise of the seconds around was not the marks' — never phasing. */
+static gboolean split_ok(const SkimCombinerSplit *s, double gain_db) {
+  return !(gain_db > s->best_db + P2_MEAS_OVER_DB);
 }
 
 /* The ring's entries that end in (t0, t1], each weighed by its age
@@ -951,6 +999,10 @@ void skim_combiner_update(SkimCombiner *c) {
       x.r12 += r->r12 / q;
     }
     c->grp_inst[g] = x;
+    const gboolean pulse = white && x.r11 / gr->r11 + x.r22 / gr->r22 > 2.0 * PULSE_REL;
+    c->pulse_s[g] = pulse ? c->pulse_s[g] + tick_s : 0.0;
+    if (pulse && c->pulse_s[g] <= PULSE_MAX_S)
+      continue;                    /* a pulse: the noise as it was           */
     if (!c->grp_ok) { c->grp[g] = x; } else { cov_ema(&c->grp[g], &x, alpha); }
     const Cov *r = &c->grp[g];
     c->coh[g] = r->r11 > 0 && r->r22 > 0
@@ -1047,6 +1099,7 @@ void skim_combiner_update(SkimCombiner *c) {
     h->meas = FALSE;
     h->meas_gain_db = h->meas_gain_a_db = h->meas_ab_db = h->share_a = NAN;
     h->meas_snr[0] = h->meas_snr[1] = h->meas_snr[2] = NAN;
+    skim_combiner_split(NAN, 0, 0, 0, 0, 0, 0, 0, 0, &h->meas_split);
     Win wm;
     ring_sum(c, h, c->now_s - c->cfg.hold_s, c->now_s, MEAS_TC_S, &wm);
     if (wm.nm >= MEAS_MIN_S * c->rate && wm.nq >= MEAS_MIN_SPACE_S * c->rate) {
@@ -1060,6 +1113,16 @@ void skim_combiner_update(SkimCombiner *c) {
         h->meas_gain_db = h->meas_snr[2] - 10.0 * log10(MAX(best, MEAS_EPS));
         h->meas_gain_a_db = h->meas_snr[2] - h->meas_snr[0];
         h->meas_ab_db = h->meas_snr[1] - h->meas_snr[0];
+        skim_combiner_split(h->meas_gain_db, wm.m.r11 / wm.nm, wm.m.r22 / wm.nm,
+                            creal(wm.m.r12) / wm.nm, cimag(wm.m.r12) / wm.nm, wm.q.r11 / wm.nq,
+                            wm.q.r22 / wm.nq, creal(wm.q.r12) / wm.nq, cimag(wm.q.r12) / wm.nq,
+                            &h->meas_split);
+        if (!split_ok(&h->meas_split, h->meas_gain_db)) {
+          h->meas = FALSE;
+          h->meas_gain_db = h->meas_gain_a_db = h->meas_ab_db = NAN;
+          h->meas_snr[0] = h->meas_snr[1] = h->meas_snr[2] = NAN;
+          skim_combiner_split(NAN, 0, 0, 0, 0, 0, 0, 0, 0, &h->meas_split);
+        }
       }
     }
 
@@ -1418,6 +1481,7 @@ gboolean skim_combiner_chan_info(const SkimCombiner *c, guint chan,
   out->meas_gain_db = h->meas_gain_db;
   out->meas_gain_a_db = h->meas_gain_a_db;
   out->meas_ab_db = h->meas_ab_db;
+  out->meas_split = h->meas_split;
   out->guard = h->single;
   out->share_a = h->share_a;
   out->how = (SkimPhaseHow)h->how;
@@ -1518,7 +1582,9 @@ gboolean skim_combiner_keyed(const SkimCombiner *c, guint chan, double ago0_s, d
   }
   /* the output's noise under the marks: that noise through the coefficients
    * that were in effect then, tick by tick — its key-up of another second
-   * went through other weights */
+   * went through other weights. Measured instead (the output's own power
+   * in those spaces, 2026-12-13): the truth bench's 555 station reports
+   * |err| median 0.52 → 0.56 dB, bias +0.06 → +0.12 — kept as it was */
   double ny = 0, pa = 0, pb = 0, hown[SKIM_PHASE_HOW_FIXED + 1] = { 0 };
   for (guint i = 0; i < nin; i++) {
     const Tick *t = in[i];
@@ -1554,7 +1620,9 @@ gboolean skim_combiner_keyed(const SkimCombiner *c, guint chan, double ago0_s, d
   const double m2 = creal(sg.r12 * conj(sg.r12));
   o->phase_deg = m2 > 0 ? -carg(sg.r12) * 180.0 / M_PI : NAN;
   o->coherence = sg.r11 > 0 && sg.r22 > 0 ? MIN(1.0, m2 / (sg.r11 * sg.r22)) : NAN;
-  return TRUE;
+  skim_combiner_split(o->gain_db, m.r11 / nm, m.r22 / nm, creal(m.r12) / nm, cimag(m.r12) / nm,
+                      nn.r11, nn.r22, creal(nn.r12), cimag(nn.r12), &o->split);
+  return split_ok(&o->split, o->gain_db);
 }
 
 gboolean skim_combiner_coef_now(const SkimCombiner *c, guint chan, float ca[2], float cb[2]) {

@@ -67,6 +67,7 @@
 #include "engine/hpsdr_p1.h"
 #include "engine/rp_stream.h"
 #include "fastrx.h"
+#include "rp_boards.h"
 
 /* How long the radios may stay silent (no discovery reply — the network not
  * up yet after a boot, a radio rebooting) before the search gives up. A busy
@@ -152,12 +153,18 @@ typedef struct {
   PairSide        *id_side[SKIM_RP_STREAM_MAX];      /* NULL = a plain band  */
   PairSide         skrs_side[SKIM_HD_MAX_BANDS][2];
   volatile guint   bands_active;       /* the owner's: bit b = band b in use  */
+  guint            board_id, adc_bits, adc_hz;   /* the agent's word (SkimHpsdrInfo) */
 } P1;
 
 /* Fast RX (fastrx.h): the process's one, told the SKRS stream it may use. */
 static SkimHdFastRx *g_fastrx;
 
 void skim_iq_source_set_fastrx(SkimHdFastRx *f) { g_fastrx = f; }
+
+/* The board the owner knows (rp_boards.h), NULL = not known. */
+static const SkBoard *g_board;
+
+void skim_iq_source_set_board(const char *key) { g_board = skim_hd_rp_board_by_key(key); }
 
 static void skrs_free(P1 *p) {
   if (p->skrs && g_fastrx) { skim_hd_fastrx_detach(g_fastrx, p->skrs); }
@@ -443,10 +450,25 @@ static gboolean start_skrs(P1 *p, const char *host, double ppm) {
     g_clear_error(&err);
     return FALSE;
   }
-  if (!info.agent || !info.agent_slots || !info.agent_skrs_port) {
+  /* agent_slots 0 with an SKRS port: the fast variant with no band slot
+   * (the Zynq-7010's) — its fast receivers alone */
+  if (!info.agent || !info.agent_skrs_port) {
     p1_state(p, "%s: Stream is IonoSpotter's own bitstream ([rp] stream=skrs), but the board "
              "runs %s — install it in Settings → Red Pitaya", host,
              info.agent ? "the stock bitstream" : "no decoder agent");
+    return FALSE;
+  }
+  p->board_id = info.agent_board;
+  p->adc_bits = info.agent_adc_bits;
+  p->adc_hz = info.agent_adc_hz;
+  guint need = 0;
+  for (guint b = 0; b < c->nb; b++) { need += c->band[b].phased ? 2 : 1; }
+  if (need > info.agent_slots) {
+    /* the Zynq-7010's bitstreams have 8 (BOARDS.md) — the config may name
+     * up to the 122.88-16's 24 */
+    p1_state(p, "%s: the bands take %u slots (a phased band two), the bitstream on the %s has %u — "
+             "turn bands off in Settings → Bands & modes", host, need,
+             info.agent_board ? sk_board(info.agent_board)->name : "board", info.agent_slots);
     return FALSE;
   }
   SkimRpStreamSpec spec[SKIM_RP_STREAM_MAX];
@@ -500,6 +522,9 @@ static SkimHpsdrClient *client_for(P1 *p, guint ip, const char *host, double *ce
   }
   skim_hpsdr_client_set_inputs(cl, p->inputs[ip]);
   skim_hpsdr_client_set_paired(cl, p->nphased > 0);
+  /* a 125-MHz board's own receiver: 192 kHz at most (BOARDS.md) — its
+   * discovery cannot say it is one, the owner knows the board */
+  skim_hpsdr_client_set_rate_max(cl, g_board && g_board->stock == SK_STOCK_P1_125 ? g_board->stock_rate_max : 0);
   return cl;
 }
 
@@ -520,6 +545,13 @@ static gboolean start_on(P1 *p, const char *host, double ppm, gboolean took) {
     return FALSE;
   }
   g_strlcpy(p->host, host, sizeof(p->host));
+  {
+    SkimHpsdrInfo ci;
+    skim_hpsdr_client_info(p->rp, &ci);
+    p->board_id = ci.agent_board;
+    p->adc_bits = ci.agent_adc_bits;
+    p->adc_hz = ci.agent_adc_hz;
+  }
   streams_set(host, skim_hpsdr_client_local_port(p->rp));
   p->ppm_now = ppm;
   p->streaming = TRUE;
@@ -777,6 +809,9 @@ static void p1_status(SkimIqSource *s, SkimIqSourceStatus *o) {
   memset(o, 0, sizeof(*o));
   o->streaming = p->streaming;
   o->gave_up = p->gave_up;
+  o->board_id = p->board_id;
+  o->adc_bits = p->adc_bits;
+  o->adc_hz = p->adc_hz;
   o->why = p->streaming ? NULL : p->why ? p->why : "search";
   if (p->nrx_ip[1] && p->b.state[0]) {
     g_snprintf(o->state, sizeof(o->state), "%s; IP B %s", p->state, p->b.state);

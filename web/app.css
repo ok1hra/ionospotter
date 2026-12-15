@@ -17,11 +17,11 @@
   /* the two modes, the same everywhere on Statistics: CW a pastel blue,
      RTTY a pastel peach — apart at a glance; the active-decoders heatmap
      has one calm ramp for both (the strip's place in a band says the mode) */
-  --cw: #8fb9ff; --rtty: #ffb88a; --ft8: #c59bff; --ft4: #ff8fd0; --js8: #f2d46b; --wspr: #e05a5a; --jtty: #7fe0d0;
+  --cw: #8fb9ff; --rtty: #ffb88a; --ft8: #c59bff; --ft4: #ff8fd0; --js8: #f2d46b; --wspr: #e05a5a; --jtty: #7fe0d0; --ohf: #c8e06b;
   /* the bands table's stacked bars: six modes side by side in one bar, so
      six hues far apart at one weight — not the pastels above, whose blue,
      violet and pink run together when they touch */
-  --m-cw: #4f9dff; --m-rtty: #ff9838; --m-ft8: #a46bff; --m-ft4: #2fcf9f; --m-js8: #e3c22a; --m-wspr: #f0485e; --m-jtty: #3fc9b4;
+  --m-cw: #4f9dff; --m-rtty: #ff9838; --m-ft8: #a46bff; --m-ft4: #2fcf9f; --m-js8: #e3c22a; --m-wspr: #f0485e; --m-jtty: #3fc9b4; --m-ohf: #9fbf2a;
   --seq-lo: #121b28; --seq-hi: #9fb4d2;
   --grid: #1a283a; --axis: #2f4560; --tick: #6a7d96;
 }
@@ -57,6 +57,7 @@ header { display: flex; align-items: stretch; gap: 22px; padding: 0 18px; min-he
 #settings input.upper { text-transform: uppercase; }
 #settings input.upper::placeholder { text-transform: none; }
 h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: .04em; }
+.hdr-ver { color: var(--mut); }
 h1 small, #version { color: var(--mut); font-weight: 400; font-size: 13px; letter-spacing: .08em; }
 .strip { flex: 1; display: flex; align-items: center; gap: 18px; color: var(--mut); font-size: 13px;
          letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; min-width: 0; }
@@ -340,6 +341,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .m-wspr { background: var(--m-wspr) !important; }
 .m-js8 { background: var(--m-js8) !important; }
 .m-jtty { background: var(--m-jtty) !important; }
+.m-ohf { background: var(--m-ohf) !important; }
 /* a mode left out: the number counted, then all of them in dark grey */
 .ladder td.n .all { color: var(--faint); margin-left: 3px; }
 .ladder td.bar.stack i.x { background: var(--faint) !important; opacity: .55; }
@@ -427,7 +429,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
             box-shadow: 0 6px 18px rgba(0,0,0,.5); font-size: 14px; }
 table.dxc { border-collapse: collapse; width: 100%; background: var(--well); font-variant-numeric: tabular-nums; }
 .dxc th { text-align: left; color: #dcffdf; background: var(--deep); font-size: 12px; font-weight: 700;
-          padding: 4px 6px 4px 8px; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap;
+          padding: 4px 3px 4px 4px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
           border-bottom: 1px solid #285230; }
 .dxc th .fbtn { font: inherit; font-size: 10px; border: 0; background: transparent; color: var(--faint);
                 margin-left: 3px; padding: 0 3px; cursor: pointer; vertical-align: 1px; }
@@ -436,14 +438,14 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 /* the cells' colours are wifilt's DX cluster's (ok1hra/wifilt data/dxc.html):
  * one light green for every cell, the rows striped, distance and dB toned
  * by dxc.js from dark to bright over the rows shown */
-.dxc td { padding: 3px 8px; color: #b8f7c0; font-size: 16px; border-bottom: 1px solid #0d1d11; white-space: nowrap; }
+.dxc td { padding: 3px 4px; color: #b8f7c0; font-size: 16px; border-bottom: 1px solid #0d1d11; white-space: nowrap; }
 .dxc tbody tr:nth-child(2n) td { background: #0a100b; }
 /* wifilt's alignment: UTC and DX left, the numbers and the mode right; a gap
  * between kHz and DX (here the speaker sits in it) */
 .dxc .c-khz, .dxc .c-km, .dxc .c-db, .dxc .c-speed, .dxc .c-mode { text-align: right; }
 .dxc th.c-khz, .dxc th.c-km, .dxc th.c-db, .dxc th.c-speed, .dxc th.c-mode { text-align: right; }
-.dxc .c-khz { padding-right: 8px; }
-.dxc td.c-call { padding-left: 8px; }
+.dxc .c-khz { padding-right: 4px; }
+.dxc td.c-call { padding-left: 4px; }
 .dxc td.c-km .arr { display: inline-block; margin-left: 4px; font-size: 1.3em; line-height: 1; color: #d8ffd8; transform-origin: 50% 50%; }
 .dxc td.c-db .v { display: inline-block; min-width: 3ch; text-align: right; }
 .dxc td.c-db .m { display: inline-block; min-width: 6ch; text-align: right; }
@@ -454,9 +456,10 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 .dxc td.c-phase.up { color: var(--ok); font-weight: 700; }
 .dxc td.c-phase.dn { color: var(--bad); font-weight: 700; }
 .dxc td.c-phase.z { color: var(--mut); }
+.dxc td.c-phase .cx { color: #ffd24a; font-weight: 400; }
 /* an estimate, not measured over the station's keying: fainter, slanted */
 .dxc td.c-phase.est, .dxc td.c-mix.est { font-style: italic; font-weight: 400; opacity: .7; }
-.dxc td.c-db .m { letter-spacing: -1px; margin-right: 6px; font-weight: 400; opacity: .9; }
+.dxc td.c-db .m { letter-spacing: -1px; margin-right: 4px; font-weight: 400; opacity: .9; }
 .dxc tr.old td { opacity: .55; }
 .dxc tbody tr { cursor: pointer; }
 .dxc tbody tr:hover td { background: #142619; }
@@ -855,9 +858,8 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .grid td .ml.tb .tv { min-width: 4.5em; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 
 /* ---- the RTTY palette over the waterfall (rtty-palette.js) ----
-   WIFILT's QRPlog palette (data/log.css .rtty-panel) in this page's colours.
-   Its tokens live on the palette: rtty-rxlog.js reads --muted and --panel2
-   from it for the weak-signal colour of each character. */
+   WIFILT's QRPlog palette (data/log.css .rtty-panel) in this page's colours,
+   its tokens on the palette itself. */
 .rtty-pal {
   --panel2: #0a111a; --line: #2c3f57; --text: #d7e2ee; --muted: #7d8fa6; --cyan: #39d98a;
   --red: #ff6b6b; --amber: #f2b33d;
@@ -887,27 +889,46 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .rp-live canvas, .rp-wf canvas { display: block; width: 100%; height: 100%; }
 .rp-wf { position: relative; height: 64px; overflow: hidden; background: #01030d; }
 .rp-overlay { display: block; position: absolute; inset: 0; pointer-events: none; }
-.rp-rx { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 6px; background: var(--panel2);
+.rp-rx { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0 8px 6px; background: var(--panel2);
          font: 13px/1.5 ui-monospace, 'DejaVu Sans Mono', monospace; color: var(--text); user-select: text; }
-/* the two-column tape rtty-rxlog.js lays out (WIFILT's DOM contract) */
-.rp-rx .rtty-tape-head { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px;
-  padding: 4px 0 2px; margin-bottom: 3px; background: var(--panel2); border-bottom: 1px solid var(--line);
-  font: 700 10px/1.2 RC, sans-serif; letter-spacing: .08em; color: var(--muted); }
-.rp-rx .rtty-tape-head span { cursor: help; }
-.rp-rx .rtty-tape-empty { color: var(--muted); padding-top: 6px; }
-.rp-rx .rtty-tape-row { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px;
-  background: linear-gradient(var(--line), var(--line)) 50% 0 / 1px 100% no-repeat; }
-.rp-rx .rtty-tape-cell { min-width: 0; white-space: pre-wrap; word-break: break-all; }
-.rp-rx.rtty-tape-single .rtty-tape-head { display: none; }
-.rp-rx.rtty-tape-single .rtty-tape-row { grid-template-columns: 1fr; background: none; }
-.rp-rx.rtty-tape-single .rtty-tape-s2 { display: none; }
-.rp-rx .rtty-tape-gap { border-top: 1px dashed var(--line); margin-top: 3px; padding-top: 3px; }
-.rp-rx .rtty-tape-probe { visibility: hidden; height: 0; overflow: hidden; }
-.rp-rx .rtty-tape-body:not(:empty) { padding-bottom: calc(1.5em + 7px); }
-.rp-rx.rtty-tape-aiming { box-shadow: inset 0 0 0 1px var(--amber); }
-.rp-rx .rtty-diff { background: rgba(240,180,40,.17); border-radius: 2px; }
-.rp-rx .rtty-tok:hover, .rp-rx .rtty-tok.hover { text-decoration: underline; }
-.rp-rx .rtty-rx-char { color: var(--rtty-rx-char-color, inherit); }
+/* the tape rtty-tape.js draws: the decoders side by side, a column each
+   (its letter and share over it, its text dim, a character the merge did
+   not take on amber; a row is the same stretch of the air in every column),
+   and under them, as wide as all of them, the window Σ with the merged text */
+.rp-rx .rt-head { flex: none; display: flex; flex-wrap: wrap; gap: 2px 10px;
+  padding: 4px 0 2px; margin-bottom: 3px; border-bottom: 1px solid var(--line);
+  font: 700 10px/1.3 RC, sans-serif; letter-spacing: .06em; color: var(--muted); }
+.rp-rx .rt-head.rt-hcols { display: grid; grid-template-columns: repeat(var(--rt-n), minmax(0, 1fr)); gap: 2px 8px; }
+.rp-rx .rt-hcols .rt-h { overflow: hidden; text-overflow: ellipsis; padding-left: 5px; border-left: 2px solid var(--line); }
+.rp-rx .rt-h { cursor: help; white-space: nowrap; }
+.rp-rx .rt-h small { font-weight: 400; margin-left: 3px; }
+.rp-rx .rt-empty { flex: none; color: var(--muted); padding-top: 6px; }
+.rp-rx .rt-empty[hidden], .rp-rx .rt-cols[hidden], .rp-rx .rt-sumh[hidden] { display: none; }
+.rp-rx .rt-probe { position: absolute; visibility: hidden; white-space: pre; }
+.rp-rx .rt-cols { flex: 3 1 0; min-height: 2.5em; overflow-y: auto; }
+.rp-rx .rt-row { display: grid; grid-template-columns: repeat(var(--rt-n), minmax(0, 1fr)); gap: 0 8px;
+  white-space: pre; line-height: 1.25; }
+.rp-rx .rt-row.rt-rule { border-top: 1px dashed var(--line); margin-top: 2px; padding-top: 2px; }
+.rp-rx .rt-c { overflow: hidden; padding-left: 5px; border-left: 1px solid var(--line); color: #8796ab; cursor: help; }
+.rp-rx .rt-c.rt-D, .rp-rx .rt-hcols .rt-h.rt-D { border-left-color: rgba(111,182,255,.5); }
+.rp-rx .rt-c.rt-W, .rp-rx .rt-hcols .rt-h.rt-W { border-left-color: rgba(185,164,255,.5); }
+.rp-rx .rt-c.rt-A, .rp-rx .rt-hcols .rt-h.rt-A { border-left-color: rgba(95,211,195,.5); }
+.rp-rx .rt-c.rt-B, .rp-rx .rt-hcols .rt-h.rt-B { border-left-color: rgba(230,179,92,.5); }
+.rp-rx .rt-h.rt-D b { color: #6fb6ff; } .rp-rx .rt-h.rt-W b { color: #b9a4ff; }
+.rp-rx .rt-h.rt-A b { color: #5fd3c3; } .rp-rx .rt-h.rt-B b { color: #e6b35c; }
+.rp-rx .rt-sumh { flex: none; margin-top: 4px; padding: 3px 0 2px; border-top: 1px solid var(--line); cursor: help;
+  font: 700 10px/1.3 RC, sans-serif; letter-spacing: .06em; color: var(--muted); }
+.rp-rx .rt-body { flex: 1 1 0; min-height: 2.5em; overflow-y: auto; }
+.rp-rx.rt-split .rt-body { flex: 2 1 0; }
+.rp-rx .rt-sline { white-space: pre; line-height: 1.4; color: var(--text); font-weight: 600; }
+.rp-rx .rt-sline.rt-rule { border-top: 1px dashed var(--line); margin-top: 3px; padding-top: 2px; }
+.rp-rx .rt-diff { background: rgba(240,180,40,.2); color: #d9c18a; border-radius: 2px; }
+.rp-rx .rt-prov { color: var(--muted); font-weight: 400; }
+/* a call: a box of its own, so it never runs into the words beside it */
+.rp-rx .rt-call { box-shadow: inset 0 0 0 1px rgba(125,143,166,.7); border-radius: 3px; background: rgba(125,143,166,.12); }
+.rp-rx .rt-call.sk-call { box-shadow: inset 0 0 0 1px var(--cq); background: rgba(95,200,255,.1); }
+.rp-rx.rt-clean .rt-body { white-space: pre-wrap; word-break: break-word; }
+.rp-rx.rt-clean .rt-call { padding: 0 2px; }
 /* the CW palette (cw-palette.js): the RTTY palette's frame, a strip of the
    audio around the tone, the text DeepCW reads */
 .cw-pal .cp-sub { color: var(--cw); font-size: 10px; letter-spacing: .06em; }
@@ -1008,6 +1029,7 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .wf-bar .wf-jtty { font-size: 12px; font-weight: 700; letter-spacing: .1em; color: var(--jtty);
                   border: 1px solid var(--jtty); border-radius: 2px; padding: 3px 9px; background: rgba(127,224,208,.08); }
 .wf-bar .wf-jtty:hover { color: var(--fg); background: rgba(127,224,208,.2); }
+.wf-bar .wf-ohf:hover { color: var(--fg); background: rgba(200,224,107,.2); }
 .wf-bar .wf-jtty.on { color: var(--hot-ink); background: var(--jtty); border-color: var(--jtty); }
 .wf-bar .wf-jtty[hidden] { display: none; }
 .wf-wspr > div.jtty { background: rgba(20,140,120,.08); border-left-color: rgba(63,201,180,.7); border-right-color: rgba(63,201,180,.7); }
@@ -1029,6 +1051,30 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .jtty-rx .jtty-tok:hover { text-decoration: underline; }
 .jtty-rx .jtty-tok.hl { color: var(--jtty); font-weight: 700; }
 .jtty-rx .jtty-rx-empty { color: var(--muted); font: 12px RC, sans-serif; padding-top: 6px; }
+/* the OHF palette (ohf-palette.js): the FT8 one's frame, a line a burst or a frame */
+.wf-bar .wf-ohf { font-size: 12px; font-weight: 700; letter-spacing: .1em; color: var(--ohf);
+                  border: 1px solid var(--ohf); border-radius: 2px; padding: 3px 9px; background: rgba(200,224,107,.08); }
+.wf-bar .wf-ohf.on { color: var(--hot-ink); background: var(--ohf); border-color: var(--ohf); }
+.wf-bar .wf-ohf[hidden] { display: none; }
+.wf-wspr > div.ohf { background: rgba(120,150,20,.08); border-left-color: rgba(159,191,42,.7); border-right-color: rgba(159,191,42,.7); }
+.wf-tip b.ohf { color: var(--ohf); }
+.ohf-pal .fp-title { color: var(--ohf); }
+.ohf-pal .oh-cols, .oh-line { display: grid; grid-template-columns: 4.6em 2.4em 3.2em 6.4em 1fr; column-gap: 6px; }
+.ohf-pal .fp-cols.oh-cols span:nth-child(-n+3) { text-align: right; }
+.oh-line { font: 12px/1.45 RC, sans-serif; }
+.oh-line > span:nth-child(-n+3) { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.oh-line .oh-call { font-weight: 700; color: var(--ohf); overflow: hidden; text-overflow: ellipsis; }
+.oh-line .oh-what { word-break: break-word; }
+.oh-line .oh-text { display: block; color: var(--fg); white-space: pre-wrap; opacity: .9; }
+.oh-line.oh-cq { background: rgba(57,217,138,.10); }
+.oh-line.oh-weak { opacity: .6; }
+.oh-line.oh-file .oh-what { color: #ffd88a; }
+.oh-line a { color: var(--link, #8fb9ff); margin-left: .4em; }
+.ohf-saved { width: min(900px, 94vw); max-height: 86vh; background: var(--bg2, #10161f); color: var(--fg); border: 1px solid var(--line, #2a3442); }
+.ohf-saved .os-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.ohf-saved .os-head .fp-close { margin-left: auto; }
+.ohf-saved .os-list { max-height: 68vh; overflow: auto; }
+.ohf-saved .os-line { grid-template-columns: 4.6em 3em 2.4em 6.4em 1fr; }
 .wf-bar .wf-phase-ctl { display: inline-flex; }
 .wf-bar .wf-phase-ctl[hidden] { display: none; }
 .wf-bar .wf-phase-ant { font-size: 12px; color: #ffd24a; text-transform: none; letter-spacing: .02em; white-space: nowrap; max-width: 22em; overflow: hidden; text-overflow: ellipsis; }
@@ -1260,6 +1306,9 @@ td.rxl { white-space: nowrap; }
 .phase-key .pk-sw b.ln { height: 2px; width: 14px; border: 0; }
 /* Statistics → Phasing: does it pay, band by band */
 .phase-verdict { margin: 4px 0 10px; }
+.phase-sum { margin: 4px 0 10px; overflow: hidden; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.phase-sum .tile .k { white-space: normal; }
+.phase-sum .v.good { color: var(--ok); } .phase-sum .v.bad { color: var(--bad); } .phase-sum .v.flat { color: var(--mut); }
 .phase-verdict table { width: auto; }
 .phase-verdict td, .phase-verdict th { padding: 3px 10px 3px 0; font-size: 13px; text-align: right; white-space: nowrap; }
 .phase-verdict td.l, .phase-verdict th.l { text-align: left; white-space: normal; }
@@ -1299,6 +1348,11 @@ td.rxl { white-space: nowrap; }
 .pp-bar-f { display: block; height: 100%; opacity: .85; }
 .pp-bar-v { font-variant-numeric: tabular-nums; white-space: nowrap; width: 64px; text-align: right; }
 .pp-bars-g { color: var(--mut); }
+.pp-bars-g.warn { color: var(--bad); }
+.pp-bar-split { position: relative; display: block; }
+.pp-bar-c { position: absolute; top: 0; height: 100%; opacity: .85;
+  background: repeating-linear-gradient(135deg, #ffd24a 0 3px, transparent 3px 6px); }
+.pp-canc { color: #ffd24a; }
 .pp-g.good { color: var(--ok); } .pp-g.bad { color: var(--bad); } .pp-g.flat { color: var(--mut); font-weight: 400; }
 .wf-phase-panel[hidden] { display: none; }
 .wf-phase-panel .pp-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -1412,6 +1466,16 @@ td.mx-c.now-off small, th.mx-b.now-off small { color: var(--warn); }
 .wz-opt small { display: block; color: var(--mut); margin: 2px 0 0 22px; }
 .wz-opt.big { flex: 1; }
 .wz-opt.dis { opacity: .45; cursor: not-allowed; }
+/* the guide's board step: a card a board, a mark how far IonoSpotter ran on it, the boards side by side */
+.wz-bd .wz-bd-chk { font-size: .82em; margin-left: 6px; }
+.wz-bd-detect { align-items: center; }
+.wz-bd-detect > * { flex: 0 1 auto; min-width: 0; }
+.wz-bd-cmp { margin: 8px 0; }
+.wz-bd-cmp > summary { cursor: pointer; }
+.wz-bd-cmp > div { overflow-x: auto; }
+.wz-bd-tab { border-collapse: collapse; font-size: .85em; margin-top: 6px; }
+.wz-bd-tab th, .wz-bd-tab td { border: 1px solid var(--ln); padding: 3px 6px; text-align: left; vertical-align: top; }
+.wz-bd-tab tbody th { font-weight: normal; color: var(--mut); white-space: nowrap; }
 .wz-row { display: flex; gap: 10px; flex-wrap: wrap; }
 .wz-row > * { flex: 1; min-width: 200px; }
 .wz-f { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; font-size: 13px; color: var(--mut); }
@@ -1559,10 +1623,18 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dxc tbody tr td.mc-js8 { background: color-mix(in srgb, var(--m-js8) 80%, transparent); }
 .dxc tbody tr td.mc-wspr { background: color-mix(in srgb, var(--m-wspr) 80%, transparent); }
 .dxc tbody tr td.mc-jtty { background: color-mix(in srgb, var(--m-jtty) 80%, transparent); }
-.dxc td.c-msg { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.dxc tbody tr td.mc-ohf { background: color-mix(in srgb, var(--m-ohf) 80%, transparent); }
+.dxc td.c-msg { max-width: 24em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, monospace; font-size: .85em; color: var(--mut); }
 /* … over the one phasing column a first look shows (Φ dB): narrower, the whole message in its tip */
-.dxc td.c-msg[colspan="1"] { max-width: 12em; text-align: left; }
+.dxc td.c-msg[colspan="1"] { max-width: 18em; text-align: left; }
+/* merged decoding: an antenna alone decoded it (dxc.js aloneIcon) — at the
+ * message's right end, the letter in its input's colour as A↔B's */
+.dxc td.c-msg .dx-alone { float: right; margin-left: 6px; vertical-align: middle; }
+.dxc .dx-alone path { fill: none; stroke: var(--mut); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.dxc .dx-alone text { font: 700 11px 'RC', sans-serif; }
+.dxc .dx-alone .al-a { fill: #18b0c9; }
+.dxc .dx-alone .al-b { fill: #ffb21f; }
 .dxc th.c-msgh { text-align: left; }
 .dxc tr.dxc-none td { white-space: normal; cursor: default; }
 .dxc tr.dxc-none .dxc-clearall { margin: 0 0 0 8px; }
@@ -1579,6 +1651,15 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 /* the spot database's search (dbsearch.js) */
 .dbs-rh { display: flex; gap: 12px; align-items: baseline; margin: 8px 0 4px; }
 .dbs-t td.l a.nocq { font-style: italic; }
+/* a column head sorts the results loaded: ▴ ascending, ▾ descending, the one in use lit */
+.dbs-t th.sort { cursor: pointer; user-select: none; white-space: nowrap; }
+.dbs-t th.sort.on { color: var(--fg); }
+.dbs-t th .sa { display: inline-flex; flex-direction: column; vertical-align: middle; margin-left: 3px; font-size: 10px; line-height: 8px; }
+.dbs-t th .sa i { font-style: normal; color: var(--faint); padding: 0 2px; }
+.dbs-t th .sa i:hover { color: var(--fg); }
+.dbs-t th .sa i.on { color: var(--hot); }
+.dbs-uniq { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; user-select: none; white-space: nowrap; }
+.dbs-uniq.off { opacity: .45; cursor: default; }
 .dbs-t tr.dbs-pick { cursor: pointer; }
 .dbs-t tr.dbs-pick:hover td { background: rgba(127, 127, 127, .08); }
 /* the search (Dan, 2026-12-06): one low line over the DX cluster on a
@@ -1596,7 +1677,14 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dbs-x:hover, .dbs-x:focus-visible { color: var(--fg); }
 .dbs-x[hidden] { display: none; }
 .dbs-bar select { font-size: 13px; padding: 2px 4px; }
+.dbs-snr { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dbs-snr label { color: var(--mut); font-size: 12px; }
+.dbs-snr input { width: 4.2em; font-size: 13px; padding: 2px 4px; }
+.dbs-snr input::placeholder { color: var(--mut); }
 .dbs-bar .dbs-go { padding: 3px 14px; background: var(--hot); border: 1px solid var(--hot); color: var(--hot-ink); font-weight: 700; cursor: pointer; }
+.dbs-bar .dbs-reset { padding: 3px 10px; background: transparent; border: 1px solid var(--ln); color: var(--mut); font-size: 12px; cursor: pointer; }
+.dbs-bar .dbs-reset:hover, .dbs-bar .dbs-reset:focus-visible { color: var(--fg); border-color: var(--mut); }
+.dbs-bar .dbs-reset[hidden] { display: none; }
 .dbs-count { color: var(--mut); font-size: 12px; }
 .dbs-count b { color: var(--fg); font-weight: 600; }
 .dbs-msg { color: var(--mut); font-size: 12px; }
@@ -1663,7 +1751,7 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 
 /* the call the spotter's extractor named, in a decoder palette's text
    (spotcalls.js): the DX cluster's call colour, bold */
-.cw-rx .sk-call, .rp-rx .rtty-rx-char.sk-call, .jtty-pal .jtty-tok.sk-call {
+.cw-rx .sk-call, .rp-rx .rt-call.sk-call, .jtty-pal .jtty-tok.sk-call {
   color: var(--cq) !important; font-weight: 700; }
 
 /* the manager's words on the offline card ([page] offline_text) */

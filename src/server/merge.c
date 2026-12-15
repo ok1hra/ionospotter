@@ -14,6 +14,7 @@ typedef struct {
   gboolean nocq;
   char   msg[64];
   char   how[8];
+  char   alone[4];
 } Rep;
 
 typedef struct {
@@ -59,6 +60,7 @@ static void rep_set(Rep *r, const char *station, const SkimUpSpot *s) {
   r->nocq = s->nocq;
   g_strlcpy(r->msg, s->msg, sizeof(r->msg));
   g_strlcpy(r->how, s->how, sizeof(r->how));
+  g_strlcpy(r->alone, s->alone, sizeof(r->alone));
 }
 
 gboolean skim_srv_merge_add(SkimSrvMerge *m, const char *station, const SkimUpSpot *s, const char *band) {
@@ -159,6 +161,7 @@ char *skim_srv_merge_json(SkimSrvMerge *m, gint64 now, gint64 minutes) {
     if (newest->msg[0]) { str(o, "msg", newest->msg); }
     num(o, "phase", r0->ph, "%.1f");
     if (r0->how[0]) { str(o, "how", r0->how); }
+    if (r0->alone[0]) { str(o, "alone", r0->alone); }   /* the first spotter's, as its numbers */
     g_string_append(o, ",\"reporters\":[");
     for (guint j = 0; j < e->reps->len; j++) {
       const Rep *r = &g_array_index(e->reps, Rep, j);
@@ -170,6 +173,7 @@ char *skim_srv_merge_json(SkimSrvMerge *m, gint64 now, gint64 minutes) {
       num(o, "speed", isfinite(r->wpm) ? round(r->wpm) : NAN, "%.0f");
       num(o, "phase", r->ph, "%.1f");
       if (r->how[0]) { str(o, "how", r->how); }
+      if (r->alone[0]) { str(o, "alone", r->alone); }
       if (r->nocq) { g_string_append(o, ",\"nocq\":true"); }
       g_string_append_c(o, '}');
     }

@@ -73,19 +73,32 @@ SkimCallevWord *skim_callev_word_new(void);
  * replay; te, t0, t1, slot and hz are the caller's. NULL: no word. */
 SkimCallevWord *skim_callev_word_parse(const char *rec);
 void            skim_callev_word_free(SkimCallevWord *w);
+/* A copy of its own (rows too): the shadow extractor's (pipeline.c). */
+SkimCallevWord *skim_callev_word_copy(const SkimCallevWord *w);
 
 typedef enum {
   SKIM_CALLEV_FAST = 0,                /* a call read once: P ≥ 0.85         */
   SKIM_CALLEV_BALANCED,                /* P ≥ 0.90, dominance 2× (default)   */
   SKIM_CALLEV_STRICT,                  /* P ≥ 0.95                           */
-  SKIM_CALLEV_LEARNED,                 /* extractor v2's rules inside, a GBDT
-                                        * decides (tools/pileup-sim/nn/; CW
-                                        * only — RTTY takes balanced)        */
+  SKIM_CALLEV_V2,                      /* extractor v2 (2026-12-11): balanced +
+                                        * the v2 rules (docs/EXTRACTOR-V2.md);
+                                        * CW only — RTTY takes balanced       */
+  SKIM_CALLEV_GATED,                   /* the Gated Rule (WX7V/WF8Z, 2026-12-13):
+                                        * SparkGap's spot rule on the same
+                                        * words (gated.h); CW only            */
+  SKIM_CALLEV_LEARNED,                 /* v2.1's rules inside, a GBDT decides
+                                        * (tools/pileup-sim/nn/; CW only —
+                                        * RTTY takes balanced)                */
   SKIM_CALLEV_N_PRESETS
 } SkimCallevPreset;
 
-/* "fast" / "balanced" / "strict" / "learned" (the config's names) */
+/* "fast" / "balanced" / "strict" / "v2" / "gated" / "learned" (the config's names) */
 const char *skim_callev_preset_name(SkimCallevPreset p);
+/* the name a CW preset's spots are reported under — status.json, analysis.db,
+ * extcmp.tsv, the trace: its version since a change of what it spots, so
+ * history tells one from the other ("v2.1", "strict-0.1"; 2026-12-14, Dan).
+ * RTTY's presets keep the config's names. */
+const char *skim_callev_preset_tag(SkimCallevPreset p);
 gboolean    skim_callev_preset_parse(const char *s, SkimCallevPreset *out);
 
 typedef struct {

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="server.css">
 <link rel="icon" href="logo/ionospotter-icon.svg">
+<script src="hardreload.js"></script>
 <script src="map/map50.js" defer></script>
 <script src="map/dxcc_prefix_aliases.js" defer></script>
 <script src="map/states.js" defer></script>
@@ -23,6 +24,9 @@
   <nav><button data-tab="status" class="on">Spots</button><button data-tab="compare">Compare</button><a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
     title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)">Web ↗</a></nav>
 </header>
+<!-- the manager's note (admin.html → /api/stations "note"): a planned outage and such; × hides that text -->
+<div class="srv-note" id="srv-note" role="status" hidden><span id="srv-note-t"></span>
+  <button type="button" id="srv-note-x" title="close — a new note shows again" aria-label="close">×</button></div>
 <!-- the stations online, and how many stations each spotted in 30 min (a bar each; a click shows only its spots) -->
 <section class="srv-head" id="srv-head" aria-label="the stations online">
   <div class="srv-list" id="srv-list"></div>
@@ -46,7 +50,7 @@
       <div class="cmp-row">
         <span class="seg" id="cmp-h"><button type="button" data-h="24" class="on">24 h</button><button type="button" data-h="168">7 days</button><button type="button" data-h="720">30 days</button></span>
         <select id="cmp-band" aria-label="band"><option value="">every band</option></select>
-        <select id="cmp-mode" aria-label="mode"><option value="">every mode</option><option>CW</option><option>RTTY</option><option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>WSPR</option></select>
+        <select id="cmp-mode" aria-label="mode"><option value="">every mode</option><option>CW</option><option>RTTY</option><option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>OHF</option><option>WSPR</option></select>
         <button type="button" class="primary" id="cmp-go">compare</button>
         <span id="cmp-msg" class="mut" role="status"></span>
       </div>

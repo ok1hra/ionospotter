@@ -52,7 +52,25 @@ const SkMap = (() => {
     const az = (deg(Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl))) + 360) % 360;
     return { km: R * c, az };
   }
-  // a call's DXCC: the longest prefix (after IP-rotator's aliases) among the dataset's labels
+  // a call's DXCC: the longest prefix (after IP-rotator's aliases) among the dataset's labels.
+  // Since 2026-12-15 (Dan: "oprav KH6 a KP4") a label the call itself begins with
+  // outranks the alias's when it is not shorter: the aliases ("K", "F", "VK", "PY",
+  // "YU"'s "4O" …) had taken KH6, KP4, FG, FR, VK9N, PY0F, HB0, 4O … — 62 of the
+  // 342 DXCCs were never found. The US territories go by their own prefix: AH, KH,
+  // NH, WH + digit (KH7 is Hawaii, KH7K Kure), KP, NP, WP 1–5 (3 is Puerto Rico);
+  // KG4 is Guantanamo only with a 2-letter suffix. dxcc.c's locate() is the same.
+  const usTerritory = (s) => {
+    let m = /^[AKNW]H(\d)/.exec(s);
+    if (m) return /^KH7K/.test(s) ? 'KH7K' : m[1] === '7' ? 'KH6' : `KH${m[1]}`;
+    m = /^[KNW]P([1-5])/.exec(s);
+    return m ? `KP${m[1] === '3' ? '4' : m[1]}` : '';
+  };
+  const labelOf = (c) => {
+    if (!c) return null;
+    if (PFX[c]) return PFX[c];
+    for (let n = Math.min(4, c.length); n >= 1; n--) if (PFX[c.slice(0, n)]) return PFX[c.slice(0, n)];
+    return null;
+  };
   let PFX = null;
   function locate(call) {
     if (typeof DXCC_PREFIX_LABELS === 'undefined') return null;
@@ -64,12 +82,34 @@ const SkMap = (() => {
     // a portable call's country is its shorter part — 9A/OK1XYZ and OK1XYZ/9A are
     // Croatia (Dan, 2026-11-27); a call alone is itself
     const base = parts.sort((a, b) => a.length - b.length)[0] || '';
+    const norm = base.replace(/[^A-Z0-9/]/g, '');
+    const terr = usTerritory(norm);
+    if (terr && PFX[terr]) return PFX[terr];
     const canon = window.canonicalizeDxccPrefixAlias ? window.canonicalizeDxccPrefixAlias(base) : base;
-    for (const cand of [canon, base]) {
-      if (PFX[cand]) return PFX[cand];
-      for (let n = Math.min(4, cand.length); n >= 1; n--) if (PFX[cand.slice(0, n)]) return PFX[cand.slice(0, n)];
-    }
-    return null;
+    const via = labelOf(canon), own = labelOf(norm);
+    if (own && own !== via && (!via || own.prefix.length >= via.prefix.length) &&
+        !(own.prefix === 'KG4' && !/^KG4[A-Z]{2}$/.test(norm))) return own;
+    return via || labelOf(base);
+  }
+  // A station's own locator, when its message names one — JS8 "@HB EM24", "CQ CQ
+  // EM24", "GRID EM24AB" (the frame's sender is the spot's call); FT8 / FT4 "CQ
+  // F4HDR JO10", "K8Y K1INE EL88", "… R EN37" (the spot's call is the sender, its
+  // locator the message's last word; RR73 and reports are none); WSPR "EA5UV IM99
+  // 23", "CT1ETL/1 IM58OB 37" (the call, its locator, dBm): the map puts it
+  // there and the distance is counted to it, not to its DXCC's middle (Dan,
+  // 2026-12-13: JS8, then FT8, then WSPR). The DXCC stays its country (name, prefix: the
+  // Country column, its filter, VOACAP).
+  const GRID_MODES = new Set(['JS8', 'FT8', 'FT4', 'WSPR']);
+  const GRID_RE = /(?:^|[\s,])([A-R]{2}[0-9]{2}(?:[A-X]{2})?)(?=[\s,]|$)/;
+  function gridOf(s) {
+    if (!s || !GRID_MODES.has(s.mode) || !s.msg) return null;
+    const m = String(s.msg).toUpperCase().match(GRID_RE);
+    return m && m[1] !== 'RR73' && m[1] !== String(s.call).toUpperCase() ? m[1] : null;
+  }
+  function place(s) {
+    const d = locate(s.call), g = gridOf(s), ll = g && locToLL(g);
+    if (!ll) return d;
+    return { lat: ll.lat, lon: ll.lon, name: d ? d.name : g, prefix: d ? d.prefix : '', grid: g };
   }
   // the sun: subsolar point and altitude (IP-rotator's formulae)
   function subsolar(t) {
@@ -746,12 +786,12 @@ const SkMap = (() => {
       home = station.locator || ''; homeLL = station.centre || null;
       homeCall = station.call || ''; visitorCall = station.visitor || '';
     }
-    spots = list.map((s) => ({ ...s, where: s.where !== undefined ? s.where : locate(s.call) }));
+    spots = list.map((s) => ({ ...s, where: s.where !== undefined ? s.where : place(s) }));
     draw();
   }
 
   // site: where the station is for a locator and a call, as the map's centre
   // (Statistics shades the night there); subsolar, sunAlt: the sun, for it
-  return { mount, update, redraw: () => draw(), locate, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
+  return { mount, update, redraw: () => draw(), locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
            site: (loc, call) => centerFor(loc, call).ll, subsolar, sunAlt };
 })();

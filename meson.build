@@ -1,5 +1,5 @@
 project('ionospotter', 'c',
-  version : '0.15.1',
+  version : '0.16.2',
   license : 'GPL-3.0-or-later',
   default_options : [
     'c_std=c11',
@@ -47,6 +47,7 @@ subdir('vendor/wsjtx-ft')
 subdir('vendor/wsjtx-jtty')
 # JS8Call-improved's JS8 decoder (C++20, a helper program) — VENDOR.md there.
 subdir('vendor/js8call')
+subdir('src/ohf')        # OHF: open-hf-2800's receiver (PHY) ported to C — ohf_lib, gate ohf
 
 engine_inc = include_directories('src/engine', 'vendor/onnxruntime')
 # ONNX Runtime is NEVER linked: decode_deepcw dlopen()s it at run time
@@ -80,6 +81,7 @@ engine_sources = [
   'src/engine/drtty_kws.c',    # DeepRTTY: calls on the posteriors in ITA2 code space
   'src/engine/callev.c',       # CW v4: the evidence extractor (voices, roles)
   'src/engine/known_calls.c',  # the air's dictionary: RBN's calls of the days before
+  'src/engine/gated.c',        # … its preset gated: WX7V/WF8Z's Gated Rule (SparkGap)
   'src/engine/cw_reader.c',    # neural over re-reader (TCN+CTC, pane-only)
   'src/engine/tone_split.c',   # per-channel carrier splitter (multi-signal)
   'src/engine/snr_meter.c',    # shadow SNR against the band floor
@@ -87,8 +89,10 @@ engine_sources = [
   'src/engine/callsign.c',     # M4: extraction + validation
   'src/engine/spot_out.c',     # M5/M6: spot policy — dedup, rate, sinks
   'src/engine/rbn_feed.c',     # M6: RBN telnet server (CW Skimmer dialect)
+  'src/engine/handoff.c',      # the telnet ports' sockets kept over an exec of ourselves
   'src/engine/pipeline.c',     # M5: the engine assembled end to end
   'src/engine/gatelog.c',      # feed-gate learning logs (decode tap + rows)
+  'src/engine/devlog.c',       # [datalog] held: its writers drop lines (disk full)
   'src/engine/feed_gate.c',    # the learned feed gate (shadow mode)
   'src/engine/feed_fold.c',    # RBN feed: busted twins of a sent call
   'src/engine/oracle.c',       # measurement only: R's stations → v2 (SKIM_ORACLE)
@@ -202,6 +206,14 @@ test('rp-stream', ionospotter_rp_stream_test, args : [ionospotter_rp_host], time
 # … and the same on the skimmer's own bitstream (docs/FPGA.md), simulated:
 # slots, the ring, hardware indices
 test('rp-agent-skrf', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '--sim-skrf'], timeout : 60)
+# … and as each board (docs/BOARDS.md): the detection table, a TRX-duo's
+# and a 125-14's bitstream, --board, another board's bitstream and a
+# 125-MHz board's stock receiver (watching only)
+test('rp-boards', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '--boards'], timeout : 90)
+# … and the bitstreams this build ships: each board's in fpga/bin, its
+# sha256, the build's copy, the AppImage's glob (docs/BOARDS.md, F8)
+test('rp-bits', find_program('tests/rp-bits.sh'),
+  args : [meson.project_source_root(), meson.project_build_root()], timeout : 30)
 
 # … and the same source for the board: static armhf (Pavel's Alpine is musl,
 # so nothing shared), shipped in the AppImage for rp_manage to install.
@@ -213,6 +225,13 @@ ionospotter_rp_bit = configure_file(input : 'fpga/bin/ionospotter_rp_122_88.bit'
 # … and its fast variant: 16 slots + 4 fast receivers (docs/FASTRX.md)
 ionospotter_rp_bit_fast = configure_file(input : 'fpga/bin/ionospotter_rp_122_88_fast.bit',
   output : 'ionospotter_rp_122_88_fast.bit', copy : true)
+# … and the other boards' (rp/agent/boards.h, docs/BOARDS.md)
+# (their fast variants: 16 slots + 4 fast receivers on the Z7020, the 4 fast
+# receivers alone on the Zynq-7010s — docs/FASTRX.md)
+foreach b : ['ionospotter_rp_125_14', 'ionospotter_rp_125_14_z20', 'ionospotter_rp_trx_duo',
+             'ionospotter_rp_125_14_fast', 'ionospotter_rp_125_14_z20_fast', 'ionospotter_rp_trx_duo_fast']
+  configure_file(input : 'fpga/bin/' + b + '.bit', output : b + '.bit', copy : true)
+endforeach
 
 arm_cc = find_program('arm-linux-gnueabihf-gcc', required : get_option('rp_agent'))
 if arm_cc.found()
@@ -221,6 +240,7 @@ if arm_cc.found()
     output : 'ionospotter-rp-armhf',
     command : [arm_cc, '-O2', '-Wall', '-Wextra', '-static', '-march=armv7-a', '-mfpu=neon',
                '-mfloat-abi=hard', '-s', '-o', '@OUTPUT@', '@INPUT@', '-lm'],
+    depend_files : files('rp/agent/boards.h', 'src/engine/phase2x2.h'),
     build_by_default : true,
   )
 endif
@@ -282,6 +302,17 @@ ionospotter_known_test = executable('ionospotter-known-test',
   link_with : engine_lib,
 )
 test('known-calls', ionospotter_known_test, timeout : 120)
+
+# Gate gated: the Gated Rule's C port (Chris White WX7V's and Fred Krause WF8Z's, from SparkGap)
+# against spot_rule2.py's own spots on 40 passes of CQ WW 20 m (tests/gated,
+# tools/gated-fixture.py).
+ionospotter_gated_test = executable('ionospotter-gated-test',
+  ['src/gated_test.c'],
+  include_directories : include_directories('src'),
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('gated', ionospotter_gated_test, args : [meson.current_source_dir() / 'tests' / 'gated'], timeout : 60)
 
 # Decoder benchmark: the CW backend alone on dumped channelizer channels
 # (ionospotter-replay SKIM_DUMP_CHAN) — skimmer-compare/cqww/corpus.py.
@@ -385,6 +416,15 @@ ionospotter_dcw4_ref = executable('ionospotter-dcw4-ref',
   dependencies : engine_deps,
   link_with : engine_lib,
 )
+# The 125-MHz boards' chain to an exact 768 kHz (docs/BOARDS.md): exact,
+# flat, aliasing no worse than the 122.88 chain — with numpy only (no
+# Vivado needed; the coefficients it checks are the ones the bitstream takes)
+py3_prog = find_program('python3', required : false)
+if py3_prog.found() and run_command(py3_prog, '-c', 'import numpy', check : false).returncode() == 0
+  test('fpga-chain125', py3_prog,
+    args : [files('fpga/projects/ionospotter_rp_122_88/filters/chain125.py'), '--check'],
+    timeout : 300)
+endif
 node_prog = find_program('node', required : false)
 if node_prog.found()
   test('cw-palette-net', node_prog,
@@ -397,6 +437,16 @@ if node_prog.found()
   test('rtty-palette-net', node_prog,
     args : [files('tests/rtty-palette-net.js'), files('web/drtty/deeprtty.js'),
             files('weights/deeprtty.bin'), meson.current_source_dir() / 'tests' / 'drtty'],
+    timeout : 600)
+  # The RTTY palette's merge (web/rtty-merge.js) and IonoTTY's decoders A
+  # and B in JavaScript (web/ionotty/rtty-dec.js): A and B against the C
+  # build's characters (tests/rtty-merge/ionotty-c.txt), the vote on made-up
+  # characters, and all four decoders + the merge on synthetic audio — the
+  # merged text no worse than the best single decoder's (2 characters).
+  test('rtty-merge', node_prog,
+    args : [files('tests/rtty-merge.js'), meson.current_source_dir() / 'web',
+            files('weights/deeprtty.bin'), meson.current_source_dir() / 'tests' / 'rtty-merge'],
+    workdir : meson.current_source_dir() / 'tests',
     timeout : 600)
   # The waterfall's audio through WebRTC's NetEq in JavaScript (web/neteq/):
   # drift, stalls, gaps, the tone across stretches, and its DSP parts
@@ -613,7 +663,7 @@ test('rbn-feed', ionospotter_rbn_test, timeout : 120)
 
 # headless.ini parsing: defaults, band modes, host@ppm, refusals with reasons.
 ionospotter_config_test = executable('ionospotter-config-test',
-  ['src/config_test.c', 'src/headless/config.c', 'src/headless/schedule.c', 'src/headless/dxcc.c'],
+  ['src/config_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -630,7 +680,7 @@ test('peers', ionospotter_peers_test, timeout : 60)
 
 # The hub's side of the hub ↔ worker link: handshake, int24 IQ, lines, lag.
 ionospotter_hub_test = executable('ionospotter-hub-test',
-  ['src/hub_test.c', 'src/headless/hub.c', 'src/headless/config.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', 'src/headless/web.c',
+  ['src/hub_test.c', 'src/headless/hub.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', 'src/headless/web.c',
    'src/headless/visitors.c', 'src/headless/manager.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps + [soup_dep, crypto_dep, zlib_dep],
@@ -873,7 +923,7 @@ test('visitors', ionospotter_visitors_test, timeout : 60)
 # [datalog]: what= parsed, the session, meta and spots files, the RBN reader
 # against a fake feed on loopback.
 ionospotter_datalog_test = executable('ionospotter-datalog-test',
-  ['src/datalog_test.c', 'src/headless/datalog.c'],
+  ['src/datalog_test.c', 'src/headless/datalog.c', 'src/engine/devlog.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -902,7 +952,7 @@ test('skimsrv', ionospotter_skimsrv_test, timeout : 30)
 # file, the key, the probe, install refused while another client streams,
 # Pavel's start.sh kept and put back, the inputs live and kept, the status.
 ionospotter_rp_manage_test = executable('ionospotter-rp-manage-test',
-  ['src/rp_manage_test.c', 'src/headless/rp_manage.c', 'src/headless/helper_run.c'],
+  ['src/rp_manage_test.c', 'src/headless/rp_manage.c', 'src/headless/rp_boards.c', 'src/headless/helper_run.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
   link_with : engine_lib,
@@ -955,7 +1005,8 @@ test('scp-update', ionospotter_scp_test, timeout : 180)
 # size, the preflight's version and config), the install hour, a crash loop
 # rolled back, the rollback asked for.
 ionospotter_update_test = executable('ionospotter-update-test',
-  ['src/update_test.c', 'src/headless/update.c', 'src/headless/minisign.c', 'src/minisign_testkit.c'],
+  ['src/update_test.c', 'src/headless/update.c', 'src/headless/minisign.c', 'src/minisign_testkit.c',
+   'src/engine/handoff.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, gio_dep, curl_dep, crypto_dep],
 )
@@ -975,7 +1026,7 @@ test('minisign', ionospotter_minisign_test, timeout : 30)
 # up to 8 RX, one pipeline per band, one telnet feed, console + web status.
 # The product layer (src/headless/): config, IQ sources, recording, switches.
 headless_sources = files(
-  'src/headless/config.c',          # headless.ini, parsed and checked
+  'src/headless/config.c', 'src/headless/ohf_dials.c',          # headless.ini, parsed and checked
   'src/headless/schedule.c',        # [schedule]: UTC and sun windows
   'src/headless/ppm_rbn.c',         # the clock's ppm measured against the RBN
   'src/headless/speedtest.c',       # the connection's speed: M-Lab ndt7
@@ -1021,14 +1072,18 @@ headless_sources = files(
   'src/headless/digi_rx.c',         # a dial's 12 kHz USB audio in UTC periods (FT8, JS8)
   'src/headless/js8.c',             # [js8]: JS8 decoded beside, to the feed
   'src/headless/jtty.c',            # JTTY (a band's `jtty`): WSJT-X's receiver beside, to the feed
+  'src/headless/ohf.c',             # OHF (a band's `ohf`): open-hf-2800's receiver beside, what was sent kept
   'src/headless/js8_unpack.c',      # what a JS8 frame says (callsigns, grid)
   'src/headless/helper_run.c',      # the decoder helpers run (ft8d, wsprd)
   'src/headless/voacap.c',          # [voacap]: the VOACAP prediction (the system's voacapl)
   'src/headless/prop.c',            # each band's conditions by its own history
+  'src/headless/extcmp.c',          # the extractors against the RBN (a shadow runs)
+  'src/headless/patt3ch.c',         # the RBN's call patterns for the Gated Rule
   'src/headless/pskreporter.c',     # [ft8] upload: to PSK Reporter (IPFIX/UDP)
   'src/headless/uplink.c',          # [server]: the spots to an IonoSpotter Server (docs/SERVER.md)
   'src/headless/uplink_proto.c',    # … the uplink's key and messages, both sides
   'src/headless/rp_manage.c',       # the Red Pitaya over SSH: key, install, inputs, status
+  'src/headless/rp_boards.c',       # the boards (rp/agent/boards.h) on the PC's side
 )
 
 # Data built in, not served (data/): NOAA's sunspot prediction for VOACAP.
@@ -1048,7 +1103,7 @@ web_res = gnome.compile_resources('ionospotter-web',
 # A call's DXCC from the map's data (dxcc.c = SkMap.locate) and the bad
 # calls of [filter] by prefix, call and country name.
 ionospotter_dxcc_test = executable('ionospotter-dxcc-test',
-  ['src/dxcc_test.c', 'src/headless/config.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+  ['src/dxcc_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -1073,12 +1128,72 @@ ionospotter_prop_test = executable('ionospotter-prop-test',
 )
 test('prop', ionospotter_prop_test, timeout : 60)
 
+# The extractors against the RBN (extcmp.h): confirmed, bust, held,
+# unconfirmed, an episode, the link's rule, the hour's rows, the file.
+ionospotter_extcmp_test = executable('ionospotter-extcmp-test',
+  ['src/extcmp_test.c', 'src/headless/extcmp.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+)
+test('extcmp', ionospotter_extcmp_test, timeout : 60)
+
+# The comparison after the fact, from [datalog] sessions (extcmp_retro_main.c):
+# each session's words through the named extractors, then their spots and the
+# session's RBN feed through one extcmp in replay.
+ionospotter_extcmp_retro = executable('ionospotter-extcmp-retro',
+  ['src/extcmp_retro_main.c', 'src/headless/extcmp.c', 'src/headless/config.c', 'src/headless/ohf_dials.c',
+   'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+
 ionospotter = executable('ionospotter',
   ['src/headless_main.c', headless_sources, weights_res, web_res, data_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep, sqlite_dep, zlib_dep],
   link_with : engine_lib,
 )
+
+# OHF's helper (ohf.h): open-hf-2800's receiver (src/ohf, the C port) and its
+# layer 2 on one dial's audio — one process a dial, kept running. zstd only
+# where the system has it: upstream stations that both offer it use it on a
+# link (a datagram never).
+zstd_dep = dependency('libzstd', required : false)
+ohfd_args = zstd_dep.found() ? ['-DHAVE_ZSTD'] : []
+ionospotter_ohfd = executable('ionospotter-ohfd',
+  ['src/ohfd_main.c', 'src/headless/ohf_l2.c'],
+  include_directories : [include_directories('src')],
+  c_args : ohfd_args,
+  dependencies : [glib_dep, zlib_dep, zstd_dep, ohf_dep],
+  install : true,
+)
+# gate ohf-l2: upstream's L2 vectors and the monitor (a DGRAM's text, a file
+# of someone else's link put together from zlib chunks out of order, a hole)
+test('ohf-l2', executable('ionospotter-ohf-l2-test', ['src/headless/ohf_l2_test.c', 'src/headless/ohf_l2.c'],
+  include_directories : [include_directories('src')], c_args : ohfd_args,
+  dependencies : [glib_dep, zlib_dep, zstd_dep]))
+# gate ohf-product: open-hf-2800's transmitter → a band's IQ → ohf.c → ionospotter-ohfd → spots
+# (kind and size only) and the disk (the day's log, a link's file whole, the manager's download)
+test('ohf-product', executable('ionospotter-ohf-product-test',
+  ['src/ohf_product_test.c', 'src/headless/ohf.c', 'src/headless/ohf_dials.c', 'src/headless/digi_rx.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps + [ohf_dep, zlib_dep], link_with : engine_lib),
+  args : [ionospotter_ohfd], timeout : 180)
+# gate ohf-js: the browser's receiver (WIFILT's JS, web/ohf/) on the C gate's stream — the same bursts
+if node_prog.found()
+  test('ohf-js', node_prog,
+    args : [meson.project_source_root() / 'tests/ohf/ohf-js.js',
+            ionospotter_ohf_test.full_path(),
+            meson.project_source_root() / 'tests/ohf'],
+    depends : ionospotter_ohf_test, timeout : 300)
+  # gate ohf-browser: the palette's HERE — the waterfall's 8 kHz µ-law (tuned 200 Hz under the dial)
+  # and Fast RX's IQ through RxDsp.feed — read every burst the C receiver read
+  test('ohf-browser', node_prog,
+    args : [meson.project_source_root() / 'tests/ohf-browser.js', ionospotter_ohf_test.full_path(),
+            meson.project_source_root() / 'tests/ohf', meson.project_source_root() / 'web'],
+    depends : ionospotter_ohf_test, timeout : 300)
+endif
 
 # The IonoSpotter Server (docs/SERVER.md): a program of its own, its own
 # AppImage. It shares the uplink's messages, the release check's minisign
@@ -1089,6 +1204,7 @@ server_sources = files(
   'src/server/up_srv.c',            # /up: the stations' uplink
   'src/server/merge.c',             # the stations' spots as one stream
   'src/server/telnet.c',            # every station's spots on one telnet port
+  'src/engine/handoff.c',           # … its sockets kept over an exec of ourselves
   'src/server/store.c',             # every spot kept (spots.db), when each decoded what
   'src/headless/dbq.c',             # … asked through ionospotter-server-q (the comparison)
   'src/headless/uplink_proto.c',
@@ -1141,11 +1257,23 @@ test('server-merge', ionospotter_server_merge_test, timeout : 30)
 
 # The telnet port: every spot under its station, not-CQ never, the limits.
 ionospotter_server_telnet_test = executable('ionospotter-server-telnet-test',
-  ['src/server_telnet_test.c', 'src/server/telnet.c'],
+  ['src/server_telnet_test.c', 'src/server/telnet.c', 'src/engine/handoff.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, gio_dep, m_dep],
 )
 test('server-telnet', ionospotter_server_telnet_test, timeout : 60)
+
+# The telnet ports through an exec of ourselves (handoff.h): the station's
+# feed and the server's port keep their listeners and clients — logged in,
+# no greeting, a client at the prompt still there — a port no longer made
+# is closed, and a socket that came over still closes with a copy elsewhere.
+ionospotter_handoff_test = executable('ionospotter-handoff-test',
+  ['src/handoff_test.c', 'src/server/telnet.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('telnet-handoff', ionospotter_handoff_test, timeout : 90)
 
 # The comparison: the store writes, the sandboxed helper answers (a known
 # case's counts), its walls hold.

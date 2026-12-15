@@ -20,6 +20,7 @@
 #include "../headless/manager.h"
 #include "../headless/dbq.h"
 #include "../headless/update.h"
+#include "../engine/handoff.h"
 #include "releases.h"
 #include "up_srv.h"
 
@@ -261,9 +262,10 @@ static guint online_note(Srv *v, SoupServerMessage *msg) {
   return n;
 }
 
-/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"ops":N} — the
+/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"ops":N,"note":…} — the
  * stations online, each with the entries it spotted in 30 min (the header's
- * bars); the telnet port's clients and the page's windows open now. */
+ * bars); the telnet port's clients and the page's windows open now; the
+ * manager's note while it is on (a strip under the page's top bar). */
 static char *stations_json(Srv *v, guint ops) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   GHashTable *n30 = skim_srv_merge_counts(v->merge, now - 1800);
@@ -273,6 +275,12 @@ static char *stations_json(Srv *v, guint ops) {
   g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s,\"ops\":%u",
                          SKIMMER_VERSION, SKIMMER_BUILD, now, list, ops);
   if (v->telnet) { g_string_append_printf(o, ",\"telnet\":%u", skim_srv_telnet_clients(v->telnet)); }
+  const char *note = skim_srv_admin_note(v->admin);     /* the manager's note, while it is on */
+  if (note) {
+    g_string_append(o, ",\"note\":\"");
+    skim_json_append(o, note);
+    g_string_append_c(o, '"');
+  }
   g_string_append_c(o, '}');
   g_free(list);
   g_hash_table_destroy(n30);
@@ -434,6 +442,7 @@ int main(int argc, char **argv) {
     { "version", 0, 0, G_OPTION_ARG_NONE, &version, "print the version", NULL },
     { NULL, 0, 0, 0, NULL, NULL, NULL },
   };
+  skim_handoff_init();                         /* the telnet sockets of before an exec */
   GOptionContext *oc = g_option_context_new("— the IonoSpotter Server");
   g_option_context_add_main_entries(oc, opts, NULL);
   GError *e = NULL;
@@ -659,6 +668,7 @@ int main(int argc, char **argv) {
       g_message("telnet: every station's spots on port %u", skim_srv_telnet_port(v.telnet));
     }
     g_free(tl);
+    skim_handoff_close_rest();                 /* a telnet port no longer here: its clients told */
   }
   GSocketAddress *sa = g_inet_socket_address_new(la, (guint16)lport);
   if (!soup_server_listen(v.srv, sa, 0, &e)) {
@@ -680,6 +690,7 @@ int main(int argc, char **argv) {
     g_free(why);
   }
   g_main_loop_run(v.loop);
+  if (exec_new && uenv.appimage) { skim_handoff_arm(); }   /* telnet's sockets to the next process */
   v.upd = NULL;
   skim_hd_updater_free(upd);
   g_message("stopping");
