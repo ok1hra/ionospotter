@@ -89,6 +89,8 @@
 #include "headless/service.h"
 #include "headless/cpu_ctl.h"
 #include "headless/source.h"
+#include "engine/own_calls.h"
+#include "headless/helper_run.h"
 #include "engine/hpsdr_p1.h"
 #include "headless/stats.h"
 #include "headless/switches.h"
@@ -306,6 +308,10 @@ typedef struct {
   SkimHdHub      *hub;         /* [hub]: bands passed to workers              */
   SkimHdSpotLog  *spot_log;    /* the spots the feed sent (the page's map, DXC) */
   char           *spot_path;   /* … kept there across a restart               */
+  SkimOwn        *own;         /* the station's own dictionary (own_calls.h): its
+                                * spots of the days before, the learned extractor's */
+  char           *own_dir;     /* … its day files                             */
+  gint            own_saved;   /* … the last UTC day written                  */
   SkimScpUpdater *scp;
   SkimHdUpdater  *upd;         /* [update]: newer releases (update.h)         */
   SkimHdUpdateEnv upd_env;     /* … this process, as the updater sees it      */
@@ -4793,6 +4799,9 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
       break;
     }
   }
+  if (h->own && !spot_peer) {                  /* this station's own: its dictionary */
+    skim_own_spot(h->own, (double)s->t, call, freq_hz / 1000.0, mode);
+  }
   if (h->archive && (!mb || (h->cfg.route[SKIM_HD_TO_ARCHIVE] & mb))) {   /* [archive], its modes: on disk, by its day */
     skim_hd_archive_add(h->archive, s->t, call, mode, freq_hz, snr_db, speed, band,
                         s->nocq ? "(not CQ)" : s->src);
@@ -5744,6 +5753,54 @@ static int db_export_cli(const SkimHdConfig *c, const char *days) {
   return 0;
 }
 
+/* --own-calls-seed DIR: the station's own dictionary filled from [db] — its
+ * own spots (no source: not a peer's, not a worker's) of the 31 UTC days
+ * before today, a day file each. A child of the service runs it once, on a
+ * first start with no dictionary: the web server's process never opens the
+ * database (SPOTDB.md "Reading"). */
+static int own_seed_cli(const SkimHdConfig *c, const char *dir) {
+  if (!c->db_dir) { g_printerr("own calls: [db] is off in this config\n"); return EXIT_CONFIG; }
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC, today = now / 86400;
+  FILE *f = tmpfile();
+  if (!f) { g_printerr("own calls: no temporary file: %s\n", g_strerror(errno)); return 1; }
+  guint64 n = 0;
+  GError *e = NULL;
+  if (!skim_hd_spotdb_export(c->db_dir, (today - 31) * 86400, today * 86400 - 1, f, &n, &e)) {
+    g_printerr("own calls: %s\n", e->message);
+    fclose(f);
+    return 1;
+  }
+  rewind(f);
+  SkimOwn *k = skim_own_new(31);
+  char line[2048];
+  guint64 taken = 0;
+  while (fgets(line, sizeof line, f)) {
+    if (line[0] == '#') { continue; }
+    char **v = g_strsplit(line, "\t", 10);
+    int Y, M, D, hh, mm, ss;
+    if (g_strv_length(v) >= 9 && !v[8][0] && sscanf(v[1], "%d-%d-%d %d:%d:%d", &Y, &M, &D, &hh, &mm, &ss) == 6) {
+      GDateTime *dt = g_date_time_new_utc(Y, M, D, hh, mm, ss);
+      if (dt && skim_own_spot(k, (double)g_date_time_to_unix(dt), v[3], g_ascii_strtod(v[2], NULL), v[4])) { taken++; }
+      if (dt) { g_date_time_unref(dt); }
+    }
+    g_strfreev(v);
+  }
+  fclose(f);
+  guint days = 0;
+  for (gint64 d = today - 31; d < today; d++) {
+    if (!skim_own_history(k, (gint)d + 1) && !days) { continue; }
+    if (!skim_own_save_day(k, dir, (gint)d, &e)) {
+      g_printerr("own calls: %s\n", e->message);
+      skim_own_free(k);
+      return 1;
+    }
+    days++;
+  }
+  printf("own calls: %" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT " spots, %u days into %s\n", taken, n, days, dir);
+  skim_own_free(k);
+  return 0;
+}
+
 /* --db-pack: the days older than pack_after_days packed now. */
 static int db_pack_cli(const SkimHdConfig *c) {
   if (!c->db_dir || !c->db_pack_after_days) {
@@ -5796,6 +5853,86 @@ static int db_import_cli(const SkimHdConfig *c, char **files) {
   return rc;
 }
 
+/* the station's own dictionary: today's file every 10 minutes, yesterday's
+ * once more at midnight, the days past 31 dropped (memory and files) */
+static void own_save(Hd *h) {
+  if (!h->own) { return; }
+  const gint today = skim_own_day((double)(g_get_real_time() / G_USEC_PER_SEC));
+  GError *e = NULL;
+  for (gint d = MIN(h->own_saved, today); d <= today; d++) {
+    if (!skim_own_save_day(h->own, h->own_dir, d, &e)) {
+      g_warning("own calls: %s", e->message);
+      g_clear_error(&e);
+    }
+  }
+  if (today != h->own_saved) {
+    skim_own_prune(h->own, today, 31);
+    GDir *gd = g_dir_open(h->own_dir, 0, NULL);
+    const char *name;
+    char *cut = NULL;
+    GDateTime *ct = g_date_time_new_from_unix_utc((gint64)(today - 31) * 86400);
+    cut = g_date_time_format(ct, "%Y%m%d.tsv");
+    g_date_time_unref(ct);
+    while (gd && (name = g_dir_read_name(gd))) {
+      if (strlen(name) == 12 && g_str_has_suffix(name, ".tsv") && strcmp(name, cut) < 0) {
+        char *p = g_build_filename(h->own_dir, name, NULL);
+        g_unlink(p);
+        g_free(p);
+      }
+    }
+    if (gd) { g_dir_close(gd); }
+    g_free(cut);
+  }
+  h->own_saved = today;
+}
+
+static gboolean own_tick(gpointer data) {
+  own_save(data);
+  return G_SOURCE_CONTINUE;
+}
+
+typedef struct { char *cfg, *dir; SkimOwn *own; } OwnSeed;
+
+/* a first start: a child fills the day files from [db], then they are read */
+static gpointer own_seed_thread(gpointer data) {
+  OwnSeed *o = data;
+  const char *argv[] = { "/proc/self/exe", "--config", o->cfg, "--own-calls-seed", o->dir, NULL };
+  char *out = NULL, *err = NULL;
+  int code = -1;
+  GError *e = NULL;
+  if (skim_hd_spawn_run(argv, NULL, NULL, 900, NULL, &out, &err, &code, &e) && code == 0) {
+    const guint nd = skim_own_load_dir(o->own, o->dir);
+    g_message("%s(%u days read)", out ? out : "own calls: filled ", nd);
+  } else {
+    g_message("own calls: not filled from [db]: %s", e ? e->message : err && *err ? err : "?");
+  }
+  g_clear_error(&e);
+  g_free(out);
+  g_free(err);
+  g_free(o->cfg);
+  g_free(o->dir);
+  g_free(o);
+  return NULL;
+}
+
+static void own_start(Hd *h, const SkimHdConfig *c) {
+  h->own_dir = g_build_filename(g_get_user_state_dir(), "ionospotter", "own-calls", NULL);
+  h->own = skim_own_new(30);
+  const guint nd = skim_own_load_dir(h->own, h->own_dir);
+  skim_own_set_global(h->own);
+  h->own_saved = skim_own_day((double)(g_get_real_time() / G_USEC_PER_SEC));
+  g_timeout_add_seconds(600, own_tick, h);
+  if (nd) {
+    g_message("own calls: %u days of the station's own spots", nd);
+  } else if (c->db_dir && h->cfg_path) {
+    OwnSeed *o = g_new0(OwnSeed, 1);
+    o->cfg = g_strdup(h->cfg_path);
+    o->dir = g_strdup(h->own_dir);
+    o->own = h->own;
+    g_thread_unref(g_thread_new("skim-own-seed", own_seed_thread, o));
+  }
+}
+
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
   skim_handoff_init();                        /* the telnet sockets of before an exec */
@@ -5808,6 +5945,7 @@ int main(int argc, char **argv) {
   char **db_import = NULL;
   gboolean db_pack = FALSE;
   char *db_export = NULL;
+  char *own_seed = NULL;
   gboolean install_service = FALSE, uninstall_service = FALSE, find_radios = FALSE;
   gboolean find_spotters = FALSE, version = FALSE, set_password = FALSE;
   char *rp_cmd = NULL, *rp_board = NULL;
@@ -5829,6 +5967,8 @@ int main(int argc, char **argv) {
       "below the threshold); overrides the config", "MODE" },
     { "db-pack", 0, 0, G_OPTION_ARG_NONE, &db_pack,
       "Pack the [db] days older than pack_after_days now (the service does it by itself) and exit", NULL },
+    { "own-calls-seed", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_FILENAME, &own_seed,
+      "Fill the station's own dictionary DIR from [db] and exit (the service runs it once)", "DIR" },
     { "db-export", 0, 0, G_OPTION_ARG_STRING, &db_export,
       "Write the [db] spots of FROM..TO (YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD, UTC; packed days too) to stdout as TSV and exit",
       "DAYS" },
@@ -5948,6 +6088,7 @@ int main(int argc, char **argv) {
   if (db_import) { return db_import_cli(c, db_import); }
   if (db_pack) { return db_pack_cli(c); }
   if (db_export) { return db_export_cli(c, db_export); }
+  if (own_seed) { return own_seed_cli(c, own_seed); }
   if (h->console_s < 0) {
     h->console_s = skim_hd_service_under_systemd() ? 0 : c->console_s >= 0 ? c->console_s : 10;
   }
@@ -6207,6 +6348,10 @@ int main(int argc, char **argv) {
       g_clear_error(&derr);
     }
   }
+  /* the station's own dictionary (own_calls.h; 2026-12-15, Dan): its own
+   * spots a UTC day, 31 days kept — the learned extractor decides with it
+   * from 7 days on. A first start without one fills it from [db]. */
+  own_start(h, c);
   /* [datalog]: before the pipelines — they write into its session */
   if (c->datalog_on) {
     GError *derr = NULL;
@@ -7213,6 +7358,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->feed, skim_rbn_feed_free);   /* it relays to rbn: first */
   g_clear_pointer(&h->rbn, skim_rbn_feed_free);
   spot_log_save(h);                  /* nothing spots any more: the page's spots kept */
+  own_save(h);                       /* … and the station's own dictionary of today */
   g_clear_pointer(&h->spot_log, skim_hd_spotlog_free);
   g_clear_pointer(&h->prop, skim_hd_prop_free);      /* the opening running now kept */
   g_clear_pointer(&h->extcmp, skim_hd_extcmp_free);

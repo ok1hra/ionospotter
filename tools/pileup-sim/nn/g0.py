@@ -21,7 +21,10 @@ from common import Scene, load_hyp, load_spots, sum_judged  # noqa: E402
 # the air's dictionary (callev.c's kn … kedge, nan without one): the
 # training takes them from known.py (real_train.py --known), never the dump
 KNOWN = ['kn', 'ke1', 'ke2', 'kedge']
-DROP = {'t', 'tf', 'vf', 'key', 'cand', 'kspot_age', 'cspot_age', 'ot_spot', 'csuper'} | set(KNOWN)
+# the station's own dictionary (callev.c's ob … eeg, nan without one): the
+# training takes them from own.py (real_train.py --own), never the dump
+OWN = ['ob', 'od', 'og', 'e1b', 'e1g', 'e2b', 'e2g', 'eeb', 'eeg']
+DROP = {'t', 'tf', 'vf', 'key', 'cand', 'kspot_age', 'cspot_age', 'ot_spot', 'csuper'} | set(KNOWN) | set(OWN)
 RESPOT = 600.0
 
 

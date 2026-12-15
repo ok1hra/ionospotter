@@ -81,6 +81,7 @@ engine_sources = [
   'src/engine/drtty_kws.c',    # DeepRTTY: calls on the posteriors in ITA2 code space
   'src/engine/callev.c',       # CW v4: the evidence extractor (voices, roles)
   'src/engine/gated.c',        # … its preset gated: WX7V/WF8Z's Gated Rule (SparkGap)
+  'src/engine/own_calls.c',    # … its preset learned: the station's own dictionary
   'src/engine/cw_reader.c',    # neural over re-reader (TCN+CTC, pane-only)
   'src/engine/tone_split.c',   # per-channel carrier splitter (multi-signal)
   'src/engine/snr_meter.c',    # shadow SNR against the band floor
@@ -290,6 +291,17 @@ ionospotter_callev_test = executable('ionospotter-callev-test',
   link_with : engine_lib,
 )
 test('callev', ionospotter_callev_test, args : [ionospotter_callev_replay], timeout : 120)
+
+# Gate own-calls: the station's own dictionary (own_calls.c) — hand-made
+# spots, a day file and back, the history; with /var/tmp/skimmer-iq/own real
+# candidates as tools/pileup-sim/nn/own.py's, bit for bit.
+ionospotter_own_test = executable('ionospotter-own-test',
+  ['src/own_calls_test.c'],
+  include_directories : include_directories('src'),
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('own-calls', ionospotter_own_test, timeout : 120)
 
 # Gate gated: the Gated Rule's C port (Chris White WX7V's and Fred Krause WF8Z's, from SparkGap)
 # against spot_rule2.py's own spots on 40 passes of CQ WW 20 m (tests/gated,
