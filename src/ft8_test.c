@@ -78,9 +78,14 @@ static double gauss(GRand *r) {
 /* IQ from base_s − 2 s for secs, in blocks of 1024 frames, each pushed with
  * the time of its last frame (one block in ten up to 30 ms late). Noise:
  * I and Q of unit variance over the rate. div: a band on both antennas —
- * the combination, antenna A's and B's own, each with its own noise. */
+ * the combination, antenna A's and B's own, each with its own noise.
+ * pace: after each block wait until the decoders are idle, so a cycle is
+ * never still queued when its slot's next one comes — the IQ is made much
+ * faster than real time, and on a busy machine (CI, 2026-12-15: an FT4
+ * cycle skipped at 48 kHz) a gate that counts cycles would hang on the
+ * machine's speed. Only the slow decoder's check leaves it off. */
 static void air_div(SkimHdFt8 *f, double rate, gint64 base_s, double secs, Sig *sig, guint nsig,
-                    guint seed, gboolean div) {
+                    guint seed, gboolean div, gboolean pace) {
   GRand *r = g_rand_new_with_seed(seed);
   const guint blk = 1024, ns = div ? 3 : 1;
   float *iq = g_new(float, 2 * blk), *iqx[2] = { g_new(float, 2 * blk), g_new(float, 2 * blk) };
@@ -137,6 +142,7 @@ static void air_div(SkimHdFt8 *f, double rate, gint64 base_s, double secs, Sig *
       skim_hd_ft8_push_div(f, 0, SKIM_FT8_SRC_A, iqx[0], blk, t_end);
       skim_hd_ft8_push_div(f, 0, SKIM_FT8_SRC_B, iqx[1], blk, t_end);
     }
+    if (pace) { skim_hd_ft8_drain(f); }
   }
   g_free(iq);
   g_free(iqx[0]);
@@ -145,8 +151,8 @@ static void air_div(SkimHdFt8 *f, double rate, gint64 base_s, double secs, Sig *
 }
 
 static void air(SkimHdFt8 *f, double rate, gint64 base_s, double secs, Sig *sig, guint nsig,
-                guint seed) {
-  air_div(f, rate, base_s, secs, sig, nsig, seed, FALSE);
+                guint seed, gboolean pace) {
+  air_div(f, rate, base_s, secs, sig, nsig, seed, FALSE, pace);
 }
 
 /* ---- the spots ---------------------------------------------------------------------- */
@@ -209,7 +215,7 @@ static void end_to_end(double rate, const char *dir) {
     { .msg = "CQ JA1XYZ PM95", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 - 1500, .snr = 0, .dt = 0.0, .cycles = 2 },
   };
   const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 120;
-  air(f, rate, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), (guint)rate);
+  air(f, rate, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), (guint)rate, TRUE);
   skim_hd_ft8_drain(f);
 
   char *all = skim_hd_ft8_decodes_json(f, 0, 0);
@@ -330,7 +336,7 @@ static void merged(const char *dir) {
     { .msg = "CQ K1ABC FN42", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 2500, .snr = -8, .cycles = 2, .skip = 2 },
   };
   const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 120;
-  air_div(f, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 11, TRUE);
+  air_div(f, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 11, TRUE, TRUE);
   skim_hd_ft8_drain(f);
   char *all = skim_hd_ft8_decodes_json(f, 0, 0);
   char *st = skim_hd_ft8_status_json(f);
@@ -402,7 +408,7 @@ static void window(const char *dir) {
     { .msg = "CQ K1ABC FN42", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 2300, .snr = -2, .cycles = 2, .db = { 0, 0, 6 } },
   };
   const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 120;
-  air_div(f, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 12, TRUE);
+  air_div(f, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 12, TRUE, TRUE);
   skim_hd_ft8_drain(f);
   char *all = skim_hd_ft8_decodes_json(f, 0, 0);
   char *st = skim_hd_ft8_status_json(f);
@@ -434,7 +440,7 @@ static void slow(const char *dir) {
                                 .hi_hz = 3500, .threads = 1, .dir = dir, .decoder = fake };
   SkimHdFt8 *f = skim_hd_ft8_new(&cfg, 1, names, centres, (const double[]){ 48000, 48000 });
   const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 300;
-  air(f, 48000, base_s, 2.0 + 60.5, NULL, 0, 7);   /* four FT8 cycles, faster than 3 s */
+  air(f, 48000, base_s, 2.0 + 60.5, NULL, 0, 7, FALSE);   /* four FT8 cycles, faster than 3 s */
   skim_hd_ft8_drain(f);
   char *st = skim_hd_ft8_status_json(f);
   g_print("     %s\n", st);
