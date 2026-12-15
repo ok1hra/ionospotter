@@ -247,7 +247,9 @@ visitor's words reach a query. What keeps it narrow, in layers:
   in the helper); every statement is a constant, every value bound. A
   call pattern is a whole call or a prefix with one trailing `*` — from
   outside two characters at least before it (no scan of everything),
-  turned into an index range.
+  turned into an index range. No call at all (the page's `*` alone) is
+  the newest rows of a band, mode, continent, time or SNR range — newest first,
+  ≤ 200, under the same time limit.
 - **Bounded work.** A query runs ≤ 2.5 s (SQLite's progress handler), an
   answer ≤ 2 MB, a page ≤ 200 rows (the manager 1000); a helper that
   hangs 5 s is killed and started again (≤ 5 a minute); 16 questions

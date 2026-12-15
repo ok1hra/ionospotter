@@ -67,6 +67,7 @@
 
 #include "headless/archive.h"
 #include "headless/spotdb.h"
+#include "headless/dxcc.h"
 #include "headless/dbq.h"
 #include "headless/datalog.h"
 #include "headless/diskuse.h"
@@ -5020,10 +5021,11 @@ static void web_db_done(char *json, guint status, gpointer user) {   /* the help
 
 static void web_db(const char *what, GHashTable *q, SkimHdWebWho who, SkimHdWebDefer *d, gpointer user) {
   Hd *h = user;
-  static const struct { const char *what, *verb, *keys[12]; } Q[] = {
+  enum { KEYS = 14 };
+  static const struct { const char *what, *verb, *keys[KEYS]; } Q[] = {
     { "counts", "COUNTS", { "band", "mode", "from", "to" } },
-    { "search", "SEARCH", { "call", "band", "mode", "from", "to", "snr_min", "phased", "nocq", "before_t",
-                            "before_id", "limit" } },
+    { "search", "SEARCH", { "call", "band", "mode", "cont", "from", "to", "snr_min", "snr_max", "phased",
+                            "nocq", "before_t", "before_id", "limit" } },
     { "call", "CALL", { "call" } },
     { "stats", "STATS", { "from", "to", "group", "band", "mode" } },
     { "info", "INFO", { NULL } },
@@ -5041,9 +5043,9 @@ static void web_db(const char *what, GHashTable *q, SkimHdWebWho who, SkimHdWebD
   }
   for (guint i = 0; i < G_N_ELEMENTS(Q); i++) {
     if (strcmp(what, Q[i].what) != 0) { continue; }
-    const char *kv[2 * 12 + 1];
+    const char *kv[2 * KEYS + 1];
     guint n = 0;
-    for (guint k = 0; k < 12 && Q[i].keys[k]; k++) {
+    for (guint k = 0; k < KEYS && Q[i].keys[k]; k++) {
       const char *v = q ? g_hash_table_lookup(q, Q[i].keys[k]) : NULL;
       if (v && v[0]) {
         kv[n++] = Q[i].keys[k];
@@ -5941,6 +5943,8 @@ int main(int argc, char **argv) {
     return EXIT_CONFIG;
   }
   if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over, rp_board); }
+  /* the calls' continents in the spot database (the search's filter) */
+  skim_hd_spotdb_set_cont(skim_hd_dxcc_cont, skim_hd_dxcc_sig());
   if (db_import) { return db_import_cli(c, db_import); }
   if (db_pack) { return db_pack_cli(c); }
   if (db_export) { return db_export_cli(c, db_export); }

@@ -15,7 +15,7 @@
  *   VERB key=value key=value …     (≤ 1024 bytes; a value: A-Z a-z 0-9 / * . _ -, ≤ 40)
  *
  *   COUNTS  [band mode from to]
- *   SEARCH  [call band mode from to snr_min phased nocq before_t before_id limit]
+ *   SEARCH  [call band mode cont from to snr_min snr_max phased nocq before_t before_id limit]
  *   CALL    call
  *   STATS   from to [group=day|hour band mode]
  *   INFO
@@ -434,15 +434,39 @@ static int ids_has(const Ids *ids, int64_t id) {
   return bsearch(&id, ids->v, ids->n, sizeof(int64_t), cmp_id) != NULL;
 }
 
+/* the calls of a continent (calls.cont, filled by ionospotter's writer) */
+static int ids_cont(const char *cont, Ids *out) {
+  memset(out, 0, sizeof(*out));
+  sqlite3_stmt *st = prep("SELECT id FROM calls WHERE cont=?1 ORDER BY id");
+  if (!st) { return 0; }
+  sqlite3_bind_text(st, 1, cont, -1, SQLITE_STATIC);
+  size_t cap = 0;
+  int rc;
+  while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+    if (out->n == cap) {
+      cap = cap ? cap * 2 : 1024;
+      int64_t *y = realloc(out->v, cap * sizeof(int64_t));
+      if (!y) { sqlite3_finalize(st); return 0; }
+      out->v = y;
+    }
+    out->v[out->n++] = sqlite3_column_int64(st, 0);
+  }
+  sqlite3_finalize(st);
+  return rc == SQLITE_DONE;
+}
+
 /* the search's row filter, beyond what picked the rows */
 typedef struct {
   const Ids *ids;                           /* NULL: any call               */
-  int64_t from, to, snr_min, phased, nocq, before_t, before_id;
+  const Ids *cont;                          /* NULL: any continent          */
+  int64_t from, to, snr_min, snr_max, phased, nocq, before_t, before_id;   /* snr_*: whole dB, ±999 = none */
 } RowF;
 static int row_pass(const RowF *f, const SkimPackRow *r) {
   if (f->ids && !ids_has(f->ids, r->call_id)) { return 0; }
+  if (f->cont && !ids_has(f->cont, r->call_id)) { return 0; }
   if (r->t < f->from || r->t > f->to) { return 0; }
   if (f->snr_min > -999 && (r->snr == SKIM_PACK_NULL || r->snr < f->snr_min * 10)) { return 0; }
+  if (f->snr_max < 999 && (r->snr == SKIM_PACK_NULL || r->snr > f->snr_max * 10)) { return 0; }
   if (f->phased && !(r->flags & 2)) { return 0; }
   if (f->nocq == 1 && !(r->flags & 1)) { return 0; }
   if (f->nocq == 0 && (r->flags & 1)) { return 0; }
@@ -534,14 +558,24 @@ static void v_search(const Req *r) {
   const char *why = NULL;
   const int fr = filt(r, &f, &why);
   if (fr == 0) { fail(why); return; }
-  int64_t snr_min, phased, nocq, before_t, before_id, limit;
-  if (!get_int(r, "snr_min", -999, -999, 999, &snr_min) || !get_int(r, "phased", 0, 0, 1, &phased) ||
+  int64_t snr_min, snr_max, phased, nocq, before_t, before_id, limit;
+  if (!get_int(r, "snr_min", -999, -999, 999, &snr_min) || !get_int(r, "snr_max", 999, -999, 999, &snr_max) ||
+      snr_max < snr_min || !get_int(r, "phased", 0, 0, 1, &phased) ||
       !get_int(r, "nocq", 2, 0, 2, &nocq) ||
       !get_int(r, "before_t", INT64_MAX, 0, INT64_MAX, &before_t) ||
       !get_int(r, "before_id", INT64_MAX, 0, INT64_MAX, &before_id) ||
       !get_int(r, "limit", 50, 1, manager ? 1000 : 200, &limit)) {
     fail("a parameter is out of its range");
     return;
+  }
+  /* a continent: as the page's cont.js names them */
+  static const char *const CONTS[] = { "AF", "AS", "EU", "NA", "OC", "SA" };
+  const char *cont = get(r, "cont");
+  if (cont && !cont[0]) { cont = NULL; }
+  if (cont) {
+    int known = 0;
+    for (size_t k = 0; k < sizeof(CONTS) / sizeof(CONTS[0]); k++) { known |= strcmp(cont, CONTS[k]) == 0; }
+    if (!known) { fail("a continent: AF, AS, EU, NA, OC or SA"); return; }
   }
   char lo[24] = "", hi[24] = "";
   int exact = 0;
@@ -567,17 +601,28 @@ static void v_search(const Req *r) {
     answer(&b);
     return;
   }
-  const RowF rf = { by_call ? &ids : NULL, f.from, f.to, snr_min, phased, nocq, before_t, before_id };
+  Ids cids = { 0 };
+  if (cont && !ids_cont(cont, &cids)) { free(b.s); free(ids.v); free(cids.v); fail("the database could not answer"); return; }
+  if (cont && !cids.n) {
+    free(ids.v);
+    free(cids.v);
+    b_str(&b, "[],\"more\":false}");
+    answer(&b);
+    return;
+  }
+  const RowF rf = { by_call ? &ids : NULL, cont ? &cids : NULL, f.from, f.to, snr_min, snr_max, phased, nocq,
+                    before_t, before_id };
   Rows a = { 0 };
   int rc = SQLITE_DONE;
   /* the live rows: SQL does the work, through its index */
   static const char *const WHERE =
     " AND (?1=0 OR s.band_id=?1) AND (?2=0 OR s.mode_id=?2) AND s.t BETWEEN ?3 AND ?4"
-    " AND (?5<=-999 OR s.snr >= ?5*10) AND (?6=0 OR s.flags & 2)"
+    " AND (?5<=-999 OR s.snr >= ?5*10) AND (?13>=999 OR s.snr <= ?13*10) AND (?6=0 OR s.flags & 2)"
+    " AND (?14 IS NULL OR s.call_id IN (SELECT id FROM calls WHERE cont=?14))"
     " AND (?7=2 OR (?7=1 AND s.flags & 1) OR (?7=0 AND NOT s.flags & 1))"
     " AND (s.t < ?8 OR (s.t = ?8 AND s.id < ?9))"
     " ORDER BY s.t DESC, s.id DESC LIMIT ?10";
-  char sql[1024];
+  char sql[2048];
   if (!by_call) {
     snprintf(sql, sizeof(sql), "%s WHERE 1%s", ROW_SEL, WHERE);
   } else if (exact) {
@@ -587,7 +632,7 @@ static void v_search(const Req *r) {
              ROW_SEL, WHERE);
   }
   sqlite3_stmt *st = prep(sql);
-  if (!st) { free(b.s); free(ids.v); fail("the database could not answer"); return; }
+  if (!st) { free(b.s); free(ids.v); free(cids.v); fail("the database could not answer"); return; }
   sqlite3_bind_int64(st, 1, f.band);
   sqlite3_bind_int64(st, 2, f.mode);
   sqlite3_bind_int64(st, 3, f.from);
@@ -598,6 +643,8 @@ static void v_search(const Req *r) {
   sqlite3_bind_int64(st, 8, before_t);
   sqlite3_bind_int64(st, 9, before_id);
   sqlite3_bind_int64(st, 10, limit + 1);
+  sqlite3_bind_int64(st, 13, snr_max);
+  if (cont) { sqlite3_bind_text(st, 14, cont, -1, SQLITE_STATIC); } else { sqlite3_bind_null(st, 14); }
   if (by_call) { sqlite3_bind_text(st, 11, lo, -1, SQLITE_STATIC); }
   if (by_call && !exact) { sqlite3_bind_text(st, 12, hi, -1, SQLITE_STATIC); }
   while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
@@ -622,6 +669,7 @@ static void v_search(const Req *r) {
     sqlite3_finalize(bs);
   }
   free(ids.v);
+  free(cids.v);
   if (rc != SQLITE_DONE) { free(a.v); free(b.s); fail(step_err(rc)); return; }
   qsort(a.v, a.n, sizeof(Row), row_newer);
   names_reset();
@@ -675,7 +723,7 @@ static void v_call(const Req *r) {
       }
       sqlite3_finalize(st);
     } else { rc = SQLITE_ERROR; }
-    const RowF rf = { &ids, 0, INT64_MAX, -999, 0, 2, INT64_MAX, INT64_MAX };
+    const RowF rf = { &ids, NULL, 0, INT64_MAX, -999, 999, 0, 2, INT64_MAX, INT64_MAX };
     sqlite3_stmt *bs = rc == SQLITE_DONE ? blocks_for(1, 1, lo, hi, 0, 0, 0, INT64_MAX) : NULL;
     while (bs && (rc = sqlite3_step(bs)) == SQLITE_ROW) {
       if (!block_rows(bs, &rf, &a)) { rc = SQLITE_INTERRUPT; break; }
@@ -925,7 +973,7 @@ static void v_spot(const Req *r) {
   st = found ? NULL : prep("SELECT b.id, b.band_id, b.mode_id, b.t0, b.t1, b.z FROM blocks b WHERE b.id0 <= ?1 AND b.id1 >= ?1");
   if (st) {
     sqlite3_bind_int64(st, 1, id);
-    const RowF rf = { NULL, 0, INT64_MAX, -999, 0, 2, INT64_MAX, INT64_MAX };
+    const RowF rf = { NULL, NULL, 0, INT64_MAX, -999, 999, 0, 2, INT64_MAX, INT64_MAX };
     while (!found && sqlite3_step(st) == SQLITE_ROW) {
       Rows a = { 0 };
       block_rows(st, &rf, &a);

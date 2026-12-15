@@ -29,22 +29,30 @@ static void dx(const char *call, const char *want) {
   g_free(what);
 }
 
+static void ct(const char *call, const char *want) {
+  const char *c = skim_hd_dxcc_cont(call);
+  char *what = g_strdup_printf("%s → %s (got %s)", call, *want ? want : "none", *c ? c : "none");
+  check(what, strcmp(c, want) == 0);
+  g_free(what);
+}
+
 static gboolean parse(SkimHdConfig *c, const char *text, GError **err) {
   return skim_hd_config_parse(c, text, strlen(text), "/etc/skim/test.ini", err);
 }
 
 int main(int argc, char **argv) {
-  /* ionospotter-dxcc-test CALLS: each call's DXCC prefix ("-" none) — set beside
-   * SkMap.locate's for the same file, the port is checked call by call */
+  /* ionospotter-dxcc-test CALLS: each call's DXCC prefix and continent ("-"
+   * none) — set beside SkMap.locate's and Cont.of's for the same file, the
+   * port is checked call by call */
   if (argc > 1) {
     char *text = NULL;
     if (!g_file_get_contents(argv[1], &text, NULL, NULL)) { return 2; }
     char **lines = g_strsplit(text, "\n", -1);
     for (char **l = lines; *l; l++) {
       if (!**l) { continue; }
-      const char *p = NULL;
+      const char *p = NULL, *c = skim_hd_dxcc_cont(*l);
       skim_hd_dxcc_find(*l, &p, NULL);
-      printf("%s\t%s\n", *l, p ? p : "-");
+      printf("%s\t%s\t%s\n", *l, p ? p : "-", *c ? c : "-");
     }
     g_strfreev(lines);
     g_free(text);
@@ -77,6 +85,22 @@ int main(int argc, char **argv) {
   dx("OK1XYZ/P", "OK");
   dx("W1AW/4", "K");
   dx("QQQ", NULL);
+
+  printf("== a call's continent (cont.js)\n");
+  ct("OK1HRA", "EU");
+  ct("W1AW", "NA");
+  ct("PY2AA", "SA");
+  ct("ZS6AB", "AF");
+  ct("JA1ABC", "AS");
+  ct("VK2AB", "OC");
+  ct("UA3ABC", "EU");
+  ct("RA9XY", "AS");
+  ct("TA1AB", "EU");
+  ct("TA2AB", "AS");
+  ct("5B4AB", "AS");
+  ct("9A/OK1XYZ", "EU");
+  ct("QQQ", "");
+  check("the data's signature: a SHA-256", strlen(skim_hd_dxcc_sig()) == 64);
 
   printf("== [filter] bad\n");
   {

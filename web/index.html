@@ -178,15 +178,22 @@
     <div id="dbs" class="dbs" hidden><div id="dbs-home">
       <form id="dbs-form" class="dbs-bar" autocomplete="off" role="search" aria-label="search the spot database">
         <label class="dbs-q" for="dbs-call">Search the spots</label>
-        <span class="dbs-in"><input id="dbs-call" type="search" enterkeyhint="search" placeholder="a call, or OK1*"
+        <span class="dbs-in"><input id="dbs-call" type="search" enterkeyhint="search" placeholder="a call, OK1* or *"
             maxlength="16" spellcheck="false" autocapitalize="characters" autocomplete="off"
-            title="a whole call, or its start followed by * (two characters at least)"><button type="button" id="dbs-clear"
+            title="a whole call, its start followed by * (two characters at least), or * alone: the newest spots of the band, mode, continent, time or SNR picked"><button type="button" id="dbs-clear"
             class="dbs-x" hidden title="clear the field" aria-label="clear the field">×</button></span>
         <select id="dbs-band" aria-label="band"><option value="">every band</option></select>
         <select id="dbs-mode" aria-label="mode"><option value="">every mode</option><option>CW</option><option>RTTY</option>
           <option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>OHF</option><option>WSPR</option></select>
+        <select id="dbs-cont" aria-label="continent" title="the spotted station's continent, by its call"><option value="">every continent</option>
+          <option value="EU">Europe</option><option value="NA">North America</option><option value="SA">South America</option>
+          <option value="AS">Asia</option><option value="AF">Africa</option><option value="OC">Oceania</option></select>
         <select id="dbs-when" aria-label="since"><option value="">all the time kept</option><option value="1">the last 24 h</option>
           <option value="7">7 days</option><option value="30">30 days</option><option value="365">a year</option></select>
+        <span class="dbs-snr" title="the spot's SNR in dB, from … to (either may stay empty)"><label for="dbs-snr-lo">SNR</label>
+          <input id="dbs-snr-lo" type="number" inputmode="numeric" step="1" min="-99" max="99" placeholder="from"
+            aria-label="SNR from, dB">–<input id="dbs-snr-hi" type="number" inputmode="numeric" step="1" min="-99" max="99"
+            placeholder="to" aria-label="SNR to, dB"><span class="mut">dB</span></span>
         <button type="submit" class="primary dbs-go">search</button>
         <span id="dbs-count" class="dbs-count" title="what the spot database holds (for the band, mode and time picked)"></span>
         <span id="dbs-msg" class="dbs-msg" role="status"></span>
@@ -223,7 +230,8 @@
         <div class="wrap"><table id="dbs-t" class="grid dbs-t"></table></div>
         <button type="button" id="dbs-more" class="small" hidden>older spots</button>
       </div>
-      <p id="srch-empty" class="mut">Type a call — or its first characters and * — and press Enter.</p>
+      <p id="srch-empty" class="mut">Type a call — or its first characters and * — and press Enter. A * alone lists the
+        newest spots of the band, mode, continent, time or SNR picked.</p>
     </div>
   </section>
 

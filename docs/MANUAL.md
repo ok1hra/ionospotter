@@ -170,9 +170,9 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 
 ### Searching the spots
 
-The **Search the spots** line above the cluster searches the station's spot database: a whole call, or its first characters and `*` (`OK1*`, two characters at least), narrowed by band, mode and time (24 h, 7 days, 30 days, a year, or everything kept). The line shows how many spots and calls the database holds; × clears the field.
+The **Search the spots** line above the cluster searches the station's spot database: a whole call, or its first characters and `*` (`OK1*`, two characters at least), narrowed by band, mode, continent (the spotted station's, by its call — as the DX cluster's Country column has it), time (24 h, 7 days, 30 days, a year, or everything kept) and SNR (*from* … *to*, in dB; either end may stay empty). A `*` alone lists the newest 200 spots of whatever else is picked — all 40 m FT8 spots of Oceania over 20 dB, say; with nothing else picked it lists nothing. The line shows how many spots and calls the database holds for the band, mode and time picked; × clears the field.
 
-The results open in a panel of their own, with the same search line at its top; **back** (or the browser's Back) returns to the page. A whole call gets its charts first — its spots by band over time (an hour a column while its history is a week or less, else a day), their mean SNR, the hours of the day it is heard — and a row per band and mode (spots, mean SNR, Φ dB, last heard), then the spots themselves, newest first, with **older spots** to page back and **CSV** to download them. A prefix lists the calls found (a click searches that call), then the spots.
+The results open in a panel of their own, with the same search line at its top; **back** (or the browser's Back) returns to the page. A whole call gets its charts first — its spots by band over time (an hour a column while its history is a week or less, else a day), their mean SNR, the hours of the day it is heard — and a row per band and mode (spots, mean SNR, Φ dB, last heard), then the spots themselves, newest first, with **older spots** to page back and **CSV** to download them. A prefix (or a `*` alone) lists the calls found (a click searches that call), then the spots.
 
 ![A search for one call: its charts, its bands and modes, its spots](manual/dbs-call.png)
 
