@@ -98,7 +98,9 @@ browser's DSP a key-down is heard 13.9 ms after its packet arrives with a
 - `"SKRM" 1 rx` + a JSON object, ten a second: the meters (mode, reference
   antenna, `corr`, `guard`, coherences, passband power and noise of A, B, y,
   each one's SNR, `gain` measured, `est`imated, `drop` (null mode), the
-  weight `w_db`/`w_deg` = cb/ca).
+  weight `w_db`/`w_deg` = cb/ca; since agent 0.11 the gain taken apart —
+  `div` combining, `canc` cancelled, `bound`, `best` — `off` a gain refused
+  and `pulse` = this moment held for a pulse).
 
 ### `/ws/fastrx` (PC → page)
 
@@ -180,10 +182,47 @@ it (100 Hz off its edges, within ±5 kHz).
 - Turned to the weight in use, towards the reference antenna by ≤ 10° a
   step (`turn_to`), scaled to the reference antenna's noise.
 
+The measured gain (agent 0.11, 2026-12-15, Dan: "je ve fast rx také
+opraven výpočet fázování, jako jsme opravovali v DX clusteru?") is the PC
+combiner's measurement, from phase2x2.h's `p2_split`
+(PHASING.md "Combining and cancelling"): only where the better antenna or
+y stands −6 dB over the noise (`P2_MEAS_MIN_SNR`; before, the ratio of two
+near-zero SNRs could read anything on an empty passband), taken apart into
+combining — at most (SNR_A + SNR_B) / max, +3 dB — and the noise both
+antennas hear alike that a null cancelled, and refused (`gain` null, `off`
+the reading) where it is more than 1 dB over what the best one weight gives
+on the same bins (λ_max of R_n⁻¹R_s, the passband's bin against the quiet
+bins). The page writes it as the DX cluster's Φ dB, "+2.9 ⊘+1.9", and
+puts the S-meter's green marks only on a measurement.
+
+**A pulse teaches nothing** (`FX_PULSE_REL`, `FX_PULSE_MAX_S`; the PC's
+`PULSE_REL`): a tick whose own quietest 30 % of the bins outside the
+passband stand together 6 dB over the estimates' noise (A and B each
+against its own) is a broadband pulse — its frames go into no estimate and
+the weight holds, up to 3 s in a row (a noise that stays is the noise).
+Not the noise alone, as on the PC: here the passband is a sum of the same
+bins, and a pulse learnt there but not in the noise became the "station"
+of R_pass − n·R_noise, the weight pointed at the pulse. The status's
+`fast.rx[].pulses` counts the ticks held.
+
 Simulated scene (`--sim-skrf-fast`): a station 700 Hz up (B 70° ahead), a
 carrier at +1500 Hz 9 dB over it (B 0.8 × at −110°), each input's own
-noise. Gate `fastrx`: null takes the carrier 32 dB down and the station
-+3 dB; gain over 550 – 850 Hz measures +3.0 dB (MRC's +3 in theory).
+noise; tuned on 160 m broadband pulses besides (1.5 s every 8 s, 18 dB
+over the noise, both antennas alike, B 60° ahead — near the station's
+direction), on 80 m a local noise both antennas hear (6 dB over their own,
+B 0.9 × at −100°). Gate `fastrx`: null takes the carrier 32 dB down and the
+station +3 dB; gain over 550 – 850 Hz measures +2.9 dB (MRC's +3 in
+theory), all of it combining (bound 2.9, cancelled 0.0); an empty passband
+measures nothing; on 80 m +8.7 … 8.9 dB = 2.7 combining + 5.9 … 6.2
+cancelled (|γ|² 0.58, the best one weight 8.9 — the noise's phase across
+the antennas lies 170° from the station's, so the weight for the station
+takes most of it out before Auto's MVDR adds the rest); on 160 m 169 meters
+over 17 s, 30 held for a pulse, no null, the gain 2.2 … 3.1 dB, the weight's
+phase within 1°. Without the pulse rule the same pulses brought Auto's null
+in 26 of them, the gain down to −0.35 dB and the weight's phase round 355°.
+(With pulses of 0.5 s, as heard on 160 m, the 0.5-s estimates never held
+the coherence the 2 s Auto waits for: no null, only the meter fell to
++0.3 dB during each pulse.)
 
 ## The page (web/rx.html)
 
