@@ -201,14 +201,13 @@ here; what was done and why is in git.
   cut in two"). Reported since as fast-0.1 / balanced-0.1 / strict-0.1 /
   v2.1 (`skim_callev_preset_tag`; the config keeps the bare names, RTTY
   its own) — a next change of what a preset spots = the next number. The
-  learned preset (`extractor = learned`, branch extractor-nn, 2026-12-15):
-  v2.1's rules inside, a GBDT decides (`nn_decide`, tables
-  `callev_gbdt_tables.h` / `callev_gbdk_tables.h`), the RBN's calls of the 30
-  days before as its dictionary (`rbn_calls.c` collects them for learned in
-  any role, `known_calls.c`); its spots are `learned-0.1`, `learned-0.1k`
-  while the dictionary's model decides (`skim_callev_learned_tag`, the
-  pipeline renames per spot; extractors.js joins them as versions). CW
-  only. EXTRACTOR.md "The learned decision layer". hra2 runs
+  learned preset (`extractor = learned`, 2026-12-15):
+  v2.1's rules inside, a GBDT decides (`nn_decide`, `callev_gbdt_tables.h`);
+  its spots are `learned-0.1`. CW only. **Offline only** (Dan, 2026-12-15:
+  every function works without the internet): the RBN labels its training,
+  never a run — the RBN dictionary (`rbn_calls.c`, `known_calls.c`,
+  `learned-0.1k`) left the product the same day (in git, a2b8e07); IonoSpotter's
+  own spots as a dictionary measured, not built (EXTRACTOR.md). EXTRACTOR.md "The learned decision layer". hra2 runs
   `extractor=current` since 2026-12-03 until a build with this (which reads
   it as balanced). Its spot
   SNR is the word window's SNR in 500 Hz (`wsnr`, as the text path) since

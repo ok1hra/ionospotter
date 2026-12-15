@@ -70,7 +70,6 @@
 #include "headless/dxcc.h"
 #include "headless/dbq.h"
 #include "headless/datalog.h"
-#include "headless/rbn_calls.h"
 #include "headless/diskuse.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
@@ -354,7 +353,6 @@ typedef struct {
   SkimHdDbq     *dbq_pub, *dbq_mgr;   /* its query helpers (the page's search); NULL */
   int            db_offline;   /* [db] events: the receiver's state seen (-1 = not yet) */
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
-  SkimHdRbnCalls *rbncalls;    /* the learned extractor's dictionary from the RBN; NULL */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdFastRx    *fastrx;     /* Fast RX: the fast bitstream's receivers (fastrx.h) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
@@ -3455,15 +3453,6 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     g_free(body);
     body = with;
   }
-  /* the learned extractor's dictionary: connected, today, the history — for
-   * the manager (a path of this machine) */
-  if (h->rbncalls && who == SKIM_HD_WEB_MANAGER && body[0] == '{') {
-    char *rj = skim_hd_rbn_calls_json(h->rbncalls);
-    char *with = g_strdup_printf("{\"rbn_calls\":%s%s%s", rj, body[1] == '}' ? "" : ",", body + 1);
-    g_free(rj);
-    g_free(body);
-    body = with;
-  }
   /* [access]: the seats taken and the limits, for everyone (the page says
    * how full it is, and why a window was refused) */
   if (h->web && body[0] == '{') {
@@ -5807,19 +5796,6 @@ static int db_import_cli(const SkimHdConfig *c, char **files) {
   return rc;
 }
 
-/* the learned extractor runs here: in use, as a shadow, or so by the
- * benches' SKIM_EXTRACT / SKIM_EXTRACT_SHADOW / _SHADOW2 (pipeline.c) */
-static gboolean learned_anywhere(const SkimHdConfig *c) {
-  SkimCallevPreset p;
-  const char *const envs[3] = { "SKIM_EXTRACT", "SKIM_EXTRACT_SHADOW", "SKIM_EXTRACT_SHADOW2" };
-  for (int i = 0; i < 3; i++) {
-    const char *e = g_getenv(envs[i]);
-    if (e && *e && skim_callev_preset_parse(e, &p) && p == SKIM_CALLEV_LEARNED) { return TRUE; }
-  }
-  return c->ev_preset == SKIM_CALLEV_LEARNED || (c->ev_shadow && c->ev_shadow_preset == SKIM_CALLEV_LEARNED) ||
-         (c->ev_shadow2 && c->ev_shadow2_preset == SKIM_CALLEV_LEARNED);
-}
-
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
   skim_handoff_init();                        /* the telnet sockets of before an exec */
@@ -6232,23 +6208,6 @@ int main(int argc, char **argv) {
     }
   }
   /* [datalog]: before the pipelines — they write into its session */
-  /* the learned extractor's dictionary: the RBN's CW calls of the days
-   * before, from its telnet feed (rbn_calls.h; Dan, 2026-12-12) — for
-   * learned in use or as a shadow (2026-12-15) */
-  if (c->ev && c->rbn_calls && learned_anywhere(c)) {
-    if (!c->feed_call || !*c->feed_call) {
-      g_message("rbn calls: no [feed] call to log in to the RBN — the learned extractor decides without its dictionary");
-    } else {
-      char *kdir = g_build_filename(g_get_user_state_dir(), "ionospotter", "rbn-calls", NULL);
-      GError *kerr = NULL;
-      h->rbncalls = skim_hd_rbn_calls_start(kdir, g_getenv("SKIM_RBN_CALLS_HOST"), c->feed_call, &kerr);
-      if (!h->rbncalls) {
-        g_warning("rbn calls: %s", kerr ? kerr->message : "?");
-        g_clear_error(&kerr);
-      }
-      g_free(kdir);
-    }
-  }
   if (c->datalog_on) {
     GError *derr = NULL;
     h->dlog = skim_hd_datalog_new(c->datalog_dir, c->datalog_what, &derr);
@@ -7248,7 +7207,6 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->dbq_mgr, skim_hd_dbq_free);
   g_clear_pointer(&h->spotdb, skim_hd_spotdb_free);     /* writes what waits   */
   g_clear_pointer(&h->dlog, skim_hd_datalog_free);
-  g_clear_pointer(&h->rbncalls, skim_hd_rbn_calls_stop);   /* writes today */
   g_clear_pointer(&h->archive_err, g_free);
   g_clear_pointer(&h->temp_paths, g_ptr_array_unref);
   g_clear_pointer(&h->peers, skim_hd_peers_free);  /* they spot into the feed */
