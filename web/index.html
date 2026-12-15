@@ -721,7 +721,7 @@
               &amp; modes → Modes and schedules</a>, the engine's name under its CW tick.</small>
               <small class="warn" id="v4-warn">v4.1 DeepCW reads 3–5 dB deeper than v3 and far better in fading, at about three times its CPU on a busy band — see its compute check below</small></label>
             <label>CW v4 extractor <select name="decode.extractor" data-default="strict">
-              <option value="fast" title="q13 · held 2.3 %">Fast — spots sooner, a few more wrong calls</option><option value="balanced" title="q12 · held 1.7 %">Balanced</option><option value="strict" title="q10 · held 1.7 %">Strict — waits for a second read (recommended)</option><option value="v2" title="v2 · held 1.3 %, bust 0.2 %">v2 — fewer callers and wrong calls (new)</option><option value="gated" title="Chris White WX7V's and Fred Krause WF8Z's rule from SparkGap">Gated rule (WX7V/WF8Z) — SparkGap's spot rule</option></select>
+              <option value="fast" title="q13 · held 2.3 %">Fast — spots sooner, a few more wrong calls</option><option value="balanced" title="q12 · held 1.7 %">Balanced</option><option value="strict" title="q10 · held 1.7 %">Strict — waits for a second read (recommended)</option><option value="v2" title="v2 · held 1.3 %, bust 0.2 %">v2 — fewer callers and wrong calls (new)</option><option value="gated" title="Chris White WX7V's and Fred Krause WF8Z's rule from SparkGap">Gated rule (WX7V/WF8Z) — SparkGap's spot rule</option><option value="learned" title="v2.1's rules inside, a model trained on CQWW and off-contest air decides; with the RBN's calls of the last 30 days once 7 are collected · held+bust 1.2 % off a contest">Learned — v2.1 and a trained model (new)</option></select>
               <small>How sure CW v4 must be of a call before it spots it. The evidence extractor follows each station's
               voice (its own frequency and level) and turns, weighs a call over its repeats and spots only the station
               that owns the frequency (CQ, TEST, TU); its presets differ in how long a call read once waits for its
@@ -733,7 +733,7 @@
               the same words in 30-s windows through 13 gates — reads by RBN's call patterns, keyword ties, the
               frequency's owner; on four recordings fewer wrong spots than balanced, some 30–50 s later.</small></label>
             <label>Shadow extractor 1 <select name="decode.extractor_shadow" data-default="v2">
-              <option value="none">none</option><option value="v2">v2</option><option value="gated">Gated rule (WX7V/WF8Z)</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
+              <option value="none">none</option><option value="v2">v2</option><option value="gated">Gated rule (WX7V/WF8Z)</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option><option value="learned">Learned</option></select>
               <small>A second extractor on the same CW v4 words, for comparison only: its spots are never sent. What it
               would have spotted goes to the analysis database (events "shadow"; each spot's <i>shadow</i>: had it spotted the
               call already), the datalog's extractor trace and the status (each band's spots of both and how many the other
@@ -741,7 +741,7 @@
               "Spots per hour, by band"; it logs in to the RBN's telnet under your call). Costs little: the extractor is
               light beside the decoder. On by default (v2), so the comparison runs from the start. The same as the extractor in use = none.</small></label>
             <label>Shadow extractor 2 <select name="decode.extractor_shadow2" data-default="gated">
-              <option value="none">none</option><option value="gated">Gated rule (WX7V/WF8Z)</option><option value="v2">v2</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option></select>
+              <option value="none">none</option><option value="gated">Gated rule (WX7V/WF8Z)</option><option value="v2">v2</option><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="strict">Strict</option><option value="learned">Learned</option></select>
               <small>A second shadow beside the first, the same way — three extractors side by side on the
               comparison page; on by default (the Gated rule). The same as the extractor in use or as shadow 1 = none.</small></label>
             <label class="adv">v4 threads <input name="decode.v4_workers" inputmode="numeric" placeholder="0">

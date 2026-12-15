@@ -878,6 +878,13 @@ on the same words, judged against RBN's telnet feed (real.py's classes):
 
 Every day the same order (with the dictionary 0.8–1.7 %, v2.1 1.7–2.4 %); 10 m had no spots there.
 
+**In Settings and on the extractors' page** (2026-12-15, Dan): `learned` is a choice of the extractor in use and
+of both shadows (CW; RTTY refuses it — a CW model). Its spots are reported as `learned-0.1`, and as `learned-0.1k`
+while the model with the air's dictionary decides (`skim_callev_learned_tag`: the last spot's model; the pipeline
+renames its extractor per spot), so `/extractors.html` draws one line with a version mark where the dictionary
+came in. The RBN collector runs for learned in any role. The page judges by the RBN, which the dictionary leans on
+(the days before, never the same day): its bust there may look better than it is (audit 3).
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their

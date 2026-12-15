@@ -544,11 +544,31 @@ static int fixture(const char *tool) {
   return n;
 }
 
+/* the learned preset's names: in the config "learned", its spots
+ * "learned-0.1" ("k" once the model with the air's dictionary decided); any
+ * other preset has none of its own here */
+static void learned_names(void) {
+  SkimCallevPreset p;
+  check(skim_callev_preset_parse("learned", &p) && p == SKIM_CALLEV_LEARNED, "learned: the config's name");
+  check(strcmp(skim_callev_preset_tag(SKIM_CALLEV_LEARNED), "learned-0.1") == 0, "learned: its tag learned-0.1");
+  SkimCallev *x = skim_callev_new(SKIM_CALLEV_LEARNED, NULL, NULL);
+  const char *t = skim_callev_learned_tag(x);
+  check(t && strcmp(t, "learned-0.1") == 0, "learned: no spot yet, no dictionary: learned-0.1");
+  skim_callev_free(x);
+  x = skim_callev_new(SKIM_CALLEV_V2, NULL, NULL);
+  check(skim_callev_learned_tag(x) == NULL, "learned: v2 has no learned tag");
+  skim_callev_free(x);
+  x = skim_callev_new_rtty(SKIM_CALLEV_LEARNED, NULL, NULL);
+  check(skim_callev_learned_tag(x) == NULL, "learned: RTTY runs balanced, no learned tag");
+  skim_callev_free(x);
+}
+
 int main(int argc, char **argv) {
   char *dir = g_dir_make_tmp("callev-XXXXXX", NULL);
   synthetic(dir);
   synthetic_rtty(dir);
   gbdt_rows();
+  learned_names();
   char *scp = g_build_filename(dir, "master.scp", NULL);
   g_unlink(scp);
   g_free(scp);
