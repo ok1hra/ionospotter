@@ -264,7 +264,9 @@ here; what was done and why is in git.
   a restart in `<state>/extcmp-state.tsv`, 2026-12-14 — a restart lost the
   hour before), the page `web/extractors.html` (three
   charts in time, totals, bands; CW / RTTY while the RTTY shadow runs),
-  linked over Statistics' CW chart while status.json `extcmp` names a mode.
+  linked over Statistics' CW chart while status.json `extcmp` names a mode;
+  an extractor's versions one line, its colour by name not role, a dashed
+  mark where the version changed (`byFamily`, 2026-12-15, Dan).
   Credits (Chris White WX7V — the rule's author —, Fred Krause WF8Z — his
   additions; SparkGap) in About, README, the page and the sources; its name
   everywhere "Gated rule (WX7V/WF8Z)" (Fred's mail, 2026-12-13).

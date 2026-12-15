@@ -3,7 +3,11 @@
 // time — recall, held, bust — with one crosshair through them, a totals table
 // and a table by band; CW / RTTY while both are compared; under the range the
 // whole history in miniature with the charts' window on it, dragged as
-// Statistics' time bar. Plain SVG, no library (the page works offline).
+// Statistics' time bar. An extractor's versions (callev.c's tags: strict →
+// strict-0.1, v2 → v2.1) are one line, its colour its own whatever its role,
+// a dashed mark where its version changed (Dan, 2026-12-15: the same
+// extractors compared on, in another order; the server keeps the tags apart).
+// Plain SVG, no library (the page works offline).
 'use strict';
 
 (() => {
@@ -62,12 +66,90 @@
   const add = (a, b) => { for (let i = 0; i < 7; i++) a[i] += b[i]; return a; };
   const fmtP = (v) => (v == null ? '–' : `${v.toFixed(v < 10 ? 1 : 0)} %`);
 
+  // ---- one extractor across its versions --------------------------------------------
+  // a preset's tag = its name + the version of what it spots (callev.c PRESET_TAG)
+  const fam = (n) => n.replace(/(-\d+)?\.\d+$/, '');
+  // two versions in one hour (the upgrade's, all bands summed): their episodes
+  // add; the stations any extractor confirmed (basis) are the band-hour's, the
+  // same for both — counted once — and those found no more than them
+  const join = (a, b) => {
+    const v = add(a.slice(), b);
+    v[6] = Math.max(a[6], b[6]);
+    v[5] = Math.min(a[5] + b[5], v[6]);
+    return v;
+  };
+  // /api/extcmp's answer with an extractor a line: x, roles, series and bands by
+  // the name without its version; vh[f][i] the versions of hour i, vers[f] the
+  // first version and each change {t, n}, marks the changes by hour (all lines)
+  function byFamily(d) {
+    const nh = d.hours.length;
+    const o = { ...d, x: [], series: {}, bands: {}, vh: {}, vers: {}, marks: [],
+                roles: d.roles.map((r) => (r ? fam(r) : null)) };
+    for (const n of d.x) {
+      const f = fam(n);
+      if (!o.series[f]) {
+        o.x.push(f);
+        o.series[f] = Array(nh).fill(null);
+        o.vh[f] = Array.from({ length: nh }, () => []);
+      }
+      (d.series[n] || []).forEach((row, i) => {
+        if (!row) return;
+        o.series[f][i] = o.series[f][i] ? join(o.series[f][i], row) : row.slice();
+        o.vh[f][i].push(n);
+      });
+    }
+    // a range's sums by band: added (the upgrade's hour, both versions in it,
+    // counts its stations twice — one hour of the range)
+    for (const [b, row] of Object.entries(d.bands)) {
+      const r = (o.bands[b] = {});
+      for (const [n, v] of Object.entries(row)) {
+        const f = fam(n);
+        r[f] = r[f] ? add(r[f], v) : v.slice();
+      }
+    }
+    // the changes: in an hour with two versions the one the next hour still has
+    // came last
+    const at = {};
+    for (const f of o.x) {
+      const hs = o.vh[f], v = (o.vers[f] = { first: null, chg: [] });
+      let cur = null;
+      hs.forEach((ns, i) => {
+        if (!ns.length) return;
+        let nx = [];
+        for (let j = i + 1; j < nh; j++) if (hs[j].length) { nx = hs[j]; break; }
+        const k = (n) => (n === cur ? 0 : nx.includes(n) ? 2 : 1);
+        for (const n of ns.slice().sort((a, b) => k(a) - k(b))) {
+          if (cur == null) v.first = n;
+          else if (n !== cur) {
+            v.chg.push({ t: d.hours[i], n });
+            (at[d.hours[i]] = at[d.hours[i]] || []).push(n);
+          }
+          cur = n;
+        }
+      });
+    }
+    o.marks = Object.keys(at).map(Number).sort((a, b) => a - b).map((t) => ({ t, names: at[t] }));
+    return o;
+  }
+  const fmtH = (t) => {
+    const x = new Date(t * 1000);
+    return `${x.getUTCDate()}.${x.getUTCMonth() + 1}. ${String(x.getUTCHours()).padStart(2, '0')}Z`;
+  };
+  // after the name: "strict-0.1", "→ strict-0.1 from 15.12. 10Z" (the bare name
+  // before it), "strict-0.1 → strict-0.2 from …"; short: without the hours
+  function verText(d, f, short) {
+    const v = d.vers[f];
+    if (!v || !v.first) return '';
+    const p = [...(v.first !== f ? [v.first] : []), ...v.chg.map((c) => (short ? c.n : `${c.n} from ${fmtH(c.t)}`))];
+    return (v.first === f && p.length ? '→ ' : '') + p.join(' → ');
+  }
+
+  // an extractor's colour is its own, whatever its role (a role swapped keeps it)
+  const FAM_COL = { strict: 1, v2: 2, gated: 3, balanced: 4, fast: 5, current: 6, text: 6 };
   function colours(d) {
     const c = {};
-    d.x.forEach((name, i) => {
-      const r = d.roles.indexOf(name);
-      c[name] = css(`--s${(r >= 0 ? r : 3 + i) % 8 + 1}`);
-    });
+    let free = 7;
+    for (const f of d.x) c[f] = css(`--s${FAM_COL[f] || ((free++ - 1) % 8) + 1}`);
     return c;
   }
 
@@ -82,18 +164,22 @@
     const t0 = end - st.h * 3600;
     const n = Math.max(1, Math.ceil(st.h / step));
     const t = Array.from({ length: n }, (_, i) => t0 + i * step * 3600);
-    const ser = {};
+    const ser = {}, ver = {};
     for (const name of d.x) {
-      const v = Array.from({ length: n }, () => null);
+      const v = Array.from({ length: n }, () => null), w = Array.from({ length: n }, () => []);
       (d.series[name] || []).forEach((row, i) => {
         if (!row) return;
         const k = Math.floor((d.hours[i] - t0) / (step * 3600));
         if (k < 0 || k >= n) return;
         v[k] = add(v[k] || [0, 0, 0, 0, 0, 0, 0], row);
+        for (const x of d.vh[name][i]) if (!w[k].includes(x)) w[k].push(x);
       });
+      const seq = [d.vers[name].first, ...d.vers[name].chg.map((c) => c.n)];   /* old → new */
+      for (const x of w) x.sort((a, c) => seq.indexOf(a) - seq.indexOf(c));
       ser[name] = v;
+      ver[name] = w;
     }
-    return { t, step, ser };
+    return { t, t0, step, ser, ver };
   }
 
   // ---- the charts: one crosshair through all three ------------------------------------
@@ -147,6 +233,20 @@
       t.textContent = L >= 24 ? `${dt.getUTCDate()}.${dt.getUTCMonth() + 1}.`
         : dt.getUTCHours() === 0 ? `${dt.getUTCDate()}.${dt.getUTCMonth() + 1}.` : `${String(dt.getUTCHours()).padStart(2, '0')}Z`;
     }
+    // a version changed: a dashed mark at its hour, the new versions over the first chart
+    for (const mk of d.marks) {
+      const f = (mk.t - b.t0) / (b.step * 3600);
+      if (f < 0 || f >= n) continue;
+      const x = m.l + (f * pw) / n;
+      el('line', { x1: x, x2: x, y1: m.t, y2: m.t + ph, stroke: css('--mut'), 'stroke-width': 1,
+                   'stroke-dasharray': '4 3', 'vector-effect': 'non-scaling-stroke' }, svg);
+      if (key === 'recall') {
+        const right = x > m.l + pw * 0.7;
+        const t = el('text', { x: right ? x - 4 : x + 4, y: m.t + 11, 'text-anchor': right ? 'end' : 'start',
+                               'font-size': 11, fill: css('--tick') }, svg);
+        t.textContent = `→ ${mk.names.join(' · ')}`;
+      }
+    }
     let any = false;
     for (const name of d.x) {
       let p = '', pen = false;
@@ -187,8 +287,9 @@
       const hh = (x) => `${String(x.getUTCHours()).padStart(2, '0')}Z`;
       let h = `<div class="h">${dt.getUTCDate()}.${dt.getUTCMonth() + 1}. ${hh(dt)}–${hh(de)}</div>`;
       for (const name of d.x) {
-        const v = b.ser[name][i];
-        h += `<div><span class="dot" style="background:${col[name]}"></span><b>${fmtP(v ? M[key](v) : null)}</b> ${esc(name)}`
+        const v = b.ser[name][i], vs = b.ver[name][i];
+        h += `<div><span class="dot" style="background:${col[name]}"></span><b>${fmtP(v ? M[key](v) : null)}</b> `
+          + esc(vs.length ? vs.join(' + ') : name)
           + (v ? ` <span class="note">(n ${N[key](v)})</span>` : '') + '</div>';
       }
       tip.innerHTML = h;
@@ -220,7 +321,9 @@
       + '<th>Stations found</th><th>Episodes</th></tr>';
     for (const name of d.x) {
       const v = tot[name], r = d.roles.indexOf(name);
-      h += `<tr><td><span class="dot" style="background:${col[name]}"></span>${esc(name)}</td>`
+      const vt = verText(d, name, true);
+      h += `<tr><td><span class="dot" style="background:${col[name]}"></span>${esc(name)}`
+        + (vt ? ` <span class="note">${esc(vt)}</span>` : '') + '</td>'
         + `<td>${r >= 0 ? ROLE[r] : 'earlier'}</td>`
         + cols.map(([, f], k) => {
           const y = f(v);
@@ -258,9 +361,10 @@
 
   function who(d, col) {
     $('xc-who').innerHTML = d.x.map((n) => {
-      const r = d.roles.indexOf(n);
+      const r = d.roles.indexOf(n), vt = verText(d, n, false);
       return `<div><span class="dot" style="background:${col[n]}"></span><b>${esc(n)}</b> `
-        + `<span class="r">${r >= 0 ? ROLE[r] : 'earlier in this range'}</span><div class="d">${esc(ABOUT[n] || ABOUT[n.replace(/(-\d+)?\.\d+$/, '')] || '')}</div></div>`;
+        + (vt ? `<span class="note">${esc(vt)}</span> ` : '')
+        + `<span class="r">${r >= 0 ? ROLE[r] : 'earlier in this range'}</span><div class="d">${esc(ABOUT[n] || '')}</div></div>`;
     }).join('') || '<div class="d">No extractor judged in this range yet.</div>';
   }
 
@@ -374,7 +478,7 @@
       }
       const d = await r.json();
       if (d.mode !== st.mode && !d.modes.includes(st.mode)) st.mode = d.mode;
-      st.data = d;
+      st.data = byFamily(d);
       draw();
     } catch (e) {
       say('The spotter does not answer.');

@@ -73,6 +73,21 @@ recall = of the stations any extractor confirmed). The page
 held and bust in time, totals and bands; CW / RTTY while the RTTY shadow
 runs too. The rows are kept 90 days in `<state>/extcmp.tsv`.
 
+**An extractor across its versions** (2026-12-15, Dan: the extractor in use
+switched to v2 with strict and gated as shadows "is still the same
+extractors compared, only in another order"): the rows carry the preset's
+tag (`skim_callev_preset_tag`: strict → strict-0.1, v2 → v2.1 since
+2026-12-14) and the server keeps the tags apart; the page draws one line an
+extractor across its versions (`byFamily` in `web/extractors.js`, the name
+without `-0.1` / `.1`), its colour its own whatever its role (a role swapped
+keeps it), a dashed mark at the hour its version changed, the versions in
+Who is who, the totals and the hour's tip. The upgrade's hour holds both
+versions: their episodes add, the stations confirmed are the band-hour's
+(the same for both) — counted once in the charts and totals, twice in the
+table by band (one hour of the range). The role never mattered: the rows
+are by name, and every extractor is judged alike (the station's own RBN
+spots are left out, a shadow sends none).
+
 **Across a restart** (2026-12-14, Dan): an hour is judged 1 h 50 min after
 it begins (the hour, 20 min for its last episodes, 30 min for their RBN), and
 until then everything is in memory — before this, every restart in that
