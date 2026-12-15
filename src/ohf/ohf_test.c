@@ -315,6 +315,143 @@ static void vectors(const char *dir) {
   g_strfreev(lines); g_free(txt); g_free(path);
 }
 
+/* ── 2b. upstream's own RX fixtures (v0.5: native/test_vectors/rx_fixtures,
+ * Python's transmitter → its receiver; golden_parity.rs's checks and
+ * tolerances, golden_l1_l2_v2.json's rx_fixtures) ───────────────────── */
+static OhfCx read_cf32(OhfArena *a, const char *dir, const char *name) {
+  char *p = g_build_filename(dir, "rx", name, NULL);
+  gchar *raw = NULL;
+  gsize len = 0;
+  OhfCx x = { NULL, NULL, 0 };
+  if (g_file_get_contents(p, &raw, &len, NULL) && len % 8 == 0) {
+    x = ohf_cx(a, (int)(len / 8));
+    for (int i = 0; i < x.n; i++) {
+      float f[2];
+      memcpy(f, raw + 8 * (size_t)i, 8);
+      x.re[i] = f[0]; x.im[i] = f[1];
+    }
+  }
+  g_free(raw);
+  g_free(p);
+  return x;
+}
+static bool rx_cf32(OhfHarqRx *h, const char *dir, const char *name, int mode, double now, OhfDecodeResult *r) {
+  OhfArena *a = ohf_arena_new();
+  OhfCx x = read_cf32(a, dir, name);
+  memset(r, 0, sizeof *r);
+  if (!x.n) { check(name, false, "no %s", name); ohf_arena_free(a); return false; }
+  OhfDecodeOpts o = { mode, OHF_CARRIER_HZ, 250, 0, now };
+  ohf_harqrx_decode(h, x, &o, r);
+  ohf_arena_free(a);
+  return true;
+}
+static bool pay_is(const OhfDecodeResult *r, const char *hx) {
+  char *h = r->payloadOk ? hex(r->payload, r->payload_n) : g_strdup("");
+  bool ok = !strcmp(h, hx);
+  g_free(h);
+  return ok;
+}
+static void upstream_rx(const char *dir) {
+  static const char *CQ = "4351204351204445204e543753204f50454e2d48462d32383030204c3120563220474f4c44454e20564543544f52203733";
+  OhfDecodeResult r;
+  OhfHarqRx *h = ohf_harqrx_new(3);
+  if (rx_cf32(h, dir, "g4_hostile.cf32", 1, 0, &r))      /* CFO +87.5 Hz, SRO +55 ppm, 2 paths, 18 dB */
+    check("rx g4_hostile", r.payloadOk && r.header.gearIdx == ohf_gear_index("G4") && !strcmp(r.header.callsign, "NT7S-7") &&
+          r.header.seqNum == 1234 && pay_is(&r, CQ) && fabs(r.totalCfoHz - 87.51709873599174) < 0.25 &&
+          fabs(r.sroPpm - 58.040857842378756) < 1.0 && fabs(r.snrDb - 14.556037443238036) < 0.5,
+          "pay %d cfo %.3f sro %.2f snr %.2f", r.payloadOk, r.totalCfoHz, r.sroPpm, r.snrDb);
+  free(r.payload);
+  ohf_harqrx_free(h);
+  h = ohf_harqrx_new(3);
+  if (rx_cf32(h, dir, "g7_hum120.cf32", 1, 0, &r))       /* 128-APSK with 120 Hz PSU hum */
+    check("rx g7_hum120", r.payloadOk && pay_is(&r, CQ) && fabs(r.humHz - 60.0) < 0.1 && fabs(r.humGainDb - 4.974921410572021) < 0.5,
+          "pay %d hum %.3f Hz %.2f dB", r.payloadOk, r.humHz, r.humGainDb);
+  free(r.payload);
+  ohf_harqrx_free(h);
+  h = ohf_harqrx_new(3);
+  if (rx_cf32(h, dir, "beacon_wide.cf32", 1, 0, &r))
+    check("rx beacon_wide", r.payloadOk && r.header.isBeacon && !strcmp(r.header.callsign, "VP2E/W1AB/P") &&
+          !strcmp(r.header.grid, "FK88") && r.header.pwrDbm == 37 && r.header.caps == 5 && r.header.beaconSeq == 7,
+          "hdr %d %s %s", r.headerOk, r.header.callsign, r.header.grid);
+  free(r.payload);
+  ohf_harqrx_free(h);
+  h = ohf_harqrx_new(3);                                  /* RV0 fails at 8 dB, RV0 + RV1 repairs */
+  if (rx_cf32(h, dir, "g4_harq_rv0.cf32", 1, 0, &r)) {
+    check("rx g4_harq rv0 alone fails", r.detected && r.headerOk && !r.payloadOk && r.nextRvNeeded == 1,
+          "hdr %d pay %d next %d", r.headerOk, r.payloadOk, r.nextRvNeeded);
+    free(r.payload);
+    if (rx_cf32(h, dir, "g4_harq_rv1.cf32", 1, 1, &r))
+      check("rx g4_harq rv0+rv1", r.payloadOk && r.harqCombined &&
+            pay_is(&r, "545950452d49492049522d4841525120474f4c44454e205245504149522054455354204e543753203733"),
+            "pay %d comb %d", r.payloadOk, r.harqCombined);
+    free(r.payload);
+  }
+  ohf_harqrx_free(h);
+  h = ohf_harqrx_new(3);
+  if (rx_cf32(h, dir, "n3_narrow.cf32", 0, 0, &r))       /* N3, 400 Bd 16-APSK, found by Auto */
+    check("rx n3_narrow", r.payloadOk && r.header.gearIdx == ohf_gear_index("N3") && r.header.narrow &&
+          !strcmp(r.header.callsign, "NT7S-2") && r.header.seqNum == 321 && pay_is(&r, "504f5441204445204e54375320434e3835") &&
+          fabs(r.totalCfoHz - 22.497766305900324) < 0.25 && fabs(r.snrDb - 16.95470040604142) < 0.5,
+          "pay %d cfo %.3f snr %.2f", r.payloadOk, r.totalCfoHz, r.snrDb);
+  free(r.payload);
+  ohf_harqrx_free(h);
+  h = ohf_harqrx_new(3);                                  /* header Chase combining at −5 dB */
+  if (rx_cf32(h, dir, "chase_hdr_1.cf32", 1, 1, &r))
+    check("rx chase retry 1 alone fails", r.detected && !r.headerOk, "hdr %d", r.headerOk);
+  ohf_harqrx_free(h);
+  h = ohf_harqrx_new(3);
+  if (rx_cf32(h, dir, "chase_hdr_0.cf32", 1, 0, &r)) {
+    check("rx chase retry 0 alone fails", r.detected && !r.headerOk, "hdr %d", r.headerOk);
+    if (rx_cf32(h, dir, "chase_hdr_1.cf32", 1, 1, &r))
+      check("rx chase 0+1 combined", r.headerOk && r.header.isBeacon && !strcmp(r.header.callsign, "NT7S") &&
+            !strcmp(r.header.grid, "CN85kc") && r.header.pwrDbm == 40 && r.header.caps == 66 && r.header.beaconSeq == 88,
+            "hdr %d %s %s", r.headerOk, r.header.callsign, r.header.grid);
+  }
+  ohf_harqrx_free(h);
+}
+
+/* ── 2c. v0.5's receiver: a header that does not add up, a CW carrier ──── */
+static void v05_receiver(void) {
+  static const char *msg = "OHF v0.5: CQ CQ DE OK1HRA OK1HRA JO60 K";
+  /* a CRC-valid header claiming 400 bytes over a 40-byte burst's blocks:
+   * refused as a header, never read past the LLRs (an ASan build would say) */
+  {
+    OhfTxBurst tx;
+    bool made = ohf_tx_burst_claim((const uint8_t *)msg, strlen(msg), "G4", "OK1HRA", 77, 0, 400, &tx);
+    OhfHarqRx *h = ohf_harqrx_new(3);
+    OhfDecodeResult r = { 0 };
+    if (made) {
+      int n; double *audio = to_audio(&tx, 16000, 25, 0, 0.3, &n);
+      decode_audio(h, audio, n, 16000, 1, &r);
+      g_free(audio);
+    }
+    check("inconsistent header refused", made && r.detected && !r.headerOk && !r.payloadOk, "det %d hdr %d pay %d",
+          r.detected, r.headerOk, r.payloadOk);
+    free(r.payload);
+    ohf_harqrx_free(h);
+    ohf_tx_free(&tx);
+  }
+  /* a steady carrier 400 Hz off the burst's (a CW station in the passband):
+   * the notcher takes it out, the payload decodes */
+  {
+    const double cwDb = g_getenv("OHF_CW_DB") ? atof(g_getenv("OHF_CW_DB")) : 6.0;   /* over the burst's power */
+    OhfTxBurst tx;
+    ohf_tx_burst((const uint8_t *)msg, strlen(msg), "G4", "OK1HRA", 78, 0, &tx);
+    int n; double *audio = to_audio(&tx, 16000, 22, 0, 0.3, &n);
+    double w = 2 * M_PI * (OHF_CARRIER_HZ + 400) / 16000, amp = sqrt(2 * 0.5 * pow(10, cwDb / 10));
+    for (int i = 0; i < n; i++) audio[i] += amp * cos(w * i + 0.3);
+    OhfHarqRx *h = ohf_harqrx_new(3);
+    OhfDecodeResult r;
+    decode_audio(h, audio, n, 16000, 1, &r);
+    check("cw carrier notched", r.payloadOk && r.notches >= 1 && r.payload_n == strlen(msg) && !memcmp(r.payload, msg, r.payload_n),
+          "hdr %d pay %d notches %d snr %.1f", r.headerOk, r.payloadOk, r.notches, r.snrDb);
+    free(r.payload);
+    ohf_harqrx_free(h);
+    g_free(audio);
+    ohf_tx_free(&tx);
+  }
+}
+
 /* ── 3. the streaming Receiver at 12 kHz ────────────────────────────────── */
 typedef struct { const char *gear; double carrier, snr, cfo; bool beacon; } StreamCase;
 static const StreamCase SCASES[] = {
@@ -450,7 +587,7 @@ int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: %s TESTDIR [--emit OUTDIR] | --bench SECONDS\n", argv[0]); return 2; }
   const char *emit = (argc >= 4 && !strcmp(argv[2], "--emit")) ? argv[3] : NULL;
   double t0 = g_get_monotonic_time();
-  if (!g_getenv("OHF_ONLY_STREAM")) vectors(argv[1]);
+  if (!g_getenv("OHF_ONLY_STREAM")) { vectors(argv[1]); upstream_rx(argv[1]); v05_receiver(); }
   stream12k(emit);
   printf("%d/%d checks passed (%.1f s)\n", pass, pass + fail, (g_get_monotonic_time() - t0) / 1e6);
   return fail ? 1 : 0;

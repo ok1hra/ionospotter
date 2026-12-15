@@ -9,8 +9,43 @@
 #include <math.h>
 #include <string.h>
 
+/* Every calling frequency of open-hf-2800's band plan profiles — a spotter
+ * hears every region's stations, not one licence's. n (TRUE) where every
+ * profile naming the dial calls it narrow (the four 500 Hz slots); a dial
+ * any profile calls wide is decoded whole. 4 m and up left out. Made by
+ * tools/ohf-dials.py from open-hf-2800 915d574 (v0.5.2-beta.3),
+ * profiles/: iaru-r1, iaru-r2, iaru-r3, unrestricted 2026-12-13,
+ * uk-rsgb, us-fcc 2026-12-14. */
 const SkimOhfDial SKIM_OHF_DIALS[] = {
-  { "40m", 7088000, FALSE }, { "30m", 10133000, TRUE }, { "20m", 14115000, FALSE }, { "10m", 28110000, FALSE },
+  { "160m", 1840000, FALSE },    /* iaru-r1, uk-rsgb */
+  { "160m", 1842000, FALSE },    /* iaru-r2, iaru-r3, unrestricted, us-fcc */
+  { "80m", 3581000, FALSE },     /* every profile */
+  { "80m", 3605000, FALSE },     /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
+  { "60m", 5330500, FALSE },     /* us-fcc (channel 1) */
+  { "60m", 5346500, FALSE },     /* us-fcc (channel 2) */
+  { "60m", 5354000, TRUE },      /* iaru-r1, uk-rsgb */
+  { "60m", 5357000, FALSE },     /* iaru-r1, iaru-r2, iaru-r3, unrestricted, us-fcc */
+  { "60m", 5367000, FALSE },     /* uk-rsgb */
+  { "60m", 5371500, FALSE },     /* us-fcc (channel 4) */
+  { "60m", 5403500, FALSE },     /* uk-rsgb, us-fcc (channel 5) */
+  { "40m", 7044000, TRUE },      /* iaru-r1, iaru-r3, uk-rsgb */
+  { "40m", 7055000, FALSE },     /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
+  { "40m", 7088000, FALSE },     /* iaru-r2, unrestricted, us-fcc */
+  { "30m", 10133000, TRUE },     /* every profile */
+  { "20m", 14095000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
+  { "20m", 14105000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
+  { "20m", 14115000, FALSE },    /* iaru-r2, unrestricted, us-fcc */
+  { "17m", 18105000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
+  { "17m", 18106000, FALSE },    /* iaru-r2, unrestricted, us-fcc */
+  { "17m", 18112000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
+  { "15m", 21095000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
+  { "15m", 21115000, FALSE },    /* every profile */
+  { "12m", 24925000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
+  { "12m", 24926000, FALSE },    /* iaru-r2, unrestricted, us-fcc */
+  { "12m", 24932000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
+  { "10m", 28110000, FALSE },    /* every profile */
+  { "10m", 28310000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
+  { "6m", 50320000, FALSE },     /* every profile */
   { NULL, 0, FALSE },
 };
 
@@ -71,7 +106,10 @@ guint skim_ohf_parse_dials(const char *text, SkimOhfDial *out, char (*bands)[8],
 char *skim_ohf_default_dials(void) {
   GString *s = g_string_new(NULL);
   for (const SkimOhfDial *d = SKIM_OHF_DIALS; d->band; d++) {
-    g_string_append_printf(s, "%s%.3f%s", s->len ? " " : "", d->dial_hz / 1e6, d->narrow ? "n" : "");
+    char mhz[24];
+    g_snprintf(mhz, sizeof mhz, "%.4f", d->dial_hz / 1e6);      /* 5.3305: 60 m's channels lie on 500 Hz */
+    for (gsize l = strlen(mhz); l > 0 && mhz[l - 1] == '0' && strchr(mhz, '.') + 4 < mhz + l; l--) { mhz[l - 1] = 0; }
+    g_string_append_printf(s, "%s%s%s", s->len ? " " : "", mhz, d->narrow ? "n" : "");
   }
   return g_string_free(s, FALSE);
 }

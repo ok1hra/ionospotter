@@ -867,9 +867,10 @@
           <fieldset>
             <legend>OHF</legend>
             <div class="dig-now" id="ohf-note"></div>
-            <label>Frequencies <input name="ohf.dials" placeholder="7.088 10.133n 14.115 28.110" spellcheck="false" size="30">
+            <label>Frequencies <input name="ohf.dials" placeholder="the band plans' calling frequencies" spellcheck="false" size="30">
               <small>the dials (USB), in MHz, kHz or Hz, spaces or commas; an n after one = narrow bursts only (500 Hz slots);
-                empty = open-hf-2800's trial frequencies: 7.088, 10.133 (narrow), 14.115, 28.110 MHz</small></label>
+                empty = every calling frequency of open-hf-2800's band plans (US, UK, IARU regions 1–3), 160 to 6 m —
+                29 dials, each one decoded only where a band's receiver takes it</small></label>
             <label class="adv check"><input type="checkbox" name="ohf.narrow" data-default="true"> Narrow slots too
               <small>(the four 500 Hz slots — 600, 1150, 1700, 2250 Hz — searched beside the 2.8 kHz channel; off = wide bursts only, except on a narrow dial)</small></label>
             <label class="check"><input type="checkbox" name="ohf.save" data-default="true"> Keep what was sent on the disk</label>

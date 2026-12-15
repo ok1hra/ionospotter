@@ -3382,7 +3382,10 @@ function ohfShow(bands) {
   let run = '';
   if (o && o.on) {
     const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(0)} kB` : `${n} B`);
-    run = ` · running: ${o.dials.length ? o.dials.map((d) => `${esc(d.band)}${d.narrow ? ' narrow' : ''}`).join(', ') : 'no frequency'}` +
+    // several dials a band since the band plans' list (60 m holds up to 7): a band once, ×N
+    const per = [];
+    for (const d of o.dials) { const x = per.find((p) => p[0] === d.band); if (x) x[1]++; else per.push([d.band, 1]); }
+    run = ` · running: ${o.dials.length ? per.map(([bd, n]) => `${esc(bd)}${n > 1 ? ` ×${n}` : ''}`).join(', ') : 'no frequency'}` +
       (o.decoder ? '' : ' — <b class="bad">no decoder (ionospotter-ohfd) found</b>') +
       ` · ${sinceStart(status)}: ${fmt(o.bursts)} bursts, ${fmt(o.headers)} headers read, ${fmt(o.payloads)} payloads, ` +
       `${fmt(o.files)} files, ${fmt(o.spots)} spots` +
@@ -3435,8 +3438,14 @@ if ($('#os-close')) $('#os-close').addEventListener('click', () => $('#ohf-saved
 // JTTY: WSJT-X 3.3's dials (models/FrequencyList.cpp; src/headless/jtty.c)
 const JTTY_DIALS = [['160m', 1839000], ['80m', 3572000], ['40m', 7078000], ['30m', 10140000], ['20m', 14090000],
   ['17m', 18104000], ['15m', 21090000], ['12m', 24920000], ['10m', 28090000], ['6m', 50160000]];
-// OHF: open-hf-2800's trial dials (USB-D; 30 m narrow only — src/headless/ohf_dials.c)
-const OHF_DIALS = [['40m', 7088000], ['30m', 10133000, true], ['20m', 14115000], ['10m', 28110000]];
+// OHF: the calling frequencies of open-hf-2800's band plan profiles, every region's
+// (USB-D; true = the 500 Hz slots only — src/headless/ohf_dials.c, tools/ohf-dials.py)
+const OHF_DIALS = [['160m', 1840000], ['160m', 1842000], ['80m', 3581000], ['80m', 3605000],
+  ['60m', 5330500], ['60m', 5346500], ['60m', 5354000, true], ['60m', 5357000], ['60m', 5367000], ['60m', 5371500],
+  ['60m', 5403500], ['40m', 7044000, true], ['40m', 7055000], ['40m', 7088000], ['30m', 10133000, true],
+  ['20m', 14095000, true], ['20m', 14105000], ['20m', 14115000], ['17m', 18105000, true], ['17m', 18106000],
+  ['17m', 18112000], ['15m', 21095000, true], ['15m', 21115000], ['12m', 24925000, true], ['12m', 24926000],
+  ['12m', 24932000], ['10m', 28110000], ['10m', 28310000], ['6m', 50320000]];
 const JS8_DIALS = [['160m', 1842000], ['80m', 3578000], ['40m', 7078000], ['30m', 10130000],
   ['20m', 14078000], ['17m', 18104000], ['15m', 21078000], ['12m', 24922000], ['10m', 28078000],
   ['6m', 50318000]];
@@ -3677,7 +3686,7 @@ function sunText() {
   return `the sun at ${loc} today: rises ${hhmm(sun.rise_min)}, sets ${hhmm(sun.set_min)} UTC`;
 }
 const rowByName = (name) => [...document.querySelectorAll('#band-rows tr')].find((tr) => rowName(tr) === name);
-// OHF's dials as Settings → Decoders → OHF has them (blank: the trial list);
+// OHF's dials as Settings → Decoders → OHF has them (blank: the band plans' list);
 // the same reading as ohf_dials.c: MHz under 1000, kHz under 10^6, else Hz, an n after = narrow
 function ohfDialsEdited() {
   const t = (($('[name="ohf.dials"]') || {}).value || '').trim();

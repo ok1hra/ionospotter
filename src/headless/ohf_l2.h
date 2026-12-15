@@ -2,10 +2,13 @@
  *
  * A C port of the receive side of open-hf-2800's frames.py / callsign.py /
  * cbor_codec.py / file_transfer.py (Jason Milldrum NT7S, MIT; upstream
- * commit 5ae4fb7) as WIFILT's data/ohf-l2.js and ohf-files.js have it: the
- * 8-byte base-38 addresses, DGRAM / DATA / DATA_BURST (every subframe whose
- * own CRC-32 passed) and the control frames, the payload's zlib, the file
- * stream's header ([u32 meta_len][CBOR {name,size,sha256}][bytes]).
+ * commit 5ae4fb7, v0.5.2-beta.3's additions) as WIFILT's data/ohf-l2.js and
+ * ohf-files.js have it: the 8-byte base-38 addresses, DGRAM / DATA /
+ * DATA_BURST (every subframe whose own CRC-32 passed) and the control frames
+ * (v0.5's QSY_REQ / QSY_ACK too), the payload's zlib (16 KiB at most a
+ * subframe, as upstream), the file stream's header ([u32 meta_len][CBOR
+ * {name,size,sha256}][bytes]); of v0.5's Rust-only streams the #TALKGROUP
+ * relay's envelope (who wrote it) and a bulletin's header (its title, size).
  *
  * The monitor (OhfMon) hears every station, not only one link's peer: it
  * keeps a stream a (src, dst, session, stream id) and puts the chunks back
@@ -30,12 +33,18 @@ G_BEGIN_DECLS
 enum {
   OHF_FT_CONNECT = 1, OHF_FT_CONN_ACK = 2, OHF_FT_DATA = 3, OHF_FT_SACK = 4, OHF_FT_STREAM_RESUME = 5,
   OHF_FT_DGRAM = 6, OHF_FT_ID_FRAME = 7, OHF_FT_DISCONNECT = 8, OHF_FT_CONN_BUSY = 9, OHF_FT_DATA_BURST = 10,
+  OHF_FT_QSY_REQ = 11, OHF_FT_QSY_ACK = 12,       /* v0.5, Rust ohf-modemd: a coordinated CAT QSY */
 };
 enum {
   OHF_ST_RAW_CQ = 0, OHF_ST_CHAT = 1, OHF_ST_FILE = 2, OHF_ST_BBS = 3, OHF_ST_IMAGE = 4, OHF_ST_WINLINK = 5,
   OHF_ST_VOICE = 6, OHF_ST_TELEMETRY = 7, OHF_ST_IP_GATEWAY = 8, OHF_ST_DTN = 9, OHF_ST_QSO = 10,
-  OHF_ST_APRS = 11, OHF_ST_KISS = 12, OHF_ST_EXTENDED = 255,
+  OHF_ST_APRS = 11, OHF_ST_KISS = 12,
+  OHF_ST_BULLETIN = 13, OHF_ST_RELAY = 14,        /* v0.5, Rust ohf-modemd: multicast bulletins, 1-hop relay */
+  OHF_ST_EXTENDED = 255,
 };
+/* upstream's MAX_DECOMPRESSED_PAYLOAD_BYTES: a subframe's payload unpacked, at
+ * most (the largest legal G7 subframe is 1080 B; this stops decompression bombs) */
+#define OHF_L2_MAX_DECOMP  16384
 #define OHF_FLAG_COMP_MASK 0x03
 #define OHF_FLAG_FIN       0x04
 #define OHF_FLAG_EOT_ID    0x08
@@ -88,6 +97,14 @@ gboolean ohf_l2_file_header(const guint8 *buf, gsize n, char *name, gsize name_s
 /* A CBOR map's text or integer value by its text key (FALSE: none / not a map). */
 gboolean ohf_cbor_map_get(const guint8 *buf, gsize n, const char *key, char *text, gsize text_size,
                           gint64 *num);
+/* A CBOR map's byte string by its text key, pointing into buf. */
+gboolean ohf_cbor_map_bytes(const guint8 *buf, gsize n, const char *key, const guint8 **p, gsize *len);
+
+/* What a station sent on a DGRAM, as text for the page: its bytes, but a
+ * relay's envelope (stream RELAY) "from ORIG: <its text>" and a bulletin's
+ * header "BULLETIN <title> — <size> B in <n> blocks, by ORIG"; NULL = nothing
+ * to show (a bulletin's block or fill request, a broken envelope). */
+GBytes *ohf_l2_dgram_text(int stream_id, GBytes *payload);
 
 /* ---- the monitor --------------------------------------------------------------- */
 

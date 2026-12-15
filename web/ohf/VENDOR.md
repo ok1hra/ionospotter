@@ -20,17 +20,30 @@ the same stream. STATION in the palette is the station's own
 | ohf-files.js | `OhfFiles`: the file stream's header (kept for completeness; the station puts the files together) |
 
 - Upstream of the port: https://github.com/ok1hra/wifilt, `data/` (© 2026 RemoteQTH.com)
-- Pinned commit: dee586d6748d8afb1ea3b2fbb65010c160ce30ff (2026-12-11) — its
-  OHF port follows open-hf-2800 commit 5ae4fb74898c8bf1ef182fb4c71feef60c900533,
-  the same pin as `src/ohf/` (`OHF_UPSTREAM_COMMIT`)
+- Pinned commit: 1b34d67 (2026-12-15, "OHF: open-hf-2800 v0.5.2-beta.3;
+  calling frequencies in the dial menu") — its OHF port follows open-hf-2800
+  v0.5.2-beta.3, commit 915d5743621726341113b814d5b69e89ad726d41, the same
+  pin as `src/ohf/` (`OHF_UPSTREAM_COMMIT`). Before it: dee586d (2026-12-11,
+  upstream 5ae4fb7). What 1b34d67 changed in the files here: the receiver's
+  fixes of upstream v0.5 (a burst header whose block count does not add up
+  is refused, a CW carrier in the 2.8 kHz channel notched, the coherence
+  over the active taps debiased, each HARQ candidate tried on its own copy)
+  in ohf-core.js / ohf-demod.js; QSY_REQ / QSY_ACK, the BULLETIN and RELAY
+  streams and the 16 KiB cap a subframe in ohf-l2.js / ohf-zlib.js.
+  ohf-phy.js, ohf-modem.js, ohf-rx.js, ohf-files.js are unchanged.
+  Its new `data/ohf-bandplan.js` (the band plan profiles, for a transmitting
+  station's dial menu and bandplan warning) is not copied: IonoSpotter only
+  listens, and its dials — every profile's calling frequencies — are
+  `src/headless/ohf_dials.c` and `OHF_DIALS` in `web/app.js`, made by
+  `tools/ohf-dials.py` from the same upstream profiles.
 - sha256:
-  ohf-core.js `9ab9c368b4555c70b4c991e1d8dd1891ce363c949d2a09ac35e756c0f0c25c89`,
+  ohf-core.js `8ca9b33d1708cd0798519238e5c6f6081215b4ee72d5719cbc3159d224baea39`,
   ohf-phy.js `d78c100156474c323746a73cc65dc5742b98755b0756e1d5ffeb7fc9a4c08558`,
-  ohf-demod.js `33ad5e7f9e6c4fa855256275109e9c1922d9957634adebf3271009fdd6a0098f`,
+  ohf-demod.js `68ea506add7c879139cfb684b7d09d893dbd9651f041e57da39852bc514b3ddd`,
   ohf-modem.js `d9060fc7f06eda055535abaed50701bb7df4e674795a0cf7c468d4377149dc18`,
   ohf-rx.js `7c9bf8ec573a9a8fc58fab0dde113297d5bf556d66ba68803b433db8c2c1fa08`,
-  ohf-l2.js `1e9e29cbf6a84d782f41a9af6729d640480e6d54d41525b17a346bf45ea6b08d`,
-  ohf-zlib.js `c18d6027352d087c7bbdb2c5611384ef93b24d2687c1060edb1c8136f8988fa2`,
+  ohf-l2.js `01367c5958e3441cddea6065207dbacdf7ce5be419e5f49d4c57211961d6b8e8`,
+  ohf-zlib.js `d85ad1d250649620db8f0d19dfc7b3101d24e695d3499cef731df199f261cd9f`,
   ohf-files.js `a8864f3f09197c779159bf01f231c9e184feb5617b70b5f4a58446575a4905d0`
 - License: WIFILT's port GPL-3.0-or-later (as this project); open-hf-2800
   itself (Jason Milldrum NT7S) MIT — `LICENSE-open-hf-2800` here.

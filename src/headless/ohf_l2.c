@@ -12,7 +12,7 @@
 #endif
 
 static const char *const FT_NAME[] = { NULL, "CONNECT", "CONN_ACK", "DATA", "SACK", "STREAM_RESUME", "DGRAM",
-                                       "ID_FRAME", "DISCONNECT", "CONN_BUSY", "DATA_BURST" };
+                                       "ID_FRAME", "DISCONNECT", "CONN_BUSY", "DATA_BURST", "QSY_REQ", "QSY_ACK" };
 
 const char *ohf_l2_frame_name(int ftype) {
   return ftype > 0 && ftype < (int)G_N_ELEMENTS(FT_NAME) ? FT_NAME[ftype] : NULL;
@@ -20,7 +20,7 @@ const char *ohf_l2_frame_name(int ftype) {
 
 const char *ohf_l2_stream_name(int stream) {
   static const char *const N[] = { "RAW_CQ", "CHAT", "FILE", "BBS", "IMAGE", "WINLINK", "VOICE", "TELEMETRY",
-                                   "IP_GATEWAY", "DTN", "QSO", "APRS", "KISS" };
+                                   "IP_GATEWAY", "DTN", "QSO", "APRS", "KISS", "BULLETIN", "RELAY" };
   static char other[8][8];
   static guint k;
   if (stream >= 0 && stream < (int)G_N_ELEMENTS(N)) { return N[stream]; }
@@ -297,6 +297,84 @@ gboolean ohf_cbor_map_get(const guint8 *buf, gsize n, const char *key, char *tex
   return FALSE;
 }
 
+gboolean ohf_cbor_map_bytes(const guint8 *buf, gsize n, const char *key, const guint8 **p, gsize *len) {
+  Cbor c = { buf, n, 0 };
+  if (!n || (buf[0] >> 5) != 5) { return FALSE; }
+  c.pos = 1;
+  guint64 cnt = 0;
+  if (!cb_arg(&c, buf[0] & 31, &cnt)) { return FALSE; }
+  const gsize kl = strlen(key);
+  for (guint64 i = 0; i < cnt; i++) {
+    if (c.pos >= c.n) { return FALSE; }
+    gboolean match = FALSE;
+    if ((c.b[c.pos] >> 5) == 3) {
+      Cbor k = c;
+      guint64 len = 0;
+      k.pos++;
+      if (!cb_arg(&k, c.b[c.pos] & 31, &len) || len > k.n - k.pos) { return FALSE; }
+      match = len == kl && memcmp(k.b + k.pos, key, kl) == 0;
+      k.pos += (gsize)len;
+      c = k;
+    } else if (!cb_skip(&c, 0)) {
+      return FALSE;
+    }
+    if (match && c.pos < c.n && (c.b[c.pos] >> 5) == 2) {
+      Cbor v = c;
+      guint64 x = 0;
+      v.pos++;
+      if (!cb_arg(&v, c.b[c.pos] & 31, &x) || x > v.n - v.pos) { return FALSE; }
+      *p = v.b + v.pos;
+      *len = (gsize)x;
+      return TRUE;
+    }
+    if (!cb_skip(&c, 0)) { return FALSE; }
+  }
+  return FALSE;
+}
+
+/* mac.rs RelayEnvelope {v 1, orig, seq, hop 1, sid, data}; bulletin.rs's ops
+ * {op "hdr"|"blk"|"req", bid, orig, title, size, nblk, …} */
+GBytes *ohf_l2_dgram_text(int stream_id, GBytes *payload) {
+  gsize n = 0;
+  const guint8 *b = g_bytes_get_data(payload, &n);
+  if (stream_id == OHF_ST_RELAY) {
+    char orig[24] = "";
+    gint64 v = 0;
+    const guint8 *d = NULL;
+    gsize dn = 0;
+    GBytes *out = NULL;
+    if (ohf_cbor_map_get(b, n, "v", NULL, 0, &v) && v == 1 && ohf_cbor_map_get(b, n, "orig", orig, sizeof orig, NULL) &&
+        orig[0] && ohf_cbor_map_bytes(b, n, "data", &d, &dn)) {
+      GString *t = g_string_new(NULL);
+      g_string_append_printf(t, "from %s: ", orig);
+      g_string_append_len(t, (const char *)d, (gssize)dn);
+      out = g_string_free_to_bytes(t);
+    }
+    g_bytes_unref(payload);
+    return out;
+  }
+  if (stream_id == OHF_ST_BULLETIN) {
+    char op[8] = "", title[80] = "", orig[24] = "";
+    gint64 size = -1, nblk = -1;
+    GBytes *out = NULL;
+    if (ohf_cbor_map_get(b, n, "op", op, sizeof op, NULL) && !strcmp(op, "hdr")) {
+      ohf_cbor_map_get(b, n, "title", title, sizeof title, NULL);
+      ohf_cbor_map_get(b, n, "orig", orig, sizeof orig, NULL);
+      ohf_cbor_map_get(b, n, "size", NULL, 0, &size);
+      ohf_cbor_map_get(b, n, "nblk", NULL, 0, &nblk);
+      GString *t = g_string_new("BULLETIN");
+      if (title[0]) { g_string_append_printf(t, " %s", title); }
+      if (size >= 0) { g_string_append_printf(t, " — %" G_GINT64_FORMAT " B", size); }
+      if (nblk > 0) { g_string_append_printf(t, " in %" G_GINT64_FORMAT " blocks", nblk); }
+      if (orig[0]) { g_string_append_printf(t, ", by %s", orig); }
+      out = g_string_free_to_bytes(t);
+    }
+    g_bytes_unref(payload);
+    return out;
+  }
+  return payload;
+}
+
 gboolean ohf_l2_file_header(const guint8 *buf, gsize n, char *name, gsize name_size, guint64 *size, char *sha256,
                             gsize sha_size, gsize *head_bytes) {
   if (n < 4) { return FALSE; }
@@ -419,7 +497,7 @@ static void stream_chunk(OhfMon *m, const OhfFrame *f, int stream_id, int flags,
   char src[16], dst[16];
   ohf_l2_addr_format(&f->src, src, sizeof src);
   ohf_l2_addr_format(&f->dst, dst, sizeof dst);
-  GBytes *data = ohf_l2_decompress(p, n, flags & OHF_FLAG_COMP_MASK, OHF_MON_MAX_FILE);
+  GBytes *data = ohf_l2_decompress(p, n, flags & OHF_FLAG_COMP_MASK, OHF_L2_MAX_DECOMP);
   if (!data) { return; }
   char key[64];
   g_snprintf(key, sizeof key, "%s %s %04x %d", src, dst, f->session, stream_id);
@@ -537,7 +615,8 @@ void ohf_mon_feed(OhfMon *m, const char *sender, const guint8 *payload, gsize n,
   ev.len = app;
   m->cb(&ev, m->user);
   if (f.ftype == OHF_FT_DGRAM && !dup) {
-    GBytes *b = ohf_l2_decompress(f.payload, f.len, f.flags & OHF_FLAG_COMP_MASK, 1u << 20);
+    GBytes *b = ohf_l2_decompress(f.payload, f.len, f.flags & OHF_FLAG_COMP_MASK, OHF_L2_MAX_DECOMP);
+    if (b) { b = ohf_l2_dgram_text(f.stream_id, b); }
     if (b) {
       OhfEvent te = { .kind = OHF_EV_TEXT, .ftype = OHF_FT_DGRAM, .stream_id = f.stream_id };
       g_strlcpy(te.src, ev.src, sizeof te.src);

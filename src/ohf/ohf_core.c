@@ -494,6 +494,16 @@ void ohf_harq_entry_add(OhfHarqEntry *e, int rv, const double *llrs) {
   if (!*slot) { *slot = xcalloc(n, sizeof(double)); memcpy(*slot, llrs, sizeof(double) * n); }
   else for (size_t j = 0; j < n; j++) (*slot)[j] += llrs[j];
 }
+/* a copy to combine a candidate stream into without touching this entry (copy.deepcopy upstream) */
+OhfHarqEntry *ohf_harq_entry_clone(const OhfHarqEntry *e) {
+  OhfHarqEntry *c = xcalloc(1, sizeof(OhfHarqEntry));
+  *c = *e;
+  const size_t n0 = (size_t)e->nCw * OHF_N_CW, n1 = (size_t)e->nCw * OHF_IR_EXT_BITS;
+  c->l0 = e->l0 ? memcpy(xcalloc(n0, sizeof(double)), e->l0, sizeof(double) * n0) : NULL;
+  c->l1 = e->l1 ? memcpy(xcalloc(n1, sizeof(double)), e->l1, sizeof(double) * n1) : NULL;
+  c->l2 = e->l2 ? memcpy(xcalloc(n1, sizeof(double)), e->l2, sizeof(double) * n1) : NULL;
+  return c;
+}
 int ohf_harq_entry_next_rv(const OhfHarqEntry *e) {
   if (!e->l0) return 0;
   if (!e->l1) return 1;
