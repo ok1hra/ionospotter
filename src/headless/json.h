@@ -10,6 +10,8 @@
 #pragma once
 
 #include <glib.h>
+#include <math.h>
+#include <string.h>
 
 static inline void skim_json_append(GString *o, const char *in) {
   for (const guchar *p = (const guchar *)(in ? in : ""); *p; p++) {
@@ -98,4 +100,92 @@ static inline gboolean skim_json_skip(SkimJsonR *j, int depth) {
     j->p++;
   }
   return j->p > start;
+}
+
+/* A string value whole (no length cap but the body's): escapes undone —
+ * \n \r \t \b \f as themselves, \uXXXX of ASCII as that character, any
+ * other as '?'. NULL when it is no string. */
+static inline char *skim_json_string_dup(SkimJsonR *j) {
+  if (j->p >= j->end || *j->p != '"') { return NULL; }
+  j->p++;
+  GString *o = g_string_new(NULL);
+  while (j->p < j->end && *j->p != '"') {
+    char c = *j->p++;
+    if (c == '\\') {
+      if (j->p >= j->end) { break; }
+      const char e = *j->p++;
+      if (e == 'u') {
+        if (j->end - j->p < 4) { break; }
+        char hex[5] = { j->p[0], j->p[1], j->p[2], j->p[3], 0 };
+        const guint64 u = g_ascii_strtoull(hex, NULL, 16);
+        c = u >= 0x20 && u < 0x7f ? (char)u : u == '\n' || u == '\t' || u == '\r' ? (char)u : '?';
+        j->p += 4;
+      } else {
+        c = e == 'n' ? '\n' : e == 'r' ? '\r' : e == 't' ? '\t' : e == 'b' ? '\b' : e == 'f' ? '\f' : e;
+      }
+    }
+    g_string_append_c(o, c);
+  }
+  if (j->p >= j->end) {                        /* no closing quote           */
+    g_string_free(o, TRUE);
+    return NULL;
+  }
+  j->p++;
+  return g_string_free(o, FALSE);
+}
+
+/* A flat object → a table, key → its value as text: a string unescaped
+ * (skim_json_string_dup), a number, true, false or null as written, a
+ * nested object or array as its raw text. NULL when it is no object or
+ * cannot be followed. */
+static inline GHashTable *skim_json_flat(const char *s, gsize len) {
+  SkimJsonR j = { s, s + len };
+  skim_json_ws(&j);
+  if (j.p >= j.end || *j.p != '{') { return NULL; }
+  j.p++;
+  GHashTable *t = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  skim_json_ws(&j);
+  if (j.p < j.end && *j.p == '}') { return t; }
+  for (;;) {
+    skim_json_ws(&j);
+    char *k = skim_json_string_dup(&j);
+    skim_json_ws(&j);
+    if (!k || j.p >= j.end || *j.p++ != ':') {
+      g_free(k);
+      break;
+    }
+    skim_json_ws(&j);
+    char *v = NULL;
+    if (j.p < j.end && *j.p == '"') {
+      v = skim_json_string_dup(&j);
+    } else {
+      const char *start = j.p;
+      if (skim_json_skip(&j, 1)) { v = g_strndup(start, (gsize)(j.p - start)); }
+    }
+    if (!v) {
+      g_free(k);
+      break;
+    }
+    g_hash_table_replace(t, k, v);
+    skim_json_ws(&j);
+    if (j.p < j.end && *j.p == ',') { j.p++; continue; }
+    if (j.p < j.end && *j.p == '}') { return t; }
+    break;
+  }
+  g_hash_table_unref(t);
+  return NULL;
+}
+
+/* A member of skim_json_flat's table as a number (NAN: absent, null, no
+ * number) or a boolean. */
+static inline double skim_json_num(GHashTable *t, const char *k) {
+  const char *v = t ? g_hash_table_lookup(t, k) : NULL;
+  if (!v || !*v || g_strcmp0(v, "null") == 0) { return NAN; }
+  char *end = NULL;
+  const double d = g_ascii_strtod(v, &end);
+  return end && end != v ? d : NAN;
+}
+static inline gboolean skim_json_bool(GHashTable *t, const char *k) {
+  const char *v = t ? g_hash_table_lookup(t, k) : NULL;
+  return v && strcmp(v, "true") == 0;
 }

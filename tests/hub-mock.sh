@@ -151,6 +151,27 @@ v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/spots")" '[(x["band"
 [[ $v == *"('20m', 'pc2')"* && $v == *"('40m', '')"* ]]
 check "hub /api/spots: 20m made by pc2, 40m here" $? "$v"
 
+# the worker's spot whole in the hub's database: with what its decoder knew
+# (SPOTX: the engine and extractor that made it — analysis.db spot_ctx)
+sid=
+for _ in $(seq 30); do
+  sid=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/db/search?call=OK1MCK" | python3 -c '
+import json, sys
+def rows(x):
+    if isinstance(x, list):
+        if x and all(isinstance(r, list) for r in x): yield from x
+        for r in x: yield from rows(r)
+    elif isinstance(x, dict):
+        for v in x.values(): yield from rows(v)
+for r in rows(json.load(sys.stdin)):
+    if len(r) > 8 and r[2] == "OK1MCK" and r[4] == "20m": print(r[0]); break' 2>/dev/null)
+  [[ -n $sid ]] && break
+  sleep 0.5
+done
+v=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/db/spot?id=$sid" |
+    python3 -c 'import json,sys; c=json.load(sys.stdin)["ctx"][0]; print(c[0], c[1], c[4])' 2>&1)
+[[ -n $sid && $v == cw-* ]]; check "hub database: pc2's spot with its decoder's context (engine, extractor, hearings)" $? "$v"
+
 out=$("$HL" --find-spotters 2>&1)
 [[ $out == *"central"*" hub "*"OK1HUB"* && $out == *"pc2"*" worker "* ]]
 check "--find-spotters: the hub and the worker in their roles" $?

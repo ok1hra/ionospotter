@@ -4786,6 +4786,9 @@ static _Thread_local guint spot_alone;
  * pipeline's own spots carry theirs: skim_pipeline_spot_ctx) */
 static _Thread_local const SkimStation *spot_station;
 static _Thread_local const char *spot_engine, *spot_extractor;
+/* … a worker's spot (the hub's link thread): what its decoder knew, as the
+ * worker sent it (SPOTX) — in place of the pipeline's and the station's */
+static _Thread_local const SkimHdSpotCtx *spot_rctx;
 
 /* ---- the hub (headless/hub.h) --------------------------------------------------- */
 
@@ -4833,6 +4836,89 @@ static void hub_spot(const char *worker, const char *call, const char *mode, dou
 
 #define SPOT_KEEP_S  (2 * 3600)
 #define SPOT_MAX     20000
+
+/* What the decoder knew of the spot being logged (analysis.db spot_ctx): a
+ * worker's as it sent it, else the pipeline's (its thread-local around the
+ * feed call) and the station's. FALSE: nothing known. */
+static gboolean spot_ctx_of(SkimHdSpotCtx *cx) {
+  if (spot_rctx) {
+    *cx = *spot_rctx;
+    return TRUE;
+  }
+  const SkimPipelineSpotCtx *pc = skim_pipeline_spot_ctx();
+  const SkimStation *st = pc ? pc->st : spot_station;
+  *cx = (SkimHdSpotCtx){ .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
+                         .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
+                         .call_reads = pc ? pc->call_reads : 0,
+                         .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
+                         .shadow2 = pc && pc->shadow2 ? (pc->shadow2_seen ? 1 : 0) : -1,
+                         .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
+                         .phase_meter_db = NAN };
+  const gboolean known = pc || spot_station;
+  if (known) {
+    g_strlcpy(cx->engine, pc ? pc->engine : spot_engine ? spot_engine : "", sizeof(cx->engine));
+    g_strlcpy(cx->extractor, pc ? pc->extractor : spot_extractor ? spot_extractor : "", sizeof(cx->extractor));
+  }
+  if (st) {
+    cx->score = st->score;
+    cx->hearings = st->hearings;
+    cx->reports = st->reports;
+    cx->cq = st->cq;
+    cx->addressed = st->addressed;
+    cx->snr2_db = st->snr2_db;
+    if (st->phased) {
+      cx->snr2_a_db = st->snr2_a_db;
+      cx->snr2_b_db = st->snr2_b_db;
+      cx->ab_deg = st->phase_deg;
+      cx->ab_meter_db = st->snr2_b_db - st->snr2_a_db;
+      cx->phase_meter_db = st->phase_meter_db;
+    }
+  }
+  return known;
+}
+
+static void jnum(GString *o, const char *k, double v, const char *fmt) {
+  char n[G_ASCII_DTOSTR_BUF_SIZE];
+  g_string_append_printf(o, ",\"%s\":%s", k, isfinite(v) ? g_ascii_formatd(n, sizeof n, fmt, v) : "null");
+}
+
+/* A worker's spot up its link (docs/HUB.md "The cluster"): "SPOTX {…}" —
+ * k cq (through its feed) or nocq (heard, not calling), the spot, and what
+ * its decoder knew (ctx 1: eng, ext, sc … as SkimHdSpotCtx). */
+static void worker_spot_up(Hd *h, const SkimHdSpot *s, const char *band, const SkimHdSpotCtx *cx) {
+  GString *o = g_string_new("SPOTX {\"k\":\"");
+  g_string_append(o, s->nocq ? "nocq" : "cq");
+  g_string_append(o, "\",\"call\":\"");
+  skim_json_append(o, s->call);
+  g_string_append(o, "\",\"mode\":\"");
+  skim_json_append(o, s->mode);
+  g_string_append(o, "\",\"band\":\"");
+  skim_json_append(o, band);
+  g_string_append(o, "\",\"msg\":\"");
+  skim_json_append(o, s->msg);
+  g_string_append_printf(o, "\",\"t\":%" G_GINT64_FORMAT ",\"de\":%s,\"alone\":%u", s->t,
+                         s->de ? "true" : "false", s->alone);
+  jnum(o, "hz", s->freq_hz, "%.1f");
+  jnum(o, "snr", s->snr_db, "%.1f");
+  jnum(o, "wpm", s->speed, "%.1f");
+  if (cx) {
+    g_string_append(o, ",\"ctx\":1,\"eng\":\"");
+    skim_json_append(o, cx->engine);
+    g_string_append(o, "\",\"ext\":\"");
+    skim_json_append(o, cx->extractor);
+    g_string_append_printf(o, "\",\"rd\":%u,\"sh\":%d,\"sh2\":%d,\"he\":%u,\"rp\":%u,\"cq\":%s,\"ad\":%s",
+                           cx->call_reads, cx->shadow, cx->shadow2, cx->hearings, cx->reports,
+                           cx->cq ? "true" : "false", cx->addressed ? "true" : "false");
+    jnum(o, "sc", cx->score, "%.4f");
+    jnum(o, "gp", cx->gate_p, "%.4f");
+    jnum(o, "s2", cx->snr2_db, "%.2f");
+    jnum(o, "cp", cx->call_p, "%.4f");
+    jnum(o, "pc", cx->call_pcal, "%.4f");
+  }
+  g_string_append(o, "}\n");
+  skim_iq_source_hub_send(h->src, o->str);
+  g_string_free(o, TRUE);
+}
 
 static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_hz,
                          double snr_db, double speed, const SkimRbnPhase *phase) {
@@ -4888,37 +4974,16 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
     skim_hd_archive_add(h->archive, s->t, call, mode, freq_hz, snr_db, speed, band,
                         s->nocq ? "(not CQ)" : s->src);
   }
+  const gboolean worker = h->cfg.source == SKIM_HD_SOURCE_HUB && h->src;
+  SkimHdSpotCtx cx;
+  const gboolean known = (h->spotdb || worker) && spot_ctx_of(&cx);
   if (h->spotdb) {                             /* [db]: every spot, whatever its route */
-    const SkimPipelineSpotCtx *pc = skim_pipeline_spot_ctx();
-    const SkimStation *st = pc ? pc->st : spot_station;
-    SkimHdSpotCtx cx = { .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
-                         .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
-                         .call_reads = pc ? pc->call_reads : 0,
-                         .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
-                         .shadow2 = pc && pc->shadow2 ? (pc->shadow2_seen ? 1 : 0) : -1,
-                         .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
-                         .phase_meter_db = NAN };
-    const gboolean known = pc || spot_station;
-    if (known) {
-      g_strlcpy(cx.engine, pc ? pc->engine : spot_engine ? spot_engine : "", sizeof(cx.engine));
-      g_strlcpy(cx.extractor, pc ? pc->extractor : spot_extractor ? spot_extractor : "", sizeof(cx.extractor));
-    }
-    if (st) {
-      cx.score = st->score;
-      cx.hearings = st->hearings;
-      cx.reports = st->reports;
-      cx.cq = st->cq;
-      cx.addressed = st->addressed;
-      cx.snr2_db = st->snr2_db;
-      if (st->phased) {
-        cx.snr2_a_db = st->snr2_a_db;
-        cx.snr2_b_db = st->snr2_b_db;
-        cx.ab_deg = st->phase_deg;
-        cx.ab_meter_db = st->snr2_b_db - st->snr2_a_db;
-        cx.phase_meter_db = st->phase_meter_db;
-      }
-    }
     skim_hd_spotdb_add(h->spotdb, s, band, known ? &cx : NULL);
+  }
+  /* a worker: its CW and RTTY spots up the link whole — the hub sends them
+   * on, keeps them and counts them (its digital modes go as their decodes) */
+  if (worker && (mb & (SKIM_HD_R_CW | SKIM_HD_R_RTTY)) && !spot_peer) {
+    worker_spot_up(h, s, band, known ? &cx : NULL);
   }
   if (h->dlog) {                               /* [datalog]: every spot, whatever its route */
     skim_hd_datalog_spot(h->dlog, g_get_real_time() / 1000, call, mode, freq_hz, snr_db, speed, band,
@@ -4980,6 +5045,76 @@ static void heard_cb(const SkimStation *st, gpointer user) {
   spot_station = NULL;
   spot_engine = spot_extractor = NULL;
   spot_nocq = FALSE;
+}
+
+/* A worker's spot whole (its link's thread; "SPOTX {…}", worker_spot_up):
+ * [filter], counted on its band, then as one of this hub's own — a CQ spot
+ * through the feed (the duplicates, the telnet line, the RBN port, the tap:
+ * the log, the archive, the database with the worker's context, the
+ * server), a station heard not calling to the log alone. */
+static void hub_spotx(Hd *h, const char *worker, const char *json) {
+  GHashTable *t = skim_json_flat(json, strlen(json));
+  if (!t) { return; }
+  const char *call = g_hash_table_lookup(t, "call"), *mode = g_hash_table_lookup(t, "mode");
+  const char *k = g_hash_table_lookup(t, "k");
+  const double hz = skim_json_num(t, "hz"), snr = skim_json_num(t, "snr"), wpm = skim_json_num(t, "wpm");
+  if (!call || !*call || !mode || !k || !isfinite(hz) || strlen(call) >= 16 ||
+      !skim_hd_config_call_pass(&h->cfg, call)) {   /* [filter] */
+    g_hash_table_unref(t);
+    return;
+  }
+  SkimHdSpotCtx cx = { .score = skim_json_num(t, "sc"), .gate_p = skim_json_num(t, "gp"),
+                       .snr2_db = skim_json_num(t, "s2"), .snr2_a_db = NAN, .snr2_b_db = NAN,
+                       .ab_deg = NAN, .ab_meter_db = NAN, .phase_meter_db = NAN,
+                       .call_p = skim_json_num(t, "cp"), .call_pcal = skim_json_num(t, "pc"),
+                       .shadow = -1, .shadow2 = -1 };
+  const gboolean has_ctx = skim_json_bool(t, "ctx") || g_strcmp0(g_hash_table_lookup(t, "ctx"), "1") == 0;
+  if (has_ctx) {
+    g_strlcpy(cx.engine, g_hash_table_lookup(t, "eng") ? g_hash_table_lookup(t, "eng") : "", sizeof cx.engine);
+    g_strlcpy(cx.extractor, g_hash_table_lookup(t, "ext") ? g_hash_table_lookup(t, "ext") : "", sizeof cx.extractor);
+    const double rd = skim_json_num(t, "rd"), sh = skim_json_num(t, "sh"), sh2 = skim_json_num(t, "sh2"),
+                 he = skim_json_num(t, "he"), rp = skim_json_num(t, "rp");
+    cx.call_reads = isfinite(rd) && rd > 0 ? (guint)rd : 0;
+    cx.shadow = isfinite(sh) ? (int)sh : -1;
+    cx.shadow2 = isfinite(sh2) ? (int)sh2 : -1;
+    cx.hearings = isfinite(he) && he > 0 ? (guint)he : 0;
+    cx.reports = isfinite(rp) && rp > 0 ? (guint)rp : 0;
+    cx.cq = skim_json_bool(t, "cq");
+    cx.addressed = skim_json_bool(t, "ad");
+  }
+  const gboolean nocq = strcmp(k, "nocq") == 0;
+  if (!nocq) {                                   /* counted on its band */
+    const guint m = g_strcmp0(mode, "RTTY") == 0 ? M_RTTY : M_CW;
+    for (guint i = 0; i < h->nb; i++) {
+      if (h->band[i].worker && fabs(hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) {
+        g_atomic_int_inc(&h->band[i].remote_spots[m]);
+        break;
+      }
+    }
+  }
+  spot_origin = worker;
+  spot_rctx = has_ctx ? &cx : NULL;
+  if (nocq) {
+    spot_nocq = TRUE;
+    spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, NULL);
+    spot_nocq = FALSE;
+  } else {
+    SkimRbnFeed *f = h->feed ? h->feed : h->rbn;  /* its modes decide the line ([feed] telnet) */
+    if (f) {
+      skim_rbn_feed_spot_external(f, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0);
+    } else {
+      spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, NULL);
+    }
+  }
+  spot_rctx = NULL;
+  spot_origin = NULL;
+  g_hash_table_unref(t);
+}
+
+/* Every line of a worker the hub does not read itself (its link's thread). */
+static void hub_line(const char *worker, const char *line, gpointer user) {
+  Hd *h = user;
+  if (g_str_has_prefix(line, "SPOTX ")) { hub_spotx(h, worker, line + 6); }
 }
 
 /* A candidate the pipeline did not spot (engine thread): [db] candidates. */
@@ -5548,8 +5683,8 @@ static void ft8_spot(const char *call, const char *mode, double freq_hz, int snr
   spot_alone = 0;
 }
 
-/* Every spot the feed sends (the spotting thread): into the log, and a
- * worker's up the link to its hub. */
+/* Every spot the feed sends (the spotting thread): into the log (a
+ * worker's goes up the link to its hub from there). */
 static void feed_tap(const char *call, const char *mode, double freq_hz, double snr_db,
                      double speed, const SkimRbnPhase *phase, gpointer user) {
   Hd *h = user;
@@ -5567,12 +5702,6 @@ static void feed_tap(const char *call, const char *mode, double freq_hz, double 
       }
     }
   }
-  if (h->cfg.source != SKIM_HD_SOURCE_HUB || !h->src) { return; }
-  char f[G_ASCII_DTOSTR_BUF_SIZE];
-  g_ascii_formatd(f, sizeof(f), "%.1f", freq_hz);
-  char *line = g_strdup_printf("SPOT %s %s %s %.0f %.0f\n", call, mode, f, snr_db, speed);
-  skim_iq_source_hub_send(h->src, line);
-  g_free(line);
 }
 
 /* Every 10 s a worker tells its hub how its bands do (STAT) and its whole
@@ -7320,6 +7449,7 @@ int main(int argc, char **argv) {
     }
     h->hub = skim_hd_hub_new((guint16)c->hub_port, (const char *const *)c->hub_allow, hb, h->nb,
                              hub_assign, hub_spot, h, &err);
+    if (h->hub) { skim_hd_hub_set_line_cb(h->hub, hub_line, h); }
     if (!h->hub) {
       g_warning("hub: port %d: %s — no workers", c->hub_port, err->message);
       g_clear_error(&err);
