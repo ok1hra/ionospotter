@@ -33,7 +33,7 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - [Run](#run) · [First start](#first-start) · [As a service](#as-a-service) · [DeepCW](#deepcw)
 - [Running it on a public address](#running-it-on-a-public-address)
 - [The IonoSpotter Server](#the-ionospotter-server): many stations as one stream
-- [Reference](#reference): spot archive, callsign filter, data for development, feed gate, tools, files, environment variables
+- [Reference](#reference): spot archive, callsign filter, the station's PTT, data for development, feed gate, tools, files, environment variables
 - [Build](#build) · [Making a release](#making-a-release)
 - [Credits](#credits) · [Licence](#licence)
 
@@ -533,6 +533,12 @@ Settings and Log stay closed until the password is set once, as above.
   (`wss://host/up`, no port opened, no public address), [feed] call is the
   station's name there, the server's waterfall visitors optionally passed
   through to this page — [The IonoSpotter Server](#the-ionospotter-server).
+- **Deaf while you transmit, not fooled:** your station's controller (a
+  logger, a sequencer, a script) tells IonoSpotter when it keys the
+  transmitter — `POST /api/ptt`, from the local network, no sign-in — and
+  every CW and RTTY decoder is held until the over ends, so the splatter of
+  your own signal never turns into calls; a hub passes it to its workers —
+  [The station's PTT](#the-stations-ptt).
 - **It turns modes off by itself when it must** — see
   [When IonoSpotter turns a mode off](#when-ionospotter-turns-a-mode-off).
 
@@ -560,7 +566,9 @@ bitstream a band whose slots are off takes its WSPR with it. Not a pause, but co
 the next one was ready while it still waited for a decoder, IQ the decoders
 could not take in time, CW v4 windows late. `[decode] suppress_cw_on_rtty`
 (off by default) does not turn CW off either — it drops the CW decodes on
-the frequencies where RTTY copies a station.
+the frequencies where RTTY copies a station. Nor does
+[the station's PTT](#the-stations-ptt): CW and RTTY are held for the
+seconds of each over, not paused.
 
 ## How it works
 
@@ -1142,6 +1150,44 @@ semicolons. `[filter] mycall` (with `mycall_diff`, 0–3, default 2) drops the
 near-busts of the feed's own call; `call_enabled`, `bad_enabled` and
 `good_enabled` switch each filter off and keep its values.
 
+### The station's PTT
+
+While your own transmitter is on, the receiving antenna hears its splatter
+and the decoders would read it as signals. A station controller — a logger,
+a sequencer, a script — can tell IonoSpotter: `{"tx":true}` just before it
+keys the transmitter, `{"tx":false}` when it unkeys.
+
+```sh
+curl --json '{"tx":true}'  http://192.168.1.10:8074/api/ptt    # → {"tx":true}
+curl --json '{"tx":false}' http://192.168.1.10:8074/api/ptt    # → {"tx":false}
+```
+
+The body is exactly that object (spaces allowed, `Content-Type:
+application/json`, 64 bytes at most); anything else is 400 or 415. While it
+transmits, every CW and RTTY pipeline of this IonoSpotter is held: the IQ
+that comes in is not decoded, every decoder keeps its state, and decoding
+resumes about 300 ms after `{"tx":false}` (the T/R relay's settling), so
+the station answering you is read from its first characters. A block of IQ
+takes the state as it comes in, so a decoder that runs seconds behind holds
+exactly the over. A hold lasts 30 s at most: an over longer than that, or a
+controller that never sent `{"tx":false}`, decodes the live band again
+(and the log says so). Repeating `{"tx":true}` does not lengthen it. FT8,
+FT4, JS8, WSPR, JTTY and OHF are not held (their own codes reject what the
+splatter makes), nor is the waterfall. A hub passes the state to its
+workers in the IQ it sends them, so the controller talks to the hub alone.
+
+No sign-in: a controller has no cookie. Instead the request must come from
+the local network — 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12,
+192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10, whatever
+`settings_from` and `free_from` say — not through a proxy, asking for this
+machine by its address or name, and not from another site's page in a
+browser ([docs/WEB-SECURITY.md](docs/WEB-SECURITY.md) "The station's
+PTT"). The HTTPS port takes it too. `status.json` `ptt` says whether the
+station transmits, how many overs since the start, the last one's time, how
+it came (`http` or `hub`) and how many of the decoders are held now; Status
+→ Details shows it once a PTT came. The first over is said once in the
+log.
+
 ### Data for development
 
 **Data for development** (`[datalog]`, Settings → System, advanced; off by
@@ -1402,6 +1448,7 @@ written with the help of Claude Code.
 | What | Used for | Authors | Licence |
 |---|---|---|---|
 | Skimmer for Linux engine | channelizer, CW v1/v2/v3, RTTY, callsigns, spots | Richard Fakenberg OK1BR | GPL-3.0-or-later |
+| The station's PTT over HTTP (`POST /api/ptt`, [pull request #1](https://github.com/ok1hra/ionospotter/pull/1)) | CW and RTTY held while the station transmits — [The station's PTT](#the-stations-ptt) | S53ZO | GPL-3.0-or-later |
 | [WDSP](https://github.com/dl1ycf/pihpsdr) (subset, `vendor/wdsp/`) | FIR design, resampler | Warren Pratt NR0V; Linux port John Melton G0ORX/N6LYT; via piHPSDR (Christoph van Wüllen DL1YCF) | GPL |
 | [WSJT-X](https://wsjt.sourceforge.io) 3.0.2 wsprd (`vendor/wsprd/`) | the WSPR decoder (`ionospotter-wsprd`) | Joe Taylor K1JT, Steven Franke K9AN; `fano.c` Phil Karn KA9Q; `nhash.c` Bob Jenkins | GPL-3.0 |
 | [WSJT-X](https://wsjt.sourceforge.io) 3.0.2 FT8/FT4 (`vendor/wsjtx-ft/`) | the FT8 and FT4 decoders (`ionospotter-ft8d`) | Joe Taylor K1JT, Steven Franke K9AN, Bill Somerville G4WJS and the WSJT-X team | GPL-3.0 |

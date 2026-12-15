@@ -258,6 +258,7 @@ typedef struct {
   gint64        last_frame_us;
   guint64       next_seq[SKIM_HD_MAX_BANDS];
   gboolean      seen[SKIM_HD_MAX_BANDS];
+  gboolean      tx[SKIM_HD_MAX_BANDS];   /* the hub's PTT as its last frame said */
 } Hub;
 
 static gboolean same_frag(const char *a, const char *b) {
@@ -316,7 +317,18 @@ static void read_frames(Hub *h, SkimHubLink *l) {
     h->packets++;
     h->last_frame_us = g_get_monotonic_time();
     g_mutex_unlock(&h->lock);
+    const gboolean tx = (hd[5] & SKIM_HD_HUB_F_TX) != 0;
+    if (tx != h->tx[band]) {               /* before the block: it takes the state */
+      h->tx[band] = tx;
+      if (h->base.tx_cb) { h->base.tx_cb(band, tx, h->base.iq_user); }
+    }
     h->base.iq_cb(band, buf, n, rate, c.d, h->base.iq_user);
+  }
+  for (guint b = 0; b < SKIM_HD_MAX_BANDS; b++) {   /* the link broke mid-over: */
+    if (h->tx[b]) {                                  /* no hold left behind     */
+      h->tx[b] = FALSE;
+      if (h->base.tx_cb && b < h->nb) { h->base.tx_cb(b, FALSE, h->base.iq_user); }
+    }
   }
   g_free(raw);
   g_free(buf);

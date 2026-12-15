@@ -552,6 +552,12 @@ The Log tab shows the program's own log as it runs, newest at the bottom, and th
 
 When the manager enables it (Settings → Spots out → Link), the page can exchange spots with another web application open in the same browser, for example a logger or a rotator page. A link in the header opens that application in its own window; it then receives every spot the page shows, the spot you pick in the DX cluster, and it can tune the waterfall. Only the origins listed in Settings are answered.
 
+### Your station's PTT
+
+While you transmit, the receiving antenna hears your own signal and its splatter, and the decoders would read calls in it. Your logger, sequencer or a script can tell IonoSpotter when the transmitter is on: it sends `{"tx":true}` to `http://<IonoSpotter's address>:8074/api/ptt` just before it keys, and `{"tx":false}` when it unkeys. Meanwhile every CW and RTTY decoder is held — it decodes nothing and forgets nothing — and resumes about 300 ms after, so the station answering you is read from its first characters. An over longer than 30 s, or a controller that never says `{"tx":false}`, gets the decoders back after 30 s. FT8, FT4, JS8, WSPR, JTTY, OHF and the waterfall carry on. With several PCs on one Red Pitaya, send it to the hub: it passes it to its helpers.
+
+It needs no sign-in, but it is taken only from your local network (not through a proxy, and not from a page of another site) — README "The station's PTT" has the details. Once a PTT has come, Status → **Details** shows **station PTT**: transmitting now and how many decoders are held, the overs since the start and the last one's time.
+
 ## The IonoSpotter Server
 
 An IonoSpotter Server shows the spots of many IonoSpotters as one stream. It is a separate program run by whoever offers it (docs/SERVER.md); this chapter is about joining one and about its page.
