@@ -137,9 +137,10 @@ static const char DEFAULT_CONFIG[] =
   "#extractor=strict\n"
   "# or gated: WX7V/WF8Z's Gated Rule (SparkGap's spot rule on the same words)\n"
   "# a second extractor on the same words, for comparison only (fast, balanced,\n"
-  "# strict, v2 or gated; none = none, empty = v2): its spots are never sent,\n"
-  "# they go to the datalog's callev trace, the analysis database, the status\n"
-  "# and the page comparing the extractors against the RBN (/extractors.html)\n"
+  "# strict, v2, gated or learned; none = none, empty = v2): its spots are never\n"
+  "# sent: they go to the datalog's callev trace, the analysis database, the\n"
+  "# status and the page comparing the extractors against the RBN\n"
+  "# (/extractors.html)\n"
   "#extractor_shadow=v2\n"
   "# … and a second one beside it, the same way (empty = gated)\n"
   "#extractor_shadow2=gated\n"
@@ -1249,7 +1250,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (ex) { g_strstrip(ex); }
     if (!ex || g_ascii_strcasecmp(ex, "none") != 0) {
       if (ex && ex[0] && !ev_preset_of(ex, &h->ev_shadow_preset)) {
-        bad(error, path, "[decode] extractor_shadow \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
+        bad(error, path, "[decode] extractor_shadow \"%s\" (fast, balanced, strict, v2, gated, learned or empty)", ex);
         g_free(ex);
         return FALSE;
       }
@@ -1267,7 +1268,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (ex) { g_strstrip(ex); }
     if (!ex || g_ascii_strcasecmp(ex, "none") != 0) {
       if (ex && ex[0] && !ev_preset_of(ex, &h->ev_shadow2_preset)) {
-        bad(error, path, "[decode] extractor_shadow2 \"%s\" (fast, balanced, strict, v2, gated or empty)", ex);
+        bad(error, path, "[decode] extractor_shadow2 \"%s\" (fast, balanced, strict, v2, gated, learned or empty)", ex);
         g_free(ex);
         return FALSE;
       }
@@ -1288,7 +1289,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       h->rtty_ev = FALSE;
     } else if (ex && ex[0]) {
       if (!ev_preset_of(ex, &h->rtty_ev_preset) || h->rtty_ev_preset == SKIM_CALLEV_V2 ||
-          h->rtty_ev_preset == SKIM_CALLEV_GATED) {
+          h->rtty_ev_preset == SKIM_CALLEV_GATED || h->rtty_ev_preset == SKIM_CALLEV_LEARNED) {
         bad(error, path, "[decode] rtty_extractor \"%s\" (fast, balanced, strict or current)", ex);
         g_free(ex);
         return FALSE;
@@ -1308,7 +1309,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (ex) { g_strstrip(ex); }
     if (ex && ex[0] && g_ascii_strcasecmp(ex, "none") != 0) {
       if (!ev_preset_of(ex, &h->rtty_ev_shadow_preset) || h->rtty_ev_shadow_preset == SKIM_CALLEV_V2 ||
-          h->rtty_ev_shadow_preset == SKIM_CALLEV_GATED) {
+          h->rtty_ev_shadow_preset == SKIM_CALLEV_GATED || h->rtty_ev_shadow_preset == SKIM_CALLEV_LEARNED) {
         bad(error, path, "[decode] rtty_extractor_shadow \"%s\" (fast, balanced, strict or empty)", ex);
         g_free(ex);
         return FALSE;

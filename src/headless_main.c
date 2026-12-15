@@ -5807,6 +5807,19 @@ static int db_import_cli(const SkimHdConfig *c, char **files) {
   return rc;
 }
 
+/* the learned extractor runs here: in use, as a shadow, or so by the
+ * benches' SKIM_EXTRACT / SKIM_EXTRACT_SHADOW / _SHADOW2 (pipeline.c) */
+static gboolean learned_anywhere(const SkimHdConfig *c) {
+  SkimCallevPreset p;
+  const char *const envs[3] = { "SKIM_EXTRACT", "SKIM_EXTRACT_SHADOW", "SKIM_EXTRACT_SHADOW2" };
+  for (int i = 0; i < 3; i++) {
+    const char *e = g_getenv(envs[i]);
+    if (e && *e && skim_callev_preset_parse(e, &p) && p == SKIM_CALLEV_LEARNED) { return TRUE; }
+  }
+  return c->ev_preset == SKIM_CALLEV_LEARNED || (c->ev_shadow && c->ev_shadow_preset == SKIM_CALLEV_LEARNED) ||
+         (c->ev_shadow2 && c->ev_shadow2_preset == SKIM_CALLEV_LEARNED);
+}
+
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
   skim_handoff_init();                        /* the telnet sockets of before an exec */
@@ -6220,8 +6233,9 @@ int main(int argc, char **argv) {
   }
   /* [datalog]: before the pipelines — they write into its session */
   /* the learned extractor's dictionary: the RBN's CW calls of the days
-   * before, from its telnet feed (rbn_calls.h; Dan, 2026-12-12) */
-  if (c->ev && c->ev_preset == SKIM_CALLEV_LEARNED && c->rbn_calls) {
+   * before, from its telnet feed (rbn_calls.h; Dan, 2026-12-12) — for
+   * learned in use or as a shadow (2026-12-15) */
+  if (c->ev && c->rbn_calls && learned_anywhere(c)) {
     if (!c->feed_call || !*c->feed_call) {
       g_message("rbn calls: no [feed] call to log in to the RBN — the learned extractor decides without its dictionary");
     } else {

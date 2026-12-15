@@ -235,6 +235,11 @@ const char *skim_callev_preset_tag(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_TAG[p] : PRESET_TAG[SKIM_CALLEV_BALANCED];
 }
 
+/* learned's tag with a "k" while its model with the air's dictionary decides
+ * (7 days of the RBN's calls in the 30 before): the extractors' page marks
+ * the change as a version's (Dan, 2026-12-15). Moves with PRESET_TAG. */
+static const char *const LEARNED_TAG_K = "learned-0.1k";
+
 gboolean skim_callev_preset_parse(const char *s, SkimCallevPreset *out) {
   for (int i = 0; s && i < SKIM_CALLEV_N_PRESETS; i++) {
     if (g_ascii_strcasecmp(s, PRESET_NAME[i]) == 0) { *out = (SkimCallevPreset)i; return TRUE; }
@@ -1177,6 +1182,7 @@ struct _SkimCallev {
   GArray *spots;                       /* double: the band's spots' times (qso) */
   double first_te;                     /* the first word's (NAN: none yet)   */
   GArray *nn_sent;                     /* NnSent: the learned layer's spots of late */
+  gboolean nn_known;                   /* its last spot came from the model with the air's dictionary */
   SkimGated *gated;                    /* preset "gated": the Gated Rule (WX7V/WF8Z)
                                         * decides, the rest stands idle       */
 };
@@ -1825,6 +1831,7 @@ static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const c
   e.t = bt;
   e.hz = bvf;
   g_array_append_val(x->nn_sent, e);
+  x->nn_known = known[bi];
   SkimCallevSpot s;
   memset(&s, 0, sizeof s);
   const Voice *kv = ki->voice_of >= 0 ? voice_by_id(t, ki->voice_of) : NULL;
@@ -1841,6 +1848,11 @@ static void nn_decide(SkimCallev *x, Track *t, CallInfo *ki, const char *const c
   if (group_conf(&x->K, ki->tgroup, s.call, &s.p, &s.pcal)) { s.reads = (guint)ki->tgroup->reads; }
   s.pcal = bp;                         /* the model's P that it is right */
   if (x->fn) { x->fn(&s, x->user); }
+}
+
+const char *skim_callev_learned_tag(const SkimCallev *x) {
+  if (!x || !(x->K.learned > 0)) { return NULL; }
+  return x->nn_known ? LEARNED_TAG_K : PRESET_TAG[SKIM_CALLEV_LEARNED];
 }
 
 double skim_callev_gbdt_p(const char *line, gboolean known) {
