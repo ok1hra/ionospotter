@@ -91,6 +91,75 @@ static void fake_run_m(const char *dir, const char *lines, const char *known_dir
 static void fake_run(const char *dir, const char *lines, const char *known_dir) {
   fake_run_m(dir, lines, known_dir, FALSE);
 }
+/* The cluster: a worker's helper lines up its link into a hub's remote dial
+ * — the same spots as the worker's own would be. */
+static GMutex tap_lock;
+static void on_tap(const SkimHdJttyTap *t, gpointer user) {
+  g_mutex_lock(&tap_lock);
+  g_ptr_array_add(user, skim_hd_jtty_tap_line(t));
+  g_mutex_unlock(&tap_lock);
+}
+static void cluster(const char *dir) {
+  char *sh = g_build_filename(dir, "fake-jttyd", NULL);
+  g_file_set_contents(sh, "#!/bin/sh\nprintf '"
+                          "U 1 1 1500.0 -17 0.500 0.500 TU KA1ABC CQ\\n"
+                          "U 2 0 1400.0 -10 10.000 11.888 EI5DS DE OK7P\\n"
+                          "U 2 1 1400.0 -10 10.000 13.776 EI5DS DE OK7PM\\n"
+                          "U 3 1 1500.0 -17 20.000 20.000 TU KA1ABC CQ\\n"
+                          "U 4 1 1600.0 -17 30.000 30.000 CQ ZZ9ZZW CQ\\n'\ncat >/dev/null\n", -1, NULL);
+  g_chmod(sh, 0755);
+  const char *names[] = { "20m" };
+  const double centres[] = { 14070000 }, rates[] = { 96000 };
+  const gboolean on[] = { TRUE }, remote[] = { TRUE };
+  GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+  /* the worker: its own spots not wanted (it sends them as lines) */
+  SkimHdJttyConfig wc = { .band_on = on, .decoder = sh, .tap = on_tap, .user = lines };
+  SkimHdJtty *w = skim_hd_jtty_new(&wc, 1, names, centres, rates);
+  SkimHdJttyConfig hc = { .band_on = on, .decoder = sh, .spot = on_spot_list, .band_remote = remote };
+  SkimHdJtty *hub = skim_hd_jtty_new(&hc, 1, names, centres, rates);
+  check("cluster: the hub keeps the worker's dial", skim_hd_jtty_band_used(hub, 0));
+  float *iq = g_new0(float, 2 * 960);
+  gint64 t_us = g_get_real_time();
+  for (guint i = 0; i < 200; i++) {
+    t_us += 10000;
+    skim_hd_jtty_push_at(w, 0, iq, 960, t_us);
+    skim_hd_jtty_push_at(hub, 0, iq, 960, t_us);      /* a remote dial: no helper, nothing */
+  }
+  skim_hd_jtty_free(w);                                /* its helper's lines all read */
+  spots_seen[0] = 0;
+  guint took = 0;
+  for (guint i = 0; i < lines->len; i++) {
+    const char *l = lines->pdata[i];
+    took += g_str_has_prefix(l, "JTTYX ") && skim_hd_jtty_inject_line(hub, l + 6);
+  }
+  g_print("  cluster: %u lines, e.g. %s  hub spots \"%s\"\n", lines->len, lines->len ? (char *)lines->pdata[0] : "-\n",
+          spots_seen);
+  check("cluster: every line of the worker's helper taken by the hub", lines->len == 5 && took == 5);
+  check("cluster: the hub spots as the worker would (KA1ABC confirmed by its second message, OK7PM whole)",
+        strcmp(spots_seen, "OK7PM KA1ABC ") == 0);
+  char *m = skim_hd_jtty_messages_json(hub, 0, 0);
+  guint nmsg = 0;
+  for (const char *p = m; (p = strstr(p, "\"id\":")); p++) { nmsg++; }
+  check("cluster: the hub's palette has the four messages", nmsg == 4);
+  g_free(m);
+  /* the worker started again: its run 1 once more, a new origin — no old id met */
+  check("cluster: a worker's new start is a new run on the hub",
+        skim_hd_jtty_inject_line(hub, "14090000.0 0 1 1000\tU 1 1 1500.0 -17 0.500 0.500 TU KB1XYZ CQ"));
+  m = skim_hd_jtty_messages_json(hub, 0, 0);
+  nmsg = 0;
+  for (const char *p = m; (p = strstr(p, "\"id\":")); p++) { nmsg++; }
+  check("… its message beside the old ones, not over the first", nmsg == 5 && strstr(m, "KA1ABC") && strstr(m, "KB1XYZ"));
+  g_free(m);
+  check("cluster: a line of no dial or no helper line is refused",
+        !skim_hd_jtty_inject_line(hub, "7078000.0 0 1 1000\tU 1 1 1500.0 -17 0.500 0.500 X") &&
+        !skim_hd_jtty_inject_line(hub, "14090000.0 0 1 1000\tjunk"));
+  skim_hd_jtty_free(hub);
+  g_free(iq);
+  g_ptr_array_unref(lines);
+  g_unlink(sh);
+  g_free(sh);
+}
+
 static gint by_str(gconstpointer a, gconstpointer b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static void fake_decoder(const char *argv0) {
   (void)argv0;
@@ -139,6 +208,7 @@ static void fake_decoder(const char *argv0) {
   g_free(sorted);
   g_clear_pointer(&fake_msgs, g_free);
   g_unlink(kp);
+  cluster(dir);
   g_rmdir(dir);
   g_free(kt);
   g_free(kp);

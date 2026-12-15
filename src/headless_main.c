@@ -5130,7 +5130,19 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     spot_origin = worker;
     skim_hd_js8_inject_line(h->js8, line + 5);
     spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "JTTYX ")) {
+    spot_origin = worker;
+    skim_hd_jtty_inject_line(h->jtty, line + 6);
+    spot_origin = NULL;
   }
+}
+
+/* A worker: each line of its JTTY helpers, up the link (a reader thread). */
+static void jtty_tap(const SkimHdJttyTap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_jtty_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
 }
 
 /* A worker: each JS8 period a dial decoded, up the link (a decoder thread). */
@@ -7259,9 +7271,7 @@ int main(int argc, char **argv) {
     g_free(dials);
   }
 
-  if (c->jtty && c->source == SKIM_HD_SOURCE_HUB) {
-    g_message("jtty: off on a worker — its hub decodes JTTY from the same IQ");
-  } else if (c->jtty) {                        /* a band's jtty: before the web page reads it */
+  if (c->jtty) {                               /* a band's jtty: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -7270,7 +7280,9 @@ int main(int argc, char **argv) {
     char *tdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     gboolean tmerged[SKIM_HD_MAX_BANDS] = { FALSE };   /* [phase] merged_jtty */
     for (guint i = 0; i < h->nb; i++) { tmerged[i] = c->band[i].phased && c->phase_merged_jtty; }
-    const SkimHdJttyConfig tc = { .band_on = jtty_on, .dir = tdir, .band_merged = tmerged, .spot = jtty_spot, .user = h };
+    const SkimHdJttyConfig tc = { .band_on = jtty_on, .dir = tdir, .band_merged = tmerged, .spot = jtty_spot, .user = h,
+                                  .band_remote = remote,
+                                  .tap = c->source == SKIM_HD_SOURCE_HUB ? jtty_tap : NULL };
     h->jtty = skim_hd_jtty_new(&tc, h->nb, names, centres, rates);
     g_free(tdir);
     guint ntm = 0;
