@@ -225,6 +225,43 @@ and its page, the trace (`skim_callev_preset_tag`); the config keeps the bare na
 RTTY's presets theirs (unchanged), the Gated rule is `gated`. A next change of what a preset spots takes the
 next number there.
 
+### The weakest character's cp — rejected (2026-12-15, Fred WF8Z)
+
+Fred's mail of 2026-12-14, from the Gated rule's eight worst hours of hra3's datalog: v4's confidence of each
+character (the word record's `cp`) tells a bust — hold a call MASTER.SCP does not know where the median over
+its reads of its weakest character's cp is low (0.35–0.45), or swap that character for the one letter that
+makes a MASTER.SCP call. On his hours ten busts went for each real call.
+
+Measured on the bench above (main 22524cc's strict and v2, `join_pieces` 9), judged the same way. A spot's
+reads: the words on its band within 150 Hz and the 900 s before it that hold the call (a word decoded in two
+neighbouring slots counted once), each read's lowest cp over the call's characters, the median over the reads.
+Held where that is under the threshold, the call is not in MASTER.SCP and not a beacon (/B); **fix** = the
+weakest position (the commonest over the reads) swapped where exactly one MASTER.SCP call comes out, else
+held. 335 of the datalog's 49 972 spots had no read found (kept).
+
+| datalog | strict confirmed | strict busts | v2 confirmed | v2 busts |
+|---|---|---|---|---|
+| as now | 11895 | 408 | 11865 | 239 |
+| held under 0.35 | −10 | −15 | −11 | −14 |
+| held under 0.40 | −14 | −19 | −15 | −17 |
+| held under 0.45 | −25 | −29 | −26 | −26 |
+
+(The confirmed counts are this judge run's: the sessions' RBN log has grown since the table above.)
+
+- **About one real call for each bust.** The busts held are a few stations — at 0.35 seven of the fifteen
+  are DJ1TI (DJ2TI), the rest B9DT, F8NY, HJ3GU, OK1ZTP, SM6JR; the real calls lost are ordinary ones:
+  DF4BV, DL5TT, EA3CC, EA4BL, G0DJA, G0NXA, M0SHM, M1EDF, SV1SXA, VU2GSM, at 0.45 also IT9JLX, PA3BYW, S55S,
+  GM0GOV, JI2XLN and HA3GU — HJ3GU's own station.
+- **Nothing in a contest.** CQWW's 254 band-hours: not one bust held at any threshold, 1–4 confirmed lost.
+  98 % of its spots are MASTER.SCP calls (off a contest 67 %), which the rule does not touch; its busts are
+  mostly another real call, and the others read a median cp of 0.75.
+- **The fix corrected nothing** and made busts: 9 episodes at 0.35, 14 at 0.45 — DJ1TI → DJ4TI (the pinned
+  MASTER.SCP has no DJ2TI), real DF4BV → DF0BV, EA3CC → EG3CC, S59AW → SQ9AW, E3CC → E7CC (EA3CC: a
+  letter missing, none wrong), F5PJA → F5PJG (F5POJ, the same). The weakest character is often not the wrong
+  one.
+- Why his hours said ten to one: the thresholds were chosen on the same eight hours, the Gated rule's worst,
+  and part of those busts (N3TWX for IN3TWX) `join_pieces` now takes away first.
+
 ## How sure (p, pcal; 2026-12-09)
 
 Dan asked whether a decoder knows, as a number 0–100 %, how sure it is that a call is right. Here it does,
@@ -277,6 +314,8 @@ What it says:
 - **Hopping** (a call read on another track ≥ 400 Hz away lately is hunting, not running; also only when it was
   addressed as a caller there): held −10 to −50 %, recall −5 to −13 points — S&P stations that run later
   lose.
+- **The weakest character's cp** (Fred WF8Z, 2026-12-15): about a real call for every bust off a contest,
+  nothing in CQWW, the SCP fix only busts — "A call cut in two" above.
 
 - **A word closes only its own track's turn** (`turn_own`, others by the clock after `turn_lag`; 2026-12-04):
   words reach the extractor by emission time, up to 8 s late, so another track's later word closed a turn too
