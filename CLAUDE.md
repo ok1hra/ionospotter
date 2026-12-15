@@ -1926,7 +1926,17 @@ in every clone and worktree (hra2 too) show what is still only local.
   `series` [[t, band, n, snr]] + `series_s`: an hour a bucket while the
   call's spots span ≤ 7 days, a young database, else a UTC day, a week a
   bucket over 400 days; the hours of the day; band × mode), a prefix's calls (a click
-  searches one), the spots.
+  searches one), the spots. Since 2026-12-15 (Dan: "SNR … nejde vynulovat
+  … na celý formulář", "zaškrtávátko unique callsign", "šipky pro
+  řazení"): **clear all** (`#dbs-reset`, while a field is filled) empties
+  the whole form; **unique calls** (`#dbs-uniq`, SEARCH `unique=1`, never
+  for a whole call): each call once, its newest spot, a page of calls by
+  the cursor (a call never twice — dbq_main.c `uniq_take`/`uniq_cut`, gate
+  `dbq` checks it against the plain search page by page, packed blocks
+  and old live rows under them included); every column head sorts the rows
+  loaded, ▴/▾ (`COLDEF`, `sorted()` in dbsearch.js; `skdbsv` keeps sort +
+  box). The SNR fields lost `inputmode="numeric"` (a phone's keypad had no
+  minus).
 - **`docs/cqww2026-extractors.html`**: the CQWW 2026 comparison (CW v4 +
   evidence extractor presets vs CW Skimmer Server, RBN referee; recall
   86.8 vs 81.0, bust 0.22 vs 3.01, 154.9 band-hours) — served by Pages,

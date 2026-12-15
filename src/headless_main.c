@@ -5025,7 +5025,7 @@ static void web_db(const char *what, GHashTable *q, SkimHdWebWho who, SkimHdWebD
   static const struct { const char *what, *verb, *keys[KEYS]; } Q[] = {
     { "counts", "COUNTS", { "band", "mode", "from", "to" } },
     { "search", "SEARCH", { "call", "band", "mode", "cont", "from", "to", "snr_min", "snr_max", "phased",
-                            "nocq", "before_t", "before_id", "limit" } },
+                            "nocq", "unique", "before_t", "before_id", "limit" } },
     { "call", "CALL", { "call" } },
     { "stats", "STATS", { "from", "to", "group", "band", "mode" } },
     { "info", "INFO", { NULL } },
