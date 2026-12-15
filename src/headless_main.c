@@ -4036,7 +4036,8 @@ static GPtrArray *good_file_calls(const char *text) {
 
 static void good_apply(Hd *h) {
   char *p = good_file(), *text = NULL;
-  g_file_get_contents(p, &text, NULL, NULL);
+  /* a worker: its hub's file came in [filter] good — never its own */
+  if (h->cfg.source != SKIM_HD_SOURCE_HUB) { g_file_get_contents(p, &text, NULL, NULL); }
   GPtrArray *all = good_file_calls(text);
   h->good_file_n = all->len;
   if (!h->cfg.good_on) { g_ptr_array_set_size(all, 0); }   /* off: the file kept, not taken */
@@ -4792,7 +4793,21 @@ static _Thread_local const char *spot_engine, *spot_extractor;
  * it and the offered ones it got — cut from this start's config. */
 static char *hub_assign(const char *worker, guint32 mask, gpointer user) {
   Hd *h = user;
-  return skim_hd_config_worker_fragment_mask(h->cfg_text, strlen(h->cfg_text), worker, mask);
+  /* the good calls go whole: [filter] good and the file this page took */
+  GPtrArray *good = NULL;
+  if (h->cfg.good_on) {
+    char *p = good_file(), *text = NULL;
+    g_file_get_contents(p, &text, NULL, NULL);
+    good = good_file_calls(text);
+    for (char **c = h->cfg.good_calls; c && *c; c++) { g_ptr_array_add(good, g_strdup(*c)); }
+    g_ptr_array_add(good, NULL);
+    g_free(text);
+    g_free(p);
+  }
+  char *f = skim_hd_config_worker_fragment_mask(h->cfg_text, strlen(h->cfg_text), worker, mask,
+                                                good ? (const char *const *)good->pdata : NULL);
+  if (good) { g_ptr_array_unref(good); }
+  return f;
 }
 
 /* A worker's spot (its link's thread): counted on its band, out on the feed. */

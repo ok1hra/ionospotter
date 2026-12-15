@@ -45,11 +45,9 @@ host=auto                      ; or the hub's address[:port]
 name=pc2                       ; default: the host name
 ```
 
-The worker needs no `[bands]`: everything that decides what is decoded —
-the bands, the rate, `[decode]` and the feed policy — comes from the hub
-(`skim_hd_config_worker_fragment`), merged over the worker's own file
-(`skim_hd_config_worker_merge`), so it is set in one place. The worker
-keeps its own type, host, name, ports and page.
+The worker needs no `[bands]`: its whole config comes from the hub (see
+"The cluster" below), so it is set in one place. The worker keeps its own
+type, host, name and page.
 
 On the web page (advanced settings): Settings → Bands & modes → *decoded by* on the
 hub; on the worker, Settings → System → Spotters on the LAN → *Use as hub*. A worker connected with
@@ -59,6 +57,41 @@ Changing the assignment restarts the hub (every settings change does); the
 link drops, the worker connects again, sees other bands than it was built
 on and restarts itself. A worker without a hub runs idle and keeps looking
 (every 5 s).
+
+## The cluster: one config, one place to look
+
+Dan, 2026-12-16: the hub hands a worker its bands *with every other
+setting*, takes back *everything* the worker makes — not only the spots,
+also the data for development and the shadow extractors — and shows the
+worker's diagnostics (its CPU, its temperature) on its own page. The
+workers are a cluster; their own pages are not needed. The one thing the
+hub does not take from a worker is the IQ recording: it records the IQ it
+receives itself.
+
+**The config** (`skim_hd_config_worker_fragment_mask`,
+`skim_hd_config_worker_merge`). The fragment is the hub's whole file but
+its own machine: the bands assigned (no `@`, no IP or input, not phased)
+with their `[schedule]` keys, `[radio] rate`, a `[cluster]` group naming
+the hub and the worker, the good calls whole (`[filter] good` with the
+hub's `good-calls.txt`), and every other group — a group added later goes
+too, so nothing is forgotten — except `SKIM_HD_CLUSTER_KEEP`: `[radio]`,
+`[rp]`, `[hub]`, `[peers]`, `[status]`, `[web]`, `[visitors]`, `[access]`,
+`[fastrx]`, `[link]`, `[page]`, `[server]`, `[voacap]`, `[rtty_palette]`,
+`[rbn]`, `[archive]`, `[record]` and `[phase.<band>]`, and the keys
+`SKIM_HD_CLUSTER_KEEP_KEYS` (`[feed] port`, `address`, `[datalog] dir`,
+`rbn`, `[db] dir`). The worker drops every group of its own file that the
+hub shares (the hub's defaults where the hub's file has none), keeps the
+kept ones, and sets `SKIM_HD_CLUSTER_OFF` over all: no telnet port, no RBN
+port, no PSK Reporter, WSPRnet, archive, database, server, peers or
+recording of its own — the hub does all of that with the spots the worker
+sends up. A fragment without `[cluster]` (an older hub) is merged as
+before: its bands, `[decode]`, the feed policy and the rate.
+
+Still to come, in this order: every spot up the link whole (its message,
+DE / not calling, the extractor's context for analysis.db); the digital
+modes decoded on the worker; the worker's minute of statistics into the
+hub's history; its data for development, candidates and shadow
+extractors at the hub; its status, statistics and log on the hub's page.
 
 ## Helpers that join by themselves
 
