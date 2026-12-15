@@ -129,9 +129,11 @@ def main():
     KN = {}
     KE = []
     def known_cols(root, m1, days):
-        kf = os.path.join(root, 'known-%d.npy' % days)
+        kf = os.path.join(root, 'known-%s-%d.npy' % (a.base, days))   # rows differ by the rules' variant
         if os.path.exists(kf):
-            return np.load(kf)
+            K1 = np.load(kf)
+            if len(K1) == len(m1[0]):
+                return K1
         if days not in KN:
             from known import Known
             KN[days] = Known(a.known, days)

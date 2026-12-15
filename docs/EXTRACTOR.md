@@ -856,6 +856,28 @@ model-<tag>.txt), `export_c.py MODEL HYP OUT PREFIX` (GBDT without the dictionar
 (`nn/fixture_ref.py`: Python's spots must equal the replay's; with the fixture's `known/`, its 30 days of RBN calls,
 for the second). Gate `callev` checks them all.
 
+**On v2.1** (2026-12-15, Dan: "slouč main a přeuč na v2.1"): the learned preset now runs v2.1's rules inside
+(balanced-0.1 + `V2_KNOBS`: a call cut in two joined, a portable call's piece held; reported as `learned-0.1`),
+its rows dumped by `--preset v2` (variants.txt `v21`) and both models retrained as before (`real_train.py v21`,
+the same roots and sets, `--min-reads 2`; the dictionary's with `--known-days 30 --known-days-eval 7`). Out of
+fold, all open band-hours, RBN-confirmed calls / day+bust: v2.1's rules 44640 / 1.3 %, the model without the
+dictionary at θ 0.97 45280 / 0.8 %, with it 45172 / 0.6 % (CQWW 39593 / 1.1 → 40013 / 0.8 and 39777 / 0.6 %;
+datalog 1 3797 / 2.2 → 3967 / 1.5 and 4064 / 1.1 %). θ stays 0.97.
+
+A fresh test, never trained on: hra3's [datalog] of 2026-12-11 15Z … 12-15 10Z (646 band-hours, off a contest;
+`/mnt/sda/skimmer-sim/hra3-dl3`, the dictionary from RBN's archive of the 30 days before each row), every preset
+on the same words, judged against RBN's telnet feed (real.py's classes):
+
+| | calls | RBN-confirmed | day | bust | day+bust |
+|---|---|---|---|---|---|
+| balanced-0.1 | 9763 | 9436 | 188 | 86 | 2.8 % |
+| v2.1 | 9556 | 9302 | 143 | 55 | 2.1 % |
+| learned on v2g, with the dictionary | 10198 | 10054 | 119 | 4 | 1.2 % |
+| learned on v2.1, without | 9863 | 9665 | 105 | 58 | 1.7 % |
+| learned on v2.1, with the dictionary | 10314 | 10174 | 112 | 10 | 1.2 % |
+
+Every day the same order (with the dictionary 0.8–1.7 %, v2.1 1.7–2.4 %); 10 m had no spots there.
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their
