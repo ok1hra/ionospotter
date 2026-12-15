@@ -38,6 +38,11 @@ typedef void (*SkimIqSourceIqCb)(guint band, const float *iq, guint nframes,
 typedef void (*SkimIqSourceIq2Cb)(guint band, const float *a, const float *b, guint nframes,
                                   double rate, double centre_hz, gpointer user);
 
+/* A worker's band: the hub's station began or stopped transmitting (the
+ * frame's SKIM_HD_HUB_F_TX, hub.h) — called on the source's thread just
+ * before the first block it changed on goes to iq_cb. */
+typedef void (*SkimIqSourceTxCb)(guint band, gboolean tx, gpointer user);
+
 typedef struct {
   gboolean streaming;
   gboolean gave_up;              /* no radio: the owner should stop          */
@@ -79,6 +84,8 @@ struct _SkimIqSource {
   gpointer                  iq_user;
   SkimIqSourceIq2Cb         iq2_cb;        /* phased bands (NULL: their A
                                             * goes to iq_cb)                 */
+  SkimIqSourceTxCb          tx_cb;         /* a worker: the hub's PTT (NULL:
+                                            * not wanted); user = iq_user    */
 };
 
 /* The source [radio] type names; take_over: take the first busy radio when

@@ -140,7 +140,9 @@ typedef struct {
   guint   nframes;
   double  rate;
   double  center_hz;
-  gboolean tx;   /* PTT at ingress, before the decoder thread can lag behind */
+  gboolean tx;   /* the TX hold as the block came in: the engine thread may lag
+                  * seconds behind (S53ZO, PR #1) — a block heard during the
+                  * over is held, one heard before it decoded */
 } IqBlock;
 
 /* One slot's decode collected in pass 1 of a block (dispatch happens in
@@ -316,6 +318,7 @@ struct _SkimPipeline {
    * decode state freezes instead of releasing every channel. */
   volatile gint     tx_now;                    /* TCI trx/tune, or the setter */
   gboolean          holding;                   /* feed side: swallowing       */
+  volatile gint     holding_now;               /* holding and not capped (any thread) */
   gboolean          hold_capped;               /* cap hit — decoding resumed  */
   guint64           hold_frames;               /* swallowed this episode      */
   guint64           grace_frames;              /* post-TX settle left         */
@@ -1898,7 +1901,8 @@ static void closed_cb(gpointer user) {
   if (p->state_cb) { p->state_cb(FALSE, "connection lost", p->state_user); }
 }
 
-/* Each incoming IQ block captures the latest trx/tune broadcast. */
+/* trx/tune broadcast → the TX hold (LWS thread; an atomic flag each block
+ * takes as it is queued — iq2_cb). */
 static void tx_fwd_cb(gboolean tx, gpointer user) {
   SkimPipeline *p = user;
   g_atomic_int_set(&p->tx_now, tx ? 1 : 0);
@@ -3048,7 +3052,11 @@ static void process_block(SkimPipeline *p, IqBlock *b) {
         p->hold_capped = FALSE;
         p->hold_frames = 0;
         p->hold_pump   = 0;
-        g_message("pipeline: TX hold — decode frozen (own transmission)");
+        /* debug only: a station's PTT (POST /api/ptt) holds every CW and
+         * RTTY pipeline at each over — thousands of lines an hour in a
+         * contest; status.json ptt says what holds now */
+        g_debug("pipeline: TX hold — decode frozen (own transmission)");
+        g_atomic_int_set(&p->holding_now, 1);
         hold_begin(p);
       }
       p->grace_frames = (guint64)(HOLD_GRACE_S * b->rate);
@@ -3062,6 +3070,7 @@ static void process_block(SkimPipeline *p, IqBlock *b) {
       }
       if (!p->hold_capped) {
         p->hold_capped = TRUE;
+        g_atomic_int_set(&p->holding_now, 0);
         g_message("pipeline: TX hold cap (%.0f s) exceeded — decoding "
                   "resumes on the live band", HOLD_CAP_S);
       }
@@ -3079,8 +3088,9 @@ static void process_block(SkimPipeline *p, IqBlock *b) {
     } else {
       p->grace_frames = 0;
       p->holding = FALSE;
+      g_atomic_int_set(&p->holding_now, 0);
       hold_resume(p);
-      g_message("pipeline: TX hold released — decode resumed");
+      g_debug("pipeline: TX hold released — decode resumed");
     }
   }
 
@@ -3224,6 +3234,7 @@ gboolean skim_pipeline_start(SkimPipeline *p, GError **error) {
   }
   g_atomic_int_set(&p->tx_now, 0);   /* fresh session — no hold carried over */
   p->holding = FALSE;
+  g_atomic_int_set(&p->holding_now, 0);
   p->hold_capped = FALSE;
   p->grace_frames = 0;
   const char *device;
@@ -3293,6 +3304,7 @@ gboolean skim_pipeline_start_offline(SkimPipeline *p, GError **error) {
   p->last_prune = 0;
   g_atomic_int_set(&p->tx_now, 0);
   p->holding = FALSE;
+  g_atomic_int_set(&p->holding_now, 0);
   p->hold_capped = FALSE;
   p->grace_frames = 0;
   if (p->dlog_path) {
@@ -3640,6 +3652,10 @@ void skim_pipeline_stop(SkimPipeline *p) {
 
 void skim_pipeline_set_tx_hold(SkimPipeline *p, gboolean tx) {
   g_atomic_int_set(&p->tx_now, tx ? 1 : 0);
+}
+
+gboolean skim_pipeline_tx_holding(SkimPipeline *p) {
+  return g_atomic_int_get(&p->holding_now) != 0;
 }
 
 double skim_pipeline_vfo_hz(const SkimPipeline *p) {

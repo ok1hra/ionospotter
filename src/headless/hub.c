@@ -345,7 +345,7 @@ static inline void put24(guint8 *p, float v) {
 }
 
 void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, guint n, double rate,
-                      double centre_hz) {
+                      double centre_hz, gboolean tx) {
   if (band >= h->nb || !h->band_worker[band][0]) { return; }
   g_mutex_lock(&h->lock);
   for (guint i = 0; i < h->links->len; i++) {
@@ -371,6 +371,7 @@ void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, guint n, double
     memset(buf, 0, SKIM_HD_HUB_HDR);
     memcpy(buf, &magic, 4);
     buf[4] = (guint8)k;
+    buf[5] = tx ? SKIM_HD_HUB_F_TX : 0;
     memcpy(buf + 8, &fr, 4);
     memcpy(buf + 12, &rt, 4);
     memcpy(buf + 16, &sq, 8);

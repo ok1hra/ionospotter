@@ -857,6 +857,13 @@ function renderStatus(d) {
           `${fmt(d.bands.reduce((a, b) => a + (b.rtty_suppressed || 0), 0))} CW decodes dropped`
         : `decoded as anywhere else (${fmt(d.bands.reduce((a, b) => a + (b.rtty ? b.rtty.pairs : 0), 0))} RTTY stations copied now)`}</dd>`
       : '') +
+    // the station's PTT (POST /api/ptt, S53ZO's PR #1): only once it has been used
+    (d.ptt && (d.ptt.n || d.ptt.tx)
+      ? `<dt>station PTT</dt><dd>${d.ptt.tx ? `<b>transmitting</b> — ${fmt(d.ptt.holding)} of ${fmt(d.ptt.of)} CW/RTTY decoders held · ` : ''}` +
+        `${fmt(d.ptt.n)} over${d.ptt.n === 1 ? '' : 's'} since the start` +
+        `${d.ptt.last ? `, the last at ${new Date(d.ptt.last * 1000).toISOString().slice(11, 19)} UTC` : ''}` +
+        `${d.ptt.via === 'hub' ? ' (the hub\'s PTT)' : d.ptt.via === 'http' ? ' (POST /api/ptt)' : ''}</dd>`
+      : '') +
     `<dt>learned gate</dt><dd>${g ? `${esc(g.id)} · ${esc(g.mode)} · threshold ${fmt(g.threshold, 2)} · ` +
       `${fmt(g.below)} of ${fmt(g.spots)} below · CW only` : 'off'}</dd>` +
     `<dt>switches</dt><dd>${sw.length ? sw.map(([k, v]) => `${esc(k)}=${esc(v)}`).join('<br>') : 'none'}</dd>` +

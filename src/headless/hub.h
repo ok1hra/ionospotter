@@ -26,7 +26,10 @@
  *       lists the worker as available), or
  *   "SKIMHUB 1 REFUSED <why>\n" and closes.
  * An IQ frame: a 32-byte header (little endian: u32 magic "SKIQ", u8 band —
- * the index in the fragment's [bands], u8 flags, u16 0, u32 frames, u32
+ * the index in the fragment's [bands], u8 flags — bit 0 SKIM_HD_HUB_F_TX:
+ * the hub's station was transmitting as the block came in (its PTT, POST
+ * /api/ptt; the worker holds its CW and RTTY decoding as the hub does —
+ * S53ZO's PR #1, 2026-12-15; an older worker ignores it) —, u16 0, u32 frames, u32
  * rate, u64 seq — the band's frame count before this block, dropped ones
  * included, f64 centre Hz), then frames × (I, Q) as 24-bit little-endian
  * integers: the Red Pitaya's own samples, lossless (a float block that came
@@ -55,6 +58,7 @@ G_BEGIN_DECLS
 #define SKIM_HD_HUB_MAGIC    0x51494B53u      /* "SKIQ" little endian        */
 #define SKIM_HD_HUB_HDR      32
 #define SKIM_HD_HUB_FULLSCALE 8388608.0f      /* 2^23: int24 ↔ float          */
+#define SKIM_HD_HUB_F_TX     0x01u            /* flags: the station transmits */
 
 typedef struct _SkimHdHub SkimHdHub;
 
@@ -84,9 +88,10 @@ void       skim_hd_hub_free(SkimHdHub *h);
 guint16    skim_hd_hub_port(const SkimHdHub *h);
 
 /* One IQ block of hub band `band` (the source's thread): to the worker that
- * decodes it, if one is connected. */
+ * decodes it, if one is connected. tx: the station transmits as it came in
+ * (its PTT, POST /api/ptt) — the frame's SKIM_HD_HUB_F_TX. */
 void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, guint nframes, double rate,
-                      double centre_hz);
+                      double centre_hz, gboolean tx);
 
 /* {"port":N,"workers":[{"name","addr","auto","assigned","bands":[…],"mbps",
  *   "dropped","spots","status":<its status.json>|null}, …],

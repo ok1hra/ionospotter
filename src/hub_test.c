@@ -84,7 +84,7 @@ static char *read_line(GSocket *s) {
 static void say(GSocket *s, const char *line) { g_socket_send(s, line, strlen(line), NULL, NULL); }
 
 typedef struct {
-  guint8  band;
+  guint8  band, flags;
   guint32 frames, rate;
   guint64 seq;
   double  centre;
@@ -98,6 +98,7 @@ static gboolean read_frame(GSocket *s, Frame *f) {
   memcpy(&magic, h, 4);
   if (GUINT32_FROM_LE(magic) != SKIM_HD_HUB_MAGIC) { return FALSE; }
   f->band = h[4];
+  f->flags = h[5];
   memcpy(&f->frames, h + 8, 4);
   f->frames = GUINT32_FROM_LE(f->frames);
   memcpy(&f->rate, h + 12, 4);
@@ -153,8 +154,8 @@ int main(void) {
     iq[i] = (float)((i % 2 ? -1 : 1) * (i * 65537 % 8388607)) / SKIM_HD_HUB_FULLSCALE;
   }
   iq[0] = -1.0f;                                     /* full scale            */
-  skim_hd_hub_push(hub, 0, iq, 64, 48000, 7045500);  /* a band pc2 has not   */
-  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500);
+  skim_hd_hub_push(hub, 0, iq, 64, 48000, 7045500, FALSE);  /* a band pc2 has not   */
+  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500, FALSE);
   Frame f = { 0 };
   const gboolean got = read_frame(w, &f);
   check("a frame of pc2's band: its band 0, 64 frames, 48 kHz, seq 0, the centre",
@@ -166,8 +167,12 @@ int main(void) {
   }
   check("… every sample exact (int24, -1.0 = -2^23)", exact && f.v[0] == -8388608);
   g_free(f.v);
-  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500);
-  check("the next frame: seq 64", read_frame(w, &f) && f.seq == 64);
+  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500, FALSE);
+  check("the next frame: seq 64, no TX flag", read_frame(w, &f) && f.seq == 64 && f.flags == 0);
+  g_free(f.v);
+  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500, TRUE);     /* the station's PTT */
+  check("a block that came in during an over: the TX flag (S53ZO's PR #1)",
+        read_frame(w, &f) && f.seq == 128 && f.flags == SKIM_HD_HUB_F_TX);
   g_free(f.v);
 
   printf("== the worker's lines\n");
@@ -224,7 +229,7 @@ int main(void) {
   printf("== a worker that stops reading\n");
   const gint64 t0 = g_get_monotonic_time();
   static float big[2 * 4800];
-  for (int i = 0; i < 3000; i++) { skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500); }
+  for (int i = 0; i < 3000; i++) { skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500, FALSE); }
   const double secs = (g_get_monotonic_time() - t0) / 1e6;
   j = skim_hd_hub_json(hub);
   guint64 dropped = 0;
@@ -239,7 +244,7 @@ int main(void) {
    * slower machine: CI's container), so what arrives can have gaps of its
    * own — whole blocks, in order, never an overlap */
   const guint64 queued = 3000ull * 4800 - dropped;
-  guint64 expect = 128, taken = 0;
+  guint64 expect = 192, taken = 0;   /* three blocks of 64 read above */
   gboolean ordered = TRUE;
   while (taken < queued && read_frame(w, &f)) {
     ordered = ordered && f.seq >= expect && (f.seq - expect) % 4800 == 0;
@@ -247,11 +252,11 @@ int main(void) {
     taken += f.frames;
     g_free(f.v);
   }
-  skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500);
+  skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500, FALSE);
   const gboolean more = read_frame(w, &f);
   check("… the queued ones arrive in order, the next one's seq shows the gap",
-        ordered && taken == queued && more && f.seq == 128 + 3000ull * 4800);
-  if (!(ordered && taken == queued && more && f.seq == 128 + 3000ull * 4800)) {
+        ordered && taken == queued && more && f.seq == 192 + 3000ull * 4800);
+  if (!(ordered && taken == queued && more && f.seq == 192 + 3000ull * 4800)) {
     printf("       ordered %d, taken %" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT ", more %d, seq %" G_GUINT64_FORMAT "\n",
            ordered, taken, queued, more, more ? f.seq : 0);
   }
@@ -290,7 +295,7 @@ int main(void) {
       if (in) { break; }
       g_usleep(10 * 1000);
     }
-    skim_hd_hub_push(oh, 3, iq, 64, 48000, 7003000);
+    skim_hd_hub_push(oh, 3, iq, 64, 48000, 7003000, FALSE);
     Frame of = { 0 };
     check("b3's IQ reaches h1 as its band 1 (b1 is its band 0)", read_frame(h1, &of) && of.band == 1);
     g_free(of.v);
