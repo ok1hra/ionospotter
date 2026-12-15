@@ -273,6 +273,53 @@ check "log: the switch with its kind" $?
 grep -q "decode: DeepCW asked for, not available (no model at" "$T/log"
 check "log: DeepCW asked for, not available, why" $?
 
+# ---- the station's PTT (S53ZO's PR #1): two CW pipelines and one RTTY held ---------
+# the local network without a sign-in (no cookie here), never through a proxy
+# nor from another site's page; each block takes the state as it comes in
+ptt=http://127.0.0.1:$HTTP/api/ptt
+ptt_code() { curl -s -o /dev/null -w '%{http_code}' "$@" "$ptt"; }
+pttj() {  # a python expression over status.json's ptt object (p)
+  curl -s "http://127.0.0.1:$HTTP/status.json" |
+    python3 -c "import json,sys; p=json.load(sys.stdin)['ptt']; print($1)" 2>/dev/null
+}
+[[ $(pttj 'p["tx"], p["n"], p["last"], p["via"], p["holding"], p["of"]') == "False 0 None None 0 3" ]]
+check "ptt: status.json — nothing yet, 3 pipelines that a PTT would hold" $?
+[[ $(ptt_code --json '{"tx":"true"}') == 400 && $(ptt_code --json '{"tx":true}x') == 400 ]]
+check "ptt: refuses a non-boolean or trailing data" $?
+[[ $(ptt_code -d 'tx=true') == 415 ]]; check "ptt: requires JSON" $?
+[[ $(ptt_code -H 'Origin: http://other.example' --json '{"tx":true}') == 403 &&
+   $(ptt_code -H 'Sec-Fetch-Site: cross-site' --json '{"tx":true}') == 403 ]]
+check "ptt: refuses another site's page" $?
+[[ $(ptt_code -H 'X-Forwarded-For: 203.0.113.9' --json '{"tx":true}') == 403 ]]
+check "ptt: refuses a request through a proxy (its address is the proxy's)" $?
+[[ $(ptt_code -H 'Host: evil.example' --json '{"tx":true}') == 403 ]]
+check "ptt: refuses a Host that is not this machine (DNS rebinding)" $?
+[[ $(ptt_code --json "{\"tx\":$(printf 'false %.0s' {1..20})}") == 413 ]]
+check "ptt: a body over 64 bytes is refused before it is read" $?
+[[ $(pttj 'p["n"], p["holding"]') == "0 0" ]]; check "ptt: … none of them took effect" $?
+[[ $(curl -s --json '{ "tx" : true }' "$ptt") == '{"tx":true}' ]]
+check "ptt: key-down from the local network, no sign-in" $?
+wait_ptt() {  # the expected "holding of" pair
+  for _ in $(seq 40); do
+    [[ $(pttj 'p["holding"], p["of"]') == "$1" ]] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+wait_ptt "3 3"; check "ptt: both CW bands and RTTY held" $?
+[[ $(pttj 'p["tx"], p["n"], p["via"], p["last"] > 0') == "True 1 http True" ]]
+check "ptt: status.json — transmitting, the first over, over HTTP" $?
+grep -q "ptt: the station transmits (POST /api/ptt from 127.0.0.1)" "$T/log"
+check "ptt: the first over said in the log, with its address" $?
+[[ $(curl -s --json '{"tx":false}' "$ptt") == '{"tx":false}' ]]
+check "ptt: key-up" $?
+wait_ptt "0 3"; check "ptt: all three pipelines resume" $?
+curl -s -o /dev/null --json '{"tx":true}' "$ptt"; curl -s -o /dev/null --json '{"tx":true}' "$ptt"
+wait_ptt "3 3" && curl -s -o /dev/null --json '{"tx":false}' "$ptt" && wait_ptt "0 3" &&
+  [[ $(pttj 'p["n"]') == 2 && $(grep -c "ptt: the station transmits" "$T/log") == 1 &&
+     $(grep -c "TX hold — decode frozen" "$T/log") == 0 ]]
+check "ptt: a second over counted once (TX twice), the log quiet" $?
+
 # ---- the DeepCW model from the web page: the bad mirror is refused -------------------
 code=$(curl -s -b "$T/jar" -o "$T/r.json" -w '%{http_code}' -H "Origin: http://evil.example" -X POST "http://127.0.0.1:$HTTP/api/deepcw")
 [[ $code == 403 ]]; check "web: a page from another origin may not fetch the model (403)" $?

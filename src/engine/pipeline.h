@@ -520,14 +520,19 @@ typedef struct {
 guint    skim_pipeline_phase_wins(SkimPipeline *p, SkimPipelinePhaseWin *out, guint max);
 
 /* TX hold: TRUE while the operator's own radio
- * transmits. Live it is driven automatically from the TCI trx/tune
- * broadcasts (sdr-for-linux ≥ cc470af reports the real keyed state); the
- * offline harness/gates drive it by hand. While held the pipeline swallows
+ * transmits. With TCI it is driven from the trx/tune broadcasts
+ * (sdr-for-linux ≥ cc470af reports the real keyed state); in IonoSpotter
+ * from the station's PTT (POST /api/ptt, a hub's flag — headless_main.c);
+ * the offline harness/gates drive it by hand. While held the pipeline swallows
  * IQ blocks — every decoder/extractor/squelch time constant freezes instead
  * of adapting to the self-deafened band — and resumes with a bit-level
  * resync ~300 ms after release, so the answering station decodes from its
  * first characters. A ~30 s cap unfreezes a stuck hold. Thread-safe. */
 void skim_pipeline_set_tx_hold(SkimPipeline *p, gboolean tx);
+/* The decoders held now (a TX hold on, its 30-s cap not run out). The setter
+ * is not taken at once: a block takes the TX state as it comes in and the
+ * engine thread holds from that block on. Any thread. */
+gboolean skim_pipeline_tx_holding(SkimPipeline *p);
 
 /* The radio's tuned frequency (0 until the first vfo broadcast lands). */
 double skim_pipeline_vfo_hz(const SkimPipeline *p);

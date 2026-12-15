@@ -262,6 +262,8 @@ typedef struct {
   /* [db] analysis: why each decoder was paused at the last look (main loop) */
   const char   *db_why[M_N];
   gboolean      db_why_init;
+  volatile gint ptt_hub;       /* a worker: the hub's station transmits (its
+                                * frames' flag — source_hub.c, rx_tx_cb)     */
 } Band;
 
 typedef struct {
@@ -425,6 +427,13 @@ typedef struct {
   SkimHdSpeedtest *speedtest;  /* this PC's connection, M-Lab ndt7 (speedtest.h) */
   guint         rp_tick;       /* seconds since its last status read          */
   gboolean      rp_probed;
+  /* the station's PTT (S53ZO's PR #1, 2026-12-15): POST /api/ptt, or on a
+   * worker the hub's flag; every block takes it as it comes in (rx_iq2_cb) */
+  volatile gint ptt_tx;        /* transmitting now (POST /api/ptt)            */
+  volatile gint ptt_n;         /* overs since the start                       */
+  volatile gint ptt_last_s;    /* unix s the last one began (0 = none yet)    */
+  volatile gint ptt_via;       /* 1 POST /api/ptt, 2 the hub                  */
+  volatile gint ptt_said;      /* the first over said in the log              */
 } Hd;
 
 static void board_json(Hd *h, GString *json);   /* "rp_board" in status.json */
@@ -788,13 +797,17 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
                                   ((what & DIGI_OHF) && b->ohf_div));
     digi_push(h, i, digi_iq, n, rate, what, div ? iq : NULL, div ? iq_b : NULL);
   }
+  /* the station's PTT: the block takes it as it came in — the pipeline's
+   * engine thread may be seconds behind, a worker's link more */
+  const gboolean tx = g_atomic_int_get(&h->ptt_tx) || g_atomic_int_get(&b->ptt_hub);
   if (b->worker) {                             /* decoded on another PC     */
-    if (h->hub) { skim_hd_hub_push(h->hub, i, iq, n, rate, centre); }
+    if (h->hub) { skim_hd_hub_push(h->hub, i, iq, n, rate, centre, tx); }
     return;
   }
   const gboolean phased = h->cfg.band[i].phased;
   for (guint k = 0; k < M_N; k++) {
     if (b->dec[k].p && !g_atomic_int_get(&b->dec[k].paused)) {
+      skim_pipeline_set_tx_hold(b->dec[k].p, tx);
       if (phased) {
         skim_pipeline_push2(b->dec[k].p, iq, iq_b, n, rate, centre);
       } else {
@@ -2038,6 +2051,25 @@ static void status_build(Hd *h, gboolean print) {
       h->feed ? h->cfg.feed_port : 0, h->cfg.feed_rtty ? "true" : "false", fclients, flines,
       (guint)skim_callsign_dict_size(), up_s, joffline, h->joined ? "true" : "false");
   g_free(joffline);
+  {                                            /* the station's PTT (POST /api/ptt) */
+    guint held = 0, of = 0;
+    for (guint i = 0; i < h->nb; i++) {
+      for (guint k = 0; k < M_N; k++) {
+        SkimPipeline *p = h->band[i].dec[k].p;
+        if (!p || g_atomic_int_get(&h->band[i].dec[k].paused)) { continue; }
+        of++;
+        if (skim_pipeline_tx_holding(p)) { held++; }
+      }
+    }
+    gboolean tx = g_atomic_int_get(&h->ptt_tx) != 0;
+    for (guint i = 0; i < h->nb && !tx; i++) { tx = g_atomic_int_get(&h->band[i].ptt_hub) != 0; }
+    const gint last = g_atomic_int_get(&h->ptt_last_s), via = g_atomic_int_get(&h->ptt_via);
+    g_string_append_printf(json, ",\"ptt\":{\"tx\":%s,\"n\":%d,\"last\":", tx ? "true" : "false",
+                           g_atomic_int_get(&h->ptt_n));
+    if (last) { g_string_append_printf(json, "%d", last); } else { g_string_append(json, "null"); }
+    g_string_append_printf(json, ",\"via\":%s,\"holding\":%u,\"of\":%u}",
+                           via == 1 ? "\"http\"" : via == 2 ? "\"hub\"" : "null", held, of);
+  }
   if (h->extcmp) {                             /* the extractors' comparison page: its modes */
     char *xj = skim_hd_extcmp_status_json(h->extcmp);
     g_string_append_printf(json, ",\"extcmp\":%s", xj);
@@ -3404,6 +3436,41 @@ static char *status_public(const char *full, gboolean outside) {
 }
 
 static gboolean fastrx_may(const Hd *h, SkimHdWebWho who);
+
+/* An over begins: counted, and the first one said in the log (any thread). */
+static void ptt_over(Hd *h, gint via, const char *how) {
+  g_atomic_int_inc(&h->ptt_n);
+  g_atomic_int_set(&h->ptt_last_s, (gint)(g_get_real_time() / G_USEC_PER_SEC));
+  g_atomic_int_set(&h->ptt_via, via);
+  if (g_atomic_int_compare_and_exchange(&h->ptt_said, 0, 1)) {
+    g_message("ptt: the station transmits (%s) — its CW and RTTY decoding held while it does "
+              "(said once a start; status.json ptt counts the overs)", how);
+  }
+}
+
+/* POST /api/ptt (web.c: the local network only). The pipelines are not set
+ * here: each block takes the state as it comes in (rx_iq2_cb) — a band
+ * whose decoder starts mid-over too, and a worker's from the hub's flag. */
+static void web_ptt(gboolean tx, const char *from, gpointer user) {
+  Hd *h = user;
+  const gboolean was = g_atomic_int_get(&h->ptt_tx) != 0;
+  g_atomic_int_set(&h->ptt_tx, tx ? 1 : 0);
+  if (tx && !was) {
+    char *how = g_strdup_printf("POST /api/ptt from %s", from ? from : "?");
+    ptt_over(h, 1, how);
+    g_free(how);
+  }
+}
+
+/* A worker: the hub's station began or stopped transmitting on band i (the
+ * source's thread, just before the block it changed on). */
+static void rx_tx_cb(guint i, gboolean tx, gpointer user) {
+  Hd *h = user;
+  if (i >= h->nb) { return; }
+  const gboolean was = g_atomic_int_get(&h->band[i].ptt_hub) != 0;
+  g_atomic_int_set(&h->band[i].ptt_hub, tx ? 1 : 0);
+  if (tx && !was && i == 0) { ptt_over(h, 2, "the hub's PTT"); }   /* every band flips: once */
+}
 
 static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char **type,
                         gpointer user) {
@@ -7125,7 +7192,7 @@ int main(int argc, char **argv) {
       .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
-      .deepcw = web_deepcw,
+      .deepcw = web_deepcw, .ptt = web_ptt,
       .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post,
       .speedtest = web_speedtest, .speedtest_post = web_speedtest_post,
       .v4bench = web_v4bench,
@@ -7274,6 +7341,7 @@ int main(int argc, char **argv) {
     h->src = skim_iq_source_new(c, h->take_over, rx_iq_cb, h);
   }
   h->src->iq2_cb = rx_iq2_cb;                  /* phased bands (ip=ab)        */
+  h->src->tx_cb = rx_tx_cb;                    /* a worker: the hub's PTT     */
   g_free(hub_frag);
   if (c->source == SKIM_HD_SOURCE_HPSDR_P1) {
     const glong rm = skim_hd_rmem_max();

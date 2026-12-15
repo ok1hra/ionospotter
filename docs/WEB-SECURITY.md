@@ -43,6 +43,39 @@ Origin; `GET /api/manager` says whether this client may sign in, whether a
 password is set and whether it is signed in (the setup code's file only to
 one that may).
 
+## The station's PTT
+
+`POST /api/ptt` (S53ZO's pull request #1; Dan, 2026-12-15: "jen v lokální
+síti bez loginu") is the one POST that needs no sign-in: the station's
+controller — a logger, a sequencer, a script — has no session cookie. It
+holds every CW and RTTY decoder while the station transmits, 30 s at most
+an over, so the worst a stranger could do with it is hold the decoding.
+Instead of the manager's rules it takes, all four (`ptt_refused` in
+`src/headless/web.c`, already in the early handler, before the body):
+
+1. an address of the local network — 127.0.0.0/8, ::1, 10.0.0.0/8,
+   172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10 —
+   fixed in the code, whatever `settings_from` or `free_from` say (a
+   `free_from` opened wide for visitors must not open it);
+2. no proxy forwarded it (rule 2 above: through one, the address is the
+   proxy's);
+3. its `Host` is this machine (rule 3 above: DNS rebinding);
+4. no other site's page sent it: `Sec-Fetch-Site` same-origin or none, an
+   `Origin` only this page's. A browser's cross-site POST with
+   `application/json` needs a preflight, which this server never answers;
+   one as a form is refused anyway (415).
+
+What these rules cannot tell, as with `free_from`: a TCP tunnel (`ssh -R`,
+frp, ngrok's TCP, socat) brings its visitors from 127.0.0.1 without a
+header — behind one, anyone can hold the decoding, 30 s an over, and
+nothing more: no setting, no data, nothing sent.
+
+The body is 64 bytes at most (413 before it is read) and exactly
+`{"tx":true}` or `{"tx":false}`, spaces allowed (400 otherwise). Gate
+`headless-mock`: no cookie, another site's Origin and `Sec-Fetch-Site`, a
+proxy's header, a foreign Host, a long body, then a whole over held and
+released; `hub-mock`: the hub's PTT holds its worker's decoders too.
+
 ## Who must sign in
 
 With `[visitors] login=true` (the default), a viewer that is not **free**

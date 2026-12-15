@@ -130,6 +130,24 @@ v=$(py "$ws" '"streaming from the hub" in d["radio"], d["streaming"], [b["band"]
 [[ $v == "True True ['20m']" ]]; check "worker status: streaming from the hub, the one band" $? "$v"
 grep -q "hub link: 127.0.0.1:$HUB assigns 1 band to pc2" "$T/w/log"; check "worker log: the band assigned" $?
 
+# the station's PTT at the hub (S53ZO's PR #1): its own 40m held, and pc2's
+# 20m too — the flag rides in the hub's IQ frames, the worker holds its CW
+wptt() {  # host port "holding of" — waits for that pair
+  for _ in $(seq 50); do
+    [[ $(curl -s "http://127.0.0.1:$1/status.json" |
+         python3 -c "import json,sys; p=json.load(sys.stdin)['ptt']; print(p['holding'], p['of'])" 2>/dev/null) == "$2" ]] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+[[ $(curl -s --json '{"tx":true}' "http://127.0.0.1:$HHTTP/api/ptt") == '{"tx":true}' ]] &&
+  wptt "$HHTTP" "1 1" && wptt "$WHTTP" "1 1"
+check "PTT at the hub: its 40m held, and pc2's 20m through the hub's frames" $?
+v=$(py "$(curl -s "http://127.0.0.1:$WHTTP/status.json")" 'd["ptt"]["tx"], d["ptt"]["n"], d["ptt"]["via"]')
+[[ $v == "True 1 hub" ]]; check "… the worker's status.json: transmitting, one over, from the hub" $? "$v"
+curl -s -o /dev/null --json '{"tx":false}' "http://127.0.0.1:$HHTTP/api/ptt"
+wptt "$HHTTP" "0 1" && wptt "$WHTTP" "0 1"; check "… and both resume after it" $?
+
 v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/spots")" '[(x["band"], x["src"]) for x in d["spots"] if x["call"] == "OK1MCK"]')
 # 20m comes from pc2 — over the link or through its feed (the peer), whichever is first
 [[ ( $v == *"('20m', 'pc2')"* || $v == *"('20m', '127.0.0.1:$WFEED')"* ) && $v == *"('40m', '')"* ]]
