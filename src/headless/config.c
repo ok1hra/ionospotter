@@ -144,10 +144,7 @@ static const char DEFAULT_CONFIG[] =
   "#extractor_shadow=v2\n"
   "# … and a second one beside it, the same way (empty = gated)\n"
   "#extractor_shadow2=gated\n"
-  "# the learned extractor's dictionary: the RBN's CW calls of the 30 days\n"
-  "# before, read from its telnet feed under [feed] call (rbn-calls/ in the\n"
-  "# state dir; used from 7 days listened)\n"
-  "#rbn_calls=true\n# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
+  "# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
   "log=false\n"
   "# on a band that decodes RTTY too, keep its CW decoders off the RTTY stations\n"
   "# it copies (an FSK tone reads as junk CW); off until measured live\n"
@@ -1211,8 +1208,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   {
     double w;
     if (!opt_num(kf, "decode", "v4_workers", 0, 0, 64, TRUE, &w, path, error) ||
-        !opt_bool(kf, "decode", "v4_guard", TRUE, &h->v4_guard, path, error) ||
-        !opt_bool(kf, "decode", "rbn_calls", TRUE, &h->rbn_calls, path, error)) {
+        !opt_bool(kf, "decode", "v4_guard", TRUE, &h->v4_guard, path, error)) {
       return FALSE;
     }
     h->v4_workers = (guint)w;
