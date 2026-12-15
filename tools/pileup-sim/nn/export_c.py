@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """export_c.py MODEL HYPFILE OUT.h [PREFIX] — a LightGBM model (real_train.py's
 model-<tag>.txt) as C tables for src/engine/callev.c (PREFIX, default GBDT,
-names them: callev_gbdt_tables.h is GBDT, the model with the air's dictionary
-callev_gbdk_tables.h GBDK).
+names them: callev_gbdt_tables.h is GBDT, the model with the station's own
+dictionary callev_gbdo_tables.h GBDO).
 
 The features are the hypothesis dump's columns (callev.c HYP_COLS) without
-g0.DROP, in that order, then g0.KNOWN for a model trained with --known — HYPFILE (any hyp-*.tsv) gives the header, so the
+g0.DROP, in that order, then g0.OWN for a model trained with --own (g0.KNOWN with --known) — HYPFILE (any hyp-*.tsv) gives the header, so the
 generated table maps each feature to its field of the dump's line. The C side
 reads that line's text back (strtod → float → double, as numpy float32 →
 LightGBM did), so its P equals the Python one bit for bit.
@@ -18,7 +18,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from g0 import DROP, KNOWN  # noqa: E402
+from g0 import DROP, KNOWN, OWN  # noqa: E402
 
 
 def main():
@@ -33,6 +33,8 @@ def main():
     nfeat = int(re.search(r'max_feature_idx=(\d+)', s).group(1)) + 1
     if nfeat == len(names) + len(KNOWN):       # real_train.py --known: the air's dictionary last
         names += KNOWN
+    elif nfeat == len(names) + len(OWN):       # real_train.py --own: the station's own dictionary last
+        names += OWN
     assert nfeat == len(names), 'model has %d features, the dump %d' % (nfeat, len(names))
     assert re.search(r'^num_class=1$', s, re.M) and re.search(r'^objective=binary sigmoid:1$', s, re.M)
     field = [cols.index(n) for n in names]

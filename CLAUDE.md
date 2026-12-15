@@ -206,8 +206,13 @@ here; what was done and why is in git.
   its spots are `learned-0.1`. CW only. **Offline only** (Dan, 2026-12-15:
   every function works without the internet): the RBN labels its training,
   never a run — the RBN dictionary (`rbn_calls.c`, `known_calls.c`,
-  `learned-0.1k`) left the product the same day (in git, a2b8e07); IonoSpotter's
-  own spots as a dictionary measured, not built (EXTRACTOR.md). EXTRACTOR.md "The learned decision layer". hra2 runs
+  `learned-0.1k`) left the product the same day (in git, a2b8e07). **Its own
+  dictionary** instead (same day, Dan): every spot of this station
+  (`spot_log_add`, not a peer's) into `own_calls.c` — a call's CW bands and
+  digital days a UTC day, `<state>/ionospotter/own-calls/`, 31 days, filled
+  once from [db] by a child (`--own-calls-seed`); from 7 days on the model
+  with it decides (`callev_gbdo_tables.h`, spots `learned-0.1o`); gate
+  `own-calls`; EXTRACTOR.md "Its own dictionary". EXTRACTOR.md "The learned decision layer". hra2 runs
   `extractor=current` since 2026-12-03 until a build with this (which reads
   it as balanced). Its spot
   SNR is the word window's SNR in 500 Hz (`wsnr`, as the text path) since

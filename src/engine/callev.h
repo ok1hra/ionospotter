@@ -146,8 +146,14 @@ void        skim_callev_free(SkimCallev *x);
  * such knob. */
 gboolean    skim_callev_set_knob(SkimCallev *x, const char *name, double v);
 /* The learned layer's P of one hypothesis line (SKIM_CALLEV_HYP's format,
- * without its newline or with it) — for the gate */
-double      skim_callev_gbdt_p(const char *line);
+ * without its newline or with it) — for the gate; own = the model with the
+ * station's own dictionary (the line's ob … eeg, own_calls.h). */
+double      skim_callev_gbdt_p(const char *line, gboolean own);
+
+/* learned's name for its spots: "learned-0.1", "learned-0.1o" while the
+ * model with the station's own dictionary decided its last spot; NULL for
+ * any other preset (its tag is skim_callev_preset_tag's). */
+const char *skim_callev_learned_tag(const SkimCallev *x);
 
 /* Also the callers (SkimCallevSpot.caller), each call once a respot window:
  * one MASTER.SCP knows or read twice. Off by default — the owners' spots
