@@ -3382,7 +3382,10 @@ function ohfShow(bands) {
   let run = '';
   if (o && o.on) {
     const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(0)} kB` : `${n} B`);
-    run = ` · running: ${o.dials.length ? o.dials.map((d) => `${esc(d.band)}${d.narrow ? ' narrow' : ''}`).join(', ') : 'no frequency'}` +
+    // several dials a band since the band plans' list (60 m holds up to 7): a band once, ×N
+    const per = [];
+    for (const d of o.dials) { const x = per.find((p) => p[0] === d.band); if (x) x[1]++; else per.push([d.band, 1]); }
+    run = ` · running: ${o.dials.length ? per.map(([bd, n]) => `${esc(bd)}${n > 1 ? ` ×${n}` : ''}`).join(', ') : 'no frequency'}` +
       (o.decoder ? '' : ' — <b class="bad">no decoder (ionospotter-ohfd) found</b>') +
       ` · ${sinceStart(status)}: ${fmt(o.bursts)} bursts, ${fmt(o.headers)} headers read, ${fmt(o.payloads)} payloads, ` +
       `${fmt(o.files)} files, ${fmt(o.spots)} spots` +
@@ -3391,6 +3394,15 @@ function ohfShow(bands) {
   el.innerHTML = (got.length
     ? `Decoded on ${got.map(([b, d]) => `<b>${esc(b)}</b> ${fmtKhz(d / 1000)}`).join(', ')}`
     : 'Not decoded now: no OHF frequency inside the bands ticked for OHF at their rate') + DIG_LINK + digRun(run);
+  // the table: is the frequency received by a band ticked for OHF (as edited), is it decoded now
+  const live = new Set(((o && o.on && o.dials) || []).map((d) => d.dial_hz));
+  for (const tr of document.querySelectorAll('#ohf-dials tbody tr')) {
+    const hz = Number(tr.dataset.hz), td = tr.querySelector('.now'), ticked = tr.querySelector('.ohf-on').checked;
+    const here = got.find(([, d]) => d === hz), now = ticked && live.has(hz);
+    td.className = `now ${ticked && here ? 'here' : 'no'}`;
+    td.textContent = !ticked ? '' : now ? '●' : here ? '○' : '–';
+    td.title = !ticked ? '' : now ? 'decoded now' : here ? `${here[0]} takes it: decoded once saved` : 'no band ticked for OHF receives it';
+  }
 }
 on('#settings', 'input', (e) => { if (e.target.name === 'ohf.dials') { wsprShow(); drawMatrix(); } });
 
@@ -3435,8 +3447,41 @@ if ($('#os-close')) $('#os-close').addEventListener('click', () => $('#ohf-saved
 // JTTY: WSJT-X 3.3's dials (models/FrequencyList.cpp; src/headless/jtty.c)
 const JTTY_DIALS = [['160m', 1839000], ['80m', 3572000], ['40m', 7078000], ['30m', 10140000], ['20m', 14090000],
   ['17m', 18104000], ['15m', 21090000], ['12m', 24920000], ['10m', 28090000], ['6m', 50160000]];
-// OHF: open-hf-2800's trial dials (USB-D; 30 m narrow only — src/headless/ohf_dials.c)
-const OHF_DIALS = [['40m', 7088000], ['30m', 10133000, true], ['20m', 14115000], ['10m', 28110000]];
+// OHF: the calling frequencies of open-hf-2800's band plan profiles, every region's —
+// [band, dial Hz, narrow (the 500 Hz slots only), the band plans that name it, each one's
+// own words]; src/headless/ohf_dials.c holds the same (gate ohf-product), both made by
+// tools/ohf-dials.py
+const OHF_DIALS = [
+  ['160m', 1840000, false, 'R1 UK', 'IARU Region 1 (Europe / Africa): 160m Wide, wide — R1 2.7k digi\nUnited Kingdom (Ofcom / RSGB): 160m Wide, wide — RSGB 2.7k digi'],
+  ['160m', 1842000, false, 'R2 R3 US any', 'IARU Region 2 (Americas, Non-US): 160m, wide — R2 160m calling\nIARU Region 3 (Asia-Pacific): 160m, wide — R3 160m calling\nUnrestricted (Operator Responsibility): 160m, wide\nUnited States (FCC Part 97): 160m, wide — US 160m digital calling'],
+  ['80m', 3581000, false, 'all', 'IARU Region 1 (Europe / Africa): 80m N, narrow — 500 Hz / global\nIARU Region 2 (Americas, Non-US): 80m, wide — R2 80m calling\nIARU Region 3 (Asia-Pacific): 80m N, narrow — 500 Hz / global\nUnited Kingdom (Ofcom / RSGB): 80m N, narrow — 500 Hz / US interop\nUnrestricted (Operator Responsibility): 80m (3.581), wide — R2 / Narrow global\nUnited States (FCC Part 97): 80m, wide — US 80m NVIS calling (above JS8, below ACDS)'],
+  ['80m', 3605000, false, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 80m Wide, wide — R1 2.7k digi\nIARU Region 3 (Asia-Pacific): 80m Wide, wide — R3 2.7k\nUnited Kingdom (Ofcom / RSGB): 80m Wide, wide — RSGB 2.7k digi\nUnrestricted (Operator Responsibility): 80m (3.605), wide — R1/R3 wide'],
+  ['60m', 5330500, false, 'US', 'United States (FCC Part 97): 60m Ch1, wide — US 2.8k'],
+  ['60m', 5346500, false, 'US', 'United States (FCC Part 97): 60m Ch2, wide — US 2.8k'],
+  ['60m', 5354000, true, 'R1 UK', 'IARU Region 1 (Europe / Africa): 60m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 60m N, narrow — 500 Hz WRC-15 (<=5358)'],
+  ['60m', 5357000, false, 'R1 R2 R3 US any', 'IARU Region 1 (Europe / Africa): 60m Wide, wide — WRC-15 USB\nIARU Region 2 (Americas, Non-US): 60m, wide — WRC-15 USB\nIARU Region 3 (Asia-Pacific): 60m, wide — WRC-15 USB\nUnrestricted (Operator Responsibility): 60m, wide — WRC-15 / US Ch3\nUnited States (FCC Part 97): 60m Ch3, wide — US 2.8k'],
+  ['60m', 5367000, false, 'UK', 'United Kingdom (Ofcom / RSGB): 60m Wide, wide — UK 5362–5374.5 (above WRC-15)'],
+  ['60m', 5371500, false, 'US', 'United States (FCC Part 97): 60m Ch4, wide — US 2.8k'],
+  ['60m', 5403500, false, 'UK US', 'United Kingdom (Ofcom / RSGB): 60m US/UK, wide — UK/US Ch5\nUnited States (FCC Part 97): 60m Ch5, wide — US 2.8k'],
+  ['40m', 7044000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 40m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 40m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 40m N, narrow — 500 Hz'],
+  ['40m', 7055000, false, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 40m Wide, wide — R1 2.7k digi\nIARU Region 3 (Asia-Pacific): 40m Wide, wide — R3 2.7k\nUnited Kingdom (Ofcom / RSGB): 40m Wide, wide — RSGB 2.7k digi\nUnrestricted (Operator Responsibility): 40m (7.055), wide — R1/R3 wide'],
+  ['40m', 7088000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 40m, wide — R2 40m calling\nUnrestricted (Operator Responsibility): 40m (7.088), wide — R2 wide\nUnited States (FCC Part 97): 40m, wide — Primary US regional / NVIS calling'],
+  ['30m', 10133000, true, 'all', 'IARU Region 1 (Europe / Africa): 30m N, narrow — 500 Hz\nIARU Region 2 (Americas, Non-US): 30m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 30m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 30m N, narrow — 500 Hz\nUnrestricted (Operator Responsibility): 30m N, narrow — 500 Hz\nUnited States (FCC Part 97): 30m N, narrow — 500 Hz'],
+  ['20m', 14095000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 20m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 20m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 20m N, narrow — 500 Hz'],
+  ['20m', 14105000, false, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 20m Wide, wide — R1 2.7k digi\nIARU Region 3 (Asia-Pacific): 20m Wide, wide — R3 2.7k digi\nUnited Kingdom (Ofcom / RSGB): 20m Wide, wide — RSGB 2.7k digi\nUnrestricted (Operator Responsibility): 20m (14.105), wide — R1/R3 wide'],
+  ['20m', 14115000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 20m, wide — R2 20m calling\nUnrestricted (Operator Responsibility): 20m (14.115), wide — R2 wide\nUnited States (FCC Part 97): 20m, wide — Primary US skywave / DX calling'],
+  ['17m', 18105000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 17m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 17m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 17m N, narrow — 500 Hz'],
+  ['17m', 18106000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 17m, wide — R2 17m calling\nUnrestricted (Operator Responsibility): 17m, wide\nUnited States (FCC Part 97): 17m, wide — US 17m calling'],
+  ['17m', 18112000, false, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 17m Wide, wide — R1 2.7k\nIARU Region 3 (Asia-Pacific): 17m Wide, wide — R3 2.7k\nUnited Kingdom (Ofcom / RSGB): 17m Wide, wide — RSGB 2.7k'],
+  ['15m', 21095000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 15m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 15m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 15m N, narrow — 500 Hz'],
+  ['15m', 21115000, false, 'all', 'IARU Region 1 (Europe / Africa): 15m Wide, wide — R1/US 2.7k digi\nIARU Region 2 (Americas, Non-US): 15m, wide — R2/R1 15m calling\nIARU Region 3 (Asia-Pacific): 15m Wide, wide — Global 2.7k digi\nUnited Kingdom (Ofcom / RSGB): 15m Wide, wide — RSGB/US 2.7k digi\nUnrestricted (Operator Responsibility): 15m, wide\nUnited States (FCC Part 97): 15m, wide — US/EU 15m wide digital calling'],
+  ['12m', 24925000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 12m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 12m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 12m N, narrow — 500 Hz'],
+  ['12m', 24926000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 12m, wide — R2 12m calling\nUnrestricted (Operator Responsibility): 12m, wide\nUnited States (FCC Part 97): 12m, wide — US 12m calling'],
+  ['12m', 24932000, false, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 12m Wide, wide — R1 2.7k\nIARU Region 3 (Asia-Pacific): 12m Wide, wide — R3 2.7k\nUnited Kingdom (Ofcom / RSGB): 12m Wide, wide — RSGB 2.7k'],
+  ['10m', 28110000, false, 'all', 'IARU Region 1 (Europe / Africa): 10m N, narrow — 500 Hz\nIARU Region 2 (Americas, Non-US): 10m, wide — R2 10m calling\nIARU Region 3 (Asia-Pacific): 10m N, narrow — 500 Hz / global\nUnited Kingdom (Ofcom / RSGB): 10m N, narrow — 500 Hz / US interop\nUnrestricted (Operator Responsibility): 10m, wide\nUnited States (FCC Part 97): 10m, wide — Tech/Gen/Extra 10m calling'],
+  ['10m', 28310000, false, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 10m Wide, wide — R1 2.7k\nIARU Region 3 (Asia-Pacific): 10m Wide, wide — R3 2.7k\nUnited Kingdom (Ofcom / RSGB): 10m Wide, wide — RSGB 2.7k'],
+  ['6m', 50320000, false, 'all', 'IARU Region 1 (Europe / Africa): 6m, wide — 6m digital calling\nIARU Region 2 (Americas, Non-US): 6m, wide — 6m digital calling\nIARU Region 3 (Asia-Pacific): 6m, wide — 6m digital calling\nUnited Kingdom (Ofcom / RSGB): 6m, wide — 6m MGM digital\nUnrestricted (Operator Responsibility): 6m, wide\nUnited States (FCC Part 97): 6m, wide — US 6m digital calling'],
+];
 const JS8_DIALS = [['160m', 1842000], ['80m', 3578000], ['40m', 7078000], ['30m', 10130000],
   ['20m', 14078000], ['17m', 18104000], ['15m', 21078000], ['12m', 24922000], ['10m', 28078000],
   ['6m', 50318000]];
@@ -3677,13 +3722,98 @@ function sunText() {
   return `the sun at ${loc} today: rises ${hhmm(sun.rise_min)}, sets ${hhmm(sun.set_min)} UTC`;
 }
 const rowByName = (name) => [...document.querySelectorAll('#band-rows tr')].find((tr) => rowName(tr) === name);
-// OHF's dials as Settings → Decoders → OHF has them (blank: the trial list);
+// OHF's dials as Settings → Decoders → OHF has them (blank: the band plans' list, "none": none);
 // the same reading as ohf_dials.c: MHz under 1000, kHz under 10^6, else Hz, an n after = narrow
+const ohfWord = (w) => {
+  if (!/^\d+(\.\d*)?n?$/i.test(w)) return null;       // as g_ascii_strtod takes it whole (ohf_dials.c)
+  const v = parseFloat(w), hz = !(v > 0) ? 0 : Math.round(v < 1000 ? v * 1e6 : v < 1e6 ? v * 1e3 : v);
+  return hz > 0 ? { hz, narrow: /n$/i.test(w) } : null;
+};
+const ohfWords = (t) => (/^none$/i.test(String(t || '').trim()) ? [] : String(t || '').split(/[\s,;]+/).filter(Boolean));
 function ohfDialsEdited() {
   const t = (($('[name="ohf.dials"]') || {}).value || '').trim();
   if (!t) return OHF_DIALS.map(([, d]) => d);
-  return t.split(/[\s,;]+/).map((w) => { const v = parseFloat(w); return !(v > 0) ? 0 : v < 1000 ? v * 1e6 : v < 1e6 ? v * 1e3 : v; })
-    .filter((v) => v > 0);
+  return ohfWords(t).map(ohfWord).filter(Boolean).map((x) => x.hz);
+}
+// The table of the band plans' frequencies, a tick each (Dan, 2026-12-15: "do settings ohf seznam
+// kmitoctu a zaskrtavatko pro enable"), and the dials of one's own beside it — both one key,
+// [ohf] dials: blank = every band plan dial ticked and none of one's own (a new band plan's dial
+// comes by itself), else the dials ticked and one's own, written out ("none" = nothing).
+const ohfMhz = (hz) => (hz / 1e6).toFixed(4).replace(/(\.\d{3})0$/, '$1');
+function ohfDialsFill() {
+  const t = $('#ohf-dials'), hid = $('[name="ohf.dials"]');
+  if (!t || !hid) return;
+  const v = hid.value.trim(), words = ohfWords(v), on = new Set(), other = [];
+  for (const w of words) {
+    const x = ohfWord(w), d = x && OHF_DIALS.find(([, hz, n]) => hz === x.hz && n === x.narrow);
+    if (d) on.add(d[1]); else other.push(w);
+  }
+  let prev = '';
+  t.innerHTML = '<thead><tr><th title="every frequency on / off"><input type="checkbox" id="ohf-all"></th>' +
+    '<th class="l">band</th><th class="k">dial, kHz</th><th class="l">band plans</th>' +
+    '<th title="● decoded now · ○ a band ticked for OHF takes it (decoded once saved) · – no band ticked for OHF receives it">now</th>' +
+    '</tr></thead><tbody>' +
+    OHF_DIALS.map(([band, hz, narrow, who, tip]) => {
+      const first = band !== prev;
+      prev = band;
+      return `<tr data-hz="${hz}"${first ? ' class="bs"' : ''} title="${esc(tip)}"><td><input type="checkbox" class="ohf-on"${!v || on.has(hz) ? ' checked' : ''}></td>` +
+        `<td class="l">${first ? esc(band) : ''}</td><td class="k">${esc(fmtKhz(hz / 1000, 1))}${narrow ? '<span class="n">n</span>' : ''}</td>` +
+        `<td class="l w">${esc(who)}</td><td class="now"></td></tr>`;
+    }).join('') + '</tbody>';
+  $('#ohf-other').value = other.join(' ');
+  ohfDialsMark();
+}
+function ohfDialsMark() {
+  const rows = [...document.querySelectorAll('#ohf-dials tbody tr')], all = $('#ohf-all');
+  for (const tr of rows) tr.classList.toggle('off', !tr.querySelector('.ohf-on').checked);
+  if (!all) return;
+  const n = rows.filter((tr) => tr.querySelector('.ohf-on').checked).length;
+  all.checked = n === rows.length;
+  all.indeterminate = n > 0 && n < rows.length;
+}
+function ohfDialsCompose() {
+  const hid = $('[name="ohf.dials"]');
+  const rows = [...document.querySelectorAll('#ohf-dials tbody tr')];
+  const ticked = rows.filter((tr) => tr.querySelector('.ohf-on').checked).map((tr) => Number(tr.dataset.hz));
+  const other = ohfWords($('#ohf-other').value);
+  const v = ticked.length === rows.length && !other.length ? ''
+    : [...ticked.map((hz) => `${ohfMhz(hz)}${(OHF_DIALS.find((d) => d[1] === hz) || [])[2] ? 'n' : ''}`), ...other].join(' ') || 'none';
+  ohfDialsMark();
+  if (hid.value === v) return;
+  hid.value = v;
+  hid.dispatchEvent(new Event('input', { bubbles: true }));
+}
+on('#ohf-dials', 'change', (e) => {
+  if (e.target.id === 'ohf-all') for (const c of document.querySelectorAll('#ohf-dials .ohf-on')) c.checked = e.target.checked;
+  ohfDialsCompose();
+});
+on('#ohf-other', 'input', ohfDialsCompose);
+// the saved summary: the dials that go on and off ("14 115.0, 7 044.0 n"), and how many are left
+function ohfDialsSet(v) {
+  v = String(v || '').trim();
+  if (!v) return new Set(OHF_DIALS.map(([, hz, n]) => `${hz}${n ? 'n' : ''}`));
+  return new Set(ohfWords(v).map(ohfWord).filter(Boolean).map((x) => `${x.hz}${x.narrow ? 'n' : ''}`));
+}
+function ohfDialsDiff(a, b) {
+  const s0 = ohfDialsSet(a), s1 = ohfDialsSet(b), name = (k) => `${fmtKhz(parseInt(k, 10) / 1000, 1)}${/n$/.test(k) ? ' n' : ''}`;
+  const on = [...s1].filter((k) => !s0.has(k)), off = [...s0].filter((k) => !s1.has(k));
+  const list = (x) => (x.length > 4 ? `${x.slice(0, 4).map(name).join(', ')} and ${x.length - 4} more` : x.map(name).join(', '));
+  return [on.length ? `on ${list(on)}` : '', off.length ? `off ${list(off)}` : ''].filter(Boolean).join('; ') +
+    ` — ${ohfDialsWords(b)}`;
+}
+function ohfDialsWords(v) {
+  v = String(v || '').trim();
+  if (!v) return `all ${OHF_DIALS.length} of the band plans`;
+  if (/^none$/i.test(v)) return 'none';
+  const on = new Set(), other = [];
+  for (const w of ohfWords(v)) {
+    const x = ohfWord(w), d = x && OHF_DIALS.find(([, hz, n]) => hz === x.hz && n === x.narrow);
+    if (d) on.add(d[1]); else other.push(w);
+  }
+  const off = OHF_DIALS.filter(([, hz]) => !on.has(hz)).map(([, hz]) => fmtKhz(hz / 1000, 1));
+  const plan = !on.size ? 'none of the band plans' : off.length <= 3 ? `the band plans' but ${off.join(', ')}`
+    : `${on.size} of the band plans' ${OHF_DIALS.length}`;
+  return other.length ? `${plan} + ${other.join(' ')}` : plan;
 }
 // Does band b (its centre, its rate) hold a dial of this mode?
 function mxDial(k, b) {
@@ -4242,6 +4372,7 @@ function fillSettings(d) {
     else if (inp.tagName === 'TEXTAREA') inp.value = String(v || '').replace(/\\(n|\\)/g, (m, c) => (c === 'n' ? '\n' : '\\'));
     else inp.value = v;
   }
+  ohfDialsFill();                                    // its table from [ohf] dials, before the lock
   if (d.may_change) { goodRefresh(); speedPoll(false); }
   // [record] without enabled= (an older config): on while bands names any
   if (f.elements['record.enabled'] && !d.values['record.enabled']) {
@@ -4448,6 +4579,13 @@ function checkFields() {
     fieldBad(inp, msg);
     if (msg) wrong.push(inp);
   }
+  // OHF's dials of one's own: every word a frequency
+  const oo = $('#ohf-other');
+  if (oo) {
+    const no = ohfWords(oo.value).find((w) => !ohfWord(w));
+    fieldBad(oo, no ? `not a frequency: ${no}` : '');
+    if (no) wrong.push(oo);
+  }
   // recording on wants its bands
   const rb = f.elements['record.bands'], re = f.elements['record.enabled'];
   if (rb && re && re.checked && !rb.value.trim()) { fieldBad(rb, 'the bands to record'); wrong.push(rb); }
@@ -4476,7 +4614,8 @@ function markRefusal(msg) {
   }
   const k = /\[(\w+)\] (\w+)/.exec(msg);
   if (k && f.elements[`${k[1]}.${k[2]}`]) {
-    const inp = f.elements[`${k[1]}.${k[2]}`];
+    let inp = f.elements[`${k[1]}.${k[2]}`];
+    if (inp.name === 'ohf.dials' && $('#ohf-other')) inp = $('#ohf-other');   // its table's words are right: one's own
     fieldBad(inp, msg.slice(k.index + k[0].length).replace(/^[:\s]+/, '') || 'refused');
     return inp;
   }
@@ -4493,7 +4632,7 @@ function notSaved(text, first) {
 }
 on('#settings', 'input', (e) => {                 // typing in a red field clears it
   const t = e.target;
-  if (t.classList && t.classList.contains('bad') && t.name) fieldBad(t, '');
+  if (t.classList && t.classList.contains('bad') && (t.name || t.id === 'ohf-other')) fieldBad(t, '');
   else if (t.classList) t.classList.remove('bad');
 });
 
@@ -4507,7 +4646,8 @@ let saveBase = null;
 const SAVE_DERIVED = new Set(['ft8.enabled', 'ft8.ft8', 'ft8.ft4', 'ft8.bands', 'ft8.call', 'ft8.locator', 'js8.enabled', 'js8.bands',
   'wspr.enabled', 'wspr.call', 'wspr.locator', 'feed.rtty', 'ft8.feed', 'js8.feed', 'ft8.upload', 'js8.upload', 'wspr.upload']);
 const SAVE_LABEL = { 'ft8.lo_hz': 'Audio from, Hz', 'ft8.hi_hz': 'Audio to, Hz', 'js8.lo_hz': 'Audio from, Hz', 'js8.hi_hz': 'Audio to, Hz',
-  'filter.mycall': 'drop my call and the calls close to it', 'filter.mycall_diff': 'characters off my call' };
+  'filter.mycall': 'drop my call and the calls close to it', 'filter.mycall_diff': 'characters off my call',
+  'ohf.dials': 'Frequencies' };
 function saveSnap(body) {
   const m = new Map(body || formBody()), f = $('#settings');
   for (const k of HINT_IS_DEFAULT) {                 // an empty field takes its hint at Save: no change by itself
@@ -4533,6 +4673,7 @@ function saveName(inp, k) {
 }
 function saveVal(inp, k, v) {
   if (inp.type === 'password' || /pass|secret|token/i.test(k)) return v ? '••••••' : '(empty)';
+  if (k === 'ohf.dials') return saveCut(ohfDialsWords(v), 64);
   if (inp.type === 'checkbox') return v === 'true' ? 'on' : 'off';
   if (inp.tagName === 'SELECT') {
     const o = [...inp.options].find((x) => x.value === v);
@@ -4596,7 +4737,8 @@ function saveChanges(body) {
     if (dest) {
       const a = saveRoute(was.get(k)), b = saveRoute(now.get(k));
       if (a !== b) add(pn, `${saveTab(pn)} › Where the spots go › ${dest[1]}`, a, b);
-    } else add(pn, saveName(inp, k), saveVal(inp, k, was.get(k) || ''), saveVal(inp, k, now.get(k)));
+    } else if (k === 'ohf.dials') add(pn, saveName(inp, k), ohfDialsWords(was.get(k)), ohfDialsDiff(was.get(k), now.get(k)));
+    else add(pn, saveName(inp, k), saveVal(inp, k, was.get(k) || ''), saveVal(inp, k, now.get(k)));
   }
   // the schedules: a band's own, a mode's
   const c0 = saveLines(was.get('schedule')), c1 = saveLines(now.get('schedule'));

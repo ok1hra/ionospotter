@@ -367,7 +367,9 @@ static const char DEFAULT_CONFIG[] =
   "\n[ohf]\n# OHF (open-hf-2800, NT7S) decoded on its frequencies where a band's line\n"
   "# names ohf: bursts at the dial + 200-2800 Hz (2.8 kHz wide gears) and in\n"
   "# four 500 Hz slots. dials = USB-D dial frequencies (MHz, a trailing n = 500 Hz\n"
-  "# only); empty = open-hf-2800's trial frequencies 7.088 10.133n 14.115 28.110.\n"
+  "# only; none = none); empty = every calling frequency of open-hf-2800's band\n"
+  "# plans (US, UK, IARU R1-R3), 160 to 6 m - 29 dials, each where a band's\n"
+  "# receiver takes it (Settings: a tick each).\n"
   "# Each station heard is a spot (what it sent and how big, never what);\n"
   "# save=true keeps what was sent - texts and the files of links heard - in the\n"
   "# state dir (ohf/), for the manager, keep_days and max_mb at most\n"
@@ -1980,8 +1982,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       SkimOhfDial d[SKIM_OHF_MAX_SLOTS];
       char bands[SKIM_OHF_MAX_SLOTS][8], *badw = NULL;
       const guint n = skim_ohf_parse_dials(od, d, bands, SKIM_OHF_MAX_SLOTS, &badw);
-      if (badw || !n) {
-        bad(error, path, "[ohf] dials: \"%s\" (dial frequencies in MHz, e.g. 14.115, a trailing n = 500 Hz only)",
+      if (badw || (!n && g_ascii_strcasecmp(od, "none"))) {
+        bad(error, path, "[ohf] dials: \"%s\" (dial frequencies in MHz, e.g. 14.115, a trailing n = 500 Hz only; none = none)",
             badw ? badw : od);
         g_free(badw);
         g_free(od);

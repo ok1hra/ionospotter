@@ -867,9 +867,17 @@
           <fieldset>
             <legend>OHF</legend>
             <div class="dig-now" id="ohf-note"></div>
-            <label>Frequencies <input name="ohf.dials" placeholder="7.088 10.133n 14.115 28.110" spellcheck="false" size="30">
-              <small>the dials (USB), in MHz, kHz or Hz, spaces or commas; an n after one = narrow bursts only (500 Hz slots);
-                empty = open-hf-2800's trial frequencies: 7.088, 10.133 (narrow), 14.115, 28.110 MHz</small></label>
+            <input type="hidden" name="ohf.dials">
+            <div class="ohf-dials-head">Frequencies <small>(USB dials)</small></div>
+            <div class="routes-wrap"><table class="routes ohf-dials" id="ohf-dials"></table></div>
+            <small class="note-s">The calling frequencies of open-hf-2800's band plans — US (FCC), UK (RSGB), IARU regions 1–3
+              and its unrestricted profile —, every region's, so the stations of all of them are heard. A ticked frequency is
+              decoded where a band ticked for OHF receives it (Bands &amp;&nbsp;modes): ● decoded now, ○ a band takes it (decoded
+              once saved), – no band ticked for OHF receives it. n = only the four 500&nbsp;Hz slots, as every band plan naming
+              it says; the others the 2.8&nbsp;kHz channel and the slots. The band plans' own words: the mouse over a row.</small>
+            <label>Other frequencies <input id="ohf-other" placeholder="e.g. 14.120 7.090n" spellcheck="false" size="24">
+              <small>your own dials beside the ticked ones, in MHz, kHz or Hz, spaces or commas; an n after one = narrow bursts
+                only (500 Hz slots)</small></label>
             <label class="adv check"><input type="checkbox" name="ohf.narrow" data-default="true"> Narrow slots too
               <small>(the four 500 Hz slots — 600, 1150, 1700, 2250 Hz — searched beside the 2.8 kHz channel; off = wide bursts only, except on a narrow dial)</small></label>
             <label class="check"><input type="checkbox" name="ohf.save" data-default="true"> Keep what was sent on the disk</label>
@@ -1593,8 +1601,9 @@
         v3.3.0-beta5) by <b>Joe Taylor K1JT</b> and the WSJT-X team (GPL-3.0); the palette's receive log from
         <a href="https://github.com/ok1hra/wifilt" target="_blank" rel="noopener">WIFILT</a> by <b>Dan OK1HRA</b> (GPL-3.0)</dd>
       <dt>OHF</dt><dd><a href="https://github.com/NT7S/open-hf-2800" target="_blank" rel="noopener">open-hf-2800</a> by
-        <b>Jason Milldrum NT7S</b> (MIT); its receiver in C after the JavaScript port of
-        <a href="https://github.com/ok1hra/wifilt" target="_blank" rel="noopener">WIFILT</a> by <b>Dan OK1HRA</b> (GPL-3.0), which the palette runs</dd>
+        <b>Jason Milldrum NT7S</b> (MIT) — its receiver in C after the JavaScript port of
+        <a href="https://github.com/ok1hra/wifilt" target="_blank" rel="noopener">WIFILT</a> by <b>Dan OK1HRA</b> (GPL-3.0), which the palette runs;
+        the frequencies listened to are the calling frequencies of its band plans</dd>
       <dt>RTTY palette</dt><dd>RTTY-ICOM of <a href="https://github.com/ok1hra/wifilt" target="_blank" rel="noopener">WIFILT</a> by <b>Dan OK1HRA</b> (GPL-3.0), its classic decoder's ATC after <b>Kok Chen W7AY</b>; decoders A and B of <a href="https://github.com/ok2zaw/IonoTTY" target="_blank" rel="noopener">IonoTTY</a> by <b>Jan OK2ZAW</b> (GPL-3.0)</dd>
       <dt>DSP</dt><dd>WDSP by <b>Warren Pratt NR0V</b> (Linux port John Melton G0ORX/N6LYT), FFTW by Matteo Frigo and Steven G. Johnson</dd>
       <dt>Map · calls</dt><dd>the map and the DXCC prefixes of <a href="https://github.com/ok1hra/IP-rotator" target="_blank" rel="noopener">IP-rotator</a> (OK1HRA),

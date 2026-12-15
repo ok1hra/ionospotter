@@ -30,6 +30,11 @@ typedef struct {
 /* FALSE: an unknown gear, a callsign longer than 11, more than 255 blocks. */
 bool ohf_tx_burst(const uint8_t *payload, size_t n, const char *gear, const char *callsign,
                   unsigned seq, int rv, OhfTxBurst *out);
+/* The gates' liar: a burst of payload whose CRC-valid header claims claim_len
+ * bytes (its block count stays the payload's) — what header_is_consistent
+ * refuses. */
+bool ohf_tx_burst_claim(const uint8_t *payload, size_t n, const char *gear, const char *callsign,
+                        unsigned seq, int rv, size_t claim_len, OhfTxBurst *out);
 bool ohf_tx_beacon(bool narrow, const char *callsign, const char *grid, int pwr_dbm,
                    unsigned caps, unsigned seq, OhfTxBurst *out);
 void ohf_tx_free(OhfTxBurst *b);

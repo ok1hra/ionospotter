@@ -539,7 +539,7 @@ int main(void) {
       g_free(t1);
       t1 = g_strconcat(st, "[feed]\nrtty=false\ntelnet=cw, rtty,FT4\nrbn=none\npskreporter=JS8\nwsprnet=\n"
                        "archive=CW\n[js8]\nenabled=true\nupload=false\n", NULL);
-      check("[ohf]: the trial dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
+      check("[ohf]: the band plans' dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
             "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed, never PSK Reporter",
             parse(&c, "[bands]\n40m=7045500 cw,ohf\n", NULL) && !c.ohf_dials && c.ohf_narrow && c.ohf_save &&
             c.ohf_keep_days == 90 && c.ohf_max_mb == 1000 && c.band[0].ohf && c.ohf &&
@@ -548,6 +548,8 @@ int main(void) {
             parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=7.088 10133n 14115000\nnarrow=false\nsave=false\n"
                       "keep_days=7\nmax_mb=50\n", NULL) && g_strcmp0(c.ohf_dials, "7.088 10133n 14115000") == 0 &&
             !c.ohf_narrow && !c.ohf_save && c.ohf_keep_days == 7 && c.ohf_max_mb == 50);
+      check("[ohf] dials=none taken (Settings' table, every tick off)",
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=none\n", NULL) && g_strcmp0(c.ohf_dials, "none") == 0);
       check("[ohf] refused: a bad dial, 0 days, OHF to PSK Reporter",
             !parse(&c, "[bands]\n40m=7088000\n[ohf]\ndials=7.088 banana\n", NULL) &&
             !parse(&c, "[bands]\n40m=7088000\n[ohf]\nkeep_days=0\n", NULL) &&

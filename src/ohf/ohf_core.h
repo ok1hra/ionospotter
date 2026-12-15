@@ -108,6 +108,7 @@ typedef struct {
 OhfHarqEntry *ohf_harq_entry_new(unsigned seq, int gearIdx, unsigned payloadLen, const char *rate, int nCw);
 void ohf_harq_entry_free(OhfHarqEntry *e);
 void ohf_harq_entry_add(OhfHarqEntry *e, int rv, const double *llrs /* nCw × rvlen */);
+OhfHarqEntry *ohf_harq_entry_clone(const OhfHarqEntry *e);   /* a deep copy */
 int  ohf_harq_entry_next_rv(const OhfHarqEntry *e);
 /* info: nCw × K bits */
 void ohf_harq_entry_decode(const OhfHarqEntry *e, int maxIter, double clip, uint8_t *info);

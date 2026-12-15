@@ -524,6 +524,19 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 .routes td.no { color: var(--faint); }
 .routes td.off input { opacity: .45; }
 .routes input { margin: 0; cursor: pointer; }
+/* Settings → Decoders → OHF: its frequencies, a tick each */
+.ohf-dials-head { margin: 10px 0 2px; }
+.ohf-dials-head small { color: var(--mut); }
+.ohf-dials td, .ohf-dials th { padding: 2px 6px; white-space: nowrap; }
+.ohf-dials td.l, .ohf-dials th.l { text-align: left; }
+.ohf-dials td.k, .ohf-dials th.k { text-align: right; font-variant-numeric: tabular-nums; }
+.ohf-dials td.k .n { display: inline-block; width: 0; margin-left: 2px; color: var(--mut); font-size: 11px; }
+.ohf-dials td.k { padding-right: 14px; }
+.ohf-dials td.w { color: var(--mut); font-size: 12px; }
+.ohf-dials td.here { color: var(--ok); }
+.ohf-dials td.no { color: var(--faint); }
+.ohf-dials tr.off td:not(:first-child) { opacity: .5; }
+.ohf-dials tr.bs td { border-top: 1px solid var(--mut); }
 #tab-settings, #tab-stats, #tab-log, .pad { padding: 14px 18px; }
 fieldset { border: 1px solid var(--ln); background: var(--panel); margin: 0 0 12px; padding: 8px 14px 12px; min-width: 0; }
 legend { font-weight: 700; padding: 0 6px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--hot); }
