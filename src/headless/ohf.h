@@ -67,6 +67,15 @@ typedef void (*SkimHdOhfSpotCb)(const char *call, double freq_hz, int snr_db, gb
  * (SSID gone), band and SNR — the statistics' "calls decoded". */
 typedef void (*SkimHdOhfHeardCb)(const char *call, const char *band, double snr_db, gpointer user);
 
+/* The cluster (docs/HUB.md): a line a worker's helper printed for a dial —
+ * its run (a new helper = a new run) and the wall time of its first sample */
+typedef struct {
+  double      dial_hz;
+  guint       run;
+  gint64      origin_ms;
+  const char *line;                    /* ohfd_main.c's: B / F / T / X / S …    */
+} SkimHdOhfTap;
+
 typedef struct {
   const gboolean *band_on;             /* the matrix: per receiver (NULL = none) */
   const char     *dials;               /* [ohf] dials (NULL/blank = the default) */
@@ -81,6 +90,12 @@ typedef struct {
   SkimHdOhfSpotCb spot;
   SkimHdOhfHeardCb heard;              /* NULL = none                            */
   gpointer        user;
+  /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
+   * lines come in by skim_hd_ohf_inject_line (NULL = none) */
+  const gboolean *band_remote;
+  /* … a worker's: every line of every helper, for its hub (a reader
+   * thread, user; NULL = none) */
+  void          (*tap)(const SkimHdOhfTap *t, gpointer user);
 } SkimHdOhfConfig;
 
 typedef struct _SkimHdOhf SkimHdOhf;
@@ -90,6 +105,13 @@ SkimHdOhf *skim_hd_ohf_new(const SkimHdOhfConfig *cfg, guint nb, const char *con
 void       skim_hd_ohf_free(SkimHdOhf *o);
 void       skim_hd_ohf_push_at(SkimHdOhf *o, guint b, const float *iq, guint n, gint64 t_end_us);
 gboolean   skim_hd_ohf_band_used(SkimHdOhf *o, guint b);
+/* The cluster: a worker's line (skim_hd_ohf_tap_line's text after its
+ * "OHFX "), taken as if this helper printed it — the bursts, the texts, the
+ * files saved here, the spots; FALSE when it does not parse or no dial has
+ * it. Any thread. */
+gboolean   skim_hd_ohf_inject_line(SkimHdOhf *o, const char *line);
+/* … "OHFX <dial Hz> <run> <origin ms>", a TAB, the helper's line. */
+char      *skim_hd_ohf_tap_line(const SkimHdOhfTap *t);
 /* Merged decoding: antenna A's (src 1) or B's (src 2) own block of band b,
  * fed after the combination's with the same time — one helper a dial takes
  * all three (ionospotter-ohfd --streams 3), a burst once, its payload into
