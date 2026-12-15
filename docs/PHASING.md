@@ -977,7 +977,8 @@ One measurement for Φ dB, A↔B, A|B %, the phase and what combined it
   input is in the tip. Before, a loop 12 dB down in level and equal in SNR
   read two S-units "weaker". The board's own weights for a fast receiver
   (agent, spectra 20 × a second) are another estimator and were not
-  touched.
+  touched (its gain's split, the refusal and the pulse rule came on
+  2026-12-15, agent 0.11 — "Combining and cancelling", Fast RX).
 
 ### The truth bench
 
@@ -1158,7 +1159,7 @@ a measured gain is taken apart into
   spaces: the largest eigenvalue of R_n⁻¹·R_s (R_s = marks − noise, made
   positive semi-definite), over the better antenna. A fixed weight's
   measured SNR can never exceed it; a reading over it by more than
-  `MEAS_OVER_DB` (1 dB) compared marks and noise through different weights
+  `P2_MEAS_OVER_DB` (1 dB, phase2x2.h) compared marks and noise through different weights
   or different noise, and is **no measurement**: the channel's `meas` and a
   spot's keyed reading are dropped (the page then shows the estimate, a spot
   takes the channel's last ten seconds or the estimate).
@@ -1237,6 +1238,16 @@ the bound broken where the noise is one source, as it should be; the
 median under a null stays +0.04 dB. The check dropped 166 of 5792
 channel measurements there (|err| against the truth median 0.27 → 0.26,
 p90 1.54 → 1.33 dB) and none of the 411 station reports.
+
+**Fast RX** (2026-12-15, Dan, agent 0.11): the split and its check live in
+phase2x2.h now (`p2_split`, `p2_split_ok`, `P2_MEAS_*`; combiner.c's
+`skim_combiner_split` calls it, the golden byte for byte), and the board's
+fast receivers measure their gain the same way — only with a station in
+the passband (−6 dB), taken apart, refused over the best one weight — and
+keep a pulse out of their estimates (all of them there: FASTRX.md "The
+agent's weights"). The page writes Φ as the DX cluster does,
+"+2.9 ⊘+1.9". Gate `fastrx` (simulated: a local noise on 80 m, pulses on
+160 m).
 
 ## Settings and coexistence
 
