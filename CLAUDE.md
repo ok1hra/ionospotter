@@ -1892,7 +1892,9 @@ in every clone and worktree (hra2 too) show what is still only local.
   tabs scroll in their row, the title wraps beside the icon, the ladder
   narrows under 560 px (then scrolls in .st-side), tables in their boxes;
   the manual's dbs-call.png was taken from a test build fed the live
-  station's spots through its own /api/db/search (2026-12-06);
+  station's spots through its own /api/db/search (2026-12-06; retaken
+  2026-12-15 with the SNR and continent fields: UR4QFP + the newest
+  6000 spots imported as spots.tsv, the banner folded, 1600 × 1250);
   checked at 390 px on Status, Statistics, Waterfall (Settings not).
   **The search** (2026-12-06): one low line over the DX cluster on a
   lighter ground (`#dbs`), × clears the field; the results open in
