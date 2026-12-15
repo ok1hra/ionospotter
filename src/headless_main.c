@@ -5126,7 +5126,19 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     spot_origin = worker;
     skim_hd_wspr_inject_line(h->wspr, line + 6);
     spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "JS8X ")) {
+    spot_origin = worker;
+    skim_hd_js8_inject_line(h->js8, line + 5);
+    spot_origin = NULL;
   }
+}
+
+/* A worker: each JS8 period a dial decoded, up the link (a decoder thread). */
+static void js8_tap(const SkimHdJs8Tap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_js8_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
 }
 
 /* A worker: each WSPR cycle a dial decoded, up the link (the decoder thread). */
@@ -7193,9 +7205,7 @@ int main(int argc, char **argv) {
     g_free(dials);
   }
 
-  if (c->js8 && c->source == SKIM_HD_SOURCE_HUB) {   /* [js8]: before the web page reads it */
-    g_message("js8: off on a worker — its hub decodes JS8 from the same IQ");
-  } else if (c->js8) {
+  if (c->js8) {                                      /* [js8]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -7213,6 +7223,7 @@ int main(int argc, char **argv) {
       .threads = c->js8_threads, .serve = c->js8_serve, .clean_quality = c->js8_clean,
       .band_on = js8_on, .dir = jdir, .band_merged = jmerged, .spot = js8_spot,
       .cycle = js8_cycle, .user = h,
+      .band_remote = remote, .tap = c->source == SKIM_HD_SOURCE_HUB ? js8_tap : NULL,
     };
     h->js8 = skim_hd_js8_new(&jc, h->nb, names, centres, rates);
     g_free(jdir);
