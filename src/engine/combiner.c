@@ -75,14 +75,11 @@
 #define MEAS_TC_S      10.0
 #define MEAS_MIN_S     1.0
 #define MEAS_MIN_SPACE_S 0.5
-#define MEAS_MIN_SNR   0.25
-#define MEAS_EPS       0.02
+#define MEAS_MIN_SNR   P2_MEAS_MIN_SNR
+#define MEAS_EPS       P2_MEAS_EPS
 /* … and a gain over what the best one weight gives on the same marks and
- * spaces by more than this is no measurement (split_ok). The truth bench,
- * 2026-12-13: a spot on 160 m read +16.6 dB where its transmission had
- * −9.0 — neither antenna's marks stood over the noise of the seconds
- * around, both SNRs fell to MEAS_EPS and the output's became the "gain". */
-#define MEAS_OVER_DB   1.0
+ * spaces by more than P2_MEAS_OVER_DB is no measurement (split_ok;
+ * phase2x2.h, shared with the Red Pitaya's fast receivers). */
 /* The measured noise is not every space: the channel filter rings past a
  * key-up, and the decoder calls those samples a space already — at 15 dB
  * (2500 Hz) that leak is several times the noise, in the output more than
@@ -839,47 +836,27 @@ static int cmp_dbl(const void *x, const void *y) {
 
 /* (mark − space) / space of one stream; 0 where there is none. */
 static double ms_snr(double pm, double ps) {
-  return ps > 0 && pm > ps ? (pm - ps) / ps : 0.0;
+  return p2_ms_snr(pm, ps);
 }
 
 void skim_combiner_split(double gain_db, double m11, double m22, double m12r, double m12i,
                          double n11, double n22, double n12r, double n12i,
                          SkimCombinerSplit *o) {
-  o->div_db = o->canc_db = o->bound_db = o->best_db = o->ncoh = NAN;
-  if (!isfinite(gain_db) || !(n11 > 0) || !(n22 > 0))
-    return;
-  const cplx m12 = m12r + I * m12i, n12 = n12r + I * n12i;
-  const Cov nn = { n11, n22, n12 };
-  o->ncoh = p2_coherence(&nn);
-  const double sa = MAX(ms_snr(m11, n11), MEAS_EPS), sb = MAX(ms_snr(m22, n22), MEAS_EPS);
-  const double best = MAX(sa, sb);
-  o->bound_db = 10.0 * log10((sa + sb) / best);
-  o->div_db = MIN(gain_db, o->bound_db);
-  o->canc_db = gain_db - o->div_db;
-  /* the best one weight: max λ of det(R_s − λ·R_n) = 0, R_s = marks − noise */
-  const double s11 = MAX(m11 - n11, 0.0), s22 = MAX(m22 - n22, 0.0);
-  cplx s12 = m12 - n12;
-  /* a signal's covariance is positive semi-definite: where the marks hold
-   * less than the noise on an antenna, what they share is capped too (else
-   * a "station" that neither antenna shows has an eigenvalue of its own) */
-  const double m12a = cabs(s12), cap = sqrt(s11 * s22);
-  if (m12a > cap) { s12 = m12a > 0 ? s12 * (cap / m12a) : 0; }
-  const double a = n11 * n22 - creal(n12 * conj(n12));
-  const double b = -(s11 * n22 + s22 * n11) + 2.0 * creal(s12 * conj(n12));
-  const double cc = s11 * s22 - creal(s12 * conj(s12));
-  if (a > 1e-9 * n11 * n22) {
-    const double disc = b * b - 4.0 * a * cc;
-    const double lam = (-b + sqrt(MAX(disc, 0.0))) / (2.0 * a);
-    o->best_db = lam > 0 ? 10.0 * log10(lam / best) : -INFINITY;
-  }
+  const Cov m = { m11, m22, m12r + I * m12i }, n = { n11, n22, n12r + I * n12i };
+  P2Split p;
+  p2_split(gain_db, &m, &n, &p);
+  o->div_db = p.div_db;
+  o->canc_db = p.canc_db;
+  o->bound_db = p.bound_db;
+  o->best_db = p.best_db;
+  o->ncoh = p.ncoh;
 }
 
-/* A measured gain no weight can give on its own samples (over the best
- * weight's by MEAS_OVER_DB) is a measurement gone wrong: the marks and the
- * spaces went through different weights, or the noise of the seconds
- * around was not the marks' — never phasing. */
+/* A measured gain no weight can give on its own samples (as phase2x2.h's
+ * p2_split_ok): the marks and the spaces went through different weights,
+ * or the noise of the seconds around was not the marks' — never phasing. */
 static gboolean split_ok(const SkimCombinerSplit *s, double gain_db) {
-  return !(gain_db > s->best_db + MEAS_OVER_DB);
+  return !(gain_db > s->best_db + P2_MEAS_OVER_DB);
 }
 
 /* The ring's entries that end in (t0, t1], each weighed by its age

@@ -58,6 +58,7 @@ body.rx { margin: 0; min-height: 0; font-size: 13px; }
 .rx-v.good { color: var(--hot); }
 .rx-v.poor { color: var(--warn); }
 .rx-big { font-size: 15px; }
+#rx-gain .cx { color: #ffd24a; font-weight: 400; }   /* the cancelled part, as the DX cluster's Φ dB */
 
 .rx-dec { gap: 4px 10px; }
 .rx-lat { margin-left: auto; }
