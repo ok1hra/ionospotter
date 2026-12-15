@@ -80,7 +80,6 @@ engine_sources = [
   'src/engine/decode_rtty_deep.c', # the DeepRTTY engine (rtty:deep)
   'src/engine/drtty_kws.c',    # DeepRTTY: calls on the posteriors in ITA2 code space
   'src/engine/callev.c',       # CW v4: the evidence extractor (voices, roles)
-  'src/engine/known_calls.c',  # the air's dictionary: RBN's calls of the days before
   'src/engine/gated.c',        # … its preset gated: WX7V/WF8Z's Gated Rule (SparkGap)
   'src/engine/cw_reader.c',    # neural over re-reader (TCN+CTC, pane-only)
   'src/engine/tone_split.c',   # per-channel carrier splitter (multi-signal)
@@ -291,17 +290,6 @@ ionospotter_callev_test = executable('ionospotter-callev-test',
   link_with : engine_lib,
 )
 test('callev', ionospotter_callev_test, args : [ionospotter_callev_replay], timeout : 120)
-
-# Gate known-calls: the air's dictionary (known_calls.c) — hand-made calls,
-# a day file and back, the history; with /var/tmp/skimmer-iq/known real
-# candidates as tools/pileup-sim/nn/known.py's, bit for bit.
-ionospotter_known_test = executable('ionospotter-known-test',
-  ['src/known_calls_test.c'],
-  include_directories : include_directories('src'),
-  dependencies : engine_deps,
-  link_with : engine_lib,
-)
-test('known-calls', ionospotter_known_test, timeout : 120)
 
 # Gate gated: the Gated Rule's C port (Chris White WX7V's and Fred Krause WF8Z's, from SparkGap)
 # against spot_rule2.py's own spots on 40 passes of CQ WW 20 m (tests/gated,
@@ -875,16 +863,6 @@ ionospotter_ppm_rbn_test = executable('ionospotter-ppm-rbn-test',
 )
 test('ppm-rbn', ionospotter_ppm_rbn_test, timeout : 60)
 
-# The air's dictionary from the RBN's telnet: the line parser, a fake RBN,
-# the counts and today's file.
-ionospotter_rbn_calls_test = executable('ionospotter-rbn-calls-test',
-  ['src/rbn_calls_test.c', 'src/headless/rbn_calls.c'],
-  include_directories : [include_directories('src'), engine_inc],
-  dependencies : engine_deps + [gio_dep],
-  link_with : engine_lib,
-)
-test('rbn-calls', ionospotter_rbn_calls_test, timeout : 60)
-
 # The connection's speed (M-Lab ndt7): the parts, and a whole test against a
 # stand-in on 127.0.0.1 (no internet).
 ionospotter_speedtest_test = executable('ionospotter-speedtest-test',
@@ -1041,7 +1019,6 @@ headless_sources = files(
   'src/headless/dbq.c',             # … asked through ionospotter-dbq (the page's search)
   'src/headless/spotpack.c',        # … its old days packed into blocks
   'src/headless/datalog.c',         # [datalog]: what the decoders saw and decided, for development
-  'src/headless/rbn_calls.c',       # the air's dictionary: the RBN's CW calls a day (learned extractor)
   'src/headless/diskuse.c',         # how much disk its data takes (Statistics, LAN only)
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated
