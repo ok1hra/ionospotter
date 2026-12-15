@@ -18,3 +18,10 @@ ionospotter_ohf_test = executable('ionospotter-ohf-test', 'ohf_test.c',
 test('ohf', ionospotter_ohf_test,
   args : [meson.project_source_root() / 'tests' / 'ohf'],
   timeout : 300)
+
+# ionospotter-ohf-sens: a bench, not a gate — how far down the receiver hears
+# (every gear, SNR over the edge, CFO over the span, flat and Watterson) and
+# what its search costs on noise; a change to the search must keep its counts.
+ionospotter_ohf_sens = executable('ionospotter-ohf-sens', 'ohf_sens.c',
+  c_args : ['-O2', '-ffp-contract=off'],
+  dependencies : [ohf_dep])
