@@ -5122,7 +5122,19 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     spot_origin = worker;
     skim_hd_ft8_inject_line(h->ft8, line + 5);
     spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "WSPRX ")) {
+    spot_origin = worker;
+    skim_hd_wspr_inject_line(h->wspr, line + 6);
+    spot_origin = NULL;
   }
+}
+
+/* A worker: each WSPR cycle a dial decoded, up the link (the decoder thread). */
+static void wspr_tap(const SkimHdWsprTap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_wspr_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
 }
 
 /* A worker: each FT8/FT4 cycle a dial decoded, up the link (a decoder thread). */
@@ -7032,6 +7044,10 @@ int main(int argc, char **argv) {
     ohf_on[i] = c->band[i].ohf;
     ft8_modes[i] = (guint8)((c->band[i].ft8 ? 1u : 0) | (c->band[i].ft4 ? 2u : 0));
   }
+  /* the cluster (docs/HUB.md): a band a worker decodes — its digital modes
+   * too; their decoders' output comes up the link into these modules */
+  gboolean remote[SKIM_HD_MAX_BANDS] = { FALSE };
+  for (guint i = 0; i < h->nb; i++) { remote[i] = h->band[i].worker != NULL; }
   if (c->wspr) {                               /* [wspr]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
@@ -7052,6 +7068,8 @@ int main(int argc, char **argv) {
       .flags = (c->wspr_deep ? SKIM_WSPR_DEEP : 0) | (c->wspr_subtract ? 0 : SKIM_WSPR_NO_SUBTRACT),
       .spot = wspr_spot,
       .spot_user = h,
+      .band_remote = remote,
+      .tap = c->source == SKIM_HD_SOURCE_HUB ? wspr_tap : NULL,
     };
     h->wspr_fold = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     h->wspr = skim_hd_wspr_new(&wc, h->nb, names, centres, rates);
@@ -7126,10 +7144,6 @@ int main(int argc, char **argv) {
     g_free(ddir);
   }
 
-  /* the cluster (docs/HUB.md): a band a worker decodes — its digital modes
-   * too; their decoders' output comes up the link into these modules */
-  gboolean remote[SKIM_HD_MAX_BANDS] = { FALSE };
-  for (guint i = 0; i < h->nb; i++) { remote[i] = h->band[i].worker != NULL; }
   if (c->ft8) {                                      /* [ft8]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
