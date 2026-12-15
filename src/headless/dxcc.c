@@ -8,6 +8,10 @@
  * part itself. The tables are parsed from the resource's JS once. A new
  * special case in dxcc_prefix_aliases.js needs its line here too. The
  * continents are web/cont.js's LIST (Cont.of), its TA1 rule here by hand.
+ * Since 2026-12-15 (Dan) a label the call itself begins with outranks the
+ * alias's when it is not shorter, and the US territories go by their own
+ * prefix (us_territory) — map.js's locate the same; a change to that logic
+ * = a new LOCATE_REV (the spot database's continents are made again).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -19,6 +23,7 @@
 
 #define RES "/ionospotter/web/map/"
 #define RES_CONT "/ionospotter/web/cont.js"
+#define LOCATE_REV "locate 2026-12-15"   /* in the signature: this file's own logic */
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
@@ -156,6 +161,7 @@ static gpointer load(gpointer unused) {
   load_labels();
   load_aliases();
   load_cont();
+  g_checksum_update(sum, (const guchar *)LOCATE_REV, -1);
   sig = g_hash_table_size(pfx) ? g_strdup(g_checksum_get_string(sum)) : g_strdup("");
   g_checksum_free(sum);
   sum = NULL;
@@ -221,6 +227,27 @@ static const Dxcc *by_prefix(const char *cand) {
   return NULL;
 }
 
+/* AH, KH, NH, WH + digit (KH7 is Hawaii, KH7K Kure); KP, NP, WP 1–5 (3 is
+ * Puerto Rico): the label, else FALSE — the alias "K" took them all */
+static gboolean us_territory(const char *s, char out[8]) {
+  if ((s[0] == 'A' || s[0] == 'K' || s[0] == 'N' || s[0] == 'W') && s[1] == 'H' && g_ascii_isdigit(s[2])) {
+    if (starts(s, "KH7K")) { g_strlcpy(out, "KH7K", 8); }
+    else if (s[2] == '7') { g_strlcpy(out, "KH6", 8); }
+    else { g_snprintf(out, 8, "KH%c", s[2]); }
+    return TRUE;
+  }
+  if ((s[0] == 'K' || s[0] == 'N' || s[0] == 'W') && s[1] == 'P' && s[2] >= '1' && s[2] <= '5') {
+    g_snprintf(out, 8, "KP%c", s[2] == '3' ? '4' : s[2]);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+/* KG4 is Guantanamo only with a 2-letter suffix (KG4AB); KG4ABC is the USA */
+static gboolean kg4_two(const char *s) {
+  return starts(s, "KG4") && g_ascii_isupper(s[3]) && g_ascii_isupper(s[4]) && !s[5];
+}
+
 static const Dxcc *locate(const char *call) {
   load_once();
   if (!g_hash_table_size(pfx)) { return NULL; }
@@ -243,10 +270,21 @@ static const Dxcc *locate(const char *call) {
   for (const char *c = base; *c; c++) {
     if (g_ascii_isupper(*c) || g_ascii_isdigit(*c) || *c == '/') { g_string_append_c(b, *c); }
   }
-  char *canon = canonical(b->str);
-  const Dxcc *d = *canon ? by_prefix(canon) : NULL;
-  if (!d && *base) { d = by_prefix(base); }
-  g_free(canon);
+  char terr[8];
+  const Dxcc *d = us_territory(b->str, terr) ? g_hash_table_lookup(pfx, terr) : NULL;
+  if (!d) {
+    /* a label the call itself begins with outranks the alias's when it is
+     * not shorter ("K", "F", "VK", "PY" … took KH6, FG, VK9N, PY0F …) */
+    char *canon = canonical(b->str);
+    const Dxcc *via = *canon ? by_prefix(canon) : NULL, *own = *b->str ? by_prefix(b->str) : NULL;
+    if (own && own != via && (!via || strlen(own->prefix) >= strlen(via->prefix)) &&
+        !(strcmp(own->prefix, "KG4") == 0 && !kg4_two(b->str))) {
+      d = own;
+    } else {
+      d = via ? via : *base ? by_prefix(base) : NULL;
+    }
+    g_free(canon);
+  }
   g_string_free(b, TRUE);
   g_strfreev(parts);
   g_free(up);
