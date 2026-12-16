@@ -58,6 +58,7 @@
 
 #include "engine/pipeline.h"
 #include "engine/rbn_feed.h"
+#include "test_tmp.h"
 
 #define RATE   48000
 #define CENTER 7020000.0
@@ -993,7 +994,7 @@ int main(void) {
     SkimFeedGate *g = skim_feed_gate_load_data(LOW, sizeof(LOW) - 1, "low", FALSE, &err);
     check("an ini in memory loads, with the id given",
           g && strcmp(skim_feed_gate_id(g), "low") == 0);
-    char *dir = g_dir_make_tmp("skim-gate-on-XXXXXX", NULL);
+    char *dir = skim_test_tmpdir("skim-gate-on-XXXXXX", NULL);
     guint64 spots[2] = { 0 }, below[2] = { 0 };
     char *rows[2] = { NULL };
     for (guint on = 0; on < 2; on++) {
@@ -1044,7 +1045,7 @@ int main(void) {
   /* -- learning logs: the decode tap replays to the same gate rows ------------- */
   {
     printf("  learning logs (policy band → tap + rows, tap replayed → rows again)\n");
-    char *dir = g_dir_make_tmp("skim-gatelog-XXXXXX", NULL);
+    char *dir = skim_test_tmpdir("skim-gatelog-XXXXXX", NULL);
     char *tap1 = g_build_filename(dir, "tap1.log", NULL);
     char *rows1 = g_build_filename(dir, "rows1.jsonl", NULL);
     char *tap2 = g_build_filename(dir, "tap2.log", NULL);

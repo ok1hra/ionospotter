@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "headless/extcmp.h"
+#include "test_tmp.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { g_printerr("FAIL %s:%d: ", __FILE__, __LINE__); g_printerr(__VA_ARGS__); \
@@ -26,7 +27,7 @@ static int fails;
 static gboolean has(const char *json, const char *want) { return strstr(json, want) != NULL; }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("extcmp-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("extcmp-XXXXXX", NULL);
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   const gint64 h = now - now % 3600;             /* the hour the handle starts in */
   /* logged in as OK1TST (its own RBN spots left out); the "RBN" a closed
@@ -97,7 +98,7 @@ int main(void) {
   skim_hd_extcmp_free(y);
 
   /* a restart in the hour's middle: nothing judged yet, the state on disk */
-  char *dir2 = g_dir_make_tmp("extcmp-XXXXXX", NULL);
+  char *dir2 = skim_test_tmpdir("extcmp-XXXXXX", NULL);
   SkimHdExtcmp *a = skim_hd_extcmp_new(dir2, "OK1TST", "127.0.0.1:9");
   skim_hd_extcmp_set_roles(a, "CW", roles);
   skim_hd_extcmp_link(a, h - 3600);
@@ -133,7 +134,7 @@ int main(void) {
   skim_hd_extcmp_free(b);
   /* a state too old (the hours between not watched): not taken — the run
    * before's spots, still waiting, give no row */
-  char *dir3 = g_dir_make_tmp("extcmp-XXXXXX", NULL);
+  char *dir3 = skim_test_tmpdir("extcmp-XXXXXX", NULL);
   char *st3 = g_build_filename(dir3, "extcmp-state.tsv", NULL);
   CHECK(stale != NULL, "no state to age");
   if (stale) {

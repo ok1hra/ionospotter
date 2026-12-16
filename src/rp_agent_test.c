@@ -46,6 +46,7 @@
 
 #include "engine/hpsdr_p1.h"
 #include "../rp/agent/boards.h"
+#include "test_tmp.h"
 
 static int fails;
 #define CHECK(cond, ...)                                                   \
@@ -484,7 +485,7 @@ static gpointer stock_answer(gpointer data) {
 
 static int run_boards(void) {
   check_detect();
-  char *dir = g_dir_make_tmp("rp-boards-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("rp-boards-XXXXXX", NULL);
   ctl_path = g_build_filename(dir, "ctl.sock", NULL);
   guint8 d[60];
   char *st;
@@ -644,7 +645,7 @@ int main(int argc, char **argv) {
   agent = argv[1];
   port = (guint16)(20000 + getpid() % 20000);
   if (argc > 2 && strcmp(argv[2], "--boards") == 0) { return run_boards(); }
-  char *dir = g_dir_make_tmp("rp-agent-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("rp-agent-XXXXXX", NULL);
   ctl_path = g_build_filename(dir, "ctl.sock", NULL);
   char *bind = g_strdup_printf(ADDR_A ":%u," ADDR_B ":%u", port, port);
   GError *err = NULL;

@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "headless/digi_hist.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -27,7 +28,7 @@ static void check(const char *what, int ok) {
 #define T0 ((gint64)1796688000)   /* 2026-12-07 22:00 UTC, a quarter's start */
 
 int main(void) {
-  char *dir = g_dir_make_tmp("digi-hist-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("digi-hist-XXXXXX", NULL);
   SkimDigiHist *h = skim_digi_hist_open(dir, "40m");
   check("opened", h != NULL);
 

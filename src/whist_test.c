@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "headless/whist.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -32,7 +33,7 @@ static char *json(SkimHdWhist *w, gint64 t0, guint step, guint res, guint n) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("skim-whist-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-whist-XXXXXX", NULL);
   char *wd = g_build_filename(dir, "workers", NULL);
   SkimHdWhist *w = skim_hd_whist_new(wd);
   const gint64 m0 = 29600040;                  /* a unix minute, divisible by 15 and 60 */

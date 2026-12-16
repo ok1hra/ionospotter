@@ -13,6 +13,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -122,7 +123,7 @@ int main(void) {
   soup_server_add_handler(srv, "/locate", locate, NULL, NULL);
   soup_server_add_websocket_handler(srv, "/ndt/v7/download", NULL, protos, download, NULL, NULL);
   soup_server_add_websocket_handler(srv, "/ndt/v7/upload", NULL, protos, upload, NULL, NULL);
-  char *state = g_dir_make_tmp("speedtest-XXXXXX", NULL);
+  char *state = skim_test_tmpdir("speedtest-XXXXXX", NULL);
   char *loc = g_strdup_printf("http://127.0.0.1:%u/locate", port);
   SkimHdSpeedtest *s = skim_hd_speedtest_new(state, "9.9.9", loc);
   check("it starts", skim_hd_speedtest_start(s, 2));

@@ -22,6 +22,7 @@
 
 #include "headless/dxcc.h"
 #include "headless/voacap.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -114,7 +115,7 @@ static void parts(const char *fixture, SkimHdVoacapPath *fx) {
   check("an error page → none", skim_hd_voacap_ssn_from_json("<html>503</html>", 2026, 12) < 0);
 
   printf("== the SSN without the internet\n");
-  char *dir = g_dir_make_tmp("voacap-ssn-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("voacap-ssn-XXXXXX", NULL);
   char *kept = g_build_filename(dir, "ssn.json", NULL);
   const char *gone = "file:///nonexistent/ionospotter-noaa.json";   /* NOAA out of reach */
   char from[12], *why = NULL;
@@ -171,7 +172,7 @@ static void parts(const char *fixture, SkimHdVoacapPath *fx) {
 /* the card run by the system's voacapl gives the fixture's numbers */
 static void card_run(const char *exe, const SkimHdVoacapPath *fx) {
   printf("== the card through voacapl (%s)\n", exe);
-  char *dir = g_dir_make_tmp("voacap-test-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("voacap-test-XXXXXX", NULL);
   double rla = 0, rlo = 0;
   skim_hd_voacap_locator(CFG.locator, &rla, &rlo);
   char *card = skim_hd_voacap_card("ZD7", ZD7_LAT, ZD7_LON, rla, rlo, &CFG, 2026, 12, 50, SKIM_HD_VOACAP_V(0, SKIM_HD_VOACAP_MEDIUM));
@@ -240,7 +241,7 @@ static void rm_tree(const char *path) {
 static void whole(const char *exe) {
   printf("== the thread: every DXCC, NOAA's SSN from a file\n");
   check("the map's DXCC list", skim_hd_dxcc_count() > 300);
-  char *state = g_dir_make_tmp("voacap-state-XXXXXX", NULL);
+  char *state = skim_test_tmpdir("voacap-state-XXXXXX", NULL);
   GDateTime *now = g_date_time_new_now_utc();
   char *js = g_strdup_printf("[{\"time-tag\": \"%04d-%02d\", \"predicted_ssn\": 77.7}]",
                              g_date_time_get_year(now), g_date_time_get_month(now));

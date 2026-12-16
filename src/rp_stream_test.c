@@ -31,6 +31,7 @@
 
 #include "engine/hpsdr_p1.h"
 #include "engine/rp_stream.h"
+#include "test_tmp.h"
 
 #define ADDR_A "127.0.0.4"
 #define ADDR_B "127.0.0.5"
@@ -156,7 +157,7 @@ int main(int argc, char **argv) {
     return 2;
   }
   const guint16 port = (guint16)(20000 + getpid() % 20000);
-  char *dir = g_dir_make_tmp("rp-stream-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("rp-stream-XXXXXX", NULL);
   ctl_path = g_build_filename(dir, "ctl.sock", NULL);
   char *bind = g_strdup_printf(ADDR_A ":%u," ADDR_B ":%u", port, port);
   GError *err = NULL;
