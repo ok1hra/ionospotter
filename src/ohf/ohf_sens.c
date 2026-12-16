@@ -14,7 +14,7 @@
  * and lower the CPU.
  *
  *   ionospotter-ohf-sens [--seed N] [--reps N] [--out FILE] [--only wide|narrow]
- *   ionospotter-ohf-sens --noise SECONDS [--narrow-only | --no-narrow]
+ *   ionospotter-ohf-sens --noise SECONDS [--narrow-only | --no-narrow]   (after 30 s unmeasured)
  *
  * SNR as the gates': a wide burst's in 2.5 kHz, a narrow one's in its 500 Hz.
  *
@@ -120,10 +120,13 @@ static int noise_bench(double secs, bool narrow_only, bool no_narrow) {
   cfg.wide = !narrow_only;
   cfg.narrow_slots = !no_narrow;
   OhfRx *rx = ohf_rx_new(&cfg);
-  size_t n = (size_t)(secs * FS12), chunk = 1200, fb = 0;
+  /* the first 30 s of audio unmeasured: FFTW plans its sizes once a helper
+   * (~1-2 s of CPU), which would be most of a short run */
+  size_t warm = (size_t)(30 * FS12), n = (size_t)(secs * FS12) + warm, chunk = 1200, fb = 0;
   float *x = malloc(sizeof(float) * chunk);
-  double t0 = cpu_s();
+  double t0 = cpu_s(), w0 = t0;
   for (size_t i = 0; i < n; i += chunk) {
+    if (i == warm) t0 = cpu_s();
     for (size_t k = 0; k < chunk; k++) x[k] = (float)(NOISE * gauss());
     OhfBurst *b;
     size_t nb = ohf_rx_push(rx, x, chunk, &b);
@@ -131,8 +134,9 @@ static int noise_bench(double secs, bool narrow_only, bool no_narrow) {
     ohf_bursts_free(b, nb);
   }
   double cpu = cpu_s() - t0;
-  printf("noise: %.0f s at 12 kHz (%s): CPU %.2f s = %.2f %% of a core, %zu bursts framed\n", secs,
-         narrow_only ? "narrow slots only" : no_narrow ? "wide only" : "wide + slots", cpu, 100 * cpu / secs, fb);
+  printf("noise: %.0f s at 12 kHz (%s): CPU %.2f s = %.2f %% of a core, %zu bursts framed (the 30 s before: %.2f s)\n",
+         secs, narrow_only ? "narrow slots only" : no_narrow ? "wide only" : "wide + slots", cpu, 100 * cpu / secs, fb,
+         t0 - w0);
   free(x);
   ohf_rx_free(rx);
   return 0;
