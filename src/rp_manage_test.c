@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include "headless/rp_manage.h"
+#include "test_tmp.h"
 
 static int failed;
 
@@ -229,7 +230,7 @@ int main(int argc, char **argv) {
     return 2;
   }
   char *agent = g_canonicalize_filename(argv[1], NULL);
-  T = g_dir_make_tmp("rp-manage-XXXXXX", NULL);
+  T = skim_test_tmpdir("rp-manage-XXXXXX", NULL);
   R = g_build_filename(T, "root", NULL);
   char *state = g_build_filename(T, "state", NULL);
   char *runtime = g_build_filename(T, "run", NULL);
@@ -851,12 +852,7 @@ int main(int argc, char **argv) {
     kill(atoi(p), SIGTERM);
     g_free(p);
   }
-  if (!failed) {
-    gchar *rm[] = { "rm", "-rf", T, NULL };
-    g_spawn_sync(NULL, rm, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, NULL, NULL);
-  } else {
-    printf("left for a look: %s\n", T);
-  }
+  if (failed) { printf("its files: run it with SKIM_TEST_KEEP=1 to keep %s\n", T); } /* else gone at exit (test_tmp.h) */
   printf("%s\n", failed ? "rp-manage: FAILED" : "rp-manage: all passed");
   return failed ? 1 : 0;
 }

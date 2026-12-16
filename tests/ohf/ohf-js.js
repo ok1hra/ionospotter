@@ -7,10 +7,10 @@
 // Math.sin/cos/log are V8's, not glibc's: last-ulp differences).
 //   node ohf-js.js IONOSPOTTER-OHF-TEST TESTDIR
 "use strict";
-const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
+const fs = require("fs"), path = require("path"), cp = require("child_process");
 const [exe, dir] = process.argv.slice(2);
-const out = fs.mkdtempSync(path.join(os.tmpdir(), "ohf-js-"));
-try {
+const out = require(path.join(__dirname, "..", "test-tmp.js")).tmpdir("ohf-js-");   // gone when the gate ends
+{
   const r = cp.spawnSync(exe, [dir, "--emit", out], {env: Object.assign({}, process.env, {OHF_ONLY_STREAM: "1"}), encoding: "utf8"});
   if (r.status !== 0) { console.log(r.stdout, r.stderr); console.log("FAIL the C gate"); process.exit(1); }
   const M = require(path.join(__dirname, "..", "..", "web", "ohf", "ohf-modem.js"));
@@ -41,4 +41,4 @@ try {
   }
   console.log(`ohf-js: ${pass}/${n} bursts the same, max |ΔSNR| ${dmax.toExponential(1)} dB (JS CPU ${cpu.toFixed(2)} s on ${(x.length / 12000).toFixed(1)} s)`);
   process.exit(fail || !n ? 1 : 0);
-} finally { fs.rmSync(out, {recursive: true, force: true}); }
+}

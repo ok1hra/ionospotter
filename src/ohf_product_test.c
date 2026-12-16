@@ -29,6 +29,7 @@
 #include "headless/ohf.h"
 #include "headless/ohf_l2.h"
 #include "ohf_tx.h"
+#include "test_tmp.h"
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -288,7 +289,7 @@ int main(int argc, char **argv) {
   if (g_getenv("OHF_GATE_DUMP")) { g_file_set_contents(g_getenv("OHF_GATE_DUMP"), air12->data, air12->len * 2, NULL); }
 
   /* through the product: IQ at 96 kHz, the dial 20 kHz above the centre */
-  char *dir = g_dir_make_tmp("ohf-gate-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("ohf-gate-XXXXXX", NULL);
   char *save = g_build_filename(dir, "ohf", NULL);
   char *od = g_canonicalize_filename(argv[1], NULL);
   const double rate = 96000, centre = 14095000, dial = 14115000, off = dial - centre;
@@ -443,7 +444,7 @@ int main(int argc, char **argv) {
     g_byte_array_unref(f);
   }
   msilence(4);
-  char *mdir = g_dir_make_tmp("ohf-gate-m-XXXXXX", NULL);
+  char *mdir = skim_test_tmpdir("ohf-gate-m-XXXXXX", NULL);
   char *msave = g_build_filename(mdir, "ohf", NULL);
   const gboolean mg[] = { TRUE };
   SkimHdOhfConfig cm = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = msave,

@@ -33,6 +33,7 @@
 
 #include "callsign.h"
 #include "headless/js8.h"
+#include "test_tmp.h"
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -817,7 +818,7 @@ int main(int argc, char **argv) {
   spots = g_string_new(NULL);
   const char *only = g_getenv("SKIM_JS8_TEST_ONLY");      /* debugging: one part */
   if (!only || !strcmp(only, "frames")) { frames(); }
-  char *dir = g_dir_make_tmp("ionospotter-js8-test-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("ionospotter-js8-test-XXXXXX", NULL);
   if (!only || !strcmp(only, "e2e")) {
     end_to_end(48000, TRUE, dir);
     end_to_end(192000, FALSE, dir);

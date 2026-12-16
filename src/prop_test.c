@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "headless/prop.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -50,7 +51,7 @@ static void day_spots(SkimHdProp *p, gint64 t0, guint b, const char *m, guint n,
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("prop-test-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("prop-test-XXXXXX", NULL);
   const char *names[] = { "40m", "20m", "30m" };
   const double centre[] = { 7045500, 14045500, 10120000 };
   const double lat = 50.5, lon = 15.0;           /* JO60 */

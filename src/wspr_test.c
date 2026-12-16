@@ -17,6 +17,7 @@
 
 #include "headless/wspr.h"
 #include "wsprsim_utils.h"
+#include "test_tmp.h"
 
 int printdata = 0;                     /* wsprsim.c's, which the encoder reads */
 
@@ -522,7 +523,7 @@ int main(int argc, char **argv) {
                      "&version=iono-0.8.6&mode=2") == 0);
   g_free(body);
 
-  char *dir = g_dir_make_tmp("skimmer-wspr-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skimmer-wspr-XXXXXX", NULL);
   end_to_end(48000, dir);
   end_to_end(192000, dir);
   char *wd = g_build_filename(dir, "w", NULL);

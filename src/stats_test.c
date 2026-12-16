@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "headless/stats.h"
+#include "test_tmp.h"
 
 enum { SM4 = 6 };                   /* versions 1–4's band metrics */
 enum { OM = 2 };                    /* versions 1–5's modes: CW, RTTY */
@@ -67,7 +68,7 @@ static char *series_of(const char *json, const char *metric, const char *band) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("skim-stats-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-stats-XXXXXX", NULL);
   char *path = g_build_filename(dir, "sub", "stats.bin", NULL);
   const gint64 now = 29000000;                  /* a unix minute, 6-aligned */
 

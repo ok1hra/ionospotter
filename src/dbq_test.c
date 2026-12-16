@@ -28,6 +28,7 @@
 
 #include "headless/dbq.h"
 #include "headless/spotdb.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -160,7 +161,7 @@ static char *self_test(const char *exe, const char *dir, const char *role, const
 int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: %s IONOSPOTTER-DBQ\n", argv[0]); return 2; }
   const char *exe = argv[1];
-  char *dir = g_dir_make_tmp("dbq-test-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("dbq-test-XXXXXX", NULL);
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
 
   /* the database: 300 spots of 30 calls, CW (a context each) and FT8 */

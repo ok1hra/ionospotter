@@ -19,6 +19,7 @@
 #include "engine/combiner.h"
 #include "headless/config.h"
 #include "headless/datalog.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -39,7 +40,7 @@ static gboolean parse(SkimHdConfig *c, const char *text, GError **err) {
 int main(void) {
   printf("== the default ini\n");
   {
-    char *dir = g_dir_make_tmp("skim-config-XXXXXX", NULL);
+    char *dir = skim_test_tmpdir("skim-config-XXXXXX", NULL);
     char *path = g_build_filename(dir, "sub", "headless.ini", NULL);
     GError *err = NULL;
     check("written (directory created)", skim_hd_config_write_default(path, "#   192.0.2.7  R_PITAYA, 8 RX, idle\n", &err));
@@ -994,7 +995,7 @@ int main(void) {
 
   printf("== the settings page: edit, save, back up, restore\n");
   {
-    char *dir = g_dir_make_tmp("skim-edit-XXXXXX", NULL);
+    char *dir = skim_test_tmpdir("skim-edit-XXXXXX", NULL);
     char *path = g_build_filename(dir, "headless.ini", NULL);
     static const char INI[] =
         "# my skimmer\n[radio]\nhost=192.168.1.21\nrate=96000\n"

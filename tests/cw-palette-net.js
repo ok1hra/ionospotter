@@ -12,13 +12,13 @@
 // Copyright (C) 2026 Dan Pech OK1HRA.
 // Part of IonoSpotter. GPL-3.0-or-later.
 'use strict';
-const fs = require('fs'), os = require('os'), path = require('path');
+const fs = require('fs'), path = require('path');
 const { execFileSync } = require('child_process');
 const [netJs, blob, ref] = process.argv.slice(2);
 const N = require(path.resolve(netJs));
 const b = fs.readFileSync(blob);
 const net = N.load(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-palette-net-'));
+const dir = require('./test-tmp.js').tmpdir('cw-palette-net-');    // gone when the gate ends
 
 const M = { A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.', G: '--.', H: '....', I: '..', J: '.---',
   K: '-.-', L: '.-..', M: '--', N: '-.', O: '---', P: '.--.', Q: '--.-', R: '.-.', S: '...', T: '-', U: '..-',
@@ -68,6 +68,5 @@ for (const [text, wpm, amp, f, secs, clean] of cases) {
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} "${text}" ${wpm} WPM: JS "${js}", C "${c}", max |dp| ${dp.toExponential(1)}`);
   if (!ok) fail++;
 }
-fs.rmSync(dir, { recursive: true, force: true });
 console.log(fail ? `${fail} failed` : 'cw-palette-net: all passed');
 process.exit(fail ? 1 : 0);
