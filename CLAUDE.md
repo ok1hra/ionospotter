@@ -1844,7 +1844,15 @@ here; what was done and why is in git.
   or Fast RX (`RxDsp.feed(1500, 1450, 1700)`); STATION = /api/ohf; texts
   only for the manager. Gates `ohf-product` (synthetic beacon, DGRAM, a
   4-burst zlib file through 96 kHz IQ → spots, disk, download, `../`
-  refused), `ohf-browser`. C ~7 % of a core a dial (JS ~18 %). **Merged**
+  refused), `ohf-browser`. C ~1 % of a core a stream on noise (JS ~18 %):
+  the burst search on FFTW (plans ESTIMATE, MEASURE from the 64th use), the
+  CFO bank's coarse step 2, the narrow bank at 1280 points, one spectrum a
+  scan for every narrow slot (decimation by folding), the resampler four
+  outputs at once, AVX2 maxima, the bank's product and IFFT in float —
+  2026-12-16, Dan: "vetsinu casu nic nectou"; 8.7 → 0.95 %, a merged
+  helper 71 → 11 s CPU on 330 s; every step the same bursts to 6
+  decimals (`ionospotter-ohf-sens --bursts`, 2484 synthetic bursts;
+  `--noise` = the search's cost). **Merged**
   (`[phase] merged_ohf`, Dan "doplň slučování"): one helper a dial,
   `--streams 3`, framed chunks, a burst grouped across the streams and fed
   to one L2 reader (a file from both antennas' chunks), B line + det/hdr/pay
