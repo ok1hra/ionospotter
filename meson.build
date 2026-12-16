@@ -913,7 +913,7 @@ test('visitors', ionospotter_visitors_test, timeout : 60)
 # [datalog]: what= parsed, the session, meta and spots files, the RBN reader
 # against a fake feed on loopback.
 ionospotter_datalog_test = executable('ionospotter-datalog-test',
-  ['src/datalog_test.c', 'src/headless/datalog.c', 'src/engine/devlog.c'],
+  ['src/datalog_test.c', 'src/headless/datalog.c', 'src/headless/dlship.c', 'src/engine/devlog.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -1031,6 +1031,7 @@ headless_sources = files(
   'src/headless/dbq.c',             # … asked through ionospotter-dbq (the page's search)
   'src/headless/spotpack.c',        # … its old days packed into blocks
   'src/headless/datalog.c',         # [datalog]: what the decoders saw and decided, for development
+  'src/headless/dlship.c',          # … a worker's session to its hub (the cluster)
   'src/headless/diskuse.c',         # how much disk its data takes (Statistics, LAN only)
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated

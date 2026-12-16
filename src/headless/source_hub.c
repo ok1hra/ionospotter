@@ -248,7 +248,10 @@ typedef struct {
   SkimIqSource  base;
   GThread      *th;
   volatile gint stop;
-  GMutex        lock;               /* link (writes), status fields          */
+  GMutex        lock;               /* link, status fields                   */
+  GMutex        send_lock;          /* a line up the link at a time — never
+                                     * h->lock while it blocks: the reader takes
+                                     * that one for every IQ frame          */
   SkimHubLink  *link;
   char         *running;            /* the fragment the start built on       */
   guint         nb;
@@ -415,6 +418,7 @@ static void hub_free(SkimIqSource *s) {
   if (h->th) { g_thread_join(h->th); }
   skim_hub_link_close(h->link);
   g_mutex_clear(&h->lock);
+  g_mutex_clear(&h->send_lock);
   g_free(h->running);
   g_free(h);
 }
@@ -428,6 +432,7 @@ SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,
   Hub *h = g_new0(Hub, 1);
   h->base.vt = &HUB_VT;
   g_mutex_init(&h->lock);
+  g_mutex_init(&h->send_lock);
   h->link = link;
   h->running = g_strdup(fragment);
   h->nb = cfg->nb;
@@ -436,18 +441,22 @@ SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,
   return &h->base;
 }
 
-void skim_iq_source_hub_send(SkimIqSource *s, const char *line) {
+gboolean skim_iq_source_hub_send(SkimIqSource *s, const char *line) {
   Hub *h = (Hub *)s;
   g_mutex_lock(&h->lock);
-  if (h->link) {
-    gsize n = strlen(line);
-    const char *p = line;
-    while (n) {
-      const gssize w = g_socket_send(h->link->sock, p, n, NULL, NULL);
-      if (w <= 0) { break; }                     /* the reader sees the break */
-      p += w;
-      n -= (gsize)w;
-    }
-  }
+  GSocket *sock = h->link ? g_object_ref(h->link->sock) : NULL;
   g_mutex_unlock(&h->lock);
+  if (!sock) { return FALSE; }
+  gsize n = strlen(line);
+  const char *p = line;
+  g_mutex_lock(&h->send_lock);
+  while (n) {
+    const gssize w = g_socket_send(sock, p, n, NULL, NULL);
+    if (w <= 0) { break; }                       /* the reader sees the break */
+    p += w;
+    n -= (gsize)w;
+  }
+  g_mutex_unlock(&h->send_lock);
+  g_object_unref(sock);
+  return n == 0;
 }

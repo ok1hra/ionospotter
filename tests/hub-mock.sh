@@ -7,7 +7,11 @@
 # outward service at the hub — docs/HUB.md), whatever its file says. Then
 # the hub assigns 40m to pc2 too: the worker restarts by
 # itself and decodes both. Discovery lists the hub and the worker in their
-# roles; SIGTERM stops both cleanly.
+# roles; SIGTERM stops both cleanly. The cluster's development data: the
+# hub's [datalog] on, the worker keeps its session in its own dir and ships
+# it to the hub (dlship.h) — the hub's copy a prefix of the worker's file;
+# the worker's shadow extractors' events in the hub's analysis.db (EVT),
+# its extractors' spots judged by the hub's comparison (XSPOT).
 #
 #   hub-mock.sh <ionospotter>
 set -uo pipefail
@@ -27,6 +31,7 @@ R=$((20000 + RANDOM % 9000))
 HFEED=$R HHTTP=$((R + 1)) HUB=$((R + 2)) WFEED=$((R + 3)) WHTTP=$((R + 4))
 export SKIM_DISCOVERY_PORT=$((R + 5)) SKIM_SCP_URL=http://127.0.0.1:9/
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
+export SKIM_DL_DISK_PCT=50   # [datalog]: the disk as if half full (a gate's /tmp may hold more than 80 %)
 unset SKIM_CW_ENGINE SKIM_DEEPCW_MODEL
 
 mkdir -p "$T/h" "$T/w"
@@ -47,6 +52,10 @@ allow=127.0.0.0/8
 [status]
 console_s=0
 http_port=$HHTTP
+[datalog]
+enabled=true
+dir=$T/h/dl
+what=meta,spots,decodes,trace
 EOF
 cat > "$T/w/headless.ini" <<EOF
 [radio]
@@ -60,6 +69,8 @@ port=0
 [status]
 console_s=0
 http_port=$WHTTP
+[datalog]
+dir=$T/w/dl
 EOF
 
 # the manager's password, set before the start; its session for every call
@@ -172,6 +183,37 @@ v=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/db/spot?id=$sid" |
     python3 -c 'import json,sys; c=json.load(sys.stdin)["ctx"][0]; print(c[0], c[1], c[4])' 2>&1)
 [[ -n $sid && $v == cw-* ]]; check "hub database: pc2's spot with its decoder's context (engine, extractor, hearings)" $? "$v"
 
+# the worker's [datalog] session at the hub, as it is written
+hm= wm=
+for _ in $(seq 40); do
+  hm=$(ls "$T"/h/dl/workers/pc2/*/meta.jsonl 2>/dev/null | head -1)
+  [[ -n $hm ]] && hs=$(ls "$(dirname "$hm")"/spots-*.tsv 2>/dev/null) && grep -q "OK1MCK" $hs 2>/dev/null && break
+  sleep 0.5
+done
+sess=$(basename "$(dirname "$hm")" 2>/dev/null)
+wm=$T/w/dl/$sess/meta.jsonl
+hn=$(stat -c %s "$hm" 2>/dev/null || echo 0)
+[[ -n $hm && -f $wm ]] && (( hn > 0 )) && cmp -s -n "$hn" "$hm" "$wm"
+check "datalog: pc2's session at the hub (workers/pc2/$sess/), its meta.jsonl a prefix of pc2's own" $?
+grep -q "14046.5" "$T"/h/dl/workers/pc2/"$sess"/spots-*.tsv 2>/dev/null
+check "… its spots-*.tsv holds its 20m spot" $?
+ls "$T"/h/dl/workers/pc2/"$sess"/callev-*.jsonl > /dev/null 2>&1 || ls "$T"/h/dl/workers/pc2/"$sess"/decodes-* > /dev/null 2>&1
+check "… and its decoders' files (callev trace / decodes)" $?
+v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/status.json")" 'd["datalog"]["workers"]["pc2"]["bytes"] > 0')
+[[ $v == True ]]; check "… the hub's status.json counts what pc2 shipped" $? "$v"
+
+# the worker's shadow extractors in the hub's analysis.db (EVT)
+adb=$(find "$T/h/state" -name analysis.db 2>/dev/null | head -1)
+v=
+for _ in $(seq 40); do
+  v=$(python3 -c 'import sqlite3,sys
+c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro", uri=True)
+print(c.execute("SELECT count(*) FROM events WHERE kind=? AND band=? AND json LIKE ?", ("shadow","20m","%\"worker\":\"pc2\"%")).fetchone()[0])' "$adb" 2>/dev/null)
+  [[ -n $v && $v != 0 ]] && break
+  sleep 0.5
+done
+[[ -n $v && $v != 0 ]]; check "analysis.db: pc2's shadow extractors' events on 20m, marked pc2" $? "$v"
+
 out=$("$HL" --find-spotters 2>&1)
 [[ $out == *"central"*" hub "*"OK1HUB"* && $out == *"pc2"*" worker "* ]]
 check "--find-spotters: the hub and the worker in their roles" $?
@@ -193,9 +235,15 @@ kill -TERM "$WPID"; wait "$WPID"; wrc=$?
 kill -TERM "$HPID"; wait "$HPID"; hrc=$?
 [[ $wrc == 0 && $hrc == 0 ]]; check "SIGTERM stops both cleanly (worker $wrc, hub $hrc)" $?
 HPID= WPID=
+xs=$(find "$T/h/state" -name extcmp-state.tsv 2>/dev/null | head -1)
+grep -qP '^E\t.*\t20m\tOK1MCK$' "$xs" 2>/dev/null
+check "the extractors' comparison at the hub: pc2's 20m spots waiting for their judgment (XSPOT)" $?
+! find "$T/w/state" -name 'extcmp*.tsv' 2>/dev/null | grep -q .
+check "… and none at pc2 (one RBN login, the hub's)" $?
 
 if (( fails )); then
   echo "--- hub log"; tail -30 "$T/h/log"; echo "--- worker log"; tail -30 "$T/w/log"
+  echo "--- datalog"; find "$T/h/dl" "$T/w/dl" -maxdepth 4 2>&1 | head -40
 fi
 echo
 (( fails )) && { echo "FAIL ($fails)"; exit 1; }

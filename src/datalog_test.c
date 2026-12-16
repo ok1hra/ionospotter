@@ -8,7 +8,10 @@
  * taken for a line; the status JSON; a free that stops the reader. The disk
  * 80 % full (made-up numbers, no thread): stop holds every file and lets go
  * under 78 %; delete takes the oldest session first, only YYYYMMDD-HHMMSSZ
- * directories, never the running one nor a symlink's target, then holds.
+ * directories (a worker's under workers/<name>/ too), never the running one
+ * nor a symlink's target, then holds. The cluster's shipping (dlship.h): a
+ * worker's session read from where it was, a refused line sent again, the
+ * hub's copy byte for byte, names and the hold refused.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -23,6 +26,7 @@
 #include "engine/combiner.h"
 #include "engine/devlog.h"
 #include "headless/datalog.h"
+#include "headless/dlship.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -67,6 +71,15 @@ static gpointer fake_rbn(gpointer data) {
   g_usleep(G_USEC_PER_SEC);
   g_object_unref(c);
   return NULL;
+}
+
+/* dlship's link: every line kept, or refused while *refuse */
+gboolean send_cb(const char *line, gpointer user);
+gboolean send_cb(const char *line, gpointer user) {
+  struct Up { GPtrArray *l; gboolean *refuse; } *up = user;
+  if (*up->refuse) { return FALSE; }
+  g_ptr_array_add(up->l, g_strdup(line));
+  return TRUE;
 }
 
 int main(void) {
@@ -159,7 +172,7 @@ int main(void) {
   {
     char *r3 = g_dir_make_tmp("skim-dl3-XXXXXX", NULL);
     /* two old sessions, a stranger's directory, a file, a symlink to a dir outside */
-    const char *const OLD[] = { "20261201-000000Z", "20261202-120000Z", NULL };
+    const char *const OLD[] = { "20261201-000000Z", "20261202-120000Z", "workers/pc2/20261201-060000Z", NULL };
     for (int i = 0; OLD[i]; i++) {
       char *od = g_build_filename(r3, OLD[i], NULL);
       g_mkdir_with_parents(od, 0755);
@@ -175,7 +188,8 @@ int main(void) {
     check("a symlink named as a session", symlink(outside, link) == 0);
     SkimHdDatalog *d3 = skim_hd_datalog_new(r3, SKIM_DL_META | SKIM_DL_SPOTS, NULL);
     const char *s3 = skim_hd_datalog_dir(d3);
-    char *o1 = g_build_filename(r3, OLD[0], NULL), *o2 = g_build_filename(r3, OLD[1], NULL);
+    char *o1 = g_build_filename(r3, OLD[0], NULL), *o2 = g_build_filename(r3, OLD[1], NULL),
+         *ow = g_build_filename(r3, OLD[2], NULL);
 
     check("stop, 79.9 %: keeps", !skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_STOP, 79.9) && !skim_devlog_held());
     check("stop, 80 %: holds, deletes nothing", !skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_STOP, 80.0) &&
@@ -201,6 +215,8 @@ int main(void) {
 
     check("delete, 85 %: the oldest session goes", skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_DELETE, 85.0) &&
           !g_file_test(o1, G_FILE_TEST_EXISTS) && g_file_test(o2, G_FILE_TEST_IS_DIR) && !skim_devlog_held());
+    check("… then a worker's of after it (workers/pc2/…)", skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_DELETE, 84.5) &&
+          !g_file_test(ow, G_FILE_TEST_EXISTS) && g_file_test(o2, G_FILE_TEST_IS_DIR));
     check("… then the next", skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_DELETE, 84.0) && !g_file_test(o2, G_FILE_TEST_EXISTS));
     check("… none left: holds, the running session, the stranger's, the file and the symlink stay",
           !skim_hd_datalog_guard_tick(d3, SKIM_DL_FULL_DELETE, 83.0) && skim_devlog_held() &&
@@ -209,10 +225,11 @@ int main(void) {
           g_file_test(outside, G_FILE_TEST_IS_DIR));
     m3 = slurp_glob(s3, "meta.jsonl");
     check("… each deletion in meta.jsonl", strstr(m3, "\"deleted\":\"20261201-000000Z\",\"bytes\":") &&
-          strstr(m3, "\"deleted\":\"20261202-120000Z\","));
+          strstr(m3, "\"deleted\":\"20261202-120000Z\",") &&
+          strstr(m3, "\"deleted\":\"workers/pc2/20261201-060000Z\","));
     g_free(m3);
     j3 = skim_hd_datalog_json(d3);
-    check("… the status counts them", strstr(j3, "\"when_full\":\"stop\"") && strstr(j3, "\"deleted\":2,"));
+    check("… the status counts them", strstr(j3, "\"when_full\":\"stop\"") && strstr(j3, "\"deleted\":3,"));
     g_free(j3);
     skim_hd_datalog_free(d3);
     check("free lets the hold go", !skim_devlog_held());
@@ -222,6 +239,7 @@ int main(void) {
           !skim_devlog_inside("/a/x", NULL));
     g_free(o1);
     g_free(o2);
+    g_free(ow);
     g_free(mine);
     g_free(myfile);
     g_free(link);
@@ -230,6 +248,81 @@ int main(void) {
     g_free(rm3);
     g_free(outside);
     g_free(r3);
+  }
+
+  {                                            /* the cluster: a worker's session to its hub */
+    char *wr = g_dir_make_tmp("skim-dlw-XXXXXX", NULL), *hr = g_dir_make_tmp("skim-dlh-XXXXXX", NULL);
+    char *ws = g_build_filename(wr, "20261216-101500Z", NULL);
+    g_mkdir_with_parents(ws, 0755);
+    GByteArray *big = g_byte_array_new();
+    for (guint i = 0; i < 300000; i++) { g_byte_array_append(big, (const guint8[]){ (guint8)(i * 7 + i / 251) }, 1); }
+    char *fa = g_build_filename(ws, "words-cw.wtap", NULL), *fb = g_build_filename(ws, "meta.jsonl", NULL);
+    g_file_set_contents(fa, (const char *)big->data, big->len, NULL);
+    g_file_set_contents(fb, "{\"t\":1}\n", -1, NULL);
+    char *sub = g_build_filename(ws, "sub", NULL), *ln = g_build_filename(ws, "link.txt", NULL);
+    g_mkdir(sub, 0755);
+    check("dlship: a symlink in the session", symlink(fb, ln) == 0);
+    GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+    gboolean refuse = TRUE;
+    struct Up { GPtrArray *l; gboolean *refuse; } up = { lines, &refuse };
+    SkimHdDlShip *sh = skim_hd_dlship_new(ws, send_cb, &up, FALSE);
+    check("dlship: the link away — nothing counted as sent", skim_hd_dlship_round(sh, 1 << 20) == 0);
+    refuse = FALSE;
+    gsize sent = 0, r;
+    guint rounds = 0;
+    while ((r = skim_hd_dlship_round(sh, 128 * 1024))) { sent += r; rounds++; }
+    gboolean small = TRUE;
+    for (guint i = 0; i < lines->len; i++) { small &= strlen(lines->pdata[i]) < 4 * SKIM_HD_DLSHIP_CHUNK / 3 + 128; }
+    check("dlship: every byte once the link is back, 128 KiB a round (3 rounds, a chunk ≤ 96 KiB a line)",
+          sent == big->len + 8 && rounds == 3 && lines->len >= 5 && lines->len <= 7 && small);
+    if (sent != big->len + 8 || rounds != 3) { printf("    sent %zu, %u rounds, %u lines\n", sent, rounds, lines->len); }
+    guint taken = 0;
+    for (guint i = 0; i < lines->len; i++) {
+      const char *l = lines->pdata[i];
+      taken += g_str_has_prefix(l, "DLF ") && skim_hd_dlship_take(hr, "pc2", l + 4, NULL);
+    }
+    char *ha = g_build_filename(hr, "workers", "pc2", "20261216-101500Z", "words-cw.wtap", NULL), *hd = NULL;
+    gsize hn = 0;
+    check("dlship: the hub's copy under workers/pc2/<session>/, byte for byte",
+          taken == lines->len && g_file_get_contents(ha, &hd, &hn, NULL) && hn == big->len && memcmp(hd, big->data, hn) == 0);
+    g_free(hd);
+    char *hl = g_build_filename(hr, "workers", "pc2", "20261216-101500Z", "link.txt", NULL);
+    check("dlship: no symlink, no directory taken", !g_file_test(hl, G_FILE_TEST_EXISTS));
+    g_free(hl);
+    /* more written: only that goes */
+    FILE *fp = fopen(fa, "ab");
+    fputs("more", fp);
+    fclose(fp);
+    g_ptr_array_set_size(lines, 0);
+    check("dlship: what was added goes, nothing again", skim_hd_dlship_round(sh, 1 << 20) == 4 && lines->len == 1 &&
+          strstr(lines->pdata[0], " words-cw.wtap 300000 bW9yZQ==\n"));
+    skim_hd_dlship_take(hr, "pc2", (const char *)lines->pdata[0] + 4, NULL);
+    hd = NULL;
+    check("… the hub's copy grows by it", g_file_get_contents(ha, &hd, &hn, NULL) && hn == big->len + 4 &&
+          memcmp(hd + big->len, "more", 4) == 0);
+    g_free(hd);
+    GError *e = NULL;
+    check("dlship: names refused — a path, no session, a worker's path",
+          !skim_hd_dlship_take(hr, "pc2", "20261216-101500Z ../x 0 eA==", &e) && e &&
+          !skim_hd_dlship_take(hr, "pc2", "../20261216 a 0 eA==", NULL) &&
+          !skim_hd_dlship_take(hr, "../pc2", "20261216-101500Z a 0 eA==", NULL) &&
+          !skim_hd_dlship_take(hr, "pc2", "20261216-101500Z a -5 eA==", NULL));
+    g_clear_error(&e);
+    skim_devlog_hold(TRUE);
+    char *hx = g_build_filename(hr, "workers", "pc2", "20261216-101500Z", "held.txt", NULL);
+    check("dlship: the hub's disk full (held): taken, nothing written",
+          skim_hd_dlship_take(hr, "pc2", "20261216-101500Z held.txt 0 eA==", NULL) && !g_file_test(hx, G_FILE_TEST_EXISTS));
+    skim_devlog_hold(FALSE);
+    g_free(hx);
+    skim_hd_dlship_free(sh);
+    g_ptr_array_unref(lines);
+    g_byte_array_unref(big);
+    g_free(ha); g_free(fa); g_free(fb); g_free(sub); g_free(ln); g_free(ws);
+    char *rmw = g_strdup_printf("rm -rf '%s' '%s'", wr, hr);
+    if (system(rmw) != 0) { /* left in /tmp */ }
+    g_free(rmw);
+    g_free(wr);
+    g_free(hr);
   }
 
   g_free(host);

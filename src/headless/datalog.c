@@ -197,6 +197,8 @@ void skim_hd_datalog_phase(SkimHdDatalog *d, const char *band, const char *kind,
 /* ---- the disk (datalog.h "The disk") ------------------------------------------ */
 
 double skim_hd_datalog_disk_pct(const char *dir) {
+  const char *fake = g_getenv("SKIM_DL_DISK_PCT");   /* the gates': /tmp may be full */
+  if (fake && *fake) { return g_ascii_strtod(fake, NULL); }
   struct statvfs v;
   if (!dir || statvfs(dir, &v) != 0) { return NAN; }
   const double used = (double)(v.f_blocks - v.f_bfree), avail = (double)v.f_bavail;
@@ -212,22 +214,55 @@ static gboolean session_name(const char *n) {
   return TRUE;
 }
 
-/* the oldest session under root but this one (free it); NULL = none */
-static char *oldest_other(SkimHdDatalog *d) {
-  GDir *g = g_dir_open(d->root, 0, NULL);
-  char *best = NULL;
+/* the oldest session in sub (under root) but this one: *best its path
+ * under root, *best_name its name */
+static void oldest_in(SkimHdDatalog *d, const char *sub, char **best, char **best_name) {
+  char *base = sub ? g_build_filename(d->root, sub, NULL) : g_strdup(d->root);
+  GDir *g = g_dir_open(base, 0, NULL);
   for (const char *n; g && (n = g_dir_read_name(g));) {
-    if (!session_name(n) || strcmp(n, d->name) == 0 || g_hash_table_contains(d->undeletable, n)) { continue; }
-    char *p = g_build_filename(d->root, n, NULL);
+    char *rel = sub ? g_build_filename(sub, n, NULL) : g_strdup(n);
+    if (!session_name(n) || (!sub && strcmp(n, d->name) == 0) || g_hash_table_contains(d->undeletable, rel)) {
+      g_free(rel);
+      continue;
+    }
+    char *p = g_build_filename(base, n, NULL);
     struct stat st;
     const gboolean dir = lstat(p, &st) == 0 && S_ISDIR(st.st_mode);   /* a symlink is not followed */
     g_free(p);
-    if (dir && (!best || strcmp(n, best) < 0)) {
-      g_free(best);
-      best = g_strdup(n);
+    if (dir && (!*best || strcmp(n, *best_name) < 0)) {
+      g_free(*best);
+      g_free(*best_name);
+      *best = rel;
+      *best_name = g_strdup(n);
+    } else {
+      g_free(rel);
     }
   }
   if (g) { g_dir_close(g); }
+  g_free(base);
+}
+
+/* the oldest session under root but this one — its own, or a worker's
+ * (workers/<worker>/<session>, dlship.h) — as a path under root (free
+ * it); NULL = none */
+static char *oldest_other(SkimHdDatalog *d) {
+  char *best = NULL, *best_name = NULL;
+  oldest_in(d, NULL, &best, &best_name);
+  char *wroot = g_build_filename(d->root, "workers", NULL);
+  GDir *w = g_dir_open(wroot, 0, NULL);
+  for (const char *n; w && (n = g_dir_read_name(w));) {
+    char *p = g_build_filename(wroot, n, NULL);
+    struct stat st;
+    const gboolean dir = lstat(p, &st) == 0 && S_ISDIR(st.st_mode);
+    g_free(p);
+    if (!dir) { continue; }
+    char *sub = g_build_filename("workers", n, NULL);
+    oldest_in(d, sub, &best, &best_name);
+    g_free(sub);
+  }
+  if (w) { g_dir_close(w); }
+  g_free(wroot);
+  g_free(best_name);
   return best;
 }
 
