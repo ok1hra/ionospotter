@@ -91,6 +91,7 @@
 #include "headless/cpu_ctl.h"
 #include "headless/source.h"
 #include "engine/own_calls.h"
+#include "engine/gated.h"
 #include "headless/helper_run.h"
 #include "engine/hpsdr_p1.h"
 #include "headless/stats.h"
@@ -367,6 +368,8 @@ typedef struct {
   int            db_offline;   /* [db] events: the receiver's state seen (-1 = not yet) */
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
   SkimHdDlShip  *dlship;       /* a worker's: its session up the link (dlship.h)  */
+  GHashTable    *cf_sent;      /* a hub's: file name → "mtime size" last sent to all (main loop) */
+  gboolean       cf_scp;       /* a worker's: MASTER.SCP is its hub's, its own updates off */
   GHashTable    *dl_in;        /* a hub's: worker → guint64[2] bytes, lines refused (rlock) */
   GHashTable    *wlog;         /* a hub's: worker → GQueue of its log lines' JSON (rlock) */
   guint64        log_seq;      /* a worker's: its log lines sent up (LOG)          */
@@ -2766,6 +2769,7 @@ static void stats_minute(Hd *h) {
 }
 
 static void worker_report(Hd *h);
+static void cluster_files_tick(Hd *h);
 static void restart_soon(Hd *h, const char *why);
 
 /* 1 Hz: link supervision, rates, status. */
@@ -3514,6 +3518,7 @@ static gboolean tick(gpointer data) {
 
   h->ticks++;
   if (h->vis && h->ticks % 10 == 0) { skim_hd_visitors_tick(h->vis, g_get_real_time() / G_USEC_PER_SEC); }
+  if (h->hub && h->ticks % 60 == 30) { cluster_files_tick(h); }   /* the cluster's files that changed */
   if (h->archive && h->ticks % 60 == 0) {      /* [archive]: a gzip member a minute */
     GError *err = NULL;
     if (!skim_hd_archive_flush(h->archive, &err)) {
@@ -4234,6 +4239,202 @@ static void good_apply(Hd *h) {
   g_free(p);
 }
 
+/* ---- the cluster's files (hub.h "SKFL") ---------------------------------------- */
+/* A worker decodes with its hub's files: MASTER.SCP, the good calls,
+ * patt3ch.lst (the Gated Rule's shapes) and the own dictionary's days — all
+ * of them to a worker as it connects, then every minute what changed. The
+ * worker writes each where its own would be and takes it at once; MASTER.SCP
+ * from its hub turns its own updater off (one dictionary in the cluster). */
+
+/* the good calls as the hub takes them (good_apply): [filter] good and,
+ * while on, the page's file — a call a line */
+static char *good_union(Hd *h) {
+  char *p = good_file(), *text = NULL;
+  g_file_get_contents(p, &text, NULL, NULL);
+  GPtrArray *all = good_file_calls(text);
+  if (!h->cfg.good_on) { g_ptr_array_set_size(all, 0); }
+  GString *o = g_string_new(NULL);
+  for (guint i = 0; i < all->len; i++) { g_string_append_printf(o, "%s\n", (char *)all->pdata[i]); }
+  for (char **c = h->cfg.good_calls; c && *c; c++) { g_string_append_printf(o, "%s\n", *c); }
+  g_ptr_array_unref(all);
+  g_free(text);
+  g_free(p);
+  return g_string_free(o, FALSE);
+}
+
+typedef struct { char *name, *path; } CFile;   /* path NULL: name's text made here */
+
+static GArray *cluster_files(Hd *h) {
+  GArray *a = g_array_new(FALSE, TRUE, sizeof(CFile));
+  CFile f = { g_strdup("master.scp"), g_build_filename(g_get_user_config_dir(), "ionospotter", "master.scp", NULL) };
+  g_array_append_val(a, f);
+  f = (CFile){ g_strdup("good-calls"), NULL };
+  g_array_append_val(a, f);
+  f = (CFile){ g_strdup("patt3ch.lst"), g_build_filename(g_get_user_state_dir(), "ionospotter", "patt3ch.lst", NULL) };
+  g_array_append_val(a, f);
+  GDir *d = h->own_dir ? g_dir_open(h->own_dir, 0, NULL) : NULL;
+  for (const char *n; d && (n = g_dir_read_name(d));) {
+    if (!skim_own_day_name_ok(n)) { continue; }
+    f = (CFile){ g_strconcat("own-calls/", n, NULL), g_build_filename(h->own_dir, n, NULL) };
+    g_array_append_val(a, f);
+  }
+  if (d) { g_dir_close(d); }
+  return a;
+}
+
+static void cfiles_free(GArray *a) {
+  for (guint i = 0; i < a->len; i++) {
+    g_free(g_array_index(a, CFile, i).name);
+    g_free(g_array_index(a, CFile, i).path);
+  }
+  g_array_unref(a);
+}
+
+/* one file to worker (NULL: every one); stamp: what it was ("mtime size",
+ * or the text's checksum) for the minute's look. FALSE: none, or nobody. */
+static gboolean cluster_file_send(Hd *h, const char *worker, const CFile *f, char **stamp) {
+  char *data = NULL;
+  gsize n = 0;
+  if (f->path) {
+    GStatBuf st;
+    if (g_stat(f->path, &st) != 0 || !g_file_get_contents(f->path, &data, &n, NULL)) { return FALSE; }
+    if (stamp) { *stamp = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)st.st_mtime, (gint64)st.st_size); }
+  } else {
+    data = good_union(h);
+    n = strlen(data);
+    if (stamp) { *stamp = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (const guchar *)data, n); }
+  }
+  const gboolean ok = skim_hd_hub_send_file(h->hub, worker, f->name, data, n);
+  g_free(data);
+  return ok;
+}
+
+/* a worker that takes files connected (its link's thread): all of them */
+static void cluster_joined(const char *worker, gpointer user) {
+  Hd *h = user;
+  GArray *a = cluster_files(h);
+  guint sent = 0;
+  for (guint i = 0; i < a->len; i++) { sent += cluster_file_send(h, worker, &g_array_index(a, CFile, i), NULL); }
+  cfiles_free(a);
+  g_message("hub: %u files to %s (MASTER.SCP, good calls, patt3ch.lst, the own dictionary's days)", sent, worker);
+}
+
+/* every minute (main loop): what changed, to every worker */
+static void cluster_files_tick(Hd *h) {
+  if (!h->hub) { return; }
+  const gboolean first = !h->cf_sent;           /* the hub's start: what there is, no link yet */
+  if (first) { h->cf_sent = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free); }
+  GArray *a = cluster_files(h);
+  for (guint i = 0; i < a->len; i++) {
+    const CFile *f = &g_array_index(a, CFile, i);
+    char *now = NULL;
+    if (f->path) {
+      GStatBuf st;
+      if (g_stat(f->path, &st) != 0) { continue; }
+      now = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)st.st_mtime, (gint64)st.st_size);
+    } else {
+      char *t = good_union(h);
+      now = g_compute_checksum_for_string(G_CHECKSUM_SHA256, t, -1);
+      g_free(t);
+    }
+    const char *was = g_hash_table_lookup(h->cf_sent, f->name);
+    if (first) {
+      g_hash_table_insert(h->cf_sent, g_strdup(f->name), now);
+      continue;
+    }
+    if (!was || strcmp(was, now) != 0) {         /* new (a day's file) or changed */
+      char *stamp = NULL;
+      if (cluster_file_send(h, NULL, f, &stamp)) { g_message("hub: %s changed — sent to the workers", f->name); }
+      g_hash_table_insert(h->cf_sent, g_strdup(f->name), stamp ? stamp : g_strdup(now));
+    }
+    g_free(now);
+  }
+  cfiles_free(a);
+}
+
+/* a worker: a file of its hub's, taken on the main loop */
+typedef struct { Hd *h; char *name; GBytes *data; } CFileIn;
+
+static void cfile_in_free(gpointer p) {
+  CFileIn *c = p;
+  g_free(c->name);
+  g_bytes_unref(c->data);
+  g_free(c);
+}
+
+static gboolean put_file(const char *path, const void *data, gsize n) {
+  char *dir = g_path_get_dirname(path);
+  g_mkdir_with_parents(dir, 0755);
+  g_free(dir);
+  GError *e = NULL;
+  if (!g_file_set_contents(path, data, (gssize)n, &e)) {
+    g_warning("hub's file: %s", e->message);
+    g_error_free(e);
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static gboolean cluster_file_apply(gpointer p) {
+  CFileIn *c = p;
+  Hd *h = c->h;
+  gsize n = 0;
+  const char *data = g_bytes_get_data(c->data, &n);
+  GError *e = NULL;
+  if (strcmp(c->name, "master.scp") == 0) {
+    char *path = g_build_filename(g_get_user_config_dir(), "ionospotter", "master.scp", NULL);
+    if (n >= 1000 && put_file(path, data, n)) {
+      if (!h->cf_scp && h->scp) { skim_scp_updater_stop(h->scp); }   /* the hub's is the cluster's */
+      if (skim_callsign_dict_load(path, &e)) {
+        g_message("MASTER.SCP: the hub's (%u calls loaded)%s", (guint)skim_callsign_dict_size(),
+                  h->cf_scp ? "" : " — its own updates off, the hub sends a new one");
+      } else {
+        g_warning("MASTER.SCP: the hub's not loaded: %s", e->message);
+        g_clear_error(&e);
+      }
+      h->cf_scp = TRUE;
+    }
+    g_free(path);
+  } else if (strcmp(c->name, "good-calls") == 0) {
+    char *text = g_strndup(data, n);
+    GPtrArray *all = good_file_calls(text);
+    h->good_list_n = all->len;
+    h->good_file_n = 0;
+    g_ptr_array_add(all, NULL);
+    const guint k = skim_callsign_dict_set_extra((const char *const *)all->pdata);
+    g_message("good calls: the hub's, %u (%u added to MASTER.SCP)", all->len - 1, k);
+    g_ptr_array_unref(all);
+    g_free(text);
+  } else if (strcmp(c->name, "patt3ch.lst") == 0) {
+    char *path = g_build_filename(g_get_user_state_dir(), "ionospotter", "patt3ch.lst", NULL);
+    if (skim_hd_patt3ch_looks_right(data, n) && put_file(path, data, n)) {
+      if (skim_gated_load_patterns(path, &e)) {
+        g_message("patt3ch.lst: the hub's, %u call patterns", skim_gated_patterns());
+      } else {
+        g_message("patt3ch.lst: %s", e->message);
+        g_clear_error(&e);
+      }
+    }
+    g_free(path);
+  } else if (g_str_has_prefix(c->name, "own-calls/") && skim_own_day_name_ok(c->name + 10) && h->own && h->own_dir) {
+    char *path = g_build_filename(h->own_dir, c->name + 10, NULL);
+    if (put_file(path, data, n)) { skim_own_load_file(h->own, path); }   /* added to its own */
+    g_free(path);
+  } else {
+    g_message("hub's file %s: not known here — left", c->name);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+/* the source's thread: on to the main loop */
+static void cluster_file_in(const char *name, const guint8 *data, gsize len, gpointer user) {
+  CFileIn *c = g_new0(CFileIn, 1);
+  c->h = user;
+  c->name = g_strdup(name);
+  c->data = g_bytes_new(data, len);
+  g_idle_add_full(G_PRIORITY_DEFAULT, cluster_file_apply, c, cfile_in_free);
+}
+
 static char *good_json(Hd *h) {
   return g_strdup_printf("{\"list\":%u,\"file\":%u,\"dict\":%u,\"on\":%s}", h->good_list_n, h->good_file_n,
                          skim_callsign_dict_size(), h->cfg.good_on ? "true" : "false");
@@ -4298,6 +4499,7 @@ static char *web_goodcalls_post(GHashTable *form, guint *st, gpointer user) {
     return b;
   }
   good_apply(h);
+  cluster_files_tick(h);                         /* a hub: its workers take them at once */
   return good_json(h);
 }
 
@@ -4951,9 +5153,9 @@ static char *web_log(GHashTable *q, SkimHdWebWho who, guint *st, const char **ty
 /* ---- main ------------------------------------------------------------------------ */
 
 static void on_scp(const SkimScpOutcome *out, gpointer user) {
-  (void)user;
   g_message("MASTER.SCP: %s (%u calls loaded)", out->detail,
             (guint)skim_callsign_dict_size());
+  cluster_files_tick(user);                      /* a hub: a new one to its workers */
 }
 
 /* Who made the spot the feed is sending on this thread now: hub_spot and
@@ -7828,7 +8030,11 @@ int main(int argc, char **argv) {
     }
     h->hub = skim_hd_hub_new((guint16)c->hub_port, (const char *const *)c->hub_allow, hb, h->nb,
                              hub_assign, hub_spot, h, &err);
-    if (h->hub) { skim_hd_hub_set_line_cb(h->hub, hub_line, h); }
+    if (h->hub) {
+      skim_hd_hub_set_line_cb(h->hub, hub_line, h);
+      skim_hd_hub_set_joined_cb(h->hub, cluster_joined, h);   /* the cluster's files */
+      cluster_files_tick(h);                     /* … as they are now */
+    }
     if (!h->hub) {
       g_warning("hub: port %d: %s — no workers", c->hub_port, err->message);
       g_clear_error(&err);
@@ -7859,6 +8065,7 @@ int main(int argc, char **argv) {
   g_unix_signal_add(SIGTERM, on_signal, h);
   if (c->source == SKIM_HD_SOURCE_HUB) {
     h->src = skim_iq_source_hub_new(c, hub_link, hub_frag);   /* takes the link */
+    skim_iq_source_hub_set_file_cb(h->src, cluster_file_in, h);   /* the hub's files */
     h->src->cfg = c;
     h->src->iq_cb = rx_iq_cb;
     h->src->iq_user = h;
@@ -7948,6 +8155,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->dlog, skim_hd_datalog_free);
   g_clear_pointer(&h->dl_in, g_hash_table_unref);
   g_clear_pointer(&h->wlog, g_hash_table_unref);
+  g_clear_pointer(&h->cf_sent, g_hash_table_unref);
   g_clear_pointer(&h->archive_err, g_free);
   g_clear_pointer(&h->temp_paths, g_ptr_array_unref);
   g_clear_pointer(&h->peers, skim_hd_peers_free);  /* they spot into the feed */

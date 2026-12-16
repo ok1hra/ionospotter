@@ -12,7 +12,8 @@
 # it to the hub (dlship.h) — the hub's copy a prefix of the worker's file;
 # the worker's shadow extractors' events in the hub's analysis.db (EVT),
 # its extractors' spots judged by the hub's comparison (XSPOT); its log at
-# the hub (LOG).
+# the hub (LOG). The hub's files — MASTER.SCP, good calls, patt3ch.lst, the
+# own dictionary — at the worker as it connects, a change at once.
 #
 #   hub-mock.sh <ionospotter>
 set -uo pipefail
@@ -73,6 +74,26 @@ http_port=$WHTTP
 [datalog]
 dir=$T/w/dl
 EOF
+
+# the hub's own files, which a worker decodes with too (hub.h "SKFL"): its
+# MASTER.SCP, good calls, patt3ch.lst and a day of its own dictionary
+mkdir -p "$T/h/cfg/ionospotter" "$T/h/state/ionospotter/own-calls"
+python3 - "$T/h" <<'PY'
+import itertools, sys
+h = sys.argv[1]
+with open(h + "/cfg/ionospotter/master.scp", "w") as f:
+    f.write("# the hub's MASTER.SCP\nOK1MCK\nOK1HUB\n")
+    for a, b in itertools.product("ABCDEFGHIJKLMNOPQRSTUVWXYZ", repeat=2): f.write(f"DL1A{a}{b}\n")
+with open(h + "/state/ionospotter/patt3ch.lst", "w") as f:
+    n = 0
+    for k in range(3, 14):
+        for p in itertools.product("@#", repeat=k):
+            f.write(("+ " if n % 3 else "  ") + "".join(p) + "\n"); n += 1
+with open(h + "/state/ionospotter/own-calls/20261215.tsv", "w") as f:
+    f.write("OK1MCK\t8\t0\nS59ABC\t0\t1\n")
+with open(h + "/cfg/ionospotter/good-calls.txt", "w") as f:
+    f.write("S59ABC\nOK2XYZ\n")
+PY
 
 # the manager's password, set before the start; its session for every call
 # below (they read the manager's status.json and post as the manager)
@@ -183,6 +204,24 @@ done
 v=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/db/spot?id=$sid" |
     python3 -c 'import json,sys; c=json.load(sys.stdin)["ctx"][0]; print(c[0], c[1], c[4])' 2>&1)
 [[ -n $sid && $v == cw-* ]]; check "hub database: pc2's spot with its decoder's context (engine, extractor, hearings)" $? "$v"
+
+# the hub's files at the worker, the same bytes, taken
+same=1
+for f in cfg/ionospotter/master.scp state/ionospotter/patt3ch.lst state/ionospotter/own-calls/20261215.tsv; do
+  cmp -s "$T/h/$f" "$T/w/$f" || { same=; echo "    differs: $f"; }
+done
+[[ -n $same ]]; check "cluster files: pc2 has the hub's MASTER.SCP, patt3ch.lst and own dictionary's day, byte for byte" $?
+grep -qE "MASTER.SCP: the hub's \(6[78][0-9] calls loaded\) .{1,3} its own updates off" "$T/w/log" &&
+  grep -q "patt3ch.lst: the hub's, " "$T/w/log" && grep -q "good calls: the hub's, 2 " "$T/w/log"
+check "… taken at once: MASTER.SCP (its own updater off), the Gated Rule's patterns, the good calls" $?
+grep -q "hub: [0-9]* files to pc2" "$T/h/log"; check "… the hub's log says it sent them" $?
+code=$(curl -s -b "$T/jarh" -o /dev/null -w '%{http_code}' --data-urlencode $'text=S59ABC
+OK2XYZ
+OK3NEW'        "http://127.0.0.1:$HHTTP/api/goodcalls")
+for _ in $(seq 20); do grep -q "good calls: the hub's, 3 " "$T/w/log" && break; sleep 0.5; done
+[[ $code == 200 ]] && grep -q "good calls: the hub's, 3 " "$T/w/log"
+check "… a good call added on the hub's page reaches pc2 at once, no restart" $? "$code"
+! grep -q "not known here" "$T/w/log"; check "… and no file it did not know" $?
 
 # the worker's [datalog] session at the hub, as it is written
 hm= wm=
