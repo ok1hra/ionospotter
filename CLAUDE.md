@@ -278,7 +278,8 @@ here; what was done and why is in git.
   charts in time, totals, bands; CW / RTTY while the RTTY shadow runs),
   linked over Statistics' CW chart while status.json `extcmp` names a mode;
   an extractor's versions one line, its colour by name not role, a dashed
-  mark where the version changed (`byFamily`, 2026-12-15, Dan).
+  mark where the version changed (`byFamily`, 2026-12-15, Dan); learned's
+  line drawn last and stronger, never hidden (`LEAD`, 2026-12-16, Dan).
   Credits (Chris White WX7V — the rule's author —, Fred Krause WF8Z — his
   additions; SparkGap) in About, README, the page and the sources; its name
   everywhere "Gated rule (WX7V/WF8Z)" (Fred's mail, 2026-12-13).
