@@ -196,6 +196,10 @@ typedef struct {
   volatile gint alone_spots[5];   /* merged decoding: the spots an antenna alone gave,
                                    * FT8, FT4, JS8, WSPR, OHF, since the start (spot_log_add) */
   gint          remote_prev[M_N];   /* main loop: at the last minute's end    */
+  /* the cluster: the worker's own minute rows of this band, CW and RTTY
+   * (MIN lines; the link thread writes, the main loop reads — h->rlock) */
+  float         rrow[M_N][SKIM_SM_N];
+  gint64        rrow_min[M_N];
   guint         shed_s;        /* main loop: the minute's s the thermal guard had it off */
   guint         load_shed_s;   /* … the CW v4 guard had its CW off (the CPU behind) */
   volatile gint ft8_paused;    /* the thermal guard has the band off: no FT8 (nor JS8) either */
@@ -384,6 +388,12 @@ typedef struct {
   guint64   min_frames_prev, min_lost_prev;
   guint64   min_pipe_drop_prev, min_ft8_skip_prev, min_js8_skip_prev;   /* the losses' counters */
   guint64   min_pipe_off_prev, min_ft8_off_prev, min_js8_off_prev;      /* … and what they are a part of */
+  /* the cluster: the workers' minute (MIN/MING lines) — rlock */
+  gboolean  hub_workers;               /* a band of this hub's is a worker's */
+  GMutex    rlock;
+  gint64    rg_min;                    /* the minute rg[] is of            */
+  float     rg[SKIM_SG_N];             /* the workers' losses summed (NaN: none) */
+  guint     rg_n;                      /* … how many workers sent it       */
   guint64   min_cpu_prev, min_mode_prev[M_N];  /* CPU at the last minute's end  */
   guint64   min_child_prev;                     /* … the helper programs'        */
   gint64    min_cpu_us;                         /* … and when (0 = not yet)      */
@@ -2385,6 +2395,91 @@ static void digi_min_take(Band *b, guint k, float *v) {
 }
 
 /* Close the minute h->minute: what each band did in it, and the machine. */
+/* The cluster: a worker's minute for its hub — each band's CW and RTTY row
+ * (MIN) and what its decoders let go (MING); the hub puts them into its
+ * own history (hub_min). */
+static const char *const RG_KEY[] = { "pipe_drop", "pipe_blocks", "ft8_skip", "ft8_cycles",
+                                      "js8_skip",  "js8_periods", "digi_drop", "v4_late" };
+static const guint RG_IDX[] = { SKIM_SG_PIPE_DROP, SKIM_SG_PIPE_BLOCKS, SKIM_SG_FT8_SKIP, SKIM_SG_FT8_CYCLES,
+                                SKIM_SG_JS8_SKIP,  SKIM_SG_JS8_PERIODS, SKIM_SG_DIGI_DROP,  SKIM_SG_V4_LATE };
+
+static void min_num(GString *o, float v) {
+  if (isnan(v)) {
+    g_string_append(o, " nan");
+  } else {
+    char n[G_ASCII_DTOSTR_BUF_SIZE];
+    g_string_append_c(o, ' ');
+    g_string_append(o, g_ascii_formatd(n, sizeof n, "%.6g", v));
+  }
+}
+
+static void worker_minute_up(Hd *h, const SkimStatsMinute *m) {
+  GString *o = g_string_new(NULL);
+  for (guint i = 0; i < h->nb && i < SKIM_STATS_BANDS; i++) {
+    for (guint k = 0; k < M_N; k++) {
+      if (!h->band[i].dec[k].p) { continue; }
+      g_string_append_printf(o, "MIN %" G_GINT64_FORMAT " %s %s", h->minute, h->band[i].name, k == M_CW ? "CW" : "RTTY");
+      for (guint j = 0; j < SKIM_SM_N; j++) { min_num(o, m->band[i][k][j]); }
+      g_string_append_c(o, '\n');
+    }
+  }
+  g_string_append_printf(o, "MING %" G_GINT64_FORMAT, h->minute);
+  for (guint x = 0; x < G_N_ELEMENTS(RG_IDX); x++) {
+    g_string_append_printf(o, " %s", RG_KEY[x]);
+    min_num(o, m->glob[RG_IDX[x]]);
+  }
+  g_string_append_c(o, '\n');
+  skim_iq_source_hub_send(h->src, o->str);
+  g_string_free(o, TRUE);
+}
+
+static float min_val(const char *t) {
+  if (!t || g_ascii_strcasecmp(t, "nan") == 0) { return NAN; }
+  char *end = NULL;
+  const double v = g_ascii_strtod(t, &end);
+  return end && end != t && !*end && isfinite(v) ? (float)v : NAN;
+}
+
+/* A worker's MIN / MING line (the link's thread): kept for the minute's end. */
+static void hub_min(Hd *h, const char *worker, const char *line) {
+  char **f = g_strsplit(line, " ", -1);
+  const guint nf = g_strv_length(f);
+  const gint64 minute = nf > 1 ? g_ascii_strtoll(f[1], NULL, 10) : 0;
+  if (minute > 0 && strcmp(f[0], "MIN") == 0 && nf == 4 + SKIM_SM_N) {
+    const guint k = strcmp(f[3], "CW") == 0 ? M_CW : strcmp(f[3], "RTTY") == 0 ? M_RTTY : M_N;
+    for (guint i = 0; i < h->nb && k < M_N; i++) {
+      Band *rb = &h->band[i];
+      if (!rb->worker || strcmp(rb->name, f[2]) != 0) { continue; }
+      /* the band's worker: by name, or an offered band its helper holds */
+      if (strcmp(rb->worker, SKIM_HD_HUB_AUTO) != 0 && strcmp(rb->worker, worker) != 0) { continue; }
+      g_mutex_lock(&h->rlock);
+      for (guint j = 0; j < SKIM_SM_N; j++) { rb->rrow[k][j] = min_val(f[4 + j]); }
+      rb->rrow_min[k] = minute;
+      g_mutex_unlock(&h->rlock);
+    }
+  } else if (minute > 0 && strcmp(f[0], "MING") == 0) {
+    g_mutex_lock(&h->rlock);
+    if (minute != h->rg_min) {
+      h->rg_min = minute;
+      h->rg_n = 0;
+      for (guint x = 0; x < SKIM_SG_N; x++) { h->rg[x] = NAN; }
+    }
+    h->rg_n++;
+    for (guint p = 2; p + 1 < nf; p += 2) {
+      for (guint x = 0; x < G_N_ELEMENTS(RG_IDX); x++) {
+        if (strcmp(f[p], RG_KEY[x]) != 0) { continue; }
+        const float v = min_val(f[p + 1]);
+        float *r = &h->rg[RG_IDX[x]];
+        if (isnan(v)) { break; }
+        const gboolean worst = RG_IDX[x] == SKIM_SG_DIGI_DROP || RG_IDX[x] == SKIM_SG_V4_LATE;
+        *r = isnan(*r) ? v : worst ? MAX(*r, v) : *r + v;
+      }
+    }
+    g_mutex_unlock(&h->rlock);
+  }
+  g_strfreev(f);
+}
+
 static void stats_minute(Hd *h) {
   SkimStatsMinute m;
   memset(&m, 0, sizeof(m));
@@ -2405,6 +2500,11 @@ static void stats_minute(Hd *h) {
       v[SKIM_SM_SPOTS] = (float)(sp - rb->remote_prev[k]);
       rb->remote_prev[k] = sp;
       if (act >= 0) { v[SKIM_SM_ACTIVE] = (float)act; }
+      /* the worker's own row of this minute (the cluster): its spots,
+       * stations, SNR, guards — as if decoded here */
+      g_mutex_lock(&h->rlock);
+      if (rb->rrow_min[k] == h->minute) { memcpy(v, rb->rrow[k], sizeof rb->rrow[k]); }
+      g_mutex_unlock(&h->rlock);
     }
     for (guint k = 0; k < M_N; k++) {
       Dec *b = &h->band[i].dec[k];
@@ -2623,6 +2723,24 @@ static void stats_minute(Hd *h) {
     h->min_ft8_off_prev = f8o;
     h->min_js8_off_prev = j8o;
   }
+  {                                            /* the cluster: the workers' losses too */
+    static const guint ADD[] = { SKIM_SG_PIPE_DROP, SKIM_SG_PIPE_BLOCKS, SKIM_SG_FT8_SKIP, SKIM_SG_FT8_CYCLES,
+                                 SKIM_SG_JS8_SKIP, SKIM_SG_JS8_PERIODS };
+    static const guint WORST[] = { SKIM_SG_DIGI_DROP, SKIM_SG_V4_LATE };
+    g_mutex_lock(&h->rlock);
+    if (h->rg_n && h->rg_min == h->minute) {
+      for (guint x = 0; x < G_N_ELEMENTS(ADD); x++) {
+        const float r = h->rg[ADD[x]];
+        if (!isnan(r)) { m.glob[ADD[x]] = isnan(m.glob[ADD[x]]) ? r : m.glob[ADD[x]] + r; }
+      }
+      for (guint x = 0; x < G_N_ELEMENTS(WORST); x++) {
+        const float r = h->rg[WORST[x]];
+        if (!isnan(r) && (isnan(m.glob[WORST[x]]) || r > m.glob[WORST[x]])) { m.glob[WORST[x]] = r; }
+      }
+    }
+    g_mutex_unlock(&h->rlock);
+  }
+  if (h->cfg.source == SKIM_HD_SOURCE_HUB && h->src) { worker_minute_up(h, &m); }
   m.glob[SKIM_SG_RADIO] = 0;
   for (guint i = 0; src->streaming && h->cfg.hosts[i]; i++) {
     if (strcmp(h->cfg.hosts[i], src->host) == 0) { m.glob[SKIM_SG_RADIO] = (float)(i + 1); }
@@ -3355,7 +3473,10 @@ static gboolean tick(gpointer data) {
     }
   }
 
-  const gint64 minute = g_get_real_time() / (60 * G_USEC_PER_SEC);
+  /* a hub with workers closes its minute 5 s late: their own rows of it
+   * (MIN, sent at their minute's end) come first */
+  const gint64 minute = (g_get_real_time() - (h->hub && h->hub_workers ? 5 * G_USEC_PER_SEC : 0)) /
+                        (60 * G_USEC_PER_SEC);
   if (minute != h->minute) {
     if (h->minute) { stats_minute(h); }
     h->minute = minute;
@@ -5138,6 +5259,8 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     spot_origin = worker;
     skim_hd_ohf_inject_line(h->ohf, line + 5);
     spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "MIN ") || g_str_has_prefix(line, "MING ")) {
+    hub_min(h, worker, line);
   }
 }
 
@@ -6214,6 +6337,7 @@ int main(int argc, char **argv) {
   skim_handoff_init();                        /* the telnet sockets of before an exec */
   skim_log_ring_install();
   Hd *h = g_new0(Hd, 1);
+  g_mutex_init(&h->rlock);
   h->console_s = -1;
   h->http_port = -1;
   char *cfg = NULL;
@@ -7528,6 +7652,7 @@ int main(int argc, char **argv) {
     }
   }
   for (guint i = 0; i < h->nb; i++) {
+    h->hub_workers |= h->band[i].worker != NULL;
     if (h->band[i].worker && strcmp(h->band[i].worker, SKIM_HD_HUB_AUTO) == 0) {
       g_message("decode: %s offered to a helper on the LAN%s", h->band[i].name,
                 h->hub ? " — not decoded here" : " — but there is no hub server: not decoded at all");
