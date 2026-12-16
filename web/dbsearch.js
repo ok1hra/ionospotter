@@ -96,6 +96,7 @@ const Dbs = (() => {
   async function counts() {
     const el = $('#dbs-count');
     if (!el || !status || !status.db || status.db.spots === undefined) return;
+    if (S.busy) return;               // a visitor from outside asks one question at a time: after the search
     const p = params();
     for (const k of ['call', 'cont', 'snr_min', 'snr_max', 'unique']) p.delete(k);   // the counts are by band, mode and time
     const key = p.toString();
@@ -107,7 +108,7 @@ const Dbs = (() => {
         try {
           const j = await ask(`api/db/counts?${key}`);
           S.cnt = j;
-        } catch (e) { S.cnt = null; }
+        } catch (e) { S.cnt = null; S.countAt = Date.now() - 55000; }   // refused (busy): asked again in 5 s
       }
       if (!S.cnt) { el.textContent = ''; return; }
       spots = S.cnt.spots;
