@@ -96,13 +96,13 @@ const Dbs = (() => {
   async function counts() {
     const el = $('#dbs-count');
     if (!el || !status || !status.db || status.db.spots === undefined) return;
-    if (S.busy) return;               // a visitor from outside asks one question at a time: after the search
     const p = params();
     for (const k of ['call', 'cont', 'snr_min', 'snr_max', 'unique']) p.delete(k);   // the counts are by band, mode and time
     const key = p.toString();
     let spots = status.db.spots, calls = status.db.calls, since = status.db.oldest_t;
     if (key) {
       if (key !== S.counted || Date.now() - S.countAt > 60000) {
+        if (S.busy) return;           // a visitor from outside asks one question at a time: after the search
         S.counted = key;
         S.countAt = Date.now();
         try {
