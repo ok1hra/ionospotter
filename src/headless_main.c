@@ -71,6 +71,7 @@
 #include "headless/dbq.h"
 #include "headless/datalog.h"
 #include "headless/dlship.h"
+#include "headless/whist.h"
 #include "headless/diskuse.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
@@ -372,6 +373,7 @@ typedef struct {
   gboolean       cf_scp;       /* a worker's: MASTER.SCP is its hub's, its own updates off */
   GHashTable    *dl_in;        /* a hub's: worker → guint64[2] bytes, lines refused (rlock) */
   GHashTable    *wlog;         /* a hub's: worker → GQueue of its log lines' JSON (rlock) */
+  SkimHdWhist   *whist;        /* a hub's: its workers' machines by the minute (whist.h) */
   guint64        log_seq;      /* a worker's: its log lines sent up (LOG)          */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdFastRx    *fastrx;     /* Fast RX: the fast bitstream's receivers (fastrx.h) */
@@ -2436,6 +2438,14 @@ static void worker_minute_up(Hd *h, const SkimStatsMinute *m) {
     g_string_append_printf(o, " %s", RG_KEY[x]);
     min_num(o, m->glob[RG_IDX[x]]);
   }
+  /* … and its machine, for the hub's history of it (whist.h) */
+  const float wh[SKIM_WH_N] = { [SKIM_WH_CPU] = m->glob[SKIM_SG_CPU], [SKIM_WH_CPU_HELPERS] = m->glob[SKIM_SG_CPU_HELPERS],
+                                [SKIM_WH_CPU_TEMP] = m->glob[SKIM_SG_CPU_TEMP], [SKIM_WH_LOST] = m->glob[SKIM_SG_LOST],
+                                [SKIM_WH_CPUS] = (float)g_get_num_processors() };
+  for (guint j = 0; j < SKIM_WH_N; j++) {
+    g_string_append_printf(o, " %s", SKIM_WH_KEY[j]);
+    min_num(o, wh[j]);
+  }
   g_string_append_c(o, '\n');
   skim_iq_source_hub_send(h->src, o->str);
   g_string_free(o, TRUE);
@@ -2473,7 +2483,12 @@ static void hub_min(Hd *h, const char *worker, const char *line) {
       for (guint x = 0; x < SKIM_SG_N; x++) { h->rg[x] = NAN; }
     }
     h->rg_n++;
+    float wh[SKIM_WH_N];
+    for (guint j = 0; j < SKIM_WH_N; j++) { wh[j] = NAN; }
     for (guint p = 2; p + 1 < nf; p += 2) {
+      for (guint j = 0; j < SKIM_WH_N; j++) {
+        if (strcmp(f[p], SKIM_WH_KEY[j]) == 0) { wh[j] = min_val(f[p + 1]); }
+      }
       for (guint x = 0; x < G_N_ELEMENTS(RG_IDX); x++) {
         if (strcmp(f[p], RG_KEY[x]) != 0) { continue; }
         const float v = min_val(f[p + 1]);
@@ -2484,6 +2499,7 @@ static void hub_min(Hd *h, const char *worker, const char *line) {
       }
     }
     g_mutex_unlock(&h->rlock);
+    skim_hd_whist_put(h->whist, worker, minute, wh);   /* its machine (an older worker: NAN) */
   }
   g_strfreev(f);
 }
@@ -3519,6 +3535,13 @@ static gboolean tick(gpointer data) {
   h->ticks++;
   if (h->vis && h->ticks % 10 == 0) { skim_hd_visitors_tick(h->vis, g_get_real_time() / G_USEC_PER_SEC); }
   if (h->hub && h->ticks % 60 == 30) { cluster_files_tick(h); }   /* the cluster's files that changed */
+  if (h->whist && h->ticks % 600 == 45) {        /* the workers' history, every 10 min */
+    GError *we = NULL;
+    if (!skim_hd_whist_save(h->whist, &we)) {
+      g_warning("workers' history: %s", we->message);
+      g_error_free(we);
+    }
+  }
   if (h->archive && h->ticks % 60 == 0) {      /* [archive]: a gzip member a minute */
     GError *err = NULL;
     if (!skim_hd_archive_flush(h->archive, &err)) {
@@ -3825,13 +3848,15 @@ static char *web_stats(GHashTable *q, SkimHdWebWho who, guint *st, const char **
   /* the LAN and the manager: the disk IonoSpotter's data takes, on the same
    * buckets (diskuse.h; never to a visitor from outside — Dan, 2026-12-09) */
   gint64 now_s = 0, t0 = 0;
-  guint step_min = 0, n = 0;
+  guint step_min = 0, n = 0, res_min = 1;
   const gsize len = strlen(c_body);
-  if (h->disk && len > 1 && c_body[len - 1] == '}' &&
-      sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u",
-             &now_s, &t0, &step_min, &n) == 4) {
+  /* … and the cluster's workers' machines (whist.h), on the same buckets */
+  if ((h->disk || h->whist) && len > 1 && c_body[len - 1] == '}' &&
+      sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u,\"res_min\":%u",
+             &now_s, &t0, &step_min, &n, &res_min) == 5) {
     GString *o = g_string_new_len(c_body, (gssize)len - 1);
-    skim_hd_disk_json(h->disk, o, t0, step_min * 60, n);
+    if (h->disk) { skim_hd_disk_json(h->disk, o, t0, step_min * 60, n); }
+    if (h->whist) { skim_hd_whist_json(h->whist, o, t0, step_min, res_min, n); }
     g_string_append_c(o, '}');
     return g_string_free(o, FALSE);
   }
@@ -8030,6 +8055,11 @@ int main(int argc, char **argv) {
     }
     h->hub = skim_hd_hub_new((guint16)c->hub_port, (const char *const *)c->hub_allow, hb, h->nb,
                              hub_assign, hub_spot, h, &err);
+    if (h->hub) {                                /* its workers' machines in its history */
+      char *wd = g_build_filename(g_get_user_state_dir(), "ionospotter", "workers", NULL);
+      h->whist = skim_hd_whist_new(wd);
+      g_free(wd);
+    }
     if (h->hub) {
       skim_hd_hub_set_line_cb(h->hub, hub_line, h);
       skim_hd_hub_set_joined_cb(h->hub, cluster_joined, h);   /* the cluster's files */
@@ -8128,6 +8158,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->vis, skim_hd_visitors_free);   /* the open visits logged */
   g_clear_pointer(&h->mgr, skim_hd_manager_free);
   g_clear_pointer(&h->hub, skim_hd_hub_free);     /* nothing pushes any more   */
+  g_clear_pointer(&h->whist, skim_hd_whist_free);   /* saves                     */
   for (guint i = 0; i < h->nb; i++) {
     for (guint k = 0; k < M_N; k++) { skim_pipeline_free(h->band[i].dec[k].p); }
     g_clear_pointer(&h->band[i].pairs, skim_rtty_pairs_unref);

@@ -1944,11 +1944,53 @@ function renderStats() {
   if (g.cpu || g.cpu_temp) renderCpu(d, x, g);
   renderRp(x, g);
   renderDisk(x, d.disk);
+  renderWorkers(d, x, g);
   ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
 // the CPU card: the decoders' share stacked under the total, IQ lost, and
 // the temperature below
+// the cluster's workers' machines (whist.h; Dan, 2026-12-16: "všechno by
+// mělo být vidět v main, například teplota sub CPU"): what each worker told
+// this hub every minute — the LAN and the manager only, as the disk
+function renderWorkers(d, x, g) {
+  const w = d.workers || null, names = w ? Object.keys(w) : [];
+  $('#card-workers').hidden = !names.length;
+  if (!names.length) return;
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const live = (n) => ((status && status.hub && status.hub.workers) || []).find((v) => v.name === n);
+  // a machine's load: its process and its helper decoders, % of all its CPUs
+  const share = (cpu, help, cpus) => {
+    let last = null;
+    return cpu.map((v, i) => {
+      if (cpus && cpus[i] != null) last = cpus[i];
+      return v == null || !last ? null : (v + ((help && help[i]) || 0)) / last;
+    });
+  };
+  const series = names.map((n, i) => ({ n, color: Charts.seriesColor(i), s: w[n] }));
+  const here = { name: 'this PC (the hub)', color: css('--mut') };
+  const hereLoad = g.cpu && status && status.cpus ? share(g.cpu, g.cpu_helpers, g.cpu.map(() => status.cpus)) : null;
+  const legend = (temp) => series.map(({ n, color }) => {
+    const st = live(n) && live(n).status;
+    const v = !st ? '' : temp ? (st.cpu_temp_c != null ? ` <b class="temp ${tempClass(st.cpu_temp_c)}">${fmt(st.cpu_temp_c)} °C</b>` : '')
+      : (((c) => (c ? ` <b>${c.text}</b>` : ''))(cpuLoad(st, true)));
+    return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(n)}${v ? ` <span class="mut">now</span>${v}` : live(n) ? '' : ' <span class="mut">not connected now</span>'}</span>`;
+  }).join('') + `<span><i class="line" style="border-color:${here.color};opacity:1"></i>${here.name}</span>`;
+  $('#legend-wload').innerHTML = legend(false);
+  $('#legend-wtemp').innerHTML = legend(true);
+  const loads = series.map(({ n, color, s }) => ({ name: n, color, values: share(s.cpu, s.cpu_helpers, s.cpus) }));
+  const [l0, ...lmore] = loads;
+  Charts.line($('#chart-wload'), x, l0.values,
+    { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
+      more: [...lmore, ...(hereLoad ? [{ name: here.name, color: here.color, values: hereLoad }] : [])] });
+  const temps = series.map(({ n, color, s }) => ({ name: n, color, values: s.cpu_temp }));
+  const [t0, ...tmore] = temps;
+  const guard = status && status.thermal ? status.thermal.limit_c : null;
+  Charts.line($('#chart-wtemp'), x, t0.values,
+    { name: t0.name, color: t0.color, fmtV: (v) => `${fmt(v)} °C`, fmtTick: (v) => `${fmt(v)} °C`, height: 110, minSpan: 20,
+      more: [...tmore, ...(g.cpu_temp ? [{ name: here.name, color: here.color, values: g.cpu_temp }] : [])],
+      mark: guard == null ? null : { value: guard, label: `the thermal guard ${fmt(guard)} °C (the hub's [thermal], every worker takes it)` } });
+}
 function renderCpu(d, x, g) {
   $('#cpu-load').hidden = !g.cpu;
   // from outside the CPU load comes without IQ lost (Dan, 2026-12-07)

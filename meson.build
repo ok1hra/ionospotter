@@ -919,6 +919,15 @@ ionospotter_datalog_test = executable('ionospotter-datalog-test',
 )
 test('datalog', ionospotter_datalog_test, timeout : 60)
 
+# The cluster's workers' machines in the hub's history (whist.h): buckets,
+# their aggregation, the quarter-hour ring, names refused, saved and loaded.
+ionospotter_whist_test = executable('ionospotter-whist-test',
+  ['src/whist_test.c', 'src/headless/whist.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+)
+test('whist', ionospotter_whist_test, timeout : 30)
+
 # How much disk IonoSpotter's data takes: each category once (a dir inside
 # another's, two on one dir, a symlink out), the history kept and thinned,
 # the buckets' last sample, no paths in the JSON.
@@ -1032,6 +1041,7 @@ headless_sources = files(
   'src/headless/spotpack.c',        # … its old days packed into blocks
   'src/headless/datalog.c',         # [datalog]: what the decoders saw and decided, for development
   'src/headless/dlship.c',          # … a worker's session to its hub (the cluster)
+  'src/headless/whist.c',           # the cluster's workers' machines in the hub's history
   'src/headless/diskuse.c',         # how much disk its data takes (Statistics, LAN only)
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated
