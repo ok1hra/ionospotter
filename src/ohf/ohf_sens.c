@@ -10,10 +10,12 @@
  * 100-ms chunks, as ionospotter-ohfd takes digi_rx's audio. For each burst:
  * framed (the detector), header read, payload decoded; the bursts framed that
  * were none (false); the receiver's CPU. A change to the search must leave
- * these counts as they were (--out FILE: a line a burst, to diff two builds)
- * and lower the CPU.
+ * these counts as they were (--out FILE: a line a burst, to diff two builds;
+ * --bursts FILE: a line a burst the receiver gave, its time, carrier, CFO,
+ * SNR and EVM to 6 decimals — the estimates, not only the decisions) and
+ * lower the CPU.
  *
- *   ionospotter-ohf-sens [--seed N] [--reps N] [--out FILE] [--only wide|narrow]
+ *   ionospotter-ohf-sens [--seed N] [--reps N] [--out FILE] [--bursts FILE] [--only wide|narrow]
  *   ionospotter-ohf-sens --noise SECONDS [--narrow-only | --no-narrow]   (after 30 s unmeasured)
  *
  * SNR as the gates': a wide burst's in 2.5 kHz, a narrow one's in its 500 Hz.
@@ -144,19 +146,20 @@ static int noise_bench(double secs, bool narrow_only, bool no_narrow) {
 
 int main(int argc, char **argv) {
   int reps = 2;
-  const char *out = NULL, *only = NULL;
+  const char *out = NULL, *only = NULL, *bursts = NULL;
   double noise = 0;
   bool narrow_only = false, no_narrow = false;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--seed") && i + 1 < argc) rs = strtoull(argv[++i], NULL, 0) * 0x9E3779B97F4A7C15ULL + 1;
     else if (!strcmp(argv[i], "--reps") && i + 1 < argc) reps = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
+    else if (!strcmp(argv[i], "--bursts") && i + 1 < argc) bursts = argv[++i];
     else if (!strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
     else if (!strcmp(argv[i], "--noise") && i + 1 < argc) noise = atof(argv[++i]);
     else if (!strcmp(argv[i], "--narrow-only")) narrow_only = true;
     else if (!strcmp(argv[i], "--no-narrow")) no_narrow = true;
     else {
-      fprintf(stderr, "usage: %s [--seed N] [--reps N] [--out FILE] [--only wide|narrow]\n"
+      fprintf(stderr, "usage: %s [--seed N] [--reps N] [--out FILE] [--bursts FILE] [--only wide|narrow]\n"
                       "       %s --noise SECONDS [--narrow-only | --no-narrow]\n", argv[0], argv[0]);
       return 2;
     }
@@ -221,12 +224,17 @@ int main(int argc, char **argv) {
   cfg.fs_audio = FS12;
   OhfRx *rx = ohf_rx_new(&cfg);
   size_t chunk = 1200, nfalse = 0, nfalse_hdr = 0;
+  FILE *bf = bursts ? fopen(bursts, "w") : NULL;
+  if (bursts && !bf) { perror(bursts); return 1; }
   double t0 = cpu_s();
   for (size_t i = 0; i < sn; i += chunk) {
     OhfBurst *b;
     size_t nb = ohf_rx_push(rx, st + i, sn - i < chunk ? sn - i : chunk, &b);
     for (size_t q = 0; q < nb; q++) {
       const OhfBurst *x = &b[q];
+      if (bf)
+        fprintf(bf, "%.6f\t%.1f\t%.6f\t%.6f\t%.6f\t%d\t%d\t%s\t%u\n", x->t, x->carrier_hz, x->cfo_hz, x->snr_db, x->evm_db,
+                x->header_ok, x->payload_ok, x->header_ok ? x->header.gear : "-", x->header_ok ? x->header.seq : 0);
       /* a header names its burst; else the time and the frequency heard
        * (a narrow burst a slot's CFO away is framed by the next slot) */
       Case *hit = NULL;
@@ -248,6 +256,7 @@ int main(int argc, char **argv) {
   }
   double cpu = cpu_s() - t0;
   ohf_rx_free(rx);
+  if (bf) fclose(bf);
 
   /* the table: a kind a row, framed / header / payload by SNR step */
   printf("%-10s", "kind");

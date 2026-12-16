@@ -35,8 +35,11 @@ static pthread_mutex_t dmu = PTHREAD_MUTEX_INITIALIZER;
  * transforms run on FFTW; every other transform of the receiver stays
  * ohf_fft_pow2, the JS's own arithmetic. An unnormalised backward FFTW is
  * the JS's inverse times n, and |·|² / n² of it is exact in the scaling (n a
- * power of two) or as near (n = 5·2^k), so the search's metrics are the JS's
- * to the last bits of the FFT's rounding. A size is planned FFTW_ESTIMATE at
+ * power of two) or as near (n = 5·2^k); the CFO bank's product and inverse
+ * transform are single precision (below), its metrics double — the search
+ * decides as the JS's did: ionospotter-ohf-sens's 2233 bursts heard of 2484
+ * with the same time, carrier, CFO, SNR and EVM to 6 decimals as before
+ * FFTW. A size is planned FFTW_ESTIMATE at
  * once and FFTW_MEASURE (≤ 0.25 s) at its 64th use: the scans' few sizes get
  * the fast plan (32768: 100 vs 226 µs), a decode's window of its own length
  * never pays for measuring (the old plan is kept: another thread may run it). */
@@ -75,6 +78,46 @@ static fftw_complex *fx_alloc(int n) {
   fftw_complex *x = fftw_alloc_complex((size_t)(n > 0 ? n : 1));
   if (!x) abort();
   return x;
+}
+/* the same in single precision: the CFO bank's inverse transforms */
+typedef struct FxfPlan { struct FxfPlan *next; int n, sign, uses; fftwf_plan p; } FxfPlan;
+static FxfPlan *fxf_plans;
+static fftwf_plan fxf_make(int n, int sign, unsigned flags) {
+  fftwf_complex *buf = fftwf_alloc_complex((size_t)n);
+  if (!buf) abort();
+  fftwf_set_timelimit(0.25);
+  fftwf_plan p = fftwf_plan_dft_1d(n, buf, buf, sign, flags);
+  fftwf_free(buf);
+  if (!p) abort();
+  return p;
+}
+static fftwf_plan fxf_plan(int n, int sign) {
+  pthread_mutex_lock(&fxmu);
+  FxfPlan *q = fxf_plans;
+  while (q && !(q->n == n && q->sign == sign)) q = q->next;
+  if (!q) {
+    q = calloc(1, sizeof(FxfPlan));
+    if (!q) abort();
+    q->n = n; q->sign = sign; q->p = fxf_make(n, sign, FFTW_ESTIMATE);
+    q->next = fxf_plans; fxf_plans = q;
+  } else if (q->uses < FX_MEASURE_AT && ++q->uses == FX_MEASURE_AT) {
+    q->p = fxf_make(n, sign, FFTW_MEASURE);
+  }
+  fftwf_plan p = q->p;
+  pthread_mutex_unlock(&fxmu);
+  return p;
+}
+static void fxf_run(fftwf_complex *x, int n, int sign) { fftwf_execute_dft(fxf_plan(n, sign), x, x); }
+static fftwf_complex *fxf_alloc(int n) {
+  fftwf_complex *x = fftwf_alloc_complex((size_t)(n > 0 ? n : 1));
+  if (!x) abort();
+  return x;
+}
+/* a double spectrum rounded to single, into a new buffer */
+static fftwf_complex *to_f(const fftw_complex *X, int n) {
+  fftwf_complex *Y = fxf_alloc(n);
+  for (int i = 0; i < n; i++) { Y[i][0] = (float)X[i][0]; Y[i][1] = (float)X[i][1]; }
+  return Y;
 }
 
 /* ── small helpers ──────────────────────────────────────────────────────── */
@@ -1006,17 +1049,17 @@ static void vdot(OhfCx a, int aOff, OhfCx b, int bOff, int n, double *outr, doub
 #if defined(__x86_64__) && defined(__GNUC__)
 __attribute__((target_clones("avx2", "default")))
 #endif
-static void shift_mul_run(const double *restrict P, const double *restrict X, double *restrict o, int n) {
+static void shift_mul_run(const float *restrict P, const float *restrict X, float *restrict o, int n) {
   for (int k = 0; k < n; k++) {
-    double a = P[2 * k], c = -P[2 * k + 1], xr = X[2 * k], xi = X[2 * k + 1];
+    float a = P[2 * k], c = -P[2 * k + 1], xr = X[2 * k], xi = X[2 * k + 1];
     o[2 * k] = a * xr - c * xi; o[2 * k + 1] = a * xi + c * xr;
   }
 }
-static void shift_mul(const fftw_complex *PF, const fftw_complex *RX, int n, int b, fftw_complex *prod) {
+static void shift_mul(const fftwf_complex *PF, const fftwf_complex *RX, int n, int b, fftwf_complex *prod) {
   int sh = ((b % n) + n) % n;
   /* k < sh: j = k - sh + n; k >= sh: j = k - sh */
-  shift_mul_run((const double *)(PF + n - sh), (const double *)RX, (double *)prod, sh);
-  shift_mul_run((const double *)PF, (const double *)(RX + sh), (double *)(prod + sh), n - sh);
+  shift_mul_run((const float *)(PF + n - sh), (const float *)RX, (float *)prod, sh);
+  shift_mul_run((const float *)PF, (const float *)(RX + sh), (float *)(prod + sh), n - sh);
 }
 
 /* ── the bank's spectra at a smaller size ─────────────────────────────────
@@ -1048,9 +1091,9 @@ static const double *twid(int nc) {
 
 /* a template's spectrum at nc (forward, zero-padded), kept: the preamble at
  * 2x whole (seg -1) or its seg'th quarter, placed at 0 */
-typedef struct TplSpec { struct TplSpec *next; bool narrow; int nc, seg; fftw_complex *F; } TplSpec;
+typedef struct TplSpec { struct TplSpec *next; bool narrow; int nc, seg; fftwf_complex *F; } TplSpec;
 static TplSpec *tpl_specs;
-static const fftw_complex *tpl_spec(OhfCx pre2x, bool narrow, int nc, int seg, int segLen) {
+static const fftwf_complex *tpl_spec(OhfCx pre2x, bool narrow, int nc, int seg, int segLen) {
   pthread_mutex_lock(&fxmu);
   for (TplSpec *t = tpl_specs; t; t = t->next)
     if (t->narrow == narrow && t->nc == nc && t->seg == seg) { pthread_mutex_unlock(&fxmu); return t->F; }
@@ -1064,17 +1107,18 @@ static const fftw_complex *tpl_spec(OhfCx pre2x, bool narrow, int nc, int seg, i
   fx_run(F, nc, FFTW_FORWARD);
   TplSpec *t = calloc(1, sizeof(TplSpec));
   if (!t) abort();
-  t->narrow = narrow; t->nc = nc; t->seg = seg; t->F = F;
+  t->narrow = narrow; t->nc = nc; t->seg = seg; t->F = to_f((const fftw_complex *)F, nc);
+  fftw_free(F);
   pthread_mutex_lock(&fxmu);
   t->next = tpl_specs; tpl_specs = t;
   pthread_mutex_unlock(&fxmu);
-  return F;
+  return t->F;
 }
 
 typedef struct {
   int ng, nc, q;
   OhfCx rx2;
-  fftw_complex *RX[8];
+  fftwf_complex *RX[8];
 } Spec;
 
 static void spec_init(Spec *S, OhfCx rx2, int ng) {
@@ -1082,7 +1126,7 @@ static void spec_init(Spec *S, OhfCx rx2, int ng) {
   S->rx2 = rx2; S->ng = ng; S->q = 8; S->nc = ng;
   if (ng % 8 == 0 && (ng / 8) * 5 >= rx2.n) { S->q = 5; S->nc = (ng / 8) * 5; }
 }
-static const fftw_complex *spec_rx(Spec *S, int r) {
+static const fftwf_complex *spec_rx(Spec *S, int r) {
   if (S->RX[r]) return S->RX[r];
   int nc = S->nc, n = S->rx2.n;
   fftw_complex *X = fx_alloc(nc);
@@ -1098,10 +1142,11 @@ static const fftw_complex *spec_rx(Spec *S, int r) {
   }
   for (int i = n; i < nc; i++) { X[i][0] = 0; X[i][1] = 0; }
   fx_run(X, nc, FFTW_FORWARD);
-  S->RX[r] = X;
-  return X;
+  S->RX[r] = to_f((const fftw_complex *)X, nc);
+  fftw_free(X);
+  return S->RX[r];
 }
-static void spec_free(Spec *S) { for (int r = 0; r < 8; r++) if (S->RX[r]) fftw_free(S->RX[r]); }
+static void spec_free(Spec *S) { for (int r = 0; r < 8; r++) if (S->RX[r]) fftwf_free(S->RX[r]); }
 
 /* The bank's coarse step, in fine bins: a coarse bin at or over `pre` (the
  * threshold × 0.75 × the scalloping between the coarse and the fine grid)
@@ -1118,23 +1163,30 @@ static void spec_free(Spec *S) { for (int r = 0; r < 8; r++) if (S->RX[r]) fftw_
 #define ACQ_COARSE_SEG    2
 static double sinc_sq(double x) { if (fabs(x) < 1e-9) return 1; double v = sin(M_PI * x) / (M_PI * x); return v * v; }
 
-typedef struct { const fftw_complex *F; int off; double *inv; } Tpl;
+typedef struct { const fftwf_complex *F; int off; double *inv; } Tpl;
 typedef struct { double z; int idx; double cfo; } BankRes;
 
 typedef struct {
-  Spec *S; fftw_complex *prod; const Tpl *tpls; int ntpl, valid, maxBins, stepBins;
+  Spec *S; fftwf_complex *prod; const Tpl *tpls; int ntpl, valid, maxBins, stepBins;
   double *zsum; uint8_t *done;
   double bestZ, bestB; int bestIdx;
 } Bank;
 
-/* |IFFT|² = |backward FFTW|² / n², the scale a power of two (n = nc, the
- * compute size: the correlation itself does not depend on it) */
-/* z = ((re² + im²)·sc)·inv at each lag, its maximum and the first lag of
- * it (mz -1, lag 0 over none) — on AVX2 four lags a step, each lane its own
- * first maximum: the same products in the same order, so the same bits. */
-static double zmax_c(const fftw_complex *P, const double *inv, int n, double sc, int *mi) {
+/* |IFFT|² = |backward FFTW|² / n² (n = nc, the compute size: the
+ * correlation itself does not depend on it). The bank's product and its
+ * inverse transform are single precision (FFTW's float: 1280 points 1.0 vs
+ * 2.2 µs); its spectra are made in double and rounded once, and every
+ * metric is double from there: z = ((re² + im²)·sc)·inv of the float output,
+ * its maximum and the first lag of it (mz -1, lag 0 over none) — on AVX2 four
+ * lags a step, each lane its own first maximum: the scalar's products in its
+ * order, so the same bits either way. */
+static inline double zval(const fftwf_complex *P, int i, double sc, const double *inv) {
+  double re = P[i][0], im = P[i][1];
+  return ((re * re + im * im) * sc) * inv[i];
+}
+static double zmax_c(const fftwf_complex *P, const double *inv, int n, double sc, int *mi) {
   double mz = -1; int m = 0;
-  for (int i = 0; i < n; i++) { double z = ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i]; if (z > mz) { mz = z; m = i; } }
+  for (int i = 0; i < n; i++) { double z = zval(P, i, sc, inv); if (z > mz) { mz = z; m = i; } }
   *mi = m;
   return mz;
 }
@@ -1143,6 +1195,10 @@ static double zsum_max_c(const double *z, int n, int *mi) {
   for (int i = 0; i < n; i++) if (z[i] > mz) { mz = z[i]; m = i; }
   *mi = m;
   return mz;
+}
+/* zsum[i] += ((re² + im²)·sc)·inv[i], P from lag 0 */
+static void zacc_c(const fftwf_complex *P, const double *inv, int n, double sc, double *zsum) {
+  for (int i = 0; i < n; i++) zsum[i] += zval(P, i, sc, inv);
 }
 #if defined(__x86_64__) && defined(__GNUC__)
 #define ZMAX_AVX2 1
@@ -1154,23 +1210,25 @@ __attribute__((target("avx2"))) static double lanes_max(__m256d vm, __m256d vi, 
   *mi = m;
   return mz;
 }
-__attribute__((target("avx2"))) static double zmax_avx2(const fftw_complex *P, const double *inv, int n, double sc, int *mi) {
-  const double *p = (const double *)P;
+/* |P[i..i+3]|² in double, in lag order */
+__attribute__((target("avx2"))) static inline __m256d pow4(const float *p) {
+  __m256d a = _mm256_cvtps_pd(_mm_loadu_ps(p)), b = _mm256_cvtps_pd(_mm_loadu_ps(p + 4));
+  return _mm256_permute4x64_pd(_mm256_hadd_pd(_mm256_mul_pd(a, a), _mm256_mul_pd(b, b)), 0xD8);
+}
+__attribute__((target("avx2"))) static double zmax_avx2(const fftwf_complex *P, const double *inv, int n, double sc, int *mi) {
+  const float *p = (const float *)P;
   __m256d vm = _mm256_set1_pd(-1), vi = _mm256_setzero_pd(), vsc = _mm256_set1_pd(sc);
-  __m256d idx = _mm256_setr_pd(0, 2, 1, 3), four = _mm256_set1_pd(4);
+  __m256d idx = _mm256_setr_pd(0, 1, 2, 3), four = _mm256_set1_pd(4);
   int i = 0;
   for (; i + 4 <= n; i += 4) {
-    __m256d a = _mm256_loadu_pd(p + 2 * i), b = _mm256_loadu_pd(p + 2 * i + 4);
-    __m256d s = _mm256_hadd_pd(_mm256_mul_pd(a, a), _mm256_mul_pd(b, b));   /* lags i, i+2, i+1, i+3 */
-    __m256d iv = _mm256_permute4x64_pd(_mm256_loadu_pd(inv + i), 0xD8);
-    __m256d z = _mm256_mul_pd(_mm256_mul_pd(s, vsc), iv);
+    __m256d z = _mm256_mul_pd(_mm256_mul_pd(pow4(p + 2 * i), vsc), _mm256_loadu_pd(inv + i));
     __m256d gt = _mm256_cmp_pd(z, vm, _CMP_GT_OQ);
     vm = _mm256_blendv_pd(vm, z, gt); vi = _mm256_blendv_pd(vi, idx, gt);
     idx = _mm256_add_pd(idx, four);
   }
   int m;
   double mz = lanes_max(vm, vi, &m);
-  for (; i < n; i++) { double z = ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i]; if (z > mz) { mz = z; m = i; } }
+  for (; i < n; i++) { double z = zval(P, i, sc, inv); if (z > mz) { mz = z; m = i; } }
   *mi = m;
   return mz;
 }
@@ -1188,32 +1246,24 @@ __attribute__((target("avx2"))) static double zsum_max_avx2(const double *z, int
   *mi = m;
   return mz;
 }
-#endif
-/* zsum[i] += ((re² + im²)·sc)·inv[i], P from lag 0 */
-static void zacc_c(const fftw_complex *P, const double *inv, int n, double sc, double *zsum) {
-  for (int i = 0; i < n; i++) zsum[i] += ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i];
-}
-#ifdef ZMAX_AVX2
-__attribute__((target("avx2"))) static void zacc_avx2(const fftw_complex *P, const double *inv, int n, double sc, double *zsum) {
-  const double *p = (const double *)P;
+__attribute__((target("avx2"))) static void zacc_avx2(const fftwf_complex *P, const double *inv, int n, double sc, double *zsum) {
+  const float *p = (const float *)P;
   __m256d vsc = _mm256_set1_pd(sc);
   int i = 0;
   for (; i + 4 <= n; i += 4) {
-    __m256d a = _mm256_loadu_pd(p + 2 * i), b = _mm256_loadu_pd(p + 2 * i + 4);
-    __m256d s = _mm256_permute4x64_pd(_mm256_hadd_pd(_mm256_mul_pd(a, a), _mm256_mul_pd(b, b)), 0xD8);
-    __m256d z = _mm256_mul_pd(_mm256_mul_pd(s, vsc), _mm256_loadu_pd(inv + i));
+    __m256d z = _mm256_mul_pd(_mm256_mul_pd(pow4(p + 2 * i), vsc), _mm256_loadu_pd(inv + i));
     _mm256_storeu_pd(zsum + i, _mm256_add_pd(_mm256_loadu_pd(zsum + i), z));
   }
-  for (; i < n; i++) zsum[i] += ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i];
+  for (; i < n; i++) zsum[i] += zval(P, i, sc, inv);
 }
 #endif
-static void zacc(const fftw_complex *P, const double *inv, int n, double sc, double *zsum) {
+static void zacc(const fftwf_complex *P, const double *inv, int n, double sc, double *zsum) {
 #ifdef ZMAX_AVX2
   if (__builtin_cpu_supports("avx2")) { zacc_avx2(P, inv, n, sc, zsum); return; }
 #endif
   zacc_c(P, inv, n, sc, zsum);
 }
-static double zmax(const fftw_complex *P, const double *inv, int n, double sc, int *mi) {
+static double zmax(const fftwf_complex *P, const double *inv, int n, double sc, int *mi) {
 #ifdef ZMAX_AVX2
   if (__builtin_cpu_supports("avx2")) return zmax_avx2(P, inv, n, sc, mi);
 #endif
@@ -1231,12 +1281,12 @@ static double bank_eval(Bank *B, int m) {
   int b = -B->maxBins + m * B->stepBins, n = B->S->nc;
   /* the grid's bin b at nc: b·q/8 = bc + r/8 */
   int x = b * B->S->q, bc = x >= 0 ? x / 8 : -((-x + 7) / 8), r = x - 8 * bc;
-  const fftw_complex *RX = spec_rx(B->S, r);
+  const fftwf_complex *RX = spec_rx(B->S, r);
   const double sc = 1.0 / ((double)n * n);
-  fftw_complex *P = B->prod;
+  fftwf_complex *P = B->prod;
   if (B->ntpl == 1) {
     const Tpl *t = &B->tpls[0];
-    shift_mul(t->F, RX, n, bc, P); fx_run(P, n, FFTW_BACKWARD);
+    shift_mul(t->F, RX, n, bc, P); fxf_run(P, n, FFTW_BACKWARD);
     int mi;
     double mz = zmax(P, t->inv, B->valid, sc, &mi);
     if (mz > B->bestZ) { B->bestZ = mz; B->bestIdx = mi; B->bestB = b; }
@@ -1245,7 +1295,7 @@ static double bank_eval(Bank *B, int m) {
   memset(B->zsum, 0, sizeof(double) * B->valid);
   for (int q = 0; q < B->ntpl; q++) {
     const Tpl *t = &B->tpls[q];
-    shift_mul(t->F, RX, n, bc, P); fx_run(P, n, FFTW_BACKWARD);
+    shift_mul(t->F, RX, n, bc, P); fxf_run(P, n, FFTW_BACKWARD);
     zacc(P + t->off, t->inv, B->valid, sc, B->zsum);
   }
   int mi;
@@ -1255,7 +1305,7 @@ static double bank_eval(Bank *B, int m) {
 }
 
 static BankRes cfo_bank(OhfArena *a, Spec *S, const Tpl *tpls, int ntpl, int valid, int maxBins, int stepBins,
-                        double df, double tCoh, double thresholdZ, int k, fftw_complex *prod) {
+                        double df, double tCoh, double thresholdZ, int k, fftwf_complex *prod) {
   int M = (int)floor(2.0 * maxBins / stepBins) + 1;
   Bank B = { S, prod, tpls, ntpl, valid, maxBins, stepBins, OA_NEW(a, double, valid), OA_NEW(a, uint8_t, M), -1, 0, 0 };
   double u = stepBins * df * tCoh;
@@ -1318,7 +1368,7 @@ static OhfSync acquire(OhfArena *a, OhfCx sig, SpecWin *win, int winSb, double w
   int stepBins = imax(1, (int)ohf_jsround(stepHz / df)), maxBins = (int)ceil(maxCfo / df);
   Spec S;
   spec_init(&S, rx2, nFft);
-  fftw_complex *prod = fx_alloc(S.nc);
+  fftwf_complex *prod = fxf_alloc(S.nc);
   int k = narrow ? ACQ_COARSE_NARROW : ACQ_COARSE_WIDE;
   Tpl t0 = { tpl_spec(pre2x, narrow, S.nc, -1, 0), 0, invE };
   BankRes full = cfo_bank(a, &S, &t0, 1, valid, maxBins, stepBins, df, L / fs2x, thresholdZ, k, prod);
@@ -1343,7 +1393,7 @@ static OhfSync acquire(OhfArena *a, OhfCx sig, SpecWin *win, int winSb, double w
     BankRes sg = cfo_bank(a, &S, tpls, 4, valid, maxBins, stepBinsS, df, segLen / fs2x, segThr, ACQ_COARSE_SEG, prod);
     if (sg.z >= segThr) { bestZ = sg.z; bestIdx = sg.idx; bestCfo = sg.cfo; stepHz = stepS; useSeg = true; }
   }
-  fftw_free(prod);
+  fftwf_free(prod);
   spec_free(&S);
   if (!useSeg && bestZ < thresholdZ) {
     fail.metricZ = bestZ; fail.cfoHz = bestCfo; fail.startSample = (double)bestIdx * decim;
