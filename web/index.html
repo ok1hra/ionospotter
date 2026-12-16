@@ -230,7 +230,14 @@
         <div class="dbs-rh"><span id="dbs-n" class="mut"></span>
           <label class="dbs-uniq" title="each call once: its newest spot the search finds — for a call's start or a * alone"><input
             type="checkbox" id="dbs-uniq">unique calls</label>
-          <button type="button" id="dbs-csv" class="small" hidden title="these results as a CSV file">CSV</button></div>
+          <button type="button" id="dbs-csv" class="small" hidden title="these results as a CSV file">CSV</button>
+          <button type="button" id="dbs-share" class="small dbs-share" hidden
+            title="a link to this search: whoever opens it sees the same search on this page"><svg viewBox="0 0 20 20" width="13"
+            height="13" aria-hidden="true"><path d="M8.5 11.5l3-3M9 6l1.5-1.5a3 3 0 014.2 4.2L13 10.5M11 14l-1.5 1.5a3 3 0 01-4.2-4.2L7 9.5"
+            fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>share</button></div>
+        <div id="dbs-link" class="dbs-link" hidden><input id="dbs-link-url" readonly spellcheck="false"
+            aria-label="the link to this search"><button type="button" id="dbs-link-x" class="dbs-x" title="close"
+            aria-label="close">×</button><span id="dbs-link-note" class="dbs-link-note mut" role="status"></span></div>
         <div class="wrap"><table id="dbs-t" class="grid dbs-t"></table></div>
         <button type="button" id="dbs-more" class="small" hidden>older spots</button>
       </div>
