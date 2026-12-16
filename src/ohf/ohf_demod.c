@@ -13,6 +13,9 @@
 #include "ohf_rx.h"
 
 #include <fftw3.h>
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <immintrin.h>
+#endif
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -1126,6 +1129,103 @@ typedef struct {
 
 /* |IFFT|² = |backward FFTW|² / n², the scale a power of two (n = nc, the
  * compute size: the correlation itself does not depend on it) */
+/* z = ((re² + im²)·sc)·inv at each lag, its maximum and the first lag of
+ * it (mz -1, lag 0 over none) — on AVX2 four lags a step, each lane its own
+ * first maximum: the same products in the same order, so the same bits. */
+static double zmax_c(const fftw_complex *P, const double *inv, int n, double sc, int *mi) {
+  double mz = -1; int m = 0;
+  for (int i = 0; i < n; i++) { double z = ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i]; if (z > mz) { mz = z; m = i; } }
+  *mi = m;
+  return mz;
+}
+static double zsum_max_c(const double *z, int n, int *mi) {
+  double mz = -1; int m = 0;
+  for (int i = 0; i < n; i++) if (z[i] > mz) { mz = z[i]; m = i; }
+  *mi = m;
+  return mz;
+}
+#if defined(__x86_64__) && defined(__GNUC__)
+#define ZMAX_AVX2 1
+__attribute__((target("avx2"))) static double lanes_max(__m256d vm, __m256d vi, int *mi) {
+  double ms[4], is[4], mz = -1;
+  int m = 0;
+  _mm256_storeu_pd(ms, vm); _mm256_storeu_pd(is, vi);
+  for (int l = 0; l < 4; l++) if (ms[l] > mz || (ms[l] == mz && (int)is[l] < m)) { mz = ms[l]; m = (int)is[l]; }
+  *mi = m;
+  return mz;
+}
+__attribute__((target("avx2"))) static double zmax_avx2(const fftw_complex *P, const double *inv, int n, double sc, int *mi) {
+  const double *p = (const double *)P;
+  __m256d vm = _mm256_set1_pd(-1), vi = _mm256_setzero_pd(), vsc = _mm256_set1_pd(sc);
+  __m256d idx = _mm256_setr_pd(0, 2, 1, 3), four = _mm256_set1_pd(4);
+  int i = 0;
+  for (; i + 4 <= n; i += 4) {
+    __m256d a = _mm256_loadu_pd(p + 2 * i), b = _mm256_loadu_pd(p + 2 * i + 4);
+    __m256d s = _mm256_hadd_pd(_mm256_mul_pd(a, a), _mm256_mul_pd(b, b));   /* lags i, i+2, i+1, i+3 */
+    __m256d iv = _mm256_permute4x64_pd(_mm256_loadu_pd(inv + i), 0xD8);
+    __m256d z = _mm256_mul_pd(_mm256_mul_pd(s, vsc), iv);
+    __m256d gt = _mm256_cmp_pd(z, vm, _CMP_GT_OQ);
+    vm = _mm256_blendv_pd(vm, z, gt); vi = _mm256_blendv_pd(vi, idx, gt);
+    idx = _mm256_add_pd(idx, four);
+  }
+  int m;
+  double mz = lanes_max(vm, vi, &m);
+  for (; i < n; i++) { double z = ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i]; if (z > mz) { mz = z; m = i; } }
+  *mi = m;
+  return mz;
+}
+__attribute__((target("avx2"))) static double zsum_max_avx2(const double *z, int n, int *mi) {
+  __m256d vm = _mm256_set1_pd(-1), vi = _mm256_setzero_pd(), idx = _mm256_setr_pd(0, 1, 2, 3), four = _mm256_set1_pd(4);
+  int i = 0;
+  for (; i + 4 <= n; i += 4) {
+    __m256d v = _mm256_loadu_pd(z + i), gt = _mm256_cmp_pd(v, vm, _CMP_GT_OQ);
+    vm = _mm256_blendv_pd(vm, v, gt); vi = _mm256_blendv_pd(vi, idx, gt);
+    idx = _mm256_add_pd(idx, four);
+  }
+  int m;
+  double mz = lanes_max(vm, vi, &m);
+  for (; i < n; i++) if (z[i] > mz) { mz = z[i]; m = i; }
+  *mi = m;
+  return mz;
+}
+#endif
+/* zsum[i] += ((re² + im²)·sc)·inv[i], P from lag 0 */
+static void zacc_c(const fftw_complex *P, const double *inv, int n, double sc, double *zsum) {
+  for (int i = 0; i < n; i++) zsum[i] += ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i];
+}
+#ifdef ZMAX_AVX2
+__attribute__((target("avx2"))) static void zacc_avx2(const fftw_complex *P, const double *inv, int n, double sc, double *zsum) {
+  const double *p = (const double *)P;
+  __m256d vsc = _mm256_set1_pd(sc);
+  int i = 0;
+  for (; i + 4 <= n; i += 4) {
+    __m256d a = _mm256_loadu_pd(p + 2 * i), b = _mm256_loadu_pd(p + 2 * i + 4);
+    __m256d s = _mm256_permute4x64_pd(_mm256_hadd_pd(_mm256_mul_pd(a, a), _mm256_mul_pd(b, b)), 0xD8);
+    __m256d z = _mm256_mul_pd(_mm256_mul_pd(s, vsc), _mm256_loadu_pd(inv + i));
+    _mm256_storeu_pd(zsum + i, _mm256_add_pd(_mm256_loadu_pd(zsum + i), z));
+  }
+  for (; i < n; i++) zsum[i] += ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * inv[i];
+}
+#endif
+static void zacc(const fftw_complex *P, const double *inv, int n, double sc, double *zsum) {
+#ifdef ZMAX_AVX2
+  if (__builtin_cpu_supports("avx2")) { zacc_avx2(P, inv, n, sc, zsum); return; }
+#endif
+  zacc_c(P, inv, n, sc, zsum);
+}
+static double zmax(const fftw_complex *P, const double *inv, int n, double sc, int *mi) {
+#ifdef ZMAX_AVX2
+  if (__builtin_cpu_supports("avx2")) return zmax_avx2(P, inv, n, sc, mi);
+#endif
+  return zmax_c(P, inv, n, sc, mi);
+}
+static double zsum_max(const double *z, int n, int *mi) {
+#ifdef ZMAX_AVX2
+  if (__builtin_cpu_supports("avx2")) return zsum_max_avx2(z, n, mi);
+#endif
+  return zsum_max_c(z, n, mi);
+}
+
 static double bank_eval(Bank *B, int m) {
   B->done[m] = 1;
   int b = -B->maxBins + m * B->stepBins, n = B->S->nc;
@@ -1137,8 +1237,8 @@ static double bank_eval(Bank *B, int m) {
   if (B->ntpl == 1) {
     const Tpl *t = &B->tpls[0];
     shift_mul(t->F, RX, n, bc, P); fx_run(P, n, FFTW_BACKWARD);
-    double mz = -1; int mi = 0;
-    for (int i = 0; i < B->valid; i++) { double z = ((P[i][0] * P[i][0] + P[i][1] * P[i][1]) * sc) * t->inv[i]; if (z > mz) { mz = z; mi = i; } }
+    int mi;
+    double mz = zmax(P, t->inv, B->valid, sc, &mi);
     if (mz > B->bestZ) { B->bestZ = mz; B->bestIdx = mi; B->bestB = b; }
     return mz;
   }
@@ -1146,11 +1246,10 @@ static double bank_eval(Bank *B, int m) {
   for (int q = 0; q < B->ntpl; q++) {
     const Tpl *t = &B->tpls[q];
     shift_mul(t->F, RX, n, bc, P); fx_run(P, n, FFTW_BACKWARD);
-    int off = t->off;
-    for (int i = 0; i < B->valid; i++) { int a = off + i; B->zsum[i] += ((P[a][0] * P[a][0] + P[a][1] * P[a][1]) * sc) * t->inv[i]; }
+    zacc(P + t->off, t->inv, B->valid, sc, B->zsum);
   }
-  double mz = -1; int mi = 0;
-  for (int i = 0; i < B->valid; i++) if (B->zsum[i] > mz) { mz = B->zsum[i]; mi = i; }
+  int mi;
+  double mz = zsum_max(B->zsum, B->valid, &mi);
   if (mz > B->bestZ) { B->bestZ = mz; B->bestIdx = mi; B->bestB = b; }
   return mz;
 }
@@ -1832,6 +1931,7 @@ typedef struct {
   double *xr, *xi; int xlen;            /* history, mixed */
   long long x0, nIn, nOut;
   double w; long long period;
+  double *ct, *st;                      /* cos, sin(w·ph) for ph < period */
 } BbStream;
 
 static void bbs_init(BbStream *b, double fsAudio, double carrierHz) {
@@ -1854,8 +1954,13 @@ static void bbs_init(BbStream *b, double fsAudio, double carrierHz) {
   long long gc = gcd_ll(fsAudio, carrierHz);
   b->period = gc ? llround(fsAudio / (double)gc) : 0;
   if (fabs(carrierHz - round(carrierHz)) > 1e-9 || b->period > (1 << 20)) b->period = 0;
+  if (b->period) {
+    b->ct = malloc(sizeof(double) * (size_t)b->period); b->st = malloc(sizeof(double) * (size_t)b->period);
+    if (!b->ct || !b->st) abort();
+    for (long long ph = 0; ph < b->period; ph++) { b->ct[ph] = cos(b->w * ph); b->st[ph] = sin(b->w * ph); }
+  }
 }
-static void bbs_free(BbStream *b) { free(b->hp); free(b->xr); free(b->xi); memset(b, 0, sizeof *b); }
+static void bbs_free(BbStream *b) { free(b->hp); free(b->xr); free(b->xi); free(b->ct); free(b->st); memset(b, 0, sizeof *b); }
 
 /* returns the new complex samples (malloc'd re/im into *out) */
 static int bbs_push(BbStream *b, const double *x, int n, double **outRe, double **outIm) {
@@ -1864,11 +1969,18 @@ static int bbs_push(BbStream *b, const double *x, int n, double **outRe, double 
   if (!xr || !xi) abort();
   if (old) { memcpy(xr, b->xr + b->xlen - old, sizeof(double) * old); memcpy(xi, b->xi + b->xlen - old, sizeof(double) * old); }
   b->x0 = b->nIn - old;
-  for (int i = 0; i < n; i++) {
-    long long k = b->nIn + i, ph = b->period ? (k % b->period) : k;
-    double c = cos(b->w * ph), sn = sin(b->w * ph);
-    xr[old + i] = x[i] * c; xi[old + i] = x[i] * sn;
-  }
+  if (b->period) {
+    long long ph = b->nIn % b->period;
+    for (int i = 0; i < n; i++) {
+      xr[old + i] = x[i] * b->ct[ph]; xi[old + i] = x[i] * b->st[ph];
+      if (++ph == b->period) ph = 0;
+    }
+  } else
+    for (int i = 0; i < n; i++) {
+      long long k = b->nIn + i;
+      double c = cos(b->w * k), sn = sin(b->w * k);
+      xr[old + i] = x[i] * c; xi[old + i] = x[i] * sn;
+    }
   b->nIn += n;
   free(b->xr); free(b->xi);
   b->xr = xr; b->xi = xi; b->xlen = old + n;
@@ -1876,8 +1988,36 @@ static int bbs_push(BbStream *b, const double *x, int n, double **outRe, double 
   int cnt = (int)(last - b->nOut + 1 > 0 ? last - b->nOut + 1 : 0);
   double *orr = malloc(sizeof(double) * (cnt ? cnt : 1)), *oi = malloc(sizeof(double) * (cnt ? cnt : 1));
   if (!orr || !oi) abort();
-  int T = b->T;
-  for (int q = 0; q < cnt; q++) {
+  int T = b->T, q = 0;
+  /* four outputs at once: eight sums in flight, each in its own order (one
+   * at a time the adds' latency was the cost) */
+  while (q < cnt) {
+    if (q + 4 <= cnt) {
+      long long j[4]; const double *h[4]; bool whole = true;
+      for (int l = 0; l < 4; l++) {
+        long long m = (b->nOut + q + l) * b->down;
+        int ph = (int)(m % b->up);
+        j[l] = (m - ph) / b->up - b->x0;
+        h[l] = b->hp + ph * T;
+        if (j[l] < T - 1) whole = false;
+      }
+      if (whole) {
+        const double *h0 = h[0], *h1 = h[1], *h2 = h[2], *h3 = h[3];
+        const double *a0 = xr + j[0], *a1 = xr + j[1], *a2 = xr + j[2], *a3 = xr + j[3];
+        const double *c0 = xi + j[0], *c1 = xi + j[1], *c2 = xi + j[2], *c3 = xi + j[3];
+        double r0 = 0, r1 = 0, r2 = 0, r3 = 0, i0 = 0, i1 = 0, i2 = 0, i3 = 0;
+        for (int t = 0; t < T; t++) {
+          r0 += h0[t] * a0[-t]; i0 += h0[t] * c0[-t];
+          r1 += h1[t] * a1[-t]; i1 += h1[t] * c1[-t];
+          r2 += h2[t] * a2[-t]; i2 += h2[t] * c2[-t];
+          r3 += h3[t] * a3[-t]; i3 += h3[t] * c3[-t];
+        }
+        orr[q] = r0; oi[q] = i0; orr[q + 1] = r1; oi[q + 1] = i1;
+        orr[q + 2] = r2; oi[q + 2] = i2; orr[q + 3] = r3; oi[q + 3] = i3;
+        q += 4;
+        continue;
+      }
+    }
     long long m = (b->nOut + q) * b->down;
     int ph = (int)(m % b->up);
     long long j = (m - ph) / b->up - b->x0;
@@ -1885,6 +2025,7 @@ static int bbs_push(BbStream *b, const double *x, int n, double **outRe, double 
     double sr = 0, si = 0;
     for (int t = 0; t < T; t++) { long long jj = j - t; if (jj < 0) break; sr += hp[t] * xr[jj]; si += hp[t] * xi[jj]; }
     orr[q] = sr; oi[q] = si;
+    q++;
   }
   b->nOut += cnt;
   *outRe = orr; *outIm = oi;
