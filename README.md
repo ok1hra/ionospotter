@@ -462,7 +462,7 @@ Settings and Log stay closed until the password is set once, as above.
   `keep_days` (90) within `max_mb` (1000); only the manager reads them
   (Settings → Decoders → OHF → *Saved messages*). The waterfall's **OHF
   palette** decodes the sound in your browser (WIFILT's port, HERE) or shows
-  the station's decoder (STATION). About 7 % of a core a dial. On a band on
+  the station's decoder (STATION). About 1 % of a core a dial. On a band on
   both antennas `[phase] merged_ohf` (off) decodes each antenna beside the
   combination in the same helper — a burst once, a file from the chunks
   either antenna heard, a spot only an antenna gave marked "alone".
