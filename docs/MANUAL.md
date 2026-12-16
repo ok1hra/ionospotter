@@ -328,6 +328,7 @@ The summary under it has three parts:
 - **CPU and temperature** — IonoSpotter's load, its helper decoders' load, and the hottest CPU sensor.
 - **Disk** — **whole disk** (the default): the disk that holds IonoSpotter's state on one scale, in % of its size — IonoSpotter's own data coloured (IQ recordings, data for development, the spot database, the analysis database, the spot archive, statistics and histories, the rest of its state), what other programs and the system use in grey, the free space faint above; the line is all that is used, the legend says how much of the disk that is. **data alone**: IonoSpotter's data on its own scale (how it grows) and the free space as a line on the right — each axis to its own highest, so a full-looking chart there says nothing about how full the disk is. Where the data lie on several disks only the second view is there. Measured every 10 minutes and kept for two years; shown only at home (the LAN and the manager), never to a visitor from outside.
 - **What the decoders let go** — the losses over time, shown only when the range has any.
+- **Workers** — on a hub with workers (see [Several PCs on one Red Pitaya](#several-pcs-on-one-red-pitaya-helpers)): each worker's load (its program and its helper decoders, in % of all its CPUs) and its hottest CPU sensor, a line a worker, this PC in grey beside them and the thermal guard's limit dashed; the legend says each one's values now. What a worker tells the hub every minute, kept as long as the hub's own history; shown only at home.
 
 ![Spots per hour over 24 h: CW and RTTY, then FT8/FT4 and JS8, with the time bar](manual/st-spots.jpg)
 
@@ -529,7 +530,10 @@ A Red Pitaya streams to one program at a time. When a station has more bands tha
 
 - it takes up to *At most* bands (Settings → System → Other spotters; empty = a quarter of its CPUs), and asks for its **own** bands first — so a helper set up for 20 m gets 20 m when the hub offers it;
 - the hub's decoding settings apply to them, and its spots go up to the hub, which sends them out on **its** telnet feed, RBN port, PSK Reporter and archive, under **its** call — the station stays one point to connect to;
-- its header says *helping a hub: N bands*; its own page, statistics and log keep running;
+- it takes the hub's whole configuration but the hub's own machine (the receiver, the board, the page, the feed's ports, the uploads, the archive, the recording and the database stay the hub's), and the files the hub's decoders read — the call list (MASTER.SCP), the good calls, the Gated rule's patterns and the hub's own dictionary — so it decodes as the hub would; a change on the hub's page reaches it within a minute (the good calls at once);
+- it sends everything up: its spots, its FT8/FT4, JS8, WSPR, JTTY and OHF decodes (the hub's palettes show them, the hub uploads them), its minute of statistics (in the hub's Statistics as the hub's own bands), its machine (Statistics → Workers), its data for development (under the hub's *Data for development* folder, `workers/<name>/`), the shadow extractors' spots (the hub's comparison against the RBN), its status and its log (the hub's Log tab). The only thing it does not send is the IQ: the hub records what it receives itself;
+- the hub's Status shows it in the **Workers** table under the bands: its bands and decoders, its version (amber when it is not the hub's), its CPU and the CPU's temperature, how long it runs, the IQ it missed, for the manager how much of its data for development came, and a link to its log. Its own page keeps running, but nothing on it is needed;
+- its header says *helping a hub: N bands*;
 - its configuration file is not changed. When no IQ comes from the hub for 2 minutes (the hub stopped, or it has nothing left for it), it goes back to its own settings and looks for the board again.
 
 Two helpers never take the same band: the hub hands out each offered band once, and a band frees up again when its helper leaves. A helper that finds nothing free stays on its own and asks again every 30 seconds. **It is one layer only:** a helper never runs a hub of its own, so nobody can join a helper — there is no chain of PCs, every helper talks to the hub directly.
@@ -540,7 +544,7 @@ To keep a PC from joining anyone, untick *help a hub by itself* on it. Bands nam
 
 ### Log (manager)
 
-The Log tab shows the program's own log as it runs, newest at the bottom, and three tables: **The ten who stayed longest** (every visit the log keeps, summed a call, without the station's own call), **Visitors signed in from outside the LAN** (`visitors.tsv` in the state directory: call, address, time and the waterfall windows and sound they watched for 10 s or more) and **Refused sign-ins** (`visitors-failed.tsv`). The one-time setup code for the manager's password appears in the log until a password is set.
+The Log tab shows the program's own log as it runs, newest at the bottom (on a hub with workers, the buttons over it pick **this PC** or a worker: its last 200 lines, its start included — a worker's warnings also appear in the hub's own log as *worker pc2: …*), and three tables: **The ten who stayed longest** (every visit the log keeps, summed a call, without the station's own call), **Visitors signed in from outside the LAN** (`visitors.tsv` in the state directory: call, address, time and the waterfall windows and sound they watched for 10 s or more) and **Refused sign-ins** (`visitors-failed.tsv`). The one-time setup code for the manager's password appears in the log until a password is set.
 
 ### About
 

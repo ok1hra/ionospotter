@@ -273,33 +273,100 @@ int main(void) {
     skim_hd_config_clear(&c);
     g_clear_error(&err);
     char *frag = skim_hd_config_worker_fragment(HUB, strlen(HUB), "pc2");
-    check("pc2's fragment: its two bands, no @, the rate, decode and the feed policy only",
+    check("pc2's fragment: its two bands, no @, the rate, decode and the feed policy",
           frag && strstr(frag, "20m=14045500 cw,rtty\n") && strstr(frag, "15m=21045500 cw:v2\n") &&
           !strstr(frag, "40m") && !strstr(frag, "@") && strstr(frag, "rate=96000") &&
           strstr(frag, "suppress_cw_on_rtty=true") && strstr(frag, "min_score=0.85") &&
-          strstr(frag, "call=OK1HRA") && !strstr(frag, "port=") && !strstr(frag, "learn"));
+          strstr(frag, "call=OK1HRA") && !strstr(frag, "port=") && strstr(frag, "[cluster]") &&
+          strstr(frag, "hub=central") && !strstr(frag, "[hub]"));
     check("pc3 (its only band off) and an unknown worker get nothing",
           !skim_hd_config_worker_fragment(HUB, strlen(HUB), "pc3") &&
           !skim_hd_config_worker_fragment(HUB, strlen(HUB), "pc9"));
     static const char OWN[] =
         "# pc2\n[radio]\ntype=hub\nhost=auto\n[feed]\nport=7301\nmin_score=0.99\n"
-        "[status]\nhttp_port=8074\n[hub]\nname=pc2\n";
+        "[status]\nhttp_port=8074\n[hub]\nname=pc2\n[ft8]\ndepth=3\n[archive]\ndir=/tmp/x\n"
+        "[datalog]\ndir=/tmp/pc2-dl\n";
     check("a worker's own ini parses without [bands]", parse(&c, OWN, &err) && c.nb == 0 &&
           c.source == SKIM_HD_SOURCE_HUB && strcmp(c.hub_name, "pc2") == 0);
     skim_hd_config_clear(&c);
     g_clear_error(&err);
     char *merged = frag ? skim_hd_config_worker_merge(OWN, strlen(OWN), frag, strlen(frag), &err) : NULL;
-    const gboolean mok = merged && parse(&c, merged, &err);
-    check("merged: the hub's bands and policy, the worker's own type, port, page and name",
-          mok && c.nb == 2 && c.source == SKIM_HD_SOURCE_HUB && c.feed_port == 7301 &&
+    gboolean mok = merged && parse(&c, merged, &err);
+    check("merged: the hub's bands and policy, the worker's own type, page and name, no feed port",
+          mok && c.nb == 2 && c.source == SKIM_HD_SOURCE_HUB && c.feed_port == 0 &&
           c.feed_min_score == 0.85 && c.suppress_cw_on_rtty && c.http_port == 8074 &&
           strcmp(c.hub_name, "pc2") == 0 && strcmp(c.feed_call, "OK1HRA") == 0 &&
           c.band[1].cw_engine == SKIM_CW_ENGINE_V2 && strstr(merged, "# pc2"));
+    check("merged: the worker's own [ft8] gone (the hub has none: its defaults), no archive, "
+          "its own datalog dir",
+          mok && c.ft8_depth == 2 && !c.archive_dir && !c.db_dir && !c.rbn_on && !c.server_on &&
+          c.datalog_dir && strcmp(c.datalog_dir, "/tmp/pc2-dl") == 0);
     if (!mok) { printf("       (%s)\n", err ? err->message : "?"); }
     if (mok) { skim_hd_config_clear(&c); }
     g_clear_error(&err);
     g_free(merged);
     g_free(frag);
+
+    /* the whole config: every group the hub has but its own machine */
+    static const char HUB2[] =
+        "[radio]\nrate=96000\nhost=192.168.1.21\n[rp]\nmode=extended\n[bands]\n"
+        "80m=3545500 cw,rtty,ft8,js8\n40m=7045500 cw,rtty,ft8,ft4,wspr,jtty,ohf @pc2\n"
+        "20m=14045500 cw @pc2\n[schedule]\n80m=night\n40m.ft8=0600-1800\n20m=day\n"
+        "[ft8]\ndepth=3\nthreads=4\nupload=true\n[js8]\nsubmodes=normal,fast\n[wspr]\ndeep=true\nupload=true\n"
+        "[ohf]\nnarrow=false\n[thermal]\nenabled=true\nlimit_c=75\n[idle]\nenabled=true\n"
+        "[cpu]\nturbo=off\n[decode]\nengine=v4\nextractor=strict\nextractor_shadow=v2\n"
+        "[filter]\ncall_enabled=true\nbad=UA9\ngood=OK1ABC\n[station]\nlocator=JO60\n"
+        "[datalog]\nenabled=true\ndir=/srv/dl\nrbn=telnet.reversebeacon.net:7000\n"
+        "[db]\ncandidates=true\ndir=/srv/db\n[feed]\ncall=OK1HRA\nport=7300\naddress=x.example:7300\n"
+        "pskreporter=FT8,FT4,JS8\n[rbn]\nenabled=true\n[server]\nenabled=true\nurl=wss://s.example/up\n"
+        "[record]\nbands=40m\n[peers]\nhosts=10.0.0.9\n[status]\nhttp_port=9000\n[web]\n"
+        "settings_from=10.0.0.1\n[hub]\nname=central\n[update]\nmode=notify\n"
+        "[phase.80m]\nm1=1,2\n[visitors]\nlogin=false\n[page]\nbanner_text=hi\n";
+    static const char *const GOOD[] = { "OK1XYZ", "OK1ABC", NULL };
+    frag = skim_hd_config_worker_fragment_mask(HUB2, strlen(HUB2), "pc2", 0, GOOD);
+    check("the whole config: the modes' groups, the guards, the filter, the station, the update",
+          frag && strstr(frag, "[ft8]\ndepth=3\nthreads=4\n") && strstr(frag, "submodes=normal,fast") &&
+          strstr(frag, "[wspr]\ndeep=true") && strstr(frag, "[ohf]\nnarrow=false") &&
+          strstr(frag, "limit_c=75") && strstr(frag, "[idle]") && strstr(frag, "turbo=off") &&
+          strstr(frag, "extractor_shadow=v2") && strstr(frag, "bad=UA9") && strstr(frag, "locator=JO60") &&
+          strstr(frag, "mode=notify") && strstr(frag, "candidates=true"));
+    check("… its bands' schedule only, and the good calls whole",
+          frag && strstr(frag, "40m.ft8=0600-1800") && strstr(frag, "20m=day") && !strstr(frag, "80m") &&
+          strstr(frag, "good=OK1XYZ OK1ABC") && strstr(frag, "good_enabled=true"));
+    check("… never the hub's own: radio host, board, hub, page, peers, RBN port, server, "
+          "archive, record, its directories, its feed port and address",
+          frag && !strstr(frag, "192.168.1.21") && !strstr(frag, "[rp]") && !strstr(frag, "name=central") &&
+          !strstr(frag, "[status]") && !strstr(frag, "[web]") && !strstr(frag, "[peers]") &&
+          !strstr(frag, "[rbn]") && !strstr(frag, "[server]") && !strstr(frag, "[record]") &&
+          !strstr(frag, "/srv/") && !strstr(frag, "reversebeacon") && !strstr(frag, "7300") &&
+          !strstr(frag, "phase.80m") && !strstr(frag, "[visitors]") && !strstr(frag, "banner"));
+    merged = frag ? skim_hd_config_worker_merge(OWN, strlen(OWN), frag, strlen(frag), &err) : NULL;
+    mok = merged && parse(&c, merged, &err);
+    check("merged: the hub's modes, guards and filter; uploads, the database, OHF's saving (the hub "
+          "keeps them) and the RBN's raw feed off at the worker",
+          mok && c.nb == 2 && c.ft8_depth == 3 && c.thermal && c.idle && c.cpu_turbo == 0 &&
+          c.band[0].ft8 && c.band[0].ohf && !c.ohf_save && !c.ft8_upload && !c.wspr_upload && !c.db_dir &&
+          c.db_candidates && c.datalog_on && strcmp(c.datalog_dir, "/tmp/pc2-dl") == 0 &&
+          (!c.datalog_rbn || !c.datalog_rbn[0]) && c.filter_bad && c.good_calls &&
+          g_strv_length(c.good_calls) == 2 && strcmp(c.locator, "JO60") == 0 &&
+          c.band[0].sched[SKIM_HD_M_FT8].n > 0 && c.http_port == 8074 && c.update_mode == 1 &&
+          !(c.route[SKIM_HD_TO_PSKR]));
+    if (!mok) { printf("       (%s)\n", err ? err->message : "?"); }
+    if (mok) { skim_hd_config_clear(&c); }
+    g_clear_error(&err);
+    g_free(merged);
+    g_free(frag);
+    {                                          /* an older hub's fragment: as before */
+      static const char OLD[] = "# from the hub central for the worker pc2\n[radio]\nrate=96000\n"
+                                "[bands]\n20m=14045500 cw\n[decode]\nengine=v3\n[feed]\ncall=OK1HRA\n";
+      merged = skim_hd_config_worker_merge(OWN, strlen(OWN), OLD, strlen(OLD), &err);
+      mok = merged && parse(&c, merged, &err);
+      check("an older hub's fragment: the bands and decode from it, the rest the worker's own",
+            mok && c.nb == 1 && c.feed_port == 7301 && c.ft8_depth == 3 && c.archive_dir);
+      if (mok) { skim_hd_config_clear(&c); }
+      g_clear_error(&err);
+      g_free(merged);
+    }
     check("refused: @worker on a worker",
           !parse(&c, "[radio]\ntype=hub\n[bands]\n20m=14045500 @pc3\n", &err) &&
           strstr(err->message, "cannot pass"));

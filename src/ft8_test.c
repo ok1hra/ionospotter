@@ -300,6 +300,82 @@ static void end_to_end(double rate, const char *dir) {
   g_free(tag);
 }
 
+/* ---- the cluster: a worker decodes, its hub takes the cycles ------------------------ */
+
+static GMutex tap_lock;
+static GPtrArray *tapped;
+
+static void tap_cb(const SkimHdFt8Tap *t, gpointer user) {
+  (void)user;
+  g_mutex_lock(&tap_lock);
+  g_ptr_array_add(tapped, skim_hd_ft8_tap_line(t));
+  g_mutex_unlock(&tap_lock);
+}
+
+static void cluster(const char *dir) {
+  g_mutex_lock(&spot_lock);
+  g_string_truncate(spots, 0);
+  g_mutex_unlock(&spot_lock);
+  tapped = g_ptr_array_new_with_free_func(g_free);
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  char *wdir = g_build_filename(dir, "worker", NULL), *hdir = g_build_filename(dir, "hub", NULL);
+  const SkimHdFt8Config wc = { .ft8 = TRUE, .ft4 = TRUE, .depth = 2, .lo_hz = 200, .hi_hz = 3500,
+                               .threads = 2, .dir = wdir, .decoder = ft8d, .tap = tap_cb };
+  SkimHdFt8 *w = skim_hd_ft8_new(&wc, 1, names, centres, (const double[]){ 48000, 48000 });
+  const SkimHdFt8Config hc = { .ft8 = TRUE, .ft4 = TRUE, .depth = 2, .lo_hz = 200, .hi_hz = 3500,
+                               .threads = 1, .dir = hdir, .decoder = ft8d, .spot = spot_cb,
+                               .band_remote = (const gboolean[]){ TRUE } };
+  SkimHdFt8 *hub = skim_hd_ft8_new(&hc, 1, names, centres, (const double[]){ 48000, 48000 });
+  Sig sig[] = {
+    { .msg = "CQ OK1HRA JO70", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 1000, .snr = -12, .dt = 0.0, .cycles = 2 },
+    { .msg = "OK1HRA DL1ABC -12", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 2200, .snr = -15, .dt = 0.3, .cycles = 2 },
+    { .msg = "CQ TEST K1ABC FN42", .mode = SKIM_FT8_MODE_FT4, .rf = DIAL4 + 1200, .snr = -8, .dt = 0.0, .cycles = 1 },
+  };
+  const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 120;
+  air(w, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 48000, TRUE);
+  air(hub, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 48000, TRUE);   /* a remote dial: no IQ taken */
+  skim_hd_ft8_drain(w);
+  skim_hd_ft8_drain(hub);
+  check("cluster: the hub's remote dials are kept (band used), its own IQ decodes nothing",
+        skim_hd_ft8_band_used(hub, 0) && !strstr(skim_hd_ft8_decodes_json(hub, 0, 0), "\"msg\""));
+  guint nd = 0;
+  for (guint i = 0; i < tapped->len; i++) {
+    const char *l = tapped->pdata[i];
+    if (g_str_has_prefix(l, "FT8X ") && skim_hd_ft8_inject_line(hub, l + 5)) { nd++; }
+  }
+  char *w_all = skim_hd_ft8_decodes_json(w, 0, 0), *h_all = skim_hd_ft8_decodes_json(hub, 0, 0);
+  char *h_st = skim_hd_ft8_status_json(hub);
+  g_print("     tapped %u cycles, e.g. %s     hub: %s\n", tapped->len,
+          tapped->len ? (const char *)tapped->pdata[0] : "-", h_all);
+  check("cluster: every cycle the worker decoded taken by the hub (2 FT8 + 4 FT4)",
+        tapped->len == 6 && nd == 6);
+  const char *wd = strstr(w_all, "\"decodes\""), *hd = strstr(h_all, "\"decodes\"");
+  check("cluster: the hub's decodes are the worker's, message for message",
+        wd && hd && strcmp(wd, hd) == 0 && count(h_all, "\"msg\":") == 5);
+  g_mutex_lock(&spot_lock);
+  const guint nspots = count(spots->str, ";");
+  const gboolean grids = strstr(spots->str, "OK1HRA FT8 14075000 ") && strstr(spots->str, " CQ 20m JO70;") &&
+                         strstr(spots->str, "K1ABC FT4 14081200 ");
+  g_mutex_unlock(&spot_lock);
+  check("cluster: the hub spots them itself — three, with their locators", nspots == 3 && grids);
+  check("cluster: the hub's status counts them (6 cycles, 5 decodes, 3 spots)",
+        strstr(h_st, "\"cycles\":6,") && strstr(h_st, "\"decodes\":5,") && strstr(h_st, "\"spots\":3,"));
+  SkimHdFt8Minute m;
+  check("cluster: the hub's minute history has them (3 senders heard)",
+        skim_hd_ft8_minute(hub, 0, &m) && m.heard == 3 && m.spots == 3);
+  check("cluster: a line of no dial or no number is refused",
+        !skim_hd_ft8_inject_line(hub, "7074000.0 FT8 0 1") && !skim_hd_ft8_inject_line(hub, "x"));
+  g_free(w_all);
+  g_free(h_all);
+  g_free(h_st);
+  skim_hd_ft8_free(w);
+  skim_hd_ft8_free(hub);
+  g_ptr_array_unref(tapped);
+  g_free(wdir);
+  g_free(hdir);
+}
+
 /* ---- a band on both antennas ------------------------------------------------------- */
 
 static GMutex cyc_lock;
@@ -551,6 +627,7 @@ int main(int argc, char **argv) {
   }
   end_to_end(48000, dir);
   end_to_end(192000, dir);
+  cluster(dir);
   merged(dir);
   window(dir);
   slow(dir);

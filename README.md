@@ -84,9 +84,11 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   telnet port with them all and passes each station's waterfall to its
   visitors — the stations need no public address
   ([The IonoSpotter Server](#the-ionospotter-server)).
-- **Several PCs, one radio.** A hub passes bands to worker PCs — another
-  IonoSpotter that finds the board busy joins as a helper by itself — and
-  merges other spotters' feeds into its own.
+- **Several PCs, one radio, one place.** A hub passes bands to worker PCs —
+  another IonoSpotter that finds the board busy joins as a helper by itself
+  — with its whole configuration, takes back everything they make (spots,
+  digital modes, statistics, data for development, their log) and shows
+  their machines on its own page; it merges other spotters' feeds too.
 - **One file to run.** An AppImage for x86_64 Linux, an installer and a
   systemd service in one command.
 
@@ -485,6 +487,17 @@ Settings and Log stay closed until the password is set once, as above.
   (its own bands first) and goes back to its own settings when the hub is
   gone — one layer under the hub, never a chain
   ([the manual](docs/MANUAL.md#several-pcs-on-one-red-pitaya-helpers)).
+  **The cluster**: a worker gets the hub's whole config but the hub's own
+  machine (radio, board, page, feed ports, uploads, archive, recording,
+  database stay the hub's), and the files its decoders read (MASTER.SCP,
+  the good calls, patt3ch.lst, the own dictionary); it decodes its bands'
+  CW, RTTY and digital modes and sends up everything — spots whole, FT8/FT4,
+  JS8, WSPR, JTTY and OHF cycles, its minute of statistics and its machine
+  (Statistics → Workers), its `[datalog]` session as it grows (under the
+  hub's `dir`, `workers/<name>/`), analysis.db's events and candidates,
+  the shadow extractors' spots for the comparison, its status and log
+  (Status → Workers, the Log tab). The IQ is the one thing the hub does not
+  take back: it records what it receives itself.
   [`docs/HUB.md`](docs/HUB.md).
 - **Fast RX**: four
   receivers of their own on the fast variant of IonoSpotter's bitstream (16
@@ -1325,6 +1338,7 @@ name the engine does not read is warned about.
 | `SKIM_EXTCMP_RBN=host:port` | The RBN telnet the extractors' comparison logs in to (the gates' stand-in) |
 | `SKIM_PATT3CH_URL=URL` | Where the Gated Rule's `patt3ch.lst` is fetched from (the gates' stand-in) |
 | `SKIM_ENGINE_THREADS=N` | Threads a band's engine uses, fixed (overrides `[decode] engine_threads`; 0 = automatic, as by default) |
+| `SKIM_DL_DISK_PCT=N` | Take the disk as N % full for `[datalog]`'s guard (the gates' stand-in) |
 | `SKIM_SUPERVISED=1` | A restart exits with code 75 for the supervisor instead of re-executing |
 
 The decoder and the feed have more `SKIM_*` switches for the live-air work;

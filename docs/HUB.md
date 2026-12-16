@@ -45,11 +45,9 @@ host=auto                      ; or the hub's address[:port]
 name=pc2                       ; default: the host name
 ```
 
-The worker needs no `[bands]`: everything that decides what is decoded —
-the bands, the rate, `[decode]` and the feed policy — comes from the hub
-(`skim_hd_config_worker_fragment`), merged over the worker's own file
-(`skim_hd_config_worker_merge`), so it is set in one place. The worker
-keeps its own type, host, name, ports and page.
+The worker needs no `[bands]`: its whole config comes from the hub (see
+"The cluster" below), so it is set in one place. The worker keeps its own
+type, host, name and page.
 
 On the web page (advanced settings): Settings → Bands & modes → *decoded by* on the
 hub; on the worker, Settings → System → Spotters on the LAN → *Use as hub*. A worker connected with
@@ -59,6 +57,96 @@ Changing the assignment restarts the hub (every settings change does); the
 link drops, the worker connects again, sees other bands than it was built
 on and restarts itself. A worker without a hub runs idle and keeps looking
 (every 5 s).
+
+## The cluster: one config, one place to look
+
+Dan, 2026-12-16: the hub hands a worker its bands *with every other
+setting*, takes back *everything* the worker makes — not only the spots,
+also the data for development and the shadow extractors — and shows the
+worker's diagnostics (its CPU, its temperature) on its own page. The
+workers are a cluster; their own pages are not needed. The one thing the
+hub does not take from a worker is the IQ recording: it records the IQ it
+receives itself.
+
+**The config** (`skim_hd_config_worker_fragment_mask`,
+`skim_hd_config_worker_merge`). The fragment is the hub's whole file but
+its own machine: the bands assigned (no `@`, no IP or input, not phased)
+with their `[schedule]` keys, `[radio] rate`, a `[cluster]` group naming
+the hub and the worker, the good calls whole (`[filter] good` with the
+hub's `good-calls.txt`), and every other group — a group added later goes
+too, so nothing is forgotten — except `SKIM_HD_CLUSTER_KEEP`: `[radio]`,
+`[rp]`, `[hub]`, `[peers]`, `[status]`, `[web]`, `[visitors]`, `[access]`,
+`[fastrx]`, `[link]`, `[page]`, `[server]`, `[voacap]`, `[rtty_palette]`,
+`[rbn]`, `[archive]`, `[record]` and `[phase.<band>]`, and the keys
+`SKIM_HD_CLUSTER_KEEP_KEYS` (`[feed] port`, `address`, `[datalog] dir`,
+`rbn`, `[db] dir`). The worker drops every group of its own file that the
+hub shares (the hub's defaults where the hub's file has none), keeps the
+kept ones, and sets `SKIM_HD_CLUSTER_OFF` over all: no telnet port, no RBN
+port, no PSK Reporter, WSPRnet, archive, database, server, peers or
+recording of its own — the hub does all of that with the spots the worker
+sends up. A fragment without `[cluster]` (an older hub) is merged as
+before: its bands, `[decode]`, the feed policy and the rate.
+
+**What the worker sends up** (every line of it in "The link protocol"
+below; an older hub ignores what it does not know):
+
+- *Its spots, whole* (`SPOTX {…}`, `skim_json_flat`): a CQ spot through
+  the hub's feed as before (duplicates, the telnet line, the RBN port, the
+  tap), a station heard not calling to the page and the archive only, and
+  what the decoder knew — engine, extractor, the station's score, hearings,
+  the gate's and the evidence extractor's p, the shadows — into the hub's
+  analysis.db (`spot_rctx` in place of the pipeline's thread-local).
+- *The digital modes* are decoded on the worker, the hub takes the result
+  as its own: the hub keeps a worker's band's dials *remote* (no front end,
+  no helper, no IQ pushed, no Red Pitaya slot held for them), the worker's
+  module taps each cycle or line (`FT8X`, `WSPRX`, `JS8X`, `JTTYX`, `OHFX`
+  + the decoder's own lines; `skim_hd_<mode>_tap_line`) and the hub's
+  module injects it where its own decoder's output would come
+  (`skim_hd_<mode>_inject_line`): the palettes, the spots, PSK Reporter and
+  WSPRnet under the hub's call, js8-known/jtty-known, OHF's texts and files
+  on the hub's disk.
+- *Its minute* (`MIN`, `MING`): each band's CW and RTTY row and what its
+  decoders let go go into the hub's history in place of the hub's guess for
+  those bands (a hub with workers closes its minute 5 s late); the losses
+  add up, the shares take the worst. MING also carries the worker's machine
+  — cpu, cpu_helpers, cpu_temp, lost, cpus — which the hub keeps a worker
+  by name in the same three rings as its own history (`whist.c`,
+  `<state>/ionospotter/workers/<name>.bin`, ~1.2 MB, saved every 10 min);
+  stats.json `workers` {name: {cpu, cpu_helpers, cpu_temp, lost, cpus}} on
+  its own buckets, the LAN and the manager only → Statistics → Workers.
+- *Its data for development*: `[datalog]` is written on the worker (its
+  own `dir`, its own disk guard) and shipped as it grows by a thread
+  (`dlship.c`: `DLF <session> <file> <offset> <base64>`, 96 KiB a line,
+  4 MB/s at most, a refused line sent again); the hub writes it at its
+  offset into `<[datalog] dir>/workers/<worker>/<session>/`, its disk
+  guard deletes a worker's old sessions with its own (oldest first) and
+  its hold drops the worker's bytes. `[db] candidates` (`CAND`) and the
+  analysis.db events — the shadow extractors, pauses, the receiver offline
+  (`EVT`, `"worker"` added to the JSON) — go into the hub's analysis.db.
+  A worker runs no extractor comparison (one RBN login, one table): its
+  extractors' spots (`XSPOT`) and roles (`XROLES`) go up and the hub judges
+  them.
+- *Its status and log*: status.json every 10 s (`STATUS`, as before) feeds
+  the hub's Workers table — bands, decoders, version (amber when not the
+  hub's build), CPU and its temperature, uptime, IQ lost, the datalog
+  shipped; the log lines since the last report (`LOG <json>`, its start
+  included the first time) — the hub keeps a worker's last 200, serves them
+  at `/api/log?worker=NAME` (managers) and puts its warnings into its own
+  log as "worker NAME: …".
+
+**What the hub sends down, besides the config and the IQ**: the files its
+decoders read, as file frames (`SKFL`) to a worker whose HELLO says
+`files=1` — MASTER.SCP, the good calls as the hub takes them, patt3ch.lst
+(the Gated Rule's shapes) and every day of its own dictionary, all as the
+worker connects, then what changed, every minute (at once after a
+good-calls POST and after its MASTER.SCP updater). The worker writes each
+where its own would be and reloads it; its own MASTER.SCP updater stops —
+one MASTER.SCP in the cluster.
+
+**Not sent**: the IQ (the hub records what it receives itself — a
+worker's `[record]` is off by the merge). A worker still runs its own page
+(the merge keeps `[status]`, `[web]`): it is not needed, but it does no
+harm; on one PC with a hub, its https port must differ.
 
 ## Helpers that join by themselves
 
@@ -156,13 +244,33 @@ transmitting as the block came in — its PTT, `POST /api/ptt`; the worker
 holds its CW and RTTY on that block as the hub does; an older worker
 ignores it), `u16` 0, `u32` frames, `u32` rate, `u64`
 seq (the band's frames before this block, dropped ones included), `f64`
-centre Hz — then frames × (I, Q) as 24-bit little-endian integers. The
-worker sends lines: `SPOT <call> <mode> <Hz> <snr> <speed>`,
-`STAT <band> <cw|rtty> <decoders> <active> <stations> <spots>` and
-`STATUS <its /status.json>` (every 10 s). There is no authentication;
-`[hub] allow` limits who may connect.
+centre Hz — then frames × (I, Q) as 24-bit little-endian integers. A worker whose
+HELLO says `files=1` may also get file frames between them: the same
+32-byte header with the magic `SKFL` and the payload's length at byte 8,
+then the file's name, a NUL and its bytes (at most 32 MB; names
+`master.scp`, `good-calls`, `patt3ch.lst`, `own-calls/YYYYMMDD.tsv`). The
+worker sends lines:
+
+| Line | What |
+|---|---|
+| `SPOTX {json}` | a CW/RTTY spot whole (an older worker: `SPOT <call> <mode> <Hz> <snr> <speed>`) |
+| `STAT <band> <cw\|rtty> <decoders> <active> <stations> <spots>` | the band now |
+| `STATUS <its /status.json>` | every 10 s |
+| `FT8X`, `WSPRX`, `JS8X`, `JTTYX`, `OHFX` `<dial> … TAB <line>` | a digital cycle or a helper's line |
+| `MIN <minute> <band> <CW\|RTTY> <values>`, `MING <minute> <key> <value>…` | its minute |
+| `EVT <band\|-> <kind> <json>` | an analysis.db event |
+| `CAND <band> <mode\|-> <Hz> <a> <b> <call> <why>` | a candidate not spotted |
+| `XSPOT <slot> <extractor> <mode> <band> <Hz> <t> <call>`, `XROLES <CW\|RTTY> <x0> <x1> <x2>` | the extractors' comparison |
+| `DLF <session> <file> <offset> <base64>` | its datalog, as it grows |
+| `LOG <json>` | a log line |
+
+A line over 1 MB drops the link. There is no authentication; `[hub]
+allow` limits who may connect.
 
 The gates: `hub` (the hub's side against a raw socket, the offered bands
 too), `hub-join` (a helper joins and leaves by itself), `peers`,
 `rbn-feed` (the dedup), `config` (fragment and merge) and `hub-mock` (a hub
-and a worker on one machine, end to end).
+and a worker on one machine, end to end: the config, the spots, the
+files down, the datalog, events, comparison and log up), `datalog`
+(dlship), `whist`, and `ft8`, `wspr`, `js8`, `jtty`, `ohf-product` (a
+worker's digital lines into a hub).

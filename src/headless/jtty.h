@@ -68,6 +68,17 @@ gboolean skim_jtty_sender(const char *text, gboolean whole, char *call, gsize si
 typedef void (*SkimHdJttySpotCb)(const char *call, double freq_hz, int snr_db, gboolean cq,
                                  const char *band, gint64 t, const char *msg, gpointer user);
 
+/* The cluster (docs/HUB.md): a line a worker's helper printed for a dial's
+ * stream — its run (a new helper = a new run, ids start again) and the wall
+ * time of its first sample */
+typedef struct {
+  double      dial_hz;
+  guint       src;                     /* SKIM_JTTY_SRC_*                       */
+  guint       run;
+  gint64      origin_ms;
+  const char *line;                    /* "U id state freq snr start latest text" */
+} SkimHdJttyTap;
+
 typedef struct {
   const gboolean *band_on;             /* the matrix: per receiver (NULL = none) */
   const char     *decoder;             /* NULL = skim_jtty_find_decoder()       */
@@ -78,6 +89,12 @@ typedef struct {
                                         * merged_jtty; NULL = none)             */
   SkimHdJttySpotCb spot;
   gpointer        user;
+  /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
+   * lines come in by skim_hd_jtty_inject_line (NULL = none) */
+  const gboolean *band_remote;
+  /* … a worker's: every line of every helper, for its hub (a reader
+   * thread, user; NULL = none) */
+  void          (*tap)(const SkimHdJttyTap *t, gpointer user);
 } SkimHdJttyConfig;
 
 typedef struct _SkimHdJtty SkimHdJtty;
@@ -89,6 +106,12 @@ void        skim_hd_jtty_free(SkimHdJtty *j);
 /* Receiver b's IQ (interleaved float), the last frame arrived at t_end_us. */
 void        skim_hd_jtty_push_at(SkimHdJtty *j, guint b, const float *iq, guint n, gint64 t_end_us);
 gboolean    skim_hd_jtty_band_used(SkimHdJtty *j, guint b);
+/* The cluster: a worker's line (skim_hd_jtty_tap_line's text after its
+ * "JTTYX "), taken as if this helper printed it; FALSE when it does not
+ * parse or no dial's stream has it. Any thread. */
+gboolean    skim_hd_jtty_inject_line(SkimHdJtty *j, const char *line);
+/* … "JTTYX <dial Hz> <src> <run> <origin ms>", a TAB, the helper's line. */
+char       *skim_hd_jtty_tap_line(const SkimHdJttyTap *t);
 /* Merged decoding: antenna A's (src 1) or B's (src 2) own block of band b,
  * fed after the combination's with the same time; each its own helper. */
 enum { SKIM_JTTY_SRC_SUM = 0, SKIM_JTTY_SRC_A = 1, SKIM_JTTY_SRC_B = 2 };

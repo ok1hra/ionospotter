@@ -298,6 +298,10 @@
       <p class="sub mut" id="cpu-sub">CPU in % of one core (left), what the CW and RTTY decoders take of it; IQ frames lost on the wire, % in the worst minute of each bucket (right); below, the hottest CPU sensor in the hottest minute of each bucket</p>
       <div id="cpu-load"><div class="legend" id="legend-cpu"></div><div class="chart" id="chart-cpu"></div></div>
       <div class="legend" id="legend-temp"></div><div class="chart" id="chart-temp"></div></div>
+    <div class="chart-card" id="card-workers" hidden><h2>Workers <span class="mut">the other PCs that decode bands of this radio</span></h2>
+      <p class="sub mut">each worker's load — its process and its helper decoders, % of all its CPUs (above) — and its hottest CPU sensor in the hottest minute of each bucket (below), as it told this hub every minute; this PC in grey to compare — shown only at home</p>
+      <div class="legend" id="legend-wload"></div><div class="chart" id="chart-wload"></div>
+      <div class="legend" id="legend-wtemp"></div><div class="chart" id="chart-wtemp"></div></div>
     <div class="chart-card" id="card-disk" hidden><div class="chart-h"><h2>Disk</h2>
         <span class="chart-tools"><span class="seg" id="disk-view" title="the whole disk on one scale — how full it is; or IonoSpotter's data alone, each axis to its own highest — how it grows">
           <button type="button" data-v="disk">whole disk</button><button type="button" data-v="data">data alone</button></span></span></div>
@@ -1322,6 +1326,7 @@
   </section>
 
   <section id="tab-log" hidden>
+    <div class="pad log-src" id="log-src" hidden></div>
     <pre id="log" class="log"></pre>
     <div class="pad" id="visitors-box">
       <h2 class="sect">The ten who stayed longest <span class="mut">every visit the log keeps, summed a call; this station's own call left out</span></h2>

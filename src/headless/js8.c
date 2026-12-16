@@ -164,7 +164,7 @@ typedef struct {
 
 struct _Slot {
   SkimHdJs8  *j;
-  SkimDigiRx *rx;
+  SkimDigiRx *rx;                       /* NULL: remote (a worker decodes it)    */
   guint       band;                     /* the receiver                          */
   const char *name;                     /* SKIM_JS8_DIALS' band                  */
   char        rx_name[16];              /* the receiver's band name (its row)    */
@@ -216,6 +216,7 @@ struct _SkimHdJs8 {
   gboolean serve;
   SkimHdJs8SpotCb spot;
   SkimHdJs8CycleCb cycle;
+  SkimHdJs8TapCb tap;
   gpointer user;
   Slot     slot[SKIM_JS8_MAX_SLOTS];
   guint    nslots;
@@ -650,6 +651,8 @@ static void cycle_count(SkimHdJs8 *j, Slot *s, guint sub, const Cyc *c, SkimHdJs
   if (!s->div_since_ms) { s->div_since_ms = c->start_ms; }
 }
 
+static void take(SkimHdJs8 *j, guint slot, guint src, guint sub, gint64 start_ms, gboolean ok, GArray *got);
+
 static void decode_job(gpointer data, gpointer user) {
   Job *b = data;
   SkimHdJs8 *j = user;
@@ -657,7 +660,6 @@ static void decode_job(gpointer data, gpointer user) {
   const gboolean skip = b->skip || g_cancellable_is_cancelled(j->cancel);
   Slot *s = &j->slot[b->slot];
   const guint src = b->src;
-  const guint8 bit = (guint8)(1u << src);
   if (s->waiting[src][b->sub] == b) { s->waiting[src][b->sub] = NULL; }
   if (skip) {
     job_done(j);
@@ -686,21 +688,45 @@ static void decode_job(gpointer data, gpointer user) {
         set_error(j, "%s %s: %s", s->name, SUB[b->sub].name, e->message);
       }
       g_clear_error(&e);
-    } else {
-      char **lines = g_strsplit(text ? text : "", "\n", -1);
-      for (char **ln = lines; *ln; ln++) {
-        SkimJs8Decode x;
-        if (!skim_js8_parse_line(*ln, &x)) { continue; }
-        x.t_ms = b->start_ms;
-        x.slot = b->slot;
-        g_array_append_val(got, x);
-      }
-      g_strfreev(lines);
     }
+  }
+  GString *raw = j->tap ? g_string_new(NULL) : NULL;
+  if (ok) {
+    char **lines = g_strsplit(text ? text : "", "\n", -1);
+    for (char **ln = lines; *ln; ln++) {
+      SkimJs8Decode x;
+      if (!skim_js8_parse_line(*ln, &x)) { continue; }
+      x.t_ms = b->start_ms;
+      x.slot = b->slot;
+      g_array_append_val(got, x);
+      if (raw) {
+        g_strstrip(*ln);
+        g_string_append_printf(raw, "%s%s", raw->len ? "\t" : "", *ln);
+      }
+    }
+    g_strfreev(lines);
   }
   g_free(wav);
   g_free(text);
+  if (raw) {                                     /* a worker: the period for its hub */
+    const SkimHdJs8Tap t = { s->dial_hz, b->sub, b->start_ms, ok, raw->str };
+    j->tap(&t, j->user);
+    g_string_free(raw, TRUE);
+  }
+  take(j, b->slot, src, b->sub, b->start_ms, ok, got);
+  g_array_unref(got);
+  g_mutex_lock(&j->lock);
+  job_done(j);
+  g_mutex_unlock(&j->lock);
+  g_free(b->pcm);
+  g_free(b);
+}
 
+/* A period's frames of slot's stream src (decoded here or at a worker):
+ * the list, the confirmation, the minute, the spots. */
+static void take(SkimHdJs8 *j, guint slot, guint src, guint sub, gint64 start_ms, gboolean ok, GArray *got) {
+  Slot *s = &j->slot[slot];
+  const guint8 bit = (guint8)(1u << src);
   GArray *out = g_array_new(FALSE, TRUE, sizeof(Out));
   char *save = NULL;
   SkimHdJs8Cycle rep;
@@ -708,7 +734,7 @@ static void decode_job(gpointer data, gpointer user) {
   guint fresh = 0;
   g_mutex_lock(&j->lock);
   if (ok) {
-    if (b->start_ms > j->newest_ms) { j->newest_ms = b->start_ms; }
+    if (start_ms > j->newest_ms) { j->newest_ms = start_ms; }
     for (guint i = 0; i < got->len; i++) {
       SkimJs8Decode *d = &g_array_index(got, SkimJs8Decode, i);
       d->src = bit;
@@ -727,10 +753,10 @@ static void decode_job(gpointer data, gpointer user) {
     expire(j);
     if (src == SKIM_JS8_SRC_SUM) { j->cycles++; }
     j->ndecodes += fresh;                         /* a frame once, whoever decoded it */
-    if (b->start_ms > j->last_cycle) {
-      j->last_cycle = b->start_ms;
+    if (start_ms > j->last_cycle) {
+      j->last_cycle = start_ms;
       j->last_decodes = fresh;
-    } else if (b->start_ms == j->last_cycle) {
+    } else if (start_ms == j->last_cycle) {
       j->last_decodes += fresh;
     }
     j->spots += out->len;
@@ -741,13 +767,13 @@ static void decode_job(gpointer data, gpointer user) {
     }
   }
   if (s->merged) {                               /* the period: all three decoded? */
-    Cyc *c = cyc_get(s, b->sub, b->start_ms, FALSE);
+    Cyc *c = cyc_get(s, sub, start_ms, FALSE);
     if (c) {
       const guint8 all = (1u << SKIM_JS8_NSRC) - 1, was = c->done;
       c->done |= bit;
       if (ok) { c->ok |= bit; }
       if (was != all && c->done == all && c->ok == all) {
-        cycle_count(j, s, b->sub, c, &rep);
+        cycle_count(j, s, sub, c, &rep);
         tell = j->cycle != NULL;
       }
     }
@@ -775,13 +801,43 @@ static void decode_job(gpointer data, gpointer user) {
   if (late) { g_array_unref(late); }
   if (tell) { j->cycle(&rep, j->user); }
   g_array_unref(out);
-  g_array_unref(got);
-  g_mutex_lock(&j->lock);
-  job_done(j);
-  g_mutex_unlock(&j->lock);
-  g_free(b->pcm);
-  g_free(b);
 }
+
+gboolean skim_hd_js8_inject_line(SkimHdJs8 *j, const char *line) {
+  if (!j || !line) { return FALSE; }
+  char **part = g_strsplit(line, "\t", -1);
+  double dial = 0;
+  guint sub = 0;
+  gint64 start = 0;
+  int ok = 0;
+  guint slot = G_MAXUINT;
+  if (sscanf(part[0], "%lf %u %" G_GINT64_FORMAT " %d", &dial, &sub, &start, &ok) == 4 && sub < SKIM_JS8_NSUB) {
+    for (guint k = 0; k < j->nslots; k++) {
+      if (fabs(j->slot[k].dial_hz - dial) < 1) { slot = k; }
+    }
+  }
+  GArray *got = g_array_new(FALSE, TRUE, sizeof(SkimJs8Decode));
+  for (guint i = 1; slot != G_MAXUINT && part[i]; i++) {
+    SkimJs8Decode x;
+    if (!skim_js8_parse_line(part[i], &x) || x.sub != sub) { continue; }
+    x.t_ms = start;
+    x.slot = slot;
+    g_array_append_val(got, x);
+  }
+  g_strfreev(part);
+  if (slot != G_MAXUINT) { take(j, slot, SKIM_JS8_SRC_SUM, sub, start, ok != 0, got); }
+  g_array_unref(got);
+  return slot != G_MAXUINT;
+}
+
+char *skim_hd_js8_tap_line(const SkimHdJs8Tap *t) {
+  char n[G_ASCII_DTOSTR_BUF_SIZE];
+  return g_strdup_printf("JS8X %s %u %" G_GINT64_FORMAT " %d%s%s\n",
+                         g_ascii_formatd(n, sizeof n, "%.1f", t->dial_hz), t->sub, t->start_ms, t->ok ? 1 : 0,
+                         t->lines && *t->lines ? "\t" : "", t->lines ? t->lines : "");
+}
+
+
 
 /* ---- life ------------------------------------------------------------------------ */
 
@@ -797,6 +853,7 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
   j->clean_q = cfg->clean_quality;
   j->spot = cfg->spot;
   j->cycle = cfg->cycle;
+  j->tap = cfg->tap;
   j->user = cfg->user;
   j->dir = g_strdup(cfg->dir);
   j->work = g_build_filename(cfg->dir, "js8", NULL);
@@ -846,7 +903,8 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
       g_strlcpy(s->rx_name, names && names[b] ? names[b] : d->band, sizeof s->rx_name);
       s->dial_hz = d->dial_hz;
       memcpy(s->sub_of, sub_of, sizeof sub_of);
-      s->merged = cfg->band_merged && cfg->band_merged[b];
+      const gboolean remote = cfg->band_remote && cfg->band_remote[b];   /* a worker's: no IQ here */
+      s->merged = !remote && cfg->band_merged && cfg->band_merged[b];
       s->div_snr_ba = NAN;
       /* each stream its own work dir (the helpers run side by side) — the
        * antennas' beside the combination's: "3", "3a", "3b" */
@@ -855,7 +913,7 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
         g_mutex_init(&s->srv_lock[x]);
         s->ref[x].s = s;
         s->ref[x].src = x;
-        if (x && !s->merged) { continue; }
+        if (remote || (x && !s->merged)) { continue; }
         char sub[16];
         g_snprintf(sub, sizeof sub, "%u%s", j->nslots, SUF[x]);
         s->work[x] = g_build_filename(j->work, sub, NULL);
@@ -873,8 +931,10 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
           g_mkdir_with_parents(s->keep[x][sub_of[k]], 0755);
         }
       }
-      s->rx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, j->lo_hz, j->hi_hz, periods, np,
-                               cycle_cb, &s->ref[SKIM_JS8_SRC_SUM]);
+      if (!remote) {
+        s->rx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, j->lo_hz, j->hi_hz, periods, np,
+                                 cycle_cb, &s->ref[SKIM_JS8_SRC_SUM]);
+      }
       for (guint x = 0; x < 2 && s->merged; x++) {
         s->rx_div[x] = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, j->lo_hz, j->hi_hz, periods,
                                         np, cycle_cb, &s->ref[SKIM_JS8_SRC_A + x]);
@@ -968,7 +1028,8 @@ void skim_hd_js8_push(SkimHdJs8 *j, guint b, const float *iq, guint n) {
 void skim_hd_js8_push_at(SkimHdJs8 *j, guint b, const float *iq, guint n, gint64 now) {
   if (!j || b >= G_N_ELEMENTS(j->by_band) || !j->by_band[b]) { return; }
   for (guint k = 0; k < j->by_band[b]->len; k++) {
-    skim_digi_rx_feed(((Slot *)j->by_band[b]->pdata[k])->rx, iq, n, now);
+    SkimDigiRx *rx = ((Slot *)j->by_band[b]->pdata[k])->rx;
+    if (rx) { skim_digi_rx_feed(rx, iq, n, now); }
   }
 }
 

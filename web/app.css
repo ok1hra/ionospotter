@@ -1793,3 +1793,6 @@ li.fail .rp-st { color: var(--bad); }
 .rp-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 10px; }
 .rp-go .primary { font-size: 15px; padding: 6px 22px; background: var(--hot); border-color: var(--hot); color: var(--hot-ink); font-weight: 700; cursor: pointer; }
 .rp-go .primary:disabled { opacity: .5; cursor: default; }
+/* the Log tab: this PC's or a worker's (the cluster) */
+.log-src { font-size: 13px; color: var(--mut); padding-bottom: 6px; }
+.log-src .seg { vertical-align: middle; margin: 0 6px; }

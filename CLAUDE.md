@@ -1046,7 +1046,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 96 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 102 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -1086,6 +1086,26 @@ here; what was done and why is in git.
   from the hub's config; `[peers]` reads other feeds (`peers.c`); all of it
   leaves on the hub's feed under its call, deduplicated
   (`skim_rbn_feed_spot_external`); UDP 8075 discovery (`discovery.c`).
+  **The cluster** (2026-12-16, Dan: "konfiguraci a diagnostiku na jednom
+  místě a workery používat jako cluster … jediná výjimka je IQ stream";
+  branch `cluster`, HUB.md "The cluster"): the fragment is the hub's whole
+  config but `SKIM_HD_CLUSTER_KEEP` (its machine: radio, rp, hub, peers,
+  page, visitors, server, rbn, archive, record…) and
+  `SKIM_HD_CLUSTER_KEEP_KEYS`; the worker sets `SKIM_HD_CLUSTER_OFF` (no
+  ports, uploads, archive, db, server, recording of its own). Down: file
+  frames `SKFL` to a `files=1` worker — master.scp, good-calls, patt3ch.lst,
+  own-calls days, at join then every minute what changed (its own SCP
+  updater stops). Up: `SPOTX` (a spot whole + its context), digital modes
+  decoded on the worker and injected on the hub (`FT8X`/`WSPRX`/`JS8X`/
+  `JTTYX`/`OHFX`; the hub's dials `remote`), `MIN`/`MING` (its minute into
+  the hub's history; MING also its machine → `whist.c`, Statistics →
+  Workers), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
+  <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
+  hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
+  tab's picker, warnings into the hub's log), `STATUS` → the Workers table
+  (version, °C, uptime, lost, datalog). A worker still runs its page (not
+  needed). Gates `hub-mock` (end to end), `whist`, `datalog`, `ft8`, `wspr`,
+  `js8`, `jtty`, `ohf-product`.
 - **The web page** (libsoup 3, `src/headless/web.c`, static files in `web/`
   built in as a GResource, plain JS/SVG — no libraries, it must work
   offline; the look of IP-rotator/wifilt, Roboto Condensed built in):

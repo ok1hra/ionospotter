@@ -197,6 +197,8 @@ typedef struct {
   guint       run;                     /* the helper's number (ids are per run)  */
   gint64      origin_ms;               /* the wall time of its first sample      */
   gint64      fed;                     /* samples written                        */
+  gboolean    remote;                  /* a worker decodes it (no IQ, no helper) */
+  guint       rrun;                    /* … the worker's run of its last line    */
 } Slot;
 
 struct _SkimHdJtty {
@@ -447,7 +449,13 @@ static gpointer reader_main(gpointer p) {
     char *line = g_data_input_stream_read_line_utf8(d, &len, NULL, NULL);
     if (!line) { break; }
     SkimJttyUpdate u;
-    if (skim_jtty_parse_line(line, &u)) { take(a->s, a->run, a->origin_ms, &u); }
+    if (skim_jtty_parse_line(line, &u)) {
+      take(a->s, a->run, a->origin_ms, &u);
+      if (a->s->j->cfg.tap) {                  /* a worker: the line for its hub */
+        const SkimHdJttyTap t = { a->s->dial_hz, a->s->src, a->run, a->origin_ms, line };
+        a->s->j->cfg.tap(&t, a->s->j->cfg.user);
+      }
+    }
     g_free(line);
   }
   g_object_unref(d);
@@ -570,7 +578,8 @@ SkimHdJtty *skim_hd_jtty_new(const SkimHdJttyConfig *cfg, guint nb, const char *
       if (!skim_jtty_covers(centres[b], rates[b], d->dial_hz)) { continue; }
       /* merged: antenna A's and B's own streams beside the combination,
        * each its own front end and helper */
-      const gboolean mg = cfg->band_merged && cfg->band_merged[b];
+      const gboolean remote = cfg->band_remote && cfg->band_remote[b];   /* a worker's: no IQ here */
+      const gboolean mg = !remote && cfg->band_merged && cfg->band_merged[b];
       const guint base = j->nslots;
       for (guint src = 0; src < (mg ? 3u : 1u) && j->nslots < SKIM_JTTY_MAX_SLOTS; src++) {
         Slot *s = &j->slot[j->nslots];
@@ -583,10 +592,12 @@ SkimHdJtty *skim_hd_jtty_new(const SkimHdJttyConfig *cfg, guint nb, const char *
         s->rate = rates[b];
         g_strlcpy(s->band, d->band, sizeof s->band);
         s->dial_hz = d->dial_hz;
+        s->remote = remote;
+        s->q = g_async_queue_new();
+        if (remote) { continue; }
         s->drx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, SKIM_JTTY_LO_HZ, SKIM_JTTY_HI_HZ,
                                   NULL, 0, NULL, NULL);
         skim_digi_rx_set_stream(s->drx, on_stream, s);
-        s->q = g_async_queue_new();
         if (j->decoder) { s->writer = g_thread_new("skim-jtty-wr", writer_main, s); }
       }
     }
@@ -625,7 +636,9 @@ void skim_hd_jtty_free(SkimHdJtty *j) {
 void skim_hd_jtty_push_at(SkimHdJtty *j, guint b, const float *iq, guint n, gint64 t_end_us) {
   if (!j) { return; }
   for (guint i = 0; i < j->nslots; i++) {
-    if (j->slot[i].rx == b && j->slot[i].src == SKIM_JTTY_SRC_SUM) { skim_digi_rx_feed(j->slot[i].drx, iq, n, t_end_us); }
+    if (j->slot[i].rx == b && j->slot[i].src == SKIM_JTTY_SRC_SUM && j->slot[i].drx) {
+      skim_digi_rx_feed(j->slot[i].drx, iq, n, t_end_us);
+    }
   }
 }
 
@@ -647,6 +660,48 @@ gboolean skim_hd_jtty_band_merged(SkimHdJtty *j, guint b) {
   if (!j) { return FALSE; }
   for (guint i = 0; i < j->nslots; i++) { if (j->slot[i].rx == b && j->slot[i].merged) { return TRUE; } }
   return FALSE;
+}
+
+gboolean skim_hd_jtty_inject_line(SkimHdJtty *j, const char *line) {
+  if (!j || !line) { return FALSE; }
+  const char *tab = strchr(line, '\t');
+  double dial = 0;
+  guint src = 0, run = 0;
+  gint64 origin = 0;
+  SkimJttyUpdate u;
+  if (!tab || sscanf(line, "%lf %u %u %" G_GINT64_FORMAT, &dial, &src, &run, &origin) != 4 ||
+      !skim_jtty_parse_line(tab + 1, &u)) {
+    return FALSE;
+  }
+  Slot *s = NULL;
+  for (guint i = 0; i < j->nslots && !s; i++) {
+    if (j->slot[i].remote && j->slot[i].src == src && fabs(j->slot[i].dial_hz - dial) < 1) { s = &j->slot[i]; }
+  }
+  if (!s) { return FALSE; }
+  /* the worker's helper: a new run, or the worker started again (its runs
+   * from 1 once more) — this hub's own run, so no id meets an old one */
+  g_mutex_lock(&j->lock);
+  if (run != s->rrun || origin != s->origin_ms) {
+    s->run++;
+    s->rrun = run;
+    s->origin_ms = origin;
+  }
+  const guint myrun = s->run;
+  g_mutex_unlock(&j->lock);
+  take(s, myrun, origin, &u);
+  return TRUE;
+}
+
+char *skim_hd_jtty_tap_line(const SkimHdJttyTap *t) {
+  char n[G_ASCII_DTOSTR_BUF_SIZE];
+  char *l = g_strdup(t->line);
+  for (char *c = l; *c; c++) {                   /* one line */
+    if (*c == '\n' || *c == '\r' || *c == '\t') { *c = ' '; }
+  }
+  char *o = g_strdup_printf("JTTYX %s %u %u %" G_GINT64_FORMAT "\t%s\n", g_ascii_formatd(n, sizeof n, "%.1f", t->dial_hz),
+                            t->src, t->run, t->origin_ms, l);
+  g_free(l);
+  return o;
 }
 
 gboolean skim_hd_jtty_band_used(SkimHdJtty *j, guint b) {

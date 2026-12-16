@@ -96,6 +96,15 @@ char *skim_wspr_post_body(const SkimWsprSpot *s, const char *rcall, const char *
 
 /* ---- the whole: every receiver's dials, the decoder, the stations heard ---------- */
 
+/* The cluster (docs/HUB.md): a dial's cycle as a worker decoded it */
+typedef struct {
+  double      dial_hz;
+  gint64      start_s;
+  gboolean    ok;                       /* the decoder ran                       */
+  const SkimWsprSpot *d;
+  guint       n;
+} SkimHdWsprTap;
+
 typedef struct {
   const char *call;                     /* the receiver's call (WSPRnet rcall)  */
   const char *locator;                  /* its locator (rgrid)                  */
@@ -116,6 +125,12 @@ typedef struct {
    * skimmer's page takes them: its map and DX cluster) */
   void      (*spot)(const SkimWsprSpot *s, gpointer user);
   gpointer    spot_user;
+  /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
+   * cycles come in by skim_hd_wspr_inject_line (NULL = none) */
+  const gboolean *band_remote;
+  /* … a worker's: every cycle a dial decoded, for its hub (the decoder
+   * thread, spot_user; NULL = none) */
+  void      (*tap)(const SkimHdWsprTap *t, gpointer user);
 } SkimHdWsprConfig;
 
 typedef struct _SkimHdWspr SkimHdWspr;
@@ -134,10 +149,19 @@ gboolean skim_hd_wspr_band_merged(SkimHdWspr *w, guint b);
 
 /* Source thread: one IQ block of band b (returns at once without a dial). */
 void skim_hd_wspr_push(SkimHdWspr *w, guint b, const float *iq, guint n);
-/* Does receiver b hold one of its dials (its IQ is wanted)? NULL: no. */
+/* Does receiver b hold one of its dials (its IQ is wanted — a remote one's
+ * at its worker)? NULL: no. */
 gboolean skim_hd_wspr_band_used(SkimHdWspr *w, guint b);
 /* … the last frame at real time t_end_us (the gate's own clock). */
 void skim_hd_wspr_push_at(SkimHdWspr *w, guint b, const float *iq, guint n, gint64 t_end_us);
+
+/* The cluster: a worker's cycle (skim_hd_wspr_tap_line's text after its
+ * "WSPRX "), kept as if decoded here — the list, wspr.tsv, WSPRnet, the
+ * spot callback; FALSE when it does not parse or no dial has it. */
+gboolean skim_hd_wspr_inject_line(SkimHdWspr *w, const char *line);
+/* … the line: "WSPRX <dial Hz> <start s> <ok>", then a TAB and "<RF Hz>
+ * <snr> <dt> <drift> <call> <grid|-> <dBm> <alone>" for each decode. */
+char    *skim_hd_wspr_tap_line(const SkimHdWsprTap *t);
 
 /* The dials taken, "40m 7038.6, 30m 10138.7" (for the log; "" = none). */
 char *skim_hd_wspr_dials_text(SkimHdWspr *w);

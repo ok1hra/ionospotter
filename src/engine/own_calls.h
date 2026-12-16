@@ -52,6 +52,12 @@ void     skim_own_put(SkimOwn *k, gint day, const char *call, guint cwmask, gboo
 
 /* Every YYYYMMDD.tsv of `dir` (a missing dir is empty): the days read. */
 guint    skim_own_load_dir(SkimOwn *k, const char *dir);
+/* One day's file (named YYYYMMDD.tsv), added to what is known — a cluster's
+ * worker takes its hub's days so (headless_main.c). FALSE: not a day's
+ * name, or not read. */
+gboolean skim_own_load_file(SkimOwn *k, const char *path);
+/* YYYYMMDD.tsv of a real day */
+gboolean skim_own_day_name_ok(const char *name);
 /* `day` to dir/YYYYMMDD.tsv (whole, through a temporary file). */
 gboolean skim_own_save_day(SkimOwn *k, const char *dir, gint day, GError **error);
 /* Days before `day` - keep dropped (from memory; the files are the caller's). */

@@ -187,31 +187,43 @@ static gboolean day_of_name(const char *name, gint *day) {
   return TRUE;
 }
 
+gboolean skim_own_load_file(SkimOwn *k, const char *path) {
+  char *name = g_path_get_basename(path);
+  gint day;
+  const gboolean named = day_of_name(name, &day);
+  g_free(name);
+  if (!named) { return FALSE; }
+  FILE *f = fopen(path, "r");
+  if (!f) { return FALSE; }
+  char line[256];
+  g_mutex_lock(&k->lock);
+  while (fgets(line, sizeof line, f)) {
+    if (line[0] == '#') { continue; }
+    char call[64];
+    unsigned mask, dig;
+    if (sscanf(line, "%63[^\t]\t%u\t%u", call, &mask, &dig) == 3 && call[0]) {
+      put_locked(k, day, call, mask, dig != 0);
+    }
+  }
+  g_mutex_unlock(&k->lock);
+  fclose(f);
+  return TRUE;
+}
+
+gboolean skim_own_day_name_ok(const char *name) {
+  gint day;
+  return name && day_of_name(name, &day);
+}
+
 guint skim_own_load_dir(SkimOwn *k, const char *dir) {
   GDir *gd = g_dir_open(dir, 0, NULL);
   if (!gd) { return 0; }
   guint nd = 0;
   const char *name;
   while ((name = g_dir_read_name(gd))) {
-    gint day;
-    if (!day_of_name(name, &day)) { continue; }
     char *p = g_build_filename(dir, name, NULL);
-    FILE *f = fopen(p, "r");
+    nd += skim_own_load_file(k, p);
     g_free(p);
-    if (!f) { continue; }
-    char line[256];
-    g_mutex_lock(&k->lock);
-    while (fgets(line, sizeof line, f)) {
-      if (line[0] == '#') { continue; }
-      char call[64];
-      unsigned mask, dig;
-      if (sscanf(line, "%63[^\t]\t%u\t%u", call, &mask, &dig) == 3 && call[0]) {
-        put_locked(k, day, call, mask, dig != 0);
-      }
-    }
-    g_mutex_unlock(&k->lock);
-    fclose(f);
-    nd++;
   }
   g_dir_close(gd);
   return nd;
