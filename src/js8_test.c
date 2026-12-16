@@ -451,6 +451,69 @@ static void end_to_end(double rate, gboolean serve, const char *dir) {
   g_free(tag);
 }
 
+/* ---- the cluster: a worker decodes, its hub takes the periods ----------------------- */
+
+static GMutex tap_lock;
+static GPtrArray *tapped;
+static void tap_cb(const SkimHdJs8Tap *t, gpointer user) {
+  (void)user;
+  g_mutex_lock(&tap_lock);
+  g_ptr_array_add(tapped, skim_hd_js8_tap_line(t));
+  g_mutex_unlock(&tap_lock);
+}
+
+static void cluster(const char *dir) {
+  g_mutex_lock(&spot_lock);
+  g_string_truncate(spots, 0);
+  g_mutex_unlock(&spot_lock);
+  tapped = g_ptr_array_new_with_free_func(g_free);
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  char *wdir = g_build_filename(dir, "worker", NULL), *hdir = g_build_filename(dir, "hub", NULL);
+  const SkimHdJs8Config wc = { .submodes = SKIM_JS8_M_ALL, .lo_hz = 200, .hi_hz = 3500, .threads = 2,
+                               .serve = TRUE, .clean_quality = 0.75, .dir = wdir, .decoder = js8d,
+                               .no_known = TRUE, .tap = tap_cb };
+  SkimHdJs8 *w = skim_hd_js8_new(&wc, 1, names, centres, (const double[]){ 48000, 48000 });
+  const SkimHdJs8Config hc = { .submodes = SKIM_JS8_M_ALL, .lo_hz = 200, .hi_hz = 3500, .threads = 1,
+                               .serve = TRUE, .clean_quality = 0.75, .dir = hdir, .decoder = js8d,
+                               .no_known = TRUE, .spot = spot_cb, .band_remote = (const gboolean[]){ TRUE } };
+  SkimHdJs8 *hub = skim_hd_js8_new(&hc, 1, names, centres, (const double[]){ 48000, 48000 });
+  guint nsig;
+  Sig *sig = stations(&nsig);
+  const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 120;
+  air(w, 48000, base_s, 2.0 + 30.6, sig, nsig, 48000, TRUE);
+  air(hub, 48000, base_s, 2.0 + 30.6, sig, nsig, 48000, TRUE);   /* a remote dial: nothing taken */
+  skim_hd_js8_drain(w);
+  skim_hd_js8_drain(hub);
+  char *h0 = skim_hd_js8_frames_json(hub, 0, 0);
+  check("cluster: the hub keeps the worker's dial, its own IQ decodes nothing",
+        skim_hd_js8_band_used(hub, 0) && !strstr(h0, "\"raw\":"));
+  g_free(h0);
+  guint took = 0;
+  for (guint i = 0; i < tapped->len; i++) {
+    const char *l = tapped->pdata[i];
+    took += g_str_has_prefix(l, "JS8X ") && skim_hd_js8_inject_line(hub, l + 5);
+  }
+  g_print("     tapped %u periods, e.g. %s", tapped->len, tapped->len ? (const char *)tapped->pdata[0] : "-\n");
+  check("cluster: every period the worker decoded taken by the hub (2+3+5+1)", tapped->len == 11 && took == 11);
+  char *wa = skim_hd_js8_frames_json(w, 0, 0), *ha = skim_hd_js8_frames_json(hub, 0, 0);
+  char *st = skim_hd_js8_status_json(hub);
+  const char *wf = strstr(wa, "\"frames\""), *hf = strstr(ha, "\"frames\"");
+  check("cluster: the hub's frames are the worker's", wf && hf && strcmp(wf, hf) == 0 && count(ha, "\"raw\":") == 5);
+  check("cluster: the hub spots them itself — four, to the feed",
+        has_spot("OK1HRA 14079000 CQ 20m JO70 FEED;") && count(spots->str, "FEED;") == 4);
+  check("cluster: the hub's status counts them (11 periods, 5 frames, 4 spots)",
+        strstr(st, "\"cycles\":11,") && strstr(st, "\"decodes\":5,") && strstr(st, "\"spots\":4,"));
+  check("cluster: a line of no dial is refused", !skim_hd_js8_inject_line(hub, "7078000 0 0 1") &&
+                                                 !skim_hd_js8_inject_line(hub, "x"));
+  g_free(wa); g_free(ha); g_free(st);
+  skim_hd_js8_free(w);
+  skim_hd_js8_free(hub);
+  g_ptr_array_unref(tapped);
+  g_free(wdir);
+  g_free(hdir);
+}
+
 /* Every frame taken as deep (clean quality above 1): the page at once, the
  * feed once confirmed. */
 static void deep(const char *dir) {
@@ -759,6 +822,7 @@ int main(int argc, char **argv) {
     end_to_end(48000, TRUE, dir);
     end_to_end(192000, FALSE, dir);
   }
+  if (!only || !strcmp(only, "cluster")) { cluster(dir); }
   if (!only || !strcmp(only, "deep")) { deep(dir); }
   if (!only || !strcmp(only, "slow")) { slow(dir); }
   if (!only || !strcmp(only, "merged")) { merged(dir); }

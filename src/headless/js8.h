@@ -140,6 +140,17 @@ typedef struct {
 } SkimHdJs8Cycle;
 typedef void (*SkimHdJs8CycleCb)(const SkimHdJs8Cycle *c, gpointer user);
 
+/* The cluster (docs/HUB.md): a dial's period as a worker decoded it — the
+ * decoder's own lines (skim_js8_parse_line's), TAB-separated */
+typedef struct {
+  double      dial_hz;
+  guint       sub;                     /* submode index                         */
+  gint64      start_ms;
+  gboolean    ok;                      /* the decoder ran                       */
+  const char *lines;                   /* "" = none decoded                     */
+} SkimHdJs8Tap;
+typedef void (*SkimHdJs8TapCb)(const SkimHdJs8Tap *t, gpointer user);
+
 typedef struct {
   guint       submodes;                /* SKIM_JS8_M_* bits                     */
   double      lo_hz, hi_hz;            /* the window above each dial            */
@@ -156,6 +167,12 @@ typedef struct {
                                         * beside its own IQ (NULL = none)       */
   SkimHdJs8SpotCb spot;
   SkimHdJs8CycleCb cycle;              /* merged: a period all three decoded (NULL = none) */
+  /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
+   * periods come in by skim_hd_js8_inject_line (NULL = none) */
+  const gboolean *band_remote;
+  /* … a worker's: every period a dial decoded, for its hub (a decoder
+   * thread; NULL = none) */
+  SkimHdJs8TapCb tap;
   gpointer    user;
 } SkimHdJs8Config;
 
@@ -166,8 +183,16 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
                            const double *centres, const double *rates);
 void       skim_hd_js8_free(SkimHdJs8 *j);
 void       skim_hd_js8_push(SkimHdJs8 *j, guint b, const float *iq, guint n);
-/* Does receiver b hold one of its dials (its IQ is wanted)? NULL: no. */
+/* Does receiver b hold one of its dials (its IQ is wanted — a remote one's
+ * at its worker)? NULL: no. */
 gboolean skim_hd_js8_band_used(SkimHdJs8 *j, guint b);
+/* The cluster: a worker's period (skim_hd_js8_tap_line's text after its
+ * "JS8X "), taken as if decoded here; FALSE when it does not parse or no
+ * dial has it. Any thread. */
+gboolean skim_hd_js8_inject_line(SkimHdJs8 *j, const char *line);
+/* … the line: "JS8X <dial Hz> <submode index> <start ms> <ok>", then a TAB
+ * and the decoder's line for each frame. */
+char    *skim_hd_js8_tap_line(const SkimHdJs8Tap *t);
 void       skim_hd_js8_push_at(SkimHdJs8 *j, guint b, const float *iq, guint n, gint64 t_end_us);
 /* Receiver b decodes both antennas beside its own IQ (band_merged)? Then
  * every block pushed goes with antenna A's and antenna B's of the same

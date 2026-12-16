@@ -70,6 +70,8 @@
 #include "headless/dxcc.h"
 #include "headless/dbq.h"
 #include "headless/datalog.h"
+#include "headless/dlship.h"
+#include "headless/whist.h"
 #include "headless/diskuse.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
@@ -90,6 +92,7 @@
 #include "headless/cpu_ctl.h"
 #include "headless/source.h"
 #include "engine/own_calls.h"
+#include "engine/gated.h"
 #include "headless/helper_run.h"
 #include "engine/hpsdr_p1.h"
 #include "headless/stats.h"
@@ -196,6 +199,10 @@ typedef struct {
   volatile gint alone_spots[5];   /* merged decoding: the spots an antenna alone gave,
                                    * FT8, FT4, JS8, WSPR, OHF, since the start (spot_log_add) */
   gint          remote_prev[M_N];   /* main loop: at the last minute's end    */
+  /* the cluster: the worker's own minute rows of this band, CW and RTTY
+   * (MIN lines; the link thread writes, the main loop reads — h->rlock) */
+  float         rrow[M_N][SKIM_SM_N];
+  gint64        rrow_min[M_N];
   guint         shed_s;        /* main loop: the minute's s the thermal guard had it off */
   guint         load_shed_s;   /* … the CW v4 guard had its CW off (the CPU behind) */
   volatile gint ft8_paused;    /* the thermal guard has the band off: no FT8 (nor JS8) either */
@@ -361,6 +368,13 @@ typedef struct {
   SkimHdDbq     *dbq_pub, *dbq_mgr;   /* its query helpers (the page's search); NULL */
   int            db_offline;   /* [db] events: the receiver's state seen (-1 = not yet) */
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
+  SkimHdDlShip  *dlship;       /* a worker's: its session up the link (dlship.h)  */
+  GHashTable    *cf_sent;      /* a hub's: file name → "mtime size" last sent to all (main loop) */
+  gboolean       cf_scp;       /* a worker's: MASTER.SCP is its hub's, its own updates off */
+  GHashTable    *dl_in;        /* a hub's: worker → guint64[2] bytes, lines refused (rlock) */
+  GHashTable    *wlog;         /* a hub's: worker → GQueue of its log lines' JSON (rlock) */
+  SkimHdWhist   *whist;        /* a hub's: its workers' machines by the minute (whist.h) */
+  guint64        log_seq;      /* a worker's: its log lines sent up (LOG)          */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdFastRx    *fastrx;     /* Fast RX: the fast bitstream's receivers (fastrx.h) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
@@ -384,6 +398,12 @@ typedef struct {
   guint64   min_frames_prev, min_lost_prev;
   guint64   min_pipe_drop_prev, min_ft8_skip_prev, min_js8_skip_prev;   /* the losses' counters */
   guint64   min_pipe_off_prev, min_ft8_off_prev, min_js8_off_prev;      /* … and what they are a part of */
+  /* the cluster: the workers' minute (MIN/MING lines) — rlock */
+  gboolean  hub_workers;               /* a band of this hub's is a worker's */
+  GMutex    rlock;
+  gint64    rg_min;                    /* the minute rg[] is of            */
+  float     rg[SKIM_SG_N];             /* the workers' losses summed (NaN: none) */
+  guint     rg_n;                      /* … how many workers sent it       */
   guint64   min_cpu_prev, min_mode_prev[M_N];  /* CPU at the last minute's end  */
   guint64   min_child_prev;                     /* … the helper programs'        */
   gint64    min_cpu_us;                         /* … and when (0 = not yet)      */
@@ -764,7 +784,7 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   const guint mo = (guint)g_atomic_int_get(&b->mode_off);
   const gboolean shed = g_atomic_int_get(&b->ft8_paused);   /* the thermal guard's band */
   guint what = 0;                              /* the front ends, on their own thread */
-  if (!off) {
+  if (!off && !b->worker) {                    /* a worker's band: it decodes those too */
     if (!(mo & (1u << SKIM_HD_M_WSPR)) && skim_hd_wspr_band_used(h->wspr, i)) { what |= DIGI_WSPR; }
     if (h->ft8 && !shed && skim_hd_ft8_band_used(h->ft8, i)) { what |= DIGI_FT8; }   /* FT8 / FT4
                                                   * by their schedules inside */
@@ -925,7 +945,7 @@ static guint32 bands_in_use(Hd *h) {
     gboolean use = band_passed(h, i) || b->rec || skim_hd_waterfall_watched(h->wf, i);
     const gboolean shed = band_shed(h, i) || g_atomic_int_get(&b->sched_off);
     for (guint k = 0; k < M_N && !use; k++) { use = b->dec[k].p && !paused_why(h, i, k); }
-    if (!use && !shed) {
+    if (!use && !shed && !b->worker) {         /* a worker's digital modes: there */
       const guint mo = (guint)g_atomic_int_get(&b->mode_off);
       use = skim_hd_ft8_band_used(h->ft8, i) ||
             (skim_hd_js8_band_used(h->js8, i) && !(mo & (1u << SKIM_HD_M_JS8))) ||
@@ -2385,6 +2405,105 @@ static void digi_min_take(Band *b, guint k, float *v) {
 }
 
 /* Close the minute h->minute: what each band did in it, and the machine. */
+/* The cluster: a worker's minute for its hub — each band's CW and RTTY row
+ * (MIN) and what its decoders let go (MING); the hub puts them into its
+ * own history (hub_min). */
+static const char *const RG_KEY[] = { "pipe_drop", "pipe_blocks", "ft8_skip", "ft8_cycles",
+                                      "js8_skip",  "js8_periods", "digi_drop", "v4_late" };
+static const guint RG_IDX[] = { SKIM_SG_PIPE_DROP, SKIM_SG_PIPE_BLOCKS, SKIM_SG_FT8_SKIP, SKIM_SG_FT8_CYCLES,
+                                SKIM_SG_JS8_SKIP,  SKIM_SG_JS8_PERIODS, SKIM_SG_DIGI_DROP,  SKIM_SG_V4_LATE };
+
+static void min_num(GString *o, float v) {
+  if (isnan(v)) {
+    g_string_append(o, " nan");
+  } else {
+    char n[G_ASCII_DTOSTR_BUF_SIZE];
+    g_string_append_c(o, ' ');
+    g_string_append(o, g_ascii_formatd(n, sizeof n, "%.6g", v));
+  }
+}
+
+static void worker_minute_up(Hd *h, const SkimStatsMinute *m) {
+  GString *o = g_string_new(NULL);
+  for (guint i = 0; i < h->nb && i < SKIM_STATS_BANDS; i++) {
+    for (guint k = 0; k < M_N; k++) {
+      if (!h->band[i].dec[k].p) { continue; }
+      g_string_append_printf(o, "MIN %" G_GINT64_FORMAT " %s %s", h->minute, h->band[i].name, k == M_CW ? "CW" : "RTTY");
+      for (guint j = 0; j < SKIM_SM_N; j++) { min_num(o, m->band[i][k][j]); }
+      g_string_append_c(o, '\n');
+    }
+  }
+  g_string_append_printf(o, "MING %" G_GINT64_FORMAT, h->minute);
+  for (guint x = 0; x < G_N_ELEMENTS(RG_IDX); x++) {
+    g_string_append_printf(o, " %s", RG_KEY[x]);
+    min_num(o, m->glob[RG_IDX[x]]);
+  }
+  /* … and its machine, for the hub's history of it (whist.h) */
+  const float wh[SKIM_WH_N] = { [SKIM_WH_CPU] = m->glob[SKIM_SG_CPU], [SKIM_WH_CPU_HELPERS] = m->glob[SKIM_SG_CPU_HELPERS],
+                                [SKIM_WH_CPU_TEMP] = m->glob[SKIM_SG_CPU_TEMP], [SKIM_WH_LOST] = m->glob[SKIM_SG_LOST],
+                                [SKIM_WH_CPUS] = (float)g_get_num_processors() };
+  for (guint j = 0; j < SKIM_WH_N; j++) {
+    g_string_append_printf(o, " %s", SKIM_WH_KEY[j]);
+    min_num(o, wh[j]);
+  }
+  g_string_append_c(o, '\n');
+  skim_iq_source_hub_send(h->src, o->str);
+  g_string_free(o, TRUE);
+}
+
+static float min_val(const char *t) {
+  if (!t || g_ascii_strcasecmp(t, "nan") == 0) { return NAN; }
+  char *end = NULL;
+  const double v = g_ascii_strtod(t, &end);
+  return end && end != t && !*end && isfinite(v) ? (float)v : NAN;
+}
+
+/* A worker's MIN / MING line (the link's thread): kept for the minute's end. */
+static void hub_min(Hd *h, const char *worker, const char *line) {
+  char **f = g_strsplit(line, " ", -1);
+  const guint nf = g_strv_length(f);
+  const gint64 minute = nf > 1 ? g_ascii_strtoll(f[1], NULL, 10) : 0;
+  if (minute > 0 && strcmp(f[0], "MIN") == 0 && nf == 4 + SKIM_SM_N) {
+    const guint k = strcmp(f[3], "CW") == 0 ? M_CW : strcmp(f[3], "RTTY") == 0 ? M_RTTY : M_N;
+    for (guint i = 0; i < h->nb && k < M_N; i++) {
+      Band *rb = &h->band[i];
+      if (!rb->worker || strcmp(rb->name, f[2]) != 0) { continue; }
+      /* the band's worker: by name, or an offered band its helper holds */
+      if (strcmp(rb->worker, SKIM_HD_HUB_AUTO) != 0 && strcmp(rb->worker, worker) != 0) { continue; }
+      g_mutex_lock(&h->rlock);
+      for (guint j = 0; j < SKIM_SM_N; j++) { rb->rrow[k][j] = min_val(f[4 + j]); }
+      rb->rrow_min[k] = minute;
+      g_mutex_unlock(&h->rlock);
+    }
+  } else if (minute > 0 && strcmp(f[0], "MING") == 0) {
+    g_mutex_lock(&h->rlock);
+    if (minute != h->rg_min) {
+      h->rg_min = minute;
+      h->rg_n = 0;
+      for (guint x = 0; x < SKIM_SG_N; x++) { h->rg[x] = NAN; }
+    }
+    h->rg_n++;
+    float wh[SKIM_WH_N];
+    for (guint j = 0; j < SKIM_WH_N; j++) { wh[j] = NAN; }
+    for (guint p = 2; p + 1 < nf; p += 2) {
+      for (guint j = 0; j < SKIM_WH_N; j++) {
+        if (strcmp(f[p], SKIM_WH_KEY[j]) == 0) { wh[j] = min_val(f[p + 1]); }
+      }
+      for (guint x = 0; x < G_N_ELEMENTS(RG_IDX); x++) {
+        if (strcmp(f[p], RG_KEY[x]) != 0) { continue; }
+        const float v = min_val(f[p + 1]);
+        float *r = &h->rg[RG_IDX[x]];
+        if (isnan(v)) { break; }
+        const gboolean worst = RG_IDX[x] == SKIM_SG_DIGI_DROP || RG_IDX[x] == SKIM_SG_V4_LATE;
+        *r = isnan(*r) ? v : worst ? MAX(*r, v) : *r + v;
+      }
+    }
+    g_mutex_unlock(&h->rlock);
+    skim_hd_whist_put(h->whist, worker, minute, wh);   /* its machine (an older worker: NAN) */
+  }
+  g_strfreev(f);
+}
+
 static void stats_minute(Hd *h) {
   SkimStatsMinute m;
   memset(&m, 0, sizeof(m));
@@ -2405,6 +2524,11 @@ static void stats_minute(Hd *h) {
       v[SKIM_SM_SPOTS] = (float)(sp - rb->remote_prev[k]);
       rb->remote_prev[k] = sp;
       if (act >= 0) { v[SKIM_SM_ACTIVE] = (float)act; }
+      /* the worker's own row of this minute (the cluster): its spots,
+       * stations, SNR, guards — as if decoded here */
+      g_mutex_lock(&h->rlock);
+      if (rb->rrow_min[k] == h->minute) { memcpy(v, rb->rrow[k], sizeof rb->rrow[k]); }
+      g_mutex_unlock(&h->rlock);
     }
     for (guint k = 0; k < M_N; k++) {
       Dec *b = &h->band[i].dec[k];
@@ -2623,6 +2747,24 @@ static void stats_minute(Hd *h) {
     h->min_ft8_off_prev = f8o;
     h->min_js8_off_prev = j8o;
   }
+  {                                            /* the cluster: the workers' losses too */
+    static const guint ADD[] = { SKIM_SG_PIPE_DROP, SKIM_SG_PIPE_BLOCKS, SKIM_SG_FT8_SKIP, SKIM_SG_FT8_CYCLES,
+                                 SKIM_SG_JS8_SKIP, SKIM_SG_JS8_PERIODS };
+    static const guint WORST[] = { SKIM_SG_DIGI_DROP, SKIM_SG_V4_LATE };
+    g_mutex_lock(&h->rlock);
+    if (h->rg_n && h->rg_min == h->minute) {
+      for (guint x = 0; x < G_N_ELEMENTS(ADD); x++) {
+        const float r = h->rg[ADD[x]];
+        if (!isnan(r)) { m.glob[ADD[x]] = isnan(m.glob[ADD[x]]) ? r : m.glob[ADD[x]] + r; }
+      }
+      for (guint x = 0; x < G_N_ELEMENTS(WORST); x++) {
+        const float r = h->rg[WORST[x]];
+        if (!isnan(r) && (isnan(m.glob[WORST[x]]) || r > m.glob[WORST[x]])) { m.glob[WORST[x]] = r; }
+      }
+    }
+    g_mutex_unlock(&h->rlock);
+  }
+  if (h->cfg.source == SKIM_HD_SOURCE_HUB && h->src) { worker_minute_up(h, &m); }
   m.glob[SKIM_SG_RADIO] = 0;
   for (guint i = 0; src->streaming && h->cfg.hosts[i]; i++) {
     if (strcmp(h->cfg.hosts[i], src->host) == 0) { m.glob[SKIM_SG_RADIO] = (float)(i + 1); }
@@ -2643,6 +2785,7 @@ static void stats_minute(Hd *h) {
 }
 
 static void worker_report(Hd *h);
+static void cluster_files_tick(Hd *h);
 static void restart_soon(Hd *h, const char *why);
 
 /* 1 Hz: link supervision, rates, status. */
@@ -2820,6 +2963,31 @@ static void dl_group(GString *o, const SkimPipelinePhaseGroup *g) {
   dl_num(o, "noise_ab_db", g->g.noise_ab_db, "%.1f");
 }
 
+/* A worker with its link's source: what it would keep in [db] goes to its
+ * hub (the cluster, docs/HUB.md) */
+static gboolean worker_up(const Hd *h) { return h->cfg.source == SKIM_HD_SOURCE_HUB && h->src; }
+
+/* dlship.h's link: a line up while the source is there */
+static gboolean dlship_send(const char *line, gpointer user) {
+  Hd *h = user;
+  SkimIqSource *src = g_atomic_pointer_get(&h->src);
+  return src && skim_iq_source_hub_send(src, line);
+}
+
+/* [db] analysis's event — a worker's up its link (EVT), into the hub's. */
+static void db_ev(Hd *h, const char *band, const char *kind, const char *json) {
+  if (h->spotdb) {
+    skim_hd_spotdb_event(h->spotdb, band, kind, json);
+  } else if (worker_up(h)) {
+    char *l = g_strdup_printf("EVT %s %s %s\n", band && *band ? band : "-", kind, json);
+    for (char *c = l; c[1]; c++) {               /* one line */
+      if (*c == '\n' || *c == '\r') { *c = ' '; }
+    }
+    skim_iq_source_hub_send(h->src, l);
+    g_free(l);
+  }
+}
+
 /* A phasing or digital event ([datalog] phase, [db] analysis): the state
  * line ("state") goes to the database once a minute, compressed. */
 static void phase_event(Hd *h, const char *band, const char *kind, const char *json) {
@@ -2878,7 +3046,7 @@ static void dl_chan(GString *o, double hz, const SkimCombinerChanInfo *c) {
 /* [db] analysis: what changed in the decoders' running this second — a
  * decoder paused or back (and why), the receiver offline or back. */
 static void db_watch_tick(Hd *h) {
-  if (!h->spotdb) { return; }
+  if (!h->spotdb && !worker_up(h)) { return; }
   for (guint i = 0; i < h->nb; i++) {
     Band *b = &h->band[i];
     for (guint k = 0; k < M_N; k++) {
@@ -2890,7 +3058,7 @@ static void db_watch_tick(Hd *h) {
                                   why ? "\"" : "", why ? why : "null", why ? "\"" : "",
                                   b->db_why[k] ? "\"" : "", b->db_why[k] ? b->db_why[k] : "null",
                                   b->db_why[k] ? "\"" : "");
-        skim_hd_spotdb_event(h->spotdb, b->name, "pause", j);
+        db_ev(h, b->name, "pause", j);
         g_free(j);
       }
       b->db_why[k] = why;
@@ -2902,7 +3070,7 @@ static void db_watch_tick(Hd *h) {
     if (h->db_offline >= 0 || off) {
       char *j = off ? g_strdup_printf("\"on\":true,\"why\":\"%s\"", h->src_st.why ? h->src_st.why : "search")
                     : g_strdup("\"on\":false");
-      skim_hd_spotdb_event(h->spotdb, NULL, "offline", j);
+      db_ev(h, NULL, "offline", j);
       g_free(j);
     }
     h->db_offline = off;
@@ -3355,7 +3523,10 @@ static gboolean tick(gpointer data) {
     }
   }
 
-  const gint64 minute = g_get_real_time() / (60 * G_USEC_PER_SEC);
+  /* a hub with workers closes its minute 5 s late: their own rows of it
+   * (MIN, sent at their minute's end) come first */
+  const gint64 minute = (g_get_real_time() - (h->hub && h->hub_workers ? 5 * G_USEC_PER_SEC : 0)) /
+                        (60 * G_USEC_PER_SEC);
   if (minute != h->minute) {
     if (h->minute) { stats_minute(h); }
     h->minute = minute;
@@ -3363,6 +3534,14 @@ static gboolean tick(gpointer data) {
 
   h->ticks++;
   if (h->vis && h->ticks % 10 == 0) { skim_hd_visitors_tick(h->vis, g_get_real_time() / G_USEC_PER_SEC); }
+  if (h->hub && h->ticks % 60 == 30) { cluster_files_tick(h); }   /* the cluster's files that changed */
+  if (h->whist && h->ticks % 600 == 45) {        /* the workers' history, every 10 min */
+    GError *we = NULL;
+    if (!skim_hd_whist_save(h->whist, &we)) {
+      g_warning("workers' history: %s", we->message);
+      g_error_free(we);
+    }
+  }
   if (h->archive && h->ticks % 60 == 0) {      /* [archive]: a gzip member a minute */
     GError *err = NULL;
     if (!skim_hd_archive_flush(h->archive, &err)) {
@@ -3521,6 +3700,35 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
   /* [datalog]: where and what, for the manager (a path of this machine) */
   if (h->dlog && who == SKIM_HD_WEB_MANAGER && body[0] == '{') {
     char *dj = skim_hd_datalog_json(h->dlog);
+    GString *wj = NULL;                        /* the cluster: what each side shipped */
+    g_mutex_lock(&h->rlock);
+    if (h->dl_in && g_hash_table_size(h->dl_in)) {
+      wj = g_string_new(",\"workers\":{");
+      GHashTableIter it;
+      gpointer k, v;
+      g_hash_table_iter_init(&it, h->dl_in);
+      for (guint i = 0; g_hash_table_iter_next(&it, &k, &v); i++) {
+        char *jn = skim_json_str(k);
+        g_string_append_printf(wj, "%s\"%s\":{\"bytes\":%" G_GUINT64_FORMAT ",\"refused\":%" G_GUINT64_FORMAT "}",
+                               i ? "," : "", jn, ((guint64 *)v)[0], ((guint64 *)v)[1]);
+        g_free(jn);
+      }
+      g_string_append_c(wj, '}');
+    }
+    g_mutex_unlock(&h->rlock);
+    if (h->dlship) {
+      guint64 sb = 0, sr = 0;
+      skim_hd_dlship_counts(h->dlship, &sb, &sr);
+      wj = g_string_new(NULL);
+      g_string_printf(wj, ",\"shipped\":{\"bytes\":%" G_GUINT64_FORMAT ",\"refused\":%" G_GUINT64_FORMAT "}", sb, sr);
+    }
+    if (wj && dj[0] == '{' && dj[strlen(dj) - 1] == '}') {
+      dj[strlen(dj) - 1] = '\0';
+      char *dd = g_strdup_printf("%s%s}", dj, wj->str);
+      g_free(dj);
+      dj = dd;
+    }
+    if (wj) { g_string_free(wj, TRUE); }
     char *with = g_strdup_printf("{\"datalog\":%s%s%s", dj, body[1] == '}' ? "" : ",", body + 1);
     g_free(dj);
     g_free(body);
@@ -3640,13 +3848,15 @@ static char *web_stats(GHashTable *q, SkimHdWebWho who, guint *st, const char **
   /* the LAN and the manager: the disk IonoSpotter's data takes, on the same
    * buckets (diskuse.h; never to a visitor from outside — Dan, 2026-12-09) */
   gint64 now_s = 0, t0 = 0;
-  guint step_min = 0, n = 0;
+  guint step_min = 0, n = 0, res_min = 1;
   const gsize len = strlen(c_body);
-  if (h->disk && len > 1 && c_body[len - 1] == '}' &&
-      sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u",
-             &now_s, &t0, &step_min, &n) == 4) {
+  /* … and the cluster's workers' machines (whist.h), on the same buckets */
+  if ((h->disk || h->whist) && len > 1 && c_body[len - 1] == '}' &&
+      sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u,\"res_min\":%u",
+             &now_s, &t0, &step_min, &n, &res_min) == 5) {
     GString *o = g_string_new_len(c_body, (gssize)len - 1);
-    skim_hd_disk_json(h->disk, o, t0, step_min * 60, n);
+    if (h->disk) { skim_hd_disk_json(h->disk, o, t0, step_min * 60, n); }
+    if (h->whist) { skim_hd_whist_json(h->whist, o, t0, step_min, res_min, n); }
     g_string_append_c(o, '}');
     return g_string_free(o, FALSE);
   }
@@ -4036,7 +4246,8 @@ static GPtrArray *good_file_calls(const char *text) {
 
 static void good_apply(Hd *h) {
   char *p = good_file(), *text = NULL;
-  g_file_get_contents(p, &text, NULL, NULL);
+  /* a worker: its hub's file came in [filter] good — never its own */
+  if (h->cfg.source != SKIM_HD_SOURCE_HUB) { g_file_get_contents(p, &text, NULL, NULL); }
   GPtrArray *all = good_file_calls(text);
   h->good_file_n = all->len;
   if (!h->cfg.good_on) { g_ptr_array_set_size(all, 0); }   /* off: the file kept, not taken */
@@ -4051,6 +4262,202 @@ static void good_apply(Hd *h) {
   g_ptr_array_unref(all);
   g_free(text);
   g_free(p);
+}
+
+/* ---- the cluster's files (hub.h "SKFL") ---------------------------------------- */
+/* A worker decodes with its hub's files: MASTER.SCP, the good calls,
+ * patt3ch.lst (the Gated Rule's shapes) and the own dictionary's days — all
+ * of them to a worker as it connects, then every minute what changed. The
+ * worker writes each where its own would be and takes it at once; MASTER.SCP
+ * from its hub turns its own updater off (one dictionary in the cluster). */
+
+/* the good calls as the hub takes them (good_apply): [filter] good and,
+ * while on, the page's file — a call a line */
+static char *good_union(Hd *h) {
+  char *p = good_file(), *text = NULL;
+  g_file_get_contents(p, &text, NULL, NULL);
+  GPtrArray *all = good_file_calls(text);
+  if (!h->cfg.good_on) { g_ptr_array_set_size(all, 0); }
+  GString *o = g_string_new(NULL);
+  for (guint i = 0; i < all->len; i++) { g_string_append_printf(o, "%s\n", (char *)all->pdata[i]); }
+  for (char **c = h->cfg.good_calls; c && *c; c++) { g_string_append_printf(o, "%s\n", *c); }
+  g_ptr_array_unref(all);
+  g_free(text);
+  g_free(p);
+  return g_string_free(o, FALSE);
+}
+
+typedef struct { char *name, *path; } CFile;   /* path NULL: name's text made here */
+
+static GArray *cluster_files(Hd *h) {
+  GArray *a = g_array_new(FALSE, TRUE, sizeof(CFile));
+  CFile f = { g_strdup("master.scp"), g_build_filename(g_get_user_config_dir(), "ionospotter", "master.scp", NULL) };
+  g_array_append_val(a, f);
+  f = (CFile){ g_strdup("good-calls"), NULL };
+  g_array_append_val(a, f);
+  f = (CFile){ g_strdup("patt3ch.lst"), g_build_filename(g_get_user_state_dir(), "ionospotter", "patt3ch.lst", NULL) };
+  g_array_append_val(a, f);
+  GDir *d = h->own_dir ? g_dir_open(h->own_dir, 0, NULL) : NULL;
+  for (const char *n; d && (n = g_dir_read_name(d));) {
+    if (!skim_own_day_name_ok(n)) { continue; }
+    f = (CFile){ g_strconcat("own-calls/", n, NULL), g_build_filename(h->own_dir, n, NULL) };
+    g_array_append_val(a, f);
+  }
+  if (d) { g_dir_close(d); }
+  return a;
+}
+
+static void cfiles_free(GArray *a) {
+  for (guint i = 0; i < a->len; i++) {
+    g_free(g_array_index(a, CFile, i).name);
+    g_free(g_array_index(a, CFile, i).path);
+  }
+  g_array_unref(a);
+}
+
+/* one file to worker (NULL: every one); stamp: what it was ("mtime size",
+ * or the text's checksum) for the minute's look. FALSE: none, or nobody. */
+static gboolean cluster_file_send(Hd *h, const char *worker, const CFile *f, char **stamp) {
+  char *data = NULL;
+  gsize n = 0;
+  if (f->path) {
+    GStatBuf st;
+    if (g_stat(f->path, &st) != 0 || !g_file_get_contents(f->path, &data, &n, NULL)) { return FALSE; }
+    if (stamp) { *stamp = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)st.st_mtime, (gint64)st.st_size); }
+  } else {
+    data = good_union(h);
+    n = strlen(data);
+    if (stamp) { *stamp = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (const guchar *)data, n); }
+  }
+  const gboolean ok = skim_hd_hub_send_file(h->hub, worker, f->name, data, n);
+  g_free(data);
+  return ok;
+}
+
+/* a worker that takes files connected (its link's thread): all of them */
+static void cluster_joined(const char *worker, gpointer user) {
+  Hd *h = user;
+  GArray *a = cluster_files(h);
+  guint sent = 0;
+  for (guint i = 0; i < a->len; i++) { sent += cluster_file_send(h, worker, &g_array_index(a, CFile, i), NULL); }
+  cfiles_free(a);
+  g_message("hub: %u files to %s (MASTER.SCP, good calls, patt3ch.lst, the own dictionary's days)", sent, worker);
+}
+
+/* every minute (main loop): what changed, to every worker */
+static void cluster_files_tick(Hd *h) {
+  if (!h->hub) { return; }
+  const gboolean first = !h->cf_sent;           /* the hub's start: what there is, no link yet */
+  if (first) { h->cf_sent = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free); }
+  GArray *a = cluster_files(h);
+  for (guint i = 0; i < a->len; i++) {
+    const CFile *f = &g_array_index(a, CFile, i);
+    char *now = NULL;
+    if (f->path) {
+      GStatBuf st;
+      if (g_stat(f->path, &st) != 0) { continue; }
+      now = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)st.st_mtime, (gint64)st.st_size);
+    } else {
+      char *t = good_union(h);
+      now = g_compute_checksum_for_string(G_CHECKSUM_SHA256, t, -1);
+      g_free(t);
+    }
+    const char *was = g_hash_table_lookup(h->cf_sent, f->name);
+    if (first) {
+      g_hash_table_insert(h->cf_sent, g_strdup(f->name), now);
+      continue;
+    }
+    if (!was || strcmp(was, now) != 0) {         /* new (a day's file) or changed */
+      char *stamp = NULL;
+      if (cluster_file_send(h, NULL, f, &stamp)) { g_message("hub: %s changed — sent to the workers", f->name); }
+      g_hash_table_insert(h->cf_sent, g_strdup(f->name), stamp ? stamp : g_strdup(now));
+    }
+    g_free(now);
+  }
+  cfiles_free(a);
+}
+
+/* a worker: a file of its hub's, taken on the main loop */
+typedef struct { Hd *h; char *name; GBytes *data; } CFileIn;
+
+static void cfile_in_free(gpointer p) {
+  CFileIn *c = p;
+  g_free(c->name);
+  g_bytes_unref(c->data);
+  g_free(c);
+}
+
+static gboolean put_file(const char *path, const void *data, gsize n) {
+  char *dir = g_path_get_dirname(path);
+  g_mkdir_with_parents(dir, 0755);
+  g_free(dir);
+  GError *e = NULL;
+  if (!g_file_set_contents(path, data, (gssize)n, &e)) {
+    g_warning("hub's file: %s", e->message);
+    g_error_free(e);
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static gboolean cluster_file_apply(gpointer p) {
+  CFileIn *c = p;
+  Hd *h = c->h;
+  gsize n = 0;
+  const char *data = g_bytes_get_data(c->data, &n);
+  GError *e = NULL;
+  if (strcmp(c->name, "master.scp") == 0) {
+    char *path = g_build_filename(g_get_user_config_dir(), "ionospotter", "master.scp", NULL);
+    if (n >= 1000 && put_file(path, data, n)) {
+      if (!h->cf_scp && h->scp) { skim_scp_updater_stop(h->scp); }   /* the hub's is the cluster's */
+      if (skim_callsign_dict_load(path, &e)) {
+        g_message("MASTER.SCP: the hub's (%u calls loaded)%s", (guint)skim_callsign_dict_size(),
+                  h->cf_scp ? "" : " — its own updates off, the hub sends a new one");
+      } else {
+        g_warning("MASTER.SCP: the hub's not loaded: %s", e->message);
+        g_clear_error(&e);
+      }
+      h->cf_scp = TRUE;
+    }
+    g_free(path);
+  } else if (strcmp(c->name, "good-calls") == 0) {
+    char *text = g_strndup(data, n);
+    GPtrArray *all = good_file_calls(text);
+    h->good_list_n = all->len;
+    h->good_file_n = 0;
+    g_ptr_array_add(all, NULL);
+    const guint k = skim_callsign_dict_set_extra((const char *const *)all->pdata);
+    g_message("good calls: the hub's, %u (%u added to MASTER.SCP)", all->len - 1, k);
+    g_ptr_array_unref(all);
+    g_free(text);
+  } else if (strcmp(c->name, "patt3ch.lst") == 0) {
+    char *path = g_build_filename(g_get_user_state_dir(), "ionospotter", "patt3ch.lst", NULL);
+    if (skim_hd_patt3ch_looks_right(data, n) && put_file(path, data, n)) {
+      if (skim_gated_load_patterns(path, &e)) {
+        g_message("patt3ch.lst: the hub's, %u call patterns", skim_gated_patterns());
+      } else {
+        g_message("patt3ch.lst: %s", e->message);
+        g_clear_error(&e);
+      }
+    }
+    g_free(path);
+  } else if (g_str_has_prefix(c->name, "own-calls/") && skim_own_day_name_ok(c->name + 10) && h->own && h->own_dir) {
+    char *path = g_build_filename(h->own_dir, c->name + 10, NULL);
+    if (put_file(path, data, n)) { skim_own_load_file(h->own, path); }   /* added to its own */
+    g_free(path);
+  } else {
+    g_message("hub's file %s: not known here — left", c->name);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+/* the source's thread: on to the main loop */
+static void cluster_file_in(const char *name, const guint8 *data, gsize len, gpointer user) {
+  CFileIn *c = g_new0(CFileIn, 1);
+  c->h = user;
+  c->name = g_strdup(name);
+  c->data = g_bytes_new(data, len);
+  g_idle_add_full(G_PRIORITY_DEFAULT, cluster_file_apply, c, cfile_in_free);
 }
 
 static char *good_json(Hd *h) {
@@ -4117,6 +4524,7 @@ static char *web_goodcalls_post(GHashTable *form, guint *st, gpointer user) {
     return b;
   }
   good_apply(h);
+  cluster_files_tick(h);                         /* a hub: its workers take them at once */
   return good_json(h);
 }
 
@@ -4750,16 +5158,29 @@ static void wf_view(const char *visitor, gconstpointer conn, const char *band, d
 
 static char *web_log(GHashTable *q, SkimHdWebWho who, guint *st, const char **type,
                      gpointer user) {
-  (void)q; (void)who; (void)st; (void)type; (void)user;
-  return skim_log_ring_json();
+  (void)who; (void)st; (void)type;
+  Hd *h = user;
+  const char *wk = q ? g_hash_table_lookup(q, "worker") : NULL;
+  if (!wk || !*wk) { return skim_log_ring_json(); }
+  /* a worker's: what it sent up (LOG), its last SKIM_LOG_RING_LINES */
+  GString *o = g_string_new("[");
+  g_mutex_lock(&h->rlock);
+  GQueue *wq = h->wlog ? g_hash_table_lookup(h->wlog, wk) : NULL;
+  for (GList *l = wq ? wq->head : NULL; l; l = l->next) {
+    if (o->len > 1) { g_string_append_c(o, ','); }
+    g_string_append(o, l->data);
+  }
+  g_mutex_unlock(&h->rlock);
+  g_string_append_c(o, ']');
+  return g_string_free(o, FALSE);
 }
 
 /* ---- main ------------------------------------------------------------------------ */
 
 static void on_scp(const SkimScpOutcome *out, gpointer user) {
-  (void)user;
   g_message("MASTER.SCP: %s (%u calls loaded)", out->detail,
             (guint)skim_callsign_dict_size());
+  cluster_files_tick(user);                      /* a hub: a new one to its workers */
 }
 
 /* Who made the spot the feed is sending on this thread now: hub_spot and
@@ -4785,6 +5206,9 @@ static _Thread_local guint spot_alone;
  * pipeline's own spots carry theirs: skim_pipeline_spot_ctx) */
 static _Thread_local const SkimStation *spot_station;
 static _Thread_local const char *spot_engine, *spot_extractor;
+/* … a worker's spot (the hub's link thread): what its decoder knew, as the
+ * worker sent it (SPOTX) — in place of the pipeline's and the station's */
+static _Thread_local const SkimHdSpotCtx *spot_rctx;
 
 /* ---- the hub (headless/hub.h) --------------------------------------------------- */
 
@@ -4792,7 +5216,21 @@ static _Thread_local const char *spot_engine, *spot_extractor;
  * it and the offered ones it got — cut from this start's config. */
 static char *hub_assign(const char *worker, guint32 mask, gpointer user) {
   Hd *h = user;
-  return skim_hd_config_worker_fragment_mask(h->cfg_text, strlen(h->cfg_text), worker, mask);
+  /* the good calls go whole: [filter] good and the file this page took */
+  GPtrArray *good = NULL;
+  if (h->cfg.good_on) {
+    char *p = good_file(), *text = NULL;
+    g_file_get_contents(p, &text, NULL, NULL);
+    good = good_file_calls(text);
+    for (char **c = h->cfg.good_calls; c && *c; c++) { g_ptr_array_add(good, g_strdup(*c)); }
+    g_ptr_array_add(good, NULL);
+    g_free(text);
+    g_free(p);
+  }
+  char *f = skim_hd_config_worker_fragment_mask(h->cfg_text, strlen(h->cfg_text), worker, mask,
+                                                good ? (const char *const *)good->pdata : NULL);
+  if (good) { g_ptr_array_unref(good); }
+  return f;
 }
 
 /* A worker's spot (its link's thread): counted on its band, out on the feed. */
@@ -4818,6 +5256,89 @@ static void hub_spot(const char *worker, const char *call, const char *mode, dou
 
 #define SPOT_KEEP_S  (2 * 3600)
 #define SPOT_MAX     20000
+
+/* What the decoder knew of the spot being logged (analysis.db spot_ctx): a
+ * worker's as it sent it, else the pipeline's (its thread-local around the
+ * feed call) and the station's. FALSE: nothing known. */
+static gboolean spot_ctx_of(SkimHdSpotCtx *cx) {
+  if (spot_rctx) {
+    *cx = *spot_rctx;
+    return TRUE;
+  }
+  const SkimPipelineSpotCtx *pc = skim_pipeline_spot_ctx();
+  const SkimStation *st = pc ? pc->st : spot_station;
+  *cx = (SkimHdSpotCtx){ .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
+                         .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
+                         .call_reads = pc ? pc->call_reads : 0,
+                         .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
+                         .shadow2 = pc && pc->shadow2 ? (pc->shadow2_seen ? 1 : 0) : -1,
+                         .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
+                         .phase_meter_db = NAN };
+  const gboolean known = pc || spot_station;
+  if (known) {
+    g_strlcpy(cx->engine, pc ? pc->engine : spot_engine ? spot_engine : "", sizeof(cx->engine));
+    g_strlcpy(cx->extractor, pc ? pc->extractor : spot_extractor ? spot_extractor : "", sizeof(cx->extractor));
+  }
+  if (st) {
+    cx->score = st->score;
+    cx->hearings = st->hearings;
+    cx->reports = st->reports;
+    cx->cq = st->cq;
+    cx->addressed = st->addressed;
+    cx->snr2_db = st->snr2_db;
+    if (st->phased) {
+      cx->snr2_a_db = st->snr2_a_db;
+      cx->snr2_b_db = st->snr2_b_db;
+      cx->ab_deg = st->phase_deg;
+      cx->ab_meter_db = st->snr2_b_db - st->snr2_a_db;
+      cx->phase_meter_db = st->phase_meter_db;
+    }
+  }
+  return known;
+}
+
+static void jnum(GString *o, const char *k, double v, const char *fmt) {
+  char n[G_ASCII_DTOSTR_BUF_SIZE];
+  g_string_append_printf(o, ",\"%s\":%s", k, isfinite(v) ? g_ascii_formatd(n, sizeof n, fmt, v) : "null");
+}
+
+/* A worker's spot up its link (docs/HUB.md "The cluster"): "SPOTX {…}" —
+ * k cq (through its feed) or nocq (heard, not calling), the spot, and what
+ * its decoder knew (ctx 1: eng, ext, sc … as SkimHdSpotCtx). */
+static void worker_spot_up(Hd *h, const SkimHdSpot *s, const char *band, const SkimHdSpotCtx *cx) {
+  GString *o = g_string_new("SPOTX {\"k\":\"");
+  g_string_append(o, s->nocq ? "nocq" : "cq");
+  g_string_append(o, "\",\"call\":\"");
+  skim_json_append(o, s->call);
+  g_string_append(o, "\",\"mode\":\"");
+  skim_json_append(o, s->mode);
+  g_string_append(o, "\",\"band\":\"");
+  skim_json_append(o, band);
+  g_string_append(o, "\",\"msg\":\"");
+  skim_json_append(o, s->msg);
+  g_string_append_printf(o, "\",\"t\":%" G_GINT64_FORMAT ",\"de\":%s,\"alone\":%u", s->t,
+                         s->de ? "true" : "false", s->alone);
+  jnum(o, "hz", s->freq_hz, "%.1f");
+  jnum(o, "snr", s->snr_db, "%.1f");
+  jnum(o, "wpm", s->speed, "%.1f");
+  if (cx) {
+    g_string_append(o, ",\"ctx\":1,\"eng\":\"");
+    skim_json_append(o, cx->engine);
+    g_string_append(o, "\",\"ext\":\"");
+    skim_json_append(o, cx->extractor);
+    g_string_append_printf(o, "\",\"rd\":%u,\"sh\":%d,\"sh2\":%d,\"he\":%u,\"rp\":%u,\"cq\":%s,\"ad\":%s",
+                           cx->call_reads, cx->shadow, cx->shadow2, cx->hearings, cx->reports,
+                           cx->cq ? "true" : "false", cx->addressed ? "true" : "false");
+    jnum(o, "sc", cx->score, "%.4f");
+    jnum(o, "gp", cx->gate_p, "%.4f");
+    jnum(o, "s2", cx->snr2_db, "%.2f");
+    jnum(o, "cp", cx->call_p, "%.4f");
+    jnum(o, "pc", cx->call_pcal, "%.4f");
+  }
+  g_string_append(o, "}\n");
+  skim_iq_source_hub_send(h->src, o->str);
+  g_string_free(o, TRUE);
+}
 
 static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_hz,
                          double snr_db, double speed, const SkimRbnPhase *phase) {
@@ -4873,37 +5394,16 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
     skim_hd_archive_add(h->archive, s->t, call, mode, freq_hz, snr_db, speed, band,
                         s->nocq ? "(not CQ)" : s->src);
   }
+  const gboolean worker = h->cfg.source == SKIM_HD_SOURCE_HUB && h->src;
+  SkimHdSpotCtx cx;
+  const gboolean known = (h->spotdb || worker) && spot_ctx_of(&cx);
   if (h->spotdb) {                             /* [db]: every spot, whatever its route */
-    const SkimPipelineSpotCtx *pc = skim_pipeline_spot_ctx();
-    const SkimStation *st = pc ? pc->st : spot_station;
-    SkimHdSpotCtx cx = { .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
-                         .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
-                         .call_reads = pc ? pc->call_reads : 0,
-                         .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
-                         .shadow2 = pc && pc->shadow2 ? (pc->shadow2_seen ? 1 : 0) : -1,
-                         .snr2_a_db = NAN, .snr2_b_db = NAN, .ab_deg = NAN, .ab_meter_db = NAN,
-                         .phase_meter_db = NAN };
-    const gboolean known = pc || spot_station;
-    if (known) {
-      g_strlcpy(cx.engine, pc ? pc->engine : spot_engine ? spot_engine : "", sizeof(cx.engine));
-      g_strlcpy(cx.extractor, pc ? pc->extractor : spot_extractor ? spot_extractor : "", sizeof(cx.extractor));
-    }
-    if (st) {
-      cx.score = st->score;
-      cx.hearings = st->hearings;
-      cx.reports = st->reports;
-      cx.cq = st->cq;
-      cx.addressed = st->addressed;
-      cx.snr2_db = st->snr2_db;
-      if (st->phased) {
-        cx.snr2_a_db = st->snr2_a_db;
-        cx.snr2_b_db = st->snr2_b_db;
-        cx.ab_deg = st->phase_deg;
-        cx.ab_meter_db = st->snr2_b_db - st->snr2_a_db;
-        cx.phase_meter_db = st->phase_meter_db;
-      }
-    }
     skim_hd_spotdb_add(h->spotdb, s, band, known ? &cx : NULL);
+  }
+  /* a worker: its CW and RTTY spots up the link whole — the hub sends them
+   * on, keeps them and counts them (its digital modes go as their decodes) */
+  if (worker && (mb & (SKIM_HD_R_CW | SKIM_HD_R_RTTY)) && !spot_peer) {
+    worker_spot_up(h, s, band, known ? &cx : NULL);
   }
   if (h->dlog) {                               /* [datalog]: every spot, whatever its route */
     skim_hd_datalog_spot(h->dlog, g_get_real_time() / 1000, call, mode, freq_hz, snr_db, speed, band,
@@ -4967,12 +5467,233 @@ static void heard_cb(const SkimStation *st, gpointer user) {
   spot_nocq = FALSE;
 }
 
+/* A worker's spot whole (its link's thread; "SPOTX {…}", worker_spot_up):
+ * [filter], counted on its band, then as one of this hub's own — a CQ spot
+ * through the feed (the duplicates, the telnet line, the RBN port, the tap:
+ * the log, the archive, the database with the worker's context, the
+ * server), a station heard not calling to the log alone. */
+static void hub_spotx(Hd *h, const char *worker, const char *json) {
+  GHashTable *t = skim_json_flat(json, strlen(json));
+  if (!t) { return; }
+  const char *call = g_hash_table_lookup(t, "call"), *mode = g_hash_table_lookup(t, "mode");
+  const char *k = g_hash_table_lookup(t, "k");
+  const double hz = skim_json_num(t, "hz"), snr = skim_json_num(t, "snr"), wpm = skim_json_num(t, "wpm");
+  if (!call || !*call || !mode || !k || !isfinite(hz) || strlen(call) >= 16 ||
+      !skim_hd_config_call_pass(&h->cfg, call)) {   /* [filter] */
+    g_hash_table_unref(t);
+    return;
+  }
+  SkimHdSpotCtx cx = { .score = skim_json_num(t, "sc"), .gate_p = skim_json_num(t, "gp"),
+                       .snr2_db = skim_json_num(t, "s2"), .snr2_a_db = NAN, .snr2_b_db = NAN,
+                       .ab_deg = NAN, .ab_meter_db = NAN, .phase_meter_db = NAN,
+                       .call_p = skim_json_num(t, "cp"), .call_pcal = skim_json_num(t, "pc"),
+                       .shadow = -1, .shadow2 = -1 };
+  const gboolean has_ctx = skim_json_bool(t, "ctx") || g_strcmp0(g_hash_table_lookup(t, "ctx"), "1") == 0;
+  if (has_ctx) {
+    g_strlcpy(cx.engine, g_hash_table_lookup(t, "eng") ? g_hash_table_lookup(t, "eng") : "", sizeof cx.engine);
+    g_strlcpy(cx.extractor, g_hash_table_lookup(t, "ext") ? g_hash_table_lookup(t, "ext") : "", sizeof cx.extractor);
+    const double rd = skim_json_num(t, "rd"), sh = skim_json_num(t, "sh"), sh2 = skim_json_num(t, "sh2"),
+                 he = skim_json_num(t, "he"), rp = skim_json_num(t, "rp");
+    cx.call_reads = isfinite(rd) && rd > 0 ? (guint)rd : 0;
+    cx.shadow = isfinite(sh) ? (int)sh : -1;
+    cx.shadow2 = isfinite(sh2) ? (int)sh2 : -1;
+    cx.hearings = isfinite(he) && he > 0 ? (guint)he : 0;
+    cx.reports = isfinite(rp) && rp > 0 ? (guint)rp : 0;
+    cx.cq = skim_json_bool(t, "cq");
+    cx.addressed = skim_json_bool(t, "ad");
+  }
+  const gboolean nocq = strcmp(k, "nocq") == 0;
+  if (!nocq) {                                   /* counted on its band */
+    const guint m = g_strcmp0(mode, "RTTY") == 0 ? M_RTTY : M_CW;
+    for (guint i = 0; i < h->nb; i++) {
+      if (h->band[i].worker && fabs(hz - h->band[i].centre_hz) <= h->cfg.band[i].rate / 2.0) {
+        g_atomic_int_inc(&h->band[i].remote_spots[m]);
+        break;
+      }
+    }
+  }
+  spot_origin = worker;
+  spot_rctx = has_ctx ? &cx : NULL;
+  if (nocq) {
+    spot_nocq = TRUE;
+    spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, NULL);
+    spot_nocq = FALSE;
+  } else {
+    SkimRbnFeed *f = h->feed ? h->feed : h->rbn;  /* its modes decide the line ([feed] telnet) */
+    if (f) {
+      skim_rbn_feed_spot_external(f, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0);
+    } else {
+      spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, NULL);
+    }
+  }
+  spot_rctx = NULL;
+  spot_origin = NULL;
+  g_hash_table_unref(t);
+}
+
+/* Every line of a worker the hub does not read itself (its link's thread):
+ * its spots whole, its digital modes' cycles into this hub's modules — as
+ * if decoded here (the palettes, the statistics, the spots, the uploads). */
+static void wlog_free(gpointer q) { g_queue_free_full(q, g_free); }
+
+static void hub_line(const char *worker, const char *line, gpointer user) {
+  Hd *h = user;
+  if (g_str_has_prefix(line, "SPOTX ")) {
+    hub_spotx(h, worker, line + 6);
+  } else if (g_str_has_prefix(line, "FT8X ")) {
+    spot_origin = worker;
+    skim_hd_ft8_inject_line(h->ft8, line + 5);
+    spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "WSPRX ")) {
+    spot_origin = worker;
+    skim_hd_wspr_inject_line(h->wspr, line + 6);
+    spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "JS8X ")) {
+    spot_origin = worker;
+    skim_hd_js8_inject_line(h->js8, line + 5);
+    spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "JTTYX ")) {
+    spot_origin = worker;
+    skim_hd_jtty_inject_line(h->jtty, line + 6);
+    spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "OHFX ")) {
+    spot_origin = worker;
+    skim_hd_ohf_inject_line(h->ohf, line + 5);
+    spot_origin = NULL;
+  } else if (g_str_has_prefix(line, "MIN ") || g_str_has_prefix(line, "MING ")) {
+    hub_min(h, worker, line);
+  } else if (g_str_has_prefix(line, "EVT ")) {   /* [db] analysis: an event of the worker's */
+    char **f = g_strsplit(line + 4, " ", 3);
+    if (h->spotdb && g_strv_length(f) == 3) {
+      char *j = g_strdup_printf("\"worker\":\"%s\"%s%s", worker, *f[2] ? "," : "", f[2]);
+      skim_hd_spotdb_event(h->spotdb, strcmp(f[0], "-") ? f[0] : NULL, f[1], j);
+      g_free(j);
+    }
+    g_strfreev(f);
+  } else if (g_str_has_prefix(line, "CAND ")) {  /* [db] candidates */
+    char **f = g_strsplit(line + 5, " ", 7);
+    if (h->spotdb && h->cfg.db_candidates && g_strv_length(f) >= 6) {
+      skim_hd_spotdb_candidate(h->spotdb, f[5], strcmp(f[1], "-") ? f[1] : "", f[0], g_ascii_strtod(f[2], NULL),
+                               f[6] ? f[6] : "", g_ascii_strtod(f[3], NULL), g_ascii_strtod(f[4], NULL));
+    }
+    g_strfreev(f);
+  } else if (g_str_has_prefix(line, "XSPOT ")) { /* the extractors' comparison */
+    char **f = g_strsplit(line + 6, " ", 7);
+    if (h->extcmp && g_strv_length(f) == 7) {
+      skim_hd_extcmp_spot(h->extcmp, atoi(f[0]), f[1], f[2], f[3], f[6], g_ascii_strtod(f[4], NULL),
+                          g_ascii_strtoll(f[5], NULL, 10));
+    }
+    g_strfreev(f);
+  } else if (g_str_has_prefix(line, "LOG ")) {   /* its log: the Log tab's (/api/log?worker=) */
+    const char *j = line + 4;
+    if (*j != '{') { return; }
+    g_mutex_lock(&h->rlock);
+    if (!h->wlog) { h->wlog = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, wlog_free); }
+    GQueue *q = g_hash_table_lookup(h->wlog, worker);
+    if (!q) {
+      q = g_queue_new();
+      g_hash_table_insert(h->wlog, g_strdup(worker), q);
+    }
+    g_queue_push_tail(q, g_strdup(j));
+    while (q->length > SKIM_LOG_RING_LINES) { g_free(g_queue_pop_head(q)); }
+    g_mutex_unlock(&h->rlock);
+    /* its warnings in this log too, under its name: one place to look */
+    if (strstr(j, "\"level\":\"warn\"") || strstr(j, "\"level\":\"crit\"") || strstr(j, "\"level\":\"error\"")) {
+      GHashTable *t = skim_json_flat(j, strlen(j));
+      const char *text = t ? g_hash_table_lookup(t, "text") : NULL;
+      if (text) { g_warning("worker %s: %s", worker, text); }
+      if (t) { g_hash_table_unref(t); }
+    }
+  } else if (g_str_has_prefix(line, "DLF ")) {   /* [datalog]: the worker's session (dlship.h) */
+    if (!h->dlog || !h->cfg.datalog_dir) { return; }
+    GError *e = NULL;
+    const gboolean ok = skim_hd_dlship_take(h->cfg.datalog_dir, worker, line + 4, &e);
+    g_mutex_lock(&h->rlock);
+    if (!h->dl_in) { h->dl_in = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free); }
+    guint64 *n = g_hash_table_lookup(h->dl_in, worker);
+    if (!n) {
+      n = g_new0(guint64, 2);
+      g_hash_table_insert(h->dl_in, g_strdup(worker), n);
+    }
+    const gsize b64 = strlen(line + 4);
+    if (ok) { n[0] += b64 / 4 * 3; } else { n[1]++; }
+    const guint64 bad = n[1];
+    g_mutex_unlock(&h->rlock);
+    if (!ok && (bad & (bad - 1)) == 0) {       /* the 1st, 2nd, 4th, 8th … */
+      g_warning("datalog: %s's line refused (%" G_GUINT64_FORMAT " so far): %s", worker, bad, e->message);
+    }
+    g_clear_error(&e);
+  } else if (g_str_has_prefix(line, "XROLES ")) {
+    char **f = g_strsplit(line + 7, " ", 4);
+    if (h->extcmp && g_strv_length(f) == 4) {
+      const char *const roles[3] = { strcmp(f[1], "-") ? f[1] : NULL, strcmp(f[2], "-") ? f[2] : NULL,
+                                     strcmp(f[3], "-") ? f[3] : NULL };
+      skim_hd_extcmp_set_roles(h->extcmp, f[0], roles);
+    }
+    g_strfreev(f);
+  }
+}
+
+/* A worker: each line of its OHF helpers, up the link (a reader thread) —
+ * the files it puts together are kept on the hub. */
+static void ohf_tap(const SkimHdOhfTap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_ohf_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
+}
+
+/* A worker: each line of its JTTY helpers, up the link (a reader thread). */
+static void jtty_tap(const SkimHdJttyTap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_jtty_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
+}
+
+/* A worker: each JS8 period a dial decoded, up the link (a decoder thread). */
+static void js8_tap(const SkimHdJs8Tap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_js8_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
+}
+
+/* A worker: each WSPR cycle a dial decoded, up the link (the decoder thread). */
+static void wspr_tap(const SkimHdWsprTap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_wspr_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
+}
+
+/* A worker: each FT8/FT4 cycle a dial decoded, up the link (a decoder thread). */
+static void ft8_tap(const SkimHdFt8Tap *t, gpointer user) {
+  Hd *h = user;
+  char *l = skim_hd_ft8_tap_line(t);
+  if (h->src) { skim_iq_source_hub_send(h->src, l); }
+  g_free(l);
+}
+
 /* A candidate the pipeline did not spot (engine thread): [db] candidates. */
 static void reject_cb(const char *call, const char *mode, double freq_hz, const char *why, double a, double b,
                       gpointer user) {
   Dec *d = user;
   Hd *h = d->hd;
-  if (h) { skim_hd_spotdb_candidate(h->spotdb, call, mode, d->band, freq_hz, why, a, b); }
+  if (h && h->spotdb) {
+    skim_hd_spotdb_candidate(h->spotdb, call, mode, d->band, freq_hz, why, a, b);
+  } else if (h && worker_up(h)) {                /* a worker: into its hub's (CAND) */
+    char n[3][G_ASCII_DTOSTR_BUF_SIZE];
+    char *l = g_strdup_printf("CAND %s %s %s %s %s %s %s\n", d->band, mode && *mode ? mode : "-",
+                              g_ascii_formatd(n[0], sizeof n[0], "%.1f", freq_hz),
+                              g_ascii_formatd(n[1], sizeof n[1], "%.6g", a), g_ascii_formatd(n[2], sizeof n[2], "%.6g", b),
+                              call, why ? why : "");
+    for (char *c = l; c[1]; c++) {
+      if (*c == '\n' || *c == '\r') { *c = ' '; }
+    }
+    skim_iq_source_hub_send(h->src, l);
+    g_free(l);
+  }
 }
 
 /* The shadow extractor's spot (engine thread): never sent — analysis.db's
@@ -4981,7 +5702,7 @@ static void reject_cb(const char *call, const char *mode, double freq_hz, const 
 static void shadow_cb(const SkimPipelineShadowSpot *s, gpointer user) {
   Dec *d = user;
   Hd *h = d->hd;
-  if (!h || !h->spotdb) { return; }
+  if (!h || (!h->spotdb && !worker_up(h))) { return; }
   char f[G_ASCII_DTOSTR_BUF_SIZE], snr[G_ASCII_DTOSTR_BUF_SIZE], pp[G_ASCII_DTOSTR_BUF_SIZE],
        pc[G_ASCII_DTOSTR_BUF_SIZE];
   /* "mode": CW or RTTY — a band's two pipelines each have their shadow */
@@ -4993,7 +5714,7 @@ static void shadow_cb(const SkimPipelineShadowSpot *s, gpointer user) {
                                isfinite(s->wpm) ? s->wpm : 0.0,
                                isfinite(s->p) ? g_ascii_formatd(pp, sizeof pp, "%.4f", s->p) : "null",
                                isfinite(s->pcal) ? g_ascii_formatd(pc, sizeof pc, "%.4f", s->pcal) : "null", s->reads);
-  skim_hd_spotdb_event(h->spotdb, d->band, "shadow", json);
+  db_ev(h, d->band, "shadow", json);
   g_free(json);
 }
 
@@ -5533,8 +6254,8 @@ static void ft8_spot(const char *call, const char *mode, double freq_hz, int snr
   spot_alone = 0;
 }
 
-/* Every spot the feed sends (the spotting thread): into the log, and a
- * worker's up the link to its hub. */
+/* Every spot the feed sends (the spotting thread): into the log (a
+ * worker's goes up the link to its hub from there). */
 static void feed_tap(const char *call, const char *mode, double freq_hz, double snr_db,
                      double speed, const SkimRbnPhase *phase, gpointer user) {
   Hd *h = user;
@@ -5552,12 +6273,6 @@ static void feed_tap(const char *call, const char *mode, double freq_hz, double 
       }
     }
   }
-  if (h->cfg.source != SKIM_HD_SOURCE_HUB || !h->src) { return; }
-  char f[G_ASCII_DTOSTR_BUF_SIZE];
-  g_ascii_formatd(f, sizeof(f), "%.1f", freq_hz);
-  char *line = g_strdup_printf("SPOT %s %s %s %.0f %.0f\n", call, mode, f, snr_db, speed);
-  skim_iq_source_hub_send(h->src, line);
-  g_free(line);
 }
 
 /* Every 10 s a worker tells its hub how its bands do (STAT) and its whole
@@ -5572,11 +6287,26 @@ static void worker_report(Hd *h) {
       band_stat(d, &bs);
       g_string_append_printf(o, "STAT %s %s %u %u %u %" G_GUINT64_FORMAT "\n", h->band[i].name,
                              MODE_KEY[k], bs.channels, bs.active, bs.stations, bs.spots);
+      if (skim_pipeline_shadow_name(d->p, 0) || skim_pipeline_shadow_name(d->p, 1)) {
+        const char *x0 = skim_pipeline_extractor_name(d->p), *x1 = skim_pipeline_shadow_name(d->p, 0),
+                   *x2 = skim_pipeline_shadow_name(d->p, 1);
+        g_string_append_printf(o, "XROLES %s %s %s %s\n", k == M_CW ? "CW" : "RTTY", x0 ? x0 : "-", x1 ? x1 : "-",
+                               x2 ? x2 : "-");
+      }
     }
   }
   g_mutex_lock(&h->snap_lock);
   if (h->snap_json) { g_string_append_printf(o, "STATUS %s\n", h->snap_json); }
   g_mutex_unlock(&h->snap_lock);
+  char *log = skim_log_ring_since(&h->log_seq);  /* its log, at the hub (LOG) */
+  if (log) {
+    for (char *l = log, *nl; *l; l = nl + 1) {
+      nl = strchr(l, '\n');
+      g_string_append(o, "LOG ");
+      g_string_append_len(o, l, nl - l + 1);
+    }
+    g_free(log);
+  }
   skim_iq_source_hub_send(h->src, o->str);
   g_string_free(o, TRUE);
 }
@@ -5620,6 +6350,12 @@ static void xspot_cb(int slot, const char *extractor, const char *mode, const ch
   if (h && h->extcmp) {
     skim_hd_extcmp_spot(h->extcmp, slot, extractor, mode, band, call, freq_hz,
                         g_get_real_time() / G_USEC_PER_SEC);
+  } else if (h && worker_up(h)) {                /* a worker: its hub judges them (XSPOT) */
+    char n[G_ASCII_DTOSTR_BUF_SIZE];
+    char *l = g_strdup_printf("XSPOT %d %s %s %s %s %" G_GINT64_FORMAT " %s\n", slot, extractor, mode, band,
+                              g_ascii_formatd(n, sizeof n, "%.1f", freq_hz), g_get_real_time() / G_USEC_PER_SEC, call);
+    skim_iq_source_hub_send(h->src, l);
+    g_free(l);
   }
 }
 
@@ -5732,8 +6468,10 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
   skim_pipeline_set_state_cb(d->p, state_cb, d);
   d->hd = h;
   if (k == M_CW) { skim_pipeline_set_heard_cb(d->p, heard_cb, d); }   /* the page's not-CQ stations */
-  if (h->spotdb && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }   /* [db] candidates */
-  if (h->spotdb) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] (rtty_)extractor_shadow */
+  /* [db] candidates and the shadows' events — a worker's into its hub's [db] */
+  const gboolean worker = c->source == SKIM_HD_SOURCE_HUB;
+  if ((h->spotdb || worker) && h->cfg.db_candidates) { skim_pipeline_set_reject_cb(d->p, reject_cb, d); }
+  if (h->spotdb || worker) { skim_pipeline_set_shadow_cb(d->p, shadow_cb, d); }   /* [decode] (rtty_)extractor_shadow */
   {                                              /* the Gated Rule: the RBN's call patterns */
     const char *xn[3] = { skim_pipeline_extractor_name(d->p), skim_pipeline_shadow_name(d->p, 0),
                           skim_pipeline_shadow_name(d->p, 1) };
@@ -5746,11 +6484,12 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
       }
     }
   }
-  if (h->extcmp && (skim_pipeline_shadow_name(d->p, 0) || skim_pipeline_shadow_name(d->p, 1))) {
-    /* every extractor's spots, judged against the RBN (extcmp.h) */
+  if ((h->extcmp || worker) && (skim_pipeline_shadow_name(d->p, 0) || skim_pipeline_shadow_name(d->p, 1))) {
+    /* every extractor's spots, judged against the RBN (extcmp.h) — a
+     * worker's by its hub (XSPOT; the roles in worker_report's XROLES) */
     const char *const roles[3] = { skim_pipeline_extractor_name(d->p), skim_pipeline_shadow_name(d->p, 0),
                                    skim_pipeline_shadow_name(d->p, 1) };
-    skim_hd_extcmp_set_roles(h->extcmp, rtty ? "RTTY" : "CW", roles);
+    if (h->extcmp) { skim_hd_extcmp_set_roles(h->extcmp, rtty ? "RTTY" : "CW", roles); }
     skim_pipeline_set_xspot_cb(d->p, xspot_cb, d);
   }
   return skim_pipeline_start(d->p, error);
@@ -6005,6 +6744,7 @@ int main(int argc, char **argv) {
   skim_handoff_init();                        /* the telnet sockets of before an exec */
   skim_log_ring_install();
   Hd *h = g_new0(Hd, 1);
+  g_mutex_init(&h->rlock);
   h->console_s = -1;
   h->http_port = -1;
   char *cfg = NULL;
@@ -6380,7 +7120,9 @@ int main(int argc, char **argv) {
   {
     const char *e1 = g_getenv("SKIM_EXTRACT_SHADOW"), *e2 = g_getenv("SKIM_EXTRACT_SHADOW2"),
                *e3 = g_getenv("SKIM_EXTRACT_RTTY_SHADOW");
-    if (c->ev_shadow || c->ev_shadow2 || c->rtty_ev_shadow || (e1 && *e1) || (e2 && *e2) || (e3 && *e3)) {
+    /* a worker's extractors are judged by its hub: one RBN login, one table */
+    if (c->source != SKIM_HD_SOURCE_HUB &&
+        (c->ev_shadow || c->ev_shadow2 || c->rtty_ev_shadow || (e1 && *e1) || (e2 && *e2) || (e3 && *e3))) {
       char *xdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
       h->extcmp = skim_hd_extcmp_new(xdir, c->feed_call, NULL);
       g_free(xdir);
@@ -6458,6 +7200,10 @@ int main(int argc, char **argv) {
                                     SKIMMER_VERSION, SKIMMER_BUILD, jp, jt, bj->str);
       skim_hd_datalog_meta(h->dlog, "start", start);
       g_free(start);
+      if (c->source == SKIM_HD_SOURCE_HUB) {     /* a worker: the session up to its hub, as written */
+        h->dlship = skim_hd_dlship_new(skim_hd_datalog_dir(h->dlog), dlship_send, h, TRUE);
+        g_message("datalog: the session goes to the hub as written (a copy stays here)");
+      }
       g_string_free(bj, TRUE);
       g_free(jt);
       g_free(jp);
@@ -6872,6 +7618,10 @@ int main(int argc, char **argv) {
     ohf_on[i] = c->band[i].ohf;
     ft8_modes[i] = (guint8)((c->band[i].ft8 ? 1u : 0) | (c->band[i].ft4 ? 2u : 0));
   }
+  /* the cluster (docs/HUB.md): a band a worker decodes — its digital modes
+   * too; their decoders' output comes up the link into these modules */
+  gboolean remote[SKIM_HD_MAX_BANDS] = { FALSE };
+  for (guint i = 0; i < h->nb; i++) { remote[i] = h->band[i].worker != NULL; }
   if (c->wspr) {                               /* [wspr]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
@@ -6892,6 +7642,8 @@ int main(int argc, char **argv) {
       .flags = (c->wspr_deep ? SKIM_WSPR_DEEP : 0) | (c->wspr_subtract ? 0 : SKIM_WSPR_NO_SUBTRACT),
       .spot = wspr_spot,
       .spot_user = h,
+      .band_remote = remote,
+      .tap = c->source == SKIM_HD_SOURCE_HUB ? wspr_tap : NULL,
     };
     h->wspr_fold = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     h->wspr = skim_hd_wspr_new(&wc, h->nb, names, centres, rates);
@@ -6966,9 +7718,7 @@ int main(int argc, char **argv) {
     g_free(ddir);
   }
 
-  if (c->ft8 && c->source == SKIM_HD_SOURCE_HUB) {   /* [ft8]: before the web page reads it */
-    g_message("ft8: off on a worker — its hub decodes FT8/FT4 from the same IQ");
-  } else if (c->ft8) {
+  if (c->ft8) {                                      /* [ft8]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -6986,6 +7736,7 @@ int main(int argc, char **argv) {
       .lo_hz = c->ft8_lo_hz, .hi_hz = c->ft8_hi_hz, .threads = c->ft8_threads,
       .band_modes = ft8_modes,
       .dir = fdir, .spot = ft8_spot, .band_div = div, .cycle = ft8_cycle, .user = h,
+      .band_remote = remote, .tap = c->source == SKIM_HD_SOURCE_HUB ? ft8_tap : NULL,
     };
     h->ft8 = skim_hd_ft8_new(&fc, h->nb, names, centres, rates);
     g_free(fdir);
@@ -7016,9 +7767,7 @@ int main(int argc, char **argv) {
     g_free(dials);
   }
 
-  if (c->js8 && c->source == SKIM_HD_SOURCE_HUB) {   /* [js8]: before the web page reads it */
-    g_message("js8: off on a worker — its hub decodes JS8 from the same IQ");
-  } else if (c->js8) {
+  if (c->js8) {                                      /* [js8]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -7036,6 +7785,7 @@ int main(int argc, char **argv) {
       .threads = c->js8_threads, .serve = c->js8_serve, .clean_quality = c->js8_clean,
       .band_on = js8_on, .dir = jdir, .band_merged = jmerged, .spot = js8_spot,
       .cycle = js8_cycle, .user = h,
+      .band_remote = remote, .tap = c->source == SKIM_HD_SOURCE_HUB ? js8_tap : NULL,
     };
     h->js8 = skim_hd_js8_new(&jc, h->nb, names, centres, rates);
     g_free(jdir);
@@ -7071,9 +7821,7 @@ int main(int argc, char **argv) {
     g_free(dials);
   }
 
-  if (c->jtty && c->source == SKIM_HD_SOURCE_HUB) {
-    g_message("jtty: off on a worker — its hub decodes JTTY from the same IQ");
-  } else if (c->jtty) {                        /* a band's jtty: before the web page reads it */
+  if (c->jtty) {                               /* a band's jtty: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -7082,7 +7830,9 @@ int main(int argc, char **argv) {
     char *tdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     gboolean tmerged[SKIM_HD_MAX_BANDS] = { FALSE };   /* [phase] merged_jtty */
     for (guint i = 0; i < h->nb; i++) { tmerged[i] = c->band[i].phased && c->phase_merged_jtty; }
-    const SkimHdJttyConfig tc = { .band_on = jtty_on, .dir = tdir, .band_merged = tmerged, .spot = jtty_spot, .user = h };
+    const SkimHdJttyConfig tc = { .band_on = jtty_on, .dir = tdir, .band_merged = tmerged, .spot = jtty_spot, .user = h,
+                                  .band_remote = remote,
+                                  .tap = c->source == SKIM_HD_SOURCE_HUB ? jtty_tap : NULL };
     h->jtty = skim_hd_jtty_new(&tc, h->nb, names, centres, rates);
     g_free(tdir);
     guint ntm = 0;
@@ -7103,9 +7853,7 @@ int main(int argc, char **argv) {
                      : "WSJT-X's receiver on each JTTY frequency the bands hold (1200-1800 Hz above the dial)");
     g_free(tj);
   }
-  if (c->ohf && c->source == SKIM_HD_SOURCE_HUB) {
-    g_message("ohf: off on a worker — its hub decodes OHF from the same IQ");
-  } else if (c->ohf) {                         /* a band's ohf: before the web page reads it */
+  if (c->ohf) {                                /* a band's ohf: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
@@ -7117,7 +7865,9 @@ int main(int argc, char **argv) {
     for (guint i = 0; i < h->nb; i++) { omerged[i] = c->band[i].phased && c->phase_merged_ohf; }
     const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow,
                                  .save_dir = odir, .keep_days = c->ohf_keep_days, .max_mb = c->ohf_max_mb,
-                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .user = h };
+                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .user = h,
+                                 .band_remote = remote,
+                                 .tap = c->source == SKIM_HD_SOURCE_HUB ? ohf_tap : NULL };
     h->ohf = skim_hd_ohf_new(&oc, h->nb, names, centres, rates);
     guint nom = 0;
     for (guint i = 0; i < h->nb; i++) {
@@ -7305,6 +8055,16 @@ int main(int argc, char **argv) {
     }
     h->hub = skim_hd_hub_new((guint16)c->hub_port, (const char *const *)c->hub_allow, hb, h->nb,
                              hub_assign, hub_spot, h, &err);
+    if (h->hub) {                                /* its workers' machines in its history */
+      char *wd = g_build_filename(g_get_user_state_dir(), "ionospotter", "workers", NULL);
+      h->whist = skim_hd_whist_new(wd);
+      g_free(wd);
+    }
+    if (h->hub) {
+      skim_hd_hub_set_line_cb(h->hub, hub_line, h);
+      skim_hd_hub_set_joined_cb(h->hub, cluster_joined, h);   /* the cluster's files */
+      cluster_files_tick(h);                     /* … as they are now */
+    }
     if (!h->hub) {
       g_warning("hub: port %d: %s — no workers", c->hub_port, err->message);
       g_clear_error(&err);
@@ -7314,6 +8074,7 @@ int main(int argc, char **argv) {
     }
   }
   for (guint i = 0; i < h->nb; i++) {
+    h->hub_workers |= h->band[i].worker != NULL;
     if (h->band[i].worker && strcmp(h->band[i].worker, SKIM_HD_HUB_AUTO) == 0) {
       g_message("decode: %s offered to a helper on the LAN%s", h->band[i].name,
                 h->hub ? " — not decoded here" : " — but there is no hub server: not decoded at all");
@@ -7334,6 +8095,7 @@ int main(int argc, char **argv) {
   g_unix_signal_add(SIGTERM, on_signal, h);
   if (c->source == SKIM_HD_SOURCE_HUB) {
     h->src = skim_iq_source_hub_new(c, hub_link, hub_frag);   /* takes the link */
+    skim_iq_source_hub_set_file_cb(h->src, cluster_file_in, h);   /* the hub's files */
     h->src->cfg = c;
     h->src->iq_cb = rx_iq_cb;
     h->src->iq_user = h;
@@ -7377,6 +8139,7 @@ int main(int argc, char **argv) {
   g_cancellable_cancel(h->dcw_cancel);         /* a fetch in flight stops      */
   if (h->dcw_thread) { g_thread_join(h->dcw_thread); }
   if (h->v4b_thread) { g_thread_join(h->v4b_thread); }
+  g_clear_pointer(&h->dlship, skim_hd_dlship_free);   /* it sends through src  */
   g_clear_pointer(&h->src, skim_iq_source_free);
   digi_stop(h);                                       /* the front ends' last blocks */
   g_clear_pointer(&h->wspr, skim_hd_wspr_free);      /* nothing pushes into it */
@@ -7395,6 +8158,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->vis, skim_hd_visitors_free);   /* the open visits logged */
   g_clear_pointer(&h->mgr, skim_hd_manager_free);
   g_clear_pointer(&h->hub, skim_hd_hub_free);     /* nothing pushes any more   */
+  g_clear_pointer(&h->whist, skim_hd_whist_free);   /* saves                     */
   for (guint i = 0; i < h->nb; i++) {
     for (guint k = 0; k < M_N; k++) { skim_pipeline_free(h->band[i].dec[k].p); }
     g_clear_pointer(&h->band[i].pairs, skim_rtty_pairs_unref);
@@ -7420,6 +8184,9 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->dbq_mgr, skim_hd_dbq_free);
   g_clear_pointer(&h->spotdb, skim_hd_spotdb_free);     /* writes what waits   */
   g_clear_pointer(&h->dlog, skim_hd_datalog_free);
+  g_clear_pointer(&h->dl_in, g_hash_table_unref);
+  g_clear_pointer(&h->wlog, g_hash_table_unref);
+  g_clear_pointer(&h->cf_sent, g_hash_table_unref);
   g_clear_pointer(&h->archive_err, g_free);
   g_clear_pointer(&h->temp_paths, g_ptr_array_unref);
   g_clear_pointer(&h->peers, skim_hd_peers_free);  /* they spot into the feed */

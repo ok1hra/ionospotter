@@ -317,6 +317,95 @@ static void whole(const char *dir) {
   g_free(url);
 }
 
+/* ---- the cluster: a worker decodes, its hub keeps and uploads ----------------------- */
+
+static GMutex tap_lock;
+static void tap_seen(const SkimHdWsprTap *t, gpointer user) {
+  g_mutex_lock(&tap_lock);
+  g_ptr_array_add(user, skim_hd_wspr_tap_line(t));
+  g_mutex_unlock(&tap_lock);
+}
+
+static void cluster(const char *dir) {
+  Fake f = { g_ptr_array_new_with_free_func(g_free), 200 };
+  SoupServer *srv = soup_server_new(NULL, NULL);
+  soup_server_add_handler(srv, "/post", fake_cb, &f, NULL);
+  GError *e = NULL;
+  g_assert(soup_server_listen_local(srv, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &e));
+  GSList *uris = soup_server_get_uris(srv);
+  char *base = g_uri_to_string(uris->data);
+  g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
+  char *url = g_strconcat(base, "post/", NULL);
+  g_free(base);
+
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  char *wdir = g_build_filename(dir, "worker", NULL), *hdir = g_build_filename(dir, "hub", NULL);
+  GPtrArray *tapped = g_ptr_array_new_with_free_func(g_free), *heard = g_ptr_array_new_with_free_func(g_free);
+  /* the worker: no call, no upload (config.c turns its uploads off) */
+  SkimHdWspr *w = skim_hd_wspr_new(&(SkimHdWsprConfig){ .dir = wdir, .decoder = decoder, .tap = tap_seen,
+                                                         .spot_user = tapped },
+                                   1, names, centres, (const double[]){ 48000 });
+  SkimHdWspr *hub = skim_hd_wspr_new(&(SkimHdWsprConfig){ .call = "OK1XYZ", .locator = "JO60AA", .upload = TRUE,
+                                                           .upload_url = url, .dir = hdir, .decoder = decoder,
+                                                           .spot = spot_seen, .spot_user = heard,
+                                                           .band_remote = (const gboolean[]){ TRUE } },
+                                     1, names, centres, (const double[]){ 48000 });
+  check("cluster: the hub keeps the worker's dial (band used)", skim_hd_wspr_band_used(hub, 0));
+  const gint64 cycle = (g_get_real_time() / G_USEC_PER_SEC / 120 - 2) * 120;
+  Sig sig[1] = { { "OK1HRA JO70 37", 20, -18, { 0 }, 0 } };
+  encode(&sig[0]);
+  WFeed wf = { w }, hf = { hub };
+  air(48000, cycle, sig, 1, w_feed, &wf);
+  air(48000, cycle, sig, 1, w_feed, &hf);         /* a remote dial: nothing taken */
+  const gint64 until = g_get_monotonic_time() + 60 * G_USEC_PER_SEC;
+  guint n = 0;
+  while (g_get_monotonic_time() < until) {
+    g_mutex_lock(&tap_lock);
+    n = tapped->len;
+    g_mutex_unlock(&tap_lock);
+    if (n) { break; }
+    g_usleep(20000);
+  }
+  g_mutex_lock(&tap_lock);
+  const char *line = n ? tapped->pdata[0] : "";
+  g_print("  tapped: %s", line);
+  check("cluster: the worker's cycle up its link — one line, the call in it",
+        n == 1 && g_str_has_prefix(line, "WSPRX 14095600.0 ") && strstr(line, " OK1HRA JO70 37 0\n"));
+  const gboolean took = n && skim_hd_wspr_inject_line(hub, line + 6);
+  g_mutex_unlock(&tap_lock);
+  check("cluster: the hub takes it", took);
+  char *st = NULL;
+  const gint64 up = g_get_monotonic_time() + 30 * G_USEC_PER_SEC;
+  while (g_get_monotonic_time() < up) {
+    g_main_context_iteration(NULL, FALSE);
+    g_free(st);
+    st = skim_hd_wspr_status_json(hub);
+    if (strstr(st, "\"uploaded\":1,")) { break; }
+    g_usleep(20000);
+  }
+  g_print("  hub: %s\n", st);
+  check("cluster: the hub's page callback, its list, its upload under its own call",
+        heard->len == 1 && g_str_has_prefix(heard->pdata[0], "OK1HRA 20m 14097") &&
+        strstr(st, "\"cycles\":1,") && strstr(st, "\"decodes\":1,") && strstr(st, "\"uploaded\":1,") &&
+        f.bodies->len == 1 && g_str_has_prefix(f.bodies->pdata[0], "function=wspr&rcall=OK1XYZ&rgrid=JO60AA&"));
+  g_free(st);
+  char *js = skim_hd_wspr_decodes_json(hub, 14095600, 0, cycle + 600);
+  check("cluster: the hub's palette has it", strstr(js, "\"call\":\"OK1HRA\",\"grid\":\"JO70\",\"dbm\":37}") != NULL);
+  g_free(js);
+  check("cluster: a line of no dial is refused", !skim_hd_wspr_inject_line(hub, "7038600 0 1") &&
+                                                 !skim_hd_wspr_inject_line(hub, "x"));
+  skim_hd_wspr_free(w);
+  skim_hd_wspr_free(hub);
+  g_ptr_array_unref(tapped);
+  g_ptr_array_unref(heard);
+  g_free(wdir);
+  g_free(hdir);
+  g_object_unref(srv);
+  g_ptr_array_unref(f.bodies);
+  g_free(url);
+}
+
 /* ---- merged: antenna A's and B's own beside the combination ----------------------- */
 
 /* a stream recorded block by block, to be fed interleaved with the others */
@@ -438,6 +527,9 @@ int main(int argc, char **argv) {
   end_to_end(192000, dir);
   char *wd = g_build_filename(dir, "w", NULL);
   whole(wd);
+  char *cd = g_build_filename(dir, "c", NULL);
+  cluster(cd);
+  g_free(cd);
   char *md = g_build_filename(dir, "m", NULL);
   merged(md);
   g_free(md);

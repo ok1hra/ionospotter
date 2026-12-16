@@ -2866,18 +2866,54 @@ char *skim_hd_config_import(const char *cur, gsize cur_len, const char *in_text,
 
 /* ---- hub and worker ------------------------------------------------------------- */
 
-/* [feed] keys a hub hands its workers: the policy, not its port or its logs */
-static const char *const FEED_POLICY[] = {
-  "call", "min_score", "min_hearings", "settle_s", "settle_nodict_s", "fresh_s", "fold_s",
-  "rtty", "gate_mode", NULL,
+/* A worker gets its hub's whole config (Dan, 2026-12-16: "předávat i
+ * konfiguraci … všechna nastavení pečlivě projít a nic neopomenout"): every
+ * group but these — so a group added later is shared by default. The hub's
+ * radio, board and hub server; its peers (read once, at the hub); its page
+ * and who may see it; its outward services (the RBN port, the archive, the
+ * IonoSpotter Server, IQ recording — the hub records the IQ itself); the
+ * page's own settings. */
+const char *const SKIM_HD_CLUSTER_KEEP[] = {
+  "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "link",
+  "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", NULL,
+};
+/* … a shared group's keys each side keeps: the feed's port and address,
+ * where its own logs and databases lie, the RBN's raw feed the hub records */
+const char *const SKIM_HD_CLUSTER_KEEP_KEYS[] = {
+  "feed.port", "feed.address", "datalog.dir", "datalog.rbn", "db.dir", NULL,
+};
+/* … and what a worker never does: the hub sends every spot on, uploads,
+ * archives and keeps it in its database — the worker's go up the link */
+const char *const SKIM_HD_CLUSTER_OFF[][2] = {
+  { "feed.port", "0" },          { "feed.rbn", "none" },        { "feed.pskreporter", "none" },
+  { "feed.wsprnet", "none" },    { "feed.archive", "none" },    { "feed.server", "none" },
+  { "rbn.enabled", "false" },    { "archive.enabled", "false" }, { "db.enabled", "false" },
+  { "server.enabled", "false" }, { "peers.enabled", "false" },  { "record.enabled", "false" },
+  { "voacap.enabled", "false" }, { "ft8.upload", "false" },     { "js8.upload", "false" },
+  { "wspr.upload", "false" },    { "datalog.rbn", "" },         { "ohf.save", "false" },   /* the hub keeps them */
+  { NULL, NULL },
 };
 
+static gboolean cluster_keep_group(const char *g) {
+  return g_strv_contains(SKIM_HD_CLUSTER_KEEP, g) || g_str_has_prefix(g, "phase.");
+}
+
+static gboolean cluster_keep_key(const char *g, const char *k) {
+  for (const char *const *p = SKIM_HD_CLUSTER_KEEP_KEYS; *p; p++) {
+    const char *dot = strchr(*p, '.');
+    if (strlen(g) == (gsize)(dot - *p) && strncmp(*p, g, (gsize)(dot - *p)) == 0 && strcmp(dot + 1, k) == 0) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
 char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char *worker) {
-  return skim_hd_config_worker_fragment_mask(hub_text, len, worker, 0);
+  return skim_hd_config_worker_fragment_mask(hub_text, len, worker, 0, NULL);
 }
 
 char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const char *worker,
-                                          guint32 mask) {
+                                          guint32 mask, const char *const *good) {
   SkimHdConfig c;
   if (!skim_hd_config_parse(&c, hub_text, len, "hub", NULL)) { return NULL; }
   GKeyFile *in = g_key_file_new();
@@ -2890,8 +2926,12 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
   for (guint i = 0; i < c.nb; i++) {
     if (FRAG_HAS(i)) { wrate = c.band[i].rate; break; }
   }
-  g_string_append_printf(o, "# from the hub %s for the worker %s\n[radio]\nrate=%u\n[bands]\n",
-                         c.hub_name, worker, wrate);
+  /* [cluster]: a hub of the whole config (the worker merges by it); the
+   * names are [A-Za-z0-9._-] (parse and the HELLO check them) */
+  g_string_append_printf(o, "# from the hub %s for the worker %s: its whole config but the hub's own "
+                         "machine (docs/HUB.md \"The cluster\")\n[cluster]\nversion=1\nhub=%s\nworker=%s\n"
+                         "[radio]\nrate=%u\n[bands]\n", c.hub_name, worker, c.hub_name, worker, wrate);
+  GPtrArray *names = g_ptr_array_new();
   for (guint i = 0; i < c.nb; i++) {
     SkimHdBand b = c.band[i];
     if (!FRAG_HAS(i)) { continue; }
@@ -2901,24 +2941,61 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
     char *m = skim_hd_band_modes(&b, c.engine);
     g_string_append_printf(o, "%s=%.0f %s\n", b.name, b.centre_hz, m);
     g_free(m);
+    g_ptr_array_add(names, c.band[i].name);
     n++;
   }
-  g_string_append(o, "[decode]\n");
+#undef FRAG_HAS
+  g_ptr_array_add(names, NULL);
+  /* [schedule]: the keys of its bands ("40m", "40m.ft8") */
   gsize nk = 0;
-  char **keys = g_key_file_get_keys(in, "decode", &nk, NULL);
+  char **keys = g_key_file_get_keys(in, "schedule", &nk, NULL);
+  gboolean sched = FALSE;
   for (gsize i = 0; keys && i < nk; i++) {
-    char *v = g_key_file_get_value(in, "decode", keys[i], NULL);
-    g_string_append_printf(o, "%s=%s\n", keys[i], g_strstrip(v));
-    g_free(v);
+    char *bn = g_strndup(keys[i], strcspn(keys[i], "."));
+    if (g_strv_contains((const char *const *)names->pdata, bn)) {
+      char *v = g_key_file_get_value(in, "schedule", keys[i], NULL);
+      if (!sched) { g_string_append(o, "[schedule]\n"); }
+      sched = TRUE;
+      g_string_append_printf(o, "%s=%s\n", keys[i], v ? v : "");
+      g_free(v);
+    }
+    g_free(bn);
   }
   g_strfreev(keys);
-  g_string_append(o, "[feed]\n");
-  for (const char *const *k = FEED_POLICY; *k; k++) {
-    char *v = g_key_file_get_value(in, "feed", *k, NULL);
-    if (v) { g_string_append_printf(o, "%s=%s\n", *k, g_strstrip(v)); }
-    g_free(v);
+  g_ptr_array_free(names, TRUE);
+  /* every other group as the hub has it, its own keys left out */
+  char **groups = g_key_file_get_groups(in, NULL);
+  gboolean filter = FALSE;
+  for (char **g = groups; g && *g; g++) {
+    if (!strcmp(*g, "bands") || !strcmp(*g, "schedule") || !strcmp(*g, "cluster") || cluster_keep_group(*g)) {
+      continue;
+    }
+    g_string_append_printf(o, "[%s]\n", *g);
+    filter |= strcmp(*g, "filter") == 0;
+    keys = g_key_file_get_keys(in, *g, &nk, NULL);
+    for (gsize i = 0; keys && i < nk; i++) {
+      if (cluster_keep_key(*g, keys[i])) { continue; }
+      if (good && !strcmp(*g, "filter") && (!strcmp(keys[i], "good") || !strcmp(keys[i], "good_enabled"))) {
+        continue;                                  /* written whole below */
+      }
+      char *v = g_key_file_get_value(in, *g, keys[i], NULL);
+      g_string_append_printf(o, "%s=%s\n", keys[i], v ? v : "");
+      g_free(v);
+    }
+    g_strfreev(keys);
+    /* the good calls: [filter] good and the file the hub's page uploaded */
+    if (good && !strcmp(*g, "filter") && good[0]) {
+      char *gl = g_strjoinv(" ", (char **)good);
+      g_string_append_printf(o, "good_enabled=true\ngood=%s\n", gl);
+      g_free(gl);
+    }
   }
-#undef FRAG_HAS
+  if (!filter && good && good[0]) {
+    char *gl = g_strjoinv(" ", (char **)good);
+    g_string_append_printf(o, "[filter]\ngood_enabled=true\ngood=%s\n", gl);
+    g_free(gl);
+  }
+  g_strfreev(groups);
   g_key_file_free(in);
   skim_hd_config_clear(&c);
   if (!n) {
@@ -2928,6 +3005,24 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
   return g_string_free(o, FALSE);
 }
 
+/* An older hub's fragment: its [bands] and [decode], its [feed] keys, the rate. */
+static void merge_old(GKeyFile *kf, GKeyFile *fr) {
+  g_key_file_remove_group(kf, "bands", NULL);
+  g_key_file_remove_group(kf, "decode", NULL);
+  static const char *const GROUPS[] = { "bands", "decode", "feed", "radio" };
+  for (guint g = 0; g < G_N_ELEMENTS(GROUPS); g++) {
+    gsize n = 0;
+    char **keys = g_key_file_get_keys(fr, GROUPS[g], &n, NULL);
+    for (gsize i = 0; keys && i < n; i++) {
+      if (g == 3 && strcmp(keys[i], "rate") != 0) { continue; }   /* [radio]: rate only */
+      char *v = g_key_file_get_value(fr, GROUPS[g], keys[i], NULL);
+      g_key_file_set_value(kf, GROUPS[g], keys[i], v);
+      g_free(v);
+    }
+    g_strfreev(keys);
+  }
+}
+
 char *skim_hd_config_worker_merge(const char *own, gsize own_len, const char *frag,
                                   gsize frag_len, GError **error) {
   GKeyFile *kf = g_key_file_new(), *fr = g_key_file_new();
@@ -2935,20 +3030,52 @@ char *skim_hd_config_worker_merge(const char *own, gsize own_len, const char *fr
   if (!g_key_file_load_from_data(kf, own, own_len, G_KEY_FILE_KEEP_COMMENTS, error) ||
       !g_key_file_load_from_data(fr, frag, frag_len, G_KEY_FILE_NONE, error)) {
     g_prefix_error(error, "worker config: ");
+  } else if (!g_key_file_has_group(fr, "cluster")) {
+    merge_old(kf, fr);
+    out = g_key_file_to_data(kf, NULL, NULL);
   } else {
-    g_key_file_remove_group(kf, "bands", NULL);
-    g_key_file_remove_group(kf, "decode", NULL);
-    static const char *const GROUPS[] = { "bands", "decode", "feed", "radio" };
-    for (guint g = 0; g < G_N_ELEMENTS(GROUPS); g++) {
+    /* the keys this worker keeps of the shared groups, then every shared
+     * group of its own out — the hub's defaults where the hub has none */
+    GPtrArray *kept = g_ptr_array_new_with_free_func(g_free);   /* g, k, v, … */
+    for (const char *const *p = SKIM_HD_CLUSTER_KEEP_KEYS; *p; p++) {
+      char *g = g_strndup(*p, strcspn(*p, "."));
+      char *v = g_key_file_get_value(kf, g, strchr(*p, '.') + 1, NULL);
+      if (v) {
+        g_ptr_array_add(kept, g);
+        g_ptr_array_add(kept, g_strdup(strchr(*p, '.') + 1));
+        g_ptr_array_add(kept, v);
+      } else {
+        g_free(g);
+      }
+    }
+    char **groups = g_key_file_get_groups(kf, NULL);
+    for (char **g = groups; g && *g; g++) {
+      if (!cluster_keep_group(*g)) { g_key_file_remove_group(kf, *g, NULL); }
+    }
+    g_strfreev(groups);
+    groups = g_key_file_get_groups(fr, NULL);
+    for (char **g = groups; g && *g; g++) {
       gsize n = 0;
-      char **keys = g_key_file_get_keys(fr, GROUPS[g], &n, NULL);
+      char **keys = g_key_file_get_keys(fr, *g, &n, NULL);
       for (gsize i = 0; keys && i < n; i++) {
-        if (g == 3 && strcmp(keys[i], "rate") != 0) { continue; }   /* [radio]: rate only */
-        char *v = g_key_file_get_value(fr, GROUPS[g], keys[i], NULL);
-        g_key_file_set_value(kf, GROUPS[g], keys[i], v);
+        if (!strcmp(*g, "radio") && strcmp(keys[i], "rate") != 0) { continue; }   /* [radio]: rate only */
+        if (cluster_keep_group(*g) && strcmp(*g, "radio") != 0) { continue; }    /* never the hub's */
+        char *v = g_key_file_get_value(fr, *g, keys[i], NULL);
+        g_key_file_set_value(kf, *g, keys[i], v);
         g_free(v);
       }
       g_strfreev(keys);
+    }
+    g_strfreev(groups);
+    for (guint i = 0; i + 2 < kept->len; i += 3) {
+      g_key_file_set_value(kf, kept->pdata[i], kept->pdata[i + 1], kept->pdata[i + 2]);
+    }
+    g_ptr_array_free(kept, TRUE);
+    for (guint i = 0; SKIM_HD_CLUSTER_OFF[i][0]; i++) {
+      const char *gk = SKIM_HD_CLUSTER_OFF[i][0];
+      char *g = g_strndup(gk, strcspn(gk, "."));
+      g_key_file_set_value(kf, g, strchr(gk, '.') + 1, SKIM_HD_CLUSTER_OFF[i][1]);
+      g_free(g);
     }
     out = g_key_file_to_data(kf, NULL, NULL);
   }

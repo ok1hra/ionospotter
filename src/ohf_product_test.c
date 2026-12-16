@@ -49,6 +49,23 @@ static void on_spot(const char *call, double freq_hz, int snr_db, gboolean cq, c
   g_mutex_unlock(&lock);
 }
 
+/* the cluster: the worker's helper lines (its tap), the hub's spots */
+static GPtrArray *tapped;
+static GString *spots_h;
+static void on_tap(const SkimHdOhfTap *t, gpointer user) {
+  (void)user;
+  g_mutex_lock(&lock);
+  g_ptr_array_add(tapped, skim_hd_ohf_tap_line(t));
+  g_mutex_unlock(&lock);
+}
+static void on_spot_h(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
+                      const char *msg, guint alone, gpointer user) {
+  (void)snr_db; (void)band; (void)t; (void)alone; (void)user;
+  g_mutex_lock(&lock);
+  g_string_append_printf(spots_h, "%s|%s|%s|%.0f\n", call, cq ? "CQ" : "DE", msg ? msg : "", freq_hz);
+  g_mutex_unlock(&lock);
+}
+
 /* ---- L2 frames, as a sender packs them (frames.py) ------------------------------- */
 static const char ALPHA[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/";
 static void put_addr(GByteArray *b, const char *call, int ssid, gboolean broadcast) {
@@ -278,8 +295,10 @@ int main(int argc, char **argv) {
   const char *names[] = { "20m" };
   const double centres[] = { centre }, rates[] = { rate };
   const gboolean on[] = { TRUE };
+  /* it is a worker too: each line of its helper for a hub (below) */
+  tapped = g_ptr_array_new_with_free_func(g_free);
   SkimHdOhfConfig cfg = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = save,
-                          .spot = on_spot };
+                          .spot = on_spot, .tap = on_tap };
   SkimHdOhf *o = skim_hd_ohf_new(&cfg, 1, names, centres, rates);
   check("the band holds its dial", skim_hd_ohf_band_used(o, 0));
   const guint blk = 960;
@@ -326,6 +345,47 @@ int main(int argc, char **argv) {
   check("/api/ohf for everyone: sizes, no text, no file name", !strstr(items, "pse k") && !strstr(items, "log.adi") &&
         strstr(items, "\"kind\":\"file\"") != NULL);
   check("/api/ohf for the manager: the text, the file's name", strstr(items_m, "pse k") && strstr(items_m, "log.adi"));
+
+  /* the cluster: the same lines into a hub's remote dial (no helper there)
+   * — its own bursts, spots, texts and the file on its own disk */
+  {
+    char *hsave = g_build_filename(dir, "hub-ohf", NULL);
+    spots_h = g_string_new(NULL);
+    const gboolean remote[] = { TRUE };
+    SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = hsave,
+                           .spot = on_spot_h, .band_remote = remote };
+    SkimHdOhf *oh = skim_hd_ohf_new(&hc, 1, names, centres, rates);
+    check("cluster: the hub keeps the worker's dial", skim_hd_ohf_band_used(oh, 0));
+    for (guint i0 = 0; i0 < 200 * blk; i0 += blk) { skim_hd_ohf_push_at(oh, 0, iq, blk, t_us + i0); }   /* nothing taken */
+    guint took = 0;
+    for (guint i = 0; i < tapped->len; i++) {
+      const char *l = tapped->pdata[i];
+      took += g_str_has_prefix(l, "OHFX ") && skim_hd_ohf_inject_line(oh, l + 5);
+    }
+    char *hj = skim_hd_ohf_status_json(oh), *hi = skim_hd_ohf_items_json(oh, dial, 0, TRUE);
+    g_print("  cluster: %u lines, hub spots:\n%s", tapped->len, spots_h->str);
+    check("cluster: every line of the worker's helper taken by the hub", tapped->len > 6 && took == tapped->len);
+    check("cluster: the hub's spots are the worker's", strcmp(spots_h->str, spots->str) == 0);
+    check("cluster: the hub's counts (six bursts, six payloads, the file)",
+          strstr(hj, "\"bursts\":6,") && strstr(hj, "\"payloads\":6,") && strstr(hj, "\"files\":1,"));
+    check("cluster: the hub's palette: the text and the file's name", strstr(hi, "pse k") && strstr(hi, "log.adi"));
+    check("cluster: a line of no dial is refused", !skim_hd_ohf_inject_line(oh, "x") &&
+          !skim_hd_ohf_inject_line(oh, "7000000.0 1 1000\tS 1 2 3 4 5"));
+    skim_hd_ohf_free(oh);
+    GDateTime *hn = g_date_time_new_now_utc();
+    char *hday = g_date_time_format(hn, "%Y%m%d");
+    g_date_time_unref(hn);
+    char *hf = g_build_filename(hsave, "files", hday, NULL);
+    GDir *hd = g_dir_open(hf, 0, NULL);
+    const char *hn1 = hd ? g_dir_read_name(hd) : NULL;
+    char *hp = hn1 ? g_build_filename(hf, hn1, NULL) : NULL, *hdata = NULL;
+    gsize hlen = 0;
+    check("cluster: the file kept on the hub's disk, whole",
+          hp && g_file_get_contents(hp, &hdata, &hlen, NULL) && hlen == sizeof file && memcmp(hdata, file, hlen) == 0);
+    if (hd) { g_dir_close(hd); }
+    g_free(hdata); g_free(hp); g_free(hf); g_free(hday); g_free(hj); g_free(hi); g_free(hsave);
+    g_string_free(spots_h, TRUE);
+  }
 
   /* the disk */
   GDateTime *now = g_date_time_new_now_utc();

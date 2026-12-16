@@ -17,7 +17,7 @@
  * discovery answer's "offer"): skim_hd_hub_offer_free.
  *
  * Protocol (TCP, SKIM_HD_HUB_PORT): the worker says
- *   "SKIMHUB 1 HELLO name=<name> version=<v>[ auto=1 want=<n> prefer=<b,b>]\n"
+ *   "SKIMHUB 1 HELLO name=<name> version=<v>[ files=1][ auto=1 want=<n> prefer=<b,b>]\n"
  * and the hub answers
  *   "SKIMHUB 1 CONFIG <bytes>\n" + an ini fragment (the bands assigned to
  *       that name, the rate, [decode], the feed policy —
@@ -34,9 +34,18 @@
  * included, f64 centre Hz), then frames × (I, Q) as 24-bit little-endian
  * integers: the Red Pitaya's own samples, lossless (a float block that came
  * off the wire is n / 2^23 exactly).
- * The worker sends lines: "SPOT <call> <mode> <Hz> <snr dB> <speed>",
+ * A file frame (the cluster, 2026-12-16 — only to a worker whose HELLO said
+ * files=1: an older one would take it for a broken link): the same 32-byte
+ * header with the magic "SKFL" and the u32 at 8 the payload's bytes (≤
+ * SKIM_HD_HUB_FILE_MAX), the rest 0; the payload is the file's name, a NUL,
+ * its bytes — the hub's MASTER.SCP, good calls, patt3ch.lst and its own
+ * dictionary's days, so the worker decodes with the same files
+ * (headless_main.c cluster_files).
+ * The worker sends lines: "SPOTX {…}" (a spot whole: its kind — cq, nocq —,
+ * its message, the extractor's context; an older worker's "SPOT <call>
+ * <mode> <Hz> <snr dB> <speed>" is read too),
  * "STAT <band> <cw|rtty> <decoders> <active> <stations> <spots>" and
- * "STATUS <its /status.json>".
+ * "STATUS <its /status.json>"; any other line goes to the line callback.
  *
  * A worker that cannot keep up loses blocks, never the radio: each link has
  * a queue of WORKER_QUEUE_S seconds; what does not fit is dropped and
@@ -59,6 +68,9 @@ G_BEGIN_DECLS
 #define SKIM_HD_HUB_HDR      32
 #define SKIM_HD_HUB_FULLSCALE 8388608.0f      /* 2^23: int24 ↔ float          */
 #define SKIM_HD_HUB_F_TX     0x01u            /* flags: the station transmits */
+#define SKIM_HD_HUB_FRAG_MAX (16u << 20)      /* a CONFIG's bytes at most (the good calls) */
+#define SKIM_HD_HUB_FILE_MAGIC 0x4C464B53u    /* "SKFL" little endian: a file */
+#define SKIM_HD_HUB_FILE_MAX (32u << 20)      /* a file frame's bytes at most */
 
 typedef struct _SkimHdHub SkimHdHub;
 
@@ -101,6 +113,22 @@ char *skim_hd_hub_json(SkimHdHub *h);
 /* The active decoders a worker last reported for hub band `band`, mode 0 =
  * CW, 1 = RTTY; -1 when none did. */
 int skim_hd_hub_band_active(SkimHdHub *h, guint band, guint mode);
+
+/* Every other line a worker sends (its link's thread): "SPOTX {…}" and
+ * whatever a later worker adds — the owner reads what it knows. Set once,
+ * before a worker connects. */
+typedef void (*SkimHdHubLine)(const char *worker, const char *line, gpointer user);
+void skim_hd_hub_set_line_cb(SkimHdHub *h, SkimHdHubLine cb, gpointer user);
+
+/* A worker that takes files (HELLO files=1) has connected: its link's
+ * thread, right after the CONFIG — send it what it needs. Set before a link. */
+typedef void (*SkimHdHubJoined)(const char *worker, gpointer user);
+void skim_hd_hub_set_joined_cb(SkimHdHub *h, SkimHdHubJoined cb, gpointer user);
+/* A file to a worker (NULL: to every one that takes files), before its next
+ * IQ frame and never dropped (any thread). FALSE: no such worker, or too
+ * large. */
+gboolean skim_hd_hub_send_file(SkimHdHub *h, const char *worker, const char *name, const void *data,
+                               gsize len);
 
 /* Workers connected with nothing assigned (newly allocated names). */
 char **skim_hd_hub_idle_workers(SkimHdHub *h);

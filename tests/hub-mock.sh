@@ -3,11 +3,17 @@
 # mock source with 40m decoded here and 20m passed to the worker "pc2"; the
 # worker ([radio] type=hub) gets its band and policy from the hub, decodes
 # the IQ it is sent and its spot leaves on the HUB's feed under the hub's
-# call. The worker's own telnet feed is also one of the hub's peers, so its
-# spot reaches the hub twice — once goes out, the other is a counted
-# duplicate. Then the hub assigns 40m to pc2 too: the worker restarts by
+# call. The worker runs no telnet feed of its own (the cluster: every
+# outward service at the hub — docs/HUB.md), whatever its file says. Then
+# the hub assigns 40m to pc2 too: the worker restarts by
 # itself and decodes both. Discovery lists the hub and the worker in their
-# roles; SIGTERM stops both cleanly.
+# roles; SIGTERM stops both cleanly. The cluster's development data: the
+# hub's [datalog] on, the worker keeps its session in its own dir and ships
+# it to the hub (dlship.h) — the hub's copy a prefix of the worker's file;
+# the worker's shadow extractors' events in the hub's analysis.db (EVT),
+# its extractors' spots judged by the hub's comparison (XSPOT); its log at
+# the hub (LOG). The hub's files — MASTER.SCP, good calls, patt3ch.lst, the
+# own dictionary — at the worker as it connects, a change at once.
 #
 #   hub-mock.sh <ionospotter>
 set -uo pipefail
@@ -27,6 +33,7 @@ R=$((20000 + RANDOM % 9000))
 HFEED=$R HHTTP=$((R + 1)) HUB=$((R + 2)) WFEED=$((R + 3)) WHTTP=$((R + 4))
 export SKIM_DISCOVERY_PORT=$((R + 5)) SKIM_SCP_URL=http://127.0.0.1:9/
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
+export SKIM_DL_DISK_PCT=50   # [datalog]: the disk as if half full (a gate's /tmp may hold more than 80 %)
 unset SKIM_CW_ENGINE SKIM_DEEPCW_MODEL
 
 mkdir -p "$T/h" "$T/w"
@@ -44,11 +51,13 @@ settle_nodict_s=0
 name=central
 port=$HUB
 allow=127.0.0.0/8
-[peers]
-hosts=127.0.0.1:$WFEED
 [status]
 console_s=0
 http_port=$HHTTP
+[datalog]
+enabled=true
+dir=$T/h/dl
+what=meta,spots,decodes,trace
 EOF
 cat > "$T/w/headless.ini" <<EOF
 [radio]
@@ -62,7 +71,29 @@ port=0
 [status]
 console_s=0
 http_port=$WHTTP
+[datalog]
+dir=$T/w/dl
 EOF
+
+# the hub's own files, which a worker decodes with too (hub.h "SKFL"): its
+# MASTER.SCP, good calls, patt3ch.lst and a day of its own dictionary
+mkdir -p "$T/h/cfg/ionospotter" "$T/h/state/ionospotter/own-calls"
+python3 - "$T/h" <<'PY'
+import itertools, sys
+h = sys.argv[1]
+with open(h + "/cfg/ionospotter/master.scp", "w") as f:
+    f.write("# the hub's MASTER.SCP\nOK1MCK\nOK1HUB\n")
+    for a, b in itertools.product("ABCDEFGHIJKLMNOPQRSTUVWXYZ", repeat=2): f.write(f"DL1A{a}{b}\n")
+with open(h + "/state/ionospotter/patt3ch.lst", "w") as f:
+    n = 0
+    for k in range(3, 14):
+        for p in itertools.product("@#", repeat=k):
+            f.write(("+ " if n % 3 else "  ") + "".join(p) + "\n"); n += 1
+with open(h + "/state/ionospotter/own-calls/20261215.tsv", "w") as f:
+    f.write("OK1MCK\t8\t0\nS59ABC\t0\t1\n")
+with open(h + "/cfg/ionospotter/good-calls.txt", "w") as f:
+    f.write("S59ABC\nOK2XYZ\n")
+PY
 
 # the manager's password, set before the start; its session for every call
 # below (they read the manager's status.json and post as the manager)
@@ -110,7 +141,7 @@ fi
 [[ -n $got40 ]]; check "the hub's own band (40m) is spotted on its feed" $?
 [[ -n $got20 ]]; check "pc2's band (20m) is spotted on the hub's feed, under the hub's call" $?
 sleep 3
-[[ $(grep -c "14046.5" "$T/feed") == 1 ]]; check "… once: the same spot through the peer feed was a duplicate" $?
+[[ $(grep -c "14046.5" "$T/feed") == 1 ]]; check "… once" $?
 
 mlogin "$HHTTP" "$T/jarh"; mlogin "$WHTTP" "$T/jarw"
 sh=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/status.json")
@@ -121,8 +152,9 @@ v=$(py "$sh" 'd["hub"]["workers"][0]["name"], d["hub"]["workers"][0]["bands"]')
 check "… IQ at ~4.6 Mb/s, nothing dropped" $?
 v=$(py "$sh" '[b.get("worker") for b in d["bands"]], d["bands"][1]["remote_spots"] >= 1')
 [[ $v == "[None, 'pc2'] True" ]]; check "… 20m decoded by pc2, its spots counted" $? "$v"
-[[ $(py "$sh" 'd["external_dups"] >= 1 and d["peers"][0]["connected"]') == True ]]
-check "… the worker's feed is a peer, its copy a counted duplicate" $?
+! { exec 4<>/dev/tcp/127.0.0.1/$WFEED; } 2>/dev/null
+check "… the worker runs no telnet feed of its own (its file's port: the hub's feed only)" $?
+exec 4>&- 2>/dev/null
 [[ $(py "$sh" 'd["hub"]["workers"][0]["status"]["bands"][0]["band"]') == 20m ]]
 check "… the worker's own status comes with it" $?
 ws=$(curl -s -b "$T/jarw" "http://127.0.0.1:$WHTTP/status.json")
@@ -149,9 +181,92 @@ curl -s -o /dev/null --json '{"tx":false}' "http://127.0.0.1:$HHTTP/api/ptt"
 wptt "$HHTTP" "0 1" && wptt "$WHTTP" "0 1"; check "… and both resume after it" $?
 
 v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/spots")" '[(x["band"], x["src"]) for x in d["spots"] if x["call"] == "OK1MCK"]')
-# 20m comes from pc2 — over the link or through its feed (the peer), whichever is first
-[[ ( $v == *"('20m', 'pc2')"* || $v == *"('20m', '127.0.0.1:$WFEED')"* ) && $v == *"('40m', '')"* ]]
-check "hub /api/spots: 20m made by pc2 (link or peer), 40m here" $? "$v"
+[[ $v == *"('20m', 'pc2')"* && $v == *"('40m', '')"* ]]
+check "hub /api/spots: 20m made by pc2, 40m here" $? "$v"
+
+# the worker's spot whole in the hub's database: with what its decoder knew
+# (SPOTX: the engine and extractor that made it — analysis.db spot_ctx)
+sid=
+for _ in $(seq 30); do
+  sid=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/db/search?call=OK1MCK" | python3 -c '
+import json, sys
+def rows(x):
+    if isinstance(x, list):
+        if x and all(isinstance(r, list) for r in x): yield from x
+        for r in x: yield from rows(r)
+    elif isinstance(x, dict):
+        for v in x.values(): yield from rows(v)
+for r in rows(json.load(sys.stdin)):
+    if len(r) > 8 and r[2] == "OK1MCK" and r[4] == "20m": print(r[0]); break' 2>/dev/null)
+  [[ -n $sid ]] && break
+  sleep 0.5
+done
+v=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/db/spot?id=$sid" |
+    python3 -c 'import json,sys; c=json.load(sys.stdin)["ctx"][0]; print(c[0], c[1], c[4])' 2>&1)
+[[ -n $sid && $v == cw-* ]]; check "hub database: pc2's spot with its decoder's context (engine, extractor, hearings)" $? "$v"
+
+# the hub's files at the worker, the same bytes, taken
+same=1
+for f in cfg/ionospotter/master.scp state/ionospotter/patt3ch.lst state/ionospotter/own-calls/20261215.tsv; do
+  cmp -s "$T/h/$f" "$T/w/$f" || { same=; echo "    differs: $f"; }
+done
+[[ -n $same ]]; check "cluster files: pc2 has the hub's MASTER.SCP, patt3ch.lst and own dictionary's day, byte for byte" $?
+grep -qE "MASTER.SCP: the hub's \(6[78][0-9] calls loaded\) .{1,3} its own updates off" "$T/w/log" &&
+  grep -q "patt3ch.lst: the hub's, " "$T/w/log" && grep -q "good calls: the hub's, 2 " "$T/w/log"
+check "… taken at once: MASTER.SCP (its own updater off), the Gated Rule's patterns, the good calls" $?
+grep -q "hub: [0-9]* files to pc2" "$T/h/log"; check "… the hub's log says it sent them" $?
+code=$(curl -s -b "$T/jarh" -o /dev/null -w '%{http_code}' --data-urlencode $'text=S59ABC
+OK2XYZ
+OK3NEW'        "http://127.0.0.1:$HHTTP/api/goodcalls")
+for _ in $(seq 20); do grep -q "good calls: the hub's, 3 " "$T/w/log" && break; sleep 0.5; done
+[[ $code == 200 ]] && grep -q "good calls: the hub's, 3 " "$T/w/log"
+check "… a good call added on the hub's page reaches pc2 at once, no restart" $? "$code"
+! grep -q "not known here" "$T/w/log"; check "… and no file it did not know" $?
+
+# the worker's [datalog] session at the hub, as it is written
+hm= wm=
+for _ in $(seq 40); do
+  hm=$(ls "$T"/h/dl/workers/pc2/*/meta.jsonl 2>/dev/null | head -1)
+  [[ -n $hm ]] && hs=$(ls "$(dirname "$hm")"/spots-*.tsv 2>/dev/null) && grep -q "OK1MCK" $hs 2>/dev/null && break
+  sleep 0.5
+done
+sess=$(basename "$(dirname "$hm")" 2>/dev/null)
+wm=$T/w/dl/$sess/meta.jsonl
+hn=$(stat -c %s "$hm" 2>/dev/null || echo 0)
+[[ -n $hm && -f $wm ]] && (( hn > 0 )) && cmp -s -n "$hn" "$hm" "$wm"
+check "datalog: pc2's session at the hub (workers/pc2/$sess/), its meta.jsonl a prefix of pc2's own" $?
+grep -q "14046.5" "$T"/h/dl/workers/pc2/"$sess"/spots-*.tsv 2>/dev/null
+check "… its spots-*.tsv holds its 20m spot" $?
+ls "$T"/h/dl/workers/pc2/"$sess"/callev-*.jsonl > /dev/null 2>&1 || ls "$T"/h/dl/workers/pc2/"$sess"/decodes-* > /dev/null 2>&1
+check "… and its decoders' files (callev trace / decodes)" $?
+v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/status.json")" 'd["datalog"]["workers"]["pc2"]["bytes"] > 0')
+[[ $v == True ]]; check "… the hub's status.json counts what pc2 shipped" $? "$v"
+
+# the worker's log at the hub (LOG): the Log tab's "pc2"
+v=
+for _ in $(seq 30); do
+  v=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/log?worker=pc2" |
+      python3 -c 'import json,sys; l=json.load(sys.stdin); print(sum("assigns 1 band to pc2" in x["text"] for x in l), len(l) > 5)' 2>/dev/null)
+  [[ $v == "1 True" ]] && break
+  sleep 0.5
+done
+[[ $v == "1 True" ]]; check "the hub's /api/log?worker=pc2: pc2's own log, its start included" $? "$v"
+v=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$HHTTP/api/log?worker=pc2")
+[[ $v == 403 ]]; check "… for the manager only" $? "$v"
+v=$(py "$sh" 'd["hub"]["workers"][0]["status"]["build"] == d["build"]')
+[[ $v == True ]]; check "… and its version beside the hub's (the same build)" $? "$v"
+
+# the worker's shadow extractors in the hub's analysis.db (EVT)
+adb=$(find "$T/h/state" -name analysis.db 2>/dev/null | head -1)
+v=
+for _ in $(seq 40); do
+  v=$(python3 -c 'import sqlite3,sys
+c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro", uri=True)
+print(c.execute("SELECT count(*) FROM events WHERE kind=? AND band=? AND json LIKE ?", ("shadow","20m","%\"worker\":\"pc2\"%")).fetchone()[0])' "$adb" 2>/dev/null)
+  [[ -n $v && $v != 0 ]] && break
+  sleep 0.5
+done
+[[ -n $v && $v != 0 ]]; check "analysis.db: pc2's shadow extractors' events on 20m, marked pc2" $? "$v"
 
 out=$("$HL" --find-spotters 2>&1)
 [[ $out == *"central"*" hub "*"OK1HUB"* && $out == *"pc2"*" worker "* ]]
@@ -174,9 +289,15 @@ kill -TERM "$WPID"; wait "$WPID"; wrc=$?
 kill -TERM "$HPID"; wait "$HPID"; hrc=$?
 [[ $wrc == 0 && $hrc == 0 ]]; check "SIGTERM stops both cleanly (worker $wrc, hub $hrc)" $?
 HPID= WPID=
+xs=$(find "$T/h/state" -name extcmp-state.tsv 2>/dev/null | head -1)
+grep -qP '^E\t.*\t20m\tOK1MCK$' "$xs" 2>/dev/null
+check "the extractors' comparison at the hub: pc2's 20m spots waiting for their judgment (XSPOT)" $?
+! find "$T/w/state" -name 'extcmp*.tsv' 2>/dev/null | grep -q .
+check "… and none at pc2 (one RBN login, the hub's)" $?
 
 if (( fails )); then
   echo "--- hub log"; tail -30 "$T/h/log"; echo "--- worker log"; tail -30 "$T/w/log"
+  echo "--- datalog"; find "$T/h/dl" "$T/w/dl" -maxdepth 4 2>&1 | head -40
 fi
 echo
 (( fails )) && { echo "FAIL ($fails)"; exit 1; }

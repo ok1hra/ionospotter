@@ -826,15 +826,40 @@ function renderStatus(d) {
 
   $('#workers-box').hidden = !workers.length;
   if (workers.length) {
+    // the cluster (docs/HUB.md): each worker's own status comes up its link
+    // every 10 s — its machine read here, no page of its own needed
+    const shipped = (d.datalog && d.datalog.workers) || {};
+    const wcell = (w) => {
+      const s = w.status;
+      if (!s) return '<td>–</td><td>–</td><td>–</td><td>–</td>';
+      const other = d.build && s.build && s.build !== d.build;
+      const ver = `<td class="${other ? 'warm' : ''}" title="${esc(other
+        ? `IonoSpotter ${s.build} — not this hub's ${d.build}: a worker takes the hub's [update] and updates itself at its hour, or by hand`
+        : `IonoSpotter ${s.build || s.version}`)}">${esc(s.version || '–')}</td>`;
+      const temp = s.cpu_temp_c != null
+        ? `<td title="the worker's hottest CPU sensor: under 70 °C fine, 70–85 °C warm, 85 °C and more hot${s.thermal && s.thermal.paused && s.thermal.paused.length ? ` — its thermal guard pauses ${esc(s.thermal.paused.join(', '))}` : ''}"><b class="temp ${tempClass(s.cpu_temp_c)}">${fmt(s.cpu_temp_c)} °C</b></td>`
+        : '<td class="mut" title="the worker reads no CPU sensor">–</td>';
+      const up = `<td title="since the worker's start">${s.uptime_s != null ? uptime(s.uptime_s) : '–'}</td>`;
+      const lost = `<td class="${s.lost_pct > 0.1 ? 'bad' : ''}" title="the IQ the worker missed of what this hub sent (sequence gaps), % since its start">${s.lost_pct != null ? fmt(s.lost_pct, 2) + ' %' : '–'}</td>`;
+      return ver + temp + up + lost;
+    };
+    const dlCell = (w) => {
+      const x = shipped[w.name];
+      return x ? `<td title="[datalog]: what ${esc(w.name)} shipped of its session into this hub's ${esc(d.datalog.dir || '')}/../workers/${esc(w.name)}/${x.refused ? ` — ${fmt(x.refused)} lines refused (the log says why)` : ''}" class="${x.refused ? 'warm' : ''}">${fmt(x.bytes / 1e6, 1)} MB</td>` : '<td>–</td>';
+    };
+    const hasDl = Object.keys(shipped).length > 0;
     $('#workers').innerHTML = '<tr><th>worker</th><th class="l">address</th><th class="l">bands</th><th>Mb/s</th>' +
-      '<th>dropped</th><th>spots in</th><th>CPU</th></tr>' + workers.map((w) =>
+      '<th>dropped</th><th>spots in</th><th>CPU</th><th>version</th><th>CPU °C</th><th>up</th><th>IQ lost</th>' +
+      (hasDl ? '<th>datalog</th>' : '') + '<th></th></tr>' + workers.map((w) =>
         `<tr><td>${esc(w.name)}${w.auto ? ' <small class="mut" title="joined by itself: the Red Pitaya was busy, this hub offered bands">helper</small>' : ''}</td>` +
         `<td class="l">${esc(w.addr)}</td><td class="l">${w.assigned
           ? esc(w.bands.map((i) => d.bands[i] ? d.bands[i].band : `#${i}`).join(', '))
           : w.auto ? '<span class="mut">no offered band free</span>'
           : '<span class="mut">none assigned — Settings → Bands & modes → decoded by</span>'}</td>` +
         `<td>${fmt(w.mbps, 1)}</td><td class="${w.dropped ? 'bad' : ''}">${fmt(w.dropped)}</td><td>${fmt(w.spots)}</td>` +
-        `${((c) => c ? `<td title="${esc(c.tip)}">${c.text}</td>` : '<td>–</td>')(w.status && cpuLoad(w.status, true))}</tr>`).join('');
+        `${((c) => c ? `<td title="${esc(c.tip)}">${c.text}</td>` : '<td>–</td>')(w.status && cpuLoad(w.status, true))}` +
+        wcell(w) + (hasDl ? dlCell(w) : '') +
+        `<td>${$('#tab-log') ? `<a href="#" class="wlog" data-worker="${esc(w.name)}" title="the worker's log, here (Log)">log</a>` : ''}</td></tr>`).join('');
   }
   const peers = d.peers || [];
   $('#peers-box').hidden = !peers.length;
@@ -1919,11 +1944,53 @@ function renderStats() {
   if (g.cpu || g.cpu_temp) renderCpu(d, x, g);
   renderRp(x, g);
   renderDisk(x, d.disk);
+  renderWorkers(d, x, g);
   ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
 // the CPU card: the decoders' share stacked under the total, IQ lost, and
 // the temperature below
+// the cluster's workers' machines (whist.h; Dan, 2026-12-16: "všechno by
+// mělo být vidět v main, například teplota sub CPU"): what each worker told
+// this hub every minute — the LAN and the manager only, as the disk
+function renderWorkers(d, x, g) {
+  const w = d.workers || null, names = w ? Object.keys(w) : [];
+  $('#card-workers').hidden = !names.length;
+  if (!names.length) return;
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const live = (n) => ((status && status.hub && status.hub.workers) || []).find((v) => v.name === n);
+  // a machine's load: its process and its helper decoders, % of all its CPUs
+  const share = (cpu, help, cpus) => {
+    let last = null;
+    return cpu.map((v, i) => {
+      if (cpus && cpus[i] != null) last = cpus[i];
+      return v == null || !last ? null : (v + ((help && help[i]) || 0)) / last;
+    });
+  };
+  const series = names.map((n, i) => ({ n, color: Charts.seriesColor(i), s: w[n] }));
+  const here = { name: 'this PC (the hub)', color: css('--mut') };
+  const hereLoad = g.cpu && status && status.cpus ? share(g.cpu, g.cpu_helpers, g.cpu.map(() => status.cpus)) : null;
+  const legend = (temp) => series.map(({ n, color }) => {
+    const st = live(n) && live(n).status;
+    const v = !st ? '' : temp ? (st.cpu_temp_c != null ? ` <b class="temp ${tempClass(st.cpu_temp_c)}">${fmt(st.cpu_temp_c)} °C</b>` : '')
+      : (((c) => (c ? ` <b>${c.text}</b>` : ''))(cpuLoad(st, true)));
+    return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(n)}${v ? ` <span class="mut">now</span>${v}` : live(n) ? '' : ' <span class="mut">not connected now</span>'}</span>`;
+  }).join('') + `<span><i class="line" style="border-color:${here.color};opacity:1"></i>${here.name}</span>`;
+  $('#legend-wload').innerHTML = legend(false);
+  $('#legend-wtemp').innerHTML = legend(true);
+  const loads = series.map(({ n, color, s }) => ({ name: n, color, values: share(s.cpu, s.cpu_helpers, s.cpus) }));
+  const [l0, ...lmore] = loads;
+  Charts.line($('#chart-wload'), x, l0.values,
+    { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
+      more: [...lmore, ...(hereLoad ? [{ name: here.name, color: here.color, values: hereLoad }] : [])] });
+  const temps = series.map(({ n, color, s }) => ({ name: n, color, values: s.cpu_temp }));
+  const [t0, ...tmore] = temps;
+  const guard = status && status.thermal ? status.thermal.limit_c : null;
+  Charts.line($('#chart-wtemp'), x, t0.values,
+    { name: t0.name, color: t0.color, fmtV: (v) => `${fmt(v)} °C`, fmtTick: (v) => `${fmt(v)} °C`, height: 110, minSpan: 20,
+      more: [...tmore, ...(g.cpu_temp ? [{ name: here.name, color: here.color, values: g.cpu_temp }] : [])],
+      mark: guard == null ? null : { value: guard, label: `the thermal guard ${fmt(guard)} °C (the hub's [thermal], every worker takes it)` } });
+}
 function renderCpu(d, x, g) {
   $('#cpu-load').hidden = !g.cpu;
   // from outside the CPU load comes without IQ lost (Dan, 2026-12-07)
@@ -5123,10 +5190,23 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---- log -------------------------------------------------------------------------
+// the cluster: a worker's log at its hub (LOG lines, /api/log?worker=)
+let logWorker = '';
+function logSources() {
+  const names = status && status.hub ? status.hub.workers.map((w) => w.name) : [];
+  if (logWorker && !names.includes(logWorker)) names.push(logWorker);
+  const box = $('#log-src');
+  box.hidden = !names.length;
+  if (!names.length) return;
+  box.innerHTML = 'log of <span class="seg">' + ['', ...names].map((n) =>
+    `<button type="button" data-w="${esc(n)}" class="${n === logWorker ? 'on' : ''}">${n ? esc(n) : 'this PC'}</button>`).join('') +
+    '</span> <span class="mut">a worker sends its log here every 10 s; its warnings also show in this PC\'s, under its name</span>';
+}
 tabs.log = {
   enter() { this.refresh(); },
   async refresh() {
-    const lines = await getJSON('api/log');
+    logSources();
+    const lines = await getJSON(logWorker ? `api/log?worker=${encodeURIComponent(logWorker)}` : 'api/log');
     const el = $('#log');
     const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
     el.innerHTML = lines.map((l) =>
@@ -5136,6 +5216,14 @@ tabs.log = {
   },
 };
 let visitorsAt = 0;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('#log-src button[data-w]');
+  const a = e.target.closest('a.wlog[data-worker]');
+  if (!b && !a) return;
+  e.preventDefault();
+  logWorker = b ? b.dataset.w : a.dataset.worker;
+  if (tab !== 'log') show('log'); else tabs.log.refresh();
+});
 // the visitors' log for the managers: who is here now, the last visits, the refusals
 function renderVisitors(v) {
   $('#visitors-box').hidden = !!v.off;
