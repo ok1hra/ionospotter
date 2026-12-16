@@ -174,7 +174,7 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
     GSocket *sock = g_socket_connection_get_socket(conn);
     g_socket_set_timeout(sock, 5);
     char *extra = helper_hello(cfg);
-    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s%s\n",
+    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s files=1%s\n",
                                   cfg->hub_name, SKIMMER_VERSION, extra);
     g_free(extra);
     const gboolean sent = g_socket_send(sock, hello, strlen(hello), NULL, error) > 0;
@@ -262,6 +262,9 @@ typedef struct {
   guint64       next_seq[SKIM_HD_MAX_BANDS];
   gboolean      seen[SKIM_HD_MAX_BANDS];
   gboolean      tx[SKIM_HD_MAX_BANDS];   /* the hub's PTT as its last frame said */
+  SkimHubFileCb file_cb;            /* the hub's files (lock)                */
+  gpointer      file_user;
+  GPtrArray    *file_wait;          /* GBytes "name\0bytes" before the cb (lock) */
 } Hub;
 
 static gboolean same_frag(const char *a, const char *b) {
@@ -304,6 +307,26 @@ static void read_frames(Hub *h, SkimHubLink *l) {
     seq = GUINT64_FROM_LE(seq);
     union { guint64 u; double d; } c = { .u = GUINT64_FROM_LE(cu) };
     const guint band = hd[4];
+    if (magic == SKIM_HD_HUB_FILE_MAGIC) {         /* a file of the hub's (hub.h) */
+      if (n > SKIM_HD_HUB_FILE_MAX) { break; }
+      guint8 *f = g_malloc(n + 1);
+      if (!read_n(l->sock, f, n)) {
+        g_free(f);
+        break;
+      }
+      f[n] = 0;
+      const gsize nl = strnlen((const char *)f, n);
+      if (nl && nl < n) {
+        g_mutex_lock(&h->lock);
+        SkimHubFileCb cb = h->file_cb;
+        gpointer u = h->file_user;
+        if (!cb) { g_ptr_array_add(h->file_wait, g_bytes_new(f, n)); }   /* for the cb, once set */
+        g_mutex_unlock(&h->lock);
+        if (cb) { cb((const char *)f, f + nl + 1, n - nl - 1, u); }
+      }
+      g_free(f);
+      continue;
+    }
     if (magic != SKIM_HD_HUB_MAGIC || n > MAX_FRAMES || !read_n(l->sock, raw, (gsize)n * 6)) {
       break;
     }
@@ -417,6 +440,7 @@ static void hub_free(SkimIqSource *s) {
   g_mutex_unlock(&h->lock);
   if (h->th) { g_thread_join(h->th); }
   skim_hub_link_close(h->link);
+  g_ptr_array_unref(h->file_wait);
   g_mutex_clear(&h->lock);
   g_mutex_clear(&h->send_lock);
   g_free(h->running);
@@ -433,12 +457,30 @@ SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,
   h->base.vt = &HUB_VT;
   g_mutex_init(&h->lock);
   g_mutex_init(&h->send_lock);
+  h->file_wait = g_ptr_array_new_with_free_func((GDestroyNotify)g_bytes_unref);
   h->link = link;
   h->running = g_strdup(fragment);
   h->nb = cfg->nb;
   if (link) { g_strlcpy(h->desc, link->desc, sizeof(h->desc)); }
   g_strlcpy(h->state, link ? "connected to the hub" : "looking for the hub", sizeof(h->state));
   return &h->base;
+}
+
+void skim_iq_source_hub_set_file_cb(SkimIqSource *s, SkimHubFileCb cb, gpointer user) {
+  Hub *h = (Hub *)s;
+  g_mutex_lock(&h->lock);
+  h->file_cb = cb;
+  h->file_user = user;
+  GPtrArray *wait = h->file_wait;
+  h->file_wait = g_ptr_array_new_with_free_func((GDestroyNotify)g_bytes_unref);
+  g_mutex_unlock(&h->lock);
+  for (guint i = 0; cb && i < wait->len; i++) {   /* what came before, in order */
+    gsize n = 0;
+    const char *f = g_bytes_get_data(wait->pdata[i], &n);
+    const gsize nl = strlen(f);
+    cb(f, (const guint8 *)f + nl + 1, n - nl - 1, user);
+  }
+  g_ptr_array_unref(wait);
 }
 
 gboolean skim_iq_source_hub_send(SkimIqSource *s, const char *line) {

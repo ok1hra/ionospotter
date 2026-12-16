@@ -138,6 +138,11 @@ void         skim_hub_link_set_helper(guint want, const char *prefer);
  * the caller as skim_iq_source_new() would. */
 SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,
                                      const char *fragment);
+/* A file from the hub (hub.h "SKFL": its MASTER.SCP, good calls,
+ * patt3ch.lst, its own dictionary's days) — the source's thread; what came
+ * before the callback was set is handed to it at once, in order. */
+typedef void (*SkimHubFileCb)(const char *name, const guint8 *data, gsize len, gpointer user);
+void          skim_iq_source_hub_set_file_cb(SkimIqSource *s, SkimHubFileCb cb, gpointer user);
 /* A line up to the hub (SPOTX, STAT, STATUS, …); dropped while no link.
  * TRUE: sent whole. Any thread (one line at a time; it may block while the
  * hub reads). */
