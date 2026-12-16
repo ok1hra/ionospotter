@@ -22,4 +22,9 @@ void skim_log_ring_install(void);
  * oldest first. */
 char *skim_log_ring_json(void);
 
+/* The lines kept since *seq (0 = all still kept), a JSON object a line
+ * ending in '\n', oldest first; *seq moves past them. NULL: none new. A
+ * worker sends its log to its hub with it (LOG, docs/HUB.md). */
+char *skim_log_ring_since(guint64 *seq);
+
 G_END_DECLS

@@ -11,7 +11,8 @@
 # hub's [datalog] on, the worker keeps its session in its own dir and ships
 # it to the hub (dlship.h) — the hub's copy a prefix of the worker's file;
 # the worker's shadow extractors' events in the hub's analysis.db (EVT),
-# its extractors' spots judged by the hub's comparison (XSPOT).
+# its extractors' spots judged by the hub's comparison (XSPOT); its log at
+# the hub (LOG).
 #
 #   hub-mock.sh <ionospotter>
 set -uo pipefail
@@ -201,6 +202,20 @@ ls "$T"/h/dl/workers/pc2/"$sess"/callev-*.jsonl > /dev/null 2>&1 || ls "$T"/h/dl
 check "… and its decoders' files (callev trace / decodes)" $?
 v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/status.json")" 'd["datalog"]["workers"]["pc2"]["bytes"] > 0')
 [[ $v == True ]]; check "… the hub's status.json counts what pc2 shipped" $? "$v"
+
+# the worker's log at the hub (LOG): the Log tab's "pc2"
+v=
+for _ in $(seq 30); do
+  v=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/log?worker=pc2" |
+      python3 -c 'import json,sys; l=json.load(sys.stdin); print(sum("assigns 1 band to pc2" in x["text"] for x in l), len(l) > 5)' 2>/dev/null)
+  [[ $v == "1 True" ]] && break
+  sleep 0.5
+done
+[[ $v == "1 True" ]]; check "the hub's /api/log?worker=pc2: pc2's own log, its start included" $? "$v"
+v=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$HHTTP/api/log?worker=pc2")
+[[ $v == 403 ]]; check "… for the manager only" $? "$v"
+v=$(py "$sh" 'd["hub"]["workers"][0]["status"]["build"] == d["build"]')
+[[ $v == True ]]; check "… and its version beside the hub's (the same build)" $? "$v"
 
 # the worker's shadow extractors in the hub's analysis.db (EVT)
 adb=$(find "$T/h/state" -name analysis.db 2>/dev/null | head -1)
