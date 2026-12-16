@@ -2025,7 +2025,21 @@ in every clone and worktree (hra2 too) show what is still only local.
   and old live rows under them included); every column head sorts the rows
   loaded, ▴/▾ (`COLDEF`, `sorted()` in dbsearch.js; `skdbsv` keeps sort +
   box). The SNR fields lost `inputmode="numeric"` (a phone's keypad had no
-  minus).
+  minus). **share** (2026-12-16, Dan: "ma mit tlacitko na sdileni
+  vyhledavani"; `#dbs-share` beside CSV): the search shown — the question
+  as asked (`S.asked`, keep()'s, not the fields edited since), unique
+  calls, the sort — as `<page>#search?call=&band=&mode=&cont=&days=&snr_min=&snr_max=&unique=1&sort=&order=`
+  (empty ones left out), copied (clipboard API on a secure context, else
+  execCommand) and shown under the line (`#dbs-link`; a LAN host says the
+  link opens there only — `lanHost`); a coarse pointer with
+  navigator.share gets the share sheet. Opened, `linkParse` → `linkApply`
+  in tick() once the db answers (a visitor from outside: after the sign-in;
+  `hashchange` too): `fill()` (restore's checks, shared), the panel, one
+  search, the hash dropped like `#listen=`. The counts beside the field
+  wait while a search runs (from outside one question at a time: a 429 was
+  kept a minute, the line empty) and retry a refusal in 5 s. Tried in
+  headless Chromium against a mock station (4.7 k spots imported): link,
+  fresh browser, Back, a bad link, a visitor through a proxy, 390 px.
 - **`docs/cqww2026-extractors.html`**: the CQWW 2026 comparison (CW v4 +
   evidence extractor presets vs CW Skimmer Server, RBN referee; recall
   86.8 vs 81.0, bust 0.22 vs 3.01, 154.9 band-hours) — served by Pages,
