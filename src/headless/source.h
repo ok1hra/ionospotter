@@ -138,7 +138,9 @@ void         skim_hub_link_set_helper(guint want, const char *prefer);
  * the caller as skim_iq_source_new() would. */
 SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,
                                      const char *fragment);
-/* A line up to the hub (SPOT, STAT, STATUS); dropped while no link. Any thread. */
-void          skim_iq_source_hub_send(SkimIqSource *s, const char *line);
+/* A line up to the hub (SPOTX, STAT, STATUS, …); dropped while no link.
+ * TRUE: sent whole. Any thread (one line at a time; it may block while the
+ * hub reads). */
+gboolean      skim_iq_source_hub_send(SkimIqSource *s, const char *line);
 
 G_END_DECLS

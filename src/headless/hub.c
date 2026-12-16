@@ -309,15 +309,17 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
             g_clear_error(&e);
             break;
           }
+          const gsize was = rx->len;                 /* a long line: look at what came only */
           g_string_append_len(rx, tmp, n);
-          char *nl;
-          while ((nl = strchr(rx->str, '\n'))) {
+          char *nl = memchr(rx->str + was, '\n', rx->len - was);
+          while (nl) {
             *nl = '\0';
             char *line = g_strdup(rx->str);
             g_string_erase(rx, 0, (gssize)(nl - rx->str) + 1);
             g_strchomp(line);
             link_line(l, line, names);
             g_free(line);
+            nl = memchr(rx->str, '\n', rx->len);
           }
           if (rx->len > 1 << 20) { alive = FALSE; }
         }

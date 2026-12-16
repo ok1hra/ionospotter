@@ -159,7 +159,9 @@ void skim_hd_datalog_guard_start(SkimHdDatalog *d, SkimDlFull when_full);
  * with made-up numbers and no thread). delete: deletes at most ONE old
  * session and returns TRUE when it did — read the disk again then. */
 gboolean skim_hd_datalog_guard_tick(SkimHdDatalog *d, SkimDlFull when_full, double used_pct);
-/* The disk's Use% under dir (df's), NAN when it cannot be read. */
+/* The disk's Use% under dir (df's), NAN when it cannot be read;
+ * SKIM_DL_DISK_PCT (a debug switch) says it instead — the gates' /tmp may be
+ * fuller than 80 %. */
 double skim_hd_datalog_disk_pct(const char *dir);
 
 /* {"dir","what":"meta,…","rbn":[{"host","connected","lines","error"}],
