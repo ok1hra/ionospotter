@@ -11,7 +11,6 @@
 //   node tests/ohf-browser.js <ionospotter-ohf-test> <tests/ohf> <web dir>
 'use strict';
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
@@ -23,15 +22,15 @@ const OFF = 200;
 let fails = 0;
 const check = (what, ok) => { console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) fails++; };
 
-const out = fs.mkdtempSync(path.join(os.tmpdir(), 'ohf-browser-'));
+const out = require('./test-tmp.js').tmpdir('ohf-browser-');        // gone when the gate ends
 let a12, want;
-try {
+{
   execFileSync(path.resolve(gate), [path.resolve(tdir), '--emit', out], { stdio: 'ignore' });
   const buf = fs.readFileSync(path.join(out, 'stream-12k.f32'));
   a12 = new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length));
   want = fs.readFileSync(path.join(out, 'c-decodes.txt'), 'utf8').trim().split('\n').map((l) => l.split(' '))
     .map((f) => `${f[0]} ${f[1]} ${f[3]}`);                    // gear, call, payload ok
-} finally { fs.rmSync(out, { recursive: true, force: true }); }
+}
 const n12 = a12.length;
 check(`the C gate's stream: ${(n12 / 12000).toFixed(1)} s, ${want.length} bursts`, n12 > 12000 * 30 && want.length >= 10);
 
