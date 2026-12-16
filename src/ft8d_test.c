@@ -17,6 +17,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "test_tmp.h"
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -193,7 +194,7 @@ int main(int argc, char **argv) {
   const guint n4 = tones(ft4code, "CQ OK1HRA JO70", t, 128);
   check("ft4code: 105 tones (103 + the two ramp symbols)", n4 == 105 && t[0] == 0 && t[104] == 0);
 
-  char *dir = g_dir_make_tmp("ionospotter-ft8d-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("ionospotter-ft8d-XXXXXX", NULL);
   Dec d[32];
   guint fin = 0;
   int st = 0;

@@ -13,6 +13,7 @@
 #include <utime.h>
 
 #include "headless/skimsrv.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -33,7 +34,7 @@ static char *put(const char *dir, const char *rel, const char *text, long mtime)
 }
 
 int main(void) {
-  char *home = g_dir_make_tmp("skimsrv-XXXXXX", NULL);
+  char *home = skim_test_tmpdir("skimsrv-XXXXXX", NULL);
 
   char *j = skim_hd_skimsrv_json(home, NULL);
   check("no wine: not found, where it looked",

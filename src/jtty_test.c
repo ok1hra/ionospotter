@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "headless/jtty.h"
+#include "test_tmp.h"
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -163,7 +164,7 @@ static void cluster(const char *dir) {
 static gint by_str(gconstpointer a, gconstpointer b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static void fake_decoder(const char *argv0) {
   (void)argv0;
-  char *dir = g_dir_make_tmp("jtty-fake-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("jtty-fake-XXXXXX", NULL);
   /* 1: one frame, a call nobody knows — held; 2: growing "… DE OK7P", then
    * complete OK7PM over three frames; 3: the same one-frame call in another
    * message — confirmed; 4: one more unknown one-frame call — held; 5: an
@@ -243,7 +244,7 @@ int main(int argc, char **argv) {
         skim_jtty_covers(14070000, 96000, 14090000) && !skim_jtty_covers(14070000, 48000, 14090000));
 
   /* the transmission: WSJT-X's sjtty, at 1500 Hz, -10 dB in 2500 Hz */
-  char *dir = g_dir_make_tmp("jtty-gate-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("jtty-gate-XXXXXX", NULL);
   char *sj = g_canonicalize_filename(argv[2], NULL), *jd = g_canonicalize_filename(argv[1], NULL);
   char *cmd = g_strdup_printf("cd '%s' && '%s' 'CQ CQ DE OK1HRA OK1HRA K' 1500 0.5 0.0 1 384 1 -10 >/dev/null 2>&1",
                               dir, sj);

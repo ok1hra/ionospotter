@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "engine/own_calls.h"
+#include "test_tmp.h"
 
 static int fails;
 
@@ -83,7 +84,7 @@ static void synthetic(void) {
   check(skim_own_history(k, D) == 30, "history: 30 days with spots");
   check(!skim_own_feats(k, "OK1HRA", t, 31, v), "under the history asked for: no answer");
   /* a day to its file and back */
-  char *dir = g_dir_make_tmp("own-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("own-XXXXXX", NULL);
   GError *e = NULL;
   check(skim_own_save_day(k, dir, D - 3, &e), "a day saved");
   char *p = g_build_filename(dir, "20251209.tsv", NULL);

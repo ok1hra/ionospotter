@@ -10,6 +10,7 @@
 
 #include "headless/minisign.h"
 #include "minisign_testkit.h"
+#include "test_tmp.h"
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -26,7 +27,7 @@ static gboolean ok_with(const char *path, const char *sig, const char *const *ke
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("skim-ms-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-ms-XXXXXX", NULL);
   char *f = g_build_filename(dir, "ionospotter-9.9.9-x86_64.AppImage", NULL);
   g_file_set_contents(f, "#!/bin/sh\necho fake\n", -1, NULL);
   SkimMsKey *k = skim_ms_key_new(), *other = skim_ms_key_new();

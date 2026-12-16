@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "headless/archive.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -42,7 +43,7 @@ static guint count(const char *s, const char *what) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("skim-archive-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-archive-XXXXXX", NULL);
   char *sub = g_build_filename(dir, "spots", NULL);
   const gint64 midnight = 1795046400;          /* 2026-11-19 00:00:00 UTC */
 

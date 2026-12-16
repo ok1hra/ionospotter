@@ -36,6 +36,7 @@
 #include "engine/dcw4_callread.h"
 #include "engine/dcw4_kernel.h"
 #include "engine/drtty_kws.h"
+#include "test_tmp.h"
 
 static int fails;
 
@@ -565,7 +566,7 @@ static void learned_names(void) {
 }
 
 int main(int argc, char **argv) {
-  char *dir = g_dir_make_tmp("callev-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("callev-XXXXXX", NULL);
   synthetic(dir);
   synthetic_rtty(dir);
   gbdt_rows();
