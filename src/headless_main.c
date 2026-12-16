@@ -368,6 +368,8 @@ typedef struct {
   SkimHdDatalog *dlog;         /* [datalog]: the decoders' data, for development; NULL */
   SkimHdDlShip  *dlship;       /* a worker's: its session up the link (dlship.h)  */
   GHashTable    *dl_in;        /* a hub's: worker → guint64[2] bytes, lines refused (rlock) */
+  GHashTable    *wlog;         /* a hub's: worker → GQueue of its log lines' JSON (rlock) */
+  guint64        log_seq;      /* a worker's: its log lines sent up (LOG)          */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdFastRx    *fastrx;     /* Fast RX: the fast bitstream's receivers (fastrx.h) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
@@ -4929,8 +4931,21 @@ static void wf_view(const char *visitor, gconstpointer conn, const char *band, d
 
 static char *web_log(GHashTable *q, SkimHdWebWho who, guint *st, const char **type,
                      gpointer user) {
-  (void)q; (void)who; (void)st; (void)type; (void)user;
-  return skim_log_ring_json();
+  (void)who; (void)st; (void)type;
+  Hd *h = user;
+  const char *wk = q ? g_hash_table_lookup(q, "worker") : NULL;
+  if (!wk || !*wk) { return skim_log_ring_json(); }
+  /* a worker's: what it sent up (LOG), its last SKIM_LOG_RING_LINES */
+  GString *o = g_string_new("[");
+  g_mutex_lock(&h->rlock);
+  GQueue *wq = h->wlog ? g_hash_table_lookup(h->wlog, wk) : NULL;
+  for (GList *l = wq ? wq->head : NULL; l; l = l->next) {
+    if (o->len > 1) { g_string_append_c(o, ','); }
+    g_string_append(o, l->data);
+  }
+  g_mutex_unlock(&h->rlock);
+  g_string_append_c(o, ']');
+  return g_string_free(o, FALSE);
 }
 
 /* ---- main ------------------------------------------------------------------------ */
@@ -5292,6 +5307,8 @@ static void hub_spotx(Hd *h, const char *worker, const char *json) {
 /* Every line of a worker the hub does not read itself (its link's thread):
  * its spots whole, its digital modes' cycles into this hub's modules — as
  * if decoded here (the palettes, the statistics, the spots, the uploads). */
+static void wlog_free(gpointer q) { g_queue_free_full(q, g_free); }
+
 static void hub_line(const char *worker, const char *line, gpointer user) {
   Hd *h = user;
   if (g_str_has_prefix(line, "SPOTX ")) {
@@ -5340,6 +5357,26 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
                           g_ascii_strtoll(f[5], NULL, 10));
     }
     g_strfreev(f);
+  } else if (g_str_has_prefix(line, "LOG ")) {   /* its log: the Log tab's (/api/log?worker=) */
+    const char *j = line + 4;
+    if (*j != '{') { return; }
+    g_mutex_lock(&h->rlock);
+    if (!h->wlog) { h->wlog = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, wlog_free); }
+    GQueue *q = g_hash_table_lookup(h->wlog, worker);
+    if (!q) {
+      q = g_queue_new();
+      g_hash_table_insert(h->wlog, g_strdup(worker), q);
+    }
+    g_queue_push_tail(q, g_strdup(j));
+    while (q->length > SKIM_LOG_RING_LINES) { g_free(g_queue_pop_head(q)); }
+    g_mutex_unlock(&h->rlock);
+    /* its warnings in this log too, under its name: one place to look */
+    if (strstr(j, "\"level\":\"warn\"") || strstr(j, "\"level\":\"crit\"") || strstr(j, "\"level\":\"error\"")) {
+      GHashTable *t = skim_json_flat(j, strlen(j));
+      const char *text = t ? g_hash_table_lookup(t, "text") : NULL;
+      if (text) { g_warning("worker %s: %s", worker, text); }
+      if (t) { g_hash_table_unref(t); }
+    }
   } else if (g_str_has_prefix(line, "DLF ")) {   /* [datalog]: the worker's session (dlship.h) */
     if (!h->dlog || !h->cfg.datalog_dir) { return; }
     GError *e = NULL;
@@ -6034,6 +6071,15 @@ static void worker_report(Hd *h) {
   g_mutex_lock(&h->snap_lock);
   if (h->snap_json) { g_string_append_printf(o, "STATUS %s\n", h->snap_json); }
   g_mutex_unlock(&h->snap_lock);
+  char *log = skim_log_ring_since(&h->log_seq);  /* its log, at the hub (LOG) */
+  if (log) {
+    for (char *l = log, *nl; *l; l = nl + 1) {
+      nl = strchr(l, '\n');
+      g_string_append(o, "LOG ");
+      g_string_append_len(o, l, nl - l + 1);
+    }
+    g_free(log);
+  }
   skim_iq_source_hub_send(h->src, o->str);
   g_string_free(o, TRUE);
 }
@@ -7901,6 +7947,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->spotdb, skim_hd_spotdb_free);     /* writes what waits   */
   g_clear_pointer(&h->dlog, skim_hd_datalog_free);
   g_clear_pointer(&h->dl_in, g_hash_table_unref);
+  g_clear_pointer(&h->wlog, g_hash_table_unref);
   g_clear_pointer(&h->archive_err, g_free);
   g_clear_pointer(&h->temp_paths, g_ptr_array_unref);
   g_clear_pointer(&h->peers, skim_hd_peers_free);  /* they spot into the feed */

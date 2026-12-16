@@ -12,9 +12,10 @@ typedef struct {
   char  *text;
 } Line;
 
-static GMutex lock;
-static Line   ring[SKIM_LOG_RING_LINES];
-static guint  head, count;
+static GMutex  lock;
+static Line    ring[SKIM_LOG_RING_LINES];
+static guint   head, count;
+static guint64 total;                  /* lines ever kept: skim_log_ring_since */
 
 static const char *level_name(GLogLevelFlags l) {
   if (l & G_LOG_LEVEL_ERROR) { return "error"; }
@@ -42,6 +43,7 @@ static GLogWriterOutput writer(GLogLevelFlags level, const GLogField *fields, gs
       g_strlcpy(l->level, level_name(level), sizeof(l->level));
       head = (head + 1) % SKIM_LOG_RING_LINES;
       if (count < SKIM_LOG_RING_LINES) { count++; }
+      total++;
       g_mutex_unlock(&lock);
     }
   }
@@ -50,21 +52,38 @@ static GLogWriterOutput writer(GLogLevelFlags level, const GLogField *fields, gs
 
 void skim_log_ring_install(void) { g_log_set_writer_func(writer, NULL, NULL); }
 
+static void line_json(GString *o, const Line *l) {
+  GDateTime *t = g_date_time_new_from_unix_utc(l->t_us / G_USEC_PER_SEC);
+  char *ts = g_date_time_format(t, "%H:%M:%S");
+  g_date_time_unref(t);
+  g_string_append_printf(o, "{\"t\":\"%sZ\",\"level\":\"%s\",\"text\":\"", ts, l->level);
+  skim_json_append(o, l->text);
+  g_string_append(o, "\"}");
+  g_free(ts);
+}
+
 char *skim_log_ring_json(void) {
   GString *o = g_string_new("[");
   g_mutex_lock(&lock);
   for (guint k = 0; k < count; k++) {
-    const Line *l = &ring[(head + SKIM_LOG_RING_LINES - count + k) % SKIM_LOG_RING_LINES];
-    GDateTime *t = g_date_time_new_from_unix_utc(l->t_us / G_USEC_PER_SEC);
-    char *ts = g_date_time_format(t, "%H:%M:%S");
-    g_date_time_unref(t);
-    g_string_append_printf(o, "%s{\"t\":\"%sZ\",\"level\":\"%s\",\"text\":\"", k ? "," : "",
-                           ts, l->level);
-    skim_json_append(o, l->text);
-    g_string_append(o, "\"}");
-    g_free(ts);
+    if (k) { g_string_append_c(o, ','); }
+    line_json(o, &ring[(head + SKIM_LOG_RING_LINES - count + k) % SKIM_LOG_RING_LINES]);
   }
   g_mutex_unlock(&lock);
   g_string_append_c(o, ']');
   return g_string_free(o, FALSE);
+}
+
+char *skim_log_ring_since(guint64 *seq) {
+  g_mutex_lock(&lock);
+  const guint64 first = total - count;           /* the oldest line still kept */
+  if (*seq < first) { *seq = first; }
+  GString *o = NULL;
+  for (; *seq < total; (*seq)++) {
+    if (!o) { o = g_string_new(NULL); }
+    line_json(o, &ring[(head + SKIM_LOG_RING_LINES - (guint)(total - *seq)) % SKIM_LOG_RING_LINES]);
+    g_string_append_c(o, '\n');
+  }
+  g_mutex_unlock(&lock);
+  return o ? g_string_free(o, FALSE) : NULL;
 }

@@ -826,15 +826,40 @@ function renderStatus(d) {
 
   $('#workers-box').hidden = !workers.length;
   if (workers.length) {
+    // the cluster (docs/HUB.md): each worker's own status comes up its link
+    // every 10 s — its machine read here, no page of its own needed
+    const shipped = (d.datalog && d.datalog.workers) || {};
+    const wcell = (w) => {
+      const s = w.status;
+      if (!s) return '<td>–</td><td>–</td><td>–</td><td>–</td>';
+      const other = d.build && s.build && s.build !== d.build;
+      const ver = `<td class="${other ? 'warm' : ''}" title="${esc(other
+        ? `IonoSpotter ${s.build} — not this hub's ${d.build}: a worker takes the hub's [update] and updates itself at its hour, or by hand`
+        : `IonoSpotter ${s.build || s.version}`)}">${esc(s.version || '–')}</td>`;
+      const temp = s.cpu_temp_c != null
+        ? `<td title="the worker's hottest CPU sensor: under 70 °C fine, 70–85 °C warm, 85 °C and more hot${s.thermal && s.thermal.paused && s.thermal.paused.length ? ` — its thermal guard pauses ${esc(s.thermal.paused.join(', '))}` : ''}"><b class="temp ${tempClass(s.cpu_temp_c)}">${fmt(s.cpu_temp_c)} °C</b></td>`
+        : '<td class="mut" title="the worker reads no CPU sensor">–</td>';
+      const up = `<td title="since the worker's start">${s.uptime_s != null ? uptime(s.uptime_s) : '–'}</td>`;
+      const lost = `<td class="${s.lost_pct > 0.1 ? 'bad' : ''}" title="the IQ the worker missed of what this hub sent (sequence gaps), % since its start">${s.lost_pct != null ? fmt(s.lost_pct, 2) + ' %' : '–'}</td>`;
+      return ver + temp + up + lost;
+    };
+    const dlCell = (w) => {
+      const x = shipped[w.name];
+      return x ? `<td title="[datalog]: what ${esc(w.name)} shipped of its session into this hub's ${esc(d.datalog.dir || '')}/../workers/${esc(w.name)}/${x.refused ? ` — ${fmt(x.refused)} lines refused (the log says why)` : ''}" class="${x.refused ? 'warm' : ''}">${fmt(x.bytes / 1e6, 1)} MB</td>` : '<td>–</td>';
+    };
+    const hasDl = Object.keys(shipped).length > 0;
     $('#workers').innerHTML = '<tr><th>worker</th><th class="l">address</th><th class="l">bands</th><th>Mb/s</th>' +
-      '<th>dropped</th><th>spots in</th><th>CPU</th></tr>' + workers.map((w) =>
+      '<th>dropped</th><th>spots in</th><th>CPU</th><th>version</th><th>CPU °C</th><th>up</th><th>IQ lost</th>' +
+      (hasDl ? '<th>datalog</th>' : '') + '<th></th></tr>' + workers.map((w) =>
         `<tr><td>${esc(w.name)}${w.auto ? ' <small class="mut" title="joined by itself: the Red Pitaya was busy, this hub offered bands">helper</small>' : ''}</td>` +
         `<td class="l">${esc(w.addr)}</td><td class="l">${w.assigned
           ? esc(w.bands.map((i) => d.bands[i] ? d.bands[i].band : `#${i}`).join(', '))
           : w.auto ? '<span class="mut">no offered band free</span>'
           : '<span class="mut">none assigned — Settings → Bands & modes → decoded by</span>'}</td>` +
         `<td>${fmt(w.mbps, 1)}</td><td class="${w.dropped ? 'bad' : ''}">${fmt(w.dropped)}</td><td>${fmt(w.spots)}</td>` +
-        `${((c) => c ? `<td title="${esc(c.tip)}">${c.text}</td>` : '<td>–</td>')(w.status && cpuLoad(w.status, true))}</tr>`).join('');
+        `${((c) => c ? `<td title="${esc(c.tip)}">${c.text}</td>` : '<td>–</td>')(w.status && cpuLoad(w.status, true))}` +
+        wcell(w) + (hasDl ? dlCell(w) : '') +
+        `<td>${$('#tab-log') ? `<a href="#" class="wlog" data-worker="${esc(w.name)}" title="the worker's log, here (Log)">log</a>` : ''}</td></tr>`).join('');
   }
   const peers = d.peers || [];
   $('#peers-box').hidden = !peers.length;
@@ -5123,10 +5148,23 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---- log -------------------------------------------------------------------------
+// the cluster: a worker's log at its hub (LOG lines, /api/log?worker=)
+let logWorker = '';
+function logSources() {
+  const names = status && status.hub ? status.hub.workers.map((w) => w.name) : [];
+  if (logWorker && !names.includes(logWorker)) names.push(logWorker);
+  const box = $('#log-src');
+  box.hidden = !names.length;
+  if (!names.length) return;
+  box.innerHTML = 'log of <span class="seg">' + ['', ...names].map((n) =>
+    `<button type="button" data-w="${esc(n)}" class="${n === logWorker ? 'on' : ''}">${n ? esc(n) : 'this PC'}</button>`).join('') +
+    '</span> <span class="mut">a worker sends its log here every 10 s; its warnings also show in this PC\'s, under its name</span>';
+}
 tabs.log = {
   enter() { this.refresh(); },
   async refresh() {
-    const lines = await getJSON('api/log');
+    logSources();
+    const lines = await getJSON(logWorker ? `api/log?worker=${encodeURIComponent(logWorker)}` : 'api/log');
     const el = $('#log');
     const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
     el.innerHTML = lines.map((l) =>
@@ -5136,6 +5174,14 @@ tabs.log = {
   },
 };
 let visitorsAt = 0;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('#log-src button[data-w]');
+  const a = e.target.closest('a.wlog[data-worker]');
+  if (!b && !a) return;
+  e.preventDefault();
+  logWorker = b ? b.dataset.w : a.dataset.worker;
+  if (tab !== 'log') show('log'); else tabs.log.refresh();
+});
 // the visitors' log for the managers: who is here now, the last visits, the refusals
 function renderVisitors(v) {
   $('#visitors-box').hidden = !!v.off;
