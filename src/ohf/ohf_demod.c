@@ -13,6 +13,7 @@
 #include "ohf_rx.h"
 
 #include <fftw3.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -873,7 +874,21 @@ static const LpfNode *decim_lpf(double cut, int nTaps, double beta) {
   return l;
 }
 
-/* the filter's spectrum at FFT size n (forward, zero-padded), made once */
+/* smallest n >= min that is a multiple of mult and 2^a 3^b 5^c (FFTW's
+ * fast sizes; at 16-32 k they beat the power of two: 30720 157 µs, 32768
+ * 245 µs, 15360 68 µs, 16384 108 µs) */
+static int smooth_size(int min, int mult) {
+  for (int n = ((min + mult - 1) / mult) * mult;; n += mult) {
+    int m = n;
+    while (m % 2 == 0) m /= 2;
+    while (m % 3 == 0) m /= 3;
+    while (m % 5 == 0) m /= 5;
+    if (m == 1) return n;
+  }
+}
+
+/* the filter's spectrum at FFT size n (forward, zero-padded) times
+ * e^{j2π k half/n} — the 'same' convolution's centring — made once a size */
 static const fftw_complex *lpf_spec(const LpfNode *l, int n) {
   LpfNode *m = (LpfNode *)l;
   pthread_mutex_lock(&fxmu);
@@ -882,6 +897,11 @@ static const fftw_complex *lpf_spec(const LpfNode *l, int n) {
   fftw_complex *H = fx_alloc(n);
   for (int i = 0; i < n; i++) { H[i][0] = i < l->nTaps ? l->h[i] : 0; H[i][1] = 0; }
   fx_run(H, n, FFTW_FORWARD);
+  int half = (l->nTaps - 1) >> 1;
+  for (int k = 0; k < n; k++) {
+    double an = TWO_PI * (double)(((long long)k * half) % n) / n, c = cos(an), sn = sin(an), hr = H[k][0], hi = H[k][1];
+    H[k][0] = hr * c - hi * sn; H[k][1] = hr * sn + hi * c;
+  }
   LpfSpec *q = calloc(1, sizeof(LpfSpec));
   if (!q) abort();
   q->n = n; q->H = H;
@@ -891,26 +911,84 @@ static const fftw_complex *lpf_spec(const LpfNode *l, int n) {
   return H;
 }
 
-/* conv_same_real(sig, lp->h, scale 1) taken at every decim-th sample, n2x of
- * them: the search's low-pass before its 2x decimation, on FFTW */
-static OhfCx lpf_decimate(OhfArena *a, OhfCx x, const LpfNode *lp, int decim, int n2x) {
-  int nx = x.n, nh = lp->nTaps, n = next_pow2(nx + nh - 1);
+/* conv_same_real(x, lp->h, 1) at every decim-th sample, n2x of them, from X
+ * = FFT_n(x zero-padded), n >= nx + taps - 1 and a multiple of decim — the
+ * search's low-pass and 2x decimation. The decimated samples of an inverse
+ * DFT are the inverse DFT of the spectrum folded n/decim wide: one small
+ * transform. sb: x rotated by -sb bins first (x[m]·e^{-j2π sb m/n}, the
+ * spectrum read sb bins up) — a narrow slot's carrier off the shared one. */
+static OhfCx lpf_fold(OhfArena *a, const fftw_complex *X, int n, int sb, const LpfNode *lp, int decim, int n2x) {
+  int K = n / decim;
   const fftw_complex *H = lpf_spec(lp, n);
-  fftw_complex *X = fx_alloc(n);
-  for (int i = 0; i < nx; i++) { X[i][0] = x.re[i]; X[i][1] = x.im[i]; }
-  for (int i = nx; i < n; i++) { X[i][0] = 0; X[i][1] = 0; }
-  fx_run(X, n, FFTW_FORWARD);
-  for (int k = 0; k < n; k++) {
-    double ar = X[k][0], ai = X[k][1], br = H[k][0], bi = H[k][1];
-    X[k][0] = ar * br - ai * bi; X[k][1] = ar * bi + ai * br;
+  fftw_complex *Z = fx_alloc(K);
+  memset(Z, 0, sizeof(fftw_complex) * (size_t)K);
+  int sh = ((sb % n) + n) % n;
+  for (int l = 0; l < decim; l++) {
+    const fftw_complex *Hl = H + (size_t)l * K;
+    int j = l * K + sh;
+    if (j >= n) j -= n;
+    for (int k0 = 0; k0 < K; k0++) {
+      double xr = X[j][0], xi = X[j][1], hr = Hl[k0][0], hi = Hl[k0][1];
+      Z[k0][0] += xr * hr - xi * hi; Z[k0][1] += xr * hi + xi * hr;
+      if (++j == n) j = 0;
+    }
   }
-  fx_run(X, n, FFTW_BACKWARD);
-  int half = (nh - 1) >> 1;
+  fx_run(Z, K, FFTW_BACKWARD);
   double g = 1.0 / n;
   OhfCx out = ohf_cx(a, n2x);
-  for (int i = 0; i < n2x; i++) { out.re[i] = X[half + i * decim][0] * g; out.im[i] = X[half + i * decim][1] * g; }
+  for (int i = 0; i < n2x; i++) { out.re[i] = Z[i][0] * g; out.im[i] = Z[i][1] * g; }
+  fftw_free(Z);
+  return out;
+}
+
+static OhfCx lpf_decimate(OhfArena *a, OhfCx x, const LpfNode *lp, int decim, int n2x) {
+  int n = smooth_size(x.n + lp->nTaps - 1, decim);
+  fftw_complex *X = fx_alloc(n);
+  for (int i = 0; i < x.n; i++) { X[i][0] = x.re[i]; X[i][1] = x.im[i]; }
+  for (int i = x.n; i < n; i++) { X[i][0] = 0; X[i][1] = 0; }
+  fx_run(X, n, FFTW_FORWARD);
+  OhfCx out = lpf_fold(a, X, n, 0, lp, decim, n2x);
   fftw_free(X);
   return out;
+}
+
+/* ── one scan tick's baseband window, its spectrum made once ───────────────
+ * The narrow slots of a tick all search the same shared window, each rotated
+ * to its own carrier: rotation + low-pass + decimation were 0.7 ms a slot a
+ * scan (2026-12-16). At n = 30720 (a multiple of 384: the default slots'
+ * offsets from 1500 Hz — -900 -350 0 +200 +750 — are whole bins of
+ * 0.625 Hz) the window's one spectrum serves every slot: its rotation is a
+ * shift of the spectrum, its filter and decimation a fold. A slot whose
+ * offset is no whole bin takes the time path. */
+#define NARROW_LP_TAPS 513
+typedef struct {
+  OhfCx bb;                             /* the window, centred on the shared carrier */
+  int n;                                /* 0 = not made yet */
+  fftw_complex *X;
+  double inPwr;                         /* mean |bb|² */
+} SpecWin;
+
+static const fftw_complex *specwin_X(SpecWin *w) {
+  if (!w->X) {
+    int n = smooth_size(w->bb.n + NARROW_LP_TAPS - 1, 384);
+    fftw_complex *X = fx_alloc(n);
+    double p = 0;
+    for (int i = 0; i < w->bb.n; i++) {
+      X[i][0] = w->bb.re[i]; X[i][1] = w->bb.im[i];
+      p += w->bb.re[i] * w->bb.re[i] + w->bb.im[i] * w->bb.im[i];
+    }
+    for (int i = w->bb.n; i < n; i++) { X[i][0] = 0; X[i][1] = 0; }
+    fx_run(X, n, FFTW_FORWARD);
+    w->X = X; w->n = n; w->inPwr = p / w->bb.n;
+  }
+  return w->X;
+}
+static void specwin_free(SpecWin *w) { if (w->X) fftw_free(w->X); w->X = NULL; w->n = 0; }
+/* the spectrum's bins of a rotation by shiftHz, or INT_MIN when it is none */
+static int specwin_bins(SpecWin *w, double shiftHz) {
+  specwin_X(w);
+  double sb = shiftHz * w->n / FS, r = round(sb);
+  return fabs(sb - r) < 1e-6 ? (int)r : INT_MIN;
 }
 
 static void vdot(OhfCx a, int aOff, OhfCx b, int bOff, int n, double *outr, double *outi) {
@@ -920,8 +998,12 @@ static void vdot(OhfCx a, int aOff, OhfCx b, int bOff, int n, double *outr, doub
 }
 
 /* prod[k] = conj(PF[(k - b) mod n]) * RX[k], all interleaved; two runs
- * without the wrap, so each is one SIMD loop */
-static inline void shift_mul_run(const double *restrict P, const double *restrict X, double *restrict o, int n) {
+ * without the wrap, so each is one SIMD loop (AVX2 where there is one; no
+ * FMA — -ffp-contract=off — so the same products) */
+#if defined(__x86_64__) && defined(__GNUC__)
+__attribute__((target_clones("avx2", "default")))
+#endif
+static void shift_mul_run(const double *restrict P, const double *restrict X, double *restrict o, int n) {
   for (int k = 0; k < n; k++) {
     double a = P[2 * k], c = -P[2 * k + 1], xr = X[2 * k], xi = X[2 * k + 1];
     o[2 * k] = a * xr - c * xi; o[2 * k + 1] = a * xi + c * xr;
@@ -1093,7 +1175,10 @@ static BankRes cfo_bank(OhfArena *a, Spec *S, const Tpl *tpls, int ntpl, int val
   return r;
 }
 
-OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo, double thresholdZ) {
+/* sig = the window; or win != NULL: the shared window rotated by winSb of
+ * its spectrum's bins (sig unused) */
+static OhfSync acquire(OhfArena *a, OhfCx sig, SpecWin *win, int winSb, double winShiftHz, bool narrow, double maxCfo,
+                       double thresholdZ) {
   if (maxCfo <= 0) maxCfo = 250;
   if (thresholdZ <= 0) thresholdZ = 19.5;
   int baud = narrow ? 400 : 2400;
@@ -1107,19 +1192,22 @@ OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo,
   OhfCx pre2x = P2.p;
   double ePre = P2.e;
   int L = pre2x.n;
-  int nIn = sig.n, n2x = nIn / decim;
+  int nIn = win ? win->bb.n : sig.n, n2x = nIn / decim;
   OhfSync fail = { false, narrow, false, 0, thresholdZ, 0, 0, 0 };
   if (n2x < L + 4) return fail;
   double bwKeep = dmin((narrow ? 0.41 : 0.45) * fs2x, (narrow ? 0.55 : 0.60) * baud + maxCfo + (narrow ? 0 : 150));
   int nTapsLp = narrow ? 513 : 65;
   double betaLp = narrow ? 9 : 8;
   const LpfNode *lp = decim_lpf(ohf_jsround(bwKeep / FS * 1e6) / 1e6, nTapsLp, betaLp);
-  OhfCx rx2 = lpf_decimate(a, sig, lp, decim, n2x);
+  OhfCx rx2 = win && nTapsLp == NARROW_LP_TAPS ? lpf_fold(a, specwin_X(win), win->n, winSb, lp, decim, n2x)
+                                              : lpf_decimate(a, sig, lp, decim, n2x);
   double *csum = OA_NEW(a, double, n2x + 1);
   double mp2 = 0;
   for (int i = 0; i < n2x; i++) { double p = rx2.re[i] * rx2.re[i] + rx2.im[i] * rx2.im[i]; csum[i + 1] = csum[i] + p; mp2 += p; }
   mp2 /= n2x;
-  double inPwr = 0; for (int i = 0; i < nIn; i++) inPwr += sig.re[i] * sig.re[i] + sig.im[i] * sig.im[i]; inPwr /= nIn;
+  double inPwr = 0;
+  if (win) inPwr = win->inPwr;      /* |rotated|² = |bb|² */
+  else { for (int i = 0; i < nIn; i++) inPwr += sig.re[i] * sig.re[i] + sig.im[i] * sig.im[i]; inPwr /= nIn; }
   int valid = n2x - L + 1;
   double eFloor = dmax(dmax(1e-12, 1e-6 * mp2 * L), 1e-4 * inPwr * L);
   double enbwHz = FS * lp->enbw, norm = (enbwHz / fs2x) * L / dmax(ePre, 1e-18);
@@ -1181,7 +1269,16 @@ OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo,
   /* full-rate timing + earliest path */
   int coarse = bestIdx * decim, rad = imax(24, 14 * sps);
   int lo = imax(0, coarse - rad), hi = imin(nIn, coarse + (nPre + 16) * sps + rad);
-  OhfCx loc = rotate(a, ohf_cx_view(sig, lo, hi), cfo, FS);
+  OhfCx reg;
+  if (win) {                         /* the shared window rotated over [lo, hi): rotate()'s phase from its sample 0 */
+    reg = ohf_cx(a, hi - lo);
+    double w = -TWO_PI * winShiftHz / FS;
+    for (int i = lo; i < hi; i++) {
+      double c = cos(w * i), sn = sin(w * i), xr = win->bb.re[i], xi = win->bb.im[i];
+      reg.re[i - lo] = xr * c - xi * sn; reg.im[i - lo] = xr * sn + xi * c;
+    }
+  } else reg = ohf_cx_view(sig, lo, hi);
+  OhfCx loc = rotate(a, reg, cfo, FS);
   int nrrc;
   const double *rrc = ohf_rrc_taps(sps, alpha, 24, &nrrc);
   OhfCx mf = conv_same_real(a, loc, rrc, nrrc, 1 / sqrt((double)sps));
@@ -1216,6 +1313,10 @@ OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo,
   }
   OhfSync r = { true, narrow, useSeg, bestZ, thresholdZ, cfo, start, start + (double)nPre * sps };
   return r;
+}
+
+OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo, double thresholdZ) {
+  return acquire(a, sig, NULL, 0, 0, narrow, maxCfo, thresholdZ);
 }
 
 /* ── UW refinement / tracking (sync.py) ─────────────────────────────────── */
@@ -1920,7 +2021,7 @@ static void sdet_parse_header_end(SDet *d) {
   ohf_arena_free(a);
 }
 
-typedef struct { OhfCx bb; double carrierHz, delayAudio; bool have; } Shared;
+typedef struct { OhfCx bb; double carrierHz, delayAudio; bool have; SpecWin win; } Shared;
 
 static void pkt_add(OhfPacket **out, int *count, OhfPacket p) {
   *out = realloc(*out, sizeof(OhfPacket) * (*count + 1));
@@ -1928,7 +2029,7 @@ static void pkt_add(OhfPacket **out, int *count, OhfPacket p) {
   (*out)[(*count)++] = p;
 }
 
-static void sdet_push(SDet *d, const double *c, int n, const Shared *shared, bool skipIdle, OhfPacket **out, int *count) {
+static void sdet_push(SDet *d, const double *c, int n, Shared *shared, bool skipIdle, OhfPacket **out, int *count) {
   if (!n) return;
   dbuf_append(&d->buf, c, n);
   d->sinceScan += n;
@@ -1969,12 +2070,17 @@ static void sdet_push(SDet *d, const double *c, int n, const Shared *shared, boo
   OhfArena *a = ohf_arena_new();
   OhfCx bb;
   long long scanStart;
-  int segLen;
+  int segLen, winSb = 0;
+  bool useWin = false;
+  double winShift = 0;
   if (shared && shared->have && shared->bb.n) {
     OhfCx src = shared->bb;
     if (wideOnly) { int mx = (int)ohf_jsround(target * FS); if (src.n > mx) src = ohf_cx_view(src, src.n - mx, src.n); }
     double shift = d->carrierHz - shared->carrierHz;
-    bb = fabs(shift) < 1e-6 ? src : rotate(a, src, shift, FS);
+    /* a narrow slot on the full window: the window's spectrum, shifted */
+    if (!d->enableWide && !wideOnly && src.n == shared->bb.n && (winSb = specwin_bins(&shared->win, shift)) != INT_MIN) {
+      useWin = true; winShift = shift; bb = src;
+    } else bb = fabs(shift) < 1e-6 ? src : rotate(a, src, shift, FS);
     segLen = (int)ohf_jsround(bb.n * (d->fs / FS));
     scanStart = (d->bufStart + d->buf.len) - segLen - (long long)ohf_jsround(shared->delayAudio);
   } else {
@@ -1993,7 +2099,8 @@ static void sdet_push(SDet *d, const double *c, int n, const Shared *shared, boo
     if (sw.detected) { sync = sw; have = true; scanStart += trim; }
   }
   if (!have && doNarrow && segLen >= (int)floor(1.1 * d->fs)) {
-    OhfSync sn = ohf_acquire_preamble(a, bb, true, d->maxCfo, 28);
+    OhfSync sn = useWin ? acquire(a, bb, &shared->win, winSb, winShift, true, d->maxCfo, 28)
+                        : ohf_acquire_preamble(a, bb, true, d->maxCfo, 28);
     if (sn.detected) { sync = sn; have = true; }
   }
   if (have) {
@@ -2107,7 +2214,7 @@ static int mdet_push1(OhfMultiDet *m, const double *c, int n, bool skipIdle, Ohf
   m->bbr = br; m->bbi = bi; m->bbn = oldBb + nn;
   bool wideActive = false;
   for (int i = 0; i < m->ndet; i++) if (m->dets[i].active && m->dets[i].enableWide) wideActive = true;
-  Shared sh = { { 0 }, 0, 0, false };
+  Shared sh = { { 0 }, 0, 0, false, { { 0 }, 0, NULL, 0 } };
   if (!skipIdle && m->sharedLen >= (long long)floor(0.45 * m->fs)) {
     bool anyN = false, anyW = false;
     for (int i = 0; i < m->ndet; i++) {
@@ -2121,7 +2228,7 @@ static int mdet_push1(OhfMultiDet *m, const double *c, int n, bool skipIdle, Ohf
       int len = imin(m->bbn, (int)ohf_jsround(target * FS));
       OhfCx all = { m->bbr, m->bbi, m->bbn };
       sh.bb = ohf_cx_view(all, m->bbn - len, m->bbn);
-      sh.carrierHz = m->wideHz; sh.delayAudio = m->bbs.delayAudio; sh.have = true;
+      sh.carrierHz = m->wideHz; sh.delayAudio = m->bbs.delayAudio; sh.have = true; sh.win.bb = sh.bb;
       m->sinceScan = 0;
     }
   }
@@ -2130,6 +2237,7 @@ static int mdet_push1(OhfMultiDet *m, const double *c, int n, bool skipIdle, Ohf
     SDet *d = &m->dets[i];
     sdet_push(d, c, n, sh.have ? &sh : NULL, skipIdle || (wideActive && !d->enableWide), out, &count);
   }
+  specwin_free(&sh.win);
   if (m->nSlots && count > before) {
     /* activeN + the valid narrow packets: their carriers */
     double validN[64]; int nv = 0;
