@@ -923,7 +923,19 @@ static void shift_mul(OhfCx PF, OhfCx RX, int b, fftw_complex *prod) {
   shift_mul_run(PF.re, PF.im, RX.re + sh, RX.im + sh, o + 2 * sh, n - sh);
 }
 
-#define ACQ_COARSE 3
+/* The bank's coarse step, in fine bins: a coarse bin at or over `pre` (the
+ * threshold × 0.75 × the scalloping between the coarse and the fine grid)
+ * has its neighbours evaluated too. Upstream's 3 everywhere put the wide
+ * bank's pre at 8.1 and the segments' at 14.2, under the noise's own maxima
+ * (a bin's best lag on noise: wide 8-12, up to 20; segments 12-14, up to
+ * 24), so on noise nearly every wide bin was refined (142 of 143 evaluated)
+ * and a third of the segments' — the coarse pass bought nothing. At 2 their
+ * pre is 15.1 and 26.1, over the noise: the coarse pass alone, and every bin a
+ * signal at the threshold reaches is still refined (2026-12-16). The narrow
+ * full bank keeps 3 (pre 13.7, already over its noise, 4-9). */
+#define ACQ_COARSE_WIDE   2
+#define ACQ_COARSE_NARROW 3
+#define ACQ_COARSE_SEG    2
 static double sinc_sq(double x) { if (fabs(x) < 1e-9) return 1; double v = sin(M_PI * x) / (M_PI * x); return v * v; }
 
 typedef struct { OhfCx F; int off; double *inv; } Tpl;
@@ -1025,7 +1037,7 @@ OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo,
   memcpy(PF.re, pre2x.re, sizeof(double) * L); memcpy(PF.im, pre2x.im, sizeof(double) * L);
   ohf_fft_pow2(PF.re, PF.im, nFft, false);
   fftw_complex *prod = fx_alloc(nFft);
-  int k = ACQ_COARSE;
+  int k = narrow ? ACQ_COARSE_NARROW : ACQ_COARSE_WIDE;
   Tpl t0 = { PF, 0, invE };
   BankRes full = cfo_bank(a, RX, &t0, 1, valid, maxBins, stepBins, df, L / fs2x, thresholdZ, k, prod);
   double bestZ = full.z, bestCfo = full.cfo;
@@ -1048,7 +1060,7 @@ OhfSync ohf_acquire_preamble(OhfArena *a, OhfCx sig, bool narrow, double maxCfo,
       for (int i = 0; i < valid; i++) inv[i] = normS / (dmax(csum[(s + 1) * segLen + i] - csum[s * segLen + i], eFloor / nSegs) * e);
       tpls[s].F = f; tpls[s].off = s * segLen; tpls[s].inv = inv;
     }
-    BankRes sg = cfo_bank(a, RX, tpls, 4, valid, maxBins, stepBinsS, df, segLen / fs2x, segThr, k, prod);
+    BankRes sg = cfo_bank(a, RX, tpls, 4, valid, maxBins, stepBinsS, df, segLen / fs2x, segThr, ACQ_COARSE_SEG, prod);
     if (sg.z >= segThr) { bestZ = sg.z; bestIdx = sg.idx; bestCfo = sg.cfo; stepHz = stepS; useSeg = true; }
   }
   fftw_free(prod);
