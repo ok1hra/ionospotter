@@ -306,7 +306,14 @@ visitor's words reach a query. What keeps it narrow, in layers:
   through `esc()` or `textContent` — the charts' tips too. The last
   question kept for a reload (sessionStorage `skdbs`) passes the same
   check, and a band, mode or time only if it is one of the form's own
-  options.
+  options. **A shared search** (2026-12-16, Dan: the results' *share*):
+  the page reads `#search?call=…&band=…` from its own address — anyone can
+  make such a link and send it — through those same checks (`fill()` in
+  dbsearch.js: ≤ 400 characters, each value ≤ 16, into the form fields'
+  `.value` only, the sort only a column the table has); a link that fails
+  them searches nothing. It asks nothing a typed search could not, under
+  the same sign-in, seat and question limits, and the address bar is
+  cleaned once it is read.
 
 ## HTTPS (2026-12-08, Dan)
 

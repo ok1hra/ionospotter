@@ -1673,6 +1673,12 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 .dbs-t th .sa i.on { color: var(--hot); }
 .dbs-uniq { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; user-select: none; white-space: nowrap; }
 .dbs-uniq.off { opacity: .45; cursor: default; }
+.dbs-share { display: inline-flex; align-items: center; gap: 4px; }
+.dbs-link { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin: 0 0 6px; }
+.dbs-link input { flex: 1 1 420px; min-width: 0; max-width: 900px; font: 12px/1.4 ui-monospace, monospace; padding: 3px 6px; }
+.dbs-link-note { font-size: 12px; }
+.dbs-link-note.warn { color: var(--warn); }
+.dbs-link .dbs-x { position: static; }
 .dbs-t tr.dbs-pick { cursor: pointer; }
 .dbs-t tr.dbs-pick:hover td { background: rgba(127, 127, 127, .08); }
 /* the search (Dan, 2026-12-06): one low line over the DX cluster on a

@@ -19,6 +19,12 @@
 // on one page never comes back on the next); a whole call ignores it (every
 // spot of it). Each column head sorts the results loaded — ▴ ascending, ▾
 // descending, a click on the head turns it round; ties stay newest first.
+// "share" (2026-12-16, Dan: "ma mit tlacitko na sdileni vyhledavani") puts
+// the search shown — the question as it was asked, unique calls, the sort —
+// into a link to this page, #search?call=…&band=…, and copies it (a phone:
+// its share sheet). Opened, the link fills the form through the same checks
+// as a reload's stored question (fill), opens the panel, searches once and
+// leaves the address bar; a visitor who must sign in first gets it after.
 // Everything comes from GET /api/db/* — the server asks its sandboxed
 // helper; nothing here is SQL. Plain JS, uses app.js's $, esc, fmt,
 // fmtKhz, getJSON and status.
@@ -96,12 +102,13 @@ const Dbs = (() => {
     let spots = status.db.spots, calls = status.db.calls, since = status.db.oldest_t;
     if (key) {
       if (key !== S.counted || Date.now() - S.countAt > 60000) {
+        if (S.busy) return;           // a visitor from outside asks one question at a time: after the search
         S.counted = key;
         S.countAt = Date.now();
         try {
           const j = await ask(`api/db/counts?${key}`);
           S.cnt = j;
-        } catch (e) { S.cnt = null; }
+        } catch (e) { S.cnt = null; S.countAt = Date.now() - 55000; }   // refused (busy): asked again in 5 s
       }
       if (!S.cnt) { el.textContent = ''; return; }
       spots = S.cnt.spots;
@@ -128,7 +135,7 @@ const Dbs = (() => {
     if (S.busy) return;
     S.busy = true;
     if (!next) open();
-    keep();
+    const asked = keep();
     msg.textContent = 'searching…';
     const extra = { limit: anyCall(call) || manager() ? 200 : 100 };
     const uniq = uniqOn();
@@ -141,7 +148,7 @@ const Dbs = (() => {
       const j = await ask(`api/db/search?${params(extra)}`);
       S.rows = next ? S.rows.concat(j.rows) : j.rows;
       S.more = j.more;
-      if (!next) S.uniq = uniq;
+      if (!next) { S.uniq = uniq; S.asked = asked; linkHide(); }
       msg.textContent = '';
       draw();
       // a whole call: its history and charts over the list; a prefix or
@@ -225,6 +232,7 @@ const Dbs = (() => {
       ? `${fmt(n)}${S.more ? '+' : ''} call${n === 1 ? '' : 's'}, each its newest spot · ${sortWords()}`
       : `${fmt(n)}${S.more ? '+' : ''} spot${n === 1 ? '' : 's'}, ${sortWords()}`;
     $('#dbs-csv').hidden = !n;
+    $('#dbs-share').hidden = !S.asked;
     uniqShow();
   }
   // a whole call: every spot of it, "unique calls" has nothing to do
@@ -350,10 +358,17 @@ const Dbs = (() => {
                 when: $('#dbs-when').value,
                 snr_lo: $('#dbs-snr-lo').value, snr_hi: $('#dbs-snr-hi').value };
     try { sessionStorage.setItem('skdbs', JSON.stringify(q)); } catch (e) { /* private window */ }
+    return q;
   }
   function restore() {
     let q = null;
     try { q = JSON.parse(sessionStorage.getItem('skdbs') || 'null'); } catch (e) { q = null; }
+    return fill(q);
+  }
+  // a question into the form — the stored one or a shared link's — taken
+  // only as far as a typed one would pass: a call callOk takes, a band, mode,
+  // continent or time the lists offer, the SNR whole dB
+  function fill(q) {
     if (!q || typeof q !== 'object') return false;
     const call = typeof q.call === 'string' ? clean(q.call).slice(0, 16) : '';
     if (!callOk(call)) return false;
@@ -394,6 +409,64 @@ const Dbs = (() => {
     if (!v || typeof v !== 'object') return;
     $('#dbs-uniq').checked = v.u === true;
     if (COLDEF.some((d) => d[0] === v.k)) S.sort = { k: v.k, down: v.d === true };
+  }
+
+  // ---- share: the search shown as a link ---------------------------------------------------
+  function linkOf() {
+    const q = S.asked || {};
+    const p = new URLSearchParams();
+    if (q.call) p.set('call', q.call);
+    for (const [k, v] of [['band', q.band], ['mode', q.mode], ['cont', q.cont], ['days', q.when],
+                          ['snr_min', q.snr_lo], ['snr_max', q.snr_hi]]) if (v) p.set(k, v);
+    if (S.uniq) p.set('unique', '1');
+    if (S.sort.k !== 't' || !S.sort.down) { p.set('sort', S.sort.k); p.set('order', S.sort.down ? 'desc' : 'asc'); }
+    return `${location.href.split('#')[0]}#search?${p}`;
+  }
+  // a LAN address works on the LAN only: the field says so
+  const lanHost = (h) => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:)/i.test(h) ||
+    /\.(local|lan|home|internal)$/i.test(h) || !/[.:]/.test(h);   // one word: a name on this network
+  function linkHide() { $('#dbs-link').hidden = true; }
+  async function share() {
+    if (!S.asked) return;
+    const url = linkOf();
+    const box = $('#dbs-link'), f = $('#dbs-link-url'), note = $('#dbs-link-note');
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+      try { await navigator.share({ title: document.title, text: `Search the spots: ${S.asked.call || '*'}`, url }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; /* no share sheet: the field below */ }
+    }
+    f.value = url;
+    box.hidden = false;
+    f.focus();
+    f.select();
+    let copied = false;
+    try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(url); copied = true; } } catch (e) { /* refused */ }
+    if (!copied) { try { copied = document.execCommand('copy'); } catch (e) { copied = false; } }   // a plain-http page: no clipboard API
+    note.textContent = (copied ? 'link copied' : 'copy the link (Ctrl+C)') +
+      (lanHost(location.hostname) ? ' — this page\'s address is on your LAN: the link opens on this network only' : '');
+    note.classList.toggle('warn', lanHost(location.hostname));
+  }
+  // a shared link: #search?… — read once the database answers (after a
+  // sign-in, too); its question replaces the one this tab kept
+  function linkParse() {
+    const m = /^#search\?(.{0,400})$/.exec(location.hash);
+    if (!m) return null;
+    const p = new URLSearchParams(m[1]);
+    const g = (k) => (p.get(k) || '').slice(0, 16);
+    return { call: g('call'), band: g('band'), mode: g('mode'), cont: g('cont'), when: g('days'),
+             snr_lo: g('snr_min'), snr_hi: g('snr_max'), unique: p.get('unique') === '1', sort: g('sort'), order: g('order') };
+  }
+  function linkApply() {
+    const q = S.link;
+    S.link = null;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* a sandboxed frame */ }
+    bandsFill();
+    if (!fill(q)) { if (tab === 'search') show('status'); return; }
+    $('#dbs-uniq').checked = q.unique;
+    if (COLDEF.some((d) => d[0] === q.sort)) S.sort = { k: q.sort, down: q.order !== 'asc' };
+    viewKeep();
+    uniqShow();
+    S.rows = [];
+    search(false);
   }
 
   // ---- a spot's context (the manager) ---------------------------------------------------
@@ -563,7 +636,8 @@ const Dbs = (() => {
       return;
     }
     bandsFill();                                      // before a pending search: its band may be one of them
-    if (S.pending) { S.pending = false; if (tab === 'search') search(false); }
+    if (S.link) { S.pending = false; linkApply(); }
+    else if (S.pending) { S.pending = false; if (tab === 'search') search(false); }
     counts();
   }
 
@@ -572,6 +646,10 @@ const Dbs = (() => {
     $('#dbs-form').addEventListener('submit', (e) => { e.preventDefault(); search(false); });
     $('#dbs-more').addEventListener('click', () => search(true));
     $('#dbs-csv').addEventListener('click', csv);
+    $('#dbs-share').addEventListener('click', share);
+    $('#dbs-link-x').addEventListener('click', linkHide);
+    S.link = linkParse();
+    window.addEventListener('hashchange', () => { const l = linkParse(); if (l) { S.link = l; tick(); } });
     $('#dbs-form').addEventListener('input', clearShow);
     $('#dbs-form').addEventListener('change', clearShow);
     $('#dbs-call').addEventListener('input', uniqShow);
@@ -609,7 +687,7 @@ const Dbs = (() => {
         // Not when a search opens it (S.busy): the first search after the
         // page loaded took the stored question over the one just typed
         // (2026-12-13, Dan: "ok3kw … seznam předchozího hledání ok1cf")
-        if (!S.rows.length && !S.busy && restore()) {
+        if (!S.rows.length && !S.busy && !S.link && restore()) {
           if (status && status.db && status.db.search) search(false); else S.pending = true;   // after the first status
         } else if (!S.rows.length) $('#dbs-call').focus();
         drawCharts();
