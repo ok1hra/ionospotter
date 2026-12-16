@@ -25,6 +25,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "test_tmp.h"
 
 #define NC    SKIM_DCW4_CLASSES
 #define BLANK SKIM_DCW4_BLANK
@@ -460,7 +461,7 @@ int main(void) {
   /* ---- R */
   printf("[R] call reader\n");
   {
-    char *dir = g_dir_make_tmp("dcw4-XXXXXX", NULL);
+    char *dir = skim_test_tmpdir("dcw4-XXXXXX", NULL);
     char *scp = g_build_filename(dir, "master.scp", NULL);
     g_file_set_contents(scp, "# test\nOK1HRA\nOK1HRB\nOK1HRC\nDL1ABC\nH1SH\nOK2ZZ\n", -1, NULL);
     GError *err = NULL;

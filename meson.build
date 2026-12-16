@@ -928,6 +928,14 @@ ionospotter_whist_test = executable('ionospotter-whist-test',
 )
 test('whist', ionospotter_whist_test, timeout : 30)
 
+# A gate's temporary directory goes away with the gate, passed or failed
+# (test_tmp.h — every C gate's g_dir_make_tmp goes through it).
+ionospotter_test_tmp_test = executable('ionospotter-test-tmp-test',
+  'src/test_tmp_test.c',
+  dependencies : [glib_dep],
+  install : false)
+test('test-tmp', ionospotter_test_tmp_test, timeout : 30)
+
 # How much disk IonoSpotter's data takes: each category once (a dir inside
 # another's, two on one dir, a symlink out), the history kept and thinned,
 # the buckets' last sample, no paths in the JSON.

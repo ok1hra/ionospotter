@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "headless/ft8.h"
+#include "test_tmp.h"
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -605,7 +606,7 @@ int main(int argc, char **argv) {
     g_free(w);
   }
 
-  char *dir = g_dir_make_tmp("skimmer-ft8-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skimmer-ft8-XXXXXX", NULL);
   {
     /* [ft8] bands: only the receivers named */
     const char *names[] = { "20m", "40m" };

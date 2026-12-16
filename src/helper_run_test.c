@@ -24,6 +24,7 @@
 #include <glib/gstdio.h>
 
 #include "headless/helper_run.h"
+#include "test_tmp.h"
 
 static int fails;
 #define CHECK(c, ...) do { printf("  %s ", (c) ? "ok  " : "FAIL"); printf(__VA_ARGS__); \
@@ -91,7 +92,7 @@ static gboolean running(int pid) {
 /* A child process starts a helper and is killed: the helper goes too.
  * Before any thread of this process starts (the fork). */
 static void dies_with_parent(void) {
-  char *dir = g_dir_make_tmp("helper-run-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("helper-run-XXXXXX", NULL);
   char *pidf = g_build_filename(dir, "pid", NULL);
   char *cmd = g_strdup_printf("echo $$ > %s.t && mv %s.t %s && exec /bin/sleep 20", pidf, pidf, pidf);
   const pid_t child = fork();

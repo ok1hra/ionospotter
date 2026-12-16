@@ -18,6 +18,7 @@
 #include "headless/spotlog.h"
 
 #include <math.h>
+#include "test_tmp.h"
 
 static int fails, checks;
 static gboolean alone_of(const SkimHdSpot *s, gpointer user) {
@@ -88,7 +89,7 @@ static gboolean first_mode(const SkimHdSpot *s, gpointer user) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("skim-spotlog-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-spotlog-XXXXXX", NULL);
   char *path = g_build_filename(dir, "state", "spots.tsv", NULL);   /* the directory is made */
   const gint64 now = 1763583000;
 

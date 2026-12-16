@@ -9,7 +9,6 @@
 //   node tests/jtty-browser.js <ionospotter-sjtty> <web dir>
 'use strict';
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
@@ -22,10 +21,9 @@ let fails = 0;
 const check = (what, ok) => { console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) fails++; };
 
 // the transmission (as the jtty gate makes it)
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jtty-browser-'));
+const dir = require('./test-tmp.js').tmpdir('jtty-browser-');       // gone when the gate ends
 execFileSync(path.resolve(sjtty), [MSG, '1500', '0.5', '0.0', '1', '384', '1', '-10'], { cwd: dir, stdio: 'ignore' });
 const wav = fs.readFileSync(path.join(dir, '000000_000001.wav'));
-fs.rmSync(dir, { recursive: true, force: true });
 const n12 = (wav.length - 44) >> 1;
 const a12 = new Float32Array(n12);
 for (let i = 0; i < n12; i++) a12[i] = wav.readInt16LE(44 + 2 * i) / 32768;

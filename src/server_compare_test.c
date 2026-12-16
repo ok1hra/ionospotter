@@ -15,6 +15,7 @@
 #include <math.h>
 #include <string.h>
 #include <sys/wait.h>
+#include "test_tmp.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; g_printerr("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -30,7 +31,7 @@ static void spot(SkimSrvStore *s, const char *st, const char *call, const char *
 
 int main(int argc, char **argv) {
   if (argc < 2) { g_printerr("usage: %s ionospotter-server-q\n", argv[0]); return 2; }
-  char *dir = g_dir_make_tmp("skim-cmp-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-cmp-XXXXXX", NULL);
   SkimSrvStore *s = skim_srv_store_open(dir, 30, NULL);
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   const gint64 t0 = (now - 3 * 3600) / 60 * 60;

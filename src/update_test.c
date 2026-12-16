@@ -27,6 +27,7 @@
 
 #include "headless/update.h"
 #include "minisign_testkit.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -188,7 +189,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <tests/update>\n", argv[0]);
     return 2;
   }
-  T = g_dir_make_tmp("skim-update-XXXXXX", NULL);
+  T = skim_test_tmpdir("skim-update-XXXXXX", NULL);
   mirror = g_build_filename(T, "mirror", NULL);
   app = g_build_filename(T, "app", "ionospotter-x86_64.AppImage", NULL);
   cfg = g_build_filename(T, "headless.ini", NULL);

@@ -27,6 +27,7 @@
 #include "engine/devlog.h"
 #include "headless/datalog.h"
 #include "headless/dlship.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -94,7 +95,7 @@ int main(void) {
   check("the bits as names", strcmp(t, "words,spots") == 0);
   g_free(t);
 
-  char *root = g_dir_make_tmp("skim-dl-XXXXXX", NULL);
+  char *root = skim_test_tmpdir("skim-dl-XXXXXX", NULL);
   SkimHdDatalog *d = skim_hd_datalog_new(root, SKIM_DL_ALL, NULL);
   check("a session", d != NULL);
   const char *sd = skim_hd_datalog_dir(d);
@@ -130,7 +131,7 @@ int main(void) {
         g_str_has_suffix(pj2, ",\"kind\":\"watchdog\"}\n"));
   g_free(pj);
   g_free(pj2);
-  char *root2 = g_dir_make_tmp("skim-dl2-XXXXXX", NULL);   /* its own: a session is named by the second */
+  char *root2 = skim_test_tmpdir("skim-dl2-XXXXXX", NULL);   /* its own: a session is named by the second */
   SkimHdDatalog *d2 = skim_hd_datalog_new(root2, SKIM_DL_META, NULL);
   skim_hd_datalog_phase(d2, "40m", "state", NULL);
   char *none = g_build_filename(skim_hd_datalog_dir(d2), "phase-40m.jsonl", NULL);
@@ -170,7 +171,7 @@ int main(void) {
 
   /* ---- the disk 80 % full ---------------------------------------------------- */
   {
-    char *r3 = g_dir_make_tmp("skim-dl3-XXXXXX", NULL);
+    char *r3 = skim_test_tmpdir("skim-dl3-XXXXXX", NULL);
     /* two old sessions, a stranger's directory, a file, a symlink to a dir outside */
     const char *const OLD[] = { "20261201-000000Z", "20261202-120000Z", "workers/pc2/20261201-060000Z", NULL };
     for (int i = 0; OLD[i]; i++) {
@@ -184,7 +185,7 @@ int main(void) {
     char *mine = g_build_filename(r3, "keepme", NULL), *myfile = g_build_filename(r3, "20261130-000000Z.txt", NULL);
     g_mkdir_with_parents(mine, 0755);
     g_file_set_contents(myfile, "x", -1, NULL);
-    char *outside = g_dir_make_tmp("skim-dl3o-XXXXXX", NULL), *link = g_build_filename(r3, "20261101-000000Z", NULL);
+    char *outside = skim_test_tmpdir("skim-dl3o-XXXXXX", NULL), *link = g_build_filename(r3, "20261101-000000Z", NULL);
     check("a symlink named as a session", symlink(outside, link) == 0);
     SkimHdDatalog *d3 = skim_hd_datalog_new(r3, SKIM_DL_META | SKIM_DL_SPOTS, NULL);
     const char *s3 = skim_hd_datalog_dir(d3);
@@ -251,7 +252,7 @@ int main(void) {
   }
 
   {                                            /* the cluster: a worker's session to its hub */
-    char *wr = g_dir_make_tmp("skim-dlw-XXXXXX", NULL), *hr = g_dir_make_tmp("skim-dlh-XXXXXX", NULL);
+    char *wr = skim_test_tmpdir("skim-dlw-XXXXXX", NULL), *hr = skim_test_tmpdir("skim-dlh-XXXXXX", NULL);
     char *ws = g_build_filename(wr, "20261216-101500Z", NULL);
     g_mkdir_with_parents(ws, 0755);
     GByteArray *big = g_byte_array_new();

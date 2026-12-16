@@ -24,6 +24,7 @@
 
 #include "headless/scp_update.h"
 #include "engine/callsign.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -348,7 +349,7 @@ static gboolean async_quit(gpointer user) {
 
 int main(void) {
   printf("=== MASTER.SCP updater gate (offline, mock server) ===\n");
-  char *tmp = g_dir_make_tmp("skimmer-scp-XXXXXX", NULL);
+  char *tmp = skim_test_tmpdir("skimmer-scp-XXXXXX", NULL);
   dest = g_build_filename(tmp, "cfg", "master.scp", NULL);  /* dir not there yet */
   char *state = g_strconcat(dest, ".state", NULL);
 

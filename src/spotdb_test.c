@@ -25,6 +25,7 @@
 
 #include "headless/spotdb.h"
 #include "headless/spotpack.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -118,7 +119,7 @@ static gpointer feeder(gpointer user) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("spotdb-test-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("spotdb-test-XXXXXX", NULL);
   char *path = g_build_filename(dir, "spots.db", NULL);
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
 
@@ -172,7 +173,7 @@ int main(void) {
   {
     GError *e = NULL;
     const SkimHdSpotDbOpts o = { .version = "test" };
-    char *cdir = g_dir_make_tmp("spotdb-cont-XXXXXX", NULL);
+    char *cdir = skim_test_tmpdir("spotdb-cont-XXXXXX", NULL);
     char *path = g_build_filename(cdir, "spots.db", NULL), *dir = cdir;   /* a file of its own */
     SkimHdSpotDb *db0 = skim_hd_spotdb_open(dir, &o, &e);
     for (guint i = 0; i < 2000; i++) {

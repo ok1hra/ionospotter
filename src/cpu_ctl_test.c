@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "headless/cpu_ctl.h"
+#include "test_tmp.h"
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -31,7 +32,7 @@ static char *get(const char *dir, const char *rel) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("skim-cpu-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-cpu-XXXXXX", NULL);
   g_setenv("SKIM_CPU_SYSFS", dir, TRUE);
 
   printf("== no cpufreq at all\n");

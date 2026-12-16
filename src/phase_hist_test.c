@@ -15,6 +15,7 @@
 
 #include "engine/phase_meter.h"
 #include "headless/phase_hist.h"
+#include "test_tmp.h"
 
 #define NCH 64
 
@@ -69,7 +70,7 @@ static guint rows_of(const char *json) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("phase-hist-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("phase-hist-XXXXXX", NULL);
   const gint64 t0 = 1795600800;            /* a quarter hour's start (UTC) */
   char what[200];
 

@@ -25,6 +25,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "test_tmp.h"
 
 static int g_fail = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { g_fail++; printf("FAIL: "); printf(__VA_ARGS__); \
@@ -128,7 +129,7 @@ int main(void) {
 
   printf("[D] the reader\n");
   {
-    char *dir = g_dir_make_tmp("drtty-XXXXXX", NULL);
+    char *dir = skim_test_tmpdir("drtty-XXXXXX", NULL);
     char *scp = g_build_filename(dir, "master.scp", NULL);
     g_file_set_contents(scp, "# test\nJA1ABC\nJA1ABD\nOK1HRA\nOK1HXA\nDL5XYZ\n", -1, NULL);
     GError *err = NULL;

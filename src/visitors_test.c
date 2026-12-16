@@ -25,6 +25,7 @@
 
 #include "headless/visitors.h"
 #include "headless/web.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -478,8 +479,8 @@ static void gate(const char *dir) {
 
 int main(void) {
   g_log_set_default_handler(quiet, NULL);
-  char *d1 = g_dir_make_tmp("skim-vis-XXXXXX", NULL), *d2 = g_dir_make_tmp("skim-vis-XXXXXX", NULL);
-  char *d3 = g_dir_make_tmp("skim-vis-XXXXXX", NULL), *d4 = g_dir_make_tmp("skim-vis-XXXXXX", NULL);
+  char *d1 = skim_test_tmpdir("skim-vis-XXXXXX", NULL), *d2 = skim_test_tmpdir("skim-vis-XXXXXX", NULL);
+  char *d3 = skim_test_tmpdir("skim-vis-XXXXXX", NULL), *d4 = skim_test_tmpdir("skim-vis-XXXXXX", NULL);
   calls();
   tokens(d1, d2);
   visits(d3);

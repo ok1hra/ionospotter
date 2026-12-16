@@ -1046,10 +1046,18 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 102 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 103 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
+  **A gate leaves nothing in /tmp** (2026-12-16, Dan: "oprav úklid
+  dočasných adresářů v gatech" — hra3's /tmp is a 15-GB tmpfs, the gates
+  had left 126 MB): a C gate's directory comes from `skim_test_tmpdir`
+  (`src/test_tmp.h`, removed whole at exit, passed or failed; gate
+  `test-tmp`), a node gate's from `tests/test-tmp.js` (on "exit" — never a
+  `finally` around `process.exit()`), a shell gate's has `trap … EXIT`;
+  `SKIM_TEST_KEEP=1` keeps them to look at a failure. A full run with its
+  own `TMPDIR` must leave it empty.
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další
   sériové řazení"; docs/HUB.md "Helpers that join by themselves", the

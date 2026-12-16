@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "headless/diskuse.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -51,7 +52,7 @@ static guint64 now_of(const char *js, const char *name) {
 static gboolean about(guint64 v, guint64 n) { return v >= n && v <= n + 64 * 1024; }
 
 int main(void) {
-  char *root = g_dir_make_tmp("diskuse-XXXXXX", NULL);
+  char *root = skim_test_tmpdir("diskuse-XXXXXX", NULL);
   char *state = g_build_filename(root, "state", NULL);
   char *db = g_build_filename(state, "db", NULL);
   char *arch = g_build_filename(root, "spots", NULL);

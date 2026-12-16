@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "engine/feed_gate.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -67,7 +68,7 @@ static SkimStation st_of(const char *call, double hz, guint hear, gint64 now) {
 }
 
 int main(void) {
-  char *dir = g_dir_make_tmp("feedgate-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("feedgate-XXXXXX", NULL);
   const gint64 S = G_USEC_PER_SEC;
 
   printf("== the model\n");

@@ -19,6 +19,7 @@
 #include <glib/gstdio.h>
 #include <math.h>
 #include <string.h>
+#include "test_tmp.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; g_printerr("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -229,7 +230,7 @@ static void checks(void) {
 int main(void) {
   checks();
 
-  char *dir = g_dir_make_tmp("skim-srv-XXXXXX", NULL);
+  char *dir = skim_test_tmpdir("skim-srv-XXXXXX", NULL);
   char *state = g_build_filename(dir, "state", NULL);
   char *rel = g_build_filename(dir, "rel", NULL);
   g_mkdir_with_parents(rel, 0700);
