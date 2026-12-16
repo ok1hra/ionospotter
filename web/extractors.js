@@ -150,6 +150,7 @@
 
   // an extractor's colour is its own, whatever its role (a role swapped keeps it)
   const FAM_COL = { strict: 1, v2: 2, gated: 3, balanced: 4, fast: 5, current: 6, text: 6, learned: 7 };
+  const LEAD = 'learned';   // the family whose line is drawn on top, stronger
   function colours(d) {
     const c = {};
     let free = 8;
@@ -251,8 +252,11 @@
         t.textContent = `→ ${mk.names.join(' · ')}`;
       }
     }
+    // learned drawn last and stronger: on top, never hidden under the others
+    // (Dan, 2026-12-16)
     let any = false;
-    for (const name of d.x) {
+    for (const name of [...d.x].sort((a, c) => (a === LEAD) - (c === LEAD))) {
+      const lead = name === LEAD;
       let p = '', pen = false;
       vals[name].forEach((y, i) => {
         if (y == null) { pen = false; return; }
@@ -260,10 +264,10 @@
         p += `${pen ? 'L' : 'M'}${px(i).toFixed(1)},${py(y).toFixed(1)}`;
         pen = true;
         if (vals[name][i - 1] == null && vals[name][i + 1] == null) {
-          el('circle', { cx: px(i), cy: py(y), r: 2.5, fill: col[name] }, svg);
+          el('circle', { cx: px(i), cy: py(y), r: lead ? 4 : 2.5, fill: col[name] }, svg);
         }
       });
-      el('path', { d: p, fill: 'none', stroke: col[name], 'stroke-width': 2, 'stroke-linejoin': 'round',
+      el('path', { d: p, fill: 'none', stroke: col[name], 'stroke-width': lead ? 3.5 : 2, 'stroke-linejoin': 'round',
                    'vector-effect': 'non-scaling-stroke' }, svg);
     }
     if (!any) {
