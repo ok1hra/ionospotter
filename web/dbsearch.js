@@ -152,9 +152,11 @@ const Dbs = (() => {
       msg.textContent = '';
       draw();
       // a whole call: its history and charts over the list; a prefix or
-      // nothing typed: the calls found, each a click away
-      if (!next && !anyCall(call) && !call.endsWith('*')) { callBox(call); $('#dbs-calls').hidden = true; }
-      else if (!next) { $('#dbs-callbox').hidden = true; S.call = null; callsBox(); }
+      // nothing typed: what the search finds summed up the same way, and
+      // the calls found, each a click away (asked one after the other: a
+      // visitor from outside asks one question at a time)
+      if (!next && wholeCall(call)) { $('#dbs-calls').hidden = true; await callBox(call); }
+      else if (!next) { callsBox(); await sumBox(asked); }
       else callsBox();
     } catch (e) {
       msg.textContent = e.message;
@@ -245,33 +247,113 @@ const Dbs = (() => {
   // ---- a call's history ---------------------------------------------------------------
   async function callBox(call) {
     const box = $('#dbs-callbox');
+    S.call = null;
+    box.hidden = true;                    // not another question's charts meanwhile
     let j;
     try { j = await ask(`api/db/call?call=${encodeURIComponent(call)}`); } catch (e) { box.hidden = true; return; }
     if (!j.n) { box.hidden = true; return; }
+    histBox(j, `<b>${esc(j.call)}</b> · ${fmt(j.n)} spot${j.n === 1 ? '' : 's'} · ` +
+      `first ${esc(when(j.first_t))} · last ${esc(when(j.last_t))} UTC`, 'When it is heard',
+      manager() && status && status.db && status.db.candidates !== undefined
+        ? `<p><a href="#" class="dbs-cand" data-call="${esc(j.call)}">what was read of it but not spotted</a></p>` : '');
+  }
+
+  // ---- what a search finds, summed up (2026-12-17, Dan: "i generické dotazy
+  // typu #search?mode=OHF mají mít grafy rozložení během dne (celou
+  // historii), nebo statistiky rozložení po pásmech") -------------------------------------
+  // A call's start, or none, with the form's filters: the helper's SUMMARY —
+  // every spot the filters pass over the time picked (none picked: all the
+  // database holds), not the 200 listed. A band, mode and time alone come from
+  // the hourly aggregate (kept past [db] keep_days); a continent, an SNR range
+  // or a call's start read the spots, newest first, as far as the time limit
+  // lets them (partial: how far back it read).
+  const optText = (id, v) => { const o = [...$(id).options].find((x) => x.value === v); return o ? o.textContent : v; };
+  function askedWords(q) {
+    const w = [];
+    w.push(q.call && q.call !== '*' ? esc(q.call) : 'every call');
+    if (q.band) w.push(esc(q.band));
+    if (q.mode) w.push(esc(q.mode));
+    if (q.cont) w.push(esc(optText('#dbs-cont', q.cont)));
+    if (q.snr_lo !== '' || q.snr_hi !== '') {
+      w.push(q.snr_lo !== '' && q.snr_hi !== '' ? `${esc(q.snr_lo)} to ${esc(q.snr_hi)} dB`
+        : q.snr_lo !== '' ? `${esc(q.snr_lo)} dB or more` : `${esc(q.snr_hi)} dB or less`);
+    }
+    w.push(q.when ? esc(optText('#dbs-when', q.when)) : 'all the time kept');
+    return w.join(' · ');
+  }
+  async function sumBox(q) {
+    const box = $('#dbs-callbox');
+    S.call = null;
+    box.hidden = true;
+    const p = params();
+    p.delete('unique');
+    let j;
+    try { j = await ask(`api/db/summary?${p}`); } catch (e) { box.hidden = true; return; }
+    if (!j.n) { box.hidden = true; return; }
+    const day = (t) => esc(when(t).slice(0, 10));
+    const span = day(j.first_t) === day(j.last_t) ? day(j.first_t) : `${day(j.first_t)} – ${day(j.last_t)}`;
+    histBox(j, `${askedWords(q)} <span class="mut">—</span> ${fmt(j.n)} spot${j.n === 1 ? '' : 's'}` +
+      (j.calls == null ? '' : ` of <b>${fmt(j.calls)}</b> call${j.calls === 1 ? '' : 's'}`) + ` · ${span}` +
+      (j.partial ? `<div class="dbs-part warn">read back to ${day(j.covered_from)} only — the rest took too long; ` +
+        'a band, a mode or a shorter time reads it whole</div>' : ''),
+    'When they are heard', '');
+  }
+
+  // a call's history or a search's summary: the charts (spots by band over
+  // time, the SNR), the hours of the day, the bands, band × mode
+  // a band's colour as Statistics draws it: its place in this spotter's
+  // bands, the others after them by wavelength (160 m first) — one order for
+  // the legend, the chart and the bars
+  const wave = (b) => { const m = parseFloat(b); return Number.isFinite(m) && m > 0 ? -m : 1e9; };
+  function bandOrder(names) {
+    const known = status && status.bands ? [...new Set(status.bands.map((b) => b.band))] : [];
+    const rest = names.filter((b) => known.indexOf(b) < 0).sort((a, b) => wave(a) - wave(b) || (a < b ? -1 : 1));
+    return { known, rest, list: known.filter((b) => names.includes(b)).concat(rest) };
+  }
+  function bandColors(names) {
+    const o = bandOrder(names);
+    return (b) => (typeof Charts === 'undefined' ? ''
+      : Charts.seriesColor(o.known.indexOf(b) >= 0 ? o.known.indexOf(b) : o.known.length + o.rest.indexOf(b)));
+  }
+
+  function histBox(j, head, title, foot) {
+    const box = $('#dbs-callbox');
     const hours = new Array(24).fill(0);
     for (const [h, n] of j.hours || []) hours[h] = n;
     const top = Math.max(1, ...hours);
     const bars = hours.map((n, h) => `<i style="height:${Math.round(100 * n / top)}%" title="${String(h).padStart(2, '0')} UTC: ${fmt(n)}"></i>`).join('');
     const days = Array.isArray(j.series) ? j.series : [];
     const hourly = j.series_s === 3600;
+    const all = j.n || 1;
+    const share = (n) => `<td class="dbs-sh"><i style="width:${Math.max(1, Math.round(100 * n / all))}%"></i>` +
+      `<span>${fmt(100 * n / all, n * 100 < all ? 1 : 0)} %</span></td>`;   // under 1 %: a decimal
     const by = (j.by || []).map(([band, mode, n, snr, phi, last]) =>
-      `<tr><td class="l">${esc(band || '–')}</td><td class="l">${esc(mode)}</td><td>${fmt(n)}</td>` +
+      `<tr><td class="l">${esc(band || '–')}</td><td class="l">${esc(mode)}</td><td>${fmt(n)}</td>${share(n)}` +
       `<td>${snr == null ? '–' : fmt(snr, 0)}</td><td>${phi == null ? '–' : fmt(phi, 1)}</td><td class="l">${esc(when(last))}</td></tr>`).join('');
-    box.innerHTML = `<div class="dbs-callh"><b>${esc(j.call)}</b> · ${fmt(j.n)} spot${j.n === 1 ? '' : 's'} · ` +
-      `first ${esc(when(j.first_t))} · last ${esc(when(j.last_t))} UTC</div>` +
+    // the bands alone (every mode together), the most spots first: a bar each in the band's colour
+    const perBand = new Map();
+    for (const [band, , n] of j.by || []) perBand.set(band || '–', (perBand.get(band || '–') || 0) + n);
+    const bandList = [...perBand].sort((a, b) => b[1] - a[1]);
+    const bcol = bandColors([...perBand.keys()]);
+    const btop = bandList.length ? bandList[0][1] : 1;
+    const bands = bandList.map(([b, n]) => `<div class="dbs-bb" title="${esc(b)}: ${fmt(n)} spot${n === 1 ? '' : 's'}, ` +
+      `${fmt(100 * n / all, 1)} %"><span class="l">${esc(b)}</span><i style="width:${Math.max(0.5, 100 * n / btop)}%;` +
+      `background:${bcol(b)}"></i><span>${fmt(n)}</span></div>`).join('');
+    box.innerHTML = `<div class="dbs-callh">${head}</div>` +
       '<div class="srch-charts">' +
       (days.length ? `<div class="chart-card srch-wide"><h3>Spots ${hourly ? 'an hour' : 'a day'}, by band <span class="mut" id="srch-days-sub"></span></h3>` +
         '<div class="legend" id="srch-days-leg"></div><div class="chart" id="srch-days"></div></div>' +
         `<div class="chart-card srch-wide"><h3>SNR <span class="mut">— the ${hourly ? 'hour' : 'day'}'s mean, every band</span></h3>` +
         '<div class="chart" id="srch-snr"></div></div>' : '') +
-      '<div class="chart-card"><h3>When it is heard <span class="mut">— the hours of the day, UTC</span></h3>' +
+      `<div class="chart-card"><h3>${title} <span class="mut">— the hours of the day, UTC</span></h3>` +
       `<div class="dbs-hours">${bars}</div>` +
       '<div class="dbs-hl mut"><span>00</span><span>06</span><span>12</span><span>18</span><span>24 UTC</span></div></div>' +
-      '<div class="chart-card"><h3>By band and mode</h3>' +
-      `<div class="wrap"><table class="grid"><tr><th class="l">band</th><th class="l">mode</th><th>spots</th><th>SNR</th><th>Φ dB</th><th class="l">last UTC</th></tr>${by}</table></div></div>` +
-      '</div>' +
-      (manager() && status && status.db && status.db.candidates !== undefined
-        ? `<p><a href="#" class="dbs-cand" data-call="${esc(j.call)}">what was read of it but not spotted</a></p>` : '');
+      (bandList.length > 1 ? `<div class="chart-card"><h3>By band <span class="mut">— every mode together</span></h3>` +
+        `<div class="dbs-bands">${bands}</div></div>` : '') +
+      `<div class="chart-card${bandList.length > 1 ? ' srch-wide' : ''}"><h3>By band and mode</h3>` +
+      '<div class="wrap"><table class="grid"><tr><th class="l">band</th><th class="l">mode</th><th>spots</th><th>share</th>' +
+      `<th>SNR</th><th>Φ dB</th><th class="l">last UTC</th></tr>${by}</table></div></div>` +
+      '</div>' + foot;
     box.hidden = false;
     S.call = { days, step: hourly ? 3600 : 86400 };
     drawCharts();
@@ -290,9 +372,8 @@ const Dbs = (() => {
     const t0 = days[0][0], t1 = days[days.length - 1][0];
     const step = S.call.step === 3600 ? 3600 : (t1 - t0) / 86400 > 400 ? 7 * 86400 : 86400;
     const n = Math.floor((t1 - t0) / step) + 1;
-    const known = status && status.bands ? [...new Set(status.bands.map((b) => b.band))] : [];
-    const bands = [...new Set(days.map((d) => d[1] || '–'))]
-      .sort((a, b) => (known.indexOf(a) < 0 ? 99 : known.indexOf(a)) - (known.indexOf(b) < 0 ? 99 : known.indexOf(b)));
+    const bands = bandOrder([...new Set(days.map((d) => d[1] || '–'))]).list;
+    const color = bandColors(bands);
     const per = new Map(bands.map((b) => [b, new Array(n).fill(0)]));
     const total = new Array(n).fill(0), snrS = new Array(n).fill(0), snrN = new Array(n).fill(0);
     for (const [t, band, cnt, snr] of days) {
@@ -306,7 +387,6 @@ const Dbs = (() => {
     const x = { t: Array.from({ length: n }, (_, i) => t0 + i * step), step, spanH: Math.max(25, (n * step) / 3600),
                 label: (i) => (step > 86400 ? `the week from ${date(t0 + i * step)}` : step < 86400 ? hour(t0 + i * step)
                   : date(t0 + i * step)) };
-    const color = (b) => Charts.seriesColor(known.indexOf(b) < 0 ? known.length + bands.indexOf(b) : known.indexOf(b));
     const layers = bands.map((b) => ({ name: b, color: color(b), values: per.get(b) }));
     $('#srch-days-sub').textContent = step > 86400 ? '— a week a column' : step < 86400 ? '— UTC; a week of history or less, so by the hour' : '';
     $('#srch-days-leg').replaceChildren(...layers.map((l) => {

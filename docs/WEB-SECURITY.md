@@ -282,7 +282,12 @@ visitor's words reach a query. What keeps it narrow, in layers:
   outside two characters at least before it (no scan of everything),
   turned into an index range. No call at all (the page's `*` alone) is
   the newest rows of a band, mode, continent, time or SNR range — newest first,
-  ≤ 200, under the same time limit.
+  ≤ 200, under the same time limit. `summary` (SUMMARY) takes the same
+  filters and answers counts, not rows — by band × mode (≤ 128), the 24
+  hours of the day, a series of ≤ 20 000 buckets: a band, mode and time
+  from the hourly aggregate, anything more from the rows, which it stops
+  reading 0.7 s before the limit and says how far back it read (`partial`)
+  — so a scan of every spot ends in time and answers what it read.
 - **Bounded work.** A query runs ≤ 2.5 s (SQLite's progress handler), an
   answer ≤ 2 MB, a page ≤ 200 rows (the manager 1000); a helper that
   hangs 5 s is killed and started again (≤ 5 a minute); 16 questions
