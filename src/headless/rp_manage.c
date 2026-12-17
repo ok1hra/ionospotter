@@ -1352,6 +1352,9 @@ char *skim_hd_rp_status_block(SkimHdRp *rp) {
      * (of 32768, the last 5 ms) and clips (bit 0 IN1, bit 1 IN2) */
     jraw(st, top_end, "watchdog", v, sizeof(v));       /* agent 0.9: off | waiting | armed | refused */
     kv_str(o, "watchdog", v[0] ? v : NULL, TRUE);
+    jraw(st, top_end, "watchdog_reset", v, sizeof(v));  /* agent 0.12: does a hung board restart */
+    g_string_append_printf(o, ",\"watchdog_reset\":%s",
+                           strcmp(v, "true") == 0 ? "true" : strcmp(v, "false") == 0 ? "false" : "null");
     jraw(st, top_end, "bitstream", v, sizeof(v));
     kv_str(o, "bitstream", v[0] ? v : NULL, TRUE);
     {                                                   /* its version: the "fpga" object's own */

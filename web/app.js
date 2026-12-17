@@ -6369,8 +6369,17 @@ function renderRp(x, g) {
   if (r && r.fpga_c != null) tile('FPGA', `<b class="temp ${fpgaClass(r.fpga_c)}">${fmt(r.fpga_c)} °C</b>`, 'the Zynq\'s own sensor (XADC); rated to 85 °C');
   if (r && r.uptime_s != null) tile('up', `${fmt(r.uptime_s / 86400, 1)} days`);
   if (r && r.rp_load != null) tile('load', fmt(r.rp_load, 2), 'the board\'s 1-minute load average (2 cores)');
-  if (r && r.watchdog && r.watchdog !== 'off') {
-    const W = { armed: ['armed', 'the board\'s hardware watchdog: fed by the agent while it runs; a hung board restarts by itself within half a minute (agent 0.9)'],
+  if (r && r.watchdog === 'armed' && r.watchdog_reset !== true) {
+    // agent 0.12 (2026-12-17): cadence_wdt resets the board only where the
+    // device tree says so — Pavel Demin's does not, the watchdog only interrupted
+    const av = /(\d+)\.(\d+)/.exec(r.firmware || ''), old = av && (+av[1] === 0 && +av[2] < 12);
+    tile('watchdog', `<span class="warn">${r.watchdog_reset === false ? 'no reset' : 'armed?'}</span>`,
+      r.watchdog_reset === false
+        ? 'the board\'s hardware watchdog is fed, but it is not running as it should: a hung board would NOT restart by itself — see the agent\'s log'
+        : old ? 'the board\'s hardware watchdog is fed, but an agent before 0.12 left the reset to the kernel, which on Pavel Demin\'s image only raises an interrupt: a hung board does NOT restart by itself — install the agent again (Settings → Receiver → Red Pitaya)'
+          : 'the board\'s hardware watchdog is fed, but the agent cannot tell whether it resets the board (not the Zynq\'s own watchdog?) — see the agent\'s log');
+  } else if (r && r.watchdog && r.watchdog !== 'off') {
+    const W = { armed: ['armed', 'the board\'s hardware watchdog: fed by the agent while it runs; a hung board restarts by itself within about 40 s (agent 0.12)'],
       waiting: ['arms in 2 min', 'the agent arms the hardware watchdog after 2 minutes of running, so an agent that crashes at boot cannot make the board restart over and over'],
       refused: ['not armed', 'this board\'s kernel would not let a clean stop disarm the watchdog (or does not say), so the agent leaves it off — see the agent\'s log'] };
     const [v, t] = W[r.watchdog] || [r.watchdog, ''];
