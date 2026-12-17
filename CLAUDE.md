@@ -406,7 +406,11 @@ here; what was done and why is in git.
   Red Pitaya (diagram, buttons), Statistics → Red Pitaya. Agent 0.9 feeds the
   board's hardware watchdog (armed after 120 s, only where a clean stop can
   disarm it; REDPITAYA.md "The hardware watchdog" — 2026-12-08 the board hung
-  after a kernel oops and a remote reboot, nobody at the station). After any change on
+  after a kernel oops and a remote reboot, nobody at the station). Agent 0.12
+  (2026-12-17) sets RSTEN in the SWDT's mode register itself: Pavel's device
+  tree has no `reset-on-timeout`, so until then the watchdog only interrupted
+  and never reset (`watchdog_reset` in ctl status / status.json; why a board
+  restarted: SLCR REBOOT_STATUS, REDPITAYA.md). After any change on
   the board, re-run the new-user install check (REDPITAYA.md). Two-antenna
   phasing (`docs/PHASING.md`): the engine's combiner (`combiner.c`: per
   channel Auto/MVDR/MRC/Fixed/A/B) and its meters (`phase_meter.c`: gain over

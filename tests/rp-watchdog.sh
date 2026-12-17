@@ -3,7 +3,11 @@
 # with a stand-in device (a file) it waits --watchdog-after, then feeds the
 # device while the server runs; SIGTERM writes the magic 'V' (disarmed);
 # a kernel with nowayout = 1, or one that does not say, is never armed; no
-# --watchdog = off.
+# --watchdog = off. 0.12: armed, it makes the Zynq's SWDT reset the board —
+# a file stands in for its registers (--watchdog-regs): the mode register
+# 0x35 (WDEN, IRQEN: Pavel Demin's kernel) becomes 0x33 written with the key
+# 0xABC, again when something rewrites it; one not running is left alone; a
+# device that is not the SWDT says nothing (null).
 #
 #   rp-watchdog.sh <ionospotter-rp-host>
 set -uo pipefail
@@ -26,6 +30,10 @@ start() {  # name, extra args…
   APID=$!
   for _ in $(seq 50); do [[ -S $T/ctl.sock ]] && break; sleep 0.1; done
 }
+wdreset() { "$AG" ctl --ctl "$T/ctl.sock" status | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get("watchdog_reset")))'; }
+zmr() { od -An -tx4 -N4 "$T/regs" | tr -d ' '; }
+regs() { python3 -c 'import struct,sys; open(sys.argv[1],"wb").write(struct.pack("<I",int(sys.argv[2],16))+bytes(4092))' "$T/regs" "$1"; }
+setzmr() { python3 -c 'import struct,sys; f=open(sys.argv[1],"r+b"); f.write(struct.pack("<I",int(sys.argv[2],16)))' "$T/regs" "$1"; }
 wdstate() { "$AG" ctl --ctl "$T/ctl.sock" status | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["watchdog"], d["watchdog_s"])'; }
 stop() { kill -TERM "$APID"; wait "$APID" 2>/dev/null; APID=; }
 
@@ -36,14 +44,39 @@ check "no --watchdog: off" "$([[ $(wdstate) == 'off 0' ]]; echo $?)"
 stop
 
 : > "$T/dev"
-start armed --watchdog 3 --watchdog-after 1 --watchdog-dev "$T/dev" --watchdog-nowayout "$T/nowayout0"
+regs 35
+start armed --watchdog 3 --watchdog-after 1 --watchdog-dev "$T/dev" --watchdog-nowayout "$T/nowayout0" --watchdog-regs "$T/regs"
 check "waiting before --watchdog-after" "$([[ $(wdstate) == waiting* ]]; echo $?)"
+check "  the registers untouched meanwhile" "$([[ $(zmr) == 00000035 ]]; echo $?)"
 sleep 3.5
 check "armed after it, 3 s" "$([[ $(wdstate) == 'armed 3' ]]; echo $?)"
+check "  RSTEN on, IRQEN off, the key: 0x35 → 0x00abc033 ($(zmr))" "$([[ $(zmr) == 00abc033 ]]; echo $?)"
+check "  watchdog_reset true" "$([[ $(wdreset) == true ]]; echo $?)"
+setzmr 35
+sleep 2.5
+check "  rewritten under it: set again ($(zmr))" "$([[ $(zmr) == 00abc033 && $(wdreset) == true ]]; echo $?)"
 fed=$(stat -c %s "$T/dev")
 check "fed while the server runs ($fed bytes)" "$([[ $fed -ge 2 ]]; echo $?)"
 stop
 check "SIGTERM: the magic 'V' last" "$([[ $(tail -c 1 "$T/dev") == V ]]; echo $?)"
+
+: > "$T/dev"
+regs 34
+start notrunning --watchdog 3 --watchdog-after 1 --watchdog-dev "$T/dev" --watchdog-nowayout "$T/nowayout0" --watchdog-regs "$T/regs"
+sleep 2.5
+check "an SWDT not running (0x34): left alone, watchdog_reset false" "$([[ $(zmr) == 00000034 && $(wdreset) == false ]]; echo $?)"
+stop
+
+: > "$T/dev"
+start notswdt --watchdog 3 --watchdog-after 1 --watchdog-dev "$T/dev" --watchdog-nowayout "$T/nowayout0"
+sleep 2.5
+check "not the SWDT (a file): armed, watchdog_reset null" "$([[ $(wdstate) == 'armed 3' && $(wdreset) == null ]]; echo $?)"
+check "  and the log says why" "$(grep -q "not the Zynq's SWDT" "$T/notswdt.log"; echo $?)"
+stop
+start off2
+r=$(wdreset)
+stop
+check "off: watchdog_reset null" "$([[ $r == null ]]; echo $?)"
 
 : > "$T/dev"
 start nowayout --watchdog 3 --watchdog-after 1 --watchdog-dev "$T/dev" --watchdog-nowayout "$T/nowayout1"

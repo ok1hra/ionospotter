@@ -447,13 +447,13 @@ int main(int argc, char **argv) {
   check("both IPs answer as the agent, idle",
         has(j, "{\"host\":\"127.0.0.4\",\"state\":\"idle\",\"agent\":true}") &&
             has(j, "{\"host\":\"127.0.0.5\",\"state\":\"idle\",\"agent\":true}") &&
-            has(j, "\"agent\":\"ionospotter-rp 0.11\"") && has(j, "\"stock\":false"));
+            has(j, "\"agent\":\"ionospotter-rp 0.12\"") && has(j, "\"stock\":false"));
   g_free(j);
 
   check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
   j = skim_hd_rp_json(rp);
   check("… the agent's JSON, inst B on IN2 for RX2",
-        has(j, "\"status\":{\"agent\":\"0.11\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
+        has(j, "\"status\":{\"agent\":\"0.12\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
   g_free(j);
   SkimHdRpReadings rd;
   check("… its readings: the load (the sim has no FPGA sensor: NaN)",
@@ -542,6 +542,8 @@ int main(int argc, char **argv) {
   j = skim_hd_rp_status_block(rp);
   check("… Statistics' block names it, its slots and the ADC's peaks",
         j && has(j, "\"bitstream\":\"skrf\"") && has(j, "\"slots\":24") && has(j, "\"peak_in1\":"));
+  check("… and whether its watchdog resets the board (agent 0.12; the sim: not known)",
+        j && has(j, "\"watchdog_reset\":null"));
   g_free(j);
   skim_hd_rp_take_minute(rp, &rm);
   check("… and the minute's clipped windows each input (the agent's counters)",

@@ -341,7 +341,7 @@ The summary under it has three parts:
 
 ### Red Pitaya
 
-The Red Pitaya card leads with tiles: the board (its name, the ADC's bits and clock, and whether its agent said so, Settings names it or IonoSpotter found it), FPGA temperature, uptime, load, the hardware watchdog (*armed*: a board that hangs restarts by itself within half a minute), each input's ADC peak in dBFS (red *clipped N min ago* when it hit full scale), the bitstream, slots on, Mb/s on each of its two IPs and FIFO overflows. A row of chips shows which bands hold slots now. Below:
+The Red Pitaya card leads with tiles: the board (its name, the ADC's bits and clock, and whether its agent said so, Settings names it or IonoSpotter found it), FPGA temperature, uptime, load, the hardware watchdog (*armed*: a board that hangs restarts by itself within about 40 s; an amber *armed?* or *no reset* means it would not — install the agent again, Settings → Receiver → Red Pitaya), each input's ADC peak in dBFS (red *clipped N min ago* when it hit full scale), the bitstream, slots on, Mb/s on each of its two IPs and FIFO overflows. A row of chips shows which bands hold slots now. Below:
 
 - the FPGA's hottest minute (the Zynq — 7010 or 7020 — is rated to 85 °C, the dashed line); board restarts show as ↻;
 - Mb/s sent on IP A and IP B by every client, not only this one;
