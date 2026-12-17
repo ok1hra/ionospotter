@@ -130,9 +130,53 @@ to pull the plug. So the agent now drives the Zynq's own watchdog
 
 `ctl status` carries `watchdog` (off | waiting | armed | refused) and
 `watchdog_s`; status.json `redpitaya.watchdog`; Statistics → Red Pitaya
-shows a tile. Gate `rp-watchdog`, with a file as the device. Not seen on
-the board yet: whether Pavel Demin's image has `/dev/watchdog` and which
-`nowayout` it has.
+shows a tile. Gate `rp-watchdog`, with a file as the device.
+
+**Agent 0.12: the watchdog resets the board** (2026-12-17). Agents 0.9–0.11
+armed and fed it, but on Pavel Demin's image a hung board would never have
+restarted. cadence_wdt resets the board only where the device tree says
+`reset-on-timeout`. Pavel Demin's 5.4.49-xilinx device tree does not (node
+`amba/watchdog@f8005000`: `timeout-sec` only), so the driver starts the
+Zynq's SWDT with its interrupt alone. The mode register then reads 0x35
+(WDEN, IRQEN, a 16-clock reset pulse). On a timeout the kernel prints
+"Watchdog timed out. Internal reset not enabled" (IRQ 48) and goes on. The
+image has `/dev/watchdog` (misc 10:130 → watchdog0 →
+`f8005000.watchdog`, driver `cdns-wdt`) and `cadence_wdt`'s `nowayout` is 0
+(`/sys/module/cadence_wdt/parameters/nowayout`; no `CONFIG_WATCHDOG_SYSFS`,
+so `/sys/class/watchdog/watchdog0/nowayout` is missing).
+
+So, once armed, the agent turns the reset on itself:
+
+- It does this only where `/dev/watchdog` is that device, bound to
+  `cdns-wdt`, and the register says the watchdog runs (WDEN).
+- It maps the SWDT (`0xF8005000`) through `/dev/mem` and writes the mode
+  register (ZMR) with its key `0xABC << 12`: RSTEN on, IRQEN off, the pulse
+  lengths kept. 0x35 becomes 0x33.
+- It does this after its last ioctl, because `WDIOC_SETTIMEOUT` restarts
+  the driver, which rewrites the register.
+- The driver's keepalive writes only the restart register, so the bit stays.
+  Every feed checks it again and sets it again if something rewrote it
+  (logged once).
+- The magic close (the driver's stop) clears the whole register as before,
+  so an Uninstall still disarms it.
+
+`ctl status` `watchdog_reset`: true = a hung board restarts (about 40 s:
+10 s with the server stood, then the 30-s timeout), false = it is not
+running, null = not the Zynq's own watchdog (or an agent before 0.12). The
+page shows an armed watchdog without `watchdog_reset` true as a warning.
+Gate `rp-watchdog`: a file stands in for the SWDT's page
+(`--watchdog-regs`). Not seen on the board yet: a real reset by it (the agent
+stopped with SIGSTOP; it needs someone at the station in case the board does
+not come back).
+
+The reason for a restart can be read afterwards from SLCR
+`REBOOT_STATUS` (`0xF8000258`). Bits 16–22 are SWDT, AWDT0, AWDT1, SLC_RST
+(the kernel's own restart: `reboot`, or a panic, since `kernel.panic=120`),
+DBG, SRST_B and POR. They stay set until the next power-on. The image has
+no `devmem`, so read it with a small static C program that maps the page;
+the logs are in RAM (`/` is tmpfs) and are gone after a restart. On
+2026-12-17 hra3's board read 0x00480000 (POR + SLC_RST). Its stream had
+stopped 2 minutes before the restart, which points to a kernel panic.
 
 ## The boards (agent 0.10, docs/BOARDS.md)
 
