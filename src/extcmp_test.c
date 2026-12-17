@@ -8,7 +8,12 @@
  * the hour closes, its rows reach the JSON and the file, and a new handle
  * reads them back. Then the same hour once more with a restart in its
  * middle (extcmp-state.tsv): the spots waiting, the episode going on and the
- * RBN of before are taken back, the rows the same as without it.
+ * RBN of before are taken back, the rows the same as without it. Then equal
+ * conditions ("same"): the totals of the extractors that ran together, each
+ * band-hour's stations for every one of them (gated: 0 of 1, not –), from the
+ * next whole hour after a change of the set (extcmp-roles.tsv, read back by
+ * a new handle), a role swapped no change; before the log, from the hourly
+ * rows — another extractor in a role ends it, so does a shadow added.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -72,6 +77,16 @@ int main(void) {
   CHECK(has(j, "\"gated\":[[1,0,0,0,1,0,0]]"), "gated: %s", j);
   CHECK(has(j, "\"roles\":[\"balanced\",\"v2\",\"gated\"]"), "roles: %s", j);
   CHECK(has(j, "\"20m\":{"), "by band: %s", j);
+  {
+    char *w = g_strdup_printf("\"same\":{\"from\":%" G_GINT64_FORMAT ",\"why\":\"log\"", h);
+    CHECK(has(j, w), "same: since the hour the log began with: %s", j);
+    g_free(w);
+  }
+  /* gated had no row on 20 m: K1ABC there counts against it too */
+  CHECK(has(j, "\"tot\":{\"balanced\":[4,1,1,1,1,1,1],\"v2\":[1,1,0,0,0,1,1],\"gated\":[1,0,0,0,1,0,1]}"),
+        "same: every one each band-hour's stations: %s", j);
+  CHECK(has(j, "\"basis\":[1]"), "same: the hour's stations: %s", j);
+  CHECK(has(j, "\"gated\":[0,0,0,0,0,0,1]"), "same: gated on 20 m, 0 of 1: %s", j);
   g_free(j);
   char *sj = skim_hd_extcmp_status_json(x);
   CHECK(strcmp(sj, "{\"modes\":[\"CW\"]}") == 0, "status: %s", sj);
@@ -172,6 +187,85 @@ int main(void) {
   g_free(f2);
   g_rmdir(dir2);
   g_free(dir2);
+
+  /* a change of the set: gated → strict an hour later; counted from the
+   * next whole hour after it, gated left out of the totals (its line stays) */
+  {
+    char *d4 = skim_test_tmpdir("extcmp-XXXXXX", NULL);
+    SkimHdExtcmp *e = skim_hd_extcmp_new(d4, "OK1TST", "127.0.0.1:9");
+    skim_hd_extcmp_set_roles(e, "CW", roles);
+    skim_hd_extcmp_link(e, h - 3600);
+    skim_hd_extcmp_rbn(e, "W3LPL", "CW", "K1ABC", 14025.0, h + 100);
+    skim_hd_extcmp_spot(e, 0, "balanced", "CW", "20m", "K1ABC", 14025200, h + 120);
+    skim_hd_extcmp_spot(e, 1, "v2", "CW", "20m", "K1ABC", 14025200, h + 120);
+    skim_hd_extcmp_spot(e, 2, "gated", "CW", "20m", "K1ABC", 14025200, h + 120);
+    skim_hd_extcmp_tick(e, h + 600);
+    const char *const swapped[3] = { "v2", "balanced", "gated" };   /* a swap: the same set */
+    skim_hd_extcmp_set_roles(e, "CW", swapped);
+    skim_hd_extcmp_tick(e, h + 900);
+    const char *const roles3[3] = { "balanced", "v2", "strict-0.1" };
+    skim_hd_extcmp_set_roles(e, "CW", roles3);
+    skim_hd_extcmp_tick(e, h + 3600 + 600);          /* the change at h + 1 h 10 min */
+    skim_hd_extcmp_spot(e, 0, "balanced", "CW", "20m", "DL1AA", 14021000, h + 3600 + 900);
+    skim_hd_extcmp_rbn(e, "W3LPL", "CW", "K1ABC", 14025.0, h + 7200 + 100);
+    skim_hd_extcmp_spot(e, 0, "balanced", "CW", "20m", "K1ABC", 14025200, h + 7200 + 120);
+    skim_hd_extcmp_spot(e, 1, "v2", "CW", "20m", "K1ABC", 14025200, h + 7200 + 120);
+    skim_hd_extcmp_spot(e, 2, "strict-0.1", "CW", "20m", "K1ABC", 14025200, h + 7200 + 120);
+    const gint64 done2 = h + 7200 + 3600 + 1200 + 1800;
+    skim_hd_extcmp_tick(e, done2);
+    j = skim_hd_extcmp_json(e, "CW", 6, done2);
+    char *w = g_strdup_printf("\"same\":{\"from\":%" G_GINT64_FORMAT ",\"why\":\"set\",\"set_at\":%" G_GINT64_FORMAT
+                              ",\"roles\":[\"balanced\",\"v2\",\"strict\"]", h + 7200, h + 4200);
+    CHECK(has(j, w), "a change: from the next whole hour, the new set: %s", j);
+    CHECK(has(j, "\"tot\":{\"balanced\":[1,1,0,0,0,1,1],\"v2\":[1,1,0,0,0,1,1],\"strict\":[1,1,0,0,0,1,1]}"),
+          "a change: the hours before it not counted: %s", j);
+    CHECK(has(j, "\"basis\":[null,null,1]"), "a change: the hours before it no basis: %s", j);
+    CHECK(has(j, "\"gated\":[[1,1,0,0,0,1,1],null,null]"), "a change: gated's line stays: %s", j);
+    g_free(j);
+    skim_hd_extcmp_free(e);
+    SkimHdExtcmp *e2 = skim_hd_extcmp_new(d4, NULL, NULL);   /* the log read back */
+    j = skim_hd_extcmp_json(e2, "CW", 6, done2);
+    CHECK(has(j, w), "a change read back: %s", j);
+    g_free(j);
+    g_free(w);
+    skim_hd_extcmp_free(e2);
+    g_free(d4);
+  }
+  /* before the log: the hourly rows — strict and v2 (no shadow 2), then
+   * gated added, then v2.1 → learned in shadow 1's role; versions one
+   * extractor */
+  {
+    char *d5 = skim_test_tmpdir("extcmp-XXXXXX", NULL);
+    GString *t = g_string_new("# extcmp v1\n");
+    for (int k = 9; k >= 1; k--) {
+      const gint64 hr = h - k * 3600;
+      const char *r0 = k >= 7 ? "strict" : "strict-0.1", *r1 = k >= 7 ? "v2" : k >= 4 ? "v2.1" : "learned-0.1o";
+      g_string_append_printf(t, "%" G_GINT64_FORMAT "\tCW\t20m\t%s\t0\t5\t4\t0\t1\t0\t4\t5\n", hr, r0);
+      g_string_append_printf(t, "%" G_GINT64_FORMAT "\tCW\t20m\t%s\t1\t5\t5\t0\t0\t0\t5\t5\n", hr, r1);
+      if (k <= 6) { g_string_append_printf(t, "%" G_GINT64_FORMAT "\tCW\t20m\tgated\t2\t4\t4\t0\t0\t0\t4\t5\n", hr); }
+    }
+    char *tf = g_build_filename(d5, "extcmp.tsv", NULL);
+    g_file_set_contents(tf, t->str, -1, NULL);
+    g_string_free(t, TRUE);
+    g_free(tf);
+    SkimHdExtcmp *r = skim_hd_extcmp_new(d5, NULL, NULL);
+    j = skim_hd_extcmp_json(r, "CW", 24, h);
+    char *w = g_strdup_printf("\"same\":{\"from\":%" G_GINT64_FORMAT ",\"why\":\"rows\",\"set_at\":0,"
+                        "\"roles\":[\"strict\",\"learned\",\"gated\"]", h - 3 * 3600);
+    CHECK(has(j, w), "rows: learned in shadow 1's role ends v2's time: %s", j);
+    CHECK(has(j, "\"tot\":{\"strict\":[15,12,0,3,0,12,15],\"learned\":[15,15,0,0,0,15,15],\"gated\":[12,12,0,0,0,12,15]}"),
+          "rows: three hours counted: %s", j);
+    g_free(w);
+    g_free(j);
+    j = skim_hd_extcmp_json(r, "CW", 24, h - 4 * 3600 + 1800);
+    w = g_strdup_printf("\"same\":{\"from\":%" G_GINT64_FORMAT ",\"why\":\"rows\",\"set_at\":0,"
+                        "\"roles\":[\"strict\",\"v2\",\"gated\"]", h - 5 * 3600);
+    CHECK(has(j, w), "rows: gated added — from the hour after its first (strict and strict-0.1 one): %s", j);
+    g_free(w);
+    g_free(j);
+    skim_hd_extcmp_free(r);
+    g_free(d5);
+  }
 
   char *f = g_build_filename(dir, "extcmp.tsv", NULL);
   g_unlink(f);
