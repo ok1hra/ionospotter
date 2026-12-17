@@ -6276,6 +6276,7 @@ static void web_db(const char *what, GHashTable *q, SkimHdWebWho who, SkimHdWebD
     { "search", "SEARCH", { "call", "band", "mode", "cont", "from", "to", "snr_min", "snr_max", "phased",
                             "nocq", "unique", "before_t", "before_id", "limit" } },
     { "call", "CALL", { "call" } },
+    { "summary", "SUMMARY", { "call", "band", "mode", "cont", "from", "to", "snr_min", "snr_max", "phased", "nocq" } },
     { "stats", "STATS", { "from", "to", "group", "band", "mode" } },
     { "info", "INFO", { NULL } },
     { "spot", "SPOT", { "id" } },

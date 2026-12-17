@@ -228,7 +228,25 @@ for the other writer; its totals catch up within 10 min).
   range scans every row: 500 k live rows 0.13 s, packed 0.05 s. The results newest first,
   "older spots" pages by (t, id), CSV made in the browser; a whole call
   gets its history (by band and mode, the hours of the day it is heard).
-  "clear all" empties the form. **unique calls** (2026-12-15, Dan;
+  "clear all" empties the form. **A search summed up** (2026-12-17, Dan:
+  "i generické dotazy typu #search?mode=OHF mají mít grafy rozložení během
+  dne (celou historii), nebo statistiky rozložení po pásmech";
+  `GET /api/db/summary`, the helper's SUMMARY, the filters of SEARCH but
+  `unique`, the cursor and limit): a call's start or none gets a whole
+  call's charts — `n`, `calls`, `first_t`/`last_t`, `by` [band, mode, n,
+  SNR, Φ, last], `hours` [h, n], `series_s` + `series` [t, band, n, SNR] (an
+  hour a bucket over a week at most, else a day) — of every spot the
+  filters pass. A band, mode and time alone are the `hourly` aggregate's
+  (`src` hourly; every spot ever, packed days and past keep_days included;
+  the calls counted as COUNTS does); a continent, SNR range, call start,
+  phased or not-CQ read the rows (`src` rows): the live ones newest first
+  (t, call, band, mode, SNR, Φ only), then the packed blocks newest first,
+  until 0.7 s before the time limit — then `partial` true, `covered_from` =
+  the oldest spot read. SNR and Φ are summed in tenths of a dB, as integers:
+  the same answer whatever order the rows come in (gate `dbq`: the
+  aggregate = the rows, the same answers after packing). 1.46 M spots (the
+  live station's 49 k, 30 times over 390 days): a mode 0.18 s, everything
+  0.38 s, a continent 1.06 M rows 0.78 s, after packing 299 days 0.42 s. **unique calls** (2026-12-15, Dan;
   `unique=1`, not for a whole call): each call once, its newest spot the
   filters pass, newest first — a page holds the calls whose newest is older
   than the cursor, so a call never comes back on the next page. The helper
