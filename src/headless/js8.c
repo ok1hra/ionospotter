@@ -709,7 +709,14 @@ static void decode_job(gpointer data, gpointer user) {
   g_free(wav);
   g_free(text);
   if (raw) {                                     /* a worker: the period for its hub */
-    const SkimHdJs8Tap t = { s->dial_hz, b->sub, b->start_ms, ok, raw->str };
+    guint8 seen = (guint8)(1u << src);          /* merged: the period's streams */
+    if (s->merged) {
+      g_mutex_lock(&j->lock);
+      const Cyc *c = cyc_get(s, b->sub, b->start_ms, FALSE);
+      if (c) { seen |= c->seen; }
+      g_mutex_unlock(&j->lock);
+    }
+    const SkimHdJs8Tap t = { s->dial_hz, b->sub, b->start_ms, ok, raw->str, src, seen };
     j->tap(&t, j->user);
     g_string_free(raw, TRUE);
   }
@@ -811,7 +818,9 @@ gboolean skim_hd_js8_inject_line(SkimHdJs8 *j, const char *line) {
   gint64 start = 0;
   int ok = 0;
   guint slot = G_MAXUINT;
-  if (sscanf(part[0], "%lf %u %" G_GINT64_FORMAT " %d", &dial, &sub, &start, &ok) == 4 && sub < SKIM_JS8_NSUB) {
+  guint src = SKIM_JS8_SRC_SUM, seen = 1u << SKIM_JS8_SRC_SUM;   /* an older worker: the combination's */
+  const int nf = sscanf(part[0], "%lf %u %" G_GINT64_FORMAT " %d %u %u", &dial, &sub, &start, &ok, &src, &seen);
+  if ((nf == 4 || nf == 6) && sub < SKIM_JS8_NSUB && src < SKIM_JS8_NSRC) {
     for (guint k = 0; k < j->nslots; k++) {
       if (fabs(j->slot[k].dial_hz - dial) < 1) { slot = k; }
     }
@@ -825,16 +834,25 @@ gboolean skim_hd_js8_inject_line(SkimHdJs8 *j, const char *line) {
     g_array_append_val(got, x);
   }
   g_strfreev(part);
-  if (slot != G_MAXUINT) { take(j, slot, SKIM_JS8_SRC_SUM, sub, start, ok != 0, got); }
+  if (slot != G_MAXUINT) {
+    Slot *s = &j->slot[slot];
+    if (s->merged) {                             /* the period's streams, as the worker's */
+      g_mutex_lock(&j->lock);
+      cyc_get(s, sub, start, TRUE)->seen |= (guint8)((seen | (1u << src)) & ((1u << SKIM_JS8_NSRC) - 1));
+      g_mutex_unlock(&j->lock);
+    }
+    /* an antenna's own period where this receiver does not merge: dropped */
+    if (s->merged || src == SKIM_JS8_SRC_SUM) { take(j, slot, src, sub, start, ok != 0, got); }
+  }
   g_array_unref(got);
   return slot != G_MAXUINT;
 }
 
 char *skim_hd_js8_tap_line(const SkimHdJs8Tap *t) {
   char n[G_ASCII_DTOSTR_BUF_SIZE];
-  return g_strdup_printf("JS8X %s %u %" G_GINT64_FORMAT " %d%s%s\n",
+  return g_strdup_printf("JS8X %s %u %" G_GINT64_FORMAT " %d %u %u%s%s\n",
                          g_ascii_formatd(n, sizeof n, "%.1f", t->dial_hz), t->sub, t->start_ms, t->ok ? 1 : 0,
-                         t->lines && *t->lines ? "\t" : "", t->lines ? t->lines : "");
+                         t->src, (guint)t->seen, t->lines && *t->lines ? "\t" : "", t->lines ? t->lines : "");
 }
 
 
@@ -904,7 +922,8 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
       s->dial_hz = d->dial_hz;
       memcpy(s->sub_of, sub_of, sizeof sub_of);
       const gboolean remote = cfg->band_remote && cfg->band_remote[b];   /* a worker's: no IQ here */
-      s->merged = !remote && cfg->band_merged && cfg->band_merged[b];
+      /* a worker's: merged here from its three streams' periods */
+      s->merged = cfg->band_merged && cfg->band_merged[b];
       s->div_snr_ba = NAN;
       /* each stream its own work dir (the helpers run side by side) — the
        * antennas' beside the combination's: "3", "3a", "3b" */
@@ -935,7 +954,7 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
         s->rx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, j->lo_hz, j->hi_hz, periods, np,
                                  cycle_cb, &s->ref[SKIM_JS8_SRC_SUM]);
       }
-      for (guint x = 0; x < 2 && s->merged; x++) {
+      for (guint x = 0; x < 2 && s->merged && !remote; x++) {
         s->rx_div[x] = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, j->lo_hz, j->hi_hz, periods,
                                         np, cycle_cb, &s->ref[SKIM_JS8_SRC_A + x]);
       }
@@ -1042,7 +1061,7 @@ void skim_hd_js8_push_div(SkimHdJs8 *j, guint b, guint src, const float *iq, gui
   }
   for (guint k = 0; k < j->by_band[b]->len; k++) {
     Slot *s = j->by_band[b]->pdata[k];
-    if (s->merged) { skim_digi_rx_feed(s->rx_div[src - SKIM_JS8_SRC_A], iq, n, now); }
+    if (s->merged && s->rx_div[src - SKIM_JS8_SRC_A]) { skim_digi_rx_feed(s->rx_div[src - SKIM_JS8_SRC_A], iq, n, now); }
   }
 }
 

@@ -83,6 +83,9 @@ typedef struct {
   guint8 alone;                         /* merged decoding: the band's combination
                                          * did not decode it — the antennas that
                                          * did, bit 0 A, bit 1 B (0 else)        */
+  guint8 by;                            /* merged decoding: 1 << SKIM_WSPR_SRC_* of
+                                         * the streams that decoded it (0: not
+                                         * merged)                               */
 } SkimWsprSpot;
 
 /* One line of wsprd's stdout ("HHMM snr dt MHz drift message") to a spot
@@ -103,6 +106,8 @@ typedef struct {
   gboolean    ok;                       /* the decoder ran                       */
   const SkimWsprSpot *d;
   guint       n;
+  gboolean    three;                    /* merged: all three streams decoded the
+                                         * cycle (it counts, as here)            */
 } SkimHdWsprTap;
 
 typedef struct {
@@ -157,10 +162,12 @@ void skim_hd_wspr_push_at(SkimHdWspr *w, guint b, const float *iq, guint n, gint
 
 /* The cluster: a worker's cycle (skim_hd_wspr_tap_line's text after its
  * "WSPRX "), kept as if decoded here — the list, wspr.tsv, WSPRnet, the
- * spot callback; FALSE when it does not parse or no dial has it. */
+ * spot callback, and where its receiver merges (band_merged) the counts of
+ * who decoded what; FALSE when it does not parse or no dial has it. */
 gboolean skim_hd_wspr_inject_line(SkimHdWspr *w, const char *line);
-/* … the line: "WSPRX <dial Hz> <start s> <ok>", then a TAB and "<RF Hz>
- * <snr> <dt> <drift> <call> <grid|-> <dBm> <alone>" for each decode. */
+/* … the line: "WSPRX <dial Hz> <start s> <ok> <three>", then a TAB and
+ * "<RF Hz> <snr> <dt> <drift> <call> <grid|-> <dBm> <alone> <by>" for each
+ * decode (an older worker's: no three, no by — not counted). */
 char    *skim_hd_wspr_tap_line(const SkimHdWsprTap *t);
 
 /* The dials taken, "40m 7038.6, 30m 10138.7" (for the log; "" = none). */

@@ -162,6 +162,78 @@ static void cluster(const char *dir) {
 }
 
 static gint by_str(gconstpointer a, gconstpointer b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+/* The cluster, a band merged: the worker's three helpers' lines (the same
+ * transmissions on each) up the link into the hub's three remote slots of the
+ * dial — a transmission once there too, from all three; the minutes counted
+ * from what went to the worker. */
+static void cluster_merged(const char *dir) {
+  char *sh = g_build_filename(dir, "fake-jttyd-m", NULL);
+  g_file_set_contents(sh, "#!/bin/sh\nprintf '"
+                          "U 1 1 1500.0 -17 0.500 0.500 TU KA1ABC CQ\\n"
+                          "U 2 1 1400.0 -10 10.000 13.776 EI5DS DE OK7PM\\n"
+                          "U 3 1 1500.0 -17 20.000 20.000 TU KA1ABC CQ\\n"
+                          "U 4 1 1600.0 -17 30.000 30.000 CQ ZZ9ZZW CQ\\n'\ncat >/dev/null\n", -1, NULL);
+  g_chmod(sh, 0755);
+  const char *names[] = { "20m" };
+  const double centres[] = { 14070000 }, rates[] = { 96000 };
+  const gboolean on[] = { TRUE }, remote[] = { TRUE }, mg[] = { TRUE };
+  GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+  SkimHdJttyConfig wc = { .band_on = on, .decoder = sh, .band_merged = mg, .tap = on_tap, .user = lines };
+  SkimHdJtty *w = skim_hd_jtty_new(&wc, 1, names, centres, rates);
+  SkimHdJttyConfig hc = { .band_on = on, .decoder = sh, .band_merged = mg, .spot = on_spot_list,
+                          .band_remote = remote };
+  SkimHdJtty *hub = skim_hd_jtty_new(&hc, 1, names, centres, rates);
+  check("cluster merged: the hub's remote dial merges", skim_hd_jtty_band_merged(hub, 0));
+  float *iq = g_new0(float, 2 * 960);
+  gint64 t_us = g_get_real_time();
+  for (guint i = 0; i < 200; i++) {
+    t_us += 10000;
+    skim_hd_jtty_push_at(w, 0, iq, 960, t_us);
+    skim_hd_jtty_push_div(w, 0, SKIM_JTTY_SRC_A, iq, 960, t_us);
+    skim_hd_jtty_push_div(w, 0, SKIM_JTTY_SRC_B, iq, 960, t_us);
+  }
+  for (guint k = 0; k < 100; k++) {                    /* the three helpers' lines read */
+    g_mutex_lock(&tap_lock);
+    const guint n = lines->len;
+    g_mutex_unlock(&tap_lock);
+    if (n >= 12) { break; }
+    g_usleep(50000);
+  }
+  skim_hd_jtty_free(w);
+  spots_seen[0] = 0;
+  guint took = 0, srcs = 0;
+  for (guint i = 0; i < lines->len; i++) {
+    const char *l = lines->pdata[i];
+    guint src = 9;
+    if (sscanf(l, "JTTYX %*s %u", &src) == 1 && src < 3) { srcs |= 1u << src; }
+    took += g_str_has_prefix(l, "JTTYX ") && skim_hd_jtty_inject_line(hub, l + 6);
+  }
+  skim_hd_jtty_remote_took(hub, 0, 96000 * 60);        /* a minute of both antennas went to it */
+  char **sv = g_strsplit(g_strstrip(spots_seen), " ", -1);
+  qsort(sv, g_strv_length(sv), sizeof *sv, (int (*)(const void *, const void *))by_str);
+  char *sorted = g_strjoinv(" ", sv);
+  g_strfreev(sv);
+  char *m = skim_hd_jtty_messages_json(hub, 0, 0), *st = skim_hd_jtty_status_json(hub);
+  guint nmsg = 0, nsab = 0;
+  for (const char *p = m; (p = strstr(p, "\"id\":")); p++) { nmsg++; }
+  for (const char *p = m; (p = strstr(p, "\"src\":\"SAB\"")); p++) { nsab++; }
+  g_print("  cluster merged: %u lines, spots \"%s\", %u messages, %u from all three\n  hub: %s\n", lines->len, sorted,
+          nmsg, nsab, st);
+  check("cluster merged: the three streams' lines all taken", lines->len == 12 && took == 12 && srcs == 7);
+  check("cluster merged: on the hub each transmission once (all three), each call spotted once, ZZ9ZZW not",
+        strcmp(sorted, "KA1ABC OK7PM") == 0 && nmsg == 4 && nsab == 4);
+  check("cluster merged: the hub's status — merged, the minute the worker decoded both antennas",
+        strstr(st, "\"div\":{\"mode\":\"merged\",\"cycles\":1,") != NULL);
+  g_free(m);
+  g_free(st);
+  g_free(sorted);
+  skim_hd_jtty_free(hub);
+  g_free(iq);
+  g_ptr_array_unref(lines);
+  g_unlink(sh);
+  g_free(sh);
+}
 static void fake_decoder(const char *argv0) {
   (void)argv0;
   char *dir = skim_test_tmpdir("jtty-fake-XXXXXX", NULL);
@@ -210,6 +282,7 @@ static void fake_decoder(const char *argv0) {
   g_clear_pointer(&fake_msgs, g_free);
   g_unlink(kp);
   cluster(dir);
+  cluster_merged(dir);
   g_rmdir(dir);
   g_free(kt);
   g_free(kp);

@@ -24,7 +24,9 @@ int printdata = 0;                     /* wsprsim.c's, which the encoder reads *
 static int fails;
 /* the page's callback (headless_main.c's wspr_spot): what it gets */
 static void spot_seen(const SkimWsprSpot *s, gpointer user) {
-  g_ptr_array_add(user, g_strdup_printf("%s %s %.0f %d %s", s->call, s->band, s->freq_hz, s->snr, s->grid));
+  g_ptr_array_add(user, g_strdup_printf("%s %s %.0f %d %s%s", s->call, s->band, s->freq_hz, s->snr, s->grid,
+                                        s->alone == 1 ? " alone-a" : s->alone == 2 ? " alone-b"
+                                                       : s->alone == 3 ? " alone-ab" : ""));
 }
 
 static void check(const char *what, gboolean ok) {
@@ -371,8 +373,9 @@ static void cluster(const char *dir) {
   g_mutex_lock(&tap_lock);
   const char *line = n ? tapped->pdata[0] : "";
   g_print("  tapped: %s", line);
-  check("cluster: the worker's cycle up its link — one line, the call in it",
-        n == 1 && g_str_has_prefix(line, "WSPRX 14095600.0 ") && strstr(line, " OK1HRA JO70 37 0\n"));
+  check("cluster: the worker's cycle up its link — one line, the call in it (not merged: no streams)",
+        n == 1 && g_str_has_prefix(line, "WSPRX 14095600.0 ") && strstr(line, " 1 0\t") &&
+            strstr(line, " OK1HRA JO70 37 0 0\n"));
   const gboolean took = n && skim_hd_wspr_inject_line(hub, line + 6);
   g_mutex_unlock(&tap_lock);
   check("cluster: the hub takes it", took);
@@ -396,6 +399,9 @@ static void cluster(const char *dir) {
   g_free(js);
   check("cluster: a line of no dial is refused", !skim_hd_wspr_inject_line(hub, "7038600 0 1") &&
                                                  !skim_hd_wspr_inject_line(hub, "x"));
+  char *old = g_strdup_printf("14095600.0 %" G_GINT64_FORMAT " 1\t14097050 -20 0.10 0 OK1ZZZ JN79 30 0", cycle + 120);
+  check("cluster: an older worker's line (no streams) is taken", skim_hd_wspr_inject_line(hub, old));
+  g_free(old);
   skim_hd_wspr_free(w);
   skim_hd_wspr_free(hub);
   g_ptr_array_unref(tapped);
@@ -441,11 +447,20 @@ static void merged(const char *dir) {
   const char *names[] = { "20m" };
   const double centres[] = { CENTRE };
   const gboolean mg[] = { TRUE };
-  GPtrArray *heard = g_ptr_array_new_with_free_func(g_free);
+  GPtrArray *heard = g_ptr_array_new_with_free_func(g_free);   /* the spots, and the cycle's line (WSPRX) */
   const SkimHdWsprConfig cfg = { .dir = dir, .decoder = decoder, .band_merged = mg,
-                                 .spot = spot_seen, .spot_user = heard };
+                                 .spot = spot_seen, .spot_user = heard, .tap = tap_seen };
   SkimHdWspr *w = skim_hd_wspr_new(&cfg, 1, names, centres, (const double[]){ rate });
   check("merged: the band takes A's and B's own", skim_hd_wspr_band_merged(w, 0));
+  /* … and a hub whose worker that is: it merges nothing itself, counts the line */
+  char *hdir = g_build_filename(dir, "hub", NULL);
+  GPtrArray *hheard = g_ptr_array_new_with_free_func(g_free);
+  SkimHdWspr *hub = skim_hd_wspr_new(&(SkimHdWsprConfig){ .dir = hdir, .decoder = decoder, .band_merged = mg,
+                                                           .spot = spot_seen, .spot_user = hheard,
+                                                           .band_remote = (const gboolean[]){ TRUE } },
+                                     1, names, centres, (const double[]){ rate });
+  check("cluster merged: the hub's remote dial merges, takes no IQ",
+        skim_hd_wspr_band_merged(hub, 0) && skim_hd_wspr_band_used(hub, 0));
   for (guint i = 0; i < r[0].blk->len; i++) {        /* as digi_thread: the combination, A, B */
     const gint64 t = g_array_index(r[0].t, gint64, i);
     skim_hd_wspr_push_at(w, 0, r[0].blk->pdata[i], 1024, t);
@@ -463,18 +478,48 @@ static void merged(const char *dir) {
   g_print("  merged status: %s\n", st);
   for (guint i = 0; i < heard->len; i++) { g_print("  merged spot: %s\n", (char *)heard->pdata[i]); }
   gboolean hra = FALSE, abc = FALSE;
+  guint nspot = 0;
+  const char *line = NULL;
+  g_mutex_lock(&tap_lock);
   for (guint i = 0; i < heard->len; i++) {
-    hra |= g_str_has_prefix(heard->pdata[i], "OK1HRA 20m");
-    abc |= g_str_has_prefix(heard->pdata[i], "DL1ABC 20m");
+    if (g_str_has_prefix(heard->pdata[i], "WSPRX ")) {
+      line = heard->pdata[i];
+      continue;
+    }
+    nspot++;
+    hra |= g_str_has_prefix(heard->pdata[i], "OK1HRA 20m") && strstr(heard->pdata[i], " alone-a");
+    abc |= g_str_has_prefix(heard->pdata[i], "DL1ABC 20m") && strstr(heard->pdata[i], " alone-b");
   }
-  check("merged: A's station and B's, each once, though the combination heard neither",
-        heard->len == 2 && hra && abc);
+  check("merged: A's station and B's, each once, though the combination heard neither — marked A, B",
+        nspot == 2 && hra && abc);
   check("merged: counted — one cycle, 2 merged, the combination 0, A 1, B 1, each antenna's alone 1",
         strstr(st, "\"div\":{\"mode\":\"merged\",\"cycles\":1,\"all\":2,\"sum\":0,\"a\":1,\"b\":1,"
                    "\"only_sum\":0,\"only_a\":1,\"only_b\":1,") != NULL);
+  g_print("  merged tapped: %s", line ? line : "-\n");
+  check("cluster merged: the cycle's line says all three decoded it, each call by whom (A 2, B 4)",
+        line && strstr(line, " 1 1\t") && strstr(line, " OK1HRA JO70 37 1 2") && strstr(line, " DL1ABC JO62 30 2 4"));
+  const gboolean took = line && skim_hd_wspr_inject_line(hub, line + 6);
+  g_mutex_unlock(&tap_lock);
+  char *hst = skim_hd_wspr_status_json(hub);
+  g_print("  hub status: %s\n", hst);
+  for (guint i = 0; i < hheard->len; i++) { g_print("  hub spot: %s\n", (char *)hheard->pdata[i]); }
+  hra = abc = FALSE;
+  for (guint i = 0; i < hheard->len; i++) {
+    hra |= g_str_has_prefix(hheard->pdata[i], "OK1HRA 20m") && strstr(hheard->pdata[i], " alone-a");
+    abc |= g_str_has_prefix(hheard->pdata[i], "DL1ABC 20m") && strstr(hheard->pdata[i], " alone-b");
+  }
+  check("cluster merged: the hub takes it — both spots marked A and B as the worker's",
+        took && hheard->len == 2 && hra && abc);
+  check("cluster merged: the hub counts the cycle as the worker did",
+        strstr(hst, "\"div\":{\"mode\":\"merged\",\"cycles\":1,\"all\":2,\"sum\":0,\"a\":1,\"b\":1,"
+                    "\"only_sum\":0,\"only_a\":1,\"only_b\":1,") != NULL);
+  g_free(hst);
   g_free(st);
   skim_hd_wspr_free(w);
+  skim_hd_wspr_free(hub);
   g_ptr_array_unref(heard);
+  g_ptr_array_unref(hheard);
+  g_free(hdir);
   for (guint k = 0; k < 3; k++) {
     g_ptr_array_unref(r[k].blk);
     g_array_unref(r[k].t);

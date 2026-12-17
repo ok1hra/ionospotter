@@ -119,6 +119,10 @@ char      *skim_hd_ohf_tap_line(const SkimHdOhfTap *t);
 enum { SKIM_OHF_SRC_SUM = 0, SKIM_OHF_SRC_A = 1, SKIM_OHF_SRC_B = 2 };
 void       skim_hd_ohf_push_div(SkimHdOhf *o, guint b, guint src, const float *iq, guint n, gint64 t_end_us);
 gboolean   skim_hd_ohf_band_merged(SkimHdOhf *o, guint b);
+/* The cluster: n frames at rate of band b, both antennas, went to the
+ * worker that decodes it merged — the minutes its streams were decoded
+ * (status.json rx[].div cycles). */
+void       skim_hd_ohf_remote_took(SkimHdOhf *o, guint b, guint n, double rate);
 /* {"on":true,"decoder":bool,"save":bool,"dials":[{band,mode:"OHF",dial_hz,rx,
  *  lo_hz,hi_hz,narrow}],"rx":[{band,div:{mode:"merged",cycles (minutes all
  *  three streams were fed),all,sum,a,b,only_sum,only_a,only_b (bursts whose

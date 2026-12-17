@@ -367,6 +367,19 @@ static void cluster(const char *dir) {
         skim_hd_ft8_minute(hub, 0, &m) && m.heard == 3 && m.spots == 3);
   check("cluster: a line of no dial or no number is refused",
         !skim_hd_ft8_inject_line(hub, "7074000.0 FT8 0 1") && !skim_hd_ft8_inject_line(hub, "x"));
+  /* an older worker's line (no stream): the combination's; an antenna's own
+   * where the hub does not merge: dropped */
+  char *old = g_strdup_printf("14074000.0 FT8 %" G_GINT64_FORMAT " 1\t-10 0.10 1500 0 0 CQ OK1ZZZ JN79",
+                              (base_s + 60) * 1000);
+  char *ant = g_strdup_printf("14074000.0 FT8 %" G_GINT64_FORMAT " 1 1 7 - 0\t-10 0.10 1600 0 0 CQ OK1YYY JN69",
+                              (base_s + 60) * 1000);
+  const gboolean t_old = skim_hd_ft8_inject_line(hub, old), t_ant = skim_hd_ft8_inject_line(hub, ant);
+  char *h2 = skim_hd_ft8_decodes_json(hub, 0, 0);
+  check("cluster: an older worker's line is the combination's, an antenna's own (not merged here) dropped",
+        t_old && t_ant && strstr(h2, "OK1ZZZ") && !strstr(h2, "OK1YYY"));
+  g_free(h2);
+  g_free(old);
+  g_free(ant);
   g_free(w_all);
   g_free(h_all);
   g_free(h_st);
@@ -505,6 +518,164 @@ static void window(const char *dir) {
   skim_hd_ft8_free(f);
 }
 
+/* A dial's status part "snr_ba_db…win_ba_db…" (both antennas: B against A) */
+static char *ba_part(const char *st) {
+  const char *p = strstr(st, "\"snr_ba_db\":");
+  const char *e = p ? strchr(p, '}') : NULL;
+  return e ? g_strndup(p, (gsize)(e - p)) : g_strdup("(none)");
+}
+
+/* The cluster, a band on both antennas merged: the worker decodes the three
+ * streams and taps each one's cycle; the hub merges them as the worker did
+ * — the same messages with who decoded them, an antenna's own spot marked,
+ * the counts, the cycles told, the window's measure. */
+static void cluster_merged(const char *dir) {
+  g_mutex_lock(&spot_lock);
+  g_string_truncate(spots, 0);
+  g_mutex_unlock(&spot_lock);
+  ncyc = 0;
+  tapped = g_ptr_array_new_with_free_func(g_free);
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  const guint8 div = SKIM_FT8_DIV_MERGED;
+  char *wdir = g_build_filename(dir, "mworker", NULL), *hdir = g_build_filename(dir, "mhub", NULL);
+  const SkimHdFt8Config wc = { .ft8 = TRUE, .ft4 = FALSE, .depth = 2, .lo_hz = 200, .hi_hz = 3500,
+                               .threads = 3, .dir = wdir, .decoder = ft8d, .band_div = &div, .tap = tap_cb };
+  SkimHdFt8 *w = skim_hd_ft8_new(&wc, 1, names, centres, (const double[]){ 48000, 48000 });
+  const SkimHdFt8Config hc = { .ft8 = TRUE, .ft4 = FALSE, .depth = 2, .lo_hz = 200, .hi_hz = 3500,
+                               .threads = 1, .dir = hdir, .decoder = ft8d, .spot = spot_cb, .band_div = &div,
+                               .cycle = cycle_cb, .band_remote = (const gboolean[]){ TRUE } };
+  SkimHdFt8 *hub = skim_hd_ft8_new(&hc, 1, names, centres, (const double[]){ 48000, 48000 });
+  check("cluster merged: the hub's remote dial merges (band_div merged), takes no IQ",
+        skim_hd_ft8_band_div(hub, 0) == SKIM_FT8_DIV_MERGED && skim_hd_ft8_band_used(hub, 0));
+  Sig sig[] = {                                  /* as merged(): all three; A alone; B and the combination */
+    { .msg = "CQ OK1HRA JO70", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 1000, .snr = -10, .cycles = 2 },
+    { .msg = "CQ DL1ABC JO62", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 1800, .snr = -8, .cycles = 2, .skip = 1 | 4 },
+    { .msg = "CQ K1ABC FN42", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 2500, .snr = -8, .cycles = 2, .skip = 2 },
+  };
+  const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 120;
+  air_div(w, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 11, TRUE, TRUE);
+  skim_hd_ft8_drain(w);
+  guint nd = 0, srcs = 0;
+  for (guint i = 0; i < tapped->len; i++) {
+    const char *l = tapped->pdata[i];
+    guint src = 9, seen = 0;
+    char win[24] = "";
+    if (sscanf(l, "FT8X %*s %*s %*s %*s %u %u %23s", &src, &seen, win) == 3 && src < 3 && seen == 7 &&
+        strcmp(win, "-") != 0) {
+      srcs |= 1u << src;
+    }
+    if (g_str_has_prefix(l, "FT8X ") && skim_hd_ft8_inject_line(hub, l + 5)) { nd++; }
+  }
+  g_print("     tapped %u, e.g. %s", tapped->len, tapped->len ? (const char *)tapped->pdata[0] : "-\n");
+  check("cluster merged: each stream's cycle tapped with the cycle's streams and window (2 × 3), all taken",
+        tapped->len == 6 && nd == 6 && srcs == 7);
+  char *all = skim_hd_ft8_decodes_json(hub, 0, 0), *st = skim_hd_ft8_status_json(hub);
+  char *wst = skim_hd_ft8_status_json(w);
+  g_print("     hub: %s\n     hub: %s\n", all, st);
+  check("cluster merged: the hub keeps each message once a cycle, with who decoded it (6, not 14)",
+        count(all, "\"msg\":") == 6 && count(all, "\"src\":\"sab\"}") == 2 && count(all, "\"src\":\"a\"}") == 2 &&
+            count(all, "\"src\":\"sb\"}") == 2);
+  g_mutex_lock(&spot_lock);
+  const gboolean al = count(spots->str, ";") == 3 && strstr(spots->str, " CQ 20m JO62 alone-a;") &&
+                      strstr(spots->str, " CQ 20m JO70;") && strstr(spots->str, " CQ 20m FN42;") &&
+                      count(spots->str, "alone") == 1;
+  g_mutex_unlock(&spot_lock);
+  check("cluster merged: the hub spots each once, DL1ABC (antenna A alone) marked A", al);
+  check("cluster merged: the hub's status counts them as the worker's own merging did",
+        strstr(st, "\"div\":{\"mode\":\"merged\",\"cycles\":2,\"all\":6,\"sum\":4,\"a\":4,\"b\":4,"
+                   "\"only_sum\":0,\"only_a\":2,\"only_b\":0,") &&
+            strstr(wst, "\"div\":{\"mode\":\"merged\",\"cycles\":2,\"all\":6,") &&
+            strstr(st, "\"cycles\":2,\"decodes\":6,"));
+  char *hb = ba_part(st), *wb = ba_part(wst);
+  char *what = g_strdup_printf("cluster merged: B against A on the hub as on the worker (%s | %s)", hb, wb);
+  check(what, strcmp(hb, wb) == 0 && !strstr(hb, "\"win_ba_db\":null"));
+  g_free(what);
+  g_mutex_lock(&cyc_lock);
+  guint nwin = 0, nmer = 0;
+  gboolean cok = TRUE;
+  for (guint k = 0; k < ncyc; k++) {
+    if (!cyc[k].merged) {
+      nwin += cyc[k].win_bins >= SKIM_FT8_NSRC;
+      continue;
+    }
+    nmer++;
+    cok &= cyc[k].n[7] == 1 && cyc[k].n[1u << SKIM_FT8_SRC_A] == 1 &&
+           cyc[k].n[(1u << SKIM_FT8_SRC_SUM) | (1u << SKIM_FT8_SRC_B)] == 1 && cyc[k].win_bins >= SKIM_FT8_NSRC;
+  }
+  g_mutex_unlock(&cyc_lock);
+  check("cluster merged: the hub tells each cycle measured, then merged (who decoded what)",
+        cok && nwin == 2 && nmer == 2);
+  g_free(hb);
+  g_free(wb);
+  g_free(all);
+  g_free(st);
+  g_free(wst);
+  skim_hd_ft8_free(w);
+  skim_hd_ft8_free(hub);
+  g_ptr_array_unref(tapped);
+  g_free(wdir);
+  g_free(hdir);
+}
+
+/* The cluster, the window measured only: the worker decodes the
+ * combination, its lines carry B against A, the hub tells the cycles and
+ * shows the measure as the worker. */
+static void cluster_window(const char *dir) {
+  ncyc = 0;
+  tapped = g_ptr_array_new_with_free_func(g_free);
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  const guint8 div = SKIM_FT8_DIV_WINDOW;
+  char *wdir = g_build_filename(dir, "wworker", NULL), *hdir = g_build_filename(dir, "whub", NULL);
+  const SkimHdFt8Config wc = { .ft8 = TRUE, .ft4 = FALSE, .depth = 2, .lo_hz = 200, .hi_hz = 3500,
+                               .threads = 2, .dir = wdir, .decoder = ft8d, .band_div = &div, .tap = tap_cb };
+  SkimHdFt8 *w = skim_hd_ft8_new(&wc, 1, names, centres, (const double[]){ 48000, 48000 });
+  const SkimHdFt8Config hc = { .ft8 = TRUE, .ft4 = FALSE, .depth = 2, .lo_hz = 200, .hi_hz = 3500,
+                               .threads = 1, .dir = hdir, .decoder = ft8d, .band_div = &div, .cycle = cycle_cb,
+                               .band_remote = (const gboolean[]){ TRUE } };
+  SkimHdFt8 *hub = skim_hd_ft8_new(&hc, 1, names, centres, (const double[]){ 48000, 48000 });
+  Sig sig[] = {
+    { .msg = "CQ OK1HRA JO70", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 800, .snr = -6, .cycles = 2, .db = { 0, 0, 6 } },
+    { .msg = "CQ DL1ABC JO62", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 1500, .snr = -4, .cycles = 2, .db = { 0, 0, 6 } },
+    { .msg = "CQ K1ABC FN42", .mode = SKIM_FT8_MODE_FT8, .rf = DIAL8 + 2300, .snr = -2, .cycles = 2, .db = { 0, 0, 6 } },
+  };
+  const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 120;
+  air_div(w, 48000, base_s, 2.0 + 30.6, sig, G_N_ELEMENTS(sig), 12, TRUE, TRUE);
+  skim_hd_ft8_drain(w);
+  guint nd = 0;
+  for (guint i = 0; i < tapped->len; i++) {
+    const char *l = tapped->pdata[i];
+    if (g_str_has_prefix(l, "FT8X ") && skim_hd_ft8_inject_line(hub, l + 5)) { nd++; }
+  }
+  char *all = skim_hd_ft8_decodes_json(hub, 0, 0), *st = skim_hd_ft8_status_json(hub);
+  char *wst = skim_hd_ft8_status_json(w);
+  g_print("     tapped %u, e.g. %s     hub: %s\n", tapped->len, tapped->len ? (const char *)tapped->pdata[0] : "-\n", st);
+  g_mutex_lock(&cyc_lock);
+  char what[240];
+  g_snprintf(what, sizeof what, "cluster window: the combination's 2 cycles taken, told on the hub B %+.1f and %+.1f dB "
+             "against A (6 ± 1.5)", ncyc > 0 ? cyc[0].win_ba_db : NAN, ncyc > 1 ? cyc[1].win_ba_db : NAN);
+  check(what, tapped->len == 2 && nd == 2 && ncyc == 2 && !cyc[0].merged && fabs(cyc[0].win_ba_db - 6) <= 1.5 &&
+                  fabs(cyc[1].win_ba_db - 6) <= 1.5 && cyc[0].win_bins >= 6);
+  g_mutex_unlock(&cyc_lock);
+  char *hb = ba_part(st), *wb = ba_part(wst);
+  char *w2 = g_strdup_printf("cluster window: 6 messages, none says who; the status's measure the worker's (%s | %s)",
+                             hb, wb);
+  check(w2, count(all, "\"msg\":") == 6 && !strstr(all, "\"src\"") && strcmp(hb, wb) == 0 &&
+                strstr(st, "\"div\":{\"mode\":\"window\",\"cycles\":0,"));
+  g_free(w2);
+  g_free(hb);
+  g_free(wb);
+  g_free(all);
+  g_free(st);
+  g_free(wst);
+  skim_hd_ft8_free(w);
+  skim_hd_ft8_free(hub);
+  g_ptr_array_unref(tapped);
+  g_free(wdir);
+  g_free(hdir);
+}
+
 /* A decoder slower than the cycles: one at work, the rest wait, and each
  * newer cycle of the dial skips the one before it. */
 static void slow(const char *dir) {
@@ -631,6 +802,8 @@ int main(int argc, char **argv) {
   cluster(dir);
   merged(dir);
   window(dir);
+  cluster_merged(dir);
+  cluster_window(dir);
   slow(dir);
   char *rm = g_strdup_printf("rm -rf '%s'", dir);
   if (system(rm) != 0) { g_printerr("could not remove %s\n", dir); }

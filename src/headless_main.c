@@ -886,6 +886,10 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   if (b->worker) {                             /* decoded on another PC — a */
     if (h->hub) { skim_hd_hub_push(h->hub, i, iq, iq_b, n, rate, centre, tx); }   /* phased band's
                                                   * A and B: phased there */
+    if (iq_b && !off) {                        /* … its merged JTTY and OHF: the minutes */
+      if (b->jtty_div) { skim_hd_jtty_remote_took(h->jtty, i, n); }
+      if (b->ohf_div) { skim_hd_ohf_remote_took(h->ohf, i, n, rate); }
+    }
     return;
   }
   const gboolean phased = h->cfg.band[i].phased;
@@ -3175,6 +3179,9 @@ static void phase_event(Hd *h, const char *band, const char *kind, const char *j
     if (!phased) { return; }
   }
   if (!h->spotdb) {                            /* a worker: to its hub — the state */
+    /* a digital mode's cycle: the hub makes its own from the cycles' lines
+     * (FT8X, JS8X) — sent, it would be there twice */
+    if (strcmp(kind, "digi") == 0) { return; }
     if (strcmp(kind, "state") == 0) {          /* once a minute, all it keeps (the main loop's) */
       static GHashTable *sent;
       const gsize minute = (gsize)(g_get_real_time() / G_USEC_PER_SEC / 60);
@@ -5757,8 +5764,9 @@ static void hub_spotx(Hd *h, const char *worker, const char *json) {
  * <form> — the panel's POST. The worker answers up the link: PHJ <band>
  * <json> (its own GET /api/phase), PHC <band> <first Hz> <spacing Hz> <n>
  * <base64: n complex ca, then n complex cb, float32 as the PC has them —
- * little endian>. Unasked it sends PHS (phase_up_hist) and PHD
- * (phase_up_digi). */
+ * little endian>. Unasked it sends PHS (phase_up_hist). Its digital modes'
+ * merged cycles come in their own lines (FT8X, JS8X, WSPRX, JTTYX, OHFX —
+ * each stream's), merged and counted by this hub as if decoded here. */
 static gint band_named(const Hd *h, const char *name) {
   for (guint i = 0; name && i < h->nb; i++) {
     if (strcmp(h->band[i].name, name) == 0) { return (gint)i; }
@@ -5906,7 +5914,7 @@ static gboolean phs_main(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-/* The hub: a worker's PHJ, PHC, PHS or PHD line (its link's thread). */
+/* The hub: a worker's PHJ, PHC or PHS line (its link's thread). */
 static void phase_remote_line(Hd *h, const char *line) {
   const char *sp = strchr(line + 4, ' ');
   char name[24];
@@ -5965,12 +5973,6 @@ static void phase_remote_line(Hd *h, const char *line) {
       p->spacing = g_ascii_strtod(f[2], NULL);
       g_idle_add(phs_main, p);
     }
-  } else if (line[2] == 'D' && nf == 11 && b->dhist) {
-    const SkimDigiHistMode m = strcmp(f[0], "js8") == 0 ? SKIM_DIGI_HIST_JS8 : SKIM_DIGI_HIST_FT8;
-    guint n[8] = { 0 };
-    for (guint k = 1; k < 8; k++) { n[k] = (guint)g_ascii_strtoull(f[k + 1], NULL, 10); }
-    skim_digi_hist_add(b->dhist, m, g_ascii_strtoll(f[1], NULL, 10), n, g_ascii_strtod(f[9], NULL),
-                       (guint)g_ascii_strtoull(f[10], NULL, 10));
   }
   g_strfreev(f);
 }
@@ -6006,8 +6008,7 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     spot_origin = NULL;
   } else if (g_str_has_prefix(line, "MIN ") || g_str_has_prefix(line, "MING ")) {
     hub_min(h, worker, line);
-  } else if (g_str_has_prefix(line, "PHJ ") || g_str_has_prefix(line, "PHC ") ||
-             g_str_has_prefix(line, "PHS ") || g_str_has_prefix(line, "PHD ")) {
+  } else if (g_str_has_prefix(line, "PHJ ") || g_str_has_prefix(line, "PHC ") || g_str_has_prefix(line, "PHS ")) {
     phase_remote_line(h, line);                 /* a phased band's, for this page */
   } else if (g_str_has_prefix(line, "EVT ")) {   /* [db] analysis: an event of the worker's */
     char **f = g_strsplit(line + 4, " ", 3);
@@ -6602,20 +6603,6 @@ static void wspr_spot(const SkimWsprSpot *s, gpointer user) {
   spot_alone = 0;
 }
 
-/* A worker: a merged cycle up to its hub's Statistics → Phasing (PHD; any
- * thread — docs/HUB.md "A phased band on a worker"). */
-static void phase_up_digi(Hd *h, const char *band, const char *mode, gint64 start_ms,
-                          const guint n[8], double snr_ba_db, guint snr_n) {
-  if (!worker_up(h)) { return; }
-  char snr[G_ASCII_DTOSTR_BUF_SIZE];
-  if (isfinite(snr_ba_db)) { g_ascii_formatd(snr, sizeof snr, "%.2f", snr_ba_db); }
-  else { g_strlcpy(snr, "nan", sizeof snr); }
-  char *l = g_strdup_printf("PHD %s %s %" G_GINT64_FORMAT " %u %u %u %u %u %u %u %s %u\n", band, mode,
-                            start_ms, n[1], n[2], n[3], n[4], n[5], n[6], n[7], snr, snr_n);
-  skim_iq_source_hub_send(h->src, l);
-  g_free(l);
-}
-
 /* A cycle of an FT8/FT4 dial that takes both antennas ([phase] digital;
  * a thread of ft8.c): the window's own measure of B against A to the
  * band's combiner — it picks the digital modes' reference antenna there
@@ -6635,11 +6622,8 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
     }
   }
   /* merged: the cycle the three decoded, kept for Statistics → Phasing (a
-   * worker's at its hub too) */
-  if (c->merged) {
-    skim_digi_hist_add(b->dhist, SKIM_DIGI_HIST_FT8, c->start_ms, c->n, c->snr_ba_db, c->snr_n);
-    phase_up_digi(h, b->name, "ft8", c->start_ms, c->n, c->snr_ba_db, c->snr_n);
-  }
+   * worker's band at its hub: merged there from the worker's lines) */
+  if (c->merged) { skim_digi_hist_add(b->dhist, SKIM_DIGI_HIST_FT8, c->start_ms, c->n, c->snr_ba_db, c->snr_n); }
   /* a line a cycle: merged decoding's when the three have decoded it */
   if ((!h->dlog && !h->spotdb && !worker_up(h)) || c->merged != (b->ft8_div == SKIM_FT8_DIV_MERGED)) { return; }
   GString *o = g_string_new(NULL);
@@ -6677,7 +6661,6 @@ static void js8_cycle(const SkimHdJs8Cycle *c, gpointer user) {
   if (c->band >= h->nb) { return; }
   /* every period the three decoded, empty ones too: kept for Statistics → Phasing */
   skim_digi_hist_add(h->band[c->band].dhist, SKIM_DIGI_HIST_JS8, c->start_ms, c->n, c->snr_ba_db, c->snr_n);
-  phase_up_digi(h, h->band[c->band].name, "js8", c->start_ms, c->n, c->snr_ba_db, c->snr_n);
   if (!h->dlog && !h->spotdb && !worker_up(h)) { return; }
   static const char *const WHO[8] = { "", "s", "a", "sa", "b", "sb", "ab", "sab" };
   guint all = 0;

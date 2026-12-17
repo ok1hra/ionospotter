@@ -148,6 +148,9 @@ typedef struct {
   gint64      start_ms;
   gboolean    ok;                      /* the decoder ran                       */
   const char *lines;                   /* "" = none decoded                     */
+  guint       src;                     /* SKIM_JS8_SRC_*: merged decoding taps
+                                        * each stream's period                   */
+  guint8      seen;                    /* 1 << SKIM_JS8_SRC_* of its streams    */
 } SkimHdJs8Tap;
 typedef void (*SkimHdJs8TapCb)(const SkimHdJs8Tap *t, gpointer user);
 
@@ -168,7 +171,8 @@ typedef struct {
   SkimHdJs8SpotCb spot;
   SkimHdJs8CycleCb cycle;              /* merged: a period all three decoded (NULL = none) */
   /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
-   * periods come in by skim_hd_js8_inject_line (NULL = none) */
+   * periods come in by skim_hd_js8_inject_line (NULL = none); band_merged
+   * merges what the worker's three streams decoded, as here */
   const gboolean *band_remote;
   /* … a worker's: every period a dial decoded, for its hub (a decoder
    * thread; NULL = none) */
@@ -187,11 +191,13 @@ void       skim_hd_js8_push(SkimHdJs8 *j, guint b, const float *iq, guint n);
  * at its worker)? NULL: no. */
 gboolean skim_hd_js8_band_used(SkimHdJs8 *j, guint b);
 /* The cluster: a worker's period (skim_hd_js8_tap_line's text after its
- * "JS8X "), taken as if decoded here; FALSE when it does not parse or no
- * dial has it. Any thread. */
+ * "JS8X "), taken as if decoded here — merged as here when its receiver's
+ * band_merged says so (an antenna's own period is dropped where it does
+ * not); FALSE when it does not parse or no dial has it. Any thread. */
 gboolean skim_hd_js8_inject_line(SkimHdJs8 *j, const char *line);
-/* … the line: "JS8X <dial Hz> <submode index> <start ms> <ok>", then a TAB
- * and the decoder's line for each frame. */
+/* … the line: "JS8X <dial Hz> <submode index> <start ms> <ok> <src>
+ * <seen>", then a TAB and the decoder's line for each frame (a line without
+ * src and seen — an older worker — is the combination's). */
 char    *skim_hd_js8_tap_line(const SkimHdJs8Tap *t);
 void       skim_hd_js8_push_at(SkimHdJs8 *j, guint b, const float *iq, guint n, gint64 t_end_us);
 /* Receiver b decodes both antennas beside its own IQ (band_merged)? Then

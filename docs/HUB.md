@@ -190,8 +190,24 @@ worker phases the band, exactly as the hub would have:
   viewer takes Σ, and the hub combines its own A and B with them (the log:
   "this waterfall's Σ is the worker's combination"); A or B alone are the
   hub's own. Statistics → Phasing keeps the worker's minutes (`PHS`, each
-  minute's row of its phase history) and, with merged decoding, its FT8/FT4
-  and JS8 cycles (`PHD`).
+  minute's row of its phase history).
+- Its digital modes on both antennas (`[phase] digital = merged`,
+  `merged_wspr`, `merged_jtty`, `merged_ohf`; 2026-12-17, Dan: "zapomeli
+  jsme prenest jeste nejakou funkcionalitu?" — until then a worker's A and
+  B cycles reached the hub as the combination's: a message counted up to
+  three times, no "A alone" mark, no `rx[].div`): each decoder runs on the
+  worker, three streams as on one PC, and each stream's result comes up
+  saying which it is; the hub merges them itself, as it would have —
+  a message once with who decoded it, the spot an antenna alone gave
+  marked, `ft8/js8/wspr/jtty/ohf.rx[].div`, Statistics → Phasing's FT8/FT4
+  and JS8 cycles (`digi_hist`), the data log's and analysis.db's `digi`
+  (the worker sends none of those up). FT8X and JS8X carry the stream and
+  the cycle's streams (`<src> <seen>`; the hub holds an antenna's spot
+  until the cycle's other streams came, as here) and FT8X the window's B
+  against A (`[phase] digital = window` too); WSPRX whether all three
+  decoded the cycle and each call's streams; JTTYX its stream (the hub
+  keeps three slots a dial); OHFX the helper's own masks. JTTY's and OHF's
+  minutes are what the hub sent the worker of both antennas.
 - A worker of an older version (no `ab=1`) gets the band unphased and A
   alone, as before; the hub's log says so once a connection. One without
   `ctl=1` phases the band, but the hub's panel and Σ have nothing from it.
@@ -201,7 +217,9 @@ It costs the link twice an unphased band: **~9.2 Mb/s per phased band at
 `config` (fragment and merge), `hub-phase` (end to end: the mock's second
 antenna, the worker's measured gain, the spots' A|B % and phase at the
 hub, the hub's panel, a try and Save on it, the waterfall's Σ, the
-history). A worker still runs its own page
+history, FT8 merged), `ft8`, `js8`, `wspr`, `jtty`, `ohf-product` (each
+merged on a worker and on its hub: the same messages, marks and counts).
+A worker still runs its own page
 (the merge keeps `[status]`, `[web]`): it is not needed, but it does no
 harm; on one PC with a hub, its https port must differ.
 
@@ -324,11 +342,11 @@ worker sends lines:
 | `SPOTX {json}` | a CW/RTTY spot whole, a phased band's with what phasing gave it (an older worker: `SPOT <call> <mode> <Hz> <snr> <speed>`) |
 | `STAT <band> <cw\|rtty> <decoders> <active> <stations> <spots>` | the band now |
 | `STATUS <its /status.json>` | every 10 s |
-| `FT8X`, `WSPRX`, `JS8X`, `JTTYX`, `OHFX` `<dial> … TAB <line>` | a digital cycle or a helper's line |
+| `FT8X`, `WSPRX`, `JS8X`, `JTTYX`, `OHFX` `<dial> … TAB <line>` | a digital cycle or a helper's line — merged, each stream's (ft8.h, js8.h, wspr.h: the fields; a line without them, an older worker's, is the combination's) |
 | `MIN <minute> <band> <CW\|RTTY> <values>`, `MING <minute> <key> <value>…` | its minute |
 | `EVT <band\|-> <kind> <json>` | an analysis.db event (a phased band's `state` once a minute) |
 | `PHJ <band> <json>`, `PHC <band> <first> <spacing> <n> <base64>` | a phased band, asked: its /api/phase; its waterfall coefficients (n complex ca, then n complex cb, float32 LE) |
-| `PHS <band> <nchan> <first> <spacing> <base64>`, `PHD <band> <ft8\|js8> <ms> <n1…n7> <snr B−A> <n>` | a phased band's minute of its phase history; a merged FT8/FT4 or JS8 cycle |
+| `PHS <band> <nchan> <first> <spacing> <base64>` | a phased band's minute of its phase history |
 | `CAND <band> <mode\|-> <Hz> <a> <b> <call> <why>` | a candidate not spotted |
 | `XSPOT <slot> <extractor> <mode> <band> <Hz> <t> <call>`, `XROLES <CW\|RTTY> <x0> <x1> <x2>` | the extractors' comparison |
 | `DLF <session> <file> <offset> <base64>` | its datalog, as it grows |

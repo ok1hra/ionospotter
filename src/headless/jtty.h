@@ -117,6 +117,10 @@ char       *skim_hd_jtty_tap_line(const SkimHdJttyTap *t);
 enum { SKIM_JTTY_SRC_SUM = 0, SKIM_JTTY_SRC_A = 1, SKIM_JTTY_SRC_B = 2 };
 void        skim_hd_jtty_push_div(SkimHdJtty *j, guint b, guint src, const float *iq, guint n, gint64 t_end_us);
 gboolean    skim_hd_jtty_band_merged(SkimHdJtty *j, guint b);
+/* The cluster: n frames of band b, both antennas, went to the worker that
+ * decodes it merged — the minutes its streams were decoded (status.json
+ * rx[].div cycles), as push_div counts them here. */
+void        skim_hd_jtty_remote_took(SkimHdJtty *j, guint b, guint n);
 /* {"on":true,"decoder":bool,"dials":[{band,dial_hz,rx,lo_hz,hi_hz}],"messages":N,
  *  "rx":[{band,div:{mode:"merged",cycles (minutes the antennas were
  *  decoded),all,sum,a,b,only_sum,only_a,only_b,since}}…] (merged receivers),

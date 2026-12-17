@@ -432,12 +432,12 @@ static void cycle_cb(gint64 start_ms, gint16 *pcm, guint n, gpointer user) {
       guint bins = 0;
       if (s->ws_ok[0] && s->ws_ok[1]) { skim_win_snr_ba(&s->ws[0], &s->ws[1], &ba, &bins); }
       ema(&s->div_win_ba, ba);
-      if (s->div == SKIM_FT8_DIV_MERGED) {      /* … again with what the three decoded */
-        Cyc *c = cyc_get(s, start_ms, TRUE);
-        c->win = TRUE;
-        c->win_ba_db = ba;
-        c->win_bins = bins;
-      }
+      /* merged: again with what the three decoded; a worker's: in its
+       * cycle's lines for its hub (window too) */
+      Cyc *c = cyc_get(s, start_ms, TRUE);
+      c->win = TRUE;
+      c->win_ba_db = ba;
+      c->win_bins = bins;
       cycle_head(s, start_ms, &rep);
       rep.win_ba_db = ba;
       rep.win_bins = bins;
@@ -602,8 +602,20 @@ static void decode_job(gpointer data, gpointer user) {
   }
   g_free(wav);
   if (f->tap) {                                  /* a worker: the cycle for its hub */
-    const SkimHdFt8Tap t = { s->dial_hz, s->mode, j->start_ms, ok,
-                             (const SkimFt8Decode *)(void *)got->data, got->len };
+    SkimHdFt8Tap t = { s->dial_hz, s->mode, j->start_ms, ok,
+                       (const SkimFt8Decode *)(void *)got->data, got->len, src, (guint8)(1u << src),
+                       FALSE, NAN, 0 };
+    if (s->div) {                                /* the cycle's streams (merged), its window */
+      g_mutex_lock(&f->lock);
+      const Cyc *c = cyc_get(s, j->start_ms, FALSE);
+      if (c && s->div == SKIM_FT8_DIV_MERGED) { t.seen |= c->seen; }
+      if (c && c->win) {
+        t.win = TRUE;
+        t.win_ba_db = c->win_ba_db;
+        t.win_bins = c->win_bins;
+      }
+      g_mutex_unlock(&f->lock);
+    }
     f->tap(&t, f->user);
   }
   take(f, j->slot, src, j->start_ms, ok, got);
@@ -753,7 +765,12 @@ gboolean skim_hd_ft8_inject_line(SkimHdFt8 *f, const char *line) {
   char mode[8] = "";
   gint64 start = 0;
   int ok = 0;
-  gboolean good = sscanf(part[0], "%lf %7s %" G_GINT64_FORMAT " %d", &dial, mode, &start, &ok) == 4;
+  guint src = SKIM_FT8_SRC_SUM, seen = 1u << SKIM_FT8_SRC_SUM;   /* an older worker: the combination's */
+  char win[24] = "-";
+  guint bins = 0;
+  const int nf = sscanf(part[0], "%lf %7s %" G_GINT64_FORMAT " %d %u %u %23s %u", &dial, mode, &start, &ok, &src,
+                        &seen, win, &bins);
+  gboolean good = (nf == 4 || nf == 8) && src < SKIM_FT8_NSRC;
   const SkimFt8Mode m = strcmp(mode, "FT4") == 0 ? SKIM_FT8_MODE_FT4 : SKIM_FT8_MODE_FT8;
   guint slot = G_MAXUINT;
   for (guint k = 0; good && k < f->nslots; k++) {
@@ -776,7 +793,33 @@ gboolean skim_hd_ft8_inject_line(SkimHdFt8 *f, const char *line) {
     g_array_append_val(got, d);
   }
   g_strfreev(part);
-  if (slot != G_MAXUINT) { take(f, slot, SKIM_FT8_SRC_SUM, start, ok != 0, got); }
+  if (slot != G_MAXUINT) {
+    Slot *s = &f->slot[slot];
+    SkimHdFt8Cycle rep;
+    gboolean tell = FALSE;
+    if (s->div) {                                 /* the cycle's streams, its window: the worker's */
+      g_mutex_lock(&f->lock);
+      Cyc *c = cyc_get(s, start, TRUE);
+      if (s->div == SKIM_FT8_DIV_MERGED) {
+        c->seen |= (guint8)((seen | (1u << src)) & ((1u << SKIM_FT8_NSRC) - 1));
+      }
+      if (strcmp(win, "-") != 0 && !c->win) {    /* once a cycle, as its own cycle_cb */
+        const double ba = g_ascii_strtod(win, NULL);
+        c->win = TRUE;
+        c->win_ba_db = isfinite(ba) ? ba : NAN;
+        c->win_bins = bins;
+        ema(&s->div_win_ba, c->win_ba_db);
+        cycle_head(s, start, &rep);
+        rep.win_ba_db = c->win_ba_db;
+        rep.win_bins = c->win_bins;
+        tell = f->cycle != NULL;
+      }
+      g_mutex_unlock(&f->lock);
+    }
+    if (tell) { f->cycle(&rep, f->user); }
+    /* an antenna's own cycle where this receiver does not merge: dropped */
+    if (s->div == SKIM_FT8_DIV_MERGED || src == SKIM_FT8_SRC_SUM) { take(f, slot, src, start, ok != 0, got); }
+  }
   g_array_unref(got);
   return slot != G_MAXUINT;
 }
@@ -784,8 +827,14 @@ gboolean skim_hd_ft8_inject_line(SkimHdFt8 *f, const char *line) {
 char *skim_hd_ft8_tap_line(const SkimHdFt8Tap *t) {
   GString *o = g_string_new(NULL);
   char n[G_ASCII_DTOSTR_BUF_SIZE];
-  g_string_append_printf(o, "FT8X %s %s %" G_GINT64_FORMAT " %d", g_ascii_formatd(n, sizeof n, "%.1f", t->dial_hz),
-                         skim_ft8_mode_name(t->mode), t->start_ms, t->ok ? 1 : 0);
+  char w[G_ASCII_DTOSTR_BUF_SIZE] = "-";
+  if (t->win) {
+    if (isfinite(t->win_ba_db)) { g_ascii_formatd(w, sizeof w, "%.2f", t->win_ba_db); }
+    else { g_strlcpy(w, "nan", sizeof w); }
+  }
+  g_string_append_printf(o, "FT8X %s %s %" G_GINT64_FORMAT " %d %u %u %s %u",
+                         g_ascii_formatd(n, sizeof n, "%.1f", t->dial_hz), skim_ft8_mode_name(t->mode), t->start_ms,
+                         t->ok ? 1 : 0, t->src, (guint)t->seen, w, t->win ? t->win_bins : 0u);
   for (guint i = 0; i < t->n; i++) {
     const SkimFt8Decode *d = &t->d[i];
     char msg[sizeof d->msg];
@@ -855,8 +904,9 @@ SkimHdFt8 *skim_hd_ft8_new(const SkimHdFt8Config *cfg, guint nb, const char *con
       g_strlcpy(s->rx_name, names && names[b] ? names[b] : d->band, sizeof s->rx_name);
       s->dial_hz = d->dial_hz;
       s->remote = cfg->band_remote && cfg->band_remote[b];
-      s->div = s->remote ? SKIM_FT8_DIV_OFF
-                         : cfg->band_div ? MIN((guint)cfg->band_div[b], (guint)SKIM_FT8_DIV_MERGED) : SKIM_FT8_DIV_OFF;
+      s->div = cfg->band_div ? MIN((guint)cfg->band_div[b], (guint)SKIM_FT8_DIV_MERGED) : SKIM_FT8_DIV_OFF;
+      /* a worker's: merged here from its three streams' cycles, its window
+       * measured there (both in its lines) */
       s->div_snr_ba = s->div_win_ba = NAN;
       s->ws_ms[0] = -1;                          /* no cycle of either antenna yet */
       s->ws_ms[1] = -2;
@@ -882,7 +932,7 @@ SkimHdFt8 *skim_hd_ft8_new(const SkimHdFt8Config *cfg, guint nb, const char *con
         s->rx = skim_ft8_rx_new(rates[b], centres[b], d->dial_hz, d->mode, f->lo_hz, f->hi_hz,
                                 cycle_cb, &s->ref[SKIM_FT8_SRC_SUM]);
       }
-      for (guint k = 0; k < 2 && s->div; k++) {
+      for (guint k = 0; k < 2 && s->div && !s->remote; k++) {
         s->rx_div[k] = skim_ft8_rx_new(rates[b], centres[b], d->dial_hz, d->mode, f->lo_hz, f->hi_hz,
                                        cycle_cb, &s->ref[SKIM_FT8_SRC_A + k]);
       }
@@ -996,7 +1046,7 @@ void skim_hd_ft8_push_div(SkimHdFt8 *f, guint b, guint src, const float *iq, gui
   const guint p = (guint)g_atomic_int_get(&f->paused[b]);
   for (guint k = 0; k < f->by_band[b]->len; k++) {
     Slot *s = f->by_band[b]->pdata[k];
-    if (!s->div || (p & (s->mode == SKIM_FT8_MODE_FT4 ? 2u : 1u))) { continue; }
+    if (!s->div || s->remote || (p & (s->mode == SKIM_FT8_MODE_FT4 ? 2u : 1u))) { continue; }
     skim_ft8_rx_feed(s->rx_div[src - SKIM_FT8_SRC_A], iq, n, now);
   }
 }
