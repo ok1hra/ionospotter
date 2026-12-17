@@ -609,6 +609,18 @@ input.bad { border-color: var(--bad); }
 .bands-edit td.segname { font-weight: 700; padding-left: 10px; text-align: left; }
 .bands-edit td.span { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bands-edit tr.off td { background: var(--deep); }
+/* a band another PC decodes: its row in that PC's colour (Settings → Bands & modes → decoded by) */
+.bands-edit tr.wk > td { background: color-mix(in srgb, var(--wk) 14%, transparent); }
+.bands-edit tr.wk > td:first-child { box-shadow: inset 4px 0 0 var(--wk); }
+.bands-edit tr.wk.off > td { background: color-mix(in srgb, var(--wk) 6%, var(--deep)); }
+.bands-edit select[data-k=worker] { max-width: 15em; }
+.bands-edit tr.wk select[data-k=worker] { border-color: var(--wk); color: var(--wk); font-weight: 700; }
+.wk-note { margin: 6px 0 2px; font-size: 13px; color: var(--mut); line-height: 1.7; }
+.wk-note .wk-chip { display: inline-block; margin-right: 12px; white-space: nowrap; }
+.wk-note .wk-chip i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; vertical-align: -1px;
+  background: var(--wk); font-style: normal; }
+.wk-note .wk-chip b { color: var(--wk); }
+.wk-note.bad { color: var(--bad); }
 .bands-edit tr.off input:not([data-k=on]), .bands-edit tr.off select { opacity: .5; }
 button.small, .bands-edit button { font: inherit; font-size: 13px; letter-spacing: .04em; border: 1px solid var(--ln2);
                                    background: var(--deep); color: var(--fg); padding: 2px 9px; cursor: pointer; margin-top: 6px; }
@@ -1412,6 +1424,8 @@ td.mx-c.on { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 td.mx-c.nodial input { opacity: .45; }
 td.mx-c.nodial { color: var(--faint); }
 td.mx-c.now-off, th.mx-b.now-off { background: var(--off-bg); }
+table.mx th.mx-b.wk { box-shadow: inset 4px 0 0 var(--wk); background: color-mix(in srgb, var(--wk) 12%, transparent); }
+table.mx th.mx-b small.wk-to { color: var(--wk); }
 td.mx-c.now-off small, th.mx-b.now-off small { color: var(--warn); }
 .mx-t { background: none; border: 0; color: var(--faint); cursor: pointer; font-size: 13px; padding: 0 2px; margin-left: 4px; }
 .mx-t.set { color: var(--accent); }
@@ -1533,6 +1547,8 @@ td.mx-c.now-off small, th.mx-b.now-off small { color: var(--warn); }
 
 /* basic / advanced settings (Dan, 2026-11-27): the expert ones hidden, their values kept */
 #settings:not(.adv-on) .adv:not(.costly) { display: none !important; }   /* a setting that costs CPU now stays in sight (costShow) */
+#settings.wk-seen .adv.wkc { display: revert !important; }   /* a worker known or named: "decoded by" in sight without "advanced" */
+#settings .wk-note[hidden] { display: none !important; }
 .adv-tg { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--mut); cursor: pointer; }
 /* the bar's two ways in, stressed (Dan, 2026-11-28): the guide a filled button,
    "advanced settings" a switch in capitals, green while on */

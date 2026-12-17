@@ -1109,6 +1109,12 @@ here; what was done and why is in git.
   gates' cluster parts; `[peers]` reads other feeds (`peers.c`); all of it
   leaves on the hub's feed under its call, deduplicated
   (`skim_rbn_feed_spot_external`); UDP 8075 discovery (`discovery.c`).
+  Settings → Bands & modes → *decoded by* is a pick, never a name typed
+  (2026-12-17, Dan): this PC, any helper, `status.hub.workers` and the
+  LAN's workers (`/api/spotters` as the tab opens) — `wkRefresh` in app.js,
+  each PC a colour (`WK_COL`, by name order), its rows and matrix line
+  tinted, a legend `#wk-note`; the column out of *advanced* once a PC is
+  known or named.
   **The cluster** (2026-12-16, Dan: "konfiguraci a diagnostiku na jednom
   místě a workery používat jako cluster … jediná výjimka je IQ stream";
   branch `cluster`, HUB.md "The cluster"): the fragment is the hub's whole

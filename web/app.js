@@ -2991,6 +2991,7 @@ function showPane(name) {
   for (const x of btns) { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); }
   for (const p of document.querySelectorAll('#settings .set-pane')) p.hidden = p.dataset.pane !== setPane;
   try { sessionStorage.setItem('ionospotter-settab', setPane); } catch (e) { /* private window */ }
+  if (setPane === 'bands') wkLanFetch();
 }
 on('#set-tabs', 'click', (e) => { const b = e.target.closest('button[data-pane]'); if (b) showPane(b.dataset.pane); });
 // A note under a field or a tile: its first sentence stays in sight, the rest
@@ -3320,6 +3321,106 @@ function defaultRttyEngineText() {
   return `default (${RTTY_ENGINE_SHORT[e] || e})`;
 }
 
+// ---- who decodes a band (Bands & modes → decoded by) ----
+// A pick, never a name typed (Dan, 2026-12-17: "proč musím zadávat název pc,
+// když se workery mohou samy propagovat do sítě … rozbalovací paleta s
+// výběrem — outsourcované řádky barevně zvýrazněné"): the PCs connected to
+// this hub now (status.json hub.workers — a worker whose Source is "a hub",
+// Hosts auto, connects by itself and waits idle until a band names it), the
+// workers the LAN's discovery finds (searched as the tab opens, a minute
+// apart) and a name a band has already. Each PC its own colour, its rows
+// and its matrix line tinted with it, a legend under the table.
+const WK_COL = ['#4fc3f7', '#ffb74d', '#ce93d8', '#aed581', '#f48fb1', '#fff176', '#80cbc4', '#bcaaa4'];   // apart, in order
+const WK_AUTO = '#90a4ae';
+const wk = { lan: [], lanAt: 0, sig: '' };
+function wkKnown() {                                  /* name → what this hub knows of it */
+  const m = new Map();
+  for (const w of (status && status.hub && status.hub.workers) || []) {
+    m.set(w.name, { live: true, helper: !!w.auto, n: (w.bands || []).length, addr: w.addr });
+  }
+  for (const s of wk.lan) {
+    if (s.role === 'worker' && s.name && !m.has(s.name)) m.set(s.name, { lan: true, addr: s.addr, of: s.radio || '' });
+  }
+  m.delete('auto');
+  return m;
+}
+// a colour a name, the names in order: two PCs never share one (eight first)
+function wkColours(names) {
+  const col = new Map([...names].sort().map((n, i) => [n, WK_COL[i % WK_COL.length]]));
+  col.set('auto', WK_AUTO);
+  return col;
+}
+// a row's pick: its select's, or the config's until the list is filled
+const wkOf = (s) => (s.options.length ? s.value : s.dataset.v || '');
+function wkNamed() {                                  /* the names the rows hold now */
+  return [...document.querySelectorAll('#band-rows select[data-k=worker]')].map(wkOf).filter(Boolean);
+}
+const wkCol = () => wkColours(new Set([...wkKnown().keys(), ...wkNamed().filter((n) => n !== 'auto')]));
+function wkLabel(n, k) {
+  if (n === '') return 'this PC';
+  if (n === 'auto') return 'any helper on the LAN (offered)';
+  if (!k) return `${n} — not connected`;
+  if (k.live) return `${n} — ${k.helper ? 'helper, ' : ''}${k.n ? `decoding ${k.n} band${k.n > 1 ? 's' : ''}` : 'connected, idle'}`;
+  return `${n} — on the LAN${k.of ? `, a worker of ${k.of}` : ''}`;
+}
+function wkOptions(cur, known, col) {
+  const names = new Set(known.keys());
+  if (cur && cur !== 'auto') names.add(cur);
+  return ['', 'auto', ...[...names].sort()].map((n) =>
+    `<option value="${esc(n)}"${n ? ` style="color:${col.get(n) || ''}"` : ''}${n === cur ? ' selected' : ''}>${esc(wkLabel(n, known.get(n)))}</option>`).join('');
+}
+// the selects' lists, the rows' colours, the legend, the column in sight —
+// on every status poll while Settings are open (a list rebuilt only when it
+// changed: an open drop-down stays open)
+function wkRefresh() {
+  const sels = [...document.querySelectorAll('#band-rows select[data-k=worker]')];
+  const known = wkKnown(), named = wkNamed(), col = wkCol();
+  const sig = JSON.stringify([[...known].map(([n, k]) => [n, wkLabel(n, k)]), [...new Set(named)].sort()]);
+  for (const s of sels) {
+    if (sig !== wk.sig || !s.options.length) {
+      const v = wkOf(s);
+      s.innerHTML = wkOptions(v, known, col);
+      s.value = v;
+    }
+    const tr = s.closest('tr'), v = s.value;
+    tr.classList.toggle('wk', !!v);
+    if (v) tr.style.setProperty('--wk', col.get(v)); else tr.style.removeProperty('--wk');
+    s.title = v ? `decoded by ${v === 'auto' ? 'a helper that joins by itself' : v}: received here, its IQ passed on` : 'decoded here';
+  }
+  wk.sig = sig;
+  const f = $('#settings');
+  if (f) f.classList.toggle('wk-seen', known.size > 0 || named.length > 0);
+  const note = $('#wk-note');
+  if (!note) return;
+  const hubOn = !$('[name="hub.enabled"]') || $('[name="hub.enabled"]').checked;
+  const per = new Map();
+  for (const n of named) per.set(n, (per.get(n) || 0) + 1);
+  const chip = (n, txt) => `<span class="wk-chip" style="--wk:${col.get(n)}"><i></i><b>${esc(n === 'auto' ? 'any helper' : n)}</b> ${esc(txt)}</span>`;
+  const parts = [];
+  for (const n of [...new Set([...per.keys(), ...known.keys()])].sort()) {
+    const k = known.get(n), c = per.get(n) || 0;
+    const what = c ? `${c} band${c > 1 ? 's' : ''}` : 'no band here';
+    parts.push(chip(n, n === 'auto' ? `${what} offered` : `${what} · ${k ? (k.live ? 'connected' : 'on the LAN, not connected') : 'not connected'}`));
+  }
+  note.classList.toggle('bad', !hubOn && named.length > 0);
+  note.innerHTML = !hubOn && named.length > 0
+    ? 'Another PC decodes a band here, but this hub is off: System → Other spotters → tick “a hub”.'
+    : (parts.length ? parts.join('') : '') +
+      (known.size ? '' : '<span class="mut">No other PC is connected: on it, Settings → Receiver → Source “a hub” (Hosts auto) — it then appears in this list by itself.</span>');
+  note.hidden = false;
+}
+on('[name="hub.enabled"]', 'change', () => wkRefresh());
+// the LAN's spotters (GET /api/spotters: a broadcast, 0.8 s), at most once a minute
+async function wkLanFetch(force) {
+  if (!force && Date.now() - wk.lanAt < 60000) return;
+  wk.lanAt = Date.now();
+  try {
+    const d = await getJSON('api/spotters');
+    wk.lan = d.found || [];
+    wkRefresh();
+  } catch (e) { /* not a manager, or no answer: the connected ones only */ }
+}
+
 // A band's row. The antenna column is the one choice of what the band listens
 // to (Dan, 2026-12-05: phasing was switched in two columns): IN1, IN2, or
 // both combined (Φ). The file keeps its keys: both is ip=ab (a receiver on
@@ -3373,7 +3474,7 @@ function bandRow(b, may, rx, rate) {
     `<td class="skrs-only"><select data-k="rate"${dis} title="the band's own rate; default = Receiver → Rate"><option value="">default (${bandRate() / 1000} k)</option>` +
       [48000, 96000, 192000, 384000].filter((r) => r !== bandRate()).map((r) => `<option value="${r}">${r / 1000} k</option>`).join('') +
       `</select></td>` +
-    `<td class="adv"><input data-k="worker" value="${esc(b.worker || '')}" list="worker-names" size="8" placeholder="this PC"${dis}></td>` +
+    `<td class="adv wkc"><select data-k="worker" data-v="${esc(b.worker || '')}"${dis}></select></td>` +
     `<td>${b.seg ? '' : `<button type="button" data-a="del" title="remove this band of your own"${may ? '' : ' disabled'}>✕</button>`}</td>`;
   tr.dataset.modes = JSON.stringify(modesPick(b));
   tr.querySelector('select[data-k=ip]').value = ip;
@@ -3676,7 +3777,7 @@ function readBands() {
     khz: tr.querySelector('[data-k=khz]').value.trim(),
     ...modesOf(tr),
     on: tr.querySelector('[data-k=on]').checked,
-    worker: tr.querySelector('[data-k=worker]').value.trim(),
+    worker: wkOf(tr.querySelector('[data-k=worker]')),
     ip: tr.querySelector('[data-k=ip]').value,
     input: tr.querySelector('[data-k=ip]').value === 'ab' ? 1 : Number(tr.querySelector('[data-k=input]').value),
     rate: Number(tr.querySelector('[data-k=rate]').value) || 0,
@@ -3699,6 +3800,8 @@ function drawBandsSkrs(list, note) {
   $('#band-count').textContent = `${slot} of ${slotsMax()} slots (IonoSpotter's own bitstream) · ≈ ${Math.round(mbps)} Mb/s of a 1 Gb/s link` +
     `${note ? ` · ${note}` : ''}`;
   $('#band-count').classList.toggle('bad', slot > slotsMax() || !!note);
+  wk.sig = '';
+  wkRefresh();
   phaseModeShow(list);
   rpDiagram();
   drawMatrix();
@@ -3722,13 +3825,8 @@ function drawBands(list, note) {
     return row;
   }).reverse());
   const rx = n.a + n.b;
-  // the workers this hub knows: named in a band, connected, or found on the LAN
-  const names = new Set(list.map((b) => b.worker).filter(Boolean));
-  for (const w of (status && status.hub && status.hub.workers) || []) names.add(w.name);
-  for (const n of cfg.lanWorkers || []) names.add(n);
-  names.delete('auto');
-  $('#worker-names').innerHTML = '<option value="auto" label="any helper on the LAN">' +
-    [...names].map((n) => `<option value="${esc(n)}">`).join('');
+  wk.sig = '';
+  wkRefresh();
   const ma = wireMbps(n.a, rate), mb = wireMbps(n.b, ipRate('b'));
   const ipText = (k, cnt, r, m) => `${rpOn() ? `IP ${k} ` : ''}${cnt} of ${maxOn(k.toLowerCase())} receivers · ${r / 1000} kHz` +
     `${cnt ? ` · ≈ ${Math.round(m)} Mb/s` : ''}`;
@@ -3929,6 +4027,7 @@ function drawMatrix() {
   const may = cfg.data.may_change, dis = may ? '' : ' disabled';
   const list = readBands().filter((b) => b.on && b.name);
   const offNow = (status && status.sched_off) || {};
+  const wcol = wkCol();
   const clock = (band, mode, w) => `<button type="button" class="mx-t${w ? ' set' : ''}" data-band="${esc(band)}" data-mode="${mode}"` +
     ` title="${w ? `schedule: ${esc(w)}` : 'a schedule (always now)'}${mode === 'cw' ? ' · the CW engine' : mode === 'rtty' ? ' · the RTTY engine' : ''}"${dis}>⏱</button>`;
   // each column's own switch (Dan, 2026-12-02): on = the mode on every band,
@@ -3941,8 +4040,10 @@ function drawMatrix() {
     `<input type="checkbox" data-col="${k}"${colState(k) === 'all' ? ' checked' : ''}${dis || (list.length ? '' : ' disabled')}></label></th>`).join('')}</tr></thead><tbody>`;
   for (const b of [...list].reverse()) {                 /* top-down, as the bands above */
     const off = offNow[b.name] || [], sb = (b.sched || {}).band || '';
-    h += `<tr><th class="mx-b${off.includes('band') ? ' now-off' : ''}"${off.includes('band') ? ' title="off now: its schedule"' : ''}>` +
-      `${esc(b.name)} ${clock(b.name, 'band', sb)}${sb ? `<small>${esc(sb)}</small>` : ''}</th>`;
+    h += `<tr><th class="mx-b${off.includes('band') ? ' now-off' : ''}${b.worker ? ' wk' : ''}"${b.worker ? ` style="--wk:${wcol.get(b.worker)}"` : ''}` +
+      `${off.includes('band') ? ' title="off now: its schedule"' : ''}>` +
+      `${esc(b.name)} ${clock(b.name, 'band', sb)}${sb ? `<small>${esc(sb)}</small>` : ''}` +
+      `${b.worker ? `<small class="wk-to" title="decoded by ${esc(b.worker === 'auto' ? 'a helper that joins by itself' : b.worker)}">→ ${esc(b.worker === 'auto' ? 'helper' : b.worker)}</small>` : ''}</th>`;
     for (const [k, l] of MX_MODES) {
       const w = (b.sched || {})[k] || '', dial = mxDial(k, b), now = b[k] && off.includes(k);
       // the engine in sight under a CW or RTTY tick (Dan, 2026-12-05: the choice hid behind ⏱): the band's own
@@ -4112,6 +4213,7 @@ function b8Room(list) {
 // ticking a band on or off renumbers the receivers; a ninth stays off
 on('#band-rows', 'change', (e) => {
   const k = e.target.dataset && e.target.dataset.k, tr = e.target.closest('tr');
+  if (k === 'worker') { e.target.dataset.v = e.target.value; wk.sig = ''; wkRefresh(); drawMatrix(); return; }
   if (k === 'input' && tr) antPicked(tr);
   // a choice the board cannot carry: the row goes back to what it had
   const undo = () => {
@@ -5048,8 +5150,9 @@ async function findSpotters() {
           '</td></tr>';
       }).join('') : '<tr><td colspan="6" class="mut">no other spotter answered</td></tr>');
     $('#lan-msg').textContent = `${d.found.length} found`;
-    cfg.lanWorkers = d.found.filter((s) => s.role === 'worker').map((s) => s.name);
-    if (cfg.data) drawBands(readBands());
+    wk.lan = d.found;
+    wk.lanAt = Date.now();
+    wkRefresh();
   } catch (err) {
     $('#lan-msg').textContent = err.message;
   } finally {
@@ -5419,6 +5522,7 @@ async function poll() {
     offlineShow(status.offline || null);
     checkRollback(status);
     coachSync(true);
+    if (tab === 'settings') wkRefresh();
     if (tab !== 'status' && tabs[tab] && tabs[tab].refresh) await tabs[tab].refresh();
   } catch (e) {
     if (visitor.need || access.on) return;
