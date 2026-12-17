@@ -1047,7 +1047,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 103 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 104 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -1092,7 +1092,15 @@ here; what was done and why is in git.
 - **Hub, workers, peers** (`docs/HUB.md`): the PC with the radio passes the
   IQ of `@name` bands as int24 over TCP :7380 (`src/headless/hub.c`) to
   workers (`[radio] type=hub`, `source_hub.c`) whose bands and policy come
-  from the hub's config; `[peers]` reads other feeds (`peers.c`); all of it
+  from the hub's config — a phased band (`ip=ab`, `in=12`) with both
+  antennas in one frame (`SKIM_HD_HUB_F_AB`, HELLO `ab=1`; 2026-12-17, Dan:
+  "ignoruje fázování" — no combined signal can stand in: the combiner
+  weighs each channel inside the pipeline), phased on the worker, its spots
+  up with their phase (`SPOTX` `ph`); the hub's page on it — /api/phase
+  relayed (control frames `SKCT`, HELLO `ctl=1`: `PHW`/`PHP` down,
+  `PHJ`/`PHC`/`PHS`/`PHD` up), the waterfall's Σ from the worker's
+  coefficients, Save into the hub's config; gate `hub-phase` (the mock's
+  second antenna); `[peers]` reads other feeds (`peers.c`); all of it
   leaves on the hub's feed under its call, deduplicated
   (`skim_rbn_feed_spot_external`); UDP 8075 discovery (`discovery.c`).
   **The cluster** (2026-12-16, Dan: "konfiguraci a diagnostiku na jednom

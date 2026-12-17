@@ -613,12 +613,16 @@ gboolean skim_hd_config_restore(const char *path, const char *backup, GError **e
  * on) with their [schedule], the rate, and every group but SKIM_HD_CLUSTER_KEEP
  * (a group added later goes too: nothing is forgotten), its [filter] good
  * joined with `good` (the hub's good-calls file; NULL = none), a [cluster]
- * group naming the hub — an ini fragment; NULL when nothing is assigned. */
+ * group naming the hub — an ini fragment; NULL when nothing is assigned. A
+ * phased band (ip=ab, in=12) stays phased — " ip=ab", the board's layout
+ * left at the hub — with its [phase.<band>]: the worker gets both antennas
+ * (hub.h SKIM_HD_HUB_F_AB) and phases it. */
 char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char *worker);
 /* … the hub bands in mask (bit = band index: named for it and the offered
- * @auto ones the hub gave it); mask 0 = by name as above. */
+ * @auto ones the hub gave it); mask 0 = by name as above. ab FALSE: the
+ * worker takes one antenna only (an older version) — every band unphased. */
 char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const char *worker,
-                                          guint32 mask, const char *const *good);
+                                          guint32 mask, gboolean ab, const char *const *good);
 
 /* The groups a hub keeps to itself — its radio and board, its hub server,
  * its page and its outward services: a worker keeps its own values of them

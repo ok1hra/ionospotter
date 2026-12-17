@@ -30,6 +30,8 @@ typedef struct {
   gboolean      assigned;            /* got a CONFIG                         */
   gboolean      auto_join;           /* HELLO auto=1: a helper that joined   */
   gboolean      files;               /* HELLO files=1: takes file frames     */
+  gboolean      ab;                  /* HELLO ab=1: takes a phased band's A and B */
+  gboolean      takes_ctl;           /* HELLO ctl=1: takes control frames    */
   GQueue        ctl;                 /* GBytes: file frames, never dropped   */
   int           k_of[SKIM_HD_MAX_BANDS];   /* hub band → fragment index, -1  */
   GMutex        lock;                /* queue, counters, status              */
@@ -55,6 +57,7 @@ struct _SkimHdHub {
   char           **allow;
   char             band_worker[SKIM_HD_MAX_BANDS][32];
   guint            band_rate[SKIM_HD_MAX_BANDS];
+  gboolean         band_phased[SKIM_HD_MAX_BANDS];   /* two antennas (ip=ab, in=12) */
   char             band_name[SKIM_HD_MAX_BANDS][24];
   Link            *held[SKIM_HD_MAX_BANDS];   /* an offered band's helper (lock) */
   guint            nb;
@@ -209,6 +212,8 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
   /* a helper that joined by itself: auto=1, want=<bands, 0 = all>, prefer=<b,b> */
   const gboolean helper = hello && strstr(hello, " auto=1") != NULL;
   const gboolean files = hello && strstr(hello, " files=1") != NULL;
+  const gboolean ab = hello && strstr(hello, " ab=1") != NULL;   /* a phased band's A and B */
+  const gboolean ctl = hello && strstr(hello, " ctl=1") != NULL;  /* control frames (SKCT) */
   guint want = 0;
   const char *wp = hello ? strstr(hello, " want=") : NULL;
   if (wp) { want = (guint)g_ascii_strtoull(wp + 6, NULL, 10); }
@@ -234,7 +239,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
     const guint32 mask = dup ? 0 : pick_bands(h, l, name, helper, want, prefer);
     g_mutex_unlock(&h->lock);
     g_strfreev(prefer);
-    char *frag = dup || !mask ? NULL : h->assign(name, mask, h->user);
+    char *frag = dup || !mask ? NULL : h->assign(name, mask, ab, h->user);
     if (dup) {
       g_free(l);
       send_str(sock, SKIM_HD_HUB_PROTO " REFUSED a worker of that name is connected already\n");
@@ -243,6 +248,8 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
       l->hub = h;
       l->auto_join = helper;
       l->files = files;
+      l->ab = ab;
+      l->takes_ctl = ctl;
       g_queue_init(&l->ctl);
       g_strlcpy(l->name, name, sizeof(l->name));
       g_strlcpy(l->addr, addr, sizeof(l->addr));
@@ -255,7 +262,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
         l->active[b][0] = l->active[b][1] = -1;
       }
       char *names[SKIM_HD_MAX_BANDS] = { NULL };
-      guint k = 0;
+      guint k = 0, bpf = 0;                    /* its bands; bytes a frame of all */
       double rate = 96000;
       /* the fragment lists the bands in mask in hub order: the k-th of
        * them is the worker's band k (and its name, for STAT lines) */
@@ -267,14 +274,21 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
             if (mask & (1u << b)) {
               names[b] = g_strdup(fc.band[k].name);
               l->k_of[b] = (int)k++;
+              bpf += ab && h->band_phased[b] ? 12 : 6;
+              if (!ab && h->band_phased[b]) {
+                g_warning("hub: %s takes one antenna only (an older version) — %s goes to it "
+                          "unphased, as antenna A alone; update it to phase the band there",
+                          name, h->band_name[b]);
+              }
             }
           }
           skim_hd_config_clear(&fc);
         }
         l->assigned = k > 0;
       }
-      /* the queue holds WORKER_QUEUE_S of its bands: frames × 6 bytes + headers */
-      l->cap = (gsize)(WORKER_QUEUE_S * rate * 6.0 * MAX(k, 1u)) + 64 * 1024;
+      /* the queue holds WORKER_QUEUE_S of its bands: frames × 6 bytes (12 a
+       * phased band's, A and B) + headers */
+      l->cap = (gsize)(WORKER_QUEUE_S * rate * MAX(bpf, 6u)) + 64 * 1024;
       char *head = frag ? g_strdup_printf(SKIM_HD_HUB_PROTO " CONFIG %zu\n", strlen(frag))
                         : g_strdup(SKIM_HD_HUB_PROTO " NONE\n");
       gboolean alive = send_str(sock, head) && (!frag || send_str(sock, frag));
@@ -366,15 +380,17 @@ static inline void put24(guint8 *p, float v) {
   p[2] = (guint8)((i >> 16) & 0xff);
 }
 
-void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, guint n, double rate,
-                      double centre_hz, gboolean tx) {
+void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, const float *iq_b, guint n,
+                      double rate, double centre_hz, gboolean tx) {
   if (band >= h->nb || !h->band_worker[band][0]) { return; }
   g_mutex_lock(&h->lock);
   for (guint i = 0; i < h->links->len; i++) {
     Link *l = h->links->pdata[i];
     const int k = l->k_of[band];
     if (k < 0) { continue; }
-    const gsize len = SKIM_HD_HUB_HDR + (gsize)n * 6;
+    /* a phased band's A and B to a worker that phases it (ab=1) */
+    const gboolean two = iq_b && l->ab && h->band_phased[band];
+    const gsize len = SKIM_HD_HUB_HDR + (gsize)n * (two ? 12 : 6);
     g_mutex_lock(&l->lock);
     const guint64 seq = l->seq[band];
     l->seq[band] += n;
@@ -393,13 +409,22 @@ void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, guint n, double
     memset(buf, 0, SKIM_HD_HUB_HDR);
     memcpy(buf, &magic, 4);
     buf[4] = (guint8)k;
-    buf[5] = tx ? SKIM_HD_HUB_F_TX : 0;
+    buf[5] = (guint8)((tx ? SKIM_HD_HUB_F_TX : 0) | (two ? SKIM_HD_HUB_F_AB : 0));
     memcpy(buf + 8, &fr, 4);
     memcpy(buf + 12, &rt, 4);
     memcpy(buf + 16, &sq, 8);
     memcpy(buf + 24, &cu, 8);
     guint8 *p = buf + SKIM_HD_HUB_HDR;
-    for (guint j = 0; j < 2 * n; j++, p += 3) { put24(p, iq[j]); }
+    if (two) {                               /* frame by frame: I_A Q_A I_B Q_B */
+      for (guint j = 0; j < n; j++, p += 12) {
+        put24(p, iq[2 * j]);
+        put24(p + 3, iq[2 * j + 1]);
+        put24(p + 6, iq_b[2 * j]);
+        put24(p + 9, iq_b[2 * j + 1]);
+      }
+    } else {
+      for (guint j = 0; j < 2 * n; j++, p += 3) { put24(p, iq[j]); }
+    }
     g_mutex_lock(&l->lock);
     g_queue_push_tail(&l->queue, g_bytes_new_take(buf, len));
     l->queued += len;
@@ -429,6 +454,7 @@ SkimHdHub *skim_hd_hub_new(guint16 port, const char *const *allow, const SkimHdH
     g_strlcpy(h->band_worker[b], bands[b].worker ? bands[b].worker : "", 32);
     g_strlcpy(h->band_name[b], bands[b].name ? bands[b].name : "", 24);
     h->band_rate[b] = bands[b].rate;
+    h->band_phased[b] = bands[b].phased;
   }
   h->assign = assign;
   h->spot = spot;
@@ -542,6 +568,31 @@ gboolean skim_hd_hub_send_file(SkimHdHub *h, const char *worker, const char *nam
   return sent;
 }
 
+gboolean skim_hd_hub_send_ctl(SkimHdHub *h, guint band, const char *line) {
+  const gsize n = line ? strlen(line) : 0;
+  if (!h || band >= h->nb || !n || n > SKIM_HD_HUB_CTL_MAX) { return FALSE; }
+  guint8 *buf = g_malloc0(SKIM_HD_HUB_HDR + n);
+  const guint32 magic = GUINT32_TO_LE(SKIM_HD_HUB_CTL_MAGIC), nl = GUINT32_TO_LE((guint32)n);
+  memcpy(buf, &magic, 4);
+  memcpy(buf + 8, &nl, 4);
+  memcpy(buf + SKIM_HD_HUB_HDR, line, n);
+  GBytes *cb = g_bytes_new_take(buf, SKIM_HD_HUB_HDR + n);
+  gboolean sent = FALSE;
+  g_mutex_lock(&h->lock);
+  for (guint i = 0; i < h->links->len && !sent; i++) {
+    Link *l = h->links->pdata[i];
+    if (l->dead || !l->takes_ctl || l->k_of[band] < 0) { continue; }
+    g_mutex_lock(&l->lock);
+    g_queue_push_tail(&l->ctl, g_bytes_ref(cb));
+    g_cond_signal(&l->cond);
+    g_mutex_unlock(&l->lock);
+    sent = TRUE;
+  }
+  g_mutex_unlock(&h->lock);
+  g_bytes_unref(cb);
+  return sent;
+}
+
 char *skim_hd_hub_json(SkimHdHub *h) {
   GString *o = g_string_new(NULL);
   g_string_append_printf(o, "{\"port\":%u,\"workers\":[", h->port);
@@ -560,8 +611,9 @@ char *skim_hd_hub_json(SkimHdHub *h) {
     skim_json_append(o, l->name);
     g_string_append(o, "\",\"addr\":\"");
     skim_json_append(o, l->addr);
-    g_string_append_printf(o, "\",\"auto\":%s,\"assigned\":%s,\"bands\":[", l->auto_join ? "true" : "false",
-                           l->assigned ? "true" : "false");
+    g_string_append_printf(o, "\",\"auto\":%s,\"assigned\":%s,\"ab\":%s,\"bands\":[",
+                           l->auto_join ? "true" : "false", l->assigned ? "true" : "false",
+                           l->ab ? "true" : "false");
     guint n = 0;
     for (guint b = 0; b < h->nb; b++) {
       if (l->k_of[b] >= 0) { g_string_append_printf(o, "%s%u", n++ ? "," : "", b); }

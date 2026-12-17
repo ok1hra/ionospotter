@@ -70,14 +70,15 @@ receives itself.
 
 **The config** (`skim_hd_config_worker_fragment_mask`,
 `skim_hd_config_worker_merge`). The fragment is the hub's whole file but
-its own machine: the bands assigned (no `@`, no IP or input, not phased)
-with their `[schedule]` keys, `[radio] rate`, a `[cluster]` group naming
+its own machine: the bands assigned (no `@`, no IP or input; a phased band
+stays phased — "A phased band on a worker" below) with their `[schedule]` keys, `[radio] rate`, a `[cluster]` group naming
 the hub and the worker, the good calls whole (`[filter] good` with the
 hub's `good-calls.txt`), and every other group — a group added later goes
 too, so nothing is forgotten — except `SKIM_HD_CLUSTER_KEEP`: `[radio]`,
 `[rp]`, `[hub]`, `[peers]`, `[status]`, `[web]`, `[visitors]`, `[access]`,
 `[fastrx]`, `[link]`, `[page]`, `[server]`, `[voacap]`, `[rtty_palette]`,
-`[rbn]`, `[archive]`, `[record]` and `[phase.<band>]`, and the keys
+`[rbn]`, `[archive]`, `[record]` and `[phase.<band>]` (but those of the
+bands it hands the worker phased), and the keys
 `SKIM_HD_CLUSTER_KEEP_KEYS` (`[feed] port`, `address`, `[datalog] dir`,
 `rbn`, `[db] dir`). The worker drops every group of its own file that the
 hub shares (the hub's defaults where the hub's file has none), keeps the
@@ -144,7 +145,63 @@ where its own would be and reloads it; its own MASTER.SCP updater stops —
 one MASTER.SCP in the cluster.
 
 **Not sent**: the IQ (the hub records what it receives itself — a
-worker's `[record]` is off by the merge). A worker still runs its own page
+worker's `[record]` is off by the merge).
+
+## A phased band on a worker
+
+Dan, 2026-12-17: "v návrhu sdílení pásem na workery v síti je chyba,
+ignoruje fázování" — until then the hub sent a worker antenna A alone, and
+a band on both antennas (`ip=ab`, `in=12`) could not be named for a worker
+at all (the config refused it). No *combined* signal can be sent instead:
+the combiner weighs every channel on its own, by the station it holds, its
+contest judged on that station's keying (docs/PHASING.md) — inside the
+pipeline, after the channelizer. One band-wide combination (the waterfall's)
+is not what the decoders get. So the hub sends **both antennas** and the
+worker phases the band, exactly as the hub would have:
+
+- The worker's HELLO says `ab=1`. Its fragment has the band phased
+  (`… ip=ab` — the board's layout, `in=12` included, stays at the hub) with
+  the hub's `[phase]` and the band's `[phase.<band>]` (its Fixed weight and
+  memories; the worker's own of that name dropped).
+- Each block goes as one frame of both antennas (flags bit 1, `F_AB`:
+  `I_A Q_A I_B Q_B`, 12 bytes a frame), A and B as the hub's source paired
+  them; a block whose B is missing at the hub goes as A alone and the
+  worker's combiner decodes A ("b_missing"), as the hub's would.
+- The worker's spots carry what phasing gave them (`SPOTX` `ph`: Φ dB over
+  the better antenna and over A, B − A, the phase, A|B %, held, measured,
+  how — and the meters in its context): the hub's DX cluster, its
+  database and the IonoSpotter Server see them as the hub's own phased
+  spots. Its phasing events and its state once a minute (`EVT`) go into
+  the hub's analysis.db; its `[datalog] phase` lines are shipped with the
+  rest of its datalog. The Status table shows the band's phasing from the
+  worker's status.
+- The hub's page shows the band's phasing as its own (the cluster's "one
+  place to look"): the Status table and the waterfall's Φ from the worker's
+  status; the phasing panel's numbers are the worker's answer (`GET
+  /api/phase` — the hub asks the worker with a control frame `PHW`, the
+  worker answers `PHJ`, its own /api/phase for the tuned channel; the page
+  asks every 2 s, so it is one question behind); a try, a hand-set
+  channel and Save on the hub's panel are passed on (`PHP`) and applied to
+  the worker's pipelines — Save writes the hub's config (the worker takes
+  the weight as configured, in memory; one that connects later gets it in
+  its fragment); a change lasts while the hub's waterfall shows the band
+  (`PHW` once a second). The waterfall's Σ is the band as the worker
+  combines it: the worker sends its waterfall coefficients (`PHC`) while a
+  viewer takes Σ, and the hub combines its own A and B with them (the log:
+  "this waterfall's Σ is the worker's combination"); A or B alone are the
+  hub's own. Statistics → Phasing keeps the worker's minutes (`PHS`, each
+  minute's row of its phase history) and, with merged decoding, its FT8/FT4
+  and JS8 cycles (`PHD`).
+- A worker of an older version (no `ab=1`) gets the band unphased and A
+  alone, as before; the hub's log says so once a connection. One without
+  `ctl=1` phases the band, but the hub's panel and Σ have nothing from it.
+
+It costs the link twice an unphased band: **~9.2 Mb/s per phased band at
+96 kHz** (Bandwidth below). Gates: `hub` (the frame, an older worker),
+`config` (fragment and merge), `hub-phase` (end to end: the mock's second
+antenna, the worker's measured gain, the spots' A|B % and phase at the
+hub, the hub's panel, a try and Save on it, the waterfall's Σ, the
+history). A worker still runs its own page
 (the merge keeps `[status]`, `[web]`): it is not needed, but it does no
 harm; on one PC with a hub, its https port must differ.
 
@@ -195,7 +252,7 @@ chain.** status.json: `hub_joined` on the helper; on the hub
 The IQ goes as 24-bit integers — the Red Pitaya's own samples, so the
 worker decodes exactly what the hub would have (a float block from the
 radio is n / 2²³). At 96 kHz that is **~4.6 Mb/s per band** (measured
-4.64 Mb/s on the gate). The hub's link carries the radio's ~40 Mb/s in and
+4.64 Mb/s on the gate), **~9.2 Mb/s per phased band** (both antennas). The hub's link carries the radio's ~40 Mb/s in and
 the workers' bands out — full duplex, so even all 8 bands out (~37 Mb/s)
 fit a 100 Mb/s link. Use wired Ethernet.
 
@@ -233,7 +290,9 @@ in its bands, else the first instance that runs a hub server.
 ## The link protocol
 
 TCP, `[hub] port` (7380). The worker says
-`SKIMHUB 1 HELLO name=<name> version=<v>` (a helper adds
+`SKIMHUB 1 HELLO name=<name> version=<v>` (`files=1`: it takes file frames;
+`ab=1`: a phased band's two antennas; `ctl=1`: it takes control frames; a
+helper adds
 `auto=1 want=<n> prefer=<b,b>`); the hub answers
 `SKIMHUB 1 CONFIG <bytes>` + the ini fragment, `SKIMHUB 1 NONE` (nothing
 assigned — the link stays, idle) or `SKIMHUB 1 REFUSED <why>` (an address
@@ -242,9 +301,18 @@ little-endian header — `u32` magic `SKIQ`, `u8` band (index in the
 fragment's `[bands]`), `u8` flags (bit 0: the hub's station was
 transmitting as the block came in — its PTT, `POST /api/ptt`; the worker
 holds its CW and RTTY on that block as the hub does; an older worker
-ignores it), `u16` 0, `u32` frames, `u32` rate, `u64`
+ignores it; bit 1: both antennas of a phased band — only to a worker that
+said `ab=1`), `u16` 0, `u32` frames, `u32` rate, `u64`
 seq (the band's frames before this block, dropped ones included), `f64`
-centre Hz — then frames × (I, Q) as 24-bit little-endian integers. A worker whose
+centre Hz — then frames × (I, Q) as 24-bit little-endian integers, with
+bit 1 frames × (I_A, Q_A, I_B, Q_B).
+
+A control frame (to a worker that said `ctl=1`): the magic `SKCT`, the
+`u32` at 8 its payload's bytes (≤ 4096), the rest 0; the payload one line
+of text — `PHW <band> <Hz|-> <what>` (the hub's page looks at the band;
+what bit 0: send the panel's JSON for that channel, bit 1: the waterfall's
+coefficients) or `PHP <band> <form>` (the phasing panel's POST,
+urlencoded). A worker whose
 HELLO says `files=1` may also get file frames between them: the same
 32-byte header with the magic `SKFL` and the payload's length at byte 8,
 then the file's name, a NUL and its bytes (at most 32 MB; names
@@ -253,12 +321,14 @@ worker sends lines:
 
 | Line | What |
 |---|---|
-| `SPOTX {json}` | a CW/RTTY spot whole (an older worker: `SPOT <call> <mode> <Hz> <snr> <speed>`) |
+| `SPOTX {json}` | a CW/RTTY spot whole, a phased band's with what phasing gave it (an older worker: `SPOT <call> <mode> <Hz> <snr> <speed>`) |
 | `STAT <band> <cw\|rtty> <decoders> <active> <stations> <spots>` | the band now |
 | `STATUS <its /status.json>` | every 10 s |
 | `FT8X`, `WSPRX`, `JS8X`, `JTTYX`, `OHFX` `<dial> … TAB <line>` | a digital cycle or a helper's line |
 | `MIN <minute> <band> <CW\|RTTY> <values>`, `MING <minute> <key> <value>…` | its minute |
-| `EVT <band\|-> <kind> <json>` | an analysis.db event |
+| `EVT <band\|-> <kind> <json>` | an analysis.db event (a phased band's `state` once a minute) |
+| `PHJ <band> <json>`, `PHC <band> <first> <spacing> <n> <base64>` | a phased band, asked: its /api/phase; its waterfall coefficients (n complex ca, then n complex cb, float32 LE) |
+| `PHS <band> <nchan> <first> <spacing> <base64>`, `PHD <band> <ft8\|js8> <ms> <n1…n7> <snr B−A> <n>` | a phased band's minute of its phase history; a merged FT8/FT4 or JS8 cycle |
 | `CAND <band> <mode\|-> <Hz> <a> <b> <call> <why>` | a candidate not spotted |
 | `XSPOT <slot> <extractor> <mode> <band> <Hz> <t> <call>`, `XROLES <CW\|RTTY> <x0> <x1> <x2>` | the extractors' comparison |
 | `DLF <session> <file> <offset> <base64>` | its datalog, as it grows |
@@ -271,6 +341,7 @@ The gates: `hub` (the hub's side against a raw socket, the offered bands
 too), `hub-join` (a helper joins and leaves by itself), `peers`,
 `rbn-feed` (the dedup), `config` (fragment and merge) and `hub-mock` (a hub
 and a worker on one machine, end to end: the config, the spots, the
-files down, the datalog, events, comparison and log up), `datalog`
+files down, the datalog, events, comparison and log up), `hub-phase` (a
+phased band on a worker), `datalog`
 (dlship), `whist`, and `ft8`, `wspr`, `js8`, `jtty`, `ohf-product` (a
 worker's digital lines into a hub).

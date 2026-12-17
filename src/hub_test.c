@@ -11,7 +11,11 @@
  * a helper (auto=1) gets want= of the free ones, its prefer= first, never
  * one another helper holds, never one of another rate; a third finds none
  * left (NONE); one that drops frees its bands for the next; "auto" is no
- * worker's name. The hub is freed with a worker still on the link.
+ * worker's name. A phased band goes to a worker that takes both antennas
+ * (ab=1) as A and B in one frame (SKIM_HD_HUB_F_AB, 12 bytes a frame, every
+ * sample exact), as A alone while B is missing; to an older worker (no
+ * ab=1) as A alone, its fragment asked unphased. The hub is freed with a
+ * worker still on the link.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -31,9 +35,16 @@ static void check(const char *what, int ok) {
 
 static const char FRAG[] = "[radio]\nrate=48000\n[bands]\n20m=14045500 cw\n";
 
-static char *assign(const char *worker, guint32 mask, gpointer user) {
+static int ab_of[2] = { -1, -1 };         /* pc4's, pc5's ab as the hub asked */
+
+static char *assign(const char *worker, guint32 mask, gboolean ab, gpointer user) {
   (void)user;
   if (strcmp(worker, "pc2") == 0) { return g_strdup(FRAG); }
+  if (strcmp(worker, "pc4") == 0 || strcmp(worker, "pc5") == 0) {
+    ab_of[worker[2] == '5'] = ab;
+    return g_strdup_printf("[radio]\nrate=48000\n[bands]\n%s=21045500 cw%s\n",
+                           worker[2] == '4' ? "15m" : "10m", ab ? " ip=ab" : "");
+  }
   /* a helper's offered bands: one line a band of the mask, named b<index> */
   GString *o = g_string_new("[radio]\nrate=48000\n[bands]\n");
   for (guint b = 0; b < 32; b++) {
@@ -88,7 +99,7 @@ typedef struct {
   guint32 frames, rate;
   guint64 seq;
   double  centre;
-  gint32 *v;                         /* frames × 2                          */
+  gint32 *v;                         /* frames × 2 (× 4 with F_AB: A, B)    */
 } Frame;
 
 static gboolean read_frame(GSocket *s, Frame *f) {
@@ -109,10 +120,11 @@ static gboolean read_frame(GSocket *s, Frame *f) {
   memcpy(&c.u, h + 24, 8);
   c.u = GUINT64_FROM_LE(c.u);
   f->centre = c.d;
-  guint8 *raw = g_malloc((gsize)f->frames * 6);
-  const gboolean ok = read_n(s, raw, (gsize)f->frames * 6);
-  f->v = g_new(gint32, 2 * f->frames);
-  for (guint i = 0; i < 2 * f->frames; i++) {
+  const guint per = f->flags & SKIM_HD_HUB_F_AB ? 4 : 2;
+  guint8 *raw = g_malloc((gsize)f->frames * 3 * per);
+  const gboolean ok = read_n(s, raw, (gsize)f->frames * 3 * per);
+  f->v = g_new(gint32, per * f->frames);
+  for (guint i = 0; i < per * f->frames; i++) {
     const guint8 *p = raw + 3 * i;
     const gint32 x = (gint32)((guint32)p[0] | (guint32)p[1] << 8 | (guint32)p[2] << 16);
     f->v[i] = (x ^ 0x800000) - 0x800000;
@@ -124,9 +136,10 @@ static gboolean read_frame(GSocket *s, Frame *f) {
 int main(void) {
   spots = g_string_new(NULL);
   const char *allow[] = { "127.0.0.0/8", NULL };
-  const SkimHdHubBand bw[] = { { "40m", "", 48000 }, { "20m", "pc2", 48000 } };
+  const SkimHdHubBand bw[] = { { "40m", "", 48000, FALSE }, { "20m", "pc2", 48000, FALSE },
+                               { "15m", "pc4", 48000, TRUE }, { "10m", "pc5", 48000, TRUE } };
   GError *err = NULL;
-  SkimHdHub *hub = skim_hd_hub_new(0, allow, bw, 2, assign, on_spot, NULL, &err);
+  SkimHdHub *hub = skim_hd_hub_new(0, allow, bw, 4, assign, on_spot, NULL, &err);
   check("the hub listens", hub && skim_hd_hub_port(hub));
   const guint16 port = skim_hd_hub_port(hub);
 
@@ -154,8 +167,8 @@ int main(void) {
     iq[i] = (float)((i % 2 ? -1 : 1) * (i * 65537 % 8388607)) / SKIM_HD_HUB_FULLSCALE;
   }
   iq[0] = -1.0f;                                     /* full scale            */
-  skim_hd_hub_push(hub, 0, iq, 64, 48000, 7045500, FALSE);  /* a band pc2 has not   */
-  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500, FALSE);
+  skim_hd_hub_push(hub, 0, iq, NULL, 64, 48000, 7045500, FALSE);  /* a band pc2 has not */
+  skim_hd_hub_push(hub, 1, iq, NULL, 64, 48000, 14045500, FALSE);
   Frame f = { 0 };
   const gboolean got = read_frame(w, &f);
   check("a frame of pc2's band: its band 0, 64 frames, 48 kHz, seq 0, the centre",
@@ -167,13 +180,80 @@ int main(void) {
   }
   check("… every sample exact (int24, -1.0 = -2^23)", exact && f.v[0] == -8388608);
   g_free(f.v);
-  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500, FALSE);
+  skim_hd_hub_push(hub, 1, iq, NULL, 64, 48000, 14045500, FALSE);
   check("the next frame: seq 64, no TX flag", read_frame(w, &f) && f.seq == 64 && f.flags == 0);
   g_free(f.v);
-  skim_hd_hub_push(hub, 1, iq, 64, 48000, 14045500, TRUE);     /* the station's PTT */
+  skim_hd_hub_push(hub, 1, iq, NULL, 64, 48000, 14045500, TRUE);     /* the station's PTT */
   check("a block that came in during an over: the TX flag (S53ZO's PR #1)",
         read_frame(w, &f) && f.seq == 128 && f.flags == SKIM_HD_HUB_F_TX);
   g_free(f.v);
+
+  printf("== a phased band: both antennas to the worker that phases it\n");
+  float iq_b[2 * 64];
+  for (int i = 0; i < 2 * 64; i++) { iq_b[i] = iq[(i + 6) % (2 * 64)]; }   /* exact as int24 too */
+  GSocket *w4 = connect_to(port), *w5 = connect_to(port);
+  say(w4, "SKIMHUB 1 HELLO name=pc4 version=test files=1 ab=1 ctl=1\n");
+  say(w5, "SKIMHUB 1 HELLO name=pc5 version=old files=1\n");
+  for (GSocket *const *s = (GSocket *const[]){ w4, w5, NULL }; *s; s++) {   /* CONFIG + fragment */
+    char *hd = read_line(*s);
+    gsize fl = 0;
+    if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &fl) == 1) {
+      char *fr = g_malloc0(fl + 1);
+      read_n(*s, fr, fl);
+      g_free(fr);
+    }
+    g_free(hd);
+  }
+  check("the hub asked pc4's fragment phased (ab=1), pc5's not (an older worker)",
+        ab_of[0] == TRUE && ab_of[1] == FALSE);
+  for (int t = 0; t < 100; t++) {
+    char *jj = skim_hd_hub_json(hub);
+    const gboolean in = strstr(jj, "\"name\":\"pc4\",\"addr\":\"127.0.0.1\",\"auto\":false,\"assigned\":true,"
+                                   "\"ab\":true") && strstr(jj, "\"name\":\"pc5\"");
+    g_free(jj);
+    if (in) { break; }
+    g_usleep(10 * 1000);
+  }
+  skim_hd_hub_push(hub, 2, iq, iq_b, 64, 48000, 21045500, FALSE);
+  gboolean two = read_frame(w4, &f) && f.flags == SKIM_HD_HUB_F_AB && f.frames == 64 && f.seq == 0;
+  for (int i = 0; two && i < 64; i++) {
+    two = f.v[4 * i] == (gint32)(iq[2 * i] * SKIM_HD_HUB_FULLSCALE) &&
+          f.v[4 * i + 1] == (gint32)(iq[2 * i + 1] * SKIM_HD_HUB_FULLSCALE) &&
+          f.v[4 * i + 2] == (gint32)(iq_b[2 * i] * SKIM_HD_HUB_FULLSCALE) &&
+          f.v[4 * i + 3] == (gint32)(iq_b[2 * i + 1] * SKIM_HD_HUB_FULLSCALE);
+  }
+  check("pc4: one frame of A and B (F_AB, I_A Q_A I_B Q_B, 12 bytes a frame), every sample exact", two);
+  g_free(f.v);
+  skim_hd_hub_push(hub, 2, iq, NULL, 64, 48000, 21045500, TRUE);   /* B missing at the hub */
+  check("… B missing: A alone, no F_AB, the seq on (64), the TX flag kept",
+        read_frame(w4, &f) && f.flags == SKIM_HD_HUB_F_TX && f.frames == 64 && f.seq == 64 &&
+        f.v[1] == (gint32)(iq[1] * SKIM_HD_HUB_FULLSCALE));
+  g_free(f.v);
+  /* the hub's page on pc4's phasing: a control line before the next frame */
+  const gboolean c4 = skim_hd_hub_send_ctl(hub, 2, "PHW 15m 21046500 1");
+  skim_hd_hub_push(hub, 2, iq, iq_b, 64, 48000, 21045500, FALSE);
+  guint8 ch[SKIM_HD_HUB_HDR];
+  char cl[64] = "";
+  guint32 cm = 0, cn = 0;
+  if (read_n(w4, ch, sizeof ch)) {
+    memcpy(&cm, ch, 4);
+    memcpy(&cn, ch + 8, 4);
+    cn = GUINT32_FROM_LE(cn);
+    if (cn < sizeof cl) { read_n(w4, cl, cn); }
+  }
+  check("pc4 (ctl=1): a control frame (SKCT, its line) before the next IQ frame",
+        c4 && GUINT32_FROM_LE(cm) == SKIM_HD_HUB_CTL_MAGIC && strcmp(cl, "PHW 15m 21046500 1") == 0 &&
+        read_frame(w4, &f) && f.flags == SKIM_HD_HUB_F_AB && f.seq == 128);
+  g_free(f.v);
+  check("… none to pc5 (no ctl=1), none for a band nobody holds",
+        !skim_hd_hub_send_ctl(hub, 3, "PHW 10m - 1") && !skim_hd_hub_send_ctl(hub, 9, "PHW x - 1"));
+  skim_hd_hub_push(hub, 3, iq, iq_b, 64, 48000, 21045500, FALSE);
+  check("pc5 (no ab=1): its phased band as A alone, 6 bytes a frame",
+        read_frame(w5, &f) && f.flags == 0 && f.frames == 64 &&
+        f.v[2 * 63 + 1] == (gint32)(iq[2 * 63 + 1] * SKIM_HD_HUB_FULLSCALE));
+  g_free(f.v);
+  g_object_unref(w4);
+  g_object_unref(w5);
 
   printf("== the worker's lines\n");
   say(w, "SPOT DL1ABC CW 14025000 20 25\nSTAT 20m cw 768 5 3 1\nSTATUS {\"version\":\"w\"}\n");
@@ -216,7 +296,7 @@ int main(void) {
   check("… and listed as an idle worker", iw[0] && strcmp(iw[0], "pc9") == 0 && !iw[1]);
   g_strfreev(iw);
   const char *none[] = { "10.9.9.9/32", NULL };
-  SkimHdHub *closed = skim_hd_hub_new(0, none, bw, 2, assign, on_spot, NULL, &err);
+  SkimHdHub *closed = skim_hd_hub_new(0, none, bw, 4, assign, on_spot, NULL, &err);
   GSocket *out = connect_to(skim_hd_hub_port(closed));
   say(out, "SKIMHUB 1 HELLO name=pc2 version=test\n");
   r = read_line(out);
@@ -229,7 +309,7 @@ int main(void) {
   printf("== a worker that stops reading\n");
   const gint64 t0 = g_get_monotonic_time();
   static float big[2 * 4800];
-  for (int i = 0; i < 3000; i++) { skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500, FALSE); }
+  for (int i = 0; i < 3000; i++) { skim_hd_hub_push(hub, 1, big, NULL, 4800, 48000, 14045500, FALSE); }
   const double secs = (g_get_monotonic_time() - t0) / 1e6;
   j = skim_hd_hub_json(hub);
   guint64 dropped = 0;
@@ -252,7 +332,7 @@ int main(void) {
     taken += f.frames;
     g_free(f.v);
   }
-  skim_hd_hub_push(hub, 1, big, 4800, 48000, 14045500, FALSE);
+  skim_hd_hub_push(hub, 1, big, NULL, 4800, 48000, 14045500, FALSE);
   const gboolean more = read_frame(w, &f);
   check("… the queued ones arrive in order, the next one's seq shows the gap",
         ordered && taken == queued && more && f.seq == 192 + 3000ull * 4800);
@@ -264,8 +344,8 @@ int main(void) {
 
   printf("== offered bands (@auto)\n");
   {
-    const SkimHdHubBand ob[] = { { "b0", "", 48000 }, { "b1", "auto", 48000 }, { "b2", "auto", 48000 },
-                                 { "b3", "auto", 48000 }, { "b4", "auto", 96000 } };
+    const SkimHdHubBand ob[] = { { "b0", "", 48000, FALSE }, { "b1", "auto", 48000, FALSE }, { "b2", "auto", 48000, FALSE },
+                                 { "b3", "auto", 48000, FALSE }, { "b4", "auto", 96000, FALSE } };
     SkimHdHub *oh = skim_hd_hub_new(0, allow, ob, 5, assign, on_spot, NULL, &err);
     const guint16 op = skim_hd_hub_port(oh);
     check("all four offered bands free at first", skim_hd_hub_offer_free(oh) == 0x1e);
@@ -295,7 +375,7 @@ int main(void) {
       if (in) { break; }
       g_usleep(10 * 1000);
     }
-    skim_hd_hub_push(oh, 3, iq, 64, 48000, 7003000, FALSE);
+    skim_hd_hub_push(oh, 3, iq, NULL, 64, 48000, 7003000, FALSE);
     Frame of = { 0 };
     check("b3's IQ reaches h1 as its band 1 (b1 is its band 0)", read_frame(h1, &of) && of.band == 1);
     g_free(of.v);
