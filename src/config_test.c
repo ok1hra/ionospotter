@@ -324,7 +324,7 @@ int main(void) {
         "settings_from=10.0.0.1\n[hub]\nname=central\n[update]\nmode=notify\n"
         "[phase.80m]\nm1=1,2\n[visitors]\nlogin=false\n[page]\nbanner_text=hi\n";
     static const char *const GOOD[] = { "OK1XYZ", "OK1ABC", NULL };
-    frag = skim_hd_config_worker_fragment_mask(HUB2, strlen(HUB2), "pc2", 0, GOOD);
+    frag = skim_hd_config_worker_fragment_mask(HUB2, strlen(HUB2), "pc2", 0, TRUE, GOOD);
     check("the whole config: the modes' groups, the guards, the filter, the station, the update",
           frag && strstr(frag, "[ft8]\ndepth=3\nthreads=4\n") && strstr(frag, "submodes=normal,fast") &&
           strstr(frag, "[wspr]\ndeep=true") && strstr(frag, "[ohf]\nnarrow=false") &&
@@ -367,6 +367,51 @@ int main(void) {
       if (mok) { skim_hd_config_clear(&c); }
       g_clear_error(&err);
       g_free(merged);
+    }
+    {                                          /* a phased band on a worker (2026-12-17) */
+      static const char HUB3[] =
+          "[radio]\nhost=192.168.1.21\nrate=96000\n[bands]\n40m=7045500 cw ip=ab\n"
+          "20m=14045500 cw,ft8 ip=ab @pc2\n15m=21045500 cw in=12 @pc2\n17m=18085500 cw @pc2\n"
+          "[phase]\nmode=mrc\ndigital=merged\n[phase.20m]\nfixed_gain_db=3.00\nm2=6.00,180.0\n"
+          "[phase.40m]\nm1=1.00,2.0\n[hub]\nname=central\n";
+      check("a hub: a phased band named for a worker parses (received here, both antennas)",
+            parse(&c, HUB3, &err) && c.nb == 4 && c.band[1].phased && strcmp(c.band[1].worker, "pc2") == 0 &&
+            c.band[2].phased && c.band[2].same_ip && !c.band[3].phased);
+      if (err) { printf("       (%s)\n", err->message); }
+      skim_hd_config_clear(&c);
+      g_clear_error(&err);
+      frag = skim_hd_config_worker_fragment_mask(HUB3, strlen(HUB3), "pc2", 0, TRUE, NULL);
+      check("pc2's fragment: 20m and 15m phased as \"ip=ab\" (in=12's IP layout left at the hub), 17m not",
+            frag && strstr(frag, "20m=14045500 cw,ft8 ip=ab\n") && strstr(frag, "15m=21045500 cw ip=ab\n") &&
+            strstr(frag, "17m=18085500 cw\n") && !strstr(frag, "in=12"));
+      check("… with [phase] and its bands' [phase.20m], never the hub's own 40m",
+            frag && strstr(frag, "[phase]\nmode=mrc\ndigital=merged") &&
+            strstr(frag, "[phase.20m]\nfixed_gain_db=3.00\nm2=6.00,180.0\n") && !strstr(frag, "phase.40m"));
+      static const char OWN3[] = "[radio]\ntype=hub\n[hub]\nname=pc2\n[phase.20m]\nfixed_gain_db=-9.00\n"
+                                 "[phase.10m]\nm3=1.00,1.0\n";
+      merged = frag ? skim_hd_config_worker_merge(OWN3, strlen(OWN3), frag, strlen(frag), &err) : NULL;
+      mok = merged && parse(&c, merged, &err);
+      check("merged on the worker (type=hub): 20m and 15m phased, the hub's Fixed weight and "
+            "memory over its own, [phase] mode from the hub",
+            mok && c.nb == 3 && c.source == SKIM_HD_SOURCE_HUB && c.band[0].phased && !c.band[0].same_ip &&
+            c.band[1].phased && !c.band[2].phased && c.band[0].fixed_gain_db == 3.0 &&
+            c.band[0].mem[1][0] == 6.0 && c.band[0].mem[1][1] == 180.0 && c.phase_mode == SKIM_PHASE_MRC &&
+            c.phase_digital == 2 && !strstr(merged, "-9.00"));
+      if (!mok) { printf("       (%s)\n", err ? err->message : "?"); }
+      if (mok) { skim_hd_config_clear(&c); }
+      g_clear_error(&err);
+      g_free(merged);
+      g_free(frag);
+      frag = skim_hd_config_worker_fragment_mask(HUB3, strlen(HUB3), "pc2", 0, FALSE, NULL);
+      check("an older worker (one antenna): every band unphased, no [phase.20m]",
+            frag && strstr(frag, "20m=14045500 cw,ft8\n") && strstr(frag, "15m=21045500 cw\n") &&
+            !strstr(frag, "ip=ab") && !strstr(frag, "phase.20m"));
+      g_free(frag);
+      check("the mock's phased band (a second synthetic antenna, the gate hub-phase)",
+            parse(&c, "[radio]\ntype=mock\n[bands]\n20m=14045500 cw ip=ab @pc2\n40m=7045500 cw\n", &err) &&
+            c.band[0].phased && !c.band[1].phased);
+      if (err) { printf("       (%s)\n", err->message); } else { skim_hd_config_clear(&c); }
+      g_clear_error(&err);
     }
     check("refused: @worker on a worker",
           !parse(&c, "[radio]\ntype=hub\n[bands]\n20m=14045500 @pc3\n", &err) &&
@@ -1260,8 +1305,6 @@ int main(void) {
     g_clear_error(&e);
     struct { const char *ini, *want; } bad_cases[] = {
       { "[radio]\nhost=a\n[bands]\n20m=14045500 ip=ab in=2\n", "no in=" },
-      { "[radio]\nhost=a\n[bands]\n20m=14045500 ip=ab @w1\n", "not on a worker" },
-      { "[radio]\ntype=mock\n[bands]\n20m=14045500 ip=ab\n", "type=hpsdr-p1 only" },
       { "[radio]\nhost=a\nrate=96000\n[rp]\nb_rate=192000\n[bands]\n20m=14045500 ip=ab\n",
         "one rate on both IPs" },
       { "[radio]\nhost=a\n[bands]\n20m=14045500 ip=ab phase=best\n", "phase=auto, mvdr, mrc" },

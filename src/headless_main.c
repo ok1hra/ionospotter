@@ -820,8 +820,9 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   /* the station's PTT: the block takes it as it came in — the pipeline's
    * engine thread may be seconds behind, a worker's link more */
   const gboolean tx = g_atomic_int_get(&h->ptt_tx) || g_atomic_int_get(&b->ptt_hub);
-  if (b->worker) {                             /* decoded on another PC     */
-    if (h->hub) { skim_hd_hub_push(h->hub, i, iq, n, rate, centre, tx); }
+  if (b->worker) {                             /* decoded on another PC — a */
+    if (h->hub) { skim_hd_hub_push(h->hub, i, iq, iq_b, n, rate, centre, tx); }   /* phased band's
+                                                  * A and B: phased there */
     return;
   }
   const gboolean phased = h->cfg.band[i].phased;
@@ -2989,12 +2990,14 @@ static void db_ev(Hd *h, const char *band, const char *kind, const char *json) {
 }
 
 /* A phasing or digital event ([datalog] phase, [db] analysis): the state
- * line ("state") goes to the database once a minute, compressed. */
+ * line ("state") goes to the database once a minute, compressed — a
+ * worker's (a phased band the hub handed it with both antennas) up its
+ * link, into the hub's (EVT). */
 static void phase_event(Hd *h, const char *band, const char *kind, const char *json) {
   if (h->dlog && (skim_hd_datalog_what(h->dlog) & SKIM_DL_PHASE)) {
     skim_hd_datalog_phase(h->dlog, band, kind, json);
   }
-  if (!h->spotdb) { return; }
+  if (!h->spotdb && !worker_up(h)) { return; }
   if (strcmp(kind, "digi") == 0) {             /* a cycle's: of a phased band only (15 s × dials) */
     gboolean phased = FALSE;
     for (guint i = 0; i < h->nb && !phased; i++) {
@@ -3002,8 +3005,20 @@ static void phase_event(Hd *h, const char *band, const char *kind, const char *j
     }
     if (!phased) { return; }
   }
-  if (strcmp(kind, "state") == 0) { skim_hd_spotdb_phase_state(h->spotdb, band, json); }
-  else { skim_hd_spotdb_event(h->spotdb, band, kind, json); }
+  if (!h->spotdb) {                            /* a worker: to its hub — the state */
+    if (strcmp(kind, "state") == 0) {          /* once a minute, all it keeps (the main loop's) */
+      static GHashTable *sent;
+      const gsize minute = (gsize)(g_get_real_time() / G_USEC_PER_SEC / 60);
+      if (!sent) { sent = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL); }
+      if (GPOINTER_TO_SIZE(g_hash_table_lookup(sent, band)) == minute) { return; }
+      g_hash_table_replace(sent, g_strdup(band), GSIZE_TO_POINTER(minute));
+    }
+    db_ev(h, band, kind, json);
+  } else if (strcmp(kind, "state") == 0) {
+    skim_hd_spotdb_phase_state(h->spotdb, band, json);
+  } else {
+    skim_hd_spotdb_event(h->spotdb, band, kind, json);
+  }
 }
 
 static void dl_chan(GString *o, double hz, const SkimCombinerChanInfo *c) {
@@ -3078,7 +3093,7 @@ static void db_watch_tick(Hd *h) {
 }
 
 static void phase_dlog_tick(Hd *h) {
-  if (!(h->dlog && (skim_hd_datalog_what(h->dlog) & SKIM_DL_PHASE)) && !h->spotdb) { return; }
+  if (!(h->dlog && (skim_hd_datalog_what(h->dlog) & SKIM_DL_PHASE)) && !h->spotdb && !worker_up(h)) { return; }
   static SkimPipelinePhaseGroup grp[DL_PHASE_MAX];
   static double hz[DL_PHASE_MAX];
   static SkimCombinerChanInfo ci[DL_PHASE_MAX];
@@ -5213,8 +5228,9 @@ static _Thread_local const SkimHdSpotCtx *spot_rctx;
 /* ---- the hub (headless/hub.h) --------------------------------------------------- */
 
 /* What the worker `worker` is to decode — the bands in mask: those named for
- * it and the offered ones it got — cut from this start's config. */
-static char *hub_assign(const char *worker, guint32 mask, gpointer user) {
+ * it and the offered ones it got — cut from this start's config; ab: it
+ * takes a phased band's two antennas (its fragment has the band phased). */
+static char *hub_assign(const char *worker, guint32 mask, gboolean ab, gpointer user) {
   Hd *h = user;
   /* the good calls go whole: [filter] good and the file this page took */
   GPtrArray *good = NULL;
@@ -5227,7 +5243,7 @@ static char *hub_assign(const char *worker, guint32 mask, gpointer user) {
     g_free(text);
     g_free(p);
   }
-  char *f = skim_hd_config_worker_fragment_mask(h->cfg_text, strlen(h->cfg_text), worker, mask,
+  char *f = skim_hd_config_worker_fragment_mask(h->cfg_text, strlen(h->cfg_text), worker, mask, ab,
                                                 good ? (const char *const *)good->pdata : NULL);
   if (good) { g_ptr_array_unref(good); }
   return f;
@@ -5303,8 +5319,10 @@ static void jnum(GString *o, const char *k, double v, const char *fmt) {
 }
 
 /* A worker's spot up its link (docs/HUB.md "The cluster"): "SPOTX {…}" —
- * k cq (through its feed) or nocq (heard, not calling), the spot, and what
- * its decoder knew (ctx 1: eng, ext, sc … as SkimHdSpotCtx). */
+ * k cq (through its feed) or nocq (heard, not calling), the spot, what
+ * phasing gave a phased band's (ph 1: pg, pga … as SkimRbnPhase — the hub
+ * hands its two antennas to the worker, the worker phases), and what its
+ * decoder knew (ctx 1: eng, ext, sc … as SkimHdSpotCtx). */
 static void worker_spot_up(Hd *h, const SkimHdSpot *s, const char *band, const SkimHdSpotCtx *cx) {
   GString *o = g_string_new("SPOTX {\"k\":\"");
   g_string_append(o, s->nocq ? "nocq" : "cq");
@@ -5321,6 +5339,17 @@ static void worker_spot_up(Hd *h, const SkimHdSpot *s, const char *band, const S
   jnum(o, "hz", s->freq_hz, "%.1f");
   jnum(o, "snr", s->snr_db, "%.1f");
   jnum(o, "wpm", s->speed, "%.1f");
+  if (s->phased) {
+    g_string_append_printf(o, ",\"ph\":1,\"pheld\":%s,\"pmeas\":%s,\"phow\":%u", s->held ? "true" : "false",
+                           s->meas ? "true" : "false", s->how);
+    jnum(o, "pg", s->phase_db, "%.2f");
+    jnum(o, "pga", s->phase_a_db, "%.2f");
+    jnum(o, "pab", s->ab_db, "%.2f");
+    jnum(o, "pdeg", s->ab_deg, "%.1f");
+    jnum(o, "psa", s->share_a, "%.4f");
+    jnum(o, "pabm", s->ab_meter_db, "%.2f");
+    jnum(o, "pm", s->phase_meter_db, "%.2f");
+  }
   if (cx) {
     g_string_append(o, ",\"ctx\":1,\"eng\":\"");
     skim_json_append(o, cx->engine);
@@ -5334,6 +5363,11 @@ static void worker_spot_up(Hd *h, const SkimHdSpot *s, const char *band, const S
     jnum(o, "s2", cx->snr2_db, "%.2f");
     jnum(o, "cp", cx->call_p, "%.4f");
     jnum(o, "pc", cx->call_pcal, "%.4f");
+    jnum(o, "s2a", cx->snr2_a_db, "%.2f");     /* a phased band's meters */
+    jnum(o, "s2b", cx->snr2_b_db, "%.2f");
+    jnum(o, "cdeg", cx->ab_deg, "%.1f");
+    jnum(o, "cabm", cx->ab_meter_db, "%.2f");
+    jnum(o, "cpm", cx->phase_meter_db, "%.2f");
   }
   g_string_append(o, "}\n");
   skim_iq_source_hub_send(h->src, o->str);
@@ -5484,10 +5518,21 @@ static void hub_spotx(Hd *h, const char *worker, const char *json) {
     return;
   }
   SkimHdSpotCtx cx = { .score = skim_json_num(t, "sc"), .gate_p = skim_json_num(t, "gp"),
-                       .snr2_db = skim_json_num(t, "s2"), .snr2_a_db = NAN, .snr2_b_db = NAN,
-                       .ab_deg = NAN, .ab_meter_db = NAN, .phase_meter_db = NAN,
+                       .snr2_db = skim_json_num(t, "s2"), .snr2_a_db = skim_json_num(t, "s2a"),
+                       .snr2_b_db = skim_json_num(t, "s2b"), .ab_deg = skim_json_num(t, "cdeg"),
+                       .ab_meter_db = skim_json_num(t, "cabm"), .phase_meter_db = skim_json_num(t, "cpm"),
                        .call_p = skim_json_num(t, "cp"), .call_pcal = skim_json_num(t, "pc"),
                        .shadow = -1, .shadow2 = -1 };
+  /* a phased band's: what phasing gave it on the worker (the DX cluster's
+   * Φ dB, A|B %, A↔B; the database, the server) */
+  const gboolean phased = skim_json_num(t, "ph") == 1;
+  const double how = skim_json_num(t, "phow");
+  const SkimRbnPhase ph = { .gain_db = skim_json_num(t, "pg"), .gain_a_db = skim_json_num(t, "pga"),
+                            .ab_db = skim_json_num(t, "pab"), .ab_deg = skim_json_num(t, "pdeg"),
+                            .share_a = skim_json_num(t, "psa"), .held = skim_json_bool(t, "pheld"),
+                            .ab_meter_db = skim_json_num(t, "pabm"), .meter_db = skim_json_num(t, "pm"),
+                            .meas = skim_json_bool(t, "pmeas"),
+                            .how = isfinite(how) && how >= 0 && how < 256 ? (guint8)how : 0 };
   const gboolean has_ctx = skim_json_bool(t, "ctx") || g_strcmp0(g_hash_table_lookup(t, "ctx"), "1") == 0;
   if (has_ctx) {
     g_strlcpy(cx.engine, g_hash_table_lookup(t, "eng") ? g_hash_table_lookup(t, "eng") : "", sizeof cx.engine);
@@ -5516,14 +5561,15 @@ static void hub_spotx(Hd *h, const char *worker, const char *json) {
   spot_rctx = has_ctx ? &cx : NULL;
   if (nocq) {
     spot_nocq = TRUE;
-    spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, NULL);
+    spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, phased ? &ph : NULL);
     spot_nocq = FALSE;
   } else {
     SkimRbnFeed *f = h->feed ? h->feed : h->rbn;  /* its modes decide the line ([feed] telnet) */
     if (f) {
-      skim_rbn_feed_spot_external(f, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0);
+      skim_rbn_feed_spot_external_phased(f, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0,
+                                         phased ? &ph : NULL);
     } else {
-      spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, NULL);
+      spot_log_add(h, call, mode, hz, isfinite(snr) ? snr : 0, isfinite(wpm) ? wpm : 0, phased ? &ph : NULL);
     }
   }
   spot_rctx = NULL;
@@ -5566,7 +5612,11 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     char **f = g_strsplit(line + 4, " ", 3);
     if (h->spotdb && g_strv_length(f) == 3) {
       char *j = g_strdup_printf("\"worker\":\"%s\"%s%s", worker, *f[2] ? "," : "", f[2]);
-      skim_hd_spotdb_event(h->spotdb, strcmp(f[0], "-") ? f[0] : NULL, f[1], j);
+      if (strcmp(f[1], "state") == 0) {          /* a phased band's state: once a minute */
+        skim_hd_spotdb_phase_state(h->spotdb, strcmp(f[0], "-") ? f[0] : NULL, j);
+      } else {
+        skim_hd_spotdb_event(h->spotdb, strcmp(f[0], "-") ? f[0] : NULL, f[1], j);
+      }
       g_free(j);
     }
     g_strfreev(f);
@@ -6172,7 +6222,7 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
   /* merged: the cycle the three decoded, kept for Statistics → Phasing */
   if (c->merged) { skim_digi_hist_add(b->dhist, SKIM_DIGI_HIST_FT8, c->start_ms, c->n, c->snr_ba_db, c->snr_n); }
   /* a line a cycle: merged decoding's when the three have decoded it */
-  if ((!h->dlog && !h->spotdb) || c->merged != (b->ft8_div == SKIM_FT8_DIV_MERGED)) { return; }
+  if ((!h->dlog && !h->spotdb && !worker_up(h)) || c->merged != (b->ft8_div == SKIM_FT8_DIV_MERGED)) { return; }
   GString *o = g_string_new(NULL);
   g_string_append_printf(o, "\"mode\":\"%s\",", c->mode);
   dl_khz(o, "dial", c->dial_hz);
@@ -6208,7 +6258,7 @@ static void js8_cycle(const SkimHdJs8Cycle *c, gpointer user) {
   if (c->band >= h->nb) { return; }
   /* every period the three decoded, empty ones too: kept for Statistics → Phasing */
   skim_digi_hist_add(h->band[c->band].dhist, SKIM_DIGI_HIST_JS8, c->start_ms, c->n, c->snr_ba_db, c->snr_n);
-  if (!h->dlog && !h->spotdb) { return; }
+  if (!h->dlog && !h->spotdb && !worker_up(h)) { return; }
   static const char *const WHO[8] = { "", "s", "a", "sa", "b", "sb", "ab", "sab" };
   guint all = 0;
   for (guint k = 1; k < 8; k++) { all += c->n[k]; }
@@ -8051,7 +8101,7 @@ int main(int argc, char **argv) {
   if (c->hub_port > 0 && c->source != SKIM_HD_SOURCE_HUB) {
     SkimHdHubBand hb[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
-      hb[i] = (SkimHdHubBand){ c->band[i].name, c->band[i].worker, c->band[i].rate };
+      hb[i] = (SkimHdHubBand){ c->band[i].name, c->band[i].worker, c->band[i].rate, c->band[i].phased };
     }
     h->hub = skim_hd_hub_new((guint16)c->hub_port, (const char *const *)c->hub_allow, hb, h->nb,
                              hub_assign, hub_spot, h, &err);

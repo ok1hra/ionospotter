@@ -435,6 +435,12 @@ void skim_rbn_feed_spot_phased(SkimRbnFeed *f, const char *call, const char *mod
 
 gboolean skim_rbn_feed_spot_external(SkimRbnFeed *f, const char *call, const char *mode,
                                      double freq_hz, double snr_db, double speed) {
+  return skim_rbn_feed_spot_external_phased(f, call, mode, freq_hz, snr_db, speed, NULL);
+}
+
+gboolean skim_rbn_feed_spot_external_phased(SkimRbnFeed *f, const char *call, const char *mode,
+                                            double freq_hz, double snr_db, double speed,
+                                            const SkimRbnPhase *phase) {
   g_return_val_if_fail(f && call && call[0], FALSE);
   g_mutex_lock(&f->recent_lock);
   const gboolean seen = recent_seen(f, call, freq_hz, g_get_monotonic_time(), TRUE);
@@ -443,7 +449,7 @@ gboolean skim_rbn_feed_spot_external(SkimRbnFeed *f, const char *call, const cha
     g_atomic_int_inc(&f->dup_dropped);
     return FALSE;
   }
-  spot_out(f, call, mode, freq_hz, snr_db, speed, NULL, NULL);
+  spot_out(f, call, mode, freq_hz, snr_db, speed, NULL, phase);
   return TRUE;
 }
 
