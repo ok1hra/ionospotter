@@ -2071,6 +2071,17 @@ in every clone and worktree (hra2 too) show what is still only local.
   kept a minute, the line empty) and retry a refusal in 5 s. Tried in
   headless Chromium against a mock station (4.7 k spots imported): link,
   fresh browser, Back, a bad link, a visitor through a proxy, 390 px.
+  **A search summed up** (2026-12-17, Dan: "i generické dotazy typu
+  #search?mode=OHF mají mít grafy …"): a call's start or a `*` gets a whole
+  call's charts (`histBox` in dbsearch.js, shared with CALL's `callBox`) +
+  a bar per band and a share column, from `/api/db/summary` (dbq_main.c
+  `v_summary`: SEARCH's filters; band/mode/time alone = the hourly
+  aggregate, every spot ever; more = the rows, live then blocks, stopped
+  0.7 s before the limit → `partial`, `covered_from`; sums in integer
+  tenths, so packing changes nothing — gate `dbq`), asked after the search
+  (await: one question at a time from outside). A band's colour =
+  `bandColors` (Statistics' place, the rest by wavelength) for the chart and
+  the bars. 1.46 M spots: ≤ 0.8 s (SPOTDB.md).
 - **`docs/cqww2026-extractors.html`**: the CQWW 2026 comparison (CW v4 +
   evidence extractor presets vs CW Skimmer Server, RBN referee; recall
   86.8 vs 81.0, bust 0.22 vs 3.01, 154.9 band-hours) — served by Pages,
