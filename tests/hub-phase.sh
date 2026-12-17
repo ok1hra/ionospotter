@@ -12,7 +12,10 @@
 # what phasing gave (Φ dB, A|B %, how — SPOTX), the hub's own 40m without.
 # The hub's page on it: its /api/phase is pc2's, a try and a Save on it run
 # there, its waterfall's Σ is the band as pc2 combines it, its Statistics →
-# Phasing keeps pc2's minutes.
+# Phasing keeps pc2's minutes. FT8 on both antennas merged ([phase] digital):
+# pc2 decodes the three streams, each stream's cycle comes up (FT8X with its
+# stream), the hub merges and counts them as pc2 does — status.json ft8
+# rx[].div, its window's B against A, Statistics → Phasing's FT8 cycles.
 #
 #   hub-phase.sh <ionospotter>
 set -uo pipefail
@@ -41,9 +44,10 @@ cat > "$T/h/headless.ini" <<EOF
 type=mock
 [bands]
 40m=7045500 cw
-20m=14045500 cw ip=ab @pc2
+20m=14045500 cw ft8 ip=ab @pc2
 [phase]
 mode=mrc
+digital=merged
 [phase.20m]
 m1=3.00,45.0
 [feed]
@@ -202,6 +206,24 @@ for _ in $(seq 100); do
   sleep 1
 done
 [[ $v =~ ^[1-9] ]]; check "hub Statistics → Phasing: pc2's minutes of 20m ($v)" $? "$v"
+
+# FT8 merged on pc2: the hub merges its three streams' cycles itself
+f8() { curl -s -b "$1" "http://127.0.0.1:$2/status.json" |
+       python3 -c "import json,sys; d=json.load(sys.stdin)['ft8']; r=[x for x in d['rx'] if x['band']=='20m'][0]; s=[x for x in d['dials'] if x['band']=='20m' and x['mode']=='FT8'][0]; print($3)" 2>&1; }
+v=
+for _ in $(seq 120); do
+  v=$(f8 "$T/jarh" "$HHTTP" 'r["div"] is not None and r["div"]["mode"] == "merged" and r["div"]["cycles"] >= 1')
+  [[ $v == True ]] && break
+  sleep 0.5
+done
+# (the mock's air has no FT8 station: the window's B against A is none —
+# the hub's the same as pc2's)
+hc=$(f8 "$T/jarh" "$HHTTP" 'r["div"]["cycles"], s.get("win_ba_db")')
+wc=$(f8 "$T/jarw" "$WHTTP" 'r["div"]["cycles"], s.get("win_ba_db")')
+python3 -c "import sys; (h, hw), (w, ww) = sys.argv[1].split(), sys.argv[2].split(); sys.exit(0 if 1 <= int(h) <= int(w) and hw == ww else 1)" "$hc" "$wc"
+check "hub FT8 on pc2's 20m merged: cycles all three decoded, the window measured — as pc2's own" $? "$hc / $wc"
+v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/phase_hist?digi=1&hours=1")"   '[b["ft8"]["cycles"] for b in d["bands"] if b["band"] == "20m"]')
+[[ $v =~ ^\[[1-9] ]]; check "… kept in the hub's Statistics → Phasing ($v FT8 cycles)" $? "$v"
 
 kill "$WPID" "$HPID"; wait "$WPID" "$HPID" 2>/dev/null; WPID= HPID=
 if ((fails)); then

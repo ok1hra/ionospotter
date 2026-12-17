@@ -105,7 +105,9 @@ struct _Slot {
   GThread    *reader;
   guint       run;
   gint64      origin_ms;
-  gint64      fed, fed_s[3];           /* samples written (merged: each stream's) */
+  gint64      fed, fed_s[3];           /* samples written (merged: each stream's;
+                                        * a worker's: what went to it)           */
+  double      took_frac;               /* … the part of a sample not counted yet */
   /* the burst whose payload the next lines are about (reader's) */
   char        pend_call[16];
   gint64      pend_ms;
@@ -797,10 +799,12 @@ SkimHdOhf *skim_hd_ohf_new(const SkimHdOhfConfig *cfg, guint nb, const char *con
       for (guint k = 0; k < 3; k++) { s->ctx[k].s = s; s->ctx[k].src = k; }
       s->q = g_async_queue_new();
       s->remote = cfg->band_remote && cfg->band_remote[b];
+      /* a worker's merged dial: its helper's lines carry the streams'
+       * masks, counted here */
+      s->merged = cfg->band_merged && cfg->band_merged[b];
       if (s->remote) { continue; }              /* a worker's: no IQ here */
       s->drx = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, SKIM_OHF_LO_HZ, SKIM_OHF_HI_HZ, NULL, 0, NULL, NULL);
       skim_digi_rx_set_stream(s->drx, on_stream, &s->ctx[0]);
-      s->merged = cfg->band_merged && cfg->band_merged[b];
       for (guint k = 0; s->merged && k < 2; k++) {
         s->drx_ab[k] = skim_digi_rx_new(rates[b], centres[b], d->dial_hz, SKIM_OHF_LO_HZ, SKIM_OHF_HI_HZ, NULL, 0,
                                         NULL, NULL);
@@ -853,8 +857,26 @@ void skim_hd_ohf_push_at(SkimHdOhf *o, guint b, const float *iq, guint n, gint64
 void skim_hd_ohf_push_div(SkimHdOhf *o, guint b, guint src, const float *iq, guint n, gint64 t_end_us) {
   if (!o || src < 1 || src > 2) { return; }
   for (guint i = 0; i < o->nslots; i++) {
-    if (o->slot[i].rx == b && o->slot[i].merged) { skim_digi_rx_feed(o->slot[i].drx_ab[src - 1], iq, n, t_end_us); }
+    if (o->slot[i].rx == b && o->slot[i].merged && o->slot[i].drx_ab[src - 1]) {
+      skim_digi_rx_feed(o->slot[i].drx_ab[src - 1], iq, n, t_end_us);
+    }
   }
+}
+
+void skim_hd_ohf_remote_took(SkimHdOhf *o, guint b, guint n, double rate) {
+  if (!o || rate <= 0) { return; }
+  g_mutex_lock(&o->lock);
+  for (guint i = 0; i < o->nslots; i++) {
+    Slot *s = &o->slot[i];
+    if (s->rx != b || !s->remote || !s->merged) { continue; }
+    /* in the helper's samples (SKIM_DIGI_RATE), the fraction kept */
+    s->took_frac += (double)n * SKIM_DIGI_RATE / rate;
+    const gint64 k = (gint64)s->took_frac;
+    s->took_frac -= (double)k;
+    for (guint q = 0; q < 3; q++) { s->fed_s[q] += k; }
+    if (!s->div.since) { s->div.since = now_ms() / 1000; }
+  }
+  g_mutex_unlock(&o->lock);
 }
 
 gboolean skim_hd_ohf_band_merged(SkimHdOhf *o, guint b) {

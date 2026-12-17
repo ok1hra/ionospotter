@@ -61,9 +61,10 @@ static void on_tap(const SkimHdOhfTap *t, gpointer user) {
 }
 static void on_spot_h(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
                       const char *msg, guint alone, gpointer user) {
-  (void)snr_db; (void)band; (void)t; (void)alone; (void)user;
+  (void)snr_db; (void)band; (void)t;
   g_mutex_lock(&lock);
-  g_string_append_printf(spots_h, "%s|%s|%s|%.0f\n", call, cq ? "CQ" : "DE", msg ? msg : "", freq_hz);
+  if (user) { g_string_append_printf(spots_h, "%s|%s|%s|%u\n", call, cq ? "CQ" : "DE", msg ? msg : "", alone); }
+  else { g_string_append_printf(spots_h, "%s|%s|%s|%.0f\n", call, cq ? "CQ" : "DE", msg ? msg : "", freq_hz); }
   g_mutex_unlock(&lock);
 }
 
@@ -447,8 +448,9 @@ int main(int argc, char **argv) {
   char *mdir = skim_test_tmpdir("ohf-gate-m-XXXXXX", NULL);
   char *msave = g_build_filename(mdir, "ohf", NULL);
   const gboolean mg[] = { TRUE };
+  g_ptr_array_set_size(tapped, 0);                     /* … a worker too: its lines for a hub (below) */
   SkimHdOhfConfig cm = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = msave,
-                         .band_merged = mg, .spot = on_spot, .user = GINT_TO_POINTER(1) };
+                         .band_merged = mg, .spot = on_spot, .user = GINT_TO_POINTER(1), .tap = on_tap };
   SkimHdOhf *om = skim_hd_ohf_new(&cm, 1, names, centres, rates);
   check("merged: the band decodes merged", skim_hd_ohf_band_merged(om, 0));
   float *iq3 = g_new(float, 3 * 2 * blk);
@@ -501,6 +503,34 @@ int main(int argc, char **argv) {
         mfn && !g_str_has_suffix(mfn, ".incomplete") && g_file_get_contents(mfp, &mdata, &mlen, NULL) &&
         mlen == sizeof file && memcmp(mdata, file, mlen) == 0);
   if (mgd) { g_dir_close(mgd); }
+  /* the cluster, merged: the worker's lines (masks in them) into a hub's
+   * remote merged dial — the same spots, alone marks and counts */
+  {
+    char *hsave = g_build_filename(mdir, "hub-ohf", NULL);
+    spots_h = g_string_new(NULL);
+    const gboolean remote[] = { TRUE };
+    SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = hsave,
+                           .band_merged = mg, .spot = on_spot_h, .user = GINT_TO_POINTER(1), .band_remote = remote };
+    SkimHdOhf *oh = skim_hd_ohf_new(&hc, 1, names, centres, rates);
+    check("cluster merged: the hub's remote dial merges", skim_hd_ohf_band_merged(oh, 0));
+    guint took = 0;
+    for (guint i = 0; i < tapped->len; i++) {
+      const char *l = tapped->pdata[i];
+      took += g_str_has_prefix(l, "OHFX ") && skim_hd_ohf_inject_line(oh, l + 5);
+    }
+    skim_hd_ohf_remote_took(oh, 0, (guint)(rate * 60), rate);   /* a minute of both antennas went to it */
+    char *hj = skim_hd_ohf_status_json(oh);
+    skim_hd_ohf_free(oh);
+    g_print("  cluster merged: %u lines\n  hub status: %s\n  hub spots:\n%s", tapped->len, hj, spots_h->str);
+    check("cluster merged: every line taken", tapped->len > 6 && took == tapped->len);
+    check("cluster merged: the hub's spots are the worker's, alone marks too", strcmp(spots_h->str, spots_m->str) == 0);
+    check("cluster merged: the hub's counts — all 6, the combination 1, A 4, B 3, A alone 3, B alone 2; a minute",
+          strstr(hj, "\"div\":{\"mode\":\"merged\",\"cycles\":1,\"all\":6,\"sum\":1,\"a\":4,\"b\":3,"
+                     "\"only_sum\":0,\"only_a\":3,\"only_b\":2") != NULL);
+    g_free(hj);
+    g_string_free(spots_h, TRUE);
+    g_free(hsave);
+  }
   g_free(mfp); g_free(mdata); g_free(mfd); g_free(mj); g_free(iq3);
   rm_tree(mdir);
   g_free(msave); g_free(mdir);
