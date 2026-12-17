@@ -257,6 +257,13 @@ check "web: stats.json's disk (the categories, the buckets, the spot database co
 # the header's CPU is the process and its helper programs (v0.11.2): the helpers' part over the last half minute
 hc=$(curl -s "http://127.0.0.1:$HTTP/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); h=d['cpu_helpers_pct']; print(h is not None and 0 <= h < 100 * d['cpus'] and d['cpu_pct'] >= 0, h)")
 [[ $hc == "True "* ]]; check "status.json: the helper programs' CPU beside the process's ($hc)" $?
+# from outside (a proxy), signed in as a visitor: the CPU load and IQ lost go
+# out since 2026-12-17, the other machine readings stay null
+XF='X-Forwarded-For: 198.51.100.7'
+curl -s -o /dev/null -c "$T/jarv" -H "$XF" -H "Origin: $M" -d 'call=OK1ABC' "$M/api/visitor"
+vo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['cpu_pct'] is not None and d['cpus'] > 0 and d['cpu_helpers_pct'] is not None, d['lost_pct'] is not None, d['packets_per_s'])" 2>&1)
+# (packets/s null: only a client from outside gets it so — this one is)
+[[ $vo == "True True None" ]]; check "status.json from outside: the CPU load and IQ lost, no packets/s ($vo)" $?
 [[ $(curl -s -b "$T/jar" "http://127.0.0.1:$HTTP/api/log") == '[{"t":'*'"text":"ionospotter '* ]]; check "web: the log" $?
 [[ $(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' --path-as-is "http://127.0.0.1:$HTTP/../headless.ini") == 404 ]]
 check "web: no path out of the page" $?

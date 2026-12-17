@@ -1631,9 +1631,11 @@ here; what was done and why is in git.
   its /P forms too — 2026-12-07, Dan). The visitor's
   call is in the header and, from another DXCC, a star on the map that AUTO
   zooms to. From outside (signed in or not) the status and history come
-  without the machine readings — CPU load, IQ lost (since 2026-12-07, Dan,
-  stats.json's CPU series go out: the public Statistics has the CPU chart,
-  lost stays null); the CPU temperature
+  without the machine readings — packets/s, the listeners' CPU, CW v4's
+  load, the Red Pitaya's load and the disk; the CPU load and IQ lost go
+  out (stats.json's CPU series since 2026-12-07, its losses since 12-09,
+  status.json's `cpu_*`, `cpus`, `lost_pct` — the workers' too — since
+  2026-12-17, Dan: the Workers table showed "–" from outside); the CPU temperature
   and the thermal guard go to everyone since 2026-11-21 (`SkimHdWebWho`
   PUBLIC / LOCAL / MANAGER in the GET hooks). `[feed] address` (host:port or
   a telnet/http(s) URL) is the feed's address in the header, for everyone.
