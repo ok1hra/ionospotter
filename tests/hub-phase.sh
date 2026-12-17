@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Hub phasing gate — a phased band decoded on a worker (2026-12-17, Dan: "v
+# návrhu sdílení pásem na workery v síti je chyba, ignoruje fázování"). The
+# hub runs the mock source with 20m on two antennas (ip=ab, the mock's
+# second antenna: the station 3 dB weaker and 70° ahead on B, its own noise)
+# passed to the worker "pc2", and 40m unphased, decoded here. The worker said
+# ab=1: its fragment has 20m phased with the hub's [phase] and [phase.20m],
+# both antennas come in one frame (hub.h SKIM_HD_HUB_F_AB — twice the Mb/s
+# of an unphased band) and the worker phases the band channel by channel, as
+# the hub would have: its status.json shows 20m phased, B there, the
+# combiner updating; its spot of the band reaches the hub's /api/spots with
+# what phasing gave (Φ dB, A|B %, how — SPOTX), the hub's own 40m without.
+#
+#   hub-phase.sh <ionospotter>
+set -uo pipefail
+
+HL=$1
+T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-hub-phase.XXXXXX")
+HPID= WPID=
+cleanup() { for p in $HPID $WPID; do kill "$p" 2>/dev/null; done; rm -rf "$T"; }
+trap cleanup EXIT
+
+fails=0
+check() {
+  if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1${3:+ (got: $3)}"; fails=$((fails + 1)); fi
+}
+
+R=$((20000 + RANDOM % 9000))
+HFEED=$R HHTTP=$((R + 1)) HUB=$((R + 2)) WHTTP=$((R + 4))
+export SKIM_DISCOVERY_PORT=$((R + 5)) SKIM_SCP_URL=http://127.0.0.1:9/
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
+unset SKIM_CW_ENGINE SKIM_DEEPCW_MODEL
+
+mkdir -p "$T/h/cfg/ionospotter" "$T/w"
+printf '# the hub'"'"'s MASTER.SCP\nOK1MCK\nOK1HUB\n' > "$T/h/cfg/ionospotter/master.scp"
+cat > "$T/h/headless.ini" <<EOF
+[radio]
+type=mock
+[bands]
+40m=7045500 cw
+20m=14045500 cw ip=ab @pc2
+[phase]
+mode=mrc
+[phase.20m]
+m1=3.00,45.0
+[feed]
+call=OK1HUB
+port=$HFEED
+settle_nodict_s=0
+[hub]
+name=central
+port=$HUB
+allow=127.0.0.0/8
+[status]
+console_s=0
+http_port=$HHTTP
+https_port=0
+EOF
+cat > "$T/w/headless.ini" <<EOF
+[radio]
+type=hub
+host=127.0.0.1:$HUB
+[hub]
+name=pc2
+port=0
+[status]
+console_s=0
+http_port=$WHTTP
+https_port=0
+EOF
+
+mlogin() {  # port jar
+  curl -s -c "$2" -H "Origin: http://127.0.0.1:$1" -d 'action=login&password=gate-secret' \
+    "http://127.0.0.1:$1/api/manager" > /dev/null
+}
+start() {  # dir — in the background, $! = its pid
+  printf 'gate-secret\n' | XDG_STATE_HOME=$T/$1/state "$HL" --set-password > /dev/null 2>&1
+  XDG_CONFIG_HOME=$T/$1/cfg XDG_DATA_HOME=$T/$1/data XDG_STATE_HOME=$T/$1/state \
+    "$HL" --config "$T/$1/headless.ini" > "$T/$1/log" 2>&1 &
+}
+py() { python3 -c "import json,sys; d=json.loads(sys.argv[1]); print($2)" "$1" 2>&1; }
+
+start h; HPID=$!
+sleep 1
+start w; WPID=$!
+for _ in $(seq 100); do grep -q "hub: worker pc2 from 127.0.0.1 connected" "$T/h/log" && break; sleep 0.1; done
+grep -q "hub: worker pc2 from 127.0.0.1 connected" "$T/h/log" && ! grep -q "takes one antenna only" "$T/h/log"
+check "the hub takes a phased band named for a worker; pc2 takes both antennas" $?
+
+# the worker's 20m phased: B there, the combiner updating (MRC: the hub's [phase] mode)
+mlogin "$HHTTP" "$T/jarh"; mlogin "$WHTTP" "$T/jarw"
+wph() { curl -s -b "$T/jarw" "http://127.0.0.1:$WHTTP/status.json" |
+        python3 -c "import json,sys; d=json.load(sys.stdin); b=[x for x in d['bands'] if x['band']=='20m'][0]['phase']; print($1)" 2>&1; }
+ok=1
+for _ in $(seq 150); do
+  [[ $(wph 'b is not None and b["mode"] == "mrc" and not b["b_missing"] and b["updates"] >= 2') == True ]] && { ok=0; break; }
+  sleep 0.2
+done
+check "worker: 20m phased — MRC, B there, the combiner updating" $ok "$(wph b)"
+# MRC of the station on A and 3 dB weaker on B, each antenna's own noise:
+# +1.7 dB over A, measured on the worker's own CW marks and spaces — B is
+# there, at the same instants as A
+v=
+for _ in $(seq 150); do
+  v=$(wph '"%.2f" % b["meas_db"] if b["meas_db"] is not None else ""')
+  [[ -n $v ]] && python3 -c "import sys; sys.exit(0 if 1.0 < float(sys.argv[1]) < 2.5 else 1)" "$v" && break
+  sleep 0.2
+done
+python3 -c "import sys; sys.exit(0 if 1.0 < float(sys.argv[1]) < 2.5 else 1)" "${v:-0}"
+check "… phasing measured on its keying: +${v:-?} dB over the better antenna (+1.7 to have)" $?
+wcfg=$(curl -s -b "$T/jarw" "http://127.0.0.1:$WHTTP/api/phase?band=20m")
+[[ $(py "$wcfg" 'd["phased"], d["mem"][0]') == "True [3.0, 45.0]" ]]
+check "… with the hub's [phase.20m] (its memory M1)" $? "$(py "$wcfg" 'd.get("mem")')"
+
+sh=$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/status.json")
+v=$(py "$sh" '[(w["name"], w["ab"], w["bands"]) for w in d["hub"]["workers"]]')
+[[ $v == "[('pc2', True, [1])]" ]]; check "hub status: pc2 takes both antennas of 20m" $? "$v"
+[[ $(py "$sh" 'd["hub"]["workers"][0]["mbps"] > 7 and d["hub"]["workers"][0]["dropped"] == 0') == True ]]
+check "… IQ at ~9.2 Mb/s (A and B, 12 bytes a frame at 96 kHz), nothing dropped" $? "$(py "$sh" 'd["hub"]["workers"][0]["mbps"]')"
+v=
+for _ in $(seq 60); do          # its STATUS every 10 s
+  v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/status.json")" \
+    '[b for b in d["hub"]["workers"][0]["status"]["bands"] if b["band"] == "20m"][0]["phase"]["mode"]')
+  [[ $v == mrc ]] && break
+  sleep 0.5
+done
+[[ $v == mrc ]]; check "… the worker's phasing in its status at the hub (the Status table's)" $? "$v"
+
+# the spots: pc2's 20m with what phasing gave it, the hub's 40m without
+got=
+for _ in $(seq 100); do
+  got=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/spots")" \
+    '[(x["band"], x["src"], x.get("phase") is not None, x.get("share_a") is not None, x.get("how")) for x in d["spots"] if x["call"] == "OK1MCK"]')
+  [[ $got == *"('20m', 'pc2', True, True"* && $got == *"('40m', '', False, False, None)"* ]] && break
+  sleep 1
+done
+[[ $got == *"('20m', 'pc2', True, True"* && $got == *"('40m', '', False, False, None)"* ]]
+check "hub /api/spots: pc2's 20m spot with Φ dB, A|B % and how; the hub's own 40m unphased" $? "$got"
+# MRC's A|B % is SNR_A : SNR_B — 1 : 0.49 = 67 %; A↔B the 70° the mock puts on B
+sp=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/spots")" \
+  '[(x["share_a"], x["ab_deg"], x["how"]) for x in d["spots"] if x["call"] == "OK1MCK" and x["band"] == "20m"][0]')
+python3 -c "import sys; a, deg, how = eval(sys.argv[1]); sys.exit(0 if 0.6 < a < 0.75 and abs(deg - 70) <= 10 and how == 'mrc' else 1)" "$sp"
+check "… as the antennas give it: A|B 67 % (B 3 dB weaker), B 70° ahead, MRC" $? "$sp"
+
+kill "$WPID" "$HPID"; wait "$WPID" "$HPID" 2>/dev/null; WPID= HPID=
+if ((fails)); then
+  echo "hub-phase: $fails FAILED"
+  echo "--- hub log"; tail -n 25 "$T/h/log"; echo "--- worker log"; tail -n 25 "$T/w/log"
+  exit 1
+fi
+echo "hub-phase: all passed"

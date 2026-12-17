@@ -1269,7 +1269,12 @@ agent's weights"). The page writes Φ as the DX cluster does,
 - Refused by the config check (exit 2; greyed out in the form with the
   reason): no skimmer agent on the board, different rates on the two IPs,
   no free receiver on either IP (a phased band takes one on each: 8 at
-  most), `ip=ab` with `@worker` (v1 phases locally only).
+  most).
+- A phased band may be decoded by a worker (`@name`, `@auto`; since
+  2026-12-17 — before, refused: v1 phased locally only): the hub receives
+  both antennas and sends them both, the worker phases the band as here,
+  its spots come back with what phasing gave them (docs/HUB.md "A phased
+  band on a worker").
 - Settings → Bands & modes: one antenna column — IN1, IN2, or "both —
   combined Φ"; for a band on both, the IP column offers "A + B · 1 on each"
   (`ip=ab`; refused while the two IPs run two rates) beside "A · 2

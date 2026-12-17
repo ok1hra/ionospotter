@@ -2429,14 +2429,14 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     }
     if (b->phased && b->same_ip) { b->input = 0; }
     if (b->phased) {
+      /* a worker's band (@name) is received here, both antennas, and
+       * phased on the worker (hub.h SKIM_HD_HUB_F_AB); a worker's own
+       * (type=hub) comes from its hub's two antennas, paired */
       if (b->input) {
         ok = bad(error, path, "band %s: ip=ab takes IN1 on IP A and IN2 on IP B — no in=", keys[i]);
-      } else if (b->worker[0]) {
-        ok = bad(error, path, "band %s: ip=ab is phased here, not on a worker (@%s)", keys[i],
-                 b->worker);
       } else if (h->source != SKIM_HD_SOURCE_HPSDR_P1) {
-        ok = bad(error, path, "band %s: ip=ab is a Red Pitaya's two inputs (type=hpsdr-p1 only)",
-                 keys[i]);
+        /* a worker's: its hub's board, nothing to check here; the mock's:
+         * a second synthetic antenna (source_mock.c) */
       } else if (!b->same_ip && !h->rp_skrs && h->rate != h->rp_b_rate) {
         ok = bad(error, path, "band %s: ip=ab needs one rate on both IPs — [radio] rate %u, "
                  "[rp] b_rate %u", keys[i], h->rate, h->rp_b_rate);
@@ -2909,11 +2909,11 @@ static gboolean cluster_keep_key(const char *g, const char *k) {
 }
 
 char *skim_hd_config_worker_fragment(const char *hub_text, gsize len, const char *worker) {
-  return skim_hd_config_worker_fragment_mask(hub_text, len, worker, 0, NULL);
+  return skim_hd_config_worker_fragment_mask(hub_text, len, worker, 0, TRUE, NULL);
 }
 
 char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const char *worker,
-                                          guint32 mask, const char *const *good) {
+                                          guint32 mask, gboolean ab, const char *const *good) {
   SkimHdConfig c;
   if (!skim_hd_config_parse(&c, hub_text, len, "hub", NULL)) { return NULL; }
   GKeyFile *in = g_key_file_new();
@@ -2931,21 +2931,41 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
   g_string_append_printf(o, "# from the hub %s for the worker %s: its whole config but the hub's own "
                          "machine (docs/HUB.md \"The cluster\")\n[cluster]\nversion=1\nhub=%s\nworker=%s\n"
                          "[radio]\nrate=%u\n[bands]\n", c.hub_name, worker, c.hub_name, worker, wrate);
-  GPtrArray *names = g_ptr_array_new();
+  GPtrArray *names = g_ptr_array_new(), *phased = g_ptr_array_new();
   for (guint i = 0; i < c.nb; i++) {
     SkimHdBand b = c.band[i];
     if (!FRAG_HAS(i)) { continue; }
     b.worker[0] = '\0';
-    b.ip = b.input = 0;                       /* the board's layout stays at the hub */
-    b.phased = FALSE;
+    b.ip = b.input = 0;                       /* the board's layout stays at the hub, */
+    b.phased = b.phased && ab;                /* the phasing goes: " ip=ab" — its A and B */
+    b.same_ip = FALSE;                        /* come paired (hub.h SKIM_HD_HUB_F_AB) */
     char *m = skim_hd_band_modes(&b, c.engine);
     g_string_append_printf(o, "%s=%.0f %s\n", b.name, b.centre_hz, m);
     g_free(m);
     g_ptr_array_add(names, c.band[i].name);
+    if (b.phased) { g_ptr_array_add(phased, c.band[i].name); }
     n++;
   }
 #undef FRAG_HAS
   g_ptr_array_add(names, NULL);
+  /* [phase.<band>] of the bands it phases: the saved Fixed weight, the
+   * memories (the rest of [phase.*] is the hub's: its other bands) */
+  for (guint i = 0; i < phased->len; i++) {
+    char *g = g_strdup_printf("phase.%s", (const char *)phased->pdata[i]);
+    gsize nk = 0;
+    char **keys = g_key_file_get_keys(in, g, &nk, NULL);
+    if (keys && nk) {
+      g_string_append_printf(o, "[%s]\n", g);
+      for (gsize k = 0; k < nk; k++) {
+        char *v = g_key_file_get_value(in, g, keys[k], NULL);
+        g_string_append_printf(o, "%s=%s\n", keys[k], v ? v : "");
+        g_free(v);
+      }
+    }
+    g_strfreev(keys);
+    g_free(g);
+  }
+  g_ptr_array_free(phased, TRUE);
   /* [schedule]: the keys of its bands ("40m", "40m.ft8") */
   gsize nk = 0;
   char **keys = g_key_file_get_keys(in, "schedule", &nk, NULL);
@@ -3057,9 +3077,13 @@ char *skim_hd_config_worker_merge(const char *own, gsize own_len, const char *fr
     for (char **g = groups; g && *g; g++) {
       gsize n = 0;
       char **keys = g_key_file_get_keys(fr, *g, &n, NULL);
+      /* [phase.<band>]: a band the hub hands phased, its saved weights —
+       * the hub's, not what this worker's own file kept of that name */
+      const gboolean ph = g_str_has_prefix(*g, "phase.");
+      if (ph) { g_key_file_remove_group(kf, *g, NULL); }
       for (gsize i = 0; keys && i < n; i++) {
         if (!strcmp(*g, "radio") && strcmp(keys[i], "rate") != 0) { continue; }   /* [radio]: rate only */
-        if (cluster_keep_group(*g) && strcmp(*g, "radio") != 0) { continue; }    /* never the hub's */
+        if (cluster_keep_group(*g) && strcmp(*g, "radio") != 0 && !ph) { continue; }   /* never the hub's */
         char *v = g_key_file_get_value(fr, *g, keys[i], NULL);
         g_key_file_set_value(kf, *g, keys[i], v);
         g_free(v);
