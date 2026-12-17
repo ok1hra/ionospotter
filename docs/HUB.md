@@ -309,7 +309,8 @@ dropped), and the frame sequence numbers tell the worker how much it lost.
 own call, reads their CQ spots and sends them on. **They go out under the
 hub's call** (Dan's choice, 2026-11-17): right for skimmers on this
 station's antennas, not for someone else's — the RBN counts a spotter as
-one station.
+one station. Statistics → Peers shows each feed's state, its CQ spots and
+the lines read, and how many were dropped as duplicates (below).
 
 ## Duplicates
 

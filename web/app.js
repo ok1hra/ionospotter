@@ -882,7 +882,7 @@ function renderStatus(d) {
         `<td>${$('#tab-log') ? `<a href="#" class="wlog" data-worker="${esc(w.name)}" title="the worker's log, here (Log)">log</a>` : ''}</td></tr>`).join('');
   }
   const peers = d.peers || [];
-  $('#peers-box').hidden = !peers.length;
+  $('#card-peers').hidden = !peers.length;   // Statistics → Peers (Dan, 2026-12-17)
   if (peers.length) {
     $('#peers').innerHTML = '<tr><th>feed</th><th class="l">state</th><th>CQ spots in</th><th>lines</th></tr>' +
       peers.map((p) => `<tr><td>${esc(p.host)}</td><td class="l ${p.connected ? 'ok' : 'bad'}">${esc(p.state)}</td>` +

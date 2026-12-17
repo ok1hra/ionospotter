@@ -172,7 +172,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .grid th { color: var(--mut); font-weight: 700; font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
            background: var(--deep); }
 .grid tr:last-child td { border-bottom: 0; }
-#peers-box, #workers-box { margin-bottom: 14px; }
+#workers-box { margin-bottom: 14px; }
 .cq { color: var(--cq); font-weight: 700; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 0; border: 1px solid var(--ln); }
 .card { background: var(--panel); border-right: 1px solid var(--ln); border-bottom: 1px solid var(--ln);

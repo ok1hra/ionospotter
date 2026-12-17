@@ -66,6 +66,8 @@ const Tour = (() => {
         x: 'The CPU IonoSpotter takes (and what its decoders take of it), IQ lost on the wire, and the hottest CPU sensor — with the thermal guard\'s limit when it is on.' },
       { sel: '#card-workers', t: 'Workers',
         x: 'The other PCs that decode bands of this radio: each one now — its bands, CPU, temperature, version, the IQ it missed — and, at home, its load over time.' },
+      { sel: '#card-peers', t: 'Peers',
+        x: 'Other spotters\' telnet feeds this station reads: whether each is connected, how many CQ spots came from it, and how many were dropped as duplicates of what the feed sent already.' },
       { sel: '#card-phase', t: 'Phasing',
         x: 'A band received from both antennas (IN1 + IN2): what the combination gave, a pixel a channel and a row a minute — the interference it took off the floor, or a station\'s gain over the better antenna alone. Greyed rows: phasing was off (what it would have given). On the right the band\'s medians.' },
       { sel: '#stats-tbl', t: 'The table',
