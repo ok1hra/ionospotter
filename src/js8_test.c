@@ -307,14 +307,15 @@ static void air3(SkimHdJs8 *j, double rate, gint64 base_s, double secs, Sig *sig
 /* ---- the spots ---------------------------------------------------------------------- */
 
 static GMutex spot_lock;
-static GString *spots;
+static GString *spots, *alones;                /* alones: "CALL:alone;" of a spot an antenna alone gave */
 
 static void spot_cb(const char *call, double freq_hz, int snr, gboolean cq, const char *band,
                     const char *grid, gint64 t, gboolean confirmed, const char *msg, guint alone, gpointer user) {
-  (void)user; (void)t; (void)msg; (void)snr; (void)alone;
+  (void)user; (void)t; (void)msg; (void)snr;
   g_mutex_lock(&spot_lock);
   g_string_append_printf(spots, "%s %.0f %s %s %s %s;", call, freq_hz, cq ? "CQ" : "DE", band,
                          grid && *grid ? grid : "-", confirmed ? "FEED" : "PAGE");
+  if (alone) { g_string_append_printf(alones, "%s:%u;", call, alone); }
   g_mutex_unlock(&spot_lock);
 }
 
@@ -515,6 +516,90 @@ static void cluster(const char *dir) {
   g_free(hdir);
 }
 
+/* The cluster, a band merged: the worker taps each stream's period, the hub
+ * merges them as the worker did (merged() is the same air on one PC). */
+static void noop_spot(const char *call, double freq_hz, int snr, gboolean cq, const char *band, const char *grid,
+                      gint64 t, gboolean confirmed, const char *msg, guint alone, gpointer user) {
+  (void)call; (void)freq_hz; (void)snr; (void)cq; (void)band; (void)grid; (void)t; (void)confirmed; (void)msg;
+  (void)alone; (void)user;
+}
+
+static void cycle_cb(const SkimHdJs8Cycle *c, gpointer user);
+static gboolean frame_has(const char *all, const char *call, const char *field);
+static guint cyc_n, cyc_frames, cyc_ab;
+static double cyc_ba;
+
+static void cluster_merged(const char *dir) {
+  g_mutex_lock(&spot_lock);
+  g_string_truncate(spots, 0);
+  g_string_truncate(alones, 0);
+  cyc_n = cyc_frames = cyc_ab = 0;
+  g_mutex_unlock(&spot_lock);
+  tapped = g_ptr_array_new_with_free_func(g_free);
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  const gboolean on = TRUE;
+  char *wdir = g_build_filename(dir, "mworker", NULL), *hdir = g_build_filename(dir, "mhub", NULL);
+  const SkimHdJs8Config wc = { .submodes = SKIM_JS8_M_ALL, .lo_hz = 200, .hi_hz = 3500, .threads = 2,
+                               .serve = TRUE, .clean_quality = 0.75, .dir = wdir, .decoder = js8d,
+                               .no_known = TRUE, .band_merged = &on, .spot = noop_spot, .tap = tap_cb };
+  SkimHdJs8 *w = skim_hd_js8_new(&wc, 1, names, centres, (const double[]){ 48000, 48000 });
+  const SkimHdJs8Config hc = { .submodes = SKIM_JS8_M_ALL, .lo_hz = 200, .hi_hz = 3500, .threads = 1,
+                               .serve = TRUE, .clean_quality = 0.75, .dir = hdir, .decoder = js8d,
+                               .no_known = TRUE, .band_merged = &on, .spot = spot_cb, .cycle = cycle_cb,
+                               .band_remote = (const gboolean[]){ TRUE } };
+  SkimHdJs8 *hub = skim_hd_js8_new(&hc, 1, names, centres, (const double[]){ 48000, 48000 });
+  check("cluster merged: the hub's remote dial merges, takes no IQ",
+        skim_hd_js8_band_merged(hub, 0) && skim_hd_js8_band_used(hub, 0));
+  guint nsig;
+  Sig *sig = stations(&nsig);
+  const double by[5][SKIM_JS8_NSRC] = {          /* as merged() */
+    { -10, -10, -10 }, { -99, -8, -99 }, { -99, -99, -6 }, { -12, -99, -99 }, { 0, 0, 0 },
+  };
+  const gint64 base_s = (g_get_real_time() / G_USEC_PER_SEC / 60) * 60 - 480;
+  air3(w, 48000, base_s, 2.0 + 30.6, sig, nsig, by, 4803, TRUE);
+  skim_hd_js8_drain(w);
+  guint took = 0, srcs = 0;
+  for (guint i = 0; i < tapped->len; i++) {
+    const char *l = tapped->pdata[i];
+    guint src = 9, seen = 0;
+    if (sscanf(l, "JS8X %*s %*s %*s %*s %u %u", &src, &seen) == 2 && src < 3 && seen == 7) { srcs |= 1u << src; }
+    took += g_str_has_prefix(l, "JS8X ") && skim_hd_js8_inject_line(hub, l + 5);
+  }
+  g_print("     tapped %u periods, e.g. %s", tapped->len, tapped->len ? (const char *)tapped->pdata[0] : "-\n");
+  check("cluster merged: each stream's period tapped with the period's streams (11 × 3), all taken",
+        tapped->len == 33 && took == 33 && srcs == 7);
+  char *all = skim_hd_js8_frames_json(hub, 0, 0), *st = skim_hd_js8_status_json(hub);
+  g_mutex_lock(&spot_lock);
+  char *sp = g_strdup(spots->str), *al = g_strdup(alones->str);
+  const guint periods = cyc_n, pframes = cyc_frames, pab = cyc_ab;
+  g_mutex_unlock(&spot_lock);
+  g_print("     hub: %s\n     hub: %s\n     spots: %s alone: %s\n", all, st, sp, al);
+  check("cluster merged: the hub keeps five frames once, with who decoded them",
+        count(all, "\"raw\":") == 5 && count(all, "\"src\":\"sab\"") == 2 && frame_has(all, "DL1ABC", "\"src\":\"a\"") &&
+            frame_has(all, "K1ABC", "\"src\":\"b\"") && frame_has(all, "VK2XYZ", "\"src\":\"s\""));
+  check("cluster merged: the hub spots each once, to the feed; DL1ABC marked A, K1ABC B",
+        count(sp, ";") == 4 && count(sp, "FEED;") == 4 && count(al, ";") == 2 && strstr(al, "DL1ABC:1;") &&
+            strstr(al, "K1ABC:2;"));
+  check("cluster merged: the hub's status counts them as the worker's own merging",
+        strstr(st, "\"cycles\":11,\"decodes\":5,") &&
+            strstr(st, "\"div\":{\"mode\":\"merged\",\"cycles\":11,\"all\":5,\"sum\":3,\"a\":3,\"b\":3,"
+                       "\"only_sum\":1,\"only_a\":1,\"only_b\":1,"));
+  char *what = g_strdup_printf("cluster merged: the hub tells each period all three decoded: %u (11), frames %u (5), "
+                               "both antennas %u (2)", periods, pframes, pab);
+  check(what, periods == 11 && pframes == 5 && pab == 2);
+  g_free(what);
+  g_free(sp);
+  g_free(al);
+  g_free(all);
+  g_free(st);
+  skim_hd_js8_free(w);
+  skim_hd_js8_free(hub);
+  g_ptr_array_unref(tapped);
+  g_free(wdir);
+  g_free(hdir);
+}
+
 /* Every frame taken as deep (clean quality above 1): the page at once, the
  * feed once confirmed. */
 static void deep(const char *dir) {
@@ -613,9 +698,6 @@ static void slow(const char *dir) {
 
 /* ---- both antennas beside the combination -------------------------------------------- */
 
-static guint cyc_n, cyc_frames, cyc_ab;
-static double cyc_ba;
-
 static void cycle_cb(const SkimHdJs8Cycle *c, gpointer user) {
   (void)user;
   g_mutex_lock(&spot_lock);
@@ -650,6 +732,7 @@ static void merged(const char *dir) {
                           .no_known = TRUE, .band_merged = &on, .spot = spot_cb, .cycle = cycle_cb };
   g_mutex_lock(&spot_lock);
   g_string_truncate(spots, 0);
+  g_string_truncate(alones, 0);
   cyc_n = cyc_frames = cyc_ab = 0;
   g_mutex_unlock(&spot_lock);
   SkimHdJs8 *j = skim_hd_js8_new(&cfg, 1, names, centres, (const double[]){ 48000, 48000 });
@@ -687,6 +770,13 @@ static void merged(const char *dir) {
         count(sp, ";") == 4 && spot_near("OK1HRA", 14079000, "CQ 20m JO70 FEED;") &&
             spot_near("DL1ABC", 14079600, "CQ 20m JO62 FEED;") && spot_near("K1ABC", 14080200, "DE 20m - FEED;") &&
             spot_near("VK2XYZ", 14080800, "CQ 20m QF57 FEED;"));
+  g_mutex_lock(&spot_lock);
+  char *wal = g_strdup(alones->str);
+  g_mutex_unlock(&spot_lock);
+  char *awhat = g_strdup_printf("merged: an antenna's own spot marked — DL1ABC A, K1ABC B (%s)", wal);
+  check(awhat, count(wal, ";") == 2 && strstr(wal, "DL1ABC:1;") && strstr(wal, "K1ABC:2;"));
+  g_free(awhat);
+  g_free(wal);
   check("merged: the status: 11 periods, 5 frames; all three decoded 11 periods — 5 frames, 3 each, "
         "one only the combination's, one only A's, one only B's",
         strstr(st, "\"cycles\":11,\"decodes\":5,") && strstr(st, "\"spots\":4,") &&
@@ -816,6 +906,7 @@ int main(int argc, char **argv) {
   js8d = argv[1];
   js8code = argv[2];
   spots = g_string_new(NULL);
+  alones = g_string_new(NULL);
   const char *only = g_getenv("SKIM_JS8_TEST_ONLY");      /* debugging: one part */
   if (!only || !strcmp(only, "frames")) { frames(); }
   char *dir = skim_test_tmpdir("ionospotter-js8-test-XXXXXX", NULL);
@@ -827,11 +918,13 @@ int main(int argc, char **argv) {
   if (!only || !strcmp(only, "deep")) { deep(dir); }
   if (!only || !strcmp(only, "slow")) { slow(dir); }
   if (!only || !strcmp(only, "merged")) { merged(dir); }
+  if (!only || !strcmp(only, "cluster-merged")) { cluster_merged(dir); }
   char *rm = g_strdup_printf("rm -rf '%s'", dir);
   if (system(rm) != 0) { g_printerr("could not remove %s\n", dir); }
   g_free(rm);
   g_free(dir);
   g_string_free(spots, TRUE);
+  g_string_free(alones, TRUE);
   g_print("%s\n", fails ? "js8: FAIL" : "js8: all passed");
   return fails ? 1 : 0;
 }

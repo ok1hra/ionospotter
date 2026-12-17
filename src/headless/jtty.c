@@ -579,7 +579,9 @@ SkimHdJtty *skim_hd_jtty_new(const SkimHdJttyConfig *cfg, guint nb, const char *
       /* merged: antenna A's and B's own streams beside the combination,
        * each its own front end and helper */
       const gboolean remote = cfg->band_remote && cfg->band_remote[b];   /* a worker's: no IQ here */
-      const gboolean mg = !remote && cfg->band_merged && cfg->band_merged[b];
+      /* a worker's merged dial: its three streams' lines into three slots,
+       * grouped here as there */
+      const gboolean mg = cfg->band_merged && cfg->band_merged[b];
       const guint base = j->nslots;
       for (guint src = 0; src < (mg ? 3u : 1u) && j->nslots < SKIM_JTTY_MAX_SLOTS; src++) {
         Slot *s = &j->slot[j->nslots];
@@ -646,7 +648,7 @@ void skim_hd_jtty_push_div(SkimHdJtty *j, guint b, guint src, const float *iq, g
   if (!j || src < 1 || src > 2) { return; }
   for (guint i = 0; i < j->nslots; i++) {
     Slot *s = &j->slot[i];
-    if (s->rx != b || s->src != src) { continue; }
+    if (s->rx != b || s->src != src || !s->drx) { continue; }
     skim_digi_rx_feed(s->drx, iq, n, t_end_us);
     if (src == SKIM_JTTY_SRC_A) {                 /* the time the antennas were decoded */
       g_mutex_lock(&j->lock);
@@ -654,6 +656,15 @@ void skim_hd_jtty_push_div(SkimHdJtty *j, guint b, guint src, const float *iq, g
       g_mutex_unlock(&j->lock);
     }
   }
+}
+
+void skim_hd_jtty_remote_took(SkimHdJtty *j, guint b, guint n) {
+  if (!j) { return; }
+  g_mutex_lock(&j->lock);
+  for (guint i = 0; i < j->nslots; i++) {
+    if (j->slot[i].rx == b && j->slot[i].remote && j->slot[i].merged) { j->slot[i].div.frames += n; }
+  }
+  g_mutex_unlock(&j->lock);
 }
 
 gboolean skim_hd_jtty_band_merged(SkimHdJtty *j, guint b) {
