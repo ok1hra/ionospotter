@@ -17,7 +17,7 @@
  * discovery answer's "offer"): skim_hd_hub_offer_free.
  *
  * Protocol (TCP, SKIM_HD_HUB_PORT): the worker says
- *   "SKIMHUB 1 HELLO name=<name> version=<v>[ files=1][ ab=1][ auto=1 want=<n> prefer=<b,b>]\n"
+ *   "SKIMHUB 1 HELLO name=<name> version=<v>[ files=1][ ab=1][ ctl=1][ auto=1 want=<n> prefer=<b,b>]\n"
  * and the hub answers
  *   "SKIMHUB 1 CONFIG <bytes>\n" + an ini fragment (the bands assigned to
  *       that name, the rate, [decode], the feed policy —
@@ -52,6 +52,13 @@
  * its bytes — the hub's MASTER.SCP, good calls, patt3ch.lst and its own
  * dictionary's days, so the worker decodes with the same files
  * (headless_main.c cluster_files).
+ * A control frame (2026-12-17 — only to a worker whose HELLO said ctl=1):
+ * the magic "SKCT", the u32 at 8 the payload's bytes (≤ SKIM_HD_HUB_CTL_MAX),
+ * the rest 0; the payload one line of text, no newline — what the hub's page
+ * asks of a band the worker decodes: "PHW <band> <Hz>" (its phasing watched
+ * in the hub's waterfall, the panel tuned there — the worker answers with
+ * PHC and PHJ lines while it comes), "PHP <form>" (the phasing panel's POST
+ * /api/phase, urlencoded, applied there).
  * The worker sends lines: "SPOTX {…}" (a spot whole: its kind — cq, nocq —,
  * its message, the extractor's context; an older worker's "SPOT <call>
  * <mode> <Hz> <snr dB> <speed>" is read too),
@@ -83,6 +90,8 @@ G_BEGIN_DECLS
 #define SKIM_HD_HUB_FRAG_MAX (16u << 20)      /* a CONFIG's bytes at most (the good calls) */
 #define SKIM_HD_HUB_FILE_MAGIC 0x4C464B53u    /* "SKFL" little endian: a file */
 #define SKIM_HD_HUB_FILE_MAX (32u << 20)      /* a file frame's bytes at most */
+#define SKIM_HD_HUB_CTL_MAGIC 0x54434B53u     /* "SKCT" little endian: a control line */
+#define SKIM_HD_HUB_CTL_MAX  4096u            /* its bytes at most              */
 
 typedef struct _SkimHdHub SkimHdHub;
 
@@ -146,6 +155,11 @@ void skim_hd_hub_set_joined_cb(SkimHdHub *h, SkimHdHubJoined cb, gpointer user);
  * large. */
 gboolean skim_hd_hub_send_file(SkimHdHub *h, const char *worker, const char *name, const void *data,
                                gsize len);
+
+/* A control line to the worker that decodes hub band `band` (hub.h's "SKCT"),
+ * before its next IQ frame, never dropped (any thread). FALSE: nobody holds
+ * the band, its worker takes no control frames (an older one), or too long. */
+gboolean skim_hd_hub_send_ctl(SkimHdHub *h, guint band, const char *line);
 
 /* Workers connected with nothing assigned (newly allocated names). */
 char **skim_hd_hub_idle_workers(SkimHdHub *h);

@@ -143,6 +143,11 @@ SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,
  * before the callback was set is handed to it at once, in order. */
 typedef void (*SkimHubFileCb)(const char *name, const guint8 *data, gsize len, gpointer user);
 void          skim_iq_source_hub_set_file_cb(SkimIqSource *s, SkimHubFileCb cb, gpointer user);
+/* A control line from the hub (hub.h "SKCT": PHW, PHP — its page asks of a
+ * band this worker decodes) — the source's thread; none before it is set
+ * (they are of the moment, not kept). */
+typedef void (*SkimHubCtlCb)(const char *line, gpointer user);
+void          skim_iq_source_hub_set_ctl_cb(SkimIqSource *s, SkimHubCtlCb cb, gpointer user);
 /* A line up to the hub (SPOTX, STAT, STATUS, …); dropped while no link.
  * TRUE: sent whole. Any thread (one line at a time; it may block while the
  * hub reads). */

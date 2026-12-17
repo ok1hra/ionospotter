@@ -284,6 +284,41 @@ void skim_phase_hist_add(SkimPhaseHist *h, gint64 now_s, const SkimPipelinePhase
   if (held) { a->held++; }
 }
 
+const void *skim_phase_hist_row(SkimPhaseHist *h, gint64 minute, gsize *len) {
+  if (!h || minute < 0)
+    return NULL;
+  const RowHead *r = head_at(h, 1, (guint)(minute % N1));
+  if (r->minute != minute)
+    return NULL;
+  if (len) { *len = h->row; }
+  return r;
+}
+
+gboolean skim_phase_hist_put(SkimPhaseHist *h, const void *row, gsize len) {
+  if (!h || !row || len != h->row)
+    return FALSE;
+  RowHead in;
+  memcpy(&in, row, sizeof in);
+  if (in.minute < 0 || in.nsec == 0)
+    return FALSE;
+  const guint slot = (guint)(in.minute % N1);
+  memcpy(head_at(h, 1, slot), row, len);
+  if (h->fd >= 0 && pwrite(h->fd, row, len, (off_t)ring_off(h, 1, slot)) != (ssize_t)len) {
+    g_warning("phase history: %s: %s", h->path, g_strerror(errno));
+  }
+  /* its quarter hour, as skim_phase_hist_add folds a minute it wrote */
+  if (h->a2.key >= 0 && h->a2.key / 15 != in.minute / 15) {
+    acc_write(h, &h->a2, 2);
+    acc_clear(&h->a2, h->nchan);
+  }
+  if (h->a2.key < 0) { h->a2.key = in.minute / 15 * 15; }
+  const Acc one = { .key = in.minute };
+  acc_fold(h, &one, &h->a2);
+  return TRUE;
+}
+
+guint skim_phase_hist_nchan(const SkimPhaseHist *h) { return h ? h->nchan : 0; }
+
 guint skim_phase_hist_window(SkimPhaseHist *h, gint64 end_s, guint hours,
                              double mean[SKIM_PHASE_HIST_NSUM], guint n[SKIM_PHASE_HIST_NSUM],
                              guint *held) {

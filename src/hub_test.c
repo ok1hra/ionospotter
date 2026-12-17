@@ -192,7 +192,7 @@ int main(void) {
   float iq_b[2 * 64];
   for (int i = 0; i < 2 * 64; i++) { iq_b[i] = iq[(i + 6) % (2 * 64)]; }   /* exact as int24 too */
   GSocket *w4 = connect_to(port), *w5 = connect_to(port);
-  say(w4, "SKIMHUB 1 HELLO name=pc4 version=test files=1 ab=1\n");
+  say(w4, "SKIMHUB 1 HELLO name=pc4 version=test files=1 ab=1 ctl=1\n");
   say(w5, "SKIMHUB 1 HELLO name=pc5 version=old files=1\n");
   for (GSocket *const *s = (GSocket *const[]){ w4, w5, NULL }; *s; s++) {   /* CONFIG + fragment */
     char *hd = read_line(*s);
@@ -229,6 +229,24 @@ int main(void) {
         read_frame(w4, &f) && f.flags == SKIM_HD_HUB_F_TX && f.frames == 64 && f.seq == 64 &&
         f.v[1] == (gint32)(iq[1] * SKIM_HD_HUB_FULLSCALE));
   g_free(f.v);
+  /* the hub's page on pc4's phasing: a control line before the next frame */
+  const gboolean c4 = skim_hd_hub_send_ctl(hub, 2, "PHW 15m 21046500 1");
+  skim_hd_hub_push(hub, 2, iq, iq_b, 64, 48000, 21045500, FALSE);
+  guint8 ch[SKIM_HD_HUB_HDR];
+  char cl[64] = "";
+  guint32 cm = 0, cn = 0;
+  if (read_n(w4, ch, sizeof ch)) {
+    memcpy(&cm, ch, 4);
+    memcpy(&cn, ch + 8, 4);
+    cn = GUINT32_FROM_LE(cn);
+    if (cn < sizeof cl) { read_n(w4, cl, cn); }
+  }
+  check("pc4 (ctl=1): a control frame (SKCT, its line) before the next IQ frame",
+        c4 && GUINT32_FROM_LE(cm) == SKIM_HD_HUB_CTL_MAGIC && strcmp(cl, "PHW 15m 21046500 1") == 0 &&
+        read_frame(w4, &f) && f.flags == SKIM_HD_HUB_F_AB && f.seq == 128);
+  g_free(f.v);
+  check("… none to pc5 (no ctl=1), none for a band nobody holds",
+        !skim_hd_hub_send_ctl(hub, 3, "PHW 10m - 1") && !skim_hd_hub_send_ctl(hub, 9, "PHW x - 1"));
   skim_hd_hub_push(hub, 3, iq, iq_b, 64, 48000, 21045500, FALSE);
   check("pc5 (no ab=1): its phased band as A alone, 6 bytes a frame",
         read_frame(w5, &f) && f.flags == 0 && f.frames == 64 &&
