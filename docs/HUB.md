@@ -152,7 +152,7 @@ below; an older hub ignores what it does not know):
   extractors' spots (`XSPOT`) and roles (`XROLES`) go up and the hub judges
   them.
 - *Its status and log*: status.json every 10 s (`STATUS`, as before) feeds
-  the hub's Workers table — bands, decoders, version (amber when not the
+  the hub's Workers table (Statistics → Workers since 2026-12-17) — bands, decoders, version (amber when not the
   hub's build), CPU and its temperature, uptime, IQ lost, the datalog
   shipped; the log lines since the last report (`LOG <json>`, its start
   included the first time) — the hub keeps a worker's last 200, serves them
@@ -299,7 +299,7 @@ the workers' bands out — full duplex, so even all 8 bands out (~37 Mb/s)
 fit a 100 Mb/s link. Use wired Ethernet.
 
 A worker that cannot keep up loses blocks, never the radio: each link holds
-at most 2 s of IQ, the rest is dropped and counted (Status → Workers →
+at most 2 s of IQ, the rest is dropped and counted (Statistics → Workers →
 dropped), and the frame sequence numbers tell the worker how much it lost.
 
 ## Peers
