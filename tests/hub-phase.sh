@@ -10,6 +10,9 @@
 # the hub would have: its status.json shows 20m phased, B there, the
 # combiner updating; its spot of the band reaches the hub's /api/spots with
 # what phasing gave (Φ dB, A|B %, how — SPOTX), the hub's own 40m without.
+# The hub's page on it: its /api/phase is pc2's, a try and a Save on it run
+# there, its waterfall's Σ is the band as pc2 combines it, its Statistics →
+# Phasing keeps pc2's minutes.
 #
 #   hub-phase.sh <ionospotter>
 set -uo pipefail
@@ -141,6 +144,64 @@ sp=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/spots")" \
   '[(x["share_a"], x["ab_deg"], x["how"]) for x in d["spots"] if x["call"] == "OK1MCK" and x["band"] == "20m"][0]')
 python3 -c "import sys; a, deg, how = eval(sys.argv[1]); sys.exit(0 if 0.6 < a < 0.75 and abs(deg - 70) <= 10 and how == 'mrc' else 1)" "$sp"
 check "… as the antennas give it: A|B 67 % (B 3 dB weaker), B 70° ahead, MRC" $? "$sp"
+
+# the hub's page on pc2's phasing (docs/HUB.md "A phased band on a worker"):
+# the waterfall's Φ panel asks the hub, the hub asks pc2 (PHW) and answers
+# with pc2's own answer (PHJ)
+hp() { curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/phase?band=20m&hz=14046500"; }
+v=
+for _ in $(seq 40); do
+  v=$(py "$(hp)" 'd["phased"] and d["mode"] == "mrc" and d["mem"][0] == [3.0, 45.0] and d.get("chan") is not None')
+  [[ $v == True ]] && break
+  sleep 0.25
+done
+[[ $v == True ]]; check "hub /api/phase of 20m: pc2's own answer (MRC, M1, the tuned channel)" $? "$(hp | head -c 200)"
+# a try on the hub's panel runs on pc2's pipelines
+pp() { curl -s -b "$T/jarh" -H "Origin: http://127.0.0.1:$HHTTP" -d "$1" "http://127.0.0.1:$HHTTP/api/phase"; }
+wp() { py "$(curl -s -b "$T/jarw" "http://127.0.0.1:$WHTTP/api/phase?band=20m")" "$1"; }
+r=$(pp 'band=20m&mode=fixed&gain_db=2&phase_deg=30')
+for _ in $(seq 40); do
+  v=$(wp 'd["mode"], d["fixed_gain_db"], d["fixed_phase_deg"], d["live"]')
+  [[ $v == "fixed 2.0 30.0 True" ]] && break
+  sleep 0.25
+done
+[[ $v == "fixed 2.0 30.0 True" ]]; check "a try on the hub's panel (Fixed +2 dB 30°) runs on pc2" $? "$r / $v"
+for _ in $(seq 20); do          # one question behind: pc2 answers each look
+  v=$(py "$(hp)" 'd["mode"], d["fixed_gain_db"]')
+  [[ $v == "fixed 2.0" ]] && break
+  sleep 0.25
+done
+[[ $v == "fixed 2.0" ]]; check "… and the hub's panel shows it" $? "$v"
+# Save: into the hub's config; pc2 takes it as configured, its own file untouched
+r=$(pp 'band=20m&mode=fixed&gain_db=2.5&phase_deg=-20&m1=3.00,45.0&action=save')
+grep -A4 '^\[phase.20m\]' "$T/h/headless.ini" | grep -q '^fixed_gain_db=2.50' && ! grep -q phase "$T/w/headless.ini"
+check "… Save: the hub's [phase.20m] Fixed 2.5 dB, pc2's file untouched" $? "$r"
+for _ in $(seq 40); do grep -q "the hub saved the fixed weight" "$T/w/log" && break; sleep 0.25; done
+grep -q "phase: 20m .* the hub saved the fixed weight 2.50 dB -20.0" "$T/w/log"
+check "… pc2 takes it as configured" $?
+pp 'band=20m&mode=mrc' > /dev/null
+
+# the hub's waterfall: a viewer of 20m's Σ gets the band as pc2 combines it
+# (its coefficients, PHC — the log says so), one of A or B the antenna alone
+if command -v node > /dev/null; then
+  wf=$(node --experimental-websocket "$(dirname "$0")/hub-phase-wf.js" "$HHTTP" 1 14046500 2> /dev/null)
+  python3 -c "import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if min(d['s'], d['a'], d['b']) >= 40 else 1)" "$wf" &&
+    grep -q "phase: 20m .* this waterfall's .* is the worker's combination" "$T/h/log"
+  check "hub waterfall 20m: Σ is pc2's combination (its coefficients), A and B alone" $? "$wf"
+else
+  echo "  skip hub waterfall's Σ (no node)"
+fi
+! grep -q "watchdog" "$T/h/log"; check "… the hub's own watchdog leaves pc2's band alone" $?
+
+# the phasing history: pc2's minutes in the hub's Statistics → Phasing (PHS)
+v=
+for _ in $(seq 100); do
+  v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/phase_hist?band=20m&hours=1")" \
+    'len([x for x in d.get("sum", {}).get("gain_db", []) if x is not None])')
+  [[ $v =~ ^[1-9] ]] && break
+  sleep 1
+done
+[[ $v =~ ^[1-9] ]]; check "hub Statistics → Phasing: pc2's minutes of 20m ($v)" $? "$v"
 
 kill "$WPID" "$HPID"; wait "$WPID" "$HPID" 2>/dev/null; WPID= HPID=
 if ((fails)); then

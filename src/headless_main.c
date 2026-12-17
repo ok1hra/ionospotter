@@ -271,6 +271,25 @@ typedef struct {
   gboolean      db_why_init;
   volatile gint ptt_hub;       /* a worker: the hub's station transmits (its
                                 * frames' flag — source_hub.c, rx_tx_cb)     */
+  /* a phased band a worker decodes, at the hub (docs/HUB.md "A phased band
+   * on a worker"): what the worker sends of its phasing while this hub's
+   * page looks at it — the panel's JSON (PHJ) and the band coefficients
+   * (PHC, for this hub's waterfall Σ) — under h->rlock; when this hub asked
+   * last (the main loop, PHW) */
+  char         *r_phj;
+  gint64        r_phj_us;
+  float        *r_ca, *r_cb;   /* 2·r_nc each                                  */
+  guint         r_nc;
+  double        r_first, r_spacing;
+  gint64        r_coef_us;
+  gint64        r_phw_us;
+  gint          r_sum;         /* the source thread: this waterfall's Σ is the worker's (1), A (0) */
+  /* … and at the worker (the main loop): the hub watches it (PHW, PHP),
+   * the tuned channel its panel asked about, the PHJ and PHS sent */
+  gint64        hub_watch_us;
+  char          hub_hz[24];
+  gint64        phj_sent_us;
+  gint64        phs_min;
 } Band;
 
 typedef struct {
@@ -583,27 +602,36 @@ static void state_cb(gboolean connected, const char *detail, gpointer user) {
  * it: the stations' weights too, in MRC and Auto). A itself while the
  * coefficients are A alone (mode A, B missing), so switching phasing off
  * shows A again at once. */
+static void band_comb_alloc(BandComb *c) {
+  if (!c->ca) {
+    c->ca = g_new(float, 2 * 16384);
+    c->cb = g_new(float, 2 * 16384);
+  }
+}
+
+/* c's coefficients (c->nc of them) taken: on unless A alone. */
+static void band_comb_set(BandComb *c, double first, double spacing, double rate) {
+  gboolean only_a = TRUE;
+  for (guint k = 0; k < c->nc && only_a; k++) {
+    only_a = c->ca[2 * k] == 1.0f && c->ca[2 * k + 1] == 0.0f &&
+             c->cb[2 * k] == 0.0f && c->cb[2 * k + 1] == 0.0f;
+  }
+  c->on = c->nc > 0 && !only_a;
+  if (c->on) {
+    if (!c->bc) { c->bc = skim_band_combine_new(rate, 0); }
+    skim_band_combine_set_weights(c->bc, c->ca, c->cb, c->nc, first, spacing);
+  }
+}
+
 static void band_comb_coef(Band *b, SkimPipeline *p, double rate) {
   BandComb *const both[2] = { &b->bcd, &b->bcw };
   for (guint w = 0; w < 2; w++) {
     BandComb *c = both[w];
-    if (!c->ca) {
-      c->ca = g_new(float, 2 * 16384);
-      c->cb = g_new(float, 2 * 16384);
-    }
+    band_comb_alloc(c);
     double first = 0, spacing = 0;
     c->nc = w == 0 ? skim_pipeline_phase_digi_coef(p, c->ca, c->cb, 16384, &first, &spacing)
                    : skim_pipeline_phase_band_coef(p, c->ca, c->cb, 16384, &first, &spacing);
-    gboolean only_a = TRUE;
-    for (guint k = 0; k < c->nc && only_a; k++) {
-      only_a = c->ca[2 * k] == 1.0f && c->ca[2 * k + 1] == 0.0f &&
-               c->cb[2 * k] == 0.0f && c->cb[2 * k + 1] == 0.0f;
-    }
-    c->on = c->nc > 0 && !only_a;
-    if (c->on) {
-      if (!c->bc) { c->bc = skim_band_combine_new(rate, 0); }
-      skim_band_combine_set_weights(c->bc, c->ca, c->cb, c->nc, first, spacing);
-    }
+    band_comb_set(c, first, spacing, rate);
   }
   b->bc_same = b->bcd.nc == b->bcw.nc && b->bcd.on == b->bcw.on &&
                (!b->bcd.nc || (memcmp(b->bcd.ca, b->bcw.ca, 2 * b->bcd.nc * sizeof(float)) == 0 &&
@@ -626,11 +654,46 @@ static const float *band_comb_run(BandComb *c, const float *a, const float *bb, 
   return c->y;
 }
 
+/* A band a worker decodes and phases, at the hub: the waterfall's
+ * coefficients the worker sent (PHC, while this hub's waterfall shows the
+ * band's Σ) — A alone when none came for REMOTE_COEF_S. Nothing here
+ * decodes the band's digital modes: no digital combination. */
+#define REMOTE_COEF_S 5
+static void band_comb_remote(Hd *h, Band *b, double rate, gboolean wanted) {
+  BandComb *c = &b->bcw;
+  band_comb_alloc(c);
+  double first = 0, spacing = 0;
+  const gint64 now = g_get_monotonic_time();
+  g_mutex_lock(&h->rlock);
+  c->nc = b->r_nc && now - b->r_coef_us < REMOTE_COEF_S * G_USEC_PER_SEC ? MIN(b->r_nc, 16384u) : 0;
+  if (c->nc) {
+    memcpy(c->ca, b->r_ca, 2 * (gsize)c->nc * sizeof(float));
+    memcpy(c->cb, b->r_cb, 2 * (gsize)c->nc * sizeof(float));
+    first = b->r_first;
+    spacing = b->r_spacing;
+  }
+  g_mutex_unlock(&h->rlock);
+  band_comb_set(c, first, spacing, rate);
+  /* the log, while a viewer takes Σ: when it becomes the worker's, and when
+   * it falls back to A (the worker stopped sending) */
+  if (!wanted) {
+    b->r_sum = 0;
+  } else if (c->on != (b->r_sum > 0)) {
+    g_message("phase: %s — this waterfall's Σ %s", b->name,
+              c->on ? "is the worker's combination (its coefficients)"
+                    : "is antenna A alone (no coefficients come from the worker)");
+    b->r_sum = c->on ? 1 : 0;
+  }
+  b->bcd.nc = 0;
+  b->bcd.on = FALSE;
+  b->bc_same = FALSE;
+}
+
 /* The block's two band-level IQs, each only if wanted (NULL out = not). */
-static void phase_band_iq(Band *b, const float *a, const float *bb, guint n, double rate,
+static void phase_band_iq(Hd *h, Band *b, const float *a, const float *bb, guint n, double rate,
                           const float **digi, const float **wf) {
   SkimPipeline *p = b->dec[M_CW].p ? b->dec[M_CW].p : b->dec[M_RTTY].p;
-  if (!p) {
+  if (!p && !b->worker) {
     if (digi) { *digi = a; }
     if (wf) { *wf = a; }
     return;
@@ -638,7 +701,7 @@ static void phase_band_iq(Band *b, const float *a, const float *bb, guint n, dou
   const gint64 now = g_get_monotonic_time();
   if (now >= b->bc_next_us) {
     b->bc_next_us = now + G_USEC_PER_SEC;
-    band_comb_coef(b, p, rate);
+    if (p) { band_comb_coef(b, p, rate); } else { band_comb_remote(h, b, rate, wf != NULL); }
   }
   if (b->bc_same) {                             /* one for both */
     const float *y = digi || wf ? band_comb_run(&b->bcd, a, bb, n) : NULL;
@@ -800,7 +863,7 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   if (h->cfg.band[i].phased) {
     const guint want = skim_hd_waterfall_wants(h->wf, i);
     const gboolean wsum = (want & (1u << SKIM_WF_SRC_SUM)) != 0;
-    phase_band_iq(b, iq, iq_b, n, rate, what ? &digi_iq : NULL, wsum ? &wf_iq : NULL);
+    phase_band_iq(h, b, iq, iq_b, n, rate, what ? &digi_iq : NULL, wsum ? &wf_iq : NULL);
     if (want) {
       skim_hd_waterfall_push3(h->wf, i, wsum ? wf_iq : NULL, iq, iq_b ? iq_b : iq, n, rate, centre);
     }
@@ -1527,6 +1590,32 @@ static char *json_error(guint *st, guint code, const char *msg);
  * the snapshot's rows (pipeline.h: gain, drop, dmax; one value a channel in
  * frequency order, 0.25 dB steps, -128 = none) and where they lie. No
  * addresses or machine readings: the same for everyone who sees the data. */
+/* A phased band a worker decodes, at the hub (docs/HUB.md "A phased band
+ * on a worker"): the worker's own answer to this question, as it last sent
+ * it (PHJ; the page asks every 2 s, so it is one question behind — and the
+ * first look after a while gets the last one, up to REMOTE_PHJ_S old) — and
+ * the question passed on to it (PHW: the tuned channel; it answers within a
+ * round trip). */
+#define REMOTE_PHJ_S 60
+static char *phase_remote_get(Hd *h, guint i, GHashTable *q) {
+  Band *b = &h->band[i];
+  const gint64 now = g_get_monotonic_time();
+  if (h->hub && now - b->r_phw_us >= G_USEC_PER_SEC / 4) {
+    const char *hzs = q ? g_hash_table_lookup(q, "hz") : NULL;
+    const double hz = hzs && *hzs ? g_ascii_strtod(hzs, NULL) : NAN;
+    char *l = isfinite(hz) && hz > 0 ? g_strdup_printf("PHW %s %.0f 1", b->name, hz)
+                                     : g_strdup_printf("PHW %s - 1", b->name);
+    skim_hd_hub_send_ctl(h->hub, i, l);
+    g_free(l);
+    b->r_phw_us = now;
+  }
+  char *out = NULL;
+  g_mutex_lock(&h->rlock);
+  if (b->r_phj && now - b->r_phj_us < REMOTE_PHJ_S * G_USEC_PER_SEC) { out = g_strdup(b->r_phj); }
+  g_mutex_unlock(&h->rlock);
+  return out ? out : g_strdup("{\"phased\":false}");
+}
+
 static char *web_phase_get(GHashTable *q, SkimHdWebWho who, guint *st, const char **type,
                            gpointer user) {
   (void)who; (void)type;
@@ -1536,6 +1625,7 @@ static char *web_phase_get(GHashTable *q, SkimHdWebWho who, guint *st, const cha
     if (strcmp(h->band[i].name, band) != 0)
       continue;
     Band *b = &h->band[i];
+    if (b->worker && h->cfg.band[i].phased) { return phase_remote_get(h, i, q); }
     SkimPipeline *p = b->dec[M_CW].p ? b->dec[M_CW].p : b->dec[M_RTTY].p;
     SkimPipelinePhase ph;
     gint8 *rows = g_new(gint8, 4 * 16384);
@@ -1829,8 +1919,24 @@ static char *phase_chan_post(Hd *h, GHashTable *form, const char *band, const ch
  * the Fixed weight, for the band's CW and RTTY pipelines; not written to
  * the config (docs/PHASING.md: the panel's Save does that), and only while
  * someone watches the band in the waterfall (phase_revert_tick). */
-static char *web_phase_post(GHashTable *form, guint *st, gpointer user) {
-  Hd *h = user;
+/* The panel's fixed weight and memories now the band's configured ones (the
+ * mode stays [phase] mode's): after Save — at the hub in its config file, at
+ * a worker in memory (its hub saved it). */
+static void phase_conf_take(Hd *h, guint i) {
+  Band *b = &h->band[i];
+  SkimHdBand *cb = &h->cfg.band[i];
+  cb->phase_mode = -1;
+  cb->fixed_gain_db = b->ph_gain;
+  cb->fixed_phase_deg = b->ph_phase;
+  memcpy(cb->mem, b->ph_mem, sizeof(cb->mem));
+  b->ph_conf_gain = b->ph_gain;
+  b->ph_conf_phase = b->ph_phase;
+  b->ph_live = b->ph_nman > 0 || b->ph_mode != b->ph_conf_mode ||
+               (b->ph_mode == SKIM_PHASE_FIXED && (b->ph_gain != b->ph_conf_gain ||
+                                                   b->ph_phase != b->ph_conf_phase));
+}
+
+static char *phase_post(Hd *h, GHashTable *form, guint *st) {
   const char *band = g_hash_table_lookup(form, "band");
   const char *mode = g_hash_table_lookup(form, "mode");
   const char *chan = g_hash_table_lookup(form, "chan");
@@ -1907,15 +2013,11 @@ static char *web_phase_post(GHashTable *form, guint *st, gpointer user) {
           /* the fixed weight and the memories only: the mode stays [phase]
            * mode's, the panel's choice lasts while the band is watched
            * (Dan, 2026-12-05: a saved mode outlived the global one) */
-          SkimHdBand *cb = &h->cfg.band[i];
-          cb->phase_mode = -1;
-          cb->fixed_gain_db = gain;
-          cb->fixed_phase_deg = phase;
-          memcpy(cb->mem, b->ph_mem, sizeof(cb->mem));
-          b->ph_conf_gain = gain;
-          b->ph_conf_phase = phase;
-          b->ph_live = b->ph_nman > 0 || m != (SkimPhaseMode)b->ph_conf_mode ||
-                       (m == SKIM_PHASE_FIXED && (gain != b->ph_conf_gain || phase != b->ph_conf_phase));
+          phase_conf_take(h, i);
+          /* what a worker's fragment is cut from: one that connects later
+           * gets the band's [phase.<band>] as saved */
+          g_free(h->cfg_text);
+          h->cfg_text = g_strdup(out);
           g_message("phase: %s saved to %s — fixed %.2f dB %.1f°, the mode stays [phase] mode's (previous: %s)",
                     band, h->cfg_path, gain, phase, bak ? bak : "unchanged");
           body = g_strdup_printf("{\"ok\":true,\"saved\":true,\"band\":\"%s\",\"mode\":\"%s\"}",
@@ -1933,6 +2035,48 @@ static char *web_phase_post(GHashTable *form, guint *st, gpointer user) {
   }
   *st = 404;
   return g_strdup("{\"error\":\"no such band\"}");
+}
+
+/* POST /api/phase. A phased band a worker decodes (docs/HUB.md "A phased
+ * band on a worker"): the same here — the hub keeps the panel's state, Save
+ * goes into this config — and the form to the worker (PHP), which applies
+ * it to its pipelines (a Save there in memory only: its config is this
+ * one's fragment). A hand-set channel is the worker's alone. */
+static char *web_phase_post(GHashTable *form, guint *st, gpointer user) {
+  Hd *h = user;
+  const char *band = g_hash_table_lookup(form, "band");
+  gint wi = -1;
+  for (guint i = 0; band && i < h->nb; i++) {
+    if (strcmp(h->band[i].name, band) == 0 && h->band[i].worker && h->cfg.band[i].phased) { wi = (gint)i; }
+  }
+  if (wi < 0) { return phase_post(h, form, st); }
+  const gboolean chan = g_hash_table_lookup(form, "chan") != NULL;
+  char *body = chan ? NULL : phase_post(h, form, st);
+  if (body && *st != 200) { return body; }
+  GString *enc = g_string_new(NULL);
+  GHashTableIter it;
+  gpointer k, v;
+  g_hash_table_iter_init(&it, form);
+  while (g_hash_table_iter_next(&it, &k, &v)) {
+    char *ek = g_uri_escape_string(k, NULL, FALSE), *ev = g_uri_escape_string(v ? v : "", NULL, FALSE);
+    g_string_append_printf(enc, "%s%s=%s", enc->len ? "&" : "", ek, ev);
+    g_free(ek);
+    g_free(ev);
+  }
+  char *l = g_strdup_printf("PHP %s %s", h->band[wi].name, enc->str);
+  g_string_free(enc, TRUE);
+  const gboolean sent = h->hub && skim_hd_hub_send_ctl(h->hub, (guint)wi, l);
+  g_free(l);
+  h->band[wi].r_phw_us = 0;                     /* the next look asks at once */
+  if (!sent) {
+    const gboolean saved = body && strstr(body, "\"saved\":true");
+    g_free(body);
+    *st = 503;
+    return g_strdup_printf("{\"error\":\"%s is decoded by a worker that cannot take it now (not "
+                           "connected, or an older version)%s\"}", h->band[wi].name,
+                           saved ? " — saved here: it gets it when it connects" : "");
+  }
+  return body ? body : g_strdup_printf("{\"ok\":true,\"band\":\"%s\"}", h->band[wi].name);
 }
 
 static char *web_v4bench(GHashTable *form, guint *st, gpointer user) {
@@ -2792,6 +2936,28 @@ static void restart_soon(Hd *h, const char *why);
 /* 1 Hz: link supervision, rates, status. */
 static void rp_tick(Hd *h);
 
+static gboolean worker_up(const Hd *h);
+
+/* A worker: each minute's row of a phased band's history up to its hub
+ * (PHS — docs/HUB.md "A phased band on a worker"), once written. */
+static void phase_up_hist(Hd *h, guint i, const SkimPipelinePhase *ph) {
+  Band *b = &h->band[i];
+  const gint64 m = g_get_real_time() / G_USEC_PER_SEC / 60 - 1;
+  if (!b->phist || m <= b->phs_min) { return; }
+  b->phs_min = m;
+  gsize len = 0;
+  const void *row = skim_phase_hist_row(b->phist, m, &len);
+  if (!row) { return; }
+  char *b64 = g_base64_encode(row, len);
+  char f[2][G_ASCII_DTOSTR_BUF_SIZE];
+  char *l = g_strdup_printf("PHS %s %u %s %s %s\n", b->name, skim_phase_hist_nchan(b->phist),
+                            g_ascii_formatd(f[0], sizeof f[0], "%.3f", ph->first_hz),
+                            g_ascii_formatd(f[1], sizeof f[1], "%.6f", ph->spacing_hz), b64);
+  skim_iq_source_hub_send(h->src, l);
+  g_free(l);
+  g_free(b64);
+}
+
 /* Once a second: each phased band's snapshot into its history (opened at
  * the first snapshot, when the channels are known). */
 static void phase_hist_tick(Hd *h) {
@@ -2813,6 +2979,7 @@ static void phase_hist_tick(Hd *h) {
     }
     skim_phase_hist_add(b->phist, g_get_real_time() / G_USEC_PER_SEC, &ph, rows, rows + 16384,
                         b->wd_ant >= 0);
+    if (worker_up(h)) { phase_up_hist(h, i, &ph); }
   }
 }
 
@@ -2891,12 +3058,14 @@ static void phase_watch_tick(Hd *h) {
  * zase vrátí na přednastavenou"). The grace keeps it across a reload or a
  * look at another band. */
 #define PHASE_REVERT_S 15
+#define HUB_WATCH_S 3       /* a worker: the hub's PHW keeps a band watched so long */
 static void phase_revert_tick(Hd *h) {
   const gint64 now = g_get_monotonic_time();
   for (guint i = 0; i < h->nb; i++) {
     Band *b = &h->band[i];
     if (!b->ph_live) { continue; }
-    if (skim_hd_waterfall_watched(h->wf, i)) {
+    /* a worker's band: watched in its hub's waterfall (docs/HUB.md) */
+    if (skim_hd_waterfall_watched(h->wf, i) || now - b->hub_watch_us < HUB_WATCH_S * G_USEC_PER_SEC) {
       b->ph_idle_us = 0;
       continue;
     }
@@ -3438,6 +3607,8 @@ static void uplink_tick(Hd *h) {
   g_ptr_array_free(on, TRUE);
 }
 
+static void phase_remote_tick(Hd *h);
+
 static gboolean tick(gpointer data) {
   Hd *h = data;
   skim_iq_source_tick(h->src);
@@ -3453,6 +3624,7 @@ static gboolean tick(gpointer data) {
   phase_hist_tick(h);
   phase_watch_tick(h);
   phase_revert_tick(h);
+  phase_remote_tick(h);
   phase_dlog_tick(h);
   db_watch_tick(h);
   if (h->src_st.gave_up) {
@@ -5577,6 +5749,232 @@ static void hub_spotx(Hd *h, const char *worker, const char *json) {
   g_hash_table_unref(t);
 }
 
+/* ---- a phased band a worker decodes: its phasing on the hub's page -------------- */
+/* docs/HUB.md "A phased band on a worker". The hub asks with control frames
+ * (hub.h "SKCT"): PHW <band> <Hz|-> <what> — its page looks at the band
+ * (what bit 0: the panel's JSON for that channel, bit 1: the waterfall's Σ
+ * coefficients; any PHW keeps the band watched HUB_WATCH_S), PHP <band>
+ * <form> — the panel's POST. The worker answers up the link: PHJ <band>
+ * <json> (its own GET /api/phase), PHC <band> <first Hz> <spacing Hz> <n>
+ * <base64: n complex ca, then n complex cb, float32 as the PC has them —
+ * little endian>. Unasked it sends PHS (phase_up_hist) and PHD
+ * (phase_up_digi). */
+static gint band_named(const Hd *h, const char *name) {
+  for (guint i = 0; name && i < h->nb; i++) {
+    if (strcmp(h->band[i].name, name) == 0) { return (gint)i; }
+  }
+  return -1;
+}
+
+/* A worker: its GET /api/phase of band i (the channel the hub's panel is
+ * tuned to) up to the hub — at most 5 a second. */
+static void phase_up_json(Hd *h, guint i) {
+  Band *b = &h->band[i];
+  const gint64 now = g_get_monotonic_time();
+  if (now - b->phj_sent_us < G_USEC_PER_SEC / 5) { return; }
+  b->phj_sent_us = now;
+  GHashTable *q = g_hash_table_new(g_str_hash, g_str_equal);
+  g_hash_table_insert(q, (gpointer) "band", b->name);
+  if (b->hub_hz[0]) { g_hash_table_insert(q, (gpointer) "hz", b->hub_hz); }
+  guint st = 200;
+  const char *type = NULL;
+  char *j = web_phase_get(q, SKIM_HD_WEB_MANAGER, &st, &type, h);
+  g_hash_table_unref(q);
+  char *l = g_strdup_printf("PHJ %s %s\n", b->name, j);
+  skim_iq_source_hub_send(h->src, l);
+  g_free(l);
+  g_free(j);
+}
+
+/* A worker: band i's waterfall coefficients (the band as its decoders hear
+ * it: band_comb_coef's second) up to the hub, for its waterfall's Σ. */
+static void phase_up_coef(Hd *h, guint i) {
+  Band *b = &h->band[i];
+  SkimPipeline *p = b->dec[M_CW].p ? b->dec[M_CW].p : b->dec[M_RTTY].p;
+  if (!p) { return; }
+  static float ca[2 * 16384], cb[2 * 16384];   /* the main loop's */
+  double first = 0, spacing = 0;
+  const guint nc = skim_pipeline_phase_band_coef(p, ca, cb, 16384, &first, &spacing);
+  if (!nc) { return; }
+  guint8 *raw = g_malloc(16 * (gsize)nc);
+  memcpy(raw, ca, 8 * (gsize)nc);
+  memcpy(raw + 8 * (gsize)nc, cb, 8 * (gsize)nc);
+  char *b64 = g_base64_encode(raw, 16 * (gsize)nc);
+  char f[2][G_ASCII_DTOSTR_BUF_SIZE];
+  char *l = g_strdup_printf("PHC %s %s %s %u %s\n", b->name, g_ascii_formatd(f[0], sizeof f[0], "%.3f", first),
+                            g_ascii_formatd(f[1], sizeof f[1], "%.6f", spacing), nc, b64);
+  skim_iq_source_hub_send(h->src, l);
+  g_free(l);
+  g_free(b64);
+  g_free(raw);
+}
+
+/* A worker: the hub's panel changed band i (PHP) — applied here as the
+ * hub's page would here; a Save is the hub's (its config file), here the
+ * weight becomes the configured one in memory. */
+static void phase_up_post(Hd *h, guint i, const char *text) {
+  GHashTable *form = g_uri_parse_params(text, -1, "&", G_URI_PARAMS_NONE, NULL);
+  if (!form) { return; }
+  const char *band = g_hash_table_lookup(form, "band");
+  if (band && strcmp(band, h->band[i].name) == 0) {
+    const char *action = g_hash_table_lookup(form, "action");
+    const gboolean save = action && strcmp(action, "save") == 0;
+    g_hash_table_remove(form, "action");
+    guint st = 200;
+    char *r = phase_post(h, form, &st);
+    if (st != 200) {
+      g_warning("phase: %s: the hub's change refused here: %s", h->band[i].name, r);
+    } else if (save) {
+      phase_conf_take(h, i);
+      g_message("phase: %s — the hub saved the fixed weight %.2f dB %.1f°: configured here too",
+                h->band[i].name, h->band[i].ph_gain, h->band[i].ph_phase);
+    }
+    g_free(r);
+  }
+  g_hash_table_unref(form);
+}
+
+typedef struct { Hd *h; char *line; } CtlIn;
+static gboolean hub_ctl_main(gpointer data) {
+  CtlIn *c = data;
+  Hd *h = c->h;
+  char **f = g_strsplit(c->line, " ", 4);
+  const guint nf = g_strv_length(f);
+  const gint i = nf >= 3 ? band_named(h, f[1]) : -1;
+  if (i >= 0 && h->cfg.band[i].phased && !h->band[i].worker) {
+    Band *b = &h->band[i];
+    b->hub_watch_us = g_get_monotonic_time();
+    if (strcmp(f[0], "PHW") == 0 && nf == 4) {
+      const guint what = (guint)g_ascii_strtoull(f[3], NULL, 10);
+      if (what & 1) {
+        g_strlcpy(b->hub_hz, strcmp(f[2], "-") != 0 ? f[2] : "", sizeof b->hub_hz);
+        phase_up_json(h, (guint)i);
+      }
+      if (what & 2) { phase_up_coef(h, (guint)i); }
+    } else if (strcmp(f[0], "PHP") == 0 && nf == 3) {
+      phase_up_post(h, (guint)i, f[2]);
+      b->phj_sent_us = 0;                       /* its state now, at once */
+      phase_up_json(h, (guint)i);
+    }
+  }
+  g_strfreev(f);
+  g_free(c->line);
+  g_free(c);
+  return G_SOURCE_REMOVE;
+}
+
+/* A worker: a control line of its hub (source_hub.c's thread) → the main loop. */
+static void hub_ctl_in(const char *line, gpointer user) {
+  CtlIn *c = g_new(CtlIn, 1);
+  c->h = user;
+  c->line = g_strdup(line);
+  g_idle_add(hub_ctl_main, c);
+}
+
+/* The hub: while its waterfall shows a phased band a worker decodes, the
+ * worker hears so once a second (PHW — a change made there lasts while it
+ * is watched; the Σ's coefficients come while a viewer takes Σ). */
+static void phase_remote_tick(Hd *h) {
+  if (!h->hub) { return; }
+  for (guint i = 0; i < h->nb; i++) {
+    Band *b = &h->band[i];
+    if (!b->worker || !h->cfg.band[i].phased || !skim_hd_waterfall_watched(h->wf, i)) { continue; }
+    const gboolean sum = (skim_hd_waterfall_wants(h->wf, i) & (1u << SKIM_WF_SRC_SUM)) != 0;
+    char *l = g_strdup_printf("PHW %s - %u", b->name, sum ? 2u : 0u);
+    skim_hd_hub_send_ctl(h->hub, i, l);
+    g_free(l);
+  }
+}
+
+typedef struct { Hd *h; guint i, nchan; double first, spacing; guchar *row; gsize len; } PhsIn;
+static gboolean phs_main(gpointer data) {
+  PhsIn *p = data;
+  Band *b = &p->h->band[p->i];
+  if (b->phist && skim_phase_hist_nchan(b->phist) != p->nchan) {
+    g_clear_pointer(&b->phist, skim_phase_hist_free);
+  }
+  if (!b->phist) {
+    char *dir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    b->phist = skim_phase_hist_open(dir, b->name, p->nchan, p->first, p->spacing);
+    g_free(dir);
+  }
+  if (b->phist && !skim_phase_hist_put(b->phist, p->row, p->len)) {
+    g_debug("phase history: %s: a worker's row of %zu bytes not taken", b->name, p->len);
+  }
+  g_free(p->row);
+  g_free(p);
+  return G_SOURCE_REMOVE;
+}
+
+/* The hub: a worker's PHJ, PHC, PHS or PHD line (its link's thread). */
+static void phase_remote_line(Hd *h, const char *line) {
+  const char *sp = strchr(line + 4, ' ');
+  char name[24];
+  const gsize bl = sp ? (gsize)(sp - (line + 4)) : 0;
+  if (!bl || bl >= sizeof name) { return; }
+  memcpy(name, line + 4, bl);
+  name[bl] = '\0';
+  const gint i = band_named(h, name);
+  if (i < 0 || !h->band[i].worker || !h->cfg.band[i].phased) { return; }
+  Band *b = &h->band[i];
+  const char *rest = sp + 1;
+  const gint64 now = g_get_monotonic_time();
+  if (line[2] == 'J') {
+    if (*rest != '{') { return; }
+    char *j = g_strdup(rest);
+    g_mutex_lock(&h->rlock);
+    g_free(b->r_phj);
+    b->r_phj = j;
+    b->r_phj_us = now;
+    g_mutex_unlock(&h->rlock);
+    return;
+  }
+  char **f = g_strsplit(rest, " ", 0);
+  const guint nf = g_strv_length(f);
+  if (line[2] == 'C' && nf == 4) {
+    const double first = g_ascii_strtod(f[0], NULL), spacing = g_ascii_strtod(f[1], NULL);
+    const guint64 nc = g_ascii_strtoull(f[2], NULL, 10);
+    gsize len = 0;
+    guchar *raw = nc && nc <= 16384 && isfinite(first) && isfinite(spacing) ? g_base64_decode(f[3], &len) : NULL;
+    if (raw && len == 16 * nc) {
+      g_mutex_lock(&h->rlock);
+      if (!b->r_ca) {
+        b->r_ca = g_new(float, 2 * 16384);
+        b->r_cb = g_new(float, 2 * 16384);
+      }
+      memcpy(b->r_ca, raw, 8 * nc);
+      memcpy(b->r_cb, raw + 8 * nc, 8 * nc);
+      b->r_nc = (guint)nc;
+      b->r_first = first;
+      b->r_spacing = spacing;
+      b->r_coef_us = now;
+      g_mutex_unlock(&h->rlock);
+    }
+    g_free(raw);
+  } else if (line[2] == 'S' && nf == 4) {
+    const guint64 nchan = g_ascii_strtoull(f[0], NULL, 10);
+    PhsIn *p = g_new0(PhsIn, 1);
+    p->row = nchan && nchan <= 16384 ? g_base64_decode(f[3], &p->len) : NULL;
+    if (!p->row) {
+      g_free(p);
+    } else {
+      p->h = h;
+      p->i = (guint)i;
+      p->nchan = (guint)nchan;
+      p->first = g_ascii_strtod(f[1], NULL);
+      p->spacing = g_ascii_strtod(f[2], NULL);
+      g_idle_add(phs_main, p);
+    }
+  } else if (line[2] == 'D' && nf == 11 && b->dhist) {
+    const SkimDigiHistMode m = strcmp(f[0], "js8") == 0 ? SKIM_DIGI_HIST_JS8 : SKIM_DIGI_HIST_FT8;
+    guint n[8] = { 0 };
+    for (guint k = 1; k < 8; k++) { n[k] = (guint)g_ascii_strtoull(f[k + 1], NULL, 10); }
+    skim_digi_hist_add(b->dhist, m, g_ascii_strtoll(f[1], NULL, 10), n, g_ascii_strtod(f[9], NULL),
+                       (guint)g_ascii_strtoull(f[10], NULL, 10));
+  }
+  g_strfreev(f);
+}
+
 /* Every line of a worker the hub does not read itself (its link's thread):
  * its spots whole, its digital modes' cycles into this hub's modules — as
  * if decoded here (the palettes, the statistics, the spots, the uploads). */
@@ -5608,6 +6006,9 @@ static void hub_line(const char *worker, const char *line, gpointer user) {
     spot_origin = NULL;
   } else if (g_str_has_prefix(line, "MIN ") || g_str_has_prefix(line, "MING ")) {
     hub_min(h, worker, line);
+  } else if (g_str_has_prefix(line, "PHJ ") || g_str_has_prefix(line, "PHC ") ||
+             g_str_has_prefix(line, "PHS ") || g_str_has_prefix(line, "PHD ")) {
+    phase_remote_line(h, line);                 /* a phased band's, for this page */
   } else if (g_str_has_prefix(line, "EVT ")) {   /* [db] analysis: an event of the worker's */
     char **f = g_strsplit(line + 4, " ", 3);
     if (h->spotdb && g_strv_length(f) == 3) {
@@ -6201,6 +6602,20 @@ static void wspr_spot(const SkimWsprSpot *s, gpointer user) {
   spot_alone = 0;
 }
 
+/* A worker: a merged cycle up to its hub's Statistics → Phasing (PHD; any
+ * thread — docs/HUB.md "A phased band on a worker"). */
+static void phase_up_digi(Hd *h, const char *band, const char *mode, gint64 start_ms,
+                          const guint n[8], double snr_ba_db, guint snr_n) {
+  if (!worker_up(h)) { return; }
+  char snr[G_ASCII_DTOSTR_BUF_SIZE];
+  if (isfinite(snr_ba_db)) { g_ascii_formatd(snr, sizeof snr, "%.2f", snr_ba_db); }
+  else { g_strlcpy(snr, "nan", sizeof snr); }
+  char *l = g_strdup_printf("PHD %s %s %" G_GINT64_FORMAT " %u %u %u %u %u %u %u %s %u\n", band, mode,
+                            start_ms, n[1], n[2], n[3], n[4], n[5], n[6], n[7], snr, snr_n);
+  skim_iq_source_hub_send(h->src, l);
+  g_free(l);
+}
+
 /* A cycle of an FT8/FT4 dial that takes both antennas ([phase] digital;
  * a thread of ft8.c): the window's own measure of B against A to the
  * band's combiner — it picks the digital modes' reference antenna there
@@ -6219,8 +6634,12 @@ static void ft8_cycle(const SkimHdFt8Cycle *c, gpointer user) {
       if (win[i].lo_hz == c->lo_hz && win[i].hi_hz == c->hi_hz) { ref = win[i].ref; }
     }
   }
-  /* merged: the cycle the three decoded, kept for Statistics → Phasing */
-  if (c->merged) { skim_digi_hist_add(b->dhist, SKIM_DIGI_HIST_FT8, c->start_ms, c->n, c->snr_ba_db, c->snr_n); }
+  /* merged: the cycle the three decoded, kept for Statistics → Phasing (a
+   * worker's at its hub too) */
+  if (c->merged) {
+    skim_digi_hist_add(b->dhist, SKIM_DIGI_HIST_FT8, c->start_ms, c->n, c->snr_ba_db, c->snr_n);
+    phase_up_digi(h, b->name, "ft8", c->start_ms, c->n, c->snr_ba_db, c->snr_n);
+  }
   /* a line a cycle: merged decoding's when the three have decoded it */
   if ((!h->dlog && !h->spotdb && !worker_up(h)) || c->merged != (b->ft8_div == SKIM_FT8_DIV_MERGED)) { return; }
   GString *o = g_string_new(NULL);
@@ -6258,6 +6677,7 @@ static void js8_cycle(const SkimHdJs8Cycle *c, gpointer user) {
   if (c->band >= h->nb) { return; }
   /* every period the three decoded, empty ones too: kept for Statistics → Phasing */
   skim_digi_hist_add(h->band[c->band].dhist, SKIM_DIGI_HIST_JS8, c->start_ms, c->n, c->snr_ba_db, c->snr_n);
+  phase_up_digi(h, h->band[c->band].name, "js8", c->start_ms, c->n, c->snr_ba_db, c->snr_n);
   if (!h->dlog && !h->spotdb && !worker_up(h)) { return; }
   static const char *const WHO[8] = { "", "s", "a", "sa", "b", "sb", "ab", "sab" };
   guint all = 0;
@@ -7414,8 +7834,15 @@ int main(int argc, char **argv) {
     g_strlcpy(b->name, cb->name, sizeof(b->name));
     b->centre_hz = cb->centre_hz;
     g_snprintf(b->label, sizeof(b->label), "RX%u %s", i + 1, b->name);
+    b->wd_ant = -1;                            /* the watchdog holds nothing */
     if (cb->worker[0]) {                       /* received here, decoded there */
       b->worker = cb->worker;
+      /* phased there: the panel's state kept here as a decoder's would be
+       * (Save writes this config; the worker gets each change — PHP) */
+      b->ph_mode = b->ph_conf_mode = cb->phase_mode >= 0 ? cb->phase_mode : c->phase_mode;
+      b->ph_gain = b->ph_conf_gain = isnan(cb->fixed_gain_db) ? c->phase_fixed_gain_db : cb->fixed_gain_db;
+      b->ph_phase = b->ph_conf_phase = isnan(cb->fixed_phase_deg) ? c->phase_fixed_phase_deg : cb->fixed_phase_deg;
+      memcpy(b->ph_mem, cb->mem, sizeof(b->ph_mem));
       continue;
     }
     if (cb->cw && cb->rtty) { b->pairs = skim_rtty_pairs_new(); }
@@ -8146,6 +8573,7 @@ int main(int argc, char **argv) {
   if (c->source == SKIM_HD_SOURCE_HUB) {
     h->src = skim_iq_source_hub_new(c, hub_link, hub_frag);   /* takes the link */
     skim_iq_source_hub_set_file_cb(h->src, cluster_file_in, h);   /* the hub's files */
+    skim_iq_source_hub_set_ctl_cb(h->src, hub_ctl_in, h);         /* its page's phasing */
     h->src->cfg = c;
     h->src->iq_cb = rx_iq_cb;
     h->src->iq_user = h;
@@ -8216,6 +8644,9 @@ int main(int argc, char **argv) {
     g_clear_pointer(&h->band[i].phist, skim_phase_hist_free);   /* the minute in hand */
     g_clear_pointer(&h->band[i].dhist, skim_digi_hist_free);    /* after FT8 and JS8 */
     g_free(h->band[i].dl_grp);
+    g_free(h->band[i].r_phj);
+    g_free(h->band[i].r_ca);
+    g_free(h->band[i].r_cb);
     if (h->band[i].dl_guard) { g_array_unref(h->band[i].dl_guard); }
     BandComb *const bcs[2] = { &h->band[i].bcd, &h->band[i].bcw };
     for (guint w = 0; w < 2; w++) {

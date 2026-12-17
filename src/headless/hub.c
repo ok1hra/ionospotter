@@ -31,6 +31,7 @@ typedef struct {
   gboolean      auto_join;           /* HELLO auto=1: a helper that joined   */
   gboolean      files;               /* HELLO files=1: takes file frames     */
   gboolean      ab;                  /* HELLO ab=1: takes a phased band's A and B */
+  gboolean      takes_ctl;           /* HELLO ctl=1: takes control frames    */
   GQueue        ctl;                 /* GBytes: file frames, never dropped   */
   int           k_of[SKIM_HD_MAX_BANDS];   /* hub band → fragment index, -1  */
   GMutex        lock;                /* queue, counters, status              */
@@ -212,6 +213,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
   const gboolean helper = hello && strstr(hello, " auto=1") != NULL;
   const gboolean files = hello && strstr(hello, " files=1") != NULL;
   const gboolean ab = hello && strstr(hello, " ab=1") != NULL;   /* a phased band's A and B */
+  const gboolean ctl = hello && strstr(hello, " ctl=1") != NULL;  /* control frames (SKCT) */
   guint want = 0;
   const char *wp = hello ? strstr(hello, " want=") : NULL;
   if (wp) { want = (guint)g_ascii_strtoull(wp + 6, NULL, 10); }
@@ -247,6 +249,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
       l->auto_join = helper;
       l->files = files;
       l->ab = ab;
+      l->takes_ctl = ctl;
       g_queue_init(&l->ctl);
       g_strlcpy(l->name, name, sizeof(l->name));
       g_strlcpy(l->addr, addr, sizeof(l->addr));
@@ -562,6 +565,31 @@ gboolean skim_hd_hub_send_file(SkimHdHub *h, const char *worker, const char *nam
   }
   g_mutex_unlock(&h->lock);
   g_bytes_unref(fb);
+  return sent;
+}
+
+gboolean skim_hd_hub_send_ctl(SkimHdHub *h, guint band, const char *line) {
+  const gsize n = line ? strlen(line) : 0;
+  if (!h || band >= h->nb || !n || n > SKIM_HD_HUB_CTL_MAX) { return FALSE; }
+  guint8 *buf = g_malloc0(SKIM_HD_HUB_HDR + n);
+  const guint32 magic = GUINT32_TO_LE(SKIM_HD_HUB_CTL_MAGIC), nl = GUINT32_TO_LE((guint32)n);
+  memcpy(buf, &magic, 4);
+  memcpy(buf + 8, &nl, 4);
+  memcpy(buf + SKIM_HD_HUB_HDR, line, n);
+  GBytes *cb = g_bytes_new_take(buf, SKIM_HD_HUB_HDR + n);
+  gboolean sent = FALSE;
+  g_mutex_lock(&h->lock);
+  for (guint i = 0; i < h->links->len && !sent; i++) {
+    Link *l = h->links->pdata[i];
+    if (l->dead || !l->takes_ctl || l->k_of[band] < 0) { continue; }
+    g_mutex_lock(&l->lock);
+    g_queue_push_tail(&l->ctl, g_bytes_ref(cb));
+    g_cond_signal(&l->cond);
+    g_mutex_unlock(&l->lock);
+    sent = TRUE;
+  }
+  g_mutex_unlock(&h->lock);
+  g_bytes_unref(cb);
   return sent;
 }
 

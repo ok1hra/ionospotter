@@ -1096,8 +1096,11 @@ here; what was done and why is in git.
   antennas in one frame (`SKIM_HD_HUB_F_AB`, HELLO `ab=1`; 2026-12-17, Dan:
   "ignoruje fázování" — no combined signal can stand in: the combiner
   weighs each channel inside the pipeline), phased on the worker, its spots
-  up with their phase (`SPOTX` `ph`); gate `hub-phase` (the mock's second
-  antenna); `[peers]` reads other feeds (`peers.c`); all of it
+  up with their phase (`SPOTX` `ph`); the hub's page on it — /api/phase
+  relayed (control frames `SKCT`, HELLO `ctl=1`: `PHW`/`PHP` down,
+  `PHJ`/`PHC`/`PHS`/`PHD` up), the waterfall's Σ from the worker's
+  coefficients, Save into the hub's config; gate `hub-phase` (the mock's
+  second antenna); `[peers]` reads other feeds (`peers.c`); all of it
   leaves on the hub's feed under its call, deduplicated
   (`skim_rbn_feed_spot_external`); UDP 8075 discovery (`discovery.c`).
   **The cluster** (2026-12-16, Dan: "konfiguraci a diagnostiku na jednom

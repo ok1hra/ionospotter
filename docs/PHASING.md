@@ -1273,8 +1273,10 @@ agent's weights"). The page writes Φ as the DX cluster does,
 - A phased band may be decoded by a worker (`@name`, `@auto`; since
   2026-12-17 — before, refused: v1 phased locally only): the hub receives
   both antennas and sends them both, the worker phases the band as here,
-  its spots come back with what phasing gave them (docs/HUB.md "A phased
-  band on a worker").
+  its spots come back with what phasing gave them, and the hub's page —
+  Φ, the panel (a try, Save), the waterfall's Σ, Statistics → Phasing —
+  shows and changes the worker's phasing (docs/HUB.md "A phased band on a
+  worker").
 - Settings → Bands & modes: one antenna column — IN1, IN2, or "both —
   combined Φ"; for a band on both, the IP column offers "A + B · 1 on each"
   (`ip=ab`; refused while the two IPs run two rates) beside "A · 2

@@ -175,14 +175,33 @@ worker phases the band, exactly as the hub would have:
   the hub's analysis.db; its `[datalog] phase` lines are shipped with the
   rest of its datalog. The Status table shows the band's phasing from the
   worker's status.
+- The hub's page shows the band's phasing as its own (the cluster's "one
+  place to look"): the Status table and the waterfall's Φ from the worker's
+  status; the phasing panel's numbers are the worker's answer (`GET
+  /api/phase` — the hub asks the worker with a control frame `PHW`, the
+  worker answers `PHJ`, its own /api/phase for the tuned channel; the page
+  asks every 2 s, so it is one question behind); a try, a hand-set
+  channel and Save on the hub's panel are passed on (`PHP`) and applied to
+  the worker's pipelines — Save writes the hub's config (the worker takes
+  the weight as configured, in memory; one that connects later gets it in
+  its fragment); a change lasts while the hub's waterfall shows the band
+  (`PHW` once a second). The waterfall's Σ is the band as the worker
+  combines it: the worker sends its waterfall coefficients (`PHC`) while a
+  viewer takes Σ, and the hub combines its own A and B with them (the log:
+  "this waterfall's Σ is the worker's combination"); A or B alone are the
+  hub's own. Statistics → Phasing keeps the worker's minutes (`PHS`, each
+  minute's row of its phase history) and, with merged decoding, its FT8/FT4
+  and JS8 cycles (`PHD`).
 - A worker of an older version (no `ab=1`) gets the band unphased and A
-  alone, as before; the hub's log says so once a connection.
+  alone, as before; the hub's log says so once a connection. One without
+  `ctl=1` phases the band, but the hub's panel and Σ have nothing from it.
 
 It costs the link twice an unphased band: **~9.2 Mb/s per phased band at
 96 kHz** (Bandwidth below). Gates: `hub` (the frame, an older worker),
 `config` (fragment and merge), `hub-phase` (end to end: the mock's second
 antenna, the worker's measured gain, the spots' A|B % and phase at the
-hub). A worker still runs its own page
+hub, the hub's panel, a try and Save on it, the waterfall's Σ, the
+history). A worker still runs its own page
 (the merge keeps `[status]`, `[web]`): it is not needed, but it does no
 harm; on one PC with a hub, its https port must differ.
 
@@ -272,7 +291,8 @@ in its bands, else the first instance that runs a hub server.
 
 TCP, `[hub] port` (7380). The worker says
 `SKIMHUB 1 HELLO name=<name> version=<v>` (`files=1`: it takes file frames;
-`ab=1`: a phased band's two antennas; a helper adds
+`ab=1`: a phased band's two antennas; `ctl=1`: it takes control frames; a
+helper adds
 `auto=1 want=<n> prefer=<b,b>`); the hub answers
 `SKIMHUB 1 CONFIG <bytes>` + the ini fragment, `SKIMHUB 1 NONE` (nothing
 assigned — the link stays, idle) or `SKIMHUB 1 REFUSED <why>` (an address
@@ -285,7 +305,14 @@ ignores it; bit 1: both antennas of a phased band — only to a worker that
 said `ab=1`), `u16` 0, `u32` frames, `u32` rate, `u64`
 seq (the band's frames before this block, dropped ones included), `f64`
 centre Hz — then frames × (I, Q) as 24-bit little-endian integers, with
-bit 1 frames × (I_A, Q_A, I_B, Q_B). A worker whose
+bit 1 frames × (I_A, Q_A, I_B, Q_B).
+
+A control frame (to a worker that said `ctl=1`): the magic `SKCT`, the
+`u32` at 8 its payload's bytes (≤ 4096), the rest 0; the payload one line
+of text — `PHW <band> <Hz|-> <what>` (the hub's page looks at the band;
+what bit 0: send the panel's JSON for that channel, bit 1: the waterfall's
+coefficients) or `PHP <band> <form>` (the phasing panel's POST,
+urlencoded). A worker whose
 HELLO says `files=1` may also get file frames between them: the same
 32-byte header with the magic `SKFL` and the payload's length at byte 8,
 then the file's name, a NUL and its bytes (at most 32 MB; names
@@ -300,6 +327,8 @@ worker sends lines:
 | `FT8X`, `WSPRX`, `JS8X`, `JTTYX`, `OHFX` `<dial> … TAB <line>` | a digital cycle or a helper's line |
 | `MIN <minute> <band> <CW\|RTTY> <values>`, `MING <minute> <key> <value>…` | its minute |
 | `EVT <band\|-> <kind> <json>` | an analysis.db event (a phased band's `state` once a minute) |
+| `PHJ <band> <json>`, `PHC <band> <first> <spacing> <n> <base64>` | a phased band, asked: its /api/phase; its waterfall coefficients (n complex ca, then n complex cb, float32 LE) |
+| `PHS <band> <nchan> <first> <spacing> <base64>`, `PHD <band> <ft8\|js8> <ms> <n1…n7> <snr B−A> <n>` | a phased band's minute of its phase history; a merged FT8/FT4 or JS8 cycle |
 | `CAND <band> <mode\|-> <Hz> <a> <b> <call> <why>` | a candidate not spotted |
 | `XSPOT <slot> <extractor> <mode> <band> <Hz> <t> <call>`, `XROLES <CW\|RTTY> <x0> <x1> <x2>` | the extractors' comparison |
 | `DLF <session> <file> <offset> <base64>` | its datalog, as it grows |

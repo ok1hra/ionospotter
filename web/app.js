@@ -500,7 +500,20 @@ function tuneFromHash() {
   history.replaceState(null, '', location.pathname + location.search);
   setTimeout(() => linkTune(Number(m[1]), (m[2] || 'CW').toUpperCase()), 0);
 }
+// A phased band a worker decodes: its phasing is the worker's (its status
+// comes with the hub's) — the waterfall's Φ and Statistics → Phasing read
+// status.bands (docs/HUB.md "A phased band on a worker")
+function workerPhase(d) {
+  const ws = (d.hub && d.hub.workers) || [];
+  for (const b of d.bands || []) {
+    if (!b.worker || b.phase) continue;
+    const w = ws.find((x) => x.name === b.worker);
+    const wb = w && w.status && (w.status.bands || []).find((x) => x.band === b.band);
+    if (wb && wb.phase) b.phase = wb.phase;
+  }
+}
 function renderStatus(d) {
+  workerPhase(d);
   status = d;
   if (!hashTuned) tuneFromHash();
   // Fast RX (rx.html): the menu's link and the DX cluster's ⚡ while this viewer may tune one
