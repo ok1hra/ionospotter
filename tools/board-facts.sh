@@ -44,6 +44,8 @@ sec needs-reboot; [ -e /tmp/needs-reboot ] && { echo YES; ls -la /tmp/needs-rebo
 sec watchdog;   ls -la /dev/watchdog* 2>&1
 for d in /sys/class/watchdog/watchdog*; do for k in identity timeout nowayout state status; do [ -r $d/$k ] && echo "$d/$k $(cat $d/$k)"; done; done
 grep -o "[^ ]*wdt[^ ]*\|nowayout[^ ]*" /proc/cmdline
+# does the kernel let the Zynq SWDT reset the board? (agent 0.12 sets RSTEN itself where not)
+for n in /proc/device-tree/amba/watchdog@*; do [ -d "$n" ] && { [ -e "$n/reset-on-timeout" ] && echo "$n reset-on-timeout" || echo "$n interrupt-only"; }; done
 sec cmdline;    cat /proc/cmdline
 sec xadc
 for d in /sys/bus/iio/devices/iio:device*; do
@@ -84,6 +86,6 @@ echo "  hostname    $(sec hostname | head -1)"
 echo "  image       $(sec image | head -1)"
 echo "  apps        $(sec apps | grep -o 'apps/[^/]*' | sort -u | cut -d/ -f2 | tr '\n' ' ')"
 echo "  needs-reboot $(sec needs-reboot | head -1)"
-echo "  watchdog    $(sec watchdog | grep -E 'identity|nowayout' | awk '{print $NF}' | tr '\n' ' ')"
+echo "  watchdog    $(sec watchdog | grep -E 'identity|nowayout|reset-on-timeout|interrupt-only' | awk '{print $NF}' | tr '\n' ' ')"
 echo "  XADC        $(sec xadc | grep -c in_temp0_raw) temperature channel(s)"
 echo "board-facts: everything in $OUT/facts.txt"

@@ -76,6 +76,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <linux/watchdog.h>
 #include <time.h>
@@ -85,7 +86,7 @@
 #include "boards.h"                       /* the boards, shared with the PC */
 
 #define AGENT_MAJOR 0
-#define AGENT_MINOR 11    /* 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+#define AGENT_MINOR 12    /* 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 /* the ADC's clock: the board's (boards.h), on IonoSpotter's bitstream its
  * status word 9 — every phase increment and rate is reckoned from it */
 static unsigned adc_hz = 122880000u;
@@ -2304,14 +2305,36 @@ static int open_socket(Inst *in) {
  *     (stop.sh's killall = SIGTERM: Uninstall, a reinstall) writes the magic
  *     'V' and closes it, so Pavel Demin's servers after an Uninstall are not
  *     reset by it. A crash leaves it armed: the board restarts, start.sh
- *     brings the agent back. */
+ *     brings the agent back.
+ *
+ * 0.12, the reset itself (2026-12-17: hra3's board restarted after a kernel
+ * panic, and its watchdog was seen to be no use): cadence_wdt resets the
+ * board only where the device tree says `reset-on-timeout`; Pavel Demin's
+ * does not, so the driver starts the Zynq's SWDT with its interrupt alone
+ * (mode register 0x35: WDEN, IRQEN, a 16-clock pulse; IRQ 48 "Watchdog timed
+ * out. Internal reset not enabled") and a hung board never restarted. Once
+ * armed, the agent sets RSTEN in the SWDT's mode register (ZMR, 0xF8005000,
+ * written with the key 0xABC) and clears IRQEN — only where /dev/watchdog is
+ * the cdns-wdt driver's f8005000.watchdog (sysfs), and the register says it
+ * runs (WDEN). The driver's keepalive writes the restart register alone, so
+ * the bit stays; every feed looks again. The magic close (its stop) clears
+ * the whole register, as before. `watchdog_reset` in ctl status: true = a
+ * hung board restarts, false = it would not, null = not the Zynq's. */
+#define SWDT_BASE  0xF8005000u
+#define ZMR_WDEN   0x001u
+#define ZMR_RSTEN  0x002u
+#define ZMR_IRQEN  0x004u
+#define ZMR_KEY    0x00ABC000u          /* ZKEY, bits 23:12: a write without it is ignored */
 static struct {
   int         secs, after, fd, timeout;
   const char *dev, *nowayout;
   volatile unsigned beat;
   const char *state;                   /* off | waiting | armed | refused: why */
   char        why[96];
-} wd = { 0, 120, -1, 0, "/dev/watchdog", NULL, 0, "off", "" };
+  const char *regs;                    /* --watchdog-regs: the gate's stand-in for the SWDT's page */
+  volatile uint32_t *zmr;              /* the SWDT's mode register, mapped once armed */
+  int         reset;                   /* 1 resets the board, 0 does not, -1 not known */
+} wd = { 0, 120, -1, 0, "/dev/watchdog", NULL, 0, "off", "", NULL, NULL, -1 };
 
 static void wd_signal(int sig) {
   /* IonoSpotter's bitstream: the DMA and the slots off before the agent goes
@@ -2344,6 +2367,88 @@ static int wd_may_disarm(void) {
   return -1;                               /* nobody says: do not arm it */
 }
 
+/* is this open device the Zynq's SWDT? /dev/watchdog (misc 10:130) is
+ * watchdog0, a /dev/watchdogN its own number; its sysfs device must be
+ * f8005000.watchdog, bound to cdns-wdt */
+static int wd_last_is(const char *path, const char *name) {
+  char *r = realpath(path, NULL);
+  if (!r) { return 0; }
+  const char *b = strrchr(r, '/');
+  const int ok = strcmp(b ? b + 1 : r, name) == 0;
+  free(r);
+  return ok;
+}
+
+static int wd_is_swdt(int fd) {
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) { return 0; }
+  const unsigned ma = major(st.st_rdev), mi = minor(st.st_rdev);
+  int n = ma == 10 && mi == 130 ? 0 : -1;
+  for (int i = 0; i < 8 && n < 0; i++) {
+    char p[64];
+    snprintf(p, sizeof(p), "/sys/class/watchdog/watchdog%d/dev", i);
+    FILE *f = fopen(p, "r");
+    if (!f) { continue; }
+    unsigned a, b;
+    if (fscanf(f, "%u:%u", &a, &b) == 2 && a == ma && b == mi) { n = i; }
+    fclose(f);
+  }
+  if (n < 0) { return 0; }
+  char d[64], drv[72];
+  snprintf(d, sizeof(d), "/sys/class/watchdog/watchdog%d/device", n);
+  snprintf(drv, sizeof(drv), "%s/driver", d);
+  return wd_last_is(d, "f8005000.watchdog") && wd_last_is(drv, "cdns-wdt");
+}
+
+/* RSTEN on and IRQEN off in a running SWDT; 1 = it resets the board now */
+static int wd_zmr_set(volatile uint32_t *z) {
+  const uint32_t v = *z;
+  if (!(v & ZMR_WDEN)) { return 0; }
+  if ((v & (ZMR_RSTEN | ZMR_IRQEN)) != ZMR_RSTEN) {
+    *z = ZMR_KEY | (v & 0x1f0u) | ZMR_WDEN | ZMR_RSTEN;   /* the pulses' lengths kept */
+  }
+  return (*z & (ZMR_WDEN | ZMR_RSTEN | ZMR_IRQEN)) == (ZMR_WDEN | ZMR_RSTEN);
+}
+
+/* once armed: make the watchdog reset the board (0.12, above) */
+static void wd_reset_on(int fd) {
+  volatile uint32_t *z = NULL;
+  if (wd.regs) {                                   /* the gate's stand-in */
+    const int rf = open(wd.regs, O_RDWR | O_CLOEXEC);
+    if (rf >= 0) {
+      void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, rf, 0);
+      z = p == MAP_FAILED ? NULL : p;
+      close(rf);
+    }
+  } else if (!hw.sim && !sk.sim && wd_is_swdt(fd)) {
+    const int mf = open("/dev/mem", O_RDWR | O_SYNC | O_CLOEXEC);
+    if (mf >= 0) {
+      void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mf, SWDT_BASE);
+      z = p == MAP_FAILED ? NULL : p;
+      close(mf);
+    }
+    if (!z) { logf_("watchdog: the SWDT's registers not mapped (%s) — whether it resets the board is the kernel's", strerror(errno)); }
+  } else {
+    logf_("watchdog: %s is not the Zynq's SWDT (cdns-wdt, f8005000) — whether it resets the board is the kernel's", wd.dev);
+  }
+  if (!z) { return; }
+  const uint32_t before = *z;
+  wd.reset = wd_zmr_set(z);
+  if (!wd.reset) {
+    logf_("watchdog: its mode register says it is not running (0x%03x) — left as it is; a hung board would not restart",
+          (unsigned)(before & 0xfffu));
+    munmap((void *)z, 4096);
+    return;
+  }
+  wd.zmr = z;
+  if ((before & (ZMR_RSTEN | ZMR_IRQEN)) != ZMR_RSTEN) {
+    logf_("watchdog: resets the board — RSTEN set (the kernel had left it to an interrupt: 0x%03x → 0x%03x)",
+          (unsigned)(before & 0xfffu), (unsigned)(*z & 0xfffu));
+  } else {
+    logf_("watchdog: resets the board (the kernel's own setting)");
+  }
+}
+
 static void *wd_thread(void *arg) {
   (void)arg;
   wd.state = "waiting";
@@ -2369,9 +2474,12 @@ static void *wd_thread(void *arg) {
   wd.fd = fd;
   wd.state = "armed";
   logf_("watchdog armed: %s, %d s", wd.dev, t);
+  wd_reset_on(fd);                          /* after the last ioctl: SETTIMEOUT rewrites the register */
+  if (write(fd, "\0", 1) != 1) { logf_("watchdog: %s", strerror(errno)); }
   const int every = t >= 6 ? t / 3 : 1;
   unsigned last = __atomic_load_n(&wd.beat, __ATOMIC_RELAXED);
   int still = 0;                            /* seconds the server's loop stood */
+  int again = 0;                            /* RSTEN set again (logged once) */
   for (;;) {
     sleep((unsigned)every);
     const unsigned b = __atomic_load_n(&wd.beat, __ATOMIC_RELAXED);
@@ -2380,6 +2488,10 @@ static void *wd_thread(void *arg) {
     if (still >= 10) {                      /* stuck: let the board restart */
       if (still < 10 + every) { logf_("watchdog: the server stood %d s — no longer fed", still); }
       continue;
+    }
+    if (wd.zmr && (*wd.zmr & (ZMR_RSTEN | ZMR_IRQEN)) != ZMR_RSTEN) {   /* rewritten under us */
+      wd.reset = wd_zmr_set(wd.zmr);
+      if (!again++) { logf_("watchdog: its mode register was rewritten — RSTEN set again (%s)", wd.reset ? "ok" : "failed"); }
     }
     if (write(fd, "\0", 1) != 1) { logf_("watchdog: %s", strerror(errno)); }
   }
@@ -2552,8 +2664,9 @@ static void status_json(FILE *f) {
   fprintf(f, "{\"agent\":\"%d.%d\",\"read_mode\":%d,\"gso\":%s,\"board\":", AGENT_MAJOR, AGENT_MINOR,
           read_mode, use_gso ? "true" : "false");
   json_str(f, rev);
-  fprintf(f, ",\"mode\":\"%s\",\"sim\":%s,\"watchdog\":\"%s\",\"watchdog_s\":%d", monitor ? "monitor" : "p1",
-          hw.sim || sk.sim ? "true" : "false", wd.state, wd.timeout);
+  fprintf(f, ",\"mode\":\"%s\",\"sim\":%s,\"watchdog\":\"%s\",\"watchdog_s\":%d,\"watchdog_reset\":%s",
+          monitor ? "monitor" : "p1", hw.sim || sk.sim ? "true" : "false", wd.state, wd.timeout,
+          wd.reset > 0 ? "true" : wd.reset == 0 ? "false" : "null");   /* 0.12: does a hung board restart */
   /* 0.10: the board as the agent found it (boards.h; "board" above stays the hw_rev) */
   const SkBoard *bd = sk_board(brd.id);
   fprintf(f, ",\"hw\":{\"id\":%d,\"key\":", brd.id);
@@ -2750,9 +2863,11 @@ static void usage(void) {
           "ionospotter-rp serve [--sim | --sim-skrf | --sim-skrf-fast] [--fpga auto|stock|skrf|none] [--bind A[,B]] [--sel A,B]\n"
           "                 [--board KEY] [--sim-board KEY] [--sim-bit-board KEY]\n"
           "                 [--ctl PATH] [--orphan-s N] [--read 0|2] [--gso 0|1]\n"
-          "                 [--watchdog SECS [--watchdog-after S] [--watchdog-dev PATH] [--watchdog-nowayout PATH]]\n"
+          "                 [--watchdog SECS [--watchdog-after S] [--watchdog-dev PATH] [--watchdog-nowayout PATH]\n"
+          "                  [--watchdog-regs PATH]]\n"
           "   --watchdog: the hardware watchdog (/dev/watchdog), fed while the server runs, armed after\n"
-          "     --watchdog-after s (120) and only where the kernel lets a clean stop disarm it\n"
+          "     --watchdog-after s (120) and only where the kernel lets a clean stop disarm it; on the Zynq's\n"
+          "     SWDT it is made to reset the board (RSTEN); --watchdog-regs: a file in place of its registers\n"
           "   --fpga: the bitstream start.sh loaded (auto: SKRF in its status word = IonoSpotter's);\n"
           "     none: watch only (status, the watchdog) — a 125-MHz board's own receiver keeps streaming\n"
           "   --board: 122-16 | 125-14 | 125-14-z20 | trx-duo, in place of what the board says (Zynq id, hw_rev)\n"
@@ -2808,6 +2923,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--watchdog-after") == 0 && i + 1 < argc) { wd.after = atoi(argv[++i]); }
     else if (strcmp(argv[i], "--watchdog-dev") == 0 && i + 1 < argc) { wd.dev = argv[++i]; }
     else if (strcmp(argv[i], "--watchdog-nowayout") == 0 && i + 1 < argc) { wd.nowayout = argv[++i]; }
+    else if (strcmp(argv[i], "--watchdog-regs") == 0 && i + 1 < argc) { wd.regs = argv[++i]; }
     else { usage(); }
   }
   signal(SIGPIPE, SIG_IGN);
