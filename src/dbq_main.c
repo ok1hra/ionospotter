@@ -936,6 +936,312 @@ static void v_call(const Req *r) {
   answer(&b);
 }
 
+/* SUMMARY: what a search finds, summed up as a call's history is (2026-12-17,
+ * Dan: "i generické dotazy typu #search?mode=OHF mají mít grafy rozložení
+ * během dne (celou historii), nebo statistiky rozložení po pásmech") — the
+ * same filters as SEARCH (a call's start, band, mode, continent, time, SNR,
+ * phased, not-CQ), the answer CALL's: by band × mode, the hours of the day,
+ * the series by bucket × band, the first and the last. A band, mode and time
+ * alone are the hourly aggregate's (every spot ever, kept past keep_days:
+ * "src":"hourly"); anything more reads the rows, newest first (the live
+ * ones, then the packed days): what the time limit leaves unread is said —
+ * "partial", "covered_from" the oldest spot read. */
+typedef struct { int64_t hour, band, n, snr_n, snr; } HbAgg;              /* snr: tenths of a dB, summed */
+typedef struct { int64_t band, mode, n, snr_n, ph_n, last, snr, ph; } SumG;
+typedef struct {
+  int64_t hours[24], n, first, last;
+  SumG   g[128];
+  size_t ng;
+  HbAgg *hb;                                /* an hour × band, open addressing */
+  size_t hb_cap, hb_n;
+} Sum;
+static size_t hb_hash(int64_t hour, int64_t band) {
+  return (size_t)(((uint64_t)hour * UINT64_C(0x9E3779B97F4A7C15)) ^ ((uint64_t)band * UINT64_C(0xC2B2AE3D27D4EB4F))) >> 17;
+}
+static HbAgg *hb_slot(Sum *s, int64_t hour, int64_t band) {
+  if ((s->hb_n + 1) * 2 > s->hb_cap) {
+    const size_t c = s->hb_cap ? s->hb_cap * 2 : 4096;
+    HbAgg *nv = calloc(c, sizeof(HbAgg));
+    if (!nv) { return NULL; }
+    for (size_t i = 0; i < s->hb_cap; i++) {
+      if (!s->hb[i].n && !s->hb[i].hour) { continue; }
+      size_t h = hb_hash(s->hb[i].hour, s->hb[i].band) & (c - 1);
+      while (nv[h].n || nv[h].hour) { h = (h + 1) & (c - 1); }
+      nv[h] = s->hb[i];
+    }
+    free(s->hb);
+    s->hb = nv;
+    s->hb_cap = c;
+  }
+  size_t h = hb_hash(hour, band) & (s->hb_cap - 1);
+  while ((s->hb[h].n || s->hb[h].hour) && (s->hb[h].hour != hour || s->hb[h].band != band)) {
+    h = (h + 1) & (s->hb_cap - 1);
+  }
+  if (!s->hb[h].n && !s->hb[h].hour) {
+    s->hb[h].hour = hour;
+    s->hb[h].band = band;
+    s->hb_n++;
+  }
+  return &s->hb[h];
+}
+/* n spots at t (an hour's start for the aggregate), their SNR and Φ sums in tenths of a dB (exact: the
+ * same answer whatever order the rows come in) */
+static void sum_add(Sum *s, int64_t t, int64_t last, int64_t band, int64_t mode, int64_t n, int64_t snr, int64_t snr_n,
+                    int64_t ph, int64_t ph_n) {
+  if (n <= 0) { return; }
+  s->hours[(t / 3600) % 24] += n;
+  if (!s->n || t < s->first) { s->first = t; }
+  if (!s->n || last > s->last) { s->last = last; }
+  s->n += n;
+  size_t k = 0;
+  while (k < s->ng && (s->g[k].band != band || s->g[k].mode != mode)) { k++; }
+  if (k == s->ng && s->ng < 128) {
+    memset(&s->g[k], 0, sizeof(s->g[k]));
+    s->g[k].band = band;
+    s->g[k].mode = mode;
+    s->ng++;
+  }
+  if (k < s->ng) {
+    s->g[k].n += n;
+    s->g[k].snr += snr;
+    s->g[k].snr_n += snr_n;
+    s->g[k].ph += ph;
+    s->g[k].ph_n += ph_n;
+    if (last > s->g[k].last) { s->g[k].last = last; }
+  }
+  HbAgg *a = hb_slot(s, t / 3600, band);
+  if (a) {
+    a->n += n;
+    a->snr += snr;
+    a->snr_n += snr_n;
+  }
+}
+static void sum_row(Sum *s, const Row *x) {
+  const int hs = x->r.snr != SKIM_PACK_NULL, hp = x->r.phase_db != SKIM_PACK_NULL;
+  sum_add(s, x->r.t, x->r.t, x->band, x->mode, 1, hs ? x->r.snr : 0, hs, hp ? x->r.phase_db : 0, hp);
+}
+static int sumg_cmp(const void *a, const void *b) {   /* more spots first; ties by band, mode: one order */
+  const SumG *x = a, *y = b;
+  if (x->n != y->n) { return x->n > y->n ? -1 : 1; }
+  if (x->band != y->band) { return x->band < y->band ? -1 : 1; }
+  return x->mode < y->mode ? -1 : x->mode > y->mode;
+}
+static int hb_cmp(const void *a, const void *b) {
+  const HbAgg *x = a, *y = b;
+  if (x->hour != y->hour) { return x->hour < y->hour ? -1 : 1; }
+  return x->band < y->band ? -1 : x->band > y->band;
+}
+
+static void v_summary(const Req *r) {
+  Filt f;
+  const char *why = NULL;
+  const int fr = filt(r, &f, &why);
+  if (fr == 0) { fail(why); return; }
+  int64_t snr_min, snr_max, phased, nocq;
+  if (!get_int(r, "snr_min", -999, -999, 999, &snr_min) || !get_int(r, "snr_max", 999, -999, 999, &snr_max) ||
+      snr_max < snr_min || !get_int(r, "phased", 0, 0, 1, &phased) || !get_int(r, "nocq", 2, 0, 2, &nocq)) {
+    fail("a parameter is out of its range");
+    return;
+  }
+  static const char *const CONTS[] = { "AF", "AS", "EU", "NA", "OC", "SA" };
+  const char *cont = get(r, "cont");
+  if (cont && !cont[0]) { cont = NULL; }
+  if (cont) {
+    int known = 0;
+    for (size_t k = 0; k < sizeof(CONTS) / sizeof(CONTS[0]); k++) { known |= strcmp(cont, CONTS[k]) == 0; }
+    if (!known) { fail("a continent: AF, AS, EU, NA, OC or SA"); return; }
+  }
+  char lo[24] = "", hi[24] = "";
+  int exact = 0;
+  const char *call = get(r, "call");
+  const int by_call = call && call[0];
+  if (by_call && !call_pattern(call, lo, hi, &exact, manager ? 1 : 2)) {
+    fail(manager ? "a call: letters, digits, / and one * at its end"
+                 : "a call: letters, digits, / and one * at its end, after two characters at least");
+    return;
+  }
+  const int rows_needed = by_call || cont || snr_min > -999 || snr_max < 999 || phased || nocq != 2;
+  Sum s = { 0 };
+  int rc = SQLITE_DONE, partial = 0;
+  int64_t calls = -1, covered = 0;
+  if (fr < 0) {
+    /* an unknown band or mode: nothing */
+  } else if (!rows_needed) {
+    sqlite3_stmt *st = prep("SELECT hour, band_id, mode_id, n_spots, snr_sum, snr_n, phase_sum, phase_n FROM hourly"
+                            " WHERE (?1=0 OR band_id=?1) AND (?2=0 OR mode_id=?2) AND hour BETWEEN ?3/3600 AND ?4/3600");
+    if (!st) { fail("the database could not answer"); return; }
+    sqlite3_bind_int64(st, 1, f.band);
+    sqlite3_bind_int64(st, 2, f.mode);
+    sqlite3_bind_int64(st, 3, f.from);
+    sqlite3_bind_int64(st, 4, f.to);
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+      const int64_t t = sqlite3_column_int64(st, 0) * 3600;
+      sum_add(&s, t, t, sqlite3_column_int64(st, 1), sqlite3_column_int64(st, 2), sqlite3_column_int64(st, 3),
+              sqlite3_column_int64(st, 4), sqlite3_column_int64(st, 5), sqlite3_column_int64(st, 6),
+              sqlite3_column_int64(st, 7));
+    }
+    sqlite3_finalize(st);
+    /* the calls, as COUNTS has them: what time is left, else not counted */
+    sqlite3_stmt *sc = rc == SQLITE_DONE
+      ? prep("SELECT count(*) FROM (SELECT call_id FROM spots WHERE (?1=0 OR band_id=?1)"
+             " AND (?2=0 OR mode_id=?2) AND t BETWEEN ?3 AND ?4"
+             " UNION SELECT bc.call_id FROM block_calls bc JOIN blocks b ON b.id=bc.block_id"
+             " WHERE (?1=0 OR b.band_id=?1) AND (?2=0 OR b.mode_id=?2) AND b.t1 >= ?3 AND b.t0 <= ?4)")
+      : NULL;
+    if (sc) {
+      sqlite3_bind_int64(sc, 1, f.band);
+      sqlite3_bind_int64(sc, 2, f.mode);
+      sqlite3_bind_int64(sc, 3, f.from);
+      sqlite3_bind_int64(sc, 4, f.to);
+      if (sqlite3_step(sc) == SQLITE_ROW) { calls = sqlite3_column_int64(sc, 0); }
+      sqlite3_finalize(sc);
+    }
+  } else {
+    Ids ids = { 0 }, cids = { 0 };
+    if (by_call && !ids_of(lo, hi, exact, &ids)) { free(ids.v); fail("too many calls start so — a longer start"); return; }
+    if (cont && !ids_cont(cont, &cids)) { free(ids.v); free(cids.v); fail("the database could not answer"); return; }
+    CallMap cm = { 0 };
+    const int64_t soft = deadline_ms - 700;   /* stop reading, answer with what was read */
+    if ((!by_call || ids.n) && (!cont || cids.n)) {
+      static const char *const WHERE =
+        " AND (?1=0 OR s.band_id=?1) AND (?2=0 OR s.mode_id=?2) AND s.t BETWEEN ?3 AND ?4"
+        " AND (?5<=-999 OR s.snr >= ?5*10) AND (?13>=999 OR s.snr <= ?13*10) AND (?6=0 OR s.flags & 2)"
+        " AND (?14 IS NULL OR s.call_id IN (SELECT id FROM calls WHERE cont=?14))"
+        " AND (?7=2 OR (?7=1 AND s.flags & 1) OR (?7=0 AND NOT s.flags & 1))"
+        " ORDER BY s.t DESC, s.id DESC";
+      /* only what is summed: t, call, band, mode, SNR, Φ */
+      static const char *const SEL = "SELECT s.t, s.call_id, s.band_id, s.mode_id, s.snr, s.phase_db FROM spots s";
+      char sql[2048];
+      if (!by_call) {
+        snprintf(sql, sizeof(sql), "%s WHERE 1%s", SEL, WHERE);
+      } else if (exact) {
+        snprintf(sql, sizeof(sql), "%s WHERE s.call_id=(SELECT id FROM calls WHERE call=?11)%s", SEL, WHERE);
+      } else {
+        snprintf(sql, sizeof(sql), "%s WHERE s.call_id IN (SELECT id FROM calls WHERE call >= ?11 AND call < ?12)%s",
+                 SEL, WHERE);
+      }
+      sqlite3_stmt *st = prep(sql);
+      if (!st) { rc = SQLITE_ERROR; }
+      if (st) {
+        sqlite3_bind_int64(st, 1, f.band);
+        sqlite3_bind_int64(st, 2, f.mode);
+        sqlite3_bind_int64(st, 3, f.from);
+        sqlite3_bind_int64(st, 4, f.to);
+        sqlite3_bind_int64(st, 5, snr_min);
+        sqlite3_bind_int64(st, 6, phased);
+        sqlite3_bind_int64(st, 7, nocq);
+        sqlite3_bind_int64(st, 13, snr_max);
+        if (cont) { sqlite3_bind_text(st, 14, cont, -1, SQLITE_STATIC); } else { sqlite3_bind_null(st, 14); }
+        if (by_call) { sqlite3_bind_text(st, 11, lo, -1, SQLITE_STATIC); }
+        if (by_call && !exact) { sqlite3_bind_text(st, 12, hi, -1, SQLITE_STATIC); }
+        size_t k = 0;
+        while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+          Row x;
+          memset(&x, 0, sizeof(x));
+          x.r.t = sqlite3_column_int64(st, 0);
+          x.r.call_id = sqlite3_column_int64(st, 1);
+          x.band = sqlite3_column_int64(st, 2);
+          x.mode = sqlite3_column_int64(st, 3);
+          x.r.snr = cnull(st, 4);
+          x.r.phase_db = cnull(st, 5);
+          sum_row(&s, &x);
+          if (!cmap_slot(&cm, x.r.call_id)) { rc = SQLITE_NOMEM; break; }
+          covered = x.r.t;
+          if ((++k & 2047) == 0 && now_ms() > soft) { partial = 1; rc = SQLITE_DONE; break; }
+        }
+        /* the time limit inside a step (a rare filter, rows skipped): what was read */
+        if (rc == SQLITE_INTERRUPT && s.n) { partial = 1; rc = SQLITE_DONE; }
+        sqlite3_finalize(st);
+      }
+      /* the packed days, newest first */
+      if (rc == SQLITE_DONE && !partial) {
+        const RowF rf = { by_call ? &ids : NULL, cont ? &cids : NULL, f.from, f.to, snr_min, snr_max, phased, nocq,
+                          INT64_MAX, INT64_MAX };
+        sqlite3_stmt *bs = blocks_for(by_call, exact, lo, hi, f.band, f.mode, f.from, f.to);
+        if (!bs) { rc = SQLITE_ERROR; }
+        Rows a = { 0 };
+        while (bs && (rc = sqlite3_step(bs)) == SQLITE_ROW) {
+          if (now_ms() > soft) { partial = 1; rc = SQLITE_DONE; break; }
+          if (!block_rows(bs, &rf, &a, NULL, NULL)) { rc = SQLITE_INTERRUPT; break; }
+          for (size_t i = 0; i < a.n; i++) {
+            sum_row(&s, &a.v[i]);
+            if (!cmap_slot(&cm, a.v[i].r.call_id)) { rc = SQLITE_NOMEM; break; }
+            if (!covered || a.v[i].r.t < covered) { covered = a.v[i].r.t; }
+          }
+          a.n = 0;
+          if (rc == SQLITE_NOMEM) { break; }
+        }
+        sqlite3_finalize(bs);
+        free(a.v);
+      }
+    }
+    calls = (int64_t)cm.n;
+    free(cm.k);
+    free(cm.ix);
+    free(ids.v);
+    free(cids.v);
+  }
+  if (rc != SQLITE_DONE) { free(s.hb); fail(step_err(rc)); return; }
+  deadline_ms = now_ms() + 1000;               /* the names, past a scan the limit stopped */
+  names_reset();
+  Buf b = { 0 };
+  b_fmt(&b, "{\"ok\":true,\"src\":\"%s\",\"partial\":%s,\"n\":%lld,\"calls\":", rows_needed ? "rows" : "hourly",
+        partial ? "true" : "false", (long long)s.n);
+  if (calls >= 0) { b_fmt(&b, "%lld", (long long)calls); } else { b_str(&b, "null"); }
+  if (partial) { b_fmt(&b, ",\"covered_from\":%lld", (long long)covered); }
+  if (s.n) { b_fmt(&b, ",\"first_t\":%lld,\"last_t\":%lld", (long long)s.first, (long long)s.last); }
+  else { b_str(&b, ",\"first_t\":null,\"last_t\":null"); }
+  qsort(s.g, s.ng, sizeof(SumG), sumg_cmp);            /* by count, descending */
+  b_str(&b, ",\"by\":[");
+  for (size_t i = 0; i < s.ng; i++) {
+    b_str(&b, i ? ",[" : "[");
+    b_jstr(&b, name_of(0, s.g[i].band));
+    b_str(&b, ",");
+    b_jstr(&b, name_of(0, s.g[i].mode));
+    b_fmt(&b, ",%lld,", (long long)s.g[i].n);
+    if (s.g[i].snr_n) { b_fmt(&b, "%.1f", (double)s.g[i].snr / s.g[i].snr_n / 10.0); } else { b_str(&b, "null"); }
+    b_str(&b, ",");
+    if (s.g[i].ph_n) { b_fmt(&b, "%.1f", (double)s.g[i].ph / s.g[i].ph_n / 10.0); } else { b_str(&b, "null"); }
+    b_fmt(&b, ",%lld]", (long long)s.g[i].last);
+  }
+  b_str(&b, "],\"hours\":[");
+  for (int h = 0, first = 1; h < 24; h++) {
+    if (!s.hours[h]) { continue; }
+    b_fmt(&b, "%s[%d,%lld]", first ? "" : ",", h, (long long)s.hours[h]);
+    first = 0;
+  }
+  /* the series as CALL's: an hour a bucket over a week at most, else a UTC day */
+  const int64_t step = s.n && s.last - s.first <= 7 * 86400 ? 3600 : 86400;
+  b_fmt(&b, "],\"series_s\":%lld,\"series\":[", (long long)step);
+  size_t m = 0;
+  for (size_t i = 0; i < s.hb_cap; i++) {             /* packed to the front, as (bucket, band) */
+    if (!s.hb[i].n) { continue; }
+    s.hb[m] = s.hb[i];
+    s.hb[m].hour = s.hb[i].hour * 3600 / step;
+    m++;
+  }
+  qsort(s.hb, m, sizeof(HbAgg), hb_cmp);
+  size_t out = 0;
+  for (size_t i = 0; i < m && out < DAY_MAX;) {
+    HbAgg a = s.hb[i++];
+    while (i < m && s.hb[i].hour == a.hour && s.hb[i].band == a.band) {
+      a.n += s.hb[i].n;
+      a.snr += s.hb[i].snr;
+      a.snr_n += s.hb[i].snr_n;
+      i++;
+    }
+    b_str(&b, out++ ? ",[" : "[");
+    b_fmt(&b, "%lld,", (long long)(a.hour * step));
+    b_jstr(&b, name_of(0, a.band));
+    b_fmt(&b, ",%lld,", (long long)a.n);
+    if (a.snr_n) { b_fmt(&b, "%.1f", (double)a.snr / a.snr_n / 10.0); } else { b_str(&b, "null"); }
+    b_str(&b, "]");
+  }
+  b_str(&b, "]}");
+  free(s.hb);
+  answer(&b);
+}
+
 static void v_stats(const Req *r) {
   Filt f;
   const char *why = NULL;
@@ -1421,6 +1727,7 @@ int main(int argc, char **argv) {
     else if (strcmp(r.verb, "SEARCH") == 0) { v_search(&r); }
     else if (strcmp(r.verb, "CALL") == 0) { v_call(&r); }
     else if (strcmp(r.verb, "STATS") == 0) { v_stats(&r); }
+    else if (strcmp(r.verb, "SUMMARY") == 0) { v_summary(&r); }
     else if (strcmp(r.verb, "INFO") == 0) { v_info(); }
     else if (strcmp(r.verb, "PING") == 0) { fputs("{\"ok\":true}\n", stdout); fflush(stdout); }
     else if (manager && strcmp(r.verb, "SPOT") == 0) { v_spot(&r); }

@@ -296,6 +296,43 @@ int main(int argc, char **argv) {
           has(a, "\"n\":10") && has(a, "\"by\":[[\"40m\"") && has(a, "\"hours\":") && has(a, "\"recent\":") &&
           has(a, "\"series_s\":") && has(a, "\"series\":[["));
     g_free(a);
+    /* SUMMARY: a search summed up (the hours of the day, band × mode, the series) */
+    a = ask(pub, "SUMMARY mode=FT8");
+    check("SUMMARY a mode alone: the hourly aggregate, 100 spots of 10 calls",
+          has(a, "\"src\":\"hourly\"") && has(a, "\"n\":100,") && has(a, "\"calls\":10,") &&
+          has(a, "\"by\":[[\"40m\",\"FT8\",100,") && has(a, "\"hours\":[[") && has(a, "\"series_s\":3600"));
+    g_free(a);
+    a = ask(pub, "SUMMARY cont=NA");
+    check("SUMMARY a continent: the rows, DL2B's 150 spots of 15 calls",
+          has(a, "\"src\":\"rows\"") && has(a, "\"n\":150,") && has(a, "\"calls\":15,") && has(a, "\"partial\":false"));
+    g_free(a);
+    a = ask(pub, "SUMMARY snr_min=12 snr_max=13");
+    check("SUMMARY an SNR range: 30 spots, a mean between", has(a, "\"n\":30,") && has(a, "\"src\":\"rows\""));
+    g_free(a);
+    a = ask(pub, "SUMMARY call=OK1A3");
+    check("SUMMARY a whole call: its 10 spots, 1 call", has(a, "\"n\":10,") && has(a, "\"calls\":1,"));
+    g_free(a);
+    a = ask(pub, "SUMMARY mode=XX");
+    check("SUMMARY an unknown mode: nothing", has(a, "\"ok\":true") && has(a, "\"n\":0,") && has(a, "\"by\":[]"));
+    g_free(a);
+    a = ask(pub, "SUMMARY cont=XX");
+    check("SUMMARY refused: an unknown continent", has(a, "\"ok\":false"));
+    g_free(a);
+    a = ask(pub, "SUMMARY call=O*");
+    check("SUMMARY refused: a one-character start from outside", has(a, "\"ok\":false"));
+    g_free(a);
+    {
+      /* the aggregate and the rows say the same: every spot has an SNR, so
+       * snr_min=-99 reads the rows and passes them all */
+      char *h = ask(pub, "SUMMARY band=40m"), *w = ask(pub, "SUMMARY band=40m snr_min=-99");
+      const char *hh = strstr(h, "\"by\":"), *wh = strstr(w, "\"by\":");
+      check("SUMMARY the aggregate = the rows (band × mode, hours, series)",
+            has(h, "\"src\":\"hourly\"") && has(w, "\"src\":\"rows\"") && hh && wh &&
+            has(h, "\"n\":300,") && has(w, "\"n\":300,") &&
+            strcmp(strstr(h, "\"hours\":"), strstr(w, "\"hours\":")) == 0);
+      g_free(h);
+      g_free(w);
+    }
     char *sl = g_strdup_printf("STATS from=%" G_GINT64_FORMAT " group=day", now - 86400 * 2);
     a = ask(pub, sl);
     check("STATS by the day: 40m CW and FT8 rows", has(a, "\"40m\",\"CW\"") && has(a, "\"40m\",\"FT8\""));
@@ -431,7 +468,8 @@ int main(int argc, char **argv) {
       "SEARCH call=OK1B* nocq=1 limit=200", "SEARCH limit=37", "SEARCH band=40m snr_min=0 snr_max=5 limit=200",
       "SEARCH cont=AS limit=200", "SEARCH cont=EU mode=FT8 limit=200", "CALL call=OK1B3", "CALL call=SP9C0",
       "SEARCH call=OK1B* unique=1 limit=200", "SEARCH unique=1 limit=25", "SEARCH band=40m unique=1 snr_min=5 limit=30",
-      "COUNTS", "COUNTS band=40m mode=CW", "COUNTS mode=FT8", NULL };
+      "COUNTS", "COUNTS band=40m mode=CW", "COUNTS mode=FT8",
+      "SUMMARY call=OK1B*", "SUMMARY cont=AS", "SUMMARY band=40m mode=CW", "SUMMARY mode=FT8 snr_min=0", NULL };
     char *before[24] = { 0 };
     for (guint k = 0; qs[k]; k++) { before[k] = ask(pq, qs[k]); }
     /* a page boundary deep in the old days */
