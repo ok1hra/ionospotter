@@ -111,6 +111,10 @@ void skim_rbn_feed_spot_phased(SkimRbnFeed *f, const char *call, const char *mod
  * skimmer's spot already sent is dropped and counted too. Thread-safe. */
 gboolean skim_rbn_feed_spot_external(SkimRbnFeed *f, const char *call, const char *mode,
                                      double freq_hz, double snr_db, double speed);
+/* The same, a phased band's spot a hub's worker made: phase to the tap. */
+gboolean skim_rbn_feed_spot_external_phased(SkimRbnFeed *f, const char *call, const char *mode,
+                                            double freq_hz, double snr_db, double speed,
+                                            const SkimRbnPhase *phase);
 guint64  skim_rbn_feed_dup_dropped(const SkimRbnFeed *f);
 
 /* An FT8/FT4 spot (src/headless/ft8.h): mode "FT8"/"FT4", WSJT-X's SNR, no

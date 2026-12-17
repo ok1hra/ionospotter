@@ -46,6 +46,14 @@ void           skim_phase_hist_free(SkimPhaseHist *h);   /* writes the minute in
 void skim_phase_hist_add(SkimPhaseHist *h, gint64 now_s, const SkimPipelinePhase *ph,
                          const gint8 *gain, const gint8 *drop, gboolean held);
 
+/* A phased band a worker decodes (docs/HUB.md "A phased band on a
+ * worker"): the worker sends each minute's row as written — its bytes from
+ * skim_phase_hist_row (NULL: that minute has none) — and the hub puts it
+ * into its own history (FALSE: not a row of this history's size). */
+const void *skim_phase_hist_row(SkimPhaseHist *h, gint64 minute, gsize *len);
+gboolean    skim_phase_hist_put(SkimPhaseHist *h, const void *row, gsize len);
+guint       skim_phase_hist_nchan(const SkimPhaseHist *h);
+
 /* The summary's series over [end_s - hours·3600, end_s] as one number each
  * (Statistics → Phasing's verdict): the mean of the rows that carry it and
  * how many did (rows of estimates and of a missing B left out); returns

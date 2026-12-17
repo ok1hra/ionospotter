@@ -6,7 +6,10 @@
  * merged into the worker's config before its pipelines exist. The source
  * then reads the IQ frames on its own thread and hands each block on as
  * floats (n / 2^23 — the samples the hub's radio sent). A gap in a band's
- * seq counts as lost frames.
+ * seq counts as lost frames. A phased band's frames carry both antennas
+ * (SKIM_HD_HUB_F_AB — the HELLO says ab=1): A and B go to iq2_cb, which
+ * phases them as the hub would have; a frame without B (missing at the
+ * hub) goes to iq_cb, its A alone.
  *
  * When the link drops — the hub restarts on every settings change — the
  * source connects again every RETRY_S, for ever. A hub that now answers
@@ -174,7 +177,7 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
     GSocket *sock = g_socket_connection_get_socket(conn);
     g_socket_set_timeout(sock, 5);
     char *extra = helper_hello(cfg);
-    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s files=1%s\n",
+    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s files=1 ab=1 ctl=1%s\n",
                                   cfg->hub_name, SKIMMER_VERSION, extra);
     g_free(extra);
     const gboolean sent = g_socket_send(sock, hello, strlen(hello), NULL, error) > 0;
@@ -264,6 +267,8 @@ typedef struct {
   gboolean      tx[SKIM_HD_MAX_BANDS];   /* the hub's PTT as its last frame said */
   SkimHubFileCb file_cb;            /* the hub's files (lock)                */
   gpointer      file_user;
+  SkimHubCtlCb  ctl_cb;             /* its control lines (lock)              */
+  gpointer      ctl_user;
   GPtrArray    *file_wait;          /* GBytes "name\0bytes" before the cb (lock) */
 } Hub;
 
@@ -287,8 +292,8 @@ static void hub_state(Hub *h, const char *fmt, ...) {
 
 /* Read frames until the link breaks. */
 static void read_frames(Hub *h, SkimHubLink *l) {
-  float *buf = g_new(float, 2 * MAX_FRAMES);
-  guint8 *raw = g_malloc(6 * MAX_FRAMES);
+  float *buf = g_new(float, 2 * MAX_FRAMES), *buf_b = g_new(float, 2 * MAX_FRAMES);
+  guint8 *raw = g_malloc(12 * MAX_FRAMES);
   memset(h->seen, 0, sizeof(h->seen));
   if (h->nb) { g_socket_set_timeout(l->sock, IQ_SILENCE_S); }
   while (!g_atomic_int_get(&h->stop)) {
@@ -307,6 +312,22 @@ static void read_frames(Hub *h, SkimHubLink *l) {
     seq = GUINT64_FROM_LE(seq);
     union { guint64 u; double d; } c = { .u = GUINT64_FROM_LE(cu) };
     const guint band = hd[4];
+    if (magic == SKIM_HD_HUB_CTL_MAGIC) {          /* a control line (hub.h) */
+      if (n > SKIM_HD_HUB_CTL_MAX) { break; }
+      char *line = g_malloc(n + 1);
+      if (!read_n(l->sock, line, n)) {
+        g_free(line);
+        break;
+      }
+      line[n] = '\0';
+      g_mutex_lock(&h->lock);
+      SkimHubCtlCb cb = h->ctl_cb;
+      gpointer u = h->ctl_user;
+      g_mutex_unlock(&h->lock);
+      if (cb && strlen(line) == n) { cb(line, u); }
+      g_free(line);
+      continue;
+    }
     if (magic == SKIM_HD_HUB_FILE_MAGIC) {         /* a file of the hub's (hub.h) */
       if (n > SKIM_HD_HUB_FILE_MAX) { break; }
       guint8 *f = g_malloc(n + 1);
@@ -327,13 +348,21 @@ static void read_frames(Hub *h, SkimHubLink *l) {
       g_free(f);
       continue;
     }
-    if (magic != SKIM_HD_HUB_MAGIC || n > MAX_FRAMES || !read_n(l->sock, raw, (gsize)n * 6)) {
+    const gboolean two = (hd[5] & SKIM_HD_HUB_F_AB) != 0;   /* A and B: 12 bytes a frame */
+    if (magic != SKIM_HD_HUB_MAGIC || n > MAX_FRAMES || !read_n(l->sock, raw, (gsize)n * (two ? 12 : 6))) {
       break;
     }
-    for (guint i = 0; i < 2 * n; i++) {
+    for (guint i = 0; i < (two ? 4 : 2) * n; i++) {
       const guint8 *p = raw + 3 * i;
       const gint32 x = (gint32)((guint32)p[0] | (guint32)p[1] << 8 | (guint32)p[2] << 16);
-      buf[i] = (float)((x ^ 0x800000) - 0x800000) / SKIM_HD_HUB_FULLSCALE;
+      const float v = (float)((x ^ 0x800000) - 0x800000) / SKIM_HD_HUB_FULLSCALE;
+      if (!two) {
+        buf[i] = v;
+      } else if (i % 4 < 2) {                    /* I_A Q_A I_B Q_B */
+        buf[i / 4 * 2 + i % 4] = v;
+      } else {
+        buf_b[i / 4 * 2 + i % 4 - 2] = v;
+      }
     }
     if (band >= h->nb) { continue; }
     g_mutex_lock(&h->lock);
@@ -348,7 +377,11 @@ static void read_frames(Hub *h, SkimHubLink *l) {
       h->tx[band] = tx;
       if (h->base.tx_cb) { h->base.tx_cb(band, tx, h->base.iq_user); }
     }
-    h->base.iq_cb(band, buf, n, rate, c.d, h->base.iq_user);
+    if (two && h->base.iq2_cb) {
+      h->base.iq2_cb(band, buf, buf_b, n, rate, c.d, h->base.iq_user);
+    } else {
+      h->base.iq_cb(band, buf, n, rate, c.d, h->base.iq_user);
+    }
   }
   for (guint b = 0; b < SKIM_HD_MAX_BANDS; b++) {   /* the link broke mid-over: */
     if (h->tx[b]) {                                  /* no hold left behind     */
@@ -358,6 +391,7 @@ static void read_frames(Hub *h, SkimHubLink *l) {
   }
   g_free(raw);
   g_free(buf);
+  g_free(buf_b);
 }
 
 static gpointer hub_thread(gpointer data) {
@@ -481,6 +515,14 @@ void skim_iq_source_hub_set_file_cb(SkimIqSource *s, SkimHubFileCb cb, gpointer 
     cb(f, (const guint8 *)f + nl + 1, n - nl - 1, user);
   }
   g_ptr_array_unref(wait);
+}
+
+void skim_iq_source_hub_set_ctl_cb(SkimIqSource *s, SkimHubCtlCb cb, gpointer user) {
+  Hub *h = (Hub *)s;
+  g_mutex_lock(&h->lock);
+  h->ctl_cb = cb;
+  h->ctl_user = user;
+  g_mutex_unlock(&h->lock);
 }
 
 gboolean skim_iq_source_hub_send(SkimIqSource *s, const char *line) {

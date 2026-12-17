@@ -1346,6 +1346,11 @@ endif
 # a reassignment the worker follows by itself.
 test('hub-mock', find_program('tests/hub-mock.sh'),
   args : [ionospotter], timeout : 240)
+# Hub phasing gate: a phased band (ip=ab, the mock's second antenna) passed
+# to a worker — both antennas in one frame, phased there channel by channel,
+# its spots at the hub with what phasing gave them (2026-12-17).
+test('hub-phase', find_program('tests/hub-phase.sh'),
+  args : [ionospotter], timeout : 240)
 
 # Hub join gate: a spotter without a free board becomes the helper of a hub
 # that offers bands (@auto) by itself, spots through it, and leaves it again

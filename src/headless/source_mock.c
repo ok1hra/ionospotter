@@ -8,7 +8,12 @@
  * band that decodes RTTY also gets "CQ CQ DE OK1RTY OK1RTY K" in 45.45 Bd
  * FSK, 170 Hz shift, MOCK_RTTY_OFFSET_HZ from its centre (mark high).
  * Blocks leave at the wall-clock pace of the configured rate, so the feed's
- * settle timers (monotonic clock) see the same time as on air.
+ * settle timers (monotonic clock) see the same time as on air. A phased
+ * band (ip=ab, in=12) gets a second antenna: the same stations MOCK_B_GAIN
+ * weaker and MOCK_B_DEG ahead, its own noise (a generator of its own: the
+ * first antenna's samples stay as they were) — to iq2_cb, as a Red Pitaya's
+ * two inputs (2026-12-17: the hub hands such a band's both antennas to a
+ * worker, the gate hub-phase follows it there).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -31,6 +36,8 @@
 #define MOCK_RTTY_OFFSET_HZ (-10000.0)
 #define MOCK_BAUD      45.45
 #define MOCK_SHIFT_HZ  170.0
+#define MOCK_B_GAIN    0.7f             /* a phased band's B: the stations   */
+#define MOCK_B_DEG     70.0             /* that much weaker, that far ahead  */
 
 typedef struct {
   SkimIqSource  base;
@@ -170,8 +177,11 @@ static gpointer run(gpointer data) {
   Mock *m = data;
   const SkimHdConfig *c = m->base.cfg;
   const double rate = c->rate;
-  GRand *rng = g_rand_new_with_seed(1);
-  float *iq = g_new(float, 2 * MOCK_BLOCK);
+  GRand *rng = g_rand_new_with_seed(1), *rng_b = g_rand_new_with_seed(2);
+  float *iq = g_new(float, 2 * MOCK_BLOCK), *sig = g_new(float, 2 * MOCK_BLOCK),
+        *iq_b = g_new(float, 2 * MOCK_BLOCK);
+  const float gbr = MOCK_B_GAIN * (float)cos(MOCK_B_DEG * G_PI / 180.0),
+              gbi = MOCK_B_GAIN * (float)sin(MOCK_B_DEG * G_PI / 180.0);
   double phase[SKIM_HD_MAX_BANDS] = { 0 };
   const double dphi = 2.0 * G_PI * MOCK_OFFSET_HZ / rate;
   guint pos = 0, fpos = 0;
@@ -179,11 +189,14 @@ static gpointer run(gpointer data) {
   guint64 sent = 0;
   while (!g_atomic_int_get(&m->stop)) {
     for (guint b = 0; b < c->nb; b++) {
+      const gboolean two = c->band[b].phased && m->base.iq2_cb;
       guint p = pos;
       for (guint i = 0; i < MOCK_BLOCK; i++) {
         const float a = MOCK_AMP * m->env[p];
-        iq[2 * i] = a * (float)cos(phase[b]) + (float)(MOCK_NOISE * gauss(rng));
-        iq[2 * i + 1] = a * (float)sin(phase[b]) + (float)(MOCK_NOISE * gauss(rng));
+        sig[2 * i] = a * (float)cos(phase[b]);
+        sig[2 * i + 1] = a * (float)sin(phase[b]);
+        iq[2 * i] = sig[2 * i] + (float)(MOCK_NOISE * gauss(rng));
+        iq[2 * i + 1] = sig[2 * i + 1] + (float)(MOCK_NOISE * gauss(rng));
         phase[b] = fmod(phase[b] + dphi, 2.0 * G_PI);
         if (++p == m->env_n) { p = 0; }
       }
@@ -192,10 +205,21 @@ static gpointer run(gpointer data) {
         for (guint i = 0; i < MOCK_BLOCK; i++) {
           iq[2 * i] += m->fsk[2 * q];
           iq[2 * i + 1] += m->fsk[2 * q + 1];
+          sig[2 * i] += m->fsk[2 * q];
+          sig[2 * i + 1] += m->fsk[2 * q + 1];
           if (++q == m->fsk_n) { q = 0; }
         }
       }
-      m->base.iq_cb(b, iq, MOCK_BLOCK, rate, c->band[b].centre_hz, m->base.iq_user);
+      if (two) {                                 /* the second antenna */
+        for (guint i = 0; i < MOCK_BLOCK; i++) {
+          const float re = sig[2 * i], im = sig[2 * i + 1];
+          iq_b[2 * i] = gbr * re - gbi * im + (float)(MOCK_NOISE * gauss(rng_b));
+          iq_b[2 * i + 1] = gbr * im + gbi * re + (float)(MOCK_NOISE * gauss(rng_b));
+        }
+        m->base.iq2_cb(b, iq, iq_b, MOCK_BLOCK, rate, c->band[b].centre_hz, m->base.iq_user);
+      } else {
+        m->base.iq_cb(b, iq, MOCK_BLOCK, rate, c->band[b].centre_hz, m->base.iq_user);
+      }
     }
     pos = (guint)(((guint64)pos + MOCK_BLOCK) % m->env_n);
     fpos = (guint)(((guint64)fpos + MOCK_BLOCK) % m->fsk_n);
@@ -206,7 +230,10 @@ static gpointer run(gpointer data) {
     if (wait > 0) { g_usleep((gulong)wait); }
   }
   g_free(iq);
+  g_free(sig);
+  g_free(iq_b);
   g_rand_free(rng);
+  g_rand_free(rng_b);
   return NULL;
 }
 

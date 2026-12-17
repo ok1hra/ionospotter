@@ -17,7 +17,7 @@
  * discovery answer's "offer"): skim_hd_hub_offer_free.
  *
  * Protocol (TCP, SKIM_HD_HUB_PORT): the worker says
- *   "SKIMHUB 1 HELLO name=<name> version=<v>[ files=1][ auto=1 want=<n> prefer=<b,b>]\n"
+ *   "SKIMHUB 1 HELLO name=<name> version=<v>[ files=1][ ab=1][ ctl=1][ auto=1 want=<n> prefer=<b,b>]\n"
  * and the hub answers
  *   "SKIMHUB 1 CONFIG <bytes>\n" + an ini fragment (the bands assigned to
  *       that name, the rate, [decode], the feed policy —
@@ -29,11 +29,22 @@
  * the index in the fragment's [bands], u8 flags — bit 0 SKIM_HD_HUB_F_TX:
  * the hub's station was transmitting as the block came in (its PTT, POST
  * /api/ptt; the worker holds its CW and RTTY decoding as the hub does —
- * S53ZO's PR #1, 2026-12-15; an older worker ignores it) —, u16 0, u32 frames, u32
+ * S53ZO's PR #1, 2026-12-15; an older worker ignores it), bit 1
+ * SKIM_HD_HUB_F_AB: both antennas of a phased band —, u16 0, u32 frames, u32
  * rate, u64 seq — the band's frame count before this block, dropped ones
  * included, f64 centre Hz), then frames × (I, Q) as 24-bit little-endian
  * integers: the Red Pitaya's own samples, lossless (a float block that came
- * off the wire is n / 2^23 exactly).
+ * off the wire is n / 2^23 exactly). With SKIM_HD_HUB_F_AB a frame is
+ * (I_A, Q_A, I_B, Q_B), 12 bytes: a phased band (ip=ab, in=12) is phased on
+ * the worker, channel by channel, as it would be here (Dan, 2026-12-17: the
+ * hub sent the worker antenna A alone, the band's phasing was lost — and no
+ * one combined signal can be sent instead: the combiner weighs every
+ * channel on its own, inside the pipeline, by the station it holds). Only
+ * to a worker whose HELLO says ab=1 (an older one would read 6 bytes a
+ * frame): its fragment has the band phased (" ip=ab"), the blocks A and B
+ * as the hub's source paired them; a block whose B is missing goes as A
+ * alone (no flag) and the worker's combiner decodes A, as the hub's would.
+ * An older worker gets the band unphased and A alone, as before (logged).
  * A file frame (the cluster, 2026-12-16 — only to a worker whose HELLO said
  * files=1: an older one would take it for a broken link): the same 32-byte
  * header with the magic "SKFL" and the u32 at 8 the payload's bytes (≤
@@ -41,6 +52,13 @@
  * its bytes — the hub's MASTER.SCP, good calls, patt3ch.lst and its own
  * dictionary's days, so the worker decodes with the same files
  * (headless_main.c cluster_files).
+ * A control frame (2026-12-17 — only to a worker whose HELLO said ctl=1):
+ * the magic "SKCT", the u32 at 8 the payload's bytes (≤ SKIM_HD_HUB_CTL_MAX),
+ * the rest 0; the payload one line of text, no newline — what the hub's page
+ * asks of a band the worker decodes: "PHW <band> <Hz>" (its phasing watched
+ * in the hub's waterfall, the panel tuned there — the worker answers with
+ * PHC and PHJ lines while it comes), "PHP <form>" (the phasing panel's POST
+ * /api/phase, urlencoded, applied there).
  * The worker sends lines: "SPOTX {…}" (a spot whole: its kind — cq, nocq —,
  * its message, the extractor's context; an older worker's "SPOT <call>
  * <mode> <Hz> <snr dB> <speed>" is read too),
@@ -68,28 +86,34 @@ G_BEGIN_DECLS
 #define SKIM_HD_HUB_HDR      32
 #define SKIM_HD_HUB_FULLSCALE 8388608.0f      /* 2^23: int24 ↔ float          */
 #define SKIM_HD_HUB_F_TX     0x01u            /* flags: the station transmits */
+#define SKIM_HD_HUB_F_AB     0x02u            /* flags: A and B, 12 bytes a frame */
 #define SKIM_HD_HUB_FRAG_MAX (16u << 20)      /* a CONFIG's bytes at most (the good calls) */
 #define SKIM_HD_HUB_FILE_MAGIC 0x4C464B53u    /* "SKFL" little endian: a file */
 #define SKIM_HD_HUB_FILE_MAX (32u << 20)      /* a file frame's bytes at most */
+#define SKIM_HD_HUB_CTL_MAGIC 0x54434B53u     /* "SKCT" little endian: a control line */
+#define SKIM_HD_HUB_CTL_MAX  4096u            /* its bytes at most              */
 
 typedef struct _SkimHdHub SkimHdHub;
 
 /* The fragment for worker (newly allocated), NULL = nothing assigned: the
  * hub bands in mask (bit = band index; those named for it and the offered
- * ones it got), in hub order. */
-typedef char *(*SkimHdHubAssign)(const char *worker, guint32 mask, gpointer user);
+ * ones it got), in hub order. ab: the worker takes both antennas of a
+ * phased band (HELLO ab=1) — else its fragment has every band unphased. */
+typedef char *(*SkimHdHubAssign)(const char *worker, guint32 mask, gboolean ab, gpointer user);
 /* A worker's spot (its link's thread). */
 typedef void (*SkimHdHubSpot)(const char *worker, const char *call, const char *mode,
                               double freq_hz, double snr_db, double speed, gpointer user);
 
 /* A hub band: its name (a helper's prefer= names it), who decodes it — a
- * worker's name, SKIM_HD_HUB_AUTO (offered to any helper) or "" (here) —
- * and its IQ rate (a worker's bands share one). */
+ * worker's name, SKIM_HD_HUB_AUTO (offered to any helper) or "" (here) —,
+ * its IQ rate (a worker's bands share one) and whether it is phased (two
+ * antennas: twice the bytes to a worker that takes both). */
 #define SKIM_HD_HUB_AUTO "auto"
 typedef struct {
   const char *name;
   const char *worker;
   guint       rate;
+  gboolean    phased;
 } SkimHdHubBand;
 
 /* Listen on port (0 = an ephemeral one, for the gate); nb bands. */
@@ -100,13 +124,15 @@ void       skim_hd_hub_free(SkimHdHub *h);
 guint16    skim_hd_hub_port(const SkimHdHub *h);
 
 /* One IQ block of hub band `band` (the source's thread): to the worker that
- * decodes it, if one is connected. tx: the station transmits as it came in
- * (its PTT, POST /api/ptt) — the frame's SKIM_HD_HUB_F_TX. */
-void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, guint nframes, double rate,
-                      double centre_hz, gboolean tx);
+ * decodes it, if one is connected. iq_b: a phased band's antenna B (NULL =
+ * none, or missing now) — with iq to a worker that takes both
+ * (SKIM_HD_HUB_F_AB), else iq alone. tx: the station transmits as it came
+ * in (its PTT, POST /api/ptt) — the frame's SKIM_HD_HUB_F_TX. */
+void skim_hd_hub_push(SkimHdHub *h, guint band, const float *iq, const float *iq_b, guint nframes,
+                      double rate, double centre_hz, gboolean tx);
 
-/* {"port":N,"workers":[{"name","addr","auto","assigned","bands":[…],"mbps",
- *   "dropped","spots","status":<its status.json>|null}, …],
+/* {"port":N,"workers":[{"name","addr","auto","assigned","bands":[…],"ab",
+ *   "mbps","dropped","spots","status":<its status.json>|null}, …],
  *   "offer":[{"band":i,"worker":"name"|""}, …]} — call it once a second. */
 char *skim_hd_hub_json(SkimHdHub *h);
 
@@ -129,6 +155,11 @@ void skim_hd_hub_set_joined_cb(SkimHdHub *h, SkimHdHubJoined cb, gpointer user);
  * large. */
 gboolean skim_hd_hub_send_file(SkimHdHub *h, const char *worker, const char *name, const void *data,
                                gsize len);
+
+/* A control line to the worker that decodes hub band `band` (hub.h's "SKCT"),
+ * before its next IQ frame, never dropped (any thread). FALSE: nobody holds
+ * the band, its worker takes no control frames (an older one), or too long. */
+gboolean skim_hd_hub_send_ctl(SkimHdHub *h, guint band, const char *line);
 
 /* Workers connected with nothing assigned (newly allocated names). */
 char **skim_hd_hub_idle_workers(SkimHdHub *h);
