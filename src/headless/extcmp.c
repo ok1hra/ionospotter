@@ -71,6 +71,15 @@ typedef struct {
   guint  v[7];                    /* eps conf held bust unconf found basis */
 } Row;
 
+/* the extractors a mode was set to run, from t on (extcmp-roles.tsv): the
+ * first line of a mode says only "since then at least" */
+typedef struct {
+  gint64   t;
+  guint8   mode;
+  gboolean first;
+  char     fam[3][16];            /* in use, shadow 1, shadow 2 ("" = none) */
+} RoleEnt;
+
 struct _SkimHdExtcmp {
   GMutex     lock;
   char      *path, *call, *host;
@@ -91,6 +100,9 @@ struct _SkimHdExtcmp {
   char      *state_path;          /* extcmp-state.tsv: a restart goes on    */
   gint64     saved_at;
   gint64     resume_since, resume_until;   /* the link before the restart    */
+  GArray    *rlog;                /* RoleEnt, in time order                 */
+  char      *rlog_path;           /* extcmp-roles.tsv                       */
+  gboolean   roles_dirty;         /* set_roles since the last tick          */
 };
 
 static guint8 xname_ix(SkimHdExtcmp *x, const char *name);
@@ -261,6 +273,184 @@ static void rows_load(SkimHdExtcmp *x, gint64 now) {
   if (dropped) { rows_write_all(x); }
 }
 
+/* ---- which extractors ran together ---------------------------------------------------- */
+
+/* An extractor's family: its tag without the version of what it spots
+ * (callev.c's preset tags: strict-0.1 → strict, v2.1 → v2, learned-0.1o →
+ * learned; gated, balanced as they are) — extractors.js's fam(). A new
+ * version is the same extractor; another one in a role is new settings. */
+static void xfam(const char *tag, char *out, gsize n) {
+  g_strlcpy(out, tag ? tag : "", n);
+  gsize e = strlen(out);
+  if (e && (out[e - 1] == 'k' || out[e - 1] == 'o')) { e--; }
+  gsize d = e;
+  while (d && g_ascii_isdigit(out[d - 1])) { d--; }
+  if (d == e || !d || out[d - 1] != '.') { return; }                /* no ".N" at the end */
+  gsize cut = d - 1, q = cut;
+  while (q && g_ascii_isdigit(out[q - 1])) { q--; }
+  if (q < cut && q && out[q - 1] == '-') { cut = q - 1; }           /* "-0.1" */
+  out[cut] = '\0';
+}
+
+/* two sets of extractors the same, whatever their roles (a role swapped
+ * runs the same extractors on the same air) */
+static gboolean same_set(const char a[3][16], const char b[3][16]) {
+  for (int pass = 0; pass < 2; pass++) {
+    const char (*p)[16] = pass ? b : a, (*o)[16] = pass ? a : b;
+    for (int i = 0; i < 3; i++) {
+      if (!p[i][0]) { continue; }
+      gboolean in = FALSE;
+      for (int j = 0; j < 3 && !in; j++) { in = strcmp(p[i], o[j]) == 0; }
+      if (!in) { return FALSE; }
+    }
+  }
+  return TRUE;
+}
+
+static void rlog_load(SkimHdExtcmp *x) {
+  char *text = NULL;
+  if (!x->rlog_path || !g_file_get_contents(x->rlog_path, &text, NULL, NULL)) { return; }
+  gboolean seen[NMODES] = { FALSE };
+  char **lines = g_strsplit(text, "\n", -1);
+  for (char **l = lines; *l; l++) {
+    if (!**l || **l == '#') { continue; }
+    char **f = g_strsplit(*l, "\t", -1);
+    const int m = g_strv_length(f) == 5 ? mode_ix(f[1]) : -1;
+    if (m >= 0) {
+      RoleEnt e = { .t = g_ascii_strtoll(f[0], NULL, 10), .mode = (guint8)m, .first = !seen[m] };
+      for (int k = 0; k < 3; k++) {
+        if (strcmp(f[2 + k], "-") != 0) { xfam(f[2 + k], e.fam[k], sizeof e.fam[k]); }
+      }
+      seen[m] = TRUE;
+      g_array_append_val(x->rlog, e);
+    }
+    g_strfreev(f);
+  }
+  g_strfreev(lines);
+  g_free(text);
+}
+
+/* the roles set since the last tick: a line where a mode's set changed (or
+ * its first) — at a tick, so the bands' pipelines starting one by one write
+ * one line, the set they settled on */
+static void rlog_note(SkimHdExtcmp *x, gint64 now) {
+  x->roles_dirty = FALSE;
+  for (int m = 0; m < NMODES; m++) {
+    if (!x->roles[m][0]) { continue; }
+    RoleEnt e = { .t = now, .mode = (guint8)m };
+    for (int k = 0; k < 3; k++) {
+      if (x->roles[m][k]) { xfam(x->roles[m][k], e.fam[k], sizeof e.fam[k]); }
+    }
+    const RoleEnt *last = NULL;
+    for (guint i = 0; i < x->rlog->len; i++) {
+      if (g_array_index(x->rlog, RoleEnt, i).mode == m) { last = &g_array_index(x->rlog, RoleEnt, i); }
+    }
+    if (last && same_set(last->fam, (const char (*)[16])e.fam)) { continue; }
+    e.first = last == NULL;
+    g_array_append_val(x->rlog, e);
+    if (!x->rlog_path) { continue; }
+    FILE *f = fopen(x->rlog_path, "a");
+    if (!f) { continue; }
+    if (ftell(f) == 0) {
+      fputs("# extcmp roles v1: t mode in-use shadow1 shadow2 — a line where a mode's extractors changed; "
+            "its first line: since then at least\n", f);
+    }
+    fprintf(f, "%" G_GINT64_FORMAT "\t%s\t%s\t%s\t%s\n", now, MODE[m], x->roles[m][0],
+            x->roles[m][1] ? x->roles[m][1] : "-", x->roles[m][2] ? x->roles[m][2] : "-");
+    fclose(f);
+  }
+}
+
+typedef struct {
+  gint64 hour;
+  gint8  role;
+  char   fam[16];
+} RoleSeen;
+
+static gint seen_newest(gconstpointer a, gconstpointer b) {
+  const gint64 p = ((const RoleSeen *)a)->hour, q = ((const RoleSeen *)b)->hour;
+  return p < q ? 1 : p > q ? -1 : 0;
+}
+
+#define SAME_ADDED_H 3            /* a role missing from 3 hours with rows: not running */
+
+/* The extractors a mode ran at T (the range's end) and the hour from which
+ * they ran together, so a total counts them on the same air (2026-12-17,
+ * Dan: "jen rovnocenné podmínky, od poslední změny nastavení extraktorů a
+ * jejich shadow"): the roles log's last line at or before T — a change: the
+ * next whole hour after it (the hour it fell in ran both sets; why "set",
+ * *set_at its time) —, else its first line or, before the log, the hourly
+ * rows (why "log" / "rows"), back from T while each role's rows are of the
+ * same extractor: one of another ends it, so does a role first seen after
+ * SAME_ADDED_H hours with rows but none of it (a shadow added — its first
+ * hour not whole). Returns the first hour; fams the set ("" = none). */
+static gint64 same_since(SkimHdExtcmp *x, int m, gint64 T, char fams[3][16], const char **why,
+                         gint64 *set_at) {
+  const RoleEnt *E = NULL;
+  for (guint i = 0; i < x->rlog->len; i++) {
+    const RoleEnt *e = &g_array_index(x->rlog, RoleEnt, i);
+    if (e->mode == m && e->t <= T) { E = e; }
+  }
+  memset(fams, 0, 3 * 16);
+  *set_at = 0;
+  if (E) {
+    memcpy(fams, E->fam, sizeof E->fam);
+    if (!E->first) {
+      *why = "set";
+      *set_at = E->t;
+      return (E->t + 3599) / 3600 * 3600;
+    }
+  }
+  *why = E ? "log" : "rows";
+  GArray *rs = g_array_new(FALSE, FALSE, sizeof(RoleSeen));
+  for (guint i = 0; i < x->rows->len; i++) {
+    const Row *r = &g_array_index(x->rows, Row, i);
+    if (r->mode != m || r->hour > T || r->role < 0 || r->role > 2) { continue; }
+    RoleSeen s = { .hour = r->hour, .role = r->role };
+    xfam(r->x, s.fam, sizeof s.fam);
+    g_array_append_val(rs, s);
+  }
+  g_array_sort(rs, seen_newest);
+  if (!E) {                                      /* the set at T: each role's newest of 6 hours */
+    gint64 hr = -1;
+    int nh = 0;
+    for (guint i = 0; i < rs->len; i++) {
+      const RoleSeen *s = &g_array_index(rs, RoleSeen, i);
+      if (s->hour != hr && ++nh > 6) { break; }
+      hr = s->hour;
+      if (!fams[s->role][0]) { g_strlcpy(fams[s->role], s->fam, 16); }
+    }
+  }
+  gint64 from = E ? (E->t + 3599) / 3600 * 3600 : T - T % 3600 + 3600;
+  gint64 seen[3] = { 0 };
+  int miss[3] = { 0 };
+  guint i = 0;
+  while (i < rs->len) {
+    const gint64 hr = g_array_index(rs, RoleSeen, i).hour;
+    gboolean has[3] = { FALSE }, bad = FALSE, added = FALSE;
+    for (; i < rs->len && g_array_index(rs, RoleSeen, i).hour == hr; i++) {
+      const RoleSeen *s = &g_array_index(rs, RoleSeen, i);
+      has[s->role] = TRUE;
+      if (!fams[s->role][0] || strcmp(fams[s->role], s->fam) != 0) { bad = TRUE; }
+    }
+    if (bad) { break; }
+    for (int k = 0; k < 3; k++) {
+      if (!fams[k][0]) { continue; }
+      if (has[k]) {
+        seen[k] = hr;
+        miss[k] = 0;
+      } else if (seen[k] && ++miss[k] >= SAME_ADDED_H) {
+        added = TRUE;
+        from = seen[k] + 3600;
+      }
+    }
+    if (added) { break; }
+    from = MIN(from, hr);
+  }
+  g_array_free(rs, TRUE);
+  return from;
+}
+
 /* ---- the state across a restart ------------------------------------------------------ */
 
 /* What only memory held — the spots waiting for their judgment, the episodes
@@ -414,6 +604,7 @@ SkimHdExtcmp *skim_hd_extcmp_new(const char *dir, const char *call, const char *
   x->cur = g_hash_table_new(g_str_hash, g_str_equal);
   x->xnames = g_ptr_array_new_with_free_func(g_free);
   x->rows = g_array_new(FALSE, FALSE, sizeof(Row));
+  x->rlog = g_array_new(FALSE, FALSE, sizeof(RoleEnt));
   g_queue_init(&x->pend);
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   x->closed_to = now - now % 3600;             /* an hour begun before the start is not whole */
@@ -421,6 +612,8 @@ SkimHdExtcmp *skim_hd_extcmp_new(const char *dir, const char *call, const char *
     g_mkdir_with_parents(dir, 0755);
     x->path = g_build_filename(dir, "extcmp.tsv", NULL);
     rows_load(x, now);
+    x->rlog_path = g_build_filename(dir, "extcmp-roles.tsv", NULL);
+    rlog_load(x);
   }
   if (!rbn || !*rbn) { rbn = g_getenv("SKIM_EXTCMP_RBN"); }
   if (call && *call) {
@@ -478,6 +671,8 @@ void skim_hd_extcmp_free(SkimHdExtcmp *x) {
   g_ptr_array_unref(x->eps);
   g_ptr_array_unref(x->xnames);
   g_array_unref(x->rows);
+  g_array_unref(x->rlog);
+  g_free(x->rlog_path);
   for (int m = 0; m < NMODES; m++) {
     for (int k = 0; k < 3; k++) { g_free(x->roles[m][k]); }
   }
@@ -497,6 +692,7 @@ void skim_hd_extcmp_set_roles(SkimHdExtcmp *x, const char *mode, const char *con
     g_free(x->roles[m][k]);
     x->roles[m][k] = names[k] && *names[k] ? g_strdup(names[k]) : NULL;
   }
+  x->roles_dirty = TRUE;                         /* the log at the next tick */
   g_mutex_unlock(&x->lock);
 }
 
@@ -679,6 +875,7 @@ void skim_hd_extcmp_tick(SkimHdExtcmp *x, gint64 now) {
   GString *out = g_string_new(NULL);
   gboolean prune = FALSE;
   g_mutex_lock(&x->lock);
+  if (x->roles_dirty) { rlog_note(x, now); }
   /* the spots due: judged, or let go where the RBN link did not hold */
   Pend *p;
   while ((p = g_queue_peek_head(&x->pend)) && p->t + JUDGE_S <= now) {
@@ -781,6 +978,123 @@ char *skim_hd_extcmp_status_json(SkimHdExtcmp *x) {
 
 static void json_vec(GString *s, const guint *v) {
   g_string_append_printf(s, "[%u,%u,%u,%u,%u,%u,%u]", v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+}
+
+typedef struct {
+  guint basis;
+  guint v[3][6];                  /* each of the set: eps conf held bust unconf found */
+} SameBh;
+
+/* "same": the totals of equal conditions — the extractors that ran together
+ * at the range's end (same_since), from the hour they did on: each band-hour
+ * once, every one of them its stations (basis) whether it had a row there or
+ * not (it spotted nothing: found 0 of them, not a band-hour missing from its
+ * recall); found ≤ basis where two versions of one shared an hour (the
+ * upgrade's). basis[] by the range's hours (null before it), so the page's
+ * hourly lines take the same; tot and bands by family. */
+static void json_same(SkimHdExtcmp *x, GString *s, int m, gint64 wfrom, gint64 now, GArray *hrs) {
+  char fams[3][16];
+  const char *why = "rows";
+  gint64 set_at = 0;
+  const gint64 since = same_since(x, m, now, fams, &why, &set_at);
+  const gint64 cfrom = MAX(wfrom, since);
+  GHashTable *bh = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);   /* "hour\tband" */
+  for (guint i = 0; i < x->rows->len; i++) {
+    const Row *r = &g_array_index(x->rows, Row, i);
+    if (r->mode != m || r->hour < cfrom || r->hour > now) { continue; }
+    char *key = g_strdup_printf("%" G_GINT64_FORMAT "\t%s", r->hour, r->band);
+    SameBh *b = g_hash_table_lookup(bh, key);
+    if (!b) {
+      b = g_new0(SameBh, 1);
+      g_hash_table_insert(bh, key, b);
+    } else {
+      g_free(key);
+    }
+    b->basis = MAX(b->basis, r->v[6]);
+    char f[16];
+    xfam(r->x, f, sizeof f);
+    for (int k = 0; k < 3; k++) {
+      if (!fams[k][0] || strcmp(fams[k], f) != 0) { continue; }
+      for (int j = 0; j < 6; j++) { b->v[k][j] += r->v[j]; }
+    }
+  }
+  guint tot[3][7] = { { 0 } };
+  GHashTable *bands = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);   /* band → guint[3][7] */
+  GHashTable *hb = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);  /* hour → basis */
+  GHashTableIter it;
+  gpointer kp, vp;
+  g_hash_table_iter_init(&it, bh);
+  while (g_hash_table_iter_next(&it, &kp, &vp)) {
+    const SameBh *b = vp;
+    const char *band = strchr(kp, '\t') + 1;
+    gint64 hour = g_ascii_strtoll(kp, NULL, 10);
+    guint (*bv)[7] = g_hash_table_lookup(bands, band);
+    if (!bv) {
+      bv = (guint (*)[7])g_new0(guint, 3 * 7);
+      g_hash_table_insert(bands, g_strdup(band), bv);
+    }
+    guint *n = g_hash_table_lookup(hb, &hour);
+    if (!n) {
+      gint64 *hk = g_new(gint64, 1);
+      *hk = hour;
+      n = g_new0(guint, 1);
+      g_hash_table_insert(hb, hk, n);
+    }
+    *n += b->basis;
+    for (int k = 0; k < 3; k++) {
+      if (!fams[k][0]) { continue; }
+      const guint v[7] = { b->v[k][0], b->v[k][1], b->v[k][2], b->v[k][3], b->v[k][4],
+                           MIN(b->v[k][5], b->basis), b->basis };
+      for (int j = 0; j < 7; j++) {
+        tot[k][j] += v[j];
+        bv[k][j] += v[j];
+      }
+    }
+  }
+  g_string_append_printf(s, ",\"same\":{\"from\":%" G_GINT64_FORMAT ",\"why\":\"%s\",\"set_at\":%" G_GINT64_FORMAT
+                         ",\"roles\":[", since, why, set_at);
+  for (int k = 0; k < 3; k++) {
+    if (fams[k][0]) {
+      g_string_append_printf(s, "%s\"%s\"", k ? "," : "", fams[k]);
+    } else {
+      g_string_append_printf(s, "%snull", k ? "," : "");
+    }
+  }
+  g_string_append(s, "],\"basis\":[");
+  for (guint h = 0; h < hrs->len; h++) {
+    gint64 hour = g_array_index(hrs, gint64, h);
+    const guint *n = hour >= cfrom ? g_hash_table_lookup(hb, &hour) : NULL;
+    if (h) { g_string_append_c(s, ','); }
+    if (n) { g_string_append_printf(s, "%u", *n); } else { g_string_append(s, "null"); }
+  }
+  g_string_append(s, "],\"tot\":{");
+  gboolean first = TRUE;
+  for (int k = 0; k < 3; k++) {
+    if (!fams[k][0]) { continue; }
+    g_string_append_printf(s, "%s\"%s\":", first ? "" : ",", fams[k]);
+    json_vec(s, tot[k]);
+    first = FALSE;
+  }
+  g_string_append(s, "},\"bands\":{");
+  first = TRUE;
+  g_hash_table_iter_init(&it, bands);
+  while (g_hash_table_iter_next(&it, &kp, &vp)) {
+    guint (*bv)[7] = vp;
+    g_string_append_printf(s, "%s\"%s\":{", first ? "" : ",", (const char *)kp);
+    gboolean f1 = TRUE;
+    for (int k = 0; k < 3; k++) {
+      if (!fams[k][0]) { continue; }
+      g_string_append_printf(s, "%s\"%s\":", f1 ? "" : ",", fams[k]);
+      json_vec(s, bv[k]);
+      f1 = FALSE;
+    }
+    g_string_append(s, "}");
+    first = FALSE;
+  }
+  g_string_append(s, "}}");
+  g_hash_table_unref(hb);
+  g_hash_table_unref(bands);
+  g_hash_table_unref(bh);
 }
 
 char *skim_hd_extcmp_json(SkimHdExtcmp *x, const char *mode, guint hours, gint64 now) {
@@ -886,7 +1200,9 @@ char *skim_hd_extcmp_json(SkimHdExtcmp *x, const char *mode, guint hours, gint64
     }
     g_string_append(s, "}");
   }
-  g_string_append(s, "}}");
+  g_string_append(s, "}");
+  json_same(x, s, m, from, now, hrs);
+  g_string_append(s, "}");
   g_ptr_array_free(xs, TRUE);
   g_ptr_array_free(bands, TRUE);
   g_array_unref(hrs);

@@ -280,6 +280,12 @@ here; what was done and why is in git.
   an extractor's versions one line, its colour by name not role, a dashed
   mark where the version changed (`byFamily`, 2026-12-15, Dan); learned's
   line drawn last and stronger, never hidden (`LEAD`, 2026-12-16, Dan).
+  Totals and bands count equal conditions only (2026-12-17, Dan): /api/extcmp
+  `same` — the set that ran together at the range's end, from the next
+  whole hour after its last change (`<state>/extcmp-roles.tsv`, by family;
+  before the log, from the rows' roles), each band-hour's stations for every
+  one of them; the hours before veiled in the charts (EXTRACTOR-GATED.md
+  "Equal conditions").
   Credits (Chris White WX7V — the rule's author —, Fred Krause WF8Z — his
   additions; SparkGap) in About, README, the page and the sources; its name
   everywhere "Gated rule (WX7V/WF8Z)" (Fred's mail, 2026-12-13).

@@ -7,6 +7,11 @@
 // strict-0.1, v2 → v2.1) are one line, its colour its own whatever its role,
 // a dashed mark where its version changed (Dan, 2026-12-15: the same
 // extractors compared on, in another order; the server keeps the tags apart).
+// The tables count equal conditions only (2026-12-17, Dan: "jen rovnocenné
+// podmínky, tedy od poslední změny nastavení extraktorů a jejich shadow"):
+// /api/extcmp's "same" — the extractors that ran together at the range's end,
+// from the hour they did on, each band-hour's stations for every one of them;
+// the charts keep the range, the hours before that dimmed.
 // Plain SVG, no library (the page works offline).
 'use strict';
 
@@ -133,6 +138,26 @@
       });
     }
     o.marks = Object.keys(at).map(Number).sort((a, b) => a - b).map((t) => ({ t, names: at[t] }));
+    // equal conditions: the set's lines take each counted hour's stations
+    // (a band where one spotted nothing counts against it too)
+    const sm = d.same || { from: 0, roles: [], basis: [], tot: {}, bands: {} };
+    o.same = sm;
+    o.set = sm.roles.filter((f) => f);
+    for (const f of o.set) {
+      if (!o.series[f]) {
+        o.x.push(f);
+        o.series[f] = Array(nh).fill(null);
+        o.vh[f] = Array.from({ length: nh }, () => []);
+        o.vers[f] = { first: null, chg: [] };
+      }
+      sm.basis.forEach((n, i) => {
+        if (n == null) return;
+        const s = o.series[f];
+        if (!s[i]) { if (n) s[i] = [0, 0, 0, 0, 0, 0, n]; return; }
+        s[i][6] = n;
+        s[i][5] = Math.min(s[i][5], n);
+      });
+    }
     return o;
   }
   const fmtH = (t) => {
@@ -252,6 +277,12 @@
         t.textContent = `→ ${mk.names.join(' · ')}`;
       }
     }
+    // the hours the tables do not count (before the extractors set now ran
+    // together): dimmed under a veil, a line where counting starts — after
+    // the bucket that holds both kinds (a point of 3 h, 12 h, a day)
+    const sf = d.same.from;
+    const veilI = sf > b.t0 ? Math.min(n, Math.ceil((sf - b.t0) / (b.step * 3600))) : null;
+    const veilX = veilI != null ? m.l + (veilI * pw) / n : null;
     // learned drawn last and stronger: on top, never hidden under the others
     // (Dan, 2026-12-16)
     let any = false;
@@ -260,6 +291,7 @@
       let p = '', pen = false;
       vals[name].forEach((y, i) => {
         if (y == null) { pen = false; return; }
+        if (i === veilI) pen = false;            /* no line across the veil's edge */
         any = true;
         p += `${pen ? 'L' : 'M'}${px(i).toFixed(1)},${py(y).toFixed(1)}`;
         pen = true;
@@ -269,6 +301,20 @@
       });
       el('path', { d: p, fill: 'none', stroke: col[name], 'stroke-width': lead ? 3.5 : 2, 'stroke-linejoin': 'round',
                    'vector-effect': 'non-scaling-stroke' }, svg);
+    }
+    if (veilX != null) {
+      const x = veilX;
+      el('rect', { x: m.l, y: m.t, width: Math.max(0, x - m.l), height: ph, fill: css('--panel'), opacity: 0.72 }, svg);
+      if (x < m.l + pw) {
+        el('line', { x1: x, x2: x, y1: m.t, y2: m.t + ph, stroke: css('--hot'), 'stroke-width': 1.5,
+                     'vector-effect': 'non-scaling-stroke' }, svg);
+        if (key === 'recall') {
+          const right = x > m.l + pw * 0.7;
+          const t = el('text', { x: right ? x - 4 : x + 4, y: m.t + ph - 6, 'text-anchor': right ? 'end' : 'start',
+                                 'font-size': 11, fill: css('--hot') }, svg);
+          t.textContent = 'the totals count from here';
+        }
+      }
     }
     if (!any) {
       const t = el('text', { x: m.l + pw / 2, y: m.t + ph / 2, 'text-anchor': 'middle', 'font-size': 13,
@@ -311,28 +357,45 @@
   }
 
   // ---- the tables -------------------------------------------------------------------
+  // what the tables count: from when, why, who is left out
+  function sameNote(d) {
+    const sm = d.same, end = winEnd(d), start = end - st.h * 3600;
+    const fmtHM = (t) => {
+      const x = new Date(t * 1000);
+      return `${x.getUTCDate()}.${x.getUTCMonth() + 1}. ${x.toISOString().slice(11, 16)}Z`;
+    };
+    const out = d.x.filter((f) => !d.set.includes(f));
+    const left = out.length ? ` Not counted: ${out.map(esc).join(', ')} — it ran under other settings.` : '';
+    const each = 'each on the same air, every band-hour\'s confirmed stations counted for every one of them';
+    if (!d.set.length) return 'No extractors ran together in this range.';
+    if (sm.from <= start) return `The whole range: the same extractors all along — ${each}.${left}`;
+    const why = sm.why === 'set' ? `the extractors were set on ${fmtHM(sm.set_at)}; the hour that fell in ran both sets`
+      : 'the same extractors since then';
+    const none = sm.from >= end || !d.set.some((f) => (sm.tot[f] || [0])[0] || (sm.tot[f] || [0])[6])
+      ? ' Nothing judged since yet: an hour shows about 1 h 50 min after its end.' : '';
+    return `Counted from ${fmtH(sm.from)} (${why}) — ${each}.${none}${left}`;
+  }
   function totals(d, col) {
     const tot = {};
-    for (const name of d.x) {
-      tot[name] = (d.series[name] || []).reduce((a, r) => (r ? add(a, r) : a), [0, 0, 0, 0, 0, 0, 0]);
-    }
+    for (const name of d.set) tot[name] = d.same.tot[name] || [0, 0, 0, 0, 0, 0, 0];
+    $('xc-same').textContent = sameNote(d);
     const cols = [
       ['Recall ↑', (v) => M.recall(v), 'hi'], ['Held ↓', (v) => M.held(v), 'lo'],
       ['Bust ↓', (v) => M.bust(v), 'lo'], ['Unconfirmed', (v) => M.unconf(v), ''],
     ];
     const best = cols.map(([, f, w]) => {
       if (!w) return null;
-      const xs = d.x.map((n) => f(tot[n])).filter((y) => y != null);
+      const xs = d.set.map((n) => f(tot[n])).filter((y) => y != null);
       return xs.length > 1 ? (w === 'hi' ? Math.max(...xs) : Math.min(...xs)) : null;
     });
     let h = '<tr><th>Extractor</th><th>Role</th>' + cols.map((c) => `<th>${c[0]}</th>`).join('')
       + '<th>Stations found</th><th>Episodes</th></tr>';
-    for (const name of d.x) {
-      const v = tot[name], r = d.roles.indexOf(name);
+    for (const name of d.set) {
+      const v = tot[name], r = d.same.roles.indexOf(name);
       const vt = verText(d, name, true);
       h += `<tr><td><span class="dot" style="background:${col[name]}"></span>${esc(name)}`
         + (vt ? ` <span class="note">${esc(vt)}</span>` : '') + '</td>'
-        + `<td>${r >= 0 ? ROLE[r] : 'earlier'}</td>`
+        + `<td>${ROLE[r]}</td>`
         + cols.map(([, f], k) => {
           const y = f(v);
           return `<td class="${best[k] != null && y === best[k] ? 'best' : ''}">${fmtP(y)}</td>`;
@@ -344,35 +407,36 @@
 
   const BAND_ORDER = ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m'];
   function byBand(d, col) {
-    const bands = Object.keys(d.bands).sort((a, b) => {
+    const sb = d.same.bands;
+    const bands = Object.keys(sb).sort((a, b) => {
       const ia = BAND_ORDER.indexOf(a.replace(/-.*/, '')), ib = BAND_ORDER.indexOf(b.replace(/-.*/, ''));
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
     });
-    let h = '<tr><th>Band</th>' + d.x.map((n) => `<th colspan="3"><span class="dot" style="background:${col[n]}"></span>${esc(n)}</th>`).join('')
-      + '</tr><tr><th></th>' + d.x.map(() => '<th>recall</th><th>held</th><th>bust</th>').join('') + '</tr>';
+    let h = '<tr><th>Band</th>' + d.set.map((n) => `<th colspan="3"><span class="dot" style="background:${col[n]}"></span>${esc(n)}</th>`).join('')
+      + '</tr><tr><th></th>' + d.set.map(() => '<th>recall</th><th>held</th><th>bust</th>').join('') + '</tr>';
     for (const b of bands) {
-      const row = d.bands[b];
+      const row = sb[b];
       const bestOf = (f, hi) => {
-        const ys = d.x.map((n) => (row[n] ? f(row[n]) : null)).filter((y) => y != null);
+        const ys = d.set.map((n) => (row[n] ? f(row[n]) : null)).filter((y) => y != null);
         return ys.length > 1 ? (hi ? Math.max(...ys) : Math.min(...ys)) : null;
       };
       const bR = bestOf(M.recall, true), bH = bestOf(M.held, false), bB = bestOf(M.bust, false);
-      h += `<tr><td>${esc(b)}</td>` + d.x.map((n) => {
+      h += `<tr><td>${esc(b)}</td>` + d.set.map((n) => {
         const v = row[n];
         if (!v) return '<td>–</td><td>–</td><td>–</td>';
         const cell = (y, best) => `<td class="${best != null && y === best ? 'best' : ''}">${fmtP(y)}</td>`;
         return cell(M.recall(v), bR) + cell(M.held(v), bH) + cell(M.bust(v), bB);
       }).join('') + '</tr>';
     }
-    $('xc-band').innerHTML = bands.length ? h : '<tr><td class="empty">nothing judged in this range yet</td></tr>';
+    $('xc-band').innerHTML = bands.length ? h : '<tr><td class="empty">nothing judged under these settings in this range yet</td></tr>';
   }
 
   function who(d, col) {
     $('xc-who').innerHTML = d.x.map((n) => {
-      const r = d.roles.indexOf(n), vt = verText(d, n, false);
+      const r = d.same.roles.indexOf(n), vt = verText(d, n, false);
       return `<div><span class="dot" style="background:${col[n]}"></span><b>${esc(n)}</b> `
         + (vt ? `<span class="note">${esc(vt)}</span> ` : '')
-        + `<span class="r">${r >= 0 ? ROLE[r] : 'earlier in this range'}</span><div class="d">${esc(ABOUT[n] || '')}</div></div>`;
+        + `<span class="r">${r >= 0 ? ROLE[r] : 'earlier in this range — not in the totals'}</span><div class="d">${esc(ABOUT[n] || '')}</div></div>`;
     }).join('') || '<div class="d">No extractor judged in this range yet.</div>';
   }
 
