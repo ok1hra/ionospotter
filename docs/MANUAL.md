@@ -21,8 +21,8 @@ The page shows itself differently to three kinds of visitors.
 
 | Visitor | Who it is | What they get |
 | --- | --- | --- |
-| At home | An address from `free_from` (by default the private networks: your LAN) | Status, Statistics and the Waterfall in full, machine readings included (CPU, lost IQ) |
-| From outside | Any other address | The page, but status, spots and the waterfall only after signing in with a callsign; no machine readings (but the CPU chart and the Losses in Statistics); may have to wait for a free seat |
+| At home | An address from `free_from` (by default the private networks: your LAN) | Status, Statistics and the Waterfall in full, every machine reading included |
+| From outside | Any other address | The page, but status, spots and the waterfall only after signing in with a callsign; of the machine readings only the CPU load and lost IQ; may have to wait for a free seat |
 | Manager | An address from `settings_from`, signed in with the manager's password | Everything above plus **Settings** and **Log** |
 
 ### Signing in as a visitor
@@ -53,7 +53,7 @@ The bar along the top is the same on every tab: who this station is, whether the
 | OPs N | The operators and visitors online: the windows of this page open now, yours too |
 | vX.Y.Z | The version of IonoSpotter running; the tip gives the whole build |
 
-The machine readings (CPU) are shown only at home and to the manager — except the CPU chart and the Losses table in Statistics, which visitors from outside see too. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details.
+The CPU load is shown to everyone, visitors from outside included; the other machine readings (packets/s under Details) only at home and to the manager. The IQ lost is in Statistics (Losses) and under Details, the CW decoder under Details.
 
 ### The menu
 
@@ -578,7 +578,7 @@ The setup guide asks it as its own step (above). Or Settings → Spots out → *
 
 Your spotter connects out to the server — no port is opened at home and no public address is needed, it works behind any router or firewall that lets the web through. The line under the tile shows the connection: *connected to …*, how many spots were sent and taken, what waits, and this installation's key. The first connection binds your call to that key; another installation cannot send under your call. After a reinstall (a new key) ask the server's manager to release the binding. Only released versions take part — a development build is refused.
 
-**share this waterfall through the server** lets the server's visitors watch and hear your waterfall: the server passes them your page as a visitor from outside sees it (no Settings, no Log, no machine readings), they need no sign-in here, and your address is never shown to them. How many may watch at once is Visitors → Access — the server's visitors take the same seats as your page's, and the server itself refuses one over that number; **Upload cap** (advanced) is the kbit/s it may send. **Measure the connection** (Visitors → Access, or the guide's server step) fills both from your upload.
+**share this waterfall through the server** lets the server's visitors watch and hear your waterfall: the server passes them your page as a visitor from outside sees it (no Settings, no Log, of the machine readings only the CPU load and lost IQ), they need no sign-in here, and your address is never shown to them. How many may watch at once is Visitors → Access — the server's visitors take the same seats as your page's, and the server itself refuses one over that number; **Upload cap** (advanced) is the kbit/s it may send. **Measure the connection** (Visitors → Access, or the guide's server step) fills both from your upload.
 
 ### The server's page
 

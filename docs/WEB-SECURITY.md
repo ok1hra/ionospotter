@@ -90,8 +90,9 @@ the waterfall's socket is closed with "login".
 
 A client from outside — not free in the sense above, signed in or not, and
 whether sign-in is on or off — gets no machine readings either: in
-`status.json` the CPU (total and per mode), IQ lost and packets/s are
-`null` (the workers' status the hub passes on too), and in `stats.json` the
+`status.json` packets/s, the waterfall's listeners' CPU, CW v4's load
+(`v4`) and the Red Pitaya's load are `null` (the workers' status the hub
+passes on too), and in `stats.json` the
 Red Pitaya's load (`rp_load`) is `null` and its `disk` (what IonoSpotter's
 data takes on the disk, diskuse.c — added after the public cut, in
 `web_stats`, only for the LAN and the manager; Dan, 2026-12-09) is not there
@@ -100,11 +101,15 @@ at all; the page leaves them out (Dan,
 categories, never paths (the LAN's viewers get it too). Since
 2026-12-07 (Dan) the history's CPU load (`cpu`, `cpu_cw`, `cpu_rtty`,
 `cpu_helpers`) goes to everyone signed in: the public Statistics shows the
-CPU chart; the status' CPU stays local. Since 2026-12-09 (Dan) the history's
+CPU chart. Since 2026-12-09 (Dan) the history's
 losses go to everyone signed in too — `lost`, `rp_ovf`, `digi_drop`,
 `pipe_drop`, `ft8_skip`, `js8_skip`, `v4_late` and their totals
 (`pipe_blocks`, `ft8_cycles`, `js8_periods`, `rp_pkts`): the public
-Statistics shows the Losses table; the status' IQ lost stays local. The CPU temperature and the thermal guard's temperatures go to
+Statistics shows the Losses table. Since 2026-12-17 (Dan: the Workers
+table showed "–" from outside) the status' CPU load (`cpu_pct`,
+`cpu_helpers_pct`, `cpu_cw_pct`, `cpu_rtty_pct`, `cpus`) and IQ lost
+(`lost_pct`) go to everyone signed in too, the workers' as well: the header
+and the Workers table show them. The CPU temperature and the thermal guard's temperatures go to
 everyone (Dan, 2026-11-21): the visitor sees why the guard took bands OFF. `[feed] address` — the telnet address the
 header shows — goes to everyone on purpose, added after the address
 rule, so an IP:port written there reaches the visitor as written. `rtty_palette` — the
@@ -159,7 +164,7 @@ watched); not signed in, 401.
 | `GET /api/banner` (the page's words, `[page] banner_text`, and whether a picture is uploaded), `GET /banner.img` (that picture, else the built-in block diagram) | yes — before signing in too: the sign-in shows them | yes |
 | `POST /api/banner` (upload the page's picture: PNG, JPEG, WebP or GIF by its first bytes, never SVG — it could carry a script on this origin —, 4 MB at most; `?remove=1`) | 403 | yes |
 | `/api/visitors` (the visitors' log) | from outside: the last 24 h's calls, start and length only (signed in); from the LAN (free_from): whole | yes |
-| `status.json` | without addresses, file paths and the `SKIM_*` values; from outside also without the CPU load and lost | whole |
+| `status.json` | without addresses, file paths and the `SKIM_*` values; from outside also without packets/s, the listeners' CPU, CW v4's load and the Red Pitaya's load (the CPU load and IQ lost included since 2026-12-17) | whole |
 | `stats.json` | yes (from outside: once signed in, without the Red Pitaya's load and the disk; the CPU load's history included since 2026-12-07, the losses since 2026-12-09) | yes |
 | `/api/spots`, `/api/wspr` (the WSPR stations of 24 h: calls and locators heard on the air), `/api/ft8` (the FT8/FT4 messages of 15 min as heard on the air — calls, locators, reports; the page escapes them), `/api/phase` (a phased band's line: one number a channel, the mode — no address, no machine reading), `/api/phase_hist` (its history: the same numbers by the minute), `/api/ohf` (the OHF bursts of 15 min: who, the frequency, SNR, the kind and size of what was sent — never its text nor a file's name, which only a manager's answer carries, not gzipped), `/api/prop` (a band's openings: counts, medians and indices of spots heard — nothing of the machine), `/api/extcmp` (the extractors against the RBN, hour by hour: each extractor's episode counts by band — confirmed, held, bust — and the RBN link's state; nothing of the machine; 404 while no shadow extractor runs), `/api/voacap` (the VOACAP prediction: REL/SNR/MUF numbers a DXCC, band and hour, the DXCCs' map points, the month and SSN — nothing of this station's place but what the prediction itself is; the page works out distance and bearing from the centre it already has), `/ws/waterfall`, `/ws/fastrx` (a fast receiver, `docs/FASTRX.md`: admitted as the waterfall — origin, sign-in, seat, sockets an address — then `[fastrx] access`, default the LAN and the manager; it tunes the board's own receiver, never the operator's radio) | yes (from outside free_from: once signed in) | yes |
 | `extractors.html`, `extractors.js` (the extractors compared against the RBN, 2026-12-13: a page of the GResource with no data of its own — it asks `/api/extcmp` with the tab's seat, as the main page does; a 401 or 429 there sends the visitor to the main page). While a shadow extractor runs, the program itself logs in to the RBN's telnet feed (telnet.reversebeacon.net:7000) under `[feed] call` and only reads | yes (the page; its data as `/api/extcmp`) | yes |

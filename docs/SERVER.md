@@ -341,7 +341,8 @@ HEAD, BODY, END, WS_UP, WS_TXT, WS_BIN). The station asks its own page on
 `X-Sk-Relay` — random at each start, never written, never leaving the
 process (`skim_hd_web_set_relay_key`): web.c takes such a request as a
 visitor from outside (through a proxy: never at home, never a manager — no
-Settings, no Log, no machine readings, its seats and limits) that needs no
+Settings, no Log, of the machine readings only the CPU load and IQ lost, its
+seats and limits) that needs no
 sign-in (the server's visitors sign in with nothing; it logs them).
 
 Two whitelists. The server: GET only, a socket's Origin its own, an address
