@@ -162,10 +162,6 @@
           id="pskr-link" hidden>this spotter's reports on PSK Reporter's map:
           <a id="pskr-href" href="https://pskreporter.info/pskmap" target="_blank" rel="noopener noreferrer">pskreporter.info</a></span></p>
         <div id="readouts" class="readouts"></div>
-        <div id="workers-box" hidden>
-          <h2 class="sect">Workers <span class="mut">other PCs decoding bands of this radio</span></h2>
-          <div class="wrap"><table id="workers" class="grid"></table></div>
-        </div>
         <div id="peers-box" hidden>
           <h2 class="sect">Peers <span class="mut">other spotters' feeds</span></h2>
           <div class="wrap"><table id="peers" class="grid"></table></div>
@@ -305,9 +301,13 @@
       <p class="sub mut" id="cpu-sub">CPU in % of one core (left), what the CW and RTTY decoders take of it; IQ frames lost on the wire, % in the worst minute of each bucket (right); below, the hottest CPU sensor in the hottest minute of each bucket</p>
       <div id="cpu-load"><div class="legend" id="legend-cpu"></div><div class="chart" id="chart-cpu"></div></div>
       <div class="legend" id="legend-temp"></div><div class="chart" id="chart-temp"></div></div>
+    <!-- Workers (Dan, 2026-12-17: "na titulni stranku nepatri" — the table left Status): each worker now
+         (status.json hub.workers, every 2 s whatever the tab), then its load over time (stats.json workers) -->
     <div class="chart-card" id="card-workers" hidden><h2>Workers <span class="mut">the other PCs that decode bands of this radio</span></h2>
-      <p class="sub mut">each worker's load — its process and its helper decoders, % of all its CPUs — as it told this hub every minute; this PC in grey on the same scale to compare (its own chart above is in % of one core). Their CPU temperatures are in the chart above, beside this PC's — shown only at home</p>
-      <div class="legend" id="legend-wload"></div><div class="chart" id="chart-wload"></div></div>
+      <div id="workers-box" hidden><p class="sub mut">now — what each worker told this hub in its last report (every 10 s)</p>
+        <div class="wrap"><table id="workers" class="grid"></table></div></div>
+      <div id="wload" hidden><p class="sub mut">each worker's load over time — its process and its helper decoders, % of all its CPUs — as it told this hub every minute; this PC in grey on the same scale to compare (its own chart above is in % of one core). Their CPU temperatures are in the chart above, beside this PC's — shown only at home</p>
+      <div class="legend" id="legend-wload"></div><div class="chart" id="chart-wload"></div></div></div>
     <div class="chart-card" id="card-disk" hidden><div class="chart-h"><h2>Disk</h2>
         <span class="chart-tools"><span class="seg" id="disk-view" title="the whole disk on one scale — how full it is; or IonoSpotter's data alone, each axis to its own highest — how it grows">
           <button type="button" data-v="disk">whole disk</button><button type="button" data-v="data">data alone</button></span></span></div>

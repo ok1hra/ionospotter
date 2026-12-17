@@ -1142,7 +1142,8 @@ here; what was done and why is in git.
   <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
   hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
   tab's picker, warnings into the hub's log), `STATUS` → the Workers table
-  (version, °C, uptime, lost, datalog). A worker still runs its page (not
+  (version, °C, uptime, lost, datalog; Statistics → Workers above the load
+  chart since 2026-12-17, Dan: "na titulni stranku nepatri"). A worker still runs its page (not
   needed). Gates `hub-mock` (end to end), `whist`, `datalog`, `ft8`, `wspr`,
   `js8`, `jtty`, `ohf-product`.
 - **The web page** (libsoup 3, `src/headless/web.c`, static files in `web/`
