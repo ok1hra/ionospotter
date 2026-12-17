@@ -3774,11 +3774,14 @@ static gboolean tick(gpointer data) {
  * name), the SKIM_* switches' values. */
 static char *status_public(const char *full, gboolean outside) {
   static const struct { const char *re, *to; } RULES[] = {
-    /* from outside the LAN, no machine readings either: the CPU load and
-     * IQ lost — here and in the workers' status the hub passes on. The
-     * temperature (the thermal guard's too) goes to everyone: Dan,
-     * 2026-11-21 — the visitors see why bands go OFF */
-    { "\"(cpu_pct|cpu_helpers_pct|cpus|cpu_cw_pct|cpu_rtty_pct|waterfall_audio_cpu|lost_pct|packets_per_s|rp_load|rp_mem_mb|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
+    /* from outside the LAN, no machine readings either — here and in the
+     * workers' status the hub passes on. The temperature (the thermal
+     * guard's too) goes to everyone: Dan, 2026-11-21 — the visitors see
+     * why bands go OFF; the CPU load (total, its helpers, per mode, the
+     * CPUs) and IQ lost too since 2026-12-17 (Dan: the workers' table
+     * showed "–" from outside, while Statistics' history of both was
+     * public since 12-07 / 12-09) */
+    { "\"(waterfall_audio_cpu|packets_per_s|rp_load|rp_mem_mb|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
       "\"\\1\":null" },
     /* CW v4's load and the compute check: machine readings too */
     { "\"v4\":\\{[^{}]*\\}", "\"v4\":null" },
