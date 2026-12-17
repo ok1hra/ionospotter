@@ -14,8 +14,8 @@ set -uo pipefail
 
 HL=$1 AG=$2
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-rp-skrs.XXXXXX")
-PID= APID=
-cleanup() { [[ -n $PID ]] && kill "$PID" 2>/dev/null; [[ -n $APID ]] && kill "$APID" 2>/dev/null; rm -rf "$T"; }
+PID= APID= WPID=
+cleanup() { for p in $PID $APID $WPID; do kill "$p" 2>/dev/null; done; rm -rf "$T"; }
 trap cleanup EXIT
 
 fails=0
@@ -114,6 +114,71 @@ sleep 0.5
 s=$(st)
 [[ $(py 'd["skrs"]["streaming"]' "$s") == False ]]
 check "SIGTERM stopped SKRS" $?
+
+# one worker, bands of several rates (2026-12-17, Dan: "160m and 10m: one
+# worker (@hra2) takes one rate — they come at 48000 and 384000 Hz"): the
+# hub receives each at its own rate= and passes it at that rate; the worker
+# (no [rp] of its own) decodes both — until then refused, and a band with
+# its own rate= never reached a worker at all
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+HUBP=$(free_port) WHTTP=$(free_port)
+cat > "$T/hub.ini" <<INI
+[radio]
+type=hpsdr-p1
+host=127.0.0.8
+rate=96000
+[rp]
+stream=skrs
+[feed]
+port=0
+[hub]
+name=central
+port=$HUBP
+allow=127.0.0.0/8
+[status]
+console_s=0
+http_port=$HTTP
+https_port=0
+[bands]
+160m=1830000 cw rate=48 @w
+40m=7040000 cw
+10m=28100000 cw rate=384 @w
+INI
+mkdir -p "$T/w"
+cat > "$T/w/headless.ini" <<INI
+[radio]
+type=hub
+host=127.0.0.1:$HUBP
+[hub]
+name=w
+port=0
+[status]
+console_s=0
+http_port=$WHTTP
+https_port=0
+INI
+"$HL" --config "$T/hub.ini" --check-config > "$T/hub.out" 2>&1
+check "a hub: one worker's bands at 48 and 384 kHz pass the config check" $?
+"$HL" --config "$T/hub.ini" > "$T/hlog" 2>&1 &
+PID=$!
+for _ in $(seq 100); do grep -q "radio: streaming" "$T/hlog" && break; sleep 0.1; done
+XDG_CONFIG_HOME=$T/w/cfg XDG_DATA_HOME=$T/w/data XDG_STATE_HOME=$T/w/state "$HL" --config "$T/w/headless.ini" > "$T/wlog" 2>&1 &
+WPID=$!
+for _ in $(seq 100); do grep -q "hub: worker w from 127.0.0.1 connected" "$T/hlog" && break; sleep 0.1; done
+grep -q "hub: worker w from 127.0.0.1 connected$" "$T/hlog" && ! grep -q "takes one rate only" "$T/hlog"
+check "… the worker connects and takes both" $?
+wk() { curl -s "http://127.0.0.1:$WHTTP/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); k={b['band']: b['ksps'] for b in d['bands']}; print(k.get('160m', 0), k.get('10m', 0))" 2>/dev/null; }
+ok=1 got=
+for _ in $(seq 40); do
+  got=$(wk)
+  read -r a b <<< "${got:-0 0}"
+  python3 -c "import sys; a, b = map(float, sys.argv[1:]); sys.exit(0 if abs(a - 48) < 5 and abs(b - 384) < 30 else 1)" "$a" "$b" && { ok=0; break; }
+  sleep 0.5
+done
+check "… its 160m at 48 kS/s and 10m at 384 kS/s (got: $got)" $ok
+grep -Eq "hub link: .* assigns 2 bands to w" "$T/wlog" && ! grep -q "rate= is IonoSpotter's own" "$T/wlog"
+check "… its config takes each band's rate= (no [rp] of its own)" $?
+kill "$WPID" "$PID"; wait "$WPID" "$PID" 2>/dev/null; WPID= PID=
 
 { base; echo "[bands]"; for i in $(seq 1 13); do echo "b$i=$((1800000 + i * 1000000)) ip=ab"; done; } > "$T/many.ini"
 "$HL" --config "$T/many.ini" --check-config > "$T/many.out" 2>&1

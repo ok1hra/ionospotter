@@ -177,7 +177,7 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
     GSocket *sock = g_socket_connection_get_socket(conn);
     g_socket_set_timeout(sock, 5);
     char *extra = helper_hello(cfg);
-    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s files=1 ab=1 ctl=1%s\n",
+    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s files=1 ab=1 ctl=1 rates=1%s\n",
                                   cfg->hub_name, SKIMMER_VERSION, extra);
     g_free(extra);
     const gboolean sent = g_socket_send(sock, hello, strlen(hello), NULL, error) > 0;

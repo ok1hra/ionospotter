@@ -407,6 +407,50 @@ int main(void) {
             frag && strstr(frag, "20m=14045500 cw,ft8\n") && strstr(frag, "15m=21045500 cw\n") &&
             !strstr(frag, "ip=ab") && !strstr(frag, "phase.20m"));
       g_free(frag);
+      /* bands of several rates for one worker (2026-12-17, Dan: "160m and
+       * 10m: one worker (@hra2) takes one rate" — refused until then; and a
+       * band with its own rate= never reached a worker at all: the hub's
+       * fragment and the worker's merge refused rate= without SKRS) */
+      static const char HUB4[] =
+          "[radio]\nhost=a\nrate=96000\n[rp]\nstream=skrs\n[bands]\n160m=1830000 cw rate=48 @hra2\n"
+          "40m=7030000 cw\n10m=28030000 cw rate=384 @hra2\n20m=14030000 cw @hra2\n17m=18090000 cw rate=48 @pc3\n";
+      check("a hub: one worker's bands at 48, 384 and 96 kHz parse",
+            parse(&c, HUB4, &err) && c.nb == 5 && c.band[0].rate == 48000 && c.band[2].rate == 384000);
+      if (err) { printf("       (%s)\n", err->message); } else { skim_hd_config_clear(&c); }
+      g_clear_error(&err);
+      frag = skim_hd_config_worker_fragment_mask(HUB4, strlen(HUB4), "hra2", 0, TRUE, NULL);
+      check("hra2's fragment: [radio] rate its first band's, the others their own rate=",
+            frag && strstr(frag, "[radio]\nrate=48000\n") && strstr(frag, "160m=1830000 cw\n") &&
+            strstr(frag, "10m=28030000 cw rate=384\n") && strstr(frag, "20m=14030000 cw rate=96\n"));
+      mok = frag && parse(&c, frag, &err);
+      check("… which the hub reads back (its bands, their rates: the link's queue)",
+            mok && c.nb == 3 && c.band[0].rate == 48000 && c.band[1].rate == 384000 && c.band[2].rate == 96000);
+      if (!mok) { printf("       (%s)\n", err ? err->message : "?"); } else { skim_hd_config_clear(&c); }
+      g_clear_error(&err);
+      static const char OWN4[] = "[radio]\ntype=hub\nhost=auto\n[hub]\nname=hra2\n";
+      merged = frag ? skim_hd_config_worker_merge(OWN4, strlen(OWN4), frag, strlen(frag), &err) : NULL;
+      mok = merged && parse(&c, merged, &err);
+      check("… merged on the worker (P1 of its own, no [rp]): each band at the hub's rate",
+            mok && c.nb == 3 && c.source == SKIM_HD_SOURCE_HUB && c.band[0].rate == 48000 &&
+            c.band[1].rate == 384000 && c.band[2].rate == 96000);
+      if (!mok) { printf("       (%s)\n", err ? err->message : "?"); } else { skim_hd_config_clear(&c); }
+      g_clear_error(&err);
+      g_free(merged);
+      g_free(frag);
+      frag = skim_hd_config_worker_fragment_mask(HUB4, strlen(HUB4), "pc3", 0, TRUE, NULL);
+      merged = frag ? skim_hd_config_worker_merge(OWN4, strlen(OWN4), frag, strlen(frag), &err) : NULL;
+      mok = merged && parse(&c, merged, &err);
+      check("one band with its own rate= on a worker: no rate= (one rate, as an older worker reads it), 48 kHz",
+            frag && strstr(frag, "[radio]\nrate=48000\n") && strstr(frag, "17m=18090000 cw\n") && mok &&
+            c.nb == 1 && c.band[0].rate == 48000);
+      if (!mok) { printf("       (%s)\n", err ? err->message : "?"); } else { skim_hd_config_clear(&c); }
+      g_clear_error(&err);
+      g_free(merged);
+      g_free(frag);
+      check("refused still: rate= on a hub without its own bitstream",
+            !parse(&c, "[radio]\nhost=a\n[bands]\n20m=14030000 cw rate=48 @pc2\n", &err) &&
+            strstr(err->message, "rate= is IonoSpotter's own bitstream's"));
+      g_clear_error(&err);
       check("the mock's phased band (a second synthetic antenna, the gate hub-phase)",
             parse(&c, "[radio]\ntype=mock\n[bands]\n20m=14045500 cw ip=ab @pc2\n40m=7045500 cw\n", &err) &&
             c.band[0].phased && !c.band[1].phased);
