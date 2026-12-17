@@ -7970,7 +7970,7 @@ int main(int argc, char **argv) {
     char *odir_disk = g_build_filename(sdir, "ohf", NULL);   /* ohf.c's save_dir (a missing one counts nothing) */
     const char *dfs = g_getenv("SKIM_DISK_FIRST_S");   /* the gates': sooner than a minute */
     const SkimHdDiskConfig dc = {
-      .state_dir = sdir, .db_dir = ddir, .archive_dir = c->archive_dir, .record_dir = c->rec_dir,
+      .state_dir = sdir, .db_dir = ddir, .archive_dir = c->archive_where, .record_dir = c->rec_dir,
       .datalog_dir = c->datalog_dir, .first_s = dfs ? (guint)g_ascii_strtoull(dfs, NULL, 10) : 60,
       .ohf_dir = odir_disk,
     };
