@@ -435,6 +435,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->datalog_dir);
   g_strfreev(cfg->datalog_rbn);
   g_free(cfg->archive_dir);
+  g_free(cfg->archive_where);
   g_free(cfg->db_dir);
   g_free(cfg->filter_call);
   g_free(cfg->filter_up);
@@ -1628,21 +1629,20 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       g_free(ad);
       return FALSE;
     }
-    if (on && !(ad && ad[0])) {                        /* on without a directory: the default one */
+    if (!(ad && ad[0])) {                              /* without a directory: the default one */
       g_free(ad);
       ad = g_strdup("~/ionospotter-spots");
     }
-    if (on && ad && ad[0]) {
-      if (g_str_has_prefix(ad, "~/") || strcmp(ad, "~") == 0) {
-        h->archive_dir = g_build_filename(g_get_home_dir(), ad + 1, NULL);
-      } else if (g_path_is_absolute(ad)) {
-        h->archive_dir = g_canonicalize_filename(ad, NULL);
-      } else {
-        char *base = g_path_get_dirname(path);
-        h->archive_dir = g_canonicalize_filename(ad, base);
-        g_free(base);
-      }
+    if (g_str_has_prefix(ad, "~/") || strcmp(ad, "~") == 0) {
+      h->archive_where = g_build_filename(g_get_home_dir(), ad + 1, NULL);
+    } else if (g_path_is_absolute(ad)) {
+      h->archive_where = g_canonicalize_filename(ad, NULL);
+    } else {
+      char *base = g_path_get_dirname(path);
+      h->archive_where = g_canonicalize_filename(ad, base);
+      g_free(base);
     }
+    if (on) { h->archive_dir = g_strdup(h->archive_where); }
     g_free(ad);
   }
   {
@@ -2263,6 +2263,14 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     g_free(rb);
     return FALSE;
   }
+  /* the directory whether or not it records (2026-12-17, Dan: 100 GB of
+   * recordings stood in the disk chart as other programs' while [record]
+   * was off); rec_bands alone starts a recording */
+  h->rec_dir = g_key_file_get_string(kf, "record", "dir", NULL);
+  if (!h->rec_dir || !g_strstrip(h->rec_dir)[0]) {
+    g_free(h->rec_dir);
+    h->rec_dir = g_strdup("/var/tmp/ionospotter-iq");
+  }
   if (rec_on && !(rb && rb[0])) {
     g_free(rb);
     return bad(error, path, "[record] enabled needs bands= (the bands to record)");
@@ -2273,11 +2281,6 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     h->rec_minutes = given(kf, "record", "minutes", NULL)
                          ? g_key_file_get_double(kf, "record", "minutes", NULL) : 10;
     if (h->rec_minutes <= 0) { h->rec_minutes = 10; }
-    h->rec_dir = g_key_file_get_string(kf, "record", "dir", NULL);
-    if (!h->rec_dir || !g_strstrip(h->rec_dir)[0]) {
-      g_free(h->rec_dir);
-      h->rec_dir = g_strdup("/var/tmp/ionospotter-iq");
-    }
     char *at = g_key_file_get_string(kf, "record", "start_utc", NULL);
     guint hh, mm;
     if (at && sscanf(g_strstrip(at), "%u:%u", &hh, &mm) == 2 && hh < 24 && mm < 60) {
