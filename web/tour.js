@@ -64,6 +64,8 @@ const Tour = (() => {
         x: 'How busy each band was: a band under its name (the highest on top), a strip a mode named on the left in its colour, darker = busier. Red: the band was paused by the thermal guard.' },
       { sel: '#card-cpu', t: 'CPU and temperature',
         x: 'The CPU IonoSpotter takes (and what its decoders take of it), IQ lost on the wire, and the hottest CPU sensor — with the thermal guard\'s limit when it is on.' },
+      { sel: '#card-workers', t: 'Workers',
+        x: 'The other PCs that decode bands of this radio: each one now — its bands, CPU, temperature, version, the IQ it missed — and, at home, its load over time.' },
       { sel: '#card-phase', t: 'Phasing',
         x: 'A band received from both antennas (IN1 + IN2): what the combination gave, a pixel a channel and a row a minute — the interference it took off the floor, or a station\'s gain over the better antenna alone. Greyed rows: phasing was off (what it would have given). On the right the band\'s medians.' },
       { sel: '#stats-tbl', t: 'The table',

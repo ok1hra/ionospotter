@@ -512,6 +512,10 @@ function workerPhase(d) {
     if (wb && wb.phase) b.phase = wb.phase;
   }
 }
+// the Workers card: the table of the workers now (renderStatus, every poll)
+// and their load in time (renderWorkers) — shown while either has something
+const wkCard = { live: false, series: false };
+const wkCardShow = () => { $('#card-workers').hidden = !(wkCard.live || wkCard.series); };
 function renderStatus(d) {
   workerPhase(d);
   status = d;
@@ -837,7 +841,10 @@ function renderStatus(d) {
     `${decCell(b)}${live(b, b.active)}${live(b, b.stations)}` +
     `<td>${fmt(b.spots)}</td><td>${fmt(b.drops)}</td><td>${fmt(b.ksps)}</td></tr>`).join('');
 
+  // Statistics → Workers (the table left Status: Dan, 2026-12-17)
+  wkCard.live = workers.length > 0;
   $('#workers-box').hidden = !workers.length;
+  wkCardShow();
   if (workers.length) {
     // the cluster (docs/HUB.md): each worker's own status comes up its link
     // every 10 s — its machine read here, no page of its own needed
@@ -1973,7 +1980,9 @@ const workerSeries = (d) => Object.keys(d.workers || {}).map((n, i) => ({ n, col
 const workerLive = (n) => ((status && status.hub && status.hub.workers) || []).find((v) => v.name === n);
 function renderWorkers(d, x, g) {
   const series = workerSeries(d);
-  $('#card-workers').hidden = !series.length;
+  wkCard.series = series.length > 0;
+  $('#wload').hidden = !series.length;
+  wkCardShow();
   if (!series.length) return;
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const live = workerLive;

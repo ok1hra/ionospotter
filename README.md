@@ -497,7 +497,7 @@ Settings and Log stay closed until the password is set once, as above.
   (Statistics → Workers), its `[datalog]` session as it grows (under the
   hub's `dir`, `workers/<name>/`), analysis.db's events and candidates,
   the shadow extractors' spots for the comparison, its status and log
-  (Status → Workers, the Log tab). The IQ is the one thing the hub does not
+  (Statistics → Workers, the Log tab). The IQ is the one thing the hub does not
   take back: it records what it receives itself.
   [`docs/HUB.md`](docs/HUB.md).
 - **Fast RX**: four
