@@ -1112,7 +1112,8 @@ here; what was done and why is in git.
   OHFX's masks; the hub's remote dials keep band_div/merged; the worker
   sends no `digi` up — 2026-12-17, Dan: "zapomeli jsme prenest …?");
   gate `hub-phase` (the mock's second antenna, FT8 merged), the modes'
-  gates' cluster parts; `[peers]` reads other feeds (`peers.c`); all of it
+  gates' cluster parts; `[peers]` reads other feeds (`peers.c`; their table in Statistics → Peers
+  since 2026-12-17); all of it
   leaves on the hub's feed under its call, deduplicated
   (`skim_rbn_feed_spot_external`); UDP 8075 discovery (`discovery.c`).
   One worker takes bands of several rates (HELLO `rates=1`, each band's
