@@ -135,7 +135,10 @@ below; an older hub ignores what it does not know):
   by name in the same three rings as its own history (`whist.c`,
   `<state>/ionospotter/workers/<name>.bin`, ~1.2 MB, saved every 10 min);
   stats.json `workers` {name: {cpu, cpu_helpers, cpu_temp, lost, cpus}} on
-  its own buckets, the LAN and the manager only → Statistics → Workers.
+  its own buckets, the LAN and the manager only → Statistics → Workers
+  (the load, a line a worker, the hub grey on the same scale) and the CPU
+  card's temperature chart (a line a worker beside the hub's — 2026-12-17,
+  Dan: the Workers card had drawn the hub's temperature a second time).
 - *Its data for development*: `[datalog]` is written on the worker (its
   own `dir`, its own disk guard) and shipped as it grows by a thread
   (`dlship.c`: `DLF <session> <file> <offset> <base64>`, 96 KiB a line,
