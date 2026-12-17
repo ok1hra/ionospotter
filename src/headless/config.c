@@ -1036,6 +1036,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   h->rp_skrs = rps && (strcmp(rps, "skrs") == 0 || strcmp(rps, "skrs-fast") == 0);
   h->rp_fast = rps && strcmp(rps, "skrs-fast") == 0;
   g_free(rps);
+  /* a worker's bands, and a fragment the hub reads back ([cluster]): each
+   * at its own rate= when the hub receives it at another (several bands of
+   * several rates — the hub's own bitstream, its second IP) */
+  const gboolean hub_rates = h->source == SKIM_HD_SOURCE_HUB || g_key_file_has_group(kf, "cluster");
   if (h->rp_skrs && h->rp_split) {
     return bad(error, path, "[rp] stream=skrs takes each band's input from its in=1|2 — "
                "mode=extended is the stock bitstream's two IPs");
@@ -2384,12 +2388,15 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       }
     }
     if (!ok) { break; }
-    if (b->own_rate && !h->rp_skrs) {
+    /* a worker's bands ([radio] type=hub) and its fragment's at the hub
+     * ([cluster]): each at the rate the hub receives it — the hub's own
+     * bitstream's or its second IP's (several, 2026-12-17) */
+    if (b->own_rate && !h->rp_skrs && !hub_rates) {
       ok = bad(error, path, "band %s: rate= is IonoSpotter's own bitstream's — [rp] stream=skrs "
                "(else a band takes its IP's rate)", keys[i]);
       break;
     }
-    b->rate = h->rp_skrs ? (b->own_rate ? b->own_rate : h->rate) : b->ip ? h->rp_b_rate : h->rate;
+    b->rate = h->rp_skrs || hub_rates ? (b->own_rate ? b->own_rate : h->rate) : b->ip ? h->rp_b_rate : h->rate;
     if (h->rp_skrs) { b->ip = 0; }             /* SKRS has no IPs: every slot from host */
     if (h->rp_split) { b->input = b->ip; }     /* two antennas: the IP names the input */
     {                                          /* [phase.<band>]: its own weight, memories */
@@ -2604,17 +2611,9 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     ok = bad(error, path, "no [bands] entries");
   }
   if (ok && h->nlisted && h->nb == 0 && !fast_alone) { ok = bad(error, path, "every band is off"); }
-  for (guint i = 0; ok && i < h->nb; i++) {
-    for (guint k = 0; ok && k < i; k++) {
-      /* @auto: any helper — the hub gives one helper bands of one rate */
-      if (h->band[i].worker[0] && strcmp(h->band[i].worker, h->band[k].worker) == 0 &&
-          strcmp(h->band[i].worker, "auto") != 0 && h->band[i].rate != h->band[k].rate) {
-        ok = bad(error, path, "bands %s and %s: one worker (@%s) takes one rate — they come "
-                 "at %u and %u Hz", h->band[k].name, h->band[i].name, h->band[i].worker,
-                 h->band[k].rate, h->band[i].rate);
-      }
-    }
-  }
+  /* (a worker took bands of one rate until 2026-12-17 — Dan: "160m and 10m:
+   * one worker (@hra2) takes one rate"; each band goes at its own rate, the
+   * worker's config takes them: hub.c pick_bands, HELLO rates=1) */
   /* 384 kHz: the board's ARM reads and sends 4 receivers an IP with room
    * to spare (docs/REDPITAYA.md, F0 and agent 0.3) — more is not measured */
   for (guint ip = 0; ok && ip < 2 && h->source == SKIM_HD_SOURCE_HPSDR_P1 && !h->rp_skrs; ip++) {
@@ -2920,7 +2919,10 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
   g_key_file_load_from_data(in, hub_text, len, G_KEY_FILE_NONE, NULL);
   GString *o = g_string_new(NULL);
   guint n = 0;
-  guint wrate = c.rate;                         /* its bands' one rate (parse checks) */
+  /* [radio] rate = its first band's; a band at another rate says its own
+   * (rate=, which a worker takes, [cluster]) — one rate, none: an older
+   * worker reads it as before */
+  guint wrate = c.rate;
   /* mask = the bands the hub gave it (named and offered); 0 = by name */
 #define FRAG_HAS(i) (mask ? ((i) < 32 && (mask & (1u << (i)))) : g_strcmp0(c.band[i].worker, worker) == 0)
   for (guint i = 0; i < c.nb; i++) {
@@ -2939,6 +2941,7 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
     b.ip = b.input = 0;                       /* the board's layout stays at the hub, */
     b.phased = b.phased && ab;                /* the phasing goes: " ip=ab" — its A and B */
     b.same_ip = FALSE;                        /* come paired (hub.h SKIM_HD_HUB_F_AB) */
+    b.own_rate = c.band[i].rate != wrate ? c.band[i].rate : 0;
     char *m = skim_hd_band_modes(&b, c.engine);
     g_string_append_printf(o, "%s=%.0f %s\n", b.name, b.centre_hz, m);
     g_free(m);

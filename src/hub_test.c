@@ -433,6 +433,83 @@ int main(void) {
     g_object_unref(h5);
   }
 
+  /* one worker, bands of several rates (2026-12-17, Dan: "160m and 10m: one
+   * worker (@hra2) takes one rate"): HELLO rates=1 takes them all, an older
+   * worker the first band's rate only */
+  printf("== bands of several rates\n");
+  {
+    const SkimHdHubBand rb[] = { { "160m", "hra2", 48000, FALSE }, { "40m", "", 96000, FALSE },
+                                 { "10m", "hra2", 384000, FALSE }, { "20m", "auto", 96000, FALSE },
+                                 { "17m", "auto", 48000, FALSE } };
+    SkimHdHub *rh = skim_hd_hub_new(0, allow, rb, 5, assign, on_spot, NULL, &err);
+    const guint16 rp = skim_hd_hub_port(rh);
+    char *fr = NULL, *hd = NULL;
+    gsize len = 0;
+    GSocket *o = connect_to(rp);
+    say(o, "SKIMHUB 1 HELLO name=hra2 version=0.17.1 files=1 ab=1 ctl=1\n");
+    hd = read_line(o);
+    if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &len) == 1) {
+      fr = g_malloc0(len + 1);
+      read_n(o, fr, len);
+    }
+    check("an older worker (no rates=1): 160m only — 10m has another rate", fr && strstr(fr, "b0=") && !strstr(fr, "b2="));
+    g_free(hd);
+    g_free(fr);
+    fr = NULL;
+    for (int t = 0; t < 100; t++) {                  /* registered first, then gone */
+      char *rj = skim_hd_hub_json(rh);
+      const gboolean in = strstr(rj, "\"name\":\"hra2\"") != NULL;
+      g_free(rj);
+      if (in) { break; }
+      g_usleep(10 * 1000);
+    }
+    g_socket_close(o, NULL);
+    g_object_unref(o);
+    gboolean gone = FALSE;
+    for (int t = 0; t < 300 && !gone; t++) {
+      char *j = skim_hd_hub_json(rh);
+      gone = !strstr(j, "\"name\":\"hra2\"");
+      g_free(j);
+      if (!gone) { g_usleep(10 * 1000); }
+    }
+    GSocket *n = connect_to(rp);
+    say(n, "SKIMHUB 1 HELLO name=hra2 version=0.17.3 files=1 ab=1 ctl=1 rates=1\n");
+    hd = read_line(n);
+    if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &len) == 1) {
+      fr = g_malloc0(len + 1);
+      read_n(n, fr, len);
+    }
+    check("a worker with rates=1: 160m at 48 kHz and 10m at 384 kHz", gone && fr && strstr(fr, "b0=") && strstr(fr, "b2="));
+    g_free(hd);
+    g_free(fr);
+    fr = NULL;
+    for (int t = 0; t < 100; t++) {                  /* registered: its IQ goes out */
+      char *rj = skim_hd_hub_json(rh);
+      const gboolean in = strstr(rj, "\"name\":\"hra2\"") != NULL;
+      g_free(rj);
+      if (in) { break; }
+      g_usleep(10 * 1000);
+    }
+    float iq[2 * 64] = { 0 };
+    skim_hd_hub_push(rh, 2, iq, NULL, 64, 384000, 28030000, FALSE);
+    Frame rf = { 0 };
+    check("… 10m's IQ reaches it as its band 1, at 384 kHz", read_frame(n, &rf) && rf.band == 1 && rf.rate == 384000);
+    g_free(rf.v);
+    GSocket *hp = connect_to(rp);
+    say(hp, "SKIMHUB 1 HELLO name=h9 version=0.17.3 rates=1 auto=1 want=0\n");
+    hd = read_line(hp);
+    if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &len) == 1) {
+      fr = g_malloc0(len + 1);
+      read_n(hp, fr, len);
+    }
+    check("a helper with rates=1 (want all): both offered bands, 96 and 48 kHz", fr && strstr(fr, "b3=") && strstr(fr, "b4="));
+    g_free(hd);
+    g_free(fr);
+    skim_hd_hub_free(rh);
+    g_object_unref(n);
+    g_object_unref(hp);
+  }
+
   skim_hd_hub_free(hub);
   check("the hub freed with two workers on their links", TRUE);
   g_object_unref(w);
