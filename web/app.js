@@ -1966,12 +1966,17 @@ function renderStats() {
 // the cluster's workers' machines (whist.h; Dan, 2026-12-16: "všechno by
 // mělo být vidět v main, například teplota sub CPU"): what each worker told
 // this hub every minute — the LAN and the manager only, as the disk
+// the workers whose machine this hub keeps: name, colour, history — the
+// load in their card, their temperature beside this PC's in the CPU card
+// (Dan, 2026-12-17: one chart of temperatures, not the hub's twice)
+const workerSeries = (d) => Object.keys(d.workers || {}).map((n, i) => ({ n, color: Charts.seriesColor(i), s: d.workers[n] }));
+const workerLive = (n) => ((status && status.hub && status.hub.workers) || []).find((v) => v.name === n);
 function renderWorkers(d, x, g) {
-  const w = d.workers || null, names = w ? Object.keys(w) : [];
-  $('#card-workers').hidden = !names.length;
-  if (!names.length) return;
+  const series = workerSeries(d);
+  $('#card-workers').hidden = !series.length;
+  if (!series.length) return;
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  const live = (n) => ((status && status.hub && status.hub.workers) || []).find((v) => v.name === n);
+  const live = workerLive;
   // a machine's load: its process and its helper decoders, % of all its CPUs
   const share = (cpu, help, cpus) => {
     let last = null;
@@ -1980,29 +1985,18 @@ function renderWorkers(d, x, g) {
       return v == null || !last ? null : (v + ((help && help[i]) || 0)) / last;
     });
   };
-  const series = names.map((n, i) => ({ n, color: Charts.seriesColor(i), s: w[n] }));
   const here = { name: 'this PC (the hub)', color: css('--mut') };
   const hereLoad = g.cpu && status && status.cpus ? share(g.cpu, g.cpu_helpers, g.cpu.map(() => status.cpus)) : null;
-  const legend = (temp) => series.map(({ n, color }) => {
+  $('#legend-wload').innerHTML = series.map(({ n, color }) => {
     const st = live(n) && live(n).status;
-    const v = !st ? '' : temp ? (st.cpu_temp_c != null ? ` <b class="temp ${tempClass(st.cpu_temp_c)}">${fmt(st.cpu_temp_c)} °C</b>` : '')
-      : (((c) => (c ? ` <b>${c.text}</b>` : ''))(cpuLoad(st, true)));
+    const v = st ? (((c) => (c ? ` <b>${c.text}</b>` : ''))(cpuLoad(st, true))) : '';
     return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(n)}${v ? ` <span class="mut">now</span>${v}` : live(n) ? '' : ' <span class="mut">not connected now</span>'}</span>`;
   }).join('') + `<span><i class="line" style="border-color:${here.color};opacity:1"></i>${here.name}</span>`;
-  $('#legend-wload').innerHTML = legend(false);
-  $('#legend-wtemp').innerHTML = legend(true);
   const loads = series.map(({ n, color, s }) => ({ name: n, color, values: share(s.cpu, s.cpu_helpers, s.cpus) }));
   const [l0, ...lmore] = loads;
   Charts.line($('#chart-wload'), x, l0.values,
     { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
       more: [...lmore, ...(hereLoad ? [{ name: here.name, color: here.color, values: hereLoad }] : [])] });
-  const temps = series.map(({ n, color, s }) => ({ name: n, color, values: s.cpu_temp }));
-  const [t0, ...tmore] = temps;
-  const guard = status && status.thermal ? status.thermal.limit_c : null;
-  Charts.line($('#chart-wtemp'), x, t0.values,
-    { name: t0.name, color: t0.color, fmtV: (v) => `${fmt(v)} °C`, fmtTick: (v) => `${fmt(v)} °C`, height: 110, minSpan: 20,
-      more: [...tmore, ...(g.cpu_temp ? [{ name: here.name, color: here.color, values: g.cpu_temp }] : [])],
-      mark: guard == null ? null : { value: guard, label: `the thermal guard ${fmt(guard)} °C (the hub's [thermal], every worker takes it)` } });
 }
 function renderCpu(d, x, g) {
   $('#cpu-load').hidden = !g.cpu;
@@ -2011,11 +2005,12 @@ function renderCpu(d, x, g) {
   $('#cpu-sub').textContent = g.cpu
     ? 'CPU in % of one core' + (g.lost ? ' (left)' : '') + ', what the CW and RTTY decoders take of it; ' +
       (g.lost ? 'IQ frames lost on the wire, % in the worst minute of each bucket (right); ' : '') +
-      'below, the hottest CPU sensor in the hottest minute of each bucket'
+      'below, the hottest CPU sensor in the hottest minute of each bucket' +
+      (d.workers && Object.keys(d.workers).length ? ', a line for each worker beside it' : '')
     : 'the hottest CPU sensor in the hottest minute of each bucket — over the thermal guard\'s limit the ' +
       'band with the fewest spots goes OFF until the CPU cools';
   if (g.cpu) renderLoad(x, g);
-  renderTemp(x, g);
+  renderTemp(x, g, workerSeries(d));
   renderLoss(x, g);
 }
 // what the decoders let go, over time (Dan, 2026-11-28): only while the
@@ -2145,20 +2140,30 @@ on('#disk-view', 'click', (e) => {
   try { localStorage.setItem('skdisk', stats.diskView); } catch (err) { /* private window */ }
   renderStats();
 });
-function renderTemp(x, g) {
+function renderTemp(x, g, workers) {
   // the CPU temperature: the hottest minute of each bucket (from v0.8.2 on);
   // the line coloured by its height — green while fine, amber from 70 °C, red
   // at 85 °C and above (the header's colours)
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const tempRamp = [[60, css('--ok')], [70, css('--ok')], [78, css('--warn')], [85, css('--bad')]];
   const nowT = status && status.cpu_temp_c != null ? status.cpu_temp_c : null;
+  // a hub's workers beside it, each in its colour (their card's), its
+  // temperature now from its status (the LAN and the manager only)
+  const wk = workers || [];
+  const wkTemp = ({ n }) => {
+    const st = workerLive(n) && workerLive(n).status;
+    return st && st.cpu_temp_c != null ? ` <span class="mut">now</span> <b class="temp ${tempClass(st.cpu_temp_c)}">${fmt(st.cpu_temp_c)} °C</b>`
+      : workerLive(n) ? '' : ' <span class="mut">not connected now</span>';
+  };
   $('#legend-temp').innerHTML = '<span><i class="ramp" style="background:linear-gradient(90deg,var(--ok),var(--ok) 35%,var(--warn) 65%,var(--bad))"></i>' +
-    `CPU temperature, the hottest minute — green fine, amber from 70 °C, red from 85 °C${nowT != null ? ` · now <b class="temp ${tempClass(nowT)}">${fmt(nowT)} °C</b>` : ''}</span>` +
-    (status && status.thermal ? `<span><i class="line dash"></i>the thermal guard's limit (on the ${status.thermal.average_min}-min mean)</span>` : '');
+    `${wk.length ? 'this PC (the hub): ' : ''}CPU temperature, the hottest minute — green fine, amber from 70 °C, red from 85 °C${nowT != null ? ` · now <b class="temp ${tempClass(nowT)}">${fmt(nowT)} °C</b>` : ''}</span>` +
+    wk.map((w) => `<span><i class="line" style="border-color:${w.color};opacity:1"></i>worker ${esc(w.n)}${wkTemp(w)}</span>`).join('') +
+    (status && status.thermal ? `<span><i class="line dash"></i>the thermal guard's limit (on the ${status.thermal.average_min}-min mean${wk.length ? '; every worker takes it' : ''})</span>` : '');
   const guard = status && status.thermal ? status.thermal.limit_c : null;
   Charts.line($('#chart-temp'), x, g.cpu_temp || x.t.map(() => null),
-    { name: 'CPU temperature, the hottest minute', color: css('--ok'), ramp: tempRamp, fmtV: (v) => `${fmt(v)} °C`,
+    { name: wk.length ? 'this PC (the hub)' : 'CPU temperature, the hottest minute', color: css('--ok'), ramp: tempRamp, fmtV: (v) => `${fmt(v)} °C`,
       fmtTick: (v) => `${fmt(v)} °C`, height: 110, minSpan: 20,
+      more: wk.map((w) => ({ name: `worker ${w.n}`, color: w.color, values: w.s.cpu_temp })),
       mark: guard == null ? null : { value: guard, label: `thermal guard ${fmt(guard)} °C (on the mean)` } });
 }
 function renderStatsTables(d) {

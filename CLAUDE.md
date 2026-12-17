@@ -1131,7 +1131,8 @@ here; what was done and why is in git.
   decoded on the worker and injected on the hub (`FT8X`/`WSPRX`/`JS8X`/
   `JTTYX`/`OHFX`; the hub's dials `remote`), `MIN`/`MING` (its minute into
   the hub's history; MING also its machine → `whist.c`, Statistics →
-  Workers), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
+  Workers — the load; the temperatures in the CPU card's chart beside the
+  hub's, 2026-12-17), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
   <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
   hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
   tab's picker, warnings into the hub's log), `STATUS` → the Workers table
