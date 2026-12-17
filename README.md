@@ -124,7 +124,8 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 4. **A Linux PC** (x86_64, glibc 2.36 or newer: Debian 12/13 or Ubuntu;
    Debian 13 is the reference) — a mini-PC is enough for CW and RTTY on
    eight bands; CW v4.1, the digital modes and phasing on many bands want
-   more cores.
+   more cores and memory — every mode on eight bands on both antennas
+   takes about 6.5 GB ([the service's memory limits](#1-its-own-user-and-a-sandbox)).
 5. **A big enough UDP buffer** on that PC: the kernel's default
    (`net.core.rmem_max`, 208 kB on Debian) holds only ~30 ms of the Red
    Pitaya's streams. Set it once as root — `--install-service` (also run
@@ -1016,8 +1017,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 UMask=0077
 LimitNOFILE=65536
-MemoryHigh=3G
-MemoryMax=4G
+MemoryHigh=10G
+MemoryMax=12G
 TasksMax=512
 
 [Install]
@@ -1032,9 +1033,18 @@ sudo -u ionospotter /opt/ionospotter/ionospotter-x86_64.AppImage --set-password 
 
 What it costs: Settings → System → CPU (`[cpu]`) cannot write the kernel's
 switches from the sandbox — set them at boot as root instead, or leave
-them; *From CW Skimmer* cannot read your Wine prefix; the memory limits are
-for 8 bands of CW v4 (about 0.9 GB resident, the page cache counted on
-top) — raise them with more. `MemoryDenyWriteExecute=yes` is left out: the
+them; *From CW Skimmer* cannot read your Wine prefix. The memory limits
+only stop a runaway process: a limit below what IonoSpotter needs does not
+make it smaller — the kernel pushes it into swap, the decoders wait on the
+disk and drop blocks (Statistics → What the decoders let go), and the swap
+wears the SSD. 10 G / 12 G holds eight bands on both antennas with every
+mode: on 2026-12-17 such a station took about 5.4 GB in the process and
+1 GB more in its decoders, the page cache on top; under the 3 G / 4 G
+this example had until then it swapped 177 MB/s and dropped 48 000
+blocks in the ten minutes after sunrise. `systemctl status ionospotter` shows the
+swap it holds; `sudo systemctl set-property ionospotter MemoryHigh=10G
+MemoryMax=12G` raises the limits of a running service, without a restart.
+`MemoryDenyWriteExecute=yes` is left out: the
 FT8/JTTY decoders (Fortran) and ONNX Runtime are not tested under it.
 `systemd-analyze security ionospotter` rates the unit.
 
