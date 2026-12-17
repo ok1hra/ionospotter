@@ -317,7 +317,10 @@ here; what was done and why is in git.
   disk drawn to its own highest, free on its own) **whole disk** is the
   default: one scale, % of the disk (`Charts.area` opts.yMax), ours + the
   rest used (grey) + free (faint); **data alone** = the old two scales;
-  `skdisk`; one disk only.
+  `skdisk`; one disk only. [record] and [archive] are walked switched off
+  too (`rec_dir` never NULL, `archive_where`; 2026-12-17, Dan: hra3's
+  100 GB of recordings stood in the grey while [record] was off). The grey
+  still holds ext4's root reserve (free = f_bavail).
 - **Stations heard not calling** (2026-12-02, Dan; CW): the pipeline's
   `skim_pipeline_set_heard_cb` — the text path's records with cq FALSE that
   pass the RBN gate but for the CQ, the evidence extractor's callers — go to

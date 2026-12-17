@@ -430,7 +430,7 @@ typedef struct {
   /* [record] */
   char           **rec_bands;         /* NULL = no recording                 */
   double           rec_minutes;
-  char            *rec_dir;
+  char            *rec_dir;           /* never NULL, recording or not (the disk chart) */
   /* [datalog] (datalog.h): what the decoders saw and decided */
   gboolean         datalog_on;
   char            *datalog_dir;       /* never NULL after parsing            */
@@ -440,6 +440,7 @@ typedef struct {
   gint64           rec_at_us;         /* real time to start, 0 = at once     */
   /* [archive] */
   char            *archive_dir;       /* absolute; NULL = off                */
+  char            *archive_where;     /* its directory even while off (the disk chart) */
   /* [db] (spotdb.h) */
   char            *db_dir;            /* absolute; NULL = off                */
   guint            db_keep_days;      /* 0 = for good                        */
