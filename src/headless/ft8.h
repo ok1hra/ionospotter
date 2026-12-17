@@ -168,7 +168,9 @@ typedef struct {
 typedef void (*SkimHdFt8CycleCb)(const SkimHdFt8Cycle *c, gpointer user);
 
 /* The cluster (docs/HUB.md): a dial's cycle as a worker decoded it — the
- * decodes (t_ms, slot, call, grid, cq are the hub's to fill again) */
+ * decodes (t_ms, slot, call, grid, cq are the hub's to fill again); merged
+ * decoding taps each stream's cycle, which it is and the streams that
+ * cycle has (docs/HUB.md "A phased band on a worker") */
 typedef struct {
   double      dial_hz;
   SkimFt8Mode mode;
@@ -176,6 +178,12 @@ typedef struct {
   gboolean    ok;                       /* the decoder ran (FALSE: it failed)    */
   const SkimFt8Decode *d;
   guint       n;
+  guint       src;                      /* SKIM_FT8_SRC_*                        */
+  guint8      seen;                     /* 1 << SKIM_FT8_SRC_* of the cycle's streams */
+  /* a band on both antennas: the cycle's window measured, B against A */
+  gboolean    win;                      /* measured (FALSE: not, or not yet)     */
+  double      win_ba_db;                /* NAN: no number                        */
+  guint       win_bins;
 } SkimHdFt8Tap;
 typedef void (*SkimHdFt8TapCb)(const SkimHdFt8Tap *t, gpointer user);
 
@@ -196,7 +204,8 @@ typedef struct {
   const guint8 *band_div;               /* per receiver SKIM_FT8_DIV_* (NULL: OFF) */
   SkimHdFt8CycleCb cycle;               /* a both-antenna dial's cycle; NULL     */
   /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
-   * cycles come in by skim_hd_ft8_inject (NULL = none) */
+   * cycles come in by skim_hd_ft8_inject (NULL = none); band_div merged
+   * merges what the worker's three streams decoded, as here */
   const gboolean *band_remote;
   /* … a worker's: every cycle a dial decoded, for its hub (a decoder
    * thread; NULL = none) */
@@ -262,10 +271,16 @@ guint64 skim_hd_ft8_offered(SkimHdFt8 *f);
 
 /* The cluster: a worker's cycle (skim_hd_ft8_tap_line's text after its
  * "FT8X "), taken as if decoded here — on the dial of that frequency and
- * mode; FALSE when the line does not parse or no dial has it. Any thread. */
+ * mode, merged as here when its receiver's band_div says merged (an
+ * antenna's own cycle is dropped where it does not); FALSE when the line
+ * does not parse or no dial has it. Any thread. */
 gboolean skim_hd_ft8_inject_line(SkimHdFt8 *f, const char *line);
-/* … the line of a cycle, "FT8X <dial Hz> <FT8|FT4> <start ms> <ok>" then a
- * TAB and "<snr> <dt> <df> <ap> <doubt> <message>" for each decode. */
+/* … the line of a cycle, "FT8X <dial Hz> <FT8|FT4> <start ms> <ok> <src>
+ * <seen> <win dB|nan|-> <win bins>" then a TAB and "<snr> <dt> <df> <ap>
+ * <doubt> <message>" for each decode (a line without the last four — an
+ * older worker — is the combination's, its window not measured; "-" = not
+ * measured). The window's measure, once a cycle, goes to the cycle
+ * callback as the worker's own did. */
 char    *skim_hd_ft8_tap_line(const SkimHdFt8Tap *t);
 
 /* Wait until every cycle handed over so far is decoded (the gate). */

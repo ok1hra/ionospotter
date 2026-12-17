@@ -1098,9 +1098,15 @@ here; what was done and why is in git.
   weighs each channel inside the pipeline), phased on the worker, its spots
   up with their phase (`SPOTX` `ph`); the hub's page on it — /api/phase
   relayed (control frames `SKCT`, HELLO `ctl=1`: `PHW`/`PHP` down,
-  `PHJ`/`PHC`/`PHS`/`PHD` up), the waterfall's Σ from the worker's
-  coefficients, Save into the hub's config; gate `hub-phase` (the mock's
-  second antenna); `[peers]` reads other feeds (`peers.c`); all of it
+  `PHJ`/`PHC`/`PHS` up), the waterfall's Σ from the worker's
+  coefficients, Save into the hub's config; its digital modes merged
+  (`[phase] digital=merged`, `merged_*`) decoded there stream by stream
+  and merged at the hub (FT8X/JS8X `<src> <seen>` + FT8's window, WSPRX
+  `three` + each call's `by`, JTTYX's stream into three remote slots,
+  OHFX's masks; the hub's remote dials keep band_div/merged; the worker
+  sends no `digi` up — 2026-12-17, Dan: "zapomeli jsme prenest …?");
+  gate `hub-phase` (the mock's second antenna, FT8 merged), the modes'
+  gates' cluster parts; `[peers]` reads other feeds (`peers.c`); all of it
   leaves on the hub's feed under its call, deduplicated
   (`skim_rbn_feed_spot_external`); UDP 8075 discovery (`discovery.c`).
   **The cluster** (2026-12-16, Dan: "konfiguraci a diagnostiku na jednom
