@@ -151,16 +151,18 @@ static gboolean is_offer(const SkimHdHub *h, guint b) {
 
 /* The bands for a HELLO (h->lock held): those named for it, and for a helper
  * (auto=1) up to want free offered bands — the ones in prefer first, then in
- * band order — at the rate of the first band it has. The offered ones are
- * marked held by l at once, so two helpers never take one band. */
+ * band order. A worker that takes several rates (HELLO rates=1, 2026-12-17)
+ * gets them at their own rates; an older one at the rate of the first band
+ * it has only (its config takes one). The offered ones are marked held by l
+ * at once, so two helpers never take one band. */
 static guint32 pick_bands(SkimHdHub *h, Link *l, const char *name, gboolean helper, guint want,
-                          char **prefer) {
+                          char **prefer, gboolean rates) {
   guint32 m = 0;
   guint rate = 0;
   for (guint b = 0; b < h->nb; b++) {
     if (strcmp(h->band_worker[b], name) == 0) {
-      m |= 1u << b;
       if (!rate) { rate = h->band_rate[b]; }
+      if (rates || h->band_rate[b] == rate) { m |= 1u << b; }
     }
   }
   if (!helper) { return m; }
@@ -171,8 +173,8 @@ static guint32 pick_bands(SkimHdHub *h, Link *l, const char *name, gboolean help
       if (pass == 0 && !(prefer && g_strv_contains((const char *const *)prefer, h->band_name[b]))) {
         continue;
       }
-      if (rate && h->band_rate[b] != rate) { continue; }
-      rate = h->band_rate[b];
+      if (!rates && rate && h->band_rate[b] != rate) { continue; }
+      if (!rate) { rate = h->band_rate[b]; }
       h->held[b] = l;
       m |= 1u << b;
       got++;
@@ -214,6 +216,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
   const gboolean files = hello && strstr(hello, " files=1") != NULL;
   const gboolean ab = hello && strstr(hello, " ab=1") != NULL;   /* a phased band's A and B */
   const gboolean ctl = hello && strstr(hello, " ctl=1") != NULL;  /* control frames (SKCT) */
+  const gboolean rates = hello && strstr(hello, " rates=1") != NULL;   /* bands of several rates */
   guint want = 0;
   const char *wp = hello ? strstr(hello, " want=") : NULL;
   if (wp) { want = (guint)g_ascii_strtoull(wp + 6, NULL, 10); }
@@ -236,7 +239,13 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
       const Link *o = h->links->pdata[i];
       dup = !o->dead && strcmp(o->name, name) == 0;
     }
-    const guint32 mask = dup ? 0 : pick_bands(h, l, name, helper, want, prefer);
+    const guint32 mask = dup ? 0 : pick_bands(h, l, name, helper, want, prefer, rates);
+    GString *left = g_string_new(NULL);       /* named for it, another rate: an older worker's */
+    for (guint b = 0; !dup && b < h->nb; b++) {
+      if (strcmp(h->band_worker[b], name) == 0 && !(mask & (1u << b))) {
+        g_string_append_printf(left, "%s%s (%u kHz)", left->len ? ", " : "", h->band_name[b], h->band_rate[b] / 1000);
+      }
+    }
     g_mutex_unlock(&h->lock);
     g_strfreev(prefer);
     char *frag = dup || !mask ? NULL : h->assign(name, mask, ab, h->user);
@@ -262,19 +271,18 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
         l->active[b][0] = l->active[b][1] = -1;
       }
       char *names[SKIM_HD_MAX_BANDS] = { NULL };
-      guint k = 0, bpf = 0;                    /* its bands; bytes a frame of all */
-      double rate = 96000;
+      guint k = 0;
+      double bps = 0;                          /* its bands' bytes a second */
       /* the fragment lists the bands in mask in hub order: the k-th of
        * them is the worker's band k (and its name, for STAT lines) */
       if (frag) {
         SkimHdConfig fc;
         if (skim_hd_config_parse(&fc, frag, strlen(frag), "fragment", NULL)) {
-          rate = fc.rate;
           for (guint b = 0; b < h->nb && k < fc.nb; b++) {
             if (mask & (1u << b)) {
               names[b] = g_strdup(fc.band[k].name);
+              bps += (double)fc.band[k].rate * (ab && h->band_phased[b] ? 12 : 6);
               l->k_of[b] = (int)k++;
-              bpf += ab && h->band_phased[b] ? 12 : 6;
               if (!ab && h->band_phased[b]) {
                 g_warning("hub: %s takes one antenna only (an older version) — %s goes to it "
                           "unphased, as antenna A alone; update it to phase the band there",
@@ -286,15 +294,19 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
         }
         l->assigned = k > 0;
       }
-      /* the queue holds WORKER_QUEUE_S of its bands: frames × 6 bytes (12 a
-       * phased band's, A and B) + headers */
-      l->cap = (gsize)(WORKER_QUEUE_S * rate * MAX(bpf, 6u)) + 64 * 1024;
+      /* the queue holds WORKER_QUEUE_S of its bands, each at its rate: frames
+       * × 6 bytes (12 a phased band's, A and B) + headers */
+      l->cap = (gsize)(WORKER_QUEUE_S * MAX(bps, 96000.0 * 6)) + 64 * 1024;
       char *head = frag ? g_strdup_printf(SKIM_HD_HUB_PROTO " CONFIG %zu\n", strlen(frag))
                         : g_strdup(SKIM_HD_HUB_PROTO " NONE\n");
       gboolean alive = send_str(sock, head) && (!frag || send_str(sock, frag));
       g_free(head);
       g_message("hub: %s %s from %s %s", helper ? "helper" : "worker", name, addr,
                 !alive ? "lost at once" : k ? "connected" : "connected, nothing assigned to it");
+      if (left->len) {
+        g_warning("hub: %s takes one rate only (an older version) — %s not sent to it; update it "
+                  "to decode bands of several rates", name, left->str);
+      }
       g_mutex_lock(&h->lock);
       g_ptr_array_add(h->links, l);
       g_mutex_unlock(&h->lock);
@@ -360,6 +372,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
       link_free(l);
     }
     g_free(frag);
+    g_string_free(left, TRUE);
   }
   g_free(hello);
   g_string_free(rx, TRUE);
