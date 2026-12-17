@@ -526,7 +526,7 @@ A Red Pitaya streams to one program at a time. When a station has more bands tha
 
 ![Helpers join the hub by themselves — one layer under it](manual/hub-helpers.svg)
 
-**On the hub** (Settings → Bands & modes, with *advanced settings* on): in the column *decoded by*, write **auto** (it is offered in the field's list as *any helper on the LAN*) for each band the hub should offer instead of decoding it. The hub keeps receiving those bands, but decodes none of them itself; a helper that joins gets them. The hub server must be on (Settings → System → Other spotters: *a hub*). The Status table shows such a band as *offered · waiting for a helper*, and *on pc3* once a helper holds it; the Workers table below the bands marks the helper as *helper*.
+**On the hub** (Settings → Bands & modes): in the column *decoded by*, pick **any helper on the LAN (offered)** for each band the hub should offer instead of decoding it. The column is a list to pick from, never a name to type: *this PC*, *any helper*, every PC connected to this hub now (with what it does — *decoding 2 bands*, *connected, idle*) and the workers found on the LAN as the tab opens. It is in sight once another PC is known or a band names one (else under *advanced settings*). A row another PC decodes is tinted in that PC's colour — the same colour in the band × mode matrix, where its line says *→ pc2* — and a legend under the table lists each PC, how many bands it has and whether it is connected. The hub keeps receiving those bands, but decodes none of them itself; a helper that joins gets them. The hub server must be on (Settings → System → Other spotters: *a hub*). The Status table shows such a band as *offered · waiting for a helper*, and *on pc3* once a helper holds it; the Workers table below the bands marks the helper as *helper*.
 
 **On the helper** nothing has to be set: it is an ordinary IonoSpotter whose receiver is *auto* (the default). When it finds the Red Pitaya busy (or finds none) for 20 seconds, it asks the LAN whether a hub offers bands. If one does, it restarts as that hub's helper:
 
@@ -541,7 +541,7 @@ A Red Pitaya streams to one program at a time. When a station has more bands tha
 
 Two helpers never take the same band: the hub hands out each offered band once, and a band frees up again when its helper leaves. A helper that finds nothing free stays on its own and asks again every 30 seconds. **It is one layer only:** a helper never runs a hub of its own, so nobody can join a helper — there is no chain of PCs, every helper talks to the hub directly.
 
-To keep a PC from joining anyone, untick *help a hub by itself* on it. Bands named after one particular worker (a name in *decoded by* instead of *auto*) work as before: only that worker takes them.
+To keep a PC from joining anyone, untick *help a hub by itself* on it. **One particular PC for a band:** on that PC, Settings → Receiver → Source *a hub* (Hosts *auto*), and save — it connects to the hub by itself and waits there, idle; on the hub it then appears in *decoded by*'s list (*pc3 — connected, idle*), and only that PC takes the bands that name it.
 
 ## Log, About and the link
 

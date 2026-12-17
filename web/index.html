@@ -643,10 +643,10 @@
           <legend>Bands <span class="mut" id="band-count"></span></legend>
           <div id="bands-diagram" class="rp-diag rp-only"></div>
           <div class="wrap"><table class="grid bands-edit">
-            <thead><tr><th>RX</th><th title="received — an unticked band stays in the list, off">on</th><th>name</th><th>centre kHz</th><th title="what the receiver takes in: its centre ± half the rate">kHz from – to</th><th class="rp-only" title="the antenna this band listens to — IN1, IN2, or both combined (phasing; needs the agent on the board)">antenna</th><th class="rp-only p1-only" title="where the band's receivers are taken on the board: IP A = receivers 1–8, IP B = 9–16 (8 each)">IP</th><th class="skrs-only" title="the band's own rate (IonoSpotter's own bitstream); empty = Receiver → Rate">rate</th><th class="adv" title="empty = this PC; a worker's name = received here, its IQ passed to that worker, which decodes it">decoded by</th><th></th></tr></thead>
+            <thead><tr><th>RX</th><th title="received — an unticked band stays in the list, off">on</th><th>name</th><th>centre kHz</th><th title="what the receiver takes in: its centre ± half the rate">kHz from – to</th><th class="rp-only" title="the antenna this band listens to — IN1, IN2, or both combined (phasing; needs the agent on the board)">antenna</th><th class="rp-only p1-only" title="where the band's receivers are taken on the board: IP A = receivers 1–8, IP B = 9–16 (8 each)">IP</th><th class="skrs-only" title="the band's own rate (IonoSpotter's own bitstream); empty = Receiver → Rate">rate</th><th class="adv wkc" title="this PC, or another PC on the LAN (a worker): the band is received here, its IQ passed to that PC, which decodes it — the list holds the PCs connected to this hub and the workers found on the LAN">decoded by</th><th></th></tr></thead>
             <tbody id="band-rows"></tbody>
           </table></div>
-          <datalist id="worker-names"></datalist>
+          <div id="wk-note" class="wk-note adv wkc" hidden></div>
           <label id="phase-mode-l" class="phase-mode rp-only" hidden>Combining the two antennas <select name="phase.mode" data-default="auto" data-rec="recommended">
             <option value="auto">Auto (recommended)</option>
             <optgroup class="adv" label="Expert — one method for every band">

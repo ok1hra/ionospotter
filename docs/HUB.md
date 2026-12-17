@@ -49,9 +49,17 @@ The worker needs no `[bands]`: its whole config comes from the hub (see
 "The cluster" below), so it is set in one place. The worker keeps its own
 type, host, name and page.
 
-On the web page (advanced settings): Settings → Bands & modes → *decoded by* on the
-hub; on the worker, Settings → System → Spotters on the LAN → *Use as hub*. A worker connected with
-nothing assigned is listed on the hub's Status page.
+On the web page: on the worker, Settings → Receiver → Source *a hub* (Hosts
+auto — the hub that names it, else the first hub that answers), or Settings →
+System → Spotters on the LAN → *Use as hub*; it connects and waits, idle. On
+the hub, Settings → Bands & modes → *decoded by* is a list to pick from
+(2026-12-17, Dan: "proč musím zadávat název pc, když se workery mohou samy
+propagovat do sítě"): this PC, any helper (`@auto`), the PCs connected now
+(status.json `hub.workers`, with what each does) and the workers the LAN's
+discovery finds (`/api/spotters`, as the tab opens, a minute apart) — each
+its colour, its rows and matrix line tinted, a legend under the table; the
+column leaves *advanced settings* once a PC is known or named. A worker
+connected with nothing assigned is listed on the hub's Status page.
 
 Changing the assignment restarts the hub (every settings change does); the
 link drops, the worker connects again, sees other bands than it was built
