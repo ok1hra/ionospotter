@@ -46,7 +46,20 @@ name=pc2                       ; default: the host name
 ```
 
 The worker needs no `[bands]`: its whole config comes from the hub (see
-"The cluster" below), so it is set in one place. The worker keeps its own
+"The cluster" below), so it is set in one place.
+
+One worker may take bands of several rates (2026-12-17, Dan: "160m and 10m:
+one worker (@hra2) takes one rate — they come at 48000 and 384000 Hz" — the
+config refused that until then): each band goes at the rate the hub
+receives it (IonoSpotter's own bitstream: its `rate=`; Pavel Demin's: its
+IP's). The fragment's `[radio] rate` is its first band's, a band at another
+rate says its own `rate=`, which a worker's config takes whatever its own
+`[rp]` (and the hub reads its fragment back the same way: `[cluster]`); a
+worker that says `rates=1` in its HELLO gets them all, an older one the
+first band's rate only (the hub's log names the bands it did not get).
+Until then a band with its own `rate=` never reached a worker at all: the
+hub's fragment and the worker's merge refused `rate=` without `[rp]
+stream=skrs` of their own, so the worker got nothing to decode. The worker keeps its own
 type, host, name and page.
 
 On the web page: on the worker, Settings → Receiver → Source *a hub* (Hosts
@@ -260,9 +273,9 @@ after the first fragment `prefer` names the bands it runs, so a hub that
 restarts gives the same ones back and the helper does not restart.
 
 The hub gives a helper the bands named for it plus up to `want` free offered
-bands — `prefer` first, then in band order — all at one rate, and marks them
-held at once, so two helpers never get one band; a helper that drops frees
-its bands for the next. A helper with nothing free gets `NONE`.
+bands — `prefer` first, then in band order — each at its own rate, and marks
+them held at once, so two helpers never get one band; a helper that drops
+frees its bands for the next. A helper with nothing free gets `NONE`.
 
 A helper whose IQ stops for 2 min (the hub gone, or `NONE`) deletes the note
 and restarts on its own config: the board may be free again. A helper runs
@@ -317,7 +330,8 @@ in its bands, else the first instance that runs a hub server.
 
 TCP, `[hub] port` (7380). The worker says
 `SKIMHUB 1 HELLO name=<name> version=<v>` (`files=1`: it takes file frames;
-`ab=1`: a phased band's two antennas; `ctl=1`: it takes control frames; a
+`ab=1`: a phased band's two antennas; `ctl=1`: it takes control frames;
+`rates=1`: bands of several rates; a
 helper adds
 `auto=1 want=<n> prefer=<b,b>`); the hub answers
 `SKIMHUB 1 CONFIG <bytes>` + the ini fragment, `SKIMHUB 1 NONE` (nothing

@@ -1109,6 +1109,9 @@ here; what was done and why is in git.
   gates' cluster parts; `[peers]` reads other feeds (`peers.c`); all of it
   leaves on the hub's feed under its call, deduplicated
   (`skim_rbn_feed_spot_external`); UDP 8075 discovery (`discovery.c`).
+  One worker takes bands of several rates (HELLO `rates=1`, each band's
+  `rate=` in its fragment, `hub_rates` in config.c — 2026-12-17, Dan; an
+  older worker the first band's rate only).
   Settings → Bands & modes → *decoded by* is a pick, never a name typed
   (2026-12-17, Dan): this PC, any helper, `status.hub.workers` and the
   LAN's workers (`/api/spotters` as the tab opens) — `wkRefresh` in app.js,
