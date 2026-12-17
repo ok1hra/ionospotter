@@ -88,6 +88,34 @@ table by band (one hour of the range). The role never mattered: the rows
 are by name, and every extractor is judged alike (the station's own RBN
 spots are left out, a shadow sends none).
 
+**Equal conditions** (2026-12-17, Dan: "statistika má počítat jen
+rovnocenné podmínky, tedy od poslední změny nastavení extraktorů a jejich
+shadow — teď například ukazují 0 % chyb extraktory, co se nepoužívají"):
+the page's totals summed every row of the range, so an extractor of other
+settings (strict before v2 took over, its few last hours) stood beside the
+ones of now with numbers from other air — 0 % on a band where it had five
+hours. Now `/api/extcmp` gives `same`: the extractors that ran together at
+the range's end and the hour from which they did (`same_since` in
+extcmp.c). The settings are logged — `<state>/extcmp-roles.tsv`, a line
+where a mode's set of extractors changed (by family: a new version of one is
+the same extractor, a role swapped the same set), written at the minute's
+tick so the bands' pipelines starting one by one give one line; a change
+counts from the next whole hour (the hour it fell in ran both sets). Before
+the log's first line (or with that line only, which says "since then at
+least") the hourly rows tell it: back from the range's end while each
+role's rows are of the same extractor; one of another ends it, so does a
+role first seen after 3 hours with rows but none of it (a shadow added, its
+first hour not whole). `same` sums each band-hour once: every extractor of
+the set gets the band-hour's stations (basis) whether it had a row there or
+not — before, a band-hour where one spotted nothing was missing from its
+recall (hra3 12-15 22Z…12-17, 41 hours: v2 and learned 27 of 3384 stations,
+gated 6, all three recall ~0.5 point too high) — `tot`, `bands` by family,
+`basis` by the range's hours for the page's lines. The charts keep the
+range: the hours before (to the end of the bucket that holds the change)
+under a veil, a line where the totals start, no line drawn across it. Gate
+`extcmp`: the basis filled, a change (and a swap that is none) read back,
+the rows' two endings.
+
 **Across a restart** (2026-12-14, Dan): an hour is judged 1 h 50 min after
 it begins (the hour, 20 min for its last episodes, 30 min for their RBN), and
 until then everything is in memory — before this, every restart in that
