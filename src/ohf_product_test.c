@@ -68,6 +68,30 @@ static void on_spot_h(const char *call, double freq_hz, int snr_db, gboolean cq,
   g_mutex_unlock(&lock);
 }
 
+/* PSK Reporter's stations (cfg.report): "CALL|narrow|grid|Hz\n" … */
+static GString *reports, *reports_h;
+static void on_report(const char *call, double freq_hz, double snr_db, gboolean narrow, const char *grid,
+                      const char *band, gint64 t, gpointer user) {
+  (void)snr_db; (void)band; (void)t;
+  g_mutex_lock(&lock);
+  g_string_append_printf(user ? reports_h : reports, "%s|%s|%s|%.0f\n", call, narrow ? "N" : "W", grid, freq_hz);
+  g_mutex_unlock(&lock);
+}
+/* a tapped B line (the worker's helper) with its fields changed: "OHFX …\tB\t…" */
+static char *b_line_with(const char *tapped_line, int narrow, int pay, int beacon, const char *call, const char *cfo) {
+  char **f = g_strsplit(tapped_line, "\t", -1);
+  if (g_strv_length(f) < 19) { g_strfreev(f); return NULL; }
+  /* f[0] "OHFX dial run origin", f[1] "B", then t hz narrow hdr pay gear call seq rv len beacon grid pwr caps snr evm cfo */
+  g_free(f[4]); f[4] = g_strdup_printf("%d", narrow);
+  g_free(f[6]); f[6] = g_strdup_printf("%d", pay);
+  g_free(f[8]); f[8] = g_strdup(call);
+  g_free(f[12]); f[12] = g_strdup_printf("%d", beacon);
+  g_free(f[18]); f[18] = g_strdup(cfo);
+  char *l = g_strjoinv("\t", f);
+  g_strfreev(f);
+  return l;
+}
+
 /* ---- L2 frames, as a sender packs them (frames.py) ------------------------------- */
 static const char ALPHA[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/";
 static void put_addr(GByteArray *b, const char *call, int ssid, gboolean broadcast) {
@@ -178,6 +202,8 @@ static void rm_tree(const char *p) {
 int main(int argc, char **argv) {
   if (argc < 2) { g_printerr("usage: %s <ionospotter-ohfd>\n", argv[0]); return 2; }
   spots = g_string_new(NULL);
+  reports = g_string_new(NULL);
+  reports_h = g_string_new(NULL);
 
   /* the dials */
   SkimOhfDial d[SKIM_OHF_MAX_SLOTS];
@@ -194,15 +220,15 @@ int main(int argc, char **argv) {
         (i && d[i].dial_hz <= d[i - 1].dial_hz)) { bands_ok = FALSE; }
   }
   check("dials: blank = the band plans' 29 calling frequencies, 160 to 6 m, each in its band, rising",
-        nd == 29 && d[0].dial_hz == 1840000 && strcmp(bands[0], "160m") == 0 && d[nd - 1].dial_hz == 50320000 &&
+        nd == 29 && d[0].dial_hz == 1838000 && strcmp(bands[0], "160m") == 0 && d[nd - 1].dial_hz == 50330000 &&
         strcmp(bands[nd - 1], "6m") == 0 && bands_ok);
   guint nn = 0;
   for (guint i = 0; i < nd; i++) {
     nn += d[i].narrow;
     if (d[i].dial_hz == 10133000 && !d[i].narrow) { nn = 99; }
-    if ((d[i].dial_hz == 7088000 || d[i].dial_hz == 14115000 || d[i].dial_hz == 28110000) && d[i].narrow) { nn = 99; }
+    if ((d[i].dial_hz == 7088000 || d[i].dial_hz == 14145000 || d[i].dial_hz == 28110000) && d[i].narrow) { nn = 99; }
   }
-  check("dials: 30 m and the R1 narrow callers 500 Hz only, 7.088 / 14.115 / 28.110 whole", nn == 7);
+  check("dials: 30 m and the narrow callers 500 Hz only, 7.088 / 14.145 / 28.110 whole", nn == 9);
   /* the page's list (web/app.js OHF_DIALS: the waterfall's idle dials, the matrix) = this one */
   if (argc > 2) {
     gchar *js = NULL;
@@ -233,8 +259,8 @@ int main(int argc, char **argv) {
   }
   char *def = skim_ohf_default_dials();
   check("dials: the default as [ohf] dials writes it — 60 m's half kHz kept",
-        def && g_str_has_prefix(def, "1.840 1.842 3.581") && strstr(def, " 5.3305 ") && strstr(def, " 10.133n ") &&
-        g_str_has_suffix(def, " 50.320"));
+        def && g_str_has_prefix(def, "1.838n 1.845 3.581") && strstr(def, " 5.3305 ") && strstr(def, " 10.133n ") &&
+        g_str_has_suffix(def, " 50.330"));
   g_free(def);
   nd = skim_ohf_parse_dials("14.115, 7088n 3580000", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
   check("dials: MHz, kHz with n, Hz; their bands", nd == 3 && d[0].dial_hz == 14115000 && d[1].narrow &&
@@ -300,7 +326,7 @@ int main(int argc, char **argv) {
   /* it is a worker too: each line of its helper for a hub (below) */
   tapped = g_ptr_array_new_with_free_func(g_free);
   SkimHdOhfConfig cfg = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = save,
-                          .spot = on_spot, .tap = on_tap };
+                          .spot = on_spot, .report = on_report, .tap = on_tap };
   SkimHdOhf *o = skim_hd_ohf_new(&cfg, 1, names, centres, rates);
   check("the band holds its dial", skim_hd_ohf_band_used(o, 0));
   const guint blk = 960;
@@ -344,6 +370,25 @@ int main(int argc, char **argv) {
         g_strv_length(g_strsplit(spots->str, "\n", -1)) == 4);
   check("the spots at the dial + ~1500 Hz", strstr(spots->str, "|14116500\n") != NULL ||
         strstr(spots->str, "|14116499\n") != NULL || strstr(spots->str, "|14116501\n") != NULL);
+  g_print("  PSK Reporter:\n%s", reports->str);
+  {
+    char **r = g_strsplit(reports->str, "\n", -1);
+    guint n = 0, wide = 0, near = 0, hra = 0, dgr = 0, grid = 0;
+    for (char **x = r; *x && **x; x++) {
+      char **f = g_strsplit(*x, "|", -1);
+      n++;
+      wide += !strcmp(f[1], "W");
+      near += fabs(g_ascii_strtod(f[3], NULL) - 14116500) < 5;
+      hra += !strcmp(f[0], "OK1HRA");
+      dgr += !strcmp(f[0], "OK2DGR");
+      grid += !strcmp(f[0], "OK1HRA") && !strcmp(f[2], "JO70");
+      g_strfreev(f);
+    }
+    g_strfreev(r);
+    check("PSK Reporter: every decoded burst, unfolded (the beacon, the datagram, the file's four), wide, at the "
+          "dial + 1500 Hz + its CFO", n == 6 && wide == 6 && near == 6 && hra == 5 && dgr == 1);
+    check("PSK Reporter: the beacon's locator with it", grid == 1);
+  }
   check("/api/ohf for everyone: sizes, no text, no file name", !strstr(items, "pse k") && !strstr(items, "log.adi") &&
         strstr(items, "\"kind\":\"file\"") != NULL);
   check("/api/ohf for the manager: the text, the file's name", strstr(items_m, "pse k") && strstr(items_m, "log.adi"));
@@ -355,7 +400,7 @@ int main(int argc, char **argv) {
     spots_h = g_string_new(NULL);
     const gboolean remote[] = { TRUE };
     SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = hsave,
-                           .spot = on_spot_h, .band_remote = remote };
+                           .spot = on_spot_h, .report = on_report, .user = GINT_TO_POINTER(0), .band_remote = remote };
     SkimHdOhf *oh = skim_hd_ohf_new(&hc, 1, names, centres, rates);
     check("cluster: the hub keeps the worker's dial", skim_hd_ohf_band_used(oh, 0));
     for (guint i0 = 0; i0 < 200 * blk; i0 += blk) { skim_hd_ohf_push_at(oh, 0, iq, blk, t_us + i0); }   /* nothing taken */
@@ -368,6 +413,24 @@ int main(int argc, char **argv) {
     g_print("  cluster: %u lines, hub spots:\n%s", tapped->len, spots_h->str);
     check("cluster: every line of the worker's helper taken by the hub", tapped->len > 6 && took == tapped->len);
     check("cluster: the hub's spots are the worker's", strcmp(spots_h->str, spots->str) == 0);
+    /* reports went to the same string as the worker's (user 0): twice each */
+    check("cluster: the hub reports what the worker heard to PSK Reporter",
+          g_strv_length(g_strsplit(reports->str, "\n", -1)) == 13);
+    /* a header alone (a DE spot, no report) and a narrow beacon with a CFO */
+    const char *bl = NULL;
+    for (guint i = 0; i < tapped->len && !bl; i++) {
+      if (strstr(tapped->pdata[i], "\tB\t")) { bl = tapped->pdata[i]; }
+    }
+    char *ho = bl ? b_line_with(bl, 0, 0, 0, "OK9HDR", "0.0") : NULL, *nb = bl ? b_line_with(bl, 1, 1, 1, "OK9NAR", "12.5") : NULL;
+    g_string_truncate(reports, 0);
+    const gboolean in = ho && nb && skim_hd_ohf_inject_line(oh, ho + 5) && skim_hd_ohf_inject_line(oh, nb + 5);
+    g_print("  header alone + narrow beacon: spots\n%s  reports\n%s", spots_h->str, reports->str);
+    check("PSK Reporter: a header alone spotted (DE) but never reported",
+          in && strstr(spots_h->str, "OK9HDR|DE|") && !strstr(reports->str, "OK9HDR"));
+    check("PSK Reporter: a narrow burst as narrow, its RF with the CFO",
+          strstr(reports->str, "OK9NAR|N|JO70|14116513\n") || strstr(reports->str, "OK9NAR|N|JO70|14116512\n"));
+    g_free(ho);
+    g_free(nb);
     check("cluster: the hub's counts (six bursts, six payloads, the file)",
           strstr(hj, "\"bursts\":6,") && strstr(hj, "\"payloads\":6,") && strstr(hj, "\"files\":1,"));
     check("cluster: the hub's palette: the text and the file's name", strstr(hi, "pse k") && strstr(hi, "log.adi"));

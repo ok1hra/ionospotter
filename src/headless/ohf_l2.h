@@ -2,7 +2,7 @@
  *
  * A C port of the receive side of open-hf-2800's frames.py / callsign.py /
  * cbor_codec.py / file_transfer.py (Jason Milldrum NT7S, MIT; upstream
- * commit 5ae4fb7, v0.5.2-beta.3's additions) as WIFILT's data/ohf-l2.js and
+ * commit 5ae4fb7, v0.5.2-beta.3's additions, v0.5.3's file abort) as WIFILT's data/ohf-l2.js and
  * ohf-files.js have it: the 8-byte base-38 addresses, DGRAM / DATA /
  * DATA_BURST (every subframe whose own CRC-32 passed) and the control frames
  * (v0.5's QSY_REQ / QSY_ACK too), the payload's zlib (16 KiB at most a

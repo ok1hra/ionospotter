@@ -6,7 +6,8 @@
  * file of someone else's link put together from zlib chunks that came out
  * of order (whole, its SHA-256 right), one with a chunk missing (given up
  * on after the idle time), a DATA_BURST with a broken subframe; v0.5.2's QSY
- * frames, a #TALKGROUP relay's author, a bulletin's header, the 16 KiB cap.
+ * frames, a #TALKGROUP relay's author, a bulletin's header, the 16 KiB cap;
+ * v0.5.3's file abort (either side) and the next transfer on the other epoch.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -100,13 +101,19 @@ static GByteArray *file_stream(const char *name, const guint8 *data, gsize n) {
   g_byte_array_unref(meta);
   return s;
 }
-/* a DATA frame: NT7S-1 → KH6/W1ABC-2, session 0x1234, the chunk zlib'd */
+/* a DATA frame: NT7S-1 → KH6/W1ABC-2, session 0x1234, the chunk zlib'd, on
+ * transfer epoch 0 or 1 */
+static GByteArray *data_frame_ep(int stream, guint seq, guint32 off, const guint8 *p, gsize n, gboolean fin, int epoch);
 static GByteArray *data_frame(int stream, guint seq, guint32 off, const guint8 *p, gsize n, gboolean fin) {
+  return data_frame_ep(stream, seq, off, p, n, fin, 0);
+}
+static GByteArray *data_frame_ep(int stream, guint seq, guint32 off, const guint8 *p, gsize n, gboolean fin, int epoch) {
   uLongf zn = compressBound((uLong)n);
   guint8 *z = g_malloc(zn);
   compress2(z, &zn, p, (uLong)n, 6);
   GByteArray *f = g_byte_array_new();
-  const guint8 head[4] = { OHF_L2_MAGIC, OHF_FT_DATA, (guint8)(OHF_COMP_ZLIB | (fin ? OHF_FLAG_FIN : 0)), (guint8)stream };
+  const guint8 head[4] = { OHF_L2_MAGIC, OHF_FT_DATA,
+                           (guint8)(OHF_COMP_ZLIB | (fin ? OHF_FLAG_FIN : 0) | (epoch ? OHF_FLAG_EPOCH : 0)), (guint8)stream };
   g_byte_array_append(f, head, 4);
   put16(f, seq); put16(f, 0x1234);
   GByteArray *a = hex("8a43a3a6e254e004"), *b = hex("77c597751714a908");
@@ -234,6 +241,100 @@ static void v05(void) {
   }
 }
 
+/* v0.5.3: a file transfer aborted without the link (STREAM_RESUME {abort,
+ * side, epoch}), and the next transfer on the other epoch */
+static GByteArray *stream_resume(gboolean from_receiver, const char *side, int epoch, gboolean abort) {
+  GByteArray *f = g_byte_array_new();
+  const guint8 head[4] = { OHF_L2_MAGIC, OHF_FT_STREAM_RESUME, 0, OHF_ST_FILE };
+  g_byte_array_append(f, head, 4);
+  put16(f, 40); put16(f, 0x1234);
+  GByteArray *a = hex("8a43a3a6e254e004"), *b = hex("77c597751714a908");     /* NT7S-1, KH6/W1ABC-2 */
+  g_byte_array_append(f, (from_receiver ? b : a)->data, 8); g_byte_array_append(f, (from_receiver ? a : b)->data, 8);
+  g_byte_array_unref(a); g_byte_array_unref(b);
+  if (abort) {
+    cbor_head(f, 5, 4);
+    cbor_uint(f, "rx_offset", 0);
+    cbor_text(f, "abort"); guint8 t = 0xf5; g_byte_array_append(f, &t, 1);
+    cbor_str(f, "side", side);
+    cbor_uint(f, "epoch", (guint)epoch);
+  } else {
+    cbor_head(f, 5, 1);
+    cbor_uint(f, "rx_offset", 1000);
+  }
+  return f;
+}
+static void feed_chunks(OhfMon *m, const GByteArray *st, gsize from, gsize to, int epoch, double *t) {
+  const gsize CH = 500, nch = (st->len + CH - 1) / CH;
+  for (gsize i = from; i < to && i < nch; i++) {
+    GByteArray *f = data_frame_ep(OHF_ST_FILE, (guint)i, (guint32)(i * CH), st->data + i * CH, MIN(CH, st->len - i * CH),
+                                  i == nch - 1, epoch);
+    ohf_mon_feed(m, "NT7S-1", f->data, f->len, *t += 3);
+    g_byte_array_unref(f);
+  }
+}
+static void feed_frame(OhfMon *m, GByteArray *f, double *t) {
+  ohf_mon_feed(m, "NT7S-1", f->data, f->len, *t += 3);
+  g_byte_array_unref(f);
+}
+static void aborts(void) {
+  guint8 da[2400], db[1800];
+  for (gsize i = 0; i < sizeof da; i++) { da[i] = (guint8)((i * 7) ^ (i >> 5)); }
+  for (gsize i = 0; i < sizeof db; i++) { db[i] = (guint8)((i * 11) ^ (i >> 3)); }
+  GByteArray *A = file_stream("first.bin", da, sizeof da), *B = file_stream("second.txt", db, sizeof db);
+  /* the sender aborts: what came of the first file is kept at once; a repeated
+   * abort naming the epoch the next file already runs on leaves that one */
+  {
+    Got g;
+    got_init(&g);
+    OhfMon *m = ohf_mon_new(on_ev, &g);
+    double t = 0;
+    feed_chunks(m, A, 0, 3, 0, &t);
+    feed_frame(m, stream_resume(FALSE, "tx", 1, FALSE), &t);
+    CHECK(g.files == 0, "a plain STREAM_RESUME closed the transfer");
+    feed_frame(m, stream_resume(FALSE, "tx", 1, TRUE), &t);
+    CHECK(g.files == 1 && !g.complete && strcmp(g.name, "first.bin") == 0 && g.file->len > 0,
+          "abort (tx): %d files, complete %d, '%s'", g.files, g.complete, g.name);
+    feed_chunks(m, B, 0, 1, 1, &t);
+    feed_frame(m, stream_resume(FALSE, "tx", 1, TRUE), &t);
+    feed_chunks(m, B, 1, 99, 1, &t);
+    CHECK(g.files == 2 && g.complete && g.sha_ok && strcmp(g.name, "second.txt") == 0 && g.file->len == sizeof db,
+          "the next file after a repeated abort: %d files, complete %d, sha %d, '%s'", g.files, g.complete, g.sha_ok, g.name);
+    ohf_mon_free(m);
+    got_clear(&g);
+  }
+  /* the receiver aborts (its frame runs the other way) */
+  {
+    Got g;
+    got_init(&g);
+    OhfMon *m = ohf_mon_new(on_ev, &g);
+    double t = 0;
+    feed_chunks(m, A, 0, 2, 1, &t);
+    feed_frame(m, stream_resume(TRUE, "rx", 0, TRUE), &t);
+    CHECK(g.files == 1 && !g.complete && strcmp(g.name, "first.bin") == 0, "abort (rx): %d files", g.files);
+    ohf_mon_free(m);
+    got_clear(&g);
+  }
+  /* the abort unheard: the next file on the other epoch, its first chunk heard
+   * after its second — the first file is closed, the second put together whole */
+  {
+    Got g;
+    got_init(&g);
+    OhfMon *m = ohf_mon_new(on_ev, &g);
+    double t = 0;
+    feed_chunks(m, A, 0, 3, 0, &t);
+    feed_chunks(m, B, 1, 2, 1, &t);
+    CHECK(g.files == 1 && !g.complete && strcmp(g.name, "first.bin") == 0, "another epoch mid-file: %d files", g.files);
+    feed_chunks(m, B, 0, 1, 1, &t);
+    feed_chunks(m, B, 2, 99, 1, &t);
+    CHECK(g.files == 2 && g.complete && g.sha_ok && strcmp(g.name, "second.txt") == 0,
+          "the second file from its second chunk on: %d files, complete %d, sha %d", g.files, g.complete, g.sha_ok);
+    ohf_mon_free(m);
+    got_clear(&g);
+  }
+  g_byte_array_unref(A);
+  g_byte_array_unref(B);
+}
+
 int main(void) {
   /* the addresses */
   for (gsize i = 0; i < G_N_ELEMENTS(CALLS); i++) {
@@ -353,6 +454,7 @@ int main(void) {
   }
   g_byte_array_unref(st);
   v05();
+  aborts();
   if (fails) { fprintf(stderr, "ohf-l2: %d failed\n", fails); return 1; }
   printf("ohf-l2: ok\n");
   return 0;
