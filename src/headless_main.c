@@ -6500,7 +6500,7 @@ static void jtty_spot(const char *call, double freq_hz, int snr_db, gboolean cq,
 
 /* An OHF sender (a reader thread of ohf.c, folded there): [filter], then
  * the telnet feed ([feed] telnet decides: "OHF  12 dB  CQ"; never the RBN's
- * port, not PSK Reporter — no ADIF mode), or the page alone. Its message is
+ * port; PSK Reporter has its own way, ohf_report), or the page alone. Its message is
  * what was sent and how big, never what (Dan, 2026-12-11). */
 static void ohf_spot(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
                      const char *msg, guint alone, gpointer user) {
@@ -6525,6 +6525,29 @@ static void ohf_spot(const char *call, double freq_hz, int snr_db, gboolean cq, 
   spot_alone = 0;
   spot_de = FALSE;
   spot_msg = NULL;
+}
+
+/* An OHF station for PSK Reporter (ohf.c's reader: a beacon or a decoded
+ * payload, never a header alone): [filter], never our own call, then as
+ * open-hf-2800's reporter sends it (v0.5.3 pskreporter.rs) — mode OHF2800 or
+ * OHF500, a narrow burst's SNR moved from its 500 Hz to the wide one's
+ * (NARROW_SNR_OFFSET_DB 7.8), the dB an int8. [feed] pskreporter decides. */
+#define OHF_NARROW_SNR_OFFSET_DB 7.8
+static void ohf_report(const char *call, double freq_hz, double snr_db, gboolean narrow, const char *grid,
+                       const char *band, gint64 t, gpointer user) {
+  Hd *h = user;
+  if (!h->pskr || !(h->cfg.pskr_more & SKIM_HD_R_OHF)) { return; }
+  if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }   /* [filter] */
+  if (h->cfg.feed_call) {
+    char me[16];
+    g_strlcpy(me, h->cfg.feed_call, sizeof me);
+    char *sl = strchr(me, '-');
+    if (sl) { *sl = 0; }
+    if (g_ascii_strcasecmp(me, call) == 0) { return; }
+  }
+  const double db = narrow ? snr_db - OHF_NARROW_SNR_OFFSET_DB : snr_db;
+  const int snr = isfinite(db) ? (int)CLAMP(lround(db), -128, 127) : 0;
+  skim_pskr_add(h->pskr, call, grid, freq_hz, snr, narrow ? "OHF500" : "OHF2800", band, t);
 }
 
 /* An OHF burst whose header was read (ohf.c's reader): the statistics' calls decoded, its SNR */
@@ -8138,7 +8161,7 @@ int main(int argc, char **argv) {
   /* PSK Reporter ([ft8] / [js8] upload, one receiver under [ft8] call and
    * locator): before the spots come; a worker's hub reports its IQ */
   const gboolean up8 = c->ft8 && c->ft8_upload, upj = c->js8 && c->js8_upload;
-  const guint upm = c->pskr_more & ~(c->wspr ? 0u : SKIM_HD_R_WSPR);   /* CW, RTTY, WSPR */
+  const guint upm = c->pskr_more & ~(c->wspr ? 0u : SKIM_HD_R_WSPR) & ~(c->ohf ? 0u : SKIM_HD_R_OHF);   /* CW, RTTY, WSPR, OHF */
   if (c->upload_no_station) {
     g_warning("uploads: PSK Reporter / WSPRnet are ticked in Settings → Feed, but [feed] call and "
               "[station] locator are not both set — nothing is uploaded");
@@ -8149,6 +8172,7 @@ int main(int argc, char **argv) {
     if (up8) { g_ptr_array_add(what, (gpointer) "WSJT-X 3.0.2 FT8/FT4"); }
     if (upj) { g_ptr_array_add(what, (gpointer) "JS8Call-improved JS8"); }
     if (upm & SKIM_HD_R_WSPR) { g_ptr_array_add(what, (gpointer) "WSJT-X wsprd"); }
+    if (upm & SKIM_HD_R_OHF) { g_ptr_array_add(what, (gpointer) "open-hf-2800 OHF"); }
     g_ptr_array_add(what, NULL);
     char *list = g_strjoinv(", ", (char **)what->pdata);
     g_ptr_array_free(what, TRUE);
@@ -8329,7 +8353,7 @@ int main(int argc, char **argv) {
     for (guint i = 0; i < h->nb; i++) { omerged[i] = c->band[i].phased && c->phase_merged_ohf; }
     const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow,
                                  .save_dir = odir, .keep_days = c->ohf_keep_days, .max_mb = c->ohf_max_mb,
-                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .user = h,
+                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .report = ohf_report, .user = h,
                                  .band_remote = remote,
                                  .tap = c->source == SKIM_HD_SOURCE_HUB ? ohf_tap : NULL };
     h->ohf = skim_hd_ohf_new(&oc, h->nb, names, centres, rates);

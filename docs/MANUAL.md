@@ -289,7 +289,7 @@ A click on the pill switches; the choice is kept in your browser. In Fast RX the
 **OHF** — [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's open HF data modem: bursts of a few seconds, 2.8 kHz wide (gears G0–G7) or in one of four 500-Hz slots (N1–N3), with no time slots. A line a burst: the time, SNR, the audio frequency, the sender, and what it carried — *BEACON* (with its locator and power), *DGRAM*, *DATA*, *CHAT* or *FILE* and its size. The pill works as JTTY's:
 
 - **HERE** (the default) — your browser decodes the sound itself with WIFILT's JavaScript port of open-hf-2800's receiver (the same version as the station's C one). The waterfall tunes its sound 200 Hz under the dial, USB 3 kHz, so the whole 2.8-kHz channel and the four narrow slots are heard; any dial works. Opening CW, RTTY or JTTY closes it, and the other way round.
-- **STATION** — what the station's own OHF decoder hears on that dial, all the time. Its dials are the calling frequencies of open-hf-2800's band plans for every region (several on a band: 60 m has seven), so a band at a wide enough rate is heard on all of them at once.
+- **STATION** — what the station's own OHF decoder hears on that dial, all the time. Its dials are the calling frequencies of open-hf-2800's band plans for every region (several on a band: 60 m has seven), so a band at a wide enough rate is heard on all of them at once. The stations it hears also go to PSK Reporter as upstream reports them (mode OHF2800, or OHF500 for a narrow burst) while *Where the spots go* ticks OHF for PSK Reporter — the default.
 
 What a burst carried — a datagram's or a chat's text, a file — is shown only to the manager (a visitor sees its kind and size, as in the DX cluster); a file the station put together has a ⤓ to download it. In Fast RX the OHF palette decodes HERE, on the frequency Fast RX is tuned to.
 
@@ -472,7 +472,7 @@ The routes matrix says *where* a mode goes; how often the same station is sent a
 | Telnet feed — FT8, FT4, JS8, JTTY, WSPR, OHF | A call once a band and mode in 10 minutes (OHF: a station's file once more beside its beacon); JS8 and a one-frame JTTY message only once confirmed (the page shows them before) |
 | Not calling CQ (CW, ·DE) | The page and the archive only, a call once a band in 10 minutes — never the telnet feed, the RBN or PSK Reporter |
 | A worker's or a peer's spot | Dropped when this feed sent the call within 10 minutes and 300 Hz, whoever spotted it |
-| PSK Reporter | A datagram at most every 5 minutes (sooner only when full); each call once an hour a band and mode |
+| PSK Reporter | A datagram at most every 5 minutes (sooner only when full); each call once an hour a band and mode (OHF: a beacon or a station that sent something — a header alone is spotted, not reported) |
 | WSPRnet | Each spot after its 2-minute cycle; a failed post is tried again with the next cycle |
 | IonoSpotter Server | Each spot as it goes out, in order; after a lost connection the spots of the last 2 hours not yet confirmed are sent again |
 

@@ -420,6 +420,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   if (nf < 2) { g_strfreev(f); return; }
   const char k = f[0][0];
   Spot sp = { 0 };
+  struct { gboolean any, narrow; char call[16], grid[8]; double rf, snr; } rep = { 0 };   /* PSK Reporter's */
   char heard[16] = "";
   double heard_snr = 0;
   const double t = g_ascii_strtod(f[1], NULL);
@@ -475,6 +476,14 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     if (hdr && sender_call(it->call, call, sizeof call)) {
       g_strlcpy(heard, call, sizeof heard);
       heard_snr = it->snr;
+      if (beacon || pay) {                       /* not a header alone (pskreporter.rs's rule) */
+        rep.any = TRUE;
+        rep.narrow = atoi(f[3]) != 0;
+        g_strlcpy(rep.call, call, sizeof rep.call);
+        g_strlcpy(rep.grid, beacon ? it->grid : "", sizeof rep.grid);
+        rep.rf = s->dial_hz + it->hz + g_ascii_strtod(f[17], NULL);   /* + the CFO: the burst's own RF */
+        rep.snr = it->snr;
+      }
       if (beacon) {
         save_line(o, s, it, it->grid[0] ? it->grid : "-");
         if (fold_ok(o, call, s->band, NULL)) {
@@ -619,6 +628,9 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   g_mutex_unlock(&o->lock);
   g_strfreev(f);
   if (heard[0] && o->cfg.heard) { o->cfg.heard(heard, s->band, heard_snr, o->cfg.user); }
+  if (rep.any && o->cfg.report) {
+    o->cfg.report(rep.call, rep.rf, rep.snr, rep.narrow, rep.grid, s->band, t_ms / 1000, o->cfg.user);
+  }
   if (sp.any && o->cfg.spot) {
     o->cfg.spot(sp.call, sp.rf, sp.snr, sp.cq, s->band, now_ms() / 1000, sp.msg, sp.alone, o->cfg.user);
   }

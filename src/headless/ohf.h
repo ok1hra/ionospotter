@@ -42,7 +42,7 @@ typedef struct {
 } SkimOhfDial;
 
 /* open-hf-2800's calling frequencies, 160 to 6 m, the union of its band
- * plan profiles (v0.5.2-beta.3: us-fcc, uk-rsgb, iaru-r1/r2/r3,
+ * plan profiles (v0.5.4-beta.1, revised 2026-12-15: us-fcc, uk-rsgb, iaru-r1/r2/r3,
  * unrestricted), NULL-terminated; tools/ohf-dials.py makes it. */
 extern const SkimOhfDial SKIM_OHF_DIALS[];
 /* "7.088 10.133n 14.115 28110" (MHz, or kHz over 1000; a trailing n = the
@@ -62,6 +62,16 @@ gboolean skim_ohf_covers(double centre, double rate, double dial_hz);
  * had it, or not merged). */
 typedef void (*SkimHdOhfSpotCb)(const char *call, double freq_hz, int snr_db, gboolean cq,
                                 const char *band, gint64 t, const char *msg, guint alone, gpointer user);
+
+/* A station to report to PSK Reporter (a reader thread), as open-hf-2800's
+ * own reporter picks them (v0.5.3, ohf-modemd pskreporter.rs): a beacon or a
+ * burst whose payload decoded — never a header alone (its CRC can pass on
+ * noise) — and none of the DX cluster's folding; its call (SSID gone), the
+ * RF (dial + carrier + the burst's CFO), the SNR as the receiver measured it
+ * (a narrow burst's in its 500 Hz), narrow or wide, a beacon's locator ("" =
+ * none). */
+typedef void (*SkimHdOhfReportCb)(const char *call, double freq_hz, double snr_db, gboolean narrow,
+                                  const char *grid, const char *band, gint64 t, gpointer user);
 
 /* A sender heard (a reader thread): a burst whose header was read, its call
  * (SSID gone), band and SNR — the statistics' "calls decoded". */
@@ -89,6 +99,7 @@ typedef struct {
                                         * once ([phase] merged_ohf; NULL = none) */
   SkimHdOhfSpotCb spot;
   SkimHdOhfHeardCb heard;              /* NULL = none                            */
+  SkimHdOhfReportCb report;            /* PSK Reporter's stations (NULL = none)  */
   gpointer        user;
   /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
    * lines come in by skim_hd_ohf_inject_line (NULL = none) */

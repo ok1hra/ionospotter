@@ -4,7 +4,8 @@
  * modem/open_hf_l2/rig_io.py), function for function; WIFILT 1b34d67's
  * receiver fixes of v0.5.2-beta.3 (915d574): the header consistency check,
  * the narrowband QRM notcher with an un-notched retry, the debiased
- * coherence.
+ * coherence; v0.5.3's (57656a8, in v0.5.4-beta.1 c1f4a3d): a narrow
+ * burst's UW channel estimate and SNR with the LS noise taken out.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
  * Ported from open-hf-2800 (C) Jason Milldrum NT7S, MIT (src/ohf/LICENSE).
@@ -401,17 +402,47 @@ static UwEst estimate_uw_cirs(OhfArena *a, OhfCx rx, int nBlocks, int nData, int
   UwModel *m = uw_model(nUw, lPre, lPost);
   CM pls = uw_pinv(a, m, 1e-4);
   double *resid = OA_NEW(a, double, nBlocks + 1), *sigp = OA_NEW(a, double, nBlocks + 1);
+  double *pdp = OA_NEW(a, double, m->nTaps);
+  for (int t = 0; t < m->nTaps; t++) pdp[t] = 0;
   for (int k = 0; k <= nBlocks; k++) {
     OhfCx y = uw_obs(rx, k, nBlock, m), h = mul_vec(a, pls, y.re, y.im);
     resid[k] = resid_power(a, m, y, h) / imax(m->nObs - m->nTaps, 1);
-    double s = 0; for (int t = 0; t < m->nTaps; t++) s += h.re[t] * h.re[t] + h.im[t] * h.im[t];
+    double s = 0;
+    for (int t = 0; t < m->nTaps; t++) { double p = h.re[t] * h.re[t] + h.im[t] * h.im[t]; s += p; pdp[t] += p; }
     sigp[k] = s;
   }
-  double sig = dmax(median(sigp, nBlocks + 1), 1e-18);
-  double noise = dmax(dmax(median(resid, nBlocks + 1), sig * 1e-6), 1e-18);
-  double snrDb = 10 * log10(sig / noise);
-  double reg = clip(noise / dmax(sig / m->nTaps, 1e-18), 1e-6, 4.0);
-  CM pl = uw_pinv(a, m, reg);
+  for (int t = 0; t < m->nTaps; t++) pdp[t] *= 1.0 / (nBlocks + 1);
+  double sigRaw = dmax(median(sigp, nBlocks + 1), 1e-18);
+  double noise = dmax(dmax(median(resid, nBlocks + 1), sigRaw * 1e-6), 1e-18);
+  double snrDb;
+  CM pl;
+  if (nData <= 32) {
+    /* v0.5.3 (57656a8): narrow (a 16-symbol UW, 6 taps, 11 observations,
+     * 5 degrees of freedom) — the LS estimate's noise taken out of the SNR
+     * and of an Empirical-Bayes prior a tap, so the empty taps bring no noise
+     * into the TV-MMSE and the real paths stay as they are */
+    double *gain = OA_NEW(a, double, m->nTaps), gainSum = 0;
+    for (int t = 0; t < m->nTaps; t++) {
+      double g = 0;
+      for (int i = 0; i < m->nObs; i++) { double r = pls.re[t * m->nObs + i], q = pls.im[t * m->nObs + i]; g += r * r + q * q; }
+      gain[t] = g; gainSum += g;
+    }
+    double sig = dmax(dmax(sigRaw - noise * gainSum, 0.05 * sigRaw), 1e-18);
+    double floor_ = dmax(sig * 1e-3, 1e-18), mainFloor = dmax(sig / m->nTaps, 1e-18);
+    CM G = gram(a, m->U, 0);
+    for (int t = 0; t < m->nTaps; t++) {
+      double prior = dmax(pdp[t] - noise * gain[t], floor_);
+      if (t == lPre) prior = dmax(prior, mainFloor);
+      G.re[t * m->nTaps + t] += clip(noise / prior, 1e-6, 1e3);
+    }
+    pl = csolve(a, G, m->Uh);
+    snrDb = 10 * log10(sig / noise);
+  } else {
+    /* wide: one prior for every tap (an IF filter's edge ringing stays seen) */
+    double reg = clip(noise / dmax(sigRaw / m->nTaps, 1e-18), 1e-6, 4.0);
+    pl = uw_pinv(a, m, reg);
+    snrDb = 10 * log10(sigRaw / noise);
+  }
   UwEst e;
   e.nH = nBlocks + 1;
   e.hUws = OA_NEW(a, OhfCx, nBlocks + 1);
@@ -432,6 +463,17 @@ static UwEst estimate_uw_cirs(OhfArena *a, OhfCx rx, int nBlocks, int nData, int
   }
   e.noise = noise; e.snrDb = snrDb; e.coh = coh; e.m = m;
   return e;
+}
+
+double ohf_uw_cir_probe(OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost, double *pw) {
+  OhfArena *a = ohf_arena_new();
+  UwEst e = estimate_uw_cirs(a, rx, nBlocks, nData, nUw, lPre, lPost);
+  const int nTaps = lPre + lPost + 1;
+  for (int k = 0; k <= nBlocks; k++)
+    for (int t = 0; t < nTaps; t++) pw[k * nTaps + t] = e.hUws[k].re[t] * e.hUws[k].re[t] + e.hUws[k].im[t] * e.hUws[k].im[t];
+  const double snr = e.snrDb;
+  ohf_arena_free(a);
+  return snr;
 }
 
 typedef struct { CM H; OhfCx yc; } TvBlk;
