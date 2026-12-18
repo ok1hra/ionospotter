@@ -701,26 +701,29 @@ int main(void) {
             parse(&c, t1, NULL) &&
             c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY | SKIM_HD_R_OHF) &&
             c.route[SKIM_HD_TO_RBN] == SKIM_HD_R_CW &&
-            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4) && c.route[SKIM_HD_TO_WSPRNET] == 0 &&
+            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_OHF) && c.route[SKIM_HD_TO_WSPRNET] == 0 &&
             !c.feed_rtty && !c.ft8_feed && c.js8_feed);
       g_free(t1);
       t1 = g_strconcat(st, "[feed]\nrtty=false\ntelnet=cw, rtty,FT4\nrbn=none\npskreporter=JS8\nwsprnet=\n"
                        "archive=CW\n[js8]\nenabled=true\nupload=false\n", NULL);
       check("[ohf]: the band plans' dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
-            "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed, never PSK Reporter",
+            "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed and PSK Reporter (v0.5.3)",
             parse(&c, "[bands]\n40m=7045500 cw,ohf\n", NULL) && !c.ohf_dials && c.ohf_narrow && c.ohf_save &&
             c.ohf_keep_days == 90 && c.ohf_max_mb == 1000 && c.band[0].ohf && c.ohf &&
-            (c.route[SKIM_HD_TO_TELNET] & SKIM_HD_R_OHF) && !(c.route[SKIM_HD_TO_PSKR] & SKIM_HD_R_OHF));
+            (c.route[SKIM_HD_TO_TELNET] & SKIM_HD_R_OHF) && (c.route[SKIM_HD_TO_PSKR] & SKIM_HD_R_OHF) &&
+            c.pskr_more == 0 /* no call, no locator */ && c.upload_no_station &&
+            parse(&c, "[bands]\n40m=7045500 cw,ohf\n[station]\nlocator=JO70\n[feed]\ncall=OK1HRA\npskreporter=OHF\n", NULL) &&
+            c.route[SKIM_HD_TO_PSKR] == SKIM_HD_R_OHF && c.pskr_more == SKIM_HD_R_OHF && !c.upload_no_station);
       check("[ohf] dials read (MHz, kHz, Hz, n), the switches and limits",
             parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=7.088 10133n 14115000\nnarrow=false\nsave=false\n"
                       "keep_days=7\nmax_mb=50\n", NULL) && g_strcmp0(c.ohf_dials, "7.088 10133n 14115000") == 0 &&
             !c.ohf_narrow && !c.ohf_save && c.ohf_keep_days == 7 && c.ohf_max_mb == 50);
       check("[ohf] dials=none taken (Settings' table, every tick off)",
             parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=none\n", NULL) && g_strcmp0(c.ohf_dials, "none") == 0);
-      check("[ohf] refused: a bad dial, 0 days, OHF to PSK Reporter",
+      check("[ohf] refused: a bad dial, 0 days; JTTY never to PSK Reporter",
             !parse(&c, "[bands]\n40m=7088000\n[ohf]\ndials=7.088 banana\n", NULL) &&
             !parse(&c, "[bands]\n40m=7088000\n[ohf]\nkeep_days=0\n", NULL) &&
-            !parse(&c, "[bands]\n40m=7088000\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=OHF\n", NULL));
+            !parse(&c, "[bands]\n40m=7088000\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=JTTY\n", NULL));
       check("the matrix keys win over the keys of before; none = nothing, blank = the default, any case",
             parse(&c, t1, NULL) && c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT4) &&
             c.route[SKIM_HD_TO_RBN] == 0 && c.route[SKIM_HD_TO_PSKR] == SKIM_HD_R_JS8 &&
@@ -728,13 +731,14 @@ int main(void) {
             c.feed_rtty && c.ft8_feed /* FT4 */ && !c.js8_feed && c.js8_upload);
       g_free(t1);
       check("PSK Reporter takes CW, RTTY and WSPR when asked (pskr_more, with a call and locator), "
-            "its default stays FT8/FT4/JS8",
+            "its default FT8/FT4/JS8 and OHF",
             parse(&c, "[bands]\n20m=14045500\n[station]\nlocator=JO70\n[feed]\ncall=OK1ABC\npskreporter=CW,RTTY,WSPR,FT8\n", NULL) &&
             c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_WSPR | SKIM_HD_R_FT8) &&
             c.pskr_more == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_WSPR) &&
             parse(&c, "[bands]\n20m=14045500\n[feed]\npskreporter=CW\n", NULL) && c.pskr_more == 0 && c.upload_no_station &&
             parse(&c, "[bands]\n20m=14045500\n[station]\nlocator=JO70\n[feed]\ncall=OK1ABC\n", NULL) &&
-            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_JS8) && c.pskr_more == 0);
+            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_JS8 | SKIM_HD_R_OHF) &&
+            c.pskr_more == SKIM_HD_R_OHF);
       check("the matrix refuses a mode nobody knows and one a destination cannot take",
             !parse(&c, "[bands]\n20m=14045500\n[feed]\ntelnet=CW,PSK31\n", NULL) &&
             !parse(&c, "[bands]\n20m=14045500\n[feed]\nrbn=CW,FT8\n", NULL) &&

@@ -1,5 +1,6 @@
 /* ohf_demod.h — the open-hf-2800 receiver internals (C port of WIFILT
- * data/ohf-demod.js at upstream 5ae4fb7 + v0.5.2-beta.3's receiver fixes):
+ * data/ohf-demod.js at upstream 5ae4fb7 + the receiver fixes of v0.5.2-beta.3
+ * and v0.5.4-beta.1):
  * preamble acquisition, the HARQ-aware burst decoder, the audio front ends and
  * the streaming burst detectors.
  * Internal to src/ohf (ohf_rx.c and the gates).
@@ -48,6 +49,11 @@ typedef struct {
 } OhfDecodeResult;
 
 void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecodeResult *res);
+
+/* The gates' look at _estimate_uw_cirs (v0.5.3's narrow debias test): a
+ * UW + data stream of nBlocks blocks → |h|² of each UW's CIR into pw
+ * ((nBlocks + 1) × (lPre + lPost + 1)), the SNR (dB) returned. */
+double ohf_uw_cir_probe(OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost, double *pw);
 
 /* ── streaming detectors (rig_io.MultiSlotBurstDetector & co.) ────────── */
 typedef struct {

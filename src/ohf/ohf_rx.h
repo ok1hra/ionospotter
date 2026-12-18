@@ -5,8 +5,9 @@
  * bursts, APSK, QC-LDPC with Type-II IR-HARQ, gears G0…G7 (G0 500 Hz) and
  * N1…N3 (500 Hz). Its DSP is Python + NumPy upstream (and Rust since v0.5); this
  * is a C port of the receive path at upstream commit 5ae4fb7 with the receiver
- * fixes of v0.5.2-beta.3 (915d574; the wire unchanged) — the pin WIFILT's
- * JavaScript port (data/ohf-*.js at 1b34d67, bit-compatible, checked against
+ * fixes of v0.5.2-beta.3 (915d574) and v0.5.4-beta.1 (c1f4a3d: the narrow UW
+ * estimate debiased; the wire unchanged) — the pin WIFILT's
+ * JavaScript port (data/ohf-*.js at 8a3dc1b, bit-compatible, checked against
  * upstream's own vectors) is made to — written from that JS port function for
  * function, so the two
  * decode alike: the burst detector (wide at 1500 Hz + the four 500 Hz slots),
@@ -26,7 +27,7 @@
 extern "C" {
 #endif
 
-#define OHF_UPSTREAM_COMMIT "915d5743621726341113b814d5b69e89ad726d41"   /* v0.5.2-beta.3 */
+#define OHF_UPSTREAM_COMMIT "c1f4a3df25d26b20d1cae2ab399588998aa36ea7"   /* v0.5.4-beta.1 */
 #define OHF_HEADER_BYTES 18
 #define OHF_MAX_NARROW_SLOTS 8
 
