@@ -292,6 +292,11 @@ gboolean ohf_cbor_map_get(const guint8 *buf, gsize n, const char *key, char *tex
       if (num) { *num = 0; }
       return TRUE;
     }
+    if (major == 7 && ((ib & 31) == 20 || (ib & 31) == 21)) {   /* false, true: 0, 1 */
+      if (num) { *num = (ib & 31) == 21; }
+      if (text) { g_strlcpy(text, (ib & 31) == 21 ? "true" : "false", text_size); }
+      return TRUE;
+    }
     return FALSE;
   }
   return FALSE;
@@ -491,6 +496,35 @@ static gint by_off(gconstpointer a, gconstpointer b) {
   return x->off < y->off ? -1 : x->off > y->off;
 }
 
+/* a stream ended before its FIN (replaced, aborted): a file's bytes so far go
+ * out, not whole (the page keeps it .incomplete); the stream is forgotten */
+static void stream_close(OhfMon *m, Stream *s) {
+  if ((s->stream_id == OHF_ST_FILE || s->stream_id == OHF_ST_IMAGE) && !s->done && s->buf->len) {
+    emit_file(m, s, FALSE);
+  }
+  g_hash_table_remove(m->streams, s->key);
+}
+
+/* STREAM_RESUME {rx_offset: 0, abort: true, side, epoch} (v0.5.3): a file
+ * transfer aborted without the link — side "tx" from its sender, "rx" from
+ * its receiver (the stream then runs dst → src); epoch = the one the NEXT
+ * transfer will use, so a stream already on it is that next one (a repeated
+ * abort) and stays. */
+static void stream_abort(OhfMon *m, const OhfFrame *f) {
+  gint64 abort = 0, epoch = -1;
+  char side[8] = "tx";
+  if (!ohf_cbor_map_get(f->payload, f->len, "abort", NULL, 0, &abort) || !abort) { return; }
+  ohf_cbor_map_get(f->payload, f->len, "side", side, sizeof side, NULL);
+  ohf_cbor_map_get(f->payload, f->len, "epoch", NULL, 0, &epoch);
+  char src[16], dst[16], key[64];
+  ohf_l2_addr_format(&f->src, src, sizeof src);
+  ohf_l2_addr_format(&f->dst, dst, sizeof dst);
+  const gboolean rx = g_ascii_strcasecmp(side, "rx") == 0;
+  g_snprintf(key, sizeof key, "%s %s %04x %d", rx ? dst : src, rx ? src : dst, f->session, f->stream_id);
+  Stream *s = g_hash_table_lookup(m->streams, key);
+  if (s && (epoch < 0 || s->epoch != (int)(epoch & 1))) { stream_close(m, s); }
+}
+
 /* a chunk of a link's stream (the sender's bytes after its compression) */
 static void stream_chunk(OhfMon *m, const OhfFrame *f, int stream_id, int flags, guint32 off, const guint8 *p,
                          gsize n, double t) {
@@ -503,9 +537,12 @@ static void stream_chunk(OhfMon *m, const OhfFrame *f, int stream_id, int flags,
   g_snprintf(key, sizeof key, "%s %s %04x %d", src, dst, f->session, stream_id);
   Stream *s = g_hash_table_lookup(m->streams, key);
   const int epoch = (flags & OHF_FLAG_EPOCH) ? 1 : 0;
-  /* a new transfer: offset 0 again with another epoch, or after the last one ended */
-  if (s && off == 0 && (s->epoch != epoch || s->done) && s->buf->len) {
-    g_hash_table_remove(m->streams, key);
+  /* a new transfer: another epoch at any offset (the sender flips it for each
+   * transfer, and after an abort — v0.5.3's file abort; its STREAM_RESUME
+   * may have been missed, and the new transfer's offset 0 too), or offset 0
+   * again after the last one ended. What the old one left goes out as it is. */
+  if (s && (s->epoch != epoch || (off == 0 && s->done && s->buf->len))) {
+    stream_close(m, s);
     s = NULL;
   }
   if (!s) {
@@ -625,6 +662,8 @@ void ohf_mon_feed(OhfMon *m, const char *sender, const guint8 *payload, gsize n,
       if (te.len) { m->cb(&te, m->user); }
       g_bytes_unref(b);
     }
+  } else if (f.ftype == OHF_FT_STREAM_RESUME && !dup) {
+    stream_abort(m, &f);
   } else if (f.ftype == OHF_FT_DATA) {
     stream_chunk(m, &f, f.stream_id, f.flags, f.offset, f.payload, f.len, t);
   } else if (f.ftype == OHF_FT_DATA_BURST) {

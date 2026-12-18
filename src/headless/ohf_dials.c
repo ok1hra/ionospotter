@@ -13,14 +13,14 @@
  * hears every region's stations, not one licence's. n (TRUE) where every
  * profile naming the dial calls it narrow (the four 500 Hz slots); a dial
  * any profile calls wide is decoded whole. 4 m and up left out. Made by
- * tools/ohf-dials.py from open-hf-2800 915d574 (v0.5.2-beta.3),
- * profiles/: iaru-r1, iaru-r2, iaru-r3, unrestricted 2026-12-13,
- * uk-rsgb, us-fcc 2026-12-14. */
+ * tools/ohf-dials.py from open-hf-2800 c1f4a3d (v0.5.4-beta.1),
+ * profiles/: every one 2026-12-15 (the wide presets moved off the FT8 and
+ * ACDS segments, 20 m's wide calling one 14.145 MHz everywhere). */
 const SkimOhfDial SKIM_OHF_DIALS[] = {
-  { "160m", 1840000, FALSE },    /* iaru-r1, uk-rsgb */
-  { "160m", 1842000, FALSE },    /* iaru-r2, iaru-r3, unrestricted, us-fcc */
+  { "160m", 1838000, TRUE },     /* iaru-r1, uk-rsgb */
+  { "160m", 1845000, FALSE },    /* every profile */
   { "80m", 3581000, FALSE },     /* every profile */
-  { "80m", 3605000, FALSE },     /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
+  { "80m", 3635000, FALSE },     /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
   { "60m", 5330500, FALSE },     /* us-fcc (channel 1) */
   { "60m", 5346500, FALSE },     /* us-fcc (channel 2) */
   { "60m", 5354000, TRUE },      /* iaru-r1, uk-rsgb */
@@ -32,20 +32,20 @@ const SkimOhfDial SKIM_OHF_DIALS[] = {
   { "40m", 7055000, FALSE },     /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
   { "40m", 7088000, FALSE },     /* iaru-r2, unrestricted, us-fcc */
   { "30m", 10133000, TRUE },     /* every profile */
-  { "20m", 14095000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
-  { "20m", 14105000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
-  { "20m", 14115000, FALSE },    /* iaru-r2, unrestricted, us-fcc */
-  { "17m", 18105000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
-  { "17m", 18106000, FALSE },    /* iaru-r2, unrestricted, us-fcc */
-  { "17m", 18112000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
-  { "15m", 21095000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
-  { "15m", 21115000, FALSE },    /* every profile */
-  { "12m", 24925000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
-  { "12m", 24926000, FALSE },    /* iaru-r2, unrestricted, us-fcc */
-  { "12m", 24932000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
+  { "20m", 14085000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb, unrestricted */
+  { "20m", 14145000, FALSE },    /* every profile */
+  { "17m", 18095000, FALSE },    /* iaru-r2, unrestricted, us-fcc */
+  { "17m", 18097000, TRUE },     /* iaru-r1, uk-rsgb */
+  { "17m", 18102000, TRUE },     /* iaru-r3 */
+  { "17m", 18122000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
+  { "15m", 21085000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
+  { "15m", 21165000, FALSE },    /* every profile */
+  { "12m", 24908000, FALSE },    /* unrestricted, us-fcc */
+  { "12m", 24923000, TRUE },     /* iaru-r1, iaru-r3, uk-rsgb */
+  { "12m", 24942000, FALSE },    /* iaru-r1, iaru-r2, iaru-r3, uk-rsgb */
   { "10m", 28110000, FALSE },    /* every profile */
-  { "10m", 28310000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
-  { "6m", 50320000, FALSE },     /* every profile */
+  { "10m", 28322000, FALSE },    /* iaru-r1, iaru-r3, uk-rsgb */
+  { "6m", 50330000, FALSE },     /* every profile */
   { NULL, 0, FALSE },
 };
 

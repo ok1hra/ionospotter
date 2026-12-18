@@ -26,3 +26,12 @@ test('ohf', ionospotter_ohf_test,
 ionospotter_ohf_sens = executable('ionospotter-ohf-sens', 'ohf_sens.c',
   c_args : ['-O2', '-ffp-contract=off'],
   dependencies : [ohf_dep])
+
+# ionospotter-ohf-ref: the port against open-hf-2800's own Rust modem, libohf
+# (upstream's C ABI SDK) — a reference only: opened with dlopen, never linked,
+# never shipped. The gate skips (77) without the SDK (tools/fetch-libohf.sh,
+# or SKIM_LIBOHF=…/libohf.so).
+ionospotter_ohf_ref = executable('ionospotter-ohf-ref', 'ohf_ref.c',
+  c_args : ['-O2', '-ffp-contract=off'],
+  dependencies : [ohf_dep, cc.find_library('dl', required : false)])
+test('ohf-ref', ionospotter_ohf_ref, args : ['--reps', '3'], timeout : 300)

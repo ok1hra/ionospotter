@@ -951,9 +951,11 @@ here; what was done and why is in git.
   `pskreporter=`, `wsprnet=`, `archive=` — mode names (CW, RTTY, FT8, FT4,
   JS8, WSPR), `none` = nothing, blank = the default; what each can take is
   `SKIM_HD_TO_CAN` (RBN port CW/RTTY, WSPRnet WSPR, telnet, archive and
-  PSK Reporter all — PSK Reporter's default stays FT8/FT4/JS8; its CW/RTTY
+  PSK Reporter all but JTTY — PSK Reporter's default FT8/FT4/JS8, OHF since
+  2026-12-18; its CW/RTTY
   are the feed tap's spots of our own pipelines and workers, never a peer's
-  (`spot_peer`), WSPR from `wspr_spot`, `cfg.pskr_more`; 2026-11-30, Dan). A key left out takes the switches of
+  (`spot_peer`), WSPR from `wspr_spot`, OHF from ohf.c's `report`,
+  `cfg.pskr_more`; 2026-11-30, Dan). A key left out takes the switches of
   before (`[feed] rtty`, `[ft8]`/`[js8]` `feed`/`upload`, `[wspr]
   upload`; an upload never asked about = on), the page writes both in step
   and the new keys win; cfg.route[] as wanted, the old booleans derived. The
@@ -1863,8 +1865,8 @@ here; what was done and why is in git.
   verzi do core, wifilt portovanou do js do prohlížeče … v DX clusteru jen
   velikost … zprávy ukládat na disk (ne do tmp)"; then "po prvním přihlášení
   defaultně aktivovaný/viditelný mód"): NT7S's open-hf-2800 (MIT, pin
-  915d574 v0.5.2-beta.3 = WIFILT 1b34d67's; 5ae4fb7 / dee586d until
-  2026-12-15) receive path ported to C in `src/ohf/`
+  c1f4a3d v0.5.4-beta.1 = WIFILT 8a3dc1b's; 915d574 / 1b34d67 until
+  2026-12-18, 5ae4fb7 / dee586d until 2026-12-15) receive path ported to C in `src/ohf/`
   (ohf_core/ohf_demod/ohf_rx, ohf_tx only for the gates; `-O3
   -ffp-contract=off`; gate `ohf`: upstream's vectors, its RX fixtures
   (`tests/ohf/rx/`, v0.5's Rust golden_parity) and WIFILT's captures,
@@ -1877,17 +1879,28 @@ here; what was done and why is in git.
   (`suppress_narrowband_qrm`, ≤ 2 notches, the raw burst tried too:
   `OhfDecodeResult.notches`), the coherence over the active taps debiased,
   each HARQ candidate on its own entry copy (`ohf_harq_entry_clone`).
+  v0.5.4-beta.1 (2026-12-18, Dan: "zkontroluj zda se zmeny netykaji
+  implementace … jak jadra tak webove paletky", then "udělej 1 až 3,
+  včetně WIFILT"): a narrow burst's UW channel estimate debiased (57656a8;
+  `estimate_uw_cirs` nData ≤ 32: each tap's prior from the UW power-delay
+  profile less its LS noise gain, a per-tap regularisation, the SNR from
+  the debiased power — it read ~2 dB high on G0; `ohf_uw_cir_probe`, gate
+  `ohf` runs upstream's own test), the same in WIFILT's JS (`ohf-js`
+  burst for burst), the new band plans, v0.5.3's file abort (below).
   `ionospotter-ohfd` (src/ohfd_main.c + `src/headless/ohf_l2.c`: L2 Wire v2,
   CBOR, zlib/zstd, files put together from overheard DATA bursts, SHA-256
   checked; v0.5's QSY_REQ/QSY_ACK, streams BULLETIN 13 / RELAY 14 — a
   relay's text "from ORIG: …", a bulletin's header "BULLETIN title — N B
   in K blocks, by ORIG" (`ohf_l2_dgram_text`), its blocks not put
   together —, 16 KiB unpacked a subframe at most (`OHF_L2_MAX_DECOMP`);
+  v0.5.3's file abort: a STREAM_RESUME {abort, side, epoch} closes the
+  stream the side names (`stream_abort`), its half file `.incomplete`, a
+  new epoch or offset 0 after it starts the next one whole;
   gate `ohf-l2`) — one kept-running helper a dial on digi_rx's
   12 kHz stream, lines B/F/T/X/S (ohfd_main.c's head), as JTTY
   (`src/headless/ohf.c`). Dials `[ohf] dials` (blank = every calling
   frequency of upstream's band plan profiles — us-fcc, uk-rsgb, iaru-r1/r2/
-  r3, unrestricted —, 29 dials 1.840–50.320 MHz, `n` where every profile
+  r3, unrestricted —, 29 dials 1.838–50.330 MHz, 9 narrow, `n` where every profile
   naming it says narrow; `tools/ohf-dials.py UPSTREAM` prints the table for
   ohf_dials.c and app.js's `OHF_DIALS`, which must stay equal;
   `SKIM_OHF_MAX_SLOTS` 48; until 2026-12-15 the four trial dials 7.088,
@@ -1897,8 +1910,13 @@ here; what was done and why is in git.
   app.js, the hidden `ohf.dials` field): every tick on and no own dial =
   blank (a new band plan dial comes by itself), else the ticked + "Other
   frequencies" written out; Save's summary says which go on / off. `narrow`; a band's `ohf`
-  token, matrix column, route bit `SKIM_HD_R_OHF` (telnet, archive; never
-  RBN, PSK Reporter); in the default ini on every band, the DX cluster's
+  token, matrix column, route bit `SKIM_HD_R_OHF` (telnet, archive, PSK
+  Reporter — since 2026-12-18, Dan: "aktivuj posilani spotu do
+  pskreporteru", on by default: as upstream's reporter, mode OHF2800 or
+  OHF500, a narrow burst's SNR −7.8 dB, the frequency dial + carrier +
+  CFO, a beacon's grid, a header alone or a non-beacon without payload not
+  reported — `SkimHdOhfConfig.report` → `ohf_report` in headless_main.c,
+  the hub's OHFX too; never RBN); in the default ini on every band, the DX cluster's
   OHF on at a first look (skdxc v8 once). A spot: a beacon (CQ, msg
   `BEACON`), a DGRAM to CQ (CQ), a file/chat/data's sender (DE) — the msg is
   the kind + size only (`DGRAM 21 B`, `FILE 8768 B`), once a call+band in
@@ -1922,7 +1940,16 @@ here; what was done and why is in git.
   2026-12-16, Dan: "vetsinu casu nic nectou"; 8.7 → 0.95 %, a merged
   helper 71 → 11 s CPU on 330 s; every step the same bursts to 6
   decimals (`ionospotter-ohf-sens --bursts`, 2484 synthetic bursts;
-  `--noise` = the search's cost). **Merged**
+  `--noise` = the search's cost). **libohf only as a reference**
+  (2026-12-18, Dan: "libohf jen jako referenci"): upstream's C SDK (the
+  Rust modem, MIT) is never linked or shipped — `ionospotter-ohf-ref`
+  (`src/ohf/ohf_ref.c`, dlopen, its ABI 1 declared there) +
+  `tools/fetch-libohf.sh` (the SDK pinned by sha256 into
+  /var/tmp/skimmer-iq/libohf/0.5.4-beta.1/), gate `ohf-ref` (skips
+  without it): every gear and beacon libohf → ours (48 → 12 kHz,
+  streaming) and ours → libohf, byte for byte (60/60 each way), the same
+  noisy bursts to both (73 = 73 decoded, the SNRs within 0.1–0.7 dB; the
+  debias off = G0 1.2 dB apart, the gate fails). **Merged**
   (`[phase] merged_ohf`, Dan "doplň slučování"): one helper a dial,
   `--streams 3`, framed chunks, a burst grouped across the streams and fed
   to one L2 reader (a file from both antennas' chunks), B line + det/hdr/pay

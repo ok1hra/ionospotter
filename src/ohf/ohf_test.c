@@ -410,6 +410,70 @@ static void upstream_rx(const char *dir) {
   ohf_harqrx_free(h);
 }
 
+/* ── 2b. v0.5.3's narrow UW estimate (57656a8; upstream's own test,
+ * bench/tests/test_wave3_l1_v2.py / equalizer.rs): a 16-symbol UW + 24 BPSK
+ * symbols a block through a fixed CIR + AWGN — the SNR without the LS
+ * noise's bias, the empty taps shrunk, two real paths kept ──────────── */
+static OhfCx narrow_stream(int nBlocks, const int *lag, const double *hr, const double *hi, int nt, double snrDb) {
+  const int nData = 24, nUw = 16, n = nUw + nBlocks * (nData + nUw);
+  OhfCx uw = ohf_zadoff_chu(nUw, OHF_ZC_ROOT);
+  double *tr = g_new0(double, n), *ti = g_new0(double, n);
+  int p = 0;
+  for (int i = 0; i < nUw; i++, p++) { tr[p] = uw.re[i]; ti[p] = uw.im[i]; }
+  for (int b = 0; b < nBlocks; b++) {
+    for (int i = 0; i < nData; i++, p++) tr[p] = rnd() < 0.5 ? -1.0 : 1.0;
+    for (int i = 0; i < nUw; i++, p++) { tr[p] = uw.re[i]; ti[p] = uw.im[i]; }
+  }
+  OhfCx rx = { g_new0(double, n), g_new0(double, n), n };
+  double pw = 0;
+  for (int j = 0; j < nt; j++) {
+    pw += hr[j] * hr[j] + hi[j] * hi[j];
+    for (int i = lag[j]; i < n; i++) {
+      rx.re[i] += hr[j] * tr[i - lag[j]] - hi[j] * ti[i - lag[j]];
+      rx.im[i] += hr[j] * ti[i - lag[j]] + hi[j] * tr[i - lag[j]];
+    }
+  }
+  const double sd = sqrt(pw / pow(10, snrDb / 10) / 2);
+  for (int i = 0; i < n; i++) { rx.re[i] += sd * gauss(); rx.im[i] += sd * gauss(); }
+  g_free(tr);
+  g_free(ti);
+  return rx;
+}
+static void narrow_uw_debias(void) {
+  const int nBlocks = 24, nData = 24, nUw = 16, lPre = 2, lPost = 3, nTaps = lPre + lPost + 1;
+  double *pw = g_new(double, (nBlocks + 1) * nTaps);
+  /* 1. flat AWGN +2 dB, 16 streams */
+  double snrSum = 0, mainP = 0, sideP = 0;
+  for (int s = 0; s < 16; s++) {
+    const int lag[] = { 0 };
+    const double hr[] = { 1 }, hi[] = { 0 };
+    OhfCx rx = narrow_stream(nBlocks, lag, hr, hi, 1, 2.0);
+    snrSum += ohf_uw_cir_probe(rx, nBlocks, nData, nUw, lPre, lPost, pw);
+    for (int k = 0; k <= nBlocks; k++)
+      for (int t = 0; t < nTaps; t++) { if (t == lPre) mainP += pw[k * nTaps + t]; else sideP += pw[k * nTaps + t]; }
+    g_free(rx.re);
+    g_free(rx.im);
+  }
+  const double mean = snrSum / 16, sideRel = sideP / (nTaps - 1) / fmax(mainP, 1e-12);
+  check("narrow UW: +2 dB AWGN's SNR unbiased (±1 dB)", fabs(mean - 2.0) < 1.0, "%.2f dB", mean);
+  check("narrow UW: the empty taps shrunk (< 3 % of the main one)", sideRel < 0.03, "%.4f", sideRel);
+  /* 2. two equal paths (lag 0 and +2) at +10 dB: both kept, the rest shrunk */
+  {
+    const int lag[] = { 0, 2 };
+    const double hr[] = { M_SQRT1_2, 0 }, hi[] = { 0, M_SQRT1_2 };
+    OhfCx rx = narrow_stream(nBlocks, lag, hr, hi, 2, 10.0);
+    ohf_uw_cir_probe(rx, nBlocks, nData, nUw, lPre, lPost, pw);
+    double avg[6] = { 0 };
+    for (int k = 0; k <= nBlocks; k++) for (int t = 0; t < nTaps; t++) avg[t] += pw[k * nTaps + t] / (nBlocks + 1);
+    check("narrow UW: two paths kept, the other four taps shrunk",
+          avg[2] > 0.35 && avg[4] > 0.35 && avg[0] < 0.02 && avg[1] < 0.02 && avg[3] < 0.02 && avg[5] < 0.02,
+          "%.3f %.3f %.3f %.3f %.3f %.3f", avg[0], avg[1], avg[2], avg[3], avg[4], avg[5]);
+    g_free(rx.re);
+    g_free(rx.im);
+  }
+  g_free(pw);
+}
+
 /* ── 2c. v0.5's receiver: a header that does not add up, a CW carrier ──── */
 static void v05_receiver(void) {
   static const char *msg = "OHF v0.5: CQ CQ DE OK1HRA OK1HRA JO60 K";
@@ -587,7 +651,7 @@ int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: %s TESTDIR [--emit OUTDIR] | --bench SECONDS\n", argv[0]); return 2; }
   const char *emit = (argc >= 4 && !strcmp(argv[2], "--emit")) ? argv[3] : NULL;
   double t0 = g_get_monotonic_time();
-  if (!g_getenv("OHF_ONLY_STREAM")) { vectors(argv[1]); upstream_rx(argv[1]); v05_receiver(); }
+  if (!g_getenv("OHF_ONLY_STREAM")) { vectors(argv[1]); upstream_rx(argv[1]); narrow_uw_debias(); v05_receiver(); }
   stream12k(emit);
   printf("%d/%d checks passed (%.1f s)\n", pass, pass + fail, (g_get_monotonic_time() - t0) / 1e6);
   return fail ? 1 : 0;
