@@ -990,6 +990,26 @@ here; what was done and why is in git.
   ft8_spot/js8_spot. An upload without [feed] call and [station] locator
   is no longer a config error: nothing is sent, `upload_no_station`, the
   log and the page say so. Gates `config`, `rbn-feed`.
+- **The RBN Aggregator's port speaks CW Skimmer Server's login** (2026-12-19,
+  Dan; branch `rbn-banner`): the Aggregator 6.7, run under Wine against the
+  `[rbn]` port, stalled at our own greeting — it never sent SETT nor signed
+  in. It registers the node from SkimSrv's banner ("Welcome to the Skimmer
+  Server Telnet cluster port!" / "Skimmer Server IonoSpotter-X.Y.Z is
+  operated by NAME, CALL" / "in QTH (GRID)" / "Please enter your
+  callsign:") and waits for "CALL de SKIMMER YYYY-MM-DD HH:MMZ CwSkimmer >"
+  after the login and after SETT (`skim_rbn_feed_set_banner`, the `[rbn]`
+  port only — the telnet feed keeps its own words); its id.php then carries
+  skimVersion "IonoSpotter-X.Y.Z" (never posing as SkimSrv), skimName,
+  skimQth, skimGrid. `[rbn] name` (blank = the call, no comma), `qth` (blank
+  = none, sent as "in  (GRID)" — the Aggregator refuses "in (GRID)" and
+  "in GRID"), ASCII ≤ 40; `[station] locator` 6 characters (Dan: whole, to
+  the RBN's node list) — a 4-character one only warns (the Aggregator sent
+  it). Its password line is ignored. Tried live against the real Aggregator
+  in rootless podman (`~/aggregator` on hra3: debian:13 + wine32 + Wine
+  Mono 9.4.0, RBN's hosts pointed at a local stand-in): login, SETT,
+  id.php, spots parsed and passed its filters; s.php needs RBN's real
+  id.php reply (an empty one: no upload; a made-up one: a NullReference),
+  not seen offline. Gates `rbn-feed`, `config`.
 - **Settings → Receiver (the Red Pitaya), the guide, the clock** (2026-11-27, Dan's test
   rounds): Stream = Original from Pavel Demin (P1) | IonoSpotter's own
   bitstream (SKRS; "Decoder bitstream" until 2026-12-04); Inputs = Custom | Split (`rp.mode` p1 | extended); *Install the
