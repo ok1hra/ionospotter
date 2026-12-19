@@ -50,6 +50,8 @@ typedef struct {
   guint        orphan_s;       /* port-unreachable for so long = gone (10)    */
   const char  *state_dir;      /* <state>/ionospotter: share-clients.tsv      */
   guint8       version[3];     /* IonoSpotter's, for the discovery reply      */
+  double       ddc_ns;         /* ns a unit of the DDC's work until measured (0: the
+                                * prior, 1 ns; a gate's way to a CPU with no room) */
 } SkimHdShareLimits;
 
 /* Binds the port and starts serving; NULL + error when the port is taken. */
@@ -70,8 +72,11 @@ void skim_hd_share_push(SkimHdShare *sh, guint b, const float *iq, const float *
 gboolean skim_hd_share_band_used(SkimHdShare *sh, guint b);
 
 /* Once a second: why the source gives no IQ (NULL = it streams), and each
- * band's reason it gives none (NULL = none known) — for the status only. */
-void skim_hd_share_tick(SkimHdShare *sh, const char *offline, const char *const *band_why);
+ * band's reason it gives none (NULL = none known) — for the status only;
+ * ddc_no: a guard holds a decoder off ("thermal": the CPU's heat, "cpu":
+ * its load) — no new DDC receiver then (NULL = welcome; the running ones
+ * stay, a pass-through is always taken). */
+void skim_hd_share_tick(SkimHdShare *sh, const char *offline, const char *const *band_why, const char *ddc_no);
 
 /* The manager's Stop: key = "addr:port". TRUE = it was streaming. */
 gboolean skim_hd_share_stop(SkimHdShare *sh, const char *key);

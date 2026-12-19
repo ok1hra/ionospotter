@@ -10,7 +10,14 @@
  *   - pass-through byte for byte: every frame of a band to a receiver on its
  *     centre and rate as the board sent it — the extremes, the orientation
  *     (Q negated on the wire) —, IN1 and IN2 sample for sample on one index,
- *     a receiver off the bands' centres zeros ("ddc", "noband");
+ *     a receiver off the bands' centres the DDC's ("ddc"), on none zeros
+ *     ("noband"); a receiver that leaves the centre moves no cursor;
+ *   - the virtual DDC through the wire: tones where they must be, at their
+ *     level, nothing folded; no delay beside a pass-through; IN1 and IN2
+ *     sample for sample, retuned in different packets; 48 → 192 and
+ *     192 → 48 kHz; a new DDC receiver refused while a guard holds a
+ *     decoder off ("thermal") or the CPU has no room ("cpu"), taken once
+ *     that is over, a pass-through always;
  *   - the ADC word strictly, the default input for a program without one;
  *   - a foreign EP2 and a foreign stop change nothing; nrx changed mid-run:
  *     the seq goes on, the C&C cycle as Pavel's;
@@ -32,6 +39,7 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <arpa/inet.h>
+#include <complex.h>
 #include <errno.h>
 #include <math.h>
 #include <netinet/in.h>
@@ -104,6 +112,9 @@ typedef struct {
   volatile gint run, stall_ms, backlog;
   gint64       k;
   GThread     *t;
+  guint        nt;                       /* tones in place of the pattern: Hz from the centre, */
+  double       tf[3], ta[3], tp[3];      /* amplitude, phase; B = ρ·A                          */
+  double complex rho;
 } Feed;
 
 static gpointer feed_thread(gpointer data) {
@@ -123,6 +134,18 @@ static gpointer feed_thread(gpointer data) {
       continue;
     }
     for (guint j = 0; j < f->block; j++) {
+      if (f->nt) {
+        double complex x = 0;
+        for (guint t = 0; t < f->nt; t++) {
+          x += f->ta[t] * cexp(I * (f->tp[t] + 2 * G_PI * fmod(f->tf[t] * (double)(f->k + j), f->rate) / f->rate));
+        }
+        const double complex y = f->rho * x;
+        a[2 * j] = (float)creal(x);
+        a[2 * j + 1] = (float)cimag(x);
+        b[2 * j] = (float)creal(y);
+        b[2 * j + 1] = (float)cimag(y);
+        continue;
+      }
       gint32 wi, wq;
       wire_of(f->band, f->phased ? 0 : f->input, f->k + j, &wi, &wq);
       a[2 * j] = (float)wi / 8388608.0f;
@@ -141,7 +164,7 @@ static gpointer feed_thread(gpointer data) {
   return NULL;
 }
 
-static Feed *feed_start(SkimHdShare *sh, guint band, guint rate, gboolean phased, guint input) {
+static Feed *feed_new(SkimHdShare *sh, guint band, guint rate, gboolean phased, guint input) {
   Feed *f = g_new0(Feed, 1);
   f->sh = sh;
   f->band = band;
@@ -150,6 +173,26 @@ static Feed *feed_start(SkimHdShare *sh, guint band, guint rate, gboolean phased
   f->phased = phased;
   f->input = input;
   f->run = 1;
+  return f;
+}
+
+static Feed *feed_start(SkimHdShare *sh, guint band, guint rate, gboolean phased, guint input) {
+  Feed *f = feed_new(sh, band, rate, phased, input);
+  f->t = g_thread_new("feed", feed_thread, f);
+  return f;
+}
+
+/* a band of tones (B = ρ·A where phased) */
+static Feed *feed_tones(SkimHdShare *sh, guint band, guint rate, gboolean phased, guint input, guint nt,
+                        const double *tf, const double *ta, const double *tp, double complex rho) {
+  Feed *f = feed_new(sh, band, rate, phased, input);
+  f->nt = nt;
+  for (guint t = 0; t < nt; t++) {
+    f->tf[t] = tf[t];
+    f->ta[t] = ta[t];
+    f->tp[t] = tp[t];
+  }
+  f->rho = rho;
   f->t = g_thread_new("feed", feed_thread, f);
   return f;
 }
@@ -454,6 +497,72 @@ static guint clients_of(SkimHdShare *sh) {
   return n;
 }
 
+/* ---- tones through the DDC, as a client reads them ----------------------------- */
+
+/* receiver sample j as the true IQ (the wire is RF-inverted: Q negated) */
+static double complex iq_at(const GArray *s, guint j) {
+  const gint32 *w = (const gint32 *)s->data;
+  return (w[2 * j] - I * w[2 * j + 1]) / 8388608.0;
+}
+
+/* the first sample of data, and a margin after it (n_skip) */
+static guint data_from(const GArray *s, guint n_skip) {
+  const guint n = s->len / 2;
+  for (guint j = 0; j < n; j++) {
+    if (cabs(iq_at(s, j)) > 1e-3) { return MIN(n, j + n_skip); }
+  }
+  return n;
+}
+
+/* samples [j0, j0 + n) as tones d[] Hz from the receiver's frequency at
+ * rate rc: their complex amplitudes c[] (least squares, the samples' own
+ * index from j0) and the largest residual over Σ|c| */
+static double tone_fit(const GArray *s, guint j0, guint n, guint rc, const double *d, guint nt,
+                       double complex *c) {
+  double complex g[3][4] = { { 0 } };
+  for (guint j = 0; j < n; j++) {
+    const double complex z = iq_at(s, j0 + j);
+    double complex e[3];
+    for (guint t = 0; t < nt; t++) { e[t] = cexp(I * 2 * G_PI * fmod(d[t] * j, rc) / rc); }
+    for (guint a = 0; a < nt; a++) {
+      for (guint b = 0; b < nt; b++) { g[a][b] += conj(e[a]) * e[b]; }
+      g[a][nt] += conj(e[a]) * z;
+    }
+  }
+  for (guint a = 0; a < nt; a++) {                /* Gauss-Jordan, nt ≤ 3 */
+    const double complex pv = g[a][a];
+    for (guint b = a; b <= nt; b++) { g[a][b] /= pv; }
+    for (guint r = 0; r < nt; r++) {
+      if (r == a) { continue; }
+      const double complex f = g[r][a];
+      for (guint b = a; b <= nt; b++) { g[r][b] -= f * g[a][b]; }
+    }
+  }
+  double sum = 0, worst = 0;
+  for (guint t = 0; t < nt; t++) {
+    c[t] = g[t][nt];
+    sum += cabs(c[t]);
+  }
+  for (guint j = 0; j < n; j++) {
+    double complex m = 0;
+    for (guint t = 0; t < nt; t++) { m += c[t] * cexp(I * 2 * G_PI * fmod(d[t] * j, rc) / rc); }
+    worst = MAX(worst, cabs(iq_at(s, j0 + j) - m));
+  }
+  return worst / MAX(sum, 1e-30);
+}
+
+/* the largest |b − ρ·a| over [j0, j0 + n), of the largest |a| */
+static double ratio_err(const GArray *a, const GArray *b, guint j0, guint n, double complex rho) {
+  double worst = 0, big = 0;
+  for (guint j = 0; j < n; j++) {
+    worst = MAX(worst, cabs(iq_at(b, j0 + j) - rho * iq_at(a, j0 + j)));
+    big = MAX(big, cabs(iq_at(a, j0 + j)));
+  }
+  return worst / MAX(big, 1e-30);
+}
+
+static double dbv(double x) { return 20 * log10(MAX(x, 1e-30)); }
+
 /* ---- the share ---------------------------------------------------------------- */
 
 static const SkimHdShareBand BANDS[] = {
@@ -546,9 +655,10 @@ static void t_pass(const char *dir) {
   CHECK(a1.j_first == a2.j_first && a1.k_first == a2.k_first,
         "IN1 and IN2 sample for sample (both from frame %" G_GINT64_FORMAT " at sample %" G_GINT64_FORMAT ")",
         a1.k_first, a1.j_first);
-  CHECK(all_zero(ra.s[2]) && all_zero(ra.s[3]), "RX3 (40m at 192 kHz) and RX4 (no band): zeros");
-  CHECK(skim_hd_share_band_used(sh, 0) && !skim_hd_share_band_used(sh, 1) && !skim_hd_share_band_used(sh, 2),
-        "the band taken: 20m only (a DDC receiver takes none yet)");
+  CHECK(!all_zero(ra.s[2]) && all_zero(ra.s[3]), "RX3 (40m, a 96-kHz band, at 192 kHz): the DDC's samples; RX4 "
+        "(no band): zeros");
+  CHECK(skim_hd_share_band_used(sh, 0) && skim_hd_share_band_used(sh, 1) && !skim_hd_share_band_used(sh, 2),
+        "the bands taken: 20m and 40m (the DDC's receiver takes its band)");
   {
     const double pps = p1w_pps(192000, 4);
     const gint64 t_last = g_array_index(ra.t, gint64, ra.t->len - 1);
@@ -584,8 +694,8 @@ static void t_pass(const char *dir) {
   Ana b1, a3;
   analyse(rb.s[0], 2, 1, &b1);
   analyse(ra2.s[0], 0, 0, &a3);
-  CHECK(b1.data > 20000 && !b1.mism && !b1.wrong && !b1.holes && all_zero(rb.s[1]),
-        "a program without the ADC word: 160m's only input (IN2), 20m at 48 kHz zeros");
+  CHECK(b1.data > 20000 && !b1.mism && !b1.wrong && !b1.holes && !all_zero(rb.s[1]),
+        "a program without the ADC word: 160m's only input (IN2); 20m at 48 kHz the DDC's (192 → 48)");
   CHECK(all_zero(rc.s[0]), "IN1 asked of 160m (shared on IN2 only): zeros");
   CHECK(ra2.seq->len > 500 && seq_runs(&ra2) && a3.data > 50000 && !a3.mism && !a3.wrong,
         "A after a foreign EP2 and a foreign stop: its stream and its 4-RX layout go on");
@@ -610,6 +720,20 @@ static void t_pass(const char *dir) {
         "2 RX now: the seq goes on (%u after %u), the C&C cycle too", first3, last);
   CHECK(a4.data > 50000 && !a4.mism && !a4.wrong && !a5.mism && !a5.wrong && a4.j_first == a5.j_first,
         "… 20m IN1 and IN2 in the 2-RX frames, sample for sample");
+  /* RX2 leaves the centre (the DDC's now, in RX1's group): RX1 goes on
+   * byte for byte, none skipped, none twice, no hole — the cursor stays */
+  Rx ra4;
+  rx_init(&ra4, 2);
+  read1(300, &a, &ra4);
+  guint32 hz3[8] = { 14091000, 14101000 };
+  layout(&a, 2, 2, hz3, 0x04, FALSE);
+  read1(900, &a, &ra4);
+  Ana a6;
+  analyse(ra4.s[0], 0, 0, &a6);
+  CHECK(a6.data > 50000 && !a6.mism && !a6.wrong && !a6.back && !a6.skips && !a6.holes && !a6.zeros,
+        "RX2 off the centre (the DDC's, in RX1's group): RX1 on byte for byte across it, no frame skipped or "
+        "twice, no hole (%" G_GUINT64_FORMAT " frames)", a6.data);
+  rx_clear(&ra4);
   stop(&a);
   stop(&b);
   stop(&c);
@@ -651,6 +775,152 @@ static void t_pass(const char *dir) {
     feed_stop(f3);
     skim_hd_share_free(sh);
   }
+}
+
+static void t_ddc(const char *dir) {
+  printf("the virtual DDC through the wire\n");
+  SkimHdShare *sh = share_up(dir, 4, 0);
+  const guint16 port = skim_hd_share_port(sh);
+  /* 20m (192 kHz, IN1 and IN2: B = ρ·A) and 160m (48 kHz, IN2) as tones */
+  const double tf0[2] = { 31234.5, -17654.25 }, ta0[2] = { 0.3, 0.2 }, tp0[2] = { 0.4, -1.1 };
+  const double complex rho = 0.6 * cexp(I * 0.8);
+  const double tf2[2] = { 5321.75, -8123.5 }, ta2[2] = { 0.25, 0.25 }, tp2[2] = { 1.3, 0.2 };
+  Feed *f0 = feed_tones(sh, 0, 192000, TRUE, 0, 2, tf0, ta0, tp0, rho);
+  Feed *f2 = feed_tones(sh, 2, 48000, FALSE, 1, 2, tf2, ta2, tp2, 1);
+  /* D: 192 kHz — RX1 20m's centre IN1 (pass), RX2 +10 kHz IN1 and RX3
+   * +10 kHz IN2 (the DDC's, 192 → 192), RX4 160m +3 kHz IN2 (48 → 192);
+   * E: 48 kHz, no ADC word — 20m +50 kHz (192 → 48, its default input) */
+  Cli d = cli_open("127.0.0.1", port), e = cli_open("127.0.0.1", port);
+  guint32 hzd[8] = { 14091000, 14101000, 14101000, 1825750 }, hze[8] = { 14141000 };
+  layout(&d, 4, 2, hzd, 0x50, FALSE);            /* the ADC word: RX3, RX4 on ADC 2 (IN2) */
+  start(&d, FALSE, FALSE);
+  layout(&e, 1, 0, hze, -1, FALSE);
+  start(&e, FALSE, FALSE);
+  Rx rd, re;
+  rx_init(&rd, 4);
+  rx_init(&re, 1);
+  Cli *cs[] = { &d, &e, NULL };
+  Rx *rs[] = { &rd, &re, NULL };
+  read_for(2200, cs, rs);
+  char *j = share_json(sh);
+  CHECK(count_of(j, "\"how\":\"pass\"") == 1 && count_of(j, "\"how\":\"ddc\"") == 4,
+        "the status: one pass-through, four DDC receivers");
+  g_free(j);
+  const guint j0 = data_from(rd.s[1], 4096), n = MIN(rd.s[1]->len / 2 - j0, 60000u);
+  double complex c1[2], c2[2], c3[2], c4[2];
+  const double d1[2] = { tf0[0], tf0[1] }, d2[2] = { tf0[0] - 10000, tf0[1] - 10000 };
+  const double r1 = tone_fit(rd.s[0], j0, n, 192000, d1, 2, c1);
+  const double r2 = tone_fit(rd.s[1], j0, n, 192000, d2, 2, c2);
+  CHECK(n > 40000 && r2 < 1e-5 && fabs(dbv(cabs(c2[0]) / ta0[0])) < 0.001 && fabs(dbv(cabs(c2[1]) / ta0[1])) < 0.001,
+        "RX2, 10 kHz off the centre: the two tones 10 kHz lower, their level ±%.4f dB, nothing else (%.0f dB; "
+        "the pass-through beside %.0f dB)", MAX(fabs(dbv(cabs(c2[0]) / ta0[0])), fabs(dbv(cabs(c2[1]) / ta0[1]))),
+        dbv(r2), dbv(r1));
+  {
+    const double complex q0 = c2[0] / c1[0], q1 = c2[1] / c1[1];
+    CHECK(cabs(q0 - q1) < 1e-4,
+          "… no delay beside the pass-through (RX1): the same phase step for both tones (%.1e apart; one "
+          "sample would be %.2f)", cabs(q0 - q1), cabs(cexp(I * 2 * G_PI * (tf0[0] - tf0[1]) / 192000) - 1));
+  }
+  CHECK(ratio_err(rd.s[1], rd.s[2], j0, n, rho) < 1e-5, "RX3 = ρ·RX2: IN2 and IN1 sample for sample (%.1e)",
+        ratio_err(rd.s[1], rd.s[2], j0, n, rho));
+  const double d4[2] = { tf2[0] - 3000, tf2[1] - 3000 };
+  const guint j4 = data_from(rd.s[3], 4096);
+  const double r4 = tone_fit(rd.s[3], j4, MIN(rd.s[3]->len / 2 - j4, 60000u), 192000, d4, 2, c4);
+  CHECK(r4 < 1e-5 && fabs(dbv(cabs(c4[0]) / ta2[0])) < 0.001,
+        "RX4, 160m (48 kHz) at 192 kHz 3 kHz up: its tones where they must be, at their level (%.0f dB)", dbv(r4));
+  {
+    const guint je = data_from(re.s[0], 2048), ne = MIN(re.s[0]->len / 2 - je, 30000u);
+    const double de[1] = { tf0[0] - 50000 };
+    double complex ce[1];
+    const double rr = tone_fit(re.s[0], je, ne, 48000, de, 1, ce);
+    CHECK(ne > 20000 && rr < 1e-5 && fabs(dbv(cabs(ce[0]) / ta0[0])) < 0.001,
+          "E, 20m at 48 kHz 50 kHz up: the tone 18.8 kHz down at its level, the one 67.7 kHz down not folded in "
+          "(%.0f dB)", dbv(rr));
+  }
+  /* retuned in two packets: RX2 first, RX3 300 ms later */
+  ep2_send(&d, 0x06, 14081000, 0x06, 14081000);
+  read1(300, &d, NULL);
+  ep2_send(&d, 0x08, 14081000, 0x08, 14081000);
+  read1(300, &d, NULL);
+  Rx rd2;
+  rx_init(&rd2, 4);
+  read1(1200, &d, &rd2);
+  {
+    const guint m = MIN(rd2.s[1]->len / 2, 100000u);
+    const double dn[2] = { tf0[0] + 10000, tf0[1] + 10000 };
+    const double rn = tone_fit(rd2.s[1], 0, m, 192000, dn, 2, c3);
+    CHECK(m > 50000 && rn < 1e-5, "retuned 20 kHz down: RX2's tones 10 kHz up now (%.0f dB)", dbv(rn));
+    CHECK(ratio_err(rd2.s[1], rd2.s[2], 0, m, rho) < 1e-5,
+          "RX2 and RX3 retuned in packets 300 ms apart: RX3 = ρ·RX2 again, sample for sample (%.1e)",
+          ratio_err(rd2.s[1], rd2.s[2], 0, m, rho));
+  }
+  rx_clear(&rd2);
+
+  /* a guard holds a decoder off: no new DDC receiver, a pass-through yes,
+   * D's run on; over: taken within a few seconds */
+  skim_hd_share_tick(sh, NULL, NULL, "thermal");
+  Cli f = cli_open("127.0.0.2", port);
+  guint32 hzf[8] = { 14091000, 14096000 };
+  layout(&f, 2, 2, hzf, 0x00, FALSE);
+  start(&f, FALSE, FALSE);
+  Rx rf, rd3;
+  rx_init(&rf, 2);
+  rx_init(&rd3, 4);
+  Cli *cs2[] = { &d, &f, NULL };
+  Rx *rs2[] = { &rd3, &rf, NULL };
+  read_for(1200, cs2, rs2);
+  j = share_json(sh);
+  CHECK(count_of(j, "\"how\":\"thermal\"") == 1 && count_of(j, "\"ddc_no\":\"thermal\"") == 1 &&
+        all_zero(rf.s[1]) && !all_zero(rf.s[0]) && !all_zero(rd3.s[1]),
+        "the CPU's guard holds a band off: a new DDC receiver refused (\"thermal\", zeros), a pass-through "
+        "taken, the DDC receivers running go on");
+  g_free(j);
+  skim_hd_share_tick(sh, NULL, NULL, NULL);
+  read1(2600, &f, NULL);
+  rx_clear(&rf);
+  rx_init(&rf, 2);
+  read1(800, &f, &rf);
+  j = share_json(sh);
+  CHECK(count_of(j, "\"how\":\"thermal\"") == 0 && !all_zero(rf.s[1]),
+        "… the guard's band back: the receiver taken within 3 s");
+  g_free(j);
+  stop(&d);
+  stop(&e);
+  stop(&f);
+  g_usleep(200 * 1000);
+  rx_clear(&rd);
+  rx_clear(&re);
+  rx_clear(&rf);
+  rx_clear(&rd3);
+  cli_close(&d);
+  cli_close(&e);
+  cli_close(&f);
+  feed_stop(f0);
+  feed_stop(f2);
+  skim_hd_share_free(sh);
+
+  /* a CPU with no room (a unit costing a second): a new DDC receiver
+   * refused ("cpu"), a pass-through taken */
+  SkimHdShareLimits lim = { .clients = 4, .mbps = 1000, .bind = "127.0.0.1:0", .orphan_s = 2, .state_dir = dir,
+                            .version = { 0, 18, 0 }, .ddc_ns = 1e9 };
+  sh = skim_hd_share_new(BANDS, NB, &lim, NULL);
+  f0 = feed_tones(sh, 0, 192000, TRUE, 0, 2, tf0, ta0, tp0, rho);
+  Cli g = cli_open("127.0.0.1", skim_hd_share_port(sh));
+  layout(&g, 2, 2, hzf, 0x00, FALSE);
+  start(&g, FALSE, FALSE);
+  Rx rg;
+  rx_init(&rg, 2);
+  read1(1000, &g, &rg);
+  j = share_json(sh);
+  CHECK(count_of(j, "\"how\":\"cpu\"") == 1 && all_zero(rg.s[1]) && !all_zero(rg.s[0]),
+        "no room on the CPU: the DDC receiver refused (\"cpu\", zeros), the pass-through beside it taken");
+  g_free(j);
+  stop(&g);
+  g_usleep(100 * 1000);
+  rx_clear(&rg);
+  cli_close(&g);
+  feed_stop(f0);
+  skim_hd_share_free(sh);
 }
 
 static void t_time(const char *dir) {
@@ -974,12 +1244,13 @@ static void t_lan(void) {
   CHECK(!bad, "127/8, 10/8, 172.16/12, 192.168/16, 169.254/16 — and nothing else");
 }
 
-/* --client ADDR:PORT SECONDS RATE_CODE HZ: a raw program as HermesIntf is
- * one — its layout (one receiver, no ADC word) and its start once, then
- * nothing at all; what came, as one line (tests/p1-share.sh reads it) */
+/* --client ADDR:PORT SECONDS RATE_CODE HZ [HZ…]: a raw program as
+ * HermesIntf is one — its layout (a receiver an HZ, up to 8, no ADC word)
+ * and its start once, then nothing at all; what came, as one line
+ * (tests/p1-share.sh reads it) */
 static int client_main(int argc, char **argv) {
-  if (argc < 6 || !strrchr(argv[2], ':')) {
-    fprintf(stderr, "usage: %s --client ADDR:PORT SECONDS RATE_CODE HZ\n", argv[0]);
+  if (argc < 6 || argc > 13 || !strrchr(argv[2], ':')) {
+    fprintf(stderr, "usage: %s --client ADDR:PORT SECONDS RATE_CODE HZ [HZ…] (up to 8)\n", argv[0]);
     return 2;
   }
   char *colon = strrchr(argv[2], ':');
@@ -987,13 +1258,15 @@ static int client_main(int argc, char **argv) {
   const guint16 port = (guint16)atoi(colon + 1);
   const int secs = atoi(argv[3]);
   const guint rc = (guint)atoi(argv[4]) & 3;
-  guint32 hz[8] = { (guint32)strtoul(argv[5], NULL, 10) };
+  guint32 hz[8] = { 0 };
+  const guint nrx = (guint)(argc - 5);
+  for (guint r = 0; r < nrx; r++) { hz[r] = (guint32)strtoul(argv[5 + r], NULL, 10); }
   Cli c = cli_open("127.0.0.1", port);
   if (inet_pton(AF_INET, argv[2], &c.to.sin_addr) != 1) {
     fprintf(stderr, "not an IPv4 address: %s\n", argv[2]);
     return 2;
   }
-  layout(&c, 1, rc, hz, -1, FALSE);
+  layout(&c, nrx, rc, hz, -1, FALSE);
   start(&c, FALSE, FALSE);
   const gint64 t0 = g_get_monotonic_time(), end = t0 + (gint64)secs * G_USEC_PER_SEC;
   guint packets = 0, bad = 0, back = 0, last3 = 0, data = 0;
@@ -1027,7 +1300,7 @@ static int client_main(int argc, char **argv) {
     }
   }
   printf("packets=%u bad=%u seq_back=%u longest_gap_ms=%.0f last3=%u pps=%.0f first_data=%u\n", packets, bad, back,
-         (double)gap / 1000.0, last3, p1w_pps(p1w_rate_hz(rc), 1), data);
+         (double)gap / 1000.0, last3, p1w_pps(p1w_rate_hz(rc), nrx), data);
   cli_close(&c);
   return 0;
 }
@@ -1042,6 +1315,7 @@ int main(int argc, char **argv) {
   }
   t_wire(dir);
   t_pass(dir);
+  t_ddc(dir);
   t_time(dir);
   t_life(dir);
   t_resume(dir);

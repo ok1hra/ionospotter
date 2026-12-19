@@ -3636,10 +3636,17 @@ static void share_tick(Hd *h) {
     skim_hd_share_disable(h->share, "the receiver is itself an IonoSpotter's shared IQ — not passed on");
   }
   const char *why[SKIM_HD_MAX_BANDS] = { NULL };
+  const char *ddc_no = NULL;                     /* the decoders first: no new DDC receiver */
   for (guint i = 0; i < h->nb; i++) {
     if (h->gov_fpga && skim_hd_governor_band_shed(h->gov_fpga, i)) { why[i] = "fpga-hot"; }
+    if (h->gov && skim_hd_governor_band_shed(h->gov, i)) {
+      ddc_no = "thermal";
+    } else if (!ddc_no && h->gov && skim_hd_governor_band_load_shed(h->gov, i)) {
+      ddc_no = "cpu";
+    }
   }
-  skim_hd_share_tick(h->share, h->src_st.streaming ? NULL : h->src_st.why ? h->src_st.why : "search", why);
+  skim_hd_share_tick(h->share, h->src_st.streaming ? NULL : h->src_st.why ? h->src_st.why : "search", why,
+                     ddc_no);
 }
 
 /* status.json's "share": the manager's with the clients' addresses, the

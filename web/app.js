@@ -4007,8 +4007,10 @@ function shareWords(v) {
   return !v ? 'every band on every input' : /^none$/i.test(v) ? 'none' : v;
 }
 // the clients streaming now (status.json share — the manager's has their addresses)
-const SHARE_HOW = { pass: 'the band\'s IQ, byte for byte', ddc: 'zeros — off the band\'s centre or rate (the receiver anywhere in a band: not yet)',
-  noband: 'zeros — on no shared band', noinput: 'zeros — that input of the band is not shared' };
+const SHARE_HOW = { pass: 'the band\'s IQ, byte for byte', ddc: 'the DDC: the band\'s IQ moved to it',
+  noband: 'zeros — on no shared band', noinput: 'zeros — that input of the band is not shared',
+  cpu: 'zeros — no CPU for a new DDC receiver now (the decoders first; tried again every 2 s)',
+  thermal: 'zeros — no new DDC receiver while the CPU\'s guard holds a decoder off (tried again every 2 s)' };
 function shareClients(d) {
   const box = $('#share-clients');
   if (!box) return;
@@ -4020,6 +4022,7 @@ function shareClients(d) {
   if (sh.disabled) h += `<p class="warn">Not serving: ${esc(sh.disabled)}</p>`;
   else if (sh.offline) h += `<p class="warn">The receiver is offline (${esc(sh.offline)}): the programs get zeros at their own pace until it is back.</p>`;
   if (hot.length) h += `<p class="warn">No IQ now for ${esc(hot.join(', '))} — the programs get zeros there.</p>`;
+  if (sh.ddc_no) h += `<p class="warn">No new receiver off a band's centre or rate now: ${sh.ddc_no === 'thermal' ? 'the CPU\'s thermal guard holds a decoder off' : 'the decoders are short of CPU'} — the ones running go on.</p>`;
   const cl = sh.clients || [];
   if (!cl.length) {
     h += `<p class="mut">No program takes the IQ now${sh.port ? ` (UDP ${sh.port}, up to ${sh.clients_max} at once)` : ''}.` +
@@ -4039,11 +4042,16 @@ function shareClients(d) {
     h += `<tr><td class="l">${who}${c.ionospotter ? ' · IonoSpotter' : ''}${c.local ? ' · this PC' : ''}</td><td>${since}</td>` +
       `<td>${c.nrx} × ${c.rate / 1000} kHz</td><td>${fmt(c.mbps, 1)}</td><td>${fmt(100 * c.zeros, 0)} %</td><td class="l">${esc(life)}</td>` +
       `<td>${c.addr && cfg.data && cfg.data.may_change ? `<button type="button" class="sh-stop" data-key="${esc(c.addr)}" title="stop this program's stream (it may start again)">Stop</button>` : ''}</td></tr>`;
+    const bandRate = (n) => ((sh.bands || []).find((b) => b.band === n) || {}).rate;
     h += `<tr class="sub"><td></td><td colspan="6" class="l">${(c.rx || []).map((r, i) =>
-      `RX${i + 1} ${fmtKhz(r.hz / 1000, 1, ' ')} → ${r.band ? `${esc(r.band)} IN${r.in}` : '—'} · ${esc(SHARE_HOW[r.how] || r.how)}` +
+      `RX${i + 1} ${fmtKhz(r.hz / 1000, 1, ' ')} → ${r.band ? `${esc(r.band)} IN${r.in}` : '—'} · ` +
+      `${r.how === 'ddc' && bandRate(r.band) ? `DDC ${bandRate(r.band) / 1000} → ${c.rate / 1000} kHz` : esc(SHARE_HOW[r.how] || r.how)}` +
       `${r.hole ? ' · <b>no IQ now</b>' : ''}`).join('<br>')}</td></tr>`;
   }
   h += '</tbody></table>';
+  if (cl.some((c) => (c.rx || []).some((r) => r.how === 'ddc'))) {
+    h += `<p class="mut">The DDC (receivers off a band's centre or rate): ${fmt(100 * (sh.ddc_load || 0), 1)} % of a core.</p>`;
+  }
   if (box.matches(':hover') && box.dataset.n === String(cl.length)) return;   // the same rows, the pointer on them
   box.dataset.n = String(cl.length);
   box.innerHTML = h;
