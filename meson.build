@@ -178,9 +178,10 @@ test('hpsdr-client', ionospotter_hpsdr_test, timeout : 60)
 # The shared IQ (src/headless/p1share.c, docs/SHARE.md): this PC as a Red
 # Pitaya — the wire as Pavel Demin's server, pass-through byte for byte, IN1
 # and IN2 sample for sample, the pace, holes and anchors, sign of life,
-# limits, a restart — against raw Protocol 1 clients on 127.0.0.1.
+# limits, a restart, the stamps a phasing IonoSpotter asks for, the history
+# (share_hist.h) — against raw Protocol 1 clients on 127.0.0.1.
 ionospotter_p1share_test = executable('ionospotter-p1share-test',
-  ['src/p1share_test.c', 'src/headless/p1share.c', 'src/headless/p1ddc.c'],
+  ['src/p1share_test.c', 'src/headless/p1share.c', 'src/headless/p1ddc.c', 'src/headless/share_hist.c'],
   include_directories : include_directories('src'),
   dependencies : engine_deps,
   link_with : engine_lib,
@@ -1099,6 +1100,7 @@ headless_sources = files(
   'src/headless/fastrx.c',          # Fast RX: the board's low-latency receivers to the page
   'src/headless/p1share.c',         # [share]: this PC as a Red Pitaya, the IQ to other programs
   'src/headless/p1ddc.c',           # … its virtual DDC: a receiver anywhere in a band, any rate
+  'src/headless/share_hist.c',      # … what it did by the minute (Statistics → Shared IQ)
   'src/headless/web.c',             # the web page (libsoup 3)
   'src/headless/tls_cert.c',        # … and its TLS certificate ([status] https_port)
   'src/headless/wspr.c',            # [wspr]: WSPR decoded beside, WSPRnet

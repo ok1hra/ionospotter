@@ -308,6 +308,15 @@
     <div class="chart-card" id="card-peers" hidden><h2>Peers <span class="mut">other spotters' feeds this station reads and sends on</span></h2>
       <p class="sub mut">now — each feed's state and what came from it since the start</p>
       <div class="wrap"><table id="peers" class="grid"></table></div></div>
+    <!-- the shared IQ in time (share_hist.h): what the LAN's programs took from this PC as from a Red Pitaya,
+         by the minute — stats.json "share", the LAN and the manager only -->
+    <div class="chart-card" id="card-share" hidden><h2>Shared IQ <span class="mut">the programs that took the IQ from this PC as from a Red Pitaya</span></h2>
+      <p class="sub mut">the programs streaming and their receivers, the most at once in each bucket</p>
+      <div class="legend" id="legend-share-use"></div><div class="chart" id="chart-share-use"></div>
+      <p class="sub mut">what it cost: the share's thread in % of one core, the DDC's part of it stacked under the rest (left); the Mb/s it sent them (right) — each a bucket's mean</p>
+      <div class="legend" id="legend-share-load"></div><div class="chart" id="chart-share-load"></div>
+      <div id="share-short" hidden><p class="sub mut">what they got that was no IQ: zeros, % of the samples sent — a band paused, the board offline, a receiver off the bands, and every stream's first quarter second while its buffer fills (a bucket's mean); packets the share's thread was too late for and skipped, % of those due — the programs' time goes on (the worst minute). Shown while the range has any</p>
+      <div class="legend" id="legend-share-short"></div><div class="chart" id="chart-share-short"></div></div></div>
     <div class="chart-card" id="card-disk" hidden><div class="chart-h"><h2>Disk</h2>
         <span class="chart-tools"><span class="seg" id="disk-view" title="the whole disk on one scale — how full it is; or IonoSpotter's data alone, each axis to its own highest — how it grows">
           <button type="button" data-v="disk">whole disk</button><button type="button" data-v="data">data alone</button></span></span></div>

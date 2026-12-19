@@ -84,6 +84,17 @@ gboolean skim_hd_share_stop(SkimHdShare *sh, const char *key);
 /* status.json's "share" object (with_addr: the clients' addresses). */
 void skim_hd_share_json(SkimHdShare *sh, GString *out, gboolean with_addr);
 
+/* What it did since the last call — a minute of its history
+ * (share_hist.h) — and the sums start again. */
+typedef struct {
+  guint  clients, rx;      /* programs streaming and their receivers, the most at once */
+  double mbps;             /* sent, every client (UDP with its headers)              */
+  double zeros;            /* % of the receiver-samples sent with no IQ (NAN: none sent) */
+  double late;             /* % of the packets due that its thread skipped (NAN: none due) */
+  double cpu, ddc;         /* % of one core: its thread, the DDC's part (NAN: not measured) */
+} SkimHdShareMinute;
+void skim_hd_share_minute(SkimHdShare *sh, SkimHdShareMinute *m);
+
 /* Not serving from now on (the source is itself a share — no chain of them
  * —, or a worker): every client stopped, no discovery answered. */
 void skim_hd_share_disable(SkimHdShare *sh, const char *why);

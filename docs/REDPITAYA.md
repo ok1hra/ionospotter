@@ -87,7 +87,9 @@ One process replaces both stock servers on the same bitstream.
   start never resets a FIFO another client reads. `--sim` runs its tones on
   a common sample grid, so two instances reset together give the same
   sample at the same index, and `ctl sim-overflow a|b` forces an overflow
-  (gate `rp-agent`: phase between A and B at one index 0.000°).
+  (gate `rp-agent`: phase between A and B at one index 0.000°). An
+  IonoSpotter's shared IQ writes the same stamps for a client that asks
+  (`p1w_ep6_stamp` in `p1_wire.h`, `docs/SHARE.md` "Phasing over a share").
 - **Its own orphan stop**: Protocol 1 has no watchdog and SkimSrv sends its
   EP2 once, so "no control for N s" cannot mean "dead". A dead client's port
   answers each datagram with ICMP port unreachable; the socket has

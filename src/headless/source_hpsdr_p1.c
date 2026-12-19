@@ -46,6 +46,11 @@
  * late by more than PAIR_HOLD_S — A goes on alone (b = NULL): the band
  * never stops because of B.
  *
+ * An IonoSpotter's shared IQ (docs/SHARE.md) is one address: named as the
+ * host, IP B's receivers are taken from it beside IP A's (layout()), and
+ * its stream is asked for the agent's stamps, so a phased band's IN1 and
+ * IN2 pair as on the board.
+ *
  * [rp] stream=skrs (the skimmer's own bitstream, docs/FPGA.md): no IPs —
  * every band one stream of SKRS from [radio] host (src/engine/rp_stream.h),
  * at its own rate and input; a phased band two (IN1, IN2) at its rate,
@@ -509,6 +514,92 @@ static gboolean start_skrs(P1 *p, const char *host, double ppm) {
 }
 static void closed_b_cb(gpointer user) { g_atomic_int_set(&((P1 *)user)->b.closed, 1); }
 
+/* Each IP's receivers from the bands: in band order, then a phased band's
+ * IN2 receiver — on IP B (ip=ab) or beside its IN1 (in=12, one stream:
+ * aligned by itself). share = the host (named) is an IonoSpotter's shared
+ * IQ: it has one address (docs/SHARE.md "Phasing over a share"), so IP B's
+ * receivers come from it too, beside IP A's — a band's whole, while IP A
+ * has room for it (8) and both IPs run at one rate (an ip=ab band always
+ * does: config.c); a band that does not fit stays on IP B (which a share
+ * never names: it gets no IQ, the log says so). NULL = the board's way.
+ * cfg: the source's (p->base.cfg is set only once _new returns). */
+static void layout(P1 *p, const SkimHdConfig *cfg, const char *share) {
+  memset(p->nrx_ip, 0, sizeof(p->nrx_ip));
+  memset(p->band_of, 0, sizeof(p->band_of));
+  memset(p->inputs, 0, sizeof(p->inputs));
+  memset(p->side, 0, sizeof(p->side));
+  memset(p->phased_rx, 0, sizeof(p->phased_rx));
+  for (guint b = 0; b < cfg->nb; b++) {        /* each IP's receivers, in band order */
+    const guint ip = cfg->band[b].ip ? 1 : 0;
+    const guint r = p->nrx_ip[ip]++;
+    p->band_of[ip][r] = b;
+    if (cfg->band[b].input) { p->inputs[ip] |= (guint8)(1u << r); }
+  }
+  for (guint b = 0; b < cfg->nb; b++) {        /* phased: the IN2 receivers after the IPs' own */
+    if (!p->pair[b]) { continue; }
+    const guint ipa = cfg->band[b].same_ip && cfg->band[b].ip ? 1 : 0;
+    for (guint r = 0; r < p->nrx_ip[ipa]; r++) {
+      if (p->band_of[ipa][r] == b) {
+        p->phased_rx[ipa][r] = TRUE;
+        p->side[ipa][r] = (PairSide){ p->pair[b], 0 };
+      }
+    }
+    /* in=12: the IN2 receiver on the same IP (one stream: aligned by
+     * itself); ip=ab: on IP B */
+    const guint ipb = cfg->band[b].same_ip ? ipa : 1;
+    const guint rb = p->nrx_ip[ipb]++;
+    p->band_of[ipb][rb] = b;
+    p->inputs[ipb] |= (guint8)(1u << rb);        /* IN2 */
+    p->phased_rx[ipb][rb] = TRUE;
+    p->side[ipb][rb] = (PairSide){ p->pair[b], 1 };
+  }
+  if (!share || !p->nrx_ip[1]) { return; }
+  gboolean moved[SKIM_HD_IP_RX] = { FALSE };
+  GString *took = g_string_new(NULL), *left = g_string_new(NULL);
+  for (guint b = 0; b < cfg->nb; b++) {        /* a band's receivers on IP B, together */
+    guint idx[2], k = 0;
+    for (guint r = 0; r < p->nrx_ip[1] && k < 2; r++) {
+      if (p->band_of[1][r] == b) { idx[k++] = r; }
+    }
+    if (!k) { continue; }
+    GString *to = cfg->rp_b_rate == cfg->rate && p->nrx_ip[0] + k <= SKIM_HD_IP_RX ? took : left;
+    g_string_append_printf(to, "%s%s", to->len ? ", " : "", cfg->band[b].name);
+    if (to == left) { continue; }
+    for (guint j = 0; j < k; j++) {
+      const guint r = idx[j], ra = p->nrx_ip[0]++;
+      p->band_of[0][ra] = b;
+      p->phased_rx[0][ra] = p->phased_rx[1][r];
+      p->side[0][ra] = p->side[1][r];
+      if (p->inputs[1] >> r & 1) { p->inputs[0] |= (guint8)(1u << ra); }
+      moved[r] = TRUE;
+    }
+  }
+  guint w = 0;
+  guint8 in = 0;
+  for (guint r = 0; r < p->nrx_ip[1]; r++) {   /* what stays on IP B, in its order */
+    if (moved[r]) { continue; }
+    p->band_of[1][w] = p->band_of[1][r];
+    p->phased_rx[1][w] = p->phased_rx[1][r];
+    p->side[1][w] = p->side[1][r];
+    if (p->inputs[1] >> r & 1) { in |= (guint8)(1u << w); }
+    w++;
+  }
+  p->nrx_ip[1] = w;
+  p->inputs[1] = in;
+  if (took->len) {
+    g_message("radio: %s is a shared IQ — one address: %s %s IP B's receivers from it beside IP A's",
+              share, took->str, strchr(took->str, ',') ? "take" : "takes");
+  }
+  if (left->len) {
+    g_warning("radio: %s is a shared IQ — one address, and %s %s no room beside IP A's receivers "
+              "(%u of %u%s): no IQ for %s", share, left->str, strchr(left->str, ',') ? "find" : "finds",
+              p->nrx_ip[0], SKIM_HD_IP_RX, cfg->rp_b_rate != cfg->rate ? ", or IP B's rate is another" : "",
+              strchr(left->str, ',') ? "them" : "it");
+  }
+  g_string_free(took, TRUE);
+  g_string_free(left, TRUE);
+}
+
 /* A client for IP ip's bands: receivers, callbacks, inputs; centres out. */
 static SkimHpsdrClient *client_for(P1 *p, guint ip, const char *host, double *centres) {
   const SkimHdConfig *c = p->base.cfg;
@@ -530,13 +621,21 @@ static SkimHpsdrClient *client_for(P1 *p, guint ip, const char *host, double *ce
   return cl;
 }
 
-/* Start streaming from host at ppm; FALSE (state set) when the start fails. */
-static gboolean start_on(P1 *p, const char *host, double ppm, gboolean took) {
+static void b_free(P1 *p);
+
+/* Start streaming from host at ppm; FALSE (state set) when the start fails.
+ * share: the host is an IonoSpotter's shared IQ (its discovery said so). */
+static gboolean start_on(P1 *p, const char *host, double ppm, gboolean took, gboolean share) {
   const SkimHdConfig *c = p->base.cfg;
   if (c->rp_skrs) { return start_skrs(p, host, ppm); }
   GError *err = NULL;
   double centres[SKIM_HD_IP_RX];
   p->take_over = FALSE;                         /* one-shot: the first start   */
+  if (share && p->b.cl) {                      /* a board's IP B beside a share: never */
+    b_free(p);
+    p->b.streaming = FALSE;
+  }
+  if (!p->b.cl) { layout(p, c, share ? host : NULL); }   /* a share has one address */
   p->rp = client_for(p, 0, host, centres);
   skim_hpsdr_client_set_closed_cb(p->rp, closed_cb, p);
   g_atomic_int_set(&p->closed, 0);
@@ -608,6 +707,10 @@ static void b_drop(P1 *p) {
 static void b_try(P1 *p) {
   const SkimHdConfig *c = p->base.cfg;
   if (!p->nrx_ip[1] || p->b.streaming || !p->streaming || c->rp_skrs) { return; }
+  if (!c->rp_b_host && p->from_share) {         /* layout(): what found no room beside IP A's */
+    b_state(p, "none: %s is a shared IQ, one address — no room for these bands beside IP A's", p->host);
+    return;
+  }
   if (!c->rp_b_host && !p->b.peer[0]) {        /* the agent may not have had it yet (DHCP) */
     SkimHpsdrInfo ia;
     if (skim_hpsdr_discover(p->host, radio_port(), 500, &ia, NULL) && ia.agent) {
@@ -698,7 +801,7 @@ static gboolean try_one(P1 *p, Round *r, const char *host, double ppm, const Ski
   } else if (info->share && info->share_own) {
     /* this process's own share, by an address of this machine */
     g_string_append_printf(r->why, "%s is this IonoSpotter's own shared IQ", host);
-  } else if (info->busy && stop_orphan(p, host) && start_on(p, host, ppm, FALSE)) {
+  } else if (info->busy && stop_orphan(p, host) && start_on(p, host, ppm, FALSE, info->share)) {
     return TRUE;                                  /* our own orphan was stopped */
   } else if (info->busy) {
     r->busy_any = TRUE;
@@ -712,7 +815,7 @@ static gboolean try_one(P1 *p, Round *r, const char *host, double ppm, const Ski
         r->busy_ppm = ppm;
       }
     }
-  } else if (start_on(p, host, ppm, FALSE)) {
+  } else if (start_on(p, host, ppm, FALSE, info->share)) {
     return TRUE;
   } else {
     g_string_append_printf(r->why, "%s start failed", host);
@@ -772,7 +875,7 @@ static void try_start(P1 *p) {
     g_clear_error(&err);
     on = try_one(p, &r, c->hosts[i], c->host_ppm[i], ans ? &info : NULL);
   }
-  if (!on && take && r.first_busy[0]) { on = start_on(p, r.first_busy, r.busy_ppm, TRUE); }
+  if (!on && take && r.first_busy[0]) { on = start_on(p, r.first_busy, r.busy_ppm, TRUE, FALSE); }
   if (on) {
     g_string_free(r.why, TRUE);
     return;
@@ -881,8 +984,8 @@ static void p1_status(SkimIqSource *s, SkimIqSourceStatus *o) {
       g_strlcat(o->state, p->base.cfg->band[b].name, sizeof(o->state));
       g_strlcat(o->state, " phased: IN1 alone", sizeof(o->state));
       g_strlcat(o->state, pct, sizeof(o->state));
-      g_strlcat(o->state, !stamps ? " (no agent 0.4 stamps)"
-                          : p->base.cfg->band[b].same_ip ? " (IN2 missing)" : " (IP B missing)",
+      g_strlcat(o->state, !stamps ? (p->from_share ? " (the share sends no stamps)" : " (no agent 0.4 stamps)")
+                          : p->base.cfg->band[b].same_ip || p->from_share ? " (IN2 missing)" : " (IP B missing)",
                 sizeof(o->state));
     }
   }
@@ -945,31 +1048,11 @@ SkimIqSource *skim_iq_source_hpsdr_p1_new(const SkimHdConfig *cfg, gboolean take
     }
     return &p->base;
   }
-  for (guint b = 0; b < cfg->nb; b++) {        /* each IP's receivers, in band order */
-    const guint ip = cfg->band[b].ip ? 1 : 0;
-    const guint r = p->nrx_ip[ip]++;
-    p->band_of[ip][r] = b;
-    if (cfg->band[b].input) { p->inputs[ip] |= (guint8)(1u << r); }
-  }
-  for (guint b = 0; b < cfg->nb; b++) {        /* phased: the IN2 receivers after the IPs' own */
+  for (guint b = 0; b < cfg->nb; b++) {        /* phased: their pairers */
     if (!cfg->band[b].phased) { continue; }
     p->pair[b] = pair_new(&p->base, b, cfg->band[b].rate);
     p->nphased++;
-    const guint ipa = cfg->band[b].same_ip && cfg->band[b].ip ? 1 : 0;
-    for (guint r = 0; r < p->nrx_ip[ipa]; r++) {
-      if (p->band_of[ipa][r] == b) {
-        p->phased_rx[ipa][r] = TRUE;
-        p->side[ipa][r] = (PairSide){ p->pair[b], 0 };
-      }
-    }
-    /* in=12: the IN2 receiver on the same IP (one stream: aligned by
-     * itself); ip=ab: on IP B */
-    const guint ipb = cfg->band[b].same_ip ? ipa : 1;
-    const guint rb = p->nrx_ip[ipb]++;
-    p->band_of[ipb][rb] = b;
-    p->inputs[ipb] |= (guint8)(1u << rb);        /* IN2 */
-    p->phased_rx[ipb][rb] = TRUE;
-    p->side[ipb][rb] = (PairSide){ p->pair[b], 1 };
   }
+  layout(p, cfg, NULL);
   return &p->base;
 }

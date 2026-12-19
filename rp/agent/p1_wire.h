@@ -41,6 +41,9 @@
 #define P1W_START_SKSH_FLAGS 9
 #define P1W_START_F_KEEPALIVE 0x01 /* it sends its control words every second
                                       while it streams: 5 s without = gone     */
+#define P1W_START_F_STAMP     0x02 /* stamp its packets as the agent's marked
+                                      stream (p1w_ep6_stamp): its phased bands
+                                      pair IN1 and IN2 by the sample's index   */
 
 static inline int p1w_is_sksh(const uint8_t *d, long n) {
   return n >= P1W_SKSH_END && memcmp(d + P1W_SKSH_OFF, "SKSH", 4) == 0;
@@ -75,6 +78,19 @@ static const uint8_t P1W_EP6_HEADER[40] = {
   127, 127, 127, 32, 66, 66, 66, 66,
 };
 #define P1W_EP6_HEADERS 5
+
+/* The C&C headers of a stamped packet in place of the cycle above — the
+ * agent's marked stream (docs/REDPITAYA.md "Paired streams"): frame 1
+ * 7F 7F 7F 78 epoch idx[47:40] idx[39:32] flags, frame 2 7F 7F 7F 80
+ * idx[31:0]; idx = the packet's first sample since the epoch began, every
+ * receiver's (hpsdr_p1.c reads it). */
+static inline void p1w_ep6_stamp(uint8_t *f1, uint8_t *f2, uint8_t epoch, uint64_t idx, uint8_t flags) {
+  const uint8_t h1[8] = { 127, 127, 127, 0x78, epoch, (uint8_t)(idx >> 40), (uint8_t)(idx >> 32), flags };
+  const uint8_t h2[8] = { 127, 127, 127, 0x80, (uint8_t)(idx >> 24), (uint8_t)(idx >> 16), (uint8_t)(idx >> 8),
+                          (uint8_t)idx };
+  memcpy(f1, h1, 8);
+  memcpy(f2, h2, 8);
+}
 
 static inline unsigned p1w_rate_hz(unsigned code) { return 48000u << (code & 3); }
 /* samples a frame carries for nrx receivers: I[3] Q[3] each + a mic word */

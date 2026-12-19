@@ -729,8 +729,8 @@ here; what was done and why is in git.
   Gates `p1-share` (module, raw sockets; `--client` = a raw program),
   `p1-share-e2e` (the probe through the share = [record] byte for byte, a
   second IonoSpotter, host=auto, a raw program over the page's restart,
-  Stop), `config`. Next: F3 (phasing over a share, Statistics); needs a
-  live check (SkimSrv on hra3, all 8 × 96 kHz).
+  Stop), `config`. Needs a live check (SkimSrv on hra3, all 8 × 96 kHz;
+  another IonoSpotter phasing over it).
 - **The shared IQ's virtual DDC** (F2, 2026-12-19, Dan: "pokračuj F2 –
   virtuální DDC"; `src/headless/p1ddc.c`, SHARE.md "The virtual DDC"): a
   receiver off its band's centre or rate, overlap-save in the frequency
@@ -758,6 +758,29 @@ here; what was done and why is in git.
   wire (int24). Gates `p1-ddc` (16 rate pairs: tones vs the filters'
   response, wrap/edge/alias, delay 0, A/B over retunes, frame 2^26, cost),
   `p1-share` (the DDC through the wire, thermal/cpu refusals).
+- **Phasing over a share, its history** (F3, 2026-12-19, Dan: "pokračuj
+  F3"; SHARE.md "Phasing over a share", "The history"): an IonoSpotter with
+  a phased band sets `P1W_START_F_STAMP` (0x02) in its SKSH start; the
+  share writes the agent's marked-stream C&C into that client's packets
+  (`p1w_ep6_stamp`: 0x78 epoch idx[47:32] flags 0 / 0x80 idx[31:0]) — idx
+  = the client's sample count (64-bit, + a packet's samples, + k of them
+  for a stall's k skipped packets), the epoch a byte up at each start and
+  new layout (idx from 0), kept over a restart in share-clients.tsv
+  (fields 17, 18; next process epoch + 1, idx 0). Any other program keeps
+  Pavel's cycle. A share is one address: `source_hpsdr_p1.c` `layout()`
+  puts IP B's receivers (ip=ab, ip=b) on IP A when the host started on is
+  a share (whole bands, 8 at most, one rate; the rest stays on IP B with
+  no IQ, logged) — the board's layout byte for byte otherwise; status
+  "(the share sends no stamps)" for one that does not. status.json share
+  client `stamped`, the table "· phasing". **The history**
+  (`src/headless/share_hist.c`, whist.c's rings, one file
+  `<state>/ionospotter/share-hist.bin` ~2 MB, every 10 min + at the end):
+  `skim_hd_share_minute()` — clients, rx (the most at once), mbps, zeros
+  %, late % (the worst minute), cpu, ddc (% of a core) — stats.json
+  `share` (the LAN and the manager), Statistics → Shared IQ (programs and
+  receivers; CPU stacked DDC/rest + Mb/s; zeros and late while any). Gates
+  `p1-share` (stamps, the minute, the rings), `p1-share-e2e` (B's 40m
+  `in=12` and `ip=ab` over A's share: paired, stamped, |γ|² 0.99).
 - **Fast RX** (2026-12-07, Dan; branch fastrx; `docs/FASTRX.md`): four
   low-latency receivers on an alternative bitstream
   (`ionospotter_rp_122_88_fast` = 16 slots + 4 fast receivers — NOT built

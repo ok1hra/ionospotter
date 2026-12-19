@@ -523,7 +523,10 @@ Settings and Log stay closed until the password is set once, as above.
   ~0.1–0.4 % of a core a receiver). Each program has receivers of its
   own: nothing it sets reaches the board, the bands or the decoders, and a
   program streaming while IonoSpotter restarts (a Save, the night's update)
-  streams on. [The shared IQ](#the-shared-iq), [`docs/SHARE.md`](docs/SHARE.md).
+  streams on. Another IonoSpotter phases a band shared on both inputs as on
+  the board (the share stamps its packets with the sample's index, as the
+  agent does). Statistics → Shared IQ keeps who took it and what it cost.
+  [The shared IQ](#the-shared-iq), [`docs/SHARE.md`](docs/SHARE.md).
 - **Fast RX**: four
   receivers of their own on the fast variant of IonoSpotter's bitstream (16
   band slots + 4 fast receivers; on the Zynq-7010 boards the 4 alone), each from both inputs at once, phased on
@@ -1267,7 +1270,11 @@ that takes "the first free board" may find the board's own IP B free and
 take that: give it this PC's address. A band a program takes stays received
 outside its schedule and while Closed bands or the CPU's thermal guard would
 stop it, never past the board's own thermal guard. Another IonoSpotter
-takes a share only by its address (`[radio] host=`), never with `auto`.
+takes a share only by its address (`[radio] host=`), never with `auto`,
+and phases a band shared on both inputs (`in=12` or `ip=ab`: a share has
+one address, IP B's receivers come from it too). Statistics → **Shared
+IQ**: the programs and receivers, the CPU and Mb/s, the zeros — the LAN and
+the manager only.
 [`docs/SHARE.md`](docs/SHARE.md) has the wire, the rules that keep the data
 whole, the DDC and what it costs.
 
