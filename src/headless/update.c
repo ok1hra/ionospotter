@@ -89,6 +89,14 @@ static gboolean rd_str(SkimJsonR *j, char *out, gsize n) {
   return skim_json_skip(j, 1);
 }
 
+static gboolean rd_bool(SkimJsonR *j, gboolean *v) {
+  const char *s = j->p;
+  if (!skim_json_skip(j, 1)) { return FALSE; }
+  while (s < j->p && g_ascii_isspace(*s)) { s++; }
+  *v = j->p - s >= 4 && strncmp(s, "true", 4) == 0;
+  return TRUE;
+}
+
 static gboolean rd_int(SkimJsonR *j, gint64 *v) {
   const char *s = j->p;
   if (!skim_json_skip(j, 1)) { return FALSE; }
@@ -170,6 +178,8 @@ static gboolean on_release_key(SkimJsonR *j, const char *key, gpointer user, gbo
   else if (strcmp(key, "html_url") == 0) { *ok = rd_str(j, r->html_url, sizeof(r->html_url)); }
   else if (strcmp(key, "published_at") == 0) { *ok = rd_str(j, r->published, sizeof(r->published)); }
   else if (strcmp(key, "assets") == 0) { *ok = rd_assets(j, p); }
+  else if (strcmp(key, "prerelease") == 0) { *ok = rd_bool(j, &r->prerelease); }
+  else if (strcmp(key, "draft") == 0) { *ok = rd_bool(j, &r->draft); }
   else { return FALSE; }
   return TRUE;
 }
@@ -765,26 +775,32 @@ static gboolean staged_ok(const SkimHdUpdateEnv *e, const St *s, const char *ver
   return ok;
 }
 
-void skim_hd_update_check(const SkimHdUpdateEnv *e, gboolean force, gboolean download,
+/* want NULL = the latest release, on the daily schedule; else the release
+ * v<want> (a worker following its hub), the schedule left alone. */
+static void check_release(const SkimHdUpdateEnv *e, const char *want, gboolean force, gboolean download,
                           SkimHdUpdateOutcome *out) {
   memset(out, 0, sizeof(*out));
   const gint64 now = env_now(e);
   St s;
-  g_rec_mutex_lock(&st_lock);
-  st_load(e, &s);
-  g_rec_mutex_unlock(&st_lock);
-  const gint64 due = st_due(&s, now);
-  const gint64 last_try = s.last_try;
-  const gboolean too_soon = force ? now - last_try < FORCE_SPACING_S : due > now;
-  st_clear(&s);
-  if (too_soon) {
-    out->wait_s = force ? FORCE_SPACING_S - (now - last_try) : due - now;
-    out_set(out, SKIM_HD_UPDATE_NOT_DUE, force ? "checked a moment ago" : "not due");
-    return;
+  if (!want) {
+    g_rec_mutex_lock(&st_lock);
+    st_load(e, &s);
+    g_rec_mutex_unlock(&st_lock);
+    const gint64 due = st_due(&s, now);
+    const gint64 last_try = s.last_try;
+    const gboolean too_soon = force ? now - last_try < FORCE_SPACING_S : due > now;
+    st_clear(&s);
+    if (too_soon) {
+      out->wait_s = force ? FORCE_SPACING_S - (now - last_try) : due - now;
+      out_set(out, SKIM_HD_UPDATE_NOT_DUE, force ? "checked a moment ago" : "not due");
+      return;
+    }
   }
 
-  char *url = g_strdup_printf("%s/repos/%s/releases/latest",
-                              e->base_url ? e->base_url : SKIM_HD_UPDATE_API, SKIM_HD_UPDATE_REPO);
+  char *url = want ? g_strdup_printf("%s/repos/%s/releases/tags/v%s",
+                                     e->base_url ? e->base_url : SKIM_HD_UPDATE_API, SKIM_HD_UPDATE_REPO, want)
+                   : g_strdup_printf("%s/repos/%s/releases/latest",
+                                     e->base_url ? e->base_url : SKIM_HD_UPDATE_API, SKIM_HD_UPDATE_REPO);
   Get g = { .mem = g_byte_array_new(), .cap = SKIM_HD_UPDATE_API_MAX };
   GError *err = NULL;
   SkimHdRelease r;
@@ -793,30 +809,42 @@ void skim_hd_update_check(const SkimHdUpdateEnv *e, gboolean force, gboolean dow
     g_set_error(&err, ERR, 12, "%s: not a release this program can read", url);
     got = FALSE;
   }
+  if (got && want && (r.prerelease || r.draft)) {   /* the latest never is one */
+    g_set_error(&err, ERR, 13, "v%s is a %s — a worker follows a release only", want,
+                r.draft ? "draft" : "prerelease");
+    got = FALSE;
+  }
+  if (got && want && strcmp(r.version, want) != 0) {
+    g_set_error(&err, ERR, 14, "asked for v%s, the server gave v%s", want, r.version);
+    got = FALSE;
+  }
   g_byte_array_unref(g.mem);
   g_free(url);
 
   g_rec_mutex_lock(&st_lock);
   st_load(e, &s);
-  s.last_try = now;
+  if (!want) { s.last_try = now; }
   if (!got) {
     const gboolean cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-    if (!cancelled) { s.fails++; }
+    if (!cancelled && !want) { s.fails++; }
     out_set(out, cancelled ? SKIM_HD_UPDATE_CANCELLED : SKIM_HD_UPDATE_FAILED,
             "the check failed: %s", err->message);
     if (!cancelled) { st_result(&s, now, out->detail); }
     g_clear_error(&err);
   } else {
-    s.last_ok = now;
-    s.fails = 0;
-    set_str(&s.latest, r.version);
-    set_str(&s.latest_url, r.html_url);
-    set_str(&s.latest_published, r.published);
+    if (!want) {
+      s.last_ok = now;
+      s.fails = 0;
+      set_str(&s.latest, r.version);
+      set_str(&s.latest_url, r.html_url);
+      set_str(&s.latest_published, r.published);
+    }
     drop_stale(e, &s);
     g_strlcpy(out->version, r.version, sizeof(out->version));
     char *why = NULL;
     if (skim_hd_update_vercmp(r.version, e->version) <= 0) {
-      out_set(out, SKIM_HD_UPDATE_UP_TO_DATE, "%s is the latest release — up to date",
+      out_set(out, SKIM_HD_UPDATE_UP_TO_DATE, want ? "%s: this runs it, or a newer one"
+                                                   : "%s is the latest release — up to date",
               r.version);
     } else if (g_strcmp0(s.skip, r.version) == 0) {
       out_set(out, SKIM_HD_UPDATE_NEWER, "%s is out, but it was rolled back here once — "
@@ -844,7 +872,7 @@ void skim_hd_update_check(const SkimHdUpdateEnv *e, gboolean force, gboolean dow
       } else if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
         out_set(out, SKIM_HD_UPDATE_CANCELLED, "%s: download cancelled", r.version);
       } else {
-        s.fails = permanent ? SKIM_HD_UPDATE_RETRIES : s.fails + 1;
+        if (!want) { s.fails = permanent ? SKIM_HD_UPDATE_RETRIES : s.fails + 1; }
         out_set(out, SKIM_HD_UPDATE_FAILED, "%s not installed: %s", r.version, err->message);
       }
       g_clear_error(&err);
@@ -857,6 +885,21 @@ void skim_hd_update_check(const SkimHdUpdateEnv *e, gboolean force, gboolean dow
   st_save(e, &s);
   st_clear(&s);
   g_rec_mutex_unlock(&st_lock);
+}
+
+void skim_hd_update_check(const SkimHdUpdateEnv *e, gboolean force, gboolean download,
+                          SkimHdUpdateOutcome *out) {
+  check_release(e, NULL, force, download, out);
+}
+
+void skim_hd_update_check_version(const SkimHdUpdateEnv *e, const char *want, gboolean download,
+                                  SkimHdUpdateOutcome *out) {
+  if (!skim_hd_update_version_ok(want)) {
+    memset(out, 0, sizeof(*out));
+    out_set(out, SKIM_HD_UPDATE_FAILED, "\"%s\" is no version", want ? want : "");
+    return;
+  }
+  check_release(e, want, TRUE, download, out);
 }
 
 /* --- install, rollback, the marks ---------------------------------------------- */
@@ -1140,6 +1183,7 @@ typedef struct Flight {
   SkimHdUpdateEnv     env;            /* its own strings, below              */
   char               *s[8];
   gboolean            force, download, install_after;
+  char               *want;           /* a worker following its hub: this version */
   SkimHdUpdateOutcome out;
   GMutex              lock;
   GCond               landed_cond;
@@ -1156,7 +1200,17 @@ struct _SkimHdUpdater {
   guint                check_timer, minute_timer, accept_timer;
   gboolean             armed;
   Flight              *flight;
+  /* a worker following its hub's version (skim_hd_updater_follow) */
+  char                *follow_ver;     /* NULL = none                          */
+  char                *follow_note;    /* what came of it, for the hub's table */
+  char                *hub_ver;        /* the hub's version as last told; NULL =
+                                        * not a worker following one            */
+  char                *held_said;      /* the version the install hour held back */
+  gint64               follow_next;    /* monotonic s: its next try            */
+  guint                follow_tries;
 };
+
+#define FOLLOW_RETRY_S 600             /* 10, 20, 40, then every 60 min        */
 
 /* env's strings copied into s[] and pointed at. */
 static void env_copy(SkimHdUpdateEnv *dst, char *s[8], const SkimHdUpdateEnv *src) {
@@ -1177,6 +1231,7 @@ static void env_copy(SkimHdUpdateEnv *dst, char *s[8], const SkimHdUpdateEnv *sr
 static void flight_unref(Flight *f) {
   if (!g_atomic_ref_count_dec(&f->ref)) { return; }
   for (guint i = 0; i < 8; i++) { g_free(f->s[i]); }
+  g_free(f->want);
   g_object_unref(f->env.cancel);
   g_mutex_clear(&f->lock);
   g_cond_clear(&f->landed_cond);
@@ -1187,7 +1242,11 @@ static void flight_thread(GTask *task, gpointer src, gpointer data, GCancellable
   (void)src;
   (void)unused;
   Flight *f = data;
-  skim_hd_update_check(&f->env, f->force, f->download, &f->out);
+  if (f->want) {
+    skim_hd_update_check_version(&f->env, f->want, f->download, &f->out);
+  } else {
+    skim_hd_update_check(&f->env, f->force, f->download, &f->out);
+  }
   g_mutex_lock(&f->lock);
   f->landed = TRUE;
   g_cond_broadcast(&f->landed_cond);
@@ -1205,7 +1264,8 @@ static guint utc_hour(const SkimHdUpdater *u) {
   return h;
 }
 
-static void do_install(SkimHdUpdater *u, const char *how) {
+/* NULL = installed, the restart asked for; else why not (caller frees). */
+static char *do_install(SkimHdUpdater *u, const char *how) {
   char *version = NULL;
   GError *err = NULL;
   if (skim_hd_update_install(&u->env, &version, &err)) {
@@ -1214,10 +1274,12 @@ static void do_install(SkimHdUpdater *u, const char *how) {
     if (u->restart) { u->restart(why, u->user); }
     g_free(why);
     g_free(version);
-  } else {
-    g_warning("update: not installed: %s", err->message);
-    g_error_free(err);
+    return NULL;
   }
+  g_warning("update: not installed: %s", err->message);
+  char *m = g_strdup_printf("not installed: %s", err->message);
+  g_error_free(err);
+  return m;
 }
 
 static void flight_done(GObject *src, GAsyncResult *res, gpointer data) {
@@ -1236,10 +1298,17 @@ static void flight_done(GObject *src, GAsyncResult *res, gpointer data) {
         g_message("update: %s", f->out.detail);
       }
     }
-    if (f->out.result == SKIM_HD_UPDATE_READY &&
-        (f->install_after ||
-         (u->mode == SKIM_HD_UPDATE_AUTO && u->armed && utc_hour(u) == u->hour))) {
-      do_install(u, f->install_after ? "asked for on the web page" : "the install hour");
+    /* a version followed is installed only while the hub still runs it; the
+     * install hour never puts a worker ahead of its hub */
+    const gboolean followed = f->want && g_strcmp0(f->want, u->follow_ver) == 0;
+    if (followed) { set_str(&u->follow_note, f->out.detail); }
+    const gboolean hour = u->mode == SKIM_HD_UPDATE_AUTO && u->armed && utc_hour(u) == u->hour &&
+                          !skim_hd_updater_waits_for_hub(u, f->out.version);
+    if (f->out.result == SKIM_HD_UPDATE_READY && (f->want ? followed : f->install_after || hour)) {
+      char *no = do_install(u, f->want ? "following the hub" : f->install_after ? "asked for on the web page"
+                                                                                : "the install hour");
+      if (no && followed) { set_str(&u->follow_note, no); }
+      g_free(no);
     } else if (f->install_after && f->out.result != SKIM_HD_UPDATE_READY) {
       g_message("update: nothing to install (%s)", f->out.detail);
     }
@@ -1248,7 +1317,8 @@ static void flight_done(GObject *src, GAsyncResult *res, gpointer data) {
   flight_unref(f);
 }
 
-static void fly(SkimHdUpdater *u, gboolean force, gboolean download, gboolean install_after) {
+static void fly(SkimHdUpdater *u, gboolean force, gboolean download, gboolean install_after,
+                const char *want) {
   Flight *f = g_new0(Flight, 1);
   g_atomic_ref_count_init(&f->ref);
   g_atomic_ref_count_inc(&f->ref);             /* one for u->flight            */
@@ -1260,6 +1330,7 @@ static void fly(SkimHdUpdater *u, gboolean force, gboolean download, gboolean in
   f->force = force;
   f->download = download;
   f->install_after = install_after;
+  f->want = g_strdup(want);
   g_mutex_init(&f->lock);
   g_cond_init(&f->landed_cond);
   u->flight = f;
@@ -1272,7 +1343,7 @@ static void fly(SkimHdUpdater *u, gboolean force, gboolean download, gboolean in
 static gboolean check_tick(gpointer data) {
   SkimHdUpdater *u = data;
   u->check_timer = 0;
-  if (u->armed && !u->flight) { fly(u, FALSE, u->mode == SKIM_HD_UPDATE_AUTO, FALSE); }
+  if (u->armed && !u->flight) { fly(u, FALSE, u->mode == SKIM_HD_UPDATE_AUTO, FALSE, NULL); }
   return G_SOURCE_REMOVE;
 }
 
@@ -1293,8 +1364,18 @@ static gboolean minute_tick(gpointer data) {
   g_rec_mutex_unlock(&st_lock);
   const gboolean ready = staged_ok(&u->env, &s, s.ready) &&
                          skim_hd_update_vercmp(s.ready, u->env.version) > 0;
+  char *rv = g_strdup(s.ready);
   st_clear(&s);
-  if (ready) { do_install(u, "the install hour"); }
+  if (ready && skim_hd_updater_waits_for_hub(u, rv)) {   /* a worker: never ahead of its hub */
+    if (g_strcmp0(u->held_said, rv) != 0) {
+      g_message("update: %s stays staged — the hub runs %s, and a worker runs its hub's version "
+                "(installed once the hub runs it)", rv, u->hub_ver);
+      set_str(&u->held_said, rv);
+    }
+  } else if (ready) {
+    g_free(do_install(u, "the install hour"));
+  }
+  g_free(rv);
   return G_SOURCE_CONTINUE;
 }
 
@@ -1361,12 +1442,76 @@ char *skim_hd_updater_action(SkimHdUpdater *u, const char *action) {
                            skim_hd_update_vercmp(s.ready, u->env.version) > 0;
     st_clear(&s);
     if (ready) {
-      do_install(u, "asked for on the web page");
+      g_free(do_install(u, "asked for on the web page"));   /* a failure: in the log, as ever */
       return NULL;
     }
   }
-  fly(u, TRUE, install || u->mode == SKIM_HD_UPDATE_AUTO, install);
+  fly(u, TRUE, install || u->mode == SKIM_HD_UPDATE_AUTO, install, NULL);
   return NULL;
+}
+
+gboolean skim_hd_updater_waits_for_hub(const SkimHdUpdater *u, const char *version) {
+  return u && u->hub_ver && version && skim_hd_update_vercmp(version, u->hub_ver) > 0;
+}
+
+void skim_hd_updater_follow(SkimHdUpdater *u, const char *version) {
+  if (!u || !skim_hd_update_version_ok(version)) { return; }
+  if (g_strcmp0(u->hub_ver, version) != 0) { set_str(&u->hub_ver, version); }
+  if (skim_hd_update_vercmp(version, u->env.version) <= 0) {   /* the same, or the hub went back */
+    set_str(&u->follow_ver, NULL);
+    set_str(&u->follow_note, NULL);
+    return;
+  }
+  const gint64 now = g_get_monotonic_time() / G_USEC_PER_SEC;
+  if (g_strcmp0(u->follow_ver, version) != 0) {
+    set_str(&u->follow_ver, version);
+    set_str(&u->follow_note, "the hub runs it");
+    u->follow_tries = 0;
+    u->follow_next = 0;
+    g_message("update: the hub runs %s (this is %s) — following it", version, u->env.version);
+  }
+  if (now < u->follow_next || u->flight) { return; }
+  u->follow_next = now + MIN((gint64)FOLLOW_RETRY_S << MIN(u->follow_tries, 3u), (gint64)3600);
+  u->follow_tries++;
+  char *why = skim_hd_update_why_not(&u->env);
+  if (why) {
+    char *n = g_strdup_printf("not installed: %s", why);
+    if (u->follow_tries == 1) { g_message("update: following the hub's %s — %s", version, n); }
+    set_str(&u->follow_note, n);
+    g_free(n);
+    g_free(why);
+    return;
+  }
+  St s;
+  g_rec_mutex_lock(&st_lock);
+  st_load(&u->env, &s);
+  g_rec_mutex_unlock(&st_lock);
+  const gboolean skipped = g_strcmp0(s.skip, version) == 0;
+  const gboolean ready = staged_ok(&u->env, &s, version);
+  st_clear(&s);
+  if (skipped) {
+    if (u->follow_tries == 1) { g_message("update: the hub's %s was rolled back here once — not followed", version); }
+    set_str(&u->follow_note, "rolled back here once — not followed");
+    return;
+  }
+  if (ready) {
+    char *no = do_install(u, "following the hub");
+    set_str(&u->follow_note, no ? no : "installed — restarting");
+    g_free(no);
+    return;
+  }
+  set_str(&u->follow_note, "downloading");
+  fly(u, TRUE, TRUE, TRUE, version);
+}
+
+char *skim_hd_updater_follow_json(const SkimHdUpdater *u) {
+  if (!u || !u->follow_ver) { return NULL; }
+  GString *o = g_string_new("{\"to\":\"");
+  skim_json_append(o, u->follow_ver);
+  g_string_append_c(o, '"');
+  jstr(o, "note", u->follow_note);
+  g_string_append_c(o, '}');
+  return g_string_free(o, FALSE);
 }
 
 char *skim_hd_updater_json(const SkimHdUpdater *u) {
@@ -1393,5 +1538,9 @@ void skim_hd_updater_free(SkimHdUpdater *u) {
     flight_unref(f);
   }
   for (guint i = 0; i < 8; i++) { g_free(u->s[i]); }
+  g_free(u->follow_ver);
+  g_free(u->follow_note);
+  g_free(u->hub_ver);
+  g_free(u->held_said);
   g_free(u);
 }

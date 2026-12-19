@@ -76,6 +76,7 @@ typedef struct {
   char   sha256[65];       /* the asset's digest, hex; "" = none published     */
   gint64 size;             /* the asset's, -1 = unknown                        */
   char   sig_url[512];     /* <asset_name>.minisig; "" = not signed            */
+  gboolean prerelease, draft;  /* GitHub's flags (a release by its tag may be one) */
 } SkimHdRelease;
 
 /* Reads the API's answer for one release. FALSE = not a release this can
@@ -137,6 +138,12 @@ typedef struct {
  * Install now) — only where skim_hd_update_why_not() is NULL. */
 void skim_hd_update_check(const SkimHdUpdateEnv *e, gboolean force, gboolean download,
                           SkimHdUpdateOutcome *out);
+/* … for one version, not the latest: the release tagged v<want> — a worker
+ * following its hub (2026-12-19). Never a prerelease or a draft; no daily
+ * limit, and the daily check's own schedule (last try, failures, the latest
+ * seen) stays as it was: the caller spaces its tries. */
+void skim_hd_update_check_version(const SkimHdUpdateEnv *e, const char *want, gboolean download,
+                                  SkimHdUpdateOutcome *out);
 
 /* The staged version swapped in for e->appimage (its digest checked again
  * first). TRUE = the file at e->appimage is now `*version` (caller frees):
@@ -181,6 +188,23 @@ gboolean skim_hd_updater_busy(const SkimHdUpdater *u);
  * check that downloads and then installs), "rollback". NULL = started or
  * done; else why not (caller frees). */
 char    *skim_hd_updater_action(SkimHdUpdater *u, const char *action);
+/* A worker's hub runs `version` (HELLO ver=1, 2026-12-19, Dan: "muze update
+ * ionospoteru, aktualizovat i pripojene workery?"): when it is newer than
+ * this, its release is fetched, checked as every other (sha256, minisign, a
+ * trial run) and installed at once — then the restart. Called as often as
+ * one likes: a version is tried again after 10, 20, 40, then every 60 min
+ * while it fails; one rolled back here once is not followed. Once a hub's
+ * version is known, the install hour leaves a newer release staged until
+ * the hub runs it (a worker never ahead of its hub); a hub gone back to an
+ * older one is no longer followed. "Install now" on the page installs as
+ * ever. */
+void     skim_hd_updater_follow(SkimHdUpdater *u, const char *version);
+/* TRUE = `version` is newer than what the hub runs, as last told (the
+ * install hour leaves it staged). FALSE when no hub's version is known. */
+gboolean skim_hd_updater_waits_for_hub(const SkimHdUpdater *u, const char *version);
+/* What following does now — {"to":"0.17.7","note":"…"} — or NULL (nothing
+ * followed). Caller frees. */
+char    *skim_hd_updater_follow_json(const SkimHdUpdater *u);
 /* GET /api/update (managers only). */
 char    *skim_hd_updater_json(const SkimHdUpdater *u);
 void     skim_hd_updater_free(SkimHdUpdater *u);

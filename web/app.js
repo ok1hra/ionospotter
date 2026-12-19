@@ -854,9 +854,14 @@ function renderStatus(d) {
       const s = w.status;
       if (!s) return '<td>–</td><td>–</td><td>–</td><td>–</td>';
       const other = d.build && s.build && s.build !== d.build;
-      const ver = `<td class="${other ? 'warm' : ''}" title="${esc(other
-        ? `IonoSpotter ${s.build} — not this hub's ${d.build}: a worker takes the hub's [update] and updates itself at its hour, or by hand`
-        : `IonoSpotter ${s.build || s.version}`)}">${esc(s.version || '–')}</td>`;
+      // following this hub's version (2026-12-19, [update] follow_hub): its
+      // updater's word on it — downloading, not installed: why …
+      const fol = s.follow && s.follow.to ? s.follow : null;
+      const ver = `<td class="${other ? 'warm' : ''}" title="${esc(fol
+        ? `IonoSpotter ${s.build || s.version} → ${fol.to}, this hub's: ${fol.note || 'following it'}`
+        : other
+          ? `IonoSpotter ${s.build} — not this hub's ${d.build}: a worker installs the hub's release as soon as it sees it (Settings → System → Updates: workers follow this PC's version), else it updates at its hour, or by hand`
+          : `IonoSpotter ${s.build || s.version}`)}">${esc(s.version || '–')}${fol ? ` → ${esc(fol.to)}` : ''}</td>`;
       const temp = s.cpu_temp_c != null
         ? `<td title="the worker's hottest CPU sensor: under 70 °C fine, 70–85 °C warm, 85 °C and more hot${s.thermal && s.thermal.paused && s.thermal.paused.length ? ` — its thermal guard pauses ${esc(s.thermal.paused.join(', '))}` : ''}"><b class="temp ${tempClass(s.cpu_temp_c)}">${fmt(s.cpu_temp_c)} °C</b></td>`
         : '<td class="mut" title="the worker reads no CPU sensor">–</td>';

@@ -38,7 +38,22 @@ struct _SkimHubLink {
   GSocketConnection *conn;
   GSocket           *sock;
   char               desc[128];      /* "central (192.168.1.201:7380)"       */
+  char               hub_version[24]; /* its answer's version= (ver=1), "" = none */
 };
+
+/* "… version=0.17.7" at the end of the hub's CONFIG or NONE (it says it to
+ * HELLO ver=1, 2026-12-19); "" when it does not (an older hub). */
+static void answer_version(const char *ans, char out[24]) {
+  out[0] = '\0';
+  const char *v = ans ? strstr(ans, " version=") : NULL;
+  if (!v) { return; }
+  v += strlen(" version=");
+  const gsize n = strspn(v, "0123456789.");
+  if (n && n < 24 && (v[n] == '\0' || v[n] == ' ')) {
+    memcpy(out, v, n);
+    out[n] = '\0';
+  }
+}
 
 /* ---- the link -------------------------------------------------------------------- */
 
@@ -177,12 +192,14 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
     GSocket *sock = g_socket_connection_get_socket(conn);
     g_socket_set_timeout(sock, 5);
     char *extra = helper_hello(cfg);
-    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s files=1 ab=1 ctl=1 rates=1%s\n",
+    char *hello = g_strdup_printf(SKIM_HD_HUB_PROTO " HELLO name=%s version=%s files=1 ab=1 ctl=1 rates=1 ver=1%s\n",
                                   cfg->hub_name, SKIMMER_VERSION, extra);
     g_free(extra);
     const gboolean sent = g_socket_send(sock, hello, strlen(hello), NULL, error) > 0;
     g_free(hello);
     char *ans = sent ? read_line(sock) : NULL;
+    char hv[24];
+    answer_version(ans, hv);
     gsize n = 0;
     if (ans && sscanf(ans, SKIM_HD_HUB_PROTO " CONFIG %zu", &n) == 1 && n < SKIM_HD_HUB_FRAG_MAX) {
       char *frag = g_malloc0(n + 1);
@@ -193,7 +210,8 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
         g_free(frag);
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "the hub's CONFIG was cut short");
       }
-    } else if (ans && strcmp(ans, SKIM_HD_HUB_PROTO " NONE") == 0) {
+    } else if (ans && (strcmp(ans, SKIM_HD_HUB_PROTO " NONE") == 0 ||
+                       g_str_has_prefix(ans, SKIM_HD_HUB_PROTO " NONE "))) {
       *fragment = NULL;
       l = g_new0(SkimHubLink, 1);
     } else if (ans && g_str_has_prefix(ans, SKIM_HD_HUB_PROTO " REFUSED")) {
@@ -206,6 +224,7 @@ static SkimHubLink *link_try(const SkimHdConfig *cfg, char **fragment, GError **
     if (l) {
       l->conn = conn;
       l->sock = sock;
+      g_strlcpy(l->hub_version, hv, sizeof(l->hub_version));
       g_socket_set_timeout(sock, 0);
       g_socket_set_keepalive(sock, TRUE);
       g_snprintf(l->desc, sizeof(l->desc), "%s%s%s:%u%s", hub_name ? hub_name : "",
@@ -260,6 +279,7 @@ typedef struct {
   guint         nb;
   gboolean      restart;
   char          state[160], desc[128];
+  char          hub_version[24];    /* the hub's, as its last answer said    */
   guint64       packets, lost;
   gint64        last_frame_us;
   guint64       next_seq[SKIM_HD_MAX_BANDS];
@@ -426,6 +446,9 @@ static gpointer hub_thread(gpointer data) {
       continue;
     }
     g_strlcpy(h->desc, l->desc, sizeof(h->desc));
+    g_mutex_lock(&h->lock);
+    g_strlcpy(h->hub_version, l->hub_version, sizeof(h->hub_version));   /* a hub updated: the new one */
+    g_mutex_unlock(&h->lock);
     if (!same_frag(frag, h->running)) {          /* other bands: rebuild      */
       hub_state(h, "the hub %s assigns other bands now — restarting", l->desc);
       g_mutex_lock(&h->lock);
@@ -463,6 +486,7 @@ static void hub_status(SkimIqSource *s, SkimIqSourceStatus *o) {
   g_strlcpy(o->host, h->link ? h->link->desc : h->desc, sizeof(o->host));
   o->packets = h->packets;
   o->lost_frames = h->lost;
+  g_strlcpy(o->hub_version, h->hub_version, sizeof(o->hub_version));
   g_mutex_unlock(&h->lock);
 }
 
@@ -495,7 +519,10 @@ SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,
   h->link = link;
   h->running = g_strdup(fragment);
   h->nb = cfg->nb;
-  if (link) { g_strlcpy(h->desc, link->desc, sizeof(h->desc)); }
+  if (link) {
+    g_strlcpy(h->desc, link->desc, sizeof(h->desc));
+    g_strlcpy(h->hub_version, link->hub_version, sizeof(h->hub_version));
+  }
   g_strlcpy(h->state, link ? "connected to the hub" : "looking for the hub", sizeof(h->state));
   return &h->base;
 }

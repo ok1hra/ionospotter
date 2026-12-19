@@ -321,7 +321,7 @@ int main(void) {
         "[db]\ncandidates=true\ndir=/srv/db\n[feed]\ncall=OK1HRA\nport=7300\naddress=x.example:7300\n"
         "pskreporter=FT8,FT4,JS8\n[rbn]\nenabled=true\n[server]\nenabled=true\nurl=wss://s.example/up\n"
         "[record]\nbands=40m\n[peers]\nhosts=10.0.0.9\n[status]\nhttp_port=9000\n[web]\n"
-        "settings_from=10.0.0.1\n[hub]\nname=central\n[update]\nmode=notify\n"
+        "settings_from=10.0.0.1\n[hub]\nname=central\n[update]\nmode=notify\nfollow_hub=false\n"
         "[phase.80m]\nm1=1,2\n[visitors]\nlogin=false\n[page]\nbanner_text=hi\n[share]\nenabled=true\nbands=80m:1\n";
     static const char *const GOOD[] = { "OK1XYZ", "OK1ABC", NULL };
     frag = skim_hd_config_worker_fragment_mask(HUB2, strlen(HUB2), "pc2", 0, TRUE, GOOD);
@@ -352,7 +352,7 @@ int main(void) {
           (!c.datalog_rbn || !c.datalog_rbn[0]) && c.filter_bad && c.good_calls &&
           g_strv_length(c.good_calls) == 2 && strcmp(c.locator, "JO60") == 0 &&
           c.band[0].sched[SKIM_HD_M_FT8].n > 0 && c.http_port == 8074 && c.update_mode == 1 &&
-          !(c.route[SKIM_HD_TO_PSKR]));
+          !c.update_follow && !(c.route[SKIM_HD_TO_PSKR]));
     if (!mok) { printf("       (%s)\n", err ? err->message : "?"); }
     if (mok) { skim_hd_config_clear(&c); }
     g_clear_error(&err);
@@ -955,6 +955,10 @@ int main(void) {
     skim_hd_config_clear(&c);
     check("[rbn] name blank = none",
           parse(&c, "[bands]\n20m=14045500\n[rbn]\nname=\nqth=  \n", NULL) && !c.rbn_name && !c.rbn_qth);
+    check("[update] follow_hub: on unless the file says off (a worker installs its hub's version)", c.update_follow);
+    skim_hd_config_clear(&c);
+    check("[update] follow_hub=false",
+          parse(&c, "[bands]\n20m=14045500\n[update]\nfollow_hub=false\n", NULL) && !c.update_follow);
     skim_hd_config_clear(&c);
     check("type=mock is the synthetic source",
           parse(&c, "[radio]\ntype=mock\n[bands]\n20m=14045500\n", NULL) &&

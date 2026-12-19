@@ -61,6 +61,8 @@ typedef struct {
                                   * kept: lost_pct goes by band 0's frames) */
   gboolean restart;              /* the source wants a restart (a worker's
                                   * hub assigned other bands)               */
+  char     hub_version[24];      /* a worker: its hub's version (HELLO ver=1;
+                                  * "" = an older hub, or not connected yet) */
   gboolean from_share;           /* it streams from an IonoSpotter's shared
                                   * IQ (p1share.h): shared on no further    */
   /* the board, as its agent says it (agent 0.10, rp/agent/boards.h): id

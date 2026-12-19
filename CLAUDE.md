@@ -1319,7 +1319,20 @@ here; what was done and why is in git.
   (version, °C, uptime, lost, datalog; Statistics → Workers above the load
   chart since 2026-12-17, Dan: "na titulni stranku nepatri"). A worker still runs its page (not
   needed). Gates `hub-mock` (end to end), `whist`, `datalog`, `ft8`, `wspr`,
-  `js8`, `jtty`, `ohf-product`.
+  `js8`, `jtty`, `ohf-product`. **The same version** (2026-12-19, Dan:
+  "muze update ionospoteru, aktualizovat i pripojene workery?"; HUB.md):
+  HELLO `ver=1` → the hub's CONFIG/NONE end with ` version=<its>` (not to
+  a worker that does not say it: an old one reads NONE whole); `[update]
+  follow_hub` (default on, the hub's): a newer hub's version is fetched as
+  `releases/tags/v<v>` (`skim_hd_update_check_version`: never a prerelease
+  or draft, the daily check's record untouched), checked as every update
+  and installed at once whatever the mode (`skim_hd_updater_follow`,
+  retries 10/20/40/60 min, a rolled-back version not followed); while the
+  hub's version is known the install hour leaves a newer release staged
+  (`skim_hd_updater_waits_for_hub`: never ahead of the hub; Install now
+  still installs); a hub gone back is not followed down. Worker status.json
+  `hub_version`, `follow` {to, note}; the Workers cell "0.17.6 → 0.17.7".
+  Gates `update`, `hub`, `hub-mock`, `config`.
 - **The web page** (libsoup 3, `src/headless/web.c`, static files in `web/`
   built in as a GResource, plain JS/SVG — no libraries, it must work
   offline; the look of IP-rotator/wifilt, Roboto Condensed built in):
