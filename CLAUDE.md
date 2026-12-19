@@ -1099,7 +1099,13 @@ here; what was done and why is in git.
   = none, sent as "in  (GRID)" — the Aggregator refuses "in (GRID)" and
   "in GRID"), ASCII ≤ 40; `[station] locator` 6 characters (Dan: whole, to
   the RBN's node list) — a 4-character one only warns (the Aggregator sent
-  it). Its password line is ignored. Tried live against the real Aggregator
+  it). SETT's level (the RBN's skimValLevel, "normal" on its node list) is
+  the extractor most CW bands decode with — `strict-0.1` by default, "text"
+  without the evidence extractor — or `[rbn] level` as it is (2026-12-19,
+  Dan; `rbn_level`/`sett_refresh` in headless_main.c, a minute's look);
+  the Aggregator passes any one word on, how the RBN takes it is not known
+  (`level=Normal` = as before; RBN.md "The level"). Its password line is
+  ignored. Tried live against the real Aggregator
   in rootless podman on hra3 (debian:13 + wine32 + Wine
   Mono 9.4.0, RBN's hosts pointed at a local stand-in): login, SETT,
   id.php, spots parsed and passed its filters; s.php needs RBN's real

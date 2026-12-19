@@ -27,8 +27,25 @@ Facts from hra2 (2026-11-19, Aggregator v6.4):
   ranges to the RBN as the node's bands. The feed answers it the same way
   (`skim_rbn_feed_set_bands`): every received CW/RTTY band as CW Skimmer
   reports a segment, 91/96 of its rate around its centre, ascending,
-  overlaps merged, level `Normal`. Before 2026-11-27 it ignored the
-  command, so a node behind our port showed the RBN no bands.
+  overlaps merged. Before 2026-11-27 it ignored the command, so a node
+  behind our port showed the RBN no bands.
+- **The level** (2026-12-19, Dan: the RBN's node list showed "normal" — "je
+  možné normal vyměnit za aktuálně používaný typ extraktoru?"): until then
+  always `Normal`, CW Skimmer's validation level (Minimal, Normal,
+  Aggressive, Paranoid). The Aggregator sends the word after `vl` to the
+  RBN as the node's `skimValLevel` and passes any one word on as it is —
+  tried offline under Wine, no network: `vlAggressive` → "Aggressive",
+  `vlStrict` → "Strict", `vlstrict-0.1` → "strict-0.1". Now both ports
+  answer `[rbn] level` as it is, else the extractor most CW bands decode
+  with here (`strict-0.1`, `v2.1`, `learned-0.1o` …; `text` without the
+  evidence extractor), else (none here — a hub whose workers decode its CW,
+  the start before the decoders) the one the config gives a CW v4 band, and
+  `Normal` with no CW at all; looked at again every minute (learned's tag
+  moves). How the RBN takes a word that is not CW Skimmer's is NOT known:
+  it may show it, drop it, or refuse the node — `[rbn] level=Normal` puts
+  it back. The Aggregator asks once, after its login, and a connection
+  handed over a restart (handoff.h) keeps what it was told: a new level
+  reaches the RBN once the Aggregator connects again (restart it).
 
 ## The spot line (2026-12-19)
 

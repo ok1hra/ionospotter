@@ -437,6 +437,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->server_name);
   g_free(cfg->rbn_name);
   g_free(cfg->rbn_qth);
+  g_free(cfg->rbn_level);
   g_strfreev(cfg->settings_from);
   g_strfreev(cfg->visitors_free);
   g_strfreev(cfg->peers);
@@ -1626,6 +1627,26 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       continue;
     }
     if (i == 0) { h->rbn_name = t; } else { h->rbn_qth = t; }
+  }
+  /* [rbn] level (2026-12-19, Dan: the RBN's node list showed "normal" — CW
+   * Skimmer's validation level, which SKIMMER/SETT answered as "vlNormal" —
+   * "je možné normal vyměnit za aktuálně používaný typ extraktoru?"): blank =
+   * the extractor the CW bands decode with (strict-0.1, v2.1, learned-0.1o …;
+   * "text" without the evidence extractor); a word of one's own, e.g. Normal,
+   * goes as it is. The Aggregator passes one word on (tried: vlstrict-0.1 →
+   * "strict-0.1"), so one word it is */
+  {
+    char *t = given(kf, "rbn", "level", NULL) ? g_key_file_get_string(kf, "rbn", "level", NULL) : NULL;
+    if (t) {
+      g_strstrip(t);
+      gboolean ok = strlen(t) <= 24;
+      for (const char *x = t; ok && *x; x++) { ok = g_ascii_isalnum(*x) || strchr("._-", *x); }
+      if (!ok) {
+        g_free(t);
+        return bad(error, path, "[rbn] level: one word of 24 characters at most — English letters, digits, . _ -");
+      }
+      if (t[0]) { h->rbn_level = t; } else { g_free(t); }
+    }
   }
 
   {
@@ -2820,7 +2841,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
-  "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth",
+  "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
   "status.console", "status.console_s", "status.http_port", "status.https_port", "status.https_cert", "status.https_key",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",

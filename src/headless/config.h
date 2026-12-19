@@ -407,6 +407,8 @@ typedef struct {
   guint            rbn_delay_s;
   char            *rbn_name;          /* the operator's name in the banner, NULL = the call */
   char            *rbn_qth;           /* the QTH there, NULL = none           */
+  char            *rbn_level;         /* SKIMMER/SETT's validation level, NULL =
+                                       * the CW extractor in use (2026-12-19)  */
   /* [station] */
   char             locator[8];        /* "JN18EU", "" = not set              */
   gboolean         sun_known;         /* … a locator: the sun's place        */

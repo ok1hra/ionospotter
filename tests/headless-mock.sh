@@ -132,8 +132,8 @@ echo "  feed: ${rgot:-nothing}"
 [[ $rgot == "DX de TEST-#:"*" 7035.6 "*OK1RTY*RTTY*"45 BPS"*CQ* ]]   # the pair at centre - 10 kHz, spotted on its mark (+85 Hz)
 check "the RTTY CQ is spotted too, 40m only, on its mark (centre - 10 kHz + 85 Hz), 45 BPS" $?
 echo "  feed: ${sett:-no SETT answer}"
-[[ $sett == "SETT: vlNormal 7000.0-7091.0,14000.0-14091.0" ]]
-check "SKIMMER/SETT: both bands, 91/96 of the rate around each centre, ascending" $?
+[[ $sett == "SETT: vltext 7000.0-7091.0,14000.0-14091.0" ]]   # no CW v4 band: the text extractor
+check "SKIMMER/SETT: both bands, 91/96 of the rate around each centre, ascending; the extractor in use as the level" $?
 
 # ---- the link (docs/LINK.md): whom it answers, and the one page they may frame ----------
 LK=http://127.0.0.1:$HTTP

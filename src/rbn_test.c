@@ -616,6 +616,11 @@ int main(void) {
     check("SKIMMER/SETT answers CW Skimmer Server's line",
           cap_wait(a, "SETT: vlNormal 1800.0-1870.0,3500.0-3570.0\r\n", 3000));
     check("SKIMMER/SETT keeps the client", skim_rbn_feed_clients(f) == 1);
+    /* the level: the extractor in use ([rbn] level, 2026-12-19) — one word after "vl" */
+    skim_rbn_feed_set_bands(f, "strict-0.1", "1800.0-1870.0,3500.0-3570.0");
+    cap_send(a, "SKIMMER/SETT\r\n");
+    check("SKIMMER/SETT answers the level it is given",
+          cap_wait(a, "SETT: vlstrict-0.1 1800.0-1870.0,3500.0-3570.0\r\n", 3000));
 
     skim_rbn_feed_spot(f, "DL1ABC", "CW", 14025100.0, 25.0, 22.0);
     check("spot line arrives", cap_wait(a, "DL1ABC", 3000));

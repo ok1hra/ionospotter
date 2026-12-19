@@ -5099,6 +5099,7 @@ const FIELD_CHECK = {
   'hub.name': (v) => (/^[A-Za-z0-9._-]+$/.test(v) ? '' : 'letters, digits, - _ . only'),
   'rbn.name': (v) => (/^[\x20-\x2b\x2d-\x7e]{0,40}$/.test(v) ? '' : '40 characters at most — English letters, digits, spaces, no comma'),
   'rbn.qth': (v) => (/^[\x20-\x27\x2a-\x7e]{0,40}$/.test(v) ? '' : '40 characters at most — English letters, digits, spaces, no brackets'),
+  'rbn.level': (v) => (/^[A-Za-z0-9._-]{0,24}$/.test(v.trim()) ? '' : 'one word, 24 characters at most — English letters, digits, . _ -'),
   'record.minutes': (v) => (/^\d+([.,]\d+)?$/.test(v) && parseFloat(v.replace(',', '.')) > 0 ? '' : 'minutes, more than 0'),
   'record.start_utc': (v) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? '' : 'HH:MM in UTC'),
 };
