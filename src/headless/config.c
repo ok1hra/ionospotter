@@ -207,7 +207,9 @@ static const char DEFAULT_CONFIG[] =
   "\n[rbn]\n# the Reverse Beacon Network: the RBN Aggregator (www.reversebeacon.net)\n"
   "# connects to this port and relays the spots to the network. They are the\n"
   "# feed's spots under its call, each held delay_s seconds (0-99) first.\n"
-  "enabled=false\nport=7550\ndelay_s=0\n"
+  "# The Aggregator registers the node from what this port tells it: the call,\n"
+  "# name, qth and [station] locator (6 characters, as the Aggregator asks).\n"
+  "enabled=false\nport=7550\ndelay_s=0\n#name=\n#qth=\n"
   "\n[station]\n# your Maidenhead locator: the centre of the web page's map, the\n"
   "# distances and bearings of the spots\nlocator=\n"
   "\n[hub]\n# this spotter on the LAN (default: the host name). Other PCs can decode\n"
@@ -423,6 +425,8 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->link_app);
   g_free(cfg->server_url);
   g_free(cfg->server_name);
+  g_free(cfg->rbn_name);
+  g_free(cfg->rbn_qth);
   g_strfreev(cfg->settings_from);
   g_strfreev(cfg->visitors_free);
   g_strfreev(cfg->peers);
@@ -1511,6 +1515,33 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       return bad(error, path, "[rbn] delay_s: whole seconds, 0 to 99");
     }
     h->rbn_delay_s = (guint)d;
+  }
+  /* [rbn] name, qth (2026-12-19, Dan): CW Skimmer Server's banner on the
+   * Aggregator's port — "operated by <name>, <CALL>" / "in <qth> (<grid>)";
+   * the Aggregator reads them by those commas and brackets and RBN's node
+   * list shows them: printable ASCII, 40 characters, no comma in the name,
+   * no bracket in the QTH */
+  static const struct { const char *key; const char *bad; } rbn_texts[] = {
+    { "name", "," }, { "qth", "()" },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(rbn_texts); i++) {
+    char *t = given(kf, "rbn", rbn_texts[i].key, NULL) ? g_key_file_get_string(kf, "rbn", rbn_texts[i].key, NULL) : NULL;
+    if (!t) { continue; }
+    g_strstrip(t);
+    gboolean ok = strlen(t) <= 40;
+    for (const char *x = t; ok && *x; x++) {
+      ok = (guchar)*x >= 0x20 && (guchar)*x < 0x7f && !strchr(rbn_texts[i].bad, *x);
+    }
+    if (!ok) {
+      g_free(t);
+      return bad(error, path, "[rbn] %s: 40 characters at most — English letters, digits, spaces%s",
+                 rbn_texts[i].key, i == 0 ? ", no comma" : ", no brackets");
+    }
+    if (!t[0]) {
+      g_free(t);
+      continue;
+    }
+    if (i == 0) { h->rbn_name = t; } else { h->rbn_qth = t; }
   }
 
   {
@@ -2704,7 +2735,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
-  "rbn.enabled", "rbn.port", "rbn.delay_s",
+  "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
   "status.console", "status.console_s", "status.http_port", "status.https_port", "status.https_cert", "status.https_key",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",

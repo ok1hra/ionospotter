@@ -399,6 +399,8 @@ typedef struct {
   gboolean         rbn_on;
   int              rbn_port;
   guint            rbn_delay_s;
+  char            *rbn_name;          /* the operator's name in the banner, NULL = the call */
+  char            *rbn_qth;           /* the QTH there, NULL = none           */
   /* [station] */
   char             locator[8];        /* "JN18EU", "" = not set              */
   gboolean         sun_known;         /* … a locator: the sun's place        */

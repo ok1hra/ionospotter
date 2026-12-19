@@ -40,6 +40,9 @@
 
 #define RBN_GREETING "ionospotter telnet feed\r\n"
 #define RBN_PROMPT   "Please enter your call: "
+/* CW Skimmer Server's words (skim_rbn_feed_set_banner: the Aggregator's port) */
+#define SKS_WELCOME  "Welcome to the Skimmer Server Telnet cluster port!\r\n"
+#define SKS_PROMPT   "Please enter your callsign:\r\n"
 
 /* Cross-source dedup: the pipeline's own re-spot interval and a little more
  * than its QSY tolerance — two skimmers read one carrier a few Hz apart. */
@@ -95,9 +98,11 @@ struct _SkimRbnFeed {
   GHashTable     *recent;                      /* call → GArray of Recent    */
   gint64          recent_pruned_us;
   volatile gint   dup_dropped;                 /* external spots dropped     */
-  GMutex          sett_lock;
+  GMutex          sett_lock;                   /* sett and banner            */
   char           *sett;                        /* SKIMMER/SETT's answer line
                                                 * (CRLF included), NULL = none */
+  char           *banner;                      /* CW Skimmer Server's login
+                                                * lines, NULL = our own words */
 };
 
 /* --- client lifecycle (feed thread) ---------------------------------------------- */
@@ -136,16 +141,47 @@ static gboolean client_send(Client *c, const char *s) {
   return TRUE;
 }
 
+/* The feed's login lines (owned) — CW Skimmer Server's banner, or ours. */
+static char *greeting_of(SkimRbnFeed *f) {
+  g_mutex_lock(&f->sett_lock);
+  char *g = f->banner ? g_strdup(f->banner) : g_strdup(RBN_GREETING RBN_PROMPT);
+  g_mutex_unlock(&f->sett_lock);
+  return g;
+}
+
+static gboolean skimsrv_of(SkimRbnFeed *f) {
+  g_mutex_lock(&f->sett_lock);
+  const gboolean on = f->banner != NULL;
+  g_mutex_unlock(&f->sett_lock);
+  return on;
+}
+
+/* CW Skimmer Server's prompt: "OK1HRA de SKIMMER 2026-12-19 17:00Z CwSkimmer >" */
+static gboolean send_skimsrv_prompt(Client *c) {
+  GDateTime *now = g_date_time_new_now_utc();
+  char *ts = g_date_time_format(now, "%Y-%m-%d %H:%M");
+  char line[96];
+  g_snprintf(line, sizeof(line), "%s de SKIMMER %sZ CwSkimmer >\r\n", c->login, ts);
+  g_free(ts);
+  g_date_time_unref(now);
+  return client_send(c, line);
+}
+
 static void client_line(Client *c, char *line) {
   g_strstrip(line);
+  const gboolean skimsrv = skimsrv_of(c->f);
   if (!c->login[0]) {
     if (!line[0]) {                            /* empty ⇒ ask again          */
-      if (!client_send(c, RBN_PROMPT)) { client_drop(c); }
+      if (!client_send(c, skimsrv ? SKS_PROMPT : RBN_PROMPT)) { client_drop(c); }
       return;
     }
     for (char *p = line; *p; p++) { *p = g_ascii_toupper(*p); }
     g_strlcpy(c->login, line, sizeof(c->login));
     g_atomic_int_inc(&c->f->nclients);
+    if (skimsrv) {                             /* the Aggregator waits for it */
+      if (!send_skimsrv_prompt(c)) { client_drop(c); }
+      return;
+    }
     char hello[96];
     g_snprintf(hello, sizeof(hello), "%s Hello %s, spots follow.\r\n",
                c->f->spotter, c->login);
@@ -153,13 +189,17 @@ static void client_line(Client *c, char *line) {
     return;
   }
   /* Logged in: this is a one-way feed — cluster commands (SET/…, SH/DX)
-   * are accepted and ignored; SKIMMER/SETT (the RBN Aggregator asks it
-   * after the login, for the node's bands) is answered; a goodbye acts. */
+   * are accepted and ignored (the Aggregator's password line too);
+   * SKIMMER/SETT (the RBN Aggregator asks it after the login, for the
+   * node's bands) is answered — with CW Skimmer Server's prompt after it on
+   * the Aggregator's port; a goodbye acts. */
   if (g_ascii_strcasecmp(line, "SKIMMER/SETT") == 0) {
     g_mutex_lock(&c->f->sett_lock);
     char *sett = g_strdup(c->f->sett);
     g_mutex_unlock(&c->f->sett_lock);
-    if (sett && !client_send(c, sett)) { client_drop(c); }
+    if (sett && (!client_send(c, sett) || (skimsrv && !send_skimsrv_prompt(c)))) {
+      client_drop(c);
+    }
     g_free(sett);
     return;
   }
@@ -284,7 +324,9 @@ static gboolean incoming_cb(GSocketService *svc, GSocketConnection *conn,
     return TRUE;
   }
   Client *c = client_add(f, conn, ip, loop, NULL);
-  if (!client_send(c, RBN_GREETING RBN_PROMPT)) { client_drop(c); }
+  char *greeting = greeting_of(f);
+  if (!client_send(c, greeting)) { client_drop(c); }
+  g_free(greeting);
   return TRUE;
 }
 
@@ -535,6 +577,7 @@ static void feed_dealloc(SkimRbnFeed *f) {
   g_mutex_clear(&f->recent_lock);
   g_mutex_clear(&f->sett_lock);
   g_free(f->sett);
+  g_free(f->banner);
   g_strfreev(f->modes);
   g_free(f);
 }
@@ -633,6 +676,37 @@ void skim_rbn_feed_set_bands(SkimRbnFeed *f, const char *level, const char *rang
   g_mutex_lock(&f->sett_lock);
   g_free(f->sett);
   f->sett = sett;
+  g_mutex_unlock(&f->sett_lock);
+}
+
+/* One line's worth of a banner field: printable ASCII only (config.c
+ * refuses the rest; a stray CR or LF must never split the banner). */
+static char *banner_field(const char *s, gsize max) {
+  GString *o = g_string_new(NULL);
+  for (const char *x = s ? s : ""; *x && o->len < max; x++) {
+    if ((guchar)*x >= 0x20 && (guchar)*x < 0x7f) { g_string_append_c(o, *x); }
+  }
+  return g_strstrip(g_string_free(o, FALSE));
+}
+
+void skim_rbn_feed_set_banner(SkimRbnFeed *f, const char *version, const char *name,
+                              const char *qth, const char *grid) {
+  g_return_if_fail(f && version && version[0]);
+  char *call = g_strdup(f->spotter);           /* "OK1BR-#:" → "OK1BR"      */
+  char *dash = strstr(call, "-#:");
+  if (dash) { *dash = '\0'; }
+  char *v = banner_field(version, 40), *n = banner_field(name, 40), *q = banner_field(qth, 40),
+       *g = banner_field(grid, 6);
+  for (char *x = v; *x; x++) { if (*x == ' ') { *x = '-'; } }   /* one word  */
+  char *b = g_strdup_printf(SKS_WELCOME "Skimmer Server %s is operated by %s, %s\r\n"
+                            "in %s (%s)\r\n" SKS_PROMPT,     /* no QTH: "in  (JO60AA)" —
+                                                              * the Aggregator takes that,
+                                                              * not "in (JO60AA)" */
+                            v, n[0] ? n : call, call, q, g);
+  g_free(v); g_free(n); g_free(q); g_free(g); g_free(call);
+  g_mutex_lock(&f->sett_lock);
+  g_free(f->banner);
+  f->banner = b;
   g_mutex_unlock(&f->sett_lock);
 }
 
