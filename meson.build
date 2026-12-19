@@ -946,6 +946,17 @@ ionospotter_diskuse_test = executable('ionospotter-diskuse-test',
 )
 test('diskuse', ionospotter_diskuse_test, timeout : 30)
 
+# How much memory the process takes and what malloc does with it: chunks in
+# use and resident, half freed = malloc's free (the holes a peak leaves), a
+# thread's arena counted, a big chunk in mmap, the JSON one level, the
+# thread's first reading at once.
+ionospotter_memuse_test = executable('ionospotter-memuse-test',
+  ['src/memuse_test.c', 'src/headless/memuse.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+)
+test('memuse', ionospotter_memuse_test, timeout : 30)
+
 # SkimSrv.ini under wine: found, the newest wins, only the band keys leave.
 ionospotter_skimsrv_test = executable('ionospotter-skimsrv-test',
   ['src/skimsrv_test.c', 'src/headless/skimsrv.c'],
@@ -1051,6 +1062,7 @@ headless_sources = files(
   'src/headless/dlship.c',          # … a worker's session to its hub (the cluster)
   'src/headless/whist.c',           # the cluster's workers' machines in the hub's history
   'src/headless/diskuse.c',         # how much disk its data takes (Statistics, LAN only)
+  'src/headless/memuse.c',          # how much memory it takes, what malloc holds (status.json, LAN only)
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated
   'src/headless/record.c',          # [record]: a band's IQ to disk
