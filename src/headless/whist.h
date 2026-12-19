@@ -3,21 +3,28 @@
  * A worker needs no page of its own (Dan, 2026-12-16: "sub teoreticky
  * nepotřebuje web rozhraní … všechno by mělo být vidět v main, například
  * teplota sub CPU"): each minute it sends its hub, with its losses (MING),
- * its CPU load, its helpers' load, its hottest CPU sensor, the IQ it missed
- * and how many CPUs it has. The hub keeps them a worker by name, in the
- * same three rings as its own history (stats.h: a minute × 7 days, a
- * quarter hour × 90 days, an hour × 2 years), and /stats.json gives them on
- * the same buckets as everything else (the LAN and the manager only):
+ * its CPU load, its helpers' load, its hottest CPU sensor, the IQ it missed,
+ * how many CPUs it has and, since 2026-12-19 (Dan: "k workers grafu i graf
+ * ram memory"), the memory its IonoSpotter takes (memuse.h: the process
+ * resident and in swap, its helper programs). The hub keeps them a worker
+ * by name, in the same three rings as its own history (stats.h: a minute ×
+ * 7 days, a quarter hour × 90 days, an hour × 2 years), and /stats.json
+ * gives them on the same buckets as everything else (the LAN and the
+ * manager only):
  *
  *   "workers": { "<name>": { "cpu": [v|null × n], "cpu_helpers": …,
- *                            "cpu_temp": …, "lost": …, "cpus": … }, … }
+ *                            "cpu_temp": …, "lost": …, "cpus": …,
+ *                            "mem_anon": …, "mem_swap": …, "mem_helpers": … }, … }
  *
  * cpu and cpu_helpers are % of one core (a bucket's mean), cpu_temp °C and
- * lost % the bucket's worst minute, cpus its last. A worker without a record
- * in the window is left out.
+ * lost % the bucket's worst minute, cpus its last, mem_* MiB (a bucket's
+ * mean; stats.json's own series of the same names are this PC's). A worker
+ * without a record in the window is left out; an older worker sends no
+ * memory (null).
  *
  * A file a worker, <dir>/<name>.bin, written every 10 minutes and at the
- * end (whole, to a temp file renamed over it: ~1.2 MB).
+ * end (whole, to a temp file renamed over it: ~2 MB). A version-1 file (until
+ * 2026-12-19, no memory) is carried over, its memory null.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -34,6 +41,9 @@ enum {
   SKIM_WH_CPU_TEMP,                    /* °C, the hottest sensor's peak       */
   SKIM_WH_LOST,                        /* % of the IQ it missed, worst        */
   SKIM_WH_CPUS,                        /* its CPUs                            */
+  SKIM_WH_MEM_ANON,                    /* MiB, its process resident (RssAnon) */
+  SKIM_WH_MEM_SWAP,                    /* MiB, … in swap (VmSwap)             */
+  SKIM_WH_MEM_HELPERS,                 /* MiB, its helper programs (RssAnon + VmSwap) */
   SKIM_WH_N,
 };
 /* the names, as in MING and stats.json */

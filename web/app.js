@@ -1995,7 +1995,7 @@ function renderWorkers(d, x, g) {
   wkCard.series = series.length > 0;
   $('#wload').hidden = !series.length;
   wkCardShow();
-  if (!series.length) return;
+  if (!series.length) { $('#wmem').hidden = true; return; }
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const live = workerLive;
   // a machine's load: its process and its helper decoders, % of all its CPUs
@@ -2018,6 +2018,36 @@ function renderWorkers(d, x, g) {
   Charts.line($('#chart-wload'), x, l0.values,
     { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
       more: [...lmore, ...(hereLoad ? [{ name: here.name, color: here.color, values: hereLoad }] : [])] });
+  // its memory (Dan, 2026-12-19: "k workers grafu i graf ram memory"): what its
+  // IonoSpotter takes — the process resident and in swap, its helper programs
+  // (whist.h mem_*, MiB; this PC's from its own series of the same names)
+  const memOf = (s) => (s && s.mem_anon ? s.mem_anon.map((v, i) => (v == null ? null
+    : v + ((s.mem_swap && s.mem_swap[i]) || 0) + ((s.mem_helpers && s.mem_helpers[i]) || 0))) : null);
+  const some = (a) => a && a.some((v) => v != null);
+  const mems = series.map(({ n, color, s }) => ({ name: n, color, values: memOf(s) })).filter((m) => some(m.values));
+  $('#wmem').hidden = !mems.length;
+  if (!mems.length) return;
+  const hereMem = memOf(g);
+  const mib = (v) => (v >= 1024 ? `${fmt(v / 1024, v < 10240 ? 2 : 1)} GiB` : `${fmt(v, 0)} MiB`);
+  // the scale from 0 in whole GiB once any machine takes one: the lines in tenths
+  // of a GiB (Charts.line rounds its scale out to tens of its unit)
+  const top = Math.max(0, ...[...mems.map((q) => q.values), hereMem || []].flat().filter((v) => v != null));
+  const k = top >= 1024 ? 102.4 : 1;
+  const inK = (a) => a.map((v) => (v == null ? null : v / k));
+  const tick = k > 1 ? (v) => (v ? `${fmt(v / 10, v % 10 ? 1 : 0)} GiB` : '0') : (v) => (v ? `${fmt(v)} MiB` : '0');
+  const memNow = (m) => (m && m.rss_anon != null ? (m.rss_anon + Math.max(0, m.swap || 0) + (m.helpers || 0)) / 1048576 : null);
+  const nowB = (v) => (v != null ? ` <span class="mut">now</span> <b>${mib(v)}</b>` : '');
+  $('#legend-wmem').innerHTML = mems.map(({ name, color }) => {
+    const w = live(name);
+    return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(name)}${w
+      ? nowB(memNow(w.status && w.status.memory)) : ' <span class="mut">not connected now</span>'}</span>`;
+  }).join('') + (some(hereMem)
+    ? `<span><i class="line" style="border-color:${here.color};opacity:1"></i>${here.name}${nowB(memNow(status && status.memory))}</span>` : '');
+  const [m0, ...mmore] = mems;
+  Charts.line($('#chart-wmem'), x, inK(m0.values),
+    { name: m0.name, color: m0.color, fmtV: (v) => mib(v * k), fmtTick: tick, height: 110, minSpan: k > 1 ? 10 : 100, zero: true,
+      more: [...mmore.map((q) => ({ ...q, values: inK(q.values) })),
+             ...(some(hereMem) ? [{ name: here.name, color: here.color, values: inK(hereMem) }] : [])] });
 }
 // the shared IQ in time (share_hist.h): stats.json "share" — the LAN and
 // the manager only (from outside the card stays hidden)

@@ -14,7 +14,7 @@
 
 #define NTIER   3
 #define MAGIC   0x54534857u              /* "WHST" */
-#define VERSION 1
+#define VERSION 2                        /* 2026-12-19: + the memory (1: carried over) */
 
 static const struct { guint res, len; } TIER[NTIER] = {
   { 1, 7 * 24 * 60 },                          /* 1 min × 7 days  (stats.h's rings) */
@@ -23,14 +23,23 @@ static const struct { guint res, len; } TIER[NTIER] = {
 };
 
 typedef enum { AGG_MEAN, AGG_MAX, AGG_LAST } Agg;
-const char *const SKIM_WH_KEY[SKIM_WH_N] = { "cpu", "cpu_helpers", "cpu_temp", "lost", "cpus" };
-static const Agg AGG[SKIM_WH_N] = { AGG_MEAN, AGG_MEAN, AGG_MAX, AGG_MAX, AGG_LAST };
+const char *const SKIM_WH_KEY[SKIM_WH_N] = { "cpu", "cpu_helpers", "cpu_temp", "lost", "cpus",
+                                             "mem_anon", "mem_swap", "mem_helpers" };
+static const Agg AGG[SKIM_WH_N] = { AGG_MEAN, AGG_MEAN, AGG_MAX, AGG_MAX, AGG_LAST, AGG_MEAN, AGG_MEAN, AGG_MEAN };
 
 typedef struct {
   gint64  start;                               /* unix minute, 0 = empty      */
   float   v[SKIM_WH_N];                        /* MEAN: the sum; else the value */
   guint16 n[SKIM_WH_N];                        /* minutes in it                */
 } Slot;
+
+/* Version 1 (2026-12-16 … 12-19): the first five values, no memory. */
+#define V1_N 5
+typedef struct {
+  gint64  start;
+  float   v[V1_N];
+  guint16 n[V1_N];
+} SlotV1;
 
 typedef struct {
   char    *name;
@@ -71,11 +80,17 @@ static void load(SkimHdWhist *w, const char *path, const char *name) {
   char *data = NULL;
   gsize len = 0;
   if (!g_file_get_contents(path, &data, &len, NULL)) { return; }
-  guint32 head[4];
-  gsize want = sizeof head;
-  for (guint t = 0; t < NTIER; t++) { want += sizeof(Slot) * TIER[t].len; }
-  if (len == want) { memcpy(head, data, sizeof head); }
-  if (len != want || head[0] != MAGIC || head[1] != VERSION || head[2] != SKIM_WH_N || head[3] != sizeof(Slot)) {
+  guint32 head[4] = { 0 };
+  gsize want = sizeof head, want1 = sizeof head;
+  for (guint t = 0; t < NTIER; t++) {
+    want += sizeof(Slot) * TIER[t].len;
+    want1 += sizeof(SlotV1) * TIER[t].len;
+  }
+  if (len >= sizeof head) { memcpy(head, data, sizeof head); }
+  const gboolean now = len == want && head[0] == MAGIC && head[1] == VERSION && head[2] == SKIM_WH_N &&
+                       head[3] == sizeof(Slot);
+  const gboolean v1 = len == want1 && head[0] == MAGIC && head[1] == 1 && head[2] == V1_N && head[3] == sizeof(SlotV1);
+  if (!now && !v1) {
     g_message("workers' history: %s is of another layout — started again", path);
     g_free(data);
     return;
@@ -83,8 +98,23 @@ static void load(SkimHdWhist *w, const char *path, const char *name) {
   Worker *k = worker_new(name);
   const char *p = data + sizeof head;
   for (guint t = 0; t < NTIER; t++) {
-    memcpy(k->ring[t], p, sizeof(Slot) * TIER[t].len);
-    p += sizeof(Slot) * TIER[t].len;
+    if (now) {
+      memcpy(k->ring[t], p, sizeof(Slot) * TIER[t].len);
+      p += sizeof(Slot) * TIER[t].len;
+      continue;
+    }
+    for (guint s = 0; s < TIER[t].len; s++, p += sizeof(SlotV1)) {   /* version 1: its memory stays null */
+      SlotV1 o;
+      memcpy(&o, p, sizeof o);
+      Slot *sl = &k->ring[t][s];
+      sl->start = o.start;
+      memcpy(sl->v, o.v, sizeof o.v);
+      memcpy(sl->n, o.n, sizeof o.n);
+    }
+  }
+  if (v1) {
+    k->dirty = TRUE;                           /* written again in this layout */
+    g_message("workers' history: %s carried over from version 1 (no memory before)", path);
   }
   g_hash_table_replace(w->w, k->name, k);
   g_free(data);

@@ -1311,7 +1311,8 @@ here; what was done and why is in git.
   `JTTYX`/`OHFX`; the hub's dials `remote`), `MIN`/`MING` (its minute into
   the hub's history; MING also its machine → `whist.c`, Statistics →
   Workers — the load; the temperatures in the CPU card's chart beside the
-  hub's, 2026-12-17), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
+  hub's, 2026-12-17; its memory under the load, 2026-12-19, Dan: whist v2,
+  mem_anon/swap/helpers, a v1 file carried over), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
   <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
   hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
   tab's picker, warnings into the hub's log), `STATUS` → the Workers table
