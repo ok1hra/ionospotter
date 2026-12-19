@@ -175,6 +175,18 @@ ionospotter_hpsdr_test = executable('ionospotter-hpsdr-test',
 )
 test('hpsdr-client', ionospotter_hpsdr_test, timeout : 60)
 
+# The shared IQ (src/headless/p1share.c, docs/SHARE.md): this PC as a Red
+# Pitaya — the wire as Pavel Demin's server, pass-through byte for byte, IN1
+# and IN2 sample for sample, the pace, holes and anchors, sign of life,
+# limits, a restart — against raw Protocol 1 clients on 127.0.0.1.
+ionospotter_p1share_test = executable('ionospotter-p1share-test',
+  ['src/p1share_test.c', 'src/headless/p1share.c'],
+  include_directories : include_directories('src'),
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('p1-share', ionospotter_p1share_test, timeout : 90)
+
 # Offline gate — the skimmer's Red Pitaya agent (rp/agent/ionospotter-rp.c: plain
 # C + pthreads, the board's build is static armhf via rp/build-arm.sh) built
 # for this machine and run in --sim on two loopback addresses, driven by
@@ -247,7 +259,7 @@ endif
 
 # Live gate — discovery + IQ ingest straight from an HPSDR Protocol 1
 # receiver (Red Pitaya sdr_receiver_hpsdr); records cf32 + .meta for replay.
-executable('ionospotter-hpsdr-probe',
+ionospotter_hpsdr_probe = executable('ionospotter-hpsdr-probe',
   ['src/hpsdr_probe_main.c'],
   include_directories : include_directories('src'),
   dependencies : engine_deps,
@@ -1072,6 +1084,7 @@ headless_sources = files(
   'src/headless/manager.c',         # the manager's password, sessions
   'src/headless/waterfall.c',       # the page's waterfall (only while watched)
   'src/headless/fastrx.c',          # Fast RX: the board's low-latency receivers to the page
+  'src/headless/p1share.c',         # [share]: this PC as a Red Pitaya, the IQ to other programs
   'src/headless/web.c',             # the web page (libsoup 3)
   'src/headless/tls_cert.c',        # … and its TLS certificate ([status] https_port)
   'src/headless/wspr.c',            # [wspr]: WSPR decoded beside, WSPRnet
@@ -1311,6 +1324,11 @@ test('server-mock', find_program('tests/server-mock.sh'),
 # a phased band (ip=ab): paired, aligned, Φ live, B lost and back.
 test('rp-two-ip', find_program('tests/rp-two-ip.sh'),
   args : [ionospotter, ionospotter_rp_host, ionospotter_phase_bench], timeout : 180)
+# The shared IQ end to end (docs/SHARE.md): the probe through A's share =
+# A's recording byte for byte, IonoSpotter B on the share (host=auto never
+# takes it), a raw program streams on over A's restart from the page.
+test('p1-share-e2e', find_program('tests/p1-share.sh'),
+  args : [ionospotter, ionospotter_rp_host, ionospotter_hpsdr_probe, ionospotter_p1share_test], timeout : 180)
 # SKRS gate: [rp] stream=skrs on the skimmer's own bitstream (simulated):
 # every band its own rate and input, a phased band from both inputs lined
 # up by the hardware index, the slots' limit.

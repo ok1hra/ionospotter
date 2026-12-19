@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# p1-share-e2e: the shared IQ end to end (docs/SHARE.md). The agent's
+# simulated board (ionospotter-rp-host --sim) on 127.0.0.6 is the radio of
+# IonoSpotter A, which records 20m ([record]) and shares it ([share], on
+# 127.0.0.1:<port> by SKIM_SHARE_BIND — a board's 1024 is not ours in a gate):
+#   - ionospotter-hpsdr-probe through the share: its IQ is A's recording,
+#     byte for byte; A's status.json shows it while it streams, not after
+#   - IonoSpotter B naming the share as its radio streams from it, and A's
+#     share is not reconfigured by it; host=auto says the share once and
+#     never starts on it
+#   - a raw program that sent its layout and start once (HermesIntf) gets
+#     its packets on over A's restart from the page — the seq never back
+#
+#   p1-share.sh <ionospotter> <ionospotter-rp-host> <ionospotter-hpsdr-probe> <ionospotter-p1share-test>
+set -uo pipefail
+
+HL=$1 AG=$2 PR=$3 PT=$4
+T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-p1share.XXXXXX")
+PID= APID= BPID= CPID=
+cleanup() {
+  for p in $PID $BPID $CPID $APID; do kill "$p" 2>/dev/null; done
+  wait 2>/dev/null
+  rm -rf "$T"
+}
+trap cleanup EXIT
+
+fails=0
+check() {  # what, condition-exit-code
+  if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi
+}
+freeport() {  # tcp|udp
+  python3 -c 'import socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM if sys.argv[1]=="udp" else socket.SOCK_STREAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' "$1"
+}
+waitlog() {  # file pattern tenths
+  for _ in $(seq "${3:-100}"); do grep -Eq "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
+py() { python3 -c "import json,sys; d=json.loads(sys.argv[1]); print($1)" "$2"; }
+is() {  # what, expression, json, wanted — and what came when it is not
+  local got; got=$(py "$2" "$3" 2>&1)
+  if [[ $got == "$4" ]]; then check "$1" 0; else check "$1 — got: ${got:0:300}" 1; fi
+}
+
+P=$(freeport udp) SP=$(freeport udp) HTTP=$(freeport tcp) HTTPB=$(freeport tcp)
+"$AG" serve --sim --bind 127.0.0.6:$P --ctl "$T/ctl.sock" --orphan-s 2 > "$T/agent.log" 2>&1 &
+APID=$!
+for _ in $(seq 50); do [[ -S $T/ctl.sock ]] && break; sleep 0.1; done
+
+export SKIM_SCP_URL=http://127.0.0.1:9/
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
+mkdir -p "$T/rec"
+cat > "$T/a.ini" <<INI
+[radio]
+type=hpsdr-p1
+host=127.0.0.6
+rate=48000
+[bands]
+20m=14045500
+[feed]
+port=0
+[status]
+console_s=0
+http_port=$HTTP
+https_port=0
+[web]
+settings_from=127.0.0.1
+[hub]
+enabled=false
+[record]
+enabled=true
+bands=20m
+minutes=30
+dir=$T/rec
+[share]
+enabled=true
+INI
+# A: its own dirs, the board's port, the share's port
+# (exec: the PID a background start gives is the program's, not a subshell's)
+runa() {
+  exec env XDG_CONFIG_HOME="$T/a/cfg" XDG_DATA_HOME="$T/a/data" XDG_STATE_HOME="$T/a/state" \
+    SKIM_HPSDR_DISCOVER=127.0.0.6:$P SKIM_SHARE_BIND=127.0.0.1:$SP SKIM_SHARE_ORPHAN_S=2 \
+    SKIM_DISCOVERY_PORT="$(freeport udp)" "$HL" "$@"
+}
+(runa --set-password > /dev/null 2>&1 <<< 'gate-secret')
+runa --config "$T/a.ini" > "$T/a.log" 2>&1 &
+PID=$!
+U=http://127.0.0.1:$HTTP
+curl -s -c "$T/jar" -H "Origin: $U" -d 'action=login&password=gate-secret' "$U/api/manager" > /dev/null
+waitlog "$T/a.log" "radio: streaming" 150
+waitlog "$T/a.log" "share: this PC answers as a Red Pitaya on UDP $SP"
+check "A streams from the board and answers as a Red Pitaya on UDP $SP" $?
+sj() { curl -s -b "$T/jar" "$U/status.json"; }
+for _ in $(seq 50); do [[ $(curl -s -c "$T/jar" -b "$T/jar" -H "Origin: $U" -d 'action=login&password=gate-secret' -o /dev/null -w '%{http_code}' "$U/api/manager") == 200 ]] && break; sleep 0.2; done
+s=$(sj)
+is "status.json share: the port, 20m, no client" '(d["share"]["port"], [b["band"] for b in d["share"]["bands"]], d["share"]["clients"])' "$s" "($SP, ['20m'], [])"
+
+# ---- the probe through the share: A's recording, byte for byte ----------------
+"$PR" 127.0.0.1:$SP 48000 14045500 3 "$T/probe.cf32" > "$T/probe.log" 2>&1 &
+PRPID=$!
+sleep 1.5
+s=$(sj)
+is "while the probe streams: one client, 1 RX × 48 kHz, an IonoSpotter, pass-through" '[(c["nrx"], c["rate"], c["ionospotter"], [r["how"] for r in c["rx"]]) for c in d["share"]["clients"]]' "$s" "[(1, 48000, True, ['pass'])]"
+wait $PRPID
+check "the probe: discovery (a share), 3 s streamed, stopped" $?
+grep -q "shared IQ: IonoSpotter" "$T/probe.log" && grep -q "after stop: idle" "$T/probe.log"
+check "… it read the share's SKSH, and after its stop the share is idle" $?
+sleep 0.5
+s=$(sj)
+[[ $(py 'len(d["share"]["clients"])' "$s") == 0 ]]
+check "after the probe's stop: no client" $?
+sleep 0.5                                       # the recording's last blocks on disk
+python3 - "$T/probe.cf32" "$T/rec" > "$T/cmp.out" <<'PY'
+import glob, os, struct, sys
+probe = open(sys.argv[1], "rb").read()
+rec = b"".join(open(f, "rb").read() for f in sorted(glob.glob(os.path.join(sys.argv[2], "*-20m-*.cf32"))))
+p0 = 0                                          # the zeros before the share had the band's IQ (Q a -0.0)
+while p0 + 8 <= len(probe) and struct.unpack_from("<2f", probe, p0) == (0.0, 0.0):
+    p0 += 8
+key = probe[p0:p0 + 512]
+off = rec.find(key) if len(key) == 512 else -1
+while off >= 0 and off % 8:
+    off = rec.find(key, off + 1)
+if off < 0:
+    print(f"not found: probe {len(probe)} B (zeros {p0}), recording {len(rec)} B"); sys.exit(1)
+n = min(len(probe) - p0, len(rec) - off, 2 * 48000 * 8)
+same = probe[p0:p0 + n] == rec[off:off + n]
+print(f"{n // 8} frames compared ({n / 8 / 48000:.2f} s) at recording frame {off // 8}: {'same' if same else 'DIFFERENT'}")
+sys.exit(0 if same and n >= 1.5 * 48000 * 8 else 1)
+PY
+rc=$?
+check "the probe's IQ = A's recording of 20m, byte for byte ($(cat "$T/cmp.out"))" $rc
+
+# ---- IonoSpotter B: the share as its radio ------------------------------------
+cat > "$T/b.ini" <<INI
+[radio]
+type=hpsdr-p1
+host=127.0.0.1
+rate=48000
+[bands]
+20m=14045500
+[feed]
+port=0
+[status]
+console_s=0
+http_port=$HTTPB
+https_port=0
+[web]
+settings_from=127.0.0.1
+[hub]
+enabled=false
+INI
+runb() {
+  exec env XDG_CONFIG_HOME="$T/b/cfg" XDG_DATA_HOME="$T/b/data" XDG_STATE_HOME="$T/b/state" \
+    SKIM_HPSDR_DISCOVER=127.0.0.1:$SP SKIM_DISCOVERY_PORT="$(freeport udp)" "$HL" "$@"
+}
+runb --config "$T/b.ini" > "$T/b.log" 2>&1 &
+BPID=$!
+waitlog "$T/b.log" "radio: streaming .{1,3} .*127\.0\.0\.1" 150
+check "B streams from A's share (host named)" $?
+sleep 3
+! grep -qi "reconfigured" "$T/b.log" && ! grep -qi "reconfigured" "$T/a.log"
+check "… nobody reconfigured anybody's receiver (A's board, B's share)" $?
+s=$(sj)
+is "A's share: B as an IonoSpotter keeping its stream alive, pass-through" '[(c["ionospotter"], c["alive"], [r["how"] for r in c["rx"]]) for c in d["share"]["clients"]]' "$s" "[(True, 'keepalive', ['pass'])]"
+kill "$BPID"; wait "$BPID" 2>/dev/null; BPID=
+sleep 1
+s=$(sj)
+[[ $(py 'len(d["share"]["clients"])' "$s") == 0 ]]
+check "B stopped: its stream ended at A's share" $?
+sed -i 's/^host=127.0.0.1$/host=auto/' "$T/b.ini"
+runb --config "$T/b.ini" > "$T/b2.log" 2>&1 &
+BPID=$!
+waitlog "$T/b2.log" "is an IonoSpotter sharing its IQ" 100
+check "B with host=auto: the share said once, as one to name" $?
+sleep 2
+s=$(sj)
+! grep -q "radio: streaming" "$T/b2.log" && [[ $(py 'len(d["share"]["clients"])' "$s") == 0 ]] &&
+  [[ $(grep -c "is an IonoSpotter sharing its IQ" "$T/b2.log") == 1 ]]
+check "… and never started on it" $?
+kill "$BPID"; wait "$BPID" 2>/dev/null; BPID=
+
+# ---- a raw program over A's restart --------------------------------------------
+"$PT" --client 127.0.0.1:$SP 16 0 14045500 > "$T/cli.out" 2>&1 &
+CPID=$!
+sleep 3
+s=$(sj)
+is "a raw program (layout and start once): pass-through, no sign of life it gives" '[(c["ionospotter"], c["alive"], [r["how"] for r in c["rx"]]) for c in d["share"]["clients"]]' "$s" "[(False, 'none', ['pass'])]"
+u0=$(py 'd["started_us"]' "$s")
+code=$(curl -s -b "$T/jar" -o "$T/r.json" -w '%{http_code}' -H "Origin: $U" --data-urlencode 'share.clients=5' "$U/api/config")
+[[ $code == 200 ]] && grep -q '"restart":true' "$T/r.json"
+check "A's settings saved from the page (200, restart)" $?
+ok=1
+for _ in $(seq 60); do
+  sleep 0.25
+  s=$(sj 2>/dev/null) || continue
+  u=$(py 'd["started_us"]' "$s" 2>/dev/null) || continue
+  [[ -n $u && $u != "$u0" ]] && { ok=0; break; }
+done
+check "A restarted itself (exec)" $ok
+waitlog "$T/a.log" "share: 127\.0\.0\.1:[0-9]+ streams on after a restart" 100
+check "… its share took the raw program back from its file" $?
+for _ in $(seq 50); do curl -s -c "$T/jar" -b "$T/jar" -H "Origin: $U" -d 'action=login&password=gate-secret' -o /dev/null "$U/api/manager" && break; sleep 0.2; done
+s=$(sj)
+is "… status.json: resumed after a restart" '[(c["resumed"], c["alive"]) for c in d["share"]["clients"]]' "$s" "[(True, 'none')]"
+old_key=$(py 'd["share"]["clients"][0]["addr"] if d["share"]["clients"] else ""' "$s")
+wait "$CPID"; CPID=
+r=$(cat "$T/cli.out")
+python3 - "$r" <<'PY'
+import sys
+d = dict(kv.split("=") for kv in sys.argv[1].split())
+v = {k: float(x) for k, x in d.items()}
+ok = v["bad"] == 0 and v["seq_back"] == 0 and v["first_data"] > 0 and v["longest_gap_ms"] < 8000 \
+     and abs(v["last3"] - 3 * v["pps"]) <= 0.03 * 3 * v["pps"]
+sys.exit(0 if ok else 1)
+PY
+check "the raw program streamed on over the restart: the last 3 s at the pace, the seq never back ($r)" $?
+
+# ---- the manager's Stop ---------------------------------------------------------
+# (the program before: its port closed, it goes by port-unreachable in 2 s —
+# and only it, the new one from the same address streams on)
+"$PT" --client 127.0.0.1:$SP 10 0 14045500 > "$T/cli2.out" 2>&1 &
+CPID=$!
+key=
+for _ in $(seq 40); do
+  sleep 0.25
+  s=$(sj)
+  [[ $(py 'len(d["share"]["clients"])' "$s") == 1 ]] || continue
+  key=$(py 'd["share"]["clients"][0]["addr"]' "$s")
+  [[ $key != "$old_key" ]] && break
+  key=
+done
+sleep 0.5
+s=$(sj)
+[[ -n $key ]] && [[ $(py '[c["addr"] for c in d["share"]["clients"]]' "$s") == "['$key']" ]]
+check "the program before gone by port-unreachable, the new one from the same address still streaming" $?
+c1=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $U" -d "stop=$key" "$U/api/share")
+c2=$(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H "Origin: $U" -d "stop=$key" "$U/api/share")
+c3=$(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H "Origin: $U" -d "stop=$key" "$U/api/share")
+sleep 0.5
+s=$(sj)
+[[ -n $key && $c1 == 40[13] && $c2 == 200 && $c3 == 404 ]] && [[ $(py 'len(d["share"]["clients"])' "$s") == 0 ]]
+check "the manager's Stop: not without the manager ($c1), the stream ended ($c2), once more: no such program ($c3)" $?
+wait "$CPID"; CPID=
+grep -q " last3=0 " "$T/cli2.out"
+check "… the program got nothing after it ($(cat "$T/cli2.out"))" $?
+
+kill "$PID"; wait "$PID" 2>/dev/null; PID=
+if [[ $fails != 0 ]]; then
+  echo "--- A's log (tail)"; tail -n 40 "$T/a.log"
+  echo "--- B's log (tail)"; tail -n 20 "$T/b.log" 2>/dev/null
+  echo "--- probe"; cat "$T/probe.log"
+fi
+echo
+if [[ $fails == 0 ]]; then echo PASS; else echo "FAIL ($fails)"; exit 1; fi

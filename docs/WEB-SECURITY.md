@@ -76,6 +76,41 @@ The body is 64 bytes at most (413 before it is read) and exactly
 proxy's header, a foreign Host, a long body, then a whole over held and
 released; `hub-mock`: the hub's PTT holds its worker's decoders too.
 
+## The shared IQ
+
+`[share]` (2026-12-19, Dan; `docs/SHARE.md`) is not the web server, but it
+is a port open to the network: UDP 1024 answers as a Red Pitaya and streams
+the received IQ to whoever sends a start — HPSDR Protocol 1 has no sign-in,
+and the programs that speak it could not give one. Off by default. What
+keeps it to the home network (`src/headless/p1share.c`):
+
+1. **The LAN only, fixed in the code**: a packet from outside 127.0.0.0/8,
+   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 169.254.0.0/16 is not read
+   (no discovery answer, no start), whatever `free_from` or `settings_from`
+   say; nothing is ever sent to a broadcast, multicast, 0.0.0.0 or our own
+   port, and a stream goes back only to the address and port that started
+   it, from the address it was sent to.
+2. **Amplification is bounded**: a 64-byte start can set off up to
+   ~160 Mb/s (8 × 384 kHz), so `[share] clients` (4) programs at once, 2 an
+   address, and `mbps` (200 Mb/s, a program on this PC not counted) for all
+   of them — a start over any of them is ignored and counted.
+3. **A stream stops by itself** when the program is gone: an ICMP
+   unreachable or a send error for 10 s, or 5 s without the control words
+   of a program that keeps sending them.
+4. **Only the program itself stops or changes its stream**: EP2, start and
+   stop are matched by address and port; another program's packets change
+   nothing of it, and nothing a program sends reaches the radio — its
+   receivers are virtual.
+
+What these rules cannot tell: a forged start naming a host on the LAN that
+drops UDP silently (no ICMP) streams to it until the manager's **Stop**
+(Settings → Receiver → Share the IQ, `POST /api/share` `stop=addr:port` —
+the manager's, by every rule above) or a new start from that host. On a LAN
+you do not trust, allow UDP 1024 only from the programs' PCs in this PC's
+firewall. status.json `share` goes to the LAN (the programs' addresses to
+the manager only) and is null from outside. Gates `p1-share` (the LAN
+table, the limits, ICMP and silence, a foreign stop), `p1-share-e2e`.
+
 ## Who must sign in
 
 With `[visitors] login=true` (the default), a viewer that is not **free**

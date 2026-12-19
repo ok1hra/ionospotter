@@ -844,6 +844,7 @@ static void p1_status(SkimIqSource *s, SkimIqSourceStatus *o) {
   o->adc_bits = p->adc_bits;
   o->adc_hz = p->adc_hz;
   o->why = p->streaming ? NULL : p->why ? p->why : "search";
+  o->from_share = p->streaming && p->from_share;
   if (p->nrx_ip[1] && p->b.state[0]) {
     g_snprintf(o->state, sizeof(o->state), "%s; IP B %s", p->state, p->b.state);
   } else {

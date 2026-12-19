@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
   skim_hpsdr_client_stop(c);
 
   SkimHpsdrInfo after;
-  if (skim_hpsdr_discover(host, SKIM_HPSDR_DEFAULT_PORT, 1000, &after, NULL)) {
+  if (skim_hpsdr_discover(host, port, 1000, &after, NULL)) {
     printf("after stop: %s\n", after.busy ? "BUSY (stop did not land!)" : "idle");
   }
 

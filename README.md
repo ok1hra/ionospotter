@@ -33,7 +33,7 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - [Run](#run) · [First start](#first-start) · [As a service](#as-a-service) · [DeepCW](#deepcw)
 - [Running it on a public address](#running-it-on-a-public-address)
 - [The IonoSpotter Server](#the-ionospotter-server): many stations as one stream
-- [Reference](#reference): spot archive, callsign filter, the station's PTT, data for development, feed gate, tools, files, environment variables
+- [Reference](#reference): spot archive, callsign filter, the station's PTT, the shared IQ, data for development, feed gate, tools, files, environment variables
 - [Build](#build) · [Making a release](#making-a-release)
 - [Credits](#credits) · [Licence](#licence)
 
@@ -89,6 +89,11 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   — with its whole configuration, takes back everything they make (spots,
   digital modes, statistics, data for development, their log) and shows
   their machines on its own page; it merges other spotters' feeds too.
+- **Your other programs on the same board.** IonoSpotter answers on the
+  home network as a Red Pitaya: CW Skimmer Server, Thetis, SDR Console or
+  another IonoSpotter take the IQ of the bands it receives — byte for byte
+  — while the board stays IonoSpotter's alone and its decoders lose
+  nothing ([The shared IQ](#the-shared-iq)).
 - **One file to run.** An AppImage for x86_64 Linux, an installer and a
   systemd service in one command.
 
@@ -507,6 +512,14 @@ Settings and Log stay closed until the password is set once, as above.
   (Statistics → Workers, the Log tab). The IQ is the one thing the hub does not
   take back: it records what it receives itself.
   [`docs/HUB.md`](docs/HUB.md).
+- **The shared IQ**: with `[share]` (Settings → Receiver → Share the IQ)
+  this PC answers on UDP 1024 as a Red Pitaya running Pavel Demin's
+  server, and other programs on the LAN get the IQ of the bands ticked
+  there, each from IN1 or IN2 — a receiver on a band's centre at its rate
+  gets the board's bytes as they came. Each program has receivers of its
+  own: nothing it sets reaches the board, the bands or the decoders, and a
+  program streaming while IonoSpotter restarts (a Save, the night's update)
+  streams on. [The shared IQ](#the-shared-iq), [`docs/SHARE.md`](docs/SHARE.md).
 - **Fast RX**: four
   receivers of their own on the fast variant of IonoSpotter's bitstream (16
   band slots + 4 fast receivers; on the Zynq-7010 boards the 4 alone), each from both inputs at once, phased on
@@ -1218,6 +1231,39 @@ it came (`http` or `hub`) and how many of the decoders are held now; Status
 → Details shows it once a PTT came. The first over is said once in the
 log.
 
+### The shared IQ
+
+`[share]` makes this PC a Red Pitaya for the other programs of the home
+network (HPSDR Protocol 1 as Pavel Demin's `sdr_receiver_hpsdr`, UDP 1024;
+off by default). Settings → Receiver → **Share the IQ**: the switch, a
+table of the bands received × IN1 | IN2 (a phased band has both), the
+input a program that cannot choose one gets, and the programs streaming
+now, each with **Stop**.
+
+```ini
+[share]
+enabled=true
+bands=                ; blank = every band on every input it has; "20m, 40m:1, 10m:12"; none
+default_input=1       ; for CW Skimmer Server, Thetis, SDR Console (they send no input)
+clients=4             ; programs at once (1–8), 2 from one address
+mbps=200              ; all of them together (a program on this PC not counted)
+```
+
+In the program: this PC's **wired** address (a Wi-Fi interface does not
+answer a broadcast discovery), and its frequency calibration at **1.0**
+(IonoSpotter has corrected the board's clock already). Allow UDP 1024 in
+this PC's firewall — from the programs' PCs only on a network you do not
+trust: Protocol 1 has no sign-in. A receiver set to a band's centre at the
+band's rate (the table says "set the program to …") gets the band's IQ as
+the board sent it; a receiver anywhere else gets zeros for now. A program
+that takes "the first free board" may find the board's own IP B free and
+take that: give it this PC's address. A band a program takes stays received
+outside its schedule and while Closed bands or the CPU's thermal guard would
+stop it, never past the board's own thermal guard. Another IonoSpotter
+takes a share only by its address (`[radio] host=`), never with `auto`.
+[`docs/SHARE.md`](docs/SHARE.md) has the wire, the rules that keep the data
+whole, and what comes next (a receiver anywhere in a band).
+
 ### Data for development
 
 **Data for development** (`[datalog]`, Settings → System, advanced; off by
@@ -1358,6 +1404,8 @@ name the engine does not read is warned about.
 | `SKIM_PATT3CH_URL=URL` | Where the Gated Rule's `patt3ch.lst` is fetched from (the gates' stand-in) |
 | `SKIM_ENGINE_THREADS=N` | Threads a band's engine uses, fixed (overrides `[decode] engine_threads`; 0 = automatic, as by default) |
 | `SKIM_DL_DISK_PCT=N` | Take the disk as N % full for `[datalog]`'s guard (the gates' stand-in) |
+| `SKIM_SHARE_BIND=addr:port` | Bind the shared IQ there instead of 0.0.0.0:1024 (the gates' stand-in) |
+| `SKIM_SHARE_ORPHAN_S=N` | Seconds of ICMP unreachable before the shared IQ stops a program's stream (default 10) |
 | `SKIM_SUPERVISED=1` | A restart exits with code 75 for the supervisor instead of re-executing |
 
 The decoder and the feed have more `SKIM_*` switches for the live-air work;

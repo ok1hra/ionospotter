@@ -239,6 +239,16 @@ static const char DEFAULT_CONFIG[] =
   "# little delay. access = who may tune one: manager, lan (the home network\n"
   "# and the manager) or visitors (anyone who may watch the waterfall)\n"
   "enabled=true\naccess=lan\n"
+  "\n[share]\n# this PC as a Red Pitaya on the LAN (HPSDR Protocol 1, UDP 1024): other\n"
+  "# programs — CW Skimmer Server, Thetis, SDR Console, another IonoSpotter —\n"
+  "# find it as a board and get the IQ of the bands received here, each\n"
+  "# client its own receivers; never a change to the radio (docs/SHARE.md).\n"
+  "# bands = what is shared: empty = every band on every input it has; e.g.\n"
+  "# \"20m, 40m:1, 80m:2, 10m:12\" (1 IN1, 2 IN2, 12 both); none = nothing.\n"
+  "# default_input = the input (1 or 2) a program that cannot choose one gets\n"
+  "# on a band shared on both. clients = streams at once (1-8), mbps = all of\n"
+  "# them on the wire at most\n"
+  "enabled=false\nbands=\ndefault_input=1\nclients=4\nmbps=200\n"
   "\n[link]\n# the page in a browser and another web application in the same browser\n"
   "# exchange messages (window.postMessage, docs/LINK.md): the spots and the\n"
   "# spot clicked go out, a frequency to show comes in. origins = the\n"
@@ -947,6 +957,80 @@ static double opt_secs(GKeyFile *kf, const char *key) {
   if (!given(kf, "feed", key, NULL)) { return 0; }
   const double v = g_key_file_get_double(kf, "feed", key, NULL);
   return v > 0 ? v : -1;
+}
+
+/* [share] (p1share.h): after [bands] — each name a band received, each
+ * input one it is received on. A worker shares nothing (its IQ is its
+ * hub's), so its own [share] is not held to the hub's bands. */
+static gboolean parse_share(SkimHdConfig *h, GKeyFile *kf, const char *path, GError **error) {
+  if (!opt_bool(kf, "share", "enabled", FALSE, &h->share, path, error)) { return FALSE; }
+  double di = 1, cl = 4, mb = 200;
+  if (!opt_num(kf, "share", "default_input", 1, 1, 2, TRUE, &di, path, error) ||
+      !opt_num(kf, "share", "clients", 4, 1, 8, TRUE, &cl, path, error) ||
+      !opt_num(kf, "share", "mbps", 200, 1, 10000, FALSE, &mb, path, error)) {
+    return FALSE;
+  }
+  h->share_default_input = (guint)di - 1;
+  h->share_clients = (guint)cl;
+  h->share_mbps = mb;
+  /* the inputs each band is received on: bit 0 IN1, bit 1 IN2 */
+  guint8 has[SKIM_HD_MAX_BANDS];
+  for (guint i = 0; i < h->nb; i++) {
+    has[i] = h->band[i].phased ? 3 : (guint8)(1u << (h->band[i].input ? 1 : 0));
+  }
+  char *v = g_key_file_get_value(kf, "share", "bands", NULL);
+  if (v) { g_strstrip(v); }
+  if (!v || !v[0]) {                             /* every band, every input it has   */
+    for (guint i = 0; i < h->nb; i++) { h->share_in[i] = has[i]; }
+    g_free(v);
+    return TRUE;
+  }
+  if (!g_ascii_strcasecmp(v, "none")) {
+    g_free(v);
+    return TRUE;
+  }
+  if (h->source == SKIM_HD_SOURCE_HUB) {         /* a worker: its hub's bands         */
+    g_free(v);
+    return TRUE;
+  }
+  gboolean ok = TRUE;
+  char **tok = g_strsplit_set(v, ", \t", -1);
+  for (char **x = tok; ok && *x; x++) {
+    if (!**x) { continue; }
+    char *name = *x, *colon = strrchr(name, ':');
+    guint8 want = 0;
+    if (colon) {
+      *colon = '\0';
+      const char *in = colon + 1;
+      if (!strcmp(in, "1")) { want = 1; }
+      else if (!strcmp(in, "2")) { want = 2; }
+      else if (!strcmp(in, "12") || !strcmp(in, "21")) { want = 3; }
+      else {
+        ok = bad(error, path, "[share] bands: %s:%s — the inputs are 1, 2 or 12", name, in);
+        break;
+      }
+    }
+    gint found = -1;
+    for (guint i = 0; i < h->nb && found < 0; i++) {
+      if (!strcmp(h->band[i].name, name)) { found = (gint)i; }
+    }
+    if (found < 0) {
+      gboolean listed = FALSE;                   /* a band switched off: not now     */
+      for (guint i = 0; i < h->nlisted && !listed; i++) { listed = !strcmp(h->listed[i].name, name); }
+      if (!listed) { ok = bad(error, path, "[share] bands: \"%s\" is no band received ([bands])", name); }
+      continue;
+    }
+    if (!want) { want = has[found]; }
+    if (want & ~has[found]) {
+      ok = bad(error, path, "[share] bands: %s has no IN%u here (received on %s)", name,
+               (want & ~has[found]) & 1 ? 1u : 2u, has[found] == 1 ? "IN1" : "IN2");
+      break;
+    }
+    h->share_in[found] |= want;
+  }
+  g_strfreev(tok);
+  g_free(v);
+  return ok;
 }
 
 static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
@@ -2658,6 +2742,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
                h->band[i].name, h->band[i].worker);
     }
   }
+  if (ok) { ok = parse_share(h, kf, path, error); }
   return ok;
 }
 
@@ -2710,7 +2795,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
   "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn", "datalog.when_full",
   "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "db.candidates", "visitors.login", "visitors.free_from",
-  "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "fastrx.enabled", "fastrx.access", "cpu.turbo", "cpu.max_mhz",
+  "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "fastrx.enabled", "fastrx.access", "share.enabled", "share.bands", "share.default_input", "share.clients", "share.mbps", "cpu.turbo", "cpu.max_mhz",
   "voacap.enabled", "voacap.power_w", "voacap.gain_dbi", "voacap.noise", "voacap.min_angle", "voacap.req_snr",
   "voacap.ssn",
   "thermal.enabled", "thermal.limit_c", "thermal.average_min",
@@ -2879,7 +2964,7 @@ char *skim_hd_config_import(const char *cur, gsize cur_len, const char *in_text,
  * IonoSpotter Server, IQ recording — the hub records the IQ itself); the
  * page's own settings. */
 const char *const SKIM_HD_CLUSTER_KEEP[] = {
-  "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "link",
+  "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "share", "link",
   "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", NULL,
 };
 /* … a shared group's keys each side keeps: the feed's port and address,
