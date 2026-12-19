@@ -110,6 +110,12 @@
  *   [fastrx] enabled (default true), access (manager | lan | visitors;
  *            default lan): the fast bitstream's low-latency receivers on the
  *            page rx.html — who may tune one (fastrx.h, docs/FASTRX.md)
+ *   [share]  enabled (default false), bands (blank = every band received
+ *            on every input it has; "20m, 40m:1, 80m:2, 10m:12" — 1 IN1, 2
+ *            IN2, 12 both, a bare name its inputs; "none"), default_input
+ *            (1 | 2: for a program that cannot choose, a band shared on
+ *            both), clients (1–8; 4), mbps (200): this PC as a Red Pitaya
+ *            on the LAN, HPSDR P1 on UDP 1024 (p1share.h, docs/SHARE.md)
  *   [thermal] enabled (default false), limit_c (40–110 °C; empty = the CPU
  *            sensor's critical temperature − 15 °C, else 80), average_min
  *            (5), restore_margin_c (3), probe_every_min (30; 0 = never),
@@ -459,6 +465,13 @@ typedef struct {
   /* [fastrx] (fastrx.h): the fast bitstream's receivers, who may tune one */
   gboolean         fastrx;
   int              fastrx_access;     /* 0 manager, 1 lan (+ manager), 2 visitors too */
+  /* [share] (p1share.h, docs/SHARE.md): this PC as a Red Pitaya — the IQ
+   * of the bands received here to other programs on the LAN */
+  gboolean         share;             /* enabled (default off)                */
+  guint8           share_in[SKIM_HD_MAX_BANDS];  /* band[i]'s inputs shared: bit 0 IN1, bit 1 IN2 */
+  guint            share_default_input;  /* 0 IN1, 1 IN2: a program that cannot choose */
+  guint            share_clients;     /* streams at once (1–8; 4)             */
+  double           share_mbps;        /* all of them on the wire (200)        */
   /* [cpu] (cpu_ctl.h): set at the start, nothing put back */
   int              cpu_turbo;         /* -1 leave as it is, 0 off, 1 on       */
   int              cpu_max_mhz;       /* -1 leave, 0 the CPU's own top, MHz   */

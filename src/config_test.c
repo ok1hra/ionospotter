@@ -322,7 +322,7 @@ int main(void) {
         "pskreporter=FT8,FT4,JS8\n[rbn]\nenabled=true\n[server]\nenabled=true\nurl=wss://s.example/up\n"
         "[record]\nbands=40m\n[peers]\nhosts=10.0.0.9\n[status]\nhttp_port=9000\n[web]\n"
         "settings_from=10.0.0.1\n[hub]\nname=central\n[update]\nmode=notify\n"
-        "[phase.80m]\nm1=1,2\n[visitors]\nlogin=false\n[page]\nbanner_text=hi\n";
+        "[phase.80m]\nm1=1,2\n[visitors]\nlogin=false\n[page]\nbanner_text=hi\n[share]\nenabled=true\nbands=80m:1\n";
     static const char *const GOOD[] = { "OK1XYZ", "OK1ABC", NULL };
     frag = skim_hd_config_worker_fragment_mask(HUB2, strlen(HUB2), "pc2", 0, TRUE, GOOD);
     check("the whole config: the modes' groups, the guards, the filter, the station, the update",
@@ -340,7 +340,8 @@ int main(void) {
           !strstr(frag, "[status]") && !strstr(frag, "[web]") && !strstr(frag, "[peers]") &&
           !strstr(frag, "[rbn]") && !strstr(frag, "[server]") && !strstr(frag, "[record]") &&
           !strstr(frag, "/srv/") && !strstr(frag, "reversebeacon") && !strstr(frag, "7300") &&
-          !strstr(frag, "phase.80m") && !strstr(frag, "[visitors]") && !strstr(frag, "banner"));
+          !strstr(frag, "phase.80m") && !strstr(frag, "[visitors]") && !strstr(frag, "banner") &&
+          !strstr(frag, "[share]"));
     merged = frag ? skim_hd_config_worker_merge(OWN, strlen(OWN), frag, strlen(frag), &err) : NULL;
     mok = merged && parse(&c, merged, &err);
     check("merged: the hub's modes, guards and filter; uploads, the database, OHF's saving (the hub "
@@ -1630,6 +1631,58 @@ int main(void) {
     g_hash_table_unref(f);
 #undef BANDS
     g_string_free(ini, TRUE);
+  }
+
+  printf("== [share]: this PC as a Red Pitaya\n");
+  {
+    SkimHdConfig c;
+    GError *e = NULL;
+    const char *B = "[bands]\n20m=14045500\n40m=7045500 in=2\n17m=18090750 in=12\n30m=10145500 off\n";
+    char *t = g_strconcat(B, "[share]\nenabled=true\n", NULL);
+    gboolean ok = parse(&c, t, &e);
+    check("[share] on, bands blank: every band on every input it is received on (IN1; IN2; both), 4 programs, "
+          "200 Mb/s, IN1 for one that cannot choose",
+          ok && c.share && c.nb == 3 && c.share_in[0] == 1 && c.share_in[1] == 2 && c.share_in[2] == 3 &&
+          c.share_clients == 4 && c.share_mbps == 200 && c.share_default_input == 0);
+    if (!ok) { printf("       (%s)\n", e->message); }
+    g_clear_error(&e);
+    g_free(t);
+    t = g_strconcat(B, "[share]\nenabled=true\nbands=17m:2, 20m 30m:1\ndefault_input=2\nclients=8\nmbps=50\n", NULL);
+    ok = parse(&c, t, &e);
+    check("… a band's inputs named (17m:2), a bare name all its inputs, a band switched off taken (and nothing of it), "
+          "IN2 for one that cannot choose, the limits",
+          ok && c.share_in[0] == 1 && c.share_in[1] == 0 && c.share_in[2] == 2 && c.share_default_input == 1 &&
+          c.share_clients == 8 && c.share_mbps == 50);
+    g_clear_error(&e);
+    g_free(t);
+    t = g_strconcat(B, "[share]\nbands=none\n", NULL);
+    ok = parse(&c, t, &e);
+    check("… none: nothing shared; off by default", ok && !c.share && !c.share_in[0] && !c.share_in[1] && !c.share_in[2]);
+    g_clear_error(&e);
+    g_free(t);
+    static const struct { const char *v, *why; } BAD[] = {
+      { "bands=20m:2\n", "has no IN2 here (received on IN1)" },
+      { "bands=40m:12\n", "has no IN1 here (received on IN2)" },
+      { "bands=15m\n", "\"15m\" is no band received" },
+      { "bands=20m:3\n", "the inputs are 1, 2 or 12" },
+      { "default_input=3\n", "default_input" },
+      { "clients=9\n", "clients" },
+      { "mbps=0\n", "mbps" },
+    };
+    gboolean all = TRUE;
+    for (guint i = 0; i < G_N_ELEMENTS(BAD); i++) {
+      t = g_strconcat(B, "[share]\nenabled=true\n", BAD[i].v, NULL);
+      const gboolean bad = !parse(&c, t, &e) && e && strstr(e->message, BAD[i].why);
+      if (!bad) { printf("       %s: %s\n", BAD[i].v, e ? e->message : "taken"); all = FALSE; }
+      g_clear_error(&e);
+      g_free(t);
+    }
+    check("… refused with the reason: an input the band has not, a band not received, an input not 1/2/12, "
+          "default_input 3, 9 programs, 0 Mb/s", all);
+    ok = parse(&c, "[radio]\ntype=hub\nhost=192.168.1.5\n[bands]\n[share]\nenabled=true\nbands=80m:2\n", &e);
+    check("… a worker: its hub's bands, [share] taken as it is (the share is the hub's)", ok);
+    if (!ok) { printf("       (%s)\n", e->message); }
+    g_clear_error(&e);
   }
 
   printf("\n%s (%d of %d checks failed)\n", fails ? "FAIL" : "PASS", fails, checks);

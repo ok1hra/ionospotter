@@ -99,6 +99,7 @@
 #include "headless/switches.h"
 #include "headless/waterfall.h"
 #include "headless/fastrx.h"
+#include "headless/p1share.h"
 #include "headless/tls_cert.h"
 #include "headless/wspr.h"
 #include "headless/ft8.h"
@@ -396,6 +397,8 @@ typedef struct {
   guint64        log_seq;      /* a worker's: its log lines sent up (LOG)          */
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdFastRx    *fastrx;     /* Fast RX: the fast bitstream's receivers (fastrx.h) */
+  SkimHdShare     *share;      /* [share]: this PC as a Red Pitaya (p1share.h)  */
+  char            *share_why;  /* [share] on, not serving: why (the port taken, a worker) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
   GHashTable *wspr_fold;       /* "CALL band" → the unix s it went to the page
                                 * (wspr_spot, its decoder thread only)       */
@@ -843,6 +846,9 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   Band *b = &h->band[i];
   b->frames += n;
   if (b->rec) { skim_rec_push2(b->rec, iq, iq_b, n, rate, centre); }
+  /* the shared IQ (p1share.h): the same samples, copied — a pointer read
+   * while no client takes the band */
+  if (h->share) { skim_hd_share_push(h->share, i, iq, iq_b, n); }
   const gboolean off = g_atomic_int_get(&b->sched_off);   /* outside its schedule: watched only */
   const guint mo = (guint)g_atomic_int_get(&b->mode_off);
   const gboolean shed = g_atomic_int_get(&b->ft8_paused);   /* the thermal guard's band */
@@ -1011,6 +1017,11 @@ static guint32 bands_in_use(Hd *h) {
   for (guint i = 0; i < h->nb && i < 32; i++) {
     const Band *b = &h->band[i];
     gboolean use = band_passed(h, i) || b->rec || skim_hd_waterfall_watched(h->wf, i);
+    /* a client of the shared IQ takes it: on through the schedule, the
+     * CPU's guard and Closed bands, never through the board's thermal guard
+     * (Dan, 2026-12-19: "hlídač má přednost") */
+    use = use || (skim_hd_share_band_used(h->share, i) &&
+                  !(h->gov_fpga && skim_hd_governor_band_shed(h->gov_fpga, i)));
     const gboolean shed = band_shed(h, i) || g_atomic_int_get(&b->sched_off);
     for (guint k = 0; k < M_N && !use; k++) { use = b->dec[k].p && !paused_why(h, i, k); }
     if (!use && !shed && !b->worker) {         /* a worker's digital modes: there */
@@ -3616,12 +3627,57 @@ static void uplink_tick(Hd *h) {
 
 static void phase_remote_tick(Hd *h);
 
+/* [share] (p1share.h): why a client's band gives no IQ now — the board's
+ * thermal guard has its slot off (it alone wins over a client); the
+ * source's offline word; a source that is itself a share ends sharing. */
+static void share_tick(Hd *h) {
+  if (!h->share) { return; }
+  if (h->src_st.from_share) {
+    skim_hd_share_disable(h->share, "the receiver is itself an IonoSpotter's shared IQ — not passed on");
+  }
+  const char *why[SKIM_HD_MAX_BANDS] = { NULL };
+  for (guint i = 0; i < h->nb; i++) {
+    if (h->gov_fpga && skim_hd_governor_band_shed(h->gov_fpga, i)) { why[i] = "fpga-hot"; }
+  }
+  skim_hd_share_tick(h->share, h->src_st.streaming ? NULL : h->src_st.why ? h->src_st.why : "search", why);
+}
+
+/* status.json's "share": the manager's with the clients' addresses, the
+ * LAN's without, null from outside and while [share] is off */
+static char *share_json(Hd *h, SkimHdWebWho who) {
+  if (who == SKIM_HD_WEB_PUBLIC || !h->cfg.share) { return g_strdup("null"); }
+  GString *o = g_string_new(NULL);
+  if (h->share) {
+    skim_hd_share_json(h->share, o, who == SKIM_HD_WEB_MANAGER);
+  } else {
+    char *w = skim_json_str(h->share_why ? h->share_why : "off");
+    g_string_append_printf(o, "{\"port\":null,\"disabled\":\"%s\",\"bands\":[],\"clients\":[]}", w);
+    g_free(w);
+  }
+  return g_string_free(o, FALSE);
+}
+
+/* POST /api/share stop=<addr:port>: the manager stops a client's stream
+ * (a program that gives no sign of life, HermesIntf behind a firewall) */
+static char *web_share_post(GHashTable *form, guint *st, gpointer user) {
+  Hd *h = user;
+  const char *key = g_hash_table_lookup(form, "stop");
+  if (!h->share || !key || !key[0]) {
+    *st = SOUP_STATUS_BAD_REQUEST;
+    return g_strdup(h->share ? "{\"error\":\"stop=<address:port>\"}" : "{\"error\":\"the share is off\"}");
+  }
+  const gboolean ok = skim_hd_share_stop(h->share, key);
+  if (!ok) { *st = SOUP_STATUS_NOT_FOUND; }
+  return g_strdup(ok ? "{\"ok\":true}" : "{\"error\":\"no such client\"}");
+}
+
 static gboolean tick(gpointer data) {
   Hd *h = data;
   skim_iq_source_tick(h->src);
   schedule_tick(h);                                /* utc= windows          */
   bands_apply(h);                                  /* a viewer came or went */
   skim_iq_source_status(h->src, &h->src_st);
+  share_tick(h);
   join_tick(h);
   prop_tick(h);
   if (h->extcmp) { skim_hd_extcmp_tick(h->extcmp, g_get_real_time() / G_USEC_PER_SEC); }
@@ -3866,6 +3922,14 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
                                                                          : g_strdup("null");
     char *with = g_strdup_printf("{\"fastrx\":%s%s%s", fj, body[1] == '}' ? "" : ",", body + 1);
     g_free(fj);
+    g_free(body);
+    body = with;
+  }
+  /* the shared IQ (p1share.h): its clients, never from outside */
+  if (body[0] == '{') {
+    char *sj = share_json(h, who);
+    char *with = g_strdup_printf("{\"share\":%s%s%s", sj, body[1] == '}' ? "" : ",", body + 1);
+    g_free(sj);
     g_free(body);
     body = with;
   }
@@ -8450,7 +8514,7 @@ int main(int argc, char **argv) {
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw, .ptt = web_ptt,
       .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post,
-      .speedtest = web_speedtest, .speedtest_post = web_speedtest_post,
+      .speedtest = web_speedtest, .speedtest_post = web_speedtest_post, .share_post = web_share_post,
       .v4bench = web_v4bench,
       .update = web_update, .update_post = web_update_post,
       .redpitaya = web_redpitaya, .redpitaya_post = web_redpitaya_post,
@@ -8596,6 +8660,42 @@ int main(int argc, char **argv) {
     g_clear_error(&err);
   }
 
+  /* [share]: this PC as a Red Pitaya (p1share.h, docs/SHARE.md) — before the
+   * source, so that its own share is known the moment it first looks */
+  if (c->share && c->source == SKIM_HD_SOURCE_HUB) {
+    h->share_why = g_strdup("a worker: its IQ is its hub's — share it there");
+    g_message("share: %s", h->share_why);
+  } else if (c->share) {
+    SkimHdShareBand sb[SKIM_HD_MAX_BANDS];
+    guint nshared = 0;
+    for (guint i = 0; i < h->nb; i++) {
+      sb[i] = (SkimHdShareBand){ c->band[i].name, c->band[i].centre_hz, c->band[i].rate, c->band[i].phased,
+                                 c->band[i].input, c->share_in[i] };
+      nshared += c->share_in[i] != 0;
+    }
+    char *sd = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    g_mkdir_with_parents(sd, 0700);
+    SkimHdShareLimits lim = { .clients = c->share_clients, .mbps = c->share_mbps,
+                              .default_input = c->share_default_input, .bind = g_getenv("SKIM_SHARE_BIND"),
+                              .state_dir = sd };
+    const char *os = g_getenv("SKIM_SHARE_ORPHAN_S");
+    if (os && os[0]) { lim.orphan_s = (guint)CLAMP(g_ascii_strtoull(os, NULL, 10), 1, 600); }
+    guint vv[3] = { 0, 0, 0 };
+    sscanf(SKIMMER_VERSION, "%u.%u.%u", &vv[0], &vv[1], &vv[2]);
+    for (guint k = 0; k < 3; k++) { lim.version[k] = (guint8)MIN(vv[k], 255u); }
+    h->share = skim_hd_share_new(sb, h->nb, &lim, &err);
+    g_free(sd);
+    if (!h->share) {
+      h->share_why = g_strdup_printf("not serving: %s", err->message);
+      g_warning("share: %s — other programs cannot take the IQ from this PC", err->message);
+      g_clear_error(&err);
+    } else {
+      g_message("share: this PC answers as a Red Pitaya on UDP %u — %u band%s shared, %u client%s at most",
+                skim_hd_share_port(h->share), nshared, nshared == 1 ? "" : "s", c->share_clients,
+                c->share_clients == 1 ? "" : "s");
+    }
+  }
+
   h->loop = g_main_loop_new(NULL, FALSE);
   g_unix_signal_add(SIGINT, on_signal, h);
   g_unix_signal_add(SIGTERM, on_signal, h);
@@ -8648,6 +8748,8 @@ int main(int argc, char **argv) {
   if (h->v4b_thread) { g_thread_join(h->v4b_thread); }
   g_clear_pointer(&h->dlship, skim_hd_dlship_free);   /* it sends through src  */
   g_clear_pointer(&h->src, skim_iq_source_free);
+  g_clear_pointer(&h->share, skim_hd_share_free);     /* nothing pushes into it; its clients written down */
+  g_clear_pointer(&h->share_why, g_free);
   digi_stop(h);                                       /* the front ends' last blocks */
   g_clear_pointer(&h->wspr, skim_hd_wspr_free);      /* nothing pushes into it */
   g_clear_pointer(&h->wspr_fold, g_hash_table_unref); /* its thread has ended */

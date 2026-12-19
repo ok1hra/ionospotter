@@ -95,6 +95,9 @@ static const struct { const char *name; SkimSwitchKind kind; } KNOWN[] = {
    * ssh, board root and port; the askpass's socket (ssh's child only) */
   { "SKIM_RP_AGENT", S }, { "SKIM_RP_BIT", S }, { "SKIM_RP_BIT_FAST", S }, { "SKIM_RP_SSH", S }, { "SKIM_RP_ROOT", S }, { "SKIM_RP_P1_PORT", S },
   { "SKIM_ASKPASS_SOCK", S },
+  /* the shared IQ (p1share.c): the gates' address and port, and how soon a
+   * client answering only port-unreachable is gone */
+  { "SKIM_SHARE_BIND", S }, { "SKIM_SHARE_ORPHAN_S", S },
 };
 
 #undef B

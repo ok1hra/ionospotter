@@ -636,6 +636,35 @@
             </select>
             <small>There are four: the fifth window is told they are all taken.</small></label>
         </fieldset>
+        <fieldset id="share-card">
+          <legend>Share the IQ — this PC as a Red Pitaya</legend>
+          <label class="check"><input type="checkbox" name="share.enabled" data-tile data-default="false"> other programs on the home network take the IQ of the bands ticked here</label>
+          <small>Other programs on the LAN (CW Skimmer Server, Thetis, SDR Console, another IonoSpotter) find this PC as a Red Pitaya and get the IQ of the bands ticked here.
+            Each program has receivers of its own (HPSDR Protocol 1, UDP port 1024): what it sets changes nothing on
+            the board, the bands or what IonoSpotter decodes. A receiver on a band's centre at the band's rate gets the
+            band's IQ as the board sent it, byte for byte; a receiver anywhere else gets zeros for now. Set the
+            program's frequency calibration to 1.0 — the frequencies are corrected here already. The home network
+            only: allow UDP 1024 in this PC's firewall; a Wi-Fi interface is not offered (it loses a fast stream's
+            packets). A band a program takes is received also outside its schedule and while Closed bands would park
+            it — never past the board's thermal guard (the program then gets zeros).</small>
+          <input type="hidden" name="share.bands">
+          <div class="wrap"><table class="grid share-edit" id="share-tab">
+            <thead><tr><th class="l">band</th><th class="l" title="a program's receiver here gets this band's IQ as the board sent it">set the program to</th>
+              <th title="the band's IQ from IN1 — every band on / off"><label class="check"><input type="checkbox" id="sh-all1"> <span class="ant1">IN1</span></label></th>
+              <th title="the band's IQ from IN2 — every band on / off"><label class="check"><input type="checkbox" id="sh-all2"> <span class="ant2">IN2</span></label></th>
+              <th title="one receiver of a program at this rate, on the wire">Mb/s</th></tr></thead>
+            <tbody id="share-rows"></tbody>
+          </table></div>
+          <small id="share-none" class="mut" hidden>No band is received: the bands' table (Bands &amp; modes) first.</small>
+          <label id="share-dflt-l" hidden>A program that cannot choose the input gets <select name="share.default_input" data-default="1">
+              <option value="1">IN1</option><option value="2">IN2</option></select>
+            <small>On a band shared on both antennas. CW Skimmer Server (HermesIntf), Thetis and SDR Console send no choice — to them the board is a one-ADC Hermes; IonoSpotter chooses for itself.</small></label>
+          <label class="adv">Programs at once <input name="share.clients" type="number" min="1" max="8" step="1" data-default="4" placeholder="4">
+            <small>Two from one address at most: a third start from there takes its oldest stream (as on the board, the last start wins).</small></label>
+          <label class="adv">All of them together at most, Mb/s <input name="share.mbps" type="number" min="1" max="10000" data-default="200" placeholder="200">
+            <small>On the wire; a program on this PC itself is not counted. A start over it is not taken.</small></label>
+          <div id="share-clients" class="share-clients"></div>
+        </fieldset>
       </div>
       <div class="set-pane" data-pane="bands" role="tabpanel" hidden>
         <fieldset>
