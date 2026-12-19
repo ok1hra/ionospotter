@@ -5,8 +5,11 @@
  *   - login handshake (banner, prompt, hello), the answer to SKIMMER/SETT,
  *   - CW Skimmer Server's login on the RBN Aggregator's port (its welcome,
  *     "operated by NAME, CALL", "in QTH (GRID)", the prompt after the login
- *     and after SETT — what the Aggregator 6.7 registers a node from),
- *   - spot line format: the classic cluster line the RBN Aggregator parses
+ *     and after SETT — what the Aggregator 6.7 registers a node from) and
+ *     its spot lines (no mode word, its columns — the Aggregator takes the
+ *     SNR and the speed from their places; byte for byte a line CW Skimmer
+ *     Server wrote, its time aside),
+ *   - spot line format of the telnet feed: the classic cluster line
  *     (DX de <call>-#: kHz call CW dB WPM CQ HHMMZ, CRLF-terminated),
  *   - broadcast to several logged-in clients, client/line counters,
  *   - a disconnected client leaves the count,
@@ -155,6 +158,18 @@ static gboolean line_spots(const char *line, const char *call) {
   gboolean hit = strstr(line, needle) != NULL;
   g_free(needle);
   return hit;
+}
+
+/* A spot line in CW Skimmer Server's layout: head (its first 70 characters,
+ * up to the time's column), then HHMMZ — 75 in all. */
+static gboolean skimsrv_line(const char *line, const char *head) {
+  if (!line || strlen(head) != 70 || strlen(line) != 75 || strncmp(line, head, 70) != 0)
+    return FALSE;
+  for (int i = 70; i < 74; i++) {
+    if (!g_ascii_isdigit(line[i]))
+      return FALSE;
+  }
+  return line[74] == 'Z';
 }
 
 /* First captured DX line spotting call (dup'd), or NULL. */
@@ -687,9 +702,18 @@ int main(void) {
     check("two prompts in all: the password line got none", cap_times(a, " CwSkimmer >\r\n") == 2);
     check("still logged in", skim_rbn_feed_clients(f) == 1);
     skim_rbn_feed_spot(f, "DL1ABC", "CW", 7025100.0, 25.0, 22.0);
+    skim_rbn_feed_spot(f, "OH8KA", "RTTY", 3596100.0, 31.0, 45.45);
     char *dl = cap_wait(a, "DL1ABC", 3000) ? cap_line(a, "DL1ABC") : NULL;
-    check("the spot line as on the feed", dl && g_str_has_prefix(dl, "DX de OK1BR-#:"));
+    char *rl = cap_wait(a, "OH8KA", 3000) ? cap_line(a, "OH8KA") : NULL;
+    printf("       line: %s\n       line: %s\n", dl ? dl : "(none)", rl ? rl : "(none)");
+    /* the Aggregator takes the SNR and the speed from their places: a mode
+     * word moved them, and the RBN showed every spot as OTHER, 0 dB (2026-12-19) */
+    check("CW in CW Skimmer Server's layout: no mode, SNR, speed, CQ and the time in its columns",
+          skimsrv_line(dl, "DX de OK1BR-#:    7025.1  DL1ABC         25 dB  22 WPM  CQ            "));
+    check("RTTY the same, its speed in BPS",
+          skimsrv_line(rl, "DX de OK1BR-#:    3596.1  OH8KA          31 dB  45 BPS  CQ            "));
     g_free(dl);
+    g_free(rl);
     /* no QTH: "in  (JO70AA)" — the Aggregator 6.7 takes that, not "in (JO70AA)" */
     skim_rbn_feed_set_banner(f, "IonoSpotter-0.0.1", "Jan Novak", NULL, "JO70AA");
     Cap *b = cap_new(skim_rbn_feed_port(f));
@@ -698,6 +722,32 @@ int main(void) {
                         3000));
     cap_free(a);
     cap_free(b);
+    skim_rbn_feed_free(f);
+  }
+
+  /* -- … byte for byte CW Skimmer Server's own line (hra2, 2026-11-23) ------------- */
+  {
+    GError *err = NULL;
+    SkimRbnFeed *f = skim_rbn_feed_new("OK1HRA", 0, &err);
+    check("the Aggregator's port starts again", f != NULL);
+    if (!f) {
+      printf("       (%s)\n", err ? err->message : "?");
+      return 1;
+    }
+    skim_rbn_feed_set_banner(f, "IonoSpotter-0.0.1", NULL, NULL, "JO70AA");
+    Cap *a = cap_new(skim_rbn_feed_port(f));
+    cap_wait(a, "Please enter your callsign:\r\n", 3000);
+    cap_send(a, "OK1HRA\r\n");
+    cap_wait(a, " CwSkimmer >\r\n", 3000);
+    skim_rbn_feed_spot(f, "HB9CVQ", "CW", 3528000.0, 36.0, 25.0);
+    char *l = cap_wait(a, "HB9CVQ", 3000) ? cap_line(a, "HB9CVQ") : NULL;
+    if (l && strlen(l) == 75) { memcpy(l + 70, "2221", 4); }   /* its time */
+    printf("       line: %s\n", l ? l : "(none)");
+    /* skimmer-compare's remote-20261123-222135.log, CW Skimmer Server's telnet */
+    check("the line is CW Skimmer Server's own, byte for byte (the time aside)",
+          g_strcmp0(l, "DX de OK1HRA-#:   3528.0  HB9CVQ         36 dB  25 WPM  CQ            2221Z") == 0);
+    g_free(l);
+    cap_free(a);
     skim_rbn_feed_free(f);
   }
 

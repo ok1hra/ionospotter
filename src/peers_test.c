@@ -56,6 +56,9 @@ int main(void) {
       { "DX de OK1HRA-#: 14083.5  sp2abc       RTTY  12 dB  45 BPS  CQ      0911Z\r", TRUE, "SP2ABC", "RTTY", 14083.5, 12, 45 },
       { "DX de K3LR-#:14025.1  W1AW         CW    31 dB  28 WPM  CQ      1700Z", TRUE, "W1AW", "CW", 14025.1, 31, 28 },
       { "DX de K3LR-#:  3525.0  VE3XYZ/P     CW     8 dB  18 WPM  CQ      1700Z", TRUE, "VE3XYZ/P", "CW", 3525.0, 8, 18 },
+      /* CW Skimmer Server's layout (an RBN Aggregator port): no mode word, the unit says it */
+      { "DX de OK1HRA-#:   3528.0  HB9CVQ         36 dB  25 WPM  CQ            2221Z", TRUE, "HB9CVQ", "CW", 3528.0, 36, 25 },
+      { "DX de OK1HRA-#:    3596.1  OH8KA          31 dB  45 BPS  CQ            2143Z", TRUE, "OH8KA", "RTTY", 3596.1, 31, 45 },
       { "DX de K3LR-#:  7025.0  DL1ABC       CW    20 dB  22 WPM  DX      1700Z", FALSE, NULL, NULL, 0, 0, 0 },
       { "DX de K3LR-#:  7025.0  E5E5E        CW    20 dB  22 WPM  CQ      1700Z", FALSE, NULL, NULL, 0, 0, 0 },
       { "K3LR-#: Hello OK1HRA, spots follow.", FALSE, NULL, NULL, 0, 0, 0 },

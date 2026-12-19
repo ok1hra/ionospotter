@@ -91,12 +91,19 @@ void skim_rbn_feed_set_bands(SkimRbnFeed *f, const char *level, const char *rang
  *   <LOGIN> de SKIMMER 2026-12-19 17:00Z CwSkimmer >     after the login
  *   SETT: vlNormal …  + the prompt again                  after SKIMMER/SETT
  *
+ * and its spot lines are CW Skimmer Server's too, as the Aggregator reads them
+ * (no mode word: the SNR, dB, the speed and its unit right after the call;
+ * WPM = CW, BPS = RTTY):
+ *
+ *   DX de OK1HRA-#:   3528.0  HB9CVQ         36 dB  25 WPM  CQ            2221Z
+ *
  * "Skimmer Server" and "CwSkimmer" are the protocol's words; version names
  * this program, one word ("IonoSpotter-0.18.0"). name NULL or "" = the call;
  * qth NULL or "" = none ("in  (JO60AA)": the Aggregator 6.7 takes that, not
  * "in (JO60AA)" nor "in JO60AA" — tried 2026-12-19). Without it (the
- * default) the feed greets in its own words — the telnet feed for loggers.
- * Set it before the first client comes. */
+ * default) the feed greets in its own words and writes the cluster line
+ * with the mode ("… DL1ABC       CW    25 dB  22 WPM  CQ      1234Z") — the
+ * telnet feed for loggers. Set it before the first client comes. */
 void skim_rbn_feed_set_banner(SkimRbnFeed *f, const char *version, const char *name,
                               const char *qth, const char *grid);
 
