@@ -304,15 +304,30 @@ int main(void) {
   check("pc8 (nothing assigned, ver=1): NONE and the hub's version", strcmp(r, none_v) == 0);
   g_free(none_v);
   g_free(r);
+  /* pc8 listed while its link is up, gone once it closes. The hub adds a
+   * link after its answer and drops it on that link's own thread (a look
+   * every 100 ms): wait for each state, never read it once — CI, v0.17.7,
+   * read pc8 still there. connect_to's socket and connection hold each
+   * other: an unref alone never closes it. */
+  gboolean seen8 = FALSE;
+  for (int t = 0; t < 500 && !seen8; t++) {
+    if (t) { g_usleep(10 * 1000); }
+    char **w8 = skim_hd_hub_idle_workers(hub);
+    for (char **x = w8; *x; x++) { seen8 = seen8 || strcmp(*x, "pc8") == 0; }
+    g_strfreev(w8);
+  }
+  check("… listed as an idle worker while its link is up", seen8);
+  g_socket_close(idle8, NULL);
   g_object_unref(idle8);
   char **iw = NULL;
-  for (int t = 0; t < 100; t++) {
+  gboolean pc9_alone = FALSE;
+  for (int t = 0; t < 500 && !pc9_alone; t++) {
+    if (t) { g_usleep(10 * 1000); }
     g_strfreev(iw);
     iw = skim_hd_hub_idle_workers(hub);
-    if (iw[0]) { break; }
-    g_usleep(10 * 1000);
+    pc9_alone = iw[0] && strcmp(iw[0], "pc9") == 0 && !iw[1];
   }
-  check("… and listed as an idle worker", iw[0] && strcmp(iw[0], "pc9") == 0 && !iw[1]);
+  check("pc9 listed as the idle worker, pc8 gone with its link", pc9_alone);
   g_strfreev(iw);
   const char *none[] = { "10.9.9.9/32", NULL };
   SkimHdHub *closed = skim_hd_hub_new(0, none, bw, 4, assign, on_spot, NULL, &err);
