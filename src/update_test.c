@@ -77,7 +77,9 @@ static Sig sig_mode = SIG_GOOD;
 static SkimMsKey *gate_key, *stranger_key;
 static const char *gate_keys[2];
 
-/* The mirror's latest release: tag v<version>, its asset = `program`. */
+/* The mirror's latest release: tag v<version>, its asset = `program` — also
+ * as the release of that tag (releases/tags/v<version>: a worker following
+ * its hub asks for one version). */
 static void publish(const char *version, const char *program, Digest dig, gint64 size_delta) {
   char *name = g_strdup_printf("ionospotter-%s-x86_64.AppImage", version);
   char *asset = g_build_filename(mirror, "dl", name, NULL);
@@ -111,6 +113,11 @@ static void publish(const char *version, const char *program, Digest dig, gint64
   char *api = g_build_filename(mirror, "repos", "ok1hra", "ionospotter", "releases", "latest", NULL);
   write_file(api, json, 0644);
   g_free(api);
+  char *tv = g_strconcat("v", version, NULL);
+  char *tag = g_build_filename(mirror, "repos", "ok1hra", "ionospotter", "releases", "tags", tv, NULL);
+  write_file(tag, json, 0644);
+  g_free(tag);
+  g_free(tv);
   g_free(json);
   g_free(digest);
   g_free(sha);
@@ -408,6 +415,95 @@ int main(int argc, char **argv) {
     g_free(why);
     skim_hd_updater_free(u);
     g_free(p93);
+  }
+
+  /* a worker following its hub (2026-12-19, [update] follow_hub): the hub's
+   * version by its tag, never the latest in its place, never a prerelease;
+   * the daily check's record untouched; the app handle installs a staged one
+   * at once and downloads one through its flight — whatever its mode */
+  printf("following the hub\n");
+  {
+    SkimHdUpdateEnv e3 = env_of("0.9.3", "", app);
+    char *p94 = fake_program("0.9.4", FALSE), *p95 = fake_program("0.9.5", FALSE),
+         *p96 = fake_program("0.9.6", FALSE);
+    publish("0.9.4", p94, DIG_GOOD, 0);
+    publish("0.9.5", p95, DIG_GOOD, 0);            /* the latest now; 0.9.4 by its tag */
+    char *fails0 = st_get("fails"), *latest0 = st_get("latest"), *try0 = st_get("last_try");
+    SkimHdUpdateOutcome o;
+    fake_now += 60;
+    skim_hd_update_check_version(&e3, "0.9.4", TRUE, &o);
+    check("the hub's 0.9.4 by its tag (the latest is 0.9.5): staged",
+          o.result == SKIM_HD_UPDATE_READY && strcmp(o.version, "0.9.4") == 0 && st_is("ready", "0.9.4"));
+    check("  the daily check's record as it was (latest, last try, failures)",
+          st_is("latest", latest0) && st_is("last_try", try0) && st_is("fails", fails0));
+    skim_hd_update_check_version(&e3, "0.9.3", TRUE, &o);
+    check("its own version: up to date", o.result == SKIM_HD_UPDATE_UP_TO_DATE);
+    publish("0.9.6", p96, DIG_GOOD, 0);
+    char *t96 = g_build_filename(mirror, "repos", "ok1hra", "ionospotter", "releases", "tags", "v0.9.6", NULL);
+    char *j96 = slurp(t96), *pre = g_strdup(j96);
+    char *at = strstr(pre, "\"prerelease\":false");
+    if (at) { memcpy(at, "\"prerelease\":true ", strlen("\"prerelease\":true ")); }   /* same length */
+    write_file(t96, pre, 0644);
+    skim_hd_update_check_version(&e3, "0.9.6", TRUE, &o);
+    check("a prerelease: never followed", at && o.result == SKIM_HD_UPDATE_FAILED && strstr(o.detail, "prerelease"));
+    write_file(t96, j96, 0644);
+    skim_hd_update_check_version(&e3, "0.9.9", TRUE, &o);
+    check("a version with no release: failed", o.result == SKIM_HD_UPDATE_FAILED);
+    check("  … and still the daily check's record untouched", st_is("fails", fails0) && st_is("latest", latest0));
+    g_free(fails0);
+    g_free(latest0);
+    g_free(try0);
+
+    int restarts = 0;
+    SkimHdUpdater *u = skim_hd_updater_new(&e3, SKIM_HD_UPDATE_OFF, 3, restarted_cb, &restarts);
+    skim_hd_updater_follow(u, "0.9.3");
+    char *fj = skim_hd_updater_follow_json(u);
+    check("the hub on its own version: nothing followed", !fj && !skim_hd_updater_busy(u));
+    g_free(fj);
+    skim_hd_updater_follow(u, "0.9.4");
+    fj = skim_hd_updater_follow_json(u);
+    check("the hub's 0.9.4, staged: installed at once, the restart asked for — mode off notwithstanding",
+          restarts == 1 && app_is("0.9.4"));
+    check("  its word for the hub's table", fj && strstr(fj, "\"to\":\"0.9.4\"") && strstr(fj, "\"note\":\"installed"));
+    g_free(fj);
+    skim_hd_updater_free(u);
+
+    SkimHdUpdateEnv e4 = env_of("0.9.4", "", app);
+    restarts = 0;
+    u = skim_hd_updater_new(&e4, SKIM_HD_UPDATE_OFF, 3, restarted_cb, &restarts);
+    skim_hd_updater_follow(u, "0.9.6");
+    check("the hub's 0.9.6, not staged: a download in flight", skim_hd_updater_busy(u));
+    skim_hd_updater_follow(u, "0.9.6");            /* every second the worker asks: one flight */
+    const gint64 until = g_get_monotonic_time() + 30 * G_USEC_PER_SEC;
+    while (!restarts && g_get_monotonic_time() < until) {
+      if (!g_main_context_iteration(NULL, FALSE)) { g_usleep(10000); }
+    }
+    check("  downloaded, checked, installed, the restart asked for", restarts == 1 && app_is("0.9.6"));
+    skim_hd_updater_free(u);
+
+    SkimHdUpdateEnv dev = env_of("0.9.6", "-gabc1234", app);
+    restarts = 0;
+    u = skim_hd_updater_new(&dev, SKIM_HD_UPDATE_AUTO, 3, restarted_cb, &restarts);
+    check("no hub's version known: the install hour as ever", !skim_hd_updater_waits_for_hub(u, "0.9.9"));
+    skim_hd_updater_follow(u, "0.9.7");
+    fj = skim_hd_updater_follow_json(u);
+    check("a development build: no flight, its note says why",
+          !skim_hd_updater_busy(u) && !restarts && fj && strstr(fj, "development build"));
+    g_free(fj);
+    check("the hub on 0.9.7: the install hour leaves 0.9.8 staged, not 0.9.7",
+          skim_hd_updater_waits_for_hub(u, "0.9.8") && !skim_hd_updater_waits_for_hub(u, "0.9.7"));
+    skim_hd_updater_follow(u, "0.9.5");           /* the hub went back */
+    fj = skim_hd_updater_follow_json(u);
+    check("the hub gone back to 0.9.5: nothing followed, and 0.9.6 waits for it",
+          !fj && skim_hd_updater_waits_for_hub(u, "0.9.6"));
+    g_free(fj);
+    skim_hd_updater_free(u);
+    g_free(t96);
+    g_free(j96);
+    g_free(pre);
+    g_free(p96);
+    g_free(p95);
+    g_free(p94);
   }
 
   g_free(prev);

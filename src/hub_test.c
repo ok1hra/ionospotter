@@ -149,6 +149,8 @@ int main(void) {
   char *head = read_line(w);
   gsize n = 0;
   check("CONFIG with its length", sscanf(head, "SKIMHUB 1 CONFIG %zu", &n) == 1 && n == strlen(FRAG));
+  check("… and nothing after it: a worker that does not ask (no ver=1) gets the line of before",
+        !strstr(head, "version="));
   char *frag = g_malloc0(n + 1);
   check("… and pc2's fragment", read_n(w, frag, n) && strcmp(frag, FRAG) == 0);
   g_free(head);
@@ -192,11 +194,20 @@ int main(void) {
   float iq_b[2 * 64];
   for (int i = 0; i < 2 * 64; i++) { iq_b[i] = iq[(i + 6) % (2 * 64)]; }   /* exact as int24 too */
   GSocket *w4 = connect_to(port), *w5 = connect_to(port);
-  say(w4, "SKIMHUB 1 HELLO name=pc4 version=test files=1 ab=1 ctl=1\n");
+  say(w4, "SKIMHUB 1 HELLO name=pc4 version=test files=1 ab=1 ctl=1 ver=1\n");
   say(w5, "SKIMHUB 1 HELLO name=pc5 version=old files=1\n");
   for (GSocket *const *s = (GSocket *const[]){ w4, w5, NULL }; *s; s++) {   /* CONFIG + fragment */
     char *hd = read_line(*s);
     gsize fl = 0;
+    if (*s == w4) {                              /* ver=1: the hub's version, to follow */
+      gsize vn = 0;
+      char *want = g_strdup_printf(" version=%s", SKIMMER_VERSION);
+      check("ver=1: CONFIG with its length, then the hub's version",
+            sscanf(hd, "SKIMHUB 1 CONFIG %zu", &vn) == 1 && g_str_has_suffix(hd, want));
+      g_free(want);
+    } else {
+      check("an older worker (no ver=1): CONFIG without it", !strstr(hd, "version="));
+    }
     if (sscanf(hd, "SKIMHUB 1 CONFIG %zu", &fl) == 1) {
       char *fr = g_malloc0(fl + 1);
       read_n(*s, fr, fl);
@@ -286,6 +297,14 @@ int main(void) {
   r = read_line(idle);
   check("pc9 (nothing assigned): NONE", strcmp(r, "SKIMHUB 1 NONE") == 0);
   g_free(r);
+  GSocket *idle8 = connect_to(port);
+  say(idle8, "SKIMHUB 1 HELLO name=pc8 version=test ver=1\n");
+  r = read_line(idle8);
+  char *none_v = g_strdup_printf("SKIMHUB 1 NONE version=%s", SKIMMER_VERSION);
+  check("pc8 (nothing assigned, ver=1): NONE and the hub's version", strcmp(r, none_v) == 0);
+  g_free(none_v);
+  g_free(r);
+  g_object_unref(idle8);
   char **iw = NULL;
   for (int t = 0; t < 100; t++) {
     g_strfreev(iw);

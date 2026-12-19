@@ -560,6 +560,8 @@ typedef struct {
   /* [update] (update.h) */
   guint            update_mode;       /* SkimHdUpdateMode: 0 off, 1 notify, 2 auto */
   guint            update_hour;       /* UTC hour auto installs at            */
+  gboolean         update_follow;     /* [update] follow_hub: a worker installs
+                                       * its hub's version at once (default on) */
 } SkimHdConfig;
 
 /* Write the commented default ini to path (its directory is created).

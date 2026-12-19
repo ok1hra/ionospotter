@@ -2256,6 +2256,14 @@ static void status_build(Hd *h, gboolean print) {
     g_string_append_printf(json, ",\"via\":%s,\"holding\":%u,\"of\":%u}",
                            via == 1 ? "\"http\"" : via == 2 ? "\"hub\"" : "null", held, of);
   }
+  if (h->cfg.source == SKIM_HD_SOURCE_HUB) {   /* a worker: its hub's version, following it */
+    char *fj = h->upd ? skim_hd_updater_follow_json(h->upd) : NULL;
+    g_string_append(json, ",\"hub_version\":");
+    if (src->hub_version[0]) { g_string_append_printf(json, "\"%s\"", src->hub_version); }
+    else { g_string_append(json, "null"); }
+    g_string_append_printf(json, ",\"follow\":%s", fj ? fj : "null");
+    g_free(fj);
+  }
   if (h->extcmp) {                             /* the extractors' comparison page: its modes */
     char *xj = skim_hd_extcmp_status_json(h->extcmp);
     g_string_append_printf(json, ",\"extcmp\":%s", xj);
@@ -3871,6 +3879,11 @@ static gboolean tick(gpointer data) {
   status_build(h, print);
   if (h->cfg.source == SKIM_HD_SOURCE_HUB) {
     if (h->nb && h->ticks % 10 == 0) { worker_report(h); }
+    /* its hub's version, followed ([update] follow_hub, 2026-12-19): the
+     * updater spaces its own tries */
+    if (h->cfg.update_follow && h->upd && h->src_st.hub_version[0]) {
+      skim_hd_updater_follow(h->upd, h->src_st.hub_version);
+    }
     if (h->src_st.restart && !h->exit_code) { restart_soon(h, "the hub assigns other bands"); }
   }
   return G_SOURCE_CONTINUE;

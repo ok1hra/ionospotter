@@ -217,6 +217,7 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
   const gboolean ab = hello && strstr(hello, " ab=1") != NULL;   /* a phased band's A and B */
   const gboolean ctl = hello && strstr(hello, " ctl=1") != NULL;  /* control frames (SKCT) */
   const gboolean rates = hello && strstr(hello, " rates=1") != NULL;   /* bands of several rates */
+  const gboolean ver = hello && strstr(hello, " ver=1") != NULL;       /* the hub's version, to follow */
   guint want = 0;
   const char *wp = hello ? strstr(hello, " want=") : NULL;
   if (wp) { want = (guint)g_ascii_strtoull(wp + 6, NULL, 10); }
@@ -297,8 +298,12 @@ static gboolean link_run(GThreadedSocketService *svc, GSocketConnection *conn,
       /* the queue holds WORKER_QUEUE_S of its bands, each at its rate: frames
        * × 6 bytes (12 a phased band's, A and B) + headers */
       l->cap = (gsize)(WORKER_QUEUE_S * MAX(bps, 96000.0 * 6)) + 64 * 1024;
-      char *head = frag ? g_strdup_printf(SKIM_HD_HUB_PROTO " CONFIG %zu\n", strlen(frag))
-                        : g_strdup(SKIM_HD_HUB_PROTO " NONE\n");
+      /* the hub's version to a worker that asks (HELLO ver=1, 2026-12-19): it
+       * installs it ([update] follow_hub). An older one reads "CONFIG <n>" by
+       * sscanf and "NONE" whole — it gets the words of before. */
+      const char *vt = ver ? " version=" SKIMMER_VERSION : "";
+      char *head = frag ? g_strdup_printf(SKIM_HD_HUB_PROTO " CONFIG %zu%s\n", strlen(frag), vt)
+                        : g_strdup_printf(SKIM_HD_HUB_PROTO " NONE%s\n", vt);
       gboolean alive = send_str(sock, head) && (!frag || send_str(sock, frag));
       g_free(head);
       g_message("hub: %s %s from %s %s", helper ? "helper" : "worker", name, addr,

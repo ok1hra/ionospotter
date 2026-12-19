@@ -159,7 +159,7 @@ below; an older hub ignores what it does not know):
   them.
 - *Its status and log*: status.json every 10 s (`STATUS`, as before) feeds
   the hub's Workers table (Statistics → Workers since 2026-12-17) — bands, decoders, version (amber when not the
-  hub's build), CPU and its temperature, uptime, IQ lost, the datalog
+  hub's build; "0.17.6 → 0.17.7" while it follows the hub's, below), CPU and its temperature, uptime, IQ lost, the datalog
   shipped; the log lines since the last report (`LOG <json>`, its start
   included the first time) — the hub keeps a worker's last 200, serves them
   at `/api/log?worker=NAME` (managers) and puts its warnings into its own
@@ -176,6 +176,32 @@ one MASTER.SCP in the cluster.
 
 **Not sent**: the IQ (the hub records what it receives itself — a
 worker's `[record]` is off by the merge).
+
+**The same version** (2026-12-19, Dan: "muze update ionospoteru,
+aktualizovat i pripojene workery? plus zobrazovat jejich verze v tabulce
+workeru"). A worker takes the hub's `[update]`, but its daily check falls
+at its own time of day: it updated up to a day after the hub, and in
+between the two spoke different versions. Now the hub says its version to
+a worker that asks (HELLO `ver=1`; the protocol below), and the worker
+follows it (`[update] follow_hub`, default on — the hub's, as the rest of
+`[update]`): a version newer than its own is fetched as the release of
+that tag (`releases/tags/v<version>`; never a prerelease or a draft),
+checked as every update — sha256, the minisign signature, the trial run —
+and installed at once, whatever the mode; then the restart. The hub
+updates at its hour (or by hand), its link drops, the worker connects
+again, reads the new version and is on it a minute or two later. A try
+that fails (the release not signed yet, the network) is tried again after
+10, 20, 40, then every 60 min; a version this worker rolled back from once
+is not followed; a development build only says it would. The other way
+too: while the hub's version is known, the worker's install hour leaves a
+newer release staged until the hub runs it — a worker is never ahead of
+its hub ("Install now" on the worker's own page still installs). A hub
+gone back to an older version is not followed down. The worker's
+status.json says `hub_version` and `follow` {to, note} (null when nothing
+is followed); the Workers table writes "0.17.6 → 0.17.7" with the note in
+its tip. A hub of before says no version: its workers update at their
+hour, as before. `skim_hd_updater_follow` (update.c), gates `update`,
+`hub`, `hub-mock`.
 
 ## A phased band on a worker
 
@@ -341,12 +367,15 @@ in its bands, else the first instance that runs a hub server.
 TCP, `[hub] port` (7380). The worker says
 `SKIMHUB 1 HELLO name=<name> version=<v>` (`files=1`: it takes file frames;
 `ab=1`: a phased band's two antennas; `ctl=1`: it takes control frames;
-`rates=1`: bands of several rates; a
+`rates=1`: bands of several rates; `ver=1`: it follows the hub's version; a
 helper adds
 `auto=1 want=<n> prefer=<b,b>`); the hub answers
 `SKIMHUB 1 CONFIG <bytes>` + the ini fragment, `SKIMHUB 1 NONE` (nothing
 assigned — the link stays, idle) or `SKIMHUB 1 REFUSED <why>` (an address
-outside `allow`, a second link under one name). Then IQ frames: a 32-byte
+outside `allow`, a second link under one name). To `ver=1` the CONFIG and
+NONE lines end with ` version=<the hub's version>`; a worker that does not
+say it gets the lines of before (an older one reads CONFIG by `sscanf`,
+which stops at the length, but NONE whole). Then IQ frames: a 32-byte
 little-endian header — `u32` magic `SKIQ`, `u8` band (index in the
 fragment's `[bands]`), `u8` flags (bit 0: the hub's station was
 transmitting as the block came in — its PTT, `POST /api/ptt`; the worker

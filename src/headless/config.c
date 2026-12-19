@@ -2281,6 +2281,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     double hr;
     if (!opt_num(kf, "update", "hour_utc", 3, 0, 23, TRUE, &hr, path, error)) { return FALSE; }
     h->update_hour = (guint)hr;
+    /* [update] follow_hub (2026-12-19, Dan: "muze update ionospoteru,
+     * aktualizovat i pripojene workery?"): a worker — which takes its hub's
+     * [update] — installs the hub's version as soon as the hub says it */
+    if (!opt_bool(kf, "update", "follow_hub", TRUE, &h->update_follow, path, error)) { return FALSE; }
   }
 
   h->console_s = given(kf, "status", "console_s", NULL)
@@ -2864,7 +2868,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "ft8.threads", "ft8.bands", "ft8.upload", "ft8.call", "ft8.locator",
   "js8.enabled", "js8.submodes", "js8.feed", "js8.lo_hz", "js8.hi_hz", "js8.threads",
   "js8.bands", "js8.serve", "js8.clean", "js8.upload",
-  "update.mode", "update.hour_utc",
+  "update.mode", "update.hour_utc", "update.follow_hub",
   NULL,
 };
 

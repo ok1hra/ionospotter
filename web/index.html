@@ -1254,6 +1254,12 @@
               <small>once a day IonoSpotter looks at its releases on GitHub (ok1hra/ionospotter)</small></label>
             <label>Install at UTC hour <input name="update.hour_utc" inputmode="numeric" placeholder="3" data-max="23">
               <small>0–23: a newer release is downloaded and checked at once, swapped in and restarted into at this hour — a few seconds without spots</small></label>
+            <label class="check adv"><input type="checkbox" name="update.follow_hub" data-default="true"> workers follow this PC's version</label>
+            <small class="adv">On a hub: a worker that finds this PC running a newer version installs that release at once — downloaded,
+              checked and tried as every update — and restarts, so the two run the same version minutes after this PC
+              updated, whichever way it did; nor does a worker's install hour put it ahead of this PC (a newer release
+              waits, staged, until this PC runs it). Off: each worker updates at its own hour, or by hand. A worker
+              running a development build only reports.</small>
             <div id="upd" class="upd"></div>
             <small class="note-s">A new version is checked against the sha256 GitHub publishes for it and run once on this
               config before it replaces the running AppImage. The old file stays beside it as <code>….AppImage.prev</code>

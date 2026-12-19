@@ -803,6 +803,16 @@ development build (an AppImage built from a commit without its tag) or a
 program from a build tree only reports a newer release. The state is in
 `~/.local/state/ionospotter/update.state`.
 
+**A hub's workers follow its version** (`[update] follow_hub`, default
+on; set on the hub — a worker takes the hub's `[update]`): as soon as a
+worker finds its hub running a newer version, it installs that release —
+the same checks, then the restart — so the two run the same version a
+minute or two after the hub updated, whichever way it did; and a worker's
+own install hour never puts it ahead of its hub (a newer release waits,
+staged, until the hub runs it). Statistics → Workers shows the version
+each worker runs, "0.17.6 → 0.17.7" while it follows
+([docs/HUB.md](docs/HUB.md), "The same version").
+
 ## Run
 
 ```sh

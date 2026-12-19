@@ -160,6 +160,12 @@ check "… the worker's own status comes with it" $?
 ws=$(curl -s -b "$T/jarw" "http://127.0.0.1:$WHTTP/status.json")
 v=$(py "$ws" '"streaming from the hub" in d["radio"], d["streaming"], [b["band"] for b in d["bands"]]')
 [[ $v == "True True ['20m']" ]]; check "worker status: streaming from the hub, the one band" $? "$v"
+# the hub's version reaches the worker (HELLO ver=1), and the same version is
+# not followed — nothing to install, no "follow" (2026-12-19)
+v=$(py "$ws" 'd["hub_version"] == d["version"], d["follow"]')
+[[ $v == "True None" ]]; check "… it knows the hub's version (its own: nothing followed)" $? "$v"
+v=$(py "$sh" '"hub_version" in d, "follow" in d')
+[[ $v == "False False" ]]; check "… the hub's own status.json says neither (a hub follows nobody)" $? "$v"
 grep -q "hub link: 127.0.0.1:$HUB assigns 1 band to pc2" "$T/w/log"; check "worker log: the band assigned" $?
 
 # the station's PTT at the hub (S53ZO's PR #1): its own 40m held, and pc2's
