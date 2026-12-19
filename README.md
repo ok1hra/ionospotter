@@ -570,8 +570,12 @@ Settings and Log stay closed until the password is set once, as above.
   registers the node from those lines and does not get past another
   greeting. `[rbn] name` (default the call) and `qth` (default none) go
   there, and `[station] locator` with 6 characters, as the Aggregator asks;
-  the RBN's node list shows them. Settings → Spots out → Reverse Beacon
-  Network on the web page.
+  the RBN's node list shows them. Its spot lines are CW Skimmer Server's
+  too, column for column and without a mode word (WPM = CW, BPS = RTTY):
+  the Aggregator expects the SNR and the speed right after the call, and
+  from the telnet feed's line (its mode word there) it sent the RBN spots
+  of mode OTHER, 0 dB, no speed.
+  Settings → Spots out → Reverse Beacon Network on the web page.
 - **Learning and measuring:** a decode tap per band (`[feed] learn=true`), raw
   IQ recordings (`[record]`), and `skimmer-compare/`, which scores the feed
   against another spotter with the Reverse Beacon Network as the referee.

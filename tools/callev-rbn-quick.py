@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""callev-rbn-quick.py RBN.zip BAND SPOTS.jsonl… — the extractor's spots on a
+"""callev-rbn-quick.py RBN.zip BAND SPOTS.jsonl… [--skip OK1HRA] — the extractor's spots on a
 real band-hour against RBN, quickly: a direction check for a variant against
 another on the same word dump (sim → real transfer, tools/pileup-sim), not the
 benches' arbiter (skimmer-compare, docs/EXTRACTOR.md).
@@ -9,6 +9,10 @@ A spot (call once) is:
   day    RBN spotted it that UTC day, elsewhere (a QSY, S&P, another band)
   bust   neither, and RBN has a call within 2 edits on BAND within 0.5 kHz, 10 min
   other  none of these (unknown to RBN that day)
+
+RBN spotters starting with --skip (default OK1HRA, this station's own node — CW Skimmer
+Server on the same antennas in the archives of 2026-10…12, IonoSpotter itself since
+2026-12-19: a spot of ours must never confirm itself; '' = none) are left out.
 """
 import bisect
 import csv
@@ -31,13 +35,22 @@ def lev(a, b):
 
 
 def main():
-    zp, band = sys.argv[1], sys.argv[2]
+    args = sys.argv[1:]
+    skip = 'OK1HRA'
+    if '--skip' in args:
+        i = args.index('--skip')
+        skip = args[i + 1]
+        del args[i:i + 2]
+    skip = skip.upper()
+    zp, band = args[0], args[1]
     day, on = set(), []
     with zipfile.ZipFile(zp) as z:
         with z.open(z.namelist()[0]) as f:
             for r in csv.DictReader(io.TextIOWrapper(f, 'utf-8', errors='replace')):
                 if not r.get('dx') or not r.get('date'):
                     continue
+                if skip and r.get('callsign', '').upper().startswith(skip):
+                    continue                     # our own node's spot
                 c = r['dx'].upper()
                 day.add(c)
                 if r['band'] == band and r.get('tx_mode', 'CW') == 'CW':
@@ -50,7 +63,7 @@ def main():
         return on[bisect.bisect_left(ts, t - dt):bisect.bisect_right(ts, t + dt)]
 
     print('%-28s %5s %5s %5s %5s %5s' % ('spots', 'calls', 'rbn', 'day', 'bust', 'other'))
-    for sp in sys.argv[3:]:
+    for sp in args[2:]:
         seen = {}
         for l in open(sp):
             if not l.startswith('{'):

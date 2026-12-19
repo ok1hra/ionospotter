@@ -11,20 +11,23 @@ skimmer-compare/skimcmp/rtty.py's definitions, simplified):
           and ±120 s (by >= 2 spotters) and no spot of X within 0.5 kHz of f
           ±10 min: a caller spotted on the runner's frequency.
 
-  rtty_referee.py --rbn A.zip [B.zip] --scp master.scp --lo 7002 --hi 7089
+  rtty_referee.py --rbn A.zip [B.zip] --scp master.scp --lo 7002 --hi 7089 [--skip OK1HRA]
                   --t0 UNIX --t1 UNIX (--spots ev.jsonl | --feed feed.txt --start UNIX)
 """
 import argparse, bisect, calendar, csv, io, json, re, sys, time, zipfile
 from collections import defaultdict
 
 
-def load_rbn(paths, t0, t1):
-    """RBN rows (t, khz, call, spotter, mode) of ±1 h around [t0, t1). Cached
-    (rbn-cache.pkl beside the zips): 7000–7300 and 14000–14350 kHz whole, any other band as
-    (t to the minute, call) only — all bust needs of it."""
+def load_rbn(paths, t0, t1, skip="OK1HRA"):
+    """RBN rows (t, khz, call, spotter, mode) of ±1 h around [t0, t1), without the spotters
+    starting with skip (this station's own node — CW Skimmer Server on the same antennas in
+    the archives of 2026-10…12, IonoSpotter itself since 2026-12-19: a spot of ours must never
+    confirm itself). Cached (rbn-cache.pkl beside the zips): 7000–7300 and
+    14000–14350 kHz whole, any other band as (t to the minute, call) only — all bust needs
+    of it."""
     import os, pickle
     cache = os.path.join(os.path.dirname(os.path.abspath(paths[0])), "rbn-cache.pkl")
-    key = ["v2-7-14"] + [(p, os.path.getmtime(p)) for p in paths]
+    key = ["v3-7-14", "skip=" + skip] + [(p, os.path.getmtime(p)) for p in paths]
     allrows = None
     try:
         with open(cache, "rb") as f:
@@ -35,7 +38,7 @@ def load_rbn(paths, t0, t1):
         pass
     if allrows is None:
         band, other = [], set()
-        for r in load_rbn_all(paths):
+        for r in load_rbn_all(paths, skip):
             if 7000 <= r[1] <= 7300 or 14000 <= r[1] <= 14350:
                 band.append(r)
             else:
@@ -48,8 +51,9 @@ def load_rbn(paths, t0, t1):
     return [r for r in allrows if t0 - 3600 <= r[0] <= t1 + 3600]
 
 
-def load_rbn_all(paths):
+def load_rbn_all(paths, skip="OK1HRA"):
     t0, t1 = -1e18, 1e18
+    skip = (skip or "").upper()
     rows = []
     for p in paths:
         z = zipfile.ZipFile(p)
@@ -66,6 +70,8 @@ def load_rbn_all(paths):
                     continue
                 if t < t0 - 3600 or t > t1 + 3600:
                     continue
+                if skip and row[0].upper().startswith(skip):
+                    continue                     # our own node's spot
                 rows.append((t, float(row[3]), row[5].upper(), row[0], row[12].strip()))
     rows.sort()
     return rows
@@ -84,9 +90,11 @@ def main():
     ap.add_argument("--start", type=float, help="the feed's stream start (unix)")
     ap.add_argument("--slack", type=float, default=300)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--skip", default="OK1HRA",
+                    help="leave out RBN spotters starting with this (our own node; '' = none)")
     a = ap.parse_args()
     scp = {l.strip().upper() for l in open(a.scp, errors="replace") if l.strip() and not l.startswith("#")}
-    rbn = load_rbn(a.rbn, a.t0, a.t1)
+    rbn = load_rbn(a.rbn, a.t0, a.t1, a.skip)
     ours = []                                       # (t, khz, call)
     if a.spots:
         for l in open(a.spots):

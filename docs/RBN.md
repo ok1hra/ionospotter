@@ -30,6 +30,61 @@ Facts from hra2 (2026-11-19, Aggregator v6.4):
   overlaps merged, level `Normal`. Before 2026-11-27 it ignored the
   command, so a node behind our port showed the RBN no bands.
 
+## The spot line (2026-12-19)
+
+The Aggregator reads a spot line **as CW Skimmer Server writes it**: right
+after the call it expects the SNR, `dB`, the speed and its unit, and takes
+the mode from the unit. CW Skimmer Server writes no mode word
+(skimmer-compare's recording of its telnet, hra2 2026-11-23):
+
+```
+DX de OK1HRA-#:   3528.0  HB9CVQ         36 dB  25 WPM  CQ            2221Z
+0         1         2         3         4         5         6         7
+0123456789012345678901234567890123456789012345678901234567890123456789012345
+```
+
+the kHz ending in column 23, the call from 26, the SNR ending in 42, the
+speed in 49, its unit at 51–53, the type (CQ) at 56, the time at 70–74 —
+the DX cluster's fixed fields (the call's 13 characters from 26, the
+comment from 39, the time from 70). Whether the Aggregator cuts the line
+at these columns or splits it into words, the observation below does not
+tell.
+The Aggregator posts each spot to `s.php` as
+`[kHz, call, "1", SNR, speed, "0", mode, "", "D:"]`, the mode a code it
+takes from the unit: 1 for WPM (CW), 11 for BPS (RTTY). The telnet feed's
+cluster line has a mode word and other columns:
+
+```
+DX de OK1HRA-#:   3528.0  HB9CVQ       CW    38 dB  30 WPM  CQ      2222Z
+```
+
+From it, live on 2026-12-19 21:15–21:24Z (Aggregator 6.7 under Wine on
+hra3), the Aggregator posted `["7002.0", "HG6N", "1", "CW", "dB", "0",
+"18", "CQ", "D:"]` and the RBN showed all 214 spots as mode OTHER, 0 dB, no
+speed. So the `[rbn]` port, which speaks SkimSrv's login
+(`skim_rbn_feed_set_banner`), writes SkimSrv's layout too: no mode word,
+WPM for CW and BPS for RTTY, CQ, its columns — byte for byte the recorded
+line, its time aside (gate `rbn-feed`). Checked against the real
+Aggregator with RBN's real `id.php` reply and `s.php` kept local: SNR and
+speed right, codes 1 and 11; live, the RBN showed `CW 24 dB 39 WPM` and
+`RTTY 31 dB 45 BPS`. The telnet feed (loggers) keeps its line with the
+mode.
+
+A call longer than 13 characters, a speed of 100 or more or a spotter
+longer than 9 characters (`OK1HRA-1-#:`) moves the fields after it out of
+these columns; how the Aggregator reads such a line was not tried.
+
+`[peers]` reads such a line too: with no mode word after the call, BPS
+says RTTY (WPM, CW, as before).
+
+Our own spots come back on the RBN's telnet and in its archives under our
+call, as CW Skimmer Server's did on the same antennas (OK1HRA in the
+archives of 2026-10 to 12). A spot of ours must never confirm itself: the
+comparison (`extcmp.c`) and the clock (`ppm_rbn.c`) leave out the
+spotter `[feed] call` up to its `-` (OK1ABC-1 is `DX de OK1ABC-1-#:`),
+skimmer-compare its `[rbn] exclude`, and the benches that read the
+archives leave out `--skip` (default OK1HRA).
+
 ## Uploading without the Aggregator — rejected (2026-11-27)
 
 Seen through a logging proxy on hra2 (Aggregator v6.4, 2026-11-27): the

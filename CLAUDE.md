@@ -1104,7 +1104,31 @@ here; what was done and why is in git.
   Mono 9.4.0, RBN's hosts pointed at a local stand-in): login, SETT,
   id.php, spots parsed and passed its filters; s.php needs RBN's real
   id.php reply (an empty one: no upload; a made-up one: a NullReference),
-  not seen offline. Gates `rbn-feed`, `config`.
+  not seen offline. Gates `rbn-feed`, `config`. **Its spot lines are
+  SkimSrv's layout** (2026-12-19, Dan; branch `rbn-line`): live, the
+  Aggregator expects the SNR, dB, the speed and its unit right after the
+  call (SkimSrv's line has no mode word; by column or by word, not known):
+  from the telnet feed's line (`… HB9CVQ       CW    38 dB  30 WPM  CQ
+  2222Z`) it sent the RBN "CW" for the SNR, "dB" for the speed, mode code
+  18 — 214 spots shown as OTHER, 0 dB, no speed (21:15–21:24Z). The
+  `[rbn]` port (banner on) writes `DX de %-9s %s  %-13s%4.0f dB  %2.0f
+  WPM|BPS  %-14sHHMMZ` with CQ — no mode word, the SNR ending in column 42,
+  the speed in 49, its unit at 51 (the Aggregator takes the mode from it:
+  code 1 CW, 11 RTTY), CQ at 56, the time at 70, byte for byte
+  skimmer-compare's recorded SkimSrv line (gate `rbn-feed`); the telnet
+  feed keeps the cluster line with the mode; `[peers]` reads a line
+  without a mode word by its unit (BPS = RTTY; gate `peers`). Until a
+  build with it runs on hra3, a relay script beside the Aggregator
+  rewrites the lines between the port and the Aggregator (a line already
+  in SkimSrv's layout passes unchanged). docs/RBN.md "The spot line".
+  **Our own spots come back from the RBN** under OK1HRA (as CW Skimmer
+  Server's did, on the same antennas, in the archives of 2026-10…12): every
+  reader of RBN spots leaves out OK1HRA* — extcmp and ppm_rbn (`[feed]
+  call` up to its '-': OK1ABC-1 is "DX de OK1ABC-1-#:"; ppm_rbn compared
+  the whole call until 2026-12-19), skimmer-compare (`[rbn] exclude`),
+  rbn_index.py, known.py, and since 2026-12-19 `--skip` (default OK1HRA)
+  in rtty_referee.py, callev-cal.py, callev-rbn-quick.py; a new one does
+  the same.
 - **Settings → Receiver (the Red Pitaya), the guide, the clock** (2026-11-27, Dan's test
   rounds): Stream = Original from Pavel Demin (P1) | IonoSpotter's own
   bitstream (SKRS; "Decoder bitstream" until 2026-12-04); Inputs = Custom | Split (`rp.mode` p1 | extended); *Install the

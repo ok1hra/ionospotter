@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """How sure the evidence extractor is of a call (callev.c p / pcal) against RBN.
 
-tools/callev-cal.py RBN.zip BAND SPOTS.p GRP.txt
+tools/callev-cal.py RBN.zip BAND SPOTS.p GRP.txt [--skip OK1HRA]
 
   SPOTS.p  ionospotter-callev-replay --p DIR > SPOTS.p
   GRP.txt  SKIM_CALLEV_GROUPS=1 ionospotter-callev-replay … 2> GRP.txt (its "grp" lines)
   RBN.zip  RBN's raw archive of the day (data.reversebeacon.net/rbn_history/YYYYMMDD.zip)
+  --skip   RBN spotters starting with it are left out (default OK1HRA, this station's own
+           node — CW Skimmer Server on the same antennas in the archives of 2026-10…12,
+           IonoSpotter itself since 2026-12-19: a spot of ours must never confirm itself;
+           '' = none)
 
 Truth for a call heard at (t, hz):
   exact = RBN spotted that exact call on BAND within 1.0 kHz and 30 min
@@ -27,7 +31,14 @@ def lev(a, b):
             p, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, p + (ca != cb))
     return d[-1]
 
-zp, band, spf, grf = sys.argv[1:5]
+args = sys.argv[1:]
+SKIP = 'OK1HRA'
+if '--skip' in args:
+    i = args.index('--skip')
+    SKIP = args[i + 1]
+    del args[i:i + 2]
+SKIP = SKIP.upper()
+zp, band, spf, grf = args[:4]
 calls_day = set()
 on_band = []          # (t, khz, call)
 with zipfile.ZipFile(zp) as z:
@@ -35,6 +46,7 @@ with zipfile.ZipFile(zp) as z:
     with z.open(name) as f:
         for r in csv.DictReader(io.TextIOWrapper(f, 'utf-8', errors='replace')):
             if not r.get('dx') or not r.get('date'): continue
+            if SKIP and r.get('callsign', '').upper().startswith(SKIP): continue   # our own node
             c = r['dx'].upper()
             calls_day.add(c)
             if r['band'] == band and r.get('tx_mode', 'CW') == 'CW':

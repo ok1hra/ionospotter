@@ -104,7 +104,7 @@ gboolean skim_hd_peer_parse(const char *line, char *call, gsize call_size, char 
     char up[24];
     g_strlcpy(up, c, sizeof(up));
     for (char *x = up; *x; x++) { *x = g_ascii_toupper(*x); }
-    gboolean cq = FALSE;
+    gboolean cq = FALSE, named = FALSE;
     *snr_db = 0;
     *speed = 0;
     g_strlcpy(mode, "CW", mode_size);
@@ -113,6 +113,7 @@ gboolean skim_hd_peer_parse(const char *line, char *call, gsize call_size, char 
       if (strcmp(w, "CQ") == 0) { cq = TRUE; }
       if (i == 2 && g_ascii_isalpha(w[0]) && strcmp(w, "CQ") != 0) {
         g_strlcpy(mode, w, mode_size);
+        named = TRUE;
       }
       if (i + 1 < tok->len && is_num(w, &v)) {
         const char *u = tok->pdata[i + 1];
@@ -120,6 +121,9 @@ gboolean skim_hd_peer_parse(const char *line, char *call, gsize call_size, char 
         if (g_ascii_strcasecmp(u, "WPM") == 0 || g_ascii_strcasecmp(u, "BPS") == 0 ||
             g_ascii_strcasecmp(u, "BPM") == 0) {
           *speed = v;
+          /* CW Skimmer Server's layout (an RBN Aggregator port's, ours too) names
+           * no mode: its unit does, WPM = CW, BPS = RTTY */
+          if (!named && g_ascii_strcasecmp(u, "BPS") == 0) { g_strlcpy(mode, "RTTY", mode_size); }
         }
       }
     }

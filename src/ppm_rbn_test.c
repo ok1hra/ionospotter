@@ -29,7 +29,8 @@ static gpointer fake_rbn(gpointer data) {
       char line[160];
       const double khz = round(khz_of(i) * 10.0) / 10.0;                 /* the RBN's 100 Hz */
       g_snprintf(line, sizeof line, "DX de %s-#:%10.1f  T%02dEST        CW    %d dB  25 WPM  CQ      1234Z\r\n",
-                 rep == 2 ? "OK1TST" : (i % 2 ? "DL1RBN" : "G4RBN"), khz, i, 10 + i % 20);
+                 rep == 2 ? (i % 2 ? "OK1TST-1" : "OK1TST") : (i % 2 ? "DL1RBN" : "G4RBN"), khz, i,
+                 10 + i % 20);                       /* our own: [feed] call OK1TST-1, and its call */
       g_output_stream_write_all(out, line, strlen(line), NULL, NULL, NULL);
     }
     g_output_stream_write_all(out, "DX de X-#: nonsense\r\n", 21, NULL, NULL, NULL);
@@ -58,7 +59,7 @@ int main(void) {
 
   SkimPpmRbn *m = skim_ppm_rbn_new();
   check("no call: refused", !skim_ppm_rbn_start(m, "127.0.0.1", port, "", 2, 1.0, NULL));
-  check("started", skim_ppm_rbn_start(m, "127.0.0.1", port, "ok1tst", 2, 1.0, &e));
+  check("started", skim_ppm_rbn_start(m, "127.0.0.1", port, "ok1tst-1", 2, 1.0, &e));
   check("a second one while it runs: refused", !skim_ppm_rbn_start(m, "127.0.0.1", port, "OK1TST", 2, 1.0, NULL));
   for (int i = 0; i < 60; i++) {                                         /* ours: 3 ppm low */
     char call[8];

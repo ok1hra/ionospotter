@@ -417,8 +417,10 @@ static void spot_out(SkimRbnFeed *f, const char *call, const char *mode, double 
   GDateTime *now = g_date_time_new_now_utc();
   Broadcast *b = g_new0(Broadcast, 1);
   b->f = f;
-  /* The classic cluster line the Aggregator parses; frequency in kHz. CW
-   * speed is WPM; the digital backends (RTTY/PSK, later) report baud.
+  /* The classic cluster line of the telnet feed (loggers; the RBN
+   * Aggregator's port has CW Skimmer Server's own layout, below);
+   * frequency in kHz. CW speed is WPM; the digital backends (RTTY/PSK,
+   * later) report baud.
    * The kHz field goes through g_ascii_formatd: the dialect requires a
    * DOT, but the GTK app runs under the user's locale and a cs_CZ %8.1f
    * emitted "14009,0" — every parser dropped the lines silently
@@ -432,6 +434,22 @@ static void spot_out(SkimRbnFeed *f, const char *call, const char *mode, double 
     b->line = g_strdup_printf(
         "DX de %-9s %s  %-12s %-4s %3.0f dB  %-16s%02d%02dZ\r\n",
         f->spotter, khz, call, mode, snr_db, digi,
+        g_date_time_get_hour(now), g_date_time_get_minute(now));
+  } else if (skimsrv_of(f)) {
+    /* The Aggregator's port: CW Skimmer Server's own layout, byte for byte
+     * (its telnet output as recorded on hra2, 2026-11-23):
+     *   DX de OK1HRA-#:   3528.0  HB9CVQ         36 dB  25 WPM  CQ            2221Z
+     * no mode word; the SNR ends in column 42, the speed in 49, its unit at
+     * 51 (WPM = CW, BPS = RTTY: the Aggregator takes the mode from it), CQ at
+     * 56, the time at 70. The Aggregator 6.7 takes the SNR, the speed and
+     * its unit from their places in this line: from the line below, with a
+     * mode word right after the call, it sent the RBN "CW" for the SNR and
+     * "dB" for the speed, and the RBN showed every spot as mode OTHER, 0 dB,
+     * no speed (live 2026-12-19 21:15–21:24Z, 214 spots). */
+    b->line = g_strdup_printf(
+        "DX de %-9s %s  %-13s%4.0f dB  %2.0f %s  %-14s%02d%02dZ\r\n",
+        f->spotter, khz, call, snr_db, speed,
+        g_strcmp0(mode, "CW") == 0 ? "WPM" : "BPS", "CQ",
         g_date_time_get_hour(now), g_date_time_get_minute(now));
   } else {
     b->line = g_strdup_printf(
