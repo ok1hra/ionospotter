@@ -19,6 +19,18 @@
  * keeps time; frames that come late for it are skipped; frames that come
  * fresh but behind it (the source lost them, no fill) anchor it anew.
  *
+ * A receiver off its band's centre or rate is the virtual DDC's (p1ddc.c):
+ * its group's cursor is in the client's samples, and reaches as far as the
+ * ring's whole frames give (a group of pass-through receivers alone is in
+ * the band's frames, as the ring — the same numbers where the rates are
+ * equal, so a receiver that leaves the centre moves no cursor). A frame is
+ * computed when a packet first needs it — one spectrum for a group's
+ * input, one output for a receiver — and kept for the next packets (a
+ * packet sent again after a full socket is the same bytes). A new DDC
+ * receiver takes the CPU it will cost only while the thread stays under
+ * 0.8 of a core and no guard holds a decoder off for heat or load (then
+ * zeros, and why); a pass-through is always taken.
+ *
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include "p1share.h"
 
@@ -35,6 +47,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <gio/gio.h>
@@ -43,6 +56,7 @@
 #include "../../rp/agent/p1_wire.h"
 #include "../engine/hpsdr_p1.h"
 #include "json.h"
+#include "p1ddc.h"
 
 #ifndef UDP_SEGMENT
 #define UDP_SEGMENT 103
@@ -68,9 +82,13 @@
 #define ADJ_TAU_S        30.0             /* … and brought to D in about                   */
 #define SAVE_US          G_USEC_PER_SEC   /* changes to the clients written after          */
 #define REFUSED_LOG_US   (60 * G_USEC_PER_SEC)
+#define DDC_LOAD_MAX     0.8              /* a new DDC receiver only while the thread stays under */
+#define DDC_NS_PRIOR     1.0              /* ns a unit of p1ddc's work until measured here (hra3 0.35) */
+#define READMIT_US       (2 * G_USEC_PER_SEC)   /* receivers refused the DDC: tried again so often */
+#define RX_FLOATS        (2 * 2 * 63)     /* a receiver's samples of a packet: ≤ 2 × 63 frames */
 
-enum { HOW_PASS, HOW_DDC, HOW_NOBAND, HOW_NOINPUT };
-static const char *const HOW_NAME[] = { "pass", "ddc", "noband", "noinput" };
+enum { HOW_PASS, HOW_DDC, HOW_NOBAND, HOW_NOINPUT, HOW_CPU, HOW_THERMAL };
+static const char *const HOW_NAME[] = { "pass", "ddc", "noband", "noinput", "cpu", "thermal" };
 
 typedef struct {
   guint   cap, mask;                       /* frames                                  */
@@ -103,16 +121,46 @@ typedef struct {
   double   level;                          /* its buffer, s, smoothed                  */
   gboolean level_set;
   guint64  anchors;
+  SkimP1Ddc *geo;                          /* a DDC receiver in it: its frames (the cursor in
+                                            * the client's samples); NULL: the band's frames */
 } Group;
+
+typedef struct {                           /* a group's input: a frame's spectrum      */
+  fftw_complex *xb;
+  guint         n;                         /* bins allocated                           */
+  int           band;
+  const SkimP1Ddc *geo;
+  gint64        k;
+  gboolean      ok;                        /* the ring held the frame whole            */
+} DdcIn;
+
+typedef struct {                           /* a receiver: a frame of its outputs       */
+  fftw_complex *out;
+  guint         n;
+  int           band;
+  guint         in;
+  const SkimP1Ddc *geo;
+  gint64        k, shift;
+  gboolean      ok;
+} DdcRx;
+
+typedef struct {
+  int    band;
+  guint8 in, how;
+  int    grp;
+} Rx;
 
 typedef struct {
   struct sockaddr_in addr;                 /* the key, with the port                   */
   struct in_pktinfo  pi;                   /* the address and interface its start reached */
   P1wLayout lay;
   gboolean  marked, keepalive;             /* an IonoSpotter's SKSH start              */
-  struct { int band; guint8 in, how; int grp; } rx[8];
+  Rx        rx[8];
   Group     grp[8];
   guint     ngrp;
+  guint     map_rate;                      /* the rate its receivers were mapped at    */
+  DdcIn     din[8][2];
+  DdcRx     drx[8];
   guint32   seq;
   guint     hdr;                           /* the C&C cycle                            */
   double    due;                           /* packets due and not sent                 */
@@ -164,6 +212,13 @@ struct _SkimHdShare {
   gint64             own_us;
   gint64             busy_us, load_t0_us;
   double             load;
+  SkimP1Ddc         *geo[4][4];            /* the DDC's frames, a (band's, client's) rate */
+  float             *frame;                /* a frame's band samples (the thread's)     */
+  char               ddc_no[16];           /* new DDC receivers refused, why ("" = taken) */
+  double             ddc_ns;               /* ns a unit of its work, learnt here         */
+  double             ddc_acc_ns, ddc_acc_units;
+  double             ddc_load;             /* its share of a core, measured              */
+  gint64             readmit_us;
   guint8             nonce[P1W_SKSH_NONCE_BYTES];
 };
 
@@ -447,21 +502,71 @@ static int band_at(const SkimHdShare *sh, guint32 hz, guint rate) {
   return -1;
 }
 
-/* a shared band whose usable part (±0.45 of its rate) the receiver's overlaps */
-static int band_near(const SkimHdShare *sh, guint32 hz, guint rate) {
+/* The shared band whose usable part (±0.45 of its rate) the receiver's
+ * overlaps most — the one it had while that gives 90 % as much (a VFO on
+ * a border does not hop), of two alike the lower rate (less to compute). */
+static int band_near(const SkimHdShare *sh, guint32 hz, guint rate, int had) {
   int best = -1;
-  double over = 0;
+  double over = 0, over_had = 0;
   for (guint b = 0; b < sh->nb; b++) {
     const Band *bd = &sh->band[b];
     if (!bd->shared) { continue; }
     const double lo = MAX((double)hz - 0.45 * rate, (double)bd->centre - 0.45 * bd->rate);
     const double hi = MIN((double)hz + 0.45 * rate, (double)bd->centre + 0.45 * bd->rate);
-    if (hi - lo > over) {
-      over = hi - lo;
+    const double v = hi - lo;
+    if (v <= 0) { continue; }
+    if ((int)b == had) { over_had = v; }
+    if (best < 0 || v > over + 1 || (v > over - 1 && bd->rate < sh->band[best].rate)) {
+      over = v;
       best = (int)b;
     }
   }
-  return best;
+  return had >= 0 && over_had > 0 && over_had >= 0.9 * over ? had : best;
+}
+
+static int rate_code(guint r) { return r == 48000 ? 0 : r == 96000 ? 1 : r == 192000 ? 2 : r == 384000 ? 3 : -1; }
+
+static SkimP1Ddc *geo_for(const SkimHdShare *sh, guint rb, guint rc) {
+  const int a = rate_code(rb), b = rate_code(rc);
+  return a < 0 || b < 0 ? NULL : sh->geo[a][b];
+}
+
+/* Client c's DDC work a second, in p1ddc's units — each receiver's
+ * outputs, each of its (band, input) streams' spectra once: receiver `as`
+ * as a DDC receiver at band/in (band < 0: not counted), the others as they
+ * stand (in map_client: those before it mapped anew, those after it as
+ * they were — most of them kept, and a kept one is not asked again). */
+static double ddc_units(const SkimHdShare *sh, const Client *c, int as, int band, guint in) {
+  guint64 streams = 0;
+  double u = 0;
+  const guint rate = client_rate(c);
+  for (guint r = 0; r < c->lay.nrx && r < 8; r++) {
+    const int b = (int)r == as ? band : c->rx[r].how == HOW_DDC ? c->rx[r].band : -1;
+    const guint i = (int)r == as ? in : c->rx[r].in;
+    if (b < 0) { continue; }
+    const SkimP1Ddc *d = geo_for(sh, sh->band[b].rate, rate);
+    if (!d) { continue; }
+    u += skim_p1ddc_units(d, FALSE);
+    const guint key = (guint)b * 2 + i;
+    if (!(streams >> key & 1)) {
+      streams |= (guint64)1 << key;
+      u += skim_p1ddc_units(d, TRUE);
+    }
+  }
+  return u;
+}
+
+/* Receiver r of client c (its receivers below r mapped already) as a new
+ * DDC receiver on band b, input in: NULL = taken, else the reason. */
+static const char *ddc_admit(SkimHdShare *sh, const Client *c, guint r, int b, guint in) {
+  if (sh->ddc_no[0]) { return sh->ddc_no; }
+  double u = ddc_units(sh, c, (int)r, b, in);
+  for (guint i = 0; i < sh->clients->len; i++) {
+    const Client *o = g_ptr_array_index(sh->clients, i);
+    if (o != c) { u += ddc_units(sh, o, -1, -1, 0); }
+  }
+  const double rest = MAX(0.0, sh->load - sh->ddc_load);   /* the packets, the sends: measured */
+  return rest + u * sh->ddc_ns * 1e-9 <= DDC_LOAD_MAX ? NULL : "cpu";
 }
 
 static void used_update(SkimHdShare *sh) {
@@ -476,13 +581,19 @@ static void used_update(SkimHdShare *sh) {
 }
 
 /* The receivers' bands and inputs from the layout; a group a band (kept
- * — anchored — where the band stays). */
+ * — anchored — where the band stays). A receiver on its band's centre at
+ * its rate passes the band's IQ on; one anywhere else in a band is the
+ * DDC's — taken if it was before (the same band and rate: a VFO that moves
+ * keeps it), else if the CPU has room. */
 static void map_client(SkimHdShare *sh, Client *c, gboolean reanchor) {
   Group old[8];
+  Rx was[8];
   const guint nold = c->ngrp;
   memcpy(old, c->grp, sizeof(old));
+  memcpy(was, c->rx, sizeof(was));
   c->ngrp = 0;
   const guint rate = client_rate(c);
+  const gboolean same_rate = c->map_rate == rate;
   for (guint r = 0; r < 8; r++) {
     c->rx[r].band = -1;
     c->rx[r].grp = -1;
@@ -491,11 +602,10 @@ static void map_client(SkimHdShare *sh, Client *c, gboolean reanchor) {
     if (r >= c->lay.nrx) { continue; }
     const guint32 hz = c->lay.hz[r];
     int b = band_at(sh, hz, rate);
-    if (b < 0) {
-      const int nb = band_near(sh, hz, rate);
-      c->rx[r].band = nb;
-      c->rx[r].how = nb >= 0 ? HOW_DDC : HOW_NOBAND;
-      continue;
+    const gboolean ddc = b < 0;
+    if (ddc) {
+      b = band_near(sh, hz, rate, was[r].band);
+      if (b < 0 || !geo_for(sh, sh->band[b].rate, rate)) { continue; }
     }
     const guint8 sh_in = sh->band[b].shared;
     guint in;
@@ -510,7 +620,14 @@ static void map_client(SkimHdShare *sh, Client *c, gboolean reanchor) {
       c->rx[r].how = HOW_NOINPUT;
       continue;
     }
-    c->rx[r].how = HOW_PASS;
+    if (ddc && !(same_rate && was[r].how == HOW_DDC && was[r].band == b && was[r].in == in)) {
+      const char *no = ddc_admit(sh, c, r, b, in);
+      if (no) {
+        c->rx[r].how = strcmp(no, "thermal") == 0 ? HOW_THERMAL : HOW_CPU;
+        continue;
+      }
+    }
+    c->rx[r].how = ddc ? HOW_DDC : HOW_PASS;
     int g = -1;
     for (guint k = 0; k < c->ngrp && g < 0; k++) {
       if (c->grp[k].band == b) { g = (int)k; }
@@ -526,7 +643,29 @@ static void map_client(SkimHdShare *sh, Client *c, gboolean reanchor) {
     }
     c->rx[r].grp = g;
   }
+  for (guint g = 0; g < c->ngrp; g++) {          /* a DDC receiver in it: the DDC's frames */
+    c->grp[g].geo = NULL;
+    for (guint r = 0; r < c->lay.nrx; r++) {
+      if (c->rx[r].grp == (int)g && c->rx[r].how == HOW_DDC) {
+        c->grp[g].geo = geo_for(sh, sh->band[c->grp[g].band].rate, rate);
+      }
+    }
+  }
+  c->map_rate = rate;
   used_update(sh);
+}
+
+static void ffree(void *p) {
+  if (p) { fftw_free(p); }
+}
+
+static void client_free(gpointer p) {
+  Client *c = p;
+  for (guint g = 0; g < 8; g++) {
+    for (guint k = 0; k < 2; k++) { ffree(c->din[g][k].xb); }
+    ffree(c->drx[g].out);
+  }
+  g_free(c);
 }
 
 static Client *client_find(SkimHdShare *sh, const struct sockaddr_in *a) {
@@ -822,23 +961,136 @@ static void put24(guint8 *p, float v) {
   p[2] = (guint8)x;
 }
 
-/* Group g's next len frames from its cursor (both inputs where they are
- * taken), the cursor moved on: zeros where the ring has none. */
-static void group_frames(SkimHdShare *sh, Client *c, Group *g, guint len, float *in1, float *in2,
-                         gboolean want1, gboolean want2, gint64 now) {
+static gint64 floor_div(gint64 a, gint64 b) {
+  gint64 q = a / b;
+  if ((a % b) != 0 && ((a < 0) != (b < 0))) { q--; }
+  return q;
+}
+
+/* A group's reach in its own units: pass-through alone, the band's frames
+ * as the ring has them; with a DDC receiver, the client's samples that the
+ * ring's whole frames give (frame k gives [k·lc + oc, (k + 1)·lc + oc)). */
+typedef struct {
+  gint64 end;                              /* the first it cannot give yet             */
+  gint64 cap;                              /* how far behind that it still can         */
+  guint  rate;
+} Reach;
+
+static Reach group_reach(const SkimHdShare *sh, const Group *g, const Ring *r, gint64 ring_end) {
+  if (!g->geo) { return (Reach){ ring_end, r ? (gint64)r->cap : 0, sh->band[g->band].rate }; }
+  const SkimP1Ddc *d = g->geo;
+  return (Reach){ (floor_div(ring_end - d->nf, d->l) + 1) * d->lc + d->oc,
+                  r ? ((gint64)r->cap - d->nf) / d->l * d->lc : 0, d->rc };
+}
+
+static double ts_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec * 1e9 + (double)t.tv_nsec;
+}
+
+/* Receiver rx's outputs of frame k (its group gi's DDC): kept from the
+ * packet before where they are the same — frame, band, input, frequency —,
+ * else from its input's spectrum of the frame (kept too: every receiver
+ * on that input uses it). Not ok = the ring did not hold the frame whole:
+ * zeros, never a frame filtered in part. */
+static const DdcRx *ddc_rx(SkimHdShare *sh, Client *c, guint gi, guint rx, const Ring *r, gint64 ring_end,
+                           gint64 k) {
+  const Group *g = &c->grp[gi];
+  SkimP1Ddc *d = g->geo;
+  const guint in = c->rx[rx].in;
+  const gint64 shift = (gint64)c->lay.hz[rx] - sh->band[g->band].centre;
+  DdcRx *x = &c->drx[rx];
+  if (x->geo == d && x->k == k && x->shift == shift && x->band == g->band && x->in == in) { return x; }
+  const double t0 = ts_ns();
+  double units = 0;
+  DdcIn *s = &c->din[gi][in];
+  if (s->geo != d || s->k != k || s->band != g->band) {
+    if (s->n < d->nf) {
+      ffree(s->xb);
+      s->xb = fftw_alloc_complex(d->nf);
+      s->n = d->nf;
+    }
+    s->ok = ring_read(r, in, k * (gint64)d->l, d->nf, ring_end, sh->frame) == d->nf;
+    if (s->ok) {
+      skim_p1ddc_spectrum(d, sh->frame, s->xb);
+      units += skim_p1ddc_units(d, TRUE) * d->l / d->rb;
+    }
+    s->geo = d;
+    s->k = k;
+    s->band = g->band;
+  }
+  if (x->n < d->lc) {
+    ffree(x->out);
+    x->out = fftw_alloc_complex(d->lc);
+    x->n = d->lc;
+  }
+  x->ok = s->ok;
+  if (s->ok) {
+    skim_p1ddc_out(d, s->xb, k, shift, x->out);
+    units += skim_p1ddc_units(d, FALSE) * d->l / d->rb;
+  }
+  x->geo = d;
+  x->k = k;
+  x->shift = shift;
+  x->band = g->band;
+  x->in = in;
+  sh->ddc_acc_ns += ts_ns() - t0;
+  sh->ddc_acc_units += units;
+  return x;
+}
+
+/* The DDC receivers dr[] of group gi: their samples [cur, cur + len) —
+ * frame by frame, so that every receiver's frame comes from one spectrum;
+ * at and past the group's reach, zeros. */
+static void ddc_samples(SkimHdShare *sh, Client *c, guint gi, const Ring *r, gint64 ring_end, gint64 end,
+                        const guint *dr, guint ndr, guint len, float (*out)[RX_FLOATS]) {
+  const Group *g = &c->grp[gi];
+  const SkimP1Ddc *d = g->geo;
+  const gint64 stop = g->cur + (gint64)len;
+  for (gint64 pos = g->cur; pos < stop;) {
+    const gint64 k = floor_div(pos - d->oc, d->lc);
+    const gint64 f0 = k * (gint64)d->lc + d->oc;
+    const guint run = (guint)(MIN(stop, f0 + (gint64)d->lc) - pos);
+    const guint at = (guint)(pos - g->cur);
+    for (guint i = 0; i < ndr; i++) {
+      float *o = out[dr[i]] + 2 * (gsize)at;
+      const DdcRx *x = pos < end ? ddc_rx(sh, c, gi, dr[i], r, ring_end, k) : NULL;
+      if (!x || !x->ok) {
+        memset(o, 0, sizeof(float) * 2 * run);
+        continue;
+      }
+      const fftw_complex *src = x->out + (pos - f0);
+      for (guint j = 0; j < run; j++) {
+        o[2 * j] = (float)src[j][0];
+        o[2 * j + 1] = (float)src[j][1];
+      }
+    }
+    pos += run;
+  }
+}
+
+/* Group gi's next len samples from its cursor — the band's frames of its
+ * pass-through receivers' inputs into pass[in], its DDC receivers' into
+ * ddc[rx] —, the cursor moved on: zeros where there are none. */
+static void group_frames(SkimHdShare *sh, Client *c, guint gi, guint len, float (*pass)[RX_FLOATS],
+                         float (*ddc)[RX_FLOATS], gint64 now) {
+  Group *g = &c->grp[gi];
   Band *bd = &sh->band[g->band];
   const Ring *r = g_atomic_pointer_get(&bd->ring);
-  const gint64 end = r ? __atomic_load_n(&r->wr_end, __ATOMIC_ACQUIRE) : 0;
+  const gint64 ring_end = r ? __atomic_load_n(&r->wr_end, __ATOMIC_ACQUIRE) : 0;
   const gint64 t_end = r ? __atomic_load_n(&r->t_end_us, __ATOMIC_RELAXED) : 0;
-  const gint64 dfr = (gint64)(d_us(sh, c) * 1e-6 * bd->rate);
-  if (!g->anchored && end > 0 && now - t_end < G_USEC_PER_SEC) {
+  const Reach x = group_reach(sh, g, r, ring_end);
+  const gint64 end = x.end;
+  const gint64 dfr = (gint64)(d_us(sh, c) * 1e-6 * x.rate);
+  if (!g->anchored && ring_end > 0 && now - t_end < G_USEC_PER_SEC) {
     g->cur = end - dfr;                          /* D behind the newest frame          */
     g->anchored = TRUE;
     g->anchors++;
     g->hole_us = g->fresh_us = 0;
   }
   if (g->anchored) {
-    if (end - g->cur > (gint64)r->cap - (gint64)len) {   /* fell behind the ring        */
+    if (end - g->cur > x.cap - (gint64)len) {    /* fell behind the ring               */
       g->cur = end - dfr;
       g->anchors++;
     }
@@ -855,7 +1107,7 @@ static void group_frames(SkimHdShare *sh, Client *c, Group *g, guint len, float 
          * time) — on from the first frame not sent, so none is skipped,
          * unless that leaves the buffer past twice its size */
         const gboolean from_hi = g->data_hi > 0 && end - g->data_hi <= 2 * dfr &&
-                                 g->data_hi >= end - (gint64)r->cap + (gint64)len;
+                                 g->data_hi >= end - x.cap + (gint64)len;
         g->cur = from_hi ? MIN(g->data_hi, end - dfr) : end - dfr;
         g->anchors++;
         g->hole_us = g->fresh_us = 0;
@@ -863,26 +1115,42 @@ static void group_frames(SkimHdShare *sh, Client *c, Group *g, guint len, float 
     } else {
       g->hole_us = g->fresh_us = 0;
     }
-    const double level = (double)(end - g->cur) / bd->rate;
+    const double level = (double)(end - g->cur) / x.rate;
     if (!g->level_set) {
       g->level = level;
       g->level_set = TRUE;
     }
   }
+  gboolean want[2] = { FALSE, FALSE };
+  guint dr[8], ndr = 0;
+  for (guint k = 0; k < c->lay.nrx; k++) {
+    if (c->rx[k].grp != (int)gi) { continue; }
+    if (c->rx[k].how == HOW_DDC) {
+      dr[ndr++] = k;
+    } else {
+      want[c->rx[k].in] = TRUE;
+    }
+  }
   if (!g->anchored) {
-    if (want1) { memset(in1, 0, sizeof(float) * 2 * len); }
-    if (want2) { memset(in2, 0, sizeof(float) * 2 * len); }
+    for (guint k = 0; k < 2; k++) {
+      if (want[k]) { memset(pass[k], 0, sizeof(float) * 2 * len); }
+    }
+    for (guint i = 0; i < ndr; i++) { memset(ddc[dr[i]], 0, sizeof(float) * 2 * len); }
     return;
   }
-  if (want1) { ring_read(r, 0, g->cur, len, end, in1); }
-  if (want2) { ring_read(r, 1, g->cur, len, end, in2); }
+  for (guint k = 0; k < 2; k++) {
+    if (want[k]) { ring_read(r, k, g->cur, len, end, pass[k]); }
+  }
+  if (ndr) { ddc_samples(sh, c, gi, r, ring_end, end, dr, ndr, len, ddc); }
   /* anchored anew behind frames already sent (the source lost some: its
    * index is short of the time): those go as zeros, so the client's
    * samples stay its time and none comes twice */
   if (g->cur < g->data_hi) {
     const guint z = (guint)MIN(g->data_hi - g->cur, (gint64)len);
-    if (want1) { memset(in1, 0, sizeof(float) * 2 * z); }
-    if (want2) { memset(in2, 0, sizeof(float) * 2 * z); }
+    for (guint k = 0; k < 2; k++) {
+      if (want[k]) { memset(pass[k], 0, sizeof(float) * 2 * z); }
+    }
+    for (guint i = 0; i < ndr; i++) { memset(ddc[dr[i]], 0, sizeof(float) * 2 * z); }
   }
   if (end > g->cur) { g->data_hi = MAX(g->data_hi, MIN(g->cur + (gint64)len, end)); }   /* sent as data */
   g->cur += len;
@@ -902,16 +1170,9 @@ static void build_packet(SkimHdShare *sh, Client *c, guint8 *pkt, gint64 now) {
     memcpy(pkt + 8 + f * P1W_FRAME_BYTES, P1W_EP6_HEADER + 8 * c->hdr, 8);
     c->hdr = (c->hdr + 1) % P1W_EP6_HEADERS;
   }
-  float buf[8][2][2 * 2 * 63];                   /* a group's inputs: len ≤ 2 × 63 frames */
-  for (guint g = 0; g < c->ngrp; g++) {
-    gboolean w1 = FALSE, w2 = FALSE;
-    for (guint r = 0; r < nrx; r++) {
-      if (c->rx[r].grp == (int)g) {
-        if (c->rx[r].in) { w2 = TRUE; } else { w1 = TRUE; }
-      }
-    }
-    group_frames(sh, c, &c->grp[g], len, buf[g][0], buf[g][1], w1, w2, now);
-  }
+  float pass[8][2][RX_FLOATS];                   /* a group's inputs: len ≤ 2 × 63 frames */
+  float ddc[8][RX_FLOATS];                       /* a DDC receiver's samples              */
+  for (guint g = 0; g < c->ngrp; g++) { group_frames(sh, c, g, len, pass[g], ddc, now); }
   for (guint r = 0; r < nrx; r++) {
     const int g = c->rx[r].grp;
     c->samples += len;
@@ -919,7 +1180,7 @@ static void build_packet(SkimHdShare *sh, Client *c, guint8 *pkt, gint64 now) {
       c->zeros += len;
       continue;
     }
-    const float *iq = buf[g][c->rx[r].in];
+    const float *iq = c->rx[r].how == HOW_DDC ? ddc[r] : pass[g][c->rx[r].in];
     for (guint j = 0; j < len; j++) {
       guint8 *p = pkt + 8 + (j / n) * P1W_FRAME_BYTES + 8 + (j % n) * slot + 6 * r;
       const float i = iq[2 * j], q = iq[2 * j + 1];
@@ -941,8 +1202,8 @@ static void clock_adjust(SkimHdShare *sh, Client *c, double dt) {
     Band *bd = &sh->band[gr->band];
     const Ring *r = g_atomic_pointer_get(&bd->ring);
     if (!r) { continue; }
-    const gint64 end = __atomic_load_n(&r->wr_end, __ATOMIC_ACQUIRE);
-    const double level = (double)(end - gr->cur) / bd->rate;
+    const Reach x = group_reach(sh, gr, r, __atomic_load_n(&r->wr_end, __ATOMIC_ACQUIRE));
+    const double level = (double)(x.end - gr->cur) / x.rate;
     if (!gr->level_set) {
       gr->level = level;
       gr->level_set = TRUE;
@@ -1115,7 +1376,7 @@ static void load_clients(SkimHdShare *sh, gint64 now) {
         g_message("share: %s:%s streams on after a restart (%u RX × %u kHz, %.1f s away)", f[0], f[1],
                   c->lay.nrx, client_rate(c) / 1000, gone);
       } else {
-        g_free(c);
+        client_free(c);
       }
     }
     g_strfreev(f);
@@ -1159,6 +1420,18 @@ static void housekeeping(SkimHdShare *sh, gint64 now) {
       c->zeros_was = c->zeros;
     }
     sh->last_rate_us = now;
+  }
+  if (now - sh->readmit_us >= READMIT_US) {      /* receivers refused the DDC: again */
+    sh->readmit_us = now;
+    for (guint i = 0; i < sh->clients->len; i++) {
+      Client *c = g_ptr_array_index(sh->clients, i);
+      for (guint r = 0; r < c->lay.nrx; r++) {
+        if (c->rx[r].how == HOW_CPU || c->rx[r].how == HOW_THERMAL) {
+          map_client(sh, c, FALSE);
+          break;
+        }
+      }
+    }
   }
   if (sh->dirty) {
     if (!sh->dirty_us) { sh->dirty_us = now; }
@@ -1213,7 +1486,15 @@ static gpointer share_thread(gpointer data) {
     const gint64 t1 = g_get_monotonic_time();
     sh->busy_us += t1 - t0;
     if (t1 - sh->load_t0_us >= 2 * G_USEC_PER_SEC) {
-      sh->load = (double)sh->busy_us / (double)(t1 - sh->load_t0_us);
+      g_mutex_lock(&sh->lock);
+      const double span = (double)(t1 - sh->load_t0_us);
+      sh->load = (double)sh->busy_us / span;
+      sh->ddc_load = sh->ddc_acc_ns * 1e-3 / span;
+      if (sh->ddc_acc_units > 1e6) {             /* enough work to say what a unit costs */
+        sh->ddc_ns += (sh->ddc_acc_ns / sh->ddc_acc_units - sh->ddc_ns) * 0.3;
+      }
+      sh->ddc_acc_ns = sh->ddc_acc_units = 0;
+      g_mutex_unlock(&sh->lock);
       sh->busy_us = 0;
       sh->load_t0_us = t1;
     }
@@ -1288,9 +1569,24 @@ SkimHdShare *skim_hd_share_new(const SkimHdShareBand *bands, guint nb, const Ski
     const guint8 recv = bd->phased ? 3 : (guint8)(1u << bd->input);
     bd->shared = bands[b].shared & recv;
   }
+  /* the DDC's frames for every client rate from each shared band's (FFTW's
+   * planner here, before the thread: never in it) */
+  guint nf_max = 0;
+  for (guint b = 0; b < sh->nb; b++) {
+    const int a = rate_code(sh->band[b].rate);
+    if (a < 0 || !sh->band[b].shared) { continue; }
+    for (guint k = 0; k < 4; k++) {
+      if (!sh->geo[a][k]) {
+        sh->geo[a][k] = skim_p1ddc_new(sh->band[b].rate, 48000u << k);
+        if (sh->geo[a][k]) { nf_max = MAX(nf_max, sh->geo[a][k]->nf); }
+      }
+    }
+  }
+  sh->frame = g_new0(float, 2 * (gsize)MAX(nf_max, 1u));
+  sh->ddc_ns = lim->ddc_ns > 0 ? lim->ddc_ns : DDC_NS_PRIOR;
   skim_hpsdr_own_nonce(sh->nonce);
   g_mutex_init(&sh->lock);
-  sh->clients = g_ptr_array_new_with_free_func(g_free);
+  sh->clients = g_ptr_array_new_with_free_func(client_free);
   load_clients(sh, g_get_monotonic_time());
   g_atomic_int_set(&sh->run, 1);
   sh->thread = g_thread_new("skim-p1share", share_thread, sh);
@@ -1312,6 +1608,10 @@ void skim_hd_share_free(SkimHdShare *sh) {
     g_free(r);
   }
   g_ptr_array_unref(sh->clients);
+  for (guint a = 0; a < 4; a++) {
+    for (guint k = 0; k < 4; k++) { skim_p1ddc_free(sh->geo[a][k]); }
+  }
+  g_free(sh->frame);
   g_mutex_clear(&sh->lock);
   g_free(sh->offline);
   g_free(sh->disabled);
@@ -1326,9 +1626,10 @@ gboolean skim_hd_share_band_used(SkimHdShare *sh, guint b) {
 
 guint16 skim_hd_share_port(SkimHdShare *sh) { return sh ? sh->port : 0; }
 
-void skim_hd_share_tick(SkimHdShare *sh, const char *offline, const char *const *band_why) {
+void skim_hd_share_tick(SkimHdShare *sh, const char *offline, const char *const *band_why, const char *ddc_no) {
   if (!sh) { return; }
   g_mutex_lock(&sh->lock);
+  g_strlcpy(sh->ddc_no, ddc_no ? ddc_no : "", sizeof(sh->ddc_no));
   if (g_strcmp0(offline, sh->offline) != 0) {
     g_free(sh->offline);
     sh->offline = g_strdup(offline);
@@ -1379,9 +1680,13 @@ void skim_hd_share_json(SkimHdShare *sh, GString *o, gboolean with_addr) {
   const gint64 now = g_get_monotonic_time();
   char n[3][G_ASCII_DTOSTR_BUF_SIZE];
   g_string_append_printf(o, "{\"port\":%u,\"clients_max\":%u,\"mbps_max\":%s,\"default_input\":%u,"
-                         "\"load\":%s,\"refused\":%" G_GUINT64_FORMAT ",\"offline\":", sh->port, sh->lim.clients,
-                         g_ascii_formatd(n[0], sizeof n[0], "%.0f", sh->lim.mbps), sh->lim.default_input + 1,
-                         g_ascii_formatd(n[1], sizeof n[1], "%.4f", sh->load), sh->refused);
+                         "\"load\":%s,\"ddc_load\":%s,\"refused\":%" G_GUINT64_FORMAT ",",
+                         sh->port, sh->lim.clients, g_ascii_formatd(n[0], sizeof n[0], "%.0f", sh->lim.mbps),
+                         sh->lim.default_input + 1, g_ascii_formatd(n[1], sizeof n[1], "%.4f", sh->load),
+                         g_ascii_formatd(n[2], sizeof n[2], "%.4f", sh->ddc_load), sh->refused);
+  g_string_append_printf(o, "\"ddc_ns\":%s,", g_ascii_formatd(n[0], sizeof n[0], "%.3f", sh->ddc_ns));
+  if (sh->ddc_no[0]) { g_string_append_printf(o, "\"ddc_no\":\"%s\",", sh->ddc_no); }
+  g_string_append(o, "\"offline\":");
   if (sh->offline) {
     g_string_append_c(o, '"');
     skim_json_append(o, sh->offline);

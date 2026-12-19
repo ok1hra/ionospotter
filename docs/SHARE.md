@@ -18,7 +18,7 @@ for a day.
 
 Dan's decisions (2026-12-19): Protocol 1 exactly as Pavel's server;
 a program's receiver anywhere in a shared band at 48/96/192/384 kHz (a
-virtual DDC, F2 — the band's own centre and rate is a pass-through, byte for
+virtual DDC — the band's own centre and rate is a pass-through, byte for
 byte); the inputs IN1 and IN2 — on a phased band both, never the combination
 Φ; several programs at once, the LAN only; a program that cannot choose the
 input gets the one `[share] default_input` names; the board's FPGA thermal
@@ -91,9 +91,11 @@ guard wins over the share.
    sample for sample, also after a re-anchor. Bands have no common time
    (neither have a board's two IPs): within one block.
 6. **Only the band's usable part** (±0.45 × its rate around the centre, the
-   edge IonoSpotter keeps everywhere) will reach a program off the centre
-   (F2): the edge holds the board's filter slope and its aliases, and a
-   program would decode stations there on wrong frequencies — into the RBN.
+   edge IonoSpotter keeps everywhere) reaches a program off the centre: the
+   edge holds the board's filter slope and its aliases, and a program would
+   decode stations there on wrong frequencies — into the RBN. A receiver
+   that reaches past the band gets zeros there, never the band's other
+   edge.
 7. **No loops.** `SKSH` carries the instance's nonce: our source never reads
    its own share, not through 127.0.0.1 nor its own addresses; `host=auto`
    never takes a share (it says it once: "<host> is an IonoSpotter sharing
@@ -139,9 +141,12 @@ guard wins over the share.
 - Never sent to a broadcast, multicast, 0.0.0.0 or our own port; nothing
   from outside the LAN (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16) is
   read.
-- **A receiver's band** (F1): its frequency = a shared band's centre and its
+- **A receiver's band**: its frequency = a shared band's centre and its
   rate = the band's rate → **pass**, the band's IQ as the board sent it;
-  else zeros, `ddc` (F2 makes it the virtual DDC), `noband`, or `noinput`.
+  else the shared band whose usable part overlaps the receiver's (±0.45 of
+  its own rate) most — the one it had while that gives 90 % as much (a VFO
+  on a border does not hop), of two alike the lower rate — → **ddc** (the
+  virtual DDC, below); or zeros: `noband`, `noinput`, `cpu`, `thermal`.
   **Its input**: a program that sent the ADC word (an IonoSpotter) chooses,
   strictly — an input not shared gives zeros; one that never sent it gets
   `default_input` on a band shared on both, else the one shared.
@@ -149,6 +154,86 @@ guard wins over the share.
   schedule, while Closed bands would park it and while the CPU's thermal
   guard holds it off; never past the FPGA's (`fpga-hot`, Dan): the program
   gets zeros and the page says why.
+
+## The virtual DDC
+
+`src/headless/p1ddc.c` (F2, 2026-12-19, Dan: "pokračuj F2 – virtuální
+DDC"). A receiver off its band's centre or rate gets the band's IQ moved
+to its frequency and brought to its rate in the frequency domain —
+overlap-save, as `digi_rx.c`; FFTW in double, its plans made once a pair
+of rates under `skim_fftw_lock` before the share's thread runs (never in
+it: a planner held elsewhere would stall the packets).
+
+- **A frame**: nf band samples on the band's absolute index (frame k from
+  k·l), its spectrum × **the band's edge** — 381 taps at the band's rate
+  (WDSP `fir_bandpass`, Blackman-Harris 4-term, zero-phase): flat
+  ±0.0001 dB to ±0.45 of the rate, ≥ 102 dB down from ±0.47. One spectrum a
+  (program, band, input), for all its receivers there.
+- **A receiver** takes those bins moved by its offset to the nearest bin,
+  ks = round((F − Cb)·nf/rb) — **never around the circle**: past the band's
+  edge is zero; circular would bring the band's other edge in. × **its own
+  filter**, 301 taps at its rate: flat ±0.0001 dB to ±0.474 of it (CW
+  Skimmer's usable part, as IonoSpotter's bitstream), ≥ 102 dB down at
+  ±0.5. **Cut** to its m = nf·rc/rb bins, zero-padded where it
+  interpolates — nothing folds into it (one design for decimation and
+  interpolation). An IFFT of m.
+- **Its phase** is the absolute index's: output N gets
+  θ = −2π·(F − Cb)·N/rc + 2π·ks·i/m (i its place in the IFFT), the start
+  exact in whole numbers (mod rc, mod m), then a phasor renewed every 256
+  samples. A tone at RF f comes out at f − F, its level × both filters'
+  response, its phase the absolute time's. Both kernels are zero-phase: no
+  delay — a receiver beside a pass-through is in step with it, IN1 and IN2
+  or two receivers on one frequency stay sample for sample and phase for
+  phase over retunes made in different packets.
+- **The client's filter sits on the band's bins**: its centre is the
+  offset rounded to a bin, ≤ rb/2nf off the receiver's frequency (≤ 94 Hz:
+  384 kHz at 384 kHz). Its flat part is ±0.474·rc less that on one side;
+  the frequencies and phases are the receiver's own (the residual is in
+  θ), and what lies past its cut is ≥ 95 dB down.
+- **The geometry** of a (rb, rc): τ = 190 + ⌈150·rb/rc⌉ band samples (both
+  kernels' halves), outputs from o = τ up to a multiple of 8, the step
+  l = nf − o − τ down to a multiple of 8, nf the smallest power of two
+  ≥ 1024 with l ≥ 0.6·nf — 2048 at an equal rate and interpolating, 4096
+  for ÷2 and ÷4, 8192 for ÷8 (384 → 48). Frame k gives the client's
+  positions [k·lc + oc, (k + 1)·lc + oc), lc = l·rc/rb, oc = o·rc/rb.
+- **The cursor** of a program's group with a DDC receiver is in the
+  client's samples, and the group reaches as far as the ring's whole frames
+  give: (⌊(end − nf)/l⌋ + 1)·lc + oc. Holes, late frames, the re-anchor and
+  the pace (D behind that reach) work in those units. A group of
+  pass-throughs alone stays in the band's frames — at equal rates the same
+  numbers, so a receiver that leaves the centre moves no cursor (its
+  neighbour's bytes go on, none twice). A frame the ring does not hold
+  whole gives zeros, never a frame filtered in part.
+- **Computed when a packet needs it**, frame by frame, and kept: a
+  receiver's frame of outputs for the next packets (a packet sent again
+  after a full socket is the same bytes), an input's spectrum for every
+  receiver on it. A retune changes ks and θ only — nothing is designed
+  again; Thetis' 381 EP2 a second map the layout again only on a change.
+- **A new DDC receiver** is taken while the share's thread (measured: its
+  packets and sends) plus the cost of all DDC work with it stays ≤ 0.8 of a
+  core, and while no guard holds a decoder off — the CPU's thermal guard
+  (`thermal`) or CW v4's load guard (`cpu`): the decoders first. Refused =
+  zeros and the reason, tried again every 2 s. A receiver running stays
+  (the same band, input and rate: a VFO that moves keeps it); a
+  pass-through is always taken. The cost is p1ddc's units (≈ a complex
+  multiply-add: a spectrum nf·log₂nf + 3nf, a receiver's frame
+  m·log₂m + 3m + lc) × ns a unit — 1 ns until measured, then learnt every
+  2 s from the time the DDC took (hra3 0.35).
+- **Measured** (gate `p1-ddc`, hra3, % of a core): a stream's spectra
+  0.01–0.41 % (384 → 48 the most), a receiver 0.03–0.42 % (48 → 384 the
+  most); 384 → 96 kHz 0.21 + 0.07 %. CW Skimmer Server's eight 96-kHz
+  receivers on eight 192-kHz bands ≈ 8 × (0.09 + 0.06) ≈ 1.2 %. Exact to
+  −145 dB on float input (16 pairs of rates), −133 dB through the wire
+  (int24); the band's other edge −145 dB, its edge zone −109 dB, a tone
+  past a decimating receiver's edge −127 dB.
+- **Rejected**: WDSP's `create_resample` a receiver — real symmetric taps
+  only, so no band edge off the centre: a shift before it folds the band's
+  edge into the program's range (a band at 7100 kHz/192 k, a program at
+  7000/96 k would show the stations of 7149–7196 kHz at 6957–7004); 384 →
+  96 k 5–6 % of a core a receiver (SkimSrv's eight ~25 %); a retune near an
+  edge would design the filter again 381 times a second (Thetis). Folding
+  the bins instead of cutting them: aliases, and a design for each ratio.
+  Blackman-Harris 7-term: 551 and 441 taps for the same edges.
 
 ## Setting a program up
 
@@ -158,9 +243,10 @@ guard wins over the share.
   program's frequency calibration **1.0**.
 - A program that takes "the first free board" may find the board's own
   IP B free and take it instead — give it this PC's address.
-- **CW Skimmer Server**: HermesIntf with this PC's address, the rate and
-  each receiver's frequency on a band's centre and at its rate (Settings →
-  Receiver → Share the IQ lists them) — the rest gives zeros until F2.
+- **CW Skimmer Server**: HermesIntf with this PC's address, its rate and
+  segments as usual — each receiver in a shared band (Settings → Receiver →
+  Share the IQ lists the centres that pass the board's bytes on; anywhere
+  else the DDC's).
 - **Another IonoSpotter**: `[radio] host=<this PC>` (named — `auto` never
   takes a share). It sends the ADC word, so it gets the input its band asks
   for; phasing over a share is F3 (no marked starts, no epoch stamps).
@@ -194,11 +280,24 @@ manager's with the programs' addresses; outside: null); Status → Details
 
 ## Gates
 
+- `p1-ddc` (`src/p1ddc_test.c`): every pair of rates (16) — the frames'
+  geometry; the filters flat and gone; tones off the band's centre against
+  the filters' response (−145 dB), a receiver on the centre at its rate =
+  the band's own samples (no delay), the band's other edge, its edge zone,
+  a tone past a decimating receiver's edge; the sign of a tone; IN1/IN2
+  retuned in different frames; frame 2^26 in whole-number phases; a frame
+  alone = the frame in a run, bit for bit; the cost a stream and a
+  receiver on this CPU.
 - `p1-share` (`src/p1share_test.c`, the module called directly, raw
   sockets): Pavel's discovery bytes, SKSH, the engine's client reading it;
   pass-through byte for byte with the extremes, IN1 and IN2 sample for
   sample, RX8 and odd C0s, a foreign EP2 and stop without effect, the
-  receivers' count changed with the seq going on, `default_input`; the pace
+  receivers' count changed with the seq going on, a receiver leaving the
+  centre (its neighbour on byte for byte), `default_input`; the DDC through
+  the wire (tones as fed: 10 kHz off at 192 k, 48 → 192, 192 → 48 with a
+  tone outside not folded in, no delay beside a pass-through, IN2 = ρ·IN1
+  over retunes in two packets, a new one refused `thermal` / `cpu` and taken
+  after); the pace
   ±1 % with 43-ms blocks and a 150-ms hiccup, a 600-ms stall (one hole,
   late frames skipped), 600 ms lost (zeros as long, every frame once, the
   buffer back); ICMP, a silent keep-alive, a third start from one address,
@@ -218,29 +317,10 @@ manager's with the programs' addresses; outside: null); Status → Details
 
 ## Still to do
 
-- **F2 — the virtual DDC**, one path only: overlap-save in the frequency
-  domain (as `digi_rx.c`), FFTW plans made once a size under
-  `skim_fftw_lock`; a stream (band, input) one forward FFT a frame times the
-  band's usable part; a receiver takes the bins shifted by
-  k = round((F − Cb)·Nf/Rb) — **not circularly** (outside the band: zero;
-  circular would fold the band's far edge in) — times its own low-pass, cut
-  or zero-padded to M = Nf·Rc/Rb bins, an IFFT of M, the frame's phase and
-  a residual NCO for the fraction of a bin, its phase from the band's
-  absolute index (A/B and two receivers keep their phase over a retune). A
-  retune changes k and the residual only. Estimated ~0.25 % of a core a
-  stream and ~0.07 % a receiver; a new DDC receiver taken while the thread's
-  measured load + its learnt cost ≤ 0.8 of a core and the CPU's thermal
-  guard holds no band off (`cpu`, `thermal` zeros). **Rejected:** WDSP's
-  `create_resample` a receiver — real symmetric taps only (no band edge off
-  the centre: a shift before it folds the band's edge into the program's
-  range — a band at 7100 kHz/192 k, a program at 7000/96 k would show
-  7149–7196 kHz stations at 6957–7004), 384 → 96 k is 5–6 % of a core a
-  receiver (SkimSrv's eight ~25 %), and a retune near an edge would design
-  the filter again 381 times a second (Thetis).
 - **F3** — phasing over a share for an IonoSpotter (marked starts, epoch
   stamps: without them `b_live` stays FALSE); the share's history in
   Statistics.
-- A live check on hra3: SkimSrv on the PC's wired address, the bands that
-  match (F1); all 8 × 96 kHz after F2 — spots on the right frequencies
-  against the RBN, the WPM ratio 1.0, IonoSpotter's losses 0, the CPU
-  before and after, the delay.
+- A live check on hra3: SkimSrv on the PC's wired address, all 8 × 96 kHz
+  (pass-throughs and the DDC) — spots on the right frequencies against the
+  RBN, the WPM ratio 1.0, IonoSpotter's losses 0, the CPU before and after
+  (status.json `share.ddc_load`), the delay.

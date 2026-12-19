@@ -92,8 +92,9 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - **Your other programs on the same board.** IonoSpotter answers on the
   home network as a Red Pitaya: CW Skimmer Server, Thetis, SDR Console or
   another IonoSpotter take the IQ of the bands it receives — byte for byte
-  — while the board stays IonoSpotter's alone and its decoders lose
-  nothing ([The shared IQ](#the-shared-iq)).
+  on a band's centre, anywhere else in a band through a DDC of its own —
+  while the board stays IonoSpotter's alone and its decoders lose nothing
+  ([The shared IQ](#the-shared-iq)).
 - **One file to run.** An AppImage for x86_64 Linux, an installer and a
   systemd service in one command.
 
@@ -516,7 +517,10 @@ Settings and Log stay closed until the password is set once, as above.
   this PC answers on UDP 1024 as a Red Pitaya running Pavel Demin's
   server, and other programs on the LAN get the IQ of the bands ticked
   there, each from IN1 or IN2 — a receiver on a band's centre at its rate
-  gets the board's bytes as they came. Each program has receivers of its
+  gets the board's bytes as they came, one anywhere else in a band at 48 to
+  384 kHz the band's IQ moved there by a DDC in the frequency domain (the
+  band's own part only, its phase the sample's: IN1 and IN2 stay in step;
+  ~0.1–0.4 % of a core a receiver). Each program has receivers of its
   own: nothing it sets reaches the board, the bands or the decoders, and a
   program streaming while IonoSpotter restarts (a Save, the night's update)
   streams on. [The shared IQ](#the-shared-iq), [`docs/SHARE.md`](docs/SHARE.md).
@@ -1255,14 +1259,17 @@ answer a broadcast discovery), and its frequency calibration at **1.0**
 this PC's firewall — from the programs' PCs only on a network you do not
 trust: Protocol 1 has no sign-in. A receiver set to a band's centre at the
 band's rate (the table says "set the program to …") gets the band's IQ as
-the board sent it; a receiver anywhere else gets zeros for now. A program
+the board sent it; a receiver anywhere else in a band, at any of the four
+rates, gets it through IonoSpotter's DDC — the band's own part (±0.45 of
+its rate, zeros past it), and a new one only while the CPU has room and no
+thermal or load guard holds a decoder off. A program
 that takes "the first free board" may find the board's own IP B free and
 take that: give it this PC's address. A band a program takes stays received
 outside its schedule and while Closed bands or the CPU's thermal guard would
 stop it, never past the board's own thermal guard. Another IonoSpotter
 takes a share only by its address (`[radio] host=`), never with `auto`.
 [`docs/SHARE.md`](docs/SHARE.md) has the wire, the rules that keep the data
-whole, and what comes next (a receiver anywhere in a band).
+whole, the DDC and what it costs.
 
 ### Data for development
 

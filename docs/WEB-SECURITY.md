@@ -101,6 +101,12 @@ keeps it to the home network (`src/headless/p1share.c`):
    stop are matched by address and port; another program's packets change
    nothing of it, and nothing a program sends reaches the radio — its
    receivers are virtual.
+5. **The decoders' CPU is not a program's to take**: a receiver off a
+   band's centre or rate costs this PC's CPU (the virtual DDC); a new one is
+   taken only while the share's thread with all the DDC work stays under
+   0.8 of a core and no guard holds a decoder off — else it gets zeros. A
+   retune designs nothing (a program sending EP2 381 times a second moves
+   two numbers), and the filters and FFT plans are made once at the start.
 
 What these rules cannot tell: a forged start naming a host on the LAN that
 drops UDP silently (no ICMP) streams to it until the manager's **Stop**
