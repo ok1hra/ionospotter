@@ -2611,7 +2611,9 @@ static void worker_minute_up(Hd *h, const SkimStatsMinute *m) {
   /* … and its machine, for the hub's history of it (whist.h) */
   const float wh[SKIM_WH_N] = { [SKIM_WH_CPU] = m->glob[SKIM_SG_CPU], [SKIM_WH_CPU_HELPERS] = m->glob[SKIM_SG_CPU_HELPERS],
                                 [SKIM_WH_CPU_TEMP] = m->glob[SKIM_SG_CPU_TEMP], [SKIM_WH_LOST] = m->glob[SKIM_SG_LOST],
-                                [SKIM_WH_CPUS] = (float)g_get_num_processors() };
+                                [SKIM_WH_CPUS] = (float)g_get_num_processors(),
+                                [SKIM_WH_MEM_ANON] = m->glob[SKIM_SG_MEM_ANON], [SKIM_WH_MEM_SWAP] = m->glob[SKIM_SG_MEM_SWAP],
+                                [SKIM_WH_MEM_HELPERS] = m->glob[SKIM_SG_MEM_HELPERS] };
   for (guint j = 0; j < SKIM_WH_N; j++) {
     g_string_append_printf(o, " %s", SKIM_WH_KEY[j]);
     min_num(o, wh[j]);
@@ -2934,7 +2936,6 @@ static void stats_minute(Hd *h) {
     }
     g_mutex_unlock(&h->rlock);
   }
-  if (h->cfg.source == SKIM_HD_SOURCE_HUB && h->src) { worker_minute_up(h, &m); }
   {                                            /* the memory (memuse.h), MiB: the last reading */
     SkimHdMemUse mu;
     skim_hd_mem_get(h->mem, &mu);
@@ -2951,6 +2952,8 @@ static void stats_minute(Hd *h) {
     m.glob[SKIM_SG_MEM_LIMIT] = MEM_MIB(mu.limit);
 #undef MEM_MIB
   }
+  /* a worker's minute for its hub — its memory in it, so after the block above */
+  if (h->cfg.source == SKIM_HD_SOURCE_HUB && h->src) { worker_minute_up(h, &m); }
   m.glob[SKIM_SG_RADIO] = 0;
   for (guint i = 0; src->streaming && h->cfg.hosts[i]; i++) {
     if (strcmp(h->cfg.hosts[i], src->host) == 0) { m.glob[SKIM_SG_RADIO] = (float)(i + 1); }

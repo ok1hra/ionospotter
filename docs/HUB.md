@@ -131,14 +131,20 @@ below; an older hub ignores what it does not know):
   decoders let go go into the hub's history in place of the hub's guess for
   those bands (a hub with workers closes its minute 5 s late); the losses
   add up, the shares take the worst. MING also carries the worker's machine
-  — cpu, cpu_helpers, cpu_temp, lost, cpus — which the hub keeps a worker
-  by name in the same three rings as its own history (`whist.c`,
-  `<state>/ionospotter/workers/<name>.bin`, ~1.2 MB, saved every 10 min);
-  stats.json `workers` {name: {cpu, cpu_helpers, cpu_temp, lost, cpus}} on
-  its own buckets, the LAN and the manager only → Statistics → Workers
-  (the load, a line a worker, the hub grey on the same scale) and the CPU
-  card's temperature chart (a line a worker beside the hub's — 2026-12-17,
-  Dan: the Workers card had drawn the hub's temperature a second time).
+  — cpu, cpu_helpers, cpu_temp, lost, cpus and, since 2026-12-19 (Dan: "k
+  workers grafu i graf ram memory"), mem_anon, mem_swap, mem_helpers (MiB,
+  memuse.h: its process resident and in swap, its helper programs) — which
+  the hub keeps a worker by name in the same three rings as its own history
+  (`whist.c`, `<state>/ionospotter/workers/<name>.bin`, ~2 MB, saved every
+  10 min; a version-1 file of before carried over, its memory null); an
+  older worker sends no memory (null), an older hub ignores the keys.
+  stats.json `workers` {name: {cpu, cpu_helpers, cpu_temp, lost, cpus,
+  mem_anon, mem_swap, mem_helpers}} on its own buckets, the LAN and the
+  manager only → Statistics → Workers (the load, a line a worker, the hub
+  grey on the same scale; under it the memory the same way — the three
+  summed, from 0) and the CPU card's temperature chart (a line a worker
+  beside the hub's — 2026-12-17, Dan: the Workers card had drawn the hub's
+  temperature a second time).
 - *Its data for development*: `[datalog]` is written on the worker (its
   own `dir`, its own disk guard) and shipped as it grows by a thread
   (`dlship.c`: `DLF <session> <file> <offset> <base64>`, 96 KiB a line,

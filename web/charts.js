@@ -609,8 +609,9 @@ const Charts = (() => {
     }
     return ramp[ramp.length - 1][1];
   }
-  // opts: { name, color, fmtV, fmtTick, height, minSpan, ramp } — the scale spans
-  // the values' range rounded out to tens, at least minSpan wide. ramp:
+  // opts: { name, color, fmtV, fmtTick, height, minSpan, ramp, zero } — the scale
+  // spans the values' range rounded out to tens, at least minSpan wide; zero: from
+  // 0 up (a quantity, as memory, read against nothing). ramp:
   // [[value, '#rrggbb'], …] ascending — the line takes the colour of its height
   // (a gradient up the plot), the dots too. more: [{ name, color, values }] —
   // other lines on the same scale, each in its colour, in the tip too.
@@ -622,7 +623,8 @@ const Charts = (() => {
     let lo = v.length ? Math.floor(Math.min(...v) / 10) * 10 : 0;
     let hi = v.length ? Math.ceil(Math.max(...v) / 10) * 10 : span;
     if (opts.mark) { lo = Math.min(lo, Math.floor(opts.mark.value / 10) * 10); hi = Math.max(hi, Math.ceil(opts.mark.value / 10) * 10); }
-    if (hi - lo < span) { const c = (hi + lo) / 2; lo = Math.floor((c - span / 2) / 10) * 10; hi = lo + span; }
+    if (opts.zero) { lo = 0; hi = Math.max(hi, span); }
+    else if (hi - lo < span) { const c = (hi + lo) / 2; lo = Math.floor((c - span / 2) / 10) * 10; hi = lo + span; }
     const m = { l: ML, r: MR, t: 6, b: 22 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b, n = x.t.length;
     const px = (i) => m.l + ((i + 0.5) * pw) / n, py = (y) => m.t + ph - (ph * (y - lo)) / (hi - lo);
