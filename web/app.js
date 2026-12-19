@@ -1975,6 +1975,7 @@ function renderStats() {
   renderRp(x, g);
   renderDisk(x, d.disk);
   renderWorkers(d, x, g);
+  renderShareHist(x, d.share);
   ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
@@ -2016,6 +2017,35 @@ function renderWorkers(d, x, g) {
   Charts.line($('#chart-wload'), x, l0.values,
     { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
       more: [...lmore, ...(hereLoad ? [{ name: here.name, color: here.color, values: hereLoad }] : [])] });
+}
+// the shared IQ in time (share_hist.h): stats.json "share" — the LAN and
+// the manager only (from outside the card stays hidden)
+function renderShareHist(x, s) {
+  $('#card-share').hidden = !s;
+  if (!s) return;
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const cP = Charts.seriesColor(0), cR = Charts.seriesColor(1), cD = Charts.seriesColor(2), cM = Charts.seriesColor(7);
+  const lineKey = (c, t) => `<span><i class="line" style="border-color:${c};opacity:1"></i>${t}</span>`;
+  $('#legend-share-use').innerHTML = lineKey(cP, 'programs') + lineKey(cR, 'their receivers');
+  Charts.line($('#chart-share-use'), x, s.clients, { name: 'programs', color: cP, fmtV: (v) => fmt(v), fmtTick: (v) => fmt(v),
+    height: 100, minSpan: 10, more: [{ name: 'their receivers', color: cR, values: s.rx }] });
+  const ddc = s.ddc || s.cpu.map(() => null);
+  const layers = [
+    { name: 'the DDC (receivers off a band\'s centre or rate)', color: cD, values: ddc },
+    { name: 'the rest (the packets, the sends)', color: css('--axis'),
+      values: s.cpu.map((v, i) => (v == null ? null : Math.max(0, v - (ddc[i] || 0)))) },
+  ];
+  $('#legend-share-load').innerHTML = layers.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.name)}</span>`).join('') +
+    '<span><i class="line"></i>its thread, all</span>' + lineKey(cM, 'Mb/s sent (right)');
+  Charts.area($('#chart-share-load'), x, layers, s.cpu, (v) => `${fmt(v, v < 10 ? 2 : 1)} %`, 'its thread, % of a core',
+    { name: 'Mb/s sent', values: s.mbps, color: cM, fmtV: (v) => `${fmt(v, v < 10 ? 2 : 1)} Mb/s`, fmtTick: (v) => `${+v.toPrecision(2)}` });
+  const any = (a) => a && a.some((v) => v);
+  $('#share-short').hidden = !any(s.zeros) && !any(s.late);
+  if ($('#share-short').hidden) return;
+  const cZ = css('--warn'), cL = css('--bad');
+  $('#legend-share-short').innerHTML = lineKey(cZ, 'zeros') + lineKey(cL, 'packets skipped, the worst minute');
+  Charts.line($('#chart-share-short'), x, s.zeros, { name: 'zeros', color: cZ, fmtV: (v) => `${fmt(v, 2)} %`,
+    fmtTick: (v) => `${fmt(v)} %`, height: 100, minSpan: 10, more: [{ name: 'packets skipped, the worst minute', color: cL, values: s.late }] });
 }
 function renderCpu(d, x, g) {
   $('#cpu-load').hidden = !g.cpu;
@@ -4039,7 +4069,7 @@ function shareClients(d) {
       : c.alive === 'ep2' ? `its control words ${ago(c.heard_s)}`
       : `none it gives (the start ${ago(c.heard_s)}) — Stop if the program is gone`;
     const since = c.since ? new Date(c.since * 1000).toISOString().slice(11, 16) + ' UTC' : '–';
-    h += `<tr><td class="l">${who}${c.ionospotter ? ' · IonoSpotter' : ''}${c.local ? ' · this PC' : ''}</td><td>${since}</td>` +
+    h += `<tr><td class="l">${who}${c.ionospotter ? ' · IonoSpotter' : ''}${c.stamped ? ' · <span title="its stream carries the board\'s sample index (the agent\'s stamps), as the IonoSpotter asked: it pairs IN1 and IN2 of a phased band">phasing</span>' : ''}${c.local ? ' · this PC' : ''}</td><td>${since}</td>` +
       `<td>${c.nrx} × ${c.rate / 1000} kHz</td><td>${fmt(c.mbps, 1)}</td><td>${fmt(100 * c.zeros, 0)} %</td><td class="l">${esc(life)}</td>` +
       `<td>${c.addr && cfg.data && cfg.data.may_change ? `<button type="button" class="sh-stop" data-key="${esc(c.addr)}" title="stop this program's stream (it may start again)">Stop</button>` : ''}</td></tr>`;
     const bandRate = (n) => ((sh.bands || []).find((b) => b.band === n) || {}).rate;

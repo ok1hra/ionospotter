@@ -100,6 +100,7 @@
 #include "headless/waterfall.h"
 #include "headless/fastrx.h"
 #include "headless/p1share.h"
+#include "headless/share_hist.h"
 #include "headless/tls_cert.h"
 #include "headless/wspr.h"
 #include "headless/ft8.h"
@@ -398,6 +399,7 @@ typedef struct {
   SkimHdWaterfall *wf;         /* the page's waterfall (idle while unwatched) */
   SkimHdFastRx    *fastrx;     /* Fast RX: the fast bitstream's receivers (fastrx.h) */
   SkimHdShare     *share;      /* [share]: this PC as a Red Pitaya (p1share.h)  */
+  SkimHdShareHist *shist;      /* … what it did by the minute (share_hist.h)     */
   char            *share_why;  /* [share] on, not serving: why (the port taken, a worker) */
   SkimHdWspr *wspr;            /* [wspr]: WSPR decoded beside; NULL = off     */
   GHashTable *wspr_fold;       /* "CALL band" → the unix s it went to the page
@@ -3786,6 +3788,13 @@ static gboolean tick(gpointer data) {
                         (60 * G_USEC_PER_SEC);
   if (minute != h->minute) {
     if (h->minute) { stats_minute(h); }
+    if (h->minute && h->shist) {                 /* the shared IQ's minute (share_hist.h) */
+      SkimHdShareMinute m;
+      skim_hd_share_minute(h->share, &m);
+      const float v[SKIM_SHH_N] = { (float)m.clients, (float)m.rx, (float)m.mbps, (float)m.zeros, (float)m.late,
+                                    (float)m.cpu, (float)m.ddc };
+      skim_hd_share_hist_put(h->shist, h->minute, v);
+    }
     h->minute = minute;
   }
 
@@ -3797,6 +3806,13 @@ static gboolean tick(gpointer data) {
     if (!skim_hd_whist_save(h->whist, &we)) {
       g_warning("workers' history: %s", we->message);
       g_error_free(we);
+    }
+  }
+  if (h->shist && h->ticks % 600 == 50) {        /* the shared IQ's, every 10 min */
+    GError *se = NULL;
+    if (!skim_hd_share_hist_save(h->shist, &se)) {
+      g_warning("share: its history: %s", se->message);
+      g_error_free(se);
     }
   }
   if (h->archive && h->ticks % 60 == 0) {      /* [archive]: a gzip member a minute */
@@ -4118,13 +4134,15 @@ static char *web_stats(GHashTable *q, SkimHdWebWho who, guint *st, const char **
   gint64 now_s = 0, t0 = 0;
   guint step_min = 0, n = 0, res_min = 1;
   const gsize len = strlen(c_body);
-  /* … and the cluster's workers' machines (whist.h), on the same buckets */
-  if ((h->disk || h->whist) && len > 1 && c_body[len - 1] == '}' &&
+  /* … and the cluster's workers' machines (whist.h), the shared IQ
+   * (share_hist.h: the LAN's own programs), on the same buckets */
+  if ((h->disk || h->whist || h->shist) && len > 1 && c_body[len - 1] == '}' &&
       sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u,\"res_min\":%u",
              &now_s, &t0, &step_min, &n, &res_min) == 5) {
     GString *o = g_string_new_len(c_body, (gssize)len - 1);
     if (h->disk) { skim_hd_disk_json(h->disk, o, t0, step_min * 60, n); }
     if (h->whist) { skim_hd_whist_json(h->whist, o, t0, step_min, res_min, n); }
+    if (h->shist) { skim_hd_share_hist_json(h->shist, o, t0, step_min, res_min, n); }
     g_string_append_c(o, '}');
     return g_string_free(o, FALSE);
   }
@@ -8700,6 +8718,9 @@ int main(int argc, char **argv) {
       g_message("share: this PC answers as a Red Pitaya on UDP %u — %u band%s shared, %u client%s at most",
                 skim_hd_share_port(h->share), nshared, nshared == 1 ? "" : "s", c->share_clients,
                 c->share_clients == 1 ? "" : "s");
+      char *hp = g_build_filename(g_get_user_state_dir(), "ionospotter", "share-hist.bin", NULL);
+      h->shist = skim_hd_share_hist_new(hp);      /* what it does, by the minute */
+      g_free(hp);
     }
   }
 
@@ -8756,6 +8777,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->dlship, skim_hd_dlship_free);   /* it sends through src  */
   g_clear_pointer(&h->src, skim_iq_source_free);
   g_clear_pointer(&h->share, skim_hd_share_free);     /* nothing pushes into it; its clients written down */
+  g_clear_pointer(&h->shist, skim_hd_share_hist_free);  /* saves                                    */
   g_clear_pointer(&h->share_why, g_free);
   digi_stop(h);                                       /* the front ends' last blocks */
   g_clear_pointer(&h->wspr, skim_hd_wspr_free);      /* nothing pushes into it */

@@ -52,6 +52,7 @@
 
 #include "engine/hpsdr_p1.h"
 #include "headless/p1share.h"
+#include "headless/share_hist.h"
 #include "../rp/agent/p1_wire.h"
 #include "test_tmp.h"
 
@@ -280,14 +281,18 @@ static void layout(Cli *c, guint nrx, guint rc, const guint32 hz[8], int adc, gb
   }
 }
 
-static void start(Cli *c, gboolean sksh, gboolean keepalive) {
+static void start_flags(Cli *c, gboolean sksh, guint8 flags) {
   guint8 p[64] = { 0xEF, 0xFE, 0x04, 0x01 };
   if (sksh) {
     memcpy(p + 4, "SKSH", 4);
     p[P1W_START_SKSH_PROTO] = P1W_SKSH_PROTO_NOW;
-    p[P1W_START_SKSH_FLAGS] = keepalive ? P1W_START_F_KEEPALIVE : 0;
+    p[P1W_START_SKSH_FLAGS] = flags;
   }
   cli_send(c, p, sizeof(p));
+}
+
+static void start(Cli *c, gboolean sksh, gboolean keepalive) {
+  start_flags(c, sksh, keepalive ? P1W_START_F_KEEPALIVE : 0);
 }
 
 static void stop(Cli *c) {
@@ -302,6 +307,9 @@ typedef struct {
   GArray   *s[8];                  /* gint32 pairs: I, Q as the wire has them */
   GArray   *seq;                   /* guint32 a packet                        */
   GArray   *t;                     /* gint64: its arrival                     */
+  GArray   *ix;                    /* guint64 a packet: its stamp's index (G_MAXUINT64: none) */
+  GArray   *ep;                    /* guint8 a packet: its stamp's epoch      */
+  guint     stamped;               /* packets with the agent's stamps         */
   guint     bad_hdr, bad_cc;       /* not EF FE 01 06 / 7F 7F 7F; a C&C header not in Pavel's cycle */
 } Rx;
 
@@ -311,12 +319,16 @@ static void rx_init(Rx *r, guint nrx) {
   for (guint k = 0; k < 8; k++) { r->s[k] = g_array_new(FALSE, FALSE, sizeof(gint32)); }
   r->seq = g_array_new(FALSE, FALSE, sizeof(guint32));
   r->t = g_array_new(FALSE, FALSE, sizeof(gint64));
+  r->ix = g_array_new(FALSE, FALSE, sizeof(guint64));
+  r->ep = g_array_new(FALSE, FALSE, sizeof(guint8));
 }
 
 static void rx_clear(Rx *r) {
   for (guint k = 0; k < 8; k++) { g_array_unref(r->s[k]); }
   g_array_unref(r->seq);
   g_array_unref(r->t);
+  g_array_unref(r->ix);
+  g_array_unref(r->ep);
 }
 
 static gint32 get24(const guint8 *p) {
@@ -334,11 +346,20 @@ static void rx_take(Rx *r, const guint8 *b, gssize n, gint64 now) {
   seq = ntohl(seq);
   g_array_append_val(r->seq, seq);
   g_array_append_val(r->t, now);
+  /* the agent's stamps (docs/REDPITAYA.md): 78 epoch idx[47:32] flags, 80 idx[31:0] */
+  const guint8 *f1 = b + 8, *f2 = b + 8 + P1W_FRAME_BYTES;
+  const gboolean st = f1[3] == 0x78 && f2[3] == 0x80;
+  const guint64 ix = st ? (guint64)f1[5] << 40 | (guint64)f1[6] << 32 | (guint64)f2[4] << 24 |
+                          (guint64)f2[5] << 16 | (guint64)f2[6] << 8 | f2[7] : G_MAXUINT64;
+  const guint8 ep = st ? f1[4] : 0;
+  g_array_append_val(r->ix, ix);
+  g_array_append_val(r->ep, ep);
+  if (st) { r->stamped++; }
   const guint per = p1w_per_frame(r->nrx), slot = 6 * r->nrx + 2;
   for (guint f = 0; f < 2; f++) {
     const guint8 *fr = b + 8 + f * P1W_FRAME_BYTES;
     if (fr[0] != 0x7F || fr[1] != 0x7F || fr[2] != 0x7F) { r->bad_hdr++; }
-    if (memcmp(fr, P1W_EP6_HEADER + 8 * ((2 * seq + f) % P1W_EP6_HEADERS), 8) != 0) { r->bad_cc++; }
+    if (!st && memcmp(fr, P1W_EP6_HEADER + 8 * ((2 * seq + f) % P1W_EP6_HEADERS), 8) != 0) { r->bad_cc++; }
     for (guint j = 0; j < per; j++) {
       for (guint x = 0; x < r->nrx; x++) {
         const guint8 *p = fr + 8 + j * slot + 6 * x;
@@ -923,6 +944,245 @@ static void t_ddc(const char *dir) {
   skim_hd_share_free(sh);
 }
 
+/* the stamps an IonoSpotter that phases asks for (docs/SHARE.md "Phasing
+ * over a share"): the agent's marked stream, the index = time */
+static void t_stamp(const char *dir) {
+  printf("the stamps (phasing over a share)\n");
+  SkimHdShare *sh = share_up(dir, 4, 0);
+  const guint16 port = skim_hd_share_port(sh);
+  Feed *f = feed_start(sh, 3, 48000, TRUE, 0);     /* 17m phased, 48 kHz          */
+  Cli a = cli_open("127.0.0.1", port), p = cli_open("127.0.0.1", port);
+  guint32 hz[8] = { 18090750, 18090750 };
+  layout(&a, 2, 0, hz, 0x04, FALSE);                /* RX1 IN1, RX2 IN2            */
+  start_flags(&a, TRUE, P1W_START_F_STAMP);
+  layout(&p, 2, 0, hz, 0x04, FALSE);                /* the same, without the flag  */
+  start_flags(&p, TRUE, 0);
+  Rx r, q;
+  rx_init(&r, 2);
+  rx_init(&q, 2);
+  Cli *cc[3] = { &a, &p, NULL };
+  Rx *rr[3] = { &r, &q, NULL };
+  read_for(1500, cc, rr);
+  const guint spp = 2 * p1w_per_frame(2);
+  guint wrong = 0, ep_other = 0;
+  const guint8 ep0 = r.ep->len ? g_array_index(r.ep, guint8, 0) : 0;
+  for (guint i = 0; i < r.seq->len; i++) {
+    if (g_array_index(r.ix, guint64, i) != (guint64)g_array_index(r.seq, guint32, i) * spp) { wrong++; }
+    if (g_array_index(r.ep, guint8, i) != ep0) { ep_other++; }
+  }
+  CHECK(r.seq->len > 400 && r.stamped == r.seq->len && !wrong && !ep_other && !r.bad_cc && seq_runs(&r),
+        "asked for: every packet stamped (%u of %u), one epoch, the index the packet's first sample since the start "
+        "(seq × %u: %u wrong)", r.stamped, r.seq->len, spp, wrong);
+  Ana a1, a2;
+  analyse(r.s[0], 3, 0, &a1);
+  analyse(r.s[1], 3, 1, &a2);
+  CHECK(a1.data > 20000 && !a1.mism && !a1.wrong && !a2.mism && !a2.wrong && a1.k_first == a2.k_first,
+        "… RX1 = 17m IN1, RX2 = 17m IN2, sample for sample (the pair a phasing IonoSpotter lines up)");
+  CHECK(q.seq->len > 400 && !q.stamped && !q.bad_cc, "not asked for: Pavel's C&C cycle, no stamp (%u packets)",
+        q.seq->len);
+  char *j = share_json(sh);
+  CHECK(count_of(j, "\"stamped\":true") == 1 && count_of(j, "\"stamped\":false") == 1,
+        "the status: one stamped, one not");
+  g_free(j);
+  /* a new layout (3 receivers): the seq goes on, a new epoch from 0 */
+  const guint32 last = r.seq->len ? g_array_index(r.seq, guint32, r.seq->len - 1) : 0;
+  hz[2] = 18090750;
+  layout(&a, 3, 0, hz, 0x04, FALSE);
+  g_usleep(300 * 1000);
+  cli_drain(&a);
+  Rx r3;
+  rx_init(&r3, 3);
+  read1(800, &a, &r3);
+  const guint spp3 = 2 * p1w_per_frame(3);
+  const guint32 s0 = r3.seq->len ? g_array_index(r3.seq, guint32, 0) : 0;
+  const guint64 i0 = r3.ix->len ? g_array_index(r3.ix, guint64, 0) : 0;
+  const guint8 e3 = r3.ep->len ? g_array_index(r3.ep, guint8, 0) : ep0;
+  guint wrong3 = 0;
+  for (guint i = 0; i < r3.seq->len; i++) {
+    if (g_array_index(r3.ix, guint64, i) - i0 != (guint64)(g_array_index(r3.seq, guint32, i) - s0) * spp3 ||
+        g_array_index(r3.ep, guint8, i) != e3) {
+      wrong3++;
+    }
+  }
+  /* the packets in flight at the change still carry the old layout: the
+   * first of the new epoch counts from 0 */
+  guint64 first_new = G_MAXUINT64;
+  guint32 first_seq = 0;
+  for (guint i = 0; i < r3.seq->len && first_new == G_MAXUINT64; i++) {
+    if (g_array_index(r3.ep, guint8, i) == (guint8)(ep0 + 1)) {
+      first_new = g_array_index(r3.ix, guint64, i);
+      first_seq = g_array_index(r3.seq, guint32, i);
+    }
+  }
+  CHECK(r3.stamped == r3.seq->len && e3 == (guint8)(ep0 + 1) && first_new < (guint64)spp3 * 400 && !wrong3 &&
+        s0 > last && seq_runs(&r3),
+        "3 RX now: a new epoch (%u after %u), the index from %" G_GUINT64_FORMAT " (seq %u), the seq on", e3, ep0,
+        first_new, first_seq);
+  rx_clear(&r3);
+  /* a restart of the share: written down with its stamps, a new epoch after */
+  stop(&p);
+  cli_drain(&p);
+  g_usleep(200 * 1000);
+  feed_stop(f);
+  skim_hd_share_free(sh);
+  char *path = g_build_filename(dir, "share-clients.tsv", NULL);
+  gchar *txt = NULL;
+  g_file_get_contents(path, &txt, NULL, NULL);
+  gchar **ln = txt ? g_strsplit(txt, "\n", -1) : NULL;
+  guint fields = 0;
+  for (guint i = 0; ln && ln[i]; i++) {
+    if (g_str_has_prefix(ln[i], "127.0.0.1\t")) {
+      gchar **fl = g_strsplit(ln[i], "\t", -1);
+      fields = g_strv_length(fl);
+      g_strfreev(fl);
+    }
+  }
+  g_strfreev(ln);
+  g_free(txt);
+  CHECK(fields == 18, "freed: written down with its stamps (%u fields)", fields);
+  char bind[32];
+  g_snprintf(bind, sizeof(bind), "127.0.0.1:%u", port);
+  SkimHdShareLimits lim = { .clients = 4, .mbps = 1000, .bind = bind, .orphan_s = 2, .state_dir = dir };
+  GError *e = NULL;
+  sh = skim_hd_share_new(BANDS, NB, &lim, &e);
+  if (!sh) {
+    printf("share: %s\n", e->message);
+    exit(1);
+  }
+  f = feed_start(sh, 3, 48000, TRUE, 0);
+  cli_drain(&a);
+  Rx r4;
+  rx_init(&r4, 3);
+  read1(1000, &a, &r4);
+  const guint8 e4 = r4.ep->len ? g_array_index(r4.ep, guint8, 0) : e3;
+  const guint64 i4 = r4.ix->len ? g_array_index(r4.ix, guint64, 0) : G_MAXUINT64;
+  CHECK(r4.seq->len > 100 && r4.stamped == r4.seq->len && e4 == (guint8)(e3 + 1) && i4 == 0,
+        "the next process: stamped on, a new epoch (%u), the index from %" G_GUINT64_FORMAT, e4, i4);
+  rx_clear(&r4);
+  stop(&a);
+  g_usleep(200 * 1000);
+  feed_stop(f);
+  skim_hd_share_free(sh);
+  g_unlink(path);
+  g_free(path);
+  rx_clear(&r);
+  rx_clear(&q);
+  cli_close(&a);
+  cli_close(&p);
+}
+
+static char *hist_json(SkimHdShareHist *h, gint64 t0, guint step, guint res, guint n) {
+  GString *o = g_string_new(NULL);
+  skim_hd_share_hist_json(h, o, t0, step, res, n);
+  return g_string_free(o, FALSE);
+}
+
+/* what the share did, a minute of its history (skim_hd_share_minute), and
+ * the history's rings (share_hist.h) */
+static void t_hist(const char *dir) {
+  printf("the history\n");
+  SkimHdShare *sh = share_up(dir, 4, 0);
+  const guint16 port = skim_hd_share_port(sh);
+  Feed *f = feed_start(sh, 1, 96000, FALSE, 0);    /* 40m IN1 at 96 kHz             */
+  g_usleep(300 * 1000);
+  SkimHdShareMinute m;
+  skim_hd_share_minute(sh, &m);                    /* the sums from here            */
+  const gint64 t0 = g_get_monotonic_time();
+  CHECK(m.clients == 0 && m.rx == 0 && m.mbps == 0 && isnan(m.zeros) && isnan(m.late),
+        "no client yet: 0 clients, 0 Mb/s, zeros and late not known");
+  Cli a = cli_open("127.0.0.1", port);
+  guint32 hz[8] = { 7045500, 7050000 };            /* RX1 the band's own, RX2 4.5 kHz up */
+  layout(&a, 2, 1, hz, -1, FALSE);
+  start(&a, TRUE, TRUE);
+  Rx r;
+  rx_init(&r, 2);
+  read1(2600, &a, &r);
+  skim_hd_share_minute(sh, &m);
+  const double span = (double)(g_get_monotonic_time() - t0) / G_USEC_PER_SEC;
+  const double want = (double)r.seq->len * (P1W_PKT_BYTES + 42) * 8 / 1e6 / span;
+  CHECK(m.clients == 1 && m.rx == 2, "a client streaming: 1 client, 2 receivers the most at once (%u, %u)", m.clients,
+        m.rx);
+  CHECK(fabs(m.mbps - want) <= 0.05 * want, "… the Mb/s it sent (%.2f; the packets read say %.2f)", m.mbps, want);
+  guint64 zn = 0, sn = 0;                          /* the zeros the client got        */
+  for (guint k = 0; k < 2; k++) {
+    for (guint j = 0; j + 1 < r.s[k]->len; j += 2) {
+      zn += g_array_index(r.s[k], gint32, j) == 0 && g_array_index(r.s[k], gint32, j + 1) == 0;
+      sn++;
+    }
+  }
+  const double zgot = sn ? 100.0 * (double)zn / (double)sn : 0;
+  CHECK(fabs(m.zeros - zgot) <= 0.5 && zgot * span / 100 < 0.4 && m.late == 0,
+        "… zeros %.2f %% — those the client got (%.2f %%: the buffer's first %.0f ms), none late", m.zeros, zgot,
+        zgot * span * 10);
+  CHECK(isfinite(m.cpu) && m.cpu > 0 && m.cpu < 100 && m.ddc > 0 && m.ddc <= m.cpu,
+        "… its thread %.2f %% of a core, the DDC (RX2) %.3f %% of it", m.cpu, m.ddc);
+  /* stopped within the minute: every packet it got still counted in it */
+  Rx r2;
+  rx_init(&r2, 2);
+  const gint64 t2 = g_get_monotonic_time();
+  read1(700, &a, &r2);
+  stop(&a);
+  g_usleep(300 * 1000);
+  skim_hd_share_minute(sh, &m);
+  const double span2 = (double)(g_get_monotonic_time() - t2) / G_USEC_PER_SEC;
+  const double wmb2 = (double)r2.seq->len * (P1W_PKT_BYTES + 42) * 8 / 1e6 / span2;
+  CHECK(m.clients == 1 && fabs(m.mbps - wmb2) <= 0.1 * wmb2,
+        "the client stopped in the minute: counted in it, to its last packet (%.2f Mb/s; the packets read say %.2f)",
+        m.mbps, wmb2);
+  skim_hd_share_minute(sh, &m);
+  CHECK(m.clients == 0 && m.mbps == 0 && isnan(m.zeros) && isnan(m.late), "… and the next minute: none");
+  rx_clear(&r2);
+  rx_clear(&r);
+  cli_close(&a);
+  feed_stop(f);
+  skim_hd_share_free(sh);
+
+  char *hp = g_build_filename(dir, "share-hist.bin", NULL);
+  SkimHdShareHist *h = skim_hd_share_hist_new(hp);
+  const gint64 m0 = 29600040;                      /* a unix minute, divisible by 15 and 60 */
+  const float v1[SKIM_SHH_N] = { 1, 2, 10, 0.5f, 0, 3, 1 }, v2[SKIM_SHH_N] = { 2, 9, 30, 1.5f, 0.2f, 5, 2 },
+              v3[SKIM_SHH_N] = { 0, 0, 0, NAN, NAN, 1, 0 }, v4[SKIM_SHH_N] = { NAN, NAN, NAN, NAN, NAN, NAN, NAN };
+  skim_hd_share_hist_put(h, m0, v1);
+  skim_hd_share_hist_put(h, m0 + 1, v2);
+  skim_hd_share_hist_put(h, m0 + 2, v3);
+  skim_hd_share_hist_put(h, m0 + 3, v4);
+  char *j = hist_json(h, m0 * 60, 2, 1, 3);
+  const char *want2 = ",\"share\":{\"clients\":[2,0,null],\"rx\":[9,0,null],\"mbps\":[20,0,null],"
+                      "\"zeros\":[1,null,null],\"late\":[0.2,null,null],\"cpu\":[4,1,null],\"ddc\":[1.5,0,null]}";
+  CHECK(strcmp(j, want2) == 0, "two-minute buckets: clients, receivers and late the most, the rest the mean; a minute "
+        "not known (NAN) nothing");
+  if (strcmp(j, want2) != 0) { printf("    got  %s\n    want %s\n", j, want2); }
+  g_free(j);
+  j = hist_json(h, m0 * 60, 15, 15, 1);
+  const char *want15 = ",\"share\":{\"clients\":[2],\"rx\":[9],\"mbps\":[13.33],\"zeros\":[1],\"late\":[0.2],"
+                       "\"cpu\":[3],\"ddc\":[1]}";
+  CHECK(strcmp(j, want15) == 0, "the quarter-hour ring: the four minutes in one bucket");
+  if (strcmp(j, want15) != 0) { printf("    got  %s\n    want %s\n", j, want15); }
+  g_free(j);
+  j = hist_json(h, (m0 + 100) * 60, 1, 1, 5);
+  CHECK(j[0] == '\0', "a window without any record: nothing at all");
+  g_free(j);
+  char *before = hist_json(h, m0 * 60, 2, 1, 3);
+  GError *e = NULL;
+  CHECK(skim_hd_share_hist_save(h, &e), "saved");
+  g_clear_error(&e);
+  skim_hd_share_hist_free(h);
+  h = skim_hd_share_hist_new(hp);
+  char *after = hist_json(h, m0 * 60, 2, 1, 3);
+  CHECK(strcmp(before, after) == 0, "loaded again: the same answer");
+  g_free(before);
+  g_free(after);
+  skim_hd_share_hist_free(h);
+  g_file_set_contents(hp, "SHSH", 4, NULL);        /* another layout                 */
+  h = skim_hd_share_hist_new(hp);
+  j = hist_json(h, m0 * 60, 2, 1, 3);
+  CHECK(j[0] == '\0', "a file of another layout: started again");
+  g_free(j);
+  skim_hd_share_hist_free(h);
+  g_unlink(hp);
+  g_free(hp);
+}
+
 static void t_time(const char *dir) {
   printf("the pace, a hiccup, a stall, frames lost\n");
   SkimHdShare *sh = share_up(dir, 4, 0);
@@ -1316,9 +1576,11 @@ int main(int argc, char **argv) {
   t_wire(dir);
   t_pass(dir);
   t_ddc(dir);
+  t_stamp(dir);
   t_time(dir);
   t_life(dir);
   t_resume(dir);
+  t_hist(dir);
   t_lan();
   g_free(dir);
   printf(fails ? "FAIL (%d)\n" : "PASS\n", fails);

@@ -8,6 +8,10 @@
 #   - IonoSpotter B naming the share as its radio streams from it, and A's
 #     share is not reconfigured by it; host=auto says the share once and
 #     never starts on it
+#   - B phases over the share: A receives 40m on both inputs and shares IN1
+#     and IN2; B's in=12 band, then its ip=ab band (IP B's receiver taken
+#     from the share's one address), asks for the agent's stamps and pairs
+#     them — the sim's common noise coherent
 #   - a raw program that sent its layout and start once (HermesIntf) gets
 #     its packets on over A's restart from the page — the seq never back
 #
@@ -56,6 +60,7 @@ host=127.0.0.6
 rate=48000
 [bands]
 20m=14045500
+40m=7045500 in=12
 [feed]
 port=0
 [status]
@@ -92,14 +97,14 @@ check "A streams from the board and answers as a Red Pitaya on UDP $SP" $?
 sj() { curl -s -b "$T/jar" "$U/status.json"; }
 for _ in $(seq 50); do [[ $(curl -s -c "$T/jar" -b "$T/jar" -H "Origin: $U" -d 'action=login&password=gate-secret' -o /dev/null -w '%{http_code}' "$U/api/manager") == 200 ]] && break; sleep 0.2; done
 s=$(sj)
-is "status.json share: the port, 20m, no client" '(d["share"]["port"], [b["band"] for b in d["share"]["bands"]], d["share"]["clients"])' "$s" "($SP, ['20m'], [])"
+is "status.json share: the port, 20m on IN1, 40m on IN1 and IN2, no client" '(d["share"]["port"], [(b["band"], b["in"]) for b in d["share"]["bands"]], d["share"]["clients"])' "$s" "($SP, [('20m', [1]), ('40m', [1, 2])], [])"
 
 # ---- the probe through the share: A's recording, byte for byte ----------------
 "$PR" 127.0.0.1:$SP 48000 14045500 3 "$T/probe.cf32" > "$T/probe.log" 2>&1 &
 PRPID=$!
 sleep 1.5
 s=$(sj)
-is "while the probe streams: one client, 1 RX × 48 kHz, an IonoSpotter, pass-through" '[(c["nrx"], c["rate"], c["ionospotter"], [r["how"] for r in c["rx"]]) for c in d["share"]["clients"]]' "$s" "[(1, 48000, True, ['pass'])]"
+is "while the probe streams: one client, 1 RX × 48 kHz, an IonoSpotter, pass-through, no stamps (it phases nothing)" '[(c["nrx"], c["rate"], c["ionospotter"], [r["how"] for r in c["rx"]], c["stamped"]) for c in d["share"]["clients"]]' "$s" "[(1, 48000, True, ['pass'], False)]"
 wait $PRPID
 check "the probe: discovery (a share), 3 s streamed, stopped" $?
 grep -q "shared IQ: IonoSpotter" "$T/probe.log" && grep -q "after stop: idle" "$T/probe.log"
@@ -179,6 +184,46 @@ s=$(sj)
 check "… and never started on it" $?
 kill "$BPID"; wait "$BPID" 2>/dev/null; BPID=
 
+# ---- B phases over the share ----------------------------------------------------
+phb() {  # an expression of B's 40m phase (b)
+  curl -s "http://127.0.0.1:$HTTPB/status.json" |
+    python3 -c "import json,sys; d=json.load(sys.stdin); b=[x for x in d['bands'] if x['band']=='40m'][0]['phase']; print($1)"
+}
+coherent() {  # B's 40m: phased, B there, the combiner updating, the common noise coherent
+  local v
+  for _ in $(seq 40); do
+    v=$(phb 'b is not None and not b["b_missing"] and b["updates"] >= 2 and (b["coherence"] or 0) > 0.9' 2>/dev/null)
+    [[ $v == True ]] && return 0
+    sleep 0.25
+  done
+  return 1
+}
+sed -e 's/^host=auto$/host=127.0.0.1/' -e 's/^20m=14045500$/40m=7045500 in=12/' "$T/b.ini" > "$T/b12.ini"
+runb --config "$T/b12.ini" > "$T/b12.log" 2>&1 &
+BPID=$!
+waitlog "$T/b12.log" "radio: streaming .{1,3} .*127\.0\.0\.1" 150
+check "B (40m in=12) streams from A's share" $?
+coherent
+check "… 40m phased over the share: IN1 and IN2 paired, the common noise coherent (|γ|² $(phb '"%.3f" % (b["coherence"] or 0)' 2>/dev/null))" $?
+s=$(sj)
+is "… A's share: B's two receivers IN1 and IN2 of 40m, pass-through, stamped" '[([(r["band"], r["in"], r["how"]) for r in c["rx"]], c["stamped"]) for c in d["share"]["clients"]]' "$s" "[([('40m', 1, 'pass'), ('40m', 2, 'pass')], True)]"
+! grep -qi "reconfigured\|stamps" "$T/b12.log"
+check "… no word of another client or of missing stamps in B's log" $?
+kill "$BPID"; wait "$BPID" 2>/dev/null; BPID=
+sed -e 's/^40m=7045500 in=12$/40m=7045500 ip=ab/' "$T/b12.ini" > "$T/bab.ini"
+runb --config "$T/bab.ini" > "$T/bab.log" 2>&1 &
+BPID=$!
+waitlog "$T/bab.log" "radio: streaming .{1,3} .*127\.0\.0\.1" 150
+grep -Eq "127\.0\.0\.1 is a shared IQ .{1,3} one address: 40m takes IP B's receivers from it beside IP A's" "$T/bab.log"
+check "B (40m ip=ab): IP B's receiver taken from the share's one address, beside IP A's" $?
+coherent
+check "… 40m phased: A and B paired over the share, coherent (|γ|² $(phb '"%.3f" % (b["coherence"] or 0)' 2>/dev/null))" $?
+s=$(sj)
+is "… A's share: one client, IN1 and IN2 of 40m, stamped" '[([(r["band"], r["in"]) for r in c["rx"]], c["stamped"]) for c in d["share"]["clients"]]' "$s" "[([('40m', 1), ('40m', 2)], True)]"
+! grep -q "IP B streaming" "$T/bab.log"
+check "… no IP B of its own looked for" $?
+kill "$BPID"; wait "$BPID" 2>/dev/null; BPID=
+
 # ---- a raw program over A's restart --------------------------------------------
 "$PT" --client 127.0.0.1:$SP 16 0 14045500 > "$T/cli.out" 2>&1 &
 CPID=$!
@@ -247,7 +292,7 @@ check "… the program got nothing after it ($(cat "$T/cli2.out"))" $?
 kill "$PID"; wait "$PID" 2>/dev/null; PID=
 if [[ $fails != 0 ]]; then
   echo "--- A's log (tail)"; tail -n 40 "$T/a.log"
-  echo "--- B's log (tail)"; tail -n 20 "$T/b.log" 2>/dev/null
+  for f in b b12 bab; do echo "--- $f's log (tail)"; tail -n 20 "$T/$f.log" 2>/dev/null; done
   echo "--- probe"; cat "$T/probe.log"
 fi
 echo

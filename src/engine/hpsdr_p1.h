@@ -133,7 +133,10 @@ void skim_hpsdr_client_set_rx_iq_ix_cb(SkimHpsdrClient *c, guint rx, SkimHpsdrIq
                                        gpointer user_data);
 /* The next start asks the agent for a PAIRED stream: while the same client
  * streams paired from the board's other IP too, a FIFO reset on either
- * resets both and begins one epoch on both (rp/agent, docs/REDPITAYA.md). */
+ * resets both and begins one epoch on both (rp/agent, docs/REDPITAYA.md).
+ * A share (an IonoSpotter's shared IQ) is asked for the same stamps
+ * (docs/SHARE.md "Phasing over a share"): one stream, so IN1 and IN2 of a
+ * band come in its packets together. */
 void skim_hpsdr_client_set_paired(SkimHpsdrClient *c, gboolean paired);
 /* TRUE once a packet carried the agent's epoch and index. */
 gboolean skim_hpsdr_client_stamped(SkimHpsdrClient *c);

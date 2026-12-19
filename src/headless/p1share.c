@@ -155,6 +155,9 @@ typedef struct {
   struct in_pktinfo  pi;                   /* the address and interface its start reached */
   P1wLayout lay;
   gboolean  marked, keepalive;             /* an IonoSpotter's SKSH start              */
+  gboolean  stamp;                         /* … asking for the stamps (its phasing)    */
+  guint8    epoch;                         /* the stamps' epoch: a start, a new layout  */
+  guint64   ix;                            /* the next packet's first sample in it      */
   Rx        rx[8];
   Group     grp[8];
   guint     ngrp;
@@ -176,7 +179,7 @@ typedef struct {
   gboolean  resumed, confirmed;
   gboolean  loop;                          /* on this machine: not counted in mbps     */
   guint64   pkts, samples, zeros;          /* receiver-samples sent, of them zeros    */
-  guint64   pkts_was, zeros_was, samples_was;
+  guint64   pkts_was, zeros_was, samples_was, skipped_was;
   double    mbps_now, zeros_now;
 } Client;
 
@@ -220,6 +223,14 @@ struct _SkimHdShare {
   double             ddc_load;             /* its share of a core, measured              */
   gint64             readmit_us;
   guint8             nonce[P1W_SKSH_NONCE_BYTES];
+  /* the minute's sums for the history (skim_hd_share_minute) */
+  struct {
+    gint64  t0_us;
+    guint   clients, rx;                   /* the most at once                          */
+    guint64 pkts, skipped, samples, zeros;
+    gint64  busy_us, span_us;              /* the thread's work over the spans measured */
+    double  ddc_ns;
+  } m;
 };
 
 /* ---- the LAN, this machine's addresses, the interfaces ------------------------------- */
@@ -685,7 +696,20 @@ static double mbps_total(const SkimHdShare *sh, const Client *but) {
   return t;
 }
 
+/* What c sent since the last take, into the minute's sums (the history). */
+static void minute_take(SkimHdShare *sh, Client *c) {
+  sh->m.pkts += c->pkts - c->pkts_was;
+  sh->m.samples += c->samples - c->samples_was;
+  sh->m.zeros += c->zeros - c->zeros_was;
+  sh->m.skipped += c->skipped - c->skipped_was;
+  c->pkts_was = c->pkts;
+  c->samples_was = c->samples;
+  c->zeros_was = c->zeros;
+  c->skipped_was = c->skipped;
+}
+
 static void client_remove(SkimHdShare *sh, Client *c, const char *why) {
+  minute_take(sh, c);                            /* its last second counts too    */
   char a[INET_ADDRSTRLEN];
   inet_ntop(AF_INET, &c->addr.sin_addr, a, sizeof(a));
   g_message("share: %s:%u %s", a, ntohs(c->addr.sin_port), why);
@@ -742,6 +766,8 @@ static void refuse(SkimHdShare *sh, const struct sockaddr_in *a, const char *why
 static void stream_reset(Client *c, gint64 now) {
   c->seq = 0;
   c->hdr = 0;
+  c->epoch++;                                    /* the stamps count afresh            */
+  c->ix = 0;
   c->due = 0;
   c->clock_us = now;
   c->adj = 0;
@@ -792,6 +818,7 @@ static void on_start(SkimHdShare *sh, const struct sockaddr_in *a, const struct 
   c->pi = *pi;
   c->marked = marked;
   c->keepalive = marked && (buf[P1W_START_SKSH_FLAGS] & P1W_START_F_KEEPALIVE);
+  c->stamp = marked && (buf[P1W_START_SKSH_FLAGS] & P1W_START_F_STAMP);
   c->start_real_us = g_get_real_time();
   c->heard_us = now;
   c->resumed = FALSE;
@@ -1166,10 +1193,15 @@ static void build_packet(SkimHdShare *sh, Client *c, guint8 *pkt, gint64 now) {
   pkt[3] = 0x06;
   const guint32 be = htonl(c->seq++);
   memcpy(pkt + 4, &be, 4);
-  for (guint f = 0; f < 2; f++) {
-    memcpy(pkt + 8 + f * P1W_FRAME_BYTES, P1W_EP6_HEADER + 8 * c->hdr, 8);
-    c->hdr = (c->hdr + 1) % P1W_EP6_HEADERS;
+  if (c->stamp) {                                /* an IonoSpotter that phases: the epoch and */
+    p1w_ep6_stamp(pkt + 8, pkt + 8 + P1W_FRAME_BYTES, c->epoch, c->ix, 0);   /* the sample's index */
+  } else {
+    for (guint f = 0; f < 2; f++) {
+      memcpy(pkt + 8 + f * P1W_FRAME_BYTES, P1W_EP6_HEADER + 8 * c->hdr, 8);
+      c->hdr = (c->hdr + 1) % P1W_EP6_HEADERS;
+    }
   }
+  c->ix += len;
   float pass[8][2][RX_FLOATS];                   /* a group's inputs: len ≤ 2 × 63 frames */
   float ddc[8][RX_FLOATS];                       /* a DDC receiver's samples              */
   for (guint g = 0; g < c->ngrp; g++) { group_frames(sh, c, g, len, pass[g], ddc, now); }
@@ -1221,6 +1253,7 @@ static void clock_adjust(SkimHdShare *sh, Client *c, double dt) {
 typedef struct {
   guint32 seq;
   guint   hdr;
+  guint64 ix;
   Group   grp[8];
   guint64 samples, zeros;
 } Snap;
@@ -1228,6 +1261,7 @@ typedef struct {
 static void snap_take(Snap *s, const Client *c) {
   s->seq = c->seq;
   s->hdr = c->hdr;
+  s->ix = c->ix;
   memcpy(s->grp, c->grp, sizeof(s->grp));
   s->samples = c->samples;
   s->zeros = c->zeros;
@@ -1236,6 +1270,7 @@ static void snap_take(Snap *s, const Client *c) {
 static void snap_back(Client *c, const Snap *s) {
   c->seq = s->seq;
   c->hdr = s->hdr;
+  c->ix = s->ix;
   memcpy(c->grp, s->grp, sizeof(s->grp));
   c->samples = s->samples;
   c->zeros = s->zeros;
@@ -1247,6 +1282,7 @@ static void skip_packets(Client *c, guint64 k) {
   const guint len = 2 * p1w_per_frame(c->lay.nrx);
   c->seq += (guint32)k;
   c->hdr = (guint)((c->hdr + 2 * k) % P1W_EP6_HEADERS);
+  c->ix += k * len;                              /* the stamps' index: time, as the seq     */
   for (guint g = 0; g < c->ngrp; g++) {
     if (c->grp[g].anchored) { c->grp[g].cur += (gint64)(k * len); }
   }
@@ -1305,12 +1341,12 @@ static void save_clients(SkimHdShare *sh) {
     inet_ntop(AF_INET, &c->pi.ipi_addr, l, sizeof(l));
     inet_ntop(AF_INET, &c->pi.ipi_spec_dst, d, sizeof(d));
     g_string_append_printf(s, "%s\t%u\t%s\t%s\t%d\t%u\t%u\t%u,%u,%u,%u,%u,%u,%u,%u\t%d\t%u\t%u\t%d\t%d\t%u\t%u\t%"
-                           G_GINT64_FORMAT "\n", a, ntohs(c->addr.sin_port), l, d, c->pi.ipi_ifindex,
+                           G_GINT64_FORMAT "\t%d\t%u\n", a, ntohs(c->addr.sin_port), l, d, c->pi.ipi_ifindex,
                            c->lay.nrx, c->lay.rate_code, c->lay.hz[0], c->lay.hz[1], c->lay.hz[2],
                            c->lay.hz[3], c->lay.hz[4], c->lay.hz[5], c->lay.hz[6], c->lay.hz[7],
                            c->lay.adc_seen, c->lay.adc[0], c->lay.adc[1], c->marked,
                            c->keepalive ? 1 : c->periodic ? 2 : 0, c->seq,
-                           c->hdr, c->start_real_us);
+                           c->hdr, c->start_real_us, c->stamp, c->epoch);
   }
   GError *e = NULL;
   if (!g_file_set_contents(sh->path, s->str, (gssize)s->len, &e)) {
@@ -1336,7 +1372,7 @@ static void load_clients(SkimHdShare *sh, gint64 now) {
     const guint nf = g_strv_length(f);
     if (nf == 2 && strcmp(f[0], "v1") == 0) {
       saved = g_ascii_strtoll(f[1], NULL, 10);
-    } else if (nf == 16 && saved && real - saved >= 0 && real - saved < (gint64)RESUME_MAX_S * G_USEC_PER_SEC &&
+    } else if ((nf == 16 || nf == 18) && saved && real - saved >= 0 && real - saved < (gint64)RESUME_MAX_S * G_USEC_PER_SEC &&
                sh->clients->len < sh->lim.clients) {
       Client *c = g_new0(Client, 1);
       c->addr.sin_family = AF_INET;
@@ -1366,6 +1402,10 @@ static void load_clients(SkimHdShare *sh, gint64 now) {
       c->seq = (guint32)(g_ascii_strtoull(f[13], NULL, 10) + skip);
       c->hdr = (guint)((g_ascii_strtoull(f[14], NULL, 10) + 2 * skip) % P1W_EP6_HEADERS);
       c->start_real_us = g_ascii_strtoll(f[15], NULL, 10);
+      if (nf == 18) {                            /* its stamps: a new epoch from here (the  */
+        c->stamp = g_ascii_strtoll(f[16], NULL, 10) != 0;   /* process before's samples end) */
+        c->epoch = (guint8)(g_ascii_strtoull(f[17], NULL, 10) + 1);
+      }
       c->loop = (ntohl(c->addr.sin_addr.s_addr) >> 24) == 127 || own_addr(sh, c->addr.sin_addr.s_addr, now);
       c->resumed = TRUE;
       c->clock_us = now;
@@ -1410,15 +1450,17 @@ static void housekeeping(SkimHdShare *sh, gint64 now) {
   }
   if (now - sh->last_rate_us >= G_USEC_PER_SEC) {     /* the clients' Mb/s and zeros  */
     const double dt = (double)(now - sh->last_rate_us) / G_USEC_PER_SEC;
+    guint rx = 0;
     for (guint i = 0; i < sh->clients->len && sh->last_rate_us; i++) {
       Client *c = g_ptr_array_index(sh->clients, i);
       c->mbps_now = (double)(c->pkts - c->pkts_was) * (P1W_PKT_BYTES + 42) * 8 / 1e6 / dt;
       const guint64 ds = c->samples - c->samples_was;
       c->zeros_now = ds ? (double)(c->zeros - c->zeros_was) / (double)ds : 0;
-      c->pkts_was = c->pkts;
-      c->samples_was = c->samples;
-      c->zeros_was = c->zeros;
+      minute_take(sh, c);                          /* … and the minute's (the history) */
+      rx += c->lay.nrx;
     }
+    sh->m.clients = MAX(sh->m.clients, sh->clients->len);
+    sh->m.rx = MAX(sh->m.rx, rx);
     sh->last_rate_us = now;
   }
   if (now - sh->readmit_us >= READMIT_US) {      /* receivers refused the DDC: again */
@@ -1490,6 +1532,9 @@ static gpointer share_thread(gpointer data) {
       const double span = (double)(t1 - sh->load_t0_us);
       sh->load = (double)sh->busy_us / span;
       sh->ddc_load = sh->ddc_acc_ns * 1e-3 / span;
+      sh->m.busy_us += sh->busy_us;                /* the minute's (the history)   */
+      sh->m.span_us += t1 - sh->load_t0_us;
+      sh->m.ddc_ns += sh->ddc_acc_ns;
       if (sh->ddc_acc_units > 1e6) {             /* enough work to say what a unit costs */
         sh->ddc_ns += (sh->ddc_acc_ns / sh->ddc_acc_units - sh->ddc_ns) * 0.3;
       }
@@ -1587,6 +1632,7 @@ SkimHdShare *skim_hd_share_new(const SkimHdShareBand *bands, guint nb, const Ski
   skim_hpsdr_own_nonce(sh->nonce);
   g_mutex_init(&sh->lock);
   sh->clients = g_ptr_array_new_with_free_func(client_free);
+  sh->m.t0_us = g_get_monotonic_time();          /* the history's first minute     */
   load_clients(sh, g_get_monotonic_time());
   g_atomic_int_set(&sh->run, 1);
   sh->thread = g_thread_new("skim-p1share", share_thread, sh);
@@ -1671,6 +1717,36 @@ void skim_hd_share_disable(SkimHdShare *sh, const char *why) {
   g_mutex_unlock(&sh->lock);
 }
 
+void skim_hd_share_minute(SkimHdShare *sh, SkimHdShareMinute *m) {
+  *m = (SkimHdShareMinute){ 0, 0, 0, NAN, NAN, NAN, NAN };
+  if (!sh) { return; }
+  g_mutex_lock(&sh->lock);
+  const gint64 now = g_get_monotonic_time();
+  guint rx = 0;
+  for (guint i = 0; i < sh->clients->len; i++) {
+    Client *c = g_ptr_array_index(sh->clients, i);
+    minute_take(sh, c);
+    rx += c->lay.nrx;
+  }
+  const double span_s = sh->m.t0_us ? (double)(now - sh->m.t0_us) / G_USEC_PER_SEC : 0;
+  m->clients = MAX(sh->m.clients, sh->clients->len);
+  m->rx = MAX(sh->m.rx, rx);
+  m->mbps = span_s > 0 ? (double)sh->m.pkts * (P1W_PKT_BYTES + 42) * 8 / 1e6 / span_s : 0;
+  if (sh->m.samples) { m->zeros = 100.0 * (double)sh->m.zeros / (double)sh->m.samples; }
+  if (sh->m.pkts + sh->m.skipped) {
+    m->late = 100.0 * (double)sh->m.skipped / (double)(sh->m.pkts + sh->m.skipped);
+  }
+  if (sh->m.span_us) {
+    m->cpu = 100.0 * (double)sh->m.busy_us / (double)sh->m.span_us;
+    m->ddc = 100.0 * sh->m.ddc_ns * 1e-3 / (double)sh->m.span_us;
+  }
+  memset(&sh->m, 0, sizeof sh->m);               /* the next minute's, from what runs now */
+  sh->m.t0_us = now;
+  sh->m.clients = sh->clients->len;
+  sh->m.rx = rx;
+  g_mutex_unlock(&sh->lock);
+}
+
 void skim_hd_share_json(SkimHdShare *sh, GString *o, gboolean with_addr) {
   if (!sh) {
     g_string_append(o, "null");
@@ -1735,14 +1811,14 @@ void skim_hd_share_json(SkimHdShare *sh, GString *o, gboolean with_addr) {
     const char *alive = c->keepalive ? "keepalive" : c->periodic ? "ep2" : "none";
     g_string_append_printf(o, "\"since\":%" G_GINT64_FORMAT ",\"rate\":%u,\"nrx\":%u,\"mbps\":%s,\"zeros\":%s,"
                            "\"heard_s\":%s,\"alive\":\"%s\",\"resumed\":%s,\"ionospotter\":%s,\"local\":%s,"
-                           "\"skipped\":%" G_GUINT64_FORMAT ",\"rx\":[",
+                           "\"stamped\":%s,\"skipped\":%" G_GUINT64_FORMAT ",\"rx\":[",
                            c->start_real_us / G_USEC_PER_SEC, client_rate(c), c->lay.nrx,
                            g_ascii_formatd(n[0], sizeof n[0], "%.2f", c->mbps_now),
                            g_ascii_formatd(n[1], sizeof n[1], "%.4f", c->zeros_now),
                            c->heard_us ? g_ascii_formatd(n[2], sizeof n[2], "%.0f",
                                                          (double)(now - c->heard_us) / G_USEC_PER_SEC) : "null",
                            alive, c->resumed && !c->confirmed ? "true" : "false", c->marked ? "true" : "false",
-                           c->loop ? "true" : "false", c->skipped);
+                           c->loop ? "true" : "false", c->stamp ? "true" : "false", c->skipped);
     for (guint r = 0; r < c->lay.nrx; r++) {
       const int b = c->rx[r].band;
       g_string_append_printf(o, "%s{\"hz\":%u,\"band\":", r ? "," : "", c->lay.hz[r]);

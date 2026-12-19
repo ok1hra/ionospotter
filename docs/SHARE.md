@@ -235,6 +235,45 @@ it: a planner held elsewhere would stall the packets).
   the bins instead of cutting them: aliases, and a design for each ratio.
   Blackman-Harris 7-term: 551 and 441 taps for the same edges.
 
+## Phasing over a share
+
+F3 (2026-12-19, Dan: "pokračuj F3"). Another IonoSpotter phases a band over
+a share as over the board: its pairer (`source_hpsdr_p1.c`) lines up IN1
+and IN2 by the agent's stamps — without them `b_live` stays FALSE and the
+band goes on from IN1 alone.
+
+- **Asked for, not imposed.** An IonoSpotter with a phased band sets
+  `P1W_START_F_STAMP` (0x02) in its SKSH start (`send_start_share`, from
+  `skim_hpsdr_client_set_paired`); the share then writes the agent's marked
+  stream's C&C headers into every packet of that client (`p1w_ep6_stamp`,
+  REDPITAYA.md "Paired streams"): frame 1 `7F 7F 7F 78 epoch idx[47:40]
+  idx[39:32] flags`, frame 2 `7F 7F 7F 80 idx[31:0]`, flags 0. Any other
+  program keeps Pavel's C&C cycle.
+- **The index is the client's time**: the packet's first sample since its
+  epoch — a packet's samples on (2 × 504/(6N+2)), and as many packets' as a
+  stall skipped (the seq skips them too), so the client fills a hole by the
+  index as on the board. 64 bits on the share's side (32 would wrap after
+  3 h at 384 kHz); the wire's 48 after 23 years.
+- **The epoch** (a byte a client) goes up at every start and every new
+  layout (the receivers' count or rate changed: the index from 0). A
+  restart of the share writes the stamps' flag and the epoch into
+  share-clients.tsv (fields 17 and 18; a file of 16 fields is read as
+  before) and the next process goes on at epoch + 1, index 0: the client
+  counts afresh, the pairer anchors anew.
+- **One address.** A share is one stream: the IN1 and IN2 of a band come
+  in the same packets, sample for sample (one cursor a client and band) —
+  the alignment is the share's own, the stamps tell the client so. An
+  `in=12` band takes two receivers of IP A as on the board. An `ip=ab` band
+  (and an `ip=b` one) wants IP B, which a share does not have: when the
+  host the source starts on is a share (its discovery's SKSH), `layout()`
+  puts IP B's receivers on IP A beside its own — a band's whole, while IP A
+  has room (8) and both IPs run at one rate; what does not fit stays on IP
+  B, which gets no IQ (the log says which, IP B's state why). On a board
+  (another host found later) the layout is the config's again.
+- status.json's share client `stamped`; the programs table "· phasing". A
+  phased band over a share that does not stamp (one before F3) runs on IN1
+  alone and says "(the share sends no stamps)".
+
 ## Setting a program up
 
 - The PC's **wired** address and UDP 1024 open in its firewall; the home
@@ -249,7 +288,7 @@ it: a planner held elsewhere would stall the packets).
   else the DDC's).
 - **Another IonoSpotter**: `[radio] host=<this PC>` (named — `auto` never
   takes a share). It sends the ADC word, so it gets the input its band asks
-  for; phasing over a share is F3 (no marked starts, no epoch stamps).
+  for, and phases a band shared on both inputs as on the board (below).
 
 ## Configuration
 
@@ -278,6 +317,27 @@ that cannot choose (shown while a band has both ticked), the limits
 manager's with the programs' addresses; outside: null); Status → Details
 "shared IQ".
 
+## The history
+
+Statistics → **Shared IQ** (`src/headless/share_hist.c`, F3): what the
+share did each minute — `skim_hd_share_minute()`, sums its thread keeps
+(a client that left within the minute counted to its last packet), taken by
+the main loop at the minute's turn — in the station's three rings (a
+minute × 7 days, a quarter hour × 90 days, an hour × 2 years),
+`<state>/ionospotter/share-hist.bin` (~2 MB, written every 10 minutes and at
+the end; the Disk card counts it among the histories). stats.json `share`,
+the LAN and the manager only (the programs are the LAN's own): `clients`
+and `rx` (the most at once), `mbps` (sent, every client, UDP with its
+headers), `zeros` (% of the samples sent with no IQ — a band paused, the
+board offline, a receiver off the bands, a torn copy, and every stream's
+first quarter second while its buffer fills; minutes without a client left
+out), `late` (% of the packets due that the thread skipped, the worst
+minute), `cpu` and `ddc` (% of one core: the thread, the DDC's part of it).
+The card: programs and receivers; the thread's CPU stacked (the DDC, the
+rest) with the Mb/s on the right; zeros and late while the range has any.
+Written while the share serves; with `[share]` off the card is hidden (the
+file stays).
+
 ## Gates
 
 - `p1-ddc` (`src/p1ddc_test.c`): every pair of rates (16) — the frames'
@@ -304,23 +364,31 @@ manager's with the programs' addresses; outside: null); Status → Details
   full (refused, busy to that address, room to the other); a restart (the
   file, the same port, the seq on by the time away, a keep-alive program
   kept while it speaks and gone 5 s after when silent, 6 min old or outside
-  the LAN not resumed); the LAN table. `--client ADDR:PORT S RC HZ` = a raw
-  program for the shell gate.
+  the LAN not resumed); the stamps (asked for: every packet, the index =
+  seq × the packet's samples, one epoch, IN1 and IN2 sample for sample; not
+  asked for: Pavel's cycle; a new layout: a new epoch from 0; a restart:
+  written down, epoch + 1, index 0); the history (a minute with a client:
+  programs, receivers, the Mb/s against the packets read, the zeros the
+  client got, the DDC's part of the CPU; a client stopped within the minute
+  counted to its last packet; the rings: buckets, the quarter hour, saved
+  and loaded, another layout started again); the LAN table. `--client
+  ADDR:PORT S RC HZ…` = a raw program for the shell gate.
 - `p1-share-e2e` (`tests/p1-share.sh`): the agent's simulated board, A with
   [record] and [share]: the probe through the share = A's recording byte
   for byte; B naming the share streams (nobody reconfigured), `host=auto`
-  says it once and never starts; a raw program streams on over A's restart
-  from the page (180 ms without packets, the seq never back).
+  says it once and never starts; B phases over the share — A receives 40m
+  on both inputs, B's `in=12` band, then its `ip=ab` band (IP B's receiver
+  from the share's one address): paired, stamped, the sim's common noise
+  coherent (|γ|² 0.99); a raw program streams on over A's restart from the
+  page (180 ms without packets, the seq never back).
 - `config` ([share] parsed and refused with reasons, not in a worker's
   fragment), `hpsdr-client` and `headless-mock` (F0: SKSH, the nonce,
   host=auto).
 
 ## Still to do
 
-- **F3** — phasing over a share for an IonoSpotter (marked starts, epoch
-  stamps: without them `b_live` stays FALSE); the share's history in
-  Statistics.
 - A live check on hra3: SkimSrv on the PC's wired address, all 8 × 96 kHz
   (pass-throughs and the DDC) — spots on the right frequencies against the
   RBN, the WPM ratio 1.0, IonoSpotter's losses 0, the CPU before and after
-  (status.json `share.ddc_load`), the delay.
+  (status.json `share.ddc_load`, Statistics → Shared IQ), the delay; a
+  second IonoSpotter phasing a band over the share (hra2 on hra3's 40 m).

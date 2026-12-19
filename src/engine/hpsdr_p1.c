@@ -258,11 +258,13 @@ static void send_start_marked(int fd, const struct sockaddr_in *dst, gboolean pa
 }
 
 /* The start to a share (p1_wire.h): its protocol and that our control words
- * go on every second — never paired, never the agent's marker. */
-static void send_start_share(int fd, const struct sockaddr_in *dst) {
+ * go on every second; with phased receivers, the stamps — the epoch and the
+ * sample's index in every packet, as the agent's marked stream, so that the
+ * pairer lines IN1 and IN2 up (never the agent's marker). */
+static void send_start_share(int fd, const struct sockaddr_in *dst, gboolean stamp) {
   guint8 pkt[64] = { 0xEF, 0xFE, 0x04, 0x01, 'S', 'K', 'S', 'H' };
   pkt[P1W_START_SKSH_PROTO] = P1W_SKSH_PROTO_NOW;
-  pkt[P1W_START_SKSH_FLAGS] = P1W_START_F_KEEPALIVE;
+  pkt[P1W_START_SKSH_FLAGS] = P1W_START_F_KEEPALIVE | (stamp ? P1W_START_F_STAMP : 0);
   sendto(fd, pkt, sizeof(pkt), 0, (const struct sockaddr *)dst, sizeof(*dst));
 }
 
@@ -920,7 +922,7 @@ gboolean skim_hpsdr_client_start_multi(SkimHpsdrClient *c, guint rate,
   if (c->agent) {
     send_start_marked(c->fd, &c->dst, c->paired);
   } else if (c->share) {
-    send_start_share(c->fd, &c->dst);
+    send_start_share(c->fd, &c->dst, c->paired);
   } else {
     send_cmd(c->fd, &c->dst, 0x04, 0x01);
   }

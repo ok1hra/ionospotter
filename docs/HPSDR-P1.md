@@ -156,7 +156,11 @@ gives other programs the IQ of the bands it receives — the same wire, byte
 for byte on a band's own centre and rate (`docs/SHARE.md`). Our client tells
 such a share by `SKSH` in its discovery reply (the instance's nonce: never
 its own), never takes one with `host=auto`, and sends it the ADC word so
-that it gets the input its band asks for. For a program connecting to a
+that it gets the input its band asks for. With a phased band it sets the
+SKSH start's stamp flag and the share stamps its packets as the agent's
+marked stream (epoch, sample index — `docs/SHARE.md` "Phasing over a
+share"); a share is one address, so IP B's receivers are taken from it
+beside IP A's. For a program connecting to a
 share: the PC's wired address (a program that takes "the first free board"
 may find the board's own IP B free and take that), UDP 1024 open in the
 PC's firewall, the program's frequency calibration 1.0.
