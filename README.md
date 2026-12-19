@@ -1049,10 +1049,10 @@ mode: on 2026-12-17 such a station took about 5.4 GB in the process and
 1 GB more in its decoders, the page cache on top; under the 3 G / 4 G
 this example had until then it swapped 177 MB/s and dropped 48 000
 blocks in the ten minutes after sunrise. `systemctl status ionospotter` shows the
-swap it holds; `status.json`'s `memory` (the LAN and the manager, read once
-a minute) says how much of the process malloc has handed out (`in_use`) and
-how much it only keeps after a peak (`free`), how much is resident, in swap
-and in huge pages; `sudo systemctl set-property ionospotter MemoryHigh=10G
+swap it holds; Statistics → Memory (the LAN and the manager, read once a
+minute, kept two years; now in `status.json`'s `memory`) how much of the
+process malloc has handed out and how much it only keeps after a peak, how
+much is in swap and in huge pages, beside the service's limit; `sudo systemctl set-property ionospotter MemoryHigh=10G
 MemoryMax=12G` raises the limits of a running service, without a restart.
 `MemoryDenyWriteExecute=yes` is left out: the
 FT8/JTTY decoders (Fortran) and ONNX Runtime are not tested under it.

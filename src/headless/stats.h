@@ -19,7 +19,10 @@
  * Globally: CPU (this process, the CW and RTTY pipelines' share, and the
  * helper programs it runs: ionospotter-ft8d, ionospotter-js8d, ionospotter-wsprd), the
  * CPU temperature (peak), lost
- * IQ, feed clients, whether the radio streamed and which one.
+ * IQ, feed clients, whether the radio streamed and which one; the memory
+ * (v15, Dan 2026-12-19): this process's resident and swapped, what malloc
+ * hands out and what it only keeps, its huge pages, the helper programs',
+ * the cgroup's and its limit.
  *
  * The three rings live in a fixed-size file (~43 MB, held in memory too)
  * under ~/.local/state/ionospotter/stats.bin; every few minutes and at
@@ -31,8 +34,8 @@
  * temperature), 4 (no thermal pauses), 5 (no FT8, no helpers' CPU), 6
  * (no JS8), 7 (8 bands, no Red Pitaya series), 8 (no overflows, peaks,
  * clips), 9 (no losses), 10 (no CW v4 guard's pauses), 11 (no totals
- * behind the losses), 12 (no WSPR, no JTTY) and 13 (no OHF) with those
- * empty.
+ * behind the losses), 12 (no WSPR, no JTTY), 13 (no OHF) and 14 (no
+ * memory) with those empty.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -108,6 +111,16 @@ typedef enum {
   SKIM_SG_FT8_CYCLES,      /* FT8/FT4 cycles handed to the decoders           */
   SKIM_SG_JS8_PERIODS,     /* JS8 periods handed to the decoders              */
   SKIM_SG_RP_PKTS,         /* packets the Red Pitaya's instances sent         */
+  /* v15: the memory, MiB (memuse.h; Dan, 2026-12-19: "karta Paměť") — the
+   * LAN and the manager only, null from outside */
+  SKIM_SG_MEM_ANON,        /* this process resident, anonymous (RssAnon)      */
+  SKIM_SG_MEM_SWAP,        /* … in swap (VmSwap)                              */
+  SKIM_SG_MEM_USED,        /* malloc's in use (handed out, held by the program) */
+  SKIM_SG_MEM_FREE,        /* malloc's free (kept in its arenas for nobody)   */
+  SKIM_SG_MEM_HUGE,        /* of RssAnon, in transparent huge pages           */
+  SKIM_SG_MEM_HELPERS,     /* the helper programs: RssAnon + VmSwap, summed   */
+  SKIM_SG_MEM_CGROUP,      /* its cgroup (memory.current: the page cache too) */
+  SKIM_SG_MEM_LIMIT,       /* the cgroup's memory.high, else memory.max (NaN: none) */
   SKIM_SG_N,
 } SkimStatsGlobalMetric;
 

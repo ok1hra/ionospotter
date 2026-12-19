@@ -87,6 +87,7 @@ static const struct { const char *name; SkimSwitchKind kind; } KNOWN[] = {
   { "SKIM_PPM_RBN_HOST", S },             /* a stand-in RBN telnet for the ppm measurement */
   { "SKIM_NDT7_LOCATE", S },              /* a stand-in for M-Lab's ndt7 locate API (the speedtest gate) */
   { "SKIM_CPU_SYSFS", S },                /* cpu_ctl.c: a stand-in /sys/devices/system/cpu */
+  { "SKIM_MEMUSE_CGROUP", S },            /* memuse.c: a stand-in cgroup v2 directory (the memuse gate) */
   { "SKIM_VOACAP_DELAY_S", S },          /* voacap.c: the first prediction after N s (60) */
   { "SKIM_VOACAPL", S },                  /* voacap.c: a voacapl of its own (not from PATH) */
   { "SKIM_VOACAP_SSN_URL", S },           /* voacap.c: a stand-in for NOAA's SSN file */

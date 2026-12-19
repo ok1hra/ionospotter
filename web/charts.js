@@ -468,9 +468,13 @@ const Charts = (() => {
   // null draws no area); total: the line on top. right: { name, values, color, fmtV }
   // — a second quantity as a line on its own scale, the right axis in its colour.
   // opts.yMax: the scale's top fixed (a disk's size), not the data's highest.
+  // opts.mark: { value, label } — a level to compare with (a memory limit),
+  // dashed, inside the scale. opts.tipRows: [{ name, values, fmtV }] — more
+  // rows in the tip, drawn nowhere (a part of a part: the huge pages).
   function area(box, x, layers, total, fmtV, totalName, right, opts = {}) {
     const { svg, W, H } = frame(box, 180);
-    const yMax = opts.yMax > 0 ? opts.yMax : niceMax(Math.max(0, ...total.filter((v) => v != null)));
+    const markV = opts.mark && opts.mark.value > 0 ? opts.mark.value : null;
+    const yMax = opts.yMax > 0 ? opts.yMax : niceMax(Math.max(0, markV || 0, ...total.filter((v) => v != null)));
     const a = axes(svg, W, H, x, yMax, ML, MR, !right);
     night(svg, a.l, a.t, a.pw, a.ph, x);
     const n = x.t.length, px = (i) => a.l + ((i + 0.5) * a.pw) / n,
@@ -509,6 +513,13 @@ const Charts = (() => {
     const ink = css('--fg');
     el('path', { d, fill: 'none', stroke: ink, 'stroke-width': 1.5, 'stroke-linejoin': 'round',
                  'stroke-opacity': 0.75 }, svg);
+    if (markV != null) {                           // a level to compare with: dashed
+      const my = Math.round(py(markV)) + 0.5;
+      el('line', { x1: a.l, x2: a.l + a.pw, y1: my, y2: my, stroke: css('--bad'), 'stroke-width': 1,
+                   'stroke-dasharray': '5 4', 'shape-rendering': 'crispEdges' }, svg);
+      const t = el('text', { x: a.l + 4, y: my - 4, 'font-size': 11, fill: css('--bad') }, svg);
+      t.textContent = opts.mark.label;
+    }
     let ry = null;
     if (right) {                                   // the second scale, at the right
       const rMax = niceMax(Math.max(0, ...right.values.filter((v) => v != null)));
@@ -539,6 +550,7 @@ const Charts = (() => {
       if (ok(i)) for (const l of [...layers].reverse()) rows.push({ value: fmtV(l.values[i]), label: l.name, color: l.color });
       else if (total[i] != null) rows.push({ value: '–', label: 'no split recorded' });
       if (right) rows.push({ value: right.values[i] == null ? '–' : right.fmtV(right.values[i]), label: right.name, color: right.color });
+      for (const t of opts.tipRows || []) if (t.values[i] != null) rows.push({ value: t.fmtV(t.values[i]), label: t.name });
       tt.show((px(i) * r.width) / W, (py(total[i] ?? 0) * r.height) / H, x.label(i), rows);
     });
     hit.addEventListener('pointerleave', () => { tt.hide(); syncOff(); });

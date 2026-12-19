@@ -2922,6 +2922,22 @@ static void stats_minute(Hd *h) {
     g_mutex_unlock(&h->rlock);
   }
   if (h->cfg.source == SKIM_HD_SOURCE_HUB && h->src) { worker_minute_up(h, &m); }
+  {                                            /* the memory (memuse.h), MiB: the last reading */
+    SkimHdMemUse mu;
+    skim_hd_mem_get(h->mem, &mu);
+    const gboolean fresh = mu.t && g_get_real_time() / G_USEC_PER_SEC - mu.t <= 150;
+    const float MI = 1024.0f * 1024.0f;
+#define MEM_MIB(v) (fresh && (v) >= 0 ? (float)(v) / MI : NAN)
+    m.glob[SKIM_SG_MEM_ANON] = MEM_MIB(mu.rss_anon);
+    m.glob[SKIM_SG_MEM_SWAP] = MEM_MIB(mu.swap);
+    m.glob[SKIM_SG_MEM_USED] = mu.have_malloc ? MEM_MIB((gint64)mu.in_use) : NAN;
+    m.glob[SKIM_SG_MEM_FREE] = mu.have_malloc ? MEM_MIB((gint64)mu.free) : NAN;
+    m.glob[SKIM_SG_MEM_HUGE] = MEM_MIB(mu.anon_huge);
+    m.glob[SKIM_SG_MEM_HELPERS] = MEM_MIB(mu.helpers);
+    m.glob[SKIM_SG_MEM_CGROUP] = MEM_MIB(mu.cgroup);
+    m.glob[SKIM_SG_MEM_LIMIT] = MEM_MIB(mu.limit);
+#undef MEM_MIB
+  }
   m.glob[SKIM_SG_RADIO] = 0;
   for (guint i = 0; src->streaming && h->cfg.hosts[i]; i++) {
     if (strcmp(h->cfg.hosts[i], src->host) == 0) { m.glob[SKIM_SG_RADIO] = (float)(i + 1); }
@@ -4011,8 +4027,8 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
   return body;
 }
 
-/* The history without the Red Pitaya's load for a client from outside: that
- * series as null. The CPU temperature stays, since 2026-12-07 the CPU load
+/* The history without the Red Pitaya's load and the memory (mem_*, v15) for
+ * a client from outside: those series as null. The CPU temperature stays, since 2026-12-07 the CPU load
  * too (Dan: the public statistics show the CPU chart), and since 2026-12-09
  * the losses — IQ lost, the board's FIFO overflows, what the decoders let
  * go and what each is out of (Dan: "Statistics Losses se má zobrazovat i
@@ -4020,7 +4036,7 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
 static char *stats_public(const char *full) {
   static GRegex *re;
   if (!re) {
-    re = g_regex_new("\"(rp_load)\":\\[[^\\]]*\\]", G_REGEX_OPTIMIZE, 0, NULL);
+    re = g_regex_new("\"(rp_load|mem_[a-z]+)\":\\[[^\\]]*\\]", G_REGEX_OPTIMIZE, 0, NULL);
   }
   char *out = re ? g_regex_replace(re, full, -1, 0, "\"\\1\":null", 0, NULL) : NULL;
   return out ? out : g_strdup(full);

@@ -33,6 +33,68 @@ static void proc_kb(const char *path, const char *const *keys, gint64 *out, guin
   fclose(f);
 }
 
+/* RssAnon + VmSwap of pid's children and theirs (depth ≤ 4), into *sum, *n. */
+static void children_mem(const char *pid, guint depth, gint64 *sum, guint *n) {
+  char *tdir = g_strdup_printf("/proc/%s/task", pid);
+  GDir *d = g_dir_open(tdir, 0, NULL);
+  const char *tid;
+  while (d && (tid = g_dir_read_name(d))) {       /* a child hangs off the thread that forked it */
+    char *cf = g_strdup_printf("%s/%s/children", tdir, tid), *kids = NULL;
+    if (g_file_get_contents(cf, &kids, NULL, NULL)) {
+      char **v = g_strsplit_set(kids, " \n", -1);
+      for (char **k = v; *k; k++) {
+        if (!**k) { continue; }
+        static const char *const KEYS[] = { "RssAnon", "VmSwap" };
+        gint64 kv[2];
+        char *st = g_strdup_printf("/proc/%s/status", *k);
+        proc_kb(st, KEYS, kv, 2);
+        g_free(st);
+        if (kv[0] >= 0) {                         /* a zombie has none: not counted */
+          *sum += kv[0] + MAX(kv[1], 0);
+          (*n)++;
+        }
+        if (depth < 4) { children_mem(*k, depth + 1, sum, n); }
+      }
+      g_strfreev(v);
+      g_free(kids);
+    }
+    g_free(cf);
+  }
+  if (d) { g_dir_close(d); }
+  g_free(tdir);
+}
+
+/* A cgroup v2 file's number in bytes; -1: none, unreadable or "max". */
+static gint64 cg_bytes(const char *dir, const char *name) {
+  char *p = g_build_filename(dir, name, NULL), *v = NULL;
+  gint64 r = -1;
+  if (g_file_get_contents(p, &v, NULL, NULL) && g_ascii_isdigit(v[0])) {
+    r = (gint64)g_ascii_strtoull(v, NULL, 10);
+  }
+  g_free(v);
+  g_free(p);
+  return r;
+}
+
+/* Its cgroup's memory.current and memory.high (else memory.max). */
+static void cgroup_mem(gint64 *current, gint64 *limit) {
+  *current = *limit = -1;
+  char *cg = NULL;
+  if (!g_file_get_contents("/proc/self/cgroup", &cg, NULL, NULL)) { return; }
+  char *line = strstr(cg, "0::");                 /* the v2 hierarchy's line */
+  if (line && (line == cg || line[-1] == '\n')) {
+    char *end = strchr(line, '\n');
+    if (end) { *end = '\0'; }
+    const char *fake = g_getenv("SKIM_MEMUSE_CGROUP");   /* the gate's stand-in directory */
+    char *dir = fake ? g_strdup(fake) : g_build_filename("/sys/fs/cgroup", line + 3, NULL);
+    *current = cg_bytes(dir, "memory.current");
+    *limit = cg_bytes(dir, "memory.high");
+    if (*limit < 0) { *limit = cg_bytes(dir, "memory.max"); }
+    g_free(dir);
+  }
+  g_free(cg);
+}
+
 void skim_hd_memuse_read(SkimHdMemUse *out) {
   memset(out, 0, sizeof(*out));
   gint64 t0 = g_get_monotonic_time();
@@ -58,6 +120,8 @@ void skim_hd_memuse_read(SkimHdMemUse *out) {
   t0 = g_get_monotonic_time();
   proc_kb("/proc/self/smaps_rollup", SR, &out->anon_huge, 1);
   out->smaps_ms = (g_get_monotonic_time() - t0) / 1000.0;
+  children_mem("self", 1, &out->helpers, &out->helpers_n);
+  cgroup_mem(&out->cgroup, &out->limit);
   out->t = g_get_real_time() / G_USEC_PER_SEC;
 }
 
@@ -88,6 +152,10 @@ void skim_hd_memuse_json(const SkimHdMemUse *m, GString *json) {
   num(json, "rss_file", m->rss_file);
   num(json, "swap", m->swap);
   num(json, "anon_huge", m->anon_huge);
+  num(json, "helpers", m->helpers);
+  num(json, "helpers_n", m->helpers_n);
+  num(json, "cgroup", m->cgroup);
+  num(json, "limit", m->limit);
   g_ascii_formatd(a, sizeof(a), "%.2f", m->malloc_ms);
   g_ascii_formatd(b, sizeof(b), "%.2f", m->smaps_ms);
   g_string_append_printf(json, ",\"malloc_ms\":%s,\"smaps_ms\":%s}", m->have_malloc ? a : "null", b);
