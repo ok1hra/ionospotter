@@ -268,8 +268,12 @@ band goes on from IN1 alone.
   host the source starts on is a share (its discovery's SKSH), `layout()`
   puts IP B's receivers on IP A beside its own — a band's whole, while IP A
   has room (8) and both IPs run at one rate; what does not fit stays on IP
-  B, which gets no IQ (the log says which, IP B's state why). On a board
-  (another host found later) the layout is the config's again.
+  B, which gets no IQ (the log says which, IP B's state why) — nor from
+  `[rp] b_host`: a second stream (the share's second client, a board's IP
+  B) counts its own epochs and indexes, and the pairer would line up
+  samples that are not simultaneous. A phased band whose IN2 found no room
+  runs on IN1 alone. On a board (another host found later) the layout is
+  the config's again.
 - status.json's share client `stamped`; the programs table "· phasing". A
   phased band over a share that does not stamp (one before F3) runs on IN1
   alone and says "(the share sends no stamps)".
@@ -379,8 +383,10 @@ file stays).
   says it once and never starts; B phases over the share — A receives 40m
   on both inputs, B's `in=12` band, then its `ip=ab` band (IP B's receiver
   from the share's one address): paired, stamped, the sim's common noise
-  coherent (|γ|² 0.99); a raw program streams on over A's restart from the
-  page (180 ms without packets, the seq never back).
+  coherent (|γ|² 0.99) — and with IP A full and `[rp] b_host` naming the
+  share, no second stream for the IN2 that found no room (40m on IN1
+  alone, one client at A's share); a raw program streams on over A's
+  restart from the page (180 ms without packets, the seq never back).
 - `config` ([share] parsed and refused with reasons, not in a worker's
   fragment), `hpsdr-client` and `headless-mock` (F0: SKSH, the nonce,
   host=auto).

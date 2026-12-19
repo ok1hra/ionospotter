@@ -707,8 +707,16 @@ static void b_drop(P1 *p) {
 static void b_try(P1 *p) {
   const SkimHdConfig *c = p->base.cfg;
   if (!p->nrx_ip[1] || p->b.streaming || !p->streaming || c->rp_skrs) { return; }
-  if (!c->rp_b_host && p->from_share) {         /* layout(): what found no room beside IP A's */
-    b_state(p, "none: %s is a shared IQ, one address — no room for these bands beside IP A's", p->host);
+  if (p->from_share) {                           /* layout(): what found no room beside IP A's */
+    /* never a second stream beside a share — [rp] b_host naming the share
+     * again (its second client) or a board's IP B: its epochs and indexes
+     * are another clock's, and the pairer would line up samples that are
+     * not simultaneous */
+    if (c->rp_b_host) {                          /* (96 bytes: the source's state names the host) */
+      b_state(p, "none: a shared IQ is one stream — no room beside IP A's, never [rp] b_host");
+    } else {
+      b_state(p, "none: %s is a shared IQ, one address — no room for these bands beside IP A's", p->host);
+    }
     return;
   }
   if (!c->rp_b_host && !p->b.peer[0]) {        /* the agent may not have had it yet (DHCP) */
