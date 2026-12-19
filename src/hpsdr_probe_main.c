@@ -100,11 +100,27 @@ static void fft(double *re, double *im, int n) {
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    fprintf(stderr, "usage: %s <host> [rate] [center_hz] [seconds] [dump.cf32] [ppm]\n",
+    fprintf(stderr, "usage: %s <host>[:port] [rate] [center_hz] [seconds] [dump.cf32] [ppm]\n",
             argv[0]);
     return 2;
   }
-  const char *host   = argv[1];
+  /* host[:port] — the port of a board is 1024; a gate's shared IQ may sit
+   * elsewhere (SKIM_SHARE_BIND, docs/SHARE.md) */
+  char *host_arg = g_strdup(argv[1]);
+  guint16 port = SKIM_HPSDR_DEFAULT_PORT;
+  {
+    char *colon = strrchr(host_arg, ':');
+    if (colon) {
+      const guint64 v = g_ascii_strtoull(colon + 1, NULL, 10);
+      if (v < 1 || v > 65535) {
+        fprintf(stderr, "bad port in %s\n", argv[1]);
+        return 2;
+      }
+      port = (guint16)v;
+      *colon = '\0';
+    }
+  }
+  const char *host   = host_arg;
   guint       rate   = argc > 2 ? (guint)atoi(argv[2]) : 192000;
   double      center = argc > 3 ? g_ascii_strtod(argv[3], NULL) : 14080000;
   int         secs   = argc > 4 ? atoi(argv[4]) : 10;
@@ -114,16 +130,21 @@ int main(int argc, char **argv) {
 
   GError *err = NULL;
   SkimHpsdrInfo info;
-  if (!skim_hpsdr_discover(host, SKIM_HPSDR_DEFAULT_PORT, 1000, &info, &err)) {
+  if (!skim_hpsdr_discover(host, port, 1000, &info, &err)) {
     printf("FAIL — %s\n", err->message);
     g_clear_error(&err);
     return 1;
   }
-  printf("=== ionospotter-hpsdr-probe — %s:%u ===\n", host, SKIM_HPSDR_DEFAULT_PORT);
+  printf("=== ionospotter-hpsdr-probe — %s:%u ===\n", host, port);
   printf("discovery: \"%s\" mac %02x:%02x:%02x:%02x:%02x:%02x code %u board %u, "
          "%u RX, %s\n", info.name, info.mac[0], info.mac[1], info.mac[2],
          info.mac[3], info.mac[4], info.mac[5], info.code_version,
          info.board_id, info.nrx, info.busy ? "BUSY" : "idle");
+  if (info.share) {
+    printf("shared IQ: IonoSpotter %u.%u.%u, %u band(s), %u of %u clients%s\n", info.share_version[0],
+           info.share_version[1], info.share_version[2], info.share_bands, info.share_clients,
+           info.share_max, info.busy ? " — no room" : "");
+  }
   if (info.busy) {
     printf("FAIL — the radio streams to another client; not taking it over\n");
     return 1;
@@ -138,7 +159,7 @@ int main(int argc, char **argv) {
   }
   GDateTime *t_start = g_date_time_new_now_local();
 
-  SkimHpsdrClient *c = skim_hpsdr_client_new(host, SKIM_HPSDR_DEFAULT_PORT);
+  SkimHpsdrClient *c = skim_hpsdr_client_new(host, port);
   skim_hpsdr_client_set_iq_cb(c, iq_cb, NULL);
   if (!skim_hpsdr_client_start(c, rate, center, ppm, FALSE, &err)) {
     printf("FAIL — %s\n", err->message);

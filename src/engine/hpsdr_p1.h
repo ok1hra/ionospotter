@@ -57,7 +57,24 @@ typedef struct {
   guint8   agent_board;          /* its id (1 = 122-16 … 4 = trx-duo; 0 = not said) */
   guint8   agent_adc_bits;       /* the ADC's bits (0 = not said)             */
   guint    agent_adc_hz;         /* the ADC's clock, Hz (0 = not said)        */
+  /* … or an IonoSpotter sharing its IQ (SKSH, rp/agent/p1_wire.h,
+   * docs/SHARE.md): no board — its receivers are virtual, cut from the bands
+   * it receives, and nothing a client sends reaches its radio. busy is its
+   * own word (full), not byte 2, which says busy to every IonoSpotter. */
+  gboolean share;
+  guint8   share_proto;
+  guint    share_clients, share_max;  /* streaming now, at most            */
+  guint8   share_nonce[8];
+  guint8   share_version[3];     /* the sharing IonoSpotter's version         */
+  guint    share_bands;          /* bands it shares                           */
+  gboolean share_own;            /* this very process's share (the nonce)     */
 } SkimHpsdrInfo;
+
+/* This process's nonce, random and the same for its whole life: its shared
+ * IQ puts it in the discovery reply, and a client of this process never
+ * starts on a reply that carries it — its own share, by whatever address
+ * (127.0.0.1, its LAN address, a name) it was reached. */
+void skim_hpsdr_own_nonce(guint8 out[8]);
 
 /* Unicast discovery to host:port; blocks up to timeout_ms. */
 gboolean skim_hpsdr_discover(const char *host, guint16 port, guint timeout_ms,
@@ -165,11 +182,18 @@ guint64     skim_hpsdr_client_lost_frames(SkimHpsdrClient *c);
 /* The UDP port of this machine the stream comes to (0 = not started). */
 guint16     skim_hpsdr_client_local_port(SkimHpsdrClient *c);
 /* The receivers' ADC inputs for the next start: bit r = receiver r on IN2.
- * Only the skimmer's agent takes them (Pavel's server has its inputs on its
- * command line and ignores the word — it is not even sent to it). */
+ * Only the skimmer's agent and a share take them (Pavel's server has its
+ * inputs on its command line and ignores the word — it is not even sent to
+ * it). */
 void        skim_hpsdr_client_set_inputs(SkimHpsdrClient *c, guint8 mask);
 /* TRUE once started on a board that runs the skimmer's agent. */
 gboolean    skim_hpsdr_client_agent(SkimHpsdrClient *c);
+/* TRUE once started on an IonoSpotter sharing its IQ: it takes the inputs
+ * (the ADC word) from any client, and the control words go on every second
+ * for as long as the stream comes — they reach only this client's own
+ * receivers there, so nobody's can be overwritten, and the share reads
+ * their silence as the client gone. */
+gboolean    skim_hpsdr_client_share(SkimHpsdrClient *c);
 
 /* An orphan stream: a client of THIS machine died without its stop (a
  * crash), and host:port streams on to its local_port, which nothing here

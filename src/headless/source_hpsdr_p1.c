@@ -154,6 +154,8 @@ typedef struct {
   PairSide         skrs_side[SKIM_HD_MAX_BANDS][2];
   volatile guint   bands_active;       /* the owner's: bit b = band b in use  */
   guint            board_id, adc_bits, adc_hz;   /* the agent's word (SkimHpsdrInfo) */
+  gboolean         from_share;         /* streaming from an IonoSpotter's shared IQ */
+  GHashTable      *share_noted;        /* shares host=auto passed by, said once */
 } P1;
 
 /* Fast RX (fastrx.h): the process's one, told the SKRS stream it may use. */
@@ -559,7 +561,8 @@ static gboolean start_on(P1 *p, const char *host, double ppm, gboolean took) {
   p1_state(p, "streaming — %s, %u RX × %u kHz, clock %+.2f ppm%s",
            skim_hpsdr_client_device(p->rp), p->nrx_ip[0], c->rate / 1000, ppm,
            took ? " (taken over)" : "");
-  if (p->inputs[0] && !skim_hpsdr_client_agent(p->rp)) {
+  p->from_share = skim_hpsdr_client_share(p->rp);
+  if (p->inputs[0] && !skim_hpsdr_client_agent(p->rp) && !p->from_share) {
     g_warning("radio: %s runs no decoder agent — in=2 bands take IN1 (Settings → Red Pitaya "
               "installs it)", host);
   }
@@ -680,9 +683,10 @@ static gboolean listed(const SkimHdConfig *c, const char *host) {
 
 typedef struct {
   GString *why;
-  char     first_busy[64];
+  char     first_busy[64];             /* the first busy board (take-over's)  */
   double   busy_ppm;
   gboolean all_answered;
+  gboolean busy_any;                   /* a board or a share answered busy    */
 } Round;
 
 /* One radio of the round: TRUE when it is streaming now. */
@@ -691,13 +695,22 @@ static gboolean try_one(P1 *p, Round *r, const char *host, double ppm, const Ski
   if (!info) {
     g_string_append_printf(r->why, "%s no reply", host);
     r->all_answered = FALSE;
+  } else if (info->share && info->share_own) {
+    /* this process's own share, by an address of this machine */
+    g_string_append_printf(r->why, "%s is this IonoSpotter's own shared IQ", host);
   } else if (info->busy && stop_orphan(p, host) && start_on(p, host, ppm, FALSE)) {
-    return TRUE;
+    return TRUE;                                  /* our own orphan was stopped */
   } else if (info->busy) {
-    g_string_append_printf(r->why, "%s busy", host);
-    if (!r->first_busy[0]) {
-      g_strlcpy(r->first_busy, host, sizeof(r->first_busy));
-      r->busy_ppm = ppm;
+    r->busy_any = TRUE;
+    if (info->share) {
+      g_string_append_printf(r->why, "%s shared IQ without room (%u of %u clients)", host,
+                             info->share_clients, info->share_max);
+    } else {
+      g_string_append_printf(r->why, "%s busy", host);
+      if (!r->first_busy[0]) {                    /* a share is never taken over */
+        g_strlcpy(r->first_busy, host, sizeof(r->first_busy));
+        r->busy_ppm = ppm;
+      }
     }
   } else if (start_on(p, host, ppm, FALSE)) {
     return TRUE;
@@ -715,21 +728,39 @@ static void try_start(P1 *p) {
   const gint64 now = g_get_monotonic_time();
   if (!p->search_since_us) { p->search_since_us = now; }
   const gboolean take = p->take_over;
-  Round r = { g_string_new(NULL), "", 0, TRUE };
+  Round r = { g_string_new(NULL), "", 0, TRUE, FALSE };
   gboolean on = FALSE;
   for (guint i = 0; c->hosts[i] && !on; i++) {
     if (strcmp(c->hosts[i], SKIM_HD_HOST_AUTO) == 0) {
       GArray *found = skim_iq_source_hpsdr_discover();
-      guint tried = 0;
+      guint tried = 0, shares = 0;
       for (guint k = 0; k < found->len && !on; k++) {
         const SkimHpsdrFound *f = &g_array_index(found, SkimHpsdrFound, k);
         if (listed(c, f->host)) { continue; }   /* tried (or to be) by name   */
+        if (f->info.share) {
+          /* an IonoSpotter sharing its IQ is no board: taken only by name
+           * (docs/SHARE.md) — two spotters that share would else take each
+           * other's IQ */
+          shares++;
+          if (!f->info.share_own) {
+            if (!p->share_noted) {
+              p->share_noted = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+            }
+            if (g_hash_table_add(p->share_noted, g_strdup(f->host))) {
+              g_message("radio: %s is an IonoSpotter sharing its IQ — host=auto leaves it; "
+                        "name it in [radio] host to receive from it", f->host);
+            }
+          }
+          continue;
+        }
         tried++;
         on = try_one(p, &r, f->host, c->host_ppm[i], &f->info);
       }
       if (!tried && !on) {
         if (r.why->len) { g_string_append(r.why, ", "); }
-        g_string_append(r.why, "auto: no Red Pitaya answered on the LAN");
+        g_string_append(r.why, shares ? "auto: no Red Pitaya answered on the LAN (a shared IQ "
+                                        "is taken only by its address)"
+                                      : "auto: no Red Pitaya answered on the LAN");
         r.all_answered = FALSE;
       }
       g_array_unref(found);
@@ -755,7 +786,7 @@ static void try_start(P1 *p) {
                  r.first_busy[0] ? " — another client streams from it; "
                                    "--take-over grabs the first busy one" : "");
     }
-    p->why = r.first_busy[0] ? "busy" : "silent";
+    p->why = r.busy_any ? "busy" : "silent";
     p->retry_at_us = now + RADIO_RETRY_S * G_USEC_PER_SEC;
     p->search_since_us = 0;
   } else {
@@ -880,6 +911,7 @@ static void p1_status(SkimIqSource *s, SkimIqSourceStatus *o) {
 
 static void p1_free(SkimIqSource *s) {
   P1 *p = (P1 *)s;
+  g_clear_pointer(&p->share_noted, g_hash_table_unref);
   b_free(p);                                          /* stops — if still ours */
   free_client(p);
   skrs_free(p);

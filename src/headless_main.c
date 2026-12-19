@@ -4759,6 +4759,16 @@ static char *radios_lines(const char *prefix) {
   for (guint i = 0; i < found->len; i++) {
     const SkimHpsdrFound *f = &g_array_index(found, SkimHpsdrFound, i);
     const guint8 *m = f->info.mac;
+    if (f->info.share) {                         /* docs/SHARE.md */
+      const guint8 *v = f->info.share_version;
+      g_string_append_printf(o, "%s%-15s  IonoSpotter %u.%u.%u sharing its IQ (HPSDR P1), %u band%s, "
+                             "%u of %u clients%s%s\n", prefix, f->host, v[0], v[1], v[2],
+                             f->info.share_bands, f->info.share_bands == 1 ? "" : "s",
+                             f->info.share_clients, f->info.share_max,
+                             f->info.busy ? ", no room" : "",
+                             f->info.share_own ? " — this IonoSpotter's own" : "");
+      continue;
+    }
     g_string_append_printf(o, "%s%-15s  %s, %u RX, %s, mac %02x:%02x:%02x:%02x:%02x:%02x\n",
                            prefix, f->host, f->info.name[0] ? f->info.name : "HPSDR",
                            f->info.nrx, f->info.busy ? "busy (another client streams from it)" : "idle",
@@ -4782,6 +4792,13 @@ static char *web_radios(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     g_string_append_printf(o, "\",\"nrx\":%u,\"busy\":%s,\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"agent\":%s",
                            f->info.nrx, f->info.busy ? "true" : "false", m[0], m[1], m[2], m[3], m[4], m[5],
                            f->info.agent ? "true" : "false");
+    if (f->info.share) {                         /* an IonoSpotter sharing its IQ */
+      const guint8 *v = f->info.share_version;
+      g_string_append_printf(o, ",\"share\":true,\"share_version\":\"%u.%u.%u\",\"clients\":%u,"
+                             "\"clients_max\":%u,\"bands\":%u,\"own\":%s", v[0], v[1], v[2],
+                             f->info.share_clients, f->info.share_max, f->info.share_bands,
+                             f->info.share_own ? "true" : "false");
+    }
     if (f->info.agent) {
       g_string_append_printf(o, ",\"agent_version\":\"%u.%u\",\"inst\":%u,\"peer\":\"%s\",\"slots\":%u",
                              f->info.agent_major, f->info.agent_minor, f->info.agent_inst, f->info.agent_peer,
@@ -5145,8 +5162,9 @@ static int find_radios_cli(void) {
   char *l = radios_lines("  ");
   if (l[0]) {
     printf("Red Pitayas (HPSDR P1) on this LAN:\n%s"
-           "[radio] host=auto takes the first idle one; to pin one, put its address\n"
-           "there (host=ADDRESS, or ADDRESS@ppm with its clock correction).\n", l);
+           "[radio] host=auto takes the first idle board (an IonoSpotter sharing its IQ\n"
+           "only by its address); to pin one, put its address there (host=ADDRESS, or\n"
+           "ADDRESS@ppm with its clock correction).\n", l);
   } else {
     printf("No Red Pitaya answered a discovery broadcast (UDP port %u) within 1 s.\n"
            "Is it on, on this LAN, and running sdr_receiver_hpsdr? A radio on another\n"
