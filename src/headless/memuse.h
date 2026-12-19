@@ -19,6 +19,13 @@
  *   rss_anon, rss_file, swap   /proc/self/status (RssAnon, RssFile, VmSwap)
  *   anon_huge   of rss_anon, in transparent huge pages (smaps_rollup
  *               AnonHugePages)
+ *   helpers, helpers_n   the helper programs it runs (its children and
+ *               theirs: ionospotter-ft8d, -js8d, -jttyd, -ohfd, -wsprd, -dbq …),
+ *               RssAnon + VmSwap summed, and how many
+ *   cgroup, limit        its cgroup (v2): memory.current — the page cache
+ *               too, which the kernel takes back first — and memory.high,
+ *               else memory.max (a systemd unit's MemoryHigh / MemoryMax);
+ *               null when there is none (no cgroup v2, or "max")
  *   malloc_ms, smaps_ms        what reading them took
  *
  * A reading a minute on its own thread: mallinfo2 walks every arena's free
@@ -40,6 +47,9 @@ typedef struct {
   gboolean have_malloc;                /* mallinfo2 there (glibc ≥ 2.33)     */
   guint64  arena, in_use, free, mmap, mmap_n, free_chunks, top_free;
   gint64   rss_anon, rss_file, swap, anon_huge;   /* bytes, -1 unknown        */
+  gint64   helpers;                    /* bytes (0: none running)            */
+  guint    helpers_n;
+  gint64   cgroup, limit;              /* bytes, -1 none                     */
   double   malloc_ms, smaps_ms;
 } SkimHdMemUse;
 

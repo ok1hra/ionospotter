@@ -1025,7 +1025,7 @@ int main(void) {
 
   printf("== a version 12 file (no WSPR, no JTTY)\n");
   {
-    enum { G = SKIM_SG_N, NB = SKIM_STATS_BANDS, M = 4, SM = SKIM_SM_N, N12 = NB * M * SM + G };
+    enum { G = 28 /* versions 12–14's globals */, NB = SKIM_STATS_BANDS, M = 4, SM = SKIM_SM_N, N12 = NB * M * SM + G };
     typedef struct {
       char    magic[8];
       guint32 version, minutes, bands, modes, sm_n, sg_n;
@@ -1112,7 +1112,7 @@ int main(void) {
 
   printf("== a version 13 file (no OHF)\n");
   {
-    enum { G = SKIM_SG_N, NB = SKIM_STATS_BANDS, M = 6, SM = SKIM_SM_N, N13 = NB * M * SM + G };
+    enum { G = 28 /* versions 12–14's globals */, NB = SKIM_STATS_BANDS, M = 6, SM = SKIM_SM_N, N13 = NB * M * SM + G };
     typedef struct {
       char    magic[8];
       guint32 version, minutes, bands, modes, sm_n, sg_n;
@@ -1188,6 +1188,96 @@ int main(void) {
     char *keep = g_strconcat(path, ".v13", NULL);
     GStatBuf kb;
     check("… the version 13 file kept beside it, as it was (for an older build)",
+          g_stat(keep, &kb) == 0 && (gsize)kb.st_size == len);
+    g_remove(keep);
+    g_free(keep);
+    g_remove(path);
+  }
+
+  printf("== a version 14 file (no memory)\n");
+  {
+    enum { G = 28 /* versions 12–14's globals */, NB = SKIM_STATS_BANDS, M = 7, SM = SKIM_SM_N, N13 = NB * M * SM + G };
+    typedef struct {
+      char    magic[8];
+      guint32 version, minutes, bands, modes, sm_n, sg_n;
+      char    names[NB][16];
+      guint32 ntier, tier_res[3], tier_len[3], pad;
+    } H13;
+    typedef struct {
+      gint64 start;
+      float  band[NB][M][SM];
+      float  glob[G];
+      guint8 n[N13];
+    } S13;
+    const guint res[3] = { 1, 15, 60 }, tl[3] = { SKIM_STATS_MINUTES, 90 * 24 * 4, 2 * 365 * 24 };
+    gsize len = sizeof(H13);
+    for (int t = 0; t < 3; t++) { len += tl[t] * sizeof(S13); }
+    char *buf = g_malloc0(len);
+    H13 *h = (H13 *)buf;
+    memcpy(h->magic, "SKIMSTAT", 8);
+    h->version = 14;
+    h->bands = NB;
+    h->modes = M;
+    h->sm_n = SM;
+    h->sg_n = G;
+    h->ntier = 3;
+    for (int t = 0; t < 3; t++) { h->tier_res[t] = res[t]; h->tier_len[t] = tl[t]; }
+    g_strlcpy(h->names[0], "20m", 16);
+    g_strlcpy(h->names[1], "40m", 16);
+    gsize off = sizeof(H13);
+    for (int t = 0; t < 3; t++) {
+      S13 *sl = (S13 *)(buf + off);
+      for (guint i = 0; i < tl[t]; i++) {
+        for (guint b = 0; b < NB; b++)
+          for (guint k = 0; k < M; k++)
+            for (guint j = 0; j < SM; j++) sl[i].band[b][k][j] = NAN;
+        for (guint j = 0; j < G; j++) sl[i].glob[j] = NAN;
+      }
+      S13 *one = &sl[(now / res[t]) % tl[t]];
+      one->start = now - now % res[t];
+      /* 40m OHF (band 1, mode 6): 4 spots, 2 heard; 7 blocks handed to the pipelines */
+      one->band[1][6][SKIM_SM_SPOTS] = 4;
+      one->n[(1 * M + 6) * SM + SKIM_SM_SPOTS] = 1;
+      one->band[1][6][SKIM_SM_ACTIVE] = 2;
+      one->n[(1 * M + 6) * SM + SKIM_SM_ACTIVE] = 1;
+      one->glob[SKIM_SG_PIPE_BLOCKS] = 7;
+      one->n[NB * M * SM + SKIM_SG_PIPE_BLOCKS] = 1;
+      off += tl[t] * sizeof(S13);
+    }
+    g_file_set_contents(path, buf, (gssize)len, NULL);
+    g_free(buf);
+    const char *bands[] = { "20m", "40m" };
+    SkimStats *s = skim_stats_open(path, bands, 2);
+    char *j = skim_stats_json(s, now, 1, 60);
+    char *oh0 = strstr(j, "\"ohf\":{");
+    char *sp = oh0 ? series_of(oh0, "spots", "40m") : NULL;
+    check("40m OHF's spots and the pipelines' blocks carried over; the memory null",
+          sp && strcmp(sp, "4") == 0 && strstr(j, "\"pipe_blocks\":[7]") && strstr(j, "\"mem_anon\":[null]") &&
+          strstr(j, "\"mem_limit\":[null]"));
+    g_free(sp); g_free(j);
+    for (int i = 0; i < 2; i++) {                 /* from now on: the memory */
+      SkimStatsMinute m = minute_of(0, 0, 0, NAN);
+      m.glob[SKIM_SG_MEM_ANON] = i ? 3000 : 2000;     /* the parts: the mean   */
+      m.glob[SKIM_SG_MEM_USED] = 1500;
+      m.glob[SKIM_SG_MEM_FREE] = i ? 1200 : 400;
+      m.glob[SKIM_SG_MEM_CGROUP] = i ? 9000 : 9900;   /* the cgroup: the highest */
+      m.glob[SKIM_SG_MEM_LIMIT] = i ? 10240 : 3072;   /* the limit: the last   */
+      skim_stats_put(s, now + 1 + i, &m);
+    }
+    skim_stats_free(s);                          /* written as this version  */
+    s = skim_stats_open(path, bands, 2);
+    j = skim_stats_json(s, now + 2, 1, 60);
+    char *oh = strstr(j, "\"ohf\":{");
+    char *o40 = oh ? series_of(oh, "spots", "40m") : NULL;
+    check("saved as this version and reopened: the memory in an hour's bucket (mean, highest, last)",
+          strstr(j, "\"mem_anon\":[2500]") && strstr(j, "\"mem_used\":[1500]") && strstr(j, "\"mem_free\":[800]") &&
+          strstr(j, "\"mem_cgroup\":[9900]") && strstr(j, "\"mem_limit\":[1.024e+04]") && strstr(j, "\"mem_swap\":[0]"));
+    check("… 40m OHF's 4 still there", o40 && strcmp(o40, "4") == 0);
+    g_free(o40); g_free(j);
+    skim_stats_free(s);
+    char *keep = g_strconcat(path, ".v14", NULL);
+    GStatBuf kb;
+    check("… the version 14 file kept beside it, as it was (for an older build)",
           g_stat(keep, &kb) == 0 && (gsize)kb.st_size == len);
     g_remove(keep);
     g_free(keep);

@@ -308,6 +308,10 @@
     <div class="chart-card" id="card-peers" hidden><h2>Peers <span class="mut">other spotters' feeds this station reads and sends on</span></h2>
       <p class="sub mut">now — each feed's state and what came from it since the start</p>
       <div class="wrap"><table id="peers" class="grid"></table></div></div>
+    <!-- Memory (memuse.c; Dan, 2026-12-19: "karta Paměť"): stats.json's mem_* series, the LAN and the manager only -->
+    <div class="chart-card" id="card-mem" hidden><h2>Memory</h2>
+      <p class="sub mut" id="mem-sub">this PC's memory IonoSpotter takes, stacked: what the program holds, what malloc keeps after a peak, the rest of the process, its helper programs — read every minute, shown only at home</p>
+      <div class="legend" id="legend-mem"></div><div class="chart" id="chart-mem"></div></div>
     <div class="chart-card" id="card-disk" hidden><div class="chart-h"><h2>Disk</h2>
         <span class="chart-tools"><span class="seg" id="disk-view" title="the whole disk on one scale — how full it is; or IonoSpotter's data alone, each axis to its own highest — how it grows">
           <button type="button" data-v="disk">whole disk</button><button type="button" data-v="data">data alone</button></span></span></div>
