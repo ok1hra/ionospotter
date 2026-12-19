@@ -7074,14 +7074,19 @@ on('#radio-find', 'click', async () => {
     const here = ($('[name="radio.host"]').value.split(',')[0] || '').split('@')[0].trim();
     msg.textContent = d.radios.length ? `${d.radios.length} found — a click puts it in Hosts`
       : 'none answered — is it on, on this network? One on another subnet: type its address';
-    list.innerHTML = d.radios.map((r) => `<button type="button" class="radio-row" data-host="${esc(r.host)}"${r.agent && r.inst === 1 ? ' title="the board\'s second IP — Hosts takes the first"' : ''}>` +
+    // an IonoSpotter sharing its IQ (docs/SHARE.md) is a receiver, not a board:
+    // its own share is listed, never taken
+    const shareRow = (r) => `<button type="button" class="radio-row" data-host="${esc(r.host)}"${r.own ? ' disabled title="this spotter\'s own shared IQ — it cannot be its own receiver"' : ''}>` +
+      `<b>${esc(r.host)}</b> <span class="mut">IonoSpotter ${esc(r.share_version)} sharing its IQ · ${r.bands} band${r.bands === 1 ? '' : 's'} · ${r.clients} of ${r.clients_max} clients</span> ` +
+      `<span class="${r.own || r.busy ? 'warn' : 'ok'}">${r.own ? 'this spotter\'s own' : r.busy ? 'no room' : 'free'}</span></button>`;
+    list.innerHTML = d.radios.map((r) => r.share ? shareRow(r) : `<button type="button" class="radio-row" data-host="${esc(r.host)}"${r.agent && r.inst === 1 ? ' title="the board\'s second IP — Hosts takes the first"' : ''}>` +
       `<b>${esc(r.host)}</b> <span class="mut">${esc(r.name)} · ${r.nrx} RX${r.agent ? ` · agent ${esc(r.agent_version)}${r.inst === 1 ? ' · second IP' : ''}${r.slots ? ' · IonoSpotter\'s own bitstream' : ''}` : ''}</span> ` +
       `<span class="${r.busy ? 'warn' : 'ok'}">${r.busy ? (r.host === here ? 'streaming (this spotter, or another program)' : 'busy — another program streams from it') : 'free'}</span></button>`).join('');
   } catch (e) { msg.textContent = e.message; }
 });
 on('#radio-list', 'click', (e) => {
   const b = e.target.closest('.radio-row');
-  if (!b) return;
+  if (!b || b.disabled) return;
   const h = $('[name="radio.host"]'), cur = h.value.split(',')[0] || '', ppm = /@[+-]?[\d.]+/.exec(cur);
   h.value = `${b.dataset.host}${ppm && cur.startsWith(b.dataset.host) ? ppm[0] : ''}`;
   h.dispatchEvent(new Event('input', { bubbles: true }));
@@ -7306,8 +7311,12 @@ on('#wz-find', 'click', async () => {
   list.innerHTML = '';
   try {
     const d = await getJSON('api/radios');
-    const first = d.radios.filter((r) => !(r.agent && r.inst === 1));   // a board's second IP: not a board of its own
-    msg.textContent = first.length ? 'a click takes it' : 'none answered — type its address';
+    // a board's second IP: not a board of its own; an IonoSpotter sharing its IQ:
+    // no board to set up (Settings → Receiver takes its address)
+    const first = d.radios.filter((r) => !(r.agent && r.inst === 1) && !r.share);
+    const shares = d.radios.filter((r) => r.share && !r.own).length;
+    msg.textContent = (first.length ? 'a click takes it' : 'none answered — type its address') +
+      (shares ? ` · ${shares} IonoSpotter${shares === 1 ? '' : 's'} sharing IQ: Settings → Receiver → Find Red Pitayas` : '');
     for (const r of first) if (r.board) wzRadioBoards[r.host] = r.board;
     list.innerHTML = first.map((r) => `<button type="button" class="radio-row" data-host="${esc(r.host)}"><b>${esc(r.host)}</b> ` +
       `<span class="mut">${r.board && boardByKey(r.board) ? `${esc(boardByKey(r.board).name)} · ` : `${esc(r.name)} · `}${r.nrx} RX${r.agent ? ` · agent ${esc(r.agent_version)}` : ''}</span> ` +

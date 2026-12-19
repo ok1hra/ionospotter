@@ -1436,11 +1436,28 @@ static gboolean job_done_idle(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+/* An IonoSpotter sharing its IQ answers the discovery as a Red Pitaya, but it
+ * is a PC (docs/SHARE.md): nothing here logs into it, copies a board's agent
+ * or bitstream to it or runs a board's script there. A host that does not
+ * answer (a board between its servers) is left to the job. */
+static gboolean not_a_share(SkimHdRp *rp, const char *host, GError **error) {
+  SkimHpsdrInfo info;
+  if (skim_hpsdr_discover(host, rp->p1_port, 400, &info, NULL) && info.share) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                "%s is an IonoSpotter sharing its IQ, not a Red Pitaya — there is no board to "
+                "set up there (Receiver → Hosts takes it as a receiver)", host);
+    return FALSE;
+  }
+  return TRUE;
+}
+
 static gpointer job_thread(gpointer data) {
   Job *j = data;
   SkimHdRp *rp = j->rp;
   GError *e = NULL;
-  switch (j->job) {
+  if (!not_a_share(rp, j->host, &e)) {
+    j->ok = FALSE;
+  } else switch (j->job) {
   case SKIM_HD_RP_CONNECT: j->ok = job_connect(j, &e); break;
   case SKIM_HD_RP_PROBE: j->ok = probe(j, &e); break;
   case SKIM_HD_RP_INSTALL: j->ok = job_install(j, &e); break;

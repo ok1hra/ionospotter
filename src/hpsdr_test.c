@@ -31,7 +31,13 @@
  *   - SIX receivers (the multi-band layout): every RX's frequency word
  *     reaches its own C0 address, the sample slots demultiplex — RX r's
  *     tone arrives on RX r's callback only — and more receivers than the
- *     radio has are refused.
+ *     radio has are refused,
+ *   - an IonoSpotter sharing its IQ (SKSH, docs/SHARE.md): its reply read as
+ *     a share (busy by its own word, not byte 2), this process's own share
+ *     never started on and a full one never taken over — nothing sent to
+ *     either —, the inputs in the ADC word, the start marked SKSH (never the
+ *     agent's SKRP), and the control words every second for as long as the
+ *     stream comes.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -47,6 +53,7 @@
 #include <unistd.h>
 
 #include "engine/hpsdr_p1.h"
+#include "../rp/agent/p1_wire.h"
 
 #define TONE_HZ  12000.0
 #define TONE_AMP 0.5
@@ -78,6 +85,13 @@ static guint16  m_watch_port[2];
 static guint    m_stops;
 static guint16  m_last_stop_port;
 static gint64   m_t0;                   /* stream clock: start or layout change */
+/* the mock as an IonoSpotter sharing its IQ (SKSH): 0 = a board */
+static int      m_share;                /* 1 = room, 2 = full, 3 = room, our own nonce */
+static guint8   m_share_nonce[8];
+static guint    m_ep2_all, m_starts;    /* every EP2 packet, every start      */
+static guint8   m_start_mark[6];        /* the last start's bytes 4..9        */
+static guint8   m_adc[2];               /* the last ADC word's C1, C2 (C0 0x1C) */
+static gboolean m_adc_seen;
 static guint64  m_sent;                 /* packets due since m_t0 (incl. skipped) */
 
 static guint rate_of(guint code) { return code == 1 ? 96000 : code == 2 ? 192000 : 48000; }
@@ -94,6 +108,11 @@ static void mock_ep2_frame(const guint8 *f) {
       m_rate_code = rc;
       break;
     }
+    case 0x1C: case 0x1D:                       /* the ADC word: 2 bits a receiver */
+      m_adc[0] = f[1];
+      m_adc[1] = f[2];
+      m_adc_seen = TRUE;
+      break;
     default: {
       /* RX1..RX7 at C0 0x04..0x10 (MOX bit ignored), RX8 at 0x24 */
       const guint a = f[0] & 0xFE;
@@ -134,10 +153,25 @@ static gpointer mock_serve(gpointer user) {
           guint8 r[60] = { 0xEF, 0xFE, (guint8)(2 + m_active), 0, 0x26, 0x32,
                            0xF0, 0x89, 0x08, 25, 1, 'R', '_', 'P', 'I', 'T',
                            'A', 'Y', 'A', 8 };
+          if (m_share && n >= 8 && memcmp(buf + 4, "SKRP", 4) == 0) {
+            /* a share to an IonoSpotter: busy in byte 2, its state in SKSH */
+            r[2] = 3;
+            memcpy(r + P1W_SKSH_OFF, "SKSH", 4);
+            r[P1W_SKSH_PROTO] = P1W_SKSH_PROTO_NOW;
+            r[P1W_SKSH_STATE] = m_share == 2;
+            r[P1W_SKSH_CLIENTS] = m_share == 2 ? 4 : 1;
+            r[P1W_SKSH_MAX] = 4;
+            memcpy(r + P1W_SKSH_NONCE, m_share_nonce, 8);
+            r[P1W_SKSH_VERSION] = 0;
+            r[P1W_SKSH_VERSION + 1] = 18;
+            r[P1W_SKSH_VERSION + 2] = 0;
+            r[P1W_SKSH_BANDS] = 7;
+          }
           sendto(m_fd, r, sizeof(r), 0, (struct sockaddr *)&from, flen);
         } else if (buf[2] == 0x01 && buf[3] == 0x02 && n == 1032) {   /* EP2 */
           mock_ep2_frame(buf + 11);
           mock_ep2_frame(buf + 523);
+          m_ep2_all++;
           for (int w = 0; w < 2; w++) {
             if (ntohs(from.sin_port) == m_watch_port[w]) { m_ep2_from[w]++; }
           }
@@ -147,6 +181,8 @@ static gpointer mock_serve(gpointer user) {
             m_stops++;
             m_last_stop_port = ntohs(from.sin_port);
           } else {                                       /* start: redirect    */
+            m_starts++;
+            memcpy(m_start_mark, buf + 4, sizeof(m_start_mark));
             m_dst = from;
             m_active = TRUE;
             seq = 0;
@@ -582,6 +618,125 @@ int main(void) {
     ok = skim_hpsdr_stop_orphan("127.0.0.1", m_port, oport, 300, &err);
     CHECK(!ok, "nothing streams any more: no stop (%s)", err ? err->message : "stopped!");
     g_clear_error(&err);
+  }
+
+  printf("an IonoSpotter sharing its IQ (SKSH):\n");
+  {
+    g_mutex_lock(&m_lock);
+    m_active = FALSE;
+    m_share = 1;
+    for (int k = 0; k < 8; k++) { m_share_nonce[k] = (guint8)(0xA0 + k); }
+    g_mutex_unlock(&m_lock);
+    ok = skim_hpsdr_discover("127.0.0.1", m_port, 500, &info, &err);
+    g_clear_error(&err);
+    CHECK(ok && info.share && !info.agent && !info.busy && !info.share_own && info.share_proto == 1 &&
+              info.share_clients == 1 && info.share_max == 4 && info.share_bands == 7 &&
+              info.share_version[1] == 18,
+          "read as a share: idle by its own word though byte 2 says busy (%s, %u of %u clients, "
+          "%u bands, 0.%u)", ok ? (info.share ? "share" : "not a share") : "no reply",
+          info.share_clients, info.share_max, info.share_bands, info.share_version[1]);
+    GArray *fs = skim_hpsdr_discover_all("127.0.0.1", m_port, 300, NULL);
+    CHECK(fs && fs->len == 1 && g_array_index(fs, SkimHpsdrFound, 0).info.share,
+          "discover_all: the share, as a share");
+    if (fs) { g_array_unref(fs); }
+
+    /* this process's own share: never started on, nothing sent */
+    guint8 own[8];
+    skim_hpsdr_own_nonce(own);
+    guint8 own2[8];
+    skim_hpsdr_own_nonce(own2);
+    gboolean nz = FALSE;
+    for (int k = 0; k < 8; k++) { nz |= own[k] != 0; }
+    CHECK(nz && memcmp(own, own2, 8) == 0, "the process's nonce: not zero, the same each time");
+    g_mutex_lock(&m_lock);
+    m_share = 3;
+    memcpy(m_share_nonce, own, 8);
+    const guint ep2_0 = m_ep2_all, st_0 = m_starts;
+    g_mutex_unlock(&m_lock);
+    ok = skim_hpsdr_discover("127.0.0.1", m_port, 500, &info, NULL);
+    CHECK(ok && info.share && info.share_own, "a reply with our own nonce: share_own");
+    SkimHpsdrClient *cs = skim_hpsdr_client_new("127.0.0.1", m_port);
+    ok = skim_hpsdr_client_start(cs, 48000, 14040000, 0, TRUE, &err);
+    g_usleep(100000);
+    g_mutex_lock(&m_lock);
+    const gboolean quiet = m_ep2_all == ep2_0 && m_starts == st_0 && !m_active;
+    g_mutex_unlock(&m_lock);
+    CHECK(!ok && g_error_matches(err, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_FAILED) && quiet,
+          "our own share refused even with take_over, nothing sent (%s)", err ? err->message : "started!");
+    g_clear_error(&err);
+    skim_hpsdr_client_free(cs);
+
+    /* a full share: never taken over */
+    g_mutex_lock(&m_lock);
+    m_share = 2;
+    for (int k = 0; k < 8; k++) { m_share_nonce[k] = (guint8)(0xA0 + k); }
+    g_mutex_unlock(&m_lock);
+    cs = skim_hpsdr_client_new("127.0.0.1", m_port);
+    ok = skim_hpsdr_client_start(cs, 48000, 14040000, 0, TRUE, &err);
+    g_usleep(100000);
+    g_mutex_lock(&m_lock);
+    const gboolean quiet2 = m_ep2_all == ep2_0 && m_starts == st_0 && !m_active;
+    g_mutex_unlock(&m_lock);
+    CHECK(!ok && g_error_matches(err, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_BUSY) && quiet2,
+          "a full share: BUSY even with take_over, nothing sent (%s)", err ? err->message : "started!");
+    g_clear_error(&err);
+    skim_hpsdr_client_free(cs);
+
+    /* room: two receivers, RX2 on IN2 */
+    g_mutex_lock(&m_lock);
+    m_share = 1;
+    m_adc_seen = FALSE;
+    m_ep2_from[0] = 0;
+    g_mutex_unlock(&m_lock);
+    Sink ss[2];
+    cs = skim_hpsdr_client_new("127.0.0.1", m_port);
+    for (int r = 0; r < 2; r++) {
+      memset(&ss[r], 0, sizeof(ss[r]));
+      g_mutex_init(&ss[r].lock);
+      ss[r].skip = 4096;
+      skim_hpsdr_client_set_rx_iq_cb(cs, r, sink_iq, &ss[r]);
+    }
+    skim_hpsdr_client_set_inputs(cs, 0x02);
+    skim_hpsdr_client_set_paired(cs, TRUE);        /* a share pairs nothing     */
+    const double two[2] = { 14040000, 7040000 };
+    ok = skim_hpsdr_client_start_multi(cs, 48000, two, 2, 0, FALSE, &err);
+    const gint64 s_started = g_get_monotonic_time();
+    CHECK(ok && skim_hpsdr_client_share(cs) && !skim_hpsdr_client_agent(cs) &&
+              strstr(skim_hpsdr_client_device(cs), "shared IQ") != NULL,
+          "started on the share: %s (%s)", skim_hpsdr_client_device(cs), err ? err->message : "streaming");
+    g_clear_error(&err);
+    g_mutex_lock(&m_lock);
+    m_watch_port[0] = ntohs(m_dst.sin_port);
+    const gboolean adc_ok = m_adc_seen && m_adc[0] == 0x04 && m_adc[1] == 0x00;
+    const guint8 a0 = m_adc[0], a1 = m_adc[1];
+    const gboolean mark_ok = memcmp(m_start_mark, "SKSH", 4) == 0 &&
+                             m_start_mark[P1W_START_SKSH_PROTO - 4] == P1W_SKSH_PROTO_NOW &&
+                             (m_start_mark[P1W_START_SKSH_FLAGS - 4] & P1W_START_F_KEEPALIVE);
+    const guint mnrx2 = m_nrx;
+    g_mutex_unlock(&m_lock);
+    CHECK(adc_ok, "the ADC word: RX2 on IN2 (C1 %02x C2 %02x, want 04 00)", a0, a1);
+    CHECK(mark_ok, "the start: SKSH, protocol 1, keep-alive — not the agent's SKRP (%.4s)",
+          (const char *)m_start_mark);
+    CHECK(mnrx2 == 2, "EP2: 2 receivers (%u)", mnrx2);
+    gboolean got2 = TRUE;
+    for (int r = 0; r < 2; r++) { got2 &= wait_for(pred_fill, &ss[r], 3000); }
+    CHECK(got2 && bin_db(ss[1].buf, FFT_N, 48000, TONE_HZ - 2000.0) -
+                      bin_db(ss[1].buf, FFT_N, 48000, -(TONE_HZ - 2000.0)) > 40,
+          "both receivers stream, true orientation");
+    const gint64 wait2 = s_started + 3300000 - g_get_monotonic_time();
+    if (wait2 > 0) { g_usleep((gulong)wait2); }
+    const guint k0 = ep2_from(0);
+    g_usleep(2500000);
+    const guint k1 = ep2_from(0);
+    CHECK(k1 >= k0 + 2, "the control words go on after 3 s, every second (%u packets in 2.5 s)",
+          k1 - k0);
+    skim_hpsdr_client_stop(cs);
+    g_usleep(200000);
+    g_mutex_lock(&m_lock);
+    const gboolean s_off = !m_active && m_last_stop_port == m_watch_port[0];
+    g_mutex_unlock(&m_lock);
+    CHECK(s_off, "its stop, from its own port");
+    skim_hpsdr_client_free(cs);
   }
 
   g_atomic_int_set(&m_run, 0);
