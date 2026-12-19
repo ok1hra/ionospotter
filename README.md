@@ -543,7 +543,14 @@ Settings and Log stay closed until the password is set once, as above.
   Aggregator, which connects to a skimmer's telnet port. `[rbn]
   enabled=true` opens a second port for it (`port=7550`) with the feed's
   spots under its call, each held `delay_s` seconds first (0–99, default 0)
-  — the local feed on 7300 stays without delay. Settings → Spots out → Reverse Beacon
+  — the local feed on 7300 stays without delay. The port greets the
+  Aggregator as CW Skimmer Server does (its welcome, "Skimmer Server
+  IonoSpotter-X.Y.Z is operated by `name`, CALL", "in `qth` (LOCATOR)", its
+  prompt after the login and after `SKIMMER/SETT`) — the RBN Aggregator 6.7
+  registers the node from those lines and does not get past another
+  greeting. `[rbn] name` (default the call) and `qth` (default none) go
+  there, and `[station] locator` with 6 characters, as the Aggregator asks;
+  the RBN's node list shows them. Settings → Spots out → Reverse Beacon
   Network on the web page.
 - **Learning and measuring:** a decode tap per band (`[feed] learn=true`), raw
   IQ recordings (`[record]`), and `skimmer-compare/`, which scores the feed
