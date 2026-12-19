@@ -76,6 +76,47 @@ The body is 64 bytes at most (413 before it is read) and exactly
 proxy's header, a foreign Host, a long body, then a whole over held and
 released; `hub-mock`: the hub's PTT holds its worker's decoders too.
 
+## The shared IQ
+
+`[share]` (2026-12-19, Dan; `docs/SHARE.md`) is not the web server, but it
+is a port open to the network: UDP 1024 answers as a Red Pitaya and streams
+the received IQ to whoever sends a start — HPSDR Protocol 1 has no sign-in,
+and the programs that speak it could not give one. Off by default. What
+keeps it to the home network (`src/headless/p1share.c`):
+
+1. **The LAN only, fixed in the code**: a packet from outside 127.0.0.0/8,
+   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 169.254.0.0/16 is not read
+   (no discovery answer, no start), whatever `free_from` or `settings_from`
+   say; nothing is ever sent to a broadcast, multicast, 0.0.0.0 or our own
+   port, and a stream goes back only to the address and port that started
+   it, from the address it was sent to.
+2. **Amplification is bounded**: a 64-byte start can set off up to
+   ~160 Mb/s (8 × 384 kHz), so `[share] clients` (4) programs at once, 2 an
+   address, and `mbps` (200 Mb/s, a program on this PC not counted) for all
+   of them — a start over any of them is ignored and counted.
+3. **A stream stops by itself** when the program is gone: an ICMP
+   unreachable or a send error for 10 s, or 5 s without the control words
+   of a program that keeps sending them.
+4. **Only the program itself stops or changes its stream**: EP2, start and
+   stop are matched by address and port; another program's packets change
+   nothing of it, and nothing a program sends reaches the radio — its
+   receivers are virtual.
+5. **The decoders' CPU is not a program's to take**: a receiver off a
+   band's centre or rate costs this PC's CPU (the virtual DDC); a new one is
+   taken only while the share's thread with all the DDC work stays under
+   0.8 of a core and no guard holds a decoder off — else it gets zeros. A
+   retune designs nothing (a program sending EP2 381 times a second moves
+   two numbers), and the filters and FFT plans are made once at the start.
+
+What these rules cannot tell: a forged start naming a host on the LAN that
+drops UDP silently (no ICMP) streams to it until the manager's **Stop**
+(Settings → Receiver → Share the IQ, `POST /api/share` `stop=addr:port` —
+the manager's, by every rule above) or a new start from that host. On a LAN
+you do not trust, allow UDP 1024 only from the programs' PCs in this PC's
+firewall. status.json `share` goes to the LAN (the programs' addresses to
+the manager only) and is null from outside. Gates `p1-share` (the LAN
+table, the limits, ICMP and silence, a foreign stop), `p1-share-e2e`.
+
 ## Who must sign in
 
 With `[visitors] login=true` (the default), a viewer that is not **free**
@@ -96,7 +137,8 @@ passes on too), and in `stats.json` the
 Red Pitaya's load (`rp_load`) and the memory's series (`mem_*`) are `null` and its `disk` (what IonoSpotter's
 data takes on the disk, diskuse.c — added after the public cut, in
 `web_stats`, only for the LAN and the manager; Dan, 2026-12-09) is not there
-at all; the page leaves them out (Dan,
+at all, nor are the workers' machines (`workers`) and the shared IQ's history
+(`share`, its programs are the LAN's own); the page leaves them out (Dan,
 2026-11-20: how hard the box runs is nobody else's business). `disk` names
 categories, never paths (the LAN's viewers get it too). Since
 2026-12-07 (Dan) the history's CPU load (`cpu`, `cpu_cw`, `cpu_rtty`,
@@ -165,7 +207,7 @@ watched); not signed in, 401.
 | `POST /api/banner` (upload the page's picture: PNG, JPEG, WebP or GIF by its first bytes, never SVG — it could carry a script on this origin —, 4 MB at most; `?remove=1`) | 403 | yes |
 | `/api/visitors` (the visitors' log) | from outside: the last 24 h's calls, start and length only (signed in); from the LAN (free_from): whole | yes |
 | `status.json` | without addresses, file paths and the `SKIM_*` values; from outside also without packets/s, the listeners' CPU, CW v4's load, the memory and the Red Pitaya's load (the CPU load and IQ lost included since 2026-12-17) | whole |
-| `stats.json` | yes (from outside: once signed in, without the Red Pitaya's load, the memory and the disk; the CPU load's history included since 2026-12-07, the losses since 2026-12-09) | yes |
+| `stats.json` | yes (from outside: once signed in, without the Red Pitaya's load, the memory, the disk, the workers' machines and the shared IQ's history; the CPU load's history included since 2026-12-07, the losses since 2026-12-09) | yes |
 | `/api/spots`, `/api/wspr` (the WSPR stations of 24 h: calls and locators heard on the air), `/api/ft8` (the FT8/FT4 messages of 15 min as heard on the air — calls, locators, reports; the page escapes them), `/api/phase` (a phased band's line: one number a channel, the mode — no address, no machine reading), `/api/phase_hist` (its history: the same numbers by the minute), `/api/ohf` (the OHF bursts of 15 min: who, the frequency, SNR, the kind and size of what was sent — never its text nor a file's name, which only a manager's answer carries, not gzipped), `/api/prop` (a band's openings: counts, medians and indices of spots heard — nothing of the machine), `/api/extcmp` (the extractors against the RBN, hour by hour: each extractor's episode counts by band — confirmed, held, bust — and the RBN link's state; nothing of the machine; 404 while no shadow extractor runs), `/api/voacap` (the VOACAP prediction: REL/SNR/MUF numbers a DXCC, band and hour, the DXCCs' map points, the month and SSN — nothing of this station's place but what the prediction itself is; the page works out distance and bearing from the centre it already has), `/ws/waterfall`, `/ws/fastrx` (a fast receiver, `docs/FASTRX.md`: admitted as the waterfall — origin, sign-in, seat, sockets an address — then `[fastrx] access`, default the LAN and the manager; it tunes the board's own receiver, never the operator's radio) | yes (from outside free_from: once signed in) | yes |
 | `extractors.html`, `extractors.js` (the extractors compared against the RBN, 2026-12-13: a page of the GResource with no data of its own — it asks `/api/extcmp` with the tab's seat, as the main page does; a 401 or 429 there sends the visitor to the main page). While a shadow extractor runs, the program itself logs in to the RBN's telnet feed (telnet.reversebeacon.net:7000) under `[feed] call` and only reads | yes (the page; its data as `/api/extcmp`) | yes |
 

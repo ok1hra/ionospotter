@@ -591,6 +591,54 @@ check "first start: default ini (radio noted, host=auto), the busy radio found â
 kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
 unset SKIM_HPSDR_DISCOVER
 
+# ---- an IonoSpotter sharing its IQ (docs/SHARE.md): listed, never taken by host=auto --
+# a fake share: Pavel's reply to a plain discovery, busy + SKSH to an IonoSpotter's
+# (SKRP) â€” idle by its own word; every start it gets is written down
+python3 - "$T/fakesh.port" "$T/fakesh.starts" <<'PY' &
+import socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("127.0.0.1", 0))
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+s.settimeout(0.5)
+end = time.time() + 60
+while time.time() < end:
+    try:
+        d, a = s.recvfrom(2048)
+    except socket.timeout:
+        continue
+    if d[:3] == b"\xef\xfe\x02":
+        r = bytearray(b"\xef\xfe\x02" + bytes([0, 0x13, 0x22, 0x33, 0x44, 0x55, 25, 1]) + b"R_PITAYA" + bytes([8]) + bytes(40))
+        if d[4:8] == b"SKRP":
+            r[2] = 3
+            r[0x14:0x18] = b"SKSH"
+            r[0x18] = 1; r[0x19] = 0; r[0x1A] = 0; r[0x1B] = 4
+            r[0x1C:0x24] = bytes(range(0xB0, 0xB8))
+            r[0x24:0x27] = bytes([0, 18, 0]); r[0x27] = 3
+        s.sendto(bytes(r), a)
+    elif d[:3] == b"\xef\xfe\x04" and len(d) > 3 and d[3] != 0:
+        open(sys.argv[2], "a").write("start\n")
+PY
+FAKE=$!
+for _ in $(seq 50); do [[ -s $T/fakesh.port ]] && break; sleep 0.1; done
+export SKIM_HPSDR_DISCOVER=127.0.0.1:$(cat "$T/fakesh.port")
+out=$("$HL" --find-radios 2>&1)
+[[ $out == *"127.0.0.1"*"IonoSpotter 0.18.0 sharing its IQ"*"3 bands, 0 of 4 clients"* ]]
+check "--find-radios: an IonoSpotter sharing its IQ, as such" $?
+mkdir -p "$T/fresh-sh"
+HF=$((25000 + RANDOM % 5000))
+XDG_CONFIG_HOME=$T/fresh-sh timeout -s TERM 25 "$HL" --http-port $HF --status-every 0 > "$T/fresh-sh.log" 2>&1 &
+FPID=$!
+# (a dash of the log's comes out as "?" in the C locale)
+for _ in $(seq 150); do grep -qE "sharing its IQ .{1,3} host=auto leaves it" "$T/fresh-sh.log" && break; kill -0 $FPID 2>/dev/null || break; sleep 0.1; done
+sleep 1
+alive=0; kill -0 $FPID 2>/dev/null && alive=1
+kill -TERM $FPID 2>/dev/null; wait $FPID 2>/dev/null
+[[ $alive == 1 && ! -s $T/fakesh.starts ]] && grep -qE "127\.0\.0\.1 is an IonoSpotter sharing its IQ .{1,3} host=auto leaves it" "$T/fresh-sh.log" &&
+  [[ $(grep -cE "sharing its IQ .{1,3} host=auto leaves it" "$T/fresh-sh.log") == 1 ]]
+check "host=auto: a share is said once and never started on" $?
+kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
+unset SKIM_HPSDR_DISCOVER
+
 # ---- CW v4 on the mock: both bands, the network built in, the compute check -------
 F4=$((20000 + RANDOM % 5000)) H4=$((25000 + RANDOM % 5000))
 cat > "$T/v4.ini" <<EOF

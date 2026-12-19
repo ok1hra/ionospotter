@@ -42,6 +42,13 @@
  *     stream.
  * After the watchdog fires we go quiet for good.
  *
+ * An IonoSpotter sharing its IQ (docs/SHARE.md) answers as such a server
+ * but keeps every client's receivers apart by its address and port: there
+ * the control words go on every second while the stream comes (they reach
+ * no one else's receivers, and their silence tells the share we are gone),
+ * the inputs go in the ADC word, a full share is never taken over, and this
+ * process's own share is never started on.
+ *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -61,6 +68,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+
+#include "../../rp/agent/p1_wire.h"   /* the wire, shared with the shared IQ */
 
 #define PKT_BYTES        1032
 #define FRAME_BYTES      512
@@ -125,10 +134,11 @@ struct _SkimHpsdrClient {
   guint    rate;
   guint8   rate_code;
   guint    nrx;
-  guint8   adc_mask;             /* bit r = receiver r on IN2 (agent only)   */
+  guint8   adc_mask;             /* bit r = receiver r on IN2 (agent, share) */
   guint    rate_max;             /* the board's own server's top rate (0 = any) */
   SkimHpsdrInfo info;            /* the last start's discovery reply          */
   gboolean agent;                /* the board runs the skimmer's agent       */
+  gboolean share;                /* … or it is an IonoSpotter sharing its IQ */
   gboolean paired;               /* the start asks for a paired stream       */
   gint     ix_epoch;             /* receive thread: -1 = no stamp seen yet   */
   volatile gint stamped;
@@ -247,6 +257,29 @@ static void send_start_marked(int fd, const struct sockaddr_in *dst, gboolean pa
   sendto(fd, pkt, sizeof(pkt), 0, (const struct sockaddr *)dst, sizeof(*dst));
 }
 
+/* The start to a share (p1_wire.h): its protocol and that our control words
+ * go on every second; with phased receivers, the stamps — the epoch and the
+ * sample's index in every packet, as the agent's marked stream, so that the
+ * pairer lines IN1 and IN2 up (never the agent's marker). */
+static void send_start_share(int fd, const struct sockaddr_in *dst, gboolean stamp) {
+  guint8 pkt[64] = { 0xEF, 0xFE, 0x04, 0x01, 'S', 'K', 'S', 'H' };
+  pkt[P1W_START_SKSH_PROTO] = P1W_SKSH_PROTO_NOW;
+  pkt[P1W_START_SKSH_FLAGS] = P1W_START_F_KEEPALIVE | (stamp ? P1W_START_F_STAMP : 0);
+  sendto(fd, pkt, sizeof(pkt), 0, (const struct sockaddr *)dst, sizeof(*dst));
+}
+
+void skim_hpsdr_own_nonce(guint8 out[8]) {
+  static gsize once = 0;
+  static guint8 nonce[P1W_SKSH_NONCE_BYTES];
+  if (g_once_init_enter(&once)) {
+    guint64 v = 0;
+    while (!v) { v = (guint64)g_random_int() << 32 | g_random_int(); }   /* never all zeros */
+    memcpy(nonce, &v, sizeof(nonce));
+    g_once_init_leave(&once, 1);
+  }
+  memcpy(out, nonce, sizeof(nonce));
+}
+
 /* ---- discovery -------------------------------------------------------------- */
 
 static gboolean parse_discovery(const guint8 *d, gssize n, SkimHpsdrInfo *out) {
@@ -288,6 +321,21 @@ static gboolean parse_discovery(const guint8 *d, gssize n, SkimHpsdrInfo *out) {
       g_snprintf(out->agent_peer, sizeof(out->agent_peer), "%u.%u.%u.%u", d[0x1D], d[0x1E],
                  d[0x1F], d[0x20]);
     }
+  } else if (p1w_is_sksh(d, (long)n)) {
+    /* an IonoSpotter sharing its IQ (docs/SHARE.md): byte 2 says busy to
+     * every IonoSpotter, so one that does not know a share leaves it alone —
+     * whether a start would be taken is its own word */
+    out->share = TRUE;
+    out->share_proto = d[P1W_SKSH_PROTO];
+    out->busy = d[P1W_SKSH_STATE] != 0;
+    out->share_clients = d[P1W_SKSH_CLIENTS];
+    out->share_max = d[P1W_SKSH_MAX];
+    memcpy(out->share_nonce, d + P1W_SKSH_NONCE, P1W_SKSH_NONCE_BYTES);
+    memcpy(out->share_version, d + P1W_SKSH_VERSION, 3);
+    out->share_bands = d[P1W_SKSH_BANDS];
+    guint8 own[P1W_SKSH_NONCE_BYTES];
+    skim_hpsdr_own_nonce(own);
+    out->share_own = memcmp(own, out->share_nonce, sizeof(own)) == 0;
   }
   return TRUE;
 }
@@ -437,7 +485,7 @@ GArray *skim_hpsdr_discover_all(const char *bcast, guint16 port, guint timeout_m
 static guint8 rx_freq_c0(guint rx) { return rx < 7 ? (guint8)(0x04 + 2 * rx) : 0x24; }
 
 /* Control word k of the session: 0 = rate + receiver count, 1..nrx = the
- * receivers' frequencies, nrx + 1 = the receivers' ADCs (the agent only). */
+ * receivers' frequencies, nrx + 1 = the receivers' ADCs (the agent, a share). */
 static void put_ctrl(const SkimHpsdrClient *c, guint k, guint8 *fr) {
   fr[0] = fr[1] = fr[2] = 0x7F;
   if (k == 0) {
@@ -459,7 +507,7 @@ static void put_ctrl(const SkimHpsdrClient *c, guint k, guint8 *fr) {
 /* All nrx + 1 control words, two per packet (an odd count repeats the
  * rate word). */
 static void send_ep2(SkimHpsdrClient *c) {
-  const guint words = c->nrx + 1 + (c->agent ? 1 : 0);
+  const guint words = c->nrx + 1 + (c->agent || c->share ? 1 : 0);
   for (guint k = 0; k < words; k += 2) {
     guint8 pkt[PKT_BYTES] = { 0xEF, 0xFE, 0x01, 0x02 };
     const guint32 seq = htonl(c->ep2_seq++);
@@ -678,7 +726,7 @@ static gpointer rx_thread(gpointer data) {
     }
     if (!ours || c->arrival_us == 0) { continue; }
     const gboolean fresh = g_get_real_time() - c->arrival_us < FRESH_US;
-    if (fresh && now - c->started_us < REFRESH_WINDOW_US &&
+    if (fresh && (c->share || now - c->started_us < REFRESH_WINDOW_US) &&
         now - c->last_refresh_us > REFRESH_US) {
       send_ep2(c);
       c->last_refresh_us = now;
@@ -810,19 +858,37 @@ gboolean skim_hpsdr_client_start_multi(SkimHpsdrClient *c, guint rate,
   }
   c->info = info;
   const gboolean rp = strcmp(info.name, "R_PITAYA") == 0;
-  g_snprintf(c->device, sizeof(c->device), "%s %s (HPSDR P1)",
-             rp ? "Red Pitaya" : "HPSDR", c->host);
+  if (info.share) {
+    g_snprintf(c->device, sizeof(c->device), "IonoSpotter %s (shared IQ, HPSDR P1)", c->host);
+  } else {
+    g_snprintf(c->device, sizeof(c->device), "%s %s (HPSDR P1)",
+               rp ? "Red Pitaya" : "HPSDR", c->host);
+  }
+  if (info.share && info.share_own) {
+    /* our own IQ back: every band would be its own receiver (docs/SHARE.md) */
+    g_set_error(error, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_FAILED,
+                "%s is this IonoSpotter's own shared IQ — it cannot be its own receiver", c->host);
+    goto fail;
+  }
   if (info.nrx > 0 && nrx > info.nrx) {
     g_set_error(error, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_FAILED,
                 "%s has %u receivers, %u requested", c->device, info.nrx, nrx);
     goto fail;
   }
-  if (!info.agent && c->rate_max && rate > c->rate_max) {
+  if (!info.agent && !info.share && c->rate_max && rate > c->rate_max) {
     /* the 125-MHz boards' own receiver would keep its last rate (BOARDS.md) */
     g_set_error(error, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_FAILED,
                 "%s: the board's own receiver gives %u kHz at most, %u kHz asked (384 kHz needs "
                 "IonoSpotter's bitstream, or its agent on a 122.88-16)", c->device, c->rate_max / 1000,
                 rate / 1000);
+    goto fail;
+  }
+  if (info.busy && info.share) {
+    /* a share is never taken over: its clients have receivers of their own,
+     * and a start it has no room for is not taken */
+    g_set_error(error, SKIM_HPSDR_ERROR, SKIM_HPSDR_ERROR_BUSY,
+                "%s has no room: %u of its %u clients stream", c->device, info.share_clients,
+                info.share_max);
     goto fail;
   }
   if (info.busy && !take_over) {
@@ -850,10 +916,13 @@ gboolean skim_hpsdr_client_start_multi(SkimHpsdrClient *c, guint rate,
 
   /* Configure first, so the first EP6 packet already has our layout. */
   c->agent = info.agent;
+  c->share = info.share;
   send_ep2(c);
   send_ep2(c);
   if (c->agent) {
     send_start_marked(c->fd, &c->dst, c->paired);
+  } else if (c->share) {
+    send_start_share(c->fd, &c->dst, c->paired);
   } else {
     send_cmd(c->fd, &c->dst, 0x04, 0x01);
   }
@@ -941,6 +1010,7 @@ guint64 skim_hpsdr_client_lost_frames(SkimHpsdrClient *c) {
 void skim_hpsdr_client_set_inputs(SkimHpsdrClient *c, guint8 mask) { c->adc_mask = mask; }
 
 gboolean skim_hpsdr_client_agent(SkimHpsdrClient *c) { return c->agent; }
+gboolean skim_hpsdr_client_share(SkimHpsdrClient *c) { return c->share; }
 
 void skim_hpsdr_client_set_rate_max(SkimHpsdrClient *c, guint rate_max) { c->rate_max = rate_max; }
 

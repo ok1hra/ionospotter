@@ -149,11 +149,28 @@ a web page with `/status.json`.
   characters. A per-channel character score with a 10 s decay and a threshold
   of 8 tells those apart from keyed CW at 2–3 characters per second.
 
+## The other way: IonoSpotter as the server
+
+With `[share]` IonoSpotter itself answers on UDP 1024 as Pavel's server and
+gives other programs the IQ of the bands it receives — the same wire, byte
+for byte on a band's own centre and rate (`docs/SHARE.md`). Our client tells
+such a share by `SKSH` in its discovery reply (the instance's nonce: never
+its own), never takes one with `host=auto`, and sends it the ADC word so
+that it gets the input its band asks for. With a phased band it sets the
+SKSH start's stamp flag and the share stamps its packets as the agent's
+marked stream (epoch, sample index — `docs/SHARE.md` "Phasing over a
+share"); a share is one address, so IP B's receivers are taken from it
+beside IP A's. For a program connecting to a
+share: the PC's wired address (a program that takes "the first free board"
+may find the board's own IP B free and take that), UDP 1024 open in the
+PC's firewall, the program's frequency calibration 1.0.
+
 ## Tools
 
-- `ionospotter-hpsdr-probe <host> [rate] [center_hz] [seconds] [dump.cf32] [ppm]`
-  prints the discovery reply, packets/s, losses, the effective rate and
-  absolute spectrum peaks. It can also write cf32 + `.meta`, which
-  `ionospotter-replay` and `SKIM_IQ_FILE` read unchanged. It refuses a busy radio.
+- `ionospotter-hpsdr-probe <host>[:port] [rate] [center_hz] [seconds] [dump.cf32] [ppm]`
+  prints the discovery reply (and a share's SKSH), packets/s, losses, the
+  effective rate and absolute spectrum peaks. It can also write cf32 +
+  `.meta`, which `ionospotter-replay` and `SKIM_IQ_FILE` read unchanged. It
+  refuses a busy radio; `:port` is for a share bound elsewhere in a gate.
 - The `hpsdr-client` gate (`src/hpsdr_test.c`) runs a mock of the server with
   the semantics above.

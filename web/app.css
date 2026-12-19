@@ -534,6 +534,16 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 .ohf-dials td.k { padding-right: 14px; }
 .ohf-dials td.w { color: var(--mut); font-size: 12px; }
 .ohf-dials td.here { color: var(--ok); }
+/* Settings → Receiver → Share the IQ: band × IN1 | IN2, the programs streaming now */
+table.grid.share-edit { width: auto; min-width: min(100%, 34em); }
+.share-edit td, .share-edit th { padding: 3px 10px; white-space: nowrap; }
+.share-edit th .check { justify-content: flex-end; text-transform: none; letter-spacing: 0; }
+.share-edit tr.off td { color: var(--mut); }
+.share-clients { margin-top: 8px; }
+.share-clients p { margin: 4px 0; }
+.share-cl td, .share-cl th { padding: 3px 8px; }
+.share-cl tr.sub td { color: var(--mut); font-size: 12px; border-bottom: 1px solid var(--ln); }
+.share-cl tr:has(+ tr.sub) td { border-bottom: 0; }
 .ohf-dials td.no { color: var(--faint); }
 .ohf-dials tr.off td:not(:first-child) { opacity: .5; }
 .ohf-dials tr.bs td { border-top: 1px solid var(--mut); }
