@@ -65,6 +65,14 @@ gboolean skim_ppm_rbn_estimate(const double *ppm, guint n, double *mean, double 
   return TRUE;
 }
 
+/* The spotter (cut at its '-' by rbn_line) is this station's: the call up to its
+ * own '-' — [feed] call OK1ABC-1 is "DX de OK1ABC-1-#:" on the RBN's telnet. */
+static gboolean own_spotter(const char *spotter, const char *call) {
+  const char *dash = strchr(call, '-');
+  const gsize n = dash ? (gsize)(dash - call) : strlen(call);
+  return strlen(spotter) == n && g_ascii_strncasecmp(spotter, call, n) == 0;
+}
+
 /* "DX de SPOTTER-#:  14025.1  OK1ABC  CW 12 dB 25 WPM CQ 1234Z" → spotter, kHz, call */
 static gboolean rbn_line(const char *line, char *spotter, gsize ss, char *call, gsize cs, double *hz) {
   while (*line == ' ' || *line == '\a') { line++; }
@@ -149,7 +157,7 @@ static gpointer run(gpointer data) {
         char spotter[32] = "", call[16] = "";
         double hz = 0;
         if (rbn_line(buf->str, spotter, sizeof spotter, call, sizeof call, &hz) &&
-            g_ascii_strcasecmp(spotter, m->call) != 0) {      /* not this skimmer's own */
+            !own_spotter(spotter, m->call)) {                   /* not this skimmer's own */
           Spot s = { .hz = hz, .t = g_get_real_time() / G_USEC_PER_SEC };
           g_strlcpy(s.call, call, sizeof s.call);
           g_mutex_lock(&m->lock);

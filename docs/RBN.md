@@ -77,6 +77,14 @@ these columns; how the Aggregator reads such a line was not tried.
 `[peers]` reads such a line too: with no mode word after the call, BPS
 says RTTY (WPM, CW, as before).
 
+Our own spots come back on the RBN's telnet and in its archives under our
+call, as CW Skimmer Server's did on the same antennas (OK1HRA in the
+archives of 2026-10 to 12). A spot of ours must never confirm itself: the
+comparison (`extcmp.c`) and the clock (`ppm_rbn.c`) leave out the
+spotter `[feed] call` up to its `-` (OK1ABC-1 is `DX de OK1ABC-1-#:`),
+skimmer-compare its `[rbn] exclude`, and the benches that read the
+archives leave out `--skip` (default OK1HRA).
+
 ## Uploading without the Aggregator — rejected (2026-11-27)
 
 Seen through a logging proxy on hra2 (Aggregator v6.4, 2026-11-27): the

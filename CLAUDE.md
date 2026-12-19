@@ -1121,6 +1121,14 @@ here; what was done and why is in git.
   build with it runs on hra3, a relay script beside the Aggregator
   rewrites the lines between the port and the Aggregator (a line already
   in SkimSrv's layout passes unchanged). docs/RBN.md "The spot line".
+  **Our own spots come back from the RBN** under OK1HRA (as CW Skimmer
+  Server's did, on the same antennas, in the archives of 2026-10…12): every
+  reader of RBN spots leaves out OK1HRA* — extcmp and ppm_rbn (`[feed]
+  call` up to its '-': OK1ABC-1 is "DX de OK1ABC-1-#:"; ppm_rbn compared
+  the whole call until 2026-12-19), skimmer-compare (`[rbn] exclude`),
+  rbn_index.py, known.py, and since 2026-12-19 `--skip` (default OK1HRA)
+  in rtty_referee.py, callev-cal.py, callev-rbn-quick.py; a new one does
+  the same.
 - **Settings → Receiver (the Red Pitaya), the guide, the clock** (2026-11-27, Dan's test
   rounds): Stream = Original from Pavel Demin (P1) | IonoSpotter's own
   bitstream (SKRS; "Decoder bitstream" until 2026-12-04); Inputs = Custom | Split (`rp.mode` p1 | extended); *Install the
