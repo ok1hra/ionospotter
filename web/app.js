@@ -4823,6 +4823,8 @@ const FIELD_CHECK = {
   'filter.mycall_diff': int(0, 3, '0 to 3'),
   'station.locator': (v) => (/^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$/.test(v) ? '' : 'a Maidenhead locator: JN18 or JN18EU'),
   'hub.name': (v) => (/^[A-Za-z0-9._-]+$/.test(v) ? '' : 'letters, digits, - _ . only'),
+  'rbn.name': (v) => (/^[\x20-\x2b\x2d-\x7e]{0,40}$/.test(v) ? '' : '40 characters at most — English letters, digits, spaces, no comma'),
+  'rbn.qth': (v) => (/^[\x20-\x27\x2a-\x7e]{0,40}$/.test(v) ? '' : '40 characters at most — English letters, digits, spaces, no brackets'),
   'record.minutes': (v) => (/^\d+([.,]\d+)?$/.test(v) && parseFloat(v.replace(',', '.')) > 0 ? '' : 'minutes, more than 0'),
   'record.start_utc': (v) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? '' : 'HH:MM in UTC'),
 };
@@ -7174,7 +7176,8 @@ function routeState(t) {
   const chk = (n) => !!($(`[name="${n}"]`) || {}).checked;
   const call = val('feed.call'), loc = val('station.locator');
   if (t === 'telnet') return val('feed.port') === '0' ? ['off', 'off (Port 0)'] : !call ? ['warn', 'needs Call'] : null;
-  if (t === 'rbn') return !chk('rbn.enabled') ? ['off', 'off — Reverse Beacon Network below'] : !call ? ['warn', 'needs Call'] : null;
+  if (t === 'rbn') return !chk('rbn.enabled') ? ['off', 'off — Reverse Beacon Network below'] : !call ? ['warn', 'needs Call']
+    : loc.length !== 6 ? ['warn', 'needs a 6-character Locator'] : null;
   if (t === 'archive') return !val('archive.dir') ? ['off', 'off — no Directory (advanced settings)'] : null;
   if (t === 'server') return !chk('server.enabled') ? ['off', 'off — IonoSpotter Server below'] : !call ? ['warn', 'needs Call'] : null;
   return !call || !loc ? ['warn', `needs ${[!call ? 'Call' : '', !loc ? 'Locator' : ''].filter(Boolean).join(' and ')}`] : null;
@@ -7257,7 +7260,9 @@ function inlineWarn() {
   warnAt(ct && ct.closest('label'), 'w-cpu', cpuSet && cfg.cpu && !cfg.cpu.writable
     ? 'IonoSpotter may not set the CPU yet — the command below, once, as root' : '');
   const rbn = $('[name="rbn.enabled"]');
-  warnAt(rbn && rbn.closest('label'), 'w-rbn', chk('rbn.enabled') && !call ? 'the RBN needs Station → Call (the spots go out under it)' : '');
+  warnAt(rbn && rbn.closest('label'), 'w-rbn', !chk('rbn.enabled') ? ''
+    : !call ? 'the RBN needs Station → Call (the spots go out under it)'
+    : loc.length !== 6 ? 'the RBN Aggregator asks for a 6-character Station → Locator (JN18EU) — the RBN\'s node list shows it' : '');
   // the matrix: a sun window without a locator
   const sun = readBands().some((b) => b.on && Object.values(b.sched || {}).some((w) => { const p = schedParse(w); return p && schedSun(p); }));
   warnAt($('#matrix'), 'w-sun', sun && !loc ? 'a schedule follows the sun, and the sun needs Station → Locator' : '');

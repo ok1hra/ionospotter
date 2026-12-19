@@ -945,6 +945,15 @@ int main(void) {
     check("[rbn] on, port 7551, held 99 s",
           parse(&c, "[bands]\n20m=14045500\n[rbn]\nenabled=true\nport=7551\ndelay_s=99\n", NULL) &&
           c.rbn_on && c.rbn_port == 7551 && c.rbn_delay_s == 99);
+    check("[rbn] no name, no QTH: NULL (the banner takes the call, an empty QTH)",
+          !c.rbn_name && !c.rbn_qth);
+    skim_hd_config_clear(&c);
+    check("[rbn] name and qth for CW Skimmer Server's banner, trimmed; blank = none",
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nname= Jan Novak \nqth=Praha 4 - Cholupice\n", NULL) &&
+          g_strcmp0(c.rbn_name, "Jan Novak") == 0 && g_strcmp0(c.rbn_qth, "Praha 4 - Cholupice") == 0);
+    skim_hd_config_clear(&c);
+    check("[rbn] name blank = none",
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nname=\nqth=  \n", NULL) && !c.rbn_name && !c.rbn_qth);
     skim_hd_config_clear(&c);
     check("type=mock is the synthetic source",
           parse(&c, "[radio]\ntype=mock\n[bands]\n20m=14045500\n", NULL) &&
@@ -1078,6 +1087,14 @@ int main(void) {
       { "an RBN delay past 99 s", "[bands]\n20m=14045500\n[rbn]\ndelay_s=100\n", "0 to 99" },
       { "an RBN delay that is no number", "[bands]\n20m=14045500\n[rbn]\ndelay_s=5s\n",
         "delay_s" },
+      { "an RBN name with a comma (the banner's \"NAME, CALL\")",
+        "[bands]\n20m=14045500\n[rbn]\nname=Novak, Jan\n", "[rbn] name" },
+      { "an RBN QTH with brackets (the banner's \"QTH (GRID)\")",
+        "[bands]\n20m=14045500\n[rbn]\nqth=Praha (CZ)\n", "[rbn] qth" },
+      { "an RBN QTH not in ASCII", "[bands]\n20m=14045500\n[rbn]\nqth=\xc5\x98\xc3\xad\xc4\x8d" "any\n",
+        "English letters" },
+      { "an RBN name over 40 characters",
+        "[bands]\n20m=14045500\n[rbn]\nname=12345678901234567890123456789012345678901\n", "40 characters" },
       { "the RBN on the feed's port",
         "[bands]\n20m=14045500\n[feed]\nport=7300\n[rbn]\nenabled=true\nport=7300\n",
         "[feed] port too" },

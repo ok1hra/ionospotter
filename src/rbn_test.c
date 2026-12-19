@@ -3,6 +3,9 @@
  *
  * Units (a local telnet sink against the feed alone):
  *   - login handshake (banner, prompt, hello), the answer to SKIMMER/SETT,
+ *   - CW Skimmer Server's login on the RBN Aggregator's port (its welcome,
+ *     "operated by NAME, CALL", "in QTH (GRID)", the prompt after the login
+ *     and after SETT — what the Aggregator 6.7 registers a node from),
  *   - spot line format: the classic cluster line the RBN Aggregator parses
  *     (DX de <call>-#: kHz call CW dB WPM CQ HHMMZ, CRLF-terminated),
  *   - broadcast to several logged-in clients, client/line counters,
@@ -120,6 +123,21 @@ static gboolean cap_wait(Cap *c, const char *needle, int ms) {
     g_usleep(20 * 1000);
   }
   return FALSE;
+}
+
+static gboolean cap_has(Cap *c, const char *needle) {
+  g_mutex_lock(&c->lock);
+  const gboolean hit = strstr(c->rx->str, needle) != NULL;
+  g_mutex_unlock(&c->lock);
+  return hit;
+}
+
+static int cap_times(Cap *c, const char *needle) {
+  int n = 0;
+  g_mutex_lock(&c->lock);
+  for (const char *x = c->rx->str; (x = strstr(x, needle)) != NULL; x += strlen(needle)) { n++; }
+  g_mutex_unlock(&c->lock);
+  return n;
 }
 
 static gboolean cap_send(Cap *c, const char *s) {
@@ -630,6 +648,56 @@ int main(void) {
       g_usleep(20 * 1000);
     }
     check("disconnected clients leave the count", gone);
+    skim_rbn_feed_free(f);
+  }
+
+  /* -- CW Skimmer Server's login: the RBN Aggregator's port (2026-12-19) ----------- */
+  {
+    GError *err = NULL;
+    SkimRbnFeed *f = skim_rbn_feed_new("ok1br", 0, &err);
+    check("the Aggregator's port starts", f != NULL);
+    if (!f) {
+      printf("       (%s)\n", err ? err->message : "?");
+      return 1;
+    }
+    /* a version of two words, no name, a QTH with a line break in it */
+    skim_rbn_feed_set_banner(f, "IonoSpotter 0.0.1", NULL, "Praha\r\n4", "JO70AA");
+    skim_rbn_feed_set_bands(f, NULL, "7000.0-7091.0,14000.0-14091.0");
+    Cap *a = cap_new(skim_rbn_feed_port(f));
+    check("CW Skimmer Server's welcome, then its call line, QTH line and prompt",
+          a && cap_wait(a, "Welcome to the Skimmer Server Telnet cluster port!\r\n"
+                           "Skimmer Server IonoSpotter-0.0.1 is operated by OK1BR, OK1BR\r\n"
+                           "in Praha4 (JO70AA)\r\n"
+                           "Please enter your callsign:\r\n", 3000));
+    check("… and nothing of the feed's own greeting",
+          a && !cap_has(a, "ionospotter telnet feed") && !cap_has(a, "Please enter your call: "));
+    cap_send(a, "\r\n");
+    check("an empty line: asked again in CW Skimmer Server's words",
+          cap_wait(a, "Please enter your callsign:\r\nPlease enter your callsign:\r\n", 3000));
+    cap_send(a, "ok1hra\r\n");
+    check("after the login: CW Skimmer Server's prompt (no hello)",
+          cap_wait(a, "callsign:\r\nOK1HRA de SKIMMER 2", 3000) && cap_wait(a, "Z CwSkimmer >\r\n", 3000) &&
+          !cap_has(a, "Hello"));
+    check("one client logged in", skim_rbn_feed_clients(f) == 1);
+    cap_send(a, "PASSWORD\r\n");               /* the Aggregator's password line: ignored */
+    cap_send(a, "SKIMMER/SETT\r\n");
+    check("SKIMMER/SETT: the bands, then the prompt again",
+          cap_wait(a, "SETT: vlNormal 7000.0-7091.0,14000.0-14091.0\r\nOK1HRA de SKIMMER ", 3000));
+    g_usleep(200 * 1000);
+    check("two prompts in all: the password line got none", cap_times(a, " CwSkimmer >\r\n") == 2);
+    check("still logged in", skim_rbn_feed_clients(f) == 1);
+    skim_rbn_feed_spot(f, "DL1ABC", "CW", 7025100.0, 25.0, 22.0);
+    char *dl = cap_wait(a, "DL1ABC", 3000) ? cap_line(a, "DL1ABC") : NULL;
+    check("the spot line as on the feed", dl && g_str_has_prefix(dl, "DX de OK1BR-#:"));
+    g_free(dl);
+    /* no QTH: "in  (JO70AA)" — the Aggregator 6.7 takes that, not "in (JO70AA)" */
+    skim_rbn_feed_set_banner(f, "IonoSpotter-0.0.1", "Jan Novak", NULL, "JO70AA");
+    Cap *b = cap_new(skim_rbn_feed_port(f));
+    check("a name, no QTH: \"operated by Jan Novak, OK1BR\", \"in  (JO70AA)\"",
+          b && cap_wait(b, "is operated by Jan Novak, OK1BR\r\nin  (JO70AA)\r\nPlease enter your callsign:\r\n",
+                        3000));
+    cap_free(a);
+    cap_free(b);
     skim_rbn_feed_free(f);
   }
 

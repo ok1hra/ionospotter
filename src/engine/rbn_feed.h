@@ -77,6 +77,29 @@ guint16 skim_rbn_feed_port(const SkimRbnFeed *f);
  * as before). level NULL = "Normal". Any thread, any time. */
 void skim_rbn_feed_set_bands(SkimRbnFeed *f, const char *level, const char *ranges);
 
+/* Speak CW Skimmer Server's login — the RBN Aggregator's port (2026-12-19,
+ * Dan: the Aggregator 6.7 under Wine stalled at our own greeting and never
+ * asked SETT). The Aggregator registers the node from the banner — the call,
+ * the operator's name, the QTH, the grid (it asks for 6 characters) and the
+ * program's version (its skimVersion in RBN's node list) — and waits for
+ * the prompt after the login and after SKIMMER/SETT:
+ *
+ *   Welcome to the Skimmer Server Telnet cluster port!
+ *   Skimmer Server <version> is operated by <name>, <CALL>
+ *   in <qth> (<grid>)
+ *   Please enter your callsign:
+ *   <LOGIN> de SKIMMER 2026-12-19 17:00Z CwSkimmer >     after the login
+ *   SETT: vlNormal …  + the prompt again                  after SKIMMER/SETT
+ *
+ * "Skimmer Server" and "CwSkimmer" are the protocol's words; version names
+ * this program, one word ("IonoSpotter-0.18.0"). name NULL or "" = the call;
+ * qth NULL or "" = none ("in  (JO60AA)": the Aggregator 6.7 takes that, not
+ * "in (JO60AA)" nor "in JO60AA" — tried 2026-12-19). Without it (the
+ * default) the feed greets in its own words — the telnet feed for loggers.
+ * Set it before the first client comes. */
+void skim_rbn_feed_set_banner(SkimRbnFeed *f, const char *version, const char *name,
+                              const char *qth, const char *grid);
+
 /* Hold every spot delay_s seconds (0 = none, the default; at most 99)
  * before it goes out. The line keeps the time it was spotted. Set it
  * before the first spot. */

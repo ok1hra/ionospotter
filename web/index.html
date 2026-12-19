@@ -989,11 +989,18 @@
               its spots on the port below and the Aggregator, connected to it, relays them to reversebeacon.net. Without a
               connected Aggregator no spot reaches the RBN (Status → "RBN now" counts who is connected). In the Aggregator:
               Skimmer IP = this machine, Skimmer Port = the port below, Skimmer Call = Station → Call. One
-              Aggregator serves one program — beside CW Skimmer Server it takes a second Aggregator.</p>
+              Aggregator serves one program — beside CW Skimmer Server it takes a second Aggregator. The port greets the
+              Aggregator as CW Skimmer Server does, and the Aggregator registers the node from it: Station → Call, the
+              name and QTH below, Station → Locator (6 characters) and IonoSpotter's version — the RBN's node list shows
+              them.</p>
             <label class="check"><input type="checkbox" name="rbn.enabled"> offer the spots to the RBN Aggregator</label>
             <label>Aggregator port <input name="rbn.port" inputmode="numeric" placeholder="7550">
               <small>The RBN Aggregator connects here and gets the feed's spots, under its call. With the Aggregator on
               this machine not 7550 — that is the Aggregator's own port for loggers (Local User).</small></label>
+            <label>Name <input name="rbn.name" placeholder="the call" maxlength="40" spellcheck="false" autocomplete="off">
+              <small>the operator's name in the RBN's node list; English letters, no comma</small></label>
+            <label>QTH <input name="rbn.qth" placeholder="e.g. Prague" maxlength="40" spellcheck="false" autocomplete="off">
+              <small>where the station is, in the RBN's node list; English letters, no brackets</small></label>
             <label class="adv">Delay <input name="rbn.delay_s" inputmode="numeric" placeholder="0" data-max="99">
               <small>seconds each spot is held before it goes to the RBN, 0–99</small></label>
           </fieldset>

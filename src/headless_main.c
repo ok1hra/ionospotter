@@ -7762,6 +7762,14 @@ int main(int argc, char **argv) {
         g_clear_error(&err);
       } else {
         skim_rbn_feed_set_delay(h->rbn, c->rbn_delay_s);
+        /* CW Skimmer Server's login: the Aggregator registers the node from it */
+        char *ver = g_strdup_printf("IonoSpotter-%s", SKIMMER_VERSION);
+        skim_rbn_feed_set_banner(h->rbn, ver, c->rbn_name, c->rbn_qth, c->locator);
+        g_free(ver);
+        if (strlen(c->locator) != 6) {
+          g_warning("rbn: the RBN Aggregator asks for a 6-character [station] locator (now %s) — the RBN's "
+                    "node list shows it", c->locator[0] ? c->locator : "none");
+        }
         char *rm = skim_hd_route_modes(c->route[SKIM_HD_TO_RBN]);
         skim_rbn_feed_set_modes(h->rbn, rm);            /* [feed] rbn: CW, RTTY or none */
         g_message("rbn: modes %s", *rm ? rm : "none");
