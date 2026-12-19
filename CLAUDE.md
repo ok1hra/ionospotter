@@ -321,6 +321,20 @@ here; what was done and why is in git.
   too (`rec_dir` never NULL, `archive_where`; 2026-12-17, Dan: hra3's
   100 GB of recordings stood in the grey while [record] was off). The grey
   still holds ext4's root reserve (free = f_bavail).
+- **Memory** (2026-12-19, Dan: "připrav mallinfo2 do status.json";
+  `src/headless/memuse.c`, gate `memuse`): a reading a minute on its own
+  thread (`skim-mem`) — mallinfo2, every arena summed (`in_use` = uordblks
+  + hblkhd, `free` = fordblks: what malloc keeps for nobody, `arena`,
+  `free_chunks`, `top_free`, `mmap`/`mmap_n`), /proc/self/status
+  (`rss_anon`, `rss_file`, `swap`), smaps_rollup (`anon_huge`) and what each
+  read took (`malloc_ms`, `smaps_ms`) → status.json `memory`, the LAN and
+  the manager only (status_public's `v4` rule cuts it whole: keep it one
+  level). Never on the main loop or a request: mallinfo2 walks every
+  arena's free lists under its lock. Why: hra3's process 0.9 GB (12-03) →
+  5.4 GB (12-17), in steps with the load (the sunrise interferer +0.8 GB in
+  a minute) that never came back, THP `always` there (5.25 of 7 GB anon in
+  huge pages, 12-19) — nobody could tell the decoders' data from what malloc
+  keeps after a peak.
 - **Stations heard not calling** (2026-12-02, Dan; CW): the pipeline's
   `skim_pipeline_set_heard_cb` — the text path's records with cq FALSE that
   pass the RBN gate but for the CQ, the evidence extractor's callers — go to
@@ -1062,7 +1076,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 104 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 106 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

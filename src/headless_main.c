@@ -73,6 +73,7 @@
 #include "headless/dlship.h"
 #include "headless/whist.h"
 #include "headless/diskuse.h"
+#include "headless/memuse.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
 #include "headless/deepcw_model.h"
@@ -375,6 +376,7 @@ typedef struct {
 
   SkimStats *stats;            /* the 7-day history (stats.h)                 */
   SkimHdDisk *disk;            /* its data's disk use over time (diskuse.h)   */
+  SkimHdMem  *mem;             /* its memory and malloc's, a minute (memuse.h) */
   SkimHdGovernor *gov;         /* adaptive RTTY: what pauses on its own       */
   guint32         bands_used;  /* bands_in_use() as last handed to the source  */
   SkimHdGovernor *gov_fpga;    /* [thermal] fpga_limit_c: the same guard on the
@@ -2491,6 +2493,12 @@ static void status_build(Hd *h, gboolean print) {
   dcw_json(h, json);
   g_string_append(json, ",\"v4\":");
   v4_json(h, json);
+  {                                            /* the memory: malloc's and the kernel's */
+    SkimHdMemUse mu;
+    skim_hd_mem_get(h->mem, &mu);
+    g_string_append(json, ",\"memory\":");
+    skim_hd_memuse_json(&mu, json);
+  }
   g_string_append_c(json, '}');
   g_free(clock);
 
@@ -3783,8 +3791,8 @@ static char *status_public(const char *full, gboolean outside) {
      * public since 12-07 / 12-09) */
     { "\"(waterfall_audio_cpu|packets_per_s|rp_load|rp_mem_mb|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
       "\"\\1\":null" },
-    /* CW v4's load and the compute check: machine readings too */
-    { "\"v4\":\\{[^{}]*\\}", "\"v4\":null" },
+    /* CW v4's load and the compute check, the memory: machine readings too */
+    { "\"(v4|memory)\":\\{[^{}]*\\}", "\"\\1\":null" },
     /* any key that names a host, an address or a directory (b_host, peer
      * addr, archive_dir …), not only the ones there were when written */
     { "\"([a-z0-9_]*(?:host|addr|dir|path)|model|rmem_command)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
@@ -8002,6 +8010,7 @@ int main(int argc, char **argv) {
     g_free(odir_disk);
     g_free(sdir);
   }
+  h->mem = skim_hd_mem_new(60);                  /* its memory, a minute (memuse.h) */
   {                                              /* each band's conditions (prop.h) */
     double centres[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) { centres[i] = h->band[i].centre_hz; }
@@ -8668,6 +8677,7 @@ int main(int argc, char **argv) {
     }
   }
   g_clear_pointer(&h->disk, skim_hd_disk_free);
+  g_clear_pointer(&h->mem, skim_hd_mem_free);
   g_clear_pointer(&h->stats, skim_stats_free);  /* saves                       */
   g_clear_pointer(&h->gov, skim_hd_governor_free);
   g_clear_pointer(&h->gov_fpga, skim_hd_governor_free);
