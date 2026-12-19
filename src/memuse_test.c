@@ -7,17 +7,24 @@
  * holes between live chunks — what a peak leaves behind); a thread's chunks
  * (its own arena) counted too; a chunk over mmap's threshold in mmap; the
  * JSON one level (status_public cuts it whole), null with no reading; the
- * thread's first reading at once, its stop at once.
+ * thread's first reading at once, its stop at once; a child and its child
+ * counted as helpers (a zombie not); the cgroup's memory.current and
+ * limit — memory.high, else memory.max, "max" none — on a stand-in dir.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>
+#include <glib/gstdio.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "headless/memuse.h"
+#include "test_tmp.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -154,6 +161,84 @@ int main(void) {
   skim_hd_memuse_json(NULL, j);
   check("JSON: null without one", strcmp(j->str, "null") == 0);
   g_string_free(j, TRUE);
+
+  /* helpers: a child that holds 8 MiB and forks a grandchild holding 8 MiB */
+  {
+    SkimHdMemUse h0, h1, h2;
+    skim_hd_memuse_read(&h0);
+    int go[2], ready[2];
+    if (pipe(go) || pipe(ready)) { perror("pipe"); return 2; }
+    const pid_t kid = fork();
+    if (kid == 0) {
+      const pid_t grand = fork();
+      char *b = malloc(8u << 20);
+      memset(b, 3, 8u << 20);
+      if (grand != 0 && write(ready[1], "k", 1) != 1) { _exit(3); }
+      if (grand == 0 && write(ready[1], "g", 1) != 1) { _exit(3); }
+      char c;
+      if (read(go[0], &c, 1) < 0) { _exit(3); }
+      free(b);
+      if (grand > 0) { waitpid(grand, NULL, 0); }
+      _exit(0);
+    }
+    char c2[2];
+    gsize got = 0;
+    while (got < 2) {
+      const ssize_t r = read(ready[0], c2 + got, 2 - got);
+      if (r <= 0) { break; }
+      got += (gsize)r;
+    }
+    skim_hd_memuse_read(&h1);
+    printf("  helpers: %u, %.1f MiB (before: %u, %.1f MiB)\n", h1.helpers_n, h1.helpers / MIB, h0.helpers_n,
+           h0.helpers / MIB);
+    check("a child and its child counted as helpers", h1.helpers_n >= h0.helpers_n + 2);
+    check("… their 2 × 8 MiB in it", h1.helpers - h0.helpers >= 16 * (1 << 20));
+    if (write(go[1], "xx", 2) != 2) { perror("write"); }
+    close(go[1]);
+    int ws;
+    waitpid(kid, &ws, 0);
+    skim_hd_memuse_read(&h2);
+    check("gone again once they ended", h2.helpers_n == h0.helpers_n);
+    close(go[0]); close(ready[0]); close(ready[1]);
+  }
+
+  /* the cgroup: a stand-in directory (the real one: present or not) */
+  {
+    SkimHdMemUse c0;
+    skim_hd_memuse_read(&c0);
+    printf("  this cgroup: %.0f MiB, limit %s\n", c0.cgroup / MIB, c0.limit < 0 ? "none" : "set");
+    check("the real cgroup read or none", c0.cgroup == -1 || c0.cgroup > 0);
+    char *dir = skim_test_tmpdir("memuse-XXXXXX", NULL);
+    char *cur = g_build_filename(dir, "memory.current", NULL), *hi = g_build_filename(dir, "memory.high", NULL),
+         *mx = g_build_filename(dir, "memory.max", NULL);
+    g_setenv("SKIM_MEMUSE_CGROUP", dir, TRUE);
+    g_file_set_contents(cur, "7340032000\n", -1, NULL);
+    g_file_set_contents(hi, "max\n", -1, NULL);
+    g_file_set_contents(mx, "max\n", -1, NULL);
+    SkimHdMemUse c;
+    skim_hd_memuse_read(&c);
+    const gboolean v2 = c.cgroup >= 0;        /* no "0::" line: no cgroup v2 here */
+    if (v2) {
+      check("cgroup: memory.current", c.cgroup == 7340032000LL);
+      check("cgroup: high and max \"max\" = no limit", c.limit == -1);
+      g_file_set_contents(mx, "12884901888\n", -1, NULL);
+      skim_hd_memuse_read(&c);
+      check("cgroup: high \"max\" = the max (MemoryMax=12G)", c.limit == 12884901888LL);
+      g_file_set_contents(hi, "10737418240\n", -1, NULL);
+      skim_hd_memuse_read(&c);
+      check("cgroup: high before max (MemoryHigh=10G)", c.limit == 10737418240LL);
+      GString *j = g_string_new(NULL);
+      skim_hd_memuse_json(&c, j);
+      check("JSON: cgroup, limit, helpers there",
+            jnum(j->str, "cgroup") == 7340032000LL && jnum(j->str, "limit") == 10737418240LL &&
+            jnum(j->str, "helpers") >= 0 && jnum(j->str, "helpers_n") >= 0);
+      g_string_free(j, TRUE);
+    } else {
+      printf("  (no cgroup v2 here: the stand-in is not checked)\n");
+    }
+    g_unsetenv("SKIM_MEMUSE_CGROUP");
+    g_free(cur); g_free(hi); g_free(mx); g_free(dir);
+  }
 
   SkimHdMem *m = skim_hd_mem_new(3600);
   SkimHdMemUse got = { 0 };
