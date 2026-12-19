@@ -955,6 +955,22 @@ int main(void) {
     skim_hd_config_clear(&c);
     check("[rbn] name blank = none",
           parse(&c, "[bands]\n20m=14045500\n[rbn]\nname=\nqth=  \n", NULL) && !c.rbn_name && !c.rbn_qth);
+    check("[rbn] level: none = the extractor in use (NULL)", !c.rbn_level);
+    skim_hd_config_clear(&c);
+    check("[rbn] level: a word of one's own, trimmed (Normal, strict-0.1)",
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel= Normal \n", NULL) && g_strcmp0(c.rbn_level, "Normal") == 0);
+    skim_hd_config_clear(&c);
+    check("… strict-0.1",
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=strict-0.1\n", NULL) && g_strcmp0(c.rbn_level, "strict-0.1") == 0);
+    skim_hd_config_clear(&c);
+    check("[rbn] level blank = the extractor in use",
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=  \n", NULL) && !c.rbn_level);
+    skim_hd_config_clear(&c);
+    check("[rbn] level refused: two words (the Aggregator takes one)",
+          !parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=very strict\n", NULL));
+    check("[rbn] level refused: a slash, 25 characters",
+          !parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=a/b\n", NULL) &&
+          !parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=abcdefghijklmnopqrstuvwxy\n", NULL));
     skim_hd_config_clear(&c);
     check("type=mock is the synthetic source",
           parse(&c, "[radio]\ntype=mock\n[bands]\n20m=14045500\n", NULL) &&

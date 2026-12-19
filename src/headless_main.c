@@ -334,6 +334,8 @@ typedef struct {
   int       exit_code;         /* != 0: stop the main loop with it            */
   SkimRbnFeed    *feed;
   SkimRbnFeed    *rbn;         /* [rbn]: the Aggregator's port (delayed)      */
+  char           *sett;        /* SKIMMER/SETT's bands ("lo-hi,…"), from the start */
+  char           *sett_level;  /* … and its validation level as answered now    */
   SkimHdPeers    *peers;       /* [peers]: other skimmers' feeds, aggregated  */
   SkimHdDiscovery *disco;      /* answers the LAN's "who is there"            */
   SkimHdHub      *hub;         /* [hub]: bands passed to workers              */
@@ -2976,6 +2978,7 @@ static void stats_minute(Hd *h) {
 static void worker_report(Hd *h);
 static void cluster_files_tick(Hd *h);
 static void restart_soon(Hd *h, const char *why);
+static void sett_refresh(Hd *h);
 
 /* 1 Hz: link supervision, rates, status. */
 static void rp_tick(Hd *h);
@@ -3842,6 +3845,7 @@ static gboolean tick(gpointer data) {
       g_error_free(se);
     }
   }
+  if (h->ticks % 60 == 0) { sett_refresh(h); }  /* SETT's level: learned's tag moves */
   if (h->archive && h->ticks % 60 == 0) {      /* [archive]: a gzip member a minute */
     GError *err = NULL;
     if (!skim_hd_archive_flush(h->archive, &err)) {
@@ -7118,6 +7122,60 @@ static int sett_cmp(gconstpointer a, gconstpointer b) {
   return (x > y) - (x < y);
 }
 
+/* SKIMMER/SETT's validation level (2026-12-19, Dan: "je možné normal vyměnit
+ * za aktuálně používaný typ extraktoru?" — the RBN's node list showed CW
+ * Skimmer's "normal", the Aggregator's skimValLevel from our "vlNormal"):
+ * [rbn] level as it is; else the extractor most CW bands decode with here
+ * (learned's tag turns learned-0.1o once its own dictionary decides; "text"
+ * without the evidence extractor); none here — the start before the
+ * decoders, a hub whose workers decode its CW (they take its [decode]) — the
+ * one the config gives a CW v4 band; no CW at all: CW Skimmer's Normal. */
+static char *rbn_level(const Hd *h) {
+  const SkimHdConfig *c = &h->cfg;
+  if (c->rbn_level) { return g_strdup(c->rbn_level); }
+  const char *best = NULL;
+  guint best_n = 0;
+  for (guint i = 0; i < h->nb; i++) {
+    const SkimPipeline *p = h->band[i].dec[M_CW].p;
+    if (!p) { continue; }
+    const char *x = skim_pipeline_extractor_name(p);
+    guint n = 0;
+    for (guint j = 0; j < h->nb; j++) {
+      const SkimPipeline *q = h->band[j].dec[M_CW].p;
+      if (q && g_strcmp0(skim_pipeline_extractor_name(q), x) == 0) { n++; }
+    }
+    if (n > best_n) {                          /* the most bands; a tie: the first */
+      best = x;
+      best_n = n;
+    }
+  }
+  if (best) { return g_strdup(best); }
+  gboolean cw = FALSE, v4 = FALSE;
+  for (guint i = 0; i < c->nb; i++) {
+    if (c->band[i].off || !c->band[i].cw) { continue; }
+    cw = TRUE;
+    v4 = v4 || c->band[i].cw_engine == SKIM_CW_ENGINE_V4;
+  }
+  return g_strdup(!cw ? "Normal" : v4 && c->ev ? skim_callev_preset_tag(c->ev_preset) : "text");
+}
+
+/* What SKIMMER/SETT answers on both ports: the bands of the start with the
+ * level now — set again only when the level moved (the Aggregator asks once,
+ * after its login; a link handed over a restart keeps what it was told). */
+static void sett_refresh(Hd *h) {
+  if (!h->sett || !(h->feed || h->rbn)) { return; }
+  char *lvl = rbn_level(h);
+  if (g_strcmp0(lvl, h->sett_level) == 0) {
+    g_free(lvl);
+    return;
+  }
+  if (h->feed) { skim_rbn_feed_set_bands(h->feed, lvl, h->sett); }
+  if (h->rbn) { skim_rbn_feed_set_bands(h->rbn, lvl, h->sett); }
+  if (h->rbn && h->sett[0]) { g_message("rbn: SKIMMER/SETT answers vl%s %s", lvl, h->sett); }
+  g_free(h->sett_level);
+  h->sett_level = lvl;
+}
+
 static char *sett_ranges(const SkimHdConfig *c) {
   double r[SKIM_HD_MAX_BANDS][2];
   guint n = 0;
@@ -7908,13 +7966,8 @@ int main(int argc, char **argv) {
     if (n) { g_message("spots: %u of the last %d h back from %s", n, SPOT_KEEP_S / 3600, h->spot_path); }
   }
   if (h->feed || h->rbn) { skim_rbn_feed_set_tap(h->feed ? h->feed : h->rbn, feed_tap, h); }
-  {                                            /* SKIMMER/SETT: the bands     */
-    char *sett = sett_ranges(c);
-    if (h->feed) { skim_rbn_feed_set_bands(h->feed, "Normal", sett); }
-    if (h->rbn) { skim_rbn_feed_set_bands(h->rbn, "Normal", sett); }
-    if (sett && h->rbn) { g_message("rbn: SKIMMER/SETT answers %s", sett); }
-    g_free(sett);
-  }
+  h->sett = sett_ranges(c);                    /* SKIMMER/SETT: the bands, the level */
+  sett_refresh(h);                             /* … again once the decoders run */
 
   if (c->peers && c->peers[0]) {
     if (!h->feed && !h->rbn) {
@@ -8008,6 +8061,7 @@ int main(int argc, char **argv) {
       }
     }
   }
+  sett_refresh(h);                             /* SETT's level: the decoders' extractor */
   if (c->feed_learn) { g_message("learn: decode tap in %s", learndir); }
   if (!h->gate) {
     g_message("feed gate: off");
@@ -8870,6 +8924,8 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->peers, skim_hd_peers_free);  /* they spot into the feed */
   g_clear_pointer(&h->feed, skim_rbn_feed_free);   /* it relays to rbn: first */
   g_clear_pointer(&h->rbn, skim_rbn_feed_free);
+  g_clear_pointer(&h->sett, g_free);
+  g_clear_pointer(&h->sett_level, g_free);
   spot_log_save(h);                  /* nothing spots any more: the page's spots kept */
   own_save(h);                       /* … and the station's own dictionary of today */
   g_clear_pointer(&h->spot_log, skim_hd_spotlog_free);

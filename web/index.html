@@ -1043,6 +1043,8 @@
               <small>the operator's name in the RBN's node list; English letters, no comma</small></label>
             <label>QTH <input name="rbn.qth" placeholder="e.g. Prague" maxlength="40" spellcheck="false" autocomplete="off">
               <small>where the station is, in the RBN's node list; English letters, no brackets</small></label>
+            <label class="adv">Validation level <input name="rbn.level" placeholder="the extractor in use" maxlength="24" spellcheck="false" autocomplete="off">
+              <small>what the RBN's node list shows as this node's validation level (CW Skimmer's Minimal, Normal, Aggressive, Paranoid). Empty = the extractor the CW bands decode with, e.g. strict-0.1 (text without the evidence extractor); a word of your own, e.g. Normal, goes as it is. One word, 24 characters at most. The Aggregator learns it as it connects: restart the Aggregator after a change.</small></label>
             <label class="adv">Delay <input name="rbn.delay_s" inputmode="numeric" placeholder="0" data-max="99">
               <small>seconds each spot is held before it goes to the RBN, 0–99</small></label>
           </fieldset>
