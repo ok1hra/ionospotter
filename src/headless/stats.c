@@ -9,7 +9,7 @@
  * slot of a minute in tier t is (minute / res mod len); a slot whose start
  * is not the current one is cleared first.
  *
- * File (version 13): a header, then the three rings one after the other.
+ * File (version 15): a header, then the three rings one after the other.
  * Native byte order — the file never leaves the machine that wrote it.
  * Versions 1 and 2 (the minutes only) are read, their week merged into the
  * coarser rings; versions 3–9 (the rings: 8 or 16 bands, two to four modes,
@@ -41,6 +41,8 @@
  *                 "rp_ovf": …, "rp_peak1": …, "rp_peak2": …, "rp_clip1": …, "rp_clip2": …,
  *                 "digi_drop": …, "pipe_drop": …, "ft8_skip": …, "js8_skip": …, "v4_late": …,
  *                 "rp_boot": …, "pipe_blocks": …, "ft8_cycles": …, "js8_periods": …, "rp_pkts": …,
+ *                 "mem_anon": …, "mem_swap": …, "mem_used": …, "mem_free": …, "mem_huge": …,
+ *                 "mem_helpers": …, "mem_cgroup": …, "mem_limit": …   (v15, MiB),
  *                 "lost_mean": …, "digi_drop_mean": …, "v4_late_mean": … } }
  *   A bucket sums the counts (spots, stations, folded, gate_below), averages
  *   the levels (active, cpu, clients, snr, streaming = the share of minutes
@@ -61,7 +63,7 @@
 #include "json.h"
 
 #define MAGIC   "SKIMSTAT"
-#define VERSION 14                   /* 3: the 15-minute and hour rings;
+#define VERSION 15                   /* 3: the 15-minute and hour rings;
                                       * 4: the CPU temperature;
                                       * 5: the thermal guard's pauses;
                                       * 6: FT8, the helpers' CPU;
@@ -73,7 +75,9 @@
                                       *     Red Pitaya's restarts;
                                       * 12: the totals behind the losses;
                                       * 13: WSPR and JTTY;
-                                      * 14: OHF                            */
+                                      * 14: OHF;
+                                      * 15: the memory                     */
+#define V14_SG_N 28                  /* versions 12–14's global metrics      */
 #define V11_SG_N 24                  /* version 11's global metrics          */
 #define V10_SM_N 7                   /* versions 5–10's band metrics         */
 #define V10_SG_N 23                  /* version 10's global metrics          */
@@ -123,6 +127,12 @@ static const struct { const char *name; Agg agg; } GLOB_M[SKIM_SG_N] = {
   [SKIM_SG_V4_LATE] = { "v4_late", AGG_MAX },   [SKIM_SG_RP_BOOT] = { "rp_boot", AGG_SUM },
   [SKIM_SG_PIPE_BLOCKS] = { "pipe_blocks", AGG_SUM }, [SKIM_SG_FT8_CYCLES] = { "ft8_cycles", AGG_SUM },
   [SKIM_SG_JS8_PERIODS] = { "js8_periods", AGG_SUM }, [SKIM_SG_RP_PKTS] = { "rp_pkts", AGG_SUM },
+  /* v15: the memory, MiB — the parts a bucket's mean (they stack: a mean of
+   * sums is the sum of the means), the cgroup its highest, the limit its last */
+  [SKIM_SG_MEM_ANON] = { "mem_anon", AGG_MEAN },     [SKIM_SG_MEM_SWAP] = { "mem_swap", AGG_MEAN },
+  [SKIM_SG_MEM_USED] = { "mem_used", AGG_MEAN },     [SKIM_SG_MEM_FREE] = { "mem_free", AGG_MEAN },
+  [SKIM_SG_MEM_HUGE] = { "mem_huge", AGG_MEAN },     [SKIM_SG_MEM_HELPERS] = { "mem_helpers", AGG_MEAN },
+  [SKIM_SG_MEM_CGROUP] = { "mem_cgroup", AGG_MAX },  [SKIM_SG_MEM_LIMIT] = { "mem_limit", AGG_LAST },
 };
 
 typedef struct {
@@ -260,9 +270,9 @@ typedef struct {
  * no JTTY), this version's global ones. */
 typedef struct {
   float band[SKIM_STATS_BANDS][V7_MODES][SKIM_SM_N];
-  float glob[SKIM_SG_N];
+  float glob[V14_SG_N];
 } MinuteV12;
-#define NV12 (SKIM_STATS_BANDS * V7_MODES * SKIM_SM_N + SKIM_SG_N)
+#define NV12 (SKIM_STATS_BANDS * V7_MODES * SKIM_SM_N + V14_SG_N)
 typedef struct {
   gint64    start;
   MinuteV12 m;
@@ -272,14 +282,27 @@ typedef struct {
 /* Version 13: this version's bands, band and global metrics, 6 modes (no OHF). */
 typedef struct {
   float band[SKIM_STATS_BANDS][V13_MODES][SKIM_SM_N];
-  float glob[SKIM_SG_N];
+  float glob[V14_SG_N];
 } MinuteV13;
-#define NV13 (SKIM_STATS_BANDS * V13_MODES * SKIM_SM_N + SKIM_SG_N)
+#define NV13 (SKIM_STATS_BANDS * V13_MODES * SKIM_SM_N + V14_SG_N)
 typedef struct {
   gint64    start;
   MinuteV13 m;
   guint8    n[NV13];
 } SlotV13;
+
+/* Version 14: this version's bands, modes and band metrics, 28 global ones
+ * (no memory). */
+typedef struct {
+  float band[SKIM_STATS_BANDS][SKIM_STATS_MODES][SKIM_SM_N];
+  float glob[V14_SG_N];
+} MinuteV14;
+#define NV14 (SKIM_STATS_BANDS * SKIM_STATS_MODES * SKIM_SM_N + V14_SG_N)
+typedef struct {
+  gint64    start;
+  MinuteV14 m;
+  guint8    n[NV14];
+} SlotV14;
 
 /* Version 3: a ring slot of those. */
 typedef struct {
@@ -531,11 +554,13 @@ static gboolean load(SkimStats *s) {
                        len == file_len8_of(sizeof(SlotV10));
   const gboolean v11 = head_ok && rings8_ok && h->version == 11 && h->sg_n == V11_SG_N &&
                        len == file_len8_of(sizeof(SlotV11));
-  const gboolean v12 = head_ok && rings8_ok && h->version == 12 && h->sg_n == SKIM_SG_N &&
+  const gboolean v12 = head_ok && rings8_ok && h->version == 12 && h->sg_n == V14_SG_N &&
                        len == file_len8_of(sizeof(SlotV12));
-  const gboolean v13 = head_ok && rings8_ok && h->version == 13 && h->sg_n == SKIM_SG_N &&
+  const gboolean v13 = head_ok && rings8_ok && h->version == 13 && h->sg_n == V14_SG_N &&
                        len == file_len8_of(sizeof(SlotV13));
-  const gboolean v14 = head_ok && rings8_ok && h->version == VERSION && h->sg_n == SKIM_SG_N &&
+  const gboolean v14 = head_ok && rings8_ok && h->version == 14 && h->sg_n == V14_SG_N &&
+                       len == file_len8_of(sizeof(SlotV14));
+  const gboolean v15 = head_ok && rings8_ok && h->version == VERSION && h->sg_n == SKIM_SG_N &&
                        len == file_len();
   gboolean same = FALSE;
   if (v1 || v2) {
@@ -679,7 +704,7 @@ static gboolean load(SkimStats *s) {
       for (guint i = 0; i < TIER[t].len; i++) {
         SkimStatsMinute m;
         guint8 n[NV];
-        from_older(&m, n, SKIM_STATS_BANDS, &in[i].m.band[0][0][0], SKIM_SM_N, in[i].m.glob, SKIM_SG_N,
+        from_older(&m, n, SKIM_STATS_BANDS, &in[i].m.band[0][0][0], SKIM_SM_N, in[i].m.glob, V14_SG_N,
                    in[i].n, V7_MODES);
         Slot *o = &s->ring[t][i];
         o->start = in[i].start;
@@ -700,7 +725,7 @@ static gboolean load(SkimStats *s) {
       for (guint i = 0; i < TIER[t].len; i++) {
         SkimStatsMinute m;
         guint8 n[NV];
-        from_older(&m, n, SKIM_STATS_BANDS, &in[i].m.band[0][0][0], SKIM_SM_N, in[i].m.glob, SKIM_SG_N,
+        from_older(&m, n, SKIM_STATS_BANDS, &in[i].m.band[0][0][0], SKIM_SM_N, in[i].m.glob, V14_SG_N,
                    in[i].n, V13_MODES);
         Slot *o = &s->ring[t][i];
         o->start = in[i].start;
@@ -713,7 +738,28 @@ static gboolean load(SkimStats *s) {
     g_message("stats: %s is a version 13 history — carried over, OHF starts now "
               "(the old file kept as %s, for an older build)", s->path, kept);
     g_free(kept);
-  } else if (v14) {
+  } else if (v14) {                            /* slot by slot, the memory empty */
+    int from[SKIM_STATS_BANDS];
+    columns(h8->names, SKIM_STATS_BANDS, s, from);
+    for (guint t = 0; t < NTIER; t++) {
+      const SlotV14 *in = (const SlotV14 *)(data + ring_offset8_of(t, sizeof(SlotV14)));
+      for (guint i = 0; i < TIER[t].len; i++) {
+        SkimStatsMinute m;
+        guint8 n[NV];
+        from_older(&m, n, SKIM_STATS_BANDS, &in[i].m.band[0][0][0], SKIM_SM_N, in[i].m.glob, V14_SG_N,
+                   in[i].n, SKIM_STATS_MODES);
+        Slot *o = &s->ring[t][i];
+        o->start = in[i].start;
+        remap(&o->m, &m, from, s->nb, o->n, n);
+      }
+    }
+    s->dirty = TRUE;                           /* written as this version   */
+    char *kept;
+    keep_old(s, data, len, h->version, &kept);
+    g_message("stats: %s is a version 14 history — carried over, the memory starts now "
+              "(the old file kept as %s, for an older build)", s->path, kept);
+    g_free(kept);
+  } else if (v15) {
     int from[SKIM_STATS_BANDS];
     columns(h8->names, SKIM_STATS_BANDS, s, from);
     for (guint t = 0; t < NTIER; t++) {

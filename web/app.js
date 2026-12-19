@@ -1963,9 +1963,10 @@ function renderStats() {
   $('#card-cpu').hidden = !g.cpu && !g.cpu_temp;
   if (g.cpu || g.cpu_temp) renderCpu(d, x, g);
   renderRp(x, g);
+  renderMem(x, g);
   renderDisk(x, d.disk);
   renderWorkers(d, x, g);
-  ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-disk'].forEach((id) => loading(id, false));
+  ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-mem', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
 // the CPU card: the decoders' share stacked under the total, IQ lost, and
@@ -2066,6 +2067,71 @@ function renderLoad(x, g) {
   Charts.area($('#chart-cpu'), x, layers, all, (v) => `${fmt(v)} %`, 'CPU, all, % of a core',
     g.lost ? { name: 'IQ lost, worst minute', values: g.lost, color: lostColor,
       fmtV: (v) => `${fmt(v, 3)} %`, fmtTick: (v) => `${+v.toPrecision(2)} %` } : undefined);
+}
+// the memory IonoSpotter takes (memuse.c; Dan, 2026-12-19: "karta Paměť"):
+// stats.json's mem_* series (v15, MiB, a minute's reading; null from outside —
+// the card stays hidden there), the now from status.json's memory. The
+// process's anonymous memory, resident and in swap, split by malloc's
+// mallinfo2: what the program holds (in use), what malloc keeps for nobody
+// after a peak (free), the rest (outside malloc: stacks, …); its helper
+// programs on top; the service's cgroup limit dashed (hra3 2026-12-17: a 3 G
+// MemoryHigh under a 6.5 G process swapped and dropped 48 k blocks)
+function renderMem(x, g) {
+  const has = (a) => a && a.some((v) => v != null);
+  $('#card-mem').hidden = !has(g.mem_anon);
+  if ($('#card-mem').hidden) return;
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const nul = x.t.map(() => null);
+  const used = g.mem_used || nul, free = g.mem_free || nul, swap = g.mem_swap || nul, helpers = g.mem_helpers || nul;
+  const lim = g.mem_limit || nul, huge = g.mem_huge || nul, cg = g.mem_cgroup || nul;
+  const proc = g.mem_anon.map((v, i) => (v == null ? null : v + (swap[i] || 0)));
+  // malloc counts what it handed out, pages never written too (a calloc'd
+  // ring not yet filled): the parts are cut to what the process has
+  const split = (u, f, p) => {
+    if (p == null || u == null || f == null) return [null, null, null];
+    const uu = Math.min(u, p), ff = Math.min(f, p - uu);
+    return [uu, ff, p - uu - ff];
+  };
+  const parts = proc.map((v, i) => split(used[i], free[i], v));
+  const [usedC, freeC, rest] = [0, 1, 2].map((k) => parts.map((q) => q[k]));
+  const tot = proc.map((v, i) => (v == null ? null : v + (helpers[i] || 0)));
+  const limNow = [...lim].reverse().find((v) => v != null);
+  const top = Math.max(limNow || 0, ...tot.filter((v) => v != null));
+  const [div, unit] = top >= 1024 ? [1024, 'GiB'] : [1, 'MiB'];
+  const U = (a) => a.map((v) => (v == null ? null : v / div));
+  const fv = (v) => `${fmt(v, unit === 'GiB' ? (v < 10 ? 2 : 1) : 0)} ${unit}`;
+  const mib = (v) => (v >= 1024 ? `${fmt(v / 1024, v < 10240 ? 2 : 1)} GiB` : `${fmt(v, 0)} MiB`);
+  const m = status && status.memory, B = (b) => (b == null ? null : b / 1048576);
+  const now = (b) => (m && b != null ? ` <span class="mut">${mib(B(b))}</span>` : '');
+  const mp = m && m.rss_anon != null ? split(m.in_use, m.free, m.rss_anon + (m.swap || 0)) : [null, null, null];
+  const layers = [
+    { name: 'held by the program (malloc: in use)', color: Charts.seriesColor(0), values: U(usedC), now: mp[0] },
+    { name: 'kept by malloc for nobody (free after a peak)', color: css('--warn'), values: U(freeC), opacity: 0.6, now: mp[1] },
+    { name: 'the rest of the process (outside malloc)', color: css('--axis'), values: U(rest), now: mp[2] },
+    { name: 'its helper programs (FT8, JS8, JTTY, OHF, WSPR … decoders)', color: modeColor('ft8'), values: U(helpers), now: m && m.helpers },
+  ];
+  const anySwap = swap.some((v) => v);
+  const bad = css('--bad');
+  $('#mem-sub').textContent = `this PC's memory IonoSpotter takes, in ${unit}, stacked: what the program holds, what malloc ` +
+    'keeps for nobody after a peak (it is not given back to the system), the rest of the process, its helper programs' +
+    (anySwap ? '; the process in swap, MiB (right)' : '') + (limNow != null ? '; dashed, the service\'s memory limit' : '') +
+    ' — a reading a minute, a bucket\'s mean, shown only at home';
+  const nowAll = m && m.rss_anon != null ? m.rss_anon + (m.swap || 0) + (m.helpers || 0) : null;
+  $('#legend-mem').innerHTML = layers.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.name)}${now(l.now)}</span>`).join('') +
+    `<span><i class="line"></i>all${nowAll != null ? ` <b>${mib(B(nowAll))}</b>` : ''}</span>` +
+    (anySwap || (m && m.swap) ? `<span><i class="line" style="border-color:${bad};opacity:1"></i>the process in swap${anySwap ? ' (right)' : ''}${now(m && m.swap)}</span>` : '') +
+    (m && m.anon_huge != null ? `<span class="mut">in huge pages ${mib(B(m.anon_huge))}</span>` : '') +
+    (limNow != null ? `<span><i class="line dash" style="border-color:${bad};opacity:1"></i>the service's limit ${mib(limNow)}` +
+      (m && m.cgroup != null ? ` <span class="mut">its cgroup now ${mib(B(m.cgroup))}, the page cache too</span>` : '') + '</span>' : '');
+  Charts.area($('#chart-mem'), x, layers, U(tot), fv, 'IonoSpotter, all',
+    anySwap ? { name: 'the process in swap', values: swap, color: bad, fmtV: (v) => `${fmt(v, 0)} MiB`, fmtTick: (v) => `${+v.toPrecision(3)} MiB` } : undefined,
+    { mark: limNow != null ? { value: limNow / div, label: `limit ${mib(limNow)}` } : null,
+      tipRows: [
+        { name: 'of the process in huge pages', values: huge, fmtV: mib },
+        { name: 'its cgroup, the page cache too (highest)', values: cg, fmtV: mib },
+        { name: 'the service\'s limit', values: lim, fmtV: mib },
+        ...(anySwap ? [] : [{ name: 'the process in swap', values: swap, fmtV: mib }]),
+      ] });
 }
 // the disk IonoSpotter's data takes (diskuse.c; Dan, 2026-12-09): stats.json
 // carries it to the LAN and the manager only — a visitor from outside never
@@ -2845,7 +2911,7 @@ tabs.stats = {
     if (!force && stats.data && !stats.sited && status) renderStats();
     // history moves by the minute: refetch at most every 30 s
     if (!force && (stats.end || Date.now() - stats.at < 30000)) return;   // a past window stays
-    ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-disk'].forEach((id) => $(id).classList.add('loading'));
+    ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-mem', '#chart-disk'].forEach((id) => $(id).classList.add('loading'));
     stats.at = Date.now();                     // a failed load is tried again in 30 s, not at every status
     try {
       stats.data = await stGet(`stats.json?hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);

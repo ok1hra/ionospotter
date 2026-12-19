@@ -334,7 +334,17 @@ here; what was done and why is in git.
   5.4 GB (12-17), in steps with the load (the sunrise interferer +0.8 GB in
   a minute) that never came back, THP `always` there (5.25 of 7 GB anon in
   huge pages, 12-19) — nobody could tell the decoders' data from what malloc
-  keeps after a peak.
+  keeps after a peak. Also its helper programs (`helpers`, `helpers_n`:
+  RssAnon + VmSwap of its children and theirs) and its cgroup v2
+  (`cgroup` = memory.current, `limit` = memory.high else memory.max;
+  `SKIM_MEMUSE_CGROUP` = the gate's stand-in dir). **Statistics → Memory**
+  (same day, Dan: "karta Paměť"): stats.bin v15's `mem_anon`, `mem_swap`,
+  `mem_used`, `mem_free`, `mem_huge`, `mem_helpers` (MiB, a bucket's mean),
+  `mem_cgroup` (highest), `mem_limit` (last) — `null` from outside
+  (`stats_public`); the card stacks in use / malloc's free / the rest /
+  helpers, malloc's parts cut to the process's resident + swap (it counts
+  pages never written), swap on the right scale, the limit dashed
+  (`Charts.area` `opts.mark`, `opts.tipRows`).
 - **Stations heard not calling** (2026-12-02, Dan; CW): the pipeline's
   `skim_pipeline_set_heard_cb` — the text path's records with cq FALSE that
   pass the RBN gate but for the CQ, the evidence extractor's callers — go to
@@ -1220,7 +1230,8 @@ here; what was done and why is in git.
   the table's status column says what a worker or a guard does
   with the band; statistics (`stats.c`, three
   rings: 1 min × 7 d, 15 min × 90 d, 1 h × 2 y, saved in place; file
-  version 14 (2026-12-11, Dan: "přidej k nějaké řídké statistice, třeba
+  version 15 (2026-12-19, Dan) = the memory (8 global series, above), a v14
+  file carried over as `stats.bin.v14`, ≈ 169 MB; version 14 (2026-12-11, Dan: "přidej k nějaké řídké statistice, třeba
   jtty") = OHF as mode 6 (`ohf_heard` = a burst's header read, `ohf_spot`
   the spots; the third chart's lower half JTTY + OHF summed a band, each
   its row in the summary), a v13 file carried over as `stats.bin.v13`,
