@@ -141,7 +141,8 @@ typedef struct {
    * NULL (404) — sent as an attachment, never rendered */
   GBytes     *(*ohf_file)(const char *path, char **name, gpointer user);
   SkimHdWebPost config_post, config_import, restart, rollback, deepcw, update_post, v4bench,
-                redpitaya_post, phase_post, ppm_post, goodcalls_post, speedtest_post;
+                redpitaya_post, phase_post, ppm_post, goodcalls_post, speedtest_post,
+                share_post;           /* POST /api/share: the manager stops a client of the shared IQ */
   /* POST /api/ptt: the station transmits (tx) or not; from = the client's
    * address, for the log */
   void        (*ptt)(gboolean tx, const char *from, gpointer user);

@@ -90,6 +90,7 @@ static guint64 du_fd(int fd, const Root *skip, guint ns, int depth) {
 
 static gboolean stats_name(const char *n) {
   return g_str_has_prefix(n, "stats.bin") || g_str_has_prefix(n, "disk-hist.tsv") ||
+         g_str_has_prefix(n, "share-hist.bin") ||
          ((g_str_has_prefix(n, "phase-") || g_str_has_prefix(n, "digi-")) && strstr(n, ".bin")) ||
          (g_str_has_prefix(n, "prop-") && strstr(n, ".tsv"));
 }

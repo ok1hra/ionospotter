@@ -519,6 +519,7 @@ const wkCardShow = () => { $('#card-workers').hidden = !(wkCard.live || wkCard.s
 function renderStatus(d) {
   workerPhase(d);
   status = d;
+  shareClients(d);                                  // Settings → Receiver → Share the IQ (the manager's page only)
   if (!hashTuned) tuneFromHash();
   // Fast RX (rx.html): the menu's link and the DX cluster's ⚡ while this viewer may tune one
   { const fx = $('#nav-fastrx'); if (fx) fx.hidden = !d.fastrx; }
@@ -908,6 +909,15 @@ function renderStatus(d) {
         `${fmt(d.ptt.n)} over${d.ptt.n === 1 ? '' : 's'} since the start` +
         `${d.ptt.last ? `, the last at ${new Date(d.ptt.last * 1000).toISOString().slice(11, 19)} UTC` : ''}` +
         `${d.ptt.via === 'hub' ? ' (the hub\'s PTT)' : d.ptt.via === 'http' ? ' (POST /api/ptt)' : ''}</dd>`
+      : '') +
+    // the shared IQ ([share], p1share.c): only while it is on (the LAN's status.json)
+    (d.share
+      ? `<dt>shared IQ</dt><dd>${d.share.disabled ? `off — ${esc(d.share.disabled)}`
+        : `UDP ${esc(String(d.share.port))} as a Red Pitaya · ${fmt((d.share.bands || []).length)} band${(d.share.bands || []).length === 1 ? '' : 's'} · ` +
+          `${fmt((d.share.clients || []).length)} of ${fmt(d.share.clients_max)} programs` +
+          `${(d.share.clients || []).length ? ` (${fmt(d.share.clients.reduce((a, c) => a + (c.mbps || 0), 0), 1)} Mb/s)` : ''}` +
+          `${d.share.refused ? ` · ${fmt(d.share.refused)} start${d.share.refused === 1 ? '' : 's'} not taken` : ''}` +
+          `${d.share.load >= 0.005 ? ` · its thread ${fmt(100 * d.share.load, 1)} % of a core` : ''}`}</dd>`
       : '') +
     `<dt>learned gate</dt><dd>${g ? `${esc(g.id)} · ${esc(g.mode)} · threshold ${fmt(g.threshold, 2)} · ` +
       `${fmt(g.below)} of ${fmt(g.spots)} below · CW only` : 'off'}</dd>` +
@@ -1966,6 +1976,7 @@ function renderStats() {
   renderMem(x, g);
   renderDisk(x, d.disk);
   renderWorkers(d, x, g);
+  renderShareHist(x, d.share);
   ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-mem', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
@@ -2007,6 +2018,35 @@ function renderWorkers(d, x, g) {
   Charts.line($('#chart-wload'), x, l0.values,
     { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
       more: [...lmore, ...(hereLoad ? [{ name: here.name, color: here.color, values: hereLoad }] : [])] });
+}
+// the shared IQ in time (share_hist.h): stats.json "share" — the LAN and
+// the manager only (from outside the card stays hidden)
+function renderShareHist(x, s) {
+  $('#card-share').hidden = !s;
+  if (!s) return;
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const cP = Charts.seriesColor(0), cR = Charts.seriesColor(1), cD = Charts.seriesColor(2), cM = Charts.seriesColor(7);
+  const lineKey = (c, t) => `<span><i class="line" style="border-color:${c};opacity:1"></i>${t}</span>`;
+  $('#legend-share-use').innerHTML = lineKey(cP, 'programs') + lineKey(cR, 'their receivers');
+  Charts.line($('#chart-share-use'), x, s.clients, { name: 'programs', color: cP, fmtV: (v) => fmt(v), fmtTick: (v) => fmt(v),
+    height: 100, minSpan: 10, more: [{ name: 'their receivers', color: cR, values: s.rx }] });
+  const ddc = s.ddc || s.cpu.map(() => null);
+  const layers = [
+    { name: 'the DDC (receivers off a band\'s centre or rate)', color: cD, values: ddc },
+    { name: 'the rest (the packets, the sends)', color: css('--axis'),
+      values: s.cpu.map((v, i) => (v == null ? null : Math.max(0, v - (ddc[i] || 0)))) },
+  ];
+  $('#legend-share-load').innerHTML = layers.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.name)}</span>`).join('') +
+    '<span><i class="line"></i>its thread, all</span>' + lineKey(cM, 'Mb/s sent (right)');
+  Charts.area($('#chart-share-load'), x, layers, s.cpu, (v) => `${fmt(v, v < 10 ? 2 : 1)} %`, 'its thread, % of a core',
+    { name: 'Mb/s sent', values: s.mbps, color: cM, fmtV: (v) => `${fmt(v, v < 10 ? 2 : 1)} Mb/s`, fmtTick: (v) => `${+v.toPrecision(2)}` });
+  const any = (a) => a && a.some((v) => v);
+  $('#share-short').hidden = !any(s.zeros) && !any(s.late);
+  if ($('#share-short').hidden) return;
+  const cZ = css('--warn'), cL = css('--bad');
+  $('#legend-share-short').innerHTML = lineKey(cZ, 'zeros') + lineKey(cL, 'packets skipped, the worst minute');
+  Charts.line($('#chart-share-short'), x, s.zeros, { name: 'zeros', color: cZ, fmtV: (v) => `${fmt(v, 2)} %`,
+    fmtTick: (v) => `${fmt(v)} %`, height: 100, minSpan: 10, more: [{ name: 'packets skipped, the worst minute', color: cL, values: s.late }] });
 }
 function renderCpu(d, x, g) {
   $('#cpu-load').hidden = !g.cpu;
@@ -3885,6 +3925,7 @@ function drawBandsSkrs(list, note) {
   phaseModeShow(list);
   rpDiagram();
   drawMatrix();
+  shareDraw();
   $('#band-add').disabled = !may || list.filter((b) => b.on || setUp(b)).length >= MAX_LISTED;
   wsprShow();
 }
@@ -3917,9 +3958,212 @@ function drawBands(list, note) {
   phaseModeShow(list);
   rpDiagram();
   drawMatrix();
+  shareDraw();
   $('#band-add').disabled = !may || list.filter((b) => b.on || setUp(b)).length >= MAX_LISTED;
   wsprShow();
 }
+// ---- [share]: this PC as a Red Pitaya (Settings → Receiver; p1share.c, docs/SHARE.md) ----
+// The bands as the table edits them, each with the inputs it is received on;
+// the hidden share.bands is the one truth: blank = every band on every
+// input it has (a band added later comes by itself), "none", or
+// "20m, 40m:1, 10m:12". The ticks are read from it at every redraw, and it
+// is written again only when a tick changes or it names what the table no
+// longer has (a band gone, an input gone): Save never trips over a band
+// renamed or removed, and a fresh fill leaves the form unchanged.
+function shareInputs(tr) {                        // as config.c: phased = both, Split = the IP's, else in=
+  const v = tr.querySelector('[data-k=input]').value, ip = tr.querySelector('[data-k=ip]').value;
+  if (v === '12' || ip === 'ab') return [1, 2];
+  if (rpSplit()) return [ip === 'b' ? 2 : 1];
+  return [v === '2' ? 2 : 1];
+}
+// every band of the table, top-down (10 m first); one that is off is kept
+// in the words as they name it (config.c takes it and shares nothing of it)
+// and comes back ticked as it was once it is on again
+function shareBands() {
+  return [...document.querySelectorAll('#band-rows tr')].map((tr) => {
+    const ip = tr.querySelector('[data-k=ip]').value;
+    const rate = skrsOn() ? (Number(tr.querySelector('[data-k=rate]').value) || bandRate()) : ipRate(ip === 'b' ? 'b' : 'a');
+    const kv = tr.querySelector('[data-k=khz]').value.trim();
+    const hz = kv ? Math.round(parseKhz(kv) * 1000) : Number(tr.dataset.def) || 0;
+    return { name: rowName(tr), hz, rate, ins: shareInputs(tr), on: tr.querySelector('[data-k=on]').checked };
+  });
+}
+const shareSplit = (w) => { const i = w.lastIndexOf(':'); return i > 0 ? [w.slice(0, i), w.slice(i + 1)] : [w, '']; };
+const shareList = (v) => String(v || '').trim().split(/[\s,]+/).filter(Boolean);
+// what a share.bands value shares of the bands on: "name:k" pairs; stale =
+// it names a band the table has not, or an input a band on has not (config.c
+// would refuse it — the words are made again from the ticks)
+function shareWants(v, bands) {
+  v = String(v || '').trim();
+  const pairs = new Set();
+  let stale = false;
+  if (!v) {
+    for (const b of bands) if (b.on) for (const k of b.ins) pairs.add(`${b.name}:${k}`);
+    return { pairs, stale };
+  }
+  if (/^none$/i.test(v)) return { pairs, stale };
+  for (const w of shareList(v)) {
+    const [name, ins] = shareSplit(w);
+    const b = bands.find((x) => x.name === name);
+    if (!b) { stale = true; continue; }
+    if (!b.on) continue;
+    if (!/^(|1|2|12|21)$/.test(ins)) { stale = true; continue; }
+    const want = ins === '' ? b.ins : ins === '1' ? [1] : ins === '2' ? [2] : [1, 2];
+    for (const k of want) {
+      if (b.ins.includes(k)) pairs.add(`${name}:${k}`); else stale = true;
+    }
+  }
+  return { pairs, stale };
+}
+function shareCompose() {                        // the ticks → the field's words
+  const rows = [...document.querySelectorAll('#share-rows tr')];
+  const offs = new Set(shareBands().filter((b) => !b.on).map((b) => b.name));
+  const kept = shareList($('[name="share.bands"]').value).filter((w) => offs.has(shareSplit(w)[0]));
+  let all = rows.length > 0 && !kept.length, any = kept.length > 0;
+  const words = [];
+  for (const tr of rows.slice().reverse()) {     // frequency order, as [bands]
+    const boxes = [...tr.querySelectorAll('.sh-in')];
+    const on = boxes.filter((c) => c.checked).map((c) => Number(c.dataset.in));
+    if (on.length !== boxes.length) all = false;
+    if (!on.length) continue;
+    any = true;
+    words.push(on.length === boxes.length ? tr.dataset.name : `${tr.dataset.name}:${on.join('')}`);
+  }
+  return all ? '' : any ? [...words, ...kept].join(', ') : 'none';
+}
+function shareSet(v) {
+  const hid = $('[name="share.bands"]');
+  if (!hid || hid.value === v) return;
+  hid.value = v;
+  hid.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function shareMark() {
+  const rows = [...document.querySelectorAll('#share-rows tr')];
+  for (const tr of rows) tr.classList.toggle('off', !tr.querySelector('.sh-in:checked'));
+  for (const k of [1, 2]) {
+    const all = $(`#sh-all${k}`);
+    if (!all) continue;
+    const boxes = [...document.querySelectorAll(`#share-rows .sh-in[data-in="${k}"]`)];
+    const n = boxes.filter((c) => c.checked).length;
+    all.disabled = !boxes.length || all.dataset.locked === '1';
+    all.checked = boxes.length > 0 && n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+  }
+  const both = rows.some((tr) => tr.querySelectorAll('.sh-in:checked').length === 2);
+  const dl = $('#share-dflt-l');
+  if (dl) dl.hidden = !both;
+}
+function shareDraw() {
+  const t = $('#share-rows'), hid = $('[name="share.bands"]');
+  if (!t || !hid) return;
+  const bands = shareBands(), may = !!(cfg.data && cfg.data.may_change);
+  const want = shareWants(hid.value, bands);
+  for (const k of [0, 1]) {
+    const sp = document.querySelector(`#share-tab .ant${k + 1}`);
+    if (sp) sp.textContent = antIn(k);
+    const all = $(`#sh-all${k + 1}`);
+    if (all) all.dataset.locked = may ? '' : '1';
+  }
+  t.replaceChildren(...bands.filter((b) => b.on).map((b) => {
+    const tr = document.createElement('tr');
+    tr.dataset.name = b.name;
+    const cell = (k) => (b.ins.includes(k)
+      ? `<td><input type="checkbox" class="sh-in" data-in="${k}"${want.pairs.has(`${b.name}:${k}`) ? ' checked' : ''}${may ? '' : ' disabled'}` +
+        ` title="${esc(`${b.name} from ${antIn(k - 1)} to the programs`)}"></td>`
+      : `<td class="mut" title="${esc(`${b.name} is not received on ${antIn(k - 1)}`)}">–</td>`);
+    const at = b.hz > 0 ? `${fmtKhz(b.hz / 1000, 1, ' ')} kHz at ${b.rate / 1000} kHz` : '–';
+    tr.innerHTML = `<td class="l">${esc(b.name)}</td><td class="l" title="a receiver of the program there gets ${esc(b.name)}'s IQ as the board sent it">${esc(at)}</td>` +
+      `${cell(1)}${cell(2)}<td class="mut">${fmt(wireMbps(1, b.rate), 1)}</td>`;
+    return tr;
+  }));
+  const none = $('#share-none');
+  if (none) none.hidden = bands.some((b) => b.on);
+  if (want.stale && bands.length) shareSet(shareCompose());   // a band or an input it named is gone
+  shareMark();
+}
+on('#share-tab', 'change', (e) => {
+  const m = /^sh-all([12])$/.exec(e.target.id || '');
+  if (m) for (const c of document.querySelectorAll(`#share-rows .sh-in[data-in="${m[1]}"]`)) c.checked = e.target.checked;
+  shareSet(shareCompose());
+  shareMark();
+});
+// the bands' table edited (a band on, off, moved, renamed, its antenna): the palette follows
+on('#band-rows', 'input', () => shareDraw());
+on('#band-rows', 'change', () => shareDraw());
+// the saved summary: the band × input pairs that go on and off
+function shareDiff(a, b) {
+  const bands = shareBands(), s0 = shareWants(a, bands).pairs, s1 = shareWants(b, bands).pairs;
+  const name = (p) => p.replace(/:(\d)$/, (m, k) => ` IN${k}`);
+  const on = [...s1].filter((p) => !s0.has(p)), off = [...s0].filter((p) => !s1.has(p));
+  return [on.length ? `on ${on.map(name).join(', ')}` : '', off.length ? `off ${off.map(name).join(', ')}` : '']
+    .filter(Boolean).join('; ') || shareWords(b);
+}
+function shareWords(v) {
+  v = String(v || '').trim();
+  return !v ? 'every band on every input' : /^none$/i.test(v) ? 'none' : v;
+}
+// the clients streaming now (status.json share — the manager's has their addresses)
+const SHARE_HOW = { pass: 'the band\'s IQ, byte for byte', ddc: 'the DDC: the band\'s IQ moved to it',
+  noband: 'zeros — on no shared band', noinput: 'zeros — that input of the band is not shared',
+  cpu: 'zeros — no CPU for a new DDC receiver now (the decoders first; tried again every 2 s)',
+  thermal: 'zeros — no new DDC receiver while the CPU\'s guard holds a decoder off (tried again every 2 s)' };
+function shareClients(d) {
+  const box = $('#share-clients');
+  if (!box) return;
+  const sh = d && d.share;
+  if (!sh) { box.replaceChildren(); return; }
+  const ago = (s) => (s === null || s === undefined ? '–' : s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${fmt(s / 3600, 1)} h ago`);
+  const hot = (sh.bands || []).filter((b) => b.used && b.why).map((b) => `${b.band}: ${b.why}`);
+  let h = '';
+  if (sh.disabled) h += `<p class="warn">Not serving: ${esc(sh.disabled)}</p>`;
+  else if (sh.offline) h += `<p class="warn">The receiver is offline (${esc(sh.offline)}): the programs get zeros at their own pace until it is back.</p>`;
+  if (hot.length) h += `<p class="warn">No IQ now for ${esc(hot.join(', '))} — the programs get zeros there.</p>`;
+  if (sh.ddc_no) h += `<p class="warn">No new receiver off a band's centre or rate now: ${sh.ddc_no === 'thermal' ? 'the CPU\'s thermal guard holds a decoder off' : 'the decoders are short of CPU'} — the ones running go on.</p>`;
+  const cl = sh.clients || [];
+  if (!cl.length) {
+    h += `<p class="mut">No program takes the IQ now${sh.port ? ` (UDP ${sh.port}, up to ${sh.clients_max} at once)` : ''}.` +
+      `${sh.refused ? ` ${fmt(sh.refused)} start${sh.refused === 1 ? '' : 's'} not taken: ${esc(sh.refused_why || '')}.` : ''}</p>`;
+    box.dataset.n = '0';
+    box.innerHTML = h;
+    return;
+  }
+  h += `<table class="grid share-cl"><thead><tr><th class="l">program</th><th>since</th><th>receivers</th><th>Mb/s</th><th title="receiver-samples that went as zeros, the last second">zeros</th><th class="l">sign of life</th><th></th></tr></thead><tbody>`;
+  for (const c of cl) {
+    const who = c.addr ? esc(c.addr) : 'a program';
+    const life = c.resumed ? 'resumed after a restart — nothing heard since'
+      : c.alive === 'keepalive' ? `an IonoSpotter: its control words ${ago(c.heard_s)}`
+      : c.alive === 'ep2' ? `its control words ${ago(c.heard_s)}`
+      : `none it gives (the start ${ago(c.heard_s)}) — Stop if the program is gone`;
+    const since = c.since ? new Date(c.since * 1000).toISOString().slice(11, 16) + ' UTC' : '–';
+    h += `<tr><td class="l">${who}${c.ionospotter ? ' · IonoSpotter' : ''}${c.stamped ? ' · <span title="its stream carries the board\'s sample index (the agent\'s stamps), as the IonoSpotter asked: it pairs IN1 and IN2 of a phased band">phasing</span>' : ''}${c.local ? ' · this PC' : ''}</td><td>${since}</td>` +
+      `<td>${c.nrx} × ${c.rate / 1000} kHz</td><td>${fmt(c.mbps, 1)}</td><td>${fmt(100 * c.zeros, 0)} %</td><td class="l">${esc(life)}</td>` +
+      `<td>${c.addr && cfg.data && cfg.data.may_change ? `<button type="button" class="sh-stop" data-key="${esc(c.addr)}" title="stop this program's stream (it may start again)">Stop</button>` : ''}</td></tr>`;
+    const bandRate = (n) => ((sh.bands || []).find((b) => b.band === n) || {}).rate;
+    h += `<tr class="sub"><td></td><td colspan="6" class="l">${(c.rx || []).map((r, i) =>
+      `RX${i + 1} ${fmtKhz(r.hz / 1000, 1, ' ')} → ${r.band ? `${esc(r.band)} IN${r.in}` : '—'} · ` +
+      `${r.how === 'ddc' && bandRate(r.band) ? `DDC ${bandRate(r.band) / 1000} → ${c.rate / 1000} kHz` : esc(SHARE_HOW[r.how] || r.how)}` +
+      `${r.hole ? ' · <b>no IQ now</b>' : ''}`).join('<br>')}</td></tr>`;
+  }
+  h += '</tbody></table>';
+  if (cl.some((c) => (c.rx || []).some((r) => r.how === 'ddc'))) {
+    h += `<p class="mut">The DDC (receivers off a band's centre or rate): ${fmt(100 * (sh.ddc_load || 0), 1)} % of a core.</p>`;
+  }
+  if (box.matches(':hover') && box.dataset.n === String(cl.length)) return;   // the same rows, the pointer on them
+  box.dataset.n = String(cl.length);
+  box.innerHTML = h;
+}
+on('#share-clients', 'click', async (e) => {
+  const b = e.target.closest('.sh-stop');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await post('api/share', new URLSearchParams({ stop: b.dataset.key }));
+  } catch (err) {
+    b.disabled = false;
+    b.title = String(err.message || err);
+  }
+});
+
 // ---- the band × mode matrix (Settings → Bands & modes → Modes and schedules) ----
 // A schedule as schedule.c reads it: windows "," between them — HHMM-HHMM,
 // A..B (HHMM, HH:MM, sunrise/sunset ±N or ±Nh, sr/ss), night, day,
@@ -4918,7 +5162,7 @@ const SAVE_DERIVED = new Set(['ft8.enabled', 'ft8.ft8', 'ft8.ft4', 'ft8.bands', 
   'wspr.enabled', 'wspr.call', 'wspr.locator', 'feed.rtty', 'ft8.feed', 'js8.feed', 'ft8.upload', 'js8.upload', 'wspr.upload']);
 const SAVE_LABEL = { 'ft8.lo_hz': 'Audio from, Hz', 'ft8.hi_hz': 'Audio to, Hz', 'js8.lo_hz': 'Audio from, Hz', 'js8.hi_hz': 'Audio to, Hz',
   'filter.mycall': 'drop my call and the calls close to it', 'filter.mycall_diff': 'characters off my call',
-  'ohf.dials': 'Frequencies' };
+  'ohf.dials': 'Frequencies', 'share.bands': 'The bands shared' };
 function saveSnap(body) {
   const m = new Map(body || formBody()), f = $('#settings');
   for (const k of HINT_IS_DEFAULT) {                 // an empty field takes its hint at Save: no change by itself
@@ -5009,6 +5253,7 @@ function saveChanges(body) {
       const a = saveRoute(was.get(k)), b = saveRoute(now.get(k));
       if (a !== b) add(pn, `${saveTab(pn)} › Where the spots go › ${dest[1]}`, a, b);
     } else if (k === 'ohf.dials') add(pn, saveName(inp, k), ohfDialsWords(was.get(k)), ohfDialsDiff(was.get(k), now.get(k)));
+    else if (k === 'share.bands') add(pn, saveName(inp, k), shareWords(was.get(k)), shareDiff(was.get(k), now.get(k)));
     else add(pn, saveName(inp, k), saveVal(inp, k, was.get(k) || ''), saveVal(inp, k, now.get(k)));
   }
   // the schedules: a band's own, a mode's
@@ -7142,14 +7387,19 @@ on('#radio-find', 'click', async () => {
     const here = ($('[name="radio.host"]').value.split(',')[0] || '').split('@')[0].trim();
     msg.textContent = d.radios.length ? `${d.radios.length} found — a click puts it in Hosts`
       : 'none answered — is it on, on this network? One on another subnet: type its address';
-    list.innerHTML = d.radios.map((r) => `<button type="button" class="radio-row" data-host="${esc(r.host)}"${r.agent && r.inst === 1 ? ' title="the board\'s second IP — Hosts takes the first"' : ''}>` +
+    // an IonoSpotter sharing its IQ (docs/SHARE.md) is a receiver, not a board:
+    // its own share is listed, never taken
+    const shareRow = (r) => `<button type="button" class="radio-row" data-host="${esc(r.host)}"${r.own ? ' disabled title="this spotter\'s own shared IQ — it cannot be its own receiver"' : ''}>` +
+      `<b>${esc(r.host)}</b> <span class="mut">IonoSpotter ${esc(r.share_version)} sharing its IQ · ${r.bands} band${r.bands === 1 ? '' : 's'} · ${r.clients} of ${r.clients_max} clients</span> ` +
+      `<span class="${r.own || r.busy ? 'warn' : 'ok'}">${r.own ? 'this spotter\'s own' : r.busy ? 'no room' : 'free'}</span></button>`;
+    list.innerHTML = d.radios.map((r) => r.share ? shareRow(r) : `<button type="button" class="radio-row" data-host="${esc(r.host)}"${r.agent && r.inst === 1 ? ' title="the board\'s second IP — Hosts takes the first"' : ''}>` +
       `<b>${esc(r.host)}</b> <span class="mut">${esc(r.name)} · ${r.nrx} RX${r.agent ? ` · agent ${esc(r.agent_version)}${r.inst === 1 ? ' · second IP' : ''}${r.slots ? ' · IonoSpotter\'s own bitstream' : ''}` : ''}</span> ` +
       `<span class="${r.busy ? 'warn' : 'ok'}">${r.busy ? (r.host === here ? 'streaming (this spotter, or another program)' : 'busy — another program streams from it') : 'free'}</span></button>`).join('');
   } catch (e) { msg.textContent = e.message; }
 });
 on('#radio-list', 'click', (e) => {
   const b = e.target.closest('.radio-row');
-  if (!b) return;
+  if (!b || b.disabled) return;
   const h = $('[name="radio.host"]'), cur = h.value.split(',')[0] || '', ppm = /@[+-]?[\d.]+/.exec(cur);
   h.value = `${b.dataset.host}${ppm && cur.startsWith(b.dataset.host) ? ppm[0] : ''}`;
   h.dispatchEvent(new Event('input', { bubbles: true }));
@@ -7259,6 +7509,9 @@ function inlineWarn() {
   const ct = $('[name="cpu.turbo"]');
   warnAt(ct && ct.closest('label'), 'w-cpu', cpuSet && cfg.cpu && !cfg.cpu.writable
     ? 'IonoSpotter may not set the CPU yet — the command below, once, as root' : '');
+  const shs = $('[name="share.enabled"]');
+  warnAt(shs && shs.closest('label'), 'w-share', chk('share.enabled') && !document.querySelector('#share-rows .sh-in:checked')
+    ? 'no band is ticked: the programs find this PC, but every receiver gets zeros' : '');
   const rbn = $('[name="rbn.enabled"]');
   warnAt(rbn && rbn.closest('label'), 'w-rbn', !chk('rbn.enabled') ? ''
     : !call ? 'the RBN needs Station → Call (the spots go out under it)'
@@ -7377,8 +7630,12 @@ on('#wz-find', 'click', async () => {
   list.innerHTML = '';
   try {
     const d = await getJSON('api/radios');
-    const first = d.radios.filter((r) => !(r.agent && r.inst === 1));   // a board's second IP: not a board of its own
-    msg.textContent = first.length ? 'a click takes it' : 'none answered — type its address';
+    // a board's second IP: not a board of its own; an IonoSpotter sharing its IQ:
+    // no board to set up (Settings → Receiver takes its address)
+    const first = d.radios.filter((r) => !(r.agent && r.inst === 1) && !r.share);
+    const shares = d.radios.filter((r) => r.share && !r.own).length;
+    msg.textContent = (first.length ? 'a click takes it' : 'none answered — type its address') +
+      (shares ? ` · ${shares} IonoSpotter${shares === 1 ? '' : 's'} sharing IQ: Settings → Receiver → Find Red Pitayas` : '');
     for (const r of first) if (r.board) wzRadioBoards[r.host] = r.board;
     list.innerHTML = first.map((r) => `<button type="button" class="radio-row" data-host="${esc(r.host)}"><b>${esc(r.host)}</b> ` +
       `<span class="mut">${r.board && boardByKey(r.board) ? `${esc(boardByKey(r.board).name)} · ` : `${esc(r.name)} · `}${r.nrx} RX${r.agent ? ` · agent ${esc(r.agent_version)}` : ''}</span> ` +

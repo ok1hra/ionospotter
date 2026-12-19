@@ -65,6 +65,11 @@ IonoSpotter (the program) or spotter (a kind of program), never skimmer.
   it again (Pavel's start.sh back) — never on its own, and never while
   another client streams from the board unless the manager confirms it
   (`docs/REDPITAYA.md`).
+  Since 2026-12-19 (Dan) the skimmer may also serve the IQ it receives to
+  other programs on the LAN as a Red Pitaya (`[share]`, `docs/SHARE.md`):
+  **a client of the shared IQ never reaches the radio** — its receivers
+  are virtual; nothing it sends changes the board, the bands or what the
+  decoders get.
 - **RBN feed must never emit unvalidated callsigns** — M4 (validation) gates M6
   (RBN).
 - **Every commit and tag is GPG-signed** (`commit.gpgsign=true`, key
@@ -714,6 +719,96 @@ here; what was done and why is in git.
   does the same on a new `/api/stations` version (`newVersion` in
   server-app.js, not while a field has the focus or a palette is open), its
   manager page once an update answers with the new version (admin.js).
+- **The shared IQ** (2026-12-19, Dan: "sdílet vstupní IQ data ze SDR
+  dalším uživatelům v síti … chovat stejně jako samotné SDR … dej pozor na
+  konzistenci dat"; branch `share`; `src/headless/p1share.c`, the wire
+  `rp/agent/p1_wire.h`, `docs/SHARE.md`): `[share]` (off by default) makes
+  this PC a Red Pitaya on UDP 1024 — HPSDR P1 exactly as Pavel's server
+  (discovery bytes, EP2 incl. odd C0/RX8/ADC word 0x1C, EP6 with his C&C
+  cycle; RF-inverted: I, −Q negated then clamped). Dan's picks: P1 only,
+  a receiver anywhere in a band (a band's centre at its rate = the
+  board's bytes, `pass`; else the virtual DDC, next bullet), IN1 and IN2
+  (both on a phased band, never Φ), several programs (LAN only, fixed
+  127/10/172.16/192.168/169.254), `default_input` for a program that sends
+  no ADC word (HermesIntf, Thetis, SDR Console), fpga-hot wins. F0 (the
+  client): an IonoSpotter's discovery (SKRP) gets busy + `SKSH` (state,
+  the instance's nonce, version) — never its own share, `host=auto` never
+  takes one (said once), rp_manage refuses one, the ADC word sent to it,
+  `--find-radios`/probe `host[:port]`. The tap is right after
+  `skim_rec_push2` (the [record] samples): a lock-free ring a band (both
+  inputs, a seqlock), nobody taking = one pointer read. Each program its
+  own clock (D 250 / 400 ms phased, pulled ±500 ppm), one cursor a
+  (program, band); holes zeros, late frames skipped, each frame once
+  (`data_hi`), lost ones re-anchored, a stalled thread skips packets;
+  `IP_PKTINFO` (from the address sent to), GSO. Programs by (address,
+  port): 4 / 2 an address / 200 Mb/s; a sign of life = ICMP 10 s, or 5 s
+  silent for an IonoSpotter (SKSH keep-alive) or an EP2-all-along program;
+  **resume over a restart** from `<state>/ionospotter/share-clients.tsv`
+  (≤ 5 min, the seq on by the time away; a UDP handoff was rejected — the
+  AppImage keeps fd copies); a band taken stays on past schedule, idle and
+  the CPU guard, not fpga-hot. Settings → Receiver → Share the IQ (band ×
+  IN1/IN2 → the hidden `share.bands`, kept in step with the bands' table;
+  the programs now, Stop = `POST /api/share stop=`), status.json `share`
+  (LAN; addresses for the manager; null outside), Details "shared IQ".
+  Gates `p1-share` (module, raw sockets; `--client` = a raw program),
+  `p1-share-e2e` (the probe through the share = [record] byte for byte, a
+  second IonoSpotter, host=auto, a raw program over the page's restart,
+  Stop), `config`. Needs a live check (SkimSrv on hra3, all 8 × 96 kHz;
+  another IonoSpotter phasing over it).
+- **The shared IQ's virtual DDC** (F2, 2026-12-19, Dan: "pokračuj F2 –
+  virtuální DDC"; `src/headless/p1ddc.c`, SHARE.md "The virtual DDC"): a
+  receiver off its band's centre or rate, overlap-save in the frequency
+  domain — a frame of nf band samples on the band's absolute index, one
+  FFT a (program, band, input) × the band's edge (WDSP fir_bandpass BH4,
+  381 taps: flat to 0.45, −102 dB from 0.47 of the band's rate — the
+  board's slope never reaches a program); a receiver the bins moved by
+  round((F − Cb)·nf/rb), NEVER around the circle (the band's other edge
+  would come in), × its own filter (301 taps at its rate: flat to 0.474,
+  −102 dB at 0.5), cut to m = nf·rc/rb bins (nothing folds), an IFFT of m,
+  the phase from the absolute index (whole numbers mod rc and m, then a
+  phasor) — zero-phase kernels: no delay beside a pass-through, IN1/IN2 and
+  two receivers in step over retunes; its filter on the band's bins (≤ rb/2nf
+  off). A DDC group's cursor in the client's samples, its reach the ring's
+  whole frames; a group of pass-throughs alone unchanged (equal rates: the
+  same numbers — a receiver leaving the centre moves no cursor); frames
+  computed when a packet needs them and kept (a resend = the same bytes).
+  Plans made once a pair of rates before the thread (never in it). A new
+  DDC receiver only while the thread (measured) + all DDC work (p1ddc's
+  units × ns learnt, 1 ns prior; hra3 0.35) ≤ 0.8 core and no guard holds
+  a decoder off: `thermal` (the CPU's), `cpu` (v4's load) — zeros, tried
+  every 2 s, running ones stay, a pass-through always. Measured: a stream
+  ≤ 0.41 %, a receiver ≤ 0.42 % of a core (SkimSrv's 8 × 96 k from 192 k
+  bands ≈ 1.2 %); exact to −145 dB on float input, −133 dB through the
+  wire (int24). Gates `p1-ddc` (16 rate pairs: tones vs the filters'
+  response, wrap/edge/alias, delay 0, A/B over retunes, frame 2^26, cost),
+  `p1-share` (the DDC through the wire, thermal/cpu refusals).
+- **Phasing over a share, its history** (F3, 2026-12-19, Dan: "pokračuj
+  F3"; SHARE.md "Phasing over a share", "The history"): an IonoSpotter with
+  a phased band sets `P1W_START_F_STAMP` (0x02) in its SKSH start; the
+  share writes the agent's marked-stream C&C into that client's packets
+  (`p1w_ep6_stamp`: 0x78 epoch idx[47:32] flags 0 / 0x80 idx[31:0]) — idx
+  = the client's sample count (64-bit, + a packet's samples, + k of them
+  for a stall's k skipped packets), the epoch a byte up at each start and
+  new layout (idx from 0), kept over a restart in share-clients.tsv
+  (fields 17, 18; next process epoch + 1, idx 0). Any other program keeps
+  Pavel's cycle. A share is one address: `source_hpsdr_p1.c` `layout()`
+  puts IP B's receivers (ip=ab, ip=b) on IP A when the host started on is
+  a share (whole bands, 8 at most, one rate; the rest stays on IP B with
+  no IQ, logged — never IP B from elsewhere beside a share, `[rp] b_host`
+  included: a second stream counts another clock's epochs and indexes, and
+  the pairer paired them, samples not simultaneous — caught by the gate)
+  — the board's layout byte for byte otherwise; status
+  "(the share sends no stamps)" for one that does not. status.json share
+  client `stamped`, the table "· phasing". **The history**
+  (`src/headless/share_hist.c`, whist.c's rings, one file
+  `<state>/ionospotter/share-hist.bin` ~2 MB, every 10 min + at the end):
+  `skim_hd_share_minute()` — clients, rx (the most at once), mbps, zeros
+  %, late % (the worst minute), cpu, ddc (% of a core) — stats.json
+  `share` (the LAN and the manager), Statistics → Shared IQ (programs and
+  receivers; CPU stacked DDC/rest + Mb/s; zeros and late while any). Gates
+  `p1-share` (stamps, the minute, the rings), `p1-share-e2e` (B's 40m
+  `in=12` and `ip=ab` over A's share: paired, stamped, |γ|² 0.99; IP A
+  full + b_host naming the share: one client, 40m on IN1 alone).
 - **Fast RX** (2026-12-07, Dan; branch fastrx; `docs/FASTRX.md`): four
   low-latency receivers on an alternative bitstream
   (`ionospotter_rp_122_88_fast` = 16 slots + 4 fast receivers — NOT built
@@ -1106,7 +1201,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 106 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 109 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
