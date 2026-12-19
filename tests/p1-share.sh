@@ -11,7 +11,9 @@
 #   - B phases over the share: A receives 40m on both inputs and shares IN1
 #     and IN2; B's in=12 band, then its ip=ab band (IP B's receiver taken
 #     from the share's one address), asks for the agent's stamps and pairs
-#     them — the sim's common noise coherent
+#     them — the sim's common noise coherent; with IP A full and [rp]
+#     b_host naming the share, the IN2 receiver finds no room and no second
+#     stream is taken for it (another clock's epochs): 40m on IN1 alone
 #   - a raw program that sent its layout and start once (HermesIntf) gets
 #     its packets on over A's restart from the page — the seq never back
 #
@@ -223,6 +225,28 @@ is "… A's share: one client, IN1 and IN2 of 40m, stamped" '[([(r["band"], r["i
 ! grep -q "IP B streaming" "$T/bab.log"
 check "… no IP B of its own looked for" $?
 kill "$BPID"; wait "$BPID" 2>/dev/null; BPID=
+# IP A full and [rp] b_host naming the share again: 40m's IN2 finds no room,
+# and no second stream is taken for it — its epochs and indexes would be
+# another clock's, the pairer would line up samples that are not simultaneous
+sed -e 's/^40m=7045500 ip=ab$/40m=7045500 ip=ab cw\n160m=1840000 none\n80m=3550000 none\n30m=10120000 none\n20m=14045500 none\n17m=18090000 none\n15m=21050000 none\n12m=24910000 none/' \
+    -e 's/^\[bands\]$/[rp]\nb_host=127.0.0.1\n[bands]/' "$T/bab.ini" > "$T/bfull.ini"
+runb --config "$T/bfull.ini" > "$T/bfull.log" 2>&1 &
+BPID=$!
+waitlog "$T/bfull.log" "radio: streaming .{1,3} .*127\.0\.0\.1" 150
+grep -Eq "is a shared IQ .{1,3} one address, and 40m finds no room beside IP A's receivers \(8 of 8\): no IQ for it" "$T/bfull.log"
+check "B (40m ip=ab, IP A full): its IN2 finds no room beside IP A's receivers, said" $?
+waitlog "$T/bfull.log" "IP B none: a shared IQ is one stream .{1,3} no room beside IP A's, never \[rp\] b_host" 50
+check "… IP B never taken from [rp] b_host beside the share" $?
+ok=1
+for _ in $(seq 60); do
+  [[ $(phb 'b is not None and b["b_missing"]' 2>/dev/null) == True ]] && { ok=0; break; }
+  sleep 0.25
+done
+check "… 40m on IN1 alone" $ok
+sleep 4
+s=$(sj)
+is "… A's share: B one client of 8 receivers, no second stream" '[c["nrx"] for c in d["share"]["clients"]]' "$s" "[8]"
+kill "$BPID"; wait "$BPID" 2>/dev/null; BPID=
 
 # ---- a raw program over A's restart --------------------------------------------
 "$PT" --client 127.0.0.1:$SP 16 0 14045500 > "$T/cli.out" 2>&1 &
@@ -292,7 +316,7 @@ check "… the program got nothing after it ($(cat "$T/cli2.out"))" $?
 kill "$PID"; wait "$PID" 2>/dev/null; PID=
 if [[ $fails != 0 ]]; then
   echo "--- A's log (tail)"; tail -n 40 "$T/a.log"
-  for f in b b12 bab; do echo "--- $f's log (tail)"; tail -n 20 "$T/$f.log" 2>/dev/null; done
+  for f in b b12 bab bfull; do echo "--- $f's log (tail)"; tail -n 20 "$T/$f.log" 2>/dev/null; done
   echo "--- probe"; cat "$T/probe.log"
 fi
 echo

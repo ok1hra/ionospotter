@@ -770,7 +770,10 @@ here; what was done and why is in git.
   Pavel's cycle. A share is one address: `source_hpsdr_p1.c` `layout()`
   puts IP B's receivers (ip=ab, ip=b) on IP A when the host started on is
   a share (whole bands, 8 at most, one rate; the rest stays on IP B with
-  no IQ, logged) — the board's layout byte for byte otherwise; status
+  no IQ, logged — never IP B from elsewhere beside a share, `[rp] b_host`
+  included: a second stream counts another clock's epochs and indexes, and
+  the pairer paired them, samples not simultaneous — caught by the gate)
+  — the board's layout byte for byte otherwise; status
   "(the share sends no stamps)" for one that does not. status.json share
   client `stamped`, the table "· phasing". **The history**
   (`src/headless/share_hist.c`, whist.c's rings, one file
@@ -780,7 +783,8 @@ here; what was done and why is in git.
   `share` (the LAN and the manager), Statistics → Shared IQ (programs and
   receivers; CPU stacked DDC/rest + Mb/s; zeros and late while any). Gates
   `p1-share` (stamps, the minute, the rings), `p1-share-e2e` (B's 40m
-  `in=12` and `ip=ab` over A's share: paired, stamped, |γ|² 0.99).
+  `in=12` and `ip=ab` over A's share: paired, stamped, |γ|² 0.99; IP A
+  full + b_host naming the share: one client, 40m on IN1 alone).
 - **Fast RX** (2026-12-07, Dan; branch fastrx; `docs/FASTRX.md`): four
   low-latency receivers on an alternative bitstream
   (`ionospotter_rp_122_88_fast` = 16 slots + 4 fast receivers — NOT built
