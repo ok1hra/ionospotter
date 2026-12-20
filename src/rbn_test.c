@@ -609,6 +609,9 @@ int main(void) {
     check("hello names the login (uppercased)",
           cap_wait(a, "Hello AGGR1", 3000));
     check("one client logged in", skim_rbn_feed_clients(f) == 1);
+    char *lc = skim_rbn_feed_login_call(f);
+    check("the login call: the one logged in (AGGR1)", g_strcmp0(lc, "AGGR1") == 0);
+    g_free(lc);
 
     /* the RBN Aggregator asks SKIMMER/SETT after its login for the bands */
     skim_rbn_feed_set_bands(f, NULL, "1800.0-1870.0,3500.0-3570.0");
@@ -659,8 +662,33 @@ int main(void) {
           cap_wait(a, "OK2XYZ", 3000) && cap_wait(b, "OK2XYZ", 3000));
     check("line counter counts written lines (1+2)",
           skim_rbn_feed_lines(f) == 3);
+    lc = skim_rbn_feed_login_call(f);
+    check("the login call stays the one that asked SKIMMER/SETT (AGGR1, not AGGR2)",
+          g_strcmp0(lc, "AGGR1") == 0);
+    g_free(lc);
 
+    /* what a login says goes to a public page: only a call, never other text */
+    Cap *j = cap_new(skim_rbn_feed_port(f));
+    check("a third client connects", j && cap_wait(j, "Please enter your call:", 3000));
+    cap_send(j, "<img src=x onerror=alert(1)>\r\nSKIMMER/SETT\r\n");
+    check("it logs in and asks SKIMMER/SETT",
+          cap_wait(j, "Hello <IMG", 3000) && cap_wait(j, "SETT: vlstrict-0.1", 3000));
+    lc = skim_rbn_feed_login_call(f);
+    check("a third login (no call, asked SKIMMER/SETT): still AGGR1", g_strcmp0(lc, "AGGR1") == 0);
+    g_free(lc);
+
+    /* AGGR1 gone: of the two left, the one that asked SKIMMER/SETT is no
+     * call — the first one logged in that is one, AGGR2 */
     cap_free(a);
+    gboolean moved = FALSE;
+    for (int t = 0; t < 3000 && !moved; t += 20) {
+      lc = skim_rbn_feed_login_call(f);
+      moved = g_strcmp0(lc, "AGGR2") == 0;
+      g_free(lc);
+      g_usleep(20 * 1000);
+    }
+    check("AGGR1 gone: AGGR2 — a login that is no call never stands for the RBN's", moved);
+    cap_free(j);
     cap_free(b);
     gboolean gone = FALSE;
     for (int t = 0; t < 3000 && !gone; t += 20) {
@@ -668,6 +696,9 @@ int main(void) {
       g_usleep(20 * 1000);
     }
     check("disconnected clients leave the count", gone);
+    lc = skim_rbn_feed_login_call(f);
+    check("nobody on: no login call", lc == NULL);
+    g_free(lc);
     skim_rbn_feed_free(f);
   }
 

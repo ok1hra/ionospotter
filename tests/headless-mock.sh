@@ -37,6 +37,7 @@ unset INVOCATION_ID JOURNAL_STREAM SKIM_SUPERVISED
 
 FEED=$((20000 + RANDOM % 5000))
 HTTP=$((25000 + RANDOM % 5000))
+RBNP=$((35000 + RANDOM % 5000))
 cat > "$T/headless.ini" <<EOF
 [radio]
 type=mock
@@ -50,6 +51,9 @@ suppress_cw_on_rtty=true
 call=TEST
 port=$FEED
 settle_nodict_s=0
+[rbn]
+enabled=true
+port=$RBNP
 [status]
 console_s=0
 http_port=$HTTP
@@ -272,6 +276,24 @@ vo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sy
 check "status.json from outside: no memory readings" $?
 [[ $(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | python3 -c "import json,sys; g=json.load(sys.stdin)['global']; print([k for k in g if k.startswith('mem_') and g[k] is not None], g['rp_load'], g['cpu'] is not None)" 2>&1) == "[] None True" ]]
 check "stats.json from outside: the memory's series null (the CPU there)" $?
+# spots to the RBN (2026-12-20, Dan): the call an RBN Aggregator logs in with
+# on the [rbn] port is status.json rbn.call — Status links the RBN's page of
+# it — for everyone, null again once the Aggregator has gone
+rc() { curl -s "$@" | python3 -c "import json,sys; r=json.load(sys.stdin)['rbn']; print(r and r['call'])" 2>&1; }
+r1= r2= r3=
+if exec 8<>"/dev/tcp/127.0.0.1/$RBNP"; then
+  printf 'ok1abc-1\r\nSKIMMER/SETT\r\n' >&8
+  for _ in $(seq 30); do
+    r1=$(rc "$M/status.json"); [[ $r1 == OK1ABC-1 ]] && break; sleep 0.2
+  done
+  r2=$(rc -b "$T/jarv" -H "$XF" "$M/status.json")
+  exec 8>&-
+  for _ in $(seq 30); do
+    r3=$(rc "$M/status.json"); [[ $r3 == None ]] && break; sleep 0.2
+  done
+fi
+[[ $r1 == OK1ABC-1 && $r2 == OK1ABC-1 && $r3 == None ]]
+check "status.json: rbn.call = the call the RBN Aggregator logged in with, from outside too, null once it left ($r1 $r2 $r3)" $?
 [[ $(curl -s -b "$T/jar" "http://127.0.0.1:$HTTP/api/log") == '[{"t":'*'"text":"ionospotter '* ]]; check "web: the log" $?
 [[ $(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' --path-as-is "http://127.0.0.1:$HTTP/../headless.ini") == 404 ]]
 check "web: no path out of the page" $?

@@ -162,6 +162,14 @@ guint   skim_rbn_feed_clients(const SkimRbnFeed *f);
 guint64 skim_rbn_feed_lines(const SkimRbnFeed *f);
 guint   skim_rbn_feed_waiting(const SkimRbnFeed *f);
 
+/* The call a client logged in with, as the RBN shows the spots under it
+ * (the RBN Aggregator's "Skimmer Call": its node on the RBN): the client
+ * that asked SKIMMER/SETT — the Aggregator does, after its login — else the
+ * first one logged in; only a login that looks like a call (3–15 of A–Z,
+ * 0–9, / and -, a letter and a digit), as it goes to a public page. NULL
+ * while nobody such is on. Newly allocated; any thread. */
+char   *skim_rbn_feed_login_call(SkimRbnFeed *f);
+
 G_END_DECLS
 
 #endif /* SKIMMER_RBN_FEED_H */

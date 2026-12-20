@@ -1134,7 +1134,20 @@ here; what was done and why is in git.
   the whole call until 2026-12-19), skimmer-compare (`[rbn] exclude`),
   rbn_index.py, known.py, and since 2026-12-19 `--skip` (default OK1HRA)
   in rtty_referee.py, callev-cal.py, callev-rbn-quick.py; a new one does
-  the same.
+  the same. **The link to the RBN** (2026-12-20, Dan): status.json `rbn.call`
+  = the call a client logged in with on the `[rbn]` port — the one that
+  asked SKIMMER/SETT (the Aggregator does), else the first; only a login
+  that looks like a call (it goes public); null with nobody on or `[feed]
+  rbn` sending no mode (`skim_rbn_feed_login_call`) — and Status links
+  `beta.reversebeacon.net/main.php?max_age=10,hours&rows=100&spotter_call=
+  <call>&hide=distance_mi,grid,type,speed,time` beside the WSPR and PSK
+  Reporter links (`#rbn-link`); the Aggregator's call is its node on the
+  RBN (id.php `skimCall`), not `[feed] call`. Gates `rbn-feed`,
+  `headless-mock`. What the RBN takes (looked up the same day): CW, RTTY
+  (port 7000, from SkimSrv-style lines; PSK31/PSK63 there too, one node,
+  the Aggregator maps "31/63/125 BPSK"), FT8 and FT4 (port 7001/7002, only
+  through the Aggregator's FT# tab = WSJT-X's UDP messages, up to 33
+  sources, CQ and "call call report" as CQ) — nothing else.
 - **Settings → Receiver (the Red Pitaya), the guide, the clock** (2026-11-27, Dan's test
   rounds): Stream = Original from Pavel Demin (P1) | IonoSpotter's own
   bitstream (SKRS; "Decoder bitstream" until 2026-12-04); Inputs = Custom | Split (`rp.mode` p1 | extended); *Install the

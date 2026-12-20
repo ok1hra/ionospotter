@@ -74,6 +74,7 @@ typedef struct {
   char               ip[64];
   gboolean           loop;
   char               login[24];                /* empty until logged in      */
+  gboolean           sett;                     /* asked SKIMMER/SETT         */
   gboolean           handed;                   /* given to the next exec     */
 } Client;
 
@@ -98,11 +99,12 @@ struct _SkimRbnFeed {
   GHashTable     *recent;                      /* call → GArray of Recent    */
   gint64          recent_pruned_us;
   volatile gint   dup_dropped;                 /* external spots dropped     */
-  GMutex          sett_lock;                   /* sett and banner            */
+  GMutex          sett_lock;                   /* sett, banner, login_call   */
   char           *sett;                        /* SKIMMER/SETT's answer line
                                                 * (CRLF included), NULL = none */
   char           *banner;                      /* CW Skimmer Server's login
                                                 * lines, NULL = our own words */
+  char            login_call[24];              /* login_refresh's pick, "" = none */
 };
 
 /* --- client lifecycle (feed thread) ---------------------------------------------- */
@@ -125,8 +127,47 @@ static void client_free(gpointer data) {
   g_free(c);
 }
 
+/* A login that looks like a call — what may stand on a public page as the
+ * RBN's spotter (status.json rbn.call, the page's link to the RBN). */
+static gboolean call_like(const char *s) {
+  const gsize n = strlen(s);
+  if (n < 3 || n > 15 || s[0] == '-' || s[0] == '/' || s[n - 1] == '-' || s[n - 1] == '/') {
+    return FALSE;
+  }
+  gboolean digit = FALSE, letter = FALSE;
+  for (const char *p = s; *p; p++) {
+    if (g_ascii_isdigit(*p)) {
+      digit = TRUE;
+    } else if (g_ascii_isupper(*p)) {
+      letter = TRUE;
+    } else if (*p != '/' && *p != '-') {
+      return FALSE;
+    }
+  }
+  return digit && letter;
+}
+
+/* The call the RBN shows these spots under — skim_rbn_feed_login_call()'s
+ * (feed thread, after a login, a SKIMMER/SETT and a drop): the client that
+ * asked SKIMMER/SETT, else the first logged in (one handed over an exec has
+ * not asked it in this process). */
+static void login_refresh(SkimRbnFeed *f) {
+  const char *pick = NULL;
+  for (guint pass = 0; pass < 2 && !pick; pass++) {
+    for (guint i = 0; i < f->clients->len && !pick; i++) {
+      const Client *c = g_ptr_array_index(f->clients, i);
+      if (c->login[0] && (pass || c->sett) && call_like(c->login)) { pick = c->login; }
+    }
+  }
+  g_mutex_lock(&f->sett_lock);
+  g_strlcpy(f->login_call, pick ? pick : "", sizeof(f->login_call));
+  g_mutex_unlock(&f->sett_lock);
+}
+
 static void client_drop(Client *c) {
-  g_ptr_array_remove(c->f->clients, c);        /* frees via client_free      */
+  SkimRbnFeed *f = c->f;
+  g_ptr_array_remove(f->clients, c);           /* frees via client_free      */
+  login_refresh(f);
 }
 
 /* Write the whole string or fail; WOULD_BLOCK counts as failure (see top). */
@@ -178,6 +219,7 @@ static void client_line(Client *c, char *line) {
     for (char *p = line; *p; p++) { *p = g_ascii_toupper(*p); }
     g_strlcpy(c->login, line, sizeof(c->login));
     g_atomic_int_inc(&c->f->nclients);
+    login_refresh(c->f);
     if (skimsrv) {                             /* the Aggregator waits for it */
       if (!send_skimsrv_prompt(c)) { client_drop(c); }
       return;
@@ -194,6 +236,10 @@ static void client_line(Client *c, char *line) {
    * node's bands) is answered — with CW Skimmer Server's prompt after it on
    * the Aggregator's port; a goodbye acts. */
   if (g_ascii_strcasecmp(line, "SKIMMER/SETT") == 0) {
+    if (!c->sett) {                            /* the Aggregator: its call is the RBN's */
+      c->sett = TRUE;
+      login_refresh(c->f);
+    }
     g_mutex_lock(&c->f->sett_lock);
     char *sett = g_strdup(c->f->sett);
     g_mutex_unlock(&c->f->sett_lock);
@@ -292,6 +338,7 @@ static Client *client_add(SkimRbnFeed *f, GSocketConnection *conn, const char *i
   if (login && login[0]) {
     g_strlcpy(c->login, login, sizeof(c->login));
     g_atomic_int_inc(&f->nclients);
+    login_refresh(f);
   } else {
     c->login_to = g_timeout_source_new_seconds(LOGIN_S);
     g_source_set_callback(c->login_to, login_timeout_cb, c, NULL);
@@ -345,6 +392,7 @@ static gboolean broadcast_cb(gpointer data) {
     b->held = FALSE;
   }
   GPtrArray *cl = b->f->clients;
+  gboolean dropped = FALSE;
   for (guint i = cl->len; i > 0; i--) {        /* drops mutate the array     */
     Client *c = g_ptr_array_index(cl, i - 1);
     if (!c->login[0])
@@ -353,8 +401,10 @@ static gboolean broadcast_cb(gpointer data) {
       g_atomic_int_inc(&b->f->lines);
     } else {
       g_ptr_array_remove_index(cl, i - 1);
+      dropped = TRUE;
     }
   }
+  if (dropped) { login_refresh(b->f); }
   return G_SOURCE_REMOVE;
 }
 
@@ -738,4 +788,12 @@ guint64 skim_rbn_feed_lines(const SkimRbnFeed *f) {
 
 guint skim_rbn_feed_waiting(const SkimRbnFeed *f) {
   return (guint)g_atomic_int_get(&((SkimRbnFeed *)f)->waiting);
+}
+
+char *skim_rbn_feed_login_call(SkimRbnFeed *f) {
+  g_return_val_if_fail(f, NULL);
+  g_mutex_lock(&f->sett_lock);
+  char *call = f->login_call[0] ? g_strdup(f->login_call) : NULL;
+  g_mutex_unlock(&f->sett_lock);
+  return call;
 }
