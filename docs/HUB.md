@@ -135,16 +135,24 @@ below; an older hub ignores what it does not know):
   workers grafu i graf ram memory"), mem_anon, mem_swap, mem_helpers (MiB,
   memuse.h: its process resident and in swap, its helper programs) — which
   the hub keeps a worker by name in the same three rings as its own history
-  (`whist.c`, `<state>/ionospotter/workers/<name>.bin`, ~2 MB, saved every
-  10 min; a version-1 file of before carried over, its memory null); an
-  older worker sends no memory (null), an older hub ignores the keys.
+  (`whist.c`, `<state>/ionospotter/workers/<name>.bin`, ~4.5 MB, saved every
+  10 min; a version-1 or 2 file of before carried over, what it lacked
+  null); an older worker sends no memory (null), an older hub ignores the
+  keys. Since 2026-12-20 (whist v3) the hub also keeps the losses MING
+  brought a worker by their own names (pipe_drop … js8_periods summed,
+  digi_drop and v4_late the worst minute, the three `_mean`s) — its own
+  history still holds them summed, so the page takes each worker's part
+  out of it.
   stats.json `workers` {name: {cpu, cpu_helpers, cpu_temp, lost, cpus,
   mem_anon, mem_swap, mem_helpers}} on its own buckets, the LAN and the
-  manager only → Statistics → Workers (the load, a line a worker, the hub
-  grey on the same scale; under it the memory the same way — the three
-  summed, from 0) and the CPU card's temperature chart (a line a worker
-  beside the hub's — 2026-12-17, Dan: the Workers card had drawn the hub's
-  temperature a second time).
+  manager only → Statistics → Workers (the load, a line a worker; under it
+  the memory the same way — the three summed, from 0; the hub's own are its
+  CPU and Memory cards — 2026-12-20, Dan: "k čemu jsou ve worker grafech
+  čáry this PC, když mají svoje grafy?"), the CPU card's temperature chart
+  (a line a worker beside the hub's — 2026-12-17, Dan: the Workers card had
+  drawn the hub's temperature a second time) and "What the decoders let
+  go" / Losses (each worker's part hatched in its colour, its IQ lost
+  dashed; sub-rows under Losses).
 - *Its data for development*: `[datalog]` is written on the worker (its
   own `dir`, its own disk guard) and shipped as it grows by a thread
   (`dlship.c`: `DLF <session> <file> <offset> <base64>`, 96 KiB a line,

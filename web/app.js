@@ -2027,7 +2027,7 @@ function renderStats() {
   renderRp(x, g);
   renderMem(x, g);
   renderDisk(x, d.disk);
-  renderWorkers(d, x, g);
+  renderWorkers(d, x);
   renderShareHist(x, d.share);
   ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-mem', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
@@ -2042,13 +2042,12 @@ function renderStats() {
 // (Dan, 2026-12-17: one chart of temperatures, not the hub's twice)
 const workerSeries = (d) => Object.keys(d.workers || {}).map((n, i) => ({ n, color: Charts.seriesColor(i), s: d.workers[n] }));
 const workerLive = (n) => ((status && status.hub && status.hub.workers) || []).find((v) => v.name === n);
-function renderWorkers(d, x, g) {
+function renderWorkers(d, x) {
   const series = workerSeries(d);
   wkCard.series = series.length > 0;
   $('#wload').hidden = !series.length;
   wkCardShow();
   if (!series.length) { $('#wmem').hidden = true; return; }
-  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const live = workerLive;
   // a machine's load: its process and its helper decoders, % of all its CPUs
   const share = (cpu, help, cpus) => {
@@ -2058,32 +2057,31 @@ function renderWorkers(d, x, g) {
       return v == null || !last ? null : (v + ((help && help[i]) || 0)) / last;
     });
   };
-  const here = { name: 'this PC (the hub)', color: css('--mut') };
-  const hereLoad = g.cpu && status && status.cpus ? share(g.cpu, g.cpu_helpers, g.cpu.map(() => status.cpus)) : null;
   $('#legend-wload').innerHTML = series.map(({ n, color }) => {
     const st = live(n) && live(n).status;
     const v = st ? (((c) => (c ? ` <b>${c.text}</b>` : ''))(cpuLoad(st, true))) : '';
     return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(n)}${v ? ` <span class="mut">now</span>${v}` : live(n) ? '' : ' <span class="mut">not connected now</span>'}</span>`;
-  }).join('') + `<span><i class="line" style="border-color:${here.color};opacity:1"></i>${here.name}</span>`;
+  }).join('');
+  // the workers alone: this PC has its own charts (Dan, 2026-12-20: "k čemu
+  // jsou ve worker grafech čáry this PC, když mají svoje grafy?")
   const loads = series.map(({ n, color, s }) => ({ name: n, color, values: share(s.cpu, s.cpu_helpers, s.cpus) }));
   const [l0, ...lmore] = loads;
   Charts.line($('#chart-wload'), x, l0.values,
     { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
-      more: [...lmore, ...(hereLoad ? [{ name: here.name, color: here.color, values: hereLoad }] : [])] });
+      more: lmore });
   // its memory (Dan, 2026-12-19: "k workers grafu i graf ram memory"): what its
   // IonoSpotter takes — the process resident and in swap, its helper programs
-  // (whist.h mem_*, MiB; this PC's from its own series of the same names)
+  // (whist.h mem_*, MiB)
   const memOf = (s) => (s && s.mem_anon ? s.mem_anon.map((v, i) => (v == null ? null
     : v + ((s.mem_swap && s.mem_swap[i]) || 0) + ((s.mem_helpers && s.mem_helpers[i]) || 0))) : null);
   const some = (a) => a && a.some((v) => v != null);
   const mems = series.map(({ n, color, s }) => ({ name: n, color, values: memOf(s) })).filter((m) => some(m.values));
   $('#wmem').hidden = !mems.length;
   if (!mems.length) return;
-  const hereMem = memOf(g);
   const mib = (v) => (v >= 1024 ? `${fmt(v / 1024, v < 10240 ? 2 : 1)} GiB` : `${fmt(v, 0)} MiB`);
   // the scale from 0 in whole GiB once any machine takes one: the lines in tenths
   // of a GiB (Charts.line rounds its scale out to tens of its unit)
-  const top = Math.max(0, ...[...mems.map((q) => q.values), hereMem || []].flat().filter((v) => v != null));
+  const top = Math.max(0, ...mems.map((q) => q.values).flat().filter((v) => v != null));
   const k = top >= 1024 ? 102.4 : 1;
   const inK = (a) => a.map((v) => (v == null ? null : v / k));
   const tick = k > 1 ? (v) => (v ? `${fmt(v / 10, v % 10 ? 1 : 0)} GiB` : '0') : (v) => (v ? `${fmt(v)} MiB` : '0');
@@ -2093,13 +2091,11 @@ function renderWorkers(d, x, g) {
     const w = live(name);
     return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(name)}${w
       ? nowB(memNow(w.status && w.status.memory)) : ' <span class="mut">not connected now</span>'}</span>`;
-  }).join('') + (some(hereMem)
-    ? `<span><i class="line" style="border-color:${here.color};opacity:1"></i>${here.name}${nowB(memNow(status && status.memory))}</span>` : '');
+  }).join('');
   const [m0, ...mmore] = mems;
   Charts.line($('#chart-wmem'), x, inK(m0.values),
     { name: m0.name, color: m0.color, fmtV: (v) => mib(v * k), fmtTick: tick, height: 110, minSpan: k > 1 ? 10 : 100, zero: true,
-      more: [...mmore.map((q) => ({ ...q, values: inK(q.values) })),
-             ...(some(hereMem) ? [{ name: here.name, color: here.color, values: inK(hereMem) }] : [])] });
+      more: mmore.map((q) => ({ ...q, values: inK(q.values) })) });
 }
 // the shared IQ in time (share_hist.h): stats.json "share" — the LAN and
 // the manager only (from outside the card stays hidden)
