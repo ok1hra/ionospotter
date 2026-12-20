@@ -59,12 +59,13 @@ typedef struct {
   guint version, len, nsets, nrec;
   guint32 seq, odid;
   gboolean aligned, tmpl;
-  GString *calls;
+  GString *calls, *modes;                          /* "CALL/GRID;" …, "MODE;" …      */
 } Dgram;
 
 static gboolean parse(const guint8 *d, gsize n, Dgram *o) {
   memset(o, 0, sizeof *o);
   o->calls = g_string_new(NULL);
+  o->modes = g_string_new(NULL);
   if (n < 16) { return FALSE; }
   o->version = g16(d);
   o->len = g16(d + 2);
@@ -84,6 +85,8 @@ static gboolean parse(const guint8 *d, gsize n, Dgram *o) {
         const guint cl = d[p];
         g_string_append_len(o->calls, (const char *)d + p + 1, cl);
         p += 1 + cl + 4 + 1 + 1;                   /* call, freq, sNR, iMD           */
+        g_string_append_len(o->modes, (const char *)d + p + 1, d[p]);
+        g_string_append_c(o->modes, ';');
         p += 1 + d[p];                             /* mode                           */
         p += 1;                                    /* informationSource              */
         const guint gl = d[p];
@@ -164,6 +167,7 @@ int main(void) {
         parse(dp, g_bytes_get_size(d), &g) && g.nrec == 1 && strcmp(g.calls->str, "OK1HRA/JO70;") == 0 &&
             g.aligned && g.tmpl);
   g_string_free(g.calls, TRUE);
+  g_string_free(g.modes, TRUE);
   g_bytes_unref(d);
   g_bytes_unref(rec);
 
@@ -181,6 +185,7 @@ int main(void) {
     fit &= g_bytes_get_size(d) <= 1400 && used > 0 &&
            parse(g_bytes_get_data(d, NULL), g_bytes_get_size(d), &g) && g.nrec == used && g.aligned;
     g_string_free(g.calls, TRUE);
+    g_string_free(g.modes, TRUE);
     total += used;
     parts++;
     g_bytes_unref(d);
@@ -239,8 +244,19 @@ int main(void) {
         strstr(st, "\"sent\":6,\"datagrams\":4,\"queued\":0") && strstr(st, "\"locator\":\"JO70\"") &&
             strstr(st, "\"error\":null"));
   g_free(st);
+  /* JTTY (2026-12-20, Dan): no ADIF mode yet — its name as PSK Reporter's
+   * map shows it from other receivers */
+  skim_pskr_add(p, "OK1JTY", "", 7079547, -8, "JTTY", "40m", now + 70);
+  Dgram f;
+  n = receive(ls, buf, sizeof buf, &from3);
+  check("JTTY: its report goes out under the mode \"JTTY\"",
+        n > 0 && parse(buf, (gsize)n, &f) && f.nrec == 1 && strstr(f.calls->str, "OK1JTY/;") &&
+            g_strcmp0(f.modes->str, "JTTY;") == 0);
   skim_pskr_free(p);
-  for (Dgram *x = (Dgram[]){ a, b, c, e }, *end = x + 4; x < end; x++) { g_string_free(x->calls, TRUE); }
+  for (Dgram *x = (Dgram[]){ a, b, c, e, f }, *end = x + 5; x < end; x++) {
+    g_string_free(x->calls, TRUE);
+    g_string_free(x->modes, TRUE);
+  }
   g_object_unref(ls);
 
   /* nobody there: the reports stay, the error says so — never a crash */

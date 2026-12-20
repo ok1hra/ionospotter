@@ -379,9 +379,9 @@ Settings and Log stay closed until the password is set once, as above.
   characters of `[station] locator`.
 - **Where each mode goes:** Settings → Spots out → *Where the spots go* is a
   mode × destination matrix — the telnet feed (every mode), the RBN
-  Aggregator's port (CW, RTTY), PSK Reporter (every mode but JTTY, which
-  has no ADIF mode yet; FT8, FT4, JS8 and OHF by default, CW, RTTY and WSPR when
-  ticked — the CW and RTTY spots of this spotter and its workers, never a
+  Aggregator's port (CW, RTTY), PSK Reporter (every mode; FT8, FT4, JS8, JTTY
+  and OHF by default — JTTY has no ADIF mode yet, PSK Reporter shows it as
+  "JTTY"; CW, RTTY and WSPR when ticked — the CW and RTTY spots of this spotter and its workers, never a
   peer's, each call once an hour a band and mode), WSPRnet (WSPR) and the spot
   archive (every mode); a mode goes everywhere it can by default except
   CW/RTTY/WSPR to PSK Reporter. In the file:
@@ -440,8 +440,9 @@ Settings and Log stay closed until the password is set once, as above.
   CQ`, `TU K1ABC CQ`: noise passes its check now and then, with a random
   call) only once the call is confirmed: read again within 30 min, in
   MASTER.SCP, or confirmed on JTTY before (`jtty-known.tsv`, 90 days) — on the map,
-  in the DX cluster and on the telnet feed — never on the RBN Aggregator's
-  port nor to PSK Reporter. The waterfall's **JTTY palette** shows the
+  in the DX cluster, on the telnet feed and to PSK Reporter (as `JTTY`,
+  once an hour a call and band) — never on the RBN Aggregator's port. The
+  waterfall's **JTTY palette** shows the
   messages growing frame by frame, as WSJT-X does (WIFILT's receive log).
   About 8 % of a core a dial.
 - **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new

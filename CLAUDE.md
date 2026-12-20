@@ -1070,11 +1070,11 @@ here; what was done and why is in git.
   `pskreporter=`, `wsprnet=`, `archive=` — mode names (CW, RTTY, FT8, FT4,
   JS8, WSPR), `none` = nothing, blank = the default; what each can take is
   `SKIM_HD_TO_CAN` (RBN port CW/RTTY, WSPRnet WSPR, telnet, archive and
-  PSK Reporter all but JTTY — PSK Reporter's default FT8/FT4/JS8, OHF since
-  2026-12-18; its CW/RTTY
+  PSK Reporter every mode — its default FT8/FT4/JS8, OHF since 2026-12-18,
+  JTTY since 2026-12-20 (the default ini names them all); its CW/RTTY
   are the feed tap's spots of our own pipelines and workers, never a peer's
-  (`spot_peer`), WSPR from `wspr_spot`, OHF from ohf.c's `report`,
-  `cfg.pskr_more`; 2026-11-30, Dan). A key left out takes the switches of
+  (`spot_peer`), WSPR from `wspr_spot`, OHF from ohf.c's `report`, JTTY from
+  `jtty_spot`, `cfg.pskr_more`; 2026-11-30, Dan). A key left out takes the switches of
   before (`[feed] rtty`, `[ft8]`/`[js8]` `feed`/`upload`, `[wspr]
   upload`; an upload never asked about = on), the page writes both in step
   and the new keys win; cfg.route[] as wanted, the old booleans derived. The
@@ -2050,8 +2050,12 @@ here; what was done and why is in git.
   12-bit CRC) only once confirmed — the call in another message within
   30 min, MASTER.SCP, or `<state>/jtty-known.tsv` (90 days); status.json
   `jtty.held` counts the ones not confirmed; to the telnet feed as `JTTY -12 dB CQ|DE` (route
-  bit `SKIM_HD_R_JTTY`; never the RBN port nor PSK Reporter — no ADIF
-  mode), the map, the DX cluster, the archive. status.json `jtty`,
+  bit `SKIM_HD_R_JTTY`; never the RBN port), PSK Reporter as mode `JTTY`
+  (2026-12-20, Dan: "přidej JTTY do pskreporteru" — no ADIF mode yet, but
+  PSK Reporter's map had 16 JTTY reports of other receivers in a day; on by
+  default, a config that names its modes keeps them; the spot's frequency,
+  the locator the one kept for the call; gates `config`, `pskreporter`),
+  the map, the DX cluster, the archive. status.json `jtty`,
   `/api/jtty?dial=&since=` (messages, 15 min). The JTTY palette
   (`web/jtty-palette.js`) shows them with WIFILT's receive log
   (`web/jtty/jtty-rxlog.js`, unchanged — `web/jtty/VENDOR.md`), the window

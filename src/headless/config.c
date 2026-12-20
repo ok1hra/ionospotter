@@ -193,11 +193,12 @@ static const char DEFAULT_CONFIG[] =
   "# ionospotter-tap-replay turns it into the gate's rows (~80 MB/day/band raw)\n"
   "#learn=false\n"
   "# where each mode goes (Settings → Feed): the telnet feed above, the RBN\n"
-  "# Aggregator's port ([rbn]: CW, RTTY), PSK Reporter (FT8, FT4, JS8), WSPRnet\n"
-  "# (WSPR), the spot archive ([archive]); mode names comma-separated, none =\n"
-  "# nothing. The web page shows every spot. An upload goes under call above\n"
-  "# and [station] locator (its first 4 characters) — without both, none\n"
-  "telnet=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY,OHF\nrbn=CW,RTTY\npskreporter=FT8,FT4,JS8\nwsprnet=WSPR\n"
+  "# Aggregator's port ([rbn]: CW, RTTY), PSK Reporter (FT8, FT4, JS8, JTTY,\n"
+  "# OHF), WSPRnet (WSPR), the spot archive ([archive]); mode names\n"
+  "# comma-separated, none = nothing. The web page shows every spot. An upload\n"
+  "# goes under call above and [station] locator (its first 4 characters) —\n"
+  "# without both, none\n"
+  "telnet=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY,OHF\nrbn=CW,RTTY\npskreporter=FT8,FT4,JS8,JTTY,OHF\nwsprnet=WSPR\n"
   "archive=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY,OHF\n"
   "# the learned feed gate (skimmer-compare gate/learn.py) is built in; gate=FILE\n"
   "# runs another model (it must name every feature). gate_mode: shadow scores\n"
@@ -580,11 +581,13 @@ const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter
  * "One of the ADIF values for MODE or SUBMODE"; it asks for panoramic RTTY
  * decoders by name) — CW, RTTY and WSPR too since 2026-11-30 (Dan), its
  * default stays FT8/FT4/JS8 */
-/* JTTY is no ADIF mode yet: not to PSK Reporter. OHF goes as open-hf-2800's
- * own reporter sends it since v0.5.3 (modes OHF2800 / OHF500) — on by
- * default (Dan, 2026-12-18) */
+/* OHF goes as open-hf-2800's own reporter sends it since v0.5.3 (modes
+ * OHF2800 / OHF500) — on by default (Dan, 2026-12-18). JTTY is no ADIF mode
+ * yet, but PSK Reporter takes and shows it (its map had 16 JTTY reports in
+ * a day from other receivers, 2026-12-20) — mode "JTTY", on by default
+ * (Dan, 2026-12-20: "přidej JTTY do pskreporteru") */
 const guint SKIM_HD_TO_CAN[SKIM_HD_TO_N] = {
-  SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY, SKIM_HD_R_ALL & ~SKIM_HD_R_JTTY,
+  SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY, SKIM_HD_R_ALL,
   SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL,
 };
 const char *const SKIM_HD_R_NAME[8] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
@@ -2700,7 +2703,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       SKIM_HD_R_CW | (h->feed_rtty ? SKIM_HD_R_RTTY : 0) | (h->ft8_feed ? SKIM_HD_R_FT8 | SKIM_HD_R_FT4 : 0) |
           (h->js8_feed ? SKIM_HD_R_JS8 : 0) | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY | SKIM_HD_R_OHF,
       SKIM_HD_R_CW | (h->feed_rtty ? SKIM_HD_R_RTTY : 0),
-      (up8 ? SKIM_HD_R_FT8 | SKIM_HD_R_FT4 : 0) | (upj ? SKIM_HD_R_JS8 : 0) | SKIM_HD_R_OHF,
+      (up8 ? SKIM_HD_R_FT8 | SKIM_HD_R_FT4 : 0) | (upj ? SKIM_HD_R_JS8 : 0) | SKIM_HD_R_OHF | SKIM_HD_R_JTTY,
       upw ? SKIM_HD_R_WSPR : 0,
       SKIM_HD_R_ALL,
       SKIM_HD_R_ALL,                           /* the IonoSpotter Server: every mode */
@@ -2741,12 +2744,15 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
                                       (r[SKIM_HD_TO_PSKR] & (SKIM_HD_R_CW | SKIM_HD_R_RTTY)) ||
                                       (h->wspr && (r[SKIM_HD_TO_PSKR] & SKIM_HD_R_WSPR)) ||
                                       (h->ohf && (r[SKIM_HD_TO_PSKR] & SKIM_HD_R_OHF)) ||
+                                      (h->jtty && (r[SKIM_HD_TO_PSKR] & SKIM_HD_R_JTTY)) ||
                                       (h->wspr && (r[SKIM_HD_TO_WSPRNET] & SKIM_HD_R_WSPR)));
     h->ft8_upload = !nocall && (r[SKIM_HD_TO_PSKR] & (SKIM_HD_R_FT8 | SKIM_HD_R_FT4));
     h->js8_upload = !nocall && (r[SKIM_HD_TO_PSKR] & SKIM_HD_R_JS8);
-    /* CW, RTTY (the spots the feed sends, ours and our workers'), WSPR and
-     * OHF to PSK Reporter: the modes, 0 = none */
-    h->pskr_more = nocall ? 0 : r[SKIM_HD_TO_PSKR] & (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_WSPR | SKIM_HD_R_OHF);
+    /* CW, RTTY (the spots the feed sends, ours and our workers'), WSPR, OHF
+     * and JTTY to PSK Reporter: the modes, 0 = none */
+    h->pskr_more = nocall ? 0
+                          : r[SKIM_HD_TO_PSKR] & (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_WSPR | SKIM_HD_R_OHF |
+                                                  SKIM_HD_R_JTTY);
     h->wspr_upload = !nocall && (r[SKIM_HD_TO_WSPRNET] & SKIM_HD_R_WSPR);
   }
   /* a worker learns its bands from its hub: none of its own is fine; and

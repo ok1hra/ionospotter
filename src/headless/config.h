@@ -556,7 +556,7 @@ typedef struct {
   gboolean         js8_serve;         /* a decoder process kept a dial        */
   double           js8_clean;         /* quality from which a frame is clean  */
   gboolean         js8_upload;        /* the stations heard to PSK Reporter   */
-  guint            pskr_more;         /* CW/RTTY/WSPR/OHF bits to PSK Reporter ('route' with a station) */
+  guint            pskr_more;         /* CW/RTTY/WSPR/OHF/JTTY bits to PSK Reporter ('route' with a station) */
   /* [update] (update.h) */
   guint            update_mode;       /* SkimHdUpdateMode: 0 off, 1 notify, 2 auto */
   guint            update_hour;       /* UTC hour auto installs at            */
