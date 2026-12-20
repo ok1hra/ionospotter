@@ -70,11 +70,11 @@ int main(void) {
     check("status 10 s / 8074, no recording",
           ok && c.console_s == 10 && c.http_port == 8074 && !c.rec_bands);
     check("RTTY spots go to the feed unless told otherwise", ok && c.feed_rtty);
-    check("the matrix: every mode everywhere it can go (telnet + archive all seven, RBN CW/RTTY, "
-          "PSK Reporter FT8/FT4/JS8, WSPRnet WSPR); no call yet: no upload, and that is said",
+    check("the matrix: every mode everywhere it can go (telnet + archive all eight, RBN CW/RTTY, "
+          "PSK Reporter FT8/FT4/JS8/JTTY/OHF, WSPRnet WSPR); no call yet: no upload, and that is said",
           ok && c.route[SKIM_HD_TO_TELNET] == SKIM_HD_R_ALL && c.route[SKIM_HD_TO_ARCHIVE] == SKIM_HD_R_ALL &&
           c.route[SKIM_HD_TO_RBN] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY) &&
-          c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_JS8) &&
+          c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_JS8 | SKIM_HD_R_JTTY | SKIM_HD_R_OHF) &&
           c.route[SKIM_HD_TO_WSPRNET] == SKIM_HD_R_WSPR && !c.ft8_upload && !c.wspr_upload &&
           c.upload_no_station);
     check("the RBN port off, 7550, no delay", ok && !c.rbn_on && c.rbn_port == 7550 &&
@@ -702,7 +702,8 @@ int main(void) {
             parse(&c, t1, NULL) &&
             c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_JS8 | SKIM_HD_R_WSPR | SKIM_HD_R_JTTY | SKIM_HD_R_OHF) &&
             c.route[SKIM_HD_TO_RBN] == SKIM_HD_R_CW &&
-            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_OHF) && c.route[SKIM_HD_TO_WSPRNET] == 0 &&
+            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_OHF | SKIM_HD_R_JTTY) &&
+            c.route[SKIM_HD_TO_WSPRNET] == 0 &&
             !c.feed_rtty && !c.ft8_feed && c.js8_feed);
       g_free(t1);
       t1 = g_strconcat(st, "[feed]\nrtty=false\ntelnet=cw, rtty,FT4\nrbn=none\npskreporter=JS8\nwsprnet=\n"
@@ -721,10 +722,17 @@ int main(void) {
             !c.ohf_narrow && !c.ohf_save && c.ohf_keep_days == 7 && c.ohf_max_mb == 50);
       check("[ohf] dials=none taken (Settings' table, every tick off)",
             parse(&c, "[bands]\n40m=7045500 cw,ohf\n[ohf]\ndials=none\n", NULL) && g_strcmp0(c.ohf_dials, "none") == 0);
-      check("[ohf] refused: a bad dial, 0 days; JTTY never to PSK Reporter",
+      check("[ohf] refused: a bad dial, 0 days",
             !parse(&c, "[bands]\n40m=7088000\n[ohf]\ndials=7.088 banana\n", NULL) &&
-            !parse(&c, "[bands]\n40m=7088000\n[ohf]\nkeep_days=0\n", NULL) &&
-            !parse(&c, "[bands]\n40m=7088000\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=JTTY\n", NULL));
+            !parse(&c, "[bands]\n40m=7088000\n[ohf]\nkeep_days=0\n", NULL));
+      check("JTTY to PSK Reporter (2026-12-20): by default and when named, with a call and locator (pskr_more); "
+            "a JTTY band's upload without them is upload_no_station",
+            parse(&c, "[bands]\n40m=7045500 cw,jtty\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=JTTY\n", NULL) &&
+            c.route[SKIM_HD_TO_PSKR] == SKIM_HD_R_JTTY && c.pskr_more == SKIM_HD_R_JTTY && !c.upload_no_station &&
+            parse(&c, "[bands]\n40m=7045500 cw,jtty\n", NULL) && (c.route[SKIM_HD_TO_PSKR] & SKIM_HD_R_JTTY) &&
+            c.pskr_more == 0 && c.upload_no_station &&
+            parse(&c, "[bands]\n40m=7045500 cw,jtty\n[feed]\ncall=OK1HRA\n[station]\nlocator=JO70\n[feed]\npskreporter=FT8\n", NULL) &&
+            !(c.pskr_more & SKIM_HD_R_JTTY));
       check("the matrix keys win over the keys of before; none = nothing, blank = the default, any case",
             parse(&c, t1, NULL) && c.route[SKIM_HD_TO_TELNET] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT4) &&
             c.route[SKIM_HD_TO_RBN] == 0 && c.route[SKIM_HD_TO_PSKR] == SKIM_HD_R_JS8 &&
@@ -732,14 +740,14 @@ int main(void) {
             c.feed_rtty && c.ft8_feed /* FT4 */ && !c.js8_feed && c.js8_upload);
       g_free(t1);
       check("PSK Reporter takes CW, RTTY and WSPR when asked (pskr_more, with a call and locator), "
-            "its default FT8/FT4/JS8 and OHF",
+            "its default FT8/FT4/JS8, OHF and JTTY",
             parse(&c, "[bands]\n20m=14045500\n[station]\nlocator=JO70\n[feed]\ncall=OK1ABC\npskreporter=CW,RTTY,WSPR,FT8\n", NULL) &&
             c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_WSPR | SKIM_HD_R_FT8) &&
             c.pskr_more == (SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_WSPR) &&
             parse(&c, "[bands]\n20m=14045500\n[feed]\npskreporter=CW\n", NULL) && c.pskr_more == 0 && c.upload_no_station &&
             parse(&c, "[bands]\n20m=14045500\n[station]\nlocator=JO70\n[feed]\ncall=OK1ABC\n", NULL) &&
-            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_JS8 | SKIM_HD_R_OHF) &&
-            c.pskr_more == SKIM_HD_R_OHF);
+            c.route[SKIM_HD_TO_PSKR] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4 | SKIM_HD_R_JS8 | SKIM_HD_R_OHF | SKIM_HD_R_JTTY) &&
+            c.pskr_more == (SKIM_HD_R_OHF | SKIM_HD_R_JTTY));
       check("the matrix refuses a mode nobody knows and one a destination cannot take",
             !parse(&c, "[bands]\n20m=14045500\n[feed]\ntelnet=CW,PSK31\n", NULL) &&
             !parse(&c, "[bands]\n20m=14045500\n[feed]\nrbn=CW,FT8\n", NULL) &&

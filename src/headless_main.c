@@ -6639,14 +6639,19 @@ static char *web_voacap(GHashTable *q, SkimHdWebWho who, guint *st, const char *
   return skim_hd_voacap_json(h->voacap, band, hour, p && *p ? p : NULL, var);
 }
 
-/* A JTTY sender (a reader thread of jtty.c, folded there): [filter], then
- * the telnet feed ([feed] telnet decides: "JTTY -12 dB CQ"; never the RBN's
- * port, not PSK Reporter — no ADIF mode yet), or the page alone. */
+/* A JTTY sender (a reader thread of jtty.c, confirmed and folded there):
+ * [filter], then PSK Reporter ([feed] pskreporter has JTTY: mode "JTTY" —
+ * no ADIF mode yet, but its map takes it from other receivers; once an hour
+ * a band, pskreporter.h; its locator the one kept for the call; 2026-12-20,
+ * Dan) and the telnet feed ([feed] telnet decides: "JTTY -12 dB CQ"; never
+ * the RBN's port), or the page alone. */
 static void jtty_spot(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
                       const char *msg, gpointer user) {
-  (void)t;
   Hd *h = user;
   if (!skim_hd_config_call_pass(&h->cfg, call)) { return; }   /* [filter] */
+  if (h->pskr && (h->cfg.pskr_more & SKIM_HD_R_JTTY)) {
+    skim_pskr_add(h->pskr, call, NULL, freq_hz, snr_db, "JTTY", band, t);
+  }
   digi_min_add(h, band, DM_JTTY, call, snr_db, TRUE);   /* the statistics (folded in jtty.c) */
   spot_msg = msg;
   spot_de = !cq;
@@ -8381,7 +8386,8 @@ int main(int argc, char **argv) {
   /* PSK Reporter ([ft8] / [js8] upload, one receiver under [ft8] call and
    * locator): before the spots come; a worker's hub reports its IQ */
   const gboolean up8 = c->ft8 && c->ft8_upload, upj = c->js8 && c->js8_upload;
-  const guint upm = c->pskr_more & ~(c->wspr ? 0u : SKIM_HD_R_WSPR) & ~(c->ohf ? 0u : SKIM_HD_R_OHF);   /* CW, RTTY, WSPR, OHF */
+  const guint upm = c->pskr_more & ~(c->wspr ? 0u : SKIM_HD_R_WSPR) & ~(c->ohf ? 0u : SKIM_HD_R_OHF) &
+                    ~(c->jtty ? 0u : SKIM_HD_R_JTTY);   /* CW, RTTY, WSPR, OHF, JTTY */
   if (c->upload_no_station) {
     g_warning("uploads: PSK Reporter / WSPRnet are ticked in Settings → Feed, but [feed] call and "
               "[station] locator are not both set — nothing is uploaded");
@@ -8393,6 +8399,7 @@ int main(int argc, char **argv) {
     if (upj) { g_ptr_array_add(what, (gpointer) "JS8Call-improved JS8"); }
     if (upm & SKIM_HD_R_WSPR) { g_ptr_array_add(what, (gpointer) "WSJT-X wsprd"); }
     if (upm & SKIM_HD_R_OHF) { g_ptr_array_add(what, (gpointer) "open-hf-2800 OHF"); }
+    if (upm & SKIM_HD_R_JTTY) { g_ptr_array_add(what, (gpointer) "WSJT-X 3.3 JTTY"); }
     g_ptr_array_add(what, NULL);
     char *list = g_strjoinv(", ", (char **)what->pdata);
     g_ptr_array_free(what, TRUE);

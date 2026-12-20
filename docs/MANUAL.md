@@ -471,10 +471,10 @@ The routes matrix says *where* a mode goes; how often the same station is sent a
 | Destination | How often |
 | --- | --- |
 | Telnet feed and RBN Aggregator port — CW, RTTY | A call again after 10 minutes, or sooner when it moved by more than 100 Hz (a QSY); at most 5 spots a second in all. A call MASTER.SCP does not know waits 60 s first (`[feed] settle_nodict_s`); `fresh_s` (120 s: the call must have been read lately) and `fold_s` (600 s: a call alike to one just sent, near its frequency, is held back) are set in `[feed]` too. The RBN port can hold each line `[rbn] delay_s` (0–99 s) first |
-| Telnet feed — FT8, FT4, JS8, JTTY, WSPR, OHF | A call once a band and mode in 10 minutes (OHF: a station's file once more beside its beacon); JS8 and a one-frame JTTY message only once confirmed (the page shows them before) |
+| Telnet feed — FT8, FT4, JS8, JTTY, WSPR, OHF | A call once a band and mode in 10 minutes (OHF: a station's file once more beside its beacon); JS8 and a one-frame JTTY message only once confirmed (the page shows them before; the same holds for PSK Reporter) |
 | Not calling CQ (CW, ·DE) | The page and the archive only, a call once a band in 10 minutes — never the telnet feed, the RBN or PSK Reporter |
 | A worker's or a peer's spot | Dropped when this feed sent the call within 10 minutes and 300 Hz, whoever spotted it |
-| PSK Reporter | A datagram at most every 5 minutes (sooner only when full); each call once an hour a band and mode (OHF: a beacon or a station that sent something — a header alone is spotted, not reported) |
+| PSK Reporter | A datagram at most every 5 minutes (sooner only when full); each call once an hour a band and mode (OHF: a beacon or a station that sent something — a header alone is spotted, not reported; JTTY under the mode name `JTTY`, which is not an ADIF mode yet but PSK Reporter shows it) |
 | WSPRnet | Each spot after its 2-minute cycle; a failed post is tried again with the next cycle |
 | IonoSpotter Server | Each spot as it goes out, in order; after a lost connection the spots of the last 2 hours not yet confirmed are sent again |
 
