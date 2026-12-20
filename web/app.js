@@ -779,7 +779,17 @@ function renderStatus(d) {
     $('#pskr-href').title = `PSK Reporter: what ${pk.call} reported (receive side), live`;
   }
   $('#pskr-link').hidden = !pkOn;
-  $('#map-links').hidden = !wsprOn && !pkOn;
+  // spots going to the RBN (an RBN Aggregator logged in on the [rbn] port,
+  // status.json rbn.call = its call, the one the RBN shows them under): the
+  // RBN's page of that spotter, the last 10 hours — Dan's link (2026-12-20)
+  const rb = d.rbn, rbOn = !!(rb && rb.call);
+  if (rbOn) {
+    $('#rbn-href').href = 'https://beta.reversebeacon.net/main.php?max_age=10,hours&rows=100' +
+      `&spotter_call=${encodeURIComponent(rb.call)}&hide=distance_mi,grid,type,speed,time`;
+    $('#rbn-href').title = `the Reverse Beacon Network: the spots of ${rb.call}, the last 10 hours`;
+  }
+  $('#rbn-link').hidden = !rbOn;
+  $('#map-links').hidden = !wsprOn && !pkOn && !rbOn;
   const sumDec = (f) => decoded.reduce((a, b) => a + (f(b) || 0), 0);
   const ro = (k, v, tip) => `<span${tip ? ` title="${esc(tip)}"` : ''}>${k} <b>${v}</b></span>`;
   const anyRtty = decoded.some((b) => b.rtty);

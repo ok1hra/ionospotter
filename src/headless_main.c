@@ -2199,14 +2199,24 @@ static void status_build(Hd *h, gboolean print) {
   char *jpeers = h->peers ? skim_hd_peers_json(h->peers) : g_strdup("[]");
   const guint64 dups = h->feed ? skim_rbn_feed_dup_dropped(h->feed)
                      : h->rbn  ? skim_rbn_feed_dup_dropped(h->rbn) : 0;
-  /* [rbn]: the Aggregator's port — who is on it, what went out, what waits */
+  /* [rbn]: the Aggregator's port — who is on it, what went out, what waits;
+   * `call` the one the RBN shows these spots under (the Aggregator's login),
+   * null while none is on or [feed] rbn sends no mode — Status links the
+   * RBN's page of it (app.js, 2026-12-20, Dan) */
+  char *rcall = h->rbn && (h->cfg.route[SKIM_HD_TO_RBN] & SKIM_HD_TO_CAN[SKIM_HD_TO_RBN])
+                    ? skim_rbn_feed_login_call(h->rbn) : NULL;
+  char *jrcall = rcall ? skim_json_str(rcall) : NULL;
+  char *jrcallq = jrcall ? g_strdup_printf("\"%s\"", jrcall) : g_strdup("null");
   char *jrbn = h->rbn
       ? g_strdup_printf("{\"port\":%d,\"delay_s\":%u,\"clients\":%u,\"lines\":%"
-                        G_GUINT64_FORMAT ",\"waiting\":%u}",
+                        G_GUINT64_FORMAT ",\"waiting\":%u,\"call\":%s}",
                         h->cfg.rbn_port, skim_rbn_feed_delay(h->rbn),
                         skim_rbn_feed_clients(h->rbn), skim_rbn_feed_lines(h->rbn),
-                        skim_rbn_feed_waiting(h->rbn))
+                        skim_rbn_feed_waiting(h->rbn), jrcallq)
       : g_strdup("null");
+  g_free(rcall);
+  g_free(jrcall);
+  g_free(jrcallq);
   /* the radio not streaming: why, and since when — the page's offline
    * window (app.js offlineShow) */
   if (src->streaming) {

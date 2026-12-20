@@ -1639,7 +1639,9 @@ it is shipped but the `.bit` it makes).
 - **The [Reverse Beacon Network](https://www.reversebeacon.net)** takes the
   CW and RTTY spots through its RBN Aggregator (the `[rbn]` port), and its
   telnet feed (`telnet.reversebeacon.net`, under `[feed] call`) is what
-  Settings → Receiver → *Measure against the RBN* measures the clock's ppm by.
+  Settings → Receiver → *Measure against the RBN* measures the clock's ppm by;
+  while its Aggregator takes the spots, the Status page links the RBN's page
+  of that spotter.
 - **Philip Gladstone, N1DQ** runs [PSK Reporter](https://pskreporter.info);
   [WSPRnet](https://www.wsprnet.org) takes the WSPR spots;
   [wspr.aprsinfo.com](https://wspr.aprsinfo.com) is linked from the Status

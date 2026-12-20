@@ -144,7 +144,7 @@ A click on the *cond.* segments opens the band's palette: the openings of the la
 
 ![A band's conditions: 60 days of openings, the trend, the last opening mode by mode (an example with a simulated history)](manual/prop.png)
 
-Under the table: links to the station's WSPR and PSK Reporter maps while it reports there, and the totals — spots, stations and countries in the page's age.
+Under the table: links to the station's WSPR and PSK Reporter maps while it reports there, and to its page on the Reverse Beacon Network (the last 10 hours, under the call its RBN Aggregator signs in with) while an Aggregator takes its spots — then the totals: spots, stations and countries in the page's age.
 
 ### The DX cluster
 
@@ -645,4 +645,4 @@ The server's telnet port (its manager names it) carries every spot of every stat
 | An *access* card instead of the page | The station limits its visitors and all seats are taken, or your address already holds one | It retries every 15 s; close the station's page in your other windows |
 | *sign in as the manager first* | Settings and Log need the manager's password | **Manager** in the menu |
 
-The page needs no internet connection; only the links out (GitHub, WSPR and PSK Reporter maps, VOACAP Online) do.
+The page needs no internet connection; only the links out (GitHub, WSPR and PSK Reporter maps, the RBN, VOACAP Online) do.

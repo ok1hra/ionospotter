@@ -316,7 +316,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .ladder td.n.ft8 { color: var(--ft8); }
 /* WSPR and PSK Reporter on others' maps: links in the links' colour, not a mode's red (Dan, 2026-12-02) */
 .map-links { margin: 6px 0 0; font-size: 12px; }
-.map-links > span:not([hidden]) + span:not([hidden])::before { content: ' · '; }
+.map-links > span:not([hidden]) ~ span:not([hidden])::before { content: ' · '; }
 .ladder td.bar.cw, .ladder td.bar.rtty, .ladder td.bar.spots { background: linear-gradient(var(--deep), var(--deep)) center / 100% 7px no-repeat; }
 .ladder td.n { text-align: right; color: var(--mut); font-size: 13px; width: 44px; padding-right: 4px; }
 .ladder td.bar { padding-left: 0; }
