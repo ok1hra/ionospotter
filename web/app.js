@@ -1590,8 +1590,10 @@ const fmtBig = (v) => {
 const fmtShare = (p) => (p >= 10 ? `${fmt(p)} %` : p >= 1 ? `${fmt(p, 1)} %` : p >= 0.01 ? `${fmt(p, 2)} %`
   : p >= 0.001 ? `${fmt(p, 3)} %` : 'under 0.001 %');
 // one cell of the Losses table: the value and what it says, for its tip
-function lossCell(d, row, span) {
-  const g = d.global, a = g[row.key];
+// (g: a helper PC's series of the same names — stats.json workers, whist.h)
+function lossCell(d, row, span, g = d.global) {
+  if (!g) return null;
+  const a = g[row.key];
   const idx = (a || []).map((v, i) => [v, i]).filter(([v]) => v != null);
   if (!idx.length) return null;
   // the bucket the worst of it fell in, in words
@@ -1664,6 +1666,25 @@ function renderLossSummary() {
   }
   const rows = ROWS.map((r) => [r, lossCell(a, r, 'the last hour'), lossCell(b, r, 'the last 24 h')])
     .filter(([, x, y]) => x || y);
+  // the cluster's helper PCs: under a row, the part of it each one let go (their
+  // IQ: what they lost on the way from this PC), in its colour — only where it
+  // let go any (Dan, 2026-12-20)
+  const wcol = Object.fromEntries(workerSeries(stats.data).map(({ n, color }) => [n, color]));
+  const wnames = [...new Set([...Object.keys(a.workers || {}), ...Object.keys(b.workers || {})])].sort();
+  const subs = (r) => wnames.map((n) => {
+    const sp = (d, span) => {
+      const c = lossCell(d, r, span, d.workers && d.workers[n]);
+      if (c) c.tip = `${n}, a helper PC: ${r.key === 'lost' ? 'the IQ it lost on its way from this PC (the hub)' : 'its part of this'}\n\n${c.tip}`;
+      return c;
+    };
+    return [n, sp(a, 'the last hour'), sp(b, 'the last 24 h')];
+  }).filter(([, x, y]) => (x && x.v) || (y && y.v));
+  const all = [];
+  for (const r of ROWS) {              // a helper's IQ in the IQ's place, this PC's row or not
+    const row = rows.find(([q]) => q === r);
+    if (row) all.push(row);
+    if (row || r.key === 'lost') for (const [n, x, y] of subs(r)) all.push([r, x, y, n]);
+  }
   // a share too small for its digits says so ("< 0.01"), not "0.00" in amber
   // (Dan, 2026-12-04: a zero that is not green looked like a mistake)
   const tiny = (r, v) => v > 0 && v < Math.pow(10, -r.dp);
@@ -1673,10 +1694,13 @@ function renderLossSummary() {
   const cell = (r, c) => (c
     ? `<b class="${c.v === 0 ? 'ok' : 'warn'}" title="${esc(c.tip)}">${show(r, c.v, c.of)}</b>`
     : '<b title="nothing recorded in this time">–</b>');
-  const clean = rows.every(([, x, y]) => !(x && x.v) && !(y && y.v));
-  box.innerHTML = '<div class="k">Losses</div>' + (rows.length
+  const clean = all.every(([, x, y]) => !(x && x.v) && !(y && y.v));
+  const label = (r, n) => (!n ? `<span title="${esc(r.tip)}">${esc(r.label)}</span>`
+    : `<span class="sub" title="${esc(`${n}, a helper PC — its part (Statistics → Workers)`)}"><i style="background:${wcol[n] || 'var(--mut)'}"></i>${
+      r.key === 'lost' ? `${esc(n)}: IQ lost from this PC` : r.pct ? `${esc(n)}'s own` : `of it on ${esc(n)}`}</span>`);
+  box.innerHTML = '<div class="k">Losses</div>' + (all.length
     ? '<div class="sum-kv sum-kv3"><i></i><em title="the last 60 minutes">1 h</em><em title="the last 24 hours">24 h</em>' +
-      rows.map(([r, x, y]) => `<span title="${esc(r.tip)}">${esc(r.label)}</span>${cell(r, x)}${cell(r, y)}`).join('') + '</div>' +
+      all.map(([r, x, y, n]) => `${label(r, n)}${cell(r, x)}${cell(r, y)}`).join('') + '</div>' +
       (clean ? '<div class="small ok">nothing let go — the machine keeps up</div>'
         : '<div class="small mut">a share (%) is of the column\'s whole time, a count stands as “let go / of how many”; the worst minute is in its tip</div>')
     : '<div class="mut small">nothing recorded yet</div>');
@@ -2119,29 +2143,60 @@ function renderCpu(d, x, g) {
       'band with the fewest spots goes OFF until the CPU cools';
   if (g.cpu) renderLoad(x, g);
   renderTemp(x, g, workerSeries(d));
-  renderLoss(x, g);
+  renderLoss(x, g, workerSeries(d));
 }
 // what the decoders let go, over time (Dan, 2026-11-28): only while the
 // range has any (to everyone since 2026-12-09, as the Losses table)
-function renderLoss(x, g) {
+// The cluster's helper PCs (Dan, 2026-12-20: "zobrazují se někde losses na
+// workerech, asi stačí v grafu jiná barva a vysvětlivky"): what each one's
+// decoders let go, in its colour (the one of Statistics → Workers), stacked
+// on this PC's; the hub's own series hold them summed (hub_min), so this
+// PC's part is the rest. A helper's IQ lost on its way from this PC dashed
+// at the right. stats.json's workers (whist.h) — the LAN and the manager.
+const LOSS_COUNTS = ['pipe_drop', 'ft8_skip', 'js8_skip'];
+function renderLoss(x, g, ws) {
   const nul = x.t.map(() => null), css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const any = (a) => a && a.some((v) => v);
+  const helpers = (ws || []).filter(({ s }) => LOSS_COUNTS.some((k) => any(s[k])) || any(s.lost));
+  const wk = (k, i) => helpers.reduce((a, { s }) => a + ((s[k] && s[k][i]) || 0), 0);
+  const own = (k) => (g[k] ? g[k].map((v, i) => (v == null ? null : Math.max(0, v - wk(k, i)))) : nul);
+  const here = helpers.length ? ' — this PC' : '';
   const layers = [
-    { name: 'CW/RTTY blocks dropped', color: modeColor('cw'), values: g.pipe_drop || nul },
-    { name: 'FT8/FT4 cycles skipped', color: modeColor('ft8'), values: g.ft8_skip || nul },
-    { name: 'JS8 periods skipped', color: modeColor('js8'), values: g.js8_skip || nul },
+    { name: `CW/RTTY blocks dropped${here}`, color: modeColor('cw'), values: own('pipe_drop') },
+    { name: `FT8/FT4 cycles skipped${here}`, color: modeColor('ft8'), values: own('ft8_skip') },
+    { name: `JS8 periods skipped${here}`, color: modeColor('js8'), values: own('js8_skip') },
     { name: 'Red Pitaya FIFO overflows', color: css('--bad'), values: g.rp_ovf || nul },
   ].filter((l) => any(l.values));
+  // a helper's layer: its blocks, cycles and periods together (each in the tip's rows)
+  const hl = helpers.map(({ n, color, s }) => ({
+    n, color, s,
+    values: x.t.map((_, i) => (LOSS_COUNTS.every((k) => !s[k] || s[k][i] == null)
+      ? (LOSS_COUNTS.some((k) => g[k] && g[k][i] != null) ? 0 : null)
+      : LOSS_COUNTS.reduce((a, k) => a + ((s[k] && s[k][i]) || 0), 0))),
+  })).filter((h) => any(h.values));
+  for (const h of hl) layers.push({ name: `${h.n} (helper): its decoders`, color: h.color, values: h.values, hatch: true });
   const dd = g.digi_drop || nul;
-  $('#card-loss').hidden = !layers.length && !any(dd);
+  const wlost = helpers.filter(({ s }) => any(s.lost))
+    .map(({ n, color, s }) => ({ name: `${n} (helper): IQ lost from this PC, worst minute`, color, values: s.lost, dash: '5 4' }));
+  $('#card-loss').hidden = !layers.length && !any(dd) && !wlost.length;
   if ($('#card-loss').hidden) return;
   const right = Charts.seriesColor(7);
-  $('#legend-loss').innerHTML = layers.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.name)}</span>`).join('') +
-    `<span><i class="line" style="border-color:${right};opacity:1"></i>FT8/JS8/WSPR front ends dropped, worst minute (right)</span>`;
+  const sw = (l) => (l.hatch ? `repeating-linear-gradient(45deg, ${l.color} 0 2px, transparent 2px 4px); outline: 1px solid ${l.color}` : l.color);
+  $('#legend-loss').innerHTML = layers.map((l) => `<span><i style="background:${sw(l)}"></i>${esc(l.name)}</span>`).join('') +
+    `<span><i class="line" style="border-color:${right};opacity:1"></i>FT8/JS8/WSPR front ends dropped, worst minute (right)</span>` +
+    wlost.map((l) => `<span><i class="line dash" style="border-color:${l.color};opacity:1"></i>${esc(l.name)} (right)</span>`).join('') +
+    (helpers.length ? `<span class="mut">a helper PC's part hatched in its colour (Statistics → Workers), stacked on this PC's —
+      ${hl.length ? 'its CW/RTTY blocks, FT8/FT4 cycles and JS8 periods apart in the tip' : 'its decoders let go nothing here'}</span>` : '');
   const tot = x.t.map((_, i) => (layers.every((l) => l.values[i] == null) ? null : layers.reduce((a, l) => a + (l.values[i] || 0), 0)));
+  // the tip: each helper's three kinds apart
+  const KIND = { pipe_drop: 'CW/RTTY blocks', ft8_skip: 'FT8/FT4 cycles', js8_skip: 'JS8 periods' };
+  const tipRows = hl.flatMap((h) => LOSS_COUNTS.filter((k) => any(h.s[k]))
+    .map((k) => ({ name: `… ${h.n}: ${KIND[k]}`, values: h.s[k], fmtV: (v) => fmt(v) })));
   Charts.area($('#chart-loss'), x, layers.length ? layers : [{ name: '', color: 'transparent', values: x.t.map(() => 0) }],
     layers.length ? tot : x.t.map(() => 0), (v) => fmt(v), 'let go, all',
-    { name: 'front ends dropped, worst minute', values: dd, color: right, fmtV: (v) => `${fmt(v, 2)} %`, fmtTick: (v) => `${+v.toPrecision(2)} %` });
+    { name: 'front ends dropped, worst minute', values: dd, color: right, fmtV: (v) => `${fmt(v, 2)} %`, fmtTick: (v) => `${+v.toPrecision(2)} %`,
+      more: wlost.map((l) => ({ ...l, fmtV: (v) => `${fmt(v, 3)} %` })) },
+    { tipRows });
 }
 function renderLoad(x, g) {
   const cpuCw = g.cpu_cw || g.cpu.map(() => null), cpuRt = g.cpu_rtty || g.cpu.map(() => null);

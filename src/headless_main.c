@@ -2640,12 +2640,12 @@ static void worker_minute_up(Hd *h, const SkimStatsMinute *m) {
     min_num(o, m->glob[RG_IDX[x]]);
   }
   /* … and its machine, for the hub's history of it (whist.h) */
-  const float wh[SKIM_WH_N] = { [SKIM_WH_CPU] = m->glob[SKIM_SG_CPU], [SKIM_WH_CPU_HELPERS] = m->glob[SKIM_SG_CPU_HELPERS],
+  const float wh[SKIM_WH_MACHINE_N] = { [SKIM_WH_CPU] = m->glob[SKIM_SG_CPU], [SKIM_WH_CPU_HELPERS] = m->glob[SKIM_SG_CPU_HELPERS],
                                 [SKIM_WH_CPU_TEMP] = m->glob[SKIM_SG_CPU_TEMP], [SKIM_WH_LOST] = m->glob[SKIM_SG_LOST],
                                 [SKIM_WH_CPUS] = (float)g_get_num_processors(),
                                 [SKIM_WH_MEM_ANON] = m->glob[SKIM_SG_MEM_ANON], [SKIM_WH_MEM_SWAP] = m->glob[SKIM_SG_MEM_SWAP],
                                 [SKIM_WH_MEM_HELPERS] = m->glob[SKIM_SG_MEM_HELPERS] };
-  for (guint j = 0; j < SKIM_WH_N; j++) {
+  for (guint j = 0; j < SKIM_WH_MACHINE_N; j++) {          /* its losses went above, once */
     g_string_append_printf(o, " %s", SKIM_WH_KEY[j]);
     min_num(o, wh[j]);
   }
@@ -2702,7 +2702,11 @@ static void hub_min(Hd *h, const char *worker, const char *line) {
       }
     }
     g_mutex_unlock(&h->rlock);
-    skim_hd_whist_put(h->whist, worker, minute, wh);   /* its machine (an older worker: NAN) */
+    /* its losses under their own names (the RG keys above), and their means */
+    wh[SKIM_WH_LOST_MEAN] = wh[SKIM_WH_LOST];
+    wh[SKIM_WH_DIGI_DROP_MEAN] = wh[SKIM_WH_DIGI_DROP];
+    wh[SKIM_WH_V4_LATE_MEAN] = wh[SKIM_WH_V4_LATE];
+    skim_hd_whist_put(h->whist, worker, minute, wh);   /* its machine and losses (an older worker: NAN) */
   }
   g_strfreev(f);
 }

@@ -1268,7 +1268,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 112 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 113 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -1355,7 +1355,19 @@ here; what was done and why is in git.
   the hub's history; MING also its machine → `whist.c`, Statistics →
   Workers — the load; the temperatures in the CPU card's chart beside the
   hub's, 2026-12-17; its memory under the load, 2026-12-19, Dan: whist v2,
-  mem_anon/swap/helpers, a v1 file carried over), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
+  mem_anon/swap/helpers, a v1 file carried over; its losses, 2026-12-20,
+  Dan: "zobrazují se někde losses na workerech, asi stačí v grafu jiná
+  barva a vysvětlivky" — whist v3 keeps MING's loss keys a worker by
+  their own names (`pipe_drop` … `js8_periods` summed, `digi_drop`,
+  `v4_late` worst, `lost_mean` …`v4_late_mean`), never sent twice
+  (`SKIM_WH_MACHINE_N`); the hub's series still hold them summed, so
+  "What the decoders let go" stacks this PC's rest in the modes' colours
+  and each helper's part hatched in its Workers colour, its IQ lost dashed
+  at the right (Charts.area `hatch`, `right.more`), and Losses has rows
+  "of it on <name>" / "<name>'s own" / "<name>: IQ lost from this PC";
+  stats.json writes an integer sum whole (`%.7g`: 12345, not 1.234e+04)
+  so the page can take a part from it; history before v3 counts as this
+  PC's), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
   <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
   hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
   tab's picker, warnings into the hub's log), `STATUS` → the Workers table
@@ -2210,9 +2222,20 @@ here; what was done and why is in git.
   drift; brief/raw/payload for the manager), status `ohf.deep`
   {dials, frames, scans, scan_ms, dropped_s}, PSK Reporter mode
   OHFD30/60/120 with its SNR as read (2500 Hz; OHF500's −7.8 dB is for
-  narrow bursts), rf = dial + tone 0. Cost (one dial, 280 s at 12 kHz):
-  2.3 % of a core on noise, ~5–8 % with frames and a drifting birdie (its
-  excision 29 %, the symbol correlations 36 % of a scan — upstream's).
+  narrow bursts), rf = dial + tone 0. Cost (2026-12-20, Dan: "jestli je
+  to kvuli OHF, tak ho optimalizuj" — live 0.17.8, 7 deep dials merged on
+  both antennas, ~21 % of a core each, ≈ 1.5 cores in the cluster): a
+  stream's scans, the reference air's 280 s 23.2 → 6.8 s CPU, recorded
+  80 m 48 → 14 s / 600 s, 20 m 16.6 → 5.7 s (~1 % of a core on a quiet
+  band, 2–2.5 % on a busy one; merged × 3); every frame, the `--sweep` and
+  the recorded bands' lines the same — a symbol's 8 bins as the first
+  radix-8 stage (not an FFT of n), the chirp searches several chains side
+  by side, BP's tanh/atanh by libmvec (dlopen, AVX2), OSD's elimination
+  word by word and its distances from byte tables, the candidate search a
+  row of bins at once, the refinement's 4 repeated points skipped. Its
+  kernels twice, AVX2 and plain (a CPU without it: 2581 → 1812 ms a gate
+  scan, AVX2 781), the same numbers; `SKIM_OHFD_GENERIC=1` = the plain
+  ones and libm (gate `ohfd-generic`).
   `ionospotter-ohfd-test --gen FILE [RATE [CENTER]]` = the reference air
   (four frames, a birdie). The browser: WIFILT's `ohf-deep.js` (5303489; its port of
   ohf_deep.c, `OhfDeep.Scanner`; a pruned 8-bin DFT for the symbols' FFT,

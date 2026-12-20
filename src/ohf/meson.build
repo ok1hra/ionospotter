@@ -44,3 +44,6 @@ ionospotter_ohfd_test = executable('ionospotter-ohfd-test', 'ohfd_test.c',
   c_args : ['-O2', '-ffp-contract=off'],
   dependencies : [ohf_dep])
 test('ohfd', ionospotter_ohfd_test, timeout : 600)
+# the same on the plain kernels (a CPU without AVX2: no libmvec, no AVX2 clones
+# of the scanner's chains and symbol correlations — the same numbers)
+test('ohfd-generic', ionospotter_ohfd_test, env : ['SKIM_OHFD_GENERIC=1'], timeout : 600)
