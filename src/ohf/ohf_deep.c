@@ -13,6 +13,7 @@
 #include "ohf_fftw.h"
 
 #include <ctype.h>
+#include <dlfcn.h>
 #include <fftw3.h>
 #include <math.h>
 #include <pthread.h>
@@ -37,6 +38,7 @@ static inline double cabs_(cx a) { return hypot(a.re, a.im); }
 static inline cx cexpi(double ph) { return cx_mk(cos(ph), sin(ph)); }
 static inline cx cdivr(cx a, double d) { return cx_mk(a.re / d, a.im / d); }
 
+typedef double v4d __attribute__((vector_size(32)));   /* four lanes, each its own IEEE operations */
 static void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) abort(); return p; }
 static void *xcalloc(size_t n, size_t s) { void *p = calloc(n ? n : 1, s ? s : 1); if (!p) abort(); return p; }
 static double now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6; }
@@ -707,18 +709,17 @@ static double excess_kurtosis(const cx *x, size_t n) {
   return (sp2 / (double)n) / (m2 * m2) - 2.0;
 }
 
-static int cmp_d(const void *a, const void *b) {
-  const double x = *(const double *)a, y = *(const double *)b;
-  return x < y ? -1 : x > y ? 1 : 0;
-}
-
 /* kurtosis-gated zero-blanking (blanker.rs, ZeroBlank) */
 static void zero_blank(cx *x, size_t n, double sigma, double gate) {
   if (!n || excess_kurtosis(x, n) < gate) return;
   double *m = xmalloc(sizeof(double) * n);
   for (size_t i = 0; i < n; i++) m[i] = cabs_(x[i]);
-  qsort(m, n, sizeof(double), cmp_d);
-  const double med = n % 2 ? m[n / 2] : 0.5 * (m[n / 2 - 1] + m[n / 2]);
+  /* the median, as of the sorted array: the n/2-th by selection, which leaves
+   * every element before it no larger (the lower middle: their largest) */
+  const double hi = nth_d(m, n, n / 2);
+  double lo = hi;
+  if (n % 2 == 0) { lo = m[0]; for (size_t i = 1; i < n / 2; i++) if (m[i] > lo) lo = m[i]; }
+  const double med = n % 2 ? hi : 0.5 * (lo + hi);
   free(m);
   double rms = med / 0.8325546111576977;
   if (rms < 1e-12) rms = 1e-12;
@@ -726,31 +727,151 @@ static void zero_blank(cx *x, size_t n, double sigma, double gate) {
   for (size_t i = 0; i < n; i++) if (cabs_(x[i]) > th) x[i] = cx_mk(0, 0);
 }
 
-/* <x · e^{-i(2π f0 t + π drift t²)}> over the whole buffer */
-static cx chirp_corr(const cx *w, size_t n, double f0, double drift) {
-  const double inv_fs = 1.0 / OHFD_FS_HZ, k_lin = -TAU * f0 * inv_fs, k_quad = -0.5 * TAU * drift * inv_fs * inv_fs;
-  cx osc = cx_mk(1, 0), step = cexpi(k_lin);
-  const cx dstep = cexpi(2.0 * k_quad);
-  cx acc = cx_mk(0, 0);
-  for (size_t i = 0; i < n; i++) { acc = cadd(acc, cmul(w[i], osc)); osc = cmul(osc, step); step = cmul(step, dstep); }
-  return cmulr(acc, 1.0 / (double)n);
+/* Chirp correlations, several at once: chain c is Σ w[i]·osc_c(i), osc_c
+ * stepped by step_c, step_c by dstep_c — the very operations of one loop
+ * alone, in its order (the same numbers, bit for bit), four chains a group so
+ * none waits for its own last multiply. fixed: every dstep is e^{i·0} = 1, so
+ * step stays (it is multiplied by exactly 1 in the loop alone). */
+typedef struct { double ore, oim, sre, sim, dre, dim, are, aim; } Chain;
+/* The hot kernels come twice: for AVX2 (four doubles a register, several
+ * chains side by side) and plain for the CPUs without it (a Celeron's, an
+ * Atom's: there four-wide vectors are register pairs and spill) — each value
+ * the same operations in the same order in both, so they give the same
+ * numbers. Chosen once (simd_init); SKIM_OHFD_GENERIC=1 = the plain ones
+ * and libm everywhere (the gate's second run). */
+typedef double v2d __attribute__((vector_size(16)));
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#define OHFD_X86 1
+#define OHFD_CLONES __attribute__((target_clones("avx2", "default")))
+#define OHFD_AVX2 __attribute__((target("avx2")))
+#else
+#define OHFD_X86 0
+#define OHFD_CLONES
+#endif
+static bool use_avx2;
+/* BP's check nodes: 1440 tanh and 1440 atanh an iteration, nearly all of its
+ * time — glibc's vector math (libmvec, 2.35 on: _ZGVdN4v_tanh / _atanh, four
+ * at once on AVX2, ≤ 4 ulp from libm's) where the CPU and the C library have
+ * it, else libm one by one */
+static v4d (*mv_tanh)(v4d), (*mv_atanh)(v4d);
+static pthread_once_t simd_once = PTHREAD_ONCE_INIT;
+static void simd_init(void) {
+#if OHFD_X86
+  const char *gen = getenv("SKIM_OHFD_GENERIC");
+  if (gen && *gen && strcmp(gen, "0")) return;
+  __builtin_cpu_init();
+  if (!__builtin_cpu_supports("avx2")) return;
+  use_avx2 = true;
+  void *h = dlopen("libmvec.so.1", RTLD_NOW | RTLD_LOCAL);
+  if (!h) return;
+  void *t = dlsym(h, "_ZGVdN4v_tanh"), *a = dlsym(h, "_ZGVdN4v_atanh");
+  if (!t || !a) return;
+  memcpy(&mv_tanh, &t, sizeof t);
+  memcpy(&mv_atanh, &a, sizeof a);
+#endif
+}
+static inline void simd_ready(void) { pthread_once(&simd_once, simd_init); }
+
+/* chains in groups of W lanes, G_FIX (fixed) or G_DR groups through one pass
+ * over w: a chain's oscillator waits for its last value (a complex product's
+ * latency), so independent groups side by side fill the time — every chain
+ * the same operations in the same order as one alone */
+#define CH_LOOP(G, DRIFT)                                                                        \
+  for (size_t i = 0; i < m; i++) {                                                               \
+    VT xr, xi;                                                                                   \
+    for (int l = 0; l < W; l++) { xr[l] = w[i].re; xi[l] = w[i].im; }                            \
+    for (int q = 0; q < (G); q++) {                                                              \
+      are[q] = are[q] + (xr * ore[q] - xi * oim[q]);                                             \
+      aim[q] = aim[q] + (xr * oim[q] + xi * ore[q]);                                             \
+      const VT nr = ore[q] * sre[q] - oim[q] * sim[q], ni = ore[q] * sim[q] + oim[q] * sre[q];   \
+      ore[q] = nr; oim[q] = ni;                                                                  \
+      if (DRIFT) {                                                                               \
+        const VT tr = sre[q] * dre[q] - sim[q] * dim[q], ti = sre[q] * dim[q] + sim[q] * dre[q]; \
+        sre[q] = tr; sim[q] = ti;                                                                \
+      }                                                                                          \
+    }                                                                                            \
+  }
+#define CHAINS_BODY(G_FIX, G_DR)                                                                 \
+  const int per = (fixed ? (G_FIX) : (G_DR)) * W;                                                \
+  for (int g = 0; g < nc; g += per) {                                                            \
+    const int k = nc - g < per ? nc - g : per, ng = (k + W - 1) / W;                             \
+    VT ore[G_FIX], oim[G_FIX], sre[G_FIX], sim[G_FIX], dre[G_FIX], dim[G_FIX], are[G_FIX], aim[G_FIX]; \
+    for (int q = 0; q < (G_FIX); q++) {                                                          \
+      for (int l = 0; l < W; l++) ore[q][l] = oim[q][l] = sre[q][l] = sim[q][l] = dre[q][l] = dim[q][l] = are[q][l] = aim[q][l] = 0; \
+    }                                                                                            \
+    for (int j = 0; j < k; j++) {                                                                \
+      const Chain *c = &ch[g + j];                                                               \
+      const int q = j / W, l = j % W;                                                            \
+      ore[q][l] = c->ore; oim[q][l] = c->oim; sre[q][l] = c->sre; sim[q][l] = c->sim;           \
+      dre[q][l] = c->dre; dim[q][l] = c->dim; are[q][l] = c->are; aim[q][l] = c->aim;           \
+    }                                                                                            \
+    if (fixed && ng > (G_DR)) { CH_LOOP(G_FIX, 0) }                                              \
+    else if (fixed) { CH_LOOP(G_DR, 0) }                                                         \
+    else { CH_LOOP(G_DR, 1) }                                                                    \
+    for (int j = 0; j < k; j++) {                                                                \
+      Chain *c = &ch[g + j];                                                                     \
+      const int q = j / W, l = j % W;                                                            \
+      c->ore = ore[q][l]; c->oim = oim[q][l]; c->sre = sre[q][l]; c->sim = sim[q][l];           \
+      c->are = are[q][l]; c->aim = aim[q][l];                                                    \
+    }                                                                                            \
+  }
+
+#if OHFD_X86
+OHFD_AVX2 static void chains_run_avx2(const cx *w, size_t m, Chain *ch, int nc, bool fixed) {
+  typedef v4d VT;
+  enum { W = 4 };
+  CHAINS_BODY(3, 2)
+}
+#endif
+static void chains_run_c(const cx *w, size_t m, Chain *ch, int nc, bool fixed) {
+  typedef v2d VT;
+  enum { W = 2 };
+  CHAINS_BODY(3, 2)
+}
+static void chains_run(const cx *w, size_t m, Chain *ch, int nc, bool fixed) {
+  simd_ready();
+#if OHFD_X86
+  if (use_avx2) { chains_run_avx2(w, m, ch, nc, fixed); return; }
+#endif
+  chains_run_c(w, m, ch, nc, fixed);
 }
 
-/* the same over a centred window of win_sec, phase centred on the buffer's middle */
-static cx chirp_corr_win(const cx *w, size_t n, double f_mid, double drift, double win_sec) {
+/* <x · e^{-i(2π f0 t + π drift t²)}> over the whole buffer, for nf f0 at one drift */
+static void chirp_corr_n(const cx *w, size_t n, const double *f0, int nf, double drift, cx *out) {
+  const double inv_fs = 1.0 / OHFD_FS_HZ, k_quad = -0.5 * TAU * drift * inv_fs * inv_fs;
+  const cx dstep = cexpi(2.0 * k_quad);
+  Chain ch[16];
+  for (int c = 0; c < nf; c++) {
+    const cx step = cexpi(-TAU * f0[c] * inv_fs);
+    ch[c] = (Chain){ 1, 0, step.re, step.im, dstep.re, dstep.im, 0, 0 };
+  }
+  chains_run(w, n, ch, nf, drift == 0.0);
+  for (int c = 0; c < nf; c++) out[c] = cmulr(cx_mk(ch[c].are, ch[c].aim), 1.0 / (double)n);
+}
+static cx chirp_corr(const cx *w, size_t n, double f0, double drift) {
+  cx a;
+  chirp_corr_n(w, n, &f0, 1, drift, &a);
+  return a;
+}
+
+/* the same over a centred window of win_sec, phase centred on the buffer's
+ * middle: nc pairs (f_mid, drift) */
+static void chirp_corr_win_n(const cx *w, size_t n, const double *f_mid, const double *drift, int nc, double win_sec, double *pow_out) {
   long wn = lround(win_sec * OHFD_FS_HZ);
   if (wn < 800) wn = 800;
   if ((size_t)wn > n) wn = (long)n;
   const size_t s0 = (n - (size_t)wn) / 2;
   const double inv_fs = 1.0 / OHFD_FS_HZ;
   const double n0 = (double)s0 - 0.5 * (double)n;
-  const double k_lin = -TAU * f_mid * inv_fs, k_quad = -0.5 * TAU * drift * inv_fs * inv_fs;
-  const double ph0 = k_lin * n0 + k_quad * n0 * n0, dph0 = k_lin + k_quad * (2.0 * n0 + 1.0), ddph = 2.0 * k_quad;
-  cx osc = cexpi(ph0), step = cexpi(dph0);
-  const cx dstep = cexpi(ddph);
-  cx acc = cx_mk(0, 0);
-  for (size_t i = s0; i < s0 + (size_t)wn; i++) { acc = cadd(acc, cmul(w[i], osc)); osc = cmul(osc, step); step = cmul(step, dstep); }
-  return cdivr(acc, (double)wn);
+  Chain ch[128];
+  for (int c = 0; c < nc; c++) {
+    const double k_lin = -TAU * f_mid[c] * inv_fs, k_quad = -0.5 * TAU * drift[c] * inv_fs * inv_fs;
+    const double ph0 = k_lin * n0 + k_quad * n0 * n0, dph0 = k_lin + k_quad * (2.0 * n0 + 1.0), ddph = 2.0 * k_quad;
+    const cx osc = cexpi(ph0), step = cexpi(dph0), dstep = cexpi(ddph);
+    ch[c] = (Chain){ osc.re, osc.im, step.re, step.im, dstep.re, dstep.im, 0, 0 };
+  }
+  chains_run(w + s0, (size_t)wn, ch, nc, false);
+  for (int c = 0; c < nc; c++) pow_out[c] = cnorm2(cdivr(cx_mk(ch[c].are, ch[c].aim), (double)wn));
 }
 
 /* persistent / drifting CW carriers out, in the time domain (12 at most) */
@@ -872,15 +993,17 @@ static void excise_cw(cx *work, size_t len) {
       for (int s = 0; s < 5; s++) {
         const double bfm = cur_fm, bdr = cur_dr;
         const int nf_ = (int)stages[s][3], nd_ = (int)stages[s][4];
-        double bp = -1.0;
+        double bp = -1.0, fms[128], drs[128], ps[128];
+        int nc = 0;
         for (int kf = -nf_; kf <= nf_; kf++) {
-          const double fm = bfm + (double)kf * stages[s][1];
           for (int kd = -nd_; kd <= nd_; kd++) {
-            const double dr = bdr + (double)kd * stages[s][2];
-            const double p = cnorm2(chirp_corr_win(work, len, fm, dr, stages[s][0]));
-            if (p > bp) { bp = p; cur_fm = fm; cur_dr = dr; }
+            fms[nc] = bfm + (double)kf * stages[s][1];
+            drs[nc] = bdr + (double)kd * stages[s][2];
+            nc++;
           }
         }
+        chirp_corr_win_n(work, len, fms, drs, nc, stages[s][0], ps);
+        for (int c = 0; c < nc; c++) if (ps[c] > bp) { bp = ps[c]; cur_fm = fms[c]; cur_dr = drs[c]; }
       }
       best_drift = cur_dr;
       best_f0 = cur_fm - cur_dr * t_mid;
@@ -892,12 +1015,14 @@ static void excise_cw(cx *work, size_t len) {
       const double dfs[3] = { 0.08, 0.015, 0.002 };
       for (int s = 0; s < 3; s++) {
         const double base = best_f0;
-        for (int k = -4; k <= 4; k++) {
-          if (!k) continue;
-          const double f = base + (double)k * dfs[s];
-          const cx a = chirp_corr(work, len, f, 0.0);
-          const double p = cnorm2(a);
-          if (p > best_pow) { best_pow = p; best_f0 = f; best_amp = a; }
+        double fs_[8];
+        cx as_[8];
+        int nc = 0;
+        for (int k = -4; k <= 4; k++) if (k) fs_[nc++] = base + (double)k * dfs[s];
+        chirp_corr_n(work, len, fs_, nc, 0.0, as_);
+        for (int c = 0; c < nc; c++) {
+          const double p = cnorm2(as_[c]);
+          if (p > best_pow) { best_pow = p; best_f0 = fs_[c]; best_amp = as_[c]; }
         }
       }
     }
@@ -1047,13 +1172,46 @@ static bool validate_cw(const uint8_t *bits, OhfdFrame *fr) {
 static inline double clampd(double x, double lo, double hi) { return x < lo ? lo : x > hi ? hi : x; }
 
 /* returns true with *fr on a valid frame; post: the posterior LLRs */
+#define BP_EDGES (OHFD_PARITY_BITS * 5)
+#if OHFD_X86
+OHFD_AVX2 static void bp_checks_mvec(const double *v2c, double *c2v) {
+  double t[BP_EDGES] __attribute__((aligned(32))), pr[BP_EDGES] __attribute__((aligned(32)));
+  const v4d half = { 0.5, 0.5, 0.5, 0.5 }, two = { 2.0, 2.0, 2.0, 2.0 };
+  for (int k = 0; k < BP_EDGES; k += 4) {
+    v4d v;
+    memcpy(&v, v2c + k, sizeof v);
+    v = mv_tanh(half * v);
+    memcpy(t + k, &v, sizeof v);
+  }
+  for (int c = 0; c < OHFD_PARITY_BITS; c++) {
+    const double *tc = t + 5 * c;
+    for (int s = 0; s < 5; s++) {
+      double prod = 1.0;
+      for (int j = 0; j < 5; j++) if (j != s) prod *= tc[j];
+      pr[5 * c + s] = prod < -0.999999999 ? -0.999999999 : prod > 0.999999999 ? 0.999999999 : prod;
+    }
+  }
+  for (int k = 0; k < BP_EDGES; k += 4) {
+    v4d v;
+    memcpy(&v, pr + k, sizeof v);
+    v = two * mv_atanh(v);
+    memcpy(c2v + k, &v, sizeof v);
+  }
+}
+#endif
+
 static bool decode_bp(const double *ch, int max_iter, OhfdFrame *fr, double *post) {
   const Graph *g = G();
   static __thread double c2v[OHFD_PARITY_BITS][5], v2c[OHFD_PARITY_BITS][5];
   for (int c = 0; c < OHFD_PARITY_BITS; c++) for (int s = 0; s < 5; s++) v2c[c][s] = clampd(ch[g->check_vars[c][s]], -25.0, 25.0);
   memcpy(post, ch, sizeof(double) * OHFD_CODE_BITS);
   uint8_t hard[OHFD_CODE_BITS];
+  simd_ready();
   for (int it = 0; it < max_iter; it++) {
+#if OHFD_X86
+    if (use_avx2 && mv_tanh) bp_checks_mvec(&v2c[0][0], &c2v[0][0]);
+    else
+#endif
     for (int c = 0; c < OHFD_PARITY_BITS; c++) {
       double t[5];
       for (int s = 0; s < 5; s++) t[s] = tanh(0.5 * v2c[c][s]);
@@ -1103,17 +1261,34 @@ typedef struct {
   double best_norm;
 } Osd;
 
+/* the weighted distance over the dependent positions where cw and the hard
+ * decisions differ: a byte of the difference at a time, from a table of each
+ * byte's 256 sums (|ch| of its dependent bits) made once a decode — all terms
+ * ≥ 0, so a part over the cutoff says the whole is */
+typedef struct { double t[OHFD_CODE_BYTES][256]; } ByteSums;
+static __thread ByteSums bsum;
+static void bsum_fill(const Osd *o) {
+  for (int b = 0; b < OHFD_CODE_BYTES; b++) {
+    double *t = bsum.t[b];
+    t[0] = 0;
+    for (int v = 1; v < 256; v++) {
+      const int i = b * 8 + __builtin_ctz((unsigned)v);
+      t[v] = t[v & (v - 1)] + (get7(&o->dep, i) ? o->abs_ch[i] : 0.0);
+    }
+  }
+}
 static bool osd_eval(const Osd *o, const Bits7 *cw, double cutoff, double *dout) {
   double d = 0;
   for (int w = 0; w < 7; w++) {
-    uint64_t diff = (cw->w[w] ^ o->y_hard.w[w]) & o->dep.w[w];
-    const int base = w * 64;
-    while (diff) {
-      const int tz = __builtin_ctzll(diff);
-      d += o->abs_ch[base + tz];
-      if (d > cutoff) return false;
-      diff &= diff - 1;
+    const uint64_t x = cw->w[w] ^ o->y_hard.w[w];
+    const int b0 = w * 8, nb = OHFD_CODE_BYTES - b0 < 8 ? OHFD_CODE_BYTES - b0 : 8;
+    double s0 = 0, s1 = 0;
+    for (int k = 0; k + 1 < nb; k += 2) {
+      s0 += bsum.t[b0 + k][(x >> (8 * k)) & 0xff];
+      s1 += bsum.t[b0 + k + 1][(x >> (8 * k + 8)) & 0xff];
     }
+    d += s0 + s1;
+    if (d > cutoff) return false;
   }
   *dout = d;
   return true;
@@ -1135,6 +1310,19 @@ static double osd_try(Osd *o, const Bits7 *cw, int ord) {
   return o->best_norm;
 }
 
+/* row cur (the pivot, bit sh of word cw) XORed into every other row with that bit */
+OHFD_CLONES static void osd_elim(uint64_t W[7][OHFD_PARITY_BITS], int cur, int cw, int sh) {
+  uint64_t m[OHFD_PARITY_BITS];
+  for (int r = 0; r < OHFD_PARITY_BITS; r++) m[r] = 0 - ((W[cw][r] >> sh) & 1);
+  m[cur] = 0;
+  for (int w = cw; w < 7; w++) {
+    const uint64_t pw = W[w][cur];
+    if (!pw) continue;
+    uint64_t *row = W[w];
+    for (int r = 0; r < OHFD_PARITY_BITS; r++) row[r] ^= pw & m[r];
+  }
+}
+
 static bool decode_osd(const double *ch, const double *rank, int order, double max_norm, OhfdFrame *fr, int *ord_out) {
   const Graph *g = G();
   int ordr[OHFD_CODE_BITS];
@@ -1145,19 +1333,26 @@ static bool decode_osd(const double *ch, const double *rank, int order, double m
   pthread_mutex_unlock(&sort_mu);
   int inv[OHFD_CODE_BITS];
   for (int nc = 0; nc < OHFD_CODE_BITS; nc++) inv[ordr[nc]] = nc;
-  Bits7 rows[OHFD_PARITY_BITS];
-  memset(rows, 0, sizeof rows);
-  for (int r = 0; r < OHFD_PARITY_BITS; r++) for (int s = 0; s < 5; s++) set7(&rows[r], inv[g->check_vars[r][s]]);
+  /* H in the reliability order, Gauss–Jordan over GF(2): word w of every row
+   * side by side (W[w][r]), so a column's test and its elimination run down
+   * the rows without a branch. A pivot row comes from the rows not yet used,
+   * all zero left of col, so only its words from col's on are XORed in (the
+   * words before are zero: the same rows as XORing all seven). */
+  static __thread uint64_t W[7][OHFD_PARITY_BITS];
+  memset(W, 0, sizeof W);
+  for (int r = 0; r < OHFD_PARITY_BITS; r++) {
+    for (int s = 0; s < 5; s++) { const int c = inv[g->check_vars[r][s]]; W[c >> 6][r] |= 1ull << (c & 63); }
+  }
   int pivot_col[OHFD_PARITY_BITS];
   bool is_piv[OHFD_CODE_BITS] = { false };
   int cur = 0;
   for (int col = 0; col < OHFD_CODE_BITS && cur < OHFD_PARITY_BITS; col++) {
+    const int cw = col >> 6, sh = col & 63;
     int p = -1;
-    for (int r = cur; r < OHFD_PARITY_BITS; r++) if (get7(&rows[r], col)) { p = r; break; }
+    for (int r = cur; r < OHFD_PARITY_BITS; r++) if ((W[cw][r] >> sh) & 1) { p = r; break; }
     if (p < 0) continue;
-    if (p != cur) { Bits7 t = rows[p]; rows[p] = rows[cur]; rows[cur] = t; }
-    const Bits7 pr = rows[cur];
-    for (int r = 0; r < OHFD_PARITY_BITS; r++) if (r != cur && get7(&rows[r], col)) xor7(&rows[r], &pr);
+    if (p != cur) for (int w = 0; w < 7; w++) { const uint64_t t = W[w][p]; W[w][p] = W[w][cur]; W[w][cur] = t; }
+    osd_elim(W, cur, cw, sh);
     pivot_col[cur] = col;
     is_piv[col] = true;
     cur++;
@@ -1168,10 +1363,20 @@ static bool decode_osd(const double *ch, const double *rank, int order, double m
   if (m != OHFD_MSG_BITS) return false;
   static __thread Bits7 gen[OHFD_MSG_BITS];
   memset(gen, 0, sizeof gen);
-  for (int k = 0; k < OHFD_MSG_BITS; k++) {
-    const int mc = mrip[k];
-    set7(&gen[k], ordr[mc]);
-    for (int r = 0; r < OHFD_PARITY_BITS; r++) if (get7(&rows[r], mc)) set7(&gen[k], ordr[pivot_col[r]]);
+  int kidx[OHFD_CODE_BITS];
+  for (int k = 0; k < OHFD_MSG_BITS; k++) { kidx[mrip[k]] = k; set7(&gen[k], ordr[mrip[k]]); }
+  /* generator row k: its column and the pivot of every row holding that column —
+   * read row by row (each row's bits once) */
+  for (int r = 0; r < OHFD_PARITY_BITS; r++) {
+    const int pc = ordr[pivot_col[r]];
+    for (int w = 0; w < 7; w++) {
+      uint64_t b = W[w][r];
+      while (b) {
+        const int col = w * 64 + __builtin_ctzll(b);
+        b &= b - 1;
+        if (!is_piv[col]) set7(&gen[kidx[col]], pc);
+      }
+    }
   }
   Osd o;
   memset(&o, 0, sizeof o);
@@ -1184,6 +1389,7 @@ static bool decode_osd(const double *ch, const double *rank, int order, double m
   }
   o.abs_ch = abs_ch;
   if (!isfinite(o.sum_dep) || o.sum_dep <= 1e-9) return false;
+  bsum_fill(&o);
   o.best_d = max_norm * o.sum_dep;
   Bits7 cw0;
   memset(&cw0, 0, sizeof cw0);
@@ -1243,36 +1449,177 @@ static inline double lse4(const double v[4]) {
 
 typedef cx Corr8[8];
 
-/* one symbol's 8 tone correlations, de-rotated by the frame's quadratic phase */
-static void sym_corrs(const cx *bb, size_t len, size_t start, int sym_idx, int n_sym, double f0, double drift, cx *buf, cx out[8]) {
-  for (int m = 0; m < 8; m++) out[m] = cx_mk(0, 0);
-  const size_t rel0 = (size_t)sym_idx * (size_t)n_sym, s0 = start + rel0;
-  if (s0 + (size_t)n_sym > len) return;
-  const double inv_fs = 1.0 / OHFD_FS_HZ, inv_n = 1.0 / (double)n_sym;
-  const double k_lin = -TAU * f0 * inv_fs, k_quad = -0.5 * TAU * drift * inv_fs * inv_fs;
-  const double i0 = (double)rel0;
-  const double ph0 = k_lin * i0 + k_quad * i0 * (i0 - 1.0), dph0 = k_lin + 2.0 * k_quad * i0, ddph = 2.0 * k_quad;
-  cx osc = cexpi(ph0), step = cexpi(dph0);
-  const cx dstep = cexpi(ddph);
-  for (int u = 0; u < n_sym; u++) { buf[u] = cmul(bb[s0 + (size_t)u], osc); osc = cmul(osc, step); step = cmul(step, dstep); }
-  fft(buf, n_sym);
-  for (int m = 0; m < 8; m++) out[m] = cmulr(buf[m], inv_n);
+/* W_n^{mq} (m = 0..7, q < n/8) for the tiers' symbols, n = 128, 256, 512:
+ * real and imaginary parts apart, [m][q] */
+static double *tw8_tab[3][2];
+static pthread_once_t tw8_once = PTHREAD_ONCE_INIT;
+static void tw8_init(void) {
+  for (int t = 0; t < 3; t++) {
+    const int n = 128 << t, L = n / 8;
+    double *wr = xmalloc(sizeof(double) * 8 * (size_t)L), *wi = xmalloc(sizeof(double) * 8 * (size_t)L);
+    for (int m = 0; m < 8; m++) {
+      for (int q = 0; q < L; q++) {
+        const cx w = cexpi(-TAU * (double)(m * q) / (double)n);
+        wr[m * L + q] = w.re;
+        wi[m * L + q] = w.im;
+      }
+    }
+    tw8_tab[t][0] = wr;
+    tw8_tab[t][1] = wi;
+  }
 }
 
-static void eval_sync(const cx *bb, size_t len, double start, double f0, double drift, OhfdTier tier, cx *buf, double *nc, double *coh) {
+/* a frame's de-rotation (tone 0 at f0, drift Hz/s): what every symbol's shares */
+typedef struct { double k_lin, k_quad; cx dstep, e16, dd128; bool flat; } Derot;
+static Derot derot_make(double f0, double drift) {
+  const double inv_fs = 1.0 / OHFD_FS_HZ;
+  Derot d;
+  d.k_lin = -TAU * f0 * inv_fs;
+  d.k_quad = -0.5 * TAU * drift * inv_fs * inv_fs;
+  d.dstep = cexpi(2.0 * d.k_quad);
+  d.e16 = cexpi(16.0 * d.k_quad);
+  d.dd128 = cexpi(128.0 * d.k_quad);
+  d.flat = drift == 0.0;          /* dd128 = e^{i·0}: the lane step stays (× exactly 1) */
+  return d;
+}
+
+/* one symbol's 8 tone correlations, de-rotated by the frame's quadratic phase:
+ * bins 0..7 of the n-point DFT (upstream: a whole FFT of n, its first 8 bins).
+ * The de-rotation e^{i(ph0 + u·dph0 + k_quad·u(u−1))} runs on eight lanes
+ * (lane j from u = j, 8 samples a step: e^{i(8·dph0 + k_quad(16u + 56))},
+ * that step × e^{i·128·k_quad}), so no sample waits for the one before; the 8
+ * bins are the first radix-8 stage of a decimation in frequency — n/8
+ * eight-point DFTs of the stride-n/8 samples, each bin m their sum under
+ * W_n^{mq} (17 flops a sample, the FFT's 35–45), four sums a bin (q mod 4)
+ * added at the end. The same numbers to rounding (~1e-15). */
+typedef struct { double ore[8], oim[8], sre[8], sim[8]; } SymLanes;
+static bool sym_prep(size_t len, size_t start, int sym_idx, int n_sym, const Derot *dr, size_t *s0_out, SymLanes *ln, cx out[8]) {
+  for (int m = 0; m < 8; m++) out[m] = cx_mk(0, 0);
+  const size_t rel0 = (size_t)sym_idx * (size_t)n_sym, s0 = start + rel0;
+  if (s0 + (size_t)n_sym > len) return false;
+  pthread_once(&tw8_once, tw8_init);
+  const double k_lin = dr->k_lin, k_quad = dr->k_quad, i0 = (double)rel0;
+  const double ph0 = k_lin * i0 + k_quad * i0 * (i0 - 1.0), dph0 = k_lin + 2.0 * k_quad * i0;
+  cx osc = cexpi(ph0), step = cexpi(dph0), lst = cexpi(8.0 * dph0 + 56.0 * k_quad);
+  for (int j = 0; j < 8; j++) {
+    ln->ore[j] = osc.re; ln->oim[j] = osc.im; osc = cmul(osc, step); step = cmul(step, dr->dstep);
+    ln->sre[j] = lst.re; ln->sim[j] = lst.im; lst = cmul(lst, dr->e16);
+  }
+  *s0_out = s0;
+  return true;
+}
+/* VT: W doubles; GP lane groups through one pass of the de-rotation */
+#define SYM_BODY(GP)                                                                                   \
+  SymLanes ln;                                                                                         \
+  size_t s0;                                                                                           \
+  if (!sym_prep(len, start, sym_idx, n_sym, dr, &s0, &ln, out)) return;                                \
+  const int t = n_sym == 128 ? 0 : n_sym == 256 ? 1 : 2;                                               \
+  const double *twr = tw8_tab[t][0], *twi = tw8_tab[t][1];                                             \
+  const double inv_n = 1.0 / (double)n_sym;                                                            \
+  VT ddr, ddi, r2;                                                                                     \
+  for (int l = 0; l < W; l++) { ddr[l] = dr->dd128.re; ddi[l] = dr->dd128.im; r2[l] = M_SQRT1_2; }     \
+  double yr[512] __attribute__((aligned(32))), yi[512] __attribute__((aligned(32)));                   \
+  const cx *x = bb + s0;                                                                               \
+  for (int p0 = 0; p0 < 8 / W; p0 += (GP)) {                                                           \
+    VT ore[GP], oim[GP], sre[GP], sim[GP];                                                             \
+    for (int h = 0; h < (GP); h++) {                                                                   \
+      for (int l = 0; l < W; l++) {                                                                    \
+        const int j = (p0 + h) * W + l;                                                                \
+        ore[h][l] = ln.ore[j]; oim[h][l] = ln.oim[j]; sre[h][l] = ln.sre[j]; sim[h][l] = ln.sim[j];     \
+      }                                                                                                \
+    }                                                                                                  \
+    for (int u = 0; u < n_sym; u += 8) {                                                               \
+      for (int h = 0; h < (GP); h++) {                                                                 \
+        const int j0 = (p0 + h) * W;                                                                   \
+        const cx *xp = x + u + j0;                                                                     \
+        VT xr, xi;                                                                                     \
+        for (int l = 0; l < W; l++) { xr[l] = xp[l].re; xi[l] = xp[l].im; }                            \
+        const VT r = xr * ore[h] - xi * oim[h], i = xr * oim[h] + xi * ore[h];                         \
+        memcpy(yr + u + j0, &r, sizeof r);                                                             \
+        memcpy(yi + u + j0, &i, sizeof i);                                                             \
+        const VT nr = ore[h] * sre[h] - oim[h] * sim[h], ni = ore[h] * sim[h] + oim[h] * sre[h];       \
+        ore[h] = nr; oim[h] = ni;                                                                      \
+        if (!dr->flat) {                                                                               \
+          const VT tr = sre[h] * ddr - sim[h] * ddi, ti = sre[h] * ddi + sim[h] * ddr;                 \
+          sre[h] = tr; sim[h] = ti;                                                                    \
+        }                                                                                              \
+      }                                                                                                \
+    }                                                                                                  \
+  }                                                                                                    \
+  const int L = n_sym / 8;                                                                             \
+  VT accr[8][4 / W], acci[8][4 / W];                                                                   \
+  memset(accr, 0, sizeof accr);                                                                        \
+  memset(acci, 0, sizeof acci);                                                                        \
+  for (int q4 = 0; q4 < L; q4 += 4) {                                                                  \
+    for (int hq = 0; hq < 4 / W; hq++) {                                                               \
+      const int q = q4 + hq * W;                                                                       \
+      VT ar[8], ai[8];                                                                                 \
+      for (int r = 0; r < 8; r++) { memcpy(&ar[r], yr + q + r * L, sizeof(VT)); memcpy(&ai[r], yi + q + r * L, sizeof(VT)); } \
+      /* the 8-point DFTs of a[0], a[L], …, a[7L]: two of 4 points, W_8^k between */                  \
+      const VT t0r = ar[0] + ar[4], t0i = ai[0] + ai[4], t1r = ar[0] - ar[4], t1i = ai[0] - ai[4];     \
+      const VT t2r = ar[2] + ar[6], t2i = ai[2] + ai[6], t3r = ar[2] - ar[6], t3i = ai[2] - ai[6];     \
+      const VT u0r = ar[1] + ar[5], u0i = ai[1] + ai[5], u1r = ar[1] - ar[5], u1i = ai[1] - ai[5];     \
+      const VT u2r = ar[3] + ar[7], u2i = ai[3] + ai[7], u3r = ar[3] - ar[7], u3i = ai[3] - ai[7];     \
+      const VT e0r = t0r + t2r, e0i = t0i + t2i, e2r = t0r - t2r, e2i = t0i - t2i;                     \
+      const VT e1r = t1r + t3i, e1i = t1i - t3r, e3r = t1r - t3i, e3i = t1i + t3r;                     \
+      const VT o0r = u0r + u2r, o0i = u0i + u2i, o2r = u0r - u2r, o2i = u0i - u2i;                     \
+      const VT o1r = u1r + u3i, o1i = u1i - u3r, o3r = u1r - u3i, o3i = u1i + u3r;                     \
+      const VT w1r = (o1r + o1i) * r2, w1i = (o1i - o1r) * r2;          /* W_8 · o1   */               \
+      const VT w2r = o2i, w2i = -o2r;                                    /* W_8² = −i  */              \
+      const VT w3r = (o3i - o3r) * r2, w3i = -(o3r + o3i) * r2;         /* W_8³ · o3  */               \
+      const VT zr[8] = { e0r + o0r, e1r + w1r, e2r + w2r, e3r + w3r, e0r - o0r, e1r - w1r, e2r - w2r, e3r - w3r }; \
+      const VT zi[8] = { e0i + o0i, e1i + w1i, e2i + w2i, e3i + w3i, e0i - o0i, e1i - w1i, e2i - w2i, e3i - w3i }; \
+      for (int m = 0; m < 8; m++) {                                                                    \
+        VT wr, wi;                                                                                     \
+        memcpy(&wr, twr + m * L + q, sizeof wr);                                                       \
+        memcpy(&wi, twi + m * L + q, sizeof wi);                                                       \
+        accr[m][hq] = accr[m][hq] + (zr[m] * wr - zi[m] * wi);                                         \
+        acci[m][hq] = acci[m][hq] + (zr[m] * wi + zi[m] * wr);                                         \
+      }                                                                                                \
+    }                                                                                                  \
+  }                                                                                                    \
+  for (int m = 0; m < 8; m++) {                                                                        \
+    double ar_[4], ai_[4];                                                                             \
+    memcpy(ar_, accr[m], sizeof ar_);                                                                  \
+    memcpy(ai_, acci[m], sizeof ai_);                                                                  \
+    out[m] = cx_mk(((ar_[0] + ar_[1]) + (ar_[2] + ar_[3])) * inv_n, ((ai_[0] + ai_[1]) + (ai_[2] + ai_[3])) * inv_n); \
+  }
+
+#if OHFD_X86
+OHFD_AVX2 static void sym_corrs_avx2(const cx *bb, size_t len, size_t start, int sym_idx, int n_sym, const Derot *dr, cx out[8]) {
+  typedef v4d VT;
+  enum { W = 4 };
+  SYM_BODY(2)
+}
+#endif
+static void sym_corrs_c(const cx *bb, size_t len, size_t start, int sym_idx, int n_sym, const Derot *dr, cx out[8]) {
+  typedef v2d VT;
+  enum { W = 2 };
+  SYM_BODY(2)
+}
+static void sym_corrs(const cx *bb, size_t len, size_t start, int sym_idx, int n_sym, const Derot *dr, cx out[8]) {
+  simd_ready();
+#if OHFD_X86
+  if (use_avx2) { sym_corrs_avx2(bb, len, start, sym_idx, n_sym, dr, out); return; }
+#endif
+  sym_corrs_c(bb, len, start, sym_idx, n_sym, dr, out);
+}
+
+static void eval_sync(const cx *bb, size_t len, double start, double f0, double drift, OhfdTier tier, double *nc, double *coh) {
   *nc = *coh = -1e9;
   if (start < 0.0) return;
   const size_t sb = (size_t)llround(start);
   const int n_sym = ohfd_tier_sps(tier);
   if (sb + (size_t)OHFD_SYMBOLS * (size_t)n_sym > len) return;
   const uint8_t *cs = COSTAS[tier];
+  const Derot dr = derot_make(f0, drift);
   double on = 0, off[28 * 7], cohs = 0;
   size_t oi = 0;
   for (int b = 0; b < 4; b++) {
     cx bv = cx_mk(0, 0);
     for (int j = 0; j < 7; j++) {
       cx c[8];
-      sym_corrs(bb, len, sb, SYNC_POS[b] + j, n_sym, f0, drift, buf, c);
+      sym_corrs(bb, len, sb, SYNC_POS[b] + j, n_sym, &dr, c);
       const cx z = c[cs[j]];
       bv = cadd(bv, z);
       on += cnorm2(z);
@@ -1420,6 +1767,20 @@ static int cmp_cand(const void *a, const void *b) {             /* descending, s
   return x->ix < y->ix ? -1 : x->ix > y->ix;
 }
 
+/* the sync score of base bins b0 .. b0 + nfb − 1 (spec's columns) at start row
+ * t0: Σ over the 28 Costas taps of the tone's bin over the 8 tones' mean, the
+ * taps in order (a bin's float sum as one bin alone) */
+OHFD_CLONES static void tap_scores(const float *spec, const float *m8, size_t nsb, size_t nm8, size_t t0, const size_t *tap_step,
+                                   const long *tap_tone, const long *doff, long b0, long nfb, float *out) {
+  for (long f = 0; f < nfb; f++) out[f] = 0.0f;
+  for (int i = 0; i < 28; i++) {
+    const size_t row = t0 + tap_step[i];
+    const float *sp = spec + row * nsb + (size_t)(b0 + doff[i] + tap_tone[i]);
+    const float *mp = m8 + row * nm8 + (size_t)(b0 + doff[i]);
+    for (long f = 0; f < nfb; f++) out[f] += sp[f] - mp[f];
+  }
+}
+
 static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfig *cfg, const Results *prev, Results *out) {
   const int n_sym = ohfd_tier_sps(tier);
   const size_t frame_len = (size_t)ohfd_tier_frame_samples(tier);
@@ -1490,19 +1851,17 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
   Cand *raw = xmalloc(sizeof(Cand) * (2 * keep + 2));
   size_t nraw = 0, ix = 0;
   double min_kept = -INFINITY;
+  /* a (drift, start)'s scores for every base bin at once: the same 28 taps in
+   * the same order for each bin (its sum as before), the bins side by side */
+  const long nfb = bin_max - bin_min + 1;
+  float *srow = xmalloc(sizeof(float) * (size_t)nfb);
   for (long dh = -mdh; dh <= mdh; dh++) {
     long doff[28];
     for (int i = 0; i < 28; i++) doff[i] = (long)llround((double)dh * tap_frac[i]);
     for (size_t t0 = t_lo; t0 <= t_hi; t0++) {
+      tap_scores(spec, m8, nsb, nm8, t0, tap_step, tap_tone, doff, bin_min - store_lo, nfb, srow);
       for (long f = bin_min; f <= bin_max; f++) {
-        float score = 0.0f;
-        const long base = f - store_lo;
-        for (int i = 0; i < 28; i++) {
-          const size_t row = t0 + tap_step[i];
-          const size_t b0 = (size_t)(base + doff[i]);
-          score += spec[row * nsb + b0 + (size_t)tap_tone[i]] - m8[row * nm8 + b0];
-        }
-        const double sc = (double)score;
+        const double sc = (double)srow[f - bin_min];
         if (nraw < keep || sc > min_kept) {
           raw[nraw].t = t0; raw[nraw].f = f; raw[nraw].d = dh; raw[nraw].score = sc; raw[nraw].ix = ix++;
           nraw++;
@@ -1517,6 +1876,7 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
       }
     }
   }
+  free(srow);
   free(spec);
   free(m8);
   qsort(raw, nraw, sizeof(Cand), cmp_cand);
@@ -1532,7 +1892,6 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
   }
   free(raw);
 
-  cx *sb = cx_alloc((size_t)n_sym);
   Results local = { 0 };
   static __thread Corr8 all[OHFD_SYMBOLS], dcor[OHFD_DATA_SYMBOLS];
   static __thread double tl[OHFD_DATA_SYMBOLS][8];
@@ -1540,7 +1899,7 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
     const Cand *c = &cands[ci];
     double bs0 = (double)(c->t * (size_t)hop), bf0 = (double)c->f * hb, bdr = (double)c->d * hb / fsec;
     double bnc, bcoh;
-    eval_sync(bb, len, bs0, bf0, bdr, tier, sb, &bnc, &bcoh);
+    eval_sync(bb, len, bs0, bf0, bdr, tier, &bnc, &bcoh);
     double bobj = bnc + 0.35 * bcoh;
     const double grid[2][3] = { { 0.125, 0.20, 0.25 }, { 0.05, 0.05, 0.06 } };
     for (int g = 0; g < 2; g++) {
@@ -1549,18 +1908,20 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
       for (int it = -2; it <= 2; it++) {
         const double s0 = b_s0 + (double)it * dt;
         for (int ifq = -2; ifq <= 2; ifq++) {
+          if (!it && !ifq) continue;                 /* the base itself: its obj is bobj already */
           const double f0 = b_f0 + (double)ifq * dfs;
           double nc_, coh_;
-          eval_sync(bb, len, s0, f0, b_dr, tier, sb, &nc_, &coh_);
+          eval_sync(bb, len, s0, f0, b_dr, tier, &nc_, &coh_);
           const double obj = nc_ + 0.35 * coh_;
           if (obj > bobj) { bobj = obj; bnc = nc_; bcoh = coh_; bs0 = s0; bf0 = f0; }
         }
       }
       const double c_s0 = bs0, c_f0 = bf0;
       for (int idr = -2; idr <= 2; idr++) {
+        if (!idr) continue;                          /* (c_s0, c_f0, b_dr): the grid's best, its obj is bobj */
         const double dr = b_dr + (double)idr * dds;
         double nc_, coh_;
-        eval_sync(bb, len, c_s0, c_f0, dr, tier, sb, &nc_, &coh_);
+        eval_sync(bb, len, c_s0, c_f0, dr, tier, &nc_, &coh_);
         const double obj = nc_ + 0.35 * coh_;
         if (obj > bobj) { bobj = obj; bnc = nc_; bcoh = coh_; bdr = dr; }
       }
@@ -1569,7 +1930,8 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
     if (!isfinite(bs0) || bs0 < 0.0) continue;
     const size_t sbase = (size_t)llround(bs0);
     if (sbase + frame_len > len) continue;
-    for (int si = 0; si < OHFD_SYMBOLS; si++) sym_corrs(bb, len, sbase, si, n_sym, bf0, bdr, sb, all[si]);
+    const Derot dr = derot_make(bf0, bdr);
+    for (int si = 0; si < OHFD_SYMBOLS; si++) sym_corrs(bb, len, sbase, si, n_sym, &dr, all[si]);
     double on = 0, off[28 * 7];
     size_t oi = 0;
     cx bph[4];
@@ -1632,7 +1994,6 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
                        .snr_db = snr, .sync_score = c->score, .stage = stage };
     upsert(&local, &res);
   }
-  fftw_free(sb);
   free(cands);
   for (size_t i = 0; i < local.n; i++) res_push(out, &local.v[i]);
   free(local.v);
