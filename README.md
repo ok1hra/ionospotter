@@ -451,14 +451,26 @@ Settings and Log stay closed until the password is set once, as above.
   redundancy, gears G0–G7 2.8 kHz wide and N1–N3 in four 500-Hz slots; no UTC
   cycles). Every dial of `[ohf] dials` inside a band ticked for OHF (blank =
   every calling frequency of upstream's band plan profiles — US, UK, IARU
-  regions 1–3 —, 29 dials from 1838 to 50330 kHz, 9 of them narrow only,
+  regions 1–3 —, 31 dials from 1838 to 50330 kHz, 9 of them narrow only,
   each with its own tick in Settings → Decoders → OHF;
   `tools/ohf-dials.py` makes the list from an upstream checkout) is decoded
   all the time by `ionospotter-ohfd`, a C port of its receiver (`src/ohf/`,
-  upstream v0.5.4-beta.1 c1f4a3d, the same pin as WIFILT's JavaScript,
-  checked burst for burst against it, and against upstream's own RX
-  fixtures; a CW carrier inside the channel is notched, a narrow burst's
-  channel estimate and SNR are debiased as upstream's). A burst's header names its
+  upstream v0.6.0-beta.3 d9922de, the same as WIFILT's JavaScript,
+  checked burst for burst against it, against upstream's own RX fixtures
+  and its Rust modem (libohf); a CW carrier inside the channel is notched,
+  a narrow burst's channel estimate and SNR are debiased as upstream's).
+  **The Deep-SNR beacons** of upstream 0.6 (OHFD30/60/120: 15 bytes — call,
+  locator, power, a beacon / text / telemetry / balloon / weather /
+  position payload — in 27, 55 or 110 s of 8-FSK at 2500–2700 Hz over the
+  dial, LDPC + CRC-24Q, down to about −22 / −25 / −28 dB) are its C port too
+  (`src/ohf/ohf_deep.c`, upstream's vectors and tests in gate `ohfd`), in
+  the same helper on a thread of their own: the last 130 s scanned every
+  15 s, a frame once, on the dials the band plans call them on (every
+  narrow one and US 60 m channels 2 and 4; a `d` after a dial of your own;
+  `[ohf] deep`, on) — 2–5 % of a core a dial; digi_rx's stream AGC is
+  taken out before (`--digi-agc`: its recovery after a loud burst ramped a
+  frame and cost it the decode). A frame is a spot (`OHF -23 dB CQ`, text
+  `OHFD60 TEXT`). A burst's header names its
   sender: a beacon is a spot (`OHF -8 dB CQ`, text `BEACON`), so is a
   datagram to CQ, and a station sending a file or a chat (`DE`); the DX
   cluster shows only the kind and size of what was sent (`DGRAM 21 B`,
@@ -466,7 +478,8 @@ Settings and Log stay closed until the password is set once, as above.
   map, the DX cluster, the telnet feed and the archive — never the RBN port.
   PSK Reporter gets them as upstream reports them (`[feed] pskreporter`, OHF
   on by default): mode OHF2800 or OHF500 (a narrow burst, its SNR 7.8 dB
-  lower, to the 2.5-kHz bandwidth), the frequency dial + carrier + CFO, a
+  lower, to the 2.5-kHz bandwidth), OHFD30/60/120 (its SNR as read, in
+  2500 Hz; the frequency of its tone 0), the frequency dial + carrier + CFO, a
   beacon's locator; a station whose header alone was read is spotted but
   not reported. With `[ohf] save` (on) the frames' texts are kept a UTC
   day a file and the files the stations sent each other (put together from
@@ -474,8 +487,9 @@ Settings and Log stay closed until the password is set once, as above.
   SHA-256) under `<state>/ionospotter/ohf/` — never `/tmp` — for
   `keep_days` (90) within `max_mb` (1000); only the manager reads them
   (Settings → Decoders → OHF → *Saved messages*). The waterfall's **OHF
-  palette** decodes the sound in your browser (WIFILT's port, HERE) or shows
-  the station's decoder (STATION). About 1 % of a core a dial. On a band on
+  palette** decodes the sound in your browser (WIFILT's port, HERE — OHFD
+  too, in a worker of its own on the dials that call it, gates `ohfd-js`,
+  `ohf-browser`) or shows the station's decoder (STATION). About 1 % of a core a dial. On a band on
   both antennas `[phase] merged_ohf` (off) decodes each antenna beside the
   combination in the same helper — a burst once, a file from the chunks
   either antenna heard, a spot only an antenna gave marked "alone".
@@ -1593,8 +1607,8 @@ written with the help of Claude Code.
 | [WIFILT](https://github.com/ok1hra/wifilt) RTTY-ICOM modules (`web/rtty/`) | the web page's RTTY palette and its classic decoder, whose ATC (automatic threshold correction) follows Kok Chen W7AY's "optimal ATC", as fldigi has it (the method, not its code) | Dan OK1HRA; the ATC's method: Kok Chen W7AY | GPL-3.0 |
 | [IonoTTY](https://github.com/ok2zaw/IonoTTY) decoders A (ML) and B (ATC + Bayes) (`web/ionotty/rtty-dec.js`, a JavaScript port of `core/rtty_dec.c` and `core/front.c`, itself a port of this project's `decode_rtty.c`) | the RTTY palette's decoders A and B beside DeepRTTY and the classic one, and so the merge | Jan OK2ZAW | GPL-3.0-or-later |
 | [WIFILT](https://github.com/ok1hra/wifilt) JTTY receive log (`web/jtty/`) | the JTTY palette: messages growing as WSJT-X shows them | Dan OK1HRA (RemoteQTH.com) | GPL-3.0 |
-| [open-hf-2800](https://github.com/NT7S/open-hf-2800) (v0.5.4-beta.1, commit c1f4a3d): its receiver ported to C (`src/ohf/`), its test vectors and RX fixtures (`tests/ohf/`), its band plan profiles' calling frequencies (`src/headless/ohf_dials.c`); its C SDK libohf as the reference of `ionospotter-ohf-ref` (fetched, never shipped) | the OHF decoder (`ionospotter-ohfd`) | Jason Milldrum NT7S | MIT (`src/ohf/LICENSE`) |
-| [WIFILT](https://github.com/ok1hra/wifilt) OHF port (`web/ohf/`, 8a3dc1b — the source the C port follows) and its L2 Wire v2 reading (`src/headless/ohf_l2.c` after `ohf-l2.js`) | the OHF palette in the browser; the frames, files and chats the station reads | Dan OK1HRA (RemoteQTH.com), after NT7S's open-hf-2800 | GPL-3.0 |
+| [open-hf-2800](https://github.com/NT7S/open-hf-2800) (v0.6.0-beta.3, commit d9922de): its receiver and its Deep-SNR beacons (OHFD) ported to C (`src/ohf/`), its test vectors and RX fixtures (`tests/ohf/`), its band plan profiles' calling frequencies (`src/headless/ohf_dials.c`); its C SDK libohf as the reference of `ionospotter-ohf-ref` (fetched, never shipped) | the OHF decoder (`ionospotter-ohfd`) | Jason Milldrum NT7S | MIT (`src/ohf/LICENSE`) |
+| [WIFILT](https://github.com/ok1hra/wifilt) OHF port (`web/ohf/`, 5303489 — the source the C port follows; its `ohf-deep.js` follows the C's OHFD) and its L2 Wire v2 reading (`src/headless/ohf_l2.c` after `ohf-l2.js`) | the OHF palette in the browser; the frames, files and chats the station reads | Dan OK1HRA (RemoteQTH.com), after NT7S's open-hf-2800 | GPL-3.0 |
 | [IP-rotator](https://github.com/ok1hra/IP-rotator) map data, DXCC prefix aliases, DX filter (`web/map/`) | the azimuthal map, a call's DXCC, the callsign filter | Dan OK1HRA | the author's own, here GPL-3.0-or-later |
 | [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes) FPGA build (`fpga/`: cores, modules, cfg, scripts; pinned in `fpga/VENDOR.md`) | the base of IonoSpotter's own bitstream for every board; the stock `sdr_receiver_hpsdr_122_88`, built from this tree | Pavel Demin | MIT |
 | [fventuri/red-pitaya-notes](https://github.com/fventuri/red-pitaya-notes), branches `TRX-duo` (pinned 85f9a294 = v0.6.5) and `TRX-duo-125M-122M88` (2bc16364 = v0.7.2) — read, nothing copied (`docs/BOARDS.md`, `fpga/VENDOR.md`) | the TRX-duo's stock receiver (the port of Pavel Demin's 125-MHz `sdr_receiver_hpsdr` to the TRX-duo at 16 bits), which IonoSpotter keeps on the board, talks to and watches; how the board and its image are told apart, its reboot guard; the 24/25 and 4/5 fractions of the 125-MHz chain as in Pavel's and his receivers | Franco Venturi K4VZ | MIT |

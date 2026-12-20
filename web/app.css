@@ -533,6 +533,7 @@ table.dxc { border-collapse: collapse; width: 100%; background: var(--well); fon
 .ohf-dials td.k .n { display: inline-block; width: 0; margin-left: 2px; color: var(--mut); font-size: 11px; }
 .ohf-dials td.k { padding-right: 14px; }
 .ohf-dials td.w { color: var(--mut); font-size: 12px; }
+.ohf-dials td.dp { color: var(--mut); font-size: 11px; text-align: center; }
 .ohf-dials td.here { color: var(--ok); }
 /* Settings → Receiver → Share the IQ: band × IN1 | IN2, the programs streaming now */
 table.grid.share-edit { width: auto; min-width: min(100%, 34em); }

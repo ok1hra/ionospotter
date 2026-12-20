@@ -932,10 +932,14 @@
               and its unrestricted profile —, every region's, so the stations of all of them are heard. A ticked frequency is
               decoded where a band ticked for OHF receives it (Bands &amp;&nbsp;modes): ● decoded now, ○ a band takes it (decoded
               once saved), – no band ticked for OHF receives it. n = only the four 500&nbsp;Hz slots, as every band plan naming
-              it says; the others the 2.8&nbsp;kHz channel and the slots. The band plans' own words: the mouse over a row.</small>
+              it says; the others the 2.8&nbsp;kHz channel and the slots. D = the band plans call the Deep-SNR beacons there
+              (every narrow one, US 60&nbsp;m channels 2 and 4). The band plans' own words: the mouse over a row.</small>
             <label>Other frequencies <input id="ohf-other" placeholder="e.g. 14.120 7.090n" spellcheck="false" size="24">
               <small>your own dials beside the ticked ones, in MHz, kHz or Hz, spaces or commas; an n after one = narrow bursts
-                only (500 Hz slots)</small></label>
+                only (500 Hz slots), a d = the Deep-SNR beacons too (a narrow one has them)</small></label>
+            <label class="check"><input type="checkbox" name="ohf.deep" data-default="true"> Deep-SNR beacons (OHFD)
+              <small>(open-hf-2800 0.6's OHFD30, OHFD60, OHFD120: a beacon of 15 bytes in 27, 55 or 110 s, 2500–2700 Hz above
+                the dial, read down to −22, −25 and −28 dB — on the dials marked D; 2–5 % of a core a dial)</small></label>
             <label class="adv check"><input type="checkbox" name="ohf.narrow" data-default="true"> Narrow slots too
               <small>(the four 500 Hz slots — 600, 1150, 1700, 2250 Hz — searched beside the 2.8 kHz channel; off = wide bursts only, except on a narrow dial)</small></label>
             <label class="check"><input type="checkbox" name="ohf.save" data-default="true"> Keep what was sent on the disk</label>

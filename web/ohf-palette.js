@@ -32,7 +32,7 @@ const OhfPal = (() => {
 
   let el = null, open = false, dial = null, since = 0, pollT = 0, busy = false, err = '';
   let lines = [], stamped = new Set(), seq = 0;
-  let orx = null, here = { wall0: 0, pushed: 0, ts: null, stats: null };
+  let orx = null, drx = null, here = { wall0: 0, pushed: 0, ts: null, stats: null };
 
   function decoded() {
     const j = typeof status !== 'undefined' && status && status.ohf;
@@ -159,6 +159,9 @@ const OhfPal = (() => {
   }
 
   // ---- what a line says -----------------------------------------------------------
+  const DEEP_WHAT = ['BEACON', 'BALLOON', 'WEATHER', 'TELEMETRY', 'TEXT', 'BEACON', 'POSITION', 'RAW'];   // ohf.c's
+  const deepWhat = (tier, kind, grid, pwr) =>
+    `${tier} ${kind || ''}${grid ? ` ${grid}` : ''}${Number.isFinite(pwr) ? ` · ${pwr} dBm` : ''}`;
   const size = (n) => (n >= 10485760 ? `${(n / 1048576).toFixed(1)} MB` : n >= 10000 ? `${(n / 1024).toFixed(1)} kB` : `${n} B`);   // as the spots (ohf.c fmt_size)
   const STREAMS = ['RAW', 'CHAT', 'FILE', 'BBS', 'IMAGE', 'WINLINK', 'VOICE', 'TELEMETRY', 'IP', 'DTN', 'QSO', 'APRS', 'KISS'];
   // a line: {id, t (ms), hz (RF), snr, call, what (plain), text (the manager's), cls}
@@ -179,12 +182,17 @@ const OhfPal = (() => {
       what = `FILE ${size(it.size)}${it.complete ? '' : ' (part)'}${it.complete && !it.sha_ok ? ' · SHA-256 wrong' : ''}`;
       if (it.name) text = it.name;
       cls = 'oh-file';
+    } else if (it.kind === 'deep') {           // an OHFD frame (Deep-SNR, v0.6.0): what it is, the brief for the manager
+      what = deepWhat(it.tier, it.what, it.grid, it.pwr);
+      if (it.brief) text = it.brief;
+      cls = 'oh-cq oh-deep';
     } else {
       what = `${it.ft}${it.st ? ` ${it.st}` : ''} ${size(it.bytes)}${it.dst ? ` → ${it.dst}` : ''}${it.dup ? ' · again' : ''}`;
       if (it.text) text = it.text;
     }
-    add({ id: `s${it.id}`, t: it.t, hz: it.hz, snr: it.snr, call: it.call || it.src || '', what, text, cls,
-          path: it.path || '' });
+    // /api/ohf's hz is the audio's (above the dial); a line's is the RF
+    add({ id: `s${it.id}`, t: it.t, hz: (it.dial || dial.dial_hz) + it.hz, snr: it.snr, call: it.call || it.src || '', what,
+          text, cls, path: it.path || '' });
   }
   // HERE: a burst the browser decoded (ohf-modem.js's event)
   function fromBurst(e) {
@@ -236,6 +244,17 @@ const OhfPal = (() => {
     add({ t, hz, snr, call, what, text, cls });
   }
 
+  // HERE: an OHFD frame the browser decoded (ohf-deep.js through ohf-modem.js's "ohfd" event)
+  function fromDeep(e) {
+    add({ t: here.wall0 + (Number(e.t) || 0) * 1000, hz: dial.dial_hz - OFF + (e.hz || 0),
+          snr: Number.isFinite(e.snrDb) ? e.snrDb : 0, call: String(e.call || '').replace(/-\d+$/, ''),
+          what: deepWhat(e.tier, DEEP_WHAT[e.schema & 7], e.grid, e.pwr), text: manager() ? e.brief || '' : '',
+          cls: 'oh-cq oh-deep' });
+  }
+  // the Deep-SNR beacons where the band plans call them (the station's D dials), or a dial whose list says so
+  const deepDial = (d) => d.deep != null ? !!d.deep
+    : typeof OHF_DIALS !== 'undefined' && OHF_DIALS.some(([, hz, , , , dp]) => hz === d.dial_hz && dp);
+
   // ---- HERE: the sound heard, decoded in this browser -----------------------------
   function hereStart(d) {
     if (typeof OhfRx === 'undefined') { err = 'the OHF receiver module is missing'; return; }
@@ -262,11 +281,29 @@ const OhfPal = (() => {
       err = 'no Web Worker here: OHF cannot be decoded in this browser';
       return;
     }
+    // OHFD in a worker of its own: a scan of the last 130 s takes seconds and must not hold the bursts up
+    if (deepDial(d)) {
+      try {
+        drx = OhfRx.create({
+          modemUrl: 'ohf/ohf-modem.js',
+          scripts: [abs('ohf/ohf-core.js'), abs('ohf/ohf-phy.js'), abs('ohf/ohf-demod.js'), abs('ohf/ohf-deep.js')],
+          config: { fsAudio: 8000, bursts: false, deep: true, deepCenterHz: 2600 + OFF },
+          onEvents: (events) => {
+            if (!open || !dial) return;
+            let n = 0;
+            for (const e of events) if (e.type === 'ohfd') { fromDeep(e); n++; }
+            if (n) { render(); const w = wf(); if (w) w.ft8Stamp(); }
+          },
+          onError: (m) => { err = `OHFD: ${String(m).split('\n')[0]}`; state(); },
+        });
+      } catch (e) { drx = null; }
+    }
     const w = wf();
     if (w && w.ohfListen) w.ohfListen(d.dial_hz);
   }
   function hereStop() {
     if (orx) { orx.stop(); orx = null; }
+    if (drx) { drx.stop(); drx = null; }
   }
   // the sound's 8 kHz samples (the waterfall's packets, Fast RX's feed)
   function samples(f32, ts) {
@@ -274,10 +311,11 @@ const OhfPal = (() => {
     if (ts !== undefined) {
       if (here.ts !== null) {
         const gap = (ts - here.ts) >>> 0;
-        if (gap > 0 && gap < 8000 * 60) { orx.gap(gap); here.pushed += gap; }
+        if (gap > 0 && gap < 8000 * 60) { orx.gap(gap); if (drx) drx.gap(gap); here.pushed += gap; }
       }
       here.ts = (ts + f32.length) >>> 0;
     }
+    if (drx) drx.push(f32);                   // ohf-rx.js copies what it batches
     orx.push(f32);
     here.pushed += f32.length;
   }

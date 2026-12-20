@@ -544,8 +544,9 @@ typedef struct {
   gboolean         jtty;              /* decode JTTY beside (a band's jtty)    */
   /* [ohf] (ohf.h): a band's ohf decodes it on its dials */
   gboolean         ohf;               /* decode OHF beside (a band's ohf)      */
-  char            *ohf_dials;         /* NULL = open-hf-2800's trial frequencies */
+  char            *ohf_dials;         /* NULL = open-hf-2800's band plans' calling frequencies */
   gboolean         ohf_narrow;        /* the four 500 Hz slots listened to too */
+  gboolean         ohf_deep;          /* OHFD (Deep-SNR beacons) where called  */
   gboolean         ohf_save;          /* what was sent kept on disk            */
   guint            ohf_keep_days, ohf_max_mb;
   guint            js8_submodes;      /* SKIM_JS8_M_* bits                    */

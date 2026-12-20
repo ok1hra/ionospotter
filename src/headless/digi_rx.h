@@ -24,7 +24,16 @@ typedef struct _SkimDigiRx SkimDigiRx;
 
 /* A stream instead of (or beside) periods — JTTY, which has no cycles: the
  * audio as it comes, 100 ms at a time, at a slow AGC's level (RMS ~1500 over
- * ~5 s); start_ms = the first sample's wall-clock time. The callee copies. */
+ * ~5 s); start_ms = the first sample's wall-clock time. The callee copies.
+ *
+ * The AGC, sample by sample: m ← m + (a² − m) / (TAU · rate) (m = a² at the
+ * first), y = round(a · RMS / √m) clamped to ±32767. A reader that must see
+ * the level as it was (OHFD's long frames: the gain climbing back 0.87 dB/s
+ * after a loud burst weights a frame's symbols unevenly) undoes it exactly,
+ * up to one constant, from y alone: u = y² (1 − α) m / (RMS² − α y²), m ←
+ * (1 − α) m + α u, a = ±√u (ionospotter-ohfd --digi-agc). */
+#define SKIM_DIGI_STREAM_RMS   1500.0
+#define SKIM_DIGI_STREAM_TAU_S 5.0
 typedef void (*SkimDigiStreamCb)(gint64 start_ms, const gint16 *pcm, guint n, gpointer user);
 /* `period` is the index into the constructor's period_ms[]. */
 typedef void (*SkimDigiCycleCb)(guint period, gint64 start_ms, gint16 *pcm, guint n,

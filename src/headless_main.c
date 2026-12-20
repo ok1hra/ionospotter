@@ -6694,12 +6694,13 @@ static void ohf_spot(const char *call, double freq_hz, int snr_db, gboolean cq, 
 }
 
 /* An OHF station for PSK Reporter (ohf.c's reader: a beacon or a decoded
- * payload, never a header alone): [filter], never our own call, then as
- * open-hf-2800's reporter sends it (v0.5.3 pskreporter.rs) — mode OHF2800 or
- * OHF500, a narrow burst's SNR moved from its 500 Hz to the wide one's
- * (NARROW_SNR_OFFSET_DB 7.8), the dB an int8. [feed] pskreporter decides. */
+ * payload, never a header alone; every OHFD frame): [filter], never our own
+ * call, then as open-hf-2800's reporter sends it (v0.6.0 pskreporter.rs) —
+ * mode OHF2800, OHF500 or OHFD30/60/120, a narrow burst's SNR moved from its
+ * 500 Hz to the wide one's (NARROW_SNR_OFFSET_DB 7.8), OHFD's as measured
+ * (in 2500 Hz), the dB an int8. [feed] pskreporter decides. */
 #define OHF_NARROW_SNR_OFFSET_DB 7.8
-static void ohf_report(const char *call, double freq_hz, double snr_db, gboolean narrow, const char *grid,
+static void ohf_report(const char *call, double freq_hz, double snr_db, const char *mode, const char *grid,
                        const char *band, gint64 t, gpointer user) {
   Hd *h = user;
   if (!h->pskr || !(h->cfg.pskr_more & SKIM_HD_R_OHF)) { return; }
@@ -6711,9 +6712,9 @@ static void ohf_report(const char *call, double freq_hz, double snr_db, gboolean
     if (sl) { *sl = 0; }
     if (g_ascii_strcasecmp(me, call) == 0) { return; }
   }
-  const double db = narrow ? snr_db - OHF_NARROW_SNR_OFFSET_DB : snr_db;
+  const double db = !strcmp(mode, "OHF500") ? snr_db - OHF_NARROW_SNR_OFFSET_DB : snr_db;
   const int snr = isfinite(db) ? (int)CLAMP(lround(db), -128, 127) : 0;
-  skim_pskr_add(h->pskr, call, grid, freq_hz, snr, narrow ? "OHF500" : "OHF2800", band, t);
+  skim_pskr_add(h->pskr, call, grid, freq_hz, snr, mode, band, t);
 }
 
 /* An OHF burst whose header was read (ohf.c's reader): the statistics' calls decoded, its SNR */
@@ -8578,7 +8579,7 @@ int main(int argc, char **argv) {
     char *odir = c->ohf_save ? g_build_filename(g_get_user_state_dir(), "ionospotter", "ohf", NULL) : NULL;
     gboolean omerged[SKIM_HD_MAX_BANDS] = { FALSE };   /* [phase] merged_ohf */
     for (guint i = 0; i < h->nb; i++) { omerged[i] = c->band[i].phased && c->phase_merged_ohf; }
-    const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow,
+    const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow, .deep = c->ohf_deep,
                                  .save_dir = odir, .keep_days = c->ohf_keep_days, .max_mb = c->ohf_max_mb,
                                  .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .report = ohf_report, .user = h,
                                  .band_remote = remote,

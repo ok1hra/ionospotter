@@ -1236,12 +1236,20 @@ if node_prog.found()
             ionospotter_ohf_test.full_path(),
             meson.project_source_root() / 'tests/ohf'],
     depends : ionospotter_ohf_test, timeout : 300)
+  # gate ohfd-js: the browser's OHFD (web/ohf/ohf-deep.js, WIFILT's) against ionospotter-ohfd --deep
+  # on the same audio — upstream's vectors, the reference air at 12 and 8 kHz, frame for frame
+  test('ohfd-js', node_prog,
+    args : [meson.project_source_root() / 'tests/ohf/ohfd-js.js',
+            ionospotter_ohfd_test.full_path(), ionospotter_ohfd.full_path()],
+    depends : [ionospotter_ohfd_test, ionospotter_ohfd], timeout : 600)
   # gate ohf-browser: the palette's HERE — the waterfall's 8 kHz µ-law (tuned 200 Hz under the dial)
-  # and Fast RX's IQ through RxDsp.feed — read every burst the C receiver read
+  # and Fast RX's IQ through RxDsp.feed — read every burst the C receiver read, and OHFD's
+  # worker every frame ionospotter-ohfd --deep read
   test('ohf-browser', node_prog,
     args : [meson.project_source_root() / 'tests/ohf-browser.js', ionospotter_ohf_test.full_path(),
-            meson.project_source_root() / 'tests/ohf', meson.project_source_root() / 'web'],
-    depends : ionospotter_ohf_test, timeout : 300)
+            meson.project_source_root() / 'tests/ohf', meson.project_source_root() / 'web',
+            ionospotter_ohfd_test.full_path(), ionospotter_ohfd.full_path()],
+    depends : [ionospotter_ohf_test, ionospotter_ohfd_test, ionospotter_ohfd], timeout : 600)
 endif
 
 # The IonoSpotter Server (docs/SERVER.md): a program of its own, its own

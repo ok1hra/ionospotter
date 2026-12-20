@@ -11,7 +11,7 @@
  *   ionospotter-ohf-ref [LIBOHF.so] [--reps N] [--seed N] [--verbose]
  *
  * The library: the argument, else SKIM_LIBOHF, else
- * /var/tmp/skimmer-iq/libohf/0.5.4-beta.1/lib/libohf.so (tools/fetch-libohf.sh
+ * /var/tmp/skimmer-iq/libohf/0.6.0-beta.3/lib/libohf.so (tools/fetch-libohf.sh
  * puts upstream's SDK there, its sha256 checked). None: exit 77, the gate
  * `ohf-ref` skips. An ABI other than 1: exit 1.
  *
@@ -44,7 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ── libohf's ABI 1 (include/ohf.h of the 0.5.4-beta.1 SDK) ─────────────── */
+/* ── libohf's ABI 1 (include/ohf.h: the 0.5.4-beta.1 and the 0.6.0-beta.3 SDK alike) ── */
 #define LIBOHF_ABI 1u
 enum { OHF_MODE_AUTO = 0, OHF_MODE_WIDE = 1, OHF_MODE_NARROW = 2 };
 typedef struct ohf_phy ohf_phy_t;
@@ -451,7 +451,7 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "usage: %s [LIBOHF.so] [--reps N] [--seed N] [--verbose]\n", argv[0]); return 2; }
   }
   if (!path) path = getenv("SKIM_LIBOHF");
-  if (!path || !*path) path = "/var/tmp/skimmer-iq/libohf/0.5.4-beta.1/lib/libohf.so";
+  if (!path || !*path) path = "/var/tmp/skimmer-iq/libohf/0.6.0-beta.3/lib/libohf.so";
   if (!load(path)) {
     printf("no libohf at %s (%s): skipped — tools/fetch-libohf.sh fetches upstream's SDK\n", path, dlerror());
     return 77;

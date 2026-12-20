@@ -51,8 +51,12 @@ typedef struct {
   gint16  pcm[];
 } Chunk;
 
-enum { K_BURST, K_FRAME, K_TEXT, K_FILE };
-static const char *const KIND[] = { "burst", "frame", "text", "file" };
+enum { K_BURST, K_FRAME, K_TEXT, K_FILE, K_DEEP };
+static const char *const KIND[] = { "burst", "frame", "text", "file", "deep" };
+
+/* an OHFD frame's schema (ohf_deep.h) as the DX cluster says it: what, never its words */
+static const char *const DEEP_WHAT[8] = { "BEACON", "BALLOON", "WEATHER", "TELEMETRY", "TEXT", "BEACON", "POSITION",
+                                          "RAW" };
 
 typedef struct {
   gint64  id, t_ms;
@@ -72,6 +76,12 @@ typedef struct {
   char    fname[128];
   guint64 fsize;
   gboolean sha_ok, complete;
+  /* deep: an OHFD frame (its call whole, suffix and SSID in it) */
+  char    tier[8], stage[6], raw[32], brief[40];
+  double  drift;
+  guint   seq, schema;
+  gboolean has_pwr;
+  char   *payload;                     /* its JSON (ohfd_payload_json)           */
 } Item;
 
 typedef struct _SkimHdOhf SkimHdOhf;
@@ -117,6 +127,11 @@ struct _Slot {
   OhfDiv      div;                     /* lock held                              */
   gboolean    remote;                  /* a worker decodes it (no IQ, no helper) */
   guint       rrun;                    /* … the worker's run of its last line    */
+  gboolean    deep;                    /* OHFD scanned here (--deep)             */
+  /* its helper's E line (this run's) and the runs' before: lock held */
+  guint64     deep_scans, deep_scans0, deep_frames;
+  double      deep_ms, deep_ms0, deep_drop, deep_drop0;
+  guint       deep_run;
 };
 
 struct _SkimHdOhf {
@@ -132,7 +147,7 @@ struct _SkimHdOhf {
   GQueue       items;                  /* Item *, oldest first                  */
   gint64       next_id;
   GHashTable  *fold;                   /* "CALL band" → last spot (s)            */
-  guint64      bursts, headers, payloads, frames, texts, files, spots, restarts;
+  guint64      bursts, headers, payloads, frames, texts, files, spots, restarts, deeps;
   /* the disk */
   FILE        *day_fp;
   char         day[16];
@@ -146,6 +161,7 @@ static void item_free(gpointer p) {
   Item *it = p;
   g_free(it->text);
   g_free(it->file);
+  g_free(it->payload);
   g_free(it);
 }
 
@@ -414,13 +430,12 @@ static const char *nd(const char *v) { return v && strcmp(v, "-") ? v : ""; }
 
 static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   SkimHdOhf *o = s->o;
-  (void)run;
   char **f = g_strsplit(line, "\t", -1);
   const guint nf = g_strv_length(f);
   if (nf < 2) { g_strfreev(f); return; }
   const char k = f[0][0];
   Spot sp = { 0 };
-  struct { gboolean any, narrow; char call[16], grid[8]; double rf, snr; } rep = { 0 };   /* PSK Reporter's */
+  struct { gboolean any; char mode[8], call[16], grid[8]; double rf, snr; } rep = { 0 };   /* PSK Reporter's */
   char heard[16] = "";
   double heard_snr = 0;
   const double t = g_ascii_strtod(f[1], NULL);
@@ -478,7 +493,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
       heard_snr = it->snr;
       if (beacon || pay) {                       /* not a header alone (pskreporter.rs's rule) */
         rep.any = TRUE;
-        rep.narrow = atoi(f[3]) != 0;
+        g_strlcpy(rep.mode, atoi(f[3]) ? "OHF500" : "OHF2800", sizeof rep.mode);
         g_strlcpy(rep.call, call, sizeof rep.call);
         g_strlcpy(rep.grid, beacon ? it->grid : "", sizeof rep.grid);
         rep.rf = s->dial_hz + it->hz + g_ascii_strtod(f[17], NULL);   /* + the CFO: the burst's own RF */
@@ -624,12 +639,77 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     }
     g_free(name);
     g_free(data);
+  } else if (k == 'D' && nf >= 15) {
+    /* D t hz tier snr drift stage call grid pwr seq schema raw brief json [det] */
+    o->deeps++;
+    s->deep_frames++;
+    Item *it = g_new0(Item, 1);
+    it->kind = K_DEEP;
+    it->t_ms = t_ms;
+    it->slot = s->idx;
+    it->hz = g_ascii_strtod(f[2], NULL);
+    g_strlcpy(it->tier, f[3], sizeof it->tier);
+    it->snr = g_ascii_strtod(f[4], NULL);
+    it->drift = g_ascii_strtod(f[5], NULL);
+    g_strlcpy(it->stage, f[6], sizeof it->stage);
+    g_strlcpy(it->call, nd(f[7]), sizeof it->call);
+    g_strlcpy(it->grid, nd(f[8]), sizeof it->grid);
+    it->has_pwr = strcmp(f[9], "-") != 0;
+    it->pwr = it->has_pwr ? atoi(f[9]) : 0;
+    it->seq = (guint)atoi(f[10]);
+    it->schema = (guint)atoi(f[11]) & 7u;
+    g_strlcpy(it->raw, nd(f[12]), sizeof it->raw);
+    g_strlcpy(it->brief, nd(f[13]), sizeof it->brief);
+    it->payload = f[14][0] == '{' ? g_strdup(f[14]) : NULL;
+    g_strlcpy(it->ft, it->tier, sizeof it->ft);   /* the day's log: tier, sender, stage, 15 bytes */
+    g_strlcpy(it->src, it->call, sizeof it->src);
+    g_strlcpy(it->dst, DEEP_WHAT[it->schema], sizeof it->dst);
+    g_strlcpy(it->st, it->stage, sizeof it->st);
+    it->bytes = 15;
+    guint alone = 0;
+    if (nf >= 16) {                              /* merged: the streams that decoded it (not in div: bursts) */
+      it->det = it->hdrm = it->paym = (guint)atoi(f[15]);
+      if (!(it->det & 1u)) { alone = (it->det >> 1) & 3u; }
+    }
+    add_item(o, it);
+    save_line(o, s, it, it->raw[0] ? it->raw : "-");   /* the 15 bytes: the frame whole */
+    char call[16];
+    if (sender_call(it->call, call, sizeof call)) {
+      g_strlcpy(heard, call, sizeof heard);
+      heard_snr = it->snr;
+      rep.any = TRUE;                            /* every frame (CRC-24 under the LDPC code) */
+      g_strlcpy(rep.mode, it->tier, sizeof rep.mode);
+      g_strlcpy(rep.call, call, sizeof rep.call);
+      g_strlcpy(rep.grid, it->grid, sizeof rep.grid);
+      rep.rf = s->dial_hz + it->hz;
+      rep.snr = it->snr;
+      if (fold_ok(o, call, s->band, NULL)) {
+        sp.any = TRUE;
+        g_strlcpy(sp.call, call, sizeof sp.call);
+        sp.rf = s->dial_hz + it->hz;
+        sp.snr = (int)lround(it->snr);
+        sp.cq = TRUE;                            /* a beacon, telemetry: to all */
+        sp.alone = alone;
+        g_snprintf(sp.msg, sizeof sp.msg, "%s %s", it->tier, DEEP_WHAT[it->schema]);
+      }
+    }
+  } else if (k == 'E' && nf >= 5) {
+    /* E scans scan_ms frames dropped_s: this run's, every minute */
+    if (s->deep_run != run) {                    /* a new helper: the run before's into the base */
+      s->deep_run = run;
+      s->deep_scans0 += s->deep_scans;
+      s->deep_ms0 += s->deep_ms;
+      s->deep_drop0 += s->deep_drop;
+    }
+    s->deep_scans = strtoull(f[1], NULL, 10);
+    s->deep_ms = g_ascii_strtod(f[2], NULL);
+    s->deep_drop = g_ascii_strtod(f[4], NULL);
   }
   g_mutex_unlock(&o->lock);
   g_strfreev(f);
   if (heard[0] && o->cfg.heard) { o->cfg.heard(heard, s->band, heard_snr, o->cfg.user); }
   if (rep.any && o->cfg.report) {
-    o->cfg.report(rep.call, rep.rf, rep.snr, rep.narrow, rep.grid, s->band, t_ms / 1000, o->cfg.user);
+    o->cfg.report(rep.call, rep.rf, rep.snr, rep.mode, rep.grid, s->band, t_ms / 1000, o->cfg.user);
   }
   if (sp.any && o->cfg.spot) {
     o->cfg.spot(sp.call, sp.rf, sp.snr, sp.cq, s->band, now_ms() / 1000, sp.msg, sp.alone, o->cfg.user);
@@ -678,9 +758,12 @@ static gboolean helper_start(Slot *s, gint64 origin_ms) {
   char rate[16];
   g_snprintf(rate, sizeof rate, "%d", SKIM_DIGI_RATE);
   const char *opt = s->narrow ? "--narrow-only" : !o->cfg.narrow ? "--no-narrow" : NULL;
-  const char *argv[] = { "nice", "-n", "10", o->decoder, "--rate", rate, "--streams", "3", NULL, NULL };
-  if (!s->merged) { argv[6] = opt; argv[7] = NULL; }
-  else { argv[8] = opt; }
+  const char *argv[12] = { "nice", "-n", "10", o->decoder, "--rate", rate };
+  guint ac = 6;
+  if (s->merged) { argv[ac++] = "--streams"; argv[ac++] = "3"; }
+  if (opt) { argv[ac++] = opt; }
+  if (s->deep) { argv[ac++] = "--deep"; argv[ac++] = "--digi-agc"; }   /* digi_rx's stream: its AGC undone for OHFD */
+  argv[ac] = NULL;
   s->proc = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE, &e);
   if (!s->proc) {
     g_warning("ohf: %s: %s", s->band, e->message);
@@ -808,6 +891,7 @@ SkimHdOhf *skim_hd_ohf_new(const SkimHdOhfConfig *cfg, guint nb, const char *con
       g_strlcpy(s->band, d->band && d->band[0] ? d->band : names[b], sizeof s->band);
       s->dial_hz = d->dial_hz;
       s->narrow = d->narrow;
+      s->deep = cfg->deep && d->deep;
       for (guint k = 0; k < 3; k++) { s->ctx[k].s = s; s->ctx[k].src = k; }
       s->q = g_async_queue_new();
       s->remote = cfg->band_remote && cfg->band_remote[b];
@@ -951,9 +1035,9 @@ char *skim_hd_ohf_status_json(SkimHdOhf *o) {
     const Slot *s = &o->slot[i];
     g_string_append_printf(j, "%s{\"band\":", i ? "," : "");
     jstr(j, s->band);
-    g_string_append_printf(j, ",\"mode\":\"OHF\",\"dial_hz\":%.0f,\"rx\":%u,\"lo_hz\":%.0f,\"hi_hz\":%.0f,\"narrow\":%s}",
-                           s->dial_hz, s->rx, s->dial_hz + SKIM_OHF_LO_HZ, s->dial_hz + SKIM_OHF_HI_HZ,
-                           s->narrow ? "true" : "false");
+    g_string_append_printf(j, ",\"mode\":\"OHF\",\"dial_hz\":%.0f,\"rx\":%u,\"lo_hz\":%.0f,\"hi_hz\":%.0f,\"narrow\":%s,"
+                           "\"deep\":%s}", s->dial_hz, s->rx, s->dial_hz + SKIM_OHF_LO_HZ, s->dial_hz + SKIM_OHF_HI_HZ,
+                           s->narrow ? "true" : "false", s->deep ? "true" : "false");
   }
   g_mutex_lock(&o->lock);
   g_string_append(j, "],\"rx\":[");            /* merged decoding, a band once */
@@ -986,9 +1070,25 @@ char *skim_hd_ohf_status_json(SkimHdOhf *o) {
   g_string_append_printf(j, "],\"bursts\":%" G_GUINT64_FORMAT ",\"headers\":%" G_GUINT64_FORMAT ",\"payloads\":%"
                          G_GUINT64_FORMAT ",\"frames\":%" G_GUINT64_FORMAT ",\"texts\":%" G_GUINT64_FORMAT ",\"files\":%"
                          G_GUINT64_FORMAT ",\"spots\":%" G_GUINT64_FORMAT ",\"restarts\":%" G_GUINT64_FORMAT
-                         ",\"saved_bytes\":%" G_GUINT64_FORMAT ",\"recent\":[",
+                         ",\"saved_bytes\":%" G_GUINT64_FORMAT ",",
                          o->bursts, o->headers, o->payloads, o->frames, o->texts, o->files, o->spots, o->restarts,
                          o->saved_bytes);
+  {
+    guint dials = 0;
+    guint64 scans = 0;
+    double ms = 0, drop = 0;
+    for (guint i = 0; i < o->nslots; i++) {
+      const Slot *s = &o->slot[i];
+      if (!s->deep) { continue; }
+      dials++;
+      scans += s->deep_scans0 + s->deep_scans;
+      ms += s->deep_ms0 + s->deep_ms;
+      drop += s->deep_drop0 + s->deep_drop;
+    }
+    g_string_append_printf(j, "\"deep\":{\"dials\":%u,\"frames\":%" G_GUINT64_FORMAT ",\"scans\":%" G_GUINT64_FORMAT
+                           ",\"scan_ms\":%.0f,\"dropped_s\":%.0f},\"recent\":[", dials, o->deeps, scans,
+                           scans ? ms / (double)scans : 0.0, drop);
+  }
   GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   const gint64 since = now_ms() - 1800 * 1000;
   gboolean first = TRUE;
@@ -996,7 +1096,7 @@ char *skim_hd_ohf_status_json(SkimHdOhf *o) {
     const Item *it = l->data;
     if (it->t_ms < since) { break; }
     char call[16];
-    if (it->kind != K_BURST || !it->hdr || !sender_call(it->call, call, sizeof call)) { continue; }
+    if (!(it->kind == K_DEEP || (it->kind == K_BURST && it->hdr)) || !sender_call(it->call, call, sizeof call)) { continue; }
     char *key = g_strdup_printf("%s %s", call, o->slot[it->slot].band);
     if (!g_hash_table_add(seen, key)) { continue; }
     g_string_append(j, first ? "{\"call\":" : ",{\"call\":");
@@ -1032,6 +1132,27 @@ static void item_json(GString *j, SkimHdOhf *o, const Item *it, gboolean with_co
         jstr(j, it->grid);
         g_string_append_printf(j, ",\"pwr\":%d,\"caps\":%u}", it->pwr, it->caps);
       }
+    }
+  } else if (it->kind == K_DEEP) {
+    g_string_append(j, ",\"tier\":");
+    jstr(j, it->tier);
+    g_string_append(j, ",\"call\":");
+    jstr(j, it->call);
+    g_string_append(j, ",\"grid\":");
+    jstr(j, it->grid);
+    if (it->has_pwr) { g_string_append_printf(j, ",\"pwr\":%d", it->pwr); }
+    else { g_string_append(j, ",\"pwr\":null"); }
+    g_string_append_printf(j, ",\"seq\":%u,\"schema\":%u,\"what\":\"%s\",\"stage\":", it->seq, it->schema,
+                           DEEP_WHAT[it->schema]);
+    jstr(j, it->stage);
+    g_string_append_printf(j, ",\"drift\":%.2f", it->drift);
+    if (it->det) { g_string_append_printf(j, ",\"det\":%u", it->det); }
+    if (with_content) {
+      g_string_append(j, ",\"brief\":");
+      jstr(j, it->brief);
+      g_string_append(j, ",\"raw\":");
+      jstr(j, it->raw);
+      if (it->payload) { g_string_append(j, ",\"payload\":"); g_string_append(j, it->payload); }
     }
   } else {
     if (it->call[0]) { g_string_append(j, ",\"call\":"); jstr(j, it->call); }
@@ -1161,6 +1282,9 @@ char *skim_hd_ohf_saved_json(SkimHdOhf *o, const char *day) {
           g_strfreev(x);
         } else if (!strcmp(f[5], "burst") && strcmp(f[12], "-")) {
           g_string_append(j, ",\"grid\":");
+          jstr(j, f[12]);
+        } else if (!strcmp(f[5], "deep") && strcmp(f[12], "-")) {
+          g_string_append(j, ",\"raw\":");       /* the 15 bytes: tier = ft, what = dst, stage = st */
           jstr(j, f[12]);
         }
         g_string_append_c(j, '}');

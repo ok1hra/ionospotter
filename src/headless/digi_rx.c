@@ -27,7 +27,7 @@ extern double *fir_bandpass(int N, double f_low, double f_high, double samplerat
 #define FC1     4500.0
 #define TAPS2   800                     /* 12 k → 12 k: the window, ~120 Hz edges */
 #define EDGE2   60.0                    /* the sharp filter's cut beyond the window */
-#define PCM_RMS 1500.0                  /* the WAV's level (the decoders normalise) */
+#define PCM_RMS SKIM_DIGI_STREAM_RMS    /* the WAV's level (the decoders normalise) */
 
 /* The sharp filter is WDSP's own (create_resample at 12 k → 12 k makes
  * TAPS2 + 1 taps with fir_bandpass, Blackman-Harris 7-term) but run as a
@@ -230,7 +230,7 @@ static void emit(SkimDigiRx *rx, guint k) {
 
 static void take(SkimDigiRx *rx, double t_us, double a) {
   if (rx->scb) {
-    const double alpha = 1.0 / (5.0 * SKIM_DIGI_RATE);
+    const double alpha = 1.0 / (SKIM_DIGI_STREAM_TAU_S * SKIM_DIGI_RATE);   /* digi_rx.h: undone by ohfd --digi-agc */
     rx->s_ms = rx->s_ms > 0 ? rx->s_ms + alpha * (a * a - rx->s_ms) : a * a;
     const double g = rx->s_ms > 0 ? PCM_RMS / sqrt(rx->s_ms) : 1.0;
     if (!rx->sn) { rx->s_t0_us = t_us; }

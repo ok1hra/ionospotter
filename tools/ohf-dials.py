@@ -9,7 +9,10 @@ frequencies — a spotter listens to every region's, not one profile's — as
 src/headless/ohf_dials.c's SKIM_OHF_DIALS and web/app.js's OHF_DIALS want
 them. A dial is narrow (`n`: the four 500 Hz slots only) when every profile
 that names it calls it narrow; one that names it wide makes it whole (wide +
-slots). Bands the receivers cannot take (above 6 m) are left out.
+slots). A dial carries the Deep-SNR beacons (OHFD30/60/120, v0.6.0) when it
+is narrow or a profile's note names OHFD there ("500 Hz + OHFD", "quiet
+shared Narrow/OHFD"). Bands the receivers cannot take (above 6 m) are left
+out.
 
 Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
 """
@@ -36,8 +39,10 @@ def main() -> int:
             if band["band"] not in BANDS:
                 continue
             for c in band.get("calling", []):
-                d = dials.setdefault(int(c["dial_hz"]), {"band": band["band"], "narrow": True, "who": [], "tip": []})
+                d = dials.setdefault(int(c["dial_hz"]), {"band": band["band"], "narrow": True, "ohfd": False,
+                                                         "who": [], "tip": []})
                 d["narrow"] = d["narrow"] and c.get("mode") == "narrow"
+                d["ohfd"] = d["ohfd"] or "OHFD" in c.get("note", "")
                 d["who"].append(prof["id"])
                 d["tip"].append(f"{prof.get('name', prof['id'])}: {c.get('label', '')}, {c.get('mode', '')}"
                                 f"{' — ' + c['note'] if c.get('note') else ''}")
@@ -47,11 +52,14 @@ def main() -> int:
     except (OSError, subprocess.CalledProcessError):
         commit = "?"
     print(f"/* open-hf-2800 {commit}, profiles/: {', '.join(revs)} */")
+    def deep(d):
+        return d["narrow"] or d["ohfd"]
     for hz in sorted(dials):
         d = dials[hz]
-        print(f'  {{ "{d["band"]}", {hz}, {"TRUE" if d["narrow"] else "FALSE"} }},   /* {", ".join(d["who"])} */')
+        print(f'  {{ "{d["band"]}", {hz}, {"TRUE" if d["narrow"] else "FALSE"}, {"TRUE" if deep(d) else "FALSE"} }},'
+              f'   /* {", ".join(d["who"])} */')
     print()
-    # web/app.js: [band, Hz, narrow, the band plans in short, each one's own words]
+    # web/app.js: [band, Hz, narrow, the band plans in short, each one's own words, OHFD]
     def short(who):
         if len(who) == len(revs):
             return "all"
@@ -63,7 +71,7 @@ def main() -> int:
     for hz in sorted(dials):
         d = dials[hz]
         print(f"  ['{d['band']}', {hz}, {'true' if d['narrow'] else 'false'}, '{short(d['who'])}',"
-              f" '{js(chr(10).join(d['tip']))}'],".replace("\n", "\\n"))
+              f" '{js(chr(10).join(d['tip']))}', {'true' if deep(d) else 'false'}],".replace("\n", "\\n"))
     print("];")
     print()
     print(" ".join(f"{hz / 1e6:g}{'n' if dials[hz]['narrow'] else ''}" for hz in sorted(dials)))

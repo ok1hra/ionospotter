@@ -6,7 +6,9 @@
  * N1…N3 (500 Hz). Its DSP is Python + NumPy upstream (and Rust since v0.5); this
  * is a C port of the receive path at upstream commit 5ae4fb7 with the receiver
  * fixes of v0.5.2-beta.3 (915d574) and v0.5.4-beta.1 (c1f4a3d: the narrow UW
- * estimate debiased; the wire unchanged) — the pin WIFILT's
+ * estimate debiased; the wire unchanged); v0.6.0-beta.3 (d9922de) changed
+ * nothing in it (its SDK's libohf decodes as ours, gate ohf-ref) and added
+ * the Deep-SNR beacons, OHFD, in ohf_deep.h — the bursts' pin WIFILT's
  * JavaScript port (data/ohf-*.js at 8a3dc1b, bit-compatible, checked against
  * upstream's own vectors) is made to — written from that JS port function for
  * function, so the two
@@ -27,7 +29,7 @@
 extern "C" {
 #endif
 
-#define OHF_UPSTREAM_COMMIT "c1f4a3df25d26b20d1cae2ab399588998aa36ea7"   /* v0.5.4-beta.1 */
+#define OHF_UPSTREAM_COMMIT "d9922de405ca2808432cf4409247b60154f776a7"   /* v0.6.0-beta.3 */
 #define OHF_HEADER_BYTES 18
 #define OHF_MAX_NARROW_SLOTS 8
 
