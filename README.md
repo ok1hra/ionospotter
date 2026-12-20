@@ -379,7 +379,7 @@ Settings and Log stay closed until the password is set once, as above.
   characters of `[station] locator`.
 - **Where each mode goes:** Settings → Spots out → *Where the spots go* is a
   mode × destination matrix — the telnet feed (every mode), the RBN
-  Aggregator's port (CW, RTTY), PSK Reporter (every mode; FT8, FT4, JS8, JTTY
+  Aggregator (CW, RTTY on its port; FT8, FT4 to its FT# tab when ticked), PSK Reporter (every mode; FT8, FT4, JS8, JTTY
   and OHF by default — JTTY has no ADIF mode yet, PSK Reporter shows it as
   "JTTY"; CW, RTTY and WSPR when ticked — the CW and RTTY spots of this spotter and its workers, never a
   peer's, each call once an hour a band and mode), WSPRnet (WSPR) and the spot
@@ -406,7 +406,8 @@ Settings and Log stay closed until the password is set once, as above.
   as `ionospotter-ft8d`) from the same IQ. Each station that sends is a spot on
   the telnet feed once in 10 min a band and mode, at its own frequency
   (`FT8 -12 dB CQ`, `DE` for one not calling CQ) — never on the RBN
-  Aggregator's port; the stations heard go to
+  Aggregator's port (the RBN gets FT8 and FT4 through its FT# tab, below);
+  the stations heard go to
   [PSK Reporter](https://pskreporter.info) as WSJT-X reports them (the
   matrix decides both). The waterfall's
   **FT8 palette** shows every message of a dial as WSJT-X's Band Activity.
@@ -592,7 +593,15 @@ Settings and Log stay closed until the password is set once, as above.
   too, column for column and without a mode word (WPM = CW, BPS = RTTY):
   the Aggregator expects the SNR and the speed right after the call, and
   from the telnet feed's line (its mode word there) it sent the RBN spots
-  of mode OTHER, 0 dB, no speed.
+  of mode OTHER, 0 dB, no speed. **FT8 and FT4**, once ticked for the RBN
+  in *Where the spots go* (not out of the box: those ports are WSJT-X's own,
+  where JTAlert or GridTracker may listen), go the only way the RBN takes
+  them: to the Aggregator's FT# tab as WSJT-X's UDP messages, as from
+  one WSJT-X a dial — each dial its own port from `[rbn] ft_port` (2237) up
+  in frequency order, to the address the Aggregator logged in from (or
+  `[rbn] ft_host`), only the CQ and "call call R-report" messages it spots;
+  tick those ports' sources in its FT# tab ([`docs/RBN.md`](docs/RBN.md)
+  "FT8 and FT4").
   Settings → Spots out → Reverse Beacon Network on the web page.
 - **Learning and measuring:** a decode tap per band (`[feed] learn=true`), raw
   IQ recordings (`[record]`), and `skimmer-compare/`, which scores the feed

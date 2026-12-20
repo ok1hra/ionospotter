@@ -193,8 +193,9 @@ static const char DEFAULT_CONFIG[] =
   "# ionospotter-tap-replay turns it into the gate's rows (~80 MB/day/band raw)\n"
   "#learn=false\n"
   "# where each mode goes (Settings → Feed): the telnet feed above, the RBN\n"
-  "# Aggregator's port ([rbn]: CW, RTTY), PSK Reporter (FT8, FT4, JS8, JTTY,\n"
-  "# OHF), WSPRnet (WSPR), the spot archive ([archive]); mode names\n"
+  "# Aggregator ([rbn]: CW, RTTY on its port, FT8, FT4 to its FT# tab), PSK\n"
+  "# Reporter (FT8, FT4, JS8, JTTY, OHF), WSPRnet (WSPR), the spot archive\n"
+  "# ([archive]); mode names\n"
   "# comma-separated, none = nothing. The web page shows every spot. An upload\n"
   "# goes under call above and [station] locator (its first 4 characters) —\n"
   "# without both, none\n"
@@ -210,7 +211,11 @@ static const char DEFAULT_CONFIG[] =
   "# feed's spots under its call, each held delay_s seconds (0-99) first.\n"
   "# The Aggregator registers the node from what this port tells it: the call,\n"
   "# name, qth and [station] locator (6 characters, as the Aggregator asks).\n"
-  "enabled=false\nport=7550\ndelay_s=0\n#name=\n#qth=\n"
+  "# FT8 and FT4 (add them to [feed] rbn) go to the Aggregator's FT# tab as\n"
+  "# WSJT-X's UDP messages, a dial a port from ft_port up (0 = none): tick\n"
+  "# those sources there. ft_host = where the Aggregator listens, blank = the\n"
+  "# address it connected from\n"
+  "enabled=false\nport=7550\ndelay_s=0\n#name=\n#qth=\n#ft_port=2237\n#ft_host=\n"
   "\n[station]\n# your Maidenhead locator: the centre of the web page's map, the\n"
   "# distances and bearings of the spots\nlocator=\n"
   "\n[hub]\n# this spotter on the LAN (default: the host name). Other PCs can decode\n"
@@ -441,6 +446,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->rbn_name);
   g_free(cfg->rbn_qth);
   g_free(cfg->rbn_level);
+  g_free(cfg->rbn_ft_host);
   g_strfreev(cfg->settings_from);
   g_strfreev(cfg->visitors_free);
   g_strfreev(cfg->peers);
@@ -577,19 +583,24 @@ static gboolean bad(GError **error, const char *path, const char *fmt, ...) {
 const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter", "wsprnet", "archive",
                                                    "server" };
 /* the telnet feed and the archive take every mode; the RBN's port CW and
- * RTTY (the RBN takes the digital modes its own way); PSK Reporter FT8, FT4
+ * RTTY (FT8/FT4 too since 2026-12-20, below); PSK Reporter FT8, FT4
  * and JS8 (as WSJT-X and JS8Call report); WSPRnet WSPR */
 /* PSK Reporter takes any ADIF mode from an automatic receiver (pskdev.html:
  * "One of the ADIF values for MODE or SUBMODE"; it asks for panoramic RTTY
  * decoders by name) — CW, RTTY and WSPR too since 2026-11-30 (Dan), its
  * default stays FT8/FT4/JS8 */
+/* The RBN takes FT8 and FT4 only through the Aggregator's FT# tab, as WSJT-X's
+ * UDP messages (wsjtx_udp.h; Dan, 2026-12-20: "ano, udělej FT8/FT4 do RBN") —
+ * off by default: they go to WSJT-X's own port 2237 and up on the
+ * Aggregator's PC, where JTAlert or GridTracker may listen while its FT#
+ * sources are not ticked; one ticks them there and here */
 /* OHF goes as open-hf-2800's own reporter sends it since v0.5.3 (modes
  * OHF2800 / OHF500) — on by default (Dan, 2026-12-18). JTTY is no ADIF mode
  * yet, but PSK Reporter takes and shows it (its map had 16 JTTY reports in
  * a day from other receivers, 2026-12-20) — mode "JTTY", on by default
  * (Dan, 2026-12-20: "přidej JTTY do pskreporteru") */
 const guint SKIM_HD_TO_CAN[SKIM_HD_TO_N] = {
-  SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY, SKIM_HD_R_ALL,
+  SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT8 | SKIM_HD_R_FT4, SKIM_HD_R_ALL,
   SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL,
 };
 const char *const SKIM_HD_R_NAME[8] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
@@ -1651,6 +1662,32 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
         return bad(error, path, "[rbn] level: one word of 24 characters at most — English letters, digits, . _ -");
       }
       if (t[0]) { h->rbn_level = t; } else { g_free(t); }
+    }
+  }
+  /* [rbn] ft_port, ft_host (2026-12-20, Dan): FT8/FT4 as WSJT-X's UDP to the
+   * Aggregator's FT# tab — a source's port (2237 = WSJT-X's default, its
+   * source 11; 0 = none), the host blank = the address the Aggregator
+   * connected to [rbn] port from (wsjtx_udp.h) */
+  h->rbn_ft_port = 2237;
+  if (given(kf, "rbn", "ft_port", NULL)) {
+    GError *e = NULL;
+    h->rbn_ft_port = g_key_file_get_integer(kf, "rbn", "ft_port", &e);
+    if (e || h->rbn_ft_port < 0 || h->rbn_ft_port > 65535) {
+      g_clear_error(&e);
+      return bad(error, path, "[rbn] ft_port: 0 (none) to 65535");
+    }
+  }
+  {
+    char *t = given(kf, "rbn", "ft_host", NULL) ? g_key_file_get_string(kf, "rbn", "ft_host", NULL) : NULL;
+    if (t) {
+      g_strstrip(t);
+      gboolean ok = strlen(t) <= 253;
+      for (const char *x = t; ok && *x; x++) { ok = g_ascii_isalnum(*x) || strchr(".-:_", *x); }
+      if (!ok) {
+        g_free(t);
+        return bad(error, path, "[rbn] ft_host: an address or a host name");
+      }
+      if (t[0]) { h->rbn_ft_host = t; } else { g_free(t); }
     }
   }
 
@@ -2855,7 +2892,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
-  "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level",
+  "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level", "rbn.ft_port", "rbn.ft_host",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
   "status.console", "status.console_s", "status.http_port", "status.https_port", "status.https_cert", "status.https_key",
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",

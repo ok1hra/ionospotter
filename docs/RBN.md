@@ -102,6 +102,59 @@ spotter `[feed] call` up to its `-` (OK1ABC-1 is `DX de OK1ABC-1-#:`),
 skimmer-compare its `[rbn] exclude`, and the benches that read the
 archives leave out `--skip` (default OK1HRA).
 
+## FT8 and FT4 (2026-12-20)
+
+Dan: "ano, udělej FT8/FT4 do RBN". The RBN takes FT8 and FT4 only through
+the Aggregator's **FT#** tab: 33 sources (11–43), each a UDP port on which
+it listens for WSJT-X's own messages (NetworkMessage.hpp, schema 2), as a
+WSJT-X instance sends them to JTAlert or GridTracker. Its CW telnet port
+carries none of it. So `[feed] rbn` takes FT8 and FT4 (`SKIM_HD_TO_CAN`;
+not by default: 2237 and up are WSJT-X's own ports, where JTAlert or
+GridTracker may listen on the Aggregator's PC while its FT# sources are not
+ticked — one ticks both sides; nothing goes until an Aggregator is logged
+in on the `[rbn]` port) and `src/headless/wsjtx_udp.c` sends what WSJT-X would:
+
+- **a dial a port** — every FT8/FT4 dial this spotter decodes is one WSJT-X:
+  its own port, `[rbn] ft_port` (2237) + its index, the dials in frequency
+  order (`status.json` `rbn.ft.dials`, the list in Settings → Spots out →
+  RBN). The Aggregator's sources 11–21 default to 2237–2247, so up to 11
+  dials is only ticking "Use?" there; a 12th dial and on needs sources 22
+  and on given the next ports.
+- **to the Aggregator's address** — the one it logged in from on the
+  `[rbn]` port (`skim_rbn_feed_login_ip`, an IPv4 address IPv6 wrote taken
+  as IPv4), or `[rbn] ft_host`. An Aggregator in a container needs those
+  UDP ports published to it.
+- **a Heartbeat** (type 0) first and every 15 s an id ("IonoSpotter 20m
+  FT8"), and for each cycle's decodes a **Status** (type 1: the dial, the
+  mode, `[feed] call`, `[station] locator`) followed by a **Decode** (type 2)
+  a message — the clean ones with a whole sender (no a-priori decode, none
+  WSJT-X marks `?`, a hashed sender never: `skim_ft8_sender`), through
+  `[filter]`, before the spots' own 10-minute fold; a message once where
+  the antennas are merged (ft8.c `msgs`, the hub's decodes from its
+  workers too).
+- **only the messages it spots** (`skim_wsjtx_aggregator_spots`): "CQ …" and
+  "<call> <call> R-07". Its tab says it treats "messages that start with CQ
+  or are in the format call call report as CQ messages"; what it took was
+  CQ and the R-report — a report without the R, a grid, RR73, 73 it drops.
+- **30 ms between datagrams**, a batch (a Status and its Decodes) whole.
+
+Tried offline against Aggregator 6.7 under Wine (a copy beside the live
+one, no network, the RBN's hosts on a local stand-in whose `id.php`
+answer lets it work), 2026-12-20:
+
+| what | result |
+|---|---|
+| a spot | `DX de <its Skimmer Call>-#: 14074.0 DL1ABC -12 dB 6 FT8 CQ JO62 600 1022Z` — the **dial** of the Status as the frequency (the RBN shows FT8 at the dial), the Decode's SNR, its DF apart, the mode from the source's Status |
+| its fold | once a call, a source and 10 minutes ("considered a dup"); another band or another source spots it again |
+| the band | any dial, outside the SETT ranges too (12 m, 6 m) |
+| one source, dials taking turns | a Decode spotted at the dial of the Status before it — but the Status at once and the Decodes from a queue: the 20 m golden's hour (FT8 + FT4, 2088 messages) replayed 2 ms apart gave 13 of 128 spots the other dial's frequency (FT8 calls at 14080.0) and lost 26 of 109 CQ callers; 30 ms apart none wrong, all 109 |
+| a dial a port, the messages it spots, 30 ms apart (the product's way) | the same hour: 864 of the 2088 messages sent (986 datagrams, 2 ports) → 160 spots = every call once a dial in 10 minutes; all 160 at their own dial and mode, 109 of 109 CQ callers, 79 of 79 R-report senders; the hour taken in 33 s |
+
+`ionospotter-ft8-replay FILE.cf32 --wsjtx HOST:PORT` sends a recording's
+decodes the product's way (the bench above). The Aggregator writes its log
+lazily: a run's spots are the lines whose last field (when it handled them)
+is after the run's start, read a minute or two after it ended.
+
 ## Uploading without the Aggregator — rejected (2026-11-27)
 
 Seen through a logging proxy on hra2 (Aggregator v6.4, 2026-11-27): the

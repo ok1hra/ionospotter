@@ -326,6 +326,7 @@ struct _SkimHdFt8 {
   guint    depth;
   double   lo_hz, hi_hz;
   SkimHdFt8SpotCb spot;
+  SkimHdFt8MsgCb msgs;
   SkimHdFt8CycleCb cycle;
   SkimHdFt8TapCb tap;
   gpointer user;
@@ -634,6 +635,7 @@ static void take(SkimHdFt8 *f, guint slot, guint src, gint64 start_ms, gboolean 
   const guint8 bit = (guint8)(1u << src);
   const gboolean merged = s->div == SKIM_FT8_DIV_MERGED;
   GArray *out = g_array_new(FALSE, TRUE, sizeof(Out));
+  GArray *fwd = f->msgs ? g_array_new(FALSE, FALSE, sizeof(SkimFt8Decode)) : NULL;
   SkimHdFt8Cycle rep;
   gboolean tell = FALSE;
   guint fresh_n = 0;
@@ -688,6 +690,8 @@ static void take(SkimHdFt8 *f, guint slot, guint src, gint64 start_ms, gboolean 
           *at = MAX(*at, d->t_ms);
         }
       }
+      /* the RBN Aggregator's: every clean message with a sender, unfolded */
+      if (fwd && d->call[0] && !d->ap && !d->doubt) { g_array_append_val(fwd, *d); }
       /* a spot: a valid sender, no AP decode, once a band and mode in 10 min */
       if (!d->call[0] || d->ap || d->doubt || !f->spot) { continue; }
       char *key = g_strdup_printf("%s|%s|%s", d->call, s->name, skim_ft8_mode_name(s->mode));
@@ -742,6 +746,10 @@ static void take(SkimHdFt8 *f, guint slot, guint src, gint64 start_ms, gboolean 
   }
   GArray *late = held_due(f);
   g_mutex_unlock(&f->lock);
+  if (fwd) {
+    if (fwd->len) { f->msgs(s->name, s->mode, s->dial_hz, (const SkimFt8Decode *)fwd->data, fwd->len, f->user); }
+    g_array_unref(fwd);
+  }
   for (guint i = 0; i < out->len; i++) {        /* outside the lock: the feed's own */
     const Out *o = &g_array_index(out, Out, i);
     f->spot(o->call, skim_ft8_mode_name(s->mode), o->freq_hz, o->snr, o->cq, s->name, o->grid, o->t,
@@ -864,6 +872,7 @@ SkimHdFt8 *skim_hd_ft8_new(const SkimHdFt8Config *cfg, guint nb, const char *con
   f->lo_hz = cfg->lo_hz;
   f->hi_hz = cfg->hi_hz;
   f->spot = cfg->spot;
+  f->msgs = cfg->msgs;
   f->cycle = cfg->cycle;
   f->tap = cfg->tap;
   f->user = cfg->user;
@@ -1081,6 +1090,15 @@ gboolean skim_hd_ft8_div(SkimHdFt8 *f, guint b, SkimHdFt8Div *out) {
 
 void skim_hd_ft8_pause(SkimHdFt8 *f, guint b, guint mask) {
   if (f && b < G_N_ELEMENTS(f->paused)) { g_atomic_int_set(&f->paused[b], (gint)mask); }
+}
+
+SkimFt8Dial *skim_hd_ft8_dials(SkimHdFt8 *f, guint *n) {
+  *n = f ? f->nslots : 0;
+  SkimFt8Dial *d = g_new0(SkimFt8Dial, *n + 1);
+  for (guint k = 0; k < *n; k++) {
+    d[k] = (SkimFt8Dial){ f->slot[k].name, f->slot[k].mode, f->slot[k].dial_hz };
+  }
+  return d;
 }
 
 char *skim_hd_ft8_dials_text(SkimHdFt8 *f) {

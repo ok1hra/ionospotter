@@ -1147,7 +1147,31 @@ here; what was done and why is in git.
   (port 7000, from SkimSrv-style lines; PSK31/PSK63 there too, one node,
   the Aggregator maps "31/63/125 BPSK"), FT8 and FT4 (port 7001/7002, only
   through the Aggregator's FT# tab = WSJT-X's UDP messages, up to 33
-  sources, CQ and "call call report" as CQ) — nothing else.
+  sources, CQ and "call call report" as CQ) — nothing else. **FT8/FT4 to
+  the RBN** (2026-12-20, Dan: "ano, udělej FT8/FT4 do RBN";
+  `src/headless/wsjtx_udp.c`, RBN.md "FT8 and FT4", gate `wsjtx-udp`):
+  `[feed] rbn` takes FT8/FT4 (off by default: 2237+ are WSJT-X's ports,
+  JTAlert/GridTracker may hold them on the Aggregator's PC; the port's own lines stay
+  CW/RTTY — `skim_rbn_feed_set_modes` gets those two only), ft8.c's `msgs`
+  (every clean message with a whole sender, before the fold, a message once
+  when merged, the hub's injected too) → `ft8_rbn` ([filter]) → WSJT-X's
+  Heartbeat/Status/Decode (schema 2, byte for byte what Aggregator 6.7
+  took): **a dial a port** — `[rbn] ft_port` (2237) + its index, the dials
+  by frequency (status.json `rbn.ft.dials`, the RBN tile lists them; the
+  FT# tab's sources 11–21 default to 2237–2247) — to the Aggregator's
+  login address (`skim_rbn_feed_login_ip`, ::ffff: unmapped) or `[rbn]
+  ft_host`; only what it spots (`skim_wsjtx_aggregator_spots`: "CQ …",
+  "<call> <call> R-07" — tried: a bare report, grid, RR73 dropped), 30 ms
+  apart (`SKIM_WSJTX_GAP_US`). Why a port a dial: the Aggregator takes a
+  Status at once and its Decodes from a queue — one source, dials taking
+  turns, the 20 m golden hour replayed 2 ms apart put 13 of 128 spots at
+  the other dial and lost 26 of 109 CQ callers; 30 ms: none. Its spot =
+  the Status' dial (DF apart), once a call, source and 10 min, any band
+  (SETT's ranges do not filter it). Tried under Wine in a copy beside the
+  live one (`~/aggtest`, `--network none`, an id.php stand-in);
+  `ionospotter-ft8-replay --wsjtx HOST:PORT` is the bench. Not seen on
+  the RBN yet: hra3's live Aggregator needs those UDP ports published and
+  its FT# sources ticked.
 - **Settings → Receiver (the Red Pitaya), the guide, the clock** (2026-11-27, Dan's test
   rounds): Stream = Original from Pavel Demin (P1) | IonoSpotter's own
   bitstream (SKRS; "Decoder bitstream" until 2026-12-04); Inputs = Custom | Split (`rp.mode` p1 | extended); *Install the
@@ -1244,7 +1268,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 111 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 112 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

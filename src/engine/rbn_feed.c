@@ -105,6 +105,7 @@ struct _SkimRbnFeed {
   char           *banner;                      /* CW Skimmer Server's login
                                                 * lines, NULL = our own words */
   char            login_call[24];              /* login_refresh's pick, "" = none */
+  char            login_ip[64];                /* … the address it came from      */
 };
 
 /* --- client lifecycle (feed thread) ---------------------------------------------- */
@@ -152,15 +153,16 @@ static gboolean call_like(const char *s) {
  * asked SKIMMER/SETT, else the first logged in (one handed over an exec has
  * not asked it in this process). */
 static void login_refresh(SkimRbnFeed *f) {
-  const char *pick = NULL;
+  const Client *pick = NULL;
   for (guint pass = 0; pass < 2 && !pick; pass++) {
     for (guint i = 0; i < f->clients->len && !pick; i++) {
       const Client *c = g_ptr_array_index(f->clients, i);
-      if (c->login[0] && (pass || c->sett) && call_like(c->login)) { pick = c->login; }
+      if (c->login[0] && (pass || c->sett) && call_like(c->login)) { pick = c; }
     }
   }
   g_mutex_lock(&f->sett_lock);
-  g_strlcpy(f->login_call, pick ? pick : "", sizeof(f->login_call));
+  g_strlcpy(f->login_call, pick ? pick->login : "", sizeof(f->login_call));
+  g_strlcpy(f->login_ip, pick ? pick->ip : "", sizeof(f->login_ip));
   g_mutex_unlock(&f->sett_lock);
 }
 
@@ -796,4 +798,12 @@ char *skim_rbn_feed_login_call(SkimRbnFeed *f) {
   char *call = f->login_call[0] ? g_strdup(f->login_call) : NULL;
   g_mutex_unlock(&f->sett_lock);
   return call;
+}
+
+char *skim_rbn_feed_login_ip(SkimRbnFeed *f) {
+  g_return_val_if_fail(f, NULL);
+  g_mutex_lock(&f->sett_lock);
+  char *ip = f->login_call[0] && f->login_ip[0] ? g_strdup(f->login_ip) : NULL;
+  g_mutex_unlock(&f->sett_lock);
+  return ip;
 }

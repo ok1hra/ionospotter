@@ -144,6 +144,14 @@ typedef void (*SkimHdFt8SpotCb)(const char *call, const char *mode, double freq_
                                 gboolean cq, const char *band, const char *grid, gint64 t,
                                 const char *msg, guint alone, gpointer user);
 
+/* Every clean message with a sender (no a-priori decode, none WSJT-X marks
+ * '?'), before the spots' 10-min fold — a message once: merged decoding,
+ * when the first stream gives it clean. One dial's of one stream's cycle at a
+ * time (a decoder thread, outside the lock): FT8/FT4 to the RBN Aggregator's
+ * FT# source (wsjtx_udp.h), which spots and folds them itself. */
+typedef void (*SkimHdFt8MsgCb)(const char *band, SkimFt8Mode mode, double dial_hz,
+                               const SkimFt8Decode *d, guint n, gpointer user);
+
 /* A cycle of a dial that takes both antennas. Told at the cycle's end with
  * the window's measure (merged FALSE; the band's front-end thread), and —
  * merged decoding — once more when all three streams have decoded it
@@ -201,6 +209,7 @@ typedef struct {
                                          * (<dir>/<band>-<mode>/YYMMDD_HHMMSS.wav,
                                          * the bench against WSJT-X's jt9); NULL  */
   SkimHdFt8SpotCb spot;                 /* NULL = no spots                       */
+  SkimHdFt8MsgCb msgs;                  /* NULL = none                           */
   const guint8 *band_div;               /* per receiver SKIM_FT8_DIV_* (NULL: OFF) */
   SkimHdFt8CycleCb cycle;               /* a both-antenna dial's cycle; NULL     */
   /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
@@ -288,6 +297,9 @@ void skim_hd_ft8_drain(SkimHdFt8 *f);
 
 /* The dials taken, "40m FT8 7074.0, 40m FT4 7047.5" (for the log; "" = none). */
 char *skim_hd_ft8_dials_text(SkimHdFt8 *f);
+/* Its dials (the receivers' order; band names SKIM_FT8_DIALS' own), *n of
+ * them, a remote one's too; g_free() it. */
+SkimFt8Dial *skim_hd_ft8_dials(SkimHdFt8 *f, guint *n);
 
 /* {"on":true,"decoder":…,"ft8":…,"ft4":…,"depth":…,"lo_hz":…,"hi_hz":…,
  *  "dials":[{"band","mode","dial_hz","rx","lo_hz","hi_hz"[,"rx_band","snr_ba_db","win_ba_db"]}…],

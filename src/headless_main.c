@@ -110,6 +110,7 @@
 #include "headless/ohf.h"
 #include "headless/voacap.h"
 #include "headless/pskreporter.h"
+#include "headless/wsjtx_udp.h"
 #include "headless/uplink.h"
 #include <openssl/rand.h>
 #include "headless/skimsrv.h"
@@ -334,6 +335,7 @@ typedef struct {
   int       exit_code;         /* != 0: stop the main loop with it            */
   SkimRbnFeed    *feed;
   SkimRbnFeed    *rbn;         /* [rbn]: the Aggregator's port (delayed)      */
+  SkimHdWsjtx    *wsjtx;       /* … FT8/FT4 to its FT# tab (WSJT-X's UDP); NULL */
   char           *sett;        /* SKIMMER/SETT's bands ("lo-hi,…"), from the start */
   char           *sett_level;  /* … and its validation level as answered now    */
   SkimHdPeers    *peers;       /* [peers]: other skimmers' feeds, aggregated  */
@@ -2207,13 +2209,22 @@ static void status_build(Hd *h, gboolean print) {
                     ? skim_rbn_feed_login_call(h->rbn) : NULL;
   char *jrcall = rcall ? skim_json_str(rcall) : NULL;
   char *jrcallq = jrcall ? g_strdup_printf("\"%s\"", jrcall) : g_strdup("null");
+  /* … FT8/FT4 to its FT# tab: the first port, each dial's, decodes sent, not delivered */
+  char *jfd = h->wsjtx ? skim_hd_wsjtx_dials_json(h->wsjtx) : NULL;
+  char *jft = h->wsjtx
+      ? g_strdup_printf("{\"port\":%d,\"sent\":%" G_GUINT64_FORMAT ",\"failed\":%" G_GUINT64_FORMAT
+                        ",\"dials\":%s}",
+                        h->cfg.rbn_ft_port, skim_hd_wsjtx_sent(h->wsjtx), skim_hd_wsjtx_failed(h->wsjtx), jfd)
+      : g_strdup("null");
+  g_free(jfd);
   char *jrbn = h->rbn
       ? g_strdup_printf("{\"port\":%d,\"delay_s\":%u,\"clients\":%u,\"lines\":%"
-                        G_GUINT64_FORMAT ",\"waiting\":%u,\"call\":%s}",
+                        G_GUINT64_FORMAT ",\"waiting\":%u,\"call\":%s,\"ft\":%s}",
                         h->cfg.rbn_port, skim_rbn_feed_delay(h->rbn),
                         skim_rbn_feed_clients(h->rbn), skim_rbn_feed_lines(h->rbn),
-                        skim_rbn_feed_waiting(h->rbn), jrcallq)
+                        skim_rbn_feed_waiting(h->rbn), jrcallq, jft)
       : g_strdup("null");
+  g_free(jft);
   g_free(rcall);
   g_free(jrcall);
   g_free(jrcallq);
@@ -3864,6 +3875,11 @@ static gboolean tick(gpointer data) {
     }
   }
   if (h->ticks % 60 == 0) { sett_refresh(h); }  /* SETT's level: learned's tag moves */
+  if (h->wsjtx) {                               /* FT8/FT4's way: the Aggregator's address */
+    char *ip = h->cfg.rbn_ft_host ? NULL : skim_rbn_feed_login_ip(h->rbn);
+    skim_hd_wsjtx_set_target(h->wsjtx, h->cfg.rbn_ft_host ? h->cfg.rbn_ft_host : ip, (guint16)h->cfg.rbn_ft_port);
+    g_free(ip);
+  }
   if (h->archive && h->ticks % 60 == 0) {      /* [archive]: a gzip member a minute */
     GError *err = NULL;
     if (!skim_hd_archive_flush(h->archive, &err)) {
@@ -6901,6 +6917,31 @@ static void ft8_spot(const char *call, const char *mode, double freq_hz, int snr
   spot_alone = 0;
 }
 
+/* FT8/FT4 to the RBN (a decoder thread of ft8.c, a dial's clean messages of
+ * a cycle, unfolded): [feed] rbn, [filter], then WSJT-X's Status and Decodes
+ * to the Aggregator's FT# tab — it spots CQ and "call call R-report" itself,
+ * once a call and band in 10 min (RBN.md "FT8 and FT4"). A message's sender
+ * is a whole call there (skim_ft8_sender), never a hashed one. */
+static int ft8_dial_cmp(const void *a, const void *b) {
+  const SkimFt8Dial *x = a, *y = b;
+  return x->dial_hz < y->dial_hz ? -1 : x->dial_hz > y->dial_hz ? 1 : (int)x->mode - (int)y->mode;
+}
+
+static void ft8_rbn(const char *band, SkimFt8Mode mode, double dial_hz, const SkimFt8Decode *d, guint n,
+                    gpointer user) {
+  Hd *h = user;
+  if (!h->wsjtx || !(h->cfg.route[SKIM_HD_TO_RBN] & skim_hd_mode_bit(skim_ft8_mode_name(mode)))) { return; }
+  SkimHdWsjtxDecode *o = g_new(SkimHdWsjtxDecode, n);
+  guint k = 0;
+  for (guint i = 0; i < n; i++) {
+    if (!skim_hd_config_call_pass(&h->cfg, d[i].call)) { continue; }   /* [filter] */
+    o[k++] = (SkimHdWsjtxDecode){ .t_ms = d[i].t_ms, .snr = d[i].snr, .dt = d[i].dt, .df = d[i].df,
+                                  .msg = d[i].msg };
+  }
+  if (k) { skim_hd_wsjtx_batch(h->wsjtx, band, mode == SKIM_FT8_MODE_FT4, dial_hz, o, k); }
+  g_free(o);
+}
+
 /* Every spot the feed sends (the spotting thread): into the log (a
  * worker's goes up the link to its hub from there). */
 static void feed_tap(const char *call, const char *mode, double freq_hz, double snr_db,
@@ -7967,10 +8008,20 @@ int main(int argc, char **argv) {
           g_warning("rbn: the RBN Aggregator asks for a 6-character [station] locator (now %s) — the RBN's "
                     "node list shows it", c->locator[0] ? c->locator : "none");
         }
-        char *rm = skim_hd_route_modes(c->route[SKIM_HD_TO_RBN]);
-        skim_rbn_feed_set_modes(h->rbn, rm);            /* [feed] rbn: CW, RTTY or none */
+        /* [feed] rbn: CW and RTTY are the port's lines; FT8 and FT4 go to the
+         * Aggregator's FT# tab as WSJT-X's UDP (ft8_rbn), never a line here */
+        const guint rr = c->route[SKIM_HD_TO_RBN];
+        char *rl = skim_hd_route_modes(rr & (SKIM_HD_R_CW | SKIM_HD_R_RTTY));
+        skim_rbn_feed_set_modes(h->rbn, rl);
+        char *rm = skim_hd_route_modes(rr);
         g_message("rbn: modes %s", *rm ? rm : "none");
         g_free(rm);
+        g_free(rl);
+        if ((rr & (SKIM_HD_R_FT8 | SKIM_HD_R_FT4)) && c->rbn_ft_port > 0) {
+          h->wsjtx = skim_hd_wsjtx_new(c->feed_call, c->locator);
+          g_message("rbn: FT8/FT4 to the Aggregator's FT# tab, UDP %s:%d (WSJT-X's messages)",
+                    c->rbn_ft_host ? c->rbn_ft_host : "<the Aggregator's address>", c->rbn_ft_port);
+        }
         if (h->feed) { skim_rbn_feed_set_relay(h->feed, h->rbn); }
         g_message("rbn: the RBN Aggregator's port %d as %s, spots held %u s", c->rbn_port,
                   c->feed_call, c->rbn_delay_s);
@@ -8451,10 +8502,26 @@ int main(int argc, char **argv) {
       .ft8 = c->ft8_ft8, .ft4 = c->ft8_ft4, .depth = c->ft8_depth,
       .lo_hz = c->ft8_lo_hz, .hi_hz = c->ft8_hi_hz, .threads = c->ft8_threads,
       .band_modes = ft8_modes,
-      .dir = fdir, .spot = ft8_spot, .band_div = div, .cycle = ft8_cycle, .user = h,
+      .dir = fdir, .spot = ft8_spot, .msgs = h->wsjtx ? ft8_rbn : NULL, .band_div = div, .cycle = ft8_cycle,
+      .user = h,
       .band_remote = remote, .tap = c->source == SKIM_HD_SOURCE_HUB ? ft8_tap : NULL,
     };
     h->ft8 = skim_hd_ft8_new(&fc, h->nb, names, centres, rates);
+    if (h->wsjtx) {                             /* the RBN's FT# sources: a dial a port, by frequency */
+      guint nd = 0;
+      SkimFt8Dial *ds = skim_hd_ft8_dials(h->ft8, &nd);
+      qsort(ds, nd, sizeof *ds, ft8_dial_cmp);
+      for (guint i = 0; i < nd; i++) {
+        skim_hd_wsjtx_add_dial(h->wsjtx, ds[i].band, ds[i].mode == SKIM_FT8_MODE_FT4, ds[i].dial_hz);
+      }
+      if (nd) {
+        g_message("rbn: FT8/FT4 dials to the Aggregator's FT# sources: UDP %d (%s %s %.1f) … %d (%s %s %.1f)",
+                  c->rbn_ft_port, ds[0].band, skim_ft8_mode_name(ds[0].mode), ds[0].dial_hz / 1e3,
+                  c->rbn_ft_port + (int)nd - 1, ds[nd - 1].band, skim_ft8_mode_name(ds[nd - 1].mode),
+                  ds[nd - 1].dial_hz / 1e3);
+      }
+      g_free(ds);
+    }
     g_free(fdir);
     guint ndiv = 0;
     for (guint i = 0; i < h->nb; i++) {
@@ -8954,6 +9021,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->temp_paths, g_ptr_array_unref);
   g_clear_pointer(&h->peers, skim_hd_peers_free);  /* they spot into the feed */
   g_clear_pointer(&h->feed, skim_rbn_feed_free);   /* it relays to rbn: first */
+  g_clear_pointer(&h->wsjtx, skim_hd_wsjtx_free);
   g_clear_pointer(&h->rbn, skim_rbn_feed_free);
   g_clear_pointer(&h->sett, g_free);
   g_clear_pointer(&h->sett_level, g_free);
