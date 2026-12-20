@@ -17,6 +17,24 @@
  *   S samples bursts headers payloads decode_ms
  *       counters, every minute of audio
  *
+ * --deep (open-hf-2800 v0.6.0's Deep-SNR beacons, OHFD30/60/120 in 2500–2700
+ * Hz; src/ohf/ohf_deep.c, on a thread of its own so a scan never holds up the
+ * bursts) adds the lines below. With --digi-agc the audio is digi_rx's stream
+ * (ohf.c's: its slow AGC, headless/digi_rx.h) and OHFD gets it with that AGC
+ * undone — a frame of 27–110 s must keep one level, as upstream reads it from
+ * the sound card; the bursts get it as it came.
+ *
+ *   D t hz tier snr drift stage call grid pwr seq schema raw brief json
+ *       a frame heard, each transmission once: t its start (s from the first
+ *       sample), hz tone 0's audio Hz, tier OHFD30|60|120, snr in 2500 Hz,
+ *       drift Hz/min, stage bp|osd0..osd3, call the whole (suffix, -SSID),
+ *       grid and pwr (dBm) or -, raw the 15 bytes in hex, brief "BEACON
+ *       POTA" and json the payload (ohfd_payload_json) — neither holds a TAB
+ *   E scans scan_ms frames dropped_s
+ *       its counters, every minute of audio (dropped_s: audio the scans
+ *       fell behind on and let go — the window started again; never when
+ *       stdin is a file: a replay waits for its scans)
+ *
  * --streams 3 (merged decoding on a phased band — [phase] merged_ohf; Dan,
  * 2026-12-11): stdin carries the dial's audio three times, the band's
  * combination (stream 0) and antenna A's (1) and B's (2) own, as chunks
@@ -30,7 +48,10 @@
  * the streams that detected it, read its header, decoded its payload
  * (bit 0 the combination, 1 A, 2 B); its SNR the best of them. Its payload
  * goes to the one layer 2 once, from any stream that decoded it — so a
- * link's file is put together from the chunks each antenna heard.
+ * link's file is put together from the chunks each antenna heard. With
+ * --deep the three streams' windows are scanned together, on the
+ * combination's turn, and a frame they heard is one D line with a field
+ * more: the streams that decoded it.
  *
  * t is in seconds from the first sample. The receiver is src/ohf (the C
  * port of open-hf-2800's PHY), the layer 2 src/headless/ohf_l2.c. Exits on
@@ -39,14 +60,20 @@
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include <glib.h>
+#include <sys/stat.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "ohf_deep.h"
 #include "ohf_rx.h"
+#include "headless/digi_rx.h"
 #include "headless/ohf_l2.h"
+
+/* the bursts' lines (the main thread) and OHFD's (its own) never interleave */
+static GMutex out_mu;
 
 typedef struct {
   double t, hz, snr;
@@ -188,7 +215,271 @@ static void group_flush(GPtrArray *gs, OhfMon *mon, Ctx *ctx, double lead, gbool
 
 static gboolean read_all(void *p, size_t n) { return fread(p, 1, n, stdin) == n; }
 
-static int run_merged(const OhfRxConfig *cfg, double rate, guint ns) {
+/* ---- OHFD: the Deep-SNR beacons, on a thread of its own -------------------------- */
+
+#define DEEP_BEHIND_S 60.0             /* more audio than this waiting: let go     */
+#define DEEP_RECENT   64
+
+typedef struct {
+  guint    k, n;                       /* the stream; samples (a jump: skipped)    */
+  gboolean jump, stop;
+  float    x[];
+} DChunk;
+
+typedef struct { char call[24]; guint8 seq; int tier; double hz, t; } Recent;
+
+typedef struct {
+  GAsyncQueue *q;
+  GThread  *th;
+  OhfdScan *sc[MAXS];
+  guint     ns;
+  double    rate;
+  gint      queued;                    /* samples waiting (atomic)                 */
+  gint      dropped;                   /* samples a stream let go (atomic), per ns */
+  guint64   next_e;                    /* samples of stream 0 at the next E line   */
+  guint64   fed0;
+  Recent    recent[DEEP_RECENT];
+  guint     nrecent, rpos;
+  double    last_total;                /* ms of all scans by the last merged one   */
+  gboolean  agc_undo;                  /* --digi-agc: digi_rx's AGC taken out      */
+  gboolean  replay;                    /* stdin a file: the scans wait, never let go */
+  double    agc_m[MAXS];               /* … its mean square, each stream (0 = not yet) */
+} Deep;
+
+static void deep_line(const OhfdHeard *h, guint mask, gboolean merged) {
+  const OhfdFrame *f = &h->r.frame;
+  char call[24], raw_hex[2 * OHFD_INFO_BYTES + 1], brief[48], json[384], pwr[8];
+  guint8 raw[OHFD_INFO_BYTES];
+  ohfd_full_call(f, call, sizeof call);
+  if (ohfd_pack(f, raw)) {
+    for (int i = 0; i < OHFD_INFO_BYTES; i++) { g_snprintf(raw_hex + 2 * i, 3, "%02X", raw[i]); }
+  } else {
+    g_strlcpy(raw_hex, "-", sizeof raw_hex);
+  }
+  ohfd_payload_brief(f, brief, sizeof brief);
+  ohfd_payload_json(f, json, sizeof json);
+  if (f->has_power) { g_snprintf(pwr, sizeof pwr, "%d", f->power_dbm); }
+  else { g_strlcpy(pwr, "-", sizeof pwr); }
+  printf("D\t%.3f\t%.2f\t%s\t%.1f\t%.2f\t%s\t%s\t%s\t%s\t%u\t%u\t%s\t%s\t%s", h->r.start_sec, h->carrier_hz,
+         ohfd_tier_name(h->r.tier), h->r.snr_db, h->r.drift_hz_per_min, ohfd_stage_name(h->r.stage), call,
+         f->grid[0] ? f->grid : "-", pwr, f->seq, f->schema, raw_hex, brief, json);
+  if (merged) { printf("\t%u", mask); }
+  putchar('\n');
+}
+
+static void deep_stats(Deep *d) {
+  guint64 scans = 0, frames = 0;
+  double ms = 0;
+  for (guint k = 0; k < d->ns; k++) {
+    guint64 a, c;
+    double b;
+    ohfd_scan_stats(d->sc[k], &a, &b, &c);
+    scans += a;
+    ms += b;
+    frames += c;
+  }
+  g_mutex_lock(&out_mu);
+  printf("E\t%" G_GUINT64_FORMAT "\t%.0f\t%" G_GUINT64_FORMAT "\t%.0f\n", scans, ms, frames,
+         (double)(guint)g_atomic_int_get(&d->dropped) / d->rate / d->ns);
+  fflush(stdout);
+  g_mutex_unlock(&out_mu);
+}
+
+/* merged: a frame another stream gave in an earlier scan */
+static gboolean deep_recent(Deep *d, const OhfdHeard *h, const char *call) {
+  for (guint i = 0; i < d->nrecent; i++) {
+    const Recent *e = &d->recent[i];
+    if (!strcmp(e->call, call) && e->seq == h->r.frame.seq && e->tier == (int)h->r.tier &&
+        fabs(e->hz - h->carrier_hz) <= 3.0 && fabs(e->t - h->r.start_sec) <= 3.0) {
+      return TRUE;
+    }
+  }
+  Recent *e = &d->recent[d->rpos];
+  d->rpos = (d->rpos + 1) % DEEP_RECENT;
+  if (d->nrecent < DEEP_RECENT) { d->nrecent++; }
+  g_strlcpy(e->call, call, sizeof e->call);
+  e->seq = h->r.frame.seq;
+  e->tier = (int)h->r.tier;
+  e->hz = h->carrier_hz;
+  e->t = h->r.start_sec;
+  return FALSE;
+}
+
+/* merged: the three windows scanned together, a frame once with the streams that had it */
+static void deep_merged(Deep *d, gboolean flush) {
+  OhfdHeard *h[MAXS] = { 0 };
+  size_t n[MAXS] = { 0 };
+  for (guint k = 0; k < d->ns; k++) {
+    n[k] = flush ? ohfd_scan_flush(d->sc[k], &h[k]) : ohfd_scan_run(d->sc[k], &h[k]);
+  }
+  double total = 0;
+  for (guint k = 0; k < d->ns; k++) { double b; ohfd_scan_stats(d->sc[k], NULL, &b, NULL); total += b; }
+  ohfd_scan_set_load(d->sc[0], total - d->last_total);   /* the cadence by all three scans' time */
+  d->last_total = total;
+  g_mutex_lock(&out_mu);
+  for (guint k = 0; k < d->ns; k++) {
+    for (size_t i = 0; i < n[k]; i++) {
+      OhfdHeard *x = &h[k][i];
+      if (x->r.tier > OHFD_T120) { continue; }        /* taken into a group already */
+      guint mask = 1u << k;
+      OhfdHeard best = *x;
+      char call[24], c2[24];
+      ohfd_full_call(&x->r.frame, call, sizeof call);
+      for (guint j = k + 1; j < d->ns; j++) {
+        for (size_t q = 0; q < n[j]; q++) {
+          OhfdHeard *y = &h[j][q];
+          if (y->r.tier > OHFD_T120 || y->r.tier != x->r.tier || y->r.frame.seq != x->r.frame.seq) { continue; }
+          ohfd_full_call(&y->r.frame, c2, sizeof c2);
+          if (strcmp(call, c2) || fabs(y->carrier_hz - x->carrier_hz) > 3.0 || fabs(y->r.start_sec - x->r.start_sec) > 3.0) {
+            continue;
+          }
+          mask |= 1u << j;
+          if (y->r.snr_db > best.r.snr_db) { best = *y; }
+          y->r.tier = (OhfdTier)99;
+        }
+      }
+      if (!deep_recent(d, &best, call)) { deep_line(&best, mask, TRUE); }
+    }
+    free(h[k]);
+  }
+  fflush(stdout);
+  g_mutex_unlock(&out_mu);
+}
+
+static gpointer deep_main(gpointer p) {
+  Deep *d = p;
+  for (;;) {
+    DChunk *c = g_async_queue_pop(d->q);
+    if (c->stop) { g_free(c); break; }
+    if (c->jump) {
+      ohfd_scan_reset(d->sc[c->k], c->n / d->rate);
+      if (c->k == 0) { d->fed0 += c->n; }
+      g_free(c);
+      continue;
+    }
+    g_atomic_int_add(&d->queued, -(gint)c->n);
+    if (d->ns == 1) {
+      OhfdHeard *h = NULL;
+      const size_t m = ohfd_scan_push(d->sc[0], c->x, c->n, &h);
+      if (m) {
+        g_mutex_lock(&out_mu);
+        for (size_t i = 0; i < m; i++) { deep_line(&h[i], 0, FALSE); }
+        fflush(stdout);
+        g_mutex_unlock(&out_mu);
+      }
+      free(h);
+    } else {
+      ohfd_scan_feed(d->sc[c->k], c->x, c->n);
+      if (c->k == 0 && ohfd_scan_due(d->sc[0])) { deep_merged(d, FALSE); }
+    }
+    if (c->k == 0) {
+      d->fed0 += c->n;
+      if (d->fed0 >= d->next_e) {
+        while (d->fed0 >= d->next_e) { d->next_e += (guint64)(60 * d->rate); }   /* once, after a jump too */
+        deep_stats(d);
+      }
+    }
+    g_free(c);
+  }
+  if (d->ns == 1) {                              /* the end: a last scan */
+    OhfdHeard *h = NULL;
+    const size_t m = ohfd_scan_flush(d->sc[0], &h);
+    g_mutex_lock(&out_mu);
+    for (size_t i = 0; i < m; i++) { deep_line(&h[i], 0, FALSE); }
+    fflush(stdout);
+    g_mutex_unlock(&out_mu);
+    free(h);
+  } else {
+    deep_merged(d, TRUE);
+  }
+  deep_stats(d);
+  return NULL;
+}
+
+static Deep *deep_new(double rate, guint ns, gboolean agc) {
+  Deep *d = g_new0(Deep, 1);
+  d->rate = rate;
+  d->ns = ns;
+  d->agc_undo = agc;
+  struct stat st;
+  d->replay = fstat(0, &st) == 0 && S_ISREG(st.st_mode);
+  d->next_e = (guint64)(60 * rate);
+  for (guint k = 0; k < ns; k++) {
+    if (!(d->sc[k] = ohfd_scan_new(rate, OHFD_CENTER_HZ))) {
+      fprintf(stderr, "ionospotter-ohfd: --deep needs a rate of a whole multiple of 800 Hz (not %g)\n", rate);
+      for (guint j = 0; j < k; j++) { ohfd_scan_free(d->sc[j]); }
+      g_free(d);
+      return NULL;
+    }
+    const char *fx = g_getenv("SKIM_OHFD_SCAN_S");   /* the gates: a fixed cadence */
+    if (fx && g_ascii_strtod(fx, NULL) > 0) { ohfd_scan_set_fixed(d->sc[k], g_ascii_strtod(fx, NULL)); }
+  }
+  d->q = g_async_queue_new();
+  d->th = g_thread_new("ohfd-deep", deep_main, d);
+  return d;
+}
+
+/* digi_rx's stream AGC undone (digi_rx.h), every sample in order, kept or not:
+ * the level as it came up to one constant — a gap's zeros or a clipped sample
+ * only move that constant */
+static void agc_undo(Deep *d, guint k, const float *x, float *out, guint n) {
+  const double P = SKIM_DIGI_STREAM_RMS, al = 1.0 / (SKIM_DIGI_STREAM_TAU_S * d->rate);
+  double m = d->agc_m[k];
+  for (guint i = 0; i < n; i++) {
+    const double y = (double)x[i] * 32768.0;
+    if (!(m > 1e-30)) { m = (P / 32768.0) * (P / 32768.0); }   /* the start: y / 32768 as it is */
+    const double u = y * y * (1.0 - al) * m / (P * P - al * y * y);
+    m = (1.0 - al) * m + al * u;
+    if (out) { out[i] = (float)copysign(sqrt(u), y); }
+  }
+  d->agc_m[k] = m;
+}
+
+/* n samples of stream k; the scans behind by more than DEEP_BEHIND_S: let go */
+static void deep_push(Deep *d, guint k, const float *x, guint n) {
+  if (!d) { return; }
+  DChunk *c;
+  const gint behind = (gint)(DEEP_BEHIND_S * d->rate * d->ns);
+  while (d->replay && g_atomic_int_get(&d->queued) > behind) { g_usleep(5000); }   /* a file: no hurry */
+  if (g_atomic_int_get(&d->queued) > behind) {
+    c = g_malloc0(sizeof *c);
+    c->jump = TRUE;
+    g_atomic_int_add(&d->dropped, (gint)n);       /* wraps after 2^32 samples: 33 h of three streams let go */
+    if (d->agc_undo) { agc_undo(d, k, x, NULL, n); }
+  } else {
+    c = g_malloc(sizeof *c + n * sizeof(float));
+    c->jump = c->stop = FALSE;
+    if (d->agc_undo) { agc_undo(d, k, x, c->x, n); }
+    else { memcpy(c->x, x, n * sizeof(float)); }
+    g_atomic_int_add(&d->queued, (gint)n);
+  }
+  c->k = k;
+  c->n = n;
+  g_async_queue_push(d->q, c);
+}
+
+static void deep_jump(Deep *d, guint k, guint n) {
+  if (!d) { return; }
+  d->agc_m[k] = 0;                               /* a fresh receiver: its AGC from its start */
+  DChunk *c = g_malloc0(sizeof *c);
+  c->k = k;
+  c->n = n;
+  c->jump = TRUE;
+  g_async_queue_push(d->q, c);
+}
+
+static void deep_free(Deep *d) {
+  if (!d) { return; }
+  DChunk *c = g_malloc0(sizeof *c);
+  c->stop = TRUE;
+  g_async_queue_push(d->q, c);
+  g_thread_join(d->th);
+  g_async_queue_unref(d->q);
+  for (guint k = 0; k < d->ns; k++) { ohfd_scan_free(d->sc[k]); }
+  g_free(d);
+}
+
+static int run_merged(const OhfRxConfig *cfg, double rate, guint ns, gboolean deep_on, gboolean agc) {
   OhfRx *rx[MAXS] = { 0 };
   for (guint k = 0; k < ns; k++) {
     if (!(rx[k] = ohf_rx_new(cfg))) {
@@ -199,6 +490,8 @@ static int run_merged(const OhfRxConfig *cfg, double rate, guint ns) {
   Ctx ctx = { 0 };
   OhfMon *mon = ohf_mon_new(on_event, &ctx);
   GPtrArray *gs = g_ptr_array_new();
+  Deep *deep = deep_on ? deep_new(rate, ns, agc) : NULL;
+  if (deep_on && !deep) { return 1; }
   guint64 total[MAXS] = { 0 }, next_s = (guint64)(60 * rate), next_tick = (guint64)(10 * rate);
   gint16 *pcm = NULL;
   float *x = NULL;
@@ -216,6 +509,7 @@ static int run_merged(const OhfRxConfig *cfg, double rate, guint ns) {
       ohf_rx_free(rx[k]);
       if (!(rx[k] = ohf_rx_new(cfg))) { fprintf(stderr, "ionospotter-ohfd: the receiver did not start\n"); break; }
       total[k] += n;
+      deep_jump(deep, k, n);
       continue;
     }
     if (n > (guint)(10 * rate)) { fprintf(stderr, "ionospotter-ohfd: a chunk of %u samples\n", n); break; }
@@ -226,9 +520,11 @@ static int run_merged(const OhfRxConfig *cfg, double rate, guint ns) {
     }
     if (n && !read_all(pcm, n * sizeof *pcm)) { break; }
     for (guint i = 0; i < n; i++) { x[i] = (float)(GINT16_FROM_LE(pcm[i]) / 32768.0); }
+    deep_push(deep, k, x, n);
     OhfBurst *b = NULL;
     const size_t nb = ohf_rx_push(rx[k], x, n, &b);
     total[k] += n;
+    g_mutex_lock(&out_mu);
     group_take(gs, k, total[k] / rate, b, nb);
     guint64 lead = 0;
     for (guint j = 0; j < ns; j++) { lead = MAX(lead, total[j]); }
@@ -248,13 +544,17 @@ static int run_merged(const OhfRxConfig *cfg, double rate, guint ns) {
       }
       fflush(stdout);
     }
+    g_mutex_unlock(&out_mu);
   }
+  g_mutex_lock(&out_mu);
   for (guint k = 0; k < ns; k++) {               /* the end: as one stream's */
     OhfBurst *b = NULL;
     const size_t nb = ohf_rx_gap(rx[k], (size_t)(6 * rate), &b);
     group_take(gs, k, total[k] / rate + 6, b, nb);
   }
   group_flush(gs, mon, &ctx, 0, TRUE);
+  g_mutex_unlock(&out_mu);
+  deep_free(deep);                               /* its last scan before the files' end */
   guint64 lead = 0;
   for (guint j = 0; j < ns; j++) { lead = MAX(lead, total[j]); }
   ohf_mon_tick(mon, lead / rate + 1e9, 0);
@@ -269,16 +569,19 @@ static int run_merged(const OhfRxConfig *cfg, double rate, guint ns) {
 
 int main(int argc, char **argv) {
   double rate = 12000;
-  gboolean narrow_only = FALSE, no_narrow = FALSE;
+  gboolean narrow_only = FALSE, no_narrow = FALSE, deep_on = FALSE, digi_agc = FALSE;
   guint streams = 1;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--rate") && i + 1 < argc) { rate = g_ascii_strtod(argv[++i], NULL); }
     else if (!strcmp(argv[i], "--narrow-only")) { narrow_only = TRUE; }
     else if (!strcmp(argv[i], "--no-narrow")) { no_narrow = TRUE; }
+    else if (!strcmp(argv[i], "--deep")) { deep_on = TRUE; }
+    else if (!strcmp(argv[i], "--digi-agc")) { digi_agc = TRUE; }
     else if (!strcmp(argv[i], "--streams") && i + 1 < argc) { streams = (guint)atoi(argv[++i]); }
     else if (!strcmp(argv[i], "--version")) { printf("ionospotter-ohfd open-hf-2800 %s\n", OHF_UPSTREAM_COMMIT); return 0; }
     else {
-      fprintf(stderr, "usage: %s [--rate HZ] [--narrow-only | --no-narrow] [--streams 1..3] < s16le audio\n", argv[0]);
+      fprintf(stderr, "usage: %s [--rate HZ] [--narrow-only | --no-narrow] [--deep [--digi-agc]] [--streams 1..3] "
+              "< s16le audio\n", argv[0]);
       return 2;
     }
   }
@@ -295,7 +598,7 @@ int main(int argc, char **argv) {
   cfg.fs_audio = rate;
   cfg.wide = !narrow_only;
   cfg.narrow_slots = !no_narrow;
-  if (streams > 1) { return run_merged(&cfg, rate, streams); }
+  if (streams > 1) { return run_merged(&cfg, rate, streams, deep_on, digi_agc); }
   OhfRx *rx = ohf_rx_new(&cfg);
   if (!rx) {
     fprintf(stderr, "ionospotter-ohfd: the receiver did not start\n");
@@ -303,6 +606,8 @@ int main(int argc, char **argv) {
   }
   Ctx ctx = { 0 };
   OhfMon *mon = ohf_mon_new(on_event, &ctx);
+  Deep *deep = deep_on ? deep_new(rate, 1, digi_agc) : NULL;
+  if (deep_on && !deep) { return 1; }
   const size_t blk = (size_t)(rate / 5);          /* 200 ms */
   gint16 *pcm = g_new(gint16, blk);
   float *x = g_new(float, blk);
@@ -311,10 +616,12 @@ int main(int argc, char **argv) {
     size_t got = fread(pcm, sizeof *pcm, blk, stdin);
     if (!got) { break; }
     for (size_t i = 0; i < got; i++) { x[i] = (float)(GINT16_FROM_LE(pcm[i]) / 32768.0); }
+    deep_push(deep, 0, x, (guint)got);
     OhfBurst *b = NULL;
     const size_t n = ohf_rx_push(rx, x, got, &b);
-    take(mon, &ctx, b, n);
     total += got;
+    g_mutex_lock(&out_mu);
+    take(mon, &ctx, b, n);
     if (total >= next_tick) {
       next_tick += (guint64)(10 * rate);
       ohf_mon_tick(mon, total / rate, 900);
@@ -328,11 +635,15 @@ int main(int argc, char **argv) {
              st.samples, st.bursts, st.headers, st.payloads, st.decode_ms);
       fflush(stdout);
     }
+    g_mutex_unlock(&out_mu);
   }
   /* the end: a burst still in the detector gets a few seconds of silence */
   OhfBurst *b = NULL;
   const size_t n = ohf_rx_gap(rx, (size_t)(6 * rate), &b);
+  g_mutex_lock(&out_mu);
   take(mon, &ctx, b, n);
+  g_mutex_unlock(&out_mu);
+  deep_free(deep);                                /* its last scan */
   ohf_mon_tick(mon, total / rate + 1e9, 0);       /* files given up on: out */
   fflush(stdout);
   ohf_mon_free(mon);

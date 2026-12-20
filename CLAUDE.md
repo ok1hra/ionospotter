@@ -1244,9 +1244,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 109 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 111 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
   **A gate leaves nothing in /tmp** (2026-12-16, Dan: "oprav úklid
   dočasných adresářů v gatech" — hra3's /tmp is a 15-GB tmpfs, the gates
@@ -2066,7 +2066,8 @@ here; what was done and why is in git.
   verzi do core, wifilt portovanou do js do prohlížeče … v DX clusteru jen
   velikost … zprávy ukládat na disk (ne do tmp)"; then "po prvním přihlášení
   defaultně aktivovaný/viditelný mód"): NT7S's open-hf-2800 (MIT, pin
-  c1f4a3d v0.5.4-beta.1 = WIFILT 8a3dc1b's; 915d574 / 1b34d67 until
+  d9922de v0.6.0-beta.3 since 2026-12-20 — the bursts as c1f4a3d
+  v0.5.4-beta.1 = WIFILT 8a3dc1b's; 915d574 / 1b34d67 until
   2026-12-18, 5ae4fb7 / dee586d until 2026-12-15) receive path ported to C in `src/ohf/`
   (ohf_core/ohf_demod/ohf_rx, ohf_tx only for the gates; `-O3
   -ffp-contract=off`; gate `ohf`: upstream's vectors, its RX fixtures
@@ -2101,7 +2102,7 @@ here; what was done and why is in git.
   12 kHz stream, lines B/F/T/X/S (ohfd_main.c's head), as JTTY
   (`src/headless/ohf.c`). Dials `[ohf] dials` (blank = every calling
   frequency of upstream's band plan profiles — us-fcc, uk-rsgb, iaru-r1/r2/
-  r3, unrestricted —, 29 dials 1.838–50.330 MHz, 9 narrow, `n` where every profile
+  r3, unrestricted —, 31 dials 1.838–50.330 MHz, 9 narrow, `n` where every profile
   naming it says narrow; `tools/ohf-dials.py UPSTREAM` prints the table for
   ohf_dials.c and app.js's `OHF_DIALS`, which must stay equal;
   `SKIM_OHF_MAX_SLOTS` 48; until 2026-12-15 the four trial dials 7.088,
@@ -2146,7 +2147,8 @@ here; what was done and why is in git.
   Rust modem, MIT) is never linked or shipped — `ionospotter-ohf-ref`
   (`src/ohf/ohf_ref.c`, dlopen, its ABI 1 declared there) +
   `tools/fetch-libohf.sh` (the SDK pinned by sha256 into
-  /var/tmp/skimmer-iq/libohf/0.5.4-beta.1/), gate `ohf-ref` (skips
+  /var/tmp/skimmer-iq/libohf/0.6.0-beta.3/; the asset's name changed with
+  0.6), gate `ohf-ref` (skips
   without it): every gear and beacon libohf → ours (48 → 12 kHz,
   streaming) and ours → libohf, byte for byte (60/60 each way), the same
   noisy bursts to both (73 = 73 decoded, the SNRs within 0.1–0.7 dB; the
@@ -2155,7 +2157,48 @@ here; what was done and why is in git.
   `--streams 3`, framed chunks, a burst grouped across the streams and fed
   to one L2 reader (a file from both antennas' chunks), B line + det/hdr/pay
   masks → `alone`, `ohf.rx[].div` (PHASING.md "OHF merged"; gate
-  `ohf-product`'s second half). Stats v14 mode 6 (above). Not done:
+  `ohf-product`'s second half). **OHFD** (2026-12-20, Dan: "vysla nova
+  verze OHF … implementuj je"; v0.6.0's Deep-SNR beacons, `src/ohf/ohf_deep.c`
+  from `ohf-phy/src/deep_snr.rs` + `ohf-modemd/src/ohfd.rs`'s scan; the
+  bursts and L2 unchanged in 0.6 — libohf 0.6 decodes as ours): 120 bits
+  (Base-38 call + SSID, grid, power, seq 3 b, schema 0–7 + 38 b) + CRC-24Q,
+  QC-LDPC(432,144) BP + OSD ≤ 3, 8-FSK 172 symbols, OHFD30/60/120 (27.5 /
+  55 / 110 s), 2500–2700 Hz over the dial, no clock; gate `ohfd`
+  (upstream's 8 vectors, its tests: async 48 k round trip, drifting CW
+  excision, hum sideband, two at once, AWGN, noise, the scanner). In
+  `ionospotter-ohfd --deep --digi-agc` on its own thread (a GAsyncQueue, 60 s
+  behind = dropped, `E` dropped_s; a file on stdin waits): the last 130 s
+  every 15 s of audio or 2.5 × the last scan (≤ 60 s; `SKIM_OHFD_SCAN_S`
+  fixed), a frame once (call, seq, tier, ±3 Hz, start ±3 s) → `D` lines
+  (`t hz tier snr drift stage call grid pwr seq schema raw brief json
+  [det]`), `E` a minute; merged: the three streams' scanners on stream 0's
+  turn, the det mask → `alone`. `--digi-agc` undoes digi_rx's stream AGC
+  exactly (`SKIM_DIGI_STREAM_RMS`/`_TAU_S` in digi_rx.h; u = y²(1−α)m /
+  (P² − αy²)): its 0.87 dB/s recovery after a loud burst ramped a frame —
+  OSD only, found in the last scan. FFTW's planner: one lock for src/ohf
+  (`ohf_fftw.h`, ohf_demod.c's — ASan caught the deep thread's plan
+  racing the bursts' double free), plan lookups lock-free. Dials: deep =
+  narrow, a `d` suffix, or the table's `deep` (every narrow dial + US 60 m
+  5.3465 / 5.3715, upstream's "quiet shared Narrow/OHFD"; `tools/ohf-dials.py`
+  4th C / 6th JS field), `[ohf] deep` (on; Settings → Decoders → OHF, the
+  table's D column). A frame: a spot (cq, msg "OHFD60 TEXT", fold 10 min),
+  `/api/ohf` kind `deep` (tier, call, grid, pwr, seq, schema, what, stage,
+  drift; brief/raw/payload for the manager), status `ohf.deep`
+  {dials, frames, scans, scan_ms, dropped_s}, PSK Reporter mode
+  OHFD30/60/120 with its SNR as read (2500 Hz; OHF500's −7.8 dB is for
+  narrow bursts), rf = dial + tone 0. Cost (one dial, 280 s at 12 kHz):
+  2.3 % of a core on noise, ~5–8 % with frames and a drifting birdie (its
+  excision 29 %, the symbol correlations 36 % of a scan — upstream's).
+  `ionospotter-ohfd-test --gen FILE [RATE [CENTER]]` = the reference air
+  (four frames, a birdie). The browser: WIFILT's `ohf-deep.js` (5303489; its port of
+  ohf_deep.c, `OhfDeep.Scanner`; a pruned 8-bin DFT for the symbols' FFT,
+  1.45 × the C's CPU, ~12–14 % of a core) behind `ohf-modem.js`'s `deep` /
+  `bursts: false` / `deepFixedSec` → `"ohfd"` events; the palette's HERE runs
+  it in a second worker on a D dial (`deepDial`), lines `oh-deep`; gates
+  `ohfd-js` (vectors + the reference air at 12 / 8 kHz vs the helper, SNR
+  ≤ 0.05 dB) and `ohf-browser`'s OHFD part (µ-law and Fast RX, the
+  helper's four frames). A helper's stdin a pipe lets go of audio it falls
+  60 s behind on — a gate gives it the file. Stats v14 mode 6 (above). Not done:
   per-mode schedule, HARQ rv2 in the streaming receiver ungated; an
   existing config gets OHF only once ticked.
 - **Updates** (`[update]`, default `mode=auto`, `hour_utc=3`;

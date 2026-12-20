@@ -9,9 +9,9 @@
 # release); a new version = a new VER and SHA here, and the bench's ABI check
 # (ohf_ref.c LIBOHF_ABI) and default path.
 set -euo pipefail
-VER=0.5.4-beta.1
-SHA=9de52108c4bf1237112e3623b9e9dfe0dd7b906e342cf021e8630d1552388894
-ASSET=open-hf-2800-$VER-sdk-linux-x86_64.tar.gz
+VER=0.6.0-beta.3
+SHA=bad58c6e0c9e07ede037e28053012c480bcbbf8f3df0599d8cafe3d59ac3e58a
+ASSET=open-hf-2800-$VER-linux-x86_64-sdk.tar.gz    # "-sdk-linux-x86_64" until 0.5.4
 URL=https://github.com/NT7S/open-hf-2800/releases/download/v$VER/$ASSET
 DIR=${1:-/var/tmp/skimmer-iq/libohf/$VER}
 [ "$(uname -m)" = x86_64 ] || { echo "the pinned SDK is linux-x86_64 only" >&2; exit 1; }
@@ -21,7 +21,7 @@ curl -fsSL --max-time 300 -o "$T/$ASSET" "$URL"
 echo "$SHA  $T/$ASSET" | sha256sum -c --quiet
 mkdir "$T/x"
 tar -xzf "$T/$ASSET" -C "$T/x"
-SRC="$T/x/open-hf-2800-$VER-sdk-linux-x86_64"
+SRC="$T/x/${ASSET%.tar.gz}"
 [ -f "$SRC/lib/libohf.so" ] && [ -f "$SRC/include/ohf.h" ] || { echo "no lib/libohf.so in $ASSET" >&2; exit 1; }
 mkdir -p "$DIR"
 cp -a "$SRC/." "$DIR/"

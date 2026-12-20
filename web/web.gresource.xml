@@ -55,6 +55,7 @@
     <file>ohf/ohf-core.js</file>
     <file>ohf/ohf-phy.js</file>
     <file>ohf/ohf-demod.js</file>
+    <file>ohf/ohf-deep.js</file>
     <file>ohf/ohf-modem.js</file>
     <file>ohf/ohf-rx.js</file>
     <file>ohf/ohf-l2.js</file>

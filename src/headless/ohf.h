@@ -28,7 +28,7 @@
 
 G_BEGIN_DECLS
 
-#define SKIM_OHF_MAX_SLOTS  48          /* the default list is 29 dials          */
+#define SKIM_OHF_MAX_SLOTS  48          /* the default list is 31 dials          */
 #define SKIM_OHF_KEEP_S     7200        /* events kept for the page (2 h)        */
 #define SKIM_OHF_KEEP_N     4000
 #define SKIM_OHF_FOLD_S     600         /* a call+band spotted once in 10 min    */
@@ -39,15 +39,20 @@ typedef struct {
   const char *band;
   double      dial_hz;
   gboolean    narrow;                   /* the four 500 Hz slots only            */
+  gboolean    deep;                     /* a Deep-SNR (OHFD) calling frequency:
+                                         * the band plans' "500 Hz + OHFD" and
+                                         * "shared Narrow/OHFD" — any narrow dial,
+                                         * one written with d                     */
 } SkimOhfDial;
 
 /* open-hf-2800's calling frequencies, 160 to 6 m, the union of its band
- * plan profiles (v0.5.4-beta.1, revised 2026-12-15: us-fcc, uk-rsgb, iaru-r1/r2/r3,
+ * plan profiles (v0.6.0-beta.3, revised 2026-12-19: us-fcc, uk-rsgb, iaru-r1/r2/r3,
  * unrestricted), NULL-terminated; tools/ohf-dials.py makes it. */
 extern const SkimOhfDial SKIM_OHF_DIALS[];
-/* "7.088 10.133n 14.115 28110" (MHz, or kHz over 1000; a trailing n = the
- * 500 Hz slots only) → up to max dials, the band named from the frequency ("" when
- * outside every band). NULL or blank = SKIM_OHF_DIALS, "none" = none (0).
+/* "7.088 10.145n 14.115d 28110" (MHz, or kHz over 1000; a trailing n = the
+ * 500 Hz slots only, d = the Deep-SNR beacons too — they are also on every
+ * narrow dial and where SKIM_OHF_DIALS has them) → up to max dials,
+ * the band named from the frequency ("" when outside every band). NULL or blank = SKIM_OHF_DIALS, "none" = none (0).
  * Returns the count;
  * *bad = the first word not read (NULL = none; free it). */
 guint skim_ohf_parse_dials(const char *text, SkimOhfDial *out, char (*bands)[8], guint max, char **bad);
@@ -66,11 +71,12 @@ typedef void (*SkimHdOhfSpotCb)(const char *call, double freq_hz, int snr_db, gb
 /* A station to report to PSK Reporter (a reader thread), as open-hf-2800's
  * own reporter picks them (v0.5.3, ohf-modemd pskreporter.rs): a beacon or a
  * burst whose payload decoded — never a header alone (its CRC can pass on
- * noise) — and none of the DX cluster's folding; its call (SSID gone), the
- * RF (dial + carrier + the burst's CFO), the SNR as the receiver measured it
- * (a narrow burst's in its 500 Hz), narrow or wide, a beacon's locator ("" =
- * none). */
-typedef void (*SkimHdOhfReportCb)(const char *call, double freq_hz, double snr_db, gboolean narrow,
+ * noise) — and every OHFD frame (v0.6.0: CRC-24 under an LDPC code), none of
+ * the DX cluster's folding; its call (SSID gone), the RF (dial + carrier +
+ * the burst's CFO; OHFD: dial + tone 0), the SNR as the receiver measured it
+ * (a narrow burst's in its 500 Hz, OHFD's in 2500 Hz), the mode — OHF2800,
+ * OHF500, OHFD30, OHFD60, OHFD120 —, the locator ("" = none). */
+typedef void (*SkimHdOhfReportCb)(const char *call, double freq_hz, double snr_db, const char *mode,
                                   const char *grid, const char *band, gint64 t, gpointer user);
 
 /* A sender heard (a reader thread): a burst whose header was read, its call
@@ -83,13 +89,15 @@ typedef struct {
   double      dial_hz;
   guint       run;
   gint64      origin_ms;
-  const char *line;                    /* ohfd_main.c's: B / F / T / X / S …    */
+  const char *line;                    /* ohfd_main.c's: B / F / T / X / D / E / S … */
 } SkimHdOhfTap;
 
 typedef struct {
   const gboolean *band_on;             /* the matrix: per receiver (NULL = none) */
   const char     *dials;               /* [ohf] dials (NULL/blank = the default) */
   gboolean        narrow;              /* listen to the 500 Hz slots too ([ohf] narrow) */
+  gboolean        deep;                /* the Deep-SNR beacons (OHFD30/60/120) on the
+                                        * dials that carry them ([ohf] deep)     */
   const char     *decoder;             /* NULL = skim_ohf_find_decoder()        */
   const char     *save_dir;            /* where messages are kept (NULL = not)   */
   guint           keep_days;           /* 0 = 90                                 */
@@ -135,16 +143,19 @@ gboolean   skim_hd_ohf_band_merged(SkimHdOhf *o, guint b);
  * (status.json rx[].div cycles). */
 void       skim_hd_ohf_remote_took(SkimHdOhf *o, guint b, guint n, double rate);
 /* {"on":true,"decoder":bool,"save":bool,"dials":[{band,mode:"OHF",dial_hz,rx,
- *  lo_hz,hi_hz,narrow}],"rx":[{band,div:{mode:"merged",cycles (minutes all
+ *  lo_hz,hi_hz,narrow,deep}],"rx":[{band,div:{mode:"merged",cycles (minutes all
  *  three streams were fed),all,sum,a,b,only_sum,only_a,only_b (bursts whose
  *  header was read),since}}…] (merged receivers),"bursts":N,"headers":N,"payloads":N,"frames":N,
  *  "texts":N,"files":N,"spots":N,"restarts":N,"saved_bytes":N,
+ *  "deep":{dials,frames,scans,scan_ms (a scan's mean),dropped_s},
  *  "recent":[{call,band}…]} */
 char      *skim_hd_ohf_status_json(SkimHdOhf *o);
 /* What was heard on one dial (0 = all) after since_ms, for the palette:
- * {"now":ms,"items":[{id,t,dial,band,hz,snr,kind (burst|frame|text|file),
- *  call,gear,ft,src,dst,st,bytes,…}]} — with_content: a text's "text" and a
- *  file's name and id (the manager); without, sizes only. */
+ * {"now":ms,"items":[{id,t,dial,band,hz,snr,kind (burst|frame|text|file|deep),
+ *  call,gear,ft,src,dst,st,bytes,…}]} — a deep one: tier, call, grid, pwr, seq,
+ *  schema, what (BEACON, BALLOON, …), stage, drift — with_content: a text's
+ *  "text", a file's name and id, a deep frame's "brief" and "payload" (the
+ *  manager); without, sizes only. */
 char      *skim_hd_ohf_items_json(SkimHdOhf *o, double dial_hz, gint64 since_ms, gboolean with_content);
 /* The manager's: the days kept ({"days":[{day,bytes,lines}]}), or one day's
  * lines ({"day":…,"items":[…]} with the texts). NULL day = the list. */

@@ -11,6 +11,7 @@
  * Ported from open-hf-2800 (C) Jason Milldrum NT7S, MIT (src/ohf/LICENSE).
  */
 #include "ohf_demod.h"
+#include "ohf_fftw.h"
 #include "ohf_rx.h"
 
 #include <fftw3.h>
@@ -45,6 +46,9 @@ static pthread_mutex_t dmu = PTHREAD_MUTEX_INITIALIZER;
  * the fast plan (32768: 100 vs 226 µs), a decode's window of its own length
  * never pays for measuring (the old plan is kept: another thread may run it). */
 static pthread_mutex_t fxmu = PTHREAD_MUTEX_INITIALIZER;
+/* ohf_fftw.h: the planner's lock for all of src/ohf — this one (OHFD's planner on its own thread takes it too) */
+void ohf_fftw_lock(void) { pthread_mutex_lock(&fxmu); }
+void ohf_fftw_unlock(void) { pthread_mutex_unlock(&fxmu); }
 typedef struct FxPlan { struct FxPlan *next; int n, sign, uses; fftw_plan p; } FxPlan;
 static FxPlan *fx_plans;
 #define FX_MEASURE_AT 64

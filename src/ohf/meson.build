@@ -4,7 +4,7 @@
 # -ffp-contract=off: no fused multiply-adds, so the sums stay the JS's (and
 # upstream NumPy's) in order — the gate compares against their vectors.
 ohf_lib = static_library('ohf',
-  ['ohf_core.c', 'ohf_demod.c', 'ohf_rx.c', 'ohf_tx.c'],
+  ['ohf_core.c', 'ohf_demod.c', 'ohf_rx.c', 'ohf_tx.c', 'ohf_deep.c'],
   c_args : ['-O3', '-ffp-contract=off'],   # -O3: 8.6 → 6.9 % of a core on noise
   dependencies : [cc.find_library('m', required : false), threads_dep, fftw3_dep, fftw3f_dep])
 ohf_dep = declare_dependency(link_with : ohf_lib, include_directories : include_directories('.'),
@@ -35,3 +35,12 @@ ionospotter_ohf_ref = executable('ionospotter-ohf-ref', 'ohf_ref.c',
   c_args : ['-O2', '-ffp-contract=off'],
   dependencies : [ohf_dep, cc.find_library('dl', required : false)])
 test('ohf-ref', ionospotter_ohf_ref, args : ['--reps', '3'], timeout : 300)
+
+# The OHFD gate (ohf_deep.c, open-hf-2800 v0.6.0's Deep-SNR beacons):
+# upstream's C99 reference encoder's vectors, its decode tests, every tier
+# through AWGN, noise alone, SIC, the scanner on a 12 kHz stream.
+# `ionospotter-ohfd-test --sweep` = decode rate against SNR (a bench).
+ionospotter_ohfd_test = executable('ionospotter-ohfd-test', 'ohfd_test.c',
+  c_args : ['-O2', '-ffp-contract=off'],
+  dependencies : [ohf_dep])
+test('ohfd', ionospotter_ohfd_test, timeout : 600)

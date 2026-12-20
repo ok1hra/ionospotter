@@ -303,7 +303,8 @@ const Wf = (() => {
         if (dial + lo < b.centre_hz - edge || dial + hi > b.centre_hz + edge) continue;
         if (decoded.some((d) => d.dial_hz === dial && d.mode === mode)) continue;
         out.push({ rx, band: b.name, mode, dial_hz: dial, lo_hz: dial + lo, hi_hz: dial + hi, off: true,
-                   narrow: kind === 'ohf' && OHF_DIALS.some(([, hz, n]) => hz === dial && n) });
+                   narrow: kind === 'ohf' && OHF_DIALS.some(([, hz, n]) => hz === dial && n),
+                   deep: kind === 'ohf' && OHF_DIALS.some(([, hz, , , , dp]) => hz === dial && dp) });
       }
     });
     return out;

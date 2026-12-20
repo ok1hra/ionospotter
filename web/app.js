@@ -3802,38 +3802,40 @@ const JTTY_DIALS = [['160m', 1839000], ['80m', 3572000], ['40m', 7078000], ['30m
   ['17m', 18104000], ['15m', 21090000], ['12m', 24920000], ['10m', 28090000], ['6m', 50160000]];
 // OHF: the calling frequencies of open-hf-2800's band plan profiles, every region's —
 // [band, dial Hz, narrow (the 500 Hz slots only), the band plans that name it, each one's
-// own words]; src/headless/ohf_dials.c holds the same (gate ohf-product), both made by
-// tools/ohf-dials.py
+// own words, OHFD (the Deep-SNR beacons called there)]; src/headless/ohf_dials.c holds the
+// same (gate ohf-product), both made by tools/ohf-dials.py
 const OHF_DIALS = [
-  ['160m', 1838000, true, 'R1 UK', 'IARU Region 1 (Europe / Africa): 160m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 160m N, narrow — 500 Hz'],
-  ['160m', 1845000, false, 'all', 'IARU Region 1 (Europe / Africa): 160m Wide, wide — R1 2.7k (above 1.840–1.843 FT8)\nIARU Region 2 (Americas, Non-US): 160m, wide — R2 160m calling (above 1.840–1.843 FT8)\nIARU Region 3 (Asia-Pacific): 160m, wide — R3 160m calling (above 1.840–1.843 FT8)\nUnited Kingdom (Ofcom / RSGB): 160m Wide, wide — RSGB 2.7k (above 1.840–1.843 FT8)\nUnrestricted (Operator Responsibility): 160m, wide — Above 1.840–1.843 FT8\nUnited States (FCC Part 97): 160m, wide — US 160m digital calling (above 1.840–1.843 FT8)'],
-  ['80m', 3581000, false, 'all', 'IARU Region 1 (Europe / Africa): 80m N, narrow — 500 Hz / global\nIARU Region 2 (Americas, Non-US): 80m, wide — R2 80m calling\nIARU Region 3 (Asia-Pacific): 80m N, narrow — 500 Hz / global\nUnited Kingdom (Ofcom / RSGB): 80m N, narrow — 500 Hz / US interop\nUnrestricted (Operator Responsibility): 80m (3.581), wide — R2 / Narrow global\nUnited States (FCC Part 97): 80m, wide — US 80m NVIS calling (above JS8, below ACDS)'],
-  ['80m', 3635000, false, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 80m Wide, wide — R1 2.7k (above 3.600–3.620 ACDS & 3.630 DV)\nIARU Region 3 (Asia-Pacific): 80m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 80m Wide, wide — RSGB 2.7k (above 3.600–3.620 ACDS & 3.630 DV)\nUnrestricted (Operator Responsibility): 80m (3.635), wide — R1/R3 wide'],
-  ['60m', 5330500, false, 'US', 'United States (FCC Part 97): 60m Ch1, wide — US 2.8k'],
-  ['60m', 5346500, false, 'US', 'United States (FCC Part 97): 60m Ch2, wide — US 2.8k'],
-  ['60m', 5354000, true, 'R1 UK', 'IARU Region 1 (Europe / Africa): 60m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 60m N, narrow — 500 Hz WRC-15 (<=5358)'],
-  ['60m', 5357000, false, 'R1 R2 R3 US any', 'IARU Region 1 (Europe / Africa): 60m Wide, wide — WRC-15 USB\nIARU Region 2 (Americas, Non-US): 60m, wide — WRC-15 USB\nIARU Region 3 (Asia-Pacific): 60m, wide — WRC-15 USB\nUnrestricted (Operator Responsibility): 60m, wide — WRC-15 / US Ch3\nUnited States (FCC Part 97): 60m Ch3, wide — US 2.8k'],
-  ['60m', 5367000, false, 'UK', 'United Kingdom (Ofcom / RSGB): 60m Wide, wide — UK 5362–5374.5 (above WRC-15)'],
-  ['60m', 5371500, false, 'US', 'United States (FCC Part 97): 60m Ch4, wide — US 2.8k'],
-  ['60m', 5403500, false, 'UK US', 'United Kingdom (Ofcom / RSGB): 60m US/UK, wide — UK/US Ch5\nUnited States (FCC Part 97): 60m Ch5, wide — US 2.8k'],
-  ['40m', 7044000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 40m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 40m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 40m N, narrow — 500 Hz'],
-  ['40m', 7055000, false, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 40m Wide, wide — R1 2.7k digi\nIARU Region 3 (Asia-Pacific): 40m Wide, wide — R3 2.7k\nUnited Kingdom (Ofcom / RSGB): 40m Wide, wide — RSGB 2.7k digi\nUnrestricted (Operator Responsibility): 40m (7.055), wide — R1/R3 wide'],
-  ['40m', 7088000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 40m, wide — R2 40m calling\nUnrestricted (Operator Responsibility): 40m (7.088), wide — R2 wide\nUnited States (FCC Part 97): 40m, wide — Primary US regional / NVIS calling'],
-  ['30m', 10133000, true, 'all', 'IARU Region 1 (Europe / Africa): 30m N, narrow — 500 Hz\nIARU Region 2 (Americas, Non-US): 30m N, narrow — 500 Hz\nIARU Region 3 (Asia-Pacific): 30m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 30m N, narrow — 500 Hz\nUnrestricted (Operator Responsibility): 30m N, narrow — 500 Hz\nUnited States (FCC Part 97): 30m N, narrow — 500 Hz'],
-  ['20m', 14085000, true, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 20m N, narrow — 500 Hz (below 14.089 ACDS)\nIARU Region 3 (Asia-Pacific): 20m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 20m N, narrow — 500 Hz (below 14.089 ACDS)\nUnrestricted (Operator Responsibility): 20m N, narrow — 500 Hz'],
-  ['20m', 14145000, false, 'all', 'IARU Region 1 (Europe / Africa): 20m Wide, wide — Global 20m wide calling\nIARU Region 2 (Americas, Non-US): 20m, wide — Global 20m wide calling\nIARU Region 3 (Asia-Pacific): 20m Wide, wide — Global 20m wide calling\nUnited Kingdom (Ofcom / RSGB): 20m Wide, wide — Global 20m wide calling\nUnrestricted (Operator Responsibility): 20m, wide — Global 20m wide calling\nUnited States (FCC Part 97): 20m, wide — Global 20m wide calling (QSY off-channel for long sessions)'],
-  ['17m', 18095000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 17m, wide — R2 17m calling (below 18.100 FT8 & 18.105–18.109 ACDS)\nUnrestricted (Operator Responsibility): 17m, wide — Below 18.100 FT8 & 18.105 ACDS\nUnited States (FCC Part 97): 17m, wide — US 17m calling (below 18.100 FT8 & 18.105–18.110 § 97.221 ACDS)'],
-  ['17m', 18097000, true, 'R1 UK', 'IARU Region 1 (Europe / Africa): 17m N, narrow — 500 Hz (attended)\nUnited Kingdom (Ofcom / RSGB): 17m N, narrow — 500 Hz (attended)'],
-  ['17m', 18102000, true, 'R3', 'IARU Region 3 (Asia-Pacific): 17m N, narrow — 500 Hz'],
-  ['17m', 18122000, false, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 17m Wide, wide — R1 2.7k (above 18.111–18.120 ACDS)\nIARU Region 3 (Asia-Pacific): 17m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 17m Wide, wide — RSGB 2.7k (above 18.111–18.120 ACDS)'],
-  ['15m', 21085000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 15m N, narrow — 500 Hz (below 21.090 ACDS)\nIARU Region 3 (Asia-Pacific): 15m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 15m N, narrow — 500 Hz (below 21.090 ACDS)'],
-  ['15m', 21165000, false, 'all', 'IARU Region 1 (Europe / Africa): 15m Wide, wide — Global 15m wide calling\nIARU Region 2 (Americas, Non-US): 15m, wide — Global 15m wide calling\nIARU Region 3 (Asia-Pacific): 15m Wide, wide — Global 15m wide calling\nUnited Kingdom (Ofcom / RSGB): 15m Wide, wide — Global 15m wide calling\nUnrestricted (Operator Responsibility): 15m, wide — Global 15m wide calling\nUnited States (FCC Part 97): 15m, wide — Global 15m wide calling'],
-  ['12m', 24908000, false, 'US any', 'Unrestricted (Operator Responsibility): 12m, wide — Below 24.915 FT8 & 24.925 ACDS\nUnited States (FCC Part 97): 12m, wide — US 12m calling (below 24.915 FT8 & 24.925–24.930 § 97.221 ACDS)'],
-  ['12m', 24923000, true, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 12m N, narrow — 500 Hz (below 24.925 ACDS)\nIARU Region 3 (Asia-Pacific): 12m N, narrow — 500 Hz\nUnited Kingdom (Ofcom / RSGB): 12m N, narrow — 500 Hz (below 24.925 ACDS)'],
-  ['12m', 24942000, false, 'R1 R2 R3 UK', 'IARU Region 1 (Europe / Africa): 12m Wide, wide — R1 2.7k (above 24.931–24.940 ACDS)\nIARU Region 2 (Americas, Non-US): 12m, wide — R2 12m wide calling (all-modes above 24.931–24.940 ACDS, matches R1/RSGB/R3)\nIARU Region 3 (Asia-Pacific): 12m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 12m Wide, wide — RSGB 2.7k (above 24.931–24.940 ACDS)'],
-  ['10m', 28110000, false, 'all', 'IARU Region 1 (Europe / Africa): 10m N, narrow — 500 Hz\nIARU Region 2 (Americas, Non-US): 10m, wide — R2 10m calling\nIARU Region 3 (Asia-Pacific): 10m N, narrow — 500 Hz / global\nUnited Kingdom (Ofcom / RSGB): 10m N, narrow — 500 Hz / US interop\nUnrestricted (Operator Responsibility): 10m, wide\nUnited States (FCC Part 97): 10m, wide — Tech/Gen/Extra 10m calling'],
-  ['10m', 28322000, false, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 10m Wide, wide — R1 2.7k (above 28.300–28.320 ACDS)\nIARU Region 3 (Asia-Pacific): 10m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 10m Wide, wide — RSGB 2.7k (above 28.300–28.320 ACDS)'],
-  ['6m', 50330000, false, 'all', 'IARU Region 1 (Europe / Africa): 6m, wide — 6m digital calling (clear of FT8/FT4)\nIARU Region 2 (Americas, Non-US): 6m, wide — 6m digital calling (clear of FT8/FT4)\nIARU Region 3 (Asia-Pacific): 6m, wide — 6m digital calling (clear of FT8/FT4)\nUnited Kingdom (Ofcom / RSGB): 6m, wide — 6m MGM digital (clear of FT8/FT4)\nUnrestricted (Operator Responsibility): 6m, wide — 6m digital calling\nUnited States (FCC Part 97): 6m, wide — US 6m digital calling (clear of FT8/FT4)'],
+  ['160m', 1845000, false, 'all', 'IARU Region 1 (Europe / Africa): 160m Wide, wide — R1 2.7k (above 1.840–1.843 FT8)\nIARU Region 2 (Americas, Non-US): 160m, wide — R2 160m calling (above 1.840–1.843 FT8)\nIARU Region 3 (Asia-Pacific): 160m, wide — R3 160m calling (above 1.840–1.843 FT8)\nUnited Kingdom (Ofcom / RSGB): 160m Wide, wide — RSGB 2.7k (above 1.840–1.843 FT8)\nUnrestricted (Operator Responsibility): 160m, wide — Above 1.840–1.843 FT8\nUnited States (FCC Part 97): 160m, wide — US 160m digital calling (above 1.840–1.843 FT8)', false],
+  ['160m', 1850000, true, 'all', 'IARU Region 1 (Europe / Africa): 160m N, narrow — 500 Hz + OHFD (clear of 1.845 wide & 1.840 FT8)\nIARU Region 2 (Americas, Non-US): 160m N, narrow — 500 Hz + OHFD (clear of 1.845 wide & 1.840 FT8)\nIARU Region 3 (Asia-Pacific): 160m N, narrow — 500 Hz + OHFD (clear of 1.845 wide & 1.840 FT8)\nUnited Kingdom (Ofcom / RSGB): 160m N, narrow — 500 Hz + OHFD (clear of 1.845 wide & 1.840 FT8)\nUnrestricted (Operator Responsibility): 160m N, narrow — 500 Hz + OHFD (clear of 1.845 wide & 1.840 FT8)\nUnited States (FCC Part 97): 160m N, narrow — 500 Hz + OHFD (clear of 1.845 wide & 1.840 FT8)', true],
+  ['80m', 3581000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 80m, wide — R2 80m calling\nUnrestricted (Operator Responsibility): 80m (3.581), wide — R2 / Narrow global\nUnited States (FCC Part 97): 80m, wide — US 80m NVIS calling (above JS8, below ACDS)', false],
+  ['80m', 3585000, true, 'all', 'IARU Region 1 (Europe / Africa): 80m N, narrow — 500 Hz + OHFD (clear of 3.581 wide & 3.590 R1 ACDS)\nIARU Region 2 (Americas, Non-US): 80m N, narrow — 500 Hz + OHFD (clear of 3.581 wide & 3.590 R1 ACDS)\nIARU Region 3 (Asia-Pacific): 80m N, narrow — 500 Hz + OHFD (clear of 3.581 wide & 3.590 R1 ACDS)\nUnited Kingdom (Ofcom / RSGB): 80m N, narrow — 500 Hz + OHFD (clear of 3.581 wide & 3.590 R1 ACDS)\nUnrestricted (Operator Responsibility): 80m N, narrow — 500 Hz + OHFD (clear of 3.581 wide & 3.590 R1 ACDS)\nUnited States (FCC Part 97): 80m N, narrow — 500 Hz + OHFD (clear of 3.581 wide & 3.590 R1 ACDS)', true],
+  ['80m', 3635000, false, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 80m Wide, wide — R1 2.7k (above 3.600–3.620 ACDS & 3.630 DV)\nIARU Region 3 (Asia-Pacific): 80m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 80m Wide, wide — RSGB 2.7k (above 3.600–3.620 ACDS & 3.630 DV)\nUnrestricted (Operator Responsibility): 80m (3.635), wide — R1/R3 wide', false],
+  ['60m', 5330500, false, 'US', 'United States (FCC Part 97): 60m Ch1, wide — US 2.8k', false],
+  ['60m', 5346500, false, 'US', 'United States (FCC Part 97): 60m Ch2, wide — US 2.8k (quiet shared Narrow/OHFD)', true],
+  ['60m', 5354000, true, 'R1 R2 R3 UK any', 'IARU Region 1 (Europe / Africa): 60m N, narrow — 500 Hz + OHFD (below 5.357 wide/FT8)\nIARU Region 2 (Americas, Non-US): 60m N, narrow — 500 Hz + OHFD (below 5.357 wide/FT8)\nIARU Region 3 (Asia-Pacific): 60m N, narrow — 500 Hz + OHFD (below 5.357 wide/FT8)\nUnited Kingdom (Ofcom / RSGB): 60m N, narrow — 500 Hz + OHFD (below 5.357 wide/FT8)\nUnrestricted (Operator Responsibility): 60m N, narrow — 500 Hz + OHFD (below 5.357 wide/FT8)', true],
+  ['60m', 5357000, false, 'R1 R2 R3 US any', 'IARU Region 1 (Europe / Africa): 60m Wide, wide — WRC-15 USB\nIARU Region 2 (Americas, Non-US): 60m, wide — WRC-15 USB\nIARU Region 3 (Asia-Pacific): 60m, wide — WRC-15 USB\nUnrestricted (Operator Responsibility): 60m, wide — WRC-15 / US Ch3\nUnited States (FCC Part 97): 60m Ch3, wide — US 2.8k', false],
+  ['60m', 5367000, false, 'UK', 'United Kingdom (Ofcom / RSGB): 60m Wide, wide — UK 5362–5374.5 (above WRC-15)', false],
+  ['60m', 5371500, false, 'US', 'United States (FCC Part 97): 60m Ch4, wide — US 2.8k (quiet shared Narrow/OHFD)', true],
+  ['60m', 5403500, false, 'UK US', 'United Kingdom (Ofcom / RSGB): 60m US/UK, wide — UK/US Ch5\nUnited States (FCC Part 97): 60m Ch5, wide — US 2.8k', false],
+  ['40m', 7044000, true, 'all', 'IARU Region 1 (Europe / Africa): 40m N, narrow — 500 Hz + OHFD (clear of 7.058/7.088 wide & 7.0475 FT4)\nIARU Region 2 (Americas, Non-US): 40m N, narrow — 500 Hz + OHFD (clear of 7.058/7.088 wide & 7.0475 FT4)\nIARU Region 3 (Asia-Pacific): 40m N, narrow — 500 Hz + OHFD (clear of 7.058/7.088 wide & 7.0475 FT4)\nUnited Kingdom (Ofcom / RSGB): 40m N, narrow — 500 Hz + OHFD (clear of 7.058/7.088 wide & 7.0475 FT4)\nUnrestricted (Operator Responsibility): 40m N, narrow — 500 Hz + OHFD (clear of 7.058/7.088 wide & 7.0475 FT4)\nUnited States (FCC Part 97): 40m N, narrow — 500 Hz + OHFD (clear of 7.058/7.088 wide & 7.0475 FT4)', true],
+  ['40m', 7058000, false, 'R1 R3 UK any', 'IARU Region 1 (Europe / Africa): 40m Wide, wide — R1 2.7k digi\nIARU Region 3 (Asia-Pacific): 40m Wide, wide — R3 2.7k\nUnited Kingdom (Ofcom / RSGB): 40m Wide, wide — RSGB 2.7k digi\nUnrestricted (Operator Responsibility): 40m (7.058), wide — R1/R3 wide', false],
+  ['40m', 7088000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 40m, wide — R2 40m calling\nUnrestricted (Operator Responsibility): 40m (7.088), wide — R2 wide\nUnited States (FCC Part 97): 40m, wide — Primary US regional / NVIS calling', false],
+  ['30m', 10145000, true, 'all', 'IARU Region 1 (Europe / Africa): 30m N, narrow — 500 Hz + OHFD (clear of FT8/FT4/JS8/WSPR/PSK31)\nIARU Region 2 (Americas, Non-US): 30m N, narrow — 500 Hz + OHFD (clear of FT8/FT4/JS8/WSPR/PSK31)\nIARU Region 3 (Asia-Pacific): 30m N, narrow — 500 Hz + OHFD (clear of FT8/FT4/JS8/WSPR/PSK31)\nUnited Kingdom (Ofcom / RSGB): 30m N, narrow — 500 Hz + OHFD (clear of FT8/FT4/JS8/WSPR/PSK31)\nUnrestricted (Operator Responsibility): 30m N, narrow — 500 Hz + OHFD (clear of FT8/FT4/JS8/WSPR/PSK31)\nUnited States (FCC Part 97): 30m N, narrow — 500 Hz + OHFD (clear of FT8/FT4/JS8/WSPR/PSK31)', true],
+  ['20m', 14085000, true, 'all', 'IARU Region 1 (Europe / Africa): 20m N, narrow — 500 Hz + OHFD (below 14.089 ACDS, clear of 14.145 wide)\nIARU Region 2 (Americas, Non-US): 20m N, narrow — 500 Hz + OHFD (below 14.089 ACDS, clear of 14.145 wide)\nIARU Region 3 (Asia-Pacific): 20m N, narrow — 500 Hz + OHFD (below 14.089 ACDS, clear of 14.145 wide)\nUnited Kingdom (Ofcom / RSGB): 20m N, narrow — 500 Hz + OHFD (below 14.089 ACDS, clear of 14.145 wide)\nUnrestricted (Operator Responsibility): 20m N, narrow — 500 Hz + OHFD (below 14.089 ACDS, clear of 14.145 wide)\nUnited States (FCC Part 97): 20m N, narrow — 500 Hz + OHFD (below 14.089 ACDS, clear of 14.145 wide)', true],
+  ['20m', 14145000, false, 'all', 'IARU Region 1 (Europe / Africa): 20m Wide, wide — Global 20m wide calling\nIARU Region 2 (Americas, Non-US): 20m, wide — Global 20m wide calling\nIARU Region 3 (Asia-Pacific): 20m Wide, wide — Global 20m wide calling\nUnited Kingdom (Ofcom / RSGB): 20m Wide, wide — Global 20m wide calling\nUnrestricted (Operator Responsibility): 20m, wide — Global 20m wide calling\nUnited States (FCC Part 97): 20m, wide — Global 20m wide calling (QSY off-channel for long sessions)', false],
+  ['17m', 18095000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 17m, wide — R2 17m calling (below 18.100 FT8 & 18.105–18.109 ACDS)\nUnrestricted (Operator Responsibility): 17m, wide — Below 18.100 FT8 & 18.105 ACDS\nUnited States (FCC Part 97): 17m, wide — US 17m calling (below 18.100 FT8 & 18.105–18.110 § 97.221 ACDS)', false],
+  ['17m', 18106200, true, 'all', 'IARU Region 1 (Europe / Africa): 17m N, narrow — 500 Hz + OHFD (global DX, clear of WSPR & 18.109 IBP)\nIARU Region 2 (Americas, Non-US): 17m N, narrow — 500 Hz + OHFD (global DX, clear of WSPR & 18.109 IBP)\nIARU Region 3 (Asia-Pacific): 17m N, narrow — 500 Hz + OHFD (global DX, clear of WSPR & 18.109 IBP)\nUnited Kingdom (Ofcom / RSGB): 17m N, narrow — 500 Hz + OHFD (global DX, clear of WSPR & 18.109 IBP)\nUnrestricted (Operator Responsibility): 17m N, narrow — 500 Hz + OHFD (global DX, clear of WSPR & 18.109 IBP)\nUnited States (FCC Part 97): 17m N, narrow — 500 Hz + OHFD (global DX, clear of WSPR & 18.109 IBP)', true],
+  ['17m', 18122000, false, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 17m Wide, wide — R1 2.7k (above 18.111–18.120 ACDS)\nIARU Region 3 (Asia-Pacific): 17m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 17m Wide, wide — RSGB 2.7k (above 18.111–18.120 ACDS)', false],
+  ['15m', 21085000, true, 'all', 'IARU Region 1 (Europe / Africa): 15m N, narrow — 500 Hz + OHFD (below 21.090 ACDS, clear of 21.165 wide)\nIARU Region 2 (Americas, Non-US): 15m N, narrow — 500 Hz + OHFD (below 21.090 ACDS, clear of 21.165 wide)\nIARU Region 3 (Asia-Pacific): 15m N, narrow — 500 Hz + OHFD (below 21.090 ACDS, clear of 21.165 wide)\nUnited Kingdom (Ofcom / RSGB): 15m N, narrow — 500 Hz + OHFD (below 21.090 ACDS, clear of 21.165 wide)\nUnrestricted (Operator Responsibility): 15m N, narrow — 500 Hz + OHFD (below 21.090 ACDS, clear of 21.165 wide)\nUnited States (FCC Part 97): 15m N, narrow — 500 Hz + OHFD (below 21.090 ACDS, clear of 21.165 wide)', true],
+  ['15m', 21165000, false, 'all', 'IARU Region 1 (Europe / Africa): 15m Wide, wide — Global 15m wide calling\nIARU Region 2 (Americas, Non-US): 15m, wide — Global 15m wide calling\nIARU Region 3 (Asia-Pacific): 15m Wide, wide — Global 15m wide calling\nUnited Kingdom (Ofcom / RSGB): 15m Wide, wide — Global 15m wide calling\nUnrestricted (Operator Responsibility): 15m, wide — Global 15m wide calling\nUnited States (FCC Part 97): 15m, wide — Global 15m wide calling', false],
+  ['12m', 24908000, false, 'US any', 'Unrestricted (Operator Responsibility): 12m, wide — Below 24.915 FT8 & 24.925 ACDS\nUnited States (FCC Part 97): 12m, wide — US 12m calling (below 24.915 FT8 & 24.925–24.930 § 97.221 ACDS)', false],
+  ['12m', 24926000, true, 'all', 'IARU Region 1 (Europe / Africa): 12m N, narrow — 500 Hz + OHFD (above WSPR/JS8, below 24.929 IBP)\nIARU Region 2 (Americas, Non-US): 12m N, narrow — 500 Hz + OHFD (above WSPR/JS8, below 24.929 IBP)\nIARU Region 3 (Asia-Pacific): 12m N, narrow — 500 Hz + OHFD (above WSPR/JS8, below 24.929 IBP)\nUnited Kingdom (Ofcom / RSGB): 12m N, narrow — 500 Hz + OHFD (above WSPR/JS8, below 24.929 IBP)\nUnrestricted (Operator Responsibility): 12m N, narrow — 500 Hz + OHFD (above WSPR/JS8, below 24.929 IBP)\nUnited States (FCC Part 97): 12m N, narrow — 500 Hz + OHFD (above WSPR/JS8, below 24.929 IBP)', true],
+  ['12m', 24942000, false, 'R1 R2 R3 UK', 'IARU Region 1 (Europe / Africa): 12m Wide, wide — R1 2.7k (above 24.931–24.940 ACDS)\nIARU Region 2 (Americas, Non-US): 12m, wide — R2 12m wide calling (all-modes above 24.931–24.940 ACDS, matches R1/RSGB/R3)\nIARU Region 3 (Asia-Pacific): 12m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 12m Wide, wide — RSGB 2.7k (above 24.931–24.940 ACDS)', false],
+  ['10m', 28105000, true, 'all', 'IARU Region 1 (Europe / Africa): 10m N, narrow — 500 Hz + OHFD (clear of 28.110 wide & 28.120 PSK31/ACDS)\nIARU Region 2 (Americas, Non-US): 10m N, narrow — 500 Hz + OHFD (clear of 28.110 wide & 28.120 PSK31/ACDS)\nIARU Region 3 (Asia-Pacific): 10m N, narrow — 500 Hz + OHFD (clear of 28.110 wide & 28.120 PSK31/ACDS)\nUnited Kingdom (Ofcom / RSGB): 10m N, narrow — 500 Hz + OHFD (clear of 28.110 wide & 28.120 PSK31/ACDS)\nUnrestricted (Operator Responsibility): 10m N, narrow — 500 Hz + OHFD (clear of 28.110 wide & 28.120 PSK31/ACDS)\nUnited States (FCC Part 97): 10m N, narrow — 500 Hz + OHFD (clear of 28.110 wide & 28.120 PSK31/ACDS)', true],
+  ['10m', 28110000, false, 'R2 US any', 'IARU Region 2 (Americas, Non-US): 10m, wide — R2 10m calling\nUnrestricted (Operator Responsibility): 10m, wide\nUnited States (FCC Part 97): 10m, wide — Tech/Gen/Extra 10m calling', false],
+  ['10m', 28322000, false, 'R1 R3 UK', 'IARU Region 1 (Europe / Africa): 10m Wide, wide — R1 2.7k (above 28.300–28.320 ACDS)\nIARU Region 3 (Asia-Pacific): 10m Wide, wide — R3/R1 2.7k\nUnited Kingdom (Ofcom / RSGB): 10m Wide, wide — RSGB 2.7k (above 28.300–28.320 ACDS)', false],
+  ['6m', 50330000, false, 'all', 'IARU Region 1 (Europe / Africa): 6m, wide — 6m digital calling (clear of FT8/FT4)\nIARU Region 2 (Americas, Non-US): 6m, wide — 6m digital calling (clear of FT8/FT4)\nIARU Region 3 (Asia-Pacific): 6m, wide — 6m digital calling (clear of FT8/FT4)\nUnited Kingdom (Ofcom / RSGB): 6m, wide — 6m MGM digital (clear of FT8/FT4)\nUnrestricted (Operator Responsibility): 6m, wide — 6m digital calling\nUnited States (FCC Part 97): 6m, wide — US 6m digital calling (clear of FT8/FT4)', false],
+  ['6m', 50335000, true, 'all', 'IARU Region 1 (Europe / Africa): 6m N, narrow — 500 Hz + OHFD (clear of 50.330 wide & FT8/FT4)\nIARU Region 2 (Americas, Non-US): 6m N, narrow — 500 Hz + OHFD (clear of 50.330 wide & FT8/FT4)\nIARU Region 3 (Asia-Pacific): 6m N, narrow — 500 Hz + OHFD (clear of 50.330 wide & FT8/FT4)\nUnited Kingdom (Ofcom / RSGB): 6m N, narrow — 500 Hz + OHFD (clear of 50.330 wide & FT8/FT4)\nUnrestricted (Operator Responsibility): 6m N, narrow — 500 Hz + OHFD (clear of 50.330 wide & FT8/FT4)\nUnited States (FCC Part 97): 6m N, narrow — 500 Hz + OHFD (clear of 50.330 wide & FT8/FT4)', true],
 ];
 const JS8_DIALS = [['160m', 1842000], ['80m', 3578000], ['40m', 7078000], ['30m', 10130000],
   ['20m', 14078000], ['17m', 18104000], ['15m', 21078000], ['12m', 24922000], ['10m', 28078000],
@@ -4277,11 +4279,14 @@ function sunText() {
 }
 const rowByName = (name) => [...document.querySelectorAll('#band-rows tr')].find((tr) => rowName(tr) === name);
 // OHF's dials as Settings → Decoders → OHF has them (blank: the band plans' list, "none": none);
-// the same reading as ohf_dials.c: MHz under 1000, kHz under 10^6, else Hz, an n after = narrow
+// the same reading as ohf_dials.c: MHz under 1000, kHz under 10^6, else Hz, an n after = narrow,
+// a d = the Deep-SNR beacons (OHFD) too (a band plan's dial has them where OHF_DIALS says, any narrow one)
 const ohfWord = (w) => {
-  if (!/^\d+(\.\d*)?n?$/i.test(w)) return null;       // as g_ascii_strtod takes it whole (ohf_dials.c)
-  const v = parseFloat(w), hz = !(v > 0) ? 0 : Math.round(v < 1000 ? v * 1e6 : v < 1e6 ? v * 1e3 : v);
-  return hz > 0 ? { hz, narrow: /n$/i.test(w) } : null;
+  const m = /^(\d+(?:\.\d*)?)(n|d|nd|dn)?$/i.exec(w);    // as g_ascii_strtod takes it whole (ohf_dials.c)
+  if (!m) return null;
+  const v = parseFloat(m[1]), hz = !(v > 0) ? 0 : Math.round(v < 1000 ? v * 1e6 : v < 1e6 ? v * 1e3 : v);
+  const suf = (m[2] || '').toLowerCase();
+  return hz > 0 ? { hz, narrow: suf.includes('n'), deep: suf.includes('d') } : null;
 };
 const ohfWords = (t) => (/^none$/i.test(String(t || '').trim()) ? [] : String(t || '').split(/[\s,;]+/).filter(Boolean));
 function ohfDialsEdited() {
@@ -4299,19 +4304,22 @@ function ohfDialsFill() {
   if (!t || !hid) return;
   const v = hid.value.trim(), words = ohfWords(v), on = new Set(), other = [];
   for (const w of words) {
-    const x = ohfWord(w), d = x && OHF_DIALS.find(([, hz, n]) => hz === x.hz && n === x.narrow);
+    const x = ohfWord(w), d = x && !x.deep && OHF_DIALS.find(([, hz, n]) => hz === x.hz && n === x.narrow);
     if (d) on.add(d[1]); else other.push(w);
   }
   let prev = '';
   t.innerHTML = '<thead><tr><th title="every frequency on / off"><input type="checkbox" id="ohf-all"></th>' +
-    '<th class="l">band</th><th class="k">dial, kHz</th><th class="l">band plans</th>' +
+    '<th class="l">band</th><th class="k">dial, kHz</th>' +
+    '<th title="the Deep-SNR beacons (OHFD30/60/120, 2500–2700 Hz above the dial) are called here — decoded with \'Deep-SNR beacons\' on">OHFD</th>' +
+    '<th class="l">band plans</th>' +
     '<th title="● decoded now · ○ a band ticked for OHF takes it (decoded once saved) · – no band ticked for OHF receives it">now</th>' +
     '</tr></thead><tbody>' +
-    OHF_DIALS.map(([band, hz, narrow, who, tip]) => {
+    OHF_DIALS.map(([band, hz, narrow, who, tip, deep]) => {
       const first = band !== prev;
       prev = band;
       return `<tr data-hz="${hz}"${first ? ' class="bs"' : ''} title="${esc(tip)}"><td><input type="checkbox" class="ohf-on"${!v || on.has(hz) ? ' checked' : ''}></td>` +
         `<td class="l">${first ? esc(band) : ''}</td><td class="k">${esc(fmtKhz(hz / 1000, 1))}${narrow ? '<span class="n">n</span>' : ''}</td>` +
+        `<td class="dp">${deep ? 'D' : ''}</td>` +
         `<td class="l w">${esc(who)}</td><td class="now"></td></tr>`;
     }).join('') + '</tbody>';
   $('#ohf-other').value = other.join(' ');
@@ -4346,10 +4354,11 @@ on('#ohf-other', 'input', ohfDialsCompose);
 function ohfDialsSet(v) {
   v = String(v || '').trim();
   if (!v) return new Set(OHF_DIALS.map(([, hz, n]) => `${hz}${n ? 'n' : ''}`));
-  return new Set(ohfWords(v).map(ohfWord).filter(Boolean).map((x) => `${x.hz}${x.narrow ? 'n' : ''}`));
+  return new Set(ohfWords(v).map(ohfWord).filter(Boolean).map((x) => `${x.hz}${x.narrow ? 'n' : ''}${x.deep ? 'd' : ''}`));
 }
 function ohfDialsDiff(a, b) {
-  const s0 = ohfDialsSet(a), s1 = ohfDialsSet(b), name = (k) => `${fmtKhz(parseInt(k, 10) / 1000, 1)}${/n$/.test(k) ? ' n' : ''}`;
+  const s0 = ohfDialsSet(a), s1 = ohfDialsSet(b);
+  const name = (k) => `${fmtKhz(parseInt(k, 10) / 1000, 1)}${/n/.test(k) ? ' n' : ''}${/d/.test(k) ? ' d' : ''}`;
   const on = [...s1].filter((k) => !s0.has(k)), off = [...s0].filter((k) => !s1.has(k));
   const list = (x) => (x.length > 4 ? `${x.slice(0, 4).map(name).join(', ')} and ${x.length - 4} more` : x.map(name).join(', '));
   return [on.length ? `on ${list(on)}` : '', off.length ? `off ${list(off)}` : ''].filter(Boolean).join('; ') +
@@ -4361,7 +4370,7 @@ function ohfDialsWords(v) {
   if (/^none$/i.test(v)) return 'none';
   const on = new Set(), other = [];
   for (const w of ohfWords(v)) {
-    const x = ohfWord(w), d = x && OHF_DIALS.find(([, hz, n]) => hz === x.hz && n === x.narrow);
+    const x = ohfWord(w), d = x && !x.deep && OHF_DIALS.find(([, hz, n]) => hz === x.hz && n === x.narrow);
     if (d) on.add(d[1]); else other.push(w);
   }
   const off = OHF_DIALS.filter(([, hz]) => !on.has(hz)).map(([, hz]) => fmtKhz(hz / 1000, 1));
@@ -5589,7 +5598,7 @@ function newVersionBusy() {
 // later — workers, worklets, weights — are named here (a new one goes in).
 const HARD_EXTRA = ['cw/deepcw-worker.js', 'cw/deepcw-v4-narrow.bin', 'drtty/deeprtty-worker.js',
   'drtty/deeprtty.bin', 'js8/js8-jsc.bin', 'jtty/jtty-modem.js', 'jtty/jtty-codec.js',
-  'ohf/ohf-modem.js', 'ohf/ohf-core.js', 'ohf/ohf-phy.js', 'ohf/ohf-demod.js',
+  'ohf/ohf-modem.js', 'ohf/ohf-core.js', 'ohf/ohf-phy.js', 'ohf/ohf-demod.js', 'ohf/ohf-deep.js',
   'neteq/player-worklet.js', 'rx.html', 'rx.js', 'rx-dsp.js', 'rx-worklet.js'];
 const hardReload = () => window.skHardReload(HARD_EXTRA);
 function newVersion(d) {

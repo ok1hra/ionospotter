@@ -380,13 +380,15 @@ static const char DEFAULT_CONFIG[] =
   "\n[ohf]\n# OHF (open-hf-2800, NT7S) decoded on its frequencies where a band's line\n"
   "# names ohf: bursts at the dial + 200-2800 Hz (2.8 kHz wide gears) and in\n"
   "# four 500 Hz slots. dials = USB-D dial frequencies (MHz, a trailing n = 500 Hz\n"
-  "# only; none = none); empty = every calling frequency of open-hf-2800's band\n"
-  "# plans (US, UK, IARU R1-R3), 160 to 6 m - 29 dials, each where a band's\n"
-  "# receiver takes it (Settings: a tick each).\n"
+  "# only, d = the Deep-SNR beacons too; none = none); empty = every calling\n"
+  "# frequency of open-hf-2800's band plans (US, UK, IARU R1-R3), 160 to 6 m -\n"
+  "# 31 dials, each where a band's receiver takes it (Settings: a tick each).\n"
+  "# deep = the Deep-SNR beacons (OHFD30/60/120, down to -28 dB, 2500-2700 Hz)\n"
+  "# on the dials the band plans call them on (each narrow one, US 60 m 2 and 4)\n"
   "# Each station heard is a spot (what it sent and how big, never what);\n"
   "# save=true keeps what was sent - texts and the files of links heard - in the\n"
   "# state dir (ohf/), for the manager, keep_days and max_mb at most\n"
-  "dials=\nnarrow=true\nsave=true\nkeep_days=90\nmax_mb=1000\n"
+  "dials=\nnarrow=true\ndeep=true\nsave=true\nkeep_days=90\nmax_mb=1000\n"
   "\n[update]\n# once a day a look at the releases on GitHub (ok1hra/ionospotter):\n"
   "# auto = a newer version is downloaded, checked (sha256, a trial run on\n"
   "# this config) and swapped in for the running AppImage at hour_utc, the old\n"
@@ -2112,9 +2114,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   }
 
   {
-    /* [ohf] (ohf.h): the dials, the 500 Hz slots, what is kept and how long */
+    /* [ohf] (ohf.h): the dials, the 500 Hz slots, OHFD, what is kept and how long */
     double kd = 90, mm = 1000;
     if (!opt_bool(kf, "ohf", "narrow", TRUE, &h->ohf_narrow, path, error) ||
+        !opt_bool(kf, "ohf", "deep", TRUE, &h->ohf_deep, path, error) ||
         !opt_bool(kf, "ohf", "save", TRUE, &h->ohf_save, path, error) ||
         !opt_num(kf, "ohf", "keep_days", 90, 1, 3650, TRUE, &kd, path, error) ||
         !opt_num(kf, "ohf", "max_mb", 1000, 10, 1000000, TRUE, &mm, path, error)) {
@@ -2128,7 +2131,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       char bands[SKIM_OHF_MAX_SLOTS][8], *badw = NULL;
       const guint n = skim_ohf_parse_dials(od, d, bands, SKIM_OHF_MAX_SLOTS, &badw);
       if (badw || (!n && g_ascii_strcasecmp(od, "none"))) {
-        bad(error, path, "[ohf] dials: \"%s\" (dial frequencies in MHz, e.g. 14.115, a trailing n = 500 Hz only; none = none)",
+        bad(error, path, "[ohf] dials: \"%s\" (dial frequencies in MHz, e.g. 14.115, a trailing n = 500 Hz only, d = OHFD too; "
+            "none = none)",
             badw ? badw : od);
         g_free(badw);
         g_free(od);
@@ -2841,7 +2845,7 @@ gboolean skim_hd_config_load(SkimHdConfig *cfg, const char *path, GError **error
 const char *const SKIM_HD_EDITABLE[] = {
   "radio.type", "radio.host", "radio.rate", "radio.clock_ppm", "rp.mode", "rp.stream", "rp.b_host", "rp.b_rate",
   "rp.in1_name", "rp.in2_name", "rp.board", "rp.fs_dbm", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty", "phase.merged_ohf",
-  "ohf.dials", "ohf.narrow", "ohf.save", "ohf.keep_days", "ohf.max_mb",
+  "ohf.dials", "ohf.narrow", "ohf.deep", "ohf.save", "ohf.keep_days", "ohf.max_mb",
   "bands", "schedule",
   "decode.engine", "decode.log", "decode.suppress_cw_on_rtty", "decode.rtty_adaptive",
   "decode.rtty_adaptive_spots", "decode.rtty_adaptive_minutes", "decode.v4_workers", "decode.v4_guard",

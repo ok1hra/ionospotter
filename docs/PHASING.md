@@ -860,7 +860,12 @@ only B heard — three spots, alone A / none / alone B, the file whole). A
 spot's `alone` is the header's mask for a beacon or a bare header, the
 payload's for a frame or a file; `ohf.rx[].div` counts the bursts by
 stream (`cycles` = the minutes all three were fed). Not measured on air;
-counted since the start (status.json only).
+counted since the start (status.json only). The Deep-SNR beacons (OHFD,
+open-hf-2800 0.6; 2026-12-20) ride in the same helper: a scanner a stream,
+all three scanned together on the combination's turn (so their windows end
+at the same sample), a frame once — call, seq, tier, ±3 Hz, start ±3 s —
+at its best SNR, the D line's mask the streams that decoded it, so `alone`
+as a burst's; not in `div` (a frame is not a burst).
 
 ## Numbers that are true, weights that are judged (2026-12-09)
 

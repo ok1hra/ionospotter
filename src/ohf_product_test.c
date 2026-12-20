@@ -15,6 +15,12 @@
  * two only B heard: one spot each, "alone" where the combination did not
  * have it, the file put together from both antennas, the counts right.
  *
+ * Both halves carry an OHFD30 beacon too (open-hf-2800 v0.6.0's Deep-SNR
+ * frame, src/ohf/ohf_deep.c) at 2590 Hz on a dial written "14.115d": a spot
+ * "OHFD30 BEACON", PSK Reporter as OHFD30 with its locator, /api/ohf's
+ * deep item (its payload for the manager only), the hub's the same; merged,
+ * one only A and B heard — alone A and B.
+ *
  *   ionospotter-ohf-product-test <ionospotter-ohfd> [web/app.js]
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
@@ -28,6 +34,7 @@
 
 #include "headless/ohf.h"
 #include "headless/ohf_l2.h"
+#include "ohf_deep.h"
 #include "ohf_tx.h"
 #include "test_tmp.h"
 
@@ -57,6 +64,7 @@ static void on_tap(const SkimHdOhfTap *t, gpointer user) {
   (void)user;
   g_mutex_lock(&lock);
   g_ptr_array_add(tapped, skim_hd_ohf_tap_line(t));
+  if (g_getenv("OHF_GATE_LINES")) { g_print("    line: %s\n", t->line); }   /* a failure's look */
   g_mutex_unlock(&lock);
 }
 static void on_spot_h(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
@@ -68,13 +76,14 @@ static void on_spot_h(const char *call, double freq_hz, int snr_db, gboolean cq,
   g_mutex_unlock(&lock);
 }
 
-/* PSK Reporter's stations (cfg.report): "CALL|narrow|grid|Hz\n" … */
+/* PSK Reporter's stations (cfg.report): "CALL|N or W or the OHFD mode|grid|Hz\n" … */
 static GString *reports, *reports_h;
-static void on_report(const char *call, double freq_hz, double snr_db, gboolean narrow, const char *grid,
+static void on_report(const char *call, double freq_hz, double snr_db, const char *mode, const char *grid,
                       const char *band, gint64 t, gpointer user) {
   (void)snr_db; (void)band; (void)t;
   g_mutex_lock(&lock);
-  g_string_append_printf(user ? reports_h : reports, "%s|%s|%s|%.0f\n", call, narrow ? "N" : "W", grid, freq_hz);
+  g_string_append_printf(user ? reports_h : reports, "%s|%s|%s|%.0f\n", call,
+                         !strcmp(mode, "OHF500") ? "N" : !strcmp(mode, "OHF2800") ? "W" : mode, grid, freq_hz);
   g_mutex_unlock(&lock);
 }
 /* a tapped B line (the worker's helper) with its fields changed: "OHFX …\tB\t…" */
@@ -165,6 +174,49 @@ static void burst(const OhfTxBurst *b) {
   silence(1.5);
 }
 
+/* an OHFD30 beacon (ohf_deep.c's transmitter), tone 0 at 2590 Hz, 96 kHz
+ * real audio (amplitude 0.00013: some −11 dB under the floor below in 2500 Hz,
+ * 11 dB over OHFD30's 50 % point) */
+static float *deep_audio(const char *call, int seq, size_t *n) {
+  OhfdFrame f;
+  memset(&f, 0, sizeof f);
+  g_strlcpy(f.call, call, sizeof f.call);
+  g_strlcpy(f.grid, "JN79mm", sizeof f.grid);
+  f.has_power = TRUE;
+  f.power_dbm = 37;
+  f.seq = (uint8_t)seq;
+  ohfd_payload_beacon(&f, 0, "POTA");
+  uint8_t syms[OHFD_SYMBOLS];
+  ohfd_encode_symbols(&f, OHFD_T30, syms);
+  double *re = NULL;
+  *n = ohfd_modulate(syms, OHFD_T30, 96000, 2590.0, 0.0, &re, NULL);
+  float *a = g_new(float, *n);
+  for (size_t i = 0; i < *n; i++) { a[i] = (float)(0.00013 * re[i]); }
+  free(re);
+  return a;
+}
+static void deep_frame(const char *call, int seq) {
+  size_t n = 0;
+  float *a = deep_audio(call, seq, &n);
+  g_array_append_vals(air, a, (guint)n);
+  const guint a12 = air12->len, n12 = (guint)(n / 8);
+  g_array_set_size(air12, a12 + n12);
+  memset(&g_array_index(air12, gint16, a12), 0, n12 * sizeof(gint16));
+  g_free(a);
+}
+/* a weak floor under all of it (OHFD normalises by medians: never silence) */
+static guint32 rng = 12345;
+static double gauss(void) {
+  double u, v;
+  do { rng = rng * 1664525u + 1013904223u; u = (rng >> 8) / 16777216.0; } while (u <= 0);
+  rng = rng * 1664525u + 1013904223u;
+  v = (rng >> 8) / 16777216.0;
+  return sqrt(-2 * log(u)) * cos(2 * G_PI * v);
+}
+static void floor_noise(GArray *a, double sigma) {
+  for (guint i = 0; i < a->len; i++) { g_array_index(a, float, i) += (float)(sigma * gauss()); }
+}
+
 /* merged: the three streams (0 the combination, 1 A, 2 B), each burst into
  * those of mask, silence in the others */
 static GArray *mair[3];
@@ -186,6 +238,16 @@ static void mburst(const OhfTxBurst *b, guint mask) {
   }
   free(a);
   msilence(1.5);
+}
+static void mdeep(const char *call, int seq, guint mask) {
+  size_t n = 0;
+  float *a = deep_audio(call, seq, &n);
+  for (guint k = 0; k < 3; k++) {
+    const guint at = mair[k]->len;
+    if (mask & (1u << k)) { g_array_append_vals(mair[k], a, (guint)n); }
+    else { g_array_set_size(mair[k], at + (guint)n); memset(&g_array_index(mair[k], float, at), 0, n * sizeof(float)); }
+  }
+  g_free(a);
 }
 static void rm_tree(const char *p) {
   if (g_file_test(p, G_FILE_TEST_IS_DIR)) {
@@ -219,32 +281,39 @@ int main(int argc, char **argv) {
     if (skim_ohf_parse_dials(mhz, r, rb, 1, NULL) != 1 || strcmp(rb[0], bands[i]) != 0 || r[0].dial_hz != d[i].dial_hz ||
         (i && d[i].dial_hz <= d[i - 1].dial_hz)) { bands_ok = FALSE; }
   }
-  check("dials: blank = the band plans' 29 calling frequencies, 160 to 6 m, each in its band, rising",
-        nd == 29 && d[0].dial_hz == 1838000 && strcmp(bands[0], "160m") == 0 && d[nd - 1].dial_hz == 50330000 &&
+  check("dials: blank = the band plans' 31 calling frequencies, 160 to 6 m, each in its band, rising",
+        nd == 31 && d[0].dial_hz == 1845000 && strcmp(bands[0], "160m") == 0 && d[nd - 1].dial_hz == 50335000 &&
         strcmp(bands[nd - 1], "6m") == 0 && bands_ok);
-  guint nn = 0;
+  guint nn = 0, ndeep = 0;
   for (guint i = 0; i < nd; i++) {
     nn += d[i].narrow;
-    if (d[i].dial_hz == 10133000 && !d[i].narrow) { nn = 99; }
+    ndeep += d[i].deep;
+    if (d[i].dial_hz == 10145000 && !d[i].narrow) { nn = 99; }
     if ((d[i].dial_hz == 7088000 || d[i].dial_hz == 14145000 || d[i].dial_hz == 28110000) && d[i].narrow) { nn = 99; }
+    if (d[i].narrow && !d[i].deep) { ndeep = 99; }
+    if ((d[i].dial_hz == 5346500 || d[i].dial_hz == 5371500) && !d[i].deep) { ndeep = 99; }
   }
-  check("dials: 30 m and the narrow callers 500 Hz only, 7.088 / 14.145 / 28.110 whole", nn == 9);
+  check("dials: 30 m and the narrow callers 500 Hz only, 7.088 / 14.145 / 28.110 whole", nn == 11);
+  check("dials: OHFD on every narrow one and US 60 m channels 2 and 4", ndeep == 13);
   /* the page's list (web/app.js OHF_DIALS: the waterfall's idle dials, the matrix) = this one */
   if (argc > 2) {
     gchar *js = NULL;
     GString *want = g_string_new(NULL), *got = g_string_new(NULL);
-    for (guint i = 0; i < nd; i++) { g_string_append_printf(want, "%s %.0f%s;", bands[i], d[i].dial_hz, d[i].narrow ? "n" : ""); }
+    for (guint i = 0; i < nd; i++) {
+      g_string_append_printf(want, "%s %.0f%s%s;", bands[i], d[i].dial_hz, d[i].narrow ? "n" : "", d[i].deep ? "d" : "");
+    }
     const char *at = g_file_get_contents(argv[2], &js, NULL, NULL) ? strstr(js, "const OHF_DIALS = [") : NULL;
     const char *end = at ? strstr(at, "\n];") : NULL;
-    GRegex *re = g_regex_new("\\['([0-9]+m)', ([0-9]+), (true|false), '", 0, 0, NULL);
+    GRegex *re = g_regex_new("\\['([0-9]+m)', ([0-9]+), (true|false), '.*, (true|false)\\],$", G_REGEX_MULTILINE, 0, NULL);
     GMatchInfo *mi = NULL;
     if (at && end) {
       char *list = g_strndup(at, (gsize)(end - at + 2));
       g_regex_match(re, list, 0, &mi);
       while (g_match_info_matches(mi)) {
-        char *b = g_match_info_fetch(mi, 1), *hz = g_match_info_fetch(mi, 2), *n = g_match_info_fetch(mi, 3);
-        g_string_append_printf(got, "%s %s%s;", b, hz, n && !strcmp(n, "true") ? "n" : "");
-        g_free(b); g_free(hz); g_free(n);
+        char *b = g_match_info_fetch(mi, 1), *hz = g_match_info_fetch(mi, 2), *n = g_match_info_fetch(mi, 3),
+             *dp = g_match_info_fetch(mi, 4);
+        g_string_append_printf(got, "%s %s%s%s;", b, hz, n && !strcmp(n, "true") ? "n" : "", dp && !strcmp(dp, "true") ? "d" : "");
+        g_free(b); g_free(hz); g_free(n); g_free(dp);
         g_match_info_next(mi, NULL);
       }
       g_match_info_free(mi);
@@ -259,12 +328,15 @@ int main(int argc, char **argv) {
   }
   char *def = skim_ohf_default_dials();
   check("dials: the default as [ohf] dials writes it — 60 m's half kHz kept",
-        def && g_str_has_prefix(def, "1.838n 1.845 3.581") && strstr(def, " 5.3305 ") && strstr(def, " 10.133n ") &&
-        g_str_has_suffix(def, " 50.330"));
+        def && g_str_has_prefix(def, "1.845 1.850n 3.581") && strstr(def, " 5.3305 ") && strstr(def, " 10.145n ") &&
+        strstr(def, " 18.1062n ") && g_str_has_suffix(def, " 50.335n"));
   g_free(def);
   nd = skim_ohf_parse_dials("14.115, 7088n 3580000", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
   check("dials: MHz, kHz with n, Hz; their bands", nd == 3 && d[0].dial_hz == 14115000 && d[1].narrow &&
         d[1].dial_hz == 7088000 && d[2].dial_hz == 3580000 && strcmp(bands[2], "80m") == 0);
+  check("dials: OHFD on a narrow dial, not on a wide one of one's own", d[1].deep && !d[0].deep && !d[2].deep);
+  nd = skim_ohf_parse_dials("5.3465 7.044n", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
+  check("dials: a band plan's dial keeps its OHFD (US 60 m channel 2 wide)", nd == 2 && d[0].deep && d[1].deep);
   g_free(bad);
   bad = NULL;
   skim_ohf_parse_dials("14.115 x7", d, bands, SKIM_OHF_MAX_SLOTS, &bad);
@@ -312,7 +384,10 @@ int main(int argc, char **argv) {
     ohf_tx_free(&b);
     g_byte_array_unref(f);
   }
-  silence(4);
+  silence(2);
+  deep_frame("OK2DSN", 5);
+  silence(22);                                   /* a scan after it (15 s of audio) */
+  floor_noise(air, 0.0015);
   if (g_getenv("OHF_GATE_DUMP")) { g_file_set_contents(g_getenv("OHF_GATE_DUMP"), air12->data, air12->len * 2, NULL); }
 
   /* through the product: IQ at 96 kHz, the dial 20 kHz above the centre */
@@ -325,8 +400,8 @@ int main(int argc, char **argv) {
   const gboolean on[] = { TRUE };
   /* it is a worker too: each line of its helper for a hub (below) */
   tapped = g_ptr_array_new_with_free_func(g_free);
-  SkimHdOhfConfig cfg = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = save,
-                          .spot = on_spot, .report = on_report, .tap = on_tap };
+  SkimHdOhfConfig cfg = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
+                          .save_dir = save, .spot = on_spot, .report = on_report, .tap = on_tap };
   SkimHdOhf *o = skim_hd_ohf_new(&cfg, 1, names, centres, rates);
   check("the band holds its dial", skim_hd_ohf_band_used(o, 0));
   const guint blk = 960;
@@ -345,11 +420,12 @@ int main(int argc, char **argv) {
     }
     t_us += (gint64)(blk * 1e6 / rate);
     skim_hd_ohf_push_at(o, 0, iq, blk, t_us);
-    if (i0 % (blk * 50) == 0) { g_usleep(2000); }     /* the helper keeps up as on air */
+    if (i0 % (blk * 50) == 0) { g_usleep(15000); }    /* the helper keeps up (ohf.c's queue holds 30 s) */
   }
-  for (guint w = 0; w < 200; w++) {                   /* its last bursts decoded */
+  for (guint w = 0; w < 1200; w++) {                  /* its last bursts decoded, the OHFD scans done */
     char *sj = skim_hd_ohf_status_json(o);
-    const gboolean done = strstr(sj, "\"payloads\":6,") && strstr(sj, "\"files\":1,");
+    const gboolean done = strstr(sj, "\"payloads\":6,") && strstr(sj, "\"files\":1,") &&
+                          strstr(sj, "\"deep\":{\"dials\":1,\"frames\":1,");
     g_free(sj);
     if (done) { break; }
     g_usleep(50000);
@@ -366,14 +442,18 @@ int main(int argc, char **argv) {
         strstr(spots->str, "OK2DGR|CQ|DGRAM 21 B") != NULL && !strstr(spots->str, "pse k"));
   check("the file: its sender as DE (beside its beacon's spot), FILE and its size",
         strstr(spots->str, "OK1HRA|DE|FILE 2600 B") != NULL);
-  check("the file's DATA bursts folded into the beacon's spot: three spots in all",
-        g_strv_length(g_strsplit(spots->str, "\n", -1)) == 4);
+  check("the file's DATA bursts folded into the beacon's spot: four spots in all (the OHFD beacon's too)",
+        g_strv_length(g_strsplit(spots->str, "\n", -1)) == 5);
+  check("OHFD: one frame, its spot CQ \"OHFD30 BEACON\" at the dial + 2590 Hz",
+        strstr(sj, "\"deep\":{\"dials\":1,\"frames\":1,") &&
+        (strstr(spots->str, "OK2DSN|CQ|OHFD30 BEACON|14117590\n") || strstr(spots->str, "OK2DSN|CQ|OHFD30 BEACON|14117591\n") ||
+         strstr(spots->str, "OK2DSN|CQ|OHFD30 BEACON|14117589\n")));
   check("the spots at the dial + ~1500 Hz", strstr(spots->str, "|14116500\n") != NULL ||
         strstr(spots->str, "|14116499\n") != NULL || strstr(spots->str, "|14116501\n") != NULL);
   g_print("  PSK Reporter:\n%s", reports->str);
   {
     char **r = g_strsplit(reports->str, "\n", -1);
-    guint n = 0, wide = 0, near = 0, hra = 0, dgr = 0, grid = 0;
+    guint n = 0, wide = 0, near = 0, hra = 0, dgr = 0, grid = 0, deep = 0;
     for (char **x = r; *x && **x; x++) {
       char **f = g_strsplit(*x, "|", -1);
       n++;
@@ -382,16 +462,22 @@ int main(int argc, char **argv) {
       hra += !strcmp(f[0], "OK1HRA");
       dgr += !strcmp(f[0], "OK2DGR");
       grid += !strcmp(f[0], "OK1HRA") && !strcmp(f[2], "JO70");
+      deep += !strcmp(f[0], "OK2DSN") && !strcmp(f[1], "OHFD30") && !strcmp(f[2], "JN79mm") &&
+              fabs(g_ascii_strtod(f[3], NULL) - 14117590) < 2;
       g_strfreev(f);
     }
     g_strfreev(r);
     check("PSK Reporter: every decoded burst, unfolded (the beacon, the datagram, the file's four), wide, at the "
-          "dial + 1500 Hz + its CFO", n == 6 && wide == 6 && near == 6 && hra == 5 && dgr == 1);
+          "dial + 1500 Hz + its CFO", n == 7 && wide == 6 && near == 6 && hra == 5 && dgr == 1);
+    check("PSK Reporter: the OHFD frame as OHFD30, its locator, dial + tone 0", deep == 1);
     check("PSK Reporter: the beacon's locator with it", grid == 1);
   }
   check("/api/ohf for everyone: sizes, no text, no file name", !strstr(items, "pse k") && !strstr(items, "log.adi") &&
         strstr(items, "\"kind\":\"file\"") != NULL);
   check("/api/ohf for the manager: the text, the file's name", strstr(items_m, "pse k") && strstr(items_m, "log.adi"));
+  check("/api/ohf: the OHFD frame (tier, call, grid, what), its payload for the manager only",
+        strstr(items, "\"kind\":\"deep\"") && strstr(items, "\"tier\":\"OHFD30\",\"call\":\"OK2DSN\",\"grid\":\"JN79mm\"") &&
+        strstr(items, "\"what\":\"BEACON\"") && !strstr(items, "POTA") && strstr(items_m, "\"tag\":\"POTA\""));
 
   /* the cluster: the same lines into a hub's remote dial (no helper there)
    * — its own bursts, spots, texts and the file on its own disk */
@@ -399,8 +485,9 @@ int main(int argc, char **argv) {
     char *hsave = g_build_filename(dir, "hub-ohf", NULL);
     spots_h = g_string_new(NULL);
     const gboolean remote[] = { TRUE };
-    SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = hsave,
-                           .spot = on_spot_h, .report = on_report, .user = GINT_TO_POINTER(0), .band_remote = remote };
+    SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
+                           .save_dir = hsave, .spot = on_spot_h, .report = on_report, .user = GINT_TO_POINTER(0),
+                           .band_remote = remote };
     SkimHdOhf *oh = skim_hd_ohf_new(&hc, 1, names, centres, rates);
     check("cluster: the hub keeps the worker's dial", skim_hd_ohf_band_used(oh, 0));
     for (guint i0 = 0; i0 < 200 * blk; i0 += blk) { skim_hd_ohf_push_at(oh, 0, iq, blk, t_us + i0); }   /* nothing taken */
@@ -415,7 +502,7 @@ int main(int argc, char **argv) {
     check("cluster: the hub's spots are the worker's", strcmp(spots_h->str, spots->str) == 0);
     /* reports went to the same string as the worker's (user 0): twice each */
     check("cluster: the hub reports what the worker heard to PSK Reporter",
-          g_strv_length(g_strsplit(reports->str, "\n", -1)) == 13);
+          g_strv_length(g_strsplit(reports->str, "\n", -1)) == 15);
     /* a header alone (a DE spot, no report) and a narrow beacon with a CFO */
     const char *bl = NULL;
     for (guint i = 0; i < tapped->len && !bl; i++) {
@@ -434,6 +521,7 @@ int main(int argc, char **argv) {
     check("cluster: the hub's counts (six bursts, six payloads, the file)",
           strstr(hj, "\"bursts\":6,") && strstr(hj, "\"payloads\":6,") && strstr(hj, "\"files\":1,"));
     check("cluster: the hub's palette: the text and the file's name", strstr(hi, "pse k") && strstr(hi, "log.adi"));
+    check("cluster: the hub's OHFD frame", strstr(hj, "\"frames\":1,") && strstr(hi, "\"tier\":\"OHFD30\""));
     check("cluster: a line of no dial is refused", !skim_hd_ohf_inject_line(oh, "x") &&
           !skim_hd_ohf_inject_line(oh, "7000000.0 1 1000\tS 1 2 3 4 5"));
     skim_hd_ohf_free(oh);
@@ -482,6 +570,8 @@ int main(int argc, char **argv) {
   check("… nothing outside files/<day>/", !esc && !esc2);
   char *sv = skim_hd_ohf_saved_json(o2, day);
   check("the saved day lists the text and the file", sv && strstr(sv, "pse k") && strstr(sv, "\"kind\":\"file\""));
+  check("… and the OHFD frame's 15 bytes", sv && strstr(sv, "\"kind\":\"deep\",\"ft\":\"OHFD30\",\"src\":\"OK2DSN\"") &&
+        strstr(sv, "\"raw\":\""));
   g_free(sv);
   skim_hd_ohf_free(o2);
   if (got) { g_bytes_unref(got); }
@@ -507,13 +597,16 @@ int main(int argc, char **argv) {
     ohf_tx_free(&b);
     g_byte_array_unref(f);
   }
-  msilence(4);
+  msilence(2);
+  mdeep("OK3DAB", 6, 6);                         /* A and B heard it, the combination not */
+  msilence(22);
+  for (guint k = 0; k < 3; k++) { floor_noise(mair[k], 0.0015); }
   char *mdir = skim_test_tmpdir("ohf-gate-m-XXXXXX", NULL);
   char *msave = g_build_filename(mdir, "ohf", NULL);
   const gboolean mg[] = { TRUE };
   g_ptr_array_set_size(tapped, 0);                     /* … a worker too: its lines for a hub (below) */
-  SkimHdOhfConfig cm = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = msave,
-                         .band_merged = mg, .spot = on_spot, .user = GINT_TO_POINTER(1), .tap = on_tap };
+  SkimHdOhfConfig cm = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
+                         .save_dir = msave, .band_merged = mg, .spot = on_spot, .user = GINT_TO_POINTER(1), .tap = on_tap };
   SkimHdOhf *om = skim_hd_ohf_new(&cm, 1, names, centres, rates);
   check("merged: the band decodes merged", skim_hd_ohf_band_merged(om, 0));
   float *iq3 = g_new(float, 3 * 2 * blk);
@@ -534,11 +627,12 @@ int main(int argc, char **argv) {
     skim_hd_ohf_push_at(om, 0, iq3, blk, t_us);
     skim_hd_ohf_push_div(om, 0, SKIM_OHF_SRC_A, iq3 + 2 * blk, blk, t_us);
     skim_hd_ohf_push_div(om, 0, SKIM_OHF_SRC_B, iq3 + 4 * blk, blk, t_us);
-    if (i0 % (blk * 50) == 0) { g_usleep(4000); }
+    if (i0 % (blk * 50) == 0) { g_usleep(30000); }
   }
-  for (guint w = 0; w < 300; w++) {
+  for (guint w = 0; w < 1800; w++) {
     char *mj = skim_hd_ohf_status_json(om);
-    const gboolean done = strstr(mj, "\"files\":1,") && strstr(mj, "\"headers\":6,");
+    const gboolean done = strstr(mj, "\"files\":1,") && strstr(mj, "\"headers\":6,") &&
+                          strstr(mj, "\"deep\":{\"dials\":1,\"frames\":1,");
     g_free(mj);
     if (done) { break; }
     g_usleep(50000);
@@ -557,6 +651,9 @@ int main(int argc, char **argv) {
         strstr(spots_m->str, "OK2DGR|CQ|DGRAM 21 B|0\n") != NULL && !strstr(spots_m->str, "OK2DGR|CQ|DGRAM 21 B|0\nOK2DGR"));
   check("merged: the file from both antennas' chunks — whole, its spot alone B (its last chunk)",
         strstr(spots_m->str, "OK1HRA|DE|FILE 2600 B|2\n") != NULL);
+  check("merged: the OHFD frame A and B heard — one frame, its spot alone A and B",
+        strstr(mj, "\"deep\":{\"dials\":1,\"frames\":1,") && strstr(spots_m->str, "OK3DAB|CQ|OHFD30 BEACON|3\n") &&
+        !strstr(strstr(spots_m->str, "OK3DAB") + 1, "OK3DAB"));
   char *mfd = g_build_filename(msave, "files", day, NULL);
   GDir *mgd = g_dir_open(mfd, 0, NULL);
   const char *mfn = mgd ? g_dir_read_name(mgd) : NULL;
@@ -572,8 +669,9 @@ int main(int argc, char **argv) {
     char *hsave = g_build_filename(mdir, "hub-ohf", NULL);
     spots_h = g_string_new(NULL);
     const gboolean remote[] = { TRUE };
-    SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115", .narrow = TRUE, .decoder = od, .save_dir = hsave,
-                           .band_merged = mg, .spot = on_spot_h, .user = GINT_TO_POINTER(1), .band_remote = remote };
+    SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
+                           .save_dir = hsave, .band_merged = mg, .spot = on_spot_h, .user = GINT_TO_POINTER(1),
+                           .band_remote = remote };
     SkimHdOhf *oh = skim_hd_ohf_new(&hc, 1, names, centres, rates);
     check("cluster merged: the hub's remote dial merges", skim_hd_ohf_band_merged(oh, 0));
     guint took = 0;
