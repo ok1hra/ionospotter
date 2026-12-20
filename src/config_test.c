@@ -70,7 +70,7 @@ int main(void) {
     check("status 10 s / 8074, no recording",
           ok && c.console_s == 10 && c.http_port == 8074 && !c.rec_bands);
     check("RTTY spots go to the feed unless told otherwise", ok && c.feed_rtty);
-    check("the matrix: every mode everywhere it can go (telnet + archive all eight, RBN CW/RTTY, "
+    check("the matrix: every mode everywhere it can go (telnet + archive all eight, RBN CW/RTTY (FT8/FT4 when ticked), "
           "PSK Reporter FT8/FT4/JS8/JTTY/OHF, WSPRnet WSPR); no call yet: no upload, and that is said",
           ok && c.route[SKIM_HD_TO_TELNET] == SKIM_HD_R_ALL && c.route[SKIM_HD_TO_ARCHIVE] == SKIM_HD_R_ALL &&
           c.route[SKIM_HD_TO_RBN] == (SKIM_HD_R_CW | SKIM_HD_R_RTTY) &&
@@ -751,7 +751,7 @@ int main(void) {
             c.pskr_more == (SKIM_HD_R_OHF | SKIM_HD_R_JTTY));
       check("the matrix refuses a mode nobody knows and one a destination cannot take",
             !parse(&c, "[bands]\n20m=14045500\n[feed]\ntelnet=CW,PSK31\n", NULL) &&
-            !parse(&c, "[bands]\n20m=14045500\n[feed]\nrbn=CW,FT8\n", NULL) &&
+            !parse(&c, "[bands]\n20m=14045500\n[feed]\nrbn=CW,JS8\n", NULL) &&
             !parse(&c, "[bands]\n20m=14045500\n[feed]\nwsprnet=CW\n", NULL));
       check("modes: a spot's mode to its bit and back",
             skim_hd_mode_bit("FT4") == SKIM_HD_R_FT4 && skim_hd_mode_bit("rtty") == SKIM_HD_R_RTTY &&
@@ -978,6 +978,21 @@ int main(void) {
     skim_hd_config_clear(&c);
     check("[rbn] level refused: two words (the Aggregator takes one)",
           !parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=very strict\n", NULL));
+    check("[rbn] FT8/FT4 to the Aggregator's FT# tab: UDP 2237 to the address it connected from by default",
+          parse(&c, "[bands]\n20m=14045500\n", NULL) && c.rbn_ft_port == 2237 && !c.rbn_ft_host);
+    check("[rbn] ft_port, ft_host read (an address, a name, IPv6); blank host = the Aggregator's; 0 = none",
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nft_port=2244\nft_host= 192.168.1.5 \n", NULL) &&
+          c.rbn_ft_port == 2244 && g_strcmp0(c.rbn_ft_host, "192.168.1.5") == 0 &&
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nft_host=agg-pc.local\n", NULL) &&
+          g_strcmp0(c.rbn_ft_host, "agg-pc.local") == 0 &&
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nft_host=fd00::5\n", NULL) && g_strcmp0(c.rbn_ft_host, "fd00::5") == 0 &&
+          parse(&c, "[bands]\n20m=14045500\n[rbn]\nft_port=0\nft_host=\n", NULL) && c.rbn_ft_port == 0 &&
+          !c.rbn_ft_host);
+    check("[feed] rbn takes FT8 and FT4 (2026-12-20), not JS8, WSPR, JTTY or OHF",
+          parse(&c, "[bands]\n20m=14045500\n[feed]\nrbn=FT8,ft4\n", NULL) &&
+          c.route[SKIM_HD_TO_RBN] == (SKIM_HD_R_FT8 | SKIM_HD_R_FT4) &&
+          !parse(&c, "[bands]\n20m=14045500\n[feed]\nrbn=CW,JS8\n", NULL) &&
+          !parse(&c, "[bands]\n20m=14045500\n[feed]\nrbn=OHF\n", NULL));
     check("[rbn] level refused: a slash, 25 characters",
           !parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=a/b\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[rbn]\nlevel=abcdefghijklmnopqrstuvwxy\n", NULL));
@@ -1125,6 +1140,10 @@ int main(void) {
         "English letters" },
       { "an RBN name over 40 characters",
         "[bands]\n20m=14045500\n[rbn]\nname=12345678901234567890123456789012345678901\n", "40 characters" },
+      { "an RBN FT# port past 65535", "[bands]\n20m=14045500\n[rbn]\nft_port=70000\n", "[rbn] ft_port" },
+      { "an RBN FT# host with a space", "[bands]\n20m=14045500\n[rbn]\nft_host=agg pc\n", "[rbn] ft_host" },
+      { "an RBN FT# host with a port in it", "[bands]\n20m=14045500\n[rbn]\nft_host=10.0.0.5/2237\n",
+        "[rbn] ft_host" },
       { "the RBN on the feed's port",
         "[bands]\n20m=14045500\n[feed]\nport=7300\n[rbn]\nenabled=true\nport=7300\n",
         "[feed] port too" },

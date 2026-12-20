@@ -722,6 +722,15 @@ ionospotter_pskreporter_test = executable('ionospotter-pskreporter-test',
 )
 test('pskreporter', ionospotter_pskreporter_test, timeout : 60)
 
+# FT8/FT4 to the RBN: WSJT-X's UDP messages byte for byte (the ones RBN
+# Aggregator 6.7 took, RBN.md "FT8 and FT4"), the sender against a local
+# listener — a dial's Status before its decodes, batches whole across threads.
+test('wsjtx-udp', executable('ionospotter-wsjtx-udp-test',
+  ['src/wsjtx_udp_test.c', 'src/headless/wsjtx_udp.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+), timeout : 60)
+
 # The 7-day history: buckets, reopen with re-ordered bands, a foreign file.
 ionospotter_stats_test = executable('ionospotter-stats-test',
   ['src/stats_test.c', 'src/headless/stats.c'],
@@ -831,7 +840,7 @@ if ft8_enabled
        args : [ionospotter_ft8d, ionospotter_ft8code, ionospotter_ft4code], timeout : 240)
   # The bench on real air: a recorded cf32 through the whole [ft8] (and with
   # --keep the cycles' WAVs, for WSJT-X's own jt9).
-  executable('ionospotter-ft8-replay', ['src/ft8_replay_main.c', 'src/headless/ft8.c', 'src/headless/win_snr.c', 'src/headless/digi_rx.c', 'src/headless/helper_run.c'],
+  executable('ionospotter-ft8-replay', ['src/ft8_replay_main.c', 'src/headless/ft8.c', 'src/headless/win_snr.c', 'src/headless/digi_rx.c', 'src/headless/helper_run.c', 'src/headless/wsjtx_udp.c'],
     include_directories : [include_directories('src'), engine_inc],
     dependencies : engine_deps,
     link_with : engine_lib,
@@ -1129,6 +1138,7 @@ headless_sources = files(
   'src/headless/extcmp.c',          # the extractors against the RBN (a shadow runs)
   'src/headless/patt3ch.c',         # the RBN's call patterns for the Gated Rule
   'src/headless/pskreporter.c',     # [ft8] upload: to PSK Reporter (IPFIX/UDP)
+  'src/headless/wsjtx_udp.c',       # FT8/FT4 to the RBN: WSJT-X's UDP to the Aggregator's FT# tab
   'src/headless/uplink.c',          # [server]: the spots to an IonoSpotter Server (docs/SERVER.md)
   'src/headless/uplink_proto.c',    # … the uplink's key and messages, both sides
   'src/headless/rp_manage.c',       # the Red Pitaya over SSH: key, install, inputs, status

@@ -409,6 +409,10 @@ typedef struct {
   char            *rbn_qth;           /* the QTH there, NULL = none           */
   char            *rbn_level;         /* SKIMMER/SETT's validation level, NULL =
                                        * the CW extractor in use (2026-12-19)  */
+  int              rbn_ft_port;       /* FT8/FT4 to the Aggregator's FT# tab: its
+                                       * source's UDP port (0 = none; 2237)    */
+  char            *rbn_ft_host;       /* … where it listens, NULL = the address
+                                       * the Aggregator logged in from         */
   /* [station] */
   char             locator[8];        /* "JN18EU", "" = not set              */
   gboolean         sun_known;         /* … a locator: the sun's place        */

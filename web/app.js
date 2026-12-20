@@ -789,6 +789,17 @@ function renderStatus(d) {
     $('#rbn-href').title = `the Reverse Beacon Network: the spots of ${rb.call}, the last 10 hours`;
   }
   $('#rbn-link').hidden = !rbOn;
+  // Settings → Spots out → RBN: each FT8/FT4 dial's port (an FT# source each)
+  { const fd = $('#rbn-ft-dials'), ds = rb && rb.ft && rb.ft.dials;
+    if (fd) {
+      fd.hidden = !(ds && ds.length);
+      if (ds && ds.length) {
+        fd.innerHTML = 'Now: ' + ds.map((x) => `${esc(x.band)} ${esc(x.mode)} ${fmtKhz(x.dial / 1e3)} → <b>${x.port || '–'}</b>` +
+          (x.port >= 2237 && x.port <= 2247 ? ` <small>(source ${x.port - 2226})</small>` : '')).join(' · ') +
+          ` — ${fmt(rb.ft.sent)} sent${rb.ft.failed ? `, ${fmt(rb.ft.failed)} not (no Aggregator logged in)` : ''}`;
+      }
+    }
+  }
   $('#map-links').hidden = !wsprOn && !pkOn && !rbOn;
   const sumDec = (f) => decoded.reduce((a, b) => a + (f(b) || 0), 0);
   const ro = (k, v, tip) => `<span${tip ? ` title="${esc(tip)}"` : ''}>${k} <b>${v}</b></span>`;
@@ -818,7 +829,9 @@ function renderStatus(d) {
     `<dt>since the start</dt><dd>${uptime(d.uptime_s)} ago · ${fmt(spots)} spots` +
       `${d.feed_port ? ` · ${fmt(d.feed_lines)} telnet lines out` : ''}</dd>` +
     (d.feed_port ? `<dt>telnet now</dt><dd>${fmt(d.feed_clients)} client${d.feed_clients === 1 ? '' : 's'} on :${d.feed_port}</dd>` : '') +
-    (d.rbn ? `<dt>RBN now</dt><dd>${fmt(d.rbn.clients)} on :${d.rbn.port} · ${fmt(d.rbn.lines)} sent since the start${d.rbn.delay_s ? ` · held ${d.rbn.delay_s} s` : ''}</dd>` : '') +
+    (d.rbn ? `<dt>RBN now</dt><dd>${fmt(d.rbn.clients)} on :${d.rbn.port} · ${fmt(d.rbn.lines)} sent since the start${d.rbn.delay_s ? ` · held ${d.rbn.delay_s} s` : ''}` +
+      // FT8/FT4 to the Aggregator's FT# tab (WSJT-X's UDP): messages sent, not delivered
+      `${d.rbn.ft ? ` · FT8/FT4 ${fmt(d.rbn.ft.sent)} messages to its FT# tab (UDP ${d.rbn.ft.port} and up, a dial a port)${d.rbn.ft.failed ? `, ${fmt(d.rbn.ft.failed)} not sent — no Aggregator logged in` : ''}` : ''}</dd>` : '') +
     (d.packets_per_s != null ? `<dt>packets</dt><dd>${fmt(d.packets_per_s)}/s</dd>` : '') +
     (d.dict_calls != null ? `<dt>MASTER.SCP</dt><dd>${fmt(d.dict_calls)} calls</dd>` : '') +
     (th ? `<dt>thermal guard</dt><dd>${thermalText(th)}</dd>` : '');
@@ -5105,7 +5118,7 @@ async function waitRestart(what, newPort) {
 // red the same way. An empty field whose hint is the default takes the hint
 // (the skimmer reads a blank value as the default too), so a part that is
 // not used — the hub, the RBN — never asks to be filled in.
-const HINT_IS_DEFAULT = ['radio.host', 'radio.clock_ppm', 'feed.port', 'rbn.port', 'rbn.delay_s',
+const HINT_IS_DEFAULT = ['radio.host', 'radio.clock_ppm', 'feed.port', 'rbn.port', 'rbn.delay_s', 'rbn.ft_port',
   'hub.port', 'status.http_port', 'status.https_port', 'filter.mycall_diff', 'record.minutes'];
 const int = (lo, hi, what) => (v) => (/^\d+$/.test(v) && +v >= lo && +v <= hi ? '' : what);
 const FIELD_CHECK = {
@@ -5114,6 +5127,8 @@ const FIELD_CHECK = {
   'feed.port': int(0, 65535, '0 (off) to 65535'),
   'rbn.port': int(1, 65535, '1 to 65535'),
   'rbn.delay_s': int(0, 99, 'whole seconds, 0 to 99'),
+  'rbn.ft_port': int(0, 65535, '0 (none) to 65535'),
+  'rbn.ft_host': (v) => (/^[A-Za-z0-9.:_-]{0,253}$/.test(v.trim()) ? '' : 'an address or a host name, no port'),
   'hub.port': int(0, 65535, '0 (no hub) to 65535'),
   'status.console_s': int(0, 86400, 'whole seconds, 0 = quiet'),
   'status.http_port': int(1, 65535, '1 to 65535'),

@@ -169,6 +169,11 @@ guint   skim_rbn_feed_waiting(const SkimRbnFeed *f);
  * 0–9, / and -, a letter and a digit), as it goes to a public page. NULL
  * while nobody such is on. Newly allocated; any thread. */
 char   *skim_rbn_feed_login_call(SkimRbnFeed *f);
+/* … the address that client came from ("192.168.1.5", "::ffff:10.0.0.2",
+ * "127.0.0.1"): where its RBN Aggregator listens for FT8/FT4 (WSJT-X's UDP,
+ * its FT# tab — headless/wsjtx_udp.h). NULL while nobody such is on. Newly
+ * allocated; any thread. */
+char   *skim_rbn_feed_login_ip(SkimRbnFeed *f);
 
 G_END_DECLS
 

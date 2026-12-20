@@ -171,6 +171,19 @@ static void spot_cb(const char *call, const char *mode, double freq_hz, int snr,
   g_mutex_unlock(&spot_lock);
 }
 
+/* every clean message with a sender (the RBN's FT# tab gets them): "band mode dial msg;" */
+static GString *msgs;
+
+static void msgs_cb(const char *band, SkimFt8Mode mode, double dial_hz, const SkimFt8Decode *d, guint n,
+                    gpointer user) {
+  (void)user;
+  g_mutex_lock(&spot_lock);
+  for (guint i = 0; i < n; i++) {
+    g_string_append_printf(msgs, "%s %s %.0f %s;", band, mode == SKIM_FT8_MODE_FT4 ? "FT4" : "FT8", dial_hz, d[i].msg);
+  }
+  g_mutex_unlock(&spot_lock);
+}
+
 /* a spot "CALL MODE …" of spots: its frequency and SNR */
 static gboolean spot_of(const char *call, const char *mode, double *freq, int *snr, char *kind) {
   char *needle = g_strdup_printf("%s %s ", call, mode);
@@ -193,13 +206,14 @@ static guint count(const char *hay, const char *needle) {
 static void end_to_end(double rate, const char *dir) {
   g_mutex_lock(&spot_lock);
   g_string_truncate(spots, 0);
+  g_string_truncate(msgs, 0);
   g_mutex_unlock(&spot_lock);
   char *tag = g_strdup_printf("%.0f kHz", rate / 1e3);
   const char *names[] = { "20m" };
   const double centres[] = { CENTRE };
   const SkimHdFt8Config cfg = { .ft8 = TRUE, .ft4 = TRUE, .depth = 2, .lo_hz = 200,
                                 .hi_hz = 3500, .threads = 2, .dir = dir, .decoder = ft8d,
-                                .spot = spot_cb };
+                                .spot = spot_cb, .msgs = msgs_cb };
   SkimHdFt8 *f = skim_hd_ft8_new(&cfg, 1, names, centres, (const double[]){ rate, rate });
   char *dials = skim_hd_ft8_dials_text(f);
   char *what = g_strdup_printf("%s: the receiver takes 20m FT8 and FT4 (%s)", tag, dials);
@@ -282,6 +296,23 @@ static void end_to_end(double rate, const char *dir) {
   what = g_strdup_printf("%s: each spot with its sender's locator when sent (OK1HRA JO70, K1ABC FN42, DL1ABC none)", tag);
   check(what, grids);
   g_free(what);
+  g_mutex_lock(&spot_lock);
+  g_print("     msgs: %s\n", msgs->str);
+  what = g_strdup_printf("%s: every message to msgs, before the fold (2 + 2 + 1), at its dial", tag);
+  check(what, count(msgs->str, ";") == 5 && count(msgs->str, "20m FT8 14074000 CQ OK1HRA JO70;") == 2 &&
+                  count(msgs->str, "20m FT8 14074000 OK1HRA DL1ABC -12;") == 2 &&
+                  count(msgs->str, "20m FT4 14080000 CQ TEST K1ABC FN42;") == 1);
+  g_mutex_unlock(&spot_lock);
+  g_free(what);
+  {
+    guint nd = 0;
+    SkimFt8Dial *ds = skim_hd_ft8_dials(f, &nd);
+    what = g_strdup_printf("%s: skim_hd_ft8_dials: 20m FT8 14074000, 20m FT4 14080000 (%u)", tag, nd);
+    check(what, nd == 2 && strcmp(ds[0].band, "20m") == 0 && ds[0].mode == SKIM_FT8_MODE_FT8 &&
+                    ds[0].dial_hz == 14074000 && ds[1].mode == SKIM_FT8_MODE_FT4 && ds[1].dial_hz == 14080000);
+    g_free(what);
+    g_free(ds);
+  }
   what = g_strdup_printf("%s: K1ABC FT4 CQ at 14081200", tag);
   check(what, spot_of("K1ABC", "FT4", &fr, &snr, kind) && fabs(fr - 14081200) <= 3 &&
                   strcmp(kind, "CQ") == 0);
@@ -709,6 +740,7 @@ int main(int argc, char **argv) {
   ft8code = argv[2];
   ft4code = argv[3];
   spots = g_string_new(NULL);
+  msgs = g_string_new(NULL);
 
   /* the dials a receiver takes */
   check("20m FT8 inside 14045.5 at 96 kHz (14074.2-14077.5 ≤ 14088.7)",

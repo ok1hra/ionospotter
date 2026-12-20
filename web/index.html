@@ -967,8 +967,8 @@
             <div class="routes-wrap"><table class="routes" id="routes"></table></div>
             <small class="note-s">Each mode goes to each destination ticked for it (— : it cannot go there); a click on a
               destination's name ticks or clears its column. The telnet feed (its port below) carries FT8, FT4, JS8 and
-              WSPR as "FT8 -12 dB CQ", DE for a station not calling CQ; the RBN Aggregator's port below — CW and
-              RTTY, the RBN takes the digital modes its own way; PSK Reporter (pskreporter.info) — FT8, FT4, JS8, JTTY and OHF by default (a deep JS8 frame's
+              WSPR as "FT8 -12 dB CQ", DE for a station not calling CQ; the RBN Aggregator below — CW and
+              RTTY on its port, FT8 and FT4 (when ticked) to its FT# tab as WSJT-X sends them (the RBN takes no other mode); PSK Reporter (pskreporter.info) — FT8, FT4, JS8, JTTY and OHF by default (a deep JS8 frame's
               call and a one-frame JTTY message's once confirmed; JTTY as "JTTY", not an ADIF mode yet), CW, RTTY and WSPR too when ticked (the CW and RTTY spots this spotter and its workers
               send, never a peer's), each station once per hour, band and mode, with its locator when it sent one, in a datagram every
               5 minutes, as WSJT-X reports; WSPRnet (wsprnet.org) — WSPR, each spot; the spot archive below;
@@ -1053,6 +1053,18 @@
               <small>what the RBN's node list shows as this node's validation level (CW Skimmer's Minimal, Normal, Aggressive, Paranoid). Empty = the extractor the CW bands decode with, e.g. strict-0.1 (text without the evidence extractor); a word of your own, e.g. Normal, goes as it is. One word, 24 characters at most. The Aggregator learns it as it connects: restart the Aggregator after a change.</small></label>
             <label class="adv">Delay <input name="rbn.delay_s" inputmode="numeric" placeholder="0" data-max="99">
               <small>seconds each spot is held before it goes to the RBN, 0–99</small></label>
+            <label>FT8 / FT4 port <input name="rbn.ft_port" inputmode="numeric" placeholder="2237">
+              <small>FT8 and FT4 (ticked for the RBN Aggregator in Where the spots go) go to the Aggregator's FT# tab as
+              WSJT-X's UDP messages (not ticked out of the box: those ports are WSJT-X's own, where JTAlert or
+              GridTracker may listen on the Aggregator's PC), as from one WSJT-X a dial: each dial its own port, from this one up in frequency order
+              (the list below). In the Aggregator: FT# → tick "Use?" of the sources with those Port Numbers, then Apply
+              Changes — 2237 to 2247 are sources 11 to 21 as they come; for a 12th dial and on, give sources 22 and on
+              the next ports. Only the CQ and "call call R-report" messages go: the ones the Aggregator spots, once a
+              call and dial in 10 minutes, at the dial frequency. 0 = none.</small></label>
+            <div class="mut note" id="rbn-ft-dials" data-nofold hidden></div>
+            <label class="adv">FT8 / FT4 to <input name="rbn.ft_host" placeholder="the Aggregator's address" spellcheck="false" autocomplete="off">
+              <small>where the Aggregator listens for them; empty = the address it connected from (the usual case). An
+              Aggregator in a container needs that UDP port published to it.</small></label>
           </fieldset>
           <fieldset class="adv">
             <legend>Spot archive</legend>

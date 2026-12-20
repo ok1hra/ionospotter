@@ -37,8 +37,11 @@
 #include "engine/band_combine.h"
 #include "engine/pipeline.h"
 #include "headless/ft8.h"
+#include "headless/wsjtx_udp.h"
 
 static guint nspots;
+static SkimHdWsjtx *wsjtx;              /* --wsjtx: to an RBN Aggregator's FT# source */
+static guint nmsgs;
 static GMutex lock;
 static SkimPipeline *pipe_ab;           /* --b: the band's phased pipeline */
 
@@ -65,6 +68,28 @@ static void spot_cb(const char *call, const char *mode, double freq_hz, int snr,
          band, grid && *grid ? grid : "-",
          alone == 1 ? " ALONE-A" : alone == 2 ? " ALONE-B" : alone == 3 ? " ALONE-AB" : "");
   nspots++;
+  g_mutex_unlock(&lock);
+}
+
+static int dial_cmp(const void *a, const void *b) {
+  const SkimFt8Dial *x = a, *y = b;
+  return x->dial_hz < y->dial_hz ? -1 : x->dial_hz > y->dial_hz;
+}
+
+/* --wsjtx: what the product sends the RBN Aggregator (headless_main.c ft8_rbn) */
+static void msgs_cb(const char *band, SkimFt8Mode mode, double dial_hz, const SkimFt8Decode *d, guint n,
+                    gpointer user) {
+  (void)user;
+  SkimHdWsjtxDecode *o = g_new(SkimHdWsjtxDecode, n);
+  for (guint i = 0; i < n; i++) {
+    o[i] = (SkimHdWsjtxDecode){ .t_ms = d[i].t_ms, .snr = d[i].snr, .dt = d[i].dt, .df = d[i].df, .msg = d[i].msg };
+  }
+  skim_hd_wsjtx_batch(wsjtx, band, mode == SKIM_FT8_MODE_FT4, dial_hz, o, n);
+  g_free(o);
+  guint want = 0;                       /* what the sender takes of them */
+  for (guint i = 0; i < n; i++) { want += skim_wsjtx_aggregator_spots(d[i].msg); }
+  g_mutex_lock(&lock);
+  nmsgs += want;
   g_mutex_unlock(&lock);
 }
 
@@ -103,7 +128,7 @@ static gboolean meta(const char *path, double *centre, double *rate, double *sta
 }
 
 int main(int argc, char **argv) {
-  const char *file = NULL, *keep = NULL, *decoder = NULL, *file_b = NULL, *digital = "combined";
+  const char *file = NULL, *keep = NULL, *decoder = NULL, *file_b = NULL, *digital = "combined", *wsjtx_to = NULL;
   guint depth = 2, threads = 2;
   guint8 div = SKIM_FT8_DIV_OFF;
   SkimCombinerConfig pcfg;
@@ -119,6 +144,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--start") && i + 1 < argc) { start_arg = g_ascii_strtod(argv[++i], NULL); }
     else if (!strcmp(argv[i], "--no-ft4")) { ft4 = FALSE; }
     else if (!strcmp(argv[i], "--b") && i + 1 < argc) { file_b = argv[++i]; }
+    else if (!strcmp(argv[i], "--wsjtx") && i + 1 < argc) { wsjtx_to = argv[++i]; }
     else if (!strcmp(argv[i], "--phase") && i + 1 < argc) { usage |= !skim_phase_mode_parse(argv[++i], &pcfg.mode); }
     else if (!strcmp(argv[i], "--digital") && i + 1 < argc) {
       digital = argv[++i];
@@ -132,7 +158,8 @@ int main(int argc, char **argv) {
   if (usage || !file || !meta(file, &centre, &rate, &start)) {
     fprintf(stderr, "usage: %s FILE.cf32 [--depth 1-3] [--threads N] [--no-ft4] [--keep DIR] "
                     "[--decoder PATH] [--start UNIX] [--b B.cf32 [--phase auto|mvdr|mrc|a|b] "
-                    "[--digital combined|window|merged]]   (FILE.cf32.meta beside it)\n", argv[0]);
+                    "[--digital combined|window|merged]] [--wsjtx HOST:PORT]   (FILE.cf32.meta beside it)\n",
+            argv[0]);
     return 2;
   }
   FILE *in_b = NULL;
@@ -165,8 +192,27 @@ int main(int argc, char **argv) {
   const SkimHdFt8Config cfg = { .ft8 = TRUE, .ft4 = ft4, .depth = depth, .lo_hz = 200,
                                 .hi_hz = 3500, .threads = threads, .dir = dir,
                                 .decoder = decoder, .keep_wav = keep, .spot = spot_cb,
-                                .band_div = &div, .cycle = cycle_cb };
+                                .band_div = &div, .cycle = cycle_cb, .msgs = wsjtx_to ? msgs_cb : NULL };
+  if (wsjtx_to) {                       /* --wsjtx HOST:PORT: as [rbn] ft_host / ft_port */
+    const char *colon = strrchr(wsjtx_to, ':');
+    char *host = colon ? g_strndup(wsjtx_to, (gsize)(colon - wsjtx_to)) : g_strdup(wsjtx_to);
+    wsjtx = skim_hd_wsjtx_new("REPLAY", "");
+    skim_hd_wsjtx_set_target(wsjtx, host, colon ? (guint16)atoi(colon + 1) : SKIM_WSJTX_PORT);
+    g_free(host);
+  }
   SkimHdFt8 *f = skim_hd_ft8_new(&cfg, 1, names, &centre, (const double[]){ rate, rate });
+  if (wsjtx) {                          /* a dial a port, by frequency (headless_main.c's way) */
+    guint nd = 0;
+    SkimFt8Dial *ds = skim_hd_ft8_dials(f, &nd);
+    qsort(ds, nd, sizeof *ds, dial_cmp);
+    for (guint i = 0; i < nd; i++) {
+      skim_hd_wsjtx_add_dial(wsjtx, ds[i].band, ds[i].mode == SKIM_FT8_MODE_FT4, ds[i].dial_hz);
+    }
+    char *dj = skim_hd_wsjtx_dials_json(wsjtx);
+    printf("# wsjtx dials %s\n", dj);
+    g_free(dj);
+    g_free(ds);
+  }
   char *dials = skim_hd_ft8_dials_text(f);
   printf("# %s: centre %.1f kHz, %.0f kHz, start %.3f; dials %s; depth %u, %u threads%s\n", file,
          centre / 1e3, rate / 1e3, start, dials, depth, threads, file_b ? "; on both antennas" : "");
@@ -259,6 +305,14 @@ int main(int argc, char **argv) {
     }
   }
   skim_hd_ft8_free(f);
+  if (wsjtx) {                          /* what waits goes out (at most 2 min more) */
+    for (int k = 0; k < 12000 && skim_hd_wsjtx_sent(wsjtx) + skim_hd_wsjtx_failed(wsjtx) < nmsgs; k++) {
+      g_usleep(10000);
+    }
+    printf("# wsjtx: %u messages it spots, %" G_GUINT64_FORMAT " sent, %" G_GUINT64_FORMAT " not delivered\n", nmsgs,
+           skim_hd_wsjtx_sent(wsjtx), skim_hd_wsjtx_failed(wsjtx));
+    skim_hd_wsjtx_free(wsjtx);
+  }
   if (pipe_ab) {
     skim_pipeline_stop(pipe_ab);
     skim_pipeline_free(pipe_ab);

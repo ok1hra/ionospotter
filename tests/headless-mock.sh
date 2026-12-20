@@ -38,6 +38,7 @@ unset INVOCATION_ID JOURNAL_STREAM SKIM_SUPERVISED
 FEED=$((20000 + RANDOM % 5000))
 HTTP=$((25000 + RANDOM % 5000))
 RBNP=$((35000 + RANDOM % 5000))
+FTP=$((40000 + RANDOM % 5000))
 cat > "$T/headless.ini" <<EOF
 [radio]
 type=mock
@@ -51,9 +52,11 @@ suppress_cw_on_rtty=true
 call=TEST
 port=$FEED
 settle_nodict_s=0
+rbn=CW,RTTY,FT8,FT4
 [rbn]
 enabled=true
 port=$RBNP
+ft_port=$FTP
 [status]
 console_s=0
 http_port=$HTTP
@@ -280,13 +283,22 @@ check "stats.json from outside: the memory's series null (the CPU there)" $?
 # on the [rbn] port is status.json rbn.call — Status links the RBN's page of
 # it — for everyone, null again once the Aggregator has gone
 rc() { curl -s "$@" | python3 -c "import json,sys; r=json.load(sys.stdin)['rbn']; print(r and r['call'])" 2>&1; }
-r1= r2= r3=
+r1= r2= r3= r4=
 if exec 8<>"/dev/tcp/127.0.0.1/$RBNP"; then
   printf 'ok1abc-1\r\nSKIMMER/SETT\r\n' >&8
   for _ in $(seq 30); do
     r1=$(rc "$M/status.json"); [[ $r1 == OK1ABC-1 ]] && break; sleep 0.2
   done
   r2=$(rc -b "$T/jarv" -H "$XF" "$M/status.json")
+  # FT8/FT4 to its FT# tab (2026-12-20): a dial a port, from ft_port up by frequency
+  r4=$(curl -s "$M/status.json" | python3 -c "
+import json,sys
+f=json.load(sys.stdin)['rbn']['ft']; d=f['dials']; p=$FTP
+k=[(x['band'],x['mode'],x['dial']) for x in d]
+ok=(f['port']==p and [x['port'] for x in d]==list(range(p,p+len(d))) and [x['dial'] for x in d]==sorted(x['dial'] for x in d)
+    and ('40m','FT4',7047500) in k and ('40m','FT8',7074000) in k and ('20m','FT8',14074000) in k and ('20m','FT4',14080000) in k
+    and f['sent']==0)
+print('ok' if ok else f)" 2>&1)
   exec 8>&-
   for _ in $(seq 30); do
     r3=$(rc "$M/status.json"); [[ $r3 == None ]] && break; sleep 0.2
@@ -294,6 +306,10 @@ if exec 8<>"/dev/tcp/127.0.0.1/$RBNP"; then
 fi
 [[ $r1 == OK1ABC-1 && $r2 == OK1ABC-1 && $r3 == None ]]
 check "status.json: rbn.call = the call the RBN Aggregator logged in with, from outside too, null once it left ($r1 $r2 $r3)" $?
+[[ $r4 == ok ]]
+check "status.json: rbn.ft — the FT8/FT4 dials on ports from [rbn] ft_port up, by frequency ($r4)" $?
+grep -q "rbn: FT8/FT4 dials to the Aggregator's FT# sources: UDP $FTP " "$T/log"
+check "log: the FT# sources' ports" $?
 [[ $(curl -s -b "$T/jar" "http://127.0.0.1:$HTTP/api/log") == '[{"t":'*'"text":"ionospotter '* ]]; check "web: the log" $?
 [[ $(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' --path-as-is "http://127.0.0.1:$HTTP/../headless.ini") == 404 ]]
 check "web: no path out of the page" $?
