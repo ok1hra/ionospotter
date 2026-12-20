@@ -134,6 +134,8 @@ h2.sect { margin: 4px 0 8px; }
 .sum-kv b small { color: var(--mut); font-weight: 400; margin-left: 3px; }
 .sum-kv3 { grid-template-columns: 1fr auto auto; }
 .sum-kv3 em { font-style: normal; font-size: 11px; color: var(--mut); text-align: right; letter-spacing: .06em; }
+.sum-kv span.sub { padding-left: 12px; font-size: 12px; }
+.sum-kv span.sub i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
 .sum-box > .small { font-size: 12px; margin-top: 6px; }
 .sum-box > .small.ok { color: var(--ok); }
 .tile.hero { grid-column: span 2; background: linear-gradient(90deg, #10251c, var(--panel)); }
@@ -241,6 +243,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .legend i { width: 10px; height: 10px; display: inline-block; }
 .legend i.ramp { width: 46px; }
 .legend i.line { width: 14px; height: 0; border-top: 2px solid var(--fg); opacity: .75; }
+.legend i.line.dash { border-top-style: dashed; }
 .legend i.line.dash { border-top: 2px dashed var(--bad); opacity: 1; }
 .timebar { display: flex; align-items: center; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
 .timebar .t-track { flex: 1 1 320px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }

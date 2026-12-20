@@ -923,7 +923,9 @@ static void bucket_out(GString *o, const Bucket *k, Agg agg, guint i) {
   if (!k->n) { g_string_append(o, "null"); return; }
   const double v = agg == AGG_MEAN ? k->acc / k->n : k->acc;
   char num[G_ASCII_DTOSTR_BUF_SIZE];
-  g_ascii_formatd(num, sizeof(num), "%.4g", v);
+  /* a count whole (exact, and no longer than "1.234e+04"): a worker's part
+   * is taken from it on the page (whist.h) */
+  g_ascii_formatd(num, sizeof(num), agg == AGG_SUM && v == rint(v) && fabs(v) < 1e7 ? "%.7g" : "%.4g", v);
   g_string_append(o, num);
 }
 

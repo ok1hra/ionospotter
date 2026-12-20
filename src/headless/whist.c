@@ -14,7 +14,7 @@
 
 #define NTIER   3
 #define MAGIC   0x54534857u              /* "WHST" */
-#define VERSION 2                        /* 2026-12-19: + the memory (1: carried over) */
+#define VERSION 3                        /* 2026-12-20: + the losses (1, 2: carried over) */
 
 static const struct { guint res, len; } TIER[NTIER] = {
   { 1, 7 * 24 * 60 },                          /* 1 min × 7 days  (stats.h's rings) */
@@ -22,10 +22,14 @@ static const struct { guint res, len; } TIER[NTIER] = {
   { 60, 2 * 365 * 24 },                        /* 1 h × 2 years                  */
 };
 
-typedef enum { AGG_MEAN, AGG_MAX, AGG_LAST } Agg;
+typedef enum { AGG_MEAN, AGG_MAX, AGG_LAST, AGG_SUM } Agg;
 const char *const SKIM_WH_KEY[SKIM_WH_N] = { "cpu", "cpu_helpers", "cpu_temp", "lost", "cpus",
-                                             "mem_anon", "mem_swap", "mem_helpers" };
-static const Agg AGG[SKIM_WH_N] = { AGG_MEAN, AGG_MEAN, AGG_MAX, AGG_MAX, AGG_LAST, AGG_MEAN, AGG_MEAN, AGG_MEAN };
+                                             "mem_anon", "mem_swap", "mem_helpers",
+                                             "pipe_drop", "pipe_blocks", "ft8_skip", "ft8_cycles", "js8_skip", "js8_periods",
+                                             "digi_drop", "v4_late", "lost_mean", "digi_drop_mean", "v4_late_mean" };
+static const Agg AGG[SKIM_WH_N] = { AGG_MEAN, AGG_MEAN, AGG_MAX, AGG_MAX, AGG_LAST, AGG_MEAN, AGG_MEAN, AGG_MEAN,
+                                    AGG_SUM, AGG_SUM, AGG_SUM, AGG_SUM, AGG_SUM, AGG_SUM,
+                                    AGG_MAX, AGG_MAX, AGG_MEAN, AGG_MEAN, AGG_MEAN };
 
 typedef struct {
   gint64  start;                               /* unix minute, 0 = empty      */
@@ -33,13 +37,20 @@ typedef struct {
   guint16 n[SKIM_WH_N];                        /* minutes in it                */
 } Slot;
 
-/* Version 1 (2026-12-16 … 12-19): the first five values, no memory. */
+/* Version 1 (2026-12-16 … 12-19): the first five values, no memory;
+ * version 2 (… 12-20): the first eight, no losses. */
 #define V1_N 5
+#define V2_N 8
 typedef struct {
   gint64  start;
   float   v[V1_N];
   guint16 n[V1_N];
 } SlotV1;
+typedef struct {
+  gint64  start;
+  float   v[V2_N];
+  guint16 n[V2_N];
+} SlotV2;
 
 typedef struct {
   char    *name;
@@ -76,21 +87,34 @@ static void worker_free(gpointer p) {
   g_free(k);
 }
 
+/* an older layout's slots into ours: its nv first values, the rest empty */
+#define CARRY(T, NV)                                                         \
+  for (guint s = 0; s < TIER[t].len; s++, p += sizeof(T)) {                  \
+    T o;                                                                     \
+    memcpy(&o, p, sizeof o);                                                 \
+    Slot *sl = &k->ring[t][s];                                               \
+    sl->start = o.start;                                                     \
+    memcpy(sl->v, o.v, sizeof(float) * (NV));                                \
+    memcpy(sl->n, o.n, sizeof(guint16) * (NV));                              \
+  }
+
 static void load(SkimHdWhist *w, const char *path, const char *name) {
   char *data = NULL;
   gsize len = 0;
   if (!g_file_get_contents(path, &data, &len, NULL)) { return; }
   guint32 head[4] = { 0 };
-  gsize want = sizeof head, want1 = sizeof head;
+  gsize want = sizeof head, want1 = sizeof head, want2 = sizeof head;
   for (guint t = 0; t < NTIER; t++) {
     want += sizeof(Slot) * TIER[t].len;
     want1 += sizeof(SlotV1) * TIER[t].len;
+    want2 += sizeof(SlotV2) * TIER[t].len;
   }
   if (len >= sizeof head) { memcpy(head, data, sizeof head); }
   const gboolean now = len == want && head[0] == MAGIC && head[1] == VERSION && head[2] == SKIM_WH_N &&
                        head[3] == sizeof(Slot);
   const gboolean v1 = len == want1 && head[0] == MAGIC && head[1] == 1 && head[2] == V1_N && head[3] == sizeof(SlotV1);
-  if (!now && !v1) {
+  const gboolean v2 = len == want2 && head[0] == MAGIC && head[1] == 2 && head[2] == V2_N && head[3] == sizeof(SlotV2);
+  if (!now && !v1 && !v2) {
     g_message("workers' history: %s is of another layout — started again", path);
     g_free(data);
     return;
@@ -101,20 +125,16 @@ static void load(SkimHdWhist *w, const char *path, const char *name) {
     if (now) {
       memcpy(k->ring[t], p, sizeof(Slot) * TIER[t].len);
       p += sizeof(Slot) * TIER[t].len;
-      continue;
-    }
-    for (guint s = 0; s < TIER[t].len; s++, p += sizeof(SlotV1)) {   /* version 1: its memory stays null */
-      SlotV1 o;
-      memcpy(&o, p, sizeof o);
-      Slot *sl = &k->ring[t][s];
-      sl->start = o.start;
-      memcpy(sl->v, o.v, sizeof o.v);
-      memcpy(sl->n, o.n, sizeof o.n);
+    } else if (v2) {
+      CARRY(SlotV2, V2_N)
+    } else {
+      CARRY(SlotV1, V1_N)
     }
   }
-  if (v1) {
+  if (!now) {
     k->dirty = TRUE;                           /* written again in this layout */
-    g_message("workers' history: %s carried over from version 1 (no memory before)", path);
+    g_message("workers' history: %s carried over from version %u (no %s before)", path, head[1],
+              v1 ? "memory and losses" : "losses");
   }
   g_hash_table_replace(w->w, k->name, k);
   g_free(data);
@@ -158,7 +178,8 @@ void skim_hd_whist_put(SkimHdWhist *w, const char *worker, gint64 minute, const 
     for (guint j = 0; j < SKIM_WH_N; j++) {
       if (!isfinite(v[j])) { continue; }
       switch (AGG[j]) {
-        case AGG_MEAN: s->v[j] += v[j]; break;
+        case AGG_MEAN:
+        case AGG_SUM:  s->v[j] += v[j]; break;
         case AGG_MAX:  s->v[j] = s->n[j] ? MAX(s->v[j], v[j]) : v[j]; break;
         case AGG_LAST: s->v[j] = v[j]; break;
       }
@@ -248,7 +269,8 @@ void skim_hd_whist_json(SkimHdWhist *w, GString *o, gint64 t0, guint step_min, g
         if (!sl->n[j]) { continue; }
         Bucket *x = &bk[(gsize)b * SKIM_WH_N + j];
         switch (AGG[j]) {
-          case AGG_MEAN: x->acc += sl->v[j]; break;
+          case AGG_MEAN:
+          case AGG_SUM:  x->acc += sl->v[j]; break;
           case AGG_MAX:  x->acc = x->n ? MAX(x->acc, sl->v[j]) : sl->v[j]; break;
           case AGG_LAST: if (!x->n || sl->start >= x->at) { x->acc = sl->v[j]; x->at = sl->start; } break;
         }
@@ -270,7 +292,8 @@ void skim_hd_whist_json(SkimHdWhist *w, GString *o, gint64 t0, guint step_min, g
           continue;
         }
         char num[G_ASCII_DTOSTR_BUF_SIZE];
-        g_ascii_formatd(num, sizeof num, "%.4g", AGG[j] == AGG_MEAN ? x->acc / x->n : x->acc);
+        /* a count whole, as stats.json's own (the page takes it from the hub's) */
+        g_ascii_formatd(num, sizeof num, AGG[j] == AGG_SUM ? "%.9g" : "%.4g", AGG[j] == AGG_MEAN ? x->acc / x->n : x->acc);
         g_string_append(o, num);
       }
       g_string_append_c(o, ']');

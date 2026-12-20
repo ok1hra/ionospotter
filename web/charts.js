@@ -471,6 +471,8 @@ const Charts = (() => {
   // opts.mark: { value, label } — a level to compare with (a memory limit),
   // dashed, inside the scale. opts.tipRows: [{ name, values, fmtV }] — more
   // rows in the tip, drawn nowhere (a part of a part: the huge pages).
+  // layers: { name, color, values[, opacity][, hatch: stripes in its colour] }
+  let hatchSeq = 0;
   function area(box, x, layers, total, fmtV, totalName, right, opts = {}) {
     const { svg, W, H } = frame(box, 180);
     const markV = opts.mark && opts.mark.value > 0 ? opts.mark.value : null;
@@ -501,7 +503,14 @@ const Charts = (() => {
         }
         i = j + 1;
       }
-      if (d) el('path', { d, fill: l.color, 'fill-opacity': l.opacity ?? 0.8, stroke: 'none' }, svg);
+      if (d && l.hatch) {                                       // hatched in its colour: another PC's part
+        const id = `hatch${++hatchSeq}`;
+        const pat = el('pattern', { id, patternUnits: 'userSpaceOnUse', width: 6, height: 6, patternTransform: 'rotate(45)' },
+          el('defs', {}, svg));
+        el('rect', { width: 6, height: 6, fill: l.color, 'fill-opacity': 0.3 }, pat);
+        el('rect', { width: 3, height: 6, fill: l.color, 'fill-opacity': 0.95 }, pat);
+        el('path', { d, fill: `url(#${id})`, stroke: l.color, 'stroke-width': 0.8, 'stroke-opacity': 0.9 }, svg);
+      } else if (d) el('path', { d, fill: l.color, 'fill-opacity': l.opacity ?? 0.8, stroke: 'none' }, svg);
       for (let i = 0; i < n; i++) if (ok(i)) base[i] += l.values[i];
     }
     let d = '', pen = false;
@@ -521,8 +530,10 @@ const Charts = (() => {
       t.textContent = opts.mark.label;
     }
     let ry = null;
+    // right.more: further lines on the same right scale (each its colour, `dash`)
+    const rMore = (right && right.more) || [];
     if (right) {                                   // the second scale, at the right
-      const rMax = niceMax(Math.max(0, ...right.values.filter((v) => v != null)));
+      const rMax = niceMax(Math.max(0, ...[right, ...rMore].flatMap((q) => q.values.filter((v) => v != null))));
       ry = (v) => a.t + a.ph - (a.ph * Math.min(v, rMax)) / rMax;
       for (let i = 0; i <= 4; i++) {
         const t = el('text', { x: W - a.r + 6, y: a.t + a.ph - (a.ph * i) / 4 + 4, 'font-size': 11,
@@ -537,6 +548,16 @@ const Charts = (() => {
       });
       el('path', { d: rd, fill: 'none', stroke: right.color, 'stroke-width': 2, 'stroke-linejoin': 'round',
                    'stroke-linecap': 'round' }, svg);
+      for (const q of rMore) {
+        let qd = '', qp = false;
+        q.values.forEach((v, i) => {
+          if (v == null) { qp = false; return; }
+          qd += `${qp ? 'L' : 'M'}${px(i).toFixed(1)},${ry(v).toFixed(1)}`;
+          qp = true;
+        });
+        el('path', { d: qd, fill: 'none', stroke: q.color, 'stroke-width': 1.5, 'stroke-linejoin': 'round',
+                     ...(q.dash ? { 'stroke-dasharray': q.dash } : {}) }, svg);
+      }
     }
     crossLine(box, svg, a.t, a.t + a.ph, (i) => Math.round(px(i)) + 0.5);
     const tt = tip(box);
@@ -550,6 +571,7 @@ const Charts = (() => {
       if (ok(i)) for (const l of [...layers].reverse()) rows.push({ value: fmtV(l.values[i]), label: l.name, color: l.color });
       else if (total[i] != null) rows.push({ value: '–', label: 'no split recorded' });
       if (right) rows.push({ value: right.values[i] == null ? '–' : right.fmtV(right.values[i]), label: right.name, color: right.color });
+      for (const q of rMore) if (q.values[i] != null) rows.push({ value: (q.fmtV || right.fmtV)(q.values[i]), label: q.name, color: q.color });
       for (const t of opts.tipRows || []) if (t.values[i] != null) rows.push({ value: t.fmtV(t.values[i]), label: t.name });
       tt.show((px(i) * r.width) / W, (py(total[i] ?? 0) * r.height) / H, x.label(i), rows);
     });

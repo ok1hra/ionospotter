@@ -1355,7 +1355,19 @@ here; what was done and why is in git.
   the hub's history; MING also its machine → `whist.c`, Statistics →
   Workers — the load; the temperatures in the CPU card's chart beside the
   hub's, 2026-12-17; its memory under the load, 2026-12-19, Dan: whist v2,
-  mem_anon/swap/helpers, a v1 file carried over), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
+  mem_anon/swap/helpers, a v1 file carried over; its losses, 2026-12-20,
+  Dan: "zobrazují se někde losses na workerech, asi stačí v grafu jiná
+  barva a vysvětlivky" — whist v3 keeps MING's loss keys a worker by
+  their own names (`pipe_drop` … `js8_periods` summed, `digi_drop`,
+  `v4_late` worst, `lost_mean` …`v4_late_mean`), never sent twice
+  (`SKIM_WH_MACHINE_N`); the hub's series still hold them summed, so
+  "What the decoders let go" stacks this PC's rest in the modes' colours
+  and each helper's part hatched in its Workers colour, its IQ lost dashed
+  at the right (Charts.area `hatch`, `right.more`), and Losses has rows
+  "of it on <name>" / "<name>'s own" / "<name>: IQ lost from this PC";
+  stats.json writes an integer sum whole (`%.7g`: 12345, not 1.234e+04)
+  so the page can take a part from it; history before v3 counts as this
+  PC's), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
   <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
   hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
   tab's picker, warnings into the hub's log), `STATUS` → the Workers table
