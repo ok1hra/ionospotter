@@ -441,18 +441,18 @@ static void synthetic_rtty(const char *dir) {
 /* the learned layer (preset learned): four hypothesis lines of the 40 m
  * fixture (with the station's own dictionary: ob … eeg filled from its
  * own/) and the P the Python models (LightGBM, float32 input) gave them —
- * without the dictionary (model-v21p) and with it (model-v21o): the C trees
+ * without the dictionary (model-v21p3) and with it (model-v21o3): the C trees
  * must agree; a new model (callev_gbdt_tables.h, callev_gbdo_tables.h) = new
  * lines (tools/pileup-sim/nn/export_c.py's model, real_train.py --model) */
 static const struct { const char *line; double p, po; } GBDT_ROWS[] = {
   { "1796324318.107\t7023991.3\t7023996.7\tRR5NN\tRR5NN\t0\t0\t0\t0\t0.40547\t0\t0\t1\t0\t0\t0.69315\t0\t0\t1.9791\t0\t0\t1\t1\t0\t0\t-1.0\t12\t23\t1\t0\t0\t0\t1\t0\t1\t0.0\t1\t1\t0\t1\t5\t1\t0\t10\t0\t0\t5\t1\t0\t0\t0\t0.18241\t0.099206\t1\t0.18241\t7.393\t2\t1\t0\t0\t0\t-1.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t0\t0\t0\t4\t1\t5\t2\t0\t0",
-    0.047387558934610594, 0.029853682758718882 },
+    0.04675221952278364, 0.022030678975697906 },
   { "1796324811.931\t7009990.3\t7009986.0\tYT3M\tYT3T\t0\t0\t0\t0\t-0.69315\t0\t0\t1\t0\t0\t0.69315\t0\t1\t1.6886\t0\t0\t1\t1\t0\t0\t-1.0\t3\t2\t1\t0\t0\t0\t1\t0\t0\t0.0\t0\t1\t1\t1\t4\t1\t-0.00044785\t3.3099\t1.3863\t1\t4\t1\t-0.00044785\t1.3863\t-0.00017914\t0.99752\t0.9736\t4\t0.99752\t13.24\t45\t3\t0\t0\t0\t-1.0\t0\t0\t0\t0\t1\t1\t1\t0\t0\t0\t0\t1\t0\t5000.0\t1\t6\t0\t5\t2\t0\t0\t0\t0",
-    0.4623977853882559, 0.5006161980989458 },
+    0.5009949294853558, 0.5116247764059324 },
   { "1796328752.987\t7029447.3\t7029449.4\tG4YWL\tG4YWL\t0.69315\t0\t0\t0\t-0.69315\t1.3863\t0\t1\t1\t0\t0.69315\t0\t0\t1.3297\t1\t0\t1\t1\t0\t0\t-1.0\t1\t3\t1\t1\t3\t3\t0\t0\t0\t0.0\t1\t1\t0\t1\t5\t1\t-2.5989\t0.1612\t0.69315\t0\t5\t1\t-0\t0\t-0.51978\t0.0054476\t0.064356\t2\t0.0054476\t0.03031\t7\t1\t1\t0\t0\t-1.0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t3\t3\t0\t0\t0\t5\t6\t1\t0",
-    0.21187090138164258, 0.8668062272487153 },
+    0.2787312745524829, 0.8166308372462185 },
   { "1796328912.987\t7025485.4\t7025478.8\tR4FDH\tR4FDH\t2.9957\t0\t2\t0\t-0.40547\t1.0986\t0\t1\t1\t0\t2.6391\t0\t1\t5.9912\t19\t0\t19\t13\t0\t0\t391.0\t6\t5\t1\t1\t2\t2\t0\t0\t0\t394.7\t1\t1\t1\t1\t5\t1\t0\t1.491\t2.9444\t1\t5\t1\t0\t2.9444\t0\t1\t0.99574\t19\t1\t17.89\t6\t19\t19\t0\t0\t391.0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t5000.0\t0\t0\t0\t0\t0\t2\t2\t0\t0",
-    0.9995522172348001, 0.9989996502386154 },
+    0.9990067636129286, 0.9989612287731199 },
 };
 
 static void gbdt_rows(void) {
@@ -547,15 +547,15 @@ static int fixture(const char *tool) {
 }
 
 /* the learned preset's names: in the config "learned", its spots
- * "learned-0.1" ("o" once the model with its own dictionary decided); any
+ * "learned-0.2" ("o" once the model with its own dictionary decided); any
  * other preset has none of its own here */
 static void learned_names(void) {
   SkimCallevPreset p;
   check(skim_callev_preset_parse("learned", &p) && p == SKIM_CALLEV_LEARNED, "learned: the config's name");
-  check(strcmp(skim_callev_preset_tag(SKIM_CALLEV_LEARNED), "learned-0.1") == 0, "learned: its tag learned-0.1");
+  check(strcmp(skim_callev_preset_tag(SKIM_CALLEV_LEARNED), "learned-0.2") == 0, "learned: its tag learned-0.2");
   SkimCallev *x = skim_callev_new(SKIM_CALLEV_LEARNED, NULL, NULL);
   const char *t = skim_callev_learned_tag(x);
-  check(t && strcmp(t, "learned-0.1") == 0, "learned: no spot yet, no dictionary: learned-0.1");
+  check(t && strcmp(t, "learned-0.2") == 0, "learned: no spot yet, no dictionary: learned-0.2");
   skim_callev_free(x);
   x = skim_callev_new(SKIM_CALLEV_V2, NULL, NULL);
   check(skim_callev_learned_tag(x) == NULL, "learned: v2 has no learned tag");
