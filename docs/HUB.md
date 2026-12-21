@@ -144,8 +144,10 @@ below; an older hub ignores what it does not know):
   history still holds them summed, so the page takes each worker's part
   out of it.
   stats.json `workers` {name: {cpu, cpu_helpers, cpu_temp, lost, cpus,
-  mem_anon, mem_swap, mem_helpers}} on its own buckets, the LAN and the
-  manager only → Statistics → Workers (the load, a line a worker; under it
+  mem_anon, mem_swap, mem_helpers, the losses}} on its own buckets — to
+  everyone since 2026-12-21 (Dan: "nevidim grafy workeru, jsou skryte z
+  verejne ip?"), the `mem_*` null from outside as the hub's own memory —
+  → Statistics → Workers (the load, a line a worker; under it
   the memory the same way — the three summed, from 0; the hub's own are its
   CPU and Memory cards — 2026-12-20, Dan: "k čemu jsou ve worker grafech
   čáry this PC, když mají svoje grafy?"), the CPU card's temperature chart
