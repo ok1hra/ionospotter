@@ -150,7 +150,7 @@ gboolean    skim_callev_set_knob(SkimCallev *x, const char *name, double v);
  * station's own dictionary (the line's ob … eeg, own_calls.h). */
 double      skim_callev_gbdt_p(const char *line, gboolean own);
 
-/* learned's name for its spots: "learned-0.1", "learned-0.1o" while the
+/* learned's name for its spots: "learned-0.2", "learned-0.2o" while the
  * model with the station's own dictionary decided its last spot; NULL for
  * any other preset (its tag is skim_callev_preset_tag's). */
 const char *skim_callev_learned_tag(const SkimCallev *x);

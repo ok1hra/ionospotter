@@ -231,11 +231,13 @@ const char *skim_callev_preset_name(SkimCallevPreset p) {
 
 /* -0.1 / .1: a call cut in two joined, a portable call's piece held
  * (join_pieces, slash_hold; 2026-12-14) — before it the bare names. A new
- * change of what a preset spots takes the next number here. */
-static const char *const PRESET_TAG[SKIM_CALLEV_N_PRESETS] = { "fast-0.1", "balanced-0.1", "strict-0.1", "v2.1", "gated", "learned-0.1" };
+ * change of what a preset spots takes the next number here. learned-0.2:
+ * both models retrained on the datalog up to 2026-12-21 (EXTRACTOR.md,
+ * "Retrained on more air"). */
+static const char *const PRESET_TAG[SKIM_CALLEV_N_PRESETS] = { "fast-0.1", "balanced-0.1", "strict-0.1", "v2.1", "gated", "learned-0.2" };
 /* learned's tag with an "o" while the model with its own dictionary decides:
  * the extractors' page marks the change as a version's. Moves with PRESET_TAG. */
-static const char *const LEARNED_TAG_O = "learned-0.1o";
+static const char *const LEARNED_TAG_O = "learned-0.2o";
 
 const char *skim_callev_preset_tag(SkimCallevPreset p) {
   return p < SKIM_CALLEV_N_PRESETS ? PRESET_TAG[p] : PRESET_TAG[SKIM_CALLEV_BALANCED];

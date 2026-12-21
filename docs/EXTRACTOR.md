@@ -928,6 +928,48 @@ dictionary, `callev_gbdt_tables.h` = model-v21p) and `learned-0.1o` (with its ow
 model-v21o); `/extractors.html` joins both — and the RBN dictionary's `learned-0.1k` of a few hours — on learned's
 line.
 
+### Retrained on more air (`learned-0.2`, 2026-12-21, Dan)
+
+Dan, 2026-12-21: "kdy bude vhodna chvile na preuceni … nebo je lepsi pockat az se zaplni cely disk metadaty?" —
+not to wait: at 80 % the datalog stops or deletes its oldest sessions (`[datalog] when_full`), the training's own,
+and each added week gives less. Both models retrained by the recipe above (`real_train.py v21`, `--min-reads 2`,
+the same sets, 5 folds by band-hour, 400 trees of 31 leaves) on the 12-15 roots (CQWW 243 band-hours, hra3's first
+two datalogs 341 + 123), the week that was the 12-15 test (hra3-dl3, 641), hra3's [datalog] of 2026-12-15 08:43Z …
+12-18 (597) and the hra2 worker's (61) — 2068 band-hours with the held-out sets, 7.61 M rows (model-v21p2,
+model-v21o2). The dictionary: the 12-15 one (11-19 … 12-15) completed by hra3's datalog spots (33 days); a row
+reads the 30 days before its day, never that day.
+
+A fresh test, never trained on ("s testem na 12-19 až 12-21"): 2026-12-19 00Z … 12-21 16Z, 520 band-hours — hra3's
+weekend (284, a contest: the RBN carried 4× a weekday's spots), its Monday (101) and the worker's 160/30 m (135);
+the C replay (`--preset learned`, `--own` the product's day files), judged against the RBN's telnet feed of the
+same datalog (OK1HRA left out), a call once a band-hour, θ 0.97:
+
+| | calls | RBN-confirmed | day | bust | day+bust |
+|---|---|---|---|---|---|
+| v2.1 | 15957 | 15666 | 216 | 38 | 1.59 % |
+| learned-0.1 (model-v21p) | 16136 | 15924 | 165 | 26 | 1.18 % |
+| retrained, without the dictionary | 16059 | 15866 | 155 | 19 | 1.08 % |
+| learned-0.1o (model-v21o) | 16306 | 16073 | 186 | 27 | 1.31 % |
+| retrained, with the dictionary | 16143 | 15950 | 156 | 18 | 1.08 % |
+
+At the same error (θ swept 0.90–0.995 by 0.005, the confirmed calls interpolated), with the dictionary: 0.8 %
+15490 → 15661, 1.0 % 15728 → 15875, 1.2 % 15943 → 16093; without: 15461 → 15531, 15738 → 15763, 15940 → 15962
+(at 1.5 % 16228 → 16161). By part, with the dictionary at 1.0 %: the weekend 12000 → 12078, Monday 996 → 1074,
+the worker 2661 → 2733 — the gain where the training had least: off a contest and 160/30 m. The model with the
+dictionary is the one that decides on a station with a week of its own spots (every band of hra3 that week); the
+one without only before that. θ stays 0.97.
+
+**The models shipped** (Dan, same day: "proč jsi netrénoval na všech datech včetně dnešních?"): the test judged the
+recipe, so the product takes it on everything — 2588 band-hours, 9.43 M rows, the test's included (model-v21p3,
+model-v21o3 → `callev_gbdt_tables.h`, `callev_gbdo_tables.h`; spots `learned-0.2`, `learned-0.2o`). Out of fold,
+θ 0.97, calls / confirmed / day+bust: the 2006 open band-hours of before, with the dictionary 63630 / 63019 / 541
+(0.85 %) → 63588 / 62979 / 538 (0.85 %), without 63167 / 62482 / 599 (0.95 %) → 63124 / 62450 / 592 (0.94 %);
+the test's 520, now out of fold (a little in its favour: other band-hours of the same days were in its training),
+with 16143 / 15950 / 174 (1.08 %) → 16162 / 15990 / 155 (0.96 %), without 16059 / 15866 / 174 → 16040 / 15852 / 168
+(1.05 %). Python = C on the test (every part, all six models) and on both fixtures (20 m 177 / 178 spots, 40 m
+84 / 88). The models, the scripts and every result: hra3 `~/research/nn-r1221/`; the older models stay on hra2's
+`/mnt/sda/skimmer-sim/` (`v21/plain`, `own/m30`).
+
 ## Reproduce
 
 - `SKIM_DCW4_WTAP=words.wtap ionospotter-replay …` (with `SKIM_DCW4_SYNC=1`) writes a band-hour's words and their

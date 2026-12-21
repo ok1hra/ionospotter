@@ -208,7 +208,8 @@ here; what was done and why is in git.
   its own) — a next change of what a preset spots = the next number. The
   learned preset (`extractor = learned`, 2026-12-15):
   v2.1's rules inside, a GBDT decides (`nn_decide`, `callev_gbdt_tables.h`);
-  its spots are `learned-0.1`. CW only. **Offline only** (Dan, 2026-12-15:
+  its spots are `learned-0.2` (both models retrained on the datalog to
+  2026-12-21, EXTRACTOR.md "Retrained on more air"; `learned-0.1` before). CW only. **Offline only** (Dan, 2026-12-15:
   every function works without the internet): the RBN labels its training,
   never a run — the RBN dictionary (`rbn_calls.c`, `known_calls.c`,
   `learned-0.1k`) left the product the same day (in git, a2b8e07). **Its own
@@ -216,7 +217,7 @@ here; what was done and why is in git.
   (`spot_log_add`, not a peer's) into `own_calls.c` — a call's CW bands and
   digital days a UTC day, `<state>/ionospotter/own-calls/`, 31 days, filled
   once from [db] by a child (`--own-calls-seed`); from 7 days on the model
-  with it decides (`callev_gbdo_tables.h`, spots `learned-0.1o`); gate
+  with it decides (`callev_gbdo_tables.h`, spots `learned-0.2o`); gate
   `own-calls`; EXTRACTOR.md "Its own dictionary". EXTRACTOR.md "The learned decision layer". hra2 runs
   `extractor=current` since 2026-12-03 until a build with this (which reads
   it as balanced). Its spot
