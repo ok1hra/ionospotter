@@ -1367,7 +1367,10 @@ here; what was done and why is in git.
   "of it on <name>" / "<name>'s own" / "<name>: IQ lost from this PC";
   stats.json writes an integer sum whole (`%.7g`: 12345, not 1.234e+04)
   so the page can take a part from it; history before v3 counts as this
-  PC's), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
+  PC's; to everyone since 2026-12-21, Dan: "nevidim grafy workeru, jsou
+  skryte z verejne ip?" — `web_stats` adds whist for a visitor from outside
+  too and stats_public nulls its `mem_*` as this PC's; the disk and the
+  shared IQ's history stay the LAN's), `DLF` (its [datalog] shipped by `dlship.c` into `<dir>/workers/
   <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
   hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
   tab's picker, warnings into the hub's log), `STATUS` → the Workers table

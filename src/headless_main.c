@@ -4169,7 +4169,8 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
  * too (Dan: the public statistics show the CPU chart), and since 2026-12-09
  * the losses — IQ lost, the board's FIFO overflows, what the decoders let
  * go and what each is out of (Dan: "Statistics Losses se má zobrazovat i
- * veřejným návštěvníkům"). */
+ * veřejným návštěvníkům"). The workers' machines (whist.h) the same way: a
+ * worker's mem_* null, its load, temperature and losses kept. */
 static char *stats_public(const char *full) {
   static GRegex *re;
   if (!re) {
@@ -4202,25 +4203,31 @@ static char *web_stats(GHashTable *q, SkimHdWebWho who, guint *st, const char **
     c_body = skim_stats_json(h->stats, end, hours, step);
     c_end = end; c_hours = hours; c_step = step; c_at = now;
   }
-  if (who == SKIM_HD_WEB_PUBLIC) { return stats_public(c_body); }
-  /* the LAN and the manager: the disk IonoSpotter's data takes, on the same
-   * buckets (diskuse.h; never to a visitor from outside — Dan, 2026-12-09) */
+  const gboolean pub = who == SKIM_HD_WEB_PUBLIC;
+  /* on the same buckets: the disk IonoSpotter's data takes (diskuse.h) and
+   * the shared IQ (share_hist.h: the LAN's own programs) to the LAN and the
+   * manager only (never to a visitor from outside — Dan, 2026-12-09); the
+   * cluster's workers' machines (whist.h) to everyone since 2026-12-21 (Dan:
+   * "nevidim grafy workeru, jsou skryte z verejne ip?") — their load,
+   * temperature and losses as this PC's, their memory cut by stats_public as
+   * this PC's */
   gint64 now_s = 0, t0 = 0;
   guint step_min = 0, n = 0, res_min = 1;
   const gsize len = strlen(c_body);
-  /* … and the cluster's workers' machines (whist.h), the shared IQ
-   * (share_hist.h: the LAN's own programs), on the same buckets */
-  if ((h->disk || h->whist || h->shist) && len > 1 && c_body[len - 1] == '}' &&
+  if ((h->whist || (!pub && (h->disk || h->shist))) && len > 1 && c_body[len - 1] == '}' &&
       sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u,\"res_min\":%u",
              &now_s, &t0, &step_min, &n, &res_min) == 5) {
     GString *o = g_string_new_len(c_body, (gssize)len - 1);
-    if (h->disk) { skim_hd_disk_json(h->disk, o, t0, step_min * 60, n); }
+    if (h->disk && !pub) { skim_hd_disk_json(h->disk, o, t0, step_min * 60, n); }
     if (h->whist) { skim_hd_whist_json(h->whist, o, t0, step_min, res_min, n); }
-    if (h->shist) { skim_hd_share_hist_json(h->shist, o, t0, step_min, res_min, n); }
+    if (h->shist && !pub) { skim_hd_share_hist_json(h->shist, o, t0, step_min, res_min, n); }
     g_string_append_c(o, '}');
-    return g_string_free(o, FALSE);
+    if (!pub) { return g_string_free(o, FALSE); }
+    char *out = stats_public(o->str);
+    g_string_free(o, TRUE);
+    return out;
   }
-  return g_strdup(c_body);
+  return pub ? stats_public(c_body) : g_strdup(c_body);
 }
 
 /* ---- settings (POST from settings_from only — web.c checks) ---------------------- */

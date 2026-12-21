@@ -278,6 +278,31 @@ out=$("$HL" --find-spotters 2>&1)
 [[ $out == *"central"*" hub "*"OK1HUB"* && $out == *"pc2"*" worker "* ]]
 check "--find-spotters: the hub and the worker in their roles" $?
 
+# the worker's machine in the hub's history (whist.h, MING at the worker's
+# minute's end): at home whole; from outside (a proxy, a visitor signed in)
+# since 2026-12-21 its load, temperature and losses, its memory null as this
+# PC's — the disk still left out
+HM=http://127.0.0.1:$HHTTP
+wst() { python3 -c 'import json,sys
+d=json.load(sys.stdin); w=(d.get("workers") or {}).get("pc2")
+some=lambda k: w is not None and w.get(k) is not None and any(v is not None for v in w[k])
+print(w is not None, some("cpu"), some("cpu_temp"), some("pipe_drop"), some("mem_anon"), "disk" in d)' 2>&1; }
+v=
+for _ in $(seq 75); do
+  v=$(curl -s -b "$T/jarh" "$HM/stats.json?hours=1" | wst)
+  [[ $v == "True True "* ]] && break
+  sleep 1
+done
+# (the temperature where the machine has a sensor: a CI runner may have none;
+# the disk only once the hub has walked it)
+read -r w0 c0 t0 l0 m0 _ <<< "$v"
+[[ "$w0 $c0 $l0 $m0" == "True True True True" ]]
+check "stats.json at home: pc2's machine — load, losses, memory (temperature $t0)" $? "$v"
+XF='X-Forwarded-For: 198.51.100.7'
+curl -s -o /dev/null -c "$T/jarv" -H "$XF" -H "Origin: $HM" -d 'call=OK1ABC' "$HM/api/visitor"
+v=$(curl -s -b "$T/jarv" -H "$XF" "$HM/stats.json?hours=1" | wst)
+[[ $v == "True True $t0 True False False" ]]; check "… from outside: its load, temperature and losses, no memory, no disk" $? "$v"
+
 # the hub assigns 40m to pc2 too: the hub restarts, the worker follows
 code=$(curl -s -b "$T/jarh" -o "$T/post" -w '%{http_code}' --data-urlencode $'bands=40m=7045500 cw @pc2\n20m=14045500 cw @pc2' \
        "http://127.0.0.1:$HHTTP/api/config")
