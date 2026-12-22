@@ -25,6 +25,7 @@ const char *const SKIM_PROP_MODE[SKIM_PROP_MODES] = { "CW", "RTTY", "FT8", "FT4"
 #define POOL_S        (30 * 86400)   /* the second rank: openings of 30 days …  */
 #define POOL_MIN      10             /* … at least 10 of them, else "learning"  */
 #define POOL_TIE      1.0f           /* scores a point apart or less: the same  */
+#define WEIGHT_N0     20.0f          /* a mode's weight: n / (n + 20) stations  */
 
 enum { F_PARTIAL = 1, F_CONTEST = 2 };
 
@@ -58,6 +59,8 @@ typedef struct {
   float  q;                          /* the index shown: idx ranked once more
                                       * among its kind's openings (pool_fill;
                                       * worked out, never kept)              */
+  float  w;                          /* a mode's weight in its band's score
+                                      * (mode_weight; worked out, never kept) */
 } Rec;
 
 struct _SkimHdProp {
@@ -273,6 +276,73 @@ static void past_of(const SkimHdProp *p, guint band, guint mode, Past *o) {
   }
 }
 
+/* ---- the band's score: its modes weighted ---------------------------------------- */
+
+/* A mode's weight in its band's score (Dan, 2026-12-22: "uprav váhu módů
+ * podle počtu stanic"): by the stations it usually hears on the band — the
+ * median of its last full openings, the same `usual` a contest is judged by;
+ * never this opening's own count, or a mode having a poor opening would weigh
+ * less for it. n / (n + 20): a mode heard by one or two stations hardly
+ * counts (its ranks are noise — hra3's 17 m: JS8, one station, ranked 72),
+ * 20 stations count half, from about a hundred the modes count alike, so
+ * FT8's thousands still do not drown CW's hundreds. */
+static float mode_weight(float usual) {
+  return usual > 0 ? usual / (usual + WEIGHT_N0) : 0.0f;
+}
+
+/* The band's score from its n mode records: their scores weighted, the full
+ * ones when there are any; where none weighs anything (no mode usually hears
+ * a station), their plain mean. */
+static float band_score(const Rec *m, guint n) {
+  gboolean full = FALSE;
+  for (guint i = 0; i < n; i++) { full |= isfinite(m[i].idx) && !(m[i].flags & F_PARTIAL); }
+  double sw = 0, s = 0, sp = 0;
+  guint np = 0;
+  for (guint i = 0; i < n; i++) {
+    if (!isfinite(m[i].idx) || (full && (m[i].flags & F_PARTIAL))) { continue; }
+    sw += m[i].w;
+    s += (double)m[i].w * m[i].idx;
+    sp += m[i].idx;
+    np++;
+  }
+  const double v = sw > 0 ? s / sw : np ? sp / np : NAN;
+  return isfinite(v) ? rintf((float)v * 10.0f) / 10.0f : NAN;   /* to 0.1, as the file keeps it */
+}
+
+/* The history read back: each mode record's weight as it was at its close
+ * (the band × mode's last HIST_N full openings before it, in the order kept,
+ * as past_of saw them) and each band line's score again from its modes — the
+ * lines kept from before the weights were plain means, and the 30 days the
+ * second rank looks back over must not mix the two. */
+typedef struct { float c[HIST_N]; guint n, pos; } CallRing;
+
+static void weights_fill(SkimHdProp *p) {
+  CallRing *rg = g_new0(CallRing, (gsize)MAX(p->nb, 1u) * SKIM_PROP_MODES);
+  for (guint i = 0; i < p->hist->len; i++) {
+    Rec *r = &g_array_index(p->hist, Rec, i);
+    if (r->mode != BAND_REC) {
+      CallRing *c = &rg[(gsize)r->band * SKIM_PROP_MODES + r->mode];
+      float tmp[HIST_N];
+      memcpy(tmp, c->c, sizeof(float) * c->n);
+      r->w = c->n >= HIST_MIN ? mode_weight(median(tmp, c->n)) : 0.0f;
+      if (!(r->flags & F_PARTIAL)) {
+        c->c[c->pos] = (float)r->calls;
+        c->pos = (c->pos + 1) % HIST_N;
+        c->n = MIN(c->n + 1, (guint)HIST_N);
+      }
+      continue;
+    }
+    guint j = i;                                 /* its modes: the records just before */
+    while (j > 0) {
+      const Rec *m = &g_array_index(p->hist, Rec, j - 1);
+      if (m->t != r->t || m->band != r->band || m->mode == BAND_REC) { break; }
+      j--;
+    }
+    if (j < i) { r->idx = band_score(&g_array_index(p->hist, Rec, j), i - j); }
+  }
+  g_free(rg);
+}
+
 /* ---- the second rank: the fifths ------------------------------------------------- */
 
 /* A mean of 3–5 ranks a mode, and the band's mean over its modes, stays near
@@ -347,9 +417,7 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
   PBand *b = &p->band[bi];
   const guint len = (guint)CLAMP((tc - b->open_t) / 60, 1, 65535);
   Rec recs[SKIM_PROP_MODES + 1];
-  guint nr = 0;
-  double sum = 0, sum_full = 0;
-  guint nidx = 0, nfull = 0, npart = 0;
+  guint nr = 0, npart = 0;
   guint8 bflags = 0;
   for (guint k = 0; k < SKIM_PROP_MODES; k++) {
     ModeAcc *m = &b->m[k];
@@ -393,6 +461,7 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
       float tmp[HIST_N];
       memcpy(tmp, h.calls, sizeof(float) * h.n);
       const float usual = median(tmp, h.n);
+      r.w = mode_weight(usual);
       if (usual >= 5 && r.calls > CONTEST_X * usual) { r.flags |= F_CONTEST; }
       double s = 0;
       guint ns = 0;
@@ -404,12 +473,7 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
       }
       if (isfinite(r.snr) && h.nsnr >= HIST_MIN) { s += pct(r.snr, h.snr, h.nsnr); ns++; }
       if (isfinite(r.km) && h.nkm >= HIST_MIN) { s += pct(r.km, h.km, h.nkm); ns++; }
-      if (ns) { r.idx = (float)(s / ns); }
-    }
-    if (isfinite(r.idx)) {
-      sum += r.idx;
-      nidx++;
-      if (!(r.flags & F_PARTIAL)) { sum_full += r.idx; nfull++; }
+      if (ns) { r.idx = rintf((float)(s / ns) * 10.0f) / 10.0f; }   /* to 0.1, as the file keeps it */
     }
     if (r.flags & F_PARTIAL) { npart++; }
     if (r.flags & F_CONTEST) { bflags |= F_CONTEST; }
@@ -419,9 +483,9 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
   if (!nr) { return; }
   Rec br = { .t = tc, .band = (guint8)bi, .mode = BAND_REC, .len = (guint16)len, .flags = bflags };
   if (npart == nr) { br.flags |= F_PARTIAL; }
-  /* the band: its modes' indices, each normalised on its own — the full ones
-   * when there are any */
-  br.idx = nfull ? (float)(sum_full / nfull) : nidx ? (float)(sum / nidx) : NAN;
+  /* the band: its modes' scores, each normalised on its own and weighted by
+   * the stations it usually hears — the full ones when there are any */
+  br.idx = band_score(recs, nr);
   for (guint i = 0; i < nr; i++) {
     br.on = MAX(br.on, recs[i].on);
     br.act = MAX(br.act, recs[i].act);
@@ -430,11 +494,8 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
   }
   br.snr = br.km = NAN;
   recs[nr++] = br;
-  /* the scores as the file keeps them (%.1f): the second rank of a record
-   * read back after a restart is the one it had */
-  for (guint i = 0; i < nr; i++) {
-    if (isfinite(recs[i].idx)) { recs[i].idx = rintf(recs[i].idx * 10.0f) / 10.0f; }
-  }
+  /* every score to 0.1 as the file keeps it (%.1f): read back after a restart,
+   * the band's score and the second rank come out as they were */
   g_array_append_vals(p->hist, recs, nr);
   pool_fill(p, p->hist->len - nr);
   hist_append(p, recs, nr);
@@ -529,6 +590,7 @@ SkimHdProp *skim_hd_prop_new(const char *const *names, const double *centre_hz, 
     }
   }
   hist_load(p, now);
+  weights_fill(p);
   pool_fill(p, 0);
   acc_load(p);
   for (guint i = 0; i < p->nb; i++) {
@@ -638,6 +700,8 @@ static void rec_json(GString *o, const Rec *r) {
   jnum(o, r->q, 1);
   g_string_append(o, ",\"raw\":");
   jnum(o, r->idx, 1);
+  g_string_append(o, ",\"w\":");
+  jnum(o, r->w, 3);
   g_string_append_printf(o, ",\"calls\":%u,\"spots\":%u,\"snr\":", r->calls, r->spots);
   jnum(o, r->snr, 1);
   g_string_append(o, ",\"km\":");

@@ -6261,8 +6261,9 @@ function propChart(d) {
     `<text x="${l - 4}" y="${t - 7}" text-anchor="end">index</text>${line}${dots}</svg>` +
     '<p class="pc-key mut"><i class="pk-dot"></i> an opening <i class="pk-dot part"></i> partial <i class="pk-dot cont"></i> a contest <i class="pk-line"></i> the trend (mean of 7)</p>' +
     '<p class="pc-how mut">The index: each mode the band decodes is ranked against its own last 30 openings — the stations heard, their SNR, ' +
-    'the distance, the countries and the share of minutes with a spot — and the modes are averaged into the band\'s score; that score is then ' +
-    'placed among the scores of all bands in the 30 days before it. 0 worse than all of them, 100 better than all: the five zones are fifths, ' +
+    'the distance, the countries and the share of minutes with a spot — and the modes are averaged into the band\'s score, each by the stations ' +
+    'it usually hears there (one or two hardly count, from about a hundred alike: its weight in the table); that score is then placed among ' +
+    'the scores of all bands in the 30 days before it. 0 worse than all of them, 100 better than all: the five zones are fifths, ' +
     `<i>poor</i> the worst fifth of the openings, <i>excellent</i> the best${vs.length && hi - lo < 100 ? ` (the scale fits the openings shown, ${lo}–${hi})` : ''}.</p>`;
 }
 const catOf = (v) => (v == null ? 0 : v < 20 ? 1 : v < 40 ? 2 : v < 60 ? 3 : v < 80 ? 4 : 5);
@@ -6272,9 +6273,17 @@ function propTable(d) {
   if (!modes.length) return '<p class="mut">No spots counted on this band yet.</p>';
   const f = (v, k) => (v == null ? '–' : fmt(v, k));
   const pctA = (m) => (m && m.on ? `${Math.round((100 * m.act) / m.on)} %` : '–');
+  // each mode's part of the band's score (prop.c band_score): its weight by
+  // the stations it usually hears, over the modes that counted — the full
+  // ones when there are any; none weighing anything = alike
+  const lm = (last && last.modes) || {}, scored = Object.keys(lm).filter((k) => lm[k].raw != null);
+  const anyFull = scored.some((k) => !lm[k].partial), counted = scored.filter((k) => !anyFull || !lm[k].partial);
+  const sw = counted.reduce((a, k) => a + (lm[k].w || 0), 0);
+  const part = (k) => (!counted.includes(k) ? '–' : `${Math.round((100 * (sw > 0 ? lm[k].w || 0 : 1)) / (sw > 0 ? sw : counted.length))} %`);
   const rows = modes.map((k) => {
     const m = last && last.modes ? last.modes[k] : null, u = ty[k], n = now[k];
     return `<tr><td class="l"><b>${k}</b></td><td>${m && m.idx != null ? `<span class="pc-n c${catOf(m.idx)}">${Math.round(m.idx)}</span>` : '–'}</td>` +
+      `<td class="mut">${part(k)}</td>` +
       `<td>${f(m && m.calls)} <small class="mut">${u ? f(u.calls) : ''}</small></td>` +
       `<td>${f(m && m.snr, 1)} <small class="mut">${u ? f(u.snr, 1) : ''}</small></td>` +
       `<td>${f(m && m.km)} <small class="mut">${u ? f(u.km) : ''}</small></td>` +
@@ -6283,7 +6292,8 @@ function propTable(d) {
       `<td class="mut">${n ? `${fmt(n.calls)} calls` : '–'}</td></tr>`;
   }).join('');
   return `<h4 class="pc-h4">The last opening${last ? `, closed ${propDay(last.t)} ${propHm(last.t)} UTC` : ''} <small class="mut">— in grey the usual (the median of its last full openings)</small></h4>` +
-    '<div class="tbl"><table class="pc-tab"><tr><th class="l">mode</th><th title="its ranks against its own last 30 openings, placed among the same mode\'s on all bands in 30 days: 0–100, the colours fifths">index</th><th title="stations heard">calls</th>' +
+    '<div class="tbl"><table class="pc-tab"><tr><th class="l">mode</th><th title="its ranks against its own last 30 openings, placed among the same mode\'s on all bands in 30 days: 0–100, the colours fifths">index</th>' +
+    '<th title="its part of the band\'s score: by the stations it usually hears here, n / (n + 20) — a mode heard by one or two stations hardly counts, the well-heard ones about alike">weight</th><th title="stations heard">calls</th>' +
     '<th title="the median of the stations\' mean SNR (those heard twice)">SNR dB</th><th title="the median distance of their DXCCs">km</th><th>DXCC</th>' +
     '<th title="the share of the minutes it decoded that had a spot">active</th><th title="the opening running now, so far">now</th></tr>' + rows + '</table></div>';
 }

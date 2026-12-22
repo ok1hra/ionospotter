@@ -12,9 +12,11 @@
  * these is ranked against the same band and mode's last 30 openings
  * (percentile 0–100). A mode's index is the mean of its ranks; a contest
  * (calls over 3× the usual) ranks SNR and distance only. The band's index is
- * the mean of its modes' indices: each mode normalised on its own, so FT8's
- * hundreds of stations do not drown CW. Under 5 openings of history a mode
- * has no index yet ("learning").
+ * the mean of its modes' indices, each weighted by the stations it usually
+ * hears there, n / (n + 20) (2026-12-22, Dan): a mode heard by one or two
+ * stations hardly counts, the well-heard ones count alike — each normalised
+ * on its own, so FT8's hundreds of stations do not drown CW. Under 5
+ * openings of history a mode has no index yet ("learning").
  *
  * Those means stay near 50 (hra3's first two weeks: 26–63), so the index
  * shown is ranked once more (2026-12-22, Dan: the categories are fifths): a
@@ -72,8 +74,8 @@ char *skim_hd_prop_band_json(SkimHdProp *p, guint band);
 
 /* GET /api/prop?band=: the band's openings (newest last, up to days back):
  * {"band","night","next","sessions":[{"t","idx","raw","partial","contest",
- * "modes":{"CW":{"idx","raw","calls","snr","km","dxcc","act","on","spots",
- * "contest"},…}},…],"typical":{"CW":{"calls","snr","km","dxcc","act"},…},
+ * "modes":{"CW":{"idx","raw","w","calls","snr","km","dxcc","act","on",
+ * "spots","contest"},…}},…] (w: the mode's weight in the band's score),"typical":{"CW":{"calls","snr","km","dxcc","act"},…},
  * "now":{"since","modes":{"CW":{"calls","spots","on"},…}}}. NULL: no band. */
 char *skim_hd_prop_hist_json(SkimHdProp *p, const char *band, guint days);
 
