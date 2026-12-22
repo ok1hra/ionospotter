@@ -380,12 +380,13 @@ typedef struct {
                                        * picture, for everyone; NULL = none   */
   char            *page_offline_text; /* [page] offline_text: on the receiver-
                                        * offline card (why it is down); NULL  */
-  /* [mqtt] (mqtt.h): a value from an MQTT broker in the page's top bar */
+  /* [mqtt] (mqtt.h): values from an MQTT broker in the page's top bar —
+   * [0] topic/prefix/suffix, [1] topic2/prefix2/suffix2 (SKIM_HD_MQTT_TOPICS) */
   gboolean         mqtt_on;
   char            *mqtt_broker;       /* host[:port] (1883); NULL = none      */
-  char            *mqtt_topic;        /* the filter subscribed to; NULL none  */
-  char            *mqtt_prefix;       /* the words before the value; NULL     */
-  char            *mqtt_suffix;       /* … after it ("°C"); NULL = none       */
+  char            *mqtt_topic[2];     /* the filter subscribed to; NULL none  */
+  char            *mqtt_prefix[2];    /* the words before the value; NULL     */
+  char            *mqtt_suffix[2];    /* … after it ("°C"); NULL = none       */
   /* [link] (docs/LINK.md): the page in a browser and another web
    * application there exchange messages (window.postMessage) — spots out,
    * a frequency in. origins: the applications' origins, each

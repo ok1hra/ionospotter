@@ -4,9 +4,11 @@
  * se zobrazí v horní liště před telnet").
  *
  * A subscriber only: MQTT 3.1.1 over plain TCP (GIO, no library), clean
- * session, QoS 0, no will, no user name or password, one topic filter (+ and
- * # allowed: the newest message of any topic it matches is the value). It
- * never publishes. Its own thread (skim-mqtt): connect, CONNECT, SUBSCRIBE,
+ * session, QoS 0, no will, no user name or password, up to TOPICS topic
+ * filters on one connection (Dan, the same day: "pridej dalsi topic (at jsou
+ * dva)") — a value each, its own words around it; + and # allowed: the
+ * newest message of any topic a filter matches is its value. It never
+ * publishes. Its own thread (skim-mqtt): connect, CONNECT, SUBSCRIBE,
  * then PUBLISHes in, PINGREQ every 30 s of quiet (keep-alive 60 s); a broker
  * that goes, refuses or stays silent is tried again after 2, 4 … 60 s.
  *
@@ -25,6 +27,7 @@
 G_BEGIN_DECLS
 
 #define SKIM_HD_MQTT_PORT       1883
+#define SKIM_HD_MQTT_TOPICS     2       /* values shown, a topic filter each  */
 #define SKIM_HD_MQTT_VALUE_MAX  32      /* characters of a value shown        */
 #define SKIM_HD_MQTT_KEEPALIVE  60      /* s: what CONNECT asks the broker    */
 #define SKIM_HD_MQTT_PACKET_MAX (64 * 1024)   /* a bigger packet is skipped  */
@@ -32,10 +35,14 @@ G_BEGIN_DECLS
 typedef struct _SkimHdMqtt SkimHdMqtt;
 
 typedef struct {
-  const char *broker;   /* host, host:port or [v6]:port; 1883 when none     */
-  const char *topic;    /* the topic filter subscribed to                    */
+  const char *topic;    /* the topic filter subscribed to; NULL/"" = unused  */
   const char *prefix;   /* the page's words before the value ("" none)       */
   const char *suffix;   /* … after it ("°C")                                 */
+} SkimHdMqttValueConfig;
+
+typedef struct {
+  const char *broker;   /* host, host:port or [v6]:port; 1883 when none     */
+  SkimHdMqttValueConfig v[SKIM_HD_MQTT_TOPICS];   /* in the header's order */
   guint       keepalive_s;   /* 0 = SKIM_HD_MQTT_KEEPALIVE (the gate: less)  */
   guint       retry_max_s;   /* 0 = 60                                       */
 } SkimHdMqttConfig;
@@ -45,11 +52,13 @@ SkimHdMqtt *skim_hd_mqtt_new(const SkimHdMqttConfig *c);
 /* Ends the thread (a DISCONNECT where the link is up), frees. */
 void        skim_hd_mqtt_free(SkimHdMqtt *m);
 
-/* status.json "mqtt": for everyone {"prefix", "suffix", "value" (null none),
- * "age_s" (s since it came; null none), "up" (subscribed now)}; for the
- * manager also "broker", "topic", "state" (connecting|subscribed|waiting),
- * "error" (the last one, null none), "since" (unix s the state began),
- * "msgs" (messages since the start), "from" (the topic the value came on). */
+/* status.json "mqtt": for everyone {"up" (subscribed now), "values": [a
+ * used topic each, in the config's order: {"prefix", "suffix", "value" (null
+ * none), "age_s" (s since it came; null none)}]}; for the manager also
+ * "broker", "state" (connecting|subscribed|waiting), "error" (the last one,
+ * null none), "since" (unix s the state began), "msgs" (messages since the
+ * start) and in each value "topic", "from" (the topic its value came on),
+ * "msgs" (its own), "refused" (the broker refused that filter). */
 char       *skim_hd_mqtt_json(SkimHdMqtt *m, gboolean manager);
 
 /* The parts, for the gate. */
@@ -79,11 +88,15 @@ static inline const char *skim_hd_mqtt_topic_bad(const char *t) {
   return why;
 }
 
+/* Does the topic name match the filter (MQTT 3.1.1 4.7: "+" one level, "#"
+ * the rest — a/# matches a too —, a name starting with "$" matched by no
+ * filter that starts with a wildcard)? */
+gboolean    skim_hd_mqtt_topic_match(const char *filter, const char *name);
 /* A payload as the value shown (newly allocated; NULL = none). */
 char       *skim_hd_mqtt_value_text(const guint8 *p, gsize n);
 /* The packets it sends. */
 GByteArray *skim_hd_mqtt_connect_packet(const char *client_id, guint keepalive_s);
-GByteArray *skim_hd_mqtt_subscribe_packet(guint16 id, const char *topic);
+GByteArray *skim_hd_mqtt_subscribe_packet(guint16 id, const char *const *topics, guint n);
 /* The remaining length's bytes from b (n available): 1 when whole, with
  * *len and *hdr (1 + its bytes); 0 = more needed; -1 = malformed. */
 int         skim_hd_mqtt_remaining(const guint8 *b, gsize n, guint32 *len, guint *hdr);

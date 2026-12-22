@@ -8712,12 +8712,16 @@ int main(int argc, char **argv) {
     h->voacap = skim_hd_voacap_new(&vc);
     g_free(sdir);
   }
-  if (c->mqtt_on) {                            /* the top bar's value: its own thread */
+  if (c->mqtt_on) {                            /* the top bar's values: its own thread */
     const SkimHdMqttConfig mc = {
-      .broker = c->mqtt_broker, .topic = c->mqtt_topic, .prefix = c->mqtt_prefix, .suffix = c->mqtt_suffix,
+      .broker = c->mqtt_broker,
+      .v = { { c->mqtt_topic[0], c->mqtt_prefix[0], c->mqtt_suffix[0] },
+             { c->mqtt_topic[1], c->mqtt_prefix[1], c->mqtt_suffix[1] } },
     };
     h->mqtt = skim_hd_mqtt_new(&mc);
-    g_message("mqtt: %s at %s → the page's top bar", c->mqtt_topic, c->mqtt_broker);
+    g_message("mqtt: %s%s%s at %s → the page's top bar", c->mqtt_topic[0] ? c->mqtt_topic[0] : "",
+              c->mqtt_topic[0] && c->mqtt_topic[1] ? ", " : "", c->mqtt_topic[1] ? c->mqtt_topic[1] : "",
+              c->mqtt_broker);
   }
 
   if (c->source != SKIM_HD_SOURCE_HUB && c->source != SKIM_HD_SOURCE_MOCK) {

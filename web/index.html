@@ -519,7 +519,7 @@
           </fieldset>
           <fieldset>
             <legend>MQTT value</legend>
-            <label class="check"><input type="checkbox" name="mqtt.enabled" data-tile> a value from an MQTT broker in the page's top bar</label>
+            <label class="check"><input type="checkbox" name="mqtt.enabled" data-tile> values from an MQTT broker in the page's top bar</label>
             <label>Broker <input name="mqtt.broker" placeholder="192.168.1.10" spellcheck="false" autocomplete="off">
               <small>The broker's address: an IP address or a name, :port when it is not 1883. MQTT 3.1.1 over plain
               TCP, without a user name or password; IonoSpotter only listens, it never publishes.</small></label>
@@ -532,9 +532,17 @@
             <label>After it <input name="mqtt.suffix" maxlength="24" placeholder="e.g. °C" spellcheck="false" autocomplete="off">
               <small>the unit</small></label>
             </div>
-            <small class="note-s">Shown before telnet in the top bar, as <b>SHACK 21.5 °C</b>, to everyone who sees
-              the page — visitors too; the broker's address and the topic stay here. Dimmed while the broker is not
-              reachable: the last value, its age in the tip.</small>
+            <label>Second topic <input name="mqtt.topic2" placeholder="attic/temperature" spellcheck="false" autocomplete="off">
+              <small>A second value from the same broker, after the first; empty = none.</small></label>
+            <div class="ant-grid">
+            <label>Before it <input name="mqtt.prefix2" maxlength="24" placeholder="e.g. Attic" spellcheck="false" autocomplete="off">
+              <small>the second value's name</small></label>
+            <label>After it <input name="mqtt.suffix2" maxlength="24" placeholder="e.g. °C" spellcheck="false" autocomplete="off">
+              <small>its unit</small></label>
+            </div>
+            <small class="note-s">Shown before telnet in the top bar, as <b>SHACK 21.5 °C | ATTIC 4.2 °C</b>, to everyone
+              who sees the page — visitors too; the broker's address and the topics stay here. Dimmed while the broker
+              is not reachable: the last values, their age in the tip.</small>
             <div class="arch" id="mqtt-state"></div>
           </fieldset>
         </div>

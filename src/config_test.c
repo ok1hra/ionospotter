@@ -1276,27 +1276,39 @@ int main(void) {
       const gboolean sok = skim_hd_config_parse(&sc, STAR, strlen(STAR), path, NULL);
       check("[link] origins = *: any page", sok && sc.link_origins && strcmp(sc.link_origins[0], "*") == 0 && !sc.link_origins[1]);
       if (sok) { skim_hd_config_clear(&sc); }
-      /* [mqtt] (mqtt.h): a value for the top bar — the broker, the topic, the words */
+      /* [mqtt] (mqtt.h): values for the top bar — the broker, two topics, their words */
       {
         SkimHdConfig mq = { 0 };
         GError *me = NULL;
         static const char M0[] = "[bands]\n40m=7045500\n";
         gboolean mok = skim_hd_config_parse(&mq, M0, strlen(M0), path, &me);
-        check("[mqtt]: off without a broker", mok && !mq.mqtt_on && !mq.mqtt_broker && !mq.mqtt_topic);
+        check("[mqtt]: off without a broker", mok && !mq.mqtt_on && !mq.mqtt_broker && !mq.mqtt_topic[0] &&
+              !mq.mqtt_topic[1]);
         if (mok) { skim_hd_config_clear(&mq); }
         static const char M1[] = "[bands]\n40m=7045500\n[mqtt]\nbroker=mqtt://192.168.1.10:1884/\n"
-                                 "topic=shack/+/temp\nprefix= Shack \nsuffix=°C\n";
+                                 "topic=shack/+/temp\nprefix= Shack \nsuffix=°C\n"
+                                 "topic2=attic/temp\nprefix2=Attic\nsuffix2= °C \n";
         mok = skim_hd_config_parse(&mq, M1, strlen(M1), path, &me);
-        check("[mqtt]: on while a broker is named (no enabled=), mqtt:// and the slash dropped, the words trimmed",
+        check("[mqtt]: on while a broker is named (no enabled=), mqtt:// and the slash dropped, the words trimmed, "
+              "the second topic beside",
               mok && mq.mqtt_on && g_strcmp0(mq.mqtt_broker, "192.168.1.10:1884") == 0 &&
-              g_strcmp0(mq.mqtt_topic, "shack/+/temp") == 0 && g_strcmp0(mq.mqtt_prefix, "Shack") == 0 &&
-              g_strcmp0(mq.mqtt_suffix, "°C") == 0);
+              g_strcmp0(mq.mqtt_topic[0], "shack/+/temp") == 0 && g_strcmp0(mq.mqtt_prefix[0], "Shack") == 0 &&
+              g_strcmp0(mq.mqtt_suffix[0], "°C") == 0 && g_strcmp0(mq.mqtt_topic[1], "attic/temp") == 0 &&
+              g_strcmp0(mq.mqtt_prefix[1], "Attic") == 0 && g_strcmp0(mq.mqtt_suffix[1], "°C") == 0);
         if (!mok) { printf("       (%s)\n", me->message); g_clear_error(&me); }
         if (mok) { skim_hd_config_clear(&mq); }
         static const char M2[] = "[bands]\n40m=7045500\n[mqtt]\nenabled=false\nbroker=[fd00::5]:1883\ntopic=#\n";
         mok = skim_hd_config_parse(&mq, M2, strlen(M2), path, &me);
         check("[mqtt] enabled=false: off, the broker ([IPv6]:port) and topic # kept",
-              mok && !mq.mqtt_on && g_strcmp0(mq.mqtt_broker, "[fd00::5]:1883") == 0 && g_strcmp0(mq.mqtt_topic, "#") == 0);
+              mok && !mq.mqtt_on && g_strcmp0(mq.mqtt_broker, "[fd00::5]:1883") == 0 &&
+              g_strcmp0(mq.mqtt_topic[0], "#") == 0 && !mq.mqtt_topic[1]);
+        if (mok) { skim_hd_config_clear(&mq); }
+        static const char M3[] = "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=\ntopic2=rotator/az\nsuffix2=°\n";
+        mok = skim_hd_config_parse(&mq, M3, strlen(M3), path, &me);
+        check("[mqtt] topic2 alone: on, the first topic none",
+              mok && mq.mqtt_on && !mq.mqtt_topic[0] && g_strcmp0(mq.mqtt_topic[1], "rotator/az") == 0 &&
+              g_strcmp0(mq.mqtt_suffix[1], "°") == 0);
+        if (!mok) { printf("       (%s)\n", me->message); g_clear_error(&me); }
         if (mok) { skim_hd_config_clear(&mq); }
         GHashTable *mf = g_hash_table_new(g_str_hash, g_str_equal);
         g_hash_table_insert(mf, "mqtt.enabled", "true");
@@ -1304,12 +1316,16 @@ int main(void) {
         g_hash_table_insert(mf, "mqtt.topic", "rotator/OK1HRA/azimuth");
         g_hash_table_insert(mf, "mqtt.prefix", "Az");
         g_hash_table_insert(mf, "mqtt.suffix", "°");
+        g_hash_table_insert(mf, "mqtt.topic2", "shack/temp");
+        g_hash_table_insert(mf, "mqtt.prefix2", "Shack");
+        g_hash_table_insert(mf, "mqtt.suffix2", "°C");
         char *t = skim_hd_config_apply_form(INI, strlen(INI), mf, &me);
         mok = t && skim_hd_config_parse(&mq, t, strlen(t), path, NULL);
-        check("[mqtt] from the page: read back (the ° too)",
+        check("[mqtt] from the page: read back, both topics (the ° too)",
               mok && mq.mqtt_on && g_strcmp0(mq.mqtt_broker, "broker.lan") == 0 &&
-              g_strcmp0(mq.mqtt_topic, "rotator/OK1HRA/azimuth") == 0 && g_strcmp0(mq.mqtt_prefix, "Az") == 0 &&
-              g_strcmp0(mq.mqtt_suffix, "°") == 0);
+              g_strcmp0(mq.mqtt_topic[0], "rotator/OK1HRA/azimuth") == 0 && g_strcmp0(mq.mqtt_prefix[0], "Az") == 0 &&
+              g_strcmp0(mq.mqtt_suffix[0], "°") == 0 && g_strcmp0(mq.mqtt_topic[1], "shack/temp") == 0 &&
+              g_strcmp0(mq.mqtt_prefix[1], "Shack") == 0 && g_strcmp0(mq.mqtt_suffix[1], "°C") == 0);
         if (mok) { skim_hd_config_clear(&mq); }
         g_free(t);
         g_hash_table_unref(mf);
@@ -1323,6 +1339,9 @@ int main(void) {
           "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a/#/b\n",
           "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a\nprefix=0123456789012345678901234\n",
           "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a\nenabled=maybe\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a\ntopic2=b/#/c\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a\ntopic2=b\nsuffix2=0123456789012345678901234\n",
+          "[bands]\n40m=7045500\n[mqtt]\nenabled=true\nbroker=host\nprefix2=x\n",
         };
         gboolean mref = TRUE;
         for (guint i = 0; i < G_N_ELEMENTS(BADM); i++) {
@@ -1337,7 +1356,8 @@ int main(void) {
           g_clear_error(&me);
         }
         check("[mqtt] refused: on without topic or broker, a space, port 99999, user@, a path, a/#/b, "
-              "25 characters before the value, enabled=maybe", mref);
+              "25 characters before the value, enabled=maybe; topic2 b/#/c, 25 characters after the second, "
+              "on with neither topic", mref);
       }
       /* [server] (docs/SERVER.md): the url, the route; refusals */
       SkimHdConfig vc = { 0 };

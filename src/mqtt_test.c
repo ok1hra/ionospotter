@@ -2,15 +2,18 @@
  * ionospotter-mqtt-test — the top bar's MQTT value (headless/mqtt.h): the
  * packets it sends byte for byte, the remaining length, the topic filters
  * allowed, a payload as the text shown; then the whole client against a
- * stand-in broker on 127.0.0.1 — five connections in a row:
- *   1 CONNECT/SUBSCRIBE as sent, a retained value, a QoS 1 one in two pieces
- *     (its PUBACK), one of 70 000 bytes skipped with the next one read, the
+ * stand-in broker on 127.0.0.1, two topics (a value each) — six connections
+ * in a row:
+ *   1 CONNECT/SUBSCRIBE as sent (both filters in one), a retained value on
+ *     each, a QoS 1 one in two pieces (its PUBACK), one of 70 000 bytes
+ *     skipped with the next one read, one no filter matches, the
  *     keep-alive's PINGREQ;
- *   2 CONNACK "not authorised": the error, the value kept, up false;
- *   3 SUBACK refused;
- *   4 a broker that answers no ping: gone within 1.5 × the keep-alive;
- *   5 the end: DISCONNECT, and quickly.
- * And a broker that is not there at all.
+ *   2 CONNACK "not authorised": the error, the values kept, up false;
+ *   3 SUBACK refused for both: the client closes;
+ *   4 SUBACK refused for one: the client stays, that value marked;
+ *   5 a broker that answers no ping: gone within 1.5 × the keep-alive;
+ *   6 the end: DISCONNECT, and quickly.
+ * And a broker that is not there at all (the second topic alone).
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
@@ -52,12 +55,18 @@ static void parts(void) {
                                    '0', '0', '0', '0', 'a', 'b', 'c', 'd' };
     check("CONNECT: MQTT 3.1.1, clean session, keep-alive 60, the client id", bytes_eq(c, want, sizeof(want)));
     g_byte_array_unref(c);
-    GByteArray *s = skim_hd_mqtt_subscribe_packet(1, "a/+/#");
+    const char *one[] = { "a/+/#" }, *two[] = { "a/+/#", "b" };
+    GByteArray *s = skim_hd_mqtt_subscribe_packet(1, one, 1);
     static const guint8 ws[] = { 0x82, 10, 0, 1, 0, 5, 'a', '/', '+', '/', '#', 0 };
     check("SUBSCRIBE: id 1, the filter, QoS 0", bytes_eq(s, ws, sizeof(ws)));
     g_byte_array_unref(s);
+    s = skim_hd_mqtt_subscribe_packet(2, two, 2);
+    static const guint8 ws2[] = { 0x82, 14, 0, 2, 0, 5, 'a', '/', '+', '/', '#', 0, 0, 1, 'b', 0 };
+    check("SUBSCRIBE of two filters: one packet, each with its QoS 0", bytes_eq(s, ws2, sizeof(ws2)));
+    g_byte_array_unref(s);
     char *t = g_strnfill(200, 'x');
-    s = skim_hd_mqtt_subscribe_packet(7, t);
+    const char *big[] = { t };
+    s = skim_hd_mqtt_subscribe_packet(7, big, 1);
     check("SUBSCRIBE of 205 bytes: a two-byte remaining length", s->len == 3 + 205 && s->data[1] == (205 % 128 | 0x80)
           && s->data[2] == 1);
     g_byte_array_unref(s);
@@ -89,6 +98,26 @@ static void parts(void) {
     check("a topic of 201 characters refused, invalid UTF-8 refused",
           skim_hd_mqtt_topic_bad(t) != NULL && skim_hd_mqtt_topic_bad("a\xff") != NULL);
     g_free(t);
+  }
+  {
+    static const struct { const char *f, *t; gboolean yes; } M[] = {
+      { "a/b", "a/b", TRUE }, { "a/b", "a/c", FALSE }, { "a/b", "a/b/c", FALSE }, { "a/b/c", "a/b", FALSE },
+      { "A/b", "a/b", FALSE }, { "+", "a", TRUE }, { "+", "a/b", FALSE }, { "+", "", TRUE },
+      { "a/+/c", "a/b/c", TRUE }, { "a/+/c", "a//c", TRUE }, { "a/+/c", "a/b/d", FALSE },
+      { "a/+", "a", FALSE }, { "a/+", "a/", TRUE }, { "+/+", "/x", TRUE }, { "/+", "/x", TRUE },
+      { "#", "a/b/c", TRUE }, { "a/#", "a", TRUE }, { "a/#", "a/b/c", TRUE }, { "a/#", "ab", FALSE },
+      { "a/b/#", "a", FALSE }, { "+/b/#", "x/b", TRUE },
+      { "#", "$SYS/x", FALSE }, { "+/x", "$SYS/x", FALSE }, { "$SYS/#", "$SYS/x", TRUE }, { "$SYS/+", "$SYS/x", TRUE },
+      { "shack temp/°C", "shack temp/°C", TRUE },
+    };
+    guint bad = 0;
+    for (guint i = 0; i < G_N_ELEMENTS(M); i++) {
+      if (skim_hd_mqtt_topic_match(M[i].f, M[i].t) != M[i].yes) {
+        bad++;
+        printf("       \"%s\" ~ \"%s\": %s\n", M[i].f, M[i].t, M[i].yes ? "should match" : "should not match");
+      }
+    }
+    check("topic matching (MQTT 3.1.1 4.7): levels, +, #, a/# ↔ a, $ names, case", bad == 0);
   }
   {
     check("value: \"21.5\" as it is", vis("21.5", "21.5"));
@@ -209,18 +238,20 @@ static gboolean hello(Conn *k, guint8 rc, gboolean check_it) {
   return wr(k->out, ack, 4);
 }
 
-static gboolean subscribed(Conn *k, guint8 rc, gboolean check_it) {
+/* SUBSCRIBE read and checked, SUBACK rc1 rc2 (a code a filter) */
+static gboolean subscribed(Conn *k, guint8 rc1, guint8 rc2, gboolean check_it) {
   guint8 first = 0;
   GByteArray *b = expect(k, 8, &first);
   if (check_it) {
-    static const guint8 want[] = { 0, 1, 0, 12, 's', 'h', 'a', 'c', 'k', '/', '+', '/', 't', 'e', 'm', 'p', 0 };
-    check("broker: SUBSCRIBE 0x82, id 1, shack/+/temp at QoS 0",
+    static const guint8 want[] = { 0, 1, 0, 12, 's', 'h', 'a', 'c', 'k', '/', '+', '/', 't', 'e', 'm', 'p', 0,
+                                   0, 10, 'r', 'o', 't', 'a', 't', 'o', 'r', '/', 'a', 'z', 0 };
+    check("broker: SUBSCRIBE 0x82, id 1, shack/+/temp and rotator/az at QoS 0, in one",
           first == 0x82 && b && b->len == sizeof(want) && memcmp(b->data, want, sizeof(want)) == 0);
   }
   if (!b) { return FALSE; }
-  const guint8 ack[] = { 0x90, 3, b->data[0], b->data[1], rc };
+  const guint8 ack[] = { 0x90, 4, b->data[0], b->data[1], rc1, rc2 };
   g_byte_array_unref(b);
-  return wr(k->out, ack, 5);
+  return wr(k->out, ack, 6);
 }
 
 static GByteArray *pub(guint8 first, const char *topic, gint id, const char *payload, gsize n) {
@@ -269,8 +300,11 @@ static gpointer broker(gpointer unused) {
   (void)unused;
   Conn k;
   /* 1 */
-  if (accept_conn(&k) && hello(&k, 0, TRUE) && subscribed(&k, 0, TRUE)) {
+  if (accept_conn(&k) && hello(&k, 0, TRUE) && subscribed(&k, 0, 0, TRUE)) {
     GByteArray *p = pub(0x31, "shack/attic/temp", -1, " 21.5\n", 6);
+    wr(k.out, p->data, p->len);
+    g_byte_array_unref(p);
+    p = pub(0x31, "rotator/az", -1, "123", 3);
     wr(k.out, p->data, p->len);
     g_byte_array_unref(p);
     say("retained");
@@ -285,11 +319,14 @@ static gpointer broker(gpointer unused) {
     check("broker: PUBACK for the QoS 1 message, its id", bytes_eq(a, wa, 2));
     if (a) { g_byte_array_unref(a); }
     char *big = g_strnfill(70000, 'x');
-    GByteArray *b1 = pub(0x30, "shack/attic/temp", -1, big, 70000), *b2 = pub(0x30, "shack/cellar/temp", -1, "23.0", 4);
+    GByteArray *b1 = pub(0x30, "shack/attic/temp", -1, big, 70000), *b2 = pub(0x30, "shack/cellar/temp", -1, "23.0", 4),
+               *b3 = pub(0x30, "other/x", -1, "99", 2);
     g_byte_array_append(b1, b2->data, b2->len);
+    g_byte_array_append(b1, b3->data, b3->len);
     wr(k.out, b1->data, b1->len);
     g_byte_array_unref(b1);
     g_byte_array_unref(b2);
+    g_byte_array_unref(b3);
     g_free(big);
     say("big");
     wait_go();
@@ -310,15 +347,24 @@ static gpointer broker(gpointer unused) {
   close_conn(&k);
   say("refused");
   wait_go();
-  /* 3: the subscription refused */
-  if (accept_conn(&k) && hello(&k, 0, FALSE) && subscribed(&k, 0x80, FALSE)) {
-    check("broker: the client closes after a refused SUBACK", until_eof(&k, 3, NULL));
+  /* 3: both subscriptions refused */
+  if (accept_conn(&k) && hello(&k, 0, FALSE) && subscribed(&k, 0x80, 0x80, FALSE)) {
+    check("broker: the client closes after a SUBACK that refused both", until_eof(&k, 3, NULL));
   }
   close_conn(&k);
   say("suback");
   wait_go();
-  /* 4: no answer to the pings */
-  if (accept_conn(&k) && hello(&k, 0, FALSE) && subscribed(&k, 0, FALSE)) {
+  /* 4: one of them refused: the client stays */
+  if (accept_conn(&k) && hello(&k, 0, FALSE) && subscribed(&k, 0, 0x80, FALSE)) {
+    GByteArray *p = pub(0x30, "shack/attic/temp", -1, "24.5", 4);
+    wr(k.out, p->data, p->len);
+    g_byte_array_unref(p);
+    say("partial");
+    wait_go();
+  }
+  close_conn(&k);
+  /* 5: no answer to the pings */
+  if (accept_conn(&k) && hello(&k, 0, FALSE) && subscribed(&k, 0, 0, FALSE)) {
     k.pong = FALSE;
     guint pings = 0;
     const gboolean in_time = until_eof(&k, 6, &pings);
@@ -328,8 +374,8 @@ static gpointer broker(gpointer unused) {
   close_conn(&k);
   say("silent");
   wait_go();
-  /* 5: the end */
-  if (accept_conn(&k) && hello(&k, 0, FALSE) && subscribed(&k, 0, FALSE)) {
+  /* 6: the end */
+  if (accept_conn(&k) && hello(&k, 0, FALSE) && subscribed(&k, 0, 0, FALSE)) {
     say("up");
     guint8 first = 0;
     GByteArray *b = expect(&k, 14, &first);
@@ -382,52 +428,88 @@ static void whole(void) {
   GThread *bt = g_thread_new("broker", broker, NULL);
 
   char *addr = g_strdup_printf("127.0.0.1:%u", bport);
-  const SkimHdMqttConfig mc = { .broker = addr, .topic = "shack/+/temp", .prefix = "Shack", .suffix = "°C",
+  const SkimHdMqttConfig mc = { .broker = addr,
+                                .v = { { "shack/+/temp", "Shack", "°C" }, { "rotator/az", "Az", "°" } },
                                 .keepalive_s = 2, .retry_max_s = 1 };
   SkimHdMqtt *m = skim_hd_mqtt_new(&mc);
   from_broker("retained");
-  check("1: the retained value, trimmed; up; the topic it came on",
-        wait_json(m, TRUE, 5, "\"value\":\"21.5\"", "\"up\":true", "\"from\":\"shack/attic/temp\""));
-  check("1: state subscribed, no error, one message",
-        wait_json(m, TRUE, 1, "\"state\":\"subscribed\"", "\"error\":null", "\"msgs\":1"));
+  check("1: the retained values, trimmed; up; the topic each came on",
+        wait_json(m, TRUE, 5, "\"value\":\"21.5\"", "\"value\":\"123\"", "\"from\":\"shack/attic/temp\"") &&
+        wait_json(m, TRUE, 1, "\"up\":true", "\"from\":\"rotator/az\"", NULL));
+  check("1: state subscribed, no error, two messages, each value one",
+        wait_json(m, TRUE, 1, "\"state\":\"subscribed\"", "\"error\":null", ",\"msgs\":2,\"values\"") &&
+        wait_json(m, TRUE, 1, "\"topic\":\"shack/+/temp\",\"from\":\"shack/attic/temp\",\"msgs\":1,\"refused\":false",
+                  "\"topic\":\"rotator/az\",\"from\":\"rotator/az\",\"msgs\":1,\"refused\":false", NULL));
   {
     char *pj = skim_hd_mqtt_json(m, FALSE);
-    check("1: for everyone: prefix, suffix, value, age, up — no broker, topic or error",
-          strstr(pj, "\"prefix\":\"Shack\"") && strstr(pj, "\"suffix\":\"°C\"") && strstr(pj, "\"value\":\"21.5\"") &&
-          strstr(pj, "\"age_s\":0") && strstr(pj, "\"up\":true") && !strstr(pj, "broker") && !strstr(pj, "topic") &&
-          !strstr(pj, "error") && !strstr(pj, "127.0.0.1"));
+    const char *a = strstr(pj, "\"prefix\":\"Shack\""), *b = strstr(pj, "\"prefix\":\"Az\"");
+    check("1: for everyone: up, then each value's prefix, suffix, value, age in the config's order — no broker, "
+          "topic or error",
+          a && b && a < b && strstr(pj, "\"suffix\":\"°C\"") && strstr(pj, "\"suffix\":\"°\"") &&
+          strstr(pj, "\"value\":\"21.5\",\"age_s\":0") && strstr(pj, "\"value\":\"123\",\"age_s\":0") &&
+          g_str_has_prefix(pj, "{\"up\":true,\"values\":[") && !strstr(pj, "broker") && !strstr(pj, "topic") &&
+          !strstr(pj, "error") && !strstr(pj, "msgs") && !strstr(pj, "127.0.0.1"));
     g_free(pj);
   }
   go();
   from_broker("big");
-  check("1: the QoS 1 value, then 70 000 bytes skipped and the one after them read (3 messages)",
-        wait_json(m, TRUE, 5, "\"value\":\"23.0\"", "\"msgs\":3", "\"from\":\"shack/cellar/temp\""));
+  check("1: the QoS 1 value, then 70 000 bytes skipped and the one after them read, one of no filter counted "
+        "(5 messages)",
+        wait_json(m, TRUE, 5, "\"value\":\"23.0\"", ",\"msgs\":5,\"values\"", "\"from\":\"shack/cellar/temp\""));
+  {
+    char *j = skim_hd_mqtt_json(m, TRUE);
+    check("1: … the message of no filter is nobody's value, the other value unchanged",
+          !strstr(j, "\"99\"") && !strstr(j, "other/x") && strstr(j, "\"value\":\"123\"") &&
+          strstr(j, "\"from\":\"shack/cellar/temp\",\"msgs\":3"));
+    g_free(j);
+  }
   go();
   from_broker("refused");
-  check("2: CONNACK 5 → not authorised, the value kept, up false",
-        wait_json(m, TRUE, 5, "not authorised", "\"value\":\"23.0\"", "\"up\":false"));
+  check("2: CONNACK 5 → not authorised, the values kept, up false",
+        wait_json(m, TRUE, 5, "not authorised", "\"value\":\"23.0\"", "\"up\":false") &&
+        wait_json(m, TRUE, 1, "\"value\":\"123\"", NULL, NULL));
   go();
   from_broker("suback");
-  check("3: SUBACK 0x80 → the subscription refused", wait_json(m, TRUE, 5, "refused the subscription", NULL, NULL));
+  check("3: SUBACK 0x80 for both → both named refused",
+        wait_json(m, TRUE, 5, "refused the subscription to shack/+/temp, rotator/az", NULL, NULL));
+  go();
+  from_broker("partial");
+  check("4: SUBACK 0x80 for one: up, that one refused and named, the other's new value",
+        wait_json(m, TRUE, 5, "\"up\":true", "\"error\":\"the broker refused the subscription to rotator/az\"",
+                  "\"value\":\"24.5\"") &&
+        wait_json(m, TRUE, 1, "\"topic\":\"rotator/az\",\"from\":\"rotator/az\",\"msgs\":1,\"refused\":true",
+                  "\"topic\":\"shack/+/temp\",\"from\":\"shack/attic/temp\",\"msgs\":4,\"refused\":false", NULL));
   go();
   from_broker("silent");
-  check("4: no PINGRESP → the broker went silent", wait_json(m, TRUE, 5, "went silent", NULL, NULL));
+  check("5: no PINGRESP → the broker went silent", wait_json(m, TRUE, 5, "went silent", NULL, NULL));
   go();
   from_broker("up");
-  check("5: subscribed again, the error gone", wait_json(m, TRUE, 5, "\"up\":true", "\"error\":null", NULL));
+  check("6: subscribed again, the error gone", wait_json(m, TRUE, 5, "\"up\":true", "\"error\":null", NULL));
+  {
+    char *j = skim_hd_mqtt_json(m, TRUE);
+    check("6: … neither filter refused any more", !strstr(j, "\"refused\":true"));
+    g_free(j);
+  }
   const gint64 t0 = g_get_monotonic_time();
   skim_hd_mqtt_free(m);
   const double took = (g_get_monotonic_time() - t0) / 1e6;
-  check("5: the end takes under a second", took < 1.0);
+  check("6: the end takes under a second", took < 1.0);
   g_thread_join(bt);
 
   /* a broker that is not there: the port closed now */
   g_socket_listener_close(lst);
   g_object_unref(lst);
-  const SkimHdMqttConfig nc = { .broker = addr, .topic = "a", .keepalive_s = 2, .retry_max_s = 1 };
+  const SkimHdMqttConfig nc = { .broker = addr, .v = { { NULL, "unused", NULL }, { "a", "Second", NULL } },
+                                .keepalive_s = 2, .retry_max_s = 1 };
   m = skim_hd_mqtt_new(&nc);
   check("nobody at the address: no connection, state waiting, no value",
         wait_json(m, TRUE, 5, "no connection", "\"value\":null", "\"up\":false"));
+  {
+    char *j = skim_hd_mqtt_json(m, FALSE);
+    check("the second topic alone: one value, its own words", g_str_has_suffix(j, "\"values\":[{\"prefix\":"
+          "\"Second\",\"suffix\":\"\",\"value\":null,\"age_s\":null}]}") && !strstr(j, "unused"));
+    g_free(j);
+  }
   skim_hd_mqtt_free(m);
   g_free(addr);
   g_async_queue_unref(to_main);
