@@ -1,8 +1,8 @@
 /* mqtt.c — a value from an MQTT broker for the page's top bar (mqtt.h).
  *
  * MQTT 3.1.1 (OASIS, 2014), the subscriber's part: CONNECT (clean session,
- * no will, no credentials) → CONNACK; SUBSCRIBE (one filter, QoS 0) →
- * SUBACK; then PUBLISH in, PINGREQ/PINGRESP while quiet, DISCONNECT at the
+ * no will, no credentials) → CONNACK; SUBSCRIBE (every distinct filter in one
+ * packet, QoS 0) → SUBACK (a refused filter leaves the others on); then PUBLISH in, PINGREQ/PINGRESP while quiet, DISCONNECT at the
  * end. A broker may still send QoS 1 or 2 (it must not above the granted 0,
  * some do): PUBACK, or PUBREC then PUBCOMP to its PUBREL, so it never waits
  * on us. Blocking GIO on its own thread: the reads time out every `tick`
@@ -20,8 +20,22 @@
 
 #define CONNECT_S 10        /* s for the TCP connect, CONNACK, SUBACK          */
 
+typedef struct {
+  char         *topic, *prefix, *suffix;
+  guint         sub;               /* its filter's place in the SUBSCRIBE      */
+  /* under mu */
+  char         *value, *from;      /* the newest value, its topic; NULL none */
+  gint64        value_us;          /* when it came (monotonic)               */
+  guint64       msgs;
+  gboolean      refused;           /* the broker refused its filter          */
+} MqVal;
+
 struct _SkimHdMqtt {
-  char         *broker, *topic, *prefix, *suffix;
+  char         *broker;
+  MqVal         v[SKIM_HD_MQTT_TOPICS];
+  guint         nv;                /* the values in use, in the header's order */
+  const char   *subs[SKIM_HD_MQTT_TOPICS];   /* the distinct filters (v[].topic) */
+  guint         nsub;
   guint         keepalive, retry_max;
   GThread      *th;
   GCancellable *cancel;
@@ -29,13 +43,11 @@ struct _SkimHdMqtt {
   GCond         cond;
   /* under mu */
   gboolean      stop;
-  char         *value, *from;      /* the newest value, its topic; NULL none */
-  gint64        value_us;          /* when it came (monotonic)               */
   gboolean      up;                /* subscribed now                          */
   const char   *state;             /* connecting | subscribed | waiting       */
   char         *error;             /* the last one; NULL none                 */
   gint64        since;             /* unix s the state began                  */
-  guint64       msgs;
+  guint64       msgs;              /* every PUBLISH since the start          */
 };
 
 /* ---- the packets ------------------------------------------------------------- */
@@ -80,13 +92,32 @@ GByteArray *skim_hd_mqtt_connect_packet(const char *client_id, guint keepalive_s
   return packet(0x10, b);
 }
 
-GByteArray *skim_hd_mqtt_subscribe_packet(guint16 id, const char *topic) {
+GByteArray *skim_hd_mqtt_subscribe_packet(guint16 id, const char *const *topics, guint n) {
   GByteArray *b = g_byte_array_new();
   put_u16(b, id);
-  put_str(b, topic);
-  const guint8 qos = 0;
-  g_byte_array_append(b, &qos, 1);
+  for (guint i = 0; i < n; i++) {
+    put_str(b, topics[i]);
+    const guint8 qos = 0;
+    g_byte_array_append(b, &qos, 1);
+  }
   return packet(0x82, b);
+}
+
+gboolean skim_hd_mqtt_topic_match(const char *f, const char *t) {
+  if (!f || !t || !*f) { return FALSE; }
+  if (t[0] == '$' && (f[0] == '+' || f[0] == '#')) { return FALSE; }
+  for (;;) {                                         /* level by level */
+    const char *fe = strchr(f, '/'), *te = strchr(t, '/');
+    const gsize fn = fe ? (gsize)(fe - f) : strlen(f), tn = te ? (gsize)(te - t) : strlen(t);
+    if (fn == 1 && f[0] == '#') { return TRUE; }     /* the rest, none too */
+    if (!(fn == 1 && f[0] == '+') && (fn != tn || memcmp(f, t, fn) != 0)) { return FALSE; }
+    if (!fe || !te) {
+      /* the name ended: only a "/#" left in the filter matches (a/# ↔ a) */
+      return !fe && !te ? TRUE : fe && !te ? strcmp(fe + 1, "#") == 0 : FALSE;
+    }
+    f = fe + 1;
+    t = te + 1;
+  }
 }
 
 int skim_hd_mqtt_remaining(const guint8 *b, gsize n, guint32 *len, guint *hdr) {
@@ -159,33 +190,73 @@ static void set_state(SkimHdMqtt *m, const char *state, gboolean up) {
   g_mutex_unlock(&m->mu);
 }
 
-/* A failure: kept for the manager, said in the log when it is new. */
-static void fail(SkimHdMqtt *m, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
-static void fail(SkimHdMqtt *m, const char *fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
+/* An error kept for the manager, said in the log when it is new; `down`:
+ * the link is lost (fail), else it stays (a filter refused, the rest on). */
+static void error_v(SkimHdMqtt *m, gboolean down, const char *fmt, va_list ap) G_GNUC_PRINTF(3, 0);
+static void error_v(SkimHdMqtt *m, gboolean down, const char *fmt, va_list ap) {
   char *e = g_strdup_vprintf(fmt, ap);
-  va_end(ap);
   g_mutex_lock(&m->mu);
   const gboolean is_new = !m->error || strcmp(m->error, e) != 0;
   const gboolean stop = m->stop;
   g_free(m->error);
   m->error = e;
-  m->up = FALSE;
+  if (down) { m->up = FALSE; }
   g_mutex_unlock(&m->mu);
-  if (is_new && !stop) { g_warning("mqtt: %s — %s (tried again in a while)", m->broker, e); }
+  if (is_new && !stop) { g_warning("mqtt: %s — %s%s", m->broker, e, down ? " (tried again in a while)" : ""); }
 }
 
+static void fail(SkimHdMqtt *m, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
+static void fail(SkimHdMqtt *m, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  error_v(m, TRUE, fmt, ap);
+  va_end(ap);
+}
+
+static void note(SkimHdMqtt *m, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
+static void note(SkimHdMqtt *m, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  error_v(m, FALSE, fmt, ap);
+  va_end(ap);
+}
+
+/* A PUBLISH: the value of every filter its topic matches (overlapping
+ * filters both; one matched by none — a broker's own — is only counted). */
 static void take_value(SkimHdMqtt *m, const char *topic, const guint8 *p, gsize n) {
   char *v = skim_hd_mqtt_value_text(p, n);
+  const gint64 now = g_get_monotonic_time();
   g_mutex_lock(&m->mu);
-  g_free(m->value);
-  m->value = v;
-  g_free(m->from);
-  m->from = g_strdup(topic);
-  m->value_us = g_get_monotonic_time();
+  for (guint i = 0; i < m->nv; i++) {
+    MqVal *x = &m->v[i];
+    if (!skim_hd_mqtt_topic_match(x->topic, topic)) { continue; }
+    g_free(x->value);
+    x->value = g_strdup(v);
+    g_free(x->from);
+    x->from = g_strdup(topic);
+    x->value_us = now;
+    x->msgs++;
+  }
   m->msgs++;
   g_mutex_unlock(&m->mu);
+  g_free(v);
+}
+
+/* The SUBACK's return codes (one a filter, in the SUBSCRIBE's order): how
+ * many were granted; each value's `refused` from its filter's code. */
+static guint take_suback(SkimHdMqtt *m, const guint8 *codes, GString *refused) {
+  guint granted = 0;
+  for (guint j = 0; j < m->nsub; j++) {
+    if (codes[j] != 0x80) {
+      granted++;
+    } else {
+      g_string_append_printf(refused, "%s%s", refused->len ? ", " : "", m->subs[j]);
+    }
+  }
+  g_mutex_lock(&m->mu);
+  for (guint i = 0; i < m->nv; i++) { m->v[i].refused = codes[m->v[i].sub] == 0x80; }
+  g_mutex_unlock(&m->mu);
+  return granted;
 }
 
 /* ---- the link ------------------------------------------------------------------ */
@@ -292,20 +363,35 @@ static gboolean session(SkimHdMqtt *m) {
         } else if (!acked) {
           acked = TRUE;
           t_sub = now;
-          alive = send_arr(out, skim_hd_mqtt_subscribe_packet(1, m->topic), m->cancel, &err);
+          alive = send_arr(out, skim_hd_mqtt_subscribe_packet(1, m->subs, m->nsub), m->cancel, &err);
           last_tx = now;
         }
         break;
-      case 9:                                   /* SUBACK */
-        if (len < 3 || p[len - 1] == 0x80) {
-          fail(m, "the broker refused the subscription to %s", m->topic);
+      case 9: {                                 /* SUBACK */
+        if (subscribed) { break; }
+        if (len < 2 + m->nsub) {
+          fail(m, "a short SUBACK");
           alive = FALSE;
-        } else if (!subscribed) {
+          break;
+        }
+        GString *no = g_string_new(NULL);
+        if (!take_suback(m, p + 2, no)) {
+          fail(m, "the broker refused the subscription to %s", no->str);
+          alive = FALSE;
+        } else {
           subscribed = TRUE;
           set_state(m, "subscribed", TRUE);
-          g_message("mqtt: subscribed to %s at %s", m->topic, m->broker);
+          GString *yes = g_string_new(NULL);
+          for (guint j = 0; j < m->nsub; j++) {
+            if (p[2 + j] != 0x80) { g_string_append_printf(yes, "%s%s", yes->len ? ", " : "", m->subs[j]); }
+          }
+          g_message("mqtt: subscribed to %s at %s", yes->str, m->broker);
+          g_string_free(yes, TRUE);
+          if (no->len) { note(m, "the broker refused the subscription to %s", no->str); }
         }
+        g_string_free(no, TRUE);
         break;
+      }
       case 3: {                                 /* PUBLISH */
         const guint qos = (first >> 1) & 3;
         if (len < 2) { break; }
@@ -367,6 +453,10 @@ static gboolean session(SkimHdMqtt *m) {
 
 static gpointer run(gpointer user) {
   SkimHdMqtt *m = user;
+  if (!m->nsub) {                     /* config.c never starts one so; no empty SUBSCRIBE */
+    fail(m, "no topic to subscribe to");
+    return NULL;
+  }
   const guint first = MIN(2, m->retry_max);
   guint wait = first;
   while (!stopped(m)) {
@@ -388,9 +478,16 @@ static gpointer run(gpointer user) {
 SkimHdMqtt *skim_hd_mqtt_new(const SkimHdMqttConfig *c) {
   SkimHdMqtt *m = g_new0(SkimHdMqtt, 1);
   m->broker = g_strdup(c->broker ? c->broker : "");
-  m->topic = g_strdup(c->topic ? c->topic : "");
-  m->prefix = g_strdup(c->prefix ? c->prefix : "");
-  m->suffix = g_strdup(c->suffix ? c->suffix : "");
+  for (guint i = 0; i < SKIM_HD_MQTT_TOPICS; i++) {     /* the used ones, in order */
+    const SkimHdMqttValueConfig *vc = &c->v[i];
+    if (!vc->topic || !vc->topic[0]) { continue; }
+    MqVal *x = &m->v[m->nv++];
+    x->topic = g_strdup(vc->topic);
+    x->prefix = g_strdup(vc->prefix ? vc->prefix : "");
+    x->suffix = g_strdup(vc->suffix ? vc->suffix : "");
+    for (x->sub = 0; x->sub < m->nsub && strcmp(m->subs[x->sub], x->topic) != 0; x->sub++) { }
+    if (x->sub == m->nsub) { m->subs[m->nsub++] = x->topic; }   /* a filter once */
+  }
   m->keepalive = c->keepalive_s ? c->keepalive_s : SKIM_HD_MQTT_KEEPALIVE;
   m->retry_max = c->retry_max_s ? c->retry_max_s : 60;
   m->cancel = g_cancellable_new();
@@ -414,11 +511,14 @@ void skim_hd_mqtt_free(SkimHdMqtt *m) {
   g_mutex_clear(&m->mu);
   g_cond_clear(&m->cond);
   g_free(m->broker);
-  g_free(m->topic);
-  g_free(m->prefix);
-  g_free(m->suffix);
-  g_free(m->value);
-  g_free(m->from);
+  for (guint i = 0; i < m->nv; i++) {
+    MqVal *x = &m->v[i];
+    g_free(x->topic);
+    g_free(x->prefix);
+    g_free(x->suffix);
+    g_free(x->value);
+    g_free(x->from);
+  }
   g_free(m->error);
   g_free(m);
 }
@@ -435,28 +535,38 @@ static void jstr(GString *o, const char *key, const char *v) {
 }
 
 char *skim_hd_mqtt_json(SkimHdMqtt *m, gboolean manager) {
-  GString *o = g_string_new("{\"prefix\":\"");
+  GString *o = g_string_new(NULL);
+  const gint64 now = g_get_monotonic_time();
   g_mutex_lock(&m->mu);
-  skim_json_append(o, m->prefix);
-  g_string_append_c(o, '"');
-  jstr(o, "suffix", m->suffix);
-  jstr(o, "value", m->value);
-  if (m->value) {
-    g_string_append_printf(o, ",\"age_s\":%" G_GINT64_FORMAT,
-                           (g_get_monotonic_time() - m->value_us) / G_USEC_PER_SEC);
-  } else {
-    g_string_append(o, ",\"age_s\":null");
-  }
-  g_string_append_printf(o, ",\"up\":%s", m->up ? "true" : "false");
+  g_string_append_printf(o, "{\"up\":%s", m->up ? "true" : "false");
   if (manager) {
     jstr(o, "broker", m->broker);
-    jstr(o, "topic", m->topic);
     jstr(o, "state", m->state);
     jstr(o, "error", m->error);
-    jstr(o, "from", m->from);
     g_string_append_printf(o, ",\"since\":%" G_GINT64_FORMAT ",\"msgs\":%" G_GUINT64_FORMAT, m->since, m->msgs);
   }
+  g_string_append(o, ",\"values\":[");
+  for (guint i = 0; i < m->nv; i++) {
+    const MqVal *x = &m->v[i];
+    g_string_append(o, i ? ",{\"prefix\":\"" : "{\"prefix\":\"");
+    skim_json_append(o, x->prefix);
+    g_string_append_c(o, '"');
+    jstr(o, "suffix", x->suffix);
+    jstr(o, "value", x->value);
+    if (x->value) {
+      g_string_append_printf(o, ",\"age_s\":%" G_GINT64_FORMAT, (now - x->value_us) / G_USEC_PER_SEC);
+    } else {
+      g_string_append(o, ",\"age_s\":null");
+    }
+    if (manager) {
+      jstr(o, "topic", x->topic);
+      jstr(o, "from", x->from);
+      g_string_append_printf(o, ",\"msgs\":%" G_GUINT64_FORMAT ",\"refused\":%s", x->msgs,
+                             x->refused ? "true" : "false");
+    }
+    g_string_append_c(o, '}');
+  }
   g_mutex_unlock(&m->mu);
-  g_string_append_c(o, '}');
+  g_string_append(o, "]}");
   return g_string_free(o, FALSE);
 }

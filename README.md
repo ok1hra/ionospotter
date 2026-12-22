@@ -618,13 +618,14 @@ Settings and Log stay closed until the password is set once, as above.
   every CW and RTTY decoder is held until the over ends, so the splatter of
   your own signal never turns into calls; a hub passes it to its workers —
   [The station's PTT](#the-stations-ptt).
-- **A value of your own in the header** (`[mqtt]`, Settings → Station →
-  MQTT value; off by default): the newest message of one topic on your MQTT
-  broker — the shack's temperature, a supply's voltage — before *telnet* in
-  the page's top bar, with the words you give it before and after
-  (`SHACK 21.5 °C`), for everyone who sees the page. `broker` (host or
-  host:port, 1883 by default), `topic` (+ and # allowed), `prefix`,
-  `suffix`; MQTT 3.1.1 over plain TCP, no user name or password, it only
+- **Values of your own in the header** (`[mqtt]`, Settings → Station →
+  MQTT value; off by default): the newest message of one or two topics on
+  your MQTT broker — the shack's temperature, a supply's voltage — before
+  *telnet* in the page's top bar, each with the words you give it before
+  and after (`SHACK 21.5 °C | ATTIC 4.2 °C`), for everyone who sees the
+  page. `broker` (host or host:port, 1883 by default), `topic` (+ and #
+  allowed), `prefix`, `suffix`, and `topic2`, `prefix2`, `suffix2` for the
+  second; MQTT 3.1.1 over plain TCP, no user name or password, it only
   subscribes.
 - **It turns modes off by itself when it must** — see
   [When IonoSpotter turns a mode off](#when-ionospotter-turns-a-mode-off).

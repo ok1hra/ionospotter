@@ -1237,7 +1237,13 @@ here; what was done and why is in git.
   `[mqtt]` enabled (without it: on while a broker is named), broker
   (host[:port], 1883; mqtt:// dropped), topic (+/# checked by
   `skim_hd_mqtt_topic_bad`, inline in mqtt.h: config.c is in many gates),
-  prefix, suffix (≤ 24 characters); Settings → Station → MQTT value;
+  prefix, suffix (≤ 24 characters); a second value the same day (Dan:
+  "pridej dalsi topic (at jsou dva) hodnoty v liste oddel svislitkem |"):
+  topic2, prefix2, suffix2 (`SKIM_HD_MQTT_TOPICS` 2, config `mqtt_topic[2]`
+  …; either topic alone is fine), both filters in one SUBSCRIBE (a filter
+  once), a PUBLISH routed by `skim_hd_mqtt_topic_match` (3.1.1 4.7: +, #,
+  a/# ↔ a, $ names), one filter refused = the other stays on (its value
+  `refused`); Settings → Station → MQTT value;
   `src/headless/mqtt.c`): our own MQTT 3.1.1 subscriber over GIO, no
   library — its thread `skim-mqtt`, CONNECT clean session, SUBSCRIBE QoS 0
   (a broker's QoS 1/2 still acknowledged), PINGREQ after 30 s quiet
@@ -1245,11 +1251,15 @@ here; what was done and why is in git.
   2 … 60 s, a packet over 64 KiB skipped; the payload as text, ≤ 32
   characters (`skim_hd_mqtt_value_text`). No user name or password on
   purpose: the config text goes into analysis.db and the datalog. status.json
-  `mqtt` {prefix, suffix, value, age_s, up} for everyone (after the address
-  rule, as `feed_address`), + broker, topic, state, error, from, since, msgs
-  for the manager; the header's `.hdr-mqtt` before telnet (label in the
-  strip's capitals, value and unit as written, dimmed while not `up`),
-  `renderMqtt` the tile's state. In `SKIM_HD_CLUSTER_KEEP` (a worker keeps
+  `mqtt` {up, values: [{prefix, suffix, value, age_s}]} for everyone (after
+  the address rule, as `feed_address`), + broker, state, error, since, msgs
+  and each value's topic, from, msgs, refused for the manager; the header's
+  `.hdr-mqtt` a value before telnet (label in the strip's capitals, value
+  and unit as written, dimmed while not `up`, left out until one came),
+  `renderMqtt` the tile's state. **The header's items** stand apart with a
+  `|` (Dan, the same day: "CPU 19% 64°C | telnet 2 | OPs 5 | v0.18.1"):
+  `HDR_SEP` in app.js (`.hdr-sep`, var(--faint)), the server's strip the
+  same (server-app.js drawHead, its · gone; gate `server-page`). In `SKIM_HD_CLUSTER_KEEP` (a worker keeps
   its own). Gates `mqtt` (packets, filters, payloads; a stand-in broker:
   refusals, QoS 1, a too-big packet, keep-alive, silence, DISCONNECT),
   `config`, `headless-mock` (a Python stand-in broker).

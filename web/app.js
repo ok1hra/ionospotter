@@ -382,22 +382,28 @@ const tempClass = (c) => (c >= 85 ? 'hot' : c >= 70 ? 'warm' : 'cool');
 
 // [feed] address in the header: host:port → a telnet:// link; a URL as it is
 // (the server lets telnet://, http:// and https:// through only)
-// [mqtt] (Settings → Station → MQTT value): a value from the station's MQTT
-// broker in the header, before telnet — its words around it as the manager
-// wrote them ("Shack 21.5 °C"); dimmed while the broker is not reachable
-// (the last value, with its age in the tip). Hidden while there is none.
+// [mqtt] (Settings → Station → MQTT value): up to two values from the
+// station's MQTT broker in the header, before telnet — each with its words
+// around it as the manager wrote them ("Shack 21.5 °C"); dimmed while the
+// broker is not reachable (the last value, with its age in the tip). A value
+// not received yet is left out. One item of the header a value.
 const mqttAgo = (s) => (s == null ? '' : s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago`
   : s < 172800 ? `${fmt(s / 3600, 1)} h ago` : `${Math.round(s / 86400)} days ago`);
 function mqttHeader(mq) {
-  if (!mq || mq.value == null || mq.value === '') return '';
-  // the unit after a space ("21.5 °C", "45 %"), an angle's ° beside the number
-  const unit = mq.suffix ? `${mq.suffix === '°' ? '' : ' '}${mq.suffix}` : '';
-  const at = mq.topic ? ` — ${mq.from || mq.topic} at ${mq.broker}` : '';
-  const tip = mq.up ? `from the station's MQTT broker, received ${mqttAgo(mq.age_s)}${at}`
-    : `the station's MQTT broker is not reachable now — the last value, received ${mqttAgo(mq.age_s)}${at}`;
-  return `<span class="hdr-mqtt${mq.up ? '' : ' stale'}" title="${esc(tip)}">${mq.prefix ? `${esc(mq.prefix)} ` : ''}` +
-    `<b>${esc(mq.value)}${esc(unit)}</b></span> `;
+  if (!mq || !Array.isArray(mq.values)) return [];
+  return mq.values.filter((v) => v.value != null && v.value !== '').map((v) => {
+    // the unit after a space ("21.5 °C", "45 %"), an angle's ° beside the number
+    const unit = v.suffix ? `${v.suffix === '°' ? '' : ' '}${v.suffix}` : '';
+    const at = v.topic ? ` — ${v.from || v.topic} at ${mq.broker}` : '';
+    const tip = mq.up ? `from the station's MQTT broker, received ${mqttAgo(v.age_s)}${at}`
+      : `the station's MQTT broker is not reachable now — the last value, received ${mqttAgo(v.age_s)}${at}`;
+    return `<span class="hdr-mqtt${mq.up ? '' : ' stale'}" title="${esc(tip)}">${v.prefix ? `${esc(v.prefix)} ` : ''}` +
+      `<b>${esc(v.value)}${esc(unit)}</b></span>`;
+  });
 }
+// between the header's items (Dan, 2026-12-22: "CPU 19% 64°C | telnet 2 |
+// OPs 5 | v0.18.1"; the server's header the same, server-app.js drawHead)
+const HDR_SEP = ' <span class="hdr-sep" aria-hidden="true">|</span> ';
 
 function renderFeedAddress(a) {
   const el = $('#feed-address');
@@ -558,16 +564,17 @@ function renderStatus(d) {
   const tC = d.cpu_temp_c != null ? `<b class="temp ${tempClass(d.cpu_temp_c)}" title="the hottest CPU sensor: under 70 °C fine, 70–85 °C warm, 85 °C and more hot">${fmt(d.cpu_temp_c)} °C</b>` : '';
   const cpu = cpuLoad(d);
   const nTel = d.feed_port ? d.feed_clients || 0 : 0;
-  $('#hdr-stats').innerHTML = (cpu ? `<span title="${esc(cpu.tip)}">CPU <b>${cpu.text}</b>${tC ? ` ${tC}` : ''}</span> `
-    : tC ? `<span>CPU ${tC}</span> ` : '') +
+  $('#hdr-stats').innerHTML = [
+    cpu ? `<span title="${esc(cpu.tip)}">CPU <b>${cpu.text}</b>${tC ? ` ${tC}` : ''}</span>` : tC ? `<span>CPU ${tC}</span>` : '',
     // the IQ lost and the CW decoder left the header (Dan, 2026-12-08:
     // Statistics, Details and About have them); OPs = the people on this page
     // now (its windows open, web.c online_note); the version after OPs (Dan,
     // 2026-12-11 — the server's header the same, server-app.js drawHead)
-    mqttHeader(d.mqtt) +
-    `<span title="${d.feed_port ? `${fmt(nTel)} client${nTel === 1 ? '' : 's'} on the telnet feed` : 'the telnet feed is off'}">telnet <b>${d.feed_port ? fmt(nTel) : 'off'}</b></span> ` +
-    (d.ops != null ? `<span title="OPs: ${fmt(d.ops)} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${fmt(d.ops)}</b></span>` : '') +
-    (d.version ? ` <span class="hdr-ver" title="${esc(`IonoSpotter ${d.build || d.version}`)}">v${esc(d.version)}</span>` : '');
+    ...mqttHeader(d.mqtt),
+    `<span title="${d.feed_port ? `${fmt(nTel)} client${nTel === 1 ? '' : 's'} on the telnet feed` : 'the telnet feed is off'}">telnet <b>${d.feed_port ? fmt(nTel) : 'off'}</b></span>`,
+    d.ops != null ? `<span title="OPs: ${fmt(d.ops)} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${fmt(d.ops)}</b></span>` : '',
+    d.version ? `<span class="hdr-ver" title="${esc(`IonoSpotter ${d.build || d.version}`)}">v${esc(d.version)}</span>` : '',
+  ].filter(Boolean).join(HDR_SEP);
   document.title = `${d.call ? `${d.call} · ` : ''}IonoSpotter`;
   const dot = $('#radio .dot');
   dot.className = `dot ${d.streaming ? 'ok' : 'bad'}`;
@@ -1055,19 +1062,21 @@ function renderUplink(u) {
     `${u.fingerprint ? ` · this installation's key <code>${esc(u.fingerprint)}</code>` : ''}`;
 }
 
-// The MQTT value (Settings → Station): the link to the broker, the last value.
+// The MQTT values (Settings → Station): the link to the broker, each topic's last value.
 function renderMqtt(mq) {
   const box = $('#mqtt-state');
   if (!box) return;
   if (!mq) { box.innerHTML = '<span class="mut">off</span>'; return; }
   const since = mq.since ? new Date(mq.since * 1000).toISOString().slice(11, 16) + ' UTC' : '';
-  const st = mq.up ? `<span class="ok">subscribed</span> to <b>${esc(mq.topic || '')}</b> at ${esc(mq.broker || '')}`
+  const st = mq.up ? `<span class="ok">subscribed</span> at ${esc(mq.broker || '')}`
     : mq.state === 'connecting' ? `<span class="warn">connecting</span> to ${esc(mq.broker || '')}`
     : `<span class="bad">not connected</span> to ${esc(mq.broker || '')}`;
-  box.innerHTML = `${st}${since ? ` <small class="mut">since ${since}</small>` : ''}` +
-    (mq.value != null ? `<br>The last value: <b>${esc(mq.value)}</b>${mq.from && mq.from !== mq.topic ? ` from ${esc(mq.from)}` : ''}` +
-      ` <small class="mut">· ${mqttAgo(mq.age_s)} · ${fmt(mq.msgs || 0)} message${mq.msgs === 1 ? '' : 's'} since the start</small>`
-      : mq.up ? '<br><span class="mut">no message on the topic yet</span>' : '') +
+  const vals = (mq.values || []).map((v) => `<br><b>${esc(v.topic || '')}</b>: ` +
+    (v.refused ? '<span class="bad">refused by the broker</span>'
+      : v.value != null ? `<b>${esc(v.value)}</b>${v.from && v.from !== v.topic ? ` from ${esc(v.from)}` : ''}` +
+        ` <small class="mut">· ${mqttAgo(v.age_s)} · ${fmt(v.msgs || 0)} message${v.msgs === 1 ? '' : 's'} since the start</small>`
+      : `<span class="mut">${mq.up ? 'no message on the topic yet' : 'no value yet'}</span>`));
+  box.innerHTML = `${st}${since ? ` <small class="mut">since ${since}</small>` : ''}${vals.join('')}` +
     (mq.error ? `<div class="bad">${esc(mq.error)}</div>` : '');
 }
 
@@ -5568,7 +5577,9 @@ const SAVE_DERIVED = new Set(['ft8.enabled', 'ft8.ft8', 'ft8.ft4', 'ft8.bands', 
   'wspr.enabled', 'wspr.call', 'wspr.locator', 'feed.rtty', 'ft8.feed', 'js8.feed', 'ft8.upload', 'js8.upload', 'wspr.upload']);
 const SAVE_LABEL = { 'ft8.lo_hz': 'Audio from, Hz', 'ft8.hi_hz': 'Audio to, Hz', 'js8.lo_hz': 'Audio from, Hz', 'js8.hi_hz': 'Audio to, Hz',
   'filter.mycall': 'drop my call and the calls close to it', 'filter.mycall_diff': 'characters off my call',
-  'ohf.dials': 'Frequencies', 'share.bands': 'The bands shared' };
+  'ohf.dials': 'Frequencies', 'share.bands': 'The bands shared',
+  'mqtt.prefix': 'Before the first value', 'mqtt.suffix': 'After the first value',
+  'mqtt.prefix2': 'Before the second value', 'mqtt.suffix2': 'After the second value' };
 function saveSnap(body) {
   const m = new Map(body || formBody()), f = $('#settings');
   for (const k of HINT_IS_DEFAULT) {                 // an empty field takes its hint at Save: no change by itself
