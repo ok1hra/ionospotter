@@ -22,7 +22,7 @@ const Wf = (() => {
   const LISTEN_SPAN = 16000;
   const RATES = [1, 2, 5, 10, 20];
   const DEF = { band: '', span: 0, centre: 0, rate: 5, range: 50, floor: 0, spec: true, calls: true, abw: 250,
-                phaseLine: 'gain', fast: false, amode: 'cw', wbw: 2400, pitch: 600 };
+                phaseLine: 'gain', fast: false, amode: 'cw', wbw: 2400, pitch: 500 };
   const BWS = [50, 100, 150, 200, 250, 300, 400, 500];
   // the audio's modes and passbands (Dan, 2026-12-02): CW at the pitch, SSB
   // (auto = LSB under 10 MHz, USB over it — the tuned frequency is the
@@ -30,10 +30,13 @@ const Wf = (() => {
   const AOPTS = [...BWS.map((b) => ['cw', b, `CW ${b} Hz`]),
     ['ssb', 2400, 'SSB 2.4 kHz'], ['ssb', 2700, 'SSB 2.7 kHz'], ['usb', 2400, 'USB 2.4 kHz'], ['lsb', 2400, 'LSB 2.4 kHz'],
     ['iq', 3000, 'I/Q 3 kHz (stereo)'], ['iq', 6000, 'I/Q 6 kHz (stereo)']];
-  const PITCHES = [400, 450, 500, 550, 600, 650, 700, 750, 800, 900, 1000];
+  // CW's pitch: what the server takes (waterfall.c, 300–1200 Hz); 500 by default (Dan, 2026-12-22 — 600 before)
+  const PITCHES = [300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 900, 1000, 1100, 1200];
   const store = (() => { try { return JSON.parse(localStorage.getItem('skwf') || '{}'); } catch (e) { return {}; } })();
   if (!store.v || store.v < 2) { store.spec = true; store.v = 2; }        // v2: the spectrum on by default
   if (store.v < 3) { store.fast = false; store.v = 3; }      // v3: the fast top off by default (Dan, 2026-11-30)
+  // v4: the pitch 500 by default — a kept 600 is the old default saved with the rest, almost never a choice
+  if (store.v < 4) { if (store.pitch === 600) delete store.pitch; store.v = 4; }
   const opt = { ...DEF, ...store };
   const save = () => { try { localStorage.setItem('skwf', JSON.stringify(opt)); } catch (e) { /* private */ } };
   const $ = (s) => document.querySelector(s);
@@ -86,7 +89,7 @@ const Wf = (() => {
     const m = opt.amode || 'cw';
     return m === 'ssb' ? (au.f && au.f < 10e6 ? 'lsb' : 'usb') : m;
   };
-  const pitch = () => (apal() ? 600 : opt.pitch || 600);
+  const pitch = () => (apal() ? 600 : opt.pitch || DEF.pitch);   // a palette hears CW at 600
   // the passband in Hz: CW and I/Q around the tuned frequency, SSB from
   // 300 Hz off the dial
   const passLH = () => {
@@ -1905,7 +1908,7 @@ const Wf = (() => {
     $('#wf-bw').innerHTML = AOPTS.map(([m, b, l]) => `<option value="${m}:${b}">${l}</option>`).join('');
     $('#wf-bw').value = aoptVal();
     $('#wf-pitch').innerHTML = PITCHES.map((p) => `<option value="${p}">pitch ${p} Hz</option>`).join('');
-    $('#wf-pitch').value = String(opt.pitch || 600);
+    $('#wf-pitch').value = String(opt.pitch || DEF.pitch);
     audioUi();
     smOff();
     bar();
