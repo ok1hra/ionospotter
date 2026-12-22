@@ -248,9 +248,16 @@ static void heartbeats(SkimHdWsjtx *w, GInetAddress *to, guint16 port, gint64 no
 
 static gpointer run(gpointer data) {
   SkimHdWsjtx *w = data;
-  gint64 next_hb = g_get_monotonic_time() + w->hb_us;
+  gint64 next_hb = G_MAXINT64;
   while (!g_atomic_int_get(&w->stop)) {
     const gint64 now = g_get_monotonic_time();
+    /* the timing each round, under the lock: the gates' shorter one may come after the thread started
+       (v0.18.1's first CI build: the first Heartbeat waited for the 15-s period) — once it is set, the
+       next Heartbeat is no further than its period */
+    g_mutex_lock(&w->lock);
+    const gint64 hb_us = w->hb_us, pause_us = w->pause_us;
+    g_mutex_unlock(&w->lock);
+    if (next_hb - now > hb_us) { next_hb = now + hb_us; }
     Batch *b = g_async_queue_timeout_pop(w->q, (guint64)MAX(next_hb - now, 0));
     if (b == &STOP || g_atomic_int_get(&w->stop)) {
       batch_free(b);
@@ -272,7 +279,7 @@ static gpointer run(gpointer data) {
       id->last = g_get_monotonic_time();
       id->off = b->off;
       for (guint i = 0; to && i < b->dgrams->len; i++) {
-        if (i && w->pause_us) { g_usleep((gulong)w->pause_us); }
+        if (i && pause_us) { g_usleep((gulong)pause_us); }
         if (send_one(w, to, dport, g_ptr_array_index(b->dgrams, i))) {
           ok_n += i > 0;                         /* the decodes, not the Status   */
         } else {
@@ -285,7 +292,7 @@ static gpointer run(gpointer data) {
     const gint64 t = g_get_monotonic_time();
     if (t >= next_hb) {
       heartbeats(w, to, port, t);
-      next_hb = t + w->hb_us;
+      next_hb = t + hb_us;
     }
   }
   return NULL;
@@ -307,9 +314,10 @@ SkimHdWsjtx *skim_hd_wsjtx_new(const char *de_call, const char *de_grid) {
 
 void skim_hd_wsjtx_set_test(SkimHdWsjtx *w, guint heartbeat_ms) {
   g_return_if_fail(w);
-  /* before any batch: the thread reads these unlocked */
+  g_mutex_lock(&w->lock);                        /* the thread runs already: it reads them each round */
   w->hb_us = heartbeat_ms ? (gint64)heartbeat_ms * 1000 : (gint64)SKIM_WSJTX_HEARTBEAT_S * G_USEC_PER_SEC;
   w->pause_us = 0;
+  g_mutex_unlock(&w->lock);
 }
 
 void skim_hd_wsjtx_free(SkimHdWsjtx *w) {
