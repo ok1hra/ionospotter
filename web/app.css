@@ -1885,6 +1885,10 @@ td.dbs-sh span { position: relative; }
 .pcg { opacity: .09; } .pcg.c1 { fill: #d0505a; } .pcg.c2 { fill: #e08a3c; } .pcg.c3 { fill: #b9b44a; }
 .pcg.c4 { fill: #39d98a; } .pcg.c5 { fill: #3fb6ff; }
 .pcx { stroke: var(--ln); stroke-width: 1; }
+.pcy { stroke: var(--ln); stroke-width: 1; opacity: .5; } .pcy.mid { stroke: var(--mut); stroke-dasharray: 4 3; opacity: .8; }
+.pc-chart text.pcz { font-size: 11px; } .pc-chart text.pcz.c1 { fill: #d0505a; } .pc-chart text.pcz.c2 { fill: #e08a3c; }
+.pc-chart text.pcz.c3 { fill: #b9b44a; } .pc-chart text.pcz.c4 { fill: #39d98a; } .pc-chart text.pcz.c5 { fill: #3fb6ff; }
+.pc-how { font-size: 12px; margin: 4px 0 0; }
 .pcl { fill: none; stroke: var(--fg); stroke-width: 2; }
 .pcd { fill: var(--hot); } .pcd.part { fill: none; stroke: var(--hot); } .pcd.cont { fill: #c39bff; }
 .pc-key { font-size: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
