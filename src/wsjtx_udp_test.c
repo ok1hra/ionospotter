@@ -161,6 +161,13 @@ static void listeners_free(guint n, GSocket **s) {
 }
 
 /* every datagram on the n listeners until quiet for quiet_ms (or max), parsed */
+/* the sender counts a batch once its last datagram is out: the receiver may have it first (a run under
+   load read 237 of 240) — wait up to a second for the count to come, then read it */
+static guint64 sent_settled(SkimHdWsjtx *w, guint64 want) {
+  for (guint i = 0; i < 200 && skim_hd_wsjtx_sent(w) < want; i++) { g_usleep(5000); }
+  return skim_hd_wsjtx_sent(w);
+}
+
 static GArray *drain(guint n, GSocket **s, guint quiet_ms, guint max) {
   GArray *out = g_array_new(FALSE, TRUE, sizeof(Msg));
   g_array_set_clear_func(out, (GDestroyNotify)msg_clear);
@@ -275,6 +282,9 @@ int main(void) {
     return 1;
   }
   SkimHdWsjtx *w = skim_hd_wsjtx_new("OK1HRA", "JO60WA");
+  /* its thread running before the test's timing comes, as on CI's runner (v0.18.1's first build: the
+     Heartbeats then waited for the 15-s period and 3c heard none) */
+  g_usleep(20000);
   skim_hd_wsjtx_set_test(w, 400);
   for (guint k = 0; k < 4; k++) {
     CHECK(skim_hd_wsjtx_add_dial(w, DIAL[k].band, DIAL[k].ft4, DIAL[k].dial) == k, "dial %u's index", k);
@@ -348,7 +358,8 @@ int main(void) {
     CHECK(sts == 2 * BATCHES, "%u Statuses, want %u", sts, 2 * BATCHES);
     CHECK(decs == 2 * BATCHES * PER, "%u decodes, want %u (none it drops)", decs, 2 * BATCHES * PER);
     CHECK(hb >= 4, "%u Heartbeats", hb);
-    CHECK(skim_hd_wsjtx_sent(w) == 2 * BATCHES * PER, "sent %" G_GUINT64_FORMAT, skim_hd_wsjtx_sent(w));
+    const guint64 sent = sent_settled(w, 2 * BATCHES * PER);
+    CHECK(sent == 2 * BATCHES * PER, "sent %" G_GUINT64_FORMAT, sent);
     CHECK(skim_hd_wsjtx_failed(w) == 1, "failed %" G_GUINT64_FORMAT, skim_hd_wsjtx_failed(w));
     g_hash_table_destroy(msgs);
   }
