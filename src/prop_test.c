@@ -6,7 +6,9 @@
  * days alternate on CW (many calls, strong / few, weak) while FT8 stays the
  * same: once 5 openings are known the good ones rank high, the poor ones low,
  * FT8 lands in the middle on its own — normalised apart, its hundreds of
- * calls do not drown CW. A contest (CW calls ×10) is flagged and ranked by
+ * calls do not drown CW. JS8 heard by one to three stations, good when CW
+ * is poor, weighs next to nothing in the band (a mode's weight by the
+ * stations it usually hears). A contest (CW calls ×10) is flagged and ranked by
  * SNR and distance alone; an opening decoded for half its time is partial
  * and stays out of the history. The index shown is that score ranked once
  * more among every band's (the fifths): it spreads over 0–100, none before
@@ -73,8 +75,8 @@ int main(void) {
   check("no opening yet: learning (idx null)", strstr(j40, "\"idx\":null") != NULL);
   g_free(j40); g_free(j20); g_free(j30);
 
-  printf("== 16 days: good and poor CW days alternate, FT8 the same every day\n");
-  guint on[3] = { 0x5, 0x5, 0x5 };               /* CW + FT8 decoding */
+  printf("== 16 days: good and poor CW days alternate, FT8 the same every day, JS8 (1–3 stations) the other way\n");
+  guint on[3] = { 0x5, 0x15, 0x5 };              /* CW + FT8 decoding, on 20m JS8 too */
   double idx_good = NAN, idx_poor = NAN, cw_good = NAN, cw_poor = NAN, ft8_idx = NAN;
   for (int d = 0; d < 16; d++) {
     const gint64 day = t0 + (gint64)d * 86400;
@@ -82,6 +84,7 @@ int main(void) {
     /* spots the hours after 20m's close of the day before and before 40m's next */
     day_spots(p, day + 300 * 60, 1, "CW", good ? 60 : 15, good ? 22 : 6, 600, good ? 15 : 5);
     day_spots(p, day + 300 * 60, 1, "FT8", 400, -8, 600, 15);
+    day_spots(p, day + 300 * 60, 1, "JS8", good ? 1 : 3, good ? -22 : -12, 600, good ? 1 : 3);
     day_spots(p, day + 300 * 60, 0, "CW", good ? 50 : 12, good ? 20 : 5, 600, good ? 15 : 5);
     for (gint64 t = day; t < day + 86400; t += 60) { skim_hd_prop_minute(p, t, on); }
     char *j = skim_hd_prop_band_json(p, 1);
@@ -106,6 +109,15 @@ int main(void) {
   check("FT8, the same every day, ranks in the middle on its own (40–60)", ft8_idx >= 40 && ft8_idx <= 60);
   check("the history: sessions with modes, typical, the opening running",
         strstr(h, "\"sessions\":[{") && strstr(h, "\"typical\":{\"CW\":") && strstr(h, "\"now\":{"));
+  /* the last opening: the band's score = its modes' scores weighted */
+  const char *m_cw = last ? strstr(last, "\"CW\":") : NULL, *m_js = last ? strstr(last, "\"JS8\":") : NULL;
+  const double w_cw = m_cw ? num(m_cw, "w") : NAN, w_f8 = f8 ? num(f8, "w") : NAN, w_js = m_js ? num(m_js, "w") : NAN;
+  const double mix = (w_cw * num(m_cw, "raw") + w_f8 * num(f8, "raw") + w_js * num(m_js, "raw")) / (w_cw + w_f8 + w_js);
+  printf("       weights: CW %.2f, FT8 %.2f, JS8 %.2f; the band's score %.1f, weighted %.2f\n", w_cw, w_f8, w_js,
+         num(last, "raw"), mix);
+  check("a mode's weight by the stations it usually hears: FT8 (400) ≥ 0.9, JS8 (1–3) ≤ 0.15",
+        w_f8 >= 0.9 && w_js <= 0.15 && w_cw > w_js && w_cw < w_f8);
+  check("the band's score is its modes' scores weighted (± 0.06)", fabs(num(last, "raw") - mix) <= 0.06);
   g_free(h);
 
   printf("== the fifths: the scores ranked once more among every band's\n");

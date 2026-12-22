@@ -1821,7 +1821,20 @@ here; what was done and why is in git.
   steps (`act_share`: 601 of 1440 vs 601 of 1441 minutes ranked 100 vs 0).
   hra3's history (12-22): 20 m poor (its lowest score, 26), 40 m and 15 m
   below usual, 17 m's 12-17…19 dip poor. Gate `prop` (fifths, the first
-  score learning, the same after a restart).
+  score learning, the same after a restart). **A mode weighs by its
+  stations** (the same day, Dan: "uprav váhu módů podle počtu stanic";
+  `mode_weight`, `band_score`): the band's score is its modes' scores
+  weighted n / (n + 20), n = the stations the mode usually hears there (the
+  median of its last full openings — never this opening's count, a poor
+  opening must not weigh less): one or two stations hardly count (17 m's
+  JS8, one station, ranked 72), from ~100 alike — linear would have let
+  FT8's thousands drown CW. Worked out again as the history is read
+  (`weights_fill`: each band line's score from its modes, so the 30 days
+  the fifths look back over never mix plain and weighted means); /api/prop
+  modes carry `w`, the palette's table a *weight* column (its part of the
+  band's score). Gate `prop`: JS8 of 1–3 stations against CW weighs 0.05.
+  hra3's 12-22 openings weighted: 20 m 8 and 15 m 4 poor, 80/40/30 m 37
+  and 17 m 21 below usual.
 - **The spot archive** (`[archive] dir=`, `src/headless/archive.c`): every
   spot the feed tap sees, a gzip file a UTC day (`YYYYMMDD-spots.gz`, TSV),
   one more gzip member a minute from the main loop; a refused disk keeps
