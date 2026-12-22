@@ -434,6 +434,34 @@ body.hdr-fold > header:hover::after, body.hdr-fold > header:has(:focus-visible):
 .ladder .lg.x i { background: var(--faint) !important; opacity: .55; }
 .ladder .lg.x svg { color: var(--faint); }
 .ladder .lad-clear { margin: 0 0 0 6px; padding: 1px 8px; font-size: 11px; line-height: 1.3; }
+/* a low window's bands' column (Dan, 2026-12-22): the legend one button as the map's layers — its swatches
+   in the bars' order, a mode left out grey, "N hidden" — and its menu a mode a line (.ladmm, in the body);
+   the ladder measured at its narrowest (.no-act) has it so too */
+.ladder .lad-mm { display: none; }
+.st-top.low .ladder .lad-legend, .ladder.no-act .lad-legend { display: none; }
+.st-top.low .ladder .lad-mm, .ladder.no-act .lad-mm { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 3px;
+  padding: 2px 7px; font: inherit; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mut);
+  background: transparent; border: 1px solid var(--ln2); cursor: pointer; white-space: nowrap; }
+.ladder .lad-mm:hover, .ladder .lad-mm[aria-expanded=true] { color: var(--fg); border-color: var(--hot); }
+.ladder .lad-mm svg { width: 15px; height: 15px; }
+.ladder .lad-mm .mm-sw { display: inline-flex; gap: 3px; }
+.ladder .lad-mm .mm-sw i { display: inline-block; width: 10px; height: 8px; }
+.ladder .lad-mm .mm-sw i.x { background: var(--faint) !important; opacity: .55; }
+.ladder .lad-mm .mm-off { color: var(--warn); }
+.fmenu.ladmm .mm-rows { display: grid; grid-template-columns: max-content max-content max-content; align-items: center; gap: 2px 8px; }
+.fmenu.ladmm .lg { display: inline-flex; align-items: center; gap: 5px; margin: 0; padding: 1px 2px; border: 0; background: transparent;
+  color: var(--fg); font: inherit; font-size: 12px; letter-spacing: .1em; cursor: pointer; }
+.fmenu.ladmm .lg i { display: inline-block; width: 14px; height: 8px; }
+.fmenu.ladmm .lg svg { color: var(--mut); }
+.fmenu.ladmm .lg:hover svg { color: var(--fg); }
+.fmenu.ladmm .lg.x { color: var(--faint); }
+.fmenu.ladmm .lg.x i { background: var(--faint) !important; opacity: .55; }
+.fmenu.ladmm .lg.x svg { color: var(--faint); }
+.fmenu.ladmm .mm-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--warn); }
+.fmenu.ladmm .mm-only { font: inherit; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; border: 1px solid var(--ln2);
+  background: transparent; color: var(--mut); padding: 0 7px; cursor: pointer; }
+.fmenu.ladmm .mm-only:hover { color: var(--fg); border-color: var(--hot); }
+.fmenu.ladmm .mm-only.on { background: var(--hot); color: var(--hot-ink); border-color: var(--hot); }
 .ladder .lad-clear:disabled { opacity: .35; cursor: default; }
 /* what is filtered now, in words, under the legend (Dan, 2026-12-05): a chip a
    restriction with its ×, "clear all" at their end; no row while nothing is */

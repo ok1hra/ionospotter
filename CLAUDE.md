@@ -1288,6 +1288,15 @@ here; what was done and why is in git.
   fits; the room is the folded bar's —, the lines over the map, the
   ladder's narrowest without the active decoders; ResizeObserver on those)
   — never by the layout it makes or the line dragged, so it cannot flap.
+  Fourth round (Dan: "v prostředním sloupci se lámou při zúžení módy …
+  jako v mapě"): the ladder's legend in a low window is one button,
+  `.lad-mm` (swatches in the bars' order, a left-out mode grey, "N
+  hidden"; `.lad-legend` hidden — both under `.no-act` too, so the width
+  measured is the same), its menu `.ladmm` in the body (as the eye menu:
+  the ladder redraws every poll) a mode a line — the eye ON/OFF, only, ALL
+  (`ladMmOpen`/`ladMmFill`: refilled only when it changes, the focus kept);
+  closed by a click beside it, Esc, the bands' column scrolled, a resize,
+  the low window's end, leaving Status.
   The server's page shares map.js and never calls compact.
 - **Settings for a newcomer** (v0.9.1, 2026-11-27, Dan's picks A B C E G H
   I of a novice review): class `adv` marks the expert settings, hidden
