@@ -1623,7 +1623,8 @@ here; what was done and why is in git.
   last run — /api/ft8 or /api/wspr's newest cycle, JS8/JTTY the strip's own
   calls (`stripTip`); the calls near the cursor show in a tip at
   the mouse. The audio's modes (2026-12-02, Dan; the passband list): CW
-  50–500 Hz at a pitch (300–1200, `#wf-pitch`, default 600 — a palette
+  50–500 Hz at a pitch (300–1200, `#wf-pitch`, default 500 since
+  2026-12-22 — 600 before, skwf v4 drops a kept 600 once; a palette
   always 600), SSB 2.4/2.7 kHz (auto: LSB under 10 MHz) / USB / LSB — the
   tuned frequency is the dial, the passband from 300 Hz off it — and stereo
   I/Q 3/6 kHz (version-5 packets, int16 I+Q, 32 kB/s) played by

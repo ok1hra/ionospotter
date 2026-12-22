@@ -205,7 +205,7 @@ The bar above the picture is four named groups.
 | Group | Controls |
 | --- | --- |
 | View | **Band** (each band with its centre and width), **Span** (the whole band down to a few kHz; also the mouse wheel), ⚙ for the picture: speed in rows per second, range, floor, AUTO, the spectrum on or off, the calls over the spectrum, the fast top |
-| Listen | The speaker (on/off), the **frequency** field (type kHz and Enter; works for any band shown), the **passband** (CW 50–500 Hz, SSB 2.4/2.7 kHz, USB, LSB, stereo I/Q 3/6 kHz), the CW **pitch** (300–1200 Hz, default 600), the **S-meter** and **REC** |
+| Listen | The speaker (on/off), the **frequency** field (type kHz and Enter; works for any band shown), the **passband** (CW 50–500 Hz, SSB 2.4/2.7 kHz, USB, LSB, stereo I/Q 3/6 kHz), the CW **pitch** (300–1200 Hz, default 500), the **S-meter** and **REC** |
 | Decode here | The palettes: **CW**, **RTTY**, **FT8**, **JS8**, **WSPR**, **JTTY**, **OHF** |
 | Antennas | On a phased band only: **Φ** with the measured gain (opens the phasing panel) and **Σ \| A \| B** |
 
