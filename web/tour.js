@@ -25,7 +25,7 @@ const Tour = (() => {
       { sel: '#map-age', t: 'How far back',
         x: 'The age of the spots shown: 5, 10, 15 or 30 minutes. It sets the map, the bands table and the DX cluster together.' },
       { sel: '#skmap .map-bar', t: 'The map\'s layers',
-        x: 'AUTO zooms to the spots; grayline, borders, DXCC, the lines from the station, the dots, the calls, the SNR and the heat map can each be switched on or off.' },
+        x: 'AUTO zooms to the spots; grayline, borders, DXCC, the lines from the station, the dots, the calls, the SNR and the heat map can each be switched on or off. In a low, wide window they are in the <b>layers</b> menu in the map\'s corner.' },
       { sel: '#skmap .map-canvas', t: 'The map',
         x: 'Every station spotted, at its true distance and bearing from this station (the centre) — a call spotted again is one dot, at its newest spot. The mouse wheel zooms, a spot under the mouse tells its call, band and signal.' },
       { sel: '#st-split', t: 'The line between',

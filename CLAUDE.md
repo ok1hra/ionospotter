@@ -1247,6 +1247,25 @@ here; what was done and why is in git.
   card (`#brand-card`, the sign-in's look, the tip's words); a click
   anywhere else on the bar but a link, button or the menu folds/unfolds the
   page's picture as the arrow (which sits right after the locator).
+- **A low, wide window** (2026-12-22, Dan: "v extrémně nízkém a širokém
+  okně (horní polovina full HD) … menu nad mapou pod mapu nebo do
+  rozbalovacího menu v rohu mapy … zbytek vpravo na dva sloupce"; `stLayout`
+  in app.js, `SkMap.compact` in map.js, MANUAL.md "A low, wide window"):
+  where the normal map — its title and bar over a canvas 36 px narrower than
+  its column — does not fit under the top bar and the lines over it (#whatis,
+  the warnings), and the window holds a map of ≥ 260 px + the bands' column
+  (600 px, wider to the ladder's measured min-content + 28 — hra3's is 676)
+  + 828 px for the DX cluster (hra3's first look with phasing: 800),
+  `.st-top.low`: the map as tall as that room, sticky under the top bar; the
+  age (#map-age) in its top left corner (`.map-tl`), the layers a menu top
+  right (`.map-menu`, the VOACAP bar moved inside; closed it names HEAT /
+  VOACAP), the count bottom right (`.mc-n`), the hover readout at the
+  bottom; the DX cluster and the search in `#st-dx`; no split line (a
+  dragged width comes back with the normal page); the to-top arrow on the
+  bands/DX cluster line. Decided by the window alone (its size, the top bar,
+  the lines over the map, the ladder's width; ResizeObserver on those) —
+  never by the layout it makes, so it cannot flap. The server's page shares
+  map.js and never calls compact.
 - **Settings for a newcomer** (v0.9.1, 2026-11-27, Dan's picks A B C E G H
   I of a novice review): class `adv` marks the expert settings, hidden
   until "advanced settings" (`advApply`, localStorage `skadv`; hidden ones

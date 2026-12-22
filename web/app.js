@@ -1256,37 +1256,110 @@ async function refreshSpots(force) {
 // The DX cluster filters the spots; the map draws what the filters leave, the
 // row clicked marked on it.
 // The DX cluster: under the band ladder beside the map on a wide page, under
-// the map on a narrow one; the spot search (#dbs) goes with it, always right
-// over it (Dan, 2026-12-06: it was left under the map, below the cluster).
+// the map on a narrow one, in a column of its own in a low, wide window (stLayout);
+// the spot search (#dbs) goes with it, always right over it (Dan, 2026-12-06: it
+// was left under the map, below the cluster).
 const wideDxc = matchMedia('(min-width: 1400px)');
 const dxcHome = $('#dxc').nextElementSibling;   // what follows it under the map (Details)
 function placeDxc() {
-  const el = $('#dxc'), dbs = $('#dbs'), side = $('.st-side');
-  if (wideDxc.matches) {
-    if (el.parentNode !== side) {
-      side.append(dbs, el);
+  const el = $('#dxc'), dbs = $('#dbs');
+  const where = stLow.on ? $('#st-dx') : wideDxc.matches ? $('.st-side') : null;
+  if (where) {
+    if (el.parentNode !== where) {
+      where.append(dbs, el);
       el.classList.remove('pad'); el.classList.add('side'); dbs.classList.add('side');
     }
-  } else if (el.parentNode === side) {
+  } else if (el.parentNode !== dxcHome.parentNode) {
     dxcHome.before(dbs, el);
     el.classList.add('pad'); el.classList.remove('side'); dbs.classList.remove('side');
   }
 }
+
+// A low, wide window (Dan, 2026-12-22: the page in the top half of a full HD
+// screen): the map's title and bar over it took the little height there was,
+// and the bands and the DX cluster were one column. Where the map with its
+// title and bar does not fit under the top bar and the width holds three
+// columns, the map is as tall as that room (kept in sight while the page
+// scrolls), its controls in its corners (map.js compact: the age top left, the
+// layers a menu top right), and right of it the bands and the DX cluster side
+// by side. The window's own size decides, never the layout's — no flapping.
+const ST_LOW_LADDER = 600;    // the bands' column, wider as far as the ladder needs (530–680 px at its narrowest)
+const ST_LOW_DXC = 828;       // the DX cluster's column: its first look whole (hra3 with phasing: 800 px) + padding
+const ST_LOW_MAP = 260;       // the map at its smallest (map.js)
+const ST_LOW_PAD = 8;         // the map's room above and below it
+// head: the normal map's title and bar over its canvas; lad: the bands' column (both measured; col: the one
+// set); pre: the lines over the map (#whatis, the warnings)
+const stLow = { on: false, fit: 0, head: 74, lad: ST_LOW_LADDER, col: 0, pre: 0 };
+let stKept = 0;               // the map's width the line was dragged to (px; 0 = the default)
+try { stKept = Number(localStorage.getItem('ionospotter-mapw')) || 0; } catch (e) { /* private */ }
+function stCols() {
+  const top = $('.st-top');
+  if (stLow.on) top.style.gridTemplateColumns = `${stLow.fit + 21}px ${stLow.col}px minmax(0, 1fr)`;
+  else if (stKept) top.style.gridTemplateColumns = `${Math.round(Math.max(300, Math.min(top.clientWidth - 360, stKept)))}px 1fr`;
+  else top.style.gridTemplateColumns = '';
+}
+function stLayout() {
+  const top = $('.st-top'), map = $('.st-map'), hdr = $('header');
+  if (!top) return;
+  const cv = map.querySelector('canvas');
+  if (!stLow.on && cv && map.offsetParent !== null && cv.offsetHeight > 0) {
+    stLow.head = cv.getBoundingClientRect().top - map.getBoundingClientRect().top;
+  }
+  const lad = $('#ladder');
+  if (lad && lad.offsetParent !== null && lad.rows.length) {   // the ladder at its narrowest, padding and all
+    lad.style.width = 'min-content';
+    stLow.lad = Math.max(ST_LOW_LADDER, lad.offsetWidth + 28);
+    lad.style.width = '';
+  }
+  const sec = $('#tab-status');
+  if (sec && sec.offsetParent !== null) stLow.pre = Math.max(0, Math.round(top.getBoundingClientRect().top - sec.getBoundingClientRect().top));
+  const hh = hdr ? hdr.offsetHeight : 50, room = innerHeight - hh - stLow.pre;
+  const col = stKept || 700;                                      // the normal map's column, its canvas 36 px narrower
+  const fit = Math.floor(Math.min(room - 2 * ST_LOW_PAD, innerWidth - 21 - stLow.lad - ST_LOW_DXC));
+  const low = innerWidth >= 1400 && room < stLow.head + col - 36 && fit >= ST_LOW_MAP;
+  const changed = low !== stLow.on || (low && (fit !== stLow.fit || stLow.lad !== stLow.col));
+  top.style.setProperty('--hdr', `${hh}px`);
+  if (!changed) return;
+  stLow.on = low; stLow.fit = low ? fit : 0; stLow.col = low ? stLow.lad : 0;
+  top.classList.toggle('low', low);
+  stCols();
+  placeDxc();
+  stAge();
+  if (typeof SkMap !== 'undefined') SkMap.redraw();
+}
+// the age's buttons: in the normal map's title, or in its top left corner
+const stAgeHome = (() => { const a = $('#map-age'); return a ? { parent: a.parentNode, next: a.nextSibling } : null; })();
+function stAge() {
+  const age = $('#map-age');
+  if (!age || !stAgeHome || typeof SkMap === 'undefined' || !mapMounted) return;
+  const tl = SkMap.compact(stLow.on);
+  if (stLow.on && tl && age.parentNode !== tl) {
+    tl.replaceChildren(age, Object.assign(document.createElement('span'), { className: 'mut', textContent: 'min' }));
+  } else if (!stLow.on && age.parentNode !== stAgeHome.parent) {
+    stAgeHome.parent.insertBefore(age, stAgeHome.next);
+  }
+}
 wideDxc.addEventListener('change', placeDxc);
+addEventListener('resize', stLayout);
+if (typeof ResizeObserver !== 'undefined') {           // the top bar wraps, Unsaved shows; the ladder fills; a line over the map
+  const ro = new ResizeObserver(() => stLayout());
+  for (const s of ['header', '#ladder', '#whatis', '#rollback', '#dcw-warn', '#rmem-warn']) if ($(s)) ro.observe($(s));
+}
+stCols();                                         // the width the line was dragged to
+stLayout();
 placeDxc();
 
 // The line between the map and the rest: dragged, it sets the map's width
-// (kept in the browser).
+// (kept in the browser). Not there in a low, wide window (the map is as tall
+// as the window there); the width dragged comes back with the normal page.
 (() => {
   const top = $('.st-top'), handle = $('#st-split');
   const set = (px) => {
     const w = Math.round(Math.max(300, Math.min(top.clientWidth - 360, px)));
-    top.style.gridTemplateColumns = `${w}px 1fr`;
+    stKept = w;
+    stCols();
     return w;
   };
-  let kept = 0;
-  try { kept = Number(localStorage.getItem('ionospotter-mapw')) || 0; } catch (e) { /* private */ }
-  if (kept) set(kept);
   let dragging = false, raf = 0;
   handle.addEventListener('pointerdown', (e) => { dragging = true; handle.classList.add('on'); handle.setPointerCapture(e.pointerId); e.preventDefault(); });
   handle.addEventListener('pointermove', (e) => {
@@ -1296,25 +1369,30 @@ placeDxc();
     raf = requestAnimationFrame(() => { if (typeof SkMap !== 'undefined') SkMap.redraw(); toTop(); });
     try { localStorage.setItem('ionospotter-mapw', String(w)); } catch (err) { /* private */ }
   });
-  const end = () => { dragging = false; handle.classList.remove('on'); };
+  const end = () => { dragging = false; handle.classList.remove('on'); stLayout(); };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
   handle.addEventListener('dblclick', () => {                   // back to the default
-    top.style.gridTemplateColumns = '';
+    stKept = 0;
+    stCols();
     try { localStorage.removeItem('ionospotter-mapw'); } catch (err) { /* private */ }
     if (typeof SkMap !== 'undefined') SkMap.redraw();
+    stLayout();
   });
 })();
 
 // Back to the top (Dan, 2026-11-28): once the Status page is scrolled, an
 // arrow on the line between the map and the bands, at the window's bottom
 // edge — it stays there over the DX cluster below, so the way up is always
-// at hand; one column (a narrow window, no line): at the right.
+// at hand; one column (a narrow window, no line): at the right. A low, wide
+// window: on the line between the bands and the DX cluster (the map's
+// bottom right corner holds its count there).
 const toTop = (() => {
-  const btn = $('#to-top'), map = $('.st-map');
+  const btn = $('#to-top');
   let raf = 0;
   const place = () => {
     raf = 0;
+    const map = stLow.on ? $('.st-side') : $('.st-map');
     if (!btn || !map) return;
     const show = tab === 'status' && window.scrollY > 120;
     btn.hidden = !show;
@@ -1429,6 +1507,7 @@ function renderSpots() {
     });
     mapMounted = true;
     SkMap.update([], { locator: spots.locator, centre: spots.centre, call: spots.call, visitor: visitor.call });   // the centre before the rows
+    stAge();                                          // a low, wide window: the age into the map's corner
   }
   const bands = status ? topDown(status.bands.map((b) => b.band)) : [];
   const workers = status && status.hub ? status.hub.workers.map((w) => w.name) : [];
@@ -1436,7 +1515,7 @@ function renderSpots() {
 }
 
 tabs.status = {
-  enter() { toTop(); if (status) refreshSpots(true).catch(() => ageSpots(false)); },
+  enter() { toTop(); stLayout(); if (status) refreshSpots(true).catch(() => ageSpots(false)); },
   leave() { toTop(); },
   async refresh() {
     renderStatus(await getJSON('status.json'));
@@ -4638,8 +4717,8 @@ on('#mx-pop-engine', 'change', () => {
   if (mxCell.mode === 'rtty') { mxSet(mxCell.band, (m) => { m.rtty_engine = v; }); return; }
   mxSet(mxCell.band, (m) => { m.engine = v; });
 });
-addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('#mx-pop').hidden) { $('#mx-pop').hidden = true; mxCell = null; drawMatrix(); }
+addEventListener('keydown', (e) => {                 // #mx-pop: a manager's page only (Settings)
+  if (e.key === 'Escape' && $('#mx-pop') && !$('#mx-pop').hidden) { $('#mx-pop').hidden = true; mxCell = null; drawMatrix(); }
 });
 // a band of its own renamed: its row in the matrix follows
 on('#band-rows', 'input', (e) => { if (e.target.dataset && e.target.dataset.k === 'name') drawMatrix(); });

@@ -293,6 +293,43 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .map-read .spot { flex-basis: 100%; letter-spacing: .02em; }
 .map-foot { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 12px; letter-spacing: .04em; flex-wrap: wrap; }
 @media (max-width: 1000px) { .st-top { grid-template-columns: 1fr !important; } .st-map { border-right: 0; } .st-split { display: none; } }
+/* a low, wide window (Dan, 2026-12-22: the page in the top half of a full HD
+   screen — app.js stLayout sets the columns, map.js compact the corners): the
+   map as tall as the room under the top bar and kept in sight while the page
+   scrolls, its title and bar gone into its corners — the age top left, the
+   layers a menu top right, the count bottom right; right of it the bands and
+   the DX cluster side by side */
+.st-dx { display: none; }
+.st-top.low .st-dx { display: block; min-width: 0; padding: 8px 14px; }
+.st-top.low .st-map { padding: 8px 10px; }
+.st-top.low .st-map > h2, .st-top.low .st-split { display: none; }
+.st-top.low .st-side { padding: 8px 14px; border-right: 1px solid var(--ln); }
+.st-top.low #dbs.side, .st-top.low #dxc.side { margin-top: 0; }
+#skmap.compact { position: sticky; top: calc(var(--hdr, 50px) + 8px); }
+.map-tl, .map-menu { display: none; }
+#skmap.compact .map-tl, #skmap.compact .map-foot { position: absolute; z-index: 2; display: flex; align-items: center;
+  gap: 6px; background: rgba(10,17,26,.82); padding: 3px 6px; }
+#skmap.compact .map-tl { left: 0; top: 0; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+#skmap.compact .map-tl .seg button { font-size: 12px; padding: 0 5px; }
+#skmap.compact .map-foot { right: 0; bottom: 0; margin: 0; }
+#skmap.compact .map-foot > :not(.map-count), #skmap.compact .map-count .mc-rest { display: none; }
+#skmap.compact .map-read { top: auto; bottom: 0; }
+#skmap.compact .map-bar { position: absolute; right: 0; top: 0; z-index: 3; margin: 0; flex-direction: column;
+  flex-wrap: nowrap; align-items: stretch; gap: 6px; max-height: 100%; overflow-y: auto; }
+#skmap.compact .map-bar > :not(.map-menu) { display: none; }
+#skmap.compact .map-menu { display: inline-flex; align-self: flex-end; align-items: center; gap: 6px; font: inherit;
+  font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--mut); cursor: pointer;
+  background: rgba(10,17,26,.82); border: 1px solid var(--ln2); padding: 2px 7px; }
+#skmap.compact .map-menu:hover, #skmap.compact .map-bar.open .map-menu { color: var(--fg); border-color: var(--hot); }
+#skmap.compact .map-menu .ml:not(:empty) { color: var(--hot); }
+#skmap.compact .map-bar.open { background: rgba(10,17,26,.94); border: 1px solid var(--ln2); padding: 6px 8px 8px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+#skmap.compact .map-bar.open .map-menu { background: transparent; }
+#skmap.compact .map-bar.open > .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
+#skmap.compact .map-bar.open > .seg button { text-align: left; }
+#skmap.compact .map-bar.open > [data-k=zoom] { display: block; }
+#skmap.compact .map-bar.open > .map-voa:not([hidden]) { display: flex; max-width: 260px; margin: 2px 0 0;
+  padding-top: 8px; border-top: 1px solid var(--ln); }
 /* back to the top: once the page is scrolled, on the line between the map
  * and the bands at the window's bottom edge (one column: at the right) */
 .to-top { position: fixed; bottom: 14px; z-index: 6; width: 34px; height: 34px; margin-left: -17px; padding: 0;
