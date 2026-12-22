@@ -84,6 +84,10 @@ Under the bar, a first-time visitor gets one line on what this page is, with a *
 
 Status is what the station hears now: an azimuthal map on the left, the bands and the DX cluster on the right, the spot search and the engine's details below. Everything on it refreshes by itself every few seconds.
 
+### A low, wide window
+
+In a window that is wide but low — the top half of a Full HD screen, say — the map with its title and buttons over it would not fit the height. Where the window has room for three columns, Status rearranges itself: the map is as tall as the room under the top bar and stays in sight while the page scrolls. Its age buttons (5 / 10 / 15 / 30 MIN) sit in its top left corner, its layers in a menu in its top right corner (**layers** — the VOACAP bar is inside it too; while the HEAT or VOACAP layer is on, the closed menu names it), and the number of stations in its bottom right corner. Right of the map, the bands and the DX cluster stand side by side, the spot search over the cluster. The line between the map and the bands cannot be dragged there; a width it was dragged to comes back once the window is taller.
+
 ### One set of filters for the whole page
 
 The map, the bands' counts, the continents' heat map and the DX cluster always show the same spots. A filter set in one place applies everywhere:

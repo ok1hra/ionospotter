@@ -574,6 +574,8 @@ const SkMap = (() => {
   function draw() {
     if (!el) return;
     voaBar();
+    el.querySelector('.map-menu .ml').textContent = voaOn() ? ` · VOACAP ${voaBand()} ${String(voaHour()).padStart(2, '0')} UTC`
+      : opt.heat ? ' · heat' : '';
     const box = el.querySelector('.map-canvas');
     const size = Math.max(260, Math.min(1600, box.clientWidth));
     const cv = box.querySelector('canvas'), dpr = devicePixelRatio || 1;
@@ -666,8 +668,8 @@ const SkMap = (() => {
     el.querySelector('[data-k=zoom]').textContent = opt.zoom ? `${fmtKm(zoom)}` : `auto · ${fmtKm(zoom)}`;
     el.querySelector('[data-o=auto]').classList.toggle('on', !opt.zoom);
     const un = spots.filter((s) => !s.where).length;
-    el.querySelector('.map-count').textContent = `${spots.length} station${spots.length === 1 ? '' : 's'} · ` +
-      `${note}${un ? `${un} unplaced · ` : ''}centre ${centerOf().what}`;
+    el.querySelector('.mc-n').textContent = `${spots.length} station${spots.length === 1 ? '' : 's'}`;
+    el.querySelector('.mc-rest').textContent = ` · ${note}${un ? `${un} unplaced · ` : ''}centre ${centerOf().what}`;
   }
   const fmtKm = (km) => `${Math.round(km).toLocaleString('en-US')} km`;
 
@@ -695,7 +697,11 @@ const SkMap = (() => {
   function mount(container) {
     el = container;
     el.innerHTML = `
+      <div class="map-tl"></div>
       <div class="map-bar">
+        <button type="button" class="map-menu" aria-expanded="false" title="the map's layers: zoom, grayline, borders, DXCC, lines, dots, calls, SNR, heat, VOACAP"><svg
+          viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M10 3l7 3.5-7 3.5-7-3.5zM3 10l7 3.5 7-3.5M3 13.5l7 3.5 7-3.5"
+          fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>layers<span class="ml"></span></button>
         <span class="seg">
           <button type="button" data-o="auto" title="about 2,000 km, wider as far as the farthest spot shown">auto</button>
           <button type="button" data-o="grayline">grayline</button>
@@ -723,12 +729,16 @@ const SkMap = (() => {
         <span class="voa-scale" title="the reliability: the share of the month's days the signal reaches the SNR a CW signal needs"><span class="mut">REL</span> 10 % <i></i> 100 %</span>
       </div>
       <div class="map-canvas"><canvas></canvas><div class="map-read" hidden></div></div>
-      <div class="map-foot"><span class="map-count mut"></span><span class="mut">wheel over the circle: zoom · auto: 2,000 km or out to the farthest spot</span></div>`;
+      <div class="map-foot"><span class="map-count mut"><span class="mc-n"></span><span class="mc-rest"></span></span><span class="mut">wheel over the circle: zoom · auto: 2,000 km or out to the farthest spot</span></div>`;
     const buttons = () => {
       for (const k of [...LAYERS, ...OVER]) el.querySelector(`[data-o=${k}]`).classList.toggle('on', !!opt[k]);
     };
     buttons();
-    el.querySelector('.map-bar').addEventListener('click', (e) => {
+    const bar = el.querySelector('.map-bar'), menu = el.querySelector('.map-menu');
+    menu.addEventListener('click', () => menuOpen(!bar.classList.contains('open')));
+    document.addEventListener('click', (e) => { if (bar.classList.contains('open') && !bar.contains(e.target)) menuOpen(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bar.classList.contains('open')) { menuOpen(false); menu.focus(); } });
+    bar.addEventListener('click', (e) => {
       const o = e.target.dataset && e.target.dataset.o;
       if (!o) return;
       if (o === 'auto') opt.zoom = 0;
@@ -779,6 +789,29 @@ const SkMap = (() => {
     addEventListener('resize', () => draw());
   }
 
+  // A low, wide window (app.js stLayout, Dan 2026-12-22): the bar a menu in the
+  // map's top right corner (the VOACAP bar inside it), the count in its bottom
+  // right corner, the top left one the page's (.map-tl: the age) — so the map
+  // takes the window's whole height. Returns that corner.
+  let compactOn = false;
+  function menuOpen(on) {
+    const bar = el.querySelector('.map-bar');
+    bar.classList.toggle('open', on);
+    el.querySelector('.map-menu').setAttribute('aria-expanded', String(on));
+  }
+  function compact(on) {
+    if (!el) return null;
+    on = !!on;
+    if (on !== compactOn) {
+      compactOn = on;
+      el.classList.toggle('compact', on);
+      const bar = el.querySelector('.map-bar'), voa = el.querySelector('.map-voa');
+      if (on) bar.append(voa); else bar.after(voa);
+      menuOpen(false);
+    }
+    return el.querySelector('.map-tl');
+  }
+
   // spots: [{ call, khz, mode, snr, band, age, hi }] — placed here by their DXCC;
   // station: { locator, centre, call, visitor } — the centre, and the visitor signed in (or none)
   function update(list, station) {
@@ -792,6 +825,6 @@ const SkMap = (() => {
 
   // site: where the station is for a locator and a call, as the map's centre
   // (Statistics shades the night there); subsolar, sunAlt: the sun, for it
-  return { mount, update, redraw: () => draw(), locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
+  return { mount, update, redraw: () => draw(), compact, locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
            site: (loc, call) => centerFor(loc, call).ll, subsolar, sunAlt };
 })();
