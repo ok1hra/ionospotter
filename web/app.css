@@ -81,6 +81,7 @@ main > section { padding: 0; }
 .pad { padding: 14px 18px; }
 footer { padding: 10px 18px 24px; font-size: 12px; color: var(--faint); letter-spacing: .06em; }
 footer a { color: inherit; }
+#own-win { white-space: nowrap; }
 .mut { color: var(--mut); }
 .off-hot, .ladder td.n.off-hot { color: var(--warn); font-weight: 700; }
 h2 { font-size: 12px; margin: 0 0 8px; letter-spacing: .14em; text-transform: uppercase; color: var(--mut);
@@ -299,13 +300,32 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
    scrolls, its title and bar gone into its corners — the age top left, the
    layers a menu top right, the count bottom right; right of it the bands and
    the DX cluster side by side */
-.st-dx { display: none; }
+.st-dx, .st-split2 { display: none; }
+.st-top.low { position: relative; height: var(--st-room, auto); grid-template-rows: minmax(0, 1fr); }
 .st-top.low .st-dx { display: block; min-width: 0; padding: 8px 14px; }
 .st-top.low .st-map { padding: 8px 10px; }
-.st-top.low .st-map > h2, .st-top.low .st-split { display: none; }
+.st-top.low .st-map > h2, .st-top.low .st-map > .st-split { display: none; }
 .st-top.low .st-side { padding: 8px 14px; border-right: 1px solid var(--ln); }
+/* … each column scrolls on its own, the page does not (app.js stDetails: Details under the bands) */
+.st-top.low .st-side, .st-top.low .st-dx { overflow-y: auto; overscroll-behavior: contain; }
+.st-top.low .st-side > .pad { padding: 0; }
+.st-top.low .st-side > footer { padding: 10px 0 4px; }
+main:has(> #tab-status:not([hidden]) .st-top.low) { padding-bottom: 0; }
+.st-top.low .st-split2 { display: block; right: auto; }
+/* … the bands without the active decoders (app.js measures the ladder so, .no-act) */
+.st-top.low .ladder .act, .ladder.no-act .act, .st-top.low .lad-act { display: none; }
 .st-top.low #dbs.side, .st-top.low #dxc.side { margin-top: 0; }
-#skmap.compact { position: sticky; top: calc(var(--hdr, 50px) + 8px); }
+/* … the top bar folded to its lower edge (app.js ST_LOW_STRIP), over the page while the mouse is on it, the
+   keyboard in it (a click's focus does not hold it), Unsaved shows or the tour runs; it folds again a
+   moment after the mouse left */
+body.hdr-fold { padding-top: 8px; }
+body.hdr-fold > header { position: fixed; left: 0; right: 0; top: 0; transform: translateY(calc(8px - 100%));
+  transition: transform .18s ease .4s; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+body.hdr-fold > header:hover, body.hdr-fold > header:has(:focus-visible), body.hdr-fold > header:has(#unsaved:not([hidden])),
+body.hdr-fold.touring > header { transform: none; transition-delay: 0s; }
+body.hdr-fold > header::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 56px; height: 3px;
+  margin-left: -28px; border-radius: 2px; background: var(--ln2); transition: opacity .18s ease .4s; }
+body.hdr-fold > header:hover::after, body.hdr-fold > header:has(:focus-visible)::after { opacity: 0; transition-delay: 0s; }
 .map-tl, .map-menu { display: none; }
 #skmap.compact .map-tl, #skmap.compact .map-foot { position: absolute; z-index: 2; display: flex; align-items: center;
   gap: 6px; background: rgba(10,17,26,.82); padding: 3px 6px; }

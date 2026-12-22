@@ -686,7 +686,7 @@ function renderStatus(d) {
     `<tr class="head-row legend-row"><th colspan="2"></th><th colspan="${nCols - 2}" class="l"><div class="lad-top"><div class="lad-legend">${legend}</div>${chips}</div></th></tr>` +
     '<tr class="head-row"><th title="on the map"></th><th class="l">band</th>' +
     `<th colspan="2" class="l" title="the spots of the last ${ageMin} min, mode by mode (WSPR: its stations decoded) — the age is the map's">spots ${ageMin} min</th>` +
-    '<th colspan="2" class="l" title="now: CW and RTTY channel decoders reading a signal, FT8/FT4 and JS8 the senders of the last minute, WSPR the stations of its newest cycle">active decoders</th>' +
+    '<th colspan="2" class="l act" title="now: CW and RTTY channel decoders reading a signal, FT8/FT4 and JS8 the senders of the last minute, WSPR the stations of its newest cycle">active decoders</th>' +
     '<th class="hm-pad"></th>' + CONT.map((c) => {
       const on = contOn(c);
       return `<th class="hm${on ? '' : ' x'}"><button type="button" data-cont="${c}" aria-pressed="${on}" aria-haspopup="menu" title="${CONT_NAME[c]}: ${on
@@ -1279,23 +1279,44 @@ function placeDxc() {
 // screen): the map's title and bar over it took the little height there was,
 // and the bands and the DX cluster were one column. Where the map with its
 // title and bar does not fit under the top bar and the width holds three
-// columns, the map is as tall as that room (kept in sight while the page
-// scrolls), its controls in its corners (map.js compact: the age top left, the
-// layers a menu top right), and right of it the bands and the DX cluster side
-// by side. The window's own size decides, never the layout's — no flapping.
-const ST_LOW_LADDER = 600;    // the bands' column, wider as far as the ladder needs (530–680 px at its narrowest)
-const ST_LOW_DXC = 828;       // the DX cluster's column: its first look whole (hra3 with phasing: 800 px) + padding
+// columns, the map is as tall as that room, its controls in its corners
+// (map.js compact: the age top left, the layers a menu top right), and right
+// of it the bands and the DX cluster side by side. Then (Dan, same day):
+// each of the two columns scrolls on its own beside the map that stays (the
+// page itself does not scroll: Details goes under the bands), the bands
+// without the active decoders' columns, and the line between the bands and
+// the DX cluster is dragged as the map's line on the normal page (its width
+// kept in the browser apart from that one; the map's line is not there). And
+// the top bar folds away to its lower edge, unfolding over the page under the
+// mouse (Dan, same day: "horní lišta zasouvací … jen v tomto úzkém setupu").
+// The window's own size decides, never the layout's — no flapping: whether the
+// normal map fits is asked under the whole top bar, the room is the folded one's.
+const ST_LOW_LADDER = 600;    // the bands' column reserved, wider as far as the ladder needs (its narrowest + padding)
+const ST_LOW_DXC = 828;       // the DX cluster's column reserved: its first look whole (hra3 with phasing: 800 px) + padding
+const ST_LOW_DXC_MIN = 360;   // … and the narrowest the line may leave it (as the normal page's side)
 const ST_LOW_MAP = 260;       // the map at its smallest (map.js)
 const ST_LOW_PAD = 8;         // the map's room above and below it
-// head: the normal map's title and bar over its canvas; lad: the bands' column (both measured; col: the one
-// set); pre: the lines over the map (#whatis, the warnings)
-const stLow = { on: false, fit: 0, head: 74, lad: ST_LOW_LADDER, col: 0, pre: 0 };
+const ST_LOW_STRIP = 8;       // what shows of the folded top bar (app.css body.hdr-fold)
+// head: the normal map's title and bar over its canvas; ladMin: the ladder at its narrowest without the active
+// decoders, padding and all; lad: the bands' column reserved (all measured; col: the one set); pre: the lines
+// over the map (#whatis, the warnings)
+const stLow = { on: false, fit: 0, head: 74, lad: ST_LOW_LADDER, ladMin: ST_LOW_LADDER, col: 0, pre: 0 };
 let stKept = 0;               // the map's width the line was dragged to (px; 0 = the default)
 try { stKept = Number(localStorage.getItem('ionospotter-mapw')) || 0; } catch (e) { /* private */ }
+let stLadKept = 0;            // the bands' column the line right of it was dragged to (a low window; 0 = the default)
+try { stLadKept = Number(localStorage.getItem('ionospotter-ladw')) || 0; } catch (e) { /* private */ }
+// the bands' column beside a map of fit: never narrower than the ladder, never leaving the DX cluster less than its least
+function stLadCol(fit) {
+  const max = $('.st-top').clientWidth - (fit + 21) - ST_LOW_DXC_MIN;
+  return Math.round(Math.max(stLow.ladMin, Math.min(max, stLadKept || stLow.lad)));
+}
 function stCols() {
   const top = $('.st-top');
-  if (stLow.on) top.style.gridTemplateColumns = `${stLow.fit + 21}px ${stLow.col}px minmax(0, 1fr)`;
-  else if (stKept) top.style.gridTemplateColumns = `${Math.round(Math.max(300, Math.min(top.clientWidth - 360, stKept)))}px 1fr`;
+  if (stLow.on) {
+    top.style.gridTemplateColumns = `${stLow.fit + 21}px ${stLow.col}px minmax(0, 1fr)`;
+    const h = $('#st-split2');
+    if (h) h.style.left = `${stLow.fit + 21 + stLow.col - 5}px`;
+  } else if (stKept) top.style.gridTemplateColumns = `${Math.round(Math.max(300, Math.min(top.clientWidth - 360, stKept)))}px 1fr`;
   else top.style.gridTemplateColumns = '';
 }
 function stLayout() {
@@ -1306,26 +1327,51 @@ function stLayout() {
     stLow.head = cv.getBoundingClientRect().top - map.getBoundingClientRect().top;
   }
   const lad = $('#ladder');
-  if (lad && lad.offsetParent !== null && lad.rows.length) {   // the ladder at its narrowest, padding and all
+  if (lad && lad.offsetParent !== null && lad.rows.length) {   // the ladder at its narrowest as a low window has it
+    lad.classList.add('no-act');
     lad.style.width = 'min-content';
-    stLow.lad = Math.max(ST_LOW_LADDER, lad.offsetWidth + 28);
+    stLow.ladMin = lad.offsetWidth + 28;
     lad.style.width = '';
+    lad.classList.remove('no-act');
+    stLow.lad = Math.max(ST_LOW_LADDER, stLow.ladMin);
   }
   const sec = $('#tab-status');
   if (sec && sec.offsetParent !== null) stLow.pre = Math.max(0, Math.round(top.getBoundingClientRect().top - sec.getBoundingClientRect().top));
-  const hh = hdr ? hdr.offsetHeight : 50, room = innerHeight - hh - stLow.pre;
+  const hh = hdr ? hdr.offsetHeight : 50;                       // folded or not: a transform, the same height
+  const full = innerHeight - hh - stLow.pre, room = innerHeight - ST_LOW_STRIP - stLow.pre;
   const col = stKept || 700;                                      // the normal map's column, its canvas 36 px narrower
   const fit = Math.floor(Math.min(room - 2 * ST_LOW_PAD, innerWidth - 21 - stLow.lad - ST_LOW_DXC));
-  const low = innerWidth >= 1400 && room < stLow.head + col - 36 && fit >= ST_LOW_MAP;
-  const changed = low !== stLow.on || (low && (fit !== stLow.fit || stLow.lad !== stLow.col));
-  top.style.setProperty('--hdr', `${hh}px`);
+  const low = innerWidth >= 1400 && full < stLow.head + col - 36 && fit >= ST_LOW_MAP;
+  const lcol = low ? stLadCol(fit) : 0;
+  const changed = low !== stLow.on || (low && (fit !== stLow.fit || lcol !== stLow.col));
+  top.style.setProperty('--st-room', `${room}px`);              // a low window's columns: as tall as the room
   if (!changed) return;
-  stLow.on = low; stLow.fit = low ? fit : 0; stLow.col = low ? stLow.lad : 0;
+  const was = stLow.on;
+  stLow.on = low; stLow.fit = low ? fit : 0; stLow.col = lcol;
   top.classList.toggle('low', low);
   stCols();
+  if (low !== was) stDetails();
   placeDxc();
   stAge();
   if (typeof SkMap !== 'undefined') SkMap.redraw();
+  requestAnimationFrame(() => { drawLadderHeat(); toTop(); });  // the ladder's cells moved
+}
+// Details (every band and mode, the counters) and the page's footer (status.json, stats.json, updated):
+// under the bands in a low window, where the page does not scroll — the footer only while Status shows, as
+// the top bar folded (body.hdr-fold)
+const stDetHome = dxcHome ? { parent: dxcHome.parentNode, next: dxcHome.nextSibling } : null;
+const stFoot = $('body > footer'), stFootHome = stFoot ? { parent: stFoot.parentNode, next: stFoot.nextSibling } : null;
+function stDetails(here = tab === 'status') {
+  const side = $('.st-side');
+  if (stDetHome) {
+    if (stLow.on) { if (dxcHome.parentNode !== side) side.append(dxcHome); }
+    else if (dxcHome.parentNode !== stDetHome.parent) stDetHome.parent.insertBefore(dxcHome, stDetHome.next);
+  }
+  if (stFootHome) {
+    if (stLow.on && here) { if (stFoot.parentNode !== side) side.append(stFoot); }
+    else if (stFoot.parentNode !== stFootHome.parent) stFootHome.parent.insertBefore(stFoot, stFootHome.next);
+  }
+  document.body.classList.toggle('hdr-fold', stLow.on && here);
 }
 // the age's buttons: in the normal map's title, or in its top left corner
 const stAgeHome = (() => { const a = $('#map-age'); return a ? { parent: a.parentNode, next: a.nextSibling } : null; })();
@@ -1351,7 +1397,8 @@ placeDxc();
 
 // The line between the map and the rest: dragged, it sets the map's width
 // (kept in the browser). Not there in a low, wide window (the map is as tall
-// as the window there); the width dragged comes back with the normal page.
+// as the window there: the line right of the bands is, below); the width
+// dragged comes back with the normal page.
 (() => {
   const top = $('.st-top'), handle = $('#st-split');
   const set = (px) => {
@@ -1380,13 +1427,40 @@ placeDxc();
     stLayout();
   });
 })();
+// The line between the bands and the DX cluster in a low, wide window: dragged,
+// it sets the bands' column (kept in the browser, the map's line's own kept
+// apart); the DX cluster takes the rest. Double click: back to the default.
+(() => {
+  const top = $('.st-top'), handle = $('#st-split2');
+  if (!handle) return;
+  let dragging = false, raf = 0;
+  handle.addEventListener('pointerdown', (e) => { dragging = true; handle.classList.add('on'); handle.setPointerCapture(e.pointerId); e.preventDefault(); });
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging || !stLow.on) return;
+    stLadKept = Math.round(e.clientX - top.getBoundingClientRect().left - (stLow.fit + 21));
+    stLadKept = stLow.col = stLadCol(stLow.fit);
+    stCols();
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => { drawLadderHeat(); toTop(); });
+    try { localStorage.setItem('ionospotter-ladw', String(stLadKept)); } catch (err) { /* private */ }
+  });
+  const end = () => { dragging = false; handle.classList.remove('on'); stLayout(); };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('dblclick', () => {
+    stLadKept = 0;
+    try { localStorage.removeItem('ionospotter-ladw'); } catch (err) { /* private */ }
+    if (stLow.on) { stLow.col = stLadCol(stLow.fit); stCols(); requestAnimationFrame(() => { drawLadderHeat(); toTop(); }); }
+  });
+})();
 
 // Back to the top (Dan, 2026-11-28): once the Status page is scrolled, an
 // arrow on the line between the map and the bands, at the window's bottom
 // edge — it stays there over the DX cluster below, so the way up is always
 // at hand; one column (a narrow window, no line): at the right. A low, wide
-// window: on the line between the bands and the DX cluster (the map's
-// bottom right corner holds its count there).
+// window: once the bands or the DX cluster are scrolled (each its own), on
+// the line between them (the map's bottom right corner holds its count
+// there), and it takes both back up.
 const toTop = (() => {
   const btn = $('#to-top');
   let raf = 0;
@@ -1394,7 +1468,8 @@ const toTop = (() => {
     raf = 0;
     const map = stLow.on ? $('.st-side') : $('.st-map');
     if (!btn || !map) return;
-    const show = tab === 'status' && window.scrollY > 120;
+    const cols = stLow.on ? [$('.st-side'), $('#st-dx')] : [];
+    const show = tab === 'status' && (stLow.on ? cols.some((c) => c && c.scrollTop > 120) : window.scrollY > 120);
     btn.hidden = !show;
     if (!show) return;
     const r = map.getBoundingClientRect(), one = getComputedStyle(map).borderRightStyle === 'none' || r.right > innerWidth - 40;
@@ -1403,8 +1478,13 @@ const toTop = (() => {
   };
   const ask = () => { if (!raf) raf = requestAnimationFrame(place); };
   addEventListener('scroll', ask, { passive: true });
+  document.addEventListener('scroll', ask, { capture: true, passive: true });   // a low window's columns
   addEventListener('resize', ask);
-  if (btn) btn.addEventListener('click', () => { window.scrollTo({ top: 0, behavior: 'smooth' }); btn.blur(); });
+  if (btn) btn.addEventListener('click', () => {
+    if (stLow.on) for (const c of [$('.st-side'), $('#st-dx')]) c.scrollTo({ top: 0, behavior: 'smooth' });
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
+    btn.blur();
+  });
   return ask;
 })();
 
@@ -1488,7 +1568,7 @@ function renderAge() {
   const a = typeof Dxc === 'undefined' ? 30 : Dxc.age();
   for (const btn of document.querySelectorAll('#map-age button')) btn.classList.toggle('on', Number(btn.dataset.age) === a);
   const h = $('#ladder-sub');
-  if (h) h.textContent = `spots in ${a} min · active decoders · where from`;
+  if (h) h.innerHTML = `spots in ${a} min<span class="lad-act"> · active decoders</span> · where from`;
 }
 on('#map-age', 'click', (e) => {
   const btn = e.target.closest('button[data-age]');
@@ -1515,8 +1595,8 @@ function renderSpots() {
 }
 
 tabs.status = {
-  enter() { toTop(); stLayout(); if (status) refreshSpots(true).catch(() => ageSpots(false)); },
-  leave() { toTop(); },
+  enter() { toTop(); stLayout(); stDetails(); if (status) refreshSpots(true).catch(() => ageSpots(false)); },
+  leave() { toTop(); stDetails(false); },
   async refresh() {
     renderStatus(await getJSON('status.json'));
     if (tab === 'status') refreshSpots().catch(() => ageSpots(false));
@@ -1883,7 +1963,8 @@ function drawLadderHeat() {
   const W = Math.round(iw + 2 * px0), H = Math.round(ih + 2 * py0);
   if (iw <= 0 || ih <= 0) { cv.hidden = true; return; }
   cv.hidden = false;
-  Object.assign(cv.style, { left: `${a.left - px0 - sr.left}px`, top: `${a.top - py0 - sr.top}px`, width: `${W}px`, height: `${H}px` });
+  // (the column scrolls on its own in a low, wide window: the canvas sits in its content)
+  Object.assign(cv.style, { left: `${a.left - px0 - sr.left + side.scrollLeft}px`, top: `${a.top - py0 - sr.top + side.scrollTop}px`, width: `${W}px`, height: `${H}px` });
   // the blobs: each cell's centre and share, in the canvas's px
   const blobs = [];
   cells.forEach((row, j) => row.forEach((td, i) => {
@@ -7858,6 +7939,34 @@ on('#wz-find', 'click', async () => {
 // on the spotter's https port where it has one ([status] https_port): there
 // its sound runs in an AudioWorklet — a self-signed certificate is warned
 // about once by the browser.
+// This page in a window of its own (Dan, 2026-12-22: "odkaz, který ji otevře znovu v novém okně bez menu —
+// viz odkaz na Fast RX"): the footer's link, a popup as Fast RX's — the first time over the top half of the
+// screen (the low, wide window it was asked for), then where and as large as that window was last; the
+// window itself keeps that (localStorage skownwin) and has no such link.
+const OWN_WIN = 'ionospotter-page';
+function openOwnWindow() {
+  let w = null;
+  try { w = JSON.parse(localStorage.getItem('skownwin') || 'null'); } catch (e) { /* private */ }
+  const sc = window.screen, ok = w && w.w >= 400 && w.h >= 200;
+  const f = ok ? { left: w.x, top: w.y, width: w.w, height: w.h }
+    : { left: sc.availLeft || 0, top: sc.availTop || 0, width: sc.availWidth, height: Math.round(sc.availHeight / 2) };
+  const win = window.open(location.pathname, OWN_WIN, `popup,width=${f.width},height=${f.height},left=${f.left},top=${f.top},menubar=no,location=no,status=no,toolbar=no`);
+  if (win) win.focus();
+}
+{
+  const a = document.querySelector('#own-win');
+  if (a && window.name === OWN_WIN) { a.hidden = true; $('#own-win-sep').hidden = true; }   // already in it
+  else if (a) a.addEventListener('click', (e) => { e.preventDefault(); openOwnWindow(); });
+  if (window.name === OWN_WIN) {
+    let t = 0;
+    const keep = () => {
+      clearTimeout(t);
+      try { localStorage.setItem('skownwin', JSON.stringify({ x: screenX, y: screenY, w: innerWidth, h: innerHeight })); } catch (e) { /* private */ }
+    };
+    addEventListener('resize', () => { clearTimeout(t); t = setTimeout(keep, 500); });
+    addEventListener('pagehide', keep);
+  }
+}
 function openFastRx(qs) {
   const https = !window.isSecureContext && status && status.https_port;
   const url = https ? `https://${location.hostname}:${status.https_port}/rx.html${qs ? `?${qs}` : ''}`

@@ -1254,18 +1254,41 @@ here; what was done and why is in git.
   where the normal map — its title and bar over a canvas 36 px narrower than
   its column — does not fit under the top bar and the lines over it (#whatis,
   the warnings), and the window holds a map of ≥ 260 px + the bands' column
-  (600 px, wider to the ladder's measured min-content + 28 — hra3's is 676)
+  (600 px, wider to the ladder's measured min-content + 28 — hra3's was 676
+  with the active decoders)
   + 828 px for the DX cluster (hra3's first look with phasing: 800),
-  `.st-top.low`: the map as tall as that room, sticky under the top bar; the
+  `.st-top.low`: the map as tall as that room (the page does not scroll); the
   age (#map-age) in its top left corner (`.map-tl`), the layers a menu top
   right (`.map-menu`, the VOACAP bar moved inside; closed it names HEAT /
   VOACAP), the count bottom right (`.mc-n`), the hover readout at the
-  bottom; the DX cluster and the search in `#st-dx`; no split line (a
-  dragged width comes back with the normal page); the to-top arrow on the
-  bands/DX cluster line. Decided by the window alone (its size, the top bar,
-  the lines over the map, the ladder's width; ResizeObserver on those) —
-  never by the layout it makes, so it cannot flap. The server's page shares
-  map.js and never calls compact.
+  bottom; the DX cluster and the search in `#st-dx`; the map's split line
+  gone (a dragged width comes back with the normal page). Then the same day
+  (Dan: "pravý posuvník … každý se roluje zvlášť … vyhodit sloupec active
+  decoders"): `.st-top.low` is the room's height (`--st-room`) and the page
+  does not scroll — the bands' and the DX cluster's columns each scroll on
+  their own (`overscroll-behavior: contain`), Details and the footer
+  (`stDetails`; the footer only while Status shows) at the end of the bands'
+  column, the ladder without the active decoders (`.act`, also while it is
+  measured: `.no-act`), the to-top arrow on their line once either is
+  scrolled, both back up; `#st-split2` between the bands and the DX cluster
+  sets the bands' column (localStorage `ionospotter-ladw`, apart from
+  `ionospotter-mapw`: a low window's width would have moved the normal
+  map's and its decision; the ladder's narrowest ≤ it ≤ the DX cluster
+  left 360 px; double click = the default); the heat canvas in a scrolled
+  column adds its scrollTop. Third round (Dan: "horní lišta zasouvací … jen
+  v tomto úzkém setupu", "odkaz, který ji otevře znovu v novém okně bez
+  menu"): on Status in a low window `body.hdr-fold` — the header fixed,
+  translated up to an 8-px strip (`ST_LOW_STRIP`), unfolded over the page
+  by :hover / :has(:focus-visible) (not a click's focus) / Unsaved / the
+  tour, folding 0.4 s after; the footer's `#own-win` (`openOwnWindow`)
+  opens the page as a popup named `ionospotter-page` — the first time the
+  top half of the screen, then that window's own last place and size
+  (localStorage `skownwin`, written by the popup; no link in it). Decided
+  by the window alone (its size, the WHOLE top bar — whether the normal map
+  fits; the room is the folded bar's —, the lines over the map, the
+  ladder's narrowest without the active decoders; ResizeObserver on those)
+  — never by the layout it makes or the line dragged, so it cannot flap.
+  The server's page shares map.js and never calls compact.
 - **Settings for a newcomer** (v0.9.1, 2026-11-27, Dan's picks A B C E G H
   I of a novice review): class `adv` marks the expert settings, hidden
   until "advanced settings" (`advApply`, localStorage `skadv`; hidden ones
