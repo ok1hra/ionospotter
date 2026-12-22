@@ -6173,7 +6173,7 @@ function propCell(band, p) {
   const learning = p.idx == null;
   const segs = [1, 2, 3, 4, 5].map((k) => `<i class="${!learning && k <= p.cat ? `on c${p.cat}` : ''}"></i>`).join('');
   const tip = learning
-    ? `${band}: learning — ${p.n} of 5 openings known so far. Its ${p.night ? 'night' : 'day'} opening closes at ${propHm(p.next)} UTC.`
+    ? `${band}: learning — ${p.n < 5 ? `${p.n} of 5 openings known so far` : `${p.n} openings known, the next one is the first judged`}. Its ${p.night ? 'night' : 'day'} opening closes at ${propHm(p.next)} UTC.`
     : `${band}, the opening that closed ${propDay(p.t)} ${propHm(p.t)} UTC: ${PROP_CAT[p.cat]} (${Math.round(p.idx)} of 100 against its last ${Math.min(p.n, 30)})` +
       `${p.partial ? ' — partial: decoded for less than 60 % of it' : ''}${p.contest ? ' — a contest: ranked by SNR and distance' : ''}. ` +
       `The next closes at ${propHm(p.next)} UTC. Click: the trend.`;
@@ -6194,20 +6194,37 @@ async function propOpen(band) {
 }
 on('#prop-close', 'click', () => $('#prop-pal').close());
 function propChart(d) {
-  const s = d.sessions || [], W = 600, H = 190, l = 30, r = 8, t = 8, b = 22, pw = W - l - r, ph = H - t - b;
-  const t1 = Math.max(Date.now() / 1000, ...s.map((x) => x.t)), t0 = t1 - 60 * 86400;
-  const X = (v) => l + ((v - t0) / (t1 - t0)) * pw, Y = (v) => t + ph - (v / 100) * ph;
-  const bandsBg = [[0, 20, 1], [20, 40, 2], [40, 60, 3], [60, 80, 4], [80, 100, 5]].map(([a, z, c]) =>
-    `<rect class="pcg c${c}" x="${l}" y="${Y(z)}" width="${pw}" height="${Y(a) - Y(z)}"/>`).join('');
-  const grid = [0, 50, 100].map((v) => `<text x="${l - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('');
-  const days = [];
-  for (let x = Math.ceil(t0 / (7 * 86400)) * 7 * 86400; x <= t1; x += 7 * 86400) {
-    days.push(`<line class="pcx" x1="${X(x)}" x2="${X(x)}" y1="${t}" y2="${t + ph}"/><text x="${X(x)}" y="${H - 6}" text-anchor="middle">${propDay(x)}</text>`);
-  }
+  const s = d.sessions || [], W = 600, H = 200, l = 30, r = 78, t = 18, b = 22, pw = W - l - r, ph = H - t - b;
   const full = s.filter((x) => x.idx != null);
+  // the time fits the openings too: from the first one judged (a day before)
+  // to now, 14 days at least, the 60 asked at most
+  const t1 = Math.max(Date.now() / 1000, ...s.map((x) => x.t));
+  const t0 = Math.max(t1 - 60 * 86400, Math.min(t1 - 14 * 86400, ...full.map((x) => x.t - 86400)));
   // the trend: the mean of the last 7 full openings at each one
   const ok = full.filter((x) => !x.partial);
   const ma = ok.map((x, i) => { const w = ok.slice(Math.max(0, i - 6), i + 1); return [x.t, w.reduce((a, v) => a + v.idx, 0) / w.length]; });
+  // the scale fits the openings shown (Dan, 2026-12-22: "graf zabírá sotva 40 %
+  // rozsahu"): a mean of several ranks stays near 50 by itself, so 0–100 left
+  // most of the chart empty. Whole tens, 40–60 (the usual) always in it.
+  const vs = [...full.map((x) => x.idx), ...ma.map(([, v]) => v)];
+  const lo = vs.length ? Math.max(0, Math.min(40, Math.floor((Math.min(...vs) - 4) / 10) * 10)) : 0;
+  const hi = vs.length ? Math.min(100, Math.max(60, Math.ceil((Math.max(...vs) + 4) / 10) * 10)) : 100;
+  const X = (v) => l + ((v - t0) / (t1 - t0)) * pw, Y = (v) => t + ph - ((v - lo) / (hi - lo)) * ph;
+  // the five categories' zones, cut to the scale, each named at the right
+  const zones = [[0, 20, 1], [20, 40, 2], [40, 60, 3], [60, 80, 4], [80, 100, 5]].filter(([a, z]) => z > lo && a < hi).map(([a, z, c]) => {
+    const ya = Y(Math.max(a, lo)), yz = Y(Math.min(z, hi));
+    return `<rect class="pcg c${c}" x="${l}" y="${yz}" width="${pw}" height="${ya - yz}"/>` +
+      (ya - yz >= 12 ? `<text class="pcz c${c}" x="${l + pw + 6}" y="${((ya + yz) / 2 + 4).toFixed(1)}">${PROP_CAT[c]}</text>` : '');
+  }).join('');
+  const step = hi - lo > 60 ? 20 : 10, grid = [];
+  for (let v = lo; v <= hi; v += step) {
+    grid.push(`<line class="pcy${v === 50 ? ' mid' : ''}" x1="${l}" x2="${l + pw}" y1="${Y(v)}" y2="${Y(v)}"/>` +
+      `<text x="${l - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`);
+  }
+  const days = [], dstep = [1, 2, 7].find((k) => (k * 86400 * pw) / (t1 - t0) >= 38) || 14;
+  for (let x = Math.ceil(t0 / (dstep * 86400)) * dstep * 86400; x <= t1; x += dstep * 86400) {
+    days.push(`<line class="pcx" x1="${X(x)}" x2="${X(x)}" y1="${t}" y2="${t + ph}"/><text x="${X(x)}" y="${H - 6}" text-anchor="middle">${propDay(x)}</text>`);
+  }
   const line = ma.length > 1 ? `<path class="pcl" d="${ma.map(([x, v], i) => `${i ? 'L' : 'M'}${X(x).toFixed(1)},${Y(v).toFixed(1)}`).join('')}"/>` : '';
   const dots = full.map((x) => `<circle class="pcd${x.partial ? ' part' : ''}${x.contest ? ' cont' : ''}" cx="${X(x.t).toFixed(1)}" cy="${Y(x.idx).toFixed(1)}" r="3.5">` +
     `<title>${propDay(x.t)} ${propHm(x.t)} UTC: ${Math.round(x.idx)} — ${PROP_CAT[catOf(x.idx)]}${x.partial ? ' (partial)' : ''}${x.contest ? ' (a contest)' : ''}</title></circle>`).join('');
@@ -6222,14 +6239,24 @@ function propChart(d) {
     perMonth = sxx ? (sxy / sxx) * 30 * 86400 : 0;
   }
   const sg = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v))}`;
-  const trend = now7 == null ? `learning: ${ok.length} of 5 openings known`
+  // what the next opening is judged against: its full openings so far, 30 at most
+  const known = s.filter((x) => !x.partial).length;
+  const trend = now7 == null ? (known < 5 ? `learning: ${known} of 5 openings known` : `learning: ${known} openings known — the next one is the first judged`)
     : perMonth == null ? `the last openings: ${PROP_CAT[catOf(now7)]} on average (${Math.round(now7)})`
     : `${perMonth >= 6 ? 'improving' : perMonth <= -6 ? 'getting worse' : 'steady'}: ${sg(perMonth)} a month over ${ok.length} openings` +
       ` — the last 7 at ${Math.round(now7)}, ${PROP_CAT[catOf(now7)]}`;
+  const last = s.length ? s[s.length - 1].t : d.next, full30 = propDay(last + (30 - known) * 86400);
+  const against = known >= 30 ? 'Judged against its last 30 full openings.'
+    : known < 5 ? `An opening is judged once 5 full ones are known, steadily once 30 are (about ${full30}).`
+    : `Judged against its first ${known} full openings so far — steadier with each one, all 30 from about ${full30}.`;
   return `<p class="pc-trend"><b>${esc(trend)}</b><br><span class="mut">${d.night ? 'A night band: an opening ends an hour after sunrise' : 'A day band: an opening ends an hour after sunset'}` +
-    ` — the next at ${propHm(d.next)} UTC. 50 = the band's usual; each mode ranked against its own last 30 openings, then averaged.</span></p>` +
-    `<svg class="pc-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(trend)}">${bandsBg}${days.join('')}${grid}${line}${dots}</svg>` +
-    '<p class="pc-key mut"><i class="pk-dot"></i> an opening <i class="pk-dot part"></i> partial <i class="pk-dot cont"></i> a contest <i class="pk-line"></i> the trend (mean of 7)</p>';
+    ` — the next at ${propHm(d.next)} UTC. ${esc(against)}</span></p>` +
+    `<svg class="pc-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(trend)}">${zones}${days.join('')}${grid.join('')}` +
+    `<text x="${l - 4}" y="${t - 7}" text-anchor="end">index</text>${line}${dots}</svg>` +
+    '<p class="pc-key mut"><i class="pk-dot"></i> an opening <i class="pk-dot part"></i> partial <i class="pk-dot cont"></i> a contest <i class="pk-line"></i> the trend (mean of 7)</p>' +
+    `<p class="pc-how mut">The index: where an opening stands among the band's own openings — 0 worse than all of them, 100 better than all, 50 the usual. ` +
+    'Each mode it decodes is ranked on the stations heard, their SNR, the distance, the countries and the share of minutes with a spot, then the modes are averaged. ' +
+    `An average of several ranks stays close to 50${vs.length ? `, so the scale fits the openings shown (${lo}–${hi} of 0–100)` : ''}.</p>`;
 }
 const catOf = (v) => (v == null ? 0 : v < 20 ? 1 : v < 40 ? 2 : v < 60 ? 3 : v < 80 ? 4 : 5);
 function propTable(d) {

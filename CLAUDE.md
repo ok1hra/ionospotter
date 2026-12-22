@@ -1804,7 +1804,13 @@ here; what was done and why is in git.
   "cond." column (`propCell`, five segments), a click → `#prop-pal` (dots,
   7-opening mean, the slope a month in words, the last opening by mode vs
   its median). Learning until 5 openings — needs weeks on the air to say
-  anything.
+  anything. The palette's scale fits its openings (2026-12-22, Dan: "graf
+  zabírá sotva 40 % rozsahu"; `propChart`): an average of 3–5 ranks a mode
+  over up to 8 modes stays near 50 — hra3's first two weeks 26–63 — so Y
+  is whole tens around them (40–60 always in), the zones cut and named,
+  X from the first opening judged (≥ 14 days), "judged against its first
+  N" said; the categories' 20/40/60/80 are untouched (poor and excellent
+  are seldom reached — open).
 - **The spot archive** (`[archive] dir=`, `src/headless/archive.c`): every
   spot the feed tap sees, a gzip file a UTC day (`YYYYMMDD-spots.gz`, TSV),
   one more gzip member a minute from the main loop; a refused disk keeps
