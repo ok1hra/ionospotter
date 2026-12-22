@@ -115,7 +115,7 @@ The map is azimuthal around the station: distance and bearing from the centre ar
 | --- | --- |
 | AUTO | Zoom by itself: about 2,000 km, wider as far as the farthest spot shown. The wheel over the circle zooms by hand |
 | GRAYLINE | The day–night terminator |
-| BORDERS, DXCC | Country borders; DXCC prefixes as labels |
+| BORDERS, DXCC | Country borders; DXCC prefixes as labels (a map under 800 px across gets smaller, fewer and fainter ones, so they do not crowd it) |
 | LINES, DOTS | A line from the centre to each spot; a dot at each spot (dots off = lines alone, useful in a contest crowd) |
 | CALLS, SNR | The call by its dot; the spot's SNR in dB behind the call, or alone |
 | HEAT | A heat map of the DXCC entities: how many stations and how strong (weighted by SNR, log scale). The spot layers and the grayline go off while it is on |
@@ -169,7 +169,7 @@ The DX cluster lists this station's own spots, newest first. The ▾ in a column
 | SNR | dB, with a small bar. For CW the SNR in 500 Hz |
 | Φ dB, A\|B %, A↔B | Phasing only, each measured over the station's own keying — its marks against the gaps between them, averaged over its transmission, not a reading of the moment the spot went out. **Φ dB**: what the two antennas together gave over the better one alone; where it is more than combining can give, the cell takes it apart — **+2.9 ⊘+1.9**: the combining part (at most +3 dB), then in amber after ⊘ the noise both antennas hear alike, cancelled (see *Combining and cancelling* under the waterfall's phasing); the tip says the same in short lines. **A\|B %**: where the station's signal in the output came from; the two parts add in voltage, so antennas that hear it alike give 50\|50, 6 dB apart 80\|20, 13 dB apart 95\|5. **A↔B**: a bar towards the antenna that hears the station better — its signal over that antenna's own noise, not the level an S-meter shows — and an icon for the method the combiner actually applied (MRC, MVDR, A or B alone, fixed). A fainter, slanted number is the combiner's estimate: nothing keyed was measured (RTTY, or a station no CW decoder held) |
 | WPM | CW speed |
-| Band, Mode, Country | Mode in its colour; a digital spot's message spans the empty phasing columns. A small mast with **A** or **B** (in the input's colour) at the message's right end = merged decoding: only that antenna decoded the message, the combination did not — without merging the spot would not be there (FT8, FT4, JS8, WSPR) |
+| Band, Mode, Country | Mode in its colour; a digital spot's message spans the empty phasing columns. A small mast with **A** or **B** (in the input's colour) at the message's right end = merged decoding: only that antenna decoded the message, the combination did not — without merging the spot would not be there (FT8, FT4, JS8, WSPR). A portable call's country is its shorter part — 9A/OK1XYZ and OK1XYZ/9A are Croatia, K/SM5U the USA —, leaving out what only says how it is operated: /P, /MM, /AM, /QRP or a digit anywhere, and after the call a single character, /LH or three letters or more (SM5U/K is Sweden, OK1XYZ/QRPP the Czech Republic) |
 
 **Watch calls** — type the calls you are waiting for, separated by spaces (a call also matches with a /P or a prefix). Their spots turn gold in the cluster and on the map; a spot of one not seen before sounds (🔔 / 🔕 switches the sound) and **only these** shows nothing else.
 
