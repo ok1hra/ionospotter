@@ -238,8 +238,12 @@ const SkMap = (() => {
       g.beginPath(); g.moveTo(v.cx, v.cy); g.lineTo(v.cx + Math.sin(rad(a)) * v.rr, v.cy - Math.cos(rad(a)) * v.rr); g.stroke();
     }
     if (opt.prefixes && typeof DXCC_PREFIX_LABELS !== 'undefined') {
-      const fs = v.zoom <= 3500 ? 12 : v.zoom <= 8000 ? 11 : 10;
-      const max = v.zoom <= 3500 ? 82 : v.zoom <= 8000 ? 68 : v.zoom <= 14000 ? 34 : 22;
+      // a small map, smaller and fewer (2026-12-22, Dan: "na malé mapě zmenši prefixy … jsou moc výrazné"):
+      // the size by the square root of the diameter, the count by the area, fainter — 800 px and over as before
+      const k = Math.min(1, v.size / 800);
+      const fs = Math.max(8, Math.round((v.zoom <= 3500 ? 12 : v.zoom <= 8000 ? 11 : 10) * Math.sqrt(k) * 2) / 2);
+      const max = Math.max(8, Math.round((v.zoom <= 3500 ? 82 : v.zoom <= 8000 ? 68 : v.zoom <= 14000 ? 34 : 22) * k * k));
+      const fade = 0.75 + 0.25 * k;
       const cand = DXCC_PREFIX_LABELS.map((r) => ({ p: v.P(r[0] / 100, r[1] / 100), t: r[2], a: r[3] }));
       if (v.zoom <= 8000 && typeof STATE_ABBR_LABELS !== 'undefined') {
         for (const r of STATE_ABBR_LABELS) cand.push({ p: v.P(r[0] / 100, r[1] / 100), t: r[2], a: r[3] * 40, st: true });
@@ -253,7 +257,7 @@ const SkMap = (() => {
         if (Math.hypot(c.p[0] - v.cx, c.p[1] - v.cy) > v.rr - 8) continue;
         if (placed.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
         placed.push(b);
-        g.fillStyle = c.st ? 'rgba(160,178,200,.38)' : 'rgba(170,190,214,.55)';
+        g.fillStyle = c.st ? `rgba(160,178,200,${(0.38 * fade).toFixed(3)})` : `rgba(170,190,214,${(0.55 * fade).toFixed(3)})`;
         g.fillText(c.t, c.p[0], c.p[1]);
       }
       g.textAlign = 'start'; g.textBaseline = 'alphabetic';
