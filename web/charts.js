@@ -193,6 +193,71 @@ const Charts = (() => {
     };
   }
 
+  // ---- the lines named at the right, where they end ---------------------------------
+  // A chart with a line for each PC (Dan, 2026-12-22: "sjednotit více křivek
+  // stejných hodnot do jednoho grafu s popiskami vpravo, protože tam grafy
+  // začínají"): each line's name in the right margin, in its colour, at the
+  // height where it ends, its last value under the name — in place of the
+  // repeated ticks there. Labels that would overlap are pushed apart; where
+  // two lines each do not fit, the names alone; a line that ends before the
+  // range does (a worker not connected) is named fainter. A short stub at the
+  // plot's edge marks where the line ends, joined to a label moved off it.
+  // items: [{ name, color, values, fmt(v) → the value's text[, colorOf(v): a ramp's colour] }]
+  let measureCtx = null;
+  function textW(s, size) {
+    if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+    measureCtx.font = `${size}px RC, sans-serif`;
+    return measureCtx.measureText(s).width;
+  }
+  function fitText(s, size, room) {                // cut with an ellipsis to the room
+    if (textW(s, size) <= room) return s;
+    let t = s;
+    while (t.length > 1 && textW(`${t}…`, size) > room) t = t.slice(0, -1);
+    return `${t}…`;
+  }
+  function endLabels(svg, W, m, ph, n, py, items) {
+    const x0 = W - m.r, room = m.r - 4;
+    const its = [];
+    for (const q of items) {
+      let k = q.values.length - 1;
+      while (k >= 0 && q.values[k] == null) k--;
+      if (k < 0) continue;
+      its.push({ ...q, k, v: q.values[k], y: py(q.values[k]), color: q.colorOf ? q.colorOf(q.values[k]) : q.color });
+    }
+    if (!its.length) return;
+    its.sort((a, b) => a.y - b.y);
+    // a label's middle: its name above, its value under; the whole label
+    // within the chart's height (the plot and the time axis' row)
+    const H = m.t + ph + m.b;
+    const place = (gap, lo, hi) => {
+      const c = its.map((q) => Math.min(hi, Math.max(lo, q.y)));
+      for (let i = 1; i < c.length; i++) c[i] = Math.max(c[i], c[i - 1] + gap);
+      if (c[c.length - 1] > hi) {
+        c[c.length - 1] = hi;
+        for (let i = c.length - 2; i >= 0; i--) c[i] = Math.min(c[i], c[i + 1] - gap);
+      }
+      return c[0] >= lo - 0.5 ? c : null;
+    };
+    let two = true, c = place(23, 11, H - 14);
+    if (!c) { two = false; c = place(12, 8, H - 4) || its.map((q) => q.y); }
+    const late = Math.max(2, Math.round(n * 0.03));  // ended earlier than the range: fainter
+    its.forEach((q, i) => {
+      const g = el('g', { opacity: q.k < n - late ? 0.55 : 1 }, svg);
+      const yc = c[i], val = q.fmt(q.v);
+      el('line', { x1: x0, x2: x0 + 3, y1: q.y, y2: q.y, stroke: q.color, 'stroke-width': 2 }, g);
+      if (Math.abs(yc - q.y) > 3) {
+        el('line', { x1: x0 + 3, x2: x0 + 5, y1: q.y, y2: yc, stroke: q.color, 'stroke-width': 1 }, g);
+      }
+      const name = el('text', { x: x0 + 6, y: two ? yc - 2 : yc + 4, 'font-size': 11, 'font-weight': 700, fill: q.color }, g);
+      name.textContent = fitText(q.name, 11, room - 2);
+      if (two) {
+        const t = el('text', { x: x0 + 6, y: yc + 10, 'font-size': 11, fill: q.color }, g);
+        t.textContent = fitText(val, 11, room - 2);
+      }
+      el('title', {}, g).textContent = `${q.name}: ${val}`;
+    });
+  }
+
   // a series averaged with its neighbours: Gaussian weights of σ buckets, cut at
   // 3σ; a bucket without data (null: a restart, a paused mode) counts as no
   // spots — so a lone spot in a paused stretch stays a small hump, not a
@@ -473,11 +538,19 @@ const Charts = (() => {
   // rows in the tip, drawn nowhere (a part of a part: the huge pages).
   // layers: { name, color, values[, opacity][, hatch: stripes in its colour] }
   let hatchSeq = 0;
+  // opts.more: [{ name, color, values, dash, fmtV(v, i) }] — further lines on the
+  // left scale over the stack (another PC's total, a part drawn apart), each on
+  // a dark halo so it reads over the layers; opts.ends: { name } — the total
+  // (named so) and those lines named at the right where they end (endLabels;
+  // not beside a second scale, which holds the right margin)
   function area(box, x, layers, total, fmtV, totalName, right, opts = {}) {
     const { svg, W, H } = frame(box, 180);
+    const lmore = opts.more || [];
+    const ends = opts.ends && !right ? opts.ends : null;
     const markV = opts.mark && opts.mark.value > 0 ? opts.mark.value : null;
-    const yMax = opts.yMax > 0 ? opts.yMax : niceMax(Math.max(0, markV || 0, ...total.filter((v) => v != null)));
-    const a = axes(svg, W, H, x, yMax, ML, MR, !right);
+    const yMax = opts.yMax > 0 ? opts.yMax : niceMax(Math.max(0, markV || 0, ...total.filter((v) => v != null),
+      ...lmore.flatMap((q) => q.values.filter((v) => v != null))));
+    const a = axes(svg, W, H, x, yMax, ML, MR, !right && !ends);
     night(svg, a.l, a.t, a.pw, a.ph, x);
     const n = x.t.length, px = (i) => a.l + ((i + 0.5) * a.pw) / n,
       py = (v) => a.t + a.ph - (a.ph * Math.min(v, yMax)) / yMax;
@@ -522,6 +595,27 @@ const Charts = (() => {
     const ink = css('--fg');
     el('path', { d, fill: 'none', stroke: ink, 'stroke-width': 1.5, 'stroke-linejoin': 'round',
                  'stroke-opacity': 0.75 }, svg);
+    const halo = css('--panel') || css('--bg');
+    for (const q of lmore) {                       // the other lines on this scale, over the stack
+      let qd = '', qp = false;
+      q.values.forEach((v, i) => {
+        if (v == null) { qp = false; return; }
+        qd += `${qp ? 'L' : 'M'}${px(i).toFixed(1)},${py(v).toFixed(1)}`;
+        qp = true;
+        if (q.values[i - 1] == null && q.values[i + 1] == null) el('circle', { cx: px(i), cy: py(v), r: 2, fill: q.color }, svg);
+      });
+      const dash = q.dash ? { 'stroke-dasharray': q.dash } : {};
+      el('path', { d: qd, fill: 'none', stroke: halo, 'stroke-width': 4.5, 'stroke-opacity': 0.85,
+                   'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...dash }, svg);
+      el('path', { d: qd, fill: 'none', stroke: q.color, 'stroke-width': 2, 'stroke-linejoin': 'round',
+                   'stroke-linecap': 'round', ...dash }, svg);
+    }
+    if (ends) {
+      endLabels(svg, W, a, a.ph, n, py, [
+        { name: ends.name, color: ink, values: total, fmt: (v) => fmtV(v) },
+        ...lmore.map((q) => ({ name: q.name, color: q.color, values: q.values, fmt: (v) => fmtV(v) })),
+      ]);
+    }
     if (markV != null) {                           // a level to compare with: dashed
       const my = Math.round(py(markV)) + 0.5;
       el('line', { x1: a.l, x2: a.l + a.pw, y1: my, y2: my, stroke: css('--bad'), 'stroke-width': 1,
@@ -570,6 +664,7 @@ const Charts = (() => {
       const rows = [{ value: total[i] == null ? 'no data' : fmtV(total[i]), label: totalName }];
       if (ok(i)) for (const l of [...layers].reverse()) rows.push({ value: fmtV(l.values[i]), label: l.name, color: l.color });
       else if (total[i] != null) rows.push({ value: '–', label: 'no split recorded' });
+      for (const q of lmore) rows.push({ value: q.values[i] == null ? '–' : (q.fmtV || fmtV)(q.values[i], i), label: q.name, color: q.color });
       if (right) rows.push({ value: right.values[i] == null ? '–' : right.fmtV(right.values[i]), label: right.name, color: right.color });
       for (const q of rMore) if (q.values[i] != null) rows.push({ value: (q.fmtV || right.fmtV)(q.values[i]), label: q.name, color: q.color });
       for (const t of opts.tipRows || []) if (t.values[i] != null) rows.push({ value: t.fmtV(t.values[i]), label: t.name });
@@ -636,10 +731,13 @@ const Charts = (() => {
   // 0 up (a quantity, as memory, read against nothing). ramp:
   // [[value, '#rrggbb'], …] ascending — the line takes the colour of its height
   // (a gradient up the plot), the dots too. more: [{ name, color, values }] —
-  // other lines on the same scale, each in its colour, in the tip too.
+  // other lines on the same scale, each in its colour, in the tip too. ends:
+  // { name } — every line named at the right where it ends (endLabels), the
+  // main one so, in place of the repeated ticks there.
   function line(box, x, values, opts) {
     const { svg, W, H } = frame(box, opts.height || 110);
     const more = opts.more || [];
+    const ends = opts.ends || null;
     const v = [values, ...more.map((o) => o.values)].flat().filter((y) => y != null);
     const span = opts.minSpan || 20;
     let lo = v.length ? Math.floor(Math.min(...v) / 10) * 10 : 0;
@@ -655,7 +753,7 @@ const Charts = (() => {
       const y = lo + ((hi - lo) * i) / 2, yy = py(y);
       el('line', { x1: m.l, x2: W - m.r, y1: yy, y2: yy, stroke: i ? css('--grid') : css('--axis'),
                    'stroke-width': 1, 'shape-rendering': 'crispEdges' }, svg);
-      yLab(svg, m, W, yy + 4, opts.fmtTick(y), { 'font-size': 11, fill: opts.ramp ? css('--tick') : opts.color });
+      yLab(svg, m, W, yy + 4, opts.fmtTick(y), { 'font-size': 11, fill: opts.ramp || ends ? css('--tick') : opts.color }, !ends);
     }
     xAxis(svg, x, m.l, pw, m.t + ph, H);
     // events (opts.events: [{ i, label, short }]): a red line through the
@@ -704,6 +802,13 @@ const Charts = (() => {
       });
       el('path', { d: od, fill: 'none', stroke: o.color, 'stroke-width': 2, 'stroke-linejoin': 'round',
                    'stroke-linecap': 'round' }, svg);
+    }
+    if (ends) {
+      const fe = opts.fmtEnd || opts.fmtV;
+      endLabels(svg, W, m, ph, n, py, [
+        { name: ends.name || opts.name, values, fmt: fe, color: opts.color, colorOf: at },
+        ...more.map((o) => ({ name: o.name, color: o.color, values: o.values, fmt: fe })),
+      ]);
     }
     if (!v.length) {
       const t = el('text', { x: m.l + pw / 2, y: m.t + ph / 2 + 4, 'text-anchor': 'middle', 'font-size': 12,

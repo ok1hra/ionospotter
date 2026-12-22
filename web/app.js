@@ -513,10 +513,9 @@ function workerPhase(d) {
     if (wb && wb.phase) b.phase = wb.phase;
   }
 }
-// the Workers card: the table of the workers now (renderStatus, every poll)
-// and their load in time (renderWorkers) — shown while either has something
-const wkCard = { live: false, series: false };
-const wkCardShow = () => { $('#card-workers').hidden = !(wkCard.live || wkCard.series); };
+// the Workers card: the table of the workers now (renderStatus, every poll),
+// shown while any is connected; their machines in time are lines in the CPU,
+// temperature and Memory charts (Dan, 2026-12-22: one chart a quantity)
 function renderStatus(d) {
   workerPhase(d);
   status = d;
@@ -877,9 +876,7 @@ function renderStatus(d) {
     `<td>${fmt(b.spots)}</td><td>${fmt(b.drops)}</td><td>${fmt(b.ksps)}</td></tr>`).join('');
 
   // Statistics → Workers (the table left Status: Dan, 2026-12-17)
-  wkCard.live = workers.length > 0;
-  $('#workers-box').hidden = !workers.length;
-  wkCardShow();
+  $('#card-workers').hidden = !workers.length;
   if (workers.length) {
     // the cluster (docs/HUB.md): each worker's own status comes up its link
     // every 10 s — its machine read here, no page of its own needed
@@ -2264,78 +2261,26 @@ function renderStats() {
   $('#card-cpu').hidden = !g.cpu && !g.cpu_temp;
   if (g.cpu || g.cpu_temp) renderCpu(d, x, g);
   renderRp(x, g);
-  renderMem(x, g);
+  renderMem(x, g, workerSeries(d));
   renderDisk(x, d.disk);
-  renderWorkers(d, x);
   renderShareHist(x, d.share);
   ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-mem', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
-// the CPU card: the decoders' share stacked under the total, IQ lost, and
-// the temperature below
 // the cluster's workers' machines (whist.h; Dan, 2026-12-16: "všechno by
 // mělo být vidět v main, například teplota sub CPU"): what each worker told
-// this hub every minute — the LAN and the manager only, as the disk
-// the workers whose machine this hub keeps: name, colour, history — the
-// load in their card, their temperature beside this PC's in the CPU card
-// (Dan, 2026-12-17: one chart of temperatures, not the hub's twice)
-const workerSeries = (d) => Object.keys(d.workers || {}).map((n, i) => ({ n, color: Charts.seriesColor(i), s: d.workers[n] }));
-const workerLive = (n) => ((status && status.hub && status.hub.workers) || []).find((v) => v.name === n);
-function renderWorkers(d, x) {
-  const series = workerSeries(d);
-  wkCard.series = series.length > 0;
-  $('#wload').hidden = !series.length;
-  wkCardShow();
-  if (!series.length) { $('#wmem').hidden = true; return; }
-  const live = workerLive;
-  // a machine's load: its process and its helper decoders, % of all its CPUs
-  const share = (cpu, help, cpus) => {
-    let last = null;
-    return cpu.map((v, i) => {
-      if (cpus && cpus[i] != null) last = cpus[i];
-      return v == null || !last ? null : (v + ((help && help[i]) || 0)) / last;
-    });
-  };
-  $('#legend-wload').innerHTML = series.map(({ n, color }) => {
-    const st = live(n) && live(n).status;
-    const v = st ? (((c) => (c ? ` <b>${c.text}</b>` : ''))(cpuLoad(st, true))) : '';
-    return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(n)}${v ? ` <span class="mut">now</span>${v}` : live(n) ? '' : ' <span class="mut">not connected now</span>'}</span>`;
-  }).join('');
-  // the workers alone: this PC has its own charts (Dan, 2026-12-20: "k čemu
-  // jsou ve worker grafech čáry this PC, když mají svoje grafy?")
-  const loads = series.map(({ n, color, s }) => ({ name: n, color, values: share(s.cpu, s.cpu_helpers, s.cpus) }));
-  const [l0, ...lmore] = loads;
-  Charts.line($('#chart-wload'), x, l0.values,
-    { name: l0.name, color: l0.color, fmtV: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtTick: (v) => `${fmt(v)} %`, height: 110, minSpan: 10,
-      more: lmore });
-  // its memory (Dan, 2026-12-19: "k workers grafu i graf ram memory"): what its
-  // IonoSpotter takes — the process resident and in swap, its helper programs
-  // (whist.h mem_*, MiB)
-  const memOf = (s) => (s && s.mem_anon ? s.mem_anon.map((v, i) => (v == null ? null
-    : v + ((s.mem_swap && s.mem_swap[i]) || 0) + ((s.mem_helpers && s.mem_helpers[i]) || 0))) : null);
-  const some = (a) => a && a.some((v) => v != null);
-  const mems = series.map(({ n, color, s }) => ({ name: n, color, values: memOf(s) })).filter((m) => some(m.values));
-  $('#wmem').hidden = !mems.length;
-  if (!mems.length) return;
-  const mib = (v) => (v >= 1024 ? `${fmt(v / 1024, v < 10240 ? 2 : 1)} GiB` : `${fmt(v, 0)} MiB`);
-  // the scale from 0 in whole GiB once any machine takes one: the lines in tenths
-  // of a GiB (Charts.line rounds its scale out to tens of its unit)
-  const top = Math.max(0, ...mems.map((q) => q.values).flat().filter((v) => v != null));
-  const k = top >= 1024 ? 102.4 : 1;
-  const inK = (a) => a.map((v) => (v == null ? null : v / k));
-  const tick = k > 1 ? (v) => (v ? `${fmt(v / 10, v % 10 ? 1 : 0)} GiB` : '0') : (v) => (v ? `${fmt(v)} MiB` : '0');
-  const memNow = (m) => (m && m.rss_anon != null ? (m.rss_anon + Math.max(0, m.swap || 0) + (m.helpers || 0)) / 1048576 : null);
-  const nowB = (v) => (v != null ? ` <span class="mut">now</span> <b>${mib(v)}</b>` : '');
-  $('#legend-wmem').innerHTML = mems.map(({ name, color }) => {
-    const w = live(name);
-    return `<span><i class="line" style="border-color:${color};opacity:1"></i>${esc(name)}${w
-      ? nowB(memNow(w.status && w.status.memory)) : ' <span class="mut">not connected now</span>'}</span>`;
-  }).join('');
-  const [m0, ...mmore] = mems;
-  Charts.line($('#chart-wmem'), x, inK(m0.values),
-    { name: m0.name, color: m0.color, fmtV: (v) => mib(v * k), fmtTick: tick, height: 110, minSpan: k > 1 ? 10 : 100, zero: true,
-      more: mmore.map((q) => ({ ...q, values: inK(q.values) })) });
-}
+// this hub every minute — to everyone since 2026-12-21, its memory at home
+// only. The workers whose machine this hub keeps: name, colour (the Workers
+// table's, the losses chart's hatching), history — each a line in the CPU,
+// temperature and Memory charts beside this PC's (Dan, 2026-12-17: one chart
+// of temperatures, not the hub's twice; 2026-12-22: the load and memory too,
+// every line named at the right)
+// every line, the hatching and the Losses table's rows in the worker's colour:
+// cyan, magenta first — the hues the layers under them do not have (CW's light
+// blue, the program's blue in Memory, FT8's violet, the temperature's green
+// and amber: a worker's line on the same hue vanished into the layer)
+const WORKER_HUES = [5, 4, 1, 0, 6, 2, 3, 7];
+const workerSeries = (d) => Object.keys(d.workers || {}).map((n, i) => ({ n, color: Charts.seriesColor(WORKER_HUES[i % 8]), s: d.workers[n] }));
 // the shared IQ in time (share_hist.h): stats.json "share" — the LAN and
 // the manager only (from outside the card stays hidden)
 function renderShareHist(x, s) {
@@ -2365,20 +2310,28 @@ function renderShareHist(x, s) {
   Charts.line($('#chart-share-short'), x, s.zeros, { name: 'zeros', color: cZ, fmtV: (v) => `${fmt(v, 2)} %`,
     fmtTick: (v) => `${fmt(v)} %`, height: 100, minSpan: 10, more: [{ name: 'packets skipped, the worst minute', color: cL, values: s.late }] });
 }
+// One chart a quantity (Dan, 2026-12-22: "sjednotit více křivek stejných
+// hodnot do jednoho grafu s popiskami vpravo"): the workers' load is a line
+// in the CPU chart, their temperature in the temperature chart, their memory
+// in the Memory card's, each named at the right where it ends; this PC's IQ
+// lost went to "What the decoders let go", beside the workers' (the right
+// margin holds the names now); Statistics → Workers is their table, now.
 function renderCpu(d, x, g) {
+  const ws = workerSeries(d);
   $('#cpu-load').hidden = !g.cpu;
-  // from outside the CPU load comes without IQ lost (Dan, 2026-12-07)
-  $('#cpu-h').textContent = g.cpu ? (g.lost ? 'CPU, its temperature and IQ lost' : 'CPU and its temperature') : 'CPU temperature';
+  $('#cpu-h').textContent = g.cpu ? (ws.length ? 'CPU and its temperature, this PC and the workers' : 'CPU and its temperature')
+    : 'CPU temperature';
   $('#cpu-sub').textContent = g.cpu
-    ? 'CPU in % of one core' + (g.lost ? ' (left)' : '') + ', what the CW and RTTY decoders take of it; ' +
-      (g.lost ? 'IQ frames lost on the wire, % in the worst minute of each bucket (right); ' : '') +
-      'below, the hottest CPU sensor in the hottest minute of each bucket' +
-      (d.workers && Object.keys(d.workers).length ? ', a line for each worker beside it' : '')
+    ? 'CPU in % of one core: this PC\'s stacked by what takes it' +
+      (ws.length ? ', each worker\'s a line (its process and its helper decoders)' : '') +
+      '; below, the hottest CPU sensor in the hottest minute of each bucket' +
+      (ws.length ? ' — every line named at the right where it ends' : '') +
+      '. IQ lost on the wire: in "What the decoders let go", while the range has any'
     : 'the hottest CPU sensor in the hottest minute of each bucket — over the thermal guard\'s limit the ' +
       'band with the fewest spots goes OFF until the CPU cools';
-  if (g.cpu) renderLoad(x, g);
-  renderTemp(x, g, workerSeries(d));
-  renderLoss(x, g, workerSeries(d));
+  if (g.cpu) renderLoad(x, g, ws);
+  renderTemp(x, g, ws);
+  renderLoss(x, g, ws);
 }
 // what the decoders let go, over time (Dan, 2026-11-28): only while the
 // range has any (to everyone since 2026-12-09, as the Losses table)
@@ -2387,7 +2340,9 @@ function renderCpu(d, x, g) {
 // decoders let go, in its colour (the one of Statistics → Workers), stacked
 // on this PC's; the hub's own series hold them summed (hub_min), so this
 // PC's part is the rest. A helper's IQ lost on its way from this PC dashed
-// at the right. stats.json's workers (whist.h) — the LAN and the manager.
+// at the right. stats.json's workers (whist.h). This PC's own IQ lost on the
+// wire (the Red Pitaya's packets) dashed beside them since 2026-12-22 — it
+// left the CPU chart, whose right margin names the PCs' lines now.
 const LOSS_COUNTS = ['pipe_drop', 'ft8_skip', 'js8_skip'];
 function renderLoss(x, g, ws) {
   const nul = x.t.map(() => null), css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -2411,8 +2366,11 @@ function renderLoss(x, g, ws) {
   })).filter((h) => any(h.values));
   for (const h of hl) layers.push({ name: `${h.n} (helper): its decoders`, color: h.color, values: h.values, hatch: true });
   const dd = g.digi_drop || nul;
-  const wlost = helpers.filter(({ s }) => any(s.lost))
-    .map(({ n, color, s }) => ({ name: `${n} (helper): IQ lost from this PC, worst minute`, color, values: s.lost, dash: '5 4' }));
+  const wlost = [
+    ...(any(g.lost) ? [{ name: 'IQ lost on the wire — this PC, from the radio, worst minute', color: css('--fg'), values: g.lost, dash: '2 3' }] : []),
+    ...helpers.filter(({ s }) => any(s.lost))
+      .map(({ n, color, s }) => ({ name: `${n} (helper): IQ lost from this PC, worst minute`, color, values: s.lost, dash: '5 4' })),
+  ];
   $('#card-loss').hidden = !layers.length && !any(dd) && !wlost.length;
   if ($('#card-loss').hidden) return;
   const right = Charts.seriesColor(7);
@@ -2433,7 +2391,7 @@ function renderLoss(x, g, ws) {
       more: wlost.map((l) => ({ ...l, fmtV: (v) => `${fmt(v, 3)} %` })) },
     { tipRows });
 }
-function renderLoad(x, g) {
+function renderLoad(x, g, ws) {
   const cpuCw = g.cpu_cw || g.cpu.map(() => null), cpuRt = g.cpu_rtty || g.cpu.map(() => null);
   const anyRt = cpuRt.some((v) => v != null);
   // the helper programs (ionospotter-ft8d, ionospotter-js8d, ionospotter-wsprd, and since
@@ -2448,13 +2406,22 @@ function renderLoad(x, g) {
     ...(anyHelp ? [{ name: 'FT8, JS8, WSPR, JTTY and OHF decoders (helper programs)', color: modeColor('ft8'), values: help }] : []),
   ];
   const all = anyHelp ? g.cpu.map((v, i) => (v == null ? null : v + (help[i] || 0))) : g.cpu;
-  const lostColor = Charts.seriesColor(7);
+  // each worker: its process and its helper decoders, % of one core as this
+  // PC's "all"; the tip says it of its CPUs too (whist.h cpus, its last)
+  const wl = (ws || []).map(({ n, color, s }) => {
+    const v = s.cpu ? s.cpu.map((c, i) => (c == null ? null : c + ((s.cpu_helpers && s.cpu_helpers[i]) || 0))) : null;
+    return { name: n, color, values: v,
+      fmtV: (y, i) => {
+        let c = null;
+        for (let k = i; k >= 0 && c == null; k--) c = s.cpus && s.cpus[k];
+        return `${fmt(y)} %${c ? ` · ${fmt(y / c, y / c < 10 ? 1 : 0)} % of its ${c} CPUs` : ''}`;
+      } };
+  }).filter((q) => q.values && q.values.some((y) => y != null));
   $('#legend-cpu').innerHTML = layers.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.name)}</span>`).join('') +
-    `<span><i class="line"></i>all</span>` +
-    (g.lost ? `<span><i class="line" style="border-color:${lostColor};opacity:1"></i>IQ lost (right)</span>` : '');
-  Charts.area($('#chart-cpu'), x, layers, all, (v) => `${fmt(v)} %`, 'CPU, all, % of a core',
-    g.lost ? { name: 'IQ lost, worst minute', values: g.lost, color: lostColor,
-      fmtV: (v) => `${fmt(v, 3)} %`, fmtTick: (v) => `${+v.toPrecision(2)} %` } : undefined);
+    `<span><i class="line"></i>${wl.length ? 'this PC, all' : 'all'}</span>` +
+    (wl.length ? '<span class="mut">a line a worker, named at the right</span>' : '');
+  Charts.area($('#chart-cpu'), x, layers, all, (v) => `${fmt(v)} %`, wl.length ? 'this PC, all, % of a core' : 'CPU, all, % of a core',
+    undefined, wl.length ? { more: wl, ends: { name: 'this PC' } } : {});
 }
 // the memory IonoSpotter takes (memuse.c; Dan, 2026-12-19: "karta Paměť"):
 // stats.json's mem_* series (v15, MiB, a minute's reading; null from outside —
@@ -2463,8 +2430,10 @@ function renderLoad(x, g) {
 // mallinfo2: what the program holds (in use), what malloc keeps for nobody
 // after a peak (free), the rest (outside malloc: stacks, …); its helper
 // programs on top; the service's cgroup limit dashed (hra3 2026-12-17: a 3 G
-// MemoryHigh under a 6.5 G process swapped and dropped 48 k blocks)
-function renderMem(x, g) {
+// MemoryHigh under a 6.5 G process swapped and dropped 48 k blocks). The
+// process in swap a dashed line on the same scale, each worker's total a
+// line (Dan, 2026-12-22: one chart a quantity), named at the right.
+function renderMem(x, g, ws) {
   const has = (a) => a && a.some((v) => v != null);
   $('#card-mem').hidden = !has(g.mem_anon);
   if ($('#card-mem').hidden) return;
@@ -2484,7 +2453,12 @@ function renderMem(x, g) {
   const [usedC, freeC, rest] = [0, 1, 2].map((k) => parts.map((q) => q[k]));
   const tot = proc.map((v, i) => (v == null ? null : v + (helpers[i] || 0)));
   const limNow = [...lim].reverse().find((v) => v != null);
-  const top = Math.max(limNow || 0, ...tot.filter((v) => v != null));
+  // each worker: what its IonoSpotter takes, the process resident and in swap
+  // with its helper decoders (whist.h mem_*, MiB — null from outside)
+  const memOf = (s) => (s && s.mem_anon ? s.mem_anon.map((v, i) => (v == null ? null
+    : v + ((s.mem_swap && s.mem_swap[i]) || 0) + ((s.mem_helpers && s.mem_helpers[i]) || 0))) : null);
+  const wm = (ws || []).map(({ n, color, s }) => ({ name: n, color, values: memOf(s) })).filter((q) => has(q.values));
+  const top = Math.max(limNow || 0, ...tot.filter((v) => v != null), ...wm.flatMap((q) => q.values.filter((v) => v != null)));
   const [div, unit] = top >= 1024 ? [1024, 'GiB'] : [1, 'MiB'];
   const U = (a) => a.map((v) => (v == null ? null : v / div));
   const fv = (v) => `${fmt(v, unit === 'GiB' ? (v < 10 ? 2 : 1) : 0)} ${unit}`;
@@ -2502,18 +2476,26 @@ function renderMem(x, g) {
   const bad = css('--bad');
   $('#mem-sub').textContent = `this PC's memory IonoSpotter takes, in ${unit}, stacked: what the program holds, what malloc ` +
     'keeps for nobody after a peak (it is not given back to the system), the rest of the process, its helper programs' +
-    (anySwap ? '; the process in swap, MiB (right)' : '') + (limNow != null ? '; dashed, the service\'s memory limit' : '') +
+    (anySwap ? '; the process in swap, a dashed line' : '') + (limNow != null ? '; dashed across, the service\'s memory limit' : '') +
+    (wm.length ? '; each worker\'s IonoSpotter — the process resident and in swap with its helper decoders — a line, ' +
+      'every line named at the right where it ends' : '') +
     ' — a reading a minute, a bucket\'s mean, shown only at home';
   const nowAll = m && m.rss_anon != null ? m.rss_anon + (m.swap || 0) + (m.helpers || 0) : null;
   $('#legend-mem').innerHTML = layers.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.name)}${now(l.now)}</span>`).join('') +
-    `<span><i class="line"></i>all${nowAll != null ? ` <b>${mib(B(nowAll))}</b>` : ''}</span>` +
-    (anySwap || (m && m.swap) ? `<span><i class="line" style="border-color:${bad};opacity:1"></i>the process in swap${anySwap ? ' (right)' : ''}${now(m && m.swap)}</span>` : '') +
+    `<span><i class="line"></i>${wm.length ? 'this PC, all' : 'all'}${nowAll != null ? ` <b>${mib(B(nowAll))}</b>` : ''}</span>` +
+    (anySwap || (m && m.swap) ? `<span><i class="line dash" style="border-color:${bad};opacity:1"></i>the process in swap${now(m && m.swap)}</span>` : '') +
     (m && m.anon_huge != null ? `<span class="mut">in huge pages ${mib(B(m.anon_huge))}</span>` : '') +
     (limNow != null ? `<span><i class="line dash" style="border-color:${bad};opacity:1"></i>the service's limit ${mib(limNow)}` +
-      (m && m.cgroup != null ? ` <span class="mut">its cgroup now ${mib(B(m.cgroup))}, the page cache too</span>` : '') + '</span>' : '');
-  Charts.area($('#chart-mem'), x, layers, U(tot), fv, 'IonoSpotter, all',
-    anySwap ? { name: 'the process in swap', values: swap, color: bad, fmtV: (v) => `${fmt(v, 0)} MiB`, fmtTick: (v) => `${+v.toPrecision(3)} MiB` } : undefined,
-    { mark: limNow != null ? { value: limNow / div, label: `limit ${mib(limNow)}` } : null,
+      (m && m.cgroup != null ? ` <span class="mut">its cgroup now ${mib(B(m.cgroup))}, the page cache too</span>` : '') + '</span>' : '') +
+    (wm.length ? '<span class="mut">a line a worker, named at the right</span>' : '');
+  const more = [
+    ...(anySwap ? [{ name: wm.length ? 'in swap' : 'the process in swap', color: bad, values: U(swap), dash: '4 3',
+      fmtV: (v) => mib(v * div) }] : []),
+    ...wm.map((q) => ({ ...q, values: U(q.values) })),
+  ];
+  Charts.area($('#chart-mem'), x, layers, U(tot), fv, wm.length ? 'this PC, IonoSpotter, all' : 'IonoSpotter, all', undefined,
+    { more, ends: wm.length ? { name: 'this PC' } : null,
+      mark: limNow != null ? { value: limNow / div, label: `limit ${mib(limNow)}` } : null,
       tipRows: [
         { name: 'of the process in huge pages', values: huge, fmtV: mib },
         { name: 'its cgroup, the page cache too (highest)', values: cg, fmtV: mib },
@@ -2610,23 +2592,19 @@ function renderTemp(x, g, workers) {
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const tempRamp = [[60, css('--ok')], [70, css('--ok')], [78, css('--warn')], [85, css('--bad')]];
   const nowT = status && status.cpu_temp_c != null ? status.cpu_temp_c : null;
-  // a hub's workers beside it, each in its colour (their card's), its
-  // temperature now from its status (the LAN and the manager only)
-  const wk = workers || [];
-  const wkTemp = ({ n }) => {
-    const st = workerLive(n) && workerLive(n).status;
-    return st && st.cpu_temp_c != null ? ` <span class="mut">now</span> <b class="temp ${tempClass(st.cpu_temp_c)}">${fmt(st.cpu_temp_c)} °C</b>`
-      : workerLive(n) ? '' : ' <span class="mut">not connected now</span>';
-  };
+  // a hub's workers beside it, each a line in its colour (Statistics →
+  // Workers' table), every line named at the right where it ends
+  const wk = (workers || []).filter((w) => w.s.cpu_temp && w.s.cpu_temp.some((v) => v != null));
   $('#legend-temp').innerHTML = '<span><i class="ramp" style="background:linear-gradient(90deg,var(--ok),var(--ok) 35%,var(--warn) 65%,var(--bad))"></i>' +
-    `${wk.length ? 'this PC (the hub): ' : ''}CPU temperature, the hottest minute — green fine, amber from 70 °C, red from 85 °C${nowT != null ? ` · now <b class="temp ${tempClass(nowT)}">${fmt(nowT)} °C</b>` : ''}</span>` +
-    wk.map((w) => `<span><i class="line" style="border-color:${w.color};opacity:1"></i>worker ${esc(w.n)}${wkTemp(w)}</span>`).join('') +
+    `${wk.length ? 'this PC\'s line coloured by its height: ' : 'CPU temperature, the hottest minute — '}green fine, amber from 70 °C, red from 85 °C${nowT != null ? ` · ${wk.length ? 'this PC ' : ''}now <b class="temp ${tempClass(nowT)}">${fmt(nowT)} °C</b>` : ''}</span>` +
+    (wk.length ? '<span class="mut">a line a worker, in its colour, named at the right</span>' : '') +
     (status && status.thermal ? `<span><i class="line dash"></i>the thermal guard's limit (on the ${status.thermal.average_min}-min mean${wk.length ? '; every worker takes it' : ''})</span>` : '');
   const guard = status && status.thermal ? status.thermal.limit_c : null;
   Charts.line($('#chart-temp'), x, g.cpu_temp || x.t.map(() => null),
-    { name: wk.length ? 'this PC (the hub)' : 'CPU temperature, the hottest minute', color: css('--ok'), ramp: tempRamp, fmtV: (v) => `${fmt(v)} °C`,
+    { name: wk.length ? 'this PC' : 'CPU temperature, the hottest minute', color: css('--ok'), ramp: tempRamp, fmtV: (v) => `${fmt(v)} °C`,
       fmtTick: (v) => `${fmt(v)} °C`, height: 110, minSpan: 20,
-      more: wk.map((w) => ({ name: `worker ${w.n}`, color: w.color, values: w.s.cpu_temp })),
+      more: wk.map((w) => ({ name: w.n, color: w.color, values: w.s.cpu_temp })),
+      ends: wk.length ? { name: 'this PC' } : null,
       mark: guard == null ? null : { value: guard, label: `thermal guard ${fmt(guard)} °C (on the mean)` } });
 }
 function renderStatsTables(d) {
