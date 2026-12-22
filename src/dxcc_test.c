@@ -84,6 +84,23 @@ int main(int argc, char **argv) {
   dx("DL/OK1XYZ", "DL");
   dx("OK1XYZ/P", "OK");
   dx("W1AW/4", "K");
+  /* what only says how it is operated is no country after the call (Dan,
+   * 2026-12-22: SM5U/K was the USA); before it a letter is one */
+  dx("SM5U/K", "SM");
+  dx("K/SM5U", "K");
+  dx("F/OK1XYZ/P", "F");
+  dx("M/DL1ABC", "G");
+  dx("DL1ABC/M", "DL");
+  dx("OK1XYZ/A", "OK");
+  dx("OK1XYZ/B", "OK");
+  dx("OK1XYZ/F", "OK");
+  dx("OK1XYZ/LH", "OK");
+  dx("OK1XYZ/LGT", "OK");
+  dx("OK1XYZ/QRPP", "OK");
+  dx("OK1XYZ/BCN", "OK");
+  dx("OK1XYZ/OE", "OE");
+  dx("OK1XYZ/HB0", "HB0");
+  dx("W1AW/KH6", "KH6");
   dx("QQQ", NULL);
   /* a label the call begins with outranks the alias's (2026-12-15): the
    * aliases "K", "F", "VK", "PY", "YU"'s "4O" … had taken these */
