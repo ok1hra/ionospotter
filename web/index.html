@@ -517,6 +517,26 @@
               Save it before you switch off: a page already open keeps the last words it saw, also when the whole
               computer is down. 600 characters at most, lines kept; empty = none.</small></label>
           </fieldset>
+          <fieldset>
+            <legend>MQTT value</legend>
+            <label class="check"><input type="checkbox" name="mqtt.enabled" data-tile> a value from an MQTT broker in the page's top bar</label>
+            <label>Broker <input name="mqtt.broker" placeholder="192.168.1.10" spellcheck="false" autocomplete="off">
+              <small>The broker's address: an IP address or a name, :port when it is not 1883. MQTT 3.1.1 over plain
+              TCP, without a user name or password; IonoSpotter only listens, it never publishes.</small></label>
+            <label>Topic <input name="mqtt.topic" placeholder="shack/temperature" spellcheck="false" autocomplete="off">
+              <small>What is subscribed to. Its newest message is the value, shown as text — 32 characters at most;
+              with + or # in it (shack/+/temp), the newest of any topic it matches.</small></label>
+            <div class="ant-grid">
+            <label>Before it <input name="mqtt.prefix" maxlength="24" placeholder="e.g. Shack" spellcheck="false" autocomplete="off">
+              <small>the name in front of the value</small></label>
+            <label>After it <input name="mqtt.suffix" maxlength="24" placeholder="e.g. °C" spellcheck="false" autocomplete="off">
+              <small>the unit</small></label>
+            </div>
+            <small class="note-s">Shown before telnet in the top bar, as <b>SHACK 21.5 °C</b>, to everyone who sees
+              the page — visitors too; the broker's address and the topic stay here. Dimmed while the broker is not
+              reachable: the last value, its age in the tip.</small>
+            <div class="arch" id="mqtt-state"></div>
+          </fieldset>
         </div>
       </div>
       <div class="set-pane" data-pane="receiver" role="tabpanel" hidden>

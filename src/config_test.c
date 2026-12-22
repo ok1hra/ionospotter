@@ -259,7 +259,8 @@ int main(void) {
     static const char HUB[] =
         "[radio]\nrate=96000\n[bands]\n40m=7045500 cw,rtty\n20m=14045500 cw,rtty @pc2\n"
         "15m=21045500 cw:v2 @pc2\n10m=28045500 @pc3,off\n[decode]\nengine=v3\nsuppress_cw_on_rtty=true\n"
-        "[feed]\ncall=OK1HRA\nport=7300\nmin_score=0.85\nlearn=true\n[hub]\nname=central\n";
+        "[feed]\ncall=OK1HRA\nport=7300\nmin_score=0.85\nlearn=true\n[hub]\nname=central\n"
+        "[mqtt]\nbroker=192.168.1.10\ntopic=shack/temp\n";
     SkimHdConfig c;
     GError *err = NULL;
     const gboolean ok = parse(&c, HUB, &err);
@@ -280,6 +281,7 @@ int main(void) {
           strstr(frag, "suppress_cw_on_rtty=true") && strstr(frag, "min_score=0.85") &&
           strstr(frag, "call=OK1HRA") && !strstr(frag, "port=") && strstr(frag, "[cluster]") &&
           strstr(frag, "hub=central") && !strstr(frag, "[hub]"));
+    check("… without the hub's [mqtt] (its page's own)", frag && !strstr(frag, "[mqtt]") && !strstr(frag, "shack/temp"));
     check("pc3 (its only band off) and an unknown worker get nothing",
           !skim_hd_config_worker_fragment(HUB, strlen(HUB), "pc3") &&
           !skim_hd_config_worker_fragment(HUB, strlen(HUB), "pc9"));
@@ -1274,6 +1276,69 @@ int main(void) {
       const gboolean sok = skim_hd_config_parse(&sc, STAR, strlen(STAR), path, NULL);
       check("[link] origins = *: any page", sok && sc.link_origins && strcmp(sc.link_origins[0], "*") == 0 && !sc.link_origins[1]);
       if (sok) { skim_hd_config_clear(&sc); }
+      /* [mqtt] (mqtt.h): a value for the top bar — the broker, the topic, the words */
+      {
+        SkimHdConfig mq = { 0 };
+        GError *me = NULL;
+        static const char M0[] = "[bands]\n40m=7045500\n";
+        gboolean mok = skim_hd_config_parse(&mq, M0, strlen(M0), path, &me);
+        check("[mqtt]: off without a broker", mok && !mq.mqtt_on && !mq.mqtt_broker && !mq.mqtt_topic);
+        if (mok) { skim_hd_config_clear(&mq); }
+        static const char M1[] = "[bands]\n40m=7045500\n[mqtt]\nbroker=mqtt://192.168.1.10:1884/\n"
+                                 "topic=shack/+/temp\nprefix= Shack \nsuffix=°C\n";
+        mok = skim_hd_config_parse(&mq, M1, strlen(M1), path, &me);
+        check("[mqtt]: on while a broker is named (no enabled=), mqtt:// and the slash dropped, the words trimmed",
+              mok && mq.mqtt_on && g_strcmp0(mq.mqtt_broker, "192.168.1.10:1884") == 0 &&
+              g_strcmp0(mq.mqtt_topic, "shack/+/temp") == 0 && g_strcmp0(mq.mqtt_prefix, "Shack") == 0 &&
+              g_strcmp0(mq.mqtt_suffix, "°C") == 0);
+        if (!mok) { printf("       (%s)\n", me->message); g_clear_error(&me); }
+        if (mok) { skim_hd_config_clear(&mq); }
+        static const char M2[] = "[bands]\n40m=7045500\n[mqtt]\nenabled=false\nbroker=[fd00::5]:1883\ntopic=#\n";
+        mok = skim_hd_config_parse(&mq, M2, strlen(M2), path, &me);
+        check("[mqtt] enabled=false: off, the broker ([IPv6]:port) and topic # kept",
+              mok && !mq.mqtt_on && g_strcmp0(mq.mqtt_broker, "[fd00::5]:1883") == 0 && g_strcmp0(mq.mqtt_topic, "#") == 0);
+        if (mok) { skim_hd_config_clear(&mq); }
+        GHashTable *mf = g_hash_table_new(g_str_hash, g_str_equal);
+        g_hash_table_insert(mf, "mqtt.enabled", "true");
+        g_hash_table_insert(mf, "mqtt.broker", "broker.lan");
+        g_hash_table_insert(mf, "mqtt.topic", "rotator/OK1HRA/azimuth");
+        g_hash_table_insert(mf, "mqtt.prefix", "Az");
+        g_hash_table_insert(mf, "mqtt.suffix", "°");
+        char *t = skim_hd_config_apply_form(INI, strlen(INI), mf, &me);
+        mok = t && skim_hd_config_parse(&mq, t, strlen(t), path, NULL);
+        check("[mqtt] from the page: read back (the ° too)",
+              mok && mq.mqtt_on && g_strcmp0(mq.mqtt_broker, "broker.lan") == 0 &&
+              g_strcmp0(mq.mqtt_topic, "rotator/OK1HRA/azimuth") == 0 && g_strcmp0(mq.mqtt_prefix, "Az") == 0 &&
+              g_strcmp0(mq.mqtt_suffix, "°") == 0);
+        if (mok) { skim_hd_config_clear(&mq); }
+        g_free(t);
+        g_hash_table_unref(mf);
+        static const char *const BADM[] = {
+          "[bands]\n40m=7045500\n[mqtt]\nenabled=true\nbroker=192.168.1.10\n",
+          "[bands]\n40m=7045500\n[mqtt]\nenabled=true\ntopic=a\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=a b\ntopic=a\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=host:99999\ntopic=a\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=user@host\ntopic=a\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=host/x\ntopic=a\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a/#/b\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a\nprefix=0123456789012345678901234\n",
+          "[bands]\n40m=7045500\n[mqtt]\nbroker=host\ntopic=a\nenabled=maybe\n",
+        };
+        gboolean mref = TRUE;
+        for (guint i = 0; i < G_N_ELEMENTS(BADM); i++) {
+          if (skim_hd_config_parse(&mq, BADM[i], strlen(BADM[i]), path, &me)) {
+            printf("       (accepted: %s)\n", BADM[i]);
+            mref = FALSE;
+            skim_hd_config_clear(&mq);
+          } else if (!strstr(me->message, "[mqtt]")) {
+            printf("       (refused, not by [mqtt]: %s)\n", me->message);
+            mref = FALSE;
+          }
+          g_clear_error(&me);
+        }
+        check("[mqtt] refused: on without topic or broker, a space, port 99999, user@, a path, a/#/b, "
+              "25 characters before the value, enabled=maybe", mref);
+      }
       /* [server] (docs/SERVER.md): the url, the route; refusals */
       SkimHdConfig vc = { 0 };
       static const char SRV[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA\nserver=CW,FT8\n"
