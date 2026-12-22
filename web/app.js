@@ -1307,12 +1307,24 @@ const ST_LOW_PAD = 8;         // the map's room above and below it
 const ST_LOW_STRIP = 8;       // what shows of the folded top bar (app.css body.hdr-fold)
 // head: the normal map's title and bar over its canvas; ladMin: the ladder at its narrowest without the active
 // decoders, padding and all; lad: the bands' column reserved (all measured; col: the one set); pre: the lines
-// over the map (#whatis, the warnings)
-const stLow = { on: false, fit: 0, head: 74, lad: ST_LOW_LADDER, ladMin: ST_LOW_LADDER, col: 0, pre: 0 };
+// over the map (#whatis, the warnings); fit: the map the window decides by, map: the one drawn (fit, or the
+// line left of the bands dragged), tall: the most the room's height holds
+const stLow = { on: false, fit: 0, map: 0, tall: 0, head: 74, lad: ST_LOW_LADDER, ladMin: ST_LOW_LADDER, col: 0, pre: 0 };
 let stKept = 0;               // the map's width the line was dragged to (px; 0 = the default)
 try { stKept = Number(localStorage.getItem('ionospotter-mapw')) || 0; } catch (e) { /* private */ }
 let stLadKept = 0;            // the bands' column the line right of it was dragged to (a low window; 0 = the default)
 try { stLadKept = Number(localStorage.getItem('ionospotter-ladw')) || 0; } catch (e) { /* private */ }
+let stLowMapKept = 0;         // the map the line left of the bands was dragged to (a low window; 0 = the default)
+try { stLowMapKept = Number(localStorage.getItem('ionospotter-lowmapw')) || 0; } catch (e) { /* private */ }
+// the map in a low window (Dan, 2026-12-22: "má smysl umožnit posouvat i levé vertikální rozhraní — teď jsem ve
+// full-hd a layout je pevně na tři sloupce a mapa nejde zvětšit": the normal map dragged wide in a full HD
+// window turned the page low, and there the reservations left the map 468 px of a 930-px room): the size
+// wanted (the default fit, or as dragged) — never taller than the room, never leaving the bands less than their
+// narrowest nor the DX cluster its least (it gives way first, then the bands, each back as the map narrows)
+function stLowMap(want) {
+  const max = Math.min(stLow.tall, $('.st-top').clientWidth - 21 - stLow.ladMin - ST_LOW_DXC_MIN);
+  return Math.round(Math.max(ST_LOW_MAP, Math.min(max, want)));
+}
 // the bands' column beside a map of fit: never narrower than the ladder, never leaving the DX cluster less than its least
 function stLadCol(fit) {
   const max = $('.st-top').clientWidth - (fit + 21) - ST_LOW_DXC_MIN;
@@ -1321,9 +1333,9 @@ function stLadCol(fit) {
 function stCols() {
   const top = $('.st-top');
   if (stLow.on) {
-    top.style.gridTemplateColumns = `${stLow.fit + 21}px ${stLow.col}px minmax(0, 1fr)`;
+    top.style.gridTemplateColumns = `${stLow.map + 21}px ${stLow.col}px minmax(0, 1fr)`;
     const h = $('#st-split2');
-    if (h) h.style.left = `${stLow.fit + 21 + stLow.col - 5}px`;
+    if (h) h.style.left = `${stLow.map + 21 + stLow.col - 5}px`;
   } else if (stKept) top.style.gridTemplateColumns = `${Math.round(Math.max(300, Math.min(top.clientWidth - 360, stKept)))}px 1fr`;
   else top.style.gridTemplateColumns = '';
 }
@@ -1350,12 +1362,14 @@ function stLayout() {
   const col = stKept || 700;                                      // the normal map's column, its canvas 36 px narrower
   const fit = Math.floor(Math.min(room - 2 * ST_LOW_PAD, innerWidth - 21 - stLow.lad - ST_LOW_DXC));
   const low = innerWidth >= 1400 && full < stLow.head + col - 36 && fit >= ST_LOW_MAP;
-  const lcol = low ? stLadCol(fit) : 0;
-  const changed = low !== stLow.on || (low && (fit !== stLow.fit || lcol !== stLow.col));
+  stLow.tall = room - 2 * ST_LOW_PAD;
+  const lmap = low ? stLowMap(stLowMapKept || fit) : 0;
+  const lcol = low ? stLadCol(lmap) : 0;
+  const changed = low !== stLow.on || (low && (fit !== stLow.fit || lmap !== stLow.map || lcol !== stLow.col));
   top.style.setProperty('--st-room', `${room}px`);              // a low window's columns: as tall as the room
   if (!changed) return;
   const was = stLow.on;
-  stLow.on = low; stLow.fit = low ? fit : 0; stLow.col = lcol;
+  stLow.on = low; stLow.fit = low ? fit : 0; stLow.map = lmap; stLow.col = lcol;
   top.classList.toggle('low', low);
   if (!low) ladMmClose();
   stCols();
@@ -1405,9 +1419,10 @@ stLayout();
 placeDxc();
 
 // The line between the map and the rest: dragged, it sets the map's width
-// (kept in the browser). Not there in a low, wide window (the map is as tall
-// as the window there: the line right of the bands is, below); the width
-// dragged comes back with the normal page.
+// (kept in the browser). In a low, wide window it sets the map there (the
+// map as tall as the room at most; kept apart: the normal map's width decides
+// whether the window is low, a width dragged here must not), the bands and
+// the DX cluster taking the rest; each width comes back with its page.
 (() => {
   const top = $('.st-top'), handle = $('#st-split');
   const set = (px) => {
@@ -1416,19 +1431,36 @@ placeDxc();
     stCols();
     return w;
   };
+  const setLow = (px) => {                                      // the map's column: the map + its padding and line
+    stLowMapKept = stLow.map = stLowMap(px - 21);
+    stLow.col = stLadCol(stLow.map);
+    stCols();
+    return stLow.map;
+  };
   let dragging = false, raf = 0;
   handle.addEventListener('pointerdown', (e) => { dragging = true; handle.classList.add('on'); handle.setPointerCapture(e.pointerId); e.preventDefault(); });
   handle.addEventListener('pointermove', (e) => {
     if (!dragging) return;
-    const w = set(e.clientX - top.getBoundingClientRect().left);
+    const x = e.clientX - top.getBoundingClientRect().left;
+    const low = stLow.on, w = low ? setLow(x) : set(x);
     cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => { if (typeof SkMap !== 'undefined') SkMap.redraw(); toTop(); });
-    try { localStorage.setItem('ionospotter-mapw', String(w)); } catch (err) { /* private */ }
+    raf = requestAnimationFrame(() => { if (typeof SkMap !== 'undefined') SkMap.redraw(); if (low) drawLadderHeat(); toTop(); });
+    try { localStorage.setItem(low ? 'ionospotter-lowmapw' : 'ionospotter-mapw', String(w)); } catch (err) { /* private */ }
   });
   const end = () => { dragging = false; handle.classList.remove('on'); stLayout(); };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
   handle.addEventListener('dblclick', () => {                   // back to the default
+    if (stLow.on) {
+      stLowMapKept = 0;
+      try { localStorage.removeItem('ionospotter-lowmapw'); } catch (err) { /* private */ }
+      stLow.map = stLowMap(stLow.fit);
+      stLow.col = stLadCol(stLow.map);
+      stCols();
+      if (typeof SkMap !== 'undefined') SkMap.redraw();
+      requestAnimationFrame(() => { drawLadderHeat(); toTop(); });
+      return;
+    }
     stKept = 0;
     stCols();
     try { localStorage.removeItem('ionospotter-mapw'); } catch (err) { /* private */ }
@@ -1446,8 +1478,8 @@ placeDxc();
   handle.addEventListener('pointerdown', (e) => { dragging = true; handle.classList.add('on'); handle.setPointerCapture(e.pointerId); e.preventDefault(); });
   handle.addEventListener('pointermove', (e) => {
     if (!dragging || !stLow.on) return;
-    stLadKept = Math.round(e.clientX - top.getBoundingClientRect().left - (stLow.fit + 21));
-    stLadKept = stLow.col = stLadCol(stLow.fit);
+    stLadKept = Math.round(e.clientX - top.getBoundingClientRect().left - (stLow.map + 21));
+    stLadKept = stLow.col = stLadCol(stLow.map);
     stCols();
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => { drawLadderHeat(); toTop(); });
@@ -1459,7 +1491,7 @@ placeDxc();
   handle.addEventListener('dblclick', () => {
     stLadKept = 0;
     try { localStorage.removeItem('ionospotter-ladw'); } catch (err) { /* private */ }
-    if (stLow.on) { stLow.col = stLadCol(stLow.fit); stCols(); requestAnimationFrame(() => { drawLadderHeat(); toTop(); }); }
+    if (stLow.on) { stLow.col = stLadCol(stLow.map); stCols(); requestAnimationFrame(() => { drawLadderHeat(); toTop(); }); }
   });
 })();
 

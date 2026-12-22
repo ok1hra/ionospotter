@@ -1275,7 +1275,16 @@ here; what was done and why is in git.
   sets the bands' column (localStorage `ionospotter-ladw`, apart from
   `ionospotter-mapw`: a low window's width would have moved the normal
   map's and its decision; the ladder's narrowest ≤ it ≤ the DX cluster
-  left 360 px; double click = the default); the heat canvas in a scrolled
+  left 360 px; double click = the default); `#st-split` (left of the bands)
+  sets the map there too (2026-12-22, Dan: "má smysl umožnit posouvat i
+  levé vertikální rozhraní — teď jsem ve full-hd … mapa nejde zvětšit": the
+  normal map dragged to 1100 px in a 1920×955 window turned it low, and the
+  reservations left the map 468 px of a 931-px room) — `stLowMap`: 260 ≤ it
+  ≤ the room's height and the width less the ladder's narrowest and the DX
+  cluster's 360, the DX cluster giving way first (`stLadCol` of the map),
+  `stLow.fit` still the window's decision, `stLow.map` the one drawn,
+  localStorage `ionospotter-lowmapw` (never `ionospotter-mapw`, which
+  decides low or not); the heat canvas in a scrolled
   column adds its scrollTop. Third round (Dan: "horní lišta zasouvací … jen
   v tomto úzkém setupu", "odkaz, který ji otevře znovu v novém okně bez
   menu"): on Status in a low window `body.hdr-fold` — the header fixed,

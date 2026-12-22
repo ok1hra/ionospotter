@@ -303,7 +303,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .st-top.low { position: relative; height: var(--st-room, auto); grid-template-rows: minmax(0, 1fr); }
 .st-top.low .st-dx { display: block; min-width: 0; padding: 8px 14px; }
 .st-top.low .st-map { padding: 8px 10px; }
-.st-top.low .st-map > h2, .st-top.low .st-map > .st-split { display: none; }
+.st-top.low .st-map > h2 { display: none; }
 .st-top.low .st-side { padding: 8px 14px; border-right: 1px solid var(--ln); }
 /* … each column scrolls on its own, the page does not (app.js stDetails: Details under the bands) */
 .st-top.low .st-side, .st-top.low .st-dx { overflow-y: auto; overscroll-behavior: contain; }
