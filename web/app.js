@@ -398,6 +398,7 @@ function renderFeedAddress(a) {
 // first, then the beacons and FT8/FT4 (Dan, 2026-12-05)
 const LADDER_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['JTTY', 'jtty'], ['JS8', 'js8'], ['OHF', 'ohf'], ['WSPR', 'wspr'], ['FT8', 'ft8'], ['FT4', 'ft4']];
 const modeOn = (m) => typeof Dxc === 'undefined' || Dxc.modeOn(m);
+let ladPresent = [], ladMm = null;                // the ladder's modes now; a low window's modes menu (ladMmOpen)
 // a continent the eye over the heat map leaves out (the DX cluster keeps it,
 // beside its Country filter): out of the counts, the heat map, the map, the cluster
 const contOn = (c) => typeof Dxc === 'undefined' || Dxc.contOn(c);
@@ -665,6 +666,15 @@ function renderStatus(d) {
         `title="${m} is left out of the map, the bands' counts and the DX cluster — click brings it back">hidden<b>×</b></button>`) + '</span>';
   }).join('');
   const anyModeOff = present.some(([m]) => !modeOn(m));
+  // a low window's bands' column (Dan, 2026-12-22: "v prostřednim sloupci se lámou při zúžení módy … jako v
+  // mapě"): the legend one button, its menu a mode a line — the swatches in the bars' order, a mode left out
+  // grey, "N hidden" after them; the menu (ladMmOpen) lives in the body, so the ladder's redraw leaves it be
+  ladPresent = present;
+  const nOff = present.filter(([m]) => !modeOn(m)).length;
+  const mm = present.length ? `<button type="button" class="lad-mm" aria-haspopup="menu" aria-expanded="${!!ladMm}" title="the modes counted: ${
+    esc(present.map(([m]) => `${m}${modeOn(m) ? '' : ' (left out)'}`).join(', '))} — click: each mode ON/OFF, ONLY one, or ALL (the bands, the heat map, the map and the DX cluster)">${EYE_ON}modes` +
+    `<span class="mm-sw">${present.map(([m, cls]) => `<i class="m-${cls}${modeOn(m) ? '' : ' x'}"></i>`).join('')}</span>` +
+    (nOff ? `<span class="mm-off">${nOff} hidden</span>` : '') + '</button>' : '';
   const nCols = 2 + 4 + CONT.length + 2 + 1 + 1;
   // What else is filtered now, in words, beside the legend (Dan, 2026-12-05:
   // a first look leaves FT8, FT4 and WSPR out, and an eye or a column filter
@@ -683,7 +693,7 @@ function renderStatus(d) {
     '<button type="button" class="small lad-clear" title="every filter off: the modes, the bands, the continents, the age (back to 30 min) and the DX ' +
     'cluster\'s columns — the map, the bands and the cluster show everything again">clear all</button></div>' : '';
   $('#ladder').innerHTML =
-    `<tr class="head-row legend-row"><th colspan="2"></th><th colspan="${nCols - 2}" class="l"><div class="lad-top"><div class="lad-legend">${legend}</div>${chips}</div></th></tr>` +
+    `<tr class="head-row legend-row"><th colspan="2"></th><th colspan="${nCols - 2}" class="l"><div class="lad-top"><div class="lad-legend">${legend}</div>${mm}${chips}</div></th></tr>` +
     '<tr class="head-row"><th title="on the map"></th><th class="l">band</th>' +
     `<th colspan="2" class="l" title="the spots of the last ${ageMin} min, mode by mode (WSPR: its stations decoded) — the age is the map's">spots ${ageMin} min</th>` +
     '<th colspan="2" class="l act" title="now: CW and RTTY channel decoders reading a signal, FT8/FT4 and JS8 the senders of the last minute, WSPR the stations of its newest cycle">active decoders</th>' +
@@ -762,6 +772,7 @@ function renderStatus(d) {
   }).join('');
   ladderHeat.rows = heatRows;
   drawLadderHeat();
+  if (ladMm) { ladMmFill(); ladMmPlace(); }        // a low window's modes menu: the modes as they are now
   $('#wspr-link').hidden = !wsprOn;
   // [feed] pskreporter on: the spotter's own reports on PSK Reporter's map —
   // its call, the azimuthal map centred on its square, framed as Dan's link
@@ -1349,6 +1360,7 @@ function stLayout() {
   const was = stLow.on;
   stLow.on = low; stLow.fit = low ? fit : 0; stLow.col = lcol;
   top.classList.toggle('low', low);
+  if (!low) ladMmClose();
   stCols();
   if (low !== was) stDetails();
   placeDxc();
@@ -1536,7 +1548,74 @@ function openEyeMenu(btn, kind, key) {
   eyeMenu.style.top = `${r.bottom + scrollY + 4}px`;
   eyeMenu.querySelector('button').focus({ preventScroll: true });
 }
+// a low window's legend: one button (.lad-mm), its menu a mode a line — the eye ON/OFF, ONLY, and ALL at the
+// end, as the eye's menu; it stays open while modes are switched, refilled as the ladder redraws
+function ladMmFill() {
+  if (!ladMm || typeof Dxc === 'undefined') return;
+  const on = ladPresent.filter(([m]) => modeOn(m));
+  const html = '<div class="fm-t">modes</div><div class="mm-rows">' + ladPresent.map(([m, cls]) => {
+    const o = modeOn(m), only = o && on.length === 1;
+    return `<button type="button" class="lg${o ? '' : ' x'}" data-mm="toggle" data-m="${m}" aria-pressed="${o}" title="${o
+      ? `leave ${m} out of the bands, the heat map, the map and the DX cluster` : `count ${m} again`}">${o ? EYE_ON : EYE_OFF}<i class="m-${cls}"></i>${m}</button>` +
+      `<span class="mm-h">${o ? '' : 'hidden'}</span>` +
+      `<button type="button" class="mm-only${only ? ' on' : ''}" data-mm="only" data-m="${m}" title="${m} alone: every mode else left out">only</button>`;
+  }).join('') + '</div><div class="fm-act">' +
+    `<button type="button" data-mm="all"${on.length === ladPresent.length ? ' class="on"' : ''} title="every mode counted">ALL</button></div>`;
+  if (html === ladMm.dataset.html) return;          // the ladder redraws every poll: the same menu stays, its focus too
+  const a = document.activeElement, keep = a && ladMm.contains(a) ? `button[data-mm="${a.dataset.mm}"]${a.dataset.m ? `[data-m="${a.dataset.m}"]` : ''}` : null;
+  ladMm.innerHTML = html;
+  ladMm.dataset.html = html;
+  const k = keep && ladMm.querySelector(keep);
+  if (k) k.focus({ preventScroll: true });
+}
+function ladMmPlace() {
+  const b = $('#ladder .lad-mm');
+  if (!ladMm || !b || !b.getClientRects().length) { ladMmClose(); return; }
+  const r = b.getBoundingClientRect();
+  ladMm.style.left = `${Math.max(8, Math.min(innerWidth - ladMm.offsetWidth - 8, r.left + scrollX))}px`;
+  ladMm.style.top = `${r.bottom + scrollY + 4}px`;
+}
+function ladMmOpen() {
+  closeEyeMenu();
+  ladMm = document.createElement('div');
+  ladMm.className = 'fmenu eyemenu ladmm';
+  ladMm.setAttribute('role', 'menu');
+  document.body.appendChild(ladMm);
+  ladMmFill();
+  ladMmPlace();
+  const b = $('#ladder .lad-mm');
+  if (b) b.setAttribute('aria-expanded', 'true');
+  const f = ladMm.querySelector('button');
+  if (f) f.focus({ preventScroll: true });
+}
+function ladMmClose() {
+  if (!ladMm) return;
+  ladMm.remove();
+  ladMm = null;
+  const b = $('#ladder .lad-mm');
+  if (b) b.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('click', (e) => {
+  if (!ladMm) return;
+  const t = e.target.closest('button[data-mm]');
+  if (t && ladMm.contains(t)) {
+    coachDone('eye');
+    const m = t.dataset.m;
+    if (t.dataset.mm === 'toggle') Dxc.setMode(m, !modeOn(m));    // 'sk-filter' redraws, the menu refilled
+    else if (t.dataset.mm === 'only') Dxc.setOnly('mode', m);
+    else Dxc.setAll('mode');
+    ladMmFill();                                    // the button pressed keeps the focus
+    return;
+  }
+  if (!ladMm.contains(e.target) && !e.target.closest('#ladder .lad-mm')) ladMmClose();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && ladMm) { ladMmClose(); const b = $('#ladder .lad-mm'); if (b) b.focus(); }
+});
+document.addEventListener('scroll', (e) => { if (ladMm && e.target && e.target.nodeType === 1 && e.target.contains($('#ladder'))) ladMmClose(); }, true);
+addEventListener('resize', () => ladMmClose());
 on('#ladder', 'click', (e) => {
+  if (e.target.closest('.lad-mm')) { coachDone('eye'); if (ladMm) ladMmClose(); else ladMmOpen(); return; }
   if (e.target.closest('.lad-clear') && typeof Dxc !== 'undefined') { closeEyeMenu(); Dxc.clear(); return; }
   const chip = e.target.closest('button[data-unchip]');
   if (chip && typeof Dxc !== 'undefined') { closeEyeMenu(); Dxc.unchip(chip.dataset.unchip); return; }
@@ -1596,7 +1675,7 @@ function renderSpots() {
 
 tabs.status = {
   enter() { toTop(); stLayout(); stDetails(); if (status) refreshSpots(true).catch(() => ageSpots(false)); },
-  leave() { toTop(); stDetails(false); },
+  leave() { toTop(); stDetails(false); ladMmClose(); },
   async refresh() {
     renderStatus(await getJSON('status.json'));
     if (tab === 'status') refreshSpots().catch(() => ageSpots(false));
