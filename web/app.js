@@ -1286,13 +1286,17 @@ function placeDxc() {
 // page itself does not scroll: Details goes under the bands), the bands
 // without the active decoders' columns, and the line between the bands and
 // the DX cluster is dragged as the map's line on the normal page (its width
-// kept in the browser apart from that one; the map's line is not there). The
-// window's own size decides, never the layout's — no flapping.
+// kept in the browser apart from that one; the map's line is not there). And
+// the top bar folds away to its lower edge, unfolding over the page under the
+// mouse (Dan, same day: "horní lišta zasouvací … jen v tomto úzkém setupu").
+// The window's own size decides, never the layout's — no flapping: whether the
+// normal map fits is asked under the whole top bar, the room is the folded one's.
 const ST_LOW_LADDER = 600;    // the bands' column reserved, wider as far as the ladder needs (its narrowest + padding)
 const ST_LOW_DXC = 828;       // the DX cluster's column reserved: its first look whole (hra3 with phasing: 800 px) + padding
 const ST_LOW_DXC_MIN = 360;   // … and the narrowest the line may leave it (as the normal page's side)
 const ST_LOW_MAP = 260;       // the map at its smallest (map.js)
 const ST_LOW_PAD = 8;         // the map's room above and below it
+const ST_LOW_STRIP = 8;       // what shows of the folded top bar (app.css body.hdr-fold)
 // head: the normal map's title and bar over its canvas; ladMin: the ladder at its narrowest without the active
 // decoders, padding and all; lad: the bands' column reserved (all measured; col: the one set); pre: the lines
 // over the map (#whatis, the warnings)
@@ -1333,13 +1337,13 @@ function stLayout() {
   }
   const sec = $('#tab-status');
   if (sec && sec.offsetParent !== null) stLow.pre = Math.max(0, Math.round(top.getBoundingClientRect().top - sec.getBoundingClientRect().top));
-  const hh = hdr ? hdr.offsetHeight : 50, room = innerHeight - hh - stLow.pre;
+  const hh = hdr ? hdr.offsetHeight : 50;                       // folded or not: a transform, the same height
+  const full = innerHeight - hh - stLow.pre, room = innerHeight - ST_LOW_STRIP - stLow.pre;
   const col = stKept || 700;                                      // the normal map's column, its canvas 36 px narrower
   const fit = Math.floor(Math.min(room - 2 * ST_LOW_PAD, innerWidth - 21 - stLow.lad - ST_LOW_DXC));
-  const low = innerWidth >= 1400 && room < stLow.head + col - 36 && fit >= ST_LOW_MAP;
+  const low = innerWidth >= 1400 && full < stLow.head + col - 36 && fit >= ST_LOW_MAP;
   const lcol = low ? stLadCol(fit) : 0;
   const changed = low !== stLow.on || (low && (fit !== stLow.fit || lcol !== stLow.col));
-  top.style.setProperty('--hdr', `${hh}px`);
   top.style.setProperty('--st-room', `${room}px`);              // a low window's columns: as tall as the room
   if (!changed) return;
   const was = stLow.on;
@@ -1353,7 +1357,8 @@ function stLayout() {
   requestAnimationFrame(() => { drawLadderHeat(); toTop(); });  // the ladder's cells moved
 }
 // Details (every band and mode, the counters) and the page's footer (status.json, stats.json, updated):
-// under the bands in a low window, where the page does not scroll — the footer only while Status shows
+// under the bands in a low window, where the page does not scroll — the footer only while Status shows, as
+// the top bar folded (body.hdr-fold)
 const stDetHome = dxcHome ? { parent: dxcHome.parentNode, next: dxcHome.nextSibling } : null;
 const stFoot = $('body > footer'), stFootHome = stFoot ? { parent: stFoot.parentNode, next: stFoot.nextSibling } : null;
 function stDetails(here = tab === 'status') {
@@ -1366,6 +1371,7 @@ function stDetails(here = tab === 'status') {
     if (stLow.on && here) { if (stFoot.parentNode !== side) side.append(stFoot); }
     else if (stFoot.parentNode !== stFootHome.parent) stFootHome.parent.insertBefore(stFoot, stFootHome.next);
   }
+  document.body.classList.toggle('hdr-fold', stLow.on && here);
 }
 // the age's buttons: in the normal map's title, or in its top left corner
 const stAgeHome = (() => { const a = $('#map-age'); return a ? { parent: a.parentNode, next: a.nextSibling } : null; })();
@@ -7933,6 +7939,34 @@ on('#wz-find', 'click', async () => {
 // on the spotter's https port where it has one ([status] https_port): there
 // its sound runs in an AudioWorklet — a self-signed certificate is warned
 // about once by the browser.
+// This page in a window of its own (Dan, 2026-12-22: "odkaz, který ji otevře znovu v novém okně bez menu —
+// viz odkaz na Fast RX"): the footer's link, a popup as Fast RX's — the first time over the top half of the
+// screen (the low, wide window it was asked for), then where and as large as that window was last; the
+// window itself keeps that (localStorage skownwin) and has no such link.
+const OWN_WIN = 'ionospotter-page';
+function openOwnWindow() {
+  let w = null;
+  try { w = JSON.parse(localStorage.getItem('skownwin') || 'null'); } catch (e) { /* private */ }
+  const sc = window.screen, ok = w && w.w >= 400 && w.h >= 200;
+  const f = ok ? { left: w.x, top: w.y, width: w.w, height: w.h }
+    : { left: sc.availLeft || 0, top: sc.availTop || 0, width: sc.availWidth, height: Math.round(sc.availHeight / 2) };
+  const win = window.open(location.pathname, OWN_WIN, `popup,width=${f.width},height=${f.height},left=${f.left},top=${f.top},menubar=no,location=no,status=no,toolbar=no`);
+  if (win) win.focus();
+}
+{
+  const a = document.querySelector('#own-win');
+  if (a && window.name === OWN_WIN) { a.hidden = true; $('#own-win-sep').hidden = true; }   // already in it
+  else if (a) a.addEventListener('click', (e) => { e.preventDefault(); openOwnWindow(); });
+  if (window.name === OWN_WIN) {
+    let t = 0;
+    const keep = () => {
+      clearTimeout(t);
+      try { localStorage.setItem('skownwin', JSON.stringify({ x: screenX, y: screenY, w: innerWidth, h: innerHeight })); } catch (e) { /* private */ }
+    };
+    addEventListener('resize', () => { clearTimeout(t); t = setTimeout(keep, 500); });
+    addEventListener('pagehide', keep);
+  }
+}
 function openFastRx(qs) {
   const https = !window.isSecureContext && status && status.https_port;
   const url = https ? `https://${location.hostname}:${status.https_port}/rx.html${qs ? `?${qs}` : ''}`
