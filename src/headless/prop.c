@@ -22,6 +22,9 @@ const char *const SKIM_PROP_MODE[SKIM_PROP_MODES] = { "CW", "RTTY", "FT8", "FT4"
 #define CONTEST_X     3.0            /* calls over 3× the usual = a contest   */
 #define SAVE_EVERY_S  600
 #define BAND_REC      SKIM_PROP_MODES  /* a Rec's mode for the band's own line */
+#define POOL_S        (30 * 86400)   /* the second rank: openings of 30 days …  */
+#define POOL_MIN      10             /* … at least 10 of them, else "learning"  */
+#define POOL_TIE      1.0f           /* scores a point apart or less: the same  */
 
 enum { F_PARTIAL = 1, F_CONTEST = 2 };
 
@@ -51,7 +54,10 @@ typedef struct {
   guint8 band, mode, flags;
   guint16 on, act, len, dxcc;
   guint32 calls, spots;
-  float  snr, km, idx;
+  float  snr, km, idx;               /* idx: the mean of its ranks (kept)    */
+  float  q;                          /* the index shown: idx ranked once more
+                                      * among its kind's openings (pool_fill;
+                                      * worked out, never kept)              */
 } Rec;
 
 struct _SkimHdProp {
@@ -242,6 +248,14 @@ static void hist_append(SkimHdProp *p, const Rec *recs, guint n) {
   g_free(path);
 }
 
+/* the share of the minutes a mode decoded that had a spot, in steps of half a
+ * per cent: an opening's length moves with the sun a minute a day, and 601 of
+ * 1440 minutes against 601 of 1441 ranked as 100 against 0 — the second rank
+ * (pool_fill) made such a hair a fifth apart */
+static float act_share(guint act, guint on) {
+  return on ? rintf(200.0f * (float)act / (float)on) / 200.0f : 0.0f;
+}
+
 /* the last HIST_N full openings of band × mode, metric by metric */
 typedef struct { float calls[HIST_N], snr[HIST_N], km[HIST_N], dxcc[HIST_N], act[HIST_N]; guint n, nsnr, nkm; } Past;
 
@@ -252,11 +266,73 @@ static void past_of(const SkimHdProp *p, guint band, guint mode, Past *o) {
     if (r->band != band || r->mode != mode || (r->flags & F_PARTIAL)) { continue; }
     o->calls[o->n] = (float)r->calls;
     o->dxcc[o->n] = r->dxcc;
-    o->act[o->n] = r->on ? (float)r->act / r->on : 0;
+    o->act[o->n] = act_share(r->act, r->on);
     if (isfinite(r->snr)) { o->snr[o->nsnr++] = r->snr; }
     if (isfinite(r->km)) { o->km[o->nkm++] = r->km; }
     o->n++;
   }
+}
+
+/* ---- the second rank: the fifths ------------------------------------------------- */
+
+/* A mean of 3–5 ranks a mode, and the band's mean over its modes, stays near
+ * 50 by itself — hra3's first two weeks lay 26–63 on every band, so poor
+ * (< 20) and excellent (> 80) were never reached (Dan, 2026-12-22: "předělej
+ * kategorie na pětiny"). The index shown is that score ranked once more:
+ * a band's line among the lines of ALL bands, a mode among the same mode on
+ * all bands, of the 30 days before it (each score is against its own band's
+ * usual already, so they compare) — 0 … 100 spread evenly, the categories
+ * fifths. The full openings are the reference, a partial one is ranked
+ * against them; under POOL_MIN of them: none yet ("learning"). Scores within
+ * POOL_TIE of each other count as the same (half each, as a rank's ties): a
+ * step of one measure of one mode moves a score ~0.7, and a mode that does
+ * not change drifted 48.9 → 49.3 — ranked as it was, a fifth apart. Only what
+ * came before counts, so an index never changes once given; worked out for
+ * the records from `from` on (all of them as the history is read). */
+typedef struct { gint64 t; float v; } PoolEnt;
+
+static int pool_cmp(const void *a, const void *b) {
+  const gint64 x = ((const PoolEnt *)a)->t, y = ((const PoolEnt *)b)->t;
+  return x < y ? -1 : x > y;
+}
+
+static guint pool_lb(const PoolEnt *e, guint n, gint64 key) {   /* the first at or after key */
+  guint lo = 0, hi = n;
+  while (lo < hi) {
+    const guint mid = lo + (hi - lo) / 2;
+    if (e[mid].t < key) { lo = mid + 1; } else { hi = mid; }
+  }
+  return lo;
+}
+
+static void pool_fill(SkimHdProp *p, guint from) {
+  const guint n = p->hist->len;
+  PoolEnt *e = g_new(PoolEnt, n + 1);
+  for (guint kind = 0; kind <= BAND_REC; kind++) {   /* each mode, then the bands' lines */
+    gboolean any = FALSE;
+    for (guint i = from; i < n && !any; i++) { any = g_array_index(p->hist, Rec, i).mode == kind; }
+    if (!any) { continue; }
+    guint ne = 0;
+    for (guint i = 0; i < n; i++) {
+      const Rec *r = &g_array_index(p->hist, Rec, i);
+      if (r->mode == kind && !(r->flags & F_PARTIAL) && isfinite(r->idx)) { e[ne++] = (PoolEnt){ r->t, r->idx }; }
+    }
+    qsort(e, ne, sizeof(*e), pool_cmp);
+    for (guint i = from; i < n; i++) {
+      Rec *r = &g_array_index(p->hist, Rec, i);
+      if (r->mode != kind) { continue; }
+      r->q = NAN;
+      if (!isfinite(r->idx)) { continue; }
+      const guint a = pool_lb(e, ne, r->t - POOL_S), z = pool_lb(e, ne, r->t);
+      if (z - a < POOL_MIN) { continue; }
+      guint lt = 0, eq = 0;
+      for (guint j = a; j < z; j++) {
+        if (e[j].v < r->idx - POOL_TIE - 1e-4f) { lt++; } else if (fabsf(e[j].v - r->idx) <= POOL_TIE + 1e-4f) { eq++; }
+      }
+      r->q = (float)(100.0 * (lt + 0.5 * eq) / (z - a));
+    }
+  }
+  g_free(e);
 }
 
 /* ---- an opening closes ----------------------------------------------------------- */
@@ -323,7 +399,7 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
       if (!(r.flags & F_CONTEST)) {
         s += pct(r.calls, h.calls, h.n);
         s += pct(r.dxcc, h.dxcc, h.n);
-        s += pct(r.on ? (double)r.act / r.on : 0, h.act, h.n);
+        s += pct(act_share(r.act, r.on), h.act, h.n);
         ns += 3;
       }
       if (isfinite(r.snr) && h.nsnr >= HIST_MIN) { s += pct(r.snr, h.snr, h.nsnr); ns++; }
@@ -354,7 +430,13 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
   }
   br.snr = br.km = NAN;
   recs[nr++] = br;
+  /* the scores as the file keeps them (%.1f): the second rank of a record
+   * read back after a restart is the one it had */
+  for (guint i = 0; i < nr; i++) {
+    if (isfinite(recs[i].idx)) { recs[i].idx = rintf(recs[i].idx * 10.0f) / 10.0f; }
+  }
   g_array_append_vals(p->hist, recs, nr);
+  pool_fill(p, p->hist->len - nr);
   hist_append(p, recs, nr);
 }
 
@@ -447,6 +529,7 @@ SkimHdProp *skim_hd_prop_new(const char *const *names, const double *centre_hz, 
     }
   }
   hist_load(p, now);
+  pool_fill(p, 0);
   acc_load(p);
   for (guint i = 0; i < p->nb; i++) {
     PBand *b = &p->band[i];
@@ -538,10 +621,12 @@ char *skim_hd_prop_band_json(SkimHdProp *p, guint band) {
     if (x->band == band && x->mode == BAND_REC && !(x->flags & F_PARTIAL)) { n++; }
   }
   GString *o = g_string_new("{\"idx\":");
+  jnum(o, r ? r->q : NAN, 1);
+  g_string_append(o, ",\"raw\":");
   jnum(o, r ? r->idx : NAN, 1);
   g_string_append_printf(o, ",\"cat\":%d,\"t\":%" G_GINT64_FORMAT ",\"n\":%u,\"partial\":%s,\"contest\":%s,"
                          "\"night\":%s,\"next\":%" G_GINT64_FORMAT "}",
-                         r ? skim_hd_prop_cat(r->idx) : 0, r ? r->t : 0, n,
+                         r ? skim_hd_prop_cat(r->q) : 0, r ? r->t : 0, n,
                          r && (r->flags & F_PARTIAL) ? "true" : "false",
                          r && (r->flags & F_CONTEST) ? "true" : "false", b->night ? "true" : "false", b->next);
   g_mutex_unlock(&p->lock);
@@ -550,6 +635,8 @@ char *skim_hd_prop_band_json(SkimHdProp *p, guint band) {
 
 static void rec_json(GString *o, const Rec *r) {
   g_string_append(o, "{\"idx\":");
+  jnum(o, r->q, 1);
+  g_string_append(o, ",\"raw\":");
   jnum(o, r->idx, 1);
   g_string_append_printf(o, ",\"calls\":%u,\"spots\":%u,\"snr\":", r->calls, r->spots);
   jnum(o, r->snr, 1);
@@ -576,6 +663,8 @@ char *skim_hd_prop_hist_json(SkimHdProp *p, const char *band, guint days) {
     const Rec *r = &g_array_index(p->hist, Rec, i);
     if (r->band != (guint)bi || r->mode != BAND_REC || r->t < from) { continue; }
     g_string_append_printf(o, "%s{\"t\":%" G_GINT64_FORMAT ",\"idx\":", ns++ ? "," : "", r->t);
+    jnum(o, r->q, 1);
+    g_string_append(o, ",\"raw\":");
     jnum(o, r->idx, 1);
     g_string_append_printf(o, ",\"partial\":%s,\"contest\":%s,\"modes\":{", (r->flags & F_PARTIAL) ? "true" : "false",
                            (r->flags & F_CONTEST) ? "true" : "false");

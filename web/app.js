@@ -6164,8 +6164,12 @@ on('#access-back', 'click', () => {             // a new window: a new seat, if 
 // The ladder's "cond." column: the band's last closed opening as five
 // segments in its category's colour (status.json bands[].prop); a click opens
 // the palette — the openings of 60 days as dots, their 7-opening mean as a
-// line (the trend), and the last one mode by mode against its usual.
+// line (the trend), and the last one mode by mode against its usual. The
+// index (idx) is the band's score (raw: its modes' ranks against their own
+// openings, averaged) ranked once more among every band's of 30 days, so the
+// categories are fifths (Dan, 2026-12-22; prop.c pool_fill).
 const PROP_CAT = ['', 'poor', 'below usual', 'usual', 'good', 'excellent'];
+const PROP_FIFTH = ['', 'the worst fifth', 'the second worst fifth', 'the middle fifth', 'the second best fifth', 'the best fifth'];
 const propHm = (t) => new Date(t * 1000).toISOString().slice(11, 16);
 const propDay = (t) => new Date(t * 1000).toISOString().slice(5, 10);
 function propCell(band, p) {
@@ -6174,7 +6178,8 @@ function propCell(band, p) {
   const segs = [1, 2, 3, 4, 5].map((k) => `<i class="${!learning && k <= p.cat ? `on c${p.cat}` : ''}"></i>`).join('');
   const tip = learning
     ? `${band}: learning — ${p.n < 5 ? `${p.n} of 5 openings known so far` : `${p.n} openings known, the next one is the first judged`}. Its ${p.night ? 'night' : 'day'} opening closes at ${propHm(p.next)} UTC.`
-    : `${band}, the opening that closed ${propDay(p.t)} ${propHm(p.t)} UTC: ${PROP_CAT[p.cat]} (${Math.round(p.idx)} of 100 against its last ${Math.min(p.n, 30)})` +
+    : `${band}, the opening that closed ${propDay(p.t)} ${propHm(p.t)} UTC: ${PROP_CAT[p.cat]} — ${PROP_FIFTH[p.cat]} of all bands' openings in 30 days, ` +
+      `each against its own band's usual (${Math.round(p.idx)} of 100)` +
       `${p.partial ? ' — partial: decoded for less than 60 % of it' : ''}${p.contest ? ' — a contest: ranked by SNR and distance' : ''}. ` +
       `The next closes at ${propHm(p.next)} UTC. Click: the trend.`;
   return `<td class="pc"><button type="button" class="pc-bar${p.partial ? ' part' : ''}${learning ? ' learn' : ''}" data-prop="${esc(band)}" ` +
@@ -6197,9 +6202,9 @@ function propChart(d) {
   const s = d.sessions || [], W = 600, H = 200, l = 30, r = 78, t = 18, b = 22, pw = W - l - r, ph = H - t - b;
   const full = s.filter((x) => x.idx != null);
   // the time fits the openings too: from the first one judged (a day before)
-  // to now, 14 days at least, the 60 asked at most
+  // to now, a week at least, the 60 days asked at most
   const t1 = Math.max(Date.now() / 1000, ...s.map((x) => x.t));
-  const t0 = Math.max(t1 - 60 * 86400, Math.min(t1 - 14 * 86400, ...full.map((x) => x.t - 86400)));
+  const t0 = Math.max(t1 - 60 * 86400, Math.min(t1 - 7 * 86400, ...full.map((x) => x.t - 86400)));
   // the trend: the mean of the last 7 full openings at each one
   const ok = full.filter((x) => !x.partial);
   const ma = ok.map((x, i) => { const w = ok.slice(Math.max(0, i - 6), i + 1); return [x.t, w.reduce((a, v) => a + v.idx, 0) / w.length]; });
@@ -6227,7 +6232,8 @@ function propChart(d) {
   }
   const line = ma.length > 1 ? `<path class="pcl" d="${ma.map(([x, v], i) => `${i ? 'L' : 'M'}${X(x).toFixed(1)},${Y(v).toFixed(1)}`).join('')}"/>` : '';
   const dots = full.map((x) => `<circle class="pcd${x.partial ? ' part' : ''}${x.contest ? ' cont' : ''}" cx="${X(x.t).toFixed(1)}" cy="${Y(x.idx).toFixed(1)}" r="3.5">` +
-    `<title>${propDay(x.t)} ${propHm(x.t)} UTC: ${Math.round(x.idx)} — ${PROP_CAT[catOf(x.idx)]}${x.partial ? ' (partial)' : ''}${x.contest ? ' (a contest)' : ''}</title></circle>`).join('');
+    `<title>${propDay(x.t)} ${propHm(x.t)} UTC: ${Math.round(x.idx)} — ${PROP_CAT[catOf(x.idx)]}${x.partial ? ' (partial)' : ''}${x.contest ? ' (a contest)' : ''}` +
+    `${x.raw != null ? `; its score against its own openings ${Math.round(x.raw)}` : ''}</title></circle>`).join('');
   // in words: the line through the openings of the range (its change a
   // month), and the mean of the last 7
   const m = (a) => (a.length ? a.reduce((x, v) => x + v.idx, 0) / a.length : null);
@@ -6254,9 +6260,10 @@ function propChart(d) {
     `<svg class="pc-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(trend)}">${zones}${days.join('')}${grid.join('')}` +
     `<text x="${l - 4}" y="${t - 7}" text-anchor="end">index</text>${line}${dots}</svg>` +
     '<p class="pc-key mut"><i class="pk-dot"></i> an opening <i class="pk-dot part"></i> partial <i class="pk-dot cont"></i> a contest <i class="pk-line"></i> the trend (mean of 7)</p>' +
-    `<p class="pc-how mut">The index: where an opening stands among the band's own openings — 0 worse than all of them, 100 better than all, 50 the usual. ` +
-    'Each mode it decodes is ranked on the stations heard, their SNR, the distance, the countries and the share of minutes with a spot, then the modes are averaged. ' +
-    `An average of several ranks stays close to 50${vs.length ? `, so the scale fits the openings shown (${lo}–${hi} of 0–100)` : ''}.</p>`;
+    '<p class="pc-how mut">The index: each mode the band decodes is ranked against its own last 30 openings — the stations heard, their SNR, ' +
+    'the distance, the countries and the share of minutes with a spot — and the modes are averaged into the band\'s score; that score is then ' +
+    'placed among the scores of all bands in the 30 days before it. 0 worse than all of them, 100 better than all: the five zones are fifths, ' +
+    `<i>poor</i> the worst fifth of the openings, <i>excellent</i> the best${vs.length && hi - lo < 100 ? ` (the scale fits the openings shown, ${lo}–${hi})` : ''}.</p>`;
 }
 const catOf = (v) => (v == null ? 0 : v < 20 ? 1 : v < 40 ? 2 : v < 60 ? 3 : v < 80 ? 4 : 5);
 function propTable(d) {
@@ -6276,7 +6283,7 @@ function propTable(d) {
       `<td class="mut">${n ? `${fmt(n.calls)} calls` : '–'}</td></tr>`;
   }).join('');
   return `<h4 class="pc-h4">The last opening${last ? `, closed ${propDay(last.t)} ${propHm(last.t)} UTC` : ''} <small class="mut">— in grey the usual (the median of its last full openings)</small></h4>` +
-    '<div class="tbl"><table class="pc-tab"><tr><th class="l">mode</th><th title="its rank against its own last 30 openings, 0–100">index</th><th title="stations heard">calls</th>' +
+    '<div class="tbl"><table class="pc-tab"><tr><th class="l">mode</th><th title="its ranks against its own last 30 openings, placed among the same mode\'s on all bands in 30 days: 0–100, the colours fifths">index</th><th title="stations heard">calls</th>' +
     '<th title="the median of the stations\' mean SNR (those heard twice)">SNR dB</th><th title="the median distance of their DXCCs">km</th><th>DXCC</th>' +
     '<th title="the share of the minutes it decoded that had a spot">active</th><th title="the opening running now, so far">now</th></tr>' + rows + '</table></div>';
 }

@@ -8,7 +8,10 @@
  * FT8 lands in the middle on its own — normalised apart, its hundreds of
  * calls do not drown CW. A contest (CW calls ×10) is flagged and ranked by
  * SNR and distance alone; an opening decoded for half its time is partial
- * and stays out of the history. The opening running is kept over a restart.
+ * and stays out of the history. The index shown is that score ranked once
+ * more among every band's (the fifths): it spreads over 0–100, none before
+ * 10 to rank among. The opening running is kept over a restart, and every
+ * index comes back the same.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -104,6 +107,24 @@ int main(void) {
   check("the history: sessions with modes, typical, the opening running",
         strstr(h, "\"sessions\":[{") && strstr(h, "\"typical\":{\"CW\":") && strstr(h, "\"now\":{"));
   g_free(h);
+
+  printf("== the fifths: the scores ranked once more among every band's\n");
+  double qlo = 100, qhi = 0, rlo = 100, rhi = 0;
+  gboolean first_held = FALSE, first_seen = FALSE;
+  for (int bi = 0; bi < 2; bi++) {
+    char *hb = skim_hd_prop_hist_json(p, bi ? "20m" : "40m", 400);
+    for (const char *s = strstr(hb, "{\"t\":"); s; s = strstr(s + 1, "{\"t\":")) {
+      const double q = num(s, "idx"), r = num(s, "raw");
+      if (!isfinite(r)) { continue; }
+      if (!first_seen) { first_seen = TRUE; first_held = !isfinite(q); }
+      if (isfinite(q)) { qlo = MIN(qlo, q); qhi = MAX(qhi, q); rlo = MIN(rlo, r); rhi = MAX(rhi, r); }
+    }
+    g_free(hb);
+  }
+  printf("       40m and 20m: scores %.1f–%.1f, the index %.1f–%.1f\n", rlo, rhi, qlo, qhi);
+  check("the first score has no index: under 10 openings to rank it among", first_seen && first_held);
+  check("the index spreads over the fifths: lowest ≤ 20, highest ≥ 80", qlo <= 20 && qhi >= 80);
+  check("… wider than the scores themselves", qhi - qlo > rhi - rlo);
   char *jb = skim_hd_prop_band_json(p, 1);
   check("status: idx, its category (1–5), the openings known", num(jb, "cat") >= 1 && num(jb, "n") >= 10);
   g_free(jb);
@@ -136,6 +157,9 @@ int main(void) {
   char *b = skim_hd_prop_hist_json(p, "20m", 400);
   const char *na = strstr(a, "\"now\":"), *nb = strstr(b, "\"now\":");
   check("the opening running comes back whole after a restart", na && nb && strcmp(na, nb) == 0);
+  const char *sa = strstr(a, "\"sessions\":"), *sb = strstr(b, "\"sessions\":");
+  check("… every index the same, ranked again from the file",
+        sa && sb && na - sa == nb - sb && strncmp(sa, sb, (size_t)(na - sa)) == 0);
   jb = skim_hd_prop_band_json(p, 1);
   check("… and the history with it (the partial one not counted)", num(jb, "n") == n_before);
   g_free(jb);
