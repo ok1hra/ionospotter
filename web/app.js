@@ -4638,8 +4638,8 @@ on('#mx-pop-engine', 'change', () => {
   if (mxCell.mode === 'rtty') { mxSet(mxCell.band, (m) => { m.rtty_engine = v; }); return; }
   mxSet(mxCell.band, (m) => { m.engine = v; });
 });
-addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('#mx-pop').hidden) { $('#mx-pop').hidden = true; mxCell = null; drawMatrix(); }
+addEventListener('keydown', (e) => {                 // #mx-pop: a manager's page only (Settings)
+  if (e.key === 'Escape' && $('#mx-pop') && !$('#mx-pop').hidden) { $('#mx-pop').hidden = true; mxCell = null; drawMatrix(); }
 });
 // a band of its own renamed: its row in the matrix follows
 on('#band-rows', 'input', (e) => { if (e.target.dataset && e.target.dataset.k === 'name') drawMatrix(); });
