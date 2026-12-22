@@ -1808,9 +1808,20 @@ here; what was done and why is in git.
   zabírá sotva 40 % rozsahu"; `propChart`): an average of 3–5 ranks a mode
   over up to 8 modes stays near 50 — hra3's first two weeks 26–63 — so Y
   is whole tens around them (40–60 always in), the zones cut and named,
-  X from the first opening judged (≥ 14 days), "judged against its first
-  N" said; the categories' 20/40/60/80 are untouched (poor and excellent
-  are seldom reached — open).
+  X from the first opening judged (≥ 7 days), "judged against its first
+  N" said. **The categories are fifths** (the same day, Dan: "ano, předělej
+  kategorie na pětiny"; `pool_fill` in prop.c): the score above (`raw`,
+  kept in prop-hist.tsv) is ranked once more — a band's line among every
+  band's lines, a mode among the same mode on every band, of the 30 days
+  before it (`POOL_S`), ≥ 10 of them (`POOL_MIN`, else learning), scores a
+  point apart the same (`POOL_TIE`: an unchanged mode drifted 48.9 → 49.3
+  and stood a fifth apart) — worked out at load and at each close, never
+  kept, so status.json/`/api/prop` `idx` = that rank (`raw` beside it) and
+  20/40/60/80 are quintiles; the active-minutes share is compared in 0.5 %
+  steps (`act_share`: 601 of 1440 vs 601 of 1441 minutes ranked 100 vs 0).
+  hra3's history (12-22): 20 m poor (its lowest score, 26), 40 m and 15 m
+  below usual, 17 m's 12-17…19 dip poor. Gate `prop` (fifths, the first
+  score learning, the same after a restart).
 - **The spot archive** (`[archive] dir=`, `src/headless/archive.c`): every
   spot the feed tap sees, a gzip file a UTC day (`YYYYMMDD-spots.gz`, TSV),
   one more gzip member a minute from the main loop; a refused disk keeps

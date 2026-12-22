@@ -64,8 +64,10 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   says after a week whether it pays on each band.
 - **Conditions by the band's own history.** Every opening of a band (a day
   band's until an hour after sunset, a night band's until an hour after
-  sunrise) is ranked against its last 30 — each mode on its own — and shown
-  as a short bar in the bands' table, with its 60-day trend a click away.
+  sunrise) is ranked against its last 30 — each mode on its own — then
+  placed among all bands' openings of 30 days, so poor and excellent are the
+  worst and the best fifth; shown as a short bar in the bands' table, with
+  its 60-day trend a click away.
 - **A web receiver.** An azimuthal map with grayline, heat map and VOACAP
   prediction; the bands with a heat map of the continents heard; a DX
   cluster with one set of filters for the whole page; a live waterfall of

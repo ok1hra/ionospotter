@@ -16,6 +16,14 @@
  * hundreds of stations do not drown CW. Under 5 openings of history a mode
  * has no index yet ("learning").
  *
+ * Those means stay near 50 (hra3's first two weeks: 26–63), so the index
+ * shown is ranked once more (2026-12-22, Dan: the categories are fifths): a
+ * band's score among every band's scores of the 30 days before it, a mode's
+ * among the same mode's on every band — 0 … 100 spread evenly, poor the
+ * worst fifth, excellent the best. Each score is already against its own
+ * band's usual, so they compare; under 10 of them, no index yet. The file
+ * keeps the scores; the second rank is worked out as it is read.
+ *
  * A mode counts in an opening only for the minutes it decoded (the owner
  * says which, a minute at a time): a band paused by a guard, a schedule or a
  * receiver offline is no bad conditions. An opening decoded for less than
@@ -55,14 +63,16 @@ void skim_hd_prop_spot(SkimHdProp *p, gint64 t, guint band, const char *mode, co
  * closes the openings whose time came. */
 void skim_hd_prop_minute(SkimHdProp *p, gint64 t, const guint *on);
 
-/* The band's latest closed opening for status.json: {"idx":62.5,"cat":4,
- * "t":<close>,"n":<openings of history>,"partial":false,"contest":false,
- * "night":false,"next":<next close>} — idx null while learning. */
+/* The band's latest closed opening for status.json: {"idx":62.5,"raw":47.1,
+ * "cat":4,"t":<close>,"n":<openings of history>,"partial":false,
+ * "contest":false,"night":false,"next":<next close>} — idx the second rank
+ * (its category a fifth), raw the mean of the ranks; idx null while
+ * learning. */
 char *skim_hd_prop_band_json(SkimHdProp *p, guint band);
 
 /* GET /api/prop?band=: the band's openings (newest last, up to days back):
- * {"band","night","next","sessions":[{"t","idx","partial","contest",
- * "modes":{"CW":{"idx","calls","snr","km","dxcc","act","on","spots",
+ * {"band","night","next","sessions":[{"t","idx","raw","partial","contest",
+ * "modes":{"CW":{"idx","raw","calls","snr","km","dxcc","act","on","spots",
  * "contest"},…}},…],"typical":{"CW":{"calls","snr","km","dxcc","act"},…},
  * "now":{"since","modes":{"CW":{"calls","spots","on"},…}}}. NULL: no band. */
 char *skim_hd_prop_hist_json(SkimHdProp *p, const char *band, guint days);
