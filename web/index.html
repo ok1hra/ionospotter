@@ -298,19 +298,16 @@
       <div class="legend" id="legend-active-sum"></div>
       <div class="chart" id="chart-active-sum"></div>
     </div>
-    <div class="chart-card" id="card-cpu"><h2 id="cpu-h">CPU, its temperature and IQ lost</h2>
-      <p class="sub mut" id="cpu-sub">CPU in % of one core (left), what the CW and RTTY decoders take of it; IQ frames lost on the wire, % in the worst minute of each bucket (right); below, the hottest CPU sensor in the hottest minute of each bucket</p>
+    <div class="chart-card" id="card-cpu"><h2 id="cpu-h">CPU and its temperature</h2>
+      <p class="sub mut" id="cpu-sub">CPU in % of one core: this PC's, what the CW and RTTY decoders and its helper programs take of it, stacked; below, the hottest CPU sensor in the hottest minute of each bucket</p>
       <div id="cpu-load"><div class="legend" id="legend-cpu"></div><div class="chart" id="chart-cpu"></div></div>
       <div class="legend" id="legend-temp"></div><div class="chart" id="chart-temp"></div></div>
     <!-- Workers (Dan, 2026-12-17: "na titulni stranku nepatri" — the table left Status): each worker now
-         (status.json hub.workers, every 2 s whatever the tab), then its load over time (stats.json workers) -->
+         (status.json hub.workers, every 2 s whatever the tab). Its machine in time (stats.json workers) is
+         a line in the charts of its quantity — CPU, temperature, Memory (Dan, 2026-12-22: one chart a quantity) -->
     <div class="chart-card" id="card-workers" hidden><h2>Workers <span class="mut">the other PCs that decode bands of this radio</span></h2>
-      <div id="workers-box" hidden><p class="sub mut">now — what each worker told this hub in its last report (every 10 s)</p>
-        <div class="wrap"><table id="workers" class="grid"></table></div></div>
-      <div id="wload" hidden><p class="sub mut">each worker's load over time — its process and its helper decoders, % of all its CPUs — as it told this hub every minute (this PC's own load: the CPU card above). Their CPU temperatures are in the chart above, beside this PC's</p>
-      <div class="legend" id="legend-wload"></div><div class="chart" id="chart-wload"></div></div>
-      <div id="wmem" hidden><p class="sub mut">each worker's memory over time — what its IonoSpotter takes, the process resident and in swap with its helper decoders, a bucket's mean — as it told this hub every minute (this PC's own: the Memory card below) — shown only at home</p>
-      <div class="legend" id="legend-wmem"></div><div class="chart" id="chart-wmem"></div></div></div>
+      <p class="sub mut">now — what each worker told this hub in its last report (every 10 s). Over time each one is a line in its colour beside this PC's, named at the right: its load in the CPU chart, its temperature under it, its memory in the Memory card (at home); what its decoders let go hatched in "What the decoders let go"</p>
+      <div class="wrap"><table id="workers" class="grid"></table></div></div>
     <!-- Peers (Dan, 2026-12-17: moved from Status with the Workers table): the feeds [peers] reads, now -->
     <div class="chart-card" id="card-peers" hidden><h2>Peers <span class="mut">other spotters' feeds this station reads and sends on</span></h2>
       <p class="sub mut">now — each feed's state and what came from it since the start</p>
@@ -334,7 +331,7 @@
       <p class="sub mut" id="disk-sub">what IonoSpotter's own data takes on the disk, stacked (left); the space left on the disk that holds its state (right) — measured every 10 minutes, only at home</p>
       <div class="legend" id="legend-disk"></div><div class="chart" id="chart-disk"></div></div>
     <div class="chart-card" id="card-loss" hidden><h2>What the decoders let go</h2>
-      <p class="sub mut">when the machine was behind: IQ blocks the CW/RTTY decoders dropped, FT8/FT4 cycles and JS8 periods skipped, the Red Pitaya's FIFO overflows (stacked, left); the FT8/JS8/WSPR front ends' IQ dropped, % in the worst minute (right). Shown while the range has any</p>
+      <p class="sub mut">when the machine was behind: IQ blocks the CW/RTTY decoders dropped, FT8/FT4 cycles and JS8 periods skipped, the Red Pitaya's FIFO overflows (stacked, left); the FT8/JS8/WSPR front ends' IQ dropped and the IQ lost on the wire, % in the worst minute (right). Shown while the range has any</p>
       <div class="legend" id="legend-loss"></div><div class="chart" id="chart-loss"></div></div>
     <div class="chart-card" id="card-rp" hidden><h2>Red Pitaya <span class="mut" id="rp-card-sub"></span></h2>
       <div class="tiles rp-tiles" id="rp-tiles"></div>

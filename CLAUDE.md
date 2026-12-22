@@ -349,8 +349,9 @@ here; what was done and why is in git.
   `mem_cgroup` (highest), `mem_limit` (last) — `null` from outside
   (`stats_public`); the card stacks in use / malloc's free / the rest /
   helpers, malloc's parts cut to the process's resident + swap (it counts
-  pages never written), swap on the right scale, the limit dashed
-  (`Charts.area` `opts.mark`, `opts.tipRows`).
+  pages never written), swap a dashed line on the same scale (on the right
+  until 2026-12-22), the limit dashed across (`Charts.area` `opts.mark`,
+  `opts.tipRows`, `opts.more`); each worker's total a line beside it.
 - **Stations heard not calling** (2026-12-02, Dan; CW): the pipeline's
   `skim_pipeline_set_heard_cb` — the text path's records with cq FALSE that
   pass the RBN gate but for the CQ, the evidence extractor's callers — go to
@@ -1404,10 +1405,20 @@ here; what was done and why is in git.
   updater stops). Up: `SPOTX` (a spot whole + its context), digital modes
   decoded on the worker and injected on the hub (`FT8X`/`WSPRX`/`JS8X`/
   `JTTYX`/`OHFX`; the hub's dials `remote`), `MIN`/`MING` (its minute into
-  the hub's history; MING also its machine → `whist.c`, Statistics →
-  Workers — the load; the temperatures in the CPU card's chart beside the
-  hub's, 2026-12-17; its memory under the load, 2026-12-19, Dan: whist v2,
-  mem_anon/swap/helpers, a v1 file carried over; its losses, 2026-12-20,
+  the hub's history; MING also its machine → `whist.c`: **one chart a
+  quantity** (2026-12-22, Dan: "sjednotit více křivek stejných hodnot do
+  jednoho grafu s popiskami vpravo, protože tam grafy začínají") — a line
+  a worker beside this PC's in the CPU chart (its process + helpers in %
+  of one core, as this PC's "all"; the tip adds % of its CPUs), the
+  temperature chart and the Memory card's, every line named at the right
+  where it ends with its last value (`endLabels` in charts.js:
+  `Charts.line` `ends`, `Charts.area` `more` + `ends`; the right margin's
+  repeated ticks give way, so this PC's IQ lost left the CPU chart for
+  "What the decoders let go", dotted beside the helpers'; a worker's colour
+  `WORKER_HUES`: cyan, magenta first, the hues no layer has);
+  Statistics → Workers is the table alone (load/memory charts of their own
+  until then); whist v2 (2026-12-19, Dan), mem_anon/swap/helpers, a v1
+  file carried over; its losses, 2026-12-20,
   Dan: "zobrazují se někde losses na workerech, asi stačí v grafu jiná
   barva a vysvětlivky" — whist v3 keeps MING's loss keys a worker by
   their own names (`pipe_drop` … `js8_periods` summed, `digi_drop`,
@@ -1426,8 +1437,8 @@ here; what was done and why is in git.
   <name>/<session>/`), `EVT`/`CAND` (analysis.db), `XSPOT`/`XROLES` (the
   hub's extcmp; a worker runs none), `LOG` (`/api/log?worker=`, the Log
   tab's picker, warnings into the hub's log), `STATUS` → the Workers table
-  (version, °C, uptime, lost, datalog; Statistics → Workers above the load
-  chart since 2026-12-17, Dan: "na titulni stranku nepatri"). A worker still runs its page (not
+  (version, °C, uptime, lost, datalog; Statistics → Workers since
+  2026-12-17, Dan: "na titulni stranku nepatri"). A worker still runs its page (not
   needed). Gates `hub-mock` (end to end), `whist`, `datalog`, `ft8`, `wspr`,
   `js8`, `jtty`, `ohf-product`. **The same version** (2026-12-19, Dan:
   "muze update ionospoteru, aktualizovat i pripojene workery?"; HUB.md):

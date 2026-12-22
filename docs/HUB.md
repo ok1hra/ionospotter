@@ -147,14 +147,19 @@ below; an older hub ignores what it does not know):
   mem_anon, mem_swap, mem_helpers, the losses}} on its own buckets — to
   everyone since 2026-12-21 (Dan: "nevidim grafy workeru, jsou skryte z
   verejne ip?"), the `mem_*` null from outside as the hub's own memory —
-  → Statistics → Workers (the load, a line a worker; under it
-  the memory the same way — the three summed, from 0; the hub's own are its
-  CPU and Memory cards — 2026-12-20, Dan: "k čemu jsou ve worker grafech
-  čáry this PC, když mají svoje grafy?"), the CPU card's temperature chart
-  (a line a worker beside the hub's — 2026-12-17, Dan: the Workers card had
-  drawn the hub's temperature a second time) and "What the decoders let
-  go" / Losses (each worker's part hatched in its colour, its IQ lost
-  dashed; sub-rows under Losses).
+  → one chart a quantity (2026-12-22, Dan: "sjednotit více křivek
+  stejných hodnot do jednoho grafu s popiskami vpravo"): a line a worker
+  beside the hub's own in the CPU chart (its process + helpers, % of one
+  core as the hub's "all"), the temperature chart and the Memory card's
+  (the three summed), every line named at the right where it ends
+  (`endLabels` in charts.js); "What the decoders let go" / Losses (each
+  worker's part hatched in its colour, its IQ lost dashed beside the hub's
+  own, dotted; sub-rows under Losses). Statistics → Workers is the table
+  alone. Before: the Workers card drew the load and the memory in charts of
+  their own, the hub's temperature twice until 2026-12-17, the hub's lines
+  in them until 2026-12-20 ("k čemu jsou ve worker grafech čáry this PC,
+  když mají svoje grafy?") — a worker's temperature sat in the hub's CPU
+  card while its load and memory stood a card below.
 - *Its data for development*: `[datalog]` is written on the worker (its
   own `dir`, its own disk guard) and shipped as it grows by a thread
   (`dlship.c`: `DLF <session> <file> <offset> <base64>`, 96 KiB a line,
