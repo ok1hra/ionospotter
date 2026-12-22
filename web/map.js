@@ -78,9 +78,14 @@ const SkMap = (() => {
       PFX = {};
       for (const [la, lo, p, , name] of DXCC_PREFIX_LABELS) if (!PFX[p]) PFX[p] = { lat: la / 100, lon: lo / 100, name, prefix: p };
     }
-    const parts = String(call).toUpperCase().split('/').filter((x) => x && !/^(P|M|MM|AM|QRP|\d)$/.test(x));
     // a portable call's country is its shorter part — 9A/OK1XYZ and OK1XYZ/9A are
-    // Croatia (Dan, 2026-11-27); a call alone is itself
+    // Croatia (Dan, 2026-11-27); a call alone is itself. What only says how it is
+    // operated is no country: /P, /MM, /AM, /QRP, /digit anywhere; after the first
+    // part also any single character, /LH and three letters or more (/QRPP, /BCN,
+    // /LGT) — K/SM5U is the USA, SM5U/K Sweden (Dan, 2026-12-22: /K had made it
+    // the USA, /A, /B, /R no country at all, /LH and /LGT Norway)
+    const parts = String(call).toUpperCase().split('/').filter((x) => x)
+      .filter((x, i) => !/^(P|MM|AM|QRP|\d)$/.test(x) && !(i > 0 && /^(.|LH|[A-Z]{3,})$/.test(x)));
     const base = parts.sort((a, b) => a.length - b.length)[0] || '';
     const norm = base.replace(/[^A-Z0-9/]/g, '');
     const terr = usTerritory(norm);

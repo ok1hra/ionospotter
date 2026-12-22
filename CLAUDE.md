@@ -1058,7 +1058,11 @@ here; what was done and why is in git.
   {band: ["band"|mode…]}; /api/config bands carry ft8/ft4/js8/wspr and
   `sched`. The default ini: every mode on every band. A new viewer's map:
   calls on (2026-12-06, Dan; skmap v4 turns them on once for a kept map). A portable call's DXCC is its shorter part (9A/OK1XYZ
-  = Croatia; map.js `locate`, dxcc.c the same). A label the call itself
+  = Croatia; map.js `locate`, dxcc.c the same) — less what only says how it
+  is operated: /P, /MM, /AM, /QRP, /digit anywhere, and after the first part
+  any single character, /LH and three letters or more (2026-12-22, Dan:
+  SM5U/K was the USA; K/SM5U is, SM5U/K is Sweden; /A, /B, /R had no
+  country, /LH, /LGT Norway; M/ before a call is England now). A label the call itself
   begins with outranks the alias's when it is not shorter, and the US
   territories go by their own prefix (AH/KH/NH/WH, KP/NP/WP; KH7 Hawaii,
   KH7K Kure, KG4 Guantanamo only with a 2-letter suffix) — 2026-12-15, Dan
