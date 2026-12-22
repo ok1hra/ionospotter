@@ -919,6 +919,16 @@ ionospotter_speedtest_test = executable('ionospotter-speedtest-test',
 )
 test('speedtest', ionospotter_speedtest_test, timeout : 60)
 
+# [mqtt]: the packets, the topic filters, a payload as shown; the client
+# against a stand-in broker on 127.0.0.1 (refusals, QoS 1, a packet too big,
+# the keep-alive, a silent broker, DISCONNECT at the end).
+ionospotter_mqtt_test = executable('ionospotter-mqtt-test',
+  ['src/mqtt_test.c', 'src/headless/mqtt.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, gio_dep],
+)
+test('mqtt', ionospotter_mqtt_test, timeout : 60)
+
 # The governor: adaptive RTTY's hourly test (and the thermal guard).
 ionospotter_governor_test = executable('ionospotter-governor-test',
   ['src/governor_test.c', 'src/headless/governor.c'],
@@ -1083,6 +1093,7 @@ headless_sources = files(
   'src/headless/schedule.c',        # [schedule]: UTC and sun windows
   'src/headless/ppm_rbn.c',         # the clock's ppm measured against the RBN
   'src/headless/speedtest.c',       # the connection's speed: M-Lab ndt7
+  'src/headless/mqtt.c',            # [mqtt]: a value from an MQTT broker in the page's top bar
   'src/headless/deepcw_model.c',    # the DeepCW model: check, fetch
   'src/headless/dxcc.c',            # a call's DXCC, from the map's data
   'src/headless/discovery.c',       # instances finding each other on the LAN

@@ -12,7 +12,8 @@
 # DeepCW, which has no model here: it runs v2 and says why; the model
 # fetch (web and --fetch-deepcw-model) refuses a file that is not the
 # pinned one, and installs the real one from a local mirror when this
-# machine has it.
+# machine has it. [mqtt] subscribes to a stand-in broker: its value in
+# status.json for everyone, the broker and topic for the manager only.
 #
 #   headless-mock.sh <ionospotter>
 set -uo pipefail
@@ -20,7 +21,8 @@ set -uo pipefail
 HL=$1
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-mock.XXXXXX")
 PID=
-cleanup() { [[ -n $PID ]] && kill "$PID" 2>/dev/null; rm -rf "$T"; }
+MQPID=
+cleanup() { [[ -n $PID ]] && kill "$PID" 2>/dev/null; [[ -n $MQPID ]] && kill "$MQPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 
 fails=0
@@ -39,6 +41,47 @@ FEED=$((20000 + RANDOM % 5000))
 HTTP=$((25000 + RANDOM % 5000))
 RBNP=$((35000 + RANDOM % 5000))
 FTP=$((40000 + RANDOM % 5000))
+MQP=$((45000 + RANDOM % 5000))
+# a stand-in MQTT broker: CONNACK, SUBACK, one retained message, PINGRESPs
+cat > "$T/broker.py" <<'PY'
+import socket, sys, threading
+def rd(c, n):
+    b = b""
+    while len(b) < n:
+        x = c.recv(n - len(b))
+        if not x: raise EOFError
+        b += x
+    return b
+def pk(c):
+    first = rd(c, 1)[0]; n = 0; mul = 1
+    while True:
+        d = rd(c, 1)[0]; n += (d & 127) * mul; mul *= 128
+        if d < 128: break
+    return first, rd(c, n)
+def serve(c):
+    try:
+        f, _ = pk(c); assert f == 0x10
+        c.sendall(bytes([0x20, 2, 0, 0]))
+        f, b = pk(c); assert f == 0x82
+        c.sendall(bytes([0x90, 3, b[0], b[1], 0]))
+        t, v = b"shack/attic/temp", b"21.5"
+        body = len(t).to_bytes(2, "big") + t + v
+        c.sendall(bytes([0x31, len(body)]) + body)
+        while True:
+            f, _ = pk(c)
+            if f == 0xc0: c.sendall(bytes([0xd0, 0]))
+            if f == 0xe0: break
+    except (EOFError, OSError, AssertionError):
+        pass
+    c.close()
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(4)
+while True:
+    c, _ = s.accept()
+    threading.Thread(target=serve, args=(c,), daemon=True).start()
+PY
+python3 -I "$T/broker.py" "$MQP" > "$T/broker.log" 2>&1 &
+MQPID=$!
 cat > "$T/headless.ini" <<EOF
 [radio]
 type=mock
@@ -69,6 +112,11 @@ candidates=true
 [link]
 origins=https://log.example.org HTTP://192.168.1.20:8080/
 app=http://app.example.net:8073/log/index.html
+[mqtt]
+broker=127.0.0.1:$MQP
+topic=shack/+/temp
+prefix=Shack
+suffix=°C
 EOF
 
 # the pinned DeepCW model, if this machine has one: the mirror for the
@@ -279,6 +327,18 @@ vo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sy
 check "status.json from outside: no memory readings" $?
 [[ $(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | python3 -c "import json,sys; g=json.load(sys.stdin)['global']; print([k for k in g if k.startswith('mem_') and g[k] is not None], g['rp_load'], g['cpu'] is not None)" 2>&1) == "[] None True" ]]
 check "stats.json from outside: the memory's series null (the CPU there)" $?
+# [mqtt]: the stand-in broker's retained value — for everyone, the broker
+# and the topic for the manager only
+mq() { python3 -c "import json,sys; m=json.load(sys.stdin)['mqtt']; print(m['prefix'], m['value'], m['suffix'], m['up'], m.get('broker'), m.get('topic'), m.get('state'), m.get('from'))" 2>&1; }
+for _ in $(seq 50); do
+  mql=$(curl -s "$M/status.json" | mq); [[ $mql == "Shack 21.5 °C True "* ]] && break; sleep 0.2
+done
+mqm=$(curl -s -b "$T/jar" "$M/status.json" | mq)
+mqo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | mq)
+[[ $mql == "Shack 21.5 °C True None None None None" && $mqo == "Shack 21.5 °C True None None None None" &&
+   $mqm == "Shack 21.5 °C True 127.0.0.1:$MQP shack/+/temp subscribed shack/attic/temp" ]]
+check "status.json mqtt: the broker's value with its words for the LAN and from outside, the broker and topic for the manager only ($mql | $mqm)" $?
+
 # spots to the RBN (2026-12-20, Dan): the call an RBN Aggregator logs in with
 # on the [rbn] port is status.json rbn.call — Status links the RBN's page of
 # it — for everyone, null again once the Aggregator has gone

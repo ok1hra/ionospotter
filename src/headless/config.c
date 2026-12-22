@@ -6,6 +6,7 @@
 #include "engine/combiner.h"
 #include "headless/datalog.h"
 #include "headless/dxcc.h"
+#include "headless/mqtt.h"
 #include "../../rp/agent/boards.h"
 
 #include <gio/gio.h>
@@ -266,6 +267,14 @@ static const char DEFAULT_CONFIG[] =
   "# application's address the page's header opens in its own window. Nothing\n"
   "# set: off.\n"
   "#origins=\n#app=\n"
+  "\n[mqtt]\n# a value from an MQTT broker in the web page's top bar, before \"telnet\"\n"
+  "# (a temperature, a voltage …): broker = its address, host or host:port\n"
+  "# (1883 when none); topic = what is subscribed to (+ and # allowed: the\n"
+  "# newest message of any topic it matches); prefix = the words before the\n"
+  "# value, suffix = after it (\"Shack 21.5 °C\"). The payload is shown as text,\n"
+  "# 32 characters at most, to everyone who sees the page. MQTT 3.1.1, plain\n"
+  "# TCP, no user name or password; it only listens, it never publishes\n"
+  "enabled=false\n#broker=192.168.1.10\n#topic=shack/temperature\n#prefix=Shack\n#suffix=°C\n"
   "\n[server]\n# an IonoSpotter Server (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; [feed] call is the\n"
@@ -439,6 +448,10 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->feed_address);
   g_free(cfg->page_banner_text);
   g_free(cfg->page_offline_text);
+  g_free(cfg->mqtt_broker);
+  g_free(cfg->mqtt_topic);
+  g_free(cfg->mqtt_prefix);
+  g_free(cfg->mqtt_suffix);
   g_strfreev(cfg->link_origins);
   g_free(cfg->link_app);
   g_free(cfg->server_url);
@@ -1592,6 +1605,62 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       if (i == 0) { h->page_banner_text = bt; } else { h->page_offline_text = bt; }
     } else {
       g_free(bt);
+    }
+  }
+
+  /* [mqtt] (mqtt.h; Dan, 2026-12-22): a value from an MQTT broker in the
+   * page's top bar — the broker's address, the topic, the words around it.
+   * Without enabled= on while a broker is named (as the tiles of before). */
+  {
+    char *br = g_key_file_get_string(kf, "mqtt", "broker", NULL);
+    if (br && g_strstrip(br)[0]) {
+      if (g_ascii_strncasecmp(br, "mqtt://", 7) == 0) { memmove(br, br + 7, strlen(br + 7) + 1); }
+      gsize n = strlen(br);
+      if (n && br[n - 1] == '/') { br[n - 1] = '\0'; }
+      gboolean ok = br[0] && strlen(br) <= 120;
+      for (const char *x = br; ok && *x; x++) { ok = g_ascii_isgraph(*x) && !strchr("\"'<>\\`/@", *x); }
+      GSocketConnectable *na = ok ? g_network_address_parse(br, 1883, NULL) : NULL;
+      if (!na) {
+        g_free(br);
+        return bad(error, path, "[mqtt] broker: the broker's address — host, host:port or [IPv6]:port "
+                   "(1883 when none), 120 characters at most");
+      }
+      g_object_unref(na);
+      h->mqtt_broker = br;
+    } else {
+      g_free(br);
+    }
+    if (!opt_bool(kf, "mqtt", "enabled", h->mqtt_broker != NULL, &h->mqtt_on, path, error)) { return FALSE; }
+    char *tp = g_key_file_get_string(kf, "mqtt", "topic", NULL);
+    if (tp && g_strstrip(tp)[0]) {
+      const char *why = skim_hd_mqtt_topic_bad(tp);
+      if (why) {
+        gboolean r = bad(error, path, "[mqtt] topic \"%s\": %s", tp, why);
+        g_free(tp);
+        return r;
+      }
+      h->mqtt_topic = tp;
+    } else {
+      g_free(tp);
+    }
+    static const char *const words[] = { "prefix", "suffix" };
+    for (guint i = 0; i < G_N_ELEMENTS(words); i++) {
+      char *w = g_key_file_get_string(kf, "mqtt", words[i], NULL);
+      if (w && g_strstrip(w)[0]) {
+        gboolean ok = g_utf8_validate(w, -1, NULL) && g_utf8_strlen(w, -1) <= 24;
+        for (const char *x = w; ok && *x; x++) { ok = (guchar)*x >= 0x20 && *x != 0x7f; }
+        if (!ok) {
+          g_free(w);
+          return bad(error, path, "[mqtt] %s: text of 24 characters at most, one line", words[i]);
+        }
+        if (i == 0) { h->mqtt_prefix = w; } else { h->mqtt_suffix = w; }
+      } else {
+        g_free(w);
+      }
+    }
+    if (h->mqtt_on && (!h->mqtt_broker || !h->mqtt_topic)) {
+      return bad(error, path, "[mqtt] enabled needs %s", !h->mqtt_broker && !h->mqtt_topic ? "broker and topic"
+                 : !h->mqtt_broker ? "broker (the broker's address)" : "topic (what is subscribed to)");
     }
   }
 
@@ -2890,6 +2959,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "decode.rtty_engine", "decode.rtty_deep_hop", "decode.rtty_extractor",
   "decode.extractor", "decode.extractor_shadow", "decode.extractor_shadow2", "decode.rtty_extractor_shadow",
   "feed.call", "feed.port", "feed.rtty", "feed.address", "page.banner_text", "page.offline_text", "link.origins", "link.app",
+  "mqtt.enabled", "mqtt.broker", "mqtt.topic", "mqtt.prefix", "mqtt.suffix",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level", "rbn.ft_port", "rbn.ft_host",
@@ -3068,7 +3138,7 @@ char *skim_hd_config_import(const char *cur, gsize cur_len, const char *in_text,
  * page's own settings. */
 const char *const SKIM_HD_CLUSTER_KEEP[] = {
   "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "share", "link",
-  "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", NULL,
+  "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", "mqtt", NULL,
 };
 /* … a shared group's keys each side keeps: the feed's port and address,
  * where its own logs and databases lie, the RBN's raw feed the hub records */

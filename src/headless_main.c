@@ -118,6 +118,7 @@
 #include "headless/rp_boards.h"
 #include "headless/ppm_rbn.h"
 #include "headless/speedtest.h"
+#include "headless/mqtt.h"
 #include "headless/visitors.h"
 #include "headless/manager.h"
 #include "headless/web.h"
@@ -475,6 +476,7 @@ typedef struct {
                                 * (rp_boards.h key; NULL = not known)        */
   SkimPpmRbn   *ppm;           /* the clock's ppm against the RBN (ppm_rbn.h) */
   SkimHdSpeedtest *speedtest;  /* this PC's connection, M-Lab ndt7 (speedtest.h) */
+  SkimHdMqtt   *mqtt;          /* [mqtt]: a value for the top bar (mqtt.h); NULL = off */
   guint         rp_tick;       /* seconds since its last status read          */
   gboolean      rp_probed;
   /* the station's PTT (S53ZO's PR #1, 2026-12-15): POST /api/ptt, or on a
@@ -4035,6 +4037,16 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     char *ja = skim_json_str(h->cfg.feed_address);
     char *with = g_strdup_printf("{\"feed_address\":\"%s\",%s", ja, body + 1);
     g_free(ja);
+    g_free(body);
+    body = with;
+  }
+  /* [mqtt]: the value for the top bar, for everyone (the manager chose to
+   * show it); its broker, topic and errors for the manager only — after the
+   * address rule, as the value is published on purpose */
+  if (h->mqtt && body[0] == '{') {
+    char *mj = skim_hd_mqtt_json(h->mqtt, who == SKIM_HD_WEB_MANAGER);
+    char *with = g_strdup_printf("{\"mqtt\":%s%s%s", mj, body[1] == '}' ? "" : ",", body + 1);
+    g_free(mj);
     g_free(body);
     body = with;
   }
@@ -8700,6 +8712,13 @@ int main(int argc, char **argv) {
     h->voacap = skim_hd_voacap_new(&vc);
     g_free(sdir);
   }
+  if (c->mqtt_on) {                            /* the top bar's value: its own thread */
+    const SkimHdMqttConfig mc = {
+      .broker = c->mqtt_broker, .topic = c->mqtt_topic, .prefix = c->mqtt_prefix, .suffix = c->mqtt_suffix,
+    };
+    h->mqtt = skim_hd_mqtt_new(&mc);
+    g_message("mqtt: %s at %s → the page's top bar", c->mqtt_topic, c->mqtt_broker);
+  }
 
   if (c->source != SKIM_HD_SOURCE_HUB && c->source != SKIM_HD_SOURCE_MOCK) {
     char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
@@ -8986,6 +9005,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->jtty, skim_hd_jtty_free);
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
+  g_clear_pointer(&h->mqtt, skim_hd_mqtt_free);
   g_clear_pointer(&h->uplink, skim_uplink_free);       /* what waits stays unsent: the server never had it */
   g_clear_pointer(&h->relay_key, g_free);
   g_clear_pointer(&h->pskr, skim_pskr_free);         /* … and what waits, sent once */

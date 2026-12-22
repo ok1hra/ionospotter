@@ -382,6 +382,23 @@ const tempClass = (c) => (c >= 85 ? 'hot' : c >= 70 ? 'warm' : 'cool');
 
 // [feed] address in the header: host:port → a telnet:// link; a URL as it is
 // (the server lets telnet://, http:// and https:// through only)
+// [mqtt] (Settings → Station → MQTT value): a value from the station's MQTT
+// broker in the header, before telnet — its words around it as the manager
+// wrote them ("Shack 21.5 °C"); dimmed while the broker is not reachable
+// (the last value, with its age in the tip). Hidden while there is none.
+const mqttAgo = (s) => (s == null ? '' : s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago`
+  : s < 172800 ? `${fmt(s / 3600, 1)} h ago` : `${Math.round(s / 86400)} days ago`);
+function mqttHeader(mq) {
+  if (!mq || mq.value == null || mq.value === '') return '';
+  // the unit after a space ("21.5 °C", "45 %"), an angle's ° beside the number
+  const unit = mq.suffix ? `${mq.suffix === '°' ? '' : ' '}${mq.suffix}` : '';
+  const at = mq.topic ? ` — ${mq.from || mq.topic} at ${mq.broker}` : '';
+  const tip = mq.up ? `from the station's MQTT broker, received ${mqttAgo(mq.age_s)}${at}`
+    : `the station's MQTT broker is not reachable now — the last value, received ${mqttAgo(mq.age_s)}${at}`;
+  return `<span class="hdr-mqtt${mq.up ? '' : ' stale'}" title="${esc(tip)}">${mq.prefix ? `${esc(mq.prefix)} ` : ''}` +
+    `<b>${esc(mq.value)}${esc(unit)}</b></span> `;
+}
+
 function renderFeedAddress(a) {
   const el = $('#feed-address');
   el.hidden = !a;
@@ -547,6 +564,7 @@ function renderStatus(d) {
     // Statistics, Details and About have them); OPs = the people on this page
     // now (its windows open, web.c online_note); the version after OPs (Dan,
     // 2026-12-11 — the server's header the same, server-app.js drawHead)
+    mqttHeader(d.mqtt) +
     `<span title="${d.feed_port ? `${fmt(nTel)} client${nTel === 1 ? '' : 's'} on the telnet feed` : 'the telnet feed is off'}">telnet <b>${d.feed_port ? fmt(nTel) : 'off'}</b></span> ` +
     (d.ops != null ? `<span title="OPs: ${fmt(d.ops)} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${fmt(d.ops)}</b></span>` : '') +
     (d.version ? ` <span class="hdr-ver" title="${esc(`IonoSpotter ${d.build || d.version}`)}">v${esc(d.version)}</span>` : '');
@@ -988,6 +1006,7 @@ function renderStatus(d) {
   renderUplink(d.uplink);
   renderDb(d.db);
   renderDatalog(d.datalog);
+  renderMqtt(d.mqtt);
   if (tab === 'stats') renderStatsSummary();
   window.dispatchEvent(new CustomEvent('sk-status'));   // dbsearch.js: the counts beside the search
 }
@@ -1034,6 +1053,22 @@ function renderUplink(u) {
     `${u.queued ? `, ${fmt(u.queued)} waiting` : ''}${u.dropped ? `, <span class="warn">${fmt(u.dropped)} too old to send</span>` : ''}` +
     `${u.relay ? ` · waterfall through the server: ${fmt(u.relay.viewers)} watching${u.relay.dropped ? `, <span class="warn">${fmt(u.relay.dropped)} packets over the cap</span>` : ''}` : ''}` +
     `${u.fingerprint ? ` · this installation's key <code>${esc(u.fingerprint)}</code>` : ''}`;
+}
+
+// The MQTT value (Settings → Station): the link to the broker, the last value.
+function renderMqtt(mq) {
+  const box = $('#mqtt-state');
+  if (!box) return;
+  if (!mq) { box.innerHTML = '<span class="mut">off</span>'; return; }
+  const since = mq.since ? new Date(mq.since * 1000).toISOString().slice(11, 16) + ' UTC' : '';
+  const st = mq.up ? `<span class="ok">subscribed</span> to <b>${esc(mq.topic || '')}</b> at ${esc(mq.broker || '')}`
+    : mq.state === 'connecting' ? `<span class="warn">connecting</span> to ${esc(mq.broker || '')}`
+    : `<span class="bad">not connected</span> to ${esc(mq.broker || '')}`;
+  box.innerHTML = `${st}${since ? ` <small class="mut">since ${since}</small>` : ''}` +
+    (mq.value != null ? `<br>The last value: <b>${esc(mq.value)}</b>${mq.from && mq.from !== mq.topic ? ` from ${esc(mq.from)}` : ''}` +
+      ` <small class="mut">· ${mqttAgo(mq.age_s)} · ${fmt(mq.msgs || 0)} message${mq.msgs === 1 ? '' : 's'} since the start</small>`
+      : mq.up ? '<br><span class="mut">no message on the topic yet</span>' : '') +
+    (mq.error ? `<div class="bad">${esc(mq.error)}</div>` : '');
 }
 
 // The spot archive (Settings): where today's spots go, what was written.
@@ -5262,6 +5297,7 @@ function fillSettings(d) {
   const has = (k) => !!String(d.values[k] || '').trim();
   const DERIVED = {
     'archive.enabled': () => has('archive.dir'),
+    'mqtt.enabled': () => has('mqtt.broker'),
     'db.enabled': () => true,                        // on unless the file says off
     'db.analysis': () => true,
     'filter.call_enabled': () => has('filter.call') || ['true', '1'].includes(d.values['filter.mycall']),

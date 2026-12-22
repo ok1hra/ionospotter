@@ -1227,6 +1227,28 @@ here; what was done and why is in git.
   without the key each reads as before (on while its value says so —
   config.c and the page's `DERIVED` in fillSettings, as `[record] enabled`);
   a tile off is dimmed (`data-tile`, `tileSwitches`). Gate `config`.
+- **The MQTT value** (2026-12-22, Dan: "přidej do ionospoteru MQTT klienta
+  - v settings se nastaví IP brokeru, topic a hodnota před (název) a za
+  proměnnou, typicky °C - hodnota se zobrazí v horní liště před telnet";
+  `[mqtt]` enabled (without it: on while a broker is named), broker
+  (host[:port], 1883; mqtt:// dropped), topic (+/# checked by
+  `skim_hd_mqtt_topic_bad`, inline in mqtt.h: config.c is in many gates),
+  prefix, suffix (≤ 24 characters); Settings → Station → MQTT value;
+  `src/headless/mqtt.c`): our own MQTT 3.1.1 subscriber over GIO, no
+  library — its thread `skim-mqtt`, CONNECT clean session, SUBSCRIBE QoS 0
+  (a broker's QoS 1/2 still acknowledged), PINGREQ after 30 s quiet
+  (keep-alive 60), a broker silent 90 s, refused or gone tried again after
+  2 … 60 s, a packet over 64 KiB skipped; the payload as text, ≤ 32
+  characters (`skim_hd_mqtt_value_text`). No user name or password on
+  purpose: the config text goes into analysis.db and the datalog. status.json
+  `mqtt` {prefix, suffix, value, age_s, up} for everyone (after the address
+  rule, as `feed_address`), + broker, topic, state, error, from, since, msgs
+  for the manager; the header's `.hdr-mqtt` before telnet (label in the
+  strip's capitals, value and unit as written, dimmed while not `up`),
+  `renderMqtt` the tile's state. In `SKIM_HD_CLUSTER_KEEP` (a worker keeps
+  its own). Gates `mqtt` (packets, filters, payloads; a stand-in broker:
+  refusals, QoS 1, a too-big packet, keep-alive, silence, DISCONNECT),
+  `config`, `headless-mock` (a Python stand-in broker).
 - **The connection's speed** (2026-12-04, Dan; Settings → Visitors → Access
   → Measure the connection; `src/headless/speedtest.c`): M-Lab's ndt7 —
   locate API, a WebSocket download and upload (~10 s each, libsoup, its own
@@ -1330,7 +1352,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 113 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 114 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).

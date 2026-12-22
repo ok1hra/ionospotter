@@ -154,7 +154,15 @@ table showed "–" from outside) the status' CPU load (`cpu_pct`,
 and the Workers table show them. The CPU temperature and the thermal guard's temperatures go to
 everyone (Dan, 2026-11-21): the visitor sees why the guard took bands OFF. `[feed] address` — the telnet address the
 header shows — goes to everyone on purpose, added after the address
-rule, so an IP:port written there reaches the visitor as written. `rtty_palette` — the
+rule, so an IP:port written there reaches the visitor as written. `mqtt` — the
+value of `[mqtt]` topic with its words (Settings → Station → MQTT value, the
+header shows it) — goes to everyone the same way, after the address rule: the
+manager chose to publish that topic; its `broker`, `topic`, `from`, `state`
+and `error` only to the manager (the broker is an address of the LAN). The
+client only subscribes (MQTT 3.1.1, QoS 0, no credentials — so no password
+in the config, which goes into analysis.db and the datalog), never publishes;
+a payload is cut to 32 characters, control, bidi and zero-width characters
+out. `rtty_palette` — the
 RTTY palette's settings (`[rtty_palette]`: numbers and switches, nothing
 about the machine) — goes to everyone the same way.
 
