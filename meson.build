@@ -942,6 +942,18 @@ ionospotter_gio_types_test = executable('ionospotter-gio-types-test',
 )
 test('gio-types', ionospotter_gio_types_test, timeout : 120)
 
+# A gate's ports (tests/ports.sh's gate_ports, src/test_ports.h): below the
+# ephemeral range, held, never the same for two gates at once, a busy port
+# never handed out, given back when the gate ends, a C gate's and a shell
+# gate's apart (2026-12-23: gates took RANDOM bases that clashed on CI)
+ionospotter_test_ports_test = executable('ionospotter-test-ports-test',
+  ['src/test_ports_test.c'],
+  include_directories : include_directories('src'),
+  dependencies : [glib_dep],
+)
+test('gate-ports', find_program('tests/gate-ports.sh'),
+  args : [ionospotter_test_ports_test], timeout : 60)
+
 # The igate ([aprsis], [sondehub]; igate.h): open-hf-2800 v0.6.1-beta.3's
 # ohf-igate unit tests (every OHFD schema to APRS-IS, the TNC2 relay's
 # refusals, Mic-E, calls APRS-IS drops, the SondeHub item), WIFILT's JS8

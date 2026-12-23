@@ -19,6 +19,7 @@
 #
 #   p1-share.sh <ionospotter> <ionospotter-rp-host> <ionospotter-hpsdr-probe> <ionospotter-p1share-test>
 set -uo pipefail
+. "$(dirname "$0")/ports.sh"   # gate_ports: this gate's free ports
 
 HL=$1 AG=$2 PR=$3 PT=$4
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-p1share.XXXXXX")
@@ -34,8 +35,8 @@ fails=0
 check() {  # what, condition-exit-code
   if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi
 }
-freeport() {  # tcp|udp
-  python3 -c 'import socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM if sys.argv[1]=="udp" else socket.SOCK_STREAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' "$1"
+freeport() {  # tcp|udp — free for both, this gate's
+  gate_ports 1
 }
 waitlog() {  # file pattern tenths
   for _ in $(seq "${3:-100}"); do grep -Eq "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done

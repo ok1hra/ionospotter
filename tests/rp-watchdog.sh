@@ -11,6 +11,7 @@
 #
 #   rp-watchdog.sh <ionospotter-rp-host>
 set -uo pipefail
+. "$(dirname "$0")/ports.sh"   # gate_ports: this gate's free ports
 
 AG=$1
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-rp-wd.XXXXXX")
@@ -22,7 +23,7 @@ fails=0
 check() {  # what, condition-exit-code
   if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi
 }
-P=$((40000 + RANDOM % 5000))
+P=$(gate_ports 1) || exit 1
 start() {  # name, extra args…
   local n=$1; shift
   rm -f "$T/ctl.sock"

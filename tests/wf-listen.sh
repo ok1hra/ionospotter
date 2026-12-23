@@ -7,6 +7,7 @@
 #
 #   wf-listen.sh <ionospotter> <node>
 set -uo pipefail
+. "$(dirname "$0")/ports.sh"   # gate_ports: this gate's free ports
 
 HL=$1 NODE=$2
 NF=()
@@ -30,11 +31,12 @@ check() {
 py() { python3 -c "import json,sys; d=json.loads(sys.argv[1]); print($1)" "$2"; }
 
 start() {   # extra env…
-  HTTP=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  GP=$(gate_ports 2) || exit 1            # the page, discovery
+  HTTP=$GP
   printf '[radio]\ntype=mock\nrate=96000\n[bands]\n40m=7045500 none\n[feed]\nport=0\n[status]\nconsole_s=0\nhttp_port=%s\nhttps_port=0\n[hub]\nenabled=false\n[db]\nenabled=false\n' \
     "$HTTP" > "$T/h.ini"
   env XDG_CONFIG_HOME="$T/cfg" XDG_STATE_HOME="$T/state" XDG_DATA_HOME="$T/data" SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/ \
-    SKIM_DISCOVERY_PORT=$((35000 + RANDOM % 5000)) "$@" "$HL" --config "$T/h.ini" > "$T/hl.log" 2>&1 &
+    SKIM_DISCOVERY_PORT=$((GP + 1)) "$@" "$HL" --config "$T/h.ini" > "$T/hl.log" 2>&1 &
   PID=$!
   for _ in $(seq 100); do curl -s "http://127.0.0.1:$HTTP/status.json" | grep -q '"bands"' && return 0; sleep 0.2; done
   echo "  FAIL ionospotter did not come up"; tail -5 "$T/hl.log"; exit 1

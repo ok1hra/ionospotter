@@ -11,6 +11,7 @@
 #
 #   rp-two-ip.sh <ionospotter> <ionospotter-rp-host> [ionospotter-phase-bench]
 set -uo pipefail
+. "$(dirname "$0")/ports.sh"   # gate_ports: this gate's free ports
 
 HL=$1 AG=$2 PB=${3:-}
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-rp-two-ip.XXXXXX")
@@ -23,8 +24,9 @@ check() {  # what, condition-exit-code
   if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi
 }
 
-P=$((30000 + RANDOM % 5000))
-HTTP=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+GP=$(gate_ports 3) || exit 1              # the agent, the page, discovery
+P=$GP
+HTTP=$((GP + 1))
 "$AG" serve ${RP_SIM:---sim} --bind 127.0.0.6:$P,127.0.0.7:$P --ctl "$T/ctl.sock" --orphan-s 2 > "$T/agent.log" 2>&1 &
 APID=$!
 for _ in $(seq 50); do [[ -S $T/ctl.sock ]] && break; sleep 0.1; done
@@ -52,7 +54,7 @@ INI
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_HPSDR_DISCOVER=127.0.0.6:$P
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
-export SKIM_DISCOVERY_PORT=$((40000 + RANDOM % 5000))
+export SKIM_DISCOVERY_PORT=$((GP + 2))
 # the manager's password, set before the start; its session for every call
 # below (they read the manager's status.json and post as the manager)
 mlogin() {  # port jar

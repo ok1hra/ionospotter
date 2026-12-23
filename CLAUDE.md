@@ -1390,9 +1390,9 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 118 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 119 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
-  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
+  only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers, `fpga-chain125` only with numpy). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
   **A gate leaves nothing in /tmp** (2026-12-16, Dan: "oprav úklid
   dočasných adresářů v gatech" — hra3's /tmp is a 15-GB tmpfs, the gates
@@ -1402,6 +1402,17 @@ here; what was done and why is in git.
   `finally` around `process.exit()`), a shell gate's has `trap … EXIT`;
   `SKIM_TEST_KEEP=1` keeps them to look at a failure. A full run with its
   own `TMPDIR` must leave it empty.
+  **A gate's ports come from `gate_ports`** (2026-12-23, Dan: "napiš funkci
+  pro volné porty a převeď gaty"; `tests/ports.sh` + `tests/gate_ports.py`,
+  a C gate `src/test_ports.h` `skim_test_ports`; gate `gate-ports`): N
+  consecutive ports nothing has bound (TCP/UDP, v4/v6), from 20000 below the
+  kernel's ephemeral range, each held by an abstract unix socket
+  `\0ionospotter-gate-port-P` until the gate's shell (its holder watches the
+  PID) or the C process ends — so two gates in parallel never get the same
+  port, nothing on the disk. One call a gate, the rest offsets; never a
+  RANDOM base nor a port bound to 0 and let go (v0.18.4's CI lost hub-join to
+  a web port another gate held; 11 gates had RANDOM bases in overlapping
+  ranges up to 50000, half in the ephemeral range).
 - **Helpers join by themselves** (2026-12-07, Dan: "druhý ionospotter
   bral tento zdroj jako primární … jedna vrstva pod řídicím, ne další
   sériové řazení"; docs/HUB.md "Helpers that join by themselves", the

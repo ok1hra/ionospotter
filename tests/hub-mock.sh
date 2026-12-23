@@ -17,6 +17,7 @@
 #
 #   hub-mock.sh <ionospotter>
 set -uo pipefail
+. "$(dirname "$0")/ports.sh"   # gate_ports: this gate's free ports
 
 HL=$1
 T=$(mktemp -d "${TMPDIR:-/tmp}/skimmer-hub-mock.XXXXXX")
@@ -29,7 +30,7 @@ check() {
   if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1${3:+ (got: $3)}"; fails=$((fails + 1)); fi
 }
 
-R=$((20000 + RANDOM % 9000))
+R=$(gate_ports 8) || exit 1               # R … R+7, offsets below
 HFEED=$R HHTTP=$((R + 1)) HUB=$((R + 2)) WFEED=$((R + 3)) WHTTP=$((R + 4))
 export SKIM_DISCOVERY_PORT=$((R + 5)) SKIM_SCP_URL=http://127.0.0.1:9/
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN

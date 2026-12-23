@@ -26,6 +26,7 @@
 #include "headless/visitors.h"
 #include "headless/web.h"
 #include "test_tmp.h"
+#include "test_ports.h"
 
 static int fails, checks;
 static void check(const char *what, int ok) {
@@ -431,7 +432,7 @@ static void seats(void) {
   static const char *const MGR[] = { "10.98.0.1", NULL };
   web = NULL;
   for (int tries = 0; tries < 20 && !web; tries++) {
-    srv.port = (guint16)(30000 + g_random_int_range(0, 20000));
+    srv.port = skim_test_ports(1);                /* free and this gate's (test_ports.h) */
     web = skim_hd_web_new(srv.port, MGR, &hooks, NULL);
   }
   if (!web) {
@@ -457,7 +458,7 @@ static void gate(const char *dir) {
   const SkimHdWebHooks hooks = { .status = hook_status, .stats = hook_status, .spots = hook_status };
   static const char *const MGR[] = { "10.98.0.1", NULL };          /* nobody here manages */
   for (int tries = 0; tries < 20 && !web; tries++) {
-    srv.port = (guint16)(30000 + g_random_int_range(0, 20000));
+    srv.port = skim_test_ports(1);                /* free and this gate's (test_ports.h) */
     web = skim_hd_web_new(srv.port, MGR, &hooks, NULL);
   }
   if (!web) {

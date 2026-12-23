@@ -22,6 +22,7 @@
 #include <sys/socket.h>
 
 #include "headless/wsjtx_udp.h"
+#include "test_ports.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -136,7 +137,8 @@ static gboolean listeners(guint n, GSocket **s, guint16 *base) {
   GInetAddress *lo = g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
   gboolean ok = FALSE;
   for (int tries = 0; tries < 100 && !ok; tries++) {
-    const guint16 p0 = (guint16)g_random_int_range(20000, 60000);
+    const guint16 p0 = skim_test_ports(n);        /* free and this gate's (test_ports.h) */
+    if (!p0) { break; }
     ok = TRUE;
     for (guint i = 0; i < n; i++) {
       s[i] = g_socket_new(G_SOCKET_FAMILY_IPV4, G_SOCKET_TYPE_DATAGRAM, G_SOCKET_PROTOCOL_UDP, NULL);

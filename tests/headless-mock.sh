@@ -18,6 +18,7 @@
 #
 #   headless-mock.sh <ionospotter>
 set -uo pipefail
+. "$(dirname "$0")/ports.sh"   # gate_ports: this gate's free ports
 
 HL=$1
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-mock.XXXXXX")
@@ -38,11 +39,15 @@ check() {  # what, condition-exit-code
 # take itself for a systemd service ("supervisor": "systemd", no exec restart)
 unset INVOCATION_ID JOURNAL_STREAM SKIM_SUPERVISED
 
-FEED=$((20000 + RANDOM % 5000))
-HTTP=$((25000 + RANDOM % 5000))
-RBNP=$((35000 + RANDOM % 5000))
-FTP=$((40000 + RANDOM % 5000))
-MQP=$((45000 + RANDOM % 5000))
+# its ports: GP … GP+39 — the feed, the page (and +1 for a second run), the
+# RBN port, the MQTT stand-in, discovery, the fresh starts', the 4th run's,
+# the orphan's; the FT# sources from GP+16 a dial up
+GP=$(gate_ports 40) || exit 1
+FEED=$GP
+HTTP=$((GP + 1))
+RBNP=$((GP + 3))
+MQP=$((GP + 4))
+FTP=$((GP + 16))
 # a stand-in MQTT broker: CONNACK, SUBACK (a code a filter), a retained
 # message on each of two topics, PINGRESPs
 cat > "$T/broker.py" <<'PY'
@@ -148,7 +153,7 @@ head -c 15139839 /dev/zero > "$T/bad/$C/model.onnx"
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
-export SKIM_DISCOVERY_PORT=$((30000 + RANDOM % 5000))   # never the LAN's instances
+export SKIM_DISCOVERY_PORT=$((GP + 5))   # never the LAN's instances
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
 "$HL" --config "$T/headless.ini" > "$T/log" 2>&1 &
@@ -686,7 +691,7 @@ out=$("$HL" --find-radios 2>&1)
 # finds the radio busy → it keeps running, tries again every minute, and its
 # page says the receiver is offline because the radio is busy (no exit 3)
 mkdir -p "$T/fresh"
-HF=$((25000 + RANDOM % 5000))
+HF=$((GP + 6))
 XDG_CONFIG_HOME=$T/fresh timeout -s TERM 25 "$HL" --http-port $HF --status-every 0 > "$T/fresh.log" 2>&1 &
 FPID=$!
 for _ in $(seq 150); do grep -q "no free radio" "$T/fresh.log" && break; kill -0 $FPID 2>/dev/null || break; sleep 0.1; done
@@ -734,7 +739,7 @@ out=$("$HL" --find-radios 2>&1)
 [[ $out == *"127.0.0.1"*"IonoSpotter 0.18.0 sharing its IQ"*"3 bands, 0 of 4 clients"* ]]
 check "--find-radios: an IonoSpotter sharing its IQ, as such" $?
 mkdir -p "$T/fresh-sh"
-HF=$((25000 + RANDOM % 5000))
+HF=$((GP + 7))
 XDG_CONFIG_HOME=$T/fresh-sh timeout -s TERM 25 "$HL" --http-port $HF --status-every 0 > "$T/fresh-sh.log" 2>&1 &
 FPID=$!
 # (a dash of the log's comes out as "?" in the C locale)
@@ -749,7 +754,7 @@ kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
 unset SKIM_HPSDR_DISCOVER
 
 # ---- CW v4 on the mock: both bands, the network built in, the compute check -------
-F4=$((20000 + RANDOM % 5000)) H4=$((25000 + RANDOM % 5000))
+F4=$((GP + 8)) H4=$((GP + 9))
 cat > "$T/v4.ini" <<EOF
 [radio]
 type=mock
@@ -815,11 +820,10 @@ out=$("$HL" --config "$T/v4.ini" --check-config 2>&1)
 # ---- our own orphan: a run that died left the radio streaming to its port -------
 # The fake radio streams to a port nothing listens on (the dead run's, noted in
 # <state>/hpsdr-streams) and answers busy until a stop comes FROM that port.
-python3 - "$T/orphan" <<'PY' &
+python3 - "$T/orphan" "$((GP + 10))" <<'PY' &
 import socket, sys, time, os
 d = sys.argv[1]; os.makedirs(d, exist_ok=True)
-o = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); o.bind(("127.0.0.1", 0))
-orphan = o.getsockname()[1]; o.close()
+orphan = int(sys.argv[2])              # the dead run's port: this gate's, free
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0))
 s.setblocking(False)
 target = ("127.0.0.1", orphan); seq = 0; log = open(d + "/events", "w", buffering=1)
