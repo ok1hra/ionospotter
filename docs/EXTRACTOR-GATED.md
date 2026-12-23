@@ -45,9 +45,9 @@ Notched files, no RBN beacon list, no clip strengths.
 not shipped: where an extractor runs the Gated Rule, IonoSpotter fetches
 `https://data.reversebeacon.net/downloads/patt3ch/patt3ch.lst` into its
 state dir and again when it is a week old (`src/headless/patt3ch.c`; a
-download that does not look like the list leaves the old one). Without it
-the rule takes MASTER.SCP's calls as the "+" shapes and any other as
-unflagged.
+download that does not look like the list leaves the old one; a hub's
+helper also gets the hub's, `SKFL`). Without it the rule takes MASTER.SCP's
+calls as the "+" shapes and any other as unflagged.
 
 ## Checked against the original
 
@@ -68,10 +68,12 @@ RBN's telnet feed, hour by hour (`src/headless/extcmp.c`; the referee of
 extractor with spots under 20 min apart; confirmed = the RBN had the call
 within 1 kHz and 30 min; bust = a call 1–2 edits away within 1 kHz and
 15 min; held = another call within 0.3 kHz and 3 min from 2 skimmers;
-recall = of the stations any extractor confirmed). The page
-`extractors.html` (Statistics → over "Spots per hour, by band") draws recall,
-held and bust in time, totals and bands; CW / RTTY while the RTTY shadow
-runs too. The rows are kept 90 days in `<state>/extcmp.tsv`.
+recall = of the stations any extractor confirmed). A hub's helper runs no
+comparison: its extractors' spots and roles go up to the hub's (`XSPOT`,
+`XROLES`). The page `extractors.html` (Statistics → over "Spots per hour, by
+band") draws recall, held and bust in time, totals and bands; CW / RTTY
+while the RTTY shadow runs too. The rows are kept 90 days in
+`<state>/ionospotter/extcmp.tsv`.
 
 **An extractor across its versions** (2026-12-15, Dan: the extractor in use
 switched to v2 with strict and gated as shadows "is still the same
@@ -79,14 +81,15 @@ extractors compared, only in another order"): the rows carry the preset's
 tag (`skim_callev_preset_tag`: strict → strict-0.1, v2 → v2.1 since
 2026-12-14) and the server keeps the tags apart; the page draws one line an
 extractor across its versions (`byFamily` in `web/extractors.js`, the name
-without `-0.1` / `.1`), its colour its own whatever its role (a role swapped
-keeps it), a dashed mark at the hour its version changed, the versions in
-Who is who, the totals and the hour's tip. The upgrade's hour holds both
-versions: their episodes add, the stations confirmed are the band-hour's
-(the same for both) — counted once in the charts and totals, twice in the
-table by band (one hour of the range). The role never mattered: the rows
-are by name, and every extractor is judged alike (the station's own RBN
-spots are left out, a shadow sends none).
+without its version: `-0.1`, `.1`, learned's `-0.2o`), its colour its own
+whatever its role (a role swapped keeps it), a dashed mark at the hour its
+version changed, the versions in Who is who, the totals and the hour's tip.
+The upgrade's hour holds both versions: their episodes add, the stations
+confirmed are the band-hour's (the same for both) — counted once in the
+charts and totals, twice in the table by band (one hour of the range; since
+2026-12-17 once there too: the table reads `same`, below). The role never
+mattered: the rows are by name, and every extractor is judged alike (the
+station's own RBN spots are left out, a shadow sends none).
 
 **Equal conditions** (2026-12-17, Dan: "statistika má počítat jen
 rovnocenné podmínky, tedy od poslední změny nastavení extraktorů a jejich
@@ -96,13 +99,13 @@ settings (strict before v2 took over, its few last hours) stood beside the
 ones of now with numbers from other air — 0 % on a band where it had five
 hours. Now `/api/extcmp` gives `same`: the extractors that ran together at
 the range's end and the hour from which they did (`same_since` in
-extcmp.c). The settings are logged — `<state>/extcmp-roles.tsv`, a line
-where a mode's set of extractors changed (by family: a new version of one is
-the same extractor, a role swapped the same set), written at the minute's
-tick so the bands' pipelines starting one by one give one line; a change
-counts from the next whole hour (the hour it fell in ran both sets). Before
-the log's first line (or with that line only, which says "since then at
-least") the hourly rows tell it: back from the range's end while each
+extcmp.c). The settings are logged — `<state>/ionospotter/extcmp-roles.tsv`,
+a line where a mode's set of extractors changed (by family: a new version of
+one is the same extractor, a role swapped the same set), written at the
+minute's tick so the bands' pipelines starting one by one give one line; a
+change counts from the next whole hour (the hour it fell in ran both sets).
+Before the log's first line (or with that line only, which says "since then
+at least") the hourly rows tell it: back from the range's end while each
 role's rows are of the same extractor; one of another ends it, so does a
 role first seen after 3 hours with rows but none of it (a shadow added, its
 first hour not whole). `same` sums each band-hour once: every extractor of
@@ -122,8 +125,9 @@ until then everything is in memory — before this, every restart in that
 window (an update, a save of the settings) lost the hour for good: five of
 hra3's 143 hours from 12-08 to 12-14. Now the comparison writes what it holds
 — the spots waiting, the episodes not done with, the RBN's last hour, the
-hour to close next, the link's start — to `<state>/extcmp-state.tsv` at
-every end and every 5 min (a crash), and a start within 10 min takes it back;
+hour to close next, the link's start — to
+`<state>/ionospotter/extcmp-state.tsv` at every end and every 5 min (a
+crash), and a start within 10 min takes it back;
 the RBN link counts as unbroken when it is back within 2 min of the save (the
 seconds between have no RBN lines — a spot only they would have confirmed is
 unconfirmed). Older than 10 min = a first start (the hours between were not
@@ -153,5 +157,6 @@ event, the link up from the first spot line after a connect, down after
 `<state>/ionospotter/` only while no IonoSpotter with a shadow runs: a
 running one rewrites the file from what it holds.
 
-Not done: RTTY (the rule refuses nothing, but it was written for CW; the
-RTTY extractors stay fast/balanced/strict), SparkGap's other node options.
+Not done: RTTY (nothing in the rule refuses RTTY's words, but it was written
+for CW: `rtty_extractor` and `rtty_extractor_shadow` refuse gated, the RTTY
+extractors stay fast/balanced/strict), SparkGap's other node options.

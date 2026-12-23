@@ -59,7 +59,7 @@ call and a bare exchange, never a CQ.
 
 ## The referee for disputed spots
 
-`tools/pileup-sim/nn/listen.py IQ --hz F --utc T --call X --words DIR [--brief 60] [--out P]` takes a spot apart
-from the air: the carriers on the frequency, an independent classical decode per carrier (marks against a
+`tools/pileup-sim/nn/listen.py IQ --hz F --utc T [--call X] [--words DIR] [--brief 60] [--out P]` takes a spot
+apart from the air: the carriers on the frequency, an independent classical decode per carrier (marks against a
 running floor, dit fitted per transmission), v4's words as turns, every reading within 2 edits of the call from
 both decoders, and a spectrogram (P.png). With the day's RBN file it settled all 80 items of audit 1.

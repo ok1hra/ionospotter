@@ -4,11 +4,13 @@
 every number and every rejected try is in [EXTRACTOR.md](EXTRACTOR.md).*
 
 CW v4 decodes the words. The **extractor** decides which call in those words is a station worth
-spotting: the one that owns its frequency (it calls CQ, TEST, sends TU), read well enough to be sure of
-it. **Extractor v2** is a new preset of IonoSpotter's evidence extractor (`[decode] extractor = v2`,
-Settings → Decoders → *CW v4 extractor*). Compared with *balanced*, the default, it spots fewer
-callers of a pileup as if they were the runner and fewer wrong calls, on contest air and off a contest
-alike, and it finds as many stations. It waits longer for its proof, so its spots come later.
+spotting: the one that owns its frequency (it calls CQ, TEST, sends TU), read well enough to be sure
+of it. **Extractor v2** is a new preset of IonoSpotter's evidence extractor (`[decode] extractor =
+v2`, Settings → Decoders → *CW v4 extractor*). Compared with *balanced* (the default when v2 came;
+strict since 2026-12-13), it spots fewer callers of a pileup as if they were the runner and fewer
+wrong calls, on contest air and off a contest alike, and it finds as many stations. It waits longer
+for its proof, so its spots come later. Since 2026-12-14 its spots carry the tag `v2.1` (a call cut in
+two joined, a portable call's piece held: [EXTRACTOR.md](EXTRACTOR.md), "A call cut in two").
 
 ## Credits
 
@@ -98,21 +100,26 @@ not been measured yet. Dan's word: the latency is not critical.
 
 ## Trying it beside the one you use
 
-Settings → Decoders → **Shadow extractor**: a second extractor on the same CW v4 words. It sends
-nothing; what it would have spotted is kept for comparison:
+Settings → Decoders → **Shadow extractor 1** (and **2** beside it since 2026-12-13; by default v2 and
+the Gated rule): a second extractor on the same CW v4 words. It sends nothing; what it would have
+spotted is kept for comparison:
 
 - the analysis database (`analysis.db`, `[db] analysis`): every spot of the extractor in use carries
   `shadow` = 1 if the shadow had already spotted the same call on that band in the 15 minutes before,
-  0 if not; every spot of the shadow is an event of kind `shadow` (call, frequency, SNR, `seen` =
-  whether the extractor in use had spotted it in the 15 minutes before). v2 waits longer than balanced,
-  so with balanced in use most shared calls are a 0 on the balanced spot and a `seen` on the shadow's;
+  0 if not (shadow 2's in `shadow2`; NULL = none ran); every spot of a shadow is an event of kind
+  `shadow` (call, frequency, SNR, `slot` 1 or 2, `seen` = whether the extractor in use had spotted it
+  in the 15 minutes before). v2 waits longer than balanced, so with balanced in use most shared calls
+  are a 0 on the balanced spot and a `seen` on the shadow's;
 - the datalog's extractor trace (`[datalog]`): the shadow's lines beside the extractor's,
   `"ev":"shadow"`;
 - the status (`status.json`, each CW band): both extractors' spots and how many of each the other had
-  within 15 minutes, before or after.
+  within 15 minutes, before or after (`shadow`, `shadow2`);
+- the comparison page (`extractors.html`, linked from Statistics over "Spots per hour, by band"):
+  every extractor's spots judged against the RBN hour by hour —
+  [EXTRACTOR-GATED.md](EXTRACTOR-GATED.md), "Comparing it live".
 
-With balanced in use and v2 as the shadow, after a few days (`sqlite3 spots.db`, then
-`ATTACH 'analysis.db' AS a;` — both in the state dir's `ionospotter/db/`):
+With v2 as shadow 1 (the default), after a few days (`sqlite3 spots.db`, then `ATTACH 'analysis.db' AS
+a;` — both in the state dir's `ionospotter/db/`):
 
 ```sql
 -- the extractor in use: calls the shadow did not spot within 15 min, before or after

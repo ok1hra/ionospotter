@@ -1,11 +1,12 @@
 # The evidence extractor (CW v4, DeepRTTY)
 
 `src/engine/callev.c` decides a CW v4 band's spots from v4's words — each with when it was keyed, its own
-frequency and level and the network's log-posterior rows under it — instead of from the text the decoder
-prints. `[decode] extractor = fast | balanced | strict` (default `balanced`). `current`, the text extractor
-(`callsign.c`) of before, left the choices on 2026-12-04 (Dan; "Off a contest" below: it spots callers and busts):
-a config that still names it gets `balanced`, `SKIM_EXTRACT=current` keeps it for the benches. v2, v3 and DeepCW
-v1 always use the text extractor.
+frequency and level and the network's log-posterior rows under it — instead of from the text the decoder prints.
+`[decode] extractor = fast | balanced | strict | v2 | gated | learned` (default `strict` since 2026-12-13,
+`balanced` before; v2 below and EXTRACTOR-V2.md, gated EXTRACTOR-GATED.md, learned "The learned decision layer").
+`current`, the text extractor (`callsign.c`) of before, left the choices on 2026-12-04 (Dan; "Off a contest"
+below: it spots callers and busts): a config that still names it gets the default, `SKIM_EXTRACT=current` keeps it
+for the benches. The other CW engines (v1, v2, v3, DeepCW v1) always use the text extractor.
 
 ## Why
 
@@ -25,10 +26,11 @@ tells a runner from a caller:
 
 ## How it decides
 
-1. **Tracks and voices.** A band's words gather into tracks (±60 Hz). In a track a word joins the voice nearest
-   in offset (2.5 Hz scale) and level (8 dB scale), or starts one; a word whose characters change voice (8 Hz,
-   or 15 dB over ≥ 3 characters) is cut there. A voice's run of words is a turn; a turn ends on another voice or
-   1.5 s of silence.
+1. **Tracks and voices.** A band's words gather into tracks (±60 Hz). In a track a word joins the voice nearest in
+   offset (2.5 Hz scale) and level (8 dB scale), or starts one; a word whose characters change voice (8 Hz, or 15
+   dB over ≥ 3 characters) is cut there. A voice's run of words is a turn; a turn ends on another voice or 1.5 s
+   of silence. (The CW presets since 2026-12-04: voices 5 Hz / 15 dB, a turn 3 s — "Off a contest"; RTTY's own:
+   "RTTY".)
 2. **The call.** Every call-like token joins its voice's group (a call within two edits, 10 min). Each reading is
    scored by free-ends CTC (`skim_dcw4_kws_score`: the call anywhere in the rows, a filler around it — so K5GN
    scores inside TESTK5GN) against its own reading, the call reader's FIX, MASTER.SCP within two edits and the
@@ -219,11 +221,11 @@ LZ/KY6AA; BV4CT on 17 m (one turn "BV4CT D V4CT": DV4CT took a read) the one rea
 spotted; E6BB still is. The `callev` gate's 40 m fixture was regenerated (UA4ANV 7 min earlier); 20 m
 CQWW and golden byte for byte.
 
-The CW presets' spots are reported since as **fast-0.1, balanced-0.1, strict-0.1, v2.1** (Dan: "otherwise we
-will not know later what we compare with what") — status.json's `extractor` / `shadow`, analysis.db, extcmp.tsv
-and its page, the trace (`skim_callev_preset_tag`); the config keeps the bare names (`extractor=strict`),
-RTTY's presets theirs (unchanged), the Gated rule is `gated`. A next change of what a preset spots takes the
-next number there.
+The CW presets' spots are reported since as **fast-0.1, balanced-0.1, strict-0.1, v2.1** (Dan: "otherwise we will
+not know later what we compare with what") — status.json's `extractor` / `shadow`, analysis.db, extcmp.tsv and its
+page, the trace (`skim_callev_preset_tag`); the config keeps the bare names (`extractor=strict`), RTTY's presets
+theirs (unchanged), the Gated rule is `gated`. A next change of what a preset spots takes the next number there.
+The learned preset's are `learned-0.2` / `learned-0.2o` (since 2026-12-21; "The learned decision layer").
 
 ### The weakest character's cp — rejected (2026-12-15, Fred WF8Z)
 
@@ -264,15 +266,16 @@ held. 335 of the datalog's 49 972 spots had no read found (kept).
 
 ## How sure (p, pcal; 2026-12-09)
 
-Dan asked whether a decoder knows, as a number 0–100 %, how sure it is that a call is right. Here it does,
-twice: **p**, the call's share of its voice group's posterior (the candidates' summed free-ends CTC over every
-reading, against "each read its own string"), and **pcal**, the logistic of "How it decides" step 2 (MASTER.SCP,
-the margin over the runner-up, ln reads) fitted against RBN on the CQWW dev band-hours. Every spot carries both
-since 2026-12-09 (`SkimCallevSpot` p, pcal, reads — of the spotted call itself, with its own margin where it is
-not its group's best; NAN where no group holds it): the pipeline's trace (`SKIM_CALLEV_TRACE`, [datalog]'s
-callev file), analysis.db's `spot_ctx` (`p_call`, `pcal`, `reads`), `ionospotter-callev-replay --p`.
-`SKIM_CALLEV_GROUPS=1` prints every group update (`grp <t1> <Hz> <id> <token> <best> <p> <pcal> <reads>
-<margin> <scp>`) — the bench's input. Nothing it decides changed (gate `callev` and golden byte for byte).
+Dan asked whether a decoder knows, as a number 0–100 %, how sure it is that a call is right. Here it does, twice:
+**p**, the call's share of its voice group's posterior (the candidates' summed free-ends CTC over every reading,
+against "each read its own string"), and **pcal**, the logistic of "How it decides" step 2 (MASTER.SCP, the margin
+over the runner-up, ln reads) fitted against RBN on the CQWW dev band-hours. Every spot carries both since
+2026-12-09 (`SkimCallevSpot` p, pcal, reads — of the spotted call itself, with its own margin where it is not its
+group's best; NAN where no group holds it): the pipeline's trace (`SKIM_CALLEV_TRACE`, [datalog]'s callev file),
+analysis.db's `spot_ctx` (`p_call`, `pcal`, `reads`), `ionospotter-callev-replay --p`. `SKIM_CALLEV_GROUPS=1`
+prints every group update (`grp <t1> <Hz> <id> <token> <best> <p> <pcal> <reads> <margin> <scp>`) — the bench's
+input. Nothing it decides changed (gate `callev` and golden byte for byte). A learned spot's `pcal` is the model's
+P (`nn_decide`), not this logistic.
 
 Checked with `tools/callev-cal.py` against RBN's raw archive of the day, on the gate's two band-hours. The
 truth: **day** = RBN spotted the exact call that UTC day (any band), **bust** = not that, but a call within
@@ -713,13 +716,16 @@ K9JK was not read on the track within 900 s).
 
 ### Accepted as preset v2 (2026-12-11, Dan)
 
-Dan accepted v2k with its missed mark (held 6 of 568, one over the bound) as the preset **v2**
-(`[decode] extractor = v2`; `V2_KNOBS` in callev.c = variants.txt's v2k line; `--preset v2` gave v2k's
-spots on both real fixtures and on test4 scenes). Balanced stays the default, byte for byte. Its story for a
-user, with the credits (Rudy N2WQ's proposals, Vojta OK1IAK's method): [EXTRACTOR-V2.md](EXTRACTOR-V2.md).
-`[decode] extractor_shadow` (`SKIM_EXTRACT_SHADOW`) runs a second preset on the same words, recorded only —
-the callev trace's `"ev":"shadow"` lines, analysis.db `spot_ctx.shadow` and events kind `shadow`, status.json
-bands `shadow` — to refit P(role) on real air and to see v2 live beside balanced before any default changes.
+Dan accepted v2k with its missed mark (held 6 of 568, one over the bound) as the preset **v2** (`[decode]
+extractor = v2`; `V2_KNOBS` in callev.c = variants.txt's v2k line; `--preset v2` gave v2k's spots on both real
+fixtures and on test4 scenes). Balanced stayed the default, byte for byte (the config's is strict since 2026-12-13
+— EXTRACTOR-GATED.md). Its story for a user, with the credits (Rudy N2WQ's proposals, Vojta OK1IAK's method):
+[EXTRACTOR-V2.md](EXTRACTOR-V2.md). `[decode] extractor_shadow` (`SKIM_EXTRACT_SHADOW`) runs a second preset on
+the same words, recorded only — the callev trace's `"ev":"shadow"` lines, analysis.db `spot_ctx.shadow` and events
+kind `shadow`, status.json bands `shadow` — to refit P(role) on real air and to see v2 live beside balanced before
+any default changes. Since 2026-12-13 `extractor_shadow2` (`SKIM_EXTRACT_SHADOW2`) runs a third (`shadow2`,
+`spot_ctx.shadow2`, the events' `slot`); blank = v2 for shadow 1, gated for shadow 2, `none` = none; never the one
+in use nor the same one twice.
 
 ## The learned decision layer (preset `learned`, 2026-12-11, Dan)
 
@@ -731,9 +737,10 @@ decision stays algorithmic (tracks, voices, turns, candidate groups, CTC scores)
   columns are `HYP_COLS`). The spot-state columns (`kspot_age`, `cspot_age`, `ot_spot`, `csuper`) are not
   features: in the product they would be the model's own spots, in training the rules'.
 - **Decision** (`nn_decide`, `g0.py decide`): the better of the two rows (the read call's unless the best's P is
-  strictly higher) is spotted at P ≥ θ (0.97), once a call within 150 Hz and `respot` s. The v2g rules run
-  inside as before — their state is what the model was trained on — but their spots never leave
-  (`spot_out` keeps its bookkeeping, no callback). RTTY takes balanced (a CW model).
+  strictly higher) is spotted at P ≥ θ (0.97), once a call within 150 Hz and `respot` s. The v2g rules run inside
+  as before (v2.1's since 2026-12-15, "On v2.1" below) — their state is what the model was trained on — but their
+  spots never leave (`spot_out` keeps its bookkeeping, no callback). RTTY takes balanced (a CW model; the config
+  refuses `learned` for RTTY).
 - **Labels**: real air judged by RBN (`tools/pileup-sim/nn/real.py`): pos = RBN spotted the call within
   ±0.5 kHz and 15 min; held = RBN knew the call those days but not within 2 kHz and 30 min; bust = never
   spotted, another call within Levenshtein 2 spotted nearby; OK1HRA's own spotters left out. Data: CQWW 2026
@@ -882,15 +889,15 @@ calls / RBN-confirmed / day / bust / day+bust, both through the C replay:
 
 **In the product**: every spot of this station (`spot_log_add`, not a peer's) goes into the dictionary, whatever
 the extractor; `<state>/ionospotter/own-calls/YYYYMMDD.tsv` ("CALL<TAB>cwmask<TAB>digital"), today's every 10
-minutes and at the end, 31 days kept. A first start without it fills it from [db] — a child
-(`ionospotter --own-calls-seed DIR`, the web server's process never opens the database; its spots with no source,
-the 31 days before today; the export's kHz to 0.1 puts a spot on a band's very edge on the band). With 7 days of
-spots in the 30 before (`own_days`), the model trained with it decides (`callev_gbdo_tables.h`, model-v21o), else
-the one without; its spots are then `learned-0.1o` (`skim_callev_learned_tag`; extractors.js joins it to learned's
-line). The hypothesis rows carry ob … eeg as nine more columns (`nan` without). The feedback — learned's own spot
-making its call known — is what the features resist: a bust repeated on its band adds no band, and the digital
-modes are not learned's. Fixtures: `own/` (the days before) and `spots-learned-own.ref` in both callev fixtures
-(`nn/fixture_ref.py --own`).
+minutes and at the end, 31 days kept. A first start without it fills it from [db] — a child (`ionospotter
+--own-calls-seed DIR`, the web server's process never opens the database; its spots with no source, the 31 days
+before today; the export's kHz to 0.1 puts a spot on a band's very edge on the band). With 7 days of spots in the
+30 before (`own_days`), the model trained with it decides (`callev_gbdo_tables.h`, model-v21o; v21o3 since
+2026-12-21), else the one without; its spots are then `learned-0.1o` (`learned-0.2o` since 2026-12-21;
+`skim_callev_learned_tag`; extractors.js joins it to learned's line). The hypothesis rows carry ob … eeg as nine
+more columns (`nan` without). The feedback — learned's own spot making its call known — is what the features
+resist: a bust repeated on its band adds no band, and the digital modes are not learned's. Fixtures: `own/` (the
+days before) and `spots-learned-own.ref` in both callev fixtures (`nn/fixture_ref.py --own`).
 
 The C trees (`callev_gbdt_tables.h`, generated by `tools/pileup-sim/nn/export_c.py MODEL HYP OUT`) read each
 row's text back (strtod → float → double, as numpy float32 into LightGBM) and sum the trees in LightGBM's
@@ -926,7 +933,8 @@ Every day the same order (with the dictionary 0.8–1.7 %, v2.1 1.7–2.4 %); 10
 of both shadows (CW; RTTY refuses it — a CW model). Its spots are reported as `learned-0.1` (the model without a
 dictionary, `callev_gbdt_tables.h` = model-v21p) and `learned-0.1o` (with its own, `callev_gbdo_tables.h` =
 model-v21o); `/extractors.html` joins both — and the RBN dictionary's `learned-0.1k` of a few hours — on learned's
-line.
+line. Since 2026-12-21 they are `learned-0.2` / `learned-0.2o` (model-v21p3 / model-v21o3, "Retrained on more air"
+below), on the same line.
 
 ### Retrained on more air (`learned-0.2`, 2026-12-21, Dan)
 
@@ -976,11 +984,15 @@ with 16143 / 15950 / 174 (1.08 %) → 16162 / 15990 / 155 (0.96 %), without 1605
   map (`words.wtap.map`); the dump is byte-identical run to run and with any replay speed.
 - `ionospotter-callev-replay [--preset P] [--scp FILE] DIR` = what the live pipeline decides on those words
   (`SKIM_CALLEV_TRACE=1` prints the pipeline's own decisions: identical, 163 of 163 on a full IQ replay);
-  `--proto-dedup` drops a word two slots took as the prototype did.
-- `SKIM_EXTRACT=current|fast|balanced|strict|v2` overrides the config (replays, the bench);
-  `SKIM_EXTRACT_SHADOW=PRESET` runs a shadow beside it (`none` = off).
+  `--proto-dedup` drops a word two slots took as the prototype did. Its `--preset` is balanced unless given (the
+  product's default is strict); `--own DIR` = learned's day files, `--patterns FILE` = the Gated rule's
+  patt3ch.lst.
+- `SKIM_EXTRACT=current|fast|balanced|strict|v2|gated|learned` overrides the config (replays, the bench);
+  `SKIM_EXTRACT_SHADOW=PRESET` and `SKIM_EXTRACT_SHADOW2` run the shadows beside it (`none` = off);
+  `SKIM_EXTRACT_RTTY`, `SKIM_EXTRACT_RTTY_SHADOW` the same for DeepRTTY.
 - Gate `callev`: synthetic scenes, and with `/var/tmp/skimmer-iq/callev/<hour>/` real band-hours byte for byte
-  (CQWW 20 m 2026-11-28 19Z; 40 m off a contest 2026-12-03 18:23Z, 2.5 h).
+  (CQWW 20 m 2026-11-28 19Z; 40 m off a contest 2026-12-03 18:23Z, 2.5 h): the balanced preset's spots as
+  recorded, learned's as Python's (`spots-learned.ref`, `spots-learned-own.ref` with `own/`).
 - `ionospotter-callev-replay --p` adds each spot's `p`, `pcal`, `reads`; `SKIM_CALLEV_GROUPS=1` prints every
   group update, `tools/callev-cal.py RBN.zip BAND SPOTS.p GRP.txt` judges both against RBN ("How sure").
 - `SKIM_CALLEV_WHY=1` (stderr): every turn (`turn <t> <Hz> v<voice> <kinds> | <tokens>`) and every call heard
