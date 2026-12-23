@@ -1621,8 +1621,9 @@ that are not in git; without them it reports SKIP
 > **This is a fork.** It is maintained by Dan, OK1HRA, from
 > [OK1BR/skimmer-for-linux](https://github.com/OK1BR/skimmer-for-linux).
 > Skimmer for Linux is the work of Richard Fakenberg, OK1BR; the fork has
-> dropped its GTK application. Please report problems with the fork here,
-> not upstream.
+> dropped its GTK application. Please report problems with the fork in
+> [its issues](https://github.com/ok1hra/ionospotter/issues), not upstream;
+> pull requests are welcome too ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 IonoSpotter (this fork) is developed by **Dan, OK1HRA**, with the
 generous support of **Vojtěch Bubník, OK1IAK**. It is built on the original

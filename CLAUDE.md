@@ -83,6 +83,9 @@ IonoSpotter (the program) or spotter (a kind of program), never skimmer.
 
 Bugs, ideas, debt and anything still waiting for a live check are **GitHub
 Issues** (`gh issue list -R OK1BR/skimmer-for-linux`), not a file in `docs/`.
+The fork's own: `gh issue list -R ok1hra/ionospotter` — issues and pull
+requests open there since 2026-12-23 (Dan: "přijímáme PR i issues, chyby do
+issues"; CONTRIBUTING.md).
 `docs/BACKLOG.md` (SKM-1…SKM-20) left the tree on 2026-09-18: eight items were
 done, the rest became #3–#16 — every "BACKLOG" / "SKM-N" mention below refers
 to its last version, commit 96606bf. SKM-3's measured record (DeepCW) moved to
@@ -1036,7 +1039,8 @@ here; what was done and why is in git.
   0, no FPGA temperature — hardware, 2026-12-14). `tools/rp-slot-check.sh` +
   `tools/skrf-check.c` check a bitstream's slots on a board; the skill
   `.claude/skills/ionospotter-board-check/` walks a 125-14 owner through the
-  same (ok1hra/ionospotter takes no GitHub issues — the report goes to Dan). Credits:
+  same (the report as an issue on ok1hra/ionospotter — issues and PRs are
+  open there since 2026-12-23, Dan). Credits:
   Pavel Demin, Franco Venturi K4VZ (his email never published), Red Pitaya
   d.d. (trademarks nominative only); the TRX-duo's maker is not known —
   always "TRX-duo (Red Pitaya-compatible)", never "Red Pitaya TRX-duo".

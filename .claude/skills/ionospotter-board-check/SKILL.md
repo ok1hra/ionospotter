@@ -234,8 +234,9 @@ What should change in IonoSpotter: <each finding as one line: what, where seen, 
 Then pack it: `tar czf board-check-<board>-<date>.tar.gz -C ~/board-check report`
 (the notes, every JSON, `facts/`, the slot-check logs, the temperature log;
 no `.cf32`, no keys — `facts/known_hosts` may go). Show REPORT.md to the
-user. They send it, with the tarball, to the IonoSpotter developers who
-asked for the check (the repository takes no GitHub issues).
+user. They send it, with the tarball, as an issue on ok1hra/ionospotter
+(https://github.com/ok1hra/ionospotter/issues — the tarball attached), or to
+the IonoSpotter developers who asked for the check.
 
 What the developers take from it into the code — make sure these are in it,
 exactly as seen: the `hw_rev` string(s) and the Zynq id; the stock receiver's
