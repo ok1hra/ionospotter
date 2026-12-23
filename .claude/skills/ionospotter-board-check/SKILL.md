@@ -9,7 +9,9 @@ IonoSpotter supports the STEMlab 125-14 (Zynq-7010) and the 125-14 Z7020, but
 nobody on the project has one: the FPGA design was simulated, the bitstreams
 built with timing met, everything else tested against a simulated board. The
 TRX-duo — also a Zynq-7010 with a 125-MHz ADC clock and the same FPGA chain —
-passed all of the steps below on 2026-12-13/14 (`docs/BOARDS.md` "Live checks").
+passed the steps below on 2026-12-13/14 (`docs/BOARDS.md` "Live checks"), all
+but the level, IN1 against IN2 on one signal and the heat (no generator or
+splitter there, and its XADC reads nothing).
 Your job: run the same steps on the user's board, record what happens, and put
 together a report the developers can turn into code. **You test; you do not
 fix.** No change to the repository's code: what fails goes into the report,
@@ -35,7 +37,11 @@ does and whether it writes anything to the board.
    Server, another IonoSpotter…): stop and ask. Never cut it off.
 6. **An IonoSpotter already running on this PC** (a service): leave it alone.
    This check runs in its own state directories and ports (below). Never stop
-   or restart the user's service.
+   or restart the user's service. If it (or another IonoSpotter on the LAN)
+   runs with `[radio] host=auto` (the default), tell the user before the board
+   goes on the LAN: at its next start (an update restarts it) it may take the
+   first idle board it finds — this one; naming its own board's address there
+   is the user's change to make.
 7. **The report is the user's to send.** Show it to them; nothing goes to
    GitHub, mail or anywhere else without their word. Keep out of it what is
    not needed: passwords, the user's locator beyond 4 characters, public IPs.
@@ -59,8 +65,10 @@ does and whether it writes anything to the board.
   `meson setup builddir && ninja -C builddir`) for `builddir/ionospotter-hpsdr-probe`
   and the tools; `tools/rp-slot-check.sh` also needs `podman` (it builds the
   board-side `skrf` with `rp/build-arm.sh`), `cc` and `libfftw3f`.
-  Without an AppImage, `ISP=builddir/ionospotter` works too, but the agent for
-  the board must then be built: `rp/build-arm.sh rp/agent/ionospotter-rp.c
+  Without an AppImage, `ISP=builddir/ionospotter` works too (the bitstreams
+  are copied beside it), but the agent for the board must then be there: meson
+  builds `builddir/ionospotter-rp-armhf` when it finds `arm-linux-gnueabihf-gcc`
+  (`-Drp_agent`); else `rp/build-arm.sh rp/agent/ionospotter-rp.c
   builddir/ionospotter-rp-armhf` and `export SKIM_RP_AGENT=$PWD/builddir/ionospotter-rp-armhf`.
 - Its own state, so nothing touches a running IonoSpotter:
   ```sh
@@ -68,13 +76,17 @@ does and whether it writes anything to the board.
   export XDG_CONFIG_HOME=$W/config XDG_STATE_HOME=$W/state XDG_DATA_HOME=$W/data XDG_CACHE_HOME=$W/cache
   export IONO_STATE=$W/state/ionospotter      # tools/rp-slot-check.sh finds the key there
   ```
-  Every command below runs in a shell with these set. `HOST` = the board's
-  address (`$ISP --find-radios` lists the boards on the LAN).
+  Every command below runs in a shell with these set, in the repository
+  (`tools/`, `builddir/`); what is kept goes to `$W/report`. `HOST` = the
+  board's address (`$ISP --find-radios` lists the boards on the LAN).
 - `$ISP --redpitaya CMD HOST` prints a JSON result at the end; keep each one
-  in `report/` (`… | tee report/NN-name.json`). It asks for the root password
-  only when the board does not know IonoSpotter's key yet — the user types it.
+  in `$W/report/` (`… | tee $W/report/NN-name.json`). It asks for the root
+  password only when the board does not know IonoSpotter's key yet — the
+  user types it.
+  The board's own state is in the JSON's `board` (what the probe read) and
+  `status` (the agent's `ctl status`, after the `status` command).
 
-Write down as you go, in `report/notes.md`: the time (UTC), the command, what
+Write down as you go, in `$W/report/notes.md`: the time (UTC), the command, what
 came out (PASS/FAIL, numbers), anything odd. The report is made from it.
 
 ## The steps
@@ -84,7 +96,7 @@ and variant as the user knows it (sticker, invoice: 125-14 Gen 1 / Gen 2 /
 Z7020, …), the image's version if known, the generator and splitter used.
 
 **1. What the board is — reads only.**
-`tools/board-facts.sh HOST report/facts` (ssh asks the password). Keep
+`tools/board-facts.sh HOST $W/report/facts` (ssh asks the password). Keep
 `facts.txt` and `eeprom-*.bin`. From its summary note: the Zynq (7z010 /
 7z020), the `hw_rev` (expected `STEM_125-14_v1.x` or `STEM_125-14_Z7020_…`),
 the apps under `/media/mmcblk0p1/apps`, what `start.sh` starts, whether the
@@ -104,28 +116,32 @@ With the carrier at `F` Hz:
 
 **3. IonoSpotter finds the board — reads only.** `$ISP --redpitaya probe HOST`
 (the password once). In the JSON's `board`: `key` (expected `125-14` or
-`125-14-z20`), `why` (how it decided: `hw_rev`, `zynq`, `image`), `zynq`,
-`idcode`, `hw_rev`, `stock_app`, `bit_file` and `bit_fast_file` (both true).
+`125-14-z20`), `why` (how it decided: `hw_rev`, `zynq`, `image`; `guess`,
+`conflict` or `unsupported` is a finding), `zynq`, `idcode`, `hw` (the
+EEPROM's hw_rev), `stock_app`; beside `board`, `bit_file` and `bit_fast_file`
+(both true: this build has the board's bitstreams).
 A wrong `key` is the most important finding of all — stop and report it.
 
 **4. The agent beside the board's own receiver (Zynq-7010 only; writes —
 ask).** `$ISP --redpitaya install HOST` keeps the board's receiver; the
-agent only watches. `$ISP --redpitaya status HOST`: `mode` monitor, the
-temperature (`fpga_c` — a number? the TRX-duo's XADC reads nothing), the
-watchdog. Step 2's probe at 96 kHz once more: still streaming, no loss.
+agent only watches. `$ISP --redpitaya status HOST`, its `status`: `mode`
+monitor, the temperature (`fpga_c` — a number? the TRX-duo's XADC reads
+nothing), the watchdog (`watchdog`, `watchdog_reset`: does a hung board
+restart). Step 2's probe at 96 kHz once more: still streaming, no loss.
 
 **5. IonoSpotter's own bitstream (writes, reloads the FPGA — ask; the user
 at the board the first time).** `$ISP --redpitaya install-fpga HOST`, then
-`status`: `fpga.bitstream` skrf, `version` 0.9 or later, `board` the right
-key, `slots` 8 (Zynq-7010) or 24 (Z7020), `overruns` 0, `unknown` 0, the
-ADC peaks, `clips`. Then the probe as in step 2 at 48000, 96000, 192000 and
-384000: no frame lost, the carrier at F for both centres. Restart the agent
-three times (`ssh` into the board: `/media/mmcblk0p1/apps/ionospotter_rp/stop.sh`,
+`status`, its `status.fpga`: `bitstream` skrf, `version` 0.9 or later,
+`board` the right key, `slots` 8 (Zynq-7010) or 24 (Z7020), `overruns` 0,
+`unknown` 0, the ADC peaks (`peak_in1`, `peak_in2`), `clips`. Then the probe
+as in step 2 at 48000, 96000, 192000 and 384000: no frame lost, the carrier
+at F for both centres. Restart the agent three times (`ssh` into the
+board: `/media/mmcblk0p1/apps/ionospotter_rp/stop.sh`,
 then `setsid /media/mmcblk0p1/start.sh </dev/null >/dev/null 2>&1 &` — ask
 first) and probe after each: the same peaks every time.
 
 **6. Every slot its own, start after start (writes, reloads the FPGA twice —
-ask).** `tools/rp-slot-check.sh HOST F fpga/bin/ionospotter_rp_125_14.bit 6 report/slot-check`
+ask).** `tools/rp-slot-check.sh HOST F fpga/bin/ionospotter_rp_125_14.bit 6 $W/report/slot-check`
 (the Z7020: `…_125_14_z20.bit`). It stops what runs on the board, loads the
 bitstream from RAM, syncs six times at 384 and 48 kHz with every slot tuned
 under the carrier at its own offset, compares two slots on one frequency
@@ -136,11 +152,12 @@ identical`, `RESULT: PASS`. A `WRONG` line or `weak` — keep the whole log.
 **7. Level and clipping (needs the generator).** Generator alone (no
 antenna), a carrier at F at a known level, e.g. −30 dBm, through the
 splitter (note its loss, ~3.5 dB) to both inputs, jumpers LV. The slot
-check's `peaks IN1 p1 IN2 p2 (of 32768)` (or `status`'s `peak_in1/2`) give
+check's `peaks IN1 p1 IN2 p2 (of 32768)` (or `status.fpga`'s `peak_in1/2`) give
 the input's full scale: `fs_dBm = P_input_dBm − 20·log10(p/32768)` for each
-input. Then raise the level until `status` shows clips (`clip_n1`, `clip_n2`)
-and note at what dBm. Optionally the same with the jumpers on HV. This is
-`[rp] fs_dbm` — the S-meter's calibration, today a guess (+10 dBm).
+input. Then raise the level until `status` shows clips (`status.fpga`'s
+`clip_n1`, `clip_n2`) and note at what dBm. Optionally the same with the
+jumpers on HV. This is `[rp] fs_dbm` — the S-meter's calibration, today a
+guess (+10 dBm).
 
 **8. IN1 against IN2 (needs the splitter).** Step 6's last part (`phase.txt`)
 with one generator split to both inputs: the phase B − A should hold within
@@ -153,20 +170,27 @@ signal.
 On the Z7020 it is 16 band slots + 4 fast receivers; on the Zynq-7010 the 4
 fast receivers **alone** — no band slot fits beside them, IonoSpotter then
 decodes nothing and serves Fast RX only (`[bands]` empty). Install:
-`$ISP --redpitaya install-fpga-fast HOST`, `status`: `fast.receivers` 4,
-`slots` 0 (Zynq-7010) or 16 (Z7020), `overruns` 0. On the Z7020 also
-`tools/rp-slot-check.sh HOST F fpga/bin/ionospotter_rp_125_14_z20_fast.bit 3 report/slot-check-fast`.
-Then the fast receivers themselves, in IonoSpotter's page: start `$ISP` with
-its own ports if another IonoSpotter runs on this PC
-(`$XDG_CONFIG_HOME/ionospotter/headless.ini`: `[status] http_port=8094`,
-`https_port=8494`, `[feed] port=7394`), go through the setup guide on
-`http://localhost:8094/` (the board, Stream = *with the fast receivers*; on
-the Zynq-7010 with no band), open **Fast RX ↗** (it needs the page over
-https — `https://localhost:8494/`, accept the self-signed certificate), tune
+`$ISP --redpitaya install-fpga-fast HOST`, `status`: `status.fast.receivers`
+4, `status.fpga.slots` 0 (Zynq-7010) or 16 (Z7020), `overruns` 0. On the
+Z7020 also
+`tools/rp-slot-check.sh HOST F fpga/bin/ionospotter_rp_125_14_z20_fast.bit 3 $W/report/slot-check-fast`.
+Then the fast receivers themselves, in IonoSpotter's page. First, in
+`$XDG_CONFIG_HOME/ionospotter/headless.ini` (the `--redpitaya` commands wrote
+it with the defaults): `[radio] host=HOST` (never `auto` here: it takes the
+first idle board on the LAN) and `[hub] enabled=false`, `join=false` (no hub
+of its own, never a helper of another IonoSpotter); if another IonoSpotter
+runs on this PC, its own ports too: `[status] http_port=8094`,
+`https_port=8494`, `[feed] port=7394`. Start `$ISP`, go through the setup
+guide on `http://localhost:8094/` (8074 with the default ports; the board,
+Stream = *with the fast receivers*; on the Zynq-7010 with no band; the
+IonoSpotter Server step comes ticked for a new station — untick it unless
+the user wants this test on the public server), open **Fast RX ↗** (on
+`localhost` it opens as it is; from another machine's browser it opens the
+https port by itself: accept the self-signed certificate), tune
 to F: is the carrier heard as a tone at the right pitch, does the S-meter
 move with the generator's level, what delay does the window show, anything
-in the log (the terminal). Note `status`'s `overruns` after 10 minutes of
-listening.
+in the log (the terminal). Note `status.fpga.overruns` after 10 minutes of
+listening (`$ISP --redpitaya status HOST` from another shell).
 
 **10. Heat (an hour, IonoSpotter's bitstream).** The FPGA's temperature with
 every slot streaming: back on the plain bitstream (`install-fpga`), then on
@@ -185,7 +209,7 @@ board off and on; `builddir/ionospotter-hpsdr-probe HOST 96000 $((F-5000)) 10`
 
 ## The report
 
-`report/REPORT.md`, English, in this shape — every step's verdict with its
+`$W/report/REPORT.md`, English, in this shape — every step's verdict with its
 numbers; "not done" with the reason where a step was skipped:
 
 ```

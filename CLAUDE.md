@@ -42,7 +42,8 @@ IonoSpotter (the program) or spotter (a kind of program), never skimmer.
   `src/headless_main.c`.
 - **The golden gate** (`meson test golden`, `tests/golden/`) replays recorded
   real air (CW, and RTTY from the JARTS contest) through the whole engine with
-  no `SKIM_*` switches. A refactor must
+  no `SKIM_*` switches (but each job's engine and the encoders' generic
+  path, `tests/golden/README.md`). A refactor must
   leave it byte-identical; a deliberate behaviour change regenerates the
   reference (`--update`) in its own commit and says why.
 - **The channelizer is complex/phase-preserving and mode-agnostic** from the

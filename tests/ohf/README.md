@@ -2,10 +2,11 @@
 
 `src/ohf/` is open-hf-2800's PHY (Jason Milldrum NT7S, MIT,
 https://github.com/NT7S/open-hf-2800) ported to C from WIFILT's JavaScript port
-(ok1hra/wifilt `data/ohf-{core,phy,demod,modem}.js`, commit **1b34d67**), which
-follows upstream v0.5.2-beta.3, commit **915d574**
-(915d5743621726341113b814d5b69e89ad726d41). The vectors and captures below were
-made at the earlier pin 5ae4fb7: upstream's wire did not change since.
+(ok1hra/wifilt `data/ohf-{core,phy,demod,modem}.js`, commit **82ca7c3**), which
+follows upstream v0.6.1-beta.3, commit **50a75f4**
+(50a75f4d113e393e40cf5f72cabbd670d8cf8165, `OHF_UPSTREAM_COMMIT`). The
+captures and `ohf-extra.json` below were made at the earlier pin 5ae4fb7: the
+wire of their gears did not change since.
 
 - `vectors.txt`, `cap-*.s16` — converted once by `convert.py` from WIFILT's
   `tools/fixtures/ohf/`:
@@ -35,9 +36,13 @@ made at the earlier pin 5ae4fb7: upstream's wire did not change since.
   g7_hum120 `4b2e8842fa9c7c5c8c1af8de33c108c7ff08d5d70b5166a00c779ff4639ed452`,
   n3_narrow `c2d7d2c07baac273bd62b9783e613a0460b8afd2f3ea6727179d94f9d199a3b9`.
 - `ohf-js.js`, the `ohf-js` gate: runs WIFILT's JS Receiver — the browser's own
-  copy in `web/ohf/` (1b34d67, unchanged, `web/ohf/VENDOR.md`) — on the 12 kHz
+  copy in `web/ohf/` (82ca7c3, unchanged, `web/ohf/VENDOR.md`) — on the 12 kHz
   stream the C gate writes (`ionospotter-ohf-test DIR --emit OUT`) and wants the
   C's bursts.
+- `ohfd-js.js`, the `ohfd-js` gate: the browser's OHFD scanner
+  (`web/ohf/ohf-deep.js`) against `ionospotter-ohfd --deep` on upstream's eight
+  vectors and the reference air (`ionospotter-ohfd-test --gen`) at 12 and 8 kHz,
+  frame for frame. It needs no file here; the C's own OHFD gate is `ohfd`.
 
 What `ionospotter-ohf-test` checks: the vectors and captures above; the receiver
 checks of WIFILT's `tools/ohf-demod-test.js` (loopback of every gear at 16 kHz at
@@ -45,7 +50,8 @@ its SNR, CFO 17.5 Hz, the same xorshift noise; IR-HARQ: rv0 at 10.5 dB fails, rv
 combined decodes); upstream's RX fixtures (`rx/`: a G4 burst with 87.5 Hz CFO,
 55 ppm SRO and two paths, G7 under 120 Hz hum, a wide beacon with a portable
 call, an IR-HARQ pair, N3 found by Auto, a beacon header repaired by Chase
-combining at −5 dB); v0.5's receiver fixes — a header whose block count does
+combining at −5 dB); v0.5.4's narrow UW estimate debiased (upstream's own
+test, `ohf_uw_cir_probe`); v0.5's receiver fixes — a header whose block count does
 not add up (`ohf_tx_burst_claim`) refused, a G4 burst under a CW carrier 6 dB
 over it decoded once notched; v0.6.1's receiver — upstream modem.rs's sharp
 2.4 kHz SSB filter (HB9AK-13's measured taps) under G4: noiseless with an EVM
@@ -56,6 +62,6 @@ from a long one (the header tried first and failed), and a stream with a
 Short-SACK followed 0.68 s later by a data burst on the same slot, both
 decoded; and the streaming Receiver at 12 kHz — every gear G0–G7,
 N1–N3, N0 N1H N2H N4 N5 and two beacons in one continuous stream, wide carrier
-and the four narrow slots, AWGN, CFOs of ±2–7 Hz, random gaps (any start
+and the four narrow slots, AWGN, CFOs of ±1.5–7 Hz, random gaps (any start
 phase), 100-ms chunks.
 `--bench SECONDS` = the Receiver's CPU on noise at 12 kHz.
