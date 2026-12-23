@@ -37,7 +37,7 @@ Facts from hra2 (2026-11-19, Aggregator v6.4):
   tried offline under Wine, no network: `vlAggressive` → "Aggressive",
   `vlStrict` → "Strict", `vlstrict-0.1` → "strict-0.1". Now both ports
   answer `[rbn] level` as it is, else the extractor most CW bands decode
-  with here (`strict-0.1`, `v2.1`, `learned-0.1o` …; `text` without the
+  with here (`strict-0.1`, `v2.1`, `learned-0.2o` …; `text` without the
   evidence extractor), else (none here — a hub whose workers decode its CW,
   the start before the decoders) the one the config gives a CW v4 band, and
   `Normal` with no CW at all; looked at again every minute (learned's tag
@@ -111,15 +111,16 @@ WSJT-X instance sends them to JTAlert or GridTracker. Its CW telnet port
 carries none of it. So `[feed] rbn` takes FT8 and FT4 (`SKIM_HD_TO_CAN`;
 not by default: 2237 and up are WSJT-X's own ports, where JTAlert or
 GridTracker may listen on the Aggregator's PC while its FT# sources are not
-ticked — one ticks both sides; nothing goes until an Aggregator is logged
-in on the `[rbn]` port) and `src/headless/wsjtx_udp.c` sends what WSJT-X would:
+ticked — one ticks both sides; with `[rbn]` on, nothing goes until an
+Aggregator is logged in on its port, unless `[rbn] ft_host` names where
+to) and `src/headless/wsjtx_udp.c` sends what WSJT-X would:
 
 - **a dial a port** — every FT8/FT4 dial this spotter decodes is one WSJT-X:
-  its own port, `[rbn] ft_port` (2237) + its index, the dials in frequency
-  order (`status.json` `rbn.ft.dials`, the list in Settings → Spots out →
-  RBN). The Aggregator's sources 11–21 default to 2237–2247, so up to 11
-  dials is only ticking "Use?" there; a 12th dial and on needs sources 22
-  and on given the next ports.
+  its own port, `[rbn] ft_port` (2237; 0 = none) + its index, the dials in
+  frequency order (`status.json` `rbn.ft.dials`, the list in Settings →
+  Spots out → Reverse Beacon Network). The Aggregator's sources 11–21
+  default to 2237–2247, so up to 11 dials is only ticking "Use?" there; a
+  12th dial and on needs sources 22 and on given the next ports.
 - **to the Aggregator's address** — the one it logged in from on the
   `[rbn]` port (`skim_rbn_feed_login_ip`, an IPv4 address IPv6 wrote taken
   as IPv4), or `[rbn] ft_host`. An Aggregator in a container needs those
