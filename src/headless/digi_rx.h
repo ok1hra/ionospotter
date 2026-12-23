@@ -1,5 +1,6 @@
 /* digi_rx — one dial's USB audio at 12 kHz, cut into UTC periods: the front
- * end FT8/FT4 (ft8.c) and JS8 (js8.c) share.
+ * end FT8/FT4 (ft8.c) and JS8 (js8.c) share; JTTY (jtty.c) and OHF (ohf.c)
+ * take it as a stream (skim_digi_rx_set_stream).
  *
  * The IQ of a band is shifted so the dial's window (lo_hz…hi_hz above the
  * dial) sits at 0 Hz, resampled to 12 kHz (WDSP, 240 taps), filtered sharp
@@ -22,9 +23,10 @@ G_BEGIN_DECLS
 
 typedef struct _SkimDigiRx SkimDigiRx;
 
-/* A stream instead of (or beside) periods — JTTY, which has no cycles: the
- * audio as it comes, 100 ms at a time, at a slow AGC's level (RMS ~1500 over
- * ~5 s); start_ms = the first sample's wall-clock time. The callee copies.
+/* A stream instead of (or beside) periods — JTTY and OHF, which have no
+ * cycles: the audio as it comes, 100 ms at a time, at a slow AGC's level
+ * (RMS ~1500 over ~5 s); start_ms = the first sample's wall-clock time. The
+ * callee copies.
  *
  * The AGC, sample by sample: m ← m + (a² − m) / (TAU · rate) (m = a² at the
  * first), y = round(a · RMS / √m) clamped to ±32767. A reader that must see

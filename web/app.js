@@ -884,7 +884,7 @@ function renderStatus(d) {
   const head = '<tr><th>band</th><th class="l">mode</th><th>centre kHz</th><th>engine</th><th>decoders</th><th>active</th><th>stations</th>'
     + `<th title="spots ${esc(since)} (a restart counts from 0; Statistics keeps them over time)">spots<br><small class="mut">${esc(since)}</small></th>`
     + `<th title="drops ${esc(since)}">drops<br><small class="mut">${esc(since)}</small></th><th>kS/s</th></tr>`;
-  // a band that asks for DeepCW and runs v2 (no model or no runtime) says so
+  // a band that asks for DeepCW and runs v3 (no model or no runtime) says so
   const dc = d.deepcw || {};
   const engineCell = (b) => b.worker && b.offered && b.waiting
     ? '<td class="mut" title="offered to any helper on the LAN (decoded by: auto) — a spotter that finds the Red Pitaya busy joins for it">offered · waiting for a helper</td>'
@@ -1156,8 +1156,11 @@ function renderV4(v) {
   }
 }
 
-// The DeepCW model (Settings → Decoders): installed or not, the runtime,
-// a fetch with its progress, and the restart that puts a new model to work.
+// The DeepCW model's box (#dcw): installed or not, the runtime, a fetch
+// with its progress, and the restart that puts a new model to work. The box
+// left index.html with DeepCW v1's choice (2026-12-03), so this returns at
+// once; a band set to DeepCW v1 without it runs v3 (pipeline.c), though the
+// texts below still say v2.
 function renderDcw(dc) {
   const box = $('#dcw');
   if (!box || !dc || dc.model === undefined) return;

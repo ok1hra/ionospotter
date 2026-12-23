@@ -1398,11 +1398,11 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (ex) { g_strstrip(ex); }
     /* "current" (the text extractor) left the choices on 2026-12-04 (Dan):
      * off a contest it spots callers (held 9 %) and busts (7 %); a config
-     * that still names it gets balanced. SKIM_EXTRACT=current keeps it for
-     * the benches. */
+     * that still names it gets the default (strict). SKIM_EXTRACT=current
+     * keeps it for the benches. */
     if (ex && ex[0] && g_ascii_strcasecmp(ex, "current") != 0) {
       if (!ev_preset_of(ex, &h->ev_preset)) {
-        bad(error, path, "[decode] extractor \"%s\" (fast, balanced, strict, v2 or gated)", ex);
+        bad(error, path, "[decode] extractor \"%s\" (fast, balanced, strict, v2, gated or learned)", ex);
         g_free(ex);
         return FALSE;
       }
@@ -1813,7 +1813,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   /* [rbn] level (2026-12-19, Dan: the RBN's node list showed "normal" — CW
    * Skimmer's validation level, which SKIMMER/SETT answered as "vlNormal" —
    * "je možné normal vyměnit za aktuálně používaný typ extraktoru?"): blank =
-   * the extractor the CW bands decode with (strict-0.1, v2.1, learned-0.1o …;
+   * the extractor the CW bands decode with (strict-0.1, v2.1, learned-0.2o …;
    * "text" without the evidence extractor); a word of one's own, e.g. Normal,
    * goes as it is. The Aggregator passes one word on (tried: vlstrict-0.1 →
    * "strict-0.1"), so one word it is */

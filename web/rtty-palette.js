@@ -2,7 +2,7 @@
 // audio brings (the skimmer's demodulator, 8 kHz, the tuned frequency at a
 // 600 Hz tone) decoded in the browser, as WIFILT's QRPlog palette does with
 // the radio's audio (ok1hra/wifilt data/log-rtty-panel.js): its small audio
-// scope with the mark/space markers, the two-decoder tape, AFC and AUTOTUNE.
+// scope with the mark/space markers, the four decoders' tape, AFC and AUTOTUNE.
 // The decoding and drawing modules are WIFILT's, unchanged (web/rtty/,
 // VENDOR.md); this file is what differs here — the audio comes from the
 // waterfall (waterfall.js hands every packet over), tuning moves the

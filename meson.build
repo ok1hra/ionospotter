@@ -409,7 +409,7 @@ test('deepcw-decode', ionospotter_deepcw_test, timeout : 300,
   env : ['SKIM_DEEPCW_SYNC=1'])
 
 # CW v4's network: the built-in blob and its pin, every encoder this CPU
-# runs against the plain-array one (|Δ logp| ≤ 1e-4, the same greedy text),
+# runs against the plain-array one (|Δ p| ≤ 1e-4, the same greedy text),
 # a keyed tile read back; with SKIM_DCW4_ONNX=<model_narrow.onnx> and an
 # ONNX Runtime also against the model itself (said SKIP otherwise).
 ionospotter_dcw4_kernel_test = executable('ionospotter-dcw4-kernel-test',

@@ -34,19 +34,20 @@ typedef enum {
   SKIM_PIPELINE_MODE_RTTY,
 } SkimPipelineMode;
 
-/* CW decode ENGINE (CW mode only; RTTY has one backend). The classical
- * v2 Viterbi is the default; v1 is the historical fallback; DeepCW is the
+/* CW decode ENGINE (CW mode only; RTTY's is SkimRttyEngine). The classical
+ * v2 Viterbi is the zero value; v1 is the historical fallback; DeepCW is the
  * neural Conformer/CTC backend (decode_deepcw.c) that needs ONNX Runtime
  * and a model file at run time — when either is missing the pipeline
- * falls back to v2 and says so. Env override for replays and probes:
- * SKIM_CW_ENGINE=v1|v2|v3|deepcw (SKIM_CW_V1=1 still means v1).
+ * falls back to v3 and says so. Env override for replays and probes:
+ * SKIM_CW_ENGINE=v1|v2|v3|v3.1|v4|deepcw (SKIM_CW_V1=1 still means v1).
  * v3 (decode_cw_v3.c, 2026-11) is v2's lattice behind a carrier-matched
  * front end, calibrated LLRs and an audio-confirmed callsign reader — the
- * default on the v3 branch (docs/CW-V3.md). V2 stays 0: a zeroed config
- * still means v2, which keeps the v0.7 golden reference reachable.
+ * replay's default (replay_main.c; docs/CW-V3.md). V2 stays 0: a zeroed
+ * config still means v2, which keeps the v0.7 golden reference reachable.
  * v4 ("v4.1 DeepCW", decode_cw_v4.c) is e04's DeepCW v2 narrow network on
- * the CPU with its weights built in — nothing to fetch or load, so it
- * falls back to v3 only when the network cannot load (docs/DEEPCW-V4.md).
+ * the CPU with its weights built in — the product's default since
+ * 2026-12-11 (config.c); nothing to fetch or load, so it falls back to v3
+ * only when the network cannot load (docs/DEEPCW-V4.md).
  * The DEEPCW engine is shown as "DeepCW v1". */
 typedef enum {
   SKIM_CW_ENGINE_V2 = 0,
@@ -90,7 +91,8 @@ typedef struct {
   double      clock_ppm;      /* HPSDR: sampling-clock error, ppm            */
   gboolean    take_over;      /* HPSDR: start even when the radio is busy    */
   SkimPipelineMode mode;      /* decoded mode (default CW)                   */
-  SkimCwEngine cw_engine;     /* CW engine (default v2; see SkimCwEngine)    */
+  SkimCwEngine cw_engine;     /* CW engine (0 = v2; the product sets v4,
+                               * see SkimCwEngine)                           */
   SkimRttyEngine rtty_engine; /* RTTY engine (default classic)               */
   double      chan_bw_hz;     /* channel spacing (default 125 Hz CW,
                                * 250 Hz RTTY)                                */
@@ -197,8 +199,9 @@ typedef struct {
    * of the text extractor — v4's words with their timing, voice and
    * posteriors; the feed, the TCI sinks and the station table get its
    * decisions, the RBN gate and its hold are not used. ev_preset: how long a
-   * call waits for its proof. SKIM_EXTRACT=current|fast|balanced|strict
-   * overrides both. FALSE (and any other engine): byte for byte as before. */
+   * call waits for its proof. SKIM_EXTRACT=current|fast|balanced|strict|
+   * v2|gated|learned overrides both. FALSE (and any other engine): byte for
+   * byte as before. */
   gboolean     ev;
   SkimCallevPreset ev_preset;
   /* The DeepRTTY engine the same way (rtty_ev: its words to the evidence
@@ -319,8 +322,8 @@ typedef void (*SkimPipelineXSpotCb)(int slot, const char *extractor, const char 
 void skim_pipeline_set_xspot_cb(SkimPipeline *p, SkimPipelineXSpotCb cb, gpointer user);
 /* Shadow k's counts (k 0 = shadow 1, 1 = shadow 2) since the start: the spots
  * of the extractor in use and of the shadow, and of each how many the other
- * had spotted (call and band, 15 min before). All 0 without that shadow. Any
- * thread. */
+ * had spotted too (call and band, within 15 min, before or after). All 0
+ * without that shadow. Any thread. */
 void skim_pipeline_shadow_counts(const SkimPipeline *p, int k, guint *main_n, guint *main_both,
                                  guint *shadow_n, guint *shadow_both);
 const char *skim_pipeline_shadow_name(const SkimPipeline *p, int k);   /* NULL: none */

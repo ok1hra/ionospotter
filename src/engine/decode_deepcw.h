@@ -16,7 +16,7 @@
  *
  * ONNX Runtime is dlopen-ed (ort_shim.c) and the model file resolved at run
  * time (SKIM_DEEPCW_MODEL, else the user data dir); when either is missing
- * skim_decode_deepcw_available() says why and the pipeline stays on v2.
+ * skim_decode_deepcw_available() says why and the pipeline falls back to v3.
  *
  * Inference runs on SKIM_DEEPCW_WORKERS (2) threads by default — the engine
  * thread only snapshots a window and later commits the result — or INLINE

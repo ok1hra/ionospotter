@@ -36,7 +36,8 @@
  * floor X dB with white Gaussian noise: the floor is measured on the first
  * 2 s (the median sample power — a band is mostly noise), so every station
  * of the recording lands X dB weaker against it while CW Skimmer Server's
- * truth stays. The weak-signal bench of docs/CW-V3.md (noise shift).
+ * truth stays. A weak-signal bench: what came instead of step 0.3 of
+ * docs/WEAK-SIGNAL-PLAN.md.
  * SKIM_REPLAY_FROM / SKIM_REPLAY_TO (stream seconds) replay a slice only;
  * hold and mute times stay absolute.
  *
@@ -454,7 +455,8 @@ int main(int argc, char **argv) {
   const char *menv = g_getenv("SKIM_MODE");
   const gboolean rtty = menv && g_ascii_strcasecmp(menv, "rtty") == 0;
   SkimPipelineConfig cfg = {
-    .cw_engine = SKIM_CW_ENGINE_V3,    /* the branch default; SKIM_CW_ENGINE overrides */
+    .cw_engine = SKIM_CW_ENGINE_V3,    /* the replay's own default (the product's
+                                        * is v4); SKIM_CW_ENGINE overrides */
     .host = NULL,
     .port = 0,
     .iq_rate = 0,
@@ -495,11 +497,11 @@ int main(int argc, char **argv) {
     }
     g_setenv("SKIM_FEED_TRACE", "1", FALSE);
   }
-  /* SKIM_CW_ENGINE=v1|v2|v3|deepcw picks the CW engine (the app's "CW engine"
-   * preference takes the same config field); the pipeline resolves the
-   * DeepCW availability itself and falls back to v2 with a warning. A
-   * replay runs DeepCW inference INLINE (deterministic, stream order) —
-   * the app uses the async workers. */
+  /* SKIM_CW_ENGINE=v1|v2|v3|v3.1|v4|deepcw picks the CW engine ([decode]
+   * engine fills the same config field in ionospotter); the pipeline
+   * resolves DeepCW's and v4's availability itself and falls back to v3
+   * with a warning. A replay runs DeepCW inference INLINE (deterministic,
+   * stream order) — the app uses the async workers. */
   g_setenv("SKIM_DEEPCW_SYNC", "1", FALSE);
   g_setenv("SKIM_DCW4_SYNC", "1", FALSE);    /* CW v4 the same way */
   g_setenv("SKIM_DRTTY_SYNC", "1", FALSE);   /* and the DeepRTTY engine */

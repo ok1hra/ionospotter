@@ -6,8 +6,9 @@
  * when that is it, else computed: a voacapl run a DXCC (the map's DXCC
  * points, dxcc.c), each in <state>/voacap/run (voacapl's --run-dir: the
  * system's itshfbc stays read-only), the results swapped in whole at the
- * end. NOAA SWPC's predicted SSN is fetched once a month (ssn.json kept
- * beside), never with anything of this station in the request.
+ * end. NOAA SWPC's predicted SSN (ssn.json kept beside) is fetched again
+ * when the kept one lacks this month or is over 20 days old, never with
+ * anything of this station in the request.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.

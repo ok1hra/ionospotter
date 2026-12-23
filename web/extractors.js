@@ -77,7 +77,7 @@
 
   // ---- one extractor across its versions --------------------------------------------
   // a preset's tag = its name + the version of what it spots (callev.c PRESET_TAG)
-  const fam = (n) => n.replace(/(-\d+)?\.\d+[ko]?$/, '');   // learned-0.1o: its own dictionary (0.1k: the RBN's, a few hours 2026-12-15)
+  const fam = (n) => n.replace(/(-\d+)?\.\d+[ko]?$/, '');   // learned-0.2o: its own dictionary (0.1k: the RBN's, a few hours 2026-12-15)
   // two versions in one hour (the upgrade's, all bands summed): their episodes
   // add; the stations any extractor confirmed (basis) are the band-hour's, the
   // same for both — counted once — and those found no more than them

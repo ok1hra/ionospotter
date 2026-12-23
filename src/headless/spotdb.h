@@ -10,8 +10,11 @@
  *   spots(id, t unix s, call_id, freq Hz, band_id, mode_id, snr 0.1 dB,
  *         speed 0.1 WPM|Bd, src_id, flags, phase_db, phase_a_db, ab_db 0.1 dB,
  *         share_a ‰, msg)
- *   calls(id, call)   dict(id, kind, name)   hourly(hour, band_id, mode_id, …)
- *   meta(k, v)        — n_spots, n_calls, oldest_t: the totals (each flush)
+ *   calls(id, call, cont)   dict(id, kind, name)   hourly(hour, band_id, mode_id, …)
+ *            — cont the call's continent (dxcc.c's, worked out by the writer)
+ *   meta(k, v)        — version (the schema's); n_spots, n_calls, oldest_t,
+ *            updated_t: the totals (each flush); cont_sig: what calls.cont
+ *            was worked out from (another one = all of them again)
  *   blocks(id, day, band_id, mode_id, n, t0, t1, id0, id1, raw, z)
  *   block_calls(call_id, block_id) — the days older than
  *            pack_after_days, packed (spotpack.h): a block a UTC day × band

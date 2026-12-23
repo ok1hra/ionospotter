@@ -14,8 +14,9 @@
 #
 # Runs with an EMPTY environment: no SKIM_* switch, the code's defaults only —
 # with ONE pin: the CW engine of each IQ job (SKIM_CW_ENGINE). v3 is the
-# code's default since the v3 branch; the v2 jobs stay pinned to v2 so the
-# v0.7 reference proves v2 byte-identical, and the v3-* jobs carry v3's own.
+# replay's default (replay_main.c; the product's is v4 since 2026-12-11); the
+# v2 jobs stay pinned to v2 so the v0.7 reference proves v2 byte-identical,
+# and the v3-* jobs carry v3's own.
 # Without the inputs the gate SKIPS (77) and says so — never a silent pass.
 # A deliberate behaviour change regenerates the reference (--update) in its
 # own commit, saying why.

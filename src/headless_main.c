@@ -445,7 +445,7 @@ typedef struct {
   GMutex   snap_lock;          /* the web page's copy of the status           */
   char    *snap_json;
 
-  /* DeepCW: the model on disk, why a band that asks for it runs v2, and a
+  /* DeepCW: the model on disk, why a band that asks for it runs v3, and a
    * fetch the web page started (on its own thread, under dcw_lock) */
   gboolean      dcw_wanted;    /* a band names deepcw                         */
   gboolean      v4_wanted;     /* a band decodes with CW v4                   */
@@ -1437,7 +1437,7 @@ static void json_opt_str(GString *o, const char *v) {
   g_string_append_c(o, '"');
 }
 
-/* "deepcw": the model, the runtime, why a band asking for it runs v2, and
+/* "deepcw": the model, the runtime, why a band asking for it runs v3, and
  * the fetch the web page can start. */
 static void dcw_json(Hd *h, GString *o) {
   g_mutex_lock(&h->dcw_lock);
@@ -7466,7 +7466,7 @@ static int sett_cmp(gconstpointer a, gconstpointer b) {
  * za aktuálně používaný typ extraktoru?" — the RBN's node list showed CW
  * Skimmer's "normal", the Aggregator's skimValLevel from our "vlNormal"):
  * [rbn] level as it is; else the extractor most CW bands decode with here
- * (learned's tag turns learned-0.1o once its own dictionary decides; "text"
+ * (learned's tag turns learned-0.2o once its own dictionary decides; "text"
  * without the evidence extractor); none here — the start before the
  * decoders, a hub whose workers decode its CW (they take its [decode]) — the
  * one the config gives a CW v4 band; no CW at all: CW Skimmer's Normal. */
@@ -8012,7 +8012,7 @@ int main(int argc, char **argv) {
       }
     }
     if (dcw) {
-      /* the bands asking for DeepCW start anyway — on v2 when it is not here */
+      /* the bands asking for DeepCW start anyway — on v3 when it is not here */
       char *model = skim_decode_deepcw_model_path();
       if (!skim_deepcw_model_check(model, &err)) {
         printf("  deepcw NOT AVAILABLE, those bands run v3: %s\n", err->message);
@@ -8494,7 +8494,7 @@ int main(int argc, char **argv) {
   /* the compute check for the Settings page: cached per CPU, encoder,
    * threads and build — measured (2 s) only when that changed */
   if (!v4_bench_load(h)) { v4_bench_start(h); }
-  /* A band that asks for DeepCW and runs v2: why, for the log and the page
+  /* A band that asks for DeepCW and runs v3: why, for the log and the page
    * (the pipeline has tried and cached the answer). */
   for (guint i = 0; i < h->nb; i++) {
     const Band *b = &h->band[i];

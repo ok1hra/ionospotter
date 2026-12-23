@@ -276,7 +276,7 @@ static void rows_load(SkimHdExtcmp *x, gint64 now) {
 /* ---- which extractors ran together ---------------------------------------------------- */
 
 /* An extractor's family: its tag without the version of what it spots
- * (callev.c's preset tags: strict-0.1 → strict, v2.1 → v2, learned-0.1o →
+ * (callev.c's preset tags: strict-0.1 → strict, v2.1 → v2, learned-0.2o →
  * learned; gated, balanced as they are) — extractors.js's fam(). A new
  * version is the same extractor; another one in a role is new settings. */
 static void xfam(const char *tag, char *out, gsize n) {

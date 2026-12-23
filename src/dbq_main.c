@@ -18,7 +18,9 @@
  *   SEARCH  [call band mode cont from to snr_min snr_max phased nocq unique before_t before_id limit]
  *   CALL    call
  *   STATS   from to [group=day|hour band mode]
+ *   SUMMARY [call band mode cont from to snr_min snr_max phased nocq]   (SEARCH's filters, summed up)
  *   INFO
+ *   PING    (an answer, nothing read)
  *   and for the manager only: SPOT id · CONFIG id|at · CONFIGS · EVENTS [band kind from to limit]
  *   · CANDIDATES [call band why from to limit]
  *

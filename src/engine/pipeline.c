@@ -433,15 +433,16 @@ static void pipe_log_stamp(const SkimPipeline *p, const IqBlock *b,
   }
 }
 
-/* CW decoder pick: v3 (decode_cw_v3.c, the weak-signal rebuild) is the
- * DEFAULT on this branch; the soft-decision Viterbi v2 was the default since
- * 2026-08-04 (Richard's call after the 2026-08-01 contest session ran it
- * live all day). v1 stays in the tree as the classical fallback; DeepCW
- * (2026-09-12) is the neural engine behind the app's "CW engine" switch.
- * The config carries the choice; SKIM_CW_ENGINE=v1|v2|deepcw overrides it
- * for replays and probes, and the old SKIM_CW_V1=1 / SKIM_CW_V2 spellings
- * keep meaning what they said. One process = one backend (per-channel
- * states are not mixable), so the pick is made ONCE at pipeline_new. */
+/* CW decoder pick: the config's cw_engine — its zero value the
+ * soft-decision Viterbi v2 (the default from 2026-08-04, Richard's call
+ * after the 2026-08-01 contest session ran it live all day), the replay's
+ * v3 (decode_cw_v3.c, the weak-signal rebuild), the product's v4 ("v4.1
+ * DeepCW", config.c, since 2026-12-11). v1 stays in the tree as the
+ * classical fallback; DeepCW (2026-09-12, "DeepCW v1") is the neural engine
+ * of cw:deepcw. SKIM_CW_ENGINE=v1|v2|v3|v3.1|v4|deepcw overrides it for
+ * replays and probes (v3.1 = v3), and the old SKIM_CW_V1=1 still means v1.
+ * One process = one backend (per-channel states are not mixable), so the
+ * pick is made ONCE at pipeline_new. */
 static SkimCwEngine cw_engine_pick(const SkimPipelineConfig *cfg) {
   SkimCwEngine e = cfg->cw_engine;
   const char *env = g_getenv("SKIM_CW_ENGINE");

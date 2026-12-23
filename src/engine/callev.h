@@ -21,8 +21,9 @@
  *      call read only once must be clearly read (the calibrated P).
  *
  * The prototype and its measurements: /var/tmp/extract (proto/ev.py,
- * proto/l2.py), docs/EXTRACTOR.md. A preset is a set of those knobs; the
- * three of them differ in how long a call waits for its proof.
+ * proto/l2.py), docs/EXTRACTOR.md. A preset is a set of those knobs; fast,
+ * balanced and strict differ in how long a call waits for its proof, v2,
+ * gated and learned in more (SkimCallevPreset below).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -78,7 +79,11 @@ SkimCallevWord *skim_callev_word_copy(const SkimCallevWord *w);
 
 typedef enum {
   SKIM_CALLEV_FAST = 0,                /* a call read once: P ≥ 0.85         */
-  SKIM_CALLEV_BALANCED,                /* P ≥ 0.90, dominance 2× (default)   */
+  SKIM_CALLEV_BALANCED,                /* P ≥ 0.90, dominance 2× — the
+                                        * engine's default (callev-replay,
+                                        * RTTY, the base of v2/gated/learned);
+                                        * the product's CW default is strict
+                                        * (config.c)                         */
   SKIM_CALLEV_STRICT,                  /* P ≥ 0.95                           */
   SKIM_CALLEV_V2,                      /* extractor v2 (2026-12-11): balanced +
                                         * the v2 rules (docs/EXTRACTOR-V2.md);
@@ -160,10 +165,11 @@ const char *skim_callev_learned_tag(const SkimCallev *x);
  * are byte for byte the same either way. */
 void        skim_callev_set_callers(SkimCallev *x, gboolean on);
 
-/* Why a call heard in a turn was not spotted (the SKIM_CALLEV_WHY reasons:
- * glued, own, busy, dom, once, unknown, best-nodict, near, runner,
- * superseded; a and b their numbers), with the turn's track frequency (RF
- * Hz, as the words carry it). Only reported — nothing it
+/* Why a call heard in a turn was not spotted (the SKIM_CALLEV_WHY reasons —
+ * the main ones glued, own, busy, dom, once, unknown, best-nodict, near,
+ * runner, superseded; every why() of callev.c but qtau, qsy, morse-fix and
+ * join, which refuse nothing; a and b their numbers), with the turn's track
+ * frequency (RF Hz, as the words carry it). Only reported — nothing it
  * decides changes. NULL = none. */
 typedef void (*SkimCallevRejectFn)(const char *call, const char *why, guint a, guint b, double f_hz,
                                    gpointer user);
