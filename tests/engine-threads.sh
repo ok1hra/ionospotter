@@ -61,7 +61,7 @@ check() {
   echo "ok   $name: 1 = 3 = 4 = 1…4 walking threads ($n decode lines)"
 }
 
-check v4-phased SKIM_CW_ENGINE=v4 SKIM_REPLAY_B="$B" SKIM_REPLAY_TO=90
+check v4-phased SKIM_CW_ENGINE=v4 SKIM_EXTRACT=current SKIM_REPLAY_B="$B" SKIM_REPLAY_TO=90
 check v3-phased SKIM_CW_ENGINE=v3 SKIM_REPLAY_B="$B" SKIM_REPLAY_TO=90
 check v3-plain  SKIM_CW_ENGINE=v3 SKIM_REPLAY_TO=90
 check deep-rtty SKIM_MODE=rtty SKIM_RTTY_ENGINE=deep SKIM_CW_ENGINE=v2 SKIM_REPLAY_B="$B" SKIM_REPLAY_TO=60

@@ -11,6 +11,9 @@
 #   tools/phase-calls-bench.sh BUILDDIR PAIRDIR [OUTDIR]
 #
 #   ENGINES="v4 v3"            the CW engines to run (default: v4)
+#   EXTRACT=current            v4's extractor (default: current, the text
+#                              extractor the bench's numbers in PHASING.md
+#                              were counted with; v2 = the product's)
 #   MODES="a b mrc mvdr auto"  A alone, B alone, the phased modes
 #   JOBS=8                     replays side by side
 #   FT8=1                      the FT8 part too (needs ionospotter-ft8-replay)
@@ -34,6 +37,7 @@ B=${1:?usage: phase-calls-bench.sh BUILDDIR PAIRDIR [OUTDIR]}
 D=${2:?usage: phase-calls-bench.sh BUILDDIR PAIRDIR [OUTDIR]}
 OUT=${3:-$(mktemp -d "${TMPDIR:-/tmp}/phase-calls.XXXXXX")}
 ENGINES=${ENGINES:-v4}
+EXTRACT=${EXTRACT:-current}
 MODES=${MODES:-a b mrc mvdr auto}
 JOBS=${JOBS:-8}
 FT8=${FT8:-1}
@@ -62,7 +66,7 @@ run_cw() {       # A-file engine mode
   sed -e 's/^pair_b:.*/pair_b: a-b.cf32/' "$a.meta" > "$w/a.cf32.meta"
   local extra=()
   [ "$FT8" = 1 ] && [ "$mode" != a ] && [ "$mode" != b ] && extra=(SKIM_REPLAY_BAND_OUT="$w/band.cf32")
-  ( cd "$w" && env SKIM_CW_ENGINE="$eng" SKIM_REPLAY_PHASE="$mode" SKIM_REPLAY_FEED=new "${extra[@]}" \
+  ( cd "$w" && env SKIM_CW_ENGINE="$eng" SKIM_EXTRACT="$EXTRACT" SKIM_REPLAY_PHASE="$mode" SKIM_REPLAY_FEED=new "${extra[@]}" \
       "$B/ionospotter-replay" a.cf32 > out.txt 2> err.txt )
   # the station table: between its head and the summary
   awk '/^call +kHz/ { on = 1; next } /^$/ { on = 0 } on { print $1 }' "$w/out.txt" | sort -u > "$w/calls"

@@ -66,7 +66,7 @@ for job in "${IQ[@]}"; do
   mkdir -p "$OUT/$d"
   ln -s "$G/$s.cf32" "$G/$s.cf32.meta" "$OUT/$d/"
   if [[ $mode == rtty ]]; then eng=(SKIM_RTTY_ENGINE=${engine:-classic} SKIM_CW_ENGINE=v2)
-  else eng=(SKIM_CW_ENGINE=${engine:-v2}); fi
+  else eng=(SKIM_CW_ENGINE=${engine:-v2} SKIM_EXTRACT=current); fi   # v4: the text extractor
   ( run SKIM_MODE=$mode "${eng[@]}" ${to:+SKIM_REPLAY_TO=$to} SKIM_REPLAY_RTTY_PAIRS=${pairs:+1} SKIM_REPLAY_FEED=new \
       "$REPLAY" "$OUT/$d/$s.cf32" \
       > "$OUT/$d/out.raw" 2> "$OUT/$d/feed.txt"

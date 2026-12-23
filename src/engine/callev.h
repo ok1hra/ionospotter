@@ -80,9 +80,9 @@ SkimCallevWord *skim_callev_word_copy(const SkimCallevWord *w);
 typedef enum {
   SKIM_CALLEV_FAST = 0,                /* a call read once: P ≥ 0.85         */
   SKIM_CALLEV_BALANCED,                /* P ≥ 0.90, dominance 2× — the
-                                        * engine's default (callev-replay,
-                                        * RTTY, the base of v2/gated/learned);
-                                        * the product's CW default is strict
+                                        * engine's default (RTTY, the base of
+                                        * v2/gated/learned); the product's CW
+                                        * default and callev-replay's is v2
                                         * (config.c)                         */
   SKIM_CALLEV_STRICT,                  /* P ≥ 0.95                           */
   SKIM_CALLEV_V2,                      /* extractor v2 (2026-12-11): balanced +

@@ -2,8 +2,9 @@
 
 `src/engine/callev.c` decides a CW v4 band's spots from v4's words — each with when it was keyed, its own
 frequency and level and the network's log-posterior rows under it — instead of from the text the decoder prints.
-`[decode] extractor = fast | balanced | strict | v2 | gated | learned` (default `strict` since 2026-12-13,
-`balanced` before; v2 below and EXTRACTOR-V2.md, gated EXTRACTOR-GATED.md, learned "The learned decision layer").
+`[decode] extractor = fast | balanced | strict | v2 | gated | learned` (default `v2` since 2026-12-23, `strict`
+from 2026-12-13, `balanced` before; v2 below and EXTRACTOR-V2.md, gated EXTRACTOR-GATED.md, learned "The learned
+decision layer").
 `current`, the text extractor (`callsign.c`) of before, left the choices on 2026-12-04 (Dan; "Off a contest"
 below: it spots callers and busts): a config that still names it gets the default, `SKIM_EXTRACT=current` keeps it
 for the benches. The other CW engines (v1, v2, v3, DeepCW v1) always use the text extractor.
@@ -718,14 +719,14 @@ K9JK was not read on the track within 900 s).
 
 Dan accepted v2k with its missed mark (held 6 of 568, one over the bound) as the preset **v2** (`[decode]
 extractor = v2`; `V2_KNOBS` in callev.c = variants.txt's v2k line; `--preset v2` gave v2k's spots on both real
-fixtures and on test4 scenes). Balanced stayed the default, byte for byte (the config's is strict since 2026-12-13
-— EXTRACTOR-GATED.md). Its story for a user, with the credits (Rudy N2WQ's proposals, Vojta OK1IAK's method):
+fixtures and on test4 scenes). Balanced stayed the engine's default, byte for byte (the config's was strict from
+2026-12-13 — EXTRACTOR-GATED.md — and is v2 since 2026-12-23). Its story for a user, with the credits (Rudy N2WQ's proposals, Vojta OK1IAK's method):
 [EXTRACTOR-V2.md](EXTRACTOR-V2.md). `[decode] extractor_shadow` (`SKIM_EXTRACT_SHADOW`) runs a second preset on
 the same words, recorded only — the callev trace's `"ev":"shadow"` lines, analysis.db `spot_ctx.shadow` and events
 kind `shadow`, status.json bands `shadow` — to refit P(role) on real air and to see v2 live beside balanced before
 any default changes. Since 2026-12-13 `extractor_shadow2` (`SKIM_EXTRACT_SHADOW2`) runs a third (`shadow2`,
-`spot_ctx.shadow2`, the events' `slot`); blank = v2 for shadow 1, gated for shadow 2, `none` = none; never the one
-in use nor the same one twice.
+`spot_ctx.shadow2`, the events' `slot`); blank = strict for shadow 1 (v2 while strict is the one in use; v2 from
+2026-12-13 to 12-23), gated for shadow 2, `none` = none; never the one in use nor the same one twice.
 
 ## The learned decision layer (preset `learned`, 2026-12-11, Dan)
 
@@ -984,10 +985,11 @@ with 16143 / 15950 / 174 (1.08 %) → 16162 / 15990 / 155 (0.96 %), without 1605
   map (`words.wtap.map`); the dump is byte-identical run to run and with any replay speed.
 - `ionospotter-callev-replay [--preset P] [--scp FILE] DIR` = what the live pipeline decides on those words
   (`SKIM_CALLEV_TRACE=1` prints the pipeline's own decisions: identical, 163 of 163 on a full IQ replay);
-  `--proto-dedup` drops a word two slots took as the prototype did. Its `--preset` is balanced unless given (the
-  product's default is strict); `--own DIR` = learned's day files, `--patterns FILE` = the Gated rule's
-  patt3ch.lst.
-- `SKIM_EXTRACT=current|fast|balanced|strict|v2|gated|learned` overrides the config (replays, the bench);
+  `--proto-dedup` drops a word two slots took as the prototype did. Its `--preset` is v2 unless given, as the
+  product's (balanced until 2026-12-23; `--rtty` balanced); `--own DIR` = learned's day files, `--patterns FILE` =
+  the Gated rule's patt3ch.lst.
+- `SKIM_EXTRACT=current|fast|balanced|strict|v2|gated|learned` overrides the config (replays, the bench;
+  `ionospotter-replay` takes v2 without it since 2026-12-23, the text extractor before);
   `SKIM_EXTRACT_SHADOW=PRESET` and `SKIM_EXTRACT_SHADOW2` run the shadows beside it (`none` = off);
   `SKIM_EXTRACT_RTTY`, `SKIM_EXTRACT_RTTY_SHADOW` the same for DeepRTTY.
 - Gate `callev`: synthetic scenes, and with `/var/tmp/skimmer-iq/callev/<hour>/` real band-hours byte for byte

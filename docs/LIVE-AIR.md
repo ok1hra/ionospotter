@@ -10,17 +10,18 @@ live signals and are off since 2026-10-13.
 
 Since then (as the code stands, 2026-12-23): the default CW engine is
 v4.1 DeepCW (2026-12-11) and its spots are decided by the evidence
-extractor (`src/engine/callev.c`, docs/EXTRACTOR.md; strict the default
-preset since 2026-12-13), with nothing of the text path running
+extractor (`src/engine/callev.c`, docs/EXTRACTOR.md; v2 the default
+preset since 2026-12-23, strict from 2026-12-13), with nothing of the
+text path running
 (pipeline.c `take_text`). The extractor rules and the feed gate below
 (min_score, the unknown call's hold, fresh, fold) are v2's and v3's —
 and v4's with `SKIM_EXTRACT=current`; the station table (snap, hold) and
 the feed's dedup (memo, RBN_RESPOT_S) take every CW spot (`ev_spot`).
 v3 reads v2's decoder switches under `SKIM_V3_*` names (switches.c). A
 plain `ionospotter-replay` still decodes with v3 and the text path
-(replay_main.c; `SKIM_CW_ENGINE=v4 SKIM_EXTRACT=strict` = the product's
-way); the evidence extractor's decisions replay from a word dump with
-`ionospotter-callev-replay`.
+(replay_main.c; `SKIM_CW_ENGINE=v4` = the product's way, extractor v2;
+`SKIM_EXTRACT=current` = v4 on the text path); the evidence extractor's
+decisions replay from a word dump with `ionospotter-callev-replay`.
 
 ## The bench
 

@@ -457,6 +457,10 @@ int main(int argc, char **argv) {
   SkimPipelineConfig cfg = {
     .cw_engine = SKIM_CW_ENGINE_V3,    /* the replay's own default (the product's
                                         * is v4); SKIM_CW_ENGINE overrides */
+    /* v4's spots: extractor v2, as the product's (2026-12-23); SKIM_EXTRACT
+     * overrides, current = the text extractor */
+    .ev = TRUE,
+    .ev_preset = SKIM_CALLEV_V2,
     .host = NULL,
     .port = 0,
     .iq_rate = 0,

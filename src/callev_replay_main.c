@@ -3,6 +3,8 @@
  *   ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated|learned] [--rtty] [--scp FILE] [--patterns patt3ch.lst]
  *                             [--own DIR] [--p] [--knob NAME=V]... DIR
  *
+ * --preset: v2 by default (the product's, 2026-12-23), RTTY's balanced (v2,
+ * gated and learned are CW's; the product refuses them for RTTY).
  * --own DIR: the station's own dictionary for the learned preset — its own
  * spots of the days before, IonoSpotter's day files (YYYYMMDD.tsv,
  * own_calls.h; tools/pileup-sim/nn/own.py export makes them).
@@ -78,7 +80,7 @@ static void on_spot(const SkimCallevSpot *s, gpointer user) {
 }
 
 int main(int argc, char **argv) {
-  const char *preset_s = "balanced", *scp = NULL, *patt = NULL, *own = NULL;
+  const char *preset_s = NULL, *scp = NULL, *patt = NULL, *own = NULL;
   gboolean proto = FALSE, rtty = FALSE;
   const char *dir = NULL;
   GPtrArray *knobs = g_ptr_array_new();
@@ -97,8 +99,8 @@ int main(int argc, char **argv) {
       return 2;
     }
   }
-  SkimCallevPreset preset;
-  if (!dir || !skim_callev_preset_parse(preset_s, &preset)) {
+  SkimCallevPreset preset = SKIM_CALLEV_V2;
+  if (!dir || (preset_s && !skim_callev_preset_parse(preset_s, &preset))) {
     g_printerr("usage: ionospotter-callev-replay [--preset fast|balanced|strict|v2|gated|learned] [--rtty] [--scp FILE] [--patterns patt3ch.lst] [--own DIR] [--proto-dedup] [--p] [--knob NAME=V]... DIR\n");
     return 2;
   }
@@ -202,6 +204,7 @@ int main(int argc, char **argv) {
   g_array_unref(recs);
   qsort(keep->data, keep->len, sizeof(Rec), rec_te);
 
+  if (!preset_s && rtty) { preset = SKIM_CALLEV_BALANCED; }   /* RTTY's own default */
   SkimCallev *x = rtty ? skim_callev_new_rtty(preset, on_spot, NULL)
                        : skim_callev_new(preset, on_spot, NULL);
   for (guint i = 0; i < knobs->len; i++) {

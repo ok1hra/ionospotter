@@ -6,8 +6,8 @@ every number and every rejected try is in [EXTRACTOR.md](EXTRACTOR.md).*
 CW v4 decodes the words. The **extractor** decides which call in those words is a station worth
 spotting: the one that owns its frequency (it calls CQ, TEST, sends TU), read well enough to be sure
 of it. **Extractor v2** is a new preset of IonoSpotter's evidence extractor (`[decode] extractor =
-v2`, Settings → Decoders → *CW v4 extractor*). Compared with *balanced* (the default when v2 came;
-strict since 2026-12-13), it spots fewer callers of a pileup as if they were the runner and fewer
+v2`, Settings → Decoders → *CW v4 extractor*; the default since 2026-12-23). Compared with *balanced*
+(the default when v2 came; strict from 2026-12-13), it spots fewer callers of a pileup as if they were the runner and fewer
 wrong calls, on contest air and off a contest alike, and it finds as many stations. It waits longer
 for its proof, so its spots come later. Since 2026-12-14 its spots carry the tag `v2.1` (a call cut in
 two joined, a portable call's piece held: [EXTRACTOR.md](EXTRACTOR.md), "A call cut in two").
@@ -100,8 +100,9 @@ not been measured yet. Dan's word: the latency is not critical.
 
 ## Trying it beside the one you use
 
-Settings → Decoders → **Shadow extractor 1** (and **2** beside it since 2026-12-13; by default v2 and
-the Gated rule): a second extractor on the same CW v4 words. It sends nothing; what it would have
+Settings → Decoders → **Shadow extractor 1** (and **2** beside it since 2026-12-13; by default strict
+— v2 where strict is the one in use — and the Gated rule; v2 and the Gated rule from 2026-12-13 to
+12-23): a second extractor on the same CW v4 words. It sends nothing; what it would have
 spotted is kept for comparison:
 
 - the analysis database (`analysis.db`, `[db] analysis`): every spot of the extractor in use carries
@@ -118,7 +119,7 @@ spotted is kept for comparison:
   every extractor's spots judged against the RBN hour by hour —
   [EXTRACTOR-GATED.md](EXTRACTOR-GATED.md), "Comparing it live".
 
-With v2 as shadow 1 (the default), after a few days (`sqlite3 spots.db`, then `ATTACH 'analysis.db' AS
+With v2 as shadow 1 (beside strict in use), after a few days (`sqlite3 spots.db`, then `ATTACH 'analysis.db' AS
 a;` — both in the state dir's `ionospotter/db/`):
 
 ```sql

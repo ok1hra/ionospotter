@@ -183,8 +183,8 @@ here; what was done and why is in git.
   "<call> 5NN"/"R <call>"; its spots go to the station table, the TCI sinks and
   the feed without the RBN gate. Presets fast / balanced / strict (how long a
   call read once waits); `current` (the text extractor) left the choices
-  2026-12-04 (Dan) — a config naming it gets the default (strict since
-  2026-12-13; balanced before), `SKIM_EXTRACT=current`
+  2026-12-04 (Dan) — a config naming it gets the default (v2 since
+  2026-12-23, strict from 2026-12-13; balanced before), `SKIM_EXTRACT=current`
   is the benches' way to it. CQWW 2026, 160 band-hours: held 1.2 % (W 1.1, text 28.1), recall
   86.8 (W 81.1), bust 0.2 (W 3.0). `ionospotter-callev-replay DIR` = the pipeline's
   decisions on a word dump (`SKIM_CALLEV_TRACE`); gate `callev`. Off a contest
@@ -256,12 +256,17 @@ here; what was done and why is in git.
   analysis.db's shadow events carry `mode`. Tools for an RTTY v2:
   `tools/pileup-sim --mode rtty` (ITA2 FSK, `realism.py`),
   `tools/callev-bench/rttyrun.sh` (JARTS 40 m vs RBN); tuned only on the
-  recorded RTTY contests' datalog (Dan: after 12-12/13 and the next weekend). The default is **strict** since
-  2026-12-13 (Dan: "hlavni extraktor byl strict, prvni shadow v2 a druhy
-  shadow ten novy od Freda" — config.c only; the golden runs the engine's
-  own default, unchanged), shadow 1 **v2** and shadow 2 **gated** by default
-  (blank = the default, `none` = none; tests that start the product point
-  `SKIM_EXTCMP_RBN` / `SKIM_PATT3CH_URL` at 127.0.0.1:9).
+  recorded RTTY contests' datalog (Dan: after 12-12/13 and the next weekend). The default is **v2** since
+  2026-12-23 (Dan: "Výchozí v2 všude"), shadow 1 **strict** (v2 while
+  strict is the one in use) and shadow 2 **gated** by default (blank = the
+  default, `none` = none); from 2026-12-13 strict, v2, gated (Dan: "hlavni
+  extraktor byl strict, prvni shadow v2 a druhy shadow ten novy od Freda").
+  The replay tools the same: `ionospotter-replay` with v4 (it decodes v3
+  unless said) and `ionospotter-callev-replay` (`--rtty` balanced) take v2
+  unless said; the golden, `engine-threads` and `tools/phase-calls-bench.sh`
+  pin v4's text path (`SKIM_EXTRACT=current`), the callev gate its presets.
+  Tests that start the product point `SKIM_EXTCMP_RBN` / `SKIM_PATT3CH_URL`
+  at 127.0.0.1:9.
 - **The Gated Rule (WX7V/WF8Z)** (2026-12-13, Dan, after Fred Krause WF8Z's
   mail comparing our extractors with his rule: balanced 906 real / 1.20 %
   unconfirmed, v2 909 / 1.35 %, his 842 / 0.52 %, 29–53 s later):
@@ -1125,7 +1130,7 @@ here; what was done and why is in git.
   "in GRID"), ASCII ≤ 40; `[station] locator` 6 characters (Dan: whole, to
   the RBN's node list) — a 4-character one only warns (the Aggregator sent
   it). SETT's level (the RBN's skimValLevel, "normal" on its node list) is
-  the extractor most CW bands decode with — `strict-0.1` by default, "text"
+  the extractor most CW bands decode with — `v2.1` by default, "text"
   without the evidence extractor — or `[rbn] level` as it is (2026-12-19,
   Dan; `rbn_level`/`sett_refresh` in headless_main.c, a minute's look);
   the Aggregator passes any one word on, how the RBN takes it is not known

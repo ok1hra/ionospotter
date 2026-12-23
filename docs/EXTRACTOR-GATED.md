@@ -134,8 +134,9 @@ unconfirmed). Older than 10 min = a first start (the hours between were not
 watched). Gate `extcmp`.
 
 Since 2026-12-13 (Dan) the shadows run by default — the extractor in use
-strict, shadow 1 v2, shadow 2 gated — so every station compares them from its
-first start. The page's range has Statistics' time bar under it (the whole
+strict, shadow 1 v2, shadow 2 gated; since 2026-12-23 v2 in use, shadow 1
+strict (v2 beside a strict one in use), shadow 2 gated — so every station
+compares them from its first start. The page's range has Statistics' time bar under it (the whole
 history, the window dragged; `GET /api/extcmp?…&end=T`).
 
 ## After the fact, from the datalog

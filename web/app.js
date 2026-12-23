@@ -5373,6 +5373,11 @@ function fillSettings(d) {
     else if (inp.tagName === 'TEXTAREA') inp.value = String(v || '').replace(/\\(n|\\)/g, (m, c) => (c === 'n' ? '\n' : '\\'));
     else inp.value = v;
   }
+  // shadow 1 left blank beside Strict in use is v2 (config.c), not its Strict
+  if (!d.values['decode.extractor_shadow'] && f.elements['decode.extractor'] &&
+      f.elements['decode.extractor'].value === 'strict' && f.elements['decode.extractor_shadow']) {
+    f.elements['decode.extractor_shadow'].value = 'v2';
+  }
   ohfDialsFill();                                    // its table from [ohf] dials, before the lock
   if (d.may_change) { goodRefresh(); speedPoll(false); }
   // [record] without enabled= (an older config): on while bands names any

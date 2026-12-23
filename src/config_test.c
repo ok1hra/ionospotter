@@ -121,20 +121,23 @@ int main(void) {
   {
     SkimHdConfig c;
     GError *err = NULL;
-    check("by default: strict, v2 and the Gated Rule beside it (2026-12-13)",
-          parse(&c, "[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_STRICT &&
-          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_V2 && c.ev_shadow2 &&
+    check("by default: v2, strict and the Gated Rule beside it (2026-12-23)",
+          parse(&c, "[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_V2 &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_STRICT && c.ev_shadow2 &&
           c.ev_shadow2_preset == SKIM_CALLEV_GATED);
-    check("extractor=v2 parses; shadow 1 (v2) the same = none, shadow 2 gated",
-          parse(&c, "[decode]\nextractor=v2\n[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_V2 &&
-          !c.ev_shadow && c.ev_shadow2 && c.ev_shadow2_preset == SKIM_CALLEV_GATED);
-    check("extractor_shadow=balanced beside strict runs it",
-          parse(&c, "[decode]\nextractor_shadow=balanced\n[bands]\n40m=7045500\n", NULL) && c.ev_preset == SKIM_CALLEV_STRICT &&
+    check("extractor=strict parses; shadow 1 then v2, shadow 2 gated",
+          parse(&c, "[decode]\nextractor=strict\n[bands]\n40m=7045500\n", NULL) && c.ev && c.ev_preset == SKIM_CALLEV_STRICT &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_V2 && c.ev_shadow2 && c.ev_shadow2_preset == SKIM_CALLEV_GATED);
+    check("extractor=gated: shadow 1 strict, shadow 2 (gated) the same = none",
+          parse(&c, "[decode]\nextractor=gated\n[bands]\n40m=7045500\n", NULL) && c.ev_preset == SKIM_CALLEV_GATED &&
+          c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_STRICT && !c.ev_shadow2);
+    check("extractor_shadow=balanced beside v2 runs it",
+          parse(&c, "[decode]\nextractor_shadow=balanced\n[bands]\n40m=7045500\n", NULL) && c.ev_preset == SKIM_CALLEV_V2 &&
           c.ev_shadow && c.ev_shadow_preset == SKIM_CALLEV_BALANCED);
     check("the shadow the same as the extractor = none; empty = the default; none = none",
           parse(&c, "[decode]\nextractor=v2\nextractor_shadow=v2\n[bands]\n40m=7045500\n", NULL) && !c.ev_shadow &&
           parse(&c, "[decode]\nextractor_shadow=\nextractor_shadow2=\n[bands]\n40m=7045500\n", NULL) && c.ev_shadow &&
-          c.ev_shadow_preset == SKIM_CALLEV_V2 && c.ev_shadow2 &&
+          c.ev_shadow_preset == SKIM_CALLEV_STRICT && c.ev_shadow2 &&
           parse(&c, "[decode]\nextractor_shadow=none\nextractor_shadow2=none\n[bands]\n40m=7045500\n", NULL) &&
           !c.ev_shadow && !c.ev_shadow2);
     check("shadow 2 the same as shadow 1 = none",

@@ -136,14 +136,14 @@ static const char DEFAULT_CONFIG[] =
   "# strict: how long a call waits for its proof; v2: extractor v2, fewer\n"
   "# callers and busts — docs/EXTRACTOR-V2.md; learned: v2.1's rules, a\n"
   "# learned model decides — docs/EXTRACTOR.md)\n"
-  "#extractor=strict\n"
+  "#extractor=v2\n"
   "# or gated: WX7V/WF8Z's Gated Rule (SparkGap's spot rule on the same words)\n"
   "# a second extractor on the same words, for comparison only (fast, balanced,\n"
-  "# strict, v2, gated or learned; none = none, empty = v2): its spots are never\n"
-  "# sent: they go to the datalog's callev trace, the analysis database, the\n"
-  "# status and the page comparing the extractors against the RBN\n"
-  "# (/extractors.html)\n"
-  "#extractor_shadow=v2\n"
+  "# strict, v2, gated or learned; none = none, empty = strict — v2 while the\n"
+  "# extractor is strict): its spots are never sent: they go to the datalog's\n"
+  "# callev trace, the analysis database, the status and the page comparing\n"
+  "# the extractors against the RBN (/extractors.html)\n"
+  "#extractor_shadow=strict\n"
   "# … and a second one beside it, the same way (empty = gated)\n"
   "#extractor_shadow2=gated\n"
   "# per-band raw decode logs in ~/.local/share/ionospotter/headless\n"
@@ -1392,13 +1392,13 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   {
     char *ex = g_key_file_get_string(kf, "decode", "extractor", NULL);
     h->ev = TRUE;
-    /* strict unless said (2026-12-13, Dan: the main extractor strict, v2 and
-     * the Gated Rule its shadows — compared against the RBN from the start) */
-    h->ev_preset = SKIM_CALLEV_STRICT;
+    /* v2 unless said (2026-12-23, Dan: "Výchozí v2 všude"; strict from
+     * 2026-12-13, with v2 and the Gated Rule its shadows) */
+    h->ev_preset = SKIM_CALLEV_V2;
     if (ex) { g_strstrip(ex); }
     /* "current" (the text extractor) left the choices on 2026-12-04 (Dan):
      * off a contest it spots callers (held 9 %) and busts (7 %); a config
-     * that still names it gets the default (strict). SKIM_EXTRACT=current
+     * that still names it gets the default (v2). SKIM_EXTRACT=current
      * keeps it for the benches. */
     if (ex && ex[0] && g_ascii_strcasecmp(ex, "current") != 0) {
       if (!ev_preset_of(ex, &h->ev_preset)) {
@@ -1412,9 +1412,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   {
     /* the shadow extractor (2026-12-11, Dan): its spots only compared */
     char *ex = g_key_file_get_string(kf, "decode", "extractor_shadow", NULL);
-    /* v2 unless said, "none" = none (2026-12-13, Dan) */
+    /* strict unless said — v2 while strict is the one in use — "none" = none
+     * (2026-12-23, Dan; v2 from 2026-12-13, while strict was the default) */
     h->ev_shadow = FALSE;
-    h->ev_shadow_preset = SKIM_CALLEV_V2;
+    h->ev_shadow_preset = h->ev_preset == SKIM_CALLEV_STRICT ? SKIM_CALLEV_V2 : SKIM_CALLEV_STRICT;
     if (ex) { g_strstrip(ex); }
     if (!ex || g_ascii_strcasecmp(ex, "none") != 0) {
       if (ex && ex[0] && !ev_preset_of(ex, &h->ev_shadow_preset)) {

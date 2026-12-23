@@ -316,17 +316,18 @@ Settings and Log stay closed until the password is set once, as above.
 
 ## What it does
 
-- **CW**, decoded by decoder **v3.1** (the default: v2's soft-decision Viterbi
-  decoder for stations it reads well, plus a weak-signal path with a matched
-  filter on the carrier and a call reader that confirms MASTER.SCP calls in
-  the audio, with the precision rules that keep its corrections from busting
-  calls — [`docs/CW-V3.md`](docs/CW-V3.md)), by v2 itself (`cw:v2`,
-  `[decode] engine=v2`), by the neural **v4.1 DeepCW** (`cw:v4`,
+- **CW**, decoded by the neural **v4.1 DeepCW** (the default, `cw:v4`,
   `[decode] engine=v4`: e04's DeepCW v2 narrow network as a C forward pass
   on the CPU, its weights built in, with a call reader that confirms
   MASTER.SCP calls on the network's posteriors —
-  [`docs/DEEPCW-V4.md`](docs/DEEPCW-V4.md)), or by **DeepCW v1** when an
-  ONNX Runtime and its model are installed.
+  [`docs/DEEPCW-V4.md`](docs/DEEPCW-V4.md)), by decoder **v3.1** (`cw:v3`,
+  for a small or hot PC: v2's soft-decision Viterbi decoder for stations it
+  reads well, plus a weak-signal path with a matched filter on the carrier
+  and a call reader that confirms MASTER.SCP calls in the audio, with the
+  precision rules that keep its corrections from busting calls —
+  [`docs/CW-V3.md`](docs/CW-V3.md)), by v2 itself (`cw:v2`,
+  `[decode] engine=v2`), or by **DeepCW v1** when an ONNX Runtime and its
+  model are installed.
   CQ World Wide CW 2026, the whole contest (155 band-hours) against CW
   Skimmer Server running live from the same board, the RBN as referee: CW v4
   with the evidence extractor found 86.8 % of the stations (CW Skimmer 81.0 %)
@@ -334,20 +335,22 @@ Settings and Log stay closed until the password is set once, as above.
   [the comparison, hour by hour](https://ok1hra.github.io/ionospotter/cqww2026-extractors.html)
   ([source](docs/cqww2026-extractors.html)).
   The extractor is chosen in Settings → Decoders (`[decode] extractor`:
-  fast, balanced, strict — the default —, or **v2**: on CQ WW as many
-  stations with 1.3 % callers spotted as runners and 0.2 % wrong calls,
-  off a contest 0.7 % wrong calls against balanced's 1.3 % — the
+  fast, balanced, strict, **v2** — the default since 2026-12-23 (strict
+  from 2026-12-13): on CQ WW as many stations with 1.3 % callers spotted
+  as runners and 0.2 % wrong calls, off a contest 0.7 % wrong calls
+  against balanced's 1.3 % — the
   [manual's comparison](docs/MANUAL.md#extractors) and
   [how v2 was made](docs/EXTRACTOR-V2.md), from Rudy N2WQ's proposals on
   Vojta OK1IAK's synthetic truth), or **gated** — the Gated Rule
   (WX7V/WF8Z) of the SparkGap skimmer, Chris White WX7V's with Fred Krause
   WF8Z's additions, ported to C
   ([`docs/EXTRACTOR-GATED.md`](docs/EXTRACTOR-GATED.md)).
-  `[decode] extractor_shadow` and `extractor_shadow2` (v2 and gated by
-  default, `none` = none) run two more on the same words for comparison
-  only: their spots are never sent, they go to the analysis database, the
-  datalog, the status and a page that compares all of them against the RBN
-  hour by hour (`extractors.html`, linked from Statistics);
+  `[decode] extractor_shadow` and `extractor_shadow2` (strict — v2 beside
+  a strict one in use — and gated by default, `none` = none) run two more
+  on the same words for comparison only: their spots are never sent, they
+  go to the analysis database, the datalog, the status and a page that
+  compares all of them against the RBN hour by hour (`extractors.html`,
+  linked from Statistics);
   `tools/extcmp-retro.sh` makes the same comparison after the fact from
   [datalog] sessions.
   The decoder and the RBN feed are tuned on live air against CW Skimmer
@@ -622,7 +625,7 @@ Settings and Log stay closed until the password is set once, as above.
   there, and `[station] locator` with 6 characters, as the Aggregator asks;
   the RBN's node list shows them. Its validation level (`SKIMMER/SETT`,
   CW Skimmer's "Normal") is the extractor the CW bands decode with —
-  `strict-0.1` by default — or `[rbn] level`, a word of one's own
+  `v2.1` by default — or `[rbn] level`, a word of one's own
   (`Normal` as before). Its spot lines are CW Skimmer Server's
   too, column for column and without a mode word (WPM = CW, BPS = RTTY):
   the Aggregator expects the SNR and the speed right after the call, and
@@ -1506,7 +1509,7 @@ name the engine does not read is warned about.
 | `SKIM_DEEPCW_URL=<url>` | Fetch the DeepCW v1 model from a mirror |
 | `SKIM_VOACAPL=<path>` | Run this voacapl instead of the one on PATH |
 | `SKIM_VOACAP_SSN_URL=<url>` | Take NOAA's predicted sunspot numbers from somewhere else |
-| `SKIM_EXTRACT=fast\|balanced\|strict\|v2\|current` | CW v4's extractor for this run (`current` = the text extractor, benches only) |
+| `SKIM_EXTRACT=fast\|balanced\|strict\|v2\|gated\|learned\|current` | CW v4's extractor for this run (`current` = the text extractor, benches only) |
 | `SKIM_EXTRACT_SHADOW=<preset>\|none` | A shadow extractor for this run (overrides `[decode] extractor_shadow`) |
 | `SKIM_EXTRACT_SHADOW2=<preset>\|none` | The second shadow extractor for this run (overrides `[decode] extractor_shadow2`) |
 | `SKIM_EXTCMP_RBN=host:port` | The RBN telnet the extractors' comparison logs in to (the gates' stand-in) |

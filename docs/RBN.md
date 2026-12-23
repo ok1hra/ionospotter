@@ -37,8 +37,8 @@ Facts from hra2 (2026-11-19, Aggregator v6.4):
   tried offline under Wine, no network: `vlAggressive` → "Aggressive",
   `vlStrict` → "Strict", `vlstrict-0.1` → "strict-0.1". Now both ports
   answer `[rbn] level` as it is, else the extractor most CW bands decode
-  with here (`strict-0.1`, `v2.1`, `learned-0.2o` …; `text` without the
-  evidence extractor), else (none here — a hub whose workers decode its CW,
+  with here (`v2.1` by default, `strict-0.1`, `learned-0.2o` …; `text`
+  without the evidence extractor), else (none here — a hub whose workers decode its CW,
   the start before the decoders) the one the config gives a CW v4 band, and
   `Normal` with no CW at all; looked at again every minute (learned's tag
   moves). How the RBN takes a word that is not CW Skimmer's is NOT known:

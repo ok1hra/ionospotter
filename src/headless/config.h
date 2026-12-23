@@ -54,9 +54,10 @@
  *            falls behind): the threads a band's channels are spread over
  *            (SkimPipelineConfig.threads),
  *            v4_guard (default true): the governor's v4 load guard,
- *            extractor = fast|balanced|strict|v2|gated|learned|current (default balanced): who
+ *            extractor = fast|balanced|strict|v2|gated|learned (default v2): who
  *            decides a CW v4 band's spots — the evidence extractor with that
- *            preset (callev.h), or current = the text extractor (callsign.c),
+ *            preset (callev.h); current (the text extractor, callsign.c) gets
+ *            the default — SKIM_EXTRACT=current is the benches' way to it,
  *            suppress_cw_on_rtty (default false: rtty_pairs.h),
  *            rtty_adaptive (default false), rtty_adaptive_spots (100),
  *            rtty_adaptive_minutes (2): the RTTY decoders on at each full
