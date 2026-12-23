@@ -11,8 +11,8 @@ it the page, the WebSocket of the uplink and the viewers' sockets.
 
 Decided 2026-12-08 (Dan):
 
-- a visitor of the server signs in with nothing — his address and what he
-  did are logged;
+- a visitor of the server signs in with nothing — their address and what
+  they did are logged;
 - an IonoSpotter must have `[feed] call` to upload — it is the station's
   identity;
 - only release builds take part ("signed binaries"); a development build is
@@ -40,9 +40,12 @@ the update, not a running process. What the server does instead:
    installation cannot speak as a call already known; the server's manager
    may release a binding (a reinstall) or block a call.
 3. **Plausibility.** A valid call (`skim_callsign_is_valid`), a frequency on
-   an amateur band, a mode of the list, at most so many spots a minute and
-   mode, a message of bounded length — anything else is dropped and counted
-   on its station.
+   an amateur band (2200 m … 6 m), a mode of the list (CW RTTY FT8 FT4 JS8
+   JTTY WSPR OHF), a time from 2 h 5 min back to 2 min ahead, SNR, WPM and
+   Φ in their ranges, a message without control characters, at most
+   `[clients] spots_per_min` a minute a station — anything else is dropped
+   and counted on its station; over 5 × that dropped in a minute closes
+   the connection (`rate`).
 
 ## The uplink protocol (version 1)
 
@@ -57,12 +60,12 @@ most 4096 bytes; a longer one closes the socket.
 S → C  {"t":"challenge","proto":1,"nonce":"<base64 32 B>","server":"<name>"}
 C → S  {"t":"hello","proto":1,"call":"OK1HRA","version":"0.12.4","build":"",
         "loc":"JO60","sess":"<base64 12 B>","pk":"<base64 32 B>",
-        "sig":"<base64 64 B>","wf":false,"name":"<free text ≤ 40>"}
+        "sig":"<base64 64 B>","wf":false,"name":"<free text ≤ 40>",
+        "users":N,"per_ip":N}
 S → C  {"t":"welcome","ack":N}   |   {"t":"refused","why":"…","text":"…"}
 C → S  {"t":"spot","s":N,"ts":unix,"call":…,"mode":…,"hz":…,"snr":…,
-        "wpm":…,"nocq":true?,"msg":"…"?,"ph":dB?,"how":"mrc"?}
-C → S  {"t":"state","ts":unix,"on":["20m:CW","20m:FT8",…],
-        "bands":[{"b":"20m","lo":14000000,"hi":14096000},…]}
+        "wpm":…,"nocq":true?,"msg":"…"?,"ph":dB?,"how":"mrc"?,"alone":"a"?}
+C → S  {"t":"state","on":["20m:CW","20m:FT8",…]}
 S → C  {"t":"ack","s":N}
 ```
 
@@ -81,15 +84,21 @@ S → C  {"t":"ack","s":N}
   20 000 spots).
 - The server acknowledges at most once a second. A spot whose `s` is not
   above the last one of its session is a repeat and is dropped silently.
-- `state` comes at the hello and every minute: which band × mode decodes now
-  (a paused, scheduled-off or guarded one is not listed). The comparison
-  counts a station only in the minutes it was decoding that band and mode.
+- `state` comes after the welcome, at once when it changes (the station
+  looks every 30 s) and else every minute: which band × mode decodes now
+  (a paused, scheduled-off or guarded one is not listed; the server keeps
+  only its own bands and modes). The comparison counts a station only in
+  the minutes it was decoding that band and mode.
+- `users`, `per_ip`: how many may watch the station's waterfall through
+  the server ("How many watch at once"); `alone`: merged decoding, the
+  antennas that alone decoded the spot (`a`, `b`, `ab`).
 - `why` of a refusal: `proto`, `version` (not a release), `dev` (a build
-  with a suffix), `call` (no or an invalid call), `key` (the call is bound to
-  another key), `sig` (the signature does not hold), `blocked`, `full`,
-  `later` (the release check could not answer now).
-  The client waits a minute after `full` and `later`, an hour after any other (its
-  status says why), 5 s → 60 s after a dropped socket.
+  with a suffix), `call` (no or an invalid call), `key` (the call is bound
+  to another key), `sig` (the signature does not hold), `blocked`, `full`,
+  `later` (the release check could not answer now), `replaced` (a newer
+  connection of the same call: the old one goes), `rate` (far over the spots
+  a minute). The client waits a minute after `full` and `later`, an hour
+  after any other (its status says why), 5 s → 60 s after a dropped socket.
 
 ## Install
 
@@ -128,13 +137,21 @@ both AppImages of a release with one key and one password. CI
 
 `[server]` in headless.ini (Settings → Spots out → IonoSpotter Server):
 `enabled`, `url` (`wss://host/up`), `name` (≤ 40 characters, shown
-there). `[feed] server` = the modes that go (Where the spots go; every mode
-by default). What goes: every spot `spot_log_add` sees — this spotter's,
-its workers', the stations heard not calling CQ (marked `nocq`) — never a
-peer's (another station: it uploads its own). Every 30 s the band × mode
-list that decodes (`prop_on`: a guard, a schedule, the receiver offline
-take a band out). status.json `uplink`; its `url` and `fingerprint` go to
-the manager only.
+there), `waterfall` and `kbps` ("The waterfall through the server").
+`[feed] server` = the modes that go (Where the spots go; every mode by
+default). What goes: every spot `spot_log_add` sees — this spotter's, its
+workers', the stations heard not calling CQ (marked `nocq`) — never a
+peer's (another station: it uploads its own). A worker never connects
+(`SKIM_HD_CLUSTER_OFF`): its spots go up through its hub. Every 30 s the
+band × mode list that decodes (`prop_on`: a guard, a schedule, the
+receiver offline take a band out). status.json `uplink`; its `url` and
+`fingerprint` go to the manager only.
+
+The setup guide has a step of its own (`WZ_SERVER` in app.js): a station
+never set up (no `[server] url`) gets it on,
+`wss://ionospotter.remoteqth.com/up`, its name the locator's square until
+one is typed, the waterfall shared; the step's Measure the connection
+fills the viewers and `kbps`. A station set up keeps its own values there.
 
 ## The server
 
@@ -143,9 +160,9 @@ the manager only.
 `~/.config/ionospotter-server/server.ini`, written with its defaults on the
 first start (then exit 2: `[server] host` must be set). The state:
 `$STATE_DIRECTORY` or `~/.local/state/ionospotter-server` — `clients.tsv`
-(each call's key, blocked), `sessions.tsv` (each session's last spot, so a
-restart does not take a station's 2 h again), `releases.txt` (the versions
-found signed).
+(each call's key, blocked), `sessions.tsv` (each session's last spot, kept
+3 h, so a restart does not take a station's 2 h again), `releases.txt`
+(the versions found signed), `note.ini` (the manager's note).
 
 ```
 [server]
@@ -161,13 +178,16 @@ release_keys =               ; minisign public keys beside the built-in ones
 ```
 
 It serves `/up`, the page (`/`, web-server/ built in), `/api/stations`
-(the server's name and the stations online: call, locator, name, version,
-since, spots, dropped, what decodes, `spots30` = the entries it spotted in
-30 min) and `/api/spots` (`?minutes=` 1–120: the merged entries, below).
+(the server's name and version, `now`, the stations online — call,
+locator, name, version, `wf`, since, spots, dropped, what decodes,
+`spots30` = the entries it spotted in 30 min —, `ops` = the page's windows
+open now (25 s), `telnet` = the telnet port's clients, `note` while the
+manager's note is on) and `/api/spots` (`?minutes=` 1–120, default 30:
+the merged entries, below).
 
 ```
 [page]
-locator = JO60               ; the map's centre (4 or 6 characters)
+locator = JO60               ; the map's centre (4/6 characters; none = JN18)
 [telnet]
 port = 7300                  ; every spot of every station; 0 = off
 listen =                     ; empty = every address
@@ -204,23 +224,30 @@ frequency is within 300 Hz (CW, RTTY) or 50 Hz (the digital modes: dial +
 audio) of the entry's and it came within 10 min of the entry's newest; an
 entry keeps each spotter once, at its newest spot, and goes 2 h after its
 newest. `/api/spots` gives an entry as the station's spot (its first
-spotter's numbers, `src` = that spotter, `t` = the newest) with `n` and
-`reporters` [{src, t, khz, snr, speed, phase, how, nocq}].
+spotter's numbers and `alone`, `src` = that spotter, `t` = the newest,
+`msg` the newest one's, `nocq` only when every spotter's spot is) with `n`
+and `reporters` [{src, t, khz, snr, speed, phase, how, alone, nocq}].
 
 ## The page
 
-`web-server/` (index.html, server-app.js, server.css) beside the station's
-own `app.css`, `map.js`, `cont.js`, `dxc.js` and the map's data — one copy
-of each in the tree, built into the server (`server.gresource.xml`). The
-header lists the stations online (a chip each: call, square, name; its tip
-the version, since when, what it decodes) and a bar each: the stations it
-spotted in 30 min. A click on a chip or a bar shows only its spots, again
-every station's. The map and the DX cluster are the station page's, the DX
+`web-server/` (index.html, server-app.js, server.css, admin.html, admin.js)
+beside the station's own `app.css`, `map.js`, `cont.js`, `dxc.js`,
+`hardreload.js`, the map's data, the fonts and the logo — one copy of each
+in the tree, built into the server (`server.gresource.xml`). The top bar's
+strip says the stations online, the stations spotted in 30 min, telnet N,
+OPs N and the version, a `|` between them as on the station's page
+(`drawHead`). Under it the stations online (a chip each: call, square, name,
+🔊 when it shares its waterfall; its tip the version, since when, what it
+decodes) and a bar each: the stations it spotted in 30 min. A click on a
+chip or a bar shows only its spots, again every station's. The map (its age
+5 / 10 / 15 / 30 min) and the DX cluster are the station page's, the DX
 cluster in its server mode (`Dxc.setServer`): From = the station, on at a
 first look; its filter lists the stations; an entry several stations heard
-carries "+N" — a click opens the palette of each one's time, frequency,
-SNR, WPM and Φ, the loudest first. The speaker: "The waterfall through
-the server".
+carries "+N" — a click opens the palette of each one's time, frequency, SNR,
+WPM and Φ, the loudest first ("A alone" where an antenna alone decoded it).
+The speaker: "The waterfall through the server". A new version of the server
+reloads the page by itself, Ctrl-F5's way (`hardreload.js`; not while a text
+field has the focus, a dialog or that palette is open).
 
 Visitors sign in with nothing: each is logged in
 `<state>/access-YYYYMMDD.tsv` (UTC: time, address, method, path, status,
@@ -300,20 +327,21 @@ What a manager does there: the server's state (version, stations online,
 waterfalls watched, telnet clients, what spots.db holds, the updater — with
 the station's **Check now**, **Install now** and **Back to …**: `POST
 /api/admin/update action=check|install|rollback`, `skim_hd_updater_action`,
-2026-12-10, Dan); the **note** (2026-12-11, Dan: a planned outage and
-such) — `POST /api/admin/note on=1|0 text=…` (≤ 1000 characters, CR LF →
-LF, other control characters out; on with an empty text = off), kept in
+2026-12-10, Dan); the **note** (2026-12-11, Dan: a planned outage and such)
+— `POST /api/admin/note on=1|0 text=…` (≤ 1000 characters, CR LF → LF, other
+control characters out; on with an empty text = off), kept in
 `<state>/note.ini`; while it is on `/api/stations` carries `note` and the
 public page shows it as a strip under its top bar in Settings' "unsaved
 changes" amber, × hides that text in the visitor's browser (localStorage
-`sknote`), a changed text shows again; the
-stations kept — call, key fingerprint, first seen, online or not — with
-**release key** (the call's next connection binds anew: a reinstall),
-**block** / **unblock** (a block drops it at once, the station shows
-"refused: blocked") and **drop** (this connection ends; it comes back by
-itself); the visitors' log by day (its last 2000 lines, a filter); the
-password changed (every other session ends). Each action is in the
-server's log with the manager's address.
+`sknote`), a changed text shows again; the stations kept — call, key
+fingerprint, first seen, online or not — with **release key** (the call's
+next connection binds anew: a reinstall — a station refused `key` tries
+again within the hour), **block** / **unblock** (a block drops it at once,
+the station shows "refused: blocked") and **drop** (this connection ends,
+refused `full`; it comes back by itself a minute later); the visitors' log
+by day (its last 2000 lines, a filter); the password changed (every other
+session ends). Each action is in the server's log with the manager's
+address.
 
 What stays shared on the public origin: a station's page there can read
 and write that origin's localStorage (the DX cluster's filters of the
@@ -346,14 +374,15 @@ seats and limits) that needs no
 sign-in (the server's visitors sign in with nothing; it logs them).
 
 Two whitelists. The server: GET only, a socket's Origin its own, an address
-16 requests waiting, an answer 20 s and 8 MB at most; a socket handler a sharing station (`/rx/CALL/ws`: one path
-with both kinds of handler makes libsoup answer a GET 400). The station
-(`skim_uplink_relay_allowed`): the page, its static files (.js .css .svg
-.ttf .png .bin), status.json, /api/spots, /api/ft8|js8|wspr|jtty,
-/api/visitor, /api/banner, /banner.img and the socket /ws/waterfall —
-never a POST, /api/config, /api/log, /api/db, stats.json, Fast RX. `[server]
-kbps` (0 = none) caps the binary bytes it sends (a packet over the cap is
-dropped).
+16 requests waiting, an answer 20 s and 8 MB at most; a socket handler a
+sharing station (`/rx/CALL/ws`: one path with both kinds of handler makes
+libsoup answer a GET 400). The station (`skim_uplink_relay_allowed`): the
+page, its static files (.js .css .svg .ttf .png .bin), status.json,
+/api/spots, /api/ft8|js8|wspr|jtty|ohf, /api/visitor, /api/banner,
+/banner.img and the socket /ws/waterfall — never a POST, any other /api/ or
+/ws/ (/api/config, /api/log, /api/db), stats.json, Fast RX (rx.html),
+link.html. `[server] kbps` (0 = none) caps the binary bytes it sends (a
+packet over the cap is dropped).
 
 How many watch at once (2026-12-09, Dan: "strop nemá být v kódu pevný, ale
 vycházet z měření, a všichni po cestě mají to číslo zvládnout použít"): ONE
@@ -374,7 +403,7 @@ left), `server-uplink` (the hello's numbers, a hello of before).
 
 The server page's speaker: a spot heard by a station that shares its
 waterfall carries one; a click lists those stations, the loudest first, each
-a link `rx/CALL/#listen=HZ&mode=CW` — the station page tunes itself from it
+a link `rx/CALL/#listen=HZ&mode=MODE` — the station page tunes itself from it
 (app.js `tuneFromHash`, also a plain link on a station). The station's
 status.json `uplink.relay` {viewers, http, dropped}.
 
@@ -392,16 +421,18 @@ status.json `uplink.relay` {viewers, http, dropped}.
   `server_main.c`;
   `src/server_q_main.c` = ionospotter-server-q (the comparison).
 - Gates: `server-uplink` (one process: spots, sent again after the server
-  was away, every refusal, the spot checks, the readers on junk, the
-  relay's whitelist), `server-mock` (both programs: ionospotter on the mock
-  source → a running server — spots, telnet, the page through the server
-  without Settings, /api/config and /api/log refused, a POST refused, no
-  sign-in, the waterfall's socket through it, another origin refused;
-  `ionospotter-server-relay-probe` is its browser; needs `minisign`, else
-  skipped), `server-merge` (entries:
-  within / beyond the frequency and the time, the digital 50 Hz, the counts,
-  expiry), `server-telnet` (the dialect, every station's line, not-CQ
-  never, a bad call asked again, 8 an address), `server-compare` (the store
-  and the helper on a known case: both, alone, a band one did not decode,
-  not-CQ, a gap, the frequency; the ΔSNR bins; the walls), `config`
+  was away, every refusal, the spot checks, the readers on junk, the relay's
+  whitelist), `server-mock` (both programs: ionospotter on the mock source →
+  a running server — spots, telnet, the page through the server without
+  Settings, /api/config and /api/log refused, a POST refused, no sign-in,
+  the waterfall's socket through it, another origin refused; the manager —
+  never through a proxy, the setup code, a block, the note, the updater's
+  buttons; `ionospotter-server-relay-probe` is its browser; needs
+  `minisign`, else skipped), `server-page` (node: the page's script over a
+  stand-in DOM draws the header — stations, telnet, OPs), `server-merge`
+  (entries: within / beyond the frequency and the time, the digital 50 Hz,
+  the counts, expiry), `server-telnet` (the dialect, every station's line,
+  not-CQ never, a bad call asked again, 8 an address), `server-compare` (the
+  store and the helper on a known case: both, alone, a band one did not
+  decode, not-CQ, a gap, the frequency; the ΔSNR bins; the walls), `config`
   ([server]).
