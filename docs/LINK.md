@@ -17,7 +17,8 @@ app = https://log.example.org/
 ```
 
 `origins = *` answers any page: the spots then go to whatever page asks for
-them. The application under `app` may link without being listed.
+them. The application under `app` may link without being listed (its
+origin is added to the list). 32 origins at most.
 
 ## Why messages between windows
 
@@ -37,7 +38,7 @@ browser's same-origin rule. What two origins have in common:
 
 - IonoSpotter opens the application: `[link] app`, the link in the page's
   header (`app log.example.org`).
-- or the application opens IonoSpotter: `window.open('http://spotter:8073/')`.
+- or the application opens IonoSpotter: `window.open('http://spotter:8074/')`.
 
 The page sends the spots and the spot picked, and shows a frequency it is
 asked. It works between http and https, and for a visitor signed in to the
@@ -55,7 +56,11 @@ IonoSpotter's page need not be open. Its limits are the browser's:
 - a spotter that asks its visitors to **sign in** gives the bridge nothing
   from outside its `[visitors] free_from` (a frame of another site gets no
   cookie): the bridge answers `error: "login"` — use way 1;
-- the spots only: there is no page to pick a spot on or to show a frequency.
+- the spots only: there is no page to pick a spot on or to show a frequency;
+- the bridge is a window of its own for `[access]`: from outside
+  `free_from` it holds a seat (an id of its own, `X-Sk-Seat`) and gives it
+  back when its frame goes (`POST /api/seat`), so it counts against
+  `per_ip` like a page.
 
 Only `link.html` may be framed, and only by the listed applications (its
 `Content-Security-Policy: frame-ancestors`); the page itself — Settings above
@@ -75,7 +80,7 @@ From the link to the application:
 | type | fields | when |
 |---|---|---|
 | `ready` | `role`: `"page"` or `"bridge"` | once the link has loaded, to its parent and its opener (and to the application it opened, until that says hello). The message's own `origin` is the spotter's: answer there |
-| `hello` | `role`, `version` (IonoSpotter's), `spotter`: `{call, locator}`, `bands`: `[{band, lo_hz, hi_hz}]`, `send`: what this link sends (`["spots", "click"]`, a bridge `["spots"]`), `accept`: what it takes (`["tune"]`, a bridge `[]`) | the answer to the application's `hello` |
+| `hello` | `role`, `version` (IonoSpotter's), `spotter`: `{call, locator}` (the locator as status.json gives this browser: its square but to a manager), `bands`: `[{band, lo_hz, hi_hz}]`, `send`: what this link sends (`["spots", "click"]`, a bridge `["spots"]`), `accept`: what it takes (`["tune"]`, a bridge `[]`) | the answer to the application's `hello` |
 | `spots` | `spots`: an array, oldest first; `backlog: true` on the first one | after `hello` the minutes asked for, then each new spot within ~10 s. An empty array after an `error`: the spots come again |
 | `click` | `call`, `hz`, `mode`, `band` | the page's user marked a row of the DX cluster or pressed its speaker (way 1 only) |
 | `tuned` | `hz`, `ok`; `why` when not | the answer to `tune` |
@@ -102,8 +107,8 @@ From the application to the link:
 
 | type | fields | |
 |---|---|---|
-| `hello` | `app`: its name (shown on the spotter's page), `want`: `["spots", "click"]` or a part (default both), `minutes`: how far back the first `spots` goes, 0–60 (default 0: only what comes) | first, and again to change what it wants |
-| `tune` | `hz`, `mode` (optional) | way 1: the page opens the waterfall on that frequency and listens there. Answered with `tuned` — `ok: false` outside the bands received |
+| `hello` | `app`: its name (shown on the spotter's page, 60 characters), `want`: `["spots", "click"]` or a part (default both), `minutes`: how far back the first `spots` goes, 0–60 (default 0: only what comes) | first, and again to change what it wants |
+| `tune` | `hz` (100 kHz – 1 GHz), `mode` (optional: CW, RTTY, FT8, FT4, JS8, WSPR or JTTY; anything else is none) | way 1: the page opens the waterfall on that frequency and listens there. Answered with `tuned` — `ok: false` with `why` outside the bands received or from a bridge; before the application's `hello` it is not answered |
 | `bye` | | unlink (a closed window unlinks by itself) |
 
 Up to 8 applications at a time on one page or bridge.
@@ -115,7 +120,7 @@ let link = null, origin = '';
 addEventListener('message', (ev) => {
   const m = ev.data;
   if (!m || m.ionospotter !== 1) return;
-  if (ev.origin !== 'http://spotter.lan:8073') return;   // the spotter you mean, no other page
+  if (ev.origin !== 'http://spotter.lan:8074') return;   // the spotter you mean, no other page
   if (m.type === 'ready') {
     link = ev.source; origin = ev.origin;
     link.postMessage({ ionospotter: 1, type: 'hello', app: 'MyLog', minutes: 15 }, origin);
@@ -125,8 +130,8 @@ addEventListener('message', (ev) => {
     rig.tune(m.hz, m.mode); log.prefill(m.call);
   }
 });
-// way 2: <iframe hidden src="http://spotter.lan:8073/link.html"></iframe>
-// way 1: window.open('http://spotter.lan:8073/')        — or be opened by the spotter's header link
+// way 2: <iframe hidden src="http://spotter.lan:8074/link.html"></iframe>
+// way 1: window.open('http://spotter.lan:8074/')        — or be opened by the spotter's header link
 // later: link.postMessage({ ionospotter: 1, type: 'tune', hz: 7012300, mode: 'CW' }, origin);
 ```
 
