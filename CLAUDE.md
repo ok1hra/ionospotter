@@ -1003,7 +1003,9 @@ here; what was done and why is in git.
   `stream=skrs-fast`, an SKRS session of n = 0), 
   `fs_dbm` (the S-meter's full scale: +10, the TRX-duo −2 — none measured).
   The board is found from the Zynq's IDCODE + the EEPROM's `hw_rev`
-  (TRX-duo = 7z010 without one; its hostname is no proof), the agent (0.10)
+  (TRX-duo = 7z010 without one, or with a 125-14's — Dan's holds
+  `STEM_125-14_v1.1` — and fventuri's `*_trx_duo` apps on the card, why
+  `image`; its hostname is no proof), the agent (0.10)
   says it in the discovery (SKRP 0x24–0x29) and checks the bitstream's
   board word (sts[8], bit_version 0.8); `[rp] board` (auto | key) names
   it — named, config.c refuses what the board cannot do
