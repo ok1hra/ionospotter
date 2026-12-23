@@ -962,7 +962,9 @@ here; what was done and why is in git.
   serves. Gate `https`; WEB-SECURITY.md "HTTPS".
 - **The skimmer's own FPGA** (`docs/FPGA.md`, branch fpga 2026-11-27):
   `fpga/` (red-pitaya-notes' build, pinned; `fpga/build.sh`, Vivado 2025.2
-  on hra2 with the service stopped) builds `ionospotter_rp_122_88`: 24 slots,
+  on hra3 in ~/Xilinx since 2026-12-07, niced beside the live service —
+  hra2 with the service stopped before; FPGA.md's end) builds
+  `ionospotter_rp_122_88`: 24 slots,
   each its own input, frequency and rate, two CICs + time-shared FIR and
   half-bands at unity gain, a DMA ring, a hardware index in every word,
   ADC peaks/clips (0.5: no DAC, a 16-bit mixer into a 3-stage CIC, an
