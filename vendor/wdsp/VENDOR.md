@@ -57,4 +57,5 @@ symbols at link time name the next `.c` of the closure. Record additions here.
 2. `diff -r` our subset files against the refreshed mirror; re-copy changed
    ones (headers **all**, `.c` only the vendored three).
 3. Update the commit/date above, `meson compile`, run
-   `./build/ionospotter-wdsp-smoke` and `./build/ionospotter-chan-test`.
+   `meson test wdsp-smoke channelizer` (`ionospotter-wdsp-smoke`,
+   `ionospotter-chan-test`).

@@ -59,8 +59,10 @@ Ours:
 - `meson.build`.
 
 Not taken: the rest of JS8Call-improved (Qt UI, Detector, Modulator,
-JSC_map.cpp — the JSC text dictionary is unpacked in the browser by WIFILT's
-`js8-protocol.js`, `web/js8/`), the Eigen modules Dense does not include.
+JSC_map.cpp — the JSC text dictionary is WIFILT's `js8-jsc.bin`,
+`web/js8/`, read by its `js8-protocol.js` in the browser and by
+`src/headless/js8_unpack.c` for an @APRSIS message), the Eigen modules
+Dense does not include.
 
 ## Rules
 
@@ -74,6 +76,6 @@ JSC_map.cpp — the JSC text dictionary is unpacked in the browser by WIFILT's
 
 1. Copy the files above from a newer WIFILT (or JS8Call-improved), refresh
    the table, the pin in `meson.build`.
-2. `meson test js8d js8` — the synthetic frames of every submode must still
+2. `meson test js8` — the synthetic frames of every submode must still
    decode, and `ionospotter-js8-replay` over the golden recordings should not
    lose frames.

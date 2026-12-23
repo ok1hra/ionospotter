@@ -12,7 +12,8 @@ the output is checked bit for bit against the original (below).
   WebRTC patent grant (`PATENTS`). `WebRtcSpl_SqrtFloor` (from
   `common_audio/third_party/spl_sqrt_floor`) is Wilco Dijkstra's and public
   domain. Our own files here (`puller.js`, `player.js`,
-  `player-worklet.js`) are GPL-3.0-or-later, like the rest of IonoSpotter.
+  `player-worklet.js`, and `iqplayer.js` — the stereo I/Q's plain jitter
+  buffer, not NetEq) are GPL-3.0-or-later, like the rest of IonoSpotter.
 
 ## What was translated
 

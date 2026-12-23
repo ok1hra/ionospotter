@@ -22,7 +22,8 @@ prints the messages as they grow.
 Each `.f90` / `.f03` / `.c` here is byte-identical to upstream's `lib/` at
 the same relative path (`jtty/`, `77bit/`, `ft8/` kept as subdirectories).
 The subset is what the receive context reaches, resolved by its modules and
-its link (25 files), plus four for `sjtty`. One file is ours:
+its link (25 files, and the `fftw3.f03` that `fftw3mod.f90` includes),
+plus four for `sjtty`. One file is ours:
 
 - **`jttyd_main.c`**: the program `ionospotter-jttyd`. It drives the GUI's own
   receive path — `jtty/jtty_receive_context.f90`'s C entry points

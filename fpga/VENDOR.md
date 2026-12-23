@@ -18,9 +18,11 @@ his projects have none, so they build as before).
 
 Ours: `Makefile` (the bitstream targets of his, and the part by project),
 `build.sh`, `scripts/report.tcl`, `projects/ionospotter_rp_*` (the 125-14,
-125-14 Z7020 and TRX-duo projects only set `BOARD` and source the
-122_88 design), `boards/` (docs/BOARDS.md), the blocks named in
-`docs/FPGA.md`.
+125-14 Z7020 and TRX-duo projects and every `_fast` variant only set
+`BOARD` — the fast ones `N` and `NFAST` too — and source the 122_88
+design), `boards/` (docs/BOARDS.md), the blocks named in `docs/FPGA.md`,
+`sim/` (their testbenches, `sim/run.sh TB`), `bin/` (the built bitstreams
+with their sha256, shipped).
 
 The 125-MHz boards use the same `cfg/` (ports, clocks, PS preset): the ADC
 and clock pins of the 125-14, the 125-14 Z7020 and the TRX-duo are the

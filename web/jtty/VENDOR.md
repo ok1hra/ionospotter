@@ -8,7 +8,7 @@ palette shows what the station decodes on a dial (STATION: the server's
 2026-12-08, Dan: "JTTY dekódování v prohlížeči pro waterfall i fastrx"):
 WIFILT's JavaScript port of the same receiver, at the same WSJT-X pin, in a
 Web Worker, on 8 kHz USB audio — the waterfall's audio packets, or Fast
-RX's IQ made into USB audio in `rx.js`.
+RX's IQ made into USB audio by `RxDsp.feed` (`rx-dsp.js`, from `rx.js`).
 
 | file           | what                                                        |
 |----------------|-------------------------------------------------------------|

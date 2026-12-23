@@ -21,3 +21,9 @@ Do not edit these files here: a fix goes to WIFILT first and is copied back
 is IonoSpotter's own, in `web/js8-palette.js`. The server's own reading of
 a frame (the sender for a spot) is `src/headless/js8_unpack.c`, checked
 against this module's output in the `js8` gate.
+
+The station reads `js8-jsc.bin` too (2026-12-23, the igate): from the
+GResource, for the JSC text of an @APRSIS message (`src/headless/js8.c`,
+`js8_unpack.c`, `js8_aprs.c`). `tests/js8/make-aprs-vectors.js` makes the
+`js8-aprs` gate's vectors (`tests/js8/aprs-vectors.txt`) from these two
+files — a new pin makes them again.

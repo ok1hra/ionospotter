@@ -21,7 +21,9 @@ The port is step for step: the C file's `float` arrays are `Float32Array`,
 its float arithmetic goes through `Math.fround`. On synthetic RTTY at +10,
 −3, −6 and −9 dB and in fading it gives the C build's characters and their
 confidence byte for byte (checked 2026-12-11 against `rtty_dec.c` and
-`front.c` compiled with gcc, both decoders). What the port adds: each
+`front.c` compiled with gcc, both decoders; the gate `rtty-merge` keeps
+the C build's characters at +10, −3 and −6 dB,
+`tests/rtty-merge/ionotty-c.txt`). What the port adds: each
 character's `t`, the audio sample its start bit began at — the clock the
 palette's other decoders count, so the merge (`web/rtty-merge.js`) can line
 them up.

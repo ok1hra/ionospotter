@@ -21,9 +21,10 @@ about half of what WSJT-X does, and RBN's FT8 nodes run WSJT-X (CWSL_DIGI
 | License | GPL-3 (`COPYING`, WSJT-X's) — compatible with this project's GPL-3.0-or-later |
 
 Each `.f90` / `.f03` here is byte-identical to that tarball's `lib/` at the
-same relative path (`ft8/`, `ft4/`, `ft2/`, `77bit/` kept as subdirectories,
-because the sources `include` each other by those paths). COPYING is the
-tarball's top level. Two files are ours:
+same relative path (`ft8/`, `ft4/`, `ft2/`, `qra/q65/`, `77bit/` kept as
+subdirectories, because the sources `include` each other by those paths).
+COPYING is the tarball's top level. Three files are ours (and the gate's
+`osd_test.c`, named in the second):
 
 - **`ft8d_main.f90`**: the program `ionospotter-ft8d`. It stands in for `jt9` +
   `multimode_decoder` (`lib/jt9.f90`, `lib/decoder.f90`), which would pull
@@ -75,6 +76,9 @@ SSE4.2 gave nothing more.
 - **`ionospotter-ft8code`**, **`ionospotter-ft4code`** (upstream `ft8/ft8code.f90`,
   `ft4/ft4code.f90`): test-only, they print a message's channel tones, so the
   `ft8` gates synthesize signals without an encoder of our own.
+- **`ionospotter-osd-test`** (`osd_test.c`, `osd174_91_c.c` renamed
+  `osd174_91_c_`, upstream's `ft8/osd174_91.f90` as it is): test-only, the
+  gates `osd-c` / `osd-c-k77`.
 
 Built only with a Fortran compiler (`-Dft8=auto`, the default; `enabled`
 makes a missing gfortran an error, `disabled` skips it).

@@ -90,15 +90,15 @@ the same stream. STATION in the palette is the station's own
   frequencies — are `src/headless/ohf_dials.c` and `OHF_DIALS` in
   `web/app.js`, made by `tools/ohf-dials.py` from the same upstream profiles.
 - sha256:
-  ohf-core.js `8ca9b33d1708cd0798519238e5c6f6081215b4ee72d5719cbc3159d224baea39`,
-  ohf-phy.js `d78c100156474c323746a73cc65dc5742b98755b0756e1d5ffeb7fc9a4c08558`,
+  ohf-core.js `faab074cfd3a749fc24e053b9647148597be2ac986ff285932683b2ab85bee56`,
+  ohf-phy.js `3de4a52951570d6ed6d160e231e5922b66ee131aa188fb000ec6769826f97dd4`,
   ohf-deep.js `52c7546dd15eef388db244cdbb833f7c409a1ed36cdd51de9948722b362efc98`,
-  ohf-demod.js `6d8aac662b725a18959e2737de9969938e659672b2e539d0a6bbe3730f498b0b`,
-  ohf-modem.js `b7c3d88d402d0dccb2c472391bd6b6d23763b9a60071aed0e31c93bde04f6710`,
-  ohf-rx.js `7c9bf8ec573a9a8fc58fab0dde113297d5bf556d66ba68803b433db8c2c1fa08`,
-  ohf-l2.js `01367c5958e3441cddea6065207dbacdf7ce5be419e5f49d4c57211961d6b8e8`,
+  ohf-demod.js `a982da0a1982488feb92c4593cda4fbe06bf5fd4099923843d3f6560b5d1f371`,
+  ohf-modem.js `d62166d7d0bcf6044c717602208717906d340fb3c5f58384e6660f57edaeb042`,
+  ohf-rx.js `144f7c36dda6c33f4b219d8cfd7e24b546d11d002e0e8804b5413df363c1c3ee`,
+  ohf-l2.js `a65ce9888176566dac8ffe59475e8593fcd95f3b246f7238f1811cb48e0dc3fb`,
   ohf-zlib.js `d85ad1d250649620db8f0d19dfc7b3101d24e695d3499cef731df199f261cd9f`,
-  ohf-files.js `709347c038b07e00c3e1559bef3a4eb9eabbc36cb02285588d14a52c02781e09`
+  ohf-files.js `b31ffc386f84e9e2c812e7438052e6702554e94a798e11f0d18b0cf9a5967dfc`
 - License: WIFILT's port GPL-3.0-or-later (as this project); open-hf-2800
   itself (Jason Milldrum NT7S) MIT — `LICENSE-open-hf-2800` here.
 
