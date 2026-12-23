@@ -108,7 +108,7 @@ From the application to the link:
 | type | fields | |
 |---|---|---|
 | `hello` | `app`: its name (shown on the spotter's page, 60 characters), `want`: `["spots", "click"]` or a part (default both), `minutes`: how far back the first `spots` goes, 0–60 (default 0: only what comes) | first, and again to change what it wants |
-| `tune` | `hz` (100 kHz – 1 GHz), `mode` (optional: CW, RTTY, FT8, FT4, JS8, WSPR or JTTY; anything else is none) | way 1: the page opens the waterfall on that frequency and listens there. Answered with `tuned` — `ok: false` with `why` outside the bands received or from a bridge; before the application's `hello` it is not answered |
+| `tune` | `hz` (100 kHz – 1 GHz), `mode` (optional: CW, RTTY, FT8, FT4, JS8, WSPR, JTTY or OHF; anything else is none) | way 1: the page opens the waterfall on that frequency and listens there. Answered with `tuned` — `ok: false` with `why` outside the bands received or from a bridge; before the application's `hello` it is not answered |
 | `bye` | | unlink (a closed window unlinks by itself) |
 
 Up to 8 applications at a time on one page or bridge.

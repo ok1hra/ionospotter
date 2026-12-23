@@ -21,7 +21,7 @@
 
 const IonoLink = (() => {
   const V = 1, POLL_MS = 10000, KEEP_S = 3600, BACK_MAX_MIN = 60, PEERS_MAX = 8;
-  const MODES = ['CW', 'RTTY', 'FT8', 'FT4', 'JS8', 'WSPR', 'JTTY'];
+  const MODES = ['CW', 'RTTY', 'FT8', 'FT4', 'JS8', 'WSPR', 'JTTY', 'OHF'];
   let role = 'page', conf = { origins: [], app: null }, hooks = {}, started = false;
   const peers = [];                     // { win, origin, want, app, back }
   const seen = new Map();               // a spot's key → its t

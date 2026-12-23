@@ -840,7 +840,7 @@ function renderStatus(d) {
       if (ds && ds.length) {
         fd.innerHTML = 'Now: ' + ds.map((x) => `${esc(x.band)} ${esc(x.mode)} ${fmtKhz(x.dial / 1e3)} → <b>${x.port || '–'}</b>` +
           (x.port >= 2237 && x.port <= 2247 ? ` <small>(source ${x.port - 2226})</small>` : '')).join(' · ') +
-          ` — ${fmt(rb.ft.sent)} sent${rb.ft.failed ? `, ${fmt(rb.ft.failed)} not (no Aggregator logged in)` : ''}`;
+          ` — ${fmt(rb.ft.sent)} sent${rb.ft.failed ? `, ${fmt(rb.ft.failed)} not (no Aggregator logged in, or the queue full or a send refused)` : ''}`;
       }
     }
   }
@@ -875,7 +875,7 @@ function renderStatus(d) {
     (d.feed_port ? `<dt>telnet now</dt><dd>${fmt(d.feed_clients)} client${d.feed_clients === 1 ? '' : 's'} on :${d.feed_port}</dd>` : '') +
     (d.rbn ? `<dt>RBN now</dt><dd>${fmt(d.rbn.clients)} on :${d.rbn.port} · ${fmt(d.rbn.lines)} sent since the start${d.rbn.delay_s ? ` · held ${d.rbn.delay_s} s` : ''}` +
       // FT8/FT4 to the Aggregator's FT# tab (WSJT-X's UDP): messages sent, not delivered
-      `${d.rbn.ft ? ` · FT8/FT4 ${fmt(d.rbn.ft.sent)} messages to its FT# tab (UDP ${d.rbn.ft.port} and up, a dial a port)${d.rbn.ft.failed ? `, ${fmt(d.rbn.ft.failed)} not sent — no Aggregator logged in` : ''}` : ''}</dd>` : '') +
+      `${d.rbn.ft ? ` · FT8/FT4 ${fmt(d.rbn.ft.sent)} messages to its FT# tab (UDP ${d.rbn.ft.port} and up, a dial a port)${d.rbn.ft.failed ? `, ${fmt(d.rbn.ft.failed)} not sent — no Aggregator logged in, or the queue full or a send refused` : ''}` : ''}</dd>` : '') +
     (d.packets_per_s != null ? `<dt>packets</dt><dd>${fmt(d.packets_per_s)}/s</dd>` : '') +
     (d.dict_calls != null ? `<dt>MASTER.SCP</dt><dd>${fmt(d.dict_calls)} calls</dd>` : '') +
     (th ? `<dt>thermal guard</dt><dd>${thermalText(th)}</dd>` : '');
@@ -1012,9 +1012,9 @@ function renderStatus(d) {
   warn.hidden = !fb.length;
   if (fb.length) {
     warn.innerHTML = `<b class="bad">DeepCW v1 not available</b> — ${fb.map((b) => esc(b.band)).join(', ')} ` +
-      `${fb.length === 1 ? 'runs' : 'run'} the v2 decoder instead: ${esc(dc.fallback || '')}. ` +
+      `${fb.length === 1 ? 'runs' : 'run'} the v3 decoder instead: ${esc(dc.fallback || '')}. ` +
       (dc.model_ok ? 'The model is in place now — a restart puts it to work.'
-                   : 'The model can be fetched under Settings → Decoders.');
+                   : 'The model is fetched on this PC with <code>ionospotter --fetch-deepcw-model</code>.');
   }
   renderDcw(dc);
   renderV4(d.v4);
@@ -1159,8 +1159,7 @@ function renderV4(v) {
 // The DeepCW model's box (#dcw): installed or not, the runtime, a fetch
 // with its progress, and the restart that puts a new model to work. The box
 // left index.html with DeepCW v1's choice (2026-12-03), so this returns at
-// once; a band set to DeepCW v1 without it runs v3 (pipeline.c), though the
-// texts below still say v2.
+// once; a band set to DeepCW v1 without it runs v3 (pipeline.c).
 function renderDcw(dc) {
   const box = $('#dcw');
   if (!box || !dc || dc.model === undefined) return;
@@ -1175,13 +1174,13 @@ function renderDcw(dc) {
   } else if (dc.model_ok) {
     html += `<div><span class="ok">installed</span> <span class="mut">· e04/deepcw-engine ${esc(short)} · AGPL-3.0</span></div>`;
     if (dc.wanted && dc.fallback) {
-      html += `<div>the bands that ask for it still run v2 — <button type="button" class="small" id="dcw-restart"${may ? '' : ' disabled'}>Restart</button></div>`;
+      html += `<div>the bands that ask for it still run v3 — <button type="button" class="small" id="dcw-restart"${may ? '' : ' disabled'}>Restart</button></div>`;
     }
   } else {
     html += `<div><span class="${dc.wanted ? 'bad' : 'mut'}">not installed</span> ` +
       `<button type="button" class="small" id="dcw-fetch"${may ? '' : ' disabled'}>Download (15 MB)</button></div>` +
       `<small>by e04, AGPL-3.0, from <a href="https://github.com/e04/deepcw-engine" target="_blank" rel="noopener">github.com/e04/deepcw-engine</a> ` +
-      `at ${esc(short)}, checked against its sha256 · without it a band set to DeepCW runs v2</small>`;
+      `at ${esc(short)}, checked against its sha256 · without it a band set to DeepCW runs v3</small>`;
     if (f.state === 'failed') html += `<div class="bad">download failed: ${esc(f.error || '')}</div>`;
   }
   html += `<small class="mut">runtime: ${dc.runtime ? esc(dc.runtime) : (dc.wanted && dc.model_ok && dc.fallback ? esc(dc.fallback) : 'loaded when a band uses DeepCW')}</small>`;
@@ -5312,8 +5311,11 @@ on('#good-file', 'change', async (e) => {
   const f = e.target.files && e.target.files[0];
   e.target.value = '';
   if (!f) return;
-  if (f.size > 8 * 1024 * 1024) { goodShow(null, 'the file is larger than 8 MB'); return; }
-  try { goodShow(await post('api/goodcalls', new URLSearchParams({ text: await f.text() }))); }
+  // the form's body as it goes (a line's end is three bytes there) — a
+  // manager's POST takes 1 MB at most (web.c BODY_MAX)
+  const body = f.size <= 1024 * 1024 ? new URLSearchParams({ text: await f.text() }) : null;
+  if (!body || body.toString().length > 1024 * 1024) { goodShow(null, 'the file is larger than 1 MB'); return; }
+  try { goodShow(await post('api/goodcalls', body)); }
   catch (err) { goodShow(null, err.message); }
 });
 on('#good-remove', 'click', async () => {

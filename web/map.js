@@ -510,7 +510,7 @@ const SkMap = (() => {
   // ---- the VOACAP layer ------------------------------------------------------------------
   // Each DXCC's predicted reliability (REL %) at its point; between the points
   // a Gaussian-weighted mean (not a sum: REL is no count), fading out where no
-  // point is near — the map's heat colours, under 10 % nothing.
+  // point is near — the map's heat colours, under 8 % nothing (faded in to 18 %).
   function voaBand() {
     const bs = Voacap.bands();
     if (opt.voaBand && bs.includes(opt.voaBand)) return opt.voaBand;
@@ -735,7 +735,7 @@ const SkMap = (() => {
         <span class="seg"><button type="button" data-k="size" data-v="s" title="a small station and antenna (10 dB under the medium one)">small</button>
         <button type="button" data-k="size" data-v="m" title="a medium station and antenna ([voacap] power and gain)">medium</button>
         <button type="button" data-k="size" data-v="b" title="a big station and antenna (10 dB over the medium one)">big</button></span>
-        <span class="voa-scale" title="the reliability: the share of the month's days the signal reaches the SNR a CW signal needs"><span class="mut">REL</span> 10 % <i></i> 100 %</span>
+        <span class="voa-scale" title="the reliability: the share of the month's days the signal reaches the SNR a CW signal needs"><span class="mut">REL</span> 8 % <i></i> 100 %</span>
       </div>
       <div class="map-canvas"><canvas></canvas><div class="map-read" hidden></div></div>
       <div class="map-foot"><span class="map-count mut"><span class="mc-n"></span><span class="mc-rest"></span></span><span class="mut">wheel over the circle: zoom · auto: 2,000 km or out to the farthest spot</span></div>`;

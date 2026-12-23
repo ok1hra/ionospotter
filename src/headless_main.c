@@ -401,6 +401,8 @@ typedef struct {
   SkimHdDlShip  *dlship;       /* a worker's: its session up the link (dlship.h)  */
   GHashTable    *cf_sent;      /* a hub's: file name → "mtime size" last sent to all (main loop) */
   gboolean       cf_scp;       /* a worker's: MASTER.SCP is its hub's, its own updates off */
+  gboolean       cf_patt;      /* a worker's: patt3ch.lst is its hub's, its own fetch off */
+  gboolean       patt_started; /* skim_hd_patt3ch_start was given its dir           */
   GHashTable    *dl_in;        /* a hub's: worker → guint64[2] bytes, lines refused (rlock) */
   GHashTable    *wlog;         /* a hub's: worker → GQueue of its log lines' JSON (rlock) */
   SkimHdWhist   *whist;        /* a hub's: its workers' machines by the minute (whist.h) */
@@ -3798,7 +3800,19 @@ static gboolean tick(gpointer data) {
   join_tick(h);
   prop_tick(h);
   if (h->extcmp) { skim_hd_extcmp_tick(h->extcmp, g_get_real_time() / G_USEC_PER_SEC); }
-  if (h->gated_used) { skim_hd_patt3ch_start(NULL); }       /* a week old: fetched again */
+  /* a week old: fetched again — on a worker only while its hub sent none
+   * (an older hub sends no files: it waits 2 min for the hub's first) */
+  if (h->gated_used && !h->cf_patt &&
+      (h->cfg.source != SKIM_HD_SOURCE_HUB || g_get_real_time() - h->started_us > 120 * G_USEC_PER_SEC)) {
+    if (h->patt_started) {
+      skim_hd_patt3ch_start(NULL);
+    } else {
+      char *gdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+      skim_hd_patt3ch_start(gdir);
+      g_free(gdir);
+      h->patt_started = TRUE;
+    }
+  }
   uplink_tick(h);
   rp_tick(h);
   phase_hist_tick(h);
@@ -4876,7 +4890,9 @@ static gboolean cluster_file_apply(gpointer p) {
     char *path = g_build_filename(g_get_user_state_dir(), "ionospotter", "patt3ch.lst", NULL);
     if (skim_hd_patt3ch_looks_right(data, n) && put_file(path, data, n)) {
       if (skim_gated_load_patterns(path, &e)) {
-        g_message("patt3ch.lst: the hub's, %u call patterns", skim_gated_patterns());
+        g_message("patt3ch.lst: the hub's, %u call patterns%s", skim_gated_patterns(),
+                  h->cf_patt ? "" : " — its own fetch off, the hub sends a new one");
+        h->cf_patt = TRUE;
       } else {
         g_message("patt3ch.lst: %s", e->message);
         g_clear_error(&e);
@@ -4938,8 +4954,8 @@ static char *web_goodcalls_post(GHashTable *form, guint *st, gpointer user) {
     g_message("good calls: %s removed on the web page", p);
   } else if (!text) {
     err = g_strdup("no text");
-  } else if (strlen(text) > 8 * 1024 * 1024) {
-    err = g_strdup("larger than 8 MB");
+  } else if (strlen(text) > 1024 * 1024) {  /* web.c's BODY_MAX: the form never brings more */
+    err = g_strdup("larger than 1 MB");
   } else {
     GPtrArray *c = good_file_calls(text);
     const guint n = c->len;
@@ -7435,9 +7451,12 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
                           skim_pipeline_shadow_name(d->p, 1) };
     for (int q = 0; q < 3; q++) {
       if (xn[q] && strcmp(xn[q], "gated") == 0 && !h->gated_used) {
-        char *gdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
-        skim_hd_patt3ch_start(gdir);
-        g_free(gdir);
+        if (!worker) {                           /* a worker's waits for its hub's (tick) */
+          char *gdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+          skim_hd_patt3ch_start(gdir);
+          g_free(gdir);
+          h->patt_started = TRUE;
+        }
         h->gated_used = TRUE;
       }
     }
