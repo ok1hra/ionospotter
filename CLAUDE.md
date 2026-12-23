@@ -179,7 +179,8 @@ here; what was done and why is in git.
   "<call> 5NN"/"R <call>"; its spots go to the station table, the TCI sinks and
   the feed without the RBN gate. Presets fast / balanced / strict (how long a
   call read once waits); `current` (the text extractor) left the choices
-  2026-12-04 (Dan) — a config naming it gets balanced, `SKIM_EXTRACT=current`
+  2026-12-04 (Dan) — a config naming it gets the default (strict since
+  2026-12-13; balanced before), `SKIM_EXTRACT=current`
   is the benches' way to it. CQWW 2026, 160 band-hours: held 1.2 % (W 1.1, text 28.1), recall
   86.8 (W 81.1), bust 0.2 (W 3.0). `ionospotter-callev-replay DIR` = the pipeline's
   decisions on a word dump (`SKIM_CALLEV_TRACE`); gate `callev`. Off a contest
@@ -1375,7 +1376,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 117 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 118 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -1742,7 +1743,9 @@ here; what was done and why is in git.
   the tuning to mark − 85: `spotMark`); `/api/spots` gives kHz to 10 Hz
   (2026-12-07) so the click lands on the mark itself. Its
   decoder is DeepRTTY by default (e04's network in a Web
-  Worker, `web/drtty/`; classic the choice — 2026-12-04, Dan). Its settings reach the page in status.json (`rtty_palette`);
+  Worker, `web/drtty/`; classic the choice — 2026-12-04, Dan; since
+  2026-12-11 one of the four merged decoders, "The RTTY palette's merge"
+  below). Its settings reach the page in status.json (`rtty_palette`);
   the engine never reads them.
 - **The CW palette** (`web/cw-palette.js`, 2026-12-02 at Dan's request —
   "ideally the original DeepCW for the web"): CW in the waterfall's bar or a
