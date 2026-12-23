@@ -931,6 +931,17 @@ ionospotter_mqtt_test = executable('ionospotter-mqtt-test',
 )
 test('mqtt', ionospotter_mqtt_test, timeout : 60)
 
+# GIO's classes made before any thread (gio_types.h): the classes are there,
+# and fresh processes whose main thread makes a socket service while threads
+# connect through a GSocketClient all end (GLib's type-system deadlock that
+# hung a start after a page restart, 2026-12-23)
+ionospotter_gio_types_test = executable('ionospotter-gio-types-test',
+  ['src/gio_types_test.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, gio_dep],
+)
+test('gio-types', ionospotter_gio_types_test, timeout : 120)
+
 # The igate ([aprsis], [sondehub]; igate.h): open-hf-2800 v0.6.1-beta.3's
 # ohf-igate unit tests (every OHFD schema to APRS-IS, the TNC2 relay's
 # refusals, Mic-E, calls APRS-IS drops, the SondeHub item), WIFILT's JS8
