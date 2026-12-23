@@ -11,13 +11,17 @@
  * but any helper on the LAN may decode. A HELLO with auto=1 (an instance
  * that found the Red Pitaya busy and joined by itself — headless_main.c)
  * gets, beside any band named for it, up to want= of the offered bands no
- * other link holds (0 = every one), those it names in prefer= first, all at
- * one rate. A link holds them until it drops; then they are free for the
+ * other link holds (0 = every one), those it names in prefer= first — at
+ * their own rates to a worker that says rates=1, else at its first band's.
+ * A link holds them until it drops; then they are free for the
  * next helper. Who holds what: skim_hd_hub_band_holder; what is free (the
  * discovery answer's "offer"): skim_hd_hub_offer_free.
  *
  * Protocol (TCP, SKIM_HD_HUB_PORT): the worker says
- *   "SKIMHUB 1 HELLO name=<name> version=<v>[ files=1][ ab=1][ ctl=1][ auto=1 want=<n> prefer=<b,b>]\n"
+ *   "SKIMHUB 1 HELLO name=<name> version=<v>[ files=1][ ab=1][ ctl=1][ rates=1][ ver=1]
+ *        [ auto=1 want=<n> prefer=<b,b>]\n"
+ * (ver=1: the hub's CONFIG / NONE end with " version=<its>" — [update]
+ * follow_hub)
  * and the hub answers
  *   "SKIMHUB 1 CONFIG <bytes>\n" + an ini fragment (the bands assigned to
  *       that name, the rate, [decode], the feed policy —
@@ -55,9 +59,10 @@
  * A control frame (2026-12-17 — only to a worker whose HELLO said ctl=1):
  * the magic "SKCT", the u32 at 8 the payload's bytes (≤ SKIM_HD_HUB_CTL_MAX),
  * the rest 0; the payload one line of text, no newline — what the hub's page
- * asks of a band the worker decodes: "PHW <band> <Hz>" (its phasing watched
- * in the hub's waterfall, the panel tuned there — the worker answers with
- * PHC and PHJ lines while it comes), "PHP <form>" (the phasing panel's POST
+ * asks of a band the worker decodes: "PHW <band> <Hz|-> <what>" (its
+ * phasing watched in the hub's waterfall, the panel tuned there — what bit 0
+ * the panel's state, answered with PHJ lines, bit 1 the coefficients, PHC
+ * lines, while it comes), "PHP <band> <form>" (the phasing panel's POST
  * /api/phase, urlencoded, applied there).
  * The worker sends lines: "SPOTX {…}" (a spot whole: its kind — cq, nocq —,
  * its message, the extractor's context; an older worker's "SPOT <call>

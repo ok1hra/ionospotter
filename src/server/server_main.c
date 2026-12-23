@@ -366,7 +366,7 @@ static void print_service(const char *exe) {
           "Restart=on-failure\n"
           "RestartSec=10\n"
           "RestartPreventExitStatus=2\n"
-          "# the walls (docs/SERVER.md \"Security\"): its own user, a read-only system, its\n"
+          "# the walls (docs/SERVER.md \"Install\"): its own user, a read-only system, its\n"
           "# state and its own directory (the updater swaps the AppImage there) writable\n"
           "NoNewPrivileges=yes\n"
           "ProtectSystem=strict\n"
