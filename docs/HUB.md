@@ -15,11 +15,19 @@ PCs, and while other skimmers' spots join in.
 
 ## Why a hub has to pass the IQ on
 
-A Red Pitaya running `sdr_receiver_hpsdr` (HPSDR Protocol 1) streams to
-**one** client at a time; a second client gets "busy" (`docs/HPSDR-P1.md`).
-So two PCs cannot each take their own bands from one radio. The PC that has
-the radio — the hub — receives all of its receivers and passes the IQ of the
-bands it does not decode itself to the worker that does.
+A Red Pitaya streams each IP to **one** client at a time — Pavel Demin's
+`sdr_receiver_hpsdr` (HPSDR Protocol 1) and IonoSpotter's agent alike; a
+second client gets "busy" (`docs/HPSDR-P1.md`). The STEMlab 122.88-16 has
+two IPs, the 125-MHz boards one (`docs/BOARDS.md`). So two PCs cannot each
+take their own bands from one IP. The PC that has the radio — the hub —
+receives all of its receivers and passes the IQ of the bands it does not
+decode itself to the worker that does.
+
+`[share]` (`docs/SHARE.md`) is the other way: the PC with the radio serves
+its IQ as a Red Pitaya, and another program — another IonoSpotter too —
+takes it as from the board and runs on its own: its own config, feed and
+call, no part of this station. A worker is part of it, and does not share
+(`[share]` is the hub's machine).
 
 ## Setting it up
 
@@ -32,7 +40,8 @@ On the hub (the PC with the radio), name the worker after a band:
 [hub]
 name=central
 port=7380                      ; 0 = no hub server
-#allow=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1   (the default)
+#allow=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1,fe80::/10,fc00::/7
+#                              (the default: the private networks)
 ```
 
 On the worker:
@@ -46,7 +55,8 @@ name=pc2                       ; default: the host name
 ```
 
 The worker needs no `[bands]`: its whole config comes from the hub (see
-"The cluster" below), so it is set in one place.
+"The cluster" below), so it is set in one place. The worker keeps its own
+type, host, name and page.
 
 One worker may take bands of several rates (2026-12-17, Dan: "160m and 10m:
 one worker (@hra2) takes one rate — they come at 48000 and 384000 Hz" — the
@@ -59,8 +69,7 @@ worker that says `rates=1` in its HELLO gets them all, an older one the
 first band's rate only (the hub's log names the bands it did not get).
 Until then a band with its own `rate=` never reached a worker at all: the
 hub's fragment and the worker's merge refused `rate=` without `[rp]
-stream=skrs` of their own, so the worker got nothing to decode. The worker keeps its own
-type, host, name and page.
+stream=skrs` of their own, so the worker got nothing to decode.
 
 On the web page: on the worker, Settings → Receiver → Source *a hub* (Hosts
 auto — the hub that names it, else the first hub that answers), or Settings →
@@ -72,7 +81,8 @@ propagovat do sítě"): this PC, any helper (`@auto`), the PCs connected now
 discovery finds (`/api/spotters`, as the tab opens, a minute apart) — each
 its colour, its rows and matrix line tinted, a legend under the table; the
 column leaves *advanced settings* once a PC is known or named. A worker
-connected with nothing assigned is listed on the hub's Status page.
+connected with nothing assigned is listed in the hub's Statistics → Workers
+("none assigned — Settings → Bands & modes → decoded by").
 
 Changing the assignment restarts the hub (every settings change does); the
 link drops, the worker connects again, sees other bands than it was built
@@ -90,24 +100,27 @@ hub does not take from a worker is the IQ recording: it records the IQ it
 receives itself.
 
 **The config** (`skim_hd_config_worker_fragment_mask`,
-`skim_hd_config_worker_merge`). The fragment is the hub's whole file but
-its own machine: the bands assigned (no `@`, no IP or input; a phased band
-stays phased — "A phased band on a worker" below) with their `[schedule]` keys, `[radio] rate`, a `[cluster]` group naming
-the hub and the worker, the good calls whole (`[filter] good` with the
-hub's `good-calls.txt`), and every other group — a group added later goes
-too, so nothing is forgotten — except `SKIM_HD_CLUSTER_KEEP`: `[radio]`,
-`[rp]`, `[hub]`, `[peers]`, `[status]`, `[web]`, `[visitors]`, `[access]`,
-`[fastrx]`, `[link]`, `[page]`, `[server]`, `[voacap]`, `[rtty_palette]`,
-`[rbn]`, `[archive]`, `[record]` and `[phase.<band>]` (but those of the
-bands it hands the worker phased), and the keys
-`SKIM_HD_CLUSTER_KEEP_KEYS` (`[feed] port`, `address`, `[datalog] dir`,
-`rbn`, `[db] dir`). The worker drops every group of its own file that the
-hub shares (the hub's defaults where the hub's file has none), keeps the
-kept ones, and sets `SKIM_HD_CLUSTER_OFF` over all: no telnet port, no RBN
-port, no PSK Reporter, WSPRnet, archive, database, server, peers or
-recording of its own — the hub does all of that with the spots the worker
-sends up. A fragment without `[cluster]` (an older hub) is merged as
-before: its bands, `[decode]`, the feed policy and the rate.
+`skim_hd_config_worker_merge`). The fragment is the hub's whole file but its
+own machine: the bands assigned (no `@`, no IP or input; a phased band stays
+phased — "A phased band on a worker" below) with their `[schedule]` keys,
+`[radio] rate`, a `[cluster]` group naming the hub and the worker, the good
+calls whole (`[filter] good` with the hub's `good-calls.txt`), and every
+other group — a group added later goes too, so nothing is forgotten — except
+`SKIM_HD_CLUSTER_KEEP`: `[radio]`, `[rp]`, `[hub]`, `[peers]`, `[status]`,
+`[web]`, `[visitors]`, `[access]`, `[fastrx]`, `[share]`, `[link]`,
+`[page]`, `[server]`, `[voacap]`, `[rtty_palette]`, `[rbn]`, `[archive]`,
+`[record]`, `[mqtt]` (each PC its own values in its top bar), `[aprsis]`,
+`[sondehub]` and `[phase.<band>]` (but those of the bands it hands the
+worker phased), and the keys `SKIM_HD_CLUSTER_KEEP_KEYS` (`[feed] port`,
+`address`, `[datalog] dir`, `rbn`, `[db] dir`). The worker drops every group
+of its own file that the hub shares (the hub's defaults where the hub's file
+has none), keeps the kept ones, and sets `SKIM_HD_CLUSTER_OFF` over all: no
+telnet port, no RBN port (nor its FT8/FT4 ports), no PSK Reporter, WSPRnet,
+APRS-IS or SondeHub, no archive, database, server, peers, recording, VOACAP,
+OHF's saved texts and files or the RBN's raw feed in its datalog of its own
+— the hub does all of that with the spots the worker sends up. A fragment
+without `[cluster]` (an older hub) is merged as before: its bands,
+`[decode]`, the feed policy and the rate.
 
 **What the worker sends up** (every line of it in "The link protocol"
 below; an older hub ignores what it does not know):
@@ -124,9 +137,10 @@ below; an older hub ignores what it does not know):
   module taps each cycle or line (`FT8X`, `WSPRX`, `JS8X`, `JTTYX`, `OHFX`
   + the decoder's own lines; `skim_hd_<mode>_tap_line`) and the hub's
   module injects it where its own decoder's output would come
-  (`skim_hd_<mode>_inject_line`): the palettes, the spots, PSK Reporter and
-  WSPRnet under the hub's call, js8-known/jtty-known, OHF's texts and files
-  on the hub's disk.
+  (`skim_hd_<mode>_inject_line`): the palettes, the spots, PSK Reporter,
+  WSPRnet and the RBN's FT8/FT4 ports under the hub's call, APRS-IS and
+  SondeHub (the hub igates the worker's OHF and JS8 frames),
+  js8-known/jtty-known, OHF's texts and files on the hub's disk.
 - *Its minute* (`MIN`, `MING`): each band's CW and RTTY row and what its
   decoders let go go into the hub's history in place of the hub's guess for
   those bands (a hub with workers closes its minute 5 s late); the losses
@@ -173,12 +187,13 @@ below; an older hub ignores what it does not know):
   extractors' spots (`XSPOT`) and roles (`XROLES`) go up and the hub judges
   them.
 - *Its status and log*: status.json every 10 s (`STATUS`, as before) feeds
-  the hub's Workers table (Statistics → Workers since 2026-12-17) — bands, decoders, version (amber when not the
-  hub's build; "0.17.6 → 0.17.7" while it follows the hub's, below), CPU and its temperature, uptime, IQ lost, the datalog
-  shipped; the log lines since the last report (`LOG <json>`, its start
-  included the first time) — the hub keeps a worker's last 200, serves them
-  at `/api/log?worker=NAME` (managers) and puts its warnings into its own
-  log as "worker NAME: …".
+  the hub's Workers table (Statistics → Workers since 2026-12-17) — bands,
+  decoders, version (amber when not the hub's build; "0.17.6 → 0.17.7" while
+  it follows the hub's, below), CPU and its temperature, uptime, IQ lost,
+  the datalog shipped; the log lines since the last report (`LOG <json>`,
+  its start included the first time) — the hub keeps a worker's last 200,
+  serves them at `/api/log?worker=NAME` (managers) and puts its warnings
+  into its own log as "worker NAME: …".
 
 **What the hub sends down, besides the config and the IQ**: the files its
 decoders read, as file frames (`SKFL`) to a worker whose HELLO says
@@ -338,12 +353,16 @@ chain.** status.json: `hub_joined` on the helper; on the hub
 
 ## Bandwidth
 
-The IQ goes as 24-bit integers — the Red Pitaya's own samples, so the
-worker decodes exactly what the hub would have (a float block from the
-radio is n / 2²³). At 96 kHz that is **~4.6 Mb/s per band** (measured
-4.64 Mb/s on the gate), **~9.2 Mb/s per phased band** (both antennas). The hub's link carries the radio's ~40 Mb/s in and
-the workers' bands out — full duplex, so even all 8 bands out (~37 Mb/s)
-fit a 100 Mb/s link. Use wired Ethernet.
+The IQ goes as 24-bit integers — the Red Pitaya's own samples, on Pavel's
+bitstream and IonoSpotter's alike, so the worker decodes exactly what the
+hub would have (a float block from the radio is n / 2²³). At 96 kHz that
+is **~4.6 Mb/s per band** (measured 4.64 Mb/s on the gate), twice that at
+192 kHz, four times at 384 kHz, and twice for a phased band (both
+antennas): **~9.2 Mb/s per phased band** at 96 kHz. The hub's link carries
+the radio's IQ in (8 receivers of one IP at 96 kHz ≈ 40 Mb/s; both IPs or
+IonoSpotter's 24 slots up to ≈ 175 Mb/s, `docs/FPGA.md`) and the workers'
+bands out — full duplex: 8 bands at 96 kHz out (~37 Mb/s) fit a 100 Mb/s
+link, more or wider ones want gigabit. Use wired Ethernet.
 
 A worker that cannot keep up loses blocks, never the radio: each link holds
 at most 2 s of IQ, the rest is dropped and counted (Statistics → Workers →
