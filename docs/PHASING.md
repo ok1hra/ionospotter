@@ -1,27 +1,33 @@
 # Two-antenna phasing for the skimmer: the design
 
-Status: a design for work still ahead (Dan, 2026-11-25). Built so far
-(2026-11-25): the combiner and its meters in the engine
-(`src/engine/combiner.c`, `phase_meter.c`, gate `phase`) and P0's tool
-(`ionospotter-phase-bench`, gate `phase-bench`); the pipeline phases a band
-when its config says so and is fed both antennas (`skim_pipeline_feed2`,
-`ionospotter-replay` with `SKIM_REPLAY_B`). The agent pairs two streams and
-stamps them with an epoch and a sample index (P1, agent 0.4, not on the
-board yet). ionospotter runs a band from both inputs with `ip=ab`
+Status: built and on the air (designed 2026-11-25, Dan; phased bands on
+rp-f08908 since 2026-11-26, Auto the default since 2026-12-05). The engine:
+the combiner and its meters (`src/engine/combiner.c`, `phase_meter.c`,
+`phase2x2.h`, gate `phase`) and P0's tool (`ionospotter-phase-bench`, gate
+`phase-bench`); the pipeline phases a band its config puts on both inputs
+(`skim_pipeline_feed2`/`push2`, `ionospotter-replay` with `SKIM_REPLAY_B`).
+The agent pairs two streams and stamps them with an epoch and a sample index
+(agent 0.4, on the board since 2026-11-26; 0.5 releases both FIFO resets
+together). ionospotter runs a band from both inputs with `ip=ab` or `in=12`
 (P2): `[phase]`, the client's stamps, a pairer per band, status.json's
 `phase`; the band's own IQ (waterfall, FT8/JS8/WSPR) is the band-level
-combination (P4), and the waterfall's Φ shows the band's mode and opens the phasing panel
-(`POST /api/phase` from there, live; since 2026-12-04 the waterfall no
-longer turns phasing off — A or B alone is a Settings choice, Dan). Tried on rp-f08908 (agent 0.4) 2026-11-26 with IN2
-empty: both IPs paired, one epoch, coherence 0.00, gain 0 — MVDR gives A,
-as it should. Since 2026-12-05 (Dan: "aby nebyla kontraproduktivní"): the
-reference antenna, mode Auto (the default), the gain measured on the
-decoders' own marks, the two guards and the watchdog, the waterfall's
-monitor Σ | A | B — "The better antenna, Auto and the measured gain"
-below, which wins where an older paragraph says otherwise. It is written so that another
-agent can implement it phase by phase. Each phase ends with an offline gate, as the rest of the engine
-does (CLAUDE.md). Sources: Linrad's phasing window (SM5BSZ, "Linrad phasing
-window v6", sm5bsz.com/linuxdsp/run/phasing/), the F0 measurements in
+combination (P4), and the waterfall's Φ opens the phasing panel (`POST
+/api/phase` from there, live; since 2026-12-04 the waterfall no longer turns
+phasing off — A or B alone is a Settings choice, Dan). Tried on rp-f08908
+(agent 0.4) 2026-11-26 with IN2 empty: both IPs paired, one epoch, coherence
+0.00, gain 0 — MVDR gives A, as it should. Since 2026-12-05 (Dan: "aby
+nebyla kontraproduktivní"): the reference antenna, mode Auto, the gain
+measured on the decoders' own marks, the watchdog, the waterfall's monitor Σ
+| A | B — "The better antenna, Auto and the measured gain" below; since
+2026-12-09 the contest of weights ("Numbers that are true, weights that are
+judged"), since 2026-12-13 the gain taken apart ("Combining and
+cancelling"). The dated sections win where an older paragraph says
+otherwise; the plan at the end ("What changes where", "Phases") is kept as
+written, with what was built otherwise said in place. It was written so that
+another agent could implement it phase by phase. Each phase ends with an
+offline gate, as the rest of the engine does (CLAUDE.md). Sources: Linrad's
+phasing window (SM5BSZ, "Linrad phasing window v6",
+sm5bsz.com/linuxdsp/run/phasing/), the F0 measurements in
 `docs/REDPITAYA.md`, and the standard results for two-element arrays
 (maximal-ratio combining, MVDR). A choice made here rests on one of these;
 where a number is a guess it says so.
@@ -29,7 +35,8 @@ where a number is a guess it says so.
 ## The question
 
 The board has two coherent inputs (IN1, IN2: two antennas, or one
-antenna's two polarisations) and up to 16 DDCs. Where should the two be
+antenna's two polarisations) and up to 16 DDCs on Pavel's bitstream (24
+slots on IonoSpotter's own, `docs/FPGA.md`). Where should the two be
 combined, so that each signal is as strong as it can be and the
 interference (a local noise source, a broadcast splatter, a powerline) as
 weak as it can be?
@@ -48,21 +55,22 @@ weak as it can be?
   than combining first.
 
 **Answer: combine in the skimmer, per channelizer channel, with adaptive
-weights. Then every channel of the band is phased at once.** The
-channelizer already splits each band into 768 channels of 125 Hz (CW; 384
-× 250 Hz for RTTY). Run it on both antennas' IQ. Then, in every channel,
+weights. Then every channel of the band is phased at once.** The channelizer
+already splits each band into 768 channels of 125 Hz at 96 kHz (CW; 384 ×
+250 Hz for RTTY). Run it on both antennas' IQ. Then, in every channel,
 combine the two channel signals with the weights that are best for that
-channel. "One phaser per signal" then costs a few multiply-adds per
-channel sample: 2 complex MACs for the output and 3 for the covariance.
-That is tiny next to the decoders. No channel is left unphased, and none is
-phased for a station it does not carry. A band-wide interferer is nulled
-in the same step (MVDR below). The decoders stay as they are: they get one
-channel signal, as today.
+channel. "One phaser per signal" then costs a few multiply-adds per channel
+sample: 2 complex MACs for the output and 3 for the covariance. That is tiny
+next to the decoders. No channel is left unphased, and none is phased for a
+station it does not carry. A band-wide interferer is nulled in the same step
+(MVDR below). The decoders stay as they are: they get one channel signal, as
+today.
 
 The consumers that read the band's IQ rather than the channels (the
-waterfall, FT8/FT4, JS8 and WSPR through `digi_rx`, the recorder) get a
+waterfall, FT8/FT4, JS8, JTTY and OHF through `digi_rx`, WSPR) get a
 band-level combination: per-frequency weights W(f) on an FFT of the band,
-derived from the same estimates. See "Band-level output".
+derived from the same estimates. See "Band-level output". (`[record]`
+writes the two antennas themselves, a pair of files.)
 
 ## Why adaptive weights need no calibration
 
@@ -370,14 +378,17 @@ a few times a second, not every sample. Measured on hra2 with
 `ionospotter-phase-bench` (a 48 kHz synthetic pair, 30 s): the second
 channelizer costs 0.3 % of one core, the combiner with its three SNR
 meters 0.8 %. Both scale with the rate (×4 at 192 kHz). The channelizer
-is not what limits the number of phased bands; the board's DDCs are (8).
+is not what limits the number of phased bands; the board's receivers are
+(8 phased bands on Pavel's two IPs, 12 on IonoSpotter's 24 slots).
 
 ## Band-level output
 
-For the waterfall, `digi_rx` (FT8, FT4, JS8), WSPR and `[record]`:
+For the waterfall, `digi_rx` (FT8, FT4, JS8, JTTY, OHF) and WSPR
+(`[record]` writes the pair):
 
-- **W(f) on an overlap-save FFT** of the band (N = 8192 at 96 kHz, as the
-  waterfall uses), one complex weight per bin, applied as y(f) = W(f)ᴴ X(f).
+- **W(f) on an FFT** of the band, one complex weight per bin, applied as
+  y(f) = W(f)ᴴ X(f). The design said overlap-save at N = 8192; built as
+  WOLA, √Hann, half overlapping, N = 2048 at 96 kHz (P4 below).
 - **Where W comes from**:
   - *interference null*: from R_n(f) alone, MVDR towards a "no preferred
     direction" signature, or simply the minimum-output-power combination
@@ -389,12 +400,17 @@ For the waterfall, `digi_rx` (FT8, FT4, JS8), WSPR and `[record]`:
 - **Per digital dial (optional, later)**: FT8, JS8 and WSPR each look at a
   3 kHz window. A small dedicated combiner per dial (the same MVDR on the
   window's FFT bins of each period) is cheap and gives every station of
-  that window its own phasing in one go.
+  that window its own phasing in one go. Built otherwise: the window's
+  antenna measured, or each antenna decoded beside the combination —
+  `[phase] digital`, `merged_*` ("FT8, FT4 and JS8 on both antennas"
+  below).
 
 Diagnostics: the **coherence spectrum |γ(f)|²** across the band is the
 picture of the common interference (near 1 = one source both antennas
 hear alike: nullable). Show it in the waterfall as an extra trace, beside
-A / B / combined selectors.
+A / B / combined selectors. Built: the Φ line over the spectrum (gain /
+interference / coherence) and the monitor Σ | A | B ("The waterfall"
+below).
 
 ## Measuring what it gives
 
@@ -1297,13 +1313,20 @@ agent's weights"). The page writes Φ as the DX cluster does,
   the other IP stays free — SkimSrv keeps IP B. It costs two of that IP's
   eight receivers; `[rp] mode=extended` (an input per IP) refuses it. The
   pairer, the pipeline and everything after are the same. Settings →
-  Bands & modes: antenna "both — combined Φ" with IP "A · 2 receivers" (or B). `[phase]`: mode, digital, layer2, tc_s, gate_db, history, wf_line.
+  Bands & modes: antenna "both — combined Φ" with IP "A · 2 receivers" (or
+  B). `[phase]`: mode, digital, merged_wspr, merged_jtty, merged_ohf,
+  layer2, tc_s, gate_db, fixed_gain_db, fixed_phase_deg.
   `[phase.<band>]`: the Fixed weight and its memories (the panel writes
   them).
 - Refused by the config check (exit 2; greyed out in the form with the
-  reason): no skimmer agent on the board, different rates on the two IPs,
-  no free receiver on either IP (a phased band takes one on each: 8 at
-  most).
+  reason): `in=` beside `ip=ab`, different rates on the two IPs (`ip=ab`),
+  no room — a phased band takes one receiver on each IP (`ip=ab`: 8 at
+  most), two of one IP (`in=12`) or two slots of IonoSpotter's bitstream —,
+  `in=12` with `[rp] mode=extended`, and IP B where the board's receiver
+  has one IP (a 125-MHz board's own; `skim_hd_config_board_misfit`, while
+  `[rp] board` names it — auto warns). Without the agent's stamps (Pavel's
+  own servers) a phased band is not refused: it runs on IN1 alone, its
+  state "(no agent 0.4 stamps)".
 - A phased band may be decoded by a worker (`@name`, `@auto`; since
   2026-12-17 — before, refused: v1 phased locally only): the hub receives
   both antennas and sends them both, the worker phases the band as here,
@@ -1316,8 +1339,8 @@ agent's weights"). The page writes Φ as the DX cluster does,
   combined Φ"; for a band on both, the IP column offers "A + B · 1 on each"
   (`ip=ab`; refused while the two IPs run two rates) beside "A · 2
   receivers" / "B · 2 receivers" (`in=12`). On IonoSpotter's own bitstream
-  there is no IP column (two slots, `in=12`). A band's `phase=` is kept
-  through the form.
+  there is no IP column (two slots, `in=12`). A band's old `phase=` is
+  read and dropped (below).
 - The waterfall's phasing panel (a click on Φ; its layout: "The waterfall"
   above): a try of Auto / MRC / MVDR (A and B alone only in Settings since
   2026-12-04), the Fixed weight as Linrad has it (gain dB and phase °, fine
@@ -1370,19 +1393,27 @@ agent's weights"). The page writes Φ as the DX cluster does,
   FT8/JS8/WSPR) were A alone — MRC has no null to steer without a station.
   Now a channel with a station takes its MRC weight scaled to A's noise
   (the floor stays A's, the station stands higher by MRC's gain); one
-  without stays A.
+  without stays A. Since 2026-12-05 that is the waterfall's only: the
+  digital modes take coefficients of their own, never a station's weight,
+  and the reference antenna in place of A ("The band's own IQ: two sets of
+  coefficients").
 - **The band never fails because of B**: IP B taken by another client, its
   stream lost, or the alignment lost (a new epoch) → the band decodes A,
   the weights reset, and phasing resumes when B is back and aligned. The
   status says which ("Φ → A (IP B busy)"). An empty IN2 needs no rule:
   MVDR degrades to A by itself.
-- Thermal guard / v4_guard: a new first step — a phased band drops to A
-  (stops its second channelizer) before any band is paused.
+- Thermal guard / v4_guard: planned, not built — a new first step, a
+  phased band dropping to A (its second channelizer stopped) before any
+  band is paused. The guards pause a phased band as any other.
 - Downstream: decoders, feed and statistics count the band once (spots
-  from Y). Until the band-level W(f) (P4), FT8/JS8/WSPR and the waterfall
-  take A; `[record]` writes the pair.
+  from Y). FT8/FT4, JS8, WSPR, JTTY, OHF and the waterfall take the
+  band-level combination (P4) — merged, each antenna besides; `[record]`
+  writes the pair.
 
 ## What changes where
+
+The plan of 2026-11-25. All of it is built; where it was built otherwise,
+the item says so.
 
 ### The board (agent, `rp/agent/ionospotter-rp.c`)
 
@@ -1402,20 +1433,24 @@ agent's weights"). The page writes Φ as the DX cluster does,
 3. **Rates**: both streams of a phased band at one rate (any of
    48–384 kHz). The ARM budget from F0 applies to each IP: with agent 0.3,
    8 × 192 kHz on each. That allows 8 phased bands at 96–192 kHz, using
-   all 16 DDCs.
+   all 16 DDCs (IonoSpotter's bitstream: 24 slots, 12 phased bands).
 4. **The FPGA of our own (`docs/FPGA.md`)**: NCO phase reset and a
    hardware sample counter make the index exact by construction, and
    per-input ADC peak/overload registers tell whether one antenna is
    overdriven ("Calibration" above). Phasing works without it on stock;
-   the FPGA is planned for capacity and brings these with it.
+   the FPGA came for capacity and brought these with it (built since
+   2026-11-27: a hardware index in every word, ADC peaks and clips per
+   input).
 
 ### The skimmer
 
 1. **Config**: a band taken from both inputs, e.g. `20m=14045500 cw
-   ip=ab` (IP A on IN1 and IP B on IN2 at one centre). `SkimHdBand`
-   already has room for this (`stream[2]` was planned). `[phase]` holds the
-   defaults: mode = mvdr | mrc | fixed | a | b, T, the gate in dB; and per
-   band overrides with the Fixed weight and its memories.
+   ip=ab` (IP A on IN1 and IP B on IN2 at one centre; `in=12` — two
+   receivers of one IP — came beside it). `SkimHdBand` already has room
+   for this (`stream[2]` was planned). `[phase]` holds the defaults: mode =
+   auto | mvdr | mrc | fixed | a | b (the mode of every phased band since
+   2026-12-05, a band's own `phase=` dropped), T, the gate in dB; and per
+   band `[phase.<band>]` with the Fixed weight and its memories.
 2. **Source** (`source_hpsdr_p1.c`): start A and B as a pair, align by
    the sample index, and hand the band two IQ blocks with one timestamp
    (a new callback `iq2_cb`; a band from one input keeps `iq_cb`). Loss is
@@ -1424,23 +1459,26 @@ agent's weights"). The page writes Φ as the DX cluster does,
    decoders (`src/engine/combiner.c`, GLib-only). `decode.h` is
    unchanged. The pipeline gets "two channelizers + combiner" in place of
    one channelizer when the band is phased.
-4. **Band level**: `src/engine/band_combine.c` (overlap-save W(f)) feeds
-   `waterfall`, `digi_rx`, `wspr` and `record`.
-5. **Recording**: `[record]` writes both inputs (a .cf32 pair with one
-   .meta). Recorded pairs are what every later measurement and gate runs
-   on.
+4. **Band level**: `src/engine/band_combine.c` (W(f), built as WOLA)
+   feeds `waterfall`, `digi_rx` and `wspr`; `record` takes the pair.
+5. **Recording**: `[record]` writes both inputs (a .cf32 pair, each .meta
+   naming the other). Recorded pairs are what every later measurement and
+   gate runs on.
 6. **Web**: a phasing panel per band, modelled on Linrad's window: gain
    dB, phase °, slow and fast arrows, O / T / − / I, three memories, and
    Adapt / Fixed per band. The waterfall gets A / B / combined and the
-   coherence trace.
+   coherence trace. Built otherwise: the panel's three layers (the tuned
+   station's bars; a try of Auto / MRC / MVDR; folded, Fixed, "Find the
+   null", M1–M3, the phasor), the monitor Σ | A | B, the Φ line ("The
+   waterfall" above).
 7. **Statistics**: see "Measuring what it gives" below.
 
 ## An FPGA of our own: what changes, what does not
 
 The design runs on the stock bitstream, and nothing in it waits for an
-FPGA of our own. Since 2026-11-27 one is planned anyway (`docs/FPGA.md`:
-every HF band from both inputs does not fit the stock 16 DDCs), and it
-comes in behind the same interfaces. Required of it for phasing: the
+FPGA of our own. Since 2026-11-27 there is one anyway (`docs/FPGA.md`:
+every HF band from both inputs does not fit the stock 16 DDCs), behind the
+same interfaces. Required of it for phasing: the
 common NCO reset and apply strobe, the hardware sample counter in the
 stream, equal frequency and rate for a pair, ADC overload per input
 ("Calibration" above); optional: the OUT1 test tone for the bench (in
@@ -1448,9 +1486,9 @@ stream, equal frequency and rate for a pair, ADC overload per input
 
 - **The sample index is an interface, not an implementation.** The
   skimmer aligns the two streams by (epoch, sample index) from the stream.
-  Today the agent counts samples since the paired FIFO reset. A future
-  bitstream would latch a hardware counter at the common reset. The client
-  and the combiner do not change.
+  On Pavel's bitstream the agent counts samples since the paired FIFO
+  reset; IonoSpotter's stamps a hardware index into every word
+  (`docs/FPGA.md`). The client and the combiner do not change.
 - **Adaptive weights make the NCO phase irrelevant.** On stock, the phase
   offset between the instances after a retune is unknown, and the weights
   absorb it in a second or two. An FPGA that resets both NCOs together
@@ -1459,9 +1497,9 @@ stream, equal frequency and rate for a pair, ADC overload per input
   re-convergence after a retune. It is not needed for MVDR/MRC.
 - **More phased bands, wider bands.** A phased band takes two DDCs, one on
   each IP. On stock, with agent 0.3, that means 8 phased bands at up to
-  192–384 kHz. DMA in our own FPGA would make 16 × 384 kHz cheap for the
-  ARM. Wider DDCs (768 kHz – 3 MHz) would phase a whole band in one go
-  (10 m, 80 m). The skimmer side already works per band and per rate, so
+  192–384 kHz. DMA in our own FPGA makes it cheap for the ARM: 24 slots, 12
+  phased bands. Wider DDCs (768 kHz – 3 MHz) would phase a whole band in one
+  go (10 m, 80 m). The skimmer side already works per band and per rate, so
   it only sees more or wider streams.
 - **ADC overload per input.** It does not change the combining, but it
   tells when one antenna overdrives the ADC: an overdriven input ruins
@@ -1476,7 +1514,9 @@ stream, equal frequency and rate for a pair, ADC overload per input
   for bands that only need an interference null when the board runs out
   of DDCs or the PC out of CPU. The weights come from the same R_n
   estimate, through the agent (a register write), so it is an
-  "apply here or apply there" switch, not another design.
+  "apply here or apply there" switch, not another design. Fast RX does
+  it for its four receivers (`docs/FASTRX.md`: y = ca·A + cb·B in the
+  FPGA, the weights from the agent).
 - **What the FPGA cannot do** is the per-station part. It sees no signal,
   and that is why the base design combines in the skimmer.
 
@@ -1485,11 +1525,11 @@ stream, equal frequency and rate for a pair, ADC overload per input
 | | what | gate (offline) |
 |---|---|---|
 | P0 | **Measure first.** Record pairs on real air with `rp-spike pair` (longer, 96 kHz, two real antennas, or the antenna and its interference); `ionospotter-phase-bench` (built) computes MRC and MVDR per channel, the groups' coherence and the measured lag | numbers: the SNR gain and null depth on real air (if both are small for the station's antennas, stop here) |
-| P1 | agent: paired start, sample index, epoch — **built** (agent 0.4, `docs/REDPITAYA.md`; not on the board yet) | `rp-agent`: both sim streams carry one epoch and a contiguous index, the same index is the same instant (phase 0.000°, a sample off = 3.75°); an overflow on A starts a new epoch on both, aligned again; an unmarked stream keeps Pavel's C&C; a paired start beside it resets nothing |
+| P1 | agent: paired start, sample index, epoch — **built** (agent 0.4, `docs/REDPITAYA.md`; on the board since 2026-11-26, 0.5 releasing both FIFO resets together) | `rp-agent`: both sim streams carry one epoch and a contiguous index, the same index is the same instant (phase 0.000°, a sample off = 3.75°); an overflow on A starts a new epoch on both, aligned again; an unmarked stream keeps Pavel's C&C; a paired start beside it resets nothing |
 | P2 | config `ip=ab`, `[phase]`, `phase=`; the client's paired start and stamps (`set_rx_iq_ix_cb`: blocks with epoch + index, loss filled by the index); a pairer per band in `source_hpsdr_p1.c` (same epoch, same index → `iq2_cb`; A's unmatched front and A while B is missing, late past 0.25 s or unstamped go alone); status.json `phase` — **built**. `[record]` writes the pair (`-b.cf32`, each .meta naming the other: replay and bench find B from A's file) | `rp-two-ip`: a phased band streams paired from both IPs (one epoch, IN1 at A, IN2 at B); the agent sim's noise (a function of the sample number, on both inputs) stays coherent end to end (\|γ\|² 0.99, nulled 47 dB — a pairer off by 4096 samples reads 0.00); IP B taken → IN1 alone, said so; B back → phased again; two rates refused. `config`: ip=ab and its refusals |
 | P3 | `SkimCombiner` (MVDR/MRC/fixed, gating, phase reference, noise normalisation), `SkimPhaseMeter`, and the pipeline (`SkimPipelineConfig.phased`: B's channelizer, the combiner in the drain, the Y meter as the band's shadow SNR, B missing → A, `push2`/`feed2`, a snapshot for the page, the spots' SNR_A/SNR_B/gain) — **built** | gate `phase`: MRC ≥ 2.5 dB, one interferer nulled ≥ 20 dB, two in two halves each where it is, B a copy of A, empty IN2, mode A bit for bit, Fixed, the meters against the truth; the whole pipeline spots a CW station 8 dB under a common interferer on each antenna (neither alone does), B missing decodes A, mode A shows the estimates. **Golden byte-identical** |
-| P4 | band-level W(f): waterfall, digi_rx, WSPR — **built** (`band_combine.c`: WOLA, √Hann, half overlapping, N = 2048 at 96 kHz; the weights per channel from the combiner's group canceller, MVDR towards e_A with no station steering, scaled to w_A = 1 so A's signals keep their gain and the interference leaves the floor; interpolated to every bin; A itself while the weights are A alone). The waterfall's Φ shows the band's mode and opens the panel, the line over the spectrum shows gain / interference / coherence per channel (`GET /api/phase`) | gate `phase`: unit weights give A back exactly (2048 frames late), mode A changes nothing, MVDR takes a 30 dB interferer 18.6 dB off the band. Still to do: the FT8/WSPR gates on a synthetic pair |
-| P5 | web panel, coherence trace, stats v9 | headless Chrome screenshots; stats migration test |
+| P4 | band-level W(f): waterfall, digi_rx, WSPR — **built** (`band_combine.c`: WOLA, √Hann, half overlapping, N = 2048 at 96 kHz; the weights per channel from the combiner's group canceller, MVDR towards e_A with no station steering, scaled to w_A = 1 so A's signals keep their gain and the interference leaves the floor; interpolated to every bin; A itself while the weights are A alone). The waterfall's Φ shows the band's mode and opens the panel, the line over the spectrum shows gain / interference / coherence per channel (`GET /api/phase`) | gate `phase`: unit weights give A back exactly (2048 frames late), mode A changes nothing, MVDR takes a 30 dB interferer 18.6 dB off the band. Since then the `ft8` and `wspr` gates decode a synthetic pair merged (each antenna beside the combination); the combination's FT8 is counted on the recorded pairs (`tools/phase-calls-bench.sh`) |
+| P5 | web panel, coherence trace, stats v9 — **built** otherwise: the panel and the Φ line, Statistics → Phasing from `phase_hist.c` (its own files, no stats v9: "Measuring what it gives") | headless Chrome screenshots; `phase-hist` (the files, v1 carried over) |
 | P6 | live: one band phased against the same band single (skimmer-compare: spots, calls, SNR) — offline first on the P0 pairs (2026-11-26, CW v3, 3 min, 160/80/40 m open): calls spotted IN1 alone 27, IN2 alone 25, MRC 30, MVDR 32 (+19 % over IN1; a small sample) | Dan's verdict on air |
 
 ## P0 on the air (rp-f08908, 2026-11-26 19:22Z)
@@ -1550,4 +1590,6 @@ What the air taught, and what changed for it:
   on one clock); measuring it on the bench needs the OUT1 tone, which
   left with 0.4 (above).
 - The channelizer's real CPU cost per band, measured on this machine:
-  that decides how many bands can be phased at once.
+  that decides how many bands can be phased at once. Answered ("Cost"
+  above): the second channelizer and the combiner are about 1 % of a core
+  at 48 kHz; the board's receivers limit, not the PC.
