@@ -64,6 +64,11 @@ errors/60 (bpdecode's mismatches against the codeword it found, of 174).
 - Golden 40 m night: deep frames at −19…−22 dB (SNR as the decoder
   reports it, in 2500 Hz) with quality 0.68–0.78 — M9RIP, KN4AM, VO1PAT:
   real calls, held for the page until a second decode or the SCP.
+- A directed frame to `@APRSIS` (2026-12-23, the igate; `js8_aprs.c`,
+  WIFILT's js8-aprs-gate.js rules) counts only from a sender clean or
+  confirmed as above; its GRID or CMD goes to APRS-IS once every frame of
+  the message came on the same dial, submode and ±5 Hz (MANUAL.md "APRS-IS
+  and SondeHub: an igate").
 
 ## Measured (golden recordings, 96 kHz, 600 s each, all four submodes)
 

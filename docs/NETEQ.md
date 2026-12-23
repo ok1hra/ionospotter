@@ -33,10 +33,13 @@ call uses:
 
   The translation is the same code in the page's own language. The C++ in
   `tools/neteq-ref/` shows it is equal.
-- **The palettes do not hear NetEq.** The RTTY and CW palettes get the
-  samples as they came. Time stretching changes timing: a removed pitch
-  period shortens an RTTY bit or a CW element. The loudspeaker can take
-  that; a decoder should not have to.
+- **The palettes do not hear NetEq.** The RTTY and CW palettes (and
+  JTTY's and OHF's HERE, since 2026-12-08 and 2026-12-11) get the samples
+  as they came (`onAudio` in waterfall.js). Time stretching changes
+  timing: a removed pitch period shortens an RTTY bit or a CW element. The
+  loudspeaker can take that; a decoder should not have to. A palette's
+  sound switched off mutes the player; NetEq runs on, so its buffer stays
+  right.
 - **NetEq's clock is the sound card's.** One tick per 10 ms pulled, a packet
   stamped with the tick of the last pull, as upstream's TickTimer does. A
   first version stamped packets with wall-clock time. Its bursty pulls (a
@@ -52,11 +55,20 @@ call uses:
   packets behind NetEq's playout point, and NetEq drops old packets: there
   would be silence until the count caught up. A click or a new start
   resets NetEq in the page instead.
+- **Stereo I/Q goes past NetEq** (2026-12-02, Dan: "IQ do audio
+  streamu"): `&mode=iq` sends version 5 — the same header, then int16 I
+  and Q (32 kB/s) and the S-meter's f32. NetEq would stretch and conceal
+  each channel its own way and break the phase between them, so
+  `web/neteq/iqplayer.js` is a plain jitter buffer: one read position for
+  both channels, a target of 200 ms, the drift taken up by one resampling
+  ratio at most 1 % off, a gap in the timestamps filled with silence.
 - **AudioWorklet where it exists, a ScriptProcessor where it does not.**
-  `audioWorklet` needs a secure context, and http from the LAN is not one.
-  There the same code (`puller.js`) runs on the page's thread with ~50 ms
-  blocks, and NetEq's target rises by about that much: 120 ms against 80 ms
-  on the worklet in the headless test.
+  `audioWorklet` needs a secure context, and http from the LAN is not one
+  (the same page over HTTPS is, since 2026-12-08: `[status] https_port`,
+  8443 by default; WEB-SECURITY.md "HTTPS"). There the same code
+  (`puller.js`) runs on the page's thread with ~50 ms blocks, and NetEq's
+  target rises by about that much: 120 ms against 80 ms on the worklet in
+  the headless test.
 - **An AudioContext at 8 kHz where the browser allows it.** The browser
   resamples for the device. Elsewhere `puller.js` interpolates (windowed
   sinc, 16 taps × 128 phases; the image at 8 kHz − f is under −94 dB).

@@ -17,7 +17,7 @@ round, the bands as rings), the hour now and the spot's band marked.
   `packaging/install.sh` installs it. No Fortran in our build, no 4 MB of
   coefficients in the AppImage. Without it the page shows nothing of VOACAP
   and Settings → System → Propagation says why.
-- **Its data stays read-only.** `voacapl --run-dir=<state>/voacap/run
+- **Its data stays read-only.** `voacapl -s --run-dir=<state>/voacap/run
   /usr/share/voacapl/itshfbc voacapx.dat voacapx.out` writes only into the
   run directory (gain01/02.dat, the output): no `makeitshfbc`, no
   `~/itshfbc`.
@@ -32,8 +32,8 @@ round, the bands as rings), the hour now and the spot's band marked.
 - **A DXCC point under 100 km is no path** (the home DXCC's point, often).
 - **The map's layer is a weighted mean, not a sum** (REL is no count): a
   Gaussian round each point, faded where no point is near; the map's heat
-  colours, nothing under 10 %. HEAT and VOACAP are one at a time and both
-  hide the spots' layers.
+  colours, nothing under 8 % (faded in up to 18 %; `drawVoacap` in map.js).
+  HEAT and VOACAP are one at a time and both hide the spots' layers.
 
 ## The model
 
@@ -81,8 +81,9 @@ which band, which hour, which direction — is what the page is for.
 of the station goes with the request (User-Agent `ionospotter/<version>`).
 NOAA out of reach: the kept file while it lists the month, else **the file
 built in** — `data/swpc-predicted-solar-cycle.json`, NOAA's list as the
-release had it (public domain, ~17 kB, about four and a half years ahead;
-GResource `/ionospotter/data/`, not served by the page). So a machine that
+release had it (public domain, ~17 kB, 55 months: 2026-06 to 2030-12 in
+the file of 2026-12-04, about four years ahead; GResource
+`/ionospotter/data/`, not served by the page). So a machine that
 never reaches the internet has a prediction from its first start (Dan,
 2026-12-04: "the last NOAA file part of the install, as the default"). Only
 a month no file lists (or no SSN at all) leaves it without: the reason on the
