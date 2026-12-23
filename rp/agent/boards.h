@@ -98,10 +98,11 @@ static inline int sk_zynq_of_idcode(unsigned idcode) {
  * MAC), so on a Zynq-7010 hint 2 outweighs a 125-14 hw_rev. *why gets how
  * sure: "hw_rev" (a Red Pitaya's, agreeing with the Zynq), "zynq" (a 7z010
  * without a Red Pitaya hw_rev, a TRX-duo image — the TRX-duo), "image" (a
- * 125-14 hw_rev on a card of TRX-duo apps — the TRX-duo), "guess" (to be confirmed by the
- * manager: no hw_rev and nothing else to go by), "conflict" (hw_rev and the
- * Zynq disagree: the Zynq wins), "unsupported" (a Red Pitaya model this does
- * not run: LL, TI, 4-Input, 125-10, 250-12, 65-16). */
+ * 125-14 hw_rev on a card of TRX-duo apps — the TRX-duo), "guess" (to be
+ * confirmed by the manager: no hw_rev and nothing else to go by),
+ * "conflict" (hw_rev and the Zynq disagree: the Zynq wins), "unsupported"
+ * (a Red Pitaya model this does not run: LL, TI, 4-Input, 125-10, 250-12,
+ * 65-16). */
 static inline int sk_board_detect(int zynq, const char *hw_rev, int trx_hint, const char **why) {
   const char *w = "guess";
   int id = SK_BOARD_UNKNOWN;

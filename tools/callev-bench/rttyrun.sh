@@ -8,7 +8,7 @@
 #   1 5 9 12 and 3 7 11 — choose on dev only).
 # The dumps (f8_dumps2.sh of 2026-12-03, the recording hd-40m-20261017-201737Z):
 #   $F/deep-h<H>/words.wtap(.map); RBN's raw archive of the two days in $RBN.
-# Environment: F (dumps), RBN (zips), SCP, BIN (the build), OUT, HOURS, JOBS.
+# Environment: F (dumps), RBN (zips), SCP, BIN (a build dir, or the binary), OUT, HOURS, JOBS.
 set -eu
 NAME=$1; shift
 PRESET=balanced
@@ -18,6 +18,7 @@ F=${F:-/var/tmp/skimmer-iq/f8c}
 RBN=${RBN:-/var/tmp/skimmer-iq/rbn}
 SCP=${SCP:-/var/tmp/skimmer-iq/golden/scp/master.scp}
 BIN=${BIN:-$HERE/../../builddir}
+R=$BIN; [ -d "$R" ] && R=$R/ionospotter-callev-replay
 OUT=${OUT:-/var/tmp/skimmer-iq/rtty-bench}
 JOBS=${JOBS:-4}
 S0=1792268257.306                   # the recording's start (unix)
@@ -26,7 +27,7 @@ k=""; for kv in "$@"; do k="$k --knob $kv"; done
 for h in ${HOURS:-$(seq 0 12)}; do
   while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 1; done
   # shellcheck disable=SC2086
-  ( nice -n 10 "$BIN/ionospotter-callev-replay" --rtty --preset "$PRESET" --scp "$SCP" --p $k "$F/deep-h$h" \
+  ( nice -n 10 "$R" --rtty --preset "$PRESET" --scp "$SCP" --p $k "$F/deep-h$h" \
       > "$D/h$h.jsonl" 2> /dev/null ) &
 done
 wait

@@ -470,8 +470,8 @@ static const char *board(SkimHdRp *rp, const char *k) {
 }
 
 /* The board the probe's answers say (docs/BOARDS.md "Telling the boards
- * apart"), into the same table: key, name, why (hw_rev | zynq | guess |
- * conflict | unsupported | config), zynq, stock_app, the card's files of
+ * apart"), into the same table: key, name, why (hw_rev | zynq | image |
+ * guess | conflict | unsupported | config), zynq, stock_app, the card's files of
  * this board (sha_bit, sha_bit_fast), the bitstream its start.sh loads
  * (fpga = ionospotter | ionospotter-fast; fpga_board = whose). key "" =
  * not known. */

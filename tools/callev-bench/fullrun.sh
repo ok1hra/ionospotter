@@ -3,6 +3,7 @@
 # 3 at once under SCHED_IDLE, into /var/tmp/skimmer-iq/cqww/NAME/<piece>.jsonl (resumable)
 N=$1; shift; O=/var/tmp/skimmer-iq/cqww/$N; mkdir -p $O
 B=${BIN:-/var/tmp/skimmer-iq/cqww/bin/ionospotter-callev-replay}
+[ -d "$B" ] && B=$B/ionospotter-callev-replay   # BIN: the binary, or a build dir holding it
 SCP=/var/tmp/skimmer-iq/callev/20m-20261128-19/master.scp
 K=""; for kv in "$@"; do K="$K --knob $kv"; done
 export B SCP K O

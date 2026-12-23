@@ -5,9 +5,9 @@
 #
 # N slots (a multiple of 4), each: input select → NCO × mixer → the first
 # CIC (per I and Q); then second CICs each shared by 8 of those channels
-# — 768 kHz exactly:
+# (4 on CHAIN 125) — 768 kHz exactly:
 #   CHAIN 122 (122.88 MHz): CIC ÷8 (3 stages), CIC ÷20 (6 stages)
-#   CHAIN 125 (125 MHz): CIC ÷25 (4 stages), CIC ÷5 (6 stages) → 1 MS/s,
+#   CHAIN 125 (125 MHz): CIC ÷5 (3 stages), CIC ÷25 (6 stages) → 1 MS/s,
 #     then FIR 24/25 → 960 kS/s and FIR 4/5 → 768 kS/s, all slots
 #     time-shared (filters/chain125.py)
 # then all slots through one time-shared FIR ÷2 (384 kHz) and three
@@ -71,7 +71,7 @@ set VERSION_MAJOR 0
 # and the time-shared channels slipped (the TRX-duo, docs/BOARDS.md)
 set VERSION_MINOR 9
 
-if {$N % 4 != 0} { error "N must be a multiple of 4 (8 channels a shared CIC)" }
+if {$N % 4 != 0} { error "N must be a multiple of 4 (on CHAIN 122 a second CIC takes 8 channels, I and Q of 4 slots)" }
 if {$NFAST % 2 != 0 || $NFAST > 4} { error "NFAST: 0, 2 or 4" }
 # the slots of the shared chain: the bands' N, then each fast receiver's two
 set NT [expr {$N + 2 * $NFAST}]
@@ -330,8 +330,9 @@ for {set s 0} {$s < $NT} {incr s} {
     # (alias rejection at the 384-k edge 113 dB, was 151) on a 16-bit mixer
     # (was 24: its quantization is 21 dB under the ADC's own noise in a CW
     # channel) — a slot cost 0.73 °C on rp-f08908, the CIC half of it.
-    # CHAIN 125 ÷25, 125 → 5 MS/s, 4 stages (3 would leave -84 dB at the
-    # 384-k edge, 4 give -114: docs/BOARDS.md)
+    # CHAIN 125 ÷5, 125 → 25 MS/s, 3 stages (filters/chain125.py checks its
+    # aliases; ÷25 × 4 here, then a shared ÷5, did not fit the 7z010's DSPs:
+    # docs/BOARDS.md)
     cell xilinx.com:ip:cic_compiler cic_$c {
       INPUT_DATA_WIDTH.VALUE_SRC USER
       FILTER_TYPE Decimation

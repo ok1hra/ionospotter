@@ -12,11 +12,11 @@
  * Phase B narrow gears N0 N1H N2H N4 N5 (payload blocks 32/40/48 symbols under
  * the same 24/16 header), the Compact Narrow Short-SACK, coherences from
  * Re(sum), the TV-MMSE boxcar at 0.996, the narrow debias up to 48 symbols,
- * header combining 45 s and the wide preamble's 25-tap CIR fallback — the bursts' pin WIFILT's
- * JavaScript port (data/ohf-*.js at 8a3dc1b, bit-compatible, checked against
- * upstream's own vectors) is made to — written from that JS port function for
- * function, so the two
- * decode alike: the burst detector (wide at 1500 Hz + the four 500 Hz slots),
+ * header combining 45 s and the wide preamble's 25-tap CIR fallback. Written
+ * from WIFILT's JavaScript port function for function (data/ohf-*.js, now at
+ * 82ca7c3 = upstream 50a75f4; 8a3dc1b for the bursts of v0.5.4 to 0.6.0 —
+ * bit-compatible, checked against upstream's own vectors), so the two decode
+ * alike: the burst detector (wide at 1500 Hz + the four 500 Hz slots),
  * acquisition, UW channel estimate, FDE / Turbo-FDE, header (R=1/4, π/2-BPSK,
  * Chase-combined), payload LDPC with HARQ soft combining across RVs.
  *

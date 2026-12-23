@@ -1,5 +1,6 @@
 # OHF: open-hf-2800's receiver (and, for the gates, its transmitter) ported to
-# C from WIFILT's JavaScript port at upstream 5ae4fb7. libm, pthreads, and FFTW
+# C from WIFILT's JavaScript port — first at upstream 5ae4fb7, now at 50a75f4
+# (v0.6.1-beta.3; ohf_rx.h's head names each step). libm, pthreads, and FFTW
 # (double, and float for the CFO bank) for the burst search (ohf_demod.c).
 # -ffp-contract=off: no fused multiply-adds, so the sums stay the JS's (and
 # upstream NumPy's) in order — the gate compares against their vectors.

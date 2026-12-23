@@ -4,7 +4,7 @@
  *
  *   ionospotter-hpsdr-probe <host> [rate] [center_hz] [seconds] [dump.cf32] [ppm]
  *     host       the radio (e.g. 192.168.1.21); port 1024
- *     rate       48/96/192[000] (default 192000)
+ *     rate       48/96/192/384[000] (default 192000)
  *     center_hz  DDC centre (default 14080000)
  *     seconds    capture length (default 10)
  *     dump       optional: append raw IQ (cf32 interleaved, as delivered) to
