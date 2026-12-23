@@ -99,8 +99,10 @@ guard wins over the share.
 7. **No loops.** `SKSH` carries the instance's nonce: our source never reads
    its own share, not through 127.0.0.1 nor its own addresses; `host=auto`
    never takes a share (it says it once: "<host> is an IonoSpotter sharing
-   its IQ — name it as host to use it"); `rp_manage` refuses one ("not a
-   board"); a source that is itself a share is not shared on.
+   its IQ — host=auto leaves it; name it in [radio] host to receive from
+   it"); `rp_manage` refuses one ("… is an IonoSpotter sharing its IQ, not
+   a Red Pitaya — there is no board to set up there"); a source that is
+   itself a share is not shared on.
 8. **A restart does not drop a program.** P1 has no connection and
    HermesIntf sends its start once: every Save and every night's update
    would cut SkimSrv off for good. The programs are written to
