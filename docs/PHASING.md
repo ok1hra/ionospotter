@@ -1402,9 +1402,11 @@ agent's weights"). The page writes Φ as the DX cluster does,
   the weights reset, and phasing resumes when B is back and aligned. The
   status says which ("Φ → A (IP B busy)"). An empty IN2 needs no rule:
   MVDR degrades to A by itself.
-- Thermal guard / v4_guard: planned, not built — a new first step, a
-  phased band dropping to A (its second channelizer stopped) before any
-  band is paused. The guards pause a phased band as any other.
+- Thermal guard / v4_guard: they pause a phased band as any other. A first
+  step that would drop a phased band to A (its second channelizer stopped)
+  before any band is paused was planned and left out (2026-12-23, Dan): the
+  second channelizer and the combiner cost about 1 % of a core ("Cost"),
+  so it would cool nothing a pause does not.
 - Downstream: decoders, feed and statistics count the band once (spots
   from Y). FT8/FT4, JS8, WSPR, JTTY, OHF and the waterfall take the
   band-level combination (P4) — merged, each antenna besides; `[record]`
@@ -1530,7 +1532,7 @@ stream, equal frequency and rate for a pair, ADC overload per input
 | P3 | `SkimCombiner` (MVDR/MRC/fixed, gating, phase reference, noise normalisation), `SkimPhaseMeter`, and the pipeline (`SkimPipelineConfig.phased`: B's channelizer, the combiner in the drain, the Y meter as the band's shadow SNR, B missing → A, `push2`/`feed2`, a snapshot for the page, the spots' SNR_A/SNR_B/gain) — **built** | gate `phase`: MRC ≥ 2.5 dB, one interferer nulled ≥ 20 dB, two in two halves each where it is, B a copy of A, empty IN2, mode A bit for bit, Fixed, the meters against the truth; the whole pipeline spots a CW station 8 dB under a common interferer on each antenna (neither alone does), B missing decodes A, mode A shows the estimates. **Golden byte-identical** |
 | P4 | band-level W(f): waterfall, digi_rx, WSPR — **built** (`band_combine.c`: WOLA, √Hann, half overlapping, N = 2048 at 96 kHz; the weights per channel from the combiner's group canceller, MVDR towards e_A with no station steering, scaled to w_A = 1 so A's signals keep their gain and the interference leaves the floor; interpolated to every bin; A itself while the weights are A alone). The waterfall's Φ shows the band's mode and opens the panel, the line over the spectrum shows gain / interference / coherence per channel (`GET /api/phase`) | gate `phase`: unit weights give A back exactly (2048 frames late), mode A changes nothing, MVDR takes a 30 dB interferer 18.6 dB off the band. Since then the `ft8` and `wspr` gates decode a synthetic pair merged (each antenna beside the combination); the combination's FT8 is counted on the recorded pairs (`tools/phase-calls-bench.sh`) |
 | P5 | web panel, coherence trace, stats v9 — **built** otherwise: the panel and the Φ line, Statistics → Phasing from `phase_hist.c` (its own files, no stats v9: "Measuring what it gives") | headless Chrome screenshots; `phase-hist` (the files, v1 carried over) |
-| P6 | live: one band phased against the same band single (skimmer-compare: spots, calls, SNR) — offline first on the P0 pairs (2026-11-26, CW v3, 3 min, 160/80/40 m open): calls spotted IN1 alone 27, IN2 alone 25, MRC 30, MVDR 32 (+19 % over IN1; a small sample) | Dan's verdict on air |
+| P6 | live: one band phased against the same band single (skimmer-compare: spots, calls, SNR) — offline first on the P0 pairs (2026-11-26, CW v3, 3 min, 160/80/40 m open): calls spotted IN1 alone 27, IN2 alone 25, MRC 30, MVDR 32 (+19 % over IN1; a small sample). **Closed 2026-12-23** (Dan): it pays — hra3's last 7 days, Auto, the measured gain over the better antenna on every band (`/api/phase_hist?verdict=1&hours=168`): 160 m +0.50, 80 m +1.39, 40 m +1.65, 30 m +0.49, 20 m +0.24, 17 m +0.49, 15 m +0.19, 10 m +0.33 dB | Dan's verdict on air: done |
 
 ## P0 on the air (rp-f08908, 2026-11-26 19:22Z)
 
@@ -1588,7 +1590,9 @@ What the air taught, and what changed for it:
   would need re-tuning after each retune. The FPGA of our own resets both
   NCOs together (from 0.4 a pair switched on together starts at phase 0
   on one clock); measuring it on the bench needs the OUT1 tone, which
-  left with 0.4 (above).
+  left with 0.4 (above). **Closed 2026-12-23** (Dan), not measured: Auto,
+  MRC and MVDR do not need it; Fixed on Pavel's bitstream is re-found
+  after a retune ("Find the null").
 - The channelizer's real CPU cost per band, measured on this machine:
   that decides how many bands can be phased at once. Answered ("Cost"
   above): the second channelizer and the combiner are about 1 % of a core

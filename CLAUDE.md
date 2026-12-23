@@ -505,7 +505,8 @@ here; what was done and why is in git.
   +1.5 dB over IN1 on most bands, +3 dB on 160 m (PHASING.md).
 - **Phasing that pays** (2026-12-05, Dan: "aby byla efektivní, nebyla
   kontraproduktivní"; PHASING.md "The better antenna, Auto and the measured
-  gain"). The combiner: a **reference antenna** per noise group — the one
+  gain"; P6, Dan's verdict, closed 2026-12-23: hra3's 7 days over the better
+  antenna +0.19…+1.65 dB on all 8 bands). The combiner: a **reference antenna** per noise group — the one
   the band's stations are better on, learnt from the held stations (median
   B/A, 30 s, 1 dB hysteresis; a group with 3 stations of its own goes by
   them), A until learnt — for every channel nobody holds and for the
@@ -765,8 +766,9 @@ here; what was done and why is in git.
   Gates `p1-share` (module, raw sockets; `--client` = a raw program),
   `p1-share-e2e` (the probe through the share = [record] byte for byte, a
   second IonoSpotter, host=auto, a raw program over the page's restart,
-  Stop), `config`. Needs a live check (SkimSrv on hra3, all 8 × 96 kHz;
-  another IonoSpotter phasing over it).
+  Stop), `config`. Its live check (SkimSrv on hra3, all 8 × 96 kHz;
+  another IonoSpotter phasing over it) left undone — closed 2026-12-23
+  (Dan: the gates are enough; SHARE.md "The live check").
 - **The shared IQ's virtual DDC** (F2, 2026-12-19, Dan: "pokračuj F2 –
   virtuální DDC"; `src/headless/p1ddc.c`, SHARE.md "The virtual DDC"): a
   receiver off its band's centre or rate, overlap-save in the frequency
@@ -861,7 +863,9 @@ here; what was done and why is in git.
   listening; since bitstream 0.7 (`skr_fast.v` `smask`/`rmask`/`rlast`,
   testbench: none on = no write, read or word) a receiver that is off is
   never written or read and none on = the block stands; a fast 0.6 on the
-  board shows "old — reinstall" (`bit_version`).
+  board shows "old — reinstall" (`bit_version`). On the air the FPGA came
+  back to the 24-slot one's temperature (a day's median 77.8–79.1 °C vs
+  77.3; FASTRX.md, closed 2026-12-23).
 - **The extractor's calls in the palettes** (0.14.0, 2026-12-08, Dan):
   `web/spotcalls.js` (`SkCalls`) — /api/spots of 30 min by mode, every
   10 s only while a CW/RTTY/JTTY palette is open; a word that is a spotted

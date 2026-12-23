@@ -170,9 +170,12 @@ variant reported version 0.7 (sts 1; the 24-slot one stayed 0.6 — every
 variant has been 0.8 since 2026-12-11 and 0.9 since 2026-12-13, FPGA.md),
 the agent's status carries it (`fpga.version` → /api/redpitaya
 `bit_version`), and Statistics → Red Pitaya marks a fast variant older
-than 0.7 "old — reinstall". Whether the board's
-temperature comes back to the 24-slot bitstream's is to be measured on the
-air.
+than 0.7 "old — reinstall". On the air (hra3, the FPGA's temperature an
+hour a bucket, the median of a UTC day): the 24-slot bitstream 77.3 °C on
+2026-12-07, the fast 0.6 79.9 (84.0 at most) on 12-08, the fast 0.7 and on
+77.8–79.1 every day 12-09…12-21 (no day over 82.7) — back at the 24-slot
+one's, the room's season aside (Dan, 2026-12-23: closed; skrf-fast 0.9 on
+the board that day; cooler since the board moved on 12-22).
 
 ## The agent's weights (rp/agent/ionospotter-rp.c, "Fast RX")
 

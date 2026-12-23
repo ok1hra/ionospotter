@@ -393,10 +393,13 @@ file stays).
   fragment), `hpsdr-client` and `headless-mock` (F0: SKSH, the nonce,
   host=auto).
 
-## Still to do
+## The live check
 
-- A live check on hra3: SkimSrv on the PC's wired address, all 8 × 96 kHz
-  (pass-throughs and the DDC) — spots on the right frequencies against the
-  RBN, the WPM ratio 1.0, IonoSpotter's losses 0, the CPU before and after
-  (status.json `share.ddc_load`, Statistics → Shared IQ), the delay; a
-  second IonoSpotter phasing a band over the share (hra2 on hra3's 40 m).
+Not done, and closed (2026-12-23, Dan: the gates are enough): SkimSrv on
+hra3 over the share, all 8 × 96 kHz, and a second IonoSpotter phasing a band
+over it. `p1-share`, `p1-share-e2e` and `p1-ddc` cover the wire, the
+pass-throughs and the virtual DDC, a second IonoSpotter (host=auto, the
+probe through the share = [record] byte for byte) and phasing over a share
+(paired, stamped, |γ|² 0.99). What the gates cannot tell — another
+program's own view of the stream (SkimSrv's spots against the RBN, its WPM
+ratio) — waits for the first one who uses it.
