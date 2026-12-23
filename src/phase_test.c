@@ -90,6 +90,8 @@ typedef struct {
   double *g_est;                 /* the combiner's estimate, per station    */
   guint  *st_chan;
   double *drop_true, *drop_meter;/* per channel (NAN: not a quiet channel)  */
+  guint   steered_n, steered_drop;/* channels a station holds; of them, with
+                                  * a floor drop (phase_meter.h: none)      */
   double  dmax_true;             /* analytic, one wideband interferer       */
   double  dmax_meter;            /* the meter's median                      */
   SkimPhaseSummary sum;
@@ -427,6 +429,10 @@ static void run(const Scenario *sc, Result *res) {
     skim_combiner_chan_info(comb, k, &info);
     res->group_of[k] = skim_combiner_group_of(comb, k);
     res->drop_meter[k] = skim_phase_meter_drop(met, k);
+    if (info.steered) {
+      res->steered_n++;
+      if (!isnan(res->drop_meter[k])) { res->steered_drop++; }
+    }
     const double ca2 = (double)info.ca[0] * info.ca[0] + (double)info.ca[1] * info.ca[1];
     res->drop_true[k] = isnan(res->drop_meter[k]) || ca2 <= 0
                             ? NAN : 10.0 * log10(tr[k][T_NA] * ca2 / tr[k][T_NY]);
@@ -1089,6 +1095,12 @@ int main(int argc, char **argv) {
     g_snprintf(what, sizeof(what), "no interferer: the floor drop is ~0 (median %+.2f)",
                r.sum.drop_db);
     check(what, fabs(r.sum.drop_db) <= 0.5);
+    /* a held station's weight serves the station: under MRC its floor
+     * against the reference antenna's comes out ~−3 dB here, which the
+     * interference plane painted red (2026-12-22) */
+    g_snprintf(what, sizeof(what), "a held station's channel has no floor drop (%u of %u held)",
+               r.steered_drop, r.steered_n);
+    check(what, r.steered_n > 0 && r.steered_drop == 0);
     g_snprintf(what, sizeof(what), "no interferer: |γ|² ~0 (median %.3f)", r.sum.coherence);
     check(what, r.sum.coherence < 0.05);
     result_free(&r);

@@ -4,8 +4,10 @@
  * offset and the spacing, the two rings' lengths), then the minute ring
  * and the quarter-hour ring, each row: its minute (unix minutes; -1 =
  * never written), flags (bit 0: estimates, bit 1: B was missing, bit 2:
- * the watchdog held the band on one antenna), the seconds summed, the
- * summary (NSUM floats), gain[nchan], drop[nchan].
+ * the watchdog held the band on one antenna, bit 3: the drop plane is of
+ * the channels no station holds — a row written before 2026-12-22, or by
+ * an older worker, also counted a held station's, see phase_meter.h), the
+ * seconds summed, the summary (NSUM floats), gain[nchan], drop[nchan].
  *
  * Version 2 (2026-12-05) added the measured series to the summary (8 → 14
  * floats); a version-1 file of the same channels is carried over at open,
@@ -55,7 +57,7 @@ typedef struct {
   guint16 *ng, *nd;
   double   ss[NSUM];
   guint    ns[NSUM];
-  guint    n, est, missing, held;
+  guint    n, est, missing, held, quiet;
 } Acc;
 
 struct _SkimPhaseHist {
@@ -92,7 +94,7 @@ static void acc_clear(Acc *a, guint nchan) {
   memset(a->nd, 0, nchan * sizeof(guint16));
   memset(a->ss, 0, sizeof(a->ss));
   memset(a->ns, 0, sizeof(a->ns));
-  a->n = a->est = a->missing = a->held = 0;
+  a->n = a->est = a->missing = a->held = a->quiet = 0;
   a->key = -1;
 }
 
@@ -112,7 +114,7 @@ static void acc_write(SkimPhaseHist *h, Acc *a, guint tier) {
   memset(r, 0, sizeof(*r));
   r->minute = tier == 1 ? a->key : a->key / 15 * 15;
   r->flags = (a->est * 2 > a->n ? 1 : 0) | (a->missing * 2 > a->n ? 2 : 0) |
-             (a->held * 2 > a->n ? 4 : 0);
+             (a->held * 2 > a->n ? 4 : 0) | (a->quiet * 2 > a->n ? 8 : 0);
   r->nsec = a->n;
   for (guint k = 0; k < NSUM; k++) { r->sum[k] = a->ns[k] ? (float)(a->ss[k] / a->ns[k]) : NAN; }
   gint8 *g = (gint8 *)(r + 1), *d = g + h->nchan;
@@ -140,6 +142,7 @@ static void acc_fold(SkimPhaseHist *h, const Acc *m, Acc *q) {
   if (r->flags & 1) { q->est++; }
   if (r->flags & 2) { q->missing++; }
   if (r->flags & 4) { q->held++; }
+  if (r->flags & 8) { q->quiet++; }
 }
 
 /* A version-1 file of the same channels into mem (the layout of now): each
@@ -282,6 +285,7 @@ void skim_phase_hist_add(SkimPhaseHist *h, gint64 now_s, const SkimPipelinePhase
   if (ph->est) { a->est++; }
   if (ph->b_missing) { a->missing++; }
   if (held) { a->held++; }
+  a->quiet++;                                   /* phase_meter: the quiet channels' drop */
 }
 
 const void *skim_phase_hist_row(SkimPhaseHist *h, gint64 minute, gsize *len) {
@@ -360,7 +364,8 @@ guint skim_phase_hist_window(SkimPhaseHist *h, gint64 end_s, guint hours,
 
 const char *skim_phase_hist_key(guint k) { return k < NSUM ? SUM_KEY[k] : NULL; }
 
-char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint max_rows) {
+char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint max_rows,
+                           guint max_cols) {
   if (!h)
     return g_strdup("{\"rows\":0}");
   if (hours == 0) { hours = 24; }
@@ -373,11 +378,14 @@ char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint ma
   const guint f = (nrows + max_rows - 1) / max_rows;
   const guint out = (nrows + f - 1) / f;
   const gint64 start_min = end_min - (gint64)(out * f - 1) * step;
-  const guint nc = h->nchan;
+  /* columns: gc channels a column (the last one may hold fewer) */
+  const guint gc = max_cols && h->nchan > max_cols ? (h->nchan + max_cols - 1) / max_cols : 1;
+  const guint nc = (h->nchan + gc - 1) / gc;
   gint8 *og = g_new(gint8, (gsize)out * nc), *od = g_new(gint8, (gsize)out * nc);
   double *sg = g_new(double, nc), *sd = g_new(double, nc);
   guint *ng = g_new(guint, nc), *nd = g_new(guint, nc);
   GString *sum[NSUM], *est = g_string_new("["), *miss = g_string_new("["), *hold = g_string_new("[");
+  GString *quiet = g_string_new("[");
   for (guint k = 0; k < NSUM; k++) { sum[k] = g_string_new("["); }
   for (guint o = 0; o < out; o++) {
     memset(sg, 0, nc * sizeof(double));
@@ -385,7 +393,7 @@ char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint ma
     memset(ng, 0, nc * sizeof(guint));
     memset(nd, 0, nc * sizeof(guint));
     double ss[NSUM] = { 0 };
-    guint ns[NSUM] = { 0 }, nrow = 0, ne = 0, nm = 0, nh = 0;
+    guint ns[NSUM] = { 0 }, nrow = 0, ne = 0, nm = 0, nh = 0, nq = 0;
     for (guint j = 0; j < f; j++) {
       const gint64 m = start_min + (gint64)(o * f + j) * step;
       if (m < 0)
@@ -394,10 +402,10 @@ char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint ma
       const RowHead *r = head_at(h, tier, slot);
       if (r->minute != m)
         continue;
-      const gint8 *g = (const gint8 *)(r + 1), *d = g + nc;
-      for (guint c = 0; c < nc; c++) {
-        if (g[c] != SKIM_PHASE_NONE) { sg[c] += g[c]; ng[c]++; }
-        if (d[c] != SKIM_PHASE_NONE) { sd[c] += d[c]; nd[c]++; }
+      const gint8 *g = (const gint8 *)(r + 1), *d = g + h->nchan;
+      for (guint c = 0; c < h->nchan; c++) {
+        if (g[c] != SKIM_PHASE_NONE) { sg[c / gc] += g[c]; ng[c / gc]++; }
+        if (d[c] != SKIM_PHASE_NONE) { sd[c / gc] += d[c]; nd[c / gc]++; }
       }
       for (guint k = 0; k < NSUM; k++) {
         if (!isnan(r->sum[k])) { ss[k] += r->sum[k]; ns[k]++; }
@@ -406,6 +414,7 @@ char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint ma
       if (r->flags & 1) { ne++; }
       if (r->flags & 2) { nm++; }
       if (r->flags & 4) { nh++; }
+      if (r->flags & 8) { nq++; }
     }
     for (guint c = 0; c < nc; c++) {
       og[(gsize)o * nc + c] = ng[c] ? (gint8)lround(sg[c] / ng[c]) : SKIM_PHASE_NONE;
@@ -421,15 +430,17 @@ char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint ma
     g_string_append_printf(est, "%s%d", o ? "," : "", nrow && ne * 2 > nrow ? 1 : 0);
     g_string_append_printf(miss, "%s%d", o ? "," : "", nrow && nm * 2 > nrow ? 1 : 0);
     g_string_append_printf(hold, "%s%d", o ? "," : "", nrow && nh * 2 > nrow ? 1 : 0);
+    g_string_append_printf(quiet, "%s%d", o ? "," : "", nrow && nq * 2 > nrow ? 1 : 0);
   }
   char *bg = g_base64_encode((const guchar *)og, (gsize)out * nc);
   char *bd = g_base64_encode((const guchar *)od, (gsize)out * nc);
   GString *j = g_string_new(NULL);
   g_string_append_printf(j, "{\"nchan\":%u,\"first_hz\":%.1f,\"spacing_hz\":%.1f,\"step_min\":%u,"
                          "\"t0\":%" G_GINT64_FORMAT ",\"rows\":%u,\"gain\":\"%s\",\"drop\":\"%s\","
-                         "\"est\":%s],\"b_missing\":%s],\"held\":%s],\"sum\":{",
-                         nc, h->first_hz, h->spacing_hz, step * f, start_min * 60, out, bg, bd,
-                         est->str, miss->str, hold->str);
+                         "\"est\":%s],\"b_missing\":%s],\"held\":%s],\"quiet\":%s],\"sum\":{",
+                         nc, h->first_hz + (gc - 1) * h->spacing_hz / 2.0, h->spacing_hz * gc,
+                         step * f, start_min * 60, out, bg, bd, est->str, miss->str, hold->str,
+                         quiet->str);
   for (guint k = 0; k < NSUM; k++) {
     g_string_append_printf(j, "%s\"%s\":%s]", k ? "," : "", SUM_KEY[k], sum[k]->str);
     g_string_free(sum[k], TRUE);
@@ -438,6 +449,7 @@ char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint ma
   g_string_free(est, TRUE);
   g_string_free(miss, TRUE);
   g_string_free(hold, TRUE);
+  g_string_free(quiet, TRUE);
   g_free(bg);
   g_free(bd);
   g_free(og);

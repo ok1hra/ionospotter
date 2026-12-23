@@ -423,9 +423,11 @@ Broadly (a noise group of 32 channels, the band):
 
 - **|γ|²**, the coherence of the quiet channels, and **D_max =
   −10·log10(1 − |γ|²)**: the deepest null the interference allows.
-- **drop**: the floor the weight takes off antenna A's, A's own signals
-  kept at their gain — the interference suppression actually reached.
-  drop / D_max is how much of the possible the estimate gets.
+- **drop**: the floor the weight takes off the reference antenna's
+  (antenna A's until 2026-12-05), that antenna's own signals kept at their
+  gain — the interference suppression actually reached; on the channels
+  no station holds only (below). drop / D_max is how much of the possible
+  the estimate gets.
 - A band summary a minute: medians of G, G_A, drop (and p90), the share of
   groups whose drop is ≥ 3 dB, |γ|², D_max, share_B, same_dir (the share of
   stations with align > 0.99).
@@ -439,6 +441,24 @@ the noise does. The per-channel "stations" include a band-limited
 interferer's edges (they look like signals against the quiet neighbours;
 same_dir tells them); the statistics of stations therefore count the spots,
 each with its channel's numbers.
+
+**The drop only where no station is held** (2026-12-22, Dan: "vysvětli mi
+graf interference off the floor na pásmu 80m"). The meter took the drop on
+every channel it did not count as a station — a held station under the
+gain meters' 6 dB included. On such a channel the weight serves the
+station: under MRC with independent noise, drop = 10·log10(SNR_ref /
+(SNR_A + SNR_B)) — −3 dB on equal antennas, the exact mirror of the
+station's +3 dB — so the history painted 80 m's nights red (hra3, 24 h:
+33 % of the pixels, 77 % from 00 to 02 UTC, every one of them a held
+channel, its estimated gain +2 dB). Now the drop is read on the channels
+no station holds only, as drop_est always was: one antenna alone there
+(0 dB) or a null (≥ 0) — red means an empty channel's null that missed.
+The summary's drop, p90 and groups ≥ 3 dB follow (status.json
+`phase.drop_db`; 80 m's −3.0 dB that night was this). The history's row
+flag bit 3 (`quiet` in the JSON) marks the rows written so; in a row of
+before, the page draws a held station's channel under −1 dB as held.
+Gate `phase`: "a held station's channel has no floor drop" (the old meter:
+6 of 11 held channels had one).
 
 Where they show:
 
@@ -455,6 +475,15 @@ Where they show:
   same file and is drawn beside it — not in stats.bin (no stats v9: the
   history concerns phased bands only, and stats.bin's 84 MB need no
   migration for it).
+  **All bands side by side** (2026-12-22, Dan: "všechna pásma naskládaná
+  vedle sebe … aby se zjistilo, jak jsou rušení rozprostřena … tato volba
+  bude defaultní"): `band=all&cols=N` gives every phased band low to high,
+  the same rows each, neighbouring channels averaged into at most N
+  columns (the page asks its canvas's width over the bands; one band's
+  1536 channels × 720 rows were 3 MB of JSON); the page draws them side
+  by side, a line between, each named under its middle — the default
+  view. The window is at least **48 h** (Statistics' range when longer):
+  two evenings one over the other.
 - The spots: SNR_A, SNR_B and G with each spot (the station table, the
   archive's extra columns, a tooltip in the DX cluster).
 

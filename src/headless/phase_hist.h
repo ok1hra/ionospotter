@@ -5,7 +5,8 @@
  * per quarter hour for 90 days; in each row one byte a channel (the
  * channel = a pixel: skim_phase_q8, 0.25 dB a step, SKIM_PHASE_NONE = no
  * reading) for two planes — the gain over the better antenna where a
- * station was, and the floor drop (the interference taken out) — plus the
+ * station was, and the floor drop (the interference taken out, on the
+ * channels no station holds) — plus the
  * band's summary of the minute (the medians: gain, gain over A, drop and
  * its 90th percentile, coherence, D_max, B's share, stations; and what
  * the combiner measured on the decoders' marks — the output over the
@@ -69,7 +70,13 @@ const char *skim_phase_hist_key(guint k);
  * every step minutes (1 up to 7 days, 15 beyond; merged to at most
  * max_rows by averaging), oldest first; per plane the bytes as base64
  * (nchan a row, SKIM_PHASE_NONE where nothing was read), the summary as
- * arrays (null for none). */
-char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint max_rows);
+ * arrays (null for none); a row's flags as arrays — est, b_missing, held,
+ * quiet (its drop plane is of the channels no station holds: 0 = a row of
+ * before 2026-12-22, where a held station's channel counted too).
+ * max_cols > 0: neighbouring channels averaged into at most that many
+ * columns (nchan, first_hz and spacing_hz then the columns'; the page's
+ * view of every band side by side); 0 = every channel. */
+char *skim_phase_hist_json(SkimPhaseHist *h, gint64 end_s, guint hours, guint max_rows,
+                           guint max_cols);
 
 G_END_DECLS

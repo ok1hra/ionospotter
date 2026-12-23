@@ -1781,8 +1781,9 @@ static char *web_phase_get(GHashTable *q, SkimHdWebWho who, guint *st, const cha
   return g_strdup("{\"error\":\"no such band\"}");
 }
 
-/* GET /api/phase_hist?band=&hours=&end=: a phased band's coarse waterfall of
- * what phasing gave (phase_hist.h) for the Statistics page. */
+/* GET /api/phase_hist?band=&hours=&end=[&cols=]: a phased band's coarse
+ * waterfall of what phasing gave (phase_hist.h) for the Statistics page;
+ * band=all: every phased band's, side by side. */
 static char *web_phase_hist(GHashTable *q, SkimHdWebWho who, guint *st, const char **type,
                             gpointer user) {
   (void)who; (void)type;
@@ -1864,10 +1865,41 @@ static char *web_phase_hist(GHashTable *q, SkimHdWebWho who, guint *st, const ch
     g_string_append(o, "]}");
     return g_string_free(o, FALSE);
   }
+  /* cols=: neighbouring channels averaged to at most that many columns a
+   * band (the page asks its canvas's width) */
+  const char *cs = q ? g_hash_table_lookup(q, "cols") : NULL;
+  const guint cols = cs ? (guint)CLAMP(g_ascii_strtoull(cs, NULL, 10), 16, 16384) : 0;
+  if (band && strcmp(band, "all") == 0) {
+    /* band=all (2026-12-22, Dan: "všechna pásma naskládaná vedle sebe"):
+     * every phased band's history, low to high, the same rows each (the
+     * same window: the same t0, step and count) */
+    guint *ord = g_new(guint, h->nb), n = 0;
+    for (guint i = 0; i < h->nb; i++) {
+      if (!h->band[i].phist) { continue; }
+      guint at = n++;
+      while (at > 0 && h->cfg.band[ord[at - 1]].centre_hz > h->cfg.band[i].centre_hz) {
+        ord[at] = ord[at - 1];
+        at--;
+      }
+      ord[at] = i;
+    }
+    GString *o = g_string_new("{\"bands\":[");
+    for (guint j = 0; j < n; j++) {
+      const guint i = ord[j];
+      char *one = skim_phase_hist_json(h->band[i].phist, end, hours, 720, cols ? cols : 256);
+      g_string_append_printf(o, "%s{\"band\":\"", j ? "," : "");
+      skim_json_append(o, h->band[i].name);
+      g_string_append_printf(o, "\",\"centre_hz\":%.0f,\"h\":%s}", h->cfg.band[i].centre_hz, one);
+      g_free(one);
+    }
+    g_free(ord);
+    g_string_append(o, "]}");
+    return g_string_free(o, FALSE);
+  }
   for (guint i = 0; band && i < h->nb; i++) {
     if (strcmp(h->band[i].name, band) == 0) {
       if (!h->band[i].phist) { return g_strdup("{\"rows\":0}"); }
-      return skim_phase_hist_json(h->band[i].phist, end, hours, 720);
+      return skim_phase_hist_json(h->band[i].phist, end, hours, 720, cols);
     }
   }
   *st = 404;

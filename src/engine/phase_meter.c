@@ -141,7 +141,12 @@ void skim_phase_meter_refresh(SkimPhaseMeter *m, const SkimCombiner *c) {
       m->gain_a[k] = isnan(sa) ? NAN : sy - sa;
       ns++;
       if (info.share_b > 0.5) { nb++; }
-    } else {
+    } else if (!info.steered) {
+      /* the quiet channels only, as drop_est: a held station's weight
+       * serves the station — under MRC its floor against the reference
+       * antenna's rises by the other antenna's own noise (−3 dB on equal
+       * antennas), the price its gain repays; read as "interference" it
+       * painted 80 m's nights red (2026-12-22, Dan) */
       m->drop[k] = info.drop_db;
     }
   }

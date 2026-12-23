@@ -471,7 +471,12 @@ here; what was done and why is in git.
   everyone; `antIn`/`antAB` in app.js) label IN1/IN2 and A/B wherever
   phasing is switched or shown. Statistics → Phasing: a coarse
   waterfall of what it gave (`phase_hist.c`, `<state>/phase-<band>.bin`,
-  a minute × 7 d + a quarter hour × 90 d, `GET /api/phase_hist`). Settings
+  a minute × 7 d + a quarter hour × 90 d, `GET /api/phase_hist`; since
+  2026-12-22 (Dan) every band side by side by default, `band=all&cols=`,
+  at least 48 h, and its interference plane — the meter's `drop` — only on
+  the channels no station holds: a held station's MRC weight read −3 dB
+  "interference" and painted 80 m's nights red; held = dark teal, row flag
+  `quiet`; PHASING.md "The drop only where no station is held"). Settings
   → Bands & modes: antenna "both — combined Φ" (IP "A + B · 1 on each"). The waterfall's Φ opens the phasing
   panel (a try of Auto/MRC/MVDR; folded: Fixed gain/phase, "Find the null",
   M1–M3, Save →

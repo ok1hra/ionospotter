@@ -2819,7 +2819,19 @@ async function wsprFetch(force) {
 // A phased band's coarse waterfall: /api/phase_hist, one byte a channel a
 // row (0.25 dB, -128 none), the rows of the stats window (a minute each up
 // to 7 days, a quarter hour beyond; merged to ≤ 720), and the band's medians.
-const phaseH = { band: '', plane: 'drop', at: 0, key: '', data: null };
+// band 'all' (the default, 2026-12-22, Dan: "všechna pásma naskládaná vedle
+// sebe … aby se zjistilo, jak jsou rušení rozprostřena"): every phased band
+// side by side, low to high, a line between them, each named in its middle
+const phaseH = { band: 'all', plane: 'drop', at: 0, key: '', data: null, hours: 48 };
+// the picture's window: Statistics' range, but never under 48 h (Dan, the
+// same day: two evenings of the interference one over the other)
+const PHASE_MIN_H = 48;
+function phaseHours() { return Math.max(PHASE_MIN_H, stats.hours); }
+// a held station's channel in the interference plane: its weight serves the
+// station (under MRC it adds the other antenna's own noise, the price the
+// station's gain repays), so no floor drop is read there — its number is
+// in the gain plane
+const PHASE_HELD = [26, 58, 70];
 function phaseBands() {
   return status && status.bands ? status.bands.filter((b) => b.phase) : [];
 }
@@ -2837,13 +2849,21 @@ async function renderPhase(force) {
   card.hidden = !list.length;
   if (!list.length) return;
   const sel = $('#phase-band');
-  if (!list.some((b) => b.band === phaseH.band)) phaseH.band = list[0].band;
-  sel.innerHTML = ladderOrder(list).map((b) => `<option${b.band === phaseH.band ? ' selected' : ''}>${esc(b.band)}</option>`).join('');
-  const key = `${phaseH.band}|${stats.hours}|${stats.end || 0}`;
+  if (phaseH.band !== 'all' && !list.some((b) => b.band === phaseH.band)) phaseH.band = 'all';
+  sel.innerHTML = `<option value="all"${phaseH.band === 'all' ? ' selected' : ''}>all bands</option>`
+    + ladderOrder(list).map((b) => `<option${b.band === phaseH.band ? ' selected' : ''}>${esc(b.band)}</option>`).join('');
+  // all: each band's channels averaged to about its share of the canvas
+  // (the server's cols=), in steps of 32 so a resize does not refetch
+  const hours = phaseHours(), all = phaseH.band === 'all';
+  const wpx = (($('#phase-cv').clientWidth || 800) - 56 - 98) * (devicePixelRatio || 1);
+  const cols = all ? Math.max(32, Math.min(512, Math.ceil(wpx / list.length / 32) * 32)) : 0;
+  const key = `${phaseH.band}|${hours}|${stats.end || 0}|${cols}`;
   if (force || key !== phaseH.key || Date.now() - phaseH.at > 60000) {
     try {
-      phaseH.data = await getJSON(`api/phase_hist?band=${encodeURIComponent(phaseH.band)}&hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
+      phaseH.data = await getJSON(`api/phase_hist?band=${encodeURIComponent(phaseH.band)}&hours=${hours}`
+        + `${cols ? `&cols=${cols}` : ''}${stats.end ? `&end=${stats.end}` : ''}`);
       phaseH.key = key;
+      phaseH.hours = hours;
       phaseH.at = Date.now();
     } catch (e) { phaseH.data = null; }
   }
@@ -3110,7 +3130,7 @@ on('#phase-verdict', 'click', async (e) => {
 });
 // the strip's day and night (drawPhase) and the picture's colour key under it
 const PHASE_DAY = [226, 190, 92], PHASE_NIGHT = [22, 34, 72];
-function phaseKey(plane, sited) {
+function phaseKey(plane, sited, all) {
   const top = plane === 'gain' ? 15 : 30, lo = -7;
   const at = (db) => ((db - lo) / (top - lo) * 100).toFixed(1);
   const stops = [];
@@ -3120,68 +3140,97 @@ function phaseKey(plane, sited) {
   }
   const rgb = (c) => `rgb(${c.map(Math.round).join(',')})`;
   const dim = rgb(phaseColour(top / 2, plane).map((x) => 0.45 * x + 0.55 * 70));
-  const what = plane === 'gain' ? 'a station over the better antenna' : 'interference taken off antenna A\'s floor';
+  const what = plane === 'gain' ? 'a station over the better antenna'
+    : 'interference taken off the floor where no station is held (against the antenna the band\'s stations are better on)';
   const tick = (db, txt) => `<i style="left:${at(db)}%">${txt}</i>`;
   $('#phase-key').innerHTML =
     `<span class="pk-l">colour = ${what}:</span>` +
     `<span class="pk-bar"><b style="background:linear-gradient(to right,${stops.join(',')})"></b>` +
     `${tick(-4, 'worse')}${tick(0, '0')}${tick(top / 2, `+${top / 2}`)}${tick(top, `+${top} dB`)}</span>` +
+    (plane === 'drop' ? `<span class="pk-sw" title="A station's weight serves the station: it takes in the other antenna's own noise too, which its gain repays — not interference. Its number is in &quot;gain over the better antenna&quot;."><b style="background:${rgb(PHASE_HELD)}"></b>a station held there (see the gain)</span>` : '') +
     `<span class="pk-sw"><b style="background:${dim}"></b>dimmed: A or B alone (an estimate)</span>` +
     `<span class="pk-sw"><b style="background:#05090e;border-color:#3a4a60"></b>nothing read, B missing</span>` +
     (sited ? `<span class="pk-sw"><b style="background:${rgb(PHASE_DAY)}"></b>day</span>` +
       `<span class="pk-sw"><b style="background:${rgb(PHASE_NIGHT)}"></b>night at the station (the strip left of the picture)</span>` : '') +
-    `<span class="pk-sw"><b class="ln" style="background:#ffd24a"></b>interference, median (right, 0–30 dB)</span>` +
-    `<span class="pk-sw"><b class="ln" style="background:#58d6ff"></b>gain, median (right, 0–15 dB)</span>`;
+    `<span class="pk-sw"><b class="ln" style="background:#ffd24a"></b>interference, ${all ? 'the bands\' ' : ''}median (right, 0–30 dB)</span>` +
+    `<span class="pk-sw"><b class="ln" style="background:#58d6ff"></b>gain, ${all ? 'the bands\' ' : ''}median (right, 0–15 dB)</span>`;
 }
-function drawPhase() {
-  const d = phaseH.data, cv = $('#phase-cv');
-  const band = phaseBands().find((b) => b.band === phaseH.band);
-  const now = band && band.phase;
-  const sgn = (x) => (x == null ? '—' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)} dB`);
-  $('#phase-card-sub').textContent = now
-    ? `${phaseH.band}: now ${now.mode.toUpperCase()}${now.b_missing ? ', IN2 missing' : ''}`
-      + (now.watchdog ? ` — the watchdog holds it on antenna ${now.watchdog.ant.toUpperCase()} alone` : '')
-      + ` — measured ${sgn(now.meas_db)} over the better antenna on ${now.meas_n || 0} stations, interference ${now.drop_db == null ? '—' : `${now.drop_db.toFixed(1)} dB`} off the floor, coherence ${now.coherence == null ? '—' : now.coherence.toFixed(2)}`
-    : '';
-  if (!d || !d.rows) {
-    cv.height = 0;
-    $('#phase-note').textContent = 'nothing kept yet — a row a minute from the first one on';
-    return;
-  }
-  const plane = phaseH.plane, n = d.nchan, rows = d.rows;
-  const bytes = Uint8Array.from(atob(d[plane]), (c) => c.charCodeAt(0));
-  const v = new Int8Array(bytes.buffer);
-  const dpr = devicePixelRatio || 1, W = cv.clientWidth || 800, strip = 90, H = Math.max(140, Math.min(380, rows * 2));
-  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = `${H}px`;
-  const g = cv.getContext('2d');
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.fillStyle = '#05090e'; g.fillRect(0, 0, W, H);
-  // the picture: n × rows pixels, the newest row on top, scaled to fit
+// One band's rows as a picture, a pixel a channel (or column) and a row.
+// The interference plane: a pixel with no floor drop where a station was
+// held is the held station's colour; in a row of before 2026-12-22 (quiet
+// 0: its drop counted a held station's channel too) so is one that held a
+// station and reads under −1 dB — the price of the station's gain, never an
+// empty channel's (one antenna alone there: 0; a null: ≥ 0).
+function phaseImage(h, plane) {
+  const dec = (b64) => new Int8Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+  const n = h.nchan, rows = h.rows, v = dec(h[plane]), gv = plane === 'drop' ? dec(h.gain) : null;
   const img = new ImageData(n, rows);
   for (let r = 0; r < rows; r++) {
-    const y = rows - 1 - r, est = d.est[r];
+    const y = rows - 1 - r, est = h.est[r], quiet = !h.quiet || h.quiet[r];
     for (let c = 0; c < n; c++) {
-      const q = v[r * n + c], o = (y * n + c) * 4;
-      let rgb = q === -128 ? [5, 9, 14] : phaseColour(q / 4, plane);
-      if (est && q !== -128) rgb = rgb.map((x) => 0.45 * x + 0.55 * 70);
+      const i = r * n + c, q = v[i], o = (y * n + c) * 4;
+      const held = gv && gv[i] !== -128 && (q === -128 || (!quiet && q < -4));
+      let rgb = held ? PHASE_HELD : q === -128 ? [5, 9, 14] : phaseColour(q / 4, plane);
+      if (est && (held || q !== -128)) rgb = rgb.map((x) => 0.45 * x + 0.55 * 70);
       img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = 255;
     }
   }
   const tmp = document.createElement('canvas'); tmp.width = n; tmp.height = rows;
   tmp.getContext('2d').putImageData(img, 0, 0);
+  return tmp;
+}
+function drawPhase() {
+  const d = phaseH.data, cv = $('#phase-cv'), all = phaseH.band === 'all';
+  const list = phaseBands(), band = list.find((b) => b.band === phaseH.band);
+  const now = band && band.phase;
+  const sgn = (x) => (x == null ? '—' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)} dB`);
+  $('#phase-card-sub').textContent = all
+    ? (list.length ? `${list.length} band${list.length > 1 ? 's' : ''} on both antennas — interference off the floor now: `
+      + list.slice().sort((a, b) => (a.centre_hz || 0) - (b.centre_hz || 0))
+        .map((b) => `${b.band} ${b.phase.drop_db == null ? '—' : b.phase.drop_db.toFixed(1)}`).join(' · ') + ' dB' : '')
+    : now
+      ? `${phaseH.band}: now ${now.mode.toUpperCase()}${now.b_missing ? ', IN2 missing' : ''}`
+        + (now.watchdog ? ` — the watchdog holds it on antenna ${now.watchdog.ant.toUpperCase()} alone` : '')
+        + ` — measured ${sgn(now.meas_db)} over the better antenna on ${now.meas_n || 0} stations, interference ${now.drop_db == null ? '—' : `${now.drop_db.toFixed(1)} dB`} off the floor, coherence ${now.coherence == null ? '—' : now.coherence.toFixed(2)}`
+      : '';
+  // the panels: the band, or every band side by side (band=all, low to high)
+  const panels = !d ? [] : all ? (d.bands || []).filter((p) => p.h && p.h.rows).map((p) => ({ band: p.band, centre: p.centre_hz, h: p.h }))
+    : d.rows ? [{ band: phaseH.band, centre: band ? band.centre_hz : 0, h: d }] : [];
+  if (!panels.length) {
+    cv.height = 0;
+    $('#phase-note').textContent = 'nothing kept yet — a row a minute from the first one on';
+    return;
+  }
+  const plane = phaseH.plane, h0 = panels[0].h, rows = h0.rows;
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth || 800, strip = 90, H = Math.max(140, Math.min(380, rows * 2));
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = `${H}px`;
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#05090e'; g.fillRect(0, 0, W, H);
+  // the pictures: n × rows pixels each, the newest row on top, scaled to fit;
+  // side by side a 3-px gap with a line in it between two bands
   const left = 56, bottom = 16, pw = W - left - strip - 8, ph = H - bottom;
+  const gap = panels.length > 1 ? 3 : 0, each = (pw - gap * (panels.length - 1)) / panels.length;
   g.imageSmoothingEnabled = false;
-  g.drawImage(tmp, left, 0, pw, ph);
+  panels.forEach((p, i) => {
+    p.x0 = left + i * (each + gap);
+    p.w = each;
+    g.drawImage(phaseImage(p.h, plane), p.x0, 0, each, ph);
+    if (i) {
+      g.fillStyle = '#9fb2c8';
+      g.fillRect(Math.round(p.x0 - gap / 2 - 0.5), 0, 1, ph);
+    }
+  });
   // the day and the night at the station, a strip left of the picture, row by
   // row (Dan, 2026-12-06): each row's mean darkness over its own minutes —
   // the sun as Statistics' charts shade it (−6° dark, +1° light)
   const site = typeof SkMap !== 'undefined' && status ? SkMap.site(status.locator, status.call) : null;
   if (site) {
-    const sx0 = left - 11, len = d.step_min * 60, k = Math.max(2, Math.min(12, Math.ceil(len / 900)));
+    const sx0 = left - 11, len = h0.step_min * 60, k = Math.max(2, Math.min(12, Math.ceil(len / 900)));
     const dark = (alt) => (alt >= 1 ? 0 : alt <= -6 ? 1 : (1 - alt) / 7);
     for (let r = 0; r < rows; r++) {
       let m = 0;
-      for (let j = 0; j < k; j++) m += dark(SkMap.sunAlt(site.lat, site.lon, SkMap.subsolar(d.t0 + r * len + ((j + 0.5) * len) / k)));
+      for (let j = 0; j < k; j++) m += dark(SkMap.sunAlt(site.lat, site.lon, SkMap.subsolar(h0.t0 + r * len + ((j + 0.5) * len) / k)));
       m /= k;
       const c = PHASE_DAY.map((x, i) => Math.round(x + (PHASE_NIGHT[i] - x) * m));
       g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -3189,26 +3238,38 @@ function drawPhase() {
       g.fillRect(sx0, Math.floor(y0), 8, Math.ceil(ph / rows) + 1);
     }
   }
-  // time on the left, frequency below
+  // time on the left, frequency (or the bands' names) below
   g.fillStyle = '#6a7d96'; g.font = '10px RC, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'right';
   // round UTC times only, each with a short tick (Charts' time axis, Dan 2026-12-06)
-  const span = rows * d.step_min * 60, tk = Charts.timeTicks(d.t0, span, Math.max(2, Math.floor(ph / 40)));
+  const span = rows * h0.step_min * 60, tk = Charts.timeTicks(h0.t0, span, Math.max(2, Math.floor(ph / 40)));
   g.strokeStyle = '#3a4a60'; g.lineWidth = 1;
   for (const t of tk.t) {
-    const y = ph - ((t - d.t0) / span) * ph;
+    const y = ph - ((t - h0.t0) / span) * ph;
     if (y < -0.5 || y > ph + 0.5) continue;
     const yy = Math.round(y) + 0.5;
     g.beginPath(); g.moveTo(left - 16, yy); g.lineTo(left - 12, yy); g.stroke();
-    g.fillText(Charts.tickLabel(t, tk.step, stats.hours), left - 18, Math.max(6, Math.min(ph - 6, y)));
+    g.fillText(Charts.tickLabel(t, tk.step, phaseH.hours), left - 18, Math.max(6, Math.min(ph - 6, y)));
   }
-  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-  const centre = band ? band.centre_hz : 0;
-  for (let k = 0; k <= 4; k++) {
-    const i = (n - 1) * k / 4, f = centre + d.first_hz + i * d.spacing_hz;
-    g.textAlign = k === 0 ? 'left' : k === 4 ? 'right' : 'center';
-    g.fillText(fmtKhz(f / 1000), left + ((i + 0.5) / n) * pw, H - 3);
+  g.textBaseline = 'alphabetic';
+  if (all) {
+    g.textAlign = 'center';
+    g.font = '700 10px RC, sans-serif'; g.fillStyle = '#9fb2c8';
+    for (const p of panels) g.fillText(p.band, p.x0 + p.w / 2, H - 3);
+    g.font = '10px RC, sans-serif'; g.fillStyle = '#6a7d96';
+  } else {
+    const p = panels[0], n = p.h.nchan;
+    for (let k = 0; k <= 4; k++) {
+      const i = (n - 1) * k / 4, f = p.centre + p.h.first_hz + i * p.h.spacing_hz;
+      g.textAlign = k === 0 ? 'left' : k === 4 ? 'right' : 'center';
+      g.fillText(fmtKhz(f / 1000), left + ((i + 0.5) / n) * pw, H - 3);
+    }
   }
-  // the medians on the right: interference (yellow) and gain (cyan), 0 … 30 dB
+  // the medians on the right: interference (yellow) and gain (cyan), 0 … 30 dB;
+  // side by side the bands' median a row
+  const med = (a) => { const x = a.filter((y) => y != null).sort((p, q) => p - q); return x.length ? x[x.length >> 1] : null; };
+  const series = (key) => (panels.length === 1 ? panels[0].h.sum[key]
+    : Array.from({ length: rows }, (_, r) => med(panels.map((p) => (p.h.sum[key] || [])[r]))));
+  const sDrop = series('drop_db'), sGain = series('gain_db'), sCoh = series('coherence');
   const sx = W - strip, sw = strip - 6;
   g.strokeStyle = '#1a283a'; g.strokeRect(sx + 0.5, 0.5, sw, ph - 1);
   const line = (arr, colour, top) => {
@@ -3223,16 +3284,17 @@ function drawPhase() {
     }
     g.stroke();
   };
-  line(d.sum.drop_db, '#ffd24a', 30);
-  line(d.sum.gain_db, '#58d6ff', 15);
+  line(sDrop, '#ffd24a', 30);
+  line(sGain, '#58d6ff', 15);
   g.fillStyle = '#6a7d96'; g.textAlign = 'left'; g.fillText('0', sx + 2, H - 3); g.textAlign = 'right'; g.fillText('dB', W - 8, H - 3);
-  const med = (a) => { const x = a.filter((y) => y != null).sort((p, q) => p - q); return x.length ? x[x.length >> 1] : null; };
-  const md = med(d.sum.drop_db), mg = med(d.sum.gain_db), mc = med(d.sum.coherence);
+  const md = med(sDrop), mg = med(sGain), mc = med(sCoh);
   $('#phase-legend').innerHTML = `A = ${esc(antIn(0))}, B = ${esc(antIn(1))}`;
-  phaseKey(plane, !!site);
-  $('#phase-note').textContent = `over the window: interference ${md == null ? '—' : `${md.toFixed(1)} dB`} off the floor, `
+  phaseKey(plane, !!site, panels.length > 1);
+  const hrs = phaseH.hours, win = hrs <= 48 ? `${hrs} h` : `${Math.round(hrs / 24)} days`;
+  $('#phase-note').textContent = `over the window (${win}): interference ${md == null ? '—' : `${md.toFixed(1)} dB`} off the floor, `
     + `stations ${mg == null ? '—' : `${mg > 0 ? '+' : ''}${mg.toFixed(1)} dB`} over the better antenna, coherence ${mc == null ? '—' : mc.toFixed(2)} (medians); `
-    + `a row ${d.step_min} min, ${rows} rows, ${n} channels of ${d.spacing_hz} Hz`;
+    + `a row ${h0.step_min} min, ${rows} rows, `
+    + (all ? `${panels.length} band${panels.length > 1 ? 's' : ''} side by side` : `${h0.nchan} channels of ${h0.spacing_hz} Hz`);
 }
 document.addEventListener('change', (e) => {
   if (e.target.id === 'phase-band') { phaseH.band = e.target.value; renderPhase(true); }
