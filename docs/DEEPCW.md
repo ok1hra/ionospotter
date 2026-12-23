@@ -2,10 +2,13 @@
 
 The second CW decode backend behind `decode.h` (`src/engine/decode_deepcw.c`,
 ONNX Runtime through `src/engine/ort_shim.c`), evaluated 2026-09-12 and built
-2026-09-12/13. The classical v2 decoder stays the default. **What is still open
-lives in issue #5**; this file is the measured record — moved here, minus the
-gate-count and headless-check narration, from the work-queue write-up when the
-queue went to GitHub Issues (BACKLOG SKM-3; last full version: commit 96606bf).
+2026-09-12/13. The classical v2 decoder stayed the default (v3 from v0.8.0;
+since 2026-12-11 CW v4.1 DeepCW, e04's narrow network on our own C kernel —
+`docs/DEEPCW-V4.md`; this backend is shown as "DeepCW v1"). **What is still
+open lives in issue #5** (OK1BR/skimmer-for-linux); this file is the
+measured record — moved here, minus the gate-count and headless-check
+narration, from the work-queue write-up when the queue went to GitHub Issues
+(BACKLOG SKM-3; last full version: commit 96606bf).
 Upstream: <https://github.com/e04/deepcw-engine> (model + minimal Python/Node
 example), demo front-end <https://github.com/e04/web-deep-cw-decoder>.
 
@@ -128,10 +131,11 @@ metadata are NOT in git: they resolve from
 `~/.local/share/ionospotter/models/deepcw/` with the AGPL notice beside
 them (the digest is recorded — sha256 `ef120799…fe02`). **Since 2026-10-22
 (headless product, F10) the pin is in code:** `src/headless/deepcw_model.c`
-fetches the files of e04/deepcw-engine at commit `8e264d2` on request
-(`--fetch-deepcw-model`, the web page's button), checks each one's sha256
-and installs them with the licence and a NOTICE. The model is never bundled
-(AGPL), only fetched on request.
+fetches the files of e04/deepcw-engine at commit `8e264d2`
+(`SKIM_DEEPCW_COMMIT`, `deepcw_model.h`) on request (`--fetch-deepcw-model`,
+`POST /api/deepcw` — the web page's button until v0.10.0), checks each
+one's sha256 and installs them with the licence and a NOTICE. The model is
+never bundled (AGPL), only fetched on request.
 
 ## As built
 
@@ -141,9 +145,10 @@ and installs them with the licence and a NOTICE. The model is never bundled
 `SKIM_ORT_LIB`, `GetApi(21)` — verified against the 1.30.0 library: same
 API table, `CreateEnv` OK), `src/engine/decode_deepcw.c` behind the
 `SkimDecodeBackend` vtable, `SkimCwEngine` in `SkimPipelineConfig` +
-`SKIM_CW_ENGINE=v1|v2|deepcw` (the pipeline falls back to v2 with a
-warning when the runtime or the model is missing; `ionospotter-replay` prints
-the engine in its header), gate `ionospotter-deepcw-test` (the model sections run when `SKIM_ORT_LIB` +
+`SKIM_CW_ENGINE=v1|v2|deepcw` (the pipeline falls back to v2 — to v3 since
+2026-11-14 — with a warning when the runtime or the model is missing;
+`ionospotter-replay` prints the engine in its header), gate `deepcw-decode`
+(`ionospotter-deepcw-test`; the model sections run when `SKIM_ORT_LIB` +
 `SKIM_DEEPCW_MODEL` resolve; exit 77 = SKIP otherwise). Design as built: 20-point
 Hann DFT per 4 samples on the 250 Hz channel (80 ms window, 16 ms hop —
 6.7 % time stretch, inside the model's speed range), bins −5..+5 kept per
@@ -216,7 +221,10 @@ is available on this machine and, if not, why and where the model must be
 carries "CW engine: <resolved name>"; the app logs `app: pipeline engine
 <name>` at every pipeline build. The model sits at
 `~/.local/share/ionospotter/models/deepcw/model.onnx` (sha256
-`ef120799…fe02`, `NOTICE` + the AGPL text beside it; not in git). Classical v2 stays the default.
+`ef120799…fe02`, `NOTICE` + the AGPL text beside it; not in git). Classical
+v2 stayed the default. (The app went with the GUI on 2026-10-22; today a
+band's `cw:deepcw` or `[decode] engine=deepcw` picks it — off the page's
+engine lists since v0.10.1, never tested with this spotter.)
 
 ## GPU
 
@@ -252,7 +260,9 @@ ONNX Runtime package carries the OpenVINO provider (checked), so it needs
 either Intel's onnxruntime-openvino build or a second shim on OpenVINO's
 own C API (openvino 2026.3.1 + intel-npu-plugin are in extra, the driver
 and `/dev/accel0` are on the machine; an earlier measurement found the NPU
-no faster than the iGPU, its value is watts).
+no faster than the iGPU, its value is watts). The app's Device row went
+with the GUI (2026-10-22): headless.ini has no device key,
+`SKIM_DEEPCW_DEVICE=cuda` alone asks for CUDA.
 
 ## Latency — the sliding window
 
@@ -311,7 +321,7 @@ routed at the channel CENTRE; with the tone > 25 Hz off centre (the app's
 pane-slot merge radius) the region opened in ANOTHER pane slot than the text
 and was never closed — stale gray text. `hit_placeholder()` gives such hits
 the backend's `tone_offset_hz`; the lock still updates on decoded-text hits
-only. `SKIM_PANE_DEBUG` now also logs every over
+only. `SKIM_PANE_DEBUG` (the GUI's, gone 2026-10-22) now also logs every over
 op (kind, Hz, len, final, routed/history). Known and inherent: the tail
 reading is unstable while it is draft ("1E" → "1ME" → "MDE" → "DK" on
 OK1MDK) and a noise tail on a gated channel can show a flickering single
@@ -480,7 +490,7 @@ window behind a 64 ms prototype: after a strong mark the line stays over the
 bar for up to ~9 frames, so a strong station needs ~6 dits + 0.14 s of real
 silence — an operator who keys inside ~0.35 s of the over's end still loses
 the last word, as before. Smear compensation is the next lever if live shows
-it matters. Gate `ionospotter-deepcw-test` 58 → 69 checks (sync 65): tail
+it matters. Gate `deepcw-decode` 58 → 69 checks (sync 65): tail
 committed + word closed, no doubled seam, new word after the hold, control
 without `hold_begin` loses the call, a cut word adds nothing and stays open,
 and through the whole offline pipeline with a strong carrier beside the

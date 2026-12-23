@@ -1,7 +1,9 @@
 # CW decoder v3: v2 plus a weak-signal path
 
-v3 (`src/engine/decode_cw_v3.c`, `[decode] engine=v3`, the default on the
-`v3` branch) is v2 with everything new confined to stations v2 cannot read.
+v3 (`src/engine/decode_cw_v3.c`, `[decode] engine=v3`; the default from
+v0.8.0, as v3.1 from v0.8.1, until v4.1 DeepCW took over on 2026-12-11 —
+`docs/DEEPCW-V4.md`) is v2 with everything new confined to stations v2
+cannot read.
 A station whose SNR in 500 Hz (measured by v3, the scale CW Skimmer Server
 reports on) is above `SKIM_V3_WEAK_DB` runs v2's view verbatim: with the weak
 view switched off (`SKIM_V3_WEAK_DB=-99`) v3's decoded text is v2's byte for
@@ -137,7 +139,7 @@ other.
 
 CPU: a 5 h replay of three bands takes v3 about 2.7× v2's time.
 
-## Precision: the reader's own busts (v3.1, the default since v0.8.1)
+## Precision: the reader's own busts (v3.1, the default v0.8.1 – 2026-12-11)
 
 Live 2026-11-15..17 (36.7 h against CW Skimmer Server): v3 recall 75.9 vs
 R 72.9, bust 4.9 % vs 2.4 %, and 550 of 2882 stations L "found" were vouched

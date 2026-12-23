@@ -1,13 +1,15 @@
 # CW v4 — DeepCW v2 narrow on the CPU
 
-CW v4 ("v4.1 DeepCW" since v0.10.1, with the evidence extractor — `docs/EXTRACTOR.md`; config key `v4`) is e04's DeepCW v2 **narrow** model
+CW v4 ("v4.1 DeepCW" since v0.10.1, with the evidence extractor —
+`docs/EXTRACTOR.md`; config key `v4`) is e04's DeepCW v2 **narrow** model
 run by a hand-written forward pass in C: no ONNX Runtime, no GPU, the
 weights built into the engine. The plan and its decisions (Dan, 2026-11-22):
 the narrow model, our own C kernel, CTC posteriors used to confirm calls
 against MASTER.SCP (FIX tokens, as v3), a compute check that warns, the
 governor pausing the least busy band under overload, v3.1 staying the
-default until a live A/B. The old DeepCW backend keeps its key `deepcw` and
-is labelled "DeepCW v1".
+default until a live A/B. v4.1 is the default since 2026-12-11 (v0.15.2;
+`[decode] engine` blank or missing = v4). The old DeepCW backend keeps its
+key `deepcw` and is labelled "DeepCW v1".
 
 ## Why the narrow model
 
@@ -33,7 +35,7 @@ is AGPL and never bundled. The narrow model is MIT since deepcw-engine
 | model `model_narrow.onnx` | e04/deepcw-engine `79104fbe1ea0abd09eb27c6ebf9c6bab364d0d7f`, sha256 `fc80c4ba…46e5` | MIT, (c) 2026 e04 |
 | `weights/deepcw-v4-narrow.bin` | `tools/deepcw_narrow_extract.py` on that file, sha256 `253ffb73…0dc3` (= SDRIAK's pin) | MIT, e04's weights; `weights/deepcw-v4-narrow.NOTICE` |
 | `tools/deepcw_narrow_extract.py` | SDRIAK `850a08d965c0f8b78a05fd5ed209c00ff4cd83fb`, byte-identical | GPL-3.0-or-later |
-| `src/engine/dcw4_kernel.c`, `dcw4_encoder.{h,inc}`, `dcw4_enc_{avx2,sse,generic}.c` | C port of SDRIAK `850a08d` `deepcw_narrow_fused.{h,cpp}`, `deepcw_narrow_kernel{.h,.inc,_avx2,_sse,_generic}.cpp` | GPL-3.0-or-later |
+| `src/engine/dcw4_kernel.c`, `dcw4_encoder.h`, `conformer.inc` + `nn_v8_{avx2,sse,generic}.h` (`dcw4_encoder.inc` until 2026-12-02, now shared with DeepRTTY), `dcw4_enc_{avx2,sse,generic}.c` | C port of SDRIAK `850a08d` `deepcw_narrow_fused.{h,cpp}`, `deepcw_narrow_kernel{.h,.inc,_avx2,_sse,_generic}.cpp` | GPL-3.0-or-later |
 
 A new model = a new blob, a new `SKIM_DCW4_BLOB_SHA256` and
 `SKIM_DCW4_MODEL_SHA256` in `dcw4_kernel.h`, and the extractor's `--check`
@@ -85,8 +87,9 @@ bands × 768 channels) ~10 GB an hour until the OOM killer, 2026-11-23/24.
 
 ## From posteriors to what the engine reads
 
-The rest of the engine (extractor, station table, RBN gate, learned gate)
-reads text and one confidence per event; nothing per character. CW v4
+The rest of the engine (the text extractor, station table, RBN gate,
+learned gate) reads text and one confidence per event; nothing per
+character (the evidence extractor reads more — end of this section). CW v4
 (`decode_cw_v4.c`) keeps `decode.h` as it is and hands the network's
 probabilities over through what is already there:
 
@@ -120,12 +123,22 @@ probabilities over through what is already there:
   the window that committed it.
 - **Speed** from the keying (the DeepCW v1 dit histogram), the PARIS count
   over a committed stretch as the fallback: a short over never commits the
-  6 characters over 2 s that count needs.
+  6 characters over 2 s that count needs. Under the evidence extractor a
+  spot's speed is the word's own dit instead (`word_dit_text`, since
+  2026-12-05): its text over its length, CTC spike to spike, pooled with
+  the channel's last words of the same speed (±20 %, 20 s).
+
+That is the text path (`cw-v4`, `SKIM_EXTRACT=current`). The evidence
+extractor (v4.1; `docs/EXTRACTOR.md`) takes each closed word whole as an
+event instead — its frames, each character's posterior and span, its own
+level, offset and dit, and the network's rows around it
+(`skim_decode_cw_v4_words` / `_take_word`, the `SKIM_DCW4_WTAP` record).
 
 ## Compute check and load guard
 
 - **Compute check** (`skim_decode_cw_v4_bench`, `/api/v4bench`, Settings →
-  Decoders, advanced): windows a second on the configured workers for 2 s, cached in
+  Decoders, advanced): windows a second on the configured workers
+  (`[decode] v4_workers`, 0 = half the CPUs) for 2 s, cached in
   `<state>/v4-bench.ini` per CPU model, encoder, workers and build. Capacity
   = windows/s × step (keyed channels carried in real time). Need = the
   week's most CW decoders active at once (stats `active`, summed over the
