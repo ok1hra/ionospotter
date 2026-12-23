@@ -54,7 +54,7 @@ gets its row in `fpga/VENDOR.md` and README's Credits.
 | input full scale (profile / spec) | 0.25 V (≈ 0.5 Vpp, −2 dBm in 50 Ω) | 1 V at LV, 20 V at HV (jumpers) | as 125-14 | 0.5 Vpp, −2 dBm (cq.sk) |
 | input | 50 Ω, transformer | **1 MΩ**, LV/HV jumpers, 50 MHz anti-alias (profile `fast_adc_low_pass_filter`) | as 125-14 | RF transformer, AC coupled |
 | RAM | 512 MB | 512 MB | 512 MB (1 GB: Pro, Ind) | 512 MB |
-| EEPROM `hw_rev` | `STEM_122-16SDR_v1.0/v1.1` | `STEM_125-14_v1.0`, `_v1.1`, `_LN_v1.1`, `_LN_BO_v1.1`, `_LN_CE1/CE2_v1.1`, Gen 2 `_v2.0`, `_BO_v2.0`, `_Pro_v2.0`, `_Pro_BO_v2.0` | `STEM_125-14_Z7020_v1.0`, `_Z7020_LN_v1.1`, `_Z7020_Pro_v1.0/v2.0`, `_Z7020_Pro_BO_v2.0`, `_Z7020_Ind_v2.0` | none known (24c64 at 0x50 in its device tree; contents to be read) |
+| EEPROM `hw_rev` | `STEM_122-16SDR_v1.0/v1.1` | `STEM_125-14_v1.0`, `_v1.1`, `_LN_v1.1`, `_LN_BO_v1.1`, `_LN_CE1/CE2_v1.1`, Gen 2 `_v2.0`, `_BO_v2.0`, `_Pro_v2.0`, `_Pro_BO_v2.0` | `STEM_125-14_Z7020_v1.0`, `_Z7020_LN_v1.1`, `_Z7020_Pro_v1.0/v2.0`, `_Z7020_Pro_BO_v2.0`, `_Z7020_Ind_v2.0` | none of its own (24c64 at 0x50 in its device tree); Dan's holds a 125-14's, `STEM_125-14_v1.1` (below) |
 
 **The ADC pins are the same on all of them.** fventuri's branch leaves
 `cfg/ports.xdc`, `cfg/ports.tcl`, `cfg/clocks.xdc` and `cfg/red_pitaya.xml`
