@@ -4,7 +4,9 @@ open-hf-2800's own golden vectors at 5ae4fb7 + the extras WIFILT exported from
 the pinned upstream with numpy) into the plain text + raw PCM the C gate reads
 (no JSON parser in the project). Run once; its output is committed.
 
-Usage: convert.py WIFILT/tools/fixtures/ohf OUTDIR"""
+Usage: convert.py WIFILT/tools/fixtures/ohf OUTDIR
+(golden_l1_l2_v2.json there at upstream v0.6.1-beta.3, 50a75f4: the gears N0 N1H
+N2H N4 N5 and the Short-SACKs; the rest of the file unchanged since 5ae4fb7)"""
 import base64, json, os, sys
 
 src, out = sys.argv[1], sys.argv[2]
@@ -40,6 +42,14 @@ for rate, v in extra["ldpc_decode"].items():
     L.append("ldpcdec %s %d %s %s" % (rate, int(v["converged"]), v["decoded_hex"], lst(v["llr"])))
 for k, v in gold["bursts"].items():
     L.append("burst %s %s %d %d %s" % (k, v["header_hex"], v["n_payload_blocks"], v["n_bb_samples"], v["bb_sha256"]))
+# v0.6.1: the Compact Narrow Short-SACKs — their fields are export_golden_vectors.py's (the
+# vectors hold only the bytes): session ack ok next_rv sub_count bitmap rec_gear snr evm robust
+SSACK_FIELDS = {
+    "fast_qpsk": "0x5150 73 1 0 5 0 N2H 13.5 -16.5 0",
+    "robust_bpsk": "0xBEEF 421 0 1 6 0x2D N0 2.5 -4.0 1",
+}
+for k, v in sorted(gold.get("short_sacks", {}).items()):
+    L.append("ssack %s %s %d %s %s" % (k, v["packed_hex"], v["n_bb_samples"], v["bb_sha256"], SSACK_FIELDS[k]))
 for k in ("narrow_beacon", "wide_beacon"):
     v = gold1["bursts"].get(k)
     if v: L.append("beacon %s %s %s" % (k, v["header_hex"], v["bb_sha256"]))

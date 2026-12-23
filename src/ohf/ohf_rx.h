@@ -8,7 +8,11 @@
  * fixes of v0.5.2-beta.3 (915d574) and v0.5.4-beta.1 (c1f4a3d: the narrow UW
  * estimate debiased; the wire unchanged); v0.6.0-beta.3 (d9922de) changed
  * nothing in it (its SDK's libohf decodes as ours, gate ohf-ref) and added
- * the Deep-SNR beacons, OHFD, in ohf_deep.h — the bursts' pin WIFILT's
+ * the Deep-SNR beacons, OHFD, in ohf_deep.h; v0.6.1-beta.3 (50a75f4) added the
+ * Phase B narrow gears N0 N1H N2H N4 N5 (payload blocks 32/40/48 symbols under
+ * the same 24/16 header), the Compact Narrow Short-SACK, coherences from
+ * Re(sum), the TV-MMSE boxcar at 0.996, the narrow debias up to 48 symbols,
+ * header combining 45 s and the wide preamble's 25-tap CIR fallback — the bursts' pin WIFILT's
  * JavaScript port (data/ohf-*.js at 8a3dc1b, bit-compatible, checked against
  * upstream's own vectors) is made to — written from that JS port function for
  * function, so the two
@@ -29,7 +33,7 @@
 extern "C" {
 #endif
 
-#define OHF_UPSTREAM_COMMIT "d9922de405ca2808432cf4409247b60154f776a7"   /* v0.6.0-beta.3 */
+#define OHF_UPSTREAM_COMMIT "50a75f4d113e393e40cf5f72cabbd670d8cf8165"   /* v0.6.1-beta.3 */
 #define OHF_HEADER_BYTES 18
 #define OHF_MAX_NARROW_SLOTS 8
 
@@ -47,7 +51,8 @@ typedef struct {
 void ohf_rx_config_default(OhfRxConfig *cfg);   /* the JS Receiver's DEFAULTS at 16 kHz */
 
 typedef struct {
-  char     gear[4];                     /* "G0".."G7", "N1".."N3"                     */
+  char     gear[4];                     /* "G0".."G7", "N1".."N3", "N0" "N1H" "N2H" "N4" "N5",
+                                         * "SS" = a Short-SACK                           */
   bool     narrow;
   char     callsign[16];                /* the header's sender, "CALL" or "CALL-N"    */
   unsigned seq;                         /* frame seq (beacon: its beacon seq)         */
@@ -73,6 +78,11 @@ typedef struct {
   int      rv, harq_rv_count, next_rv_needed;
   bool     harq_combined;
   double   cfo_hz, snr_db, evm_db, delay_spread_ms;
+  /* v0.6.1: a Compact Narrow Short-SACK (12 bytes, no BurstHeader): header_ok, gear "SS",
+   * no callsign, header.seq = the acknowledged seq, payload_len 12, no payload */
+  bool     short_sack, ss_ok, ss_robust;
+  unsigned ss_session;
+  int      ss_next_rv, ss_sub_count, ss_bitmap, ss_rec_gear;
 } OhfBurst;
 
 typedef struct OhfRx OhfRx;
@@ -89,7 +99,7 @@ size_t ohf_rx_gap(OhfRx *rx, size_t n, OhfBurst **out);
 void   ohf_bursts_free(OhfBurst *b, size_t n);
 
 /* Counters since the start (the JS Receiver's stats()). */
-typedef struct { uint64_t bursts, headers, payloads, samples; double decode_ms; } OhfRxStats;
+typedef struct { uint64_t bursts, headers, payloads, samples, short_sacks; double decode_ms; } OhfRxStats;
 void ohf_rx_stats(const OhfRx *rx, OhfRxStats *st);
 
 #ifdef __cplusplus

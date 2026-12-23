@@ -390,7 +390,10 @@ static double coherence(const OhfCx *hs, int nh) {
       den += hypot(a.re[t], a.im[t]) * hypot(b.re[t], b.im[t]);
     }
   }
-  return hypot(nr, ni) / dmax(den, 1e-12);
+  (void)ni;
+  /* v0.6.1: Re(sum), max 0 — it runs after the CFO is removed, so a residual rotation (a
+   * mid-burst CFO step, TCXO drift) lowers it by cos(dphi) instead of reading ~1.0 */
+  return dmax(0, nr / dmax(den, 1e-12));
 }
 
 typedef struct {
@@ -420,7 +423,7 @@ static UwEst estimate_uw_cirs(OhfArena *a, OhfCx rx, int nBlocks, int nData, int
   double noise = dmax(dmax(median(resid, nBlocks + 1), sigRaw * 1e-6), 1e-18);
   double snrDb;
   CM pl;
-  if (nData <= 32) {
+  if (nData <= 48) {                    /* v0.6.1: the split-geometry narrow payloads (≤ 48/16) too */
     /* v0.5.3 (57656a8): narrow (a 16-symbol UW, 6 taps, 11 observations,
      * 5 degrees of freedom) — the LS estimate's noise taken out of the SNR
      * and of an Empirical-Bayes prior a tap, so the empty taps bring no noise
@@ -493,7 +496,7 @@ static TvBlk *build_tv_blocks(OhfArena *a, OhfCx rx, const UwEst *est, int nBloc
   double *hr = OA_NEW(a, double, nY * nTaps), *hi_ = OA_NEW(a, double, nY * nTaps);
   OhfCx avg = ohf_cx(a, nTaps);
   for (int k = 0; k < nBlocks; k++) {
-    bool mean = (est->coh > 0.985 && nBlocks >= 4);
+    bool mean = (est->coh > 0.996 && nBlocks >= 4);      /* v0.6.1: 0.985 → 0.996 */
     if (mean) {
       memset(avg.re, 0, sizeof(double) * nTaps); memset(avg.im, 0, sizeof(double) * nTaps);
       int lo = imax(0, k - 2), hi = imin(nBlocks + 1, k + 4);
@@ -644,14 +647,15 @@ static double evm_db(OhfCx eq, const OhfConst *cst) {
   return 10 * log10(dmax(e / n, 1e-12));
 }
 
-typedef struct { double *llrs; OhfCx eq; double noise, snrDb, evmDb; } EqLlr;
+typedef struct { double *llrs; OhfCx eq; double noise, snrDb, evmDb; const OhfCx *Hb; } EqLlr;
 
-/* equalize_blocks_to_llrs (1 pass) */
+/* equalize_blocks_to_llrs (1 pass); cir = a channel estimated elsewhere (the preamble's,
+ * equalize_blocks_to_llrs_with_cir), NULL = the UWs' */
 static EqLlr equalize_to_llrs(OhfArena *a, OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost,
-                              const char *constName, double llrClip) {
+                              const char *constName, double llrClip, const UwEst *cir) {
   const OhfConst *cst = ohf_const(constName);
-  UwEst est = estimate_uw_cirs(a, rx, nBlocks, nData, nUw, lPre, lPost);
-  bool useTv = nData <= 32 || (est.coh <= 0.96 && est.snrDb >= 6);
+  UwEst est = cir ? *cir : estimate_uw_cirs(a, rx, nBlocks, nData, nUw, lPre, lPost);
+  bool useTv = nData <= 48 || (est.coh <= 0.96 && est.snrDb >= 6);
   OhfCx eq = ohf_cx(a, nBlocks * nData);
   double *ev = OA_NEW(a, double, nBlocks * nData);
   if (useTv) {
@@ -661,24 +665,24 @@ static EqLlr equalize_to_llrs(OhfArena *a, OhfCx rx, int nBlocks, int nData, int
   EqLlr r;
   r.llrs = OA_NEW(a, double, nBlocks * nData * cst->bps);
   ohf_demap_llr(eq, 0, ev, cst, 0, llrClip, r.llrs);
-  r.eq = eq; r.noise = est.noise; r.snrDb = est.snrDb; r.evmDb = evm_db(eq, cst);
+  r.eq = eq; r.noise = est.noise; r.snrDb = est.snrDb; r.evmDb = evm_db(eq, cst); r.Hb = est.Hb;
   return r;
 }
 
-typedef struct { uint8_t *bits; OhfCx eq; bool allConv; double snrDb, evmDb; } EqDec;
+typedef struct { uint8_t *bits; OhfCx eq; bool allConv; double snrDb, evmDb; const OhfCx *Hb; } EqDec;
 
-/* _equalize_and_decode_blocks: Turbo TV-MMSE / FDE + QC-LDPC */
+/* _equalize_and_decode_blocks: Turbo TV-MMSE / FDE + QC-LDPC (cir as equalize_to_llrs) */
 static EqDec equalize_and_decode(OhfArena *a, OhfCx rx, int nBlocks, int nData, int nUw, int lPre, int lPost,
                                  const char *constName, const char *codeRate, int nCw, int tag, int turboPasses,
-                                 double llrClip, int maxIter) {
+                                 double llrClip, int maxIter, const UwEst *cir) {
   int nBlock = nData + nUw;
   const OhfConst *cst = ohf_const(constName);
   const OhfLdpc *ldpc = ohf_ldpc(codeRate);
-  UwEst est = estimate_uw_cirs(a, rx, nBlocks, nData, nUw, lPre, lPost);
+  UwEst est = cir ? *cir : estimate_uw_cirs(a, rx, nBlocks, nData, nUw, lPre, lPost);
   int total = nCw * ldpc->N;
   const OhfIlv *il = ohf_interleaver(total, tag);
   int m = cst->bps, slotBits = nBlocks * nData * m;
-  bool useTv = nData <= 32 || (est.coh <= 0.96 && est.snrDb >= 6);
+  bool useTv = nData <= 48 || (est.coh <= 0.96 && est.snrDb >= 6);
   int iters = imax(25, maxIter ? maxIter : 15);
   OhfCx eq = ohf_cx(a, nBlocks * nData);
   double *ev = OA_NEW(a, double, nBlocks * nData);
@@ -729,10 +733,158 @@ static EqDec equalize_and_decode(OhfArena *a, OhfCx rx, int nBlocks, int nData, 
     }
   }
   EqDec r;
-  r.bits = info; r.eq = eq; r.snrDb = est.snrDb; r.evmDb = evm_db(eq, cst);
+  r.bits = info; r.eq = eq; r.snrDb = est.snrDb; r.evmDb = evm_db(eq, cst); r.Hb = est.Hb;
   r.allConv = true;
   for (int c = 0; c < nCw; c++) if (!conv[c]) r.allConv = false;
   return r;
+}
+
+/* summarize_h_profile_db (16 bins, fftshifted, the median taken out, 0.1 dB as Rust rounds)
+ * → has_both_edges: both ends of the passband 3 dB or more down — a sharp SSB filter's
+ * edges, where the preamble's longer CIR may help */
+static bool h_both_edges(const OhfCx *Hb, int nBlocks, int nBlock) {
+  if (!Hb || nBlocks <= 0 || nBlock <= 0) return false;
+  double pwr[1024];
+  if (nBlock > 1024) return false;
+  for (int f = 0; f < nBlock; f++) pwr[f] = 0;
+  const double inv = 1.0 / nBlocks;
+  for (int k = 0; k < nBlocks; k++)
+    for (int f = 0; f < nBlock; f++) pwr[f] += (Hb[k].re[f] * Hb[k].re[f] + Hb[k].im[f] * Hb[k].im[f]) * inv;
+  const int half = nBlock / 2, nb = imin(16, nBlock);
+  double db[16], sh[1024];
+  for (int f = 0; f < nBlock; f++) sh[f] = pwr[(f + half) % nBlock];
+  for (int b = 0; b < nb; b++) {
+    int lo = (b * nBlock) / nb, hi = imin(nBlock, imax(lo + 1, ((b + 1) * nBlock) / nb));
+    double m = 0;
+    for (int f = lo; f < hi; f++) m += sh[f];
+    db[b] = 10 * log10(dmax(m / (hi - lo), 1e-12));
+  }
+  const double med = median(db, nb);
+  if (nb < 4) return false;
+  const double p0 = round((db[0] - med) * 10) / 10, p1 = round((db[nb - 1] - med) * 10) / 10;
+  return -p0 >= 3.0 && -p1 >= 3.0;
+}
+
+/* estimate_preamble_wide_cir (v0.6.1, equalizer.rs): a 25-tap (−8..+16 symbols) wide CIR from the
+ * 256-symbol known preamble, Empirical-Bayes per tap, with a smoothed complex gain a UW (g_k) for the
+ * AGC's settling and a slow phase wander — rescues a sharp ~2.4 kHz SSB filter or a long echo that
+ * rings past the UW's 15 taps. Wide only (nData > 48); false = degenerate, or the UW gains' coherence
+ * under 0.95 (a fading channel stays on the UWs). The estimate is for the FDE (coh 0.99). */
+static bool estimate_preamble_wide_cir(OhfArena *a, OhfCx pre_rx, OhfCx pay, int nBlocks, int nData, int nUw,
+                                       int lPreUw, int lPostUw, UwEst *out) {
+  OhfCx pre = ohf_preamble(false);
+  if (pre_rx.n < pre.n || nData <= 48 || nBlocks == 0) return false;
+  const int nBlock = nData + nUw;
+  if (pay.n < nUw + nBlocks * nBlock) return false;
+  const int lPre = 8, lPost = 16, nTaps = lPre + lPost + 1;
+  const int rowLo = lPost, rowHi = pre.n - lPre;
+  if (rowHi <= rowLo + nTaps) return false;
+  const int nObs = rowHi - rowLo;
+  CM A = cm(a, nObs, nTaps);
+  for (int r = 0; r < nObs; r++) for (int t = 0; t < nTaps; t++) {
+    int src = rowLo + r - (t - lPre);
+    A.re[r * nTaps + t] = pre.re[src]; A.im[r * nTaps + t] = pre.im[src];
+  }
+  CM Ah = herm(a, A), G0 = gram(a, A, 0), Gls = gram(a, A, 1e-4);
+  OhfCx ahy = mul_vec(a, Ah, pre_rx.re + rowLo, pre_rx.im + rowLo);
+  CM rhs = cm(a, nTaps, 1);
+  memcpy(rhs.re, ahy.re, sizeof(double) * nTaps); memcpy(rhs.im, ahy.im, sizeof(double) * nTaps);
+  CM hls = csolve(a, Gls, rhs);
+  OhfCx pred = mul_vec(a, A, hls.re, hls.im);
+  double res2 = 0, sigP = 0;
+  for (int i = 0; i < nObs; i++) {
+    double dr = pre_rx.re[rowLo + i] - pred.re[i], di = pre_rx.im[rowLo + i] - pred.im[i];
+    res2 += dr * dr + di * di;
+  }
+  for (int t = 0; t < nTaps; t++) sigP += hls.re[t] * hls.re[t] + hls.im[t] * hls.im[t];
+  if (!isfinite(sigP) || sigP <= 1e-18) return false;
+  const double nvPre = dmax(dmax(res2 / imax(nObs - nTaps, 1), sigP * 1e-6), 1e-18);
+  CM I = cm(a, nTaps, nTaps);
+  for (int t = 0; t < nTaps; t++) I.re[t * nTaps + t] = 1;
+  CM Ginv = csolve(a, Gls, I), Geb = cm(a, nTaps, nTaps);
+  memcpy(Geb.re, G0.re, sizeof(double) * nTaps * nTaps); memcpy(Geb.im, G0.im, sizeof(double) * nTaps * nTaps);
+  const double tapFloor = dmax(sigP * 1e-4, 1e-18);
+  for (int t = 0; t < nTaps; t++) {
+    double ng = dmax(Ginv.re[t * nTaps + t], 0);
+    double prior = dmax(hls.re[t] * hls.re[t] + hls.im[t] * hls.im[t] - nvPre * ng, tapFloor);
+    Geb.re[t * nTaps + t] += clip(nvPre / prior, 1e-4, 50.0);
+  }
+  CM hp = csolve(a, Geb, rhs);
+  /* the UW as this CIR delivers it: g_k on [14, 29), the residual on the ISI-free [16, 24) */
+  OhfCx uw = ohf_zadoff_chu(nUw, OHF_ZC_ROOT), uh = ohf_cx(a, nUw);
+  for (int i = 0; i < nUw; i++) for (int t = 0; t < nTaps; t++) {
+    int j = i - (t - lPre);
+    if (j < 0 || j >= nUw) continue;
+    uh.re[i] += hp.re[t] * uw.re[j] - hp.im[t] * uw.im[j]; uh.im[i] += hp.re[t] * uw.im[j] + hp.im[t] * uw.re[j];
+  }
+  const int i0 = imin(14, nUw), i1 = imin(29, nUw), r0 = imin(lPost, nUw), r1 = imax(0, nUw - lPre);
+  if (i1 <= i0 + 4 || r1 <= r0 + 4) return false;
+  double den = 0;
+  for (int i = i0; i < i1; i++) den += uh.re[i] * uh.re[i] + uh.im[i] * uh.im[i];
+  if (!isfinite(den) || den <= 1e-18) return false;
+  double *gr = OA_NEW(a, double, nBlocks + 1), *gi = OA_NEW(a, double, nBlocks + 1), *ur2 = OA_NEW(a, double, nBlocks + 1);
+  for (int k = 0; k <= nBlocks; k++) {
+    const int off = k * nBlock;
+    double nr = 0, ni = 0;
+    for (int i = i0; i < i1; i++) {
+      double yr = pay.re[off + i], yi = pay.im[off + i];
+      nr += uh.re[i] * yr + uh.im[i] * yi; ni += uh.re[i] * yi - uh.im[i] * yr;
+    }
+    gr[k] = nr / den; gi[k] = ni / den;
+    double e = 0;
+    for (int i = r0; i < r1; i++) {
+      double er = pay.re[off + i] - (gr[k] * uh.re[i] - gi[k] * uh.im[i]), ei = pay.im[off + i] - (gr[k] * uh.im[i] + gi[k] * uh.re[i]);
+      e += er * er + ei * ei;
+    }
+    ur2[k] = e / (r1 - r0);
+  }
+  double gcoh = 1;
+  {
+    double nr = 0, dn = 0;
+    for (int k = 0; k < nBlocks; k++) {
+      nr += gr[k] * gr[k + 1] + gi[k] * gi[k + 1];
+      dn += hypot(gr[k], gi[k]) * hypot(gr[k + 1], gi[k + 1]);
+    }
+    gcoh = dmax(0, nr / dmax(dn, 1e-12));
+    if (gcoh < 0.95) return false;
+  }
+  double mg2 = 0;
+  for (int k = 0; k <= nBlocks; k++) mg2 += gr[k] * gr[k] + gi[k] * gi[k];
+  mg2 /= nBlocks + 1;
+  if (!isfinite(mg2) || mg2 <= 1e-18) return false;
+  const double nvUw = dmax(dmax(median(ur2, nBlocks + 1), nvPre * mg2 * 0.25), 1e-18);
+  OhfCx circ = ohf_cx(a, nBlock);
+  for (int t = 0; t < nTaps; t++) {
+    int idx = (((t - lPre) % nBlock) + nBlock) % nBlock;
+    circ.re[idx] = hp.re[t]; circ.im[idx] = hp.im[t];
+  }
+  OhfCx h1 = ohf_fft(a, circ, false);
+  UwEst e;
+  memset(&e, 0, sizeof e);
+  e.m = uw_model(nUw, lPreUw, lPostUw);
+  e.nH = nBlocks + 1;
+  e.hUws = OA_NEW(a, OhfCx, nBlocks + 1);
+  for (int k = 0; k <= nBlocks; k++) e.hUws[k] = ohf_cx(a, e.m->nTaps);      /* unused: coh 0.99 → the FDE */
+  e.Hb = OA_NEW(a, OhfCx, nBlocks);
+  for (int k = 0; k < nBlocks; k++) {
+    double ar, ai;
+    if (gcoh >= 0.995) {
+      int lo = imax(0, k - 4), hi = imin(nBlocks + 1, k + 6);
+      ar = ai = 0;
+      for (int j = lo; j < hi; j++) { ar += gr[j]; ai += gi[j]; }
+      ar /= hi - lo; ai /= hi - lo;
+    } else { ar = 0.5 * (gr[k] + gr[k + 1]); ai = 0.5 * (gi[k] + gi[k + 1]); }
+    OhfCx H = ohf_cx(a, nBlock);
+    for (int f = 0; f < nBlock; f++) { H.re[f] = h1.re[f] * ar - h1.im[f] * ai; H.im[f] = h1.re[f] * ai + h1.im[f] * ar; }
+    e.Hb[k] = H;
+  }
+  double hp2 = 0;
+  for (int t = 0; t < nTaps; t++) hp2 += hp.re[t] * hp.re[t] + hp.im[t] * hp.im[t];
+  e.noise = nvUw;
+  e.snrDb = 10 * log10(dmax(hp2 * mg2, 1e-18) / nvUw);
+  e.coh = 0.99;
+  *out = e;
+  return true;
 }
 
 /* ── channel metrics + hum ─────────────────────────────────────────────── */
@@ -771,7 +923,8 @@ static void channel_metrics(OhfArena *a, OhfCx rx, int nBlocks, int nData, int n
         pt += A.re[t] * A.re[t] + A.im[t] * A.im[t] + B.re[t] * B.re[t] + B.im[t] * B.im[t];
       }
     }
-    double numMean = hypot(nr, ni) / nBlocks, pTot = 0.5 * pt / nBlocks, tr = 0;
+    (void)ni;
+    double numMean = dmax(0, nr) / nBlocks, pTot = 0.5 * pt / nBlocks, tr = 0;   /* v0.6.1: Re, max 0 */
     for (int q = 0; q < na; q++) for (int j = 0; j < pls.c; j++) { int i = active[q] * pls.c + j; tr += pls.re[i] * pls.re[i] + pls.im[i] * pls.im[i]; }
     coh = clip(numMean / dmax(dmax(pTot - noise * tr, 0.15 * pTot), 1e-12), 0, 1);
   }
@@ -1638,8 +1791,25 @@ static OhfCx resample_sro(OhfArena *a, OhfCx x, double ratio) {
  * is never touched; with no notch the copy is returned. */
 #define QRM_NFFT 128
 #define QRM_HOP 64
-static OhfCx suppress_narrowband_qrm(OhfArena *a, OhfCx rx, bool narrow, int *notchesOut) {
-  const double poleR = 0.86;
+#define QRM_POLE_R 0.86
+/* apply_narrowband_notches (v0.6.1): the notcher's one-pole notches at omegas (rad/symbol), in place —
+ * the same transfer function for the preamble's symbols as for the burst's */
+static void apply_notches(OhfCx cur, const double *omegas, int nOm) {
+  const double gain = 0.5 * (1 + QRM_POLE_R);
+  for (int k = 0; k < nOm; k++) {
+    double zr = cos(omegas[k]), zi = sin(omegas[k]), pr = zr * QRM_POLE_R, pi = zi * QRM_POLE_R;
+    double xpr = 0, xpi = 0, ypr = 0, ypi = 0;
+    for (int i = 0; i < cur.n; i++) {
+      double xr = cur.re[i], xi = cur.im[i];
+      double dr = xr - (zr * xpr - zi * xpi), di = xi - (zr * xpi + zi * xpr);
+      double yr = dr * gain + (pr * ypr - pi * ypi), yi = di * gain + (pr * ypi + pi * ypr);
+      xpr = xr; xpi = xi; ypr = yr; ypi = yi;
+      cur.re[i] = yr; cur.im[i] = yi;
+    }
+  }
+}
+/* omegas (2, may be NULL): the notches' frequencies (suppress_narrowband_qrm_with_omegas) */
+static OhfCx suppress_narrowband_qrm(OhfArena *a, OhfCx rx, bool narrow, int *notchesOut, double *omegas) {
   const int n = rx.n;
   *notchesOut = 0;
   if (narrow || n < QRM_NFFT * 4) return rx;
@@ -1672,16 +1842,9 @@ static OhfCx suppress_narrowband_qrm(OhfArena *a, OhfCx rx, bool narrow, int *no
     double ym = log(dmax(psd[(best - 1 + QRM_NFFT) % QRM_NFFT], 1e-30)), y0 = log(dmax(psd[best], 1e-30)),
            yp = log(dmax(psd[(best + 1) % QRM_NFFT], 1e-30));
     double den = ym - 2 * y0 + yp, delta = fabs(den) > 1e-12 ? clip(0.5 * (ym - yp) / den, -0.5, 0.5) : 0;
-    double w0 = 2 * M_PI * (best + delta) / QRM_NFFT, zr = cos(w0), zi = sin(w0), pr = zr * poleR, pi = zi * poleR,
-           gain = 0.5 * (1 + poleR);
-    double xpr = 0, xpi = 0, ypr = 0, ypi = 0;
-    for (int i = 0; i < n; i++) {
-      double xr = cur.re[i], xi = cur.im[i];
-      double dr = xr - (zr * xpr - zi * xpi), di = xi - (zr * xpi + zi * xpr);
-      double yr = dr * gain + (pr * ypr - pi * ypi), yi = di * gain + (pr * ypi + pi * ypr);
-      xpr = xr; xpi = xi; ypr = yr; ypi = yi;
-      cur.re[i] = yr; cur.im[i] = yi;
-    }
+    double w0 = 2 * M_PI * (best + delta) / QRM_NFFT;
+    apply_notches(cur, &w0, 1);
+    if (omegas) omegas[notches] = w0;
     notches++;
   }
   *notchesOut = notches;
@@ -1690,23 +1853,23 @@ static OhfCx suppress_narrowband_qrm(OhfArena *a, OhfCx rx, bool narrow, int *no
 
 /* header_is_consistent (v0.5): a CRC-valid header whose gear, mode or block count does not add up
  * would index past the equalized LLR buffer, so it counts as a failed header. */
-static int expected_payload_blocks(const OhfGear *gear, unsigned payloadLen, int rv, int nData) {
+static int expected_payload_blocks(const OhfGear *gear, unsigned payloadLen, int rv, int nData /* the payload's */) {
   const OhfLdpc *ldpc = ohf_ldpc(gear->rate);
   int nCw = imax(1, (int)ceil((double)(payloadLen + 4) * 8 / ldpc->K));
   int perCw = (rv == 0 || rv == 3) ? ldpc->N : OHF_IR_EXT_BITS;
   double syms = ceil((double)nCw * perCw / ohf_const(gear->modulation)->bps);
   return imax(1, (int)ceil(syms / nData));
 }
-static bool header_is_consistent(const OhfHdr *hdr, bool rxNarrow, int nData) {
+static bool header_is_consistent(const OhfHdr *hdr, bool rxNarrow) {
   if (hdr->isBeacon || hdr->nPayloadBlocks == 0) return true;
   if (hdr->gearIdx < 0 || hdr->gearIdx >= OHF_N_GEARS || hdr->rv < 0 || hdr->rv > 3) return false;
   const OhfGear *gear = &OHF_GEARS[hdr->gearIdx];
   if (gear->narrow != rxNarrow || hdr->narrow != rxNarrow) return false;
-  return hdr->nPayloadBlocks == expected_payload_blocks(gear, hdr->payloadLen, hdr->rv, nData);
+  return hdr->nPayloadBlocks == expected_payload_blocks(gear, hdr->payloadLen, hdr->rv, ohf_payload_geom(hdr->gearIdx).nData);
 }
 
 /* ── HARQ-aware burst decoder (phy_bridge.HARQPhyModem) ─────────────────── */
-#define HDR_COMBINE_TTL 25.0
+#define HDR_COMBINE_TTL 45.0                  /* v0.6.1: 25 → 45 s */
 #define HDR_N 576
 typedef struct { char key[48]; OhfHarqEntry *e; } SoftSlot;
 typedef struct { double ts; double llr[HDR_N]; } HdrHist;
@@ -1763,13 +1926,13 @@ static void hdr_delete(OhfHarqRx *h, const char *key) {
 
 static bool decode_header(OhfArena *a, OhfHarqRx *h, OhfCx hdrSyms, OhfGeom g, bool narrow, double carrierHz, double now,
                           OhfHdr *hdr, double *snrDb, double *evmDb) {
-  EqDec r = equalize_and_decode(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", "1/4", 1, OHF_TAG_HEADER, 2, BLANKER_LLR_CLIP, 0);
+  EqDec r = equalize_and_decode(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", "1/4", 1, OHF_TAG_HEADER, 2, BLANKER_LLR_CLIP, 0, NULL);
   uint8_t raw[18];
   ohf_bits_to_bytes(r.bits, 144, raw);
   char key[16];
   snprintf(key, sizeof key, "%c%d", narrow ? 'n' : 'w', (int)ohf_jsround(carrierHz / 50));
   if (ohf_unpack_header(raw, hdr)) { hdr_delete(h, key); *snrDb = r.snrDb; *evmDb = r.evmDb; return true; }
-  EqLlr e = equalize_to_llrs(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", BLANKER_LLR_CLIP);
+  EqLlr e = equalize_to_llrs(a, hdrSyms, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", BLANKER_LLR_CLIP, NULL);
   const OhfLdpc *ldpc = ohf_ldpc("1/4");
   const OhfIlv *il = ohf_interleaver(ldpc->N, OHF_TAG_HEADER);
   double cur[HDR_N], acc[HDR_N];
@@ -1796,19 +1959,127 @@ static bool decode_header(OhfArena *a, OhfHarqRx *h, OhfCx hdrSyms, OhfGeom g, b
   return false;
 }
 
-/* a candidate symbol stream of the payload: the hum cancelled, its metrics, the payload's part */
+/* a candidate symbol stream of the payload: the hum cancelled, its metrics, the payload's part.
+ * v0.6.1: nBlocks/nData are what the tracking ran over — header + payload for the uniform gears,
+ * the payload alone (from the header's trailing UW) for the split-geometry ones (paySymOff 0) */
 typedef struct {
   OhfCx  pay;
   double humF, humG, tau, coh;
 } Prep;
-static void prep_payload(OhfArena *a, Prep *p, OhfCx syms, int nTot, OhfGeom g) {
-  int nBlock = g.nData + g.nUw;
-  OhfCx all = cancel_hum(a, syms, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &p->humF, &p->humG);
-  channel_metrics(a, all, nTot, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &p->tau, &p->coh);
-  p->pay = ohf_cx_view(all, g.hdrBlocks * nBlock, all.n);
+static void prep_payload(OhfArena *a, Prep *p, OhfCx syms, int nBlocks, int nData, OhfGeom g, int paySymOff) {
+  OhfCx all = cancel_hum(a, syms, nBlocks, nData, g.nUw, g.lPre, g.lPost, g.baud, &p->humF, &p->humG);
+  channel_metrics(a, all, nBlocks, nData, g.nUw, g.lPre, g.lPost, g.baud, &p->tau, &p->coh);
+  p->pay = ohf_cx_view(all, paySymOff, all.n);
 }
 static void with_prep(OhfDecodeResult *res, const Prep *p) {
   res->humHz = p->humF; res->humGainDb = p->humG; res->delaySpreadMs = p->tau; res->dopplerCoherence = p->coh;
+}
+
+/* try_decode_narrow_short_sack_syms (v0.6.1): a Compact Narrow Short-SACK from nUw + nBlk·nBlock
+ * narrow symbols — the shortened code's known-zero info bits as LLR 30 */
+static bool ssack_from_syms(OhfArena *a, OhfCx syms, bool robust, double clip, OhfShortSack *ss, double *snr, double *evm) {
+  OhfGeom g = ohf_mode_geom(true);
+  const int nBlk = robust ? OHF_SSACK_ROBUST_BLOCKS : OHF_SSACK_FAST_BLOCKS, need = g.nUw + nBlk * (g.nData + g.nUw);
+  if (syms.n < need) return false;
+  EqLlr e = equalize_to_llrs(a, ohf_cx_view(syms, 0, need), nBlk, g.nData, g.nUw, g.lPre, g.lPost,
+                             robust ? "pi2_bpsk" : "qpsk", clip, NULL);
+  const OhfLdpc *l = ohf_ldpc(robust ? "2/3" : "1/2");
+  const int mBits = l->N - l->K;
+  const OhfIlv *il = ohf_interleaver(96 + mBits, OHF_TAG_HEADER);
+  double *full = OA_NEW(a, double, l->N);
+  for (int i = 0; i < l->N; i++) full[i] = 30.0;
+  for (int i = 0; i < 96; i++) full[i] = e.llrs[il->inv[i]];
+  for (int i = 0; i < mBits; i++) full[l->K + i] = e.llrs[il->inv[96 + i]];
+  uint8_t *coded = OA_NEW(a, uint8_t, l->N), raw[OHF_SSACK_BYTES];
+  ohf_ldpc_decode(l, full, 50, 0.75, clip, coded, NULL);
+  ohf_bits_to_bytes(coded, 96, raw);
+  if (!ohf_unpack_short_sack(raw, ss) || ss->robust != robust) return false;
+  *snr = e.snrDb; *evm = e.evmDb;
+  return true;
+}
+
+/* HarqPhyModem's try_short_sack_decode: fast (8 blocks) then robust (12), each where the capture holds it */
+static bool try_ssack(OhfArena *a, OhfCx sig, const OhfSync *sync, OhfDecodeResult *res) {
+  const OhfGeom g = ohf_mode_geom(true);
+  const int sps = g.sps, nBlock = g.nData + g.nUw;
+  const long long ps = (long long)floor(dmax(sync->payloadStart, 0));
+  const int availSyms = sig.n > ps ? (int)((sig.n - ps) / sps) : 0;
+  for (int rb = 0; rb < 2; rb++) {
+    const bool robust = rb == 1;
+    const int nBlk = robust ? OHF_SSACK_ROBUST_BLOCKS : OHF_SSACK_FAST_BLOCKS, need = g.nUw + nBlk * nBlock;
+    if (availSyms + 4 < need) continue;
+    OhfCx cl = ohf_cx_copy(a, sig);
+    int lo = imax(0, (int)floor(sync->payloadStart) - 2 * sps);
+    int hi = imin(cl.n, (int)ceil(sync->payloadStart + (double)(need + 4) * sps));
+    if (hi > lo + 64) blanker(cl, lo, hi);
+    LazyMF *mf1 = lazymf(a, rotate(a, cl, sync->cfoHz, FS), sps, g.alpha);
+    double st = refine_earliest_path(a, mf1, sync->payloadStart, nBlk, g.nData, g.nUw, sps, g.lPre, g.lPost);
+    Track trk = track_cfo_sro(a, mf1, st, nBlk, g.nData, g.nUw, g.baud);
+    double fine = (trk.coherence >= 0.70 || fabs(trk.fineCfoHz) < 1.2) ? trk.fineCfoHz : 0, tot = sync->cfoHz + fine;
+    LazyMF *mf2 = lazymf(a, rotate(a, cl, tot, FS), sps, g.alpha);
+    OhfCx syms = sample_symbols(a, mf2, st, need, sps);     /* the notcher leaves a narrow stream as it is */
+    OhfShortSack sk;
+    double snr, evm;
+    if (!ssack_from_syms(a, syms, robust, BLANKER_LLR_CLIP, &sk, &snr, &evm)) continue;
+    double tau, coh;
+    channel_metrics(a, syms, nBlk, g.nData, g.nUw, g.lPre, g.lPost, g.baud, &tau, &coh);
+    res->detected = res->headerOk = res->payloadOk = true;
+    memset(&res->header, 0, sizeof res->header);            /* the synthetic header upstream reports */
+    res->header.gearIdx = robust ? ohf_gear_index("G0") : ohf_gear_index("N0");
+    res->header.narrow = true; res->header.nPayloadBlocks = nBlk; res->header.payloadLen = OHF_SSACK_BYTES;
+    res->header.seqNum = sk.ackSeq;
+    res->rv = 0; res->harqRvCount = 1; res->harqCombined = false; res->nextRvNeeded = 0; res->notches = 0;
+    res->totalCfoHz = tot; res->sroPpm = trk.sroPpm; res->snrDb = snr; res->evmDb = evm;
+    res->humHz = res->humGainDb = 0; res->delaySpreadMs = tau; res->dopplerCoherence = coh;
+    res->shortSack = true; res->ss = sk;
+    return true;
+  }
+  return false;
+}
+
+/* the wide preamble's symbols for its CIR (v0.6.1), extracted once when first asked: off mfF where the
+ * capture holds the preamble before startF, else from a local window resampled and derotated as the SRO
+ * correction was (so mfF stays as it is); for stream 0 with the notches applied when the notcher fired */
+typedef struct {
+  bool narrow; int sps; double alpha;
+  LazyMF *mfF; double startF, payOrigin; OhfCx fin;
+  bool sroPre; double sroRatio, sroCfo;
+  const double *omegas; int notches;
+  bool done, have, doneN, haveN; OhfCx raw, nt;
+} PreGet;
+static bool pre_get(OhfArena *a, PreGet *p, int q, double effCoh, OhfCx *out) {
+  if (p->narrow || effCoh < 0.96) return false;
+  if (!p->done) {
+    p->done = true;
+    const int preLen = ohf_preamble(false).n, spanI = preLen * p->sps;
+    const double span = spanI;
+    if (p->startF >= span) { p->raw = sample_symbols(a, p->mfF, p->startF - span, preLen, p->sps); p->have = true; }
+    else if (p->payOrigin >= span) {
+      const int of = imax(0, (int)floor(p->payOrigin)), pad = 256;
+      const int lo = imax(0, of - spanI - pad), hi = imin(p->fin.n, of + pad + 1);
+      if (hi > lo) {
+        OhfCx bb;
+        double lp;
+        if (p->sroPre) {
+          bb = rotate(a, resample_sro(a, ohf_cx_view(p->fin, lo, hi), p->sroRatio), p->sroCfo, FS);
+          lp = (p->payOrigin - lo) / p->sroRatio;
+        } else { bb = ohf_cx_view(p->fin, lo, hi); lp = p->payOrigin - lo; }
+        if (lp >= span) { p->raw = sample_symbols(a, lazymf(a, bb, p->sps, p->alpha), lp - span, preLen, p->sps); p->have = true; }
+      }
+    }
+  }
+  if (q == 0 && p->notches > 0) {
+    if (!p->doneN) {
+      p->doneN = true;
+      if (p->have) { p->nt = ohf_cx_copy(a, p->raw); apply_notches(p->nt, p->omegas, p->notches); p->haveN = true; }
+    }
+    if (!p->haveN) return false;
+    *out = p->nt;
+    return true;
+  }
+  if (!p->have) return false;
+  *out = p->raw;
+  return true;
 }
 
 void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecodeResult *res) {
@@ -1830,6 +2101,12 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
   bool narrow = sync.narrow;
   OhfGeom g = ohf_mode_geom(narrow);
   int sps = g.sps, nBlock = g.nData + g.nUw;
+  /* v0.6.1: a narrow capture shorter than the 24 header blocks — a Compact Short-SACK */
+  if (narrow) {
+    const long long ps = (long long)floor(dmax(sync.payloadStart, 0));
+    const int availSyms = sig.n > ps ? (int)((sig.n - ps) / sps) : 0;
+    if (availSyms + 4 < g.nUw + g.hdrBlocks * nBlock && try_ssack(a, sig, &sync, res)) { ohf_arena_free(a); return; }
+  }
   /* header window blanking */
   OhfCx clean = ohf_cx_copy(a, sig);
   int hLo = imax(0, (int)floor(sync.payloadStart) - 2 * sps);
@@ -1844,12 +2121,26 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
   LazyMF *mfH = lazymf(a, rotate(a, clean, cfo1, FS), sps, g.alpha);
   int hdrNotches;
   OhfCx hdrSyms = suppress_narrowband_qrm(a, sample_symbols(a, mfH, hdrStart, g.nUw + g.hdrBlocks * nBlock, sps),
-                                          narrow, &hdrNotches);
+                                          narrow, &hdrNotches, NULL);
+  /* the header-combining slot as it was, for a Short-SACK found after all (narrow only) */
+  char slotKey[16];
+  snprintf(slotKey, sizeof slotKey, "%c%d", narrow ? 'n' : 'w', (int)ohf_jsround(carrierHz / 50));
+  HdrSlot prevSlot;
+  bool hadSlot = false;
+  if (narrow) { HdrSlot *ps = hdr_find(h, slotKey, false); if (ps) { prevSlot = *ps; hadSlot = true; } }
   OhfHdr hdr;
   double hSnr, hEvm;
   bool hok = decode_header(a, h, hdrSyms, g, narrow, carrierHz, o->now, &hdr, &hSnr, &hEvm);
   res->totalCfoHz = cfo1; res->sroPpm = trkH.sroPpm; res->snrDb = hSnr;
-  if (!hok) { ohf_arena_free(a); return; }
+  if (!hok) {
+    if (narrow && try_ssack(a, sig, &sync, res)) {
+      /* its LLRs never go into a BurstHeader's combining on this carrier */
+      if (hadSlot) *hdr_find(h, slotKey, true) = prevSlot;
+      else hdr_delete(h, slotKey);
+    }
+    ohf_arena_free(a);
+    return;
+  }
   res->headerOk = true; res->header = hdr;
   if (hdr.isBeacon || hdr.nPayloadBlocks == 0) {
     double tau, coh;
@@ -1858,45 +2149,57 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
     ohf_arena_free(a);
     return;
   }
-  if (!header_is_consistent(&hdr, narrow, g.nData)) {
+  if (!header_is_consistent(&hdr, narrow)) {
     res->headerOk = false; memset(&res->header, 0, sizeof res->header); res->evmDb = hEvm;
     ohf_arena_free(a);
     return;
   }
-  /* full burst */
-  int nTot = g.hdrBlocks + hdr.nPayloadBlocks;
-  int bLo = imax(0, (int)floor(hdrStart) - 4 * sps);
-  int bHi = imin(sig.n, (int)ceil(hdrStart + (double)(g.nUw + nTot * nBlock + 4) * sps));
+  /* full burst. v0.6.1 split geometry (N0 N1H N2H N4 N5): tracked over the payload blocks alone,
+   * from the header's trailing UW (= the payload's leading one) */
+  const OhfGeom pg = ohf_payload_geom(hdr.gearIdx);
+  const int nPay = hdr.nPayloadBlocks, payNBlock = pg.nData + g.nUw;
+  const bool split = pg.nData != g.nData;
+  const double trkGuess = split ? hdrStart + (double)g.hdrBlocks * nBlock * sps : hdrStart;
+  const int trkBlocks = split ? nPay : g.hdrBlocks + nPay, trkNData = split ? pg.nData : g.nData;
+  const int trkNBlock = trkNData + g.nUw, paySymOff = split ? 0 : g.hdrBlocks * nBlock;
+  int bLo = imax(0, (int)floor(trkGuess) - 4 * sps);
+  int bHi = imin(sig.n, (int)ceil(trkGuess + (double)(g.nUw + trkBlocks * trkNBlock + 4) * sps));
   clean = ohf_cx_copy(a, sig);
   if (bHi > bLo + 64) blanker(clean, bLo, bHi);
   OhfCx c2 = rotate(a, clean, cfo1, FS);
   LazyMF *mf2 = lazymf(a, c2, sps, g.alpha);
-  double payOrigin = refine_earliest_path(a, mf2, hdrStart, nTot, g.nData, g.nUw, sps, g.lPre, g.lPost);
-  Track trk = track_cfo_sro(a, mf2, payOrigin, nTot, g.nData, g.nUw, g.baud);
+  double payOrigin = refine_earliest_path(a, mf2, trkGuess, trkBlocks, trkNData, g.nUw, sps, g.lPre, g.lPost);
+  Track trk = track_cfo_sro(a, mf2, payOrigin, trkBlocks, trkNData, g.nUw, g.baud);
   double fine = (trk.coherence >= 0.70 || fabs(trk.fineCfoHz) < 1.0) ? trk.fineCfoHz : 0;
   double totalCfo = cfo1 + fine, sro = trk.sroPpm;
   OhfCx fin = rotate(a, clean, totalCfo, FS);
   LazyMF *mfF;
   double startF;
-  double drift = fabs(sro) * 1e-6 * nTot * nBlock;
+  bool sroPre = false;
+  double sroRatio = 1, sroCfo = 0;
+  double drift = fabs(sro) * 1e-6 * trkBlocks * trkNBlock;
   if (drift > 0.04 && fabs(sro) > 5 && trk.coherence >= 0.65) {
     int prePad = imin((int)floor(payOrigin), 256), anchor = (int)floor(payOrigin) - prePad;
     double ratio = 1 + sro * 1e-6;
     OhfCx sub = resample_sro(a, ohf_cx_view(fin, anchor, fin.n), ratio);
     double ls = (payOrigin - anchor) / ratio;
-    Track tp = track_cfo_sro(a, lazymf(a, sub, sps, g.alpha), ls, nTot, g.nData, g.nUw, g.baud);
+    Track tp = track_cfo_sro(a, lazymf(a, sub, sps, g.alpha), ls, trkBlocks, trkNData, g.nUw, g.baud);
     totalCfo += tp.fineCfoHz;
     sub = rotate(a, sub, tp.fineCfoHz, FS);
     mfF = lazymf(a, sub, sps, g.alpha); startF = ls;
+    sroPre = true; sroRatio = ratio; sroCfo = tp.fineCfoHz;
   } else { mfF = lazymf(a, fin, sps, g.alpha); startF = payOrigin; }
-  OhfCx raw = sample_symbols(a, mfF, startF, g.nUw + nTot * nBlock, sps);
+  OhfCx raw = sample_symbols(a, mfF, startF, g.nUw + trkBlocks * trkNBlock, sps);
   int notches;
-  OhfCx notched = suppress_narrowband_qrm(a, raw, narrow, &notches);
+  double omegas[2];
+  OhfCx notched = suppress_narrowband_qrm(a, raw, narrow, &notches, omegas);
   /* A notch that fired may have hit a data line, not QRM: keep the un-notched stream as a fallback. */
   Prep preps[2];
   int np = 0;
-  prep_payload(a, &preps[np++], notched, nTot, g);
-  if (notches > 0) prep_payload(a, &preps[np++], raw, nTot, g);
+  prep_payload(a, &preps[np++], notched, trkBlocks, trkNData, g, paySymOff);
+  if (notches > 0) prep_payload(a, &preps[np++], raw, trkBlocks, trkNData, g, paySymOff);
+  PreGet pre = { narrow, sps, g.alpha, mfF, startF, payOrigin, fin, sroPre, sroRatio, sroCfo, omegas, notches,
+                 false, false, false, false, { 0 }, { 0 } };
   const OhfGear *gear = &OHF_GEARS[hdr.gearIdx];
   const OhfHarq *codec = ohf_harq(gear->rate);
   int K = codec->base->K;
@@ -1909,11 +2212,28 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
   int ei = soft_find(h, key);
   size_t rawN = ((size_t)nCw * K + 7) / 8;
   if ((rv == 0 || rv == 3) && ei < 0) {
-    uint8_t *bytes = OA_NEW(a, uint8_t, rawN);
+    uint8_t *bytes = OA_NEW(a, uint8_t, rawN), *altB = OA_NEW(a, uint8_t, rawN);
     for (int q = 0; q < np; q++) {
-      EqDec d = equalize_and_decode(a, preps[q].pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, gear->rate, nCw, tag, h->turboPasses, BLANKER_LLR_CLIP, 0);
+      EqDec d = equalize_and_decode(a, preps[q].pay, nPay, pg.nData, g.nUw, g.lPre, g.lPost, gear->modulation, gear->rate,
+                                    nCw, tag, h->turboPasses, BLANKER_LLR_CLIP, 0, NULL);
       ohf_bits_to_bytes(d.bits, (size_t)nCw * K, bytes);
-      if (ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen)) {
+      bool ok = ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen);
+      const double effCoh = (q == 0 && notches > 0) ? dmax(trk.coherence, preps[q].coh) : trk.coherence;
+      /* v0.6.1: the wide preamble's 25-tap CIR (PRE25 + g_k) where the UWs' failed or look degraded */
+      OhfCx ps;
+      UwEst cir;
+      if ((!ok || d.evmDb + d.snrDb > 2.5) && pre_get(a, &pre, q, effCoh, &ps) &&
+          estimate_preamble_wide_cir(a, ps, preps[q].pay, nPay, g.nData, g.nUw, g.lPre, g.lPost, &cir)) {
+        EqDec ad = equalize_and_decode(a, preps[q].pay, nPay, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, gear->rate,
+                                       nCw, tag, h->turboPasses, BLANKER_LLR_CLIP, 0, &cir);
+        ohf_bits_to_bytes(ad.bits, (size_t)nCw * K, altB);
+        const bool aok = ohf_unpack_payload_crc(altB, rawN, hdr.payloadLen);
+        const bool edges = h_both_edges(d.Hb, nPay, payNBlock);
+        if ((aok && !ok) || (aok && ok && edges && effCoh >= 0.985 && ad.evmDb < d.evmDb - 1.5)) {
+          d = ad; memcpy(bytes, altB, rawN); ok = true;
+        }
+      }
+      if (ok) {
         with_prep(res, &preps[q]);
         res->payloadOk = true; res->harqRvCount = 1; res->snrDb = d.snrDb; res->evmDb = d.evmDb;
         res->payload = malloc(hdr.payloadLen ? hdr.payloadLen : 1);
@@ -1925,31 +2245,54 @@ void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecod
     }
   }
   /* Soft combining: each candidate goes into a copy of the entry; the first that passes CRC wins,
-   * otherwise the one with the best post-EQ EVM is kept in the HARQ buffer. */
+   * otherwise the one with the best post-EQ EVM is kept in the HARQ buffer. v0.6.1: the preamble's
+   * CIR only once the UWs' candidate failed its CRC, and taken over a failed UW one only where the
+   * channel's edges are down, the channel static and its EVM 1.5 dB better. */
   const OhfIlv *il = ohf_interleaver(total, tag);
   int chosen = -1;
   OhfHarqEntry *chosenE = NULL;
-  bool chosenOk = false;
+  bool chosenOk = false, chosenPre = false;
   double chosenSnr = 0, chosenEvm = 0;
   uint8_t *chosenBytes = NULL;
   for (int q = 0; q < np; q++) {
-    EqLlr e = equalize_to_llrs(a, preps[q].pay, hdr.nPayloadBlocks, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, BLANKER_LLR_CLIP);
-    double *cws = OA_NEW(a, double, total);
-    for (int c = 0; c < nCw; c++) for (int i = 0; i < per; i++) cws[c * per + i] = e.llrs[il->inv[c * per + i]];
-    OhfHarqEntry *entry = ei >= 0 ? ohf_harq_entry_clone(h->soft[ei].e)
-                                  : ohf_harq_entry_new(hdr.seqNum, hdr.gearIdx, hdr.payloadLen, gear->rate, nCw);
-    ohf_harq_entry_add(entry, rv, cws);
-    uint8_t *info = OA_NEW(a, uint8_t, nCw * K), *bytes = OA_NEW(a, uint8_t, rawN);
-    ohf_harq_entry_decode(entry, 35, BLANKER_LLR_CLIP, info);
-    ohf_bits_to_bytes(info, (size_t)nCw * K, bytes);
-    bool ok = ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen);
-    if (chosen < 0 || ok || (!chosenOk && e.evmDb < chosenEvm)) {
-      ohf_harq_entry_free(chosenE);
-      chosen = q; chosenE = entry; chosenOk = ok; chosenSnr = e.snrDb; chosenEvm = e.evmDb; chosenBytes = bytes;
-    } else {
-      ohf_harq_entry_free(entry);
+    EqLlr eu = equalize_to_llrs(a, preps[q].pay, nPay, pg.nData, g.nUw, g.lPre, g.lPost, gear->modulation, BLANKER_LLR_CLIP, NULL);
+    const bool uwEdges = h_both_edges(eu.Hb, nPay, payNBlock);
+    const double effCoh = (q == 0 && notches > 0) ? dmax(trk.coherence, preps[q].coh) : trk.coherence;
+    bool okq = false;
+    for (int c = 0; c < 2 && !okq; c++) {
+      EqLlr e = eu;
+      const bool isPre = c == 1;
+      if (isPre) {
+        OhfCx ps;
+        UwEst cir;
+        if (!pre_get(a, &pre, q, effCoh, &ps) ||
+            !estimate_preamble_wide_cir(a, ps, preps[q].pay, nPay, g.nData, g.nUw, g.lPre, g.lPost, &cir)) break;
+        e = equalize_to_llrs(a, preps[q].pay, nPay, g.nData, g.nUw, g.lPre, g.lPost, gear->modulation, BLANKER_LLR_CLIP, &cir);
+      }
+      double *cws = OA_NEW(a, double, total);
+      for (int cw = 0; cw < nCw; cw++) for (int i = 0; i < per; i++) cws[cw * per + i] = e.llrs[il->inv[cw * per + i]];
+      OhfHarqEntry *entry = ei >= 0 ? ohf_harq_entry_clone(h->soft[ei].e)
+                                    : ohf_harq_entry_new(hdr.seqNum, hdr.gearIdx, hdr.payloadLen, gear->rate, nCw);
+      ohf_harq_entry_add(entry, rv, cws);
+      uint8_t *info = OA_NEW(a, uint8_t, nCw * K), *bytes = OA_NEW(a, uint8_t, rawN);
+      ohf_harq_entry_decode(entry, 35, BLANKER_LLR_CLIP, info);
+      ohf_bits_to_bytes(info, (size_t)nCw * K, bytes);
+      bool ok = ohf_unpack_payload_crc(bytes, rawN, hdr.payloadLen);
+      bool better;
+      if (chosen < 0) better = true;
+      else if (ok) better = !chosenOk;
+      else if (chosenOk) better = false;
+      else if (isPre && !chosenPre) better = uwEdges && effCoh >= 0.985 && e.evmDb < chosenEvm - 1.5;
+      else better = e.evmDb < chosenEvm;
+      if (better) {
+        ohf_harq_entry_free(chosenE);
+        chosen = q; chosenE = entry; chosenOk = ok; chosenPre = isPre; chosenSnr = e.snrDb; chosenEvm = e.evmDb; chosenBytes = bytes;
+      } else {
+        ohf_harq_entry_free(entry);
+      }
+      okq = ok;
     }
-    if (ok) break;
+    if (okq) break;
   }
   int rvCount = chosenE->rvCount, next = ohf_harq_entry_next_rv(chosenE);
   if (chosenOk) {
@@ -2191,6 +2534,7 @@ typedef struct {
   DBuf buf; long long bufStart;
   int sinceScan, scanCount;
   bool active, activeNarrow, headerParsed, headerOk;
+  bool ssFastChecked, ssRobustChecked;  /* v0.6.1: the early Short-SACK looks, once each a burst */
   long long burstStart, payStart, targetEnd, ignoreBefore;
   double activeCfo;
 } SDet;
@@ -2209,6 +2553,7 @@ static void sdet_reset(SDet *d) {
   d->bufStart = a > d->ignoreBefore ? a : d->ignoreBefore;
   d->buf.len = 0; d->buf.off = 0;
   d->ignoreBefore = d->bufStart; d->sinceScan = 0; d->active = false; d->headerParsed = false;
+  d->ssFastChecked = d->ssRobustChecked = false;
 }
 
 static bool try_hdr(OhfArena *a, OhfCx bb, OhfGeom g, int nBlock, double pStart, double cfo, OhfHdr *hdr) {
@@ -2219,13 +2564,53 @@ static bool try_hdr(OhfArena *a, OhfCx bb, OhfGeom g, int nBlock, double pStart,
   LazyMF *m2 = mf;
   if (trk.coherence >= 0.70 || fabs(trk.fineCfoHz) < 1.2) m2 = lazymf(a, rotate(a, c1, trk.fineCfoHz, FS), g.sps, g.alpha);
   OhfCx hs = sample_symbols(a, m2, st, g.nUw + g.hdrBlocks * nBlock, g.sps);
-  EqDec r = equalize_and_decode(a, hs, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", "1/4", 1, 0, 2, 20, 0);
+  EqDec r = equalize_and_decode(a, hs, g.hdrBlocks, g.nData, g.nUw, g.lPre, g.lPost, "pi2_bpsk", "1/4", 1, 0, 2, 20, 0, NULL);
   uint8_t raw[18];
   ohf_bits_to_bytes(r.bits, 144, raw);
   return ohf_unpack_header(raw, hdr);
 }
 
+/* StreamingBurstDetector::try_early_short_sack (v0.6.1): a Compact Short-SACK ends after 8 (fast) or
+ * 12 (robust) narrow blocks — decoded there it is emitted at once, not after the 24 header blocks it
+ * does not have (a slot waiting for them could miss the data burst that follows it 0.68 s later) */
+static bool sdet_try_ssack(SDet *d, bool robust) {
+  OhfGeom g = ohf_mode_geom(true);
+  const int nBlock = g.nData + g.nUw, nBlk = robust ? OHF_SSACK_ROBUST_BLOCKS : OHF_SSACK_FAST_BLOCKS;
+  const long long ssEnd = d->payStart + (long long)ceil((g.nUw + nBlk * nBlock + 32) / (double)g.baud * d->fs);
+  if (d->bufStart + d->buf.len < ssEnd) return false;
+  if (robust) d->ssRobustChecked = true;
+  else d->ssFastChecked = true;
+  int s0 = (int)(d->burstStart - d->bufStart > 0 ? d->burstStart - d->bufStart : 0);
+  int s1 = (int)(ssEnd - d->bufStart < d->buf.len ? ssEnd - d->bufStart : d->buf.len);
+  if (s1 <= s0) return false;
+  int pad = (int)floor(0.05 * d->fs), segN = s1 - s0 + 2 * pad;
+  OhfArena *a = ohf_arena_new();
+  double *seg = OA_NEW(a, double, segN);
+  memcpy(seg + pad, dbuf_ptr(&d->buf) + s0, sizeof(double) * (s1 - s0));
+  OhfCx bb = ohf_audio_to_baseband(a, seg, segN, d->fs, d->carrierHz);
+  double payBb = (double)((d->payStart - (d->bufStart + s0)) + pad) * (FS / d->fs);
+  OhfCx c1 = rotate(a, bb, d->activeCfo, FS);
+  LazyMF *mf = lazymf(a, c1, g.sps, g.alpha);
+  double st = refine_earliest_path(a, mf, payBb, nBlk, g.nData, g.nUw, g.sps, g.lPre, g.lPost);
+  Track trk = track_cfo_sro(a, mf, st, nBlk, g.nData, g.nUw, g.baud);
+  if (trk.coherence >= 0.70 || fabs(trk.fineCfoHz) < 1.2) mf = lazymf(a, rotate(a, c1, trk.fineCfoHz, FS), g.sps, g.alpha);
+  const int need = g.nUw + nBlk * nBlock;
+  OhfCx syms = sample_symbols(a, mf, st, need, g.sps);
+  OhfShortSack ss;
+  double snr, evm;
+  const bool ok = ssack_from_syms(a, syms, robust, 20, &ss, &snr, &evm);
+  ohf_arena_free(a);
+  if (!ok) return false;
+  d->headerParsed = true; d->headerOk = true;
+  d->targetEnd = d->payStart + (long long)ceil(((need + 36) / (double)g.baud + 0.06) * d->fs);
+  return true;
+}
+
 static void sdet_parse_header_end(SDet *d) {
+  if (d->activeNarrow) {
+    if (!d->ssFastChecked && sdet_try_ssack(d, false)) return;
+    if (!d->ssRobustChecked && sdet_try_ssack(d, true)) return;
+  }
   OhfGeom g = ohf_mode_geom(d->activeNarrow);
   int nBlock = g.nData + g.nUw;
   long long hdrEnd = d->payStart + (long long)ceil((g.nUw + g.hdrBlocks * nBlock + 32) / (double)g.baud * d->fs);
@@ -2252,8 +2637,10 @@ static void sdet_parse_header_end(SDet *d) {
   }
   d->headerParsed = true; d->headerOk = ok;
   if (ok) {
-    int tot = g.hdrBlocks + hdr.nPayloadBlocks;
-    d->targetEnd = d->payStart + (long long)ceil(((g.nUw + tot * nBlock + 36) / (double)g.baud + 0.08) * d->fs);
+    /* v0.6.1: a split-geometry gear's payload blocks are longer than the header's */
+    const int payNData = (hdr.isBeacon || hdr.nPayloadBlocks == 0 || !d->activeNarrow) ? g.nData : ohf_payload_geom(hdr.gearIdx).nData;
+    const int totSyms = g.nUw + g.hdrBlocks * nBlock + hdr.nPayloadBlocks * (payNData + g.nUw) + 36;
+    d->targetEnd = d->payStart + (long long)ceil((totSyms / (double)g.baud + 0.08) * d->fs);
   } else d->targetEnd = hdrEnd;
   ohf_arena_free(a);
 }
@@ -2294,6 +2681,7 @@ static void sdet_push(SDet *d, const double *c, int n, Shared *shared, bool skip
       int keep = imax(0, s1 - (int)floor(0.15 * d->fs));
       dbuf_drop(&d->buf, keep); d->bufStart += keep;
       d->active = false; d->headerParsed = false; d->sinceScan = 0;
+      d->ssFastChecked = d->ssRobustChecked = false;
     }
     return;
   }
@@ -2349,6 +2737,7 @@ static void sdet_push(SDet *d, const double *c, int n, Shared *shared, bool skip
     if (payAbs > curEnd - edge) { if (sync.narrow && d->everyN > 1) d->scanCount--; ohf_arena_free(a); return; }
     if (preStartAbs >= d->ignoreBefore) {
       d->active = true; d->headerParsed = false; d->activeNarrow = sync.narrow; d->activeCfo = sync.cfoHz;
+      d->ssFastChecked = d->ssRobustChecked = false;
       long long bs = preStartAbs - (long long)floor(0.1 * d->fs);
       d->burstStart = bs > d->bufStart ? bs : d->bufStart;
       d->payStart = payAbs;

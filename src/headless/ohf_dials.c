@@ -15,7 +15,7 @@
  * dial any profile calls wide is decoded whole. deep (the 4th field) where the
  * Deep-SNR beacons are called: every narrow one ("500 Hz + OHFD") and US 60 m
  * channels 2 and 4 ("quiet shared Narrow/OHFD"). 4 m and up left out. Made by
- * tools/ohf-dials.py from open-hf-2800 d9922de (v0.6.0-beta.3), profiles/:
+ * tools/ohf-dials.py from open-hf-2800 d9922de (v0.6.0-beta.3; 50a75f4, v0.6.1-beta.3, left them), profiles/:
  * every one 2026-12-19.2 (Wide and Narrow + OHFD calling frequencies apart). */
 const SkimOhfDial SKIM_OHF_DIALS[] = {
   { "160m", 1845000, FALSE, FALSE },  /* every profile */

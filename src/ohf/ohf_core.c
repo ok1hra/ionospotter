@@ -104,11 +104,20 @@ const OhfGear OHF_GEARS[OHF_N_GEARS] = {
   { "N1", "qpsk", "1/2", true },
   { "N2", "8psk", "2/3", true },
   { "N3", "16apsk", "3/4", true },
+  { "N0", "qpsk", "1/3", true },        /* v0.6.1 Phase B: split-geometry narrow gears */
+  { "N1H", "qpsk", "3/4", true },
+  { "N2H", "16apsk", "2/3", true },
+  { "N4", "32apsk", "2/3", true },
+  { "N5", "64apsk", "5/6", true },
 };
 int ohf_gear_index(const char *id) {
   if (!id) return -1;
-  for (int i = 0; i < OHF_N_GEARS; i++)
-    if (toupper((unsigned char)id[0]) == OHF_GEARS[i].id[0] && id[1] == OHF_GEARS[i].id[1] && !id[2]) return i;
+  for (int i = 0; i < OHF_N_GEARS; i++) {
+    const char *g = OHF_GEARS[i].id;
+    int k = 0;
+    while (g[k] && id[k] && toupper((unsigned char)id[k]) == g[k]) k++;
+    if (!g[k] && !id[k]) return i;
+  }
   return -1;
 }
 
@@ -117,6 +126,17 @@ OhfGeom ohf_mode_geom(bool narrow) {
   if (narrow) { g.baud = 400; g.alpha = 0.18; g.nData = 24; g.nUw = 16; g.hdrBlocks = 24; g.lPre = 2; g.lPost = 3; }
   else        { g.baud = 2400; g.alpha = 0.15; g.nData = 96; g.nUw = 32; g.hdrBlocks = 6; g.lPre = 3; g.lPost = 11; }
   g.sps = (int)ohf_jsround(OHF_FS_BB / g.baud);
+  return g;
+}
+OhfGeom ohf_payload_geom(int gearIdx) {
+  bool narrow = gearIdx >= 0 && gearIdx < OHF_N_GEARS && OHF_GEARS[gearIdx].narrow;
+  OhfGeom g = ohf_mode_geom(narrow);
+  if (gearIdx >= 0 && gearIdx < OHF_N_GEARS) {
+    const char *id = OHF_GEARS[gearIdx].id;
+    if (!strcmp(id, "N0")) g.nData = 32;
+    else if (!strcmp(id, "N2H")) g.nData = 40;
+    else if (!strcmp(id, "N1H") || !strcmp(id, "N4") || !strcmp(id, "N5")) g.nData = 48;
+  }
   return g;
 }
 
@@ -934,6 +954,35 @@ bool ohf_unpack_header(const uint8_t raw[18], OhfHdr *h) {
   int gidx = gf & 0x0F;
   if (gidx >= OHF_N_GEARS) return false;
   h->gearIdx = gidx; h->nPayloadBlocks = nBlk; h->payloadLen = f1; h->seqNum = f2; h->rv = (gf >> 4) & 3;
+  return true;
+}
+
+void ohf_pack_short_sack(const OhfShortSack *s, uint8_t out[OHF_SSACK_BYTES]) {
+  uint8_t b[9];
+  b[0] = (uint8_t)(0xA0 | (s->ok ? 0x08 : 0) | (s->robust ? 0x04 : 0) | (s->nextRv & 3));
+  b[1] = (uint8_t)(s->session >> 8); b[2] = (uint8_t)s->session;
+  b[3] = (uint8_t)(s->ackSeq >> 8); b[4] = (uint8_t)s->ackSeq;
+  b[5] = (uint8_t)(((s->subCount & 0x0F) << 4) | (s->recGear & 0x0F));
+  b[6] = (uint8_t)s->ackBitmap;
+  double v;
+  if (s->haveSnr && isfinite(s->snrDb)) { v = round((s->snrDb + 30) * 2); b[7] = (uint8_t)(v < 0 ? 0 : v > 254 ? 254 : v); }
+  else b[7] = 0xFF;
+  if (s->haveEvm && isfinite(s->evmDb) && s->evmDb <= 0) { v = round(-s->evmDb * 4); b[8] = (uint8_t)(v < 0 ? 0 : v > 254 ? 254 : v); }
+  else b[8] = 0xFF;
+  unsigned crc = ohf_crc24q(b, 9);
+  memcpy(out, b, 9);
+  out[9] = (uint8_t)(crc >> 16); out[10] = (uint8_t)(crc >> 8); out[11] = (uint8_t)crc;
+}
+bool ohf_unpack_short_sack(const uint8_t raw[OHF_SSACK_BYTES], OhfShortSack *s) {
+  unsigned rx = ((unsigned)raw[9] << 16) | ((unsigned)raw[10] << 8) | raw[11];
+  if (rx != ohf_crc24q(raw, 9) || (raw[0] & 0xF0) != 0xA0) return false;
+  memset(s, 0, sizeof *s);
+  s->ok = (raw[0] & 0x08) != 0; s->robust = (raw[0] & 0x04) != 0; s->nextRv = raw[0] & 3;
+  s->session = ((unsigned)raw[1] << 8) | raw[2]; s->ackSeq = ((unsigned)raw[3] << 8) | raw[4];
+  s->subCount = raw[5] >> 4; s->recGear = raw[5] & 0x0F; s->ackBitmap = raw[6];
+  /* GearId::from_idx: every 4-bit index names a gear since v0.6.1 */
+  if (raw[7] != 0xFF) { s->haveSnr = true; s->snrDb = raw[7] * 0.5 - 30; }
+  if (raw[8] != 0xFF) { s->haveEvm = true; s->evmDb = -(raw[8] * 0.25); }
   return true;
 }
 

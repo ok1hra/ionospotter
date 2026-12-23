@@ -324,7 +324,8 @@ int main(void) {
         "pskreporter=FT8,FT4,JS8\n[rbn]\nenabled=true\n[server]\nenabled=true\nurl=wss://s.example/up\n"
         "[record]\nbands=40m\n[peers]\nhosts=10.0.0.9\n[status]\nhttp_port=9000\n[web]\n"
         "settings_from=10.0.0.1\n[hub]\nname=central\n[update]\nmode=notify\nfollow_hub=false\n"
-        "[phase.80m]\nm1=1,2\n[visitors]\nlogin=false\n[page]\nbanner_text=hi\n[share]\nenabled=true\nbands=80m:1\n";
+        "[phase.80m]\nm1=1,2\n[visitors]\nlogin=false\n[page]\nbanner_text=hi\n[share]\nenabled=true\nbands=80m:1\n"
+        "[aprsis]\nenabled=true\ncall=OK1HRA-10\n[sondehub]\nenabled=true\n";
     static const char *const GOOD[] = { "OK1XYZ", "OK1ABC", NULL };
     frag = skim_hd_config_worker_fragment_mask(HUB2, strlen(HUB2), "pc2", 0, TRUE, GOOD);
     check("the whole config: the modes' groups, the guards, the filter, the station, the update",
@@ -343,7 +344,7 @@ int main(void) {
           !strstr(frag, "[rbn]") && !strstr(frag, "[server]") && !strstr(frag, "[record]") &&
           !strstr(frag, "/srv/") && !strstr(frag, "reversebeacon") && !strstr(frag, "7300") &&
           !strstr(frag, "phase.80m") && !strstr(frag, "[visitors]") && !strstr(frag, "banner") &&
-          !strstr(frag, "[share]"));
+          !strstr(frag, "[share]") && !strstr(frag, "[aprsis]") && !strstr(frag, "[sondehub]"));
     merged = frag ? skim_hd_config_worker_merge(OWN, strlen(OWN), frag, strlen(frag), &err) : NULL;
     mok = merged && parse(&c, merged, &err);
     check("merged: the hub's modes, guards and filter; uploads, the database, OHF's saving (the hub "
@@ -354,7 +355,8 @@ int main(void) {
           (!c.datalog_rbn || !c.datalog_rbn[0]) && c.filter_bad && c.good_calls &&
           g_strv_length(c.good_calls) == 2 && strcmp(c.locator, "JO60") == 0 &&
           c.band[0].sched[SKIM_HD_M_FT8].n > 0 && c.http_port == 8074 && c.update_mode == 1 &&
-          !c.update_follow && !(c.route[SKIM_HD_TO_PSKR]));
+          !c.update_follow && !(c.route[SKIM_HD_TO_PSKR]) && !c.aprsis_on && !c.sondehub_on &&
+          !c.route[SKIM_HD_TO_APRSIS] && !c.route[SKIM_HD_TO_SONDEHUB]);
     if (!mok) { printf("       (%s)\n", err ? err->message : "?"); }
     if (mok) { skim_hd_config_clear(&c); }
     g_clear_error(&err);
@@ -1358,6 +1360,78 @@ int main(void) {
         check("[mqtt] refused: on without topic or broker, a space, port 99999, user@, a path, a/#/b, "
               "25 characters before the value, enabled=maybe; topic2 b/#/c, 25 characters after the second, "
               "on with neither topic", mref);
+      }
+      /* [aprsis], [sondehub] (igate.h): off by default, the login call, the routes, refusals */
+      {
+        SkimHdConfig ag = { 0 };
+        GError *ae = NULL;
+        static const char A0[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA-1\n";
+        gboolean aok = skim_hd_config_parse(&ag, A0, strlen(A0), path, &ae);
+        char *ac = aok ? skim_hd_config_aprsis_call(&ag) : NULL;
+        check("[aprsis], [sondehub]: off by default (the routes what each can take: the switch decides, as the "
+              "RBN's); the login call [feed] call's base + -10",
+              aok && !ag.aprsis_on && !ag.sondehub_on && ag.route[SKIM_HD_TO_APRSIS] == (SKIM_HD_R_OHF | SKIM_HD_R_JS8) &&
+              ag.route[SKIM_HD_TO_SONDEHUB] == SKIM_HD_R_OHF && !ag.aprsis_server && !ag.sondehub_url &&
+              g_strcmp0(ac, "OK1HRA-10") == 0);
+        g_free(ac);
+        if (aok) { skim_hd_config_clear(&ag); }
+        static const char A1[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA/P\naprsis=OHF,JS8\nsondehub=OHF\n"
+                                 "[aprsis]\nenabled=true\ncall= ok1hra-3 \nserver=euro.aprs2.net:14580\n"
+                                 "[sondehub]\nenabled=true\nurl=http://127.0.0.1:9/amateur/telemetry\n";
+        aok = skim_hd_config_parse(&ag, A1, strlen(A1), path, &ae);
+        ac = aok ? skim_hd_config_aprsis_call(&ag) : NULL;
+        check("[aprsis] on: its own call (capitals, trimmed), the server; [sondehub] its url; the routes OHF+JS8, OHF",
+              aok && ag.aprsis_on && ag.sondehub_on && g_strcmp0(ac, "OK1HRA-3") == 0 &&
+              g_strcmp0(ag.aprsis_server, "euro.aprs2.net:14580") == 0 &&
+              g_strcmp0(ag.sondehub_url, "http://127.0.0.1:9/amateur/telemetry") == 0 &&
+              ag.route[SKIM_HD_TO_APRSIS] == (SKIM_HD_R_OHF | SKIM_HD_R_JS8) &&
+              ag.route[SKIM_HD_TO_SONDEHUB] == SKIM_HD_R_OHF);
+        if (!aok) { printf("       (%s)\n", ae->message); g_clear_error(&ae); }
+        g_free(ac);
+        if (aok) { skim_hd_config_clear(&ag); }
+        static const char A2[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA/P\n[aprsis]\nenabled=true\n";
+        aok = skim_hd_config_parse(&ag, A2, strlen(A2), path, &ae);
+        ac = aok ? skim_hd_config_aprsis_call(&ag) : NULL;
+        check("[aprsis] without its call: OK1HRA/P's base + -10", aok && g_strcmp0(ac, "OK1HRA-10") == 0);
+        g_free(ac);
+        if (aok) { skim_hd_config_clear(&ag); }
+        GHashTable *af = g_hash_table_new(g_str_hash, g_str_equal);
+        g_hash_table_insert(af, "aprsis.enabled", "true");
+        g_hash_table_insert(af, "aprsis.call", "OK1HRA-10");
+        g_hash_table_insert(af, "sondehub.enabled", "true");
+        g_hash_table_insert(af, "feed.aprsis", "OHF");
+        g_hash_table_insert(af, "feed.sondehub", "OHF");
+        char *at = skim_hd_config_apply_form(INI, strlen(INI), af, &ae);
+        aok = at && skim_hd_config_parse(&ag, at, strlen(at), path, NULL);
+        check("[aprsis], [sondehub] from the page: read back (no passcode in the text)",
+              aok && ag.aprsis_on && ag.sondehub_on && g_strcmp0(ag.aprsis_call, "OK1HRA-10") == 0 &&
+              ag.route[SKIM_HD_TO_APRSIS] == SKIM_HD_R_OHF && ag.route[SKIM_HD_TO_SONDEHUB] == SKIM_HD_R_OHF &&
+              !strstr(at, "pass"));
+        if (aok) { skim_hd_config_clear(&ag); }
+        g_free(at);
+        g_hash_table_unref(af);
+        static const char *const BADA[] = {
+          "[bands]\n40m=7045500\n[aprsis]\ncall=OK1HRA/P\n",
+          "[bands]\n40m=7045500\n[aprsis]\ncall=OK1HRA-16\n",
+          "[bands]\n40m=7045500\n[aprsis]\ncall=TOOLONGCALL1\n",
+          "[bands]\n40m=7045500\n[aprsis]\nserver=host:99999\n",
+          "[bands]\n40m=7045500\n[aprsis]\nserver=host/x\n",
+          "[bands]\n40m=7045500\n[aprsis]\nenabled=maybe\n",
+          "[bands]\n40m=7045500\n[sondehub]\nurl=ftp://x\n",
+          "[bands]\n40m=7045500\n[feed]\nsondehub=CW\n",
+          "[bands]\n40m=7045500\n[feed]\naprsis=FT8\n",
+        };
+        gboolean aref = TRUE;
+        for (guint i = 0; i < G_N_ELEMENTS(BADA); i++) {
+          if (skim_hd_config_parse(&ag, BADA[i], strlen(BADA[i]), path, &ae)) {
+            printf("       (accepted: %s)\n", BADA[i]);
+            aref = FALSE;
+            skim_hd_config_clear(&ag);
+          }
+          g_clear_error(&ae);
+        }
+        check("[aprsis]/[sondehub] refused: call /P, SSID 16, 12 characters, port 99999, a path, enabled=maybe, "
+              "an ftp url; a route of a mode it cannot take (sondehub=CW, aprsis=FT8)", aref);
       }
       /* [server] (docs/SERVER.md): the url, the route; refusals */
       SkimHdConfig vc = { 0 };

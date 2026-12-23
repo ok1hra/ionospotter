@@ -118,6 +118,7 @@
 #include "headless/rp_boards.h"
 #include "headless/ppm_rbn.h"
 #include "headless/speedtest.h"
+#include "headless/igate.h"
 #include "headless/mqtt.h"
 #include "headless/visitors.h"
 #include "headless/manager.h"
@@ -477,6 +478,9 @@ typedef struct {
   SkimPpmRbn   *ppm;           /* the clock's ppm against the RBN (ppm_rbn.h) */
   SkimHdSpeedtest *speedtest;  /* this PC's connection, M-Lab ndt7 (speedtest.h) */
   SkimHdMqtt   *mqtt;          /* [mqtt]: a value for the top bar (mqtt.h); NULL = off */
+  SkimHdIgate  *igate;         /* [aprsis], [sondehub] (igate.h); NULL = neither    */
+  char         *aprs_why;      /* APRS-IS wanted but not running: why (NULL = runs)  */
+  char         *sh_why;        /* … SondeHub                                         */
   guint         rp_tick;       /* seconds since its last status read          */
   gboolean      rp_probed;
   /* the station's PTT (S53ZO's PR #1, 2026-12-15): POST /api/ptt, or on a
@@ -487,6 +491,12 @@ typedef struct {
   volatile gint ptt_via;       /* 1 POST /api/ptt, 2 the hub                  */
   volatile gint ptt_said;      /* the first over said in the log              */
 } Hd;
+
+/* the igate's (defined by the OHF callbacks) */
+static const char *aprs_pass_state(const char *call);
+static char *igate_status_json(Hd *h, gboolean aprs, gboolean manager);
+static gboolean aprs_pass_ok(const char *call, const char *pass);
+static void igate_start(Hd *h);
 
 static void board_json(Hd *h, GString *json);   /* "rp_board" in status.json */
 
@@ -4082,6 +4092,17 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     g_free(body);
     body = with;
   }
+  /* the igate (igate.h): its call, state and counts for everyone (the call is
+   * on aprs.fi anyway), the server and errors for the manager */
+  if ((h->igate || h->aprs_why || h->sh_why) && body[0] == '{') {
+    char *aj = igate_status_json(h, TRUE, who == SKIM_HD_WEB_MANAGER);
+    char *sj = igate_status_json(h, FALSE, who == SKIM_HD_WEB_MANAGER);
+    char *with = g_strdup_printf("{\"aprsis\":%s,\"sondehub\":%s%s%s", aj, sj, body[1] == '}' ? "" : ",", body + 1);
+    g_free(aj);
+    g_free(sj);
+    g_free(body);
+    body = with;
+  }
   /* [page] offline_text: the manager's words for the offline card (why the
    * station is down), for everyone — the page keeps the last it saw, for
    * when the whole spotter is down */
@@ -4447,6 +4468,15 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
       g_free(can);
     }
     g_string_append_c(o, '}');
+    {                                            /* the igate's login call and its passcode's state */
+      char *ac = skim_hd_config_aprsis_call(&c);
+      const char *ps = aprs_pass_state(ac);
+      g_string_append(o, ",\"aprsis\":{");
+      json_kv(o, "call", ac ? ac : "", FALSE);
+      json_kv(o, "pass", ps, TRUE);
+      g_string_append_c(o, '}');
+      g_free(ac);
+    }
     skim_hd_config_clear(&c);
   } else {
     g_string_append(o, ",\"bands\":[],\"file_error\":\"");
@@ -4937,6 +4967,60 @@ static char *web_goodcalls_post(GHashTable *form, guint *st, gpointer user) {
   good_apply(h);
   cluster_files_tick(h);                         /* a hub: its workers take them at once */
   return good_json(h);
+}
+
+/* POST /api/aprsis (managers): pass=NNNNN — the APRS-IS passcode, checked
+ * against the running config's login call ([aprsis] call, else [feed] call
+ * + -10), kept in <state>/ionospotter/aprsis.pass (0600), never in the
+ * config (its text goes into analysis.db and the datalog); remove=1 forgets
+ * it. The igate starts again at once. Answers {"call", "pass"} or {"error"}. */
+static char *web_aprsis_post(GHashTable *form, guint *st, gpointer user) {
+  Hd *h = user;
+  char *call = skim_hd_config_aprsis_call(&h->cfg), *p = skim_hd_config_aprsis_pass_path(), *err = NULL;
+  const char *pass = g_hash_table_lookup(form, "pass");
+  char *pw = pass ? g_strstrip(g_strdup(pass)) : NULL;
+  if (g_hash_table_lookup(form, "remove")) {
+    g_unlink(p);
+    g_message("aprs-is: the passcode forgotten on the web page");
+  } else if (!call) {
+    err = g_strdup("no call to check it against: set [feed] call (or APRS-IS's own call) and Save first");
+  } else if (!pw || !*pw) {
+    err = g_strdup("no passcode");
+  } else if (!aprs_pass_ok(call, pw)) {
+    char base[16];
+    g_strlcpy(base, call, sizeof base);
+    base[strcspn(base, "-")] = 0;
+    err = g_strdup_printf("this passcode is not %s's — it is a checksum of the call without its SSID", base);
+  } else {
+    char *dir = g_path_get_dirname(p);
+    g_mkdir_with_parents(dir, 0700);
+    g_free(dir);
+    char *line = g_strdup_printf("%s\n", pw);
+    GError *e = NULL;
+    if (!g_file_set_contents_full(p, line, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, &e)) {
+      err = g_strdup(e->message);
+      g_error_free(e);
+    } else {
+      g_message("aprs-is: the passcode for %s set on the web page", call);
+    }
+    g_free(line);
+  }
+  g_free(pw);
+  g_free(p);
+  if (err) {
+    g_free(call);
+    *st = SOUP_STATUS_BAD_REQUEST;
+    char *j = skim_json_str(err), *b = g_strdup_printf("{\"error\":\"%s\"}", j);
+    g_free(j);
+    g_free(err);
+    return b;
+  }
+  igate_start(h);
+  char *jc = skim_json_str(call ? call : "");
+  char *b = g_strdup_printf("{\"call\":\"%s\",\"pass\":\"%s\"}", jc, aprs_pass_state(call));
+  g_free(jc);
+  g_free(call);
+  return b;
 }
 
 /* POST /api/deepcw: fetch the model (once at a time; a model already in
@@ -6788,6 +6872,136 @@ static void ohf_report(const char *call, double freq_hz, double snr_db, const ch
   skim_pskr_add(h->pskr, call, grid, freq_hz, snr, mode, band, t);
 }
 
+/* ---- the igate ([aprsis], [sondehub]; igate.h) ---------------------------------------- */
+
+/* the passcode kept for the call: "set" (it matches), "wrong" (another
+ * call's), "none" (no file) — the passcode itself never leaves the file */
+static char *aprs_pass_read(void) {
+  char *p = skim_hd_config_aprsis_pass_path(), *t = NULL;
+  g_file_get_contents(p, &t, NULL, NULL);
+  g_free(p);
+  if (t) { g_strstrip(t); }
+  if (t && !*t) { g_clear_pointer(&t, g_free); }
+  return t;
+}
+
+static gboolean aprs_pass_ok(const char *call, const char *pass) {
+  if (!call || !pass || !*pass) { return FALSE; }
+  for (const char *x = pass; *x; x++) {
+    if (!g_ascii_isdigit(*x)) { return FALSE; }
+  }
+  return strlen(pass) <= 5 && (guint)g_ascii_strtoull(pass, NULL, 10) == skim_igate_passcode(call);
+}
+
+static const char *aprs_pass_state(const char *call) {
+  char *p = aprs_pass_read();
+  const char *st = !p ? "none" : aprs_pass_ok(call, p) ? "set" : "wrong";
+  g_free(p);
+  return st;
+}
+
+/* (Re)start the igate from h->cfg (at the start, and when the page sets the
+ * passcode): APRS-IS only with a call and its passcode, SondeHub only with
+ * [feed] call and a locator — else why, for the page */
+static void igate_start(Hd *h) {
+  const SkimHdConfig *c = &h->cfg;
+  g_clear_pointer(&h->igate, skim_hd_igate_free);
+  g_clear_pointer(&h->aprs_why, g_free);
+  g_clear_pointer(&h->sh_why, g_free);
+  const gboolean want_a = c->aprsis_on && c->route[SKIM_HD_TO_APRSIS] != 0;
+  const gboolean want_s = c->sondehub_on && (c->route[SKIM_HD_TO_SONDEHUB] & SKIM_HD_R_OHF) != 0;
+  if (!want_a && !want_s) { return; }
+  char *call = skim_hd_config_aprsis_call(c), *pass = want_a ? aprs_pass_read() : NULL;
+  if (want_a) {
+    char base[16] = "";
+    if (call) {
+      g_strlcpy(base, call, sizeof base);
+      base[strcspn(base, "-")] = 0;
+    }
+    h->aprs_why = !call ? g_strdup("no call: [aprsis] call or [feed] call")
+                : !pass ? g_strdup("no passcode: Settings → Spots out → APRS-IS")
+                : !aprs_pass_ok(call, pass) ? g_strdup_printf("the passcode is not %s's", base)
+                : NULL;
+    if (h->aprs_why) { g_warning("aprs-is: off — %s", h->aprs_why); }
+  }
+  char sq[5] = "";
+  if (strlen(c->locator) >= 4) { memcpy(sq, c->locator, 4); }
+  if (want_s && (!c->feed_call || !*c->feed_call || !sq[0])) {
+    h->sh_why = g_strdup_printf("needs %s", !c->feed_call || !*c->feed_call ? (sq[0] ? "Call" : "Call and Locator")
+                                                                             : "Locator");
+    g_warning("sondehub: off — %s", h->sh_why);
+  }
+  const SkimHdIgateConfig ic = {
+    .aprs = want_a && !h->aprs_why, .call = call, .passcode = pass, .server = c->aprsis_server,
+    .sondehub = want_s && !h->sh_why, .sondehub_url = c->sondehub_url, .uploader = c->feed_call, .grid4 = sq,
+    .version = "IonoSpotter " SKIMMER_VERSION,
+  };
+  if (ic.aprs || ic.sondehub) {
+    h->igate = skim_hd_igate_new(&ic);
+    if (ic.aprs) {
+      char *m = skim_hd_route_modes(c->route[SKIM_HD_TO_APRSIS]);
+      g_message("aprs-is: %s → APRS-IS as %s (%s)", m, call, c->aprsis_server ? c->aprsis_server : SKIM_IGATE_APRS_HOST);
+      g_free(m);
+    }
+    if (ic.sondehub) { g_message("sondehub: OHFD balloons → SondeHub as %s from %s", c->feed_call, sq); }
+  }
+  g_free(call);
+  g_free(pass);
+}
+
+/* status.json "aprsis" / "sondehub": the igate's, or {"state":"off","why"} when
+ * wanted but not running, or null */
+static char *igate_status_json(Hd *h, gboolean aprs, gboolean manager) {
+  const char *why = aprs ? h->aprs_why : h->sh_why;
+  if (why) {
+    char *j = skim_json_str(why), *o = g_strdup_printf("{\"state\":\"off\",\"why\":\"%s\"}", j);
+    g_free(j);
+    return o;
+  }
+  return aprs ? skim_hd_igate_aprs_json(h->igate, manager) : skim_hd_igate_sondehub_json(h->igate, manager);
+}
+
+/* the sender's call as [filter] and our own call see it: the SSID left out */
+static gboolean igate_pass(Hd *h, const char *call) {
+  char b[24];
+  g_strlcpy(b, call ? call : "", sizeof b);
+  b[strcspn(b, "-")] = 0;
+  return b[0] && skim_hd_config_call_pass(&h->cfg, b);
+}
+
+/* an OHFD frame (ohf.c's reader): by its schema to APRS-IS, a balloon to SondeHub */
+static void ohf_deep_frame(const SkimHdOhfDeep *d, gpointer user) {
+  Hd *h = user;
+  const guint sinks = ((h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_OHF) ? SKIM_IGATE_TO_APRS : 0) |
+                      ((h->cfg.route[SKIM_HD_TO_SONDEHUB] & SKIM_HD_R_OHF) ? SKIM_IGATE_TO_SONDEHUB : 0);
+  if (!h->igate || !sinks || !igate_pass(h, d->call)) { return; }
+  const SkimIgateOhfd e = { .mode = d->tier, .rf_hz = d->rf, .snr_db = d->snr, .drift = d->drift, .call = d->call,
+                            .grid = d->grid, .has_pwr = d->has_pwr, .pwr_dbm = d->pwr, .seq = d->seq,
+                            .schema = d->schema, .payload = d->payload };
+  skim_hd_igate_ohfd(h->igate, &e, d->band, d->start, sinks);
+}
+
+/* a DGRAM on OHF's APRS stream: its TNC2 frame re-pathed under our call */
+static void ohf_aprs(const char *src, const guint8 *info, gsize n, const char *band, gpointer user) {
+  (void)band;
+  Hd *h = user;
+  if (!h->igate || !(h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_OHF) || !igate_pass(h, src)) { return; }
+  skim_hd_igate_tnc2(h->igate, src, info, n);
+}
+
+/* JS8's @APRSIS message whole (js8.c → js8_aprs.c): a GRID's position or a CMD's APRS message */
+static void js8_aprs(const char *from, const char *cmd, const char *payload, double freq_hz, int snr_db,
+                     const char *band, gpointer user) {
+  (void)band;
+  Hd *h = user;
+  if (!h->igate || !(h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_JS8) || !igate_pass(h, from)) { return; }
+  if (!strcmp(cmd, "GRID")) {
+    skim_hd_igate_js8_grid(h->igate, from, payload, freq_hz, snr_db);
+  } else if (!strcmp(cmd, "CMD")) {
+    skim_hd_igate_js8_cmd(h->igate, from, payload);
+  }
+}
+
 /* An OHF burst whose header was read (ohf.c's reader): the statistics' calls decoded, its SNR */
 static void ohf_heard(const char *call, const char *band, double snr_db, gpointer user) {
   Hd *h = user;
@@ -8624,6 +8838,8 @@ int main(int argc, char **argv) {
       .band_on = js8_on, .dir = jdir, .band_merged = jmerged, .spot = js8_spot,
       .cycle = js8_cycle, .user = h,
       .band_remote = remote, .tap = c->source == SKIM_HD_SOURCE_HUB ? js8_tap : NULL,
+      /* the igate: only while JS8 may go to APRS-IS (the JSC dictionary is loaded for it) */
+      .aprs = c->aprsis_on && (c->route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_JS8) ? js8_aprs : NULL,
     };
     h->js8 = skim_hd_js8_new(&jc, h->nb, names, centres, rates);
     g_free(jdir);
@@ -8703,7 +8919,8 @@ int main(int argc, char **argv) {
     for (guint i = 0; i < h->nb; i++) { omerged[i] = c->band[i].phased && c->phase_merged_ohf; }
     const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow, .deep = c->ohf_deep,
                                  .save_dir = odir, .keep_days = c->ohf_keep_days, .max_mb = c->ohf_max_mb,
-                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .report = ohf_report, .user = h,
+                                 .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .report = ohf_report,
+                                 .deep_frame = ohf_deep_frame, .aprs = ohf_aprs, .user = h,
                                  .band_remote = remote,
                                  .tap = c->source == SKIM_HD_SOURCE_HUB ? ohf_tap : NULL };
     h->ohf = skim_hd_ohf_new(&oc, h->nb, names, centres, rates);
@@ -8755,6 +8972,7 @@ int main(int argc, char **argv) {
               c->mqtt_topic[0] && c->mqtt_topic[1] ? ", " : "", c->mqtt_topic[1] ? c->mqtt_topic[1] : "",
               c->mqtt_broker);
   }
+  igate_start(h);                              /* [aprsis], [sondehub]: their own threads */
 
   if (c->source != SKIM_HD_SOURCE_HUB && c->source != SKIM_HD_SOURCE_MOCK) {
     char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
@@ -8792,7 +9010,7 @@ int main(int argc, char **argv) {
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw, .ptt = web_ptt,
-      .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post,
+      .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post, .aprsis_post = web_aprsis_post,
       .speedtest = web_speedtest, .speedtest_post = web_speedtest_post, .share_post = web_share_post,
       .v4bench = web_v4bench,
       .update = web_update, .update_post = web_update_post,
@@ -9042,6 +9260,9 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
   g_clear_pointer(&h->mqtt, skim_hd_mqtt_free);
+  g_clear_pointer(&h->igate, skim_hd_igate_free);
+  g_clear_pointer(&h->aprs_why, g_free);
+  g_clear_pointer(&h->sh_why, g_free);
   g_clear_pointer(&h->uplink, skim_uplink_free);       /* what waits stays unsent: the server never had it */
   g_clear_pointer(&h->relay_key, g_free);
   g_clear_pointer(&h->pskr, skim_pskr_free);         /* … and what waits, sent once */

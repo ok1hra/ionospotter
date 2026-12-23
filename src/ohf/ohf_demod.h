@@ -46,6 +46,9 @@ typedef struct {
   int      rv, harqRvCount, nextRvNeeded;
   int      notches;                     /* the payload's narrowband QRM notches (0–2) */
   double   totalCfoHz, sroPpm, snrDb, evmDb, humHz, humGainDb, delaySpreadMs, dopplerCoherence;
+  bool     shortSack;                   /* v0.6.1: a Compact Narrow Short-SACK, in ss; header = upstream's
+                                           synthetic one (N0 fast / G0 robust, 12 B, seq = ack), no payload */
+  OhfShortSack ss;
 } OhfDecodeResult;
 
 void ohf_harqrx_decode(OhfHarqRx *h, OhfCx sig, const OhfDecodeOpts *o, OhfDecodeResult *res);

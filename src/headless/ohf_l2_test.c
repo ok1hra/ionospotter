@@ -46,6 +46,52 @@ static const struct { const char *name; int ftype; const char *hex; } FRAMES[] =
   { "sack_narrow_ok", 4, "32048000012dbeef77c597751714a9088a43a3a6e254e00404d30001d90112d4" },
 };
 
+/* open-hf-2800 v0.6.1-beta.3 (50a75f4) spec/vectors/l2_v2_vectors.json, the Open Spec OHF-001's L2:
+ * name, ftype, flags, session, seq, stream, src, dst, the frame on the wire */
+static const struct { const char *name; int ftype, flags; guint session, seq; int stream; const char *src, *dst, *hex; } SPEC[] = {
+  { "connect_wide", 1, 0x1c, 18977, 1, 0, "NT7S-7", "W1AW",
+    "32011c0000014a218a43a3a6e254e01cb85a5e27a7722000a464676561726247326570726f746f6f6f6866323830302d6c322d76332e3264636f6d7082647a737464647a6c696264636170738264636861746466696c65" },
+  { "conn_ack_wide", 2, 0x1c, 18977, 1, 0, "W1AW", "NT7S-7",
+    "32021c0000014a21b85a5e27a77220008a43a3a6e254e01ca66761636b5f7365710163736e72086365766d32687265635f6765617262473464636f6d7081647a7374646463617073816463686174" },
+  { "conn_busy", 9, 0x08, 18977, 2, 0, "W1AW", "NT7S-7",
+    "3209080000024a21b85a5e27a77220008a43a3a6e254e01ca36761636b5f7365710166726561736f6e64627573796470656572654b3758595a" },
+  { "data_chat_urgent", 3, 0x10, 18977, 2, 1, "NT7S-7", "W1AW",
+    "3203100100024a218a43a3a6e254e01cb85a5e27a7722000000000003733204445204e543753" },
+  { "data_burst_2_subframes", 10, 0x00, 18977, 3, 2, "NT7S-7", "W1AW",
+    "320a000200034a218a43a3a6e254e01cb85a5e27a7722000020012000d9dc50200000000004348554e4b5f5a45524f5f5041594c4f414485ceee1d0204000000124348554e4b5f4f4e455f46494e0d1f291f" },
+  { "sack_compact_wide", 4, 0x00, 18977, 4, 0, "W1AW", "NT7S-7",
+    "3204000000044a21b85a5e27a77220008a43a3a6e254e01c00030003e90217d3" },
+  { "sack_compact_narrow_partial", 4, 0x80, 18977, 5, 0, "W1AW", "NT7S-7",
+    "3204800000054a21b85a5e27a77220008a43a3a6e254e01c00030001d202fde8" },
+  { "stream_resume_offset", 5, 0x00, 18977, 6, 2, "W1AW", "NT7S-7",
+    "3205000200064a21b85a5e27a77220008a43a3a6e254e01ca16972785f6f6666736574191000" },
+  { "stream_resume_abort", 5, 0x00, 18977, 7, 2, "W1AW", "NT7S-7",
+    "3205000200074a21b85a5e27a77220008a43a3a6e254e01ca46972785f6f6666736574006561626f7274f564736964656272786565706f636801" },
+  { "dgram_raw_cq", 6, 0x00, 0, 10, 0, "NT7S-7", "CQ",
+    "32060000000a8a43a3a6e254e01c4c73c719428580014351204445204e54375320434e38356b63" },
+  { "dgram_qso_exch_ack_req", 6, 0x04, 0, 11, 10, "NT7S-7", "W1AW",
+    "3206040a000b8a43a3a6e254e01cb85a5e27a7722000a5616d02617866353939204f5261726755532d333138366173046167624e31" },
+  { "dgram_aprs_tnc2", 6, 0x00, 0, 12, 11, "NT7S-7", "APRS",
+    "3206000b000c8a43a3a6e254e01c4143a56f0f1ee00121343530362e39324e2f31323331322e3330572d504f54412055532d33313836" },
+  { "dgram_bulletin_hdr", 6, 0x00, 0, 13, 13, "NT7S-7", "#POTA",
+    "3206000d000d8a43a3a6e254e01c94c417424b682001a9626f70636864726362696419a570646f726967644e543753657469746c6568575820414c4552546473697a65190200646e626c6b026362737a19010064636f6d700064736861384850135bee14e5f551" },
+  { "dgram_relay_1hop", 6, 0x00, 0, 14, 14, "NT7S-7", "#POTA",
+    "3206000e000e8a43a3a6e254e01c94c417424b682001a6617601646f726967654b3741424363736571186363686f7001637369640164646174615448454c4c4f2046524f4d20534b4950205a4f4e45" },
+  { "id_frame", 7, 0x08, 18977, 15, 0, "NT7S-7", "W1AW",
+    "32070800000f4a218a43a3a6e254e01cb85a5e27a7722000a16269646c4445204e5437532d37203733" },
+  { "disconnect", 8, 0x08, 18977, 16, 0, "NT7S-7", "W1AW",
+    "3208080000104a218a43a3a6e254e01cb85a5e27a7722000a16269646c4445204e5437532d3720534b" },
+  { "qsy_req", 11, 0x00, 18977, 17, 0, "NT7S-7", "W1AW",
+    "320b000000114a218a43a3a6e254e01cb85a5e27a7722000a5637169640167667265715f687a1a00d7e9706c66616c6c6261636b5f736563181e666e6172726f77f466726561736f6e6d636c656172206368616e6e656c" },
+  { "qsy_ack_accept", 12, 0x00, 18977, 18, 0, "W1AW", "NT7S-7",
+    "320c000000124a21b85a5e27a77220008a43a3a6e254e01ca46371696401626f6bf56573746167656661636365707467667265715f687a1a00d7e970" },
+};
+static const char *SPEC_TEXT = "CQ CQ CQ DE NT7S NT7S CN85kc OPEN-HF-2800 OPEN-HF-2800 OPEN-HF-2800";
+static const char *SPEC_ZLIB = "789c75c7310a00200840d1ab78014182c8dd8c262bea068ddd7f0f6a163e1f9e0c905756b095e69f18c7b3a17535ac050313f9b832f41036", *SPEC_ZSTD = "28b52ffd2043450100e84351204445204e543753434e38356b63204f50454e2d48462d32383030030061da8082b7831b02";
+static const char *SPEC_FILE = "00000060a3646e616d656968656c6c6f2e7478746473697a651825667368613235367840313539616462346261333261626434313330663263353338323362383830393130343765353236333538633835323332376639363234653637346538306137394f50454e2d48462d323830302046494c452053545245414d205350454320564543544f520a";
+static const char *SPEC_FILE_NAME = "hello.txt", *SPEC_FILE_SHA = "159adb4ba32abd4130f2c53823b88091047e526358c852327f9624e674e80a79";
+static const char *SPEC_FILE_RAW = "4f50454e2d48462d323830302046494c452053545245414d205350454320564543544f520a";
+
 /* ---- what the monitor told ----------------------------------------------------- */
 typedef struct {
   int frames, dups, texts, files;
@@ -370,6 +416,49 @@ int main(void) {
       CHECK(strcmp(s, "NT7S-1") == 0 && f.len == 33 && memcmp(f.payload, ":SOTA", 5) == 0, "dgram %s→%s %zu", s, d, f.len);
     }
     g_byte_array_unref(b);
+  }
+  /* the Open Spec's frames (v0.6.1): every header field as the spec writes it */
+  for (gsize i = 0; i < G_N_ELEMENTS(SPEC); i++) {
+    GByteArray *b = hex(SPEC[i].hex);
+    OhfFrame f;
+    const gboolean ok = ohf_l2_unpack(b->data, b->len, &f);
+    char s[24] = "", d[24] = "";
+    if (ok) { ohf_l2_addr_format(&f.src, s, sizeof s); ohf_l2_addr_format(&f.dst, d, sizeof d); }
+    CHECK(ok && f.ftype == SPEC[i].ftype && f.flags == SPEC[i].flags && f.session == SPEC[i].session && f.seq == SPEC[i].seq &&
+          f.stream_id == SPEC[i].stream && !strcmp(s, SPEC[i].src) && !strcmp(d, SPEC[i].dst) && f.raw_len == b->len,
+          "spec frame %s: ok %d type %d flags %#x session %u seq %u stream %d %s→%s", SPEC[i].name, ok, f.ftype, f.flags,
+          f.session, f.seq, f.stream_id, s, d);
+    if (ok && f.ftype == OHF_FT_DGRAM && f.stream_id == 11) {
+      /* APRS (the igate's stream): the TNC2 information field alone — its source is the frame's src */
+      GBytes *t = ohf_l2_dgram_text(f.stream_id, g_bytes_new(f.payload, f.len));
+      gsize tn = 0;
+      const char *tx = t ? g_bytes_get_data(t, &tn) : NULL;
+      static const char want[] = "!4506.92N/12312.30W-POTA US-3186";
+      CHECK(tx && tn == strlen(want) && !memcmp(tx, want, tn), "spec %s: the TNC2 information field", SPEC[i].name);
+      if (t) g_bytes_unref(t);
+    }
+    g_byte_array_unref(b);
+  }
+  /* its compression vector: zlib and zstd to the same text */
+  for (int c = 0; c < 2; c++) {
+    GByteArray *b = hex(c ? SPEC_ZSTD : SPEC_ZLIB);
+    GBytes *o = ohf_l2_decompress(b->data, b->len, c ? OHF_COMP_ZSTD : OHF_COMP_ZLIB, 16384);
+    gsize on = 0;
+    const char *od = o ? g_bytes_get_data(o, &on) : NULL;
+    CHECK(od && on == strlen(SPEC_TEXT) && !memcmp(od, SPEC_TEXT, on), "spec %s: %zu bytes", c ? "zstd" : "zlib", on);
+    if (o) g_bytes_unref(o);
+    g_byte_array_unref(b);
+  }
+  /* its file stream: the head, then the data whole */
+  {
+    GByteArray *b = hex(SPEC_FILE), *raw = hex(SPEC_FILE_RAW);
+    char name[128] = "", sha[80] = "";
+    guint64 size = 0;
+    gsize head = 0;
+    const gboolean ok = ohf_l2_file_header(b->data, b->len, name, sizeof name, &size, sha, sizeof sha, &head);
+    CHECK(ok && !strcmp(name, SPEC_FILE_NAME) && size == raw->len && !g_ascii_strcasecmp(sha, SPEC_FILE_SHA) && head + raw->len == b->len &&
+          !memcmp(b->data + head, raw->data, raw->len), "spec file stream: %d %s %" G_GUINT64_FORMAT " B head %zu", ok, name, size, head);
+    g_byte_array_unref(b); g_byte_array_unref(raw);
   }
   GByteArray *junk = hex("33060000");
   OhfFrame jf;

@@ -5,6 +5,7 @@
  */
 #include "js8.h"
 #include "digi_rx.h"
+#include "js8_aprs.h"
 #include "helper_run.h"
 
 #include <errno.h>
@@ -217,6 +218,10 @@ struct _SkimHdJs8 {
   SkimHdJs8SpotCb spot;
   SkimHdJs8CycleCb cycle;
   SkimHdJs8TapCb tap;
+  void   (*aprs_cb)(const char *, const char *, const char *, double, int, const char *, gpointer);
+  SkimJs8Jsc  *jsc;                     /* JS8Call's JSC words (the igate's only) */
+  SkimJs8Aprs *aprs;                    /* @APRSIS messages put together (j->lock) */
+  GArray      *aprs_out;                /* … whole, to hand on after the lock     */
   gpointer user;
   Slot     slot[SKIM_JS8_MAX_SLOTS];
   guint    nslots;
@@ -493,6 +498,13 @@ static void spot_frame(SkimHdJs8 *j, Slot *s, const SkimJs8Decode *d, GArray *ou
 }
 
 /* A frame's sender, its confirmation, its spot (lock held). */
+/* the igate's: a frame into the @APRSIS assembler (lock held) */
+static void aprs_frame(SkimHdJs8 *j, Slot *s, const SkimJs8Decode *d, gboolean trusted) {
+  if (!j->aprs) { return; }
+  skim_js8_aprs_frame(j->aprs, (guint)(s - j->slot), d->sub, SUB[d->sub].period_ms, d->t_ms, d->df, d->snr, d->raw,
+                      d->type, &d->f, trusted, j->aprs_out);
+}
+
 static void take_frame(SkimHdJs8 *j, Slot *s, SkimJs8Decode *d, GArray *out) {
   /* a compound-directed frame's sender is the compound frame before it in
    * the same transmission: same submode, same frequency, the period before
@@ -511,7 +523,10 @@ static void take_frame(SkimHdJs8 *j, Slot *s, SkimJs8Decode *d, GArray *out) {
   if (d->deep) { j->ndeep++; }
   const float snr = (float)d->snr;
   g_array_append_val(j->min[s->band].snr, snr);
-  if (!skim_js8_sender(&d->f, d->call, sizeof d->call)) { return; }
+  if (!skim_js8_sender(&d->f, d->call, sizeof d->call)) {
+    aprs_frame(j, s, d, FALSE);                  /* a data frame: its text, if on an @APRSIS channel */
+    return;
+  }
 
   /* confirmed: a clean frame; a deep one decoded before in another period
    * within 30 min, in MASTER.SCP, or confirmed on JS8 before */
@@ -529,6 +544,7 @@ static void take_frame(SkimHdJs8 *j, Slot *s, SkimJs8Decode *d, GArray *out) {
   }
   h->last_ms = MAX(h->last_ms, d->t_ms);
   if (d->confirmed) { confirm(j, d); }
+  aprs_frame(j, s, d, d->confirmed);             /* a directed frame to @APRSIS: its sender trusted? */
   if (d->f.grid[0]) {
     if (g_hash_table_size(j->grids) > 50000) { g_hash_table_remove_all(j->grids); }
     g_hash_table_replace(j->grids, g_strdup(d->call), g_strdup(d->f.grid));
@@ -758,6 +774,7 @@ static void take(SkimHdJs8 *j, guint slot, guint src, guint sub, gint64 start_ms
       fresh++;
     }
     expire(j);
+    if (j->aprs) { skim_js8_aprs_expire(j->aprs, j->newest_ms); }
     if (src == SKIM_JS8_SRC_SUM) { j->cycles++; }
     j->ndecodes += fresh;                         /* a frame once, whoever decoded it */
     if (start_ms > j->last_cycle) {
@@ -794,7 +811,18 @@ static void take(SkimHdJs8 *j, guint slot, guint src, guint sub, gint64 start_ms
     g_array_remove_index(out, i);
   }
   GArray *late = held_due(j);
+  GArray *gate = NULL;                           /* @APRSIS messages whole, for the igate */
+  if (j->aprs_out && j->aprs_out->len) {
+    gate = j->aprs_out;
+    j->aprs_out = g_array_new(FALSE, TRUE, sizeof(SkimJs8AprsMsg));
+  }
   g_mutex_unlock(&j->lock);
+  for (guint i = 0; gate && i < gate->len; i++) {
+    const SkimJs8AprsMsg *m = &g_array_index(gate, SkimJs8AprsMsg, i);
+    const Slot *ms = &j->slot[m->dial];
+    j->aprs_cb(m->from, m->cmd, m->payload, ms->dial_hz + m->df, m->snr, ms->rx_name, j->user);
+  }
+  if (gate) { g_array_unref(gate); }
   known_write(j, save);
   for (guint i = 0; i < out->len; i++) {        /* outside the lock: the feed's own */
     const Out *o = &g_array_index(out, Out, i);
@@ -872,6 +900,16 @@ SkimHdJs8 *skim_hd_js8_new(const SkimHdJs8Config *cfg, guint nb, const char *con
   j->spot = cfg->spot;
   j->cycle = cfg->cycle;
   j->tap = cfg->tap;
+  if (cfg->aprs) {                               /* the igate: @APRSIS messages, JSC's words */
+    j->aprs_cb = cfg->aprs;
+    GBytes *jb = cfg->jsc ? g_bytes_ref(cfg->jsc)
+                          : g_resources_lookup_data("/ionospotter/web/js8/js8-jsc.bin", G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
+    j->jsc = jb ? skim_js8_jsc_new(jb) : NULL;
+    if (jb) { g_bytes_unref(jb); }
+    if (!j->jsc) { g_warning("js8: no JSC dictionary — an @APRSIS message with JSC text is not gated"); }
+    j->aprs = skim_js8_aprs_new(j->jsc);
+    j->aprs_out = g_array_new(FALSE, TRUE, sizeof(SkimJs8AprsMsg));
+  }
   j->user = cfg->user;
   j->dir = g_strdup(cfg->dir);
   j->work = g_build_filename(cfg->dir, "js8", NULL);
@@ -1035,6 +1073,9 @@ void skim_hd_js8_free(SkimHdJs8 *j) {
   }
   g_free(j->dir); g_free(j->work); g_free(j->decoder); g_free(j->known_path); g_free(j->error);
   g_cond_clear(&j->idle);
+  skim_js8_aprs_free(j->aprs);
+  skim_js8_jsc_free(j->jsc);
+  if (j->aprs_out) { g_array_unref(j->aprs_out); }
   g_mutex_clear(&j->lock);
   g_free(j);
 }

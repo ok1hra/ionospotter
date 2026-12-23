@@ -898,6 +898,84 @@ static void merged(const char *dir) {
   g_free(state);
 }
 
+/* The igate (js8.h .aprs): WIFILT's @APRSIS GRID and CMD (tests/js8/aprs-vectors.txt)
+ * into a hub's remote dial as a worker's lines — the message whole out of the
+ * callback, its frequency the dial + the frame's; a GRID whose sender's frame
+ * is deep (not confirmed) not. */
+static GString *aprs_got;
+static void aprs_cb(const char *from, const char *cmd, const char *payload, double freq_hz, int snr_db,
+                    const char *band, gpointer user) {
+  (void)user;
+  g_string_append_printf(aprs_got, "%s|%s|%s|%.0f|%d|%s\n", from, cmd, payload, freq_hz, snr_db, band);
+}
+static void aprs_part(const char *dir, const char *vectors, const char *jsc_path) {
+  g_print("== the igate: @APRSIS messages (WIFILT's frames) into a hub's dial\n");
+  char *txt = NULL, *bin = NULL;
+  gsize nbin = 0;
+  if (!g_file_get_contents(vectors, &txt, NULL, NULL) || !g_file_get_contents(jsc_path, &bin, &nbin, NULL)) {
+    check("the @APRSIS vectors and the JSC dictionary read", FALSE);
+    return;
+  }
+  GBytes *jb = g_bytes_new_take(bin, nbin);
+  aprs_got = g_string_new(NULL);
+  char *hdir = g_build_filename(dir, "aprs-hub", NULL);
+  const char *names[] = { "20m" };
+  const double centres[] = { CENTRE };
+  const SkimHdJs8Config hc = { .submodes = SKIM_JS8_M_ALL, .lo_hz = 200, .hi_hz = 3500, .threads = 1,
+                               .serve = TRUE, .clean_quality = 0.75, .dir = hdir, .decoder = js8d,
+                               .no_known = TRUE, .spot = spot_cb, .band_remote = (const gboolean[]){ TRUE },
+                               .aprs = aprs_cb, .jsc = jb };
+  SkimHdJs8 *hub = skim_hd_js8_new(&hc, 1, names, centres, (const double[]){ 48000, 48000 });
+  /* the messages' frames, a period each: grid and cmd clean, then OK2ABC/P's
+   * GRID with its directed frame deep (quality 0.5; a call never heard clean,
+   * so not confirmed) at another frequency */
+  const gint64 base = (g_get_real_time() / 1000 / 15000) * 15000 - 40 * 15000;
+  gint64 at = base;
+  guint took = 0, sent = 0;
+  char **lines = g_strsplit(txt, "\n", -1);
+  for (guint pass = 0; pass < 2; pass++) {
+    gboolean on = FALSE;
+    guint k = 0;
+    for (char **l = lines; *l; l++) {
+      char **w = g_strsplit(*l, " ", -1);
+      if (w[0] && !strcmp(w[0], "M")) {
+        on = pass == 0 ? (!strcmp(w[1], "grid") || !strcmp(w[1], "cmd")) : !strcmp(w[1], "grid-portable");
+        k = 0;
+      } else if (on && w[0] && !strcmp(w[0], "F") && g_strv_length(w) >= 3) {
+        GDateTime *dt = g_date_time_new_from_unix_utc(at / 1000);
+        char *hms = g_date_time_format(dt, "%H%M%S");
+        g_date_time_unref(dt);
+        const double df = pass ? 1800.0 : 1500.0;
+        const char *q = pass && k == 0 ? "0.50" : "0.95";
+        char *line = g_strdup_printf("%.1f 0 %" G_GINT64_FORMAT " 1\t%s 0 -11 0.1 %.1f %s %s %s", 14078000.0, at, hms, df,
+                                     w[2], q, w[1]);
+        took += skim_hd_js8_inject_line(hub, line);
+        sent++;
+        g_free(line);
+        g_free(hms);
+        at += 15000;
+        k++;
+      }
+      g_strfreev(w);
+    }
+  }
+  g_strfreev(lines);
+  g_free(txt);
+  skim_hd_js8_drain(hub);
+  g_print("     %s", aprs_got->str);
+  check("igate: every frame taken by the hub's dial", sent == 10 && took == sent);
+  check("igate: the GRID whole — its sender, the locator, dial + 1500 Hz, the last frame's SNR, the band",
+        strstr(aprs_got->str, "OK2ABC|GRID|JN79FX|14079500|-11|20m\n") != NULL);
+  check("igate: the CMD whole, without its checksum",
+        strstr(aprs_got->str, "OK2ABC|CMD|:OK1HRA   :HELLO DAN, 73|14079500|-11|20m\n") != NULL);
+  check("igate: nothing else — OK2ABC/P's GRID, its sender's frame deep (not confirmed), not",
+        g_strv_length(g_strsplit(aprs_got->str, "\n", -1)) == 3);
+  skim_hd_js8_free(hub);
+  g_bytes_unref(jb);
+  g_string_free(aprs_got, TRUE);
+  g_free(hdir);
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) {
     g_printerr("usage: %s IONOSPOTTER-JS8D IONOSPOTTER-JS8CODE\n", argv[0]);
@@ -919,6 +997,7 @@ int main(int argc, char **argv) {
   if (!only || !strcmp(only, "slow")) { slow(dir); }
   if (!only || !strcmp(only, "merged")) { merged(dir); }
   if (!only || !strcmp(only, "cluster-merged")) { cluster_merged(dir); }
+  if (argc >= 5 && (!only || !strcmp(only, "aprs"))) { aprs_part(dir, argv[3], argv[4]); }
   char *rm = g_strdup_printf("rm -rf '%s'", dir);
   if (system(rm) != 0) { g_printerr("could not remove %s\n", dir); }
   g_free(rm);

@@ -17,6 +17,10 @@ made at the earlier pin 5ae4fb7: upstream's wire did not change since.
     and five over-the-air-style RX captures (16 kHz PCM16, `cap-*.s16`, little
     endian: G4, G2, N1, G1 and a beacon).
   `python3 convert.py WIFILT/tools/fixtures/ohf tests/ohf` writes them again.
+  Since upstream v0.6.1-beta.3 (50a75f4) `golden_l1_l2_v2.json` is that
+  release's: the same vectors plus the bursts of the gears N0 N1H N2H N4 N5
+  and the two Compact Narrow Short-SACKs (`ssack` lines; their fields are
+  `native/scripts/export_golden_vectors.py`'s, written into `convert.py`).
 - `rx/*.cf32` — upstream's own RX fixtures, copied unchanged from open-hf-2800
   915d574 `native/test_vectors/rx_fixtures/` (complex float32 little endian at
   19.2 kHz, made by its Python transmitter for the Rust receiver's
@@ -43,7 +47,15 @@ combined decodes); upstream's RX fixtures (`rx/`: a G4 burst with 87.5 Hz CFO,
 call, an IR-HARQ pair, N3 found by Auto, a beacon header repaired by Chase
 combining at −5 dB); v0.5's receiver fixes — a header whose block count does
 not add up (`ohf_tx_burst_claim`) refused, a G4 burst under a CW carrier 6 dB
-over it decoded once notched; and the streaming Receiver at 12 kHz — every gear G0–G7,
-N1–N3 and two beacons in one continuous stream, wide carrier and the four narrow
-slots, AWGN, CFOs of ±2–7 Hz, random gaps (any start phase), 100-ms chunks.
+over it decoded once notched; v0.6.1's receiver — upstream modem.rs's sharp
+2.4 kHz SSB filter (HB9AK-13's measured taps) under G4: noiseless with an EVM
+under −25 dB, +16 dB, a CW carrier notched, an RV0 at +9.5 dB that fails and
+its RV1 combined — all through the preamble's 25-tap CIR (without it the UW FDE
+stops at −9.4 dB) —, a Short-SACK fast and robust from a short capture and
+from a long one (the header tried first and failed), and a stream with a
+Short-SACK followed 0.68 s later by a data burst on the same slot, both
+decoded; and the streaming Receiver at 12 kHz — every gear G0–G7,
+N1–N3, N0 N1H N2H N4 N5 and two beacons in one continuous stream, wide carrier
+and the four narrow slots, AWGN, CFOs of ±2–7 Hz, random gaps (any start
+phase), 100-ms chunks.
 `--bench SECONDS` = the Receiver's CPU on noise at 12 kHz.

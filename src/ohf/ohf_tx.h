@@ -37,6 +37,9 @@ bool ohf_tx_burst_claim(const uint8_t *payload, size_t n, const char *gear, cons
                         unsigned seq, int rv, size_t claim_len, OhfTxBurst *out);
 bool ohf_tx_beacon(bool narrow, const char *callsign, const char *grid, int pwr_dbm,
                    unsigned caps, unsigned seq, OhfTxBurst *out);
+/* a Compact Narrow Short-SACK (v0.6.1; ohf_core.h) — the gates' transmitter */
+struct OhfShortSack;
+bool ohf_tx_short_sack(const struct OhfShortSack *ss, OhfTxBurst *out);
 void ohf_tx_free(OhfTxBurst *b);
 
 /* Real USB audio at fs_out (any rate whose ratio to 19200 is rational), the

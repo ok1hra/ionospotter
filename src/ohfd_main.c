@@ -6,7 +6,9 @@
  * in base64, so a line never holds a TAB or a newline of the sender's):
  *
  *   B t hz narrow hdr pay gear call seq rv len beacon grid pwr caps snr evm cfo
- *       a burst the detector framed (hdr/pay: header/payload decoded)
+ *       a burst the detector framed (hdr/pay: header/payload decoded); gear SS
+ *       = a Compact Narrow Short-SACK (open-hf-2800 v0.6.1: 12 bytes, no header
+ *       and no callsign — call -, seq the acknowledged one, len 12, pay 1)
  *   F t hz snr call ftype src dst stream session bytes dup
  *       an L2 frame (call = the burst header's sender; bytes = its
  *       application bytes; dup = the same frame heard before)

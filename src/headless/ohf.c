@@ -148,6 +148,7 @@ struct _SkimHdOhf {
   gint64       next_id;
   GHashTable  *fold;                   /* "CALL band" → last spot (s)            */
   guint64      bursts, headers, payloads, frames, texts, files, spots, restarts, deeps;
+  guint64      sacks;                  /* Short-SACKs overheard (0.6.1), apart from headers */
   /* the disk */
   FILE        *day_fp;
   char         day[16];
@@ -438,6 +439,10 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   struct { gboolean any; char mode[8], call[16], grid[8]; double rf, snr; } rep = { 0 };   /* PSK Reporter's */
   char heard[16] = "";
   double heard_snr = 0;
+  /* the igate's (igate.h), handed on after the lock */
+  struct { gboolean any; char tier[8], call[16], grid[8]; double rf, snr, drift; gboolean has_pwr; int pwr;
+           guint seq, schema; char *payload; } dp = { 0 };
+  struct { guchar *raw; gsize n; char src[16]; } ap = { 0 };
   const double t = g_ascii_strtod(f[1], NULL);
   const gint64 t_ms = origin_ms + (gint64)llround(t * 1000);
   g_mutex_lock(&o->lock);
@@ -445,8 +450,16 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     /* B t hz narrow hdr pay gear call seq rv len beacon grid pwr caps snr evm cfo */
     o->bursts++;
     const gboolean hdr = atoi(f[4]), pay = atoi(f[5]), beacon = atoi(f[11]);
-    if (hdr) { o->headers++; }
-    if (pay) { o->payloads++; }
+    /* a Short-SACK (open-hf-2800 0.6.1): an acknowledgement two other
+     * stations exchanged — no call, no L2 frame; counted on its own, never a
+     * header read nor a payload (WIFILT's ohf-modem.js the same) */
+    const gboolean ss = hdr && !strcmp(f[6], "SS");
+    if (ss) {
+      o->sacks++;
+    } else {
+      if (hdr) { o->headers++; }
+      if (pay) { o->payloads++; }
+    }
     Item *it = g_new0(Item, 1);
     it->kind = K_BURST;
     it->t_ms = t_ms;
@@ -462,7 +475,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
       it->det = (guint)atoi(f[18]);
       it->hdrm = (guint)atoi(f[19]);
       it->paym = (guint)atoi(f[20]);
-      if (it->hdrm) {
+      if (it->hdrm && !ss) {
         OhfDiv *d = &s->div;
         d->all++;
         for (guint q = 0; q < 3; q++) {
@@ -475,7 +488,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
       if (!(it->hdrm & 1u)) { alone_h = (it->hdrm >> 1) & 3u; }
       if (!(it->paym & 1u)) { alone_p = (it->paym >> 1) & 3u; }
     }
-    s->last_alone = alone_p;
+    if (!ss) { s->last_alone = alone_p; }      /* a Short-SACK between data bursts is not one of them */
     if (hdr) {
       g_strlcpy(it->gear, f[6], sizeof it->gear);
       g_strlcpy(it->call, nd(f[7]), sizeof it->call);
@@ -592,6 +605,11 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     }
     add_item(o, it);
     save_line(o, s, it, f[8]);                    /* the bytes whole, in base64 */
+    if (raw && n && !strcmp(it->st, "APRS") && !strcmp(it->ft, "DGRAM") && it->src[0]) {
+      ap.raw = g_memdup2(raw, n);                 /* a TNC2 information field: the igate's */
+      ap.n = n;
+      g_strlcpy(ap.src, it->src, sizeof ap.src);
+    }
     g_free(raw);
   } else if (k == 'X' && nf >= 12) {
     /* X t hz snr src dst b64name size sha256 sha_ok complete b64data */
@@ -673,6 +691,20 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     }
     add_item(o, it);
     save_line(o, s, it, it->raw[0] ? it->raw : "-");   /* the 15 bytes: the frame whole */
+    if (it->call[0]) {                           /* every frame to the igate, its call whole */
+      dp.any = TRUE;
+      g_strlcpy(dp.tier, it->tier, sizeof dp.tier);
+      g_strlcpy(dp.call, it->call, sizeof dp.call);
+      g_strlcpy(dp.grid, it->grid, sizeof dp.grid);
+      dp.rf = s->dial_hz + it->hz;
+      dp.snr = it->snr;
+      dp.drift = it->drift;
+      dp.has_pwr = it->has_pwr;
+      dp.pwr = it->pwr;
+      dp.seq = it->seq;
+      dp.schema = it->schema;
+      dp.payload = g_strdup(it->payload ? it->payload : "{}");
+    }
     char call[16];
     if (sender_call(it->call, call, sizeof call)) {
       g_strlcpy(heard, call, sizeof heard);
@@ -711,6 +743,15 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   if (rep.any && o->cfg.report) {
     o->cfg.report(rep.call, rep.rf, rep.snr, rep.mode, rep.grid, s->band, t_ms / 1000, o->cfg.user);
   }
+  if (dp.any && o->cfg.deep_frame) {
+    const SkimHdOhfDeep d = { .tier = dp.tier, .rf = dp.rf, .snr = dp.snr, .drift = dp.drift, .call = dp.call,
+                              .grid = dp.grid, .has_pwr = dp.has_pwr, .pwr = dp.pwr, .seq = dp.seq,
+                              .schema = dp.schema, .payload = dp.payload, .band = s->band, .start = t_ms / 1000 };
+    o->cfg.deep_frame(&d, o->cfg.user);
+  }
+  g_free(dp.payload);
+  if (ap.raw && o->cfg.aprs) { o->cfg.aprs(ap.src, ap.raw, ap.n, s->band, o->cfg.user); }
+  g_free(ap.raw);
   if (sp.any && o->cfg.spot) {
     o->cfg.spot(sp.call, sp.rf, sp.snr, sp.cq, s->band, now_ms() / 1000, sp.msg, sp.alone, o->cfg.user);
   }
@@ -1070,9 +1111,9 @@ char *skim_hd_ohf_status_json(SkimHdOhf *o) {
   g_string_append_printf(j, "],\"bursts\":%" G_GUINT64_FORMAT ",\"headers\":%" G_GUINT64_FORMAT ",\"payloads\":%"
                          G_GUINT64_FORMAT ",\"frames\":%" G_GUINT64_FORMAT ",\"texts\":%" G_GUINT64_FORMAT ",\"files\":%"
                          G_GUINT64_FORMAT ",\"spots\":%" G_GUINT64_FORMAT ",\"restarts\":%" G_GUINT64_FORMAT
-                         ",\"saved_bytes\":%" G_GUINT64_FORMAT ",",
+                         ",\"saved_bytes\":%" G_GUINT64_FORMAT ",\"sacks\":%" G_GUINT64_FORMAT ",",
                          o->bursts, o->headers, o->payloads, o->frames, o->texts, o->files, o->spots, o->restarts,
-                         o->saved_bytes);
+                         o->saved_bytes, o->sacks);
   {
     guint dials = 0;
     guint64 scans = 0;

@@ -320,3 +320,184 @@ gboolean skim_js8_pack_directed(const char *from, const char *to, int command, i
   pack72(v, raw);
   return TRUE;
 }
+
+/* ---- data frames: their text (WIFILT's decodeData, JS8Call's Varicode) ---- */
+
+/* JS8Call's Huffman table for the "normal" data frame (header 10) */
+static const struct { const char *code, *ch; } HUFF[] = {
+  { "01", " " },       { "100", "E" },      { "1101", "T" },     { "0011", "A" },     { "11111", "O" },
+  { "11100", "I" },    { "10111", "N" },    { "10100", "S" },    { "00011", "H" },    { "00000", "R" },
+  { "111011", "D" },   { "110011", "L" },   { "110001", "C" },   { "101101", "U" },   { "101011", "M" },
+  { "001011", "W" },   { "001001", "F" },   { "000101", "G" },   { "000011", "Y" },   { "1111011", "P" },
+  { "1111001", "B" },  { "1110100", "." },  { "1100101", "V" },  { "1100100", "K" },  { "1100001", "-" },
+  { "1100000", "+" },  { "1011001", "?" },  { "1011000", "!" },  { "1010101", "\"" }, { "1010100", "X" },
+  { "0010101", "0" },  { "0010100", "J" },  { "0010001", "1" },  { "0010000", "Q" },  { "0001001", "2" },
+  { "0001000", "Z" },  { "0000101", "3" },  { "0000100", "5" },  { "11110101", "4" }, { "11110100", "9" },
+  { "11110001", "8" }, { "11110000", "6" }, { "11101011", "7" }, { "11101010", "/" },
+};
+
+struct _SkimJs8Jsc {
+  GBytes  *bytes;
+  const guint8 *d;
+  gsize    n, data;              /* the words' start in d                      */
+  guint32 *off;                  /* count + 1 offsets (JSC2/JSC3), NULL = JSC1 */
+  guint    gap;                  /* JSC3's NUL after each word                 */
+  gboolean jsc1;
+};
+#define JSC_COUNT 262144u
+
+static guint32 le32(const guint8 *p) { return (guint32)p[0] | (guint32)p[1] << 8 | (guint32)p[2] << 16 | (guint32)p[3] << 24; }
+
+SkimJs8Jsc *skim_js8_jsc_new(GBytes *bytes) {
+  gsize n = 0;
+  const guint8 *d = bytes ? g_bytes_get_data(bytes, &n) : NULL;
+  if (!d || n < 8 || memcmp(d, "JSC", 3) || (d[3] != '1' && d[3] != '2' && d[3] != '3') || le32(d + 4) != JSC_COUNT) {
+    return NULL;
+  }
+  SkimJs8Jsc *j = g_new0(SkimJs8Jsc, 1);
+  j->d = d;
+  j->n = n;
+  gboolean ok = TRUE;
+  if (d[3] == '1') {
+    j->jsc1 = TRUE;
+    j->data = 8 + (gsize)(JSC_COUNT + 1) * 4;
+    ok = n >= j->data && j->data + le32(d + 8 + (gsize)JSC_COUNT * 4) <= n;
+  } else if (d[3] == '3') {                        /* words separated by a NUL */
+    j->data = 8;
+    j->gap = 1;
+    j->off = g_new0(guint32, JSC_COUNT + 1);
+    guint next = 1;
+    for (gsize i = j->data; ok && i < n; i++) {
+      if (d[i]) { continue; }
+      if (next == JSC_COUNT) { ok = FALSE; break; }
+      j->off[next++] = (guint32)(i - j->data + 1);
+    }
+    ok = ok && next == JSC_COUNT;
+    j->off[JSC_COUNT] = (guint32)(n - j->data + 1);
+  } else {                                         /* JSC2: a length byte a word */
+    j->data = 8 + JSC_COUNT;
+    ok = n >= j->data;
+    j->off = g_new0(guint32, JSC_COUNT + 1);
+    for (guint i = 0; ok && i < JSC_COUNT; i++) { j->off[i + 1] = j->off[i] + d[8 + i]; }
+    ok = ok && j->data + j->off[JSC_COUNT] == n;
+  }
+  if (!ok) {
+    g_free(j->off);
+    g_free(j);
+    return NULL;
+  }
+  j->bytes = g_bytes_ref(bytes);
+  return j;
+}
+
+void skim_js8_jsc_free(SkimJs8Jsc *j) {
+  if (!j) { return; }
+  g_bytes_unref(j->bytes);
+  g_free(j->off);
+  g_free(j);
+}
+
+static void jsc_word(const SkimJs8Jsc *j, guint idx, GString *o) {
+  if (idx >= JSC_COUNT) { return; }
+  const guint32 a = j->off ? j->off[idx] : le32(j->d + 8 + (gsize)idx * 4);
+  const guint32 b = j->off ? j->off[idx + 1] - j->gap : le32(j->d + 12 + (gsize)idx * 4);
+  for (guint32 i = a; i < b && j->data + i < j->n; i++) { g_string_append_c(o, (char)j->d[j->data + i]); }
+}
+
+/* JSC::decompress: 4-bit values, a terminal (< 7) followed by a separator
+ * bit; continuation values (≥ 7) in base 9 before it */
+static void jsc_decompress(const SkimJs8Jsc *j, const guint8 *bits, int nb, GString *o) {
+  enum { TERM = 7, CONT = 9 };
+  guint base[8] = { 0 };
+  guint pw = 1;
+  for (int i = 1; i < 8; i++) {
+    base[i] = base[i - 1] + TERM * pw;
+    pw *= CONT;
+  }
+  int vals[24], nv = 0;
+  gboolean sep[24] = { FALSE };
+  int c = 0;
+  while (c + 4 <= nb && nv < (int)G_N_ELEMENTS(vals)) {
+    const int v = bits[c] << 3 | bits[c + 1] << 2 | bits[c + 2] << 1 | bits[c + 3];
+    vals[nv++] = v;
+    c += 4;
+    if (v < TERM) {
+      if (c < nb && bits[c]) { sep[nv - 1] = TRUE; }
+      c++;
+    }
+  }
+  for (int s = 0; s < nv;) {
+    int k = 0;
+    guint64 idx = 0;
+    while (s + k < nv && vals[s + k] >= TERM) {
+      idx = idx * CONT + (guint64)(vals[s + k] - TERM);
+      k++;
+    }
+    if (s + k >= nv || k >= 8) { break; }
+    idx = idx * TERM + (guint64)vals[s + k] + base[k];
+    if (idx >= JSC_COUNT) { break; }
+    jsc_word(j, (guint)idx, o);
+    if (sep[s + k]) { g_string_append_c(o, ' '); }
+    s += k + 1;
+  }
+}
+
+gboolean skim_js8_data_text(const char *raw, int type, const SkimJs8Jsc *jsc, char *out, gsize size) {
+  out[0] = 0;
+  U72 v;
+  if (!unpack72(raw, &v)) { return FALSE; }
+  guint8 bits[72];
+  for (int i = 0; i < 72; i++) { bits[i] = (guint8)((v >> (71 - i)) & 1); }
+  const gboolean fast = (type & SKIM_JS8_TYPE_FAST) != 0;
+  int a = 0;
+  gboolean compressed = TRUE;
+  if (!fast) {
+    if (!bits[0]) { return FALSE; }               /* not a data frame */
+    compressed = bits[1] != 0;
+    a = 2;
+  }
+  int last = -1;                                   /* the padding: 1…10…0, its last 0 */
+  for (int i = 71; i >= a; i--) {
+    if (!bits[i]) { last = i; break; }
+  }
+  if (last < 0) { return TRUE; }                   /* all padding: no text */
+  GString *o = g_string_new(NULL);
+  if (compressed) {
+    if (!jsc) {
+      g_string_free(o, TRUE);
+      return FALSE;
+    }
+    jsc_decompress(jsc, bits + a, last - a, o);
+  } else {
+    char code[16];
+    int nc = 0;
+    for (int i = a; i < last; i++) {
+      if (nc >= (int)sizeof code - 1) { break; }   /* no code is this long: junk */
+      code[nc++] = bits[i] ? '1' : '0';
+      code[nc] = 0;
+      for (guint h = 0; h < G_N_ELEMENTS(HUFF); h++) {
+        if (strcmp(code, HUFF[h].code) == 0) {
+          g_string_append(o, HUFF[h].ch);
+          nc = 0;
+          break;
+        }
+      }
+    }
+  }
+  g_strlcpy(out, o->str, size);
+  g_string_free(o, TRUE);
+  return TRUE;
+}
+
+void skim_js8_checksum16(const char *s, char out[4]) {
+  guint crc = 0;
+  for (const guchar *p = (const guchar *)s; p && *p; p++) {
+    crc ^= *p;
+    for (int b = 0; b < 8; b++) { crc = (crc & 1) ? (crc >> 1) ^ 0x8408 : crc >> 1; }
+  }
+  static const char A[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?";
+  out[0] = A[(crc / (41 * 41)) % 41];
+  out[1] = A[(crc / 41) % 41];
+  out[2] = A[crc % 41];
+  out[3] = 0;
+}

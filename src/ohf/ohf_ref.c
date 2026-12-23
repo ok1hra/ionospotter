@@ -11,11 +11,11 @@
  *   ionospotter-ohf-ref [LIBOHF.so] [--reps N] [--seed N] [--verbose]
  *
  * The library: the argument, else SKIM_LIBOHF, else
- * /var/tmp/skimmer-iq/libohf/0.6.0-beta.3/lib/libohf.so (tools/fetch-libohf.sh
+ * /var/tmp/skimmer-iq/libohf/0.6.1-beta.3/lib/libohf.so (tools/fetch-libohf.sh
  * puts upstream's SDK there, its sha256 checked). None: exit 77, the gate
  * `ohf-ref` skips. An ABI other than 1: exit 1.
  *
- * 1. libohf → ours: every gear (G0…G7, N1…N3; a narrow one on each slot,
+ * 1. libohf → ours: every gear (G0…G7, N1…N3 and v0.6.1's N0 N1H N2H N4 N5; a narrow one on each slot,
  *    600 1150 1500 1700 2250 Hz) at two payload sizes and both beacons —
  *    libohf's 48 kHz audio brought to 12 kHz (the helper's rate) and through
  *    our streaming receiver, as ionospotter-ohfd runs it: the header (gear,
@@ -44,7 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ── libohf's ABI 1 (include/ohf.h: the 0.5.4-beta.1 and the 0.6.0-beta.3 SDK alike) ── */
+/* ── libohf's ABI 1 (include/ohf.h: the 0.5.4-beta.1, 0.6.0-beta.3 and 0.6.1-beta.3 SDK alike — 0.6.1 added gears 11..15) ── */
 #define LIBOHF_ABI 1u
 enum { OHF_MODE_AUTO = 0, OHF_MODE_WIDE = 1, OHF_MODE_NARROW = 2 };
 typedef struct ohf_phy ohf_phy_t;
@@ -56,7 +56,7 @@ typedef struct {
 } ohf_tx_burst_t;
 typedef struct {
   int32_t  detected, header_ok, payload_ok, is_beacon, narrow_mode, harq_combined;
-  int32_t  gear_id;                     /* 0..7 = G0..G7, 8..10 = N1..N3, -1 none */
+  int32_t  gear_id;                     /* 0..7 = G0..G7, 8..10 = N1..N3, 11..15 = N0 N1H N2H N4 N5, -1 none */
   uint16_t seq_num;
   uint8_t  rv, next_rv_needed;
   double   snr_db, evm_db, cfo_hz, sro_ppm, carrier_hz, delay_spread_ms, doppler_coherence;
@@ -119,8 +119,8 @@ static void check(bool ok, const char *fmt, const char *what, const char *detail
   else if (verbose) { printf("  ok "); printf(fmt, what); printf("\n"); }
 }
 
-static const char *GEARS[] = { "G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "N1", "N2", "N3" };
-#define NGEARS 11
+static const char *GEARS[] = { "G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "N1", "N2", "N3", "N0", "N1H", "N2H", "N4", "N5" };
+#define NGEARS 16
 static int gear_id(const char *g) { for (int i = 0; i < NGEARS; i++) if (!strcmp(GEARS[i], g)) return i; return -1; }
 static bool gear_narrow(const char *g) { return OHF_GEARS[ohf_gear_index(g)].narrow; }
 static const double SLOTS[5] = { 600, 1150, 1500, 1700, 2250 };
@@ -306,6 +306,8 @@ static const Kind KINDS[] = {
   { "G0", { -6, -2, 2, 10 } }, { "G1", { -4, 0, 4, 12 } }, { "G2", { 4, 8, 12, 20 } },  { "G3", { 8, 12, 16, 24 } },
   { "G4", { 12, 16, 20, 28 } }, { "G5", { 16, 20, 24, 30 } }, { "G6", { 20, 24, 28, 34 } }, { "G7", { 24, 28, 32, 38 } },
   { "N1", { -4, 0, 4, 12 } }, { "N2", { 4, 8, 12, 20 } }, { "N3", { 8, 12, 16, 24 } },
+  { "N0", { -6, -2, 2, 10 } }, { "N1H", { 0, 4, 8, 16 } }, { "N2H", { 6, 10, 14, 22 } }, { "N4", { 10, 14, 18, 26 } },
+  { "N5", { 16, 20, 24, 32 } },
 };
 #define NKIND (int)(sizeof KINDS / sizeof KINDS[0])
 typedef struct {
@@ -451,7 +453,7 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "usage: %s [LIBOHF.so] [--reps N] [--seed N] [--verbose]\n", argv[0]); return 2; }
   }
   if (!path) path = getenv("SKIM_LIBOHF");
-  if (!path || !*path) path = "/var/tmp/skimmer-iq/libohf/0.6.0-beta.3/lib/libohf.so";
+  if (!path || !*path) path = "/var/tmp/skimmer-iq/libohf/0.6.1-beta.3/lib/libohf.so";
   if (!load(path)) {
     printf("no libohf at %s (%s): skipped — tools/fetch-libohf.sh fetches upstream's SDK\n", path, dlerror());
     return 77;
@@ -465,7 +467,7 @@ int main(int argc, char **argv) {
   ohf_phy_t *phy = L.phy_new(0);
   if (!phy) { printf("FAIL ohf_phy_new: %s\n", lerr()); return 1; }
 
-  static Clean cs[64];
+  static Clean cs[128];
   int nc = clean_cases(cs);
   libohf_to_ours(phy, cs, nc);
   ours_to_libohf(phy, cs, nc);

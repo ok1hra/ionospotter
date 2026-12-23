@@ -52,6 +52,17 @@ gboolean skim_js8_pack_directed(const char *from, const char *to, int command,
                                 int number, char raw[13]);
 int      skim_js8_pack_grid(const char *grid);   /* 15 bits; 0x7fff = none */
 
+/* A data frame's text: JS8Call's Huffman (header 10) or JSC (header 11, or
+ * a fast frame: no header) — the JSC words from the dictionary (web/js8/
+ * js8-jsc.bin, JSC1/2/3, as WIFILT's JscDictionary). FALSE when it is not a
+ * data frame, or a JSC one with no dictionary. Text into out (≤ size − 1). */
+typedef struct _SkimJs8Jsc SkimJs8Jsc;
+SkimJs8Jsc *skim_js8_jsc_new(GBytes *bytes);      /* NULL: not a JSC dictionary */
+void        skim_js8_jsc_free(SkimJs8Jsc *j);
+gboolean    skim_js8_data_text(const char *raw, int type, const SkimJs8Jsc *jsc, char *out, gsize size);
+/* JS8Call's checksum16 of a CMD / MSG payload: 3 characters of its 41 */
+void        skim_js8_checksum16(const char *s, char out[4]);
+
 G_END_DECLS
 
 #endif

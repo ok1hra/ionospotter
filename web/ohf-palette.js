@@ -163,6 +163,9 @@ const OhfPal = (() => {
   const deepWhat = (tier, kind, grid, pwr) =>
     `${tier} ${kind || ''}${grid ? ` ${grid}` : ''}${Number.isFinite(pwr) ? ` · ${pwr} dBm` : ''}`;
   const size = (n) => (n >= 10485760 ? `${(n / 1048576).toFixed(1)} MB` : n >= 10000 ? `${(n / 1024).toFixed(1)} kB` : `${n} B`);   // as the spots (ohf.c fmt_size)
+  // a Compact Narrow Short-SACK: a 500 Hz burst of 12 bytes that only acknowledges
+  // what another station sent — no call in it, nothing to put together
+  const SACK_WHAT = 'Short-SACK · an acknowledgement, no call';
   const STREAMS = ['RAW', 'CHAT', 'FILE', 'BBS', 'IMAGE', 'WINLINK', 'VOICE', 'TELEMETRY', 'IP', 'DTN', 'QSO', 'APRS', 'KISS'];
   // a line: {id, t (ms), hz (RF), snr, call, what (plain), text (the manager's), cls}
   function add(ln) {
@@ -176,6 +179,7 @@ const OhfPal = (() => {
     let what = '', text = '', cls = '';
     if (it.kind === 'burst') {
       if (!it.hdr) { what = 'a burst, its header not read'; cls = 'oh-weak'; }
+      else if (it.gear === 'SS') { what = SACK_WHAT; cls = 'oh-weak'; }   // open-hf-2800 0.6.1: no call, no frame
       else if (it.beacon) { what = `beacon${it.beacon.grid ? ` ${it.beacon.grid}` : ''}${it.beacon.pwr ? ` · ${it.beacon.pwr} dBm` : ''}`; cls = 'oh-cq'; }
       else { what = `${it.gear} ${size(it.bytes)}${it.pay ? '' : ' · payload not decoded'}`; cls = it.pay ? '' : 'oh-weak'; }
     } else if (it.kind === 'file') {
@@ -201,6 +205,10 @@ const OhfPal = (() => {
     const snr = Number.isFinite(e.snrDb) ? e.snrDb : 0;
     if (!e.headerOk) {
       add({ t, hz, snr, call: '', what: 'a burst, its header not read', cls: 'oh-weak' });
+      return;
+    }
+    if (e.shortSack) {                       // an acknowledgement two other stations exchanged (0.6.1)
+      add({ t, hz, snr, call: '', what: SACK_WHAT, cls: 'oh-weak' });
       return;
     }
     const h = e.header, call = String(h.callsign || '').replace(/-\d+$/, '');

@@ -276,8 +276,8 @@ enum {
 };
 #define SKIM_HD_R_ALL 0xffu
 enum { SKIM_HD_TO_TELNET, SKIM_HD_TO_RBN, SKIM_HD_TO_PSKR, SKIM_HD_TO_WSPRNET, SKIM_HD_TO_ARCHIVE,
-       SKIM_HD_TO_SERVER, SKIM_HD_TO_N };
-extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "server" */
+       SKIM_HD_TO_SERVER, SKIM_HD_TO_APRSIS, SKIM_HD_TO_SONDEHUB, SKIM_HD_TO_N };
+extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "sondehub" */
 extern const guint       SKIM_HD_TO_CAN[SKIM_HD_TO_N];   /* the modes each can take */
 extern const char *const SKIM_HD_R_NAME[8];              /* "CW" … "JTTY", "OHF", bit order */
 /* A spot's mode → its bit (0: none of the six) */
@@ -387,6 +387,16 @@ typedef struct {
   char            *mqtt_topic[2];     /* the filter subscribed to; NULL none  */
   char            *mqtt_prefix[2];    /* the words before the value; NULL     */
   char            *mqtt_suffix[2];    /* … after it ("°C"); NULL = none       */
+  /* [aprsis], [sondehub] (igate.h; Dan, 2026-12-23): an opt-in igate — OHF's
+   * OHFD frames and APRS stream, JS8's @APRSIS to APRS-IS, OHFD balloons to
+   * SondeHub; [feed] aprsis= / sondehub= say which modes. The passcode is not
+   * here: <state>/ionospotter/aprsis.pass (POST /api/aprsis) */
+  gboolean         aprsis_on;
+  char            *aprsis_call;       /* the login call; NULL = [feed] call's
+                                       * base + "-10" (skim_hd_config_aprsis_call) */
+  char            *aprsis_server;     /* host[:port]; NULL = rotate.aprs2.net */
+  gboolean         sondehub_on;
+  char            *sondehub_url;      /* NULL = SondeHub Amateur's API        */
   /* [link] (docs/LINK.md): the page in a browser and another web
    * application there exchange messages (window.postMessage) — spots out,
    * a frequency in. origins: the applications' origins, each
@@ -709,6 +719,13 @@ void skim_hd_config_set_known(gboolean (*known)(const char *call));
 
 /* Does the call pass [filter]? (TRUE without one.) Thread-safe. */
 gboolean skim_hd_config_call_pass(const SkimHdConfig *cfg, const char *call);
+
+/* The APRS-IS login call: [aprsis] call, else [feed] call's base + "-10" (the
+ * igate's custom); NULL when there is none. Newly allocated. */
+char *skim_hd_config_aprsis_call(const SkimHdConfig *cfg);
+/* <state>/ionospotter/aprsis.pass (the passcode, kept out of the config: its
+ * text goes into analysis.db and the datalog). Newly allocated. */
+char *skim_hd_config_aprsis_pass_path(void);
 
 /* A web application's origin as a browser writes it (event.origin):
  * "http://host", "https://host:8443", "http://[::1]:8080" — lower case, the

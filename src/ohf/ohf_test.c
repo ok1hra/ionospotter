@@ -19,12 +19,14 @@
 
 #include <glib.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+#define FS12 12000.0
 static int pass, fail;
 static void check(const char *name, bool ok, const char *fmt, ...) G_GNUC_PRINTF(3, 4);
 static void check(const char *name, bool ok, const char *fmt, ...) {
@@ -205,8 +207,9 @@ static void vectors(const char *dir) {
       check(name, !strcmp(hx, f[3]) && conv == (bool)atoi(f[2]), "conv %d/%s", conv, f[2]);
       g_free(hx); g_free(llr); g_free(cw); g_free(by);
     } else if (!strcmp(f[0], "burst")) {
-      char gid[4]; int rv;
-      sscanf(f[1], "%2s_rv%d", gid, &rv);
+      char gid[4] = ""; int rv = -1;
+      const char *u = strstr(f[1], "_rv");                 /* "G0_rv0", "N1H_rv1" */
+      if (u && u - f[1] < (ptrdiff_t)sizeof gid) { memcpy(gid, f[1], (size_t)(u - f[1])); gid[u - f[1]] = 0; rv = atoi(u + 3); }
       OhfTxBurst tx;
       bool ok = ohf_tx_burst((const uint8_t *)msgTxt, strlen(msgTxt), gid, "NT7S-7", 1234, rv, &tx);
       char *hh = hex(tx.header, 18), *sh = sha_cx(tx.re, tx.im, tx.n);
@@ -216,6 +219,29 @@ static void vectors(const char *dir) {
             "hdr %s blocks %d n %d sha %s", hh, tx.n_payload_blocks, tx.n, sh);
       g_free(hh); g_free(sh);
       ohf_tx_free(&tx);
+    } else if (!strcmp(f[0], "ssack")) {
+      /* ssack NAME packed_hex n_bb bb_sha session ack ok next_rv sub bitmap rec_gear snr evm robust (v0.6.1) */
+      OhfShortSack ss = { (unsigned)strtoul(f[5], NULL, 0), (unsigned)strtoul(f[6], NULL, 0), atoi(f[7]) != 0, atoi(f[14]) != 0,
+                          atoi(f[8]), atoi(f[9]), (int)strtol(f[10], NULL, 0), ohf_gear_index(f[11]), true, true,
+                          atof(f[12]), atof(f[13]) };
+      uint8_t pk[OHF_SSACK_BYTES];
+      ohf_pack_short_sack(&ss, pk);
+      char *ph = hex(pk, OHF_SSACK_BYTES);
+      OhfShortSack back;
+      bool un = ohf_unpack_short_sack(pk, &back);
+      bool same = un && back.session == ss.session && back.ackSeq == ss.ackSeq && back.ok == ss.ok && back.robust == ss.robust &&
+                  back.nextRv == ss.nextRv && back.subCount == ss.subCount && back.ackBitmap == ss.ackBitmap &&
+                  back.recGear == ss.recGear && back.haveSnr && fabs(back.snrDb - ss.snrDb) < 0.26 && back.haveEvm &&
+                  fabs(back.evmDb - ss.evmDb) < 0.13;
+      uint8_t bad[OHF_SSACK_BYTES];
+      memcpy(bad, pk, sizeof bad); bad[4] ^= 1;
+      OhfTxBurst tx;
+      bool ok = ohf_tx_short_sack(&ss, &tx);
+      char *sh = ok ? sha_cx(tx.re, tx.im, tx.n) : g_strdup("-");
+      check(name, !strcmp(ph, f[2]) && same && !ohf_unpack_short_sack(bad, &back) && ok && tx.n == atoi(f[3]) && !strcmp(sh, f[4]),
+            "packed %s round trip %d n %d sha %s", ph, same, ok ? tx.n : -1, sh);
+      g_free(ph); g_free(sh);
+      if (ok) ohf_tx_free(&tx);
     } else if (!strcmp(f[0], "beacon")) {
       OhfTxBurst tx;
       bool ok = ohf_tx_beacon(g_str_has_prefix(f[1], "narrow"), "NT7S/P", "CN85kc", 37, 0x83, 42, &tx);
@@ -270,7 +296,9 @@ static void vectors(const char *dir) {
   static const char *msg = "OHF loopback: the quick brown fox jumps over the lazy dog 0123456789 73";
   static const struct { const char *g; double snr; } cases[] = {
     { "G0", 2 }, { "G1", 4 }, { "G2", 10 }, { "G3", 14 }, { "G4", 18 }, { "G5", 22 }, { "G6", 27 }, { "G7", 31 },
-    { "N1", 6 }, { "N2", 11 }, { "N3", 15 } };
+    { "N1", 6 }, { "N2", 11 }, { "N3", 15 },
+    /* v0.6.1's split-geometry narrow gears */
+    { "N0", 3 }, { "N1H", 9 }, { "N2H", 13 }, { "N4", 17 }, { "N5", 24 } };
   for (size_t c = 0; c < G_N_ELEMENTS(cases); c++) {
     OhfTxBurst tx;
     ohf_tx_burst((const uint8_t *)msg, strlen(msg), cases[c].g, "OK1HRA-7", 4242, 0, &tx);
@@ -516,6 +544,186 @@ static void v05_receiver(void) {
   }
 }
 
+/* ── 2c'. v0.6.1's wide preamble CIR (upstream modem.rs sharp_2400hz_ssb_filter_g4_decodes_via_preamble_cir,
+ * issue #113): HB9AK-13's ~2.4 kHz SSB filter rings past the UW's 15 taps — a −9.4 dB EVM wall even
+ * noiseless under the UW FDE; the preamble's 25-tap CIR + g_k equalizes it (RV0, a CW notch, HARQ) ── */
+static const struct { int lag; double mag, deg; } HB9AK[] = {
+  { -3, 0.00026, -9.6 }, { -2, 0.00073, -69.9 }, { -1, 0.00318, -69.3 }, { 0, 0.00673, -81.6 }, { 1, 0.00089, -67.0 },
+  { 2, 0.00334, 91.1 }, { 3, 0.00284, -85.2 }, { 4, 0.00138, 95.5 }, { 5, 0.00025, -103.2 }, { 6, 0.00039, -125.2 },
+  { 7, 0.00086, 72.1 }, { 8, 0.00104, -86.1 }, { 9, 0.00077, 93.4 }, { 10, 0.00091, -99.0 }, { 11, 0.00090, 87.1 },
+  { 12, 0.00061, -84.3 }, { 13, 0.00054, 106.3 }, { 14, 0.00061, -58.3 }, { 15, 0.00078, 113.6 } };
+static OhfCx hb9ak(OhfArena *a, const OhfTxBurst *tx) {
+  const int sps = ohf_mode_geom(false).sps, nt = (int)G_N_ELEMENTS(HB9AK);
+  double nrm = 0;
+  for (int t = 0; t < nt; t++) nrm += HB9AK[t].mag * HB9AK[t].mag;
+  nrm = 1 / sqrt(nrm);
+  OhfCx y = ohf_cx(a, tx->n + 16 * sps);
+  for (int n = 0; n < y.n; n++)
+    for (int t = 0; t < nt; t++) {
+      int src = n - HB9AK[t].lag * sps;
+      if (src < 0 || src >= tx->n) continue;
+      double m = HB9AK[t].mag * nrm, ph = HB9AK[t].deg * M_PI / 180, cr = m * cos(ph), ci = m * sin(ph);
+      y.re[n] += cr * tx->re[src] - ci * tx->im[src]; y.im[n] += cr * tx->im[src] + ci * tx->re[src];
+    }
+  return y;
+}
+/* modem.rs's channel(): 2400 zeros each side, AWGN at snr in the symbol rate's band, a tone at f Hz × amp √P */
+static OhfCx test_channel(OhfArena *a, OhfCx x, double snrDb, double toneHz, double toneAmp) {
+  OhfCx r = ohf_cx(a, x.n + 4800);
+  double p = 0;
+  for (int i = 0; i < x.n; i++) { r.re[2400 + i] = x.re[i]; r.im[2400 + i] = x.im[i]; p += x.re[i] * x.re[i] + x.im[i] * x.im[i]; }
+  p /= x.n;
+  if (!isnan(snrDb)) {
+    double sd = sqrt(p * (OHF_FS_BB / 2400.0) / pow(10, snrDb / 10) / 2);
+    for (int i = 0; i < r.n; i++) { r.re[i] += gauss() * sd; r.im[i] += gauss() * sd; }
+  }
+  if (toneAmp > 0)
+    for (int i = 0; i < r.n; i++) {
+      double ph = 2 * M_PI * toneHz * i / OHF_FS_BB, am = toneAmp * sqrt(p);
+      r.re[i] += am * cos(ph); r.im[i] += am * sin(ph);
+    }
+  return r;
+}
+static void sharp_ssb_filter(void) {
+  uint8_t pay[1200];
+  for (int i = 0; i < 1200; i++) pay[i] = (uint8_t)(rnd() * 256);
+  static const struct { const char *what; double snr, toneHz, toneAmp, evmMax; } C[] = {
+    { "noiseless, EVM < -25 dB", NAN, 0, 0, -25 }, { "+16 dB", 16, 0, 0, 0 }, { "+6 dB CW carrier at +500 Hz, notched", NAN, 500, 2, 0 } };
+  for (size_t c = 0; c < G_N_ELEMENTS(C); c++) {
+    OhfArena *a = ohf_arena_new();
+    OhfTxBurst tx;
+    ohf_tx_burst(pay, sizeof pay, "G4", "HB9AK-13", 58409, 0, &tx);
+    OhfCx rx = test_channel(a, hb9ak(a, &tx), C[c].snr, C[c].toneHz, C[c].toneAmp);
+    OhfHarqRx *h = ohf_harqrx_new(3);
+    OhfDecodeOpts o = { 1, OHF_CARRIER_HZ, 250, 0, 0 };
+    OhfDecodeResult r;
+    ohf_harqrx_decode(h, rx, &o, &r);
+    char nm[96];
+    snprintf(nm, sizeof nm, "sharp 2.4 kHz SSB filter G4 (PRE25): %s", C[c].what);
+    check(nm, r.payloadOk && r.payload_n == sizeof pay && !memcmp(r.payload, pay, sizeof pay) && (C[c].evmMax == 0 || r.evmDb < C[c].evmMax) &&
+                (C[c].toneAmp == 0 || r.notches >= 1),
+          "hdr %d pay %d evm %.2f notches %d", r.headerOk, r.payloadOk, r.evmDb, r.notches);
+    free(r.payload);
+    ohf_harqrx_free(h);
+    ohf_tx_free(&tx);
+    ohf_arena_free(a);
+  }
+  /* RV0 at +9.5 dB fails its CRC and seeds the buffer, RV1 combines through PRE25 */
+  {
+    OhfArena *a = ohf_arena_new();
+    OhfTxBurst t0, t1;
+    ohf_tx_burst(pay, sizeof pay, "G4", "HB9AK-13", 58411, 0, &t0);
+    ohf_tx_burst(pay, sizeof pay, "G4", "HB9AK-13", 58411, 1, &t1);
+    OhfCx r0x = test_channel(a, hb9ak(a, &t0), 9.5, 0, 0), r1x = test_channel(a, hb9ak(a, &t1), 9.5, 0, 0);
+    OhfHarqRx *h = ohf_harqrx_new(3);
+    OhfDecodeOpts o = { 1, OHF_CARRIER_HZ, 250, 0, 0 };
+    OhfDecodeResult r0, r1;
+    ohf_harqrx_decode(h, r0x, &o, &r0);
+    ohf_harqrx_decode(h, r1x, &o, &r1);
+    check("sharp 2.4 kHz SSB filter G4 (PRE25): RV0 +9.5 dB fails, + RV1 combined decodes",
+          r0.headerOk && !r0.payloadOk && r1.payloadOk && r1.harqCombined && r1.payload_n == sizeof pay && !memcmp(r1.payload, pay, sizeof pay),
+          "rv0 hdr %d pay %d, rv1 pay %d combined %d evm %.2f", r0.headerOk, r0.payloadOk, r1.payloadOk, r1.harqCombined, r1.evmDb);
+    free(r0.payload); free(r1.payload);
+    ohf_harqrx_free(h);
+    ohf_tx_free(&t0); ohf_tx_free(&t1);
+    ohf_arena_free(a);
+  }
+}
+
+/* ── 2d. v0.6.1's Compact Narrow Short-SACK: the HARQ decoder's fast path (a capture shorter than the
+ * 24 header blocks), its fallback after a failed header (a longer one), and the streaming
+ * Receiver's early look — a Short-SACK followed 0.68 s later by a data burst on the same slot,
+ * as a link answers (link_engine's turnaround), both decoded ─────────────────────────────────── */
+static const OhfShortSack SSK[2] = {
+  { 0x5150, 73, true, false, 0, 5, 0, 13, true, true, 13.5, -16.5 },      /* fast QPSK, rec N2H */
+  { 0xBEEF, 421, false, true, 1, 6, 0x2D, 11, true, true, 2.5, -4.0 },    /* robust π/2-BPSK, rec N0 */
+};
+static bool ss_same(const OhfShortSack *a, const OhfShortSack *b) {
+  return a->session == b->session && a->ackSeq == b->ackSeq && a->ok == b->ok && a->robust == b->robust && a->nextRv == b->nextRv &&
+         a->subCount == b->subCount && a->ackBitmap == b->ackBitmap && a->recGear == b->recGear;
+}
+static void short_sack(void) {
+  for (int k = 0; k < 2; k++) {
+    const double snr = k ? -2.0 : 1.0;            /* in 2.5 kHz: +7 dB in the burst's own 500 Hz */
+    for (int longCap = 0; longCap < 2; longCap++) {
+      OhfTxBurst tx;
+      ohf_tx_short_sack(&SSK[k], &tx);
+      int n; double *audio = to_audio(&tx, 16000, snr, k ? -4.0 : 6.0, longCap ? 3.5 : 0.3, &n);
+      OhfHarqRx *h = ohf_harqrx_new(3);
+      OhfDecodeResult r;
+      decode_audio(h, audio, n, 16000, longCap ? 0 : 2, &r);
+      char nm[80];
+      snprintf(nm, sizeof nm, "short-SACK %s, %s", k ? "robust" : "fast", longCap ? "a long capture (after the header failed), auto" : "a short capture");
+      check(nm, r.shortSack && r.headerOk && r.payloadOk && ss_same(&r.ss, &SSK[k]) && r.header.seqNum == SSK[k].ackSeq &&
+                r.header.payloadLen == OHF_SSACK_BYTES && r.payload_n == 0,
+            "det %d hdr %d ss %d seq %u snr %.1f", r.detected, r.headerOk, r.shortSack, r.ss.ackSeq, r.snrDb);
+      free(r.payload);
+      ohf_harqrx_free(h);
+      g_free(audio);
+      ohf_tx_free(&tx);
+    }
+  }
+  /* the stream: a Short-SACK, 0.68 s, a data burst — twice, on two slots */
+  static const struct { int ss; double carrier; const char *gear; double ssSnr, dSnr; } SC[2] = {
+    { 0, 1150, "N2H", 8, 17 }, { 1, 1700, "N1", 5, 10 } };
+  GArray *s = g_array_new(FALSE, FALSE, sizeof(float));
+  const double noiseSd = 0.01;
+  char payload[2][64];
+  for (int c = 0; c < 2; c++) {
+    for (int i = 0; i < (int)(1.6 * FS12); i++) { float v = (float)(noiseSd * gauss()); g_array_append_val(s, v); }
+    snprintf(payload[c], sizeof payload[c], "after the short-SACK %d: %s", c, SC[c].gear);
+    for (int part = 0; part < 2; part++) {
+      OhfTxBurst tx;
+      if (part == 0) ohf_tx_short_sack(&SSK[SC[c].ss], &tx);
+      else ohf_tx_burst((const uint8_t *)payload[c], strlen(payload[c]), SC[c].gear, "OK1HRA-5", 500 + c, 0, &tx);
+      size_t n;
+      float *au = ohf_tx_audio(&tx, FS12, SC[c].carrier + 2.0, -1.5, &n);
+      double p = 0; for (size_t i = 0; i < n; i++) p += (double)au[i] * au[i];
+      p /= n;
+      double nP = noiseSd * noiseSd * 500 / (FS12 / 2), g = sqrt(nP * pow(10, (part ? SC[c].dSnr : SC[c].ssSnr) / 10) / p);
+      for (size_t i = 0; i < n; i++) { float v = (float)(au[i] * g + noiseSd * gauss()); g_array_append_val(s, v); }
+      free(au);
+      ohf_tx_free(&tx);
+      if (part == 0)
+        for (int i = 0; i < (int)(0.68 * FS12); i++) { float v = (float)(noiseSd * gauss()); g_array_append_val(s, v); }
+    }
+  }
+  for (int i = 0; i < (int)(3 * FS12); i++) { float v = (float)(noiseSd * gauss()); g_array_append_val(s, v); }
+  OhfRxConfig cfg;
+  ohf_rx_config_default(&cfg);
+  cfg.fs_audio = FS12;
+  OhfRx *rx = ohf_rx_new(&cfg);
+  bool gotSs[2] = { false, false }, gotD[2] = { false, false };
+  const float *x = (const float *)s->data;
+  for (size_t i = 0; i < s->len; i += 1200) {
+    OhfBurst *b;
+    size_t nb = ohf_rx_push(rx, x + i, MIN((size_t)1200, s->len - i), &b);
+    for (size_t q = 0; q < nb; q++) {
+      if (g_getenv("OHF_VERBOSE"))
+        printf("ss-stream t %.2f @%.0f hdr %d pay %d %s %s seq %u ss %d snr %.1f\n", b[q].t, b[q].carrier_hz, b[q].header_ok,
+               b[q].payload_ok, b[q].header.gear, b[q].header.callsign, b[q].header.seq, b[q].short_sack, b[q].snr_db);
+      for (int c = 0; c < 2; c++) {
+        if (fabs(b[q].carrier_hz - SC[c].carrier) > 1 || !b[q].header_ok) continue;
+        const OhfShortSack *w = &SSK[SC[c].ss];
+        if (b[q].short_sack && !strcmp(b[q].header.gear, "SS") && b[q].header.seq == w->ackSeq && b[q].ss_session == w->session &&
+            b[q].ss_robust == w->robust && b[q].ss_ok == w->ok && b[q].ss_bitmap == w->ackBitmap && b[q].ss_rec_gear == w->recGear)
+          gotSs[c] = true;
+        if (!b[q].short_sack && b[q].payload_ok && !strcmp(b[q].header.gear, SC[c].gear) && b[q].payload_n == strlen(payload[c]) &&
+            !memcmp(b[q].payload, payload[c], b[q].payload_n))
+          gotD[c] = true;
+      }
+    }
+    ohf_bursts_free(b, nb);
+  }
+  for (int c = 0; c < 2; c++) {
+    char nm[96];
+    snprintf(nm, sizeof nm, "stream12k short-SACK %s @%.0f Hz, then %s 0.68 s later", SC[c].ss ? "robust" : "fast", SC[c].carrier, SC[c].gear);
+    check(nm, gotSs[c] && gotD[c], "short-SACK %d data %d", gotSs[c], gotD[c]);
+  }
+  ohf_rx_free(rx);
+  g_array_free(s, TRUE);
+}
+
 /* ── 3. the streaming Receiver at 12 kHz ────────────────────────────────── */
 typedef struct { const char *gear; double carrier, snr, cfo; bool beacon; } StreamCase;
 static const StreamCase SCASES[] = {
@@ -524,8 +732,10 @@ static const StreamCase SCASES[] = {
   { "G6", 1500, 29, -4.5, false }, { "G7", 1500, 33, 2.5, false },
   { "N1", 1150, 9, -3.0, false }, { "N2", 1700, 13, 6.0, false }, { "N3", 2250, 17, -5.0, false },
   { "G0", 1700, 6, 2.0, true },   { "G1", 1500, 8, -3.0, true },
+  /* v0.6.1's split-geometry narrow gears */
+  { "N0", 600, 6, 3.5, false },   { "N1H", 1150, 13, -2.5, false }, { "N2H", 1700, 17, 4.0, false },
+  { "N4", 2250, 21, -3.5, false }, { "N5", 1150, 27, 1.5, false },
 };
-#define FS12 12000.0
 
 static void stream12k(const char *emitDir) {
   /* one continuous 12 kHz stream: noise, then each case's burst with 1.3–2.1 s of
@@ -651,7 +861,7 @@ int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: %s TESTDIR [--emit OUTDIR] | --bench SECONDS\n", argv[0]); return 2; }
   const char *emit = (argc >= 4 && !strcmp(argv[2], "--emit")) ? argv[3] : NULL;
   double t0 = g_get_monotonic_time();
-  if (!g_getenv("OHF_ONLY_STREAM")) { vectors(argv[1]); upstream_rx(argv[1]); narrow_uw_debias(); v05_receiver(); }
+  if (!g_getenv("OHF_ONLY_STREAM")) { vectors(argv[1]); upstream_rx(argv[1]); narrow_uw_debias(); v05_receiver(); sharp_ssb_filter(); short_sack(); }
   stream12k(emit);
   printf("%d/%d checks passed (%.1f s)\n", pass, pass + fail, (g_get_monotonic_time() - t0) / 1e6);
   return fail ? 1 : 0;
