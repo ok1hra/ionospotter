@@ -1,24 +1,29 @@
 # HPSDR Protocol 1 source — Red Pitaya: protocol facts and measurements
 
-The second IQ source next to TCI (`src/engine/hpsdr_p1.c`, selected with
-`SkimPipelineConfig.source = SKIM_PIPELINE_SOURCE_HPSDR`, in the app under
-Preferences → Radio → IQ source). It reads straight from a receiver that speaks
+IonoSpotter's radio source (`src/engine/hpsdr_p1.c`, through
+`src/headless/source_hpsdr_p1.c`; `[radio] type=hpsdr-p1`, the default). The
+engine's first source was TCI; the GUI that offered both (Preferences → Radio →
+IQ source) went on 2026-10-22, and the product takes no TCI radio — the client
+is still in `src/engine/`. It reads straight from a receiver that speaks
 openHPSDR Protocol 1 over UDP. It was written for, and measured against,
 **Pavel Demin's Red Pitaya `sdr_receiver_hpsdr`** (red-pitaya-notes,
 `projects/sdr_receiver_hpsdr/server/sdr-receiver-hpsdr.c`). That is the server
 Quisk's "Red Pitaya" profile (`hermes/quisk_hardware.py`, `use_rx_udp = 10`)
 and CW Skimmer Server's HermesIntf talk to. There is no TCI server in front of
 such a receiver, and sdr-for-linux does not drive it (on P1 it supports only
-the Hermes Lite 2), so the skimmer drives the radio itself.
+the Hermes Lite 2), so the skimmer drives the radio itself. On IonoSpotter's
+own bitstream its agent serves the same Protocol 1 on the slots (`docs/FPGA.md`
+"The ARM side"); `[rp] stream=skrs` takes the slots over SKRS instead
+(`src/engine/rp_stream.c`).
 
 ## Why a direct source rather than a bridge
 
 A bridge (an HPSDR → TCI relay) would have kept the engine TCI-only. It would
 also have added a second process and a WebSocket hop just to deliver one
-receiver. The P1 client is ~500 lines of GLib + POSIX UDP. It hands the pipeline
-the same callback shape as the TCI client (`iq, nframes, rate, centre`), so
-nothing downstream changed. Multi-band skimming uses the same client with N
-receivers, see below.
+receiver. The P1 client was ~500 lines of GLib + POSIX UDP (~1 100 now). It
+hands the pipeline the same callback shape as the TCI client (`iq, nframes,
+rate, centre`), so nothing downstream changed. Multi-band skimming uses the
+same client with N receivers, see below.
 
 ## Facts about the server (read from the source, confirmed live 2026-09-29)
 
@@ -55,9 +60,9 @@ receivers, see below.
   - `C0=0x00`: `C1[1:0]` sets the rate, 0/1/2/3 = **48/96/192/384 kHz**. The
     122.88 MHz board's server (this one) has 384 kHz; the 125 MHz build this
     file was first written from had not. `C4[5:3]` sets the number of
-    receivers minus one. (The skimmer's config stays at ≤ 192 kHz until the
-    engine is measured at 384 k; `docs/REDPITAYA.md` has what the board's ARM
-    carries.) **The 125-MHz boards' own receiver** (the 125-14's
+    receivers minus one. (The config takes 384 kHz as any other rate, a
+    band's engine threads growing with it; `docs/REDPITAYA.md` has what the
+    board's ARM carries.) **The 125-MHz boards' own receiver** (the 125-14's
     `sdr_receiver_hpsdr`, the TRX-duo's fventuri port — docs/BOARDS.md)
     ignores code 3 and keeps its last rate, and its discovery reply is the
     122.88 server's byte for byte: the client cannot tell. The owner, who
@@ -91,9 +96,12 @@ carriers kept their absolute frequency across both centres
 the HPSDR family: the raw DDC feed is RF-inverted, and sdr-for-linux
 conjugates the same way before it puts IQ on TCI. `IQ_CONJ` in `hpsdr_p1.c` is
 the one place this lives, and the `hpsdr-client` gate fails if it is flipped.
-The 125-MHz boards' own receiver has the same sample path and DDS sign, so
-it should be inverted the same way — not measured yet (BOARDS.md; F9 on the
-TRX-duo with a known carrier).
+The 125-MHz boards' own receiver has the same sample path and DDS sign, and
+on the TRX-duo it is inverted the same way (2026-12-13, a piece of wire on
+each input): its strongest carriers stayed at the same absolute frequency
+with the centre at 9 996 and 10 001 kHz, within the probe's 16 Hz — the
+conjugate is right; IonoSpotter's bitstream on it too (BOARDS.md "Live
+checks"). No RWM was heard there, so not to ±0.25 Hz yet.
 
 ## Clock correction (ppm)
 
@@ -123,16 +131,19 @@ the percentage. 192 kHz wants a wired link. Eight receivers at 192 kHz would be
 
 ## Multi-band: ionospotter
 
-`ionospotter` (`src/headless_main.c`, no GTK) starts one client with up to
-8 receivers (`skim_hpsdr_client_start_multi`) and feeds each receiver into its
+`ionospotter` (`src/headless_main.c`, no GTK) starts a client an IP of the
+board, each with up to 8 receivers (`skim_hpsdr_client_start_multi`; 16 on a
+122.88-16's two IPs with `ip=b` / `ip=ab` bands, one IP on a 125-MHz board's
+own receiver) and feeds each receiver into its
 own pipeline (`SKIM_PIPELINE_SOURCE_EXTERNAL`, IQ via `skim_pipeline_push`).
 All the pipelines spot into one telnet feed. Config lives in
 `~/.config/ionospotter/headless.ini` (`[radio]`, `[bands]` in receiver
 order, `[decode]`, `[feed]`, `[status]`). Status goes to a console table and to
 a web page with `/status.json`.
 
-- The server has **one rate for all receivers**. EP2 carries rate + receiver
-  count and every receiver's frequency, two control words per packet.
+- A server has **one rate for all its receivers** (each IP's its own: IP
+  B's is `[rp] b_rate`). EP2 carries rate + receiver count and every
+  receiver's frequency, two control words per packet.
 - **The FFTW planner is not thread-safe.** Six pipelines build their channel
   banks on six engine threads from the first IQ block, and they crashed inside
   `fftwf`'s planner (2026-09-29). Every plan create/destroy in the engine now
