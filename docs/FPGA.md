@@ -4,9 +4,14 @@ The page names it **IonoSpotter's own bitstream** (Settings → Receiver →
 Stream; "Decoder bitstream" until 2026-12-04); SKRS below is its wire, and
 `[rp] stream=skrs` the config's word for it.
 
-Status: a design for work still ahead (2026-11-27, Dan's go to build it
-step by step). Pavel Demin's `sdr_receiver_hpsdr_122_88` bitstream — the
-one the managed board runs today (`docs/REDPITAYA.md`) — is the base;
+Status: built and shipped — a bitstream for each board, each with a fast
+variant (24 slots on the 122.88-16 and the 125-14 Z7020, 8 on the 125-14
+and the TRX-duo; "The 125-MHz boards", "Shipping" below), installed from
+Settings → Receiver; run on a 122.88-16 (rp-f08908) and a TRX-duo
+(BOARDS.md "Live checks"), the 125-14's simulated and timed only. Designed
+from 2026-11-27 (Dan's go to build it step by step). Pavel Demin's
+`sdr_receiver_hpsdr_122_88` bitstream — the 122.88-16's stock one
+(`docs/REDPITAYA.md`) — is the base;
 what is kept from it, what changes and why is below, with the numbers
 that decide it. Phasing's needs from the hardware are in
 `docs/PHASING.md` ("Calibration").
@@ -396,18 +401,19 @@ half of what real air toggles. What came off:
   384-k edge 113 dB, was 151): ≈ 0.58 °C a slot. The noise floor stayed
   stock's within the ±0.7 dB live air allows, orientation and levels too.
 
-And the skimmer spares the board what it does not use (Dan, 2026-11-27):
-a band it does not decode — paused by a thermal guard, the v4 load guard,
+And the skimmer spares the board what it does not use (Dan, 2026-11-27): a
+band it does not decode — paused by a thermal guard, the v4 load guard,
 outside its `utc=` window, parked as closed (`[idle]`: no spot for an
 hour, tested every 30 min) — has its slots off on the board (SKRC 4, the
 agent's slot off: no DSP, no DMA, no datagram); `[thermal] fpga_limit_c`
-(82 °C) runs the thermal guard a second time on the board's own reading.
-A band it paused comes back once the mean holds under the limit by that
-pause's drop, 1 °C at least, + `fpga_restore_margin_c` (1 °C) for 20 min —
-not the CPU's 5 + 3 °C: a band's slots are worth 1–1.5 °C here (hra3
-2026-12-08: two bands off took 83.3 → ~80.5 °C), and with 5 + 3 the board
-had to reach 74 °C; it sat at 77–79 °C all night with two bands off, and
-only a restart brought them back.
+(82 °C) runs the thermal guard a second time on the board's own reading (a
+TRX-duo has none: its XADC reads 0, BOARDS.md). A band it paused comes
+back once the mean holds under the limit by that pause's drop, 1 °C at
+least, + `fpga_restore_margin_c` (1 °C) for 20 min — not the CPU's
+5 + 3 °C: a band's slots are worth 1–1.5 °C here (hra3 2026-12-08: two
+bands off took 83.3 → ~80.5 °C), and with 5 + 3 the board had to reach
+74 °C; it sat at 77–79 °C all night with two bands off, and only a restart
+brought them back.
 The Zynq's commercial grade is specified to 85 °C junction.
 
 The fast variant (16 slots + 4 Fast RX) ran 4–7 °C hotter than this
@@ -421,11 +427,12 @@ off").
 A bitstream is built by hand and kept in git: `fpga/build.sh NAME --bin`
 writes `fpga/bin/NAME.bit` and `NAME.bit.sha256` (the sum and the bare file
 name). Every file `rp/agent/boards.h` names — a board's bitstream and its
-fast variant, five today (122_88, 122_88_fast, 125_14, 125_14_z20, trx_duo)
-— is copied beside the binaries by meson (`configure_file`; rp_manage looks
-there, then in `../share/ionospotter`) and into the AppImage's
-`usr/share/ionospotter/` by `inside.sh` (`b/ionospotter_rp_*.bit`): about
-11 MB, 4.4 MB of it the three 125-MHz boards'. Gate `rp-bits` holds them
+fast variant, eight today (122_88, 125_14, 125_14_z20, trx_duo, each also
+`_fast`) — is copied beside the binaries by meson (`configure_file`;
+rp_manage looks there, then in `../share/ionospotter`) and into the
+AppImage's `usr/share/ionospotter/` by `inside.sh`
+(`b/ionospotter_rp_*.bit`): about 17 MB, 10.6 MB of it the three 125-MHz
+boards'. Gate `rp-bits` holds them
 together: each named file in `fpga/bin`, its sha256, the build's copy byte
 for byte, nothing in `fpga/bin` that no board takes; the AppImage's smoke
 test finds the agent (an ARM ELF) and a bitstream for every board inside.
@@ -443,5 +450,9 @@ meson's list and the smoke test's.
 | S5 | the skimmer: SKRS client and source, config, Settings | **done** in code and gates; Statistics shows the peaks and clips by time since 2026-11-27 (stats version 9, the agent's `clip_n1/2`) |
 | S6 | installed by the skimmer (the .bit shipped like the agent), the new-user install check, live with every band | 2026-11-27: the upgrade from agent 0.5 and the new-user install (password once, reboot, host key kept) pass on rp-f08908; `install-stock` failed (agent 0.6 died on Pavel's bitstream: fixed); live with all bands too hot with 0.3/0.4 (Heat), 0.5 + the bands' slots off when unused running |
 
-Vivado runs on hra2 with the skimmer service stopped (and is restarted
-after each run); never during a contest.
+Vivado 2025.2 runs on hra3 since 2026-12-07 (`~/Xilinx/2025.2`, no root:
+`fpga/build.sh` and `fpga/sim/run.sh` find its compatibility libraries and
+its en_US.UTF-8 locale beside it), niced beside the live service — two
+builds of ~20 min on 2026-12-08 lost no IQ, but synthesis' peak left
+~350 MB of RAM free; until then on hra2 with the service stopped. Never
+during a contest.

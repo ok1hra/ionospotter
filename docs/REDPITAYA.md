@@ -189,8 +189,10 @@ The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
 - **Which board** it finds itself at start: the Zynq's id (SLCR
   `PSS_IDCODE` at `0xF8000530`, 7z010 / 7z020), the EEPROM's `hw_rev`, and
   for a 7z010 without a Red Pitaya `hw_rev` the card's hints (hostname
-  `trx-duo`, a `_trx_duo` app, `trx-duo.apkovl.tar.gz`) — `sk_board_detect`,
-  `source` hw_rev | zynq | guess | conflict | unsupported. `--board KEY`
+  `trx-duo`, a `_trx_duo` app, `trx-duo.apkovl.tar.gz`); a 7z010 whose
+  EEPROM says STEMlab 125-14 on a card of `_trx_duo` apps is a TRX-duo too
+  (Dan's carries `STEM_125-14_v1.1`) — `sk_board_detect`, `source` hw_rev |
+  zynq | image | guess | conflict | unsupported. `--board KEY`
   (122-16, 125-14, 125-14-z20, trx-duo) overrides it; `--sim-board` and
   `--sim-bit-board` are the gates' stand-ins.
 - **Its bitstream must be the board's**: IonoSpotter's 0.8 says whose it
@@ -416,7 +418,9 @@ connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
   the decoder could no longer reach it — no FPGA °C, load or Mb/s in the
   Statistics. A password connect with the agent installed now writes the
   key to the card too, so the one password repairs such a board.
-- **Probe.** EEPROM `hw_rev`, the Zynq's id (busybox `devmem 0xF8000530`),
+- **Probe.** EEPROM `hw_rev`, the Zynq's id (busybox `devmem 0xF8000530`,
+  else the kernel's `/sys/devices/soc0/soc_id` — fventuri's busybox has no
+  devmem),
   the hostname, `trx-duo.apkovl.tar.gz`, the stock apps on the card (every
   name any board's receiver has), `uname -m`, Alpine's release,
   `/dev/xdevcfg`, `/tmp/needs-reboot`, whether start.sh is ours and which
@@ -435,8 +439,10 @@ connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
   against the Zynq, a card without `/dev/xdevcfg`, **`/tmp/needs-reboot`**
   (fventuri's guard: the manager switches the board off and on — never a
   remote reboot), the board's own receiver where it has none (the 125-14
-  Z7020) or is not on the card, a fast variant the board has not (only the
-  122.88-16 has one), a bitstream this build does not carry. What it
+  Z7020) or is not on the card, a fast variant the board has not (every
+  board has one since 2026-12-14; on a Zynq-7010 the 4 fast receivers
+  alone, BOARDS.md "Fast RX alone"), a bitstream this build does not
+  carry. What it
   writes:
   - **the 122.88-16**: as below — the agent in place of Pavel's two
     servers on his bitstream or IonoSpotter's, mvl0, both IPs; the backup
@@ -446,7 +452,8 @@ connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
     that app's own start.sh (its bitstream, its server, its reboot guard),
     then the agent with `--fpga none` — watching only, eth0, no mvl0.
   - **IonoSpotter's bitstream for a 125-MHz board**
-    (`ionospotter_rp_125_14.bit`, `_125_14_z20.bit`, `_trx_duo.bit`):
+    (`ionospotter_rp_125_14.bit`, `_125_14_z20.bit`, `_trx_duo.bit`, each
+    with its `_fast.bit`):
     loaded unless `/tmp/needs-reboot` is there or the file went missing —
     then the board's own receiver and the agent watching; 8 slots = eth0
     alone, no mvl0; the Z7020's 24 = both IPs. A board without a receiver
@@ -526,11 +533,15 @@ connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
 
 The gate `rp-manage` runs all of it against a fake board (a fake ssh, the
 real agent in `--sim`): the 122.88-16 as before, then the same card as a
-TRX-duo (its receiver kept and watched, its bitstream, no fast variant,
-`/tmp/needs-reboot`, `[rp] board` against the Zynq, an unknown key), a
+TRX-duo (its receiver kept and watched, its bitstream and its fast
+variant, `/tmp/needs-reboot`, `[rp] board` against the Zynq, an unknown
+key), Dan's TRX-duo as it is (a 125-14's EEPROM on a card of `_trx_duo`
+apps, why `image`; its FT8 image, whose start.sh starts no receiver), a
 125-14 (a build without its bitstream), a 125-14 Z7020 (no stock receiver,
-24 slots on both IPs) and a 250-12 (refused). Nothing of it has met a
-125-14 or a TRX-duo.
+24 slots on both IPs) and a 250-12 (refused). On a real board: the
+TRX-duo's probe, install, uninstall and new-user install with a power
+cycle, 2026-12-13/14 (BOARDS.md "Live checks"); nothing of it has met a
+125-14.
 
 ## F0 — what the stock bitstream can do beyond Protocol 1
 
