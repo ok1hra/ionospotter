@@ -21,7 +21,38 @@ the same stream. STATION in the palette is the station's own
 | ohf-files.js | `OhfFiles`: the file stream's header and receiver (kept for completeness; the station puts the files together) |
 
 - Upstream of the port: https://github.com/ok1hra/wifilt, `data/` (© 2026 RemoteQTH.com)
-- Pinned commit: 5303489 (2026-12-20, "OHF: open-hf-2800 v0.6.0-beta.3:
+- Pinned commit: 82ca7c381a097dd70b5d006fa775167127dfe68d (2026-12-23, "OHF:
+  open-hf-2800 v0.6.1-beta.3 receiver: split-geometry narrow gears,
+  Short-SACK") — upstream
+  v0.6.1-beta.3 (commit 50a75f4d113e393e40cf5f72cabbd670d8cf8165,
+  `OHF_UPSTREAM_COMMIT`): ohf-core.js the five OHF500 split-geometry
+  narrow gears N0, N1H, N2H, N4, N5 (ids 11–15, their payload's own block
+  size under the narrow header), the payload geometry and the 12-byte
+  Compact Narrow Short-SACK (pack/unpack, CRC-24Q); ohf-phy.js the split
+  framing and the Short-SACK's two bursts (fast QPSK R1/2 in 8 blocks,
+  robust π/2-BPSK R2/3 in 12 — for the tests: IonoSpotter never
+  transmits); ohf-demod.js the equaliser's coherence on Re(), the TV
+  threshold 0.996, the narrow debias up to 48 data symbols, the header
+  combining's 45 s, the notch frequencies applied to the preamble too, the
+  wide preamble's 25-tap channel (PRE25: a burst behind a sharp SSB filter
+  — both band edges down — decoded where the UW estimate walls at
+  −9 dB EVM), the HARQ decoder's Short-SACK try (a capture too short for a
+  header, or after a header that failed, the slot's combining restored)
+  and the streaming detector's early Short-SACK and the burst's end by the
+  payload's geometry; ohf-l2.js `FLAG.NARROW_V2` (0x20: a SACK's Phase B
+  recommended gear, read, never acted on); ohf-modem.js a Short-SACK as a
+  burst with `shortSack` (no call, no payload; counted apart). The C port
+  (`src/ohf/`) the same, function for function: `ohf-js` holds burst for
+  burst on the stream with the new gears in it, `ohf` checks the Short-SACK
+  vectors and the sharp filter, `ohf-ref` the C against libohf 0.6.1
+  (110/110 each way, 312 = 312 noisy). The palette names a Short-SACK
+  ("Short-SACK · an acknowledgement, no call"), the station counts it in
+  status.json `ohf.sacks`. Also in these files, from WIFILT's e56783e
+  (2026-12-20): ohf-demod.js the BUSY detector's exclusion of the OHFD
+  sub-band (a transmitting station's; the receiver unchanged), ohf-files.js
+  a bare file name as upstream's v0.6.0-beta.4 sanitize, ohf-rx.js its
+  `busy.exclude` message.
+- Before: 5303489 (2026-12-20, "OHF: open-hf-2800 v0.6.0-beta.3:
   OHFD receiver, band plans") — ohf-deep.js new, ohf-modem.js its hook; the
   other files here as 8a3dc1b's (its ohf-bandplan.js, regenerated from 0.6's
   profiles there, is not copied: the dials are `src/headless/ohf_dials.c` and

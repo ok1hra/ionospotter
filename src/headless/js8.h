@@ -177,6 +177,14 @@ typedef struct {
   /* … a worker's: every period a dial decoded, for its hub (a decoder
    * thread; NULL = none) */
   SkimHdJs8TapCb tap;
+  /* the igate (igate.h): an @APRSIS GRID or CMD message whole (js8_aprs.h)
+   * — its sender, "GRID"/"CMD", the payload, dial + its frequency, the last
+   * frame's SNR; outside the lock, a decoder thread. NULL = none (and the
+   * JSC dictionary is never loaded). */
+  void      (*aprs)(const char *from, const char *cmd, const char *payload, double freq_hz, int snr_db,
+                    const char *band, gpointer user);
+  GBytes     *jsc;                     /* the JSC dictionary's bytes (NULL = the
+                                        * page's built-in web/js8/js8-jsc.bin) */
   gpointer    user;
 } SkimHdJs8Config;
 

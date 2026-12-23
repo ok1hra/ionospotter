@@ -85,9 +85,14 @@ static void decode_packet(OhfRx *rx, const OhfPacket *p, OhfBurst *b) {
   b->carrier_hz = p->carrierHz;
   b->narrow = p->narrow;
   b->detected = r.detected; b->header_ok = r.headerOk; b->payload_ok = r.payloadOk;
+  if (r.shortSack) {
+    rx->st.short_sacks++;
+    b->short_sack = true; b->ss_ok = r.ss.ok; b->ss_robust = r.ss.robust; b->ss_session = r.ss.session;
+    b->ss_next_rv = r.ss.nextRv; b->ss_sub_count = r.ss.subCount; b->ss_bitmap = r.ss.ackBitmap; b->ss_rec_gear = r.ss.recGear;
+  }
   if (r.headerOk) {
     const OhfHdr *h = &r.header;
-    snprintf(b->header.gear, sizeof b->header.gear, "%s", OHF_GEARS[h->gearIdx].id);
+    snprintf(b->header.gear, sizeof b->header.gear, "%s", r.shortSack ? "SS" : OHF_GEARS[h->gearIdx].id);
     b->header.narrow = h->narrow;
     snprintf(b->header.callsign, sizeof b->header.callsign, "%s", h->callsign);
     b->header.seq = h->seqNum;

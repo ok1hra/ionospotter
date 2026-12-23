@@ -1371,7 +1371,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 114 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 116 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -2249,8 +2249,9 @@ here; what was done and why is in git.
   verzi do core, wifilt portovanou do js do prohlížeče … v DX clusteru jen
   velikost … zprávy ukládat na disk (ne do tmp)"; then "po prvním přihlášení
   defaultně aktivovaný/viditelný mód"): NT7S's open-hf-2800 (MIT, pin
-  d9922de v0.6.0-beta.3 since 2026-12-20 — the bursts as c1f4a3d
-  v0.5.4-beta.1 = WIFILT 8a3dc1b's; 915d574 / 1b34d67 until
+  50a75f4 v0.6.1-beta.3 since 2026-12-23 — d9922de v0.6.0-beta.3 from
+  2026-12-20, whose bursts were c1f4a3d v0.5.4-beta.1's = WIFILT 8a3dc1b's;
+  915d574 / 1b34d67 until
   2026-12-18, 5ae4fb7 / dee586d until 2026-12-15) receive path ported to C in `src/ohf/`
   (ohf_core/ohf_demod/ohf_rx, ohf_tx only for the gates; `-O3
   -ffp-contract=off`; gate `ohf`: upstream's vectors, its RX fixtures
@@ -2330,7 +2331,7 @@ here; what was done and why is in git.
   Rust modem, MIT) is never linked or shipped — `ionospotter-ohf-ref`
   (`src/ohf/ohf_ref.c`, dlopen, its ABI 1 declared there) +
   `tools/fetch-libohf.sh` (the SDK pinned by sha256 into
-  /var/tmp/skimmer-iq/libohf/0.6.0-beta.3/; the asset's name changed with
+  /var/tmp/skimmer-iq/libohf/0.6.1-beta.3/; the asset's name changed with
   0.6), gate `ohf-ref` (skips
   without it): every gear and beacon libohf → ours (48 → 12 kHz,
   streaming) and ours → libohf, byte for byte (60/60 each way), the same
@@ -2394,7 +2395,51 @@ here; what was done and why is in git.
   helper's four frames). A helper's stdin a pipe lets go of audio it falls
   60 s behind on — a gate gives it the file. Stats v14 mode 6 (above). Not done:
   per-mode schedule, HARQ rv2 in the streaming receiver ungated; an
-  existing config gets OHF only once ticked.
+  existing config gets OHF only once ticked. **0.6.1** (2026-12-23, Dan:
+  "udělej port přijímače 0.6.1"; upstream 50a75f4 v0.6.1-beta.3 = the Open
+  Spec `spec/OHF-001` with its golden vectors — gates `ohf`, `ohf-l2`):
+  the narrow split-geometry gears 11–15 (N0, N1H, N2H, N4, N5: a payload
+  block longer than the header's), the 12-byte Short-SACK (1.5 / 1.9 s;
+  status `ohf.sacks`), a wide burst's 25-tap preamble equalizer (PRE25),
+  the coherence on Re(), the TV threshold 0.996, the narrow debias up to
+  nData 48, HDR_COMBINE_TTL 45 s; the same in WIFILT's JS (`ohf-js` burst
+  for burst) and libohf 0.6.1 (`ohf-ref`).
+- **The igate** (2026-12-23, Dan, after NT7S's offer of off-air IQ and test
+  frames: "udělej port přijímače 0.6.1 a pak igate, lokátor 4 znaky";
+  `src/headless/igate.c`, gates `igate`, `js8-aprs`, `ohf-product`, `js8`,
+  `config`): receive only, off by default — `[aprsis] enabled`, `call`
+  (blank = [feed] call's base + `-10`; ≤ 9, -SSID 0–15, no /P),
+  `server` (rotate.aprs2.net:14580); `[sondehub] enabled`, `url`; routes
+  `[feed] aprsis=` (OHF, JS8) and `sondehub=` (OHF), the default what each
+  can take — the switch decides. **The passcode never in headless.ini**
+  (its text goes into analysis.db and the datalog): `<state>/ionospotter/
+  aprsis.pass` (0600), `POST /api/aprsis pass=|remove=1` (managers),
+  checked with aprsc's hash against the call (/api/config `aprsis.pass`
+  set | wrong | none). APRS-IS: TCP login with the passcode, path
+  `qAO,<call>`, tocall APOHF1 / APJ8CL; OHFD frames by schema as upstream's
+  `ohf-igate` (`aprs.rs`, `model.rs`: beacon/position = the locator's centre,
+  balloon = its GPS fix + altitude/temperature/speed, weather, telemetry);
+  OHF's APRS stream 11 DGRAM = a TNC2 frame re-pathed under its sender
+  (`skim_igate_tnc2`, ohf.c's `.aprs`); the same frame once in 120 s, our
+  own base call never, 256 queued for 300 s. JS8's @APRSIS GRID / CMD
+  (WIFILT's js8-aprs-gate.js → `src/headless/js8_aprs.c`: a directed or
+  compound-directed frame to @APRSIS, then its data frames on the same dial,
+  submode and ±5 Hz, every period up to the last — a gap drops it; the data
+  text Huffman or JSC with `web/js8/js8-jsc.bin` from the GResource, loaded
+  only while JS8 may go to APRS-IS; a CMD's checksum16 right; the sender's
+  frame clean or confirmed; GRID = the first locator of the text; no
+  control characters; 600 s a message, 30 an hour — `tests/js8/
+  aprs-vectors.txt` from WIFILT's modules by `make-aprs-vectors.js`).
+  SondeHub Amateur: an OHFD balloon (schema 1) PUT as upstream's
+  `sondehub.rs`, uploader [feed] call, its position **the centre of
+  [station] locator's 4-character square** (Dan's word; never more), tried
+  again 15/30/60/120 s, a 4xx dropped. Only the hub sends
+  (`SKIM_HD_CLUSTER_OFF` turns both off on a worker, `aprsis`/`sondehub`
+  in CLUSTER_KEEP; a worker's frames come up as OHFX/JS8X lines and the
+  hub gates them). status.json `aprsis`/`sondehub` (public without the
+  server, peer or error), Settings → Spots out → APRS-IS and SondeHub,
+  Status links aprs.fi (`/info/a/<call>`) and SondeHub. Not done: a live
+  check (NT7S's recordings).
 - **Updates** (`[update]`, default `mode=auto`, `hour_utc=3`;
   `src/headless/update.c`, 2026-11-22 at Dan's request): once a day the
   GitHub API's latest release of ok1hra/ionospotter; a newer one is

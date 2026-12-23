@@ -79,6 +79,28 @@ typedef void (*SkimHdOhfSpotCb)(const char *call, double freq_hz, int snr_db, gb
 typedef void (*SkimHdOhfReportCb)(const char *call, double freq_hz, double snr_db, const char *mode,
                                   const char *grid, const char *band, gint64 t, gpointer user);
 
+/* An OHFD frame whole (a reader thread), for the igate (igate.h): the D
+ * line's fields — tier (OHFD30/60/120), RF (dial + tone 0), SNR in 2500 Hz,
+ * drift Hz/min, the full call (suffix, -SSID), grid ("" = no fix), power
+ * (has_pwr), seq, schema, ohfd_payload_json's object — the receiver's band
+ * and the frame's start (unix s). Every frame, none of the cluster's fold. */
+typedef struct {
+  const char *tier;
+  double      rf, snr, drift;
+  const char *call, *grid;
+  gboolean    has_pwr;
+  int         pwr;
+  guint       seq, schema;
+  const char *payload;
+  const char *band;
+  gint64      start;
+} SkimHdOhfDeep;
+typedef void (*SkimHdOhfDeepCb)(const SkimHdOhfDeep *d, gpointer user);
+
+/* A DGRAM on stream 11 (APRS) — its payload a TNC2 information field — the
+ * sender (the L2 source, SSID kept), its bytes, the band (a reader thread). */
+typedef void (*SkimHdOhfAprsCb)(const char *src, const guint8 *info, gsize n, const char *band, gpointer user);
+
 /* A sender heard (a reader thread): a burst whose header was read, its call
  * (SSID gone), band and SNR — the statistics' "calls decoded". */
 typedef void (*SkimHdOhfHeardCb)(const char *call, const char *band, double snr_db, gpointer user);
@@ -108,6 +130,8 @@ typedef struct {
   SkimHdOhfSpotCb spot;
   SkimHdOhfHeardCb heard;              /* NULL = none                            */
   SkimHdOhfReportCb report;            /* PSK Reporter's stations (NULL = none)  */
+  SkimHdOhfDeepCb deep_frame;          /* the igate's OHFD frames (NULL = none)  */
+  SkimHdOhfAprsCb aprs;                /* the igate's APRS stream (NULL = none)  */
   gpointer        user;
   /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
    * lines come in by skim_hd_ohf_inject_line (NULL = none) */

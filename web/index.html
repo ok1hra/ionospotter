@@ -162,7 +162,11 @@
           id="pskr-link" hidden>this spotter's reports on PSK Reporter's map:
           <a id="pskr-href" href="https://pskreporter.info/pskmap" target="_blank" rel="noopener noreferrer">pskreporter.info</a></span><span
           id="rbn-link" hidden>this spotter on the Reverse Beacon Network:
-          <a id="rbn-href" href="https://beta.reversebeacon.net/main.php" target="_blank" rel="noopener noreferrer">reversebeacon.net</a></span></p>
+          <a id="rbn-href" href="https://beta.reversebeacon.net/main.php" target="_blank" rel="noopener noreferrer">reversebeacon.net</a></span><span
+          id="aprs-link" hidden>the igate on APRS:
+          <a id="aprs-href" href="https://aprs.fi" target="_blank" rel="noopener noreferrer">aprs.fi</a></span><span
+          id="sh-link" hidden>balloons on
+          <a id="sh-href" href="https://amateur.sondehub.org" target="_blank" rel="noopener noreferrer">SondeHub</a></span></p>
         <div id="readouts" class="readouts"></div>
       </div>
       <!-- a low, wide window (app.js stLayout): the DX cluster's own column, right of the bands -->
@@ -992,6 +996,7 @@
             <legend>Where the spots go</legend>
             <input type="hidden" name="feed.telnet"><input type="hidden" name="feed.rbn"><input type="hidden" name="feed.pskreporter">
             <input type="hidden" name="feed.wsprnet"><input type="hidden" name="feed.archive"><input type="hidden" name="feed.server">
+            <input type="hidden" name="feed.aprsis"><input type="hidden" name="feed.sondehub">
             <div class="routes-wrap"><table class="routes" id="routes"></table></div>
             <small class="note-s">Each mode goes to each destination ticked for it (— : it cannot go there); a click on a
               destination's name ticks or clears its column. The telnet feed (its port below) carries FT8, FT4, JS8 and
@@ -1093,6 +1098,33 @@
             <label class="adv">FT8 / FT4 to <input name="rbn.ft_host" placeholder="the Aggregator's address" spellcheck="false" autocomplete="off">
               <small>where the Aggregator listens for them; empty = the address it connected from (the usual case). An
               Aggregator in a container needs that UDP port published to it.</small></label>
+          </fieldset>
+          <fieldset>
+            <legend>APRS-IS and SondeHub</legend>
+            <p class="mut note">An igate, receive only: what an OHF or JS8 station sends with a position goes on to
+              APRS-IS (aprs.fi shows it) — OHF's OHFD beacons by their schema (a position, a balloon, weather,
+              telemetry), a TNC2 frame sent on OHF's APRS stream, and JS8's messages to @APRSIS (GRID, CMD) — and
+              OHFD's balloons (schema 1, a live GPS fix) to SondeHub Amateur (amateur.sondehub.org). Which modes go where
+              is in Where the spots go above. The same frame goes once in 2 minutes (JS8's messages once in 10, 30 an hour); this station's own call never.</p>
+            <label class="check"><input type="checkbox" name="aprsis.enabled"> forward to APRS-IS</label>
+            <label>Login call <input name="aprsis.call" placeholder="Station → Call + -10" maxlength="9" spellcheck="false" autocomplete="off" autocapitalize="characters">
+              <small>The igate's call on APRS-IS and in every frame's path (qAO,call). Empty = Station → Call without its
+              -SSID, and -10 (the usual igate's SSID). 9 characters at most, -SSID 0–15, no /P.</small></label>
+            <label>Passcode <span class="pass-row"><input id="aprs-pass" type="password" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="digits">
+              <button type="button" id="aprs-pass-set">Set</button><button type="button" id="aprs-pass-del">Forget</button></span>
+              <small>APRS-IS's passcode for the login call (a checksum of the call without its SSID; the APRS-IS
+              servers give it to a licensed amateur). Set takes it at once — checked against the call, kept in the state
+              directory (<code>aprsis.pass</code>), never in the settings file and never shown again. Without it APRS-IS
+              takes nothing.</small></label>
+            <div class="mut note" id="aprs-pass-state" data-nofold></div>
+            <label class="adv">Server <input name="aprsis.server" placeholder="rotate.aprs2.net:14580" spellcheck="false" autocomplete="off">
+              <small>An APRS-IS server, host or host:port; empty = rotate.aprs2.net:14580 (the nearest of the T2
+              servers).</small></label>
+            <label class="check"><input type="checkbox" name="sondehub.enabled"> forward balloons to SondeHub</label>
+            <label class="adv">SondeHub address <input name="sondehub.url" placeholder="https://api.v2.sondehub.org/amateur/telemetry" spellcheck="false" autocomplete="off">
+              <small>Empty = SondeHub Amateur's own. Each balloon frame goes under Station → Call, this station's
+              place as the centre of Station → Locator's 4-character square (never the whole locator).</small></label>
+            <div class="arch" id="igate-state"></div>
           </fieldset>
           <fieldset class="adv">
             <legend>Spot archive</legend>

@@ -13,6 +13,12 @@
 // Transmitter: payload / beacon -> 48 kHz float audio for js8-tx.js
 // packetizing (TX_ULAW or TX_PCM16 on the wire).
 //
+// A Compact Narrow Short-SACK (open-hf-2800 v0.6.1-beta.3) comes back as a
+// burst with `shortSack` set ({sessionId, ackSeq, ok, nextRv, subCount,
+// ackBitmap, recGear, snrDb, evmDb, robust}), an empty payload and a
+// synthetic header without a call: an acknowledgement two other stations
+// exchanged, never an L2 frame.
+//
 // OHFD (open-hf-2800 0.6's Deep-SNR beacons): with `deep: true` and
 // ohf-deep.js loaded (one more of init's scripts) the same audio also goes to
 // OhfDeep.Scanner — the last 130 s scanned every 15 s — and each frame comes
@@ -55,6 +61,7 @@
       if (m.type === "harq.clear") { receiver.clearHarq(m.call, m.seq); return; }
       if (m.type === "busy.clearHang") { receiver.clearBusyHang(); return; }
       if (m.type === "busy.relearn") { receiver.relearnBusy(); return; }
+      if (m.type === "busy.exclude") { receiver.setBusyExclude(m.band); return; }
       if (m.type === "samples" || m.type === "gap") {
         const t0 = Date.now();
         const events = m.type === "gap" ? receiver.gap(m.count) : receiver.push(m.samples);
@@ -108,6 +115,7 @@
       narrowSlotsHz: o.narrowSlots ? o.narrowSlotsHz : [], maxCfoHz: o.maxCfoHz,
       scanIntervalSec: o.narrowSlots ? 0.35 : 0.25, busy: {offsetDb: o.busyOffsetDb},
     });
+    if (this.busyExclude) this.det.busy.setExcludeBand(this.busyExclude);
     if (!this.harq) this.harq = new D.HarqRx({turboPasses: o.turboPasses});
     this.harq.turboPasses = o.turboPasses;
     this.counters = this.counters || {bursts: 0, headers: 0, payloads: 0, decodeMs: 0, samples: 0, deepFrames: 0};
@@ -139,6 +147,11 @@
   Receiver.prototype.clearBusyHang = function () { this.det.busy.clearHang(); };
   // After a QSY or wide/narrow change: learn the noise floor again.
   Receiver.prototype.relearnBusy = function () { this.det.busy.floor = null; this.det.busy.clearHang(); };
+  // The engine's BUSY exclusion (OHFD's sub-band in narrow mode, null = none); kept over configure().
+  Receiver.prototype.setBusyExclude = function (band) {
+    this.busyExclude = band ? [Number(band[0]), Number(band[1])] : null;
+    this.det.busy.setExcludeBand(this.busyExclude);
+  };
   Receiver.prototype.push = function (samples) {
     this.counters.samples += samples.length;
     const out = this.opts.bursts
@@ -166,7 +179,8 @@
     const r = this.harq.decodeBaseband(D.audioToBaseband(p.samples, p.fsHz, p.carrierHz),
       {mode: p.modeHint, carrierHz: p.carrierHz, maxCfoHz: this.opts.maxCfoHz, acqWindowSec: narrow ? 1.6 : 0.9});
     if (r.headerOk) this.counters.headers++;
-    if (r.payloadOk) this.counters.payloads++;
+    if (r.payloadOk && !r.shortSack) this.counters.payloads++;
+    if (r.shortSack) this.counters.shortSacks = (this.counters.shortSacks || 0) + 1;
     const ms = Date.now() - t0;
     this.counters.decodeMs += ms;
     let constellation = null;
@@ -179,6 +193,7 @@
       type: "burst", t: p.t, carrierHz: p.carrierHz, mode: narrow ? "narrow" : "wide",
       detected: r.detected, headerOk: r.headerOk, payloadOk: r.payloadOk, header: headerView(r.header),
       payload: r.payloadOk ? new Uint8Array(r.payload) : null,
+      shortSack: r.shortSack ? Object.assign({}, r.shortSack) : null,
       rawDecoded: r.headerOk && !r.payloadOk && r.rawDecoded ? new Uint8Array(r.rawDecoded) : null,
       rv: r.rv, harqCombined: r.harqCombined, harqRvCount: r.harqRvCount, nextRvNeeded: r.nextRvNeeded,
       cfoHz: r.totalCfoHz, sroPpm: r.sroPpm, snrDb: r.snrDb, evmDb: r.evmDb, humHz: r.humHz,
@@ -190,7 +205,7 @@
   Receiver.prototype.stats = function () {
     const b = this.det.busy.levels();
     return Object.assign({}, this.counters, {busy: this.det.isBusy, channelBusy: b.busy, levelDb: b.levelDb, floorDb: b.floorDb,
-      active: this.det.isActive, harqEntries: this.harq.soft.size, deep: this.dscan ? this.dscan.stats() : null});
+      active: this.det.isActive, harqEntries: this.harq.soft.size, busyExclude: this.det.busy.excludeBand, deep: this.dscan ? this.dscan.stats() : null});
   };
 
   // ── TX ──

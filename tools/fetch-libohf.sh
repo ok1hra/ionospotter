@@ -9,8 +9,8 @@
 # release); a new version = a new VER and SHA here, and the bench's ABI check
 # (ohf_ref.c LIBOHF_ABI) and default path.
 set -euo pipefail
-VER=0.6.0-beta.3
-SHA=bad58c6e0c9e07ede037e28053012c480bcbbf8f3df0599d8cafe3d59ac3e58a
+VER=0.6.1-beta.3
+SHA=cbf748a320e19d5ce06a1d424060cc81e5af13812b1f877746fc2d92074bb2f5
 ASSET=open-hf-2800-$VER-linux-x86_64-sdk.tar.gz    # "-sdk-linux-x86_64" until 0.5.4
 URL=https://github.com/NT7S/open-hf-2800/releases/download/v$VER/$ASSET
 DIR=${1:-/var/tmp/skimmer-iq/libohf/$VER}

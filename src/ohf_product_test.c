@@ -21,6 +21,11 @@
  * deep item (its payload for the manager only), the hub's the same; merged,
  * one only A and B heard — alone A and B.
  *
+ * The igate (cfg.deep_frame, cfg.aprs; igate.h): the first half also sends a
+ * datagram on the APRS stream (11) from OK2DGR-7 — its TNC2 field and the
+ * OHFD frame whole come out of the callbacks, nothing else; the hub gets the
+ * same from the worker's lines.
+ *
  *   ionospotter-ohf-product-test <ionospotter-ohfd> [web/app.js]
  *
  * Copyright (C) 2026 Dan Pech OK1HRA. Part of IonoSpotter. GPL-3.0-or-later.
@@ -73,6 +78,21 @@ static void on_spot_h(const char *call, double freq_hz, int snr_db, gboolean cq,
   g_mutex_lock(&lock);
   if (user) { g_string_append_printf(spots_h, "%s|%s|%s|%u\n", call, cq ? "CQ" : "DE", msg ? msg : "", alone); }
   else { g_string_append_printf(spots_h, "%s|%s|%s|%.0f\n", call, cq ? "CQ" : "DE", msg ? msg : "", freq_hz); }
+  g_mutex_unlock(&lock);
+}
+
+/* the igate's (cfg.deep_frame, cfg.aprs): "D|call|tier|grid|seq|schema|band|Hz\n",
+ * "A|src|info|band\n" — the worker's in igates, the hub's in igates_h */
+static GString *igates, *igates_h;
+static void on_deep(const SkimHdOhfDeep *d, gpointer user) {
+  g_mutex_lock(&lock);
+  g_string_append_printf(user ? igates_h : igates, "D|%s|%s|%s|%u|%u|%s|%.0f|%s\n", d->call, d->tier, d->grid, d->seq,
+                         d->schema, d->band, d->rf, d->payload ? "json" : "-");
+  g_mutex_unlock(&lock);
+}
+static void on_aprs(const char *src, const guint8 *info, gsize n, const char *band, gpointer user) {
+  g_mutex_lock(&lock);
+  g_string_append_printf(user ? igates_h : igates, "A|%s|%.*s|%s\n", src, (int)n, (const char *)info, band);
   g_mutex_unlock(&lock);
 }
 
@@ -131,6 +151,17 @@ static GByteArray *dgram(const char *text) {
   put16(f, 7);
   put_addr(f, "OK2DGR", 0, FALSE);
   put_addr(f, "CQ", 0, TRUE);
+  g_byte_array_append(f, (const guint8 *)text, (guint)strlen(text));
+  return f;
+}
+/* a datagram on the APRS stream (11) to APRS: its payload a TNC2 information field (igate.h) */
+static GByteArray *dgram_aprs(const char *text) {
+  GByteArray *f = g_byte_array_new();
+  const guint8 h[4] = { OHF_L2_MAGIC, OHF_FT_DGRAM, 0, OHF_ST_APRS };
+  g_byte_array_append(f, h, 4);
+  put16(f, 8);
+  put_addr(f, "OK2DGR", 7, FALSE);
+  put_addr(f, "APRS", 0, TRUE);
   g_byte_array_append(f, (const guint8 *)text, (guint)strlen(text));
   return f;
 }
@@ -375,6 +406,11 @@ int main(int argc, char **argv) {
   check("tx: a datagram to CQ (G2)", ohf_tx_burst(dg->data, dg->len, "G2", "OK2DGR", 2, 0, &b));
   burst(&b);
   ohf_tx_free(&b);
+  GByteArray *da = dgram_aprs("!4506.92N/12312.30W-POTA US-3186");
+  check("tx: an APRS datagram (stream 11, G2)", ohf_tx_burst(da->data, da->len, "G2", "OK2DGR-7", 3, 0, &b));
+  burst(&b);
+  ohf_tx_free(&b);
+  g_byte_array_unref(da);
   const gsize CH = 700, nch = (st->len + CH - 1) / CH;
   for (gsize i = 0; i < nch; i++) {
     const gsize n = MIN(CH, st->len - i * CH);
@@ -400,8 +436,11 @@ int main(int argc, char **argv) {
   const gboolean on[] = { TRUE };
   /* it is a worker too: each line of its helper for a hub (below) */
   tapped = g_ptr_array_new_with_free_func(g_free);
+  igates = g_string_new(NULL);
+  igates_h = g_string_new(NULL);
   SkimHdOhfConfig cfg = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
-                          .save_dir = save, .spot = on_spot, .report = on_report, .tap = on_tap };
+                          .save_dir = save, .spot = on_spot, .report = on_report, .tap = on_tap,
+                          .deep_frame = on_deep, .aprs = on_aprs };
   SkimHdOhf *o = skim_hd_ohf_new(&cfg, 1, names, centres, rates);
   check("the band holds its dial", skim_hd_ohf_band_used(o, 0));
   const guint blk = 960;
@@ -424,7 +463,7 @@ int main(int argc, char **argv) {
   }
   for (guint w = 0; w < 1200; w++) {                  /* its last bursts decoded, the OHFD scans done */
     char *sj = skim_hd_ohf_status_json(o);
-    const gboolean done = strstr(sj, "\"payloads\":6,") && strstr(sj, "\"files\":1,") &&
+    const gboolean done = strstr(sj, "\"payloads\":7,") && strstr(sj, "\"files\":1,") &&
                           strstr(sj, "\"deep\":{\"dials\":1,\"frames\":1,");
     g_free(sj);
     if (done) { break; }
@@ -435,8 +474,15 @@ int main(int argc, char **argv) {
   skim_hd_ohf_free(o);                                /* the helper's end: a file still open written */
   g_print("  status: %s\n", sj);
   g_print("  spots:\n%s", spots->str);
-  check("six bursts, six headers, six payloads", strstr(sj, "\"bursts\":6,") && strstr(sj, "\"headers\":6,") &&
-        strstr(sj, "\"payloads\":6,"));
+  check("seven bursts, seven headers, seven payloads", strstr(sj, "\"bursts\":7,") && strstr(sj, "\"headers\":7,") &&
+        strstr(sj, "\"payloads\":7,"));
+  g_print("  igate:\n%s", igates->str);
+  check("igate: the APRS datagram's TNC2 field, its sender with its SSID",
+        strstr(igates->str, "A|OK2DGR-7|!4506.92N/12312.30W-POTA US-3186|20m\n") != NULL);
+  check("igate: the OHFD frame whole — call, tier, grid, seq, schema 0, band, dial + tone 0, its payload",
+        strstr(igates->str, "D|OK2DSN|OHFD30|JN79mm|5|0|20m|1411759") != NULL);
+  check("igate: nothing else (the chat datagram, the file, the beacon not)",
+        g_strv_length(g_strsplit(igates->str, "\n", -1)) == 3);
   check("the beacon spotted: OK1HRA, CQ, BEACON", strstr(spots->str, "OK1HRA|CQ|BEACON") != NULL);
   check("the datagram: CQ, its kind and size only, never its text",
         strstr(spots->str, "OK2DGR|CQ|DGRAM 21 B") != NULL && !strstr(spots->str, "pse k"));
@@ -467,8 +513,8 @@ int main(int argc, char **argv) {
       g_strfreev(f);
     }
     g_strfreev(r);
-    check("PSK Reporter: every decoded burst, unfolded (the beacon, the datagram, the file's four), wide, at the "
-          "dial + 1500 Hz + its CFO", n == 7 && wide == 6 && near == 6 && hra == 5 && dgr == 1);
+    check("PSK Reporter: every decoded burst, unfolded (the beacon, the two datagrams, the file's four), wide, at the "
+          "dial + 1500 Hz + its CFO", n == 8 && wide == 7 && near == 7 && hra == 5 && dgr == 2);
     check("PSK Reporter: the OHFD frame as OHFD30, its locator, dial + tone 0", deep == 1);
     check("PSK Reporter: the beacon's locator with it", grid == 1);
   }
@@ -487,8 +533,9 @@ int main(int argc, char **argv) {
     const gboolean remote[] = { TRUE };
     SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
                            .save_dir = hsave, .spot = on_spot_h, .report = on_report, .user = GINT_TO_POINTER(0),
-                           .band_remote = remote };
+                           .band_remote = remote, .deep_frame = on_deep, .aprs = on_aprs };
     SkimHdOhf *oh = skim_hd_ohf_new(&hc, 1, names, centres, rates);
+    char *ig_worker = g_strdup(igates->str);          /* the hub's (user 0) go to the same string */
     check("cluster: the hub keeps the worker's dial", skim_hd_ohf_band_used(oh, 0));
     for (guint i0 = 0; i0 < 200 * blk; i0 += blk) { skim_hd_ohf_push_at(oh, 0, iq, blk, t_us + i0); }   /* nothing taken */
     guint took = 0;
@@ -502,7 +549,7 @@ int main(int argc, char **argv) {
     check("cluster: the hub's spots are the worker's", strcmp(spots_h->str, spots->str) == 0);
     /* reports went to the same string as the worker's (user 0): twice each */
     check("cluster: the hub reports what the worker heard to PSK Reporter",
-          g_strv_length(g_strsplit(reports->str, "\n", -1)) == 15);
+          g_strv_length(g_strsplit(reports->str, "\n", -1)) == 17);
     /* a header alone (a DE spot, no report) and a narrow beacon with a CFO */
     const char *bl = NULL;
     for (guint i = 0; i < tapped->len && !bl; i++) {
@@ -518,8 +565,12 @@ int main(int argc, char **argv) {
           strstr(reports->str, "OK9NAR|N|JO70|14116513\n") || strstr(reports->str, "OK9NAR|N|JO70|14116512\n"));
     g_free(ho);
     g_free(nb);
-    check("cluster: the hub's counts (six bursts, six payloads, the file)",
-          strstr(hj, "\"bursts\":6,") && strstr(hj, "\"payloads\":6,") && strstr(hj, "\"files\":1,"));
+    check("cluster: the hub's counts (seven bursts, seven payloads, the file)",
+          strstr(hj, "\"bursts\":7,") && strstr(hj, "\"payloads\":7,") && strstr(hj, "\"files\":1,"));
+    char *ig_twice = g_strconcat(ig_worker, ig_worker, NULL);
+    check("cluster: the hub igates what the worker heard (the same lines)", strcmp(igates->str, ig_twice) == 0);
+    g_free(ig_twice);
+    g_free(ig_worker);
     check("cluster: the hub's palette: the text and the file's name", strstr(hi, "pse k") && strstr(hi, "log.adi"));
     check("cluster: the hub's OHFD frame", strstr(hj, "\"frames\":1,") && strstr(hi, "\"tier\":\"OHFD30\""));
     check("cluster: a line of no dial is refused", !skim_hd_ohf_inject_line(oh, "x") &&

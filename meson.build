@@ -876,14 +876,16 @@ endif
 # deep-frame confirmation, IQ at 48 and 192 kHz through the DSP and every
 # submode's periods).
 if js8_enabled
-  js8_sources = ['src/headless/js8.c', 'src/headless/js8_unpack.c', 'src/headless/digi_rx.c',
+  js8_sources = ['src/headless/js8.c', 'src/headless/js8_unpack.c', 'src/headless/js8_aprs.c', 'src/headless/digi_rx.c',
                  'src/headless/helper_run.c']
   ionospotter_js8_test = executable('ionospotter-js8-test', ['src/js8_test.c'] + js8_sources,
     include_directories : [include_directories('src'), engine_inc],
     dependencies : engine_deps,
     link_with : engine_lib,
   )
-  test('js8', ionospotter_js8_test, args : [ionospotter_js8d, ionospotter_js8code], timeout : 300)
+  test('js8', ionospotter_js8_test, args : [ionospotter_js8d, ionospotter_js8code,
+                                            files('tests/js8/aprs-vectors.txt'), files('web/js8/js8-jsc.bin')],
+       timeout : 300)
   # The bench on real air: a recorded cf32 through the whole [js8] (and with
   # --keep the periods' WAVs, for JS8Call).
   executable('ionospotter-js8-replay', ['src/js8_replay_main.c'] + js8_sources,
@@ -928,6 +930,27 @@ ionospotter_mqtt_test = executable('ionospotter-mqtt-test',
   dependencies : [glib_dep, gio_dep],
 )
 test('mqtt', ionospotter_mqtt_test, timeout : 60)
+
+# The igate ([aprsis], [sondehub]; igate.h): open-hf-2800 v0.6.1-beta.3's
+# ohf-igate unit tests (every OHFD schema to APRS-IS, the TNC2 relay's
+# refusals, Mic-E, calls APRS-IS drops, the SondeHub item), WIFILT's JS8
+# @APRSIS frames, the client against a stand-in APRS-IS server and SondeHub.
+ionospotter_igate_test = executable('ionospotter-igate-test',
+  ['src/igate_test.c', 'src/headless/igate.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : [glib_dep, gio_dep, soup_dep, m_dep],
+)
+test('igate', ionospotter_igate_test, timeout : 60)
+# gate js8-aprs: JS8's @APRSIS messages put together (js8_aprs.c) from the
+# data frames' text (js8_unpack.c: Huffman, JSC with web/js8/js8-jsc.bin)
+# against WIFILT's js8-protocol.js (tests/js8/aprs-vectors.txt, made by
+# tests/js8/make-aprs-vectors.js), what it refuses, the igate's lines.
+test('js8-aprs', executable('ionospotter-js8-aprs-test',
+    ['src/js8_aprs_test.c', 'src/headless/js8_aprs.c', 'src/headless/js8_unpack.c', 'src/headless/igate.c'],
+    include_directories : [include_directories('src'), engine_inc],
+    dependencies : [glib_dep, gio_dep, soup_dep, m_dep],
+  ),
+  args : [files('tests/js8/aprs-vectors.txt'), files('web/js8/js8-jsc.bin')], timeout : 60)
 
 # The governor: adaptive RTTY's hourly test (and the thermal guard).
 ionospotter_governor_test = executable('ionospotter-governor-test',
@@ -1094,6 +1117,7 @@ headless_sources = files(
   'src/headless/ppm_rbn.c',         # the clock's ppm measured against the RBN
   'src/headless/speedtest.c',       # the connection's speed: M-Lab ndt7
   'src/headless/mqtt.c',            # [mqtt]: a value from an MQTT broker in the page's top bar
+  'src/headless/igate.c',           # [aprsis], [sondehub]: OHF / JS8 to APRS-IS and SondeHub
   'src/headless/deepcw_model.c',    # the DeepCW model: check, fetch
   'src/headless/dxcc.c',            # a call's DXCC, from the map's data
   'src/headless/discovery.c',       # instances finding each other on the LAN
@@ -1143,6 +1167,7 @@ headless_sources = files(
   'src/headless/jtty.c',            # JTTY (a band's `jtty`): WSJT-X's receiver beside, to the feed
   'src/headless/ohf.c',             # OHF (a band's `ohf`): open-hf-2800's receiver beside, what was sent kept
   'src/headless/js8_unpack.c',      # what a JS8 frame says (callsigns, grid)
+  'src/headless/js8_aprs.c',        # JS8's @APRSIS messages put together (the igate)
   'src/headless/helper_run.c',      # the decoder helpers run (ft8d, wsprd)
   'src/headless/voacap.c',          # [voacap]: the VOACAP prediction (the system's voacapl)
   'src/headless/prop.c',            # each band's conditions by its own history
@@ -1238,7 +1263,7 @@ ionospotter_ohfd = executable('ionospotter-ohfd',
   dependencies : [glib_dep, zlib_dep, zstd_dep, ohf_dep],
   install : true,
 )
-# gate ohf-l2: upstream's L2 vectors and the monitor (a DGRAM's text, a file
+# gate ohf-l2: upstream's L2 vectors and the Open Spec's (spec/OHF-001), the monitor (a DGRAM's text, a file
 # of someone else's link put together from zlib chunks out of order, a hole)
 test('ohf-l2', executable('ionospotter-ohf-l2-test', ['src/headless/ohf_l2_test.c', 'src/headless/ohf_l2.c'],
   include_directories : [include_directories('src')], c_args : ohfd_args,

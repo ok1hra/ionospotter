@@ -824,6 +824,15 @@ function renderStatus(d) {
     $('#rbn-href').title = `the Reverse Beacon Network: the spots of ${rb.call}, the last 10 hours`;
   }
   $('#rbn-link').hidden = !rbOn;
+  // the igate (igate.h): its call on aprs.fi; SondeHub's map while balloons go there
+  const ag = d.aprsis, agOn = !!(ag && ag.call && ag.state !== 'off');
+  if (agOn) {
+    $('#aprs-href').href = `https://aprs.fi/info/a/${encodeURIComponent(ag.call)}`;
+    $('#aprs-href').title = `aprs.fi: ${ag.call}, the igate — what it heard is under "Stations heard"`;
+  }
+  $('#aprs-link').hidden = !agOn;
+  const shOn = !!(d.sondehub && d.sondehub.state !== 'off' && (d.sondehub.sent || 0) > 0);
+  $('#sh-link').hidden = !shOn;
   // Settings → Spots out → RBN: each FT8/FT4 dial's port (an FT# source each)
   { const fd = $('#rbn-ft-dials'), ds = rb && rb.ft && rb.ft.dials;
     if (fd) {
@@ -835,7 +844,7 @@ function renderStatus(d) {
       }
     }
   }
-  $('#map-links').hidden = !wsprOn && !pkOn && !rbOn;
+  $('#map-links').hidden = !wsprOn && !pkOn && !rbOn && !agOn && !shOn;
   const sumDec = (f) => decoded.reduce((a, b) => a + (f(b) || 0), 0);
   const ro = (k, v, tip) => `<span${tip ? ` title="${esc(tip)}"` : ''}>${k} <b>${v}</b></span>`;
   const anyRtty = decoded.some((b) => b.rtty);
@@ -1014,6 +1023,7 @@ function renderStatus(d) {
   renderDb(d.db);
   renderDatalog(d.datalog);
   renderMqtt(d.mqtt);
+  renderIgate(d.aprsis, d.sondehub);
   if (tab === 'stats') renderStatsSummary();
   window.dispatchEvent(new CustomEvent('sk-status'));   // dbsearch.js: the counts beside the search
 }
@@ -5385,6 +5395,7 @@ function fillSettings(d) {
     if (inp && d.routes && d.routes[t]) inp.value = d.routes[t].modes || 'none';
   }
   drawRoutes();
+  aprsPassShow();
   cpuShow(d.cpu);
   applyLock(f, d.may_change);
   f.classList.toggle('locked', !d.may_change);
@@ -7938,7 +7949,8 @@ on('#radio-list', 'click', (e) => {
 // cannot take is "—". /api/config gives what the file asks for (the keys of
 // before taken over) and what each can take; every mode everywhere by default.
 const ROUTE_TO = [['telnet', 'Telnet feed'], ['rbn', 'RBN Aggregator'], ['pskreporter', 'PSK Reporter'],
-  ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive'], ['server', 'IonoSpotter Server']];
+  ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive'], ['server', 'IonoSpotter Server'], ['aprsis', 'APRS-IS'],
+  ['sondehub', 'SondeHub']];
 const ROUTE_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['FT8', 'ft8'], ['FT4', 'ft4'], ['JS8', 'js8'], ['WSPR', 'wspr'], ['JTTY', 'jtty'], ['OHF', 'ohf']];
 const routeSet = (t) => new Set((($(`[name="feed.${t}"]`) || {}).value || '').split(',')
   .map((x) => x.trim().toUpperCase()).filter((x) => x && x !== 'NONE'));
@@ -7953,6 +7965,13 @@ function routeState(t) {
     : loc.length !== 6 ? ['warn', 'needs a 6-character Locator'] : null;
   if (t === 'archive') return !val('archive.dir') ? ['off', 'off — no Directory (advanced settings)'] : null;
   if (t === 'server') return !chk('server.enabled') ? ['off', 'off — IonoSpotter Server below'] : !call ? ['warn', 'needs Call'] : null;
+  if (t === 'aprsis') {
+    const ps = cfg.data && cfg.data.aprsis && cfg.data.aprsis.pass;
+    return !chk('aprsis.enabled') ? ['off', 'off — APRS-IS and SondeHub below'] : !call && !val('aprsis.call') ? ['warn', 'needs Call']
+      : ps !== 'set' ? ['warn', 'needs its passcode'] : null;
+  }
+  if (t === 'sondehub') return !chk('sondehub.enabled') ? ['off', 'off — APRS-IS and SondeHub below']
+    : !call || loc.length < 4 ? ['warn', `needs ${[!call ? 'Call' : '', loc.length < 4 ? 'Locator' : ''].filter(Boolean).join(' and ')}`] : null;
   return !call || !loc ? ['warn', `needs ${[!call ? 'Call' : '', !loc ? 'Locator' : ''].filter(Boolean).join(' and ')}`] : null;
 }
 function drawRoutes() {
@@ -7992,7 +8011,55 @@ on('#routes', 'click', (e) => {                       // a destination's name: i
 });
 // the states under the names follow the fields they read
 on('#settings', 'input', (e) => { if (/^(feed\.(call|port)|station\.locator|archive\.dir)$/.test(e.target.name || '')) drawRoutes(); });
-on('#settings', 'change', (e) => { if (e.target.name === 'rbn.enabled' || e.target.name === 'server.enabled') drawRoutes(); });
+on('#settings', 'change', (e) => {
+  if (['rbn.enabled', 'server.enabled', 'aprsis.enabled', 'sondehub.enabled'].includes(e.target.name)) drawRoutes();
+});
+on('#settings', 'input', (e) => { if (e.target.name === 'aprsis.call') drawRoutes(); });
+// ---- Settings → Spots out → APRS-IS (igate.h): the passcode, posted on its own,
+// never part of the form (the settings file's text goes into the datalog) ----
+function aprsPassShow(j, err) {
+  const el = $('#aprs-pass-state');
+  if (!el) return;
+  if (j && cfg.data) cfg.data.aprsis = j;
+  const a = (cfg.data && cfg.data.aprsis) || {};
+  el.innerHTML = err ? `<span class="bad">${esc(err)}</span>`
+    : a.pass === 'set' ? `<span class="ok">passcode set</span> for <b>${esc(a.call || '')}</b>`
+    : a.pass === 'wrong' ? `<span class="bad">the passcode kept is not ${esc(String(a.call || '').replace(/-.*/, ''))}'s</span> — set it again`
+    : `<span class="mut">no passcode${a.call ? ` for ${esc(a.call)}` : ''}</span>`;
+  drawRoutes();
+}
+on('#aprs-pass-set', 'click', async () => {
+  const f = $('#aprs-pass'), v = (f.value || '').trim();
+  if (!/^\d{1,5}$/.test(v)) { aprsPassShow(null, 'the passcode is digits, 5 at most'); return; }
+  try {
+    aprsPassShow(await post('api/aprsis', new URLSearchParams({ pass: v })));
+    f.value = '';
+  } catch (e) { aprsPassShow(null, e.message || String(e)); }
+});
+on('#aprs-pass-del', 'click', async () => {
+  try { aprsPassShow(await post('api/aprsis', new URLSearchParams({ remove: '1' }))); } catch (e) { aprsPassShow(null, e.message || String(e)); }
+});
+// the igate's state (status.json aprsis / sondehub) under the tile
+function igateAgo(t) {
+  if (!t) return '';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${(s / 3600).toFixed(1)} h ago`;
+}
+function renderIgate(a, sh) {
+  const box = $('#igate-state');
+  if (!box) return;
+  const one = (name, x, up) => !x ? `<span class="mut">${name}: off</span>`
+    : x.state === 'off' ? `${name}: <span class="warn">not sending</span> — ${esc(x.why || '')}`
+    : `${name}: ${up(x)}<small class="mut"> · ${fmt(x.sent || 0)} sent since the start` +
+      `${x.waiting ? ` · ${fmt(x.waiting)} waiting` : ''}${x.dropped ? ` · ${fmt(x.dropped)} dropped` : ''}` +
+      `${x.last_t ? ` · the last ${igateAgo(x.last_t)}` : ''}</small>` +
+      (x.last ? `<br><code class="igate-last">${esc(x.last)}</code>` : '') + (x.error ? `<div class="bad">${esc(x.error)}</div>` : '');
+  box.innerHTML = one('APRS-IS', a, (x) => x.state === 'verified'
+    ? `<span class="ok">logged in</span> as <b>${esc(x.call || '')}</b>${x.peer || x.server ? ` at ${esc(x.peer || x.server)}` : ''}`
+    : x.state === 'unverified' ? `<span class="bad">the server did not take the passcode</span> for ${esc(x.call || '')}`
+    : `<span class="warn">${esc(x.state || 'connecting')}</span>${x.server ? ` to ${esc(x.server)}` : ''}`) +
+    '<br>' + one('SondeHub', sh, (x) => `<span class="ok">on</span> as <b>${esc(x.uploader || '')}</b>`);
+}
 // ---- Settings → System → CPU (Dan, 2026-11-28): what the CPU runs at now,
 // whether the skimmer may set it, and if not the one-time root command ----
 function cpuShow(c) {

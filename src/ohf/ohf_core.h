@@ -32,7 +32,7 @@
 #define OHF_RRC_SPAN     24
 #define OHF_ZC_ROOT      5
 #define OHF_TAG_HEADER   0
-#define OHF_N_GEARS      11
+#define OHF_N_GEARS      16
 #define OHF_GRID_NONE    0x1FFFFFF
 
 /* ── arena: every temporary of one decode, freed at once ─────────────── */
@@ -55,13 +55,17 @@ typedef struct {
   const char *id, *modulation, *rate;
   bool narrow;
 } OhfGear;
-extern const OhfGear OHF_GEARS[OHF_N_GEARS];               /* G0..G7, N1..N3 */
+extern const OhfGear OHF_GEARS[OHF_N_GEARS];               /* G0..G7, N1..N3, N0 N1H N2H N4 N5 */
 int ohf_gear_index(const char *id);                         /* -1 = none */
 
 typedef struct {
   int baud; double alpha; int nData, nUw, hdrBlocks, lPre, lPost, sps;
 } OhfGeom;
 OhfGeom ohf_mode_geom(bool narrow);
+/* v0.6.1: the payload's geometry (ohf_phy::payload_geom). The header keeps the mode's
+ * 24/16 (narrow) or 96/32 (wide) blocks; the Phase B narrow gears widen their payload
+ * blocks: N0 32/16, N2H 40/16, N1H N4 N5 48/16. */
+OhfGeom ohf_payload_geom(int gearIdx);
 
 /* ── interleaver, filler, preamble, ZC ─────────────────────────────────── */
 typedef struct { int n; int *perm, *inv; } OhfIlv;
@@ -137,7 +141,7 @@ void ohf_bits_to_bytes(const uint8_t *bits, size_t nbits, uint8_t *b);  /* ceil(
 
 /* ── burst header ─────────────────────────────────────────────────────── */
 typedef struct {
-  int  gearIdx;                       /* 0..10 */
+  int  gearIdx;                       /* 0..15 */
   bool narrow;
   int  nPayloadBlocks;
   unsigned payloadLen;
@@ -154,6 +158,23 @@ bool ohf_pack_grid(const char *grid, unsigned *code, bool *is6);
 void ohf_unpack_grid(unsigned code, bool is6, char out[8]);
 void ohf_pack_payload_crc(const uint8_t *p, size_t n, uint8_t *out /* n+4 */);
 bool ohf_unpack_payload_crc(const uint8_t *raw, size_t rawn, size_t len);
+
+/* ── Compact Narrow Short-SACK (v0.6.1, framing.rs; OHF-003 §4.3): 12 bytes, no
+ * BurstHeader, right after the narrow preamble + UW — fast QPSK R1/2 shortened in
+ * 8 blocks (1.48 s) or robust π/2-BPSK R2/3 shortened in 12 (1.88 s). Sent only in a
+ * session both sides opened with FLAG_NARROW_V2. */
+#define OHF_SSACK_BYTES 12
+#define OHF_SSACK_FAST_BLOCKS 8
+#define OHF_SSACK_ROBUST_BLOCKS 12
+typedef struct OhfShortSack {
+  unsigned session, ackSeq;
+  bool ok, robust;
+  int nextRv, subCount, ackBitmap, recGear;   /* recGear 0..15 */
+  bool haveSnr, haveEvm;
+  double snrDb, evmDb;
+} OhfShortSack;
+void ohf_pack_short_sack(const OhfShortSack *s, uint8_t out[OHF_SSACK_BYTES]);
+bool ohf_unpack_short_sack(const uint8_t raw[OHF_SSACK_BYTES], OhfShortSack *s);
 
 /* ── DSP kit ──────────────────────────────────────────────────────────── */
 void  ohf_fft_pow2(double *re, double *im, int n, bool inverse);

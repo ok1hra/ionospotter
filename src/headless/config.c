@@ -6,6 +6,7 @@
 #include "engine/combiner.h"
 #include "headless/datalog.h"
 #include "headless/dxcc.h"
+#include "headless/igate.h"
 #include "headless/mqtt.h"
 #include "../../rp/agent/boards.h"
 
@@ -278,6 +279,19 @@ static const char DEFAULT_CONFIG[] =
   "# publishes\n"
   "enabled=false\n#broker=192.168.1.10\n#topic=shack/temperature\n#prefix=Shack\n#suffix=°C\n"
   "#topic2=attic/temperature\n#prefix2=Attic\n#suffix2=°C\n"
+  "\n[aprsis]\n# an igate (off by default): what carries a position goes to APRS-IS —\n"
+  "# OHF's OHFD beacons, balloons, weather and telemetry by their schema, OHF's\n"
+  "# APRS stream (a TNC2 frame sent over OHF), JS8's @APRSIS GRID and CMD;\n"
+  "# [feed] aprsis says which modes. Receive only: the path qAO,<call>. call =\n"
+  "# the login (blank = [feed] call's base + -10, the custom for an igate);\n"
+  "# server = host or host:port (rotate.aprs2.net:14580). The passcode is not\n"
+  "# kept here: Settings → Spots out, or <state>/ionospotter/aprsis.pass\n"
+  "enabled=false\n#call=\n#server=rotate.aprs2.net:14580\n"
+  "\n[sondehub]\n# OHFD's balloons (schema 1, a live GPS fix) to SondeHub Amateur\n"
+  "# (amateur.sondehub.org), under [feed] call; the station's place sent is the\n"
+  "# centre of [station] locator's 4-character square. url = the API's (blank =\n"
+  "# https://api.v2.sondehub.org/amateur/telemetry)\n"
+  "enabled=false\n#url=\n"
   "\n[server]\n# an IonoSpotter Server (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; [feed] call is the\n"
@@ -452,6 +466,9 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->page_banner_text);
   g_free(cfg->page_offline_text);
   g_free(cfg->mqtt_broker);
+  g_free(cfg->aprsis_call);
+  g_free(cfg->aprsis_server);
+  g_free(cfg->sondehub_url);
   for (guint i = 0; i < G_N_ELEMENTS(cfg->mqtt_topic); i++) {
     g_free(cfg->mqtt_topic[i]);
     g_free(cfg->mqtt_prefix[i]);
@@ -560,6 +577,26 @@ static gboolean bad_call(const SkimHdConfig *cfg, const char *call) {
   return bad;
 }
 
+char *skim_hd_config_aprsis_call(const SkimHdConfig *cfg) {
+  if (cfg->aprsis_call && *cfg->aprsis_call) { return g_strdup(cfg->aprsis_call); }
+  if (!cfg->feed_call || !*cfg->feed_call) { return NULL; }
+  /* the base: up to its -SSID or a /part (OK1ABC-1, OK1ABC/P → OK1ABC) */
+  char *b = g_ascii_strup(cfg->feed_call, -1);
+  b[strcspn(b, "-/")] = 0;
+  char *c = g_strdup_printf("%s-10", b), ok[16];
+  g_free(b);
+  if (!skim_igate_aprs_call(c, ok, sizeof ok)) {
+    g_free(c);
+    return NULL;
+  }
+  g_free(c);
+  return g_strdup(ok);
+}
+
+char *skim_hd_config_aprsis_pass_path(void) {
+  return g_build_filename(g_get_user_state_dir(), "ionospotter", "aprsis.pass", NULL);
+}
+
 gboolean skim_hd_config_call_pass(const SkimHdConfig *cfg, const char *call) {
   if (cfg->filter_mycall && cfg->feed_call && cfg->feed_call[0] && near_mycall(cfg, call)) {
     return FALSE;
@@ -599,7 +636,7 @@ static gboolean bad(GError **error, const char *path, const char *fmt, ...) {
 }
 
 const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter", "wsprnet", "archive",
-                                                   "server" };
+                                                   "server", "aprsis", "sondehub" };
 /* the telnet feed and the archive take every mode; the RBN's port CW and
  * RTTY (FT8/FT4 too since 2026-12-20, below); PSK Reporter FT8, FT4
  * and JS8 (as WSJT-X and JS8Call report); WSPRnet WSPR */
@@ -617,9 +654,12 @@ const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter
  * yet, but PSK Reporter takes and shows it (its map had 16 JTTY reports in
  * a day from other receivers, 2026-12-20) — mode "JTTY", on by default
  * (Dan, 2026-12-20: "přidej JTTY do pskreporteru") */
+/* APRS-IS takes what carries a position or an APRS frame of its own — OHF's
+ * OHFD frames and APRS stream, JS8's @APRSIS GRID / CMD; SondeHub OHFD's
+ * balloons (igate.h; Dan, 2026-12-23) */
 const guint SKIM_HD_TO_CAN[SKIM_HD_TO_N] = {
   SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT8 | SKIM_HD_R_FT4, SKIM_HD_R_ALL,
-  SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL,
+  SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL, SKIM_HD_R_OHF | SKIM_HD_R_JS8, SKIM_HD_R_OHF,
 };
 const char *const SKIM_HD_R_NAME[8] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
 
@@ -1676,6 +1716,49 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       return bad(error, path, "[mqtt] enabled needs %s", !h->mqtt_broker && !any_topic ? "broker and topic"
                  : !h->mqtt_broker ? "broker (the broker's address)" : "topic or topic2 (what is subscribed to)");
     }
+  }
+
+  /* [aprsis], [sondehub] (igate.h; Dan, 2026-12-23): off by default */
+  if (!opt_bool(kf, "aprsis", "enabled", FALSE, &h->aprsis_on, path, error)) { return FALSE; }
+  {
+    char *c = g_key_file_get_string(kf, "aprsis", "call", NULL);
+    if (c && *g_strstrip(c)) {
+      char ok[16];
+      if (!skim_igate_aprs_call(c, ok, sizeof ok)) {
+        gboolean r = bad(error, path, "[aprsis] call \"%s\": a call APRS-IS takes — 9 characters at most, "
+                         "letters, digits and an -SSID (0–15), no /P", c);
+        g_free(c);
+        return r;
+      }
+      h->aprsis_call = g_strdup(ok);
+    }
+    g_free(c);
+    char *sv = g_key_file_get_string(kf, "aprsis", "server", NULL);
+    if (sv && *g_strstrip(sv)) {
+      GSocketConnectable *na = g_network_address_parse(sv, SKIM_IGATE_APRS_PORT, NULL);
+      if (!na || strchr(sv, '/')) {
+        g_clear_object(&na);
+        gboolean r = bad(error, path, "[aprsis] server \"%s\": host or host:port", sv);
+        g_free(sv);
+        return r;
+      }
+      g_object_unref(na);
+      h->aprsis_server = g_strdup(sv);
+    }
+    g_free(sv);
+  }
+  if (!opt_bool(kf, "sondehub", "enabled", FALSE, &h->sondehub_on, path, error)) { return FALSE; }
+  {
+    char *u = g_key_file_get_string(kf, "sondehub", "url", NULL);
+    if (u && *g_strstrip(u)) {
+      if (!(g_str_has_prefix(u, "https://") || g_str_has_prefix(u, "http://")) || strpbrk(u, " \t")) {
+        gboolean r = bad(error, path, "[sondehub] url: an https:// or http:// address");
+        g_free(u);
+        return r;
+      }
+      h->sondehub_url = g_strdup(u);
+    }
+    g_free(u);
   }
 
   if (!opt_bool(kf, "rbn", "enabled", FALSE, &h->rbn_on, path, error)) { return FALSE; }
@@ -2831,6 +2914,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       upw ? SKIM_HD_R_WSPR : 0,
       SKIM_HD_R_ALL,
       SKIM_HD_R_ALL,                           /* the IonoSpotter Server: every mode */
+      SKIM_HD_R_OHF | SKIM_HD_R_JS8,           /* APRS-IS: while [aprsis] is on    */
+      SKIM_HD_R_OHF,                           /* SondeHub: while [sondehub] is on */
     };
     for (guint t = 0; ok && t < SKIM_HD_TO_N; t++) {
       h->route[t] = was[t] & SKIM_HD_TO_CAN[t];
@@ -2976,6 +3061,8 @@ const char *const SKIM_HD_EDITABLE[] = {
   "mqtt.enabled", "mqtt.broker", "mqtt.topic", "mqtt.prefix", "mqtt.suffix",
   "mqtt.topic2", "mqtt.prefix2", "mqtt.suffix2",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
+  "feed.aprsis", "feed.sondehub", "aprsis.enabled", "aprsis.call", "aprsis.server", "sondehub.enabled",
+  "sondehub.url",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level", "rbn.ft_port", "rbn.ft_host",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
@@ -3153,7 +3240,7 @@ char *skim_hd_config_import(const char *cur, gsize cur_len, const char *in_text,
  * page's own settings. */
 const char *const SKIM_HD_CLUSTER_KEEP[] = {
   "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "share", "link",
-  "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", "mqtt", NULL,
+  "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", "mqtt", "aprsis", "sondehub", NULL,
 };
 /* … a shared group's keys each side keeps: the feed's port and address,
  * where its own logs and databases lie, the RBN's raw feed the hub records */
@@ -3169,6 +3256,8 @@ const char *const SKIM_HD_CLUSTER_OFF[][2] = {
   { "server.enabled", "false" }, { "peers.enabled", "false" },  { "record.enabled", "false" },
   { "voacap.enabled", "false" }, { "ft8.upload", "false" },     { "js8.upload", "false" },
   { "wspr.upload", "false" },    { "datalog.rbn", "" },         { "ohf.save", "false" },   /* the hub keeps them */
+  { "feed.aprsis", "none" },     { "feed.sondehub", "none" },   { "aprsis.enabled", "false" },  /* the hub igates */
+  { "sondehub.enabled", "false" },
   { NULL, NULL },
 };
 
