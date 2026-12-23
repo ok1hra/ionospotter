@@ -8,11 +8,27 @@ and rejected. The CQ WW 2012 work (docs/CQWW2012.md) came first; its
 edge model, Rayleigh fade and 6-dit dah window lost ~10 points on strong
 live signals and are off since 2026-10-13.
 
+Since then (as the code stands, 2026-12-23): the default CW engine is
+v4.1 DeepCW (2026-12-11) and its spots are decided by the evidence
+extractor (`src/engine/callev.c`, docs/EXTRACTOR.md; strict the default
+preset since 2026-12-13), with nothing of the text path running
+(pipeline.c `take_text`). The extractor rules and the feed gate below
+(min_score, the unknown call's hold, fresh, fold) are v2's and v3's —
+and v4's with `SKIM_EXTRACT=current`; the station table (snap, hold) and
+the feed's dedup (memo, RBN_RESPOT_S) take every CW spot (`ev_spot`).
+v3 reads v2's decoder switches under `SKIM_V3_*` names (switches.c). A
+plain `ionospotter-replay` still decodes with v3 and the text path
+(replay_main.c; `SKIM_CW_ENGINE=v4 SKIM_EXTRACT=strict` = the product's
+way); the evidence extractor's decisions replay from a word dump with
+`ionospotter-callev-replay`.
+
 ## The bench
 
 - `ionospotter [record]` writes each band's IQ beside the decoding
-  (cf32 + .meta). The directory must be under `$HOME`: `/var/tmp` inside
-  the flatpak sandbox is RAM.
+  (cf32 + .meta). In the flatpak of those days the directory had to be
+  under `$HOME` (`/var/tmp` inside its sandbox was RAM); the flatpak
+  went with the GUI (2026-10-22) and `[record] dir` defaults to
+  `/var/tmp/ionospotter-iq` (config.c).
 - `ionospotter-replay` (`SKIM_REPLAY_TAP`) → `ionospotter-tap-replay` (live
   policy) → `skimmer-compare/tap-score.py`: the same analysis compare-web
   runs, on the replay's spot rows. A replay lands on the live numbers —
@@ -199,3 +215,7 @@ that count was too generous.
 Weak signals, mostly under 15 dB: L reads R's weak DX as garbage or
 misreads, which no rule after the decoder can recover. That needs the
 decoder to read more of them — not a policy.
+
+That decoder work came after: CW v3's weak path (2026-11-14,
+docs/CW-V3.md), then CW v4 with the evidence extractor (2026-11-22 and
+2026-12-01, docs/DEEPCW-V4.md, docs/EXTRACTOR.md).

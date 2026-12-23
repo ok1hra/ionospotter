@@ -3,6 +3,19 @@
 > Analýza konvenčního dekodéru **v2** (`src/engine/decode_cw_v2.c`, commit `463a5d7`, 2026-10-25) projektu
 > [ok1hra/ionospotter](https://github.com/ok1hra/ionospotter). DeepCW je záměrně vynechán.
 > Vložil Dan OK1HRA, 2026-11-05. Analýza vychází ze čtení kódu, nic se **nesestavovalo ani nespouštělo**. Odhady v dB jsou teoretické a musí je potvrdit replay.
+>
+> **Stav podle kódu (2026-12-23).** Kroky 1, 2, 3 a 5 postavil CW v3 (2026-11-14,
+> `src/engine/decode_cw_v3.c`, docs/CW-V3.md „What the weak path is“, „The call reader“): detektor nosné
+> s integrací (spektrum 64 bodů, EMA 2 s) a měkká presence log-odds jako gate (1.1, 1.2), pre-roll 6 s
+> (1.3), přizpůsobená statistika (derotace, 60 Hz, koherentní součet přes půl tečky) s AFC z vrcholu
+> detektoru (2), kalibrované LLR s váhou 1/L (3.1, 3.2) a čtečka značek: vynucené zarovnání SCP kandidátů
+> z textu na LLR mřížky (5.1 z textu, ne z N-best; §10 závěr 4). Krok 6 (součet přes opakování) a 5.3
+> (posterior kandidáta) jsou v evidence extraktoru CW v4 (2026-12-01, `src/engine/callev.c`,
+> docs/EXTRACTOR.md: free-ends CTC sečtené přes čtení, posterior skupiny, kalibrované P). Výchozí CW je
+> od 2026-12-11 v4.1 DeepCW (neuronová síť), na kterou se tento rozbor v2 nevztahuje; v2 a v3 zůstávají
+> volbou (`[decode] engine`). Nepostaveno: krok 4 (rychlost), 7 (hrany kanálů, silní sousedé), 8 (noise
+> blanker). Krok 0.3 ne takto: místo něj `SKIM_REPLAY_NOISE_DB` (šum přidaný celé nahrávce,
+> `replay_main.c`) a pro extraktor syntetický provoz přes pathsim (`tools/pileup-sim/`).
 
 ### Definice SNR použité v textu
 
@@ -384,6 +397,9 @@ gate) a události feedu (hold, drop, fold, send, spot). Nahrávky 1 a 2, 30/20/4
   roztržené DE/DX („CQ D X D E EA6ACA“). +0.4 recallu za +7 bustů na 5 dnech (přidané spoty ~10 % bustů).
 - Doporučení: REPOS zapnout jako výchozí (vlastní commit s `golden --update`); CQWORDS je malý obchod,
   nechat opt-in do živé zkoušky.
+- Stav (2026-12-23): REPOS zůstal opt-in (`station.c`, výchozí 0). Frekvenci spotu od 2026-11-18 řeší
+  snap a hold záznamu stanice (`SKIM_ST_SNAP` 100 Hz, `SKIM_ST_HOLD` 30 s, `station.h`; LIVE-AIR.md „Spot
+  frequency“, „One place at a time“). CQWORDS je dál opt-in (`callsign.c`).
 
 ## 9. Soft-combining opakování: oracle před stavbou (krok 6, 2026-11-10)
 

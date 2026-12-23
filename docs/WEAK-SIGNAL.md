@@ -1,6 +1,8 @@
 # Weak-signal CW: why the narrow path, and what was measured
 
 > **Status: reverted.** The code described here (commits c8d03b7…99ceb7d, together with the fresh_s feed gate 7911b37) ran live on 2026-10-02 from 10:50Z as `cw-v2+both`. Measured in skimmer-compare against the previous session (`cw-v2`, f34a1d0), it did worse than the code it replaced. The skimmer source went back to f34a1d0; the synthetic bench below did not predict live air. The skimmer-compare changes stay. Anyone picking this up again must verify against recordings of real air (`[record]` in f45793d, `replay-vs-r.py`) before trusting the sweep.
+>
+> Not in the tree since (checked 2026-12-23): the bench `skimmer-sweep` and its gate `weak-sweep` (src/sweep_test.c, synth.c), `[decode] path=both` / SkimDecodePath and decode.h's `snr_in_band` left with the revert (f27b70d; `git show 99ceb7d:src/sweep_test.c`). The fresh_s gate went too and came back the next day (8a1cbba): 120 s by default since v0.6.0 (pipeline.c `RBN_FRESH_S_DEFAULT`). The tone splitter and its focus slot stay, opt-in (`SKIM_TONE_SPLIT`, `SKIM_TONE_FOCUS`). The weak-signal work went on as CW v3's weak path (docs/WEAK-SIGNAL-PLAN.md, docs/CW-V3.md) and CW v4.
 
 Skimmer-compare (2026-10-02) compared the headless skimmer (L, cw-v2) with CW Skimmer Server (R). Both listen to the same antenna. Taken on R's SNR scale, L caught 20 / 35 / 54 / 62 / 72 / 79 % of R's stations at < 5 / 5–10 / 10–15 / 15–20 / 20–25 / ≥ 25 dB. L trailed at every SNR below ~25 dB, not only below 10. Note that binning by each side's own SNR hides this. L's old SNR was floored near 9 dB, so every weak station L caught landed in a higher bin than the ones it missed (skimmer-compare now bins on R's scale).
 
@@ -80,7 +82,11 @@ v2 now estimates carrier over noise power in the band it was fed, from its discr
 
 Above ~15 dB the new estimate compresses (30 → 22). Whether CW Skimmer's scale is SNR in 500 Hz is still open; the first live comparison will show it.
 
+Reverted with the rest: v2's `snr_db` is again its envelope's peak / floor ratio (decode_cw_v2.c, `snr_latch`); v3 measures SNR in 500 Hz itself (docs/CW-V3.md). CW Skimmer's scale was answered since: a carrier in 50 Hz against the noise density × 500 Hz (N4ZR/VE3NEA, RBN blog 2014, in docs/CW-V3.md); measured R ≈ SNR_2500 + 8 dB (branch snr-shadow, docs/WEAK-SIGNAL-PLAN.md §7).
+
 ## Still ahead
 
 - A +20 dB neighbour within 100 Hz. The splitter drops a second carrier more than 12 dB under the first (`TS_REL_DB`).
 - Live verdict: real-air A/B on long `[record]` recordings with `skimmer-compare/replay-vs-r.py`, then a night in skimmer-compare.
+
+The live verdict came: worse, and the code went back (the status at the top). The +20 dB neighbour stays open; `TS_REL_DB` is still 12 in the opt-in tone splitter (tone_split.c).
