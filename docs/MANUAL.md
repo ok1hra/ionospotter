@@ -371,9 +371,14 @@ The Phasing card answers one question per band: **does phasing pay?** Its head s
 
 The FT8/FT4 and JS8 tables show what decoding both antennas gives (WSPR, JTTY and OHF too, when they are merged — counted since the program started): messages from the combination, from each antenna alone, merged, and which antenna each band's FT8 window prefers. The counts cover the range chosen at the top of Statistics (24 h, 7 days …) and are kept on disk, so a restart or an update does not empty them; where the kept counts begin later than the range, the note under the tables says since when. The window column is the measure of now.
 
-At the bottom, a coarse waterfall of the band over days (a pixel a channel, the newest on top): *interference off the floor* or *gain*, with the band's medians on the right and a strip on the left that shows day (yellow) and night (dark blue) at the station. A key under the picture says what each colour means: red where the combination did worse than antenna A alone, grey around 0 dB, yellow to green up to +30 dB (+15 for gain); dimmed rows = one antenna alone (an estimate); black = nothing read.
+At the bottom, a coarse waterfall over at least the last 48 hours (the range at the top of Statistics when it is longer; the newest row on top). *Band* = **all bands** at first: every band on both antennas side by side, lowest on the left, a line between two bands and each band's name under its middle — where and when interference comes, band against band. Pick one band to see its channels whole (a pixel a channel, kHz below). *Show*:
 
-![The Phasing card: the summary, the 7-day verdict per band, FT8/FT4, JS8, WSPR, JTTY and OHF on both antennas, and the band's waterfall of interference](manual/st-phase.png)
+- **interference off the floor** — how far the combination took the noise floor down on the channels where no station is held, against the antenna the band's stations are better on. Grey around 0 dB: nothing to take off (the channel listens on that antenna alone); yellow to green up to +30 dB: a null took off a noise both antennas hear alike; red: an empty channel's floor came out higher than on that antenna alone. A channel where a station is held is dark teal: its weight serves the station — it adds the other antenna's own noise too, which the station's gain repays — and its number is in *gain*.
+- **gain over the better antenna** — a held station's SNR over the better antenna alone, grey around 0, yellow to green up to +15 dB, red where it lost.
+
+On the right the medians of the same rows (with all bands: the bands' median), on the left a strip with day (yellow) and night (dark blue) at the station; dimmed rows = one antenna alone (an estimate), black = nothing read. Rows written before 2026-12-22 counted a held station's channel as interference too: there a held station's channel under −1 dB is drawn dark teal as well.
+
+![The Phasing card: the summary, the 7-day verdict per band, FT8/FT4, JS8, WSPR, JTTY and OHF on both antennas, and the waterfall of interference](manual/st-phase.png)
 
 ### The folded tables
 

@@ -11,9 +11,12 @@
  *             station (the combiner steers it and the meters read it):
  *             the gain over the better antenna. NAN where there is none.
  *   gain_a    SNR_Y − SNR_A: the gain over antenna A alone (today's skimmer).
- *   drop      the floor the weight takes off antenna A's, A's own signals
- *             kept at their gain (combiner.h drop_db): the interference
- *             suppression. NAN where it is not defined.
+ *   drop      the floor the weight takes off the reference antenna's, that
+ *             antenna's own signals kept at their gain (combiner.h
+ *             drop_db): the interference suppression. Only on a channel no
+ *             station holds (not steered) — a held station's weight serves
+ *             the station, its number is the gain. NAN where it is not
+ *             defined.
  *   gain_est, drop_est  what the adaptive weight gives by the combiner's
  *             own estimates (combiner.h gain_est_db, drop_est_db) — in modes
  *             A, B and Fixed what phasing WOULD give: the waterfall line and

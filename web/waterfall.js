@@ -1341,7 +1341,7 @@ const Wf = (() => {
     }
     spg.globalAlpha = 1;
     const name = { gain: ms ? 'gain over the better antenna (thick: measured, thin: estimated)' : 'gain over the better antenna',
-                   drop: 'interference off the floor', dmax: 'deepest null (coherence)' }[line];
+                   drop: 'interference off the floor (where no station is held)', dmax: 'deepest null (coherence)' }[line];
     const sg = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)}`;
     spg.font = '700 10px RC, sans-serif'; spg.textAlign = 'right'; spg.textBaseline = 'top';
     spg.fillStyle = blue ? '#6fb7ff' : '#ffd24a';

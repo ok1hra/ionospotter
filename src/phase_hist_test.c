@@ -78,7 +78,7 @@ int main(void) {
   SkimPhaseHist *h = skim_phase_hist_open(dir, "20m", NCH, -2000.0, 125.0);
   check("opened", h != NULL);
   for (gint64 t = t0; t < t0 + 31 * 60; t++) { second(h, t, t >= t0 + 20 * 60); }
-  char *j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720);
+  char *j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720, 0);
   gsize n = 0;
   gint8 *drop = b64(j, "drop", &n), *gain = NULL;
   gsize ng = 0;
@@ -114,10 +114,38 @@ int main(void) {
     check(what, mins == 30 && held == 5 && fabs(mean[km] - 0.5) < 1e-6 && fabs(mean[ka] - 2.0) < 1e-6 &&
           cnt[km] == 20);
   }
+  {
+    /* quiet: rows 29–58 (minutes 0–29) written now, 59 still summed */
+    const char *qa = strstr(j, "\"quiet\":[");
+    guint ones = 0, at = 0, first = 0;
+    for (const char *p = qa ? qa + 9 : ""; *p && *p != ']'; p++) {
+      if (*p == ',') { at++; }
+      if (*p == '1') {
+        if (!ones) { first = at; }
+        ones++;
+      }
+    }
+    g_snprintf(what, sizeof(what), "every minute written says its drop is of the quiet channels "
+               "(quiet 1: %u rows from row %u — 30 from 29)", ones, first);
+    check(what, ones == 30 && first == r0);
+  }
   g_free(drop);
   g_free(gain);
   g_free(j);
-  j = skim_phase_hist_json(h, t0 + 30 * 60, 240, 720);
+  /* columns (the page's every band side by side): 64 channels → 16 of 4 */
+  j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720, 16);
+  drop = b64(j, "drop", &n);
+  gain = b64(j, "gain", &ng);
+  g_snprintf(what, sizeof(what), "16 columns of 4 channels: column 4 (channels 16–19) %.2f dB (12.25: their mean in quarter dB), "
+             "the gain in column 1 alone (channel 5's 6 dB)",
+             drop ? drop[r0 * 16 + 4] / 4.0 : NAN);
+  check(what, n == 60 * 16 && drop && drop[r0 * 16 + 4] == 49 && gain && gain[r0 * 16 + 1] == 24 &&
+              gain[r0 * 16 + 2] == SKIM_PHASE_NONE && strstr(j, "\"nchan\":16,") &&
+              strstr(j, "\"first_hz\":-1812.5,\"spacing_hz\":500.0,"));
+  g_free(drop);
+  g_free(gain);
+  g_free(j);
+  j = skim_phase_hist_json(h, t0 + 30 * 60, 240, 720, 0);
   check("four days → the quarter-hour rows: 960 merged to 720 at most… (240 h: tier 2, 960 rows → 480)",
         strstr(j, "\"step_min\":30") != NULL && rows_of(j) == 480);
   drop = b64(j, "drop", &n);
@@ -131,7 +159,7 @@ int main(void) {
 
   printf("== kept across a reopen\n");
   h = skim_phase_hist_open(dir, "20m", NCH, -2000.0, 125.0);
-  j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720);
+  j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720, 0);
   drop = b64(j, "drop", &n);
   check("the minutes written are there again", drop && drop[r0 * NCH + 16] == 48);
   g_free(drop);
@@ -159,7 +187,7 @@ int main(void) {
       g_file_set_contents(path1, v1, (gssize)(hdr + nrow * row1), NULL);
     }
     h = skim_phase_hist_open(dir, "20m", NCH, -2000.0, 125.0);
-    j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720);
+    j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720, 0);
     drop = b64(j, "drop", &n);
     double mean[SKIM_PHASE_HIST_NSUM];
     guint cnt[SKIM_PHASE_HIST_NSUM];
@@ -181,7 +209,7 @@ int main(void) {
   printf("== another layout\n");
   h = skim_phase_hist_open(dir, "20m", NCH * 2, -4000.0, 125.0);
   char *path = g_strdup_printf("%s/phase-20m.bin", dir), *old = g_strdup_printf("%s.old", path);
-  j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720);
+  j = skim_phase_hist_json(h, t0 + 30 * 60, 1, 720, 0);
   drop = b64(j, "drop", &n);
   check("128 channels: a new file, the old one kept as .old",
         g_file_test(old, G_FILE_TEST_EXISTS) && drop && drop[0] == SKIM_PHASE_NONE &&

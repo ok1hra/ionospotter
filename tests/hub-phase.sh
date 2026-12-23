@@ -206,6 +206,13 @@ for _ in $(seq 100); do
   sleep 1
 done
 [[ $v =~ ^[1-9] ]]; check "hub Statistics → Phasing: pc2's minutes of 20m ($v)" $? "$v"
+# all bands side by side (the page's default view): the phased bands only,
+# their channels averaged into the columns asked, rows of the quiet
+# channels' drop (pc2 writes them so; quiet 1)
+v=$(py "$(curl -s -b "$T/jarh" "http://127.0.0.1:$HHTTP/api/phase_hist?band=all&hours=1&cols=64")" \
+  '[(b["band"], b["h"]["nchan"] <= 64, b["h"]["rows"] > 0, 1 in b["h"]["quiet"]) for b in d["bands"]]')
+[[ $v == "[('20m', True, True, True)]" ]]
+check "… every band side by side: 20m alone (40m is not phased), ≤ 64 columns, the quiet channels' rows" $? "$v"
 
 # FT8 merged on pc2: the hub merges its three streams' cycles itself
 f8() { curl -s -b "$1" "http://127.0.0.1:$2/status.json" |
