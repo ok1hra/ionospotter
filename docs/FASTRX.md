@@ -21,6 +21,8 @@ slots.
   empty is fine with `[rp] stream=skrs-fast`), the agent takes an SKRS
   session of no band stream (agent 0.10), and the page has Fast RX and
   nothing to decode. `rp/agent/boards.h` `fast_slots` says each board's.
+  Run on the TRX-duo on 2026-12-14: 4 receivers at 12 kHz, 12 000 samples
+  a second, none lost (BOARDS.md "Live checks", 6).
 - **An alternative bitstream, not slots borrowed from the 24** (Dan):
   `ionospotter_rp_122_88_fast` = 16 band slots + 4 fast receivers. The
   24-slot bitstream stays; Settings → Receiver → Stream picks one. Each
@@ -71,10 +73,10 @@ The FPGA's own share of the saving is ~5 ms. The 2048-frame blocks, the
 STFT, the linear-phase filter and NetEq's buffer are where it goes —
 FPGA phasing is what makes it possible to drop the STFT and the pairer.
 
-Measured by the gates (no board yet): a packet every 1.0 ms from the
-simulated agent to the page (99 % within 2.5 ms on loopback); in the
-browser's DSP a key-down is heard 13.9 ms after its packet arrives with a
-12 ms buffer (filter 3.8, resampler 0.7, the card's block 2.7).
+Measured by the gates (before a board had the block): a packet every 1.0 ms
+from the simulated agent to the page (99 % within 2.5 ms on loopback); in
+the browser's DSP a key-down is heard 13.9 ms after its packet arrives with
+a 12 ms buffer (filter 3.8, resampler 0.7, the card's block 2.7).
 
 ## The wire
 
@@ -132,9 +134,15 @@ half-band (`skr_pack`'s `t3_*` pass-through):
   vv`, byte 6 the 12 kHz vector's bits 9:2), into `skr_pack`'s fifth FIFO
   (`FAST = 1`; `FAST = 0` merges four as before).
 
+The 125-14 Z7020's fast variant is the same N = 16; the Zynq-7010 boards'
+are N = 0 (BOARDS.md "Fast RX alone"): NT = 8, fast receiver r on slots 2r
+and 2r + 1, its registers from 11.
+
 Registers: 9 enable, 10 apply, **11 + N + 8r** (27 for N = 16): + 0 the
 phase increment (taken at control's apply, as the slots'), + 1 … + 4 ca I,
-ca Q, cb I, cb Q. Status 7 = `0x4641` << 16 | NFAST, version 0.6. The block
+ca Q, cb I, cb Q. Status 7 = `0x4641` << 16 | NFAST (0 without fast
+receivers); the version is the bitstream's (sts 1: 0.6 then, 0.9 now —
+FPGA.md). The block
 works on the RF-inverted samples, so the agent writes conj(c).
 
 `fpga/sim/run.sh skr_fast_tb`: unity gain (a −12.04 dB tone out at −12.04),
@@ -157,10 +165,12 @@ stream computed, `rlast`), and with none on no vector starts a round — the
 block's BRAMs and multipliers stand. One receiver on = its four streams.
 The testbench checks it: none on — no write, read or word for 40 vectors;
 no write or read of a receiver that is off (a round under way when `en`
-changes finishes with its mask); receiver 1 alone after 0 and 2. The fast variant
-reports version 0.7 (sts 1; the 24-slot one stays 0.6), the agent's status
-carries it (`fpga.version` → /api/redpitaya `bit_version`), and Statistics
-→ Red Pitaya marks a fast 0.6 "old — reinstall". Whether the board's
+changes finishes with its mask); receiver 1 alone after 0 and 2. The fast
+variant reported version 0.7 (sts 1; the 24-slot one stayed 0.6 — every
+variant has been 0.8 since 2026-12-11 and 0.9 since 2026-12-13, FPGA.md),
+the agent's status carries it (`fpga.version` → /api/redpitaya
+`bit_version`), and Statistics → Red Pitaya marks a fast variant older
+than 0.7 "old — reinstall". Whether the board's
 temperature comes back to the 24-slot bitstream's is to be measured on the
 air.
 
@@ -261,7 +271,9 @@ stand-in and, while CW or RTTY is open, the IQ as the waterfall's audio (a
 complex Butterworth 4 at ± 650 Hz, + 600 Hz, the real part, 12 → 8 kHz,
 a slow AGC) on the page's thread. JTTY decodes in the browser too (since
 0.14.0: WIFILT's port, USB audio, the tuned frequency as its dial). Since
-0.14.1 (Dan): one palette at a time — CW / RTTY / JTTY a switch; DeepCW's
+0.14.1 (Dan): one palette at a time — CW / RTTY / JTTY a switch, OHF too
+since 2026-12-11 (the 2.8-kHz channel as the waterfall gives it,
+`ohfFeed` in rx.js); DeepCW's
 strip is not shown, its tone and decoded bin are drawn on the page's own
 waterfall (`CwPal.marks()`, `cwMarks` in rx.js — that waterfall is finer);
 ▴ folds the open palette (height 0, it keeps decoding) and the popup
@@ -297,11 +309,11 @@ RX's TCP_NODELAY reaches the socket under the TLS (`base-io-stream`).
 
 ## Not done yet
 
-- The guide's plan (it offers the 24-slot bitstream; the fast variant is
+- The board diagram's fast receivers: its legend counts them, it draws no
+  cell of them. (The guide offers the fast variant since 2026-12-14, as
   Settings → Receiver → Stream: *… with the fast receivers*, `[rp]
-  stream=skrs-fast` — 16 slots, Install the agent puts
-  `ionospotter_rp_122_88_fast.bit` on the card beside the 24-slot one,
-  `--redpitaya install-fpga-fast`), the board diagram's fast receivers.
+  stream=skrs-fast`; Install puts the board's own `_fast.bit` on the card
+  beside its other one, `--redpitaya install-fpga-fast`.)
 - The delay measured end to end on the air (the page's numbers are the
   computed board share + RTT/2 + what the browser reports).
 - The sound itself heard: headless Chromium has no sound device; the
