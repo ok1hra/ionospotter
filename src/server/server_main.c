@@ -8,6 +8,7 @@
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
+#include "../headless/gio_types.h"
 #include "../headless/json.h"
 #include "../headless/release_keys.h"
 #include "clients.h"
@@ -429,6 +430,7 @@ static char *default_path(const char *env, const char *base, const char *file) {
 }
 
 int main(int argc, char **argv) {
+  skim_gio_types_ready();                     /* before any thread: GLib's type deadlock (gio_types.h) */
   char *config = NULL, *state = NULL;
   gboolean version = FALSE, check = FALSE, service = FALSE, setpw = FALSE;
   char *apache = NULL;

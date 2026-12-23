@@ -66,6 +66,7 @@
 #include <unistd.h>
 
 #include "headless/archive.h"
+#include "headless/gio_types.h"
 #include "headless/spotdb.h"
 #include "headless/dxcc.h"
 #include "headless/dbq.h"
@@ -7752,6 +7753,7 @@ static void own_start(Hd *h, const SkimHdConfig *c) {
 
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);        /* ssh's askpass: prints, exits */
+  skim_gio_types_ready();                     /* before any thread: GLib's type deadlock (gio_types.h) */
   skim_handoff_init();                        /* the telnet sockets of before an exec */
   skim_log_ring_install();
   Hd *h = g_new0(Hd, 1);

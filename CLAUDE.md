@@ -1375,7 +1375,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 116 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 117 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -1986,6 +1986,18 @@ here; what was done and why is in git.
 - **GLib 2.74 is the floor** (Debian 12, the AppImage's base):
   `GLIB_VERSION_MAX_ALLOWED` makes newer API a compile error. It does NOT relink
   every binary — `ninja -C builddir` first.
+- **GIO's classes are made before any thread** (2026-12-23, Dan: "najdi
+  příčinu zaseknutí"; `src/headless/gio_types.h`, gate `gio-types`):
+  `skim_gio_types_ready()` is the first call of ionospotter's and the
+  server's main. GLib's type system deadlocked a start after a page restart
+  (CI's appimage job, then hra3 1 start of ~30 in the headless-mock gate
+  under load): the main thread in g_socket_service_new's class init
+  (GSocketListener names G_TYPE_SOCKET), the extractors' comparison's thread
+  in g_socket_client_connect_to_host → the proxy resolver's GNOME module →
+  dconf → g_socket_get_type → g_type_add_interface_static (the class-init
+  lock). Such a process hangs for good — no page, no signal handler, systemd
+  waits. A new GIO object type made on the main thread while threads run
+  goes into its list; a new program that starts threads calls it first.
 - **The learned feed gate** is built in (`weights/feed-gate.ini`, GResource)
   and runs in shadow; `--feed-gate FILE` / `--feed-gate-mode off|shadow|on`
   override it per start.

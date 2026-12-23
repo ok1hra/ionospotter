@@ -523,7 +523,11 @@ check "settings: restoring it puts 2 bands back (restart)" $?
 code=$(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' --data-urlencode "name=../../headless.ini" "$U/api/rollback")
 [[ $code == 400 ]]; check "settings: restore refuses a name that is no backup" $?
 
-# wrong passwords: five a minute from one address, then 429 even for the right one
+# wrong passwords: five a minute from one address, then 429 even for the right one.
+# The limit counts a clock minute (manager.c: now / 60) — seven tries that
+# cross into the next minute see six of them through (CI, local, 2026-12-23):
+# never start them in its last 15 s.
+s=$(date +%-S); (( s >= 45 )) && sleep $((61 - s))
 wp=$(for _ in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' -H "Origin: $U" -d 'action=login&password=nope-nope' "$U/api/manager"; done)
 rp=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $U" -d 'action=login&password=gate-secret' "$U/api/manager")
 [[ $wp == "403 403 403 403 403 429 " && $rp == 429 ]]; check "manager: five wrong passwords a minute, then 429 ($wp$rp)" $?
