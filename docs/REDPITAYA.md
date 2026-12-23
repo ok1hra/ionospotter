@@ -279,8 +279,10 @@ The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
 Gate `rp-boards` (`rp_agent_test --boards`): the detection on every
 `hw_rev` and Zynq, the agent as a TRX-duo (8 slots, one instance, a stream's
 tones), a 125-14 (14 bits), `--board`, another board's bitstream, a
-125-MHz board's stock receiver and `--fpga none`. Nothing of it has run
-on a 125-14 or a TRX-duo yet.
+125-MHz board's stock receiver and `--fpga none`. On a real TRX-duo the
+agent 0.10 ran on 2026-12-13/14 (BOARDS.md "Live checks": the detection,
+monitor mode beside the board's own receiver, bitstream 0.9, the fast
+variant); nothing of it has run on a 125-14 yet.
 
 ## IonoSpotter's own bitstream (agent 0.6, `docs/FPGA.md`)
 

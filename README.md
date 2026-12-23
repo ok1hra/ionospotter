@@ -109,8 +109,13 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
    board IonoSpotter is built and run on. The **STEMlab 125-14** (Zynq-7010
    or Zynq-7020) and the **TRX-duo** (a Red Pitaya-compatible board) are
    supported too — the board is found when IonoSpotter connects and
-   Settings counts the bands against it — but neither has received a band
-   with IonoSpotter yet ([`docs/BOARDS.md`](docs/BOARDS.md)). The board's
+   Settings counts the bands against it — but neither has decoded a band
+   on the air with IonoSpotter yet. The TRX-duo was checked on a real
+   board (2026-12, a piece of wire on each input): its own receiver,
+   IonoSpotter's agent and bitstream on every slot and rate, the fast
+   receivers, uninstall, the new-user install and a power cycle; its
+   level and the two inputs' coherence are not measured yet. The 125-14
+   is simulated and timed only ([`docs/BOARDS.md`](docs/BOARDS.md)). The board's
    own receiver on its card is enough to start: Pavel Demin's
    `sdr_receiver_hpsdr`
    ([red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes)),

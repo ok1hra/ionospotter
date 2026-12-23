@@ -5,9 +5,16 @@ and since 2026-12 supports two more: the **STEMlab 125-14** (Zynq-7010 and
 Zynq-7020) and the **TRX-duo**, a Red Pitaya-compatible board — a bitstream
 for each (FPGA.md "The 125-MHz boards"), the agent and the install by
 board (REDPITAYA.md "The boards"), Settings counting the bands against
-the board found (MANUAL.md "The board"). Neither of the two has received a
-band with IonoSpotter yet: the 125-14 is simulation, synthesis and timing
-only, the TRX-duo waits for its live checks. This file keeps what was
+the board found (MANUAL.md "The board"). Neither of the two has decoded a
+band on the air with IonoSpotter yet: the 125-14 is simulation, synthesis
+and timing only; the TRX-duo went through its live checks on Dan's board
+on 2026-12-13/14 with a piece of wire on each input, no antenna ("Live
+checks" below) — the board's own receiver, the agent beside it, bitstream
+0.9 (every slot its own carrier, twins bit-identical, 48–384 kHz with no
+frame lost), uninstall, the new-user install and a power cycle, Fast RX
+alone. Still open there: the level (`fs_dbm`, a generator) and IN1/IN2's
+coherence (a splitter); its XADC reads 0, so it has no FPGA temperature.
+This file keeps what was
 established from the sources: the facts that decide the design (clock,
 ADC, pins, identity, the stock firmware on each), the decisions taken on
 them and who is credited. The plan
