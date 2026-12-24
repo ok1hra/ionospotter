@@ -7,11 +7,13 @@ ionospotter_sjtty = disabler()
 
 if ft8_enabled
   jt_args = ['-w', '-O3', '-funroll-loops', '-fno-second-underscore', '-ffree-line-length-none',
-             '-fallow-argument-mismatch', '-fno-range-check']
+             '-fallow-argument-mismatch', '-fno-range-check',
+             '-fmax-array-constructor=65536']       # waveform_kernels' sine table
   jt_inc = include_directories('.', 'jtty', '77bit')
   # in the order the modules need each other (meson orders Fortran modules
   # itself; the list is the dependency resolution's, kept readable)
   jt_common = files(
+    'fftw_tsan.f90', 'waveform_kernels.f90', 'ft8/gen_ft8wave.f90', 'jtty/jtty_frequency_mixer.f90',
     'jtty/jtty_tbcc_code_profile.f90', 'jtty/jtty_tbcc_list_decoder.f90', 'jtty/tbcc.f90',
     'jtty/jtty_tbcc_decoder.f90', 'jtty/jtty_payload_correlators.f90',
     '77bit/packjt77_schema.f90', '77bit/packjt77_grammar.f90', '77bit/packjt77.f90',
@@ -21,8 +23,8 @@ if ft8_enabled
     'jtty/jtty_peakup.f90', 'jtty/subtract_jtty.f90', 'twkfreq.f90', 'jtty/gen_jttywave.f90',
     'gfsk_pulse.f90',
   )
-  jt_lib = static_library('wsjtx-jtty', jt_common,
-    fortran_args : jt_args, include_directories : jt_inc,
+  jt_lib = static_library('wsjtx-jtty', jt_common, 'ft8var/ft8_tsan.c',
+    fortran_args : jt_args, c_args : ['-w'], include_directories : jt_inc,
     dependencies : [fftw3f_dep, m_dep],
     override_options : ['warning_level=0'])
 
