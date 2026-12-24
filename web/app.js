@@ -4316,6 +4316,23 @@ function ohfShow(bands) {
   el.innerHTML = (got.length
     ? `Decoded on ${got.map(([b, d]) => `<b>${esc(b)}</b> ${fmtKhz(d / 1000)}`).join(', ')}`
     : 'Not decoded now: no OHF frequency inside the bands ticked for OHF at their rate') + DIG_LINK + digRun(run);
+  // a frequency no band takes: why — its band (by name, or a centre within 1 MHz: any two
+  // bands lie further apart) not received, received without OHF, or ticked for OHF but
+  // too narrow at its rate (160 m at 48 kHz from its low edge stops at 1 844.3 kHz)
+  const short = (hz) => {
+    const name = (OHF_DIALS.find((x) => x[1] === hz) || [])[0] || '';
+    const mine = bands.filter((b) => b.name.replace(/-\d+$/, '') === name || Math.abs(b.hz - hz) <= 1e6)
+      .sort((a, b) => Math.abs(a.hz - hz) - Math.abs(b.hz - hz));
+    const b = mine.find((x) => x.ohf);
+    if (!b) {
+      return mine.length ? `${mine[0].name} is received, but OHF is not ticked on it (Bands & modes)`
+        : `no band ticked for OHF receives it: ${name || 'its band'} is not received (Bands & modes)`;
+    }
+    const rate = bandOwnRate(b), edge = 0.45 * rate;
+    return `${b.name} is ticked for OHF, but at ${rate / 1000} kHz it receives ${fmtKhz((b.hz - edge) / 1000)}–` +
+      `${fmtKhz((b.hz + edge) / 1000)} kHz, and this frequency needs ${fmtKhz((hz + 200) / 1000)}–` +
+      `${fmtKhz((hz + 2800) / 1000)} kHz: a wider rate or a centre of its own (Bands & modes)`;
+  };
   // the table: is the frequency received by a band ticked for OHF (as edited), is it decoded now
   const live = new Set(((o && o.on && o.dials) || []).map((d) => d.dial_hz));
   for (const tr of document.querySelectorAll('#ohf-dials tbody tr')) {
@@ -4323,7 +4340,7 @@ function ohfShow(bands) {
     const here = got.find(([, d]) => d === hz), now = ticked && live.has(hz);
     td.className = `now ${ticked && here ? 'here' : 'no'}`;
     td.textContent = !ticked ? '' : now ? '●' : here ? '○' : '–';
-    td.title = !ticked ? '' : now ? 'decoded now' : here ? `${here[0]} takes it: decoded once saved` : 'no band ticked for OHF receives it';
+    td.title = !ticked ? '' : now ? 'decoded now' : here ? `${here[0]} takes it: decoded once saved` : short(hz);
   }
 }
 on('#settings', 'input', (e) => { if (e.target.name === 'ohf.dials') { wsprShow(); drawMatrix(); } });
@@ -4881,7 +4898,7 @@ function ohfDialsFill() {
     '<th class="l">band</th><th class="k">dial, kHz</th>' +
     '<th title="the Deep-SNR beacons (OHFD30/60/120, 2500–2700 Hz above the dial) are called here — decoded with \'Deep-SNR beacons\' on">OHFD</th>' +
     '<th class="l">band plans</th>' +
-    '<th title="● decoded now · ○ a band ticked for OHF takes it (decoded once saved) · – no band ticked for OHF receives it">now</th>' +
+    '<th title="● decoded now · ○ a band ticked for OHF takes it (decoded once saved) · – no band ticked for OHF receives it at its rate (its tip says why)">now</th>' +
     '</tr></thead><tbody>' +
     OHF_DIALS.map(([band, hz, narrow, who, tip, deep]) => {
       const first = band !== prev;
