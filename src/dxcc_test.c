@@ -101,6 +101,24 @@ int main(int argc, char **argv) {
   dx("OK1XYZ/OE", "OE");
   dx("OK1XYZ/HB0", "HB0");
   dx("W1AW/KH6", "KH6");
+  /* where in its own country is no country either (Dan, 2026-12-24:
+   * America 250's W1AW/8MI was Japan by 8M, /4FL the Philippines, /7WA
+   * Algeria, /1NH none); a digit and one letter, or a part ending in a
+   * digit, is still a prefix, and 3DA is eSwatini's label */
+  dx("W1AW/1NH", "K");
+  dx("W1AW/8MI", "K");
+  dx("W1AW/4FL", "K");
+  dx("W1AW/7WA", "K");
+  dx("W1AW/0NE", "K");
+  dx("W1AW/5TX", "K");
+  dx("W1AW/9IL", "K");
+  dx("W1AW/1NH/P", "K");
+  dx("K3TW/250", "K");
+  dx("OK1XYZ/4X", "4X");
+  dx("OK1XYZ/3B8", "3B8");
+  dx("OK1XYZ/9M6", "9M6");
+  dx("OK1XYZ/3DA", "3DA");
+  dx("W1AW/KP4", "KP4");
   dx("QQQ", NULL);
   /* a label the call begins with outranks the alias's (2026-12-15): the
    * aliases "K", "F", "VK", "PY", "YU"'s "4O" … had taken these */

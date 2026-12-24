@@ -1083,10 +1083,14 @@ here; what was done and why is in git.
   `sched`. The default ini: every mode on every band. A new viewer's map:
   calls on (2026-12-06, Dan; skmap v4 turns them on once for a kept map). A portable call's DXCC is its shorter part (9A/OK1XYZ
   = Croatia; map.js `locate`, dxcc.c the same) — less what only says how it
-  is operated: /P, /MM, /AM, /QRP, /digit anywhere, and after the first part
-  any single character, /LH and three letters or more (2026-12-22, Dan:
-  SM5U/K was the USA; K/SM5U is, SM5U/K is Sweden; /A, /B, /R had no
-  country, /LH, /LGT Norway; M/ before a call is England now). A label the call itself
+  is operated or where in its own country: /P, /MM, /AM, /QRP, /digits
+  anywhere (/4, /250), and after the first part any single character, /LH,
+  three letters or more (2026-12-22, Dan: SM5U/K was the USA; K/SM5U is,
+  SM5U/K is Sweden; /A, /B, /R had no country, /LH, /LGT Norway; M/ before
+  a call is England now) and a digit with two letters or more that is no
+  label (2026-12-24, Dan: America 250's W1AW/8MI was Japan by 8M, /4FL the
+  Philippines, /1NH none; a prefix is a digit + ONE letter or ends in a
+  digit; 3DA, eSwatini's label, stays). A label the call itself
   begins with outranks the alias's when it is not shorter, and the US
   territories go by their own prefix (AH/KH/NH/WH, KP/NP/WP; KH7 Hawaii,
   KH7K Kure, KG4 Guantanamo only with a 2-letter suffix) — 2026-12-15, Dan

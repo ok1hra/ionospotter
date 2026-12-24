@@ -80,12 +80,17 @@ const SkMap = (() => {
     }
     // a portable call's country is its shorter part — 9A/OK1XYZ and OK1XYZ/9A are
     // Croatia (Dan, 2026-11-27); a call alone is itself. What only says how it is
-    // operated is no country: /P, /MM, /AM, /QRP, /digit anywhere; after the first
-    // part also any single character, /LH and three letters or more (/QRPP, /BCN,
-    // /LGT) — K/SM5U is the USA, SM5U/K Sweden (Dan, 2026-12-22: /K had made it
-    // the USA, /A, /B, /R no country at all, /LH and /LGT Norway)
+    // operated, or where in its own country, is no country: /P, /MM, /AM, /QRP,
+    // /digits anywhere (/4, /250); after the first part also any single character,
+    // /LH and three letters or more (/QRPP, /BCN, /LGT) — K/SM5U is the USA,
+    // SM5U/K Sweden (Dan, 2026-12-22: /K had made it the USA, /A, /B, /R no country
+    // at all, /LH and /LGT Norway) — and a digit with two letters or more that is
+    // no label (America 250's W1AW/1NH, /8MI — 8M had made it Japan; a prefix is a
+    // digit and one letter, 9A, or ends in a digit, 3B8; 3DA, eSwatini's, stays —
+    // Dan, 2026-12-24). dxcc.c's locate() is the same.
     const parts = String(call).toUpperCase().split('/').filter((x) => x)
-      .filter((x, i) => !/^(P|MM|AM|QRP|\d)$/.test(x) && !(i > 0 && /^(.|LH|[A-Z]{3,})$/.test(x)));
+      .filter((x, i) => !/^(P|MM|AM|QRP|\d+)$/.test(x) &&
+        !(i > 0 && (/^(.|LH|[A-Z]{3,})$/.test(x) || (/^\d[A-Z]{2,}$/.test(x) && !PFX[x]))));
     const base = parts.sort((a, b) => a.length - b.length)[0] || '';
     const norm = base.replace(/[^A-Z0-9/]/g, '');
     const terr = usTerritory(norm);
