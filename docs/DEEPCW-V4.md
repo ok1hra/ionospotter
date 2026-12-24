@@ -62,14 +62,14 @@ is AGPL and never bundled. The narrow model is MIT since deepcw-engine
 | model `model_narrow.onnx` | e04/deepcw-engine `79104fbe1ea0abd09eb27c6ebf9c6bab364d0d7f`, sha256 `fc80c4ba…46e5` | MIT, (c) 2026 e04 |
 | `weights/deepcw-v4-narrow.bin` | `tools/deepcw_narrow_extract.py` on that file, sha256 `253ffb73…0dc3` (= SDRIAK's pin) | MIT, e04's weights; `weights/deepcw-v4-narrow.NOTICE` |
 | `tools/deepcw_narrow_extract.py` | SDRIAK `850a08d965c0f8b78a05fd5ed209c00ff4cd83fb`, byte-identical | GPL-3.0-or-later |
-| `src/engine/dcw4_kernel.c`, `dcw4_encoder.h`, `conformer.inc` + `nn_v8_{avx2,sse,generic}.h` (`dcw4_encoder.inc` until 2026-12-02, now shared with DeepRTTY), `dcw4_enc_{avx2,sse,generic}.c` | C port of SDRIAK `850a08d` `deepcw_narrow_fused.{h,cpp}`, `deepcw_narrow_kernel{.h,.inc,_avx2,_sse,_generic}.cpp` | GPL-3.0-or-later |
+| `src/engine/dcw4_kernel.c`, `dcw4_encoder.h`, `conformer.inc` + `nn_v8_{avx2,sse,generic}.h` (`dcw4_encoder.inc` until 2026-12-02, now shared with DeepRTTY), `conformer16.inc` + `nn_v16_avx512.h` (ours, 2026-12-24), `dcw4_enc_{avx512,avx2,sse,generic}.c` | C port of SDRIAK `850a08d` `deepcw_narrow_fused.{h,cpp}`, `deepcw_narrow_kernel{.h,.inc,_avx2,_sse,_generic}.cpp` | GPL-3.0-or-later |
 | `src/engine/dcw4_stitch.c` (the posterior stitcher at L 1 s / G 2 s / S 3 s, greedy CTC) | e04 `examples/python/decode_morse.py` at `79104fb` through SDRIAK's `decode_deepcw2.cpp` (`850a08d`) | MIT (the stitcher), GPL-3.0-or-later (its history of committed rows) |
 
 The weights are built in as a GResource
 (`/ionospotter/dcw4/deepcw-v4-narrow.bin`, `weights/dcw4.gresource.xml`).
-The encoder is picked at run time: avx2 where it is compiled and the CPU
-has AVX2 and FMA, else sse, else generic;
-`SKIM_DCW4_ISA=auto|avx2|sse|generic` forces one. The call reader is
+The encoder is picked at run time: avx512 where it is compiled and the CPU
+has AVX-512 F, DQ and VL, else avx2 (AVX2 and FMA), else sse, else generic;
+`SKIM_DCW4_ISA=auto|avx512|avx2|sse|generic` forces one. The call reader is
 `dcw4_callread.c`, the backend (windows, words, speed, SNR) `decode_cw_v4.c`.
 
 A new model = a new blob, a new `SKIM_DCW4_BLOB_SHA256` and
@@ -95,6 +95,17 @@ kernel's own float rounding, as SDRIAK measured it:
 Encoders run the same model but do not round alike (FMA, rcpps, Cephes exp
 against libm), so a reference that must not depend on the CPU (the golden
 gate) runs `SKIM_DCW4_ISA=generic`.
+
+### AVX-512 (2026-12-24)
+
+`conformer16.inc` is `conformer.inc`'s network on 16 lanes, for DeepCW and
+DeepRTTY. It is written so that every sum is AVX2's: a lane is a column of
+its own, a reduction over 8 lanes stays one over 8 lanes, the products are
+fused where AVX2 fuses them. **The output is avx2's to the bit** — gates
+`dcw4-kernel` and `drtty-kernel` compare the two with memcmp — so a CPU with
+AVX-512 changes the cost and nothing else. On hra3 (Ryzen 9 9955HX, Zen 5,
+whose 512-bit units are full width: 2 FMAs and 2 loads a cycle measured) a
+window takes 0.86 ms against avx2's 1.56.
 
 ## Cost on hra2
 

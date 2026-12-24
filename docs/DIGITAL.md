@@ -82,6 +82,11 @@ byte-identical to before (JS8.md "Depth").
   the direct sum (gate `digi-rx`). A front end went 1.3 → 0.4 % of a core
   at 96 kHz, 1.5 → 0.6 % at 384 kHz; what is left is the shift and the
   240-tap decimator.
+- **The decimator is `src/engine/decim.c`** (2026-12-24) where the rate is a
+  whole multiple of 12 kHz: WDSP's taps and sums in its order, several
+  outputs at once — the same bits (gate `digi-rx`), a front end at 384 kHz
+  0.83 → 0.18 % of a core on hra3. WDSP's own runs at any other rate.
+  WSPR's first resampler is the same (0.63 → 0.19 %).
 - The stream's AGC is slow (RMS 1500 over ~5 s, `SKIM_DIGI_STREAM_RMS`,
   `_TAU_S`) and exactly invertible from its output: OHFD undoes it
   (OHF.md "OHFD").
