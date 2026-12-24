@@ -1,5 +1,5 @@
 project('ionospotter', 'c',
-  version : '0.18.6',
+  version : '0.18.7',
   license : 'GPL-3.0-or-later',
   default_options : [
     'c_std=c11',
