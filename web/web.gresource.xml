@@ -43,6 +43,9 @@
     <file alias="drtty/deeprtty.bin">../weights/deeprtty.bin</file>
     <!-- the CW palette's network: CW v4's own weights (e04's DeepCW v2 narrow, MIT; weights/deepcw-v4-narrow.NOTICE) -->
     <file alias="cw/deepcw-v4-narrow.bin">../weights/deepcw-v4-narrow.bin</file>
+    <!-- the CW palette's second decoder, CWformer: its worker here, its
+         50 MB in cwformer.gresource.xml (the station's binary only) -->
+    <file>cw/cwformer-worker.js</file>
     <file>ft8-palette.js</file>
     <file>js8-palette.js</file>
     <file>wspr-palette.js</file>

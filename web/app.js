@@ -6199,7 +6199,11 @@ function newVersionBusy() {
 }
 // The reload is Ctrl-F5's (hardreload.js); the files the page fetches only
 // later — workers, worklets, weights — are named here (a new one goes in).
-const HARD_EXTRA = ['cw/deepcw-worker.js', 'cw/deepcw-v4-narrow.bin', 'drtty/deeprtty-worker.js',
+// CWformer's model, start state and WebAssembly (50 MB) are not: their URLs
+// carry their SHA-256 (cwformer-worker.js PIN), a new pin is a new URL.
+const HARD_EXTRA = ['cw/deepcw-worker.js', 'cw/deepcw-v4-narrow.bin', 'cw/cwformer-worker.js',
+  'cwformer/receiver.mjs', 'cwformer/vendor/ort.wasm.min.mjs', 'cwformer/vendor/ort-wasm-simd-threaded.mjs',
+  'drtty/deeprtty-worker.js',
   'drtty/deeprtty.bin', 'js8/js8-jsc.bin', 'jtty/jtty-modem.js', 'jtty/jtty-codec.js',
   'ohf/ohf-modem.js', 'ohf/ohf-core.js', 'ohf/ohf-phy.js', 'ohf/ohf-demod.js', 'ohf/ohf-deep.js',
   'neteq/player-worklet.js', 'rx.html', 'rx.js', 'rx-dsp.js', 'rx-worklet.js'];

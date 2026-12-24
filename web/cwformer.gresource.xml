@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <!-- the CW palette's second decoder: CWformer (Harris Butler, MIT) through
+       ONNX Runtime Web (Microsoft, MIT), upstream's files unchanged
+       (cwformer/VENDOR.md). The page's own prefix, but a resource of its
+       own: 50 MB that only the station's binary carries, not every program
+       that links the page's resource for the map's data. -->
+  <gresource prefix="/ionospotter/web">
+    <file>cwformer/receiver.mjs</file>
+    <file>cwformer/receiver.json</file>
+    <file>cwformer/initial.bin</file>
+    <file>cwformer/int8.onnx</file>
+    <file>cwformer/vendor/ort.wasm.min.mjs</file>
+    <file>cwformer/vendor/ort-wasm-simd-threaded.mjs</file>
+    <file>cwformer/vendor/ort-wasm-simd-threaded.wasm</file>
+  </gresource>
+</gresources>

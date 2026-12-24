@@ -1103,6 +1103,25 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .cw-rx .mid { color: #a9b8c9; }
 .cw-rx .lo { color: var(--muted); }
 .cw-rx .cw-tail { color: var(--muted); opacity: .7; }
+/* two decoders (DeepCW D, CWformer F) side by side, as the RTTY palette's:
+   a head over each column, a row a transmission — the same in both */
+.cw-colh { flex: none; display: grid; grid-template-columns: repeat(var(--cw-n, 2), minmax(0, 1fr)); gap: 2px 8px;
+  padding: 3px 8px 2px; background: var(--panel2); border-bottom: 1px solid var(--line);
+  font: 700 10px/1.3 RC, sans-serif; letter-spacing: .06em; color: var(--muted); }
+.cw-colh[hidden] { display: none; }
+.cw-colh .cw-h { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 5px; border-left: 2px solid var(--line); cursor: help; }
+.cw-colh .cw-h small { font-weight: 400; margin-left: 4px; }
+.cw-colh .cw-h.bad small { color: var(--warn); }
+.cw-colh .cw-h.cw-D { border-left-color: rgba(111,182,255,.5); } .cw-colh .cw-h.cw-D b { color: #6fb6ff; }
+.cw-colh .cw-h.cw-F { border-left-color: rgba(95,211,195,.5); } .cw-colh .cw-h.cw-F b { color: #5fd3c3; }
+.cw-rx .cw-row { display: grid; grid-template-columns: repeat(var(--cw-n, 1), minmax(0, 1fr)); gap: 0 8px; }
+.cw-rx .cw-c[hidden] { display: none; }
+.cw-rx.cw-two { font-size: 13px; }
+.cw-rx.cw-two .cw-c { padding-left: 5px; border-left: 1px solid var(--line); }
+.cw-rx.cw-two .cw-c.cw-D { border-left-color: rgba(111,182,255,.3); }
+.cw-rx.cw-two .cw-c.cw-F { border-left-color: rgba(95,211,195,.3); }
+.cw-rx.cw-two .cw-row + .cw-row { border-top: 1px dashed var(--line); margin-top: 2px; padding-top: 2px; }
+.rp-set small { color: var(--muted); }
 /* RTTY: a button of its own, in the RTTY colour; open = filled */
 /* listening from another tab: a palette over it (waterfall.js awayUi) — the
  * spot heard in its head (dragged by it), the live cut-out, what the open

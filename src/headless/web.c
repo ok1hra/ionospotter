@@ -171,10 +171,10 @@ static gboolean gzip_wanted(SoupServerMessage *msg) {
   return yes;
 }
 
-/* data packed as gzip (level 6), NULL if zlib refused */
-static GBytes *gzip_pack(const void *data, gsize n) {
+/* data packed as gzip at a level, NULL if zlib refused */
+static GBytes *gzip_pack(const void *data, gsize n, int level) {
   z_stream z = { 0 };
-  if (deflateInit2(&z, 6, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) { return NULL; }
+  if (deflateInit2(&z, level, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) { return NULL; }
   const uLong cap = deflateBound(&z, (uLong)n);
   guint8 *out = g_malloc(cap);
   z.next_in = (Bytef *)data;
@@ -202,7 +202,7 @@ static void gzip_body(SoupServerMessage *msg, GBytes *packed) {
   GBytes *raw = soup_message_body_flatten(mb);
   gsize n = 0;
   const void *data = g_bytes_get_data(raw, &n);
-  GBytes *z = packed ? g_bytes_ref(packed) : gzip_pack(data, n);
+  GBytes *z = packed ? g_bytes_ref(packed) : gzip_pack(data, n, 6);
   if (z && g_bytes_get_size(z) < n) {
     char len[24];
     g_snprintf(len, sizeof(len), "%" G_GSIZE_FORMAT, n);
@@ -222,7 +222,12 @@ static void reply_error(SoupServerMessage *msg, guint status, const char *what) 
 }
 
 static const char *type_of(const char *path) {
-  if (g_str_has_suffix(path, ".js")) { return "text/javascript; charset=utf-8"; }
+  /* .mjs: a module (ONNX Runtime Web's, the CW palette's CWformer) — a
+   * module script under any other type is refused by the browser */
+  if (g_str_has_suffix(path, ".js") || g_str_has_suffix(path, ".mjs")) { return "text/javascript; charset=utf-8"; }
+  if (g_str_has_suffix(path, ".json")) { return "application/json"; }
+  if (g_str_has_suffix(path, ".wasm")) { return "application/wasm"; }
+  if (g_str_has_suffix(path, ".onnx")) { return "application/octet-stream"; }
   if (g_str_has_suffix(path, ".css")) { return "text/css; charset=utf-8"; }
   if (g_str_has_suffix(path, ".svg")) { return "image/svg+xml"; }
   if (g_str_has_suffix(path, ".ttf")) { return "font/ttf"; }
@@ -237,9 +242,12 @@ static const char *type_of(const char *path) {
  * (index.html twice — the manager's page and the others') */
 static GHashTable *gz_cache;
 
+/* not what is packed already, nor the CW palette's CWformer model (34 MB,
+ * 12 % smaller packed: not worth keeping a copy in memory); its WebAssembly
+ * goes packed (15 MB → 4.5 MB) */
 static gboolean packs(const char *path) {
   return !g_str_has_suffix(path, ".bin") && !g_str_has_suffix(path, ".png") && !g_str_has_suffix(path, ".jpg") &&
-         !g_str_has_suffix(path, ".woff2") && !g_str_has_suffix(path, ".wasm");
+         !g_str_has_suffix(path, ".woff2") && !g_str_has_suffix(path, ".onnx");
 }
 
 static void serve_gzip(SoupServerMessage *msg, const char *path, gboolean admin) {
@@ -254,7 +262,11 @@ static void serve_gzip(SoupServerMessage *msg, const char *path, gboolean admin)
   GBytes *z = g_hash_table_lookup(gz_cache, key);
   if (!z) {
     GBytes *raw = soup_message_body_flatten(mb);
-    z = gzip_pack(g_bytes_get_data(raw, NULL), g_bytes_get_size(raw));
+    /* a big file at level 1: the CW palette's WebAssembly (15 MB, packed
+     * once, on the main loop) takes 0.18 s for 4.5 MB instead of 0.6 s for
+     * 3.8 MB; data answers (gzip_body) stay at 6 */
+    const gsize n = g_bytes_get_size(raw);
+    z = gzip_pack(g_bytes_get_data(raw, NULL), n, n > (4u << 20) ? 1 : 6);
     g_bytes_unref(raw);
     if (z) { g_hash_table_insert(gz_cache, g_strdup(key), z); }
   }
@@ -283,8 +295,11 @@ static gboolean serve_static(SoupServerMessage *msg, const char *path, gboolean 
     const gsize len = o->len;
     soup_server_message_set_response(msg, type_of(path), SOUP_MEMORY_TAKE, g_string_free(o, FALSE), len);
   } else {
-    soup_server_message_set_response(msg, type_of(path), SOUP_MEMORY_COPY,
-                                      g_bytes_get_data(b, NULL), g_bytes_get_size(b));
+    /* the resource's own bytes, not a copy (the CWformer model is 34 MB) */
+    soup_message_headers_replace(soup_server_message_get_response_headers(msg), "Content-Type", type_of(path));
+    SoupMessageBody *mb = soup_server_message_get_response_body(msg);
+    soup_message_body_truncate(mb);
+    soup_message_body_append_bytes(mb, b);
   }
   g_bytes_unref(b);
   serve_gzip(msg, path, admin);
@@ -770,8 +785,11 @@ static void harden(SoupServerMessage *msg, const char *ancestors) {
                          strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]") ==
                              strlen(host);
   char *ws = clean ? g_strdup_printf(" ws://%s wss://%s", host, host) : g_strdup("");
+  /* 'wasm-unsafe-eval': the CW palette's CWformer compiles ONNX Runtime
+   * Web's WebAssembly (web/cwformer/vendor/, our own file) — it lets a page
+   * compile wasm, never eval a string; every script still comes from 'self' */
   char *csp = g_strdup_printf(
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
       "img-src 'self' data: blob:; connect-src 'self'%s; font-src 'self'; "
       "frame-ancestors %s; base-uri 'none'; form-action 'self'", ws, ancestors ? ancestors : "'none'");
   soup_message_headers_replace(h, "Content-Security-Policy", csp);
