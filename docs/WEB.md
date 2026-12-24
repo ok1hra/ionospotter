@@ -15,7 +15,11 @@ described here.
 ## Rules
 
 - **Plain JS, SVG and CSS — no libraries, no build step, and it works
-  offline.** Every file of `web/` is built into the binary as a GResource
+  offline.** One exception (2026-12-24, Dan's choice): ONNX Runtime Web
+  in `web/cwformer/vendor/`, copied unchanged for the CW palette's
+  CWformer (WATERFALL.md "CWformer") — its files a GResource of their own
+  (`web/cwformer.gresource.xml`), in `ionospotter` alone. Every file of
+  `web/` is built into the binary as a GResource
   (`web/web.gresource.xml`, meson's `ionospotter-web`): the map's data
   (`web/map/`, from IP-rotator), the fonts (Roboto Condensed), the logo
   and the default banner (`docs/block-diagram.svg` as
@@ -72,6 +76,7 @@ described here.
 | `web/hardreload.js` | `skHardReload`, shared with the server's page and its manager page |
 | `web/link.js`, `web/link.html` | the link ([LINK.md](LINK.md)) |
 | `web/dbsearch.js`, `web/voacap.js` | the spot search, the VOACAP layer and wheel |
+| `web/cw-palette.js`, `web/cw/`, `web/cwformer/` | the CW palette: DeepCW and CWformer, their workers, CWformer's files and ONNX Runtime Web (WATERFALL.md) |
 | `src/headless/web.c` | the server: its own connections, seats, sign-in, the manager's gate, static files, gzip, `ops`, the hooks into the program |
 | `src/headless_main.c` | the bodies: `web_status` + `status_public`, `web_stats` + `stats_public`, `spot_json` (/api/spots), `map_centre`, the POSTs |
 | `src/headless/spotlog.c` | the spots behind `/api/spots`, saved as `spots.tsv` |
@@ -86,8 +91,17 @@ described here.
   packed once and kept (index.html twice — the manager's and the
   others'); data answers as they go. stats.json packs to ~3 %, app.js to
   ~⅓. `X-Sk-Length` carries the unpacked length (Statistics' loading bar
-  reads it). Not `.bin`, PNG, JPEG, woff2 or wasm (packed already). No
-  brotli: browsers ask for it over HTTPS only.
+  reads it). Not `.bin`, `.onnx`, PNG, JPEG or woff2 (packed already, or
+  int8 weights that pack by 12 %); the CW palette's wasm is (14.8 →
+  4.5 MB, level 1 above 4 MB, so packing it once holds the main loop
+  0.18 s, not 0.6). No brotli: browsers ask for it over HTTPS only (Dan
+  asked again 2026-12-24: it would save 2 of CWformer's 50 MB). A static
+  file goes out without a copy (`soup_message_body_append_bytes` on the
+  resource's bytes).
+- **Big files by their hash**: CWformer's model, start state and wasm are
+  fetched as `…?v=<sha256's first 16>` with `cache: 'force-cache'`, so the
+  browser keeps them across `no-cache` and reloads until the pin moves;
+  they stay out of `HARD_EXTRA` (WATERFALL.md "CWformer").
 - **OPs** (`online_note` in web.c, status.json `ops`): the page's windows
   that asked for status.json in the last 15 s — one an `X-Sk-Seat` id and
   address, or one an address without an id; the table at most 8192. Every

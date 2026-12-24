@@ -4017,6 +4017,15 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     g_free(body);
     body = with;
   }
+  /* who is asking, as web.c judged it: the page's defaults that cost the
+   * station's upload go by it (the CW palette's CWformer, 50 MB, is on only
+   * for the LAN and the manager) */
+  if (body[0] == '{') {
+    const char *vw = who == SKIM_HD_WEB_MANAGER ? "manager" : who == SKIM_HD_WEB_LOCAL ? "lan" : "public";
+    char *with = g_strdup_printf("{\"viewer\":\"%s\"%s%s", vw, body[1] == '}' ? "" : ",", body + 1);
+    g_free(body);
+    body = with;
+  }
   /* [feed] address: published on purpose — after the address rule */
   if (h->cfg.feed_address && body[0] == '{') {
     char *ja = skim_json_str(h->cfg.feed_address);

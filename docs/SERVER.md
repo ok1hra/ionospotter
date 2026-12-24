@@ -392,7 +392,11 @@ page, its static files (.js .css .svg .ttf .png .bin), status.json,
 /banner.img and the socket /ws/waterfall — never a POST, any other /api/ or
 /ws/ (/api/config, /api/log, /api/db), stats.json, Fast RX (rx.html),
 link.html. `[server] kbps` (0 = none) caps the binary bytes it sends (a
-packet over the cap is dropped).
+packet over the cap is dropped). The CW palette's CWformer (.mjs, .json,
+.wasm, a 34-MB .onnx) does not come this way (2026-12-24, on purpose: 50 MB
+a visitor through the server's link): a relayed visitor is from outside,
+so it is off, and switched on in ⚙ its column says it failed; DeepCW reads
+as before (WATERFALL.md "CWformer").
 
 How many watch at once (2026-12-09, Dan: "strop nemá být v kódu pevný, ale
 vycházet z měření, a všichni po cestě mají to číslo zvládnout použít"): ONE

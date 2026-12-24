@@ -158,7 +158,11 @@ never paths (the LAN's viewers get it too). The cut is made by who asks:
 every GET hook gets `SkimHdWebWho` — `PUBLIC` (from outside), `LOCAL` (free,
 the LAN), `MANAGER` — from web.c, and `status_public` / `stats_public` in
 `headless_main.c` cut what a viewer, and further what `PUBLIC`, must not
-see; a new machine reading goes behind them.
+see; a new machine reading goes behind them. status.json's `viewer`
+(`manager` / `lan` / `public`) tells the page which of the three it is —
+only for its defaults that cost the station's upload (the CW palette's
+CWformer, 50 MB, is on only for the LAN and the manager); it decides
+nothing a server answer depends on.
 
 What goes out to everyone signed in all the same, each by Dan's word: the
 history's CPU load (`cpu`, `cpu_cw`, `cpu_rtty`, `cpu_helpers`; 2026-12-07:
@@ -270,7 +274,11 @@ manager and the LAN, from outside the centre of its cell of 3 × 3 subsquares
 few pixels, and neither the page nor its data say the subsquare.
 
 Each answer carries a Content-Security-Policy (the page's own scripts,
-styles, fonts; sockets to the `Host` asked for only; no framing),
+styles, fonts; sockets to the `Host` asked for only; no framing; and
+`'wasm-unsafe-eval'` since 2026-12-24, for the CW palette's CWformer: it
+lets the page compile WebAssembly — ONNX Runtime Web's, our own file under
+`web/cwformer/vendor/`, pinned by sha256 — never eval a string, and every
+script still comes from `'self'`; the server's page has none of it),
 `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: no-referrer`. One answer may be framed, by the pages named
 and no other: `link.html`, the bridge of the link to another web application

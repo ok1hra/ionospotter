@@ -34,9 +34,10 @@ docked in Fast RX — FASTRX.md "The page's shape"; the JS8 palette — JS8.md
 - **WIFILT's files are copied unchanged** (`web/rtty/`, `web/jtty/`,
   `web/js8/`, each with its `VENDOR.md`): a fix goes to ok1hra/wifilt first
   and is copied back with a new pin. IonoTTY's decoders (`web/ionotty/`)
-  the same way, to IonoTTY first. What is IonoSpotter's own — the audio
-  source, the tuning, the settings, the merge — lives outside those
-  directories.
+  the same way, to IonoTTY first, and CWformer with ONNX Runtime Web
+  (`web/cwformer/`, to parsimo2010/CWformer first). What is IonoSpotter's
+  own — the audio source, the tuning, the settings, the merge, the CW
+  palette's rows — lives outside those directories.
 - **The JavaScript ports are checked against their originals** by gates
   ("Gates" at the end): a change to one of them keeps its gate green.
 
@@ -237,28 +238,43 @@ no forced line there.
 `web/cw-palette.js` (`CwPal`; 2026-12-02, Dan: "a CW decoder palette in the
 waterfall, ideally the original DeepCW for the web"): CW in the bar, or a
 click on a CW spot (⚙ "opens on a CW spot"), decodes the frequency heard in
-the browser with e04's DeepCW v2 narrow network — CW v4's own weights
+the browser with two decoders, a column each (2026-12-24, Dan: "implementuj
+novy cw dekoder … do webove paletky vedle deepcw, vytvor dva bloky jako je
+to v rtty paletce"): **D** DeepCW and **F** CWformer. Over each
+column its letter, name and how fast this browser runs it; ⚙ switches
+each off on its own (one always stays on), and with one alone the palette
+is the single column it was. Credits: README and About (deepcw-engine,
+web-deep-cw-decoder, the kernel after Vojta OK1IAK's SDRIAK; CWformer by
+Harris Butler, ONNX Runtime Web by Microsoft).
+
+### DeepCW
+
+e04's DeepCW v2 narrow network — CW v4's own weights
 (`weights/deepcw-v4-narrow.bin`, served as `cw/deepcw-v4-narrow.bin`, an
 alias in `web/web.gresource.xml`), the engine's C kernel ported to plain
 JavaScript (`web/cw/deepcw-net.js`: no ONNX Runtime, no wasm, no library;
 float32 storage, double arithmetic between stores) in a Web Worker
 (`web/cw/deepcw-worker.js`). The front end is e04 web-deep-cw-decoder's at
 8 kHz: 640-sample (80 ms) Hann windows every 120 samples (15 ms), 12.5 Hz
-bins, the tone's bin ± 1 the network's input. Credits: README (deepcw-engine,
-web-deep-cw-decoder; the kernel after Vojta OK1IAK's SDRIAK).
+bins, the tone's bin ± 1 the network's input.
 
 - **The window**: the last 8 s every second, or twice the last run's time
   on a slow machine. What lies 2 s or more before the window's end is
   written for good (its context on both sides; the cut never goes through
   a character), the rest shows grey until the next window decides it.
+  Its head says how long a window took.
 - **The tone**: the loudest keyed bin (its 90th percentile over 3 s)
   within 100 Hz of 600 Hz and inside the passband; a new one only 3 dB
   louder. AUTOTUNE moves the frequency heard once after each tuning (the
-  bin steady over two windows, ≥ 10 dB), or by the pill (≥ 6 dB).
-- **The text**: key-up 2.5 s or longer since the last character = a new
-  line; 0.75 s (longer than a 5-WPM letter gap) = a space where the network
-  gave none (it has no right context for the word space at a
-  transmission's end). A character under p 0.8 is dimmer.
+  bin steady over two windows, ≥ 10 dB), or by the pill (≥ 6 dB). The
+  tone and the key's threshold are DeepCW's even while it is off: the
+  rows (below) and AUTOTUNE need them.
+- **The text**: a character goes into the row of its time; key-up 2.5 s
+  or longer inside one row (this window's threshold saw a pause the row's
+  start did not) = a new line in its cell; 0.75 s (longer than a 5-WPM
+  letter gap) = a space where the network gave none (it has no right
+  context for the word space at a transmission's end). A character under
+  p 0.8 is dimmer.
 - **The passband** is 250 Hz by default (Dan, 2026-12-05: "why 500 Hz?" —
   500 let the neighbours into the sound); the network reads 37.5 Hz of it.
 - **The noise** — the strip's floor and AUTOTUNE's SNR — is the median of
@@ -268,10 +284,92 @@ web-deep-cw-decoder; the kernel after Vojta OK1IAK's SDRIAK).
   drawn white and read 44 dB of "SNR" on noise.
 - Its settings and where it stands are per browser (localStorage `skcw`).
 
-Gate `cw-palette-net` (node): synthetic CW at 8 kHz through the palette's
-own front end, then through the JavaScript network and through CW v4's C
-kernel (`ionospotter-dcw4-ref`, the plain-array encoder): the probabilities
-within 1e-4, the same greedy text, a clean signal read as keyed.
+### CWformer
+
+Harris Butler's (parsimo2010) CWformer field v5 (MIT, release v0.5.0):
+a streaming Conformer, 12 blocks of d = 256 and 4 heads, ~20 M
+parameters (int8 weights), trained on wideband 8 kHz audio: it reads the
+palette's whole passband, not one bin. Its web receiver is copied
+unchanged into `web/cwformer/` — `int8.onnx` (34 MB), `initial.bin` (its
+start state), `receiver.json`, `receiver.mjs` — with ONNX Runtime Web
+1.31.1 (`vendor/`: `ort.wasm.min.mjs`, `ort-wasm-simd-threaded.mjs` and
+`.wasm`, byte for byte npm's `onnxruntime-web@1.31.1`), pinned by sha256
+in `web/cwformer/VENDOR.md`. Ours is the worker `web/cw/cwformer-worker.js`
+(an ES module worker; its `PIN` holds the same hashes) and the palette.
+
+- **The one library of the page** (2026-12-24, Dan's choice over a
+  port). A plain-JavaScript port as DeepCW's was measured
+  first and given up: the model needs ~2.3 GFLOP/s in real time, the
+  fastest plain-JavaScript matrix product here did 3.7 — no room. ONNX
+  Runtime Web runs it on WebAssembly with SIMD, one thread
+  (`numThreads = 1`: the page is not cross-origin isolated, so there is no
+  SharedArrayBuffer). The page's CSP has `'wasm-unsafe-eval'` for it
+  (WEB-SECURITY.md).
+- **The stream**: a step takes 1392 samples and moves on by 960 (120 ms),
+  six CTC frames, greedy over 65 tokens (letters, figures, prosigns such
+  as `<AR>`); its attention keeps 250 frames. A character comes about
+  0.2 s after its last element (gate: median 0.22 s, 0.14–0.29), and is
+  placed at the block's end − 0.2 s on the rows' clock. Under 0.7 —
+  upstream's "low confidence" — it is dimmer, under 0.4 dimmer still. It
+  hears the word space itself (no space from the key's silence).
+- **Its speed** (its head: seconds of compute a second of sound): on
+  hra3's Ryzen 9 9955HX native ONNX Runtime took 9.2 ms a step (0.08),
+  ONNX Runtime Web in node 20 ~27 ms (0.24), headless Chromium 0.21–0.36
+  beside the live service. **Behind**: 25 blocks (3 s) waiting = its
+  backlog is dropped (the worker skips blocks of an older stream by its
+  generation), it starts again and says "fell behind"; three times in
+  2 min = stopped, "too slow in this browser", until it is switched on
+  again in ⚙.
+- **A tuning** ends its stream (the old one flushed, its last characters
+  written) and starts a new one from the start state.
+- **On only for the LAN** (2026-12-24, Dan's choice): ⚙'s
+  `cwformer` unset = on when status.json's `viewer` is `lan` or
+  `manager`, off from outside and while the page does not know yet (a
+  page from outside should not cost the station's upload 50 MB unasked).
+  ⚙ says the size ("about 50 MB the first time"); a visitor who switches
+  it on keeps that choice.
+- **Fetched once**: the worker asks for the big files as
+  `…?v=<sha256's first 16>` with `cache: 'force-cache'`, so the browser's
+  copy is used even though the page's files go out `no-cache`, until a
+  new pin changes the address (they are not in `HARD_EXTRA` for that
+  reason; the small JavaScript files are). The download shows as
+  "loading N of 50 MB" in its head.
+- **Served apart**: its files are a GResource of their own
+  (`web/cwformer.gresource.xml`, same prefix), linked into `ionospotter`
+  alone — `web_res` is in five binaries, and 50 MB in each would be
+  waste. web.c serves a static file without a copy and packs the wasm
+  (14.8 → 4.5 MB, gzip level 1 above 4 MB: the main loop holds 0.18 s
+  once, not 0.6), never the `.onnx` (int8 packs by 12 %). No brotli (Dan
+  asked, 2026-12-24): browsers ask for it only over HTTPS, the LAN's page
+  is http, and it would save 2 of the 50 MB.
+- **Not through the IonoSpotter Server**: its relay passes .js .css .svg
+  .ttf .png .bin of at most 8 MB (SERVER.md), so CWformer's files do not
+  come that way and its column says it failed; there it is off unless the
+  visitor switches it on (a relayed viewer is from outside).
+
+### The rows
+
+A row is a transmission, the same stretch of the air in every column (as
+in the RTTY palette): a new one at a key-down after 2.5 s or longer of
+key-up on the tone's bin (DeepCW's threshold, even while DeepCW is off),
+and at a tuning. Each decoder's character goes into the row of its own
+time on one clock (`clk`, samples since the palette opened; DeepCW's at
+its frame's centre, CWformer's at its block's end − 0.2 s), a character up
+to 0.3 s before a row's start still into that row. CWformer is quicker
+than the key's reading: when a row starts behind characters it already
+wrote, they move into the new row. The oldest rows go past 8000
+characters; a CQ — not one of a CQ CQ run — still opens a line, inside
+its cell.
+
+Gates: `cw-palette-net` (node) — synthetic CW at 8 kHz through the
+palette's own front end, then through the JavaScript network and through
+CW v4's C kernel (`ionospotter-dcw4-ref`, the plain-array encoder): the
+probabilities within 1e-4, the same greedy text, a clean signal read as
+keyed. `cwformer-web` (node) — `VENDOR.md`'s hashes and the worker's
+`PIN` against the files, the GResources listing them, then the worker
+itself (its `fetch` from the files) on synthetic CW, plain and through a
+250 Hz passband: the exact text, the characters' delay, a new stream's
+old blocks skipped.
 
 ## The RTTY palette
 
@@ -436,6 +534,7 @@ The station's JTTY decoder and its spot rules: README's JTTY, MANUAL.md.
 | `wf-listen` | eight listeners at once on the mock, each its sound; a costly listener (`SKIM_WF_AUDIO_SLOW_US`): two come, the third refused, a retune never refused |
 | `neteq-js` | NetEq in JavaScript, bit for bit with upstream (NETEQ.md) |
 | `cw-palette-net` | the CW palette's network against CW v4's C kernel |
+| `cwformer-web` | the CW palette's CWformer: the pins, then its worker on synthetic CW (the text, the delay, a restart) |
 | `rtty-palette-net` | DeepRTTY in JavaScript against ONNX Runtime (DEEPRTTY.md) |
 | `rtty-merge` | IonoTTY's A and B against their C build; the merge |
 | `jtty-browser` | JTTY HERE on the waterfall's and Fast RX's sound |
@@ -443,4 +542,5 @@ The station's JTTY decoder and its spot rules: README's JTTY, MANUAL.md.
 The node gates skip without node.
 
 Not checked live: the waterfall's sound through NetEq over a real link
-(NETEQ.md), the merge on the air.
+(NETEQ.md), the merge on the air, CWformer on the air and in Firefox and
+Safari (Chromium only).

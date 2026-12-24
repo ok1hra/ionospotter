@@ -327,7 +327,10 @@ Settings and Log stay closed until the password is set once, as above.
   precision rules that keep its corrections from busting calls —
   [`docs/CW-V3.md`](docs/CW-V3.md)), by v2 itself (`cw:v2`,
   `[decode] engine=v2`), or by **DeepCW v1** when an ONNX Runtime and its
-  model are installed.
+  model are installed. The waterfall's **CW palette** decodes in your
+  browser with two networks side by side, DeepCW and Harris Butler's
+  CWformer, a transmission a row
+  ([manual](docs/MANUAL.md#the-decoder-palettes)).
   CQ World Wide CW 2026, the whole contest (155 band-hours) against CW
   Skimmer Server running live from the same board, the RBN as referee: CW v4
   with the evidence extractor found 86.8 % of the stations (CW Skimmer 81.0 %)
@@ -1665,6 +1668,8 @@ written with the help of Claude Code.
 | [WIFILT](https://github.com/ok1hra/wifilt) JS8 protocol module and JSC dictionary (`web/js8/`) | the JS8 palette: frames to messages, the compressed text | Dan OK1HRA; the dictionary from JS8Call | GPL-3.0 |
 | [deepcw-engine](https://github.com/e04/deepcw-engine) narrow model (`weights/deepcw-v4-narrow.bin`) | the CW v4 network's weights, and the CW palette's | e04 | MIT |
 | [web-deep-cw-decoder](https://github.com/e04/web-deep-cw-decoder) front end (`web/cw/deepcw-net.js`: the STFT and the narrow input, after its `spectrogramUtils.ts`) | the web page's CW palette | e04 | MIT |
+| [CWformer](https://github.com/parsimo2010/CWformer) field v5 web receiver (`web/cwformer/`: the model `int8.onnx`, its start state, `receiver.mjs`; unchanged, pinned in `web/cwformer/VENDOR.md`) | the CW palette's second decoder (F) beside DeepCW | Harris Butler (parsimo2010) | MIT |
+| [ONNX Runtime Web](https://onnxruntime.ai) 1.31.1 (`web/cwformer/vendor/`: `ort.wasm.min.mjs` and its WebAssembly, unchanged) | runs CWformer in the browser | Microsoft | MIT |
 | deepcw-engine's posterior stitcher (`dcw4_stitch.c`, a port) | CW v4: the network's output to characters | e04 | MIT |
 | [SDRIAK](https://github.com/bubnikv/sdriak) fused DeepCW kernel (`dcw4_kernel.c`, `dcw4_enc_*.c`, a C port; its encoder now `conformer.inc`, shared with DeepRTTY) and `tools/deepcw_narrow_extract.py` | the CW v4 forward pass on the CPU; CW v4 follows SDRIAK's DeepCW analysis ([DeepCW.md](https://github.com/bubnikv/sdriak/blob/master/decoder_modules/cw_engine/DeepCW.md)) | Vojtěch Bubník OK1IAK | GPL-3.0-or-later |
 | CW v4's call reader (`dcw4_callread.c`) and the evidence extractor (`callev.c`) | calls read against MASTER.SCP; spots from the words as evidence | Dan OK1HRA | GPL-3.0-or-later |

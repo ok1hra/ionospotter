@@ -466,6 +466,13 @@ if node_prog.found()
     args : [files('tests/cw-palette-net.js'), files('web/cw/deepcw-net.js'),
             files('weights/deepcw-v4-narrow.bin'), ionospotter_dcw4_ref],
     timeout : 120)
+  # The CW palette's CWformer (web/cwformer/, upstream's files and ONNX
+  # Runtime Web unchanged) through its worker (web/cw/cwformer-worker.js):
+  # the pins of web/cwformer/VENDOR.md and the worker's PIN against the
+  # files, and synthetic CW read to its text by the worker's own code.
+  test('cwformer-web', node_prog,
+    args : [files('tests/cwformer-web.mjs'), meson.current_source_dir() / 'web'],
+    timeout : 300)
   # The RTTY palette's DeepRTTY in JavaScript (web/drtty/deeprtty.js): the
   # network against ONNX Runtime's log-probs of tests/drtty/, and the
   # palette's path on synthetic 8 kHz audio (IQ, windows, merger, ITA2).
@@ -1221,6 +1228,14 @@ web_res = gnome.compile_resources('ionospotter-web',
   source_dir : 'web',
   c_name : 'skim_web',
 )
+# The CW palette's CWformer (web/cwformer/, 50 MB): the page's prefix, a
+# resource of its own — only the station's binary carries it, not every
+# program that links the page's resource for the map's data.
+cwformer_res = gnome.compile_resources('ionospotter-cwformer',
+  'web/cwformer.gresource.xml',
+  source_dir : 'web',
+  c_name : 'skim_cwformer',
+)
 
 # A call's DXCC from the map's data (dxcc.c = SkMap.locate) and the bad
 # calls of [filter] by prefix, call and country name.
@@ -1271,7 +1286,7 @@ ionospotter_extcmp_retro = executable('ionospotter-extcmp-retro',
 )
 
 ionospotter = executable('ionospotter',
-  ['src/headless_main.c', headless_sources, web_res, data_res],
+  ['src/headless_main.c', headless_sources, web_res, cwformer_res, data_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep, sqlite_dep, zlib_dep],
   link_with : engine_lib,

@@ -504,7 +504,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
 ### The web page
 
 - **The web page** (libsoup 3, `src/headless/web.c`; `web/` as a GResource)
-  — plain JS/SVG/CSS, no libraries, works offline; manager-only HTML sits
+  — plain JS/SVG/CSS, no libraries (but ONNX Runtime Web for CWformer),
+  works offline; manager-only HTML sits
   between `<!--admin-->` markers and is cut for others; every endpoint keeps
   docs/WEB-SECURITY.md, no gzip on a manager's endpoint; the server's page
   shares app.css, map.js, cont.js, dxc.js, hardreload.js. Status's one
@@ -627,10 +628,15 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   field); the decoders, the lock and the pairs stay on the centre.
   `web/rtty/` is WIFILT's, unchanged (a fix goes there first).
   → docs/WATERFALL.md ("The RTTY palette").
-- **The CW palette** (`web/cw-palette.js`, `web/cw/`, localStorage `skcw`)
-  — e04's DeepCW v2 narrow network (CW v4's weights) in plain JavaScript in
-  a Web Worker, on the waterfall's audio. The JS kernel follows the C one:
-  gate `cw-palette-net` (against `ionospotter-dcw4-ref`).
+- **The CW palette** (`web/cw-palette.js`, `web/cw/`, `web/cwformer/`,
+  localStorage `skcw`) — two columns on the waterfall's audio, a row a
+  transmission: D = e04's DeepCW v2 narrow network (CW v4's weights) in
+  plain JavaScript, its JS kernel following the C one; F = Harris Butler's
+  CWformer through ONNX Runtime Web, the page's one library — upstream's
+  files unchanged, pinned in `web/cwformer/VENDOR.md` and the worker's
+  `PIN` together, their own GResource in `ionospotter` alone, fetched by
+  hash. CWformer is on by default only for status.json `viewer` lan /
+  manager. Gates `cw-palette-net`, `cwformer-web`.
   → docs/WATERFALL.md ("The CW palette").
 
 ### Running it: operations and security
