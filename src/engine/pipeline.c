@@ -2918,8 +2918,54 @@ static void pairs_publish(SkimPipeline *p, const IqBlock *b, const SkimDecodeBac
  * phased, the splitter when armed), feed its decoders, collect its decodes
  * in hits. Touches channel c's state only (the helpers run chunks of
  * channels side by side; pf_wanted keeps the splitter on one thread). */
+/* A chunk's frames, read for all of its channels at once: the meters take
+ * them eight channels a step, then each channel's decoder its own. */
+typedef struct {
+  guint        n;                              /* 0: the channels read their own */
+  gboolean     ab;                             /* y: the combination of a and b  */
+  const float *a[DRAIN_FRAMES], *b[DRAIN_FRAMES];
+  float        y[DRAIN_FRAMES][2 * PF_CHUNK];
+} Rows;
+
+static void rows_chan(const float *const *row, guint k, guint n, float *iq) {
+  for (guint i = 0; i < n; i++) {
+    iq[2 * i] = row[i][2 * k];
+    iq[2 * i + 1] = row[i][2 * k + 1];
+  }
+}
+
+static void rows_read(SkimPipeline *p, guint c0, guint nch, Rows *r) {
+  r->n = 0;
+  r->ab = FALSE;
+  const guint n = p->split ? 0 : skim_channelizer_read_rows(p->bank, c0, nch, NULL, 0);
+  if (n == 0 || n > DRAIN_FRAMES ||
+      (p->comb && skim_channelizer_read_rows(p->bank_b, c0, nch, NULL, 0) != n))
+    return;
+  r->n = skim_channelizer_read_rows(p->bank, c0, nch, r->a, n);
+  if (p->comb) { skim_channelizer_read_rows(p->bank_b, c0, nch, r->b, n); }
+  if (!p->comb || p->b_missing) {              /* phase_channel: Y = A */
+    for (guint i = 0; i < n; i++) { skim_snr_meter_push_row(p->snr, c0, nch, r->a[i]); }
+    return;
+  }
+  r->ab = TRUE;
+  for (guint k = 0; k < nch; k++) {
+    float a[DRAIN_FRAMES * 2], b[DRAIN_FRAMES * 2], y[DRAIN_FRAMES * 2];
+    rows_chan(r->a, k, n, a);
+    rows_chan(r->b, k, n, b);
+    skim_combiner_process(p->comb, c0 + k, a, b, y, n);
+    for (guint i = 0; i < n; i++) {
+      r->y[i][2 * k] = y[2 * i];
+      r->y[i][2 * k + 1] = y[2 * i + 1];
+    }
+  }
+  for (guint i = 0; i < n; i++) {
+    skim_phase_meter_push_row(p->pmeter, c0, nch, r->a[i], r->b[i], r->y[i]);
+  }
+}
+
+/* r: the chunk's frames, c its k-th channel. */
 static void chan_pass(SkimPipeline *p, const SkimDecodeBackend *cw, const IqBlock *b,
-                      guint c, GArray *hits) {
+                      guint c, const Rows *r, guint k, GArray *hits) {
   float buf[DRAIN_FRAMES * 2];
   SkimDecode d;
   SkimToneSplit *sp = p->split ? p->split[c] : NULL;
@@ -2931,11 +2977,25 @@ static void chan_pass(SkimPipeline *p, const SkimDecodeBackend *cw, const IqBloc
   if (cw->set_freq && !sp) {
     cw->set_freq(p->dec[SL(c, WIDE_LANE)], chan_hz);
   }
-  guint n;
-  while ((n = skim_channelizer_read(p->bank, c, buf, DRAIN_FRAMES)) > 0) {
+  guint n, left = r->n;
+  const gboolean rows = left > 0;
+  while ((n = rows ? left : skim_channelizer_read(p->bank, c, buf, DRAIN_FRAMES)) > 0) {
     float la[DRAIN_FRAMES * 2], lb[DRAIN_FRAMES * 2];
     gboolean have_ab = FALSE;
-    if (p->comb) {
+    if (rows) {
+      left = 0;
+      have_ab = r->ab;
+      if (have_ab) {
+        rows_chan(r->a, k, n, la);
+        rows_chan(r->b, k, n, lb);
+        for (guint i = 0; i < n; i++) {
+          buf[2 * i] = r->y[i][2 * k];
+          buf[2 * i + 1] = r->y[i][2 * k + 1];
+        }
+      } else {
+        rows_chan(r->a, k, n, buf);
+      }
+    } else if (p->comb) {
       have_ab = phase_channel(p, c, buf, n, la, lb);   /* buf: A → the combination */
     } else {
       skim_snr_meter_push(p->snr, c, buf, n);
@@ -3032,10 +3092,17 @@ static void bank_push_task(SkimPipeline *p, guint t) {
   }
 }
 
+/* PF_CHUNK channels from c0 on. */
+static void chan_chunk(SkimPipeline *p, const SkimDecodeBackend *cw, const IqBlock *b, guint c0,
+                       GArray *hits) {
+  const guint nch = MIN((guint)PF_CHUNK, p->nchan - c0);
+  Rows r;
+  rows_read(p, c0, nch, &r);
+  for (guint k = 0; k < nch; k++) { chan_pass(p, cw, b, c0 + k, &r, k, hits); }
+}
+
 static void chan_chunk_task(SkimPipeline *p, guint t) {
-  const SkimDecodeBackend *cw = pipe_backend(p);
-  const guint c1 = MIN((t + 1) * PF_CHUNK, p->nchan);
-  for (guint c = t * PF_CHUNK; c < c1; c++) { chan_pass(p, cw, p->pf_block, c, p->chits[t]); }
+  chan_chunk(p, pipe_backend(p), p->pf_block, t * PF_CHUNK, p->chits[t]);
 }
 
 static void process_block(SkimPipeline *p, IqBlock *b) {
@@ -3184,7 +3251,7 @@ static void process_block(SkimPipeline *p, IqBlock *b) {
       g_array_set_size(h, 0);
     }
   } else {
-    for (guint c = 0; c < p->nchan; c++) { chan_pass(p, cw, b, c, p->hits); }
+    for (guint c = 0; c < p->nchan; c += PF_CHUNK) { chan_chunk(p, cw, b, c, p->hits); }
   }
   dispatch_hits(p, b, cw);
   if (p->pairs && cw->held_pair) { pairs_publish(p, b, cw); }

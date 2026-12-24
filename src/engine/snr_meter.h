@@ -41,6 +41,13 @@ void          skim_snr_meter_free(SkimSnrMeter *m);
 void   skim_snr_meter_push(SkimSnrMeter *m, guint chan, const float *iq,
                            guint nframes);
 
+/* The same for one sample of nch channels from c0 on (row: I/Q of each, side
+ * by side — a channelizer's row): the same bits, for an eighth of the work
+ * where c0 is a multiple of 8. Channels of different groups of 8 may be
+ * pushed from different threads at once. */
+void   skim_snr_meter_push_row(SkimSnrMeter *m, guint c0, guint nch,
+                               const float *row);
+
 /* Noise bandwidth of a CW channel (skim_channelizer_new, default
  * prototype) per Hz of channel spacing: 106.4 Hz at 125 Hz, measured with
  * white noise against a centred carrier (0 dB; -0.1 dB at 25 Hz off). */

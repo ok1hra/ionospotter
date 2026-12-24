@@ -288,6 +288,27 @@ guint skim_channelizer_read(SkimChannelizer *ch, guint chan, float *iq,
   return n;
 }
 
+guint skim_channelizer_read_rows(SkimChannelizer *ch, guint c0, guint nch,
+                                 const float **row, guint max_rows) {
+  if (nch == 0 || c0 >= ch->M || nch > ch->M - c0)
+    return 0;
+  const guint64 rd = ch->rd[c0], n = ch->wr - rd;
+  if (n == 0 || n > RING_CAP)
+    return 0;
+  for (guint c = c0 + 1; c < c0 + nch; c++) {
+    if (ch->rd[c] != rd)
+      return 0;
+  }
+  if (!row)
+    return (guint)n;
+  const guint take = (guint)MIN(n, (guint64)max_rows);
+  for (guint i = 0; i < take; i++) {
+    row[i] = ch->ring + ((gsize)((rd + i - ch->base) % RING_CAP) * ch->M + c0) * 2;
+  }
+  for (guint c = c0; c < c0 + nch; c++) { ch->rd[c] = rd + take; }
+  return take;
+}
+
 guint64 skim_channelizer_dropped(const SkimChannelizer *ch) {
   guint64 n = 0;
   for (guint c = 0; c < ch->M; c++) {

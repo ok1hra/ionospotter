@@ -82,6 +82,15 @@ void skim_phase_meter_push(SkimPhaseMeter *m, guint chan, const float *a,
   skim_snr_meter_push(m->snr[SKIM_PH_Y], chan, y, n);
 }
 
+void skim_phase_meter_push_row(SkimPhaseMeter *m, guint c0, guint nch, const float *a,
+                               const float *b, const float *y) {
+  if (!m)
+    return;
+  skim_snr_meter_push_row(m->snr[SKIM_PH_A], c0, nch, a);
+  skim_snr_meter_push_row(m->snr[SKIM_PH_B], c0, nch, b);
+  skim_snr_meter_push_row(m->snr[SKIM_PH_Y], c0, nch, y);
+}
+
 static int cmp_d(const void *a, const void *b) {
   const double x = *(const double *)a, y = *(const double *)b;
   return x < y ? -1 : x > y;
