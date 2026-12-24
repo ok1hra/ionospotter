@@ -101,6 +101,22 @@ typedef void (*SkimHdOhfDeepCb)(const SkimHdOhfDeep *d, gpointer user);
  * sender (the L2 source, SSID kept), its bytes, the band (a reader thread). */
 typedef void (*SkimHdOhfAprsCb)(const char *src, const guint8 *info, gsize n, const char *band, gpointer user);
 
+/* What a station sent to an addressee (a reader thread), for the inbox
+ * (inbox.h): every T and X line — the L2 source and destination ("CQ",
+ * "#NAME" and the other broadcasts too: the caller matches dst), kind the
+ * frame or stream ("DGRAM", "CHAT", "FILE" …), its words (valid UTF-8; a
+ * file's "name · size"), file the saved file relative to the OHF dir (NULL =
+ * not kept), link TRUE for a link's stream in order (a chat comes in
+ * pieces), whole FALSE for a file not whole or its SHA-256 wrong; RF and
+ * SNR of the burst, its band, the time (unix s). */
+typedef struct {
+  const char *src, *dst, *kind, *text, *file, *band;
+  double      rf, snr;
+  gint64      t;
+  gboolean    link, whole;
+} SkimHdOhfText;
+typedef void (*SkimHdOhfTextCb)(const SkimHdOhfText *m, gpointer user);
+
 /* A sender heard (a reader thread): a burst whose header was read, its call
  * (SSID gone), band and SNR — the statistics' "calls decoded". */
 typedef void (*SkimHdOhfHeardCb)(const char *call, const char *band, double snr_db, gpointer user);
@@ -132,6 +148,7 @@ typedef struct {
   SkimHdOhfReportCb report;            /* PSK Reporter's stations (NULL = none)  */
   SkimHdOhfDeepCb deep_frame;          /* the igate's OHFD frames (NULL = none)  */
   SkimHdOhfAprsCb aprs;                /* the igate's APRS stream (NULL = none)  */
+  SkimHdOhfTextCb text;                /* the inbox's: texts and files (NULL = none) */
   gpointer        user;
   /* the cluster: a hub's receivers a worker decodes — fed no IQ here, their
    * lines come in by skim_hd_ohf_inject_line (NULL = none) */

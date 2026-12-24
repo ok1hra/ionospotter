@@ -8,6 +8,7 @@
 #include "headless/dxcc.h"
 #include "headless/igate.h"
 #include "headless/mqtt.h"
+#include "headless/inbox.h"
 #include "../../rp/agent/boards.h"
 
 #include <gio/gio.h>
@@ -301,6 +302,15 @@ static const char DEFAULT_CONFIG[] =
   "# there; rig, antenna = words shown there. The ownership token is not kept\n"
   "# here: Settings → Spots out, or <state>/ionospotter/ohfd_org.token\n"
   "enabled=false\n#url=\n#web_url=\n#rig=\n#antenna=\n"
+  "\n[inbox]\n# messages to the station: what JS8 and OHF carry for a call watched here\n"
+  "# — a JS8 message directed to it (or relayed, or left with another station\n"
+  "# for it: > and MSG TO:), an OHF datagram, a link's chat or a file sent to\n"
+  "# it — is kept in <state>/ionospotter/inbox.tsv, and the web page's header\n"
+  "# says so to the local network and the manager (never to a visitor from\n"
+  "# outside). calls = what is watched, separated by commas or spaces: a call\n"
+  "# in any form (OK1ABC is OK1ABC/P and OHF's OK1ABC-7 too), a JS8 group\n"
+  "# (@EMCOMM) or an OHF name (#NET); blank = [feed] call (its base)\n"
+  "enabled=true\ncalls=\n"
   "\n[server]\n# an IonoSpotter Server (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; [feed] call is the\n"
@@ -482,6 +492,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->ohfd_web_url);
   g_free(cfg->ohfd_rig);
   g_free(cfg->ohfd_antenna);
+  g_strfreev(cfg->inbox_calls);
   for (guint i = 0; i < G_N_ELEMENTS(cfg->mqtt_topic); i++) {
     g_free(cfg->mqtt_topic[i]);
     g_free(cfg->mqtt_prefix[i]);
@@ -1821,6 +1832,44 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     }
   }
 
+  /* [inbox] (inbox.h; Dan, 2026-12-24): on by default — it keeps only what
+   * is sent to the calls watched; calls blank = [feed] call's base */
+  if (!opt_bool(kf, "inbox", "enabled", TRUE, &h->inbox_on, path, error)) { return FALSE; }
+  {
+    char *v = g_key_file_get_string(kf, "inbox", "calls", NULL);
+    if (v && *g_strstrip(v)) {
+      char **parts = g_strsplit_set(v, ", \t;", -1);
+      GPtrArray *a = g_ptr_array_new_with_free_func(g_free);
+      const char *wrong = NULL;
+      for (char **p = parts; *p && !wrong; p++) {
+        char ok[32];
+        if (!**p) { continue; }
+        if (!skim_hd_inbox_call_ok(*p, ok, sizeof ok)) { wrong = *p; break; }
+        gboolean dup = FALSE;
+        for (guint i = 0; i < a->len && !dup; i++) { dup = !strcmp(a->pdata[i], ok); }
+        if (!dup) { g_ptr_array_add(a, g_strdup(ok)); }
+      }
+      gboolean r = TRUE;
+      if (wrong) {
+        r = bad(error, path, "[inbox] calls: \"%s\" is not a call (OK1ABC, OK1ABC/P), a JS8 group (@EMCOMM) "
+                "or an OHF name (#NET)", wrong);
+      } else if (a->len > SKIM_HD_INBOX_CALLS) {
+        r = bad(error, path, "[inbox] calls: %u at most", SKIM_HD_INBOX_CALLS);
+      } else if (a->len) {
+        g_ptr_array_set_free_func(a, NULL);
+        g_ptr_array_add(a, NULL);
+        h->inbox_calls = (char **)g_ptr_array_free(a, FALSE);
+        a = NULL;
+      }
+      if (a) { g_ptr_array_unref(a); }
+      g_strfreev(parts);
+      g_free(v);
+      if (!r) { return FALSE; }
+    } else {
+      g_free(v);
+    }
+  }
+
   if (!opt_bool(kf, "rbn", "enabled", FALSE, &h->rbn_on, path, error)) { return FALSE; }
   h->rbn_port = 7550;
   if (given(kf, "rbn", "port", NULL)) {
@@ -3124,7 +3173,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "feed.aprsis", "feed.sondehub", "aprsis.enabled", "aprsis.call", "aprsis.server", "sondehub.enabled",
   "sondehub.url", "feed.ohfd_org", "ohfd_org.enabled", "ohfd_org.url", "ohfd_org.web_url", "ohfd_org.rig",
-  "ohfd_org.antenna",
+  "ohfd_org.antenna", "inbox.enabled", "inbox.calls",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level", "rbn.ft_port", "rbn.ft_host",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
@@ -3320,6 +3369,7 @@ const char *const SKIM_HD_CLUSTER_OFF[][2] = {
   { "wspr.upload", "false" },    { "datalog.rbn", "" },         { "ohf.save", "false" },   /* the hub keeps them */
   { "feed.aprsis", "none" },     { "feed.sondehub", "none" },   { "aprsis.enabled", "false" },  /* the hub igates */
   { "sondehub.enabled", "false" }, { "feed.ohfd_org", "none" }, { "ohfd_org.enabled", "false" },
+  { "inbox.enabled", "false" },  /* the hub keeps the station's messages: its decoders get the worker's frames */
   { NULL, NULL },
 };
 

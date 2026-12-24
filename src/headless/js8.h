@@ -36,6 +36,7 @@
 #include <gio/gio.h>
 
 #include "js8_unpack.h"
+#include "js8_inbox.h"
 
 G_BEGIN_DECLS
 
@@ -185,6 +186,12 @@ typedef struct {
                     const char *band, gpointer user);
   GBytes     *jsc;                     /* the JSC dictionary's bytes (NULL = the
                                         * page's built-in web/js8/js8-jsc.bin) */
+  /* the inbox (inbox.h): a message for an addressee the station watches,
+   * put together (js8_inbox.h) — inbox_match says which (cheap, under the
+   * lock), inbox gets it with its RF and band outside the lock, a decoder
+   * thread. NULL = none (with aprs NULL the JSC dictionary is not loaded). */
+  SkimJs8InboxMatch inbox_match;
+  void      (*inbox)(const SkimJs8InboxMsg *m, double freq_hz, const char *band, gpointer user);
   gpointer    user;
 } SkimHdJs8Config;
 

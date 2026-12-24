@@ -61,6 +61,7 @@
     <a id="feed-address" class="feed-address" hidden title="the spot feed: connect with telnet"></a>
     <a id="link-app" class="feed-address" href="#" hidden title="the web application linked with this page (Settings → Spots out → Link): it opens in its own window and gets this page's spots and the spot you pick here"></a>
     <span id="visitor" class="visitor" hidden></span>
+    <button type="button" id="inbox-note" class="inbox-note" hidden></button>
   </div>
   <div class="strip">
     <span id="radio" class="radio"><span class="dot"></span><span id="radio-text">…</span></span>
@@ -550,6 +551,20 @@
               who sees the page — visitors too; the broker's address and the topics stay here. Dimmed while the broker
               is not reachable: the last values, their age in the tip.</small>
             <div class="arch" id="mqtt-state"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Inbox</legend>
+            <label class="check"><input type="checkbox" name="inbox.enabled" data-tile> keep the messages sent to this station, and say so in the top bar</label>
+            <label>Calls <input name="inbox.calls" class="upper" placeholder="the station's call" spellcheck="false" autocomplete="off">
+              <small>Whose messages: the station's call by default; more separated by commas — another call, a JS8
+              group (@EMCOMM) or an OHF name (#NET), 16 at most. A call in any form: OK1ABC is also OK1ABC/P,
+              OL/OK1ABC and OHF's OK1ABC-7.</small></label>
+            <small class="note-s">JS8: a message directed to the call (or to the group), one relayed for it (&gt;) and one
+              left with another station for it (MSG TO:) — put together from its frames, marked when a frame is
+              missing or the checksum is wrong. OHF: a datagram, a link's chat or a file sent to it. Kept in
+              the state folder (inbox.tsv, the newest 1000); the top bar's <b>✉</b> says how many are new — on the
+              local network and to the manager only, never to a visitor from outside.</small>
+            <div class="arch" id="inbox-state"></div>
           </fieldset>
         </div>
       </div>
@@ -1822,6 +1837,15 @@
   </div>
 </dialog>
 <script src="app.js"></script>
+<dialog id="inbox" class="about inbox" aria-labelledby="ib-title">
+  <div class="ab-head"><span id="ib-title" class="ab-title">Messages to the station</span>
+    <span class="mut" id="ib-sum"></span>
+    <button type="button" class="ab-close" id="ib-close" title="close" aria-label="close">×</button></div>
+  <div class="ab-body"><div id="ib-list" class="ib-list"></div>
+    <p class="mut small">What JS8 and OHF carried for the calls watched (Settings → Station → Inbox), newest first,
+      times in UTC — received from the air, unverified. Shown here, they count as read in this browser only.</p></div>
+  <div class="wz-foot"><button type="button" id="ib-clear" class="small" hidden>Delete all</button></div>
+</dialog>
 <dialog id="ohf-saved" class="ohf-saved">
   <div class="os-head"><b>OHF — what was kept</b> <select id="os-day" aria-label="day"></select>
     <span class="mut" id="os-sum"></span><button type="button" class="fp-close" id="os-close" aria-label="close">×</button></div>

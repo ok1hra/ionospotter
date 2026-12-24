@@ -121,6 +121,7 @@
 #include "headless/speedtest.h"
 #include "headless/igate.h"
 #include "headless/mqtt.h"
+#include "headless/inbox.h"
 #include "headless/visitors.h"
 #include "headless/manager.h"
 #include "headless/web.h"
@@ -481,6 +482,8 @@ typedef struct {
   SkimPpmRbn   *ppm;           /* the clock's ppm against the RBN (ppm_rbn.h) */
   SkimHdSpeedtest *speedtest;  /* this PC's connection, M-Lab ndt7 (speedtest.h) */
   SkimHdMqtt   *mqtt;          /* [mqtt]: a value for the top bar (mqtt.h); NULL = off */
+  SkimHdInbox  *inbox;         /* [inbox]: JS8 / OHF messages to the station (inbox.h); NULL = off */
+  char         *inbox_why;     /* … why it is off while [inbox] enabled (no call); NULL */
   SkimHdIgate  *igate;         /* [aprsis], [sondehub] (igate.h); NULL = neither    */
   char         *aprs_why;      /* APRS-IS wanted but not running: why (NULL = runs)  */
   char         *sh_why;        /* … SondeHub                                         */
@@ -4094,6 +4097,17 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     g_free(body);
     body = with;
   }
+  /* [inbox] (inbox.h): the station's messages — what is watched, how many,
+   * the newest — for the LAN and the manager, null from outside */
+  if (body[0] == '{') {
+    char *ij = who == SKIM_HD_WEB_PUBLIC ? g_strdup("null")
+             : h->inbox ? skim_hd_inbox_status_json(h->inbox)
+             : h->inbox_why ? g_strdup_printf("{\"off\":true,\"why\":\"%s\"}", h->inbox_why) : g_strdup("null");
+    char *with = g_strdup_printf("{\"inbox\":%s%s%s", ij, body[1] == '}' ? "" : ",", body + 1);
+    g_free(ij);
+    g_free(body);
+    body = with;
+  }
   /* [feed] address: published on purpose — after the address rule */
   if (h->cfg.feed_address && body[0] == '{') {
     char *ja = skim_json_str(h->cfg.feed_address);
@@ -5098,6 +5112,47 @@ static char *web_ohfd_post(GHashTable *form, guint *st, gpointer user) {
   char *b = g_strdup_printf("{\"token\":\"%s\"}", ot ? "set" : "none");
   if (ot) { memset(ot, 0, strlen(ot)); }
   g_free(ot);
+  return b;
+}
+
+/* GET /api/inbox?after=ID&limit=N (inbox.h): the messages to the station,
+ * newest first — web.c lets only the LAN and the manager ask; a saved OHF
+ * file's path for the manager alone */
+static char *web_inbox(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)type;
+  Hd *h = user;
+  if (who == SKIM_HD_WEB_PUBLIC) {                 /* web.c refuses it before; never from outside */
+    *st = SOUP_STATUS_FORBIDDEN;
+    return g_strdup("{\"error\":\"the station's messages are for the local network and the manager only\"}");
+  }
+  if (!h->inbox) {
+    char *w = skim_json_str(h->inbox_why ? h->inbox_why : "[inbox] enabled is off");
+    char *b = g_strdup_printf("{\"off\":true,\"why\":\"%s\",\"calls\":[],\"n\":0,\"last\":0,\"msgs\":[]}", w);
+    g_free(w);
+    return b;
+  }
+  const char *a = q ? g_hash_table_lookup(q, "after") : NULL;
+  const char *l = q ? g_hash_table_lookup(q, "limit") : NULL;
+  guint64 limit = l ? g_ascii_strtoull(l, NULL, 10) : 200;
+  if (!limit || limit > SKIM_HD_INBOX_MAX) { limit = SKIM_HD_INBOX_MAX; }
+  return skim_hd_inbox_json(h->inbox, a ? g_ascii_strtoull(a, NULL, 10) : 0, (guint)limit, who == SKIM_HD_WEB_MANAGER);
+}
+
+/* POST /api/inbox (the manager's): delete=<id> one message, clear=1 all */
+static char *web_inbox_post(GHashTable *form, guint *st, gpointer user) {
+  Hd *h = user;
+  const char *d = g_hash_table_lookup(form, "delete");
+  const gboolean all = g_hash_table_lookup(form, "clear") != NULL;
+  const guint64 id = d ? g_ascii_strtoull(d, NULL, 10) : 0;
+  if (!h->inbox || (!all && !id)) {
+    *st = SOUP_STATUS_BAD_REQUEST;
+    return g_strdup(!h->inbox ? "{\"error\":\"the inbox is off\"}" : "{\"error\":\"delete=<id> or clear=1\"}");
+  }
+  const gboolean any = skim_hd_inbox_delete(h->inbox, all ? 0 : id);
+  if (any) { g_message("inbox: %s on the web page", all ? "every message deleted" : "a message deleted"); }
+  char *sj = skim_hd_inbox_status_json(h->inbox);
+  char *b = g_strdup_printf("{\"deleted\":%s,\"inbox\":%s}", any ? "true" : "false", sj);
+  g_free(sj);
   return b;
 }
 
@@ -6901,6 +6956,54 @@ static void jtty_spot(const char *call, double freq_hz, int snr_db, gboolean cq,
  * the telnet feed ([feed] telnet decides: "OHF  12 dB  CQ"; never the RBN's
  * port; PSK Reporter has its own way, ohf_report), or the page alone. Its message is
  * what was sent and how big, never what (Dan, 2026-12-11). */
+/* ---- the inbox (inbox.h): messages to the station's own call ------------------ */
+
+static void inbox_log(const char *mode, const char *from, const char *to, const char *via, const char *band,
+                      const char *text) {
+  char *t = g_utf8_make_valid(text ? text : "", -1);
+  if (g_utf8_strlen(t, -1) > 80) {
+    char *cut = g_utf8_offset_to_pointer(t, 79);
+    *cut = 0;
+    char *u = g_strconcat(t, "…", NULL);
+    g_free(t);
+    t = u;
+  }
+  for (char *p = t; *p; p++) {
+    if ((guchar)*p < 0x20) { *p = ' '; }
+  }
+  g_message("inbox: %s on %s, %s → %s%s%s: %s", mode, band ? band : "?", from, to, via && via[0] ? " via " : "",
+            via && via[0] ? via : "", t);
+  g_free(t);
+}
+
+/* js8.c's: is this addressee watched? (under its lock: the list is fixed) */
+static gboolean js8_inbox_match(const char *call, gpointer user) {
+  Hd *h = user;
+  return skim_hd_inbox_match(h->inbox, call);
+}
+
+/* … a message to the station put together (js8_inbox.h): into the inbox */
+static void js8_inbox_msg(const SkimJs8InboxMsg *m, double freq_hz, const char *band, gpointer user) {
+  Hd *h = user;
+  const guint fl = ((m->flags & SKIM_JS8_INBOX_PARTIAL) ? SKIM_HD_INBOX_F_PARTIAL : 0u) |
+                   ((m->flags & SKIM_JS8_INBOX_CHECKSUM) ? SKIM_HD_INBOX_F_CHECKSUM : 0u) |
+                   ((m->flags & SKIM_JS8_INBOX_UNCONFIRMED) ? SKIM_HD_INBOX_F_UNCONFIRMED : 0u);
+  const SkimHdInboxIn in = { .t = m->t_ms / 1000, .mode = "JS8", .band = band, .freq_hz = freq_hz, .snr = m->snr,
+                             .from = m->from, .to = m->to, .via = m->via, .kind = m->cmd,
+                             .text = m->text[0] ? m->text : m->cmd, .flags = fl };
+  if (skim_hd_inbox_add(h->inbox, &in)) { inbox_log("JS8", m->from, m->to, m->via, band, in.text); }
+}
+
+/* ohf.c's: a text or a file a station sent — into the inbox when to the station */
+static void ohf_text(const SkimHdOhfText *m, gpointer user) {
+  Hd *h = user;
+  if (!h->inbox || !skim_hd_inbox_match(h->inbox, m->dst)) { return; }
+  const SkimHdInboxIn in = { .t = m->t, .mode = "OHF", .band = m->band, .freq_hz = m->rf, .snr = (int)lround(m->snr),
+                             .from = m->src, .to = m->dst, .kind = m->kind, .text = m->text, .file = m->file,
+                             .flags = m->whole ? 0u : SKIM_HD_INBOX_F_INCOMPLETE, .merge = m->link };
+  if (skim_hd_inbox_add(h->inbox, &in)) { inbox_log("OHF", m->src, m->dst, NULL, m->band, m->text); }
+}
+
 static void ohf_spot(const char *call, double freq_hz, int snr_db, gboolean cq, const char *band, gint64 t,
                      const char *msg, guint alone, gpointer user) {
   (void)t;
@@ -8961,6 +9064,31 @@ int main(int argc, char **argv) {
     g_free(dials);
   }
 
+  if (c->inbox_on) {                                 /* [inbox]: before JS8 and OHF hand it messages */
+    char base[24] = "";
+    if (!c->inbox_calls && c->feed_call) {           /* blank = [feed] call's base (OK1ABC-1 → OK1ABC) */
+      g_strlcpy(base, c->feed_call, sizeof base);
+      char *d = strchr(base, '-');
+      if (d) { *d = 0; }
+      g_strstrip(base);
+    }
+    const char *const one[] = { base, NULL };
+    const char *const *calls = c->inbox_calls ? (const char *const *)c->inbox_calls : base[0] ? one : NULL;
+    char ok[32];
+    if (calls && calls[0] && skim_hd_inbox_call_ok(calls[0], ok, sizeof ok)) {
+      char *path = g_build_filename(g_get_user_state_dir(), "ionospotter", "inbox.tsv", NULL);
+      h->inbox = skim_hd_inbox_new(path, calls);
+      char *list = g_strjoinv(", ", (char **)calls);
+      g_message("inbox: messages to %s on JS8 and OHF kept in %s%s", list, path,
+                !c->js8 && !c->ohf ? " — but neither JS8 nor OHF is decoded" : "");
+      g_free(list);
+      g_free(path);
+    } else {
+      h->inbox_why = g_strdup("no call to watch: [inbox] calls or [feed] call");
+      g_message("inbox: off — %s", h->inbox_why);
+    }
+  }
+
   if (c->js8) {                                      /* [js8]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
@@ -8982,6 +9110,8 @@ int main(int argc, char **argv) {
       .band_remote = remote, .tap = c->source == SKIM_HD_SOURCE_HUB ? js8_tap : NULL,
       /* the igate: only while JS8 may go to APRS-IS (the JSC dictionary is loaded for it) */
       .aprs = c->aprsis_on && (c->route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_JS8) ? js8_aprs : NULL,
+      /* the inbox: messages to the station put together */
+      .inbox_match = h->inbox ? js8_inbox_match : NULL, .inbox = h->inbox ? js8_inbox_msg : NULL,
     };
     h->js8 = skim_hd_js8_new(&jc, h->nb, names, centres, rates);
     g_free(jdir);
@@ -9062,7 +9192,8 @@ int main(int argc, char **argv) {
     const SkimHdOhfConfig oc = { .band_on = ohf_on, .dials = c->ohf_dials, .narrow = c->ohf_narrow, .deep = c->ohf_deep,
                                  .save_dir = odir, .keep_days = c->ohf_keep_days, .max_mb = c->ohf_max_mb,
                                  .band_merged = omerged, .spot = ohf_spot, .heard = ohf_heard, .report = ohf_report,
-                                 .deep_frame = ohf_deep_frame, .aprs = ohf_aprs, .user = h,
+                                 .deep_frame = ohf_deep_frame, .aprs = ohf_aprs,
+                                 .text = h->inbox ? ohf_text : NULL, .user = h,
                                  .band_remote = remote,
                                  .tap = c->source == SKIM_HD_SOURCE_HUB ? ohf_tap : NULL };
     h->ohf = skim_hd_ohf_new(&oc, h->nb, names, centres, rates);
@@ -9153,7 +9284,7 @@ int main(int argc, char **argv) {
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw, .ptt = web_ptt,
       .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post, .aprsis_post = web_aprsis_post,
-      .ohfd_post = web_ohfd_post,
+      .ohfd_post = web_ohfd_post, .inbox = web_inbox, .inbox_post = web_inbox_post,
       .speedtest = web_speedtest, .speedtest_post = web_speedtest_post, .share_post = web_share_post,
       .v4bench = web_v4bench,
       .update = web_update, .update_post = web_update_post,
@@ -9405,6 +9536,8 @@ int main(int argc, char **argv) {
     h->od_tick = 0;
   }
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
+  g_clear_pointer(&h->inbox, skim_hd_inbox_free);     /* after JS8 and OHF: they hand it messages */
+  g_clear_pointer(&h->inbox_why, g_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
   g_clear_pointer(&h->mqtt, skim_hd_mqtt_free);
   g_clear_pointer(&h->igate, skim_hd_igate_free);

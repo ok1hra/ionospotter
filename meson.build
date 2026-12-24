@@ -876,7 +876,8 @@ endif
 # deep-frame confirmation, IQ at 48 and 192 kHz through the DSP and every
 # submode's periods).
 if js8_enabled
-  js8_sources = ['src/headless/js8.c', 'src/headless/js8_unpack.c', 'src/headless/js8_aprs.c', 'src/headless/digi_rx.c',
+  js8_sources = ['src/headless/js8.c', 'src/headless/js8_unpack.c', 'src/headless/js8_aprs.c', 'src/headless/js8_inbox.c',
+                 'src/headless/digi_rx.c',
                  'src/headless/helper_run.c']
   ionospotter_js8_test = executable('ionospotter-js8-test', ['src/js8_test.c'] + js8_sources,
     include_directories : [include_directories('src'), engine_inc],
@@ -974,6 +975,16 @@ test('js8-aprs', executable('ionospotter-js8-aprs-test',
     dependencies : [glib_dep, gio_dep, soup_dep, m_dep],
   ),
   args : [files('tests/js8/aprs-vectors.txt'), files('web/js8/js8-jsc.bin')], timeout : 60)
+# gate inbox: the station's messages (inbox.c) — the calls watched, the store
+# (once, a chat in one, kept across a restart, JSON, deleting) — and JS8's
+# messages to it put together (js8_inbox.c) from WIFILT's own frames
+# (tests/js8/inbox-vectors.txt, made by tests/js8/make-inbox-vectors.js).
+test('inbox', executable('ionospotter-inbox-test',
+    ['src/inbox_test.c', 'src/headless/inbox.c', 'src/headless/js8_inbox.c', 'src/headless/js8_unpack.c'],
+    include_directories : [include_directories('src'), engine_inc],
+    dependencies : [glib_dep, m_dep],
+  ),
+  args : [files('tests/js8/inbox-vectors.txt'), files('web/js8/js8-jsc.bin')], timeout : 60)
 
 # The governor: adaptive RTTY's hourly test (and the thermal guard).
 ionospotter_governor_test = executable('ionospotter-governor-test',
@@ -1191,6 +1202,8 @@ headless_sources = files(
   'src/headless/ohf.c',             # OHF (a band's `ohf`): open-hf-2800's receiver beside, what was sent kept
   'src/headless/js8_unpack.c',      # what a JS8 frame says (callsigns, grid)
   'src/headless/js8_aprs.c',        # JS8's @APRSIS messages put together (the igate)
+  'src/headless/js8_inbox.c',       # JS8's messages to the station put together (its inbox)
+  'src/headless/inbox.c',           # [inbox]: JS8 / OHF messages to the station's own call
   'src/headless/helper_run.c',      # the decoder helpers run (ft8d, wsprd)
   'src/headless/voacap.c',          # [voacap]: the VOACAP prediction (the system's voacapl)
   'src/headless/prop.c',            # each band's conditions by its own history

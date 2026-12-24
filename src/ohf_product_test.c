@@ -81,6 +81,17 @@ static void on_spot_h(const char *call, double freq_hz, int snr_db, gboolean cq,
   g_mutex_unlock(&lock);
 }
 
+/* the inbox's (cfg.text): "src|dst|kind|text|file|link|whole|band\n" — what was
+ * sent to whom; the worker's run first, then (texts emptied) the hub's */
+static GString *texts;
+static void on_text(const SkimHdOhfText *m, gpointer user) {
+  (void)user;
+  g_mutex_lock(&lock);
+  g_string_append_printf(texts, "%s|%s|%s|%s|%s|%d|%d|%s\n", m->src, m->dst, m->kind, m->text, m->file ? m->file : "-",
+                         m->link, m->whole, m->band);
+  g_mutex_unlock(&lock);
+}
+
 /* the igate's (cfg.deep_frame, cfg.aprs): "D|call|tier|grid|seq|schema|band|Hz\n",
  * "A|src|info|band\n" — the worker's in igates, the hub's in igates_h */
 static GString *igates, *igates_h;
@@ -440,7 +451,8 @@ int main(int argc, char **argv) {
   igates_h = g_string_new(NULL);
   SkimHdOhfConfig cfg = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
                           .save_dir = save, .spot = on_spot, .report = on_report, .tap = on_tap,
-                          .deep_frame = on_deep, .aprs = on_aprs };
+                          .deep_frame = on_deep, .aprs = on_aprs, .text = on_text };
+  texts = g_string_new(NULL);
   SkimHdOhf *o = skim_hd_ohf_new(&cfg, 1, names, centres, rates);
   check("the band holds its dial", skim_hd_ohf_band_used(o, 0));
   const guint blk = 960;
@@ -486,6 +498,17 @@ int main(int argc, char **argv) {
         strstr(igates->str, "D|OK2DSN|OHFD30|JN79mm|5|0|20m|1411759") != NULL);
   check("igate: nothing else (the chat datagram, the file, the beacon not)",
         g_strv_length(g_strsplit(igates->str, "\n", -1)) == 3);
+  g_print("  inbox:\n%s", texts->str);
+  char *texts_w = g_strdup(texts->str);
+  {
+    char *fl = strstr(texts->str, "OK1HRA-1|OK2ABC|FILE|log.adi · 2600 B|files/");
+    check("inbox: the datagram to CQ — its sender, CQ, DGRAM, the text, not a link's",
+          strstr(texts->str, "OK2DGR|CQ|DGRAM|CQ CQ de OK1HRA pse k|-|0|1|20m\n") != NULL);
+    check("inbox: the APRS datagram to APRS", strstr(texts->str, "OK2DGR-7|APRS|DGRAM|!4506.92N/12312.30W-POTA US-3186|-|0|1|20m\n") != NULL);
+    check("inbox: the file — OK1HRA-1 → OK2ABC, its name and size, the path it was kept under, whole",
+          fl && strstr(fl, "-OK1HRA_1-log.adi|0|1|20m\n") != NULL);
+    check("inbox: those three only (the beacons are no message to anyone)", g_strv_length(g_strsplit(texts->str, "\n", -1)) == 4);
+  }
   check("the beacon spotted: OK1HRA, CQ, BEACON", strstr(spots->str, "OK1HRA|CQ|BEACON") != NULL);
   check("the datagram: CQ, its kind and size only, never its text",
         strstr(spots->str, "OK2DGR|CQ|DGRAM 21 B") != NULL && !strstr(spots->str, "pse k"));
@@ -536,7 +559,8 @@ int main(int argc, char **argv) {
     const gboolean remote[] = { TRUE };
     SkimHdOhfConfig hc = { .band_on = on, .dials = "14.115d", .narrow = TRUE, .deep = TRUE, .decoder = od,
                            .save_dir = hsave, .spot = on_spot_h, .report = on_report, .user = GINT_TO_POINTER(0),
-                           .band_remote = remote, .deep_frame = on_deep, .aprs = on_aprs };
+                           .band_remote = remote, .deep_frame = on_deep, .aprs = on_aprs, .text = on_text };
+    g_string_truncate(texts, 0);
     SkimHdOhf *oh = skim_hd_ohf_new(&hc, 1, names, centres, rates);
     char *ig_worker = g_strdup(igates->str);          /* the hub's (user 0) go to the same string */
     check("cluster: the hub keeps the worker's dial", skim_hd_ohf_band_used(oh, 0));
@@ -550,6 +574,13 @@ int main(int argc, char **argv) {
     g_print("  cluster: %u lines, hub spots:\n%s", tapped->len, spots_h->str);
     check("cluster: every line of the worker's helper taken by the hub", tapped->len > 6 && took == tapped->len);
     check("cluster: the hub's spots are the worker's", strcmp(spots_h->str, spots->str) == 0);
+    {
+      /* the hub keeps its own file (its own path): the same lines but the path's directory */
+      check("cluster: the hub's inbox gets what the worker's helper read — the datagrams and the file",
+            strstr(texts->str, "OK2DGR|CQ|DGRAM|CQ CQ de OK1HRA pse k|-|0|1|20m\n") &&
+            strstr(texts->str, "OK1HRA-1|OK2ABC|FILE|log.adi · 2600 B|files/") &&
+            g_strv_length(g_strsplit(texts->str, "\n", -1)) == g_strv_length(g_strsplit(texts_w, "\n", -1)));
+    }
     /* reports went to the same string as the worker's (user 0): twice each */
     check("cluster: the hub reports what the worker heard to PSK Reporter",
           g_strv_length(g_strsplit(reports->str, "\n", -1)) == 17);

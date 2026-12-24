@@ -133,6 +133,8 @@ suffix2=°
 [ohfd_org]
 enabled=true
 url=http://127.0.0.1:9
+[inbox]
+calls=ok1tst, @EMCOMM
 EOF
 
 # the pinned DeepCW model, if this machine has one: the mirror for the
@@ -160,6 +162,13 @@ export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the 
 export SKIM_DISCOVERY_PORT=$((GP + 5))   # never the LAN's instances
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
+# [inbox] (inbox.h): two messages kept from before — JS8 to the call, an OHF file
+# to its /P — and the id given last (after a message deleted)
+mkdir -p "$T/state/ionospotter"
+{ printf '# ionospotter inbox v1 next=5\n'
+  printf '2\t1798000000\t1798000000\tJS8\t40m\t7079500\t-12\tOK2ABC\tOK1TST\t-\tMSG\t0\t0\t%s\t-\n' "$(printf 'SEE YOU ON 40M <b>' | base64 -w0)"
+  printf '4\t1798000100\t1798000100\tOHF\t20m\t14116500\t3\tOK2DGR\tOK1TST/P\t-\tFILE\t8\t0\t%s\t%s\n' "$(printf 'log.adi · 2600 B' | base64 -w0)" "$(printf 'files/20261224/101010-OK2DGR-log.adi.incomplete' | base64 -w0)"
+} > "$T/state/ionospotter/inbox.tsv"
 "$HL" --config "$T/headless.ini" > "$T/log" 2>&1 &
 PID=$!
 
@@ -354,6 +363,35 @@ mqo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | mq)
 [[ $mql == "True None None Shack 21.5 °C None None | Az 123 ° None None" && $mqo == "$mql" &&
    $mqm == "True 127.0.0.1:$MQP subscribed Shack 21.5 °C shack/+/temp shack/attic/temp | Az 123 ° rotator/az rotator/az" ]]
 check "status.json mqtt: both topics' values with their words for the LAN and from outside, the broker and topics for the manager only ($mql | $mqm)" $?
+
+# [inbox] (inbox.h, 2026-12-24): the station's messages — the LAN and the
+# manager only (Dan: "lokálně nebo po zalogování managerem"): status.json's
+# summary null from outside, /api/inbox 403 from outside and for another site's
+# page, the kept file's path for the manager alone, deleting the manager's
+ib() { python3 -c "import json,sys; i=json.load(sys.stdin)['inbox']; print(i and (i['calls'], i['n'], i['last'], i['last_from'], i['last_mode']))" 2>&1; }
+il=$(curl -s "$M/status.json" | ib)
+io=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | ib)
+[[ $il == "(['OK1TST', '@EMCOMM'], 2, 4, 'OK2DGR', 'OHF')" && $io == None ]]
+check "status.json inbox: the calls watched, the two kept, the newest — for the LAN; null from outside ($il | $io)" $?
+ia=$(curl -s "$M/api/inbox")
+im=$(curl -s -b "$T/jar" "$M/api/inbox?after=2")
+[[ $ia == *'"msgs":[{"id":4,'*'"to":"OK1TST/P"'*'"flags":["incomplete"],"file":true}'*'"text":"SEE YOU ON 40M <b>"'* && $ia != *files/2026* &&
+   $im == *'"file":"files/20261224/101010-OK2DGR-log.adi.incomplete"'* && $im != *'"id":2,'* ]]
+check "/api/inbox: the LAN gets the messages (the file's path not), the manager the path; after= the newer only" $?
+i1=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/jarv" -H "$XF" "$M/api/inbox")
+i2=$(curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' "$M/api/inbox")
+i3=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$M/api/inbox")
+i4=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $M" -d 'delete=4' "$M/api/inbox")
+[[ $i1 == 403 && $i2 == 403 && $i3 == 403 && $i4 == 403 ]]
+check "/api/inbox refused from outside (signed in), for another site's page, under another name; deleting not for the LAN ($i1 $i2 $i3 $i4)" $?
+i5=$(curl -s -b "$T/jar" -H "Origin: $M" -d 'delete=4' "$M/api/inbox")
+i6=$(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H "Origin: $M" -d 'delete=x' "$M/api/inbox")
+[[ $i5 == '{"deleted":true,"inbox":{"calls":["OK1TST","@EMCOMM"],"n":1,"last":2,'* && $i6 == 400 ]] &&
+  grep -q 'inbox: messages to OK1TST, @EMCOMM on JS8 and OHF kept in' "$T/log" && grep -q 'inbox: a message deleted on the web page' "$T/log"
+check "/api/inbox: the manager deletes one ($i5)" $?
+grep -q '^# ionospotter inbox v1 next=5$' "$T/state/ionospotter/inbox.tsv" && [[ $(grep -vc '^#' "$T/state/ionospotter/inbox.tsv") == 1 ]] &&
+  [[ $(stat -c %a "$T/state/ionospotter/inbox.tsv") == 600 ]]
+check "… inbox.tsv: one left, the next id kept, 0600" $?
 
 # [ohfd_org] (igate.h, 2026-12-24): no locator here — off and why, for
 # everyone; its token posted on its own: kept 0600 in the state dir, never in

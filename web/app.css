@@ -61,6 +61,37 @@ h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: .04em; }
 /* [mqtt]: the station's value — its label as the strip's, the value and unit as written */
 .hdr-mqtt b { text-transform: none; }
 .hdr-mqtt.stale b { color: var(--mut); font-weight: 400; }
+/* [inbox]: the station's messages (app.js inboxSync) — quiet ✉ N, amber and pulsing while some are new */
+.inbox-note { font: inherit; font-size: 13px; letter-spacing: .04em; margin-left: 6px; padding: 2px 9px; white-space: nowrap;
+  background: none; color: var(--mut); border: 1px solid var(--ln2); border-radius: 12px; cursor: pointer; }
+.inbox-note:hover { color: var(--fg); border-color: var(--mut); }
+.inbox-note[hidden] { display: none; }
+.inbox-note.new { background: var(--warn); color: #111; border-color: var(--warn); font-weight: 700;
+  animation: ib-pulse 1.6s ease-in-out infinite; }
+.inbox-note.new b { color: #111; }
+.inbox-note .ib-env { font-size: 15px; line-height: 1; }
+.inbox-note .ib-from { font-weight: 400; }
+@keyframes ib-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(242, 179, 61, .7); } 50% { box-shadow: 0 0 0 5px rgba(242, 179, 61, 0); } }
+@media (prefers-reduced-motion: reduce) { .inbox-note.new { animation: none; } }
+/* … the folded top bar's strip amber while some are new */
+body.hdr-fold.inbox-new > header::after { background: var(--warn); width: 120px; margin-left: -60px; height: 4px; }
+.inbox { width: min(760px, calc(100vw - 32px)); }
+.inbox .wz-foot[hidden] { display: none; }
+.inbox .ab-head #ib-sum { flex: 1; font-size: 13px; }
+.ib-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 10px; }
+.ib-msg { border: 1px solid var(--ln); border-left: 3px solid var(--ln2); padding: 6px 10px; background: var(--deep); }
+.ib-msg.new { border-left-color: var(--warn); }
+.ib-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; font-size: 13px; }
+.ib-head .ib-call { color: var(--accent); }
+.ib-t { color: var(--mut); font-variant-numeric: tabular-nums; }
+.ib-kind, .ib-flag { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; padding: 0 5px; border: 1px solid var(--ln2);
+  color: var(--mut); }
+.ib-flag { border-color: var(--warn); color: var(--warn); cursor: help; }
+.ib-del { margin-left: auto; font: inherit; font-size: 15px; line-height: 1; background: none; border: 0; color: var(--mut);
+  cursor: pointer; padding: 0 2px; }
+.ib-del:hover { color: var(--bad); }
+.ib-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+.ib-text a { color: var(--cq); }
 /* between the header's items (app.js HDR_SEP, server-app.js drawHead) */
 .hdr-sep { color: var(--faint); }
 h1 small, #version { color: var(--mut); font-weight: 400; font-size: 13px; letter-spacing: .08em; }

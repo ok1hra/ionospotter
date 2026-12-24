@@ -415,6 +415,140 @@ function renderFeedAddress(a) {
   el.innerHTML = `<span class="mut">telnet</span> ${esc(a.replace(/^telnet:\/\//i, ''))}`;
 }
 
+// [inbox] (Settings → Station → Inbox; src/headless/inbox.c): what JS8 and OHF
+// carried for the station's call — status.json `inbox` comes to the LAN and the
+// manager only (null from outside), so a visitor never sees the notice. Unread
+// = newer than the newest this browser has shown (localStorage skinbox: an
+// id; the server's ids are never given twice); the header's ✉ then says how
+// many, in amber, and the tab's title starts with it; with none unread a
+// quiet ✉ N opens the list. Opening the list marks them read here only —
+// another browser, another operator still sees them new.
+const INBOX_KEY = 'skinbox';
+const Inbox = { last: -1, unread: 0, newest: null, asked: -1, busy: false };
+const inboxSeen = () => +(localStorage.getItem(INBOX_KEY) || 0);
+const inboxTitle = () => { const d = status || {}; document.title = `${Inbox.unread ? `✉ ${Inbox.unread} · ` : ''}${d.call ? `${d.call} · ` : ''}IonoSpotter`; };
+// read in another window of this browser: this one's count again
+window.addEventListener('storage', (e) => { if (e.key === INBOX_KEY && status) { Inbox.asked = -1; inboxSync(status.inbox); } });
+const inboxAgo = (t) => { const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${fmt(s / 3600, 1)} h ago` : `${Math.round(s / 86400)} days ago`; };
+async function inboxSync(ib) {
+  const el = $('#inbox-note');
+  if (!el) return;
+  renderInboxState(ib);
+  if (!ib || ib.off || !ib.calls) { el.hidden = true; Inbox.unread = 0; document.body.classList.remove('inbox-new'); inboxTitle(); return; }
+  const seen = inboxSeen();
+  if (ib.last > seen && Inbox.asked !== ib.last && !Inbox.busy) {   // how many are new here: the ids after the one seen
+    Inbox.busy = true;
+    try {
+      const j = await (await fetch(`api/inbox?after=${seen}&limit=1000`, { cache: 'no-store' })).json();
+      Inbox.unread = (j.msgs || []).length;
+      Inbox.newest = (j.msgs || [])[0] || null;
+      Inbox.asked = ib.last;
+    } catch (e) { /* the next status tries again */ }
+    Inbox.busy = false;
+  } else if (ib.last <= seen) {
+    Inbox.unread = 0;
+    Inbox.asked = ib.last;
+  }
+  Inbox.last = ib.last;
+  const n = Inbox.unread, nw = Inbox.newest;
+  el.hidden = !n && !ib.n;
+  el.classList.toggle('new', n > 0);
+  document.body.classList.toggle('inbox-new', n > 0);
+  const to = (ib.calls || []).join(', ');
+  el.innerHTML = n ? `<span class="ib-env" aria-hidden="true">✉</span> <b>${fmt(n)}</b> new message${n === 1 ? '' : 's'}` +
+      (nw ? ` <span class="ib-from">from ${esc(nw.from)}</span>` : '')
+    : `<span class="ib-env" aria-hidden="true">✉</span> ${fmt(ib.n)}`;
+  inboxTitle();
+  el.title = n ? `${fmt(n)} new message${n === 1 ? '' : 's'} for ${to} on JS8 / OHF${nw ? ` — the newest from ${nw.from} on ${nw.mode} ${nw.band || ''}, ${inboxAgo(nw.t_last || nw.t)}` : ''}. A click shows them.`
+    : `the station's inbox: ${fmt(ib.n)} message${ib.n === 1 ? '' : 's'} for ${to} on JS8 / OHF, none new — a click shows them`;
+}
+const INBOX_FLAG = { partial: ['part', 'not every frame of it was heard: … stands where one is missing'],
+  checksum: ['checksum wrong', "JS8's checksum did not match: the text may be wrong"],
+  unconfirmed: ['unconfirmed', 'the sender was decoded deep, under the noise, and not confirmed yet: the call may be wrong'],
+  incomplete: ['part', 'the file did not come whole, or its SHA-256 is wrong'] };
+async function inboxOpen() {
+  const dlg = $('#inbox');
+  if (!dlg) return;
+  if (!dlg.open) dlg.showModal();
+  const list = $('#ib-list'), mgr = !!document.getElementById('hdr-update');
+  const seen = inboxSeen();
+  try {
+    const j = await (await fetch('api/inbox?limit=1000', { cache: 'no-store' })).json();
+    const ms = j.msgs || [];
+    $('#ib-sum').textContent = j.off ? (j.why || 'off') : `for ${(j.calls || []).join(', ')} · ${fmt(ms.length)} message${ms.length === 1 ? '' : 's'}`;
+    $('#ib-clear').hidden = !mgr || !ms.length;
+    $('#ib-clear').parentElement.hidden = $('#ib-clear').hidden;   // no empty foot
+    list.innerHTML = ms.map((m) => {
+      const t = new Date(m.t * 1000).toISOString().replace('T', ' ').slice(0, 16);
+      const flags = (m.flags || []).map((f) => INBOX_FLAG[f] ? `<span class="ib-flag" title="${esc(INBOX_FLAG[f][1])}">${INBOX_FLAG[f][0]}</span>` : '').join('');
+      const file = m.file && typeof m.file === 'string'
+        ? ` <a href="api/ohf/file?path=${encodeURIComponent(m.file)}" download title="the file as it was received — download (it is not opened here)">download</a>`
+        : m.file ? ' <span class="mut" title="the manager can download it">(kept)</span>' : '';
+      const where = `${esc(m.mode)}${m.band ? ` ${esc(m.band)}` : ''}${m.freq ? ` · ${fmtKhz(m.freq / 1000, 1, ' ')}` : ''}${m.snr != null ? ` · ${m.snr > 0 ? '+' : ''}${m.snr} dB` : ''}`;
+      return `<div class="ib-msg${m.id > seen ? ' new' : ''}" data-id="${m.id}">` +
+        `<div class="ib-head"><span class="ib-t" title="UTC">${t}</span> <b class="ib-call">${esc(m.from || '?')}</b> → <b>${esc(m.to)}</b>` +
+        `${m.via ? ` <span class="mut" title="relayed by, or left with, this station">via ${esc(m.via)}</span>` : ''}` +
+        ` <span class="mut">${where}</span>${m.kind ? ` <span class="ib-kind">${esc(m.kind)}</span>` : ''}${flags}` +
+        `${mgr ? `<button type="button" class="ib-del" title="delete this message" aria-label="delete">×</button>` : ''}</div>` +
+        `<div class="ib-text">${esc(m.text)}${file}</div></div>`;
+    }).join('') || `<p class="mut">${j.off ? esc(j.why || 'the inbox is off') : 'no message yet'}</p>`;
+    if (j.last) {                                    // shown: read here
+      localStorage.setItem(INBOX_KEY, String(Math.max(seen, j.last)));
+      Inbox.unread = 0;
+      Inbox.asked = -1;
+      if (status) inboxSync(status.inbox);
+    }
+  } catch (e) {
+    list.innerHTML = `<p class="bad">${esc(e.message || String(e))}</p>`;
+  }
+}
+async function inboxDelete(body) {
+  try {
+    const r = await fetch('api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    if (status) { status.inbox = j.inbox; inboxSync(j.inbox); }
+  } catch (e) {
+    $('#ib-sum').textContent = `not deleted: ${e.message || e}`;
+    return;
+  }
+  inboxOpen();
+}
+on('#inbox-note', 'click', (e) => { e.preventDefault(); inboxOpen(); });
+if ($('#ib-close')) $('#ib-close').addEventListener('click', () => $('#inbox').close());
+if ($('#ib-list')) $('#ib-list').addEventListener('click', (e) => {
+  const b = e.target.closest('.ib-del');
+  if (b) inboxDelete(`delete=${b.closest('.ib-msg').dataset.id}`);
+});
+if ($('#ib-clear')) $('#ib-clear').addEventListener('click', () => {
+  if (confirm('Delete every message in the inbox — for everyone, on every page?')) inboxDelete('clear=1');
+});
+// Settings → Station → Inbox: what it watches now, how many it keeps
+function renderInboxState(ib) {
+  const box = $('#inbox-state');
+  if (!box) return;
+  box.innerHTML = !ib ? '<span class="mut">off</span>'
+    : ib.off ? `<span class="bad">off</span> — ${esc(ib.why || '')}`
+    : `<span class="ok">watching</span> ${esc((ib.calls || []).join(', '))} <small class="mut">· ${fmt(ib.n)} message${ib.n === 1 ? '' : 's'} kept` +
+      `${ib.last_from ? ` · the newest from ${esc(ib.last_from)} on ${esc(ib.last_mode || '')}, ${inboxAgo(ib.last_t)}` : ''}</small>`;
+}
+// the field shows the station's call while it watches that one ([inbox] calls
+// blank): the call's base, as the server takes it; saved like that it stays
+// blank, so it follows [feed] call when that changes
+const inboxBase = () => { const f = $('#settings'); return f && f.elements['feed.call'] ? f.elements['feed.call'].value.trim().toUpperCase().split('-')[0] : ''; };
+const inboxList = (v) => String(v || '').toUpperCase().split(/[\s,;]+/).filter(Boolean).join(',');
+function inboxPrefill(d) {
+  const f = $('#settings'), ic = f && f.elements['inbox.calls'];
+  if (!ic || (d.values['inbox.calls'] || '').trim()) return;
+  ic.value = inboxBase();
+  ic.dataset.auto = ic.value;
+}
+on('#settings', 'input', (e) => {
+  if (e.target.name !== 'feed.call') return;
+  const ic = $('#settings').elements['inbox.calls'];
+  if (ic && ic.dataset.auto != null && ic.value === ic.dataset.auto) { ic.value = inboxBase(); ic.dataset.auto = ic.value; }
+});
+
 // The modes of the band ladder, in its bars' order, each with its colour
 // class (m-cw …); whether one is counted is the page's one mode filter,
 // kept by dxc.js with the DX cluster's Mode column. The keyboard modes
@@ -552,6 +686,7 @@ function renderStatus(d) {
   $('#call').textContent = d.call || 'IONOSPOTTER';
   $('#version').textContent = d.locator || (d.version ? `v${d.version}` : '');
   renderFeedAddress(d.feed_address);
+  inboxSync(d.inbox);                               // [inbox]: the station's messages (the LAN and the manager)
   // the VOACAP prediction (voacap.js; the map's layer, the DX cluster's wheel) and its line in Settings → System
   if (typeof Voacap !== 'undefined') Voacap.setStatus(d.voacap, d.locator);
   const vs = $('#voa-state'), vo = d.voacap;
@@ -575,7 +710,7 @@ function renderStatus(d) {
     d.ops != null ? `<span title="OPs: ${fmt(d.ops)} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${fmt(d.ops)}</b></span>` : '',
     d.version ? `<span class="hdr-ver" title="${esc(`IonoSpotter ${d.build || d.version}`)}">v${esc(d.version)}</span>` : '',
   ].filter(Boolean).join(HDR_SEP);
-  document.title = `${d.call ? `${d.call} · ` : ''}IonoSpotter`;
+  inboxTitle();
   const dot = $('#radio .dot');
   dot.className = `dot ${d.streaming ? 'ok' : 'bad'}`;
   // the receiver in a few words for everyone; the source's own line (its
@@ -5392,6 +5527,7 @@ function fillSettings(d) {
   const DERIVED = {
     'archive.enabled': () => has('archive.dir'),
     'mqtt.enabled': () => has('mqtt.broker'),
+    'inbox.enabled': () => true,                     // on unless the file says off
     'db.enabled': () => true,                        // on unless the file says off
     'db.analysis': () => true,
     'filter.call_enabled': () => has('filter.call') || ['true', '1'].includes(d.values['filter.mycall']),
@@ -5401,6 +5537,7 @@ function fillSettings(d) {
     'status.console': () => String(d.values['status.console_s'] || '').trim() !== '0',
   };
   for (const [k, fn] of Object.entries(DERIVED)) if (f.elements[k] && !d.values[k]) f.elements[k].checked = fn();
+  inboxPrefill(d);
   tileSwitches();
   for (const inp of upperFields()) inp.value = inp.value.toUpperCase();
   for (const [t] of ROUTE_TO) {                       // the keys of before taken over (config.c)
@@ -5469,6 +5606,7 @@ function formBody() {
     if (!inp) continue;
     p.set(k, inp.type === 'checkbox' ? String(inp.checked) : inp.value.trim());
   }
+  if (p.has('inbox.calls') && inboxList(p.get('inbox.calls')) === inboxList(inboxBase())) p.set('inbox.calls', '');   // = the station's call: follows it
   const lines = [], sched = [], kept = [];
   for (const b of readBands()) {
     if (!b.name && !b.khz) continue;

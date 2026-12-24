@@ -686,6 +686,18 @@ Settings and Log stay closed until the password is set once, as above.
   allowed), `prefix`, `suffix`, and `topic2`, `prefix2`, `suffix2` for the
   second; MQTT 3.1.1 over plain TCP, no user name or password, it only
   subscribes.
+- **Messages to the station** (`[inbox]`, Settings → Station → *Inbox*; on
+  by default): JS8 and OHF are watched for who a message is for — a JS8
+  message directed to your call (or to a group you watch, `@EMCOMM`), one
+  relayed for it (`>`) or left with another station for it (`MSG TO:`),
+  put together from its frames; an OHF datagram, a link's chat or a file
+  sent to it. Each is kept (`<state>/ionospotter/inbox.tsv`, the newest
+  1000) and the top bar's **✉** says how many are new, in amber — on the
+  local network and to the signed-in manager only, never to a visitor from
+  outside; a click lists them. `calls` = what is watched (blank = `[feed]
+  call`; OK1ABC is OK1ABC/P and OHF's OK1ABC-7 too). A message cut (a frame
+  not heard), a wrong JS8 checksum or a sender not confirmed yet is kept
+  and marked. On a hub's helper it is off: the hub keeps them.
 - **It turns modes off by itself when it must** — see
   [When IonoSpotter turns a mode off](#when-ionospotter-turns-a-mode-off).
 
@@ -1507,6 +1519,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/spots.tsv` | The page's spot log |
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
+| `~/.local/state/ionospotter/inbox.tsv` | The messages JS8 and OHF carried for the station (`[inbox]`, 0600; a saved OHF file stays in `ohf/files/`) |
 | `~/.local/state/ionospotter/aprsis.pass` | The igate's APRS-IS passcode (0600, set on the page; never in `headless.ini`) |
 | `~/.local/state/ionospotter/ohfd_org.token` | ohfd.org's ownership token (0600, set on the page; never in `headless.ini`) |
 | `~/.local/state/ionospotter/banner.img`, `speedtest.json`, `voacap/pred.bin`, `phase-<band>.bin` | The page's picture; the last connection test; the VOACAP prediction; a phased band's history |
@@ -1691,6 +1704,7 @@ written with the help of Claude Code.
 | [WIFILT](https://github.com/ok1hra/wifilt) OHF port (`web/ohf/`, 82ca7c3 — the source the C port follows; its `ohf-deep.js` follows the C's OHFD) and its L2 Wire v2 reading (`src/headless/ohf_l2.c` after `ohf-l2.js`) | the OHF palette in the browser; the frames, files and chats the station reads | Dan OK1HRA (RemoteQTH.com), after NT7S's open-hf-2800 | GPL-3.0 |
 | open-hf-2800's `ohf-igate` (v0.6.1-beta.3: `aprs.rs`, `model.rs`, `sondehub.rs`; v0.6.1-beta.6: `directory.rs`) ported to C (`src/headless/igate.c`) | the igate: OHFD frames to APRS-IS by their schema, OHF's APRS stream re-pathed, OHFD balloons to SondeHub, the heartbeat and the spots of the OHFD Skimmer Directory | Jason Milldrum NT7S | MIT |
 | [WIFILT](https://github.com/ok1hra/wifilt) JS8 → APRS-IS gate (`js8-aprs-gate.js`, `js8-aprs.js`, `js8-protocol.js`'s data frames and message assembly) ported to C (`src/headless/js8_aprs.c`, `js8_unpack.c`, `igate.c`) | the igate's JS8 @APRSIS GRID and CMD | Dan OK1HRA (RemoteQTH.com), after JS8Call's APRS-IS gateway | GPL-3.0 |
+| [WIFILT](https://github.com/ok1hra/wifilt) JS8 inbox and relay rules (`js8-inbox.js`, `js8-relay.js`: who a message is for, `>` and `MSG TO:`, the call's shape) followed in C (`src/headless/js8_inbox.c`); its `js8-protocol.js` makes the gate's vectors (`tests/js8/make-inbox-vectors.js`) | the inbox: JS8 messages to the station put together | Dan OK1HRA (RemoteQTH.com), after JS8Call | GPL-3.0 |
 | [IP-rotator](https://github.com/ok1hra/IP-rotator) map data, DXCC prefix aliases, DX filter (`web/map/`) | the azimuthal map, a call's DXCC, the callsign filter | Dan OK1HRA | the author's own, here GPL-3.0-or-later |
 | [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes) FPGA build (`fpga/`: cores, modules, cfg, scripts; pinned in `fpga/VENDOR.md`) | the base of IonoSpotter's own bitstream for every board; the stock `sdr_receiver_hpsdr_122_88`, built from this tree | Pavel Demin | MIT |
 | [fventuri/red-pitaya-notes](https://github.com/fventuri/red-pitaya-notes), branches `TRX-duo` (pinned 85f9a294 = v0.6.5) and `TRX-duo-125M-122M88` (2bc16364 = v0.7.2) — read, nothing copied (`docs/BOARDS.md`, `fpga/VENDOR.md`) | the TRX-duo's stock receiver (the port of Pavel Demin's 125-MHz `sdr_receiver_hpsdr` to the TRX-duo at 16 bits), which IonoSpotter keeps on the board, talks to and watches; how the board and its image are told apart, its reboot guard; the 24/25 and 4/5 fractions of the 125-MHz chain as in Pavel's and his receivers | Franco Venturi K4VZ | MIT |

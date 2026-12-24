@@ -408,6 +408,11 @@ typedef struct {
   char            *ohfd_web_url;      /* the station's public https page; NULL */
   char            *ohfd_rig;          /* NULL = none (≤ 64 characters)        */
   char            *ohfd_antenna;      /* NULL = none (≤ 64 characters)        */
+  /* [inbox] (inbox.h; Dan, 2026-12-24): what JS8 and OHF carry for the
+   * station's own call kept, the page's header says so to the LAN and the
+   * manager — on by default; calls NULL = [feed] call's base */
+  gboolean         inbox_on;
+  char           **inbox_calls;       /* calls, @GROUPs, #NAMEs (inbox.h)     */
   /* [link] (docs/LINK.md): the page in a browser and another web
    * application there exchange messages (window.postMessage) — spots out,
    * a frequency in. origins: the applications' origins, each

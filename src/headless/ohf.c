@@ -444,6 +444,8 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   struct { gboolean any; char tier[8], call[16], grid[8]; double rf, snr, drift; gboolean has_pwr; int pwr;
            guint seq, schema; char *payload; } dp = { 0 };
   struct { guchar *raw; gsize n; char src[16]; } ap = { 0 };
+  /* the inbox's (inbox.h): a text or a file to an addressee */
+  struct { gboolean any, link, whole; char src[16], dst[16], kind[16]; char *text, *file; double hz, snr; } tx = { 0 };
   const double t = g_ascii_strtod(f[1], NULL);
   const gint64 t_ms = origin_ms + (gint64)llround(t * 1000);
   g_mutex_lock(&o->lock);
@@ -606,6 +608,17 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     }
     add_item(o, it);
     save_line(o, s, it, f[8]);                    /* the bytes whole, in base64 */
+    if (it->text && it->text[0] && it->dst[0] && o->cfg.text) {
+      tx.any = TRUE;
+      tx.link = strcmp(it->ft, "DGRAM") != 0;      /* a link's stream: its pieces in order */
+      tx.whole = TRUE;
+      g_strlcpy(tx.src, it->src, sizeof tx.src);
+      g_strlcpy(tx.dst, it->dst, sizeof tx.dst);
+      g_strlcpy(tx.kind, tx.link ? it->st : it->ft, sizeof tx.kind);
+      tx.text = g_strdup(it->text);
+      tx.hz = it->hz;
+      tx.snr = it->snr;
+    }
     if (raw && n && !strcmp(it->st, "APRS") && !strcmp(it->ft, "DGRAM") && it->src[0]) {
       ap.raw = g_memdup2(raw, n);                 /* a TNC2 information field: the igate's */
       ap.n = n;
@@ -645,6 +658,20 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     g_snprintf(extra, sizeof extra, "%s|%" G_GUINT64_FORMAT "|%s|%d|%d", it->file ? it->file : "-", it->fsize, f[8],
                it->sha_ok, it->complete);
     save_line(o, s, it, extra);
+    if (it->dst[0] && o->cfg.text) {
+      char sz[24];
+      fmt_size(sz, sizeof sz, it->fsize ? it->fsize : dn);
+      tx.any = TRUE;
+      tx.link = FALSE;
+      tx.whole = it->sha_ok && it->complete;
+      g_strlcpy(tx.src, it->src, sizeof tx.src);
+      g_strlcpy(tx.dst, it->dst, sizeof tx.dst);
+      g_strlcpy(tx.kind, "FILE", sizeof tx.kind);
+      tx.text = g_strdup_printf("%s · %s", it->fname, sz);
+      tx.file = g_strdup(it->file);
+      tx.hz = it->hz;
+      tx.snr = it->snr;
+    }
     char call[16];
     if (sender_call(it->src, call, sizeof call) && fold_ok(o, call, s->band, " file")) {
       sp.any = TRUE;
@@ -755,6 +782,14 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   g_free(dp.payload);
   if (ap.raw && o->cfg.aprs) { o->cfg.aprs(ap.src, ap.raw, ap.n, s->band, o->cfg.user); }
   g_free(ap.raw);
+  if (tx.any) {
+    const SkimHdOhfText m = { .src = tx.src, .dst = tx.dst, .kind = tx.kind, .text = tx.text, .file = tx.file,
+                              .band = s->band, .rf = s->dial_hz + tx.hz, .snr = tx.snr, .t = t_ms / 1000,
+                              .link = tx.link, .whole = tx.whole };
+    o->cfg.text(&m, o->cfg.user);
+  }
+  g_free(tx.text);
+  g_free(tx.file);
   if (sp.any && o->cfg.spot) {
     o->cfg.spot(sp.call, sp.rf, sp.snr, sp.cq, s->band, now_ms() / 1000, sp.msg, sp.alone, o->cfg.user);
   }

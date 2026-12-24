@@ -1390,7 +1390,7 @@ here; what was done and why is in git.
   antenna is one column — IN1, IN2, both — and for both the IP column picks
   one way (A · 2 receivers, B · 2 receivers, A + B · 1 on each), so the two
   ways of phasing cannot be mixed.
-- **`meson test` = 119 gates** (DeepCW skips without the model, golden skips
+- **`meson test` = 120 gates** (DeepCW skips without the model, golden skips
   without its inputs in `/var/tmp/skimmer-iq/golden`; `ft8d` and `ft8` exist
   only with gfortran, `cw-palette-net`, `rtty-merge`, `neteq-js`, `link-js`, `fastrx`, `rx-dsp`, `wf-listen`, `server-page`, `jtty-browser`, `ohf-js`, `ohfd-js` and `ohf-browser` only with node, `js8` only with C++20 + Boost headers, `fpga-chain125` only with numpy). `headless-mock` runs
   the whole ionospotter on `[radio] type=mock` (no radio).
@@ -2521,6 +2521,40 @@ here; what was done and why is in git.
   while igate_start (a POST of the passcode or the token) replaced it.
   Our bodies pass ohfd-org's validate.js. Not done: a live heartbeat (needs
   Dan's word: it lists OK1HRA online publicly).
+- **The inbox** (2026-12-24, Dan: "na js8 a ohf sledovat adresáty zpráv …
+  uloží se do inboxu a lokálně nebo po zalogování managerem se zobrazí v
+  hlavičce výrazné upozornění"; `src/headless/inbox.c`, `js8_inbox.c`,
+  gates `inbox`, `ohf-product`, `headless-mock`): `[inbox] enabled` (on),
+  `calls` (blank = [feed] call's base; calls, @GROUPs, #NAMEs, ≤ 16,
+  `skim_hd_inbox_call_ok` inline in inbox.h); a call matches by its base
+  (-SSID, the longest /-part: OK1ABC = OK1ABC/P = OL/OK1ABC = OK1ABC-7), a
+  group itself only. JS8 (js8.c `inbox_frame` beside `aprs_frame`, after
+  WIFILT's js8-inbox.js/js8-relay.js): a directed or compound-directed
+  message put together from its frames (a channel = dial + submode + df
+  ±5 Hz, 4 periods quiet = out; a frame missing "…" + partial, a wrong
+  checksum16 marked, a deep unconfirmed sender marked; a header decoded
+  again — merged — opens nothing, `Done` 2 periods); for the call, `>`
+  relayed for it (its hop in the text), `MSG TO:` left with another station
+  for it (via = that one); HEARTBEAT SNR not kept; vectors
+  `tests/js8/make-inbox-vectors.js` from WIFILT's js8-protocol.js. OHF:
+  ohf.c's `text` callback, every T and X line (src, dst, kind, text, the
+  saved file's path, `link` = a chat's pieces merged within 300 s, `whole`),
+  the hub's injected lines too. Kept in `<state>/ionospotter/inbox.tsv`
+  (0600, the newest 1000, the same text from the same sender once in
+  30 min, the last id in its header — ids never given twice); status.json
+  `inbox` {calls, n, last, last_t, last_from, last_mode} for the LAN and the
+  manager, null from outside; `GET /api/inbox?after=&limit=` the LAN
+  (client_local) and the manager only, `host_ok`, never for another site's
+  page, not gzipped, a file's path for the manager alone; `POST /api/inbox`
+  delete=/clear=1 the manager's. Read = per browser (localStorage
+  `skinbox`, the highest id shown — no POST from a viewer): the header's
+  `#inbox-note` (in `.title`, so a phone sees it) amber and pulsing "✉ N new
+  messages from X" while unread, the title "✉ N · …", the folded bar's
+  strip amber, else a quiet "✉ N"; its dialog `#inbox` (the manager: × and
+  Delete all, the file's download). Settings → Station → Inbox: the field
+  shows the station's call while blank and saves blank while it is that
+  (`inboxPrefill`, formBody). Off on a worker (CLUSTER_OFF): the hub's
+  decoders get its frames.
 - **Updates** (`[update]`, default `mode=auto`, `hour_utc=3`;
   `src/headless/update.c`, 2026-11-22 at Dan's request): once a day the
   GitHub API's latest release of ok1hra/ionospotter; a newer one is
