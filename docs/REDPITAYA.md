@@ -9,6 +9,27 @@ choices. Protocol 1 itself is in `docs/HPSDR-P1.md`. Written for the STEMlab
 122.88-16; the STEMlab 125-14 and the TRX-duo are "The boards" below and
 `docs/BOARDS.md`.
 
+## Rules for work on the board
+
+- What IonoSpotter may do to the board at all — the manager's explicit
+  action, the password never stored, never while another client streams
+  unless confirmed — is CLAUDE.md's ground rule "Read-only to the radio".
+- **After any change on the board** (the agent, start.sh, a bitstream, the
+  install), run the new-user install check again before a release (Dan,
+  2026-11-25): "Verified on rp-f08908" under "Managing the board" below.
+- **Never a remote reboot without asking.** 2026-12-08 a forced `reboot -f`
+  over ssh hung hra3's board with nobody at the station ("The hardware
+  watchdog"); a board stuck in `ip` (state D) needs a power cycle at the
+  station; fventuri's `/tmp/needs-reboot` is answered by the manager
+  switching the board off and on (BOARDS.md "fventuri's reboot guard").
+- **The first switch of bitstreams on a board IonoSpotter has not met is
+  made with someone at it** (BOARDS.md "Live checks").
+- **Never start a program from the big process with GSubprocess's fork on a
+  timer**: rp_manage's ssh every 10 s, forked by GSubprocess, stood every
+  thread of the ~2.6-GB process ~100 ms (FASTRX.md "The delay seen on the
+  page"). Every helper run to its end goes through `skim_hd_spawn_run`
+  (`src/headless/helper_run.c`: clone(CLONE_VM | CLONE_VFORK)).
+
 ## The board (measured on rp-f08908, 2026-11-24)
 
 - **STEMlab 122.88-16 SDR v1.1** (EEPROM `hw_rev=STEM_122-16SDR_v1.1`): a
@@ -20,7 +41,12 @@ choices. Protocol 1 itself is in `docs/HPSDR-P1.md`. Written for the STEMlab
   A change outside the card is lost at a reboot unless `lbu commit` saves it
   (`LBU_MEDIA=mmcblk0p1`; `/root` is not in the backup until
   `lbu include /root/.ssh`). No compiler on the board: the agent is built
-  static for armhf (`rp/build-arm.sh`, a debian:12 podman container).
+  static for armhf on the PC — meson's `ionospotter-rp-armhf` wherever
+  `arm-linux-gnueabihf-gcc` is found (`-Drp_agent`, a feature, auto; a
+  release enables it, `packaging/appimage/inside.sh`), shipped in the
+  AppImage's `usr/share/ionospotter/` beside the bitstreams (the smoke test
+  checks it is an ARM ELF); `rp/build-arm.sh` (a debian:12 podman
+  container) builds the same and the bench tools (`skrf`, `rp-spike`).
 - `start.sh` on the card loads `sdr_receiver_hpsdr_122_88.bit` into the FPGA
   (`cat … > /dev/xdevcfg`, no reboot), makes the macvlan `mvl0` (eth0's MAC
   with byte 5 = FF) and starts two `sdr-receiver-hpsdr` servers:
@@ -223,8 +249,10 @@ The agent runs on the STEMlab 122.88-16, the STEMlab 125-14 (Zynq-7010 or
   The source takes the board's limits: on SKRS the bands' streams against
   the bitstream's slots (a TRX-duo's 8: "the bands take 11 slots …, the
   bitstream on the TRX-duo has 8"), on a 125-MHz board's own receiver
-  192 kHz at most. Fast RX's tuning stops at the 122.88-16's Nyquist (its
-  fast variant exists there only). Gates `rp-boards` (the PC's discovery,
+  192 kHz at most. Fast RX: the PC takes a tuning up to the highest
+  Nyquist of a board with a fast variant (62.5 MHz; `fastrx.c`), the agent
+  holds its own board's, the page tunes up to `rp_board.f_max` (every board
+  has a fast variant since 2026-12-14). Gates `rp-boards` (the PC's discovery,
   the stock limit, the agent without it), `rp-skrs` (the TRX-duo's slots,
   `rp_board`).
 - **The config** (F5): `[rp] board` = auto (blank, the default: found) or
@@ -305,11 +333,13 @@ the measurements are in `docs/FPGA.md`. On stock the agent behaves as 0.5
 **The PC's UDP buffer.** 13 SKRS streams are ~5 600 datagrams/s
 (7.6 MB/s) on one socket; Debian's `net.core.rmem_max` (208 kB) holds
 ~30 ms of them, and hra2 lost 0.1–0.3 % of the IQ with all bands on. The
-client asks for 8 MB (`SO_RCVBUFFORCE` when allowed, else up to
-rmem_max); `/etc/sysctl.d/90-ionospotter.conf` with
-`net.core.rmem_max=16777216` gives it. `--install-service` offers to
-write it (sudo, on a yes), the log and the Status page (local users)
-say when it is under 8 MB (`service.h`: `skim_hd_rmem_max`).
+client asks for 16 MB, P1 and SKRS alike (8 MB until 2026-11-28;
+`SO_RCVBUFFORCE` when allowed, else up to rmem_max);
+`/etc/sysctl.d/90-ionospotter.conf` with `net.core.rmem_max=16777216`
+gives it. `--install-service` offers to write it (sudo, on a yes), the log
+and the Status page (local users) say when it is under 8 MB (`service.h`:
+`skim_hd_rmem_max`, `SKIM_HD_RMEM_WANT` 16 MB, `SKIM_HD_RMEM_MIN` 8 MB;
+status.json `rmem_max`, `rmem_command`).
 
 ## Both IPs for the skimmer (config, `source_hpsdr_p1.c`)
 
@@ -322,10 +352,11 @@ b_rate` (default the radio's rate), with A's clock correction. B busy
 (another client) or silent is retried every 3 s and never stops A or the
 skimmer; it is taken over only with `--take-over` for that start. Every
 band carries its own IP's rate (`SkimHdBand.rate`): the pipelines, the
-waterfall (`hello.bands[].rate`), FT8/JS8/WSPR's dial coverage. A worker's
-bands share one rate; every band on ip=b is refused (that is a single IP:
-put B's address in `[radio] host`). Gate `rp-two-ip`: ionospotter on
-the real agent in `--sim`.
+waterfall (`hello.bands[].rate`), FT8/JS8/WSPR's dial coverage. `ip=b` is
+`type=hpsdr-p1`'s only, and a config whose every band is ip=b is refused
+(that is a single IP: put B's address in `[radio] host`). A worker takes
+each band at its own rate (since 2026-12-17, `docs/HUB.md`; one rate
+before). Gate `rp-two-ip`: ionospotter on the real agent in `--sim`.
 
 The statistics (version 9) keep 16 bands and the board's series: FPGA °C
 (peak), its load (managers and the LAN only), Mb/s from each IP (every
@@ -370,13 +401,48 @@ bands on IP A, SkimSrv on IP B), with its own copy of the state.
   Inputs (`[rp] mode`: Custom = both inputs into one set of 16 receivers,
   each band its antenna; Split = IN1 → IP A, IN2 → IP B, the antenna then
   names the IP), Rate IP B, Address IP B (empty = the agent names it).
-- **Settings → Receiver → Red Pitaya** (the board's card): a diagram drawn from the form as edited (the
-  inputs, the two receiver sets with their bands and rate, the IPs and who
-  takes them — this skimmer, another client streaming, free), the board's
-  state, Connect (the password field appears only when the board does not
-  know the key), Install/Reinstall, Uninstall, "even while another client
-  streams", and on an IP this skimmer takes no band from the inputs another
-  client gets (`sel`, kept on the board).
+- **Stream** (Dan's test rounds, 2026-11-27): Original from Pavel Demin
+  (P1, `[rp] stream=p1`) | IonoSpotter's own bitstream (`skrs`) | the same
+  with the fast receivers (`skrs-fast`); the choices and their names go by
+  the board (F6 above). Install takes the bitstream Stream asks for
+  (`rpBitWant` in app.js: stock | ionospotter | ionospotter-fast →
+  `/api/redpitaya` `action=install&fpga=…`; on the command line
+  `--redpitaya install` keeps what the card loads, `install-fpga`,
+  `install-fpga-fast`, `install-stock` choose), and the card warns while the
+  board runs another bitstream than Stream asks for, or an older build's
+  agent or bitstream ("— Install puts it right").
+- **Settings → Receiver → Red Pitaya** (the board's card, `#rp-card`): a
+  diagram drawn from the form as edited (below), the board's state, Connect
+  (the password field appears only when the board does not know the key),
+  Install/Reinstall, Uninstall, "even while another client streams", and
+  on an IP this skimmer takes no band from the inputs another client gets
+  (`sel`, kept on the board).
+- **Four steps and Install** (0.14.0; Dan, 2026-12-08: "nemá tápat, má se
+  to stát samo"): `.rp-steps` — 1 connect, 2 the stream chosen, 3 put it on
+  the board, 4 save — each with its state in its row (`rpStep`) and a
+  button of its own; **Install** (`rpGo`) runs them in order. Connect: with
+  no key on the board yet, once more with the typed password, else
+  `changeme` (`RP_PW_DEFAULT`, Pavel Demin's image's), never kept on the
+  page. Step 3 is skipped while `rpUpToDate`: the board runs the bitstream
+  wanted, and this build's agent and bitstream by SHA-256 — rp_manage's
+  probe reads the card's `sha_agent`, `sha_bit`, `sha_bit_fast`,
+  `/api/redpitaya` carries this build's `agent_sha`, `bit_sha`,
+  `bit_fast_sha` (gate `rp-manage`); an install that ends without them
+  says so. Step 4 is the form's own Save (the summary of what changes, the
+  restart). The guide installs by its own way (`wzInstallFpga`, below).
+- **The board's diagram** (`boardSvg` in app.js; Receiver, Bands & modes,
+  and the guide's plan through `wzDiagram`): the antennas in their input's
+  colour, a cell a receiver or slot in its band's colour with its input's
+  stripe, Φ joining a phased band's cells, the IPs and who takes them
+  (`ipWho`: this spotter, another program, free). Another program holding
+  IP B while a band is phased on `ip=ab` = phasing on IN1 alone: said on
+  the diagram, "⚠ Φ off" in Bands & modes, "Φ off · IN2 missing" on
+  Status. An IP this spotter leaves to another program (or free) is fed by
+  a dashed line from the input its receivers get (`otherInputs`, Dan,
+  2026-11-28 — the diagram had IP B on IN2): Split → IN2 on B; else the
+  agent's `sel=`; else Pavel's start.sh, which puts every receiver of both
+  IPs on IN1. The fast receivers are counted in its legend, not drawn
+  (FASTRX.md "Not done yet").
 - **Settings → Bands & modes**: one antenna column (IN1, IN2, or "both —
   combined Φ") and, on Pavel Demin's original, an IP column that says where
   the band's receivers are taken (A, B; for both antennas "A · 2
@@ -387,13 +453,77 @@ bands on IP A, SkimSrv on IP B), with its own copy of the state.
   °C, uptime, load (not public), each IP streaming and its Mb/s (the
   client's address for managers only); FPGA °C and Mb/s A/B over time.
   status.json `redpitaya` carries it; `status_public` scrubs addresses and
-  the load and memory.
+  the load and memory. On IonoSpotter's own bitstream each band's slots on
+  or off and why (status.json `rp_bands` {band, slots, on, why}: the pause's
+  reason, else "unused" — FPGA.md "Heat"). The board's restarts are ↻ on
+  its temperature chart (stats `rp_boot`, a sum a bucket): its uptime fell
+  in the agent's status, or no IP answered for ≥ 90 s and then one did
+  (its boot takes ~3 min) — one restart seen both ways within 30 min counts
+  once. Why: 2026-12-02, four restarts in four days with nothing in its
+  temperature, load or traffic before them. The reason itself is in SLCR
+  REBOOT_STATUS ("The hardware watchdog").
+
+## The setup guide (`wzOpen`, `wzPlan`, `wzApply`, `wzFinish` in app.js)
+
+The guide (Dan's test rounds from 2026-11-27; what a user sees: MANUAL.md
+"The setup guide") fills the Settings form; it never saves by a way of its
+own. `wzOpen` reads the form into it; its steps (`WZ_STEPS`):
+
+- **station** — call and locator, first (2026-12-05);
+- **radio** — the source and the host;
+- **board** — "Which board is it?" (2026-12-14): a card a board from
+  `/api/config` `boards`, what was found and how (`wzFound`: the agent's
+  word, rp_manage's probe, the last time), **Detect it over SSH**
+  (rp_manage's connect and probe: the root password once, `changeme`
+  first, the key left there as Install does); the pick saved as `[rp]
+  board`;
+- **ant** — one or two antennas, their names, phasing yes or no;
+- **share** — the board shared with another program, asked only where the
+  board has a second IP to leave it (the 122.88-16 on Pavel's receiver);
+- **stream** — the board's own receiver, IonoSpotter's own bitstream or
+  the same with the fast receivers (asked since 2026-11-30, Dan: the guide
+  had chosen it by itself); the bitstream only while the board is not
+  shared;
+- **bands** and their width — on SKRS each band as wide as its CW and
+  digital part (`WZ_FIT`, the rates of FPGA.md "Why"), its centre from the
+  band's low edge; or one width for all;
+- **modes** and the CW engine (a new spotter: v4.1 DeepCW, marked
+  recommended — `.rec`);
+- **server** — the IonoSpotter Server (`WZ_SERVER`, `wzSrvCap`; SERVER.md);
+  Dan, 2026-12-09: preset for a new station even before that host served
+  the server;
+- **plan** — what will be done, with the board's diagram.
+
+`wzSkip`: board and stream only for a Red Pitaya; a worker (`hub`) has no
+antennas and no server step (its hub sends); bands and modes are skipped
+where the stream is a Zynq-7010's Fast RX alone (nothing is decoded).
+
+`wzPlan` places the bands: on Pavel's receiver shared with another program
+a phased band takes both antennas on IP A (`in=12`), IP B left to the
+other — 4 phased bands at most; alone, `ip=ab`, one receiver on each IP —
+8; unphased bands fill IP A, then B; 4 receivers an IP at 384 kHz; a
+125-MHz board's own receiver has one IP of 8, nothing left when shared
+(the guide says so). On SKRS the bitstream's slots (`wzSlots`: the board's
+`slots`, or `fast_slots` beside the fast receivers), a phased band
+`in=12`.
+
+`wzFinish`: **Save and start** — `wzApply` fills the form; where the plan
+needs a bitstream other than the board's (`wzFpga`: SKRS wanted and not on
+the board, or the board's receiver wanted while it runs ours) and *Install
+it now* stays ticked, `wzInstallFpga` connects (the root password if
+needed) and installs, and the guide waits for it (2026-12-04); a board that
+did not take it means nothing is saved, the form stays filled. Then the
+form's own submit: its checks, the summary of what changes, the restart.
+**Review first** fills the form (and installs as asked) without saving.
 
 ## Managing the board from the skimmer (`src/headless/rp_manage.c`)
 
-Settings (`/api/redpitaya`, managers) or `ionospotter --redpitaya
-connect|probe|status|install|uninstall [--board KEY] [HOST]` — the system's
-`ssh`, no SSH library:
+Settings (`/api/redpitaya`, managers) or `ionospotter --redpitaya CMD
+[--board KEY] [HOST]`, CMD = connect, probe, status, install,
+install-fpga, install-fpga-fast, install-stock or uninstall — the system's
+`ssh`, no SSH library, started by
+`skim_hd_spawn_run` (clone(CLONE_VFORK), never GSubprocess: "Rules for
+work on the board"):
 
 - **Connect.** The skimmer's own ed25519 key (`<state>/rp/id_ed25519`), the
   board's host key accepted on the first connect and checked after

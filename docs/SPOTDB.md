@@ -56,7 +56,9 @@ gets the column (ALTER TABLE) and its calls filled by the writer at its
 start; `meta.cont_sig` (`skim_hd_dxcc_sig`: a SHA-256 of map50.js, the
 aliases and cont.js) names the data it stands on — a new map or cont.js
 = every call's continent again at the next start (218 calls in
-< 0.1 s).
+< 0.1 s). dxcc.c's own logic is in that signature too (`LOCATE_REV`): a
+change of how it finds a call's DXCC gets a new one (`docs/SPOTS.md` "A
+call's DXCC").
 
 - Small integers — and still, measured (2026-12-05, 60 000 spots in time
   order, `dbstat`): the table 36 B a spot, its three indexes 49 B
@@ -269,7 +271,8 @@ catch up within 10 min).
   **unique calls** (2026-12-15, Dan; `unique=1`, not for a whole call):
   each call once, its newest spot the filters pass, newest first — a page
   holds the calls whose newest is older than the cursor, so a call never
-  comes back on the next page. The helper reads the live rows newest first
+  comes back on the next page. The helper (dbq_main.c `uniq_take`,
+  `uniq_cut`) reads the live rows newest first
   and stops at limit + 1 calls under the
   cursor, then the packed blocks (t1 descending) until a block ends before
   the (limit + 1)-th call. After an import of older days into a packed
@@ -281,6 +284,33 @@ catch up within 10 min).
   first), sessionStorage `skdbsv` keeps the sort and the box.
   A manager's click on a row: what the decoder knew, the config then (its
   diff, the whole file), the events ±10 min.
+- **In the browser** (`web/dbsearch.js`; 2026-12-06, then 2026-12-15 and
+  12-16, Dan): one form — it moves between the line over the DX cluster
+  (`#dbs`) and the panel (`place()`), so one field and one state; the last
+  question in sessionStorage `skdbs`, checked again on a reload. "clear
+  all" is `#dbs-reset` (shown while a field is filled), unique calls
+  `#dbs-uniq`, the column heads sort by `COLDEF` / `sorted()`. The SNR
+  fields have no `inputmode="numeric"`: a phone's keypad had no minus.
+  The counts beside the field wait while a search runs (from outside one
+  question at a time — a 429 was kept a minute, the line empty) and retry a
+  refusal in 5 s; the summary is asked after the search (await), for the
+  same reason. A whole call's charts and a summed-up search share one box
+  (`histBox`, CALL's `callBox`): spots × band over time (`Charts.columns`
+  up to 90 buckets, else `Charts.area`; the helper's hour or day, the page
+  sums a week a bucket over 400 days), the mean SNR (`Charts.line`), the
+  hours of the day; a band's colour is `bandColors` (Statistics' where it
+  has one, the rest by wavelength), in the chart and the bars.
+  **share** (`#dbs-share` beside CSV) writes the question as asked
+  (`S.asked`, not the fields edited since), copied by the clipboard API on
+  a secure context, else `execCommand`, and shown under the line
+  (`#dbs-link`; a LAN host says the link opens there only — `lanHost`); a
+  coarse pointer with `navigator.share` gets the share sheet. Opened,
+  `linkParse` → `linkApply` in `tick()` once the database answers (a
+  visitor from outside after the sign-in; `hashchange` too): `fill()` —
+  the same checks as the restore — the panel, one search, the hash dropped
+  as `#listen=` is. Tried in headless Chromium against a mock station
+  (4.7 k spots imported): the link, a fresh browser, Back, a bad link, a
+  visitor through a proxy, 390 px.
 - **Statistics → The spot database**: spots, calls, since when, the
   files' sizes, bytes a spot against the text line, growth a day/year,
   analysis.db's rows and its zlib ratio, the writer, the helper's restarts.
@@ -292,3 +322,8 @@ catch up within 10 min).
 `keep_days` (0 = for good), `pack_after_days` (90, 0 = never),
 `analysis` (default true), `keep_analysis_days` (365, 0 = for good),
 `candidates` (default false).
+
+Gates `spotdb` (the writer, a killed writer, packing), `dbq` (every
+question, the same answers before and after packing, unique calls page by
+page, the summary against the rows, the sandbox), `headless-mock` (the
+whole product with its database).

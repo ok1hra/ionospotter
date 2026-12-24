@@ -5,7 +5,13 @@ from the internet? Yes — for watching. Managing it stays on the machine,
 behind the manager's password. This file is the rule set and why; it
 comes from the audits of 2026-11-19 and 2026-12-03. What the system around
 it should do (its own user, a sandbox, a firewall, a proxy) is in README.md,
-"Running it on a public address".
+"Running it on a public address" — the system's job, not the program's.
+
+**A new endpoint keeps these rules**: who may ask it (a viewer, the LAN,
+the manager — "What a viewer gets" below), its body's limit judged before
+it is read, the Origin and `Sec-Fetch-Site` checks of every POST, no
+machine reading or address to `PUBLIC`, no gzip for a manager's answer —
+and its row in the table below.
 
 ## Who is a manager
 
@@ -55,8 +61,9 @@ Instead of the manager's rules it takes, all four (`ptt_refused` in
 
 1. an address of the local network — 127.0.0.0/8, ::1, 10.0.0.0/8,
    172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10 —
-   fixed in the code, whatever `settings_from` or `free_from` say (a
-   `free_from` opened wide for visitors must not open it);
+   fixed in the code (`PTT_LAN`), never `settings_from` or `free_from`,
+   whatever they say (a `free_from` opened wide for visitors must not open
+   it);
 2. no proxy forwarded it (rule 2 above: through one, the address is the
    proxy's);
 3. its `Host` is this machine (rule 3 above: DNS rebinding);
@@ -74,7 +81,9 @@ The body is 64 bytes at most (413 before it is read) and exactly
 `{"tx":true}` or `{"tx":false}`, spaces allowed (400 otherwise). Gate
 `headless-mock`: no cookie, another site's Origin and `Sec-Fetch-Site`, a
 proxy's header, a foreign Host, a long body, then a whole over held and
-released; `hub-mock`: the hub's PTT holds its worker's decoders too.
+released; `hub-mock`: the hub's PTT holds its worker's decoders too. How
+the decoders are held (at a block's ingress, the hub's frame flag):
+[OPERATIONS.md](OPERATIONS.md), "The station's PTT".
 
 ## The shared IQ
 
@@ -145,7 +154,11 @@ disk, diskuse.c — added after the public cut, in `web_stats`, only for the
 LAN and the manager; Dan, 2026-12-09) and the shared IQ's history
 (`share`) are not there at all; the page leaves them out (Dan, 2026-11-20:
 how hard the box runs is nobody else's business). `disk` names categories,
-never paths (the LAN's viewers get it too).
+never paths (the LAN's viewers get it too). The cut is made by who asks:
+every GET hook gets `SkimHdWebWho` — `PUBLIC` (from outside), `LOCAL` (free,
+the LAN), `MANAGER` — from web.c, and `status_public` / `stats_public` in
+`headless_main.c` cut what a viewer, and further what `PUBLIC`, must not
+see; a new machine reading goes behind them.
 
 What goes out to everyone signed in all the same, each by Dan's word: the
 history's CPU load (`cpu`, `cpu_cw`, `cpu_rtty`, `cpu_helpers`; 2026-12-07:
@@ -219,7 +232,10 @@ under its table from the same endpoint, by who asks: at home (a manager, an
 address in free_from without a proxy) the whole log — addresses, what was
 watched, the refusals; from outside, signed in, only the calls of the last
 24 h with their start and how long they stayed (no address, nothing
-watched); not signed in, 401.
+watched); not signed in, 401. The answer at home also carries `top`: every
+visit the logs keep, summed a call, the 25 that stayed longest
+(`top_json` in visitors.c); the page shows ten, without the station's own
+call and its /P forms (`visTopRows` in app.js; Dan, 2026-12-07).
 
 ## What a viewer gets
 
@@ -298,6 +314,14 @@ thread under half a core, all of them under a quarter of the CPUs
   a new window on a click. 4096 seats at most. An id is the page's word
   only: a client that makes up ids gets no more than per_ip from its
   address — a proxy's word splits that, as for the waterfall's sockets.
+  `[access] enabled` (default on; the tile's switch) off = no seats at
+  all, the numbers kept. The page's side: app.js's wrapped `fetch` sends
+  the id (`X-Sk-Seat`, kept in sessionStorage `skseat`, so a window keeps
+  it over a reload), a `pagehide` beacon gives it back (`POST /api/seat
+  leave=`), and the `#access` card asks again every 15 s ("time": only on
+  a click). status.json `access` = the seats taken and the limits. Gate
+  `visitors` (its seats part; the clock moved by
+  `skim_hd_web_access_skew`).
 
 - **Bodies** are judged by their length before they are read (libsoup's
   early handler): `/api/visitor` and `/api/seat` 256 B, `/api/ptt` 64 B,
@@ -421,6 +445,13 @@ LAN address is not one; Fast RX opened from an http page goes to the https
 port by itself. Forwarding it to the internet: the same as 8074 — a proxy
 with a real certificate in front is still the better way.
 
+It needs GIO's TLS backend, glib-networking (`packaging/install.sh`
+installs it, with openssl for the self-signed pair); without it, or with a
+certificate that does not load, the log says why and the page is served
+over http alone. A port equal to `http_port` is off too. Gate `https`
+(a self-signed certificate made once and kept, one's own PEM pair, off at
+0).
+
 ## Compression
 
 `web.c` packs answers with gzip (2026-12-06; `gzip_body`, `serve_gzip`)
@@ -485,7 +516,8 @@ Tested on a mock instance from an address outside free_from:
   anything on every IonoSpotter. Now a minisign signature with a key built
   in, checked before the file is ever run.
 - **The libraries facing the network were frozen in the AppImage** (GLib,
-  libsoup, curl, OpenSSL from the build's Debian 12): now the system's.
+  libsoup, curl, OpenSSL from the build's Debian 12): now the system's
+  (what stays bundled and why: OPERATIONS.md "Building").
 - **The ssh host** could have been read as an option (`--` now; a
   leading `-` refused).
 - **The service ran as the user** (with its SSH/GPG keys and GitHub

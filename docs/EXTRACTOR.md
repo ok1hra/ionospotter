@@ -53,6 +53,23 @@ The words go in as v4 hands them over (a pipeline block at a time, ordered by wh
 word can join any more (≥ 12 s + the turn gap after its end) is closed by the clock too, so a quiet band does
 not wait for the next word.
 
+## Into the pipeline
+
+- **A spot** (`ev_spot` in pipeline.c, on the engine thread) passes the operator's `[filter]` (`call_pass`),
+  then goes to the station table, the TCI sinks and the feed — **no RBN gate, no hold, no fold**: the extractor
+  has weighed the call and its role already. (The learned feed gate still scores the feed's lines, in shadow —
+  LIVE-AIR.md, "The learned feed gate".)
+- **Its SNR** is the word's window SNR in 500 Hz (`wsnr`, the scale of the text path's spots and of CW Skimmer)
+  since 2026-12-03; a word record without one falls back to its level over its floor (`lvl − flo`), which read
+  7–9 dB above CW Skimmer on the same stations.
+- **Callers** (`skim_callev_set_callers`, on while the pipeline has a `heard_cb`; 2026-12-02, Dan): the stations
+  it sees calling — "<call> 5NN", "R <call>", a bare call answering another voice (`SkimCallevSpot.caller`) —
+  once a call a respot window, a MASTER.SCP call or one read twice, for the page's spot log and the archive only,
+  **never the feed**. The owners' spots are byte for byte the same with it on or off.
+- **Names**: the band's engine is `cw-v4.1` while the extractor runs (`cw-v4` on the text path); its spots carry
+  the preset's tag (`skim_callev_preset_tag`, "A call cut in two" below; learned's `skim_callev_learned_tag` —
+  `learned-0.2o` while the model with its own dictionary decided the last spot).
+
 ## Measured
 
 Every number: compare's per-episode analysis (`skimmer-compare/skimcmp`), RBN as the referee, L = the variant,
@@ -381,8 +398,11 @@ balanced 25.9 %; held 22.5 / 27.9 / 2.4 %; busts 1 / 2 / 0 — the same picture 
 `rttysum.py`; synthetic RTTY with known truth is `tools/pileup-sim` `--mode rtty` (its README). `[decode]
 rtty_extractor_shadow = fast | balanced | strict` (`SKIM_EXTRACT_RTTY_SHADOW`) runs a second extractor on
 DeepRTTY's words as `extractor_shadow` does on CW v4's: never sent, the trace's `"ev":"shadow"`, analysis.db's
-events `shadow` (`mode` RTTY), the status. v2 is refused for RTTY (it would run as balanced): an RTTY v2 is
-tuned on recorded RTTY contests' datalog — one contest (JARTS) is too little. A first look on 18 synthetic
+events `shadow` (`mode` RTTY), the status; blank or `none` = none (the default). v2 is refused for RTTY (it
+would run as balanced): an RTTY v2 is tuned on recorded RTTY contests' datalog — one contest (JARTS) is too
+little. The config refuses v2, gated and learned for `rtty_extractor` and `rtty_extractor_shadow` alike
+(config.c); `tools/pileup-sim` `scene.py --mode rtty` writes ITA2 FSK scenes, `realism.py` checks them against
+real DeepRTTY dumps. A first look on 18 synthetic
 scenes (not a choice): CW v2's knobs without the Morse distance found 83 % of the runners against balanced's
 73 %, busts 0.7 against 1.7 %, held 8.5 against 5.0 %; P(role) alone, fitted on CW, held 2.6 %.
 
@@ -992,6 +1012,10 @@ with 16143 / 15950 / 174 (1.08 %) → 16162 / 15990 / 155 (0.96 %), without 1605
   `ionospotter-replay` takes v2 without it since 2026-12-23, the text extractor before);
   `SKIM_EXTRACT_SHADOW=PRESET` and `SKIM_EXTRACT_SHADOW2` run the shadows beside it (`none` = off);
   `SKIM_EXTRACT_RTTY`, `SKIM_EXTRACT_RTTY_SHADOW` the same for DeepRTTY.
+- What pins what: the golden gate, `engine-threads` and `tools/phase-calls-bench.sh` run v4 on the text path
+  (`SKIM_EXTRACT=current`; the bench's `EXTRACT=` picks another), so a change of a preset never moves them; the
+  `callev` gate pins the presets themselves; `own-calls` the own dictionary's day files bit for bit against
+  `nn/own.py`.
 - Gate `callev`: synthetic scenes, and with `/var/tmp/skimmer-iq/callev/<hour>/` real band-hours byte for byte
   (CQWW 20 m 2026-11-28 19Z; 40 m off a contest 2026-12-03 18:23Z, 2.5 h): the balanced preset's spots as
   recorded, learned's as Python's (`spots-learned.ref`, `spots-learned-own.ref` with `own/`).

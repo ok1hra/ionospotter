@@ -4,8 +4,10 @@ IonoSpotter's radio source (`src/engine/hpsdr_p1.c`, through
 `src/headless/source_hpsdr_p1.c`; `[radio] type=hpsdr-p1`, the default). The
 engine's first source was TCI; the GUI that offered both (Preferences → Radio →
 IQ source) went on 2026-10-22, and the product takes no TCI radio — the client
-is still in `src/engine/`. It reads straight from a receiver that speaks
-openHPSDR Protocol 1 over UDP. It was written for, and measured against,
+is still in `src/engine/`. The product's other sources are `type=mock` (no
+radio: the gates) and `type=hub` (a worker fed by a hub, `docs/HUB.md`).
+This one reads straight from a receiver that speaks openHPSDR Protocol 1
+over UDP. It was written for, and measured against,
 **Pavel Demin's Red Pitaya `sdr_receiver_hpsdr`** (red-pitaya-notes,
 `projects/sdr_receiver_hpsdr/server/sdr-receiver-hpsdr.c`). That is the server
 Quisk's "Red Pitaya" profile (`hermes/quisk_hardware.py`, `use_rx_udp = 10`)
@@ -119,6 +121,28 @@ more than the RBN tolerates. How to measure it: set 0, then compute
 `ppm = (true − shown) / true × 10⁶` on a known carrier (RWM 4 996 / 9 996 /
 14 996 kHz, or RBN spots of strong stations).
 
+The correction is `[radio] clock_ppm`, or a radio's own `host@ppm` in
+`[radio] host` (each board its own clock; `@ppm` wins over `clock_ppm`).
+
+### Measured against the RBN (`src/headless/ppm_rbn.c`)
+
+Settings → Receiver → Clock ppm → *Measure against the RBN* (Dan,
+2026-11-27: "jak se kalibruje ppm, má na to být tlačítko"; `/api/ppm`,
+managers): for 2–30 minutes a thread reads the RBN's telnet
+(`telnet.reversebeacon.net:7000`, logged in under `[feed] call`) and keeps
+the other skimmers' spots, and the spotter hands it its own spots as they
+go out. A pair = the same call within 2 min and 1 kHz (the nearest), kept
+only within 300 Hz (more is another station or a split); its offset in ppm
+is (ours − theirs) / theirs × 10⁶. The RBN rounds to 100 Hz (±7 ppm at
+7 MHz), so one pair says little: 10 % is cut off each end and the mean of
+the rest, with its standard error, needs 20 pairs at least. The ppm to use
+= the ppm in force − that mean; the page's *Use* writes it into the first
+radio's `@ppm` when it has one, else into `clock_ppm` (unsaved).
+Our own spots come back from the RBN under our call and never count as a
+reference: the spotter `[feed] call` up to its `-` is left out
+(`docs/RBN.md`). `SKIM_PPM_RBN_HOST=host[:port]` is a stand-in RBN for the
+gates; gate `ppm-rbn` (the arithmetic, the pairing).
+
 ## Link budget — Wi-Fi
 
 On the operator's Wi-Fi (−40 dBm, 144 Mb/s link rate) 48 and 96 kHz arrived
@@ -141,6 +165,37 @@ All the pipelines spot into one telnet feed. Config lives in
 order, `[decode]`, `[feed]`, `[status]`). Status goes to a console table and to
 a web page with `/status.json`.
 
+- **Finding the board.** `[radio] host=auto` (blank = auto, the default)
+  takes the first idle board a broadcast discovery finds (never an
+  IonoSpotter's share, below); a list is tried in order
+  (`host=192.168.1.21,auto`). `skim_hpsdr_discover_all` sends the
+  discovery to every IPv4 interface's own broadcast (up, not loopback) and
+  to 255.255.255.255 as well — that one leaves by the default route's
+  interface only, and hra3's board on enp3s0 (the default route on enp4s0)
+  was never heard (Dan, 2026-12-04). A board behind a router is not
+  reached: name it. `--find-radios` (and Settings → Receiver → Find Red
+  Pitayas, `GET /api/radios`) lists what answers, with busy or idle.
+- **One pipeline per band and mode**: CW, and RTTY beside it on the same IQ
+  where the band's `[bands]` line says `rtty`. RTTY spots skip the learned
+  feed gate (a CW model: `.feed_gate = rtty ? NULL : …` in
+  `headless_main.c`). The RTTY pipeline publishes the pairs it copies
+  (`src/engine/rtty_pairs.c`); with `[decode] suppress_cw_on_rtty` (default
+  off) the band's CW pipeline drops decodes on them — without it the CW
+  pipeline is byte for byte what it was.
+- **The digital modes' front ends run off the source's thread** (Dan,
+  2026-11-28): FT8/FT4, JS8, WSPR, JTTY and OHF shift, filter and resample
+  each band's IQ — a few % of a core a band, which on P1 ran in
+  `skim-hpsdr` itself, between its packets. Now `digi_push` copies the
+  block into the band's queue and the band's own thread (`skim-digi-<band>`,
+  `digi_thread` in `headless_main.c`) runs them in order with the block's
+  arrival time. A queue more than 2 s behind (`DIGI_BEHIND_S`) drops the
+  block and counts it (`digi_dropped`): the decoders see a gap there, as
+  for IQ lost on the wire.
+- **The UDP receive buffer**: the P1 client and SKRS (`rp_stream.c`) each
+  ask for 16 MB (Dan, 2026-11-28; 4 MB / 8 MB before) — `SO_RCVBUFFORCE`
+  where the process may, else `SO_RCVBUF`, which the kernel caps at
+  `net.core.rmem_max`; the log says once what it got. Why and how to raise
+  rmem_max: `docs/REDPITAYA.md` "The PC's UDP buffer".
 - A server has **one rate for all its receivers** (each IP's its own: IP
   B's is `[rp] b_rate`). EP2 carries rate + receiver count and every
   receiver's frequency, two control words per packet.

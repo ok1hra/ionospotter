@@ -8,8 +8,14 @@ a Red Pitaya running Pavel Demin's `sdr_receiver_hpsdr` (HPSDR Protocol 1,
 UDP 1024). Other programs — CW Skimmer Server (HermesIntf), Thetis, SDR
 Console, Quisk, another IonoSpotter — connect to it as to a board and get
 the IQ of the bands IonoSpotter receives. The board is not touched and the
-decoders lose nothing. `src/headless/p1share.c`, the wire in
-`rp/agent/p1_wire.h`, the client side in `src/engine/hpsdr_p1.c` (F0).
+decoders lose nothing. `src/headless/p1share.c` (its thread
+`skim-p1share`), the wire in `rp/agent/p1_wire.h`, the client side in
+`src/engine/hpsdr_p1.c` (F0).
+
+**A client of the shared IQ never reaches the radio** — the project's
+ground rule (CLAUDE.md "Ground rules", read-only to the radio): its
+receivers are virtual; nothing it sends changes the board, the bands, their
+rates or what the decoders get. Its EP2 moves its own receivers only.
 
 Why: until now the board was either IonoSpotter's (its own bitstream, both
 IPs) or shared with programs that took it from each other — SkimSrv held
@@ -59,6 +65,11 @@ guard wins over the share.
   matches a stream by its source port) **and from the address the program
   sent to** (`IP_PKTINFO`): our client takes EP6 only from there, and the
   kernel would send from .203 for .202 on hra3.
+- **Sent in batches**: up to 63 datagrams in one UDP GSO send
+  (`UDP_SEGMENT`, `send_batch`, ≤ 64 KiB); where the kernel refuses GSO the
+  log says so once and the share goes on with `sendmmsg`. What a full
+  socket did not take is built again at the next tick (2 ms; the client's
+  state rolled back, `snap_back`) — the same packets.
 
 ## Data consistency
 
@@ -102,7 +113,10 @@ guard wins over the share.
    its IQ — host=auto leaves it; name it in [radio] host to receive from
    it"); `rp_manage` refuses one ("… is an IonoSpotter sharing its IQ, not
    a Red Pitaya — there is no board to set up there"); a source that is
-   itself a share is not shared on.
+   itself a share is not shared on. `--find-radios` and `/api/radios` list a
+   share as one ("IonoSpotter X.Y.Z sharing its IQ (HPSDR P1), N bands, k of
+   n clients", "no room", "this IonoSpotter's own"; JSON `share`,
+   `share_version`, `clients`, `clients_max`, `bands`, `own`).
 8. **A restart does not drop a program.** P1 has no connection and
    HermesIntf sends its start once: every Save and every night's update
    would cut SkimSrv off for good. The programs are written to

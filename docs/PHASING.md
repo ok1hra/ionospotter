@@ -32,6 +32,34 @@ sm5bsz.com/linuxdsp/run/phasing/), the F0 measurements in
 (maximal-ratio combining, MVDR). A choice made here rests on one of these;
 where a number is a guess it says so.
 
+## The rules that hold
+
+- **A band on one input is byte for byte as before.** Only a band on both
+  inputs (`ip=ab`, `in=12`) sets `SkimPipelineConfig.phased`; FALSE, the
+  pipeline is what it was — no second channelizer, no meters, no history
+  file, nothing extra on the waterfall socket, status.json's band `phase`
+  null. The golden gate holds it; inside the combiner, mode A is y = a bit
+  for bit (gate `phase`).
+- **Any change to the combiner goes through both benches** before it is
+  kept: `tools/phase-calls-bench.sh BUILDDIR PAIRDIR` (what a spotter is
+  for: CW calls, FT8 messages, as A / B / each mode — "The standing bench")
+  AND `tools/phase-truth-bench.sh BUILDDIR PAIRDIR [OUTDIR]` (the dB on the
+  same transmissions — "The truth bench"): the calls bench cannot tell 35
+  calls from 36.
+- **The digital modes never get a station's weight**
+  (`skim_combiner_digi_coef`; "The band's own IQ: two sets of
+  coefficients").
+- **What a page leads with is measured**, on the stations' keying; an
+  estimate is drawn as one (`meas` false), and a reading over the best one
+  weight by more than `P2_MEAS_OVER_DB` is no measurement ("Measured on the
+  keying", "Combining and cancelling").
+- **`src/engine/phase2x2.h` is shared with the board's agent**
+  (`rp/agent/ionospotter-rp.c` includes it; the agent's meson target
+  depends on it): the 2×2 algebra, the gain's split and its check serve
+  Fast RX's own estimator too. A change there changes the agent — rebuilt,
+  reinstalled on the board; its details are `docs/FASTRX.md` ("The agent's
+  weights").
+
 ## The question
 
 The board has two coherent inputs (IN1, IN2: two antennas, or one
@@ -472,7 +500,9 @@ no station holds only, as drop_est always was: one antenna alone there
 The summary's drop, p90 and groups ≥ 3 dB follow (status.json
 `phase.drop_db`; 80 m's −3.0 dB that night was this). The history's row
 flag bit 3 (`quiet` in the JSON) marks the rows written so; in a row of
-before, the page draws a held station's channel under −1 dB as held.
+before, the page draws a held station's channel under −1 dB as held. A
+held channel is drawn dark teal in the interference plane (`PHASE_HELD`,
+`phaseImage` in app.js): its number is the gain plane's.
 Gate `phase`: "a held station's channel has no floor drop" (the old meter:
 6 of 11 held channels had one).
 
@@ -509,11 +539,15 @@ side by side, the groups, the stations, the measured lag and the CPU.
 
 ## The better antenna, Auto and the measured gain (2026-12-05)
 
-Dan, 2026-12-05: phasing must be effective and never counter-productive,
-and the page must say plainly whether it pays. A week on the air with a TX
-antenna on IN1 and a wideband RX loop on IN2 showed where the first design
-lost; each point below is one of those places and what replaced it. The
-constants are in `combiner.c`, each with the measurement it came from.
+Dan, 2026-12-05: "aby byla efektivní, nebyla kontraproduktivní" — phasing
+must be effective and never counter-productive, and the page must say
+plainly whether it pays. What came of it was judged on the air: P6, closed
+2026-12-23 (Dan) on hra3's 7 days, +0.19 … +1.65 dB over the better
+antenna on all eight bands ("Phases, each with its gate"). A week on the
+air with a TX antenna on IN1 and a wideband RX loop on IN2 showed where
+the first design lost; each point below is one of those places and what
+replaced it. The constants are in `combiner.c`, each with the measurement
+it came from.
 
 ### The reference antenna
 
@@ -575,6 +609,10 @@ calls over eight pairs — 0.5 / 10 s 1253 / 35, 0.5 / 2 s 1265 / 35,
 minute is gone before 10 s are over).
 
 MVDR, MRC, Fixed, A and B stay as they were, for trying things out.
+`SKIM_PHASE_AUTO` is the enum's last (5, after the five of before). The
+engine's own default stays MVDR (`skim_combiner_config_default`, taken
+where no `SkimCombinerConfig` is given); the product's Auto comes from
+`config.c`.
 
 ### Never below the better antenna
 
@@ -627,7 +665,11 @@ measured with no model in it (`skim_combiner_mark`, chan_info `meas_*`):
   next (`SPACE_GUARD_S`; the channel filter rings past a key-up, and the
   decoder's edge is a frame early or late), and within 4 × the running
   mean of the spaces that counted (`SPACE_TRIM`);
-- an update's sums are a tick, 32 of them kept (`NTICK`); the channel's
+- an update's sums are a tick, 32 of them kept (`NTICK`) — the 2×2
+  covariances of A and B over its marks and over its clear spaces, the
+  output's power over each, the coefficients' means and second moments
+  while they ramped, and how the weight was made (`Tick` in combiner.c,
+  what "The contest" and "What a spot says" below read); the channel's
   number is the ticks summed by their age (exp(−age / 10 s), `MEAS_TC_S`), told
   from 1 s of marks and 0.5 s of clear spaces, only where the best of the
   three reaches −6 dB;
@@ -710,6 +752,13 @@ better antenna, unsaved.
   where it is the estimate; the interference line is not offered while no
   null can exist (MRC, or Auto with none steered).
 
+How the pages were looked at (2026-12-05): headless Chromium driven over
+its DevTools port against the simulated board as `tests/rp-two-ip.sh`
+starts it — Status, the waterfall's bar, panel and monitor, Statistics →
+Phasing, the Settings panes. The simulated board plays noise only, so the
+measured numbers were put into the JSON the page fetched. Not tried there:
+the sound, dragging the panel, a phone's width.
+
 ### The standing bench: counted in calls
 
 `tools/phase-calls-bench.sh BUILDDIR PAIRDIR [OUTDIR]` replays every
@@ -776,7 +825,8 @@ do about it on a phased band:
   of a CPU core each at 96 kHz.
 - **`merged`**: … and both antennas are decoded beside the combination
   (three decoder runs a cycle), a message kept once — the same dial,
-  cycle and text — with who decoded it (`/api/ft8` `"src":"sab"`) and its
+  cycle and text — with who decoded it (`SkimFt8Decode.src`, `/api/ft8`
+  `"src":"sab"`) and its
   best SNR, spotted once; an a-priori decode of one stream is made good by
   a clean one of another. What each stream gave is counted over the cycles
   all three decoded (status.json `ft8.rx[].div`: all, sum, a, b, only_*;
@@ -819,22 +869,22 @@ bands' 180 s (0.42 → 1.13 of a core; 80 m, the fullest window, 17 → 49 %).
 
 **JS8, merged** (Dan, 2026-12-05: "finish merged decoding for JS8";
 `src/headless/js8.c`). A JS8 dial of a band on both antennas takes antenna
-A's and antenna B's IQ beside the band's own (`skim_hd_js8_push_div`),
-each through a front end and a kept-running `ionospotter-js8d` of its own
-— the decoder's soft combining over a dial's earlier periods is a stream's
-own — and every period of every submode is decoded three times. A frame is
-kept once: the same dial, period, submode, frame (its 12 characters and
-transmission bits) and frequency (within 4 tones: a data frame names
-nobody, so two stations may send the same one), with who decoded it
-(`/api/js8` `"src":"sab"`), its best SNR and its best quality. The
-deep-frame rule (docs/JS8.md) holds across the streams: a frame deep in
-one stream and clean in another is clean — its call confirmed, to the
-feed; the same deep frame on two or three streams of one period confirms
-nothing, because the combination is made of the two antennas and a false
-decode of one is the other's too. That still takes another period,
-MASTER.SCP or js8-known.tsv. A compound call's two frames may come from
-different streams. What each stream gave is counted over the periods all
-three decoded (status.json `js8.rx[].div`, FT8's fields and `snr_ba_db`;
+A's and antenna B's IQ beside the band's own (`skim_hd_js8_push_div`), each
+through a front end and a kept-running `ionospotter-js8d` of its own — the
+decoder's soft combining over a dial's earlier periods is a stream's own —
+and every period of every submode is decoded three times. A frame is kept
+once: the same dial, period, submode, frame (its 12 characters and
+transmission bits) and frequency (within 4 tones: a data frame names nobody,
+so two stations may send the same one), with who decoded it
+(`SkimJs8Decode.src`, `/api/js8` `"src":"sab"`), its best SNR and its best
+quality (`merge_frame`). The deep-frame rule (docs/JS8.md) holds across the
+streams: a frame deep in one stream and clean in another is clean — its call
+confirmed, to the feed; the same deep frame on two or three streams of one
+period confirms nothing, because the combination is made of the two antennas
+and a false decode of one is the other's too. That still takes another
+period, MASTER.SCP or js8-known.tsv. A compound call's two frames may come
+from different streams. What each stream gave is counted over the periods
+all three decoded (status.json `js8.rx[].div`, FT8's fields and `snr_ba_db`;
 Statistics → Phasing, the JS8 table). While antenna B does not come, the
 periods are decoded from what came and not counted.
 
@@ -863,31 +913,38 @@ submodes), two more front ends a dial (about 1.4 % of a core each at
 96 kHz), three kept-running helpers a dial instead of one. The js8 gate
 has the mechanism on three synthetic streams: a station on all three, one
 on each alone, a frame deep on two and clean on the third, the same deep
-frame on all three, antenna B missing.
+frame on all three, antenna B missing. The deep-then-clean case is a fake
+decoder that answers by the stream's work dir (`div-js8d` in
+`src/js8_test.c`: deep in the combination and on A, clean on B), not a
+signal: a frame on the edge of decoding (deep at −19 dB, clean at −17,
+nothing at −20) is no gate.
 
 **WSPR and JTTY merged** (Dan, 2026-12-09: a tick each, `[phase]
-merged_wspr`, `merged_jtty`, off by default; Settings → Bands & modes under
-the digital modes' choice). WSPR: each dial of a merged band captures the
-combination, A and B (three `SkimWsprRx` fed the same blocks); the three
-captures of a cycle end in the same block and go to the decoder thread as
-one job — or with what there is when the next cycle's first one comes (B
-missing) — wsprd runs on each, a call once a cycle at its best SNR;
-`wspr.rx[].div` counts the cycles all three were decoded in (gate `wspr`:
-the combination hears nothing, A one station, B another → both, counted A
-alone 1, B alone 1). JTTY: three slots a dial — each its own front end and
-`ionospotter-jttyd` — and a new message joins the group of one on another
+merged_wspr`, `merged_jtty`, off by default, independent of `[phase]
+digital`, which leaves them on the combination; Settings → Bands & modes
+under the digital modes' choice, "×3" under the mode's tick in the band ×
+mode matrix). WSPR: each dial of a merged band captures the combination, A
+and B (three `SkimWsprRx` fed the same blocks); the three captures of a
+cycle end in the same block and go to the decoder thread as one job
+(`pend_flush` in wspr.c) — or with what there is when the next cycle's first
+one comes (B missing) — wsprd runs on each, a call once a cycle at its best
+SNR; `wspr.rx[].div` counts the cycles all three were decoded in (gate
+`wspr`: the combination hears nothing, A one station, B another → both,
+counted A alone 1, B alone 1). JTTY: three slots a dial — each its own front
+end and `ionospotter-jttyd`, `SKIM_JTTY_MAX_SLOTS` 48 dials × streams — and
+a new message joins the group (`Group`, `gid` in jtty.c) of one on another
 stream of the dial whose frames overlap (±1 s) and whose tones lie within
-20 Hz; `/api/jtty` gives a group once (the copy with the most text, src
-"SAB" = who decoded it), a call is spotted once (the fold), and a one-frame
-call is confirmed only by another transmission — never by the same frame
-on another stream; `jtty.rx[].div` counts the transmissions by stream once
-quiet for 30 s, `cycles` = the minutes the antennas were decoded (gate
-`jtty`, fake helpers). Neither is measured on air; their counts live in
-status.json only (since the start — not in `digi-<band>.bin`). The `[datalog]` item
-`phase` keeps a `digi` line a cycle (the window's measure, the reference,
-and merged: the messages by who decoded them; for JS8 a line for each
-period that held a frame, `"mode":"JS8"` with its `sub`) beside the
-combiner's states and events.
+20 Hz; `/api/jtty` gives a group once (the copy with the most text, src "SAB" =
+who decoded it), a call is spotted once (the fold), and a one-frame call is
+confirmed only by another transmission — never by the same frame on another
+stream; `jtty.rx[].div` counts the transmissions by stream once quiet for
+30 s, `cycles` = the minutes the antennas were decoded (gate `jtty`, fake
+helpers). Neither is measured on air; their counts live in status.json only
+(since the start — not in `digi-<band>.bin`). The `[datalog]` item `phase`
+keeps a `digi` line a cycle (the window's measure, the reference, and
+merged: the messages by who decoded them; for JS8 a line for each period
+that held a frame, `"mode":"JS8"` with its `sub`) beside the combiner's
+states and events.
 
 **OHF merged** (Dan, 2026-12-11: "doplň slučování"; `[phase] merged_ohf`,
 off by default, a tick beside JTTY's). Unlike JTTY, ONE helper a dial takes
@@ -911,6 +968,39 @@ all three scanned together on the combination's turn (so their windows end
 at the same sample), a frame once — call, seq, tier, ±3 Hz, start ±3 s —
 at its best SNR, the D line's mask the streams that decoded it, so `alone`
 as a burst's; not in `div` (a frame is not a burst).
+
+### A spot an antenna alone gave (2026-12-11)
+
+Dan, 2026-12-11: a spot that exists only because the antennas were decoded
+beside the combination is marked. Merged FT8/FT4, JS8 and WSPR (and OHF,
+above) hand the spot callback `alone` — bit 0 A, bit 1 B: the antennas that
+decoded it, where the combination decoded the cycle and has not the
+message. For the bits to be whole, ft8.c and js8.c hold such a spot
+(`held`, `held_due`) until the streams of its cycle that came have ended —
+an antenna that gives nothing never comes — or a minute (FT8/FT4), two
+(JS8) have passed (`HELD_MAX_MS`); a spot the combination gave goes out at
+once, as before. WSPR decodes a cycle as one job, so its call's `by` says
+it. JTTY has none: a message grows on each stream on its own, and no moment
+says the combination will not have it.
+
+It travels as `SkimHdSpot.alone`: /api/spots `alone` ("a", "b", "ab"),
+spots.tsv's 9th field a second word (`…,a`), status.json's band `alone`
+{FT8, FT4, JS8, WSPR, OHF} (counted since the start); the DX cluster draws
+a mast and the letter at the message's right end (`aloneIcon` in dxc.js);
+Statistics → Phasing's head sums CW's mean gain, the messages merging
+added and these spots (`phaseSummary` in app.js). The IonoSpotter Server
+gets it too: SkimUpSpot `alone` (uplink_proto.c: "a", "b" or "ab",
+anything else dropped on parse), merge.c's entry with its first spotter's
+(as its numbers) and each reporter's, "A alone" in server-app.js's +N
+palette. Gates `ft8`, `js8`, `wspr`, `spotlog`, `server-uplink`,
+`server-merge`.
+
+Holding a spot until its cycle is over moves when it goes out, not how
+often. How often each destination gets a station again is the manual's
+table (MANUAL.md "How often a spot goes out"), kept in step with the
+code's constants — `RBN_RESPOT_S` (pipeline.c), the decoders'
+`SKIM_*_FOLD_S`, PSK Reporter's timer: a change to one of them changes the
+table.
 
 ## Numbers that are true, weights that are judged (2026-12-09)
 
@@ -1017,9 +1107,10 @@ One measurement for Φ dB, A↔B, A|B %, the phase and what combined it
 ### What the pages show
 
 - **DX cluster**: A|B % and Φ dB slanted and fainter where they are the
-  estimate; the tips say what was measured and that the two parts add in
-  voltage; A↔B's head says "signal over each antenna's own noise, not the
-  level an S-meter shows".
+  estimate (the cell's class `est`, a spot's `meas` false — dxc.js); the
+  tips say what was measured and that the two parts add in voltage; A↔B's
+  head says "signal over each antenna's own noise, not the level an
+  S-meter shows".
 - **Fast RX's S-meter**: the two rows stand on ONE noise floor — each
   antenna's passband level with its noise taken to the output's (the
   board's `na`, `nb`, `ny`): they part by how much better one antenna
@@ -1029,6 +1120,13 @@ One measurement for Φ dB, A↔B, A|B %, the phase and what combined it
   (agent, spectra 20 × a second) are another estimator and were not
   touched (its gain's split, the refusal and the pulse rule came on
   2026-12-15, agent 0.11 — "Combining and cancelling", Fast RX).
+
+The manual's DX cluster screenshot was retaken for this on 2026-12-13
+from hra3 (headless Chromium driven by the puppeteer-core that ships
+inside Vitis there, `~/Xilinx/2025.2/Vitis/ide/browser-app/lnx64/
+node_modules`; Statistics → Phasing again on 2026-12-23); its Fast RX one
+(`docs/manual/fastrx.png`, 2026-12-08) is from before these rows and
+before "+2.9 ⊘+1.9".
 
 ### The truth bench
 
@@ -1219,20 +1317,23 @@ combining (…) + +15.0 cancelled: noise both antennas hear alike (|γ|² …)";
 the band's line and Φ's tip add how many stations had noise cancelled
 (status.json `meas_div_db`, `meas_canc_db`, `meas_canc_n`; /api/phase's
 `chan.meas` `div_db` … `ncoh`; the datalog's channel `meas_canc_db`,
-`meas_best_db`, `meas_ncoh`). The DX cluster's Φ dB tip takes a spot apart
-from its own Φ dB and A↔B (the bound needs only B − A), the number
-underlined with dots where part of it was cancelled.
+`meas_best_db`, `meas_ncoh`). The DX cluster takes a spot apart from its
+own Φ dB and A↔B (the bound needs only B − A): where part of it was
+cancelled the cell reads "+2.9 ⊘+1.9" — the combining part, then after ⊘
+in amber the cancelled one (2026-12-14, Dan; dotted underline before) —
+and its tip says the same in short lines.
 
 **The spot that was not a measurement.** The truth bench (eight 3-minute
 pairs, 555 station reports measured on their keying, the text extractor)
 held one report under MVDR, K4PN on 160 m: +16.6 dB over the better
 antenna for a transmission that had **−9.0**. Its window's marks on A and
 on B stood under the noise of the seconds around: both SNRs fell to
-`MEAS_EPS` (−17 dB), B − A read 0.00, and the output's SNR + 17 dB became
-the "gain". The best weight on those samples gives nothing, so the report
-is refused now; it reads −0.5 dB from the channel's last seconds. The
-largest over-report of the bench fell from +24.5 to +10.2 dB; the rest
-unchanged (|err| median 0.52 dB, p90 1.91).
+`MEAS_EPS` (−17 dB; `P2_MEAS_EPS` in phase2x2.h since), B − A read 0.00,
+and the output's SNR + 17 dB became the "gain". The best weight on those
+samples gives nothing, so the report is refused now; it reads −0.5 dB from
+the channel's last seconds. The largest over-report of the bench fell
+from +24.5 to +10.2 dB; the rest unchanged (|err| median 0.52 dB, p90
+1.91).
 
 **The −9 dB was true** (2026-12-14). Taken frame by frame (the dump's
 coefficients, A, B and the output a quarter second at a time), K4PN's
@@ -1301,9 +1402,10 @@ agent's weights"). The page writes Φ as the DX cluster does,
 
 ## Settings and coexistence
 
-- **Off by default.** A band without `ip=ab` is byte for byte as before:
-  no second channelizer, no meters, no history file, nothing extra on the
-  waterfall socket (the golden gate).
+- **Off by default.** A band on one input (neither `ip=ab` nor `in=12`)
+  is byte for byte as before: no second channelizer, no meters, no
+  history file, nothing extra on the waterfall socket (the golden gate);
+  status.json's band `phase` is null.
 - `[bands] 20m=14045500 cw ip=ab`: one receiver
   on IP A (IN1) and one on IP B (IN2) at one centre; `in=` not allowed on
   that line.
@@ -1314,10 +1416,18 @@ agent's weights"). The page writes Φ as the DX cluster does,
   eight receivers; `[rp] mode=extended` (an input per IP) refuses it. The
   pairer, the pipeline and everything after are the same. Settings →
   Bands & modes: antenna "both — combined Φ" with IP "A · 2 receivers" (or
-  B). `[phase]`: mode, digital, merged_wspr, merged_jtty, merged_ohf,
-  layer2, tc_s, gate_db, fixed_gain_db, fixed_phase_deg.
+  B). `[phase]` (config.c; blank = the default): mode (auto), digital
+  (combined), merged_wspr, merged_jtty, merged_ohf (off), layer2 (on),
+  tc_s (1 s), gate_db (6 dB), fixed_gain_db, fixed_phase_deg (0).
   `[phase.<band>]`: the Fixed weight and its memories (the panel writes
   them).
+- **The antennas' names** (`[rp] in1_name`, `in2_name`, at most 24
+  characters, one line; Settings → Station): status.json `antennas` [IN1,
+  IN2] for everyone who may see the phasing (null where unnamed); app.js's
+  `antIn` ("IN1 · Beverage NE", or just "IN1") and `antAB` ("antenna A
+  (IN1 · …)") label IN1/IN2 and A/B wherever phasing is switched or shown —
+  the Status table, the waterfall's panel, Statistics → Phasing, the
+  DX cluster's tips.
 - Refused by the config check (exit 2; greyed out in the form with the
   reason): `in=` beside `ip=ab`, different rates on the two IPs (`ip=ab`),
   no room — a phased band takes one receiver on each IP (`ip=ab`: 8 at
@@ -1364,8 +1474,10 @@ agent's weights"). The page writes Φ as the DX cluster does,
   someone watches that band there: 15 s after its last viewer left
   (`PHASE_REVERT_S`, the main loop's tick) the band is back to its preset.
   status.json `phase.mode` (now), `preset`, `live` (changed, not saved);
-  the Status bands table says it quietly in its status column (ΦMRC, a star
-  while live).
+  the Status bands table says it quietly in its status column — the mode,
+  a star while live, and the measured gain over the better antenna once 3
+  stations are measured, green from +0.5, red from −0.5 ("ΦAuto +1.3 dB";
+  `renderStatus` in app.js).
 - **The waterfall's line, fitted** (2026-12-04, Dan): its scale is no longer
   a fixed +40 … −10 dB (a few dB hugged the 0 line and every line looked
   like the spectrum) but the visible channels' 2nd … 98th percentile, 0
@@ -1399,9 +1511,12 @@ agent's weights"). The page writes Φ as the DX cluster does,
   coefficients").
 - **The band never fails because of B**: IP B taken by another client, its
   stream lost, or the alignment lost (a new epoch) → the band decodes A,
-  the weights reset, and phasing resumes when B is back and aligned. The
-  status says which ("Φ → A (IP B busy)"). An empty IN2 needs no rule:
-  MVDR degrades to A by itself.
+  the weights reset, and phasing resumes when B is back and aligned
+  (`skim_pipeline_push2` with B NULL). The source's state says which
+  ("40m phased: IN1 alone (IP B missing)", "(IN2 missing)" for `in=12`,
+  "(no agent 0.4 stamps)"; source_hpsdr_p1.c), status.json's `phase`
+  `b_missing`, and the Status table "Φ off · IN2 missing". An empty IN2
+  needs no rule: MVDR degrades to A by itself.
 - Thermal guard / v4_guard: they pause a phased band as any other. A first
   step that would drop a phased band to A (its second channelizer stopped)
   before any band is paused was planned and left out (2026-12-23, Dan): the
@@ -1410,7 +1525,8 @@ agent's weights"). The page writes Φ as the DX cluster does,
 - Downstream: decoders, feed and statistics count the band once (spots
   from Y). FT8/FT4, JS8, WSPR, JTTY, OHF and the waterfall take the
   band-level combination (P4) — merged, each antenna besides; `[record]`
-  writes the pair.
+  writes the pair, a file a UTC hour each: `YYYYMMDD-<band>-HHMMZ.cf32`
+  and `…-b.cf32`, each .meta naming the other (record.c).
 
 ## What changes where
 

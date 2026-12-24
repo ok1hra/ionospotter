@@ -84,6 +84,15 @@ Above ~15 dB the new estimate compresses (30 → 22). Whether CW Skimmer's scale
 
 Reverted with the rest: v2's `snr_db` is again its envelope's peak / floor ratio (decode_cw_v2.c, `snr_latch`); v3 measures SNR in 500 Hz itself (docs/CW-V3.md). CW Skimmer's scale was answered since: a carrier in 50 Hz against the noise density × 500 Hz (N4ZR/VE3NEA, RBN blog 2014, in docs/CW-V3.md); measured R ≈ SNR_2500 + 8 dB (branch snr-shadow, docs/WEAK-SIGNAL-PLAN.md §7).
 
+## The tone splitter (opt-in, no live verdict)
+
+`src/engine/tone_split.c` (older than the narrow path, which ran on its focus slot; it stayed when the narrow path went). Two CW stations closer than ~60 Hz share one channel, and its envelope carries the sum of both keyings (live-caught 2026-07-15, the 14036 slot). The splitter watches each channel's Welch-averaged spectrum; two or three carriers ≥ ~20 Hz apart get a slot each (a phase-continuous NCO mix to 0 Hz and a narrow FIR whose cutoff follows the spacing) and a decoder each; carriers closer than the keying's bandwidth are flagged CONTESTED and their text is kept away from the call candidates. A channel with one carrier stays a verbatim passthrough (slot 0 = the channel, sample-exact).
+
+- `SKIM_TONE_SPLIT=1` arms it. `SKIM_TONE_FOCUS` (`1` = a 25 Hz cutoff, a number ≥ 5 = that cutoff) narrows slot 0 onto a lone weak carrier and arms the splitter too (pipeline.c, at `pipeline_new`).
+- CW pipelines only: to the splitter an FSK pair is two carriers — an RTTY pipeline ignores both switches.
+- A band with it armed runs on one engine thread (`pf_wanted`: shared state across channels), as DeepCW v1 does.
+- Gate `tone-split` (`src/split_test.c`, both switches through the pipeline). The narrow path built on it did worse live and went back (the status at the top); the splitter alone has never been judged on air.
+
 ## Still ahead
 
 - A +20 dB neighbour within 100 Hz. The splitter drops a second carrier more than 12 dB under the first (`TS_REL_DB`).

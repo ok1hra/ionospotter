@@ -182,11 +182,12 @@ phase increment and amplitude), 11 + s slot s's phase increment (f / 122.88 MHz 
 at 0x41000000: 0 `SKRF`, 1 version, 2 the writer's burst counter, 3 flags,
 4 peaks (15:0 IN1, 31:16 IN2), 5–6 the tick count.
 
-What is not in it: combining in the FPGA (PHASING.md keeps it as an
-option, a later one), wider DDCs than 384 kHz, transmit. The fast variant
-(16 slots + 4 fast receivers, each one DDS on both inputs and a complex
-MAC per sample: `docs/FASTRX.md`) is planned with its registers fixed; the
-agent and its simulation follow them.
+What is not in it: combining in the FPGA for the band slots (PHASING.md
+keeps it as an option, a later one), wider DDCs than 384 kHz, transmit.
+The fast variant (16 slots + 4 fast receivers, each one DDS on both inputs
+and a complex MAC per sample, `projects/ionospotter_rp_122_88_fast`; on a
+Zynq-7010 the 4 alone) is built and shipped for every board since
+2026-12-08 / 12-14 — its block and registers are `docs/FASTRX.md`.
 
 ## Measured (2026-11-27)
 
@@ -313,7 +314,8 @@ harmless, the same on every board.)
 ## The ARM side (agent 0.6, `rp/agent/ionospotter-rp.c`)
 
 - **Which bitstream.** `--fpga auto` (the default) reads status word 0:
-  `SKRF` = ours, anything else = stock. `--sim-skrf` simulates ours (the
+  `SKRF` = ours, anything else = stock; `--fpga stock|skrf` says it, `none`
+  only watches (REDPITAYA.md "The boards"). `--sim-skrf` simulates ours (the
   packer as a thread writing the ring), so every gate runs on both.
   Since bitstream 0.8 (2026-12-11) status word 8 says whose it is —
   `"BD" << 16 | board << 8 | ADC bits` (the ids of `fpga/boards/README.md`:
@@ -403,11 +405,25 @@ half of what real air toggles. What came off:
 
 And the skimmer spares the board what it does not use (Dan, 2026-11-27): a
 band it does not decode — paused by a thermal guard, the v4 load guard,
-outside its `utc=` window, parked as closed (`[idle]`: no spot for an
-hour, tested every 30 min) — has its slots off on the board (SKRC 4, the
-agent's slot off: no DSP, no DMA, no datagram); `[thermal] fpga_limit_c`
-(82 °C) runs the thermal guard a second time on the board's own reading (a
-TRX-duo has none: its XADC reads 0, BOARDS.md). A band it paused comes
+outside its `[schedule]` window (a band's `utc=` of before is read as its
+schedule), parked as closed (`[idle]`: no spot for `after_min` 60, tested
+every 30 min for 5) — has its slots off on the board (SKRC 4, the agent's
+slot off: no DSP, no DMA, no datagram). What counts as used is
+`bands_in_use()` in headless_main.c: a decoder running and not paused, an
+FT8/FT4, JS8, WSPR, JTTY or OHF dial, a waterfall viewer, a band passed to
+a worker (named for it, or `@auto` and held by a helper: `band_passed`), a
+recording, a client of the shared IQ (SHARE.md; on through the schedule,
+the CPU's guard and Closed bands, never through the board's thermal
+guard); status.json `rp_bands` says each band's slots
+and why (REDPITAYA.md "The page"). `[thermal] fpga_limit_c` (82 °C; 0 =
+off, else 50–100) runs the thermal guard a second time on the board's own
+reading (a TRX-duo has none: its XADC reads 0, BOARDS.md), its pauses
+"fpga-hot". **On IonoSpotter's own bitstream only**: on Pavel Demin's a
+paused band cools nothing — his receivers run whatever the skimmer decodes
+(rp-f08908, 2026-11-27: 20 m paused 10 min, 82.6 → 82.8 °C, a band lost
+for nothing) — so there the log says the guard is off. The two guards skip
+a band the other (or the schedule) has off (`guards_cross`: 2026-11-27 both
+took 6 m and the board stayed hot). A band it paused comes
 back once the mean holds under the limit by that pause's drop, 1 °C at
 least, + `fpga_restore_margin_c` (1 °C) for 20 min — not the CPU's
 5 + 3 °C: a band's slots are worth 1–1.5 °C here (hra3 2026-12-08: two

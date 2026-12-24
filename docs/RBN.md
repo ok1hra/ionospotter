@@ -46,6 +46,44 @@ Facts from hra2 (2026-11-19, Aggregator v6.4):
   it back. The Aggregator asks once, after its login, and a connection
   handed over a restart (handoff.h) keeps what it was told: a new level
   reaches the RBN once the Aggregator connects again (restart it).
+  The level is worked out by `rbn_level` / `sett_refresh` in
+  `headless_main.c`.
+
+## The login (2026-12-19)
+
+The Aggregator 6.7, run under Wine against the `[rbn]` port, stalled at
+our own greeting: it never sent `SKIMMER/SETT` nor signed in. It registers
+the node from CW Skimmer Server's banner and waits for its prompt after the
+login and after `SETT`, so the `[rbn]` port speaks it
+(`skim_rbn_feed_set_banner`; the telnet feed for loggers keeps its own
+words and its own line):
+
+```
+Welcome to the Skimmer Server Telnet cluster port!
+Skimmer Server IonoSpotter-X.Y.Z is operated by NAME, CALL
+in QTH (GRID)
+Please enter your callsign:
+CALL de SKIMMER YYYY-MM-DD HH:MMZ CwSkimmer >     after the login and SETT
+```
+
+- Its `id.php` then carries `skimVersion` "IonoSpotter-X.Y.Z" — the
+  program's own name, never posing as SkimSrv ("Skimmer Server" and
+  "CwSkimmer" are the protocol's words) — and `skimName`, `skimQth`,
+  `skimGrid`.
+- `[rbn] name` (blank = the call; no comma — the Aggregator splits at it)
+  and `qth` (blank = none, sent as `in  (GRID)` with two spaces: the
+  Aggregator refuses `in (GRID)` and `in GRID`; no brackets): printable
+  ASCII, 40 characters at most (`config.c`).
+- `[station] locator` goes **whole, 6 characters** (Dan: to the RBN's node
+  list, as the Aggregator asks; the page, the uploads and the server get
+  its square); a 4-character one only warns (the Aggregator sent it).
+- The password line the Aggregator sends is accepted and ignored.
+- Tried live against the real Aggregator in rootless podman on hra3
+  (debian:13 + wine32 + Wine Mono 9.4.0, RBN's hosts
+  pointed at a local stand-in): login, SETT, `id.php`, spots parsed and
+  passed its filters. `s.php` needs RBN's real `id.php` reply (an empty one:
+  no upload; a made-up one: a NullReference), so it is not seen offline.
+  Gates `rbn-feed`, `config`.
 
 ## The spot line (2026-12-19)
 
@@ -96,11 +134,37 @@ says RTTY (WPM, CW, as before).
 
 Our own spots come back on the RBN's telnet and in its archives under our
 call, as CW Skimmer Server's did on the same antennas (OK1HRA in the
-archives of 2026-10 to 12). A spot of ours must never confirm itself: the
-comparison (`extcmp.c`) and the clock (`ppm_rbn.c`) leave out the
-spotter `[feed] call` up to its `-` (OK1ABC-1 is `DX de OK1ABC-1-#:`),
-skimmer-compare its `[rbn] exclude`, and the benches that read the
-archives leave out `--skip` (default OK1HRA).
+archives of 2026-10 to 12). **A spot of ours must never confirm itself —
+every reader of RBN spots leaves out our own call, and a new one does the
+same:** the comparison (`extcmp.c`) and the clock (`ppm_rbn.c`) leave out
+the spotter `[feed] call` up to its `-` (OK1ABC-1 is `DX de OK1ABC-1-#:`),
+skimmer-compare its `[rbn] exclude`, and the tools that read the archives
+leave out spotters starting with `--skip` (default OK1HRA):
+`tools/pileup-sim/nn/rbn_index.py`, `known.py`,
+`tools/callev-bench/rtty_referee.py`, `tools/callev-cal.py`,
+`tools/callev-rbn-quick.py`.
+
+## The link to the RBN (2026-12-20)
+
+status.json `rbn.call` is the call a client logged in with on the `[rbn]`
+port — the one that asked `SKIMMER/SETT` (the Aggregator does, after its
+login), else the first one on — and only a login that looks like a call,
+as it goes to a public page (`skim_rbn_feed_login_call`); null with nobody
+on or `[feed] rbn` sending no mode. It is the Aggregator's "Skimmer Call",
+its node on the RBN (`id.php` `skimCall`), not `[feed] call`. Status links
+`https://beta.reversebeacon.net/main.php?max_age=10,hours&rows=100&spotter_call=<call>&hide=distance_mi,grid,type,speed,time`
+beside the WSPR and PSK Reporter links (`#rbn-link` in `app.js`). Gates
+`rbn-feed`, `headless-mock`.
+
+## What the RBN takes (looked up 2026-12-20)
+
+CW and RTTY (its telnet port 7000, from lines in SkimSrv's layout; PSK31
+and PSK63 there too, from one node — the Aggregator maps "31/63/125
+BPSK"), FT8 and FT4 (ports 7001/7002, only through the Aggregator's FT#
+tab: WSJT-X's UDP messages, up to 33 sources, CQ and "call call report"
+as CQ) — nothing else. JS8, WSPR, JTTY and OHF have no way to it (PSK
+Reporter, WSPRnet and the igates take them — `docs/SPOTS.md` "Where each
+mode goes").
 
 ## FT8 and FT4 (2026-12-20)
 
@@ -155,6 +219,14 @@ answer lets it work), 2026-12-20:
 decodes the product's way (the bench above). The Aggregator writes its log
 lazily: a run's spots are the lines whose last field (when it handled them)
 is after the run's start, read a minute or two after it ended.
+
+The RBN's beta web page shows no FT8/FT4 of any spotter, so the Status
+page's link to the RBN shows CW and RTTY only.
+
+Where it is: `src/headless/wsjtx_udp.c` (`skim_wsjtx_aggregator_spots`,
+`SKIM_WSJTX_GAP_US`), `ft8_rbn` in `headless_main.c` (ft8.c's `msgs` →
+`[filter]` → the dial's port); status.json `rbn.ft` {port, sent, failed,
+dials}; gate `wsjtx-udp`.
 
 ## Uploading without the Aggregator — rejected (2026-11-27)
 

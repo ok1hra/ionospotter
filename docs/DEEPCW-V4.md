@@ -11,6 +11,33 @@ default until a live A/B. v4.1 is the default since 2026-12-11 (v0.15.2;
 `[decode] engine` blank or missing = v4). The old DeepCW backend keeps its
 key `deepcw` and is labelled "DeepCW v1".
 
+## The CW engines and the pick
+
+| engine | code | chosen by | reported as | its doc |
+|---|---|---|---|---|
+| v1, classical | `decode_cw.c` | `[decode] engine=v1`, `cw:v1`, `SKIM_CW_V1=1` | `cw-v1` | — |
+| v2, semi-Markov Viterbi | `decode_cw_v2.c` | `engine=v2`, `cw:v2` | `cw-v2` | LIVE-AIR.md |
+| v3.1, v2 + a weak path | `decode_cw_v3.c` | `engine=v3` (or `v3.1`), `cw:v3` | `cw-v3.1` | CW-V3.md |
+| **v4.1 DeepCW** (default) | `decode_cw_v4.c` | `engine=v4`, `cw:v4`, blank | `cw-v4.1`; `cw-v4` on the text path | this file |
+| DeepCW v1 (ONNX) | `decode_deepcw.c` | `engine=deepcw`, `cw:deepcw` | `deepcw` | DEEPCW.md |
+
+- The ini written for a new station says `engine=v4`; a band's `cw:<engine>`
+  token in `[bands]` wins over `[decode] engine` (config.c `engine_of`).
+- `SKIM_CW_ENGINE=v1|v2|v3|v3.1|v4|deepcw` overrides both for replays and
+  probes; `ionospotter-replay`'s own default is v3 (replay_main.c), the
+  product's v4.
+- **One backend a pipeline** (a band), picked once at `pipeline_new`
+  (`cw_engine_pick` in pipeline.c): per-channel states do not mix. An
+  engine that cannot run falls back to v3 with a warning in the log —
+  DeepCW v1 without ONNX Runtime or its model (the page says why), v4
+  where its built-in network does not load (`skim_decode_cw_v4_available`).
+- v4 with the evidence extractor is `cw-v4.1`; v4 with the text extractor
+  (`SKIM_EXTRACT=current`, the benches' way only) is `cw-v4`
+  (`skim_pipeline_cw_engine_name`). Every other engine always uses the text
+  extractor.
+- The golden gate runs v2, v3 and v4 jobs side by side
+  (`tests/golden/README.md`).
+
 ## Why the narrow model
 
 From SDRIAK's measurements (bubnikv/sdriak,
@@ -36,6 +63,14 @@ is AGPL and never bundled. The narrow model is MIT since deepcw-engine
 | `weights/deepcw-v4-narrow.bin` | `tools/deepcw_narrow_extract.py` on that file, sha256 `253ffb73…0dc3` (= SDRIAK's pin) | MIT, e04's weights; `weights/deepcw-v4-narrow.NOTICE` |
 | `tools/deepcw_narrow_extract.py` | SDRIAK `850a08d965c0f8b78a05fd5ed209c00ff4cd83fb`, byte-identical | GPL-3.0-or-later |
 | `src/engine/dcw4_kernel.c`, `dcw4_encoder.h`, `conformer.inc` + `nn_v8_{avx2,sse,generic}.h` (`dcw4_encoder.inc` until 2026-12-02, now shared with DeepRTTY), `dcw4_enc_{avx2,sse,generic}.c` | C port of SDRIAK `850a08d` `deepcw_narrow_fused.{h,cpp}`, `deepcw_narrow_kernel{.h,.inc,_avx2,_sse,_generic}.cpp` | GPL-3.0-or-later |
+| `src/engine/dcw4_stitch.c` (the posterior stitcher at L 1 s / G 2 s / S 3 s, greedy CTC) | e04 `examples/python/decode_morse.py` at `79104fb` through SDRIAK's `decode_deepcw2.cpp` (`850a08d`) | MIT (the stitcher), GPL-3.0-or-later (its history of committed rows) |
+
+The weights are built in as a GResource
+(`/ionospotter/dcw4/deepcw-v4-narrow.bin`, `weights/dcw4.gresource.xml`).
+The encoder is picked at run time: avx2 where it is compiled and the CPU
+has AVX2 and FMA, else sse, else generic;
+`SKIM_DCW4_ISA=auto|avx2|sse|generic` forces one. The call reader is
+`dcw4_callread.c`, the backend (windows, words, speed, SNR) `decode_cw_v4.c`.
 
 A new model = a new blob, a new `SKIM_DCW4_BLOB_SHA256` and
 `SKIM_DCW4_MODEL_SHA256` in `dcw4_kernel.h`, and the extractor's `--check`
@@ -126,7 +161,18 @@ probabilities over through what is already there:
   6 characters over 2 s that count needs. Under the evidence extractor a
   spot's speed is the word's own dit instead (`word_dit_text`, since
   2026-12-05): its text over its length, CTC spike to spike, pooled with
-  the channel's last words of the same speed (±20 %, 20 s).
+  the channel's last words of the same speed (±20 %, 20 s). A CTC spike
+  marks a character's END, so from the first character's spike to the
+  last one's the station sent every further character and the three dits
+  before it; a spike sits a frame or two off its character's end (2 % over
+  a call, 10 % over "CQ"), hence the pool, and a one-character word takes
+  the pool's dit. **Never back to the keying's level** — the runs of the
+  line over half its peak, the dit before 2026-12-05: they fall apart on a
+  weak or fading station (a 17-dB call keyed 26 % of its time where its
+  text says 56 %), and the spots read 46–75 WPM for stations sending 30–37
+  (Dan: "wpm often shows nonsense"; one call's ten readings 35–75, now
+  37–37). Gate `dcw4-stream`: a call keyed at 18, 28, 38 WPM reads within
+  ±6 %, also fading to 30 % of its level.
 
 That is the text path (`cw-v4`, `SKIM_EXTRACT=current`). The evidence
 extractor (v4.1; `docs/EXTRACTOR.md`) takes each closed word whole as an
@@ -139,8 +185,9 @@ level, offset and dit, and the network's rows around it
 - **Compute check** (`skim_decode_cw_v4_bench`, `/api/v4bench`, Settings →
   Decoders, advanced): windows a second on the configured workers
   (`[decode] v4_workers`, 0 = half the CPUs) for 2 s, cached in
-  `<state>/v4-bench.ini` per CPU model, encoder, workers and build. Capacity
-  = windows/s × step (keyed channels carried in real time). Need = the
+  `<state>/ionospotter/v4-bench.ini` per CPU model, encoder, workers and
+  build. Capacity = windows/s × step (keyed channels carried in real
+  time). Need = the
   week's most CW decoders active at once (stats `active`, summed over the
   bands) × 1.5 — the gate opens on lines that never make text too; 150 a
   CW band without history. Verdict: ok ≤ ½ capacity, tight ≤ capacity,
@@ -171,7 +218,10 @@ slice; two slices keep the gate's length near what it was.
 
 No ground truth here: the three v4-only calls outside MASTER.SCP on the
 contest slice (HS0ZFV — v3 has HS0ZEE —, K2Z, N2V) are likely busts. The
-live A/B against CW Skimmer Server (tap-score) is what decides.
+live A/B against CW Skimmer Server (tap-score) is what decides. It ran: v4
+decoded CQ WW CW 2026 live beside CW Skimmer Server, and the evening
+off-contest benches after it (docs/EXTRACTOR.md, "Why", "Off a contest");
+v4.1 has been the default since.
 
 What the replays found and fixed before this:
 - **Words closed an over late.** A reading left pending past the frozen
