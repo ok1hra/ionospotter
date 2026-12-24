@@ -8,7 +8,7 @@
 # Inputs live OUTSIDE git (2.4 GB) in $SKIM_GOLDEN_DIR (default
 # /var/tmp/skimmer-iq/golden): 10-minute 96 kHz IQ slices of real air
 # (hd-*.cf32 recordings from ionospotter [record]), 1 h decode-tap
-# slices of all 7 bands, a frozen MASTER.SCP and the learned feed gate.
+# slices of all 7 bands and a frozen MASTER.SCP.
 # inputs.sha256 pins them; expected.sha256 pins every output. The full
 # reference outputs sit beside the inputs (ref/) so a mismatch shows a diff.
 #
@@ -75,11 +75,11 @@ for job in "${IQ[@]}"; do
       "$OUT/$d/out.raw" > "$OUT/$d/out.txt"
     mv "$OUT/$d/$s.cf32.decodes.log" "$OUT/$d/decodes.log" ) &
 done
-# decode tap → extractor → station table → feed policy + learned gate (shadow;
-# an RTTY tap — engine=rtty in its header — replays without it)
+# decode tap → extractor → station table → feed policy (an RTTY tap —
+# engine=rtty in its header — replays in RTTY)
 for b in "${BANDS[@]}"; do
   mkdir -p "$OUT/tap-$b"
-  ( run "$TAPREPLAY" --scp "$G/scp/master.scp" --gate-ini "$G/feed-gate-20261006.ini" \
+  ( run "$TAPREPLAY" --scp "$G/scp/master.scp" \
       --band "${b%-rtty}" --rows "$OUT/tap-$b/rows.jsonl" --tap-out "$OUT/tap-$b/tap-out.log" \
       "$G/tap-$b.log" > "$OUT/tap-$b/out.txt" 2>&1
     cmp -s "$OUT/tap-$b/tap-out.log" "$G/tap-$b.log" \

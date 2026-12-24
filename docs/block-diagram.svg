@@ -286,7 +286,7 @@
 <text x="1586" y="183" class="t" text-anchor="start">Spot policy</text>
 <text x="1586" y="202" class="d" text-anchor="start">CQ only, min score 0.90, unknown call</text>
 <text x="1586" y="218" class="d" text-anchor="start">held 60 s, fresh 120 s, twin fold 600 s,</text>
-<text x="1586" y="234" class="d" text-anchor="start">respot / QSY rules; the learned feed gate</text>
+<text x="1586" y="234" class="d" text-anchor="start">respot / QSY rules</text>
 <text x="1586" y="250" class="d" text-anchor="start">peers' and workers' spots, deduplicated</text>
 <text x="1586" y="289" class="f" text-anchor="start">engine/spot_out.c · feed_fold.c</text>
 <rect x="1574" y="318" width="272" height="104" rx="6" fill="#111d2b" stroke="#f2b33d" stroke-width="1.4"/>

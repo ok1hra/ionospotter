@@ -49,8 +49,8 @@ decoded, a guard off), `null` in the JSON.
   WSPR 4, JTTY 5, OHF 6): spots, stations (or senders, calls) that
   appeared, active decoders (FT8/JS8: senders heard in the minute; WSPR,
   JTTY: calls decoded; OHF: calls whose burst header was read, `ohf_heard`),
-  calls the fold held, spots the learned gate scored below its threshold,
-  the median SNR, the thermal guard's share of the minute (`thermal`), the
+  calls the fold held, `gate_below` (the learned gate's count until
+  2026-12-24, null since — the slot kept, the file stays v15), the median SNR, the thermal guard's share of the minute (`thermal`), the
   CW v4 guard's (`load_shed`). The digital modes reach it through
   `digi_min_add` (from wspr_spot, jtty_spot, ohf_heard …). The global
   series: stats.c's head lists them all.

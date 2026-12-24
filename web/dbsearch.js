@@ -564,7 +564,7 @@ const Dbs = (() => {
     if (c) {
       const [engine, extractor, score, gate, hear, rep, cq, addr, snr2, sa, sb, deg, abm, pm] = c;
       html += kv('engine · extractor', `${esc(engine)} · ${esc(extractor)}`) +
-        kv('the call\'s score', num(score)) + kv('the learned gate\'s p', num(gate)) +
+        kv('the call\'s score', num(score)) + (gate == null ? '' : kv('the learned gate\'s p (until 2026-12-24)', num(gate))) +
         kv('heard · reports', `${fmt(hear)} · ${fmt(rep)}`) + kv('calling CQ · addressed', `${cq ? 'yes' : 'no'} · ${addr ? 'yes' : 'no'}`) +
         kv('SNR in 2500 Hz', num(snr2, 1)) +
         (sa != null || sb != null ? kv('SNR on A · on B', `${num(sa, 1)} · ${num(sb, 1)}`) + kv('B against A', `${num(abm, 1)} dB · ${num(deg, 0)}°`) +
@@ -597,7 +597,7 @@ const Dbs = (() => {
 
   // the reasons a candidate was not spotted, in words (pipeline.h, callev.h)
   const WHY = {
-    filter: 'turned down by [filter]', gate: 'the learned gate held the line back', 'rbn-gate': 'held, then no longer passed the RBN gate',
+    filter: 'turned down by [filter]', gate: 'the learned gate held the line back (until 2026-12-24)', 'rbn-gate': 'held, then no longer passed the RBN gate',
     held: 'held until its record left (never confirmed)', glued: 'glued to another call', own: 'not heard as the frequency\'s owner',
     busy: 'a pileup on the frequency', dom: 'another call runs the frequency', once: 'read once, not clearly',
     unknown: 'not in MASTER.SCP, not read often enough', 'best-nodict': 'its best reading not in MASTER.SCP',

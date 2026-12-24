@@ -33,7 +33,6 @@
 #include "decode_rtty_deep.h"
 #include "feed_fold.h"
 #include "oracle.h"
-#include "feed_gate.h"
 #include "gatelog.h"
 #include "hpsdr_p1.h"
 #include "snr_meter.h"
@@ -326,14 +325,11 @@ struct _SkimPipeline {
 
   char             *dlog_path;                 /* decode log (engine thread) */
   FILE             *dlog;
-  SkimGateLog      *glog;                      /* feed-gate learning logs    */
-  SkimFeedGate      *fgate;                     /* learned gate (a reference) */
+  SkimGateLog      *glog;                      /* the learning logs (gatelog.h) */
   SkimRttyPairs     *pairs;                     /* cfg.rtty_pairs (a reference) */
   double            *pair_hz;                   /* RTTY: this block's held pairs */
   guint64            rtty_supp;                 /* CW: decodes dropped on a pair */
-  SkimFeedGateTrack *fgtrack;                   /* its features               */
   char              *band;
-  gint              fg_spots, fg_below;        /* atomic: status thread reads */
   gint64            wall_off_us;               /* tap replay: UTC − stream   */
   gint64            tap_clock_us;              /* last clock line in the tap */
 
@@ -583,28 +579,8 @@ gboolean skim_pipeline_station_phase(const SkimStation *st, SkimRbnPhase *out) {
 static void rbn_sink_fwd(const char *call, const char *mode, double freq_hz,
                          double snr_db, double speed, gpointer user) {
   SkimPipeline *p = user;
-  /* the learned gate scores the line the hand gate let through; in shadow
-   * it only reports, with feed_gate_on it holds back a line below its
-   * threshold — before the fold counts it as sent */
-  double x[SKIM_FEED_GATE_NFEAT];
-  double lr = 1.0;
-  if (p->fgate) {
-    skim_feed_gate_track_features(p->fgtrack, pipe_now_us(p), pipe_wall_us(p),
-                                  call, freq_hz, p->band, x);
-    lr = skim_feed_gate_p(p->fgate, x);
-    g_atomic_int_inc(&p->fg_spots);
-    if (lr < skim_feed_gate_threshold(p->fgate)) {
-      g_atomic_int_inc(&p->fg_below);
-      if (p->cfg.feed_gate_on) {
-        skim_gatelog_event(p->glog, pipe_now_us(p), pipe_wall_us(p), "gate_drop", call,
-                           freq_hz, snr_db, speed);
-        reject(p, call, freq_hz, "gate", 100.0 * lr, 0);
-        return;
-      }
-    }
-  }
   /* SKIM_FEED_TRACE=1: every line that goes on the wire, after the policy,
-   * spot_out's dedup and the learned gate — what an A/B of two feed
+   * spot_out's dedup — what an A/B of two feed
    * policies compares. The time is the pipeline clock: stream seconds
    * offline (a replay lines its feed up with a live log of the same
    * recording), monotonic live. */
@@ -626,19 +602,14 @@ static void rbn_sink_fwd(const char *call, const char *mode, double freq_hz,
     skim_feed_fold_sent(p->rbn_fold, call, freq_hz, pipe_now_us(p),
                         st ? st->hearings : 0, skim_callsign_dict_has(call));
   }
-  if (p->fgate) {
-    skim_gatelog_spot(p->glog, pipe_now_us(p), pipe_wall_us(p), call, freq_hz,
-                      snr_db, speed, lr, x, SKIM_FEED_GATE_NFEAT);
-  } else {
-    skim_gatelog_event(p->glog, pipe_now_us(p), pipe_wall_us(p), "spot", call,
-                       freq_hz, snr_db, speed);
-  }
+  skim_gatelog_event(p->glog, pipe_now_us(p), pipe_wall_us(p), "spot", call,
+                     freq_hz, snr_db, speed);
   /* a phased band: what phasing did for this station (the tap's, not the line's) */
   const SkimStation *pst = p->pmeter ? skim_station_table_lookup(p->stations, call) : NULL;
   SkimRbnPhase ph;
   const gboolean evc = p->ev_now && strcmp(p->ev_now->call, call) == 0;
   const SkimPipelineSpotCtx ctx = {
-    pst ? pst : skim_station_table_lookup(p->stations, call), p->fgate ? lr : NAN,
+    pst ? pst : skim_station_table_lookup(p->stations, call),
     skim_pipeline_cw_engine_name(p), p->ev_name ? p->ev_name : "text", p->band,
     evc ? p->ev_now->p : NAN, evc ? p->ev_now->pcal : NAN, evc ? p->ev_now->reads : 0,
     p->ev2[0] && evc ? p->ev2_name[0] : NULL, evc && shadow_seen(p, 0, call),
@@ -1074,24 +1045,6 @@ SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg) {
   }
   p->band = g_strdup(cfg->band);
   p->cfg.band = p->band;
-  if (p->cfg.feed_gate && p->cfg.rbn) {
-    p->fgate = skim_feed_gate_ref(p->cfg.feed_gate);
-    p->fgtrack = skim_feed_gate_track_new(skim_feed_gate_win_s(p->fgate),
-                                          skim_feed_gate_near_khz(p->fgate));
-  } else if (p->cfg.feed_gate_path && p->cfg.rbn) {
-    GError *err = NULL;
-    p->fgate = skim_feed_gate_load(p->cfg.feed_gate_path, &err);
-    if (p->fgate) {
-      p->fgtrack = skim_feed_gate_track_new(skim_feed_gate_win_s(p->fgate),
-                                            skim_feed_gate_near_khz(p->fgate));
-    } else {
-      g_warning("pipeline: feed gate not loaded, running without: %s",
-                err ? err->message : "?");
-      g_clear_error(&err);
-    }
-  }
-  p->cfg.feed_gate_path = NULL;                /* borrowed: not kept         */
-  p->cfg.feed_gate = NULL;                     /* p->fgate holds the reference */
   if (p->cfg.dict_path) {
     GError *err = NULL;
     if (!skim_callsign_dict_load(p->cfg.dict_path, &err)) {
@@ -1483,10 +1436,8 @@ void skim_pipeline_free(SkimPipeline *p) {
     if (p->cfg.mode == SKIM_PIPELINE_MODE_RTTY) { skim_decode_rtty_deep_words(FALSE); }
     else { skim_decode_cw_v4_words(FALSE); }
   }
-  g_clear_pointer(&p->fgate, skim_feed_gate_free);
   g_clear_pointer(&p->pairs, skim_rtty_pairs_unref);
   g_clear_pointer(&p->pair_hz, g_free);
-  g_clear_pointer(&p->fgtrack, skim_feed_gate_track_free);
   g_free(p->band);
   IqBlock *b;
   while ((b = g_async_queue_try_pop(p->queue)) != NULL) {
@@ -2340,14 +2291,10 @@ static void hold_begin(SkimPipeline *p) {
 static void gatelog_cand(SkimPipeline *p, guint ix, double sig_hz,
                          const SkimDecode *d, gboolean contested,
                          const SkimStation *st) {
-  if (!p->glog && !p->fgtrack)
+  if (!p->glog)
     return;
   SkimCallsignCand cand;
   if (!skim_callsign_extractor_top(p->ext[ix], &cand))
-    return;
-  skim_feed_gate_track_row(p->fgtrack, pipe_now_us(p), sig_hz, d->speed,
-                           d->snr_db, d->confidence, &cand, st);
-  if (!p->glog)
     return;
   skim_gatelog_cand(p->glog, pipe_now_us(p), pipe_wall_us(p), ix, sig_hz,
                     d->speed, d->snr_db, d->confidence, contested, &cand, st,
@@ -3740,14 +3687,6 @@ void skim_pipeline_rbn_fold(const SkimPipeline *p, double *fold_s,
                             guint64 *folded) {
   if (fold_s) { *fold_s = p->rbn_fold ? p->rbn_fold_us / 1e6 : 0; }
   if (folded) { *folded = (guint)g_atomic_int_get(&p->rbn_folded); }
-}
-const char *skim_pipeline_feed_gate_stats(const SkimPipeline *p,
-                                          double *threshold, guint64 *spots,
-                                          guint64 *below) {
-  if (threshold) { *threshold = p->fgate ? skim_feed_gate_threshold(p->fgate) : 0; }
-  if (spots)     { *spots = (guint)g_atomic_int_get(&p->fg_spots); }
-  if (below)     { *below = (guint)g_atomic_int_get(&p->fg_below); }
-  return p->fgate ? skim_feed_gate_id(p->fgate) : NULL;
 }
 guint64 skim_pipeline_rbn_spots(const SkimPipeline *p) {
   return p->rbn_spots ? skim_spot_out_count(p->rbn_spots) : 0;

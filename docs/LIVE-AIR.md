@@ -203,22 +203,25 @@ count put 87 % of the CWT evening's off spots on a runner's frequency;
 on a band that full almost every frequency has somebody within 150 Hz, so
 that count was too generous.
 
-## The learned feed gate
+## The learned feed gate (removed 2026-12-24)
 
 A logistic model over what the pipeline knew when a line went out (hearings,
-repeats, age, reads, scores, SNR, WPM, the dictionary, the neighbours —
-`src/engine/feed_gate.c`), learned 2026-10-06 on CW v2's decode taps against
-compare's labels (`weights/feed-gate.ini`, threshold 0.10; a new model is a
-new commit of that file). It is built in as a GResource and runs in
-**shadow** unless told otherwise: it scores every line of the feed in
-`rbn_sink_fwd` (pipeline.c — after the hand gate, before the fold counts
-the line as sent; the evidence extractor's spots too) and only reports;
-`on` would hold back the lines under its threshold. CW pipelines only (an
-RTTY pipeline gets none). Its `conf` features were fitted on v2's taps and
-are off-scale for v4 (docs/DEEPCW-V4.md), so it stays in shadow until a
-refit on v4. How to run another model or mode (`--feed-gate`,
-`--feed-gate-mode`, `[feed] gate`, `gate_mode`) and its id in the log and
-status.json: README, "The feed gate".
+repeats, age, reads, scores, SNR, WPM, the dictionary, the neighbours),
+learned 2026-10-06 on CW v2's decode taps against compare's labels
+(threshold 0.10). Why it was made: v2 busted far more often than CW Skimmer
+Server (24 % against 4.5 % of the spots, compare 2026-10-03). It ran in
+**shadow** from then on — it scored every line of the feed after the hand
+gate and only reported — and was never switched on.
+
+Removed 2026-12-24 (Dan): the evidence extractor (CW v4's default) decides
+the spots from the words, and the gate's features, v2's confidence above
+all, were never fitted on v4 — its score meant nothing for the decoder that
+runs. Its last code: `git show 3f4ea58:src/engine/feed_gate.c` (and
+`weights/feed-gate.ini`, `src/feed_gate_test.c`). An old headless.ini's
+`[feed] gate=` and `gate_mode=` are ignored; stats.json's `gate_below` and
+analysis.db's `gate_p` keep older values, null since. Its call likeness
+stayed (`skim_callsign_similar`: the fold, CW v3); the learning logs
+(`[feed] learn`, gatelog.h) and `ionospotter-tap-replay` stay too.
 
 ## Tried and not kept
 

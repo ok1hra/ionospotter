@@ -99,6 +99,8 @@ typedef struct {
 } SkimHdSpotDbOpts;
 
 /* What the decoder knew of a spot (analysis.db spot_ctx); NAN / 0 = not known. */
+/* gate_p: the learned feed gate's p — NAN since it left (2026-12-24); the
+ * column keeps the older rows' (and an older worker's "gp"). */
 typedef struct {
   char     engine[16], extractor[16];
   double   score, gate_p, snr2_db, snr2_a_db, snr2_b_db, ab_deg, ab_meter_db, phase_meter_db;

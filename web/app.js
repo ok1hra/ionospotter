@@ -1099,7 +1099,7 @@ function renderStatus(d) {
       `<tr><td colspan="4" class="mut">${fmt(d.external_dups)} of their spots dropped as duplicates of what the feed sent already</td></tr>`;
   }
 
-  const p = d.feed_policy, g = d.feed_gate;
+  const p = d.feed_policy;
   const sw = Object.entries(d.switches || {});
   $('#policy').innerHTML = '<dl class="kv">' + engineRoom +
     `<dt>feed policy</dt><dd>score ≥ ${fmt(p.min_score, 2)}, read ${p.min_hearings}×, settle ${fmt(p.settle_s)} s ` +
@@ -1127,8 +1127,6 @@ function renderStatus(d) {
           `${d.share.refused ? ` · ${fmt(d.share.refused)} start${d.share.refused === 1 ? '' : 's'} not taken` : ''}` +
           `${d.share.load >= 0.005 ? ` · its thread ${fmt(100 * d.share.load, 1)} % of a core` : ''}`}</dd>`
       : '') +
-    `<dt>learned gate</dt><dd>${g ? `${esc(g.id)} · ${esc(g.mode)} · threshold ${fmt(g.threshold, 2)} · ` +
-      `${fmt(g.below)} of ${fmt(g.spots)} below · CW only` : 'off'}</dd>` +
     `<dt>switches</dt><dd>${sw.length ? sw.map(([k, v]) => `${esc(k)}=${esc(v)}`).join('<br>') : 'none'}</dd>` +
     '</dl>';
   $('#updated').textContent = `updated ${d.time}`;
@@ -5593,7 +5591,7 @@ function fillSettings(d) {
   $('#set-ro').innerHTML = Object.entries(d.readonly).map(([k, v]) =>
     `<dt>${esc(k)}</dt><dd>${esc(v) || '<span class="mut">(empty)</span>'}</dd>`).join('') ||
     '<dt>—</dt><dd class="mut">nothing beyond the form</dd>';
-  $('#set-path').textContent = `config file: ${d.path} · start switches (--feed-gate, --feed-gate-mode, SKIM_*) win over it`;
+  $('#set-path').textContent = `config file: ${d.path} · start switches (SKIM_*) win over it`;
   $('#set-baks').innerHTML = '<tr><th>saved</th><th>file</th><th></th></tr>' + (d.backups.length ? d.backups.map((b) =>
     `<tr><td>${esc(new Date(b.time * 1000).toISOString().replace('T', ' ').slice(0, 19))} UTC</td><td>${esc(b.name)}</td>` +
     `<td><button type="button" class="small" data-restore="${esc(b.name)}"${d.may_change ? '' : ' disabled'}>Restore</button></td></tr>`).join('')

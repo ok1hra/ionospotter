@@ -2,8 +2,7 @@
  * ionospotter — multi-band skimmer without a GUI.
  *
  *   ionospotter [--config FILE] [--take-over] [--status-every S]
- *                    [--http-port N] [--feed-gate FILE]
- *                    [--feed-gate-mode off|shadow|on] [--check-config]
+ *                    [--http-port N] [--check-config]
  *                    [--list-switches] [--fetch-deepcw-model]
  *                    [--install-service] [--uninstall-service] [--find-radios]
  *                    [--find-spotters]
@@ -23,15 +22,6 @@
  *
  * The SKIM_* environment switches the start runs with are logged and listed
  * in /status.json ("switches"); --list-switches prints the known ones.
- *
- * The learned feed gate is built in (weights/feed-gate.ini — a new model is
- * a new commit) and runs in SHADOW unless told otherwise: it scores every
- * line the hand gate lets through and only reports. --feed-gate FILE (or
- * [feed] gate=) replaces the model for this start; it must name every
- * feature. --feed-gate-mode (or [feed] gate_mode=) off drops it, on lets it
- * hold back the lines it scores below its threshold. The gate's id —
- * builtin:… or file:…, with the first 8 hex of its sha256 — is in the log
- * and in /status.json, so a measurement can tell its periods apart.
  *
  * The radio is never taken from another client unless --take-over is given
  * (headless/source_hpsdr_p1.c). Every radio busy, or none free within its
@@ -176,7 +166,7 @@ typedef struct {
   guint         appeared;      /* stations new in the table this minute       */
   GArray       *snr;           /* SNR of the minute's feed lines (float)      */
   /* main loop: the cumulative counters at the last minute's end */
-  guint64       spots_prev, folded_prev, below_prev;
+  guint64       spots_prev, folded_prev;
   volatile gint paused;        /* governor.h: no IQ pushed while set          */
   gpointer      hd;            /* the Hd (the heard stations go to its page)  */
 } Dec;
@@ -308,12 +298,6 @@ typedef struct {
   int      http_port;          /* -1 = the config's (8074)                    */
   int      https_port;         /* the page over TLS, 0 = none (tls_cert.h)    */
   gboolean take_over;          /* --take-over: the first start only           */
-  char    *feed_gate;          /* learned gate ini; NULL = the built-in one   */
-  char    *feed_gate_mode;     /* off | shadow | on                           */
-  char    *cli_gate;           /* --feed-gate: wins over the config           */
-  char    *cli_gate_mode;      /* --feed-gate-mode                            */
-  SkimFeedGate *gate;          /* loaded once, shared by the pipelines        */
-  char    *gate_id;            /* builtin:… / file:…, #sha8                   */
   char    *switches_json;      /* the SKIM_* switches set at start            */
   char   **argv;               /* as started, for a restart without a supervisor */
   gint64   started_us;         /* real time of this start: tells starts apart */
@@ -512,58 +496,6 @@ static char *ohfd_token_read(void);
 static void board_json(Hd *h, GString *json);   /* "rp_board" in status.json */
 
 /* ---- pipeline callbacks (engine threads) ----------------------------------------- */
-
-/* ---- the learned feed gate ------------------------------------------------------- */
-
-#define GATE_BUILTIN "/ionospotter/weights/feed-gate.ini"
-
-static gboolean gate_on(const Hd *h) { return g_strcmp0(h->feed_gate_mode, "on") == 0; }
-
-/* The model this start runs: --feed-gate, else [feed] gate=, else the
- * built-in one — strict either way (every feature named). Mode off loads
- * none. */
-static gboolean gate_load(Hd *h, GError **error) {
-  if (h->cli_gate) { g_free(h->feed_gate); h->feed_gate = g_strdup(h->cli_gate); }
-  if (h->cli_gate_mode) {
-    g_free(h->feed_gate_mode);
-    h->feed_gate_mode = g_strdup(h->cli_gate_mode);
-  }
-  if (!h->feed_gate_mode || !h->feed_gate_mode[0]) {
-    g_free(h->feed_gate_mode);
-    h->feed_gate_mode = g_strdup("shadow");
-  }
-  if (g_strcmp0(h->feed_gate_mode, "off") && g_strcmp0(h->feed_gate_mode, "shadow") &&
-      !gate_on(h)) {
-    g_set_error(error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
-                "feed gate mode \"%s\": off, shadow or on", h->feed_gate_mode);
-    return FALSE;
-  }
-  if (g_strcmp0(h->feed_gate_mode, "off") == 0) { return TRUE; }
-  GBytes *data = NULL;
-  char *src;
-  if (h->feed_gate) {
-    char *text = NULL;
-    gsize len = 0;
-    if (!g_file_get_contents(h->feed_gate, &text, &len, error)) { return FALSE; }
-    data = g_bytes_new_take(text, len);
-    char *base = g_path_get_basename(h->feed_gate);
-    src = g_strdup_printf("file:%s", base);
-    g_free(base);
-  } else {
-    data = g_resources_lookup_data(GATE_BUILTIN, G_RESOURCE_LOOKUP_FLAGS_NONE, error);
-    if (!data) { return FALSE; }
-    src = g_strdup("builtin:feed-gate.ini");
-  }
-  gsize len = 0;
-  const char *text = g_bytes_get_data(data, &len);
-  char *sha = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (const guchar *)text, len);
-  h->gate_id = g_strdup_printf("%s#%.8s", src, sha);
-  h->gate = skim_feed_gate_load_data(text, len, h->gate_id, TRUE, error);
-  g_free(sha);
-  g_free(src);
-  g_bytes_unref(data);
-  return h->gate != NULL;
-}
 
 /* [filter] for the pipelines (engine threads): the config never changes
  * while they run. */
@@ -2233,25 +2165,6 @@ static void status_build(Hd *h, gboolean print) {
     }
     pol_nd = skim_pipeline_rbn_settle_nodict(fp);
   }
-  /* the learned gate: what it held back (on) or would have (shadow) */
-  const char *fg_id = NULL;
-  double fg_thr = 0;
-  guint64 fg_spots = 0, fg_below = 0;
-  for (guint i = 0; i < h->nb; i++) {
-    guint64 n = 0, k = 0;
-    SkimPipeline *cw = h->band[i].dec[M_CW].p;          /* RTTY has no gate */
-    const char *id = cw ? skim_pipeline_feed_gate_stats(cw, &fg_thr, &n, &k) : NULL;
-    if (id) { fg_id = id; }
-    fg_spots += n;
-    fg_below += k;
-  }
-  char *jgid = fg_id ? skim_json_str(fg_id) : NULL;
-  char *jgate = fg_id
-      ? g_strdup_printf("{\"id\":\"%s\",\"mode\":\"%s\",\"threshold\":%.2f,"
-                        "\"spots\":%" G_GUINT64_FORMAT ",\"below\":%" G_GUINT64_FORMAT "}",
-                        jgid, gate_on(h) ? "on" : "shadow", fg_thr, fg_spots, fg_below)
-      : g_strdup("null");
-  g_free(jgid);
   /* [peers]: who is connected, what came in, what the dedup dropped */
   char *jpeers = h->peers ? skim_hd_peers_json(h->peers) : g_strdup("[]");
   const guint64 dups = h->feed ? skim_rbn_feed_dup_dropped(h->feed)
@@ -2301,14 +2214,14 @@ static void status_build(Hd *h, gboolean print) {
       "\"feed_policy\":{\"min_score\":%.2f,\"min_hearings\":%u,\"settle_s\":%.1f,"
       "\"settle_nodict_s\":%.1f,"
       "\"fresh_s\":%.1f,\"fold_s\":%.1f,\"folded\":%" G_GUINT64_FORMAT "},"
-      "\"feed_gate\":%s,\"switches\":%s,\"supervisor\":%s,"
+      "\"switches\":%s,\"supervisor\":%s,"
       "\"rbn\":%s,\"peers\":%s,\"external_dups\":%" G_GUINT64_FORMAT ","
       "\"suppress_cw_on_rtty\":%s,\"feed_port\":%d,\"feed_rtty\":%s,\"feed_clients\":%u,\"feed_lines\":%" G_GUINT64_FORMAT ","
       "\"dict_calls\":%u,\"uptime_s\":%" G_GINT64_FORMAT ",\"offline\":%s,\"hub_joined\":%s",
       SKIMMER_VERSION, h->started_us, clock, jstate, src->streaming ? "true" : "false", jhost, jcall, h->cfg.locator, src->ppm, h->cfg.rate, lost_pct,
       h->pps, h->cpu_pct, helpers, g_get_num_processors(), h->cpu_mode_pct[M_CW], h->cpu_mode_pct[M_RTTY], temp, engine, pol_score,
       pol_hear, pol_settle, pol_nd, pol_fresh,
-      pol_fold, folded, jgate, h->switches_json, supervisor_json(), jrbn, jpeers, dups,
+      pol_fold, folded, h->switches_json, supervisor_json(), jrbn, jpeers, dups,
       h->cfg.suppress_cw_on_rtty ? "true" : "false",
       h->feed ? h->cfg.feed_port : 0, h->cfg.feed_rtty ? "true" : "false", fclients, flines,
       (guint)skim_callsign_dict_size(), up_s, joffline, h->joined ? "true" : "false");
@@ -2382,7 +2295,6 @@ static void status_build(Hd *h, gboolean print) {
   g_string_append(json, ",\"bands\":[");
   g_free(jstate);
   g_free(jcall);
-  g_free(jgate);
   g_free(jrbn);
   g_free(jpeers);
   g_free(jhost);
@@ -2797,19 +2709,16 @@ static void stats_minute(Hd *h) {
       if (!b->p) { continue; }                 /* stays NaN: not decoded      */
       BandStat bs;
       band_stat(b, &bs);
-      guint64 folded = 0, gspots = 0, below = 0;
+      guint64 folded = 0;
       skim_pipeline_rbn_fold(b->p, NULL, &folded);
-      skim_pipeline_feed_gate_stats(b->p, NULL, &gspots, &below);
       float *v = m.band[i][k];
       v[SKIM_SM_SPOTS] = (float)(bs.spots - b->spots_prev);
       if (k == M_RTTY) { rtty_spots += (guint)v[SKIM_SM_SPOTS]; }
       band_spots[i] += (guint)v[SKIM_SM_SPOTS];
       v[SKIM_SM_FOLDED] = (float)(folded - b->folded_prev);
-      v[SKIM_SM_GATE_BELOW] = (float)(below - b->below_prev);
       v[SKIM_SM_ACTIVE] = (float)bs.active;
       b->spots_prev = bs.spots;
       b->folded_prev = folded;
-      b->below_prev = below;
       g_mutex_lock(&b->lock);
       v[SKIM_SM_STATIONS] = (float)b->appeared;
       b->appeared = 0;
@@ -5914,7 +5823,7 @@ static gboolean spot_ctx_of(SkimHdSpotCtx *cx) {
   }
   const SkimPipelineSpotCtx *pc = skim_pipeline_spot_ctx();
   const SkimStation *st = pc ? pc->st : spot_station;
-  *cx = (SkimHdSpotCtx){ .score = NAN, .gate_p = pc ? pc->gate_p : NAN, .snr2_db = NAN,
+  *cx = (SkimHdSpotCtx){ .score = NAN, .gate_p = NAN, .snr2_db = NAN,
                          .call_p = pc ? pc->call_p : NAN, .call_pcal = pc ? pc->call_pcal : NAN,
                          .call_reads = pc ? pc->call_reads : 0,
                          .shadow = pc && pc->shadow ? (pc->shadow_seen ? 1 : 0) : -1,
@@ -7558,8 +7467,7 @@ static void xspot_cb(int slot, const char *extractor, const char *mode, const ch
 
 /* Start one mode of a band: its pipeline on the band's IQ, its logs (the
  * CW ones keep their old names, RTTY's carry "-rtty"). learndir NULL = no
- * tap. RTTY spots the feed only with [feed] rtty, and never through the
- * learned gate — its model knows CW. */
+ * tap. RTTY spots the feed only with [feed] rtty. */
 static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const char *logdir,
                           const char *day, const char *learndir, const char *start,
                           GError **error) {
@@ -7628,8 +7536,6 @@ static gboolean dec_start(Hd *h, Band *b, guint k, const SkimHdBand *cb, const c
     .wmap_path = dl_map,
     .ev_trace_path = dl_trace,
     .devlog_dir = h->dlog ? skim_hd_datalog_dir(h->dlog) : NULL,
-    .feed_gate = rtty ? NULL : h->gate,
-    .feed_gate_on = gate_on(h),
     .band = b->name,
     /* RTTY publishes what it copies; CW stays off it only when told to */
     .rtty_pairs = rtty || c->suppress_cw_on_rtty ? b->pairs : NULL,
@@ -8021,12 +7927,6 @@ int main(int argc, char **argv) {
       "Console status every N s (0 = off; overrides the config)", "N" },
     { "http-port", 'p', 0, G_OPTION_ARG_INT, &h->http_port,
       "Web status port (0 = off; overrides the config)", "PORT" },
-    { "feed-gate", 0, 0, G_OPTION_ARG_FILENAME, &h->cli_gate,
-      "Learned feed gate model for this start instead of the built-in one "
-      "(must name every feature; overrides the config)", "FILE" },
-    { "feed-gate-mode", 0, 0, G_OPTION_ARG_STRING, &h->cli_gate_mode,
-      "off | shadow (default: score and report) | on (hold back the spots "
-      "below the threshold); overrides the config", "MODE" },
     { "db-pack", 0, 0, G_OPTION_ARG_NONE, &db_pack,
       "Pack the [db] days older than pack_after_days now (the service does it by itself) and exit", NULL },
     { "own-calls-seed", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_FILENAME, &own_seed,
@@ -8205,12 +8105,6 @@ int main(int argc, char **argv) {
       }
     }
   }
-  h->feed_gate = g_strdup(c->feed_gate);
-  h->feed_gate_mode = g_strdup(c->feed_gate_mode);
-  if (!gate_load(h, &err)) {
-    g_printerr("feed gate: %s\n", err->message);
-    return EXIT_CONFIG;
-  }
   if (check_config) {
     printf("%s: fine\n  radio  %s, %u kHz\n", h->cfg_path,
            c->source == SKIM_HD_SOURCE_MOCK ? "mock (no radio)" : c->hosts_text,
@@ -8228,7 +8122,6 @@ int main(int argc, char **argv) {
            c->feed_port, *tm ? tm : "none");
     g_free(tm);
     if (c->rbn_on) { printf("  rbn    port %d, spots held %u s\n", c->rbn_port, c->rbn_delay_s); }
-    printf("  gate   %s, %s (CW)\n", h->gate_id ? h->gate_id : "none", h->feed_gate_mode);
     if (c->filter_call) {
       printf("  filter only calls %s %s\n", c->filter_regex ? "matching" : "containing", c->filter_call);
     }
@@ -8657,16 +8550,6 @@ int main(int argc, char **argv) {
   }
   sett_refresh(h);                             /* SETT's level: the decoders' extractor */
   if (c->feed_learn) { g_message("learn: decode tap in %s", learndir); }
-  if (!h->gate) {
-    g_message("feed gate: off");
-  } else if (!h->feed && !h->rbn) {
-    g_message("feed gate: %s — no telnet feed, not used", h->gate_id);
-  } else {
-    g_message("feed gate: %s, threshold %.2f, %s", h->gate_id,
-              skim_feed_gate_threshold(h->gate),
-              gate_on(h) ? "ON (holds back the spots below it)" : "SHADOW (logged only)");
-  }
-  g_clear_pointer(&h->gate, skim_feed_gate_free);   /* the pipelines hold theirs */
   g_free(learndir);
   g_free(start);
   g_free(logdir);

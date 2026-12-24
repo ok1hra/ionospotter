@@ -40,7 +40,6 @@
 #include "decode_cw.h"
 
 #include "callsign.h"
-#include "feed_gate.h"
 #include "cw_reader.h"
 #include "oracle.h"
 
@@ -2516,7 +2515,7 @@ static void kws_read(Cw3State *st) {
             break;
           if (!kr_shape(j) || !strcmp(j, cand[bi]) || !skim_callsign_is_valid(j))
             continue;
-          const gint d = skim_feed_gate_similar(j, cand[bi], 2);
+          const gint d = skim_callsign_similar(j, cand[bi], 2);
           if (d < 0 || d > 3)
             continue;
           gboolean seen = FALSE;

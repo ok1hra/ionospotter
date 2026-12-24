@@ -139,7 +139,7 @@ candidates(id, t ms, session_id, call, band, mode, freq, why, a, b)
 
 - **spot_ctx**: a pipeline's spot (CW/RTTY) and a "not CQ" station only —
   the digital modes have no station record. The pipeline hands its record,
-  the learned gate's p, its engine and extractor to the feed's tap through
+  its engine and extractor to the feed's tap through
   `skim_pipeline_spot_ctx()` (a thread-local, set around the feed call in
   `rbn_sink_fwd`: no line changes — golden byte-identical); heard_cb passes
   its own. The SNR, angle and meter columns rounded to 0.01 (score and
@@ -174,7 +174,8 @@ candidates(id, t ms, session_id, call, band, mode, freq, why, a, b)
   superseded, rival, part, torn, morse, slash, scp-p, pcall, open … —
   callev.c `why_at`: all but qtau, qsy, morse-fix and join; the gated
   rule's `gate<N>`; a, b their numbers), `filter` ([filter] turned it
-  down), `gate` (the learned gate held the line back, a = p × 100), `rbn-gate`
+  down), `gate` (the learned gate held the line back, a = p × 100 — until
+  2026-12-24; `gate_p` in spot_ctx likewise, NULL since), `rbn-gate`
   (held, then its record failed the RBN gate), `held` (still held when its
   record left; a = hearings, b = score × 100). Once a call, band and
   reason in 10 min (the rest counted, status.json `db.cand_folded`). The

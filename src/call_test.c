@@ -657,6 +657,18 @@ int main(void) {
     g_rand_free(rng);
   }
 
+  /* likeness of two calls (the fold and CW v3; it came from feed_gate.c
+   * with its own gate's checks, 2026-12-24) */
+  printf("== likeness (skimcmp.match.similar)\n");
+  check("prefix/suffix: length difference",
+        skim_callsign_similar("EA3G", "EA3GEH", 2) == 2 &&
+        skim_callsign_similar("OK1BR", "1BR", 2) == 2);
+  check("one substitution", skim_callsign_similar("OK1BR", "OK1BQ", 2) == 1);
+  check("too far, equal, too short → none",
+        skim_callsign_similar("OK1BR", "DL7XYZ", 2) < 0 &&
+        skim_callsign_similar("OK1BR", "OK1BR", 2) < 0 &&
+        skim_callsign_similar("K1", "K2", 2) < 0);
+
   printf("\n=== %d checks, %d failures ===\n%s\n", checks, fails,
          fails ? "FAIL" : "PASS — precision holds, garbage dies, calls "
                           "get through.");

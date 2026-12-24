@@ -5,7 +5,7 @@
  */
 #include "feed_fold.h"
 
-#include "feed_gate.h"
+#include "callsign.h"
 
 #include <math.h>
 
@@ -72,7 +72,7 @@ const char *skim_feed_fold_check(SkimFeedFold *f, const char *call,
     }
     if (by || now_us - s->at_us > f->window_us ||
         fabs(s->hz - freq_hz) > f->df_hz ||
-        skim_feed_gate_similar(call, key, 2) < 0)
+        skim_callsign_similar(call, key, 2) < 0)
       continue;
     /* the dictionary speaks only for a call heard at least as often: a cut
      * twin that happens to be a call too (SP2R of SP2RCL, SM5D of SM5DL)

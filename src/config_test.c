@@ -66,7 +66,7 @@ int main(void) {
     }
     check("feed on 7300 with no call, the policy left to the pipeline",
           ok && c.feed_port == 7300 && c.feed_call && !c.feed_call[0] &&
-          c.feed_min_score == 0 && c.feed_fresh_s == 0 && !c.feed_gate && !c.feed_gate_mode);
+          c.feed_min_score == 0 && c.feed_fresh_s == 0);
     check("status 10 s / 8074, no recording",
           ok && c.console_s == 10 && c.http_port == 8074 && !c.rec_bands);
     check("RTTY spots go to the feed unless told otherwise", ok && c.feed_rtty);
@@ -515,9 +515,8 @@ int main(void) {
           c.feed_port == 7302 && c.feed_min_score == 0.9);
     check("settle_s=0 in the file = off (-1), fresh_s kept",
           ok && c.feed_settle_s < 0 && c.feed_fresh_s == 120 && c.feed_fold_s == 0);
-    check("a relative gate resolves next to the ini; the mode trimmed",
-          ok && strcmp(c.feed_gate, "/etc/skim/gates/g.ini") == 0 &&
-          strcmp(c.feed_gate_mode, "on") == 0);
+    /* gate=, gate_mode= above: the learned gate's keys (gone 2026-12-24) —
+     * a file that still has them parses ("parses" above) */
     check("record: both bands, minutes 0 → 10, the default dir",
           ok && g_strv_length(c.rec_bands) == 2 && strcmp(c.rec_bands[1], "40m") == 0 &&
           c.rec_minutes == 10 && strcmp(c.rec_dir, "/var/tmp/ionospotter-iq") == 0);
@@ -1193,9 +1192,9 @@ int main(void) {
           ok && g_strv_length(c.hosts) == 2 && c.feed_port == 7300 && c.nb == 2 &&
           strcmp(c.band[0].name, "20m") == 0 && c.band[0].rtty &&
           strcmp(c.band[1].name, "40m") == 0);
-    check("what the form does not touch stays: call, policy, gate, settings_from, comments",
+    check("what the form does not touch stays: call, policy, an old key, settings_from, comments",
           ok && strcmp(c.feed_call, "OK1HRA") == 0 && c.feed_min_score == 0.90 &&
-          g_str_has_suffix(c.feed_gate, "/g.ini") && strcmp(c.settings_from[0], "127.0.0.1") == 0 &&
+          strstr(out, "gate=g.ini") && strcmp(c.settings_from[0], "127.0.0.1") == 0 &&
           strstr(out, "# my skimmer") && strstr(out, "# tuned live"));
     skim_hd_config_clear(&c);
     g_clear_error(&err);
