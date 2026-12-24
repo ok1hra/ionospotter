@@ -1,6 +1,6 @@
 /* drtty_encoder.h — the encoder of e04's DeepRTTY model: the shapes, the
  * weight pointers, and one entry per instruction set (conformer.inc,
- * compiled once per ISA by drtty_enc_{generic,sse,avx2}.c). drtty_kernel.h
+ * compiled once per ISA by drtty_enc_{generic,sse,avx2}.c; conformer16.inc, drtty_enc_avx512.c). drtty_kernel.h
  * is what the rest of the engine uses; this header is its private half.
  *
  * Plain data and declarations only: drtty_enc_avx2.c is compiled with
@@ -57,6 +57,8 @@ typedef void (*DrttyMatmulFn)(const float *X, unsigned M, unsigned K, const floa
 void drtty_encode_generic(const DrttyNet *, const float *, const float *, unsigned, float *, float *);
 void drtty_encode_sse(const DrttyNet *, const float *, const float *, unsigned, float *, float *);
 void drtty_encode_avx2(const DrttyNet *, const float *, const float *, unsigned, float *, float *);
+void drtty_encode_avx512(const DrttyNet *, const float *, const float *, unsigned, float *, float *);
 void drtty_matmul_generic(const float *, unsigned, unsigned, const float *, unsigned, const float *, float *);
 void drtty_matmul_sse(const float *, unsigned, unsigned, const float *, unsigned, const float *, float *);
 void drtty_matmul_avx2(const float *, unsigned, unsigned, const float *, unsigned, const float *, float *);
+void drtty_matmul_avx512(const float *, unsigned, unsigned, const float *, unsigned, const float *, float *);

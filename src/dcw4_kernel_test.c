@@ -6,7 +6,7 @@
  *     (Morse at 12–35 WPM, +10 to +30 dB per bin over Rayleigh noise, windows
  *     of 9 frames to 67 s — past the kept position code): the
  *     probabilities within 1e-4 (|Δ p|: see max_pdiff) and the same
- *     greedy text.
+ *     greedy text; avx512 against avx2 to the bit.
  *  C. The network reads: a clean "CQ DE OK1HRA" tile comes back as that
  *     text, on every encoder; a tile of noise alone as nothing.
  *  D. Only with SKIM_DCW4_ONNX=<model_narrow.onnx> (the pinned file) and an
@@ -135,7 +135,7 @@ int main(void) {
   GError *err = NULL;
 
   /* ---- A */
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   const guint nisa = skim_dcw4_isas_available(have);
   printf("encoders here:");
   for (guint i = 0; i < nisa; i++) { printf(" %s", skim_dcw4_isa_name(have[i])); }
@@ -205,7 +205,7 @@ int main(void) {
   }
 
   /* ---- B, D */
-  double worst[3] = { 0, 0, 0 }, worst_ort = 0;
+  double worst[SKIM_DCW4_ISAS] = { 0 }, worst_ort = 0;
   guint ort_runs = 0;
   for (guint c = 0; c < G_N_ELEMENTS(cases); c++) {
     const Case *k = &cases[c];
@@ -218,8 +218,16 @@ int main(void) {
     float *ref = g_new(float, n), *got = g_new(float, n);
     skim_dcw4_net_run(net, tile, k->T, ref, SKIM_DCW4_ISA_GENERIC);
     char *ref_text = greedy(ref, T1);
+    float *a2 = NULL;                /* avx2's, for avx512: the same bits */
+    if (have[0] == SKIM_DCW4_ISA_AVX512) {
+      a2 = g_new(float, n);
+      skim_dcw4_net_run(net, tile, k->T, a2, SKIM_DCW4_ISA_AVX2);
+    }
     for (guint i = 0; i < nisa; i++) {
       skim_dcw4_net_run(net, tile, k->T, got, have[i]);
+      if (have[i] == SKIM_DCW4_ISA_AVX512) {
+        CHECK(memcmp(got, a2, n * sizeof(float)) == 0, "T %u: avx512 is not avx2 to the bit", k->T);
+      }
       const double d = max_pdiff(ref, got, n);
       char *text = greedy(got, T1);
       worst[i] = MAX(worst[i], d);
@@ -253,6 +261,7 @@ int main(void) {
     }
     printf("B: T %4u %4.0f WPM %+3.0f dB/bin: \"%.48s\"\n", k->T, k->wpm, k->snr, ref_text);
     g_free(ref_text);
+    g_free(a2);
     g_free(ref);
     g_free(got);
     g_free(tile);

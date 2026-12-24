@@ -74,18 +74,30 @@ static gboolean cpu_has_avx2_fma(void) {
 #endif
 }
 
+static gboolean cpu_has_avx512(void) {
+#if defined(DCW4_X86) && (defined(__GNUC__) || defined(__clang__))
+  __builtin_cpu_init();                /* the OS's side (XCR0) included */
+  return cpu_has_avx2_fma() && __builtin_cpu_supports("avx512f") &&
+         __builtin_cpu_supports("avx512dq") && __builtin_cpu_supports("avx512vl");
+#else
+  return FALSE;
+#endif
+}
+
 const char *skim_dcw4_isa_name(SkimDcw4Isa isa) {
   switch (isa) {
   case SKIM_DCW4_ISA_AUTO: return "auto";
   case SKIM_DCW4_ISA_SSE:  return "sse";
   case SKIM_DCW4_ISA_AVX2: return "avx2";
+  case SKIM_DCW4_ISA_AVX512: return "avx512";
   default:                 return "generic";
   }
 }
 
 gboolean skim_dcw4_isa_from_name(const char *name, SkimDcw4Isa *isa) {
   static const SkimDcw4Isa all[] = { SKIM_DCW4_ISA_AUTO, SKIM_DCW4_ISA_GENERIC,
-                                     SKIM_DCW4_ISA_SSE, SKIM_DCW4_ISA_AVX2 };
+                                     SKIM_DCW4_ISA_SSE, SKIM_DCW4_ISA_AVX2,
+                                     SKIM_DCW4_ISA_AVX512 };
   for (guint i = 0; name && i < G_N_ELEMENTS(all); i++) {
     if (g_strcmp0(name, skim_dcw4_isa_name(all[i])) == 0) {
       *isa = all[i];
@@ -95,8 +107,9 @@ gboolean skim_dcw4_isa_from_name(const char *name, SkimDcw4Isa *isa) {
   return FALSE;
 }
 
-guint skim_dcw4_isas_available(SkimDcw4Isa out[3]) {
+guint skim_dcw4_isas_available(SkimDcw4Isa out[SKIM_DCW4_ISAS]) {
   guint n = 0;
+  if (dcw4_avx512_compiled() && cpu_has_avx512()) { out[n++] = SKIM_DCW4_ISA_AVX512; }
   if (dcw4_avx2_compiled() && cpu_has_avx2_fma()) { out[n++] = SKIM_DCW4_ISA_AVX2; }
   if (dcw4_sse_compiled()) { out[n++] = SKIM_DCW4_ISA_SSE; }
   out[n++] = SKIM_DCW4_ISA_GENERIC;
@@ -104,7 +117,7 @@ guint skim_dcw4_isas_available(SkimDcw4Isa out[3]) {
 }
 
 static gboolean isa_runs(SkimDcw4Isa isa) {
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   const guint n = skim_dcw4_isas_available(have);
   for (guint i = 0; i < n; i++) {
     if (have[i] == isa) { return TRUE; }
@@ -375,7 +388,7 @@ SkimDcw4Net *skim_dcw4_net_new(const guint8 *blob, gsize len, gboolean verify, S
     skim_dcw4_net_free(m);
     return NULL;
   }
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   skim_dcw4_isas_available(have);
   m->isa = isa == SKIM_DCW4_ISA_AUTO ? have[0] : isa;
   return m;
@@ -401,7 +414,7 @@ const SkimDcw4Net *skim_dcw4_net_shared(const char **error) {
     const char *want = g_getenv("SKIM_DCW4_ISA");
     GError *e = NULL;
     if (want && *want && !skim_dcw4_isa_from_name(want, &isa)) {
-      err = g_strdup_printf("SKIM_DCW4_ISA=%s: not auto, avx2, sse or generic", want);
+      err = g_strdup_printf("SKIM_DCW4_ISA=%s: not auto, avx512, avx2, sse or generic", want);
     } else if (!(net = skim_dcw4_net_new_builtin(isa, &e))) {
       err = g_strdup(e->message);
       g_error_free(e);
@@ -525,9 +538,10 @@ static void zero(float *p, gsize n) { memset(p, 0, n * sizeof(float)); }
  * GroupNorms in the model's planar layout. */
 static void front_end(const SkimDcw4Net *m, const float *tile, guint T, float *feat, Scratch *s,
                       SkimDcw4Isa isa) {
-  const Dcw4MatmulFn matmul = isa == SKIM_DCW4_ISA_AVX2 ? dcw4_matmul_avx2
-                            : isa == SKIM_DCW4_ISA_SSE  ? dcw4_matmul_sse
-                                                        : dcw4_matmul_generic;
+  const Dcw4MatmulFn matmul = isa == SKIM_DCW4_ISA_AVX512 ? dcw4_matmul_avx512
+                            : isa == SKIM_DCW4_ISA_AVX2   ? dcw4_matmul_avx2
+                            : isa == SKIM_DCW4_ISA_SSE    ? dcw4_matmul_sse
+                                                          : dcw4_matmul_generic;
   const guint T1 = skim_dcw4_output_frames(T);
   const gsize R0 = (gsize)T1 * 2;          /* conv 0's outputs: frames × 2 frequencies */
   float *xq = grow(&s->xq, &s->n_xq, (gsize)T * SKIM_DCW4_BINS);
@@ -611,9 +625,10 @@ void skim_dcw4_net_run(const SkimDcw4Net *m, const float *tile, guint T, float *
   }
   float *work = grow(&s->work, &s->n_work, dcw4_work_floats(T1));
   float *logits = grow(&s->logits, &s->n_logits, (gsize)T1 * DCW4_CLASSES_PAD);
-  const Dcw4EncodeFn encode = isa == SKIM_DCW4_ISA_AVX2 ? dcw4_encode_avx2
-                            : isa == SKIM_DCW4_ISA_SSE  ? dcw4_encode_sse
-                                                        : dcw4_encode_generic;
+  const Dcw4EncodeFn encode = isa == SKIM_DCW4_ISA_AVX512 ? dcw4_encode_avx512
+                            : isa == SKIM_DCW4_ISA_AVX2   ? dcw4_encode_avx2
+                            : isa == SKIM_DCW4_ISA_SSE    ? dcw4_encode_sse
+                                                          : dcw4_encode_generic;
   encode(&m->net, feat, pe, T1, logits, work);
   /* LogSoftmax over the 42 classes */
   for (guint t = 0; t < T1; t++) {

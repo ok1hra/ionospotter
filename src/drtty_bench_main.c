@@ -10,7 +10,7 @@
  * grows with the window's square, so --win 8 shows what a shorter window
  * saves.
  *
- *   ionospotter-drtty-bench [--secs 3] [--threads N] [--win 12] [--step 4] [--isa auto|avx2|sse|generic]
+ *   ionospotter-drtty-bench [--secs 3] [--threads N] [--win 12] [--step 4] [--isa auto|avx512|avx2|sse|generic]
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
     { "threads", 0, 0, G_OPTION_ARG_INT, &threads, "threads at once (all CPUs)", "N" },
     { "win", 0, 0, G_OPTION_ARG_DOUBLE, &win, "window, s (12, e04's)", "W" },
     { "step", 0, 0, G_OPTION_ARG_DOUBLE, &step, "a pair's window every S s (4)", "S" },
-    { "isa", 0, 0, G_OPTION_ARG_STRING, &isa_name, "one encoder only", "auto|avx2|sse|generic" },
+    { "isa", 0, 0, G_OPTION_ARG_STRING, &isa_name, "one encoder only", "auto|avx512|avx2|sse|generic" },
     { NULL, 0, 0, 0, NULL, NULL, NULL },
   };
   GOptionContext *ctx = g_option_context_new("— the DeepRTTY network on this CPU");
@@ -135,7 +135,7 @@ int main(int argc, char **argv) {
          win, T, step, secs);
   printf("%-8s %9s %10s | %3s %10s %11s %13s\n", "encoder", "ms/window", "windows/s", "N",
          "windows/s", "pairs", "ms CPU per s");
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   const guint n = skim_dcw4_isas_available(have);
   for (guint i = 0; i < n; i++) {
     if (only != SKIM_DCW4_ISA_AUTO && have[i] != only) { continue; }

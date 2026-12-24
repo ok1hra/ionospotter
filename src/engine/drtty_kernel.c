@@ -68,7 +68,7 @@ struct _SkimDrttyNet {
 /* ---- instruction sets: CW v4's (the same AVX2 library, the same checks) */
 
 static gboolean isa_runs(SkimDcw4Isa isa) {
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   const guint n = skim_dcw4_isas_available(have);
   for (guint i = 0; i < n; i++) {
     if (have[i] == isa) { return TRUE; }
@@ -351,7 +351,7 @@ SkimDrttyNet *skim_drtty_net_new(const guint8 *blob, gsize len, gboolean verify,
     skim_drtty_net_free(m);
     return NULL;
   }
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   skim_dcw4_isas_available(have);
   m->isa = isa == SKIM_DCW4_ISA_AUTO ? have[0] : isa;
   return m;
@@ -377,7 +377,7 @@ const SkimDrttyNet *skim_drtty_net_shared(const char **error) {
     const char *want = g_getenv("SKIM_DRTTY_ISA");
     GError *e = NULL;
     if (want && *want && !skim_dcw4_isa_from_name(want, &isa)) {
-      err = g_strdup_printf("SKIM_DRTTY_ISA=%s: not auto, avx2, sse or generic", want);
+      err = g_strdup_printf("SKIM_DRTTY_ISA=%s: not auto, avx512, avx2, sse or generic", want);
     } else if (!(net = skim_drtty_net_new_builtin(isa, &e))) {
       err = g_strdup(e->message);
       g_error_free(e);
@@ -490,9 +490,10 @@ static void zero(float *p, gsize n) { memset(p, 0, n * sizeof(float)); }
  * conv 3×3 stride (1, 2) pad 1 (7 → 4 bins), GroupNorm 8, ReLU. */
 static void front_end(const SkimDrttyNet *m, const float *tile, guint T, float *feat, Scratch *s,
                       SkimDcw4Isa isa) {
-  const DrttyMatmulFn matmul = isa == SKIM_DCW4_ISA_AVX2 ? drtty_matmul_avx2
-                             : isa == SKIM_DCW4_ISA_SSE  ? drtty_matmul_sse
-                                                         : drtty_matmul_generic;
+  const DrttyMatmulFn matmul = isa == SKIM_DCW4_ISA_AVX512 ? drtty_matmul_avx512
+                             : isa == SKIM_DCW4_ISA_AVX2   ? drtty_matmul_avx2
+                             : isa == SKIM_DCW4_ISA_SSE    ? drtty_matmul_sse
+                                                           : drtty_matmul_generic;
   const guint T1 = skim_drtty_output_frames(T);
   const gsize R0 = (gsize)T1 * F0;         /* conv 0's outputs: frames × 7 bins */
   const gsize R1 = (gsize)T1 * F1;         /* conv 1's outputs: frames × 4 bins */
@@ -583,9 +584,10 @@ void skim_drtty_net_run(const SkimDrttyNet *m, const float *tile, guint T, float
   }
   float *work = grow(&s->work, &s->n_work, drtty_work_floats(T1));
   float *logits = grow(&s->logits, &s->n_logits, (gsize)T1 * DRTTY_CLASSES_PAD);
-  const DrttyEncodeFn encode = isa == SKIM_DCW4_ISA_AVX2 ? drtty_encode_avx2
-                             : isa == SKIM_DCW4_ISA_SSE  ? drtty_encode_sse
-                                                         : drtty_encode_generic;
+  const DrttyEncodeFn encode = isa == SKIM_DCW4_ISA_AVX512 ? drtty_encode_avx512
+                             : isa == SKIM_DCW4_ISA_AVX2   ? drtty_encode_avx2
+                             : isa == SKIM_DCW4_ISA_SSE    ? drtty_encode_sse
+                                                           : drtty_encode_generic;
   encode(&m->net, feat, pe, T1, logits, work);
   /* LogSoftmax over the 33 classes */
   for (guint t = 0; t < T1; t++) {
