@@ -45,6 +45,19 @@ static char *ask(SkimHdDbq *q, const char *line) {
 
 static void drop(char *json, guint status, gpointer user) { (void)status; (void)user; g_free(json); }
 
+/* an answer whose callback holds the helper's thread until the test lets it go */
+typedef struct { GMutex m; GCond c; gboolean in, go; } Hold;
+static void hold_done(char *json, guint status, gpointer user) {
+  Hold *h = user;
+  (void)status;
+  g_free(json);
+  g_mutex_lock(&h->m);
+  h->in = TRUE;
+  g_cond_broadcast(&h->c);
+  while (!h->go) { g_cond_wait(&h->c, &h->m); }
+  g_mutex_unlock(&h->m);
+}
+
 static gboolean has(const char *s, const char *what) { return s && strstr(s, what) != NULL; }
 
 /* a stand-in for dxcc.h's continent: OK… Europe, DL… "North America", SP… Asia */
@@ -428,12 +441,24 @@ int main(int argc, char **argv) {
     g_free(a);
   }
   {
-    /* a full queue says no at once */
-    guint refused = 0;
-    for (guint i = 0; i < 200; i++) {
-      if (!skim_hd_dbq_ask(pub, "PING", drop, NULL)) { refused++; }
+    /* a full queue says no at once — the helper's thread held in the first
+     * answer's callback, so nothing drains while the queue fills (200 PINGs
+     * in a row raced the thread, which answered them as they came: the tag's
+     * CI run 2026-12-24 refused none) */
+    static Hold h;                       /* static: the thread still unlocks it after go */
+    check("a held question taken", skim_hd_dbq_ask(pub, "PING", hold_done, &h));
+    g_mutex_lock(&h.m);
+    while (!h.in) { g_cond_wait(&h.c, &h.m); }
+    g_mutex_unlock(&h.m);
+    guint took = 0, refused = 0;
+    for (guint i = 0; i < SKIM_HD_DBQ_QUEUE + 4; i++) {
+      if (skim_hd_dbq_ask(pub, "PING", drop, NULL)) { took++; } else { refused++; }
     }
-    check("a full queue refuses at once", refused > 0);
+    g_mutex_lock(&h.m);
+    h.go = TRUE;
+    g_cond_broadcast(&h.c);
+    g_mutex_unlock(&h.m);
+    check("a full queue refuses at once", took == SKIM_HD_DBQ_QUEUE && refused == 4);
   }
   skim_hd_dbq_free(pub);
   skim_hd_dbq_free(mgr);
