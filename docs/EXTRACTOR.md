@@ -57,8 +57,7 @@ not wait for the next word.
 
 - **A spot** (`ev_spot` in pipeline.c, on the engine thread) passes the operator's `[filter]` (`call_pass`),
   then goes to the station table, the TCI sinks and the feed — **no RBN gate, no hold, no fold**: the extractor
-  has weighed the call and its role already. (The learned feed gate still scores the feed's lines, in shadow —
-  LIVE-AIR.md, "The learned feed gate".)
+  has weighed the call and its role already.
 - **Its SNR** is the word's window SNR in 500 Hz (`wsnr`, the scale of the text path's spots and of CW Skimmer)
   since 2026-12-03; a word record without one falls back to its level over its floor (`lvl − flo`), which read
   7–9 dB above CW Skimmer on the same stations.

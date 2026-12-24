@@ -122,8 +122,8 @@ bands × 768 channels) ~10 GB an hour until the OOM killer, 2026-11-23/24.
 
 ## From posteriors to what the engine reads
 
-The rest of the engine (the text extractor, station table, RBN gate,
-learned gate) reads text and one confidence per event; nothing per
+The rest of the engine (the text extractor, station table, RBN gate)
+reads text and one confidence per event; nothing per
 character (the evidence extractor reads more — end of this section). CW v4
 (`decode_cw_v4.c`) keeps `decode.h` as it is and hands the network's
 probabilities over through what is already there:
@@ -133,9 +133,9 @@ probabilities over through what is already there:
   (the stitcher marks a gap only BETWEEN two characters, so an over's last
   word would otherwise wait for the next over), or on a TX hold's final
   window. One event = one word and its space.
-- **Confidence** of an event = the mean posterior of its word's characters.
-  The learned gate's `conf` features were fitted on v2's taps — off-scale
-  for v4; the gate stays in shadow (a refit needs v4 taps).
+- **Confidence** of an event = the mean posterior of its word's characters
+  (another scale than v2's: the learned feed gate, fitted on v2's taps,
+  never fitted v4 — one reason it left, LIVE-AIR.md).
 - **The call reader** (`dcw4_callread.c`): a closed word with a digit and a
   letter is scored with CTC's forward sum against MASTER.SCP's calls
   within two edits (and, joined to the word before it, against the joined

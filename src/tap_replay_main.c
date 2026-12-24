@@ -13,9 +13,7 @@
  *     --settle-nodict-s S  the hold of a call MASTER.SCP does not know
  *                       the hand gate's policy, as headless.ini [feed] takes it
  *     --nchan N         extractor slots to size for (default 4096 channels)
- *     --gate-ini FILE   the learned feed gate in shadow (feed_gate.h): every
- *                       "spot" row gets its p ("lr") and features ("x")
- *     --band NAME       the tap's band for the model's band feature ("40m")
+ *     --band NAME       the tap's band ("40m"): the spots' context
  *     --spots FILE      measurement against a skimmer that spots S&P answers
  *                       too: the gate drops its CQ requirement and every
  *                       line the feed puts out is written as ionospotter-replay's
@@ -30,7 +28,7 @@
  * far. A "# skimmer tap" header starts a fresh pipeline: headless was
  * restarted there, with empty extractors and an empty station table. A
  * header with engine=rtty (an RTTY decoder's tap) replays in RTTY mode —
- * its spots say RTTY — and without the learned gate (a CW model).
+ * its spots say RTTY.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -57,7 +55,7 @@ static void spot_cb(const SkimStation *st, gpointer user) {
 }
 
 typedef struct {
-  const char *rows, *tap_out, *scp, *gate_ini, *band;
+  const char *rows, *tap_out, *scp, *band;
   double      min_score, settle_s, settle_nodict_s, fresh_s, fold_s;
   guint       min_hearings, nchan;
 } Opts;
@@ -91,7 +89,6 @@ static gboolean run_begin(Run *r, const Opts *o, guint nslot, gboolean rtty) {
     .rbn_fold_s       = o->fold_s,
     .tap_path         = o->tap_out,
     .gatelog_path     = o->rows,
-    .feed_gate_path   = rtty ? NULL : o->gate_ini,   /* the model knows CW */
     .band             = o->band,
     .rbn_any_caller   = g_spots != NULL,
   };
@@ -208,7 +205,7 @@ int main(int argc, char **argv) {
   char *scp_default = g_build_filename(g_get_user_config_dir(),
                                        "ionospotter", "master.scp", NULL);
   Opts o = { .scp = scp_default, .nchan = 4096 };
-  gchar *rows = NULL, *tap_out = NULL, *scp = NULL, *gate_ini = NULL, *band = NULL;
+  gchar *rows = NULL, *tap_out = NULL, *scp = NULL, *band = NULL;
   gchar *spots = NULL;
   gint hearings = 0, nchan = 0;
   gchar **files = NULL;
@@ -226,8 +223,6 @@ int main(int argc, char **argv) {
     { "fold-s", 0, 0, G_OPTION_ARG_DOUBLE, &o.fold_s,
       "hold back a twin of a call sent within S s (0 = default: off; < 0 = off)", "S" },
     { "nchan", 0, 0, G_OPTION_ARG_INT, &nchan, "channels to size for", "N" },
-    { "gate-ini", 0, 0, G_OPTION_ARG_FILENAME, &gate_ini,
-      "learned feed gate in shadow: p and features on every spot row", "FILE" },
     { "band", 0, 0, G_OPTION_ARG_STRING, &band, "the tap's band (\"40m\")", "NAME" },
     { "spots", 0, 0, G_OPTION_ARG_FILENAME, &spots,
       "every feed line, S&P included, as ionospotter-replay's SKIM_REPLAY_SPOTS", "FILE" },
@@ -245,7 +240,6 @@ int main(int argc, char **argv) {
   if (scp) { o.scp = scp; }
   o.rows = rows;
   o.tap_out = tap_out;
-  o.gate_ini = gate_ini;
   o.band = band;
   o.min_hearings = hearings > 0 ? (guint)hearings : 0;
   if (nchan > 0) { o.nchan = (guint)nchan; }
@@ -273,7 +267,6 @@ int main(int argc, char **argv) {
   g_free(rows);
   g_free(tap_out);
   g_free(scp);
-  g_free(gate_ini);
   g_free(band);
   g_free(scp_default);
   return 0;

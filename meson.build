@@ -93,7 +93,6 @@ engine_sources = [
   'src/engine/pipeline.c',     # M5: the engine assembled end to end
   'src/engine/gatelog.c',      # feed-gate learning logs (decode tap + rows)
   'src/engine/devlog.c',       # [datalog] held: its writers drop lines (disk full)
-  'src/engine/feed_gate.c',    # the learned feed gate (shadow mode)
   'src/engine/feed_fold.c',    # RBN feed: busted twins of a sent call
   'src/engine/oracle.c',       # measurement only: R's stations → v2 (SKIM_ORACLE)
   'src/engine/combiner.c',     # two antennas per channel (docs/PHASING.md)
@@ -289,7 +288,7 @@ ionospotter_replay = executable('ionospotter-replay',
   link_with : engine_lib,
 )
 
-# Feed-gate learning: replay a decode tap (headless [feed] tap=) through the
+# Replay a decode tap (headless [feed] learn / [datalog]) through the
 # extractor → station table → RBN gate, offline, on the tap's own clock.
 ionospotter_tap_replay = executable('ionospotter-tap-replay',
   ['src/tap_replay_main.c'],
@@ -637,24 +636,6 @@ ionospotter_call_test = executable('ionospotter-call-test',
   link_with : engine_lib,
 )
 test('callsign', ionospotter_call_test, timeout : 60)
-
-# Learned feed gate: a known ini gives a known p, bad inis are refused,
-# the tracker's window/neighbour features, likeness as skimcmp's similar().
-# The learned weights built into ionospotter (weights/: a new model is a
-# new commit of its ini; --feed-gate overrides it for one start).
-weights_res = gnome.compile_resources('ionospotter-weights',
-  'weights/weights.gresource.xml',
-  source_dir : 'weights',
-  c_name : 'skim_weights',
-)
-
-ionospotter_feed_gate_test = executable('ionospotter-feed-gate-test',
-  ['src/feed_gate_test.c', weights_res],
-  include_directories : include_directories('src'),
-  dependencies : engine_deps,
-  link_with : engine_lib,
-)
-test('feed-gate', ionospotter_feed_gate_test, timeout : 60)
 
 # RBN feed twin fold: a glued/cut twin of a call sent lately on the
 # frequency is held back unless it is the better-attested call.
@@ -1280,7 +1261,7 @@ ionospotter_extcmp_retro = executable('ionospotter-extcmp-retro',
 )
 
 ionospotter = executable('ionospotter',
-  ['src/headless_main.c', headless_sources, weights_res, web_res, data_res],
+  ['src/headless_main.c', headless_sources, web_res, data_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps + [curl_dep, soup_dep, crypto_dep, sqlite_dep, zlib_dep],
   link_with : engine_lib,

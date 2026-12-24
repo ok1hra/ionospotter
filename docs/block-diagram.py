@@ -376,7 +376,7 @@ for y0, y1 in ((TOP + 208, TOP + 228), (TOP + 344, TOP + 364)):
 box(C4, TOP + 12, W4, 136, 'Spot policy', (
     'CQ only, min score 0.90, unknown call',
     'held 60 s, fresh 120 s, twin fold 600 s,',
-    'respot / QSY rules; the learned feed gate',
+    'respot / QSY rules',
     'peers\' and workers\' spots, deduplicated'),
     'engine/spot_out.c · feed_fold.c', stroke=C['mut'])
 box(C4, TOP + 168, W4, 104, 'Telnet feed :7300', (

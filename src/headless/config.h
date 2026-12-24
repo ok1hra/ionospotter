@@ -64,8 +64,9 @@
  *            hour and at start, off again until the next full hour when all
  *            bands spot no more than that in the first minutes (governor.h)
  *   [feed]   call, port (0 = off), min_score, min_hearings, settle_s,
- *            settle_nodict_s, fresh_s, fold_s, learn, gate, gate_mode,
- *            rtty (RTTY spots on the feed too; default true)
+ *            settle_nodict_s, fresh_s, fold_s, learn,
+ *            rtty (RTTY spots on the feed too; default true); gate and
+ *            gate_mode (the learned feed gate, gone 2026-12-24) are ignored
  *   [rbn]    enabled (default false), port (default 7550), delay_s (0–99,
  *            default 0): a second telnet port for the RBN Aggregator, which
  *            relays to the Reverse Beacon Network — the feed's spots, each
@@ -372,8 +373,6 @@ typedef struct {
   double           feed_fold_s;
   gboolean         feed_learn;
   gboolean         feed_rtty;         /* RTTY spots go to the feed too       */
-  char            *feed_gate;         /* absolute path; NULL = built in      */
-  char            *feed_gate_mode;    /* as written; NULL = not set          */
   char            *feed_address;      /* the telnet address the page header
                                        * shows (host:port or a telnet/http(s)
                                        * URL); NULL = none                   */

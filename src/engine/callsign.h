@@ -156,6 +156,11 @@ gint64 skim_callsign_extractor_last_heard(const SkimCallsignExtractor *x,
 /* One-shot convenience over a complete text buffer (same scoring). */
 double skim_callsign_extract(const char *text, char *out, gsize out_size);
 
+/* Edit-distance likeness of two calls, as skimcmp.match.similar(): -1 when
+ * they are equal, shorter than 3, or further apart than k; else the
+ * distance (a call that is the other's head or tail: the length apart). */
+gint skim_callsign_similar(const char *a, const char *b, gint k);
+
 G_END_DECLS
 
 #endif /* SKIMMER_CALLSIGN_H */

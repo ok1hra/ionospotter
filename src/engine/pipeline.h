@@ -16,7 +16,6 @@
 #include "combiner.h"
 #include "decode.h"
 #include "phase_meter.h"
-#include "feed_gate.h"
 #include "rbn_feed.h"
 #include "rtty_pairs.h"
 #include "station.h"
@@ -158,19 +157,8 @@ typedef struct {
    * disk full — devlog.h). NULL = none held. */
   const char  *devlog_dir;
 
-  /* The learned feed gate (feed_gate.h), SHADOW mode: p is computed for
-   * every line the RBN feed sends and only reported — gatelog "spot" rows,
-   * skim_pipeline_feed_gate_stats(). The hand gate still decides. NULL =
-   * none; a bad ini warns and runs without. band names the pipeline's band
-   * for the model's band feature ("40m"; NULL = none). */
-  const char  *feed_gate_path;
+  /* The pipeline's band ("40m"; NULL = none): the spots' context. */
   const char  *band;
-  /* The same gate already loaded (shared by every band's pipeline; the
-   * pipeline takes its own reference). Wins over feed_gate_path. */
-  SkimFeedGate *feed_gate;
-  /* The gate DECIDES: a line it scores below its threshold does not go on
-   * the wire (gatelog event "gate_drop"). FALSE = shadow. */
-  gboolean     feed_gate_on;
 
   /* RTTY beside CW on one band (rtty_pairs.h; borrowed, the pipeline takes
    * a reference). An RTTY pipeline publishes the pairs it copies into it;
@@ -289,8 +277,7 @@ void skim_pipeline_set_heard_cb(SkimPipeline *p, SkimPipelineFeedCb cb, gpointer
 /* A candidate that did not become a spot, and why (the spot database's
  * analysis, [db] candidates): the evidence extractor's reasons (callev.h
  * skim_callev_set_reject), "filter" (the operator's [filter] turned it
- * down), "gate" (the learned gate held the line back, a = its p × 100),
- * "rbn-gate" (held, then its record no longer passed the RBN gate), "held"
+ * down), "rbn-gate" (held, then its record no longer passed the RBN gate), "held"
  * (still held when its record left the table). Only reported — the lines,
  * the station table and the gates are byte for byte the same with or
  * without it. Engine thread. Set before skim_pipeline_start. */
@@ -349,13 +336,12 @@ const char *skim_pipeline_cw_engine_name(const SkimPipeline *p);
 
 /* What a pipeline knew of the spot its feed sends now — valid only on the
  * engine thread during the feed's tap (rbn_feed.h), NULL anywhere else:
- * the station's record (NULL: none), the learned gate's p (NAN without a
- * gate), the engine (as skim_pipeline_cw_engine_name) and the extractor
+ * the station's record (NULL: none), the engine (as
+ * skim_pipeline_cw_engine_name) and the extractor
  * ("balanced" …, "text" for the text extractor). It never changes a line —
  * the spot database's context (headless/spotdb.h). */
 typedef struct {
   const SkimStation *st;
-  double             gate_p;
   const char        *engine;
   const char        *extractor;
   const char        *band;
@@ -572,13 +558,6 @@ void skim_pipeline_rbn_policy(const SkimPipeline *p, double *min_score,
 void skim_pipeline_rbn_fold(const SkimPipeline *p, double *fold_s,
                             guint64 *folded);
 
-/* The learned feed gate (cfg.feed_gate / feed_gate_path): its id (NULL =
- * none loaded), threshold, the RBN lines it scored and how many of them
- * scored below the threshold — the ones it held back (cfg.feed_gate_on) or
- * would have held back (shadow). */
-const char *skim_pipeline_feed_gate_stats(const SkimPipeline *p,
-                                          double *threshold, guint64 *spots,
-                                          guint64 *below);
 
 /* Counters for the status line / gates. */
 guint64 skim_pipeline_frames(const SkimPipeline *p);

@@ -176,9 +176,7 @@ a web page with `/status.json`.
   reached: name it. `--find-radios` (and Settings → Receiver → Find Red
   Pitayas, `GET /api/radios`) lists what answers, with busy or idle.
 - **One pipeline per band and mode**: CW, and RTTY beside it on the same IQ
-  where the band's `[bands]` line says `rtty`. RTTY spots skip the learned
-  feed gate (a CW model: `.feed_gate = rtty ? NULL : …` in
-  `headless_main.c`). The RTTY pipeline publishes the pairs it copies
+  where the band's `[bands]` line says `rtty`. The RTTY pipeline publishes the pairs it copies
   (`src/engine/rtty_pairs.c`); with `[decode] suppress_cw_on_rtty` (default
   off) the band's CW pipeline drops decodes on them — without it the CW
   pipeline is byte for byte what it was.

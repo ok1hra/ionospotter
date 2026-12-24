@@ -179,12 +179,6 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   chosen on live air against CW Skimmer Server (v0.6.0); they govern v2,
   v3 and v4 on the text path, not the evidence extractor's spots. The
   recordings decide a change, live air confirms it. → docs/LIVE-AIR.md.
-- **The learned feed gate** (`weights/feed-gate.ini`, built in;
-  `--feed-gate`, `--feed-gate-mode off|shadow|on`, `[feed] gate`,
-  `gate_mode`) — a logistic score on every CW feed line, shadow by default
-  (reports only); fitted on v2's taps. A new model is a new commit of the
-  ini. Gate `feed-gate`. → README ("The feed gate"), docs/LIVE-AIR.md ("The
-  learned feed gate").
 - **The tone splitter** (`SKIM_TONE_SPLIT=1`, `SKIM_TONE_FOCUS`;
   `src/engine/tone_split.c`) — opt-in, no live verdict: two or three CW
   carriers in one channel get a slot and a decoder each; CW pipelines
@@ -857,7 +851,7 @@ tools/neteq-ref/  upstream NetEq built from the pin with stubs: compare.sh
 logo/         the IonoSpotter logo (SVG); the GResource serves the icon (top
               left, a card on hover) and -logo-dark (the sign-in) as logo/…
 src/headless_main.c  ionospotter: multi-band, no GUI (the source → N pipelines)
-weights/      learned weights built into ionospotter (feed-gate.ini)
+weights/      learned weights built into ionospotter (CW v4's and DeepRTTY's networks)
 tests/golden/ the golden gate: real-air replay, byte for byte
 vendor/wdsp/  in-tree WDSP copy (FFT + resampler)
 vendor/wsprd/ WSJT-X's wsprd (the WSPR decoder → ionospotter-wsprd, a helper)

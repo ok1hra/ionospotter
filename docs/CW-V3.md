@@ -163,7 +163,7 @@ keep their v0.8.0 output unless it is forced with `=1`.
 
 - `SKIM_V3_KR_RIVAL`: the text's own readings compete with the winner,
   known to the dictionary or not. These are valid calls the text read
-  whole or as 2–3 torn tokens, within `skim_feed_gate_similar` ≤ 3 of the
+  whole or as 2–3 torn tokens, within `skim_callsign_similar` ≤ 3 of the
   winner. A rival only blocks; unknown calls are still never written.
 - `SKIM_V3_KR_TWO`: a correction the text does not support (only a near
   form of a fragment, or the hit memory), or a call of 4 characters or

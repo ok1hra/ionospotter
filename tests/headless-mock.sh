@@ -285,8 +285,8 @@ check "status: DeepCW not available — no model, the reason given" $?
 check "status: RTTY on 40m only, with its spots" $?
 [[ $(py 'd["suppress_cw_on_rtty"], d["bands"][1]["rtty_suppressed"] > 0, d["bands"][0]["rtty_suppressed"]') == "True True 0" ]]
 check "status: 40m CW kept off the mock's RTTY (decodes dropped), 20m untouched" $?
-[[ $(py 'd["feed_gate"]["id"]') == builtin:feed-gate.ini#* && $(py 'd["feed_gate"]["mode"]') == shadow ]]
-check "status: the built-in gate in shadow" $?
+[[ $(py '"feed_gate" in d') == False ]]
+check "status: no learned gate (gone 2026-12-24)" $?
 [[ $(py 'd["switches"]["SKIM_SCP_URL"]') == http://127.0.0.1:9/ ]]
 check "status: the SKIM_* switches of the start" $?
 [[ $(py 'd["supervisor"]') == None ]]; check "status: no supervisor" $?

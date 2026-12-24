@@ -1714,3 +1714,40 @@ double skim_callsign_extract(const char *text, char *out, gsize out_size) {
   skim_callsign_extractor_free(x);
   return s;
 }
+
+/* ---- likeness (from feed_gate.c, 2026-12-24: the learned gate left, its
+ * likeness stayed — the fold and CW v3 use it) ------------------------------ */
+
+static gint levenshtein(const char *a, const char *b, gint limit) {
+  const gint la = (gint)strlen(a), lb = (gint)strlen(b);
+  if (ABS(la - lb) > limit)
+    return limit + 1;
+  gint prev[32], cur[32];
+  if (lb >= 31)
+    return limit + 1;
+  for (gint j = 0; j <= lb; j++) { prev[j] = j; }
+  for (gint i = 1; i <= la; i++) {
+    cur[0] = i;
+    gint lo = cur[0];
+    for (gint j = 1; j <= lb; j++) {
+      cur[j] = MIN(MIN(prev[j] + 1, cur[j - 1] + 1),
+                   prev[j - 1] + (a[i - 1] != b[j - 1]));
+      lo = MIN(lo, cur[j]);
+    }
+    if (lo > limit)
+      return limit + 1;
+    memcpy(prev, cur, sizeof(gint) * (gsize)(lb + 1));
+  }
+  return prev[lb];
+}
+
+gint skim_callsign_similar(const char *a, const char *b, gint k) {
+  const gsize la = strlen(a), lb = strlen(b);
+  if (strcmp(a, b) == 0 || MIN(la, lb) < 3)
+    return -1;
+  if (g_str_has_prefix(a, b) || g_str_has_prefix(b, a) ||
+      g_str_has_suffix(a, b) || g_str_has_suffix(b, a))
+    return (gint)(la > lb ? la - lb : lb - la);
+  const gint d = levenshtein(a, b, k);
+  return d <= k ? d : -1;
+}

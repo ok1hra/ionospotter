@@ -2,8 +2,8 @@
  * a record per 15 minutes for 90 days, an hourly one for two years.
  *
  * Per band and mode (CW, RTTY): spots sent, stations that appeared, active
- * decoders, calls the fold held back, spots the learned gate scored below
- * its threshold, the median SNR of the spots, the share of the minute the
+ * decoders, calls the fold held back, (a slot the learned gate's count had
+ * until 2026-12-24, NaN since), the median SNR of the spots, the share of the minute the
  * thermal guard had the band paused. FT8 (FT8 and FT4 together, ft8.h):
  * spots sent, the senders that appeared (none from that band in the 10 min
  * before), as "active" the senders heard in the minute, the median SNR of
@@ -61,7 +61,8 @@ typedef enum {
   SKIM_SM_STATIONS,        /* stations that appeared in the minute           */
   SKIM_SM_ACTIVE,          /* active decoders at the end of the minute       */
   SKIM_SM_FOLDED,          /* calls the twin fold held back                  */
-  SKIM_SM_GATE_BELOW,      /* spots the learned gate scored below threshold  */
+  SKIM_SM_GATE_BELOW,      /* the learned gate's (gone 2026-12-24): NaN since,
+                            * the slot kept so the file stays version 15   */
   SKIM_SM_SNR,             /* median SNR of the minute's spots (NaN: none)   */
   SKIM_SM_THERMAL,         /* share of the minute the thermal guard had the
                             * band paused, 0–1 (NaN: the guard is off)       */

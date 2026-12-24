@@ -204,11 +204,6 @@ static const char DEFAULT_CONFIG[] =
   "# without both, none\n"
   "telnet=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY,OHF\nrbn=CW,RTTY\npskreporter=FT8,FT4,JS8,JTTY,OHF\nwsprnet=WSPR\n"
   "archive=CW,RTTY,FT8,FT4,JS8,WSPR,JTTY,OHF\n"
-  "# the learned feed gate (skimmer-compare gate/learn.py) is built in; gate=FILE\n"
-  "# runs another model (it must name every feature). gate_mode: shadow scores\n"
-  "# every spot and only reports, on holds back the ones below its threshold,\n"
-  "# off drops it\n"
-  "#gate=feed-gate.ini\n#gate_mode=shadow\n"
   "\n[rbn]\n# the Reverse Beacon Network: the RBN Aggregator (www.reversebeacon.net)\n"
   "# connects to this port and relays the spots to the network. They are the\n"
   "# feed's spots under its call, each held delay_s seconds (0-99) first.\n"
@@ -479,8 +474,6 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->rp_in_name[1]);
   g_free(cfg->rp_board);
   g_free(cfg->feed_call);
-  g_free(cfg->feed_gate);
-  g_free(cfg->feed_gate_mode);
   g_free(cfg->feed_address);
   g_free(cfg->page_banner_text);
   g_free(cfg->page_offline_text);
@@ -1534,18 +1527,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   h->feed_learn = given(kf, "feed", "learn", NULL) &&
                   g_key_file_get_boolean(kf, "feed", "learn", NULL);
   if (!opt_bool(kf, "feed", "rtty", TRUE, &h->feed_rtty, path, error)) { return FALSE; }
-  char *gate = g_key_file_get_string(kf, "feed", "gate", NULL);
-  if (gate && g_strstrip(gate)[0]) {
-    char *dir = g_path_get_dirname(path);          /* relative: next to the ini */
-    char *x = gate[0] == '~' ? g_build_filename(g_get_home_dir(), gate + 1, NULL)
-                             : g_strdup(gate);
-    h->feed_gate = g_path_is_absolute(x) ? g_strdup(x) : g_build_filename(dir, x, NULL);
-    g_free(x);
-    g_free(dir);
-  }
-  g_free(gate);
-  h->feed_gate_mode = g_key_file_get_string(kf, "feed", "gate_mode", NULL);
-  if (h->feed_gate_mode) { g_strstrip(h->feed_gate_mode); }
+  /* gate=, gate_mode= (the learned feed gate, gone 2026-12-24) are left
+   * alone in a file that has them: read by nobody, no error */
   /* address: what the page header offers as the telnet feed — host:port,
    * or a telnet://, http:// or https:// URL; printable, no spaces/quotes */
   char *addr = g_key_file_get_string(kf, "feed", "address", NULL);

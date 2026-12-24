@@ -75,8 +75,8 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   any band with sound, an S-meter and decoder palettes (CW and RTTY decoded
   in the browser, JTTY too or as the station copies it, FT8, JS8 and WSPR as the station copies them); a
   searchable database of every spot; statistics for two years.
-- **A feed you can trust.** RBN-grade call validation, a learned feed gate,
-  callsign filters (bad calls, good calls), an RBN Aggregator port and an
+- **A feed you can trust.** RBN-grade call validation, an evidence
+  extractor that decides from what a station sent, callsign filters (bad calls, good calls), an RBN Aggregator port and an
   archive of every spot.
 - **Open to the world, safe to run.** Visitors sign in with their call and
   may be limited by seats; Settings need the manager's address and
@@ -265,7 +265,7 @@ previous file as `headless.ini.bak-<UTC>` (the last 10; *Earlier configs*
 restores any of them) and restarts the program. A start that does not get
 the radio streaming within a minute of a change offers the previous config
 back. *Export config* and *Import config…* move a configuration between
-machines. The feed policy, the learned gate and `[web]` are not editable on
+machines. The feed policy and `[web]` are not editable on
 the page. A restart re-executes the program; under a supervisor that sets
 `SKIM_SUPERVISED=1` it exits with code 75 instead.
 
@@ -559,10 +559,7 @@ Settings and Log stay closed until the password is set once, as above.
   three times (15, 30 s; a busy answer after a minute); this station's own
   call never. Only the hub sends. Status links ohfd.org while it is listed.
 - **The RBN feed** sends only validated CQ calls that were read twice (or are
-  in MASTER.SCP), settled in the station table, and were read lately. A
-  **learned feed gate** (a logistic model over what the pipeline knew when it
-  spotted) is built in and runs in shadow: it scores every spot and reports,
-  the hand gate decides. See [The feed gate](#the-feed-gate).
+  in MASTER.SCP), settled in the station table, and were read lately.
 - **One station, several PCs:** a Red Pitaya streams to one client, so the
   PC that has it can be a **hub**: it passes the IQ of the bands marked
   `@pc2` (`20m=14045500 cw,rtty @pc2`) to a **worker** (`[radio]
@@ -771,9 +768,8 @@ The way of the signal, step by step, and where each step is in the code:
    [`src/headless/config.c`](https://github.com/ok1hra/ionospotter/blob/main/src/headless/config.c).
 7. **Station table** (snap 100 Hz, hold 30 s):
    [`src/engine/station.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/station.c).
-8. **Feed policy** (CQ only, hearings, settle, fold, the learned gate):
-   [`src/engine/feed_fold.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/feed_fold.c),
-   [`src/engine/feed_gate.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/feed_gate.c).
+8. **Feed policy** (CQ only, hearings, settle, fold):
+   [`src/engine/feed_fold.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/feed_fold.c).
 9. **The feed** — all bands, peers and workers merged, duplicates dropped;
    the telnet cluster feed and the RBN Aggregator port:
    [`src/engine/rbn_feed.c`](https://github.com/ok1hra/ionospotter/blob/main/src/engine/rbn_feed.c),
@@ -921,9 +917,7 @@ each worker runs, "0.17.6 → 0.17.7" while it follows
 
 ```sh
 ionospotter [--config FILE] [--take-over] [--status-every S]
-                 [--http-port N] [--feed-gate FILE]
-                 [--feed-gate-mode off|shadow|on]
-                 [--check-config] [--find-radios] [--list-switches]
+                 [--http-port N] [--check-config] [--find-radios] [--list-switches]
                  [--fetch-deepcw-model]
                  [--install-service] [--uninstall-service]
                  [--set-password] [--version] [--find-spotters]
@@ -1449,23 +1443,6 @@ Settings → System → Data for development shows the state. To replay one band
 extractor: `words-cw.wtap` as `words.wtap` and `words-<band>.map` as
 `words.wtap.map` in a directory for `ionospotter-callev-replay`.
 
-### The feed gate
-
-The learned gate's weights are part of the code
-([`weights/feed-gate.ini`](weights/feed-gate.ini)); a new model is a new
-commit of that file. A start may run another model or another mode:
-
-| Switch | Config | Effect |
-| --- | --- | --- |
-| `--feed-gate FILE` | `[feed] gate=FILE` | Run this model instead of the built-in one. It must name every feature, or the start stops (exit 2). |
-| `--feed-gate-mode shadow` | `[feed] gate_mode=` | Default: score every spot and report, the hand gate decides. |
-| `--feed-gate-mode on` | | Hold back the spots the model scores below its threshold. |
-| `--feed-gate-mode off` | | No learned gate. |
-
-The command line wins over the config. The log and `/status.json`
-(`feed_gate.id`) name the model as `builtin:feed-gate.ini#<sha8>` or
-`file:<name>#<sha8>`, so a measurement can tell its periods apart.
-
 ### Tools
 
 | Binary | What |
@@ -1473,7 +1450,7 @@ The command line wins over the config. The log and `/status.json`
 | `ionospotter-hpsdr-probe` | Live check of a receiver: discovery, packet loss, effective rate, the strongest peaks at absolute frequencies, optional IQ dump |
 | `tools/board-facts.sh HOST DIR` | What a Red Pitaya (or a compatible board) is, read over ssh with nothing written: the Zynq's id, the EEPROM, the image and its apps, the watchdog, the XADC — [`docs/BOARDS.md`](docs/BOARDS.md) |
 | `ionospotter-replay` | Decode a recorded `.cf32` offline through the whole pipeline, with the feed traced |
-| `ionospotter-tap-replay` | Replay a decode tap through the feed policy and the learned gate |
+| `ionospotter-tap-replay` | Replay a decode tap through the feed policy |
 | `ionospotter-cw-bench` | CW decoder bench on synthetic keying |
 | `ionospotter-phase-bench` | What two antennas give on a recorded pair: the combiner's numbers in time, MVDR and MRC side by side |
 | `tools/phase-calls-bench.sh` | Recorded pairs replayed as antenna A, antenna B and each phasing mode: the CW calls and FT8 messages each way decodes — and FT8/FT4 on the antenna their window hears better, and merged (`[phase] digital`) |

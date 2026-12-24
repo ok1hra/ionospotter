@@ -12,7 +12,7 @@
  * hearings it was sent with, whether the dictionary knows it. A call about
  * to start a new run of lines (not sent itself within self_us) is FOLDED —
  * held off the wire — when a remembered call within df_hz is alike
- * (skim_feed_gate_similar() ≤ 2: an edit distance of two, or one call the
+ * (skim_callsign_similar() ≤ 2: an edit distance of two, or one call the
  * head or tail of the other) and better attested: the dictionary knows it
  * and not this one and it was heard at least as often, or both alike in the
  * dictionary and it was heard more. A twin that is better than the call it
