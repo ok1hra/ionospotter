@@ -92,6 +92,21 @@ gboolean skim_jtty_sender(const char *text, gboolean whole, char *call, gsize si
   /* the last word of a message still growing may be a call's beginning */
   const gsize tl = text ? strlen(text) : 0;
   const guint closed = whole || (tl && text[tl - 1] == ' ') ? n : (n ? n - 1 : 0);
+  /* "CALL: text", the prefix WSJT-X (since 3.3.0-beta11) puts before a chat's
+   * messages: whatever calls the text then names, this one sends. Growing: once
+   * the word after it is whole — it may be CQ */
+  char pre[20];
+  g_strlcpy(pre, n ? w[0] : "", sizeof pre);
+  char *colon = strchr(pre, ':');
+  if (colon && !colon[1]) {
+    *colon = 0;
+    if (call_like(pre)) {
+      if (!whole && closed < 2) { return FALSE; }
+      g_strlcpy(call, pre, size);
+      *cq = n > 1 && strcmp(w[1], "CQ") == 0;
+      return TRUE;
+    }
+  }
   /* "… DE CALL": the station sending */
   for (guint i = 0; i + 1 < n; i++) {
     if (strcmp(w[i], "DE") == 0 && i + 1 < closed && call_like(w[i + 1])) {
@@ -108,7 +123,25 @@ gboolean skim_jtty_sender(const char *text, gboolean whole, char *call, gsize si
     }
     if (i > 0 && call_like(w[i - 1])) { g_strlcpy(call, w[i - 1], size); *cq = TRUE; return TRUE; }
   }
-  return FALSE;
+  /* "CALL1 CALL2 …": to CALL1 (said once or more) from CALL2, as in FT8; a call
+   * said twice and no other: its own. The message's first words only — a call
+   * named inside a chat sends nothing. A spot is not taken back, so a growing
+   * message waits while the calls or a "DE" may still go on
+   * ("OK1HRA OK1HRA" … "DE OK2ABC") */
+  if (closed < 2 || !call_like(w[0])) { return FALSE; }
+  guint k = 1;
+  while (k < closed && strcmp(w[k], w[0]) == 0) { k++; }
+  const gboolean other = k < closed && call_like(w[k]);
+  if (!whole) {
+    const char *last = w[n - 1];
+    if (!other || k + 1 >= n || (closed < n && (strcmp(last, "D") == 0 || strcmp(last, "DE") == 0)) ||
+        strcmp(w[closed - 1], "DE") == 0) {
+      return FALSE;
+    }
+  }
+  if (!other && k < 2) { return FALSE; }
+  g_strlcpy(call, other ? w[k] : w[0], size);
+  return TRUE;
 }
 
 char *skim_jtty_find_decoder(void) {

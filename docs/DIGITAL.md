@@ -195,7 +195,7 @@ the Fortran OSD is a stub wsprd never calls without `-o` —
 ## JTTY
 
 WSJT-X 3.3's asynchronous keyboard mode. `src/headless/jtty.c`, the
-receiver `vendor/wsjtx-jtty/` at v3.3.0-beta5 d89fe30ca — WIFILT's browser
+receiver `vendor/wsjtx-jtty/` at v3.3.0-beta14 70cbf732 — WIFILT's browser
 port's pin, so the station and the palette decode alike — and our driver
 `vendor/wsjtx-jtty/jttyd_main.c` (→ `ionospotter-jttyd`; what it searches
 and its line format: `vendor/wsjtx-jtty/VENDOR.md`).
@@ -208,6 +208,23 @@ and its line format: `vendor/wsjtx-jtty/VENDOR.md`).
   new one.
 - A spot is at the dial + the line's frequency + 47 Hz (the middle of four
   31.25-Hz tones).
+- **It searches 200–2800 Hz** (since 2026-12-24, beta14; beta5 only
+  1200–1800 Hz, the calling window): a loose channel on 1500 ± 300 Hz and
+  nine fixed ones over the whole band. Measured against beta5: the calling
+  window the same (at −11/−12/−13 dB 29/25/14 of 30 against 29/26/15;
+  known messages in an hour of real band noise 32 of 34 in both); outside
+  it 78 of 86 against 1, at −10 dB 27 of 30 on five frequencies against 0;
+  no false message in 36 min of white noise and none new in that hour of
+  real audio (which held no JTTY); WSJT-X's own sample recording 6 messages
+  against 5. 2400 Hz is the weak spot of both.
+- **Who sends** (`skim_jtty_sender`; the palette's `senderOf` is the same
+  rule, gate `jtty-browser`): `CALL: …` (WSJT-X since beta11 puts it before
+  a chat's messages) is that call whatever the text names, a CQ when CQ
+  follows it; else `… DE CALL`; else `CQ … CALL` / `CALL CQ`; else `CALL1
+  CALL2 …` at the message's start is from CALL2, as in FT8, and a call
+  said twice and no other its own. The last form waits, while the message
+  grows, for a word after CALL2 that is no `DE`: a spot is not taken back.
+  A band, a power, a report or a locator is no call.
 - **A call only from a closed word, a one-frame message only once
   confirmed** (2026-12-09, Dan: "zda se mit ech znacek malo"): of hra3's
   last 200 JTTY spots, 124 were one-frame "TU/CQ X CQ" messages, 96 of them
@@ -223,8 +240,19 @@ and its line format: `vendor/wsjtx-jtty/VENDOR.md`).
   its modes keeps them; the spot's frequency, the locator the one kept for
   the call (gates `config`, `pskreporter`).
 - status.json `jtty`, `/api/jtty?dial=&since=` (15 min).
-- Cost: ~8 % of a core a dial on noise.
-- Gates: `jtty` (upstream's `sjtty` → IQ → spot), `jtty-browser` (node).
+- Cost: ~8 % of a core a dial on noise (2026-12, with the front end as it
+  was then); the decoder alone on real band audio 1.7–2.3 % (beta5 1.5–1.9 %,
+  for a fourth of the band).
+- **The browser's port** (`web/jtty/`): until its beta14 a message in a
+  fixed channel below the last one (a station at 1200–1400 Hz) stopped the
+  receiver for good — it handed the next channel no sync surface, threw,
+  and tried the same window for ever. Fixed in WIFILT (c5239a9), with a
+  faster FFT and upstream's work kept between passes: the same updates to
+  the bit, 200–2800 Hz at 8–14 % of a core (22 % on a crowded recording),
+  1200–1800 Hz 5–6 %. Against the station's decoder on 120 known
+  messages: 111 to 110.
+- Gates: `jtty` (upstream's `sjtty` → IQ → spot, at 1500, 620 and 2650 Hz),
+  `jtty-browser` (node; seven stations over 260–2650 Hz at once).
 - Not measured on air (`needs-live-check`).
 
 ## PSK Reporter

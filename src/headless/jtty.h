@@ -31,7 +31,8 @@ G_BEGIN_DECLS
 #define SKIM_JTTY_LO_HZ     200         /* the window above each dial            */
 #define SKIM_JTTY_HI_HZ     2800
 #define SKIM_JTTY_F0        1500        /* the decoder's own channel: F0 ± FTOL  */
-#define SKIM_JTTY_FTOL      300         /* (the calling window, 1200–1800 Hz)    */
+#define SKIM_JTTY_FTOL      300         /* (the calling window, 1200–1800 Hz);   */
+                                        /* fixed channels search all LO … HI     */
 #define SKIM_JTTY_FRAME_S   1.888       /* a frame: 59 symbols of 32 ms          */
 #define SKIM_JTTY_CONFIRM_S 1800        /* a one-frame call read again within    */
 #define SKIM_JTTY_KNOWN_DAYS 90         /* confirmed calls kept (jtty-known.tsv) */
@@ -41,7 +42,7 @@ typedef struct {
   double      dial_hz;
 } SkimJttyDial;
 
-/* WSJT-X's JTTY dials (models/FrequencyList.cpp, v3.3.0-beta5), NULL-terminated. */
+/* WSJT-X's JTTY dials (models/FrequencyList.cpp, v3.3.0-beta14), NULL-terminated. */
 extern const SkimJttyDial SKIM_JTTY_DIALS[];
 
 /* The dial's window lies inside 45 % of the rate around the receiver's centre. */

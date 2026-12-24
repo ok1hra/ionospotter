@@ -1,6 +1,6 @@
 // jtty-palette.js — the JTTY palette over the waterfall: what the skimmer
 // decodes on a JTTY dial (ionospotter-jttyd — WSJT-X 3.3's own receiver, every
-// message of the calling window, 1200–1800 Hz above the dial), shown with
+// message 200–2800 Hz above the dial), shown with
 // WIFILT's receive log (web/jtty/jtty-rxlog.js, unchanged): a line a message
 // — UTC, SNR, audio Hz, text — growing in place while its frames arrive.
 //
@@ -180,7 +180,7 @@ const JttyPal = (() => {
       jrx = JttyRx.create({
         modemUrl: 'jtty/jtty-modem.js',
         codecUrl: new URL('jtty/jtty-codec.js', location.href).href,   // the worker resolves from its own folder
-        config: {},
+        config: { searchLowHz: 200, searchHighHz: 2800 },   // the station's (ionospotter-jttyd's NFA … NFB)
         onUpdates: hereUpdates,
         onError: (m) => { err = `JTTY: ${String(m).split('\n')[0]}`; state(); },
       });
@@ -209,19 +209,32 @@ const JttyPal = (() => {
     jrx.push(f32);
     here.pushed += f32.length;
   }
-  // the sender, as the station's decoder reads it: "… DE CALL", "CQ … CALL", "CALL CQ"
-  const isCall = (w) => /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,4}(\/?[A-Z0-9]{1,6})*$/.test(w) && w.length >= 3 && w.length <= 12;
-  function senderOf(text) {
-    const t = String(text || '').toUpperCase().split(/\s+/).filter(Boolean);
-    const de = t.lastIndexOf('DE');
-    if (de >= 0 && t[de + 1] && isCall(t[de + 1])) return t[de + 1];
-    if (t[0] === 'CQ') { for (let i = t.length - 1; i > 0; i--) if (isCall(t[i])) return t[i]; }
-    if (t.length >= 2 && t[1] === 'CQ' && isCall(t[0])) return t[0];
-    return '';
+  // the sender, as the station's decoder reads it (skim_jtty_sender in
+  // src/headless/jtty.c — the two change together, gate jtty-browser):
+  // "CALL: …", "… DE CALL", "CQ … CALL", "CALL CQ", "CALL1 CALL2 …" (from CALL2);
+  // whole: complete — a growing message's last word is no call yet
+  const NO_CALL = /^(\d{1,3}(M|CM|MM|W|KW)|\d[N\d]{1,2}|[A-R]{2}\d{2}([A-X]{2})?)$/;   // a band, a power, a report, a locator
+  const isCall = (w) => /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,4}(\/?[A-Z0-9]{1,6})*$/.test(w) && w.length >= 3 && w.length <= 12 && !NO_CALL.test(w);
+  function senderOf(text, whole) {
+    const t = String(text || '').toUpperCase().split(/\s+/).filter(Boolean), n = t.length;
+    const closed = whole || /\s$/.test(text || '') ? n : Math.max(0, n - 1);
+    if (n && t[0].endsWith(':') && isCall(t[0].slice(0, -1))) return whole || closed >= 2 ? t[0].slice(0, -1) : '';
+    for (let i = 0; i + 1 < closed; i++) if (t[i] === 'DE' && isCall(t[i + 1])) return t[i + 1];
+    for (let i = 0; i < n; i++) {
+      if (t[i] !== 'CQ') continue;
+      for (let k = i + 1; k < closed && k <= i + 3; k++) if (isCall(t[k])) return t[k];
+      if (i > 0 && isCall(t[i - 1])) return t[i - 1];
+    }
+    if (closed < 2 || !isCall(t[0])) return '';
+    let k = 1;
+    while (k < closed && t[k] === t[0]) k++;
+    const other = k < closed && isCall(t[k]);
+    if (!whole && (!other || k + 1 >= n || (closed < n && /^DE?$/.test(t[n - 1])) || t[closed - 1] === 'DE')) return '';
+    return other ? t[k] : k >= 2 ? t[0] : '';
   }
   function hereUpdates(updates) {
     if (!store || !open) return;
-    const ups = updates.map((u) => ({ ...u, call: senderOf(u.text),
+    const ups = updates.map((u) => ({ ...u, call: senderOf(u.text, u.complete),
       firstSeenMs: here.wall0 + (Number(u.startT) || 0) * 1000 }));   // startT: s of this stream
     for (const m of store.apply(ups)) view.upsert(m);
     markCalls();
@@ -385,6 +398,6 @@ const JttyPal = (() => {
     dial: () => dial,
     close: () => setOpen(false),
     openAt, openHere, toggleOn, row, stamp, restamp,
-    samples, hearing,
+    samples, hearing, senderOf,
   };
 })();

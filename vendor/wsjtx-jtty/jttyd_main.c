@@ -13,8 +13,7 @@
  * stdin: the audio, 16-bit little-endian mono at 12 kHz, as long as it
  * comes (a dial's USB audio, the dial at 0 Hz). F0 ± FTOL is the decoder's
  * own channel (default 1500 ± 300 Hz: the calling window), NFA … NFB the
- * range its two fixed 300 Hz channels (1350, 1650 Hz) are kept in (default
- * 200 … 2800). At the end of the input the last window is searched too and
+ * range its fixed channels of ~300 Hz tile (default 200 … 2800: nine). At the end of the input the last window is searched too and
  * every message in progress gets its terminal line.
  *
  * stdout, a line an update (flushed):

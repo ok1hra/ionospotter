@@ -18,12 +18,12 @@ RX's IQ made into USB audio by `RxDsp.feed` (`rx-dsp.js`, from `rx.js`).
 | jtty-codec.js  | `JttyCodec`: the 34-bit frame payload ↔ text (loaded by the worker) |
 
 - Upstream: https://github.com/ok1hra/wifilt, `data/` (© 2026 RemoteQTH.com)
-- Pinned commit: cfffacbaf9592613aea8722143773d78f2396df6 (2026-10-29) —
-  WIFILT's JTTY port follows WSJT-X v3.3.0-beta5 d89fe30ca, the same pin
-  as `vendor/wsjtx-jtty`
+- Pinned commit: c5239a9e9c52f6982faf5ea3eb38f095439e2d3f (2026-12-24) —
+  WIFILT's JTTY receiver follows WSJT-X v3.3.0-beta14 70cbf732, the
+  same pin as `vendor/wsjtx-jtty` (its codec v3.3.0-beta5, unchanged since)
 - sha256: jtty-rxlog.js `d1144e1bc161a0ce5e51a0ec3b232b585dee5b846ba6e808fdf9be3aff4cea18`,
   jtty-rx.js `4fe4f4c4007863d9e847a29147369f11beafcbcaa6d110d153c2a6d29cda81fe`,
-  jtty-modem.js `26e3df1c1b0ccfa1192726ba75646c3c11bfeaa8309bb5e85e16edb4135a82e5`,
+  jtty-modem.js `edbaba64f9f0409a7d979f2813d868bba314760b8e15875300e146d5a1f022f6`,
   jtty-codec.js `b57af7312a6a491028adbb6c2d22eef4d713f7bcbd8df3b886b2e13e9535e500`
 - License: GPL-3.0-or-later, the same as this project.
 
