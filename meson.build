@@ -145,6 +145,7 @@ dcw4_lib = static_library('dcw4',
 
 engine_lib = static_library('ionospotter-engine',
   engine_sources,
+  c_args : '-ffp-contract=off',   # simd.h: the same bits on every CPU
   include_directories : engine_inc,
   dependencies : engine_deps,
   link_with : dcw4_lib,
