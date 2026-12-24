@@ -407,12 +407,16 @@ static void cw_dwconv_silu(const float *x, unsigned T1, const float *w, const fl
   }
 }
 
-/* cf_ffn: h += 0.5 · W2 SiLU(W1 LN(h)). */
+/* cf_ffn: h += 0.5 · W2 SiLU(W1 LN(h)), a chunk of frames after another (no
+ * frame looks at its neighbour here), so y and big stay in the cache. */
 static void cw_ffn(float *h, unsigned T1, const float *ng, const float *nb, const float *w1,
                    const float *b1, const float *w2, const float *b2, float *y, float *big) {
-  cw_layer_norm(h, T1, ng, nb, y);
-  cw_gemm_silu(y, CF_D, T1, CF_D, w1, CF_FF, b1, big, CF_FF);
-  cw_gemm_residual(big, CF_FF, T1, CF_FF, w2, CF_D, b2, h, CF_D, 0.5f);
+  for (unsigned m = 0; m < T1; m += CW_CHUNK, h += CW_CHUNK * CF_D) {
+    const unsigned mm = T1 - m < CW_CHUNK ? T1 - m : CW_CHUNK;
+    cw_layer_norm(h, mm, ng, nb, y);
+    cw_gemm_silu(y, CF_D, mm, CF_D, w1, CF_FF, b1, big, CF_FF);
+    cw_gemm_residual(big, CF_FF, mm, CF_FF, w2, CF_D, b2, h, CF_D, 0.5f);
+  }
 }
 
 void CF_MATMUL(const float *X, unsigned M, unsigned K, const float *W, unsigned N, const float *b,
@@ -420,7 +424,7 @@ void CF_MATMUL(const float *X, unsigned M, unsigned K, const float *W, unsigned 
   cw_gemm_store(X, K, M, K, W, N, b, Y, N);
 }
 
-/* CF_ENCODE: conformer.inc's, call for call, in the same work buffer. */
+/* CF_ENCODE: conformer.inc's steps, in the same work buffer. */
 void CF_ENCODE(const CF_NET *net, const float *feat, const float *pe, unsigned T1, float *logits,
                float *work) {
   const unsigned T1p = cf_round16(T1);
@@ -441,14 +445,21 @@ void CF_ENCODE(const CF_NET *net, const float *feat, const float *pe, unsigned T
     const CF_LAYER *L = &net->layer[l];
     cw_ffn(h, T1, L->ffn1_ng, L->ffn1_nb, L->ffn1_w1, L->ffn1_b1, L->ffn1_w2, L->ffn1_b2, y, big);
 
-    cw_layer_norm(h, T1, L->attn_ng, L->attn_nb, y);
-    cw_gemm_store(y, CF_D, T1, CF_D, L->qkv_w, 3 * CF_D, L->qkv_b, big, 3 * CF_D);
+    for (unsigned m = 0; m < T1; m += CW_CHUNK) {
+      const unsigned mm = T1 - m < CW_CHUNK ? T1 - m : CW_CHUNK;
+      cw_layer_norm(h + (size_t)m * CF_D, mm, L->attn_ng, L->attn_nb, y);
+      cw_gemm_store(y, CF_D, mm, CF_D, L->qkv_w, 3 * CF_D, L->qkv_b, big + (size_t)m * 3 * CF_D,
+                    3 * CF_D);
+    }
     cw_attention(big, T1, z, kt, vh, sc);
     cw_gemm_residual(z, CF_ZD, T1, CF_ZD, L->out_w, CF_D, L->out_b, h, CF_D, 1.0f);
 
-    cw_layer_norm(h, T1, L->conv_ng, L->conv_nb, y);
-    cw_gemm_store(y, CF_D, T1, CF_D, L->pwin_w, CF_FF, L->pwin_b, big, CF_FF);
-    cw_glu(big, T1, z);
+    for (unsigned m = 0; m < T1; m += CW_CHUNK) {
+      const unsigned mm = T1 - m < CW_CHUNK ? T1 - m : CW_CHUNK;
+      cw_layer_norm(h + (size_t)m * CF_D, mm, L->conv_ng, L->conv_nb, y);
+      cw_gemm_store(y, CF_D, mm, CF_D, L->pwin_w, CF_FF, L->pwin_b, big, CF_FF);
+      cw_glu(big, mm, z + (size_t)m * CF_D);
+    }
     cw_dwconv_silu(z, T1, L->dw_w, L->dw_b, y);
     cw_gemm_residual(y, CF_D, T1, CF_D, L->pwout_w, CF_D, L->pwout_b, h, CF_D, 1.0f);
 

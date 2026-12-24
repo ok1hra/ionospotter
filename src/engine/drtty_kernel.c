@@ -15,6 +15,7 @@
  */
 #include "drtty_kernel.h"
 #include "drtty_encoder.h"
+#include "select.h"
 #include "dcw4_encoder.h"            /* dcw4_avx2_compiled, dcw4_sse_compiled */
 
 #include <gio/gio.h>
@@ -468,16 +469,19 @@ typedef struct {
 
 static void scratch_free(gpointer p) {
   Scratch *s = p;
-  g_free(s->xq); g_free(s->col); g_free(s->mm); g_free(s->planar); g_free(s->sq);
-  g_free(s->c0); g_free(s->feat); g_free(s->pe); g_free(s->work); g_free(s->logits);
+  g_aligned_free(s->xq); g_aligned_free(s->col); g_aligned_free(s->mm); g_aligned_free(s->planar); g_aligned_free(s->sq);
+  g_aligned_free(s->c0); g_aligned_free(s->feat); g_aligned_free(s->pe); g_aligned_free(s->work); g_aligned_free(s->logits);
   g_free(s);
 }
 
 static GPrivate scratch_key = G_PRIVATE_INIT(scratch_free);
 
+/* 64-byte aligned: a vector's load never straddles two cache lines. The old
+ * contents are not kept (every user fills what it asked for). */
 static float *grow(float **buf, gsize *have, gsize n) {
   if (n > *have) {
-    *buf = g_renew(float, *buf, n);
+    g_aligned_free(*buf);
+    *buf = g_aligned_alloc(n, sizeof(float), 64);
     *have = n;
   }
   return *buf;
@@ -607,16 +611,7 @@ void skim_drtty_net_run(const SkimDrttyNet *m, const float *tile, guint T, float
 
 /* ---- the input normalisation (e04's rtty_stream.py audio_to_spectrogram) */
 
-static int cmp_float(const void *a, const void *b) {
-  const float x = *(const float *)a, y = *(const float *)b;
-  return (x > y) - (x < y);
-}
-
-/* the element of rank k (0-based, ascending) of v[n]; v is reordered */
-static float select_rank(float *v, gsize n, gsize k) {
-  qsort(v, n, sizeof(float), cmp_float);
-  return v[k];
-}
+SKIM_DEFINE_SELECT(select_rank, float)
 
 void skim_drtty_normalize(float *x, guint T) {
   if (T == 0) { return; }

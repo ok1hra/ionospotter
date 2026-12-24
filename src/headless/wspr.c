@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "decim.h"
 
 static void jstr(GString *s, const char *v) {   /* a quoted JSON string */
   g_string_append_c(s, '"');
@@ -54,10 +55,11 @@ gboolean skim_wspr_covers(double centre, double rate, double dial_hz) {
 
 struct _SkimWsprRx {
   double  rate, offset;                 /* dial + 1500 − centre (Hz)             */
+  SkimDecim *d1;                        /* rate → 12 k; r1 where that is no whole ratio */
   void   *r1, *r2;
   double *b1, *m1, *o2;
   guint   blk_n, fill, mid_n;
-  double  ph_re, ph_im, st_re, st_im;   /* the shift's phasor and its step       */
+  double  ph[2], st[2];                 /* the shift's phasor and its step (re, im) */
   double  delay_us;                     /* the two filters' group delay          */
   /* the clock: frame 0 since the anchor was at anchor_us */
   gboolean anchored;
@@ -82,12 +84,16 @@ SkimWsprRx *skim_wspr_rx_new(double rate, double centre, double dial_hz, SkimWsp
   rx->b1 = g_new0(double, 2 * rx->blk_n);
   rx->m1 = g_new0(double, 2 * (rx->mid_n + 8));
   rx->o2 = g_new0(double, 2 * 16);
-  rx->r1 = create_resample(1, (int)rx->blk_n, rx->b1, rx->m1, (int)rate, MID_RATE, 3000, TAPS1, 1.0);
+  if (rate >= MID_RATE && (guint)rate == rate && (guint)rate % MID_RATE == 0) {
+    rx->d1 = skim_decim_new((guint)rate / MID_RATE, rx->mid_n, MID_RATE, 3000, TAPS1);
+  } else {
+    rx->r1 = create_resample(1, (int)rx->blk_n, rx->b1, rx->m1, (int)rate, MID_RATE, 3000, TAPS1, 1.0);
+  }
   rx->r2 = create_resample(1, (int)rx->mid_n, rx->m1, rx->o2, MID_RATE, SKIM_WSPR_RATE, FC2, TAPS2, 1.0);
-  rx->ph_re = 1;
+  rx->ph[0] = 1;
   const double w = -2 * G_PI * rx->offset / rate;
-  rx->st_re = cos(w);
-  rx->st_im = sin(w);
+  rx->st[0] = cos(w);
+  rx->st[1] = sin(w);
   rx->delay_us = 1e6 * ((TAPS1 / 2.0) / rate + (TAPS2 / 2.0) / MID_RATE);
   rx->done_cycle = G_MININT64;
   rx->cap = g_new0(float, 2 * SKIM_WSPR_C2_N);
@@ -98,7 +104,8 @@ SkimWsprRx *skim_wspr_rx_new(double rate, double centre, double dial_hz, SkimWsp
 
 void skim_wspr_rx_free(SkimWsprRx *rx) {
   if (!rx) { return; }
-  destroy_resample(rx->r1);
+  skim_decim_free(rx->d1);
+  if (rx->r1) { destroy_resample(rx->r1); }
   destroy_resample(rx->r2);
   g_free(rx->b1);
   g_free(rx->m1);
@@ -136,6 +143,22 @@ static void take(SkimWsprRx *rx, double t_us, double I, double Q) {
   if (++rx->cap_n >= SKIM_WSPR_CAPTURE_N) { emit(rx); }
 }
 
+/* n samples of the block, the dial's window shifted to 0 Hz, for xresample. */
+static void shift(SkimWsprRx *rx, const float *iq, guint n) {
+  double pr = rx->ph[0], pi = rx->ph[1];
+  double *o = rx->b1 + 2 * (gsize)rx->fill;
+  for (guint i = 0; i < n; i++) {
+    const double re = iq[2 * i], im = iq[2 * i + 1];
+    o[2 * i] = re * pr - im * pi;
+    o[2 * i + 1] = re * pi + im * pr;
+    const double p = pr * rx->st[0] - pi * rx->st[1];
+    pi = pr * rx->st[1] + pi * rx->st[0];
+    pr = p;
+  }
+  rx->ph[0] = pr;
+  rx->ph[1] = pi;
+}
+
 void skim_wspr_rx_feed(SkimWsprRx *rx, const float *iq, guint n, gint64 t_end_us) {
   if (!n) { return; }
   /* the block's first frame: measured (its arrival) and predicted (the
@@ -153,20 +176,26 @@ void skim_wspr_rx_feed(SkimWsprRx *rx, const float *iq, guint n, gint64 t_end_us
     const double e = t_meas - t_pred;
     rx->anchor_us += e < 0 ? 0.05 * e : 0.002 * e;
   }
-  for (guint i = 0; i < n; i++) {
-    const double re = iq[2 * i], im = iq[2 * i + 1];
-    rx->b1[2 * rx->fill] = re * rx->ph_re - im * rx->ph_im;
-    rx->b1[2 * rx->fill + 1] = re * rx->ph_im + im * rx->ph_re;
-    const double pr = rx->ph_re * rx->st_re - rx->ph_im * rx->st_im;
-    rx->ph_im = rx->ph_re * rx->st_im + rx->ph_im * rx->st_re;
-    rx->ph_re = pr;
-    rx->frames++;
-    if (++rx->fill < rx->blk_n) { continue; }
+  for (guint i = 0; i < n;) {
+    const guint k = MIN(n - i, rx->blk_n - rx->fill);
+    if (rx->d1) {
+      skim_decim_shift(rx->d1, iq + 2 * i, k, rx->ph, rx->st);
+    } else {
+      shift(rx, iq + 2 * i, k);
+    }
+    i += k;
+    rx->fill += k;
+    rx->frames += k;
+    if (rx->fill < rx->blk_n) { break; }
     rx->fill = 0;
-    const double norm = 1.0 / hypot(rx->ph_re, rx->ph_im);  /* the phasor stays on the circle */
-    rx->ph_re *= norm;
-    rx->ph_im *= norm;
-    if (xresample(rx->r1) != (int)rx->mid_n) { continue; }
+    const double norm = 1.0 / hypot(rx->ph[0], rx->ph[1]);  /* the phasor stays on the circle */
+    rx->ph[0] *= norm;
+    rx->ph[1] *= norm;
+    if (rx->d1) {
+      skim_decim_run(rx->d1, rx->m1);
+    } else if (xresample(rx->r1) != (int)rx->mid_n) {
+      continue;
+    }
     const int m = xresample(rx->r2);
     const double t_blk = rx->anchor_us + (rx->frames - 1) * 1e6 / rx->rate - rx->delay_us;
     for (int j = 0; j < m; j++) {

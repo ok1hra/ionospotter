@@ -15,6 +15,7 @@
  */
 #include "dcw4_kernel.h"
 #include "dcw4_encoder.h"
+#include "select.h"
 
 #include <gio/gio.h>
 #include <math.h>
@@ -512,17 +513,20 @@ typedef struct {
 
 static void scratch_free(gpointer p) {
   Scratch *s = p;
-  g_free(s->xq); g_free(s->col); g_free(s->mm); g_free(s->planar); g_free(s->sq);
-  g_free(s->c0); g_free(s->feat); g_free(s->pe); g_free(s->work); g_free(s->logits);
+  g_aligned_free(s->xq); g_aligned_free(s->col); g_aligned_free(s->mm); g_aligned_free(s->planar); g_aligned_free(s->sq);
+  g_aligned_free(s->c0); g_aligned_free(s->feat); g_aligned_free(s->pe); g_aligned_free(s->work); g_aligned_free(s->logits);
   g_free(s);
 }
 
 static GPrivate scratch_key = G_PRIVATE_INIT(scratch_free);
 
 /* buf holds at least n floats (contents kept up to the old size). */
+/* 64-byte aligned: a vector's load never straddles two cache lines. The old
+ * contents are not kept (every user fills what it asked for). */
 static float *grow(float **buf, gsize *have, gsize n) {
   if (n > *have) {
-    *buf = g_renew(float, *buf, n);
+    g_aligned_free(*buf);
+    *buf = g_aligned_alloc(n, sizeof(float), 64);
     *have = n;
   }
   return *buf;
@@ -648,19 +652,17 @@ void skim_dcw4_net_run(const SkimDcw4Net *m, const float *tile, guint T, float *
 
 /* ---- the input normalisation ---------------------------------------------- */
 
-static int cmp_float(const void *a, const void *b) {
-  const float x = *(const float *)a, y = *(const float *)b;
-  return (x > y) - (x < y);
-}
+SKIM_DEFINE_SELECT(select_rank, float)
 
 void skim_dcw4_normalize(float *x, gsize n) {
   if (n == 0) { return; }
   const double quantile = 0.9;                       /* noise_level_quantile */
   const double rayleigh = sqrt(-2.0 * log(1.0 - quantile));
   float *s = g_memdup2(x, n * sizeof(float));
-  qsort(s, n, sizeof(float), cmp_float);
-  const gsize qi = (gsize)floor(quantile * (double)(n - 1));
-  const double q = s[qi], peak = s[n - 1];
+  const double q = select_rank(s, n, (gsize)floor(quantile * (double)(n - 1)));
+  float top = x[0];
+  for (gsize i = 1; i < n; i++) { top = MAX(top, x[i]); }
+  const double peak = top;
   g_free(s);
   /* NOISE_LEVEL_MIN_RELATIVE_TO_PEAK 1e-3, NOISE_LEVEL_MIN 1e-5 */
   const double noise = MAX(MAX(q / rayleigh, peak * 1e-3), 1e-5);
