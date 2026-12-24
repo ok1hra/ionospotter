@@ -134,7 +134,8 @@ suffix2=°
 enabled=true
 url=http://127.0.0.1:9
 [inbox]
-calls=ok1tst, @EMCOMM
+calls=ok1tst
+groups=@emcomm
 EOF
 
 # the pinned DeepCW model, if this machine has one: the mirror for the
@@ -372,7 +373,7 @@ ib() { python3 -c "import json,sys; i=json.load(sys.stdin)['inbox']; print(i and
 il=$(curl -s "$M/status.json" | ib)
 io=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | ib)
 [[ $il == "(['OK1TST', '@EMCOMM'], 2, 4, 'OK2DGR', 'OHF')" && $io == None ]]
-check "status.json inbox: the calls watched, the two kept, the newest — for the LAN; null from outside ($il | $io)" $?
+check "status.json inbox: the calls and groups watched, the two kept, the newest — for the LAN; null from outside ($il | $io)" $?
 ia=$(curl -s "$M/api/inbox")
 im=$(curl -s -b "$T/jar" "$M/api/inbox?after=2")
 [[ $ia == *'"msgs":[{"id":4,'*'"to":"OK1TST/P"'*'"flags":["incomplete"],"file":true}'*'"text":"SEE YOU ON 40M <b>"'* && $ia != *files/2026* &&

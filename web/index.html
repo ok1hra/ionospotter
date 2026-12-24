@@ -556,9 +556,11 @@
             <legend>Inbox</legend>
             <label class="check"><input type="checkbox" name="inbox.enabled" data-tile> keep the messages sent to this station, and say so in the top bar</label>
             <label>Calls <input name="inbox.calls" class="upper" placeholder="the station's call" spellcheck="false" autocomplete="off">
-              <small>Whose messages: the station's call by default; more separated by commas — another call, a JS8
-              group (@EMCOMM) or an OHF name (#NET), 16 at most. A call in any form: OK1ABC is also OK1ABC/P,
-              OL/OK1ABC and OHF's OK1ABC-7.</small></label>
+              <small>Whose messages: the station's call by default; more separated by spaces. A call in any form:
+              OK1ABC is also OK1ABC/P, OL/OK1ABC and OHF's OK1ABC-7.</small></label>
+            <label>Groups <input name="inbox.groups" class="upper" placeholder="@EMCOMM #NET" spellcheck="false" autocomplete="off">
+              <small>JS8 groups (@EMCOMM) and OHF names (#NET) watched beside the calls, separated by spaces. Each
+              with its @ or #; the station's call stays watched — 16 calls and groups in all.</small></label>
             <small class="note-s">JS8: a message directed to the call (or to the group), one relayed for it (&gt;) and one
               left with another station for it (MSG TO:) — put together from its frames, marked when a frame is
               missing or the checksum is wrong. OHF: a datagram, a link's chat or a file sent to it. Kept in

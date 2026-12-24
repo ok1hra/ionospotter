@@ -694,8 +694,9 @@ Settings and Log stay closed until the password is set once, as above.
   sent to it. Each is kept (`<state>/ionospotter/inbox.tsv`, the newest
   1000) and the top bar's **✉** says how many are new, in amber — on the
   local network and to the signed-in manager only, never to a visitor from
-  outside; a click lists them. `calls` = what is watched (blank = `[feed]
-  call`; OK1ABC is OK1ABC/P and OHF's OK1ABC-7 too). A message cut (a frame
+  outside; a click lists them. `calls` = the calls watched (blank = `[feed]
+  call`; OK1ABC is OK1ABC/P and OHF's OK1ABC-7 too), `groups` = JS8 groups
+  and OHF names beside them (`@EMCOMM #NET`), separated by spaces. A message cut (a frame
   not heard), a wrong JS8 checksum or a sender not confirmed yet is kept
   and marked. On a hub's helper it is off: the hub keeps them.
 - **It turns modes off by itself when it must** — see

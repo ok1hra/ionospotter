@@ -302,10 +302,11 @@ static const char DEFAULT_CONFIG[] =
   "# for it: > and MSG TO:), an OHF datagram, a link's chat or a file sent to\n"
   "# it — is kept in <state>/ionospotter/inbox.tsv, and the web page's header\n"
   "# says so to the local network and the manager (never to a visitor from\n"
-  "# outside). calls = what is watched, separated by commas or spaces: a call\n"
-  "# in any form (OK1ABC is OK1ABC/P and OHF's OK1ABC-7 too), a JS8 group\n"
-  "# (@EMCOMM) or an OHF name (#NET); blank = [feed] call (its base)\n"
-  "enabled=true\ncalls=\n"
+  "# outside). calls = the calls watched, separated by spaces or commas: a\n"
+  "# call in any form (OK1ABC is OK1ABC/P and OHF's OK1ABC-7 too); blank =\n"
+  "# [feed] call (its base). groups = JS8 groups (@EMCOMM) and OHF names\n"
+  "# (#NET) watched beside the calls, separated by spaces; 16 in all\n"
+  "enabled=true\ncalls=\ngroups=\n"
   "\n[server]\n# an IonoSpotter Server (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; [feed] call is the\n"
@@ -486,6 +487,7 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->ohfd_rig);
   g_free(cfg->ohfd_antenna);
   g_strfreev(cfg->inbox_calls);
+  g_strfreev(cfg->inbox_groups);
   for (guint i = 0; i < G_N_ELEMENTS(cfg->mqtt_topic); i++) {
     g_free(cfg->mqtt_topic[i]);
     g_free(cfg->mqtt_prefix[i]);
@@ -654,6 +656,49 @@ static gboolean bad(GError **error, const char *path, const char *fmt, ...) {
   g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "%s: %s", path, msg);
   g_free(msg);
   return FALSE;
+}
+
+/* [inbox] calls or groups: entries separated by spaces, commas or
+ * semicolons, each as skim_hd_inbox_call_ok takes it (upper-cased, once);
+ * groups only "@GROUP" / "#NAME". Blank = *out NULL. */
+static gboolean inbox_list(GKeyFile *kf, const char *key, gboolean groups, char ***out, const char *path,
+                           GError **error) {
+  char *v = g_key_file_get_string(kf, "inbox", key, NULL);
+  if (!v || !*g_strstrip(v)) {
+    g_free(v);
+    return TRUE;
+  }
+  char **parts = g_strsplit_set(v, ", \t;", -1);
+  GPtrArray *a = g_ptr_array_new_with_free_func(g_free);
+  const char *wrong = NULL;
+  for (char **p = parts; *p && !wrong; p++) {
+    char ok[32];
+    if (!**p) { continue; }
+    if (!skim_hd_inbox_call_ok(*p, ok, sizeof ok) || (groups && ok[0] != '@' && ok[0] != '#')) {
+      wrong = *p;
+      break;
+    }
+    gboolean dup = FALSE;
+    for (guint i = 0; i < a->len && !dup; i++) { dup = !strcmp(a->pdata[i], ok); }
+    if (!dup) { g_ptr_array_add(a, g_strdup(ok)); }
+  }
+  gboolean r = TRUE;
+  if (wrong) {
+    r = groups ? bad(error, path, "[inbox] groups: \"%s\" is not a JS8 group (@EMCOMM) or an OHF name (#NET)", wrong)
+               : bad(error, path, "[inbox] calls: \"%s\" is not a call (OK1ABC, OK1ABC/P), a JS8 group (@EMCOMM) "
+                     "or an OHF name (#NET)", wrong);
+  } else if (a->len > SKIM_HD_INBOX_CALLS) {
+    r = bad(error, path, "[inbox] %s: %u at most", key, SKIM_HD_INBOX_CALLS);
+  } else if (a->len) {
+    g_ptr_array_set_free_func(a, NULL);
+    g_ptr_array_add(a, NULL);
+    *out = (char **)g_ptr_array_free(a, FALSE);
+    a = NULL;
+  }
+  if (a) { g_ptr_array_unref(a); }
+  g_strfreev(parts);
+  g_free(v);
+  return r;
 }
 
 const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter", "wsprnet", "archive",
@@ -1818,38 +1863,17 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   /* [inbox] (inbox.h; Dan, 2026-12-24): on by default — it keeps only what
    * is sent to the calls watched; calls blank = [feed] call's base */
   if (!opt_bool(kf, "inbox", "enabled", TRUE, &h->inbox_on, path, error)) { return FALSE; }
+  /* calls: calls, and @GROUPs / #NAMEs as before; groups (2026-12-24, Dan:
+   * "hlídání skupin, oddělených mezerou"): @GROUPs and #NAMEs only, watched
+   * beside the calls — the station's call stays watched with a group */
+  if (!inbox_list(kf, "calls", FALSE, &h->inbox_calls, path, error)) { return FALSE; }
+  if (!inbox_list(kf, "groups", TRUE, &h->inbox_groups, path, error)) { return FALSE; }
   {
-    char *v = g_key_file_get_string(kf, "inbox", "calls", NULL);
-    if (v && *g_strstrip(v)) {
-      char **parts = g_strsplit_set(v, ", \t;", -1);
-      GPtrArray *a = g_ptr_array_new_with_free_func(g_free);
-      const char *wrong = NULL;
-      for (char **p = parts; *p && !wrong; p++) {
-        char ok[32];
-        if (!**p) { continue; }
-        if (!skim_hd_inbox_call_ok(*p, ok, sizeof ok)) { wrong = *p; break; }
-        gboolean dup = FALSE;
-        for (guint i = 0; i < a->len && !dup; i++) { dup = !strcmp(a->pdata[i], ok); }
-        if (!dup) { g_ptr_array_add(a, g_strdup(ok)); }
-      }
-      gboolean r = TRUE;
-      if (wrong) {
-        r = bad(error, path, "[inbox] calls: \"%s\" is not a call (OK1ABC, OK1ABC/P), a JS8 group (@EMCOMM) "
-                "or an OHF name (#NET)", wrong);
-      } else if (a->len > SKIM_HD_INBOX_CALLS) {
-        r = bad(error, path, "[inbox] calls: %u at most", SKIM_HD_INBOX_CALLS);
-      } else if (a->len) {
-        g_ptr_array_set_free_func(a, NULL);
-        g_ptr_array_add(a, NULL);
-        h->inbox_calls = (char **)g_ptr_array_free(a, FALSE);
-        a = NULL;
-      }
-      if (a) { g_ptr_array_unref(a); }
-      g_strfreev(parts);
-      g_free(v);
-      if (!r) { return FALSE; }
-    } else {
-      g_free(v);
+    const guint nc = h->inbox_calls ? g_strv_length(h->inbox_calls) : 1;   /* blank = [feed] call */
+    const guint ng = h->inbox_groups ? g_strv_length(h->inbox_groups) : 0;
+    if (nc + ng > SKIM_HD_INBOX_CALLS) {
+      return bad(error, path, "[inbox]: %u calls and groups at most (calls %u, groups %u)", SKIM_HD_INBOX_CALLS,
+                 nc, ng);
     }
   }
 
@@ -3156,7 +3180,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "feed.aprsis", "feed.sondehub", "aprsis.enabled", "aprsis.call", "aprsis.server", "sondehub.enabled",
   "sondehub.url", "feed.ohfd_org", "ohfd_org.enabled", "ohfd_org.url", "ohfd_org.web_url", "ohfd_org.rig",
-  "ohfd_org.antenna", "inbox.enabled", "inbox.calls",
+  "ohfd_org.antenna", "inbox.enabled", "inbox.calls", "inbox.groups",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level", "rbn.ft_port", "rbn.ft_host",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
