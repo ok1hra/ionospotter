@@ -968,6 +968,8 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .wf-auto:hover { color: var(--fg); }
 .wf-auto.on { color: var(--hot); border-bottom-color: var(--hot); }
 .wf-box { position: relative; }
+/* the time down both edges (waterfall.js drawTimes): over the picture, never in the mouse's way */
+.wf-box canvas.wf-time { position: absolute; left: 0; top: 0; pointer-events: none; cursor: default; }
 .wf-pass { position: absolute; top: 0; bottom: 0; pointer-events: none; background: rgba(160,170,185,.06);
            border-left: 1px solid rgba(160,170,185,.35); border-right: 1px solid rgba(160,170,185,.35); }
 .wf-pass.on { background: rgba(255,196,64,.08); border-color: rgba(255,196,64,.55); }

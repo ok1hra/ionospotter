@@ -168,6 +168,18 @@ many µs a block — the gate's costly listener.
   cached) is the decoder's last run: FT8/FT4 and WSPR from `/api/ft8` /
   `/api/wspr`'s newest cycle, the strongest first; JS8, JTTY and OHF the
   strip's own calls, the newest first.
+- **The time down both edges** (2026-12-25, Dan: "časové značky po 15
+  sekundách podobným písmem jako je kmitočet … tmavou vnější linku kvůli
+  pozadí"; `drawTimes` in waterfall.js): a tick and the rows' UTC time
+  (IonoSpotter's own stamps, `rowTimes`) every 15 s at the left and the
+  right edge, in the frequency scale's letters (11 px RC, `#9fb0c4`, the
+  full minute brighter) with a 3-px dark edge round them, so they read over
+  a bright signal too. A canvas of its own over the picture (`#wf-time`, no
+  pointer events) at the screen's resolution, drawn anew by every
+  `compose()` — it follows the fast top's ramp (`rampY`). Rows that come
+  slower take a longer step (30 s, 1 min …: the median row step, marks at
+  least `TIME_GAP` 14 px apart — 15 s still at 1 row a second); no mark
+  across a gap in the rows (a pause, the band back), where a time would lie.
 
 ## Listening from another tab
 
