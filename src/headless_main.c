@@ -9059,7 +9059,7 @@ int main(int argc, char **argv) {
     g_message("jtty: %s", !nd ? "no JTTY frequency inside the bands received (dial + 200-2800 Hz within 45 % of "
                                 "the rate around a centre) — nothing to decode"
                      : !strstr(tj, "\"decoder\":true") ? "its frequencies are received, but no decoder (ionospotter-jttyd) found"
-                     : "WSJT-X's receiver on each JTTY frequency the bands hold (1200-1800 Hz above the dial)");
+                     : "WSJT-X's receiver on each JTTY frequency the bands hold (200-2800 Hz above the dial)");
     g_free(tj);
   }
   if (c->ohf) {                                /* a band's ohf: before the web page reads it */

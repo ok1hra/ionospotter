@@ -156,7 +156,8 @@ many µs a block — the gate's costly listener.
   (`ft8.dials[]` lo–hi), JS8 gold, WSPR dark red (`wspr.dials[].lo_hz /
   hi_hz`: dial + 1500 ± 150 Hz, the passband wsprd decodes, over the
   waterfall and the spectrum), JTTY teal (dial + 1200 … 1800 Hz, the
-  calling window), OHF yellow-green; each labelled "… RX", a dial its
+  calling window; it is decoded over 200 … 2800 Hz, a width that would lie
+  over JS8's and FT8's windows), OHF yellow-green; each labelled "… RX", a dial its
   palette opens on but the station does not decode "· not decoded"
   (`idleDials`).
 - **A strip in place of the calls** (2026-12-07, Dan: side by side they
@@ -412,8 +413,8 @@ unchanged, `web/jtty/VENDOR.md`), in a Web Worker on 8 kHz USB audio — any
 dial, decoded by the station or not:
 
 - **the waterfall**: `Wf.jttyListen(dial)` tunes the sound to the dial in
-  USB 2.7 kHz (dial + 300 … 3000 Hz: the calling window and the fixed
-  channels) and locks the passband list; every packet comes with its
+  USB 2.7 kHz (dial + 300 … 3000 Hz; the receiver searches 200 … 2800 Hz,
+  as the station's: `config` in `hereStart`) and locks the passband list; every packet comes with its
   timestamp, and a jump in it is a `gap` the receiver's clock keeps;
 - **Fast RX**: `RxDsp.feed(1650, 1400, 1650)` (`web/rx-dsp.js`, from
   `rx.js`) makes USB audio 250–3050 Hz of its 12 kHz IQ; the palette's dial
@@ -422,7 +423,9 @@ dial, decoded by the station or not:
 
 Gate `jtty-browser` (node): WSJT-X's own modulator (`ionospotter-sjtty`)
 at 1500 Hz, −10 dB in 2500 Hz, through the waterfall's µ-law 8 kHz and
-through Fast RX's IQ and `RxDsp.feed` — the message back whole both ways.
+through Fast RX's IQ and `RxDsp.feed` — the message back whole both ways;
+seven stations over 260–2650 Hz at once, each once; the sender rule's
+answers the station's.
 The station's JTTY decoder and its spot rules: README's JTTY, MANUAL.md.
 
 ## Gates

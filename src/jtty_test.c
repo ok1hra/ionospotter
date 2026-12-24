@@ -289,6 +289,69 @@ static void fake_decoder(const char *argv0) {
   g_free(dir);
 }
 
+/* a transmission — WSJT-X's sjtty, at f0 Hz, -10 dB in 2500 Hz — as a 20 m
+ * band's IQ through the dial's DSP and the decoder; its spots in got_* */
+static gboolean on_air(const char *jttyd, const char *sjtty, const char *msg, int f0) {
+  got_n = 0;
+  got_call[0] = 0;
+  char *dir = skim_test_tmpdir("jtty-gate-XXXXXX", NULL);
+  char *sj = g_canonicalize_filename(sjtty, NULL), *jd = g_canonicalize_filename(jttyd, NULL);
+  char *cmd = g_strdup_printf("cd '%s' && '%s' '%s' %d 0.5 0.0 1 384 1 -10 >/dev/null 2>&1", dir, sj, msg, f0);
+  const int rc = system(cmd);
+  g_free(cmd);
+  char *wav = g_build_filename(dir, "000000_000001.wav", NULL), *data = NULL;
+  gsize len = 0;
+  const gboolean made = rc == 0 && g_file_get_contents(wav, &data, &len, NULL) && len > 44;
+  if (!made) {
+    g_print("  sjtty made no WAV\n");
+  } else {
+    const gint16 *a = (const gint16 *)(data + 44);
+    const guint na = (guint)((len - 44) / 2);
+
+    /* up into the IQ: 12 → 96 kHz (linear), then 20 kHz above the centre */
+    const double rate = 96000, centre = 14070000, dial = 14090000, off = dial - centre;
+    const char *names[] = { "20m" };
+    const double centres[] = { centre }, rates[] = { rate };
+    const gboolean on[] = { TRUE };
+    SkimHdJttyConfig cfg = { .band_on = on, .decoder = jd, .spot = on_spot };
+    SkimHdJtty *j = skim_hd_jtty_new(&cfg, 1, names, centres, rates);
+    check("the band holds its dial", skim_hd_jtty_band_used(j, 0));
+    const guint blk = 960;                              /* 10 ms */
+    float *iq = g_new(float, 2 * blk);
+    const guint total = na * 8 + (guint)(10 * rate);     /* 10 s of silence after it */
+    gint64 t_us = g_get_real_time();
+    double ph = 0;
+    const double dph = 2 * G_PI * off / rate;
+    for (guint i0 = 0; i0 < total; i0 += blk) {
+      for (guint k = 0; k < blk; k++) {
+        const guint i = i0 + k;
+        double s = 0;
+        if (i / 8 + 1 < na) {
+          const double f = (i % 8) / 8.0;
+          s = ((1 - f) * a[i / 8] + f * a[i / 8 + 1]) / 32768.0;
+        }
+        iq[2 * k] = (float)(s * cos(ph));
+        iq[2 * k + 1] = (float)(s * sin(ph));
+        ph += dph;
+        if (ph > G_PI) { ph -= 2 * G_PI; }
+      }
+      t_us += (gint64)(blk * 1e6 / rate);
+      skim_hd_jtty_push_at(j, 0, iq, blk, t_us);
+    }
+    skim_hd_jtty_free(j);                               /* the helper's last window, its lines */
+    g_print("  spot: %s %.1f Hz %s (%d)\n", got_call, got_hz, got_cq ? "CQ" : "DE", got_n);
+    g_free(iq);
+  }
+  g_free(data);
+  g_unlink(wav);
+  g_rmdir(dir);
+  g_free(wav);
+  g_free(dir);
+  g_free(sj);
+  g_free(jd);
+  return made;
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) { g_printerr("usage: %s <ionospotter-jttyd> <ionospotter-sjtty>\n", argv[0]); return 2; }
   SkimJttyUpdate u;
@@ -312,64 +375,50 @@ int main(int argc, char **argv) {
         skim_jtty_sender("EI5DS DE OK7PM 73", FALSE, c, sizeof c, &cq) && !strcmp(c, "OK7PM") &&
         !skim_jtty_sender("CQ CQ I4K", FALSE, c, sizeof c, &cq) &&
         skim_jtty_sender("TU KA1ABC CQ", FALSE, c, sizeof c, &cq) && !strcmp(c, "KA1ABC"));
+  /* the forms of WSJT-X 3.3.0-beta11 and later (widgets/WaterfallCalls.hpp) */
+  check("CALL: text is the caller's, whatever it names; CALL: CQ a CQ; a word: no call, nothing",
+        skim_jtty_sender("OK1HRA: GOOD EVENING ALL", TRUE, c, sizeof c, &cq) && !strcmp(c, "OK1HRA") && !cq &&
+        skim_jtty_sender("OK1HRA: TU KA1ABC CQ", TRUE, c, sizeof c, &cq) && !strcmp(c, "OK1HRA") && !cq &&
+        skim_jtty_sender("OK1HRA: HEARD DL1ABC DE G4XYZ", TRUE, c, sizeof c, &cq) && !strcmp(c, "OK1HRA") &&
+        skim_jtty_sender("OK1HRA: CQ CQ", FALSE, c, sizeof c, &cq) && !strcmp(c, "OK1HRA") && cq &&
+        !skim_jtty_sender("OK1HRA: C", FALSE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("QTH: PRAGUE", TRUE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("NAME: OK1HRA", TRUE, c, sizeof c, &cq));
+  check("CALL1 CALL2 …: from CALL2; a call said twice its own; no band, power, report or locator",
+        skim_jtty_sender("OK2PDH PD1ADA +12 OPR GEERT", TRUE, c, sizeof c, &cq) && !strcmp(c, "PD1ADA") && !cq &&
+        skim_jtty_sender("W8KMX WA8ZKR TOO BROKEN UP", FALSE, c, sizeof c, &cq) && !strcmp(c, "WA8ZKR") &&
+        skim_jtty_sender("OK1HRA OK1HRA OK2ABC", TRUE, c, sizeof c, &cq) && !strcmp(c, "OK2ABC") &&
+        skim_jtty_sender("K1ABC K1ABC", TRUE, c, sizeof c, &cq) && !strcmp(c, "K1ABC") &&
+        skim_jtty_sender("OK2PDH PD1ADA 73 DE JOE", TRUE, c, sizeof c, &cq) && !strcmp(c, "PD1ADA") &&
+        skim_jtty_sender("OK2PDH PD1ADA DE EA5XYZ", TRUE, c, sizeof c, &cq) && !strcmp(c, "EA5XYZ") &&
+        !skim_jtty_sender("OK2PDH 100W 40M", TRUE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("OK2PDH 5NN JN79", TRUE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("OK2PDH 599 001", TRUE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("TNX OK2PDH PD1ADA", TRUE, c, sizeof c, &cq));
+  check("CALL1 CALL2 growing: not the called station before its \"DE …\" comes",
+        !skim_jtty_sender("OK1HRA OK1HRA", FALSE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("OK1HRA OK1HRA D", FALSE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("OK1HRA OK1HRA DE OK2A", FALSE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("OK1HRA OK3XYZ DE OK2A", FALSE, c, sizeof c, &cq) &&
+        skim_jtty_sender("OK1HRA OK1HRA DE OK2ABC K", FALSE, c, sizeof c, &cq) && !strcmp(c, "OK2ABC") &&
+        !skim_jtty_sender("OK2PDH PD1A", FALSE, c, sizeof c, &cq) &&
+        !skim_jtty_sender("OK2PDH PD1ADA ", FALSE, c, sizeof c, &cq) &&
+        skim_jtty_sender("OK2PDH PD1ADA R", FALSE, c, sizeof c, &cq) && !strcmp(c, "PD1ADA"));
   fake_decoder(argv[0]);
   check("dials: 20 m's inside 96 kHz from 14 070 kHz, not inside 48 kHz",
         skim_jtty_covers(14070000, 96000, 14090000) && !skim_jtty_covers(14070000, 48000, 14090000));
 
-  /* the transmission: WSJT-X's sjtty, at 1500 Hz, -10 dB in 2500 Hz */
-  char *dir = skim_test_tmpdir("jtty-gate-XXXXXX", NULL);
-  char *sj = g_canonicalize_filename(argv[2], NULL), *jd = g_canonicalize_filename(argv[1], NULL);
-  char *cmd = g_strdup_printf("cd '%s' && '%s' 'CQ CQ DE OK1HRA OK1HRA K' 1500 0.5 0.0 1 384 1 -10 >/dev/null 2>&1",
-                              dir, sj);
-  const int rc = system(cmd);
-  g_free(cmd);
-  char *wav = g_build_filename(dir, "000000_000001.wav", NULL), *data = NULL;
-  gsize len = 0;
-  check("sjtty made the WAV", rc == 0 && g_file_get_contents(wav, &data, &len, NULL) && len > 44);
-  if (!data) { return 1; }
-  const gint16 *a = (const gint16 *)(data + 44);
-  const guint na = (guint)((len - 44) / 2);
-
-  /* up into the IQ: 12 → 96 kHz (linear), then 20 kHz above the centre */
-  const double rate = 96000, centre = 14070000, dial = 14090000, off = dial - centre;
-  const char *names[] = { "20m" };
-  const double centres[] = { centre }, rates[] = { rate };
-  const gboolean on[] = { TRUE };
-  SkimHdJttyConfig cfg = { .band_on = on, .decoder = jd, .spot = on_spot };
-  SkimHdJtty *j = skim_hd_jtty_new(&cfg, 1, names, centres, rates);
-  check("the band holds its dial", skim_hd_jtty_band_used(j, 0));
-  const guint blk = 960;                              /* 10 ms */
-  float *iq = g_new(float, 2 * blk);
-  const guint total = na * 8 + (guint)(10 * rate);     /* 10 s of silence after it */
-  gint64 t_us = g_get_real_time();
-  double ph = 0;
-  const double dph = 2 * G_PI * off / rate;
-  for (guint i0 = 0; i0 < total; i0 += blk) {
-    for (guint k = 0; k < blk; k++) {
-      const guint i = i0 + k;
-      double s = 0;
-      if (i / 8 + 1 < na) {
-        const double f = (i % 8) / 8.0;
-        s = ((1 - f) * a[i / 8] + f * a[i / 8 + 1]) / 32768.0;
-      }
-      iq[2 * k] = (float)(s * cos(ph));
-      iq[2 * k + 1] = (float)(s * sin(ph));
-      ph += dph;
-      if (ph > G_PI) { ph -= 2 * G_PI; }
-    }
-    t_us += (gint64)(blk * 1e6 / rate);
-    skim_hd_jtty_push_at(j, 0, iq, blk, t_us);
-  }
-  skim_hd_jtty_free(j);                               /* the helper's last window, its lines */
-  g_print("  spot: %s %.1f Hz %s (%d)\n", got_call, got_hz, got_cq ? "CQ" : "DE", got_n);
-  check("the sender spotted once: OK1HRA, CQ, at the dial + ~1500 Hz",
-        got_n == 1 && !strcmp(got_call, "OK1HRA") && got_cq && fabs(got_hz - (dial + 1547)) < 60);
-  g_free(iq);
-  g_free(data);
-  g_unlink(wav);
-  g_rmdir(dir);
-  g_free(wav);
-  g_free(dir);
+  check("the calling window: OK1HRA spotted once, CQ, at the dial + ~1500 Hz",
+        on_air(argv[1], argv[2], "CQ CQ DE OK1HRA OK1HRA K", 1500) && got_n == 1 && !strcmp(got_call, "OK1HRA") &&
+        got_cq && fabs(got_hz - (14090000 + 1547)) < 60);
+  /* outside 1200–1800 Hz: the channels over the whole 200–2800 Hz (WSJT-X since
+   * 3.3.0-beta8), and the sender of "CALL1 CALL2 …" */
+  check("620 Hz: PD1ADA of \"OK2PDH PD1ADA …\" spotted once, no CQ, where it is",
+        on_air(argv[1], argv[2], "OK2PDH PD1ADA +12 OPR GEERT", 620) && got_n == 1 && !strcmp(got_call, "PD1ADA") &&
+        !got_cq && fabs(got_hz - (14090000 + 667)) < 10);
+  check("2650 Hz: OK1HRA of \"OK1HRA: …\" spotted once, where it is",
+        on_air(argv[1], argv[2], "OK1HRA: GOOD EVENING ALL", 2650) && got_n == 1 && !strcmp(got_call, "OK1HRA") &&
+        !got_cq && fabs(got_hz - (14090000 + 2697)) < 10);
   g_print(fails ? "FAIL (%d)\n" : "PASS\n", fails);
   return fails ? 1 : 0;
 }

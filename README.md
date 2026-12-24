@@ -446,9 +446,9 @@ Settings and Log stay closed until the password is set once, as above.
   7078, 10140, 14090, 18104, 21090, 24920, 28090, 50160 kHz; dial + 200–2800
   Hz inside the band) is decoded all the time by WSJT-X's own receiver (built
   in as `ionospotter-jttyd`, one process a dial kept running, fed the dial's
-  audio as it comes); it searches the calling window, 1200–1800 Hz above the
-  dial. A message that names its sender (`… DE CALL`, `CQ … CALL`, `CALL
-  CQ`) is a spot once in 10 min a band (`JTTY -12 dB CQ`, `DE`) — the call
+  audio as it comes); it searches the whole 200–2800 Hz above the dial. A
+  message that names its sender (`CALL: …`, `… DE CALL`, `CQ … CALL`, `CALL
+  CQ`, or `CALL1 CALL2 …` from CALL2) is a spot once in 10 min a band (`JTTY -12 dB CQ`, `DE`) — the call
   read only once its word is whole, and a message of one frame (`CQ K1ABC
   CQ`, `TU K1ABC CQ`: noise passes its check now and then, with a random
   call) only once the call is confirmed: read again within 30 min, in
@@ -1659,7 +1659,7 @@ written with the help of Claude Code.
 | [WDSP](https://github.com/dl1ycf/pihpsdr) (subset, `vendor/wdsp/`) | FIR design, resampler | Warren Pratt NR0V; Linux port John Melton G0ORX/N6LYT; via piHPSDR (Christoph van Wüllen DL1YCF) | GPL |
 | [WSJT-X](https://wsjt.sourceforge.io) 3.0.2 wsprd (`vendor/wsprd/`) | the WSPR decoder (`ionospotter-wsprd`) | Joe Taylor K1JT, Steven Franke K9AN; `fano.c` Phil Karn KA9Q; `nhash.c` Bob Jenkins | GPL-3.0 |
 | [WSJT-X](https://wsjt.sourceforge.io) 3.0.2 FT8/FT4 (`vendor/wsjtx-ft/`) | the FT8 and FT4 decoders (`ionospotter-ft8d`) | Joe Taylor K1JT, Steven Franke K9AN, Bill Somerville G4WJS and the WSJT-X team | GPL-3.0 |
-| [WSJT-X](https://github.com/WSJTX/wsjtx) 3.3 (v3.3.0-beta5) JTTY receiver (`vendor/wsjtx-jtty/`) | the JTTY decoder (`ionospotter-jttyd`, our C driver on its receive context) | Joe Taylor K1JT and the WSJT-X team | GPL-3.0 |
+| [WSJT-X](https://github.com/WSJTX/wsjtx) 3.3 (v3.3.0-beta14) JTTY receiver (`vendor/wsjtx-jtty/`) | the JTTY decoder (`ionospotter-jttyd`, our C driver on its receive context) | Joe Taylor K1JT and the WSJT-X team | GPL-3.0 |
 | [JS8Call-improved](https://github.com/JS8Call-improved/JS8Call-improved) decoder core (`vendor/js8call/`), built without Qt with [WIFILT](https://github.com/ok1hra/wifilt)'s decoder shim | the JS8 decoder (`ionospotter-js8d`) | JS8Call by Jordan Sherer KN4CRD; the C++ port by the JS8Call-improved team; the shim Dan OK1HRA | GPL-3.0 |
 | [Eigen](https://eigen.tuxfamily.org) 3.4 (the part `<Eigen/Dense>` uses, in `vendor/js8call/`) | one small solve in the JS8 decoder | Benoît Jacob, Gaël Guennebaud and the Eigen contributors | MPL-2.0 |
 | [WIFILT](https://github.com/ok1hra/wifilt) JS8 protocol module and JSC dictionary (`web/js8/`) | the JS8 palette: frames to messages, the compressed text | Dan OK1HRA; the dictionary from JS8Call | GPL-3.0 |

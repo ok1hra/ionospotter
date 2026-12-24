@@ -48,8 +48,8 @@ const Wf = (() => {
   const cwp = () => typeof CwPal !== 'undefined' && CwPal.isOpen();
   const apal = () => (pal() ? RttyPal : cwp() ? CwPal : null);
   // the JTTY palette decoding HERE (jtty-palette.js): the audio on its dial
-  // in USB 2.7 kHz (300–3000 Hz over the dial: the calling window and the
-  // fixed channels), every packet to it — after CW and RTTY, one at a time
+  // in USB 2.7 kHz (300–3000 Hz over the dial; the receiver searches up to
+  // 2800), every packet to it — after CW and RTTY, one at a time
   const jp = () => typeof JttyPal !== 'undefined' && JttyPal.hearing && JttyPal.hearing();
   // the OHF palette decoding HERE (ohf-palette.js) the same way: the audio
   // 200 Hz under its dial in USB 3 kHz (dial + 100…3100 Hz: a wide burst is
@@ -262,7 +262,8 @@ const Wf = (() => {
     if (band < 0 || !j || !j.on || !j.decoder || !j.dials) return [];
     return j.dials.filter((d) => d.rx === band && d.lo_hz && d.hi_hz);
   }
-  // JTTY teal: each dial's calling window (status.json "jtty"), "JTTY RX"
+  // JTTY teal: each dial's calling window (status.json "jtty"), "JTTY RX" — the
+  // decoder searches 200–2800 Hz, which would lie over JS8's and FT8's windows
   function jttyHere() {
     const j = typeof status !== 'undefined' && status && status.jtty;
     if (band < 0 || !j || !j.on || !j.decoder || !j.dials) return [];
