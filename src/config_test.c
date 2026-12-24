@@ -1363,6 +1363,74 @@ int main(void) {
               "25 characters before the value, enabled=maybe; topic2 b/#/c, 25 characters after the second, "
               "on with neither topic", mref);
       }
+      /* [inbox] (inbox.h): calls, and since 2026-12-24 groups beside them */
+      {
+        SkimHdConfig ic = { 0 };
+        GError *ie = NULL;
+        static const char I0[] = "[bands]\n40m=7045500\n";
+        gboolean iok = skim_hd_config_parse(&ic, I0, strlen(I0), path, &ie);
+        check("[inbox]: on by default, calls and groups blank", iok && ic.inbox_on && !ic.inbox_calls && !ic.inbox_groups);
+        if (iok) { skim_hd_config_clear(&ic); }
+        static const char I1[] = "[bands]\n40m=7045500\n[inbox]\ncalls=ok1abc  ok2xyz/p\ngroups= @emcomm #net,@EMCOMM \n";
+        iok = skim_hd_config_parse(&ic, I1, strlen(I1), path, &ie);
+        check("[inbox] groups: separated by spaces (a comma too), upper-cased, each once; the calls beside them",
+              iok && ic.inbox_calls && g_strv_length(ic.inbox_calls) == 2 && !strcmp(ic.inbox_calls[0], "OK1ABC") &&
+              !strcmp(ic.inbox_calls[1], "OK2XYZ/P") && ic.inbox_groups && g_strv_length(ic.inbox_groups) == 2 &&
+              !strcmp(ic.inbox_groups[0], "@EMCOMM") && !strcmp(ic.inbox_groups[1], "#NET"));
+        if (!iok) { printf("       (%s)\n", ie->message); g_clear_error(&ie); }
+        if (iok) { skim_hd_config_clear(&ic); }
+        static const char I2[] = "[bands]\n40m=7045500\n[inbox]\ncalls=OK1TST, @EMCOMM\n";
+        iok = skim_hd_config_parse(&ic, I2, strlen(I2), path, &ie);
+        check("[inbox] calls: a group in it as before", iok && ic.inbox_calls && g_strv_length(ic.inbox_calls) == 2 &&
+              !strcmp(ic.inbox_calls[1], "@EMCOMM") && !ic.inbox_groups);
+        if (iok) { skim_hd_config_clear(&ic); }
+        GString *g15 = g_string_new("[bands]\n40m=7045500\n[inbox]\ngroups=");
+        for (int i = 0; i < 15; i++) { g_string_append_printf(g15, "@G%02d ", i); }
+        g_string_append_c(g15, '\n');
+        iok = skim_hd_config_parse(&ic, g15->str, g15->len, path, &ie);
+        check("[inbox] groups: 15 beside the station's call (16 in all)", iok && ic.inbox_groups &&
+              g_strv_length(ic.inbox_groups) == 15);
+        if (iok) { skim_hd_config_clear(&ic); }
+        g_string_free(g15, TRUE);
+        GHashTable *ifm = g_hash_table_new(g_str_hash, g_str_equal);
+        g_hash_table_insert(ifm, "inbox.enabled", "true");
+        g_hash_table_insert(ifm, "inbox.calls", "");
+        g_hash_table_insert(ifm, "inbox.groups", "@EMCOMM @AMRRON #NET");
+        char *it = skim_hd_config_apply_form(INI, strlen(INI), ifm, &ie);
+        iok = it && skim_hd_config_parse(&ic, it, strlen(it), path, NULL);
+        check("[inbox] groups from the page: read back, the calls blank (the station's call)",
+              iok && !ic.inbox_calls && ic.inbox_groups && g_strv_length(ic.inbox_groups) == 3 &&
+              !strcmp(ic.inbox_groups[1], "@AMRRON") && !strcmp(ic.inbox_groups[2], "#NET"));
+        if (iok) { skim_hd_config_clear(&ic); }
+        g_free(it);
+        g_hash_table_unref(ifm);
+        GString *g16 = g_string_new("[bands]\n40m=7045500\n[inbox]\ngroups=");
+        for (int i = 0; i < 16; i++) { g_string_append_printf(g16, "@G%02d ", i); }
+        g_string_append_c(g16, '\n');
+        const char *const BADI[] = {
+          "[bands]\n40m=7045500\n[inbox]\ngroups=EMCOMM\n",
+          "[bands]\n40m=7045500\n[inbox]\ngroups=@EMCOMM OK1ABC\n",
+          "[bands]\n40m=7045500\n[inbox]\ngroups=@\n",
+          "[bands]\n40m=7045500\n[inbox]\ngroups=@EMCOMM!\n",
+          "[bands]\n40m=7045500\n[inbox]\ncalls=OK1ABC!\n",
+          g16->str,
+        };
+        gboolean iref = TRUE;
+        for (guint i = 0; i < G_N_ELEMENTS(BADI); i++) {
+          if (skim_hd_config_parse(&ic, BADI[i], strlen(BADI[i]), path, &ie)) {
+            printf("       (accepted: %s)\n", BADI[i]);
+            iref = FALSE;
+            skim_hd_config_clear(&ic);
+          } else if (!strstr(ie->message, "[inbox]")) {
+            printf("       (refused, not by [inbox]: %s)\n", ie->message);
+            iref = FALSE;
+          }
+          g_clear_error(&ie);
+        }
+        g_string_free(g16, TRUE);
+        check("[inbox] refused: a group without @ or #, a call among the groups, @ alone, a group with !, a call "
+              "with !, 16 groups beside the station's call", iref);
+      }
       /* [aprsis], [sondehub] (igate.h): off by default, the login call, the routes, refusals */
       {
         SkimHdConfig ag = { 0 };

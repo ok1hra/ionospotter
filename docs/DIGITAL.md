@@ -287,9 +287,14 @@ upozornění". What a user sees: MANUAL.md "Messages to the station", README
 
 - `src/headless/inbox.c` keeps; `js8_inbox.c` puts JS8 messages together;
   OHF's come from ohf.c's text callback. `[inbox] enabled` (on), `calls`
-  (blank = `[feed] call`'s base; calls, `@GROUP`s, `#NAME`s, at most 16,
+  (blank = `[feed] call`'s base; calls — and `@GROUP`s, `#NAME`s as
+  before), `groups` (2026-12-24, Dan: "přidej do inbox hlídání skupin,
+  oddělených mezerou … například @EMCOMM": `@GROUP`s and `#NAME`s only,
+  watched beside the calls, so a group never takes the station's own call
+  out — headless_main.c joins the two, each once). Both separated by
+  spaces or commas, 16 in all (a blank `calls` counts as one), each
   checked by `skim_hd_inbox_call_ok`, inline in inbox.h because config.c
-  is in many gates).
+  is in many gates.
 - **A call matches by its base**: any -SSID gone, the longest /-part —
   OK1ABC = OK1ABC/P = OL/OK1ABC = OK1ABC-7 (WIFILT's js8-inbox.js
   `sameStation`); a group or broadcast name only itself

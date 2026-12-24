@@ -8964,10 +8964,23 @@ int main(int argc, char **argv) {
       if (d) { *d = 0; }
       g_strstrip(base);
     }
-    const char *const one[] = { base, NULL };
-    const char *const *calls = c->inbox_calls ? (const char *const *)c->inbox_calls : base[0] ? one : NULL;
+    /* what is watched: the calls (blank = that base), then [inbox] groups,
+     * each once */
+    GPtrArray *w = g_ptr_array_new();
     char ok[32];
-    if (calls && calls[0] && skim_hd_inbox_call_ok(calls[0], ok, sizeof ok)) {
+    if (c->inbox_calls) {
+      for (char **p = c->inbox_calls; *p; p++) { g_ptr_array_add(w, *p); }
+    } else if (base[0] && skim_hd_inbox_call_ok(base, ok, sizeof ok)) {
+      g_ptr_array_add(w, base);
+    }
+    for (char **p = c->inbox_groups; p && *p; p++) {
+      gboolean dup = FALSE;
+      for (guint i = 0; i < w->len && !dup; i++) { dup = !g_ascii_strcasecmp(w->pdata[i], *p); }
+      if (!dup) { g_ptr_array_add(w, *p); }
+    }
+    g_ptr_array_add(w, NULL);
+    const char *const *calls = (const char *const *)w->pdata;
+    if (calls[0]) {
       char *path = g_build_filename(g_get_user_state_dir(), "ionospotter", "inbox.tsv", NULL);
       h->inbox = skim_hd_inbox_new(path, calls);
       char *list = g_strjoinv(", ", (char **)calls);
@@ -8976,9 +8989,10 @@ int main(int argc, char **argv) {
       g_free(list);
       g_free(path);
     } else {
-      h->inbox_why = g_strdup("no call to watch: [inbox] calls or [feed] call");
+      h->inbox_why = g_strdup("nothing to watch: [inbox] calls, groups or [feed] call");
       g_message("inbox: off — %s", h->inbox_why);
     }
+    g_ptr_array_free(w, TRUE);
   }
 
   if (c->js8) {                                      /* [js8]: before the web page reads it */
