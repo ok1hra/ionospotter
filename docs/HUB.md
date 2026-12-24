@@ -178,7 +178,8 @@ below; an older hub ignores what it does not know):
   last value (`endLabels` in charts.js: `Charts.line` `ends`, `Charts.area`
   `more` + `ends`; the right margin's repeated ticks give way, so the hub's
   IQ lost left the CPU chart); a worker's colour from `WORKER_HUES`
-  (app.js: cyan, magenta first — the hues no layer has); "What the decoders
+  (app.js: magenta, cyan first — the hues no layer has; magenta first since
+  2026-12-25, Dan: cyan ran into this PC's green temperature); "What the decoders
   let go" (the hub's rest in the modes' colours, each worker's part hatched
   in its colour — `Charts.area` `hatch` —, its IQ lost dashed at the right,
   beside the hub's own dotted) and Losses' sub-rows "of it on <name>",
