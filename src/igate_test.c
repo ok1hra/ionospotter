@@ -10,7 +10,12 @@
  *      login, # logresp verified, the lines, a frame once in 120 s, its own
  *      call's TNC2 left out, the server gone and the next line on a new
  *      login; an unverified login sends nothing), a SondeHub (a PUT whose
- *      body is the array, 500 tried again, 400 dropped).
+ *      body is the array, 500 tried again, 400 dropped), an ohfd.org (no
+ *      heartbeat without a dial, a 500 tried again, the spots — 503 again,
+ *      400 dropped, 200 deduped —, the day's count, a claimed call's 403
+ *      not tried every minute, heartbeats only, ohfd.org itself: canonical
+ *      only). Part 1 holds ohfd.org to open-hf-2800 v0.6.1-beta.6's
+ *      directory.rs tests and ohfd-org's validate.js.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -514,17 +519,345 @@ static void client_sondehub(void) {
   g_ptr_array_unref(h.bodies);
 }
 
+/* ---- ohfd.org (directory.rs's tests; ohfd-org's validate.js) ---------------------- */
+
+/* directory.rs's sample_weather_event */
+static SkimIgateOhfd weather(void) {
+  SkimIgateOhfd e = { .mode = "OHFD30", .rf_hz = 14087600.0, .snr_db = -18.4, .drift = 0.2, .call = "NT7S-2",
+                      .grid = "CN85kc", .has_pwr = TRUE, .pwr_dbm = -10, .seq = 1, .schema = 2,
+                      .payload = "{\"kind\":\"weather\",\"voltage_v\":4.8,\"temp_c\":19,\"pressure_hpa\":1016,"
+                                 "\"humidity_pct\":52,\"wind_kt\":4,\"alarm_flags\":0}" };
+  return e;
+}
+
+static void upstream_directory(void) {
+  char u[256];
+  /* public_directory_url_detection_works */
+  CHECK(skim_igate_ohfd_public("https://ohfd.org"), "ohfd.org");
+  CHECK(skim_igate_ohfd_public("https://ohfd.org."), "ohfd.org.");
+  CHECK(skim_igate_ohfd_public("https://www.ohfd.org/"), "www");
+  CHECK(skim_igate_ohfd_public("https://api.ohfd.org"), "api");
+  CHECK(skim_igate_ohfd_public("https://a@ohfd.org"), "user info");
+  CHECK(skim_igate_ohfd_public("https://ohfd.org#frag"), "a fragment");
+  CHECK(!skim_igate_ohfd_public("http://127.0.0.1:8787"), "a stand-in");
+  CHECK(!skim_igate_ohfd_public("https://my-ohfd.example.com"), "another site");
+  CHECK(!skim_igate_ohfd_public("https://notohfd.org"), "not under ohfd.org");
+  CHECK(skim_igate_ohfd_url("https://ohfd.org/", u, sizeof u) && !strcmp(u, "https://ohfd.org"), "the base: %s", u);
+  CHECK(skim_igate_ohfd_url("http://127.0.0.1:8787", u, sizeof u), "http to 127.0.0.1");
+  CHECK(skim_igate_ohfd_url("http://localhost:8787", u, sizeof u), "http to localhost");
+  CHECK(skim_igate_ohfd_url("http://[::1]:8787", u, sizeof u), "http to ::1");
+  CHECK(!skim_igate_ohfd_url("http://ohfd.org", u, sizeof u), "cleartext elsewhere");
+  CHECK(!skim_igate_ohfd_url("https://user:pass@ohfd.org", u, sizeof u), "user info");
+  CHECK(!skim_igate_ohfd_url("https://ohfd.org?x=1", u, sizeof u), "a query");
+  CHECK(!skim_igate_ohfd_url("https://ohfd.org#frag", u, sizeof u), "a fragment");
+  CHECK(!skim_igate_ohfd_url("https://", u, sizeof u), "no host");
+  CHECK(!skim_igate_ohfd_url("https://ohfd .org", u, sizeof u), "a space");
+  CHECK(!skim_igate_ohfd_url("ftp://ohfd.org", u, sizeof u), "ftp");
+  CHECK(skim_igate_ohfd_web_url(""), "no page");
+  CHECK(skim_igate_ohfd_web_url("https://nt7s.com/sdr"), "a page");
+  CHECK(!skim_igate_ohfd_web_url("http://nt7s.com"), "http");
+  CHECK(!skim_igate_ohfd_web_url("https://localhost"), "localhost");
+  CHECK(!skim_igate_ohfd_web_url("https://127.0.0.1"), "127.0.0.1");
+  CHECK(!skim_igate_ohfd_web_url("https://[::1]"), "::1");
+  CHECK(!skim_igate_ohfd_web_url("https://rig.local"), ".local");
+  CHECK(!skim_igate_ohfd_web_url("https://"), "no host");
+  /* heartbeat_and_spot_formatting_match_ohfd_org_api */
+  const guint d1[] = { 14085000 };
+  char *hb = skim_igate_ohfd_heartbeat("NT7S", "CN85kc", d1, 1, "ohfd-decode 0.6.1-beta.4", "KiwiSDR", "EFHW",
+                                       "https://nt7s.com", 5, "secret-token-123");
+  CHECK(hb && !strcmp(hb, "{\"callsign\":\"NT7S\",\"grid\":\"CN85kc\",\"dials_hz\":[14085000],\"software\":\"ohfd-decode "
+                          "0.6.1-beta.4\",\"rig\":\"KiwiSDR\",\"antenna\":\"EFHW\",\"web_url\":\"https://nt7s.com\","
+                          "\"spots_24h\":5,\"token\":\"secret-token-123\"}"), "the heartbeat: %s", hb);
+  g_free(hb);
+  hb = skim_igate_ohfd_heartbeat("OK1HRA", "JO60", d1, 1, "IonoSpotter 0.18.6", "", NULL, "", 0, NULL);
+  CHECK(hb && !strcmp(hb, "{\"callsign\":\"OK1HRA\",\"grid\":\"JO60\",\"dials_hz\":[14085000],\"software\":\"IonoSpotter "
+                          "0.18.6\",\"spots_24h\":0}"), "a bare heartbeat: %s", hb);
+  g_free(hb);
+  CHECK(!skim_igate_ohfd_heartbeat("NT7S", "CN85kc", NULL, 0, "x", "", "", "", 0, NULL), "no dial: no heartbeat");
+  const guint dw[] = { 100000 };
+  CHECK(!skim_igate_ohfd_heartbeat("NT7S", "CN85kc", dw, 1, "x", "", "", "", 0, NULL), "a dial under 1.8 MHz");
+  SkimIgateOhfd e = weather();
+  const gint64 t = 1798051772;                 /* 2026-12-23T18:49:32Z, the event's frame_start_utc */
+  char *sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(sp && !strcmp(sp, "{\"tx_call\":\"NT7S\",\"tx_ssid\":2,\"tx_grid\":\"CN85kc\",\"tx_pwr_dbm\":-10,\"tier\":\"OHFD30\","
+                          "\"schema_id\":2,\"telemetry\":{\"voltage_v\":4.8,\"temp_c\":19,\"pressure_hpa\":1016,"
+                          "\"humidity_pct\":52,\"wind_kt\":4,\"alarm_flags\":0},\"rx_call\":\"OK1HRA\",\"rx_grid\":\"JO70\","
+                          "\"freq_hz\":14087600,\"snr_db\":-18.4,\"ts_utc\":\"2026-12-23T18:49:32Z\"}"), "the spot: %s", sp);
+  g_free(sp);
+  /* non_finite_snr_is_rejected */
+  e.snr_db = NAN;
+  CHECK(!skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t), "NaN");
+  e.snr_db = INFINITY;
+  CHECK(!skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t), "inf");
+  e.snr_db = -46;
+  CHECK(!skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t), "under −45 dB");
+  e = weather();
+  e.rf_hz = 1000;
+  CHECK(!skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t), "no RF");
+  e = weather();
+  e.mode = "OHF2800";
+  CHECK(!skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t), "not an OHFD tier");
+  e = weather();
+  CHECK(!skim_igate_ohfd_spot(&e, "N0CALL", "JO70", t), "a placeholder receiver");
+  CHECK(!skim_igate_ohfd_spot(&e, "OK1HRA", "", t), "no locator");
+  e.call = "EA8/OK1ABC";                       /* CALLSIGN_RE: a suffix only */
+  CHECK(!skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t), "a prefixed call");
+  e.call = "OK1ABC/P-7";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA-10", "jo70", t);
+  CHECK(has(sp, "\"tx_call\":\"OK1ABC/P\",\"tx_ssid\":7") && has(sp, "\"rx_call\":\"OK1HRA-10\",\"rx_grid\":\"JO70\""),
+        "a suffix, the SSIDs: %s", sp);
+  g_free(sp);
+  e = weather();
+  e.grid = "";
+  e.has_pwr = FALSE;
+  e.schema = 7;
+  e.snr_db = -23.44;
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(sp && !has(sp, "tx_grid") && !has(sp, "tx_pwr_dbm") && !has(sp, "telemetry") && has(sp, "\"snr_db\":-23.4,") &&
+        has(sp, "\"schema_id\":7"), "no fix, no power, opaque bits: %s", sp);
+  g_free(sp);
+  e = weather();
+  e.pwr_dbm = 70;                              /* −30…60 or none: the rest of the spot stays */
+  e.grid = "CN85kc12";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(sp && !has(sp, "tx_pwr_dbm") && has(sp, "\"tx_grid\":\"CN85kc\""), "power out of range, 8 characters: %s", sp);
+  g_free(sp);
+  /* format_directory_telemetry by schema (our own JSON: nulls, extra keys) */
+  e = weather();
+  e.schema = 1;
+  e.payload = "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,\"voltage_mv\":4140,"
+              "\"speed_kt\":null,\"gps_live\":true,\"status_bits\":0}";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(has(sp, "\"telemetry\":{\"altitude_m\":12000,\"temp_c\":-40,\"voltage_v\":4.1,\"gps_live\":true}"), "a balloon: %s", sp);
+  g_free(sp);
+  e.schema = 3;
+  e.payload = "{\"kind\":\"aprs_telemetry\",\"ch\":[1,2,3,255],\"digital_bits\":0}";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(has(sp, "\"telemetry\":{\"channels\":[1,2,3,255]}"), "telemetry: %s", sp);
+  g_free(sp);
+  e.schema = 4;
+  e.payload = "{\"kind\":\"short_text\",\"category\":2,\"text\":\" QRV 40M \"}";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(has(sp, "\"telemetry\":{\"category\":2,\"text\":\"QRV 40M\"}"), "a short text: %s", sp);
+  g_free(sp);
+  e.schema = 6;
+  e.payload = "{\"kind\":\"precision_pos\",\"lat_sub7\":1,\"lon_sub7\":2,\"course_deg6\":3,\"speed_kt\":12,"
+              "\"voltage_mv\":3300,\"temp_c\":5}";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(has(sp, "\"telemetry\":{\"speed_kt\":12,\"voltage_v\":3.3,\"temp_c\":5}"), "a precise position: %s", sp);
+  g_free(sp);
+  e.schema = 0;
+  e.payload = "{\"kind\":\"beacon\",\"caps\":0,\"tag\":null}";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(sp && !has(sp, "telemetry"), "a beacon without a tag: %s", sp);
+  g_free(sp);
+  /* canonical_ohfd_rx_freq_matches_narrow_and_rejects_wide_and_other */
+  guint cn = 0;
+  for (const SkimIgateOhfdDial *d = SKIM_IGATE_OHFD_DIALS; d->band; d++) {
+    CHECK(skim_igate_ohfd_dial(d->hz, &cn) && cn == d->hz, "canonical %u (%s)", d->hz, d->band);
+    CHECK(skim_igate_ohfd_rf(d->hz + 2600.0), "a frame at %u + 2600", d->hz);
+  }
+  CHECK(skim_igate_ohfd_dial(14085100, &cn) && cn == 14085000, "a 100-Hz trim");
+  static const guint other[] = { 1845000, 3581000, 5357000, 7058000, 7088000, 14074000, 14095600, 14145000, 21165000,
+                                 28110000, 50330000, 14085500 };
+  for (guint i = 0; i < G_N_ELEMENTS(other); i++) {
+    CHECK(!skim_igate_ohfd_dial(other[i], NULL), "%u is not an OHFD dial", other[i]);
+  }
+  CHECK(skim_igate_ohfd_rf(14087600 + 400) && !skim_igate_ohfd_rf(14087600 + 401), "±400 Hz");
+  CHECK(!skim_igate_ohfd_rf(14147600), "20 m Wide");
+  /* validateCallsign */
+  static const char *const good[] = { "NT7S", "OK1HRA", "OK1HRA-10", "K7RX/P", "9A1A", "2E0XYZ", "VK2/" };
+  static const char *const badc[] = { "N0CALL", "MYCALL-3", "TEST", "AB", "OK1HRA-16", "EA8/OK1ABC", "OK1HRA-", "W1AW-TEST" };
+  for (guint i = 0; i < G_N_ELEMENTS(good) - 1; i++) { CHECK(skim_igate_ohfd_call(good[i]), "%s taken", good[i]); }
+  CHECK(!skim_igate_ohfd_call(good[G_N_ELEMENTS(good) - 1]), "VK2/ refused");
+  for (guint i = 0; i < G_N_ELEMENTS(badc); i++) { CHECK(!skim_igate_ohfd_call(badc[i]), "%s refused", badc[i]); }
+}
+
+/* a stand-in ohfd.org: its answers from a list a path (201 / 200 when it runs out) */
+typedef struct {
+  GPtrArray *hb, *sp;                /* bodies, in order                            */
+  guint hcode[4], nh, ah;
+  guint scode[4], ns, as;
+} Od;
+
+static void od_cb(SoupServer *srv, SoupServerMessage *m, const char *path, GHashTable *q, gpointer u) {
+  (void)srv;
+  (void)q;
+  Od *o = u;
+  SoupMessageBody *b = soup_server_message_get_request_body(m);
+  GBytes *by = soup_message_body_flatten(b);
+  char *body = g_strndup(g_bytes_get_data(by, NULL), g_bytes_get_size(by));
+  g_bytes_unref(by);
+  const gboolean post = !strcmp(soup_server_message_get_method(m), "POST");
+  const char *ct = soup_message_headers_get_content_type(soup_server_message_get_request_headers(m), NULL);
+  guint code = 404;
+  const char *rep = "{\"ok\":false,\"error\":\"Not found\"}";
+  if (post && ct && !strcmp(ct, "application/json") && !strcmp(path, "/api/v1/heartbeat")) {
+    g_ptr_array_add(o->hb, body);
+    body = NULL;
+    code = o->ah < o->nh ? o->hcode[o->ah++] : 200;
+    rep = code == 403 ? "{\"ok\":false,\"error\":\"Station token required to update claimed callsign\"}"
+        : code < 300 ? "{\"ok\":true,\"callsign\":\"OK1HRA\",\"status\":\"online\",\"claimed\":true}"
+        : "{\"ok\":false,\"error\":\"Internal\"}";
+  } else if (post && ct && !strcmp(ct, "application/json") && !strcmp(path, "/api/v1/spot")) {
+    g_ptr_array_add(o->sp, body);
+    body = NULL;
+    code = o->as < o->ns ? o->scode[o->as++] : 201;
+    rep = code == 200 ? "{\"ok\":true,\"deduped\":true,\"band\":\"20m\"}"
+        : code < 300 ? "{\"ok\":true,\"deduped\":false,\"band\":\"20m\"}"
+        : code == 400 ? "{\"ok\":false,\"error\":\"Invalid tx_call\"}" : "{\"ok\":false,\"error\":\"busy\"}";
+  }
+  g_free(body);
+  soup_server_message_set_status(m, code, NULL);
+  soup_server_message_set_response(m, "application/json", SOUP_MEMORY_COPY, rep, strlen(rep));
+}
+
+static gboolean od_wait(GPtrArray *a, guint n, int ms) {
+  const gint64 end = g_get_monotonic_time() + ms * 1000;
+  while (a->len < n && g_get_monotonic_time() < end) { spin(20); }
+  return a->len >= n;
+}
+
+static const char *at(GPtrArray *a, guint i) { return i < a->len ? g_ptr_array_index(a, i) : ""; }
+
+static void client_ohfd(void) {
+  Od o = { .hb = g_ptr_array_new_with_free_func(g_free), .sp = g_ptr_array_new_with_free_func(g_free),
+           .hcode = { 500 }, .nh = 1, .scode = { 503, 201, 400, 200 }, .ns = 4 };
+  SoupServer *srv = soup_server_new(NULL, NULL);
+  soup_server_add_handler(srv, "/api", od_cb, &o, NULL);
+  GError *err = NULL;
+  CHECK(soup_server_listen_local(srv, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &err), "listen");
+  GSList *uris = soup_server_get_uris(srv);
+  const guint port = uris ? (guint)g_uri_get_port(uris->data) : 0;
+  g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
+  char url[64];
+  g_snprintf(url, sizeof url, "http://127.0.0.1:%u/", port);
+  SkimHdIgateConfig c = { .ohfd = TRUE, .ohfd_url = url, .ohfd_call = "ok1hra", .grid4 = "JO60WA",
+                          .ohfd_web_url = "https://ionospotter.example.net", .ohfd_rig = "Red Pitaya",
+                          .ohfd_antenna = "Wire", .ohfd_token = "s3cret-token", .ohfd_spots = TRUE, .ohfd_hb_s = 3,
+                          .version = "IonoSpotter 0.18.6", .retry_s = 1 };
+  SkimHdIgate *g = skim_hd_igate_new(&c);
+  spin(1500);
+  CHECK(o.hb->len == 0, "no dial scanned: no heartbeat (%u)", o.hb->len);
+  char *j = skim_hd_igate_ohfd_json(g, FALSE);
+  CHECK(has(j, "\"state\":\"idle\"") && has(j, "\"dials\":[]") && !has(j, "token") && !has(j, "url"), "idle: %s", j);
+  g_free(j);
+  const double dials[] = { 14085000.0, 7044000.0, 14085000.0 };
+  skim_hd_igate_ohfd_dials(g, dials, 3);
+  /* a 500 first: again after retry_s (1 s), then 200 */
+  CHECK(od_wait(o.hb, 2, 5000), "the heartbeat, again after a 500 (%u)", o.hb->len);
+  CHECK(!strcmp(at(o.hb, 0), at(o.hb, 1)), "the same heartbeat");
+  CHECK(!strcmp(at(o.hb, 1), "{\"callsign\":\"OK1HRA\",\"grid\":\"JO60\",\"dials_hz\":[7044000,14085000],\"software\":"
+                             "\"IonoSpotter 0.18.6\",\"rig\":\"Red Pitaya\",\"antenna\":\"Wire\",\"web_url\":"
+                             "\"https://ionospotter.example.net\",\"spots_24h\":0,\"token\":\"s3cret-token\"}"),
+        "the heartbeat: %s", at(o.hb, 1));
+  spin(200);
+  j = skim_hd_igate_ohfd_json(g, TRUE);
+  CHECK(has(j, "\"state\":\"online\"") && has(j, "\"heartbeats\":1") && has(j, "\"hb_failed\":1") &&
+        has(j, "\"claimed\":true") && has(j, "\"dials\":[7044000,14085000]") && has(j, "\"url\":\"http://127.0.0.1:") &&
+        !has(j, "s3cret"), "online: %s", j);
+  g_free(j);
+  /* a frame: 503 then 201; the same frame again once; our own call never */
+  SkimIgateOhfd e = weather();
+  const gint64 t = g_get_real_time() / G_USEC_PER_SEC - 40;
+  skim_hd_igate_ohfd(g, &e, "20m", t, SKIM_IGATE_TO_OHFD);
+  skim_hd_igate_ohfd(g, &e, "20m", t, SKIM_IGATE_TO_OHFD);
+  SkimIgateOhfd me = weather();
+  me.call = "OK1HRA-5";
+  skim_hd_igate_ohfd(g, &me, "20m", t, SKIM_IGATE_TO_OHFD);
+  skim_hd_igate_ohfd(g, &e, "20m", t + 300, SKIM_IGATE_TO_APRS);     /* not a sink of ohfd.org */
+  CHECK(od_wait(o.sp, 2, 5000), "a spot, again after a 503 (%u)", o.sp->len);
+  CHECK(!strcmp(at(o.sp, 0), at(o.sp, 1)) && has(at(o.sp, 0), "\"tx_call\":\"NT7S\",\"tx_ssid\":2") &&
+        has(at(o.sp, 0), "\"rx_call\":\"OK1HRA\",\"rx_grid\":\"JO60\""), "the spot: %s", at(o.sp, 0));
+  /* a 400: dropped; a 200 deduped: counted apart */
+  SkimIgateOhfd e2 = weather();
+  e2.call = "K7RX";
+  skim_hd_igate_ohfd(g, &e2, "20m", t + 60, SKIM_IGATE_TO_OHFD);
+  e2.call = "W7ABC-1";
+  skim_hd_igate_ohfd(g, &e2, "20m", t + 60, SKIM_IGATE_TO_OHFD);
+  CHECK(od_wait(o.sp, 4, 5000), "two spots more (%u)", o.sp->len);
+  spin(2500);
+  CHECK(o.sp->len == 4, "a 400 not tried again (%u)", o.sp->len);
+  /* the next heartbeat at the interval (3 s), its day's count */
+  CHECK(od_wait(o.hb, 3, 6000) && has(at(o.hb, 2), "\"spots_24h\":3"), "the next heartbeat: %s", at(o.hb, 2));
+  j = skim_hd_igate_ohfd_json(g, FALSE);
+  CHECK(has(j, "\"sent\":1") && has(j, "\"deduped\":1") && has(j, "\"dropped\":1") && has(j, "\"spots_24h\":3") &&
+        has(j, "\"last\":\"W7ABC\"") && !has(j, "\"error\""), "the public status: %s", j);
+  printf("  ohfd.org status: %s\n", j);
+  g_free(j);
+  /* no dial any more: silent, idle */
+  skim_hd_igate_ohfd_dials(g, NULL, 0);
+  const guint nh = o.hb->len;
+  spin(4000);
+  CHECK(o.hb->len == nh, "no dial: no heartbeat (%u → %u)", nh, o.hb->len);
+  j = skim_hd_igate_ohfd_json(g, FALSE);
+  CHECK(has(j, "\"state\":\"idle\""), "idle again: %s", j);
+  g_free(j);
+  skim_hd_igate_free(g);
+  /* a claimed call without its token: refused, the server's words, not tried every minute */
+  o.hcode[0] = 403;
+  o.hcode[1] = 403;
+  o.nh = 2;
+  o.ah = 0;
+  c.ohfd_token = NULL;
+  c.ohfd_spots = FALSE;                        /* heartbeats only: a frame counted, never sent */
+  c.ohfd_hb_s = 60;
+  const guint h0 = o.hb->len, s0 = o.sp->len;
+  g = skim_hd_igate_new(&c);
+  skim_hd_igate_ohfd(g, &e, "20m", t, SKIM_IGATE_TO_OHFD);
+  skim_hd_igate_ohfd_dials(g, dials, 1);
+  CHECK(od_wait(o.hb, h0 + 1, 5000), "a heartbeat (%u)", o.hb->len);
+  spin(3000);
+  CHECK(o.hb->len == h0 + 1 && o.sp->len == s0, "refused: not again at once (%u), no spot (%u)", o.hb->len - h0,
+        o.sp->len - s0);
+  CHECK(!has(at(o.hb, h0), "token") && has(at(o.hb, h0), "\"spots_24h\":1"), "no token, the frame counted: %s",
+        at(o.hb, h0));
+  j = skim_hd_igate_ohfd_json(g, TRUE);
+  CHECK(has(j, "\"state\":\"refused\"") && has(j, "\"spots\":false") &&
+        has(j, "HTTP 403: Station token required to update claimed callsign"), "refused: %s", j);
+  g_free(j);
+  skim_hd_igate_free(g);
+  /* to ohfd.org itself: a frame off the canonical frequencies is skipped, the dials not canonical left out
+   * (nothing reaches the internet: the frame is refused before the queue, the heartbeat has no dial) */
+  c.ohfd_url = "https://ohfd.org";
+  c.ohfd_spots = TRUE;
+  g = skim_hd_igate_new(&c);
+  const double wide[] = { 14145000.0, 7088000.0 };
+  skim_hd_igate_ohfd_dials(g, wide, 2);
+  SkimIgateOhfd w = weather();
+  w.rf_hz = 14147600.0;
+  skim_hd_igate_ohfd(g, &w, "20m", t, SKIM_IGATE_TO_OHFD);
+  j = skim_hd_igate_ohfd_json(g, TRUE);
+  CHECK(has(j, "\"state\":\"idle\"") && has(j, "\"dials\":[]") && has(j, "\"skipped\":1") && has(j, "\"waiting\":0") &&
+        has(j, "\"url\":\"https://ohfd.org\""), "ohfd.org, wide only: %s", j);
+  g_free(j);
+  skim_hd_igate_free(g);
+  /* … without a square or a call: off */
+  c.grid4 = "";
+  g = skim_hd_igate_new(&c);
+  j = skim_hd_igate_ohfd_json(g, FALSE);
+  CHECK(!strcmp(j, "null"), "no locator: off (%s)", j);
+  g_free(j);
+  skim_hd_igate_free(g);
+  soup_server_disconnect(srv);
+  g_object_unref(srv);
+  g_ptr_array_unref(o.hb);
+  g_ptr_array_unref(o.sp);
+}
+
 int main(void) {
   printf("1. upstream ohf-igate's tests\n");
   upstream_aprs();
   upstream_edges();
   upstream_model();
   upstream_sondehub();
+  upstream_directory();
   printf("2. WIFILT's JS8 frames\n");
   wifilt_js8();
   printf("3. the client against stand-ins\n");
   client_aprs();
   client_sondehub();
+  client_ohfd();
   printf("igate: %d/%d checks passed\n", checks - fails, checks);
   return fails ? 1 : 0;
 }

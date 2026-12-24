@@ -277,8 +277,8 @@ enum {
 };
 #define SKIM_HD_R_ALL 0xffu
 enum { SKIM_HD_TO_TELNET, SKIM_HD_TO_RBN, SKIM_HD_TO_PSKR, SKIM_HD_TO_WSPRNET, SKIM_HD_TO_ARCHIVE,
-       SKIM_HD_TO_SERVER, SKIM_HD_TO_APRSIS, SKIM_HD_TO_SONDEHUB, SKIM_HD_TO_N };
-extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "sondehub" */
+       SKIM_HD_TO_SERVER, SKIM_HD_TO_APRSIS, SKIM_HD_TO_SONDEHUB, SKIM_HD_TO_OHFD, SKIM_HD_TO_N };
+extern const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N];   /* "telnet" … "ohfd_org" */
 extern const guint       SKIM_HD_TO_CAN[SKIM_HD_TO_N];   /* the modes each can take */
 extern const char *const SKIM_HD_R_NAME[8];              /* "CW" … "JTTY", "OHF", bit order */
 /* A spot's mode → its bit (0: none of the six) */
@@ -398,6 +398,16 @@ typedef struct {
   char            *aprsis_server;     /* host[:port]; NULL = rotate.aprs2.net */
   gboolean         sondehub_on;
   char            *sondehub_url;      /* NULL = SondeHub Amateur's API        */
+  /* [ohfd_org] (igate.h; Dan, 2026-12-24): the OHFD Skimmer Directory —
+   * a heartbeat while OHFD is scanned on a canonical dial, and [feed]
+   * ohfd_org= OHF: every OHFD frame as a spot (none = heartbeats only).
+   * Under [feed] call and [station] locator's 4 characters; the ownership
+   * token is not here: <state>/ionospotter/ohfd_org.token (POST /api/ohfd_org) */
+  gboolean         ohfd_on;
+  char            *ohfd_url;          /* NULL = https://ohfd.org              */
+  char            *ohfd_web_url;      /* the station's public https page; NULL */
+  char            *ohfd_rig;          /* NULL = none (≤ 64 characters)        */
+  char            *ohfd_antenna;      /* NULL = none (≤ 64 characters)        */
   /* [link] (docs/LINK.md): the page in a browser and another web
    * application there exchange messages (window.postMessage) — spots out,
    * a frequency in. origins: the applications' origins, each
@@ -727,6 +737,8 @@ char *skim_hd_config_aprsis_call(const SkimHdConfig *cfg);
 /* <state>/ionospotter/aprsis.pass (the passcode, kept out of the config: its
  * text goes into analysis.db and the datalog). Newly allocated. */
 char *skim_hd_config_aprsis_pass_path(void);
+/* ohfd.org's ownership token: <state>/ionospotter/ohfd_org.token (0600) */
+char *skim_hd_config_ohfd_token_path(void);
 
 /* A web application's origin as a browser writes it (event.origin):
  * "http://host", "https://host:8443", "http://[::1]:8080" — lower case, the

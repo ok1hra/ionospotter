@@ -292,6 +292,15 @@ static const char DEFAULT_CONFIG[] =
   "# centre of [station] locator's 4-character square. url = the API's (blank =\n"
   "# https://api.v2.sondehub.org/amateur/telemetry)\n"
   "enabled=false\n#url=\n"
+  "\n[ohfd_org]\n# the OHFD Skimmer Directory (ohfd.org, NT7S): while OHFD's beacons are\n"
+  "# scanned on a canonical dial, a heartbeat every 10 minutes lists this\n"
+  "# station there as online, and every OHFD frame heard goes there as a spot\n"
+  "# ([feed] ohfd_org=none: the heartbeat alone). Under [feed] call, the place\n"
+  "# [station] locator's 4 characters. url = the directory (blank =\n"
+  "# https://ohfd.org); web_url = this station's public https:// page, shown\n"
+  "# there; rig, antenna = words shown there. The ownership token is not kept\n"
+  "# here: Settings → Spots out, or <state>/ionospotter/ohfd_org.token\n"
+  "enabled=false\n#url=\n#web_url=\n#rig=\n#antenna=\n"
   "\n[server]\n# an IonoSpotter Server (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; [feed] call is the\n"
@@ -469,6 +478,10 @@ void skim_hd_config_clear(SkimHdConfig *cfg) {
   g_free(cfg->aprsis_call);
   g_free(cfg->aprsis_server);
   g_free(cfg->sondehub_url);
+  g_free(cfg->ohfd_url);
+  g_free(cfg->ohfd_web_url);
+  g_free(cfg->ohfd_rig);
+  g_free(cfg->ohfd_antenna);
   for (guint i = 0; i < G_N_ELEMENTS(cfg->mqtt_topic); i++) {
     g_free(cfg->mqtt_topic[i]);
     g_free(cfg->mqtt_prefix[i]);
@@ -597,6 +610,10 @@ char *skim_hd_config_aprsis_pass_path(void) {
   return g_build_filename(g_get_user_state_dir(), "ionospotter", "aprsis.pass", NULL);
 }
 
+char *skim_hd_config_ohfd_token_path(void) {
+  return g_build_filename(g_get_user_state_dir(), "ionospotter", "ohfd_org.token", NULL);
+}
+
 gboolean skim_hd_config_call_pass(const SkimHdConfig *cfg, const char *call) {
   if (cfg->filter_mycall && cfg->feed_call && cfg->feed_call[0] && near_mycall(cfg, call)) {
     return FALSE;
@@ -636,7 +653,7 @@ static gboolean bad(GError **error, const char *path, const char *fmt, ...) {
 }
 
 const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter", "wsprnet", "archive",
-                                                   "server", "aprsis", "sondehub" };
+                                                   "server", "aprsis", "sondehub", "ohfd_org" };
 /* the telnet feed and the archive take every mode; the RBN's port CW and
  * RTTY (FT8/FT4 too since 2026-12-20, below); PSK Reporter FT8, FT4
  * and JS8 (as WSJT-X and JS8Call report); WSPRnet WSPR */
@@ -659,7 +676,7 @@ const char *const SKIM_HD_TO_KEY[SKIM_HD_TO_N] = { "telnet", "rbn", "pskreporter
  * balloons (igate.h; Dan, 2026-12-23) */
 const guint SKIM_HD_TO_CAN[SKIM_HD_TO_N] = {
   SKIM_HD_R_ALL, SKIM_HD_R_CW | SKIM_HD_R_RTTY | SKIM_HD_R_FT8 | SKIM_HD_R_FT4, SKIM_HD_R_ALL,
-  SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL, SKIM_HD_R_OHF | SKIM_HD_R_JS8, SKIM_HD_R_OHF,
+  SKIM_HD_R_WSPR, SKIM_HD_R_ALL, SKIM_HD_R_ALL, SKIM_HD_R_OHF | SKIM_HD_R_JS8, SKIM_HD_R_OHF, SKIM_HD_R_OHF,
 };
 const char *const SKIM_HD_R_NAME[8] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
 
@@ -1760,6 +1777,48 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       h->sondehub_url = g_strdup(u);
     }
     g_free(u);
+  }
+  /* [ohfd_org] (igate.h; Dan, 2026-12-24): off by default */
+  if (!opt_bool(kf, "ohfd_org", "enabled", FALSE, &h->ohfd_on, path, error)) { return FALSE; }
+  {
+    char *u = g_key_file_get_string(kf, "ohfd_org", "url", NULL);
+    if (u && *g_strstrip(u)) {
+      char ok[512];
+      if (!skim_igate_ohfd_url(u, ok, sizeof ok)) {
+        gboolean r = bad(error, path, "[ohfd_org] url \"%s\": https://host (http:// only to this machine), "
+                         "no query, no user name", u);
+        g_free(u);
+        return r;
+      }
+      h->ohfd_url = g_strdup(ok);
+    }
+    g_free(u);
+    char *w = g_key_file_get_string(kf, "ohfd_org", "web_url", NULL);
+    if (w && *g_strstrip(w)) {
+      if (!skim_igate_ohfd_web_url(w)) {
+        gboolean r = bad(error, path, "[ohfd_org] web_url \"%s\": a public https:// address, 200 characters at most", w);
+        g_free(w);
+        return r;
+      }
+      h->ohfd_web_url = g_strdup(w);
+    }
+    g_free(w);
+    static const char *const words[] = { "rig", "antenna" };
+    char **to[] = { &h->ohfd_rig, &h->ohfd_antenna };
+    for (guint i = 0; i < G_N_ELEMENTS(words); i++) {
+      char *v = g_key_file_get_string(kf, "ohfd_org", words[i], NULL);
+      if (v && *g_strstrip(v)) {
+        gboolean plain = g_utf8_validate(v, -1, NULL) && g_utf8_strlen(v, -1) <= 64;
+        for (const char *x = v; plain && *x; x++) { plain = (guchar)*x >= 0x20 && *x != 0x7f && *x != '<' && *x != '>'; }
+        if (!plain) {
+          gboolean r = bad(error, path, "[ohfd_org] %s: 64 characters at most, no < or >", words[i]);
+          g_free(v);
+          return r;
+        }
+        *to[i] = g_strdup(v);
+      }
+      g_free(v);
+    }
   }
 
   if (!opt_bool(kf, "rbn", "enabled", FALSE, &h->rbn_on, path, error)) { return FALSE; }
@@ -2917,6 +2976,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       SKIM_HD_R_ALL,                           /* the IonoSpotter Server: every mode */
       SKIM_HD_R_OHF | SKIM_HD_R_JS8,           /* APRS-IS: while [aprsis] is on    */
       SKIM_HD_R_OHF,                           /* SondeHub: while [sondehub] is on */
+      SKIM_HD_R_OHF,                           /* ohfd.org: while [ohfd_org] is on  */
     };
     for (guint t = 0; ok && t < SKIM_HD_TO_N; t++) {
       h->route[t] = was[t] & SKIM_HD_TO_CAN[t];
@@ -3063,7 +3123,8 @@ const char *const SKIM_HD_EDITABLE[] = {
   "mqtt.topic2", "mqtt.prefix2", "mqtt.suffix2",
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "feed.aprsis", "feed.sondehub", "aprsis.enabled", "aprsis.call", "aprsis.server", "sondehub.enabled",
-  "sondehub.url",
+  "sondehub.url", "feed.ohfd_org", "ohfd_org.enabled", "ohfd_org.url", "ohfd_org.web_url", "ohfd_org.rig",
+  "ohfd_org.antenna",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level", "rbn.ft_port", "rbn.ft_host",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
@@ -3241,7 +3302,7 @@ char *skim_hd_config_import(const char *cur, gsize cur_len, const char *in_text,
  * page's own settings. */
 const char *const SKIM_HD_CLUSTER_KEEP[] = {
   "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "share", "link",
-  "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", "mqtt", "aprsis", "sondehub", NULL,
+  "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", "mqtt", "aprsis", "sondehub", "ohfd_org", NULL,
 };
 /* … a shared group's keys each side keeps: the feed's port and address,
  * where its own logs and databases lie, the RBN's raw feed the hub records */
@@ -3258,7 +3319,7 @@ const char *const SKIM_HD_CLUSTER_OFF[][2] = {
   { "voacap.enabled", "false" }, { "ft8.upload", "false" },     { "js8.upload", "false" },
   { "wspr.upload", "false" },    { "datalog.rbn", "" },         { "ohf.save", "false" },   /* the hub keeps them */
   { "feed.aprsis", "none" },     { "feed.sondehub", "none" },   { "aprsis.enabled", "false" },  /* the hub igates */
-  { "sondehub.enabled", "false" },
+  { "sondehub.enabled", "false" }, { "feed.ohfd_org", "none" }, { "ohfd_org.enabled", "false" },
   { NULL, NULL },
 };
 

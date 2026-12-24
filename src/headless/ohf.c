@@ -132,6 +132,7 @@ struct _Slot {
   guint64     deep_scans, deep_scans0, deep_frames;
   double      deep_ms, deep_ms0, deep_drop, deep_drop0;
   guint       deep_run;
+  gint64      deep_seen_ms;            /* wall ms of its last E or D line: scanned now */
 };
 
 struct _SkimHdOhf {
@@ -660,6 +661,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
   } else if (k == 'D' && nf >= 15) {
     /* D t hz tier snr drift stage call grid pwr seq schema raw brief json [det] */
     o->deeps++;
+    s->deep_seen_ms = now_ms();
     s->deep_frames++;
     Item *it = g_new0(Item, 1);
     it->kind = K_DEEP;
@@ -727,6 +729,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     }
   } else if (k == 'E' && nf >= 5) {
     /* E scans scan_ms frames dropped_s: this run's, every minute */
+    s->deep_seen_ms = now_ms();
     if (s->deep_run != run) {                    /* a new helper: the run before's into the base */
       s->deep_run = run;
       s->deep_scans0 += s->deep_scans;
@@ -1066,6 +1069,19 @@ static void jstr(GString *o, const char *v) {
   g_string_append_c(o, '"');
   skim_json_append(o, v);
   g_string_append_c(o, '"');
+}
+
+guint skim_hd_ohf_deep_live(SkimHdOhf *o, double *dials, guint max) {
+  if (!o) { return 0; }
+  const gint64 since = now_ms() - 150 * 1000;
+  guint n = 0;
+  g_mutex_lock(&o->lock);
+  for (guint i = 0; i < o->nslots && n < max; i++) {
+    const Slot *s = &o->slot[i];
+    if (s->deep && s->deep_seen_ms >= since) { dials[n++] = s->dial_hz; }
+  }
+  g_mutex_unlock(&o->lock);
+  return n;
 }
 
 char *skim_hd_ohf_status_json(SkimHdOhf *o) {

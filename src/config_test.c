@@ -1436,6 +1436,72 @@ int main(void) {
         check("[aprsis]/[sondehub] refused: call /P, SSID 16, 12 characters, port 99999, a path, enabled=maybe, "
               "an ftp url; a route of a mode it cannot take (sondehub=CW, aprsis=FT8)", aref);
       }
+      /* [ohfd_org] (igate.h): off by default, the route OHF, its words; refusals; a worker never */
+      {
+        SkimHdConfig og = { 0 };
+        GError *oe = NULL;
+        static const char O0[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA\n";
+        gboolean ook = skim_hd_config_parse(&og, O0, strlen(O0), path, &oe);
+        check("[ohfd_org]: off by default, [feed] ohfd_org = OHF (the switch decides), no url = ohfd.org",
+              ook && !og.ohfd_on && og.route[SKIM_HD_TO_OHFD] == SKIM_HD_R_OHF && !og.ohfd_url && !og.ohfd_web_url &&
+              !og.ohfd_rig && !og.ohfd_antenna && SKIM_HD_TO_CAN[SKIM_HD_TO_OHFD] == SKIM_HD_R_OHF &&
+              !strcmp(SKIM_HD_TO_KEY[SKIM_HD_TO_OHFD], "ohfd_org"));
+        if (ook) { skim_hd_config_clear(&og); }
+        static const char O1[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA\nohfd_org=none\n"
+                                 "[ohfd_org]\nenabled=true\nurl=https://ohfd.org/\nweb_url= https://ionospotter.example.net/ \n"
+                                 "rig=Red Pitaya STEMlab 122.88-16\nantenna= EFHW + wideband RX \n";
+        ook = skim_hd_config_parse(&og, O1, strlen(O1), path, &oe);
+        check("[ohfd_org] on: the url's trailing / gone, the page and the words trimmed; ohfd_org=none = heartbeats only",
+              ook && og.ohfd_on && g_strcmp0(og.ohfd_url, "https://ohfd.org") == 0 &&
+              g_strcmp0(og.ohfd_web_url, "https://ionospotter.example.net/") == 0 &&
+              g_strcmp0(og.ohfd_rig, "Red Pitaya STEMlab 122.88-16") == 0 &&
+              g_strcmp0(og.ohfd_antenna, "EFHW + wideband RX") == 0 && og.route[SKIM_HD_TO_OHFD] == 0);
+        if (!ook) { printf("       (%s)\n", oe->message); g_clear_error(&oe); }
+        if (ook) { skim_hd_config_clear(&og); }
+        GHashTable *of = g_hash_table_new(g_str_hash, g_str_equal);
+        g_hash_table_insert(of, "ohfd_org.enabled", "true");
+        g_hash_table_insert(of, "ohfd_org.web_url", "https://ionospotter.remoteqth.com");
+        g_hash_table_insert(of, "ohfd_org.rig", "Red Pitaya");
+        g_hash_table_insert(of, "feed.ohfd_org", "OHF");
+        char *ot = skim_hd_config_apply_form(INI, strlen(INI), of, &oe);
+        ook = ot && skim_hd_config_parse(&og, ot, strlen(ot), path, NULL);
+        check("[ohfd_org] from the page: read back (no token in the text)",
+              ook && og.ohfd_on && g_strcmp0(og.ohfd_web_url, "https://ionospotter.remoteqth.com") == 0 &&
+              g_strcmp0(og.ohfd_rig, "Red Pitaya") == 0 && og.route[SKIM_HD_TO_OHFD] == SKIM_HD_R_OHF &&
+              !strstr(ot, "token"));
+        if (ook) { skim_hd_config_clear(&og); }
+        g_free(ot);
+        g_hash_table_unref(of);
+        static const char *const BADO[] = {
+          "[bands]\n40m=7045500\n[ohfd_org]\nurl=http://ohfd.org\n",
+          "[bands]\n40m=7045500\n[ohfd_org]\nurl=https://ohfd.org/?x=1\n",
+          "[bands]\n40m=7045500\n[ohfd_org]\nurl=https://me:pw@ohfd.org\n",
+          "[bands]\n40m=7045500\n[ohfd_org]\nweb_url=http://example.net\n",
+          "[bands]\n40m=7045500\n[ohfd_org]\nweb_url=https://pc.local/\n",
+          "[bands]\n40m=7045500\n[ohfd_org]\nrig=<b>bold</b>\n",
+          "[bands]\n40m=7045500\n[ohfd_org]\nantenna=12345678901234567890123456789012345678901234567890123456789012345\n",
+          "[bands]\n40m=7045500\n[ohfd_org]\nenabled=maybe\n",
+          "[bands]\n40m=7045500\n[feed]\nohfd_org=JS8\n",
+        };
+        gboolean oref = TRUE;
+        for (guint i = 0; i < G_N_ELEMENTS(BADO); i++) {
+          if (skim_hd_config_parse(&og, BADO[i], strlen(BADO[i]), path, &oe)) {
+            printf("       (accepted: %s)\n", BADO[i]);
+            oref = FALSE;
+            skim_hd_config_clear(&og);
+          }
+          g_clear_error(&oe);
+        }
+        check("[ohfd_org] refused: http:// elsewhere, a query, user:pass@, an http or .local page, < >, 65 "
+              "characters, enabled=maybe, a route of JS8", oref);
+        gboolean keep = FALSE, off_on = FALSE, off_route = FALSE;
+        for (const char *const *k = SKIM_HD_CLUSTER_KEEP; *k; k++) { keep = keep || !strcmp(*k, "ohfd_org"); }
+        for (guint i = 0; SKIM_HD_CLUSTER_OFF[i][0]; i++) {
+          off_on = off_on || (!strcmp(SKIM_HD_CLUSTER_OFF[i][0], "ohfd_org.enabled") && !strcmp(SKIM_HD_CLUSTER_OFF[i][1], "false"));
+          off_route = off_route || (!strcmp(SKIM_HD_CLUSTER_OFF[i][0], "feed.ohfd_org") && !strcmp(SKIM_HD_CLUSTER_OFF[i][1], "none"));
+        }
+        check("[ohfd_org] the hub's own: kept by the hub, off on a worker (the hub sends)", keep && off_on && off_route);
+      }
       /* [server] (docs/SERVER.md): the url, the route; refusals */
       SkimHdConfig vc = { 0 };
       static const char SRV[] = "[bands]\n40m=7045500\n[feed]\ncall=OK1HRA\nserver=CW,FT8\n"

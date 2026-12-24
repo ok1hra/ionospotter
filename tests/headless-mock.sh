@@ -14,7 +14,8 @@
 # pinned one, and installs the real one from a local mirror when this
 # machine has it. [mqtt] subscribes to two topics of a stand-in broker:
 # their values in status.json for everyone, the broker and topics for the
-# manager only.
+# manager only. [ohfd_org] without a locator says why; its token is posted
+# on its own and kept in the state dir only.
 #
 #   headless-mock.sh <ionospotter>
 set -uo pipefail
@@ -129,6 +130,9 @@ suffix=°C
 topic2=rotator/az
 prefix2=Az
 suffix2=°
+[ohfd_org]
+enabled=true
+url=http://127.0.0.1:9
 EOF
 
 # the pinned DeepCW model, if this machine has one: the mirror for the
@@ -350,6 +354,23 @@ mqo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | mq)
 [[ $mql == "True None None Shack 21.5 °C None None | Az 123 ° None None" && $mqo == "$mql" &&
    $mqm == "True 127.0.0.1:$MQP subscribed Shack 21.5 °C shack/+/temp shack/attic/temp | Az 123 ° rotator/az rotator/az" ]]
 check "status.json mqtt: both topics' values with their words for the LAN and from outside, the broker and topics for the manager only ($mql | $mqm)" $?
+
+# [ohfd_org] (igate.h, 2026-12-24): no locator here — off and why, for
+# everyone; its token posted on its own: kept 0600 in the state dir, never in
+# the config or status.json, its state only in /api/config, forgotten again
+od() { python3 -c "import json,sys; o=json.load(sys.stdin)['ohfd_org']; print(o and o['state'], o and o.get('why'))" 2>&1; }
+o1=$(curl -s "$M/status.json" | od)
+t1=$(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H "Origin: $M" --data-urlencode 'token=short' "$M/api/ohfd_org")
+t2=$(curl -s -b "$T/jar" -H "Origin: $M" --data-urlencode 'token=gate-Tok3n-xyz' "$M/api/ohfd_org")
+t3=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $M" --data-urlencode 'token=gate-Tok3n-abc' "$M/api/ohfd_org")
+TF=$T/state/ionospotter/ohfd_org.token
+tm=$(stat -c %a "$TF" 2>&1); tc=$(cat "$TF" 2>&1)
+tj=$(curl -s -b "$T/jar" "$M/api/config" | python3 -c "import json,sys; print(json.load(sys.stdin)['ohfd_org']['token'])" 2>&1)
+tl=$(curl -s -b "$T/jar" "$M/status.json"; curl -s -b "$T/jar" "$M/api/config"; cat "$T/headless.ini")
+t4=$(curl -s -b "$T/jar" -H "Origin: $M" -d 'remove=1' "$M/api/ohfd_org")
+[[ $o1 == "off needs Locator" && $t1 == 400 && $t2 == '{"token":"set"}' && $t3 != 200 && $tm == 600 &&
+   $tc == gate-Tok3n-xyz && $tj == set && $tl != *Tok3n* && $t4 == '{"token":"none"}' && ! -e $TF ]]
+check "ohfd.org: off without a locator ($o1); the token refused short, set 0600 by a manager only, never shown, forgotten ($t1 $t2 $t3 $tm $tj $t4)" $?
 
 # spots to the RBN (2026-12-20, Dan): the call an RBN Aggregator logs in with
 # on the [rbn] port is status.json rbn.call — Status links the RBN's page of

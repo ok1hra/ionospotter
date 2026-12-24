@@ -394,10 +394,10 @@ Settings and Log stay closed until the password is set once, as above.
   and OHF by default — JTTY has no ADIF mode yet, PSK Reporter shows it as
   "JTTY"; CW, RTTY and WSPR when ticked — the CW and RTTY spots of this spotter and its workers, never a
   peer's, each call once an hour a band and mode), WSPRnet (WSPR), the spot
-  archive (every mode), APRS-IS (OHF, JS8) and SondeHub (OHF) — the last two
+  archive (every mode), APRS-IS (OHF, JS8), SondeHub (OHF) and ohfd.org (OHF) — the last three
   only while their own switch is on; a mode goes everywhere it can by default except
   CW/RTTY/WSPR to PSK Reporter. In the file:
-  `[feed] telnet=`, `rbn=`, `pskreporter=`, `wsprnet=`, `archive=`, `aprsis=`, `sondehub=`, mode
+  `[feed] telnet=`, `rbn=`, `pskreporter=`, `wsprnet=`, `archive=`, `aprsis=`, `sondehub=`, `ohfd_org=`, mode
   names comma-separated (`none` = nothing); a file without them is read from
   the switches of before (`[feed] rtty`, `[ft8]`/`[js8]` `feed` and `upload`,
   `[wspr] upload`). The web page shows every spot whatever is ticked. The
@@ -536,6 +536,28 @@ Settings and Log stay closed until the password is set once, as above.
   5 minutes while the server is away; `[feed] aprsis=` (OHF, JS8) and
   `sondehub=` (OHF) say which modes. Only the hub sends: a worker's frames
   come to it. Status links the igate on aprs.fi.
+- **The OHFD Skimmer Directory, opt-in** (`[ohfd_org]`, off by default;
+  Settings → Spots out → *OHFD Skimmer Directory*): [ohfd.org](https://ohfd.org)
+  (Jason NT7S) lists the stations that listen for OHFD. While OHFD is scanned
+  on one of its frequencies (the canonical Narrow dials, 160 m–6 m — the
+  helper's minute line or a frame within 150 s), a heartbeat every
+  10 minutes (sooner, after 4 minutes, when the dials change) lists this
+  station there as online with those dials and its spots of the last
+  24 hours; each OHFD frame heard on them goes there as a spot (`POST
+  /api/v1/spot`: the sender with its SSID, locator, power, tier, schema and
+  telemetry, this station, the frequency, SNR, the frame's start) — open-hf-2800's
+  `ohf-igate` `directory.rs`, checked against the directory's own validator.
+  Under `[feed] call` (a call the directory takes — no placeholder), the place
+  `[station] locator`'s 4 characters; `web_url` (this station's public https
+  page), `rig`, `antenna` are shown there; `url` is the directory (blank =
+  `https://ohfd.org`, another takes every dial). `[feed] ohfd_org=none` sends
+  the heartbeat alone. An optional ownership token (the first heartbeat with
+  it claims the call; from then on only heartbeats with it are taken) is set
+  on the page (`POST /api/ohfd_org`), kept in
+  `<state>/ionospotter/ohfd_org.token`, never in the settings file. A frame
+  the directory refuses is not sent again, one it could not take is tried
+  three times (15, 30 s; a busy answer after a minute); this station's own
+  call never. Only the hub sends. Status links ohfd.org while it is listed.
 - **The RBN feed** sends only validated CQ calls that were read twice (or are
   in MASTER.SCP), settled in the station table, and were read lately. A
   **learned feed gate** (a logistic model over what the pipeline knew when it
@@ -1486,6 +1508,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/aprsis.pass` | The igate's APRS-IS passcode (0600, set on the page; never in `headless.ini`) |
+| `~/.local/state/ionospotter/ohfd_org.token` | ohfd.org's ownership token (0600, set on the page; never in `headless.ini`) |
 | `~/.local/state/ionospotter/banner.img`, `speedtest.json`, `voacap/pred.bin`, `phase-<band>.bin` | The page's picture; the last connection test; the VOACAP prediction; a phased band's history |
 | `~/.local/state/ionospotter/rp/` | The Red Pitaya's SSH key and host keys (managed board), the board last found (`board`) |
 
@@ -1666,7 +1689,7 @@ written with the help of Claude Code.
 | [WIFILT](https://github.com/ok1hra/wifilt) JTTY receive log (`web/jtty/`) | the JTTY palette: messages growing as WSJT-X shows them | Dan OK1HRA (RemoteQTH.com) | GPL-3.0 |
 | [open-hf-2800](https://github.com/NT7S/open-hf-2800) (v0.6.1-beta.3, commit 50a75f4): its receiver and its Deep-SNR beacons (OHFD) ported to C (`src/ohf/`), its test vectors and RX fixtures (`tests/ohf/`), its band plan profiles' calling frequencies (`src/headless/ohf_dials.c`); its C SDK libohf as the reference of `ionospotter-ohf-ref` (fetched, never shipped) | the OHF decoder (`ionospotter-ohfd`) | Jason Milldrum NT7S | MIT (`src/ohf/LICENSE`) |
 | [WIFILT](https://github.com/ok1hra/wifilt) OHF port (`web/ohf/`, 82ca7c3 — the source the C port follows; its `ohf-deep.js` follows the C's OHFD) and its L2 Wire v2 reading (`src/headless/ohf_l2.c` after `ohf-l2.js`) | the OHF palette in the browser; the frames, files and chats the station reads | Dan OK1HRA (RemoteQTH.com), after NT7S's open-hf-2800 | GPL-3.0 |
-| open-hf-2800's `ohf-igate` (v0.6.1-beta.3: `aprs.rs`, `model.rs`, `sondehub.rs`) ported to C (`src/headless/igate.c`) | the igate: OHFD frames to APRS-IS by their schema, OHF's APRS stream re-pathed, OHFD balloons to SondeHub | Jason Milldrum NT7S | MIT |
+| open-hf-2800's `ohf-igate` (v0.6.1-beta.3: `aprs.rs`, `model.rs`, `sondehub.rs`; v0.6.1-beta.6: `directory.rs`) ported to C (`src/headless/igate.c`) | the igate: OHFD frames to APRS-IS by their schema, OHF's APRS stream re-pathed, OHFD balloons to SondeHub, the heartbeat and the spots of the OHFD Skimmer Directory | Jason Milldrum NT7S | MIT |
 | [WIFILT](https://github.com/ok1hra/wifilt) JS8 → APRS-IS gate (`js8-aprs-gate.js`, `js8-aprs.js`, `js8-protocol.js`'s data frames and message assembly) ported to C (`src/headless/js8_aprs.c`, `js8_unpack.c`, `igate.c`) | the igate's JS8 @APRSIS GRID and CMD | Dan OK1HRA (RemoteQTH.com), after JS8Call's APRS-IS gateway | GPL-3.0 |
 | [IP-rotator](https://github.com/ok1hra/IP-rotator) map data, DXCC prefix aliases, DX filter (`web/map/`) | the azimuthal map, a call's DXCC, the callsign filter | Dan OK1HRA | the author's own, here GPL-3.0-or-later |
 | [red-pitaya-notes](https://github.com/pavel-demin/red-pitaya-notes) FPGA build (`fpga/`: cores, modules, cfg, scripts; pinned in `fpga/VENDOR.md`) | the base of IonoSpotter's own bitstream for every board; the stock `sdr_receiver_hpsdr_122_88`, built from this tree | Pavel Demin | MIT |
@@ -1723,6 +1746,9 @@ it is shipped but the `.bit` it makes).
   passcode's hash comes from; **[SondeHub Amateur](https://amateur.sondehub.org)**
   (Project Horus / SondeHub) takes the OHFD balloons. APRS is a registered
   trademark of the late **Bob Bruninga WB4APR**.
+- **[ohfd.org](https://ohfd.org)**, the OHFD Skimmer Directory by **Jason
+  Milldrum NT7S** ([NT7S/ohfd-org](https://github.com/NT7S/ohfd-org), MIT),
+  lists the station and takes its OHFD spots.
 - **Philip Gladstone, N1DQ** runs [PSK Reporter](https://pskreporter.info);
   [WSPRnet](https://www.wsprnet.org) takes the WSPR spots;
   [wspr.aprsinfo.com](https://wspr.aprsinfo.com) is linked from the Status

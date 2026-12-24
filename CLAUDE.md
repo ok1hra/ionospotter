@@ -2484,6 +2484,43 @@ here; what was done and why is in git.
   server, peer or error), Settings → Spots out → APRS-IS and SondeHub,
   Status links aprs.fi (`/info/a/<call>`) and SondeHub. Not done: a live
   check (NT7S's recordings).
+- **The OHFD Skimmer Directory** (2026-12-24, Dan: "Implementuj odesilani
+  OHF spotu na OHFD podle Jasona" — NT7S's ohfd.org, API v1 in
+  NT7S/ohfd-org dfb7a27, MIT; open-hf-2800 v0.6.1-beta.6's
+  `ohf-igate/src/directory.rs` the reference client; igate.c, gates `igate`,
+  `config`, `ohf-product`, `headless-mock`): `[ohfd_org]` enabled (off),
+  url (blank = https://ohfd.org; http only to this machine), web_url (a
+  public https page), rig, antenna (≤ 64); route `[feed] ohfd_org=` (OHF;
+  none = heartbeats only). Thread `skim-ohfd`: `POST /api/v1/heartbeat`
+  every 10 min (`SKIM_IGATE_OHFD_HB_S`; new dials after ≥ 245 s, a failure
+  again in 60 s, a 4xx at the next interval) while OHFD is scanned on a
+  directory dial — `skim_hd_ohf_deep_live` (a slot's E or D line within
+  150 s, a worker's lines too), every 30 s from headless_main.c
+  (`ohfd_tick`) → `skim_hd_igate_ohfd_dials`; to ohfd.org itself only the
+  canonical Narrow dials (`SKIM_IGATE_OHFD_DIALS`, ±200 Hz; a frame ±400 Hz
+  of dial + 2600), another directory every dial. `POST /api/v1/spot` a
+  frame (`skim_igate_ohfd_spot`: tx_call + tx_ssid, grid, pwr −30…60,
+  tier, schema, telemetry by schema as upstream, rx_call = [feed] call,
+  rx_grid = the locator's 4 characters — Dan's word, never more —, freq,
+  SNR 0.1, ts_utc = the frame's start); a call the directory's
+  CALLSIGN_RE or placeholders refuse is skipped (`skim_igate_ohfd_call`),
+  our own base call never, the same frame once in 120 s; a 4xx but 429
+  dropped, else 3 tries (15, 30 s; 429 a minute), 30 min at most.
+  **The token never in headless.ini**: `<state>/ionospotter/ohfd_org.token`
+  (0600, `POST /api/ohfd_org token=|remove=1`, managers; /api/config
+  `ohfd_org.token` set | none); optional — the first heartbeat with one
+  claims the call, after that the directory answers 403 without it (no
+  auto-made token: a lost state dir would lock the call). status.json
+  `ohfd_org` {call, state idle|starting|online|failed|refused, dials,
+  heartbeats, claimed, spots_24h, sent, deduped, dropped, skipped…; url,
+  error for the manager} or {state off, why} (no locator, no call, a
+  call it refuses). Only the hub sends (CLUSTER_KEEP, CLUSTER_OFF). Status
+  links ohfd.org while online; Settings → Spots out → OHFD Skimmer
+  Directory (New makes a random token in the field). Since then
+  `h->igate` is behind `igate_rw` (GRWLock): the OHF/JS8 threads read it
+  while igate_start (a POST of the passcode or the token) replaced it.
+  Our bodies pass ohfd-org's validate.js. Not done: a live heartbeat (needs
+  Dan's word: it lists OK1HRA online publicly).
 - **Updates** (`[update]`, default `mode=auto`, `hour_utc=3`;
   `src/headless/update.c`, 2026-11-22 at Dan's request): once a day the
   GitHub API's latest release of ok1hra/ionospotter; a newer one is

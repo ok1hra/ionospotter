@@ -1,8 +1,9 @@
-/* igate.c — APRS-IS and SondeHub forwarding (igate.h).
+/* igate.c — APRS-IS, SondeHub and ohfd.org forwarding (igate.h).
  *
  * The formatters are open-hf-2800 v0.6.1-beta.3's ohf-igate (aprs.rs,
- * model.rs, sondehub.rs; NT7S, MIT) and WIFILT's js8-aprs-gate.js, line for
- * line; the gate `igate` holds them to upstream's own unit tests.
+ * model.rs, sondehub.rs; NT7S, MIT) — ohfd.org's v0.6.1-beta.6's
+ * directory.rs — and WIFILT's js8-aprs-gate.js, line for line; the gate
+ * `igate` holds them to upstream's own unit tests.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -649,6 +650,240 @@ char *skim_igate_js8_cmd(const char *from, const char *text, const char *igate_c
   return pk;
 }
 
+/* ---- ohfd.org (directory.rs; ohfd-org's validate.js) ------------------------------------- */
+
+/* CANONICAL_OHFD_DIALS_HZ (the profiles' TOML, docs/22-ohfd-skimmer-guide.md, US 60 m Ch2/Ch4) */
+const SkimIgateOhfdDial SKIM_IGATE_OHFD_DIALS[] = {
+  { "160m", 1850000 },  { "80m", 3585000 },   { "60m", 5354000 },   { "60m", 5346500 },
+  { "60m", 5371500 },   { "40m", 7044000 },   { "30m", 10145000 },  { "20m", 14085000 },
+  { "17m", 18106200 },  { "15m", 21085000 },  { "12m", 24926000 },  { "10m", 28105000 },
+  { "6m", 50335000 },   { "4m", 70275000 },   { NULL, 0 },
+};
+
+/* canonical_ohfd_band_for_rx_freq(dial, 2600): the receiver's OHFD centre
+ * within ±200 Hz of a canonical dial's */
+gboolean skim_igate_ohfd_dial(double dial_hz, guint *canon) {
+  if (!isfinite(dial_hz) || dial_hz < 0) { return FALSE; }
+  const guint64 rx = (guint64)llround(dial_hz) + SKIM_IGATE_OHFD_CENTRE;
+  for (const SkimIgateOhfdDial *d = SKIM_IGATE_OHFD_DIALS; d->band; d++) {
+    const guint64 c = (guint64)d->hz + SKIM_IGATE_OHFD_CENTRE;
+    if ((rx > c ? rx - c : c - rx) <= SKIM_IGATE_OHFD_DIAL_TOL) {
+      if (canon) { *canon = d->hz; }
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+/* is_canonical_ohfd_spot_rf_freq: ±(200 + 200) Hz of a canonical dial + 2600 Hz */
+gboolean skim_igate_ohfd_rf(double rf_hz) {
+  if (!isfinite(rf_hz) || rf_hz < 1800000.0 || rf_hz > 71000000.0) { return FALSE; }
+  const guint64 rf = (guint64)llround(rf_hz);
+  for (const SkimIgateOhfdDial *d = SKIM_IGATE_OHFD_DIALS; d->band; d++) {
+    const guint64 c = (guint64)d->hz + SKIM_IGATE_OHFD_CENTRE;
+    if ((rf > c ? rf - c : c - rf) <= SKIM_IGATE_OHFD_DIAL_TOL + 200) { return TRUE; }
+  }
+  return FALSE;
+}
+
+/* validateCallsign: 3–16 characters, CALLSIGN_RE, no placeholder (the base too) */
+gboolean skim_igate_ohfd_call(const char *raw) {
+  static const char *const placeholder[] = { "N0CALL", "NOCALL", "MYCALL", "TEST", "CALLSIGN", "XXXX", "W1AW-TEST" };
+  if (!raw) { return FALSE; }
+  char *s = g_ascii_strup(raw, -1);
+  g_strstrip(s);
+  const gsize n = strlen(s);
+  char base[24];
+  g_strlcpy(base, s, sizeof base);
+  base[strcspn(base, "-")] = 0;
+  gboolean ok = n >= 3 && n <= 16;
+  for (guint i = 0; ok && i < G_N_ELEMENTS(placeholder); i++) {
+    ok = strcmp(s, placeholder[i]) && strcmp(base, placeholder[i]);
+  }
+  ok = ok && g_regex_match_simple("^[A-Z0-9]{1,4}[0-9][A-Z0-9]{1,4}(?:/[A-Z0-9]{1,4})?(?:-(?:[0-9]|1[0-5]))?$", s, 0, 0);
+  g_free(s);
+  return ok;
+}
+
+/* normalize_grid as ohfd.org takes it: 4 or 6 characters, "CN85kc" (an 8-character one cut to 6) */
+static gboolean ohfd_grid(const char *raw, char out[7]) {
+  if (!raw) { return FALSE; }
+  while (g_ascii_isspace(*raw)) { raw++; }
+  gsize n = 0;
+  while (raw[n] && !g_ascii_isspace(raw[n])) { n++; }
+  if (n == 8) { n = 6; }
+  if (n != 4 && n != 6) { return FALSE; }
+  const char f1 = g_ascii_toupper(raw[0]), f2 = g_ascii_toupper(raw[1]);
+  if (f1 < 'A' || f1 > 'R' || f2 < 'A' || f2 > 'R' || !g_ascii_isdigit(raw[2]) || !g_ascii_isdigit(raw[3])) { return FALSE; }
+  out[0] = f1;
+  out[1] = f2;
+  out[2] = raw[2];
+  out[3] = raw[3];
+  out[4] = 0;
+  if (n == 6) {
+    const char s1 = g_ascii_tolower(raw[4]), s2 = g_ascii_tolower(raw[5]);
+    if (s1 < 'a' || s1 > 'x' || s2 < 'a' || s2 > 'x') { return FALSE; }
+    out[4] = s1;
+    out[5] = s2;
+    out[6] = 0;
+  }
+  return TRUE;
+}
+
+char *skim_igate_ohfd_heartbeat(const char *call, const char *grid, const guint *dials, guint n,
+                                const char *software, const char *rig, const char *antenna, const char *web_url,
+                                guint spots_24h, const char *token) {
+  GString *dl = g_string_new(NULL);
+  for (guint i = 0; i < n; i++) {
+    if (dials[i] >= 1800000 && dials[i] <= 71000000) { g_string_append_printf(dl, "%s%u", dl->len ? "," : "", dials[i]); }
+  }
+  if (!dl->len) {
+    g_string_free(dl, TRUE);
+    return NULL;
+  }
+  GString *o = g_string_new("{");
+  jtext(o, "callsign", call, TRUE);
+  jtext(o, "grid", grid, FALSE);
+  g_string_append_printf(o, ",\"dials_hz\":[%s]", dl->str);
+  g_string_free(dl, TRUE);
+  jtext(o, "software", software, FALSE);
+  if (rig && *rig) { jtext(o, "rig", rig, FALSE); }
+  if (antenna && *antenna) { jtext(o, "antenna", antenna, FALSE); }
+  if (web_url && *web_url) { jtext(o, "web_url", web_url, FALSE); }
+  g_string_append_printf(o, ",\"spots_24h\":%u", spots_24h);
+  if (token && *token) { jtext(o, "token", token, FALSE); }
+  g_string_append_c(o, '}');
+  return g_string_free(o, FALSE);
+}
+
+/* format_directory_telemetry: the schema's keys ohfd.org shows (NULL = none) */
+static char *ohfd_telemetry(const SkimIgateOhfd *ev) {
+  const char *p = ev->payload;
+  if (!p || *p != '{') { return NULL; }
+  GString *o = g_string_new(NULL);
+  gint64 i;
+  guint64 u;
+  double d;
+  int b;
+#define TI(k)                                                                   \
+  if (ji64(p, k, &i)) { g_string_append_printf(o, ",\"%s\":%" G_GINT64_FORMAT, k, i); }
+#define TU(k)                                                                   \
+  if (ju64(p, k, &u)) { g_string_append_printf(o, ",\"%s\":%" G_GUINT64_FORMAT, k, u); }
+#define TVOLT_MV                                                                \
+  if (jnum(p, "voltage_mv", &d)) { jnumber(o, "voltage_v", round(d / 100.0) / 10.0, "%.1f"); }
+#define TTEXT(k)                                                                \
+  {                                                                             \
+    char *s = jstr(p, k);                                                       \
+    if (s && *g_strstrip(s)) { jtext(o, k, s, FALSE); }                         \
+    g_free(s);                                                                  \
+  }
+  switch (ev->schema) {
+  case 0: TTEXT("tag"); break;
+  case 1:
+    TI("altitude_m");
+    TI("temp_c");
+    TVOLT_MV;
+    TI("speed_kt");
+    if ((b = jbool(p, "gps_live")) >= 0) { g_string_append_printf(o, ",\"gps_live\":%s", b ? "true" : "false"); }
+    break;
+  case 2:
+    if (jnum(p, "voltage_v", &d)) { jnumber(o, "voltage_v", round(d * 10.0) / 10.0, "%.1f"); }
+    TI("temp_c");
+    TI("pressure_hpa");
+    TI("humidity_pct");
+    TI("wind_kt");
+    TU("alarm_flags");
+    break;
+  case 3: {                                     /* "ch": [a,b,c,d] → "channels", the array as it is */
+    const char *v = jval(p, "ch");
+    const char *e = v && *v == '[' ? strchr(v, ']') : NULL;
+    if (e) {
+      char *in = g_strndup(v + 1, (gsize)(e - v - 1));
+      char **parts = g_strsplit(in, ",", -1);
+      g_free(in);
+      const guint np = g_strv_length(parts);
+      gboolean ok = np == 4;
+      for (guint k = 0; ok && k < np; k++) {
+        char *x = g_strstrip(parts[k]), *end = NULL;
+        g_ascii_strtod(x, &end);
+        ok = *x && end && !*end;
+      }
+      if (ok) { g_string_append_printf(o, ",\"channels\":[%s,%s,%s,%s]", parts[0], parts[1], parts[2], parts[3]); }
+      g_strfreev(parts);
+    }
+    break;
+  }
+  case 4:
+    TU("category");
+    TTEXT("text");
+    break;
+  case 6:
+    TI("speed_kt");
+    TVOLT_MV;
+    TI("temp_c");
+    break;
+  default: break;
+  }
+#undef TI
+#undef TU
+#undef TVOLT_MV
+#undef TTEXT
+  if (!o->len) {
+    g_string_free(o, TRUE);
+    return NULL;
+  }
+  o->str[0] = '{';                                /* the first ",": the object's brace */
+  g_string_append_c(o, '}');
+  return g_string_free(o, FALSE);
+}
+
+char *skim_igate_ohfd_spot(const SkimIgateOhfd *ev, const char *rx_call, const char *rx_grid, gint64 t) {
+  if (!ev || !ev->mode || !(isfinite(ev->rf_hz) && ev->rf_hz >= 1800000.0 && ev->rf_hz <= 71000000.0)) { return NULL; }
+  if (!isfinite(ev->snr_db) || ev->snr_db < -45.0 || ev->snr_db > 60.0) { return NULL; }
+  if (strcmp(ev->mode, "OHFD30") && strcmp(ev->mode, "OHFD60") && strcmp(ev->mode, "OHFD120")) { return NULL; }
+  /* split_callsign_ssid: the call and its SSID apart, both as ohfd.org takes them */
+  char *tx = g_ascii_strup(ev->call ? ev->call : "", -1);
+  g_strstrip(tx);
+  guint ssid = 0;
+  char *dash = strrchr(tx, '-');
+  if (dash && dash > tx && dash[1]) {
+    gboolean dig = TRUE;
+    for (const char *x = dash + 1; *x; x++) { dig = dig && g_ascii_isdigit(*x); }
+    const guint64 v = dig && strlen(dash + 1) <= 3 ? g_ascii_strtoull(dash + 1, NULL, 10) : 99;
+    if (v <= 15) {
+      ssid = (guint)v;
+      *dash = 0;
+    }
+  }
+  char rx[24], rgrid[7], tgrid[7];
+  const gboolean ok = skim_igate_ohfd_call(tx) && !strchr(tx, '-') && skim_igate_clean_call(rx_call, rx, sizeof rx) &&
+                      skim_igate_ohfd_call(rx) && ohfd_grid(rx_grid, rgrid);
+  if (!ok) {
+    g_free(tx);
+    return NULL;
+  }
+  char ts[24];
+  iso(ts, t);
+  GString *o = g_string_new("{");
+  jtext(o, "tx_call", tx, TRUE);
+  g_string_append_printf(o, ",\"tx_ssid\":%u", ssid);
+  if (ohfd_grid(ev->grid, tgrid)) { jtext(o, "tx_grid", tgrid, FALSE); }
+  if (ev->has_pwr && ev->pwr_dbm >= -30 && ev->pwr_dbm <= 60) { g_string_append_printf(o, ",\"tx_pwr_dbm\":%d", ev->pwr_dbm); }
+  jtext(o, "tier", ev->mode, FALSE);
+  g_string_append_printf(o, ",\"schema_id\":%u", ev->schema & 7u);
+  char *tl = ohfd_telemetry(ev);
+  if (tl) { g_string_append_printf(o, ",\"telemetry\":%s", tl); }
+  g_free(tl);
+  jtext(o, "rx_call", rx, FALSE);
+  jtext(o, "rx_grid", rgrid, FALSE);
+  g_string_append_printf(o, ",\"freq_hz\":%.0f", round(ev->rf_hz));
+  jnumber(o, "snr_db", round(ev->snr_db * 10.0) / 10.0, "%.1f");
+  jtext(o, "ts_utc", ts, FALSE);
+  g_string_append_c(o, '}');
+  g_free(tx);
+  return g_string_free(o, FALSE);
+}
+
 /* ---- the client ------------------------------------------------------------------------ */
 
 #define QUEUE_MAX      256          /* lines waiting; the oldest go first        */
@@ -656,6 +891,10 @@ char *skim_igate_js8_cmd(const char *from, const char *text, const char *igate_c
 #define SILENCE_S      90           /* the server's keepalives come every ~20 s  */
 #define UNVERIFIED_S   120
 #define SH_TRIES       5
+#define OD_TRIES       3            /* a spot to ohfd.org                         */
+#define OD_TTL_S       1800         /* … older is not sent (it takes ±1 h)        */
+#define OD_DIALS       16           /* validate.js reads 16 dials at most         */
+#define OD_RING        2048
 
 typedef struct {
   char  *s;
@@ -697,6 +936,23 @@ struct _SkimHdIgate {
   char *serr;
   char slast[16];
   guint64 ssent, sdropped, serrors;
+  /* ohfd.org (o_run's; under mu) */
+  gboolean od, od_spots, od_public;
+  char *od_url, *od_call, *od_web, *od_rig, *od_ant, *od_token;
+  guint od_hb_s, od_qsy_s, od_retry_s, od_sbase;
+  GThread *oth;
+  GQueue oq;                         /* spots' bodies (Job)                          */
+  guint od_dials[OD_DIALS], od_nd;   /* scanned now (canonical, or all for a stand-in) */
+  guint od_sent[OD_DIALS], od_ns;    /* … as the last heartbeat named them            */
+  gint64 od_hb_last, od_hb_next;     /* monotonic µs: the last one taken; not before  */
+  gint64 od_ring[OD_RING];           /* frames for ohfd.org (monotonic µs): spots_24h  */
+  guint od_rh, od_rn;
+  const char *ostate;                /* starting | online | failed | refused          */
+  gint64 osince, ohb_t, olast_t;     /* real s                                         */
+  char *oerr;
+  char olast[16];
+  gboolean oclaimed;
+  guint64 ohb, ohb_fail, osent, odeduped, odropped, oskipped, oerrors;
 };
 
 static gboolean stopped(SkimHdIgate *g) {
@@ -969,6 +1225,217 @@ static gpointer s_run(gpointer user) {
   return NULL;
 }
 
+/* ---- ohfd.org: the heartbeat and the spots, one thread -------------------------------- */
+
+static void o_fail(SkimHdIgate *g, const char *st, const char *fmt, ...) G_GNUC_PRINTF(3, 4);
+static void o_fail(SkimHdIgate *g, const char *st, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  char *e = g_strdup_vprintf(fmt, ap);
+  va_end(ap);
+  g_mutex_lock(&g->mu);
+  const gboolean is_new = !g->oerr || strcmp(g->oerr, e) != 0;
+  g_free(g->oerr);
+  g->oerr = e;
+  g->oerrors++;
+  if (st) {
+    if (g_strcmp0(g->ostate, st) != 0) { g->osince = g_get_real_time() / G_USEC_PER_SEC; }
+    g->ostate = st;
+  }
+  g_mutex_unlock(&g->mu);
+  if (is_new) { g_warning("ohfd.org: %s", e); }
+}
+
+/* POST a JSON body: the HTTP status (0 = no answer, *err why), *reply its body */
+static guint o_post(SkimHdIgate *g, SoupSession *ss, const char *url, const char *body, char **reply, char **err) {
+  *reply = NULL;
+  *err = NULL;
+  SoupMessage *m = soup_message_new("POST", url);
+  if (!m) {
+    *err = g_strdup_printf("\"%s\" is no URL", url);
+    return 0;
+  }
+  GBytes *b = g_bytes_new(body, strlen(body));
+  soup_message_set_request_body_from_bytes(m, "application/json", b);
+  g_bytes_unref(b);
+  GError *e = NULL;
+  GBytes *r = soup_session_send_and_read(ss, m, g->cancel, &e);
+  const guint code = r ? soup_message_get_status(m) : 0;
+  g_object_unref(m);
+  if (r) {
+    *reply = g_strndup(g_bytes_get_data(r, NULL), MIN(g_bytes_get_size(r), 4096));
+    g_bytes_unref(r);
+  }
+  if (e) {
+    *err = g_strdup(e->message);
+    g_error_free(e);
+  }
+  return code;
+}
+
+/* the server's words for a refusal ({"ok":false,"error":"…"}), else the code */
+static char *o_why(guint code, const char *reply) {
+  char *w = reply && *reply == '{' ? jstr(reply, "error") : NULL;
+  char *s = w ? skim_igate_sanitize(w, 160) : NULL;
+  char *o = s && *s ? g_strdup_printf("HTTP %u: %s", code, s) : g_strdup_printf("HTTP %u", code);
+  g_free(w);
+  g_free(s);
+  return o;
+}
+
+static guint o_spots24(SkimHdIgate *g) {           /* lock held */
+  const gint64 day = g_get_monotonic_time() - (gint64)86400 * G_USEC_PER_SEC;
+  while (g->od_rn && g->od_ring[g->od_rh] < day) {
+    g->od_rh = (g->od_rh + 1) % OD_RING;
+    g->od_rn--;
+  }
+  return g->od_rn;
+}
+
+static gboolean o_same(const guint *a, guint na, const guint *b, guint nb) {
+  if (na != nb) { return FALSE; }
+  for (guint i = 0; i < na; i++) {
+    if (a[i] != b[i]) { return FALSE; }
+  }
+  return TRUE;
+}
+
+static gpointer o_run(gpointer user) {
+  SkimHdIgate *g = user;
+  GMainContext *ctx = g_main_context_new();
+  g_main_context_push_thread_default(ctx);
+  SoupSession *ss = soup_session_new_with_options("timeout", 20, "idle-timeout", 60, "user-agent", g->version, NULL);
+  char *hb_url = g_strdup_printf("%s/api/v1/heartbeat", g->od_url), *sp_url = g_strdup_printf("%s/api/v1/spot", g->od_url);
+  for (;;) {
+    char *hb = NULL;
+    guint dials[OD_DIALS], nd = 0;
+    Job *j = NULL;
+    g_mutex_lock(&g->mu);
+    while (!g->stop) {
+      const gint64 now = g_get_monotonic_time();
+      /* the heartbeat: at once, then every interval, a new set of dials after QSY_S */
+      gint64 hb_at = G_MAXINT64;
+      if (g->od_nd) {
+        if (!g->od_hb_last) {
+          hb_at = g->od_hb_next;
+        } else {
+          gint64 at = g->od_hb_last + (gint64)g->od_hb_s * G_USEC_PER_SEC;
+          if (!o_same(g->od_dials, g->od_nd, g->od_sent, g->od_ns)) {
+            at = MIN(at, g->od_hb_last + (gint64)g->od_qsy_s * G_USEC_PER_SEC);
+          }
+          hb_at = MAX(at, g->od_hb_next);
+        }
+      }
+      if (hb_at <= now) {
+        nd = g->od_nd;
+        memcpy(dials, g->od_dials, nd * sizeof *dials);
+        hb = skim_igate_ohfd_heartbeat(g->od_call, g->grid4, dials, nd, g->version, g->od_rig, g->od_ant, g->od_web,
+                                       o_spots24(g), g->od_token);
+        if (hb) { break; }
+        g->od_hb_next = now + (gint64)g->od_hb_s * G_USEC_PER_SEC;
+        continue;
+      }
+      while ((j = g_queue_peek_head(&g->oq)) && now - j->t > (gint64)OD_TTL_S * G_USEC_PER_SEC) {
+        g_queue_pop_head(&g->oq);
+        g->odropped++;
+        job_free(j);
+      }
+      if (j && j->next <= now) {
+        g_queue_pop_head(&g->oq);
+        break;
+      }
+      gint64 until = j ? j->next : now + 60 * G_USEC_PER_SEC;
+      until = MIN(until, hb_at);
+      j = NULL;
+      g_cond_wait_until(&g->cond, &g->mu, until);
+    }
+    const gboolean st = g->stop;
+    g_mutex_unlock(&g->mu);
+    if (st) {
+      g_free(hb);
+      job_free(j);
+      break;
+    }
+    char *reply = NULL, *err = NULL;
+    if (hb) {
+      const guint code = o_post(g, ss, hb_url, hb, &reply, &err);
+      g_free(hb);
+      const gint64 now = g_get_monotonic_time();
+      if (code >= 200 && code < 300) {
+        g_mutex_lock(&g->mu);
+        const gboolean first = !g->ohb;
+        g->ohb++;
+        g->od_hb_last = now;
+        g->od_hb_next = 0;
+        memcpy(g->od_sent, dials, nd * sizeof *dials);
+        g->od_ns = nd;
+        g->ohb_t = g_get_real_time() / G_USEC_PER_SEC;
+        if (g_strcmp0(g->ostate, "online") != 0) { g->osince = g->ohb_t; }
+        g->ostate = "online";
+        g->oclaimed = jbool(reply, "claimed") == 1;
+        g_clear_pointer(&g->oerr, g_free);
+        g_mutex_unlock(&g->mu);
+        if (first) { g_message("ohfd.org: %s listed online (%u dial%s)", g->od_call, nd, nd == 1 ? "" : "s"); }
+      } else if (code && code >= 400 && code < 500 && code != 429) {
+        char *w = o_why(code, reply);           /* it will not do better: the next one at the interval */
+        g_mutex_lock(&g->mu);
+        g->ohb_fail++;
+        g->od_hb_last = now;
+        memcpy(g->od_sent, dials, nd * sizeof *dials);
+        g->od_ns = nd;
+        g_mutex_unlock(&g->mu);
+        o_fail(g, "refused", "the heartbeat refused — %s", w);
+        g_free(w);
+      } else if (!(err && g_cancellable_is_cancelled(g->cancel))) {
+        char *w = code ? o_why(code, reply) : g_strdup(err ? err : "no answer");
+        g_mutex_lock(&g->mu);
+        g->ohb_fail++;
+        g->od_hb_next = now + (gint64)g->od_retry_s * G_USEC_PER_SEC;
+        g_mutex_unlock(&g->mu);
+        o_fail(g, "failed", "the heartbeat — %s", w);
+        g_free(w);
+      }
+    } else {
+      const guint code = o_post(g, ss, sp_url, j->s, &reply, &err);
+      if (code >= 200 && code < 300) {
+        g_mutex_lock(&g->mu);
+        if (jbool(reply, "deduped") == 1) { g->odeduped++; } else { g->osent++; }
+        g->olast_t = g_get_real_time() / G_USEC_PER_SEC;
+        char *tc = jstr(j->s, "tx_call");
+        g_strlcpy(g->olast, tc ? tc : "", sizeof g->olast);
+        g_free(tc);
+        g_mutex_unlock(&g->mu);
+        job_free(j);
+      } else if (err && g_cancellable_is_cancelled(g->cancel)) {
+        job_free(j);
+      } else {
+        const gboolean refused = code >= 400 && code < 500 && code != 429;
+        char *w = code ? o_why(code, reply) : g_strdup(err ? err : "no answer");
+        o_fail(g, NULL, "a spot %s — %s", refused || j->tries + 1 >= OD_TRIES ? "dropped" : "to be tried again", w);
+        g_free(w);
+        g_mutex_lock(&g->mu);
+        if (refused || ++j->tries >= OD_TRIES) {
+          g->odropped++;
+          job_free(j);
+        } else {                                  /* 15, 30 s; a 429 after its minute */
+          const guint wait = code == 429 ? MAX(g->od_sbase, 60u) : g->od_sbase << (j->tries - 1);
+          j->next = g_get_monotonic_time() + (gint64)wait * G_USEC_PER_SEC;
+          g_queue_push_head(&g->oq, j);
+        }
+        g_mutex_unlock(&g->mu);
+      }
+    }
+    g_free(reply);
+    g_free(err);
+  }
+  g_free(hb_url);
+  g_free(sp_url);
+  g_object_unref(ss);
+  g_main_context_pop_thread_default(ctx);
+  g_main_context_unref(ctx);
+  return NULL;
+}
+
 SkimHdIgate *skim_hd_igate_new(const SkimHdIgateConfig *c) {
   SkimHdIgate *g = g_new0(SkimHdIgate, 1);
   g->call = g_ascii_strup(c->call ? c->call : "", -1);
@@ -995,8 +1462,32 @@ SkimHdIgate *skim_hd_igate_new(const SkimHdIgateConfig *c) {
   /* the passcode is the call's (config.c checks it; a stand-in server may not) */
   g->aprs = c->aprs && g->call[0];
   g->sh = c->sondehub && g->uploader[0];
+  /* ohfd.org: a base it takes, the station's call and its square */
+  char ou[512];
+  g_queue_init(&g->oq);
+  g->ostate = "starting";
+  g->osince = g->asince;
+  g->od = c->ohfd && skim_igate_ohfd_url(c->ohfd_url && *c->ohfd_url ? c->ohfd_url : SKIM_IGATE_OHFD_URL, ou, sizeof ou) &&
+          c->ohfd_call && *c->ohfd_call && strlen(g->grid4) == 4;
+  if (g->od) {
+    g->od_url = g_strdup(ou);
+    g->od_public = skim_igate_ohfd_public(ou);
+    g->od_call = g_ascii_strup(c->ohfd_call, -1);
+    g_strstrip(g->od_call);
+    g->od_web = g_strdup(c->ohfd_web_url && skim_igate_ohfd_web_url(c->ohfd_web_url) ? c->ohfd_web_url : "");
+    g_strstrip(g->od_web);
+    g->od_rig = skim_igate_sanitize(c->ohfd_rig ? c->ohfd_rig : "", 64);
+    g->od_ant = skim_igate_sanitize(c->ohfd_antenna ? c->ohfd_antenna : "", 64);
+    g->od_token = g_strdup(c->ohfd_token && strlen(c->ohfd_token) >= 8 && strlen(c->ohfd_token) <= 128 ? c->ohfd_token : "");
+    g->od_spots = c->ohfd_spots;
+    g->od_hb_s = c->ohfd_hb_s ? c->ohfd_hb_s : SKIM_IGATE_OHFD_HB_S;
+    g->od_qsy_s = MIN((guint)SKIM_IGATE_OHFD_QSY_S, g->od_hb_s);
+    g->od_retry_s = c->retry_s ? c->retry_s : SKIM_IGATE_OHFD_RETRY_S;
+    g->od_sbase = c->retry_s ? c->retry_s : 15;
+  }
   if (g->aprs) { g->ath = g_thread_new("skim-aprsis", a_run, g); }
   if (g->sh) { g->sth = g_thread_new("skim-sondehub", s_run, g); }
+  if (g->od) { g->oth = g_thread_new("skim-ohfd", o_run, g); }
   return g;
 }
 
@@ -1009,8 +1500,10 @@ void skim_hd_igate_free(SkimHdIgate *g) {
   g_cancellable_cancel(g->cancel);
   if (g->ath) { g_thread_join(g->ath); }
   if (g->sth) { g_thread_join(g->sth); }
+  if (g->oth) { g_thread_join(g->oth); }
   g_queue_clear_full(&g->aq, job_free);
   g_queue_clear_full(&g->sq, job_free);
+  g_queue_clear_full(&g->oq, job_free);
   g_hash_table_unref(g->seen);
   g_object_unref(g->cancel);
   g_mutex_clear(&g->mu);
@@ -1025,6 +1518,14 @@ void skim_hd_igate_free(SkimHdIgate *g) {
   g_free(g->aerr);
   g_free(g->apeer);
   g_free(g->serr);
+  g_free(g->od_url);
+  g_free(g->od_call);
+  g_free(g->od_web);
+  g_free(g->od_rig);
+  g_free(g->od_ant);
+  if (g->od_token) { memset(g->od_token, 0, strlen(g->od_token)); }
+  g_free(g->od_token);
+  g_free(g->oerr);
   g_free(g);
 }
 
@@ -1092,7 +1593,58 @@ void skim_hd_igate_ohfd(SkimHdIgate *g, const SkimIgateOhfd *ev, const char *ban
     g_mutex_unlock(&g->mu);
     g_free(body);
   }
+  /* ohfd.org: from a canonical frequency only (to ohfd.org itself, as upstream),
+   * never this station's own frame back; a spot it would refuse is skipped */
+  if (g->od && (sinks & SKIM_IGATE_TO_OHFD) && !skim_igate_same_base(ev->call, g->od_call)) {
+    const gint64 t = frame_start > 0 ? frame_start : g_get_real_time() / G_USEC_PER_SEC;
+    char *body = !g->od_public || skim_igate_ohfd_rf(ev->rf_hz) ? skim_igate_ohfd_spot(ev, g->od_call, g->grid4, t) : NULL;
+    g_mutex_lock(&g->mu);
+    if (!body) {
+      g->oskipped++;
+    } else if (fresh(g, g_strdup_printf("o|%s|%s|%" G_GINT64_FORMAT, up, ev->mode ? ev->mode : "", t / 30))) {
+      if (g->od_rn == OD_RING) {                 /* the oldest out: the count stays a day's at most */
+        g->od_rh = (g->od_rh + 1) % OD_RING;
+        g->od_rn--;
+      }
+      g->od_ring[(g->od_rh + g->od_rn++) % OD_RING] = g_get_monotonic_time();
+      if (g->od_spots) {                         /* else heartbeats only: counted, not sent */
+        push(g, &g->oq, body, &g->odropped);
+        body = NULL;
+      }
+    }
+    g_mutex_unlock(&g->mu);
+    g_free(body);
+  }
   g_free(up);
+}
+
+static int cmp_u(gconstpointer a, gconstpointer b) {
+  const guint x = *(const guint *)a, y = *(const guint *)b;
+  return x < y ? -1 : x > y;
+}
+
+void skim_hd_igate_ohfd_dials(SkimHdIgate *g, const double *dials, guint n) {
+  if (!g || !g->od) { return; }
+  guint d[OD_DIALS], nd = 0;
+  for (guint i = 0; i < n && nd < OD_DIALS; i++) {
+    guint hz = 0;
+    if (g->od_public ? !skim_igate_ohfd_dial(dials[i], &hz) : !(isfinite(dials[i]) && dials[i] >= 1800000.0 &&
+                                                                 dials[i] <= 71000000.0)) {
+      continue;
+    }
+    if (!g->od_public) { hz = (guint)llround(dials[i]); }
+    gboolean dup = FALSE;
+    for (guint k = 0; k < nd; k++) { dup = dup || d[k] == hz; }
+    if (!dup) { d[nd++] = hz; }
+  }
+  qsort(d, nd, sizeof *d, cmp_u);
+  g_mutex_lock(&g->mu);
+  if (!o_same(d, nd, g->od_dials, g->od_nd)) {
+    memcpy(g->od_dials, d, nd * sizeof *d);
+    g->od_nd = nd;
+    g_cond_broadcast(&g->cond);
+  }
+  g_mutex_unlock(&g->mu);
 }
 
 void skim_hd_igate_tnc2(SkimHdIgate *g, const char *src, const guint8 *info, gsize n) {
@@ -1210,6 +1762,37 @@ char *skim_hd_igate_aprs_json(SkimHdIgate *g, gboolean manager) {
     g_free(srv);
     jopt(o, "peer", g->apeer);
     jopt(o, "error", g->aerr);
+  }
+  g_mutex_unlock(&g->mu);
+  g_string_append_c(o, '}');
+  return g_string_free(o, FALSE);
+}
+
+char *skim_hd_igate_ohfd_json(SkimHdIgate *g, gboolean manager) {
+  if (!g || !g->od) { return g_strdup("null"); }
+  GString *o = g_string_new("{");
+  g_mutex_lock(&g->mu);
+  jtext(o, "call", g->od_call, TRUE);
+  /* idle: no OHFD dial scanned now — nothing said, the directory ages it */
+  jtext(o, "state", g->od_nd ? g->ostate : "idle", FALSE);
+  g_string_append_printf(o, ",\"since\":%" G_GINT64_FORMAT ",\"dials\":[", g->osince);
+  for (guint i = 0; i < g->od_nd; i++) { g_string_append_printf(o, "%s%u", i ? "," : "", g->od_dials[i]); }
+  g_string_append_printf(o, "],\"spots\":%s,\"heartbeats\":%" G_GUINT64_FORMAT ",\"hb_failed\":%" G_GUINT64_FORMAT,
+                         g->od_spots ? "true" : "false", g->ohb, g->ohb_fail);
+  if (g->ohb_t) { g_string_append_printf(o, ",\"hb_t\":%" G_GINT64_FORMAT, g->ohb_t); } else { g_string_append(o, ",\"hb_t\":null"); }
+  g_string_append_printf(o, ",\"claimed\":%s,\"spots_24h\":%u,\"sent\":%" G_GUINT64_FORMAT ",\"deduped\":%" G_GUINT64_FORMAT
+                         ",\"waiting\":%u,\"dropped\":%" G_GUINT64_FORMAT ",\"skipped\":%" G_GUINT64_FORMAT
+                         ",\"errors\":%" G_GUINT64_FORMAT, g->oclaimed ? "true" : "false", o_spots24(g), g->osent,
+                         g->odeduped, g_queue_get_length(&g->oq), g->odropped, g->oskipped, g->oerrors);
+  if (g->olast_t) {
+    g_string_append_printf(o, ",\"last_t\":%" G_GINT64_FORMAT, g->olast_t);
+    jtext(o, "last", g->olast, FALSE);
+  } else {
+    g_string_append(o, ",\"last_t\":null,\"last\":null");
+  }
+  if (manager) {
+    jtext(o, "url", g->od_url, FALSE);
+    jopt(o, "error", g->oerr);
   }
   g_mutex_unlock(&g->mu);
   g_string_append_c(o, '}');

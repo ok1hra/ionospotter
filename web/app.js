@@ -833,6 +833,8 @@ function renderStatus(d) {
   $('#aprs-link').hidden = !agOn;
   const shOn = !!(d.sondehub && d.sondehub.state !== 'off' && (d.sondehub.sent || 0) > 0);
   $('#sh-link').hidden = !shOn;
+  const odOn = !!(d.ohfd_org && d.ohfd_org.state === 'online');   // the OHFD Skimmer Directory lists it now
+  $('#ohfd-link').hidden = !odOn;
   // Settings → Spots out → RBN: each FT8/FT4 dial's port (an FT# source each)
   { const fd = $('#rbn-ft-dials'), ds = rb && rb.ft && rb.ft.dials;
     if (fd) {
@@ -844,7 +846,7 @@ function renderStatus(d) {
       }
     }
   }
-  $('#map-links').hidden = !wsprOn && !pkOn && !rbOn && !agOn && !shOn;
+  $('#map-links').hidden = !wsprOn && !pkOn && !rbOn && !agOn && !shOn && !odOn;
   const sumDec = (f) => decoded.reduce((a, b) => a + (f(b) || 0), 0);
   const ro = (k, v, tip) => `<span${tip ? ` title="${esc(tip)}"` : ''}>${k} <b>${v}</b></span>`;
   const anyRtty = decoded.some((b) => b.rtty);
@@ -1024,6 +1026,7 @@ function renderStatus(d) {
   renderDatalog(d.datalog);
   renderMqtt(d.mqtt);
   renderIgate(d.aprsis, d.sondehub);
+  renderOhfd(d.ohfd_org);
   if (tab === 'stats') renderStatsSummary();
   window.dispatchEvent(new CustomEvent('sk-status'));   // dbsearch.js: the counts beside the search
 }
@@ -5406,6 +5409,7 @@ function fillSettings(d) {
   }
   drawRoutes();
   aprsPassShow();
+  ohfdTokShow();
   cpuShow(d.cpu);
   applyLock(f, d.may_change);
   f.classList.toggle('locked', !d.may_change);
@@ -7960,7 +7964,7 @@ on('#radio-list', 'click', (e) => {
 // before taken over) and what each can take; every mode everywhere by default.
 const ROUTE_TO = [['telnet', 'Telnet feed'], ['rbn', 'RBN Aggregator'], ['pskreporter', 'PSK Reporter'],
   ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive'], ['server', 'IonoSpotter Server'], ['aprsis', 'APRS-IS'],
-  ['sondehub', 'SondeHub']];
+  ['sondehub', 'SondeHub'], ['ohfd_org', 'ohfd.org']];
 const ROUTE_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['FT8', 'ft8'], ['FT4', 'ft4'], ['JS8', 'js8'], ['WSPR', 'wspr'], ['JTTY', 'jtty'], ['OHF', 'ohf']];
 const routeSet = (t) => new Set((($(`[name="feed.${t}"]`) || {}).value || '').split(',')
   .map((x) => x.trim().toUpperCase()).filter((x) => x && x !== 'NONE'));
@@ -7981,6 +7985,8 @@ function routeState(t) {
       : ps !== 'set' ? ['warn', 'needs its passcode'] : null;
   }
   if (t === 'sondehub') return !chk('sondehub.enabled') ? ['off', 'off — APRS-IS and SondeHub below']
+    : !call || loc.length < 4 ? ['warn', `needs ${[!call ? 'Call' : '', loc.length < 4 ? 'Locator' : ''].filter(Boolean).join(' and ')}`] : null;
+  if (t === 'ohfd_org') return !chk('ohfd_org.enabled') ? ['off', 'off — OHFD Skimmer Directory below']
     : !call || loc.length < 4 ? ['warn', `needs ${[!call ? 'Call' : '', loc.length < 4 ? 'Locator' : ''].filter(Boolean).join(' and ')}`] : null;
   return !call || !loc ? ['warn', `needs ${[!call ? 'Call' : '', !loc ? 'Locator' : ''].filter(Boolean).join(' and ')}`] : null;
 }
@@ -8022,7 +8028,7 @@ on('#routes', 'click', (e) => {                       // a destination's name: i
 // the states under the names follow the fields they read
 on('#settings', 'input', (e) => { if (/^(feed\.(call|port)|station\.locator|archive\.dir)$/.test(e.target.name || '')) drawRoutes(); });
 on('#settings', 'change', (e) => {
-  if (['rbn.enabled', 'server.enabled', 'aprsis.enabled', 'sondehub.enabled'].includes(e.target.name)) drawRoutes();
+  if (['rbn.enabled', 'server.enabled', 'aprsis.enabled', 'sondehub.enabled', 'ohfd_org.enabled'].includes(e.target.name)) drawRoutes();
 });
 on('#settings', 'input', (e) => { if (e.target.name === 'aprsis.call') drawRoutes(); });
 // ---- Settings → Spots out → APRS-IS (igate.h): the passcode, posted on its own,
@@ -8049,6 +8055,53 @@ on('#aprs-pass-set', 'click', async () => {
 on('#aprs-pass-del', 'click', async () => {
   try { aprsPassShow(await post('api/aprsis', new URLSearchParams({ remove: '1' }))); } catch (e) { aprsPassShow(null, e.message || String(e)); }
 });
+// ---- Settings → Spots out → OHFD Skimmer Directory: the ownership token, posted on its
+// own as the passcode, never part of the form, never shown again ----
+function ohfdTokShow(j, err) {
+  const el = $('#ohfd-tok-state');
+  if (!el) return;
+  if (j && cfg.data) cfg.data.ohfd_org = j;
+  const o = (cfg.data && cfg.data.ohfd_org) || {};
+  el.innerHTML = err ? `<span class="bad">${esc(err)}</span>`
+    : o.token === 'set' ? '<span class="ok">token set</span> — sent with every heartbeat'
+    : '<span class="mut">no token</span> — the call is listed without one (until someone claims it)';
+}
+on('#ohfd-tok-set', 'click', async () => {
+  const f = $('#ohfd-tok'), v = (f.value || '').trim();
+  if (!/^[\x21-\x7e]{8,128}$/.test(v)) { ohfdTokShow(null, 'a token is 8 to 128 characters — letters, digits, punctuation, no spaces'); return; }
+  try {
+    ohfdTokShow(await post('api/ohfd_org', new URLSearchParams({ token: v })));
+    f.value = '';
+  } catch (e) { ohfdTokShow(null, e.message || String(e)); }
+});
+on('#ohfd-tok-new', 'click', () => {             // a random one, to be kept by its owner
+  const b = new Uint8Array(18);
+  crypto.getRandomValues(b);
+  const f = $('#ohfd-tok');
+  f.type = 'text';
+  f.value = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  ohfdTokShow(null, null);
+});
+on('#ohfd-tok-del', 'click', async () => {
+  try { ohfdTokShow(await post('api/ohfd_org', new URLSearchParams({ remove: '1' }))); } catch (e) { ohfdTokShow(null, e.message || String(e)); }
+});
+function renderOhfd(o) {
+  const box = $('#ohfd-state');
+  if (!box) return;
+  if (!o) { box.innerHTML = '<span class="mut">ohfd.org: off</span>'; return; }
+  if (o.state === 'off') { box.innerHTML = `ohfd.org: <span class="warn">not sending</span> — ${esc(o.why || '')}`; return; }
+  const st = o.state === 'idle' ? '<span class="mut">waiting — OHFD is not scanned on a directory frequency now</span>'
+    : o.state === 'online' ? `<span class="ok">online</span> as <b>${esc(o.call || '')}</b>${o.claimed ? ' (claimed)' : ''}`
+    : o.state === 'refused' ? '<span class="bad">the heartbeat refused</span>'
+    : `<span class="warn">${esc(o.state || 'starting')}</span>`;
+  const dials = (o.dials || []).map((hz) => fmtKhz(hz / 1e3)).join(', ');
+  box.innerHTML = `ohfd.org: ${st}<small class="mut">${dials ? ` · ${dials}` : ''}` +
+    `${o.hb_t ? ` · the last heartbeat ${igateAgo(o.hb_t)}` : ''} · ${o.spots ? `${fmt(o.sent || 0)} spots sent` +
+      `${o.deduped ? `, ${fmt(o.deduped)} the directory had` : ''}` : 'heartbeats only'}` +
+    `${o.waiting ? ` · ${fmt(o.waiting)} waiting` : ''}${o.dropped ? ` · ${fmt(o.dropped)} dropped` : ''}` +
+    `${o.skipped ? ` · ${fmt(o.skipped)} not for it` : ''}${o.last_t ? ` · the last ${esc(o.last || '')} ${igateAgo(o.last_t)}` : ''}</small>` +
+    (o.error ? `<div class="bad">${esc(o.error)}</div>` : '');
+}
 // the igate's state (status.json aprsis / sondehub) under the tile
 function igateAgo(t) {
   if (!t) return '';

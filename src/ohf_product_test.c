@@ -471,6 +471,9 @@ int main(int argc, char **argv) {
   }
   char *items = skim_hd_ohf_items_json(o, dial, 0, FALSE), *items_m = skim_hd_ohf_items_json(o, dial, 0, TRUE);
   char *sj = skim_hd_ohf_status_json(o);
+  double live[4];
+  const guint nlive = skim_hd_ohf_deep_live(o, live, G_N_ELEMENTS(live));
+  check("ohfd.org's heartbeat: the deep dial scanned now (skim_hd_ohf_deep_live)", nlive == 1 && live[0] == dial);
   skim_hd_ohf_free(o);                                /* the helper's end: a file still open written */
   g_print("  status: %s\n", sj);
   g_print("  spots:\n%s", spots->str);

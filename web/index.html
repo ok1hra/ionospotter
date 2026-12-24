@@ -166,7 +166,9 @@
           id="aprs-link" hidden>the igate on APRS:
           <a id="aprs-href" href="https://aprs.fi" target="_blank" rel="noopener noreferrer">aprs.fi</a></span><span
           id="sh-link" hidden>balloons on
-          <a id="sh-href" href="https://amateur.sondehub.org" target="_blank" rel="noopener noreferrer">SondeHub</a></span></p>
+          <a id="sh-href" href="https://amateur.sondehub.org" target="_blank" rel="noopener noreferrer">SondeHub</a></span><span
+          id="ohfd-link" hidden>this spotter on the OHFD directory:
+          <a id="ohfd-href" href="https://ohfd.org" target="_blank" rel="noopener noreferrer">ohfd.org</a></span></p>
         <div id="readouts" class="readouts"></div>
       </div>
       <!-- a low, wide window (app.js stLayout): the DX cluster's own column, right of the bands -->
@@ -996,7 +998,7 @@
             <legend>Where the spots go</legend>
             <input type="hidden" name="feed.telnet"><input type="hidden" name="feed.rbn"><input type="hidden" name="feed.pskreporter">
             <input type="hidden" name="feed.wsprnet"><input type="hidden" name="feed.archive"><input type="hidden" name="feed.server">
-            <input type="hidden" name="feed.aprsis"><input type="hidden" name="feed.sondehub">
+            <input type="hidden" name="feed.aprsis"><input type="hidden" name="feed.sondehub"><input type="hidden" name="feed.ohfd_org">
             <div class="routes-wrap"><table class="routes" id="routes"></table></div>
             <small class="note-s">Each mode goes to each destination ticked for it (— : it cannot go there); a click on a
               destination's name ticks or clears its column. The telnet feed (its port below) carries FT8, FT4, JS8 and
@@ -1125,6 +1127,34 @@
               <small>Empty = SondeHub Amateur's own. Each balloon frame goes under Station → Call, this station's
               place as the centre of Station → Locator's 4-character square (never the whole locator).</small></label>
             <div class="arch" id="igate-state"></div>
+          </fieldset>
+          <fieldset>
+            <legend>OHFD Skimmer Directory</legend>
+            <p class="mut note">ohfd.org (Jason NT7S) lists the stations that listen for OHF's OHFD beacons. While OHFD
+              is scanned on one of the directory's frequencies (the Narrow calling dials — Settings → Decoders → OHF,
+              the D column), a heartbeat every 10 minutes lists this station there as online, with those dials; each
+              OHFD frame heard goes there as a spot (OHF in Where the spots go above — cleared, the heartbeat alone). Under
+              Station → Call, its place Station → Locator's 4-character square; frames from other frequencies, and
+              this station's own call, never.</p>
+            <label class="check"><input type="checkbox" name="ohfd_org.enabled"> list this station on ohfd.org</label>
+            <label>This station's page <input name="ohfd_org.web_url" placeholder="https://…" maxlength="200" spellcheck="false" autocomplete="off">
+              <small>A public https:// address the directory links to (this page from outside, for one). Empty =
+              none.</small></label>
+            <label>Receiver <input name="ohfd_org.rig" placeholder="Red Pitaya STEMlab 122.88-16" maxlength="64" spellcheck="false" autocomplete="off">
+              <small>Shown in the directory; empty = nothing. 64 characters at most.</small></label>
+            <label>Antenna <input name="ohfd_org.antenna" placeholder="EFHW" maxlength="64" spellcheck="false" autocomplete="off">
+              <small>Shown in the directory; empty = nothing. 64 characters at most.</small></label>
+            <label>Token <span class="pass-row"><input id="ohfd-tok" type="password" maxlength="128" autocomplete="off" placeholder="8–128 characters">
+              <button type="button" id="ohfd-tok-new">New</button><button type="button" id="ohfd-tok-set">Set</button><button type="button" id="ohfd-tok-del">Forget</button></span>
+              <small>Optional: the first heartbeat with a token claims the call, and from then on the directory takes
+              this call's heartbeats only with it — keep a copy (New makes one; copy it before Set). Set takes it at
+              once, kept in the state directory (<code>ohfd_org.token</code>), never in the settings file and never
+              shown again. Lost, only the directory's operator can free the call.</small></label>
+            <div class="mut note" id="ohfd-tok-state" data-nofold></div>
+            <label class="adv">Directory <input name="ohfd_org.url" placeholder="https://ohfd.org" spellcheck="false" autocomplete="off">
+              <small>Empty = https://ohfd.org. Another directory takes every OHFD dial and frame; http:// only to this
+              machine (a test).</small></label>
+            <div class="arch" id="ohfd-state"></div>
           </fieldset>
           <fieldset class="adv">
             <legend>Spot archive</legend>

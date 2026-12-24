@@ -174,6 +174,10 @@ void       skim_hd_ohf_remote_took(SkimHdOhf *o, guint b, guint n, double rate);
  *  "deep":{dials,frames,scans,scan_ms (a scan's mean),dropped_s},
  *  "recent":[{call,band}…]} */
 char      *skim_hd_ohf_status_json(SkimHdOhf *o);
+/* The Deep-SNR dials OHFD is scanned on now — a helper here or a worker's
+ * (its lines come in) printed its minute's E line, or a frame, within
+ * 150 s: their dials (Hz), at most max. Any thread. */
+guint      skim_hd_ohf_deep_live(SkimHdOhf *o, double *dials, guint max);
 /* What was heard on one dial (0 = all) after since_ms, for the palette:
  * {"now":ms,"items":[{id,t,dial,band,hz,snr,kind (burst|frame|text|file|deep),
  *  call,gear,ft,src,dst,st,bytes,…}]} — a deep one: tier, call, grid, pwr, seq,

@@ -484,6 +484,10 @@ typedef struct {
   SkimHdIgate  *igate;         /* [aprsis], [sondehub] (igate.h); NULL = neither    */
   char         *aprs_why;      /* APRS-IS wanted but not running: why (NULL = runs)  */
   char         *sh_why;        /* … SondeHub                                         */
+  char         *od_why;        /* … ohfd.org                                         */
+  GRWLock       igate_rw;      /* h->igate: written by igate_start (the main loop), read
+                                * by the decoders' threads that hand it frames        */
+  guint         od_tick;       /* its dials' look (30 s), 0 = none                   */
   guint         rp_tick;       /* seconds since its last status read          */
   gboolean      rp_probed;
   /* the station's PTT (S53ZO's PR #1, 2026-12-15): POST /api/ptt, or on a
@@ -497,9 +501,10 @@ typedef struct {
 
 /* the igate's (defined by the OHF callbacks) */
 static const char *aprs_pass_state(const char *call);
-static char *igate_status_json(Hd *h, gboolean aprs, gboolean manager);
+static char *igate_status_json(Hd *h, int which, gboolean manager);
 static gboolean aprs_pass_ok(const char *call, const char *pass);
 static void igate_start(Hd *h);
+static char *ohfd_token_read(void);
 
 static void board_json(Hd *h, GString *json);   /* "rp_board" in status.json */
 
@@ -4109,12 +4114,15 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
   }
   /* the igate (igate.h): its call, state and counts for everyone (the call is
    * on aprs.fi anyway), the server and errors for the manager */
-  if ((h->igate || h->aprs_why || h->sh_why) && body[0] == '{') {
-    char *aj = igate_status_json(h, TRUE, who == SKIM_HD_WEB_MANAGER);
-    char *sj = igate_status_json(h, FALSE, who == SKIM_HD_WEB_MANAGER);
-    char *with = g_strdup_printf("{\"aprsis\":%s,\"sondehub\":%s%s%s", aj, sj, body[1] == '}' ? "" : ",", body + 1);
+  if ((h->igate || h->aprs_why || h->sh_why || h->od_why) && body[0] == '{') {
+    char *aj = igate_status_json(h, 0, who == SKIM_HD_WEB_MANAGER);
+    char *sj = igate_status_json(h, 1, who == SKIM_HD_WEB_MANAGER);
+    char *oj = igate_status_json(h, 2, who == SKIM_HD_WEB_MANAGER);
+    char *with = g_strdup_printf("{\"aprsis\":%s,\"sondehub\":%s,\"ohfd_org\":%s%s%s", aj, sj, oj,
+                                 body[1] == '}' ? "" : ",", body + 1);
     g_free(aj);
     g_free(sj);
+    g_free(oj);
     g_free(body);
     body = with;
   }
@@ -4491,6 +4499,10 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
       json_kv(o, "pass", ps, TRUE);
       g_string_append_c(o, '}');
       g_free(ac);
+      char *ot = ohfd_token_read();              /* ohfd.org's token: whether there is one, never what */
+      g_string_append_printf(o, ",\"ohfd_org\":{\"token\":\"%s\"}", ot ? "set" : "none");
+      if (ot) { memset(ot, 0, strlen(ot)); }
+      g_free(ot);
     }
     skim_hd_config_clear(&c);
   } else {
@@ -5037,6 +5049,55 @@ static char *web_aprsis_post(GHashTable *form, guint *st, gpointer user) {
   char *b = g_strdup_printf("{\"call\":\"%s\",\"pass\":\"%s\"}", jc, aprs_pass_state(call));
   g_free(jc);
   g_free(call);
+  return b;
+}
+
+/* POST /api/ohfd_org (managers): ohfd.org's ownership token — token= (8–128
+ * printable characters, no space) kept in <state>/ionospotter/ohfd_org.token
+ * (0600), never in the config, never sent back; remove=1 forgets it. The
+ * igate starts again with it. */
+static char *web_ohfd_post(GHashTable *form, guint *st, gpointer user) {
+  Hd *h = user;
+  char *p = skim_hd_config_ohfd_token_path(), *err = NULL;
+  const char *tok = g_hash_table_lookup(form, "token");
+  char *t = tok ? g_strstrip(g_strdup(tok)) : NULL;
+  gboolean plain = t && strlen(t) >= 8 && strlen(t) <= 128;
+  for (const char *x = t; plain && *x; x++) { plain = *x > 0x20 && *x < 0x7f; }
+  if (g_hash_table_lookup(form, "remove")) {
+    g_unlink(p);
+    g_message("ohfd.org: the token forgotten on the web page");
+  } else if (!plain) {
+    err = g_strdup("a token is 8 to 128 characters — letters, digits, punctuation, no spaces");
+  } else {
+    char *dir = g_path_get_dirname(p);
+    g_mkdir_with_parents(dir, 0700);
+    g_free(dir);
+    char *line = g_strdup_printf("%s\n", t);
+    GError *e = NULL;
+    if (!g_file_set_contents_full(p, line, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, &e)) {
+      err = g_strdup(e->message);
+      g_error_free(e);
+    } else {
+      g_message("ohfd.org: the token set on the web page");
+    }
+    memset(line, 0, strlen(line));
+    g_free(line);
+  }
+  if (t) { memset(t, 0, strlen(t)); }
+  g_free(t);
+  g_free(p);
+  if (err) {
+    *st = SOUP_STATUS_BAD_REQUEST;
+    char *j = skim_json_str(err), *b = g_strdup_printf("{\"error\":\"%s\"}", j);
+    g_free(j);
+    g_free(err);
+    return b;
+  }
+  igate_start(h);
+  char *ot = ohfd_token_read();
+  char *b = g_strdup_printf("{\"token\":\"%s\"}", ot ? "set" : "none");
+  if (ot) { memset(ot, 0, strlen(ot)); }
+  g_free(ot);
   return b;
 }
 
@@ -6917,17 +6978,43 @@ static const char *aprs_pass_state(const char *call) {
   return st;
 }
 
+/* ohfd.org's ownership token (<state>/ionospotter/ohfd_org.token): NULL = none */
+static char *ohfd_token_read(void) {
+  char *path = skim_hd_config_ohfd_token_path(), *t = NULL;
+  if (g_file_get_contents(path, &t, NULL, NULL)) { g_strstrip(t); }
+  g_free(path);
+  if (t && (strlen(t) < 8 || strlen(t) > 128)) { g_clear_pointer(&t, g_free); }
+  return t;
+}
+
+/* every 30 s (and at igate_start): the Deep-SNR dials scanned now → the heartbeat's */
+static gboolean ohfd_tick(gpointer user) {
+  Hd *h = user;
+  double d[16];
+  const guint n = h->ohf ? skim_hd_ohf_deep_live(h->ohf, d, G_N_ELEMENTS(d)) : 0;
+  skim_hd_igate_ohfd_dials(h->igate, d, n);
+  return G_SOURCE_CONTINUE;
+}
+
 /* (Re)start the igate from h->cfg (at the start, and when the page sets the
- * passcode): APRS-IS only with a call and its passcode, SondeHub only with
- * [feed] call and a locator — else why, for the page */
+ * passcode or the token): APRS-IS only with a call and its passcode, SondeHub
+ * and ohfd.org only with [feed] call and a locator — else why, for the page */
 static void igate_start(Hd *h) {
   const SkimHdConfig *c = &h->cfg;
+  g_rw_lock_writer_lock(&h->igate_rw);          /* no thread is inside it while it goes */
   g_clear_pointer(&h->igate, skim_hd_igate_free);
+  g_rw_lock_writer_unlock(&h->igate_rw);
   g_clear_pointer(&h->aprs_why, g_free);
   g_clear_pointer(&h->sh_why, g_free);
+  g_clear_pointer(&h->od_why, g_free);
+  if (h->od_tick) {
+    g_source_remove(h->od_tick);
+    h->od_tick = 0;
+  }
   const gboolean want_a = c->aprsis_on && c->route[SKIM_HD_TO_APRSIS] != 0;
   const gboolean want_s = c->sondehub_on && (c->route[SKIM_HD_TO_SONDEHUB] & SKIM_HD_R_OHF) != 0;
-  if (!want_a && !want_s) { return; }
+  const gboolean want_o = c->ohfd_on;           /* the route only says whether frames go too */
+  if (!want_a && !want_s && !want_o) { return; }
   char *call = skim_hd_config_aprsis_call(c), *pass = want_a ? aprs_pass_read() : NULL;
   if (want_a) {
     char base[16] = "";
@@ -6948,34 +7035,60 @@ static void igate_start(Hd *h) {
                                                                              : "Locator");
     g_warning("sondehub: off — %s", h->sh_why);
   }
+  char *ocall = want_o && c->feed_call ? g_ascii_strup(c->feed_call, -1) : NULL;
+  if (ocall) { g_strstrip(ocall); }
+  if (want_o) {
+    h->od_why = !ocall || !*ocall || !sq[0] ? g_strdup_printf("needs %s", !ocall || !*ocall ? (sq[0] ? "Call" : "Call and Locator")
+                                                                                           : "Locator")
+              : !skim_igate_ohfd_call(ocall) ? g_strdup_printf("ohfd.org does not take %s as a call", ocall)
+              : NULL;
+    if (h->od_why) { g_warning("ohfd.org: off — %s", h->od_why); }
+  }
+  char *otok = want_o && !h->od_why ? ohfd_token_read() : NULL;
   const SkimHdIgateConfig ic = {
     .aprs = want_a && !h->aprs_why, .call = call, .passcode = pass, .server = c->aprsis_server,
     .sondehub = want_s && !h->sh_why, .sondehub_url = c->sondehub_url, .uploader = c->feed_call, .grid4 = sq,
+    .ohfd = want_o && !h->od_why, .ohfd_url = c->ohfd_url, .ohfd_call = ocall, .ohfd_web_url = c->ohfd_web_url,
+    .ohfd_rig = c->ohfd_rig, .ohfd_antenna = c->ohfd_antenna, .ohfd_token = otok,
+    .ohfd_spots = (c->route[SKIM_HD_TO_OHFD] & SKIM_HD_R_OHF) != 0,
     .version = "IonoSpotter " SKIMMER_VERSION,
   };
-  if (ic.aprs || ic.sondehub) {
-    h->igate = skim_hd_igate_new(&ic);
+  if (ic.aprs || ic.sondehub || ic.ohfd) {
+    SkimHdIgate *ig = skim_hd_igate_new(&ic);
+    g_rw_lock_writer_lock(&h->igate_rw);
+    h->igate = ig;
+    g_rw_lock_writer_unlock(&h->igate_rw);
     if (ic.aprs) {
       char *m = skim_hd_route_modes(c->route[SKIM_HD_TO_APRSIS]);
       g_message("aprs-is: %s → APRS-IS as %s (%s)", m, call, c->aprsis_server ? c->aprsis_server : SKIM_IGATE_APRS_HOST);
       g_free(m);
     }
     if (ic.sondehub) { g_message("sondehub: OHFD balloons → SondeHub as %s from %s", c->feed_call, sq); }
+    if (ic.ohfd) {
+      g_message("ohfd.org: %s from %s → %s while OHFD is scanned%s%s", ocall, sq, c->ohfd_url ? c->ohfd_url : SKIM_IGATE_OHFD_URL,
+                ic.ohfd_spots ? ", its frames as spots" : " (heartbeats only)", otok ? ", with the token" : "");
+      ohfd_tick(h);
+      h->od_tick = g_timeout_add_seconds(30, ohfd_tick, h);
+    }
   }
+  if (otok) { memset(otok, 0, strlen(otok)); }
+  g_free(otok);
+  g_free(ocall);
   g_free(call);
   g_free(pass);
 }
 
-/* status.json "aprsis" / "sondehub": the igate's, or {"state":"off","why"} when
- * wanted but not running, or null */
-static char *igate_status_json(Hd *h, gboolean aprs, gboolean manager) {
-  const char *why = aprs ? h->aprs_why : h->sh_why;
+/* status.json "aprsis" / "sondehub" / "ohfd_org" (0 / 1 / 2): the igate's, or
+ * {"state":"off","why"} when wanted but not running, or null */
+static char *igate_status_json(Hd *h, int which, gboolean manager) {
+  const char *why = which == 0 ? h->aprs_why : which == 1 ? h->sh_why : h->od_why;
   if (why) {
     char *j = skim_json_str(why), *o = g_strdup_printf("{\"state\":\"off\",\"why\":\"%s\"}", j);
     g_free(j);
     return o;
   }
-  return aprs ? skim_hd_igate_aprs_json(h->igate, manager) : skim_hd_igate_sondehub_json(h->igate, manager);
+  return which == 0 ? skim_hd_igate_aprs_json(h->igate, manager)
+       : which == 1 ? skim_hd_igate_sondehub_json(h->igate, manager) : skim_hd_igate_ohfd_json(h->igate, manager);
 }
 
 /* the sender's call as [filter] and our own call see it: the SSID left out */
@@ -6986,24 +7099,29 @@ static gboolean igate_pass(Hd *h, const char *call) {
   return b[0] && skim_hd_config_call_pass(&h->cfg, b);
 }
 
-/* an OHFD frame (ohf.c's reader): by its schema to APRS-IS, a balloon to SondeHub */
+/* an OHFD frame (ohf.c's reader): by its schema to APRS-IS, a balloon to SondeHub, each to ohfd.org */
 static void ohf_deep_frame(const SkimHdOhfDeep *d, gpointer user) {
   Hd *h = user;
   const guint sinks = ((h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_OHF) ? SKIM_IGATE_TO_APRS : 0) |
-                      ((h->cfg.route[SKIM_HD_TO_SONDEHUB] & SKIM_HD_R_OHF) ? SKIM_IGATE_TO_SONDEHUB : 0);
-  if (!h->igate || !sinks || !igate_pass(h, d->call)) { return; }
+                      ((h->cfg.route[SKIM_HD_TO_SONDEHUB] & SKIM_HD_R_OHF) ? SKIM_IGATE_TO_SONDEHUB : 0) |
+                      ((h->cfg.route[SKIM_HD_TO_OHFD] & SKIM_HD_R_OHF) ? SKIM_IGATE_TO_OHFD : 0);
+  if (!sinks || !igate_pass(h, d->call)) { return; }
   const SkimIgateOhfd e = { .mode = d->tier, .rf_hz = d->rf, .snr_db = d->snr, .drift = d->drift, .call = d->call,
                             .grid = d->grid, .has_pwr = d->has_pwr, .pwr_dbm = d->pwr, .seq = d->seq,
                             .schema = d->schema, .payload = d->payload };
-  skim_hd_igate_ohfd(h->igate, &e, d->band, d->start, sinks);
+  g_rw_lock_reader_lock(&h->igate_rw);
+  if (h->igate) { skim_hd_igate_ohfd(h->igate, &e, d->band, d->start, sinks); }
+  g_rw_lock_reader_unlock(&h->igate_rw);
 }
 
 /* a DGRAM on OHF's APRS stream: its TNC2 frame re-pathed under our call */
 static void ohf_aprs(const char *src, const guint8 *info, gsize n, const char *band, gpointer user) {
   (void)band;
   Hd *h = user;
-  if (!h->igate || !(h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_OHF) || !igate_pass(h, src)) { return; }
-  skim_hd_igate_tnc2(h->igate, src, info, n);
+  if (!(h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_OHF) || !igate_pass(h, src)) { return; }
+  g_rw_lock_reader_lock(&h->igate_rw);
+  if (h->igate) { skim_hd_igate_tnc2(h->igate, src, info, n); }
+  g_rw_lock_reader_unlock(&h->igate_rw);
 }
 
 /* JS8's @APRSIS message whole (js8.c → js8_aprs.c): a GRID's position or a CMD's APRS message */
@@ -7011,12 +7129,14 @@ static void js8_aprs(const char *from, const char *cmd, const char *payload, dou
                      const char *band, gpointer user) {
   (void)band;
   Hd *h = user;
-  if (!h->igate || !(h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_JS8) || !igate_pass(h, from)) { return; }
-  if (!strcmp(cmd, "GRID")) {
+  if (!(h->cfg.route[SKIM_HD_TO_APRSIS] & SKIM_HD_R_JS8) || !igate_pass(h, from)) { return; }
+  g_rw_lock_reader_lock(&h->igate_rw);
+  if (h->igate && !strcmp(cmd, "GRID")) {
     skim_hd_igate_js8_grid(h->igate, from, payload, freq_hz, snr_db);
-  } else if (!strcmp(cmd, "CMD")) {
+  } else if (h->igate && !strcmp(cmd, "CMD")) {
     skim_hd_igate_js8_cmd(h->igate, from, payload);
   }
+  g_rw_lock_reader_unlock(&h->igate_rw);
 }
 
 /* An OHF burst whose header was read (ohf.c's reader): the statistics' calls decoded, its SNR */
@@ -8068,6 +8188,7 @@ int main(int argc, char **argv) {
     }
   }
   g_mutex_init(&h->snap_lock);
+  g_rw_lock_init(&h->igate_rw);
   g_mutex_init(&h->dcw_lock);
   g_mutex_init(&h->v4b_lock);
   h->v4b_state = "none";
@@ -9032,6 +9153,7 @@ int main(int argc, char **argv) {
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw, .ptt = web_ptt,
       .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post, .aprsis_post = web_aprsis_post,
+      .ohfd_post = web_ohfd_post,
       .speedtest = web_speedtest, .speedtest_post = web_speedtest_post, .share_post = web_share_post,
       .v4bench = web_v4bench,
       .update = web_update, .update_post = web_update_post,
@@ -9278,12 +9400,17 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->ft8, skim_hd_ft8_free);        /* … before the feed it spots to */
   g_clear_pointer(&h->js8, skim_hd_js8_free);
   g_clear_pointer(&h->jtty, skim_hd_jtty_free);
+  if (h->od_tick) {                                   /* it reads h->ohf */
+    g_source_remove(h->od_tick);
+    h->od_tick = 0;
+  }
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
   g_clear_pointer(&h->mqtt, skim_hd_mqtt_free);
   g_clear_pointer(&h->igate, skim_hd_igate_free);
   g_clear_pointer(&h->aprs_why, g_free);
   g_clear_pointer(&h->sh_why, g_free);
+  g_clear_pointer(&h->od_why, g_free);
   g_clear_pointer(&h->uplink, skim_uplink_free);       /* what waits stays unsent: the server never had it */
   g_clear_pointer(&h->relay_key, g_free);
   g_clear_pointer(&h->pskr, skim_pskr_free);         /* … and what waits, sent once */

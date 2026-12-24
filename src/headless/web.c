@@ -1337,6 +1337,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                        : strcmp(path, "/api/speedtest") == 0 ? k->speedtest_post
                        : strcmp(path, "/api/share") == 0    ? k->share_post
                        : strcmp(path, "/api/aprsis") == 0   ? k->aprsis_post
+                       : strcmp(path, "/api/ohfd_org") == 0 ? k->ohfd_post
                                                             : NULL;
     if (!hook) {
       reply_error(msg, SOUP_STATUS_NOT_FOUND, "not found");
