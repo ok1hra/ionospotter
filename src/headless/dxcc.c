@@ -2,8 +2,9 @@
  *
  * A port of SkMap.locate (web/map.js) and canonicalizeDxccPrefixAlias
  * (web/map/dxcc_prefix_aliases.js, IP-rotator's): the call's shortest part
- * (less /P, /MM, /AM, /QRP, /digit; after the first part also a single
- * character, /LH and three letters or more — 2026-12-22), its alias (the special cases by
+ * (less /P, /MM, /AM, /QRP, /digits; after the first part also a single
+ * character, /LH, three letters or more — 2026-12-22 — and a digit with
+ * letters that is no label, /1NH — 2026-12-24), its alias (the special cases by
  * hand, as the JS has them, then the longest alias prefix), and the label
  * of that prefix, or of its first 4, 3, 2, 1 characters; the same for the
  * part itself. The tables are parsed from the resource's JS once. A new
@@ -24,7 +25,7 @@
 
 #define RES "/ionospotter/web/map/"
 #define RES_CONT "/ionospotter/web/cont.js"
-#define LOCATE_REV "locate 2026-12-22"   /* in the signature: this file's own logic */
+#define LOCATE_REV "locate 2026-12-24"   /* in the signature: this file's own logic */
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
@@ -256,6 +257,23 @@ static gboolean letters3(const char *x) {
   return !*c && c - x >= 3;
 }
 
+/* digits and nothing else (/4, /250): no prefix is */
+static gboolean digits(const char *x) {
+  const char *c = x;
+  while (g_ascii_isdigit(*c)) { c++; }
+  return !*c && c > x;
+}
+
+/* a digit and two letters or more (1NH, 8MI, 0NE — W1AW/1NH is America
+ * 250's New Hampshire): a prefix is a digit and ONE letter (9A, 4X) or ends
+ * in a digit (3B8, 9M6) — but 3DA, eSwatini's label, stays */
+static gboolean area_tag(const char *x) {
+  if (!g_ascii_isdigit(x[0])) { return FALSE; }
+  const char *c = x + 1;
+  while (*c >= 'A' && *c <= 'Z') { c++; }
+  return !*c && c - x >= 3 && !g_hash_table_contains(pfx, x);
+}
+
 static const Dxcc *locate(const char *call) {
   load_once();
   if (!g_hash_table_size(pfx)) { return NULL; }
@@ -267,13 +285,15 @@ static const Dxcc *locate(const char *call) {
     const char *x = *p;
     if (!*x) { continue; }
     const gboolean after = at++ > 0;
-    /* what only says how it is operated is no country: /P, /MM, /AM,
-     * /QRP, /digit anywhere; after the first part also any single
-     * character, /LH and three letters or more (/QRPP, /BCN, /LGT) —
-     * K/SM5U is the USA, SM5U/K Sweden (Dan, 2026-12-22) */
+    /* what only says how it is operated, or where in its own country, is
+     * no country: /P, /MM, /AM, /QRP, /digits anywhere (/4, /250); after
+     * the first part also any single character, /LH, three letters or
+     * more (/QRPP, /BCN, /LGT) — K/SM5U is the USA, SM5U/K Sweden (Dan,
+     * 2026-12-22) — and a digit with two letters or more that is no label
+     * (America 250's W1AW/1NH, /8MI: 8M had made it Japan; Dan, 2026-12-24) */
     if (strcmp(x, "P") == 0 || strcmp(x, "MM") == 0 || strcmp(x, "AM") == 0 ||
-        strcmp(x, "QRP") == 0 || (g_ascii_isdigit(x[0]) && !x[1]) ||
-        (after && (!x[1] || strcmp(x, "LH") == 0 || letters3(x)))) {
+        strcmp(x, "QRP") == 0 || digits(x) ||
+        (after && (!x[1] || strcmp(x, "LH") == 0 || letters3(x) || area_tag(x)))) {
       continue;
     }
     /* a portable call's country is its shorter part: 9A/OK1XYZ and
