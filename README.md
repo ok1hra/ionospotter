@@ -461,12 +461,12 @@ Settings and Log stay closed until the password is set once, as above.
 - **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new
   config): [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's
   open HF data modem (single-carrier bursts, LDPC with incremental
-  redundancy, gears G0–G7 2.8 kHz wide and N1–N3 in four 500-Hz slots, and
+  redundancy, gears G1–G7 2.8 kHz wide and G0, N1–N3 in four 500-Hz slots, and
   since upstream 0.6.1 the narrow N0, N1H, N2H, N4 and N5, whose payload
   blocks are longer than their header's, and a 12-byte Short-SACK in 1.5 or
   1.9 s; no UTC cycles). Every dial of `[ohf] dials` inside a band ticked for OHF (blank =
   every calling frequency of upstream's band plan profiles — US, UK, IARU
-  regions 1–3 —, 31 dials from 1838 to 50330 kHz, 9 of them narrow only,
+  regions 1–3 —, 31 dials from 1845 to 50335 kHz, 11 of them narrow only,
   each with its own tick in Settings → Decoders → OHF;
   `tools/ohf-dials.py` makes the list from an upstream checkout) is decoded
   all the time by `ionospotter-ohfd`, a C port of its receiver (`src/ohf/`,

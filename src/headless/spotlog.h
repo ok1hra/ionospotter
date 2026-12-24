@@ -9,10 +9,19 @@
  *   # ionospotter spots 1
  *   1763583012  7046500.0  OK1MCK  CW  41  25  (source: empty = this skimmer)
  *
- * and a phased band's spot one field more: what phasing gave it, dB over
- * the better antenna and over antenna A, "+2.1/+3.4" ("nan" where a meter
- * had none). A build before it skips such a line; an unphased spot's line
- * is as before.
+ * — seven fields: time, Hz, call, mode, SNR, speed, source — and up to three
+ * more (spotlog.c's save and load):
+ *   8th   a phased band's: what phasing gave it,
+ *         "G/GA[/AB/DEG[/SHARE_A[/AB_METER/HELD[/GM[/HOW]]]]]" — dB over the
+ *         better antenna and over A, B − A and its phase, A's share, the
+ *         meters' B − A, held (0, 1, 2 = measured), the meters' gain, what
+ *         combined it ("nan" where there was none); "-" on an unphased band
+ *         when a 9th follows
+ *   9th   "nocq" | "de" | "-", with ",a" / ",b" / ",ab" after it: the
+ *         antennas that alone decoded it (merged decoding)
+ *   10th  a digital mode's message
+ * A build before a field skips such a line; a spot with none of them is a
+ * line of seven as before.
  *
  * A line that does not read is skipped; a spot older than keep_s (or more
  * than five minutes ahead of the clock) is not taken back. Thread-safe.

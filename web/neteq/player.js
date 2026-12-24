@@ -3,7 +3,7 @@
 // link stalls nor drifts off when the receiver's and the card's clocks
 // disagree. The page makes one with NeteqPlayer.create(ctx) and feeds it
 // every audio packet: push(ts, Float32Array) — the 8 kHz sample index of
-// its first sample (the socket's v3 packet) and the samples.
+// its first sample (the socket's v4 packet, NETEQ.md) and the samples.
 //
 // Where the page is a secure context (https, localhost) NetEq runs on the
 // audio thread (an AudioWorklet: player-worklet.js); on http from the LAN

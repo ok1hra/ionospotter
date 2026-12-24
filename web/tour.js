@@ -19,7 +19,7 @@ const Tour = (() => {
       { sel: 'nav', t: 'The pages',
         x: 'Status shows what IonoSpotter hears now, Statistics its history, Waterfall one band live. The <b>?</b> starts this guide on each of these pages.' },
       { sel: '.strip', t: 'IonoSpotter at a glance',
-        x: 'The radio (green dot: it streams IQ), the CPU load and its temperature (green, amber from 70 °C, red from 85 °C), IQ lost on the wire, the telnet clients on the spot feed, the CW decoder and the version.' },
+        x: 'The receiver (green dot: it streams IQ — how many bands, or why not), the CPU load of IonoSpotter and its helpers as a share of the machine and its temperature (green, amber from 70 °C, red from 85 °C), the MQTT values when set, the telnet clients on the spot feed, OPs — the windows of this page open now — and the version.' },
       { sel: '#feed-address', t: 'The spot feed',
         x: 'The address of this spotter\'s telnet DX cluster feed — connect a logger or a cluster client there to get its spots.' },
       { sel: '#map-age', t: 'How far back',

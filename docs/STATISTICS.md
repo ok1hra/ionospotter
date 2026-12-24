@@ -35,8 +35,7 @@ decoded, a guard off), `null` in the JSON.
   costs that slot.
 - **Its size** follows from the slot: 16 bands × 7 modes × 8 metrics + 36
   global series as floats, a merge count a value, the start — 4 672 B ×
-  36 240 slots ≈ 169 MB (v15); v14 ≈ 168 MB, v13 ≈ 145 MB. (stats.h's
-  "~43 MB" and stats.c's "≈ 84 MB" are older versions' sizes.)
+  36 240 slots ≈ 169 MB (v15); v14 ≈ 168 MB, v13 ≈ 145 MB.
 - **stats.json** (`skim_stats_json`, `web_stats` in headless_main.c):
   `hours` (1…17 520), `step` (minutes; 0 = at most ~720 buckets), `end`
   (unix s: a window in the past — the page's time bar) → the finest ring

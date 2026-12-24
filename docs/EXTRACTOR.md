@@ -252,7 +252,7 @@ character (the word record's `cp`) tells a bust — hold a call MASTER.SCP does 
 its reads of its weakest character's cp is low (0.35–0.45), or swap that character for the one letter that
 makes a MASTER.SCP call. On his hours ten busts went for each real call.
 
-Measured on the bench above (main 22524cc's strict and v2, `join_pieces` 9), judged the same way. A spot's
+Measured on the bench above (main 6a370fc's strict and v2, `join_pieces` 9), judged the same way. A spot's
 reads: the words on its band within 150 Hz and the 900 s before it that hold the call (a word decoded in two
 neighbouring slots counted once), each read's lowest cp over the call's characters, the median over the reads.
 Held where that is under the threshold, the call is not in MASTER.SCP and not a beacon (/B); **fix** = the
@@ -865,7 +865,7 @@ of RBN's telnet feed (`rbn_calls.c`, `[decode] rbn_calls`), its day files (`know
 the model trained with them (`callev_gbdk_tables.h`, spots `learned-0.1k`) — and left it again: a station without
 the internet would have run a different extractor than one with it. The learned preset reads only what the machine
 has (the words, MASTER.SCP, the good calls); the RBN labels its training and judges it, never decides a spot. The
-code is in git (a2b8e07), `nn/known.py` and `real_train.py --known` stay for research.
+code is in git (c18ab0f), `nn/known.py` and `real_train.py --known` stay for research.
 
 **IonoSpotter's own spots as the dictionary?** (2026-12-15, Dan: "interní databáze se stále plní … četnost může
 něco napovědět"): hra3's spots.db (2026-12-05 … 12-15, 1.0 M spots, 48 k calls, 41 k of them from the digital

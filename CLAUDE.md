@@ -144,7 +144,7 @@ sitting there as "open", and nobody could see what was really left.
   feature**: its doc first, the entry only if what the entry says changed.
   **Before changing a feature, read its doc.**
 - "Current state" as it was before it moved to docs/ (2026-12-24, 180 k
-  characters): `git show c671ea0:CLAUDE.md`.
+  characters): `git show 7306b81:CLAUDE.md`.
 
 ## Current state
 

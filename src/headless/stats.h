@@ -24,7 +24,7 @@
  * hands out and what it only keeps, its huge pages, the helper programs',
  * the cgroup's and its limit.
  *
- * The three rings live in a fixed-size file (~43 MB, held in memory too)
+ * The three rings live in a fixed-size file (~169 MB, held in memory too)
  * under ~/.local/state/ionospotter/stats.bin; every few minutes and at
  * exit the slots changed since are written into it in place (a few kB), so
  * a restart — every settings change is one — keeps the graphs.

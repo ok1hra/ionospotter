@@ -695,7 +695,8 @@ function renderStatus(d) {
       : vo.on ? `the prediction of ${vo.month}: SSN ${vo.ssn} (${vo.ssn_from === 'config' ? 'set here' : vo.ssn_from === 'builtin' ? 'NOAA SWPC, built in — NOAA not reached' : 'NOAA SWPC'}), made ${new Date(vo.made * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC${vo.why ? ` — ${vo.why}` : ''}`
       : vo.why || 'off';
   }
-  // the CPU load and IQ lost come to the LAN only; the temperature to everyone
+  // the CPU load and the temperature go to everyone (status_public; the load
+  // since 2026-12-17), the memory and the board's load to the LAN only
   const tC = d.cpu_temp_c != null ? `<b class="temp ${tempClass(d.cpu_temp_c)}" title="the hottest CPU sensor: under 70 °C fine, 70–85 °C warm, 85 °C and more hot">${fmt(d.cpu_temp_c)} °C</b>` : '';
   const cpu = cpuLoad(d);
   const nTel = d.feed_port ? d.feed_clients || 0 : 0;
@@ -2093,7 +2094,7 @@ function renderLossSummary() {
   const box = $('#stats-losses');
   if (!box || !stats.data) return;
   if (stats.data.global.lost === null) {
-    box.innerHTML = '<div class="k">Losses</div><div class="mut small">the machine\'s readings are shown on the LAN only</div>';
+    box.innerHTML = '<div class="k">Losses</div><div class="mut small">no losses recorded</div>';
     return;
   }
   const ROWS = [

@@ -14,7 +14,7 @@
  * Versions 1 and 2 (the minutes only) are read, their week merged into the
  * coarser rings; versions 3–9 (the rings: 8 or 16 bands, two to four modes,
  * fewer metrics) are read slot by slot; either way the file is written anew
- * (≈ 84 MB: 16 bands since version 8 — a Red Pitaya's two IPs).
+ * (≈ 169 MB at version 15; 16 bands since version 8 — a Red Pitaya's two IPs).
  *
  * Saving writes only the slots changed since the last save, in place (pwrite
  * on the file kept open): a few kB every few minutes. The whole file is
