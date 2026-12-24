@@ -20,7 +20,20 @@ extractor", which compared our extractors with his rule on four recordings
 — fewer wrong spots, fewer real ones, and 29–53 s later; of the errors he
 looked at, callers spotted as runners were the largest group.
 
+## Credits and the name
+
+Chris White WX7V (the rule's author), Fred Krause WF8Z (his additions) and
+SparkGap are credited wherever the rule is: the page's About, README's
+Credits, `extractors.html`, the manual, the sources (`gated.c`, `gated.h`,
+`patt3ch.h`). Its name is "Gated rule (WX7V/WF8Z)" everywhere (Fred's mail,
+2026-12-13) — never without the two calls; the config's key is `gated`, its
+spots' tag `gated`.
+
 ## What it does
+
+The preset `SKIM_CALLEV_GATED` makes callev.c hand its words to gated.c
+(`skim_callev_new`), so the pipeline feeds it, ticks it and takes its spots
+as any other preset's. CW only: the RTTY keys refuse it (below).
 
 A slot's words (one pipeline channel = SparkGap's "bin") are put together in
 30-s windows by their arrival, as Fred's converter
@@ -46,8 +59,9 @@ not shipped: where an extractor runs the Gated Rule, IonoSpotter fetches
 `https://data.reversebeacon.net/downloads/patt3ch/patt3ch.lst` into its
 state dir and again when it is a week old (`src/headless/patt3ch.c`; a
 download that does not look like the list leaves the old one; a hub's
-helper also gets the hub's, `SKFL`). Without it the rule takes MASTER.SCP's
-calls as the "+" shapes and any other as unflagged.
+helper also gets the hub's, `SKFL`; `SKIM_PATT3CH_URL` = the gates'
+stand-in). Without it the rule takes MASTER.SCP's calls as the "+" shapes
+and any other as unflagged.
 
 ## Checked against the original
 
@@ -74,6 +88,18 @@ comparison: its extractors' spots and roles go up to the hub's (`XSPOT`,
 band") draws recall, held and bust in time, totals and bands; CW / RTTY
 while the RTTY shadow runs too. The rows are kept 90 days in
 `<state>/ionospotter/extcmp.tsv`.
+
+The wiring: every extractor's spot, the one in use and each shadow's, comes
+from the pipeline's `skim_pipeline_set_xspot_cb`. The comparison logs in to
+telnet.reversebeacon.net:7000 under `[feed] call` (no call, no comparison;
+`SKIM_EXTCMP_RBN=host:port` the gates' stand-in) and leaves out the
+station's own spotter (the call up to its '-': the RBN Aggregator spots
+under it). A spot is judged 30 min after it (`JUDGE_S`) and only where the
+link was up from 10 min before it (`LINK_PRE_S`). `GET
+/api/extcmp?mode=&hours=&end=` follows status.json's rules (a visitor from
+outside signs in and takes a seat); status.json `extcmp` = `{modes: [...]}`
+while any mode is compared (null else) — the page's link over Statistics'
+chart shows only then.
 
 **An extractor across its versions** (2026-12-15, Dan: the extractor in use
 switched to v2 with strict and gated as shadows "is still the same
@@ -156,7 +182,9 @@ RBN telnet log (`rbn-*.txt`) through one extcmp in replay
 event, the link up from the first spot line after a connect, down after
 5 min silent or at a session's end) and writes `extcmp.tsv`. Put into
 `<state>/ionospotter/` only while no IonoSpotter with a shadow runs: a
-running one rewrites the file from what it holds.
+running one rewrites the file from what it holds. hra3's datalog holds
+words and RBN from 2026-12-08 19:25Z; before that it lived in the service's
+PrivateTmp and is gone.
 
 Not done: RTTY (nothing in the rule refuses RTTY's words, but it was written
 for CW: `rtty_extractor` and `rtty_extractor_shadow` refuse gated, the RTTY

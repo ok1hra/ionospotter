@@ -178,10 +178,12 @@ is byte for byte Pavel's.** One description covers both:
 - **Orientation**: the sample path (`handler_ep6`) is the 122.88 server's
   with larger buffers only, and the DDS has the same `NEGATIVE_SINE TRUE`;
   so the stream should be RF-inverted exactly as stock 122.88 is, and
-  `hpsdr_p1.c`'s conjugate right. **To be measured on the TRX-duo with a
-  known carrier before it is relied on** — the 2026-07-15 mirror was an
-  assumption of this kind. (fventuri's Protocol 2 receivers also have
-  `NEGATIVE_SINE TRUE`, with their own server.)
+  `hpsdr_p1.c`'s conjugate right. Measured on the TRX-duo on 2026-12-13
+  ("Live checks" 2'): RF-inverted, the conjugate right — to the probe's
+  16 Hz with a wire on each input; not yet to ±0.25 Hz on RWM, and not on a
+  125-14 (the 2026-07-15 mirror was an assumption of this kind). (fventuri's
+  Protocol 2 receivers also have `NEGATIVE_SINE TRUE`, with their own
+  server.)
 - Frequencies: the client sends Hz, the server converts against its
   nominal clock (`freq / 125.0e6`), so `hpsdr_p1.c` needs no change; the
   ppm correction stays the client's.
@@ -253,12 +255,15 @@ about 5 DSP a slot. The routed fit decides (WNS ≥ 0).
 | 125-14 | 1 V (LV), 20 V (HV) — into 1 MΩ: dBm only with a 50 Ω termination | profile 1, gain {1, 20} |
 | TRX-duo | 0.5 Vpp, −2 dBm | cq.sk spec |
 
-**Found on the way**: the page's S-meter takes the 122-16's full scale as
-+10 dBm (`web/waterfall.js` `SM_CAL = 10`, "±1 V into 50 Ω"; `web/rx.js`
-the same), the Red Pitaya profile says 0.25 V. If the profile is right the
-S-meter reads 12 dB high on the 122-16. Not changed here: to be checked with
-a generator at a known level; until then the table's `fs_dbm`, and `[rp]
-fs_dbm` sets a station's own (REDPITAYA.md "The config").
+**Found on the way**: the page's S-meter took the 122-16's full scale as
++10 dBm (the old `SM_CAL = 10`, "±1 V into 50 Ω"), the Red Pitaya profile
+says 0.25 V. If the profile is right the S-meter reads 12 dB high on the
+122-16. Not changed: to be checked with a generator at a known level. Since
+F5 the S-meters (`web/waterfall.js`, `web/rx.js` `smCal()`) are dBFS +
+status.json `fs_dbm` — `[rp] fs_dbm` over the board's `boards.h` value:
++10 the 122-16, the 125-14 and the Z7020 (1 V at LV into a 50-Ω
+termination), −2 the TRX-duo (the seller's); +10 only where the page has
+no status. None of them measured (REDPITAYA.md "The config").
 
 ## Credits — who is named, and where
 
@@ -270,8 +275,9 @@ fs_dbm` sets a station's own (REDPITAYA.md "The config").
 | the TRX-duo's designer | the board | — | **not known**: no page names the designer or maker (Hackaday 2022-10-09, cq.sk, sdrstore.eu are resellers or press; a reader's comment calls it "the Chinese designer"). The page says "TRX-duo (Red Pitaya-compatible)", never "Red Pitaya TRX-duo" |
 
 - The callsign K4VZ: swling.com tags Franco Venturi's posts "Franco
-  Venturi (K4VZ)"; his GitHub commits carry the name and
-  his email address (never published by us).
+  Venturi (K4VZ)"; his GitHub commits carry the name and his email
+  address, which we never publish (not in the docs, the page, README or
+  release notes).
 - Rick Koch (N1GP) wrote the Protocol 2 microphone thread of fventuri's
   branch (PR #1); IonoSpotter takes nothing of Protocol 2 — not credited
   as a source.
@@ -448,8 +454,10 @@ answer is byte for byte a 122.88-16's (above): a live service restarting on
    8-slot bitstream.
 
 The 125-14 (both variants) has no board here: simulation, synthesis and
-timing only, and a check written down for whoever has one (no GitHub
-issue: ok1hra/ionospotter takes none — 2026-12-14, Dan). **A colleague's check**: the skill
+timing only, and a check written down for whoever has one; its report
+comes back as an issue on ok1hra/ionospotter (issues and pull requests are
+open there since 2026-12-23, Dan; on 2026-12-14 the repository still took
+none). **A colleague's check**: the skill
 `.claude/skills/ionospotter-board-check/SKILL.md` walks a 125-14's owner
 (and their Claude) through every step above — the board's facts, its own
 receiver, the install, `tools/rp-slot-check.sh` (every slot its own

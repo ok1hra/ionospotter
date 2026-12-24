@@ -147,6 +147,14 @@ list), name that server under `[link] origins`, and try both ways.
 (`web.c`, `skim_hd_web_set_link` — also `link.html`'s `frame-ancestors`),
 `[link]` is read by `config.c` (`skim_hd_config_origin`: an origin as a
 browser writes it). The page's part: `app.js` (`linkTune`, the header's
-link), `dxc.js` (`sk-spot`: the row picked). Gates: `link-js` (the protocol
-between made-up windows: who is answered, what goes out once), `config`
-(origins), `headless-mock` (`/api/link`, the framing headers).
+link `#link-app`), `dxc.js` (`sk-spot`: the row picked).
+
+The framing is `harden(msg, ancestors)` in web.c: `link.html` alone gets
+the listed origins as its `frame-ancestors`, every other answer
+`frame-ancestors 'none'` and `X-Frame-Options: DENY`. **Never loosen it for
+the page**: Settings lives there, and a page another site may frame can be
+clicked through.
+
+Gates: `link-js` (the protocol between made-up windows: who is answered,
+what goes out once), `config` (origins), `headless-mock` (`/api/link`, the
+framing headers).

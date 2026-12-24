@@ -66,7 +66,9 @@ IP's). The fragment's `[radio] rate` is its first band's, a band at another
 rate says its own `rate=`, which a worker's config takes whatever its own
 `[rp]` (and the hub reads its fragment back the same way: `[cluster]`); a
 worker that says `rates=1` in its HELLO gets them all, an older one the
-first band's rate only (the hub's log names the bands it did not get).
+first band's rate only (the hub's log names the bands it did not get). In
+config.c a worker's config (`type=hub`) or a `[cluster]` fragment takes a
+band's own `rate=` without `[rp] stream=skrs` (`hub_rates`).
 Until then a band with its own `rate=` never reached a worker at all: the
 hub's fragment and the worker's merge refused `rate=` without `[rp]
 stream=skrs` of their own, so the worker got nothing to decode.
@@ -80,7 +82,9 @@ propagovat do sítě"): this PC, any helper (`@auto`), the PCs connected now
 (status.json `hub.workers`, with what each does) and the workers the LAN's
 discovery finds (`/api/spotters`, as the tab opens, a minute apart) — each
 its colour, its rows and matrix line tinted, a legend under the table; the
-column leaves *advanced settings* once a PC is known or named. A worker
+column leaves *advanced settings* once a PC is known or named. A pick, never
+a name typed (`wkRefresh` in app.js; the colours `WK_COL` by name order,
+the legend `#wk-note`). A worker
 connected with nothing assigned is listed in the hub's Statistics → Workers
 ("none assigned — Settings → Bands & modes → decoded by").
 
@@ -110,15 +114,17 @@ other group — a group added later goes too, so nothing is forgotten — except
 `[web]`, `[visitors]`, `[access]`, `[fastrx]`, `[share]`, `[link]`,
 `[page]`, `[server]`, `[voacap]`, `[rtty_palette]`, `[rbn]`, `[archive]`,
 `[record]`, `[mqtt]` (each PC its own values in its top bar), `[aprsis]`,
-`[sondehub]` and `[phase.<band>]` (but those of the bands it hands the
-worker phased), and the keys `SKIM_HD_CLUSTER_KEEP_KEYS` (`[feed] port`,
-`address`, `[datalog] dir`, `rbn`, `[db] dir`). The worker drops every group
-of its own file that the hub shares (the hub's defaults where the hub's file
-has none), keeps the kept ones, and sets `SKIM_HD_CLUSTER_OFF` over all: no
-telnet port, no RBN port (nor its FT8/FT4 ports), no PSK Reporter, WSPRnet,
-APRS-IS or SondeHub, no archive, database, server, peers, recording, VOACAP,
+`[sondehub]`, `[ohfd_org]` and `[phase.<band>]` (but those of the bands it
+hands the worker phased), and the keys `SKIM_HD_CLUSTER_KEEP_KEYS` (`[feed]
+port`, `address`, `[datalog] dir`, `rbn`, `[db] dir`). The worker drops
+every group of its own file that the hub shares (the hub's defaults where
+the hub's file has none), keeps the kept ones, and sets
+`SKIM_HD_CLUSTER_OFF` over all: no telnet port, no RBN port (nor its
+FT8/FT4 ports), no PSK Reporter, WSPRnet, APRS-IS, SondeHub or OHFD Skimmer
+Directory, no archive, database, server, peers, recording, VOACAP, inbox,
 OHF's saved texts and files or the RBN's raw feed in its datalog of its own
-— the hub does all of that with the spots the worker sends up. A fragment
+— the hub does all of that with the spots and frames the worker sends up
+(both lists in config.c). A fragment
 without `[cluster]` (an older hub) is merged as before: its bands,
 `[decode]`, the feed policy and the rate.
 
@@ -156,7 +162,10 @@ below; an older hub ignores what it does not know):
   brought a worker by their own names (pipe_drop … js8_periods summed,
   digi_drop and v4_late the worst minute, the three `_mean`s) — its own
   history still holds them summed, so the page takes each worker's part
-  out of it.
+  out of it. MING sends them once (after the machine keys,
+  `SKIM_WH_MACHINE_N` in whist.h, never twice). stats.json writes an
+  integer sum whole (`%.7g`: 12345, not 1.234e+04) so that the page can
+  take a part from it; history from before v3 counts as the hub's own.
   stats.json `workers` {name: {cpu, cpu_helpers, cpu_temp, lost, cpus,
   mem_anon, mem_swap, mem_helpers, the losses}} on its own buckets — to
   everyone since 2026-12-21 (Dan: "nevidim grafy workeru, jsou skryte z
@@ -165,11 +174,16 @@ below; an older hub ignores what it does not know):
   stejných hodnot do jednoho grafu s popiskami vpravo"): a line a worker
   beside the hub's own in the CPU chart (its process + helpers, % of one
   core as the hub's "all"), the temperature chart and the Memory card's
-  (the three summed), every line named at the right where it ends
-  (`endLabels` in charts.js); "What the decoders let go" / Losses (each
-  worker's part hatched in its colour, its IQ lost dashed beside the hub's
-  own, dotted; sub-rows under Losses). Statistics → Workers is the table
-  alone. Before: the Workers card drew the load and the memory in charts of
+  (the three summed), every line named at the right where it ends with its
+  last value (`endLabels` in charts.js: `Charts.line` `ends`, `Charts.area`
+  `more` + `ends`; the right margin's repeated ticks give way, so the hub's
+  IQ lost left the CPU chart); a worker's colour from `WORKER_HUES`
+  (app.js: cyan, magenta first — the hues no layer has); "What the decoders
+  let go" (the hub's rest in the modes' colours, each worker's part hatched
+  in its colour — `Charts.area` `hatch` —, its IQ lost dashed at the right,
+  beside the hub's own dotted) and Losses' sub-rows "of it on <name>",
+  "<name>'s own", "<name>: IQ lost from this PC". Statistics → Workers is
+  the table alone. Before: the Workers card drew the load and the memory in charts of
   their own, the hub's temperature twice until 2026-12-17, the hub's lines
   in them until 2026-12-20 ("k čemu jsou ve worker grafech čáry this PC,
   když mají svoje grafy?") — a worker's temperature sat in the hub's CPU
@@ -215,23 +229,26 @@ between the two spoke different versions. Now the hub says its version to
 a worker that asks (HELLO `ver=1`; the protocol below), and the worker
 follows it (`[update] follow_hub`, default on — the hub's, as the rest of
 `[update]`): a version newer than its own is fetched as the release of
-that tag (`releases/tags/v<version>`; never a prerelease or a draft),
-checked as every update — sha256, the minisign signature, the trial run —
-and installed at once, whatever the mode; then the restart. The hub
+that tag (`releases/tags/v<version>`, `skim_hd_update_check_version`;
+never a prerelease or a draft, the daily check's own record — last try,
+failures, the latest seen — untouched), checked as every update — sha256,
+the minisign signature, the trial run — and installed at once, whatever
+the mode; then the restart. The hub
 updates at its hour (or by hand), its link drops, the worker connects
 again, reads the new version and is on it a minute or two later. A try
 that fails (the release not signed yet, the network) is tried again after
 10, 20, 40, then every 60 min; a version this worker rolled back from once
 is not followed; a development build only says it would. The other way
 too: while the hub's version is known, the worker's install hour leaves a
-newer release staged until the hub runs it — a worker is never ahead of
-its hub ("Install now" on the worker's own page still installs). A hub
-gone back to an older version is not followed down. The worker's
+newer release staged until the hub runs it
+(`skim_hd_updater_waits_for_hub`) — a worker is never ahead of its hub
+("Install now" on the worker's own page still installs). A hub gone back
+to an older version is not followed down. The worker's
 status.json says `hub_version` and `follow` {to, note} (null when nothing
 is followed); the Workers table writes "0.17.6 → 0.17.7" with the note in
 its tip. A hub of before says no version: its workers update at their
 hour, as before. `skim_hd_updater_follow` (update.c), gates `update`,
-`hub`, `hub-mock`.
+`hub`, `hub-mock`, `config` (`[update] follow_hub`).
 
 ## A phased band on a worker
 
@@ -249,9 +266,10 @@ worker phases the band, exactly as the hub would have:
   (`… ip=ab` — the board's layout, `in=12` included, stays at the hub) with
   the hub's `[phase]` and the band's `[phase.<band>]` (its Fixed weight and
   memories; the worker's own of that name dropped).
-- Each block goes as one frame of both antennas (flags bit 1, `F_AB`:
-  `I_A Q_A I_B Q_B`, 12 bytes a frame), A and B as the hub's source paired
-  them; a block whose B is missing at the hub goes as A alone and the
+- Each block goes as one frame of both antennas (flags bit 1,
+  `SKIM_HD_HUB_F_AB` in hub.h: `I_A Q_A I_B Q_B`, 12 bytes a frame), A and
+  B as the hub's source paired them; a block whose B is missing at the hub
+  goes as A alone and the
   worker's combiner decodes A ("b_missing"), as the hub's would.
 - The worker's spots carry what phasing gave them (`SPOTX` `ph`: Φ dB over
   the better antenna and over A, B − A, the phase, A|B %, held, measured,
@@ -293,7 +311,10 @@ worker phases the band, exactly as the hub would have:
   against A (`[phase] digital = window` too); WSPRX whether all three
   decoded the cycle and each call's streams; JTTYX its stream (the hub
   keeps three slots a dial); OHFX the helper's own masks. JTTY's and OHF's
-  minutes are what the hub sent the worker of both antennas.
+  minutes are what the hub sent the worker of both antennas. The hub's
+  remote dial keeps the band's merging setting (ft8.c `remote` beside
+  `band_div`; the others alike): no front end of its own, but the merge of
+  the worker's streams.
 - A worker of an older version (no `ab=1`) gets the band unphased and A
   alone, as before; the hub's log says so once a connection. One without
   `ctl=1` phases the band, but the hub's panel and Σ have nothing from it.
@@ -323,7 +344,10 @@ harm; on one PC with a hub, its https port must differ.
 A band marked `@auto` (Settings: *decoded by* = auto) is received by the
 hub and **offered**: the hub does not decode it; any IonoSpotter on the LAN
 may. The discovery answer lists the offered bands nobody holds
-(`"offer":["20m",…]`).
+(`"offer":["20m",…]`). An offered band nobody holds costs the radio
+nothing: it is no band in use (`band_passed`, `bands_in_use` in
+headless_main.c), so on IonoSpotter's own bitstream its slot is off until a
+helper takes it.
 
 An instance with `[hub] join` (default true), the Red Pitaya as its source
 and no band of its own passed on, that finds the board busy or none at all
@@ -344,8 +368,23 @@ frees its bands for the next. A helper with nothing free gets `NONE`.
 
 A helper whose IQ stops for 2 min (the hub gone, or `NONE`) deletes the note
 and restarts on its own config: the board may be free again. A helper runs
-no hub server, so nobody joins a helper: **one layer under the hub, never a
-chain.** status.json: `hub_joined` on the helper; on the hub
+no hub server — no worker does (headless_main.c starts the hub server only
+when the source is not a hub) — so nobody joins a helper: **one layer
+under the hub, never a chain** (2026-12-07, Dan: "druhý ionospotter bral
+tento zdroj jako primární … jedna vrstva pod řídicím, ne další sériové
+řazení"). A hub itself (a band of its own passed on) never becomes a
+helper.
+
+Where it lives: `join_tick` (headless_main.c, the main loop: the board
+offline as `busy`, `silent` or `search` for 20 s, then a discovery every
+30 s on its own thread `skim-hub-join`), `join_pick` (a hub with a free
+offer and, for a named board, streaming from it), the note
+`<state>/ionospotter/hub-join`, `join_apply` at the next start (the config
+in memory only; `want` = `[hub] join_bands`, 0 = a quarter of the CPUs;
+`skim_hub_link_set_helper` in source_hub.c), and on the hub `pick_bands` +
+`held[]` in hub.c (freed when the link drops).
+
+status.json: `hub_joined` on the helper; on the hub
 `hub.workers[].auto` and `hub.offer` [{band, worker}], and a band's
 `worker` = its helper, or `auto` while it waits (`offered` true).
 `SKIM_HUB_JOIN_S=first,every,lost` shortens the clock for the gate

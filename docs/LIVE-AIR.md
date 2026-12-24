@@ -83,6 +83,17 @@ to the weekdays before it): recall L 82.0 / R 71.7, bust L 1.3 / R 1.5 %;
 on the WARC bands, where nobody contests, 30 m 60 / 88 and 17 m 61 / 93
 — the gap that is left.
 
+Where they live (the text path's feed policy, pipeline.c): `[feed]
+min_score` 0.90 (`RBN_MIN_SCORE_DEFAULT`), `settle_nodict_s` 60 s
+(`RBN_SETTLE_NODICT_S_DEFAULT`), `fresh_s` 120 s (`RBN_FRESH_S_DEFAULT`:
+a call not READ within it is a stale candidate), `fold_s` 600 s
+(`RBN_FOLD_S_DEFAULT`, 300 Hz: a call alike to one just spotted is held).
+A seconds key left out = its default; written as 0 or less it turns
+`fresh_s` and `fold_s` off and `settle_nodict_s` back to `settle_s`
+(config.c `opt_secs`); `min_score` left out or 0 = 0.90. The decoder's
+switches (`SKIM_V2_NARROW`, `SKIM_V2_RESCORE`, `SKIM_CALL_*`) default to
+the values above; the edge model and the Rayleigh fade stay off.
+
 ## Spot frequency: snap, not crawl (2026-11-18)
 
 Against RBN's most frequent frequency for the call within ±5 min (same
@@ -191,6 +202,23 @@ What is left off frequency is no longer one thing: QSYs inside RBN's
 count put 87 % of the CWT evening's off spots on a runner's frequency;
 on a band that full almost every frequency has somebody within 150 Hz, so
 that count was too generous.
+
+## The learned feed gate
+
+A logistic model over what the pipeline knew when a line went out (hearings,
+repeats, age, reads, scores, SNR, WPM, the dictionary, the neighbours —
+`src/engine/feed_gate.c`), learned 2026-10-06 on CW v2's decode taps against
+compare's labels (`weights/feed-gate.ini`, threshold 0.10; a new model is a
+new commit of that file). It is built in as a GResource and runs in
+**shadow** unless told otherwise: it scores every line of the feed in
+`rbn_sink_fwd` (pipeline.c — after the hand gate, before the fold counts
+the line as sent; the evidence extractor's spots too) and only reports;
+`on` would hold back the lines under its threshold. CW pipelines only (an
+RTTY pipeline gets none). Its `conf` features were fitted on v2's taps and
+are off-scale for v4 (docs/DEEPCW-V4.md), so it stays in shadow until a
+refit on v4. How to run another model or mode (`--feed-gate`,
+`--feed-gate-mode`, `[feed] gate`, `gate_mode`) and its id in the log and
+status.json: README, "The feed gate".
 
 ## Tried and not kept
 

@@ -4,7 +4,10 @@
 (2026-11-24): put it in every statistic and bar like the other modes,
 and design it for **deep detection below the noise on chosen bands,
 without compromise**. Code: `src/headless/js8.c`, `js8_unpack.c`,
-`digi_rx.c`, `vendor/js8call/`, `web/js8-palette.js`, `web/js8/`.
+`js8_aprs.c`, `js8_inbox.c`, `digi_rx.c`, `vendor/js8call/`,
+`web/js8-palette.js`, `web/js8/`. The rules every digital mode shares (the
+helper programs, the 10-minute fold, uploads under `[feed] call`, a hub's
+worker): [DIGITAL.md](DIGITAL.md) "Rules for every digital mode".
 
 ## The decoder: JS8Call-improved, through WIFILT's shim
 
@@ -67,8 +70,41 @@ errors/60 (bpdecode's mismatches against the codeword it found, of 174).
 - A directed frame to `@APRSIS` (2026-12-23, the igate; `js8_aprs.c`,
   WIFILT's js8-aprs-gate.js rules) counts only from a sender clean or
   confirmed as above; its GRID or CMD goes to APRS-IS once every frame of
-  the message came on the same dial, submode and ±5 Hz (MANUAL.md "APRS-IS
-  and SondeHub: an igate").
+  the message came on the same dial, submode and ±5 Hz (IGATE.md "JS8's
+  @APRSIS").
+- A message for the station's call (`[inbox]`, `js8_inbox.c`) is kept
+  however it came — cut, a wrong checksum, a deep sender not confirmed —
+  and marked so (DIGITAL.md "The inbox").
+
+## The helper, its frames and the keys
+
+- The dials: JS8Call's list (`SKIM_JS8_DIALS` in js8.h; Settings shows
+  app.js's `JS8_DIALS`), every one a received band holds — the matrix's
+  `js8`, or `[js8] bands=` of before as `[ft8]`'s.
+- `ionospotter-js8d --serve` (`vendor/js8call/js8d_main.cpp`, its line
+  format in its head; `SkimHdHelperServer` in helper_run.c): a job a line
+  on stdin ("SUBMODE LO HI FILE.wav"), every answer — an error too — ends
+  with `<DecodeFinished>`, so the caller never waits for one that will not
+  come. A decode is a raw frame: 12 characters of JS8's alphabet72 (72
+  bits), its 3 transmission bits (1 first, 2 last, 4 fast data) and the
+  quality.
+- `js8_unpack.c` reads the sender as JS8Call's Varicode does: a heartbeat
+  or CQ, a compound sender, a directed frame's from, a compound-directed
+  frame through the compound frame before it; data frames are only marked
+  (the browser reads their text, `web/js8/js8-protocol.js`). The `js8` gate
+  checks it against that module's output.
+- `[js8]`: `clean` 0.80 (0.50–1.00), `serve` on, `lo_hz` 200, `hi_hz` 3500,
+  `threads` 0 (= a thread a CPU — Dan, 2026-12-04), `submodes` (normal,
+  fast, turbo, slow; all by default).
+- The feed line `JS8  -18 dB  CQ|DE`; PSK Reporter (the routes' `[feed]
+  pskreporter`) under `[feed] call` and the 4-character locator, as every
+  upload. status.json `js8`, `/api/js8?dial=&since=` (raw frames, 15 min),
+  Statistics' mode 3 (the digital chart: FT8 up, JS8 down).
+- On a hub's worker JS8 decodes there and each period goes up as a `JS8X`
+  line; the hub spots, uploads and gates it (HUB.md "The cluster").
+- The bench: `ionospotter-js8-replay FILE.cf32` (a pair: "On both
+  antennas" below). Gates `js8` (built only with C++20 and Boost's
+  headers), `js8-aprs`, `inbox`.
 
 ## Measured (golden recordings, 96 kHz, 600 s each, all four submodes)
 
@@ -113,7 +149,7 @@ checksum) and unpacks Huffman and JSC text with `js8-jsc.bin` (JSC3,
 ## Still open
 
 - A live check on air (`needs-live-check`): frames, deep frames held and
-  confirmed, CPU and temperature on hra2 with `[js8]` on 1–2 bands.
+  confirmed, CPU and temperature on the live station.
 - A bench against JS8Call itself on the same audio (not installed here):
   replay `--keep` WAVs into JS8Call-improved through a PulseAudio null
   sink, compare frame by frame.

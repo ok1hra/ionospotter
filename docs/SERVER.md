@@ -249,6 +249,13 @@ The speaker: "The waterfall through the server". A new version of the server
 reloads the page by itself, Ctrl-F5's way (`hardreload.js`; not while a text
 field has the focus, a dialog or that palette is open).
 
+The shared files are the station's own: a change in `web/app.css`,
+`map.js`, `cont.js`, `dxc.js` or `hardreload.js` reaches this page by
+itself, and a change to what both headers show is made in both
+(`renderStatus` in app.js; here `drawHead`, which `renderStations` calls
+on each `/api/stations`). The server's page never calls `SkMap.compact`
+(the station's low, wide window, docs/WEB.md).
+
 Visitors sign in with nothing: each is logged in
 `<state>/access-YYYYMMDD.tsv` (UTC: time, address, method, path, status,
 browser cut to 120) — a page and a socket each time, an `/api/…` answer
@@ -326,8 +333,11 @@ ssh -L 8090:127.0.0.1:8090 the-server
 What a manager does there: the server's state (version, stations online,
 waterfalls watched, telnet clients, what spots.db holds, the updater — with
 the station's **Check now**, **Install now** and **Back to …**: `POST
-/api/admin/update action=check|install|rollback`, `skim_hd_updater_action`,
-2026-12-10, Dan); the **note** (2026-12-11, Dan: a planned outage and such)
+/api/admin/update action=check|install|rollback` — admin.c `post_update`
+→ server_main.c `admin_update` → `skim_hd_updater_action`, 2026-12-10,
+Dan; admin.js `updWait` then asks the state every 2 s, up to 6 min, and
+once it answers with another version reloads its own page Ctrl-F5's way);
+the **note** (2026-12-11, Dan: a planned outage and such)
 — `POST /api/admin/note on=1|0 text=…` (≤ 1000 characters, CR LF → LF, other
 control characters out; on with an empty text = off), kept in
 `<state>/note.ini`; while it is on `/api/stations` carries `note` and the

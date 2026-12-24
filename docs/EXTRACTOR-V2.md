@@ -21,6 +21,10 @@ two joined, a portable call's piece held: [EXTRACTOR.md](EXTRACTOR.md), "A call 
 | **The direction and the air** | **Dan OK1HRA** — started extractor v2 and set its goals (more stations off a contest; fewer callers spotted as runners and fewer wrong calls than balanced, both under 1 %); recorded CQ World Wide CW 2026 and the off-contest evenings at OK1HRA that every change had to pass; chose what was kept; wrote the first evidence extractor it builds on. |
 | **Built on** | e04's DeepCW network (CW v4's words, [deepcw-engine](https://github.com/e04/deepcw-engine)); the stations of the synthetic scenes behave as Morse Runner's do (VE3NEA's Morse Runner and its Community Edition by W7SST — their behaviour, not their code); MASTER.SCP. The code was written with the help of Claude Code. |
 
+A rule: wherever v2 is described — this file, the manual's "Extractors",
+README's Credits, the page's About, the source (callev.c `V2_KNOBS`) — Rudy
+N2WQ, Vojta OK1IAK and Dan are credited together.
+
 ## Why a new truth first
 
 The evidence extractor of December 2026 already spotted 0.3 % wrong calls on CQ WW (CW Skimmer
@@ -118,6 +122,18 @@ spotted is kept for comparison:
 - the comparison page (`extractors.html`, linked from Statistics over "Spots per hour, by band"):
   every extractor's spots judged against the RBN hour by hour —
   [EXTRACTOR-GATED.md](EXTRACTOR-GATED.md), "Comparing it live".
+
+The keys (`config.c`): `[decode] extractor_shadow` (`SKIM_EXTRACT_SHADOW`) blank = strict, or v2 while
+strict is the one in use; `extractor_shadow2` (`SKIM_EXTRACT_SHADOW2`) blank = gated; `none` = none; a
+shadow naming the extractor in use, or shadow 2 naming shadow 1's, runs nothing. A shadow (`ev2[2]` in
+pipeline.c) gets copies of the same words, the operator's `[filter]` applies, a caller is never its spot,
+and nothing of it is ever sent. Its records, field by field:
+
+- the trace line `{"ev":"shadow","x":<its tag>,"slot":1|2,…,"main":true|false}` — `main`: the extractor
+  in use had spotted the call on the band in the 15 min before;
+- status.json, each band: `extractor` (the tag in use) and `shadow` / `shadow2` = `{x, spots, also_main,
+  main_spots, main_also}` — each side's spots and how many of them the other had within 15 min, before or
+  after.
 
 With v2 as shadow 1 (beside strict in use), after a few days (`sqlite3 spots.db`, then `ATTACH 'analysis.db' AS
 a;` — both in the state dir's `ionospotter/db/`):

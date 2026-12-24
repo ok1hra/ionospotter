@@ -32,7 +32,12 @@ slots.
 - **Not enough room = refused** (Dan): a fifth page is told every receiver is
   taken. The spotter's bands are never cut for a fast receiver.
 - **Who may tune one is a setting** (Dan): `[fastrx] access = manager | lan |
-  visitors`, default `lan`.
+  visitors`, default `lan`; `[fastrx] enabled` (default on) = whether the
+  page offers them at all (Settings → Receiver → Fast receivers).
+  status.json `fastrx` carries the receivers to whoever may tune one (null
+  to everyone else); while it is there the menu's **Fast RX ↗**
+  (`#nav-fastrx`) and a ⚡ beside a CW or RTTY spot's speaker in the DX
+  cluster (`Dxc.setFast`) open the page (`openFastRx` in app.js).
 - **The weights are worked out on the ARM, applied in the FPGA.** The FPGA
   does the per-sample part (`y = ca·A + cb·B`, a complex MAC at 12 kHz);
   the agent looks at A and B 20 times a second and writes the weights. The
@@ -113,6 +118,13 @@ seat, sockets an address) and then `[fastrx] access`. Text in:
 packets v6: `u8 6 | u8 rx | u8 flags | u8 shift | u32 index LE | u16 n LE |
 u16 0 | n × (i16 I, i16 Q) LE`, a sample = v · 2^shift / 2²³. One socket
 holds one receiver while it is open; closed or `off` = off on the board.
+
+On the PC nothing holds a datagram back: `rp_stream.c`'s receive thread
+hands SKRX and SKRM to the callback at once (`skim_rp_stream_set_fast_cb`
+— no work thread, no BLOCK 2048), `src/headless/fastrx.c` puts each packet
+on the web's context at `G_PRIORITY_HIGH`, and the socket has TCP_NODELAY.
+Gates `fastrx` (the simulated agent → the page's socket) and `rx-dsp`
+(node: the browser's DSP).
 
 ## The FPGA block (projects/ionospotter_rp_122_88_fast)
 

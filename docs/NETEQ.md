@@ -73,6 +73,36 @@ call uses:
   resamples for the device. Elsewhere `puller.js` interpolates (windowed
   sinc, 16 taps × 128 phases; the image at 8 kHz − f is under −94 dB).
 
+## Where it lives
+
+- `web/neteq/neteq.js` — the translation (`VENDOR.md`: the pin, what was
+  translated and what left out, how it was checked).
+- `puller.js` — NetEq to the sound card: 10 ms of NetEq whenever the card
+  asks (so its tick is the card's clock), at the context's rate (the
+  sinc interpolator above where the context is not at 8 kHz); one class
+  for both drivers.
+- `player.js` — `NeteqPlayer.create(ctx, { minDelayMs, maxDelayMs })`,
+  `push(ts, samples)`, `mute`, `reset`, `stats`; `kind` = `worklet`
+  (`player-worklet.js`, on the audio thread) or `script` (a
+  ScriptProcessor on the page's thread). The waterfall makes one with
+  `maxDelayMs` 2000.
+- `iqplayer.js` — the stereo I/Q's plain jitter buffer, not NetEq.
+- In `web/waterfall.js`: `audioCtx` (the AudioContext, made in a click: a
+  browser starts sound only from one), `onAudio` (µ-law to float, the
+  S-meter's level, the palettes' samples, then NetEq), `onAudioIq`. A
+  palette's sound switched off is `player.mute`; NetEq runs on.
+- The speaker's tip (`neteqText`): NetEq's thread (audio or the page's),
+  the ms buffered and the target, and since the tuning the share of the
+  sound sped up, slowed and concealed. The bar's audio delay is half the
+  round trip + what the player holds (WATERFALL.md "The server's side").
+- Gate `neteq-js` (node, `tests/neteq-js.js`): drift, stalls, gaps, the tone
+  across stretches, and the DSP parts against the sha256 of upstream's
+  output; `tools/neteq-ref/compare.sh` rebuilds upstream from the pin and
+  compares bit for bit (VENDOR.md "How it was checked").
+
+The rest of the waterfall — the sound's modes, the listeners and what they
+may cost, the palettes — is WATERFALL.md.
+
 ## Measured (`tests/neteq-js.js`, headless Chrome on the mock)
 
 - ±300 ppm for 10 min: no concealment once settled; the stretching matches

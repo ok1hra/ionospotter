@@ -57,6 +57,7 @@ isotropic antennas. `/api/voacap` takes `&path=sp|lp&size=s|m|b`; pred.bin
 
 | `[voacap]` | default | |
 |---|---|---|
+| `enabled` | true | off = no runs, nothing of VOACAP on the page |
 | `power_w` | 100 | the stations heard |
 | `gain_dbi` | 0 | theirs plus ours; folded into the power (isotropic antennas both ends) |
 | `noise` | residential (−145 dBW at 3 MHz) | noisy −140, rural −150, quiet −153, or the number |
@@ -113,3 +114,6 @@ status; as `/api/spots` for who may see it), status.json `voacap`;
 without voacapl). `SKIM_VOACAP_DELAY_S`, `SKIM_VOACAPL`,
 `SKIM_VOACAP_SSN_URL` are the gates' stand-ins; the gate checks the SSN's
 order without the internet (built-in, kept, kept-but-old, fetched).
+
+Not done: a live check of the prediction against what the station hears
+(the band's own history beside it is `docs/CONDITIONS.md`).
