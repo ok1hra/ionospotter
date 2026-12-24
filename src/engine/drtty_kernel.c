@@ -15,6 +15,7 @@
  */
 #include "drtty_kernel.h"
 #include "drtty_encoder.h"
+#include "select.h"
 #include "dcw4_encoder.h"            /* dcw4_avx2_compiled, dcw4_sse_compiled */
 
 #include <gio/gio.h>
@@ -68,7 +69,7 @@ struct _SkimDrttyNet {
 /* ---- instruction sets: CW v4's (the same AVX2 library, the same checks) */
 
 static gboolean isa_runs(SkimDcw4Isa isa) {
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   const guint n = skim_dcw4_isas_available(have);
   for (guint i = 0; i < n; i++) {
     if (have[i] == isa) { return TRUE; }
@@ -351,7 +352,7 @@ SkimDrttyNet *skim_drtty_net_new(const guint8 *blob, gsize len, gboolean verify,
     skim_drtty_net_free(m);
     return NULL;
   }
-  SkimDcw4Isa have[3];
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
   skim_dcw4_isas_available(have);
   m->isa = isa == SKIM_DCW4_ISA_AUTO ? have[0] : isa;
   return m;
@@ -377,7 +378,7 @@ const SkimDrttyNet *skim_drtty_net_shared(const char **error) {
     const char *want = g_getenv("SKIM_DRTTY_ISA");
     GError *e = NULL;
     if (want && *want && !skim_dcw4_isa_from_name(want, &isa)) {
-      err = g_strdup_printf("SKIM_DRTTY_ISA=%s: not auto, avx2, sse or generic", want);
+      err = g_strdup_printf("SKIM_DRTTY_ISA=%s: not auto, avx512, avx2, sse or generic", want);
     } else if (!(net = skim_drtty_net_new_builtin(isa, &e))) {
       err = g_strdup(e->message);
       g_error_free(e);
@@ -468,16 +469,19 @@ typedef struct {
 
 static void scratch_free(gpointer p) {
   Scratch *s = p;
-  g_free(s->xq); g_free(s->col); g_free(s->mm); g_free(s->planar); g_free(s->sq);
-  g_free(s->c0); g_free(s->feat); g_free(s->pe); g_free(s->work); g_free(s->logits);
+  g_aligned_free(s->xq); g_aligned_free(s->col); g_aligned_free(s->mm); g_aligned_free(s->planar); g_aligned_free(s->sq);
+  g_aligned_free(s->c0); g_aligned_free(s->feat); g_aligned_free(s->pe); g_aligned_free(s->work); g_aligned_free(s->logits);
   g_free(s);
 }
 
 static GPrivate scratch_key = G_PRIVATE_INIT(scratch_free);
 
+/* 64-byte aligned: a vector's load never straddles two cache lines. The old
+ * contents are not kept (every user fills what it asked for). */
 static float *grow(float **buf, gsize *have, gsize n) {
   if (n > *have) {
-    *buf = g_renew(float, *buf, n);
+    g_aligned_free(*buf);
+    *buf = g_aligned_alloc(n, sizeof(float), 64);
     *have = n;
   }
   return *buf;
@@ -490,9 +494,10 @@ static void zero(float *p, gsize n) { memset(p, 0, n * sizeof(float)); }
  * conv 3×3 stride (1, 2) pad 1 (7 → 4 bins), GroupNorm 8, ReLU. */
 static void front_end(const SkimDrttyNet *m, const float *tile, guint T, float *feat, Scratch *s,
                       SkimDcw4Isa isa) {
-  const DrttyMatmulFn matmul = isa == SKIM_DCW4_ISA_AVX2 ? drtty_matmul_avx2
-                             : isa == SKIM_DCW4_ISA_SSE  ? drtty_matmul_sse
-                                                         : drtty_matmul_generic;
+  const DrttyMatmulFn matmul = isa == SKIM_DCW4_ISA_AVX512 ? drtty_matmul_avx512
+                             : isa == SKIM_DCW4_ISA_AVX2   ? drtty_matmul_avx2
+                             : isa == SKIM_DCW4_ISA_SSE    ? drtty_matmul_sse
+                                                           : drtty_matmul_generic;
   const guint T1 = skim_drtty_output_frames(T);
   const gsize R0 = (gsize)T1 * F0;         /* conv 0's outputs: frames × 7 bins */
   const gsize R1 = (gsize)T1 * F1;         /* conv 1's outputs: frames × 4 bins */
@@ -583,9 +588,10 @@ void skim_drtty_net_run(const SkimDrttyNet *m, const float *tile, guint T, float
   }
   float *work = grow(&s->work, &s->n_work, drtty_work_floats(T1));
   float *logits = grow(&s->logits, &s->n_logits, (gsize)T1 * DRTTY_CLASSES_PAD);
-  const DrttyEncodeFn encode = isa == SKIM_DCW4_ISA_AVX2 ? drtty_encode_avx2
-                             : isa == SKIM_DCW4_ISA_SSE  ? drtty_encode_sse
-                                                         : drtty_encode_generic;
+  const DrttyEncodeFn encode = isa == SKIM_DCW4_ISA_AVX512 ? drtty_encode_avx512
+                             : isa == SKIM_DCW4_ISA_AVX2   ? drtty_encode_avx2
+                             : isa == SKIM_DCW4_ISA_SSE    ? drtty_encode_sse
+                                                           : drtty_encode_generic;
   encode(&m->net, feat, pe, T1, logits, work);
   /* LogSoftmax over the 33 classes */
   for (guint t = 0; t < T1; t++) {
@@ -605,16 +611,7 @@ void skim_drtty_net_run(const SkimDrttyNet *m, const float *tile, guint T, float
 
 /* ---- the input normalisation (e04's rtty_stream.py audio_to_spectrogram) */
 
-static int cmp_float(const void *a, const void *b) {
-  const float x = *(const float *)a, y = *(const float *)b;
-  return (x > y) - (x < y);
-}
-
-/* the element of rank k (0-based, ascending) of v[n]; v is reordered */
-static float select_rank(float *v, gsize n, gsize k) {
-  qsort(v, n, sizeof(float), cmp_float);
-  return v[k];
-}
+SKIM_DEFINE_SELECT(select_rank, float)
 
 void skim_drtty_normalize(float *x, guint T) {
   if (T == 0) { return; }

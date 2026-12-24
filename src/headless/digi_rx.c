@@ -12,7 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "decim.h"
 #include "fftw_lock.h"
+#include "simd.h"
 
 /* WDSP (vendor/wdsp): the resampler, as wspr.c and waterfall.c use it, and
  * its FIR designer for the sharp filter */
@@ -52,13 +54,15 @@ typedef struct {
 
 struct _SkimDigiRx {
   double  rate, offset, mid;            /* dial + mid − centre; mid above the dial */
-  void   *r1;
+  void   *r1;                           /* WDSP's, where the ratio is not whole   */
+  SkimDecim *d1;                        /* … else the same, faster (decim.h)      */
   double *b1, *m1, *m2;
-  fftw_complex *hf, *xf, *tin, *tout, *acc;   /* the sharp filter (NPART × PN spectra) */
+  fftw_complex *xf, *tin, *tout, *acc;  /* the sharp filter (NPART × PN spectra)  */
+  double       *hf;                     /* its H, [NPART][2][2 PN]: re twice, ∓im */
   fftw_plan     fwd, inv;
   guint         xhead;
   guint   blk_n, fill, mid_n;
-  double  ph_re, ph_im, st_re, st_im;   /* the shift's phasor and its step       */
+  double  ph[2], st[2];                 /* the shift's phasor and its step (re, im) */
   double  up_re, up_im, us_re, us_im;   /* … and the one back up (12 kHz)        */
   double  delay_us;                     /* the two filters' group delay          */
   gboolean anchored;                    /* the clock, as wspr.c                  */
@@ -80,7 +84,7 @@ struct _SkimDigiRx {
 /* flat over the window, gone before the dial (whose mirror it would be):
  * fc as create_resample(12 k, 12 k, fc, TAPS2, 1.0) designs it */
 static void sharp_init(SkimDigiRx *rx, double fc) {
-  rx->hf = fftw_alloc_complex(NPART * PN);
+  rx->hf = g_aligned_alloc(NPART * 4 * PN, sizeof(double), 64);
   rx->xf = fftw_alloc_complex(NPART * PN);
   rx->tin = fftw_alloc_complex(PN);
   rx->tout = fftw_alloc_complex(PN);
@@ -97,12 +101,32 @@ static void sharp_init(SkimDigiRx *rx, double fc) {
   for (guint p = 0; p < NPART; p++) {
     memset(t, 0, sizeof(fftw_complex) * PN);
     for (guint j = 0; j < PB && p * PB + j < NC2; j++) { t[j][0] = h[p * PB + j] / PN; }
-    fftw_execute_dft(rx->fwd, t, rx->hf + p * PN);
+    fftw_execute_dft(rx->fwd, t, rx->tout);
+    double *hr = rx->hf + p * 4 * PN, *hi = hr + 2 * PN;
+    for (guint k = 0; k < PN; k++) {
+      hr[2 * k] = hr[2 * k + 1] = rx->tout[k][0];
+      hi[2 * k] = -rx->tout[k][1];
+      hi[2 * k + 1] = rx->tout[k][1];
+    }
   }
   fftw_free(t);
   free(h);
   memset(rx->tin, 0, sizeof(fftw_complex) * PN);
   rx->xhead = 0;
+}
+
+/* acc[k] += x[k] · h[k], k < PN */
+SKIM_CLONES
+static void spec_mac(double *acc, const double *x, const double *h) {
+  for (guint i = 0; i < 2 * PN; i += 8) {
+    SkimV8d a, v, hr, hi;
+    SKIM_LOAD(a, acc + i);
+    SKIM_LOAD(v, x + i);
+    SKIM_LOAD(hr, h + i);
+    SKIM_LOAD(hi, h + 2 * PN + i);
+    a += v * hr + __builtin_shufflevector(v, v, 1, 0, 3, 2, 5, 4, 7, 6) * hi;
+    SKIM_STORE(acc + i, a);
+  }
 }
 
 /* m1 (PB complex) → m2 (PB complex): one partition of the convolution */
@@ -119,11 +143,7 @@ static void sharp_run(SkimDigiRx *rx) {
   memset(acc, 0, sizeof(fftw_complex) * PN);
   for (guint p = 0; p < NPART; p++) {              /* X of p blocks ago × H_p */
     const fftw_complex *x = rx->xf + ((rx->xhead + NPART - p) % NPART) * PN;
-    const fftw_complex *h = rx->hf + p * PN;
-    for (guint k = 0; k < PN; k++) {
-      acc[k][0] += x[k][0] * h[k][0] - x[k][1] * h[k][1];
-      acc[k][1] += x[k][0] * h[k][1] + x[k][1] * h[k][0];
-    }
+    spec_mac((double *)acc, (const double *)x, rx->hf + p * 4 * PN);
   }
   rx->xhead = (rx->xhead + 1) % NPART;
   fftw_execute(rx->inv);
@@ -161,14 +181,18 @@ SkimDigiRx *skim_digi_rx_new(double rate, double centre, double dial_hz, double 
   rx->b1 = g_new0(double, 2 * rx->blk_n);
   rx->m1 = g_new0(double, 2 * (rx->mid_n + 8));
   rx->m2 = g_new0(double, 2 * (rx->mid_n + 8));
-  rx->r1 = create_resample(1, (int)rx->blk_n, rx->b1, rx->m1, (int)rate, SKIM_DIGI_RATE, FC1,
-                           TAPS1, 1.0);
+  if (rate >= SKIM_DIGI_RATE && (guint)rate == rate && (guint)rate % SKIM_DIGI_RATE == 0) {
+    rx->d1 = skim_decim_new((guint)rate / SKIM_DIGI_RATE, rx->mid_n, SKIM_DIGI_RATE, FC1, TAPS1);
+  } else {
+    rx->r1 = create_resample(1, (int)rx->blk_n, rx->b1, rx->m1, (int)rate, SKIM_DIGI_RATE, FC1,
+                             TAPS1, 1.0);
+  }
   /* flat over the window, gone before the dial (whose mirror it would be) */
   sharp_init(rx, (hi_hz - lo_hz) / 2 + EDGE2);
-  rx->ph_re = 1;
+  rx->ph[0] = 1;
   const double w = -2 * G_PI * rx->offset / rate;
-  rx->st_re = cos(w);
-  rx->st_im = sin(w);
+  rx->st[0] = cos(w);
+  rx->st[1] = sin(w);
   rx->up_re = 1;
   const double u = 2 * G_PI * rx->mid / SKIM_DIGI_RATE;
   rx->us_re = cos(u);
@@ -201,7 +225,8 @@ void skim_digi_rx_free(SkimDigiRx *rx) {
   fftw_destroy_plan(rx->fwd);
   fftw_destroy_plan(rx->inv);
   skim_fftw_unlock();
-  fftw_free(rx->hf);
+  g_aligned_free(rx->hf);
+  skim_decim_free(rx->d1);
   fftw_free(rx->xf);
   fftw_free(rx->tin);
   fftw_free(rx->tout);
@@ -256,6 +281,22 @@ static void take(SkimDigiRx *rx, double t_us, double a) {
   }
 }
 
+/* n samples of the block, the dial's window shifted to 0 Hz, for xresample. */
+static void shift(SkimDigiRx *rx, const float *iq, guint n) {
+  double pr = rx->ph[0], pi = rx->ph[1];
+  double *o = rx->b1 + 2 * (gsize)rx->fill;
+  for (guint i = 0; i < n; i++) {
+    const double re = iq[2 * i], im = iq[2 * i + 1];
+    o[2 * i] = re * pr - im * pi;
+    o[2 * i + 1] = re * pi + im * pr;
+    const double p = pr * rx->st[0] - pi * rx->st[1];
+    pi = pr * rx->st[1] + pi * rx->st[0];
+    pr = p;
+  }
+  rx->ph[0] = pr;
+  rx->ph[1] = pi;
+}
+
 void skim_digi_rx_feed(SkimDigiRx *rx, const float *iq, guint n, gint64 t_end_us) {
   if (!n) { return; }
   /* the clock exactly as wspr.c's: a gap of a second or more starts it
@@ -272,20 +313,26 @@ void skim_digi_rx_feed(SkimDigiRx *rx, const float *iq, guint n, gint64 t_end_us
     const double e = t_meas - t_pred;
     rx->anchor_us += e < 0 ? 0.05 * e : 0.002 * e;
   }
-  for (guint i = 0; i < n; i++) {
-    const double re = iq[2 * i], im = iq[2 * i + 1];
-    rx->b1[2 * rx->fill] = re * rx->ph_re - im * rx->ph_im;
-    rx->b1[2 * rx->fill + 1] = re * rx->ph_im + im * rx->ph_re;
-    const double pr = rx->ph_re * rx->st_re - rx->ph_im * rx->st_im;
-    rx->ph_im = rx->ph_re * rx->st_im + rx->ph_im * rx->st_re;
-    rx->ph_re = pr;
-    rx->frames++;
-    if (++rx->fill < rx->blk_n) { continue; }
+  for (guint i = 0; i < n;) {
+    const guint m1 = MIN(n - i, rx->blk_n - rx->fill);
+    if (rx->d1) {
+      skim_decim_shift(rx->d1, iq + 2 * i, m1, rx->ph, rx->st);
+    } else {
+      shift(rx, iq + 2 * i, m1);
+    }
+    i += m1;
+    rx->fill += m1;
+    rx->frames += m1;
+    if (rx->fill < rx->blk_n) { break; }
     rx->fill = 0;
-    double norm = 1.0 / hypot(rx->ph_re, rx->ph_im);       /* the phasor stays on the circle */
-    rx->ph_re *= norm;
-    rx->ph_im *= norm;
-    if (xresample(rx->r1) != (int)rx->mid_n) { continue; }
+    double norm = 1.0 / hypot(rx->ph[0], rx->ph[1]);       /* the phasor stays on the circle */
+    rx->ph[0] *= norm;
+    rx->ph[1] *= norm;
+    if (rx->d1) {
+      skim_decim_run(rx->d1, rx->m1);
+    } else if (xresample(rx->r1) != (int)rx->mid_n) {
+      continue;
+    }
     sharp_run(rx);
     const int m = (int)rx->mid_n;
     const double t_blk = rx->anchor_us + (rx->frames - 1) * 1e6 / rx->rate - rx->delay_us;

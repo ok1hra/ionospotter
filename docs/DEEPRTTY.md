@@ -100,6 +100,10 @@ ms (old 113–120, new 102–121). About 5–10 %: what is left is the FFN at ~7
 values phase is bound by loads; a larger step needs fewer operations (a shorter window: 8 s costs 0.66 of 12 s,
 at a hop of 6.6 s at most), not a better loop.
 
+On AVX-512 (2026-12-24, `conformer16.inc`, DEEPCW-V4.md "AVX-512") a 12-s window takes ~25 ms on hra3's Ryzen 9
+9955HX against ~45 on AVX2, with AVX2's bits. The GEMMs run at 32 multiply-adds a cycle there, the most the core
+has: again, a larger step needs fewer operations.
+
 ## Measured
 
 - **Against ONNX Runtime 1.32** (gate `drtty-kernel`): |Δp| ≤ 6.9e-7 on every ISA, the same greedy path on every

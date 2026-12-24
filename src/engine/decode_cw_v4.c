@@ -17,6 +17,7 @@
 #include "dcw4_kernel.h"
 #include "dcw4_stitch.h"
 #include "nn_pool.h"
+#include "simd.h"
 #include "snr_meter.h"
 #include "devlog.h"
 
@@ -365,17 +366,28 @@ typedef struct {
   guint64 s0, s1;
 } Unit;
 
+/* The window's DFT over the kept bins, one a rate for the whole process:
+ * a sample's row holds the window, then the bins' twiddles side by side. */
+#define DFT_LANES 16                    /* KEEP bins, the rest 0           */
+typedef struct {
+  guint  N;
+  double wsum2;                         /* Σ w² of the window              */
+  float *win;                           /* [N]                             */
+  float *tw;                            /* [N][2][DFT_LANES]: re, im       */
+} FrameDft;
+
 typedef struct {
   gboolean dead;
   double   rate;
   guint    N, hop;
-  float   *win, *tw_re, *tw_im, *sring;
+  const FrameDft *dft;                  /* the window and its bins, shared */
+  float   *sring;                       /* the last N samples, twice       */
   guint    spos, sfill, since;
   float   *ring;
   guint    ring_frames;
   guint64  frames_abs;
   float   *tile;
-  double   wsum2;                       /* Σ w² of the DFT window          */
+  double   decay;                       /* lvl_ema's, a frame              */
   guint    tick_frames, tick_phase, min_pending_f, hangover_f;
   gboolean was_open;
   guint64  last_open;
@@ -431,6 +443,34 @@ static guint g_reg;
 
 static float *ring_row(V4 *c, guint64 f) { return c->ring + (gsize)(f % c->ring_frames) * KEEP; }
 
+static const FrameDft *frame_dft(guint N) {
+  static GMutex lock;
+  static GSList *all;                   /* FrameDft *, never freed         */
+  g_mutex_lock(&lock);
+  FrameDft *d = NULL;
+  for (GSList *l = all; l && !d; l = l->next) {
+    if (((FrameDft *)l->data)->N == N) { d = l->data; }
+  }
+  if (!d) {
+    d = g_new0(FrameDft, 1);
+    d->N = N;
+    d->win = g_new(float, N);
+    d->tw = g_new0(float, (gsize)N * 2 * DFT_LANES);
+    for (guint n = 0; n < N; n++) {
+      d->win[n] = 0.5f - 0.5f * cosf(2.0f * (float)G_PI * (float)n / (float)N);
+      d->wsum2 += (double)d->win[n] * d->win[n];
+      for (int k = -HALF; k <= HALF; k++) {
+        const double a = 2.0 * G_PI * (double)k * (double)n / (double)N;
+        d->tw[(gsize)n * 2 * DFT_LANES + (guint)(k + HALF)] = (float)cos(a);
+        d->tw[((gsize)n * 2 + 1) * DFT_LANES + (guint)(k + HALF)] = (float)-sin(a);
+      }
+    }
+    all = g_slist_prepend(all, d);
+  }
+  g_mutex_unlock(&lock);
+  return d;
+}
+
 static gpointer v4_channel_new(double rate) {
   tune_init();
   V4 *c = g_new0(V4, 1);
@@ -460,19 +500,9 @@ static gpointer v4_channel_new(double rate) {
   }
   c->N = N;
   c->hop = MAX((guint)llround(rate * 0.016), 1u);           /* 16 ms: 4 at 250 Hz */
-  c->win = g_new(float, N);
-  c->tw_re = g_new(float, (gsize)KEEP * N);
-  c->tw_im = g_new(float, (gsize)KEEP * N);
-  for (guint n = 0; n < N; n++) {
-    c->win[n] = 0.5f - 0.5f * cosf(2.0f * (float)G_PI * (float)n / (float)N);
-    c->wsum2 += (double)c->win[n] * c->win[n];
-    for (int k = -HALF; k <= HALF; k++) {
-      const double a = 2.0 * G_PI * (double)k * (double)n / (double)N;
-      c->tw_re[(k + HALF) * N + n] = (float)cos(a);
-      c->tw_im[(k + HALF) * N + n] = (float)-sin(a);
-    }
-  }
-  c->sring = g_new0(float, 2 * N);
+  c->dft = frame_dft(N);
+  c->decay = exp(-(double)c->hop / (2.0 * rate));
+  c->sring = g_new0(float, 4 * (gsize)N);
   const double fps = rate / c->hop;                         /* input frames/s */
   const SkimDcw4StitchConfig *sc = &g_tune.stitch;
   c->ring_frames = MAX((guint)llround((sc->max_segment_s + 2.0) * fps), 64u);
@@ -519,7 +549,7 @@ static void v4_channel_free(gpointer state) {
   g_string_free(c->draft, TRUE);
   g_string_free(c->pane_last, TRUE);
   skim_dcw4_stitch_free(c->st);
-  g_free(c->win); g_free(c->tw_re); g_free(c->tw_im); g_free(c->sring);
+  g_free(c->sring);
   g_free(c->ring); g_free(c->tile);
   g_free(c);
 }
@@ -528,24 +558,31 @@ static void v4_channel_free(gpointer state) {
 
 static void tick(V4 *c);
 
+/* mags[b] = |Σ_n s[n] w[n] tw[b][n]|, every bin a lane; s: N complex samples. */
+SKIM_CLONES
+static void frame_mags(const FrameDft *d, const float *s, float *mags) {
+  SkimV16f re = { 0 }, im = { 0 };
+  const float *tw = d->tw;
+  for (guint n = 0; n < d->N; n++, tw += 2 * DFT_LANES) {
+    const float w = d->win[n];
+    const float x = s[2 * n] * w, y = s[2 * n + 1] * w;
+    SkimV16f tr, ti;
+    SKIM_LOAD(tr, tw);
+    SKIM_LOAD(ti, tw + DFT_LANES);
+    re += x * tr - y * ti;
+    im += x * ti + y * tr;
+  }
+  float p[DFT_LANES];
+  const SkimV16f p2 = re * re + im * im;
+  SKIM_STORE(p, p2);
+  for (int b = 0; b < KEEP; b++) { mags[b] = sqrtf(p[b]); }
+}
+
 static void frame(V4 *c) {
   float *row = ring_row(c, c->frames_abs);
   float mags[KEEP];
-  for (int b = 0; b < KEEP; b++) {
-    const float *tr = c->tw_re + (gsize)b * c->N;
-    const float *ti = c->tw_im + (gsize)b * c->N;
-    float re = 0, im = 0;
-    guint idx = c->spos;
-    for (guint n = 0; n < c->N; n++) {
-      const float w = c->win[n];
-      const float x = c->sring[2 * idx] * w, y = c->sring[2 * idx + 1] * w;
-      re += x * tr[n] - y * ti[n];
-      im += x * ti[n] + y * tr[n];
-      idx = (idx + 1 == c->N) ? 0 : idx + 1;
-    }
-    mags[b] = sqrtf(re * re + im * im);
-    row[b] = mags[b];
-  }
+  frame_mags(c->dft, c->sring + 2 * c->spos, mags);
+  memcpy(row, mags, sizeof mags);
   int p = 0;
   for (int b = 1; b < KEEP; b++) { if (mags[b] > mags[p]) { p = b; } }
   float sum = 0;
@@ -557,8 +594,7 @@ static void frame(V4 *c) {
     }
   }
   const float fl = nfl ? sum / nfl : mags[p];
-  const double decay = exp(-(double)c->hop / (2.0 * c->rate));
-  c->lvl_ema = MAX((double)mags[p], c->lvl_ema * decay);
+  c->lvl_ema = MAX((double)mags[p], c->lvl_ema * c->decay);
   if (c->env_lo <= 0.0) { c->env_lo = fl; } else { c->env_lo += 0.01 * (fl - c->env_lo); }
   if (mags[p] > 4.0f * fl && mags[p] > 0.5 * c->lvl_ema && p > 0 && p < KEEP - 1) {
     const double l = log((double)MAX(mags[p - 1], 1e-9f));
@@ -671,7 +707,7 @@ static void window_stats(V4 *c, guint64 w0, guint64 w1) {
   double nb;
   if (isfinite(c->noise_pw) && c->noise_pw > 0) {
     const double enbw = SKIM_SNR_CW_ENBW * c->rate / 2.0;
-    nb = c->noise_pw / enbw * c->rate * c->wsum2;
+    nb = c->noise_pw / enbw * c->rate * c->dft->wsum2;
   } else {
     const double flm = MAX(c->env_lo, 1e-12);
     nb = (4.0 / G_PI) * flm * flm;
@@ -1389,13 +1425,15 @@ static gboolean v4_process(gpointer state, const float *iq, guint nframes, SkimD
   for (guint i = 0; iq && i < nframes; i++) {
     c->pring[c->abs_in % G_N_ELEMENTS(c->pring)] = -1.0f;   /* fresh slot */
     c->abs_in++;
-    const guint w = (c->spos + c->sfill) % c->N;
-    c->sring[2 * w] = iq[2 * i];
-    c->sring[2 * w + 1] = iq[2 * i + 1];
+    guint w = c->spos + c->sfill;
+    if (w >= c->N) { w -= c->N; }
+    float *s0 = c->sring + 2 * w, *s1 = s0 + 2 * (gsize)c->N;   /* the window lies whole */
+    s0[0] = s1[0] = iq[2 * i];
+    s0[1] = s1[1] = iq[2 * i + 1];
     if (c->sfill < c->N) {
       c->sfill++;
-    } else {
-      c->spos = (c->spos + 1) % c->N;
+    } else if (++c->spos == c->N) {
+      c->spos = 0;
     }
     if (c->sfill == c->N && ++c->since >= c->hop) {
       c->since = 0;

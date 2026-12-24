@@ -9,6 +9,9 @@ project('ionospotter', 'c',
 )
 
 add_project_arguments('-D_GNU_SOURCE', language : 'c')
+# src/engine/simd.h's clones bring FMA with AVX-512: never contracted, so
+# every CPU rounds alike
+add_project_arguments('-ffp-contract=off', language : 'c')
 # GLib 2.74 is the floor (Debian 12 — the AppImage's base): newer API is a
 # compile error, not a crash on the target.
 add_project_arguments('-DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_74',
@@ -97,6 +100,7 @@ engine_sources = [
   'src/engine/oracle.c',       # measurement only: R's stations → v2 (SKIM_ORACLE)
   'src/engine/combiner.c',     # two antennas per channel (docs/PHASING.md)
   'src/engine/phase_meter.c',  # … and what the combination gives
+  'src/engine/decim.c',        # WDSP's resampler for a whole ratio, on vectors
   'src/engine/band_combine.c', # … and a phased band's own IQ (waterfall, FT8)
 ]
 engine_deps = [glib_dep, gio_dep, lws_dep, wdsp_dep, fftw3f_dep, m_dep, dl_dep]
@@ -104,8 +108,8 @@ engine_deps = [glib_dep, gio_dep, lws_dep, wdsp_dep, fftw3f_dep, m_dep, dl_dep]
 # CW v4's network (src/engine/dcw4_kernel.h): e04's DeepCW v2 narrow model
 # as a hand-written forward pass, its weights built in (weights/dcw4.*).
 # The encoder (conformer.inc) is compiled once per instruction set and
-# picked at run time: AVX2 + FMA in a library of its own (only that file
-# may hold AVX2 code), SSE2 (x86-64's baseline) and plain arrays beside the
+# picked at run time: AVX-512 and AVX2 + FMA in libraries of their own (only
+# those files may hold such code), SSE2 (x86-64's baseline) and plain arrays beside the
 # loader. -ffp-contract=off: the front end must round as ONNX Runtime does.
 dcw4_res = gnome.compile_resources('ionospotter-dcw4-weights',
   'weights/dcw4.gresource.xml',
@@ -126,6 +130,12 @@ dcw4_avx2_lib = static_library('dcw4-avx2',
   ['src/engine/dcw4_enc_avx2.c', 'src/engine/drtty_enc_avx2.c'],
   c_args : dcw4_x86_64 ? ['-mavx2', '-mfma'] : [],
 )
+dcw4_avx512_args = ['-mavx512f', '-mavx512dq', '-mavx512vl', '-mavx2', '-mfma']
+dcw4_avx512_lib = static_library('dcw4-avx512',
+  ['src/engine/dcw4_enc_avx512.c', 'src/engine/drtty_enc_avx512.c'],
+  c_args : ['-ffp-contract=off'] +
+           (dcw4_x86_64 and cc.has_multi_arguments(dcw4_avx512_args) ? dcw4_avx512_args : []),
+)
 dcw4_lib = static_library('dcw4',
   ['src/engine/dcw4_kernel.c', 'src/engine/dcw4_enc_sse.c',
    'src/engine/dcw4_enc_generic.c', dcw4_res,
@@ -133,7 +143,7 @@ dcw4_lib = static_library('dcw4',
    'src/engine/drtty_enc_generic.c', drtty_res],
   c_args : ['-ffp-contract=off'],
   dependencies : [glib_dep, gio_dep, m_dep],
-  link_with : dcw4_avx2_lib,
+  link_with : [dcw4_avx2_lib, dcw4_avx512_lib],
 )
 
 engine_lib = static_library('ionospotter-engine',
@@ -787,7 +797,7 @@ ionospotter_wspr_test = executable('ionospotter-wspr-test',
   ['src/wspr_test.c', 'src/headless/wspr.c', 'src/headless/helper_run.c'],
   include_directories : [include_directories('src'), engine_inc, wsprd_enc_inc],
   dependencies : engine_deps + [soup_dep],
-  link_with : wsprd_enc_lib,
+  link_with : [wsprd_enc_lib, engine_lib],
 )
 test('wspr', ionospotter_wspr_test, args : [ionospotter_wsprd], timeout : 120)
 

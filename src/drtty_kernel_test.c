@@ -145,9 +145,9 @@ int main(int argc, char **argv) {
     return 2;
   }
   /* ---- A */
-  SkimDcw4Isa isas[3];
+  SkimDcw4Isa isas[SKIM_DCW4_ISAS];
   const guint nisa = skim_dcw4_isas_available(isas);
-  SkimDrttyNet *net[3] = { NULL, NULL, NULL };
+  SkimDrttyNet *net[SKIM_DCW4_ISAS] = { NULL };
   for (guint i = 0; i < nisa; i++) {
     GError *e = NULL;
     net[i] = skim_drtty_net_new_builtin(isas[i], &e);
@@ -228,6 +228,12 @@ int main(int argc, char **argv) {
       float *tile = g_memdup2(c->in, (gsize)T * SKIM_DRTTY_BINS * sizeof(float));
       float *ref = g_new(float, (gsize)T1 * SKIM_DRTTY_CLASSES);
       float *lp = g_new(float, (gsize)T1 * SKIM_DRTTY_CLASSES);
+      if (isas[0] == SKIM_DCW4_ISA_AVX512 && net[0]) {   /* avx2's bits */
+        skim_drtty_net_run(net[0], tile, T, ref, SKIM_DCW4_ISA_AVX2);
+        skim_drtty_net_run(net[0], tile, T, lp, SKIM_DCW4_ISA_AVX512);
+        CHECK(memcmp(lp, ref, (gsize)T1 * SKIM_DRTTY_CLASSES * sizeof(float)) == 0,
+              "T %u: avx512 is not avx2 to the bit", T);
+      }
       skim_drtty_net_run(gen, tile, T, ref, SKIM_DCW4_ISA_GENERIC);
       for (guint i = 0; i < nisa; i++) {
         if (!net[i] || net[i] == gen) { continue; }

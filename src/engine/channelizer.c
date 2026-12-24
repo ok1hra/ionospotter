@@ -19,12 +19,20 @@
  * between hops, so on odd hops odd channels are negated — without it every
  * odd channel's baseband would sit at ±chan_bw instead of near DC.
  *
+ * Memory: the history is a ring of 2K half-hops, each newest frame first, so
+ * the fold reads both it and the taps straight through; the output is a ring
+ * of rows, a row a hop with every channel in it, and starts over at its
+ * first row whenever every channel has been read — a pipeline drains each
+ * block, so its rows stay in the cache and the rest of the ring is never
+ * touched.
+ *
  * Part of skimmer-for-linux. GPL-3.0-or-later.
  */
 #include "channelizer.h"
 
 #include <fftw3.h>
 #include "fftw_lock.h"
+#include "simd.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +44,7 @@ extern double *fir_bandpass(int N, double f_low, double f_high,
                             double scale);
 
 #define TAPS_PER_BRANCH 8
+#define BLK             32        /* branches a fold block (four zmm)            */
 #define RING_CAP        4096      /* frames/channel ≈ 8 s at 2×250 Hz        */
 
 struct _SkimChannelizer {
@@ -46,8 +55,12 @@ struct _SkimChannelizer {
   double in_rate;
   double chan_bw;
 
-  float *proto;             /* P real taps, Σ = 1                             */
-  float *hist;              /* P complex frames, newest at index P−1          */
+  float *taps;              /* the prototype (Σ = 1) in the fold's order: a
+                             * block of BLK branches after another, in it a
+                             * row a k, each tap twice (I and Q)              */
+  float *hist;              /* 2K half-hops of H complex frames, each newest
+                             * first                                          */
+  guint  hist_at;           /* the half-hop being staged                      */
   guint  staged;            /* frames accumulated toward the next hop         */
   guint  hop_odd;           /* parity of the running hop counter              */
 
@@ -55,10 +68,11 @@ struct _SkimChannelizer {
   fftwf_complex *fft_out;
   fftwf_plan     plan;
 
-  float   *ring;            /* M · RING_CAP complex frames                    */
-  guint   *wr;              /* per-channel write index                        */
-  guint   *cnt;              /* per-channel valid frames (≤ RING_CAP)         */
-  guint64  dropped;
+  float   *ring;            /* RING_CAP rows of M complex frames              */
+  guint64  wr;              /* rows written                                   */
+  guint64  base;            /* the row that lies at the ring's start          */
+  guint64 *rd;              /* per channel: the next row to read              */
+  guint64 *lost;            /* per channel: rows overwritten unread           */
 };
 
 SkimChannelizer *skim_channelizer_new(double in_rate, double chan_bw_hz) {
@@ -100,8 +114,16 @@ SkimChannelizer *skim_channelizer_new_ex(double in_rate, double chan_bw_hz,
   }
   double sum = 0.0;
   for (guint i = 0; i < ch->P; i++) { sum += hd[i]; }
-  ch->proto = g_new(float, ch->P);
-  for (guint i = 0; i < ch->P; i++) { ch->proto[i] = (float)(hd[i] / sum); }
+  /* whole blocks: the last one's lanes over M are 0 */
+  ch->taps = g_new0(float, 2 * (gsize)K * ((M + BLK - 1) / BLK) * BLK);
+  float *t = ch->taps;
+  for (guint m0 = 0; m0 < M; m0 += BLK) {
+    for (guint k = 0; k < K; k++, t += 2 * BLK) {
+      for (guint m = m0; m < MIN(m0 + BLK, M); m++) {
+        t[2 * (m - m0)] = t[2 * (m - m0) + 1] = (float)(hd[k * M + m] / sum);
+      }
+    }
+  }
   free(hd);
 
   ch->hist    = g_new0(float, 2 * ch->P);
@@ -112,8 +134,8 @@ SkimChannelizer *skim_channelizer_new_ex(double in_rate, double chan_bw_hz,
                                   FFTW_BACKWARD, FFTW_ESTIMATE);
   skim_fftw_unlock();
   ch->ring = g_new0(float, (gsize)M * RING_CAP * 2);
-  ch->wr   = g_new0(guint, M);
-  ch->cnt  = g_new0(guint, M);
+  ch->rd   = g_new0(guint64, M);
+  ch->lost = g_new0(guint64, M);
   return ch;
 }
 
@@ -125,11 +147,11 @@ void skim_channelizer_free(SkimChannelizer *ch) {
   skim_fftw_unlock();
   fftwf_free(ch->fft_in);
   fftwf_free(ch->fft_out);
-  g_free(ch->proto);
+  g_free(ch->taps);
   g_free(ch->hist);
   g_free(ch->ring);
-  g_free(ch->wr);
-  g_free(ch->cnt);
+  g_free(ch->rd);
+  g_free(ch->lost);
   g_free(ch);
 }
 
@@ -145,54 +167,103 @@ double skim_channelizer_offset_hz(const SkimChannelizer *ch, guint chan) {
   return (double)c * ch->chan_bw;
 }
 
+/* n branches (≤ BLK) from one half-hop pair on: acc[i] = Σ_k x[k][i] · h[k][i],
+ * k ascending. x: the half-hop of each k. */
+SKIM_CLONES
+static void fold(const float *const *x, guint off, const float *taps, guint K, guint blocks,
+                 float *acc) {
+  for (guint b = 0; b < blocks; b++, off += 2 * BLK, acc += 2 * BLK) {
+    SkimV16f a0 = { 0 }, a1 = { 0 }, a2 = { 0 }, a3 = { 0 };
+    for (guint k = 0; k < K; k++, taps += 2 * BLK) {
+      const float *p = x[k] + off;
+      SkimV16f w, v;
+      SKIM_LOAD(w, taps);      SKIM_LOAD(v, p);      a0 += w * v;
+      SKIM_LOAD(w, taps + 16); SKIM_LOAD(v, p + 16); a1 += w * v;
+      SKIM_LOAD(w, taps + 32); SKIM_LOAD(v, p + 32); a2 += w * v;
+      SKIM_LOAD(w, taps + 48); SKIM_LOAD(v, p + 48); a3 += w * v;
+    }
+    SKIM_STORE(acc, a0);
+    SKIM_STORE(acc + 16, a1);
+    SKIM_STORE(acc + 32, a2);
+    SKIM_STORE(acc + 48, a3);
+  }
+}
+
 /* One hop over the newest P frames of history. */
 static void hop(SkimChannelizer *ch) {
-  const guint M = ch->M, P = ch->P;
-  for (guint m = 0; m < M; m++) {
+  const guint M = ch->M, H = ch->H, K = ch->K;
+  /* branch m of tap row k is frame kM + m back: in the newest half-hop but
+   * 2k for m < H, in the one before it for the rest */
+  const float *lo[64], *hi[64];
+  for (guint k = 0; k < K; k++) {
+    lo[k] = ch->hist + 2 * (gsize)H * ((ch->hist_at + 2 * K - 2 * k) % (2 * K));
+    hi[k] = ch->hist + 2 * (gsize)H * ((ch->hist_at + 2 * K - 2 * k - 1) % (2 * K));
+  }
+  float *acc = (float *)ch->fft_in;
+  guint m = 0;
+  if (H % BLK == 0) {
+    const guint nb = H / BLK;
+    fold(lo, 0, ch->taps, K, nb, acc);
+    fold(hi, 0, ch->taps + 2 * (gsize)K * H, K, nb, acc + 2 * (gsize)H);
+    m = M;
+  } else {
+    const guint nb = H / BLK;
+    fold(lo, 0, ch->taps, K, nb, acc);
+    m = nb * BLK;
+  }
+  for (; m < M; m++) {
+    const float *t = ch->taps + 2 * ((gsize)(m / BLK) * BLK * K + m % BLK);
     float ar = 0.0f, ai = 0.0f;
-    for (guint k = 0; k < ch->K; k++) {
-      const guint tap = k * M + m;
-      const guint idx = P - 1 - tap;         /* x[s − tap]                   */
-      const float w   = ch->proto[tap];
-      ar += w * ch->hist[2 * idx];
-      ai += w * ch->hist[2 * idx + 1];
+    for (guint k = 0; k < K; k++, t += 2 * BLK) {
+      const float *x = m < H ? lo[k] + 2 * m : hi[k] + 2 * (m - H);
+      ar += t[0] * x[0];
+      ai += t[0] * x[1];
     }
-    ch->fft_in[m][0] = ar;
-    ch->fft_in[m][1] = ai;
+    acc[2 * m] = ar;
+    acc[2 * m + 1] = ai;
   }
   fftwf_execute(ch->plan);
 
   const guint odd = ch->hop_odd;
   ch->hop_odd ^= 1;
-  for (guint c = 0; c < M; c++) {
-    float yr = ch->fft_out[c][0], yi = ch->fft_out[c][1];
-    if (odd && (c & 1)) { yr = -yr; yi = -yi; }
-    float *slot = ch->ring + ((gsize)c * RING_CAP + ch->wr[c]) * 2;
-    slot[0] = yr;
-    slot[1] = yi;
-    ch->wr[c] = (ch->wr[c] + 1) % RING_CAP;
-    if (ch->cnt[c] < RING_CAP) {
-      ch->cnt[c]++;
-    } else {
-      ch->dropped++;                          /* overwrote the oldest frame  */
+  float *row = ch->ring + (gsize)((ch->wr - ch->base) % RING_CAP) * M * 2;
+  if (odd) {
+    for (guint c = 0; c < M; c += 2) {
+      row[2 * c]     = ch->fft_out[c][0];
+      row[2 * c + 1] = ch->fft_out[c][1];
+      row[2 * c + 2] = -ch->fft_out[c + 1][0];
+      row[2 * c + 3] = -ch->fft_out[c + 1][1];
     }
+  } else {
+    memcpy(row, ch->fft_out, 2 * (gsize)M * sizeof(float));
   }
+  ch->wr++;
+}
+
+/* Every channel read to the end: the next row goes to the ring's start. */
+static void rewind_if_read(SkimChannelizer *ch) {
+  guint64 behind = 0;
+  for (guint c = 0; c < ch->M; c++) { behind |= ch->wr ^ ch->rd[c]; }
+  if (!behind) { ch->base = ch->wr; }
 }
 
 void skim_channelizer_push(SkimChannelizer *ch, const float *iq, guint nframes) {
-  const guint H = ch->H, P = ch->P;
+  const guint H = ch->H;
+  rewind_if_read(ch);
   while (nframes) {
-    guint take = MIN(nframes, H - ch->staged);
-    /* Slide history left as the new frames stage in at the tail. */
-    memmove(ch->hist, ch->hist + 2 * take,
-            (2 * (gsize)(P - take)) * sizeof(float));
-    memcpy(ch->hist + 2 * (P - take), iq, 2 * (gsize)take * sizeof(float));
+    const guint take = MIN(nframes, H - ch->staged);
+    float *w = ch->hist + 2 * ((gsize)H * (ch->hist_at + 1) - 1 - ch->staged);
+    for (guint i = 0; i < take; i++, w -= 2) {
+      w[0] = iq[2 * i];
+      w[1] = iq[2 * i + 1];
+    }
     iq         += 2 * take;
     nframes    -= take;
     ch->staged += take;
     if (ch->staged == H) {
       ch->staged = 0;
       hop(ch);
+      ch->hist_at = (ch->hist_at + 1) % (2 * ch->K);
     }
   }
 }
@@ -201,18 +272,48 @@ guint skim_channelizer_read(SkimChannelizer *ch, guint chan, float *iq,
                             guint max_frames) {
   if (chan >= ch->M)
     return 0;
-  guint n = MIN(max_frames, ch->cnt[chan]);
-  const float *base = ch->ring + (gsize)chan * RING_CAP * 2;
-  guint rd = (ch->wr[chan] + RING_CAP - ch->cnt[chan]) % RING_CAP;
-  for (guint i = 0; i < n; i++) {
-    iq[2 * i]     = base[2 * rd];
-    iq[2 * i + 1] = base[2 * rd + 1];
-    rd = (rd + 1) % RING_CAP;
+  guint64 rd = ch->rd[chan];
+  if (ch->wr - rd > RING_CAP) {              /* the oldest were overwritten  */
+    ch->lost[chan] += ch->wr - rd - RING_CAP;
+    rd = ch->wr - RING_CAP;
   }
-  ch->cnt[chan] -= n;
+  const guint n = (guint)MIN((guint64)max_frames, ch->wr - rd);
+  const gsize M = ch->M;
+  for (guint i = 0; i < n; i++, rd++) {
+    const float *y = ch->ring + ((gsize)((rd - ch->base) % RING_CAP) * M + chan) * 2;
+    iq[2 * i]     = y[0];
+    iq[2 * i + 1] = y[1];
+  }
+  ch->rd[chan] = rd;
   return n;
 }
 
+guint skim_channelizer_read_rows(SkimChannelizer *ch, guint c0, guint nch,
+                                 const float **row, guint max_rows) {
+  if (nch == 0 || c0 >= ch->M || nch > ch->M - c0)
+    return 0;
+  const guint64 rd = ch->rd[c0], n = ch->wr - rd;
+  if (n == 0 || n > RING_CAP)
+    return 0;
+  for (guint c = c0 + 1; c < c0 + nch; c++) {
+    if (ch->rd[c] != rd)
+      return 0;
+  }
+  if (!row)
+    return (guint)n;
+  const guint take = (guint)MIN(n, (guint64)max_rows);
+  for (guint i = 0; i < take; i++) {
+    row[i] = ch->ring + ((gsize)((rd + i - ch->base) % RING_CAP) * ch->M + c0) * 2;
+  }
+  for (guint c = c0; c < c0 + nch; c++) { ch->rd[c] = rd + take; }
+  return take;
+}
+
 guint64 skim_channelizer_dropped(const SkimChannelizer *ch) {
-  return ch->dropped;
+  guint64 n = 0;
+  for (guint c = 0; c < ch->M; c++) {
+    const guint64 behind = ch->wr - ch->rd[c];
+    n += ch->lost[c] + (behind > RING_CAP ? behind - RING_CAP : 0);
+  }
+  return n;
 }

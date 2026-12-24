@@ -107,6 +107,10 @@ SkimPhaseMeter *skim_phase_meter_new(guint nchan, double rate, double enbw_hz);
 void            skim_phase_meter_free(SkimPhaseMeter *m);
 
 /* One block of channel chan: both antennas and the combiner's output. */
+/* … one sample of nch channels from c0 on, each row I/Q side by side
+ * (skim_snr_meter_push_row). */
+void skim_phase_meter_push_row(SkimPhaseMeter *m, guint c0, guint nch, const float *a,
+                               const float *b, const float *y);
 void skim_phase_meter_push(SkimPhaseMeter *m, guint chan, const float *a,
                            const float *b, const float *y, guint n);
 

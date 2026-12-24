@@ -6,6 +6,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "engine/decim.h"
 #include "engine/fftw_lock.h"
 #include "json.h"
 
@@ -148,7 +149,8 @@ void skim_hd_wf_render_bytes(const guint8 *disp, guint n, double rate, double ce
  * I/Q, int16 at 8 kHz, one AGC gain for both (for a program behind a
  * virtual sound card). */
 struct _SkimWfAudio {
-  void   *dec, *nar;                   /* WDSP RESAMPLE: rate → 8 k, the filter */
+  SkimDecim *dec, *nar;                /* rate → 8 k, the filter               */
+  void   *res;                         /* WDSP's, where rate is no multiple of 8 k */
   double *blk, *mid, *out;             /* 10 ms: rate/100 in, 80 at 8 kHz       */
   guint   blk_n, fill;
   double  offset, rate;                /* tuned − centre (Hz), the IQ rate      */
@@ -190,11 +192,15 @@ static Audio *audio_new_mode(double rate, double offset, double bw, int mode, do
   a->out = g_new0(double, 2 * 80);
   /* to 8 kHz: only what would fold into the passband (around ±8 kHz) must
    * go, so a short filter does (240 taps: the stopband from ~6 kHz) */
-  a->dec = create_resample(1, (int)a->blk_n, a->blk, a->mid, (int)rate, SKIM_WF_AUDIO_RATE, 3500, 240, 1.0);
+  if (rate >= SKIM_WF_AUDIO_RATE && (guint)rate == rate && (guint)rate % SKIM_WF_AUDIO_RATE == 0) {
+    a->dec = skim_decim_new((guint)rate / SKIM_WF_AUDIO_RATE, 80, SKIM_WF_AUDIO_RATE, 3500, 240);
+  } else {
+    a->res = create_resample(1, (int)a->blk_n, a->blk, a->mid, (int)rate, SKIM_WF_AUDIO_RATE, 3500, 240, 1.0);
+  }
   /* the narrow filter: a transition about half the passband wide (CW);
    * SSB and I/Q a 400 Hz one — the other sideband 40 dB down and more */
   const int taps = CLAMP((int)(13.2 * SKIM_WF_AUDIO_RATE / (mode == SKIM_WF_MODE_CW ? bw : 400)), 64, 2400);
-  a->nar = create_resample(1, 80, a->mid, a->out, SKIM_WF_AUDIO_RATE, SKIM_WF_AUDIO_RATE, bw / 2, taps, 1.0);
+  a->nar = skim_decim_new(1, 80, SKIM_WF_AUDIO_RATE, bw / 2, (guint)taps);
   a->agc = 1e-4;
   a->pcm = g_byte_array_new();
   return a;
@@ -205,8 +211,9 @@ static Audio *audio_new(double rate, double offset, double bw) {
 
 static void audio_free(Audio *a) {
   if (!a) { return; }
-  destroy_resample(a->dec);
-  destroy_resample(a->nar);
+  skim_decim_free(a->dec);
+  if (a->res) { destroy_resample(a->res); }
+  skim_decim_free(a->nar);
   g_free(a->blk);
   g_free(a->mid);
   g_free(a->out);
@@ -225,9 +232,14 @@ static void audio_feed(Audio *a, const float *iq, guint n) {
     a->nco = fmod(a->nco + step, 2 * G_PI);
     if (++a->fill < a->blk_n) { continue; }
     a->fill = 0;
-    const int m = xresample(a->dec);
-    if (m != 80) { continue; }
-    xresample(a->nar);
+    if (a->dec) {
+      skim_decim_put(a->dec, a->blk, a->blk_n);
+      skim_decim_run(a->dec, a->mid);
+    } else if (xresample(a->res) != 80) {
+      continue;
+    }
+    skim_decim_put(a->nar, a->mid, 80);
+    skim_decim_run(a->nar, a->out);
     guint8 u[80 * 4];
     double p = 0;
     for (int k = 0; k < 80; k++) {

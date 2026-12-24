@@ -10,11 +10,12 @@
 #include <string.h>
 
 #include "fftw_lock.h"
+#include "simd.h"
 
 struct _SkimBandCombine {
   double         rate;
   guint          N, H;          /* FFT, hop (N/2)                          */
-  float         *win;           /* √Hann (periodic)                        */
+  float         *win;           /* √Hann (periodic), each twice (I and Q)  */
   float         *wa, *wb;       /* per bin: ca, cb ({re, im})              */
   float         *ina, *inb;     /* the last N frames of A, B               */
   guint          fill;          /* new frames since the last hop           */
@@ -36,19 +37,21 @@ SkimBandCombine *skim_band_combine_new(double rate, guint nfft) {
   bc->rate = rate;
   bc->N = nfft;
   bc->H = nfft / 2;
-  bc->win = g_new(float, nfft);
-  for (guint n = 0; n < nfft; n++) { bc->win[n] = (float)sin(G_PI * n / nfft); }
-  bc->wa = g_new0(float, 2 * nfft);
-  bc->wb = g_new0(float, 2 * nfft);
+  /* hop()'s vectors are 8 frames: the last may reach past N, into padding */
+  const guint pad = (nfft + 7) / 8 * 8;
+  bc->win = g_new0(float, 2 * pad);
+  for (guint n = 0; n < nfft; n++) { bc->win[2 * n] = bc->win[2 * n + 1] = (float)sin(G_PI * n / nfft); }
+  bc->wa = g_new0(float, 2 * pad);
+  bc->wb = g_new0(float, 2 * pad);
   for (guint k = 0; k < nfft; k++) { bc->wa[2 * k] = 1.0f; }  /* A until told */
-  bc->ina = g_new0(float, 2 * nfft);
-  bc->inb = g_new0(float, 2 * nfft);
-  bc->ola = g_new0(float, 2 * nfft);
+  bc->ina = g_new0(float, 2 * pad);
+  bc->inb = g_new0(float, 2 * pad);
+  bc->ola = g_new0(float, 2 * pad);
   bc->outcap = 4 * nfft;
   bc->outq = g_new0(float, 2 * bc->outcap);
-  bc->fa = fftwf_malloc(sizeof(fftwf_complex) * nfft);
-  bc->fb = fftwf_malloc(sizeof(fftwf_complex) * nfft);
-  bc->fy = fftwf_malloc(sizeof(fftwf_complex) * nfft);
+  bc->fa = fftwf_malloc(sizeof(fftwf_complex) * pad);
+  bc->fb = fftwf_malloc(sizeof(fftwf_complex) * pad);
+  bc->fy = fftwf_malloc(sizeof(fftwf_complex) * pad);
   skim_fftw_lock();
   bc->pa = fftwf_plan_dft_1d((int)nfft, bc->fa, bc->fa, FFTW_FORWARD, FFTW_ESTIMATE);
   bc->pb = fftwf_plan_dft_1d((int)nfft, bc->fb, bc->fb, FFTW_FORWARD, FFTW_ESTIMATE);
@@ -108,32 +111,63 @@ void skim_band_combine_set_weights(SkimBandCombine *bc, const float *ca, const f
   }
 }
 
+#define DUP_RE(v) __builtin_shufflevector(v, v, 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14)
+#define DUP_IM(v) __builtin_shufflevector(v, v, 1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15)
+#define SWAP(v)   __builtin_shufflevector(v, v, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14)
+
+/* o[n] = x[n] · w[n], a real window */
+SKIM_CLONES
+static void windowed(float *o, const float *x, const float *w, guint N) {
+  for (guint i = 0; i < 2 * N; i += 16) {
+    SkimV16f v, t;
+    SKIM_LOAD(v, x + i);
+    SKIM_LOAD(t, w + i);
+    v *= t;
+    SKIM_STORE(o + i, v);
+  }
+}
+
+/* y[k] = wa[k] · a[k] + wb[k] · b[k], complex, the four products added from
+ * the left */
+SKIM_CLONES
+static void combined(float *y, const float *a, const float *b, const float *wa, const float *wb,
+                     guint N) {
+  const SkimV16f minus = { -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1 };
+  for (guint i = 0; i < 2 * N; i += 16) {
+    SkimV16f x, z, ca, cb;
+    SKIM_LOAD(x, a + i);
+    SKIM_LOAD(z, b + i);
+    SKIM_LOAD(ca, wa + i);
+    SKIM_LOAD(cb, wb + i);
+    const SkimV16f o = DUP_RE(ca) * x + DUP_IM(ca) * minus * SWAP(x) + DUP_RE(cb) * z +
+                       DUP_IM(cb) * minus * SWAP(z);
+    SKIM_STORE(y + i, o);
+  }
+}
+
+/* o[n] += x[n] · (w[n] · scale) */
+SKIM_CLONES
+static void overlap(float *o, const float *x, const float *w, float scale, guint N) {
+  for (guint i = 0; i < 2 * N; i += 16) {
+    SkimV16f v, t, s;
+    SKIM_LOAD(v, x + i);
+    SKIM_LOAD(t, w + i);
+    SKIM_LOAD(s, o + i);
+    s += v * (t * scale);
+    SKIM_STORE(o + i, s);
+  }
+}
+
 /* One hop: the last N frames → H frames of the combination queued. */
 static void hop(SkimBandCombine *bc) {
   const guint N = bc->N, H = bc->H;
-  for (guint n = 0; n < N; n++) {
-    const float w = bc->win[n];
-    bc->fa[n][0] = bc->ina[2 * n] * w;
-    bc->fa[n][1] = bc->ina[2 * n + 1] * w;
-    bc->fb[n][0] = bc->inb[2 * n] * w;
-    bc->fb[n][1] = bc->inb[2 * n + 1] * w;
-  }
+  windowed((float *)bc->fa, bc->ina, bc->win, N);
+  windowed((float *)bc->fb, bc->inb, bc->win, N);
   fftwf_execute(bc->pa);
   fftwf_execute(bc->pb);
-  for (guint k = 0; k < N; k++) {
-    const float ar = bc->fa[k][0], ai = bc->fa[k][1], br = bc->fb[k][0], bi = bc->fb[k][1];
-    const float car = bc->wa[2 * k], cai = bc->wa[2 * k + 1];
-    const float cbr = bc->wb[2 * k], cbi = bc->wb[2 * k + 1];
-    bc->fy[k][0] = car * ar - cai * ai + cbr * br - cbi * bi;
-    bc->fy[k][1] = car * ai + cai * ar + cbr * bi + cbi * br;
-  }
+  combined((float *)bc->fy, (const float *)bc->fa, (const float *)bc->fb, bc->wa, bc->wb, N);
   fftwf_execute(bc->py);
-  const float scale = 1.0f / N;
-  for (guint n = 0; n < N; n++) {
-    const float w = bc->win[n] * scale;
-    bc->ola[2 * n] += bc->fy[n][0] * w;
-    bc->ola[2 * n + 1] += bc->fy[n][1] * w;
-  }
+  overlap(bc->ola, (const float *)bc->fy, bc->win, 1.0f / N, N);
   /* the first H frames are complete: out, and the accumulator moves on */
   if (bc->outn + H > bc->outcap) {           /* never: the caller drains */
     bc->outn = 0;

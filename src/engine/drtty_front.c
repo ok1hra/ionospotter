@@ -4,6 +4,7 @@
  */
 #include "drtty_front.h"
 #include "drtty_kernel.h"
+#include "simd.h"
 
 #include <math.h>
 #include <string.h>
@@ -13,20 +14,22 @@
 #define WIN   SKIM_DRTTY_IQ_WIN
 #define HOP   SKIM_DRTTY_IQ_HOP
 #define FFT   32                         /* the model's 128 at a quarter */
+#define LANES 16                         /* the bins side by side, the rest 0 */
 
 struct _SkimDrttyFront {
   guint           ring_n;
   float          *ring;                  /* [ring_n][13] magnitudes        */
   guint64         frames;
-  float complex   buf[WIN];              /* the last 24 mixed samples      */
+  float complex   buf[2 * WIN];          /* the last 24 mixed samples, twice */
   guint           wr, fill, since;       /* next write; samples in buf (≤ 24); since a frame */
   double          centre_hz, phase;      /* the mixer                      */
   gboolean        reversed;
-  float complex   tw[BINS][WIN];         /* window × e^{−2πi k (n+4) / 32} */
+  double          tw[WIN][2][LANES] __attribute__((aligned(64)));
+                                         /* window × e^{−2πi k (n+4) / 32}: re, im */
 };
 
 SkimDrttyFront *skim_drtty_front_new(guint ring_frames) {
-  SkimDrttyFront *f = g_new0(SkimDrttyFront, 1);
+  SkimDrttyFront *f = g_aligned_alloc0(1, sizeof(SkimDrttyFront), 64);
   f->ring_n = MAX(ring_frames, 1u);
   f->ring = g_new0(float, (gsize)f->ring_n * BINS);
   /* the window sits at offset 4 of the 32-point frame, as the model's 96
@@ -36,7 +39,9 @@ SkimDrttyFront *skim_drtty_front_new(guint ring_frames) {
     for (int n = 0; n < WIN; n++) {
       const double w = 0.5 - 0.5 * cos(2.0 * G_PI * n / WIN);
       const double a = -2.0 * G_PI * k * (n + (FFT - WIN) / 2) / FFT;
-      f->tw[k + HALF][n] = (float complex)(w * (cos(a) + I * sin(a)));
+      const float complex t = (float complex)(w * (cos(a) + I * sin(a)));
+      f->tw[n][0][k + HALF] = (double)crealf(t);
+      f->tw[n][1][k + HALF] = (double)cimagf(t);
     }
   }
   return f;
@@ -45,7 +50,7 @@ SkimDrttyFront *skim_drtty_front_new(guint ring_frames) {
 void skim_drtty_front_free(SkimDrttyFront *f) {
   if (!f) { return; }
   g_free(f->ring);
-  g_free(f);
+  g_aligned_free(f);
 }
 
 void skim_drtty_front_set_pair(SkimDrttyFront *f, double centre_hz, gboolean reversed) {
@@ -53,18 +58,38 @@ void skim_drtty_front_set_pair(SkimDrttyFront *f, double centre_hz, gboolean rev
   f->reversed = reversed;
 }
 
+/* Σ_n buf[n] · tw[k][n] of every bin k at once, in double, n ascending. */
+SKIM_CLONES
+static void bins(const float complex *buf, const double (*tw)[2][LANES], double *re, double *im) {
+  SkimV8d r0 = { 0 }, r1 = { 0 }, i0 = { 0 }, i1 = { 0 };
+  const float *s = (const float *)buf;
+  for (guint n = 0; n < WIN; n++) {
+    const double x = (double)s[2 * n], y = (double)s[2 * n + 1];
+    SkimV8d a0, a1, b0, b1;
+    SKIM_LOAD(a0, tw[n][0]);
+    SKIM_LOAD(a1, tw[n][0] + 8);
+    SKIM_LOAD(b0, tw[n][1]);
+    SKIM_LOAD(b1, tw[n][1] + 8);
+    r0 += x * a0 - y * b0;
+    r1 += x * a1 - y * b1;
+    i0 += x * b0 + y * a0;
+    i1 += x * b1 + y * a1;
+  }
+  SKIM_STORE(re, r0);
+  SKIM_STORE(re + 8, r1);
+  SKIM_STORE(im, i0);
+  SKIM_STORE(im + 8, i1);
+}
+
 static void frame(SkimDrttyFront *f) {
   float *out = f->ring + (gsize)(f->frames % f->ring_n) * BINS;
   /* buf holds the 24 samples oldest first from wr on */
-  const guint at = f->wr;
+  double re[LANES], im[LANES];
+  bins(f->buf + f->wr, (const double (*)[2][LANES])f->tw, re, im);
   for (int k = 0; k < BINS; k++) {
-    double complex acc = 0;
-    for (guint n = 0; n < WIN; n++) {
-      acc += (double complex)f->buf[(at + n) % WIN] * (double complex)f->tw[k][n];
-    }
     /* bin k ↔ baseband (k − 6) · 25 Hz; normal: the model's bin 0 is +150 */
     const int o = f->reversed ? k : BINS - 1 - k;
-    out[o] = (float)cabs(acc);
+    out[o] = (float)hypot(re[k], im[k]);     /* cabs */
   }
   f->frames++;
 }
@@ -73,7 +98,7 @@ guint skim_drtty_front_push(SkimDrttyFront *f, const float complex *iq, guint n)
   guint made = 0;
   const double dph = -2.0 * G_PI * f->centre_hz / SKIM_DRTTY_IQ_RATE;
   for (guint i = 0; i < n; i++) {
-    f->buf[f->wr] = iq[i] * (float complex)(cos(f->phase) + I * sin(f->phase));
+    f->buf[f->wr] = f->buf[f->wr + WIN] = iq[i] * (float complex)(cos(f->phase) + I * sin(f->phase));
     f->wr = (f->wr + 1) % WIN;
     f->phase += dph;
     if (f->phase > G_PI || f->phase < -G_PI) { f->phase = remainder(f->phase, 2.0 * G_PI); }

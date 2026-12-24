@@ -111,6 +111,53 @@ Now a block's work runs on the engine thread and its helpers
 - **Growing on the thread's busy share** (above): a serial-bound band hoards
   helpers.
 
+## What a block costs (2026-12-24)
+
+Dan: the live configuration took hra3 to its limits, the function must not
+suffer. Everything below gives **the same bits as before it**; what a change
+must keep:
+
+- **`simd.h`: a lane is a column.** The hot loops run over 8 or 16 channels,
+  bins or outputs side by side, never along one sum: every value is summed
+  in the order the plain loop had. `SKIM_CLONES` compiles a function for
+  AVX-512, AVX2 and the baseline, the loader picks one. The whole project is
+  built with `-ffp-contract=off` — the clones bring FMA, and a fused product
+  rounds differently.
+- **The channelizer** keeps its history newest first in one ring and folds
+  it on vectors; its output is a ring of rows, a row a hop with all channels
+  in it (`skim_channelizer_read_rows`). A reader that falls behind loses
+  rows, counted a channel.
+- **The meters** (`snr_meter`, `phase_meter`) take a chunk's channels eight
+  at a time, `…_push_row`. The medians are selected, not sorted
+  (`select.h`, `kth_power`): the same element.
+- **CW v4's frames**: one table of the DFT for all channels, the bins side
+  by side. **DeepRTTY's** 13 bins and the pair scan's periodogram likewise.
+- **`decim.c`** is WDSP's `xresample` for a whole ratio, several outputs at
+  once (gate `digi-rx`: 0 values off): the digital modes' and WSPR's front
+  ends, the waterfall's listeners. `vendor/wdsp` stays as it is and still
+  serves the other ratios.
+
+Measured on hra3 beside the live service (±15 %), recorded 10 m, 384 kHz,
+phased, one thread, a quiet band:
+
+| | before | after |
+|---|---|---|
+| CW v4, of a core | 0.51 | 0.17 |
+| DeepRTTY, of a core | 0.23–0.25 | 0.11 |
+| a digital dial's front end | 0.83 % | 0.18 % |
+| WSPR's front end | 0.63 % | 0.19 % |
+| the band's own IQ combined | 0.78 % | 0.49 % |
+
+Under the daytime interferer (10 m, 30 s of it) CW takes 49 s of CPU for 83,
+DeepRTTY 44 for 73: there the networks are over half of it, and they run at
+the CPU's peak (DEEPRTTY.md).
+
+Tried and left: the queue's blocks of 8192 frames (10–20 % on the old code,
+but the meters' and trackers' steps move, so not the same output); the FT8
+and JTTY decoders built for x86-64-v3 and -v4 (the same messages, 3–7 % —
+not worth a second build of each); OHF's receiver and OHFD (flat, nothing
+over 14 % — OHF.md).
+
 ## The FFTW planner
 
 FFTW's planner is not thread-safe: `fftw(f)_plan_*` and

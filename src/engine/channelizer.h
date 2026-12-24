@@ -57,6 +57,13 @@ void   skim_channelizer_push(SkimChannelizer *ch, const float *iq, guint nframes
 guint  skim_channelizer_read(SkimChannelizer *ch, guint chan, float *iq,
                              guint max_frames);
 
+/* The same for nch channels from c0 on, without a copy: row[i] is their i-th
+ * unread frame, I/Q of each side by side, valid until the next push. 0 when
+ * the channels are not all at the same frame, or some were lost (read them
+ * one by one), or there is none. row NULL: only how many there are. */
+guint  skim_channelizer_read_rows(SkimChannelizer *ch, guint c0, guint nch,
+                                  const float **row, guint max_rows);
+
 /* Total frames lost to ring overwrites since creation (all channels). */
 guint64 skim_channelizer_dropped(const SkimChannelizer *ch);
 
