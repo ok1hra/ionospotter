@@ -26,6 +26,7 @@
 #define BODY_VISITOR    256
 #define BODY_PTT        64          /* {"tx":false} and some spaces          */
 #define BODY_MANAGER    1024
+#define BODY_VIEW       8192        /* the map's view for [link]             */
 #define BANNER_MAX      (4u << 20)
 
 /* The page's seats ([access], Dan 2026-12-04): a seat is one window of the
@@ -426,8 +427,16 @@ static char *forwarded_for(SoupServerMessage *msg) {
   return g_strstrip(t);
 }
 
-/* The sign-in cookie's value, or NULL. */
-static char *cookie_token(SoupServerMessage *msg) { return cookie_named(msg, SKIM_VIS_COOKIE); }
+/* The sign-in cookie's value — or the same token in X-Sk-Visitor: the map in
+ * another application's frame (linkmap.html, docs/LINK.md) gets no
+ * SameSite=Strict cookie. Another site's script cannot send the header (it
+ * would need CORS, which no answer here gives) — or NULL. */
+static char *cookie_token(SoupServerMessage *msg) {
+  char *t = cookie_named(msg, SKIM_VIS_COOKIE);
+  if (t) { return t; }
+  const char *h = soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "X-Sk-Visitor");
+  return h && h[0] && strlen(h) <= 200 ? g_strdup(h) : NULL;
+}
 
 /* Is this client at home? A manager, or an address in free_from not
  * through a proxy. */
@@ -753,9 +762,12 @@ static void visitor_post(SkimHdWeb *w, SoupServerMessage *msg, gboolean admin) {
       soup_message_headers_append(rh, "Set-Cookie", ck);
       g_free(ck);
       if (!visitor_free(w, msg, admin)) { skim_hd_visitors_seen(w->vis, t, call, addr, fwd, now); }
-      g_free(t);
+      /* token=1: the map in a frame keeps it itself (cookie_token) */
+      const gboolean tell = g_strcmp0(g_hash_table_lookup(form, "token"), "1") == 0;
       reply(msg, SOUP_STATUS_OK, "application/json",
-            g_strdup_printf("{\"need\":false,\"call\":\"%s\"}", call));
+            g_strdup_printf("{\"need\":false,\"call\":\"%s\"%s%s%s}", call, tell ? ",\"token\":\"" : "",
+                            tell ? t : "", tell ? "\"" : ""));
+      g_free(t);
     }
   }
   g_free(addr);
@@ -767,7 +779,7 @@ static void visitor_post(SkimHdWeb *w, SoupServerMessage *msg, gboolean admin) {
  * must not be clickjacked), nothing loaded from elsewhere — and the page's
  * sockets only to this server (ws:/wss: of the Host asked for; a Host of
  * other characters gets 'self' alone). ancestors: the pages that may frame
- * THIS answer (the link's bridge, link.html, in the applications of [link]
+ * THIS answer (the link's bridge and its map, link_framed, in the applications of [link]
  * — skim_hd_web_set_link); NULL, every other answer: none. */
 static void harden(SoupServerMessage *msg, const char *ancestors) {
   SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
@@ -795,6 +807,11 @@ static void harden(SoupServerMessage *msg, const char *ancestors) {
   soup_message_headers_replace(h, "Content-Security-Policy", csp);
   g_free(csp);
   g_free(ws);
+}
+
+/* The two pages another application may frame ([link]): neither has a setting */
+static gboolean link_framed(const char *path) {
+  return strcmp(path, "/link.html") == 0 || strcmp(path, "/linkmap.html") == 0;
 }
 
 /* At most `limit` events a minute from one address (a table of minute
@@ -890,6 +907,37 @@ static void banner_get_image(SkimHdWeb *w, SoupServerMessage *msg) {
 }
 /* POST /api/banner: the body is the picture (any Content-Type: its first
  * bytes decide); ?remove=1 takes it away (the block diagram again) */
+/* The map's view for the applications of [link] (linkmap.html): what a
+ * manager's page has its map at — layers and filters, a JSON object the page
+ * makes and the map reads; the server only keeps it. */
+static char *link_view_path(SkimHdWeb *w) {
+  return w->banner_dir ? g_build_filename(w->banner_dir, "link-view.json", NULL) : NULL;
+}
+static void link_view_get(SkimHdWeb *w, SoupServerMessage *msg) {
+  char *p = link_view_path(w), *t = NULL;
+  gsize n = 0;
+  const gboolean ok = p && g_file_get_contents(p, &t, &n, NULL) && n <= BODY_VIEW && t[0] == '{';
+  g_free(p);
+  if (!ok) { g_clear_pointer(&t, g_free); }
+  reply(msg, SOUP_STATUS_OK, "application/json", t ? t : g_strdup("{}"));
+}
+static void link_view_post(SkimHdWeb *w, SoupServerMessage *msg) {
+  char *p = link_view_path(w);
+  if (!p) { reply_error(msg, SOUP_STATUS_NOT_FOUND, "no state directory"); return; }
+  GBytes *bytes = soup_message_body_flatten(soup_server_message_get_request_body(msg));
+  gsize n = 0;
+  const char *d = g_bytes_get_data(bytes, &n);
+  if (n < 2 || d[0] != '{' || d[n - 1] != '}' || !g_utf8_validate(d, (gssize)n, NULL)) {
+    reply_error(msg, SOUP_STATUS_BAD_REQUEST, "expected a JSON object");
+  } else if (!g_file_set_contents(p, d, (gssize)n, NULL)) {
+    reply_error(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "could not be saved");
+  } else {
+    reply(msg, SOUP_STATUS_OK, "application/json", g_strdup("{}"));
+  }
+  g_bytes_unref(bytes);
+  g_free(p);
+}
+
 static void banner_post(SkimHdWeb *w, SoupServerMessage *msg, GHashTable *query) {
   char *p = banner_path(w);
   if (!p) { reply_error(msg, SOUP_STATUS_NOT_FOUND, "no state directory"); return; }
@@ -1048,6 +1096,7 @@ static void early(SoupServer *srv, SoupServerMessage *msg, const char *path, GHa
     const goffset max = strcmp(path, "/api/visitor") == 0 || strcmp(path, "/api/seat") == 0 ? BODY_VISITOR
                       : ptt ? BODY_PTT
                       : strcmp(path, "/api/manager") == 0 ? BODY_MANAGER
+                      : strcmp(path, "/api/link/view") == 0 ? BODY_VIEW
                       : strcmp(path, "/api/banner") == 0  ? BANNER_MAX
                                                           : BODY_MAX;
     if (ptt && (why = ptt_refused(w, msg))) {
@@ -1147,7 +1196,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
    * the 1024 fds ran out (~60 h of status polls). Close after every reply. */
   soup_message_headers_replace(soup_server_message_get_response_headers(msg),
                                "Connection", "close");
-  harden(msg, strcmp(path, "/link.html") == 0 ? w->link_ancestors : NULL);
+  harden(msg, link_framed(path) ? w->link_ancestors : NULL);
   const gboolean admin = client_allowed(w, msg);
 
   if (get) {
@@ -1187,6 +1236,10 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     if (strcmp(path, "/api/link") == 0) {              /* the link: whom it answers (web.h) */
       reply(msg, SOUP_STATUS_OK, "application/json",
             g_strdup(w->link_json ? w->link_json : "{\"origins\":[],\"app\":null}"));
+      return;
+    }
+    if (strcmp(path, "/api/link/view") == 0) {         /* as the spots it is drawn with */
+      if (may_see(w, msg, admin)) { link_view_get(w, msg); } else { reply_error(msg, SOUP_STATUS_UNAUTHORIZED, "login"); }
       return;
     }
     if (strcmp(path, "/api/banner") == 0) { banner_get_json(w, msg); return; }
@@ -1321,6 +1374,11 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
   if (post && strcmp(path, "/api/banner") == 0) {
     const char *why = post_refused(w, msg);
     if (why) { reply_error(msg, SOUP_STATUS_FORBIDDEN, why); } else { banner_post(w, msg, query); }
+    return;
+  }
+  if (post && strcmp(path, "/api/link/view") == 0) {
+    const char *why = post_refused(w, msg);
+    if (why) { reply_error(msg, SOUP_STATUS_FORBIDDEN, why); } else { link_view_post(w, msg); }
     return;
   }
   if (post && strcmp(path, "/api/seat") == 0) {

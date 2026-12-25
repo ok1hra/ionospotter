@@ -210,6 +210,12 @@ days, signed (HMAC-SHA256) with a key made once in the state directory
 (`visitor.key`, 0600). A forged, altered or expired cookie is refused; the
 skimmer keeps no session table, so a restart signs no one out.
 
+The map in another application's frame (`linkmap.html`) gets no Strict cookie,
+so `POST /api/visitor` with `token=1` also returns the same value as `token`
+and every data request takes it in the header `X-Sk-Visitor` when there is no
+cookie. Another site's script cannot send that header here: it would need a
+CORS answer, and none is given.
+
 This is an introduction, not a password: anyone may type any callsign. It
 keeps the page from being scraped anonymously and gives the station a log
 of who watched.
@@ -253,6 +259,8 @@ call and its /P forms (`visTopRows` in app.js; Dan, 2026-12-07).
 | `GET /api/inbox?after=ID&limit=N` (the station's messages, `[inbox]`: what JS8 and OHF carried for the calls it watches — texts as they came over the air, the senders, frequencies; a kept OHF file's path only in the manager's answer, the LAN gets `"file":true`; not gzipped) — Dan, 2026-12-24: "lokálně nebo po zalogování managerem". Only from the LAN (an address in `free_from`, no proxy — `client_local`) or the manager, `host_ok` (DNS rebinding: another site's name pointed at this machine cannot read it), never for another site's page (`Sec-Fetch-Site`) | 403 — from outside, signed in or not; the LAN: yes | yes |
 | `POST /api/inbox` (`delete=<id>` one message, `clear=1` all of them — for everyone; reading changes nothing on the server: what a browser has shown it remembers itself, localStorage `skinbox`) | 403 | yes |
 | `POST /api/visitor` (sign in with a call, sign out) | yes (same origin) | yes |
+| `GET /api/link/view` (the layers and filters a manager's map has, for the map in a frame; no watched calls) | yes (from outside: once signed in) | yes |
+| `POST /api/link/view` (keeps them: a JSON object, 8 kB at most) | 403 | yes |
 | `POST /api/seat` (`leave=<id>`: a window closed, its seat given back — the page's beacon; only a seat of the same address and id, never one holding a waterfall socket) | yes (same origin, 256 B) | yes |
 | `GET /api/banner` (the page's words, `[page] banner_text`, and whether a picture is uploaded), `GET /banner.img` (that picture, else the built-in block diagram) | yes — before signing in too: the sign-in shows them | yes |
 | `POST /api/banner` (upload the page's picture: PNG, JPEG, WebP or GIF by its first bytes, never SVG — it could carry a script on this origin —, 4 MB at most; `?remove=1`) | 403 | yes |
@@ -280,8 +288,9 @@ lets the page compile WebAssembly — ONNX Runtime Web's, our own file under
 `web/cwformer/vendor/`, pinned by sha256 — never eval a string, and every
 script still comes from `'self'`; the server's page has none of it),
 `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
-`Referrer-Policy: no-referrer`. One answer may be framed, by the pages named
-and no other: `link.html`, the bridge of the link to another web application
+`Referrer-Policy: no-referrer`. Two answers may be framed, by the pages named
+and no other: `linkmap.html` (the map in an application's frame: no settings;
+its visitor signs in there with a call, below) and `link.html`, the bridge of the link to another web application
 (`[link] origins`, off by default — [LINK.md](LINK.md)); it goes out with
 `frame-ancestors <those origins>` and without `X-Frame-Options`, which knows
 no list. The bridge has no settings and no sign-in on it, and it hands a

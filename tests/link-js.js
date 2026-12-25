@@ -9,7 +9,8 @@
 //      a sign-in wanted is said once, the spots' return too; a closed window
 //      is dropped and the asking stops;
 //   3. the bridge: says so, takes no tune, asks with a seat id;
-//   4. "*": anyone is answered, each at its own origin.
+//   4. "*": anyone is answered, each at its own origin;
+//   5. the map (linkmap.js): what it sends and takes.
 // Usage: node tests/link-js.js web/link.js
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -189,6 +190,27 @@ const APP = 'http://app.example:8080';
     await flush();
     check(take(a, 'ready')[0].origin === '*' && take(a, 'hello')[0].origin === 'http://one.example' && take(b, 'hello')[0].origin === 'https://two.example',
       '"*": "ready" to anyone, each answered at its own origin');
+  }
+  // 5. the map in a frame (linkmap.js)
+  {
+    const parent = win(), other = win(), said = [], got = [];
+    const w = world({ origins: [APP], parent });
+    await w.link.start({ role: 'map', headers: () => ({ 'X-Sk-Visitor': 'tok' }), hello: (a) => said.push(a), worked: (l) => got.push(l) });
+    w.say(other, APP, { ionospotter: 1, type: 'worked', spots: [] });
+    w.say(parent, 'http://evil.example', { ionospotter: 1, type: 'hello' });
+    await flush();
+    check(!got.length && !said.length, 'the map: no "worked" before hello, nothing from an origin not listed');
+    w.say(parent, APP, { ionospotter: 1, type: 'hello', app: 'Log', call: 'OK1ABC' });
+    await flush();
+    const h = take(parent, 'hello')[0];
+    check(h && h.msg.role === 'map' && h.msg.send.join() === 'pick,shown' && h.msg.accept.join() === 'worked' && said[0].call === 'OK1ABC',
+      'the map: hello says what it sends and takes, the application\'s call reaches the sign-in');
+    check(!w.srv.asked.some((u) => u.startsWith('api/spots')) && w.srv.headers.some((x) => x['X-Sk-Visitor'] === 'tok' && x['X-Sk-Seat']),
+      'the map: link.js asks for no spots of its own; the seat and the visitor\'s token go with a request');
+    w.link.send('pick', { call: 'DL1XYZ', hz: 7020100, button: 2 });
+    w.say(parent, APP, { ionospotter: 1, type: 'worked', spots: [{ call: 'DL1XYZ', band: '40m' }] });
+    check(take(parent, 'pick')[0].origin === APP && take(parent, 'pick')[0].msg.button === 2 && got[0][0].call === 'DL1XYZ',
+      'the map: a pick goes to the application\'s origin, "worked" comes in');
   }
   console.log(failed ? `link-js: ${failed} FAILED` : 'link-js: PASS');
   process.exit(failed ? 1 : 0);

@@ -184,7 +184,7 @@ gboolean skim_uplink_relay_allowed(const char *method, const char *path, gboolea
     } else if (g_strv_contains(RELAY_GET, p)) {
       ok = TRUE;
     } else if (g_str_has_prefix(p, "/api/") || g_str_has_prefix(p, "/ws/") || strcmp(p, "/rx.html") == 0 ||
-               strcmp(p, "/link.html") == 0) {
+               strcmp(p, "/link.html") == 0 || strcmp(p, "/linkmap.html") == 0) {
       ok = FALSE;                                /* any other answer of the page's */
     } else {
       ok = FALSE;
