@@ -1198,7 +1198,10 @@ blocks in the ten minutes after sunrise. `systemctl status ionospotter` shows th
 swap it holds; Statistics → Memory (the LAN and the manager, read once a
 minute, kept two years; now in `status.json`'s `memory`) how much of the
 process malloc has handed out and how much it only keeps after a peak, how
-much is in swap and in huge pages, beside the service's limit; `sudo systemctl set-property ionospotter MemoryHigh=10G
+much is in swap and in huge pages, beside the service's limit. It gives back
+by itself what malloc only keeps, and lets what it writes for development and
+records out of the page cache; the service may still stand at its limit — that
+is the cache, which the kernel takes back first, and no reason to restart. `sudo systemctl set-property ionospotter MemoryHigh=10G
 MemoryMax=12G` raises the limits of a running service, without a restart.
 `MemoryDenyWriteExecute=yes` is left out: the
 FT8/JTTY decoders (Fortran) and ONNX Runtime are not tested under it.

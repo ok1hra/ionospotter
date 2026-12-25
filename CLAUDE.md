@@ -595,6 +595,13 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   `skim-mem`, never on the main loop or a request; `memory` stays one level
   (status_public cuts it whole for outside). Statistics → Memory. Gate
   `memuse`. → docs/STATISTICS.md ("The Memory card")
+- **Memory given back** (`skim_hd_mem_trim` in memuse.c, `mem_calm_tick`;
+  `src/headless/cachedrop.c`, thread `skim-cache`; `SKIM_MEM_TRIM`,
+  `SKIM_CACHE_DROP`) — malloc_trim when malloc keeps ≥ 256 MiB, only while no
+  decoder has IQ waiting and Fast RX is idle; [datalog] and [record] leave the
+  page cache once on the disk, no writer knowing. A cgroup at its limit is
+  mostly cache: no reason to restart. Gates `memuse`, `cachedrop`.
+  → docs/STATISTICS.md ("Memory given back")
 
 ### The waterfall and its palettes
 

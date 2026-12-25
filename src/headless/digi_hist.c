@@ -11,6 +11,8 @@
  */
 #include "digi_hist.h"
 
+#include "cachedrop.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -94,6 +96,7 @@ SkimDigiHist *skim_digi_hist_open(const char *dir, const char *band) {
       g_clear_error(&e);
     }
   }
+  skim_hd_cache_drop_file(h->path);             /* all of it is in mem */
   h->fd = open(h->path, O_WRONLY | O_CLOEXEC);
   return h;
 }

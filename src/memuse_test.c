@@ -9,7 +9,9 @@
  * JSON one level (status_public cuts it whole), null with no reading; the
  * thread's first reading at once, its stop at once; a child and its child
  * counted as helpers (a zombie not); the cgroup's memory.current and
- * limit — memory.high, else memory.max, "max" none — on a stand-in dir.
+ * limit — memory.high, else memory.max, "max" none — on a stand-in dir;
+ * the trim: when it is due, none while not calm, then the holes' pages gone
+ * and the live chunks byte for byte as they were.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -252,6 +254,58 @@ int main(void) {
   check("its stop does not wait out the hour", g_get_monotonic_time() - t0 < G_USEC_PER_SEC);
   skim_hd_mem_get(NULL, &got);
   check("no object: no reading", got.t == 0);
+
+  /* the trim: when it is due, and that the holes' pages go while the live chunks stay */
+  if (r0.have_malloc) {
+    const guint64 min = 256u << 20;
+    SkimHdMemUse now = { .t = 1000000, .have_malloc = TRUE, .free = 300u << 20, .rss_anon = 4000LL << 20 }, never = { 0 },
+                 last = { .t = 1000000 - SKIM_MEM_TRIM_GAP_S, .rss_anon = 3800LL << 20 };
+    check("trim: due the first time free is worth it", skim_hd_mem_trim_due(&now, &never, min));
+    check("trim: never with 0", !skim_hd_mem_trim_due(&now, &never, 0));
+    check("trim: due again once grown by half of it", skim_hd_mem_trim_due(&now, &last, min));
+    last.t++;
+    check("trim: not sooner than 10 min after the last", !skim_hd_mem_trim_due(&now, &last, min));
+    last.t--;
+    last.rss_anon = 3900LL << 20;
+    check("trim: not when the process has not grown", !skim_hd_mem_trim_due(&now, &last, min));
+    now.swap = 100LL << 20;
+    check("trim: swap counts as grown", skim_hd_mem_trim_due(&now, &last, min));
+    now.free = 200u << 20;
+    check("trim: not for less than min_free", !skim_hd_mem_trim_due(&now, &last, min));
+
+    g_setenv("SKIM_MEM_TRIM", "16", TRUE);
+    SkimHdMemUse b, a = { 0 };
+    skim_hd_memuse_read(&b);
+    gint calm = 0;
+    SkimHdMem *tm = skim_hd_mem_new(1);
+    skim_hd_mem_trim(tm, &calm);
+    g_usleep(1500000);
+    skim_hd_mem_get(tm, &a);
+    check("trim: none while not calm", a.t > 0 && a.trims == 0);
+    g_atomic_int_set(&calm, 1);
+    for (int i = 0; i < 500 && !a.trims; i++) {
+      g_usleep(10000);
+      skim_hd_mem_get(tm, &a);
+    }
+    show("trimmed", &a);
+    printf("  given back %.1f MiB in %.2f ms\n", a.trim_bytes / MIB, a.trim_ms);
+    const double holes = 0.5 * NCHUNK * (CHUNK - 8192);      /* a hole's whole pages */
+    check("trim: the holes' pages gone", a.trims == 1 && (double)b.rss_anon - a.rss_anon >= 0.9 * holes);
+    check("… said how much", a.trim_bytes >= (gint64)(0.9 * holes) && a.trim_t == a.t);
+    check("… free as before: the chunks stay malloc's", a.free + (4u << 20) >= b.free);
+    int same = 1;
+    for (int i = 1; i < NCHUNK; i += 2) {
+      for (int k = 0; k < CHUNK; k++) { if (chunk[i][k] != (char)i) { same = 0; } }
+    }
+    check("… every live chunk as it was", same);
+    GString *tj = g_string_new(NULL);
+    skim_hd_memuse_json(&a, tj);
+    check("JSON: the trim's keys, still one level", jnum(tj->str, "trims") == 1 && jnum(tj->str, "trim_bytes") == a.trim_bytes &&
+                                                        jnum(tj->str, "cache_dropped") == 0 && !strchr(tj->str + 1, '{'));
+    g_string_free(tj, TRUE);
+    skim_hd_mem_free(tm);
+    g_unsetenv("SKIM_MEM_TRIM");
+  }
 
   for (int i = 1; i < NCHUNK; i += 2) { free(chunk[i]); }
   printf("%d/%d checks passed\n", checks - fails, checks);

@@ -576,6 +576,8 @@ guint64 skim_pipeline_spots(const SkimPipeline *p);
 guint64 skim_pipeline_rbn_spots(const SkimPipeline *p);
 guint   skim_pipeline_stations(const SkimPipeline *p);
 guint64 skim_pipeline_dropped_blocks(const SkimPipeline *p);
+/* Seconds of IQ waiting for the engine thread now (any thread). */
+double  skim_pipeline_queued_s(const SkimPipeline *p);
 /* Every IQ block the source handed over, the dropped ones too: what the
  * dropped are a part of (the Losses table's "/ of how many"). */
 guint64 skim_pipeline_offered_blocks(const SkimPipeline *p);

@@ -60,6 +60,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "cachedrop.h"
 #include "json.h"
 
 #define MAGIC   "SKIMSTAT"
@@ -791,6 +792,7 @@ SkimStats *skim_stats_open(const char *path, const char *const *bands, guint nb)
   }
   s->fd = -1;
   s->full = !load(s);
+  skim_hd_cache_drop_file(s->path);             /* all of it is in the rings */
   if (!s->full) {
     s->fd = g_open(s->path, O_RDWR | O_CLOEXEC, 0);
     if (s->fd < 0) { s->full = TRUE; }
