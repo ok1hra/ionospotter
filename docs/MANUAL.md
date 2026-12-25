@@ -211,7 +211,7 @@ The results open in a panel of their own, with the same search line at its top; 
 
 The Waterfall is one band live: a spectrum and a waterfall of the receiver's IQ, sound in the browser and decoders you can open on any frequency. The program computes it only while somebody watches, and sends it at the speed you choose, so it works over a slow link too.
 
-![80 m at night, the whole 192-kHz band: CW on the left, FT8, JS8 and JTTY windows around 3.573–3.580 MHz, SSB above](manual/wf-full.jpg)
+![80 m at night, the whole 192-kHz band: CW on the left, the FT8, JS8, JTTY and OHF windows around 3.573–3.590 MHz, SSB above, the time down both edges](manual/wf-full.jpg)
 
 ### The bar
 
@@ -235,7 +235,7 @@ At the right edge of the bar: the link's kB/s, the round trip in ms and, while l
 - **Drag** — move along the band. **Double click** — centre.
 - Hovering a trace shows the calls spotted near the cursor.
 
-Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY (its calling window — it listens 200–2800 Hz above the dial), yellow-green for OHF (each labelled *… RX*; OHF's narrow-only dial shows its four slots). When a window's calls do not fit its width, a strip as wide as the window stands in their place with their count on it; the mouse over it lists the calls of the decoder's last run, the strongest first. On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin).
+Calls spotted on the band are written over the spectrum at their frequency. Coloured windows mark where a digital decoder listens: violet for FT8/FT4, gold for JS8, dark red for WSPR, teal for JTTY (its calling window — it listens 200–2800 Hz above the dial), yellow-green for OHF (each labelled *… RX*; OHF's narrow-only dial shows its four slots). When a window's calls do not fit its width, a strip as wide as the window stands in their place with their count on it; the mouse over it lists the calls of the decoder's last run, the strongest first. On a phased band, a gold line over the spectrum shows the gain of the combination over the better antenna, measured where stations key (thick) and estimated elsewhere (thin). Down both edges of the waterfall stands the UTC time every 15 seconds, the full minute brighter; when the rows come slower than one a second (a slow link) the marks keep further apart, 30 seconds or more.
 
 ### Listening
 

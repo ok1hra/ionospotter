@@ -2501,10 +2501,12 @@ function renderStats() {
 // of temperatures, not the hub's twice; 2026-12-22: the load and memory too,
 // every line named at the right)
 // every line, the hatching and the Losses table's rows in the worker's colour:
-// cyan, magenta first — the hues the layers under them do not have (CW's light
+// magenta, cyan first — the hues the layers under them do not have (CW's light
 // blue, the program's blue in Memory, FT8's violet, the temperature's green
-// and amber: a worker's line on the same hue vanished into the layer)
-const WORKER_HUES = [5, 4, 1, 0, 6, 2, 3, 7];
+// and amber: a worker's line on the same hue vanished into the layer); magenta
+// first since 2026-12-25 (Dan: cyan beside this PC's green temperature
+// "splývají" — the two lines ran into one)
+const WORKER_HUES = [4, 5, 1, 0, 6, 2, 3, 7];
 const workerSeries = (d) => Object.keys(d.workers || {}).map((n, i) => ({ n, color: Charts.seriesColor(WORKER_HUES[i % 8]), s: d.workers[n] }));
 // the shared IQ in time (share_hist.h): stats.json "share" — the LAN and
 // the manager only (from outside the card stays hidden)

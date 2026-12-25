@@ -179,24 +179,95 @@ const Wf = (() => {
     composeQ = 0;
     if (!W || !H) return;
     vg.imageSmoothingEnabled = false;
-    if (!opt.fast || H <= FAST_T) { vg.drawImage(cv, 0, 0); return; }
+    if (!opt.fast || H <= FAST_T) { rampY = null; vg.drawImage(cv, 0, 0); drawTimes(); return; }
     const M = fine.M, FN = (FAST_K - 1) * M;
     let y = 0, r = 0;
+    rampY = [];
     if (M > 1 && fine.n >= FN && fine.cv && fine.cv.width === W) {
       // fine row j (age j/(M·rate)): the ramp's height for that time — the
       // same ramp, K px a row at the top down to 1, in M times finer steps
       let yf = 0;
       for (let j = 0; j < FN; j++) {
         const h = (FAST_K - (j + 0.5) / M) / M, y0 = Math.round(yf), y1 = Math.round(yf + h);
+        if (j % M === 0) rampY.push(y0);              // the picture's row j/M starts here
         if (y1 > y0) vg.drawImage(fine.cv, 0, j, W, 1, 0, y0, W, y1 - y0);
         yf += h;
       }
       y = Math.round(yf);
       r = FAST_K - 1;
     } else {
-      for (let k = FAST_K; k > 1; k--, r++) { vg.drawImage(cv, 0, r, W, 1, 0, y, W, k); y += k; }
+      for (let k = FAST_K; k > 1; k--, r++) { rampY.push(y); vg.drawImage(cv, 0, r, W, 1, 0, y, W, k); y += k; }
     }
+    rampY.push(y);
     vg.drawImage(cv, 0, r, W, H - y, 0, y, W, H - y);
+    drawTimes();
+  }
+
+  // ---- the time down both edges (Dan, 2026-12-25) --------------------------------
+  // A tick and the UTC time of the rows every 15 s at the left and the right
+  // edge, in the frequency scale's letters with a dark edge round them, so
+  // they read over a bright signal too; the full minute brighter. Rows that
+  // come slower (a slow link) take a longer step, never two marks closer than
+  // TIME_GAP px. No mark across a gap in the rows (a pause, the band back):
+  // a time there would lie. A canvas of its own over the picture, at the
+  // screen's resolution; the times are IonoSpotter's (the rows' own stamps).
+  const TIME_STEPS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  const TIME_GAP = 14;                                 // 15 s at 1 row a second still
+  const TIME_EDGE = 'rgba(0,0,12,.9)';
+  let tcv = null, tg = null;
+  // where the picture's row i stands in the view: the fast top's ramp
+  // (compose(): its rows' tops, then where the rest starts), else a row a pixel
+  let rampY = null;
+  const viewY = (i) => {
+    if (!rampY) return i;
+    const n = rampY.length - 1;
+    return i < n ? rampY[i] : rampY[n] + i - n;
+  };
+  function drawTimes() {
+    if (!tg) return;
+    const dpr = devicePixelRatio || 1, cw = vis.clientWidth || W;
+    const bw = Math.round(cw * dpr), bh = Math.round(H * dpr);
+    if (tcv.width !== bw || tcv.height !== bh) { tcv.width = bw; tcv.height = bh; tcv.style.height = `${H}px`; }
+    tg.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tg.clearRect(0, 0, cw, H);
+    const n = Math.min(rowTimes.length, H);
+    // seconds a row: the median step between the newest rows
+    const d = [];
+    for (let i = 0; i + 1 < n && d.length < 64; i++) {
+      const a = rowTimes[i], b = rowTimes[i + 1];
+      if (a && b && a > b) d.push(a - b);
+    }
+    if (!d.length) return;
+    d.sort((a, b) => a - b);
+    const spr = d[d.length >> 1];
+    const step = TIME_STEPS.find((s) => s / spr >= TIME_GAP) || TIME_STEPS[TIME_STEPS.length - 1];
+    tg.font = '11px RC, sans-serif'; tg.textBaseline = 'middle'; tg.lineJoin = 'round';
+    let last = -Infinity;
+    for (let i = 0; i + 1 < n; i++) {
+      const a = rowTimes[i], b = rowTimes[i + 1];
+      if (!a || !b || a <= b || a - b > step) continue;
+      const tm = Math.floor(a / step) * step;
+      if (tm <= b) continue;
+      // between the two rows' middles, where the time falls
+      const ya = (viewY(i) + viewY(i + 1)) / 2, yb = (viewY(i + 1) + viewY(i + 2)) / 2;
+      const y = Math.round(ya + ((yb - ya) * (a - tm)) / (a - b));
+      if (y > H - 7) break;
+      if (y < 7 || y - last < TIME_GAP) continue;
+      last = y;
+      timeMark(tm, y, cw);
+    }
+  }
+  function timeMark(t, y, cw) {
+    const d = new Date(t * 1000), p = (v) => String(v).padStart(2, '0');
+    const s = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+    const col = t % 60 ? '#9fb0c4' : '#e8eef6';
+    tg.beginPath();
+    tg.moveTo(0, y + 0.5); tg.lineTo(5, y + 0.5); tg.moveTo(cw - 5, y + 0.5); tg.lineTo(cw, y + 0.5);
+    tg.lineWidth = 3; tg.strokeStyle = TIME_EDGE; tg.stroke();
+    tg.lineWidth = 1; tg.strokeStyle = col; tg.stroke();
+    tg.lineWidth = 3; tg.strokeStyle = TIME_EDGE; tg.fillStyle = col;
+    tg.textAlign = 'left'; tg.strokeText(s, 8, y); tg.fillText(s, 8, y);
+    tg.textAlign = 'right'; tg.strokeText(s, cw - 8, y); tg.fillText(s, cw - 8, y);
   }
   const hzOf = (x) => view.lo + (x / W) * (view.hi - view.lo);
 
@@ -1900,6 +1971,7 @@ const Wf = (() => {
     if (mounted) return;
     mounted = true;
     vis = $('#wf-cv'); vg = vis.getContext('2d');
+    tcv = $('#wf-time'); tg = tcv ? tcv.getContext('2d') : null;   // the time down the edges
     cv = document.createElement('canvas'); g = cv.getContext('2d');
     sc = $('#wf-scale'); sg = sc.getContext('2d');
     sp = $('#wf-spec-cv'); spg = sp.getContext('2d');
