@@ -62,9 +62,53 @@ IonoSpotter's page need not be open. Its limits are the browser's:
   back when its frame goes (`POST /api/seat`), so it counts against
   `per_ip` like a page.
 
-Only `link.html` may be framed, and only by the listed applications (its
-`Content-Security-Policy: frame-ancestors`); the page itself — Settings above
-all — stays unframable by anyone.
+**3. The map in a frame** — `linkmap.html` in a visible `<iframe>` of the
+application: the page's map, as large as the frame, for the application's
+user to look at and click (below, "The map in a frame"). An https application
+cannot frame an http spotter here either.
+
+Only `link.html` and `linkmap.html` may be framed, and only by the listed
+applications (their `Content-Security-Policy: frame-ancestors`); the page
+itself — Settings above all — stays unframable by anyone.
+
+## The map in a frame
+
+`linkmap.html` (`web/linkmap.js`) draws with the page's own `map.js`, `dxc.js`
+and `voacap.js`. Over a spot it shows the frequency, the mode and the SNR,
+nothing else. In its corners are the age (last 5, 10, 15, 30 min) and the zoom
+(−, +, auto; the wheel too).
+
+**Its settings are the page's**: the layers and every filter of the bands,
+modes, continents and the DX cluster's columns. Where they come from:
+
+- an application on the same host as the spotter (another port will do): from
+  this browser's own storage, a change on the page shown at once;
+- any other: a browser keeps another site's frame apart, so the frame asks the
+  server for what **a signed-in manager's page** last left there
+  (`/api/link/view`, `link-view.json` in the state directory; a change is there
+  after 1.5 s and in the frames within 40 s). A visitor's own choices stay in
+  their browser. The watched calls are not among it — every visitor could read
+  them.
+
+The age and the zoom chosen in the frame are the frame's own; they hold until
+the page's age or zoom changes.
+
+**Sign-in**: the visitor's cookie is `SameSite=Strict` and does not come to
+another site's frame. The map asks for the call itself (`hello`'s `call` fills
+it in) and keeps the token (`POST /api/visitor` with `token=1` returns it),
+sent as `X-Sk-Visitor`. No answer of the server allows another origin to send
+that header.
+
+The messages, beside `ready`, `hello` (`role: "map"`) and `error`:
+
+| from | type | fields |
+|---|---|---|
+| map | `pick` | `button` (0 left, 1 middle, 2 right), `call`, `hz`, `mode`, `band`, `snr_db`: a station clicked |
+| map | `shown` | `spots`: `[{call, band, hz}]`, the stations on the map, after `hello` and whenever they change |
+| application | `hello` | also `call`: its operator's, for the sign-in |
+| application | `worked` | `spots`: `[{call, band}]`, those of `shown` already in its log on that band: drawn grey. Each one replaces the last |
+
+wifilt's DX cluster is such an application (`data/iono-map.js` there).
 
 ## The messages
 
@@ -143,14 +187,14 @@ list), name that server under `[link] origins`, and try both ways.
 ## In the code
 
 `web/link.js` is the link for both ways (`IonoLink`: the page starts it as
-`page`, `web/link.html` as `bridge`); `GET /api/link` gives it the origins
+`page`, `web/link.html` as `bridge`, `web/linkmap.js` as `map`); `GET /api/link` gives it the origins
 (`web.c`, `skim_hd_web_set_link` — also `link.html`'s `frame-ancestors`),
 `[link]` is read by `config.c` (`skim_hd_config_origin`: an origin as a
 browser writes it). The page's part: `app.js` (`linkTune`, the header's
 link `#link-app`), `dxc.js` (`sk-spot`: the row picked).
 
-The framing is `harden(msg, ancestors)` in web.c: `link.html` alone gets
-the listed origins as its `frame-ancestors`, every other answer
+The framing is `harden(msg, ancestors)` in web.c: `link.html` and
+`linkmap.html` (`link_framed`) alone get the listed origins as its `frame-ancestors`, every other answer
 `frame-ancestors 'none'` and `X-Frame-Options: DENY`. **Never loosen it for
 the page**: Settings lives there, and a page another site may frame can be
 clicked through.

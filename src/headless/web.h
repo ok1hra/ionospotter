@@ -187,7 +187,7 @@ void       skim_hd_web_set_banner(SkimHdWeb *w, const char *dir, const char *tex
  * open (NULL = none; its origin counts as listed). They are what GET
  * /api/link says ({"origins":[…],"app":…} — for everyone: the bridge asks
  * before any sign-in, and the list is what link.html's own header shows),
- * and the ONLY pages that may frame /link.html (its frame-ancestors; every
+ * and the ONLY pages that may frame /link.html and /linkmap.html (their frame-ancestors; every
  * other answer stays unframable, the settings page above all). */
 void       skim_hd_web_set_link(SkimHdWeb *w, const char *const *origins, const char *app);
 /* The manager's password (manager.h): without one nobody may manage. The

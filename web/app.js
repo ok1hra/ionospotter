@@ -6289,6 +6289,28 @@ window.addEventListener('DOMContentLoaded', () => {
     if (s.app) IonoLink.opened(window.open(s.app, 'ionospotter-app'));   // no noopener: the two windows must reach each other
   });
 });
+// The map in an application's frame (linkmap.html) shows what this page's map
+// does. A frame of another site cannot read this browser's choices, so a
+// signed-in manager's page keeps them on the server: at a change, and once
+// where there are none yet. Not the watched calls: every visitor could read them.
+let linkViewT = 0, linkViewLast = '';
+function linkView(first) {
+  clearTimeout(linkViewT);
+  linkViewT = setTimeout(async () => {
+    if (!mgrState || !mgrState.in || typeof IonoLink === 'undefined' || !IonoLink.state().on) return;
+    try {
+      const get = (k) => localStorage.getItem(k) || '{}';
+      const v = JSON.stringify({ skmap: get('skmap'), skdxc: get('skdxc'), skvoa: get('skvoa') });
+      if (v === linkViewLast) return;
+      if (first && (await getJSON('api/link/view')).skdxc) return;
+      const r = await fetch('api/link/view', { method: 'POST', body: v, headers: { 'Content-Type': 'application/json' } });
+      if (r.ok) linkViewLast = v;
+    } catch (e) { /* the next change tries again */ }
+  }, first ? 5000 : 1500);
+}
+window.addEventListener('sk-filter', () => linkView());
+window.addEventListener('sk-view', () => linkView());
+linkView(true);
 window.addEventListener('sk-spot', (e) => { if (typeof IonoLink !== 'undefined') IonoLink.click(e.detail); });
 // a hidden window watches nothing: the skimmer stops computing for it
 document.addEventListener('visibilitychange', () => {

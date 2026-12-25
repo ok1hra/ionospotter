@@ -20,7 +20,7 @@ window.Voacap = (() => {
   // station's size (s, m, b: 10 dB under [voacap]'s power, it, 10 dB over),
   // this browser's choice for the wheel and the map's layer (Dan, 2026-12-04)
   const P = (() => {
-    try { const o = JSON.parse(localStorage.getItem('skvoa') || '{}');
+    try { const o = JSON.parse((window.SkView ? SkView.skvoa : localStorage.getItem('skvoa')) || '{}');
       return { path: o.path === 'lp' ? 'lp' : 'sp', size: ['s', 'b'].includes(o.size) ? o.size : 'm' }; }
     catch (e) { return { path: 'sp', size: 'm' }; }
   })();
@@ -48,7 +48,8 @@ window.Voacap = (() => {
   const bandOf = (b) => { const x = String(b || '').replace(/-\d+$/, ''); return bands().includes(x) ? x : ''; };
 
   async function getJson(url) {
-    const r = await fetch(url, { cache: 'no-store' });
+    // in another application's frame with its seat and visitor (linkmap.js)
+    const r = await (window.SkView ? IonoLink.get(url) : fetch(url, { cache: 'no-store' }));
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   }
@@ -77,6 +78,7 @@ window.Voacap = (() => {
     if (P[k] === v) return;
     P[k] = v;
     try { localStorage.setItem('skvoa', JSON.stringify(P)); } catch (e) { /* private window */ }
+    window.dispatchEvent(new Event('sk-view'));
     optsUi();
     if (dlg && dlg.open && cur) open({ prefix: cur.prefix, call: cur.call, band: cur.band });
     if (typeof SkMap !== 'undefined' && SkMap.redraw) SkMap.redraw();

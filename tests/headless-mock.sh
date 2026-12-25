@@ -229,6 +229,12 @@ hp=$(curl -s -D - -o /dev/null "$LK/" | tr -d '\r')
 check "link: the bridge (link.html) may be framed by those applications alone; the page itself by nobody" $?
 [[ $(curl -s "$LK/link.js" | grep -c 'const IonoLink') == 1 && $(curl -s "$LK/link.html" | grep -c 'data-link="bridge"') == 1 ]]
 check "link: link.js and the bridge are served" $?
+hm=$(curl -s -D - -o /dev/null "$LK/linkmap.html" | tr -d '\r')
+[[ $hm == *"frame-ancestors https://log.example.org http://192.168.1.20:8080 http://app.example.net:8073;"* && $hm != *X-Frame-Options* &&
+   $(curl -s "$LK/linkmap.js" | grep -c 'IonoLink.start') == 1 && $(curl -s "$LK/api/link/view") == '{}' ]]
+check "link: the map (linkmap.html) is served and framed by those alone; no view kept yet" $?
+[[ $(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $LK" -d '{"skmap":"{}"}' "$LK/api/link/view") == 403 ]]
+check "link: the map's view is a manager's to keep" $?
 
 # ---- the manager: an address in settings_from AND the password (manager.c) -------------
 M=http://127.0.0.1:$HTTP
@@ -245,6 +251,11 @@ w2=$(curl -s -c "$T/jar" -H "Origin: $M" -d "action=set&code=$SC&password=gate-s
    ! -e $T/state/ionospotter/manager-setup.code ]]
 check "manager: a wrong code and another page refused, the code sets the password (0600), the code gone" $?
 [[ $(curl -s -b "$T/jar" "$M/api/manager") == '{"may":true,"set":true,"in":true}' ]]; check "manager: signed in" $?
+v0=$(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H "Origin: $M" -d '{"skmap":"{\"heat\":true}"}' "$M/api/link/view")
+v1=$(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H "Origin: $M" -d 'x=1' "$M/api/link/view")
+v2=$(head -c 9000 /dev/zero | curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H "Origin: $M" --data-binary @- "$M/api/link/view")
+[[ $v0 == 200 && $v1 == 400 && $v2 == 413 && $(curl -s "$M/api/link/view") == '{"skmap":"{\"heat\":true}"}' ]]
+check "link: the manager's map view is kept and given back; no object 400, over 8 kB 413 ($v0 $v1 $v2)" $?
 [[ $(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' "$M/api/config") == 403 &&
    $(curl -s -b "$T/jar" -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: same-origin' "$M/api/config") == 200 ]]
 check "manager: another site's request refused (Sec-Fetch-Site), the page's own served" $?

@@ -10,6 +10,8 @@
 //   - the PAGE: IonoSpotter's page and the application, one opened by the
 //     other (the header's link here, window.open there). The page posts the
 //     spots and the spot its user picked, and shows a frequency it is asked.
+//   - the MAP: linkmap.html in the application's iframe, seen by its user:
+//     the page's map; the spot clicked goes to the application (linkmap.js).
 // A message is { ionospotter: 1, type, … }. The link posts "ready" to the
 // windows it can see once it has loaded; the application says "hello", and
 // from then on gets what it asked for. Only the origins of [link] are
@@ -36,7 +38,8 @@ const IonoLink = (() => {
   const changed = () => { if (hooks.change) { try { hooks.change(); } catch (e) { /* the page's */ } } };
   // the bridge is a window of its own: its seat id with every request, as
   // app.js does for the page ([access])
-  const get = (url) => fetch(url, { cache: 'no-store', headers: seatId ? { 'X-Sk-Seat': seatId } : {} });
+  // (the map its visitor's token too, linkmap.js: hooks.headers)
+  const get = (url) => fetch(url, { cache: 'no-store', headers: { ...(seatId ? { 'X-Sk-Seat': seatId } : {}), ...(hooks.headers ? hooks.headers() : {}) } });
 
   function post(p, type, body) {
     try {
@@ -105,7 +108,7 @@ const IonoLink = (() => {
     clearTimeout(pollT);
     pollT = 0;
     prune();
-    if (!peers.length) return;
+    if (!peers.length || role === 'map') return;       // the map asks for its spots itself
     try {
       const r = await get(`api/spots?minutes=${primed ? 5 : BACK_MAX_MIN}`);
       if (r.status === 401) fail('login', 'this spotter asks its visitors to sign in: open its page and sign in there');
@@ -151,7 +154,9 @@ const IonoLink = (() => {
     changed();
     await refreshInfo();
     post(p, 'hello', { role, version: info.version, spotter: { call: info.call, locator: info.locator }, bands: info.bands,
-                       send: role === 'page' ? ['spots', 'click'] : ['spots'], accept: role === 'page' ? ['tune'] : [] });
+                       send: role === 'page' ? ['spots', 'click'] : role === 'map' ? ['pick', 'shown'] : ['spots'],
+                       accept: role === 'page' ? ['tune'] : role === 'map' ? ['worked'] : [] });
+    if (role === 'map' && hooks.hello) hooks.hello({ app: p.app, call: typeof m.call === 'string' ? m.call.slice(0, 20) : '' });
     if (error) post(p, 'error', { error, text: '' });
     poll();
   }
@@ -180,6 +185,7 @@ const IonoLink = (() => {
     }
     if (m.type === 'hello') hello(ev);
     else if (m.type === 'tune') tune(ev);
+    else if (m.type === 'worked') { if (role === 'map' && hooks.worked && peers.some((x) => x.win === ev.source)) hooks.worked(m.spots); }
     else if (m.type === 'bye') {
       const i = peers.findIndex((x) => x.win === ev.source);
       if (i >= 0) { peers.splice(i, 1); changed(); prune(); }
@@ -195,7 +201,8 @@ const IonoLink = (() => {
     }
   }
 
-  // o: { role: 'page' | 'bridge', tune(hz, mode) → '' or why not, change() }
+  // o: { role: 'page' | 'bridge' | 'map', tune(hz, mode) → '' or why not, change(),
+  //      the map's: hello({ app, call }), worked(spots), headers() }
   async function start(o) {
     if (started) return;
     started = true;
@@ -208,7 +215,7 @@ const IonoLink = (() => {
     } catch (e) { /* off */ }
     changed();
     if (!on()) return;
-    if (role === 'bridge') {
+    if (role !== 'page') {
       const b = new Uint8Array(12);
       try { crypto.getRandomValues(b); } catch (e) { for (let i = 0; i < b.length; i++) b[i] = Math.random() * 256; }
       seatId = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -245,10 +252,16 @@ const IonoLink = (() => {
     }
   }
 
+  // the map's own messages, to every application linked
+  function send(type, body) {
+    prune();
+    for (const p of peers) post(p, type, body);
+  }
+
   const state = () => ({ on: on(), origins: conf.origins.slice(), app: conf.app, error, refused: [...refused],
                          peers: peers.map((p) => ({ origin: p.origin, app: p.app, want: [...p.want] })) });
 
-  return { start, opened, click, state, version: V };
+  return { start, opened, click, send, get, state, version: V };
 })();
 
 // link.html: the bridge starts by itself and says what it is doing

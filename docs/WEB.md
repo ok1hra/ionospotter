@@ -75,6 +75,7 @@ described here.
 | `web/tour.js` | the "?" tour |
 | `web/hardreload.js` | `skHardReload`, shared with the server's page and its manager page |
 | `web/link.js`, `web/link.html` | the link ([LINK.md](LINK.md)) |
+| `web/linkmap.js`, `web/linkmap.html` | the map in another application's frame ([LINK.md](LINK.md), "The map in a frame") |
 | `web/dbsearch.js`, `web/voacap.js` | the spot search, the VOACAP layer and wheel |
 | `web/cw-palette.js`, `web/cw/`, `web/cwformer/` | the CW palette: DeepCW and CWformer, their workers, CWformer's files and ONNX Runtime Web (WATERFALL.md) |
 | `src/headless/web.c` | the server: its own connections, seats, sign-in, the manager's gate, static files, gzip, `ops`, the hooks into the program |

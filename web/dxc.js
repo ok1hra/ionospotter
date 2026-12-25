@@ -94,7 +94,9 @@ const Dxc = (() => {
   // every mode on: what "clear", ALL and a column's reset mean — DEF.modes is
   // only a page's first look
   const ALL_MODES = Object.fromEntries(Object.keys(DEF.modes).map((m) => [m, true]));
-  const load = () => { try { return JSON.parse(localStorage.getItem('skdxc') || '{}'); } catch (e) { return {}; } };
+  // window.SkView: the map in another application's frame (linkmap.js) — read from there, never written
+  const kept = (k) => (window.SkView ? SkView[k] : localStorage.getItem(k)) || '{}';
+  const load = () => { try { return JSON.parse(kept('skdxc')); } catch (e) { return {}; } };
   const F = { ...JSON.parse(JSON.stringify(DEF)), ...load() };
   if (!(F.age > 0 && F.age <= 30)) F.age = 30;            // the status page keeps half an hour
   // v2: FT8/FT4 (WSJT-X's SNR goes down to −24 dB) — the old floor of −10 dB
@@ -125,18 +127,18 @@ const Dxc = (() => {
   F.v = 8;
   // every change is the user's: the ladder and the map's age buttons follow
   const save = () => {
-    try { localStorage.setItem('skdxc', JSON.stringify(F)); } catch (e) { /* private window */ }
+    try { if (!window.SkView) localStorage.setItem('skdxc', JSON.stringify(F)); } catch (e) { /* private window */ }
     window.dispatchEvent(new Event('sk-filter'));
   };
   // Watch calls (Dan, 2026-12-02): calls typed on Status; a spot of one is
   // marked in the cluster and on the map, a new one sounds, and "only these"
   // is one more filter. Kept in this browser.
   const W = (() => {
-    try { const w = JSON.parse(localStorage.getItem('skwatch') || '{}'); return { calls: w.calls || [], only: !!w.only, sound: w.sound !== false }; }
+    try { const w = JSON.parse(kept('skwatch')); return { calls: w.calls || [], only: !!w.only, sound: w.sound !== false }; }
     catch (e) { return { calls: [], only: false, sound: true }; }
   })();
   const wsave = () => {
-    try { localStorage.setItem('skwatch', JSON.stringify(W)); } catch (e) { /* private window */ }
+    try { if (!window.SkView) localStorage.setItem('skwatch', JSON.stringify(W)); } catch (e) { /* private window */ }
     window.dispatchEvent(new Event('sk-filter'));
   };
   // a watched call, also with a portable part (OK1ABC watches OK1ABC/P, DL/OK1ABC)
@@ -627,6 +629,7 @@ const Dxc = (() => {
       const where = SkMap.place(s), g = where ? SkMap.geo(c, where.lat, where.lon) : null;
       return { ...s, where, km: g ? g.km : null, az: g ? g.az : null };
     });
+    if (!el) return;                                     // the filters alone (linkmap.js)
     watchNew(rows);
     if (!menu) draw(); else onChange(rows.filter((s) => pass(s)), marked);   // keep an open menu's focus
   }

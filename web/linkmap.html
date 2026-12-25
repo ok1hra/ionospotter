@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IonoSpotter — map</title>
+<!-- the page's map in another application's frame (docs/LINK.md, linkmap.js) -->
+<link rel="stylesheet" href="app.css">
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  #skmap { position: absolute; inset: 0; }
+  #skmap .map-bar, #skmap .map-voa, #skmap .map-foot, #skmap .map-tl { display: none; }
+  #skmap .map-canvas { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #skmap .map-read { right: auto; bottom: auto; max-width: none; white-space: nowrap; pointer-events: none; z-index: 4;
+    padding: 2px 6px; font-size: 13px; color: var(--fg); background: rgba(5,9,14,.92); border: 1px solid var(--ln2); }
+  .lm { position: absolute; top: 3px; z-index: 3; display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--mut); }
+  #lm-age { left: 4px; } #lm-zoom { right: 4px; }
+  .lm button { font: inherit; min-width: 22px; padding: 1px 5px; cursor: pointer; color: var(--mut);
+    background: rgba(10,17,26,.8); border: 1px solid var(--ln2); }
+  .lm button:hover { color: var(--fg); } .lm button.on { color: var(--hot); border-color: var(--hot); }
+  #lm-n { top: auto; bottom: 3px; right: 6px; pointer-events: none; }
+  #lm-msg { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; padding: 12px;
+    text-align: center; background: rgba(10,17,26,.88); }
+  #lm-msg input { width: 9em; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div id="skmap"></div>
+<div id="lm-age" class="lm" title="the spots of the last minutes"><span>last</span>
+  <button type="button" data-age="5">5</button><button type="button" data-age="10">10</button><button type="button" data-age="15">15</button><button type="button" data-age="30">30</button><span>min</span></div>
+<div id="lm-zoom" class="lm"><button type="button" data-z="1" title="wider">−</button><button type="button" data-z="-1" title="closer">+</button><button type="button" data-z="0" title="the zoom by itself: as far as the farthest spot">auto</button></div>
+<div id="lm-n" class="lm"></div>
+<div id="lm-msg"><div>
+  <p id="lm-text">…</p>
+  <form id="lm-sign" hidden><input name="call" maxlength="15" autocomplete="off" spellcheck="false" placeholder="your call"> <button type="submit">sign in</button></form>
+</div></div>
+<script src="link.js"></script>
+<script src="linkmap.js"></script>
+</body>
+</html>

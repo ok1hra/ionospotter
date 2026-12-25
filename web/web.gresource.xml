@@ -16,6 +16,9 @@
     <file>link.js</file>
     <file>dbsearch.js</file>
     <file>link.html</file>
+    <!-- the map in another application's frame (docs/LINK.md) -->
+    <file>linkmap.html</file>
+    <file>linkmap.js</file>
     <!-- the extractors against the RBN while a shadow extractor runs (extcmp.c) -->
     <file>extractors.html</file>
     <file>extractors.js</file>

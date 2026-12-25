@@ -136,7 +136,9 @@ const SkMap = (() => {
   }
 
   // ---- state ----------------------------------------------------------------------------
-  const store = (() => { try { return JSON.parse(localStorage.getItem('skmap') || '{}'); } catch (e) { return {}; } })();
+  // (window.SkView: the map in another application's frame, linkmap.js — the
+  // choices are read from there and never written)
+  const store = (() => { try { return JSON.parse((window.SkView ? SkView.skmap : localStorage.getItem('skmap')) || '{}'); } catch (e) { return {}; } })();
   // every layer on by default; a viewer's choices are kept (v2: SNR joined them, on)
   if (!(store.v >= 2)) store.db = true;
   // v3: HEAT no longer turns borders and DXCC off — a map left in HEAT by
@@ -159,7 +161,9 @@ const SkMap = (() => {
   const OVER = ['heat', 'voacap'];
   const voaOn = () => opt.voacap && typeof Voacap !== 'undefined' && Voacap.on();
   delete opt.center;                               // a typed-in centre (before v0.8.4) is gone
-  const save = () => { try { localStorage.setItem('skmap', JSON.stringify(opt)); } catch (e) { /* private window */ } };
+  // embed: linkmap.js's { pick(spot, button), zoomed(km or 0) } — no bar, the map as large as its frame
+  let embed = null;
+  const save = () => { if (window.SkView) { if (embed) embed.zoomed(opt.zoom); return; } try { localStorage.setItem('skmap', JSON.stringify(opt)); } catch (e) { /* private window */ } window.dispatchEvent(new Event('sk-view')); };
   let visitorCall = '';
   let el = null, home = '', homeCall = '', homeLL = null, spots = [], view = null, baseKey = '', base = null, grayKey = '', gray = null;
 
@@ -375,6 +379,8 @@ const SkMap = (() => {
   // with no free place is left out (its dot and hover stay).
   const OUT = [16, 28, 42, 58, 76, 96, 120, 150, 185, 225];
   const WATCH = '#ffd23f';                         // a watched call (the DX cluster's Watch calls)
+  const WORKED = '#6d7681';                        // already in the application's log on this band (linkmap.js)
+  const colorOf = (s) => (s.worked ? WORKED : bandColor(s.band));
   const FAN = [0, 10, -10, 20, -20, 32, -32, 45, -45, 60, -60, 75, -75, 90, -90].map((d) => (d * Math.PI) / 180);
   function cross(p, q, r, t) {                     // segments pq and rt properly intersect
     const o = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
@@ -395,9 +401,9 @@ const SkMap = (() => {
     const leaderFree = (p, q) => !leaders.some(([r, t]) => cross(p, q, r, t)) && !boxes.some((o) => segBox(p, q, o));
     // the marked station first, then the watched calls (Dxc.watched), then the strongest
     const todo = [...marks].filter((m) => opt.calls || opt.db || m.s.hi || m.s.watch)
-      .sort((a, b) => (b.s.hi - a.s.hi) || (!!b.s.watch - !!a.s.watch) || (b.s.snr - a.s.snr));
+      .sort((a, b) => (b.s.hi - a.s.hi) || (!!b.s.watch - !!a.s.watch) || (!!a.s.worked - !!b.s.worked) || (b.s.snr - a.s.snr));
     for (const m of todo) {
-      const s = m.s, col = s.hi ? '#fff' : s.watch ? WATCH : bandColor(s.band);
+      const s = m.s, col = s.hi ? '#fff' : s.worked ? WORKED : s.watch ? WATCH : bandColor(s.band);
       const call = opt.calls || s.hi || s.watch ? s.call : '';   // SNR alone: the number only
       g.font = '700 11px RC, sans-serif';
       const wc = call ? g.measureText(call).width : 0;
@@ -591,7 +597,7 @@ const SkMap = (() => {
     el.querySelector('.map-menu .ml').textContent = voaOn() ? ` · VOACAP ${voaBand()} ${String(voaHour()).padStart(2, '0')} UTC`
       : opt.heat ? ' · heat' : '';
     const box = el.querySelector('.map-canvas');
-    const size = Math.max(260, Math.min(1600, box.clientWidth));
+    const size = embed ? Math.max(120, Math.min(1600, box.clientWidth, box.clientHeight)) : Math.max(260, Math.min(1600, box.clientWidth));
     const cv = box.querySelector('canvas'), dpr = devicePixelRatio || 1;
     if (cv.width !== size * dpr) { cv.width = cv.height = size * dpr; cv.style.width = cv.style.height = `${size}px`; }
     const zoom = opt.zoom || autoZoom();
@@ -650,9 +656,9 @@ const SkMap = (() => {
       });
     }
     // lines and dots first (the strongest on top), the labels after them
-    const order = [...spots].filter((s) => s.where).sort((a, b) => a.snr - b.snr);
+    const order = [...spots].filter((s) => s.where).sort((a, b) => (!!b.worked - !!a.worked) || (a.snr - b.snr));
     for (const s of order) {
-      const [x, y] = at.get(s), col = bandColor(s.band);
+      const [x, y] = at.get(s), col = colorOf(s);
       g.globalAlpha = 1 - Math.min(1, s.age / 1800) * 0.65;
       if (opt.lines) {
         g.strokeStyle = col; g.lineWidth = 0.6;
@@ -688,6 +694,24 @@ const SkMap = (() => {
   const fmtKm = (km) => `${Math.round(km).toLocaleString('en-US')} km`;
 
   // ---- the cursor ------------------------------------------------------------------------
+  const markAt = (x, y, r) => (view && view.marks || []).reduce((b, m) => {   // the nearest one within r px
+    const d = Math.hypot(m.x - x, m.y - y);
+    return d < r && (!b || d < b.d) ? { m, d } : b;
+  }, null);
+  // in a frame: over a spot its frequency, mode and SNR beside the cursor, nothing else
+  function hoverSpot(e) {
+    const cv = e.currentTarget, r = cv.getBoundingClientRect(), out = el.querySelector('.map-read');
+    const x = e.clientX - r.left, y = e.clientY - r.top, near = markAt(x, y, 10);
+    cv.style.cursor = near ? 'pointer' : '';
+    out.hidden = !near;
+    if (!near) return;
+    const s = near.m.s;
+    out.textContent = `${fmtKhz(s.khz)} ${s.mode} ${s.snr == null ? '' : `${Math.round(s.snr)} dB`}`;
+    const w = out.offsetWidth, h = out.offsetHeight, box = el.getBoundingClientRect();
+    const px = e.clientX - box.left, py = e.clientY - box.top;
+    out.style.left = `${Math.max(0, px + 14 + w > box.width ? px - 10 - w : px + 14)}px`;
+    out.style.top = `${Math.max(0, py + 12 + h > box.height ? py - 8 - h : py + 12)}px`;
+  }
   function hover(e) {
     if (!view) return;
     const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
@@ -708,8 +732,9 @@ const SkMap = (() => {
   }
 
   // ---- mounting --------------------------------------------------------------------------
-  function mount(container) {
+  function mount(container, o) {
     el = container;
+    embed = o || null;
     el.innerHTML = `
       <div class="map-tl"></div>
       <div class="map-bar">
@@ -790,6 +815,21 @@ const SkMap = (() => {
       opt.zoom = Math.min(20000, Math.max(800, z * (e.deltaY > 0 ? 1.2 : 1 / 1.2)));
       save(); draw();
     }, { passive: false });
+    if (embed) {
+      // the three buttons pick the spot under them; the middle one must not start the autoscroll
+      const pick = (e) => {
+        const r = cv.getBoundingClientRect(), near = markAt(e.clientX - r.left, e.clientY - r.top, 10);
+        if (e.type === 'contextmenu') e.preventDefault();
+        if (near) { e.preventDefault(); embed.pick(near.m.s, e.type === 'contextmenu' ? 2 : e.button); }
+      };
+      cv.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+      cv.addEventListener('click', pick);
+      cv.addEventListener('auxclick', (e) => { if (e.button === 1) pick(e); });
+      cv.addEventListener('contextmenu', pick);
+      cv.addEventListener('mousemove', hoverSpot);
+      cv.addEventListener('mouseleave', () => { el.querySelector('.map-read').hidden = true; });
+      return;                                      // its size is the frame's: linkmap.js redraws
+    }
     cv.addEventListener('mousemove', hover);
     cv.addEventListener('mouseleave', () => { el.querySelector('.map-read').hidden = true; });
     cv.addEventListener('click', (e) => {
@@ -839,6 +879,11 @@ const SkMap = (() => {
 
   // site: where the station is for a locator and a call, as the map's centre
   // (Statistics shades the night there); subsolar, sunAlt: the sun, for it
-  return { mount, update, redraw: () => draw(), compact, locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
+  // zoom: -1 closer, 1 wider, 0 auto (linkmap.js's buttons)
+  function zoom(d) {
+    opt.zoom = d ? Math.min(20000, Math.max(800, (opt.zoom || autoZoom()) * (d > 0 ? 1.4 : 1 / 1.4))) : 0;
+    save(); draw();
+  }
+  return { mount, update, redraw: () => draw(), zoom, zoomKm: () => opt.zoom, setZoom: (km) => { opt.zoom = km; }, compact, locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
            site: (loc, call) => centerFor(loc, call).ll, subsolar, sunAlt };
 })();

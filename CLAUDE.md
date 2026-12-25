@@ -565,8 +565,12 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   ("Settings")
 - **The link** (`[link] origins`, `app`, off; `web/link.js`,
   `web/link.html`) — postMessage between the page and another web
-  application; only link.html is framable, by those origins; never loosen
-  the page's `frame-ancestors 'none'`. Gates `link-js`, `config`,
+  application; only link.html and linkmap.html are framable, by those
+  origins; never loosen the page's `frame-ancestors 'none'`.
+  `web/linkmap.js` is the map in a frame (wifilt): it draws with map.js,
+  dxc.js and voacap.js, reads the page's settings through `window.SkView`
+  (localStorage or `/api/link/view`, a manager's) and never writes them.
+  Gates `link-js`, `config`,
   `headless-mock`. → docs/LINK.md
 - **The server's manager updates it** (admin.html; `POST /api/admin/update`,
   `/api/admin/note`) — Check / Install / Back to over the station's updater;
