@@ -1057,6 +1057,16 @@ ionospotter_memuse_test = executable('ionospotter-memuse-test',
 )
 test('memuse', ionospotter_memuse_test, timeout : 30)
 
+# The page cache of what is only written ([datalog], [record]): sent out by
+# one pass, let go by the next, the bytes as written; older files, a
+# symlink's target left alone. Skips on a tmpfs.
+ionospotter_cachedrop_test = executable('ionospotter-cachedrop-test',
+  ['src/cachedrop_test.c', 'src/headless/cachedrop.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+)
+test('cachedrop', ionospotter_cachedrop_test, timeout : 60)
+
 # SkimSrv.ini under wine: found, the newest wins, only the band keys leave.
 ionospotter_skimsrv_test = executable('ionospotter-skimsrv-test',
   ['src/skimsrv_test.c', 'src/headless/skimsrv.c'],
@@ -1165,6 +1175,7 @@ headless_sources = files(
   'src/headless/whist.c',           # the cluster's workers' machines in the hub's history
   'src/headless/diskuse.c',         # how much disk its data takes (Statistics, LAN only)
   'src/headless/memuse.c',          # how much memory it takes, what malloc holds (status.json, LAN only)
+  'src/headless/cachedrop.c',       # what it only writes, out of the page cache
   'src/headless/spotlog.c',         # the page's spots, kept across a restart
   'src/headless/peers.c',           # [peers]: other skimmers' feeds, aggregated
   'src/headless/record.c',          # [record]: a band's IQ to disk

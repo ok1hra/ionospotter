@@ -65,6 +65,7 @@
 #include "headless/whist.h"
 #include "headless/diskuse.h"
 #include "headless/memuse.h"
+#include "headless/cachedrop.h"
 #include "headless/spotlog.h"
 #include "headless/config.h"
 #include "headless/deepcw_model.h"
@@ -371,6 +372,8 @@ typedef struct {
   SkimStats *stats;            /* the 7-day history (stats.h)                 */
   SkimHdDisk *disk;            /* its data's disk use over time (diskuse.h)   */
   SkimHdMem  *mem;             /* its memory and malloc's, a minute (memuse.h) */
+  volatile gint mem_calm;      /* … and whether malloc's free may be given back now */
+  SkimHdCacheDrop *cdrop;      /* [datalog], [record]: out of the page cache once written */
   SkimHdGovernor *gov;         /* adaptive RTTY: what pauses on its own       */
   guint32         bands_used;  /* bands_in_use() as last handed to the source  */
   SkimHdGovernor *gov_fpga;    /* [thermal] fpga_limit_c: the same guard on the
@@ -2507,6 +2510,7 @@ static void status_build(Hd *h, gboolean print) {
   {                                            /* the memory: malloc's and the kernel's */
     SkimHdMemUse mu;
     skim_hd_mem_get(h->mem, &mu);
+    mu.cache_dropped = skim_hd_cache_drop_bytes(h->cdrop);
     g_string_append(json, ",\"memory\":");
     skim_hd_memuse_json(&mu, json);
   }
@@ -3707,6 +3711,21 @@ static char *web_share_post(GHashTable *form, guint *st, gpointer user) {
   return g_strdup(ok ? "{\"ok\":true}" : "{\"error\":\"no such client\"}");
 }
 
+/* Giving malloc's free back holds an arena while its pages go (memuse.h):
+ * not while a decoder has IQ waiting, nor while somebody listens on Fast
+ * RX. Main loop; the memory's thread only reads the flag. */
+#define MEM_CALM_QUEUE_S 0.25
+static void mem_calm_tick(Hd *h) {
+  gboolean calm = !(h->fastrx && skim_hd_fastrx_busy(h->fastrx));
+  for (guint i = 0; calm && i < h->nb; i++) {
+    for (guint k = 0; k < M_N; k++) {
+      const SkimPipeline *p = h->band[i].dec[k].p;
+      if (p && skim_pipeline_queued_s(p) > MEM_CALM_QUEUE_S) { calm = FALSE; }
+    }
+  }
+  g_atomic_int_set(&h->mem_calm, calm ? 1 : 0);
+}
+
 static gboolean tick(gpointer data) {
   Hd *h = data;
   skim_iq_source_tick(h->src);
@@ -3838,6 +3857,7 @@ static gboolean tick(gpointer data) {
   }
 
   h->ticks++;
+  mem_calm_tick(h);
   if (h->vis && h->ticks % 10 == 0) { skim_hd_visitors_tick(h->vis, g_get_real_time() / G_USEC_PER_SEC); }
   if (h->hub && h->ticks % 60 == 30) { cluster_files_tick(h); }   /* the cluster's files that changed */
   if (h->whist && h->ticks % 600 == 45) {        /* the workers' history, every 10 min */
@@ -8685,6 +8705,18 @@ int main(int argc, char **argv) {
     g_free(sdir);
   }
   h->mem = skim_hd_mem_new(60);                  /* its memory, a minute (memuse.h) */
+  skim_hd_mem_trim(h->mem, (const gint *)&h->mem_calm);
+  h->cdrop = skim_hd_cache_drop_new();           /* what is only written (cachedrop.h) */
+  if (h->dlog) {
+    skim_hd_cache_drop_add(h->cdrop, skim_hd_datalog_dir(h->dlog));
+    char *wdir = g_build_filename(c->datalog_dir, "workers", NULL);   /* the workers' sessions (dlship.h) */
+    skim_hd_cache_drop_add(h->cdrop, wdir);
+    g_free(wdir);
+  }
+  for (guint i = 0; i < h->nb; i++) {
+    if (h->band[i].rec) { skim_hd_cache_drop_add(h->cdrop, c->rec_dir); break; }
+  }
+  skim_hd_cache_drop_start(h->cdrop, 10);
   {                                              /* each band's conditions (prop.h) */
     double centres[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) { centres[i] = h->band[i].centre_hz; }
@@ -9481,6 +9513,7 @@ int main(int argc, char **argv) {
   }
   g_clear_pointer(&h->disk, skim_hd_disk_free);
   g_clear_pointer(&h->mem, skim_hd_mem_free);
+  g_clear_pointer(&h->cdrop, skim_hd_cache_drop_free);
   g_clear_pointer(&h->stats, skim_stats_free);  /* saves                       */
   g_clear_pointer(&h->gov, skim_hd_governor_free);
   g_clear_pointer(&h->gov_fpga, skim_hd_governor_free);

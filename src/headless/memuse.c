@@ -158,7 +158,14 @@ void skim_hd_memuse_json(const SkimHdMemUse *m, GString *json) {
   num(json, "limit", m->limit);
   g_ascii_formatd(a, sizeof(a), "%.2f", m->malloc_ms);
   g_ascii_formatd(b, sizeof(b), "%.2f", m->smaps_ms);
-  g_string_append_printf(json, ",\"malloc_ms\":%s,\"smaps_ms\":%s}", m->have_malloc ? a : "null", b);
+  g_string_append_printf(json, ",\"malloc_ms\":%s,\"smaps_ms\":%s", m->have_malloc ? a : "null", b);
+  num(json, "trims", m->trims);
+  num(json, "trim_t", m->trims ? m->trim_t : -1);
+  num(json, "trim_bytes", m->trims ? m->trim_bytes : -1);
+  g_ascii_formatd(a, sizeof(a), "%.1f", m->trim_ms);
+  g_string_append_printf(json, ",\"trim_ms\":%s", m->trims ? a : "null");
+  num(json, "cache_dropped", (gint64)m->cache_dropped);
+  g_string_append_c(json, '}');
 }
 
 struct _SkimHdMem {
@@ -168,10 +175,40 @@ struct _SkimHdMem {
   gboolean     stop;
   guint        every_s;
   SkimHdMemUse last;
+  const gint  *calm;                   /* NULL: never trims */
 };
+
+gboolean skim_hd_mem_trim_due(const SkimHdMemUse *r, const SkimHdMemUse *last, guint64 min_free) {
+  if (!min_free || !r->have_malloc || r->free < min_free || r->rss_anon < 0) { return FALSE; }
+  if (!last->t) { return TRUE; }
+  return r->t - last->t >= SKIM_MEM_TRIM_GAP_S &&
+         r->rss_anon + MAX(r->swap, 0) >= last->rss_anon + MAX(last->swap, 0) + (gint64)(min_free / 2);
+}
+
+/* malloc's free pages back to the kernel; *r read again after it. */
+static void trim(SkimHdMemUse *r) {
+#ifdef HAVE_MALLINFO2
+  const gint64 before = r->rss_anon + MAX(r->swap, 0), t0 = g_get_monotonic_time();
+  malloc_trim(0);
+  const double ms = (g_get_monotonic_time() - t0) / 1000.0;
+  const guint n = r->trims + 1;
+  skim_hd_memuse_read(r);
+  r->trims = n;
+  r->trim_t = r->t;
+  r->trim_ms = ms;
+  r->trim_bytes = MAX(before - r->rss_anon - MAX(r->swap, 0), 0);
+  g_message("memory: malloc's free given back — the process %.0f MiB smaller, %.1f ms (%.0f MiB now)",
+            r->trim_bytes / 1048576.0, ms, (r->rss_anon + MAX(r->swap, 0)) / 1048576.0);
+#else
+  (void)r;
+#endif
+}
 
 static gpointer run(gpointer user) {
   SkimHdMem *m = user;
+  const char *mib = g_getenv("SKIM_MEM_TRIM");
+  const guint64 min_free = (mib && *mib ? g_ascii_strtoull(mib, NULL, 10) : SKIM_MEM_TRIM_MIB) << 20;
+  SkimHdMemUse after = { 0 };                   /* the reading right after the last trim */
   gint64 next = g_get_monotonic_time();
   g_mutex_lock(&m->lock);
   while (!m->stop) {
@@ -179,9 +216,18 @@ static gpointer run(gpointer user) {
       g_cond_wait_until(&m->cond, &m->lock, next);
       continue;
     }
+    const gint *calm = m->calm;
     g_mutex_unlock(&m->lock);
     SkimHdMemUse r;
     skim_hd_memuse_read(&r);
+    r.trims = after.trims;
+    r.trim_t = after.trim_t;
+    r.trim_ms = after.trim_ms;
+    r.trim_bytes = after.trim_bytes;
+    if (calm && g_atomic_int_get(calm) && skim_hd_mem_trim_due(&r, &after, min_free)) {
+      trim(&r);
+      after = r;
+    }
     next = g_get_monotonic_time() + (gint64)m->every_s * G_USEC_PER_SEC;
     g_mutex_lock(&m->lock);
     m->last = r;
@@ -197,6 +243,12 @@ SkimHdMem *skim_hd_mem_new(guint every_s) {
   g_cond_init(&m->cond);
   m->thread = g_thread_new("skim-mem", run, m);
   return m;
+}
+
+void skim_hd_mem_trim(SkimHdMem *m, const gint *calm) {
+  g_mutex_lock(&m->lock);
+  m->calm = calm;
+  g_mutex_unlock(&m->lock);
 }
 
 void skim_hd_mem_get(SkimHdMem *m, SkimHdMemUse *out) {

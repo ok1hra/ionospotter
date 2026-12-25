@@ -18,6 +18,8 @@
  */
 #include "phase_hist.h"
 
+#include "cachedrop.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -229,6 +231,7 @@ SkimPhaseHist *skim_phase_hist_open(const char *dir, const char *band, guint nch
       g_clear_error(&e);
     }
   }
+  skim_hd_cache_drop_file(h->path);             /* all of it is in mem */
   h->fd = open(h->path, O_WRONLY | O_CLOEXEC);
   acc_init(&h->a1, nchan);
   acc_init(&h->a2, nchan);

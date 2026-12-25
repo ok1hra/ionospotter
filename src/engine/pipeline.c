@@ -3763,6 +3763,9 @@ guint skim_pipeline_stations(const SkimPipeline *p) {
 }
 guint64 skim_pipeline_dropped_blocks(const SkimPipeline *p) { return p->dropped; }
 guint64 skim_pipeline_offered_blocks(const SkimPipeline *p) { return p->offered; }
+double skim_pipeline_queued_s(const SkimPipeline *p) {
+  return (double)g_atomic_int_get(&p->q_frames) / MAX((double)p->cfg.iq_rate, 48000.0);
+}
 
 guint64 skim_pipeline_rtty_suppressed(const SkimPipeline *p) { return p->rtty_supp; }
 

@@ -206,3 +206,48 @@ decoders' data from what malloc keeps after a peak.
   A worker's total is a line beside it (HUB.md "The cluster"). From
   outside the series
   are null and the card stays hidden.
+
+### Memory given back
+
+2026-12-25, Dan: "co dělat s nárůstem RAM? restartovat, když se přiblíží
+limitu?" — then "připrav malloc_trim a zahazování cache". What hra3 showed
+(19–25 December, 11 runs, the longest 30 h): malloc's in use went from 2.8
+to 3.7–3.9 GB over the first day and stayed; malloc's free crept on, 0.3 to
+1.0–1.7 GB; the process and its helpers took 6.3 GB at most. The cgroup
+stood at its 10-GB limit all the same, 5.4 GB of it page cache — so a
+restart "near the limit" would be set off by the cache. No leak seen, and a
+slow one not excluded: no run was longer.
+
+- **malloc's free** (`src/headless/memuse.c`, `skim_hd_mem_trim`):
+  `malloc_trim(0)` on the memory's thread after a reading, when free is ≥ 256
+  MiB (`SKIM_MEM_TRIM`, 0 = never), the process grew by half of that since
+  the last one, 10 min passed and `mem_calm_tick` says calm: no decoder has
+  over 0.25 s of IQ waiting and nobody listens on Fast RX. status.json
+  `memory`: `trims`, `trim_t`, `trim_ms`, `trim_bytes`; a log line each.
+  `free` does not fall by it (the chunks stay malloc's) — the process does,
+  and the card cuts free to what is resident.
+- **What it costs**: an arena is locked while its pages go. 1 GB of 16-kB
+  blocks in one arena, 1 in 20 still held: 45–50 ms (11–20 ms in huge
+  pages), 2 GB 102 ms (28), and a thread allocating from it waits as long —
+  the receiver's thread, with 32 MB of UDP buffer (over a second at 11 200
+  packets/s), loses nothing. A replay of the sunrise interferer
+  (2026-12-18 07:14:40Z, 5 min of 10 m and 15 m, CW v4, both antennas) gave
+  the same decodes with three trims as without.
+- **In huge pages the cgroup does not fall at once**: the process's RSS
+  does (1025 → 65 MiB), memory.current not (1028 → 997) — the kernel splits
+  a partly emptied huge page only under pressure. There it counts: 600 MiB
+  reclaimed from such a process put 619 MiB into swap without the trim, 64
+  after it.
+- **The page cache** (`src/headless/cachedrop.c`, thread `skim-cache`,
+  every 10 s; `SKIM_CACHE_DROP=0` = off): what the running [datalog]
+  session, the workers' sessions and [record] grew by is sent to the disk,
+  and let out of the cache a pass later. No writer knows of it; a dirty page
+  stays; older files and symlinks are left alone. `memory.cache_dropped`
+  counts it. stats.bin, `phase-<band>.bin` and `digi-<band>.bin` (over 1 GB,
+  read whole into memory at the start) leave the cache right after. The
+  spot databases keep theirs: they are read.
+- **Not the decoders' growth**: the same replay holds 207 MB on 10 m with 5
+  MB free, through the interferer. Where the live process's free comes from
+  is not known.
+- Gates `memuse` (when a trim is due, the holes' pages gone, the live chunks
+  as they were), `cachedrop` (skips on a tmpfs).
