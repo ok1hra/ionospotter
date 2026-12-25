@@ -698,7 +698,8 @@ const SkMap = (() => {
     const d = Math.hypot(m.x - x, m.y - y);
     return d < r && (!b || d < b.d) ? { m, d } : b;
   }, null);
-  // in a frame: over a spot its frequency, mode and SNR beside the cursor, nothing else
+  // in a frame: over a spot its frequency, mode and SNR beside the cursor, nothing
+  // else — the mode in its own colour (the bands table's and the DX cluster's)
   function hoverSpot(e) {
     const cv = e.currentTarget, r = cv.getBoundingClientRect(), out = el.querySelector('.map-read');
     const x = e.clientX - r.left, y = e.clientY - r.top, near = markAt(x, y, 10);
@@ -706,7 +707,9 @@ const SkMap = (() => {
     out.hidden = !near;
     if (!near) return;
     const s = near.m.s;
-    out.textContent = `${fmtKhz(s.khz)} ${s.mode} ${s.snr == null ? '' : `${Math.round(s.snr)} dB`}`;
+    const mode = String(s.mode || ''), key = mode.toLowerCase().replace(/[^a-z0-9]/g, '');
+    out.innerHTML = `<span>${fmtKhz(s.khz)}</span><b style="color:var(--m-${key}, var(--hot))">${esc(mode)}</b>` +
+      (s.snr == null ? '' : `<span>${Math.round(s.snr)} dB</span>`);
     const w = out.offsetWidth, h = out.offsetHeight, box = el.getBoundingClientRect();
     const px = e.clientX - box.left, py = e.clientY - box.top;
     out.style.left = `${Math.max(0, px + 14 + w > box.width ? px - 10 - w : px + 14)}px`;
