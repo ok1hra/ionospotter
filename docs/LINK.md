@@ -74,7 +74,7 @@ itself — Settings above all — stays unframable by anyone.
 ## The map in a frame
 
 `linkmap.html` (`web/linkmap.js`) draws with the page's own `map.js`, `dxc.js`
-and `voacap.js`. Over a spot it shows the frequency, the mode and the SNR,
+and `voacap.js`. Over a spot it shows the frequency, the mode (in its colour, `--m-…`) and the SNR,
 nothing else. In its corners are the age (last 5, 10, 15, 30 min) and the zoom
 (−, +, auto; the wheel too).
 
