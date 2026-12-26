@@ -541,6 +541,17 @@ come from three places (all retaken 2026-12-26 in the new design):
 Before a picture goes in, look at it: a locator of 4 characters at most, no
 visitor's call or address, never the Log tab.
 
+The presentation page's pictures (`docs/site/`, `docs/index.html`) come from
+the same places: Status, the phasing history and panel, the CW palette and
+the board's monitor from the live station, the board's slots from the
+simulated board, the RTTY palette from the JARTS recording and the first
+picture, 20 m in a contest, from an hour of CQ WW CW 2026 played as a Red
+Pitaya (`[record]`'s 96-kHz IQ). A picture's `width` and `height` in
+index.html are its own; its caption and `alt` name the band, the call and the
+time it shows, so they change with it. On the page a picture is about 600 px
+wide: a window of 1440 at 10/9 device pixels keeps the palettes readable and
+apart.
+
 ## What the browser keeps
 
 localStorage (this browser, for good):
