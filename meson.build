@@ -1503,7 +1503,7 @@ if node_prog.found()
   # The IonoSpotter Server's page script over a stand-in DOM: the header (the
   # stations, telnet, OPs) drawn from its answers — 0.14.0–0.15.0 threw on
   # every refresh and the map and the cluster never came.
-  test('server-page', node_prog, args : [files('tests/server-page.js'), files('web-server/server-app.js')], timeout : 30)
+  test('server-page', node_prog, args : [files('tests/server-page.js'), files('web-server/server-app.js'), files('web/ladder.js')], timeout : 30)
   # The design's rules in the page's source (docs/DESIGN.md): every colour,
   # size, space, radius and shadow a token of web/tokens.css, every token and
   # icon asked for there, every character in the built-in font.

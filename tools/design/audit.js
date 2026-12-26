@@ -117,7 +117,7 @@
     const plainRow = (r) => [...r.cells].every((c) => c.colSpan === 1);
     const rows = [...t.rows], head = rows.filter((r) => r.cells.length > 1 && [...r.cells].every((c) => c.tagName === 'TH') && plainRow(r)).pop();
     const body = head && rows.find((r) => r.rowIndex > head.rowIndex && r.cells.length === head.cells.length && plainRow(r) && r.querySelector('td'));
-    if (!body) continue;
+    if (!body || !head.checkVisibility()) continue;                      // no head on show (a phone's cards): nothing to stand over
     const off = [...head.cells].map((h, i) => [h, body.cells[i]]).filter(([h, c]) => h.textContent.trim() && (c.textContent.trim() || c.querySelector('input, select, svg, button')) && side(h) !== side(c));
     if (off.length) add('head-column', 'fail', t, off.map(([h, c]) => `"${h.textContent.trim().slice(0, 16)}" ${side(h)} over ${side(c)}`).join(', '));
   }

@@ -10,12 +10,14 @@
 <link rel="icon" href="logo/ionospotter-icon.svg">
 <script src="hardreload.js"></script>
 <script src="theme.js"></script>
+<script src="ladder.js" defer></script>
 <script src="map/map50.js" defer></script>
 <script src="map/dxcc_prefix_aliases.js" defer></script>
 <script src="map/states.js" defer></script>
 <script src="map.js" defer></script>
 <script src="cont.js" defer></script>
 <script src="dxc.js" defer></script>
+<script src="worldmap.js" defer></script>
 </head>
 <body>
 <!-- the IonoSpotter Server's page (docs/SERVER.md): every station's spots as one stream -->
@@ -29,19 +31,50 @@
 <!-- the manager's note (admin.html → /api/stations "note"): a planned outage and such; × hides that text -->
 <div class="srv-note" id="srv-note" role="status" hidden><span id="srv-note-t"></span>
   <button type="button" id="srv-note-x" title="close — a new note shows again" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
-<!-- the stations online, and how many stations each spotted in 30 min (a bar each; a click shows only its spots) -->
-<section class="srv-head" id="srv-head" aria-label="the stations online">
-  <div class="srv-list" id="srv-list"></div>
-  <div class="srv-bars"><h2>Stations spotted · last 30 min <span class="mut">a bar a station · click: only its spots, again: all</span></h2>
-    <div id="srv-bars"></div></div>
-</section>
 <main>
   <section id="tab-status">
-    <div class="st-top">
-      <div class="st-map"><h2>Spots · last <span id="map-age" class="seg age-seg" title="the age of the spots the map and the DX cluster show"><button type="button" data-age="5">5</button><button type="button" data-age="10">10</button><button type="button" data-age="15">15</button><button type="button" data-age="30" class="on">30</button></span> min <span class="mut">every station's, one dot a call</span></h2>
-        <div id="skmap"></div></div>
-      <div class="st-side"><div id="dxc"></div></div>
+    <!-- 1. the world (worldmap.js): what the page is filtered to stands over it, it holds for all of the page -->
+    <div class="sv-map">
+      <div class="sv-bar">
+        <h2>Spots · last <span id="map-age" class="seg age-seg" title="the age of the spots everything on this page shows"><button type="button" data-age="5">5</button><button type="button" data-age="10">10</button><button type="button" data-age="15">15</button><button type="button" data-age="30" class="on">30</button></span> min</h2>
+        <div id="sv-chips"></div>
+        <div class="map-bar" id="wm-bar">
+          <span class="seg" role="group" aria-label="the map's layers">
+            <button type="button" data-o="grayline" title="the night, and the sun overhead">grayline</button>
+            <button type="button" data-o="borders" title="countries and states">borders</button>
+            <button type="button" data-o="prefixes" title="the DXCC prefixes">DXCC</button>
+            <button type="button" data-o="lines" title="the great circle from the QTH to each station it heard">lines</button>
+            <button type="button" data-o="dots" title="a dot at each station spotted — off, its call alone">dots</button>
+            <button type="button" data-o="calls" title="the calls, where there is room for them: zoom in for more">calls</button>
+            <button type="button" data-o="db" title="the spot's SNR in dB — behind its call, or alone without calls">SNR</button>
+            <button type="button" data-o="heat" title="a heat map of the DXCCs: how many stations and how strong, in place of the dots">heat</button>
+          </span>
+          <span class="seg wm-zoom" role="group" aria-label="the map's zoom">
+            <button type="button" data-z="-1" title="wider" aria-label="zoom out">−</button>
+            <button type="button" data-z="1" title="closer" aria-label="zoom in">+</button>
+            <button type="button" data-z="0" title="the whole world again">world</button>
+          </span>
+        </div>
+      </div>
+      <div id="worldmap" class="wm"></div>
+      <div class="map-foot" id="wm-foot">
+        <span class="wm-key"><span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path class="k-qth" d="M8 1.5 14.5 8 8 14.5 1.5 8z"/></svg>a spotter's QTH</span><span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="k-dot" cx="8" cy="8" r="4"/></svg>a station spotted, in its band's colour</span><span class="wm-ring" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="k-ring" cx="8" cy="8" r="3.5"/></svg>not calling CQ</span></span>
+        <span class="mut wm-n"></span>
+        <span class="mut wm-help">drag: move · Ctrl + wheel, double click or two fingers: zoom · click a QTH: only its spots, with their paths</span>
+      </div>
     </div>
+    <!-- 2. the modes by band and continent: the station's own table (ladder.js), its eyes filter all of the page -->
+    <div class="pad sv-part">
+      <h2>Modes by band and continent <span class="mut" id="ladder-sub"></span></h2>
+      <div class="st-side sv-lad"><table id="ladder" class="ladder"></table></div>
+    </div>
+    <!-- 3. the QTHs -->
+    <div class="pad sv-part">
+      <h2>QTHs <span class="mut" id="qth-sub"></span></h2>
+      <div class="wrap sv-qth"><table id="qth" class="grid"></table></div>
+    </div>
+    <!-- 4. the spots -->
+    <div class="pad sv-part"><div id="dxc"></div></div>
   </section>
   <!-- two or more stations compared: the same station on the same band and mode at the same time,
        only while each of them was decoding it (docs/SERVER.md "The comparison") -->

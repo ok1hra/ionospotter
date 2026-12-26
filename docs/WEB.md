@@ -47,12 +47,14 @@ read it before touching a stylesheet or the page's HTML** (the skill
   (Dan, 2026-12-05: "očima uživatele, který o věci nic neví").
 - **The server's page shares the station's files**:
   `web-server/server.gresource.xml` takes `tokens.css`, `app.css`,
-  `icons.svg`, `theme.js`, `map.js`, `cont.js`,
+  `icons.svg`, `theme.js`, `ladder.js`, `map.js`, `cont.js`,
   `dxc.js`, `hardreload.js`, the map's data, the fonts and the logo from
   `web/` — one copy of each. A change there reaches the server by itself;
   a change to what both headers show is made in both (`renderStatus` in
   app.js, `drawHead` in server-app.js). The server's page never calls
-  `SkMap.compact` (the low window is the station's only).
+  `SkMap.compact` (the low window is the station's only) and draws no
+  `SkMap`: its map is the whole world, `web-server/worldmap.js`
+  ([SERVER.md](SERVER.md), "The page").
 - **Every endpoint keeps WEB-SECURITY.md's rules.** HTML for the manager
   only stands in `index.html` between `<!--admin-->` and `<!--/admin-->`:
   `serve_static` (web.c) cuts those parts out for everyone else, so a
@@ -72,7 +74,8 @@ read it before touching a stylesheet or the page's HTML** (the skill
 | file | what it holds |
 |---|---|
 | `web/index.html` | the page: header, Status, Statistics, Waterfall, Settings (seven panes), the dialogs (`#about`, `#brand-card`, `#save-sum`, `#mgr`, `#wizard`, `#inbox`, `#prop-pal` …) |
-| `web/app.js` | everything not below: polling, the header, the ladder, the low window, Statistics, Settings, the guide, the coach marks |
+| `web/app.js` | everything not below: polling, the header, the ladder (`renderStatus`), the low window, Statistics, Settings, the guide, the coach marks |
+| `web/ladder.js` | the bands' table's parts the server's page has too: the modes' order, the eyes and their menu, the filters' chips, the continents' heat map. It runs before `app.js`, in one scope with it |
 | `web/tokens.css` | the design tokens: every colour, size, space, radius and shadow ([DESIGN.md](DESIGN.md)) |
 | `web/app.css` | the look, on the tokens alone; shared with the server's page |
 | `web/icons.svg` | the page's symbols (Carbon icons), used as `<use href="icons.svg#i-…">` |
@@ -213,6 +216,10 @@ the ladder's counts and the heat map pass the cluster's other filters too
 
 - An eye's click opens `openEyeMenu` (2026-11-28, Dan): OFF (ON while it
   is out), ONLY (`Dxc.setOnly`), ALL (`Dxc.setAll`).
+- On the server's page the stations are a filter too: `setSrc`, `srcOn`,
+  `srcOnly()` (the one left, or ''), eyes with `data-src`. `srvShown(skip)` =
+  the entries that pass, `perStation()` = the same by the station that heard
+  them.
 - **clear** means every mode on (`ALL_MODES`) — `DEF.modes` is only a
   page's first look. The ladder's "clear all" clears every filter of the
   page; the cluster's "clear column filters" only its own columns.
@@ -561,6 +568,7 @@ localStorage (this browser, for good):
 | `skdxc` | the page's filter and the DX cluster's columns (`F`, versioned `v`) |
 | `skwatch` | watch calls {calls, only, sound} |
 | `skmap` | the map's layers (versioned) |
+| `skworld` | the layers of the server's map |
 | `skvoa` | VOACAP's path and station size |
 | `skbanner` | the picture folded |
 | `skofftxt` | the offline card's last words |

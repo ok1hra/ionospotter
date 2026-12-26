@@ -56,7 +56,7 @@ static const char DEFAULT_INI[] =
   "#listen = 0.0.0.0\n"
   "\n"
   "[page]\n"
-  "# the map's centre: a locator (4 or 6 characters); empty = JN18\n"
+  "# where the server is: a locator (4 or 6 characters) - about the Pacific the map opens turned to it\n"
   "locator =\n"
   "\n"
   "[db]\n"
