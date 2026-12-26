@@ -297,7 +297,8 @@ function fmtKhz(khz, d = 1, sep = ' ') {
   function listenBtn() {
     const on = st.ctx && st.ctx.state === 'running';
     const b = $('#rx-listen');
-    b.textContent = on ? '■' : '▶';
+    b.innerHTML = SkTheme.icon(on ? 'sound' : 'mute');
+    b.classList.toggle('on', !!on);
     b.title = on ? 'the sound off' : 'the sound on';
     b.classList.toggle('ask', !on && !st.userStopped);
   }
@@ -409,34 +410,34 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     const x = c.getContext('2d');
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
-    x.fillStyle = '#05080c'; x.fillRect(0, 0, w, h);
+    x.fillStyle = SkTheme.c('--well'); x.fillRect(0, 0, w, h);
     const L = 44, R = 22, bw = w - L - R;            // L: the antennas' names; R: room for "+60dB"
-    x.font = '700 10px RC, sans-serif'; x.textBaseline = 'alphabetic';
-    x.fillStyle = '#e8eef6'; x.textAlign = 'left'; x.fillText('S', L - 10, 11); x.textAlign = 'center';
+    x.font = SkTheme.font(10, true); x.textBaseline = 'alphabetic';
+    x.fillStyle = SkTheme.c('--text'); x.textAlign = 'left'; x.fillText('S', L - 10, 11); x.textAlign = 'center';
     for (const s of [1, 3, 5, 7, 9]) x.fillText(String(s), L + smX(SM_S0 + 6 * s, bw), 11);
-    x.fillStyle = '#ff4a3d';
+    x.fillStyle = SkTheme.c('--bad');
     for (const d of [20, 40, 60]) x.fillText(`+${d}`, L + smX(SM_S9 + d, bw), 11);
-    x.textAlign = 'right'; x.font = '700 8px RC, sans-serif'; x.fillText('dB', w - 1, 11);
-    x.fillStyle = '#7d8fa6';
+    x.textAlign = 'right'; x.font = SkTheme.font(8, true); x.fillText('dB', w - 1, 11);
+    x.fillStyle = SkTheme.c('--text-3');
     for (let s = 1; s <= 9; s++) x.fillRect(Math.round(L + smX(SM_S0 + 6 * s, bw)), 14, 1, s % 2 ? 3 : 2);
-    x.fillStyle = '#a33';
+    x.fillStyle = SkTheme.c('--bad');
     for (let d = 10; d <= 60; d += 10) x.fillRect(Math.round(L + smX(SM_S9 + d, bw)), 14, 1, d % 20 ? 2 : 3);
     const s9 = L + SM_SPLIT * bw;
     for (let r = 0; r < 2; r++) {
       const y0 = 19 + r * 14, m = sm[r];
-      x.fillStyle = '#9fb0c4'; x.textAlign = 'left'; x.font = '700 10px RC, sans-serif';
+      x.fillStyle = SkTheme.c('--text-2'); x.textAlign = 'left'; x.font = SkTheme.font(10, true);
       let name = st.ant[r];
       while (name.length > 1 && x.measureText(name).width > L - 14) name = name.slice(0, -1);
       x.fillText(name, 1, y0 + 9);
       const lit = m.v != null ? L + smX(m.v, bw) : -1, pk = m.peak != null ? L + smX(m.peak, bw) : -1;
       for (let px = L; px < L + bw - 1; px += 3) {
         const red = px >= s9, on = px < lit || (pk >= 0 && Math.abs(px - pk) < 1.5);
-        x.fillStyle = on ? (red ? '#ff3b30' : '#f2f6fa') : (red ? '#3a1414' : '#1e2833');
+        x.fillStyle = on ? (red ? SkTheme.c('--bad') : SkTheme.c('--text')) : (red ? SkTheme.a('--bad', 0.25) : SkTheme.c('--layer-2'));
         x.fillRect(px, y0, 2, 11);
       }
       if (m.mark != null && m.v != null) {          // where phasing puts this antenna
         const mx = Math.round(L + smX(m.v + m.mark, bw));
-        x.fillStyle = '#39d98a';
+        x.fillStyle = SkTheme.c('--ok');
         x.fillRect(mx - 1, y0 - 2, 3, 15);
       }
     }
@@ -554,17 +555,17 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       if (cv.height !== h) cv.height = h;
       const g = cv.getContext('2d');
       const x = (f) => (f + span / 2) / span * w;
-      g.fillStyle = '#05090e';
+      g.fillStyle = SkTheme.c('--well');
       g.fillRect(0, 0, w, h);
-      g.fillStyle = 'rgba(57,217,138,0.14)';
+      g.fillStyle = SkTheme.a('--ok', 0.14);
       g.fillRect(x(lo), 0, x(hi) - x(lo), h);
-      g.strokeStyle = '#1f2e42';
+      g.strokeStyle = SkTheme.c('--line');
       g.lineWidth = 1;
       g.beginPath();
       for (let f = -5000; f <= 5000; f += 1000) { g.moveTo(x(f) + 0.5, 0); g.lineTo(x(f) + 0.5, h); }
       g.stroke();
       const y = (p) => h - (p - floor + 10) / (top - floor + 10) * h;
-      g.strokeStyle = '#9fb4d2';
+      g.strokeStyle = SkTheme.c('--text-2');
       g.beginPath();
       for (let k = 0; k < SN; k++) {
         const bin = (k + SN / 2) % SN;
@@ -572,10 +573,10 @@ function fmtKhz(khz, d = 1, sep = ' ') {
         if (k) g.lineTo(px, py); else g.moveTo(px, py);
       }
       g.stroke();
-      g.strokeStyle = '#ff5d5d';
+      g.strokeStyle = SkTheme.c('--bad');
       g.beginPath(); g.moveTo(x(0) + 0.5, 0); g.lineTo(x(0) + 0.5, h); g.stroke();
-      g.fillStyle = '#7d8fa6';
-      g.font = '10px RC, sans-serif';
+      g.fillStyle = SkTheme.c('--text-3');
+      g.font = SkTheme.font(10);
       for (let f = -4000; f <= 4000; f += 2000) g.fillText(`${f > 0 ? '+' : ''}${f / 1000} k`, x(f) + 3, h - 3);
     }
     // the waterfall: the newest row on top, the picture moved a pixel down
@@ -597,7 +598,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       }
       g.putImageData(wfRow, 0, 0);
       // the passband's edges, faint
-      g.fillStyle = 'rgba(57,217,138,0.5)';
+      g.fillStyle = SkTheme.a('--ok', 0.5);
       const x = (f) => Math.round((f + span / 2) / span * w);
       g.fillRect(x(lo), 0, 1, 1); g.fillRect(x(hi), 0, 1, 1);
     }
@@ -615,12 +616,12 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     const m = typeof CwPal !== 'undefined' && CwPal.marks ? CwPal.marks() : null;
     if (!m) return;
     const span = 12000, x = (f) => Math.round((f + span / 2) / span * w) + 0.5;
-    g.fillStyle = 'rgba(5,9,14,.45)';
+    g.fillStyle = SkTheme.a('--well', 0.45);
     g.fillRect(0, 0, Math.max(0, x(-m.bw / 2)), h);
     g.fillRect(x(m.bw / 2), 0, Math.max(0, w - x(m.bw / 2)), h);
-    g.setLineDash([3, 3]); g.strokeStyle = '#ffc440'; g.lineWidth = 1;
+    g.setLineDash([3, 3]); g.strokeStyle = SkTheme.c('--phase'); g.lineWidth = 1;
     g.beginPath(); g.moveTo(x(0), 0); g.lineTo(x(0), h); g.stroke();
-    g.setLineDash([]); g.strokeStyle = '#39d98a'; g.lineWidth = 2;
+    g.setLineDash([]); g.strokeStyle = SkTheme.c('--ok'); g.lineWidth = 2;
     const xd = x(m.dec);
     g.beginPath(); g.moveTo(xd, 0); g.lineTo(xd, 7); g.moveTo(xd, h - 7); g.lineTo(xd, h); g.stroke();
   }
@@ -666,7 +667,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
       const split = m.gain != null && m.canc != null && m.canc >= 0.5;
       if (split) {
         const b = Math.round(m.div * 10) / 10, c = Math.round(m.gain * 10) / 10 - b;
-        g.innerHTML = `${sg1(b)} <span class="cx">⊘${sg1(c)}</span> dB`;
+        g.innerHTML = `${sg1(b)} <span class="cx">${SkTheme.icon('cancel')}${sg1(c)}</span> dB`;
       } else {
         g.textContent = m.gain == null ? '–' : db1(m.gain);
       }
@@ -691,12 +692,12 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     $('#rx-w').title = `reference ${ref}`;
     const cv = $('#rx-phasor'), c2 = cv.getContext('2d'), c = cv.width / 2;
     c2.clearRect(0, 0, cv.width, cv.height);
-    c2.strokeStyle = '#2c3f57';
+    c2.strokeStyle = SkTheme.c('--line-2');
     c2.beginPath(); c2.arc(c, c, c - 3, 0, 2 * Math.PI); c2.stroke();
     c2.beginPath(); c2.moveTo(3, c); c2.lineTo(cv.width - 3, c); c2.moveTo(c, 3); c2.lineTo(c, cv.height - 3); c2.stroke();
     if (m.w_db != null) {
       const r = (c - 4) * Math.min(1, Math.pow(10, m.w_db / 20) / 2), a = -m.w_deg * Math.PI / 180;
-      c2.strokeStyle = '#39d98a';
+      c2.strokeStyle = SkTheme.c('--ok');
       c2.lineWidth = 2;
       c2.beginPath(); c2.moveTo(c, c); c2.lineTo(c + r * Math.cos(a), c + r * Math.sin(a)); c2.stroke();
       c2.lineWidth = 1;
@@ -781,7 +782,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
     // the fold: the palette's bar and text out of sight, still decoding
     $('#rx-fold').hidden = !any;
     $('#rx-fold').classList.toggle('on', st.fold);
-    $('#rx-fold').textContent = st.fold ? '▾' : '▴';
+    $('#rx-fold').innerHTML = SkTheme.icon(st.fold ? 'down' : 'up');
     $('#rx-fold').title = st.fold ? 'show the decoder\'s bar and text again'
       : 'fold the decoder\'s bar and text — it keeps decoding; the window gets smaller';
     $('#tab-waterfall').classList.toggle('folded', any && st.fold);

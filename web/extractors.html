@@ -5,56 +5,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IonoSpotter — the extractors against the RBN</title>
 <link rel="icon" href="logo/ionospotter-icon.svg">
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
 <style>
-  .xc { max-width: 1100px; margin: 0 auto; padding: 14px 18px 40px; }
-  .xc h1 { font-size: 22px; font-weight: 600; margin: 4px 0 2px; letter-spacing: .02em; }
-  .xc h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; color: var(--fg); letter-spacing: .03em; }
-  .xc .sub { color: var(--mut); margin: 0 0 14px; }
-  .xc .back { color: var(--cq); text-decoration: none; font-size: 14px; }
-  .xc .bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 10px 0 14px; }
-  .xc .seg { display: inline-flex; border: 1px solid var(--ln2); border-radius: 6px; overflow: hidden; }
-  .xc .seg button { background: var(--panel); color: var(--mut); border: 0; padding: 4px 12px; font: inherit;
-                    cursor: pointer; }
-  .xc .seg button + button { border-left: 1px solid var(--ln2); }
-  .xc .seg button[aria-pressed="true"] { background: var(--hot); color: var(--hot-ink); }
-  .xc .card { background: var(--panel); border: 1px solid var(--ln); border-radius: 8px; padding: 12px 14px;
-              margin: 0 0 14px; }
-  .xc .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 760px) { .xc .grid2 { grid-template-columns: 1fr; } }
-  .xc dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; }
-  .xc dt { font-weight: 600; }
-  .xc dd { margin: 0; color: var(--mut); }
-  .xc .who { display: grid; gap: 8px; font-size: 14px; }
-  .xc .who b { font-weight: 600; }
-  .xc .who .r { color: var(--mut); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
-  .xc .who .d { color: var(--mut); }
-  .xc .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px;
-             vertical-align: 0; }
-  .xc table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  .xc th, .xc td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--ln); white-space: nowrap; }
+  /* the comparison's page: tokens.css and app.css, what only it has here */
+  .xc { max-width: 1160px; margin: 0 auto; padding: var(--space-5) var(--gutter) var(--space-8); }
+  .xc h1 { font-size: var(--type-figure-size); line-height: var(--type-figure-line); font-weight: var(--weight-regular); margin: var(--space-3) 0; }
+  .xc h2 { margin: 0 0 var(--space-4); }
+  .xc .sub { color: var(--text-2); margin: 0 0 var(--space-5); max-width: 100ch; }
+  .xc .back { display: inline-flex; align-items: center; min-height: var(--ctl); text-decoration: none; }
+  .xc .back:hover { text-decoration: underline; }
+  .xc .bar { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); align-items: center; margin: var(--space-4) 0 var(--space-5); }
+  .xc .seg button[aria-pressed="true"] { background: var(--accent-fill); color: var(--text-on-fill); }
+  .xc .card { padding: var(--space-5); margin: 0 0 var(--space-5); }
+  .xc .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); }
+  @media (max-width: 1055px) { .xc .grid2 { grid-template-columns: minmax(0, 1fr); } }
+  .xc dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-5); }
+  .xc dt { font-weight: var(--weight-strong); }
+  .xc dd { margin: 0; color: var(--text-2); }
+  @media (max-width: 671px) { .xc dl { grid-template-columns: minmax(0, 1fr); } }
+  .xc .who { display: grid; gap: var(--space-4); }
+  .xc .who .r, .xc .note, .xc .credit { color: var(--text-2); font-size: var(--type-label-size); line-height: var(--type-label-line); letter-spacing: var(--track-label); }
+  .xc .who .d { color: var(--text-2); }
+  .xc .dot { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-3); vertical-align: -1px; }
+  .xc table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  .xc th, .xc td { height: var(--size-sm); padding: 0 var(--space-4); text-align: right; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
   .xc th:first-child, .xc td:first-child { text-align: left; }
-  .xc th { color: var(--mut); font-weight: 500; }
-  .xc td.best { color: var(--hot); font-weight: 600; }
+  .xc th { color: var(--text-2); font-size: var(--type-label-size); }
+  .xc td.best { color: var(--ok); font-weight: var(--weight-strong); }
   .xc .tw { overflow-x: auto; }
-  .xc .chart { position: relative; margin: 0 0 6px; }
-  .xc .chart svg { display: block; width: 100%; height: 170px; }
-  .xc .tip { position: absolute; pointer-events: none; background: var(--deep); border: 1px solid var(--ln2);
-             border-radius: 6px; padding: 6px 9px; font-size: 13px; line-height: 1.35; display: none; z-index: 3;
-             box-shadow: 0 6px 18px rgba(0,0,0,.45); white-space: nowrap; }
-  .xc .tip .h { color: var(--mut); margin-bottom: 2px; }
-  .xc .note { color: var(--mut); font-size: 13px; }
-  .xc .empty { color: var(--mut); padding: 24px 0; text-align: center; }
-  .xc .tbar { margin: -4px 0 14px; }
-  .xc .tbar .tl { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
-  .xc .mini { background: var(--panel); color: var(--mut); border: 1px solid var(--ln2); border-radius: 5px;
-              padding: 1px 10px; font: inherit; font-size: 13px; cursor: pointer; }
-  .xc .mini:disabled { opacity: .45; cursor: default; }
-  .xc .credit { color: var(--mut); font-size: 13px; margin-top: 18px; }
+  .xc .chart { margin: 0 0 var(--space-3); }
+  .xc .chart svg { height: 170px; }
+  .xc .tip { display: none; }
+  .xc .empty { color: var(--text-2); padding: var(--space-6) 0; text-align: center; }
+  .xc .tbar { margin: 0 0 var(--space-5); }
+  .xc .tbar .tl { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-2); }
+  .xc .mini { min-height: var(--ctl); padding: 0 var(--space-4); border: 0; background: var(--layer-1); color: var(--text); cursor: pointer; }
+  .xc .mini:hover:not(:disabled) { background: var(--layer-2); }
+  .xc .credit { margin-top: var(--space-6); max-width: 100ch; }
 </style>
 <script src="extractors.js" defer></script>
 </head>
-<body>
+<body class="bare">
 <main class="xc">
   <a class="back" href="./">← IonoSpotter</a>
   <h1>The extractors against the RBN</h1>

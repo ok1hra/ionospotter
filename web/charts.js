@@ -42,7 +42,7 @@ const Charts = (() => {
   function syncOff() { for (const h of sync.values()) h.off(); }
   // a hairline at bucket centre x(i), above the marks, never in the way of the pointer
   function crossLine(box, svg, y1, y2, xOf) {
-    const ln = el('line', { y1, y2, stroke: css('--fg'), 'stroke-opacity': 0.45, 'stroke-width': 1,
+    const ln = el('line', { y1, y2, stroke: css('--text'), 'stroke-opacity': 0.45, 'stroke-width': 1,
                             visibility: 'hidden', 'pointer-events': 'none', 'shape-rendering': 'crispEdges' }, svg);
     sync.set(box, {
       at(i) { const x = xOf(i); ln.setAttribute('x1', x); ln.setAttribute('x2', x); ln.setAttribute('visibility', 'visible'); },
@@ -96,7 +96,7 @@ const Charts = (() => {
       for (let j = 0; j < k; j++) {
         d += darkness(x.sun.alt(x.site.lat, x.site.lon, x.sun.at(from + ((j + 0.5) * len) / k)));
       }
-      el('stop', { offset: ((c + 0.5) / cols).toFixed(4), 'stop-color': '#000',
+      el('stop', { offset: ((c + 0.5) / cols).toFixed(4), 'stop-color': SkTheme.c('--well'),
                    'stop-opacity': ((NIGHT_MAX * scale * d) / k).toFixed(3) }, g);
     }
     el('rect', { x: l, y: t, width: pw, height: ph, fill: `url(#${g.id})`, 'pointer-events': 'none' }, svg);
@@ -206,7 +206,7 @@ const Charts = (() => {
   let measureCtx = null;
   function textW(s, size) {
     if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
-    measureCtx.font = `${size}px RC, sans-serif`;
+    measureCtx.font = SkTheme.font(size);
     return measureCtx.measureText(s).width;
   }
   function fitText(s, size, room) {                // cut with an ellipsis to the room
@@ -348,7 +348,7 @@ const Charts = (() => {
       const ly = k === kb ? zero + halfH - 6 : k === kd ? zero + 14 : k ? zero + halfH - 6 : m.t + 12;
       h.lab = [[m.l + 6, 'start'], [W - m.r - 6, 'end']].map(([lx, anchor]) => {
         const lab = el('text', { x: lx, y: ly, 'text-anchor': anchor, 'font-size': 11, 'font-weight': 700,
-                                 fill: h.color || css('--mut'), stroke: css('--panel'), 'stroke-width': 3,
+                                 fill: h.color || css('--text-2'), stroke: css('--layer-1'), 'stroke-width': 3,
                                  'paint-order': 'stroke' }, svg);
         lab.textContent = h.name;
         return lab;
@@ -417,7 +417,7 @@ const Charts = (() => {
           }
         });
         tt.show(m.l + (i + 1) * slot, zero - len(0, tot[0][i]), x.label(i), rows);
-        r.setAttribute('fill', 'rgba(127,127,127,.08)');
+        r.setAttribute('fill', SkTheme.c('--hover'));
         syncAt(i);
       };
       r.addEventListener('pointerenter', show);
@@ -457,13 +457,13 @@ const Charts = (() => {
     const tt = tip(box);
     rows.forEach((r, j) => {
       const yy = m.t + j * rowH + headH;
-      const t = el('text', { x: m.l, y: yy - 4, 'font-size': 12, 'font-weight': 700, fill: css('--fg') }, svg);
+      const t = el('text', { x: m.l, y: yy - 4, 'font-size': 12, 'font-weight': 700, fill: css('--text') }, svg);
       t.textContent = r.name;
       el('line', { x1: m.l + 8 + 7.5 * r.name.length, x2: m.l + pw - gap, y1: yy - 8.5, y2: yy - 8.5,
                    stroke: css('--grid'), 'stroke-width': 1 }, svg);
       r.parts.forEach((p, k) => {
         const py = yy + k * partH;
-        yLab(svg, m, W, py + partH / 2 + 3.5, p.label, { 'font-size': 10, fill: p.color || css('--mut') });
+        yLab(svg, m, W, py + partH / 2 + 3.5, p.label, { 'font-size': 10, fill: p.color || css('--text-2') });
         if (!p.values) {                                         // the band does not decode it
           el('rect', { x: m.l, y: py, width: pw - gap, height: partH, fill: css('--grid'), opacity: 0.5 }, svg);
           return;
@@ -475,7 +475,7 @@ const Charts = (() => {
                                  fill: mix(lo, hi, Math.sqrt(v / max[p.label])) }, svg);
           c.addEventListener('pointerenter', () => {
             tt.show(m.l + (i + 1) * cw, py, `${r.name} ${p.label} · ${x.label(i)}`, [{ value: fmtV(v), label: what }]);
-            c.setAttribute('stroke', css('--fg'));
+            c.setAttribute('stroke', css('--text'));
           });
           c.addEventListener('pointerleave', () => { tt.hide(); c.removeAttribute('stroke'); });
         });
@@ -496,7 +496,7 @@ const Charts = (() => {
         c.addEventListener('pointerenter', () => {
           tt.show(m.l + (i + 1) * cw, yy, `${r.name} · ${x.label(i)}`,
                   [{ value: `${Math.round(100 * f)} %`, label: 'of the time off — the thermal guard' }]);
-          c.setAttribute('stroke', css('--fg'));
+          c.setAttribute('stroke', css('--text'));
         });
         c.addEventListener('pointerleave', () => { tt.hide(); c.removeAttribute('stroke'); });
       });
@@ -513,7 +513,7 @@ const Charts = (() => {
         c.addEventListener('pointerenter', () => {
           tt.show(m.l + (i + 1) * cw, py, `${r.name} CW · ${x.label(i)}`,
                   [{ value: `${Math.round(100 * f)} %`, label: 'of the time off — the CW v4 guard (the CPU behind)' }]);
-          c.setAttribute('stroke', css('--fg'));
+          c.setAttribute('stroke', css('--text'));
         });
         c.addEventListener('pointerleave', () => { tt.hide(); c.removeAttribute('stroke'); });
       });
@@ -592,10 +592,10 @@ const Charts = (() => {
       d += `${pen ? 'L' : 'M'}${px(i).toFixed(1)},${py(v).toFixed(1)}`;
       pen = true;
     });
-    const ink = css('--fg');
+    const ink = css('--text');
     el('path', { d, fill: 'none', stroke: ink, 'stroke-width': 1.5, 'stroke-linejoin': 'round',
                  'stroke-opacity': 0.75 }, svg);
-    const halo = css('--panel') || css('--bg');
+    const halo = css('--layer-1') || css('--bg');
     for (const q of lmore) {                       // the other lines on this scale, over the stack
       let qd = '', qp = false;
       q.values.forEach((v, i) => {
@@ -824,7 +824,7 @@ const Charts = (() => {
       const ex = Math.round(px(e.i)) + 0.5;
       const g = el('g', { style: 'cursor:help' }, svg);
       el('circle', { cx: ex, cy: m.t + 7, r: 7, fill: css('--bad') }, g);
-      const tx = el('text', { x: ex, y: m.t + 11, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#fff' }, g);
+      const tx = el('text', { x: ex, y: m.t + 11, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: SkTheme.c('--text') }, g);
       tx.textContent = '↻';
       if (e.short) {
         const left = ex > m.l + pw * 0.7;           // near the right edge: the words on its left

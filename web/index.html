@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IonoSpotter</title>
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
 <script src="hardreload.js"></script>
+<script src="theme.js"></script>
 <script src="charts.js" defer></script>
 <script src="map/map50.js" defer></script>
 <script src="map/dxcc_prefix_aliases.js" defer></script>
@@ -56,8 +58,7 @@
     their own: <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">ok1hra.github.io/ionospotter</a></span></span></span>
   <div class="title" title="IonoSpotter">
     <h1 id="call">IONOSPOTTER</h1><span id="version"></span>
-    <button type="button" id="banner-open" class="banner-open" hidden title="unfold the page's top: its picture and its words" aria-label="unfold the picture"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 9l6 6 6-6"
-      fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" id="banner-open" class="banner-open" hidden title="unfold the page's top: its picture and its words" aria-label="unfold the picture"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-down"/></svg></button>
     <a id="feed-address" class="feed-address" hidden title="the spot feed: connect with telnet"></a>
     <a id="link-app" class="feed-address" href="#" hidden title="the web application linked with this page (Settings → Spots out → Link): it opens in its own window and gets this page's spots and the spot you pick here"></a>
     <span id="visitor" class="visitor" hidden></span>
@@ -68,22 +69,6 @@
     <span id="hdr-stats"></span>
     <!--admin--><a id="hdr-update" class="hdr-update" href="#" hidden title="Settings → System → Updates"></a><!--/admin-->
   </div>
-  <nav>
-    <button data-tab="status" class="on">Status</button>
-    <button data-tab="stats">Statistics</button>
-    <button data-tab="waterfall">Waterfall</button>
-    <button type="button" id="tour-open" class="tour-q" hidden aria-label="a guided tour of this page"
-      title="a guided tour of this page: its parts and controls, one by one">?</button>
-    <!--admin--><button data-tab="settings">Settings</button>
-    <button data-tab="log">Log</button><!--/admin-->
-    <button type="button" id="mgr-open" class="mgr-open" hidden
-      title="sign in as this spotter's manager: Settings, Log and every change need the manager's password">Manager</button>
-    <button type="button" id="about-open" title="who made this spotter, and on whose decoders">About</button>
-    <a id="nav-fastrx" class="navlink" href="rx.html" target="ionofastrx" hidden
-       title="Fast RX: one of the board's fast receivers — both antennas phased on the board, heard with little delay, in a window of its own">Fast RX ↗</a>
-    <a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
-       title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)">Web ↗</a>
-  </nav>
   <!--admin--><div id="unsaved" class="unsaved" hidden role="alert">
     <b>Unsaved changes in Settings</b> <span>— they take effect only once saved</span>
     <button type="button" id="unsaved-show">Show</button>
@@ -91,6 +76,26 @@
     <button type="button" id="unsaved-discard">Discard</button>
   </div><!--/admin-->
 </header>
+<!-- the pages: down the left edge, on a phone along the bottom with the rest under More (app.js navMore) -->
+<nav id="nav" aria-label="Pages">
+  <button type="button" data-tab="status" class="on" title="Status: what IonoSpotter hears now"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-status"/></svg><span>Status</span></button>
+  <button type="button" data-tab="stats" title="Statistics: its history"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-stats"/></svg><span>Statistics</span></button>
+  <button type="button" data-tab="waterfall" title="Waterfall: one band live, seen and heard"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-waterfall"/></svg><span>Waterfall</span></button>
+  <!--admin--><button type="button" data-tab="settings" title="Settings"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-settings"/></svg><span>Settings</span></button><!--/admin-->
+  <button type="button" id="nav-more" class="nav-more" aria-expanded="false" aria-controls="nav-rest"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-more"/></svg><span>More</span></button>
+  <div id="nav-rest" class="nav-rest">
+    <a id="nav-fastrx" class="navlink" href="rx.html" target="ionofastrx" hidden
+       title="Fast RX: one of the board's fast receivers — both antennas phased on the board, heard with little delay, in a window of its own"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-fast"/></svg><span>Fast RX</span></a>
+    <!--admin--><button type="button" data-tab="log" title="Log: what this run wrote"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-log"/></svg><span>Log</span></button><!--/admin-->
+    <button type="button" id="tour-open" class="tour-q nav-end" hidden
+      title="a guided tour of this page: its parts and controls, one by one"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-tour"/></svg><span>Tour</span></button>
+    <button type="button" id="mgr-open" class="mgr-open" hidden
+      title="sign in as this spotter's manager: Settings, Log and every change need the manager's password"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-manager"/></svg><span>Manager</span></button>
+    <button type="button" id="about-open" title="who made this spotter, and on whose decoders"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-about"/></svg><span>About</span></button>
+    <a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
+       title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-web"/></svg><span>Web</span></a>
+  </div>
+</nav>
 
 <!-- the page's top, unfolded (Dan, 2026-11-30): the station's picture (Settings → Station → The page; the block
      diagram while none is uploaded) and its words, at most 2/3 of the window — folded, the page as before -->
@@ -98,8 +103,7 @@
   <div class="banner-fill" aria-hidden="true"></div>
   <div class="banner-text" id="banner-text"></div>
   <button type="button" id="banner-close" class="banner-close" title="fold the picture away (this browser remembers it)"
-    aria-label="fold the picture away"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 15l6-6 6 6"
-    fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    aria-label="fold the picture away"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-up"/></svg></button>
 </div>
 <div id="signin" hidden><form id="signin-form">
   <img class="signin-logo" src="logo/ionospotter-logo-dark.svg" alt="IonoSpotter" width="317" height="64">
@@ -148,7 +152,7 @@
          never a manager's, gone for good on its × (this browser) -->
     <div id="whatis" class="whatis" hidden><span id="whatis-text"></span>
       <button type="button" id="whatis-more" class="whatis-more" title="what IonoSpotter is, and whose it is">what is IonoSpotter?</button>
-      <button type="button" id="whatis-close" class="whatis-x" title="hide this line (this browser remembers)" aria-label="hide this line">×</button></div>
+      <button type="button" id="whatis-close" class="whatis-x" title="hide this line (this browser remembers)" aria-label="hide this line"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
     <div id="rollback" class="warnbox" hidden></div>
     <div id="dcw-warn" class="warnbox" hidden></div>
     <div id="rmem-warn" class="warnbox" hidden></div>
@@ -156,6 +160,7 @@
       <div class="st-map"><div class="st-split" id="st-split" title="drag: the map wider or narrower; double click: back"><span class="grip"></span></div><h2>Spots · last <span id="map-age" class="seg age-seg" title="the age of the spots the map, the bands and the DX cluster show"><button type="button" data-age="5">5</button><button type="button" data-age="10">10</button><button type="button" data-age="15">15</button><button type="button" data-age="30" class="on">30</button></span> min <span class="mut">azimuthal, distance and bearing true from the centre</span></h2>
         <div id="skmap"></div></div>
       <div class="st-side">
+        <div id="readouts" class="readouts"></div>
         <h2>Bands <span class="mut" id="ladder-sub">spots in 30 min · active decoders · where from</span></h2>
         <table id="ladder" class="ladder"></table>
         <p id="map-links" class="mut note map-links" hidden><span id="wspr-link" hidden>WSPR on a map, live and for any call:
@@ -170,13 +175,12 @@
           <a id="sh-href" href="https://amateur.sondehub.org" target="_blank" rel="noopener noreferrer">SondeHub</a></span><span
           id="ohfd-link" hidden>this spotter on the OHFD directory:
           <a id="ohfd-href" href="https://ohfd.org" target="_blank" rel="noopener noreferrer">ohfd.org</a></span></p>
-        <div id="readouts" class="readouts"></div>
       </div>
       <!-- a low, wide window (app.js stLayout): the DX cluster's own column, right of the bands -->
       <div class="st-dx" id="st-dx"></div>
       <div class="st-split st-split2" id="st-split2" title="drag: the bands wider or narrower, the DX cluster the other way; double click: back"><span class="grip"></span></div>
     </div>
-    <button type="button" id="to-top" class="to-top" hidden title="back to the top of the page" aria-label="back to the top of the page"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V5M4.5 10l5.5-5.5 5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" id="to-top" class="to-top" hidden title="back to the top of the page" aria-label="back to the top of the page"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-top"/></svg></button>
     <!-- the spot database's search (Dan, 2026-12-06): one low line over the DX cluster, set apart by a lighter
          ground; the results open in a panel of their own (#tab-search) — the form moves there with them -->
     <div id="dbs" class="dbs" hidden><div id="dbs-home">
@@ -185,7 +189,7 @@
         <span class="dbs-in"><input id="dbs-call" type="search" enterkeyhint="search" placeholder="a call, OK1* or *"
             maxlength="16" spellcheck="false" autocapitalize="characters" autocomplete="off"
             title="a whole call, its start followed by * (two characters at least), or * alone: the newest spots of the band, mode, continent, time or SNR picked"><button type="button" id="dbs-clear"
-            class="dbs-x" hidden title="clear the field" aria-label="clear the field">×</button></span>
+            class="dbs-x" hidden title="clear the field" aria-label="clear the field"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></span>
         <select id="dbs-band" aria-label="band"><option value="">every band</option></select>
         <select id="dbs-mode" aria-label="mode"><option value="">every mode</option><option>CW</option><option>RTTY</option>
           <option>FT8</option><option>FT4</option><option>JS8</option><option>JTTY</option><option>OHF</option><option>WSPR</option></select>
@@ -221,9 +225,7 @@
   <!-- the spot database's results: a panel of their own, wide enough for the charts (dbsearch.js) -->
   <section id="tab-search" hidden>
     <div class="srch-head">
-      <button type="button" id="srch-back" class="srch-back" title="back to the page (also the browser's Back)">
-        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" fill="none"
-          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>back</button>
+      <button type="button" id="srch-back" class="srch-back" title="back to the page (also the browser's Back)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-back"/></svg>back</button>
       <h2>Search the spots <span class="mut" id="srch-sub">— the spot database of this spotter</span></h2>
     </div>
     <div class="dbs dbs-page" id="srch-home"></div>
@@ -236,12 +238,10 @@
             type="checkbox" id="dbs-uniq">unique calls</label>
           <button type="button" id="dbs-csv" class="small" hidden title="these results as a CSV file">CSV</button>
           <button type="button" id="dbs-share" class="small dbs-share" hidden
-            title="a link to this search: whoever opens it sees the same search on this page"><svg viewBox="0 0 20 20" width="13"
-            height="13" aria-hidden="true"><path d="M8.5 11.5l3-3M9 6l1.5-1.5a3 3 0 014.2 4.2L13 10.5M11 14l-1.5 1.5a3 3 0 01-4.2-4.2L7 9.5"
-            fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>share</button></div>
+            title="a link to this search: whoever opens it sees the same search on this page"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-share"/></svg>share</button></div>
         <div id="dbs-link" class="dbs-link" hidden><input id="dbs-link-url" readonly spellcheck="false"
             aria-label="the link to this search"><button type="button" id="dbs-link-x" class="dbs-x" title="close"
-            aria-label="close">×</button><span id="dbs-link-note" class="dbs-link-note mut" role="status"></span></div>
+            aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button><span id="dbs-link-note" class="dbs-link-note mut" role="status"></span></div>
         <div class="wrap"><table id="dbs-t" class="grid dbs-t"></table></div>
         <button type="button" id="dbs-more" class="small" hidden>older spots</button>
       </div>
@@ -289,7 +289,7 @@
       </div>
       <div class="timebar" id="timebar" hidden>
         <div class="t-track">
-          <div id="t-over" class="t-over" title="the whole history — the green frame is the window the charts show: drag it, or click where it should be"></div>
+          <div id="t-over" class="t-over" title="the whole history — the lit frame is the window the charts show: drag it, or click where it should be"></div>
           <input type="range" id="t-end" aria-label="the window in time">
         </div>
         <span id="t-label" class="mut"></span>
@@ -298,7 +298,7 @@
     </div>
     <div class="chart-card">
       <h2>Active decoders, by band</h2>
-      <p class="sub mut">decoders reading running text, averaged over each bucket — darker = busier; a band under its name, a strip a mode (named on the left), each mode on its own scale</p>
+      <p class="sub mut">decoders reading running text, averaged over each bucket — brighter = busier; a band under its name, a strip a mode (named on the left), each mode on its own scale</p>
       <div class="legend" id="legend-active"></div>
       <div class="chart" id="chart-active"></div>
       <p class="sub mut">all bands together, a line a mode, on a logarithmic scale — the numbers under the cursor</p>
@@ -396,9 +396,9 @@
   <section id="tab-waterfall" hidden>
     <div class="wf-bar">
       <span class="wf-grp" data-grp="view"><span class="wf-grp-l">View</span><span class="wf-grp-c">
-      <label>band <select id="wf-band"></select></label>
-      <label>span <select id="wf-span" title="the width shown — or the mouse wheel over the waterfall"></select></label>
-      <span class="wf-pop-wrap"><button type="button" class="wf-auto wf-gear" id="wf-view-more" aria-expanded="false" aria-controls="wf-view-pop" title="the picture: its speed, range and floor, the spectrum, the calls, the fast top">⚙</button>
+      <label><span class="wf-lbl">band</span> <select id="wf-band"></select></label>
+      <label><span class="wf-lbl">span</span> <select id="wf-span" title="the width shown — or the mouse wheel over the waterfall"></select></label>
+      <span class="wf-pop-wrap"><button type="button" class="wf-auto wf-gear" id="wf-view-more" aria-expanded="false" aria-controls="wf-view-pop" title="the picture: its speed, range and floor, the spectrum, the calls, the fast top"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-settings"/></svg></button>
         <span class="wf-pop" id="wf-view-pop" hidden>
       <label>speed <select id="wf-rate" title="rows a second: how fast it flows (and the data it takes)"></select></label>
       <label title="the dB from black to white">range <input type="range" id="wf-range" min="20" max="90" step="5"></label>
@@ -409,7 +409,7 @@
       <label class="chk" title="the newest rows drawn taller (as Quisk does): a new signal shows at once, then slows to the normal speed over about the spectrum's height — IonoSpotter then sends up to 4 times the rows for it (20 rows/s at most), so the link carries that much more"><input type="checkbox" id="wf-fast"> fast top</label>
         </span></span></span></span>
       <span class="wf-grp" data-grp="listen"><span class="wf-grp-l">Listen</span><span class="wf-grp-c">
-      <span class="wf-listen"><button type="button" id="wf-audio" class="wf-spk" aria-label="listen"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 7.5h3.2L10.5 4v12L6.2 12.5H3z" fill="currentColor"/><path d="M13 6.5l5 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M13 13.5l5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <span class="wf-listen"><button type="button" id="wf-audio" class="wf-spk" aria-label="listen"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-mute"/></svg></button>
         <input id="wf-freq" class="wf-freq" inputmode="decimal" placeholder="kHz" autocomplete="off" spellcheck="false"
           aria-label="the frequency heard, kHz" title="the frequency heard (kHz; Enter tunes there, on any band shown here) — or the wheel over the spectrum"><span class="wf-unit">kHz</span>
         <select id="wf-bw" title="the audio's passband"></select>
@@ -433,7 +433,7 @@
       <span class="wf-net mut" id="wf-net"></span>
     </div>
     <div class="wf-phase-panel" id="wf-phase-panel" hidden role="dialog" aria-label="phasing">
-      <div class="pp-head" id="pp-head" title="drag to move"><b>Φ phasing <span id="pp-band"></span></b><span class="pp-try" id="pp-try" hidden>TRY</span><span class="pp-sp"></span><button type="button" class="ab-close" id="pp-close" title="close" aria-label="close">×</button></div>
+      <div class="pp-head" id="pp-head" title="drag to move"><b>Φ phasing <span id="pp-band"></span></b><span class="pp-try" id="pp-try" hidden>TRY</span><span class="pp-sp"></span><button type="button" class="ab-close" id="pp-close" title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
       <div class="pp-sec">
         <div class="pp-bars" id="pp-bars"></div>
         <div class="pp-now" id="pp-now"></div>
@@ -572,7 +572,7 @@
             <small class="note-s">JS8: a message directed to the call (or to the group), one relayed for it (&gt;) and one
               left with another station for it (MSG TO:) — put together from its frames, marked when a frame is
               missing or the checksum is wrong. OHF: a datagram, a link's chat or a file sent to it. Kept in
-              the state folder (inbox.tsv, the newest 1000); the top bar's <b>✉</b> says how many are new — on the
+              the state folder (inbox.tsv, the newest 1000); the envelope in the top bar says how many are new — on the
               local network and to the manager only, never to a visitor from outside.</small>
             <div class="arch" id="inbox-state"></div>
           </fieldset>
@@ -703,7 +703,7 @@
           <label class="check"><input type="checkbox" name="fastrx.enabled" data-tile data-default="true"> the board's fast receivers on the page</label>
           <small>Four receivers of their own on IonoSpotter's bitstream with them (16 slots + 4 fast receivers; on a Zynq-7010 board the 4 alone, no band): both
             antennas phased on the board, for the most signal or a null on the interference, heard in a window of their
-            own (Fast RX in the menu, ⚡ by a CW or RTTY spot) with about a tenth of the waterfall's delay. A receiver
+            own (Fast RX in the menu, the lightning by a CW or RTTY spot) with about a tenth of the waterfall's delay. A receiver
             nobody listens to is off on the board.</small>
           <label>Who may tune one <select name="fastrx.access" data-default="lan">
               <option value="lan">the home network and the manager</option>
@@ -749,7 +749,7 @@
           <legend>Bands <span class="mut" id="band-count"></span></legend>
           <div id="bands-diagram" class="rp-diag rp-only"></div>
           <div class="wrap"><table class="grid bands-edit">
-            <thead><tr><th>RX</th><th title="received — an unticked band stays in the list, off">on</th><th>name</th><th>centre kHz</th><th title="what the receiver takes in: its centre ± half the rate">kHz from – to</th><th class="rp-only" title="the antenna this band listens to — IN1, IN2, or both combined (phasing; needs the agent on the board)">antenna</th><th class="rp-only p1-only" title="where the band's receivers are taken on the board: IP A = receivers 1–8, IP B = 9–16 (8 each)">IP</th><th class="skrs-only" title="the band's own rate (IonoSpotter's own bitstream); empty = Receiver → Rate">rate</th><th class="adv wkc" title="this PC, or another PC on the LAN (a worker): the band is received here, its IQ passed to that PC, which decodes it — the list holds the PCs connected to this hub and the workers found on the LAN">decoded by</th><th></th></tr></thead>
+            <thead><tr><th>RX</th><th title="received — an unticked band stays in the list, off">on</th><th>name</th><th>centre kHz</th><th class="r" title="what the receiver takes in: its centre ± half the rate">kHz from – to</th><th class="rp-only" title="the antenna this band listens to — IN1, IN2, or both combined (phasing; needs the agent on the board)">antenna</th><th class="rp-only p1-only" title="where the band's receivers are taken on the board: IP A = receivers 1–8, IP B = 9–16 (8 each)">IP</th><th class="skrs-only" title="the band's own rate (IonoSpotter's own bitstream); empty = Receiver → Rate">rate</th><th class="adv wkc" title="this PC, or another PC on the LAN (a worker): the band is received here, its IQ passed to that PC, which decodes it — the list holds the PCs connected to this hub and the workers found on the LAN">decoded by</th><th></th></tr></thead>
             <tbody id="band-rows"></tbody>
           </table></div>
           <div id="wk-note" class="wk-note adv wkc" hidden></div>
@@ -807,7 +807,7 @@
           <legend>Modes and schedules <span class="mut" id="mx-sub"></span></legend>
           <div class="wrap"><table class="grid mx" id="matrix"></table></div>
           <div id="mx-pop" class="mx-pop" hidden role="dialog" aria-label="a cell's settings">
-            <div class="mx-pop-h"><b id="mx-pop-title"></b><button type="button" class="ab-close" id="mx-pop-close" title="close" aria-label="close">×</button></div>
+            <div class="mx-pop-h"><b id="mx-pop-title"></b><button type="button" class="ab-close" id="mx-pop-close" title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
             <label id="mx-pop-eng"><span id="mx-pop-eng-l">CW engine</span> <select id="mx-pop-engine"></select></label>
             <div id="mx-pop-dig" class="mx-pop-dig" hidden></div>
             <label>Schedule <input id="mx-pop-sched" placeholder="always" spellcheck="false" autocomplete="off">
@@ -817,7 +817,7 @@
             <div class="mut mx-pop-sun" id="mx-pop-sun"></div>
             <div class="bad" id="mx-pop-err"></div>
           </div>
-          <small class="note-s">What each band decodes: a tick per mode. A click on <b>⏱</b> sets a schedule — the band's
+          <small class="note-s">What each band decodes: a tick per mode. A click on the clock sets a schedule — the band's
             own beside its name, a mode's in its cell — and a click on the engine's name under a CW or RTTY tick picks
             that band's own engine (the default for every band: Decoders). Under an FT8, FT4, JS8 or WSPR tick stands how
             deep its decoder goes — one setting for every band, a click changes it — and on a band on both antennas
@@ -914,7 +914,7 @@
             <label class="check"><input type="checkbox" name="rtty_palette.open_on_spot" data-default="true"> opens on a click on an RTTY spot</label>
             <small class="note-s">The palette over the waterfall decodes in the browser what the waterfall plays (45.45 Bd,
               170 Hz shift). Its own settings — passband, autotune, AFC, squelch, reverse, USOS, the second decoder, sound — are in the palette:
-              its ⚙, kept in each browser.</small>
+              its settings, kept in each browser.</small>
           </fieldset>
         </div>
         <h3 class="set-h">FT8 · FT4 · JS8 · WSPR · OHF</h3>
@@ -989,7 +989,7 @@
             <div class="routes-wrap"><table class="routes ohf-dials" id="ohf-dials"></table></div>
             <small class="note-s">The calling frequencies of open-hf-2800's band plans — US (FCC), UK (RSGB), IARU regions 1–3
               and its unrestricted profile —, every region's, so the stations of all of them are heard. A ticked frequency is
-              decoded where a band ticked for OHF receives it (Bands &amp;&nbsp;modes): ● decoded now, ○ a band takes it (decoded
+              decoded where a band ticked for OHF receives it (Bands &amp;&nbsp;modes): <svg class="ico" aria-hidden="true"><use href="icons.svg#i-filled"/></svg> decoded now, <svg class="ico" aria-hidden="true"><use href="icons.svg#i-ring"/></svg> a band takes it (decoded
               once saved), – no band ticked for OHF receives it at its rate (the mouse over the – says why). n = only the four 500&nbsp;Hz slots, as every band plan naming
               it says; the others the 2.8&nbsp;kHz channel and the slots. D = the band plans call the Deep-SNR beacons there
               (every narrow one, US 60&nbsp;m channels 2 and 4). The band plans' own words: the mouse over a row.</small>
@@ -1006,7 +1006,7 @@
             <label class="adv">Keep <input name="ohf.keep_days" inputmode="numeric" placeholder="90" size="5"> days, at most
               <input name="ohf.max_mb" inputmode="numeric" placeholder="1000" size="6"> MB
               <small>the oldest days go first (today's never); the Disk card in Statistics counts it</small></label>
-            <button type="button" id="ohf-saved-open">What was kept…</button>
+            <button type="button" class="small" id="ohf-saved-open">What was kept…</button>
             <small class="note-s">open-hf-2800 (NT7S's open HF data modem: single-carrier bursts with LDPC and HARQ, 2.8 kHz
               wide or 500 Hz narrow; no time slots) — its receiver ported to C (built in) on each OHF frequency a band holds,
               all the time, from the radio's IQ. A burst's header names its sender (24-bit CRC): a spot once per band in
@@ -1549,7 +1549,7 @@
 <dialog id="wizard" class="about wizard" aria-labelledby="wz-title">
   <div class="ab-head"><span id="wz-title" class="ab-title">Setup guide</span>
     <span class="ab-ver mut" id="wz-step-n"></span>
-    <button type="button" class="ab-close" id="wz-close" title="close — nothing changes" aria-label="close">×</button></div>
+    <button type="button" class="ab-close" id="wz-close" title="close — nothing changes" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="ab-body" id="wz-body">
     <section class="wz-step" data-step="station">
       <h3>Your station</h3>
@@ -1702,7 +1702,7 @@
 <!-- Save and restart: what will change, before it does (2026-12-05) -->
 <dialog id="save-sum" class="about save-sum" aria-labelledby="ss-title">
   <div class="ab-head"><span id="ss-title" class="ab-title">Save and restart</span>
-    <button type="button" class="ab-close" id="ss-close" title="back — nothing is saved" aria-label="back">×</button></div>
+    <button type="button" class="ab-close" id="ss-close" title="back — nothing is saved" aria-label="back"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="ab-body">
     <p id="ss-lead"></p>
     <ul id="ss-list" class="ss-list"></ul>
@@ -1713,7 +1713,7 @@
 </dialog>
 <dialog id="mgr" class="about mgr" aria-labelledby="mgr-title">
   <div class="ab-head"><span id="mgr-title" class="ab-title">Manager</span>
-    <button type="button" class="ab-close" id="mgr-close" title="close" aria-label="close">×</button></div>
+    <button type="button" class="ab-close" id="mgr-close" title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="ab-body">
     <form id="mgr-login" hidden>
       <p>Settings, the log and every change are for this spotter's manager: from an address that may manage
@@ -1751,19 +1751,19 @@
 </dialog>
 <dialog id="dbs-spot" class="about dbs-spot" aria-label="a spot's context">
   <div class="ab-head"><span class="ab-title">What the decoder knew</span>
-    <button type="button" class="ab-close dbs-x" title="close" aria-label="close">×</button></div>
+    <button type="button" class="ab-close dbs-x" title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="ab-body" id="dbs-spot-body"></div>
 </dialog>
 <!-- a band's conditions by its own history (app.js propOpen) -->
 <dialog id="prop-pal" class="about prop-pal" aria-labelledby="prop-title">
   <div class="ab-head"><span id="prop-title" class="ab-title">Conditions</span>
-    <button type="button" class="ab-close" id="prop-close" title="close" aria-label="close">×</button></div>
+    <button type="button" class="ab-close" id="prop-close" title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="ab-body" id="prop-body"></div>
 </dialog>
 <dialog id="about" class="about" aria-labelledby="about-title">
   <div class="ab-head"><span id="about-title" class="ab-title">About IonoSpotter</span>
     <span class="ab-ver mut" id="about-ver"></span>
-    <button type="button" class="ab-close" id="about-close" title="close" aria-label="close">×</button></div>
+    <button type="button" class="ab-close" id="about-close" title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="ab-body">
     <p>IonoSpotter listens to the bands and reports who it hears, the way VE3NEA's CW Skimmer Server does — but on Linux
       and in more modes than CW: CW, RTTY, FT8, FT4, JS8, WSPR, JTTY and OHF. A Red Pitaya SDR receives up to sixteen bands at
@@ -1822,8 +1822,9 @@
         (its Aggregator; its telnet feed also measures the clock's ppm), <a href="https://pskreporter.info" target="_blank" rel="noopener">PSK Reporter</a>
         by <b>Philip Gladstone N1DQ</b>, <a href="https://www.wsprnet.org" target="_blank" rel="noopener">WSPRnet</a>; CW Skimmer Server by
         <b>VE3NEA</b> the reference the decoders were measured against</dd>
-      <dt>Schedules · page</dt><dd>sunrise and sunset by NOAA's solar position equations; the page in
-        <a href="https://fonts.google.com/specimen/Roboto+Condensed" target="_blank" rel="noopener">Roboto Condensed</a> by Christian Robertson (Apache-2.0)</dd>
+      <dt>Schedules · page</dt><dd>sunrise and sunset by NOAA's solar position equations; the page's design after
+        <a href="https://carbondesignsystem.com" target="_blank" rel="noopener">Carbon</a> by <b>IBM</b> (its values and icons, Apache-2.0), set in
+        <a href="https://github.com/IBM/plex" target="_blank" rel="noopener">IBM Plex</a> (OFL)</dd>
       <dt>Phasing</dt><dd>the Fixed mode and the phasing panel modelled on the phasing window of
         <a href="https://www.sm5bsz.com/linuxdsp/linrad.htm" target="_blank" rel="noopener">Linrad</a> by <b>Leif Åsbrink SM5BSZ</b> (the idea; no code taken)</dd>
       <dt>Waterfall</dt><dd>the fast top (the newest rows drawn taller) modelled on the waterfall of
@@ -1854,7 +1855,7 @@
 <dialog id="inbox" class="about inbox" aria-labelledby="ib-title">
   <div class="ab-head"><span id="ib-title" class="ab-title">Messages to the station</span>
     <span class="mut" id="ib-sum"></span>
-    <button type="button" class="ab-close" id="ib-close" title="close" aria-label="close">×</button></div>
+    <button type="button" class="ab-close" id="ib-close" title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="ab-body"><div id="ib-list" class="ib-list"></div>
     <p class="mut small">What JS8 and OHF carried for the calls watched (Settings → Station → Inbox), newest first,
       times in UTC — received from the air, unverified. Shown here, they count as read in this browser only.</p></div>
@@ -1862,7 +1863,7 @@
 </dialog>
 <dialog id="ohf-saved" class="ohf-saved">
   <div class="os-head"><b>OHF — what was kept</b> <select id="os-day" aria-label="day"></select>
-    <span class="mut" id="os-sum"></span><button type="button" class="fp-close" id="os-close" aria-label="close">×</button></div>
+    <span class="mut" id="os-sum"></span><button type="button" class="fp-close" id="os-close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
   <div class="os-list" id="os-list"></div>
   <p class="mut small">Received from the air, unverified: a file is downloaded, never opened here.</p>
 </dialog>

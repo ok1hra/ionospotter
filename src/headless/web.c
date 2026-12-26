@@ -231,7 +231,7 @@ static const char *type_of(const char *path) {
   if (g_str_has_suffix(path, ".onnx")) { return "application/octet-stream"; }
   if (g_str_has_suffix(path, ".css")) { return "text/css; charset=utf-8"; }
   if (g_str_has_suffix(path, ".svg")) { return "image/svg+xml"; }
-  if (g_str_has_suffix(path, ".ttf")) { return "font/ttf"; }
+  if (g_str_has_suffix(path, ".woff2")) { return "font/woff2"; }
   if (g_str_has_suffix(path, ".bin")) { return "application/octet-stream"; }
   return "text/html; charset=utf-8";
 }

@@ -1,0 +1,4 @@
+Roboto Condensed (RC-R.ttf regular, RC-B.ttf bold) by Christian Robertson,
+Google — Apache License 2.0 (LICENSE here). Only docs/block-diagram.py uses it
+now (the picture carries the glyphs itself); the page's own type is IBM Plex
+(web/fonts).

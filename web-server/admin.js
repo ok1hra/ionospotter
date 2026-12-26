@@ -7,6 +7,7 @@
 const $ = (q) => document.querySelector(q);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') : '–');
+const SPK = '<svg class="ico" aria-hidden="true"><use href="icons.svg#i-sound"/></svg>';
 const A = { log: [], timer: 0 };
 
 async function api(path, body) {
@@ -166,15 +167,15 @@ async function loadClients() {
   if (!d.ok) return;
   const on = new Map((d.online || []).map((s) => [s.call, s]));
   const rows = (d.kept || []).sort((a, b) => (on.has(b.call) - on.has(a.call)) || a.call.localeCompare(b.call));
-  $('#adm-st').innerHTML = '<thead><tr><th>Station</th><th>key</th><th>first seen (UTC)</th><th>now</th><th></th></tr></thead><tbody>' +
+  $('#adm-st').innerHTML = '<thead><tr><th>Station</th><th class="l">key</th><th>first seen (UTC)</th><th class="l">now</th><th></th></tr></thead><tbody>' +
     rows.map((c) => {
       const o = on.get(c.call);
       const now = c.blocked ? '<span class="bad">blocked</span>'
-        : o ? `<span class="ok">online</span> since ${when(o.since)} · ${esc(o.version)} · ${o.spots} spots${o.dropped ? `, <span class="warn">${o.dropped} dropped</span>` : ''}${o.wf ? ' · 🔊 shares its waterfall' : ''}`
+        : o ? `<span class="ok">online</span> since ${when(o.since)} · ${esc(o.version)} · ${o.spots} spots${o.dropped ? `, <span class="warn">${o.dropped} dropped</span>` : ''}${o.wf ? ' · '+SPK+' shares its waterfall' : ''}`
         : '<span class="mut">offline</span>';
       const b = (act, label, tip) => `<button type="button" class="small" data-act="${act}" data-call="${esc(c.call)}" title="${esc(tip)}">${label}</button>`;
       return `<tr><td class="l"><b>${esc(c.call)}</b>${o && o.name ? ` <small class="mut">${esc(o.name)}</small>` : ''}</td>` +
-        `<td><code>${c.fingerprint ? esc(c.fingerprint) : '<span class="mut">released</span>'}</code></td><td>${when(c.first)}</td>` +
+        `<td class="l"><code>${c.fingerprint ? esc(c.fingerprint) : '<span class="mut">released</span>'}</code></td><td>${when(c.first)}</td>` +
         `<td class="l">${now}</td><td>${c.fingerprint ? b('release', 'release key', 'its next connection binds anew (a reinstall)') : ''}` +
         `${c.blocked ? b('unblock', 'unblock', 'it may connect again') : b('block', 'block', 'refused from now on, dropped at once')}` +
         `${o ? b('drop', 'drop', 'this connection ends; it connects again by itself') : ''}</td></tr>`;
@@ -205,7 +206,7 @@ function drawLog() {
   const q = $('#adm-q').value.trim().toLowerCase();
   const rows = A.log.filter((l) => !q || l.join(' ').toLowerCase().includes(q)).reverse();
   $('#adm-n').textContent = `${rows.length} of ${A.log.length} lines (the day's last ${A.log.length >= 2000 ? 2000 : A.log.length})`;
-  $('#adm-log').innerHTML = '<thead><tr><th>UTC</th><th>address</th><th></th><th>path</th><th>status</th><th>browser</th></tr></thead><tbody>' +
+  $('#adm-log').innerHTML = '<thead><tr><th>UTC</th><th class="l">address</th><th></th><th class="l">path</th><th>status</th><th class="l">browser</th></tr></thead><tbody>' +
     rows.slice(0, 1000).map(([t, ip, m, p, st, ua]) => `<tr><td>${new Date(t * 1000).toISOString().slice(11, 19)}</td><td class="l">${esc(ip)}</td>` +
       `<td>${esc(m)}</td><td class="l">${esc(p)}</td><td>${st}</td><td class="l mut small">${esc(ua)}</td></tr>`).join('') + '</tbody>';
 }

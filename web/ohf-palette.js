@@ -97,7 +97,7 @@ const OhfPal = (() => {
         <select class="fp-dial" title="the dial: HERE tunes the sound to it, STATION shows what the station decodes on it"></select>
         <button type="button" class="rp-pill oh-src" title="HERE: this browser decodes the sound heard (any dial); STATION: what the station's own decoder copies on this dial — a click switches"></button>
         <span class="fp-state"></span>
-        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">×</button>
+        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="fp-cols oh-cols"><span>UTC</span><span>dB</span><span>Hz</span><span>from</span><span>what</span></div>
       <div class="fp-list ohf-rx" aria-live="polite"></div>`;
@@ -373,7 +373,7 @@ const OhfPal = (() => {
     const sorted = lines.slice().sort((a, b) => a.t - b.t);
     lst.innerHTML = sorted.map((l) => {
       const call = l.call && typeof SkCalls !== 'undefined' && SkCalls.has(l.call, 'OHF') ? `<b class="sk-call">${escH(l.call)}</b>` : escH(l.call || '–');
-      const file = l.path && manager() ? ` <a href="api/ohf/file?path=${encodeURIComponent(l.path)}" download title="the file as it was received — download (it is not opened here)">⤓</a>` : '';
+      const file = l.path && manager() ? ` <a href="api/ohf/file?path=${encodeURIComponent(l.path)}" download title="the file as it was received — download (it is not opened here)">${SkTheme.icon('download')}</a>` : '';
       return `<div class="oh-line ${l.cls || ''}"><span>${utc(l.t)}</span><span>${Math.round(l.snr)}</span>` +
         `<span>${Math.round(l.hz - dial.dial_hz)}</span><span class="oh-call">${call}</span>` +
         `<span class="oh-what">${escH(l.what)}${l.text ? `<span class="oh-text">${escH(l.text)}</span>` : ''}${file}</span></div>`;
@@ -402,7 +402,7 @@ const OhfPal = (() => {
   function stamp(g, rowTimes, xOf, w) {
     if (!open || !dial || !rowTimes.length) return;
     g.save();
-    g.font = '700 11px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = SkTheme.font(12, true); g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const l of lines) {
       if (!l.call || stamped.has(l.id)) continue;
       const at = l.t / 1000;
@@ -418,8 +418,8 @@ const OhfPal = (() => {
       g.save();
       g.translate(Math.round(fx) + 0.5, y);
       g.rotate(-Math.PI / 2);
-      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,12,.85)'; g.strokeText(l.call, 0, 0);
-      g.fillStyle = '#dff08f';
+      g.lineWidth = 3; g.strokeStyle = SkTheme.a('--well', 0.85); g.strokeText(l.call, 0, 0);
+      g.fillStyle = SkTheme.c('--ohf');
       g.fillText(l.call, 0, 0);
       g.restore();
     }

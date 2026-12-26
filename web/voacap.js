@@ -109,7 +109,7 @@ window.Voacap = (() => {
     dlg.setAttribute('aria-labelledby', 'voa-title');
     dlg.innerHTML = `
       <div class="ab-head"><span id="voa-title" class="ab-title">VOACAP</span><span class="ab-ver mut voa-sub"></span>
-        <button type="button" class="ab-close" title="close" aria-label="close">×</button></div>
+        <button type="button" class="ab-close" title="close" aria-label="close">${SkTheme.icon('close')}</button></div>
       <div class="ab-body voa-body">
         <div class="voa-opts">
           <span class="seg" role="group" aria-label="the path">
@@ -173,7 +173,7 @@ window.Voacap = (() => {
     // the hour now: its whole sector outlined; the spot's band: its ring
     svg.appendChild(el('path', { d: sector(R0, R1, hNow * 15 - 7.5, hNow * 15 + 7.5), class: 'voa-now' }));
     if (bi >= 0) {
-      const [r0, r1] = ring(bi), col = typeof SkMap !== 'undefined' ? SkMap.bandColor(band) : '#fff';
+      const [r0, r1] = ring(bi), col = typeof SkMap !== 'undefined' ? SkMap.bandColor(band) : SkTheme.c('--text');
       for (const r of [r0, r1]) svg.appendChild(el('circle', { r, class: 'voa-band', stroke: col }));
       svg.appendChild(el('path', { d: sector(r0, r1, hNow * 15 - 7.5, hNow * 15 + 7.5), class: 'voa-cell' }));
     }

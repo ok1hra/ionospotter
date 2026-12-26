@@ -387,7 +387,7 @@ Two whitelists. The server: GET only, a socket's Origin its own, an address
 16 requests waiting, an answer 20 s and 8 MB at most; a socket handler a
 sharing station (`/rx/CALL/ws`: one path with both kinds of handler makes
 libsoup answer a GET 400). The station (`skim_uplink_relay_allowed`): the
-page, its static files (.js .css .svg .ttf .png .bin), status.json,
+page, its static files (.js .css .svg .woff2 .png .bin), status.json,
 /api/spots, /api/ft8|js8|wspr|jtty|ohf, /api/visitor, /api/banner,
 /banner.img and the socket /ws/waterfall — never a POST, any other /api/ or
 /ws/ (/api/config, /api/log, /api/db), stats.json, Fast RX (rx.html),

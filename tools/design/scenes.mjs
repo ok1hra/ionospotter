@@ -1,0 +1,68 @@
+// scenes.mjs — what check.mjs looks at: every screen of the page, each brought
+// to the state worth looking at. `run` gets the page (cdp.mjs Page) as soon as it
+// is loaded; `ready` is waited for after it, then `wait` ms.
+//
+// Part of IonoSpotter. GPL-3.0-or-later. Copyright (C) 2026 Dan Pech OK1HRA.
+const tab = (name) => async (p) => {
+  await p.eval(`(document.querySelector('nav [data-tab="${name}"]') || { click() {} }).click()`);
+};
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// a card the page itself hides again at its next status: held open
+const hold = (sel) => `{ const e = document.querySelector('${sel}'); e.removeAttribute('hidden'); Object.defineProperty(e, 'hidden', { get: () => false, set() {} }); }`;
+const settings = (pane) => async (p) => {
+  await tab('settings')(p);
+  await p.until("document.querySelector('#set-tabs button')");
+  await p.eval(`document.querySelector('#set-tabs [data-pane="${pane}"]').click()`);
+  await pause(1200);
+};
+
+const change = async (p) => {
+  await p.eval("{ const i = document.querySelector('[name=\"feed.address\"]'); i.value = 'test.example.net:7300'; for (const t of ['input', 'change']) i.dispatchEvent(new Event(t, { bubbles: true })); }");
+  await pause(300);
+};
+
+export const VIEWS = {
+  desktop: { w: 1440, h: 900 },
+  wide: { w: 1920, h: 1080 },
+  low: { w: 1920, h: 440 },
+  tablet: { w: 820, h: 1180, touch: true },
+  mobile: { w: 390, h: 844, touch: true },
+};
+const MAIN = ['desktop', 'tablet', 'mobile'];
+export const SCENES = {
+  status: { views: [...MAIN, 'wide', 'low'], ready: "document.querySelectorAll('#ladder tr').length > 4 && document.querySelector('#dxc table')" },
+  visitor: { views: MAIN, viewer: 'lan', store: { skwhat: null, skhints: null }, ready: "document.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
+  stats: { views: MAIN, full: true, run: tab('stats'), ready: "document.querySelector('#chart-spots svg')", wait: 1500 },
+  search: { views: MAIN, full: true, ready: "document.querySelector('#dbs-form') && !document.querySelector('#dbs').hidden",
+    run: async (p) => { await p.until("!document.querySelector('#dbs').hidden", 5000); await p.eval("document.querySelector('#dbs-call').value = 'OK1*'; document.querySelector('.dbs-go').click()"); await pause(1500); } },
+  waterfall: { views: [...MAIN, 'wide'], run: async (p) => { await tab('waterfall')(p); await pause(4000); } },
+  palette: { views: ['desktop', 'tablet', 'mobile'], run: async (p) => { await tab('waterfall')(p); await pause(1500); await p.eval("document.querySelector('#wf-cw').click()"); await pause(2500); } },
+  'set-station': { views: MAIN, full: true, run: settings('station') },
+  'set-receiver': { views: MAIN, full: true, run: settings('receiver') },
+  'set-bands': { views: MAIN, full: true, run: settings('bands') },
+  'set-decoders': { views: MAIN, full: true, run: settings('decoders') },
+  'set-spots': { views: MAIN, full: true, run: settings('spots') },
+  'set-visitors': { views: MAIN, full: true, run: settings('visitors') },
+  'set-system': { views: MAIN, full: true, run: settings('system') },
+  // a setting changed: the bar over every page, then the list of what is saved
+  unsaved: { views: MAIN, run: async (p) => { await settings('station')(p); await change(p); } },
+  saving: { views: MAIN, run: async (p) => { await settings('station')(p); await change(p); await p.eval("document.querySelector('#settings .actions .primary').click()"); await pause(500); } },
+  // a band's conditions, out of its row in the ladder
+  conditions: { views: MAIN, run: async (p) => { await p.until("document.querySelector('#ladder button[data-prop]')"); await p.eval("document.querySelector('#ladder button[data-prop]').click()"); await p.until("document.querySelector('#prop-body svg')", 5000); await pause(300); } },
+  log: { views: MAIN, run: async (p) => { await tab('log')(p); await pause(1200); } },
+  about: { views: MAIN, run: async (p) => { await p.eval("document.querySelector('#about-open').click()"); await pause(300); } },
+  signin: { views: MAIN, viewer: 'lan', run: async (p) => { await p.eval(hold('#signin')); await pause(300); } },
+  offline: { views: MAIN, viewer: 'lan', run: async (p) => { await p.eval(`${hold('#offline')} document.querySelector('#offline-why').textContent = 'The Red Pitaya does not answer.'`); await pause(300); } },
+  access: { views: MAIN, viewer: 'lan', run: async (p) => { await p.eval(`${hold('#access')} document.querySelector('#access-head').textContent = 'Every place is taken'; document.querySelector('#access-why').textContent = 'Twenty visitors watch this station now.'`); await pause(300); } },
+  wizard: { views: MAIN, run: async (p) => { await settings('station')(p); await p.eval("document.querySelector('#wz-open').click()"); await pause(500); } },
+  'stats-visitor': { views: ['desktop'], viewer: 'lan', full: true, run: tab('stats'), ready: "document.querySelector('#chart-spots svg')", wait: 1500 },
+  fastrx: { views: MAIN, path: '/rx.html', wait: 1500 },
+  extractors: { views: MAIN, path: '/extractors.html', full: true, wait: 2000 },
+  linkmap: { views: ['desktop', 'mobile'], path: '/linkmap.html', wait: 2000 },
+  // the IonoSpotter Server's pages (web-server/), their data from fakeserver.mjs
+  server: { views: MAIN, viewer: 'server', full: true, ready: "document.querySelector('#dxc table')", wait: 1200 },
+  compare: { views: MAIN, viewer: 'server', full: true, path: '/#compare?st=OK1TST,DL0TST,G0TST&hours=168', ready: "document.querySelector('#cmp-out svg')", wait: 800 },
+  admin: { views: MAIN, viewer: 'server', full: true, path: '/admin.html', ready: "document.querySelector('#adm-st td')", wait: 500 },
+};
+// the browser as someone who has been here before: no first-visit tips, the picture folded
+export const STORE = { skbanner: 'folded', skhints: 'eye,spk,age', skwhat: '1', skwfhint: '1', skadv: '0' };

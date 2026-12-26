@@ -3,7 +3,10 @@
   <!-- ionospotter's web page: static, draws from the JSON endpoints -->
   <gresource prefix="/ionospotter/web">
     <file>index.html</file>
+    <file>tokens.css</file>
     <file>app.css</file>
+    <file>icons.svg</file>
+    <file>theme.js</file>
     <file>app.js</file>
     <file>hardreload.js</file>
     <file>charts.js</file>
@@ -76,8 +79,10 @@
     <file compressed="true">map/map50.js</file>
     <file compressed="true">map/dxcc_prefix_aliases.js</file>
     <file compressed="true">map/states.js</file>
-    <file compressed="true">fonts/RC-R.ttf</file>
-    <file compressed="true">fonts/RC-B.ttf</file>
+    <file>fonts/IBMPlexSansCondensed-Regular.woff2</file>
+    <file>fonts/IBMPlexSansCondensed-SemiBold.woff2</file>
+    <file>fonts/IBMPlexMono-Regular.woff2</file>
+    <file>fonts/IBMPlexMono-SemiBold.woff2</file>
     <!-- the IonoSpotter logo: the files in logo/ (one copy, served as logo/…) -->
     <file alias="logo/ionospotter-icon.svg">../logo/ionospotter-icon.svg</file>
     <!-- the page's picture while none is uploaded: the block diagram (docs/) -->

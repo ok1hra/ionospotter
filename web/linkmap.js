@@ -27,7 +27,7 @@ function fmtKhz(khz) {
 (() => {
   const $ = (s) => document.querySelector(s);
   const KEYS = ['skmap', 'skdxc', 'skwatch', 'skvoa'], POLL_MS = 10000, VIEW_MS = 30000;
-  const FILES = ['map/map50.js', 'map/dxcc_prefix_aliases.js', 'map/states.js', 'map.js', 'cont.js', 'dxc.js', 'voacap.js'];
+  const FILES = ['map/map50.js', 'map/dxcc_prefix_aliases.js', 'map/states.js', 'theme.js', 'map.js', 'cont.js', 'dxc.js', 'voacap.js'];
   const kept = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
   const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* no storage in this frame */ } };
   let token = kept('sklinkmap-visitor'), visitor = '', appCall = '', ready = false, viewText = '';

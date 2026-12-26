@@ -12,6 +12,11 @@ Settings is put together. What the page shows and how it is used is
 [SERVER.md](SERVER.md). The waterfall and the decoder palettes are not
 described here.
 
+**How it looks — the design system, its tokens, the components and the
+check every change of the look goes through — is [DESIGN.md](DESIGN.md):
+read it before touching a stylesheet or the page's HTML** (the skill
+`ionospotter-design` walks through it).
+
 ## Rules
 
 - **Plain JS, SVG and CSS — no libraries, no build step, and it works
@@ -21,10 +26,10 @@ described here.
   (`web/cwformer.gresource.xml`), in `ionospotter` alone. Every file of
   `web/` is built into the binary as a GResource
   (`web/web.gresource.xml`, meson's `ionospotter-web`): the map's data
-  (`web/map/`, from IP-rotator), the fonts (Roboto Condensed), the logo
-  and the default banner (`docs/block-diagram.svg` as
+  (`web/map/`, from IP-rotator), the fonts (IBM Plex Sans Condensed and
+  Mono), the icons (`web/icons.svg`), the logo and the default banner (`docs/block-diagram.svg` as
   `banner-default.svg`). Nothing is fetched from the internet: no CDN, no
-  GitHub, no web font. The look is IP-rotator's and wifilt's.
+  GitHub, no web font. The look is Carbon's (DESIGN.md).
 - **Links out go to the project's page,
   https://ok1hra.github.io/ionospotter** (its text too): the menu's
   "Web ↗", the logo's card, About, the sign-in, the offline and the access
@@ -36,12 +41,13 @@ described here.
   station connects to, not a link a visitor follows.
 - **A new control goes into the group whose question it answers**: the
   waterfall's bar is four named groups — View (the picture's own settings
-  under ⚙), Listen, Decode here, Antennas. **A new setting goes into one
+  under the gear), Listen, Decode here, Antennas. **A new setting goes into one
   of the seven panes** (below), and its note's first sentence stands
   alone: `noteFold` shows only that sentence, the rest under "(i) more"
   (Dan, 2026-12-05: "očima uživatele, který o věci nic neví").
 - **The server's page shares the station's files**:
-  `web-server/server.gresource.xml` takes `app.css`, `map.js`, `cont.js`,
+  `web-server/server.gresource.xml` takes `tokens.css`, `app.css`,
+  `icons.svg`, `theme.js`, `map.js`, `cont.js`,
   `dxc.js`, `hardreload.js`, the map's data, the fonts and the logo from
   `web/` — one copy of each. A change there reaches the server by itself;
   a change to what both headers show is made in both (`renderStatus` in
@@ -67,7 +73,10 @@ described here.
 |---|---|
 | `web/index.html` | the page: header, Status, Statistics, Waterfall, Settings (seven panes), the dialogs (`#about`, `#brand-card`, `#save-sum`, `#mgr`, `#wizard`, `#inbox`, `#prop-pal` …) |
 | `web/app.js` | everything not below: polling, the header, the ladder, the low window, Statistics, Settings, the guide, the coach marks |
-| `web/app.css` | the look, shared with the server's page |
+| `web/tokens.css` | the design tokens: every colour, size, space, radius and shadow ([DESIGN.md](DESIGN.md)) |
+| `web/app.css` | the look, on the tokens alone; shared with the server's page |
+| `web/icons.svg` | the page's symbols (Carbon icons), used as `<use href="icons.svg#i-…">` |
+| `web/theme.js` | `SkTheme`: the tokens for what is drawn (canvases, SVG charts), and the icons' HTML |
 | `web/map.js` | `SkMap`: the azimuthal map, `SkMap.locate` (a call's DXCC from the map's labels), `SkMap.compact` |
 | `web/dxc.js` | `Dxc`: the DX cluster, and the page's one filter (below) |
 | `web/cont.js` | `Cont`: a call's continent — its DXCC by `SkMap.locate`, the continent from a list made from the labels' places (342 DXCC). A new DXCC in `map/map50.js` needs its line there, else its calls have none |
@@ -124,8 +133,7 @@ status.json `feed_address`, for everyone), `#link-app`, `#visitor` (a
 visitor's call), `#inbox-note`, the receiver (`#radio`: the dot and
 `radioShort` — "receiving N bands", else the reason from `offline.why`),
 then `#hdr-stats`: CPU % and °C | the MQTT values | telnet N | OPs N |
-vX.Y.Z. The items stand apart with `HDR_SEP` (` | `, `.hdr-sep` in
-`var(--faint)`; Dan, 2026-12-22: "CPU 19% 64°C | telnet 2 | OPs 5 |
+vX.Y.Z. The items stand apart with `HDR_SEP` (a line, `.hdr-sep`; Dan, 2026-12-22: "CPU 19% 64°C | telnet 2 | OPs 5 |
 v0.18.1"); the server's strip the same.
 
 - The version is `.hdr-ver` after OPs, the whole build (status.json
@@ -314,8 +322,8 @@ prostředním sloupci se lámou při zúžení módy … jako v mapě". `stLayou
 app.js, `SkMap.compact` in map.js; what it looks like: MANUAL.md "A low,
 wide window".
 
-- **When**: the window is at least 1400 px wide, the normal map (its title
-  and bar over a canvas 36 px narrower than its column, `stKept` or 700)
+- **When**: the window is at least 1312 px wide (`--bp-xlg`), the normal map (its title
+  and bar over a canvas 32 px narrower than its column, `stKept` or 700)
   does not fit under the whole top bar and the lines over the map
   (`#whatis`, the warnings), and the room under the folded bar holds a
   map of `ST_LOW_MAP` (260) + the bands' column (`ST_LOW_LADDER` 600, or
@@ -365,10 +373,12 @@ wide window".
 
 ### A phone
 
-2026-12-06: the page is no wider than the screen — the tabs scroll in
-their row, the title wraps beside the icon, the ladder narrows under 560 px
-(then scrolls in `.st-side`), tables stay in their boxes. Checked at 390 px
-on Status, Statistics and Waterfall; Settings not.
+The page is never wider than the screen: under 672 px the pages' rail
+(`#nav`) is a bar along the bottom edge — Status, Statistics, Waterfall,
+Settings, and More (`#nav-more`), which opens the rest as a sheet — the
+header's readings scroll in a row of their own, the waterfall's groups each
+in its row, wide tables in their boxes. Every page is checked at 390 px by
+`tools/design/check.mjs` (DESIGN.md).
 
 ## The page's picture and the offline card
 
@@ -505,6 +515,11 @@ clicks (`body.touring`).
 
 ## Checking the page and its screenshots
 
+**The look**: `node tools/design/check.mjs` renders every screen of the page
+and of the server's from `web/` (no build needed), photographs it on a
+desktop, a tablet and a phone and measures it (DESIGN.md, "The workflow").
+The rest of this section is the manual's pictures.
+
 The page is checked in headless Chromium driven over its DevTools port
 (on hra2 `chromium-headless-shell`; on hra3 the puppeteer-core inside
 `~/Xilinx/2025.2/Vitis/ide/browser-app/lnx64/node_modules`), against the
@@ -547,5 +562,5 @@ spotter sent to Settings once), `skseat` (the seat's id), `skdbs`,
 `headless-mock` (the whole program on the mock source: the page, its
 JSON, the cuts for a viewer, a restart from the page), `config` (every
 key, the tile switches, the form), `mqtt`, `link-js`, `server-page` (the
-server's header), `spotlog`, `visitors` and the security gates of
+server's header), `design-lint` (colours, sizes, symbols: DESIGN.md), `spotlog`, `visitors` and the security gates of
 WEB-SECURITY.md.

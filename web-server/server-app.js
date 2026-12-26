@@ -98,14 +98,14 @@ function drawHead() {
     d.ops != null ? `<span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '',
     // the version after OPs (Dan, 2026-12-11 — the station's header the same, app.js renderStatus)
     d.version ? `<span class="hdr-ver" title="${esc(`IonoSpotter Server ${d.version}`)}">v${esc(d.version.replace(/-.*/, ''))}</span>` : '',
-  ].filter(Boolean).join(' <span class="hdr-sep" aria-hidden="true">|</span> ');
+  ].filter(Boolean).join(' <span class="hdr-sep" aria-hidden="true"></span> ');
   $('#srv-list').innerHTML = n ? S.stations.map((s) => {
     const on = (s.on || []).map((x) => x.replace(':', ' ')).join(', ');
     const tip = [`${s.call}${s.loc ? ` · ${s.loc}` : ''}${s.name ? ` · ${s.name}` : ''}`, `IonoSpotter ${s.version}`,
       `online since ${utc(s.since)} UTC`, on ? `decodes ${on}` : 'decodes nothing now'].join('\n');
     return `<button type="button" class="srv-st${Dxc.srcOn(s.call) ? '' : ' off'}" data-st="${esc(s.call)}" title="${esc(tip)}">` +
       `<span class="dot"></span><b>${esc(s.call)}</b>${s.loc ? ` <small>${esc(s.loc)}</small>` : ''}` +
-      `${s.wf ? ' <span class="wf" title="shares its waterfall through this server">🔊</span>' : ''}` +
+      `${s.wf ? ' <span class="wf" title="shares its waterfall through this server">' + SkTheme.icon('sound') + '</span>' : ''}` +
       `${s.name ? ` <small class="mut">${esc(s.name)}</small>` : ''}</button>`;
   }).join('') : '<span class="mut">no station online</span>';
   renderBars();
@@ -173,7 +173,7 @@ window.addEventListener('sk-reporters', (e) => {
   const { spot, anchor } = e.detail, pal = $('#rep-pal');
   const reps = [...(spot.reporters || [])].sort((a, b) => (b.snr ?? -99) - (a.snr ?? -99));
   pal.innerHTML = `<div class="rp-h"><b>${esc(spot.call)}</b> ${esc(spot.band)} ${esc(spot.mode)} — ${reps.length} stations` +
-    `<button type="button" class="rp-x" aria-label="close">×</button></div>` +
+    `<button type="button" class="rp-x" aria-label="close">${SkTheme.icon('close')}</button></div>` +
     `<table class="grid"><thead><tr><th>Station</th><th>UTC</th><th>kHz</th><th>SNR</th><th>${spot.mode === 'CW' ? 'WPM' : ''}</th><th>Φ dB</th></tr></thead><tbody>` +
     reps.map((r) => `<tr><td><b>${esc(r.src)}</b>${r.nocq ? ' <small class="mut">·DE</small>' : ''}` +
       // merged decoding: only that station's antenna A / B decoded it (dxc.js's mark)
@@ -198,7 +198,7 @@ window.addEventListener('sk-listen-srv', (e) => {
   const reps = (spot.reporters || []).filter((r) => share.has(r.src)).sort((a, b) => (b.snr ?? -99) - (a.snr ?? -99));
   const hz = (r) => Math.round((r.khz || spot.khz) * 1000);
   pal.innerHTML = `<div class="rp-h">listen to <b>${esc(spot.call)}</b> ${esc(spot.band)} ${esc(spot.mode)} through` +
-    '<button type="button" class="rp-x" aria-label="close">×</button></div>' +
+    '<button type="button" class="rp-x" aria-label="close">' + SkTheme.icon('close') + '</button></div>' +
     `<table class="grid"><thead><tr><th>Station</th><th>SNR</th><th>kHz</th><th></th></tr></thead><tbody>${reps.map((r) =>
       `<tr><td><b>${esc(r.src)}</b></td><td>${r.snr ?? '–'}</td><td>${fmtKhz(r.khz)}</td>` +
       `<td><a href="rx/${encodeURIComponent(r.src)}/#listen=${hz(r)}&amp;mode=${encodeURIComponent(spot.mode)}" target="_blank" rel="noopener" ` +
@@ -227,10 +227,10 @@ refresh();
 setInterval(refresh, 10000);
 
 // ---- the tabs ----------------------------------------------------------------------
-document.querySelector('header nav').addEventListener('click', (e) => {
+document.querySelector('#nav').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
   if (!b) return;
-  for (const x of document.querySelectorAll('header nav button[data-tab]')) x.classList.toggle('on', x === b);
+  for (const x of document.querySelectorAll('#nav button[data-tab]')) x.classList.toggle('on', x === b);
   $('#tab-status').hidden = b.dataset.tab !== 'status';
   $('#srv-head').hidden = b.dataset.tab !== 'status';
   $('#tab-compare').hidden = b.dataset.tab !== 'compare';
@@ -239,7 +239,7 @@ document.querySelector('header nav').addEventListener('click', (e) => {
 });
 
 // ---- the comparison (/api/compare: docs/SERVER.md "The comparison") ----------------
-const CMP_COL = ['#39d98a', '#5fc8ff', '#f2b33d', '#ff7ab6', '#b48cff', '#ff8a4d', '#d9e45b', '#8ad3c9'];
+const CMP_COL = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => SkTheme.c(`--s${i}`));
 const CMP = { picked: [], hours: 24, known: [] };
 const BAND_ORDER = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m'];
 const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
@@ -270,7 +270,7 @@ function drawPicker() {
     const i = CMP.picked.indexOf(s.call);
     return `<label class="${i >= 0 ? 'on' : ''}" title="${esc(`kept from ${s.first ? utc(s.first) : '?'}; last decoding ${s.last ? new Date(s.last * 1000).toISOString().slice(0, 16).replace('T', ' ') : '?'} UTC`)}">` +
       `<input type="checkbox" data-cs="${esc(s.call)}"${i >= 0 ? ' checked' : ''}>` +
-      `<span class="sw" style="background:${i >= 0 ? CMP_COL[i % 8] : 'var(--faint)'}"></span>${esc(s.call)}${online.has(s.call) ? '' : ' <small class="mut">offline</small>'}</label>`;
+      `<span class="sw" style="background:${i >= 0 ? CMP_COL[i % 8] : 'var(--text-3)'}"></span>${esc(s.call)}${online.has(s.call) ? '' : ' <small class="mut">offline</small>'}</label>`;
   }).join('') || '<span class="mut">no station kept yet</span>';
 }
 $('#cmp-st').addEventListener('change', (e) => {
@@ -323,7 +323,7 @@ function land(W, H) {
     }
     d += `${part}Z`;
   }
-  LAND = `<path d="${d}" fill="#1c2b3e" stroke="#2c3f57" stroke-width=".5"/>`;
+  LAND = `<path d="${d}" fill="var(--map-land)" stroke="var(--map-border)" stroke-width=".3"/>`;
   return LAND;
 }
 
@@ -331,10 +331,10 @@ function drawCompare(d) {
   const st = d.stations, col = (i) => CMP_COL[i % 8];
   const key = `<div class="cmp-key">${st.map((s, i) => `<span><i style="background:${col(i)}"></i>${esc(s.call)}</span>`).join('')}</div>`;
   // the summary
-  let h = `<table class="grid"><thead><tr><th>Station</th><th title="the stations on air while this one was decoding their band and mode (another one of the picked heard them)">could hear</th>` +
+  let h = `<div class="wrap"><table class="grid"><thead><tr><th>Station</th><th title="the stations on air while this one was decoding their band and mode (another one of the picked heard them)">could hear</th>` +
     '<th>heard</th><th>of those</th><th title="heard by this station and none of the others">heard alone</th></tr></thead><tbody>' +
     st.map((s, i) => `<tr><td><span class="cmp-key"><span><i style="background:${col(i)}"></i><b>${esc(s.call)}</b></span></span></td>` +
-      `<td>${s.could}</td><td>${s.heard}</td><td>${pct(s.heard, s.could)} %</td><td>${s.alone}</td></tr>`).join('') + '</tbody></table>';
+      `<td>${s.could}</td><td>${s.heard}</td><td>${pct(s.heard, s.could)} %</td><td>${s.alone}</td></tr>`).join('') + '</tbody></table></div>';
   h += '<div class="cmp-grid">';
   // each pair: alone / both / alone, the SNR difference
   for (const p of d.pairs.slice(0, 6)) {
@@ -345,13 +345,13 @@ function drawCompare(d) {
     for (let k = 0; k < 31 && n; k++) { acc += bins[k]; if (acc >= n / 2) { med = (k - 15) * 2; break; } }
     const W = 400, H = 120, bw = W / 31;
     const svg = `<svg viewBox="0 0 ${W} ${H + 18}" aria-label="the SNR difference">` +
-      bins.map((v, k) => `<rect x="${(k * bw + 1).toFixed(1)}" y="${(H - (v / max) * H).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${((v / max) * H).toFixed(1)}" fill="${k < 15 ? col(p.b) : k > 15 ? col(p.a) : 'var(--mut)'}"><title>${(k - 15) * 2} dB: ${v}</title></rect>`).join('') +
-      `<line x1="${W / 2}" y1="0" x2="${W / 2}" y2="${H}" stroke="var(--ln2)"/>` +
+      bins.map((v, k) => `<rect x="${(k * bw + 1).toFixed(1)}" y="${(H - (v / max) * H).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${((v / max) * H).toFixed(1)}" fill="${k < 15 ? col(p.b) : k > 15 ? col(p.a) : 'var(--text-2)'}"><title>${(k - 15) * 2} dB: ${v}</title></rect>`).join('') +
+      `<line x1="${W / 2}" y1="0" x2="${W / 2}" y2="${H}" stroke="var(--line-2)"/>` +
       [-30, -20, -10, 0, 10, 20, 30].map((x) => `<text x="${((x / 2 + 15) * bw + bw / 2).toFixed(1)}" y="${H + 14}" text-anchor="middle">${x > 0 ? '+' : ''}${x}</text>`).join('') + '</svg>';
     h += `<div class="cmp-card"><h3>${esc(A.call)} and ${esc(B.call)}</h3>` +
-      `<div class="cmp-split">${seg(p.a_only, col(p.a), `${A.call} alone: ${p.a_only}`)}${seg(p.both, 'var(--fg)', `both: ${p.both}`)}${seg(p.b_only, col(p.b), `${B.call} alone: ${p.b_only}`)}</div>` +
-      `<div class="cmp-key"><span><i style="background:${col(p.a)}"></i>${esc(A.call)} alone ${p.a_only}</span><span><i style="background:var(--fg)"></i>both ${p.both}</span><span><i style="background:${col(p.b)}"></i>${esc(B.call)} alone ${p.b_only}</span></div>` +
-      `<h3 style="margin-top:12px">SNR ${esc(A.call)} − ${esc(B.call)} on the stations both heard${med != null ? ` · median ${med > 0 ? '+' : ''}${med} dB` : ''}</h3>${svg}</div>`;
+      `<div class="cmp-split">${seg(p.a_only, col(p.a), `${A.call} alone: ${p.a_only}`)}${seg(p.both, 'var(--text)', `both: ${p.both}`)}${seg(p.b_only, col(p.b), `${B.call} alone: ${p.b_only}`)}</div>` +
+      `<div class="cmp-key"><span><i style="background:${col(p.a)}"></i>${esc(A.call)} alone ${p.a_only}</span><span><i style="background:var(--text)"></i>both ${p.both}</span><span><i style="background:${col(p.b)}"></i>${esc(B.call)} alone ${p.b_only}</span></div>` +
+      `<h3 class="nx">SNR ${esc(A.call)} − ${esc(B.call)} on the stations both heard${med != null ? ` · median ${med > 0 ? '+' : ''}${med} dB` : ''}</h3>${svg}</div>`;
   }
   // by band and by hour: the share each heard of what it could
   const shares = (rows, label, title) => {
@@ -361,8 +361,8 @@ function drawCompare(d) {
       return `<rect x="${(g * gw + (gw - bw * st.length) / 2 + i * bw).toFixed(1)}" y="${(H - (v / 100) * H).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${((v / 100) * H).toFixed(1)}" fill="${col(i)}"><title>${esc(label(r, g))} · ${esc(s.call)}: ${r.heard[i]} of ${r.could[i]} (${v} %)</title></rect>`;
     }).join('') + `<text x="${(g * gw + gw / 2).toFixed(1)}" y="${H + 14}" text-anchor="middle">${esc(label(r, g))}</text>`).join('') + `</svg>${key}</div>`;
   };
-  if (d.bands.length) h += shares(d.bands, (r) => r.band, 'heard of what it could hear, by band');
-  h += shares(d.hours.map((r, i) => ({ ...r, h: i })), (r, g) => (g % 3 === 0 ? String(g).padStart(2, '0') : ''), 'heard of what it could hear, by UTC hour');
+  if (d.bands.length) h += shares(d.bands, (r) => r.band, 'Heard of what it could hear, by band');
+  h += shares(d.hours.map((r, i) => ({ ...r, h: i })), (r, g) => (g % 3 === 0 ? String(g).padStart(2, '0') : ''), 'Heard of what it could hear, by UTC hour');
   // the world: by continent and by DXCC (who heard more, from the calls' countries)
   const dx = new Map(), ct = new Map();
   for (const [call, ev, ...hs] of d.calls) {
@@ -379,20 +379,20 @@ function drawCompare(d) {
   }
   const W = 840, H = 420;
   const px = (lon) => ((lon + 180) / 360) * W, py = (lat) => ((90 - lat) / 180) * H;
-  let map = `<svg viewBox="0 0 ${W} ${H}" aria-label="who heard more, by DXCC"><rect width="${W}" height="${H}" fill="var(--deep)"/>${land(W, H)}`;
-  for (let lo = -150; lo <= 150; lo += 30) map += `<line x1="${px(lo)}" y1="0" x2="${px(lo)}" y2="${H}" stroke="var(--ln)"/>`;
-  for (let la = -60; la <= 60; la += 30) map += `<line x1="0" y1="${py(la)}" x2="${W}" y2="${py(la)}" stroke="var(--ln)"/>`;
+  let map = `<svg viewBox="0 0 ${W} ${H}" aria-label="who heard more, by DXCC"><rect width="${W}" height="${H}" fill="var(--map-sea)"/>${land(W, H)}`;
+  for (let lo = -150; lo <= 150; lo += 30) map += `<line x1="${px(lo)}" y1="0" x2="${px(lo)}" y2="${H}" stroke="var(--line)"/>`;
+  for (let la = -60; la <= 60; la += 30) map += `<line x1="0" y1="${py(la)}" x2="${W}" y2="${py(la)}" stroke="var(--line)"/>`;
   const maxEv = Math.max(1, ...[...dx.values()].map((o) => o.ev));
   for (const [name, o] of [...dx.entries()].sort((a, b) => b[1].ev - a[1].ev)) {
     const best = o.h.indexOf(Math.max(...o.h)), tie = o.h.filter((v) => v === o.h[best]).length > 1;
     const r = 3 + 12 * Math.sqrt(o.ev / maxEv);
-    map += `<circle cx="${px(o.lon).toFixed(1)}" cy="${py(o.lat).toFixed(1)}" r="${r.toFixed(1)}" fill="${tie ? 'var(--mut)' : col(best)}" fill-opacity=".8">` +
+    map += `<circle cx="${px(o.lon).toFixed(1)}" cy="${py(o.lat).toFixed(1)}" r="${r.toFixed(1)}" fill="${tie ? 'var(--text-2)' : col(best)}" fill-opacity=".8">` +
       `<title>${esc(name)}: ${o.ev} heard on air · ${st.map((s, i) => `${s.call} ${o.h[i]}`).join(' · ')}</title></circle>`;
   }
   map += '</svg>';
-  h += `<div class="cmp-card" style="grid-column:1/-1"><h3>who heard more, by DXCC <span class="mut">(a dot a country, its colour the station that heard most of its stations, grey a tie; the size how many)</span></h3>${map}${key}</div>`;
+  h += `<div class="cmp-card" style="grid-column:1/-1"><h3>Who heard more, by DXCC <span class="mut">(a dot a country, its colour the station that heard most of its stations, grey a tie; the size how many)</span></h3>${map}${key}</div>`;
   const conts = [...ct.entries()].sort((a, b) => b[1].ev - a[1].ev);
-  h += `<div class="cmp-card"><h3>by continent</h3><table class="grid cmp-dx"><tbody>${conts.map(([c, o]) => `<tr><td><b>${esc(c)}</b></td><td>${o.ev}</td><td><div class="bar2">${o.h.map((v, i) => `<span style="flex:${v};background:${col(i)}" title="${esc(`${st[i].call}: ${v} of ${o.ev}`)}"></span>`).join('')}</div></td></tr>`).join('')}</tbody></table>${key}</div>`;
+  h += `<div class="cmp-card"><h3>By continent</h3><table class="grid cmp-dx"><tbody>${conts.map(([c, o]) => `<tr><td><b>${esc(c)}</b></td><td>${o.ev}</td><td><div class="bar2">${o.h.map((v, i) => `<span style="flex:${v};background:${col(i)}" title="${esc(`${st[i].call}: ${v} of ${o.ev}`)}"></span>`).join('')}</div></td></tr>`).join('')}</tbody></table>${key}</div>`;
   h += '</div>';
   $('#cmp-out').innerHTML = h;
 }
@@ -407,6 +407,6 @@ function drawCompare(d) {
     CMP.hours = h;
     for (const x of document.querySelectorAll('#cmp-h button')) x.classList.toggle('on', Number(x.dataset.h) === h);
   }
-  document.querySelector('header nav button[data-tab="compare"]').click();
+  document.querySelector('#nav button[data-tab="compare"]').click();
   CMP.autorun = { band: q.get('band') || '', mode: q.get('mode') || '' };
 })();

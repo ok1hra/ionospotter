@@ -8,7 +8,10 @@
     <file>server.css</file>
     <file>admin.html</file>
     <file>admin.js</file>
+    <file alias="tokens.css">../web/tokens.css</file>
     <file alias="app.css">../web/app.css</file>
+    <file alias="icons.svg">../web/icons.svg</file>
+    <file alias="theme.js">../web/theme.js</file>
     <file alias="map.js">../web/map.js</file>
     <file alias="cont.js">../web/cont.js</file>
     <file alias="dxc.js">../web/dxc.js</file>
@@ -16,8 +19,10 @@
     <file alias="map/map50.js" compressed="true">../web/map/map50.js</file>
     <file alias="map/dxcc_prefix_aliases.js" compressed="true">../web/map/dxcc_prefix_aliases.js</file>
     <file alias="map/states.js" compressed="true">../web/map/states.js</file>
-    <file alias="fonts/RC-R.ttf" compressed="true">../web/fonts/RC-R.ttf</file>
-    <file alias="fonts/RC-B.ttf" compressed="true">../web/fonts/RC-B.ttf</file>
+    <file alias="fonts/IBMPlexSansCondensed-Regular.woff2">../web/fonts/IBMPlexSansCondensed-Regular.woff2</file>
+    <file alias="fonts/IBMPlexSansCondensed-SemiBold.woff2">../web/fonts/IBMPlexSansCondensed-SemiBold.woff2</file>
+    <file alias="fonts/IBMPlexMono-Regular.woff2">../web/fonts/IBMPlexMono-Regular.woff2</file>
+    <file alias="fonts/IBMPlexMono-SemiBold.woff2">../web/fonts/IBMPlexMono-SemiBold.woff2</file>
     <file alias="logo/ionospotter-icon.svg">../logo/ionospotter-icon.svg</file>
     <file alias="logo/ionospotter-icon-dark.svg">../logo/ionospotter-icon-dark.svg</file>
   </gresource>

@@ -1,3 +1,6 @@
-Roboto Condensed (RC-R.ttf regular, RC-B.ttf bold) by Christian Robertson,
-Google — Apache License 2.0 (LICENSE here). The same files as the IP-rotator
-web page uses; built into ionospotter so the page needs no internet.
+IBM Plex Sans Condensed (the page's type) and IBM Plex Mono (decoded text,
+code), Regular and SemiBold, by IBM — SIL Open Font License 1.1
+(IBMPlex-LICENSE.txt). The "complete" .woff2 files of the npm packages
+@ibm/plex-sans-condensed 3.0.0 and @ibm/plex-mono 2.5.0, unchanged; built into
+ionospotter and the server, so the page needs no internet. tokens.css names
+them; no other file does.

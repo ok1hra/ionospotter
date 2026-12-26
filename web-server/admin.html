@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IonoSpotter Server · manager</title>
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="server.css">
 <link rel="icon" href="logo/ionospotter-icon.svg">
@@ -16,9 +17,9 @@
   <span class="brand"><img src="logo/ionospotter-icon-dark.svg" alt="IonoSpotter" width="30" height="30"></span>
   <div class="title"><h1>IonoSpotter Server</h1><span id="version">manager</span></div>
   <div class="strip"><span id="adm-strip" class="mut">…</span></div>
-  <nav><a class="navlink" href="./">the public page ↗</a>
-    <button type="button" id="adm-out" hidden>sign out</button></nav>
 </header>
+<nav id="nav" aria-label="pages"><a href="./"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-status"/></svg><span>Public page</span></a>
+  <button type="button" id="adm-out" class="nav-end" hidden><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg><span>Sign out</span></button></nav>
 <main class="pad adm">
   <section id="adm-far" hidden>
     <h2>Not from here</h2>

@@ -15,7 +15,9 @@ exist only where their tools are:
   `osd-c-k77`, `jtty` (and `jtty-browser`, which needs node too).
 - **node**: `cw-palette-net`, `rtty-palette-net`, `rtty-merge`, `neteq-js`,
   `link-js`, `jtty-browser`, `ohf-js`, `ohfd-js`, `ohf-browser`, `fastrx`,
-  `rx-dsp`, `wf-listen`, `server-page`.
+  `rx-dsp`, `wf-listen`, `server-page`, `design-lint` (the page's look
+  itself needs a Chromium and is no gate: `tools/design/check.mjs`,
+  DESIGN.md).
 - **C++20 and the Boost headers** (`js8_enabled`): `js8`.
 - **numpy**: `fpga-chain125`.
 - **Inputs outside git** skip, not fail: DeepCW without its model, `golden`
