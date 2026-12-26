@@ -128,7 +128,16 @@ station's updater (`update.c`, `program = "ionospotter-server"`): the same
 release's `ionospotter-server-X.Y.Z-x86_64.AppImage`, its digest and its
 minisign signature checked, `--version` and `--check-config` run before the
 swap, back to `.prev` after three crashes; the manager's page has its
-buttons (below). `tools/sign-release.sh` signs
+buttons (below). It restarts with the command line it was started with
+(`as_started` in server_main.c, copied before GOption parses argv; gate
+`server-argv`). **0.20.0 and earlier lose it**: the version they install
+starts without `--config`, and under the unit above it writes a default
+config in the state directory, ends with 2 and stays down. The version that
+does the update is what counts, so such a server needs, before its next
+update, `systemctl edit ionospotter-server` with `[Service]` and
+`Environment=CONFIGURATION_DIRECTORY=/etc/ionospotter-server` (where a start
+without `--config` looks), then a restart; or, once it is down, a
+`systemctl start`. `tools/sign-release.sh` signs
 both AppImages of a release with one key and one password. CI
 (`build.yml`) smoke-tests it in clean debian:12 and debian:13
 (`packaging/appimage/smoke-server.sh`).
