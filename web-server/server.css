@@ -1,27 +1,115 @@
 /* server.css — the IonoSpotter Server's page, over tokens.css and app.css (the station's look) */
-/* the stations online: a chip each, beside how much each spotted */
-.srv-head { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(300px, 2fr); gap: var(--space-5) var(--space-6);
-  padding: var(--space-5); border-bottom: 1px solid var(--line); align-items: start; }
-.srv-list { display: flex; flex-wrap: wrap; gap: var(--space-3); align-content: flex-start; }
-.srv-st, .cmp-st label { display: inline-flex; align-items: center; gap: var(--space-3); min-height: var(--ctl); padding: 0 var(--space-5); border: 0; border-radius: var(--radius-round); background: var(--layer-1); color: var(--text); cursor: pointer; }
-.srv-st { border-radius: var(--size-md); }
-.srv-st .dot { background: var(--ok); }
-.srv-st small { color: var(--text-2); font-size: var(--type-label-size); }
-.srv-st.off { color: var(--text-3); }
-.srv-st.off .dot { background: var(--text-off); }
-.srv-st:hover, .cmp-st label:hover { background: var(--layer-2); }
-.srv-bars h2 { margin: 0 0 var(--space-3); }
-.bars { display: flex; align-items: flex-end; gap: var(--space-2); min-height: 130px; overflow-x: auto; }
-.bar { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--space-1);
-  min-width: 36px; border: 0; background: transparent; color: var(--text); cursor: pointer; padding: 0 var(--space-1); }
-.bar .col { display: block; width: 24px; background: var(--s1); }
-.bar .v { font-size: var(--type-label-size); line-height: var(--type-label-line); color: var(--text); }
-.bar .l { font-size: var(--type-label-size); line-height: var(--type-label-line); color: var(--text-2); writing-mode: vertical-rl; transform: rotate(180deg); height: 56px; text-align: right;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bar.off .col { background: var(--text-off); }
-.bar:hover { background: var(--hover); }
-.dxc-more { min-height: 20px; padding: 0 var(--space-3); margin-left: var(--space-2); border: 0; border-radius: var(--radius-tag); background: var(--layer-2); color: var(--accent-text); font-size: var(--type-label-size); cursor: pointer; }
-.dxc-more:hover { background: var(--layer-3); }
+/* ---- the world, edge to edge; over it the page's age and filters, and the map's own buttons ---- */
+.sv-map { border-bottom: 1px solid var(--line); }
+.sv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); padding: var(--space-4) var(--space-5); }
+.sv-bar h2 { margin: 0; white-space: nowrap; }
+.sv-bar .map-bar { margin: 0 0 0 auto; }
+.sv-bar .map-bar .seg button:disabled { opacity: .5; cursor: not-allowed; }
+.sv-bar .wm-zoom button { min-width: var(--ctl-dense); }
+.wm { position: relative; overflow: hidden; background: var(--map-sea); }
+.wm canvas { display: block; cursor: grab; touch-action: pan-y; }
+.wm canvas:active { cursor: grabbing; }
+.wm.zoomed canvas { touch-action: none; }                   /* a finger moves the map; beside it, the page */
+.wm canvas:focus-visible { outline-offset: -2px; }
+.wm .map-read { left: var(--space-5); top: var(--space-3); max-width: min(480px, calc(100% - 2 * var(--space-5))); }
+#wm-foot { justify-content: flex-start; gap: var(--space-2) var(--space-6); margin: 0; padding: var(--space-3) var(--space-5); }
+.wm-key { display: inline-flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); color: var(--text-2); }
+.wm-key > span { display: inline-flex; align-items: center; gap: var(--space-2); }
+.wm-key > span[hidden] { display: none; }
+.wm-key .k-qth { fill: var(--ok); }
+.wm-key .k-dot { fill: var(--band-40m); }
+.wm-key .k-ring { fill: none; stroke: var(--band-40m); stroke-width: 1.5; }
+.wm-help { margin-left: auto; }
+.sv-part { border-bottom: 1px solid var(--line); }
+.sv-part:last-child { border-bottom: 0; }
+/* ---- the modes by band and continent: the station's table with a column a mode ---- */
+.sv-lad { padding: 0; overflow-x: auto; }
+.sv-lad .legend-row { display: none; }                       /* the modes' eyes are their columns' heads … */
+.sv-lad .ladder td.b { width: 1px; }
+.sv-lad .ladder td.n { width: 72px; }
+.sv-lad .ladder th.n { text-align: right; }
+.sv-lad .ladder td.bar { width: auto; min-width: 80px; }
+.sv-lad .mcol { width: 56px; text-align: right; }
+.sv-lad .ladder th.mcol { padding-left: 0; padding-right: 0; text-align: right; }
+.sv-lad .mcol .lg { flex-direction: column; align-items: flex-end; gap: var(--space-1); padding: 0 var(--space-3) var(--space-2); }
+.sv-lad .mcol .lg span { display: inline-flex; align-items: center; gap: var(--space-2); }
+.sv-lad .ladder td.mcol.z { color: var(--text-3); }
+.sv-lad .ladder td.mcol.x { color: var(--text-3); }
+.sv-lad .ladder th.hm, .sv-lad .ladder td.hm, .sv-lad .ladder td.ct { width: 44px; }
+.sv-lad .ladder td.ct { text-align: center; padding: 0; }
+.sv-lad .ladder .w { width: 168px; min-width: 104px; }
+.sv-lad .ladder .sum td { border-bottom: 0; border-top: 1px solid var(--line-2); color: var(--text-2); }
+.sv-lad .ladder .sum td.sp { color: var(--text); }
+/* ---- the QTHs ---- */
+.sv-qth .grid th, .sv-qth .grid td { padding: var(--space-1) var(--space-4); }
+.sv-qth tbody tr { cursor: pointer; }
+.sv-qth tbody tr:hover td { background: var(--hover); }
+.sv-qth tbody tr.hi { background: var(--accent-soft); }
+.sv-qth tbody tr.hi td, .sv-qth tbody tr.hi:hover td { background: transparent; color: var(--text); }
+.sv-qth tbody tr.off td:not(.q-eye) { opacity: .5; }
+.sv-qth .grid .q-eye { width: var(--ctl-dense); padding: 0; }
+.q-eye button { display: inline-grid; place-items: center; width: var(--ctl-dense); height: var(--ctl-dense); padding: 0; border: 0; background: transparent; color: var(--text-2); cursor: pointer; }
+.q-eye button:hover { color: var(--text); background: var(--hover); }
+.sv-qth .q-call { width: 1px; white-space: nowrap; }
+.sv-qth .q-call button { min-height: var(--ctl-dense); padding: 0; border: 0; background: transparent; color: var(--text); font-size: var(--type-lead-size); font-weight: var(--weight-strong); cursor: pointer; }
+.sv-qth .q-call button:hover { color: var(--link-hover); }
+.sv-qth .grid td.q-n { width: 64px; color: var(--text); font-variant-numeric: tabular-nums; }
+.sv-qth .grid .q-bar { width: 16%; min-width: 96px; padding-left: 0; }
+.q-bar span { display: flex; height: 8px; background: var(--layer-2); overflow: hidden; }
+.q-bar i { flex: none; height: 8px; min-width: 1px; }
+.q-bar i + i { box-shadow: inset 2px 0 0 var(--layer-1); min-width: 3px; }
+.sv-qth .grid td.q-on { white-space: normal; }
+.q-on { font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.q-on span { display: inline-block; margin-right: var(--space-4); white-space: nowrap; }
+.sv-qth .q-wf, .sv-qth .q-since, .sv-qth .q-loc { white-space: nowrap; }
+.q-wf a { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--ctl-dense); color: var(--link); }
+/* more than a window of stations: the list scrolls in its own box, its head stays */
+.sv-qth { max-height: 640px; overflow-y: auto; }
+.sv-qth thead th { position: sticky; top: 0; z-index: 1; }
+@media (max-width: 1311px) {
+  .sv-lad .mcol { width: 44px; }
+  .sv-lad .ladder th.hm, .sv-lad .ladder td.hm, .sv-lad .ladder td.ct { width: 34px; }
+  .sv-qth .q-since { display: none; }                        /* in the call's tip */
+}
+/* a tablet: no room for a column a mode — their eyes and numbers in a line over the table, as the station's own */
+@media (max-width: 1055px) {
+  .sv-bar .map-bar, .wm-help { margin-left: 0; }
+  .sv-lad .legend-row { display: table-row; }
+  .sv-lad .mcol { display: none; }
+  .sv-qth .q-name { display: none; }                         /* in the call's tip */
+}
+/* a phone: the map right under its filters, its buttons after it; a QTH in three lines */
+@media (max-width: 671px) {
+  .sv-map { display: flex; flex-direction: column; }
+  .sv-bar { display: contents; }
+  .sv-bar h2 { margin: var(--space-4) var(--space-4) 0; }
+  #sv-chips { margin: var(--space-3) var(--space-4); }
+  .wm { order: 1; }
+  .sv-bar .map-bar { order: 2; margin: var(--space-3) var(--space-4) 0; }
+  #wm-foot { order: 3; padding-left: var(--space-4); padding-right: var(--space-4); }
+  .sv-lad .ladder td.n { width: 44px; }
+  .sv-lad .ladder td.bar { min-width: 40px; }
+  .sv-lad .ladder th.hm, .sv-lad .ladder td.hm, .sv-lad .ladder td.ct { width: 24px; }
+  .sv-lad .ladder .w { display: none; }
+  .sv-qth { max-height: none; overflow: visible; }
+  .sv-qth thead { display: none; }
+  .sv-qth .grid, .sv-qth tbody { display: block; }
+  .sv-qth tr { display: grid; grid-template-columns: var(--ctl-dense) 48px auto auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3);
+    border-bottom: 1px solid var(--line-2); padding: var(--space-2) var(--space-3) var(--space-3) 0; }
+  .sv-qth .grid td { display: block; width: auto; height: auto; min-width: 0; padding: 0; border: 0; }
+  .sv-qth .grid td.q-call { width: auto; grid-column: 2 / 4; }
+  .sv-qth .grid td.q-loc { grid-column: 4; }
+  .sv-qth .grid td.q-wf { grid-column: 6; grid-row: 1; }
+  .sv-qth .grid td.q-n { width: auto; text-align: left; grid-column: 2; grid-row: 2; }
+  .sv-qth .grid td.q-bar { grid-column: 3 / -1; grid-row: 2; width: auto; }
+  .sv-qth .grid td.q-on { grid-column: 2 / -1; grid-row: 3; padding-top: var(--space-2); }
+  .sv-qth .grid td.q-since { display: none; }
+}
+/* ---- the DX cluster's "+N", and its palette ---- */
+.dxc-more { min-height: var(--ctl-dense); padding: 0 var(--space-3); margin-left: var(--space-2); border: 0; border-radius: var(--radius-tag); background: transparent; color: var(--accent-text); font-size: var(--type-label-size); cursor: pointer; position: relative; z-index: 0; }
+.dxc-more::before { content: ''; position: absolute; z-index: -1; inset: calc(50% - 10px) 0; border-radius: var(--radius-tag); background: var(--layer-2); }   /* the pill is low, its target a finger's */
+.dxc-more:hover { background: transparent; color: var(--text); }
+.dxc-more:hover::before { background: var(--layer-3); }
 .rep-pal { position: absolute; z-index: var(--z-menu); background: var(--layer-2); padding: 0 var(--space-5) var(--space-4); box-shadow: var(--shadow-menu); max-width: 92vw; }
 .rep-pal .rp-h { display: flex; align-items: center; gap: var(--space-3); min-height: var(--size-md); margin-right: calc(-1 * var(--space-5)); }
 .rep-pal .rp-x { margin-left: auto; display: inline-grid; place-items: center; width: var(--size-md); height: var(--size-md); border: 0; background: transparent; color: var(--text-2); cursor: pointer; }
@@ -31,10 +119,11 @@
 .rep-pal td:first-child, .rep-pal th:first-child { text-align: left; padding-left: 0; }
 /* "+N": a station whose antenna alone decoded the spot (merged decoding) */
 .rep-pal .rp-alone { color: var(--warn); }
-@media (max-width: 1055px) { .srv-head { grid-template-columns: minmax(0, 1fr); } }
 /* the comparison */
 .cmp-st { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-5); }
-.cmp-st label { border-radius: var(--size-md); }
+.cmp-st label { display: inline-flex; align-items: center; gap: var(--space-3); min-height: var(--ctl); padding: 0 var(--space-5); border-radius: var(--size-md); background: var(--layer-1); color: var(--text); cursor: pointer; }
+.cmp-st small { font-size: var(--type-label-size); }
+.cmp-st label:hover { background: var(--layer-2); }
 .cmp-st label.on { background: var(--layer-3); }
 .cmp-st .sw, .cmp-key i { display: inline-block; width: 12px; height: 12px; }
 .cmp-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }

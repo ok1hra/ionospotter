@@ -89,7 +89,7 @@ const Dxc = (() => {
                 // on a page's first look the keyboard modes (Dan, 2026-12-05): CW, RTTY, JTTY, JS8 —
                 // WSPR, FT8 and FT4 a click away (they would bury the rest); OHF on too (Dan, 2026-12-11)
                 modes: { CW: true, RTTY: true, JTTY: true, JS8: true, OHF: true, WSPR: false, FT8: false, FT4: false }, country: '',
-                src: { here: true, worker: true, peer: true }, conts: {}, age: 30,
+                src: { here: true, worker: true, peer: true }, srcOnly: '', conts: {}, age: 30,
                 hidden: { src: true, speed: true, band: true }, nocq: false };
   // every mode on: what "clear", ALL and a column's reset mean — DEF.modes is
   // only a page's first look
@@ -199,7 +199,43 @@ const Dxc = (() => {
   // heard shows its first one with "+N" — the others in a palette the page
   // draws ('sk-reporters'); no speaker or Fast RX (the server has no
   // receiver of its own)
-  let SRV = null, SRV_WF = new Set();
+  let SRV = null, SRV_WF = new Set(), SRV_LL = new Map(), raw = [];
+  // the server's stations: those online, and those the spots name (one that has just left)
+  const srvKeys = () => [...new Set([...SRV, ...raw.flatMap((s) => (s.reporters || []).map((r) => r.src))])];
+  // "only this station" holds while others come and go: a station new since the click is left out too
+  function holdOnly() {
+    if (F.srcOnly) F.src = Object.fromEntries([...new Set([...srvKeys(), F.srcOnly])].map((k) => [k, k === F.srcOnly]));
+  }
+  // one station's own spot of an entry: its time, frequency, SNR …, the distance and bearing from its QTH
+  function ofStation(s, r) {
+    const v = { ...s, src: r.src, t: r.t, khz: r.khz, snr: r.snr, speed: r.speed, phase: r.phase, how: r.how, alone: r.alone, nocq: r.nocq,
+                age: s.age + (s.t - r.t) };
+    for (const k of ['speed', 'phase', 'how', 'alone', 'nocq']) if (v[k] === undefined) delete v[k];
+    return fromQth(v);
+  }
+  function fromQth(s) {
+    const o = SRV_LL.get(s.src), g = o && s.where ? SkMap.geo(o, s.where.lat, s.where.lon) : null;
+    return { ...s, km: g ? g.km : null, az: g ? g.az : null };
+  }
+  // the server's rows: an entry as its first station gave it — with stations filtered out, as the first of
+  // those left (until 2026-12-27 an entry another station had heard first was gone with that one)
+  function srvRows() {
+    holdOnly();
+    const some = srvKeys().some((k) => F.src[k] === false);
+    rows = raw.map((s) => {
+      const on = some ? (s.reporters || []).filter((x) => F.src[x.src] !== false) : [];
+      if (!on.length) return fromQth(s);
+      const v = ofStation(s, on[0]), t = Math.max(...on.map((r) => r.t));   // its time: the newest of those left, as the server's
+      return { ...v, t, age: v.age - (t - v.t) };
+    });
+  }
+  // the one station the page is filtered to, or ''
+  function srcOnly() {
+    if (!SRV) return '';
+    if (F.srcOnly) return F.srcOnly;
+    const all = srvKeys(), on = all.filter((k) => F.src[k] !== false);
+    return on.length === 1 && all.length > 1 ? on[0] : '';
+  }
   const srcKind = (s) => (SRV ? s.src || '' : !s.src ? 'here' : workers.has(s.src) ? 'worker' : 'peer');
 
   function callRe() {
@@ -252,7 +288,7 @@ const Dxc = (() => {
     khz: () => Object.values(F.bands).some((v) => v === false),
     call: () => !!F.call, km: () => F.kmMin > 0 || F.kmMax < 20000 || F.azMin > 0 || F.azMax < 360,
     db: () => F.dbMin > DEF.dbMin || F.dbMax < DEF.dbMax, speed: () => F.spMin > 0 || F.spMax < 99,
-    mode: () => Object.values(F.modes).some((v) => v === false), country: () => !!F.country || contOff(), src: () => Object.values(F.src).some((v) => !v),
+    mode: () => Object.values(F.modes).some((v) => v === false), country: () => !!F.country || contOff(), src: () => (SRV ? srvKeys().some((k) => F.src[k] === false) : Object.values(F.src).some((v) => !v)),
     band: () => Object.values(F.bands).some((v) => v === false), time: () => F.age !== 30,
   };
 
@@ -309,7 +345,7 @@ const Dxc = (() => {
   function closeMenu() { if (menu) { menu.remove(); menu = null; } }
   function resetCol(c) {
     const keys = { khz: ['bands'], band: ['bands'], call: ['call', 'regex'], km: ['kmMin', 'kmMax', 'azMin', 'azMax'],
-                   db: ['dbMin', 'dbMax'], speed: ['spMin', 'spMax'], mode: ['modes'], country: ['country', 'conts'], src: ['src'], time: ['age'] }[c] || [];
+                   db: ['dbMin', 'dbMax'], speed: ['spMin', 'spMax'], mode: ['modes'], country: ['country', 'conts'], src: ['src', 'srcOnly'], time: ['age'] }[c] || [];
     for (const k of keys) F[k] = k === 'modes' ? { ...ALL_MODES } : JSON.parse(JSON.stringify(DEF[k]));
   }
   function menuEvent(e) {
@@ -317,6 +353,7 @@ const Dxc = (() => {
     const t = e.target, c = menu.dataset.c;
     if (t.dataset.close !== undefined) { closeMenu(); return; }
     if (t.dataset.reset) resetCol(t.dataset.reset);
+    if ([t.dataset.all, t.dataset.none, t.dataset.obj].includes('src')) F.srcOnly = '';
     if (t.dataset.all === 'src' && SRV) SRV.forEach((k) => { F.src[k] = true; });
     else if (t.dataset.all) bandsKnown.forEach((b) => { F.bands[b] = true; });
     if (t.dataset.none === 'src' && SRV) SRV.forEach((k) => { F.src[k] = false; });
@@ -394,7 +431,7 @@ const Dxc = (() => {
         ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : s.mode === 'OHF' ? `the OHF palette: open-hf-2800 at ${fmtKhz(s.khz)} kHz, its bursts and frames, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}${fastBtn(s)}</td>`;
       case 'call': return `<td class="c-call">${esc(s.call)}${voaIcon(s)}</td>`;
       // as wifilt: the distance in thousands, the bearing as an arrow turned to it
-      case 'km': return s.km != null ? `<td class="c-km"${tone(s.km, kmR)} title="${Math.round(s.az)}°"><span class="km">${thousands(Math.round(s.km))}</span>` +
+      case 'km': return s.km != null ? `<td class="c-km"${tone(s.km, kmR)} title="${Math.round(s.az)}°${SRV ? ` from ${esc(s.src)}` : ''}"><span class="km">${thousands(Math.round(s.km))}</span>` +
         `<span class="arr" style="transform:rotate(${Math.round(s.az)}deg)">↑</span></td>` : '<td class="c-km"></td>';
       case 'db': return `<td class="c-db"${tone(s.snr, dbR)}><span class="m">${meter(s.snr, dbR)}</span><span class="v">${s.snr}</span></td>`;
       case 'phase': {
@@ -461,6 +498,7 @@ const Dxc = (() => {
     }
   }
   function draw() {
+    if (SRV) srvRows();
     if (!el) return;
     const vis = COLS.filter(([c]) => !F.hidden[c] && (!PCOLS.has(c) || pcolsOn()));
     const pvis = vis.filter(([c]) => PCOLS.has(c)).map(([c]) => c);
@@ -614,7 +652,8 @@ const Dxc = (() => {
     window.addEventListener('skmap-spot', (e) => {
       marked = e.detail;
       draw();
-      const tr = el.querySelector(`tr[data-call="${CSS.escape(marked)}"]`);
+      // (the server's map stands over the page: its click marks the station there, the page stays)
+      const tr = SRV ? null : el.querySelector(`tr[data-call="${CSS.escape(marked)}"]`);
       if (tr) tr.scrollIntoView({ block: 'nearest' });
     });
   }
@@ -623,13 +662,18 @@ const Dxc = (() => {
   function update(spots, bands, workerNames) {
     bandsKnown = bands;
     workers = new Set(workerNames || []);
-    const c = SkMap.center();
-    rows = spots.map((s) => {
-      const where = SkMap.place(s), g = where ? SkMap.geo(c, where.lat, where.lon) : null;
-      return { ...s, where, km: g ? g.km : null, az: g ? g.az : null };
-    });
+    if (SRV) {
+      raw = spots.map((s) => ({ ...s, where: SkMap.place(s) }));
+      srvRows();
+    } else {
+      const c = SkMap.center();
+      rows = spots.map((s) => {
+        const where = SkMap.place(s), g = where ? SkMap.geo(c, where.lat, where.lon) : null;
+        return { ...s, where, km: g ? g.km : null, az: g ? g.az : null };
+      });
+    }
     if (!el) return;                                     // the filters alone (linkmap.js)
-    watchNew(rows);
+    watchNew(SRV ? raw : rows);
     if (!menu) draw(); else onChange(rows.filter((s) => pass(s)), marked);   // keep an open menu's focus
   }
 
@@ -648,7 +692,7 @@ const Dxc = (() => {
   // the cluster's own columns only (Dan, 2026-12-02: two "clear filters" on
   // one page): the modes, bands, continents and age are the whole page's
   // filters, cleared by the bands table's button
-  const OWN = ['call', 'regex', 'kmMin', 'kmMax', 'azMin', 'azMax', 'dbMin', 'dbMax', 'spMin', 'spMax', 'country', 'src', 'nocq'];
+  const OWN = ['call', 'regex', 'kmMin', 'kmMax', 'azMin', 'azMax', 'dbMin', 'dbMax', 'spMin', 'spMax', 'country', 'src', 'srcOnly', 'nocq'];
   function ownFiltered() { return active.call() || active.km() || active.db() || active.speed() || !!F.country || active.src() || (W.only && W.calls.length > 0) || F.nocq !== DEF.nocq; }
   function clearOwn() {
     const d = JSON.parse(JSON.stringify(DEF));
@@ -676,6 +720,13 @@ const Dxc = (() => {
     save();
     if (el) draw();
   }
+  function setSrc(k, on) {                               // the server's page: one station in or out
+    F.srcOnly = '';
+    F.src[k] = !!on;
+    if (menu && menu.dataset.c === 'src') closeMenu();
+    save();
+    if (el) draw();
+  }
   function setAge(a) {
     if (![5, 10, 15, 30].includes(a)) return;
     F.age = a;
@@ -689,11 +740,12 @@ const Dxc = (() => {
   // knows — the skimmer's, the spots' (a peer's) and any set before.
   const GROUP = { mode: ['modes', ['mode']], band: ['bands', ['khz', 'band']], cont: ['conts', ['country']], src: ['src', ['src']] };
   const groupKeys = (g) => (g === 'modes' ? Object.keys(DEF.modes) : g === 'conts' ? CONTS.map(([c]) => c)
-    : g === 'src' ? [...new Set([...(SRV || []), ...rows.map((s) => s.src), ...Object.keys(F.src)].filter(Boolean))]
+    : g === 'src' ? (SRV ? srvKeys() : [...new Set([...rows.map((s) => s.src), ...Object.keys(F.src)].filter(Boolean))])
     : [...new Set([...bandsKnown, ...rows.map((s) => s.band), ...Object.keys(F.bands)].filter(Boolean))]);
   function setGroup(kind, only) {
     const [g, cols] = GROUP[kind] || [];
     if (!g) return;
+    if (g === 'src') F.srcOnly = SRV && only != null ? only : '';
     F[g] = only == null ? (g === 'modes' ? { ...ALL_MODES } : {})
       : Object.fromEntries([...new Set([...groupKeys(g), only])].map((k) => [k, k === only]));
     if (menu && cols.includes(menu.dataset.c)) closeMenu();
@@ -750,10 +802,10 @@ const Dxc = (() => {
     }
     if (F.spMin > 0 || F.spMax < 99) out.push({ id: 'speed', text: `${F.spMin}–${F.spMax} WPM`, tip: 'the WPM column\'s filter — × shows every speed' });
     if (F.country) out.push({ id: 'country', text: `country “${F.country}”`, tip: 'the Country column\'s filter: only countries whose name has these letters — × shows every country' });
-    if (SRV) {
-      for (const k of Object.keys(F.src)) {
-        if (F.src[k] === false) out.push({ id: `src:${k}`, text: `${k} hidden`, tip: `the From column's filter: ${k}'s spots are left out — × brings them back` });
-      }
+    if (SRV && F.srcOnly) {
+      out.push({ id: 'src:*', text: `only ${F.srcOnly}`, tip: `only what ${F.srcOnly} heard, everywhere on the page — × shows every station's spots again` });
+    } else if (SRV) {
+      group('src', srvKeys(), (k) => F.src[k] !== false, (k) => k, 'every station');
     } else {
       for (const [k, n] of [['here', 'this spotter\'s own spots'], ['worker', 'the workers\' spots'], ['peer', 'the peers\' spots']]) {
         if (F.src[k] === false) out.push({ id: `src:${k}`, text: `${n} hidden`, tip: `the From column's filter: ${n} are left out — × brings them back` });
@@ -776,7 +828,7 @@ const Dxc = (() => {
       case 'db': F.dbMin = d.dbMin; F.dbMax = d.dbMax; break;
       case 'speed': F.spMin = d.spMin; F.spMax = d.spMax; break;
       case 'country': F.country = ''; break;
-      case 'src': F.src[v] = true; break;
+      case 'src': F.srcOnly = ''; if (v === '*') F.src = {}; else F.src[v] = true; break;
       default: return;
     }
     closeMenu();
@@ -786,22 +838,44 @@ const Dxc = (() => {
   // the spots other parts of the page count (the band ladder, its heat map)
   // pass the same filters — skip: the ones they show their own way
   const passes = (s, skip) => pass(placed(s), skip);
+  // the server's page: the rows as the filters leave their stations (each passes or not: skip as in pass) …
+  const srvShown = (skip) => rows.filter((s) => pass(s, skip));
+  // … and every station's own spots, whichever stations are filtered: call → [spot]
+  function perStation(skip) {
+    const out = new Map(), no = new Set([...(skip || []), 'src']);
+    for (const s of raw) {
+      for (const r of s.reporters || []) {
+        const v = ofStation(s, r);
+        if (!pass(v, no)) continue;
+        if (!out.has(r.src)) out.set(r.src, []);
+        out.get(r.src).push(v);
+      }
+    }
+    return out;
+  }
   return { mount, update, age: () => F.age, modeOn: (m) => F.modes[m] !== false, setMode, setAge,
            bandOn: (b) => F.bands[b] !== false, setBand, contOn: (c) => F.conts[c] !== false, setCont,
            setOnly: (kind, k) => setGroup(kind, k), setAll: (kind) => setGroup(kind, null), passes,
            clear, filtered: () => Object.values(active).some((f) => f()) || (W.only && W.calls.length > 0), watched,
            chips, unchip, setFast,
-           setServer: (stations, wf) => {
+           // stations: the calls online; wf: those that share their waterfall; at: call → { lat, lon }, kept for
+           // one that goes offline while its spots are still here
+           setServer: (stations, wf, at) => {
              SRV = [...(stations || [])];
              SRV_WF = new Set(wf || []);
+             for (const [k, v] of at || []) SRV_LL.set(k, v);
              if (!F.srvSeen) {                       // the server's first look: From on — it is the point there
                F.srvSeen = true;
                F.hidden.src = false;
                save();
              }
              const m = el && el.querySelector('.dxc-bar h2 .mut');
-             if (m) m.textContent = 'every station\'s spots, a station heard once a row · the arrow in a column\'s head filters by it';
+             if (m) {
+               m.textContent = 'every station\'s spots, a station heard once a row · km from the station in From · the arrow in a column\'s head filters by it';
+               // the filters' chips stand over the map there, not under a legend
+               for (const x of el.querySelectorAll('.dxc-bar [title], .dxc-watch [title]')) x.title = x.title.replace(/under the bands' legend/g, 'over the map');
+             }
              if (el) draw();
            },
-           srcOn: (k) => F.src[k] !== false };
+           srcOn: (k) => F.src[k] !== false, setSrc, srcOnly, srvShown, perStation };
 })();

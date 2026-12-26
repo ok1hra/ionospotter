@@ -1,9 +1,10 @@
 // server-app.js — the IonoSpotter Server's page (docs/SERVER.md): every
-// station's spots as one stream. The map, the DX cluster and their filters
-// are the station's own (map.js, dxc.js in its server mode); this file only
-// fetches /api/stations and /api/spots, draws the header — the stations
-// online and a bar each of what it spotted in 30 min — and the palette of
-// the stations behind a spot's "+N".
+// station's spots as one stream. From the top: the world (worldmap.js), the
+// modes by band and continent (the station's own table, ladder.js), the QTHs,
+// the DX cluster (dxc.js in its server mode) — one filter for all of them,
+// the cluster's. This file fetches /api/stations and /api/spots, draws the
+// header, the bands' and the QTHs' tables and the palette of the stations
+// behind a spot's "+N"; and the comparison.
 'use strict';
 
 const $ = (q) => document.querySelector(q);
@@ -17,7 +18,7 @@ function fmtKhz(khz, d = 1, sep = ' ') {
 const status = null;                // dxc.js asks it for a band's phasing: none here
 const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16);
 
-const S = { stations: [], raw: [], list: [], skew: 0, mounted: false, shown: [], marked: null, at: 0 };
+const S = { stations: [], raw: [], list: [], skew: 0, mounted: false, shown: [], marked: null, own: new Map(), modes: [] };
 const MAX_AGE_S = 30 * 60;
 
 // this window's own id (OPs: the page's windows open now, as the station's page counts them)
@@ -38,9 +39,9 @@ async function getJSON(u) {
   return r.json();
 }
 
-// ---- the header: the stations online, a bar each ---------------------------------
+// ---- the header -------------------------------------------------------------------
 function renderStations(d) {
-  const key = (l) => l.map((s) => `${s.call}${s.wf ? '+' : ''}`).join(' ');
+  const key = (l) => l.map((s) => `${s.call}${s.wf ? '+' : ''}${s.loc || ''}`).join(' ');
   const was = key(S.stations);
   S.stations = d.stations || [];
   S.info = d;                       // the header's telnet and OPs (drawHead)
@@ -82,9 +83,11 @@ $('#srv-note-x')?.addEventListener('click', () => {
   $('#srv-note').hidden = true;
 });
 
-// the DX cluster's server mode: the stations, and those that share their waterfall
+// the DX cluster's server mode: the stations, those that share their waterfall, and where each is
+const placeOf = (s) => SkMap.locToLL(s.loc) || SkMap.locate(s.call);   // no locator: its DXCC
 function serverMode() {
-  Dxc.setServer(S.stations.map((s) => s.call), S.stations.filter((s) => s.wf).map((s) => s.call));
+  Dxc.setServer(S.stations.map((s) => s.call), S.stations.filter((s) => s.wf).map((s) => s.call),
+                S.stations.map((s) => [s.call, placeOf(s)]).filter(([, at]) => at));
 }
 
 function drawHead() {
@@ -99,39 +102,118 @@ function drawHead() {
     // the version after OPs (Dan, 2026-12-11 — the station's header the same, app.js renderStatus)
     d.version ? `<span class="hdr-ver" title="${esc(`IonoSpotter Server ${d.version}`)}">v${esc(d.version.replace(/-.*/, ''))}</span>` : '',
   ].filter(Boolean).join(' <span class="hdr-sep" aria-hidden="true"></span> ');
-  $('#srv-list').innerHTML = n ? S.stations.map((s) => {
-    const on = (s.on || []).map((x) => x.replace(':', ' ')).join(', ');
-    const tip = [`${s.call}${s.loc ? ` · ${s.loc}` : ''}${s.name ? ` · ${s.name}` : ''}`, `IonoSpotter ${s.version}`,
-      `online since ${utc(s.since)} UTC`, on ? `decodes ${on}` : 'decodes nothing now'].join('\n');
-    return `<button type="button" class="srv-st${Dxc.srcOn(s.call) ? '' : ' off'}" data-st="${esc(s.call)}" title="${esc(tip)}">` +
-      `<span class="dot"></span><b>${esc(s.call)}</b>${s.loc ? ` <small>${esc(s.loc)}</small>` : ''}` +
-      `${s.wf ? ' <span class="wf" title="shares its waterfall through this server">' + SkTheme.icon('sound') + '</span>' : ''}` +
-      `${s.name ? ` <small class="mut">${esc(s.name)}</small>` : ''}</button>`;
-  }).join('') : '<span class="mut">no station online</span>';
-  renderBars();
 }
 
-function renderBars() {
-  const el = $('#srv-bars'), list = S.stations;
-  if (!list.length) { el.innerHTML = ''; return; }
-  const max = Math.max(1, ...list.map((s) => s.spots30 || 0));
-  const H = 90;
-  el.innerHTML = `<div class="bars">${list.map((s) => {
-    const v = s.spots30 || 0, h = Math.max(v ? 2 : 0, Math.round((v / max) * H));
-    return `<button type="button" class="bar${Dxc.srcOn(s.call) ? '' : ' off'}" data-st="${esc(s.call)}" ` +
-      `title="${esc(`${s.call}: ${v} station${v === 1 ? '' : 's'} spotted in 30 min — click: only ${s.call}'s spots`)}">` +
-      `<span class="v">${v}</span><span class="col" style="height:${h}px"></span><span class="l">${esc(s.call)}</span></button>`;
-  }).join('')}</div>`;
+// ---- the modes by band and continent ---------------------------------------------------
+// The station's table (app.js renderStatus) over every station's spots: a row a band, the stacked bar of its modes,
+// each mode's number, the continents' heat map — the eyes of all three, and who decodes the band now in place of
+// the decoders of one machine. The numbers pass every filter of the page; a mode or a band left out stays, grey.
+const BANDS_DOWN = ['6m', '10m', '12m', '15m', '17m', '20m', '30m', '40m', '60m', '80m', '160m', '630m', '2200m'];   // the highest on top
+const num = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const plural = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
+function drawModes() {
+  const age = Dxc.age(), list = Dxc.srvShown(new Set(['mode', 'band']));
+  const on = new Map();                             // band → mode → the stations that decode it now
+  for (const s of S.stations) {
+    for (const x of s.on || []) {
+      const [b, m] = x.split(':');
+      if (!on.has(b)) on.set(b, new Map());
+      if (!on.get(b).has(m)) on.get(b).set(m, []);
+      on.get(b).get(m).push(s.call);
+    }
+  }
+  const bands = BANDS_DOWN.filter((b) => on.has(b) || list.some((s) => s.band === b));
+  const modes = LADDER_MODES.filter(([m]) => list.some((s) => s.mode === m) || [...on.values()].some((x) => x.has(m)));
+  S.modes = modes.map(([m]) => m);
+  const n = new Map(bands.map((b) => [b, Object.fromEntries(modes.map(([m]) => [m, 0]))]));
+  for (const s of list) if (n.has(s.band) && s.mode in n.get(s.band)) n.get(s.band)[s.mode]++;
+  const total = (v, all) => modes.reduce((a, [m]) => a + (all || modeOn(m) ? v[m] : 0), 0);
+  const max = Math.max(1, ...bands.map((b) => total(n.get(b), true)));
+  const counted = list.filter((s) => Dxc.bandOn(s.band) && modeOn(s.mode));
+  const heat = heatByBand(bands.filter((b) => Dxc.bandOn(b)), (b) => counted.filter((s) => s.band === b), null, age * 60), heatRows = [];
+  const what = 'the map, the bands, the QTHs and the DX cluster';
+  const eye = (m, cls, inner) => `<button type="button" class="${cls}${modeOn(m) ? '' : ' x'}" data-mode="${m}" aria-pressed="${modeOn(m)}" aria-haspopup="menu" ` +
+    `title="${m} ${modeOn(m) ? 'counted' : 'left out'} — click: OFF/ON, ONLY ${m}, or ALL the modes (${what})">${inner}</button>`;
+  const cols = 4 + modes.length + 1 + CONT.length + 2;
+  let h = `<tr class="head-row legend-row"><th colspan="${cols}" class="l"><div class="lad-legend">${modes.map(([m, c]) =>
+    eye(m, 'lg', `${modeOn(m) ? EYE_ON : EYE_OFF}<i class="m-${c}"></i>${m} <b>${num(list.filter((s) => s.mode === m && Dxc.bandOn(s.band)).length)}</b>`)).join('')}</div></th></tr>` +
+    `<tr class="head-row"><th></th><th class="l">band</th><th class="n" title="a call on a band in a mode once, whoever heard it">spots</th><th class="l bar" title="the band's spots by mode, in the modes' order and colours"></th>` +
+    modes.map(([m, c]) => `<th class="mcol">${eye(m, 'lg', `${modeOn(m) ? EYE_ON : EYE_OFF}<span><i class="m-${c}"></i>${m}</span>`)}</th>`).join('') +
+    '<th class="hm-pad"></th>' + CONT.map((c) => `<th class="hm${contOn(c) ? '' : ' x'}"><button type="button" data-cont="${c}" aria-pressed="${contOn(c)}" aria-haspopup="menu" ` +
+      `title="${CONT_NAME[c]}: ${contOn(c) ? `the stations heard on the band in the last ${age} min, by any QTH — the modes counted, each call once` : 'left out'}. ` +
+      `Click: OFF/ON, ONLY ${CONT_NAME[c]}, or ALL the continents (${what})">${contOn(c) ? EYE_ON : EYE_OFF}<span>${c}</span></button></th>`).join('') +
+    '<th class="hm-pad"></th><th class="l w" title="the QTHs that decode the band now, in any mode">decoded by</th></tr>';
+  for (const b of bands) {
+    const v = n.get(b), off = !Dxc.bandOn(b), all = total(v, true), cnt = total(v), who = on.get(b) || new Map();
+    const tip = esc(`${b}, spots in ${age} min: ${modes.filter(([m]) => v[m] || who.has(m)).map(([m]) => `${m} ${num(v[m])}${modeOn(m) ? '' : ' (left out)'}`).join(' · ') || 'none'}`);
+    const calls = [...new Set([...who.values()].flat())].sort();
+    const whoTip = calls.map((c) => `${c}: ${[...who].filter(([, l]) => l.includes(c)).map(([m]) => m).join(' ')}`).join('\n');
+    h += `<tr class="${off ? 'off-map' : ''}"><td class="eye"><button type="button" data-band="${b}" aria-pressed="${!off}" aria-haspopup="menu" ` +
+      `title="${b} ${off ? 'left out' : 'shown'} — click: OFF/ON, ONLY ${b}, or ALL the bands (${what})">${off ? EYE_OFF : EYE_ON}</button></td>` +
+      `<td class="b" style="color:${SkMap.bandColor(b)}">${b}</td><td class="n sp" title="${tip}">${num(cnt)}${all !== cnt ? `<span class="all">(${num(all)})</span>` : ''}</td>` +
+      `<td class="bar stack" title="${tip}"><span>${modes.filter(([m]) => v[m]).map(([m, c]) => `<i class="m-${c}${modeOn(m) ? '' : ' x'}" style="width:${((100 * v[m]) / max).toFixed(1)}%"></i>`).join('')}</span></td>` +
+      modes.map(([m]) => `<td class="mcol${modeOn(m) ? '' : ' x'}${v[m] ? '' : ' z'}"${who.has(m) ? '' : ` title="no QTH decodes ${m} on ${b} now"`}>${v[m] ? num(v[m]) : who.has(m) ? '0' : ''}</td>`).join('') +
+      `<td class="hm-pad"></td>${heatCells(heat.get(b), heatRows, off, age)}<td class="hm-pad"></td>` +
+      `<td class="w mut" title="${esc(whoTip)}">${calls.length ? (calls.length > 3 ? `${calls.length} QTHs` : esc(calls.join(', '))) : 'nobody now'}</td></tr>`;
+  }
+  // all bands: the modes' spots, the continents' stations
+  const cont = Object.fromEntries(CONT.map((c) => [c, new Set()]));
+  for (const s of counted) { const c = Cont.of(s.call); if (cont[c]) cont[c].add(s.call); }
+  const shown = list.filter((s) => Dxc.bandOn(s.band));
+  h += `<tr class="sum"><td></td><td class="b">all</td><td class="n sp">${num(counted.length)}</td><td class="bar"></td>` +
+    modes.map(([m]) => `<td class="mcol${modeOn(m) ? '' : ' x'}">${num(shown.filter((s) => s.mode === m).length)}</td>`).join('') +
+    `<td class="hm-pad"></td>${CONT.map((c) => `<td class="ct" title="${CONT_NAME[c]}: ${plural(cont[c].size, 'station')} heard, each call once">${contOn(c) ? num(cont[c].size) : ''}</td>`).join('')}<td class="hm-pad"></td><td class="w"></td></tr>`;
+  $('#ladder').innerHTML = h;
+  $('#ladder-sub').textContent = `spots in ${age} min, by mode · where the stations are · an eye: leave it out, show it alone`;
+  ladderHeat.rows = heatRows;
+  drawLadderHeat();
 }
 
-// a station's bar or chip: only its spots; again (or every station shown already only it): all
+// ---- the QTHs: a row a station — what it heard, what it decodes, its waterfall -------------
+function drawQth() {
+  const age = Dxc.age(), only = Dxc.srcOnly(), modes = LADDER_MODES.filter(([m]) => (S.modes || []).includes(m)), own = S.own;
+  const list = [...S.stations].sort((a, b) => a.call.localeCompare(b.call));
+  const heard = (s) => (own.get(s.call) || []).length;
+  const max = Math.max(1, ...list.map(heard));
+  $('#qth-sub').textContent = list.length ? 'the stations online · a row, or its diamond on the map: only its spots, with their paths · again: everyone\'s' : 'no station online';
+  $('#qth').innerHTML = !list.length ? '' : `<thead><tr><th class="q-eye"></th><th class="l">Station</th><th class="l q-loc">QTH</th><th class="l q-name">Name</th>` +
+    `<th class="q-n" title="the stations it heard in the last ${age} min: a call on a band in a mode once, the page's filters kept">Heard</th><th class="l q-bar"></th><th class="l q-on">Decodes now</th><th class="l">Waterfall</th><th class="q-since">Online</th></tr></thead><tbody>` +
+    list.map((s) => {
+      const on = Dxc.srcOn(s.call), mine = own.get(s.call) || [], by = new Map();
+      for (const x of mine) by.set(x.mode, (by.get(x.mode) || 0) + 1);
+      const tip = esc(`${s.call} heard in ${age} min: ${modes.filter(([m]) => by.get(m)).map(([m]) => `${m} ${num(by.get(m))}`).join(' · ') || 'nothing that passes the filters'}`);
+      const bands = new Map();
+      for (const x of s.on || []) { const [b, m] = x.split(':'); if (!bands.has(b)) bands.set(b, []); bands.get(b).push(m); }
+      const up = S.info && S.info.now ? S.info.now - s.since : 0, d = Math.floor(up / 86400), hr = Math.floor((up % 86400) / 3600);
+      return `<tr data-st="${esc(s.call)}" class="${on ? '' : 'off'}${s.call === only ? ' hi' : ''}">` +
+        `<td class="q-eye"><button type="button" data-src="${esc(s.call)}" aria-pressed="${on}" aria-haspopup="menu" title="${esc(`${s.call} ${on ? 'counted' : 'left out'} — click: OFF/ON, ONLY ${s.call}, or ALL the stations`)}">${on ? EYE_ON : EYE_OFF}</button></td>` +
+        `<td class="l q-call"><button type="button" title="${esc(`${s.call === only ? 'every station again' : `only ${s.call}'s spots, with their paths on the map`}${s.name ? `\n${s.name}` : ''}\nIonoSpotter ${s.version}, online since ${new Date(s.since * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`)}">${esc(s.call)}</button></td>` +
+        `<td class="l q-loc">${esc(s.loc || '')}</td><td class="l q-name">${esc(s.name || '')}</td>` +
+        `<td class="q-n" title="${tip}">${num(mine.length)}</td><td class="q-bar" title="${tip}"><span>${modes.filter(([m]) => by.get(m)).map(([m, c]) => `<i class="m-${c}" style="width:${((100 * by.get(m)) / max).toFixed(1)}%"></i>`).join('')}</span></td>` +
+        `<td class="l q-on">${BANDS_DOWN.filter((b) => bands.has(b)).map((b) => `<span><b style="color:${SkMap.bandColor(b)}">${b}</b> ${esc(bands.get(b).join(' '))}</span>`).join('') || '<span>nothing now</span>'}</td>` +
+        `<td class="l q-wf">${s.wf ? `<a href="rx/${encodeURIComponent(s.call)}/" target="_blank" rel="noopener" title="${esc(`${s.call}'s own page through this server: its waterfall, to watch and to hear (a new tab)`)}">${SkTheme.icon('sound')}open ↗</a>` : '<span class="mut">not shared</span>'}</td>` +
+        `<td class="q-since">${up > 0 ? (d ? `${d} d ${hr} h` : `${hr} h ${Math.floor((up % 3600) / 60)} min`) : ''}</td></tr>`;
+    }).join('') + '</tbody>';
+}
+// a QTH's row or its diamond: only its spots; again: everyone's
 function pickStation(call) {
-  const alone = S.stations.every((s) => (s.call === call) === Dxc.srcOn(s.call));
-  if (alone) Dxc.setAll('src'); else Dxc.setOnly('src', call);
+  if (Dxc.srcOnly() === call) Dxc.setAll('src'); else Dxc.setOnly('src', call);
 }
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-st]');
-  if (b && (b.closest('#srv-bars') || b.closest('#srv-list'))) pickStation(b.dataset.st);
+$('#qth').addEventListener('click', (e) => {
+  if (eyeClick(e) || e.target.closest('a')) return;
+  const tr = e.target.closest('tr[data-st]');
+  if (tr) pickStation(tr.dataset.st);
+});
+$('#ladder').addEventListener('click', (e) => eyeClick(e));
+// what is filtered now, over the map: a chip each, and "clear all"
+function drawChips() {
+  const list = Dxc.chips(S.modes || []);
+  $('#sv-chips').innerHTML = list.length ? filterChips(list, 'filtered') : '';
+}
+$('#sv-chips').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-unchip]');
+  if (b) Dxc.unchip(b.dataset.unchip);
+  else if (e.target.closest('.lad-clear')) Dxc.clear();
 });
 
 // ---- the map and the DX cluster ----------------------------------------------------
@@ -141,8 +223,19 @@ function mapDraw() {
     const o = last.get(s.call);
     if (!o || s.t > o.t) last.set(s.call, s);
   }
-  SkMap.update([...last.values()].map((s) => ({ ...s, hi: s.call === S.marked, watch: Dxc.watched(s.call) })),
-               { locator: S.loc || '', centre: null, call: '' });
+  WorldMap.update({ spots: [...last.values()].map((s) => ({ ...s, hi: s.call === S.marked, watch: Dxc.watched(s.call) })),
+    stations: S.stations.map((s) => ({ ...s, ...(({ lat, lon }) => ({ lat, lon }))(placeOf(s) || {}), n: (S.own.get(s.call) || []).length, on: Dxc.srcOn(s.call) })),
+    only: Dxc.srcOnly(), locator: S.loc || '' });
+}
+// the cluster drew itself, by a poll or a filter: the rest of the page after it
+function drawAll(shown, marked) {
+  S.shown = shown; S.marked = marked;
+  S.own = Dxc.perStation();
+  drawModes();
+  drawQth();
+  drawChips();
+  renderAge();
+  mapDraw();
 }
 function renderAge() {
   const a = Dxc.age();
@@ -152,17 +245,16 @@ $('#map-age').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-age]');
   if (btn) Dxc.setAge(Number(btn.dataset.age));
 });
-window.addEventListener('sk-filter', () => { renderAge(); drawHead(); });
+window.addEventListener('sk-filter', () => renderAge());
 
 function ageSpots() {
   const now = Date.now() / 1000 + S.skew;
   S.list = S.raw.map((s) => ({ ...s, age: now - s.t })).filter((s) => s.age <= MAX_AGE_S);
   if (!S.mounted) {
-    SkMap.mount($('#skmap'));
-    Dxc.mount($('#dxc'), (shown, marked) => { S.shown = shown; S.marked = marked; mapDraw(); renderAge(); });
+    WorldMap.mount($('#worldmap'), { bar: $('#wm-bar'), foot: $('#wm-foot'), pick: pickStation });
+    Dxc.mount($('#dxc'), drawAll);
     serverMode();
     S.mounted = true;
-    SkMap.update([], { locator: S.loc || '', centre: null, call: '' });
   }
   const bands = [...new Set(S.list.map((s) => s.band))];
   Dxc.update(S.list, bands, []);
@@ -232,8 +324,8 @@ document.querySelector('#nav').addEventListener('click', (e) => {
   if (!b) return;
   for (const x of document.querySelectorAll('#nav button[data-tab]')) x.classList.toggle('on', x === b);
   $('#tab-status').hidden = b.dataset.tab !== 'status';
-  $('#srv-head').hidden = b.dataset.tab !== 'status';
   $('#tab-compare').hidden = b.dataset.tab !== 'compare';
+  if (b.dataset.tab === 'status' && S.mounted) { WorldMap.redraw(); drawLadderHeat(); }   // measured while they were hidden
   if (b.dataset.tab === 'compare') cmpStations();
   else history.replaceState(null, '', location.pathname);
 });
@@ -241,7 +333,7 @@ document.querySelector('#nav').addEventListener('click', (e) => {
 // ---- the comparison (/api/compare: docs/SERVER.md "The comparison") ----------------
 const CMP_COL = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => SkTheme.c(`--s${i}`));
 const CMP = { picked: [], hours: 24, known: [] };
-const BAND_ORDER = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m'];
+const BAND_ORDER = [...BANDS_DOWN].reverse();
 const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
 
 async function cmpStations() {

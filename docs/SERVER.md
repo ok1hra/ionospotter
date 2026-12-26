@@ -196,7 +196,7 @@ the merged entries, below).
 
 ```
 [page]
-locator = JO60               ; the map's centre (4/6 characters; none = JN18)
+locator = JO60               ; where the server is: about the Pacific the map opens turned to it
 [telnet]
 port = 7300                  ; every spot of every station; 0 = off
 listen =                     ; empty = every address
@@ -239,27 +239,69 @@ and `reporters` [{src, t, khz, snr, speed, phase, how, alone, nocq}].
 
 ## The page
 
-`web-server/` (index.html, server-app.js, server.css, admin.html, admin.js)
-beside the station's own `app.css`, `map.js`, `cont.js`, `dxc.js`,
-`hardreload.js`, the map's data, the fonts and the logo — one copy of each
-in the tree, built into the server (`server.gresource.xml`). The top bar's
-strip says the stations online, the stations spotted in 30 min, telnet N,
-OPs N and the version, a `|` between them as on the station's page
-(`drawHead`). Under it the stations online (a chip each: call, square, name,
-🔊 when it shares its waterfall; its tip the version, since when, what it
-decodes) and a bar each: the stations it spotted in 30 min. A click on a
-chip or a bar shows only its spots, again every station's. The map (its age
-5 / 10 / 15 / 30 min) and the DX cluster are the station page's, the DX
-cluster in its server mode (`Dxc.setServer`): From = the station, on at a
-first look; its filter lists the stations; an entry several stations heard
-carries "+N" — a click opens the palette of each one's time, frequency, SNR,
-WPM and Φ, the loudest first ("A alone" where an antenna alone decoded it).
-The speaker: "The waterfall through the server". A new version of the server
-reloads the page by itself, Ctrl-F5's way (`hardreload.js`; not while a text
-field has the focus, a dialog or that palette is open).
+`web-server/` (index.html, server-app.js, worldmap.js, server.css,
+admin.html, admin.js) beside the station's own `app.css`, `ladder.js`,
+`map.js`, `cont.js`, `dxc.js`, `hardreload.js`, the map's data, the fonts
+and the logo — one copy of each in the tree, built into the server
+(`server.gresource.xml`). The top bar's strip says the stations online, the
+stations spotted in 30 min, telnet N, OPs N and the version, a `|` between
+them as on the station's page (`drawHead`).
+
+Under it, in the order Dan gave (2026-12-27): the map over the page's whole
+width, the modes' table, the QTHs, the DX cluster last. One filter holds for
+all four, the cluster's (`Dxc`, docs/WEB.md "One filter for the page"); what
+is filtered now stands as chips over the map (`#sv-chips`), beside the age
+(5 / 10 / 15 / 30 min).
+
+- **The world** (`worldmap.js`, `WorldMap`). The station's map is azimuthal:
+  distance and bearing true from one QTH. With spots from many QTHs that says
+  nothing about the others, so the server draws the whole Earth, longitude
+  and latitude at one scale (plate carrée: 2 : 1, the locator's own grid,
+  every place on it, Antarctica too). `map.js` stays the station's; the world
+  takes only its geography and colours (`SkMap.locate`, `locToLL`, `geo`,
+  `subsolar`, `sunAlt`, `bandColor`, `heatColor`).
+  - A **spotter's QTH** is a green diamond with its call on a plate, at its
+    locator (none: its DXCC); left out it is hollow, alone it has a frame. A
+    **station spotted** is a dot in its band's colour (a ring: not calling
+    CQ), those of one place fanned out round it.
+  - **No lines** between them until the page is filtered to one QTH
+    (`Dxc.srcOnly()`): then each of its spots gets its great circle. The
+    button is off till then and its tip says why.
+  - A drag moves it, Ctrl + wheel, a double click, two fingers and the
+    buttons zoom (1–24×). A plain wheel and, on the whole world, a finger
+    going up or down scroll the page: the map is as wide as the page and
+    there would be no way past it. The view is not kept: the page opens with
+    the whole world, its edge in the Bering Strait (a server about the
+    Pacific: in the Atlantic). In a low window the world stands in the middle
+    and goes on, dimmed, at its sides.
+  - The layers are kept in localStorage `skworld`.
+- **Modes by band and continent** (`#ladder`, `drawModes`): the station's
+  table — a row a band, the bar of its modes, the continents' heat map — with
+  a column a mode and "decoded by" (the QTHs that decode the band now) in
+  place of one machine's decoders. The eyes and their OFF / ONLY / ALL menu
+  are the station's (`ladder.js`). A call on a band in a mode counts once,
+  whoever heard it. In a mode's column 0 = decoded there, none heard; blank =
+  no QTH decodes it there now. Under 1056 px the modes' eyes and numbers
+  stand in a line over the table instead.
+- **QTHs** (`#qth`, `drawQth`): a row a station — its eye, call, square,
+  name, what it heard in the age chosen (the page's filters kept), what it
+  decodes now, its waterfall, how long it is online. A click on the row or on
+  the diamond (`pickStation`) shows only its spots, again everyone's.
+- **The DX cluster** in its server mode (`Dxc.setServer`): From = the
+  station, on at a first look; its filter lists the stations. An entry
+  several stations heard carries "+N" — a click opens the palette of each
+  one's time, frequency, SNR, WPM and Φ, the loudest first ("A alone" where
+  an antenna alone decoded it). With stations left out a row shows what the
+  first of those left heard (until 2026-12-27 "only this station" kept only
+  the entries it had heard first of all). The km and the bearing are from the
+  station in From. The speaker: "The waterfall through the server".
+
+A new version of the server reloads the page by itself, Ctrl-F5's way
+(`hardreload.js`; not while a text field has the focus, a dialog or that
+palette is open).
 
 The shared files are the station's own: a change in `web/app.css`,
-`map.js`, `cont.js`, `dxc.js` or `hardreload.js` reaches this page by
+`ladder.js`, `map.js`, `cont.js`, `dxc.js` or `hardreload.js` reaches this page by
 itself, and a change to what both headers show is made in both
 (`renderStatus` in app.js; here `drawHead`, which `renderStations` calls
 on each `/api/stations`). The server's page never calls `SkMap.compact`

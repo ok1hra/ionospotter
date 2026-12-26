@@ -56,10 +56,10 @@ node tools/design/check.mjs --scenes <the screens touched> --views desktop,table
 
 - Scenes: `status visitor stats search waterfall palette set-station
   set-receiver set-bands set-decoders set-spots set-visitors set-system log
-  about signin offline access wizard fastrx extractors linkmap server compare
-  admin`. A change in `tokens.css` or a shared rule of `app.css` = all of them
+  about signin offline access wizard fastrx extractors linkmap server server-one
+  compare admin`. A change in `tokens.css` or a shared rule of `app.css` = all of them
   (no `--scenes`).
-- Status and anything about its columns: also `--views wide,low`.
+- Status, the server's page and anything about their columns: also `--views wide,low`.
 - It needs `builddir/ionospotter` built once
   (`nice -n 19 ninja -j4 -C builddir ionospotter ionospotter-dbq`), not after
   each edit: the page is served from `web/`. And a Chromium

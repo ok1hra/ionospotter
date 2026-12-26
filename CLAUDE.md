@@ -509,8 +509,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   works offline; manager-only HTML sits
   between `<!--admin-->` markers and is cut for others; every endpoint keeps
   docs/WEB-SECURITY.md, no gzip on a manager's endpoint; the server's page
-  shares tokens.css, app.css, icons.svg, theme.js, map.js, cont.js, dxc.js,
-  hardreload.js. Status's one
+  shares tokens.css, app.css, icons.svg, theme.js, ladder.js, map.js, cont.js,
+  dxc.js, hardreload.js. Status's one
   filter is the DX cluster's (`Dxc`, `skdxc` versioned). → docs/WEB.md
 - **The design** (`web/tokens.css`, `icons.svg`, `theme.js`; `tools/design/`;
   skill `ionospotter-design`) — Carbon, Gray 100, one dark theme. **Read
@@ -582,6 +582,12 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   (localStorage or `/api/link/view`, a manager's) and never writes them.
   Gates `link-js`, `config`,
   `headless-mock`. → docs/LINK.md
+- **The server's page** (`web-server/index.html`, `server-app.js`,
+  `worldmap.js`) — the whole world over the page's width (never azimuthal:
+  spots come from many QTHs), then the modes by band and continent, the QTHs,
+  the DX cluster; one filter (`Dxc`). A QTH is a diamond, a spotted station a
+  dot; no lines until one QTH is filtered. Gate `server-page`, scenes
+  `server`, `server-one`. → docs/SERVER.md ("The page")
 - **The server's manager updates it** (admin.html; `POST /api/admin/update`,
   `/api/admin/note`) — Check / Install / Back to over the station's updater;
   the note as a strip on the public page. Gates `server-mock`,

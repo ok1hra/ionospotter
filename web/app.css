@@ -509,15 +509,15 @@ body.hdr-fold > header:hover::after, body.hdr-fold > header:has(:focus-visible):
 .ladder .lg svg, .fmenu.ladmm .lg svg { color: var(--text-2); }
 .ladder .lg.x, .ladder .lg.x svg, .fmenu.ladmm .lg.x, .fmenu.ladmm .lg.x svg, .ladder th.hm.x button, .ladder th.hm.x button svg { color: var(--text-3); }
 /* what is left out now, in words: a tag with its ×; "clear all" at the end */
-.ladder .lad-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); cursor: default; }
-.ladder .lad-chips .lc-h { color: var(--warn); }
-.ladder .lg-tag, .ladder .fchip { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--ctl-dense); padding: 0 var(--space-3); font: inherit;
+:is(.ladder, .sv-bar) .lad-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); cursor: default; }
+:is(.ladder, .sv-bar) .lad-chips .lc-h { color: var(--warn); }
+.ladder .lg-tag, :is(.ladder, .sv-bar) .fchip { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--ctl-dense); padding: 0 var(--space-3); font: inherit;
   font-size: var(--type-label-size); color: var(--warn); border: 0; border-radius: var(--radius-tag); background: var(--warn-soft); white-space: nowrap; }
-.ladder .lg-tag { cursor: pointer; } .ladder .fchip { padding-right: 0; cursor: help; }
+.ladder .lg-tag { cursor: pointer; } :is(.ladder, .sv-bar) .fchip { padding-right: 0; cursor: help; }
 .ladder .lg-tag b { font-weight: var(--weight-regular); }
-.ladder .fchip button { min-width: var(--ctl-dense); min-height: var(--ctl-dense); border: 0; border-radius: var(--radius-round); background: transparent; color: var(--warn); cursor: pointer; padding: 0; }
-.ladder .lg-tag:hover, .ladder .fchip button:hover { color: var(--text); background: var(--hover); }
-.ladder .lad-clear { margin: 0; min-height: var(--ctl-dense); padding: 0 var(--space-3); font-size: var(--type-label-size); }
+:is(.ladder, .sv-bar) .fchip button { min-width: var(--ctl-dense); min-height: var(--ctl-dense); border: 0; border-radius: var(--radius-round); background: transparent; color: var(--warn); cursor: pointer; padding: 0; }
+.ladder .lg-tag:hover, :is(.ladder, .sv-bar) .fchip button:hover { color: var(--text); background: var(--hover); }
+:is(.ladder, .sv-bar) .lad-clear { margin: 0; min-height: var(--ctl-dense); padding: 0 var(--space-3); font-size: var(--type-label-size); }
 /* a low window's bands' column (Dan, 2026-12-22): the legend one button as the map's layers — its swatches
    in the bars' order, a mode left out grey, "N hidden" — and its menu a mode a line (.ladmm, in the body);
    the ladder measured at its narrowest (.no-act) has it so too */

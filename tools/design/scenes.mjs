@@ -60,7 +60,10 @@ export const SCENES = {
   extractors: { views: MAIN, path: '/extractors.html', full: true, wait: 2000 },
   linkmap: { views: ['desktop', 'mobile'], path: '/linkmap.html', wait: 2000 },
   // the IonoSpotter Server's pages (web-server/), their data from fakeserver.mjs
-  server: { views: MAIN, viewer: 'server', full: true, ready: "document.querySelector('#dxc table')", wait: 1200 },
+  server: { views: [...MAIN, 'wide', 'low'], viewer: 'server', full: true, ready: "document.querySelector('#qth tbody tr')", wait: 1200 },
+  // … filtered to one QTH: its paths on the map, its numbers in both tables
+  'server-one': { views: MAIN, viewer: 'server', ready: "document.querySelector('#qth tr.hi')", wait: 600,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#qth tr[data-st=\"W1TST\"] .q-call button').click()"); } },
   compare: { views: MAIN, viewer: 'server', full: true, path: '/#compare?st=OK1TST,DL0TST,G0TST&hours=168', ready: "document.querySelector('#cmp-out svg')", wait: 800 },
   admin: { views: MAIN, viewer: 'server', full: true, path: '/admin.html', ready: "document.querySelector('#adm-st td')", wait: 500 },
 };
