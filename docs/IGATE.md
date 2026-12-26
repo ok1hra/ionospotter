@@ -141,12 +141,42 @@ directory's own `src/validate.js`.
   locator, no call, a call the directory refuses). Status links ohfd.org
   while online.
 
+## The counts kept
+
+status.json counts since the start, and a restart — every settings change,
+every update — began at zero (2026-12-26, Dan asked how many messages had
+gone to APRS-IS and SondeHub, then: "přidej trvalé počty do Statistics včetně
+odkazů na jednotlivé weby"). `src/headless/igate_hist.c` keeps them:
+
+- **A frame counts once it went**: written to a verified APRS-IS connection
+  (which acknowledges nothing), answered 2xx by SondeHub or ohfd.org. The
+  sender calls `SkimHdIgateConfig.sent` with its kind: APRS-IS from OHF,
+  APRS-IS from JS8, SondeHub, ohfd.org, and what ohfd.org had from another
+  station already (`deduped`). A frame dropped, refused or waiting is not
+  counted; a heartbeat never.
+- **By the UTC day, for good**, in `<state>/ionospotter/igate-hist.tsv`: a
+  line a day (its counts and each kind's last time) and `since`, the first
+  start that had an igate. Only appended to — the day's line again, the
+  highest of each column counting, so the order two senders wrote in does not
+  matter and a torn last line costs its one frame; each start writes it anew,
+  a line a day. A file of another layout goes to `.old`; one that cannot be
+  read is left alone.
+- Made only once an igate runs; an existing one is read with all of them off
+  too. `h->ighist` outlives the igate (a POST of the passcode restarts that).
+- stats.json `igate` {since, total, last, days (the newest 400)}, for
+  everyone like status.json's counts, whatever range was asked. Statistics →
+  *Passed on* (`renderPassedOn` in app.js). Only the hub sends, so only the
+  hub counts.
+
+Gates `igate-hist`, `igate` (what is counted), `headless-mock` (stats.json).
+
 ## The page
 
 Settings → Spots out → *APRS-IS and SondeHub*, *OHFD Skimmer Directory*;
 status.json `aprsis` / `sondehub` (public without the server, the peer or
 the error — WEB-SECURITY.md); Status links aprs.fi (`/info/a/<call>`) and
 SondeHub's map while balloons went there (`renderIgate` in app.js).
+Statistics → *Passed on* holds the counts kept and a link to each service.
 
 ## Not done
 

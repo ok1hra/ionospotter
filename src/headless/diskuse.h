@@ -15,7 +15,7 @@
  *   record    [record] dir (IQ recordings)
  *   datalog   [datalog] dir (data for development)
  *   stats     the state dir's histories: stats.bin*, phase-*.bin, digi-*.bin,
- *             prop-*.tsv, disk-hist.tsv
+ *             prop-*.tsv, disk-hist.tsv, igate-hist.tsv
  *   ohf       what OHF kept (<state>/ohf: the frames' day logs, a link's files)
  *   other     the rest of the state dir (spot log, WSPR/JS8/JTTY lists,
  *             VOACAP, TLS, …)

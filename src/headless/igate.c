@@ -901,6 +901,7 @@ typedef struct {
   gint64 t;                          /* monotonic µs when queued */
   guint  tries;
   gint64 next;                       /* SondeHub: not before (monotonic µs) */
+  SkimIgateSent kind;                /* what it counts as once it went (the count kept) */
 } Job;
 
 static void job_free(gpointer p) {
@@ -913,6 +914,8 @@ static void job_free(gpointer p) {
 
 struct _SkimHdIgate {
   gboolean aprs, sh;
+  void (*sent)(SkimIgateSent kind, gint64 t, gpointer user);
+  gpointer sent_user;
   char *call, *pass, *host, *url, *uploader, *grid4, *version;
   guint16 port;
   guint retry, sh_base;              /* s: APRS-IS's next login, SondeHub's first retry */
@@ -954,6 +957,11 @@ struct _SkimHdIgate {
   gboolean oclaimed;
   guint64 ohb, ohb_fail, osent, odeduped, odropped, oskipped, oerrors;
 };
+
+/* one went out: counted for good (no lock held) */
+static void went(SkimHdIgate *g, SkimIgateSent kind) {
+  if (g->sent) { g->sent(kind, g_get_real_time() / G_USEC_PER_SEC, g->sent_user); }
+}
 
 static gboolean stopped(SkimHdIgate *g) {
   g_mutex_lock(&g->mu);
@@ -1092,6 +1100,7 @@ static void a_session(SkimHdIgate *g, guint *wait) {
         const char *gt = strchr(j->s, '>');
         g_strlcpy(g->alast, j->s, MIN(sizeof g->alast, gt ? (gsize)(gt - j->s) + 1 : sizeof g->alast));
         g_mutex_unlock(&g->mu);
+        went(g, j->kind);
         job_free(j);
       } else {                                     /* back to the head: the next login sends it */
         g_mutex_lock(&g->mu);
@@ -1198,6 +1207,7 @@ static gpointer s_run(gpointer user) {
       }
       g_clear_pointer(&g->serr, g_free);
       g_mutex_unlock(&g->mu);
+      went(g, j->kind);
       job_free(j);
       continue;
     }
@@ -1398,13 +1408,15 @@ static gpointer o_run(gpointer user) {
     } else {
       const guint code = o_post(g, ss, sp_url, j->s, &reply, &err);
       if (code >= 200 && code < 300) {
+        const gboolean had = jbool(reply, "deduped") == 1;
         g_mutex_lock(&g->mu);
-        if (jbool(reply, "deduped") == 1) { g->odeduped++; } else { g->osent++; }
+        if (had) { g->odeduped++; } else { g->osent++; }
         g->olast_t = g_get_real_time() / G_USEC_PER_SEC;
         char *tc = jstr(j->s, "tx_call");
         g_strlcpy(g->olast, tc ? tc : "", sizeof g->olast);
         g_free(tc);
         g_mutex_unlock(&g->mu);
+        went(g, had ? SKIM_IGATE_SENT_OHFD_HAD : SKIM_IGATE_SENT_OHFD);
         job_free(j);
       } else if (err && g_cancellable_is_cancelled(g->cancel)) {
         job_free(j);
@@ -1444,6 +1456,8 @@ SkimHdIgate *skim_hd_igate_new(const SkimHdIgateConfig *c) {
   g->url = g_strdup(c->sondehub_url && *c->sondehub_url ? c->sondehub_url : SKIM_IGATE_SONDEHUB);
   g->uploader = g_strdup(c->uploader ? c->uploader : "");
   g->grid4 = g_strndup(c->grid4 ? c->grid4 : "", 4);
+  g->sent = c->sent;
+  g->sent_user = c->sent_user;
   g->retry = c->retry_s ? c->retry_s : 30;
   g->sh_base = c->retry_s ? c->retry_s : 15;
   GNetworkAddress *na = c->server && *c->server
@@ -1554,9 +1568,10 @@ static gboolean fresh_for(SkimHdIgate *g, char *key, gint64 window_s) {
   return TRUE;
 }
 
-static void push(SkimHdIgate *g, GQueue *q, char *line, guint64 *dropped) {
+static void push(SkimHdIgate *g, GQueue *q, char *line, SkimIgateSent kind, guint64 *dropped) {
   Job *j = g_new0(Job, 1);
   j->s = line;
+  j->kind = kind;
   j->t = g_get_monotonic_time();
   g_queue_push_tail(q, j);
   while (g_queue_get_length(q) > QUEUE_MAX) {
@@ -1576,7 +1591,7 @@ void skim_hd_igate_ohfd(SkimHdIgate *g, const SkimIgateOhfd *ev, const char *ban
     if (!pk) {
       g->arefused++;
     } else if (fresh(g, g_strdup_printf("a|%s|%u|%u|%s", up, ev->schema, ev->seq, band ? band : ""))) {
-      push(g, &g->aq, pk, &g->adropped);
+      push(g, &g->aq, pk, SKIM_IGATE_SENT_APRS_OHF, &g->adropped);
       pk = NULL;
     }
     g_mutex_unlock(&g->mu);
@@ -1587,7 +1602,7 @@ void skim_hd_igate_ohfd(SkimHdIgate *g, const SkimIgateOhfd *ev, const char *ban
                                      frame_start);
     g_mutex_lock(&g->mu);
     if (body && fresh(g, g_strdup_printf("s|%s|%u|%u|%s", up, ev->schema, ev->seq, band ? band : ""))) {
-      push(g, &g->sq, body, &g->sdropped);
+      push(g, &g->sq, body, SKIM_IGATE_SENT_SONDEHUB, &g->sdropped);
       body = NULL;
     }
     g_mutex_unlock(&g->mu);
@@ -1608,7 +1623,7 @@ void skim_hd_igate_ohfd(SkimHdIgate *g, const SkimIgateOhfd *ev, const char *ban
       }
       g->od_ring[(g->od_rh + g->od_rn++) % OD_RING] = g_get_monotonic_time();
       if (g->od_spots) {                         /* else heartbeats only: counted, not sent */
-        push(g, &g->oq, body, &g->odropped);
+        push(g, &g->oq, body, SKIM_IGATE_SENT_OHFD, &g->odropped);
         body = NULL;
       }
     }
@@ -1658,7 +1673,7 @@ void skim_hd_igate_tnc2(SkimHdIgate *g, const char *src, const guint8 *info, gsi
     char *key = g_strdup_printf("t|%s|%.*s", up, (int)MIN(n, 300), (const char *)info);
     g_free(up);
     if (fresh(g, key)) {
-      push(g, &g->aq, pk, &g->adropped);
+      push(g, &g->aq, pk, SKIM_IGATE_SENT_APRS_OHF, &g->adropped);
       pk = NULL;
     }
   }
@@ -1696,7 +1711,7 @@ void skim_hd_igate_js8_grid(SkimHdIgate *g, const char *from, const char *grid, 
       g_free(key);
     } else if (fresh_for(g, key, SKIM_IGATE_JS8_DEDUP_S)) {
       js8_hour_add(g);
-      push(g, &g->aq, pk, &g->adropped);
+      push(g, &g->aq, pk, SKIM_IGATE_SENT_APRS_JS8, &g->adropped);
       pk = NULL;
     }
     g_free(up);
@@ -1721,7 +1736,7 @@ void skim_hd_igate_js8_cmd(SkimHdIgate *g, const char *from, const char *text) {
       g_free(key);
     } else if (fresh_for(g, key, SKIM_IGATE_JS8_DEDUP_S)) {
       js8_hour_add(g);
-      push(g, &g->aq, pk, &g->adropped);
+      push(g, &g->aq, pk, SKIM_IGATE_SENT_APRS_JS8, &g->adropped);
       pk = NULL;
     }
     g_free(up);

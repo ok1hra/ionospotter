@@ -963,6 +963,14 @@ ionospotter_igate_test = executable('ionospotter-igate-test',
   dependencies : [glib_dep, gio_dep, soup_dep, m_dep],
 )
 test('igate', ionospotter_igate_test, timeout : 60)
+# gate igate-hist: what the igate sent, kept by the UTC day (igate_hist.c) —
+# over a restart, a torn line, two senders at once, a file not ours, one
+# that cannot be read; the JSON the page reads.
+test('igate-hist', executable('ionospotter-igate-hist-test',
+    ['src/igate_hist_test.c', 'src/headless/igate_hist.c'],
+    include_directories : [include_directories('src'), engine_inc],
+    dependencies : [glib_dep],
+  ), timeout : 30)
 # gate js8-aprs: JS8's @APRSIS messages put together (js8_aprs.c) from the
 # data frames' text (js8_unpack.c: Huffman, JSC with web/js8/js8-jsc.bin)
 # against WIFILT's js8-protocol.js (tests/js8/aprs-vectors.txt, made by
@@ -1160,6 +1168,7 @@ headless_sources = files(
   'src/headless/speedtest.c',       # the connection's speed: M-Lab ndt7
   'src/headless/mqtt.c',            # [mqtt]: a value from an MQTT broker in the page's top bar
   'src/headless/igate.c',           # [aprsis], [sondehub]: OHF / JS8 to APRS-IS and SondeHub
+  'src/headless/igate_hist.c',      # … what it sent, by the day (Statistics)
   'src/headless/deepcw_model.c',    # the DeepCW model: check, fetch
   'src/headless/dxcc.c',            # a call's DXCC, from the map's data
   'src/headless/discovery.c',       # instances finding each other on the LAN

@@ -170,6 +170,10 @@ mkdir -p "$T/state/ionospotter"
   printf '2\t1798000000\t1798000000\tJS8\t40m\t7079500\t-12\tOK2ABC\tOK1TST\t-\tMSG\t0\t0\t%s\t-\n' "$(printf 'SEE YOU ON 40M <b>' | base64 -w0)"
   printf '4\t1798000100\t1798000100\tOHF\t20m\t14116500\t3\tOK2DGR\tOK1TST/P\t-\tFILE\t8\t0\t%s\t%s\n' "$(printf 'log.adi · 2600 B' | base64 -w0)" "$(printf 'files/20261224/101010-OK2DGR-log.adi.incomplete' | base64 -w0)"
 } > "$T/state/ionospotter/inbox.tsv"
+# what the igate sent before (igate_hist.h): two days, the older one's line twice (its counts grew)
+printf '%s\n' $'# ionospotter igate v1\tsince\t1798000000' $'2026-12-23\t1\t0\t0\t0\t0\t1798020000\t0\t0\t0\t0' \
+  $'2026-12-23\t2\t0\t1\t0\t0\t1798020060\t0\t1798020070\t0\t0' $'2026-12-24\t0\t3\t0\t0\t0\t0\t1798100000\t0\t0\t0' \
+  > "$T/state/ionospotter/igate-hist.tsv"
 "$HL" --config "$T/headless.ini" > "$T/log" 2>&1 &
 PID=$!
 
@@ -364,6 +368,12 @@ vo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sy
 check "status.json from outside: no memory readings" $?
 [[ $(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | python3 -c "import json,sys; g=json.load(sys.stdin)['global']; print([k for k in g if k.startswith('mem_') and g[k] is not None], g['rp_load'], g['cpu'] is not None)" 2>&1) == "[] None True" ]]
 check "stats.json from outside: the memory's series null (the CPU there)" $?
+# what the igate sent (igate_hist.c): kept from the runs before, for everyone as status.json's counts
+igw="{'since': 1798000000, 'total': [2, 3, 1, 0, 0], 'last': [1798020060, 1798100000, 1798020070, None, None], 'days': [['2026-12-24', 0, 3, 0, 0, 0], ['2026-12-23', 2, 0, 1, 0, 0]]}"
+ig() { python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('igate'), 'disk' in d)" 2>&1; }
+igl=$(curl -s "$M/stats.json?hours=1" | ig)
+igo=$(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | ig)
+[[ $igl == "$igw True" && $igo == "$igw False" ]]; check "stats.json: what the igate sent, kept over a restart — at home and from outside ($igl / $igo)" $?
 # [mqtt]: the stand-in broker's retained values, one a topic in the config's
 # order — for everyone, the broker and the topics for the manager only
 mq() { python3 -c "import json,sys; m=json.load(sys.stdin)['mqtt']; print(m['up'], m.get('broker'), m.get('state'), ' | '.join(' '.join(str(x) for x in (v['prefix'], v['value'], v['suffix'], v.get('topic'), v.get('from'))) for v in m['values']))" 2>&1; }

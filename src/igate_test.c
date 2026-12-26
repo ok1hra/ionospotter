@@ -383,6 +383,21 @@ static gboolean wait_for(Srv *s, int n, int ms) {
 
 static const char *line_at(Srv *s, guint i) { return i < s->lines->len ? g_ptr_array_index(s->lines, i) : ""; }
 
+/* what the client says went (igate_hist.h keeps it): a count a kind */
+static gint went[SKIM_IGATE_SENT_N];
+static void sent_cb(SkimIgateSent kind, gint64 t, gpointer u) {
+  if (u == went && t > 1700000000) { g_atomic_int_inc(&went[kind]); }
+}
+static gboolean went_is(int ohf, int js8, int sh, int od, int had) {
+  const int w[SKIM_IGATE_SENT_N] = { ohf, js8, sh, od, had };
+  gboolean ok = TRUE;
+  for (guint k = 0; k < SKIM_IGATE_SENT_N; k++) {
+    ok = ok && g_atomic_int_get(&went[k]) == w[k];
+    g_atomic_int_set(&went[k], 0);
+  }
+  return ok;
+}
+
 static void client_aprs(void) {
   Srv s = { .verified = TRUE, .conns = 2 };
   srv_start(&s);
@@ -390,7 +405,7 @@ static void client_aprs(void) {
   char server[32];
   g_snprintf(server, sizeof server, "127.0.0.1:%u", s.port);
   SkimHdIgateConfig c = { .aprs = TRUE, .call = "OK1HRA-10", .passcode = "12345", .server = server,
-                          .version = "IonoSpotter 0.18.3", .retry_s = 1 };
+                          .version = "IonoSpotter 0.18.3", .retry_s = 1, .sent = sent_cb, .sent_user = went };
   SkimHdIgate *g = skim_hd_igate_new(&c);
   SkimIgateOhfd e = sample(0, "{\"kind\":\"beacon\",\"caps\":1,\"tag\":\"POTA\"}");
   skim_hd_igate_ohfd(g, &e, "20m", 0, 3);
@@ -409,8 +424,12 @@ static void client_aprs(void) {
   CHECK(g_str_has_prefix(line_at(&s, 2), "1|NT7S-11>APOHF1"), "seq 6 %s", line_at(&s, 2));
   spin(300);
   CHECK(srv_count(&s) == 3, "nothing more (%d)", srv_count(&s));
+  skim_hd_igate_js8_grid(g, "OK2ABC", "JN89HK", 7079000.0, -12.0);
+  CHECK(wait_for(&s, 4, 3000) && has(line_at(&s, 3), "OK2ABC>APJ8CL"), "JS8's: %s", line_at(&s, 3));
+  spin(200);
+  CHECK(went_is(3, 1, 0, 0, 0), "counted as they went: 3 of OHF, 1 of JS8");
   char *j = skim_hd_igate_aprs_json(g, TRUE);
-  CHECK(has(j, "\"state\":\"verified\"") && has(j, "\"sent\":3") && has(j, "\"last\":\"NT7S-11\""), "status %s", j);
+  CHECK(has(j, "\"state\":\"verified\"") && has(j, "\"sent\":4") && has(j, "\"last\":\"OK2ABC\""), "status %s", j);
   printf("  APRS-IS status: %s\n", j);
   g_free(j);
   j = skim_hd_igate_aprs_json(g, FALSE);
@@ -434,7 +453,7 @@ static void client_aprs(void) {
   j = skim_hd_igate_aprs_json(g, TRUE);
   CHECK(has(j, "\"state\":\"unverified\"") && has(j, "\"sent\":0") && has(j, "passcode"), "unverified %s", j);
   g_free(j);
-  CHECK(srv_count(&u) == 0, "nothing sent unverified");
+  CHECK(srv_count(&u) == 0 && went_is(0, 0, 0, 0, 0), "nothing sent unverified, nothing counted");
   skim_hd_igate_free(g);
   g_socket_listener_close(u.l);             /* the stand-in waits on its line: closing ends it */
   g_thread_join(th);
@@ -479,7 +498,7 @@ static void client_sondehub(void) {
   char url[64];
   g_snprintf(url, sizeof url, "http://127.0.0.1:%u/amateur/telemetry", port);
   SkimHdIgateConfig c = { .sondehub = TRUE, .sondehub_url = url, .uploader = "OK1HRA", .grid4 = "JO60WA",
-                          .version = "IonoSpotter 0.18.3", .retry_s = 1 };
+                          .version = "IonoSpotter 0.18.3", .retry_s = 1, .sent = sent_cb, .sent_user = went };
   SkimHdIgate *g = skim_hd_igate_new(&c);
   SkimIgateOhfd e = sample(1, "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,"
                               "\"voltage_mv\":4100,\"speed_kt\":30,\"gps_live\":true,\"status_bits\":0}");
@@ -512,6 +531,7 @@ static void client_sondehub(void) {
   CHECK(h.bodies->len == 3, "a 400 is not tried again (%u)", h.bodies->len);
   j = skim_hd_igate_sondehub_json(g, FALSE);
   CHECK(has(j, "\"dropped\":1") && !has(j, "url"), "dropped, the public status %s", j);
+  CHECK(went_is(0, 0, 1, 0, 0), "counted once: neither the 500 nor the 400");
   g_free(j);
   skim_hd_igate_free(g);
   soup_server_disconnect(srv);
@@ -735,7 +755,7 @@ static void client_ohfd(void) {
   SkimHdIgateConfig c = { .ohfd = TRUE, .ohfd_url = url, .ohfd_call = "ok1hra", .grid4 = "JO60WA",
                           .ohfd_web_url = "https://ionospotter.example.net", .ohfd_rig = "Red Pitaya",
                           .ohfd_antenna = "Wire", .ohfd_token = "s3cret-token", .ohfd_spots = TRUE, .ohfd_hb_s = 3,
-                          .version = "IonoSpotter 0.18.6", .retry_s = 1 };
+                          .version = "IonoSpotter 0.18.6", .retry_s = 1, .sent = sent_cb, .sent_user = went };
   SkimHdIgate *g = skim_hd_igate_new(&c);
   spin(1500);
   CHECK(o.hb->len == 0, "no dial scanned: no heartbeat (%u)", o.hb->len);
@@ -784,6 +804,7 @@ static void client_ohfd(void) {
   CHECK(has(j, "\"sent\":1") && has(j, "\"deduped\":1") && has(j, "\"dropped\":1") && has(j, "\"spots_24h\":3") &&
         has(j, "\"last\":\"W7ABC\"") && !has(j, "\"error\""), "the public status: %s", j);
   printf("  ohfd.org status: %s\n", j);
+  CHECK(went_is(0, 0, 0, 1, 1), "counted: one taken, one it had; not the 400");
   g_free(j);
   /* no dial any more: silent, idle */
   skim_hd_igate_ohfd_dials(g, NULL, 0);
