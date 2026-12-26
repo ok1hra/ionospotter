@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IonoSpotter Server</title>
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="server.css">
 <link rel="icon" href="logo/ionospotter-icon.svg">
 <script src="hardreload.js"></script>
+<script src="theme.js"></script>
 <script src="map/map50.js" defer></script>
 <script src="map/dxcc_prefix_aliases.js" defer></script>
 <script src="map/states.js" defer></script>
@@ -21,12 +23,12 @@
   <span class="brand"><img src="logo/ionospotter-icon-dark.svg" alt="IonoSpotter" width="30" height="30"></span>
   <div class="title"><h1 id="srv-name">IonoSpotter Server</h1><span id="version"></span></div>
   <div class="strip"><span id="srv-strip" class="mut">…</span></div>
-  <nav><button data-tab="status" class="on">Spots</button><button data-tab="compare">Compare</button><a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
-    title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)">Web ↗</a></nav>
 </header>
+<nav id="nav" aria-label="pages"><button data-tab="status" class="on"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-status"/></svg><span>Spots</span></button><button data-tab="compare"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-compare"/></svg><span>Compare</span></button><a class="nav-end" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
+  title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-web"/></svg><span>Web</span></a></nav>
 <!-- the manager's note (admin.html → /api/stations "note"): a planned outage and such; × hides that text -->
 <div class="srv-note" id="srv-note" role="status" hidden><span id="srv-note-t"></span>
-  <button type="button" id="srv-note-x" title="close — a new note shows again" aria-label="close">×</button></div>
+  <button type="button" id="srv-note-x" title="close — a new note shows again" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
 <!-- the stations online, and how many stations each spotted in 30 min (a bar each; a click shows only its spots) -->
 <section class="srv-head" id="srv-head" aria-label="the stations online">
   <div class="srv-list" id="srv-list"></div>

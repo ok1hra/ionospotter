@@ -16,6 +16,7 @@
 'use strict';
 
 const Wf = (() => {
+  const PIC_FLOOR = '#00000c';                      // design-ok: the pictures' own floor (their palettes' first colour), not the page's
   const SPANS = [0, 48000, 24000, 16000, 12000, 6000, 3000, 1500];   // 0 = the whole band
   // the DX cluster's speaker listens with the view this wide
   // around the spot (Dan, 2026-12-04)
@@ -213,7 +214,7 @@ const Wf = (() => {
   // screen's resolution; the times are IonoSpotter's (the rows' own stamps).
   const TIME_STEPS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600];
   const TIME_GAP = 14;                                 // 15 s at 1 row a second still
-  const TIME_EDGE = 'rgba(0,0,12,.9)';
+  const TIME_EDGE = SkTheme.a('--well', 0.9);
   let tcv = null, tg = null;
   // where the picture's row i stands in the view: the fast top's ramp
   // (compose(): its rows' tops, then where the rest starts), else a row a pixel
@@ -241,7 +242,7 @@ const Wf = (() => {
     d.sort((a, b) => a - b);
     const spr = d[d.length >> 1];
     const step = TIME_STEPS.find((s) => s / spr >= TIME_GAP) || TIME_STEPS[TIME_STEPS.length - 1];
-    tg.font = '11px RC, sans-serif'; tg.textBaseline = 'middle'; tg.lineJoin = 'round';
+    tg.font = SkTheme.font(11); tg.textBaseline = 'middle'; tg.lineJoin = 'round';
     let last = -Infinity;
     for (let i = 0; i + 1 < n; i++) {
       const a = rowTimes[i], b = rowTimes[i + 1];
@@ -260,7 +261,7 @@ const Wf = (() => {
   function timeMark(t, y, cw) {
     const d = new Date(t * 1000), p = (v) => String(v).padStart(2, '0');
     const s = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
-    const col = t % 60 ? '#9fb0c4' : '#e8eef6';
+    const col = t % 60 ? SkTheme.c('--text-2') : SkTheme.c('--text');
     tg.beginPath();
     tg.moveTo(0, y + 0.5); tg.lineTo(5, y + 0.5); tg.moveTo(cw - 5, y + 0.5); tg.lineTo(cw, y + 0.5);
     tg.lineWidth = 3; tg.strokeStyle = TIME_EDGE; tg.stroke();
@@ -290,13 +291,13 @@ const Wf = (() => {
   function reframe(clear) {
     const v = wanted();
     if (clear || !view.hi) {
-      g.fillStyle = '#00000c'; g.fillRect(0, 0, W, H);
+      g.fillStyle = PIC_FLOOR; g.fillRect(0, 0, W, H);
       rowTimes = []; envelope = null;
       for (const p of DPALS()) p.restamp();
     } else if (v.lo !== view.lo || v.hi !== view.hi) {
       const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H;
       tmp.getContext('2d').drawImage(cv, 0, 0);
-      g.fillStyle = '#00000c'; g.fillRect(0, 0, W, H);
+      g.fillStyle = PIC_FLOOR; g.fillRect(0, 0, W, H);
       const span = v.hi - v.lo, dx = ((view.lo - v.lo) / span) * W, dw = ((view.hi - view.lo) / span) * W;
       g.drawImage(tmp, dx, 0, dw, H);
     }
@@ -346,10 +347,10 @@ const Wf = (() => {
     if (band < 0 || !j || !j.on || !j.decoder || !j.dials) return [];
     return j.dials.filter((d) => d.rx === band && d.lo_hz && d.hi_hz);
   }
-  const PASS = { ohf: { fill: 'rgba(120,150,20,.24)', text: '#c8e06b', foot: '#7f9c1a' },
-                 jtty: { fill: 'rgba(20,140,120,.26)', text: '#7fe0d0', foot: '#1f9c88' }, wspr: { fill: 'rgba(120,10,10,.45)', text: '#e05a5a', foot: '#8a1414' },
-                 ft8: { fill: 'rgba(90,40,150,.26)', text: '#c59bff', foot: '#6b3fb0' },
-                 js8: { fill: 'rgba(160,130,20,.26)', text: '#f2d46b', foot: '#a88a12' } };
+  const PASS = { ohf: { fill: SkTheme.a('--ohf', 0.24), text: SkTheme.c('--ohf'), foot: SkTheme.a('--ohf', 0.6) },
+                 jtty: { fill: SkTheme.a('--jtty', 0.26), text: SkTheme.c('--jtty'), foot: SkTheme.a('--jtty', 0.6) }, wspr: { fill: SkTheme.a('--wspr', 0.45), text: SkTheme.c('--wspr'), foot: SkTheme.a('--wspr', 0.6) },
+                 ft8: { fill: SkTheme.a('--ft8', 0.26), text: SkTheme.c('--ft8'), foot: SkTheme.a('--ft8', 0.6) },
+                 js8: { fill: SkTheme.a('--js8', 0.26), text: SkTheme.c('--js8'), foot: SkTheme.a('--js8', 0.6) } };
   function passes() {
     const p = dpal(), d = p && p.dial();
     const idle = d && d.off && d.rx === band
@@ -403,7 +404,7 @@ const Wf = (() => {
     const list = passes();
     if (!list.length) return;
     const span = view.hi - view.lo;
-    spg.font = '700 10px RC, sans-serif'; spg.textAlign = 'right'; spg.textBaseline = 'middle';
+    spg.font = SkTheme.font(10, true); spg.textAlign = 'right'; spg.textBaseline = 'middle';
     for (const d of list) {
       const x0 = ((d.lo_hz - view.lo) / span) * w, x1 = ((d.hi_hz - view.lo) / span) * w;
       if (x1 < 0 || x0 > w) continue;
@@ -424,11 +425,11 @@ const Wf = (() => {
     const dpr = devicePixelRatio || 1, w = sc.clientWidth;
     sc.width = w * dpr; sc.height = 22 * dpr;
     sg.setTransform(dpr, 0, 0, dpr, 0, 0);
-    sg.fillStyle = '#0a111a'; sg.fillRect(0, 0, w, 22);
+    sg.fillStyle = SkTheme.c('--layer-1'); sg.fillRect(0, 0, w, 22);
     if (!view.hi) return;
     const span = view.hi - view.lo, px = w / span;
     const step = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].find((s) => s * px >= 70) || 20000;
-    sg.strokeStyle = '#4d5f76'; sg.fillStyle = '#9fb0c4'; sg.font = '11px RC, sans-serif'; sg.textAlign = 'center';
+    sg.strokeStyle = SkTheme.c('--axis'); sg.fillStyle = SkTheme.c('--text-2'); sg.font = SkTheme.font(11); sg.textAlign = 'center';
     for (let f = Math.ceil(view.lo / step) * step; f <= view.hi; f += step) {
       const x = (f - view.lo) * px;
       sg.beginPath(); sg.moveTo(x + 0.5, 15); sg.lineTo(x + 0.5, 22); sg.stroke();
@@ -443,12 +444,12 @@ const Wf = (() => {
       const [plo, phi] = passLH(), x0 = (plo - view.lo) * px, x1 = (phi - view.lo) * px;
       const inset = Math.min((x1 - x0) / 4, 6);
       sg.beginPath(); sg.moveTo(x0, 22); sg.lineTo(x0 + inset, 3); sg.lineTo(x1 - inset, 3); sg.lineTo(x1, 22); sg.closePath();
-      sg.fillStyle = au.on ? 'rgba(255,196,64,.35)' : 'rgba(160,170,185,.25)'; sg.fill();
-      sg.strokeStyle = au.on ? '#ffc440' : '#8796a8'; sg.lineWidth = 1; sg.stroke();
+      sg.fillStyle = au.on ? SkTheme.a('--phase', 0.35) : SkTheme.a('--text-2', 0.25); sg.fill();
+      sg.strokeStyle = au.on ? SkTheme.c('--phase') : SkTheme.c('--text-3'); sg.lineWidth = 1; sg.stroke();
       // the palette's mark (green) and space (red), where its AFC has them
       if (pal()) {
         const m = RttyPal.markers();
-        for (const [hz, c] of [[m.mark, m.reverse ? '#ff6b6b' : '#5ad18a'], [m.space, m.reverse ? '#5ad18a' : '#ff6b6b']]) {
+        for (const [hz, c] of [[m.mark, m.reverse ? SkTheme.c('--bad') : SkTheme.c('--ok')], [m.space, m.reverse ? SkTheme.c('--ok') : SkTheme.c('--bad')]]) {
           const x = Math.round((au.f + hz - view.lo) * px) + 0.5;
           sg.beginPath(); sg.moveTo(x, 3); sg.lineTo(x, 22); sg.strokeStyle = c; sg.lineWidth = 2; sg.stroke();
         }
@@ -523,25 +524,25 @@ const Wf = (() => {
     if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     const x = c.getContext('2d');
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
-    x.fillStyle = '#05080c'; x.fillRect(0, 0, w, h);
+    x.fillStyle = SkTheme.c('--well'); x.fillRect(0, 0, w, h);
     const L = 12, R = 22, bw = w - L - R;              // R: room for "+60dB"                  // the scale between its margins
-    x.font = '700 10px RC, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
-    x.fillStyle = '#e8eef6'; x.textAlign = 'left'; x.fillText('S', 1, 11); x.textAlign = 'center';
+    x.font = SkTheme.font(10, true); x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+    x.fillStyle = SkTheme.c('--text'); x.textAlign = 'left'; x.fillText('S', 1, 11); x.textAlign = 'center';
     for (const s of [1, 3, 5, 7, 9]) x.fillText(String(s), L + smX(SM_S0 + 6 * s, bw), 11);
-    x.fillStyle = '#ff4a3d';
+    x.fillStyle = SkTheme.c('--bad');
     for (const d of [20, 40, 60]) x.fillText(`+${d}`, L + smX(SM_S9 + d, bw), 11);
-    x.textAlign = 'right'; x.font = '700 8px RC, sans-serif'; x.fillText('dB', w - 1, 11);
+    x.textAlign = 'right'; x.font = SkTheme.font(8, true); x.fillText('dB', w - 1, 11);
     // the scale's ticks: each S-unit, each 10 dB over S9
-    x.fillStyle = '#7d8fa6';
+    x.fillStyle = SkTheme.c('--text-3');
     for (let s = 1; s <= 9; s++) x.fillRect(Math.round(L + smX(SM_S0 + 6 * s, bw)), 14, 1, s % 2 ? 3 : 2);
-    x.fillStyle = '#a33';
+    x.fillStyle = SkTheme.c('--bad');
     for (let d = 10; d <= 60; d += 10) x.fillRect(Math.round(L + smX(SM_S9 + d, bw)), 14, 1, d % 20 ? 2 : 3);
     // the blocks: 2 px wide, a pixel apart; lit to the level, the peak's one
     const lit = sm.v != null && au.on ? L + smX(sm.v, bw) : -1, pk = sm.peak != null && au.on ? L + smX(sm.peak, bw) : -1;
     const s9 = L + SM_SPLIT * bw;
     for (let px = L; px < L + bw - 1; px += 3) {
       const red = px >= s9, on = px < lit || (pk >= 0 && Math.abs(px - pk) < 1.5);
-      x.fillStyle = on ? (red ? '#ff3b30' : '#f2f6fa') : (red ? '#3a1414' : '#1e2833');
+      x.fillStyle = on ? (red ? SkTheme.c('--bad') : SkTheme.c('--text')) : (red ? SkTheme.a('--bad', 0.25) : SkTheme.c('--layer-2'));
       x.fillRect(px, 19, 2, 11);
     }
   }
@@ -608,6 +609,7 @@ const Wf = (() => {
     recUi();
     const b = $('#wf-audio');
     b.classList.toggle('on', au.on);
+    b.innerHTML = SkTheme.icon(au.on ? 'sound' : 'mute');
     rttyUi();                                      // the passband's list, its tip, the pitch
     audioTitle();
     const fi = $('#wf-freq');
@@ -771,7 +773,7 @@ const Wf = (() => {
     if (op()) bw.insertAdjacentHTML('beforeend', '<option data-pal value="usb:3000">USB 3 kHz (OHF)</option>');
     bw.value = aoptVal();
     bw.disabled = !!apal() || jp() || op();
-    bw.title = pal() ? `the RTTY palette's passband, ${abw()} Hz (its ⚙)` : cwp() ? `the CW palette's passband, ${abw()} Hz (its ⚙)`
+    bw.title = pal() ? `the RTTY palette's passband, ${abw()} Hz (its settings)` : cwp() ? `the CW palette's passband, ${abw()} Hz (its settings)`
       : jp() ? 'the JTTY palette decodes the dial here: USB 2.7 kHz, 300–3000 Hz over the dial'
       : op() ? 'the OHF palette decodes the dial here: USB 3 kHz tuned 200 Hz under the dial, 100–3100 Hz over it'
       : amode() === 'usb' || amode() === 'lsb' ? `${amode().toUpperCase()}: the frequency heard is the dial, the passband ${abw() / 1000} kHz from 300 Hz ${amode() === 'usb' ? 'above' : 'below'} it${(opt.amode || 'cw') === 'ssb' ? ' (SSB: LSB under 10 MHz, USB over it)' : ''}`
@@ -928,7 +930,7 @@ const Wf = (() => {
   const manager = () => !!document.getElementById('hdr-update');
   const MN = { auto: 'AUTO', mrc: 'MRC', mvdr: 'MVDR', fixed: 'FIXED', a: 'A', b: 'B' };
   const sgn = (x, d = 1) => (x == null ? '—' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(d)}`);
-  const inCol = (k) => (typeof IN_COL !== 'undefined' ? IN_COL : ['#18b0c9', '#ffb21f'])[k];
+  const inCol = (k) => (typeof IN_COL !== 'undefined' ? IN_COL : [SkTheme.c('--in1'), SkTheme.c('--in2')])[k];
   const antShort = (k) => antName(k) || `IN${k + 1}`;
   function monWant() {
     const ph = phaseOf();
@@ -993,7 +995,7 @@ const Wf = (() => {
     else if (v == null) { txt = `Φ ${MN[ph.mode] || ph.mode}`; cls = 'flat'; }
     else { txt = `Φ ${sgn(v)} dB`; cls = v >= 0.5 ? 'good' : v <= -0.5 ? 'bad' : 'flat'; }
     btn.innerHTML = esc(txt) + (ph.live ? '<span class="wf-try">try</span>' : '')
-      + (ph.manual ? `<span class="wf-man">✎${ph.manual}</span>` : '');
+      + (ph.manual ? `<span class="wf-man">${ph.manual} by hand</span>` : '');
     btn.className = `wf-auto wf-phase ${cls}${panelOpen ? ' open' : ''}`;
     const until = wd ? new Date(wd.until * 1000).toISOString().slice(11, 16) : '';
     const tip = [`phasing: ${name} from both antennas (${antIn(0)} + ${antIn(1)}), ${MN[ph.mode] || ph.mode}`
@@ -1009,7 +1011,7 @@ const Wf = (() => {
       + (ph.ref_b >= 0.95 ? antIn(1) : ph.ref_b <= 0.05 ? antIn(0) : `${antIn(1)} in ${Math.round(ph.ref_b * 100)} % of it, ${antIn(0)} in the rest`)
       + ' — the antenna its stations are better on');
     if (!one && ph.corr > 0) tip.push(`a null is steered in ${Math.round(ph.corr * 100)} % of the band (a steady interferer both antennas hear)`);
-    if (ph.manual) tip.push(`✎ ${ph.manual} channel${ph.manual > 1 ? 's' : ''} with a weight set by hand`);
+    if (ph.manual) tip.push(`${ph.manual} channel${ph.manual > 1 ? 's' : ''} with a weight set by hand`);
     tip.push('click: the phasing panel');
     btn.title = tip.join('\n');
     const sel = $('#wf-phase-line'), dropOpt = sel.querySelector('option[value="drop"]');
@@ -1086,11 +1088,11 @@ const Wf = (() => {
     const canc = sp && sp.canc_db >= 0.5 ? sp.canc_db : 0;
     const top = canc ? y - canc : y;
     const sum = canc
-      ? `<div class="pp-bar"><span class="pp-bar-l" style="color:#ffd24a">Σ combined</span>`
-        + `<span class="pp-bar-t pp-bar-split"><span class="pp-bar-f" style="width:${pct(top)}%;background:#ffd24a"></span>`
+      ? `<div class="pp-bar"><span class="pp-bar-l" style="color:var(--phase)">Σ combined</span>`
+        + `<span class="pp-bar-t pp-bar-split"><span class="pp-bar-f" style="width:${pct(top)}%;background:var(--phase)"></span>`
         + `<span class="pp-bar-c" style="left:${pct(top)}%;width:${(pct(y) - pct(top)).toFixed(1)}%" title="noise both antennas hear alike, cancelled"></span></span>`
         + `<span class="pp-bar-v">${sgn(y)} dB</span></div>`
-      : row('Σ combined', y, '#ffd24a');
+      : row('Σ combined', y, SkTheme.c('--phase'));
     let parts = '';
     if (sp) {
       const bound = `two antennas with independent noise add their SNRs: at most ${sgn(sp.bound_db)} dB over the better one here`;
@@ -1189,9 +1191,9 @@ const Wf = (() => {
     if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = '#05090e'; g.fillRect(0, 0, W, H);
+    g.fillStyle = SkTheme.c('--well'); g.fillRect(0, 0, W, H);
     const d = phaseData, c = d && d.chan, info = $('#pp-vec-info');
-    const col = typeof IN_COL !== 'undefined' ? IN_COL : ['#18b0c9', '#ffb21f'];
+    const col = typeof IN_COL !== 'undefined' ? IN_COL : [SkTheme.c('--in1'), SkTheme.c('--in2')];
     const fk = (hz) => fmtKhz(hz / 1000, 2);
     vecGeo = null;
     $('#pp-chan-auto').disabled = !manager() || !c || !c.manual;
@@ -1200,7 +1202,7 @@ const Wf = (() => {
     if (!c) { info.textContent = `${fk(au.f)} kHz: not in this band's phased channels (yet).`; cv.classList.add('off'); return; }
     const head = `channel ${fk(c.hz)} kHz (±${Math.round(d.spacing_hz / 2)} Hz)`;
     if (!c.steered || c.sig_a == null || c.sig_b == null || !(c.sig_a > 0)) {
-      g.fillStyle = '#7d8fa6'; g.font = '12px RC, sans-serif'; g.textAlign = 'center';
+      g.fillStyle = SkTheme.c('--text-3'); g.font = SkTheme.font(12); g.textAlign = 'center';
       g.fillText('no station held here', W / 2, H / 2 - 6);
       g.fillText('tune onto a signal', W / 2, H / 2 + 10);
       info.textContent = `${head}: no station the combiner holds in it — the weight here is the noise's (`
@@ -1224,12 +1226,12 @@ const Wf = (() => {
     const X = (p) => ox + p.re * s, Yp = (p) => oy - p.im * s;
     vecGeo = { A, B, s, ox, oy, hz: c.hz };
     // the circle the B arm can reach at its present length, and A's level
-    g.strokeStyle = 'rgba(200,210,230,.12)'; g.lineWidth = 1;
+    g.strokeStyle = SkTheme.a('--text-2', 0.12); g.lineWidth = 1;
     g.beginPath(); g.moveTo(0, oy + 0.5); g.lineTo(W, oy + 0.5); g.moveTo(ox + 0.5, 0); g.lineTo(ox + 0.5, H); g.stroke();
     g.setLineDash([3, 3]);
-    g.strokeStyle = 'rgba(24,176,201,.35)';
+    g.strokeStyle = SkTheme.a('--in1', 0.35);
     g.beginPath(); g.arc(ox, oy, cabs(A) * s, 0, 2 * Math.PI); g.stroke();
-    g.strokeStyle = 'rgba(255,178,31,.30)';
+    g.strokeStyle = SkTheme.a('--in2', 0.3);
     g.beginPath(); g.arc(X(A), Yp(A), cabs(B) * s, 0, 2 * Math.PI); g.stroke();
     g.setLineDash([]);
     const arrow = (p0, p1, colr, w) => {
@@ -1247,17 +1249,17 @@ const Wf = (() => {
     // phasing does is the turn from B as received to B' — drawn as an arc
     // (Dan, 2026-12-05: "silná šipka barvy B na třech hodinách").
     g.setLineDash([4, 3]);
-    arrow(base, Y, onB ? 'rgba(24,176,201,.6)' : 'rgba(255,178,31,.55)', 1.5);   // what the weight adds of the other antenna
+    arrow(base, Y, onB ? SkTheme.a('--in1', 0.6) : SkTheme.a('--in2', 0.55), 1.5);   // what the weight adds of the other antenna
     g.setLineDash([]);
     arrow(O, A, col[0], 2.5);                             // A
     arrow(O, B, col[1], 2.5);                             // B as received (its phase against A)
-    arrow(O, Y, '#ffd24a', 3);                            // the sum
+    arrow(O, Y, SkTheme.c('--phase'), 3);                            // the sum
     const angB = Math.atan2(add.im, add.re), turn = Math.atan2(cr.im, cr.re);
     if (cabs(Bw) > 1e-12 && Math.abs(turn) > 2 * Math.PI / 180) {
       // the weight's turn: from the added antenna's direction to its turned one's, around the origin
       const ra = Math.max(14, Math.min(cabs(add), cabs(Bw) || cabs(add)) * s * 0.45);
       const a0 = -angB, a1 = -(angB + turn);              // canvas angles (y down)
-      g.strokeStyle = g.fillStyle = '#e6e9ef'; g.lineWidth = 1.2;
+      g.strokeStyle = g.fillStyle = SkTheme.c('--text'); g.lineWidth = 1.2;
       g.beginPath(); g.arc(ox, oy, ra, a0, a1, turn > 0); g.stroke();
       const hx = ox + ra * Math.cos(a1), hy = oy + ra * Math.sin(a1);
       const tx = -Math.sin(a1) * (turn > 0 ? -1 : 1), ty = Math.cos(a1) * (turn > 0 ? -1 : 1);
@@ -1265,7 +1267,7 @@ const Wf = (() => {
       g.lineTo(hx - 7 * tx + 3 * Math.cos(a1), hy - 7 * ty + 3 * Math.sin(a1));
       g.lineTo(hx - 7 * tx - 3 * Math.cos(a1), hy - 7 * ty - 3 * Math.sin(a1)); g.closePath(); g.fill();
       const am = (a0 + a1) / 2, rl = ra + 12;
-      g.font = '700 11px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = SkTheme.font(11, true); g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(`${turn > 0 ? '+' : ''}${Math.round(turn * 180 / Math.PI)}°`, ox + rl * Math.cos(am), oy + rl * Math.sin(am));
     }
     // each arrow's SNR in dB at its tip (the lengths stay amplitudes: a click
@@ -1276,7 +1278,7 @@ const Wf = (() => {
       const x = X(p), y = Yp(p), dx = x - ox, dy = y - oy, L = Math.hypot(dx, dy) || 1;
       let tx = x + 10 * dx / L, ty = y + 10 * dy / L;
       if (below) { tx = x; ty = y + 12; }                // A's tip: Σ runs on past it
-      g.font = '700 10px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = SkTheme.font(10, true); g.textAlign = 'center'; g.textBaseline = 'middle';
       const hw = (g.measureText(txt).width || 40) / 2 + 2;
       tx = Math.max(hw, Math.min(W - hw, tx)); ty = Math.max(8, Math.min(H - 8, ty));
       g.fillStyle = colr; g.fillText(txt, tx, ty);
@@ -1284,16 +1286,16 @@ const Wf = (() => {
     const dbs = (x) => (x == null ? null : `${x > 0 ? '+' : ''}${x.toFixed(1)} dB`);
     tag(A, dbs(snrA0), col[0], true);
     tag(B, dbs(snrB0), col[1]);
-    tag(Y, c.gain_db == null ? null : `Σ ${dbs(c.gain_db)}`, '#ffd24a');
+    tag(Y, c.gain_db == null ? null : `Σ ${dbs(c.gain_db)}`, SkTheme.c('--phase'));
     if (vecPend) {                                        // a click on its way (next update ≈ 1 s)
-      g.strokeStyle = '#ffd24a'; g.lineWidth = 1.5;
+      g.strokeStyle = SkTheme.c('--phase'); g.lineWidth = 1.5;
       g.beginPath(); g.arc(ox + vecPend.re * s, oy - vecPend.im * s, 6, 0, 2 * Math.PI); g.stroke();
     }
-    g.font = '700 11px RC, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+    g.font = SkTheme.font(11, true); g.textAlign = 'left'; g.textBaseline = 'top';
     g.fillStyle = col[0]; g.fillText(`A ${antName(0) || 'IN1'}`, 4, 4);
     g.fillStyle = col[1]; g.fillText(`B ${antName(1) || 'IN2'}`, 4, 18);
-    g.fillStyle = '#ffd24a'; g.fillText('Σ', 4, 32);
-    g.fillStyle = onB ? 'rgba(24,176,201,.8)' : 'rgba(255,178,31,.7)'; g.fillText(`${onB ? 'A' : 'B'}′ - - what the weight adds`, 4, 46);
+    g.fillStyle = SkTheme.c('--phase'); g.fillText('Σ', 4, 32);
+    g.fillStyle = onB ? SkTheme.a('--in1', 0.8) : SkTheme.a('--in2', 0.7); g.fillText(`${onB ? 'A' : 'B'}′ - - what the weight adds`, 4, 46);
     const snrA = db10(c.sig_a / c.noise_a), snrB = db10(c.sig_b / c.noise_b);
     const sg = (x) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(1)}`);
     const w = c.manual ? `its own weight: B ×${Math.pow(10, c.manual[0] / 20).toFixed(2)} (${sg(c.manual[0])} dB), ${c.manual[1].toFixed(0)}°`
@@ -1302,7 +1304,7 @@ const Wf = (() => {
       + `<span style="color:${col[0]}">A</span> ${sg(snrA)} dB, <span style="color:${col[1]}">B</span> ${sg(snrB)} dB over each one's noise; `
       + `B ${Math.round(c.sig_deg || 0)}° against A<br>`
       + `${esc(w)}<br>`
-      + `<b style="color:#ffd24a">Σ ${sg(c.gain_db)} dB</b> over the better antenna, by the combiner's estimate`
+      + `<b style="color:var(--phase)">Σ ${sg(c.gain_db)} dB</b> over the better antenna, by the combiner's estimate`
       + (c.meas ? ` — <b>${sg(c.meas.gain_db)} dB measured</b> on the station's keying` : '')
       + (c.manual && c.gain_est_db != null ? ` (${(d.mode || '').toUpperCase()} would give ${sg(c.gain_est_db)} dB)` : '')
       + `<br><span class="mut">${manager() ? 'With <i>edit by a click</i> ticked, a click in the picture puts Σ there — this channel alone takes that weight, for decoding and for listening. '
@@ -1396,27 +1398,27 @@ const Wf = (() => {
     const y = (db) => h - ((Math.max(bot, Math.min(top, db)) - bot) / (top - bot)) * h;
     const y0 = y(0);
     const blue = line === 'dmax';
-    spg.setLineDash([3, 3]); spg.strokeStyle = 'rgba(200,210,230,.45)'; spg.lineWidth = 1;
+    spg.setLineDash([3, 3]); spg.strokeStyle = SkTheme.a('--text-2', 0.45); spg.lineWidth = 1;
     spg.beginPath(); spg.moveTo(0, y0 + 0.5); spg.lineTo(w, y0 + 0.5); spg.stroke();
     spg.setLineDash([]);
     for (const [x0, x1, db, m] of seg) {          // the area from 0, then the line
       spg.globalAlpha = m ? 1 : 0.45;
-      spg.fillStyle = blue ? 'rgba(111,183,255,.30)' : db >= 0 ? 'rgba(255,210,74,.30)' : 'rgba(255,90,90,.35)';
+      spg.fillStyle = blue ? SkTheme.a('--null', 0.3) : db >= 0 ? SkTheme.a('--phase', 0.3) : SkTheme.a('--bad', 0.35);
       const yy = y(db);
       spg.fillRect(x0, Math.min(yy, y0), Math.max(1, x1 - x0), Math.abs(yy - y0));
     }
     for (const [x0, x1, db, m] of seg) {
       spg.globalAlpha = m ? 1 : 0.6;
       spg.lineWidth = m ? 2.5 : 1;
-      spg.strokeStyle = blue ? '#6fb7ff' : db >= 0 ? '#ffd24a' : '#ff5a5a';
+      spg.strokeStyle = blue ? SkTheme.c('--null') : db >= 0 ? SkTheme.c('--phase') : SkTheme.c('--bad');
       spg.beginPath(); spg.moveTo(x0, y(db)); spg.lineTo(x1, y(db)); spg.stroke();
     }
     spg.globalAlpha = 1;
     const name = { gain: ms ? 'gain over the better antenna (thick: measured, thin: estimated)' : 'gain over the better antenna',
                    drop: 'interference off the floor (where no station is held)', dmax: 'deepest null (coherence)' }[line];
     const sg = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)}`;
-    spg.font = '700 10px RC, sans-serif'; spg.textAlign = 'right'; spg.textBaseline = 'top';
-    spg.fillStyle = blue ? '#6fb7ff' : '#ffd24a';
+    spg.font = SkTheme.font(10, true); spg.textAlign = 'right'; spg.textBaseline = 'top';
+    spg.fillStyle = blue ? SkTheme.c('--null') : SkTheme.c('--phase');
     spg.fillText(`Φ ${name}${d.est ? ' (would give)' : ''}, dB: ${sg(top)} top, ${sg(bot)} bottom (fitted to the view)`, w - 4, 2);
   }
   function drawTop(dbFloor) {
@@ -1427,10 +1429,10 @@ const Wf = (() => {
       sp.width = Math.round(w * dpr); sp.height = Math.round(h * dpr); sp.style.height = `${h}px`;
     }
     spg.setTransform(dpr, 0, 0, dpr, 0, 0);
-    spg.fillStyle = '#05090e'; spg.fillRect(0, 0, w, h);
+    spg.fillStyle = SkTheme.c('--well'); spg.fillRect(0, 0, w, h);
     if (opt.spec && envelope) {
       const lo = lastFloor - 10, hi = lastFloor + opt.range + 10, y = (db) => h - ((db - lo) / (hi - lo)) * h;
-      spg.strokeStyle = '#1a283a'; spg.fillStyle = '#6a7d96'; spg.font = '10px RC, sans-serif'; spg.lineWidth = 1;
+      spg.strokeStyle = SkTheme.c('--grid'); spg.fillStyle = SkTheme.c('--tick'); spg.font = SkTheme.font(10); spg.lineWidth = 1;
       for (let db = Math.ceil(lo / 10) * 10; db < hi; db += 10) {
         spg.beginPath(); spg.moveTo(0, y(db) + 0.5); spg.lineTo(w, y(db) + 0.5); spg.stroke();
         spg.fillText(`${db}`, 2, y(db) - 2);
@@ -1447,8 +1449,8 @@ const Wf = (() => {
       };
       const xa = ((envelope.lo - view.lo) / (view.hi - view.lo)) * w, xb = ((envelope.hi - view.lo) / (view.hi - view.lo)) * w;
       path(); spg.lineTo(xb, h); spg.lineTo(xa, h); spg.closePath();
-      spg.fillStyle = 'rgba(57,217,138,.18)'; spg.fill();
-      path(); spg.strokeStyle = '#39d98a'; spg.lineWidth = 1.2; spg.stroke();
+      spg.fillStyle = SkTheme.a('--ok', 0.18); spg.fill();
+      path(); spg.strokeStyle = SkTheme.c('--ok'); spg.lineWidth = 1.2; spg.stroke();
     }
     drawPhase(w, h);
     const cg = opt.calls ? callGroups(w) : null;
@@ -1504,7 +1506,7 @@ const Wf = (() => {
       if (fine.cv.width !== W || fine.cv.height !== FN) { fine.cv.width = W; fine.cv.height = FN; fine.n = 0; }
       fine.g.imageSmoothingEnabled = false;
       fine.g.drawImage(fine.cv, 0, 0, W, FN - 1, 0, 1, W, FN - 1);
-      fine.g.fillStyle = '#00000c'; fine.g.fillRect(0, 0, W, 1);
+      fine.g.fillStyle = PIC_FLOOR; fine.g.fillRect(0, 0, W, 1);
       rowImage(px, w);
       fine.g.drawImage(rowCv, 0, 0, w, 1, xOf(lo), 0, xOf(hi) - xOf(lo), 1);
       fine.n = Math.min(FN, fine.n + 1);
@@ -1530,11 +1532,11 @@ const Wf = (() => {
   function coarseRow(px, w, lo, hi, t) {
     noteFloor(px);
     g.drawImage(cv, 0, 0, W, H - 1, 0, 1, W, H - 1);       // everything one row down
-    g.fillStyle = '#00000c'; g.fillRect(0, 0, W, 1);
+    g.fillStyle = PIC_FLOOR; g.fillRect(0, 0, W, 1);
     const dbFloor = rowImage(px, w);
     putRow(w, lo, hi, 0);
     if (monNow !== 's') {                             // one antenna alone: its colour down the edge
-      g.fillStyle = (typeof IN_COL !== 'undefined' ? IN_COL : ['#18b0c9', '#ffb21f'])[monNow === 'b' ? 1 : 0];
+      g.fillStyle = (typeof IN_COL !== 'undefined' ? IN_COL : [SkTheme.c('--in1'), SkTheme.c('--in2')])[monNow === 'b' ? 1 : 0];
       g.fillRect(0, 0, 4, 1);
     }
     rowTimes.unshift(t);
@@ -1563,7 +1565,7 @@ const Wf = (() => {
       const off = 24 + i * (8 + w);
       rows.push({ t: dv.getFloat64(off, true), px: new Uint8Array(buf, off + 8, w) });
     }
-    g.fillStyle = '#00000c'; g.fillRect(0, 0, W, H);
+    g.fillStyle = PIC_FLOOR; g.fillRect(0, 0, W, H);
     const t0 = rows[0].t;
     rowTimes = [];
     let k = 0;
@@ -1647,18 +1649,18 @@ const Wf = (() => {
   }
   function drawCalls(w, cg) {
     const { list, strips, now, keep } = cg;
-    spg.font = '700 9px RC, sans-serif'; spg.textAlign = 'center'; spg.textBaseline = 'middle';
+    spg.font = SkTheme.font(10, true); spg.textAlign = 'center'; spg.textBaseline = 'middle';
     for (const g of strips) {
       spg.globalAlpha = 0.85;
       spg.fillStyle = PASS[g.d.kind].text;
       spg.fillRect(Math.round(g.x0), 0, Math.max(6, Math.round(g.x1 - g.x0)), STRIP_H);
       spg.globalAlpha = 1;
       if (g.x1 - g.x0 >= 16) {
-        spg.fillStyle = '#0a111a';
+        spg.fillStyle = SkTheme.c('--layer-1');
         spg.fillText(String(g.members.length), (g.x0 + g.x1) / 2, STRIP_H / 2 + 0.5);
       }
     }
-    spg.font = '600 10px RC, sans-serif'; spg.textAlign = 'right'; spg.textBaseline = 'middle';
+    spg.font = SkTheme.font(10, true); spg.textAlign = 'right'; spg.textBaseline = 'middle';
     let prev = -100;
     callHits = [];
     for (const c of list) {
@@ -1667,8 +1669,8 @@ const Wf = (() => {
       prev = x;
       callHits.push({ x, s: c.s });
       spg.globalAlpha = 1 - 0.6 * Math.min(1, (now - c.s.t) / keep);
-      spg.fillStyle = c.s.mode === 'RTTY' ? '#ffb88a' : c.s.mode === 'FT8' || c.s.mode === 'FT4' ? '#c59bff'
-        : c.s.mode === 'JS8' ? '#f2d46b' : c.s.mode === 'WSPR' ? '#ff8a96' : c.s.mode === 'JTTY' ? '#7fe0d0' : c.s.mode === 'OHF' ? '#c8e06b' : '#e8eef6';
+      spg.fillStyle = c.s.mode === 'RTTY' ? SkTheme.c('--rtty') : c.s.mode === 'FT8' || c.s.mode === 'FT4' ? SkTheme.c('--ft8')
+        : c.s.mode === 'JS8' ? SkTheme.c('--js8') : c.s.mode === 'WSPR' ? SkTheme.c('--wspr') : c.s.mode === 'JTTY' ? SkTheme.c('--jtty') : c.s.mode === 'OHF' ? SkTheme.c('--ohf') : SkTheme.c('--text');
       spg.fillRect(Math.round(c.x), 0, 1, 3);           // its frequency
       spg.save();
       spg.translate(Math.round(x) + 0.5, 4);
@@ -1811,7 +1813,7 @@ const Wf = (() => {
       // back after a pause: the picture stays, a line marks the gap
       const same = view.hi && shownBand === opt.band;
       reframe(!same);
-      if (same) { g.fillStyle = 'rgba(125,143,166,.6)'; g.fillRect(0, 0, W, 1); rowTimes.unshift(0); show(); }
+      if (same) { g.fillStyle = SkTheme.a('--text-3', 0.6); g.fillRect(0, 0, W, 1); rowTimes.unshift(0); show(); }
       shownBand = opt.band;
       send(true);                                        // whatever IonoSpotter still keeps
       phaseUi();                                         // a phased band: Φ at once
@@ -1858,7 +1860,7 @@ const Wf = (() => {
     W = w; H = h;
     cv.width = W; cv.height = H;
     vis.width = W; vis.height = H; vis.style.height = `${H}px`;
-    g.fillStyle = '#00000c'; g.fillRect(0, 0, W, H);
+    g.fillStyle = PIC_FLOOR; g.fillRect(0, 0, W, H);
     if (keep) g.drawImage(keep, 0, 0, W, keep.height);
     if (rowTimes.length > H) rowTimes.length = H;
     compose();                                        // a resized canvas is blank until then
@@ -2243,6 +2245,7 @@ const Wf = (() => {
     });
     vis.addEventListener('dblclick', (e) => { if (opt.span) { opt.centre = hzOf(xIn(e)); reframe(false); } });
     addEventListener('resize', () => { if (active && size()) { drawScale(); send(); } });
+    addEventListener('sk-fonts', () => { if (active && size()) drawScale(); });   // theme.js
     // the page's own layout moving (the picture over it folding, a line of
     // the bar wrapping) changes the room too, without a resize of the window
     new ResizeObserver(() => { if (active && size()) { drawScale(); send(); } }).observe(document.body);
@@ -2319,7 +2322,7 @@ const Wf = (() => {
     if (!mg) return;
     const m = miniWin();
     mcv.width = m.w; mcv.height = MINI_H;
-    mg.fillStyle = '#00000c'; mg.fillRect(0, 0, m.w, MINI_H);
+    mg.fillStyle = PIC_FLOOR; mg.fillRect(0, 0, m.w, MINI_H);
     if (!cv || !W || !(view.hi > view.lo)) return;
     const x0 = xOf(m.lo), x1 = xOf(m.hi);
     const s0 = Math.max(0, x0), s1 = Math.min(W, x1);

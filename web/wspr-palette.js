@@ -89,7 +89,7 @@ const WsprPal = (() => {
         <span class="fp-title">WSPR</span>
         <select class="fp-dial" title="the dial shown (every one ticked is decoded all the time)"></select>
         <span class="fp-state"></span>
-        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">×</button>
+        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="fp-cols"><span>UTC</span><span>dB</span><span>DT</span><span>MHz</span><span>Dr</span><span>call · grid · dBm</span></div>
       <div class="fp-list" aria-live="polite"></div>`;
@@ -209,7 +209,7 @@ const WsprPal = (() => {
     if (!open || !dial || !t || !prev) return;
     const p = CYCLE / 1000;
     if (Math.floor(t / p) === Math.floor(prev / p)) return;
-    g.fillStyle = 'rgba(224,90,90,.5)';
+    g.fillStyle = SkTheme.a('--wspr', 0.5);
     for (let x = 0; x < w; x += 6) g.fillRect(x, 0, 3, 1);
   }
   // each decode not yet in the picture: its call upright on its trace, in
@@ -217,7 +217,7 @@ const WsprPal = (() => {
   function stamp(g, rowTimes, xOf, w) {
     if (!open || !dial || !rowTimes.length) return;
     g.save();
-    g.font = '700 11px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = SkTheme.font(12, true); g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const x of list) {
       const k = keyOf(x);
       if (stamped.has(k)) continue;
@@ -234,8 +234,8 @@ const WsprPal = (() => {
       g.save();
       g.translate(Math.round(fx) + 0.5, y);
       g.rotate(-Math.PI / 2);
-      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,12,.85)'; g.strokeText(x.call, 0, 0);
-      g.fillStyle = '#ffb0b0';
+      g.lineWidth = 3; g.strokeStyle = SkTheme.a('--well', 0.85); g.strokeText(x.call, 0, 0);
+      g.fillStyle = SkTheme.c('--wspr');
       g.fillText(x.call, 0, 0);
       g.restore();
     }

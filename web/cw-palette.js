@@ -642,12 +642,12 @@ const CwPal = (() => {
     og.clearRect(0, 0, W, H);
     // outside the passband: shaded
     const bw = cfg().bandwidth, lo = binX((TONE - bw / 2) / BIN_HZ - 0.5), hi = binX((TONE + bw / 2) / BIN_HZ - 0.5);
-    og.fillStyle = 'rgba(5,9,14,.6)';
+    og.fillStyle = SkTheme.a('--well', 0.6);
     og.fillRect(0, 0, Math.max(0, lo), H); og.fillRect(hi, 0, Math.max(0, W - hi), H);
     // the tone (yellow) and the bin decoded (green)
     const xt = Math.round(binX(TONE_BIN)) + 0.5, xd = Math.round(binX(toneBin)) + 0.5;
-    og.setLineDash([3, 3]); og.strokeStyle = '#ffc440'; og.beginPath(); og.moveTo(xt, 0); og.lineTo(xt, H); og.stroke();
-    og.setLineDash([]); og.strokeStyle = '#39d98a'; og.lineWidth = 2;
+    og.setLineDash([3, 3]); og.strokeStyle = SkTheme.c('--phase'); og.beginPath(); og.moveTo(xt, 0); og.lineTo(xt, H); og.stroke();
+    og.setLineDash([]); og.strokeStyle = SkTheme.c('--ok'); og.lineWidth = 2;
     og.beginPath(); og.moveTo(xd, 0); og.lineTo(xd, 6); og.moveTo(xd, H - 6); og.lineTo(xd, H); og.stroke();
     og.lineWidth = 1;
   }
@@ -745,11 +745,11 @@ const CwPal = (() => {
     el.innerHTML = `
       <div class="rp-head">
         <span class="rp-title">CW</span><span class="cp-sub"></span>
-        <button type="button" class="rp-pill cp-auto" title="AUTOTUNE: move the frequency heard so the keyed signal sits on the 600 Hz tone (once by itself after each tuning, if ⚙ says so)">AUTOTUNE</button>
+        <button type="button" class="rp-pill cp-auto" title="AUTOTUNE: move the frequency heard so the keyed signal sits on the 600 Hz tone (once by itself after each tuning, if the gear says so)">AUTOTUNE</button>
         <button type="button" class="rp-pill cp-clear" title="clear the text">CLEAR</button>
         <span class="rp-state cp-state"></span>
-        <button type="button" class="rp-gear" title="the palette's settings (kept in this browser)" aria-label="settings">⚙</button>
-        <button type="button" class="rp-close" title="close (the audio stays as it is)" aria-label="close">×</button>
+        <button type="button" class="rp-gear" title="the palette's settings (kept in this browser)" aria-label="settings">${SkTheme.icon('settings')}</button>
+        <button type="button" class="rp-close" title="close (the audio stays as it is)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="rp-set" hidden>
         <label title="${esc(DEC.D.tip)}"><input type="checkbox" data-p="deepcw"> DeepCW</label>
@@ -767,7 +767,7 @@ const CwPal = (() => {
     document.querySelector('#tab-waterfall').appendChild(el);
     cv = el.querySelector('.cw-strip canvas');
     g = cv.getContext('2d');
-    g.fillStyle = '#01030d'; g.fillRect(0, 0, cv.width, cv.height);
+    g.fillStyle = SkTheme.c('--well'); g.fillRect(0, 0, cv.width, cv.height);
     fr = DeepCwNet.frames(LO_BIN, HI_BIN);
     if (typeof SkCalls !== 'undefined') SkCalls.onChange(remark);
 

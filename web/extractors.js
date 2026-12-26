@@ -268,7 +268,7 @@
       const f = (mk.t - b.t0) / (b.step * 3600);
       if (f < 0 || f >= n) continue;
       const x = m.l + (f * pw) / n;
-      el('line', { x1: x, x2: x, y1: m.t, y2: m.t + ph, stroke: css('--mut'), 'stroke-width': 1,
+      el('line', { x1: x, x2: x, y1: m.t, y2: m.t + ph, stroke: css('--text-2'), 'stroke-width': 1,
                    'stroke-dasharray': '4 3', 'vector-effect': 'non-scaling-stroke' }, svg);
       if (key === 'recall') {
         const right = x > m.l + pw * 0.7;
@@ -304,14 +304,14 @@
     }
     if (veilX != null) {
       const x = veilX;
-      el('rect', { x: m.l, y: m.t, width: Math.max(0, x - m.l), height: ph, fill: css('--panel'), opacity: 0.72 }, svg);
+      el('rect', { x: m.l, y: m.t, width: Math.max(0, x - m.l), height: ph, fill: css('--layer-1'), opacity: 0.72 }, svg);
       if (x < m.l + pw) {
-        el('line', { x1: x, x2: x, y1: m.t, y2: m.t + ph, stroke: css('--hot'), 'stroke-width': 1.5,
+        el('line', { x1: x, x2: x, y1: m.t, y2: m.t + ph, stroke: css('--accent'), 'stroke-width': 1.5,
                      'vector-effect': 'non-scaling-stroke' }, svg);
         if (key === 'recall') {
           const right = x > m.l + pw * 0.7;
           const t = el('text', { x: right ? x - 4 : x + 4, y: m.t + ph - 6, 'text-anchor': right ? 'end' : 'start',
-                                 'font-size': 11, fill: css('--hot') }, svg);
+                                 'font-size': 11, fill: css('--accent') }, svg);
           t.textContent = 'the totals count from here';
         }
       }
@@ -321,7 +321,7 @@
                              fill: css('--tick') }, svg);
       t.textContent = 'nothing judged in this range yet';
     }
-    const cross = el('line', { y1: m.t, y2: m.t + ph, stroke: css('--mut'), 'stroke-width': 1,
+    const cross = el('line', { y1: m.t, y2: m.t + ph, stroke: css('--text-2'), 'stroke-width': 1,
                                'vector-effect': 'non-scaling-stroke', visibility: 'hidden' }, svg);
     const tip = document.createElement('div');
     tip.className = 'tip';
@@ -479,7 +479,7 @@
       + `<defs><clipPath id="xc-win"><rect x="${a.toFixed(1)}" y="0" width="${Math.max(2, b - a).toFixed(1)}" height="${H}"/></clipPath></defs>`
       + `<path d="${bars}" fill="var(--axis)" opacity=".7"/>`
       + `<rect class="win" x="${a.toFixed(1)}" y="1" width="${Math.max(3, b - a).toFixed(1)}" height="${H - 2}"/>`
-      + `<path d="${bars}" fill="var(--fg)" opacity=".8" clip-path="url(#xc-win)"/>`
+      + `<path d="${bars}" fill="var(--text)" opacity=".8" clip-path="url(#xc-win)"/>`
       + (o ? '' : `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-size="11" fill="var(--tick)">loading the history…</text>`)
       + '</svg>';
     const f = (t) => { const x = new Date(t * 1000); return `${x.getUTCDate()}.${x.getUTCMonth() + 1}. ${String(x.getUTCHours()).padStart(2, '0')}:00`; };

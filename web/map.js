@@ -22,10 +22,8 @@
 
 const SkMap = (() => {
   const R = 6371, rad = (d) => (d * Math.PI) / 180, deg = (r) => (r * 180) / Math.PI;
-  const BAND_COLOR = { '160m': '#8e6cff', '80m': '#4f8dff', '60m': '#7fa3c8', '40m': '#18b0c9', '30m': '#27c26b',
-    '20m': '#c7d23a', '17m': '#ffb21f', '15m': '#ff7a2f', '12m': '#ff4f6d', '10m': '#e24fd8', '6m': '#ff9ad5' };
-  // a band's second segment (80m-2) wears the band's colour
-  const bandColor = (b) => BAND_COLOR[b] || BAND_COLOR[String(b).replace(/-\d+$/, '')] || '#b8c4d2';
+  // a band's colour: tokens.css's --band-<name>, the same on every page; "40m-1" is 40m's
+  const bandColor = (b) => SkTheme.c(`--band-${b}`) || SkTheme.c(`--band-${String(b).replace(/-\d+$/, '')}`) || SkTheme.c('--band-other');
 
   // ---- geography --------------------------------------------------------------------
   function locToLL(l) {
@@ -228,21 +226,21 @@ const SkMap = (() => {
     const g = cv.getContext('2d');
     g.scale(dpr, dpr);
     g.save();
-    g.beginPath(); g.arc(v.cx, v.cy, v.rr, 0, Math.PI * 2); g.fillStyle = '#08111b'; g.fill(); g.clip();
+    g.beginPath(); g.arc(v.cx, v.cy, v.rr, 0, Math.PI * 2); g.fillStyle = SkTheme.c('--map-sea'); g.fill(); g.clip();
     if (typeof LAND_OUTLINES !== 'undefined') {
-      g.fillStyle = '#1b2a3c'; g.strokeStyle = '#2f4560'; g.lineWidth = 0.7;
+      g.fillStyle = SkTheme.c('--map-land'); g.strokeStyle = SkTheme.c('--map-border'); g.lineWidth = 0.7;
       for (const line of LAND_OUTLINES) {
         if (line.length < 3 || line[0][0] < -6000) continue;     // Antarctica wraps the rim
         if (polyline(g, v, line, true)) { g.fill(); g.stroke(); }
       }
     }
     if (opt.borders && typeof COUNTRY_BORDERS !== 'undefined') {
-      g.strokeStyle = 'rgba(125,143,166,.32)'; g.lineWidth = 0.6;
+      g.strokeStyle = SkTheme.a('--text-3', 0.32); g.lineWidth = 0.6;
       for (const line of COUNTRY_BORDERS) { polyline(g, v, line, false); g.stroke(); }
     }
     // range rings with their distance, bearing spokes every 30°
     const ring = v.zoom <= 2500 ? 500 : v.zoom <= 5000 ? 1000 : v.zoom <= 10000 ? 2000 : 5000;
-    g.strokeStyle = 'rgba(125,143,166,.16)'; g.fillStyle = '#5d708a'; g.font = '11px RC, sans-serif'; g.lineWidth = 1;
+    g.strokeStyle = SkTheme.a('--text-3', 0.16); g.fillStyle = SkTheme.c('--text-3'); g.font = SkTheme.font(12); g.lineWidth = 1;
     for (let km = ring; km < v.zoom; km += ring) {
       const r = (km / v.zoom) * v.rr;
       g.beginPath(); g.arc(v.cx, v.cy, r, 0, Math.PI * 2); g.stroke();
@@ -263,7 +261,7 @@ const SkMap = (() => {
         for (const r of STATE_ABBR_LABELS) cand.push({ p: v.P(r[0] / 100, r[1] / 100), t: r[2], a: r[3] * 40, st: true });
       }
       cand.sort((a, b) => b.a - a.a);
-      g.font = `700 ${fs}px RC, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = SkTheme.font(fs, true); g.textAlign = 'center'; g.textBaseline = 'middle';
       const placed = [];
       for (const c of cand) {
         if (placed.length >= max) break;
@@ -271,15 +269,15 @@ const SkMap = (() => {
         if (Math.hypot(c.p[0] - v.cx, c.p[1] - v.cy) > v.rr - 8) continue;
         if (placed.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
         placed.push(b);
-        g.fillStyle = c.st ? `rgba(160,178,200,${(0.38 * fade).toFixed(3)})` : `rgba(170,190,214,${(0.55 * fade).toFixed(3)})`;
+        g.fillStyle = SkTheme.a('--text-2', ((c.st ? 0.38 : 0.55) * fade).toFixed(3));
         g.fillText(c.t, c.p[0], c.p[1]);
       }
       g.textAlign = 'start'; g.textBaseline = 'alphabetic';
     }
     g.restore();
-    g.strokeStyle = '#2f4560'; g.lineWidth = 1.5; g.beginPath(); g.arc(v.cx, v.cy, v.rr, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = SkTheme.c('--map-border'); g.lineWidth = 1.5; g.beginPath(); g.arc(v.cx, v.cy, v.rr, 0, Math.PI * 2); g.stroke();
     // compass letters at the rim
-    g.fillStyle = '#7d8fa6'; g.font = '700 11px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = SkTheme.c('--text-3'); g.font = SkTheme.font(12, true); g.textAlign = 'center'; g.textBaseline = 'middle';
     [['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([t, a]) => g.fillText(t, v.cx + Math.sin(rad(a)) * (v.rr - 10), v.cy - Math.cos(rad(a)) * (v.rr - 10)));
     baseKey = key; base = cv;
     return cv;
@@ -296,14 +294,14 @@ const SkMap = (() => {
         if (!q) continue;
         const alt = sunAlt(q.lat, q.lon, s);
         if (alt >= 1) continue;
-        g.fillStyle = `rgba(0,0,0,${(alt <= -5 ? 0.5 : 0.5 * (1 - alt) / 6).toFixed(3)})`;
+        g.fillStyle = SkTheme.a('--well', (alt <= -5 ? 0.5 : 0.5 * (1 - alt) / 6).toFixed(3));
         g.fillRect(x, y, step, step);
       }
     }
     const sp = geo(v.c, s.lat, s.lon);
     if (sp.km < v.zoom) {                            // the subsolar point
       const p = v.P(s.lat, s.lon);
-      g.fillStyle = '#ffd84d'; g.beginPath(); g.arc(p[0], p[1], 5, 0, 7); g.fill();
+      g.fillStyle = SkTheme.c('--watch'); g.beginPath(); g.arc(p[0], p[1], 5, 0, 7); g.fill();
     }
     grayKey = key; gray = cv;
     return cv;
@@ -336,7 +334,7 @@ const SkMap = (() => {
     const d = geo(v.c, w.lat, w.lon);
     if (d.km > v.zoom) return null;                  // off the map (a zoom by hand)
     const [x, y] = v.P(w.lat, w.lon);
-    g.font = '700 14px RC, "Roboto Condensed", sans-serif';
+    g.font = SkTheme.font(14, true);
     const tw = g.measureText(visitorCall).width;
     const lx = x + 15 + tw > v.size - 4 ? x - 15 - tw : x + 15;
     boxes.push([Math.min(x - 12, lx), y - 12, Math.max(x + 12, lx + tw), y + 12]);
@@ -344,15 +342,15 @@ const SkMap = (() => {
   }
   function paintVisitor(g, p) {                      // on top of everything
     g.save();
-    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6;
+    g.shadowColor = SkTheme.a('--well', 0.6); g.shadowBlur = 6;
     star(g, p.x, p.y, 11);
-    g.fillStyle = '#ffffff'; g.fill();
+    g.fillStyle = SkTheme.c('--text'); g.fill();
     g.shadowBlur = 0;
-    g.lineWidth = 2.5; g.strokeStyle = css('--accent') || '#39d98a'; g.stroke();
-    g.font = '700 14px RC, "Roboto Condensed", sans-serif';
+    g.lineWidth = 2.5; g.strokeStyle = css('--accent') || SkTheme.c('--ok'); g.stroke();
+    g.font = SkTheme.font(14, true);
     g.textAlign = 'left'; g.textBaseline = 'middle';
-    g.lineWidth = 4; g.strokeStyle = 'rgba(5,9,14,.85)'; g.strokeText(visitorCall, p.lx, p.y);
-    g.fillStyle = '#ffffff'; g.fillText(visitorCall, p.lx, p.y);
+    g.lineWidth = 4; g.strokeStyle = SkTheme.a('--well', 0.85); g.strokeText(visitorCall, p.lx, p.y);
+    g.fillStyle = SkTheme.c('--text'); g.fillText(visitorCall, p.lx, p.y);
     g.restore();
   }
 
@@ -378,8 +376,8 @@ const SkMap = (() => {
   // sits at the end of its line. The marked station goes first, then the strongest. A label
   // with no free place is left out (its dot and hover stay).
   const OUT = [16, 28, 42, 58, 76, 96, 120, 150, 185, 225];
-  const WATCH = '#ffd23f';                         // a watched call (the DX cluster's Watch calls)
-  const WORKED = '#6d7681';                        // already in the application's log on this band (linkmap.js)
+  const WATCH = SkTheme.c('--watch');                         // a watched call (the DX cluster's Watch calls)
+  const WORKED = SkTheme.c('--text-off');                        // already in the application's log on this band (linkmap.js)
   const colorOf = (s) => (s.worked ? WORKED : bandColor(s.band));
   const FAN = [0, 10, -10, 20, -20, 32, -32, 45, -45, 60, -60, 75, -75, 90, -90].map((d) => (d * Math.PI) / 180);
   function cross(p, q, r, t) {                     // segments pq and rt properly intersect
@@ -403,13 +401,13 @@ const SkMap = (() => {
     const todo = [...marks].filter((m) => opt.calls || opt.db || m.s.hi || m.s.watch)
       .sort((a, b) => (b.s.hi - a.s.hi) || (!!b.s.watch - !!a.s.watch) || (!!a.s.worked - !!b.s.worked) || (b.s.snr - a.s.snr));
     for (const m of todo) {
-      const s = m.s, col = s.hi ? '#fff' : s.worked ? WORKED : s.watch ? WATCH : bandColor(s.band);
+      const s = m.s, col = s.hi ? SkTheme.c('--text') : s.worked ? WORKED : s.watch ? WATCH : bandColor(s.band);
       const call = opt.calls || s.hi || s.watch ? s.call : '';   // SNR alone: the number only
-      g.font = '700 11px RC, sans-serif';
+      g.font = SkTheme.font(12, true);
       const wc = call ? g.measureText(call).width : 0;
       const db = opt.db && s.snr != null ? `${call ? ' ' : ''}${Math.round(s.snr)}` : '';
       if (!call && !db) continue;
-      g.font = '400 11px RC, sans-serif';
+      g.font = SkTheme.font(12);
       const w = wc + (db ? g.measureText(db).width : 0) + 2, h = 13;
       const phi = Math.hypot(m.x - view.cx, m.y - view.cy) < 1 ? 0 : Math.atan2(m.y - view.cy, m.x - view.cx);
       let spot = null;
@@ -443,8 +441,8 @@ const SkMap = (() => {
         g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
       }
       g.fillStyle = col; g.textBaseline = 'middle';
-      if (call) { g.font = '700 11px RC, sans-serif'; g.fillText(call, spot.b[0] + 1, spot.ay); }
-      if (db) { g.font = '400 11px RC, sans-serif'; g.fillText(db, spot.b[0] + 1 + wc, spot.ay); }
+      if (call) { g.font = SkTheme.font(12, true); g.fillText(call, spot.b[0] + 1, spot.ay); }
+      if (db) { g.font = SkTheme.font(12); g.fillText(db, spot.b[0] + 1 + wc, spot.ay); }
       g.textBaseline = 'alphabetic';
       g.globalAlpha = 1;
     }
@@ -622,7 +620,7 @@ const SkMap = (() => {
       view.visitor = placeVisitor(g, view, boxes);
       if (view.visitor) paintVisitor(g, view.visitor);
       g.restore();
-      g.fillStyle = '#39d98a'; g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
+      g.fillStyle = SkTheme.c('--ok'); g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
       const st = Voacap.status();
       foot(zoom, d ? `VOACAP ${band} ${String(hour).padStart(2, '0')} UTC: a CW signal's reliability from each DXCC · ${Voacap.label()} · SSN ${st.ssn} (${st.month}) · `
         : 'VOACAP: reading the prediction… · ');
@@ -633,7 +631,7 @@ const SkMap = (() => {
       view.visitor = placeVisitor(g, view, boxes);
       if (view.visitor) paintVisitor(g, view.visitor);
       g.restore();
-      g.fillStyle = '#39d98a'; g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
+      g.fillStyle = SkTheme.c('--ok'); g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
       foot(zoom, `heat: ${(view.heat || []).length} DXCC — stations weighted by their SNR, log scale · `);
       return;
     }
@@ -673,7 +671,7 @@ const SkMap = (() => {
       if (s.nocq || s.de) {                               // heard, not calling (or a digital DE): a ring
         g.strokeStyle = col; g.lineWidth = 1.6; g.beginPath(); g.arc(x, y, Math.max(1.5, r - 0.8), 0, 7); g.stroke();
       } else { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
-      if (s.hi) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, r + 4, 0, 7); g.stroke(); }
+      if (s.hi) { g.strokeStyle = SkTheme.c('--text'); g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, r + 4, 0, 7); g.stroke(); }
       if (s.watch) { g.strokeStyle = WATCH; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + (s.hi ? 7 : 4), 0, 7); g.stroke(); }
       view.marks.push({ x, y, r, s });
       g.globalAlpha = 1;
@@ -681,7 +679,7 @@ const SkMap = (() => {
     if (opt.calls || opt.db || spots.some((s) => s.hi || s.watch)) placeLabels(g, view.marks, boxes);
     if (view.visitor) paintVisitor(g, view.visitor);
     g.restore();
-    g.fillStyle = '#39d98a'; g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
+    g.fillStyle = SkTheme.c('--ok'); g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
     foot(zoom, '');
   }
   function foot(zoom, note) {
@@ -708,7 +706,7 @@ const SkMap = (() => {
     if (!near) return;
     const s = near.m.s;
     const mode = String(s.mode || ''), key = mode.toLowerCase().replace(/[^a-z0-9]/g, '');
-    out.innerHTML = `<span>${fmtKhz(s.khz)}</span><b style="color:var(--m-${key}, var(--hot))">${esc(mode)}</b>` +
+    out.innerHTML = `<span>${fmtKhz(s.khz)}</span><b style="color:var(--${key}, var(--text))">${esc(mode)}</b>` +
       (s.snr == null ? '' : `<span>${Math.round(s.snr)} dB</span>`);
     const w = out.offsetWidth, h = out.offsetHeight, box = el.getBoundingClientRect();
     const px = e.clientX - box.left, py = e.clientY - box.top;
@@ -844,6 +842,7 @@ const SkMap = (() => {
       if (vd) Voacap.open({ prefix: vd.h.p, band: voaBand() });
     });
     addEventListener('resize', () => draw());
+    addEventListener('sk-fonts', () => draw());   // theme.js: the labels in the page's font from the first look on
   }
 
   // A low, wide window (app.js stLayout, Dan 2026-12-22): the bar a menu in the

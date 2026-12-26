@@ -187,14 +187,13 @@ const Dxc = (() => {
   // and the loudest on screen are the brightest), and dB's meter of 6 bars
   // on the same scale; one value, or none apart, keeps the plain colour.
   const ratio = (v, r) => (r && r.hi > r.lo ? Math.max(0, Math.min(1, (v - r.lo) / (r.hi - r.lo))) : null);
-  const tone = (v, r) => { const x = ratio(v, r); return x == null ? '' : ` style="color:hsl(131,70%,${(22 + x * 54).toFixed(0)}%)"`; };
+  const tone = (v, r) => { const x = ratio(v, r); return x == null ? '' : ` style="color:color-mix(in srgb, var(--text) ${(x * 100).toFixed(0)}%, var(--text-3))"`; };
   const meter = (v, r) => { const x = ratio(v, r); return '|'.repeat(x == null ? 6 : Math.max(1, Math.round(x * 6))); };
   const spanOf = (vals) => (vals.length ? { lo: Math.min(...vals), hi: Math.max(...vals) } : null);
   let kmR = null, dbR = null;                        // the rows shown, set by draw()
   const thousands = (v) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const utc = (t) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
-  const SPK = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 7.5h3.2L10.5 4v12L6.2 12.5H3z" fill="currentColor"/>' +
-    '<path d="M13.2 7.2a4 4 0 0 1 0 5.6M15.6 5a7.2 7.2 0 0 1 0 10" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
+  const SPK = SkTheme.mark('sound');
   // the IonoSpotter Server's page (docs/SERVER.md; setServer): From is the
   // station that spotted, its filter the stations; a spot several stations
   // heard shows its first one with "+N" — the others in a palette the page
@@ -359,7 +358,7 @@ const Dxc = (() => {
     const t = [g != null ? `Φ ${sgn(g)} dB over the better antenna${s.meas ? '' : ' (estimate, not measured)'}` : 'Φ: no reading'];
     const c = phaseCanc(s);
     if (c) t.push(`${sgn(c.bound)} dB combining (the most two antennas can give)`,
-      `⊘ ${sgn(c.canc)} dB cancelled noise (a local noise both antennas hear)`);
+      `${sgn(c.canc)} dB cancelled noise (a local noise both antennas hear)`);
     if (r != null) t.push(Math.abs(r) < 0.5 ? `${A} and ${B} hear it alike` : `${r > 0 ? B : A} hears it ${Math.abs(r).toFixed(1)} dB better`);
     if (a != null && s.held === false) {
       t.push(`not held by the combiner${a >= 0.995 ? ` — ${A} alone went out` : ''}`);
@@ -374,7 +373,7 @@ const Dxc = (() => {
   // Fast RX (rx.html, docs/FASTRX.md): a CW or RTTY spot gets a ⚡ beside its
   // speaker while this viewer may tune one of the board's fast receivers
   let FAST = false;
-  const BOLT = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M11.5 1.5 4 11h5l-1.5 7.5L16 8.5h-5z" fill="currentColor"/></svg>';
+  const BOLT = SkTheme.mark('fast');
   function setFast(on) {
     if (FAST === !!on) return;
     FAST = !!on;
@@ -407,7 +406,7 @@ const Dxc = (() => {
         // estimate (2026-12-09): an estimate is drawn fainter, slanted
         // over what combining can give: the two parts, "+2.9 ⊘+1.9"
         const c = phaseCanc(s);
-        const txt = c ? `${sgn(c.bound)} <span class="cx">⊘${sgn(c.canc)}</span>` : v == null ? '–' : sgn(Math.round(v * 10) / 10);
+        const txt = c ? `${sgn(c.bound)} <span class="cx">${SkTheme.mark('cancel')}${sgn(c.canc)}</span>` : v == null ? '–' : sgn(Math.round(v * 10) / 10);
         return `<td class="c-phase ${cls}${v != null && !s.meas ? ' est' : ''}" title="${esc(phaseTip(s))}">${txt}</td>`;
       }
       // A|B % (Dan, 2026-12-04): each antenna's part of the station in what
@@ -438,7 +437,7 @@ const Dxc = (() => {
                      : s.held === true ? `the combiner's estimate, the one A|B % follows${s.ab_meter != null ? ` (the meters' longer view: ${Math.abs(s.ab_meter) < 0.5 ? 'alike' : `${s.ab_meter > 0 ? 'B' : 'A'} +${Math.abs(s.ab_meter).toFixed(1)} dB`})` : ''}`
                        : s.held === false ? 'the meters\' estimate (the combiner did not hold the station)' : null].filter(Boolean).join(' · ');
         const w = r == null ? 0 : Math.max(-1, Math.min(1, r / 12)) * 28;
-        const bar = r == null ? '' : `<rect x="${w < 0 ? 30 + w : 30}" y="3" width="${Math.max(1.5, Math.abs(w))}" height="8" fill="${w < 0 ? '#18b0c9' : '#ffb21f'}"/>`;
+        const bar = r == null ? '' : `<rect x="${w < 0 ? 30 + w : 30}" y="3" width="${Math.max(1.5, Math.abs(w))}" height="8" fill="${w < 0 ? SkTheme.c('--in1') : SkTheme.c('--in2')}"/>`;
         const pm = bandPhase(s.band), how = s.how || '';
         const key = how || (pm !== 'auto' ? pm : '');
         const icon = PH_ICON[key] || (key ? `<text x="69" y="11" text-anchor="middle" class="ph-l ph-${esc(key)}">${key === 'fixed' ? 'F' : esc(key.toUpperCase())}</text>` : '');
@@ -489,7 +488,7 @@ const Dxc = (() => {
         : '<th class="c-phase c-msgh" title="what the station sent: a digital mode\'s message (FT8, FT4, JS8, JTTY, WSPR); OHF: only what kind and how big, never what">message</th>') :
       c === 'mix' ? `<th class="c-mix" title="where the station came from in the combination: A's (${esc(antA())}) and B's (${esc(antB())}) part of its signal in what phasing sends on, in % — 20|80 = mostly B. Measured over the station's own keying (the two antennas' signals add in voltage: two that hear it alike give 50|50, one 6 dB better gives 80|20); a fainter, slanted number is the combiner's estimate. A phased band's spots only">${n}</th>` :
       c === 'ab' ? `<th class="c-ab" title="how the two antennas hear the station — its signal over each antenna's own noise, not the level an S-meter shows: the bar from the middle — left ${esc(antA())} (A) better, right ${esc(antB())} (B) better, ±12 dB to the end; the sign after it — what combined the station when it was spotted: joined arrows = MRC (the two added), a lobe with a cross = MVDR (added, with a null on what interferes), A or B = that antenna alone, F = a hand-set weight; a phased band's spots only">${n}</th>` :
-      `<th data-c="${c}" class="c-${c}"><span>${n}</span><button type="button" class="fbtn${active[c] && active[c]() ? ' on' : ''}" title="filter">▾</button></th>`).join('')}</tr>`;
+      `<th data-c="${c}" class="c-${c}"><span>${n}</span><button type="button" class="fbtn${active[c] && active[c]() ? ' on' : ''}" title="filter" aria-label="filter ${n || c}" aria-haspopup="menu">${SkTheme.icon('down')}</button></th>`).join('')}</tr>`;
     el.querySelector('tbody').innerHTML = shown.length ? shown.map((s) =>
       `<tr data-call="${esc(s.call)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" data-band="${esc(s.band || '')}" class="${s.age > 900 ? 'old' : ''}${s.call === marked ? ' hi' : ''}${watched(s.call) ? ' watch' : ''}${s.nocq || s.de ? ' nocq' : ''}">${cells(s)}</tr>`).join('')
       : `<tr class="dxc-none"><td colspan="${vis.length}" class="mut">${rows.length
@@ -504,7 +503,7 @@ const Dxc = (() => {
     el = container;
     onChange = cb || onChange;
     el.innerHTML = `
-      <div class="dxc-bar"><h2>DX cluster <span class="mut">this spotter's spots · ▾ in a column filters it</span></h2>
+      <div class="dxc-bar"><h2>DX cluster <span class="mut">this spotter's spots · the arrow in a column's head filters by it</span></h2>
         <span class="dxc-count mut" title="the spots shown, of all the spots of the last half hour — the rest is left out by the filters (named under the bands' legend, each with its ×)"></span>
         <button type="button" class="small dxc-clear" title="the cluster's own column filters off: DX, km and bearing, SNR, WPM, the country's words, From — the modes, bands, continents and the age stay (they are the whole page's: their chips and clear all, under the bands' legend)">clear column filters</button>
         <details class="dxc-colmenu"><summary class="small">columns</summary><div class="dxc-cols"></div></details></div>
@@ -579,7 +578,7 @@ const Dxc = (() => {
     // nothing to watch = nothing to sound: grey, the choice kept for when calls come (Dan, 2026-12-04)
     const sndUi = () => {
       const none = !W.calls.length, on = W.sound && !none;
-      snd.innerHTML = on ? '<span class="ico">🔔</span> sound' : '<span class="ico">🔕</span> silent';
+      snd.innerHTML = on ? `${SkTheme.icon('bell')} sound` : `${SkTheme.icon('belloff')} silent`;
       snd.classList.toggle('on', on);
       snd.disabled = none;
       snd.title = none ? 'a sound when a watched call is spotted anew — type a call first' : 'a sound when a watched call is spotted anew';
@@ -801,7 +800,7 @@ const Dxc = (() => {
                save();
              }
              const m = el && el.querySelector('.dxc-bar h2 .mut');
-             if (m) m.textContent = 'every station\'s spots, a station heard once a row · ▾ in a column filters it';
+             if (m) m.textContent = 'every station\'s spots, a station heard once a row · the arrow in a column\'s head filters by it';
              if (el) draw();
            },
            srcOn: (k) => F.src[k] !== false };

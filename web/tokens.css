@@ -1,0 +1,192 @@
+/* tokens.css — the design tokens of every IonoSpotter page (docs/DESIGN.md).
+ *
+ * IBM Carbon Design System, theme Gray 100: the values are those of
+ * @carbon/themes 11.88, @carbon/layout 11.65, @carbon/type 11.73 and
+ * @carbon/colors 11.64 (Apache-2.0). What Carbon has no answer to — the
+ * colours of bands and modes, the rail, a finger — stands under its own
+ * heading. A colour, a size, a space, a radius or a shadow written anywhere
+ * else is a mistake: `node tools/design/lint.mjs` finds it.
+ */
+@font-face { font-family: 'IBM Plex Sans Condensed'; src: url(fonts/IBMPlexSansCondensed-Regular.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'IBM Plex Sans Condensed'; src: url(fonts/IBMPlexSansCondensed-SemiBold.woff2) format('woff2'); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: 'IBM Plex Mono'; src: url(fonts/IBMPlexMono-Regular.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'IBM Plex Mono'; src: url(fonts/IBMPlexMono-SemiBold.woff2) format('woff2'); font-weight: 600 700; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+
+  /* ---- type: Carbon's productive set, on Plex Sans Condensed ---- */
+  --font-sans: 'IBM Plex Sans Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
+  --type-label-size: 12px;    --type-label-line: 16px;      /* label-01, helper-text-01: labels, table heads, notes */
+  --type-body-size: 14px;     --type-body-line: 20px;       /* body-01: text, controls */
+  --type-compact-line: 18px;                                /* body-compact-01: a table's row, a button */
+  --type-lead-size: 16px;     --type-lead-line: 22px;       /* body-compact-02: a call, a section's title */
+  --type-title-size: 20px;    --type-title-line: 28px;      /* heading-03: a page's or a dialog's title */
+  --type-figure-size: 28px;   --type-figure-line: 36px;     /* heading-04: a number read across the shack */
+  --weight-regular: 400;
+  --weight-strong: 600;
+  --track-label: .32px;                                     /* Carbon's letter-spacing at 12 px … */
+  --track-body: .16px;                                      /* … and at 14 px; none from 16 px up */
+
+  /* ---- spacing: Carbon spacing-01 … spacing-10 ---- */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --space-9: 48px;
+  --space-10: 64px;
+
+  /* ---- sizes: Carbon's component heights ---- */
+  --size-xs: 24px;
+  --size-sm: 32px;
+  --size-md: 40px;
+  --size-lg: 48px;
+  --size-icon: 16px;
+  --size-icon-lg: 20px;
+  --ctl: var(--size-sm);                                    /* a button, a field, a select */
+  --ctl-dense: var(--size-xs);                              /* the same inside a table, a toolbar */
+  --row: var(--size-xs);                                    /* a row of a live table */
+
+  /* ---- the shell and the breakpoints (Carbon md 672, lg 1056, xlg 1312, max 1584) ----
+     a media query cannot read a variable: these are here for the lint and the scripts */
+  --bp-md: 672px;
+  --bp-lg: 1056px;
+  --bp-xlg: 1312px;
+  --bp-max: 1584px;
+  --shell-bar: 48px;                                        /* the top bar */
+  --shell-rail: 72px;                                       /* the pages, down the left edge (md and up) */
+  --shell-tabs: 0px;                                        /* … or along the bottom (under md): its height */
+  --gutter: var(--space-5);
+
+  /* ---- shape: Carbon is square; round is for what is a point or a tag ---- */
+  --radius-none: 0;
+  --radius-mark: 2px;                                       /* a swatch, a keycap */
+  --radius-tag: 24px;                                       /* a tag, a count */
+  --radius-round: 50%;                                      /* a dot, a round button */
+
+  /* ---- elevation: a layer is a lighter ground; a shadow only under what floats ---- */
+  --shadow-menu: 0 2px 6px rgba(0, 0, 0, .8);
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, .8);
+
+  /* ---- motion: Carbon's fast-02, moderate-01 ---- */
+  --motion-fast: 110ms;
+  --motion-moderate: 150ms;
+  --motion-ease: cubic-bezier(.2, 0, .38, .9);
+
+  /* ---- ground and layers ---- */
+  --bg: #161616;                                            /* background */
+  --well: #000000;                                          /* a spectrum, a waterfall, the sky around the map */
+  --layer-1: #262626;                                       /* layer-01: a tile, a field, the shell */
+  --layer-2: #393939;                                       /* layer-02: on a tile — a field, a menu, a table's head */
+  --layer-3: #525252;
+  --layer-hover: #333333;
+  --hover: rgba(141, 141, 141, .16);
+  --selected: rgba(141, 141, 141, .24);
+  --scrim: rgba(0, 0, 0, .6);                               /* overlay */
+  --veil: rgba(22, 22, 22, .88);                            /* a readout over a picture */
+
+  /* ---- lines ---- */
+  --line: #393939;                                          /* border-subtle-00 */
+  --line-2: #525252;                                        /* border-subtle-01: on a tile */
+  --line-strong: #8d8d8d;                                   /* border-strong-02: a field's lower edge */
+
+  /* ---- ink ---- */
+  --text: #f4f4f4;
+  --text-2: #c6c6c6;
+  --text-3: #a8a8a8;                                        /* text-helper: the faintest that is still read */
+  --text-off: #6f6f6f;                                      /* disabled, a mark that is no text */
+  --text-inverse: #161616;
+  --text-on-fill: #ffffff;
+  --link: #78a9ff;
+  --link-hover: #a6c8ff;
+
+  /* ---- blue acts: what can be pressed, what is selected ---- */
+  --accent: #4589ff;                                        /* interactive: a tab's line, a tick, a chosen edge */
+  --accent-fill: #0f62fe;                                   /* button-primary */
+  --accent-fill-hover: #0050e6;
+  --accent-text: #a6c8ff;
+  --accent-soft: #001d6c;                                   /* highlight */
+  --focus: #ffffff;
+
+  /* ---- states: green receives, yellow asks, red is lost ---- */
+  --ok: #42be65;
+  --ok-soft: rgba(66, 190, 101, .16);
+  --warn: #f1c21b;
+  --warn-soft: rgba(241, 194, 27, .16);
+  --bad: #fa4d56;
+  --bad-text: #ff8389;
+  --bad-fill: #da1e28;
+  --watch: #fddc69;                                         /* a watched call */
+
+  /* ==== the station's own, not Carbon's (its ramps, chosen by calculation: docs/DESIGN.md) ==== */
+  /* a mode's colour, one everywhere: the ladder, the charts, the map, the palettes' heads */
+  --cw: #78a9ff;
+  --rtty: #ffb784;
+  --jtty: #9ef0f0;
+  --js8: #d2a106;
+  --ohf: #6fdc8c;
+  --wspr: #fa4d56;
+  --ft8: #a56eff;
+  --ft4: #ff7eb6;
+  /* a band's colour, one everywhere, by its frequency */
+  --band-160m: #a56eff;
+  --band-80m: #78a9ff;
+  --band-60m: #bae6ff;
+  --band-40m: #3ddbd9;
+  --band-30m: #42be65;
+  --band-20m: #b28600;
+  --band-17m: #ffb784;
+  --band-15m: #fa4d56;
+  --band-12m: #a7f0ba;
+  --band-10m: #ffafd2;
+  --band-6m: #d4bbff;
+  --band-other: #c6c6c6;
+  /* the board's two inputs, and what combining them gives (Φ, Σ) */
+  --in1: #33b1ff;
+  --in2: #ff832b;
+  --phase: #fddc69;
+  --null: #82cfff;                                          /* interference taken away, coherence */
+  /* a band's conditions, poor to very good: five steps around a grey middle (the bars count them too) */
+  --cond-1: #fa4d56; --cond-2: #ffb784; --cond-3: #c6c6c6; --cond-4: #6fdc8c; --cond-5: #33b1ff;
+  /* series that are neither (the extractors, programs, workers) */
+  --s1: #4589ff; --s2: #ff832b; --s3: #42be65; --s4: #d2a106;
+  --s5: #ff7eb6; --s6: #08bdba; --s7: #a56eff; --s8: #fa4d56;
+  /* a chart's own ink */
+  --grid: #393939;
+  --axis: #6f6f6f;
+  --tick: #a8a8a8;
+  --seq-lo: #262626;                                        /* a heat strip: from its tile's ground … */
+  --seq-hi: #d0e2ff;                                        /* … to the busiest */
+  /* the map */
+  --map-sea: #161616;
+  --map-land: #393939;
+  --map-border: #6f6f6f;
+
+  /* ---- what lies over what ---- */
+  /* VOACAP's own scale (voacap.js PCOL draws the same): the probability of a contact */
+  --ramp-voacap: linear-gradient(90deg, rgb(43, 108, 255), rgb(24, 190, 200) 30%, rgb(60, 200, 90) 50%, rgb(235, 215, 50) 72%, rgb(255, 70, 50));
+
+  --z-shell: 10;
+  --z-float: 20;                                            /* a palette over the waterfall */
+  --z-menu: 30;
+  --z-veil: 40;                                             /* the sign-in, the offline card */
+  --z-tour: 1000;
+}
+
+/* a finger: Carbon's md, nothing smaller to aim at */
+@media (pointer: coarse) {
+  :root { --ctl: var(--size-md); --ctl-dense: var(--size-md); --row: var(--size-md); }
+}
+/* under md: the pages move to the bottom edge, the page takes the whole width */
+@media (max-width: 671px) {
+  :root { --shell-rail: 0px; --shell-tabs: 56px; --gutter: var(--space-4); }
+}
+/* little height: the rail by its icons alone */
+@media (max-height: 671px) and (min-width: 672px) {
+  :root { --shell-rail: 48px; }
+}

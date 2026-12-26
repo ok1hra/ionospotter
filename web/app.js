@@ -315,6 +315,14 @@ function show(name) {
   offlineApply();                                       // the offline card never over Settings
 }
 for (const b of document.querySelectorAll('nav button[data-tab]')) b.addEventListener('click', () => show(b.dataset.tab));
+// a phone: the pages along the bottom, the rest of them (Fast RX, Log, the tour, About …) under More
+function navMore(open) {
+  $('#nav').classList.toggle('more', open);
+  $('#nav-more').setAttribute('aria-expanded', String(open));
+}
+on('#nav-more', 'click', () => navMore(!$('#nav').classList.contains('more')));
+document.addEventListener('click', (e) => { if (!e.target.closest('#nav-more')) navMore(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') navMore(false); });
 // About: a palette over whatever tab is open (Esc or a click beside it closes it)
 on('#about-open', 'click', () => {
   const d = $('#about');
@@ -372,10 +380,7 @@ function bandsDecoded(d) {
 // A band the eye in the ladder leaves out: the DX cluster's band filter
 // (one filter for the page: the map, the cluster, the counts, the heat map).
 const bandOn = (b) => typeof Dxc === 'undefined' || Dxc.bandOn(b);
-const EYE_SVG = (cross) => '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" ' +
-  'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/>' +
-  `<circle cx="12" cy="12" r="3"/>${cross ? '<path d="M4 4l16 16"/>' : ''}</svg>`;
-const EYE_ON = EYE_SVG(false), EYE_OFF = EYE_SVG(true);
+const EYE_ON = SkTheme.icon('eye'), EYE_OFF = SkTheme.icon('eyeoff');
 
 // the CPU temperature's colour: fine, warm, hot
 const tempClass = (c) => (c >= 85 ? 'hot' : c >= 70 ? 'warm' : 'cool');
@@ -403,7 +408,7 @@ function mqttHeader(mq) {
 }
 // between the header's items (Dan, 2026-12-22: "CPU 19% 64°C | telnet 2 |
 // OPs 5 | v0.18.1"; the server's header the same, server-app.js drawHead)
-const HDR_SEP = ' <span class="hdr-sep" aria-hidden="true">|</span> ';
+const HDR_SEP = ' <span class="hdr-sep" aria-hidden="true"></span> ';
 
 function renderFeedAddress(a) {
   const el = $('#feed-address');
@@ -426,7 +431,7 @@ function renderFeedAddress(a) {
 const INBOX_KEY = 'skinbox';
 const Inbox = { last: -1, unread: 0, newest: null, asked: -1, busy: false };
 const inboxSeen = () => +(localStorage.getItem(INBOX_KEY) || 0);
-const inboxTitle = () => { const d = status || {}; document.title = `${Inbox.unread ? `✉ ${Inbox.unread} · ` : ''}${d.call ? `${d.call} · ` : ''}IonoSpotter`; };
+const inboxTitle = () => { const d = status || {}; document.title = `${Inbox.unread ? `✉ ${Inbox.unread} · ` /* design-ok: the tab's title is the browser's font */ : ''}${d.call ? `${d.call} · ` : ''}IonoSpotter`; };
 // read in another window of this browser: this one's count again
 window.addEventListener('storage', (e) => { if (e.key === INBOX_KEY && status) { Inbox.asked = -1; inboxSync(status.inbox); } });
 const inboxAgo = (t) => { const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${fmt(s / 3600, 1)} h ago` : `${Math.round(s / 86400)} days ago`; };
@@ -455,9 +460,9 @@ async function inboxSync(ib) {
   el.classList.toggle('new', n > 0);
   document.body.classList.toggle('inbox-new', n > 0);
   const to = (ib.calls || []).join(', ');
-  el.innerHTML = n ? `<span class="ib-env" aria-hidden="true">✉</span> <b>${fmt(n)}</b> new message${n === 1 ? '' : 's'}` +
+  el.innerHTML = n ? `${SkTheme.icon('mail')} <b>${fmt(n)}</b> new message${n === 1 ? '' : 's'}` +
       (nw ? ` <span class="ib-from">from ${esc(nw.from)}</span>` : '')
-    : `<span class="ib-env" aria-hidden="true">✉</span> ${fmt(ib.n)}`;
+    : `${SkTheme.icon('mail')} ${fmt(ib.n)}`;
   inboxTitle();
   el.title = n ? `${fmt(n)} new message${n === 1 ? '' : 's'} for ${to} on JS8 / OHF${nw ? ` — the newest from ${nw.from} on ${nw.mode} ${nw.band || ''}, ${inboxAgo(nw.t_last || nw.t)}` : ''}. A click shows them.`
     : `the station's inbox: ${fmt(ib.n)} message${ib.n === 1 ? '' : 's'} for ${to} on JS8 / OHF, none new — a click shows them`;
@@ -489,7 +494,7 @@ async function inboxOpen() {
         `<div class="ib-head"><span class="ib-t" title="UTC">${t}</span> <b class="ib-call">${esc(m.from || '?')}</b> → <b>${esc(m.to)}</b>` +
         `${m.via ? ` <span class="mut" title="relayed by, or left with, this station">via ${esc(m.via)}</span>` : ''}` +
         ` <span class="mut">${where}</span>${m.kind ? ` <span class="ib-kind">${esc(m.kind)}</span>` : ''}${flags}` +
-        `${mgr ? `<button type="button" class="ib-del" title="delete this message" aria-label="delete">×</button>` : ''}</div>` +
+        `${mgr ? `<button type="button" class="ib-del" title="delete this message" aria-label="delete">${SkTheme.icon('close')}</button>` : ''}</div>` +
         `<div class="ib-text">${esc(m.text)}${file}</div></div>`;
     }).join('') || `<p class="mut">${j.off ? esc(j.why || 'the inbox is off') : 'no message yet'}</p>`;
     if (j.last) {                                    // shown: read here
@@ -849,7 +854,7 @@ function renderStatus(d) {
   const chips = chipList.length || anyModeOff ? '<div class="lad-chips" role="group" aria-label="the filters on now">' +
     (chipList.length ? `<span class="lc-h">${anyModeOff ? 'also' : 'filtered'}:</span>` : '') +
     chipList.map((c) => `<span class="fchip" title="${esc(c.tip)}">${esc(c.text)}<button type="button" data-unchip="${esc(c.id)}" ` +
-      `aria-label="${esc(`remove this filter: ${c.text}`)}">×</button></span>`).join('') +
+      `aria-label="${esc(`remove this filter: ${c.text}`)}">${SkTheme.icon('close')}</button></span>`).join('') +
     '<button type="button" class="small lad-clear" title="every filter off: the modes, the bands, the continents, the age (back to 30 min) and the DX ' +
     'cluster\'s columns — the map, the bands and the cluster show everything again">clear all</button></div>' : '';
   $('#ladder').innerHTML =
@@ -1460,7 +1465,7 @@ async function refreshSpots(force) {
 // the map on a narrow one, in a column of its own in a low, wide window (stLayout);
 // the spot search (#dbs) goes with it, always right over it (Dan, 2026-12-06: it
 // was left under the map, below the cluster).
-const wideDxc = matchMedia('(min-width: 1400px)');
+const wideDxc = matchMedia('(min-width: 1312px)');
 const dxcHome = $('#dxc').nextElementSibling;   // what follows it under the map (Details)
 function placeDxc() {
   const el = $('#dxc'), dbs = $('#dbs');
@@ -1532,6 +1537,8 @@ function stCols() {
   } else if (stKept) top.style.gridTemplateColumns = `${Math.round(Math.max(300, Math.min(top.clientWidth - 360, stKept)))}px 1fr`;
   else top.style.gridTemplateColumns = '';
 }
+// the map's column as app.css has it (.st-top): 42 % of the page, at most 700 px
+const stMapCol = (w) => Math.min(700, Math.round(w * 0.42));
 function stLayout() {
   const top = $('.st-top'), map = $('.st-map'), hdr = $('header');
   if (!top) return;
@@ -1550,11 +1557,14 @@ function stLayout() {
   }
   const sec = $('#tab-status');
   if (sec && sec.offsetParent !== null) stLow.pre = Math.max(0, Math.round(top.getBoundingClientRect().top - sec.getBoundingClientRect().top));
-  const hh = hdr ? hdr.offsetHeight : 50;                       // folded or not: a transform, the same height
+  const hh = hdr ? hdr.offsetHeight : 48;                       // folded or not: a transform, the same height
+  document.documentElement.style.setProperty('--hdr-h', `${hh}px`);   // where the rail and what sticks begin
+  const mainW = $('main').clientWidth;                          // the window without the rail
   const full = innerHeight - hh - stLow.pre, room = innerHeight - ST_LOW_STRIP - stLow.pre;
-  const col = stKept || 700;                                      // the normal map's column, its canvas 36 px narrower
-  const fit = Math.floor(Math.min(room - 2 * ST_LOW_PAD, innerWidth - 21 - stLow.lad - ST_LOW_DXC));
-  const low = innerWidth >= 1400 && full < stLow.head + col - 36 && fit >= ST_LOW_MAP;
+  const col = stKept || stMapCol(mainW);                          // the normal map's column, its canvas 32 px narrower
+  const fit = Math.floor(Math.min(room - 2 * ST_LOW_PAD, mainW - 21 - stLow.lad - ST_LOW_DXC));
+  const low = innerWidth >= 1312 && full < stLow.head + col - 32 && fit >= ST_LOW_MAP;
+  map.classList.toggle('tall', !low && map.offsetHeight > innerHeight - hh);   // taller than the window: it scrolls with the page
   stLow.tall = room - 2 * ST_LOW_PAD;
   const lmap = low ? stLowMap(stLowMapKept || fit) : 0;
   const lcol = low ? stLadCol(lmap) : 0;
@@ -1605,7 +1615,7 @@ wideDxc.addEventListener('change', placeDxc);
 addEventListener('resize', stLayout);
 if (typeof ResizeObserver !== 'undefined') {           // the top bar wraps, Unsaved shows; the ladder fills; a line over the map
   const ro = new ResizeObserver(() => stLayout());
-  for (const s of ['header', '#ladder', '#whatis', '#rollback', '#dcw-warn', '#rmem-warn']) if ($(s)) ro.observe($(s));
+  for (const s of ['header', '.st-map', '#ladder', '#whatis', '#rollback', '#dcw-warn', '#rmem-warn']) if ($(s)) ro.observe($(s));
 }
 stCols();                                         // the width the line was dragged to
 stLayout();
@@ -2156,7 +2166,7 @@ function renderLossSummary() {
     : '<b title="nothing recorded in this time">–</b>');
   const clean = all.every(([, x, y]) => !(x && x.v) && !(y && y.v));
   const label = (r, n) => (!n ? `<span title="${esc(r.tip)}">${esc(r.label)}</span>`
-    : `<span class="sub" title="${esc(`${n}, a helper PC — its part (Statistics → Workers)`)}"><i style="background:${wcol[n] || 'var(--mut)'}"></i>${
+    : `<span class="sub" title="${esc(`${n}, a helper PC — its part (Statistics → Workers)`)}"><i style="background:${wcol[n] || 'var(--text-2)'}"></i>${
       r.key === 'lost' ? `${esc(n)}: IQ lost from this PC` : r.pct ? `${esc(n)}'s own` : `of it on ${esc(n)}`}</span>`);
   box.innerHTML = '<div class="k">Losses</div>' + (all.length
     ? '<div class="sum-kv sum-kv3"><i></i><em title="the last 60 minutes">1 h</em><em title="the last 24 hours">24 h</em>' +
@@ -2390,9 +2400,9 @@ function renderStats() {
   $('#stats-note').textContent = `${per} buckets · times in UTC` +
     (d.res_min > 1 ? ` · kept as ${d.res_min === 60 ? 'hourly' : `${d.res_min}-minute`} records for this range` : '');
 
-  // colour follows the band (config order), never its rank; CW up, RTTY down
-  const perHour = (mm) => d.bands.map((b, i) => ({
-    name: b, color: Charts.seriesColor(i),
+  // colour follows the band — its own, as on Status —, never its rank; CW up, RTTY down
+  const perHour = (mm) => d.bands.map((b) => ({
+    name: b, color: SkMap.bandColor(b),
     values: mm.spots[b].map((v) => v == null ? null : v / stepH),
   }));
   const series = perHour(d.cw);
@@ -2595,7 +2605,7 @@ function renderLoss(x, g, ws) {
   for (const h of hl) layers.push({ name: `${h.n} (helper): its decoders`, color: h.color, values: h.values, hatch: true });
   const dd = g.digi_drop || nul;
   const wlost = [
-    ...(any(g.lost) ? [{ name: 'IQ lost on the wire — this PC, from the radio, worst minute', color: css('--fg'), values: g.lost, dash: '2 3' }] : []),
+    ...(any(g.lost) ? [{ name: 'IQ lost on the wire — this PC, from the radio, worst minute', color: css('--text'), values: g.lost, dash: '2 3' }] : []),
     ...helpers.filter(({ s }) => any(s.lost))
       .map(({ n, color, s }) => ({ name: `${n} (helper): IQ lost from this PC, worst minute`, color, values: s.lost, dash: '5 4' })),
   ];
@@ -2789,12 +2799,12 @@ function renderDisk(x, k) {
       '(coloured), the rest of what is used (grey), free (above, faint) — measured every 10 minutes, shown only at home';
     $('#legend-disk').innerHTML = ours.map((l, i) => `<span><i style="background:${l.color}"></i>${esc(l.name)}` +
         (n ? ` <span class="mut">${gb(n[cats[i][0]] || 0)}</span>` : '') + '</span>').join('') +
-      `<span><i style="background:var(--mut)"></i>other programs and the system${n && n.total
+      `<span><i style="background:var(--text-2)"></i>other programs and the system${n && n.total
         ? ` <span class="mut">${gb(Math.max(0, n.total - n.free - nowAll))}</span>` : ''}</span>` +
       `<span><i class="line"></i>used${n && n.total ? ` <b>${gb(n.total - n.free)}</b> of ${gb(n.total)} ` +
         `(${fmt((100 * (n.total - n.free)) / n.total)} %) · free <b>${gb(n.free)}</b>` : ''}</span>`;
     Charts.area($('#chart-disk'), x, [...ours,
-      { name: 'other programs and the system', color: getComputedStyle(document.documentElement).getPropertyValue('--mut').trim(),
+      { name: 'other programs and the system', color: getComputedStyle(document.documentElement).getPropertyValue('--text-2').trim(),
         values: rest.map(G), opacity: 0.45 },
       { name: 'free', color: right, values: (k.free || []).map(G), opacity: 0.12 }],
     used, fg, 'used on the disk', null, { yMax: 100 });
@@ -3351,11 +3361,11 @@ function phaseKey(plane, sited, all) {
     `${tick(-4, 'worse')}${tick(0, '0')}${tick(top / 2, `+${top / 2}`)}${tick(top, `+${top} dB`)}</span>` +
     (plane === 'drop' ? `<span class="pk-sw" title="A station's weight serves the station: it takes in the other antenna's own noise too, which its gain repays — not interference. Its number is in &quot;gain over the better antenna&quot;."><b style="background:${rgb(PHASE_HELD)}"></b>a station held there (see the gain)</span>` : '') +
     `<span class="pk-sw"><b style="background:${dim}"></b>dimmed: A or B alone (an estimate)</span>` +
-    `<span class="pk-sw"><b style="background:#05090e;border-color:#3a4a60"></b>nothing read, B missing</span>` +
+    `<span class="pk-sw"><b style="background:var(--well);border-color:var(--axis)"></b>nothing read, B missing</span>` +
     (sited ? `<span class="pk-sw"><b style="background:${rgb(PHASE_DAY)}"></b>day</span>` +
       `<span class="pk-sw"><b style="background:${rgb(PHASE_NIGHT)}"></b>night at the station (the strip left of the picture)</span>` : '') +
-    `<span class="pk-sw"><b class="ln" style="background:#ffd24a"></b>interference, ${all ? 'the bands\' ' : ''}median (right, 0–30 dB)</span>` +
-    `<span class="pk-sw"><b class="ln" style="background:#58d6ff"></b>gain, ${all ? 'the bands\' ' : ''}median (right, 0–15 dB)</span>`;
+    `<span class="pk-sw"><b class="ln" style="background:var(--phase)"></b>interference, ${all ? 'the bands\' ' : ''}median (right, 0–30 dB)</span>` +
+    `<span class="pk-sw"><b class="ln" style="background:var(--null)"></b>gain, ${all ? 'the bands\' ' : ''}median (right, 0–15 dB)</span>`;
 }
 // One band's rows as a picture, a pixel a channel (or column) and a row.
 // The interference plane: a pixel with no floor drop where a station was
@@ -3408,7 +3418,7 @@ function drawPhase() {
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = `${H}px`;
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.fillStyle = '#05090e'; g.fillRect(0, 0, W, H);
+  g.fillStyle = SkTheme.c('--well'); g.fillRect(0, 0, W, H);
   // the pictures: n × rows pixels each, the newest row on top, scaled to fit;
   // side by side a 3-px gap with a line in it between two bands
   const left = 56, bottom = 16, pw = W - left - strip - 8, ph = H - bottom;
@@ -3419,7 +3429,7 @@ function drawPhase() {
     p.w = each;
     g.drawImage(phaseImage(p.h, plane), p.x0, 0, each, ph);
     if (i) {
-      g.fillStyle = '#9fb2c8';
+      g.fillStyle = SkTheme.c('--text-2');
       g.fillRect(Math.round(p.x0 - gap / 2 - 0.5), 0, 1, ph);
     }
   });
@@ -3441,10 +3451,10 @@ function drawPhase() {
     }
   }
   // time on the left, frequency (or the bands' names) below
-  g.fillStyle = '#6a7d96'; g.font = '10px RC, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'right';
+  g.fillStyle = SkTheme.c('--tick'); g.font = SkTheme.font(12); g.textBaseline = 'middle'; g.textAlign = 'right';
   // round UTC times only, each with a short tick (Charts' time axis, Dan 2026-12-06)
   const span = rows * h0.step_min * 60, tk = Charts.timeTicks(h0.t0, span, Math.max(2, Math.floor(ph / 40)));
-  g.strokeStyle = '#3a4a60'; g.lineWidth = 1;
+  g.strokeStyle = SkTheme.c('--axis'); g.lineWidth = 1;
   for (const t of tk.t) {
     const y = ph - ((t - h0.t0) / span) * ph;
     if (y < -0.5 || y > ph + 0.5) continue;
@@ -3455,9 +3465,9 @@ function drawPhase() {
   g.textBaseline = 'alphabetic';
   if (all) {
     g.textAlign = 'center';
-    g.font = '700 10px RC, sans-serif'; g.fillStyle = '#9fb2c8';
+    g.font = SkTheme.font(12, true); g.fillStyle = SkTheme.c('--text-2');
     for (const p of panels) g.fillText(p.band, p.x0 + p.w / 2, H - 3);
-    g.font = '10px RC, sans-serif'; g.fillStyle = '#6a7d96';
+    g.font = SkTheme.font(12); g.fillStyle = SkTheme.c('--tick');
   } else {
     const p = panels[0], n = p.h.nchan;
     for (let k = 0; k <= 4; k++) {
@@ -3473,7 +3483,7 @@ function drawPhase() {
     : Array.from({ length: rows }, (_, r) => med(panels.map((p) => (p.h.sum[key] || [])[r]))));
   const sDrop = series('drop_db'), sGain = series('gain_db'), sCoh = series('coherence');
   const sx = W - strip, sw = strip - 6;
-  g.strokeStyle = '#1a283a'; g.strokeRect(sx + 0.5, 0.5, sw, ph - 1);
+  g.strokeStyle = SkTheme.c('--grid'); g.strokeRect(sx + 0.5, 0.5, sw, ph - 1);
   const line = (arr, colour, top) => {
     g.strokeStyle = colour; g.lineWidth = 1.5; g.beginPath();
     let on = false;
@@ -3486,9 +3496,9 @@ function drawPhase() {
     }
     g.stroke();
   };
-  line(sDrop, '#ffd24a', 30);
-  line(sGain, '#58d6ff', 15);
-  g.fillStyle = '#6a7d96'; g.textAlign = 'left'; g.fillText('0', sx + 2, H - 3); g.textAlign = 'right'; g.fillText('dB', W - 8, H - 3);
+  line(sDrop, SkTheme.c('--phase'), 30);
+  line(sGain, SkTheme.c('--null'), 15);
+  g.fillStyle = SkTheme.c('--tick'); g.textAlign = 'left'; g.fillText('0', sx + 2, H - 3); g.textAlign = 'right'; g.fillText('dB', W - 8, H - 3);
   const md = med(sDrop), mg = med(sGain), mc = med(sCoh);
   $('#phase-legend').innerHTML = `A = ${esc(antIn(0))}, B = ${esc(antIn(1))}`;
   phaseKey(plane, !!site, panels.length > 1);
@@ -3544,7 +3554,7 @@ async function renderStatsWspr(force) {
   const calls = rows.length;
   $('#stats-wspr-h').textContent = `WSPR: the stations heard in the last ${d.hours} h · ${fmt(calls)} call${calls === 1 ? '' : 's'} · ${fmt(d.spots)} decodes`;
   $('#stats-wspr-t').innerHTML = '<tr>' + cols.map(([k, n, c, t]) =>
-    `<th class="${c} sort${k === key ? ' on' : ''}" data-k="${k}" title="${esc(t)} — click: sort">${n}${k === key ? (wspr.down ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>' +
+    `<th class="${c} sort${k === key ? ' on' : ''}" data-k="${k}" title="${esc(t)} — click: sort">${n}${k === key ? SkTheme.icon(wspr.down ? 'down2' : 'up2', 'sort-i') : ''}</th>`).join('') + '</tr>' +
     (shown.length ? shown.map((r) => '<tr>' + cols.map(([k, , c]) => `<td class="${c}">${cell(r, k)}</td>`).join('') + '</tr>').join('')
       : `<tr><td colspan="${cols.length}" class="mut">no WSPR station decoded in ${d.hours} h${status && status.wspr && status.wspr.on && !status.wspr.dials.length ? ' — no WSPR frequency inside the bands received' : ''}</td></tr>`);
   $('#stats-wspr-note').innerHTML = (rows.length > shown.length
@@ -3700,7 +3710,7 @@ function drawOver() {
     `<defs><clipPath id="t-win"><rect x="${a.toFixed(1)}" y="0" width="${Math.max(2, b - a).toFixed(1)}" height="${H}"/></clipPath></defs>` +
     `<path d="${bars}" fill="var(--axis)" opacity=".7"/>` +
     `<rect class="win" x="${a.toFixed(1)}" y="1" width="${Math.max(3, b - a).toFixed(1)}" height="${H - 2}"/>` +
-    `<path d="${bars}" fill="var(--fg)" opacity=".8" clip-path="url(#t-win)"/>` +
+    `<path d="${bars}" fill="var(--text)" opacity=".8" clip-path="url(#t-win)"/>` +
     `${o ? '' : `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-size="11" fill="var(--tick)">loading the history…</text>`}</svg>`;
 }
 function timeLabel(offH) {
@@ -4116,8 +4126,8 @@ function defaultRttyEngineText() {
 // workers the LAN's discovery finds (searched as the tab opens, a minute
 // apart) and a name a band has already. Each PC its own colour, its rows
 // and its matrix line tinted with it, a legend under the table.
-const WK_COL = ['#4fc3f7', '#ffb74d', '#ce93d8', '#aed581', '#f48fb1', '#fff176', '#80cbc4', '#bcaaa4'];   // apart, in order
-const WK_AUTO = '#90a4ae';
+const WK_COL = [6, 2, 7, 3, 5, 4, 1, 8].map((i) => SkTheme.c(`--s${i}`));   // apart, in order
+const WK_AUTO = SkTheme.c('--text-3');
 const wk = { lan: [], lanAt: 0, sig: '' };
 function wkKnown() {                                  /* name → what this hub knows of it */
   const m = new Map();
@@ -4243,7 +4253,7 @@ function bandRow(b, may, rx, rate) {
     `<td class="rxl">${b.on ? (skrsOn() ? `slot ${rx}${both ? `+${rx + 1}` : ''}`
       : ip === 'ab' && rpOn() ? `A·RX${rx} + B·RX${(b.rxB || 0) + 8}`
       : `${rpOn() ? `${ip.toUpperCase()}·` : ''}RX${ip === 'b' ? rx + 8 : rx}${both ? `+${(ip === 'b' ? rx + 8 : rx) + 1}` : ''}`) : '<span class="mut">off</span>'}` +
-      `${b.on && phaseMissing(b.name) ? ` <span class="warn" title="on both antennas, but ${esc(antIn(1))} does not come: another program holds IP B — this band decodes ${esc(antIn(0))} alone. Choose IP “A · 2 receivers” (both antennas on IP A) or free IP B">⚠ Φ off</span>` : ''}</td>` +
+      `${b.on && phaseMissing(b.name) ? ` <span class="warn" title="on both antennas, but ${esc(antIn(1))} does not come: another program holds IP B — this band decodes ${esc(antIn(0))} alone. Choose IP “A · 2 receivers” (both antennas on IP A) or free IP B">${SkTheme.icon('warn')} Φ off</span>` : ''}</td>` +
     `<td><input type="checkbox" data-k="on"${b.on ? ' checked' : ''}${dis} title="received"></td>` +
     (b.seg ? `<td class="segname" title="a segment of the rate">${esc(b.name)}</td>`
       : `<td><input data-k="name" value="${esc(b.name)}" size="6"${dis} title="a band of your own"></td>`) +
@@ -4261,7 +4271,7 @@ function bandRow(b, may, rx, rate) {
       [48000, 96000, 192000, 384000].filter((r) => r !== bandRate()).map((r) => `<option value="${r}">${r / 1000} k</option>`).join('') +
       `</select></td>` +
     `<td class="adv wkc"><select data-k="worker" data-v="${esc(b.worker || '')}"${dis}></select></td>` +
-    `<td>${b.seg ? '' : `<button type="button" data-a="del" title="remove this band of your own"${may ? '' : ' disabled'}>✕</button>`}</td>`;
+    `<td>${b.seg ? '' : `<button type="button" data-a="del" title="remove this band of your own"${may ? '' : ' disabled'}>${SkTheme.icon('trash')}</button>`}</td>`;
   tr.dataset.modes = JSON.stringify(modesPick(b));
   tr.querySelector('select[data-k=ip]').value = ip;
   tr.querySelector('select[data-k=input]').value = String(input);
@@ -4391,7 +4401,7 @@ function ohfShow(bands) {
     const hz = Number(tr.dataset.hz), td = tr.querySelector('.now'), ticked = tr.querySelector('.ohf-on').checked;
     const here = got.find(([, d]) => d === hz), now = ticked && live.has(hz);
     td.className = `now ${ticked && here ? 'here' : 'no'}`;
-    td.textContent = !ticked ? '' : now ? '●' : here ? '○' : '–';
+    td.innerHTML = !ticked ? '' : now ? SkTheme.icon('filled') : here ? SkTheme.icon('ring') : '–';
     td.title = !ticked ? '' : now ? 'decoded now' : here ? `${here[0]} takes it: decoded once saved` : short(hz);
   }
 }
@@ -4755,7 +4765,7 @@ function shareDraw() {
     const cell = (k) => (b.ins.includes(k)
       ? `<td><input type="checkbox" class="sh-in" data-in="${k}"${want.pairs.has(`${b.name}:${k}`) ? ' checked' : ''}${may ? '' : ' disabled'}` +
         ` title="${esc(`${b.name} from ${antIn(k - 1)} to the programs`)}"></td>`
-      : `<td class="mut" title="${esc(`${b.name} is not received on ${antIn(k - 1)}`)}">–</td>`);
+      : `<td class="mut sh-none" title="${esc(`${b.name} is not received on ${antIn(k - 1)}`)}">–</td>`);
     const at = b.hz > 0 ? `${fmtKhz(b.hz / 1000, 1, ' ')} kHz at ${b.rate / 1000} kHz` : '–';
     tr.innerHTML = `<td class="l">${esc(b.name)}</td><td class="l" title="a receiver of the program there gets ${esc(b.name)}'s IQ as the board sent it">${esc(at)}</td>` +
       `${cell(1)}${cell(2)}<td class="mut">${fmt(wireMbps(1, b.rate), 1)}</td>`;
@@ -4946,16 +4956,16 @@ function ohfDialsFill() {
     if (d) on.add(d[1]); else other.push(w);
   }
   let prev = '';
-  t.innerHTML = '<thead><tr><th title="every frequency on / off"><input type="checkbox" id="ohf-all"></th>' +
+  t.innerHTML = '<thead><tr><th title="every frequency on / off"><input type="checkbox" id="ohf-all" aria-label="every frequency"></th>' +
     '<th class="l">band</th><th class="k">dial, kHz</th>' +
     '<th title="the Deep-SNR beacons (OHFD30/60/120, 2500–2700 Hz above the dial) are called here — decoded with \'Deep-SNR beacons\' on">OHFD</th>' +
     '<th class="l">band plans</th>' +
-    '<th title="● decoded now · ○ a band ticked for OHF takes it (decoded once saved) · – no band ticked for OHF receives it at its rate (its tip says why)">now</th>' +
+    '<th title="a dot: decoded now · a ring: a band ticked for OHF takes it (decoded once saved) · – no band ticked for OHF receives it at its rate (its tip says why)">now</th>' +
     '</tr></thead><tbody>' +
     OHF_DIALS.map(([band, hz, narrow, who, tip, deep]) => {
       const first = band !== prev;
       prev = band;
-      return `<tr data-hz="${hz}"${first ? ' class="bs"' : ''} title="${esc(tip)}"><td><input type="checkbox" class="ohf-on"${!v || on.has(hz) ? ' checked' : ''}></td>` +
+      return `<tr data-hz="${hz}"${first ? ' class="bs"' : ''} title="${esc(tip)}"><td><input type="checkbox" class="ohf-on" aria-label="${esc(`${band} ${fmtKhz(hz / 1000, 1)} kHz ${who}`)}"${!v || on.has(hz) ? ' checked' : ''}></td>` +
         `<td class="l">${first ? esc(band) : ''}</td><td class="k">${esc(fmtKhz(hz / 1000, 1))}${narrow ? '<span class="n">n</span>' : ''}</td>` +
         `<td class="dp">${deep ? 'D' : ''}</td>` +
         `<td class="l w">${esc(who)}</td><td class="now"></td></tr>`;
@@ -5045,7 +5055,7 @@ function drawMatrix() {
   const offNow = (status && status.sched_off) || {};
   const wcol = wkCol();
   const clock = (band, mode, w) => `<button type="button" class="mx-t${w ? ' set' : ''}" data-band="${esc(band)}" data-mode="${mode}"` +
-    ` title="${w ? `schedule: ${esc(w)}` : 'a schedule (always now)'}${mode === 'cw' ? ' · the CW engine' : mode === 'rtty' ? ' · the RTTY engine' : ''}"${dis}>⏱</button>`;
+    ` title="${w ? `schedule: ${esc(w)}` : 'a schedule (always now)'}${mode === 'cw' ? ' · the CW engine' : mode === 'rtty' ? ' · the RTTY engine' : ''}" aria-label="schedule"${dis}>${SkTheme.icon('time')}</button>`;
   // each column's own switch (Dan, 2026-12-02): on = the mode on every band,
   // off = on none; half-checked while some bands have it
   const colState = (k) => (list.length && list.every((b) => b[k]) ? 'all' : list.some((b) => b[k]) ? 'some' : 'none');
@@ -5090,7 +5100,7 @@ function drawMatrix() {
         : x3 ? `<span class="mx-t mx-eng mx-dig cost" title="${esc(`${more[1].slice(3)} · costs CPU: ${x3Cost}`)}">×3</span>` : '';
       h += `<td class="mx-c${b[k] ? ' on' : ''}${now ? ' now-off' : ''}${dial ? '' : ' nodial'}"` +
         ` title="${esc(`${b.name} ${l}`)}${dial ? '' : ' — no frequency of this mode inside the band at its rate'}${now ? ' — off now: its schedule' : ''}">` +
-        `<input type="checkbox" data-band="${esc(b.name)}" data-mx="${k}"${b[k] ? ' checked' : ''}${dis}>${k === 'jtty' || k === 'ohf' ? '' : clock(b.name, k, w)}` +   /* JTTY, OHF: the band's schedule only, for now */
+        `<input type="checkbox" aria-label="${esc(`${b.name} ${l}`)}" data-band="${esc(b.name)}" data-mx="${k}"${b[k] ? ' checked' : ''}${dis}>${k === 'jtty' || k === 'ohf' ? '' : clock(b.name, k, w)}` +   /* JTTY, OHF: the band's schedule only, for now */
         `${eng}${w ? `<small>${esc(w)}</small>` : ''}</td>`;
     }
     h += '</tr>';
@@ -6579,7 +6589,7 @@ function propChart(d) {
     ` — the next at ${propHm(d.next)} UTC. ${esc(against)}</span></p>` +
     `<svg class="pc-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(trend)}">${zones}${days.join('')}${grid.join('')}` +
     `<text x="${l - 4}" y="${t - 7}" text-anchor="end">index</text>${line}${dots}</svg>` +
-    '<p class="pc-key mut"><i class="pk-dot"></i> an opening <i class="pk-dot part"></i> partial <i class="pk-dot cont"></i> a contest <i class="pk-line"></i> the trend (mean of 7)</p>' +
+    '<p class="pc-key mut"><span><i class="pk-dot"></i> an opening</span> <span><i class="pk-dot part"></i> partial</span> <span><i class="pk-dot cont"></i> a contest</span> <span><i class="pk-line"></i> the trend (mean of 7)</span></p>' +
     '<p class="pc-how mut">The index: each mode the band decodes is ranked against its own last 30 openings — the stations heard, their SNR, ' +
     'the distance, the countries and the share of minutes with a spot — and the modes are averaged into the band\'s score, each by the stations ' +
     'it usually hears there (one or two hardly count, from about a hundred alike: its weight in the table); that score is then placed among ' +
@@ -6657,8 +6667,7 @@ async function poll() {
 // skhints = the keys read, comma-separated; "1" (both of the first two read,
 // the old dialog's "seen" too) still means eye + spk, so a returning
 // visitor gets only the new tip.
-const SPK_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5h3.2L10.5 4v12L6.2 12.5H3z" fill="currentColor"/>' +
-  '<path d="M13.2 7.2a4 4 0 0 1 0 5.6M15.6 5a7.2 7.2 0 0 1 0 10" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
+const SPK_SVG = SkTheme.icon('sound');
 const COACH = [
   { key: 'eye', ico: () => EYE_ON, anchor: () => document.querySelector('#ladder td.eye button'),
     html: '<b>The eye filters.</b> Click an eye beside a mode, a band or a continent: <i>OFF</i> leaves it out, <i>ONLY</i> keeps ' +
@@ -6742,7 +6751,7 @@ function coachSync(fromPoll) {
       `<div class="coach-btns"><span class="mut">tip ${n} of ${COACH.length}</span>` +
       (last && typeof Tour !== 'undefined' ? '<button type="button" data-coach="tour">The guided tour</button>' : '') +
       `<button type="button" class="primary" data-coach="ok">Got it</button></div></div>` +
-      '<button type="button" class="coach-x" data-coach="x" title="no more tips" aria-label="no more tips">×</button>';
+      '<button type="button" class="coach-x" data-coach="x" title="no more tips" aria-label="no more tips">' + SkTheme.icon('close') + '</button>';
     coach.el.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-coach]');
       if (!b) return;
@@ -6923,7 +6932,7 @@ const svgEsc = (t) => esc(String(t));
 // Drawn, not written: each antenna in its input's colour, each receiver (or
 // SKRS slot) a cell in its band's colour with a stripe of the input it hears,
 // a phased band's two cells joined by Φ, then the IPs and who takes them.
-const IN_COL = ['#18b0c9', '#ffb21f'];                // IN1, IN2
+const IN_COL = [SkTheme.c('--in1'), SkTheme.c('--in2')];                // IN1, IN2
 const antLabel = (k) => (($(`[name="rp.in${k + 1}_name"]`) || {}).value || '').trim() || antName(k);
 // Where each band on sits: P1 → two rows of receivers (IP A, IP B), SKRS →
 // the 24 slots. A cell: {band, input 1|2, pair: '' | 'ab' | '12', over}.
@@ -6954,7 +6963,7 @@ const antIcon = (x, y, col, on) => `<g class="ant${on ? ' on' : ''}" style="--c:
   `<circle cx="${x}" cy="${y + 18}" r="3"/></g>`;
 function cellSvg(c, x, y, w, h) {
   if (!c) return `<rect class="cell free" x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/>`;
-  const col = typeof SkMap !== 'undefined' ? SkMap.bandColor(c.band) : '#8fb9ff';
+  const col = typeof SkMap !== 'undefined' ? SkMap.bandColor(c.band) : SkTheme.c('--link');
   return `<g class="cell${c.over ? ' over' : ''}"><title>${svgEsc(`${c.band} · ${antIn(c.input - 1)}${c.pair ? ' · both antennas, combined (Φ)' : ''}${c.over ? ' · no receiver left' : ''}`)}</title>` +
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" style="fill:${col};stroke:${col}"/>` +
     `<rect class="stripe" x="${x}" y="${y}" width="${w}" height="5" rx="2" style="fill:${IN_COL[c.input - 1]}"/>` +
@@ -7533,7 +7542,7 @@ function renderRp(x, g) {
   slotsEl.hidden = !(rb && rb.length);
   if (rb && rb.length) {
     slotsEl.innerHTML = rb.map((b) => `<span class="rp-slot ${b.on ? 'on' : offClass(b.why)}" title="${esc(b.on ? 'on' : pausedText(b.why === 'unused' ? 'unused' : b.why))}">` +
-      `${esc(b.band)}${b.slots > 1 ? ' ×2' : ''} ${b.on ? '●' : `○ ${esc(b.why === 'unused' ? '(nothing decodes it)' : pausedShort(b.why))}`}</span>`).join('');
+      `${esc(b.band)}${b.slots > 1 ? ' ×2' : ''} ${b.on ? SkTheme.icon('filled') : `${SkTheme.icon('ring')} ${esc(b.why === 'unused' ? '(nothing decodes it)' : pausedShort(b.why))}`}</span>`).join('');
   }
   const ramp = [[55, css('--ok')], [70, css('--ok')], [78, css('--warn')], [85, css('--bad')]];
   $('#legend-rptemp').innerHTML = '<span><i class="ramp" style="background:linear-gradient(90deg,var(--ok),var(--ok) 35%,var(--warn) 65%,var(--bad))"></i>FPGA, the hottest minute</span>';
@@ -7804,7 +7813,7 @@ function wzShow() {
   $('#wz-fast-l').hidden = !!wbd && !wbd.bit_fast;
   const fs = wbd ? wbd.fast_slots : 16, fn = (wbd && wbd.fast) || 4;
   $('#wz-fast-sub').innerHTML = fs
-    ? `${fs} slots for the bands + ${fn} fast receivers of their own (Fast RX ↗ in the menu): each from both antennas, phased on the board, heard with about a tenth of the waterfall's delay. Fewer bands than without them; installed by the guide as the bitstream above`
+    ? `${fs} slots for the bands + ${fn} fast receivers of their own (Fast RX in the menu): each from both antennas, phased on the board, heard with about a tenth of the waterfall's delay. Fewer bands than without them; installed by the guide as the bitstream above`
     : `<b>the ${fn} fast receivers alone</b>: on this board's Zynq-7010 no band slot fits beside them — nothing is decoded or spotted, the board is a receiver to listen to (Fast RX ↗, each from both antennas, phased on the board). A choice for listening, not for a spotter`;
   // the inputs, where they matter
   $('#wz-ant-note').innerHTML = wbd && st.src === 'hpsdr-p1' && wbd.inputs
@@ -7859,7 +7868,7 @@ function wzShow() {
         : 'Two antennas, each band on IN1 for now — choose a band\'s antenna in Bands & modes → antenna.') : 'One antenna, on IN1.');
     }
     const own = plan.bands.filter((b) => b.rate);
-    if (plan.fast && !plan.cap) li.push('No band, nothing decoded: the fast receivers are listened to in <b>Fast RX ↗</b> (the menu).');
+    if (plan.fast && !plan.cap) li.push('No band, nothing decoded: the fast receivers are listened to in <b>Fast RX</b> (the menu).');
     else li.push(`${st.bands.length} band${st.bands.length === 1 ? '' : 's'}: <b>${st.bands.map(esc).join(', ') || 'none'}</b>, ` +
       (own.length ? `each its own width: ${plan.bands.map((b) => `${esc(b.name)} ${(b.rate || st.rate) / 1000} k`).join(', ')}.` : `${st.rate / 1000} kHz each.`));
     if (!(plan.fast && !plan.cap)) li.push(`Decoded: <b>${MX_MODES.filter(([k]) => st.modes[k]).map(([, l]) => l).join(', ') || 'nothing'}</b>${st.modes.cw ? `, CW with ${st.eng === 'v4' ? 'v4.1 DeepCW' : 'v3.1'}` : ''} — about ${plan.cpu.toFixed(1)} CPU cores. Per band and with schedules: Bands & modes → Modes and schedules.`);
@@ -8368,7 +8377,7 @@ function cpuShow(c) {
     ` · top <b>${fmt(c.max_mhz)} MHz</b>${c.policies > 1 ? ` · ${c.policies} policies` : ''}` +
     (c.writable ? ' · <span class="ok">IonoSpotter may set them</span>'
       : `<br><span class="warn">IonoSpotter may not set them yet.</span> Once, in a terminal on this machine (sudo asks for your password):` +
-        `<code id="cpu-cmd">${esc(c.grant || '')}</code><button type="button" id="cpu-copy">copy</button>`);
+        `<code id="cpu-cmd">${esc(c.grant || '')}</code><button type="button" class="small" id="cpu-copy">copy</button>`);
 }
 on('#cpu-state', 'click', (e) => {
   if (!e.target.closest('#cpu-copy')) return;

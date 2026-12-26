@@ -509,8 +509,17 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   works offline; manager-only HTML sits
   between `<!--admin-->` markers and is cut for others; every endpoint keeps
   docs/WEB-SECURITY.md, no gzip on a manager's endpoint; the server's page
-  shares app.css, map.js, cont.js, dxc.js, hardreload.js. Status's one
+  shares tokens.css, app.css, icons.svg, theme.js, map.js, cont.js, dxc.js,
+  hardreload.js. Status's one
   filter is the DX cluster's (`Dxc`, `skdxc` versioned). → docs/WEB.md
+- **The design** (`web/tokens.css`, `icons.svg`, `theme.js`; `tools/design/`;
+  skill `ionospotter-design`) — Carbon, Gray 100, one dark theme. **Read
+  docs/DESIGN.md before a change of anything seen in `web/` or
+  `web-server/`, and after it lint, render on desktop, tablet and phone, look
+  at the pictures, fix, again.** Colours, sizes and spaces only as tokens,
+  symbols only from icons.svg, breakpoints 672/1056/1312/1584; a new screen
+  gets its scene. One check at a time beside a live station. Gate
+  `design-lint`. → docs/DESIGN.md
 - **Links out** (web/*.html, app.js) — every link of the page goes to
   https://ok1hra.github.io/ionospotter, never to the live station
   ionospotter.remoteqth.com (it is an IonoSpotter: the page would point at
@@ -864,6 +873,7 @@ rp/spike/     rp-spike: measurements on the board (F0), its PC-side scripts
 fpga/         IonoSpotter's own bitstreams (docs/FPGA.md), built by hand, .bit in git
 web/          the web page (HTML, CSS, JS — built in as a GResource);
               web/neteq/ = WebRTC's NetEq in JS (the waterfall's audio)
+tools/design/  the design's lint, renderer, scenes and audit (docs/DESIGN.md)
 tools/neteq-ref/  upstream NetEq built from the pin with stubs: compare.sh
               checks web/neteq/neteq.js against it bit for bit
 logo/         the IonoSpotter logo (SVG); the GResource serves the icon (top

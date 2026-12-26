@@ -22,7 +22,7 @@ struct _SkimSrvWeb {
 static const struct { const char *ext, *type; } TYPES[] = {
   { ".html", "text/html; charset=utf-8" }, { ".js", "text/javascript; charset=utf-8" },
   { ".css", "text/css; charset=utf-8" },   { ".svg", "image/svg+xml" },
-  { ".ttf", "font/ttf" },                  { ".png", "image/png" },
+  { ".woff2", "font/woff2" },              { ".png", "image/png" },
   { ".json", "application/json" },
 };
 

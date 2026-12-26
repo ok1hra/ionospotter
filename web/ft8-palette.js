@@ -115,7 +115,7 @@ const Ft8Pal = (() => {
         <span class="fp-title">FT8</span>
         <select class="fp-dial" title="the dial shown (every one is decoded all the time)"></select>
         <span class="fp-state"></span>
-        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">×</button>
+        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="fp-cols"><span>UTC</span><span>dB</span><span>DT</span><span>Hz</span><span>message</span></div>
       <div class="fp-list" aria-live="polite"></div>`;
@@ -255,7 +255,7 @@ const Ft8Pal = (() => {
     if (!open || !dial || !t || !prev) return;
     const p = period(dial) / 1000;
     if (Math.floor(t / p) === Math.floor(prev / p)) return;
-    g.fillStyle = 'rgba(197,155,255,.45)';
+    g.fillStyle = SkTheme.a('--ft8', 0.45);
     for (let x = 0; x < w; x += 6) g.fillRect(x, 0, 3, 1);
   }
   // Each decode not yet in the picture: its sender (else its first word)
@@ -263,7 +263,7 @@ const Ft8Pal = (() => {
   function stamp(g, rowTimes, xOf, w) {
     if (!open || !dial || !rowTimes.length) return;
     g.save();
-    g.font = '700 11px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = SkTheme.font(12, true); g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const x of list) {
       const k = keyOf(x);
       if (stamped.has(k)) continue;
@@ -285,8 +285,8 @@ const Ft8Pal = (() => {
       g.save();
       g.translate(Math.round(fx) + 0.5, y);
       g.rotate(-Math.PI / 2);
-      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,12,.85)'; g.strokeText(label, 0, 0);
-      g.fillStyle = x.cq ? '#7dffb0' : '#e4d4ff';
+      g.lineWidth = 3; g.strokeStyle = SkTheme.a('--well', 0.85); g.strokeText(label, 0, 0);
+      g.fillStyle = x.cq ? SkTheme.c('--ok') : SkTheme.c('--ft8');
       g.fillText(label, 0, 0);
       g.restore();
     }

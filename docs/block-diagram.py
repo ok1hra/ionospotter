@@ -4,7 +4,7 @@ receiver as blocks, from the two antennas through the Red Pitaya (its target
 state: IonoSpotter's own FPGA, being built) and one Ethernet cable into
 ionospotter — phasing, the decoders, the spot path, the band-level
 consumers and the product layer, each block named after the code it runs in.
-Edit here, run, commit both. Fonts: web/fonts (Roboto Condensed), embedded."""
+Edit here, run, commit both. Fonts: docs/fonts (Roboto Condensed), embedded."""
 import base64
 import math
 import os
@@ -24,7 +24,7 @@ C = dict(bg='#0b1420', panel='#111d2b', ln='#2f4560', fg='#e6edf5', mut='#9fb0c4
 def font_face():
     css = ''
     for weight, name in ((400, 'RC-R.ttf'), (700, 'RC-B.ttf')):
-        p = os.path.join(HERE, '..', 'web', 'fonts', name)
+        p = os.path.join(HERE, 'fonts', name)
         with open(p, 'rb') as f:
             data = base64.b64encode(f.read()).decode()
         css += (f'@font-face{{font-family:"RC";font-weight:{weight};'

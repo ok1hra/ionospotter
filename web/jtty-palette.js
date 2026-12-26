@@ -102,7 +102,7 @@ const JttyPal = (() => {
         <select class="fp-dial" title="the dial: HERE tunes the sound to it, STATION shows what the station decodes on it"></select>
         <button type="button" class="rp-pill jt-src" title="HERE: this browser decodes the sound heard (any dial); STATION: what the station's own decoder copies on this dial — a click switches"></button>
         <span class="fp-state"></span>
-        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">×</button>
+        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="fp-cols jt-cols"><span>UTC</span><span>dB</span><span>Hz</span><span>message</span></div>
       <div class="fp-list jtty-rx" aria-live="polite"></div>`;
@@ -307,7 +307,7 @@ const JttyPal = (() => {
   function stamp(g, rowTimes, xOf, w) {
     if (!open || !dial || !store || !rowTimes.length) return;
     g.save();
-    g.font = '700 11px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = SkTheme.font(12, true); g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const m of store.all()) {
       if (!m.call || stamped.has(m.id)) continue;
       const at = (m.firstSeenMs + 1000) / 1000;
@@ -323,8 +323,8 @@ const JttyPal = (() => {
       g.save();
       g.translate(Math.round(fx) + 0.5, y);
       g.rotate(-Math.PI / 2);
-      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,12,.85)'; g.strokeText(m.call, 0, 0);
-      g.fillStyle = '#9ff5e6';
+      g.lineWidth = 3; g.strokeStyle = SkTheme.a('--well', 0.85); g.strokeText(m.call, 0, 0);
+      g.fillStyle = SkTheme.c('--jtty');
       g.fillText(m.call, 0, 0);
       g.restore();
     }

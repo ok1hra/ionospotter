@@ -391,8 +391,8 @@ const RttyPal = (() => {
         <button type="button" class="rp-pill rp-clean" aria-pressed="false" title="CLEAN: the merged text alone as running text, the calls set apart (kept in this browser). Off: the time-aligned tape">CLEAN</button>
         <button type="button" class="rp-pill rp-auto">AUTOTUNE</button>
         <span class="rp-state"></span>
-        <button type="button" class="rp-gear" title="the palette's settings (kept in this browser)" aria-label="settings">⚙</button>
-        <button type="button" class="rp-close" title="close (the audio stays as it is)" aria-label="close">×</button>
+        <button type="button" class="rp-gear" title="the palette's settings (kept in this browser)" aria-label="settings">${SkTheme.icon('settings')}</button>
+        <button type="button" class="rp-close" title="close (the audio stays as it is)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="rp-set" hidden>
         <label>Passband <select data-p="bandwidth">${[250, 300, 350, 400, 450, 500].map((v) => `<option value="${v}">${v} Hz</option>`).join('')}</select></label>

@@ -99,7 +99,7 @@ const Js8Pal = (() => {
         <span class="fp-title">JS8</span>
         <select class="fp-dial" title="the dial shown (every one is decoded all the time, in every submode)"></select>
         <span class="fp-state"></span>
-        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">×</button>
+        <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="fp-cols js8"><span>UTC</span><span title="submode: N normal 15 s, F fast 10 s, T turbo 6 s, S slow 30 s">sub</span><span>dB</span><span>Hz</span><span>message</span></div>
       <div class="fp-list" aria-live="polite"></div>`;
@@ -311,7 +311,7 @@ const Js8Pal = (() => {
   function stamp(g, rowTimes, xOf, w) {
     if (!open || !dial || !rowTimes.length) return;
     g.save();
-    g.font = '700 11px RC, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = SkTheme.font(12, true); g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const x of frames) {
       const k = keyOf(x);
       if (stamped.has(k) || !x.call) continue;
@@ -329,8 +329,8 @@ const Js8Pal = (() => {
       g.save();
       g.translate(Math.round(fx) + 0.5, y);
       g.rotate(-Math.PI / 2);
-      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,12,.85)'; g.strokeText(x.call, 0, 0);
-      g.fillStyle = !x.ok ? 'rgba(242,212,107,.55)' : /@HB|@ALLCALL/.test(x.text || '') ? '#7dffb0' : '#f2d46b';
+      g.lineWidth = 3; g.strokeStyle = SkTheme.a('--well', 0.85); g.strokeText(x.call, 0, 0);
+      g.fillStyle = !x.ok ? SkTheme.a('--js8', 0.55) : /@HB|@ALLCALL/.test(x.text || '') ? SkTheme.c('--ok') : SkTheme.c('--js8');
       g.fillText(x.call, 0, 0);
       g.restore();
     }

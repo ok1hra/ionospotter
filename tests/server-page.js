@@ -44,6 +44,7 @@ const ctx = {
   },
   Dxc: stub({ srcOn: () => true, age: () => 30, watched: () => false }),
   SkMap: stub({}),
+  SkTheme: { c: () => '#000', a: () => '#000', font: () => '12px x', icon: (n) => `<svg class="ico" data-i="${n}"></svg>` },   // theme.js
 };
 vm.createContext(ctx);
 vm.runInContext(src, ctx, { filename: 'server-app.js' });
@@ -59,8 +60,8 @@ setTimeout(() => {
   check('… the stations online', /<b>1<\/b> station online/.test(strip));
   check('… telnet and OPs from /api/stations', /telnet <b>2<\/b>/.test(strip) && /OPs <b>3<\/b>/.test(strip));
   check('… the station\'s chip', /OK1GAT/.test(el('#srv-list').innerHTML));
-  check('… the version after OPs, a | between them', /OPs <b>3<\/b><\/span> <span class="hdr-sep"[^>]*>\|<\/span> <span class="hdr-ver"[^>]*>v0\.15\.0</.test(strip));
-  check('… a | between every two items, no · left', (strip.match(/class="hdr-sep"/g) || []).length === 4 && !/ · /.test(strip));
+  check('… the version after OPs, a line between them', /OPs <b>3<\/b><\/span> <span class="hdr-sep"[^>]*><\/span> <span class="hdr-ver"[^>]*>v0\.15\.0</.test(strip));
+  check('… a line between every two items, no · left', (strip.match(/class="hdr-sep"/g) || []).length === 4 && !/ · /.test(strip));
   check('… the name', el('#srv-name').textContent === 'Test server');
   check('… the manager\'s note shown', !el('#srv-note').hidden && el('#srv-note-t').textContent === 'Down on Saturday\n08-10 UTC');
   console.log(fails ? `FAIL (${fails})` : 'PASS');

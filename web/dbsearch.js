@@ -212,8 +212,8 @@ const Dbs = (() => {
       const on = S.sort.k === k;
       return `<th class="${c} sort${on ? ' on' : ''}" data-k="${k}" title="${esc(tip)} — a click sorts by it"` +
         ` aria-sort="${on ? (S.sort.down ? 'descending' : 'ascending') : 'none'}">${name}<span class="sa" aria-hidden="true">` +
-        `<i data-d="up"${on && !S.sort.down ? ' class="on"' : ''} title="ascending">▴</i>` +
-        `<i data-d="dn"${on && S.sort.down ? ' class="on"' : ''} title="descending">▾</i></span></th>`;
+        `<i data-d="up"${on && !S.sort.down ? ' class="on"' : ''} title="ascending">${SkTheme.icon('up2')}</i>` +
+        `<i data-d="dn"${on && S.sort.down ? ' class="on"' : ''} title="descending">${SkTheme.icon('down2')}</i></span></th>`;
     }).join('') + '</tr>';
     const body = sorted().map((r) => {
       const f = col(r, 'flags');
@@ -301,19 +301,17 @@ const Dbs = (() => {
 
   // a call's history or a search's summary: the charts (spots by band over
   // time, the SNR), the hours of the day, the bands, band × mode
-  // a band's colour as Statistics draws it: its place in this spotter's
-  // bands, the others after them by wavelength (160 m first) — one order for
-  // the legend, the chart and the bars
+  // the bands' order as Statistics has it: this spotter's, the others after
+  // them by wavelength (160 m first) — one order for the legend, the chart
+  // and the bars; each in its own colour, as on Status
   const wave = (b) => { const m = parseFloat(b); return Number.isFinite(m) && m > 0 ? -m : 1e9; };
   function bandOrder(names) {
     const known = status && status.bands ? [...new Set(status.bands.map((b) => b.band))] : [];
     const rest = names.filter((b) => known.indexOf(b) < 0).sort((a, b) => wave(a) - wave(b) || (a < b ? -1 : 1));
     return { known, rest, list: known.filter((b) => names.includes(b)).concat(rest) };
   }
-  function bandColors(names) {
-    const o = bandOrder(names);
-    return (b) => (typeof Charts === 'undefined' ? ''
-      : Charts.seriesColor(o.known.indexOf(b) >= 0 ? o.known.indexOf(b) : o.known.length + o.rest.indexOf(b)));
+  function bandColors() {
+    return (b) => (typeof SkMap === 'undefined' ? '' : SkMap.bandColor(b));
   }
 
   function histBox(j, head, title, foot) {
@@ -398,7 +396,7 @@ const Dbs = (() => {
     const what = step > 86400 ? 'spots that week' : step < 86400 ? 'spots that hour' : 'spots that day';
     (n <= 90 ? Charts.columns : Charts.area)(boxD, x, layers, total, (v) => fmt(v), what);
     Charts.line(boxS, x, snrS.map((v, i) => (snrN[i] ? v / snrN[i] : null)),
-      { name: 'SNR, the mean', color: getComputedStyle(document.documentElement).getPropertyValue('--hot').trim(),
+      { name: 'SNR, the mean', color: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
         fmtV: (v) => `${fmt(v, 1)} dB`, fmtTick: (v) => `${fmt(v)} dB`, height: 120, minSpan: 20 });
   }
 
