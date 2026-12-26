@@ -71,7 +71,14 @@ static void one(SkimHdCacheDrop *d, int dfd, const char *name, const struct stat
     f->done = out;
   }
   if (size > f->seen) {
+    /* On an overlay (a container without a volume) sync_file_range returns 0
+     * and sends nothing: it looks at the overlay's own, empty mapping. The
+     * advice reaches the file below and starts its write-out too. Not for the
+     * last page, which the writer still fills — and a length of 0 would be
+     * the whole rest of the file. */
+    const gint64 whole = size / page * page;
     (void)sync_file_range(fd, f->seen, size - f->seen, SYNC_FILE_RANGE_WRITE);
+    if (whole > f->seen) { (void)posix_fadvise(fd, f->seen, whole - f->seen, POSIX_FADV_DONTNEED); }
     f->seen = size;
   }
   close(fd);

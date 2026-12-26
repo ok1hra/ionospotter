@@ -10,8 +10,9 @@
  * time, too. docs/STATISTICS.md "Memory given back".
  *
  * The thread ("skim-cache") walks its directories every pass: what a file
- * grew by goes to the disk (sync_file_range, not waited for), and the pass
- * after lets it out of the cache (POSIX_FADV_DONTNEED) — a page still dirty
+ * grew by goes to the disk (sync_file_range, and on an overlay the advice
+ * itself; not waited for), and the pass after lets it out of the cache
+ * (POSIX_FADV_DONTNEED) — a page still dirty
  * or being written stays, nothing is ever lost by it. No writer knows of
  * it. A file already there at the first pass is left alone up to its size
  * then. Symlinks are not followed.
