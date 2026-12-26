@@ -445,6 +445,8 @@ int main(int argc, char **argv) {
     { NULL, 0, 0, 0, NULL, NULL, NULL },
   };
   skim_handoff_init();                         /* the telnet sockets of before an exec */
+  char **as_started = g_strdupv(argv);         /* for an exec into another version: GOption
+                                                * takes what it parsed (--config) out of argv */
   GOptionContext *oc = g_option_context_new("— the IonoSpotter Server");
   g_option_context_add_main_entries(oc, opts, NULL);
   GError *e = NULL;
@@ -561,7 +563,7 @@ int main(int argc, char **argv) {
   };
   if (skim_hd_update_boot(&uenv)) {
     g_warning("update: starting the earlier version again");
-    skim_hd_update_exec(uenv.appimage, argv);
+    skim_hd_update_exec(uenv.appimage, as_started);
   }
 
   Srv v = { 0 };
@@ -725,7 +727,8 @@ int main(int argc, char **argv) {
   g_free(name);
   g_free(rel_url);
   skim_hd_update_stopped(&uenv);
-  if (exec_new && uenv.appimage) { skim_hd_update_exec(uenv.appimage, argv); }
+  if (exec_new && uenv.appimage) { skim_hd_update_exec(uenv.appimage, as_started); }
+  g_strfreev(as_started);
   g_free(ustate);
   g_free(cfg_abs);
   g_free(ubase);

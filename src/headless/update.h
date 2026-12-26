@@ -166,6 +166,8 @@ void     skim_hd_update_accept(const SkimHdUpdateEnv *e);
 
 /* exec path with argv[1..] (argv[0] = path): every descriptor above stderr
  * closed on the way (the old AppImage's mount lets go), APPDIR dropped.
+ * argv is the command line as given, copied before g_option_context_parse:
+ * GOption takes what it parsed (--config) out of argv (gate server-argv).
  * Returns only when exec failed. */
 void skim_hd_update_exec(const char *path, char *const *argv);
 

@@ -1462,6 +1462,9 @@ test('https', find_program('tests/https.sh'), args : [ionospotter], timeout : 12
 # its spots on a running ionospotter-server (minisign signs the version).
 test('server-mock', find_program('tests/server-mock.sh'),
   args : [ionospotter, ionospotter_server, ionospotter_server_relay_probe], timeout : 200)
+# The server restarts into another version (an update, a way back) with the
+# command line it was started with: --config and --state are still there.
+test('server-argv', find_program('tests/server-argv.sh'), args : [ionospotter_server], timeout : 60)
 
 # Two-IP gate: ionospotter on both IPs of a board that runs the agent
 # (ionospotter-rp-host --sim): B named by the agent, b_rate, in=2 through P1;
