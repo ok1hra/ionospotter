@@ -100,8 +100,12 @@ passband list in the bar):
 - **CW** 50–500 Hz (default 250) at a pitch, 300–1200 Hz. The pitch's
   default is 500 since 2026-12-22 (Dan; 600 before): `skwf` v4 drops a kept
   600 once, as the old default saved with the rest, almost never a choice.
-  A palette always hears CW at 600 Hz (`SKIM_WF_AUDIO_BFO`): its markers
-  and its tone search stand there.
+  The CW palette hears it at that pitch too (2026-12-27, Dan: opened from a
+  spot it went to 600; `Wf.cwPitch`): its strip is the pitch ± 400 Hz, its
+  tone search stands on the pitch, its passband is never wider than twice
+  the pitch (under 0 Hz it would fold back). Both its decoders read at every
+  pitch of the list (gate `cwformer-web`: 300, 500, 600, 1200 Hz). The RTTY
+  palette always hears the pair around 600 Hz, and so does Fast RX's CW.
 - **SSB** 2.4 / 2.7 kHz (auto: LSB under 10 MHz, USB over it), **USB**,
   **LSB**: the tuned frequency is the dial, as on a radio; the passband
   starts 300 Hz off it (`SKIM_WF_SSB_LOW`).
@@ -276,7 +280,7 @@ bins, the tone's bin ± 1 the network's input.
   a character), the rest shows grey until the next window decides it.
   Its head says how long a window took.
 - **The tone**: the loudest keyed bin (its 90th percentile over 3 s)
-  within 100 Hz of 600 Hz and inside the passband; a new one only 3 dB
+  within 100 Hz of the pitch and inside the passband; a new one only 3 dB
   louder. AUTOTUNE moves the frequency heard once after each tuning (the
   bin steady over two windows, ≥ 10 dB), or by the pill (≥ 6 dB). The
   tone and the key's threshold are DeepCW's even while it is off: the
@@ -500,14 +504,24 @@ sloupce a pod nimi sum jako okénko přes všechny čtyři"):
   what is not final grey, a call in a box of its own — bold in the call
   colour when spotted, a known call glued to its neighbours boxed apart, a
   call taken whole marked with its decoder's letter in its tip;
-- the palette opens 640 × 420 with the columns (DEC), 420 × 300 without;
-  DEC off or one decoder = Σ alone; **CLEAN** = Σ as running text, a line
+- **the calls in the columns** (2026-12-27, Dan: "detektor značek nejenom v
+  merge okně ale i v jednotlivých dekodérech"): each decoder's calls are read
+  from its own text alone (`spans()`, `callIn()`: a word ends at a space, a
+  line feed or a pause of `WORD_GAP`) and boxed in its column as in Σ, a call
+  over a row's end in both rows. Σ uses the same;
+- the palette opens at the right edge, 640 wide with the columns (DEC), 420
+  without, and **always as high as the waterfall** (2026-12-27, Dan; 420 and
+  300 px before) — a resized window keeps it so until it is dragged or pulled;
+  only a width pulled by hand is kept. Under a waterfall lower than 400 px (a
+  phone) it goes on over what stands below, to the tabs at the foot;
+- DEC off or one decoder = Σ alone; **CLEAN** = Σ as running text, a line
   feed a new line, calls with a space either side — on by default since
   2026-12-13 (`[rtty_palette] clean` true).
 
 Gate `rtty-merge` (node): A and B against the C build's characters
 (`tests/rtty-merge/ionotty-c.txt`, +10, −3, −6 dB), the vote on made-up
-characters, and the four decoders + the merge on synthetic audio — the
+characters, the calls in Σ and in each decoder's own text, and the four
+decoders + the merge on synthetic audio — the
 merged text no worse than the best single decoder's + 2 characters.
 DeepRTTY's own JavaScript: gate `rtty-palette-net` (DEEPRTTY.md).
 

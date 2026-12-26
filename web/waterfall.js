@@ -82,15 +82,17 @@ const Wf = (() => {
     typeof OhfPal !== 'undefined' ? OhfPal : null].filter(Boolean);
   const dpal = () => DPALS().find((p) => p.isOpen()) || null;
   const abw = () => (apal() ? apal().bandwidth() : jp() ? 2700 : op() ? 3000 : (opt.amode || 'cw') === 'cw' ? opt.abw : opt.wbw);
-  // what the demodulator runs: a palette always hears CW at 600 Hz (its
-  // markers and its tone search stand there)
+  // what the demodulator runs: the CW palette hears CW at the pitch chosen
+  // (its strip and its tone search follow it — Dan, 2026-12-27), the RTTY one
+  // always at 600 Hz (its markers, its decoders' tones stand there)
   const amode = () => {
     if (apal()) return 'cw';
     if (jp() || op()) return 'usb';
     const m = opt.amode || 'cw';
     return m === 'ssb' ? (au.f && au.f < 10e6 ? 'lsb' : 'usb') : m;
   };
-  const pitch = () => (apal() ? 600 : opt.pitch || DEF.pitch);   // a palette hears CW at 600
+  const cwPitch = () => opt.pitch || DEF.pitch;
+  const pitch = () => (pal() ? 600 : cwPitch());
   // the passband in Hz: CW and I/Q around the tuned frequency, SSB from
   // 300 Hz off the dial
   const passLH = () => {
@@ -782,9 +784,9 @@ const Wf = (() => {
     const pt = $('#wf-pitch');
     if (pt) {
       pt.hidden = amode() !== 'cw';
-      pt.disabled = !!apal();
+      pt.disabled = pal();
       pt.value = String(pitch());
-      pt.title = apal() ? 'the palette hears CW at 600 Hz' : 'CW pitch: the tone a carrier is heard at';
+      pt.title = pal() ? 'the RTTY palette hears the pair around 600 Hz' : 'CW pitch: the tone a carrier is heard at';
     }
   }
   function audioOff(forget) {
@@ -2240,6 +2242,7 @@ const Wf = (() => {
     });
     $('#wf-pitch').addEventListener('change', (e) => {
       opt.pitch = Number(e.target.value); save();
+      if (cwp()) CwPal.tuned();                        // its strip, its tone: the new pitch
       if (au.on) audioSend();
       audioUi();
     });
@@ -2536,5 +2539,5 @@ const Wf = (() => {
     return Math.ceil(need);
   }
   return { enter, leave, listen, retune, state, paletteChanged, jttyListen, ohfListen, ft8Opened, ft8Focus, ft8Closed, ft8Ui, ft8Stamp,
-           idleDials, rightHalf, leftHalf, palNeed };
+           idleDials, rightHalf, leftHalf, palNeed, cwPitch };
 })();

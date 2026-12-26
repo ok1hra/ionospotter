@@ -14,7 +14,11 @@
 //    a new row under a rule, and so does the merge's line feed (Dan,
 //    2026-12-13: "v textu nevidim zadne entry"), without one. A row's share
 //    (of the characters the other decoders' vote read without it, those it
-//    read the same, rtty-merge.js share()) is in its tip.
+//    read the same, rtty-merge.js share()) is in its tip. The calls each
+//    decoder read are boxed in its own column too, as in Σ (Dan, 2026-12-27:
+//    "detektor značek nejenom v merge okně ale i v jednotlivých
+//    dekodérech"): read from that decoder's text alone, over its rows' ends
+//    (a column is narrow: every other call runs into the next row).
 //  - under the columns, as wide as all of them, the window Σ: the merged
 //    text (bright), a line a stretch of the air as wide as the window. What
 //    is not final yet (a slower decoder may still change it) grey; a call in
@@ -39,6 +43,45 @@ const RttyTape = (() => {
   const LETTER = { D: 'D', W: 'C', A: 'A', B: 'B' };
   const GAP_PX = 8;                  // between two decoders' columns (app.css .rt-row gap)
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // the calls in one text of the slots — get(slot): its character there ('' none):
+  // a slot's index → { a, b, call, known }, a and b its first and last slot. A
+  // word is what stands between spaces, line feeds and pauses (WORD_GAP), so
+  // it may run over a row's end; a slot this text has nothing in is no gap (a
+  // FIGS code of another decoder's). A known call glued to the words around it
+  // ("DEJA1ABC", "JA1ABC599") is found inside, the longest first.
+  function spans(s, get, inWord) {
+    const res = new Map();
+    let w = '', at = [], pt = null;
+    const flush = () => {
+      const c = w.length >= 3 ? inWord(w) : null;
+      if (c) {
+        const m = { a: at[c.p], b: at[c.p + c.n - 1], call: w.slice(c.p, c.p + c.n), known: c.known };
+        for (let i = m.a; i <= m.b; i++) res.set(i, m);
+      }
+      w = ''; at = [];
+    };
+    for (let i = 0; i < s.length; i++) {
+      const ch = get(s[i]);
+      if (!ch) continue;
+      if (RttyMerge.sep(ch) || (pt !== null && s[i].t - pt >= RttyMerge.WORD_GAP)) flush();
+      pt = s[i].t;
+      if (!RttyMerge.sep(ch)) { w += ch; at.push(i); }
+    }
+    flush();
+    return res;
+  }
+  // a word's call: { p, n, known } — itself, or a known one inside it
+  function callIn(w, known) {
+    if (RttyMerge.isCallShape(w)) return { p: 0, n: w.length, known: known(w) };
+    for (let L = Math.min(13, w.length - 1); L >= 3; L--) {
+      for (let p = 0; p + L <= w.length; p++) {
+        const c = w.slice(p, p + L);
+        if (RttyMerge.isCallShape(c) && known(c)) return { p, n: L, known: true };
+      }
+    }
+    return null;
+  }
 
   // o.el: the scrolling box; o.merge: RttyMerge; o.name(k): a decoder's name;
   // o.known(call): the spotter has it
@@ -94,71 +137,56 @@ const RttyTape = (() => {
       return out;
     }
 
-    // the merged line's words over a block's cells → [{ a, b, call, known, why }]
-    function marks(cells, s) {
-      const res = [];
-      let a = -1, w = '', at = [];
-      const flush = () => {
-        if (a < 0) return;
-        if (RttyMerge.isCallShape(w)) {
-          res.push({ a: at[0], b: at[at.length - 1], known: known(w) });
-        } else {
-          // a known call glued to its neighbours ("DEJA1ABC", "JA1ABC599")
-          for (let L = Math.min(13, w.length - 1); L >= 3; L--) {
-            let hit = false;
-            for (let p = 0; p + L <= w.length; p++) {
-              const c = w.slice(p, p + L);
-              if (RttyMerge.isCallShape(c) && known(c)) {
-                res.push({ a: at[p], b: at[p + L - 1], known: true });
-                hit = true;
-                break;
-              }
-            }
-            if (hit) break;
-          }
+    // a word's call, remembered for a few seconds: the same words come at every
+    // drawing, the calls known change with the spots (spotcalls.js, 10 s)
+    let words = new Map(), wordsAt = 0;
+    function inWord(w) {
+      if (!words.has(w)) words.set(w, callIn(w, known));
+      return words.get(w);
+    }
+    // the calls of Σ and of the columns shown: text's letter → spans()
+    function marksOf(s, show) {
+      if (Date.now() - wordsAt > 3000) { words = new Map(); wordsAt = Date.now(); }
+      const m = { S: spans(s, (x) => x.out, inWord) };
+      for (const k of show) m[k] = spans(s, (x) => (x.by[k] ? x.by[k].ch : ''), inWord);
+      return m;
+    }
+    // a cell's letter in its row's signature: a call begins, or stops, being one
+    const markSig = (m, i) => { const k = m.get(i); return k ? (k.known ? '!' : '^') : ''; };
+    // a row's cells: each one's html, a call's in its box (its part, where it
+    // runs over the row's end)
+    function boxed(cells, W, m, cell, tip) {
+      let h = '', cur = null;
+      for (let c = 0; c < W; c++) {
+        const i = cells[c], k = (i >= 0 && m.get(i)) || null;
+        if (k !== cur) {
+          if (cur) h += '</span>';
+          if (k) h += `<span class="rt-call${k.known ? ' sk-call' : ''}" title="${esc(tip(k))}">`;
+          cur = k;
         }
-        a = -1; w = ''; at = [];
-      };
-      for (let c = 0; c < cells.length; c++) {
-        const i = cells[c], ch = i >= 0 ? s[i].out : '';
-        if (!ch || RttyMerge.sep(ch)) { flush(); continue; }
-        if (a < 0) a = c;
-        w += ch; at.push(c);
+        h += cell(i);
       }
-      flush();
-      return res;
+      return cur ? `${h}</span>` : h;
     }
 
-    function lineHtml(cells, s, k, W) {
-      let h = '';
-      for (let c = 0; c < W; c++) {
-        const i = cells[c];
-        if (i < 0) { h += ' '; continue; }
-        const x = s[i].by[k];
-        if (!x) { h += ' '; continue; }
+    function lineHtml(cells, s, k, W, m) {
+      return boxed(cells, W, m, (i) => {
+        const x = i >= 0 ? s[i].by[k] : null;
+        if (!x) return ' ';
         const o = s[i].out, sp = RttyMerge.sep(x.ch);
         const ch = sp ? ' ' : esc(x.ch);
-        h += o === x.ch || (sp && (!o || RttyMerge.sep(o))) ? ch : `<span class="rt-diff">${ch}</span>`;
-      }
-      return h;
+        return o === x.ch || (sp && (!o || RttyMerge.sep(o))) ? ch : `<span class="rt-diff">${ch}</span>`;
+      }, (c) => `${name(k)} read ${c.call}${c.known ? ' — a call the spotter has on this band' : ''}`);
     }
-    function mergedHtml(cells, s, W) {
-      const m = marks(cells, s);
-      let h = '', mi = 0;
-      for (let c = 0; c < W; c++) {
-        if (mi < m.length && c === m[mi].a) {
-          const k = m[mi], from = [];
-          for (let x = k.a; x <= k.b; x++) { const i = cells[x]; if (i >= 0 && s[i].why) from.push(s[i].why); }
-          const tip = (k.known ? 'a call the spotter has on this band' : 'a call') +
-                      (from.length ? ` — taken whole from ${name(from[0])}` : '');
-          h += `<span class="rt-call${k.known ? ' sk-call' : ''}" title="${esc(tip)}">`;
-        }
-        const i = cells[c];
+    function mergedHtml(cells, s, W, m) {
+      return boxed(cells, W, m, (i) => {
         const ch = i >= 0 && s[i].out && s[i].out !== '\n' ? s[i].out : ' ';
-        h += i >= 0 && !s[i].final && ch !== ' ' ? `<span class="rt-prov">${esc(ch)}</span>` : esc(ch);
-        if (mi < m.length && c === m[mi].b) { h += '</span>'; mi++; }
-      }
-      return h;
+        return i >= 0 && !s[i].final && ch !== ' ' ? `<span class="rt-prov">${esc(ch)}</span>` : esc(ch);
+      }, (c) => {
+        let from = '';
+        for (let x = c.a; x <= c.b && !from; x++) from = s[x].why;
+        return (c.known ? 'a call the spotter has on this band' : 'a call') + (from ? ` — taken whole from ${name(from)}` : '');
+      });
     }
 
     // the decoders' columns: a row of every column is the same stretch of
@@ -170,7 +198,7 @@ const RttyTape = (() => {
       const per = (w - (n - 1) * GAP_PX) / n - 6;       // the column's left rule and padding
       return ch > 0 && per > 0 ? Math.max(6, Math.floor(per / ch)) : 12;
     }
-    function renderCols(s, show) {
+    function renderCols(s, show, m) {
       const W = colWidth(show.length);
       if (W !== colW || show.join('') !== colKeys) { colW = W; colKeys = show.join(''); cols.textContent = ''; crows = []; }
       cols.style.setProperty('--rt-n', show.length);
@@ -183,7 +211,7 @@ const RttyTape = (() => {
           const i = b.cells[c];
           if (i < 0) { sig += '.'; continue; }
           sig += s[i].out || '_';
-          for (const k of show) sig += s[i].by[k] ? s[i].by[k].ch : '_';
+          for (const k of show) sig += (s[i].by[k] ? s[i].by[k].ch : '_') + markSig(m[k], i);
         }
         const shares = show.map((k) => merge.share(k, b.from, b.to));
         for (const sh of shares) sig += `|${sh.agree}/${sh.total}/${sh.wait ? 1 : 0}`;
@@ -193,7 +221,7 @@ const RttyTape = (() => {
           const sh = shares[n];
           const tip = sh.total ? `${Math.round(100 * sh.agree / sh.total)} % — of the ${sh.total} characters the other decoders read in this row without it, ${sh.agree} read the same` +
                                  (sh.wait ? `; ${sh.wait} not reached yet` : '') : sh.wait ? 'not reached this row yet' : 'the others read nothing in this row';
-          h += `<span class="rt-c rt-${k}" title="${esc(name(k))}: ${tip}">${lineHtml(b.cells, s, k, W)}</span>`;
+          h += `<span class="rt-c rt-${k}" title="${esc(name(k))}: ${tip}">${lineHtml(b.cells, s, k, W, m[k])}</span>`;
         });
         let row = crows[r];
         if (!row) { row = { el: document.createElement('div') }; crows[r] = row; cols.appendChild(row.el); }
@@ -206,7 +234,7 @@ const RttyTape = (() => {
     }
 
     // Σ: the merged line alone, a line a stretch of the air as wide as the window
-    function renderSum(s) {
+    function renderSum(s, m) {
       if (clean) { renderClean(s); return; }
       const W = columns();
       if (W !== width || body.dataset.clean === '1') { width = W; body.textContent = ''; rows = []; delete body.dataset.clean; }
@@ -219,14 +247,14 @@ const RttyTape = (() => {
           const i = b.cells[c];
           if (i < 0) { sig += '.'; continue; }
           const x = s[i];
-          sig += `${x.out || '_'}${x.final ? 1 : 0}${x.why}`;
+          sig += `${x.out || '_'}${x.final ? 1 : 0}${x.why}${markSig(m, i)}`;
         }
         if (rows[r] && rows[r].sig === sig) continue;
         let row = rows[r];
         if (!row) { row = { el: document.createElement('div') }; rows[r] = row; body.appendChild(row.el); }
         row.sig = sig;
         row.el.className = `rt-sline${b.rule ? ' rt-rule' : ''}`;
-        row.el.innerHTML = mergedHtml(b.cells, s, W);
+        row.el.innerHTML = mergedHtml(b.cells, s, W, m);
       }
       while (rows.length > blocks.length) rows.pop().el.remove();
       if (atEnd) body.scrollTop = body.scrollHeight;
@@ -239,8 +267,9 @@ const RttyTape = (() => {
       if (split !== wasSplit) { wasSplit = split; el.classList.toggle('rt-split', split); cols.hidden = !split; sumHead.hidden = !split; }
       empty.hidden = s.length > 0;
       renderHead(act, show);
-      if (split) renderCols(s, show);
-      renderSum(s);
+      const m = marksOf(s, show);
+      if (split) renderCols(s, show, m);
+      renderSum(s, m.S);
     }
 
     // over the columns: each decoder's name, its share since tuning (against
@@ -307,7 +336,7 @@ const RttyTape = (() => {
     };
   }
 
-  return { create, LETTER };
+  return { create, spans, callIn, LETTER };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = RttyTape;

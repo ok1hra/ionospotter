@@ -17,6 +17,7 @@
 <script src="dxc.js" defer></script>
 <script src="voacap.js" defer></script>
 <script src="spotcalls.js" defer></script>
+<script src="aprs.js" defer></script>
 <script src="rtty/rtty-codec.js" defer></script>
 <script src="rtty/rtty-afc.js" defer></script>
 <script src="rtty/spectrum.js" defer></script>
@@ -323,6 +324,12 @@
     <div class="chart-card" id="card-igate" hidden><h2>Passed on <span class="mut">what OHF and JS8 stations sent to be seen on the web</span></h2>
       <p class="sub mut" id="igate-sub"></p>
       <div class="wrap"><table id="igate-t" class="grid"></table></div>
+      <!-- the packets themselves (stats.json igate.packets, read by aprs.js; Dan, 2026-12-27): what each says, where its station is on aprs.fi -->
+      <details class="more keep" id="igate-aprs" hidden>
+        <summary id="igate-aprs-h">What went to APRS-IS</summary>
+        <p class="sub mut" id="igate-aprs-sub"></p>
+        <div class="wrap"><table id="igate-aprs-t" class="grid"></table></div>
+      </details>
       <details class="more keep" id="igate-days" hidden>
         <summary>Day by day</summary>
         <div class="wrap"><table id="igate-days-t" class="grid"></table></div>
@@ -359,15 +366,26 @@
       <div id="rp-ev"><p class="sub mut">what went wrong on the board: the 5.3-ms windows each input clipped in (a full-scale sample), and the FIFO overflows (IQ the board dropped before it was sent, right scale)</p>
       <div class="legend" id="legend-rpev"></div><div class="chart" id="chart-rpev"></div></div>
       <p class="sub mut" id="rp-card-note"></p></div>
+    <!-- the summary alone; the rest in chapters, folded until opened (Dan, 2026-12-27) -->
     <div class="chart-card" id="card-phase" hidden><h2>Phasing <span class="mut" id="phase-card-sub"></span></h2>
-      <p class="sub mut">what the two antennas gave, channel by channel (a pixel a channel) and in time (the newest on top), at least the last 48 hours — every band side by side, or one: <b>interference</b> — what the combination takes off the floor where no station is held; <b>gain</b> — a station's SNR over the better antenna alone. On the right the medians, the same rows; on the left the day and the night at the station. The colours are explained under the picture.</p>
       <div id="phase-sum" class="tiles phase-sum" hidden></div>
-      <div id="phase-verdict" class="phase-verdict"></div>
-      <div id="phase-digi" class="phase-verdict"></div>
+      <details class="more keep" id="phase-verdict-d" hidden>
+        <summary>Does it pay, band by band · 7 days</summary>
+        <div id="phase-verdict" class="phase-verdict"></div>
+      </details>
+      <details class="more keep" id="phase-digi-d" hidden>
+        <summary>The digital modes on both antennas</summary>
+        <div id="phase-digi" class="phase-verdict"></div>
+      </details>
+      <details class="more keep" id="phase-pic-d">
+      <summary>Interference and gain, channel by channel in time</summary>
+      <p class="sub mut">what the two antennas gave, channel by channel (a pixel a channel) and in time (the newest on top), at least the last 48 hours — every band side by side, or one: <b>interference</b> — what the combination takes off the floor where no station is held; <b>gain</b> — a station's SNR over the better antenna alone. On the right the medians, the same rows; on the left the day and the night at the station. The colours are explained under the picture.</p>
+      <p class="sub mut" id="phase-now" hidden></p>
       <div class="phase-ctl"><label>band <select id="phase-band"></select></label> <label>show <select id="phase-plane"><option value="drop">interference off the floor</option><option value="gain">gain over the better antenna</option></select></label> <span class="mut" id="phase-legend"></span></div>
       <canvas id="phase-cv" class="phase-cv"></canvas>
       <div class="phase-key" id="phase-key"></div>
-      <p class="sub mut" id="phase-note"></p></div>
+      <p class="sub mut" id="phase-note"></p>
+      </details></div>
     <details class="more keep" id="stats-tbl">
       <summary id="stats-table-h">Table: the bands over the range</summary>
       <div class="wrap"><table id="stats-table" class="grid"></table></div>

@@ -37,6 +37,8 @@ export const SCENES = {
     run: async (p) => { await p.until("!document.querySelector('#dbs').hidden", 5000); await p.eval("document.querySelector('#dbs-call').value = 'OK1*'; document.querySelector('.dbs-go').click()"); await pause(1500); } },
   waterfall: { views: [...MAIN, 'wide'], run: async (p) => { await tab('waterfall')(p); await pause(4000); } },
   palette: { views: ['desktop', 'tablet', 'mobile'], run: async (p) => { await tab('waterfall')(p); await pause(1500); await p.eval("document.querySelector('#wf-cw').click()"); await pause(2500); } },
+  // the RTTY palette: the decoders' columns over the merge, as high as the waterfall
+  rtty: { views: MAIN, run: async (p) => { await tab('waterfall')(p); await pause(1500); await p.eval("document.querySelector('#wf-rtty').click()"); await pause(2500); } },
   'set-station': { views: MAIN, full: true, run: settings('station') },
   'set-receiver': { views: MAIN, full: true, run: settings('receiver') },
   'set-bands': { views: MAIN, full: true, run: settings('bands') },

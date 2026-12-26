@@ -168,7 +168,25 @@ odkazů na jednotlivé weby"). `src/headless/igate_hist.c` keeps them:
   *Passed on* (`renderPassedOn` in app.js). Only the hub sends, so only the
   hub counts.
 
-Gates `igate-hist`, `igate` (what is counted), `headless-mock` (stats.json).
+- **What went to APRS-IS, packet by packet** (2026-12-27, Dan: "není jasné co
+  se odesílá do aprs-is, a pokud je to třeba poloha, kde tu stanici v aprs.fi
+  najdu"): the last 100 packets (`SKIM_IGATE_PACKETS`) as they were sent, in
+  `<state>/ionospotter/igate-packets.tsv` (time, OHF or JS8, the line);
+  appended to, written anew at each start and every 1000 packets, made with
+  the first one. stats.json `igate.packets` [[unix s, 0 OHF | 1 JS8, line], …],
+  the newest first. Everyone gets it — a packet on APRS-IS is public — but
+  **from outside a message goes without its text** (`::ADDRESSEE:` and no
+  more): the page does not spread what one station wrote to another.
+- The page reads a packet in `web/aprs.js` (`SkAprs`, pure): its kind,
+  position (plain and compressed), weather and height in words, and the link:
+  a position up to 7 days old on aprs.fi's map
+  (`https://aprs.fi/?call=X&timerange=604800`), anything else on the
+  station's page (`https://aprs.fi/info/X`) — the two forms aprs.fi documents
+  (aprs.fi/page/linking). APRS-IS keeps the first copy of a packet, so aprs.fi
+  may name another igate for it.
+
+Gates `igate-hist`, `igate` (what is counted), `headless-mock` (stats.json,
+at home and from outside), `aprs-js` (the packets read, the links).
 
 ## The page
 
@@ -176,7 +194,8 @@ Settings → Spots out → *APRS-IS and SondeHub*, *OHFD Skimmer Directory*;
 status.json `aprsis` / `sondehub` (public without the server, the peer or
 the error — WEB-SECURITY.md); Status links aprs.fi (`/info/a/<call>`) and
 SondeHub's map while balloons went there (`renderIgate` in app.js).
-Statistics → *Passed on* holds the counts kept and a link to each service.
+Statistics → *Passed on* holds the counts kept, the packets that went to
+APRS-IS and a link to each service.
 
 ## Not done
 

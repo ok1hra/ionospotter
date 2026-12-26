@@ -501,6 +501,11 @@ if node_prog.found()
   test('link-js', node_prog,
     args : [files('tests/link-js.js'), files('web/link.js')],
     timeout : 30)
+  # The packets that went to APRS-IS as Statistics → Passed on reads them
+  # (web/aprs.js): positions, objects, messages, weather, aprs.fi's links.
+  test('aprs-js', node_prog,
+    args : [files('tests/aprs-js.js'), files('web/aprs.js')],
+    timeout : 30)
 endif
 
 # CW v4 from the network's output on: the normalisation, the posterior

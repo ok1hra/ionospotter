@@ -84,6 +84,9 @@ function heatCells(m, rows, dim, ageMin) {
 // brighten each other), so it runs smooth from cell to cell; the map's
 // colours (SkMap.heatColor: blue, green, yellow, red). A band paused: half.
 const ladderHeat = { rows: [], cv: null };
+// a blob's width in cells (its sigma), and how far past the cells the edge
+// one is still seen: its strength at the canvas's edge is under the 0.02 drawn
+const HEAT_SIGMA = 0.38, HEAT_REACH = 0.58;
 function drawLadderHeat() {
   const tab = document.querySelector('#ladder'), side = tab && tab.parentElement;   // a resize can come before the page's $
   if (!side) return;
@@ -94,9 +97,11 @@ function drawLadderHeat() {
   if (!cells.length || !cells[0].length || !color) { cv.hidden = true; return; }
   const sr = side.getBoundingClientRect(), a = cells[0][0].getBoundingClientRect();
   const z = cells[cells.length - 1], b = z[z.length - 1].getBoundingClientRect();
-  // the canvas reaches past the cells — into the pad columns either side
+  // the canvas reaches past the cells — as far as a blob does, over the pad
+  // columns and under what stands beside them (Dan, 2026-12-27: Europe's was
+  // cut at its left; app.css .ladder-heat has the other cells over it),
   // and a little over the head and under the last row — and fades out there
-  const pad = tab.querySelector('td.hm-pad'), px0 = pad ? pad.getBoundingClientRect().width : 0, py0 = 10;
+  const px0 = Math.ceil(HEAT_REACH * a.width), py0 = 10;
   const iw = b.right - a.left, ih = b.bottom - a.top;
   const W = Math.round(iw + 2 * px0), H = Math.round(ih + 2 * py0);
   if (iw <= 0 || ih <= 0) { cv.hidden = true; return; }
@@ -114,7 +119,7 @@ function drawLadderHeat() {
   const cw = a.width, ch = cells.length > 1 ? (b.bottom - a.top) / cells.length : a.height;
   // wide enough that neighbours meet halfway, narrow enough that a strong
   // cell does not cover the next (an ellipse in a tall cell)
-  const sx = 0.38 * cw, sy = 0.38 * ch, kx = 1 / (2 * sx * sx), ky = 1 / (2 * sy * sy), rx = 3 * sx, ry = 3 * sy;
+  const sx = HEAT_SIGMA * cw, sy = HEAT_SIGMA * ch, kx = 1 / (2 * sx * sx), ky = 1 / (2 * sy * sy), rx = 3 * sx, ry = 3 * sy;
   const step = 2, w = Math.ceil(W / step), h = Math.ceil(H / step);
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d'), img = g.createImageData(w, h);
@@ -127,7 +132,7 @@ function drawLadderHeat() {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const px = (x + 0.5) * step, py = (y + 0.5) * step;
-      const fade = (px0 ? edge(px, px0, px0 + iw, px0) : 1) * edge(py, py0, py0 + ih, py0);
+      const fade = edge(py, py0, py0 + ih, py0);
       if (!fade) continue;
       let best = 0, dim = false;
       for (const o of blobs) {

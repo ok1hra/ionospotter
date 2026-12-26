@@ -36,11 +36,13 @@ const RttyPal = (() => {
                 clean: true, sound: true, deep: true, classic: true, classic_read: 'centre', ml: true, bayes: true };
   const KEY = 'skrtty';
   const MIN_W = 360, MIN_H = 260;
-  // its size when it opens (Dan, 2026-12-06: half the waterfall was too much):
-  // the head, the scope and a few lines of text — bigger only by the hand
-  const FIT_W = 420, FIT_H = 300;
-  const FIT_W_LINES = 640, FIT_H_LINES = 420;          // the decoders' columns over Σ (DEC): wider, taller
+  // its width when it opens (Dan, 2026-12-06: half the waterfall was too much),
+  // more with the decoders' columns over Σ (DEC) — wider only by the hand; its
+  // height is always the waterfall's whole (Dan, 2026-12-27: "má otevřít vždy
+  // na celou výšku okna"): every line more is decoded text
+  const FIT_W = 420, FIT_W_LINES = 640, LOW_H = 400;    // LOW_H: under it the waterfall's height is too little for the columns and Σ
   let setW = 0, setH = 0;                               // the size place() gave it
+  let tall = false;                                     // still as high as toRight() made it: a resized window makes it so again
   const mem = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* private */ } };
 
@@ -343,17 +345,25 @@ const RttyPal = (() => {
     el.style.width = `${mem.w}px`; el.style.height = `${mem.h}px`;
     setW = el.offsetWidth; setH = el.offsetHeight;
   }
-  // the top right corner of the waterfall, small (a size pulled by the hand
-  // stays); the frequency heard goes to the left half where the view can
-  // move — the view's width stays (only FT8, JS8, WSPR and JTTY zoom to their
-  // window)
-  function toRight() {
+  // the right edge of the waterfall, from its top to its bottom (a width pulled
+  // by the hand stays); the frequency heard goes to the left half where the
+  // view can move — the view's width stays (only FT8, JS8, WSPR and JTTY zoom
+  // to their window)
+  function room() {
     const w = wf(), r = w && w.rightHalf ? w.rightHalf() : null;
+    if (!r || r.h >= LOW_H) return r;
+    // a low waterfall (a phone, a flat window): on over what stands under it, to the tabs or the window's end
+    const nav = document.querySelector('body > nav'), t = nav ? nav.getBoundingClientRect().top : 0;
+    const end = t > innerHeight / 2 ? t : innerHeight;
+    return { ...r, h: Math.max(r.h, Math.min(LOW_H, end - r.y - 8)) };
+  }
+  function toRight() {
+    const w = wf(), r = room();
     if (w && w.leftHalf) w.leftHalf();
     if (!r || !el) return;
     const pw = mem.hand ? mem.w : Math.min(mem.lines === false ? FIT_W : FIT_W_LINES, Math.max(MIN_W, r.w));
-    const ph = mem.hand ? mem.h : Math.min(mem.lines === false ? FIT_H : FIT_H_LINES, Math.max(MIN_H, r.h));
-    Object.assign(mem, { x: r.x + Math.max(MIN_W, r.w) - pw, y: r.y, w: pw, h: ph });
+    Object.assign(mem, { x: r.x + Math.max(MIN_W, r.w) - pw, y: r.y, w: pw, h: r.h });
+    tall = true;
     place();
     save();
   }
@@ -368,6 +378,7 @@ const RttyPal = (() => {
     head.addEventListener('pointermove', (e) => {
       if (!d) return;
       mem.x = e.clientX - d.dx; mem.y = e.clientY - d.dy;
+      tall = false;
       clampBox();
       el.style.left = `${mem.x}px`; el.style.top = `${mem.y}px`;
     });
@@ -498,13 +509,20 @@ const RttyPal = (() => {
     // the browser's own resize handle: every pixel more is decoded text
     new ResizeObserver(() => {
       if (!open) return;
-      if (Math.abs(el.offsetWidth - setW) > 2 || Math.abs(el.offsetHeight - setH) > 2) mem.hand = true;   // pulled by the hand
+      if (Math.abs(el.offsetWidth - setW) > 2) mem.hand = true;   // pulled by the hand
+      if (Math.abs(el.offsetHeight - setH) > 2) tall = false;
       mem.w = el.offsetWidth; mem.h = el.offsetHeight;
       setW = mem.w; setH = mem.h;
       scope.resize();
       save();
     }).observe(el);
-    addEventListener('resize', () => { if (open) { place(); scope.resize(); } });
+    addEventListener('resize', () => {
+      if (!open) return;
+      const r = tall ? room() : null;
+      if (r) { mem.y = r.y; mem.h = r.h; }
+      place();
+      scope.resize();
+    });
   }
 
   // ---- open / close -----------------------------------------------------------------------

@@ -69,7 +69,7 @@ const Tour = (() => {
       { sel: '#card-peers', t: 'Peers',
         x: 'Other spotters\' telnet feeds this station reads: whether each is connected, how many CQ spots came from it, and how many were dropped as duplicates of what the feed sent already.' },
       { sel: '#card-phase', t: 'Phasing',
-        x: 'The bands received from both antennas (IN1 + IN2), side by side (or one band): what the combination gave over at least the last 48 hours, a pixel a channel — the interference it took off the floor where no station is held, or a station\'s gain over the better antenna alone. Greyed rows: phasing was off (what it would have given). On the right the medians.' },
+        x: 'The bands received from both antennas (IN1 + IN2), in short: the average gain over the better antenna, what merged decoding added. A click opens a chapter: band by band whether it pays, the digital modes, and the interference and the gain channel by channel in time.' },
       { sel: '#stats-tbl', t: 'The table',
         x: 'The range band by band: spots, spots per hour, calls decoded, busy decoders, the typical SNR — each mode on its own line, the bars beside the numbers comparing the bands.' },
       { sel: '#stats-wspr', t: 'WSPR stations',

@@ -1505,6 +1505,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/inbox.tsv` | The messages JS8 and OHF carried for the station (`[inbox]`, 0600; a saved OHF file stays in `ohf/files/`) |
+| `~/.local/state/ionospotter/igate-packets.tsv` | The last 100 packets that went to APRS-IS (Statistics → Passed on → What went to APRS-IS) |
 | `~/.local/state/ionospotter/igate-hist.tsv` | How many frames went to APRS-IS, SondeHub and ohfd.org, a line a UTC day (Statistics → Passed on) |
 | `~/.local/state/ionospotter/aprsis.pass` | The igate's APRS-IS passcode (0600, set on the page; never in `headless.ini`) |
 | `~/.local/state/ionospotter/ohfd_org.token` | ohfd.org's ownership token (0600, set on the page; never in `headless.ini`) |
