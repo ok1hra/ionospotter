@@ -3,13 +3,15 @@
  * (src/headless/cachedrop.h).
  *
  * On a real file system (the directory it runs in: a tmpfs has no page cache
- * to let go): 8 MiB appended by a writer that knows nothing of it are in
+ * to let go; an overlay does, a container's volatile one too): 8 MiB
+ * appended by a writer that knows nothing of it are in
  * the cache; the first pass that sees them sends them to the disk, the next
  * lets them go; what is appended later goes the same way, the bytes stay
  * byte for byte; a file that was there before the first pass keeps its
  * cache; a file cut short and written anew starts again; one two
  * directories down is found, a symlink's target is not touched; a file read
- * whole (skim_hd_cache_drop_file) goes at once; the thread works by itself
+ * whole (skim_hd_cache_drop_file) goes at once; a pass sends to the disk by
+ * itself, with no sync of anybody's; the thread works by itself
  * and stops at once; no directory = no thread.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
@@ -76,7 +78,13 @@ static double cached(const char *path) {
   return (double)in / (double)n;
 }
 
-static void settle(void) {             /* what the pass sent out is on the disk */
+static gboolean overlay;               /* the build's container (packaging/appimage) */
+
+/* What was written is on the disk. `podman run --rm` mounts its overlay
+ * volatile: there syncfs and fsync return 0 and write nothing (every page
+ * stays dirty, so in the cache) — only sync() reaches the file system below. */
+static void settle(void) {
+  if (overlay) { sync(); return; }
   const int fd = open(top, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (fd >= 0) { syncfs(fd); close(fd); }
 }
@@ -95,11 +103,12 @@ int main(void) {
   g_free(cwd);
   if (!g_mkdtemp(top)) { perror(top); return 1; }
   atexit(rm_all);
-  struct statfs fs;
+  struct statfs fs = { 0 };
   if (statfs(top, &fs) == 0 && (fs.f_type == 0x01021994 || fs.f_type == (__typeof__(fs.f_type))0x858458f6)) {
     printf("SKIP: %s is on a tmpfs — no page cache to let go\n", top);
     return 77;
   }
+  overlay = fs.f_type == 0x794c7630;
   char *root = g_build_filename(top, "data", NULL), *deep = g_build_filename(root, "pc2", "20261225-000000Z", NULL),
        *old = g_build_filename(root, "old.bin", NULL), *a = g_build_filename(root, "a.bin", NULL),
        *b = g_build_filename(deep, "b.bin", NULL), *out = g_build_filename(top, "outside.bin", NULL),
@@ -150,6 +159,20 @@ int main(void) {
   check("cut and written anew: from its beginning", cached(a) < 0.05 && skim_hd_cache_drop_bytes(d) == 19u * MIB);
   g_unlink(a);
   skim_hd_cache_drop_pass(d);                      /* a deleted file: no more of it */
+
+  /* The passes alone, no sync: a slow disk gets a longer try, but all of them
+   * end before the kernel writes by itself (dirty_expire, 30 s). */
+  double left = 1;
+  for (guint t = 1; t <= 4 && left >= 0.05; t++) {
+    append(a, 2, (guint8)(20 + t), "wb");
+    skim_hd_cache_drop_pass(d);
+    g_usleep(t * G_USEC_PER_SEC / 2);
+    skim_hd_cache_drop_pass(d);
+    left = cached(a);
+    g_unlink(a);
+    skim_hd_cache_drop_pass(d);
+  }
+  check("a pass sends it to the disk by itself", left < 0.05);
   skim_hd_cache_drop_free(d);
 
   check("before: the old file in the cache", cached(old) > 0.99);

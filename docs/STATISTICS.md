@@ -248,8 +248,17 @@ slow one not excluded: no run was longer.
   counts it. stats.bin, `phase-<band>.bin` and `digi-<band>.bin` (over 1 GB,
   read whole into memory at the start) leave the cache right after. The
   spot databases keep theirs: they are read.
+- **On an overlay** (a container without a volume; measured 2026-12-26,
+  kernel 6.12) `sync_file_range` returns 0 and sends nothing — it looks at
+  the overlay's own, empty mapping — so the pages stayed dirty, and in the
+  cache, while they were counted as let go. `POSIX_FADV_DONTNEED` reaches
+  the file below and starts its write-out: a pass calls both. `podman run
+  --rm` mounts the overlay `volatile`, where `syncfs` and `fsync` write
+  nothing either, only `sync()`: the gate failed so in the AppImage's
+  container (v0.19.2 has no AppImage by it).
 - **Not the decoders' growth**: the same replay holds 207 MB on 10 m with 5
   MB free, through the interferer. Where the live process's free comes from
   is not known.
 - Gates `memuse` (when a trim is due, the holes' pages gone, the live chunks
-  as they were), `cachedrop` (skips on a tmpfs).
+  as they were), `cachedrop` (skips on a tmpfs;
+  on an overlay it waits by `sync()`).
