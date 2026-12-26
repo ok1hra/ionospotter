@@ -186,8 +186,9 @@ changed together.**
 
 - **A portable call's DXCC is its shorter part** (9A/OK1XYZ = Croatia),
   less what only says how it is operated or where in its own country:
-  `/P`, `/MM`, `/AM`, `/QRP`, digits anywhere (`/4`, `/250`); after the
-  first part any single character, `/LH`, three letters or more
+  `/P`, `/QRP`, digits anywhere (`/4`, `/250`); after the first part
+  `/MM`, `/AM` (before it MM is Scotland, AM Spain — 2026-12-26, Dan:
+  MM/OZ2I was Denmark), any single character, `/LH`, three letters or more
   (2026-12-22, Dan: SM5U/K was the USA — K/SM5U is, SM5U/K is Sweden; `/A`,
   `/B`, `/R` had no country, `/LH`, `/LGT` Norway; M/ before a call is
   England); and a digit with two letters or more that is no label

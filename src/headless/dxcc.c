@@ -2,8 +2,8 @@
  *
  * A port of SkMap.locate (web/map.js) and canonicalizeDxccPrefixAlias
  * (web/map/dxcc_prefix_aliases.js, IP-rotator's): the call's shortest part
- * (less /P, /MM, /AM, /QRP, /digits; after the first part also a single
- * character, /LH, three letters or more — 2026-12-22 — and a digit with
+ * (less /P, /QRP, /digits; after the first part also /MM, /AM
+ * — before it Scotland, Spain, 2026-12-26 —, a single character, /LH, three letters or more — 2026-12-22 — and a digit with
  * letters that is no label, /1NH — 2026-12-24), its alias (the special cases by
  * hand, as the JS has them, then the longest alias prefix), and the label
  * of that prefix, or of its first 4, 3, 2, 1 characters; the same for the
@@ -25,7 +25,7 @@
 
 #define RES "/ionospotter/web/map/"
 #define RES_CONT "/ionospotter/web/cont.js"
-#define LOCATE_REV "locate 2026-12-24"   /* in the signature: this file's own logic */
+#define LOCATE_REV "locate 2026-12-26"   /* in the signature: this file's own logic */
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
@@ -286,14 +286,14 @@ static const Dxcc *locate(const char *call) {
     if (!*x) { continue; }
     const gboolean after = at++ > 0;
     /* what only says how it is operated, or where in its own country, is
-     * no country: /P, /MM, /AM, /QRP, /digits anywhere (/4, /250); after
-     * the first part also any single character, /LH, three letters or
+     * no country: /P, /QRP, /digits anywhere (/4, /250); after the first
+     * part also /MM, /AM (before it MM is Scotland, AM Spain: MM/OZ2I —
+     * Dan, 2026-12-26), any single character, /LH, three letters or
      * more (/QRPP, /BCN, /LGT) — K/SM5U is the USA, SM5U/K Sweden (Dan,
      * 2026-12-22) — and a digit with two letters or more that is no label
      * (America 250's W1AW/1NH, /8MI: 8M had made it Japan; Dan, 2026-12-24) */
-    if (strcmp(x, "P") == 0 || strcmp(x, "MM") == 0 || strcmp(x, "AM") == 0 ||
-        strcmp(x, "QRP") == 0 || digits(x) ||
-        (after && (!x[1] || strcmp(x, "LH") == 0 || letters3(x) || area_tag(x)))) {
+    if (strcmp(x, "P") == 0 || strcmp(x, "QRP") == 0 || digits(x) ||
+        (after && (!x[1] || strcmp(x, "MM") == 0 || strcmp(x, "AM") == 0 || strcmp(x, "LH") == 0 || letters3(x) || area_tag(x)))) {
       continue;
     }
     /* a portable call's country is its shorter part: 9A/OK1XYZ and

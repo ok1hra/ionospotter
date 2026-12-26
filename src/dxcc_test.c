@@ -91,6 +91,13 @@ int main(int argc, char **argv) {
   dx("F/OK1XYZ/P", "F");
   dx("M/DL1ABC", "G");
   dx("DL1ABC/M", "DL");
+  /* MM and AM only after the call are maritime and aeronautical mobile:
+   * before it MM is Scotland, AM Spain (Dan, 2026-12-26) */
+  dx("MM/OZ2I", "GM");
+  dx("MM/LY3X/M", "GM");
+  dx("AM/OZ2I", "EA");
+  dx("OZ2I/MM", "OZ");
+  dx("OZ2I/AM", "OZ");
   dx("OK1XYZ/A", "OK");
   dx("OK1XYZ/B", "OK");
   dx("OK1XYZ/F", "OK");
