@@ -319,6 +319,14 @@
     <div class="chart-card" id="card-peers" hidden><h2>Peers <span class="mut">other spotters' feeds this station reads and sends on</span></h2>
       <p class="sub mut">now — each feed's state and what came from it since the start</p>
       <div class="wrap"><table id="peers" class="grid"></table></div></div>
+    <!-- what the igate sent (igate_hist.c; Dan, 2026-12-26): stats.json "igate", by the UTC day, for everyone -->
+    <div class="chart-card" id="card-igate" hidden><h2>Passed on <span class="mut">what OHF and JS8 stations sent to be seen on the web</span></h2>
+      <p class="sub mut" id="igate-sub"></p>
+      <div class="wrap"><table id="igate-t" class="grid"></table></div>
+      <details class="more keep" id="igate-days" hidden>
+        <summary>Day by day</summary>
+        <div class="wrap"><table id="igate-days-t" class="grid"></table></div>
+      </details></div>
     <!-- the shared IQ in time (share_hist.h): what the LAN's programs took from this PC as from a Red Pitaya,
          by the minute — stats.json "share", the LAN and the manager only -->
     <div class="chart-card" id="card-share" hidden><h2>Shared IQ <span class="mut">the programs that took the IQ from this PC as from a Red Pitaya</span></h2>

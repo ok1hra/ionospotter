@@ -5,7 +5,9 @@ the history file (`src/headless/stats.c`) with its rings and every version
 of it, the losses and what they are out of, the helper programs' CPU, the
 Disk card (`diskuse.c`) and the Memory card (`memuse.c`). What the tab
 shows a user is MANUAL.md "Statistics"; what of it a visitor from outside
-gets is WEB-SECURITY.md "Who must sign in"; the workers' lines in these
+gets is WEB-SECURITY.md "Who must sign in"; the *Passed on* card (what
+went to APRS-IS, SondeHub and ohfd.org, by the day) is IGATE.md's "The
+counts kept"; the workers' lines in these
 charts (whist.c, one chart a quantity) are HUB.md's "The cluster" (*Its
 minute*); the Phasing card's own history is PHASING.md's.
 
@@ -144,7 +146,7 @@ lokálně"; gate `diskuse`).
   symlinks not followed), into categories: `db` (the spot database's dir
   but analysis.db), `analysis`, `archive` ([archive]), `record`
   ([record]), `datalog` ([datalog]), `stats` (stats.bin*, phase-*.bin,
-  digi-*.bin, prop-*.tsv, disk-hist.tsv), `ohf` (what OHF kept), `other`
+  digi-*.bin, prop-*.tsv, disk-hist.tsv, igate-hist.tsv), `ohf` (what OHF kept), `other`
   (the rest of the state dir). A directory inside another category's
   counts only in its own; two categories on one directory count once.
   Free and total are the state dir's file system (free = `f_bavail`, so

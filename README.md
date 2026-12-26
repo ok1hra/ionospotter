@@ -538,7 +538,8 @@ Settings and Log stay closed until the password is set once, as above.
   goes once in 2 minutes, our own call never, a queue of 256 for
   5 minutes while the server is away; `[feed] aprsis=` (OHF, JS8) and
   `sondehub=` (OHF) say which modes. Only the hub sends: a worker's frames
-  come to it. Status links the igate on aprs.fi.
+  come to it. Status links the igate on aprs.fi; Statistics → Passed on
+  keeps how many went where, by the day.
 - **The OHFD Skimmer Directory, opt-in** (`[ohfd_org]`, off by default;
   Settings → Spots out → *OHFD Skimmer Directory*): [ohfd.org](https://ohfd.org)
   (Jason NT7S) lists the stations that listen for OHFD. While OHFD is scanned
@@ -1504,6 +1505,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/inbox.tsv` | The messages JS8 and OHF carried for the station (`[inbox]`, 0600; a saved OHF file stays in `ohf/files/`) |
+| `~/.local/state/ionospotter/igate-hist.tsv` | How many frames went to APRS-IS, SondeHub and ohfd.org, a line a UTC day (Statistics → Passed on) |
 | `~/.local/state/ionospotter/aprsis.pass` | The igate's APRS-IS passcode (0600, set on the page; never in `headless.ini`) |
 | `~/.local/state/ionospotter/ohfd_org.token` | ohfd.org's ownership token (0600, set on the page; never in `headless.ini`) |
 | `~/.local/state/ionospotter/banner.img`, `speedtest.json`, `voacap/pred.bin`, `phase-<band>.bin` | The page's picture; the last connection test; the VOACAP prediction; a phased band's history |

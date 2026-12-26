@@ -53,6 +53,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "igate_hist.h"
+
 G_BEGIN_DECLS
 
 #define SKIM_IGATE_APRS_HOST   "rotate.aprs2.net"
@@ -351,6 +353,10 @@ typedef struct {
   const char *ohfd_token;    /* the call's ownership token; NULL = none          */
   gboolean    ohfd_spots;    /* the frames too, not only the heartbeats          */
   guint       ohfd_hb_s;     /* 0 = SKIM_IGATE_OHFD_HB_S (the gate: less)        */
+  /* one went out, at t (unix s) — from a sender's thread, no lock held; NULL =
+   * nobody counts (igate_hist.h keeps them) */
+  void      (*sent)(SkimIgateSent kind, gint64 t, gpointer user);
+  gpointer    sent_user;
 } SkimHdIgateConfig;
 
 SkimHdIgate *skim_hd_igate_new(const SkimHdIgateConfig *c);

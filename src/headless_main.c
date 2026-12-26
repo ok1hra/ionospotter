@@ -475,6 +475,7 @@ typedef struct {
   char         *aprs_why;      /* APRS-IS wanted but not running: why (NULL = runs)  */
   char         *sh_why;        /* … SondeHub                                         */
   char         *od_why;        /* … ohfd.org                                         */
+  SkimIgateHist *ighist;       /* what it sent, by the day (igate_hist.h); NULL = never on; the main loop's */
   GRWLock       igate_rw;      /* h->igate: written by igate_start (the main loop), read
                                 * by the decoders' threads that hand it frames        */
   guint         od_tick;       /* its dials' look (30 s), 0 = none                   */
@@ -4254,13 +4255,14 @@ static char *web_stats(GHashTable *q, SkimHdWebWho who, guint *st, const char **
   gint64 now_s = 0, t0 = 0;
   guint step_min = 0, n = 0, res_min = 1;
   const gsize len = strlen(c_body);
-  if ((h->whist || (!pub && (h->disk || h->shist))) && len > 1 && c_body[len - 1] == '}' &&
+  if ((h->whist || h->ighist || (!pub && (h->disk || h->shist))) && len > 1 && c_body[len - 1] == '}' &&
       sscanf(c_body, "{\"now\":%" G_GINT64_FORMAT ",\"t0\":%" G_GINT64_FORMAT ",\"step_min\":%u,\"n\":%u,\"res_min\":%u",
              &now_s, &t0, &step_min, &n, &res_min) == 5) {
     GString *o = g_string_new_len(c_body, (gssize)len - 1);
     if (h->disk && !pub) { skim_hd_disk_json(h->disk, o, t0, step_min * 60, n); }
     if (h->whist) { skim_hd_whist_json(h->whist, o, t0, step_min, res_min, n); }
     if (h->shist && !pub) { skim_hd_share_hist_json(h->shist, o, t0, step_min, res_min, n); }
+    skim_igate_hist_json(h->ighist, o);        /* what the igate sent, by the day: everyone, as status.json's counts */
     g_string_append_c(o, '}');
     if (!pub) { return g_string_free(o, FALSE); }
     char *out = stats_public(o->str);
@@ -7037,6 +7039,21 @@ static gboolean ohfd_tick(gpointer user) {
   return G_SOURCE_CONTINUE;
 }
 
+/* what the igate sent, kept by the day (igate_hist.h): opened when there is a
+ * history — shown with every one of them off too — and made (make) once one runs */
+static void igate_hist_open(Hd *h, gboolean make) {
+  if (h->ighist) { return; }
+  char *p = g_build_filename(g_get_user_state_dir(), "ionospotter", "igate-hist.tsv", NULL);
+  if (make || g_file_test(p, G_FILE_TEST_EXISTS)) {
+    h->ighist = skim_igate_hist_open(p, g_get_real_time() / G_USEC_PER_SEC);
+  }
+  g_free(p);
+}
+
+static void igate_sent(SkimIgateSent kind, gint64 t, gpointer user) {
+  skim_igate_hist_add(user, kind, t);
+}
+
 /* (Re)start the igate from h->cfg (at the start, and when the page sets the
  * passcode or the token): APRS-IS only with a call and its passcode, SondeHub
  * and ohfd.org only with [feed] call and a locator — else why, for the page */
@@ -7055,6 +7072,7 @@ static void igate_start(Hd *h) {
   const gboolean want_a = c->aprsis_on && c->route[SKIM_HD_TO_APRSIS] != 0;
   const gboolean want_s = c->sondehub_on && (c->route[SKIM_HD_TO_SONDEHUB] & SKIM_HD_R_OHF) != 0;
   const gboolean want_o = c->ohfd_on;           /* the route only says whether frames go too */
+  igate_hist_open(h, FALSE);
   if (!want_a && !want_s && !want_o) { return; }
   char *call = skim_hd_config_aprsis_call(c), *pass = want_a ? aprs_pass_read() : NULL;
   if (want_a) {
@@ -7086,13 +7104,14 @@ static void igate_start(Hd *h) {
     if (h->od_why) { g_warning("ohfd.org: off — %s", h->od_why); }
   }
   char *otok = want_o && !h->od_why ? ohfd_token_read() : NULL;
+  igate_hist_open(h, (want_a && !h->aprs_why) || (want_s && !h->sh_why) || (want_o && !h->od_why));
   const SkimHdIgateConfig ic = {
     .aprs = want_a && !h->aprs_why, .call = call, .passcode = pass, .server = c->aprsis_server,
     .sondehub = want_s && !h->sh_why, .sondehub_url = c->sondehub_url, .uploader = c->feed_call, .grid4 = sq,
     .ohfd = want_o && !h->od_why, .ohfd_url = c->ohfd_url, .ohfd_call = ocall, .ohfd_web_url = c->ohfd_web_url,
     .ohfd_rig = c->ohfd_rig, .ohfd_antenna = c->ohfd_antenna, .ohfd_token = otok,
     .ohfd_spots = (c->route[SKIM_HD_TO_OHFD] & SKIM_HD_R_OHF) != 0,
-    .version = "IonoSpotter " SKIMMER_VERSION,
+    .version = "IonoSpotter " SKIMMER_VERSION, .sent = igate_sent, .sent_user = h->ighist,
   };
   if (ic.aprs || ic.sondehub || ic.ohfd) {
     SkimHdIgate *ig = skim_hd_igate_new(&ic);
@@ -9479,6 +9498,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);
   g_clear_pointer(&h->mqtt, skim_hd_mqtt_free);
   g_clear_pointer(&h->igate, skim_hd_igate_free);
+  g_clear_pointer(&h->ighist, skim_igate_hist_free);   /* its senders are gone */
   g_clear_pointer(&h->aprs_why, g_free);
   g_clear_pointer(&h->sh_why, g_free);
   g_clear_pointer(&h->od_why, g_free);

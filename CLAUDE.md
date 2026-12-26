@@ -406,8 +406,9 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   and APRS stream and JS8's @APRSIS go to APRS-IS and SondeHub, receive
   only. The passcode is never in headless.ini (`aprsis.pass` in the state
   dir). The station's place is the 4-character square. Only the hub sends
-  (`SKIM_HD_CLUSTER_OFF`); `h->igate` sits behind `igate_rw`. Gates
-  `igate`, `js8-aprs`. → docs/IGATE.md.
+  (`SKIM_HD_CLUSTER_OFF`); `h->igate` sits behind `igate_rw`. What went is
+  kept by the UTC day (`igate_hist.c`, Statistics → Passed on). Gates
+  `igate`, `igate-hist`, `js8-aprs`. → docs/IGATE.md.
 - **ohfd.org** (`[ohfd_org]`, off; `[feed] ohfd_org=`; `igate.c`) — the
   OHFD Skimmer Directory: a heartbeat every 10 min while OHFD is scanned
   on a directory dial, and each OHFD frame heard there as a spot. The

@@ -1161,7 +1161,7 @@ function renderStatus(d) {
   renderMqtt(d.mqtt);
   renderIgate(d.aprsis, d.sondehub);
   renderOhfd(d.ohfd_org);
-  if (tab === 'stats') renderStatsSummary();
+  if (tab === 'stats') { renderStatsSummary(); renderPassedOn(); }
   window.dispatchEvent(new CustomEvent('sk-status'));   // dbsearch.js: the counts beside the search
 }
 
@@ -2489,6 +2489,7 @@ function renderStats() {
   renderMem(x, g, workerSeries(d));
   renderDisk(x, d.disk);
   renderShareHist(x, d.share);
+  renderPassedOn();
   ['#chart-spots', '#chart-active', '#chart-cpu', '#chart-temp', '#chart-mem', '#chart-disk'].forEach((id) => loading(id, false));
   renderStatsTables(d);
 }
@@ -2812,6 +2813,56 @@ on('#disk-view', 'click', (e) => {
   try { localStorage.setItem('skdisk', stats.diskView); } catch (err) { /* private window */ }
   renderStats();
 });
+// what the igate sent on (stats.json "igate", igate_hist.c; Dan, 2026-12-26):
+// kept by the UTC day over restarts, whatever the range above — with where to
+// see it. Drawn at every status too (the state, "min ago"): only when changed.
+function renderPassedOn() {
+  const k = stats.data && stats.data.igate;
+  $('#card-igate').hidden = !k;
+  if (!k) return;
+  const s = status || {}, a = s.aprsis, sh = s.sondehub, od = s.ohfd_org;
+  const put = (id, h) => { const el = $(id); if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
+  const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
+  const utc = (t) => `${new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  const off = (x) => (x ? `<span class="warn">not sending</span> <span class="mut">${esc(x.why || '')}</span>` : '<span class="mut">off</span>');
+  const on = (c, how) => `<span class="ok">${how}</span> as <b>${esc(c || '')}</b>`;
+  // [to, its columns in the counts, its state now, where to see it, the parts of its total]
+  const rows = [
+    ['APRS-IS', [0, 1], a, !a || a.state === 'off' ? off(a) : a.state === 'verified' ? on(a.call, 'logged in')
+      : a.state === 'unverified' ? '<span class="bad">passcode refused</span>' : `<span class="warn">${esc(a.state || 'connecting')}</span>`,
+    [a && a.call ? `https://aprs.fi/info/a/${encodeURIComponent(a.call)}` : 'https://aprs.fi', a && a.call ? `${a.call} on aprs.fi` : 'aprs.fi'],
+    (n) => (n[0] || n[1] ? `OHF ${fmt(n[0])} · JS8 ${fmt(n[1])}` : '')],
+    ['SondeHub', [2], sh, !sh || sh.state === 'off' ? off(sh) : on(sh.uploader, 'on'),
+      ['https://amateur.sondehub.org', 'amateur.sondehub.org'], () => ''],
+    ['ohfd.org', [3, 4], od, !od || od.state === 'off' ? off(od) : od.state === 'online' ? on(od.call, 'online')
+      : od.state === 'idle' ? '<span class="mut">waiting: OHFD not scanned now</span>'
+      : `<span class="${od.state === 'refused' ? 'bad' : 'warn'}">${esc(od.state || 'starting')}</span>`,
+    ['https://ohfd.org', 'ohfd.org'], (n) => (n[4] ? `${fmt(n[4])} it had already` : '')],
+  ];
+  const since = (from, ix) => k.days.reduce((q, d) => (d[0] >= from ? q + ix.reduce((p, i) => p + d[i + 1], 0) : q), 0);
+  const last = (ix, x) => {
+    const t = Math.max(...ix.map((i) => k.last[i] || 0));
+    if (!t) return '<span class="mut">none yet</span>';
+    const who = x && x.last && x.last_t && Math.abs(x.last_t - t) < 2 ? ` <b>${esc(x.last)}</b>` : '';   // since the start only
+    return `<span title="${utc(t)}">${Date.now() / 1000 - t < 172800 ? igateAgo(t) : utc(t).slice(0, 10)}</span>${who}`;
+  };
+  put('#igate-sub', `OHF's Deep-SNR beacons, balloons and APRS packets and JS8's messages to @APRSIS, each counted once it was sent. ` +
+    `Kept by the UTC day since ${utc(k.since).slice(0, 10)}, over restarts and updates; the range above does not change it.`);
+  put('#igate-t', '<tr><th>sent to</th><th class="l">now</th><th>today</th><th>7 days</th><th>30 days</th><th>in all</th>' +
+    '<th class="l">the last one</th><th class="l">see it at</th></tr>' +
+    rows.map(([name, ix, x, st, [href, label], parts]) => {
+      const p = parts(k.total);
+      return `<tr><td>${name}</td><td class="l">${st}</td>` +
+        [day(0), day(6), day(29)].map((f) => `<td>${fmt(since(f, ix))}</td>`).join('') +
+        `<td><b>${fmt(ix.reduce((q, i) => q + k.total[i], 0))}</b>${p ? `<br><small class="mut">${p}</small>` : ''}</td>` +
+        `<td class="l">${last(ix, x)}</td>` +
+        `<td class="l"><a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a></td></tr>`;
+    }).join(''));
+  $('#igate-days').hidden = !k.days.length;
+  put('#igate-days-t', '<tr><th>UTC day</th><th>APRS-IS, from OHF</th><th>APRS-IS, from JS8</th><th>SondeHub</th><th>ohfd.org</th>' +
+    '<th title="another station had reported the same frame before">ohfd.org had it already</th></tr>' +
+    k.days.map((d) => `<tr><td>${esc(d[0])}</td>${d.slice(1).map((v) => `<td${v ? '' : ' class="mut"'}>${fmt(v)}</td>`).join('')}</tr>`).join(''));
+}
 function renderTemp(x, g, workers) {
   // the CPU temperature: the hottest minute of each bucket (from v0.8.2 on);
   // the line coloured by its height — green while fine, amber from 70 °C, red
