@@ -520,14 +520,26 @@ and of the server's from `web/` (no build needed), photographs it on a
 desktop, a tablet and a phone and measures it (DESIGN.md, "The workflow").
 The rest of this section is the manual's pictures.
 
-The page is checked in headless Chromium driven over its DevTools port
-(on hra2 `chromium-headless-shell`; on hra3 the puppeteer-core inside
-`~/Xilinx/2025.2/Vitis/ide/browser-app/lnx64/node_modules`), against the
-simulated board or a test build. The manual's `dbs-call.png` comes from a
-test build fed the live station's spots through its own `/api/db/search`:
-retaken 2026-12-15 with UR4QFP and the newest 6000 spots imported as
-spots.tsv, the banner folded, 1600 × 1250. A public screenshot shows a
-locator of 4 characters at most.
+They are taken in headless Chromium (`tools/design/cdp.mjs`), 1440 wide, and
+come from three places (all retaken 2026-12-26 in the new design):
+
+- **Status, Statistics, the search, the waterfall and Fast RX: the live
+  station**, through a small proxy that lets only GET and the sockets by,
+  cuts the locator to 4 characters and takes the inbox out of status.json.
+  `server.mjs --station <the proxy>` serves `web/` over it. A band with a
+  contest makes the best waterfall; Fast RX takes one of the four receivers.
+- **Settings, the guide and the shared IQ: a simulated board**
+  (`ionospotter-rp-host serve --sim-skrf`, `--sim-board trx-duo` for the
+  other one) with an IonoSpotter on it, as in `tests/rp-skrs.sh`, all of it
+  in a network of its own (`unshare -rnm`: addresses 192.168.1.x on `lo`, a
+  tmpfs as the state directory) — it cannot reach a real board, and no
+  picture shows a path or an address of this PC. The password is made for
+  the run and nothing is saved.
+- **RTTY when the bands have none: a recording** (`g40m-rtty`, the JARTS
+  contest of the golden gate) played as a Red Pitaya; the caption says so.
+
+Before a picture goes in, look at it: a locator of 4 characters at most, no
+visitor's call or address, never the Log tab.
 
 ## What the browser keeps
 
