@@ -47,10 +47,10 @@ body.rx { padding: 0; }
  * column has a fixed width, its lines cut, the meter takes what is left */
 .rx-smeter { flex: 1 1 auto; min-width: 140px; max-width: 300px; height: 46px; background: var(--well); }
 .rx-ant { display: flex; gap: var(--space-3); align-items: center; flex: none; }
-.rx-vals { display: grid; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; width: 250px; }
+.rx-vals { display: grid; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; width: min(300px, calc(100vw - 260px)); }
 .rx-vals > div { overflow: hidden; text-overflow: ellipsis; }
 .rx-vals .rx-x { display: inline-block; max-width: 6em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-@media (max-width: 440px) { .rx-meters { flex-wrap: wrap; } .rx-smeter { max-width: none; } }   /* design-ok: the popup's own fold: the meter and the numbers no longer fit side by side */
+@media (max-width: 440px) { .rx-meters { flex-wrap: wrap; } .rx-smeter { max-width: none; } .rx-vals { width: 250px; } }   /* design-ok: the popup's own fold: the meter and the numbers no longer fit side by side */
 .rx-v { font-weight: var(--weight-strong); }
 .rx-v.good { color: var(--ok); }
 .rx-v.poor { color: var(--warn); }

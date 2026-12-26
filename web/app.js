@@ -7021,7 +7021,7 @@ function boardSvg(list) {
       const y = y0 + ch / 2 + i * 70;
       g += antIcon(40, y, IN_COL[i], used[i]) + `<text class="ant-n" x="62" y="${y - 4}">IN${i + 1}</text>` +
            `<text class="mut ant-n" x="62" y="${y + 10}">${svgEsc((antLabel(i) || '').slice(0, 11))}</text>` +
-           (used[i] ? `<path class="bus" style="stroke:${IN_COL[i]}" d="M100 ${y} L${gx - 10} ${y}"/>` : '');
+           (used[i] ? `<path class="bus" style="stroke:${IN_COL[i]}" d="M124 ${y} L${gx - 10} ${y}"/>` : '');
     }
     const n = plan.slots.length, ours = n > 0;
     const [cls, who, sub] = ipWho(0, ours);
@@ -7094,7 +7094,7 @@ function boardSvg(list) {
         const k = r ? 'b' : 'a', row = plan.rows[k], ours = row.length > 0;
         if (ours ? !row.some((c) => c.input === i + 1) : !other[k].includes(i + 1)) continue;
         const yr = ys[r] + ch / 2;
-        g += `<path class="bus${ours ? '' : ' other'}" style="stroke:${IN_COL[i]}" d="M100 ${y} C 122 ${y}, 122 ${yr}, ${gx - 4} ${yr + (i ? 5 : -5)}"/>`;
+        g += `<path class="bus${ours ? '' : ' other'}" style="stroke:${IN_COL[i]}" d="M124 ${y} C 136 ${y}, 132 ${yr}, ${gx - 4} ${yr + (i ? 5 : -5)}"/>`;
       }
     }
     H = ys[1] + ch + 30;

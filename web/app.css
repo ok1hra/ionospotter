@@ -201,7 +201,7 @@ input:disabled, select:disabled { opacity: .5; }
 input.bad { border-bottom-color: var(--bad); box-shadow: inset 0 0 0 2px var(--bad); }
 
 /* ---- readouts: numbers with their names, on tiles set apart by the gap, not by lines ---- */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1px; margin-bottom: var(--space-5); background: var(--line); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1px; margin-bottom: var(--space-5); }
 .chart-card .tiles { margin-bottom: var(--space-5); }
 .tile { padding: var(--space-4) var(--space-5); background: var(--layer-1); box-shadow: 1px 1px 0 var(--line); }
 .tile .k, .sum-box .k { font-size: var(--type-label-size); line-height: var(--type-label-line); letter-spacing: var(--track-label); color: var(--text-2); }
@@ -272,7 +272,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--layer-1);
 .card td:first-child, .card th:first-child { text-align: left; }
 .card th { color: var(--text-2); font-weight: var(--weight-regular); font-size: var(--type-label-size); }
 .more { margin-top: var(--space-5); }
-.more summary { display: flex; align-items: center; gap: var(--space-3); min-height: var(--ctl); cursor: pointer; color: var(--text-2); font-size: var(--type-label-size);   }
+.more summary { min-height: var(--ctl); padding: calc((var(--ctl) - var(--type-label-line)) / 2) 0; line-height: var(--type-label-line); cursor: pointer; color: var(--text-2); font-size: var(--type-label-size);   }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-5); margin: var(--space-3) 0;
       font-variant-numeric: tabular-nums; }
 .kv dt { color: var(--text-2); }
@@ -552,6 +552,7 @@ body.hdr-fold > header:hover::after, body.hdr-fold > header:has(:focus-visible):
 .pc-bar { display: inline-flex; gap: var(--space-1); align-items: center; min-height: var(--ctl-dense); padding: 0 var(--space-1); background: none; border: 0; cursor: pointer; }
 .pc-bar i { width: 6px; height: 12px; background: var(--layer-2); display: block; }
 .pc-bar.part i.on { opacity: .5; }
+.pc-bar.learn { min-width: var(--size-xs); justify-content: center; }
 .pc-bar.learn small { color: var(--text-2); }
 
 /* what a visitor reads first: three numbers over the bands */
@@ -687,7 +688,6 @@ table.dxc { border-collapse: collapse; width: 100%; font-variant-numeric: tabula
 /* Settings → Receiver → Share the IQ: band × IN1 | IN2, the programs streaming now */
 table.grid.share-edit { width: auto; min-width: min(100%, 34em); }
 .share-edit td, .share-edit th { padding: var(--space-2) var(--space-4); white-space: nowrap; }
-.share-edit th .check { justify-content: flex-end; text-transform: none;  }
 .share-edit tr.off td { color: var(--text-2); }
 .share-clients { margin-top: var(--space-3); }
 .share-clients p { margin: var(--space-2) 0; }
@@ -764,6 +764,9 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 #settings label > input, #settings label > select, #settings label > textarea { font-size: var(--type-body-size); letter-spacing: var(--track-body); width: 100%; max-width: 560px; }
 #settings label.check { flex-direction: row; align-items: flex-start; gap: var(--space-4); color: var(--text); font-size: var(--type-body-size); line-height: var(--type-body-line); letter-spacing: var(--track-body); cursor: pointer; }
 #settings label.check > input[type=checkbox] { flex: none; width: var(--size-xs); margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)); }
+/* a tick with its note inside the label: the note under the words, never a column that squeezes them */
+#settings label.check:has(> small) { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: var(--space-1); }
+#settings label.check:has(> small) > small, #settings label.check:has(> small) > .cost-note { grid-column: 2; margin-left: 0; }
 /* a tile switched off: its fields dimmed, kept (Dan, 2026-12-04) */
 #settings fieldset.tile-off > :not(legend):not(.tile-sw) { opacity: .45; }
 #settings small { font-size: var(--type-label-size); line-height: var(--type-label-line); letter-spacing: var(--track-label); color: var(--text-2); }
@@ -1294,7 +1297,7 @@ body.touring { overflow: hidden; }
 .rp-diagram .box.on { stroke: var(--accent); }
 .rp-diagram .box.busy { stroke: var(--warn); }
 .rp-diagram .box.off { stroke: var(--text-3); stroke-dasharray: 4 3; }
-.rp-diagram text { fill: var(--text); font: var(--type-body-size) var(--font-mono); }
+.rp-diagram text { fill: var(--text); font-size: var(--type-body-size); }
 .rp-diagram text.mut { fill: var(--text-2); font-size: var(--type-label-size); }
 .rp-diagram path { fill: none; stroke: var(--line-2); stroke-width: 2; }
 .rp-diagram path.on { stroke: var(--accent); }
@@ -1352,7 +1355,7 @@ td.rxl { white-space: nowrap; }
 .wf-phase-panel .pp-now b { color: var(--text); } .wf-phase-panel .pp-now b.warn { color: var(--warn); }
 .wf-phase-panel .pp-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .wf-phase-panel select, .wf-phase-panel input:not([type=checkbox]) { background: var(--layer-2); }
-.wf-phase-panel .pp-expert summary { display: flex; align-items: center; min-height: var(--ctl-dense); cursor: pointer; color: var(--text-2); }
+.wf-phase-panel .pp-expert summary { min-height: var(--ctl-dense); line-height: var(--ctl-dense); cursor: pointer; color: var(--text-2); }
 .wf-phase-panel .pp-expert summary:hover, .wf-phase-panel .pp-expert[open] summary { color: var(--text); }
 .wf-phase-panel .pp-expert[open] summary { margin-bottom: var(--space-3); }
 .wf-phase-panel .pp-expert .pp-row + .pp-row { margin-top: var(--space-4); }
@@ -1480,7 +1483,7 @@ td.mx-c.now-off small, th.mx-b.now-off small { color: var(--warn); }
 .wz-opt { display: block; margin: 0 0 1px; padding: var(--space-4) var(--space-5); background: var(--layer-2); cursor: pointer; }
 .wz-opt:hover { background: var(--layer-hover); }
 .wz-opt:has(input:checked) { background: var(--layer-3); box-shadow: inset 3px 0 0 var(--accent); }
-.wz-opt > input { margin-right: var(--space-3); }
+.wz-opt > input, dialog .wz-opt > input[type] { margin-right: var(--space-2); }
 .wz-opt small { display: block; color: var(--text-2); font-size: var(--type-label-size); line-height: var(--type-label-line); margin: var(--space-1) 0 0 var(--space-6); }
 .wz-opt.big { flex: 1; }
 .wz-opt.dis { opacity: .5; cursor: not-allowed; }
@@ -1624,7 +1627,8 @@ header.has-banner nav, header.has-banner .brand-tip { cursor: auto; }
 
 /* a row another page sent you to (Statistics → Phasing: "run it on one antenna alone") */
 .share-edit th:has(input), .share-edit td:has(input), .share-edit td.sh-none { text-align: center; }
-.share-edit th .check { justify-content: center; margin: 0; }
+#settings .share-edit th label.check { justify-content: center; margin: 0; font-size: var(--type-label-size); }
+#settings #share-dflt-l { margin-top: var(--space-4); }
 .bands-edit tr.flash td { background: var(--warn-soft); transition: background .4s; }
 
 /* the spot database's search (dbsearch.js) */
@@ -1712,7 +1716,7 @@ td.dbs-sh span { position: relative; }
 .pc-bar i.c3, .pc-n.c3 { background: var(--cond-3); } .pc-bar i.c4, .pc-n.c4 { background: var(--cond-4); }
 .pc-bar i.c5, .pc-n.c5 { background: var(--cond-5); }
 .pc-n { color: var(--text-inverse); padding: 0 var(--space-2); border-radius: 0; font-weight: var(--weight-strong); }
-.prop-pal { max-width: min(660px, calc(100vw - 32px)); }
+.prop-pal { max-width: min(760px, calc(100vw - 32px)); }
 .pc-trend { margin: var(--space-3) 0; }
 .pc-chart { width: 100%; height: auto; display: block; font-size: var(--type-label-size); }
 .pc-chart text { fill: var(--text-2); }
@@ -1749,6 +1753,8 @@ td.dbs-sh span { position: relative; }
 .rp-intro { margin: var(--space-1) 0 var(--space-3); color: var(--text-2); font-size: var(--type-body-size); }
 .rp-steps { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: 1px; }
 .rp-steps > li { padding: var(--space-4) var(--space-5); background: var(--layer-2); box-shadow: inset 3px 0 0 var(--line-strong); }
+.rp-steps button.small, #settings .rp-steps select, #settings label.phase-mode button.small { background: var(--layer-3); }
+.rp-steps button.small:hover, #settings label.phase-mode button.small:hover { background: var(--text-off); }
 .rp-steps > li.run { box-shadow: inset 3px 0 0 var(--warn); }
 .rp-steps > li.ok { box-shadow: inset 3px 0 0 var(--ok); }
 .rp-steps > li.fail { box-shadow: inset 3px 0 0 var(--bad); }

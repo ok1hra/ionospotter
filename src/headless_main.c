@@ -9414,7 +9414,7 @@ int main(int argc, char **argv) {
     h->share = skim_hd_share_new(sb, h->nb, &lim, &err);
     g_free(sd);
     if (!h->share) {
-      h->share_why = g_strdup_printf("not serving: %s", err->message);
+      h->share_why = g_strdup(err->message);     /* the page says "Not serving: " before it */
       g_warning("share: %s — other programs cannot take the IQ from this PC", err->message);
       g_clear_error(&err);
     } else {
