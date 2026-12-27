@@ -237,6 +237,8 @@ void skim_hd_ft8_push(SkimHdFt8 *f, guint b, const float *iq, guint n);
 /* Does receiver b hold one of its dials (its IQ is wanted — a remote one's
  * at its worker)? NULL: no. */
 gboolean skim_hd_ft8_band_used(SkimHdFt8 *f, guint b);
+/* receiver b's dials of a mode, Hz (at most max), a paused one's too */
+guint skim_hd_ft8_band_dials(SkimHdFt8 *f, guint b, SkimFt8Mode mode, double *out, guint max);
 /* Receiver b's FT8 (bit 0) / FT4 (bit 1) dials paused (a schedule): fed
  * nothing; skim_hd_ft8_band_used() is FALSE once all of them are. */
 void     skim_hd_ft8_pause(SkimHdFt8 *f, guint b, guint mask);

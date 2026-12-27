@@ -1335,3 +1335,14 @@ guint64 skim_hd_js8_offered(SkimHdJs8 *j) {
 gboolean skim_hd_js8_band_used(SkimHdJs8 *j, guint b) {
   return j && b < G_N_ELEMENTS(j->by_band) && j->by_band[b] && j->by_band[b]->len > 0;
 }
+
+guint skim_hd_js8_band_dials(SkimHdJs8 *j, guint b, double *out, guint max) {
+  guint n = 0;
+  for (guint k = 0; skim_hd_js8_band_used(j, b) && k < j->by_band[b]->len; k++) {
+    const double hz = ((const Slot *)j->by_band[b]->pdata[k])->dial_hz;
+    gboolean dup = FALSE;
+    for (guint i = 0; i < n && !dup; i++) { dup = out[i] == hz; }
+    if (!dup && n < max) { out[n++] = hz; }
+  }
+  return n;
+}

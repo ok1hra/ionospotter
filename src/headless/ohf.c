@@ -1100,6 +1100,16 @@ gboolean skim_hd_ohf_band_used(SkimHdOhf *o, guint b) {
   return FALSE;
 }
 
+guint skim_hd_ohf_band_dials(SkimHdOhf *o, guint b, double *out, guint max) {
+  guint n = 0;
+  for (guint k = 0; o && k < o->nslots; k++) {
+    gboolean dup = o->slot[k].rx != b;
+    for (guint i = 0; i < n && !dup; i++) { dup = out[i] == o->slot[k].dial_hz; }
+    if (!dup && n < max) { out[n++] = o->slot[k].dial_hz; }
+  }
+  return n;
+}
+
 static void jstr(GString *o, const char *v) {
   g_string_append_c(o, '"');
   skim_json_append(o, v);

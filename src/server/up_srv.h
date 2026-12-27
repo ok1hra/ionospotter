@@ -60,10 +60,14 @@ typedef struct _SkimSrvUp SkimSrvUp;
 SkimSrvUp *skim_srv_up_new(SoupServer *srv, const SkimSrvUpConfig *cfg);
 void       skim_srv_up_free(SkimSrvUp *u);
 
-/* [{"call","loc","name","version","wf","since","spots","dropped",
+/* [{"call","loc","name","version","wf","stats","since","spots","dropped",
  *   "on":["20m:CW",…],"spots30":N?}, …] — the stations online now;
  * spots30 from counts (station → N) when given. */
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts);
+/* {"ok":true,"call","bands":[{"band","lo","hi" (Hz),"in":1|2|3,"modes"},…]} —
+ * how call's bands are set, as it said (SkimUpBand); "bands":null = a station
+ * of before that says none. NULL = not online. */
+char *skim_srv_up_bands_json(SkimSrvUp *u, const char *call);
 
 /* A relay message to a station online that shares its waterfall; FALSE =
  * none such. */

@@ -10,8 +10,12 @@
  * to a visitor from outside (web.c: through a proxy — never at home, never
  * a manager).
  *
+ * The files of its page are kept here while it is online (ETag, 304), so its
+ * upload carries them once; its packed answers go on as they are.
+ *
  * Limits here: GET only; a socket's Origin must be this server's own; an
- * address 16 requests waiting; the sockets by the station's own numbers —
+ * address 64 requests waiting, a station asked 12 at once (the rest wait);
+ * the sockets by the station's own numbers —
  * [access] users at once, 2 × per_ip from one address, from its hello (its
  * measured upload; none from a station of before, which caps itself). Each
  * page and socket is in the visitors' log, a socket's time when it ends.

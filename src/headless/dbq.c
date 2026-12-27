@@ -252,7 +252,8 @@ char *skim_hd_dbq_line(const char *verb, const char *const *kv) {
   GString *o = g_string_new(verb);
   for (const char *const *p = kv; p && p[0] && p[1]; p += 2) {
     if (!p[1][0]) { continue; }
-    if (!ok_chars(p[0], TRUE, 15) || !ok_chars(p[1], FALSE, 40)) {
+    /* st = the server's comparison: up to eight calls (server_q_main.c VAL_MAX) */
+    if (!ok_chars(p[0], TRUE, 15) || !ok_chars(p[1], FALSE, strcmp(p[0], "st") == 0 ? 127 : 40)) {
       g_string_free(o, TRUE);
       return NULL;
     }

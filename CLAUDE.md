@@ -586,10 +586,14 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   `headless-mock`. → docs/LINK.md
 - **The server's page** (`web-server/index.html`, `server-app.js`,
   `worldmap.js`) — the whole world over the page's width (never azimuthal:
-  spots come from many QTHs), then the modes by band and continent, the QTHs,
-  the DX cluster; one filter (`Dxc`). A QTH is a diamond, a spotted station a
-  dot; no lines until one QTH is filtered. Gate `server-page`, scenes
-  `server`, `server-one`. → docs/SERVER.md ("The page")
+  spots come from many QTHs) with the QTHs as a filter at its left, then the
+  modes by band and continent, the QTHs, the DX cluster (Heard by = how many
+  QTHs, in place of From); one filter (`Dxc`). A QTH is a diamond, a spotted station a
+  dot; no lines until one QTH is filtered. One station's Status, Statistics
+  and Waterfall open in a frame (`#st/CALL/…`, `embed.css` hides its header
+  and rail): the server's header and rail always stay, Home leads back. Only
+  `/rx/` may be framed, by this page. Gate `server-page`, scenes `server*`,
+  `compare-dir`. → docs/SERVER.md ("The page", "The comparison")
 - **The server's manager updates it** (admin.html; `POST /api/admin/update`,
   `/api/admin/note`) — Check / Install / Back to over the station's updater;
   the note as a strip on the public page. Gates `server-mock`,

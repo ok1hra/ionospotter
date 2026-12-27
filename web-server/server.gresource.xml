@@ -7,6 +7,7 @@
     <file>server-app.js</file>
     <file>worldmap.js</file>
     <file>server.css</file>
+    <file>embed.css</file>
     <file>admin.html</file>
     <file>admin.js</file>
     <file alias="tokens.css">../web/tokens.css</file>

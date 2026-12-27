@@ -196,7 +196,15 @@ static void checks(void) {
   g_free(j);
   {
     const char *old = "{\"t\":\"hello\",\"proto\":1,\"call\":\"OK1HRA\",\"wf\":true}";
-    CHECK(skim_up_hello_parse(old, strlen(old), &hb) && !hb.caps, "a hello of before: no caps");
+    CHECK(skim_up_hello_parse(old, strlen(old), &hb) && !hb.caps && !hb.stats, "a hello of before: no caps, no statistics");
+    h.stats = TRUE;
+    j = skim_up_hello_json(&h);
+    CHECK(skim_up_hello_parse(j, strlen(j), &hb) && hb.stats, "the hello says it passes the statistics: %s", j);
+    g_free(j);
+    SkimUpRelayReq rq;
+    const char *q1 = "{\"m\":\"GET\",\"p\":\"/\",\"ip\":\"1.2.3.4\",\"seat\":\"\",\"gz\":true}", *q0 = "{\"m\":\"GET\",\"p\":\"/\",\"ip\":\"1.2.3.4\"}";
+    CHECK(skim_up_relay_req_parse(q1, strlen(q1), &rq) && rq.gz && skim_up_relay_req_parse(q0, strlen(q0), &rq) && !rq.gz,
+          "a request asks for gzip, one of before does not");
   }
   GRand *r = g_rand_new_with_seed(7);
   for (int i = 0; i < 20000; i++) {
@@ -209,6 +217,26 @@ static void checks(void) {
   }
   g_rand_free(r);
 
+  /* a band as it is set: there and back, and what is no such thing */
+  {
+    SkimUpBand b = { .i = 1, .of = 3, .band = "20m-2", .lo = 14000000, .hi = 14096000, .in = 3, .modes = "CW=cw-v4.1 FT8=14074000,14090000 " }, g;
+    char *j = skim_up_band_json(&b);
+    char ty[24];
+    CHECK(skim_up_type(j, strlen(j), ty, sizeof(ty)) && strcmp(ty, "band") == 0, "a band's message: its type");
+    CHECK(skim_up_band_parse(j, strlen(j), &g) && memcmp(&g, &b, sizeof(g)) == 0, "a band's message there and back: %s", j);
+    g_free(j);
+    static const char *const BAD[] = {
+      "{\"t\":\"band\",\"i\":3,\"of\":3,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"\"}",
+      "{\"t\":\"band\",\"i\":0,\"of\":99,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"\"}",
+      "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"<b>\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"\"}",
+      "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"20m\",\"lo\":2,\"hi\":2,\"in\":1,\"m\":\"\"}",
+      "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":0,\"m\":\"\"}",
+      "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"CW=<script>\"}",
+      "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1}",
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(BAD); i++) { CHECK(!skim_up_band_parse(BAD[i], strlen(BAD[i]), &g), "no band's message: %s", BAD[i]); }
+  }
+
   /* the relay's whitelist (uplink.c): what the server may ask of a station's page */
   static const struct { const char *m, *p; gboolean ws, ok; } RL[] = {
     { "GET", "/", FALSE, TRUE }, { "GET", "/app.js", FALSE, TRUE }, { "GET", "/status.json", FALSE, TRUE },
@@ -217,7 +245,10 @@ static void checks(void) {
     { "GET", "/ws/waterfall?seat=ab12-x", TRUE, TRUE },
     { "GET", "/api/config", FALSE, FALSE }, { "GET", "/api/log", FALSE, FALSE }, { "GET", "/api/db/search?q=X", FALSE, FALSE },
     { "GET", "/api/update", FALSE, FALSE }, { "GET", "/api/redpitaya", FALSE, FALSE }, { "GET", "/rx.html", FALSE, FALSE },
-    { "GET", "/stats.json", FALSE, FALSE }, { "POST", "/api/visitor", FALSE, FALSE }, { "GET", "/../etc/passwd", FALSE, FALSE },
+    { "GET", "/stats.json?hours=24", FALSE, TRUE }, { "GET", "/api/phase_hist?digi=1&hours=24", FALSE, TRUE },
+    { "GET", "/api/prop?band=20m&days=60", FALSE, TRUE }, { "GET", "/api/voacap", FALSE, TRUE },
+    { "GET", "/api/visitors?all=1", FALSE, FALSE }, { "GET", "/api/inbox", FALSE, FALSE }, { "GET", "/x.json", FALSE, FALSE },
+    { "POST", "/stats.json", FALSE, FALSE }, { "POST", "/api/visitor", FALSE, FALSE }, { "GET", "/../etc/passwd", FALSE, FALSE },
     { "GET", "//evil/app.js", FALSE, FALSE }, { "GET", "/ws/fastrx", TRUE, FALSE }, { "GET", "/ws/waterfall", FALSE, FALSE },
     { "GET", "/status.json?x=<script>", FALSE, FALSE }, { "GET", "/app.js\r\nX: y", FALSE, FALSE },
   };

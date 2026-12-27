@@ -58,6 +58,9 @@ void skim_uplink_spot(SkimUplink *u, const SkimUpSpot *s);
 /* What decodes now, "band:MODE" items (NULL-terminated): sent at once when
  * it changed, else every minute. */
 void skim_uplink_state(SkimUplink *u, const char *const *on);
+/* What each band is set to receive, a skim_up_band_json() each
+ * (NULL-terminated): sent once connected and when it changed. */
+void skim_uplink_bands(SkimUplink *u, const char *const *msgs);
 
 /* What the server may ask of this station's page (the relay's whitelist):
  * GET of the page, its files and its public data, the waterfall's socket —

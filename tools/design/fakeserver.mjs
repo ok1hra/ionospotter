@@ -38,6 +38,21 @@ function invent(now) {
   }
   return out.sort((a, b) => b.t - a.t);
 }
+// how each station's bands are set, as /api/station says it (uplink_proto.h SkimUpBand); VK3TST is of before: none
+const DIALS = { FT8: [1840, 3573, 7074, 10136, 14074, 18100, 21074, 28074], FT4: [3575, 7047.5, 14080, 21140, 28180], JS8: [3578, 7078, 14078, 21078, 28078],
+  WSPR: [1836.6, 3568.6, 7038.6, 14095.6, 21094.6, 28124.6], JTTY: [3590, 7090, 14090, 21090], OHF: [7110, 14103, 14110, 21110] };
+function bandsOf(call) {
+  const s = ST.find((x) => x.call === call);
+  if (!s) return null;
+  if (call === 'VK3TST') return { ok: true, call, bands: null };
+  const by = new Map();
+  for (const x of s.on) { const [b, m] = x.split(':'); if (!by.has(b)) by.set(b, []); by.get(b).push(m); }
+  return { ok: true, call, bands: [...by].map(([band, on], i) => {
+    const lo = Math.floor(KHZ[band] / 50) * 50, hi = lo + [96, 192][i % 2], inn = (d) => d.filter((x) => x >= lo && x < hi);
+    const modes = [...on, ...(i % 3 === 0 && !on.includes('RTTY') ? ['RTTY'] : [])];          // one set, not decoding now
+    return { band, lo: lo * 1000, hi: hi * 1000, in: 1 + (i % 3), modes: modes.map((m) => `${m}=${m === 'CW' ? 'cw-v4.1' : m === 'RTTY' ? 'rtty-deep' : (inn(DIALS[m]).length ? inn(DIALS[m]) : [KHZ[band] + 60]).map((k) => Math.round(k * 1000)).join(',')}`).join(' ') };
+  }) };
+}
 // the same numbers at every run
 const rnd = (seed) => { let x = seed; return () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }; };
 let note = 'Mock server: a planned outage on Saturday, 08–10 UTC.';
@@ -54,21 +69,36 @@ export function answer(url, method, spots) {
     return { now, locator: 'JN79', spots: out };
   }
   if (p === '/api/stations') {
-    return { name: 'IonoSpotter Server', version: '0.0.0', now, telnet: 7, ops: 4, note,
-      stations: ST.map((s, i) => ({ ...s, version: '0.0.0', since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })) };
+    return { name: 'IonoSpotter Server', version: '0.0.0', now, telnet: 7, telnet_at: 'spots.example.org:7300', ops: 4, note,
+      stations: ST.map((s, i) => ({ ...s, stats: s.wf && s.call !== 'W1TST', version: '0.0.0', since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })) };
   }
+  if (p === '/api/station') return bandsOf(u.searchParams.get('call')) || { ok: false, error: 'this station is not online' };
   if (p === '/api/compare/stations') return { ok: true, stations: ST.map((s) => ({ call: s.call, first: now - 9e6, last: now - 60 })) };
   if (p === '/api/compare') {
+    const to = now, from = now - 3600 * (Number(u.searchParams.get('hours')) || 24);
     const st = (u.searchParams.get('st') || '').split(',').filter(Boolean), share = [0.82, 0.64, 0.55, 0.4, 0.5, 0.6, 0.7, 0.3];
     const heard = (n) => st.map((_, i) => Math.round(n * Math.min(1, share[i] * (0.8 + 0.4 * r())))), could = (n) => st.map(() => n);
     const calls = [...new Set((spots.spots || []).map((s) => s.call))].slice(0, 400);
-    return { ok: true, events: 1840, rows: 9120,
+    return { ok: true, from, to, events: 1840, rows: 9120,
       stations: st.map((call, i) => ({ call, could: 1840, heard: Math.round(1840 * share[i]), alone: Math.round(300 * share[i] * r()) })),
       pairs: st.flatMap((_, a) => st.slice(a + 1).map((__, k) => ({ a, b: a + 1 + k, both: 700, a_only: 420, b_only: 210,
         dsnr: Array.from({ length: 31 }, (___, i) => Math.round(90 * Math.exp(-((i - 17) ** 2) / 18))) }))),
       bands: ['80m', '40m', '30m', '20m', '15m', '10m'].map((band) => ({ band, heard: heard(300), could: could(300) })),
       hours: Array.from({ length: 24 }, () => ({ heard: heard(80), could: could(80) })),
-      calls: calls.map((c) => [c, 6, ...heard(6)]) };
+      calls: calls.map((c) => [c, 6, ...heard(6)]),
+      ...(() => {                        // the SNR by direction: a lean of each country's own, the pairs' own in it
+        const np = (st.length * (st.length - 1)) / 2, lean = (c, k) => 9 * Math.sin([...c.slice(0, 2)].reduce((a, x) => a * 31 + x.charCodeAt(0), 7) + k);
+        const dir = invent(now).filter((s, i, l) => l.findIndex((x) => x.call === s.call && x.band === s.band) === i)
+          .map((s) => [s.call, s.band, ...Array.from({ length: np }, (_, k) => (r() < 0.7 ? [k, 1 + Math.floor(12 * r() * r()), Math.round(10 * (lean(s.call, k) + 6 * (r() - 0.5))) / 10] : [])).flat()]).filter((x) => x.length > 2);
+        return { dir_total: dir.length + 210, dir };
+      })(),
+      uniq: st.map((_, i) => {
+        const rows = invent(now).filter((__, k) => k % st.length === i).slice(0, i === 2 ? 0 : 90)
+          .map((s) => [s.call, s.band, s.mode, s.khz, s.snr, 1 + Math.floor(9 * r() * r()), Math.round(now - 86400 * 6 * r()), r() < 0.4 ? 1 : 0]).sort((a, b) => b[5] - a[5]);
+        const by = new Map();
+        for (const x of rows) by.set(x[1], (by.get(x[1]) || 0) + 1);
+        return { n: rows.length + (i ? 0 : 412), calls: rows.filter((x) => !x[7]).length, bands: ['160m', '80m', '40m', '30m', '20m', '17m', '15m', '10m'].filter((b) => by.has(b)).map((b) => [b, by.get(b)]), rows };
+      }) };
   }
   if (p === '/api/admin/state') {
     return { ok: true, manager: true, password: true, note: { on: !!note, text: note },

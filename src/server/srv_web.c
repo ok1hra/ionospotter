@@ -26,7 +26,7 @@ static const struct { const char *ext, *type; } TYPES[] = {
   { ".json", "application/json" },
 };
 
-void skim_srv_web_harden(SoupServerMessage *msg) {
+static void harden(SoupServerMessage *msg, gboolean own_frame) {
   SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
   /* the sockets of this host by name too ('self' alone leaves ws: out in
    * older browsers); a Host of other characters gets 'self' alone */
@@ -35,14 +35,17 @@ void skim_srv_web_harden(SoupServerMessage *msg) {
   for (const char *p = host; hok && *p; p++) { hok = g_ascii_isalnum(*p) || strchr(".-:[]", *p); }
   char *csp = g_strdup_printf("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                               "img-src 'self' data: blob:; connect-src 'self'%s%s%s%s; font-src 'self'; "
-                              "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-                              hok ? " wss://" : "", hok ? host : "", hok ? " ws://" : "", hok ? host : "");
+                              "frame-ancestors %s; base-uri 'none'; form-action 'self'",
+                              hok ? " wss://" : "", hok ? host : "", hok ? " ws://" : "", hok ? host : "",
+                              own_frame ? "'self'" : "'none'");
   soup_message_headers_replace(h, "X-Content-Type-Options", "nosniff");
-  soup_message_headers_replace(h, "X-Frame-Options", "DENY");
+  soup_message_headers_replace(h, "X-Frame-Options", own_frame ? "SAMEORIGIN" : "DENY");
   soup_message_headers_replace(h, "Referrer-Policy", "no-referrer");
   soup_message_headers_replace(h, "Content-Security-Policy", csp);
   g_free(csp);
 }
+void skim_srv_web_harden(SoupServerMessage *msg) { harden(msg, FALSE); }
+void skim_srv_web_harden_rx(SoupServerMessage *msg) { harden(msg, TRUE); }
 
 static void clean(GString *o, const char *s, gsize max) {
   gsize n = 0;

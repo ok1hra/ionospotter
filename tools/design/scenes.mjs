@@ -66,7 +66,17 @@ export const SCENES = {
   // … filtered to one QTH: its paths on the map, its numbers in both tables
   'server-one': { views: MAIN, viewer: 'server', ready: "document.querySelector('#qth tr.hi')", wait: 600,
     run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#qth tr[data-st=\"W1TST\"] .q-call button').click()"); } },
+  // … a station's own pages in the server's frame, the message where one cannot be shown, its bands and decoders
+  'server-st': { views: [...MAIN, 'low'], viewer: 'server', path: '/#st/OK1TST/status', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
+  'server-st-stats': { views: MAIN, viewer: 'server', path: '/#st/OK1TST/stats', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelector('#chart-spots svg')", wait: 1500 },
+  'server-st-wf': { views: MAIN, viewer: 'server', path: '/#st/OK1TST/waterfall', ready: "document.querySelector('.st-frame.on')", wait: 4000 },
+  'server-st-no': { views: MAIN, viewer: 'server', path: '/#st/W1TST/stats', ready: "document.querySelector('#st-msg [data-home]')", wait: 400 },
+  'server-info': { views: MAIN, viewer: 'server', ready: "document.querySelector('#st-dlg[open]')", wait: 400,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#qth button[data-info=\"OK1TST\"]').click()"); } },
   compare: { views: MAIN, viewer: 'server', full: true, path: '/#compare?st=OK1TST,DL0TST,G0TST&hours=168', ready: "document.querySelector('#cmp-out svg')", wait: 800 },
+  // … its SNR by direction, in the window
+  'compare-dir': { views: MAIN, viewer: 'server', path: '/#compare?st=OK1TST,DL0TST,G0TST&hours=168', ready: "document.querySelector('#cmp-dir svg')", wait: 600,
+    run: async (p) => { await p.until("document.querySelector('#cmp-dir svg')"); await p.eval("document.querySelector('#cmp-dir').scrollIntoView()"); } },
   admin: { views: MAIN, viewer: 'server', full: true, path: '/admin.html', ready: "document.querySelector('#adm-st td')", wait: 500 },
 };
 // the browser as someone who has been here before: no first-visit tips, the picture folded

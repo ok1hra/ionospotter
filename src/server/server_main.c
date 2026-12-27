@@ -100,6 +100,7 @@ typedef struct {
   GMainContext *ctx;
   char *name;
   char loc[8];                  /* [page] locator: the map's centre            */
+  char *telnet_at;             /* "host:port" for the page; NULL = none from outside */
 } Srv;
 
 static void on_spot(const SkimSrvStation *st, const SkimUpSpot *s, const char *band, gpointer user) {
@@ -263,9 +264,10 @@ static guint online_note(Srv *v, SoupServerMessage *msg) {
   return n;
 }
 
-/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"ops":N,"note":…} — the
- * stations online, each with the entries it spotted in 30 min (the header's
- * bars); the telnet port's clients and the page's windows open now; the
+/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"telnet_at":"host:port",
+ * "ops":N,"note":…} — the stations online, each with the entries it spotted in 30 min
+ * (the header's bars); the telnet port's clients, where it is (the first public name
+ * of [server] host; not when it listens on this machine alone) and the page's windows open now; the
  * manager's note while it is on (a strip under the page's top bar). */
 static char *stations_json(Srv *v, guint ops) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
@@ -276,6 +278,11 @@ static char *stations_json(Srv *v, guint ops) {
   g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s,\"ops\":%u",
                          SKIMMER_VERSION, SKIMMER_BUILD, now, list, ops);
   if (v->telnet) { g_string_append_printf(o, ",\"telnet\":%u", skim_srv_telnet_clients(v->telnet)); }
+  if (v->telnet && v->telnet_at) {
+    g_string_append(o, ",\"telnet_at\":\"");
+    skim_json_append(o, v->telnet_at);
+    g_string_append_c(o, '"');
+  }
   const char *note = skim_srv_admin_note(v->admin);     /* the manager's note, while it is on */
   if (note) {
     g_string_append(o, ",\"note\":\"");
@@ -304,6 +311,11 @@ static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GH
     char *with = g_strdup_printf("{\"locator\":\"%s\",%s", v->loc, j + 1);   /* (checked: letters, digits) */
     g_free(j);
     skim_srv_web_reply(v->web, msg, path, 200, "application/json", with);
+  } else if (strcmp(path, "/api/station") == 0) {       /* one station's bands, on demand (the page's table) */
+    const char *c = q ? g_hash_table_lookup(q, "call") : NULL;
+    char *j = c ? skim_srv_up_bands_json(v->up, c) : NULL;
+    skim_srv_web_reply(v->web, msg, path, j ? 200 : 404, "application/json",
+                       j ? j : g_strdup("{\"ok\":false,\"error\":\"this station is not online\"}"));
   } else if (strcmp(path, "/api/compare") == 0) {
     api_compare(v, msg, path, q);
   } else if (strcmp(path, "/api/compare/stations") == 0) {
@@ -670,6 +682,11 @@ int main(int argc, char **argv) {
         return 2;
       }
       g_message("telnet: every station's spots on port %u", skim_srv_telnet_port(v.telnet));
+      GInetAddress *ta = tl && tl[0] ? g_inet_address_new_from_string(tl) : NULL;
+      if (!(ta && g_inet_address_get_is_loopback(ta))) {
+        v.telnet_at = g_strdup_printf("%s:%u", (const char *)hv->pdata[0], skim_srv_telnet_port(v.telnet));
+      }
+      g_clear_object(&ta);
     }
     g_free(tl);
     skim_handoff_close_rest();                 /* a telnet port no longer here: its clients told */
@@ -714,6 +731,7 @@ int main(int argc, char **argv) {
   skim_srv_web_free(v.web);
   skim_srv_merge_free(v.merge);
   g_free(v.name);
+  g_free(v.telnet_at);
   g_ptr_array_free(keys, TRUE);
   g_ptr_array_free(hv, TRUE);
   g_strfreev(hosts);

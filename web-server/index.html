@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-dxc="skdxc-server">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,13 +26,23 @@
   <div class="title"><h1 id="srv-name">IonoSpotter Server</h1><span id="version"></span></div>
   <div class="strip"><span id="srv-strip" class="mut">…</span></div>
 </header>
-<nav id="nav" aria-label="pages"><button data-tab="status" class="on"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-status"/></svg><span>Spots</span></button><button data-tab="compare"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-compare"/></svg><span>Compare</span></button><a class="nav-end" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
+<!-- the server's own pages, then the pages of the one station the filter or a link chose, under its call (drawNav) -->
+<nav id="nav" aria-label="pages">
+  <button type="button" data-tab="home" class="on" title="Home: the spots of every QTH"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-home"/></svg><span>Home</span></button>
+  <button type="button" data-tab="compare" title="Compare: which QTH hears what"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-compare"/></svg><span>Compare</span></button>
+  <div id="nav-st" class="nav-st" role="group" aria-labelledby="nav-st-call" hidden>
+    <b id="nav-st-call"></b>
+    <button type="button" data-st="status"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-status"/></svg><span>Status</span></button>
+    <button type="button" data-st="stats"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-stats"/></svg><span>Statistics</span></button>
+    <button type="button" data-st="waterfall"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-waterfall"/></svg><span>Waterfall</span></button>
+  </div>
+  <a class="nav-end" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
   title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-web"/></svg><span>Web</span></a></nav>
 <!-- the manager's note (admin.html → /api/stations "note"): a planned outage and such; × hides that text -->
 <div class="srv-note" id="srv-note" role="status" hidden><span id="srv-note-t"></span>
   <button type="button" id="srv-note-x" title="close — a new note shows again" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
 <main>
-  <section id="tab-status">
+  <section id="tab-home">
     <!-- 1. the world (worldmap.js): what the page is filtered to stands over it, it holds for all of the page -->
     <div class="sv-map">
       <div class="sv-bar">
@@ -56,7 +66,16 @@
           </span>
         </div>
       </div>
-      <div id="worldmap" class="wm"></div>
+      <div class="sv-world">
+        <!-- the QTHs as the page's filter: a tick counts one, its name shows it alone (drawSide) -->
+        <aside class="sv-side" aria-labelledby="side-h">
+          <div class="sv-side-in">
+            <div class="sv-side-h"><h2 id="side-h">QTHs</h2><button type="button" class="small" id="side-all">all</button></div>
+            <ul id="side"></ul>
+          </div>
+        </aside>
+        <div id="worldmap" class="wm"></div>
+      </div>
       <div class="map-foot" id="wm-foot">
         <span class="wm-key"><span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path class="k-qth" d="M8 1.5 14.5 8 8 14.5 1.5 8z"/></svg>a spotter's QTH</span><span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="k-dot" cx="8" cy="8" r="4"/></svg>a station spotted, in its band's colour</span><span class="wm-ring" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="k-ring" cx="8" cy="8" r="3.5"/></svg>not calling CQ</span></span>
         <span class="mut wm-n"></span>
@@ -75,6 +94,8 @@
     </div>
     <!-- 4. the spots -->
     <div class="pad sv-part"><div id="dxc"></div></div>
+    <!-- the same spots by telnet: put under the cluster's heading once it is drawn (drawTelnet) -->
+    <p id="sv-telnet" class="sv-telnet mut" hidden></p>
   </section>
   <!-- two or more stations compared: the same station on the same band and mode at the same time,
        only while each of them was decoding it (docs/SERVER.md "The comparison") -->
@@ -92,7 +113,12 @@
     </div>
     <div class="pad" id="cmp-out"></div>
   </section>
+  <!-- a station's own page, through this server (rx/CALL/), under this page's header and beside its rail -->
+  <section id="tab-station" class="st-page" hidden>
+    <div id="st-msg" class="st-msg" role="status"></div>
+  </section>
 </main>
+<dialog id="st-dlg" class="about st-dlg" aria-labelledby="st-dlg-t"></dialog>
 <div id="rep-pal" class="rep-pal" hidden role="dialog" aria-label="the stations that heard it"></div>
 <script src="server-app.js" defer></script>
 </body>

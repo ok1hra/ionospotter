@@ -1,0 +1,5 @@
+/* embed.css — a station's own page inside the IonoSpotter Server's: server-app.js (dress) puts it into the frame, over
+   whatever version the station runs. The header, the rail and the picture are the server's own page's; the spot
+   database, the extractors' comparison and Fast RX do not come through the server */
+:root { --shell-rail: 0px !important; --shell-tabs: 0px !important; --hdr-h: 0px !important; }
+body > header, #nav, #banner, #whatis, #dbs, a[href="extractors.html"] { display: none !important; }

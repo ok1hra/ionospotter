@@ -260,7 +260,9 @@ calls on once for a kept map, 2026-12-06).
   arrow), From, SNR, Φ dB, A|B %, A↔B, WPM, Band, Mode, Country — wifilt's
   DX cluster's in its alignment; SNR was "dB"; Mode after Band since
   2026-11-27 (Dan). The Mode cell is in its mode's colour, CW's not
-  (`.mc-<mode>`); ·DE marks a spot not calling CQ.
+  (`.mc-<mode>`); ·DE marks a spot not calling CQ. On the IonoSpotter
+  Server's page From is **Heard by**, how many stations heard it (SERVER.md,
+  "The page").
 - **The phasing columns** are there only while a phased band's spot or a
   digital message is listed; a digital spot's message (`msg`) spans them
   on its row (`msgRow`). A↔B's icon is what combined this spot's station,
@@ -568,7 +570,7 @@ localStorage (this browser, for good):
 
 | key | what |
 |---|---|
-| `skdxc` | the page's filter and the DX cluster's columns (`F`, versioned `v`) |
+| `skdxc` | the page's filter and the DX cluster's columns (`F`, versioned `v`); on the server's page `skdxc-server` (`<html data-dxc>`), so a station's page in its frame keeps its own |
 | `skwatch` | watch calls {calls, only, sound} |
 | `skmap` | the map's layers (versioned) |
 | `skworld` | the layers of the server's map |

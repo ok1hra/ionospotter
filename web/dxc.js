@@ -96,7 +96,10 @@ const Dxc = (() => {
   const ALL_MODES = Object.fromEntries(Object.keys(DEF.modes).map((m) => [m, true]));
   // window.SkView: the map in another application's frame (linkmap.js) — read from there, never written
   const kept = (k) => (window.SkView ? SkView[k] : localStorage.getItem(k)) || '{}';
-  const load = () => { try { return JSON.parse(kept('skdxc')); } catch (e) { return {}; } };
+  // the server's page keeps its filter under its own name (<html data-dxc>): the stations' own pages stand in its
+  // frame, on the same address, with theirs
+  const KEY = document.documentElement?.dataset?.dxc || 'skdxc';
+  const load = () => { try { return JSON.parse(kept(KEY)); } catch (e) { return {}; } };
   const F = { ...JSON.parse(JSON.stringify(DEF)), ...load() };
   if (!(F.age > 0 && F.age <= 30)) F.age = 30;            // the status page keeps half an hour
   // v2: FT8/FT4 (WSJT-X's SNR goes down to −24 dB) — the old floor of −10 dB
@@ -127,7 +130,7 @@ const Dxc = (() => {
   F.v = 8;
   // every change is the user's: the ladder and the map's age buttons follow
   const save = () => {
-    try { if (!window.SkView) localStorage.setItem('skdxc', JSON.stringify(F)); } catch (e) { /* private window */ }
+    try { if (!window.SkView) localStorage.setItem(KEY, JSON.stringify(F)); } catch (e) { /* private window */ }
     window.dispatchEvent(new Event('sk-filter'));
   };
   // Watch calls (Dan, 2026-12-02): calls typed on Status; a spot of one is
@@ -194,12 +197,13 @@ const Dxc = (() => {
   const thousands = (v) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const utc = (t) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
   const SPK = SkTheme.mark('sound');
-  // the IonoSpotter Server's page (docs/SERVER.md; setServer): From is the
-  // station that spotted, its filter the stations; a spot several stations
-  // heard shows its first one with "+N" — the others in a palette the page
-  // draws ('sk-reporters'); no speaker or Fast RX (the server has no
+  // the IonoSpotter Server's page (docs/SERVER.md; setServer): in place of
+  // From how many stations heard the spot (Dan, 2026-12-27), its filter the
+  // stations; a click lists them in a palette the page draws
+  // ('sk-reporters'); no speaker or Fast RX (the server has no
   // receiver of its own)
-  let SRV = null, SRV_WF = new Set(), SRV_LL = new Map(), raw = [];
+  const colName = (c, n) => (SRV && c === 'src' ? 'Heard by' : n);
+  let SRV = null, SRV_WF = new Set(), SRV_LL = new Map(), SRV_ON = new Map(), raw = [];
   // the server's stations: those online, and those the spots name (one that has just left)
   const srvKeys = () => [...new Set([...SRV, ...raw.flatMap((s) => (s.reporters || []).map((r) => r.src))])];
   // "only this station" holds while others come and go: a station new since the click is left out too
@@ -235,6 +239,14 @@ const Dxc = (() => {
     if (F.srcOnly) return F.srcOnly;
     const all = srvKeys(), on = all.filter((k) => F.src[k] !== false);
     return on.length === 1 && all.length > 1 ? on[0] : '';
+  }
+  // what the stations counted supply (Dan, 2026-12-27: "přizpůsobit tomu, co dodává tato značka"): the bands ('band')
+  // or modes ('mode') they decode now or have spots of here — the page offers no filter for anything else
+  function supplied(kind) {
+    const out = new Set(), i = kind === 'band' ? 0 : 1, on = (k) => F.src[k] !== false;
+    for (const k of srvKeys()) if (on(k)) for (const x of SRV_ON.get(k) || []) out.add(x.split(':')[i]);
+    for (const s of raw) if ((s.reporters || []).some((r) => on(r.src))) out.add(s[kind]);
+    return out;
   }
   const srcKind = (s) => (SRV ? s.src || '' : !s.src ? 'here' : workers.has(s.src) ? 'worker' : 'peer');
 
@@ -300,7 +312,7 @@ const Dxc = (() => {
       `<label><input type="checkbox" data-obj="${obj}" data-key="${esc(k)}"${F[obj][k] !== false ? ' checked' : ''}> ${esc(label(k))}</label>`).join('');
     switch (c) {
       case 'khz': case 'band':
-        return `<div class="fm-t">Bands</div><div class="fm-grid">${checks('bands', bandsKnown)}</div>` +
+        return `<div class="fm-t">Bands</div><div class="fm-grid">${checks('bands', SRV ? [...supplied('band')].sort((a, b) => parseInt(b, 10) - parseInt(a, 10)) : bandsKnown)}</div>` +
           '<div class="fm-act"><button type="button" data-all="bands">all</button><button type="button" data-none="bands">none</button></div>';
       case 'call': {
         const bad = callRe() === false;
@@ -314,7 +326,7 @@ const Dxc = (() => {
         `<div class="fm-t">Bearing (a sector; 300 to 60 crosses north)</div>${range('azMin', 'azMax', 0, 360, 5, '°')}`;
       case 'db': return `<div class="fm-t">Signal (FT8/FT4, JS8: the SNR in 2500 Hz)</div>${range('dbMin', 'dbMax', -30, 60, 1, 'dB')}`;
       case 'speed': return `<div class="fm-t">Speed (WPM; RTTY: baud)</div>${range('spMin', 'spMax', 0, 99, 1, '')}`;
-      case 'mode': return `<div class="fm-t">Mode</div>${checks('modes', ['CW', 'RTTY', 'JTTY', 'JS8', 'OHF', 'WSPR', 'FT8', 'FT4'])}` +
+      case 'mode': return `<div class="fm-t">Mode</div>${checks('modes', ['CW', 'RTTY', 'JTTY', 'JS8', 'OHF', 'WSPR', 'FT8', 'FT4'].filter((m) => !SRV || supplied('mode').has(m)))}` +
         '<div class="fm-note">The same switches as the eyes in the Bands legend: a mode left out is out of the ' +
         'bands\' counts, the heat map, the map and this table. WSPR: a row a station and band in 10 min, as FT8.</div>';
       case 'country': return `<div class="fm-t">Country contains</div><input data-f="country" value="${esc(F.country)}" placeholder="Japan, Russia…">` +
@@ -492,8 +504,11 @@ const Dxc = (() => {
       case 'band': return `<td class="c-band">${esc(s.band)}</td>`;
       case 'country': return `<td class="c-country">${s.where ? esc(s.where.name) : ''}${s.where && s.where.grid
         ? ` <span class="mut" title="its own locator, from its message: the map and the distance use it">${esc(s.where.grid)}</span>` : ''}</td>`;
-      case 'src': return `<td class="c-src">${s.src ? esc(s.src) : '—'}${SRV && s.n > 1
-        ? ` <button type="button" class="dxc-more" title="${esc(`${s.n} stations heard ${s.call} here: ${(s.reporters || []).map((r) => r.src).join(', ')} — click: each one's time, frequency, SNR`)}">+${s.n - 1}</button>` : ''}</td>`;
+      case 'src': {
+        if (!SRV) return `<td class="c-src">${s.src ? esc(s.src) : '—'}</td>`;
+        const by = (s.reporters || []).map((r) => r.src), n = s.n || by.length;
+        return `<td class="c-src"><button type="button" class="dxc-more" title="${esc(`heard by ${by.join(', ')} — click: each one's time, frequency, SNR`)}" aria-label="${esc(`${s.call} heard by ${n}: ${by.join(', ')}`)}">${n}</button></td>`;
+      }
       default: return '<td></td>';
     }
   }
@@ -526,14 +541,14 @@ const Dxc = (() => {
         : '<th class="c-phase c-msgh" title="what the station sent: a digital mode\'s message (FT8, FT4, JS8, JTTY, WSPR); OHF: only what kind and how big, never what">message</th>') :
       c === 'mix' ? `<th class="c-mix" title="where the station came from in the combination: A's (${esc(antA())}) and B's (${esc(antB())}) part of its signal in what phasing sends on, in % — 20|80 = mostly B. Measured over the station's own keying (the two antennas' signals add in voltage: two that hear it alike give 50|50, one 6 dB better gives 80|20); a fainter, slanted number is the combiner's estimate. A phased band's spots only">${n}</th>` :
       c === 'ab' ? `<th class="c-ab" title="how the two antennas hear the station — its signal over each antenna's own noise, not the level an S-meter shows: the bar from the middle — left ${esc(antA())} (A) better, right ${esc(antB())} (B) better, ±12 dB to the end; the sign after it — what combined the station when it was spotted: joined arrows = MRC (the two added), a lobe with a cross = MVDR (added, with a null on what interferes), A or B = that antenna alone, F = a hand-set weight; a phased band's spots only">${n}</th>` :
-      `<th data-c="${c}" class="c-${c}"><span>${n}</span><button type="button" class="fbtn${active[c] && active[c]() ? ' on' : ''}" title="filter" aria-label="filter ${n || c}" aria-haspopup="menu">${SkTheme.icon('down')}</button></th>`).join('')}</tr>`;
+      `<th data-c="${c}" class="c-${c}"${SRV && c === 'src' ? ' title="how many QTHs heard it, those the filter leaves out too"' : ''}><span>${colName(c, n)}</span><button type="button" class="fbtn${active[c] && active[c]() ? ' on' : ''}" title="filter" aria-label="filter ${colName(c, n) || c}" aria-haspopup="menu">${SkTheme.icon('down')}</button></th>`).join('')}</tr>`;
     el.querySelector('tbody').innerHTML = shown.length ? shown.map((s) =>
       `<tr data-call="${esc(s.call)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" data-band="${esc(s.band || '')}" class="${s.age > 900 ? 'old' : ''}${s.call === marked ? ' hi' : ''}${watched(s.call) ? ' watch' : ''}${s.nocq || s.de ? ' nocq' : ''}">${cells(s)}</tr>`).join('')
       : `<tr class="dxc-none"><td colspan="${vis.length}" class="mut">${rows.length
         ? `no spots pass the filters — ${rows.length} left out <button type="button" class="small dxc-clearall" title="every filter off: the modes, the bands, the continents, the age and the columns' own — the page shows everything again">clear all</button>`
         : 'no spots in the last half hour'}</td></tr>`;
     el.querySelector('.dxc-cols').innerHTML = COLS.filter(([c]) => !PCOLS.has(c) || pcolsOn()).map(([c, n]) =>
-      `<label><input type="checkbox" data-col="${c}"${F.hidden[c] ? '' : ' checked'}> ${c === 'play' ? 'listen' : c === 'km' ? 'km, bearing' : n}</label>`).join('');
+      `<label><input type="checkbox" data-col="${c}"${F.hidden[c] ? '' : ' checked'}> ${c === 'play' ? 'listen' : c === 'km' ? 'km, bearing' : colName(c, n)}</label>`).join('');
     onChange(shown, marked);
   }
 
@@ -859,23 +874,24 @@ const Dxc = (() => {
            clear, filtered: () => Object.values(active).some((f) => f()) || (W.only && W.calls.length > 0), watched,
            chips, unchip, setFast,
            // stations: the calls online; wf: those that share their waterfall; at: call → { lat, lon }, kept for
-           // one that goes offline while its spots are still here
-           setServer: (stations, wf, at) => {
+           // one that goes offline while its spots are still here; on: call → what it decodes now, "20m:CW" …
+           setServer: (stations, wf, at, on) => {
              SRV = [...(stations || [])];
              SRV_WF = new Set(wf || []);
              for (const [k, v] of at || []) SRV_LL.set(k, v);
-             if (!F.srvSeen) {                       // the server's first look: From on — it is the point there
+             SRV_ON = new Map(on || []);
+             if (!F.srvSeen) {                       // the server's first look: the column on — it is the point there
                F.srvSeen = true;
                F.hidden.src = false;
                save();
              }
              const m = el && el.querySelector('.dxc-bar h2 .mut');
              if (m) {
-               m.textContent = 'every station\'s spots, a station heard once a row · km from the station in From · the arrow in a column\'s head filters by it';
+               m.textContent = 'every station\'s spots, a station heard once a row · km from the QTH that heard it first · the arrow in a column\'s head filters by it';
                // the filters' chips stand over the map there, not under a legend
-               for (const x of el.querySelectorAll('.dxc-bar [title], .dxc-watch [title]')) x.title = x.title.replace(/under the bands' legend/g, 'over the map');
+               for (const x of el.querySelectorAll('.dxc-bar [title], .dxc-watch [title]')) x.title = x.title.replace(/under the bands' legend/g, 'over the map').replace("country's words, From", "country's words, Heard by");
              }
              if (el) draw();
            },
-           srcOn: (k) => F.src[k] !== false, setSrc, srcOnly, srvShown, perStation };
+           srcOn: (k) => F.src[k] !== false, setSrc, srcOnly, supplied, srvShown, perStation };
 })();

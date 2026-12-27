@@ -1257,3 +1257,13 @@ gboolean skim_hd_ft8_band_used(SkimHdFt8 *f, guint b) {
   }
   return FALSE;
 }
+
+guint skim_hd_ft8_band_dials(SkimHdFt8 *f, guint b, SkimFt8Mode mode, double *out, guint max) {
+  guint n = 0;
+  if (!f || b >= G_N_ELEMENTS(f->by_band) || !f->by_band[b]) { return 0; }
+  for (guint k = 0; k < f->by_band[b]->len && n < max; k++) {
+    const Slot *s = f->by_band[b]->pdata[k];
+    if (s->mode == mode) { out[n++] = s->dial_hz; }
+  }
+  return n;
+}

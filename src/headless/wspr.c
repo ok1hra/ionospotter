@@ -1198,3 +1198,14 @@ char *skim_hd_wspr_decodes_json(SkimHdWspr *w, double dial_hz, gint64 since, gin
 gboolean skim_hd_wspr_band_used(SkimHdWspr *w, guint b) {
   return w && b < G_N_ELEMENTS(w->by_band) && w->by_band[b] && w->by_band[b]->len > 0;
 }
+
+guint skim_hd_wspr_band_dials(SkimHdWspr *w, guint b, double *out, guint max) {
+  guint n = 0;
+  for (guint k = 0; skim_hd_wspr_band_used(w, b) && k < w->by_band[b]->len; k++) {
+    const double hz = ((const Slot *)w->by_band[b]->pdata[k])->dial_hz;
+    gboolean dup = FALSE;
+    for (guint i = 0; i < n && !dup; i++) { dup = out[i] == hz; }
+    if (!dup && n < max) { out[n++] = hz; }
+  }
+  return n;
+}

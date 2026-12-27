@@ -3,8 +3,8 @@
  * and mode while its frequency is within 300 Hz (CW, RTTY) or 50 Hz (the
  * digital modes: dial + audio) of the entry's and it came within 10 min of
  * the entry's newest; the entry keeps each spotter once, at its newest spot.
- * The page lists an entry once, its first spotter in From, the others
- * behind a "+N"; entries 2 h old go.
+ * The page lists an entry once, with how many heard it — a click lists
+ * them; entries 2 h old go.
  *
  * Threading: one thread (the server's main loop).
  *

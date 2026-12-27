@@ -288,8 +288,11 @@ lets the page compile WebAssembly — ONNX Runtime Web's, our own file under
 `web/cwformer/vendor/`, pinned by sha256 — never eval a string, and every
 script still comes from `'self'`; the server's page has none of it),
 `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
-`Referrer-Policy: no-referrer`. Two answers may be framed, by the pages named
-and no other: `linkmap.html` (the map in an application's frame: no settings;
+`Referrer-Policy: no-referrer`. (Seen through an IonoSpotter Server, a
+station's page stands in a frame of the server's own page, under the server's
+headers: `frame-ancestors 'self'` for `/rx/` alone — [SERVER.md](SERVER.md),
+"The waterfall through the server", with the whitelist of what passes.) Two
+answers may be framed, by the pages named and no other: `linkmap.html` (the map in an application's frame: no settings;
 its visitor signs in there with a call, below) and `link.html`, the bridge of the link to another web application
 (`[link] origins`, off by default — [LINK.md](LINK.md)); it goes out with
 `frame-ancestors <those origins>` and without `X-Frame-Options`, which knows

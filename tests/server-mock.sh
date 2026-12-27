@@ -116,6 +116,8 @@ while ((SECONDS < end)) && IFS= read -r -t 5 l <&3; do
 done
 [[ -n $tline ]]
 check "the telnet port: the spot under the station ($tline)" $?
+[[ $st == *'"telnet":1'* && $st != *telnet_at* ]]
+check "the page is told of its clients, and of no address while it listens on this machine alone" $?
 
 # the waterfall through the server: the station's page as a visitor from
 # outside gets it, never what only its manager may; its socket
@@ -137,6 +139,39 @@ check "a POST refused by the server ($code)" $?
 v=$(curl -s "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
 [[ $v == *'"free":true'* ]]
 check "no sign-in through the server ($v)" $?
+# its Statistics page's data (2026-12-27: the station refused stats.json to
+# the server, the page stayed empty): packed for who takes gzip, plain for who
+# does not; the server's own page may show the station's in a frame, no other
+R=http://127.0.0.1:$SP/rx/OK1GAT
+[[ $(curl -s "http://127.0.0.1:$SP/api/stations") == *'"stats":true'* ]]
+check "the server knows the station passes its statistics" $?
+code=$(curl -s -o "$T/stats.json" -D "$T/stats.h" -w '%{http_code}' "$R/stats.json?hours=24")
+[[ $code == 200 && $(head -c1 "$T/stats.json") == '{' ]] && ! grep -qi '^content-encoding' "$T/stats.h"
+check "stats.json through the server ($code)" $?
+code=$(curl -s -o "$T/stats.gz" -D "$T/stats.h" -H 'Accept-Encoding: gzip' -w '%{http_code}' "$R/stats.json?hours=24")
+[[ $code == 200 ]] && grep -qi '^content-encoding: gzip' "$T/stats.h" && [[ $(gzip -dc "$T/stats.gz" | head -c1) == '{' ]]
+check "… packed for who takes gzip ($code, $(stat -c %s "$T/stats.gz") of $(stat -c %s "$T/stats.json") B)" $?
+curl -s -o "$T/app.js" -D "$T/app.h" "$R/app.js"
+tag=$(tr -d '\r' < "$T/app.h" | sed -n 's/^[Ee][Tt]ag: //p')
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" "$R/app.js")
+[[ -n $tag && $code == 304 && $(stat -c %s "$T/app.js") -gt 100000 ]]
+check "a file of its page kept by the server: $tag, then $code" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' "$R/wspr-palette.js")
+[[ $code == 200 ]]
+check "a file whose name begins as the socket's path ($code)" $?
+h=$(curl -s -o /dev/null -D - "$R/" | tr -d '\r')
+[[ $h == *"frame-ancestors 'self'"* ]]
+check "the station's page may stand in the server's own page" $?
+h=$(curl -s -o /dev/null -D - "http://127.0.0.1:$SP/" | tr -d '\r')
+[[ $h == *"frame-ancestors 'none'"* ]]
+check "the server's page in nobody's" $?
+b=$(curl -s "http://127.0.0.1:$SP/api/station?call=OK1GAT")
+[[ $b == *'"bands":[{"band":"40m","lo":6997500,"hi":7093500,"in":1,"modes":"CW=cw-v2 RTTY=rtty '* ]]
+check "how its bands are set ($b)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/api/station?call=OK9NIC")
+[[ $code == 404 ]]
+check "a station not online has none ($code)" $?
+
 if [[ -n $PROBE ]]; then
   out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT 2>&1)
   [[ $out == "hello rows="* ]]
