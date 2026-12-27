@@ -190,7 +190,9 @@ to) and `src/headless/wsjtx_udp.c` sends what WSJT-X would:
   as IPv4), or `[rbn] ft_host`. An Aggregator in a container needs those
   UDP ports published to it.
 - **a Heartbeat** (type 0) first and every 15 s an id ("IonoSpotter 20m
-  FT8"), and for each cycle's decodes a **Status** (type 1: the dial, the
+  FT8"; a band's second dial of a mode with its kHz, "IonoSpotter 6m FT8
+  50323": one name for two would leave a port without Heartbeats), and for
+  each cycle's decodes a **Status** (type 1: the dial, the
   mode, `[feed] call`, `[station] locator`) followed by a **Decode** (type 2)
   a message — the clean ones with a whole sender (no a-priori decode, none
   WSJT-X marks `?`, a hashed sender never: `skim_ft8_sender`), through

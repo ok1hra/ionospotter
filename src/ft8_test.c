@@ -829,6 +829,30 @@ int main(int argc, char **argv) {
     g_free(w); g_free(all); g_free(one);
     skim_hd_ft8_free(f);
   }
+  {
+    /* 6 m: two FT8 dials (50.323 = the intercontinental one), the cycles each keeps apart */
+    const char *names[] = { "6m" };
+    char *keep = g_build_filename(dir, "keep6", NULL);
+    SkimHdFt8Config cfg = { .ft8 = TRUE, .ft4 = TRUE, .depth = 1, .lo_hz = 200, .hi_hz = 3500,
+                            .threads = 1, .dir = dir, .decoder = ft8d, .keep_wav = keep };
+    SkimHdFt8 *f = skim_hd_ft8_new(&cfg, 1, names, (const double[]){ 50182000 }, (const double[]){ 384000 });
+    char *all = skim_hd_ft8_dials_text(f);
+    char *w = g_strdup_printf("6 m at 384 kHz: %s", all);
+    check(w, strcmp(all, "6m FT8 50313.0, 6m FT4 50318.0, 6m FT8 50323.0") == 0);
+    g_free(w); g_free(all);
+    skim_hd_ft8_free(f);
+    static const char *const KD[] = { "6m-FT8", "6m-FT4", "6m-FT8-50323" };
+    gboolean apart = TRUE;
+    for (guint i = 0; i < G_N_ELEMENTS(KD); i++) {
+      char *kd = g_build_filename(keep, KD[i], NULL);
+      apart &= g_file_test(kd, G_FILE_TEST_IS_DIR);
+      g_rmdir(kd);
+      g_free(kd);
+    }
+    check("6 m: each dial keeps its cycles' WAVs in a directory of its own", apart);
+    g_rmdir(keep);
+    g_free(keep);
+  }
   end_to_end(48000, dir);
   end_to_end(192000, dir);
   cluster(dir);

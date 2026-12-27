@@ -101,7 +101,15 @@ WSJT-X's classic decoder and not ft8_lib (half the decodes on a busy band),
 how `ft8d_main.f90` drives it as `jt9` does, and the OSD in C:
 `vendor/wsjtx-ft/VENDOR.md`.
 
-- Every FT8/FT4 dial of WSJT-X's list (`SKIM_FT8_DIALS`) a band holds.
+- Every FT8/FT4 dial of WSJT-X's list (`SKIM_FT8_DIALS`, the same list as
+  `FT8_DIALS` in app.js) a band holds. **6 m has two FT8 dials**
+  (2026-12-27): 50.313 and 50.323, the intercontinental one, both in
+  WSJT-X's own list for every region. A receiver takes them at 384 kHz from
+  the band's edge, or at a lower rate with its centre near them. So band + mode
+  does not name a dial: what must tell two apart uses the frequency (the
+  kept WAVs' directory, the name of the RBN's WSJT-X, the run line in
+  Settings). The 10-minute fold stays a call once a band and mode, on
+  whichever of the two it was heard first.
   Each UTC cycle (15 s / 7.5 s) → a WAV → `ionospotter-ft8d` on a pool of
   `[ft8] threads` (0, the default = a thread a CPU — Dan, 2026-12-04). A
   cycle still waiting when its dial's next one is complete is skipped and

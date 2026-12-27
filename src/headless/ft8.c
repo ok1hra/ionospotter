@@ -29,7 +29,8 @@ const char *skim_ft8_mode_name(SkimFt8Mode m) { return m == SKIM_FT8_MODE_FT4 ? 
 guint skim_ft8_period_ms(SkimFt8Mode m) { return m == SKIM_FT8_MODE_FT4 ? 7500 : 15000; }
 
 /* WSJT-X's default FT8 and FT4 dial frequencies (its frequency list, IARU
- * region 1 where the regions differ). */
+ * region 1 where the regions differ). 6 m has two FT8 dials: 50.323 is the
+ * intercontinental one. The page's FT8_DIALS (web/app.js) is the same list. */
 const SkimFt8Dial SKIM_FT8_DIALS[] = {
   { "160m", SKIM_FT8_MODE_FT8, 1840000 },  { "80m", SKIM_FT8_MODE_FT8, 3573000 },
   { "80m", SKIM_FT8_MODE_FT4, 3575000 },   { "60m", SKIM_FT8_MODE_FT8, 5357000 },
@@ -41,6 +42,7 @@ const SkimFt8Dial SKIM_FT8_DIALS[] = {
   { "12m", SKIM_FT8_MODE_FT8, 24915000 },  { "12m", SKIM_FT8_MODE_FT4, 24919000 },
   { "10m", SKIM_FT8_MODE_FT8, 28074000 },  { "10m", SKIM_FT8_MODE_FT4, 28180000 },
   { "6m", SKIM_FT8_MODE_FT8, 50313000 },   { "6m", SKIM_FT8_MODE_FT4, 50318000 },
+  { "6m", SKIM_FT8_MODE_FT8, 50323000 },
   { NULL, 0, 0 },
 };
 
@@ -903,7 +905,11 @@ SkimHdFt8 *skim_hd_ft8_new(const SkimHdFt8Config *cfg, guint nb, const char *con
         continue;
       }
       gboolean dup = FALSE;                            /* another receiver has it */
-      for (guint k = 0; k < f->nslots; k++) { dup |= f->slot[k].dial_hz == d->dial_hz; }
+      gboolean second = FALSE;                         /* the band's other dial of this mode (6 m FT8) */
+      for (guint k = 0; k < f->nslots; k++) {
+        dup |= f->slot[k].dial_hz == d->dial_hz;
+        second |= f->slot[k].mode == d->mode && strcmp(f->slot[k].name, d->band) == 0;
+      }
       if (dup) { continue; }
       Slot *s = &f->slot[f->nslots];
       s->f = f;
@@ -931,7 +937,9 @@ SkimHdFt8 *skim_hd_ft8_new(const SkimHdFt8Config *cfg, guint nb, const char *con
           set_error(f, "%s: %s", s->work[k], g_strerror(errno));
         }
         if (cfg->keep_wav) {
-          char *kd = g_strdup_printf("%s-%s%s%s", d->band, skim_ft8_mode_name(d->mode), k ? "-" : "", SUF[k]);
+          char khz[16] = "";                    /* a WAV's name is its cycle's start alone */
+          if (second) { g_snprintf(khz, sizeof khz, "-%.0f", d->dial_hz / 1e3); }
+          char *kd = g_strdup_printf("%s-%s%s%s%s", d->band, skim_ft8_mode_name(d->mode), khz, k ? "-" : "", SUF[k]);
           s->keep[k] = g_build_filename(cfg->keep_wav, kd, NULL);
           g_free(kd);
           g_mkdir_with_parents(s->keep[k], 0755);
