@@ -291,9 +291,9 @@ brings back the spots as they were, the filter and the place on the page too.
 
 On Home, in the order Dan gave (2026-12-27): the map over the page's whole
 width with the QTHs in a column at its left, the modes' table, the QTHs' own
-table, the DX cluster last. One filter holds for
-all four, the cluster's (`Dxc`, docs/WEB.md "One filter for the page"); what
-is filtered now stands as chips over the map (`#sv-chips`), beside the age
+table, the DX cluster last. One filter holds for all four (the QTHs' table
+takes all of it but the station), the cluster's (`Dxc`, docs/WEB.md "One
+filter for the page"); what is filtered now stands as chips over the map (`#sv-chips`), beside the age
 (5 / 10 / 15 / 30 min). What can be filtered is what the QTHs counted supply
 (`Dxc.supplied`: the bands and modes they decode now or have spots of): one
 QTH alone leaves only its own in the table and in the columns' filters (Dan,
@@ -325,9 +325,8 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
   list of QTHs as a filter in a column at the map's left): a tick counts a
   station or leaves it out, its name shows it alone — again: everyone —,
   **all** brings all back; the number is what it heard with the page's other
-  filters on. The same filter as the diamonds, the table's eyes and the
-  cluster's (`Dxc.setSrc`, `setOnly`, `setAll`). A station that has just gone
-  stays, "offline", while its spots are on the page. The column is as high as
+  filters on. The same filter as the diamonds and the cluster's
+  (`Dxc.setSrc`, `setOnly`, `setAll`). A station that has just gone stays, "offline", while its spots are on the page. The column is as high as
   the map and scrolls on its own; under 1056 px it is one row over the map
   that moves sideways. The station shown alone is moved into sight.
 - **Modes by band and continent** (`#ladder`, `drawModes`): the station's
@@ -338,11 +337,15 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
   whoever heard it. In a mode's column 0 = decoded there, none heard; blank =
   no QTH decodes it there now. Under 1056 px the modes' eyes and numbers
   stand in a line over the table instead.
-- **QTHs** (`#qth`, `drawQth`): a row a station — its eye, call, square,
-  name, what it heard in the age chosen (the page's filters kept), how many
-  bands and modes it decodes now, its three pages, how long it is online. A
-  click on the row or on the diamond (`pickStation`) shows only its spots,
-  again everyone's.
+- **QTHs** (`#qth`, `drawQth`): a row a station — its call, square, name,
+  the version of IonoSpotter it runs, what it heard in the age chosen (the
+  page's filters by band, mode and continent kept; a mode left out stays grey
+  in the bar and in brackets in the number, as in the modes' table — Dan,
+  2026-12-27), how many bands and modes it decodes now, its three pages, how
+  long it is online. **An overview, no
+  filter** (Dan, 2026-12-27; it had an eye and a row's click until then): the
+  filter by station is the column beside the map, the diamonds and the
+  cluster's Heard by; a station left out there stays in the table as it is.
 - **A station's bands** (`stationInfo`, `#st-dlg`; Dan, 2026-12-27: it does
   not fit a line of the table): a click on "8 bands · 5 modes" opens a table —
   a row a band, its range, width and antenna input, then a column a mode: the
@@ -632,9 +635,9 @@ status.json `uplink.relay` {viewers, http, dropped}.
   buttons; `ionospotter-server-relay-probe` is its browser; needs
   `minisign`, else skipped), `server-page` (node: the page's script over a
   stand-in DOM draws the header — stations, telnet, OPs —, the QTHs beside
-  the map, the telnet address, the pages' addresses and why one cannot be
-  shown, a station's bands, the filter's bands and modes of one QTH, the
-  comparison's uniques and SNR by direction), `server-merge`
+  the map, their table with the version and without a filter, the telnet
+  address, the pages' addresses and why one cannot be shown, a station's
+  bands, the filter's bands and modes of one QTH, the comparison's uniques and SNR by direction), `server-merge`
   (entries: within / beyond the frequency and the time, the digital 50 Hz,
   the counts, expiry), `server-telnet` (the dialect, every station's line,
   not-CQ never, a bad call asked again, 8 an address), `server-compare` (the

@@ -62,24 +62,18 @@
 .sv-lad .ladder .sum td.sp { color: var(--text); }
 /* ---- the QTHs ---- */
 .sv-qth .grid th, .sv-qth .grid td { padding: var(--space-1) var(--space-4); }
-.sv-qth tbody tr { cursor: pointer; }
-.sv-qth tbody tr:hover td { background: var(--hover); }
-.sv-qth tbody tr.hi { background: var(--accent-soft); }
-.sv-qth tbody tr.hi td, .sv-qth tbody tr.hi:hover td { background: transparent; color: var(--text); }
-.sv-qth tbody tr.off td:not(.q-eye) { opacity: .5; }
-.sv-qth .grid .q-eye { width: var(--ctl-dense); padding: 0; }
-.q-eye button { display: inline-grid; place-items: center; width: var(--ctl-dense); height: var(--ctl-dense); padding: 0; border: 0; background: transparent; color: var(--text-2); cursor: pointer; }
-.q-eye button:hover { color: var(--text); background: var(--hover); }
 .sv-qth .q-call { width: 1px; white-space: nowrap; }
-.sv-qth .q-call button { min-height: var(--ctl-dense); padding: 0; border: 0; background: transparent; color: var(--text); font-size: var(--type-lead-size); font-weight: var(--weight-strong); cursor: pointer; }
-.sv-qth .q-call button:hover { color: var(--link-hover); }
-.sv-qth .grid td.q-n { width: 64px; color: var(--text); font-variant-numeric: tabular-nums; }
+.sv-qth td.q-call { color: var(--text); font-size: var(--type-lead-size); font-weight: var(--weight-strong); }
+.sv-qth .grid td.q-n { width: 96px; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sv-qth .q-n .all { color: var(--text-3); margin-left: var(--space-2); }   /* with the modes left out, as in the bands' table */
 .sv-qth .grid .q-bar { width: 16%; min-width: 96px; padding-left: 0; }
 .q-bar span { display: flex; height: 8px; background: var(--layer-2); overflow: hidden; }
 .q-bar i { flex: none; height: 8px; min-width: 1px; }
 .q-bar i + i { box-shadow: inset 2px 0 0 var(--layer-1); min-width: 3px; }
+.q-bar i.x { background: var(--text-off) !important; }
 .sv-qth .q-on .small { margin: 0; min-height: var(--ctl-dense); white-space: nowrap; }
-.sv-qth .q-wf, .sv-qth .q-since, .sv-qth .q-loc { white-space: nowrap; }
+.sv-qth .q-wf, .sv-qth .q-since, .sv-qth .q-loc, .sv-qth .q-ver { white-space: nowrap; }
+.sv-qth .q-ver { font-variant-numeric: tabular-nums; }
 .q-wf a { display: inline-grid; place-items: center; width: var(--ctl-dense); height: var(--ctl-dense); margin-right: var(--space-2); color: var(--link); }
 .q-wf a:hover { color: var(--link-hover); background: var(--hover); }
 .q-wf a .ico { vertical-align: 0; }
@@ -123,16 +117,17 @@
   .sv-qth { max-height: none; overflow: visible; }
   .sv-qth thead { display: none; }
   .sv-qth .grid, .sv-qth tbody { display: block; }
-  .sv-qth tr { display: grid; grid-template-columns: var(--ctl-dense) 48px auto auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3);
-    border-bottom: 1px solid var(--line-2); padding: var(--space-2) var(--space-3) var(--space-3) 0; }
+  .sv-qth tr { display: grid; grid-template-columns: 88px auto auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3);
+    border-bottom: 1px solid var(--line-2); padding: var(--space-3); }
   .sv-qth .grid td { display: block; width: auto; height: auto; min-width: 0; padding: 0; border: 0; }
-  .sv-qth .grid td.q-call { width: auto; grid-column: 2 / 4; }
-  .sv-qth .grid td.q-loc { grid-column: 4; }
-  .sv-qth .grid td.q-name { grid-column: 5 / -1; grid-row: 1; overflow: hidden; text-overflow: ellipsis; }
-  .sv-qth .grid td.q-wf { grid-column: 5 / -1; grid-row: 3; padding-top: var(--space-2); text-align: right; }
-  .sv-qth .grid td.q-n { width: auto; text-align: left; grid-column: 2; grid-row: 2; }
-  .sv-qth .grid td.q-bar { grid-column: 3 / -1; grid-row: 2; width: auto; }
-  .sv-qth .grid td.q-on { grid-column: 2 / 5; grid-row: 3; padding-top: var(--space-2); }
+  .sv-qth .grid td.q-call { width: auto; grid-column: 1 / 3; }
+  .sv-qth .grid td.q-loc { grid-column: 3; }
+  .sv-qth .grid td.q-ver { grid-column: 5; grid-row: 1; }
+  .sv-qth .grid td.q-name { grid-column: 4; grid-row: 1; overflow: hidden; text-overflow: ellipsis; }
+  .sv-qth .grid td.q-wf { grid-column: 4 / -1; grid-row: 3; padding-top: var(--space-2); text-align: right; }
+  .sv-qth .grid td.q-n { width: auto; text-align: left; grid-column: 1; grid-row: 2; }
+  .sv-qth .grid td.q-bar { grid-column: 2 / -1; grid-row: 2; width: auto; }
+  .sv-qth .grid td.q-on { grid-column: 1 / 4; grid-row: 3; padding-top: var(--space-2); }
   .sv-qth .grid td.q-since { display: none; }
 }
 /* ---- one station's pages: their buttons in the rail, a group of its own under its call … ---- */

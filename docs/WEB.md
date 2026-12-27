@@ -218,9 +218,9 @@ the ladder's counts and the heat map pass the cluster's other filters too
 - An eye's click opens `openEyeMenu` (2026-11-28, Dan): OFF (ON while it
   is out), ONLY (`Dxc.setOnly`), ALL (`Dxc.setAll`).
 - On the server's page the stations are a filter too: `setSrc`, `srcOn`,
-  `srcOnly()` (the one left, or ''), eyes with `data-src`. `srvShown(skip)` =
-  the entries that pass, `perStation()` = the same by the station that heard
-  them.
+  `srcOnly()` (the one left, or ''), the ticks beside the map
+  (`data-sq`). `srvShown(skip)` = the entries that pass, `perStation()` = the
+  same by the station that heard them.
 - **clear** means every mode on (`ALL_MODES`) — `DEF.modes` is only a
   page's first look. The ladder's "clear all" clears every filter of the
   page; the cluster's "clear column filters" only its own columns.

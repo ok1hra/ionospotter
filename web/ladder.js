@@ -160,11 +160,9 @@ const EYE_KIND = {
   mode: { is: (k) => Dxc.modeOn(k), set: (k, v) => Dxc.setMode(k, v), name: (k) => k, all: 'every mode' },
   band: { is: (k) => Dxc.bandOn(k), set: (k, v) => Dxc.setBand(k, v), name: (k) => k, all: 'every band' },
   cont: { is: (k) => Dxc.contOn(k), set: (k, v) => Dxc.setCont(k, v), name: (k) => CONT_NAME[k] || k, all: 'every continent' },
-  // the server's page alone: a station (its QTH list, #qth)
-  src: { is: (k) => Dxc.srcOn(k), set: (k, v) => Dxc.setSrc(k, v), name: (k) => k, all: 'every station' },
 };
-// the buttons that open it: in the bands' table, and in the server's list of stations
-const EYE_BTN = '#ladder button[data-mode], #ladder button[data-cont], #ladder button[data-band], #qth button[data-src]';
+// the buttons that open it, in the bands' table
+const EYE_BTN = '#ladder button[data-mode], #ladder button[data-cont], #ladder button[data-band]';
 let eyeMenu = null;
 function closeEyeMenu() { if (eyeMenu) { eyeMenu.remove(); eyeMenu = null; } }
 function openEyeMenu(btn, kind, key) {
@@ -192,7 +190,7 @@ function openEyeMenu(btn, kind, key) {
 function eyeClick(e) {
   const btn = e.target.closest(EYE_BTN);
   if (!btn || typeof Dxc === 'undefined') return false;
-  const kind = ['mode', 'cont', 'band', 'src'].find((k) => btn.dataset[k]), key = btn.dataset[kind];
+  const kind = ['mode', 'cont', 'band'].find((k) => btn.dataset[k]), key = btn.dataset[kind];
   if (eyeMenu && eyeMenu.dataset.kind === kind && eyeMenu.dataset.key === key) closeEyeMenu();
   else openEyeMenu(btn, kind, key);
   return true;
