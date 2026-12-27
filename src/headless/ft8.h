@@ -206,8 +206,10 @@ typedef struct {
   const char *dir;                      /* state: ft8/ (the decoder's work dir)  */
   const char *decoder;                  /* NULL = skim_ft8_find_decoder()        */
   const char *keep_wav;                 /* a dir: every cycle's WAV is left there
-                                         * (<dir>/<band>-<mode>/YYMMDD_HHMMSS.wav,
-                                         * the bench against WSJT-X's jt9); NULL  */
+                                         * (<dir>/<band>-<mode>/YYMMDD_HHMMSS.wav, a
+                                         * band's second dial of a mode in
+                                         * <band>-<mode>-<kHz>/; the bench against
+                                         * WSJT-X's jt9); NULL                    */
   SkimHdFt8SpotCb spot;                 /* NULL = no spots                       */
   SkimHdFt8MsgCb msgs;                  /* NULL = none                           */
   const guint8 *band_div;               /* per receiver SKIM_FT8_DIV_* (NULL: OFF) */

@@ -404,6 +404,39 @@ int main(void) {
     listeners_free(5, l2);
   }
 
+  /* 4. two dials of one band and mode (6 m FT8: 50.313 and 50.323): each a WSJT-X of its own name, its
+   * Status with its own dial, its Heartbeats on its own port */
+  {
+    GSocket *l3[3];
+    guint16 port3;
+    CHECK(listeners(3, l3, &port3), "3 free ports");
+    SkimHdWsjtx *w2 = skim_hd_wsjtx_new("OK1HRA", "JO60WA");
+    g_usleep(20000);
+    skim_hd_wsjtx_set_test(w2, 400);
+    CHECK(skim_hd_wsjtx_add_dial(w2, "6m", FALSE, 50313000) == 0 && skim_hd_wsjtx_add_dial(w2, "6m", TRUE, 50318000) == 1 &&
+          skim_hd_wsjtx_add_dial(w2, "6m", FALSE, 50323000) == 2, "6 m: three dials, three ports");
+    skim_hd_wsjtx_set_target(w2, "127.0.0.1", port3);
+    const SkimHdWsjtxDecode a = { .t_ms = 1766225400000, .snr = -3, .df = 1200, .msg = "CQ OK1EUR JO60" };
+    const SkimHdWsjtxDecode b = { .t_ms = 1766225400000, .snr = -4, .df = 1300, .msg = "CQ W1DX FN42" };
+    skim_hd_wsjtx_batch(w2, "6m", FALSE, 50313000, &a, 1);
+    skim_hd_wsjtx_batch(w2, "6m", FALSE, 50323000, &b, 1);
+    GArray *g3 = drain(3, l3, 1000, 10);          /* 2 × (Heartbeat, Status, Decode) + later Heartbeats */
+    static const char *const ID[3] = { "IonoSpotter 6m FT8", NULL, "IonoSpotter 6m FT8 50323" };
+    static const guint64 AT[3] = { 50313000, 0, 50323000 };
+    guint hb[3] = { 0 };
+    for (guint i = 0; i < g3->len; i++) {
+      const Msg *m = &g_array_index(g3, Msg, i);
+      CHECK(ID[m->sock] && g_strcmp0(m->id, ID[m->sock]) == 0, "6 m: port %u got \"%s\"'s", m->sock, m->id);
+      if (m->type == 0) { hb[m->sock]++; }
+      if (m->type == 1) { CHECK(m->dial == AT[m->sock], "6 m: port %u: Status %" G_GUINT64_FORMAT, m->sock, m->dial); }
+    }
+    CHECK(has_decode(g3, 0, "CQ OK1EUR JO60") && has_decode(g3, 2, "CQ W1DX FN42"), "6 m: each decode on its dial's port");
+    CHECK(hb[0] >= 2 && hb[2] >= 2, "6 m: Heartbeats on both FT8 ports, the first and later: %u, %u", hb[0], hb[2]);
+    g_array_unref(g3);
+    skim_hd_wsjtx_free(w2);
+    listeners_free(3, l3);
+  }
+
   skim_hd_wsjtx_free(w);
   listeners_free(4, ls);
   if (fails) {

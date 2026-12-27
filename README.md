@@ -417,7 +417,8 @@ Settings and Log stay closed until the password is set once, as above.
   of their own.
 - **FT8 and FT4** beside it (Settings → Bands & modes → Modes; their settings in
   Settings → Decoders): every FT8/FT4 dial frequency inside a band
-  ticked for them is decoded each cycle by WSJT-X's own decoders (built in
+  ticked for them (on 6 m also 50.323 MHz, the intercontinental FT8) is
+  decoded each cycle by WSJT-X's own decoders (built in
   as `ionospotter-ft8d`) from the same IQ. Each station that sends is a spot on
   the telnet feed once in 10 min a band and mode, at its own frequency
   (`FT8 -12 dB CQ`, `DE` for one not calling CQ) — never on the RBN

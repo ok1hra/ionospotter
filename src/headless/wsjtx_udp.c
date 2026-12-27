@@ -389,6 +389,22 @@ char *skim_hd_wsjtx_dials_json(SkimHdWsjtx *w) {
   return g_string_free(o, FALSE);
 }
 
+/* The name the dial's WSJT-X goes by: "IonoSpotter 20m FT8"; a band's second
+ * dial of a mode (6 m FT8: 50.313 and 50.323) has its kHz too, for the name
+ * is what tells one WSJT-X from another (its Heartbeats here as well). Lock
+ * held. */
+static char *dial_id(SkimHdWsjtx *w, guint off) {
+  const Dial *d = &g_array_index(w->dials, Dial, off);
+  const char *mode = d->ft4 ? "FT4" : "FT8";
+  for (guint i = 0; i < off; i++) {
+    const Dial *o = &g_array_index(w->dials, Dial, i);
+    if (o->ft4 == d->ft4 && strcmp(o->band, d->band) == 0) {
+      return g_strdup_printf("IonoSpotter %s %s %" G_GINT64_FORMAT, d->band, mode, d->dial / 1000);
+    }
+  }
+  return g_strdup_printf("IonoSpotter %s %s", d->band, mode);
+}
+
 void skim_hd_wsjtx_batch(SkimHdWsjtx *w, const char *band, gboolean ft4, double dial_hz,
                          const SkimHdWsjtxDecode *d, guint n) {
   g_return_if_fail(w);
@@ -402,11 +418,12 @@ void skim_hd_wsjtx_batch(SkimHdWsjtx *w, const char *band, gboolean ft4, double 
     w->failed += want;
     want = 0;
   }
+  char *id = want ? dial_id(w, off) : NULL;
   g_mutex_unlock(&w->lock);
   if (!want) { return; }
   const char *mode = ft4 ? "FT4" : "FT8";
   Batch *b = g_new0(Batch, 1);
-  b->id = g_strdup_printf("IonoSpotter %s %s", band ? band : "", mode);
+  b->id = id;
   b->off = off;
   b->dgrams = g_ptr_array_new_with_free_func((GDestroyNotify)g_bytes_unref);
   g_ptr_array_add(b->dgrams, skim_wsjtx_status(b->id, (guint64)llround(dial_hz), mode, w->de_call,

@@ -4379,7 +4379,7 @@ const FT8_DIALS = [['160m', 'FT8', 1840000], ['80m', 'FT8', 3573000], ['80m', 'F
   ['30m', 'FT4', 10140000], ['20m', 'FT8', 14074000], ['20m', 'FT4', 14080000], ['17m', 'FT8', 18100000],
   ['17m', 'FT4', 18104000], ['15m', 'FT8', 21074000], ['15m', 'FT4', 21140000], ['12m', 'FT8', 24915000],
   ['12m', 'FT4', 24919000], ['10m', 'FT8', 28074000], ['10m', 'FT4', 28180000], ['6m', 'FT8', 50313000],
-  ['6m', 'FT4', 50318000]];
+  ['6m', 'FT4', 50318000], ['6m', 'FT8', 50323000]];
 function ft8Dials(centres, rate, lo, hi, modes) {
   const edge = 0.45 * rate, got = [];
   for (const c of centres) {
@@ -4405,7 +4405,9 @@ function ft8Show(bands) {
   let run = '';
   if (f && f.on) {
     const last = f.last_cycle ? new Date(f.last_cycle).toISOString().slice(11, 19) + ' UTC' : '';
-    run = ` · running: ${f.dials.length ? f.dials.map((d) => `${esc(d.band)} ${esc(d.mode)}`).join(', ') : 'no frequency'}` +
+    // two dials of one band and mode (6 m FT8) are told apart by their kHz
+    const twin = (d) => f.dials.filter((x) => x.band === d.band && x.mode === d.mode).length > 1;
+    run = ` · running: ${f.dials.length ? f.dials.map((d) => `${esc(d.band)} ${esc(d.mode)}${twin(d) ? ` ${fmtKhz(d.dial_hz / 1000)}` : ''}`).join(', ') : 'no frequency'}` +
       (f.decoder ? '' : ' — <b class="bad">no decoder (ionospotter-ft8d) found</b>') +
       ` · ${sinceStart(status)}: ${fmt(f.cycles)} cycles decoded, ${fmt(f.decodes)} decodes, ${fmt(f.spots)} spots` +
       (last ? `, the last cycle at ${last}` : '') +

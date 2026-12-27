@@ -489,7 +489,7 @@ What changes with the board:
 
 ![Settings → Bands & modes](manual/set-bands.png)
 
-**Decoders** — CW and RTTY engines with what they cost, the extractor presets and the shadow extractor ([Extractors](#extractors)), the RTTY palette; FT8/FT4, JS8 and WSPR each say on which dials they decode and how they are doing (cycles decoded, spots, PSK Reporter or WSPRnet uploads — counted since the start, whose time the line names).
+**Decoders** — CW and RTTY engines with what they cost, the extractor presets and the shadow extractor ([Extractors](#extractors)), the RTTY palette; FT8/FT4, JS8 and WSPR each say on which dials they decode (on 6 m FT8 has two: 50.313 and 50.323 MHz, the intercontinental one) and how they are doing (cycles decoded, spots, PSK Reporter or WSPRnet uploads — counted since the start, whose time the line names).
 
 ![Settings → Decoders: CW and RTTY, then FT8/FT4, JS8 and WSPR (OHF with its frequencies stands under them)](manual/set-decoders.png)
 
