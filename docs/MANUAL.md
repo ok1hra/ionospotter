@@ -690,6 +690,15 @@ Over the map stand the age of the spots (5, 10, 15 or 30 minutes) and what is fi
 
 Whoever runs the server manages it on `admin.html` — never through its public address, only through an SSH tunnel (`ssh -L 8090:127.0.0.1:8090 the-server`, then `http://127.0.0.1:8090/admin.html`) and with the manager's password (the first one is set with the setup code from the server's log, or `ionospotter-server --set-password`). There: the stations kept with their keys — **release key** after a station's reinstall, **block**, **unblock**, **drop** — the visitors' log by day, the server's state, and the password. The server updates itself as a spotter does (`[update]`, auto at 03:00 UTC, a signed release only); under its state **Check now** looks for a newer release, **Install now** puts it in at once and restarts the server (the stations reconnect by themselves and send what they kept), **Back to …** puts the earlier version back. **Note** puts a text on the public page as an amber strip under its top bar — a planned outage, say: tick **show it to everyone on the public page**, type it (lines are kept, 1000 characters at most) and **save**; the page shows it within 10 s. A visitor closes it with ×; a changed text shows again.
 
+**A server on 0.20.0 or older needs one step before it updates.** Its updater starts the new version without the `--config` of its systemd unit; the server then finds no configuration and stays down. On the server's PC run `sudo systemctl edit ionospotter-server`, add these two lines and save:
+
+```
+[Service]
+Environment=CONFIGURATION_DIRECTORY=/etc/ionospotter-server
+```
+
+Then `sudo systemctl restart ionospotter-server`, and update. If it is down already, `sudo systemctl start ionospotter-server` brings it up on the new version. From 0.20.1 on the server keeps its command line over an update and the lines are not needed.
+
 ### The telnet port
 
 The server's telnet port (its manager names it) carries every spot of every station, each under its own call, in the usual cluster format. An update of the server keeps the connection: a logger stays connected and only gets no spots for the seconds of the restart.
