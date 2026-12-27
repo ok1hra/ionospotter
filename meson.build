@@ -740,7 +740,8 @@ ionospotter_stats_test = executable('ionospotter-stats-test',
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
-test('stats', ionospotter_stats_test, timeout : 30)
+# slow on CI's machines: 15-27 s, over 30 on 2026-12-27 (7 s on hra3)
+test('stats', ionospotter_stats_test, timeout : 120)
 
 # The spot archive: a gzip file a UTC day, one member a flush, a refused disk.
 ionospotter_archive_test = executable('ionospotter-archive-test',
