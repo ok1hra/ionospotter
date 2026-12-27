@@ -15,6 +15,17 @@ const check = (what, ok, more) => {
   if (!ok) { fails++; }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// an answer is waited for, not given a fixed time: on CI's shared machine one
+// came later than the 200 ms it had (v0.20.1's first build). → ms it took, or
+// null after 5 s without it
+async function until(cond, ms = 5000) {
+  const t0 = performance.now();
+  while (!cond()) {
+    if (performance.now() - t0 > ms) { return null; }
+    await sleep(5);
+  }
+  return Math.round(performance.now() - t0);
+}
 
 function open() {
   return new Promise((resolve, reject) => {
@@ -136,8 +147,8 @@ function tone(iq, f, n = 4096) {
         `${ml.length} meters, ${held} held for a pulse, ${corr} with a null, gain ${Math.min(...gs).toFixed(2)}…${Math.max(...gs).toFixed(2)} dB, the weight's phase over ${wSpan.toFixed(1)}°`);
   // the ping
   send(s, 'p=7');
-  await sleep(200);
-  check('a ping answered', (last(s, 'pong') || {}).p === 7);
+  const pong = await until(() => last(s, 'pong'));
+  check('a ping answered', (last(s, 'pong') || {}).p === 7, pong == null ? 'nothing in 5 s' : `${pong} ms`);
   // four receivers, the fifth refused
   const more = [];
   for (let i = 0; i < 4; i++) {
@@ -145,14 +156,14 @@ function tone(iq, f, n = 4096) {
     send(o, `f=${14025000 + 1000 * i}&mode=gain&lo=-150&hi=150`);
     more.push(o);
   }
-  await sleep(800);
+  await until(() => more.every((o) => last(o, 'tuned') || last(o, 'error')));
   const took = more.map((o) => (last(o, 'tuned') || {}).rx);
   const err = more.map((o) => (last(o, 'error') || {}).why);
   check('three more take receivers 1–3, the fifth page is refused (busy)',
         JSON.stringify(took.slice(0, 3)) === '[1,2,3]' && err[3] === 'busy', `rx ${JSON.stringify(took)}, errors ${JSON.stringify(err)}`);
   more.forEach((o) => o.ws.close());
   send(s, 'off');
-  await sleep(500);
+  await until(() => (last(s, 'tuned') || {}).rx === null);
   check('off: the receiver given back', (last(s, 'tuned') || {}).rx === null);
   s.ws.close();
   await sleep(500);
