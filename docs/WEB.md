@@ -321,6 +321,9 @@ not know.
   (`coachReveal`, the visual viewport).
 - The waterfall's first look gets one line on what the mouse does
   (`#wf-hint`, localStorage `skwfhint`).
+- The manager of a station never asked gets the question about the
+  IonoSpotter Panorama in Status's corner (`#pano-ask`; SERVER.md "Asking");
+  the coach marks wait until it is answered.
 
 ### A low, wide window
 

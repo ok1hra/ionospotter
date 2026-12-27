@@ -772,7 +772,7 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 #settings label.check:has(> small) { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: var(--space-1); }
 #settings label.check:has(> small) > small, #settings label.check:has(> small) > .cost-note { grid-column: 2; margin-left: 0; }
 /* a tile switched off: its fields dimmed, kept (Dan, 2026-12-04) */
-#settings fieldset.tile-off > :not(legend):not(.tile-sw) { opacity: .45; }
+#settings fieldset.tile-off > :not(legend):not(.tile-sw):not([data-pano-raw]) { opacity: .45; }
 #settings small { font-size: var(--type-label-size); line-height: var(--type-label-line); letter-spacing: var(--track-label); color: var(--text-2); }
 #settings fieldset > :last-child { margin-bottom: 0; }
 .bands-edit input[type=text], .bands-edit input:not([type]) { width: 7em; }
@@ -1290,6 +1290,33 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 .coach-ring { position: absolute; z-index: 4; border: 2px solid var(--accent); border-radius: var(--radius-round); pointer-events: none; animation: coach-pulse 1.6s ease-in-out infinite; }
 @keyframes coach-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .5; transform: scale(1.18); } }
 @media (prefers-reduced-motion: reduce) { .coach-ring { animation: none; } }
+
+/* ---- sharing on an IonoSpotter Panorama (app.js panoSync): the question in
+   Status's corner, and what goes out — in it, in the guide, in Settings ---- */
+.pano-ask { position: fixed; right: var(--space-5); bottom: var(--space-5); z-index: var(--z-float); width: min(480px, calc(100vw - 32px));
+            max-height: calc(100dvh - var(--hdr-h, var(--shell-bar)) - 32px); overflow: auto; padding: var(--space-5);
+            background: var(--layer-2); color: var(--text); box-shadow: inset 0 2px 0 var(--accent), var(--shadow-float); }
+.pano-ask[hidden] { display: none; }
+.pano-ask h3 { margin: 0 0 var(--space-3); font-size: var(--type-lead-size); line-height: var(--type-lead-line); }
+.pano-ask p { margin: 0 0 var(--space-4); }
+.pano-ask > .small { margin: var(--space-4) 0 var(--space-2); }
+/* the answers weigh the same: none of them is the filled one */
+.pano-btns { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-5); }
+.pano-btns button { flex: 1 1 auto; min-height: var(--ctl); padding: 0 var(--space-5); border: 0; background: var(--layer-3); color: var(--text); cursor: pointer; }
+.pano-btns button:hover { background: var(--text-off); }
+.pano-tell { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3) var(--space-6); }
+.pano-tell h4 { margin: var(--space-3) 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+.pano-tell ul { margin: 0; padding-left: var(--space-5); }
+.pano-tell li { margin-bottom: var(--space-2); }
+.pano-tell + p { margin: var(--space-4) 0; }
+.pano-more > summary { min-height: var(--ctl); line-height: var(--ctl); cursor: pointer; color: var(--text-2); }
+.pano-more > summary:hover { color: var(--text); }
+.pano-raw { max-height: 240px; margin: var(--space-3) 0; padding: var(--space-4); overflow: auto; background: var(--layer-1); color: var(--text);
+            font: var(--type-label-size)/var(--type-label-line) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wizard .pano-raw, .set-pane .pano-raw { background: var(--layer-2); }
+.wz-two { margin: var(--space-5) 0; gap: 1px; }
+.wz-two > .wz-opt { margin: 0; }
+@media (max-width: 671px) { .pano-ask { right: 0; bottom: var(--shell-tabs); width: 100vw; max-height: 70dvh; } }
 
 /* ---- the guided tour (tour.js): the page dimmed around one part, a card with what it is ---- */
 .tour { position: fixed; inset: 0; z-index: var(--z-tour); }

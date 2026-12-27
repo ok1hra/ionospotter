@@ -56,7 +56,7 @@ node tools/design/check.mjs --scenes <the screens touched> --views desktop,table
 
 - Scenes: `status visitor stats search waterfall palette set-station
   set-receiver set-bands set-decoders set-spots set-visitors set-system log
-  about signin offline access wizard fastrx extractors linkmap server server-one
+  about signin offline access wizard wizard-share panorama fastrx extractors linkmap server server-one
   compare admin`. A change in `tokens.css` or a shared rule of `app.css` = all of them
   (no `--scenes`).
 - Status, the server's page and anything about their columns: also `--views wide,low`.

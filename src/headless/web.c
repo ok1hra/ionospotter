@@ -1207,6 +1207,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
         strcmp(path, "/api/update") == 0 || strcmp(path, "/api/redpitaya") == 0 ||
         strcmp(path, "/api/ppm") == 0 || strcmp(path, "/api/radios") == 0 ||
         strcmp(path, "/api/goodcalls") == 0 || strcmp(path, "/api/speedtest") == 0 ||
+        strcmp(path, "/api/panorama") == 0 ||
         strcmp(path, "/api/ohf/saved") == 0 || strcmp(path, "/api/ohf/file") == 0) {
       if (!admin || fetch_foreign(msg)) {
         reply_error(msg, SOUP_STATUS_FORBIDDEN, !addr_ok(w, msg)
@@ -1339,6 +1340,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                       : strcmp(path, "/api/prop") == 0     ? k->prop
                       : strcmp(path, "/api/extcmp") == 0   ? k->extcmp
                       : strcmp(path, "/api/inbox") == 0    ? k->inbox
+                      : strcmp(path, "/api/panorama") == 0 ? k->panorama
                       : strcmp(path, "/api/phase") == 0    ? k->phase
                       : strcmp(path, "/api/phase_hist") == 0 ? k->phase_hist
                                                           : NULL;
@@ -1358,7 +1360,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
       reply(msg, status, type, body);
       if (hook != k->log && hook != k->config && hook != k->spotters && hook != k->skimsrv &&
           hook != k->update && hook != k->redpitaya && hook != k->ppm && hook != k->radios &&
-          hook != k->goodcalls && hook != k->speedtest && hook != k->ohf_saved && hook != k->inbox &&
+          hook != k->goodcalls && hook != k->speedtest && hook != k->ohf_saved && hook != k->inbox && hook != k->panorama &&
           !(hook == k->ohf && admin)) {
         gzip_body(msg, NULL);                      /* the data anyone who may see it gets */
       }
@@ -1427,6 +1429,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                        : strcmp(path, "/api/aprsis") == 0   ? k->aprsis_post
                        : strcmp(path, "/api/ohfd_org") == 0 ? k->ohfd_post
                        : strcmp(path, "/api/inbox") == 0    ? k->inbox_post
+                       : strcmp(path, "/api/panorama") == 0 ? k->panorama_post
                                                             : NULL;
     if (!hook) {
       reply_error(msg, SOUP_STATUS_NOT_FOUND, "not found");

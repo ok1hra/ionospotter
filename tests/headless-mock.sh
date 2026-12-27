@@ -162,6 +162,7 @@ export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((GP + 5))   # never the LAN's instances
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
+export SKIM_PANO_ASK=1                                  # the question about the Panorama on this build and source too
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
 # [inbox] (inbox.h): two messages kept from before — JS8 to the call, an OHF file
 # to its /P — and the id given last (after a message deleted)
@@ -434,6 +435,27 @@ t4=$(curl -s -b "$T/jar" -H "Origin: $M" -d 'remove=1' "$M/api/ohfd_org")
 [[ $o1 == "off needs Locator" && $t1 == 400 && $t2 == '{"token":"set"}' && $t3 != 200 && $tm == 600 &&
    $tc == gate-Tok3n-xyz && $tj == set && $tl != *Tok3n* && $t4 == '{"token":"none"}' && ! -e $TF ]]
 check "ohfd.org: off without a locator ($o1); the token refused short, set 0600 by a manager only, never shown, forgotten ($t1 $t2 $t3 $tm $tj $t4)" $?
+
+# the question about the IonoSpotter Panorama (pano_ask.h, 2026-12-27): the
+# manager's alone; asked while never answered, with the messages that would go
+# — the hello without a key made, the state, a band each, the last spots —;
+# "later" kept in the state dir, "no" for good; the config untouched
+pa() { python3 -c "
+import json,sys
+d=json.load(sys.stdin); s=[json.loads(m) for m in d['sample']]
+print(d['on'], d['answer'], d['ask'], d['last'], s[0]['t'], s[0]['call'], s[0]['wf'], s[0]['pk'], s[1]['t'], sum(m['t'] == 'band' for m in s), 1 <= sum(m['t'] == 'spot' for m in s) <= 3)" 2>&1; }
+cm=$(md5sum < "$T/headless.ini")
+p0=$(curl -s -o /dev/null -w '%{http_code}' "$M/api/panorama"; curl -s -o /dev/null -w ' %{http_code}' -H "Origin: $M" -d 'answer=no' "$M/api/panorama"
+     curl -s -o /dev/null -w ' %{http_code}' -b "$T/jar" -H 'Sec-Fetch-Site: cross-site' "$M/api/panorama")
+p1=$(curl -s -b "$T/jar" "$M/api/panorama" | pa)
+[[ $p0 == "403 403 403" && $p1 == "False None True False hello TEST True (public key) state 2 True" && ! -e $T/state/ionospotter/uplink.key ]]
+check "panorama: the manager's alone; asked, with what would go, no key made yet ($p0 | $p1)" $?
+p2=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/jar" -H "Origin: $M" -d 'answer=yes' "$M/api/panorama")
+p3=$(curl -s -b "$T/jar" -H "Origin: $M" -d 'answer=later' "$M/api/panorama"; curl -s -b "$T/jar" "$M/api/panorama" | pa)
+p4=$(curl -s -b "$T/jar" -H "Origin: $M" -d 'answer=no' "$M/api/panorama")
+[[ $p2 == 400 && $p3 == '{"answer":"later"}False later False False hello '* && $p4 == '{"answer":"no"}' &&
+   $(md5sum < "$T/headless.ini") == "$cm" ]] && grep -q '^answer=no$' "$T/state/ionospotter/panorama.ini"
+check "panorama: \"yes\" is no answer here (400), later and no kept in the state dir, the config untouched ($p2 | $p3 | $p4)" $?
 
 # spots to the RBN (2026-12-20, Dan): the call an RBN Aggregator logs in with
 # on the [rbn] port is status.json rbn.call — Status links the RBN's page of

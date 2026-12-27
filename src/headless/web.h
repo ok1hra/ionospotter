@@ -137,7 +137,8 @@ typedef struct {
   SkimHdWebGet  status, stats, log, config, spotters, spots, skimsrv, wspr, ft8, js8, jtty, update,
                 redpitaya, phase, phase_hist, ppm, radios, goodcalls, voacap, speedtest,
                 prop, ohf, ohf_saved, extcmp,
-                inbox;                /* GET /api/inbox (inbox.h): the hook refuses a visitor from outside */
+                inbox,                /* GET /api/inbox (inbox.h): the hook refuses a visitor from outside */
+                panorama;             /* GET /api/panorama (the manager's): may the page ask, what would go */
   /* GET /api/ohf/file (the manager's): a saved file's bytes and its name, or
    * NULL (404) — sent as an attachment, never rendered */
   GBytes     *(*ohf_file)(const char *path, char **name, gpointer user);
@@ -146,7 +147,8 @@ typedef struct {
                 share_post,           /* POST /api/share: the manager stops a client of the shared IQ */
                 aprsis_post,          /* POST /api/aprsis: the APRS-IS passcode (igate.h) */
                 ohfd_post,            /* POST /api/ohfd_org: ohfd.org's ownership token (igate.h) */
-                inbox_post;           /* POST /api/inbox: the manager deletes messages (inbox.h) */
+                inbox_post,           /* POST /api/inbox: the manager deletes messages (inbox.h) */
+                panorama_post;        /* POST /api/panorama: answer=later|no (pano_ask.h) */
   /* POST /api/ptt: the station transmits (tx) or not; from = the client's
    * address, for the log */
   void        (*ptt)(gboolean tx, const char *from, gpointer user);

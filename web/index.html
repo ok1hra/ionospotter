@@ -1108,6 +1108,7 @@
               directory) — another installation cannot send under it; after a reinstall the Panorama's manager releases it.
               Only released versions take part. <code>docs/SERVER.md</code>.
               <span id="server-state" class="mut"></span></small>
+            <div data-pano-raw></div>
           </fieldset>
           <fieldset>
             <legend>Reverse Beacon Network</legend>
@@ -1563,6 +1564,21 @@
   <span id="updated"></span><span id="own-win-sep"> · </span><a id="own-win" href="./" target="ionospotter-page"
     title="this page once more in a window of its own, without the browser's menus and bars — the first time over the top half of the screen, then where that window was last">this page in a window of its own ↗</a>
 </footer>
+<!--admin--><!-- a station never asked about sharing (pano_ask.c): once, for the manager, on Status (app.js panoSync) -->
+<section id="pano-ask" class="pano-ask" aria-labelledby="pano-h" hidden>
+  <h3 id="pano-h">Share this station on the IonoSpotter Panorama?</h3>
+  <p>It shows the spots of many stations together: one map, one DX cluster, one station compared with another.
+    Yours is not on it, and nothing has been sent there.</p>
+  <p>Sharing sends your call, the first 4 characters of the locator and every spot, and lets the Panorama's visitors
+    watch and hear your waterfall.</p>
+  <div class="pano-btns">
+    <button type="button" data-pano="yes">Share spots and RX</button>
+    <button type="button" data-pano="later">Later</button>
+    <button type="button" data-pano="no">No, don't ask again</button>
+  </div>
+  <p class="mut small" id="pano-note"></p>
+  <details class="pano-more"><summary>What you get, and what exactly goes out</summary><div data-pano-tell></div></details>
+</section><!--/admin-->
 <!-- About: a palette over the page, for everyone -->
 <dialog id="wizard" class="about wizard" aria-labelledby="wz-title">
   <div class="ab-head"><span id="wz-title" class="ab-title">Setup guide</span>
@@ -1668,20 +1684,20 @@
       <div class="wz-cap" id="wz-cpu"></div>
     </section>
     <section class="wz-step" data-step="server" hidden>
-      <h3>Share the spots on an IonoSpotter Panorama?</h3>
-      <p class="mut small">An IonoSpotter Panorama shows the spots of many stations as one stream — one DX cluster, one map,
-        one telnet port, a station compared with another. This spotter connects to it itself: no public address, no port
-        opened here, this PC's address never shown.</p>
-      <label class="wz-opt"><input type="checkbox" id="wz-srv-on"> <b>Send my spots to the Panorama</b> <span class="rec">recommended</span>
-        <small>its own spots and its workers', never a peer's; what it missed while away is sent again (2 hours at most)</small></label>
+      <h3>Share this station on the IonoSpotter Panorama?</h3>
+      <p class="mut small">A Panorama shows the spots of many stations as one stream. Nothing goes there unless you choose it.</p>
+      <div class="wz-row wz-two" role="radiogroup" aria-label="Share this station?">
+        <label class="wz-opt"><input type="radio" name="wz-srv" value="1"> <b>Share spots and RX</b>
+          <small id="wz-srv-yes">the spots, and this page with its waterfall and sound for the Panorama's visitors</small></label>
+        <label class="wz-opt"><input type="radio" name="wz-srv" value="0"> <b>Not now</b>
+          <small id="wz-srv-no"></small></label>
+      </div>
+      <p class="mut small" id="wz-srv-note"></p>
       <div id="wz-srv-f">
         <label class="wz-f">Panorama address <input id="wz-srv-url" spellcheck="false" autocomplete="off" autocapitalize="off">
           <small>wss://host/up — the project's own is filled in</small></label>
         <label class="wz-f">Name there <input id="wz-srv-name" maxlength="40" spellcheck="false" autocomplete="off" placeholder="e.g. JO60 north">
           <small>a word or two beside your call there; empty = the call alone</small></label>
-        <label class="wz-opt"><input type="checkbox" id="wz-srv-wf"> <b>Share this waterfall through it</b> <span class="rec">recommended</span>
-          <small>its visitors may watch and hear it, as a visitor from outside sees it here (no Settings, no Log, no
-          machine readings) — through the connection this spotter made</small></label>
         <div id="wz-srv-wf-f">
           <p class="small" id="wz-srv-cap"></p>
           <div class="speed">
@@ -1694,7 +1710,7 @@
           </div>
         </div>
       </div>
-      <p class="mut small" id="wz-srv-note"></p>
+      <div data-pano-tell></div>
     </section>
     <section class="wz-step" data-step="plan" hidden>
       <h3>The plan</h3>
