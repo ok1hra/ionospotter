@@ -207,7 +207,8 @@ BPID=$!
 waitlog "$T/b12.log" "radio: streaming .{1,3} .*127\.0\.0\.1" 150
 check "B (40m in=12) streams from A's share" $?
 coherent
-check "… 40m phased over the share: IN1 and IN2 paired, the common noise coherent (|γ|² $(phb '"%.3f" % (b["coherence"] or 0)' 2>/dev/null))" $?
+res=$?
+check "… 40m phased over the share: IN1 and IN2 paired, the common noise coherent (|γ|² $(phb '"%.3f" % (b["coherence"] or 0)' 2>/dev/null))" $res
 s=$(sj)
 is "… A's share: B's two receivers IN1 and IN2 of 40m, pass-through, stamped" '[([(r["band"], r["in"], r["how"]) for r in c["rx"]], c["stamped"]) for c in d["share"]["clients"]]' "$s" "[([('40m', 1, 'pass'), ('40m', 2, 'pass')], True)]"
 ! grep -qi "reconfigured\|stamps" "$T/b12.log"
@@ -220,7 +221,8 @@ waitlog "$T/bab.log" "radio: streaming .{1,3} .*127\.0\.0\.1" 150
 grep -Eq "127\.0\.0\.1 is a shared IQ .{1,3} one address: 40m takes IP B's receivers from it beside IP A's" "$T/bab.log"
 check "B (40m ip=ab): IP B's receiver taken from the share's one address, beside IP A's" $?
 coherent
-check "… 40m phased: A and B paired over the share, coherent (|γ|² $(phb '"%.3f" % (b["coherence"] or 0)' 2>/dev/null))" $?
+res=$?
+check "… 40m phased: A and B paired over the share, coherent (|γ|² $(phb '"%.3f" % (b["coherence"] or 0)' 2>/dev/null))" $res
 s=$(sj)
 is "… A's share: one client, IN1 and IN2 of 40m, stamped" '[([(r["band"], r["in"]) for r in c["rx"]], c["stamped"]) for c in d["share"]["clients"]]' "$s" "[([('40m', 1), ('40m', 2)], True)]"
 ! grep -q "IP B streaming" "$T/bab.log"
@@ -312,7 +314,8 @@ s=$(sj)
 check "the manager's Stop: not without the manager ($c1), the stream ended ($c2), once more: no such program ($c3)" $?
 wait "$CPID"; CPID=
 grep -q " last3=0 " "$T/cli2.out"
-check "… the program got nothing after it ($(cat "$T/cli2.out"))" $?
+res=$?
+check "… the program got nothing after it ($(cat "$T/cli2.out"))" $res
 
 kill "$PID"; wait "$PID" 2>/dev/null; PID=
 if [[ $fails != 0 ]]; then
