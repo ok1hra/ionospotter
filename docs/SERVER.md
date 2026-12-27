@@ -32,7 +32,12 @@ the update, not a running process. What the server does instead:
    `.minisig` on GitHub carries a trusted comment signed with a key of
    `release_keys.h` (`skim_minisign_verify_comment`: the global signature
    alone — the AppImage itself is never downloaded). A build with a suffix
-   (`-g<commit>`, a development build) is refused.
+   (a development build) is refused. The bare version is only what
+   `packaging/appimage/build.sh` makes of a clean tree on a tag
+   (`-Drelease_build=true`); any other build says `-g<commit>[-dirty]` or, by
+   plain meson, `-dev` (2026-12-27: until 0.20.2 a build by plain meson had no
+   suffix and passed for the release of its version; sources of before still
+   do).
 2. **A key per installation, bound to the call (TOFU).** The client makes an
    Ed25519 key pair once (`<state>/uplink.key`, 0600, OpenSSL). The first
    hello of a call binds that call to the public key on the server; every

@@ -65,7 +65,8 @@ SRC=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-appimage.XXXXXX")
 trap 'rm -rf "$SRC"' EXIT
 (cd "$ROOT" && git ls-files -z | tar --null -T - -czf "$SRC/src.tar.gz")
 VERSION=$(sed -n "s/^  version : '\(.*\)',$/\1/p" "$ROOT/meson.build")
-if ! (cd "$ROOT" && git describe --exact-match --tags HEAD >/dev/null 2>&1); then
+# a release = a tagged commit as it was committed; an edit in the tree makes it a development build
+if ! (cd "$ROOT" && git describe --exact-match --tags HEAD >/dev/null 2>&1 && git diff --quiet HEAD); then
   VERSION+="-g$(cd "$ROOT" && git rev-parse --short=7 HEAD)"
   (cd "$ROOT" && git diff --quiet HEAD) || VERSION+="-dirty"
 fi

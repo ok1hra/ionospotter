@@ -6,7 +6,9 @@
 #
 # The release check: this build's version signed with a key made here
 # (minisign), passed to the server as [clients] release_keys, the .minisig
-# found through release_url = file://. Without minisign: skipped (77).
+# found through release_url = file://. A build that is no release (its
+# version with a suffix) is refused first, then let in by allow_dev.
+# Without minisign: skipped (77).
 #
 # Copyright (C) 2026 Dan Pech OK1HRA.
 # Part of IonoSpotter. GPL-3.0-or-later.
@@ -26,7 +28,8 @@ unset INVOCATION_ID JOURNAL_STREAM SKIM_SUPERVISED
 fails=0
 check() { if [[ $2 == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi; }
 
-V=$("$HL" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+VB=$("$HL" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -1)
+V=${VB%%-*}                                # … and what stands after it: a development build
 [[ -n $V ]] || { echo "no version from $HL"; exit 1; }
 
 # the release key and the version's signature
@@ -53,8 +56,12 @@ release_keys=$PUB
 listen=127.0.0.1
 port=$TP
 EOF
-SKIM_UPDATE_URL=http://127.0.0.1:9 "$SRV" --config "$T/server.ini" --state "$T/srv-state" > "$T/srv.log" 2>&1 &   # the updater: nowhere
-PIDS+=($!)
+server_up() {
+  SKIM_UPDATE_URL=http://127.0.0.1:9 "$SRV" --config "$T/server.ini" --state "$T/srv-state" >> "$T/srv.log" 2>&1 &   # the updater: nowhere
+  SRVPID=$!
+  PIDS+=("$SRVPID")
+}
+server_up
 
 cat > "$T/headless.ini" <<EOF
 [radio]
@@ -81,8 +88,31 @@ EOF
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DISCOVERY_PORT=$((GP + 4))
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
-"$HL" --config "$T/headless.ini" > "$T/hl.log" 2>&1 &
-PIDS+=($!)
+station_up() {
+  "$HL" --config "$T/headless.ini" >> "$T/hl.log" 2>&1 &
+  HLPID=$!
+  PIDS+=("$HLPID")
+}
+station_up
+
+# a build that is no release (any but build.sh's of a tag): refused, though its version is signed; then
+# let in by allow_dev for the rest of the gate. A release's build goes the signed version's way instead
+if [[ $VB != "$V" ]]; then
+  dev=1
+  for _ in $(seq 60); do
+    s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
+    [[ $s == *'"uplink":{"on":true'*'"state":"refused"'*'a development build'* ]] && { dev=0; break; }
+    sleep 0.5
+  done
+  check "a development build ($VB) of a signed version is refused" $dev
+  [[ $(curl -s "http://127.0.0.1:$SP/api/stations") == *'"stations":[]'* ]]
+  check "… and is not among the stations" $?
+  kill "$HLPID" "$SRVPID"; wait "$HLPID" "$SRVPID" 2>/dev/null
+  PIDS=()
+  sed -i 's/^\[clients\]$/&\nallow_dev=true/' "$T/server.ini"
+  server_up
+  station_up
+fi
 
 # the telnet port: logged in before the spots come
 for _ in $(seq 50); do { exec 3<>/dev/tcp/127.0.0.1/$TP; } 2>/dev/null && break; sleep 0.2; done

@@ -17,8 +17,18 @@ add_project_arguments('-ffp-contract=off', language : 'c')
 add_project_arguments('-DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_74',
                       '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_74',
                       '-Werror=deprecated-declarations', language : 'c')
+# the bare version is a release's alone (meson_options.txt): a build by hand
+# says "-dev", or a server would take it for the release
+build_suffix = get_option('build_suffix')
+if get_option('release_build')
+  if build_suffix != ''
+    error('release_build and build_suffix exclude each other')
+  endif
+elif build_suffix == ''
+  build_suffix = '-dev'
+endif
 add_project_arguments('-DSKIMMER_VERSION="@0@"'.format(meson.project_version()),
-                      '-DSKIMMER_BUILD="@0@"'.format(get_option('build_suffix')),
+                      '-DSKIMMER_BUILD="@0@"'.format(build_suffix),
                       language : 'c')
 
 # --- Dependencies -----------------------------------------------------------

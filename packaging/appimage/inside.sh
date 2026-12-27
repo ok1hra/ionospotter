@@ -18,8 +18,10 @@ apt-get install -y -qq --no-install-recommends \
 useradd -m builder
 mkdir -p /build/src && tar -xzf /in/src.tar.gz -C /build/src && chown -R builder /build
 cd /build
+# no suffix = build.sh saw a clean tree on a tag: a release, the one build with the bare version
+if [[ -n ${BUILD_SUFFIX:-} ]]; then KIND=-Dbuild_suffix=$BUILD_SUFFIX; else KIND=-Drelease_build=true; fi
 runuser -u builder -- meson setup b src --buildtype=debugoptimized \
-  -Dbuild_suffix="${BUILD_SUFFIX:-}" -Dft8=enabled -Djs8=enabled -Drp_agent=enabled >/dev/null   # a release always has FT8, JS8, the RP agent
+  "$KIND" -Dft8=enabled -Djs8=enabled -Drp_agent=enabled >/dev/null   # a release always has FT8, JS8, the RP agent
 runuser -u builder -- meson compile -C b
 runuser -u builder -- meson test -C b --print-errorlogs
 
