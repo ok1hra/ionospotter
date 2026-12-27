@@ -135,6 +135,31 @@ take is a config error.
   modes' `*_FOLD_S` and PSK Reporter's timer.
 - Gates `config`, `rbn-feed`.
 
+## The test signal goes nowhere (2026-12-27, Dan)
+
+`[radio] type = mock` makes up its stations (OK1MCK, OK1RTY), and its noise
+can give a digital decoder a false call. None of it was on the air, so none
+of it goes to another's service, whatever the config says: PSK Reporter,
+WSPRnet, the RBN (the Aggregator's port is not opened, nothing goes to its
+FT# tab), an IonoSpotter Panorama, APRS-IS, SondeHub, ohfd.org (no
+heartbeat either).
+
+- One question, `synthetic_mute()` in `headless_main.c`; every way out asks
+  it where it starts. **A new destination asks it too**, and gets its line in
+  the gate's config.
+- The config is left as it is: with a real receiver the same file sends
+  again. status.json `muted` says why (null otherwise), and so do `uplink`,
+  `aprsis`, `sondehub`, `ohfd_org`, the log (one line a destination that is
+  on), `--check-config` and Settings → Spots out.
+- What stays at home works: the page, the telnet feed, the archive, the
+  database, the shared IQ, the hub. A test without a radio is for them. So
+  whoever takes the telnet feed of such a station as a peer, or points the
+  Aggregator at it, does get its spots.
+- `SKIM_MOCK_OUT=1` lifts it for the gates, whose destinations are
+  stand-ins.
+- Gates `headless-mock` (every destination on, one stand-in that writes down
+  whoever comes: nobody), `server-mock`.
+
 ## The callsign filter, bad calls and good calls
 
 **The callsign filter** (`[filter] call=` a part of a call, any case;

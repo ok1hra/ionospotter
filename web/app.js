@@ -1008,6 +1008,7 @@ function renderStatus(d) {
     `<dt>since the start</dt><dd>${uptime(d.uptime_s)} ago · ${fmt(spots)} spots` +
       `${d.feed_port ? ` · ${fmt(d.feed_lines)} telnet lines out` : ''}</dd>` +
     (d.feed_port ? `<dt>telnet now</dt><dd>${fmt(d.feed_clients)} client${d.feed_clients === 1 ? '' : 's'} on :${d.feed_port}</dd>` : '') +
+    (d.muted ? `<dt>sent out</dt><dd>nothing — ${esc(d.muted)}</dd>` : '') +
     (d.rbn ? `<dt>RBN now</dt><dd>${fmt(d.rbn.clients)} on :${d.rbn.port} · ${fmt(d.rbn.lines)} sent since the start${d.rbn.delay_s ? ` · held ${d.rbn.delay_s} s` : ''}` +
       // FT8/FT4 to the Aggregator's FT# tab (WSJT-X's UDP): messages sent, not delivered
       `${d.rbn.ft ? ` · FT8/FT4 ${fmt(d.rbn.ft.sent)} messages to its FT# tab (UDP ${d.rbn.ft.port} and up, a dial a port)${d.rbn.ft.failed ? `, ${fmt(d.rbn.ft.failed)} not sent — no Aggregator logged in, or the queue full or a send refused` : ''}` : ''}</dd>` : '') +
@@ -7692,7 +7693,7 @@ function wzSrvCap() {
   return { users: acc ? num('access.users', 20) : 0, perIp: acc ? num('access.per_ip', 1) : 0, kbps: num('server.kbps', 0) };
 }
 // what is wrong with the server's fields ('' = nothing) — config.c's rules
-// a worker's spots go out through its hub; a test signal's stations are not on the air: never sent (pano_synthetic)
+// a worker's spots go out through its hub; a test signal's stations are not on the air: never sent (synthetic_mute, headless_main.c)
 const wzSrvAsked = (src) => src === 'hpsdr-p1';
 let wzSrvSpots = false;                               // shared now with the waterfall off (Settings): the guide leaves it so
 function wzSrvBad(s) {
@@ -7831,7 +7832,7 @@ function wzShow() {
       (own.length ? `each its own width: ${plan.bands.map((b) => `${esc(b.name)} ${(b.rate || st.rate) / 1000} k`).join(', ')}.` : `${st.rate / 1000} kHz each.`));
     if (!(plan.fast && !plan.cap)) li.push(`Decoded: <b>${MX_MODES.filter(([k]) => st.modes[k]).map(([, l]) => l).join(', ') || 'nothing'}</b>${st.modes.cw ? `, CW with ${st.eng === 'v4' ? 'v4.1 DeepCW' : 'v3.1'}` : ''} — about ${plan.cpu.toFixed(1)} CPU cores. Per band and with schedules: Bands & modes → Modes and schedules.`);
     li.push(st.call ? `Spots under <b>${esc(st.call)}</b>${st.loc ? ` from ${esc(st.loc)}` : ''}.` : '<span class="bad">No call yet — the spots need one.</span>');
-    if (st.src === 'mock') li.push('Nothing goes to an IonoSpotter Panorama: a test signal is never sent there.');
+    if (st.src === 'mock') li.push('Nothing is sent out — not to PSK Reporter, the RBN, a Panorama or any other service: these stations are not on the air.');
     if (wzSrvAsked(st.src)) {
       li.push(st.srv.on ? `The spots also to the <b>IonoSpotter Panorama</b> at ${esc(st.srv.url.replace(/^wss?:\/\//i, '').replace(/\/up$/, ''))}` +
         `${st.srv.name ? ` as “${esc(st.srv.name)}”` : ''}${st.srv.wf ? (() => { const c = wzSrvCap(); return `, the waterfall shared through it (${c.users ? `${c.users} viewer${c.users === 1 ? '' : 's'} at once, with this page's` : 'no limit on viewers'}${c.kbps ? `, ${c.kbps} kbit/s at most` : ''})`; })() : ''}.`
@@ -8178,11 +8179,15 @@ const ROUTE_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['FT8', 'ft8'], ['FT4', 'ft
 const routeSet = (t) => new Set((($(`[name="feed.${t}"]`) || {}).value || '').split(',')
   .map((x) => x.trim().toUpperCase()).filter((x) => x && x !== 'NONE'));
 const routeCan = (t) => new Set(((cfg.data && cfg.data.routes && cfg.data.routes[t] && cfg.data.routes[t].can) || '').split(',').filter(Boolean));
+// The test signal's stations are not on the air: nothing goes to another's
+// service (synthetic_mute, headless_main.c), whatever is ticked here
+const routeMuted = (t) => t !== 'telnet' && t !== 'archive' && ($('[name="radio.type"]') || {}).value === 'mock';
 // a destination's state under its name: off, or what it still needs
 function routeState(t) {
   const val = (n) => (($(`[name="${n}"]`) || {}).value || '').trim();
   const chk = (n) => !!($(`[name="${n}"]`) || {}).checked;
   const call = val('feed.call'), loc = val('station.locator');
+  if (routeMuted(t)) return ['off', 'off — the test signal'];
   if (t === 'telnet') return val('feed.port') === '0' ? ['off', 'off (Port 0)'] : !call ? ['warn', 'needs Call'] : null;
   if (t === 'rbn') return !chk('rbn.enabled') ? ['off', 'off — Reverse Beacon Network below'] : !call ? ['warn', 'needs Call']
     : loc.length !== 6 ? ['warn', 'needs a 6-character Locator'] : null;
@@ -8237,7 +8242,7 @@ on('#routes', 'click', (e) => {                       // a destination's name: i
 // the states under the names follow the fields they read
 on('#settings', 'input', (e) => { if (/^(feed\.(call|port)|station\.locator|archive\.dir)$/.test(e.target.name || '')) drawRoutes(); });
 on('#settings', 'change', (e) => {
-  if (['rbn.enabled', 'server.enabled', 'aprsis.enabled', 'sondehub.enabled', 'ohfd_org.enabled'].includes(e.target.name)) drawRoutes();
+  if (['rbn.enabled', 'server.enabled', 'aprsis.enabled', 'sondehub.enabled', 'ohfd_org.enabled', 'radio.type'].includes(e.target.name)) drawRoutes();
 });
 on('#settings', 'input', (e) => { if (e.target.name === 'aprsis.call') drawRoutes(); });
 // ---- Settings → Spots out → APRS-IS (igate.h): the passcode, posted on its own,
@@ -8366,7 +8371,10 @@ function inlineWarn() {
   const call = val('feed.call'), loc = val('station.locator');
   const need = !call || !loc ? `needs ${[!call ? 'Station → Call' : '', !loc ? 'Station → Locator' : ''].filter(Boolean).join(' and ')}` : '';
   const ups = ['pskreporter', 'wsprnet'].filter((t) => routeSet(t).size).map((t) => ROUTE_TO.find((x) => x[0] === t)[1]);
-  warnAt($('#routes') && $('#routes').closest('.routes-wrap'), 'w-up', ups.length && need ? `${ups.join(' and ')}: nothing is sent — it ${need}` : '');
+  const mock = val('radio.type') === 'mock', muted = 'nothing is sent: the source is the test signal (Receiver → Source)';
+  warnAt($('#routes') && $('#routes').closest('.routes-wrap'), 'w-up', mock
+    ? 'the source is the test signal (Receiver → Source): only the telnet feed and the archive get its spots, nothing goes out to a service'
+    : ups.length && need ? `${ups.join(' and ')}: nothing is sent — it ${need}` : '');
   const cpuSet = val('cpu.turbo') || val('cpu.max_mhz');
   const ct = $('[name="cpu.turbo"]');
   warnAt(ct && ct.closest('label'), 'w-cpu', cpuSet && cfg.cpu && !cfg.cpu.writable
@@ -8375,10 +8383,9 @@ function inlineWarn() {
   warnAt(shs && shs.closest('label'), 'w-share', chk('share.enabled') && !document.querySelector('#share-rows .sh-in:checked')
     ? 'no band is ticked: the programs find this PC, but every receiver gets zeros' : '');
   const srv = $('[name="server.enabled"]');
-  warnAt(srv && srv.closest('label'), 'w-srv', chk('server.enabled') && val('radio.type') === 'mock'
-    ? 'nothing is sent: the source is the test signal (Receiver → Source)' : '');
+  warnAt(srv && srv.closest('label'), 'w-srv', chk('server.enabled') && mock ? muted : '');
   const rbn = $('[name="rbn.enabled"]');
-  warnAt(rbn && rbn.closest('label'), 'w-rbn', !chk('rbn.enabled') ? ''
+  warnAt(rbn && rbn.closest('label'), 'w-rbn', !chk('rbn.enabled') ? '' : mock ? muted
     : !call ? 'the RBN needs Station → Call (the spots go out under it)'
     : loc.length !== 6 ? 'the RBN Aggregator asks for a 6-character Station → Locator (JN18EU) — the RBN\'s node list shows it' : '');
   // the matrix: a sun window without a locator

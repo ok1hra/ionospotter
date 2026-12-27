@@ -43,7 +43,9 @@ export const SCENES = {
   'set-receiver': { views: MAIN, full: true, run: settings('receiver') },
   'set-bands': { views: MAIN, full: true, run: settings('bands') },
   'set-decoders': { views: MAIN, full: true, run: settings('decoders') },
-  'set-spots': { views: MAIN, full: true, run: settings('spots') },
+  // station.sh runs the test signal, which goes nowhere (synthetic_mute): the form as a Red Pitaya's here, the test signal's beside it
+  'set-spots': { views: MAIN, full: true, run: async (p) => { await settings('spots')(p); await p.eval("document.querySelector('[name=\"radio.type\"]').value = 'hpsdr-p1'; drawRoutes(); inlineWarn()"); await pause(300); } },
+  'set-spots-mock': { views: MAIN, full: true, run: settings('spots') },
   'set-visitors': { views: MAIN, full: true, run: settings('visitors') },
   'set-system': { views: MAIN, full: true, run: settings('system') },
   // a setting changed: the bar over every page, then the list of what is saved

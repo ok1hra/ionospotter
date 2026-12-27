@@ -461,6 +461,12 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   mode mask stops lines only: the tap sees every spot. PSK Reporter never
   gets a peer's CW/RTTY. Without call + locator no upload is sent. Gates
   `config`, `rbn-feed`. → docs/SPOTS.md ("Where each mode goes").
+- **The test signal goes nowhere** (`synthetic_mute` in headless_main.c;
+  status.json `muted`) — `[radio] type=mock` sends nothing to another's
+  service, whatever the config says; the telnet feed, the archive and what
+  stays on the LAN work. A new destination asks it too. `SKIM_MOCK_OUT=1` =
+  the gates, to stand-ins. Gates `headless-mock`, `server-mock`.
+  → docs/SPOTS.md ("The test signal goes nowhere").
 - **The RBN Aggregator's port** (`[rbn]`, off; `src/engine/rbn_feed.c`,
   `src/headless/wsjtx_udp.c`). It speaks CW Skimmer Server's login and
   writes its spot line byte for byte (no mode word; WPM = CW, BPS = RTTY);
@@ -553,8 +559,7 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   advance nor turned on by an update; "Share spots and RX" is one decision;
   a manager is asked once and reminded once (30 days), "no" is for good and
   stays on this PC; what goes out is shown first, built by the uplink's own
-  code. The mock source is never sent (`pano_synthetic`). Gates `pano-ask`,
-  `headless-mock`, `server-mock`. → docs/SERVER.md ("Asking")
+  code. Gates `pano-ask`, `headless-mock`, `server-mock`. → docs/SERVER.md ("Asking")
 - **A low, wide window** (`stLayout` in app.js, `SkMap.compact`) — Status in
   three columns that scroll apart, the map's menus in its corners, a folding
   top bar, an own window. Decided by the window alone, never by the layout

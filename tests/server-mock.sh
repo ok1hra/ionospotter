@@ -106,7 +106,7 @@ done
 check "the synthetic source is never sent to a Panorama, though [server] is on" $?
 kill "$HLPID"; wait "$HLPID" 2>/dev/null
 PIDS=("$SRVPID")
-export SKIM_PANO_TEST=1                    # … from here on it is: this server is a stand-in
+export SKIM_MOCK_OUT=1                    # … from here on it is: this server is a stand-in
 station_up
 
 # a build that is no release (any but build.sh's of a tag): refused, though its version is signed; then

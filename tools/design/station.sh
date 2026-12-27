@@ -64,7 +64,7 @@ export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH
 export SKIM_DISCOVERY_PORT=$((GP + 5)) SKIM_DISK_FIRST_S=0
 unset INVOCATION_ID JOURNAL_STREAM SKIM_SUPERVISED SKIM_CW_ENGINE
 mkdir -p "$T/state/ionospotter"
-export SKIM_PANO_TEST=1                        # the question about the Panorama has its screens here …
+export SKIM_MOCK_OUT=1                        # the question about the Panorama has its screens here …
 printf '[ask]\nanswer=no\n' > "$T/state/ionospotter/panorama.ini"   # … but asks only in its own scenes
 [[ -n ${2:-} && -f $2/spots.tsv ]] && cp "$2/spots.tsv" "$T/state/ionospotter/"
 PW=$(head -c 12 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')Aa1

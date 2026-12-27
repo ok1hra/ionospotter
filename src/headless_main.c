@@ -2112,13 +2112,16 @@ static const char *supervisor_json(void) {
                                                           : "null";
 }
 
-/* The synthetic source's stations are not on the air: they never go to a
- * Panorama, whatever [server] says (Dan, 2026-12-27) — but for the gates,
- * whose Panorama is a stand-in. */
-static gboolean pano_synthetic(const SkimHdConfig *c) {
-  return c->source == SKIM_HD_SOURCE_MOCK && !g_getenv("SKIM_PANO_TEST");
+/* The synthetic source's stations are not on the air: nothing it gives goes
+ * to another's service, whatever the config says (Dan, 2026-12-27) — a
+ * Panorama, the RBN (its Aggregator's port and UDP), PSK Reporter, WSPRnet,
+ * APRS-IS, SondeHub, ohfd.org. The telnet feed, the archive and the database
+ * work: they are what a test without a radio is for. A new way out asks here
+ * too. The gates send to stand-ins (SKIM_MOCK_OUT). */
+static gboolean synthetic_mute(const SkimHdConfig *c) {
+  return c->source == SKIM_HD_SOURCE_MOCK && !g_getenv("SKIM_MOCK_OUT");
 }
-#define PANO_SYNTHETIC_WHY "the test signal (no radio) is never sent to a Panorama"
+#define SYNTHETIC_WHY "the test signal (no radio) is never sent out"
 
 /* [archive] asked for (whether it could be opened or not). */
 static gboolean c_archive_wanted(const Hd *h) { return h->cfg.archive_dir != NULL; }
@@ -2450,13 +2453,15 @@ static void status_build(Hd *h, gboolean print) {
   } else {
     g_string_append(json, "{\"on\":false,\"why\":null}");
   }
+  /* why nothing goes to another's service, or null */
+  g_string_append(json, synthetic_mute(&h->cfg) ? ",\"muted\":\"" SYNTHETIC_WHY "\"" : ",\"muted\":null");
   g_string_append(json, ",\"uplink\":");
   if (h->uplink) {
     char *uj = skim_uplink_status_json(h->uplink);
     g_string_append(json, uj);
     g_free(uj);
-  } else if (h->cfg.server_on && pano_synthetic(&h->cfg)) {
-    g_string_append(json, "{\"on\":false,\"why\":\"" PANO_SYNTHETIC_WHY "\"}");
+  } else if (h->cfg.server_on && synthetic_mute(&h->cfg)) {
+    g_string_append(json, "{\"on\":false,\"why\":\"" SYNTHETIC_WHY "\"}");
   } else {
     g_string_append(json, "{\"on\":false}");
   }
@@ -5202,7 +5207,7 @@ static char *web_panorama(GHashTable *q, SkimHdWebWho who, guint *st, const char
    * address there already (shared once, turned off since: an answer), a
    * development build (the Panorama takes releases) and the synthetic source
    * — but for the gates */
-  const gboolean real = !pano_synthetic(c) && (!SKIMMER_BUILD[0] || g_getenv("SKIM_PANO_TEST"));
+  const gboolean real = !synthetic_mute(c) && (!SKIMMER_BUILD[0] || g_getenv("SKIM_MOCK_OUT"));
   gboolean last = FALSE;
   const gboolean due = skim_pano_ask_due(&h->pano, g_get_real_time() / G_USEC_PER_SEC, &last);
   const gboolean ask = due && real && !c->server_on && !c->server_url && c->feed_call && c->feed_call[0] &&
@@ -5212,7 +5217,7 @@ static char *web_panorama(GHashTable *q, SkimHdWebWho who, guint *st, const char
   g_string_append_printf(o, "{\"on\":%s,\"answer\":%s%s%s,\"ask\":%s,\"last\":%s,\"again_days\":%d,\"users\":%u,\"sample\":[",
                          c->server_on ? "true" : "false", w ? "\"" : "", w ? w : "null", w ? "\"" : "",
                          ask ? "true" : "false", ask && last ? "true" : "false", SKIM_PANO_AGAIN_S / 86400, c->access_users);
-  if (c->feed_call && c->feed_call[0] && c->source != SKIM_HD_SOURCE_HUB && !pano_synthetic(c)) {
+  if (c->feed_call && c->feed_call[0] && c->source != SKIM_HD_SOURCE_HUB && !synthetic_mute(c)) {
     GPtrArray *m = g_ptr_array_new_with_free_func(g_free);
     SkimUpHello hi = { .proto = SKIM_UP_PROTO, .wf = c->server_on ? c->server_waterfall : TRUE,
                        .users = c->access_users, .per_ip = c->access_per_ip, .stats = TRUE };
@@ -7237,6 +7242,7 @@ static void igate_start(Hd *h) {
   const gboolean want_a = c->aprsis_on && c->route[SKIM_HD_TO_APRSIS] != 0;
   const gboolean want_s = c->sondehub_on && (c->route[SKIM_HD_TO_SONDEHUB] & SKIM_HD_R_OHF) != 0;
   const gboolean want_o = c->ohfd_on;           /* the route only says whether frames go too */
+  const char *mute = synthetic_mute(c) ? SYNTHETIC_WHY : NULL;
   igate_hist_open(h, FALSE);
   if (!want_a && !want_s && !want_o) { return; }
   char *call = skim_hd_config_aprsis_call(c), *pass = want_a ? aprs_pass_read() : NULL;
@@ -7246,7 +7252,8 @@ static void igate_start(Hd *h) {
       g_strlcpy(base, call, sizeof base);
       base[strcspn(base, "-")] = 0;
     }
-    h->aprs_why = !call ? g_strdup("no call: [aprsis] call or [feed] call")
+    h->aprs_why = mute ? g_strdup(mute)
+                : !call ? g_strdup("no call: [aprsis] call or [feed] call")
                 : !pass ? g_strdup("no passcode: Settings → Spots out → APRS-IS")
                 : !aprs_pass_ok(call, pass) ? g_strdup_printf("the passcode is not %s's", base)
                 : NULL;
@@ -7254,7 +7261,10 @@ static void igate_start(Hd *h) {
   }
   char sq[5] = "";
   if (strlen(c->locator) >= 4) { memcpy(sq, c->locator, 4); }
-  if (want_s && (!c->feed_call || !*c->feed_call || !sq[0])) {
+  if (want_s && mute) {
+    h->sh_why = g_strdup(mute);
+    g_warning("sondehub: off — %s", h->sh_why);
+  } else if (want_s && (!c->feed_call || !*c->feed_call || !sq[0])) {
     h->sh_why = g_strdup_printf("needs %s", !c->feed_call || !*c->feed_call ? (sq[0] ? "Call" : "Call and Locator")
                                                                              : "Locator");
     g_warning("sondehub: off — %s", h->sh_why);
@@ -7262,7 +7272,8 @@ static void igate_start(Hd *h) {
   char *ocall = want_o && c->feed_call ? g_ascii_strup(c->feed_call, -1) : NULL;
   if (ocall) { g_strstrip(ocall); }
   if (want_o) {
-    h->od_why = !ocall || !*ocall || !sq[0] ? g_strdup_printf("needs %s", !ocall || !*ocall ? (sq[0] ? "Call" : "Call and Locator")
+    h->od_why = mute ? g_strdup(mute)
+              : !ocall || !*ocall || !sq[0] ? g_strdup_printf("needs %s", !ocall || !*ocall ? (sq[0] ? "Call" : "Call and Locator")
                                                                                            : "Locator")
               : !skim_igate_ohfd_call(ocall) ? g_strdup_printf("ohfd.org does not take %s as a call", ocall)
               : NULL;
@@ -8334,7 +8345,8 @@ int main(int argc, char **argv) {
     printf("  feed   %s port %d, telnet %s\n", c->feed_call && c->feed_call[0] ? c->feed_call : "(no call)",
            c->feed_port, *tm ? tm : "none");
     g_free(tm);
-    if (c->rbn_on) { printf("  rbn    port %d, spots held %u s\n", c->rbn_port, c->rbn_delay_s); }
+    if (synthetic_mute(c)) { printf("  out    nothing: %s\n", SYNTHETIC_WHY); }
+    if (c->rbn_on && !synthetic_mute(c)) { printf("  rbn    port %d, spots held %u s\n", c->rbn_port, c->rbn_delay_s); }
     if (c->filter_call) {
       printf("  filter only calls %s %s\n", c->filter_regex ? "matching" : "containing", c->filter_call);
     }
@@ -8611,7 +8623,9 @@ int main(int argc, char **argv) {
   }
 
   if (c->rbn_on) {
-    if (!c->feed_call || !c->feed_call[0]) {
+    if (synthetic_mute(c)) {
+      g_warning("rbn: %s — no port for the RBN Aggregator", SYNTHETIC_WHY);
+    } else if (!c->feed_call || !c->feed_call[0]) {
       g_warning("rbn: [feed] call is empty — no spots to the RBN");
     } else {
       h->rbn = skim_rbn_feed_new(c->feed_call, (guint16)c->rbn_port, &err);
@@ -8687,8 +8701,8 @@ int main(int argc, char **argv) {
     g_free(pp);
   }
   if (c->server_on && c->server_url) {          /* [server]: docs/SERVER.md */
-    if (pano_synthetic(c)) {
-      g_warning("server: %s — not connected", PANO_SYNTHETIC_WHY);
+    if (synthetic_mute(c)) {
+      g_warning("server: %s — not connected", SYNTHETIC_WHY);
     } else if (!c->feed_call || !c->feed_call[0]) {
       g_warning("server: no [feed] call — it is the station's name on the Panorama; not connected");
     } else {
@@ -9015,6 +9029,7 @@ int main(int argc, char **argv) {
    * too; their decoders' output comes up the link into these modules */
   gboolean remote[SKIM_HD_MAX_BANDS] = { FALSE };
   for (guint i = 0; i < h->nb; i++) { remote[i] = h->band[i].worker != NULL; }
+  const gboolean mute = synthetic_mute(c);     /* nothing to PSK Reporter and WSPRnet */
   if (c->wspr) {                               /* [wspr]: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
     for (guint i = 0; i < h->nb; i++) {
@@ -9029,7 +9044,7 @@ int main(int argc, char **argv) {
       .locator = loc4,
       .band_on = wspr_on,
       .band_merged = wmerged,
-      .upload = c->wspr_upload,
+      .upload = c->wspr_upload && !mute,
       .upload_url = c->wspr_upload_url,
       .dir = wdir,
       .flags = (c->wspr_deep ? SKIM_WSPR_DEEP : 0) | (c->wspr_subtract ? 0 : SKIM_WSPR_NO_SUBTRACT),
@@ -9058,7 +9073,7 @@ int main(int argc, char **argv) {
     } else {
       g_message("wspr: decoding %s every even minute%s", dials,
                 !strstr(wj, "\"decoder\":true") ? " — but no decoder (ionospotter-wsprd) found"
-                : c->wspr_upload ? "; spots to WSPRnet" : "");
+                : c->wspr_upload && !mute ? "; spots to WSPRnet" : "");
     }
     g_free(wj);
     g_free(dials);
@@ -9066,10 +9081,16 @@ int main(int argc, char **argv) {
 
   /* PSK Reporter ([ft8] / [js8] upload, one receiver under [ft8] call and
    * locator): before the spots come; a worker's hub reports its IQ */
-  const gboolean up8 = c->ft8 && c->ft8_upload, upj = c->js8 && c->js8_upload;
-  const guint upm = c->pskr_more & ~(c->wspr ? 0u : SKIM_HD_R_WSPR) & ~(c->ohf ? 0u : SKIM_HD_R_OHF) &
+  gboolean up8 = c->ft8 && c->ft8_upload, upj = c->js8 && c->js8_upload;
+  guint upm = c->pskr_more & ~(c->wspr ? 0u : SKIM_HD_R_WSPR) & ~(c->ohf ? 0u : SKIM_HD_R_OHF) &
                     ~(c->jtty ? 0u : SKIM_HD_R_JTTY);   /* CW, RTTY, WSPR, OHF, JTTY */
-  if (c->upload_no_station) {
+  if (mute) {
+    if (up8 || upj || upm || (c->wspr && c->wspr_upload)) {
+      g_warning("uploads: %s — nothing to PSK Reporter and WSPRnet", SYNTHETIC_WHY);
+    }
+    up8 = upj = FALSE;
+    upm = 0;
+  } else if (c->upload_no_station) {
     g_warning("uploads: PSK Reporter / WSPRnet are ticked in Settings → Feed, but [feed] call and "
               "[station] locator are not both set — nothing is uploaded");
   }
