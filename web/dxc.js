@@ -437,7 +437,7 @@ const Dxc = (() => {
       case 'play': if (SRV) {
         const by = (s.reporters || []).filter((r) => SRV_WF.has(r.src));
         return `<td class="c-play">${by.length ? `<button type="button" class="dxc-play-srv" data-call="${esc(s.call)}" data-band="${esc(s.band || '')}" data-mode="${esc(s.mode)}" data-khz="${s.khz}" ` +
-          `title="${esc(`listen through the server: ${by.map((r) => r.src).join(', ')} heard ${s.call} and share${by.length === 1 ? 's' : ''} the waterfall — pick one`)}" aria-label="listen">${SPK}</button>` : ''}</td>`;
+          `title="${esc(`listen through the Panorama: ${by.map((r) => r.src).join(', ')} heard ${s.call} and share${by.length === 1 ? 's' : ''} the waterfall — pick one`)}" aria-label="listen">${SPK}</button>` : ''}</td>`;
       }
       return `<td class="c-play">${s.band && srcKind(s) !== 'peer'
         ? `<button type="button" class="dxc-play" data-band="${esc(s.band)}" data-khz="${s.khz}" data-mode="${esc(s.mode)}" title="${s.mode === 'FT8' || s.mode === 'FT4' ? `the FT8 palette: ${esc(s.mode)} at ${fmtKhz(s.khz)} kHz, its dial on the waterfall` : s.mode === 'JS8' ? `the JS8 palette: JS8 at ${fmtKhz(s.khz)} kHz, what its frames say, its dial on the waterfall` : s.mode === 'JTTY' ? `the JTTY palette: JTTY at ${fmtKhz(s.khz)} kHz, its messages, its dial on the waterfall` : s.mode === 'OHF' ? `the OHF palette: open-hf-2800 at ${fmtKhz(s.khz)} kHz, its bursts and frames, its dial on the waterfall` : `listen on the waterfall: ${fmtKhz(s.khz)} kHz${s.mode === 'RTTY' ? ' — the RTTY palette decodes it' : ''}`}" aria-label="listen">${SPK}</button>` : ''}${fastBtn(s)}</td>`;

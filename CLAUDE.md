@@ -31,6 +31,11 @@ IP/Port/Call", the tap files' `# skimmer tap` header, Richard's upstream
 fixtures, and comments/docs about RBN skimmers in general. A new UI text says
 IonoSpotter (the program) or spotter (a kind of program), never skimmer.
 
+**`ionospotter-server` is called IonoSpotter Panorama** in every text a user
+reads (Dan, 2026-12-27; "Server" sounded like a cloud service). Its binary,
+asset, paths, unit and the `[server]` keys keep the old name for now —
+running ones update themselves by it. → docs/SERVER.md.
+
 ## Ground rules
 
 - **Language: C** (GLib only — no GUI since 2026-10-22), built with **meson**. All of OK1BR's Linux apps are C so DSP/render code is shared

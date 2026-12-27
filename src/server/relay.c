@@ -299,7 +299,7 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
   g_free(key);
   if (!skim_srv_up_shares(r->up, call)) {
     skim_srv_web_reply(r->web, msg, path, 404, "text/plain",
-                       g_strdup("this station does not share its page through this server now\n"));
+                       g_strdup("this station does not share its page through this Panorama now\n"));
   } else if (kept) {
     file_reply(msg, kept);
   } else if (count(r, addr, NULL, FALSE) >= HTTP_PER_ADDR || g_hash_table_size(r->chans) >= CHANS_MAX) {

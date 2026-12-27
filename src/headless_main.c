@@ -8564,7 +8564,7 @@ int main(int argc, char **argv) {
 
   if (c->server_on && c->server_url) {          /* [server]: docs/SERVER.md */
     if (!c->feed_call || !c->feed_call[0]) {
-      g_warning("server: no [feed] call — it is the station's name on the server; not connected");
+      g_warning("server: no [feed] call — it is the station's name on the Panorama; not connected");
     } else {
       char *key = g_build_filename(g_get_user_state_dir(), "ionospotter", "uplink.key", NULL);
       char loc4[5] = "";

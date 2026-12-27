@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IonoSpotter Server · manager</title>
+<title>IonoSpotter Panorama · manager</title>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="server.css">
@@ -15,7 +15,7 @@
 <!-- the server's manager (docs/SERVER.md "The manager"): only through an SSH tunnel, with the password -->
 <header>
   <span class="brand"><img src="logo/ionospotter-icon-dark.svg" alt="IonoSpotter" width="30" height="30"></span>
-  <div class="title"><h1>IonoSpotter Server</h1><span id="version">manager</span></div>
+  <div class="title"><h1>IonoSpotter Panorama</h1><span id="version">manager</span></div>
   <div class="strip"><span id="adm-strip" class="mut">…</span></div>
 </header>
 <nav id="nav" aria-label="pages"><a href="./"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-status"/></svg><span>Public page</span></a>
@@ -23,9 +23,9 @@
 <main class="pad adm">
   <section id="adm-far" hidden>
     <h2>Not from here</h2>
-    <p>The manager's page opens only through an SSH tunnel to the server — never through its public address (the
+    <p>The manager's page opens only through an SSH tunnel to its PC — never through its public address (the
       stations' own pages are served there too, and code a station wrote must never reach the manager's controls):</p>
-    <pre>ssh -L 8090:127.0.0.1:8090 <i>the server</i></pre>
+    <pre>ssh -L 8090:127.0.0.1:8090 <i>its PC</i></pre>
     <p>then <code>http://127.0.0.1:8090/admin.html</code> in this browser ([server] listen's port; [admin] from may
       name other addresses for a direct connection).</p>
   </section>
@@ -33,8 +33,8 @@
     <form id="adm-login" class="adm-form">
       <h2 id="adm-login-h">Sign in</h2>
       <label id="adm-setup-l" hidden>Setup code <input name="setup" autocomplete="off" spellcheck="false">
-        <small>in the server's log and in <code>manager-setup.code</code> in its state directory — or set the password on
-        the server: <code>ionospotter-server --set-password</code></small></label>
+        <small>in the Panorama's log and in <code>manager-setup.code</code> in its state directory — or set the password on
+        its PC: <code>ionospotter-server --set-password</code></small></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
       <label id="adm-again-l" hidden>Again <input name="again" type="password" autocomplete="new-password"></label>
       <button type="submit" class="primary">sign in</button>
@@ -42,17 +42,17 @@
     </form>
   </section>
   <section id="adm-main" hidden>
-    <h2>The server</h2>
+    <h2>The Panorama</h2>
     <div id="adm-server" class="adm-kv"></div>
     <div id="adm-upd" class="adm-upd"></div>
-    <p class="mut small">The server updates itself as a station does (<code>[update]</code>, auto at 03:00 UTC by
+    <p class="mut small">The Panorama updates itself as a station does (<code>[update]</code>, auto at 03:00 UTC by
       default), only a signed release. <b>Check now</b> looks for a newer one, <b>Install now</b> puts it in at once
       (downloaded and checked first) and restarts, <b>Back to</b> puts the earlier version back.</p>
     <h2>Note <span class="mut">a strip under the public page's top bar — a planned outage and such</span></h2>
     <form id="adm-note" class="adm-form adm-note">
       <label class="chk"><input type="checkbox" name="on"> show it to everyone on the public page</label>
       <textarea name="text" rows="3" maxlength="1000" spellcheck="true"
-        placeholder="e.g. The server is down for maintenance on Saturday 14 December, 08–10 UTC."></textarea>
+        placeholder="e.g. The Panorama is down for maintenance on Saturday 14 December, 08–10 UTC."></textarea>
       <div class="cmp-row"><button type="submit" class="primary">save</button>
         <span id="adm-note-msg" class="mut" role="status"></span></div>
       <p class="mut small">Lines are kept. A visitor closes it with ×; a changed text shows again. Seen within 10 s

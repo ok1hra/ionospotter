@@ -358,7 +358,7 @@ in `web/cwformer/VENDOR.md`. Ours is the worker `web/cw/cwformer-worker.js`
   once, not 0.6), never the `.onnx` (int8 packs by 12 %). No brotli (Dan
   asked, 2026-12-24): browsers ask for it only over HTTPS, the LAN's page
   is http, and it would save 2 of the 50 MB.
-- **Not through the IonoSpotter Server**: its relay passes .js .css .svg
+- **Not through the IonoSpotter Panorama**: its relay passes .js .css .svg
   .ttf .png .bin of at most 8 MB (SERVER.md), so CWformer's files do not
   come that way and its column says it failed; there it is off unless the
   visitor switches it on (a relayed viewer is from outside).

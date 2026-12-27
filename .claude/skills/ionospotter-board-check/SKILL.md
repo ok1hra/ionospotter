@@ -183,8 +183,8 @@ runs on this PC, its own ports too: `[status] http_port=8094`,
 `https_port=8494`, `[feed] port=7394`. Start `$ISP`, go through the setup
 guide on `http://localhost:8094/` (8074 with the default ports; the board,
 Stream = *with the fast receivers*; on the Zynq-7010 with no band; the
-IonoSpotter Server step comes ticked for a new station — untick it unless
-the user wants this test on the public server), open **Fast RX ↗** (on
+IonoSpotter Panorama step comes ticked for a new station — untick it unless
+the user wants this test on the public one), open **Fast RX ↗** (on
 `localhost` it opens as it is; from another machine's browser it opens the
 https port by itself: accept the self-signed certificate), tune
 to F: is the carrier heard as a tone at the right pitch, does the S-meter

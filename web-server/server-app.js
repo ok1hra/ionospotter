@@ -48,7 +48,7 @@ function renderStations(d) {
   const was = key(S.stations);
   S.stations = d.stations || [];
   S.info = d;                       // the header's telnet and OPs (drawHead)
-  $('#srv-name').textContent = d.name || 'IonoSpotter Server';
+  $('#srv-name').textContent = d.name || 'IonoSpotter Panorama';
   newVersion(d.version);
   drawNote(d.note);
   drawHead();
@@ -102,10 +102,10 @@ function drawHead() {
   $('#srv-strip').innerHTML = [
     `<span><b>${n}</b> station${n === 1 ? '' : 's'} online</span>`,
     `<span><b>${S.raw.length}</b> spotted stations in 30 min</span>`,
-    d.telnet != null ? `<span title="${esc(`${d.telnet} client${d.telnet === 1 ? '' : 's'} on the server's telnet port${d.telnet_at ? `, ${d.telnet_at}: every QTH's spots as one stream` : ''}`)}">telnet <b>${d.telnet}</b></span>` : '',
+    d.telnet != null ? `<span title="${esc(`${d.telnet} client${d.telnet === 1 ? '' : 's'} on the Panorama's telnet port${d.telnet_at ? `, ${d.telnet_at}: every QTH's spots as one stream` : ''}`)}">telnet <b>${d.telnet}</b></span>` : '',
     d.ops != null ? `<span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '',
     // the version after OPs (Dan, 2026-12-11 — the station's header the same, app.js renderStatus)
-    d.version ? `<span class="hdr-ver" title="${esc(`IonoSpotter Server ${d.version}`)}">v${esc(d.version.replace(/-.*/, ''))}</span>` : '',
+    d.version ? `<span class="hdr-ver" title="${esc(`IonoSpotter Panorama ${d.version}`)}">v${esc(d.version.replace(/-.*/, ''))}</span>` : '',
   ].filter(Boolean).join(' <span class="hdr-sep" aria-hidden="true"></span> ');
 }
 
@@ -352,7 +352,7 @@ window.addEventListener('sk-listen-srv', (e) => {
       `<tr><td><b>${esc(r.src)}</b></td><td>${r.snr ?? '–'}</td><td>${fmtKhz(r.khz)}</td>` +
       `<td><a href="${stHash(r.src, 'waterfall')}?listen=${hz(r)}&amp;mode=${encodeURIComponent(spot.mode)}" ` +
       `title="${esc(`${r.src}'s waterfall, tuned to ${spot.call} — Home at the left brings you back here`)}">its waterfall</a></td></tr>`).join('')}</tbody></table>` +
-    '<small class="mut">the loudest first · the station\'s own page through this server; its address is never shown</small>';
+    '<small class="mut">the loudest first · the station\'s own page through this Panorama; its address is never shown</small>';
   pal.hidden = false;
   const r = anchor.getBoundingClientRect();
   pal.style.left = `${Math.max(8, Math.min(window.innerWidth - pal.offsetWidth - 8, r.left))}px`;
@@ -369,7 +369,7 @@ async function refresh() {
     renderStations(st);
     ageSpots();
   } catch (err) {
-    $('#srv-strip').innerHTML = `<span class="bad">the server does not answer (${esc(err.message)})</span>`;
+    $('#srv-strip').innerHTML = `<span class="bad">the Panorama does not answer (${esc(err.message)})</span>`;
   }
 }
 // ---- the pages: Home, Compare, and one station's own (Dan, 2026-12-27) -------------------
@@ -425,21 +425,21 @@ function drawNav() {
   const call = P.tab === 'station' ? P.call : S.mounted ? Dxc.srcOnly() : '';
   for (const b of document.querySelectorAll('#nav button[data-tab]')) b.classList.toggle('on', b.dataset.tab === P.tab);
   $('#nav-st').hidden = !call;
-  document.title = [P.tab === 'station' ? `${P.call} ${ST_PAGES[P.page]}` : P.tab === 'compare' ? 'Compare' : '', (S.info || {}).name || 'IonoSpotter Server'].filter(Boolean).join(' · ');
+  document.title = [P.tab === 'station' ? `${P.call} ${ST_PAGES[P.page]}` : P.tab === 'compare' ? 'Compare' : '', (S.info || {}).name || 'IonoSpotter Panorama'].filter(Boolean).join(' · ');
   if (!call) return;
   $('#nav-st-call').textContent = call;
   for (const b of document.querySelectorAll('#nav button[data-st]')) {
     const no = S.info && whyNot(call, b.dataset.st);
     b.classList.toggle('on', P.tab === 'station' && b.dataset.st === P.page);
     b.classList.toggle('dim', !!no);
-    b.title = no ? no[0] : `${call}'s own ${ST_PAGES[b.dataset.st]}, through this server`;
+    b.title = no ? no[0] : `${call}'s own ${ST_PAGES[b.dataset.st]}, through this Panorama`;
   }
 }
 // why a station's page cannot be shown: [what, what to do] — or null
 function whyNot(call, page) {
   const s = S.stations.find((x) => x.call === call);
-  if (!s) return [`${call} is offline`, 'It is not connected to this server now. Its page opens here by itself once it is back.'];
-  if (!s.wf) return [`${call} does not share its pages`, `Its spots are on Home. Its Status, Statistics and Waterfall open here once its operator ticks “share this waterfall through the server” in Settings → Spots out.`];
+  if (!s) return [`${call} is offline`, 'It is not connected to this Panorama now. Its page opens here by itself once it is back.'];
+  if (!s.wf) return [`${call} does not share its pages`, `Its spots are on Home. Its Status, Statistics and Waterfall open here once its operator ticks “share this waterfall” in Settings → Spots out.`];
   if (page === 'stats' && !s.stats) return [`${call}'s Statistics do not come through yet`, `It runs IonoSpotter ${s.version}, which keeps them to itself; a newer version passes them. Its Status and Waterfall are here.`];
   return null;
 }
@@ -547,7 +547,7 @@ async function stationInfo(call) {
         (full ? `<td class="l r">${fmtKhz(b.lo / 1000)} – ${fmtKhz(b.hi / 1000)}</td><td class="wd" data-l="width">${fmtKhz((b.hi - b.lo) / 1000, 0)} kHz</td><td class="l an" data-l="antenna">${['', '1', '2', '1 + 2, phased'][b.in]}</td>` : '') +
         `${modes.map(([m]) => cell(b, m)).join('')}</tr>`).join('') + '</tbody></table></div>' : '<p>It decodes nothing now.</p>') +
     `<p class="mut">${full ? 'CW and RTTY: across the whole range, by the decoder named. The other modes: on these dial frequencies, kHz.'
-      : esc(err ? `Its ranges could not be read (${err}).` : `IonoSpotter ${s.version} does not tell its ranges and decoders to the server yet; a newer version does.`)}</p>` +
+      : esc(err ? `Its ranges could not be read (${err}).` : `IonoSpotter ${s.version} does not tell its ranges and decoders to the Panorama yet; a newer version does.`)}</p>` +
     `<p class="mut">IonoSpotter ${esc(s.version)}, online since ${new Date(s.since * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC.</p></div>`;
   if (!dlg.open) dlg.showModal();
 }

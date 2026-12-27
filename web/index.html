@@ -1050,7 +1050,7 @@
               call and a one-frame JTTY message's once confirmed; JTTY as "JTTY", not an ADIF mode yet), CW, RTTY and WSPR too when ticked (the CW and RTTY spots this spotter and its workers
               send, never a peer's), each station once per hour, band and mode, with its locator when it sent one, in a datagram every
               5 minutes, as WSJT-X reports; WSPRnet (wsprnet.org) — WSPR, each spot; the spot archive below;
-              the IonoSpotter Server below — every mode, the stations not calling CQ marked.
+              the IonoSpotter Panorama below — every mode, the stations not calling CQ marked.
               The web page — map, DX cluster — shows every spot whatever is ticked here.
               PSK Reporter and WSPRnet get the reports under Station → Call and the first 4 characters of Station → Locator:
               without both, nothing is sent.</small>
@@ -1082,30 +1082,30 @@
               <span id="link-state" class="mut"></span></small>
           </fieldset>
           <fieldset>
-            <legend>IonoSpotter Server</legend>
-            <label class="check"><input type="checkbox" name="server.enabled" data-tile> send the spots to an IonoSpotter Server</label>
-            <label>Server address <input name="server.url" placeholder="wss://ionospotter.remoteqth.com/up" spellcheck="false" autocomplete="off" autocapitalize="off">
-              <small>As the server's manager gives it: <code>wss://host/up</code>.</small></label>
+            <legend>IonoSpotter Panorama</legend>
+            <label class="check"><input type="checkbox" name="server.enabled" data-tile> send the spots to an IonoSpotter Panorama</label>
+            <label>Panorama address <input name="server.url" placeholder="wss://ionospotter.remoteqth.com/up" spellcheck="false" autocomplete="off" autocapitalize="off">
+              <small>As its manager gives it: <code>wss://host/up</code>.</small></label>
             <label>Name there <input name="server.name" placeholder="e.g. JO60 north" maxlength="40" spellcheck="false" autocomplete="off">
-              <small>A word or two the server shows beside Station → Call; empty = the call alone.</small></label>
-            <label class="check"><input type="checkbox" name="server.waterfall"> share this waterfall through the server</label>
-            <small class="note-s">The server's visitors may then watch and hear this waterfall: the server passes this
+              <small>A word or two shown there beside Station → Call; empty = the call alone.</small></label>
+            <label class="check"><input type="checkbox" name="server.waterfall"> share this waterfall through the Panorama</label>
+            <small class="note-s">The Panorama's visitors may then watch and hear this waterfall: it passes this
               page to them over the connection this spotter made — no port opened here, this PC's address never shown.
               They see what a visitor from outside sees (no Settings, no Log, no machine readings) and need no sign-in
-              here; the server logs them. A visitor's speaker on the server lists the stations that heard a spot, the
+              here; the Panorama logs them. A visitor's speaker there lists the stations that heard a spot, the
               loudest first.</small>
             <small class="note-s">How many watch at once is Visitors → Access (Visitors in all, From one address): the
-              server's visitors take the same seats as this page's, and the server itself refuses one over that number.</small>
+              Panorama's visitors take the same seats as this page's, and it refuses one over that number itself.</small>
             <label class="adv">Upload cap <input name="server.kbps" inputmode="numeric" placeholder="0">
-              <small>kbit/s of waterfall and sound to the server; 0 = no cap. Visitors → Access → Measure the connection
+              <small>kbit/s of waterfall and sound to the Panorama; 0 = no cap. Visitors → Access → Measure the connection
               fills it: three quarters of the upload. A viewer takes ~70 kbit/s for the sound and 60–300 for the
               picture.</small></label>
-            <small class="note-s">An IonoSpotter Server shows the spots of many stations as one stream — one DX cluster,
+            <small class="note-s">An IonoSpotter Panorama shows the spots of many stations as one stream — one DX cluster,
               one map, one telnet port, a station compared with another. This spotter connects to it (no public address,
-              no port opened here) and sends its own spots and its workers', never a peer's; what the server missed while
+              no port opened here) and sends its own spots and its workers', never a peer's; what it missed while
               away is sent again (2 hours at most). Station → Call is this station's name there: without it nothing is
               sent. The first connection binds the call to this installation's key (<code>uplink.key</code> in the state
-              directory) — another installation cannot send under it; after a reinstall the server's manager releases it.
+              directory) — another installation cannot send under it; after a reinstall the Panorama's manager releases it.
               Only released versions take part. <code>docs/SERVER.md</code>.
               <span id="server-state" class="mut"></span></small>
           </fieldset>
@@ -1300,7 +1300,7 @@
                 <a href="https://www.measurementlab.net/" target="_blank" rel="noopener">M-Lab</a>'s ndt7 at its nearest
                 server. The upload is what the visitors share: a window with the waterfall and the sound takes about
                 0.4 Mbit/s, so Visitors in all becomes what three quarters of the upload carries (and From one address
-                1 under 10 visitors), and the IonoSpotter Server's upload cap three quarters of the upload — the server
+                1 under 10 visitors), and the IonoSpotter Panorama's upload cap three quarters of the upload — it
                 takes the same numbers; not saved until Save. M-Lab publishes every test as open data, this PC's IP
                 address with it.</small>
             </div>
@@ -1668,19 +1668,19 @@
       <div class="wz-cap" id="wz-cpu"></div>
     </section>
     <section class="wz-step" data-step="server" hidden>
-      <h3>Share the spots on the IonoSpotter Server?</h3>
-      <p class="mut small">The IonoSpotter Server shows the spots of many stations as one stream — one DX cluster, one map,
+      <h3>Share the spots on an IonoSpotter Panorama?</h3>
+      <p class="mut small">An IonoSpotter Panorama shows the spots of many stations as one stream — one DX cluster, one map,
         one telnet port, a station compared with another. This spotter connects to it itself: no public address, no port
         opened here, this PC's address never shown.</p>
-      <label class="wz-opt"><input type="checkbox" id="wz-srv-on"> <b>Send my spots to the server</b> <span class="rec">recommended</span>
-        <small>its own spots and its workers', never a peer's; what the server missed while away is sent again (2 hours at most)</small></label>
+      <label class="wz-opt"><input type="checkbox" id="wz-srv-on"> <b>Send my spots to the Panorama</b> <span class="rec">recommended</span>
+        <small>its own spots and its workers', never a peer's; what it missed while away is sent again (2 hours at most)</small></label>
       <div id="wz-srv-f">
-        <label class="wz-f">Server address <input id="wz-srv-url" spellcheck="false" autocomplete="off" autocapitalize="off">
-          <small>wss://host/up — the project's own server is filled in</small></label>
+        <label class="wz-f">Panorama address <input id="wz-srv-url" spellcheck="false" autocomplete="off" autocapitalize="off">
+          <small>wss://host/up — the project's own is filled in</small></label>
         <label class="wz-f">Name there <input id="wz-srv-name" maxlength="40" spellcheck="false" autocomplete="off" placeholder="e.g. JO60 north">
-          <small>a word or two beside your call on the server; empty = the call alone</small></label>
-        <label class="wz-opt"><input type="checkbox" id="wz-srv-wf"> <b>Share this waterfall through the server</b> <span class="rec">recommended</span>
-          <small>the server's visitors may watch and hear it, as a visitor from outside sees it here (no Settings, no Log, no
+          <small>a word or two beside your call there; empty = the call alone</small></label>
+        <label class="wz-opt"><input type="checkbox" id="wz-srv-wf"> <b>Share this waterfall through it</b> <span class="rec">recommended</span>
+          <small>its visitors may watch and hear it, as a visitor from outside sees it here (no Settings, no Log, no
           machine readings) — through the connection this spotter made</small></label>
         <div id="wz-srv-wf-f">
           <p class="small" id="wz-srv-cap"></p>
@@ -1689,8 +1689,8 @@
             <span class="speed-state" id="wz-speed-state"></span>
             <small>About 25 s with <a href="https://www.measurementlab.net/" target="_blank" rel="noopener">M-Lab</a>'s
               ndt7 (it publishes every test, this PC's IP address with it). A window with the waterfall and the sound
-              takes about 0.4 Mbit/s of the upload: how many may watch at once — here and through the server alike —
-              and the server's upload cap follow from it (Visitors → Access).</small>
+              takes about 0.4 Mbit/s of the upload: how many may watch at once — here and through the Panorama alike —
+              and its upload cap follow from it (Visitors → Access).</small>
           </div>
         </div>
       </div>
