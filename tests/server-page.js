@@ -53,8 +53,8 @@ const ctx = {
     return { ok: !!k, status: k ? 200 : 404, json: async () => answers[k] };
   },
   // the cluster: draws the page after itself, everything shown
-  Dxc: stub({ srcOn: () => true, modeOn: () => true, bandOn: () => true, contOn: () => true, srcOnly: () => ctx.only || '', age: () => 30, watched: () => false,
-    chips: () => [], srvShown: () => SPOTS, perStation: () => new Map([['OK1GAT', SPOTS]]),
+  Dxc: stub({ srcOn: () => true, modeOn: (m) => m !== ctx.off, bandOn: () => true, contOn: () => true, srcOnly: () => ctx.only || '', age: () => 30, watched: () => false,
+    chips: () => [], srvShown: () => SPOTS, perStation: (skip) => new Map([['OK1GAT', SPOTS.filter((s) => (skip && skip.has('mode')) || s.mode !== ctx.off)]]),
     mount: (e, draw) => { ctx.draw = draw; }, update: () => ctx.draw(SPOTS, null) }),
   SkMap: stub({ geo: (f, la, lo) => ({ km: 6500, az: 300 }), bandColor: () => '#000', locToLL: (l) => (l === 'JO60' ? { lat: 50.5, lon: 13 } : null), locate: () => ({ lat: 40, lon: -75, name: 'X' }) }),
   WorldMap: stub({ update: (d) => { ctx.map = d; } }),
@@ -77,8 +77,13 @@ setTimeout(() => {
   check('… the stations online', /<b>1<\/b> station online/.test(strip));
   check('… telnet and OPs from /api/stations', /telnet <b>2<\/b>/.test(strip) && /OPs <b>3<\/b>/.test(strip));
   const qth = el('#qth').innerHTML, lad = el('#ladder').innerHTML, row = (b) => (lad.match(new RegExp(`<tr[^>]*><td class="eye"><button[^>]*data-band="${b}".*?</tr>`)) || [''])[0];
-  check('the QTH\'s row: its eye, what it heard, its waterfall', /data-src="OK1GAT"/.test(qth) && /class="q-n"[^>]*>3</.test(qth) && /href="#st\/OK1GAT\/waterfall"/.test(qth));
+  check('the QTH\'s row: its version, what it heard, its waterfall', /class="l q-ver"[^>]*>v0\.15\.0</.test(qth) && /class="q-n"[^>]*>3</.test(qth) && /href="#st\/OK1GAT\/waterfall"/.test(qth));
   check('… what it decodes in a few words, a button to all of it', /data-info="OK1GAT"[^>]*>2 bands · 2 modes</.test(qth));
+  check('… no filter: no eye, nothing to press but its bands and its pages', !/data-src=/.test(qth) && (qth.match(/<button/g) || []).length === 1);
+  ctx.off = 'RTTY';
+  vm.runInContext('drawQth()', ctx);
+  check('… a mode left out: grey in the bar, in brackets in the number', /class="q-n"[^>]*>2<span class="all">\(3\)<\/span></.test(el('#qth').innerHTML) && /class="m-rtty x"/.test(el('#qth').innerHTML) && /class="m-cw"/.test(el('#qth').innerHTML) && /RTTY 1 \(left out\)/.test(el('#qth').innerHTML));
+  ctx.off = '';
   const side = el('#side').innerHTML;
   check('the QTHs beside the map: a tick, its name, its square, what it heard', /<li data-st="OK1GAT"/.test(side) && /data-sq="OK1GAT" checked/.test(side) && /<b>OK1GAT<\/b><span>JO60<\/span><i>3<\/i>/.test(side) && el('#side-all').disabled === true, side.slice(0, 120));
   check('the telnet port\'s address under the cluster\'s heading', !el('#sv-telnet').hidden && /<code>spots\.example\.org<\/code> port <code>7300<\/code>/.test(el('#sv-telnet').innerHTML) && el('#dxc .dxc-bar').next === el('#sv-telnet'));

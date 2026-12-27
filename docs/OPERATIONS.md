@@ -98,8 +98,9 @@ tried again — the next release is; that needs something that starts it again
 after a crash (the unit, a supervisor). Only a release AppImage in a
 writable directory updates itself: a development build (`-Dbuild_suffix`,
 which `packaging/appimage/build.sh` sets to `-g<commit>` — `-dirty` added
-for uncommitted edits — when HEAD is not exactly a tag) or a binary from a
-build tree only reports. The asset's exact name
+for uncommitted edits — unless HEAD is exactly a tag and the tree clean; any
+build without `-Drelease_build=true` that is given none says `-dev`) or a
+binary from a build tree only reports. The asset's exact name
 and the release's flags are the release's rules (README "Making a release").
 
 Two rules the code keeps:

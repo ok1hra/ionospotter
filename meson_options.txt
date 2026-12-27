@@ -1,9 +1,13 @@
-# What a build is beyond its version: '' = a release (built from its tag),
-# '-g<commit>[-dirty]' = a development build (packaging/appimage/build.sh
-# sets it). Only a release AppImage replaces itself with a newer release
-# (src/headless/update.h); a development build reports one.
+# What a build is beyond its version. A release — the bare version — is only
+# what packaging/appimage/build.sh makes of a clean, tagged tree
+# (-Drelease_build=true); any other build names itself a development build:
+# '-g<commit>[-dirty]' from that script, else '-dev'. Only a release AppImage
+# replaces itself with a newer release (src/headless/update.h), and only a
+# release may upload to an IonoSpotter Panorama (docs/SERVER.md).
 option('build_suffix', type : 'string', value : '',
-       description : 'build suffix after the version, empty for a release')
+       description : 'build suffix after the version, empty = -dev')
+option('release_build', type : 'boolean', value : false,
+       description : 'the AppImage of a tagged release: no build suffix')
 
 # FT8/FT4 (src/headless/ft8.c) decodes with WSJT-X's Fortran core
 # (vendor/wsjtx-ft → ionospotter-ft8d). auto = only when gfortran is there.

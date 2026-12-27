@@ -222,41 +222,42 @@ $('#side').addEventListener('click', (e) => {
 });
 $('#side-all').addEventListener('click', () => Dxc.setAll('src'));
 
-// ---- the QTHs: a row a station — what it heard, what it decodes, its waterfall -------------
+// ---- the QTHs: a row a station — its version, what it heard, what it decodes, its pages ------
+// An overview, no filter (Dan, 2026-12-27): the page is filtered beside the map (drawSide), here every station
+// online stays as it is, its number with the page's other filters kept, as there. A mode left out stays grey in the
+// bar and in brackets in the number, as in the bands' table (Dan, 2026-12-27).
 function drawQth() {
-  const age = Dxc.age(), only = Dxc.srcOnly(), modes = LADDER_MODES.filter(([m]) => (S.modes || []).includes(m)), own = S.own;
+  const age = Dxc.age(), own = Dxc.perStation(new Set(['mode']));      // the modes left out too
   const list = [...S.stations].sort((a, b) => a.call.localeCompare(b.call));
   const heard = (s) => (own.get(s.call) || []).length;
   const max = Math.max(1, ...list.map(heard));
-  $('#qth-sub').textContent = list.length ? 'the stations online · a row, or its diamond on the map: only its spots, with their paths · again: everyone\'s' : 'no station online';
-  $('#qth').innerHTML = !list.length ? '' : `<thead><tr><th class="q-eye"></th><th class="l">Station</th><th class="l q-loc">QTH</th><th class="l q-name">Name</th>` +
-    `<th class="q-n" title="the stations it heard in the last ${age} min: a call on a band in a mode once, the page's filters kept">Heard</th><th class="l q-bar"></th><th class="l q-on" title="how many bands, in how many modes — a click: every band with its range and its decoders">Decodes now</th><th class="l q-wf" title="the station's own pages, through this server">Its pages</th><th class="q-since">Online</th></tr></thead><tbody>` +
+  $('#qth-sub').textContent = list.length ? 'the stations online' : 'no station online';
+  $('#qth').innerHTML = !list.length ? '' : `<thead><tr><th class="l">Station</th><th class="l q-loc">QTH</th><th class="l q-name">Name</th><th class="l q-ver" title="the version of IonoSpotter the station runs">Version</th>` +
+    `<th class="q-n" title="the stations it heard in the last ${age} min: a call on a band in a mode once, the page's filters by band, mode and continent kept — in brackets with the modes left out, grey in the bar">Heard</th><th class="l q-bar"></th><th class="l q-on" title="how many bands, in how many modes — a click: every band with its range and its decoders">Decodes now</th><th class="l q-wf" title="the station's own pages, through this Panorama">Its pages</th><th class="q-since">Online</th></tr></thead><tbody>` +
     list.map((s) => {
-      const on = Dxc.srcOn(s.call), mine = own.get(s.call) || [], by = new Map();
+      const mine = own.get(s.call) || [], by = new Map();
       for (const x of mine) by.set(x.mode, (by.get(x.mode) || 0) + 1);
-      const tip = esc(`${s.call} heard in ${age} min: ${modes.filter(([m]) => by.get(m)).map(([m]) => `${m} ${num(by.get(m))}`).join(' · ') || 'nothing that passes the filters'}`);
+      const modes = LADDER_MODES.filter(([m]) => by.get(m)), cnt = mine.filter((x) => modeOn(x.mode)).length;
+      const tip = esc(`${s.call} heard in ${age} min: ${modes.map(([m]) => `${m} ${num(by.get(m))}${modeOn(m) ? '' : ' (left out)'}`).join(' · ') || 'nothing that passes the filters'}`);
       const bands = new Set((s.on || []).map((x) => x.split(':')[0])), kinds = new Set((s.on || []).map((x) => x.split(':')[1]));
       const up = S.info && S.info.now ? S.info.now - s.since : 0, d = Math.floor(up / 86400), hr = Math.floor((up % 86400) / 3600);
-      return `<tr data-st="${esc(s.call)}" class="${on ? '' : 'off'}${s.call === only ? ' hi' : ''}">` +
-        `<td class="q-eye"><button type="button" data-src="${esc(s.call)}" aria-pressed="${on}" aria-haspopup="menu" title="${esc(`${s.call} ${on ? 'counted' : 'left out'} — click: OFF/ON, ONLY ${s.call}, or ALL the stations`)}">${on ? EYE_ON : EYE_OFF}</button></td>` +
-        `<td class="l q-call"><button type="button" title="${esc(`${s.call === only ? 'every station again' : `only ${s.call}'s spots, with their paths on the map`}${s.name ? `\n${s.name}` : ''}\nIonoSpotter ${s.version}, online since ${new Date(s.since * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`)}">${esc(s.call)}</button></td>` +
+      return `<tr data-st="${esc(s.call)}">` +
+        `<td class="l q-call" title="${esc(`${s.name ? `${s.name}\n` : ''}online since ${new Date(s.since * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`)}">${esc(s.call)}</td>` +
         `<td class="l q-loc">${esc(s.loc || '')}</td><td class="l q-name">${esc(s.name || '')}</td>` +
-        `<td class="q-n" title="${tip}">${num(mine.length)}</td><td class="q-bar" title="${tip}"><span>${modes.filter(([m]) => by.get(m)).map(([m, c]) => `<i class="m-${c}" style="width:${((100 * by.get(m)) / max).toFixed(1)}%"></i>`).join('')}</span></td>` +
+        `<td class="l q-ver" title="${esc(`${s.call} runs IonoSpotter ${s.version || '?'}`)}">${s.version ? `v${esc(s.version)}` : '–'}</td>` +
+        `<td class="q-n" title="${tip}">${num(cnt)}${mine.length !== cnt ? `<span class="all">(${num(mine.length)})</span>` : ''}</td><td class="q-bar" title="${tip}"><span>${modes.map(([m, c]) => `<i class="m-${c}${modeOn(m) ? '' : ' x'}" style="width:${((100 * by.get(m)) / max).toFixed(1)}%"></i>`).join('')}</span></td>` +
         `<td class="l q-on"><button type="button" class="small" data-info="${esc(s.call)}" aria-haspopup="dialog" title="${esc(`${s.call}: its bands, their ranges and their decoders`)}">${bands.size ? `${plural(bands.size, 'band')} · ${plural(kinds.size, 'mode')}` : 'nothing now'}</button></td>` +
         `<td class="l q-wf">${s.wf ? Object.entries(ST_PAGES).map(([k, n]) => `<a href="${stHash(s.call, k)}" title="${esc(`${s.call}'s ${n}`)}" aria-label="${esc(`${s.call}'s ${n}`)}">${SkTheme.icon(k)}</a>`).join('') : '<span class="mut">not shared</span>'}</td>` +
         `<td class="q-since">${up > 0 ? (d ? `${d} d ${hr} h` : `${hr} h ${Math.floor((up % 3600) / 60)} min`) : ''}</td></tr>`;
     }).join('') + '</tbody>';
 }
-// a QTH's row or its diamond: only its spots; again: everyone's
+// a QTH's name beside the map or its diamond: only its spots; again: everyone's
 function pickStation(call) {
   if (Dxc.srcOnly() === call) Dxc.setAll('src'); else Dxc.setOnly('src', call);
 }
 $('#qth').addEventListener('click', (e) => {
-  if (eyeClick(e) || e.target.closest('a')) return;
   const info = e.target.closest('button[data-info]');
-  if (info) { stationInfo(info.dataset.info); return; }
-  const tr = e.target.closest('tr[data-st]');
-  if (tr) pickStation(tr.dataset.st);
+  if (info) stationInfo(info.dataset.info);
 });
 $('#ladder').addEventListener('click', (e) => eyeClick(e));
 // what is filtered now, over the map: a chip each, and "clear all"

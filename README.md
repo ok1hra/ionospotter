@@ -1570,7 +1570,9 @@ meson compile -C build
 meson test -C build            # offline gates, no radio needed
 ```
 
-The build produces `build/ionospotter` and the tools below.
+The build produces `build/ionospotter` and the tools below. It is a
+development build — its version ends in `-dev` — and an IonoSpotter Panorama
+does not take its spots: only the released AppImages upload there.
 `packaging/appimage/build.sh` builds the AppImage in a Debian 12 container
 (podman) and runs every gate there first; `packaging/appimage/smoke.sh`
 checks the result, here or in a clean Debian 12 (`--container`). The `golden`

@@ -63,9 +63,9 @@ export const SCENES = {
   linkmap: { views: ['desktop', 'mobile'], path: '/linkmap.html', wait: 2000 },
   // the IonoSpotter Server's pages (web-server/), their data from fakeserver.mjs
   server: { views: [...MAIN, 'wide', 'low'], viewer: 'server', full: true, ready: "document.querySelector('#qth tbody tr')", wait: 1200 },
-  // … filtered to one QTH: its paths on the map, its numbers in both tables
-  'server-one': { views: MAIN, viewer: 'server', ready: "document.querySelector('#qth tr.hi')", wait: 600,
-    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#qth tr[data-st=\"W1TST\"] .q-call button').click()"); } },
+  // … filtered to one QTH beside the map: its paths on the map, its numbers in the modes' table
+  'server-one': { views: MAIN, viewer: 'server', ready: "document.querySelector('#side li.hi')", wait: 600,
+    run: async (p) => { await p.until("document.querySelector('#side li button')"); await p.eval("document.querySelector('#side li[data-st=\"W1TST\"] button').click()"); } },
   // … a station's own pages in the server's frame, the message where one cannot be shown, its bands and decoders
   'server-st': { views: [...MAIN, 'low'], viewer: 'server', path: '/#st/OK1TST/status', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
   'server-st-stats': { views: MAIN, viewer: 'server', path: '/#st/OK1TST/stats', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelector('#chart-spots svg')", wait: 1500 },
