@@ -1195,7 +1195,7 @@ function renderDatalog(dl) {
 function renderUplink(u) {
   const el = $('#server-state');
   if (!el) return;
-  if (!u || !u.on) { el.innerHTML = ''; return; }
+  if (!u || !u.on) { el.innerHTML = u && u.why ? `<br>Now: <span class="warn">off</span> — ${esc(u.why)}` : ''; return; }
   const since = u.since ? new Date(u.since * 1000).toISOString().slice(11, 16) + ' UTC' : '';
   const st = u.state === 'connected' ? `<span class="ok">connected${u.server ? ` to ${esc(u.server)}` : ''}</span>`
     : u.state === 'refused' ? `<span class="bad">refused${u.why ? `: ${esc(u.why)}` : ''}</span>`
@@ -7643,7 +7643,8 @@ function wzSkip(step) {
   if (step === 'board' || step === 'stream') return src !== 'hpsdr-p1';
   // another program beside this spotter: only on a second IP (Pavel Demin's 122.88 receiver's)
   if (step === 'share') return src !== 'hpsdr-p1' || (!!b && b.stock !== 'p1-122');
-  if (step === 'ant' || step === 'server') return src === 'hub';
+  if (step === 'ant') return src === 'hub';
+  if (step === 'server') return !wzSrvAsked(src);
   // the fast receivers alone (a Zynq-7010's fast variant): no band, nothing to decode
   if (step === 'bands' || step === 'modes') return src === 'hpsdr-p1' && wzVal('wz-stream') === 'skrs-fast' && !!b && !b.fast_slots;
   return false;
@@ -7691,6 +7692,8 @@ function wzSrvCap() {
   return { users: acc ? num('access.users', 20) : 0, perIp: acc ? num('access.per_ip', 1) : 0, kbps: num('server.kbps', 0) };
 }
 // what is wrong with the server's fields ('' = nothing) — config.c's rules
+// a worker's spots go out through its hub; a test signal's stations are not on the air: never sent (pano_synthetic)
+const wzSrvAsked = (src) => src === 'hpsdr-p1';
 let wzSrvSpots = false;                               // shared now with the waterfall off (Settings): the guide leaves it so
 function wzSrvBad(s) {
   if (!s.said) return 'choose one: share, or not now';
@@ -7828,7 +7831,8 @@ function wzShow() {
       (own.length ? `each its own width: ${plan.bands.map((b) => `${esc(b.name)} ${(b.rate || st.rate) / 1000} k`).join(', ')}.` : `${st.rate / 1000} kHz each.`));
     if (!(plan.fast && !plan.cap)) li.push(`Decoded: <b>${MX_MODES.filter(([k]) => st.modes[k]).map(([, l]) => l).join(', ') || 'nothing'}</b>${st.modes.cw ? `, CW with ${st.eng === 'v4' ? 'v4.1 DeepCW' : 'v3.1'}` : ''} — about ${plan.cpu.toFixed(1)} CPU cores. Per band and with schedules: Bands & modes → Modes and schedules.`);
     li.push(st.call ? `Spots under <b>${esc(st.call)}</b>${st.loc ? ` from ${esc(st.loc)}` : ''}.` : '<span class="bad">No call yet — the spots need one.</span>');
-    if (st.src !== 'hub') {
+    if (st.src === 'mock') li.push('Nothing goes to an IonoSpotter Panorama: a test signal is never sent there.');
+    if (wzSrvAsked(st.src)) {
       li.push(st.srv.on ? `The spots also to the <b>IonoSpotter Panorama</b> at ${esc(st.srv.url.replace(/^wss?:\/\//i, '').replace(/\/up$/, ''))}` +
         `${st.srv.name ? ` as “${esc(st.srv.name)}”` : ''}${st.srv.wf ? (() => { const c = wzSrvCap(); return `, the waterfall shared through it (${c.users ? `${c.users} viewer${c.users === 1 ? '' : 's'} at once, with this page's` : 'no limit on viewers'}${c.kbps ? `, ${c.kbps} kbit/s at most` : ''})`; })() : ''}.`
         : 'Not on an IonoSpotter Panorama.');
@@ -7847,7 +7851,7 @@ function wzShow() {
     // Save and start needs a plan that can run: a call, and bands that fit the board (the red lines above say so);
     // "review first" stays, as before
     const why = !st.call ? 'the spots need a call — the first step' : rp && !plan.fits ? 'too many bands for the receivers — go back and take some off'
-      : st.src !== 'hub' && wzSrvBad(st.srv) ? `${wzSrvBad(st.srv)} — the step before` : '';
+      : wzSrvAsked(st.src) && wzSrvBad(st.srv) ? `${wzSrvBad(st.srv)} — the step before` : '';
     $('#wz-next').disabled = !!why;
     $('#wz-next').title = why;
   }
@@ -7978,7 +7982,7 @@ function wzApply() {
   if (st.modes.cw) set('decode.engine', st.eng);
   set('feed.call', st.call);
   set('station.locator', st.loc);
-  if (st.src !== 'hub') {                             // a worker's spots go out through its hub
+  if (wzSrvAsked(st.src)) {
     const tick = (n, v) => { const e = $(`[name="${n}"]`); if (e) { e.checked = v; e.dispatchEvent(new Event('change', { bubbles: true })); } };
     tick('server.enabled', st.srv.on);
     if (st.srv.on) {
@@ -8000,7 +8004,7 @@ function wzApply() {
   }
   drawBands(withSegments(list, st.rate));
   setDirty(true);
-  for (const p of ['station', 'receiver', 'bands', 'decoders', ...(st.src !== 'hub' ? ['spots'] : [])]) {
+  for (const p of ['station', 'receiver', 'bands', 'decoders', ...(wzSrvAsked(st.src) ? ['spots'] : [])]) {
     const b = document.querySelector(`#set-tabs button[data-pane="${p}"]`);
     if (b) b.classList.add('chg');
   }
@@ -8020,7 +8024,7 @@ async function wzFinish(save) {
   // "not now" said for the first time: kept by the station, so neither the
   // guide nor the page takes it for never asked
   const sv = wzState().srv, p = pano.d;
-  if (wzVal('wz-src') !== 'hub' && sv.said && !sv.on && p && !p.on && !p.answer && !$('[name="server.url"]').value) panoAnswer('later').catch(() => {});
+  if (wzSrvAsked(wzVal('wz-src')) && sv.said && !sv.on && p && !p.on && !p.answer && !$('[name="server.url"]').value) panoAnswer('later').catch(() => {});
   const inst = wzApply(), msg = $('#set-msg');
   if (inst) {
     showPane('receiver');
@@ -8370,6 +8374,9 @@ function inlineWarn() {
   const shs = $('[name="share.enabled"]');
   warnAt(shs && shs.closest('label'), 'w-share', chk('share.enabled') && !document.querySelector('#share-rows .sh-in:checked')
     ? 'no band is ticked: the programs find this PC, but every receiver gets zeros' : '');
+  const srv = $('[name="server.enabled"]');
+  warnAt(srv && srv.closest('label'), 'w-srv', chk('server.enabled') && val('radio.type') === 'mock'
+    ? 'nothing is sent: the source is the test signal (Receiver → Source)' : '');
   const rbn = $('[name="rbn.enabled"]');
   warnAt(rbn && rbn.closest('label'), 'w-rbn', !chk('rbn.enabled') ? ''
     : !call ? 'the RBN needs Station → Call (the spots go out under it)'

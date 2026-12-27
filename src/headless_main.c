@@ -2112,6 +2112,14 @@ static const char *supervisor_json(void) {
                                                           : "null";
 }
 
+/* The synthetic source's stations are not on the air: they never go to a
+ * Panorama, whatever [server] says (Dan, 2026-12-27) — but for the gates,
+ * whose Panorama is a stand-in. */
+static gboolean pano_synthetic(const SkimHdConfig *c) {
+  return c->source == SKIM_HD_SOURCE_MOCK && !g_getenv("SKIM_PANO_TEST");
+}
+#define PANO_SYNTHETIC_WHY "the test signal (no radio) is never sent to a Panorama"
+
 /* [archive] asked for (whether it could be opened or not). */
 static gboolean c_archive_wanted(const Hd *h) { return h->cfg.archive_dir != NULL; }
 
@@ -2447,6 +2455,8 @@ static void status_build(Hd *h, gboolean print) {
     char *uj = skim_uplink_status_json(h->uplink);
     g_string_append(json, uj);
     g_free(uj);
+  } else if (h->cfg.server_on && pano_synthetic(&h->cfg)) {
+    g_string_append(json, "{\"on\":false,\"why\":\"" PANO_SYNTHETIC_WHY "\"}");
   } else {
     g_string_append(json, "{\"on\":false}");
   }
@@ -5192,7 +5202,7 @@ static char *web_panorama(GHashTable *q, SkimHdWebWho who, guint *st, const char
    * address there already (shared once, turned off since: an answer), a
    * development build (the Panorama takes releases) and the synthetic source
    * — but for the gates */
-  const gboolean real = g_getenv("SKIM_PANO_ASK") || (!SKIMMER_BUILD[0] && c->source != SKIM_HD_SOURCE_MOCK);
+  const gboolean real = !pano_synthetic(c) && (!SKIMMER_BUILD[0] || g_getenv("SKIM_PANO_TEST"));
   gboolean last = FALSE;
   const gboolean due = skim_pano_ask_due(&h->pano, g_get_real_time() / G_USEC_PER_SEC, &last);
   const gboolean ask = due && real && !c->server_on && !c->server_url && c->feed_call && c->feed_call[0] &&
@@ -5202,7 +5212,7 @@ static char *web_panorama(GHashTable *q, SkimHdWebWho who, guint *st, const char
   g_string_append_printf(o, "{\"on\":%s,\"answer\":%s%s%s,\"ask\":%s,\"last\":%s,\"again_days\":%d,\"users\":%u,\"sample\":[",
                          c->server_on ? "true" : "false", w ? "\"" : "", w ? w : "null", w ? "\"" : "",
                          ask ? "true" : "false", ask && last ? "true" : "false", SKIM_PANO_AGAIN_S / 86400, c->access_users);
-  if (c->feed_call && c->feed_call[0] && c->source != SKIM_HD_SOURCE_HUB) {
+  if (c->feed_call && c->feed_call[0] && c->source != SKIM_HD_SOURCE_HUB && !pano_synthetic(c)) {
     GPtrArray *m = g_ptr_array_new_with_free_func(g_free);
     SkimUpHello hi = { .proto = SKIM_UP_PROTO, .wf = c->server_on ? c->server_waterfall : TRUE,
                        .users = c->access_users, .per_ip = c->access_per_ip, .stats = TRUE };
@@ -8677,7 +8687,9 @@ int main(int argc, char **argv) {
     g_free(pp);
   }
   if (c->server_on && c->server_url) {          /* [server]: docs/SERVER.md */
-    if (!c->feed_call || !c->feed_call[0]) {
+    if (pano_synthetic(c)) {
+      g_warning("server: %s — not connected", PANO_SYNTHETIC_WHY);
+    } else if (!c->feed_call || !c->feed_call[0]) {
       g_warning("server: no [feed] call — it is the station's name on the Panorama; not connected");
     } else {
       char *key = g_build_filename(g_get_user_state_dir(), "ionospotter", "uplink.key", NULL);

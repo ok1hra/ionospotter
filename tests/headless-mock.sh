@@ -162,7 +162,7 @@ export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((GP + 5))   # never the LAN's instances
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
-export SKIM_PANO_ASK=1                                  # the question about the Panorama on this build and source too
+export SKIM_PANO_TEST=1                                  # the question about the Panorama on this build and source too
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
 # [inbox] (inbox.h): two messages kept from before — JS8 to the call, an OHF file
 # to its /P — and the id given last (after a message deleted)

@@ -553,7 +553,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   advance nor turned on by an update; "Share spots and RX" is one decision;
   a manager is asked once and reminded once (30 days), "no" is for good and
   stays on this PC; what goes out is shown first, built by the uplink's own
-  code. Gates `pano-ask`, `headless-mock`. → docs/SERVER.md ("Asking")
+  code. The mock source is never sent (`pano_synthetic`). Gates `pano-ask`,
+  `headless-mock`, `server-mock`. → docs/SERVER.md ("Asking")
 - **A low, wide window** (`stLayout` in app.js, `SkMap.compact`) — Status in
   three columns that scroll apart, the map's menus in its corners, a folding
   top bar, an own window. Decided by the window alone, never by the layout
