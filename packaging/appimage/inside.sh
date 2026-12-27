@@ -102,6 +102,7 @@ cp /pkg/ionospotter.svg /build/ionospotter-server.svg
   --custom-apprun /pkg/AppRun-server
 left=$(cd $S/usr/lib 2>/dev/null && shopt -s nullglob && for l in "${SYSTEM_LIBS[@]}"; do for f in $l; do echo "$f"; done; done)
 if [[ -n $left ]]; then echo "inside.sh: system libraries in the server's AppDir: $left" >&2; exit 1; fi
-rm -f IonoSpotter_Server*-x86_64.AppImage
+# (linuxdeploy names the file by the .desktop's Name=)
+rm -f IonoSpotter_Panorama*-x86_64.AppImage
 LINUXDEPLOY_OUTPUT_VERSION=$VERSION /build/linuxdeploy --appdir $S "${EXCL[@]}" --output appimage
-mv IonoSpotter_Server*-x86_64.AppImage "/out/ionospotter-server-$VERSION-x86_64.AppImage"
+mv IonoSpotter_Panorama*-x86_64.AppImage "/out/ionospotter-server-$VERSION-x86_64.AppImage"

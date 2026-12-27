@@ -69,7 +69,7 @@ export function answer(url, method, spots) {
     return { now, locator: 'JN79', spots: out };
   }
   if (p === '/api/stations') {
-    return { name: 'IonoSpotter Server', version: '0.0.0', now, telnet: 7, telnet_at: 'spots.example.org:7300', ops: 4, note,
+    return { name: 'IonoSpotter Panorama', version: '0.0.0', now, telnet: 7, telnet_at: 'spots.example.org:7300', ops: 4, note,
       stations: ST.map((s, i) => ({ ...s, stats: s.wf && s.call !== 'W1TST', version: ['0.20.2', '0.20.2', '0.20.1', '0.19.0', '0.20.2', '0.18.12', '0.17.9'][i], since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })) };
   }
   if (p === '/api/station') return bandsOf(u.searchParams.get('call')) || { ok: false, error: 'this station is not online' };

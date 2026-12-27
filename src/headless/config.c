@@ -307,13 +307,13 @@ static const char DEFAULT_CONFIG[] =
   "# [feed] call (its base). groups = JS8 groups (@EMCOMM) and OHF names\n"
   "# (#NET) watched beside the calls, separated by spaces; 16 in all\n"
   "enabled=true\ncalls=\ngroups=\n"
-  "\n[server]\n# an IonoSpotter Server (docs/SERVER.md): this station's spots go to it\n"
+  "\n[server]\n# an IonoSpotter Panorama (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; [feed] call is the\n"
-  "# station's name there. waterfall = visitors of the server may watch and\n"
-  "# hear this waterfall through it — the server passes them on, no address\n"
-  "# of this PC is ever shown; how many at once is [access] users (the server\n"
-  "# takes it too); kbps = their bytes a second to the server (0 = no cap;\n"
+  "# station's name there. waterfall = the Panorama's visitors may watch and\n"
+  "# hear this waterfall through it — it passes them on, no address\n"
+  "# of this PC is ever shown; how many at once is [access] users (the\n"
+  "# Panorama takes it too); kbps = their bytes a second to it (0 = no cap;\n"
   "# Visitors → Access → Measure the connection fills it: 3/4 of the upload).\n"
   "# name = a word or two shown there.\n"
   "enabled=false\n#url=wss://ionospotter.remoteqth.com/up\n#waterfall=false\n#kbps=0\n#name=\n"
@@ -1664,7 +1664,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     if (uri) { g_uri_unref(uri); }
     if (!ok_u) {
       g_free(u);
-      return bad(error, path, "[server] url: wss://host/up (the server's address as its manager gives it)");
+      return bad(error, path, "[server] url: wss://host/up (the Panorama's address as its manager gives it)");
     }
     h->server_url = u;
   }

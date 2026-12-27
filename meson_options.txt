@@ -3,7 +3,7 @@
 # (-Drelease_build=true); any other build names itself a development build:
 # '-g<commit>[-dirty]' from that script, else '-dev'. Only a release AppImage
 # replaces itself with a newer release (src/headless/update.h), and only a
-# release may upload to an IonoSpotter Server (docs/SERVER.md).
+# release may upload to an IonoSpotter Panorama (docs/SERVER.md).
 option('build_suffix', type : 'string', value : '',
        description : 'build suffix after the version, empty = -dev')
 option('release_build', type : 'boolean', value : false,

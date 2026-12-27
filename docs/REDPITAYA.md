@@ -489,7 +489,7 @@ own. `wzOpen` reads the form into it; its steps (`WZ_STEPS`):
   band's low edge; or one width for all;
 - **modes** and the CW engine (a new spotter: v4.1 DeepCW, marked
   recommended — `.rec`);
-- **server** — the IonoSpotter Server (`WZ_SERVER`, `wzSrvCap`; SERVER.md);
+- **server** — the IonoSpotter Panorama (`WZ_SERVER`, `wzSrvCap`; SERVER.md);
   Dan, 2026-12-09: preset for a new station even before that host served
   the server;
 - **plan** — what will be done, with the board's diagram.

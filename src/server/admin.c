@@ -270,7 +270,7 @@ static void post_login(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path
     GError *e = NULL;
     if (!setup || !skim_hd_manager_setup_ok(a->mgr, setup)) {
       skim_hd_manager_failed(a->mgr, addr, now);
-      char *w = g_strdup_printf("the setup code is wrong — it is in the server's log and in %s",
+      char *w = g_strdup_printf("the setup code is wrong — it is in the Panorama's log and in %s",
                                 skim_hd_manager_setup_path(a->mgr));
       reply_err(a, msg, path, 403, w);
       g_free(w);
@@ -326,14 +326,14 @@ static void post_client(SkimSrvAdmin *a, SoupServerMessage *msg, const char *pat
   gboolean ok = TRUE;
   if (strcmp(act, "release") == 0) {
     ok = skim_srv_clients_release(a->cfg.clients, up);
-    if (ok) { skim_srv_up_kick(a->cfg.up, up, "key", "the server's manager released this call's key — connect again"); }
+    if (ok) { skim_srv_up_kick(a->cfg.up, up, "key", "the Panorama's manager released this call's key — connect again"); }
   } else if (strcmp(act, "block") == 0) {
     skim_srv_clients_block(a->cfg.clients, up, TRUE);
-    skim_srv_up_kick(a->cfg.up, up, "blocked", "the server's manager blocked this call");
+    skim_srv_up_kick(a->cfg.up, up, "blocked", "the Panorama's manager blocked this call");
   } else if (strcmp(act, "unblock") == 0) {
     skim_srv_clients_block(a->cfg.clients, up, FALSE);
   } else if (strcmp(act, "drop") == 0) {
-    ok = skim_srv_up_kick(a->cfg.up, up, "full", "the server's manager dropped the connection");
+    ok = skim_srv_up_kick(a->cfg.up, up, "full", "the Panorama's manager dropped the connection");
   } else {
     reply_err(a, msg, path, 400, "action=release|block|unblock|drop");
     return;
@@ -402,11 +402,11 @@ static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, 
     reply_err(a, msg, path, 405, "GET or POST");
   } else if (!from_ok(a, addr)) {                       /* not even the sign-in: from elsewhere nothing */
     reply_err(a, msg, path, 403, addr[0] ? "not from this address ([admin] from)"
-                                          : "never through the proxy — an SSH tunnel to the server's listen port (docs/SERVER.md \"The manager\")");
+                                          : "never through the proxy — an SSH tunnel to the Panorama's listen port (docs/SERVER.md \"The manager\")");
   } else if (!post && strcmp(path, "/api/admin/state") == 0) {
     get_state(a, msg, path, addr);
   } else if (post && !same_origin(msg)) {
-    reply_err(a, msg, path, 403, "from this server's own page only");
+    reply_err(a, msg, path, 403, "from the Panorama's own page only");
   } else if (post && strcmp(path, "/api/admin/login") == 0) {
     GHashTable *f = form(msg);
     post_login(a, msg, path, addr, f);

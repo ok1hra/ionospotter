@@ -3,7 +3,7 @@
 How the page looks and why, and how a change of its look is made and
 checked. It holds for every page of the project: the station's (`web/`),
 Fast RX (`rx.html`), the extractors' comparison (`extractors.html`), the
-map in a frame (`linkmap.html`) and the IonoSpotter Server's
+map in a frame (`linkmap.html`) and the IonoSpotter Panorama's
 (`web-server/`). How the page is built is [WEB.md](WEB.md).
 
 **Read this before any change to a stylesheet, to the page's HTML or to

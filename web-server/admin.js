@@ -113,7 +113,7 @@ $('#adm-upd').addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-upd]');
   if (!b || !A.upd) return;
   const act = b.dataset.upd, u = A.upd;
-  if (act === 'install' && !confirm(`Install ${u.ready || u.latest} and restart the server? The stations reconnect by themselves and send what they kept meanwhile.`)) return;
+  if (act === 'install' && !confirm(`Install ${u.ready || u.latest} and restart the Panorama? The stations reconnect by themselves and send what they kept meanwhile.`)) return;
   if (act === 'rollback' && !confirm(`Put ${u.prev} back in place of ${u.version} and restart? ${u.version} is then not installed again — the next release is.`)) return;
   b.disabled = true;
   const d = await api('update', { action: act });

@@ -988,7 +988,7 @@ spots.tsv's 9th field a second word (`…,a`), status.json's band `alone`
 {FT8, FT4, JS8, WSPR, OHF} (counted since the start); the DX cluster draws
 a mast and the letter at the message's right end (`aloneIcon` in dxc.js);
 Statistics → Phasing's head sums CW's mean gain, the messages merging
-added and these spots (`phaseSummary` in app.js). The IonoSpotter Server
+added and these spots (`phaseSummary` in app.js). The IonoSpotter Panorama
 gets it too: SkimUpSpot `alone` (uplink_proto.c: "a", "b" or "ab",
 anything else dropped on parse), merge.c's entry with its first spotter's
 (as its numbers) and each reporter's, "A alone" in server-app.js's +N

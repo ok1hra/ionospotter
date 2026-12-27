@@ -1,4 +1,16 @@
-# IonoSpotter Server
+# IonoSpotter Panorama (`ionospotter-server`)
+
+**The name** (Dan, 2026-12-27): IonoSpotter Panorama, the IonoSpotter Server
+up to 0.20.2 — "Server" sounded like a cloud service, and the program is one
+anybody runs on a PC of their own. For now only the texts a user reads
+have it: both pages, the setup guide, the telnet greeting, the messages,
+the manual. The program and its asset (`ionospotter-server`), its paths, unit
+and user, the keys (`[server]`, `[feed] server`) and `web-server/` stay: a
+running one updates itself by the asset's exact name, and a station's
+configuration holds the keys. A `[server] name = IonoSpotter Server` that the
+first start of an older version wrote counts as the default and shows as
+IonoSpotter Panorama. In a new text of the interface "server" is only the PC
+it runs on or a key; below, "the server" is this program.
 
 `ionospotter-server` gathers the spots of many IonoSpotters into one stream:
 one DX cluster and map, a filter by station, a comparison of two or more
@@ -159,7 +171,7 @@ both AppImages of a release with one key and one password. CI
 
 ## The station's side
 
-`[server]` in headless.ini (Settings → Spots out → IonoSpotter Server):
+`[server]` in headless.ini (Settings → Spots out → IonoSpotter Panorama):
 `enabled`, `url` (`wss://host/up`), `name` (≤ 40 characters, shown
 there), `waterfall` and `kbps` ("The waterfall through the server").
 `[feed] server` = the modes that go (Where the spots go; every mode by
@@ -192,7 +204,7 @@ first start (then exit 2: `[server] host` must be set). The state:
 [server]
 listen = 127.0.0.1:8090      ; apache passes it here — never a public address
 host = spots.example.org     ; the public names (comma-separated): a station signs it
-name = IonoSpotter Server
+name = IonoSpotter Panorama
 [clients]
 allow_dev = false            ; builds with a suffix too (tests only)
 max = 500                    ; stations online at once
@@ -298,7 +310,8 @@ On Home, in the order Dan gave (2026-12-27): the map over the page's whole
 width with the QTHs in a column at its left, the modes' table, the QTHs' own
 table, the DX cluster last. One filter holds for all four (the QTHs' table
 takes all of it but the station), the cluster's (`Dxc`, docs/WEB.md "One
-filter for the page"); what is filtered now stands as chips over the map (`#sv-chips`), beside the age
+filter for the page"); what is filtered now stands as chips over the map
+(`#sv-chips`), beside the age
 (5 / 10 / 15 / 30 min). What can be filtered is what the QTHs counted supply
 (`Dxc.supplied`: the bands and modes they decode now or have spots of): one
 QTH alone leaves only its own in the table and in the columns' filters (Dan,
@@ -331,7 +344,8 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
   station or leaves it out, its name shows it alone — again: everyone —,
   **all** brings all back; the number is what it heard with the page's other
   filters on. The same filter as the diamonds and the cluster's
-  (`Dxc.setSrc`, `setOnly`, `setAll`). A station that has just gone stays, "offline", while its spots are on the page. The column is as high as
+  (`Dxc.setSrc`, `setOnly`, `setAll`). A station that has just gone stays,
+  "offline", while its spots are on the page. The column is as high as
   the map and scrolls on its own; under 1056 px it is one row over the map
   that moves sideways. The station shown alone is moved into sight.
 - **Modes by band and continent** (`#ladder`, `drawModes`): the station's
@@ -347,8 +361,8 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
   page's filters by band, mode and continent kept; a mode left out stays grey
   in the bar and in brackets in the number, as in the modes' table — Dan,
   2026-12-27), how many bands and modes it decodes now, its three pages, how
-  long it is online. **An overview, no
-  filter** (Dan, 2026-12-27; it had an eye and a row's click until then): the
+  long it is online. **An overview, no filter** (Dan, 2026-12-27; it had an
+  eye and a row's click until then): the
   filter by station is the column beside the map, the diamonds and the
   cluster's Heard by; a station left out there stays in the table as it is.
 - **A station's bands** (`stationInfo`, `#st-dlg`; Dan, 2026-12-27: it does
@@ -642,7 +656,8 @@ status.json `uplink.relay` {viewers, http, dropped}.
   stand-in DOM draws the header — stations, telnet, OPs —, the QTHs beside
   the map, their table with the version and without a filter, the telnet
   address, the pages' addresses and why one cannot be shown, a station's
-  bands, the filter's bands and modes of one QTH, the comparison's uniques and SNR by direction), `server-merge`
+  bands, the filter's bands and modes of one QTH, the comparison's uniques
+  and SNR by direction), `server-merge`
   (entries: within / beyond the frequency and the time, the digital 50 Hz,
   the counts, expiry), `server-telnet` (the dialect, every station's line,
   not-CQ never, a bad call asked again, 8 an address), `server-compare` (the

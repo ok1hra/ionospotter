@@ -221,7 +221,7 @@ static void bind_key(Conn *c) {
   switch (skim_srv_clients_check(c->u->cfg.clients, c->h.call, c->h.pk)) {
   case SKIM_SRV_KEY_OK: welcome(c); break;
   case SKIM_SRV_KEY_OTHER:
-    refuse(c, "key", "this call is bound to another installation's key — the server's manager can release it");
+    refuse(c, "key", "this call is bound to another installation's key — the Panorama's manager can release it");
     break;
   case SKIM_SRV_KEY_BLOCKED: refuse(c, "blocked", NULL); break;
   }
@@ -249,7 +249,7 @@ static void on_hello(Conn *c, const char *m, gsize len) {
     ok = skim_up_verify(pk, sig, txt, strlen(txt));
     g_free(txt);
   }
-  if (!ok) { refuse(c, "sig", "the signature does not hold for this server's name"); return; }
+  if (!ok) { refuse(c, "sig", "the signature does not hold for this Panorama's host name"); return; }
   if (h->build[0] && !u->cfg.allow_dev) {
     refuse(c, "dev", "a development build — only releases take part");
     return;

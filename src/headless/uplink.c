@@ -426,7 +426,7 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
   if (u->phase == P_CHALLENGE && strcmp(t, "challenge") == 0) {
     SkimUpChallenge c;
     if (!skim_up_challenge_parse(m, len, &c) || c.proto != SKIM_UP_PROTO) {
-      lost(u, "the server speaks another protocol");
+      lost(u, "the Panorama speaks another protocol");
       return;
     }
     g_mutex_lock(&u->lock);
@@ -568,7 +568,7 @@ static gpointer thread_main(gpointer data) {
 
 SkimUplink *skim_uplink_new(const SkimUplinkConfig *cfg, GError **error) {
   if (!cfg->call || !cfg->call[0]) {
-    g_set_error(error, ERR, 1, "[server] needs [feed] call: it is the station's name on the server");
+    g_set_error(error, ERR, 1, "[server] needs [feed] call: it is the station's name on the Panorama");
     return NULL;
   }
   GUri *uri = cfg->url ? g_uri_parse(cfg->url, G_URI_FLAGS_NONE, NULL) : NULL;

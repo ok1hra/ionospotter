@@ -32,7 +32,7 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - [Install](#install) · [Updates](#updates)
 - [Run](#run) · [First start](#first-start) · [As a service](#as-a-service) · [DeepCW](#deepcw)
 - [Running it on a public address](#running-it-on-a-public-address)
-- [The IonoSpotter Server](#the-ionospotter-server): many stations as one stream
+- [The IonoSpotter Panorama](#the-ionospotter-panorama): many stations as one stream
 - [Reference](#reference): spot archive, callsign filter, the station's PTT, the shared IQ, data for development, feed gate, tools, files, environment variables
 - [Build](#build) · [Making a release](#making-a-release)
 - [Credits](#credits) · [Licence](#licence)
@@ -81,12 +81,12 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - **Open to the world, safe to run.** Visitors sign in with their call and
   may be limited by seats; Settings need the manager's address and
   password. Releases are signed and update themselves.
-- **Many stations, one stream.** The IonoSpotter Server (a second
+- **Many stations, one stream.** The IonoSpotter Panorama (a second
   AppImage, behind apache2 with TLS) gathers every station's spots into one
   DX cluster and map, compares two or more stations fairly, gives one
   telnet port with them all and passes each station's waterfall to its
   visitors — the stations need no public address
-  ([The IonoSpotter Server](#the-ionospotter-server)).
+  ([The IonoSpotter Panorama](#the-ionospotter-panorama)).
 - **Several PCs, one radio, one place.** A hub passes bands to worker PCs —
   another IonoSpotter that finds the board busy joins as a helper by itself
   — with its whole configuration, takes back everything they make (spots,
@@ -163,8 +163,8 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
    [how](#settings-and-the-managers-password)). With no call set yet the
    **setup guide** opens by itself: call and locator, the receiver, the
    antennas and phasing, the bands and their width, the modes and the CW
-   engine, and whether to share the spots (and the waterfall) on the
-   IonoSpotter Server — offered ticked, the project's server filled in.
+   engine, and whether to share the spots (and the waterfall) on an
+   IonoSpotter Panorama — offered ticked, the project's own filled in.
    *Save and start* applies it.
 5. **Point a logger or cluster client** at `telnet localhost 7300`.
 6. **Correct the Red Pitaya's clock** after a while — Settings → Receiver →
@@ -668,11 +668,11 @@ Settings and Log stay closed until the password is set once, as above.
   IQ recordings (`[record]`), and `skimmer-compare/`, which scores the feed
   against another spotter with the Reverse Beacon Network as the referee.
 - **The Super Check Partial call list keeps itself current** in the background.
-- **Its spots to an IonoSpotter Server** (`[server]`, Settings → Spots out
-  → IonoSpotter Server; off by default): one connection made from here
+- **Its spots to an IonoSpotter Panorama** (`[server]`, Settings → Spots out
+  → IonoSpotter Panorama; off by default): one connection made from here
   (`wss://host/up`, no port opened, no public address), [feed] call is the
-  station's name there, the server's waterfall visitors optionally passed
-  through to this page — [The IonoSpotter Server](#the-ionospotter-server).
+  station's name there, the Panorama's waterfall visitors optionally passed
+  through to this page — [The IonoSpotter Panorama](#the-ionospotter-panorama).
 - **Deaf while you transmit, not fooled:** your station's controller (a
   logger, a sequencer, a script) tells IonoSpotter when it keys the
   transmitter — `POST /api/ptt`, from the local network, no sign-in — and
@@ -899,7 +899,7 @@ other; only Settings and Log wait until the password is set once
 
 An update and a restart from the page keep the telnet connections: the
 program execs itself in place and hands its telnet ports' sockets — the
-feed's, the RBN Aggregator's, the IonoSpotter Server's — to the new
+feed's, the RBN Aggregator's, the IonoSpotter Panorama's — to the new
 version, so a logger or the Aggregator stays connected and logged in and
 only gets no spots for the seconds of the restart. A crash, a restart by
 systemd and a reboot still drop them.
@@ -1262,9 +1262,10 @@ Then forward 443 (and 80, for the certificate) instead of 8074. nginx needs
 - The libraries' fixes: GLib, libsoup, curl, OpenSSL and SQLite come from the system
   — keep it updated (`unattended-upgrades`).
 
-## The IonoSpotter Server
+## The IonoSpotter Panorama
 
-`ionospotter-server` is a program of its own — its own AppImage,
+The IonoSpotter Panorama (`ionospotter-server`; the IonoSpotter Server up to
+0.20.2) is a program of its own — its own AppImage,
 `ionospotter-server-X.Y.Z-x86_64.AppImage`, in the same release and
 signed with the same key — for a machine with apache2 and a TLS
 certificate. Every IonoSpotter that sends it its spots
@@ -1281,17 +1282,17 @@ certificate. Every IonoSpotter that sends it its spots
   (what none of the others heard), and the world by DXCC;
 - **one telnet port** with every spot of every station, each under its own
   call (as the RBN);
-- **each station's own Status, Statistics and Waterfall** inside the server's
+- **each station's own Status, Statistics and Waterfall** inside the Panorama's
   page, and its bands, decoders and dials in a table: a station with `[server] waterfall = true` lets the
-  server's visitors watch and hear it — the speaker by a spot lists the
-  stations that heard it, the loudest first; the server passes the
+  Panorama's visitors watch and hear it — the speaker by a spot lists the
+  stations that heard it, the loudest first; the Panorama passes the
   station's own page over the connection the station made.
 
 A station needs no public address and no open port: it connects out (port
 443) and keeps the connection. Only released versions take part; the first
-connection binds a call to that installation's key — the server's manager
+connection binds a call to that installation's key — the Panorama's manager
 releases it after a reinstall, or blocks a call, on `admin.html` (through
-an SSH tunnel only, with the manager's password). The server's visitors
+an SSH tunnel only, with the manager's password). The Panorama's visitors
 sign in with nothing; their address and what they did are logged.
 
 Install (as root, Debian 12 or 13): the libraries (`packaging/install.sh
@@ -1304,7 +1305,7 @@ ionospotter-server-X.Y.Z-x86_64.AppImage --apache-config spots.example.org   # t
 
 Everything else — the protocol, the configuration, the comparison, the
 security: [`docs/SERVER.md`](docs/SERVER.md); the page: the manual's
-[IonoSpotter Server](docs/MANUAL.md#the-ionospotter-server).
+[IonoSpotter Panorama](docs/MANUAL.md#the-ionospotter-panorama).
 
 ## Reference
 
@@ -1570,7 +1571,7 @@ meson test -C build            # offline gates, no radio needed
 ```
 
 The build produces `build/ionospotter` and the tools below. It is a
-development build — its version ends in `-dev` — and an IonoSpotter Server
+development build — its version ends in `-dev` — and an IonoSpotter Panorama
 does not take its spots: only the released AppImages upload there.
 `packaging/appimage/build.sh` builds the AppImage in a Debian 12 container
 (podman) and runs every gate there first; `packaging/appimage/smoke.sh`

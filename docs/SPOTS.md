@@ -16,7 +16,7 @@ Network `docs/RBN.md`, the band's conditions `docs/CONDITIONS.md`.
 shows passes, whatever its mode or route: the page's spot log
 (`spotlog.c`, `/api/spots`, `<state>/ionospotter/spots.tsv`), the archive
 (its modes only), the spot database (every spot), the datalog, the
-IonoSpotter Server (its modes; never a peer's spot), the band's conditions
+IonoSpotter Panorama (its modes; never a peer's spot), the band's conditions
 (`prop.c`), the station's own dictionary (never a peer's), a running clock
 measurement (`ppm_rbn.c`: our own CW/RTTY CQ spots only). It sends nothing
 to the telnet feed, the RBN port or PSK Reporter — those are decided
@@ -222,7 +222,7 @@ MASTER.SCP, no near conflict), and the evidence extractor's callers
 applies. `heard_cb` (`headless_main.c`) takes a call once a band in
 10 min into `spot_log_add` with `spot_nocq`: the page's spot log
 (`/api/spots` `nocq`, spots.tsv's 9th field `nocq`), the archive (source
-`(not CQ)`), the database (flag 1), the datalog, the IonoSpotter Server
+`(not CQ)`), the database (flag 1), the datalog, the IonoSpotter Panorama
 (marked `nocq`, `docs/SERVER.md`); a worker's go up as `SPOTX` and the hub
 puts them in its log alone. **Never the telnet feed, the RBN port or PSK
 Reporter** — spot_log_add sends nothing out.

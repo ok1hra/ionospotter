@@ -180,7 +180,7 @@ static gboolean on_incoming(GSocketService *svc, GSocketConnection *conn, GObjec
     return TRUE;
   }
   Client *c = client_add(t, conn, ip, NULL);
-  char *greet = g_strdup_printf("%s — every station's spots (IonoSpotter Server)\r\n" PROMPT, t->name);
+  char *greet = g_strdup_printf("%s — every station's spots (IonoSpotter Panorama)\r\n" PROMPT, t->name);
   const gboolean ok = send_all(c, greet);
   g_free(greet);
   if (!ok) { drop(c); }
@@ -191,7 +191,7 @@ SkimSrvTelnet *skim_srv_telnet_new(const char *addr, guint16 port, const char *n
   SkimSrvTelnet *t = g_new0(SkimSrvTelnet, 1);
   t->svc = g_socket_service_new();
   t->clients = g_ptr_array_new_with_free_func(client_free);
-  t->name = g_strdup(name && name[0] ? name : "IonoSpotter Server");
+  t->name = g_strdup(name && name[0] ? name : "IonoSpotter Panorama");
   /* the listener (and the clients) of before an exec of ourselves, by the
    * address asked and the port */
   const char *ad = addr && addr[0] ? addr : "";
