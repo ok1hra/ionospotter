@@ -12,6 +12,13 @@
  * lost in a crash but a torn last line's one frame, and the order two threads
  * wrote in does not matter. Opening it writes it anew, a line a day.
  *
+ * Beside the counts the packets themselves, the last SKIM_IGATE_PACKETS that
+ * went to APRS-IS (2026-12-27, Dan: "není jasné co se odesílá do aprs-is, a
+ * pokud je to třeba poloha, kde tu stanici v aprs.fi najdu"): each as it was
+ * written to the server, in a file of its own beside the counts'
+ * (<state>/igate-packets.tsv: unix s, kind, the line) — appended to, written
+ * anew with the newest at each start and every PACKETS_REWRITE appends.
+ *
  * Threading: any thread (the igate's senders add, the main loop reads); the
  * disk is never written under the lock the reader takes.
  *
@@ -43,12 +50,19 @@ void           skim_igate_hist_free(SkimIgateHist *h);
 
 /* One more sent, at t_s (unix s). */
 void           skim_igate_hist_add(SkimIgateHist *h, SkimIgateSent kind, gint64 t_s);
+/* The packet that went to APRS-IS then (its line, no CRLF): the last
+ * SKIM_IGATE_PACKETS are kept. A count of its own is skim_igate_hist_add's. */
+#define SKIM_IGATE_PACKETS 100
+void           skim_igate_hist_packet(SkimIgateHist *h, SkimIgateSent kind, gint64 t_s, const char *line);
 
 /* ,"igate":{"since":…,"total":[a kind each],"last":[unix s or null each],
  * "days":[["2026-12-26",a kind each],…]} for stats.json — the newest day
  * first, only days something went, SKIM_IGATE_HIST_DAYS at most (total holds
- * every day). The leading comma included; nothing without h. */
+ * every day), "packets":[[unix s,kind,"line"],…] the newest first. pub (a
+ * visitor from outside): a message's text is left out of its line — who wrote
+ * to whom stays; it is between two people, or a phone number for a gateway.
+ * The leading comma included; nothing without h. */
 #define SKIM_IGATE_HIST_DAYS 400
-void           skim_igate_hist_json(SkimIgateHist *h, GString *o);
+void           skim_igate_hist_json(SkimIgateHist *h, GString *o, gboolean pub);
 
 G_END_DECLS

@@ -385,12 +385,16 @@ static const char *line_at(Srv *s, guint i) { return i < s->lines->len ? g_ptr_a
 
 /* what the client says went (igate_hist.h keeps it): a count a kind */
 static gint went[SKIM_IGATE_SENT_N];
-static void sent_cb(SkimIgateSent kind, gint64 t, gpointer u) {
+static gint lines_ok;                  /* APRS-IS's with their packet, the others' without one */
+static void sent_cb(SkimIgateSent kind, gint64 t, const char *line, gpointer u) {
   if (u == went && t > 1700000000) { g_atomic_int_inc(&went[kind]); }
+  const gboolean aprs = kind == SKIM_IGATE_SENT_APRS_OHF || kind == SKIM_IGATE_SENT_APRS_JS8;
+  if (aprs ? line && strstr(line, ",qAO,") && !strpbrk(line, "\r\n") : !line) { g_atomic_int_inc(&lines_ok); }
 }
 static gboolean went_is(int ohf, int js8, int sh, int od, int had) {
   const int w[SKIM_IGATE_SENT_N] = { ohf, js8, sh, od, had };
-  gboolean ok = TRUE;
+  gboolean ok = g_atomic_int_get(&lines_ok) == ohf + js8 + sh + od + had;
+  g_atomic_int_set(&lines_ok, 0);
   for (guint k = 0; k < SKIM_IGATE_SENT_N; k++) {
     ok = ok && g_atomic_int_get(&went[k]) == w[k];
     g_atomic_int_set(&went[k], 0);

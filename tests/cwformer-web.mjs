@@ -108,9 +108,9 @@ function synth(text, wpm, amp, f, secs) {
   for (let i = 0; i < n; i++) { env += (key[i] - env) * 0.02; x[i] = amp * env * Math.sin(2 * Math.PI * f * i / rate) + 0.3 * gauss(); }
   return { x, ends };
 }
-// the palette's passband: two band-passes (RBJ) 250 Hz wide at the 600 Hz tone, to a 0.5 peak
-function passband(x) {
-  const w = 2 * Math.PI * 600 / 8000, q = 600 / 250, al = Math.sin(w) / (2 * q), a0 = 1 + al;
+// the palette's passband: two band-passes (RBJ) 250 Hz wide at the pitch, to a 0.5 peak
+function passband(x, pitch) {
+  const w = 2 * Math.PI * pitch / 8000, q = pitch / 250, al = Math.sin(w) / (2 * q), a0 = 1 + al;
   const b0 = al / a0, b2 = -al / a0, a1 = -2 * Math.cos(w) / a0, a2 = (1 - al) / a0;
   for (let pass = 0; pass < 2; pass++) {
     let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
@@ -148,16 +148,19 @@ async function read(x) {
   return em;
 }
 
-// text, WPM, amplitude (noise 0.3), tone Hz, seconds, through the passband
+// text, WPM, amplitude (noise 0.3), tone Hz, seconds, through the passband: the
+// waterfall's pitches (300 … 1200 Hz, 500 the default), 600 as Fast RX hands it
 const cases = [['CQ DE OK1HRA OK1HRA K', 25, 0.5, 600, 12, false], ['R 599 TU', 18, 1.0, 590, 6, false],
   ['CQ TEST S51DX', 28, 0.3, 600, 8, false], ['5NN 15 TU', 35, 0.3, 640, 6, false],
-  ['CQ DE OK1HRA OK1HRA K', 25, 0.5, 600, 12, true], ['CQ TEST S51DX', 28, 0.3, 600, 8, true]];
+  ['CQ DE OK1HRA OK1HRA K', 25, 0.5, 600, 12, true], ['CQ TEST S51DX', 28, 0.3, 600, 8, true],
+  ['CQ DE OK1HRA OK1HRA K', 25, 0.5, 500, 12, true], ['CQ TEST S51DX', 28, 0.3, 500, 8, true], ['CQ DE OK1HRA OK1HRA K', 25, 0.5, 300, 12, true],
+  ['CQ DE OK1HRA OK1HRA K', 25, 0.5, 1200, 12, true]];
 const delays = [];
 for (const [text, wpm, amp, f, secs, bp] of cases) {
   const { x, ends } = synth(text, wpm, amp, f, secs);
-  const em = await read(bp ? passband(x) : x);
+  const em = await read(bp ? passband(x, f) : x);
   const got = em.map((e) => e.text).join('').replace(/ +/g, ' ').trim();
-  check(got === text, `"${text}" ${wpm} WPM${bp ? ', 250 Hz passband' : ''}: "${got}"`);
+  check(got === text, `"${text}" ${wpm} WPM at ${f} Hz${bp ? ', 250 Hz passband' : ''}: "${got}"`);
   const keys = em.filter((e) => e.text.trim());
   if (got === text && keys.length === ends.length) keys.forEach((e, i) => { if (!e.fin) delays.push(e.t - ends[i]); });
 }

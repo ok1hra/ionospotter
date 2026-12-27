@@ -29,10 +29,11 @@
 // block that gave them less its delay — so a transmission stands at one
 // height in both columns although DeepCW writes it seconds later.
 //
-// The audio is the waterfall's (8 kHz, the tuned frequency at a 600 Hz
-// tone). The tone is the loudest keyed bin within 100 Hz of 600 Hz;
-// AUTOTUNE (once after each tuning, or the pill) moves the frequency heard
-// so it sits on 600 Hz.
+// The audio is the waterfall's (8 kHz, the tuned frequency at its CW pitch:
+// the list in its bar, 500 Hz by default — Dan, 2026-12-27: a palette opened
+// from a spot heard it at 600; Fast RX hands 600). The tone is the loudest
+// keyed bin within 100 Hz of the pitch; AUTOTUNE (once after each tuning, or
+// the pill) moves the frequency heard so it sits on the pitch.
 //
 // Opened by CW in the waterfall's bar or a click on a CW spot (⚙: "opens
 // on a CW spot"). Its settings and where it stands are this browser's
@@ -44,9 +45,10 @@
 /* global DeepCwNet, fmtKhz */
 
 const CwPal = (() => {
-  const RATE = 8000, TONE = 600, BIN_HZ = 12.5, HOP = 120, HOP_S = HOP / RATE;
-  const LO_BIN = 16, HI_BIN = 80;                    // the strip: 200 … 1000 Hz
-  const NB = HI_BIN - LO_BIN + 1, TONE_BIN = TONE / BIN_HZ;
+  const RATE = 8000, BIN_HZ = 12.5, HOP = 120, HOP_S = HOP / RATE;
+  const NB = 65;                                     // the strip: the pitch ± 400 Hz (a low one: from 12.5 Hz up)
+  // the pitch the tuned frequency is heard at, and the strip's bins with it (setTone)
+  let TONE = 600, TONE_BIN = TONE / BIN_HZ, LO_BIN = TONE_BIN - 32, HI_BIN = LO_BIN + NB - 1;
   const WIN_S = 8, MARGIN_S = 2;                     // the window; its last 2 s stay tentative
   const RING = Math.ceil(WIN_S / HOP_S) + 64;        // frames kept
   const SEARCH_HZ = 100;
@@ -90,7 +92,7 @@ const CwPal = (() => {
 
   let el = null, open = false, stateT = 0, runT = 0;
   let worker = null, wReady = false, wError = '', busy = false, reqId = 0, lastMs = 0;
-  let fr = null;                                     // DeepCwNet.frames: the strip's bins
+  let fr = null, frLo = -1;                          // DeepCwNet.frames: the strip's bins (from frLo)
   const ring = new Float32Array(RING * NB);
   let fN = 0;                                        // frames seen since the last reset
   let clk = 0;                                       // samples heard since the palette opened (the rows' clock)
@@ -126,7 +128,25 @@ const CwPal = (() => {
     feedF(x);
     clk += x.length;
   }
+  // the host's pitch now (waterfall.js pitch(); none said: 600), whole bins:
+  // the strip and the tone's search move with it
+  function setTone() {
+    const w = wf(), hz = (w && w.cwPitch && w.cwPitch()) || 600;
+    TONE_BIN = Math.round(hz / BIN_HZ);
+    TONE = TONE_BIN * BIN_HZ;
+    LO_BIN = Math.max(1, TONE_BIN - 32);
+    HI_BIN = LO_BIN + NB - 1;
+    if (LO_BIN === frLo) return;
+    fr = DeepCwNet.frames(LO_BIN, HI_BIN);
+    frLo = LO_BIN;
+    if (g) { g.fillStyle = SkTheme.c('--well'); g.fillRect(0, 0, cv.width, cv.height); }   // another scale: the picture begins anew
+    rowAcc = null; rowN = 0;
+  }
+  // the passband never wider than twice the pitch: under 0 Hz it would fold
+  // back over the stations
+  const passband = () => Math.min(cfg().bandwidth, 2 * TONE);
   function reset(gapMs) {
+    setTone();
     gen++;
     fN = 0; committed = 0; lastCharF = -1e9;
     if (fr) fr.reset();
@@ -145,7 +165,7 @@ const CwPal = (() => {
   // strip without a station was all white and every tone read 40 dB of SNR
   // (Dan, 2026-12-05).
   function passBins() {
-    const bw = cfg().bandwidth;
+    const bw = passband();
     const p0 = Math.max(LO_BIN, Math.ceil((TONE - bw / 2) / BIN_HZ)), p1 = Math.min(HI_BIN, Math.floor((TONE + bw / 2) / BIN_HZ));
     return [p0 - LO_BIN, Math.max(p0, p1) - LO_BIN];
   }
@@ -156,13 +176,13 @@ const CwPal = (() => {
     return Math.max(v[Math.floor(v.length / 2)], 1e-9);
   }
 
-  // ---- the tone: the loudest keyed bin near 600 Hz ------------------------------------
+  // ---- the tone: the loudest keyed bin near the pitch ------------------------------------
   // per bin its keyed level (the 90th percentile over the last 3 s), against
   // the passband's median (the noise): the best within SEARCH_HZ and the passband
   function findTone() {
     const n = Math.min(fN, Math.round(3 / HOP_S));
     if (n < 40) return { bin: toneBin, snr: -Infinity };
-    const half = Math.min(SEARCH_HZ, cfg().bandwidth / 2 - 25) / BIN_HZ;
+    const half = Math.min(SEARCH_HZ, passband() / 2 - 25) / BIN_HZ;
     const b0 = Math.max(LO_BIN, Math.round(TONE_BIN - half)), b1 = Math.min(HI_BIN, Math.round(TONE_BIN + half));
     const all = new Float32Array(n * NB), col = new Float32Array(n);
     for (let k = 0; k < n; k++) all.set(ring.subarray(((fN - n + k) % RING) * NB, ((fN - n + k) % RING) * NB + NB), k * NB);
@@ -641,7 +661,7 @@ const CwPal = (() => {
     const og = o.getContext('2d');
     og.clearRect(0, 0, W, H);
     // outside the passband: shaded
-    const bw = cfg().bandwidth, lo = binX((TONE - bw / 2) / BIN_HZ - 0.5), hi = binX((TONE + bw / 2) / BIN_HZ - 0.5);
+    const bw = passband(), lo = binX((TONE - bw / 2) / BIN_HZ - 0.5), hi = binX((TONE + bw / 2) / BIN_HZ - 0.5);
     og.fillStyle = SkTheme.a('--well', 0.6);
     og.fillRect(0, 0, Math.max(0, lo), H); og.fillRect(hi, 0, Math.max(0, W - hi), H);
     // the tone (yellow) and the bin decoded (green)
@@ -745,7 +765,7 @@ const CwPal = (() => {
     el.innerHTML = `
       <div class="rp-head">
         <span class="rp-title">CW</span><span class="cp-sub"></span>
-        <button type="button" class="rp-pill cp-auto" title="AUTOTUNE: move the frequency heard so the keyed signal sits on the 600 Hz tone (once by itself after each tuning, if the gear says so)">AUTOTUNE</button>
+        <button type="button" class="rp-pill cp-auto" title="AUTOTUNE: move the frequency heard so the keyed signal sits on the pitch (once by itself after each tuning, if the gear says so)">AUTOTUNE</button>
         <button type="button" class="rp-pill cp-clear" title="clear the text">CLEAR</button>
         <span class="rp-state cp-state"></span>
         <button type="button" class="rp-gear" title="the palette's settings (kept in this browser)" aria-label="settings">${SkTheme.icon('settings')}</button>
@@ -760,7 +780,7 @@ const CwPal = (() => {
         <label title="a click on a CW spot (the DX cluster's speaker, a call over the waterfall) opens this palette"><input type="checkbox" data-p="open_on_spot"> opens on a CW spot</label>
         <button type="button" class="rp-pill rp-def" title="forget this browser's choices">defaults</button>
       </div>
-      <div class="cw-strip" title="the audio around the 600 Hz tone (yellow), the bin decoded marked green; click to put a signal on the tone">
+      <div class="cw-strip" title="the audio around the CW pitch (yellow; the waterfall's list), the bin decoded marked green; click to put a signal on it">
         <canvas width="${NB * 4}" height="56"></canvas><canvas class="cw-ov"></canvas></div>
       <div class="cw-colh" hidden></div>
       <div class="cw-rx" aria-live="polite"><div class="cw-rows"></div><span class="cw-tail" title="not decided yet: the next window may read it differently"></span></div>`;
@@ -768,7 +788,7 @@ const CwPal = (() => {
     cv = el.querySelector('.cw-strip canvas');
     g = cv.getContext('2d');
     g.fillStyle = SkTheme.c('--well'); g.fillRect(0, 0, cv.width, cv.height);
-    fr = DeepCwNet.frames(LO_BIN, HI_BIN);
+    setTone();
     if (typeof SkCalls !== 'undefined') SkCalls.onChange(remark);
 
     mountDrag(el.querySelector('.rp-head'));
@@ -876,13 +896,13 @@ const CwPal = (() => {
     toggle: () => setOpen(!open),
     isOpen: () => open,
     onSpot: () => cfg().open_on_spot,
-    bandwidth: () => cfg().bandwidth,
+    bandwidth: () => passband(),
     sound: () => cfg().sound,
     samples, tuned,
     // where it listens, for a host that draws the strip's marks itself (Fast
     // RX, whose own waterfall is finer than the strip): Hz off the frequency
     // heard — the tone at 0, the bin decoded at `dec`; `bw` the passband
-    marks: () => (open ? { dec: (toneBin - TONE_BIN) * BIN_HZ, bw: cfg().bandwidth,
+    marks: () => (open ? { dec: (toneBin - TONE_BIN) * BIN_HZ, bw: passband(),
                            on: toneBin === TONE_BIN && snrNow >= 10 } : null),
     clear: () => { if (el) clearText(); },             // a new frequency: an empty window
     // the end of its text (soft: not decided yet), for the waterfall's

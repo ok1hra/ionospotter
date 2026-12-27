@@ -7,6 +7,8 @@
  * a torn last line (one frame lost, no more) and an append after it; two
  * threads at once; a file not ours set aside; one that cannot be read left
  * alone; the JSON: the newest day first, its cap, the totals of every day.
+ * The packets that went to APRS-IS: the newest hundred, over a restart, a
+ * torn line; a message's text only at home.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -30,8 +32,24 @@ static void check(const char *what, int ok, const char *got) {
 
 static char *json(SkimIgateHist *h) {
   GString *o = g_string_new(NULL);
-  skim_igate_hist_json(h, o);
+  skim_igate_hist_json(h, o, FALSE);
   return g_string_free(o, FALSE);
+}
+
+/* the "packets" alone, as home or a visitor from outside gets them */
+static char *packets(SkimIgateHist *h, gboolean pub) {
+  GString *o = g_string_new(NULL);
+  skim_igate_hist_json(h, o, pub);
+  const char *p = strstr(o->str, "\"packets\":");
+  char *r = p ? g_strndup(p + 10, strlen(p + 10) - 1) : g_strdup("none");
+  g_string_free(o, TRUE);
+  return r;
+}
+
+static void is_packets(const char *what, SkimIgateHist *h, gboolean pub, const char *want) {
+  char *j = packets(h, pub);
+  check(what, !strcmp(j, want), j);
+  g_free(j);
 }
 
 static void is_json(const char *what, SkimIgateHist *h, const char *want) {
@@ -63,7 +81,7 @@ int main(void) {
 
   SkimIgateHist *h = skim_igate_hist_open(path, D26 - 100);
   is_json("a new one: since its start, nothing sent", h,
-          ",\"igate\":{\"since\":1798243100,\"total\":[0,0,0,0,0],\"last\":[null,null,null,null,null],\"days\":[]}");
+          ",\"igate\":{\"since\":1798243100,\"total\":[0,0,0,0,0],\"last\":[null,null,null,null,null],\"days\":[],\"packets\":[]}");
   skim_igate_hist_add(h, SKIM_IGATE_SENT_APRS_OHF, D26 - 1);
   skim_igate_hist_add(h, SKIM_IGATE_SENT_APRS_OHF, D26);
   skim_igate_hist_add(h, SKIM_IGATE_SENT_APRS_JS8, D26 + 5);
@@ -72,7 +90,7 @@ int main(void) {
   skim_igate_hist_add(h, SKIM_IGATE_SENT_OHFD_HAD, D26 + 11);
   static const char *const WANT =
     ",\"igate\":{\"since\":1798243100,\"total\":[2,2,0,1,1],\"last\":[1798243200,1798243209,null,1798243210,1798243211],"
-    "\"days\":[[\"2026-12-26\",1,2,0,1,1],[\"2026-12-25\",1,0,0,0,0]]}";
+    "\"days\":[[\"2026-12-26\",1,2,0,1,1],[\"2026-12-25\",1,0,0,0,0]],\"packets\":[]}";
   is_json("each into its UTC day, the newest first", h, WANT);
   check("the file: a line a frame since the start", lines(path) == 2 + 6, NULL);
   skim_igate_hist_free(h);
@@ -167,6 +185,51 @@ int main(void) {
     g_free(j);
     skim_igate_hist_free(h);
   }
+
+  /* the packets, in a file of their own beside the counts' */
+  char *pp = g_build_filename(dir, "igate-packets.tsv", NULL);
+  h = skim_igate_hist_open(path, D26);
+  check("no packet yet: no file for them", !g_file_test(pp, G_FILE_TEST_EXISTS), NULL);
+  skim_igate_hist_packet(h, SKIM_IGATE_SENT_APRS_OHF, D26 + 1, "NT7S-11>APOHF1,qAO,OK1HRA-10:!4503.75N/12307.50W-\"a\\b\"");
+  skim_igate_hist_packet(h, SKIM_IGATE_SENT_APRS_JS8, D26 + 2, "OK2ABC>APJ8CL,qAO,OK1HRA-10::SMSGTE   :@5551234 hi: there");
+  skim_igate_hist_packet(h, SKIM_IGATE_SENT_SONDEHUB, D26 + 3, "no packet of APRS-IS");
+  skim_igate_hist_packet(h, SKIM_IGATE_SENT_APRS_OHF, D26 + 3, NULL);
+  static const char *const HOME =
+    "[[1798243202,1,\"OK2ABC>APJ8CL,qAO,OK1HRA-10::SMSGTE   :@5551234 hi: there\"],"
+    "[1798243201,0,\"NT7S-11>APOHF1,qAO,OK1HRA-10:!4503.75N/12307.50W-\\\"a\\\\b\\\"\"]]";
+  is_packets("the packets: the newest first, as they went", h, FALSE, HOME);
+  is_packets("… from outside a message without its text", h, TRUE,
+             "[[1798243202,1,\"OK2ABC>APJ8CL,qAO,OK1HRA-10::SMSGTE   :\"],"
+             "[1798243201,0,\"NT7S-11>APOHF1,qAO,OK1HRA-10:!4503.75N/12307.50W-\\\"a\\\\b\\\"\"]]");
+  skim_igate_hist_free(h);
+  h = skim_igate_hist_open(path, D26);
+  is_packets("… there after a restart", h, FALSE, HOME);
+  skim_igate_hist_packet(h, SKIM_IGATE_SENT_APRS_OHF, D26 + 4, "W7AW-9>APOHF1,qAO,OK1HRA-10:>hello");
+  skim_igate_hist_free(h);
+  t = NULL;
+  g_file_get_contents(pp, &t, &n, NULL);
+  g_file_set_contents(pp, t, (gssize)n - 3, NULL);
+  g_free(t);
+  h = skim_igate_hist_open(path, D26);
+  is_packets("… a torn last line: only that packet lost", h, FALSE, HOME);
+  for (guint i = 0; i < 1250; i++) {
+    char *l = g_strdup_printf("N0AAA>APOHF1,qAO,OK1HRA-10:>%u", i);
+    skim_igate_hist_packet(h, SKIM_IGATE_SENT_APRS_OHF, D26 + 100 + i, l);
+    g_free(l);
+  }
+  check("1250 more: the file written anew on the way", lines(pp) < 400, NULL);
+  skim_igate_hist_free(h);
+  h = skim_igate_hist_open(path, D26);
+  check("… and at the start the newest hundred", lines(pp) == 2 + SKIM_IGATE_PACKETS, NULL);
+  j = packets(h, FALSE);
+  guint np = 0;
+  for (const char *p = j; (p = strstr(p, "N0AAA")); p++) { np++; }
+  check("… the page gets those", np == SKIM_IGATE_PACKETS && g_str_has_prefix(j, "[[1798244549,0,\"N0AAA>APOHF1,qAO,OK1HRA-10:>1249\"]"), j);
+  g_free(j);
+  skim_igate_hist_free(h);
+  g_free(pp);
+
+  skim_igate_hist_packet(NULL, SKIM_IGATE_SENT_APRS_OHF, D26, ">");
   skim_igate_hist_add(NULL, SKIM_IGATE_SENT_OHFD, D26);   /* no history: nothing */
   is_json("none: nothing in stats.json", NULL, "");
   g_free(old);

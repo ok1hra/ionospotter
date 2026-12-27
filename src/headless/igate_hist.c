@@ -14,6 +14,9 @@
 
 #define DAY_S 86400
 #define MAGIC "# ionospotter igate v1"
+#define PMAGIC "# ionospotter igate packets v1"
+#define PACKETS_REWRITE 1000             /* appended since the file was written anew */
+#define LINE_MAX_B 512                   /* APRS-IS's own limit                    */
 
 typedef struct {
   gint64  day;                         /* unix s / 86400                     */
@@ -21,11 +24,21 @@ typedef struct {
   gint64  last[SKIM_IGATE_SENT_N];     /* the day's last, unix s (0: none)   */
 } Day;
 
+typedef struct {
+  gint64        t;                     /* unix s                             */
+  SkimIgateSent kind;
+  char         *line;                  /* as APRS-IS got it: printable ASCII */
+} Packet;
+
 struct _SkimIgateHist {
   GMutex  lock;
   char   *path;                        /* NULL: not kept                     */
   gint64  since;
   GArray *d;                           /* Day, by day                        */
+  GMutex  plock;                       /* the packets' file: one writer at a time (taken before lock) */
+  char   *ppath;                       /* NULL: not kept                     */
+  guint   pappended;
+  GQueue  p;                           /* Packet, the oldest first           */
 };
 
 /* the day's row, made in its place when there is none */
@@ -107,9 +120,117 @@ static void load(SkimIgateHist *h, const char *txt) {
   if (h->d->len) { h->since = MIN(h->since, (g_array_index(h->d, Day, 0).day + 1) * DAY_S - 1); }
 }
 
+/* ---- the packets ---- */
+
+static void packet_free(gpointer p) {
+  Packet *k = p;
+  g_free(k->line);
+  g_free(k);
+}
+
+/* one line as the file and the page take it: printable ASCII, no tab */
+static char *clean_line(const char *s) {
+  char *o = g_strndup(s, LINE_MAX_B);
+  for (char *p = o; *p; p++) { if ((guchar)*p < 0x20 || (guchar)*p > 0x7e) { *p = ' '; } }
+  return o;
+}
+
+static void packet_push(SkimIgateHist *h, SkimIgateSent kind, gint64 t_s, char *line) {
+  Packet *k = g_new(Packet, 1);
+  *k = (Packet){ .t = t_s, .kind = kind, .line = line };
+  g_queue_push_tail(&h->p, k);
+  while (g_queue_get_length(&h->p) > SKIM_IGATE_PACKETS) { packet_free(g_queue_pop_head(&h->p)); }
+}
+
+static void packet_line(GString *o, const Packet *k) {
+  g_string_append_printf(o, "%" G_GINT64_FORMAT "\t%d\t%s\n", k->t, (int)k->kind, k->line);
+}
+
+/* the newest alone, written anew (plock held, or nobody else there yet) */
+static void packets_rewrite(SkimIgateHist *h) {
+  GString *o = g_string_new(PMAGIC "\n# unix s\tkind (0 from OHF, 1 from JS8)\tthe packet\n");
+  g_mutex_lock(&h->lock);
+  for (GList *l = h->p.head; l; l = l->next) { packet_line(o, l->data); }
+  g_mutex_unlock(&h->lock);
+  GError *e = NULL;
+  if (!g_file_set_contents(h->ppath, o->str, (gssize)o->len, &e)) {
+    g_warning("igate: %s: %s — the packets are not kept", h->ppath, e->message);
+    g_error_free(e);
+    g_clear_pointer(&h->ppath, g_free);
+  }
+  h->pappended = 0;
+  g_string_free(o, TRUE);
+}
+
+static void packets_open(SkimIgateHist *h, const char *path) {
+  char *dir = g_path_get_dirname(path), *txt = NULL;
+  h->ppath = g_build_filename(dir, "igate-packets.tsv", NULL);
+  g_free(dir);
+  GError *e = NULL;
+  if (!g_file_get_contents(h->ppath, &txt, NULL, &e)) {
+    if (!g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {   /* there, but not to be read: left alone */
+      g_warning("igate: %s — the packets are not kept", e->message);
+      g_clear_pointer(&h->ppath, g_free);
+    }
+    g_error_free(e);
+    return;                                      /* none yet: made with the first packet */
+  }
+  char **ln = g_strsplit(txt, "\n", -1);
+  for (guint i = 0; ln[i] && ln[i + 1]; i++) {   /* the last piece has no newline: torn, or empty */
+    if (!ln[i][0] || ln[i][0] == '#') { continue; }
+    char **f = g_strsplit(ln[i], "\t", 3);
+    const gint64 t = g_strv_length(f) == 3 ? g_ascii_strtoll(f[0], NULL, 10) : 0;
+    const gint64 k = t > 0 ? g_ascii_strtoll(f[1], NULL, 10) : -1;
+    if (k == SKIM_IGATE_SENT_APRS_OHF || k == SKIM_IGATE_SENT_APRS_JS8) {
+      packet_push(h, (SkimIgateSent)k, t, clean_line(f[2]));
+    }
+    g_strfreev(f);
+  }
+  g_strfreev(ln);
+  g_free(txt);
+  packets_rewrite(h);
+}
+
+void skim_igate_hist_packet(SkimIgateHist *h, SkimIgateSent kind, gint64 t_s, const char *line) {
+  if (!h || !line || !*line || t_s <= 0 || (kind != SKIM_IGATE_SENT_APRS_OHF && kind != SKIM_IGATE_SENT_APRS_JS8)) { return; }
+  char *own = clean_line(line);
+  GString *o = g_string_new(NULL);
+  g_mutex_lock(&h->plock);
+  const Packet k = { .t = t_s, .kind = kind, .line = own };
+  packet_line(o, &k);
+  g_mutex_lock(&h->lock);
+  packet_push(h, kind, t_s, own);
+  g_mutex_unlock(&h->lock);
+  if (h->ppath) {
+    if (h->pappended >= PACKETS_REWRITE || !g_file_test(h->ppath, G_FILE_TEST_EXISTS)) {
+      packets_rewrite(h);                      /* it holds this one too */
+    } else {
+      const int fd = g_open(h->ppath, O_WRONLY | O_APPEND | O_CLOEXEC, 0644);
+      if (fd < 0 || write(fd, o->str, o->len) != (gssize)o->len) {
+        g_warning("igate: %s: %s", h->ppath, g_strerror(errno));
+      }
+      if (fd >= 0) { close(fd); }
+      h->pappended++;
+    }
+  }
+  g_mutex_unlock(&h->plock);
+  g_string_free(o, TRUE);
+}
+
+/* how much of a packet's line a visitor from outside gets: a message
+ * (SRC>PATH::ADDRESSEE:text) up to its text, anything else whole */
+static gsize public_len(const char *line) {
+  const char *c = strchr(line, ':');
+  if (!c || c[1] != ':') { return strlen(line); }
+  const char *e = strchr(c + 2, ':');
+  return e ? (gsize)(e - line) + 1 : (gsize)(c - line) + 2;
+}
+
 SkimIgateHist *skim_igate_hist_open(const char *path, gint64 now_s) {
   SkimIgateHist *h = g_new0(SkimIgateHist, 1);
   g_mutex_init(&h->lock);
+  g_mutex_init(&h->plock);
+  g_queue_init(&h->p);
   h->path = g_strdup(path);
   h->since = now_s;
   h->d = g_array_new(FALSE, TRUE, sizeof(Day));
@@ -133,6 +254,7 @@ SkimIgateHist *skim_igate_hist_open(const char *path, gint64 now_s) {
     g_error_free(e);
   }
   if (h->path && !rewrite(h)) { g_clear_pointer(&h->path, g_free); }
+  packets_open(h, path);
   return h;
 }
 
@@ -140,6 +262,9 @@ void skim_igate_hist_free(SkimIgateHist *h) {
   if (!h) { return; }
   g_array_unref(h->d);
   g_free(h->path);
+  g_queue_clear_full(&h->p, packet_free);
+  g_free(h->ppath);
+  g_mutex_clear(&h->plock);
   g_mutex_clear(&h->lock);
   g_free(h);
 }
@@ -163,7 +288,7 @@ void skim_igate_hist_add(SkimIgateHist *h, SkimIgateSent kind, gint64 t_s) {
   g_string_free(o, TRUE);
 }
 
-void skim_igate_hist_json(SkimIgateHist *h, GString *o) {
+void skim_igate_hist_json(SkimIgateHist *h, GString *o, gboolean pub) {
   if (!h) { return; }
   guint64 n[SKIM_IGATE_SENT_N] = { 0 };
   gint64 last[SKIM_IGATE_SENT_N] = { 0 };
@@ -194,6 +319,17 @@ void skim_igate_hist_json(SkimIgateHist *h, GString *o) {
     g_string_append_printf(o, "%s[\"%s\"", i ? "," : "", day);
     for (guint k = 0; k < SKIM_IGATE_SENT_N; k++) { g_string_append_printf(o, ",%" G_GUINT64_FORMAT, x->n[k]); }
     g_string_append_c(o, ']');
+  }
+  g_string_append(o, "],\"packets\":[");
+  for (GList *l = h->p.tail; l; l = l->prev) {
+    const Packet *k = l->data;
+    g_string_append_printf(o, "%s[%" G_GINT64_FORMAT ",%d,\"", l->next ? "," : "", k->t, (int)k->kind);
+    const gsize n = pub ? public_len(k->line) : strlen(k->line);
+    for (gsize i = 0; i < n; i++) {              /* printable ASCII (clean_line) */
+      if (k->line[i] == '"' || k->line[i] == '\\') { g_string_append_c(o, '\\'); }
+      g_string_append_c(o, k->line[i]);
+    }
+    g_string_append(o, "\"]");
   }
   g_string_append(o, "]}");
   g_mutex_unlock(&h->lock);

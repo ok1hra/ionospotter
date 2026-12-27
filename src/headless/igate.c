@@ -914,7 +914,7 @@ static void job_free(gpointer p) {
 
 struct _SkimHdIgate {
   gboolean aprs, sh;
-  void (*sent)(SkimIgateSent kind, gint64 t, gpointer user);
+  void (*sent)(SkimIgateSent kind, gint64 t, const char *line, gpointer user);
   gpointer sent_user;
   char *call, *pass, *host, *url, *uploader, *grid4, *version;
   guint16 port;
@@ -959,8 +959,8 @@ struct _SkimHdIgate {
 };
 
 /* one went out: counted for good (no lock held) */
-static void went(SkimHdIgate *g, SkimIgateSent kind) {
-  if (g->sent) { g->sent(kind, g_get_real_time() / G_USEC_PER_SEC, g->sent_user); }
+static void went(SkimHdIgate *g, SkimIgateSent kind, const char *line) {
+  if (g->sent) { g->sent(kind, g_get_real_time() / G_USEC_PER_SEC, line, g->sent_user); }
 }
 
 static gboolean stopped(SkimHdIgate *g) {
@@ -1100,7 +1100,7 @@ static void a_session(SkimHdIgate *g, guint *wait) {
         const char *gt = strchr(j->s, '>');
         g_strlcpy(g->alast, j->s, MIN(sizeof g->alast, gt ? (gsize)(gt - j->s) + 1 : sizeof g->alast));
         g_mutex_unlock(&g->mu);
-        went(g, j->kind);
+        went(g, j->kind, j->s);
         job_free(j);
       } else {                                     /* back to the head: the next login sends it */
         g_mutex_lock(&g->mu);
@@ -1207,7 +1207,7 @@ static gpointer s_run(gpointer user) {
       }
       g_clear_pointer(&g->serr, g_free);
       g_mutex_unlock(&g->mu);
-      went(g, j->kind);
+      went(g, j->kind, NULL);
       job_free(j);
       continue;
     }
@@ -1416,7 +1416,7 @@ static gpointer o_run(gpointer user) {
         g_strlcpy(g->olast, tc ? tc : "", sizeof g->olast);
         g_free(tc);
         g_mutex_unlock(&g->mu);
-        went(g, had ? SKIM_IGATE_SENT_OHFD_HAD : SKIM_IGATE_SENT_OHFD);
+        went(g, had ? SKIM_IGATE_SENT_OHFD_HAD : SKIM_IGATE_SENT_OHFD, NULL);
         job_free(j);
       } else if (err && g_cancellable_is_cancelled(g->cancel)) {
         job_free(j);

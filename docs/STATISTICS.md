@@ -146,7 +146,8 @@ lokálně"; gate `diskuse`).
   symlinks not followed), into categories: `db` (the spot database's dir
   but analysis.db), `analysis`, `archive` ([archive]), `record`
   ([record]), `datalog` ([datalog]), `stats` (stats.bin*, phase-*.bin,
-  digi-*.bin, prop-*.tsv, disk-hist.tsv, igate-hist.tsv), `ohf` (what OHF kept), `other`
+  digi-*.bin, prop-*.tsv, disk-hist.tsv, igate-hist.tsv,
+  igate-packets.tsv), `ohf` (what OHF kept), `other`
   (the rest of the state dir). A directory inside another category's
   counts only in its own; two categories on one directory count once.
   Free and total are the state dir's file system (free = `f_bavail`, so

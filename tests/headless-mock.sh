@@ -174,6 +174,9 @@ mkdir -p "$T/state/ionospotter"
 printf '%s\n' $'# ionospotter igate v1\tsince\t1798000000' $'2026-12-23\t1\t0\t0\t0\t0\t1798020000\t0\t0\t0\t0' \
   $'2026-12-23\t2\t0\t1\t0\t0\t1798020060\t0\t1798020070\t0\t0' $'2026-12-24\t0\t3\t0\t0\t0\t0\t1798100000\t0\t0\t0' \
   > "$T/state/ionospotter/igate-hist.tsv"
+# … and the packets that went to APRS-IS, the older first
+printf '%s\n' '# ionospotter igate packets v1' $'1798020060\t0\tNT7S-11>APOHF1,qAO,OK1TST-10:!4503.75N/12307.50W-POTA' \
+  $'1798100000\t1\tOK2ABC>APJ8CL,qAO,OK1TST-10::SMSGTE   :@5551234 hi' > "$T/state/ionospotter/igate-packets.tsv"
 "$HL" --config "$T/headless.ini" > "$T/log" 2>&1 &
 PID=$!
 
@@ -369,11 +372,11 @@ check "status.json from outside: no memory readings" $?
 [[ $(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | python3 -c "import json,sys; g=json.load(sys.stdin)['global']; print([k for k in g if k.startswith('mem_') and g[k] is not None], g['rp_load'], g['cpu'] is not None)" 2>&1) == "[] None True" ]]
 check "stats.json from outside: the memory's series null (the CPU there)" $?
 # what the igate sent (igate_hist.c): kept from the runs before, for everyone as status.json's counts
-igw="{'since': 1798000000, 'total': [2, 3, 1, 0, 0], 'last': [1798020060, 1798100000, 1798020070, None, None], 'days': [['2026-12-24', 0, 3, 0, 0, 0], ['2026-12-23', 2, 0, 1, 0, 0]]}"
+igw="{'since': 1798000000, 'total': [2, 3, 1, 0, 0], 'last': [1798020060, 1798100000, 1798020070, None, None], 'days': [['2026-12-24', 0, 3, 0, 0, 0], ['2026-12-23', 2, 0, 1, 0, 0]], 'packets': [[1798100000, 1, 'OK2ABC>APJ8CL,qAO,OK1TST-10::SMSGTE   :@5551234 hi'], [1798020060, 0, 'NT7S-11>APOHF1,qAO,OK1TST-10:!4503.75N/12307.50W-POTA']]}"
 ig() { python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('igate'), 'disk' in d)" 2>&1; }
 igl=$(curl -s "$M/stats.json?hours=1" | ig)
 igo=$(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | ig)
-[[ $igl == "$igw True" && $igo == "$igw False" ]]; check "stats.json: what the igate sent, kept over a restart — at home and from outside ($igl / $igo)" $?
+[[ $igl == "$igw True" && $igo == "${igw/@5551234 hi/} False" ]]; check "stats.json: what the igate sent, kept over a restart — at home and from outside, a message's text only at home ($igl / $igo)" $?
 # [mqtt]: the stand-in broker's retained values, one a topic in the config's
 # order — for everyone, the broker and the topics for the manager only
 mq() { python3 -c "import json,sys; m=json.load(sys.stdin)['mqtt']; print(m['up'], m.get('broker'), m.get('state'), ' | '.join(' '.join(str(x) for x in (v['prefix'], v['value'], v['suffix'], v.get('topic'), v.get('from'))) for v in m['values']))" 2>&1; }

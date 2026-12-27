@@ -12,7 +12,8 @@
 //     by the others' shut squelch, the classical decoders' common error not
 //     outvoting a sure DeepRTTY, a known call taken whole from one decoder,
 //     the shares and "only" counted on final slots, a late DeepRTTY window
-//     still landing in its slots.
+//     still landing in its slots. The tape's calls (web/rtty-tape.js spans):
+//     each decoder's own, a known one glued to its neighbours, a pause.
 //  C. The palette's four decoders and the merge on synthetic audio
 //     (tests/rtty-merge-run.js): at +10 dB the merged text whole; at −9 dB
 //     and in selective fading at +9 dB the merged text no worse than the best
@@ -160,6 +161,25 @@ const word = (k, s, n0, p, lag, jitter = 0) => [...s].map((ch, i) =>
   const m2 = feed(items2, { lagD: 22 * 8000 });
   check(m2.text() === 'TEST TEST' && m2.slots().every((s) => s.by.D && s.by.W),
         `DeepRTTY 20 s late, said: "${m2.text()}", ${m2.slots().length} slots`);
+}
+
+// the tape's calls (rtty-tape.js): in Σ and in each decoder's own text
+global.RttyMerge = RttyMerge;
+const RttyTape = require(path.resolve(webDir, 'rtty-tape.js'));
+{
+  const known = (c) => c === 'JA1ABC', inWord = (w) => RttyTape.callIn(w, known);
+  const read = (m, k) => {
+    const s = m.slots(), sp = RttyTape.spans(s, (x) => (k ? (x.by[k] ? x.by[k].ch : '') : x.out), inWord);
+    return [...new Set(sp.values())].map((c) => `${c.call}${c.known ? '!' : ''}@${c.a}-${c.b}`).join(' ');
+  };
+  const m = feed([...word('D', 'CQ OK1HRA TEST', 0, 1, 60), ...word('A', 'CQ OK1HRB TEST', 0, 0.5, 2), ...word('W', 'CQ XX1 TESTT', 0, 0.5, 1)]);
+  check(read(m, 'D') === 'OK1HRA@3-8' && read(m, 'A') === 'OK1HRB@3-8' && read(m, 'W') === '' && read(m) === 'OK1HRA@3-8',
+        `each decoder's own call: D ${read(m, 'D')}, A ${read(m, 'A')}, C "${read(m, 'W')}", merge ${read(m)}`);
+  const g = feed([...word('A', 'DEJA1ABC599 K', 0, 1, 2)], { use: ['A'] });
+  check(read(g, 'A') === 'JA1ABC!@2-7', `a known call glued to its neighbours: ${read(g, 'A')}`);
+  // two calls 3 characters of silence apart are two words, a FIGS code's time inside one is none
+  const p = feed([...word('A', 'OK1AB', 0, 1, 2), ...word('A', 'OK2CD', 8, 1, 2), ...word('A', 'OK', 20, 1, 2), ...word('A', '1EF', 23, 1, 2)], { use: ['A'] });
+  check(read(p, 'A') === 'OK1AB@0-4 OK2CD@5-9 OK1EF@10-14', `a pause parts two calls, a shift code does not: ${read(p, 'A')}`);
 }
 
 if (process.env.RTTY_MERGE_QUICK) { console.log(fail ? `${fail} failed` : 'rtty-merge: A and B passed'); process.exit(fail ? 1 : 0); }

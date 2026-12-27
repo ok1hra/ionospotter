@@ -2666,8 +2666,8 @@ function renderPassedOn() {
     const who = x && x.last && x.last_t && Math.abs(x.last_t - t) < 2 ? ` <b>${esc(x.last)}</b>` : '';   // since the start only
     return `<span title="${utc(t)}">${Date.now() / 1000 - t < 172800 ? igateAgo(t) : utc(t).slice(0, 10)}</span>${who}`;
   };
-  put('#igate-sub', `OHF's Deep-SNR beacons, balloons and APRS packets and JS8's messages to @APRSIS, each counted once it was sent. ` +
-    `Kept by the UTC day since ${utc(k.since).slice(0, 10)}, over restarts and updates; the range above does not change it.`);
+  put('#igate-sub', `To APRS-IS (the map at aprs.fi): the positions, weather, telemetry and texts OHF's beacons, balloons and stations send, and what a JS8 station sent to @APRSIS — its position or a message. ` +
+    `To SondeHub: OHF's balloons. To ohfd.org: every Deep-SNR beacon heard. Each counted once it was sent; kept by the UTC day since ${utc(k.since).slice(0, 10)}, over restarts and updates; the range above does not change it.`);
   put('#igate-t', '<tr><th>sent to</th><th class="l">now</th><th>today</th><th>7 days</th><th>30 days</th><th>in all</th>' +
     '<th class="l">the last one</th><th class="l">see it at</th></tr>' +
     rows.map(([name, ix, x, st, [href, label], parts]) => {
@@ -2678,10 +2678,36 @@ function renderPassedOn() {
         `<td class="l">${last(ix, x)}</td>` +
         `<td class="l"><a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a></td></tr>`;
     }).join(''));
+  passedPackets(k, a, put);
   $('#igate-days').hidden = !k.days.length;
   put('#igate-days-t', '<tr><th>UTC day</th><th>APRS-IS, from OHF</th><th>APRS-IS, from JS8</th><th>SondeHub</th><th>ohfd.org</th>' +
     '<th title="another station had reported the same frame before">ohfd.org had it already</th></tr>' +
     k.days.map((d) => `<tr><td>${esc(d[0])}</td>${d.slice(1).map((v) => `<td${v ? '' : ' class="mut"'}>${fmt(v)}</td>`).join('')}</tr>`).join(''));
+}
+// … and what went to APRS-IS, packet by packet, the newest first (the last
+// 100 are kept, igate_hist.c): whose, what, where, and the station on aprs.fi
+function passedPackets(k, a, put) {
+  const list = k.packets || [], sent = k.total[0] + k.total[1];
+  $('#igate-aprs').hidden = !list.length && !sent && !(a && a.state !== 'off');
+  put('#igate-aprs-h', `What went to APRS-IS${list.length ? ` · the last ${list.length === 1 ? 'packet' : `${list.length} packets`}` : ''}`);
+  put('#igate-aprs-sub', list.length
+    ? 'A position is on aprs.fi\'s map for 7 days; anything else is on its station\'s own page there. When another igate passed the same packet on first, aprs.fi names that one. A row\'s tip is the packet as it was sent.'
+    : sent ? 'None kept yet: the packets are listed from this version on, the earlier ones were only counted.' : 'Nothing was sent yet.');
+  const now = Date.now() / 1000;
+  put('#igate-aprs-t', !list.length ? '' : '<tr><th>UTC</th><th class="l">station</th><th class="l">what</th><th class="l">where</th>' +
+    '<th class="l">what it says</th><th class="l">heard by</th><th class="l">see it on aprs.fi</th></tr>' +
+    list.map(([t, kind, line]) => {
+      const p = SkAprs.read(line), when = new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
+      if (!p) return `<tr><td>${when}</td><td class="l" colspan="6">${esc(line)}</td></tr>`;
+      const at = SkAprs.link(p, now - t), says = SkAprs.say(p);
+      const where = p.lat == null ? '<span class="mut">—</span>'
+        : `<span title="${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}">${esc(SkMap.llToLoc(p.lat, p.lon))}</span>`;
+      return `<tr title="${esc(line)}"><td>${when}</td><td class="l"><b>${esc(p.name)}</b>${p.name === p.from ? '' : ` <span class="mut">from ${esc(p.from)}</span>`}</td>` +
+        `<td class="l">${esc(p.kind)}${p.to ? ` to <b>${esc(p.to)}</b>` : ''}</td><td class="l">${where}</td>` +
+        `<td class="l says">${says ? esc(says) : `<span class="mut">${p.cut ? 'its text is shown only at home' : '—'}</span>`}</td>` +
+        `<td class="l">${kind ? 'JS8' : 'OHF'}</td>` +
+        `<td class="l"><a href="${esc(at.href)}" target="_blank" rel="noopener noreferrer">${at.map ? 'on the map' : 'its page'}</a></td></tr>`;
+    }).join(''));
 }
 function renderTemp(x, g, workers) {
   // the CPU temperature: the hottest minute of each bucket (from v0.8.2 on);
@@ -2866,10 +2892,41 @@ function phaseColour(db, plane) {
   const t = Math.min(1, (db - 1) / (top - 1));
   return t < 0.5 ? [80 + 350 * t, 80 + 260 * t, 40] : [255 - 300 * (t - 0.5), 210 + 30 * (t - 0.5), 40 + 120 * (t - 0.5)];
 }
+// The card: its summary (phaseSummary), and three chapters folded until
+// opened (Dan, 2026-12-27) — the bands' verdict, the digital modes, the
+// picture. The first two are read either way: the summary is made of them;
+// the picture is fetched and drawn only while its chapter is open.
 async function renderPhase(force) {
-  const card = $('#card-phase'), list = phaseBands();
-  card.hidden = !list.length;
+  const list = phaseBands();
+  $('#card-phase').hidden = !list.length;
   if (!list.length) return;
+  phaseHead(list);
+  // merged FT8/FT4 and JS8 counts over Statistics' range (kept: digi_hist.h)
+  const dkey = `${stats.hours}|${stats.end || 0}`;
+  if (phaseDigiOn() && (force || dkey !== phaseD.key || Date.now() - phaseD.at > 60000)) {
+    try {
+      phaseD.data = await getJSON(`api/phase_hist?digi=1&hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
+      phaseD.key = dkey;
+      phaseD.at = Date.now();
+    } catch (e) { phaseD.data = null; }
+  }
+  phaseDigi();
+  await phaseVerdict();
+  $('#phase-digi-d').hidden = !$('#phase-digi').innerHTML;
+  $('#phase-verdict-d').hidden = !$('#phase-verdict').innerHTML;
+  phaseSummary();
+  await phasePicture(force);
+}
+on('#phase-pic-d', 'toggle', () => { if (stats.data) phasePicture(false); });
+// the head: how many bands, the interference off each one's floor now
+function phaseHead(list) {
+  $('#phase-card-sub').textContent = `${list.length} band${list.length > 1 ? 's' : ''} on both antennas — interference off the floor now: `
+    + list.slice().sort((a, b) => (a.centre_hz || 0) - (b.centre_hz || 0))
+      .map((b) => `${b.band} ${b.phase.drop_db == null ? '—' : b.phase.drop_db.toFixed(1)}`).join(' · ') + ' dB';
+}
+async function phasePicture(force) {
+  const list = phaseBands();
+  if (!list.length || !$('#phase-pic-d').open) return;
   const sel = $('#phase-band');
   if (phaseH.band !== 'all' && !list.some((b) => b.band === phaseH.band)) phaseH.band = 'all';
   sel.innerHTML = `<option value="all"${phaseH.band === 'all' ? ' selected' : ''}>all bands</option>`
@@ -2889,19 +2946,7 @@ async function renderPhase(force) {
       phaseH.at = Date.now();
     } catch (e) { phaseH.data = null; }
   }
-  // merged FT8/FT4 and JS8 counts over Statistics' range (kept: digi_hist.h)
-  const dkey = `${stats.hours}|${stats.end || 0}`;
-  if (phaseDigiOn() && (force || dkey !== phaseD.key || Date.now() - phaseD.at > 60000)) {
-    try {
-      phaseD.data = await getJSON(`api/phase_hist?digi=1&hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
-      phaseD.key = dkey;
-      phaseD.at = Date.now();
-    } catch (e) { phaseD.data = null; }
-  }
   drawPhase();
-  phaseDigi();
-  await phaseVerdict();
-  phaseSummary();
 }
 // FT8 / FT4 and JS8 on a band on both antennas (Settings → Bands & modes,
 // [phase] digital): what the FT8 window measures on B against A and the
@@ -3054,7 +3099,7 @@ async function phaseVerdict() {
     return `<tr><td class="l"><b>${esc(v.band)}</b></td><td>${h.toFixed(h < 10 ? 1 : 0)} h</td><td class="${cls}"><b>${sg(v.meas_db)}</b></td>`
       + `<td>${sg(v.meas_a_db)}</td><td>${sg(v.meas_b_db)}</td><td class="l ${cls}">${say}<span class="mut">${held}</span></td></tr>`;
   }).join('');
-  el.innerHTML = '<table class="grid"><tr><th class="l">7 days</th><th title="the time with stations measured (CW stations a decoder held, three at least)">measured</th>'
+  el.innerHTML = '<table class="grid"><tr><th class="l">band</th><th title="the time with stations measured (CW stations a decoder held, three at least)">measured</th>'
     + '<th title="the combination\'s SNR over the better antenna\'s, on the stations\' own keying (dB, the mean of the minutes\' medians)">over the better</th>'
     + `<th>over ${esc(antIn(0))}</th><th>over ${esc(antIn(1))}</th><th class="l">does it pay?</th></tr>${rows}</table>`
     + '<p class="sub mut">dB of SNR, measured on the stations\' own keying (CW). Against it stands what a phased band takes: a second receiver of the board and about twice the band\'s CPU.</p>';
@@ -3081,7 +3126,7 @@ function phaseSummary() {
     const best = vb.reduce((a, v) => (v.meas_db > a.meas_db ? v : a));
     t('average gain · CW, 7 days', `${sg(g)} dB`,
       `over the better antenna · ${vb.length} band${vb.length === 1 ? '' : 's'}${vb.length > 1 ? `, best ${esc(best.band)} ${sg(best.meas_db)}` : ''}`,
-      `the combination's SNR over the better antenna alone, measured on the CW stations' own keying, the bands' means weighed by the time each measured (${fmt(Math.round(w / 60))} h in all) — the table below has each band`,
+      `the combination's SNR over the better antenna alone, measured on the CW stations' own keying, the bands' means weighed by the time each measured (${fmt(Math.round(w / 60))} h in all) — each band is in the first chapter below`,
       g >= 0.5 ? 'good' : g <= -0.5 ? 'bad' : 'flat');
   }
   // merged decoding: decoded more than the combination alone
@@ -3109,7 +3154,7 @@ function phaseSummary() {
     const n = more.reduce((a, m) => a + m.n, 0), base = more.reduce((a, m) => a + m.base, 0);
     t('merging decoded more', `+${fmt(n)}`,
       `messages${base ? ` (+${(100 * n / base).toFixed(n * 10 < base ? 1 : 0)} %)` : ''}${more.length > 1 ? ` · ${more.map((m) => `${m.mode} +${fmt(m.n)}`).join(', ')}` : ` · ${more[0].mode}`}`,
-      'the messages decoded on the antennas alone that the band\'s combination did not — FT8/FT4 and JS8 over Statistics\' range, WSPR, JTTY and OHF since this run started; counted over the cycles all three streams were decoded in (the tables below)',
+      'the messages decoded on the antennas alone that the band\'s combination did not — FT8/FT4 and JS8 over Statistics\' range, WSPR, JTTY and OHF since this run started; counted over the cycles all three streams were decoded in (band by band in the digital modes\' chapter below)',
       n > 0 ? 'good' : 'flat');
   }
   // the spots that came of it
@@ -3206,11 +3251,9 @@ function drawPhase() {
   const list = phaseBands(), band = list.find((b) => b.band === phaseH.band);
   const now = band && band.phase;
   const sgn = (x) => (x == null ? '—' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)} dB`);
-  $('#phase-card-sub').textContent = all
-    ? (list.length ? `${list.length} band${list.length > 1 ? 's' : ''} on both antennas — interference off the floor now: `
-      + list.slice().sort((a, b) => (a.centre_hz || 0) - (b.centre_hz || 0))
-        .map((b) => `${b.band} ${b.phase.drop_db == null ? '—' : b.phase.drop_db.toFixed(1)}`).join(' · ') + ' dB' : '')
-    : now
+  // one band picked: how it is now (every band's drop is in the card's head)
+  $('#phase-now').hidden = !now;
+  $('#phase-now').textContent = now
       ? `${phaseH.band}: now ${now.mode.toUpperCase()}${now.b_missing ? ', IN2 missing' : ''}`
         + (now.watchdog ? ` — the watchdog holds it on antenna ${now.watchdog.ant.toUpperCase()} alone` : '')
         + ` — measured ${sgn(now.meas_db)} over the better antenna on ${now.meas_n || 0} stations, interference ${now.drop_db == null ? '—' : `${now.drop_db.toFixed(1)} dB`} off the floor, coherence ${now.coherence == null ? '—' : now.coherence.toFixed(2)}`
@@ -3319,7 +3362,7 @@ function drawPhase() {
     + (all ? `${panels.length} band${panels.length > 1 ? 's' : ''} side by side` : `${h0.nchan} channels of ${h0.spacing_hz} Hz`);
 }
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'phase-band') { phaseH.band = e.target.value; renderPhase(true); }
+  if (e.target.id === 'phase-band') { phaseH.band = e.target.value; phasePicture(true); }
   if (e.target.id === 'phase-plane') { phaseH.plane = e.target.value; drawPhase(); }
 });
 

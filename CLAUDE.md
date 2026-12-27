@@ -407,8 +407,10 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   only. The passcode is never in headless.ini (`aprsis.pass` in the state
   dir). The station's place is the 4-character square. Only the hub sends
   (`SKIM_HD_CLUSTER_OFF`); `h->igate` sits behind `igate_rw`. What went is
-  kept by the UTC day (`igate_hist.c`, Statistics → Passed on). Gates
-  `igate`, `igate-hist`, `js8-aprs`. → docs/IGATE.md.
+  kept by the UTC day, the last 100 APRS-IS packets too (`igate_hist.c`,
+  `web/aprs.js`, Statistics → Passed on); from outside a message goes without
+  its text. Gates `igate`, `igate-hist`, `aprs-js`, `js8-aprs`.
+  → docs/IGATE.md.
 - **ohfd.org** (`[ohfd_org]`, off; `[feed] ohfd_org=`; `igate.c`) — the
   OHFD Skimmer Directory: a heartbeat every 10 min while OHFD is scanned
   on a directory dial, and each OHFD frame heard there as a spot. The
