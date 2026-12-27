@@ -57,6 +57,16 @@ export const SCENES = {
   offline: { views: MAIN, viewer: 'lan', run: async (p) => { await p.eval(`${hold('#offline')} document.querySelector('#offline-why').textContent = 'The Red Pitaya does not answer.'`); await pause(300); } },
   access: { views: MAIN, viewer: 'lan', run: async (p) => { await p.eval(`${hold('#access')} document.querySelector('#access-head').textContent = 'Every place is taken'; document.querySelector('#access-why').textContent = 'Twenty visitors watch this station now.'`); await pause(300); } },
   wizard: { views: MAIN, run: async (p) => { await settings('station')(p); await p.eval("document.querySelector('#wz-open').click()"); await pause(500); } },
+  // the guide's step about the IonoSpotter Panorama: nothing chosen yet, then "share"
+  'wizard-share': { views: MAIN, run: async (p) => { await settings('station')(p); await p.eval("pano.d.answer = null; wzOpen(); document.querySelector('input[name=\"wz-src\"][value=\"hpsdr-p1\"]').checked = true; wzAt = WZ_STEPS.indexOf('server'); wzShow()"); await pause(500); } },
+  'wizard-shared': { views: MAIN, run: async (p) => { await settings('station')(p); await p.eval("pano.d.answer = null; wzOpen(); document.querySelector('input[name=\"wz-src\"][value=\"hpsdr-p1\"]').checked = true; wzAt = WZ_STEPS.indexOf('server'); document.querySelector('input[name=\"wz-srv\"][value=\"1\"]').click()"); await pause(300); await p.eval("document.querySelector('#wz-srv-note').scrollIntoView({ block: 'end' })"); await pause(300); } },
+  // the same question on Status, for a station never asked (station.sh's has said no: taken back here), what goes out opened, and "share" at Save's list
+  panorama: { views: [...MAIN, 'low'], ready: "document.querySelectorAll('#ladder tr').length > 4 && document.querySelector('#pano-ask:not([hidden])')", wait: 600,
+    run: async (p) => { await p.until('pano.d'); await p.eval('panoTake({ ...pano.d, answer: null, ask: true })'); } },
+  'panorama-more': { views: MAIN, ready: "document.querySelector('#pano-ask:not([hidden])')", wait: 300,
+    run: async (p) => { await p.until('pano.d'); await p.eval('panoTake({ ...pano.d, answer: null, ask: true }); for (const x of document.querySelectorAll("#pano-ask details")) x.open = true'); } },
+  'panorama-save': { views: MAIN, ready: "document.querySelector('#save-sum[open]')", wait: 300,
+    run: async (p) => { await p.until('pano.d'); await p.eval('panoShare()'); } },
   'stats-visitor': { views: ['desktop'], viewer: 'lan', full: true, run: tab('stats'), ready: "document.querySelector('#chart-spots svg')", wait: 1500 },
   fastrx: { views: MAIN, path: '/rx.html', wait: 1500 },
   extractors: { views: MAIN, path: '/extractors.html', full: true, wait: 2000 },

@@ -548,6 +548,13 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   A new control goes into the group whose question it answers; a new setting
   into one of the seven panes, its note's first sentence standing alone. →
   docs/WEB.md ("Rules", "The page for a newcomer")
+- **Asking about the Panorama** (`src/headless/pano_ask.c`, `/api/panorama`,
+  `#pano-ask`, the guide's `server` step) — sharing is never chosen in
+  advance nor turned on by an update; "Share spots and RX" is one decision;
+  a manager is asked once and reminded once (30 days), "no" is for good and
+  stays on this PC; what goes out is shown first, built by the uplink's own
+  code. The mock source is never sent (`pano_synthetic`). Gates `pano-ask`,
+  `headless-mock`, `server-mock`. → docs/SERVER.md ("Asking")
 - **A low, wide window** (`stLayout` in app.js, `SkMap.compact`) — Status in
   three columns that scroll apart, the map's menus in its corners, a folding
   top bar, an own window. Decided by the window alone, never by the layout

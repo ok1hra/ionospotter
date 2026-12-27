@@ -304,6 +304,8 @@ const tabs = {};
 let tab = 'status';
 // the receiver offline (offlineShow, below): want = the card is due
 const offline = { fails: 0, dismissed: false, lastSeen: 0, want: false };
+// sharing on an IonoSpotter Panorama (panoSync, below): /api/panorama's answer
+const pano = { d: null, shown: false };
 function show(name) {
   if (tab !== name && tabs[tab] && tabs[tab].leave) tabs[tab].leave();
   tab = name;
@@ -313,6 +315,7 @@ function show(name) {
   if (tabs[name] && tabs[name].enter) tabs[name].enter();
   if (typeof Tour !== 'undefined') Tour.sync();         // the "?" on the pages with a tour
   offlineApply();                                       // the offline card never over Settings
+  panoSync();                                           // the question about the Panorama: on Status only
 }
 for (const b of document.querySelectorAll('nav button[data-tab]')) b.addEventListener('click', () => show(b.dataset.tab));
 // a phone: the pages along the bottom, the rest of them (Fast RX, Log, the tour, About …) under More
@@ -1192,7 +1195,7 @@ function renderDatalog(dl) {
 function renderUplink(u) {
   const el = $('#server-state');
   if (!el) return;
-  if (!u || !u.on) { el.innerHTML = ''; return; }
+  if (!u || !u.on) { el.innerHTML = u && u.why ? `<br>Now: <span class="warn">off</span> — ${esc(u.why)}` : ''; return; }
   const since = u.since ? new Date(u.since * 1000).toISOString().slice(11, 16) + ' UTC' : '';
   const st = u.state === 'connected' ? `<span class="ok">connected${u.server ? ` to ${esc(u.server)}` : ''}</span>`
     : u.state === 'refused' ? `<span class="bad">refused${u.why ? `: ${esc(u.why)}` : ''}</span>`
@@ -6498,6 +6501,7 @@ async function poll() {
     offline.fails = 0;
     offlineShow(status.offline || null);
     checkRollback(status);
+    panoSync();
     coachSync(true);
     if (tab === 'settings') wkRefresh();
     if (tab !== 'status' && tabs[tab] && tabs[tab].refresh) await tabs[tab].refresh();
@@ -6555,6 +6559,8 @@ function coachCalm() {
   for (const id of ['#signin', '#offline', '#access', '#overlay']) { const x = $(id); if (x && !x.hidden) return false; }
   const bn = $('#banner');
   if (bn && !bn.hidden) return false;                 // the page's picture first: it folds by itself
+  const pa = $('#pano-ask');
+  if (pa && !pa.hidden) return false;                 // one thing at a time
   return !document.querySelector('dialog[open]') && !document.body.classList.contains('touring');
 }
 function coachHide() {
@@ -6718,6 +6724,88 @@ if (tab === 'status' && document.getElementById('tab-settings')) {
     }).catch(() => {});
   }
 }
+// ---- sharing on an IonoSpotter Panorama: asked, never assumed (docs/SERVER.md "Asking") ----
+// Dan, 2026-12-27: "přimět uživatele sdílet data … ale nedělat jim to za
+// zády". The station says whether to ask (GET /api/panorama, pano_ask.c: a
+// manager, once; "later" once more after 30 days) and gives the very
+// messages that would go; the page asks the Panorama itself nothing.
+// Sharing is one decision, the spots and the RX, and it is saved as any
+// setting is: Save's list of what changes comes first.
+const panoTell = (d) => `<div class="pano-tell">
+  <div><h4>What you get</h4><ul>
+    <li>A comparison: what only you heard, and what the others heard and you did not.</li>
+    <li>Your Status, Statistics and waterfall open to others, with no public address and no port opened here.</li>
+    <li>Your spots on one map, in one DX cluster and on one telnet port with every other station's.</li></ul></div>
+  <div><h4>What goes out</h4><ul>
+    <li>Your call, the first 4 characters of the locator, a name you choose, the version.</li>
+    <li>The bands, modes and decoders as set, and which decode now.</li>
+    <li>Every spot of this spotter and its workers, with a digital mode's message. The Panorama keeps them a year unless its manager set another time.</li>
+    <li>RX: this page as a visitor from outside sees it, the waterfall and its sound${d && d.users ? `, for ${d.users} at once at most (Settings → Visitors → Access)` : ''}.</li></ul></div>
+  </div>
+  <p class="mut small">Never: Settings, the log, passwords, the full locator, the messages to the station. This PC's address is
+    not shown there; the Panorama's manager sees it, as the owner of any site does.</p>
+  <div data-pano-raw></div>`;
+// the messages themselves, as the uplink's own code writes them for this station
+function panoRaw(d) {
+  if (!d || !(d.sample || []).length) return '';
+  const spots = d.sample.filter((m) => /^{"t":"spot"/.test(m)).length;
+  return `<details class="pano-more"><summary>The messages, as this station ${d.on ? 'sends' : 'would send'} them</summary>
+    <pre class="pano-raw">${d.sample.map(esc).join('\n')}</pre>
+    <p class="mut small">hello once a connection, band when it changes, state every minute, spot for each one
+      ${spots ? `(here the last ${spots === 1 ? 'one' : spots})` : '(none heard yet)'}. The key and the signature are made at the first connection.</p></details>`;
+}
+function panoFill() {
+  for (const el of document.querySelectorAll('[data-pano-tell]')) el.innerHTML = panoTell(pano.d);
+  for (const el of document.querySelectorAll('[data-pano-raw]')) el.innerHTML = panoRaw(pano.d);
+}
+async function panoLoad() {
+  try { panoTake(await getJSON('api/panorama')); } catch (e) { /* an older IonoSpotter */ }
+}
+function panoTake(d) {
+  pano.d = d;
+  panoFill();
+  if (pano.d.ask) {
+    $('#pano-ask [data-pano="later"]').hidden = pano.d.last;
+    $('#pano-note').textContent = pano.d.last
+      ? 'You said later a while ago. This is the last time the page asks; Settings → Spots out turns it on whenever you like.'
+      : `Later: the page asks once more in ${pano.d.again_days} days, then never. Settings → Spots out turns it on whenever you like.`;
+  }
+  panoSync();
+}
+// Shown once the page is calm, then left there until it is answered: on
+// Status alone, never over the offline card or during the tour.
+function panoSync() {
+  const el = $('#pano-ask');
+  if (!el || !pano.d) return;
+  if (!pano.shown && pano.d.ask && coachCalm()) pano.shown = true;
+  const off = $('#offline');
+  el.hidden = !(pano.d.ask && pano.shown && tab === 'status' && !(off && !off.hidden) && !document.body.classList.contains('touring'));
+}
+async function panoAnswer(answer) {
+  const j = await post('api/panorama', new URLSearchParams({ answer }));
+  if (pano.d) { pano.d.answer = j.answer; pano.d.ask = false; }
+  panoSync();
+}
+// "Share": the form filled in, then its own Save — the list of changes, the restart
+async function panoShare() {
+  show('settings');
+  if (!cfg.dirty) await tabs.settings.refresh(true);
+  const f = (n) => $(`[name="${n}"]`), tick = (n) => { f(n).checked = true; f(n).dispatchEvent(new Event('change', { bubbles: true })); };
+  if (!f('server.url').value) f('server.url').value = WZ_SERVER.url;
+  if (!f('server.name').value) f('server.name').value = f('station.locator').value.slice(0, 4).toUpperCase();
+  tick('server.enabled');
+  tick('server.waterfall');
+  setDirty(true);
+  showPane('spots');
+  $('#settings').requestSubmit();
+}
+on('#pano-ask', 'click', async (e) => {
+  const b = e.target.closest('button[data-pano]');
+  if (!b) return;
+  try { await (b.dataset.pano === 'yes' ? panoShare() : panoAnswer(b.dataset.pano)); }
+  catch (err) { $('#pano-note').textContent = err.message; $('#pano-note').className = 'small bad'; }
+});
+
 // ---- the manager (manager.c): an address in [web] settings_from AND the password ----------
 async function mgrPost(fields) {
   const r = await fetch('api/manager', { method: 'POST', body: new URLSearchParams(fields), cache: 'no-store',
@@ -6741,6 +6829,7 @@ async function mgrCheck() {
   // dialog opens by itself — nobody can change anything before one is set
   $('#mgr-open').hidden = !(mgrState.may && !mgrState.in);
   if (mgrState.may && !mgrState.in && !mgrState.set) mgrDialog(mgrState);
+  if (mgrState.in) panoLoad();
 }
 on('#mgr-open', 'click', () => { if (mgrState) mgrDialog(mgrState); });
 on('#mgr-close', 'click', () => $('#mgr').close());
@@ -7554,15 +7643,17 @@ function wzSkip(step) {
   if (step === 'board' || step === 'stream') return src !== 'hpsdr-p1';
   // another program beside this spotter: only on a second IP (Pavel Demin's 122.88 receiver's)
   if (step === 'share') return src !== 'hpsdr-p1' || (!!b && b.stock !== 'p1-122');
-  if (step === 'ant' || step === 'server') return src === 'hub';
+  if (step === 'ant') return src === 'hub';
+  if (step === 'server') return !wzSrvAsked(src);
   // the fast receivers alone (a Zynq-7010's fast variant): no band, nothing to decode
   if (step === 'bands' || step === 'modes') return src === 'hpsdr-p1' && wzVal('wz-stream') === 'skrs-fast' && !!b && !b.fast_slots;
   return false;
 }
 // the guide's slots: the board's bitstream, or its fast variant's beside the fast receivers
 const wzSlots = (st) => { const b = boardNow(); return st.fast ? (b ? b.fast_slots : 16) : (b ? b.slots : 24); };
-// the IonoSpotter Server a new spotter is offered (Dan, 2026-12-09): on, the
-// waterfall shared, the config's own defaults for the rest
+// the IonoSpotter Panorama a new spotter is offered: asked, nothing chosen
+// for them, the spots and the RX one decision (Dan, 2026-12-27; both were
+// ticked in advance before)
 const WZ_SERVER = { url: 'wss://ionospotter.remoteqth.com/up' };
 // SKRS, each band as wide as its CW and digital part (docs/FPGA.md "Why"): its rate
 const WZ_FIT = { '160m': 48000, '80m': 192000, '60m': 48000, '40m': 96000, '30m': 96000, '20m': 192000, '17m': 48000, '15m': 192000,
@@ -7586,8 +7677,8 @@ function wzState() {
     modes: Object.fromEntries(MX_MODES.map(([k]) => [k, !!(document.querySelector(`#wz-modes input[value="${k}"]`) || {}).checked])),
     n1: $('#wz-n1').value.trim(), n2: $('#wz-n2').value.trim(),
     call: $('#wz-call').value.trim().toUpperCase(), loc: $('#wz-loc').value.trim().toUpperCase(),
-    srv: { on: $('#wz-srv-on').checked, url: $('#wz-srv-url').value.trim(), name: $('#wz-srv-name').value.trim(),
-           wf: $('#wz-srv-wf').checked },
+    srv: { said: !!wzVal('wz-srv'), on: wzVal('wz-srv') === '1', url: $('#wz-srv-url').value.trim(), name: $('#wz-srv-name').value.trim(),
+           wf: wzVal('wz-srv') === '1' && !wzSrvSpots },
   };
 }
 // how many may watch at once and the server's upload cap: the form's
@@ -7601,7 +7692,11 @@ function wzSrvCap() {
   return { users: acc ? num('access.users', 20) : 0, perIp: acc ? num('access.per_ip', 1) : 0, kbps: num('server.kbps', 0) };
 }
 // what is wrong with the server's fields ('' = nothing) — config.c's rules
+// a worker's spots go out through its hub; a test signal's stations are not on the air: never sent (pano_synthetic)
+const wzSrvAsked = (src) => src === 'hpsdr-p1';
+let wzSrvSpots = false;                               // shared now with the waterfall off (Settings): the guide leaves it so
 function wzSrvBad(s) {
+  if (!s.said) return 'choose one: share, or not now';
   if (!s.on) return '';
   if (!/^wss?:\/\/[^\s"'<>/]+/i.test(s.url) || s.url.length > 200) return 'the Panorama address is wss://host/up';
   return '';
@@ -7703,13 +7798,17 @@ function wzShow() {
     const nm = $('#wz-srv-name');
     if (nm.dataset.auto === '1') nm.value = st.loc.slice(0, 4);
     const bad = wzSrvBad(st.srv);
-    const cap = wzSrvCap();
+    const cap = wzSrvCap(), was = !!($('[name="server.enabled"]') || {}).checked, p = pano.d || {};
+    $('#wz-srv-no').textContent = was ? 'the sharing stops; what was sent stays on the Panorama until its time is up'
+      : `nothing goes out${p.answer === 'no' || $('[name="server.url"]').value ? '' : p.answer === 'later' ? '; the page asks one last time later'
+        : `; the page asks once more in ${p.again_days || 30} days, then never`}`;
     $('#wz-srv-cap').innerHTML = `At once: <b>${cap.users ? `${cap.users} viewer${cap.users === 1 ? '' : 's'}` : 'no limit'}</b>` +
       `${cap.users && cap.perIp ? `, ${cap.perIp} from one address` : ''} — here and through the Panorama alike ` +
       `(Visitors → Access; it takes the same number). Upload to it: <b>${cap.kbps ? `${cap.kbps} kbit/s at most` : 'no cap'}</b>.`;
-    $('#wz-srv-note').innerHTML = bad ? `<span class="bad">${esc(bad)}</span>`
-      : !st.srv.on ? 'Settings → Spots out → IonoSpotter Panorama turns it on later.'
-      : `On the Panorama as <b>${esc(st.call || 'your call')}</b>${st.srv.name ? ` · ${esc(st.srv.name)}` : ''}. The first connection binds the call to this ` +
+    $('#wz-srv-note').innerHTML = !st.srv.said ? 'Choose one to go on. Either can be changed later in Settings → Spots out → IonoSpotter Panorama.'
+      : bad ? `<span class="bad">${esc(bad)}</span>`
+      : !st.srv.on ? 'Settings → Spots out → IonoSpotter Panorama turns it on whenever you like.'
+      : `${wzSrvSpots ? 'Now the spots alone are shared, as set in Settings → Spots out; the guide leaves the waterfall off. ' : ''}On the Panorama as <b>${esc(st.call || 'your call')}</b>${st.srv.name ? ` · ${esc(st.srv.name)}` : ''}. The first connection binds the call to this ` +
         'installation (its key in the state directory); after a reinstall the Panorama\'s manager releases it. Only released versions take part.';
     $('#wz-next').disabled = !!bad;
     $('#wz-next').title = bad;
@@ -7732,7 +7831,8 @@ function wzShow() {
       (own.length ? `each its own width: ${plan.bands.map((b) => `${esc(b.name)} ${(b.rate || st.rate) / 1000} k`).join(', ')}.` : `${st.rate / 1000} kHz each.`));
     if (!(plan.fast && !plan.cap)) li.push(`Decoded: <b>${MX_MODES.filter(([k]) => st.modes[k]).map(([, l]) => l).join(', ') || 'nothing'}</b>${st.modes.cw ? `, CW with ${st.eng === 'v4' ? 'v4.1 DeepCW' : 'v3.1'}` : ''} — about ${plan.cpu.toFixed(1)} CPU cores. Per band and with schedules: Bands & modes → Modes and schedules.`);
     li.push(st.call ? `Spots under <b>${esc(st.call)}</b>${st.loc ? ` from ${esc(st.loc)}` : ''}.` : '<span class="bad">No call yet — the spots need one.</span>');
-    if (st.src !== 'hub') {
+    if (st.src === 'mock') li.push('Nothing goes to an IonoSpotter Panorama: a test signal is never sent there.');
+    if (wzSrvAsked(st.src)) {
       li.push(st.srv.on ? `The spots also to the <b>IonoSpotter Panorama</b> at ${esc(st.srv.url.replace(/^wss?:\/\//i, '').replace(/\/up$/, ''))}` +
         `${st.srv.name ? ` as “${esc(st.srv.name)}”` : ''}${st.srv.wf ? (() => { const c = wzSrvCap(); return `, the waterfall shared through it (${c.users ? `${c.users} viewer${c.users === 1 ? '' : 's'} at once, with this page's` : 'no limit on viewers'}${c.kbps ? `, ${c.kbps} kbit/s at most` : ''})`; })() : ''}.`
         : 'Not on an IonoSpotter Panorama.');
@@ -7751,7 +7851,7 @@ function wzShow() {
     // Save and start needs a plan that can run: a call, and bands that fit the board (the red lines above say so);
     // "review first" stays, as before
     const why = !st.call ? 'the spots need a call — the first step' : rp && !plan.fits ? 'too many bands for the receivers — go back and take some off'
-      : st.src !== 'hub' && wzSrvBad(st.srv) ? `${wzSrvBad(st.srv)} — the step before` : '';
+      : wzSrvAsked(st.src) && wzSrvBad(st.srv) ? `${wzSrvBad(st.srv)} — the step before` : '';
     $('#wz-next').disabled = !!why;
     $('#wz-next').title = why;
   }
@@ -7843,13 +7943,17 @@ function wzOpen() {
   for (const r of document.querySelectorAll('input[name="wz-eng"]')) r.checked = r.value === (!f('feed.call') || f('decode.engine') === 'v4' ? 'v4' : 'v3');   /* a new spotter: DeepCW (Dan, 2026-12-04) */
   $('#wz-call').value = f('feed.call');
   $('#wz-loc').value = f('station.locator');
-  // the server: as the config has it; never set up (no address) = the presets
-  const chk = (n) => !!($(`[name="${n}"]`) || {}).checked, fresh = !f('server.url');
-  $('#wz-srv-on').checked = fresh || chk('server.enabled');
+  // the Panorama: as the config has it; off = "not now" once it was answered
+  // (here, on the page's card, or an address was given and it was turned
+  // off), else nothing chosen
+  const chk = (n) => !!($(`[name="${n}"]`) || {}).checked;
+  const srv = chk('server.enabled') ? '1' : f('server.url') || (pano.d && pano.d.answer) ? '0' : '';
+  for (const r of document.querySelectorAll('input[name="wz-srv"]')) r.checked = r.value === srv;
+  wzSrvSpots = chk('server.enabled') && !chk('server.waterfall');
   $('#wz-srv-url').value = f('server.url') || WZ_SERVER.url;
   $('#wz-srv-name').value = f('server.name') || (f('station.locator') || '').slice(0, 4).toUpperCase();
   $('#wz-srv-name').dataset.auto = !f('server.name') ? '1' : '';
-  $('#wz-srv-wf').checked = fresh || chk('server.waterfall');
+  panoFill();
   speedPoll(false);                                  // the last measurement, if any
   wzAt = 0;
   wzShow();
@@ -7878,7 +7982,7 @@ function wzApply() {
   if (st.modes.cw) set('decode.engine', st.eng);
   set('feed.call', st.call);
   set('station.locator', st.loc);
-  if (st.src !== 'hub') {                             // a worker's spots go out through its hub
+  if (wzSrvAsked(st.src)) {
     const tick = (n, v) => { const e = $(`[name="${n}"]`); if (e) { e.checked = v; e.dispatchEvent(new Event('change', { bubbles: true })); } };
     tick('server.enabled', st.srv.on);
     if (st.srv.on) {
@@ -7900,7 +8004,7 @@ function wzApply() {
   }
   drawBands(withSegments(list, st.rate));
   setDirty(true);
-  for (const p of ['station', 'receiver', 'bands', 'decoders', ...(st.src !== 'hub' ? ['spots'] : [])]) {
+  for (const p of ['station', 'receiver', 'bands', 'decoders', ...(wzSrvAsked(st.src) ? ['spots'] : [])]) {
     const b = document.querySelector(`#set-tabs button[data-pane="${p}"]`);
     if (b) b.classList.add('chg');
   }
@@ -7917,6 +8021,10 @@ function wzApply() {
 // restart. A board that did not take the bitstream: nothing is saved, the
 // form stays filled in.
 async function wzFinish(save) {
+  // "not now" said for the first time: kept by the station, so neither the
+  // guide nor the page takes it for never asked
+  const sv = wzState().srv, p = pano.d;
+  if (wzSrvAsked(wzVal('wz-src')) && sv.said && !sv.on && p && !p.on && !p.answer && !$('[name="server.url"]').value) panoAnswer('later').catch(() => {});
   const inst = wzApply(), msg = $('#set-msg');
   if (inst) {
     showPane('receiver');
@@ -8266,6 +8374,9 @@ function inlineWarn() {
   const shs = $('[name="share.enabled"]');
   warnAt(shs && shs.closest('label'), 'w-share', chk('share.enabled') && !document.querySelector('#share-rows .sh-in:checked')
     ? 'no band is ticked: the programs find this PC, but every receiver gets zeros' : '');
+  const srv = $('[name="server.enabled"]');
+  warnAt(srv && srv.closest('label'), 'w-srv', chk('server.enabled') && val('radio.type') === 'mock'
+    ? 'nothing is sent: the source is the test signal (Receiver → Source)' : '');
   const rbn = $('[name="rbn.enabled"]');
   warnAt(rbn && rbn.closest('label'), 'w-rbn', !chk('rbn.enabled') ? ''
     : !call ? 'the RBN needs Station → Call (the spots go out under it)'

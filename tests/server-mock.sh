@@ -94,6 +94,20 @@ station_up() {
   PIDS+=("$HLPID")
 }
 station_up
+# the test signal is never sent: no connection, no key made, the reason in the status and the log
+no=1
+for _ in $(seq 60); do
+  s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
+  [[ $s == *'"uplink":{"on":false,"why":"the test signal'* ]] && { no=0; break; }
+  sleep 0.2
+done
+[[ $no == 0 && ! -e $T/state/ionospotter/uplink.key && $(curl -s "http://127.0.0.1:$SP/api/stations") == *'"stations":[]'* ]] &&
+  grep -q 'server: the test signal .* not connected' "$T/hl.log"
+check "the synthetic source is never sent to a Panorama, though [server] is on" $?
+kill "$HLPID"; wait "$HLPID" 2>/dev/null
+PIDS=("$SRVPID")
+export SKIM_PANO_TEST=1                    # … from here on it is: this server is a stand-in
+station_up
 
 # a build that is no release (any but build.sh's of a tag): refused, though its version is signed; then
 # let in by allow_dev for the rest of the gate. A release's build goes the signed version's way instead

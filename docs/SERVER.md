@@ -183,11 +183,51 @@ band × mode list that decodes (`prop_on`: a guard, a schedule, the
 receiver offline take a band out). status.json `uplink`; its `url` and
 `fingerprint` go to the manager only.
 
-The setup guide has a step of its own (`WZ_SERVER` in app.js): a station
-never set up (no `[server] url`) gets it on,
-`wss://ionospotter.remoteqth.com/up`, its name the locator's square until
-one is typed, the waterfall shared; the step's Measure the connection
-fills the viewers and `kbps`. A station set up keeps its own values there.
+### Asking
+
+Dan, 2026-12-27: users should want to share, and nothing may happen behind
+their back. Until then the guide had the spots and the waterfall ticked in
+advance, took a refusal for "never set up" and ticked them again the next
+time, and a station that only updated was never asked. Now:
+
+- **Nothing is chosen for them.** The guide's step (`WZ_SERVER` in app.js)
+  and the card on Status put the same question, "Share spots and RX" or not,
+  the answers alike in weight, none of them recommended; the guide goes on
+  only once one is picked. The spots and the waterfall are **one decision**
+  (Dan); Settings keeps a tick for each. A station that shares its spots
+  alone keeps it so through the guide (`wzSrvSpots`).
+- **What goes out is shown before the answer**: in words (`panoTell`) and as
+  the messages themselves — `GET /api/panorama` `sample`, built by the
+  uplink's own functions from what this station is and last heard, the key
+  and the signature left out (`uplink.key` is made at the first connection).
+  Settings → Spots out shows them too. A message the uplink gains must be in
+  the sample.
+- **Asked once, reminded once** (`src/headless/pano_ask.c`,
+  `<state>/ionospotter/panorama.ini`: the station's answer, not a
+  browser's). "Later", and the guide's "Not now" = once more 30 days after,
+  the last time; "No, don't ask again" and a second "later" = never. The
+  card (`#pano-ask`, `panoSync`) is for a signed-in manager, on Status, once
+  the page is calm. Never asked: a worker, a station without a call (the
+  guide asks), one with an address in `[server] url` (shared once and turned
+  off: that is an answer), a development build and the mock source
+  (`SKIM_PANO_TEST=1` lifts these two for the gates).
+- **"Share" on the card is Settings' own Save** (`panoShare`): the fields
+  filled in, the list of what changes, the restart; Back leaves everything
+  as it was. The name is the locator's square until one is typed; the
+  guide's Measure the connection fills the viewers and `kbps`.
+- **An answer stays here.** Nobody is told who refused, no function depends
+  on sharing, an update never turns it on, and a station that does not share
+  asks the Panorama nothing, not even for a preview.
+
+**The test signal is never sent** (`pano_synthetic` in headless_main.c;
+Dan, 2026-12-27): with `[radio] type = mock` the station does not connect,
+whatever `[server]` says — its OK1MCK and OK1RTY are not on the air and
+would stand in the Panorama's database for a year. status.json `uplink.why`,
+the log and Settings say so, the guide skips the step. `SKIM_PANO_TEST=1`
+lets the gates send it to their stand-in server.
+
+Not there yet: a station cannot delete its spots from a Panorama (they leave
+with `[db] keep_days`).
 
 ## The server
 

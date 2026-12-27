@@ -997,6 +997,13 @@ test('js8-aprs', executable('ionospotter-js8-aprs-test',
     dependencies : [glib_dep, gio_dep, soup_dep, m_dep],
   ),
   args : [files('tests/js8/aprs-vectors.txt'), files('web/js8/js8-jsc.bin')], timeout : 60)
+# gate pano-ask: the question about the IonoSpotter Panorama (pano_ask.c) — asked
+# once, "later" once more after 30 days, "no" for good, the file kept
+test('pano-ask', executable('ionospotter-pano-ask-test',
+    ['src/pano_ask_test.c', 'src/headless/pano_ask.c'],
+    include_directories : [include_directories('src'), engine_inc],
+    dependencies : [glib_dep],
+  ), timeout : 30)
 # gate inbox: the station's messages (inbox.c) — the calls watched, the store
 # (once, a chat in one, kept across a restart, JSON, deleting) — and JS8's
 # messages to it put together (js8_inbox.c) from WIFILT's own frames
@@ -1247,6 +1254,7 @@ headless_sources = files(
   'src/headless/wsjtx_udp.c',       # FT8/FT4 to the RBN: WSJT-X's UDP to the Aggregator's FT# tab
   'src/headless/uplink.c',          # [server]: the spots to an IonoSpotter Server (docs/SERVER.md)
   'src/headless/uplink_proto.c',    # … the uplink's key and messages, both sides
+  'src/headless/pano_ask.c',        # … may the page ask about it, and the manager's answer
   'src/headless/rp_manage.c',       # the Red Pitaya over SSH: key, install, inputs, status
   'src/headless/rp_boards.c',       # the boards (rp/agent/boards.h) on the PC's side
 )

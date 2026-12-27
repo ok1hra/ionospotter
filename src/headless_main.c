@@ -104,6 +104,7 @@
 #include "headless/pskreporter.h"
 #include "headless/wsjtx_udp.h"
 #include "headless/uplink.h"
+#include "headless/pano_ask.h"
 #include <openssl/rand.h>
 #include "headless/skimsrv.h"
 #include "headless/rp_manage.h"
@@ -416,6 +417,7 @@ typedef struct {
   SkimUplink *uplink;          /* [server]: the spots to an IonoSpotter Server; NULL = off */
   char       *relay_key;       /* [server] waterfall: this start's key (web.c relayed) */
   gint64      uplink_state_s;  /* when its state was last handed in (unix s) */
+  SkimPanoAsk pano;            /* the manager's answer about sharing (pano_ask.h) */
   char      *archive_err;      /* the last flush error logged (no repeats)    */
   gint64    minute;            /* the unix minute being collected             */
   guint64   min_frames_prev, min_lost_prev;
@@ -2110,6 +2112,14 @@ static const char *supervisor_json(void) {
                                                           : "null";
 }
 
+/* The synthetic source's stations are not on the air: they never go to a
+ * Panorama, whatever [server] says (Dan, 2026-12-27) — but for the gates,
+ * whose Panorama is a stand-in. */
+static gboolean pano_synthetic(const SkimHdConfig *c) {
+  return c->source == SKIM_HD_SOURCE_MOCK && !g_getenv("SKIM_PANO_TEST");
+}
+#define PANO_SYNTHETIC_WHY "the test signal (no radio) is never sent to a Panorama"
+
 /* [archive] asked for (whether it could be opened or not). */
 static gboolean c_archive_wanted(const Hd *h) { return h->cfg.archive_dir != NULL; }
 
@@ -2445,6 +2455,8 @@ static void status_build(Hd *h, gboolean print) {
     char *uj = skim_uplink_status_json(h->uplink);
     g_string_append(json, uj);
     g_free(uj);
+  } else if (h->cfg.server_on && pano_synthetic(&h->cfg)) {
+    g_string_append(json, "{\"on\":false,\"why\":\"" PANO_SYNTHETIC_WHY "\"}");
   } else {
     g_string_append(json, "{\"on\":false}");
   }
@@ -3633,7 +3645,7 @@ static void prop_tick(Hd *h) {
 
 /* [server]: how the bands are set — range, input, a mode's engine or dials
  * (uplink_proto.h SkimUpBand); the server's page shows them by the station. */
-static void uplink_bands(Hd *h) {
+static GPtrArray *uplink_band_msgs(Hd *h) {      /* NULL-terminated */
   GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
   const guint n = MIN(h->nb, SKIM_UP_BANDS_MAX);
   for (guint i = 0; i < n; i++) {
@@ -3671,17 +3683,12 @@ static void uplink_bands(Hd *h) {
     g_ptr_array_add(out, skim_up_band_json(&u));
   }
   g_ptr_array_add(out, NULL);
-  skim_uplink_bands(h->uplink, (const char *const *)out->pdata);
-  g_ptr_array_free(out, TRUE);
+  return out;
 }
 
 /* [server]: what decodes now, "band:MODE" (a band's second segment counted
- * as the band), handed to the uplink every 30 s — the server's comparison
- * counts a station only where it was decoding. */
-static void uplink_tick(Hd *h) {
-  const gint64 t = g_get_real_time() / G_USEC_PER_SEC;
-  if (!h->uplink || t - h->uplink_state_s < 30) { return; }
-  h->uplink_state_s = t;
+ * as the band), NULL-terminated. */
+static GPtrArray *uplink_on(Hd *h) {
   static const char *const M[8] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
   GPtrArray *on = g_ptr_array_new_with_free_func(g_free);
   for (guint i = 0; i < h->nb; i++) {
@@ -3699,9 +3706,36 @@ static void uplink_tick(Hd *h) {
     g_free(band);
   }
   g_ptr_array_add(on, NULL);
+  return on;
+}
+
+/* … both handed to the uplink every 30 s — the server's comparison counts a
+ * station only where it was decoding. */
+static void uplink_tick(Hd *h) {
+  const gint64 t = g_get_real_time() / G_USEC_PER_SEC;
+  if (!h->uplink || t - h->uplink_state_s < 30) { return; }
+  h->uplink_state_s = t;
+  GPtrArray *on = uplink_on(h);
   skim_uplink_state(h->uplink, (const char *const *)on->pdata);
   g_ptr_array_free(on, TRUE);
-  uplink_bands(h);
+  GPtrArray *bands = uplink_band_msgs(h);
+  skim_uplink_bands(h->uplink, (const char *const *)bands->pdata);
+  g_ptr_array_free(bands, TRUE);
+}
+
+/* [server]: a spot as it goes to the Panorama */
+static void uplink_spot_of(const SkimHdSpot *s, SkimUpSpot *u) {
+  *u = (SkimUpSpot){ .ts = s->t, .hz = s->freq_hz, .snr = s->snr_db, .wpm = s->speed, .nocq = s->nocq, .ph = NAN };
+  g_strlcpy(u->call, s->call, sizeof(u->call));
+  g_strlcpy(u->mode, s->mode, sizeof(u->mode));
+  g_strlcpy(u->msg, s->msg, sizeof(u->msg));
+  if (s->phased) {
+    u->ph = s->phase_db;
+    if (s->how) { g_strlcpy(u->how, skim_phase_how_name((SkimPhaseHow)s->how), sizeof(u->how)); }
+  }
+  if (s->alone) {                              /* merged decoding: an antenna alone decoded it */
+    g_snprintf(u->alone, sizeof(u->alone), "%s%s", s->alone & 1 ? "a" : "", s->alone & 2 ? "b" : "");
+  }
 }
 
 static void phase_remote_tick(Hd *h);
@@ -5141,6 +5175,100 @@ static char *web_inbox_post(GHashTable *form, guint *st, gpointer user) {
   return b;
 }
 
+/* ---- sharing on an IonoSpotter Panorama: the question (pano_ask.h) ---------------- */
+
+static char *pano_path(void) {
+  return g_build_filename(g_get_user_state_dir(), "ionospotter", "panorama.ini", NULL);
+}
+
+typedef struct { Hd *h; SkimUpSpot s[3]; guint n; } PanoSample;
+static gboolean pano_sample_spot(const SkimHdSpot *s, gpointer user) {
+  PanoSample *p = user;
+  const guint mb = skim_hd_mode_bit(s->mode);
+  if (s->src[0] || (mb && !(p->h->cfg.route[SKIM_HD_TO_SERVER] & mb))) { return TRUE; }   /* this receiver's, a mode that would go */
+  uplink_spot_of(s, &p->s[p->n]);
+  return ++p->n < G_N_ELEMENTS(p->s);
+}
+
+/* GET /api/panorama (the manager's): is this station shared, was the manager
+ * asked, may the page ask now — and what would go out, message by message,
+ * built by the uplink's own code from what this station is and heard. Asks
+ * nobody: nothing leaves this PC before the manager says so. */
+static char *web_panorama(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)q; (void)who; (void)st; (void)type;
+  Hd *h = user;
+  const SkimHdConfig *c = &h->cfg;
+  /* not asked: a worker (its hub's to say), no call yet (the guide asks), an
+   * address there already (shared once, turned off since: an answer), a
+   * development build (the Panorama takes releases) and the synthetic source
+   * — but for the gates */
+  const gboolean real = !pano_synthetic(c) && (!SKIMMER_BUILD[0] || g_getenv("SKIM_PANO_TEST"));
+  gboolean last = FALSE;
+  const gboolean due = skim_pano_ask_due(&h->pano, g_get_real_time() / G_USEC_PER_SEC, &last);
+  const gboolean ask = due && real && !c->server_on && !c->server_url && c->feed_call && c->feed_call[0] &&
+                       c->source != SKIM_HD_SOURCE_HUB;
+  const char *w = skim_pano_ask_word(&h->pano);
+  GString *o = g_string_new(NULL);
+  g_string_append_printf(o, "{\"on\":%s,\"answer\":%s%s%s,\"ask\":%s,\"last\":%s,\"again_days\":%d,\"users\":%u,\"sample\":[",
+                         c->server_on ? "true" : "false", w ? "\"" : "", w ? w : "null", w ? "\"" : "",
+                         ask ? "true" : "false", ask && last ? "true" : "false", SKIM_PANO_AGAIN_S / 86400, c->access_users);
+  if (c->feed_call && c->feed_call[0] && c->source != SKIM_HD_SOURCE_HUB && !pano_synthetic(c)) {
+    GPtrArray *m = g_ptr_array_new_with_free_func(g_free);
+    SkimUpHello hi = { .proto = SKIM_UP_PROTO, .wf = c->server_on ? c->server_waterfall : TRUE,
+                       .users = c->access_users, .per_ip = c->access_per_ip, .stats = TRUE };
+    g_strlcpy(hi.call, c->feed_call, sizeof(hi.call));
+    g_strlcpy(hi.version, SKIMMER_VERSION, sizeof(hi.version));
+    g_strlcpy(hi.build, SKIMMER_BUILD, sizeof(hi.build));
+    g_strlcpy(hi.loc, c->locator, 5);
+    g_strlcpy(hi.name, c->server_name ? c->server_name : hi.loc, 41);
+    g_strlcpy(hi.sess, "(random)", sizeof(hi.sess));                /* made for the connection */
+    g_strlcpy(hi.pk, "(public key)", sizeof(hi.pk));
+    g_strlcpy(hi.sig, "(signature)", sizeof(hi.sig));
+    g_ptr_array_add(m, skim_up_hello_json(&hi));
+    GPtrArray *on = uplink_on(h), *bands = uplink_band_msgs(h);
+    g_ptr_array_add(m, skim_uplink_state_json((const char *const *)on->pdata));
+    for (guint i = 0; i + 1 < bands->len; i++) { g_ptr_array_add(m, g_strdup(bands->pdata[i])); }
+    g_ptr_array_free(on, TRUE);
+    g_ptr_array_free(bands, TRUE);
+    PanoSample p = { .h = h };
+    skim_hd_spotlog_foreach_newest(h->spot_log, pano_sample_spot, &p);
+    for (guint i = 0; i < p.n; i++) {                 /* the oldest first, as they go */
+      SkimUpSpot *u = &p.s[p.n - 1 - i];
+      u->s = i + 1;
+      g_ptr_array_add(m, skim_up_spot_json(u));
+    }
+    for (guint i = 0; i < m->len; i++) {
+      char *e = skim_json_str(m->pdata[i]);
+      g_string_append_printf(o, "%s\"%s\"", i ? "," : "", e);
+      g_free(e);
+    }
+    g_ptr_array_free(m, TRUE);
+  }
+  g_string_append(o, "]}");
+  return g_string_free(o, FALSE);
+}
+
+/* POST /api/panorama answer=later|no (the manager's). "Share" is no answer
+ * here: it is [server] in the config, saved as any other setting. */
+static char *web_panorama_post(GHashTable *form, guint *st, gpointer user) {
+  Hd *h = user;
+  SkimPanoAsk a = h->pano;
+  if (!skim_pano_ask_answer(&a, g_hash_table_lookup(form, "answer"), g_get_real_time() / G_USEC_PER_SEC)) {
+    return json_error(st, 400, "answer: later or no");
+  }
+  char *path = pano_path();
+  GError *e = NULL;
+  const gboolean ok = skim_pano_ask_save(&a, path, &e);
+  g_free(path);
+  if (!ok) {
+    char *b = json_error(st, 500, e->message);
+    g_error_free(e);
+    return b;
+  }
+  h->pano = a;
+  return g_strdup_printf("{\"answer\":\"%s\"}", skim_pano_ask_word(&a));
+}
+
 /* POST /api/deepcw: fetch the model (once at a time; a model already in
  * place is not fetched again). The answer says what is going on. */
 static char *web_deepcw(GHashTable *form, guint *st, gpointer user) {
@@ -6062,17 +6190,8 @@ static void spot_log_add(Hd *h, const char *call, const char *mode, double freq_
   /* [server]: our own spots and our workers', never a peer's (another
    * station's — it uploads its own) */
   if (h->uplink && !spot_peer && (!mb || (h->cfg.route[SKIM_HD_TO_SERVER] & mb))) {
-    SkimUpSpot u = { .ts = s->t, .hz = freq_hz, .snr = snr_db, .wpm = speed, .nocq = s->nocq, .ph = NAN };
-    g_strlcpy(u.call, call, sizeof(u.call));
-    g_strlcpy(u.mode, s->mode, sizeof(u.mode));
-    g_strlcpy(u.msg, s->msg, sizeof(u.msg));
-    if (s->phased) {
-      u.ph = s->phase_db;
-      if (s->how) { g_strlcpy(u.how, skim_phase_how_name((SkimPhaseHow)s->how), sizeof(u.how)); }
-    }
-    if (s->alone) {                            /* merged decoding: an antenna alone decoded it */
-      g_snprintf(u.alone, sizeof(u.alone), "%s%s", s->alone & 1 ? "a" : "", s->alone & 2 ? "b" : "");
-    }
+    SkimUpSpot u;
+    uplink_spot_of(s, &u);
     skim_uplink_spot(h->uplink, &u);
   }
   skim_hd_spotlog_add(h->spot_log, s);
@@ -8562,8 +8681,15 @@ int main(int argc, char **argv) {
     }
   }
 
+  {
+    char *pp = pano_path();                     /* asked about it already? */
+    skim_pano_ask_load(&h->pano, pp);
+    g_free(pp);
+  }
   if (c->server_on && c->server_url) {          /* [server]: docs/SERVER.md */
-    if (!c->feed_call || !c->feed_call[0]) {
+    if (pano_synthetic(c)) {
+      g_warning("server: %s — not connected", PANO_SYNTHETIC_WHY);
+    } else if (!c->feed_call || !c->feed_call[0]) {
       g_warning("server: no [feed] call — it is the station's name on the Panorama; not connected");
     } else {
       char *key = g_build_filename(g_get_user_state_dir(), "ionospotter", "uplink.key", NULL);
@@ -9288,6 +9414,7 @@ int main(int argc, char **argv) {
       .deepcw = web_deepcw, .ptt = web_ptt,
       .goodcalls = web_goodcalls, .goodcalls_post = web_goodcalls_post, .aprsis_post = web_aprsis_post,
       .ohfd_post = web_ohfd_post, .inbox = web_inbox, .inbox_post = web_inbox_post,
+      .panorama = web_panorama, .panorama_post = web_panorama_post,
       .speedtest = web_speedtest, .speedtest_post = web_speedtest_post, .share_post = web_share_post,
       .v4bench = web_v4bench,
       .update = web_update, .update_post = web_update_post,

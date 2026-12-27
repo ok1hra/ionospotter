@@ -662,8 +662,7 @@ void skim_uplink_spot(SkimUplink *u, const SkimUpSpot *s) {
   g_mutex_unlock(&u->lock);
 }
 
-void skim_uplink_state(SkimUplink *u, const char *const *on) {
-  if (!u) { return; }
+char *skim_uplink_state_json(const char *const *on) {
   GString *o = g_string_new("{\"t\":\"state\",\"on\":[");
   for (guint i = 0; on && on[i]; i++) {
     g_string_append_printf(o, "%s\"", i ? "," : "");
@@ -671,14 +670,20 @@ void skim_uplink_state(SkimUplink *u, const char *const *on) {
     g_string_append_c(o, '"');
   }
   g_string_append(o, "]}");
+  return g_string_free(o, FALSE);
+}
+
+void skim_uplink_state(SkimUplink *u, const char *const *on) {
+  if (!u) { return; }
+  char *m = skim_uplink_state_json(on);
   g_mutex_lock(&u->lock);
-  if (g_strcmp0(u->state_msg, o->str) != 0) {
+  if (g_strcmp0(u->state_msg, m) != 0) {
     g_free(u->state_msg);
-    u->state_msg = g_strdup(o->str);
+    u->state_msg = g_steal_pointer(&m);
     u->state_new = TRUE;
   }
   g_mutex_unlock(&u->lock);
-  g_string_free(o, TRUE);
+  g_free(m);
 }
 
 void skim_uplink_bands(SkimUplink *u, const char *const *msgs) {

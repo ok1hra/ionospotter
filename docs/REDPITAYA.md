@@ -489,14 +489,15 @@ own. `wzOpen` reads the form into it; its steps (`WZ_STEPS`):
   band's low edge; or one width for all;
 - **modes** and the CW engine (a new spotter: v4.1 DeepCW, marked
   recommended — `.rec`);
-- **server** — the IonoSpotter Panorama (`WZ_SERVER`, `wzSrvCap`; SERVER.md);
-  Dan, 2026-12-09: preset for a new station even before that host served
-  the server;
+- **server** — the IonoSpotter Panorama (`WZ_SERVER`, `wzSrvCap`): share
+  the spots and the RX, or not now; nothing chosen in advance since
+  2026-12-27 (SERVER.md "Asking");
 - **plan** — what will be done, with the board's diagram.
 
-`wzSkip`: board and stream only for a Red Pitaya; a worker (`hub`) has no
-antennas and no server step (its hub sends); bands and modes are skipped
-where the stream is a Zynq-7010's Fast RX alone (nothing is decoded).
+`wzSkip`: board, stream and server only for a Red Pitaya (a worker's hub
+sends, a test signal is never sent); a worker (`hub`) has no antennas; bands
+and modes are skipped where the stream is a Zynq-7010's Fast RX alone (nothing
+is decoded).
 
 `wzPlan` places the bands: on Pavel's receiver shared with another program
 a phased band takes both antennas on IP A (`in=12`), IP B left to the

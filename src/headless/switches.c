@@ -84,6 +84,7 @@ static const struct { const char *name; SkimSwitchKind kind; } KNOWN[] = {
   { "SKIM_REPLAY_FROM", D },
   /* MASTER.SCP; the supervisor */
   { "SKIM_SCP_URL", S }, { "SKIM_DEEPCW_URL", S }, { "SKIM_HPSDR_DISCOVER", S },
+  { "SKIM_PANO_TEST", S },                 /* the gates: the synthetic source may go to a Panorama (a stand-in's), and the page asks about it there and on a development build */
   { "SKIM_PPM_RBN_HOST", S },             /* a stand-in RBN telnet for the ppm measurement */
   { "SKIM_NDT7_LOCATE", S },              /* a stand-in for M-Lab's ndt7 locate API (the speedtest gate) */
   { "SKIM_CPU_SYSFS", S },                /* cpu_ctl.c: a stand-in /sys/devices/system/cpu */

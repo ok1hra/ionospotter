@@ -163,8 +163,8 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
    [how](#settings-and-the-managers-password)). With no call set yet the
    **setup guide** opens by itself: call and locator, the receiver, the
    antennas and phasing, the bands and their width, the modes and the CW
-   engine, and whether to share the spots (and the waterfall) on an
-   IonoSpotter Panorama — offered ticked, the project's own filled in.
+   engine, and whether to share the spots and the RX on an IonoSpotter
+   Panorama — your choice, nothing ticked in advance.
    *Save and start* applies it.
 5. **Point a logger or cluster client** at `telnet localhost 7300`.
 6. **Correct the Red Pitaya's clock** after a while — Settings → Receiver →
@@ -669,7 +669,8 @@ Settings and Log stay closed until the password is set once, as above.
   against another spotter with the Reverse Beacon Network as the referee.
 - **The Super Check Partial call list keeps itself current** in the background.
 - **Its spots to an IonoSpotter Panorama** (`[server]`, Settings → Spots out
-  → IonoSpotter Panorama; off by default): one connection made from here
+  → IonoSpotter Panorama; off until you choose it — the manager is asked
+  once, and shown what would go out): one connection made from here
   (`wss://host/up`, no port opened, no public address), [feed] call is the
   station's name there, the Panorama's waterfall visitors optionally passed
   through to this page — [The IonoSpotter Panorama](#the-ionospotter-panorama).
