@@ -233,7 +233,7 @@ function drawQth() {
   const max = Math.max(1, ...list.map(heard));
   $('#qth-sub').textContent = list.length ? 'the stations online' : 'no station online';
   $('#qth').innerHTML = !list.length ? '' : `<thead><tr><th class="l">Station</th><th class="l q-loc">QTH</th><th class="l q-name">Name</th><th class="l q-ver" title="the version of IonoSpotter the station runs">Version</th>` +
-    `<th class="q-n" title="the stations it heard in the last ${age} min: a call on a band in a mode once, the page's filters by band, mode and continent kept — in brackets with the modes left out, grey in the bar">Heard</th><th class="l q-bar"></th><th class="l q-on" title="how many bands, in how many modes — a click: every band with its range and its decoders">Decodes now</th><th class="l q-wf" title="the station's own pages, through this server">Its pages</th><th class="q-since">Online</th></tr></thead><tbody>` +
+    `<th class="q-n" title="the stations it heard in the last ${age} min: a call on a band in a mode once, the page's filters by band, mode and continent kept — in brackets with the modes left out, grey in the bar">Heard</th><th class="l q-bar"></th><th class="l q-on" title="how many bands, in how many modes — a click: every band with its range and its decoders">Decodes now</th><th class="l q-wf" title="the station's own pages, through this Panorama">Its pages</th><th class="q-since">Online</th></tr></thead><tbody>` +
     list.map((s) => {
       const mine = own.get(s.call) || [], by = new Map();
       for (const x of mine) by.set(x.mode, (by.get(x.mode) || 0) + 1);
