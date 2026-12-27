@@ -62,7 +62,8 @@ start SKIM_WF_AUDIO_SLOW_US=2000
 "$NODE" "${NF[@]}" "$D/wf-listen-client.js" "$HTTP" cap
 check "the client" $?
 grep -q "may not listen" "$T/hl.log"
-check "the log says why ($(grep -o 'may not listen.*' "$T/hl.log" | head -1))" $?
+res=$?
+check "the log says why ($(grep -o 'may not listen.*' "$T/hl.log" | head -1))" $res
 stop
 
 echo

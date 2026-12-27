@@ -16,7 +16,8 @@ fails=0
 check() { if [[ $2 == 0 ]]; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 
 named=$(grep -o '"ionospotter_rp_[a-z0-9_]*\.bit"' "$SRC/rp/agent/boards.h" | tr -d '"' | sort -u)
-[[ $(wc -w <<< "$named") -ge 5 ]]; check "boards.h names $(wc -w <<< "$named") bitstreams: $(echo $named)" $?
+[[ $(wc -w <<< "$named") -ge 5 ]]; res=$?
+check "boards.h names $(wc -w <<< "$named") bitstreams: $(echo $named)" $res
 
 for f in $named; do
   bin=$SRC/fpga/bin/$f

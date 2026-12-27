@@ -194,7 +194,8 @@ code=$(curl -s -o "$T/stats.json" -D "$T/stats.h" -w '%{http_code}' "$R/stats.js
 check "stats.json through the server ($code)" $?
 code=$(curl -s -o "$T/stats.gz" -D "$T/stats.h" -H 'Accept-Encoding: gzip' -w '%{http_code}' "$R/stats.json?hours=24")
 [[ $code == 200 ]] && grep -qi '^content-encoding: gzip' "$T/stats.h" && [[ $(gzip -dc "$T/stats.gz" | head -c1) == '{' ]]
-check "… packed for who takes gzip ($code, $(stat -c %s "$T/stats.gz") of $(stat -c %s "$T/stats.json") B)" $?
+res=$?
+check "… packed for who takes gzip ($code, $(stat -c %s "$T/stats.gz") of $(stat -c %s "$T/stats.json") B)" $res
 curl -s -o "$T/app.js" -D "$T/app.h" "$R/app.js"
 tag=$(tr -d '\r' < "$T/app.h" | sed -n 's/^[Ee][Tt]ag: //p')
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" "$R/app.js")

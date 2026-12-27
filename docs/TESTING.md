@@ -31,6 +31,14 @@ On the live station's machine (hra3) a full build and gate run competes
 with the service: `ninja -j4`, gates `-j1`, and look at the service's
 `pipe_drop` afterwards.
 
+## A check's result, before its words
+
+`check "… ($(grep …))" $?` tells what the command inside the words gave, not
+the one that was checked: the shell runs it first and only then reads `$?`.
+Such a check cannot fail, or fails for nothing (2026-12-28: one failed for
+nothing in `headless-mock`, six more found in four gates). With a `$(…)` in
+the words: `res=$?` first, then `check "…" $res`.
+
 ## A gate leaves nothing in /tmp
 
 Dan, 2026-12-16: "oprav úklid dočasných adresářů v gatech" — hra3's `/tmp`
