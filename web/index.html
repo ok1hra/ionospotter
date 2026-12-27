@@ -602,7 +602,7 @@
             <legend>Source</legend>
             <label>Source <select name="radio.type">
               <option value="hpsdr-p1">Red Pitaya (HPSDR P1)</option>
-              <option value="mock">mock — synthetic CW, no radio</option>
+              <option value="mock">mock — synthetic CW, no radio, nothing sent out</option>
               <option value="hub">a hub — decode bands another spotter passes on (worker)</option></select>
               <small>Where the signal comes from. As a worker, the hub assigns the bands (its Settings → Bands &amp; modes →
               decoded by) and the decoding policy; this spotter's own bands are then not used.</small></label>
@@ -1600,7 +1600,7 @@
         <small>the SDR this spotter runs on — a STEMlab 122.88-16 SDR, a STEMlab 125-14 or a TRX-duo, on its own Alpine image</small></label>
       <label class="wz-opt"><input type="radio" name="wz-src" value="hub"> <b>Another spotter</b> passes me its bands
         <small>this PC only decodes; the other one (the hub) owns the radio and says which bands</small></label>
-      <label class="wz-opt"><input type="radio" name="wz-src" value="mock"> <b>No radio</b> — a test with a synthetic signal</label>
+      <label class="wz-opt"><input type="radio" name="wz-src" value="mock"> <b>No radio</b> — a test with a synthetic signal; nothing is sent out</label>
       <label class="wz-f" id="wz-host-l">The Red Pitaya's address <input id="wz-host" placeholder="auto" spellcheck="false">
         <small>auto = the first free Red Pitaya IonoSpotter finds on the network; or its IP address, e.g. 192.168.1.21</small></label>
       <div id="wz-find-b"><button type="button" class="small" id="wz-find">Find Red Pitayas</button> <span class="mut" id="wz-find-msg"></span>

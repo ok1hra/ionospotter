@@ -210,7 +210,7 @@ time, and a station that only updated was never asked. Now:
   the page is calm. Never asked: a worker, a station without a call (the
   guide asks), one with an address in `[server] url` (shared once and turned
   off: that is an answer), a development build and the mock source
-  (`SKIM_PANO_TEST=1` lifts these two for the gates).
+  (`SKIM_MOCK_OUT=1` lifts these two for the gates).
 - **"Share" on the card is Settings' own Save** (`panoShare`): the fields
   filled in, the list of what changes, the restart; Back leaves everything
   as it was. The name is the locator's square until one is typed; the
@@ -219,12 +219,11 @@ time, and a station that only updated was never asked. Now:
   on sharing, an update never turns it on, and a station that does not share
   asks the Panorama nothing, not even for a preview.
 
-**The test signal is never sent** (`pano_synthetic` in headless_main.c;
-Dan, 2026-12-27): with `[radio] type = mock` the station does not connect,
-whatever `[server]` says — its OK1MCK and OK1RTY are not on the air and
-would stand in the Panorama's database for a year. status.json `uplink.why`,
-the log and Settings say so, the guide skips the step. `SKIM_PANO_TEST=1`
-lets the gates send it to their stand-in server.
+**The test signal is never sent** (Dan, 2026-12-27; here first, the same day
+to every other service: `docs/SPOTS.md`, "The test signal goes nowhere").
+With `[radio] type = mock` the station does not connect, whatever `[server]`
+says: OK1MCK and OK1RTY would stand in the Panorama's database for a year.
+The setup guide skips the step for it.
 
 Not there yet: a station cannot delete its spots from a Panorama (they leave
 with `[db] keep_days`).

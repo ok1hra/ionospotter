@@ -25,7 +25,8 @@ HL=$1
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-mock.XXXXXX")
 PID=
 MQPID=
-cleanup() { [[ -n $PID ]] && kill "$PID" 2>/dev/null; [[ -n $MQPID ]] && kill "$MQPID" 2>/dev/null; rm -rf "$T"; }
+OUTPID=
+cleanup() { [[ -n $PID ]] && kill "$PID" 2>/dev/null; [[ -n $MQPID ]] && kill "$MQPID" 2>/dev/null; [[ -n $OUTPID ]] && kill "$OUTPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 
 fails=0
@@ -162,7 +163,7 @@ export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((GP + 5))   # never the LAN's instances
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
-export SKIM_PANO_TEST=1                                  # the question about the Panorama on this build and source too
+export SKIM_MOCK_OUT=1                                  # what the mock gives may go out — to stand-ins; and the question about the Panorama here too
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
 # [inbox] (inbox.h): two messages kept from before — JS8 to the call, an OHF file
 # to its /P — and the id given last (after a message deleted)
@@ -860,20 +861,66 @@ kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
 unset SKIM_HPSDR_DISCOVER
 
 # ---- CW v4 on the mock: both bands, the network built in, the compute check -------
-F4=$((GP + 8)) H4=$((GP + 9))
+# … and what a user's mock may send out (synthetic_mute; no SKIM_MOCK_OUT in this
+# run): nothing, with every destination on. Each is a stand-in on one port, TCP
+# and UDP, that writes down whoever comes
+F4=$((GP + 8)) H4=$((GP + 9)) R4=$((GP + 38)) O4=$((GP + 39))
+cat > "$T/out.py" <<'PY'
+import select, socket, sys
+t = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", int(sys.argv[1])))
+f = open(sys.argv[2], "a", buffering=1); f.write("ready\n")
+while True:
+    for s in select.select([t, u], [], [])[0]:
+        if s is u: f.write("udp %r\n" % u.recv(2048)[:4])
+        else:
+            c = t.accept()[0]; c.settimeout(1)
+            try: f.write("tcp %r\n" % c.recv(200)[:60])
+            except OSError: f.write("tcp\n")
+            c.close()
+PY
+python3 "$T/out.py" "$O4" "$T/out.txt" &
+OUTPID=$!
+for _ in $(seq 50); do [[ -s $T/out.txt ]] && break; sleep 0.1; done
 cat > "$T/v4.ini" <<EOF
 [radio]
 type=mock
 rate=96000
 [bands]
 20m=14045500 cw:v4
-40m=7045500 cw:v4
+40m=7045500 cw:v4,wspr
 [decode]
 v4_workers=2
+[station]
+locator=JO70AB
 [feed]
 call=TEST
 port=$F4
 settle_nodict_s=0
+rbn=CW,RTTY,FT8,FT4
+pskreporter=CW,RTTY,WSPR
+[rbn]
+enabled=true
+port=$R4
+ft_port=$O4
+ft_host=127.0.0.1
+[ft8]
+pskreporter=127.0.0.1:$O4
+[wspr]
+upload_url=http://127.0.0.1:$O4/
+[aprsis]
+enabled=true
+call=OK1TST
+server=127.0.0.1:$O4
+[sondehub]
+enabled=true
+url=http://127.0.0.1:$O4
+[ohfd_org]
+enabled=true
+url=http://127.0.0.1:$O4
+[server]
+enabled=true
+url=ws://127.0.0.1:$O4/up
 [status]
 console_s=0
 http_port=$H4
@@ -882,7 +929,7 @@ EOF
 spw=$(printf 'gate-secret-4\n' | XDG_STATE_HOME=$T/state4 "$HL" --set-password 2>&1)
 [[ $spw == *"password is set"* && -f $T/state4/ionospotter/manager.pw && ! -e $T/state4/ionospotter/manager-setup.code ]]
 check "--set-password: from stdin, no setup code left" $?
-XDG_STATE_HOME=$T/state4 "$HL" --config "$T/v4.ini" > "$T/v4.log" 2>&1 &
+XDG_STATE_HOME=$T/state4 env -u SKIM_MOCK_OUT "$HL" --config "$T/v4.ini" > "$T/v4.log" 2>&1 &
 P4=$!
 g4= partial=
 for _ in $(seq 50); do
@@ -919,7 +966,21 @@ curl -s -c "$T/jar4" -H "Origin: http://127.0.0.1:$H4" -d 'action=login&password
 [[ $(curl -s -b "$T/jar4" -X POST "http://127.0.0.1:$H4/api/v4bench") == '{"ok":true,"state":"running","started":'* ]]
 check "v4: /api/v4bench measures again for a manager" $?
 grep -q "decode: CW v4 (DeepCW v2 narrow) on " "$T/v4.log"; check "v4: the log names what runs" $?
-kill $P4 2>/dev/null; wait $P4 2>/dev/null
+# the CQ above reached the telnet feed; nothing reached a service, and every place says why
+mu=$(curl -s "http://127.0.0.1:$H4/status.json" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); w='the test signal'
+print(d['muted'].startswith(w), d['rbn'], d['pskreporter']['on'], d['wspr']['upload'], d['uplink']['on'], d['uplink']['why'].startswith(w),
+      *(d[k]['state'] == 'off' and d[k]['why'].startswith(w) for k in ('aprsis', 'sondehub', 'ohfd_org')))" 2>&1)
+[[ $mu == "True None False False False True True True True" ]]
+check "the test signal: status.json — no RBN port, no upload, no Panorama, no igate, and why ($mu)" $?
+! { exec 5<>/dev/tcp/127.0.0.1/$R4; } 2>/dev/null; check "the test signal: nobody listens on the RBN Aggregator's port" $?
+ml=0; for w in "rbn:" "uploads:" "server:" "aprs-is: off" "sondehub: off" "ohfd.org: off"; do grep -q "$w.* the test signal (no radio) is never sent out" "$T/v4.log" || { ml=1; echo "  no line: $w"; }; done
+check "the test signal: the log says it of each destination that is on" $ml
+tries=$(grep -vc '^ready$' "$T/out.txt")
+[[ $(cat "$T/out.txt") == ready && ! -e $T/state4/ionospotter/uplink.key ]]
+check "the test signal: with every destination on, nothing left ($tries tries)" $?
+kill $P4 $OUTPID 2>/dev/null; wait $P4 $OUTPID 2>/dev/null
 out=$("$HL" --config "$T/v4.ini" --check-config 2>&1)
 [[ $out == *"v4 DeepCW v2 narrow, built in, on "*"2 workers"* ]]; check "v4: --check-config names the network" $?
 

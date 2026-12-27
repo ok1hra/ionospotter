@@ -981,7 +981,8 @@ logo says that the receiver is offline, why, and that the page comes back by
 itself. Eight
 receivers at 96 kHz are about 40 Mb/s of UDP, so **use a wired link**. Over
 Wi-Fi, 192 kHz lost about 30 % of the packets. `[radio] type=mock` replaces
-the radio with synthetic CW on every band (the headless gate uses it).
+the radio with synthetic CW on every band (the headless gate uses it);
+nothing it makes up is sent to a service, whatever is ticked.
 
 ### As a service
 
