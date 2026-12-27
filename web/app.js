@@ -1199,7 +1199,7 @@ function renderUplink(u) {
     : `<span class="warn">${esc(u.state)}${u.why ? ` (${esc(u.why)})` : ''}</span>`;
   el.innerHTML = `<br>Now: ${st}${since ? ` since ${since}` : ''} · ${fmt(u.sent)} sent, ${fmt(u.acked)} taken` +
     `${u.queued ? `, ${fmt(u.queued)} waiting` : ''}${u.dropped ? `, <span class="warn">${fmt(u.dropped)} too old to send</span>` : ''}` +
-    `${u.relay ? ` · waterfall through the server: ${fmt(u.relay.viewers)} watching${u.relay.dropped ? `, <span class="warn">${fmt(u.relay.dropped)} packets over the cap</span>` : ''}` : ''}` +
+    `${u.relay ? ` · waterfall through the Panorama: ${fmt(u.relay.viewers)} watching${u.relay.dropped ? `, <span class="warn">${fmt(u.relay.dropped)} packets over the cap</span>` : ''}` : ''}` +
     `${u.fingerprint ? ` · this installation's key <code>${esc(u.fingerprint)}</code>` : ''}`;
 }
 
@@ -7603,7 +7603,7 @@ function wzSrvCap() {
 // what is wrong with the server's fields ('' = nothing) — config.c's rules
 function wzSrvBad(s) {
   if (!s.on) return '';
-  if (!/^wss?:\/\/[^\s"'<>/]+/i.test(s.url) || s.url.length > 200) return 'the server address is wss://host/up';
+  if (!/^wss?:\/\/[^\s"'<>/]+/i.test(s.url) || s.url.length > 200) return 'the Panorama address is wss://host/up';
   return '';
 }
 function wzPlan(st) {
@@ -7705,12 +7705,12 @@ function wzShow() {
     const bad = wzSrvBad(st.srv);
     const cap = wzSrvCap();
     $('#wz-srv-cap').innerHTML = `At once: <b>${cap.users ? `${cap.users} viewer${cap.users === 1 ? '' : 's'}` : 'no limit'}</b>` +
-      `${cap.users && cap.perIp ? `, ${cap.perIp} from one address` : ''} — here and through the server alike ` +
-      `(Visitors → Access; the server takes the same number). Upload to the server: <b>${cap.kbps ? `${cap.kbps} kbit/s at most` : 'no cap'}</b>.`;
+      `${cap.users && cap.perIp ? `, ${cap.perIp} from one address` : ''} — here and through the Panorama alike ` +
+      `(Visitors → Access; it takes the same number). Upload to it: <b>${cap.kbps ? `${cap.kbps} kbit/s at most` : 'no cap'}</b>.`;
     $('#wz-srv-note').innerHTML = bad ? `<span class="bad">${esc(bad)}</span>`
-      : !st.srv.on ? 'Settings → Spots out → IonoSpotter Server turns it on later.'
-      : `On the server as <b>${esc(st.call || 'your call')}</b>${st.srv.name ? ` · ${esc(st.srv.name)}` : ''}. The first connection binds the call to this ` +
-        'installation (its key in the state directory); after a reinstall the server\'s manager releases it. Only released versions take part.';
+      : !st.srv.on ? 'Settings → Spots out → IonoSpotter Panorama turns it on later.'
+      : `On the Panorama as <b>${esc(st.call || 'your call')}</b>${st.srv.name ? ` · ${esc(st.srv.name)}` : ''}. The first connection binds the call to this ` +
+        'installation (its key in the state directory); after a reinstall the Panorama\'s manager releases it. Only released versions take part.';
     $('#wz-next').disabled = !!bad;
     $('#wz-next').title = bad;
   }
@@ -7733,9 +7733,9 @@ function wzShow() {
     if (!(plan.fast && !plan.cap)) li.push(`Decoded: <b>${MX_MODES.filter(([k]) => st.modes[k]).map(([, l]) => l).join(', ') || 'nothing'}</b>${st.modes.cw ? `, CW with ${st.eng === 'v4' ? 'v4.1 DeepCW' : 'v3.1'}` : ''} — about ${plan.cpu.toFixed(1)} CPU cores. Per band and with schedules: Bands & modes → Modes and schedules.`);
     li.push(st.call ? `Spots under <b>${esc(st.call)}</b>${st.loc ? ` from ${esc(st.loc)}` : ''}.` : '<span class="bad">No call yet — the spots need one.</span>');
     if (st.src !== 'hub') {
-      li.push(st.srv.on ? `The spots also to the <b>IonoSpotter Server</b> at ${esc(st.srv.url.replace(/^wss?:\/\//i, '').replace(/\/up$/, ''))}` +
+      li.push(st.srv.on ? `The spots also to the <b>IonoSpotter Panorama</b> at ${esc(st.srv.url.replace(/^wss?:\/\//i, '').replace(/\/up$/, ''))}` +
         `${st.srv.name ? ` as “${esc(st.srv.name)}”` : ''}${st.srv.wf ? (() => { const c = wzSrvCap(); return `, the waterfall shared through it (${c.users ? `${c.users} viewer${c.users === 1 ? '' : 's'} at once, with this page's` : 'no limit on viewers'}${c.kbps ? `, ${c.kbps} kbit/s at most` : ''})`; })() : ''}.`
-        : 'Not on the IonoSpotter Server.');
+        : 'Not on an IonoSpotter Panorama.');
     }
     if (rp && !plan.fits) li.push('<span class="bad">Too many bands for the receivers — go back and take some off.</span>');
     $('#wz-plan').innerHTML = `<ul>${li.map((x) => `<li>${x}</li>`).join('')}</ul>`;
@@ -7751,7 +7751,7 @@ function wzShow() {
     // Save and start needs a plan that can run: a call, and bands that fit the board (the red lines above say so);
     // "review first" stays, as before
     const why = !st.call ? 'the spots need a call — the first step' : rp && !plan.fits ? 'too many bands for the receivers — go back and take some off'
-      : st.src !== 'hub' && wzSrvBad(st.srv) ? `the server: ${wzSrvBad(st.srv)} — the step before` : '';
+      : st.src !== 'hub' && wzSrvBad(st.srv) ? `${wzSrvBad(st.srv)} — the step before` : '';
     $('#wz-next').disabled = !!why;
     $('#wz-next').title = why;
   }
@@ -8064,7 +8064,7 @@ on('#radio-list', 'click', (e) => {
 // cannot take is "—". /api/config gives what the file asks for (the keys of
 // before taken over) and what each can take; every mode everywhere by default.
 const ROUTE_TO = [['telnet', 'Telnet feed'], ['rbn', 'RBN Aggregator'], ['pskreporter', 'PSK Reporter'],
-  ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive'], ['server', 'IonoSpotter Server'], ['aprsis', 'APRS-IS'],
+  ['wsprnet', 'WSPRnet'], ['archive', 'Spot archive'], ['server', 'IonoSpotter Panorama'], ['aprsis', 'APRS-IS'],
   ['sondehub', 'SondeHub'], ['ohfd_org', 'ohfd.org']];
 const ROUTE_MODES = [['CW', 'cw'], ['RTTY', 'rtty'], ['FT8', 'ft8'], ['FT4', 'ft4'], ['JS8', 'js8'], ['WSPR', 'wspr'], ['JTTY', 'jtty'], ['OHF', 'ohf']];
 const routeSet = (t) => new Set((($(`[name="feed.${t}"]`) || {}).value || '').split(',')
@@ -8079,7 +8079,7 @@ function routeState(t) {
   if (t === 'rbn') return !chk('rbn.enabled') ? ['off', 'off — Reverse Beacon Network below'] : !call ? ['warn', 'needs Call']
     : loc.length !== 6 ? ['warn', 'needs a 6-character Locator'] : null;
   if (t === 'archive') return !val('archive.dir') ? ['off', 'off — no Directory (advanced settings)'] : null;
-  if (t === 'server') return !chk('server.enabled') ? ['off', 'off — IonoSpotter Server below'] : !call ? ['warn', 'needs Call'] : null;
+  if (t === 'server') return !chk('server.enabled') ? ['off', 'off — IonoSpotter Panorama below'] : !call ? ['warn', 'needs Call'] : null;
   if (t === 'aprsis') {
     const ps = cfg.data && cfg.data.aprsis && cfg.data.aprsis.pass;
     return !chk('aprsis.enabled') ? ['off', 'off — APRS-IS and SondeHub below'] : !call && !val('aprsis.call') ? ['warn', 'needs Call']

@@ -1,4 +1,4 @@
-/* server_main.c — ionospotter-server: the IonoSpotter Server (docs/SERVER.md).
+/* server_main.c — ionospotter-server: the IonoSpotter Panorama (docs/SERVER.md).
  *
  * The uplink (stations connect, their spots checked), the spots as one
  * stream (merge.c, 2 h in memory), the page (srv_web.c): /api/stations,
@@ -31,7 +31,7 @@
 #include <string.h>
 
 static const char DEFAULT_INI[] =
-  "# ionospotter-server — the IonoSpotter Server (docs/SERVER.md)\n"
+  "# ionospotter-server — the IonoSpotter Panorama (docs/SERVER.md)\n"
   "\n"
   "[server]\n"
   "# where apache passes it (never a public address: apache does TLS)\n"
@@ -39,8 +39,8 @@ static const char DEFAULT_INI[] =
   "# the public names apache serves it under (comma-separated) — required:\n"
   "# a station signs the name it connected to\n"
   "host =\n"
-  "# the server's name, shown to the stations and on the page\n"
-  "name = IonoSpotter Server\n"
+  "# its name, shown to the stations and on the page\n"
+  "name = IonoSpotter Panorama\n"
   "\n"
   "[clients]\n"
   "# development builds (a build suffix) too — for tests only\n"
@@ -327,7 +327,7 @@ static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GH
 
 /* --apache-config HOST: a vhost for apache2 with its TLS certificate */
 static void print_apache(const char *host, const char *listen) {
-  g_print("# /etc/apache2/sites-available/ionospotter-server.conf — the IonoSpotter Server behind apache2\n"
+  g_print("# /etc/apache2/sites-available/ionospotter-server.conf — the IonoSpotter Panorama behind apache2\n"
           "# (docs/SERVER.md \"Install\"). Needs: a2enmod ssl proxy proxy_http proxy_wstunnel headers\n"
           "# and a certificate (certbot --apache -d %s, or your own: the two SSLCertificate lines).\n"
           "<VirtualHost *:80>\n"
@@ -365,7 +365,7 @@ static void print_service(const char *exe) {
           "#   this unit into the file above; systemctl daemon-reload && systemctl enable --now ionospotter-server\n"
           "#   apache: ionospotter-server --apache-config YOUR.HOST.NAME\n"
           "[Unit]\n"
-          "Description=IonoSpotter Server — every station's spots as one stream\n"
+          "Description=IonoSpotter Panorama — every station's spots as one stream\n"
           "After=network-online.target\n"
           "Wants=network-online.target\n"
           "\n"
@@ -459,7 +459,7 @@ int main(int argc, char **argv) {
   skim_handoff_init();                         /* the telnet sockets of before an exec */
   char **as_started = g_strdupv(argv);         /* for an exec into another version: GOption
                                                 * takes what it parsed (--config) out of argv */
-  GOptionContext *oc = g_option_context_new("— the IonoSpotter Server");
+  GOptionContext *oc = g_option_context_new("— the IonoSpotter Panorama");
   g_option_context_add_main_entries(oc, opts, NULL);
   GError *e = NULL;
   if (!g_option_context_parse(oc, &argc, &argv, &e)) {
@@ -512,6 +512,12 @@ int main(int argc, char **argv) {
   char *listen = g_key_file_get_string(kf, "server", "listen", NULL);
   char *hosts_s = g_key_file_get_string(kf, "server", "host", NULL);
   char *name = g_key_file_get_string(kf, "server", "name", NULL);
+  /* the default the first start wrote before the program was renamed
+   * (0.20.2 and older) is no name anybody gave it */
+  if (!name || !name[0] || strcmp(name, "IonoSpotter Server") == 0) {
+    g_free(name);
+    name = g_strdup("IonoSpotter Panorama");
+  }
   char *rel_url = g_key_file_get_string(kf, "clients", "release_url", NULL);
   char **extra_keys = g_key_file_get_string_list(kf, "clients", "release_keys", NULL, NULL);
   const gboolean allow_dev = g_key_file_get_boolean(kf, "clients", "allow_dev", NULL);
@@ -579,7 +585,7 @@ int main(int argc, char **argv) {
   }
 
   Srv v = { 0 };
-  v.name = g_strdup(name && name[0] ? name : "IonoSpotter Server");
+  v.name = g_strdup(name);
   v.merge = skim_srv_merge_new();
   v.ctx = g_main_context_default();
   v.cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, cached_free);
@@ -636,7 +642,7 @@ int main(int argc, char **argv) {
   v.srv = soup_server_new("server-header", "", NULL);
   const SkimSrvUpConfig uc = {
     .hosts = (const char *const *)hv->pdata,
-    .name = name && name[0] ? name : "IonoSpotter Server",
+    .name = name,
     .allow_dev = allow_dev,
     .max_stations = max > 0 ? (guint)max : 0,
     .spots_per_min = spm > 0 ? (guint)spm : 0,

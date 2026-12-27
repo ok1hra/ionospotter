@@ -8,7 +8,7 @@ Settings is put together. What the page shows and how it is used is
 [MANUAL.md](MANUAL.md); who may see and do what is
 [WEB-SECURITY.md](WEB-SECURITY.md); the history behind Statistics is
 [STATISTICS.md](STATISTICS.md); the link to another web application is
-[LINK.md](LINK.md); the IonoSpotter Server's page is
+[LINK.md](LINK.md); the IonoSpotter Panorama's page is
 [SERVER.md](SERVER.md). The waterfall and the decoder palettes are not
 described here.
 
@@ -36,7 +36,7 @@ read it before touching a stylesheet or the page's HTML** (the skill
   cards (Dan, 2026-12-06). **Never to the live station
   https://ionospotter.remoteqth.com** — it IS an IonoSpotter, the link
   would point the page at itself (0.11.4, signed and released, did; 0.11.5
-  fixed it). That host stays only as the IonoSpotter Server's uplink
+  fixed it). That host stays only as the IonoSpotter Panorama's uplink
   (`WZ_SERVER` in app.js, the `server.url` placeholder): a server the
   station connects to, not a link a visitor follows.
 - **A new control goes into the group whose question it answers**: the

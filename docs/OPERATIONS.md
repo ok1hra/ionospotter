@@ -116,7 +116,7 @@ Two rules the code keeps:
 `GET`/`POST /api/update` are the manager's (check, install, back to the
 kept version). A hub's workers follow its version (`[update] follow_hub`,
 `skim_hd_updater_follow`): [HUB.md](HUB.md), "The same version". The
-IonoSpotter Server updates itself the same way ([SERVER.md](SERVER.md)).
+IonoSpotter Panorama updates itself the same way ([SERVER.md](SERVER.md)).
 Gates `update` (a `file://` mirror via `SKIM_UPDATE_URL`, a fake AppImage:
 digest, signature, size, preflight, the hour, a crash loop rolled back, the
 rollback asked for) and `minisign`.
@@ -330,7 +330,7 @@ until Save: `[access] users` = ¾ of the upload over 0.4 Mbit/s a window
 (`SPEED_WIN`: the waterfall with its fast top and the sound; 1–500),
 `per_ip` 1 when that is under 10, and `[server] kbps` = ¾ of the upload.
 It is the one number for everyone on the way — no viewer cap is fixed in
-the code (Dan, 2026-12-09): the IonoSpotter Server takes the same `users`
+the code (Dan, 2026-12-09): the IonoSpotter Panorama takes the same `users`
 and `per_ip` from the uplink's hello ([SERVER.md](SERVER.md), "How many
 watch at once"), and the seats are [WEB-SECURITY.md](WEB-SECURITY.md)'s
 ("What one client may hold").

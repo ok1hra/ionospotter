@@ -288,7 +288,7 @@ lets the page compile WebAssembly — ONNX Runtime Web's, our own file under
 `web/cwformer/vendor/`, pinned by sha256 — never eval a string, and every
 script still comes from `'self'`; the server's page has none of it),
 `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
-`Referrer-Policy: no-referrer`. (Seen through an IonoSpotter Server, a
+`Referrer-Policy: no-referrer`. (Seen through an IonoSpotter Panorama, a
 station's page stands in a frame of the server's own page, under the server's
 headers: `frame-ancestors 'self'` for `/rx/` alone — [SERVER.md](SERVER.md),
 "The waterfall through the server", with the whitelist of what passes.) Two

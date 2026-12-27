@@ -275,7 +275,7 @@ worker phases the band, exactly as the hub would have:
 - The worker's spots carry what phasing gave them (`SPOTX` `ph`: Φ dB over
   the better antenna and over A, B − A, the phase, A|B %, held, measured,
   how — and the meters in its context): the hub's DX cluster, its
-  database and the IonoSpotter Server see them as the hub's own phased
+  database and the IonoSpotter Panorama see them as the hub's own phased
   spots. Its phasing events and its state once a minute (`EVT`) go into
   the hub's analysis.db; its `[datalog] phase` lines are shipped with the
   rest of its datalog. The Status table shows the band's phasing from the
