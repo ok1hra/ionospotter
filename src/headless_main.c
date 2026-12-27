@@ -3631,6 +3631,50 @@ static void prop_tick(Hd *h) {
   skim_hd_prop_minute(h->prop, t, on);
 }
 
+/* [server]: how the bands are set — range, input, a mode's engine or dials
+ * (uplink_proto.h SkimUpBand); the server's page shows them by the station. */
+static void uplink_bands(Hd *h) {
+  GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+  const guint n = MIN(h->nb, SKIM_UP_BANDS_MAX);
+  for (guint i = 0; i < n; i++) {
+    const Band *b = &h->band[i];
+    const SkimHdBand *cb = &h->cfg.band[i];
+    SkimUpBand u = { .i = i, .of = n, .in = cb->phased ? 3 : cb->ip || cb->input ? 2 : 1 };
+    g_strlcpy(u.band, b->name, sizeof(u.band));
+    u.lo = (guint64)MAX(0.0, b->centre_hz - cb->rate / 2.0);
+    u.hi = (guint64)(b->centre_hz + cb->rate / 2.0);
+    GString *m = g_string_new(NULL);
+    /* a band a worker decodes has no pipeline here: the engine the config gives it */
+    if (cb->cw) {
+      static const char *const E[] = { [SKIM_CW_ENGINE_V1] = "cw-v1", [SKIM_CW_ENGINE_V2] = "cw-v2", [SKIM_CW_ENGINE_V3] = "cw-v3.1",
+                                       [SKIM_CW_ENGINE_V4] = "cw-v4.1", [SKIM_CW_ENGINE_DEEPCW] = "deepcw" };
+      g_string_append_printf(m, "CW=%s ", b->dec[M_CW].p ? skim_pipeline_cw_engine_name(b->dec[M_CW].p) : E[cb->cw_engine]);
+    }
+    if (cb->rtty) {
+      g_string_append_printf(m, "RTTY=%s ", b->dec[M_RTTY].p ? skim_pipeline_cw_engine_name(b->dec[M_RTTY].p)
+                             : skim_hd_band_rtty_engine(&h->cfg, cb) == SKIM_RTTY_ENGINE_DEEP ? "rtty-deep" : "rtty");
+    }
+    static const char *const D[] = { "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
+    for (guint k = 0; k < G_N_ELEMENTS(D); k++) {
+      double hz[16];
+      const guint nd = k == 0 ? skim_hd_ft8_band_dials(h->ft8, i, SKIM_FT8_MODE_FT8, hz, 16)
+                     : k == 1 ? skim_hd_ft8_band_dials(h->ft8, i, SKIM_FT8_MODE_FT4, hz, 16)
+                     : k == 2 ? skim_hd_js8_band_dials(h->js8, i, hz, 16)
+                     : k == 3 ? skim_hd_wspr_band_dials(h->wspr, i, hz, 16)
+                     : k == 4 ? skim_hd_jtty_band_dials(h->jtty, i, hz, 16)
+                              : skim_hd_ohf_band_dials(h->ohf, i, hz, 16);
+      for (guint d = 0; d < nd; d++) { g_string_append_printf(m, "%s%s%.0f", d ? "" : D[k], d ? "," : "=", hz[d]); }
+      if (nd) { g_string_append_c(m, ' '); }
+    }
+    g_strlcpy(u.modes, m->str, sizeof(u.modes));
+    g_string_free(m, TRUE);
+    g_ptr_array_add(out, skim_up_band_json(&u));
+  }
+  g_ptr_array_add(out, NULL);
+  skim_uplink_bands(h->uplink, (const char *const *)out->pdata);
+  g_ptr_array_free(out, TRUE);
+}
+
 /* [server]: what decodes now, "band:MODE" (a band's second segment counted
  * as the band), handed to the uplink every 30 s — the server's comparison
  * counts a station only where it was decoding. */
@@ -3657,6 +3701,7 @@ static void uplink_tick(Hd *h) {
   g_ptr_array_add(on, NULL);
   skim_uplink_state(h->uplink, (const char *const *)on->pdata);
   g_ptr_array_free(on, TRUE);
+  uplink_bands(h);
 }
 
 static void phase_remote_tick(Hd *h);

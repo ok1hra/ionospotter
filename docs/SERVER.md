@@ -18,7 +18,7 @@ Decided 2026-12-08 (Dan):
 - only release builds take part ("signed binaries"); a development build is
   refused unless the server allows it (`[clients] allow_dev`, tests);
 - the telnet port carries every spot of every station (as the RBN), the
-  page shows a station once with the others behind a "+N".
+  page shows a station once with how many heard it.
 
 ## What "only signed binaries" can and cannot mean
 
@@ -61,11 +61,13 @@ S → C  {"t":"challenge","proto":1,"nonce":"<base64 32 B>","server":"<name>"}
 C → S  {"t":"hello","proto":1,"call":"OK1HRA","version":"0.12.4","build":"",
         "loc":"JO60","sess":"<base64 12 B>","pk":"<base64 32 B>",
         "sig":"<base64 64 B>","wf":false,"name":"<free text ≤ 40>",
-        "users":N,"per_ip":N}
+        "users":N,"per_ip":N,"stats":true}
 S → C  {"t":"welcome","ack":N}   |   {"t":"refused","why":"…","text":"…"}
 C → S  {"t":"spot","s":N,"ts":unix,"call":…,"mode":…,"hz":…,"snr":…,
         "wpm":…,"nocq":true?,"msg":"…"?,"ph":dB?,"how":"mrc"?,"alone":"a"?}
 C → S  {"t":"state","on":["20m:CW","20m:FT8",…]}
+C → S  {"t":"band","i":K,"of":N,"b":"20m","lo":Hz,"hi":Hz,"in":1|2|3,
+        "m":"CW=cw-v4.1 RTTY=rtty-deep FT8=14074000,14090000 …"}
 S → C  {"t":"ack","s":N}
 ```
 
@@ -89,6 +91,14 @@ S → C  {"t":"ack","s":N}
   (a paused, scheduled-off or guarded one is not listed; the server keeps
   only its own bands and modes). The comparison counts a station only in
   the minutes it was decoding that band and mode.
+- `band` (2026-12-27, `SkimUpBand`): how each band is set — its range, its
+  input (1 = IN1, 2 = IN2, 3 = both, phased), each mode with its decoder (CW,
+  RTTY) or its dials in Hz. A message a band, `i` from 0, after the welcome
+  and when it changed; N of them make the list (`GET /api/station?call=`).
+  Not what decodes now: that is `state`. A server of before passes over it, a
+  station of before sends none (`"bands":null`).
+- `stats`: the station lets its Statistics through the server (since
+  2026-12-27; "The waterfall through the server").
 - `users`, `per_ip`: how many may watch the station's waterfall through
   the server ("How many watch at once"); `alone`: merged decoding, the
   antennas that alone decoded the spot (`a`, `b`, `ab`).
@@ -190,7 +200,9 @@ It serves `/up`, the page (`/`, web-server/ built in), `/api/stations`
 (the server's name and version, `now`, the stations online — call,
 locator, name, version, `wf`, since, spots, dropped, what decodes,
 `spots30` = the entries it spotted in 30 min —, `ops` = the page's windows
-open now (25 s), `telnet` = the telnet port's clients, `note` while the
+open now (25 s), `telnet` = the telnet port's clients, `telnet_at` =
+`host:port` of it (the first name of `[server] host`; left out when `[telnet]
+listen` is a loopback address), `note` while the
 manager's note is on) and `/api/spots` (`?minutes=` 1–120, default 30:
 the merged entries, below).
 
@@ -215,7 +227,9 @@ keep_days = 30               ; the visitors' log
 
 `telnet.c`, `[telnet] port` (7300; 0 = off), `listen` (empty = every
 address) — straight, not through apache (a logger speaks plain telnet).
-Every spot of every station as the RBN gives them (Dan, 2026-12-08: not
+The page says where it is, under the DX cluster's heading (`drawTelnet`,
+from `telnet_at`; since 2026-12-27, before it only the number of its clients
+stood in the top bar). Every spot of every station as the RBN gives them (Dan, 2026-12-08: not
 merged), each under its station, in the station feed's dialect:
 `DX de OK1HRA-#:   7046.5  OK1MCK       CW    31 dB  25 WPM  CQ      1154Z`,
 the digital modes `FT8  -12 dB  CQ` (`DE` when the message does not start
@@ -240,18 +254,50 @@ and `reporters` [{src, t, khz, snr, speed, phase, how, alone, nocq}].
 ## The page
 
 `web-server/` (index.html, server-app.js, worldmap.js, server.css,
-admin.html, admin.js) beside the station's own `app.css`, `ladder.js`,
+embed.css, admin.html, admin.js) beside the station's own `app.css`, `ladder.js`,
 `map.js`, `cont.js`, `dxc.js`, `hardreload.js`, the map's data, the fonts
 and the logo — one copy of each in the tree, built into the server
 (`server.gresource.xml`). The top bar's strip says the stations online, the
 stations spotted in 30 min, telnet N, OPs N and the version, a `|` between
 them as on the station's page (`drawHead`).
 
-Under it, in the order Dan gave (2026-12-27): the map over the page's whole
-width, the modes' table, the QTHs, the DX cluster last. One filter holds for
+**The rail** (Dan, 2026-12-27: "přepínání mezi serverem a klienty je
+neintuitivní … už nevím jak se dostat zpět"): **Home** (the spots; "Spots"
+until then), **Compare** and, set apart under its call, a group with the
+**Status, Statistics and Waterfall of one station** (`#nav-st`, `drawNav`).
+The group is there while the filter shows one QTH alone or a page of one is
+open; the header and the rail stay the server's whatever is open, and Home
+brings back the spots as they were, the filter and the place on the page too.
+
+- The station's page is its own (`/rx/CALL/`), in a frame that fills the
+  window under the header and beside the rail (`drawStation`, `dress`).
+  `embed.css`, put into it from outside, takes away its header, rail, picture
+  and what does not come through the server (the database's search, the
+  extractors' comparison) — so a station of any version looks right in it.
+  Its tab is chosen by `sessionStorage` before it loads and by a click on its
+  own hidden button after; a tab it changes itself (a spot's speaker) moves
+  the rail's light. The frame is made on opening and removed on leaving: its
+  sound ends and its seat is free. The page's own reload to a new version
+  waits while a frame is open.
+- The address says what is open, so Back, a reload and a link work:
+  `#compare?…`, `#st/CALL/status|stats|waterfall`, and `?listen=HZ&mode=MODE`
+  after a waterfall's (tuned once, then dropped from the address).
+- What cannot be shown says why in the page's place (`whyNot`): the station is
+  offline (it opens by itself once it is back), it does not share its pages,
+  or it is a version of before whose Statistics do not come.
+- The two pages' filters are two: the server's in localStorage
+  `skdxc-server` (`<html data-dxc>`), the stations' in `skdxc` as on their
+  own address.
+
+On Home, in the order Dan gave (2026-12-27): the map over the page's whole
+width with the QTHs in a column at its left, the modes' table, the QTHs' own
+table, the DX cluster last. One filter holds for
 all four, the cluster's (`Dxc`, docs/WEB.md "One filter for the page"); what
 is filtered now stands as chips over the map (`#sv-chips`), beside the age
-(5 / 10 / 15 / 30 min).
+(5 / 10 / 15 / 30 min). What can be filtered is what the QTHs counted supply
+(`Dxc.supplied`: the bands and modes they decode now or have spots of): one
+QTH alone leaves only its own in the table and in the columns' filters (Dan,
+2026-12-27).
 
 - **The world** (`worldmap.js`, `WorldMap`). The station's map is azimuthal:
   distance and bearing true from one QTH. With spots from many QTHs that says
@@ -275,6 +321,15 @@ is filtered now stands as chips over the map (`#sv-chips`), beside the age
     Pacific: in the Atlantic). In a low window the world stands in the middle
     and goes on, dimmed, at its sides.
   - The layers are kept in localStorage `skworld`.
+- **The QTHs beside the map** (`#side`, `drawSide`; Dan, 2026-12-27: the
+  list of QTHs as a filter in a column at the map's left): a tick counts a
+  station or leaves it out, its name shows it alone — again: everyone —,
+  **all** brings all back; the number is what it heard with the page's other
+  filters on. The same filter as the diamonds, the table's eyes and the
+  cluster's (`Dxc.setSrc`, `setOnly`, `setAll`). A station that has just gone
+  stays, "offline", while its spots are on the page. The column is as high as
+  the map and scrolls on its own; under 1056 px it is one row over the map
+  that moves sideways. The station shown alone is moved into sight.
 - **Modes by band and continent** (`#ladder`, `drawModes`): the station's
   table — a row a band, the bar of its modes, the continents' heat map — with
   a column a mode and "decoded by" (the QTHs that decode the band now) in
@@ -284,17 +339,28 @@ is filtered now stands as chips over the map (`#sv-chips`), beside the age
   no QTH decodes it there now. Under 1056 px the modes' eyes and numbers
   stand in a line over the table instead.
 - **QTHs** (`#qth`, `drawQth`): a row a station — its eye, call, square,
-  name, what it heard in the age chosen (the page's filters kept), what it
-  decodes now, its waterfall, how long it is online. A click on the row or on
-  the diamond (`pickStation`) shows only its spots, again everyone's.
-- **The DX cluster** in its server mode (`Dxc.setServer`): From = the
-  station, on at a first look; its filter lists the stations. An entry
-  several stations heard carries "+N" — a click opens the palette of each
+  name, what it heard in the age chosen (the page's filters kept), how many
+  bands and modes it decodes now, its three pages, how long it is online. A
+  click on the row or on the diamond (`pickStation`) shows only its spots,
+  again everyone's.
+- **A station's bands** (`stationInfo`, `#st-dlg`; Dan, 2026-12-27: it does
+  not fit a line of the table): a click on "8 bands · 5 modes" opens a table —
+  a row a band, its range, width and antenna input, then a column a mode: the
+  decoder (CW, RTTY) or the dials. "paused" = set, but not in the station's
+  `state` now. On a phone a band is a card. From `/api/station`, asked for at
+  the click; a station of before: its bands and modes of now, and a line why
+  no more.
+- **The DX cluster** in its server mode (`Dxc.setServer`): in place of From
+  the column **Heard by** (Dan, 2026-12-27; "OK1HRA +3" until then) = how
+  many stations heard it, those left out by the filter too; on at a first
+  look, its filter lists the stations. A click on the number opens the
+  palette of each
   one's time, frequency, SNR, WPM and Φ, the loudest first ("A alone" where
   an antenna alone decoded it). With stations left out a row shows what the
   first of those left heard (until 2026-12-27 "only this station" kept only
   the entries it had heard first of all). The km and the bearing are from the
-  station in From. The speaker: "The waterfall through the server".
+  station that heard it first (of those not left out). The speaker: "The
+  waterfall through the server".
 
 A new version of the server reloads the page by itself, Ctrl-F5's way
 (`hardreload.js`; not while a text field has the focus, a dialog or that
@@ -344,19 +410,61 @@ event's first, no gap over 2 min. An event counts for a station only if it
 was decoding that band and mode at the event's first or last minute, and
 only an event two of them could hear at least counts at all — a station
 that was off, paused or on another band is not blamed for what it missed
-(the skimmer-compare lesson). Per station: could hear, heard, heard alone;
-per pair: both, each alone, and the SNR difference (2 dB bins, −30…+30) on
-what both heard; by band; by UTC hour; and the calls (who heard each how
-often, the 3000 heard most) — the page puts those on the DXCC map with
-map.js's own locate (no DXCC table in C).
+(the skimmer-compare lesson). Per station: could hear, heard, heard alone
+and its **uniques** (below); per pair: both, each alone, and the SNR
+difference (2 dB bins, −30…+30) on what both heard; by band; by UTC hour;
+and the calls (who heard each how often, the 3000 heard most) — the page
+puts those on the DXCC map with map.js's own locate (no DXCC table in C).
+
+**Uniques** (Dan, 2026-12-27; `uniq` of the answer, one entry a station): a
+call on a band in a mode that this station heard in an event that counts and
+none of the others compared heard there in the whole range — not even as a
+station not calling CQ, nor at a time that does not count. "Heard alone"
+counts how often a station was on air and only one heard it; a unique is the
+station the others missed altogether. Per station: how many (`n`), how many
+calls the others heard on no band and in no mode at all (`calls`; within the
+band and mode asked), by band, and the 500 heard most: call, band, mode, kHz,
+the best SNR, how many events, the last one, 1 = another one heard the call
+elsewhere. Those heard most stand first, as a call one station heard once may
+be a misread one.
+
+The helper reads the range unsorted and sorts it itself (a radix sort by call,
+band, mode, second): 2.4 M spots in 1.9 s where SQLite's `ORDER BY` took 3.5 s
+without the uniques and passed the 4 s with them (2026-12-27, hra3). A request
+takes eight calls (`st=` up to 127 characters; until 2026-12-27 40, so six
+stations were refused).
 
 The page's Compare tab: the stations kept (online first), 24 h / 7 days /
-30 days, a band, a mode; the table; a card a pair (the split alone / both
+30 days, a band, a mode; the table (its **unique** goes to the station's
+card); a card a pair (the split alone / both
 / alone, the ΔSNR histogram with its median); the share heard of what it
-could hear by band and by UTC hour; the world — a dot a DXCC on Natural
+could hear by band and by UTC hour; a card a station with its uniques (bold =
+the others heard the call nowhere); the world — a dot a DXCC on Natural
 Earth's land (map50.js), its colour the station that heard most of its
 stations, grey a tie, its size how many; by continent. A comparison has a
 link: `#compare?st=A,B&hours=168&band=20m&mode=CW`.
+
+**The SNR of the same spots by direction** (Dan, 2026-12-27; `dir` of the
+answer, `dirCard`): the world from one QTH of a pair, the other a click away,
+in 12 sectors of 30° and rings to 500, 1500, 4000, 8000 km and the far side
+(drawn by the square root of the distance: most of what is heard is near). A
+cell's colour is the station that has it stronger, in steps of 1, 3 and 6 dB,
+grey under 1 dB; its number the median in dB; an outline alone under 3
+stations. Beside it the same **by band** (a click: the map of that band alone)
+and the three places where each is ahead most (5 stations at least). It shows
+what the one histogram a pair cannot: an antenna's lobes, a noisy direction,
+the band one QTH is weaker on.
+
+- `dir`: `[call, "20m", pair, n, mean, pair, n, mean …]`, a call on a band,
+  the pairs (by their place in `pairs`) that heard it in the same event: how
+  many events and the mean difference, dB, the first station of the pair less
+  the second. The calls with the most events first, 6000 rows or 900 kB at
+  most; `dir_total` says how many there were.
+- The page takes a median over the stations, each once (its bands' mean by
+  their events), so one heard all day outweighs nobody. A station stands at
+  its DXCC's middle, so a big country is one place.
+- The SNR is each station's own measure against its own noise: a difference is
+  of the whole receiving place, not of the antenna alone.
 
 ## The manager
 
@@ -435,14 +543,40 @@ seats and limits) that needs no
 sign-in (the server's visitors sign in with nothing; it logs them).
 
 Two whitelists. The server: GET only, a socket's Origin its own, an address
-16 requests waiting, an answer 20 s and 8 MB at most; a socket handler a
-sharing station (`/rx/CALL/ws`: one path with both kinds of handler makes
-libsoup answer a GET 400). The station (`skim_uplink_relay_allowed`): the
+64 requests waiting (a page is some 50 files, asked at once over HTTP/2), an
+answer 20 s and 8 MB at most; a socket handler a
+sharing station (`/rx/CALL/ws/waterfall`: one path with both kinds of handler
+makes libsoup answer a GET 400, and it takes a path by its beginning — with
+`/rx/CALL/ws` that was `/rx/CALL/wspr-palette.js` too, so the WSPR palette
+never came until 2026-12-27). The station (`skim_uplink_relay_allowed`): the
 page, its static files (.js .css .svg .woff2 .png .bin), status.json,
 /api/spots, /api/ft8|js8|wspr|jtty|ohf, /api/visitor, /api/banner,
-/banner.img and the socket /ws/waterfall — never a POST, any other /api/ or
-/ws/ (/api/config, /api/log, /api/db), stats.json, Fast RX (rx.html),
-link.html. `[server] kbps` (0 = none) caps the binary bytes it sends (a
+/banner.img, the Statistics' stats.json, /api/phase_hist, /api/phase,
+/api/prop and /api/voacap, and the socket /ws/waterfall — never a POST, any
+other /api/ or /ws/ (/api/config, /api/log, /api/db, /api/visitors,
+/api/inbox), Fast RX (rx.html), link.html.
+
+The **Statistics** came with 2026-12-27 (Dan: "stránka statistik klienta se
+vůbec nenačte"): until then the station refused stats.json, and its page
+stayed empty without a word. A station of before says no `stats` in its hello
+and the server's page says so in its place. They are what a visitor from
+outside sees on the station's own page (`stats_public`), and heavy: 24 h =
+1.35 MB. So:
+
+- a request says whether its browser takes gzip (`"gz":true`), the station
+  passes its page's packed answer as it is (HEAD `"e":"gzip"`, `"u"` = its
+  length unpacked) — 87 kB;
+- the files of a station's page are kept by the server (`files`, 64 MB in all,
+  dropped when the station goes or comes back) and answered with an ETag, 304
+  to a browser that has them: opening a station's page again costs its uplink
+  its data only;
+- of one station 12 requests are asked at once, the rest wait their turn (it
+  refuses over 16).
+
+The answers of `/rx/…` may stand in a frame of the server's own page
+(`frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`,
+`skim_srv_web_harden_rx`) and nowhere else; everything else of the server in
+no frame, as before. The two were one origin before it too. `[server] kbps` (0 = none) caps the binary bytes it sends (a
 packet over the cap is dropped). The CW palette's CWformer (.mjs, .json,
 .wasm, a 34-MB .onnx) does not come this way (2026-12-24, on purpose: 50 MB
 a visitor through the server's link): a relayed visitor is from outside,
@@ -468,8 +602,9 @@ left), `server-uplink` (the hello's numbers, a hello of before).
 
 The server page's speaker: a spot heard by a station that shares its
 waterfall carries one; a click lists those stations, the loudest first, each
-a link `rx/CALL/#listen=HZ&mode=MODE` — the station page tunes itself from it
-(app.js `tuneFromHash`, also a plain link on a station). The station's
+a link `#st/CALL/waterfall?listen=HZ&mode=MODE` ("The page": its page opens in
+this one, no new tab since 2026-12-27) — the station page gets `#listen=…` and
+tunes itself from it (app.js `tuneFromHash`, also a plain link on a station). The station's
 status.json `uplink.relay` {viewers, http, dropped}.
 
 ## Files
@@ -490,14 +625,20 @@ status.json `uplink.relay` {viewers, http, dropped}.
   whitelist), `server-mock` (both programs: ionospotter on the mock source →
   a running server — spots, telnet, the page through the server without
   Settings, /api/config and /api/log refused, a POST refused, no sign-in,
+  its Statistics plain and packed, a kept file's 304, who may frame what, how
+  its bands are set,
   the waterfall's socket through it, another origin refused; the manager —
   never through a proxy, the setup code, a block, the note, the updater's
   buttons; `ionospotter-server-relay-probe` is its browser; needs
   `minisign`, else skipped), `server-page` (node: the page's script over a
-  stand-in DOM draws the header — stations, telnet, OPs), `server-merge`
+  stand-in DOM draws the header — stations, telnet, OPs —, the QTHs beside
+  the map, the telnet address, the pages' addresses and why one cannot be
+  shown, a station's bands, the filter's bands and modes of one QTH, the
+  comparison's uniques and SNR by direction), `server-merge`
   (entries: within / beyond the frequency and the time, the digital 50 Hz,
   the counts, expiry), `server-telnet` (the dialect, every station's line,
   not-CQ never, a bad call asked again, 8 an address), `server-compare` (the
   store and the helper on a known case: both, alone, a band one did not
-  decode, not-CQ, a gap, the frequency; the ΔSNR bins; the walls), `config`
+  decode, not-CQ, a gap, the frequency; the ΔSNR bins and by call and band; the uniques; eight
+  stations; the walls), `config`
   ([server]).

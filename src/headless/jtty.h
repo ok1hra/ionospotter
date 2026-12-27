@@ -107,6 +107,8 @@ void        skim_hd_jtty_free(SkimHdJtty *j);
 /* Receiver b's IQ (interleaved float), the last frame arrived at t_end_us. */
 void        skim_hd_jtty_push_at(SkimHdJtty *j, guint b, const float *iq, guint n, gint64 t_end_us);
 gboolean    skim_hd_jtty_band_used(SkimHdJtty *j, guint b);
+/* receiver b's dials, Hz (each once, at most max) */
+guint skim_hd_jtty_band_dials(SkimHdJtty *j, guint b, double *out, guint max);
 /* The cluster: a worker's line (skim_hd_jtty_tap_line's text after its
  * "JTTYX "), taken as if this helper printed it; FALSE when it does not
  * parse or no dial's stream has it. Any thread. */

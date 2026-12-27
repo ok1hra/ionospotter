@@ -70,16 +70,17 @@
       // a link in a text is as many boxes as it has lines: those are compared, not the box around them all
       let w = 0, h = 0;
       if (Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 2 && Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 2) {
-        for (const p of a.e.getClientRects()) for (const q of b.e.getClientRects()) {
+        // what is scrolled away inside a box of its own is not on the screen: each only as far as its box shows it
+        const part = (e) => {
+          const box = boxed(e), c = box && box.getBoundingClientRect(), l = [...e.getClientRects()];
+          return !c ? l : l.map((r) => ({ left: Math.max(r.left, c.left), right: Math.min(r.right, c.right), top: Math.max(r.top, c.top), bottom: Math.min(r.bottom, c.bottom) }));
+        };
+        for (const p of part(a.e)) for (const q of part(b.e)) {
           const x = Math.min(p.right, q.right) - Math.max(p.left, q.left), y = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
           if (x > 2 && y > 2 && x * y > w * h) { w = x; h = y; }
         }
       }
-      if (w > 2 && h > 2) {
-        const pa = boxed(a.e), pb = boxed(b.e);      // scrolled away inside a box of its own: not on the screen
-        const seen = (x, p) => !p || (x.r.left < p.getBoundingClientRect().right && x.r.right > p.getBoundingClientRect().left);
-        if (seen(a, pa) && seen(b, pb)) add('overlap', 'fail', a.e, `covers ${name(b.e)} by ${Math.round(w)}×${Math.round(h)} px`);
-      }
+      if (w > 2 && h > 2) add('overlap', 'fail', a.e, `covers ${name(b.e)} by ${Math.round(w)}×${Math.round(h)} px`);
     }
   }
 

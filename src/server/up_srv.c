@@ -32,6 +32,8 @@ typedef struct {
   gint64 over_at;
   guint64 spots, dropped;
   GPtrArray *on;                  /* the newest state's items                 */
+  SkimUpBand *bands;              /* how its bands are set, bands_n of bands_of came */
+  guint bands_n, bands_of;
 } Conn;
 
 struct _SkimSrvUp {
@@ -182,6 +184,7 @@ static void conn_free(gpointer p) {
     g_object_unref(c->ws);
   }
   if (c->on) { g_ptr_array_unref(c->on); }
+  g_free(c->bands);
   g_free(c->addr);
   g_free(c);
 }
@@ -371,6 +374,16 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
       } else {
         g_ptr_array_unref(a);
       }
+    } else if (strcmp(t, "band") == 0) {
+      SkimUpBand b;
+      if (!skim_up_band_parse(m, len, &b)) { return; }
+      if (b.i == 0) {                             /* from the first: all of them anew */
+        g_free(c->bands);
+        c->bands = g_new0(SkimUpBand, b.of);
+        c->bands_of = b.of;
+        c->bands_n = 0;
+      }
+      if (c->bands && b.of == c->bands_of && b.i == c->bands_n) { c->bands[c->bands_n++] = b; }
     }
   }
 }
@@ -537,6 +550,25 @@ gboolean skim_srv_up_caps(SkimSrvUp *u, const char *call, guint *users, guint *p
   return TRUE;
 }
 
+char *skim_srv_up_bands_json(SkimSrvUp *u, const char *call) {
+  const Conn *c = g_hash_table_lookup(u->online, call);
+  if (!c) { return NULL; }
+  GString *o = g_string_new("{\"ok\":true,\"call\":\"");
+  skim_json_append(o, c->call);
+  g_string_append(o, "\",\"bands\":");
+  if (!c->bands || c->bands_n < c->bands_of) {    /* a station of before says none */
+    g_string_append(o, "null}");
+    return g_string_free(o, FALSE);
+  }
+  for (guint i = 0; i < c->bands_n; i++) {
+    const SkimUpBand *b = &c->bands[i];
+    g_string_append_printf(o, "%s{\"band\":\"%s\",\"lo\":%" G_GUINT64_FORMAT ",\"hi\":%" G_GUINT64_FORMAT ",\"in\":%u,\"modes\":\"%s\"}",
+                           i ? "," : "[", b->band, b->lo, b->hi, b->in, b->modes);   /* (checked: letters, digits, =.,-) */
+  }
+  g_string_append(o, "]}");
+  return g_string_free(o, FALSE);
+}
+
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts) {
   GString *o = g_string_new("[");
   GList *keys = g_list_sort(g_hash_table_get_keys(u->online), (GCompareFunc)strcmp);
@@ -550,9 +582,9 @@ char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts) {
     skim_json_append(o, c->h.name);
     g_string_append(o, "\",\"version\":\"");
     skim_json_append(o, c->h.version);
-    g_string_append_printf(o, "\",\"wf\":%s,\"since\":%" G_GINT64_FORMAT ",\"spots\":%" G_GUINT64_FORMAT
+    g_string_append_printf(o, "\",\"wf\":%s,\"stats\":%s,\"since\":%" G_GINT64_FORMAT ",\"spots\":%" G_GUINT64_FORMAT
                            ",\"dropped\":%" G_GUINT64_FORMAT ",\"on\":[",
-                           c->h.wf ? "true" : "false", c->since, c->spots, c->dropped);
+                           c->h.wf ? "true" : "false", c->h.wf && c->h.stats ? "true" : "false", c->since, c->spots, c->dropped);
 
     for (guint i = 0; c->on && i < c->on->len; i++) {
       g_string_append_printf(o, "%s\"", i ? "," : "");

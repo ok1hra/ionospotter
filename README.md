@@ -1271,16 +1271,18 @@ certificate. Every IonoSpotter that sends it its spots
 (`[server] enabled`, `url = wss://YOUR.HOST/up`) shows there:
 
 - **one DX cluster and map** — a station heard by several of them once,
-  the others behind a "+N" (each one's time, frequency, SNR); a filter by
-  station; the stations online in the header with a bar each of what it
+  with how many heard it (a click: each one's time, frequency, SNR); a filter by
+  station beside the map; the stations online in the header with a bar each of what it
   spotted in 30 min;
 - **a comparison** of two to eight stations (24 h, 7 days, 30 days; a band,
   a mode): who heard which station — each counted only while it was
   decoding that band and mode — by band, by UTC hour, the SNR difference,
-  and the world by DXCC;
+  on a map by direction and distance and by band, each station's uniques
+  (what none of the others heard), and the world by DXCC;
 - **one telnet port** with every spot of every station, each under its own
   call (as the RBN);
-- **the waterfalls**: a station with `[server] waterfall = true` lets the
+- **each station's own Status, Statistics and Waterfall** inside the server's
+  page, and its bands, decoders and dials in a table: a station with `[server] waterfall = true` lets the
   server's visitors watch and hear it — the speaker by a spot lists the
   stations that heard it, the loudest first; the server passes the
   station's own page over the connection the station made.

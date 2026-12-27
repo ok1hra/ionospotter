@@ -418,7 +418,7 @@ const WorldMap = (() => {
   }
 
   // ---- the bar over it, the line under it ---------------------------------------------------------
-  const WHY = { lines: 'the paths from a QTH to what it heard — they come once the page shows one station: click its diamond, or its row under the map' };
+  const WHY = { lines: 'the paths from a QTH to what it heard — they come once the page shows one station: click its diamond, or its name in the list beside the map' };
   function drawBar() {
     for (const b of bar.querySelectorAll('[data-o]')) {
       const k = b.dataset.o;

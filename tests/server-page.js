@@ -5,7 +5,8 @@
 // renderStations' parameter), so the map and the cluster never came.
 // With web/ladder.js before it, as in the page: the bands' and the QTHs' tables
 // and what the map is given are checked too.
-//   node server-page.js web-server/server-app.js web/ladder.js
+// web/dxc.js: the filter offers only what the QTHs counted supply.
+//   node server-page.js web-server/server-app.js web/ladder.js web/dxc.js
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
@@ -17,7 +18,7 @@ const el = (q) => {
     els.set(q, {
       q, innerHTML: '', textContent: '', hidden: false, value: '', style: {}, options: [], dataset: {},
       classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
-      addEventListener() {}, insertAdjacentHTML() {}, getBoundingClientRect: () => ({ left: 0, bottom: 0 }),
+      addEventListener() {}, insertAdjacentHTML() {}, showModal() { this.open = true; }, close() { this.open = false; }, getBoundingClientRect: () => ({ left: 0, bottom: 0 }), after(x) { this.next = x; },
       contains: () => false, closest: () => null, querySelectorAll: () => [], querySelector: () => null,
     });
   }
@@ -31,29 +32,31 @@ const SPOTS = [
   { call: 'DL1XX', band: '15m', mode: 'RTTY', khz: 21080, snr: 9, age: 30, src: 'OK1GAT' },
 ];
 const answers = {
-  'api/stations': { name: 'Test server', version: '0.15.0', telnet: 2, ops: 3, note: 'Down on Saturday\n08-10 UTC',
-    stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW', '20m:FT8'], spots30: 4, wf: true }] },
+  'api/stations': { name: 'Test server', version: '0.15.0', telnet: 2, telnet_at: 'spots.example.org:7300', ops: 3, note: 'Down on Saturday\n08-10 UTC',
+    stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW', '20m:FT8'], spots30: 4, wf: true, stats: false }] },
+  'api/station?': { ok: true, call: 'OK1GAT', bands: [{ band: '20m', lo: 14000000, hi: 14096000, in: 3, modes: 'FT8=14074000 ' }, { band: '40m', lo: 6997500, hi: 7093500, in: 1, modes: 'CW=cw-v4.1 RTTY=rtty-deep ' }] },
   'api/spots': { now: Date.now() / 1000, locator: 'JO60', spots: SPOTS },
 };
 const ctx = {
-  console, URLSearchParams, Promise, Date, Math, Number, String, Set, Map, Array, Object, JSON, Error, Uint8Array,
+  console, URLSearchParams, decodeURIComponent, encodeURIComponent, RegExp, Promise, Date, Math, Number, String, Set, Map, Array, Object, JSON, Error, Uint8Array,
   setTimeout, setInterval: noop, clearTimeout,
-  document: stub({ querySelector: el, querySelectorAll: () => [], addEventListener: noop, title: '' }),
+  document: stub({ body: el('body'), baseURI: 'http://x/', querySelector: el, querySelectorAll: () => [], addEventListener: noop, title: '' }),
   window: stub({ addEventListener: noop, innerWidth: 1000, innerHeight: 800, scrollY: 0 }),
   sessionStorage: { getItem: () => null, setItem: noop },
   localStorage: { getItem: () => null, setItem: noop },
   crypto: { getRandomValues: (b) => b },
-  history: { replaceState: noop },
+  history: { replaceState: (a, b, h) => { ctx.location.hash = h.startsWith('#') ? h : ''; }, pushState: (a, b, h) => { ctx.location.hash = h.startsWith('#') ? h : ''; } },
+  requestAnimationFrame: (f) => f(), clearInterval: noop, URL,
   location: { pathname: '/', hash: '' },
   fetch: async (u) => {
     const k = Object.keys(answers).find((x) => u.startsWith(x));
     return { ok: !!k, status: k ? 200 : 404, json: async () => answers[k] };
   },
   // the cluster: draws the page after itself, everything shown
-  Dxc: stub({ srcOn: () => true, modeOn: () => true, bandOn: () => true, contOn: () => true, srcOnly: () => '', age: () => 30, watched: () => false,
+  Dxc: stub({ srcOn: () => true, modeOn: () => true, bandOn: () => true, contOn: () => true, srcOnly: () => ctx.only || '', age: () => 30, watched: () => false,
     chips: () => [], srvShown: () => SPOTS, perStation: () => new Map([['OK1GAT', SPOTS]]),
     mount: (e, draw) => { ctx.draw = draw; }, update: () => ctx.draw(SPOTS, null) }),
-  SkMap: stub({ bandColor: () => '#000', locToLL: (l) => (l === 'JO60' ? { lat: 50.5, lon: 13 } : null), locate: () => ({ lat: 40, lon: -75, name: 'X' }) }),
+  SkMap: stub({ geo: (f, la, lo) => ({ km: 6500, az: 300 }), bandColor: () => '#000', locToLL: (l) => (l === 'JO60' ? { lat: 50.5, lon: 13 } : null), locate: () => ({ lat: 40, lon: -75, name: 'X' }) }),
   WorldMap: stub({ update: (d) => { ctx.map = d; } }),
   Cont: { of: (c) => ({ W: 'NA', J: 'AS', D: 'EU' }[c[0]]) },
   addEventListener: noop,
@@ -74,7 +77,11 @@ setTimeout(() => {
   check('… the stations online', /<b>1<\/b> station online/.test(strip));
   check('… telnet and OPs from /api/stations', /telnet <b>2<\/b>/.test(strip) && /OPs <b>3<\/b>/.test(strip));
   const qth = el('#qth').innerHTML, lad = el('#ladder').innerHTML, row = (b) => (lad.match(new RegExp(`<tr[^>]*><td class="eye"><button[^>]*data-band="${b}".*?</tr>`)) || [''])[0];
-  check('the QTH\'s row: its eye, what it heard, its waterfall', /data-src="OK1GAT"/.test(qth) && /class="q-n"[^>]*>3</.test(qth) && /href="rx\/OK1GAT\/"/.test(qth));
+  check('the QTH\'s row: its eye, what it heard, its waterfall', /data-src="OK1GAT"/.test(qth) && /class="q-n"[^>]*>3</.test(qth) && /href="#st\/OK1GAT\/waterfall"/.test(qth));
+  check('… what it decodes in a few words, a button to all of it', /data-info="OK1GAT"[^>]*>2 bands · 2 modes</.test(qth));
+  const side = el('#side').innerHTML;
+  check('the QTHs beside the map: a tick, its name, its square, what it heard', /<li data-st="OK1GAT"/.test(side) && /data-sq="OK1GAT" checked/.test(side) && /<b>OK1GAT<\/b><span>JO60<\/span><i>3<\/i>/.test(side) && el('#side-all').disabled === true, side.slice(0, 120));
+  check('the telnet port\'s address under the cluster\'s heading', !el('#sv-telnet').hidden && /<code>spots\.example\.org<\/code> port <code>7300<\/code>/.test(el('#sv-telnet').innerHTML) && el('#dxc .dxc-bar').next === el('#sv-telnet'));
   check('the bands, the highest on top: spotted or decoded', (lad.match(/data-band="\w+"/g) || []).join() === 'data-band="15m",data-band="20m",data-band="40m"', (lad.match(/data-band="\w+"/g) || []).join());
   check('… 40 m: two CW, heard in NA and AS, decoded by the QTH', /class="n sp"[^>]*>2</.test(row('40m')) && /North America: 1 station/.test(row('40m')) && /Asia: 1 station/.test(row('40m')) && /OK1GAT<\/td><\/tr>$/.test(row('40m')));
   check('… 15 m: heard, nobody decodes it now', /nobody now/.test(row('15m')));
@@ -84,6 +91,59 @@ setTimeout(() => {
   check('… a line between every two items, no · left', (strip.match(/class="hdr-sep"/g) || []).length === 4 && !/ · /.test(strip));
   check('… the name', el('#srv-name').textContent === 'Test server');
   check('… the manager\'s note shown', !el('#srv-note').hidden && el('#srv-note-t').textContent === 'Down on Saturday\n08-10 UTC');
+  // the comparison: each QTH's uniques, by what the helper answers (server_q_main.c "uniq")
+  // one QTH's pages: the address, what is said where one cannot be shown (server-app.js "the pages")
+  const at = (h) => { ctx.location.hash = h; vm.runInContext('applyRoute()', ctx); return el('#st-msg').innerHTML; };
+  const r = (h) => { ctx.location.hash = h; return JSON.stringify(vm.runInContext('route()', ctx)); };
+  check('the addresses: Home, Compare, a station\'s page, a tuned one', r('') === '{"tab":"home"}' && r('#compare?st=A,B') === '{"tab":"compare"}' &&
+    r('#st/OK1EE%2FP/stats') === '{"tab":"station","call":"OK1EE/P","page":"stats","listen":""}' &&
+    /"listen":"#listen=7010000&mode=CW"/.test(r('#st/OK1GAT/waterfall?listen=7010000&mode=CW')) && r('#st/<b>/stats') === '{"tab":"home"}' && r('#st/OK1GAT/log') === '{"tab":"home"}');
+  check('a station of before: its Statistics do not come, and why', /OK1GAT's Statistics|OK1GAT&#39;s Statistics/.test(at('#st/OK1GAT/stats')) && /IonoSpotter 0\.15\.0/.test(el('#st-msg').innerHTML) && !el('#tab-station').hidden && el('#tab-home').hidden);
+  check('one not here: offline', /OK9NIC is offline/.test(at('#st/OK9NIC/status')) && el('#nav-st-call').textContent === 'OK9NIC');
+  at('');
+  check('Home again', !el('#tab-home').hidden && el('#tab-station').hidden && el('#nav-st').hidden);
+  ctx.only = 'OK1GAT';
+  vm.runInContext('drawNav()', ctx);
+  check('the filter on one QTH: its group in the rail', !el('#nav-st').hidden && el('#nav-st-call').textContent === 'OK1GAT');
+  ctx.only = '';
+  const pair = { a: 0, b: 1, both: 1, a_only: 2, b_only: 0, dsnr: Array(31).fill(0) };
+  ctx.cmp = { from: 1796850000, to: 1796936400, events: 3, rows: 4, whole: true, pairs: [pair], bands: [], calls: [],
+    dir_total: 5, dir: [['W1AW', '20m', 0, 3, 7.4], ['K1AA', '20m', 0, 1, 6.6], ['K2BB', '20m', 0, 1, 7], ['K3CC', '40m', 0, 1, 7], ['K4DD', '40m', 0, 2, 7, 1, 1, -9]],
+    hours: Array.from({ length: 24 }, () => ({ heard: [0, 0], could: [0, 0] })),
+    stations: [{ call: 'OK1GAT', could: 3, heard: 3, alone: 2 }, { call: 'OK1TWO', could: 3, heard: 1, alone: 0 }],
+    uniq: [{ n: 2, calls: 1, bands: [['20m', 1], ['40m', 1]], rows: [['W1AW', '20m', 'CW', 14010.1, 22, 3, 1796860000, 0], ['JA1ZLO', '40m', 'CW', 7014, null, 1, 1796860000, 1]] },
+           { n: 0, calls: 0, bands: [], rows: [] }] };
+  vm.runInContext('drawCompare(cmp)', ctx);
+  const cmp = el('#cmp-out').innerHTML;
+  check('the comparison: a QTH\'s uniques in the table and in a card of their own', /data-uniq="0"[^>]*>2</.test(cmp) && /Unique to OK1GAT · 2</.test(cmp) && /not by OK1TWO on that band/.test(cmp));
+  check('… one heard nowhere else bold, one the other heard on another band not; no SNR = –', /<b>W1AW<\/b>/.test(cmp) && /<span>JA1ZLO<\/span>/.test(cmp) && /<td>–<\/td><td>1<\/td>/.test(cmp));
+  check('… none', /Unique to OK1TWO · 0<\/h3>.*None\./.test(cmp));
+  const dir = el('#cmp-dir').innerHTML;
+  check('… the SNR by direction: one cell to 300°, OK1GAT 7 dB ahead over 5 stations', (dir.match(/class="dir-c/g) || []).length === 1 && /300°, 4 000–8 000 km: OK1GAT \+7\.0 dB\n5 stations both heard/.test(dir) && /<b>\+7\.0 dB<\/b> 300°/.test(dir));
+  check('… by band, another pair\'s numbers left out', /data-dband="20m"/.test(dir) && /data-dband="40m"/.test(dir) && />OK1GAT \+7\.0<\/td><td>5</.test(dir) && /Nowhere by 1 dB or more/.test(dir));
+  vm.runInContext("stationInfo('OK1GAT')", ctx).then(() => {
+    const t = el('#st-dlg').innerHTML;
+    check('a station\'s bands: range, antenna, decoder, dials; set and not decoding = paused', /6\D997\.5 – 7\D093\.5/.test(t) && /14\D000\.0 – 14\D096\.0/.test(t) && /1 \+ 2, phased/.test(t) && /DeepCW v4\.1/.test(t) && /<span>14\D074<\/span>/.test(t) && /DeepRTTY<\/span><small>paused/.test(t) && !/14\D074<\/span><small>/.test(t));
+    supplied();
+    done();
+  });
+}, 200);
+// the cluster's filter on the server (dxc.js setServer): one QTH alone = its own bands and modes
+function supplied() {
+  const c = { ...ctx, SkMap: ctx.SkMap, document: stub({ querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, documentElement: { dataset: { dxc: 'skdxc-server' } } }),
+    localStorage: { getItem: () => null, setItem: (k) => { c.key = k; } }, Event: class {}, navigator: {}, CustomEvent: class {} };
+  c.window = stub({ addEventListener: noop, dispatchEvent: noop, SkView: undefined });
+  c.SkTheme = { ...ctx.SkTheme, mark: () => '' };
+  vm.createContext(c);
+  vm.runInContext(fs.readFileSync(process.argv[4], 'utf8'), c, { filename: 'dxc.js' });
+  const ask = (k) => vm.runInContext(`[...Dxc.supplied('${k}')].sort().join()`, c);
+  vm.runInContext("Dxc.setServer(['OK1A', 'OK2B'], [], [], [['OK1A', ['20m:CW', '20m:FT8']], ['OK2B', ['40m:RTTY']]])", c);
+  const all = `${ask('band')} ${ask('mode')}`;
+  vm.runInContext("Dxc.setOnly('src', 'OK2B')", c);
+  check('the filter: every QTH, all they supply; one alone, its own', all === '20m,40m CW,FT8,RTTY' && `${ask('band')} ${ask('mode')}` === '40m RTTY', `${all} | ${ask('band')} ${ask('mode')}`);
+  check('… kept under the server\'s own name, apart from its stations\' pages', c.key === 'skdxc-server', c.key);
+}
+const done = () => {
   console.log(fails ? `FAIL (${fails})` : 'PASS');
   process.exit(fails ? 1 : 0);
-}, 200);
+};

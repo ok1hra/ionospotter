@@ -165,6 +165,8 @@ SkimHdOhf *skim_hd_ohf_new(const SkimHdOhfConfig *cfg, guint nb, const char *con
 void       skim_hd_ohf_free(SkimHdOhf *o);
 void       skim_hd_ohf_push_at(SkimHdOhf *o, guint b, const float *iq, guint n, gint64 t_end_us);
 gboolean   skim_hd_ohf_band_used(SkimHdOhf *o, guint b);
+/* receiver b's dials, Hz (each once, at most max) */
+guint skim_hd_ohf_band_dials(SkimHdOhf *o, guint b, double *out, guint max);
 /* The cluster: a worker's line (skim_hd_ohf_tap_line's text after its
  * "OHFX "), taken as if this helper printed it — the bursts, the texts, the
  * files saved here, the spots; FALSE when it does not parse or no dial has

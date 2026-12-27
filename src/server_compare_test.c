@@ -3,6 +3,8 @@
  * of the sandboxed helper — the counts of a known case (heard by both, by
  * one alone, a band one of them did not decode, a station not calling CQ,
  * a gap over 2 min, the frequency's tolerance), the SNR difference's bin;
+ * the uniques (never one another station heard too — not calling CQ, or
+ * while the event did not count); eight stations in one request;
  * the helper's walls (other files refused, a socket kills it).
  *
  *   ionospotter-server-compare-test PATH-TO-ionospotter-server-q
@@ -76,6 +78,60 @@ int main(int argc, char **argv) {
   /* the SNR bins: X1 +4 dB → bin 17, X6 9 vs 9 → bin 15 */
   CHECK(j && strstr(j, "\"dsnr\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0"), "ΔSNR bins 15 and 17");
   CHECK(j && !strstr(j, "DL4XD") && !strstr(j, "DL5XE"), "B off 40m and not-CQ: not counted");
+  /* by direction: the pair's difference of each call both heard, on its band */
+  const char *dd = j ? strstr(j, "\"dir_total\":") : NULL;
+  g_print("%.200s\n", dd ? dd : "(no dir)");
+  CHECK(dd && g_str_has_prefix(dd, "\"dir_total\":2,\"dir\":[[") && strstr(dd, "\"20m\",0,1,4.0]") && strstr(dd, "\"20m\",0,1,0.0]"),
+        "ΔSNR by call and band: +4 and 0 dB");
+  g_free(j);
+
+  /* the uniques: both on 20m CW an hour; 40m CW: C the hour, D only its first 30 min */
+  for (gint64 t = t0; t <= t0 + 3600; t += 30) {
+    const char *c[] = { "20m:CW", "40m:CW", NULL }, *d2[] = { "20m:CW", NULL };
+    skim_srv_store_state(s, "OK1CCC", c, t);
+    skim_srv_store_state(s, "OK1DDD", t < t0 + 1800 ? c : d2, t);
+  }
+  spot(s, "OK1CCC", "K1UNA", "20m", 14010000, t0 + 60, 10, FALSE);     /* C alone, three times: unique */
+  spot(s, "OK1CCC", "K1UNA", "20m", 14010000, t0 + 600, 22, FALSE);
+  spot(s, "OK1CCC", "K1UNA", "20m", 14010100, t0 + 1200, 15, FALSE);
+  spot(s, "OK1CCC", "K1DE", "20m", 14012000, t0 + 60, 10, FALSE);      /* D heard it, not calling CQ */
+  spot(s, "OK1DDD", "K1DE", "20m", 14015000, t0 + 1500, 10, TRUE);
+  spot(s, "OK1CCC", "K1OFF", "40m", 7010000, t0 + 600, 10, FALSE);     /* D heard it while it did not count */
+  spot(s, "OK1DDD", "K1OFF", "40m", 7010000, t0 + 2700, 10, FALSE);
+  spot(s, "OK1CCC", "K1LATE", "40m", 7012000, t0 + 2700, 10, FALSE);   /* D could not hear it then */
+  spot(s, "OK1CCC", "K1ELSE", "40m", 7014000, t0 + 900, 7, FALSE);     /* each on a band of its own */
+  spot(s, "OK1DDD", "K1ELSE", "20m", 14014000, t0 + 900, 8, FALSE);
+  spot(s, "OK1CCC", "K1BOTH", "20m", 14016000, t0 + 900, 8, FALSE);
+  spot(s, "OK1DDD", "K1BOTH", "20m", 14016000, t0 + 910, 8, FALSE);
+  const char *const eight[] = { "OK1EE/P", "OK1FF/P", "OK1GG/P", "OK1HH/P", NULL };
+  for (int i = 0; eight[i]; i++) {
+    const char *c[] = { "20m:CW", NULL };
+    skim_srv_store_state(s, eight[i], c, t0);
+  }
+  skim_srv_store_flush(s);
+  g_snprintf(line, sizeof(line), "COMPARE st=OK1CCC.OK1DDD hours=24 to=%" G_GINT64_FORMAT, now);
+  j = skim_hd_dbq_ask_sync(q, line, &status);
+  const char *u = j ? strstr(j, "\"uniq\":") : NULL;
+  g_print("%s\n", u ? u : "(no uniq)");
+  char *want = g_strdup_printf("\"uniq\":[{\"n\":2,\"calls\":1,\"bands\":[[\"40m\",1],[\"20m\",1]],\"rows\":["
+                               "[\"K1UNA\",\"20m\",\"CW\",14010.1,22,3,%" G_GINT64_FORMAT ",0],"
+                               "[\"K1ELSE\",\"40m\",\"CW\",7014.0,7,1,%" G_GINT64_FORMAT ",1]]},"
+                               "{\"n\":1,\"calls\":0,\"bands\":[[\"20m\",1]],\"rows\":["
+                               "[\"K1ELSE\",\"20m\",\"CW\",14014.0,8,1,%" G_GINT64_FORMAT ",1]]}]", t0 + 1200, t0 + 900, t0 + 900);
+  CHECK(u && g_str_has_prefix(u, want), "the uniques: %s\n  wanted %s", u ? u : "(none)", want);
+  g_free(want);
+  g_free(j);
+  const char *kv[] = { "st", "OK1AAA.OK1BBB.OK1CCC.OK1DDD.OK1EE/P.OK1FF/P.OK1GG/P.OK1HH/P", "hours", "24", NULL };
+  char *l8 = skim_hd_dbq_line("COMPARE", kv);
+  CHECK(l8, "eight stations: a request");
+  j = l8 ? skim_hd_dbq_ask_sync(q, l8, &status) : NULL;
+  CHECK(j && g_str_has_prefix(j, "{\"ok\":true") && strstr(j, "OK1HH/P"), "eight stations answered: %.120s", j ? j : "(none)");
+  g_free(l8);
+  g_free(j);
+  /* a pair's number is its place in "pairs": C and D among five are the 8th of ten */
+  j = skim_hd_dbq_ask_sync(q, "COMPARE st=OK1AAA.OK1BBB.OK1CCC.OK1DDD.OK1EE/P hours=24", &status);
+  dd = j ? strstr(j, "\"dir_total\":") : NULL;
+  CHECK(dd && strstr(dd, "[\"K1BOTH\",\"20m\",7,1,0.0]"), "ΔSNR: the pair's number: %.300s", dd ? dd : "(none)");
   g_free(j);
   j = skim_hd_dbq_ask_sync(q, "COMPARE st=OK1AAA.NOBODY hours=24", &status);
   CHECK(j && strstr(j, "NOBODY: no spots"), "an unknown station: %s", j ? j : "");

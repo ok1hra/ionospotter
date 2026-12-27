@@ -205,6 +205,8 @@ void       skim_hd_js8_push(SkimHdJs8 *j, guint b, const float *iq, guint n);
 /* Does receiver b hold one of its dials (its IQ is wanted — a remote one's
  * at its worker)? NULL: no. */
 gboolean skim_hd_js8_band_used(SkimHdJs8 *j, guint b);
+/* receiver b's dials, Hz (each once, at most max): what its band's page says */
+guint skim_hd_js8_band_dials(SkimHdJs8 *j, guint b, double *out, guint max);
 /* The cluster: a worker's period (skim_hd_js8_tap_line's text after its
  * "JS8X "), taken as if decoded here — merged as here when its receiver's
  * band_merged says so (an antenna's own period is dropped where it does

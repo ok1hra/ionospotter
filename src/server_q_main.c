@@ -10,7 +10,8 @@
  * read-only, then shuts itself in (sandbox.h: Landlock to that file,
  * seccomp, limits) before it reads a request.
  *
- *   VERB key=value …     (≤ 1024 bytes; a value: A-Z a-z 0-9 / * . _ -, ≤ 40)
+ *   VERB key=value …     (≤ 1024 bytes; a value: A-Z a-z 0-9 / * . _ -, ≤ 127:
+ *                         eight calls)
  *
  *   INFO                                   the stations kept, since when
  *   COMPARE st=A.B[.C…] hours=N [to band mode]
@@ -22,8 +23,12 @@
  * was decoding that band and mode at its first or last minute (the
  * active table); an event two of them could hear at least. Per station:
  * events it could hear, heard, heard alone; per pair: both, each alone,
- * the SNR difference on the events both heard; by band; by UTC hour; and
- * the calls (who heard each how often) for the page's map by DXCC.
+ * the SNR difference on the events both heard; by band; by UTC hour; the
+ * calls (who heard each how often) for the page's map by DXCC; each pair's
+ * SNR difference of each call on a band, for the page's map by direction;
+ * and each station's uniques: a call on a band in a mode it heard in an event that
+ * counts and none of the others heard there in the whole range — not even
+ * as a station not calling CQ, nor while the event did not count.
  *
  * Plain C and SQLite — no GLib.
  *
@@ -46,7 +51,7 @@
 #include "headless/sandbox.h"
 
 #define LINE_MAX_B   1024
-#define VAL_MAX      40
+#define VAL_MAX      127
 #define NPARAM_MAX   16
 #define QUERY_MS     4000
 #define ANSWER_MAX   (2 << 20)
@@ -54,6 +59,9 @@
 #define ST_MAX       8
 #define ROWS_MAX     2000000
 #define CALLS_MAX    3000
+#define UNIQ_MAX     500          /* a station's uniques listed, those heard most */
+#define DIR_MAX      6000         /* a call on a band with a pair's SNR difference, those both heard most … */
+#define DIR_BYTES    (900 << 10)  /* … and no more of the answer than this (eight stations: 28 pairs) */
 #define GAP_S        120
 
 static sqlite3 *db;
@@ -246,6 +254,121 @@ static void call_flush(void) {
   memset(&cur_call, 0, sizeof(cur_call));
 }
 
+/* The uniques. A group = a call on a band in a mode; the rows come sorted by
+ * it, so a call's groups are all here before any is judged. */
+typedef struct {
+  int b, m;
+  unsigned seen;                                 /* who spotted it there at all (CQ or not) */
+  int n[ST_MAX];                                 /* the counted events each heard it in     */
+  double hz[ST_MAX], snr[ST_MAX];                /* the newest one's; the strongest         */
+  int64_t t[ST_MAX];
+} Grp;
+typedef struct { char call[16]; int8_t b, m, other; int32_t n; double hz, snr; int64_t t; } Uniq;
+static Grp grp[NB * NM];
+static int ngrp;
+static char grp_call[16];
+static struct { Uniq *v; int n, cap; int64_t calls; int64_t band[NB]; } uq[ST_MAX];
+
+/* The SNR difference by direction (Dan, 2026-12-27): of a call on a band the
+ * mean over the events both stations of a pair heard; the page knows where
+ * the call is. The rows come sorted by the call and the band. */
+#define PAIRS (ST_MAX * (ST_MAX - 1) / 2)
+typedef struct { float mean; int32_t n; uint8_t p; } DirP;
+typedef struct { char call[16]; int32_t n; int at; uint8_t b, k; } DirRow;   /* k of dirp from at */
+static struct { char call[16]; int b, any; int32_t n[PAIRS]; double sum[PAIRS]; } dir_now;
+static DirRow *dirs;
+static DirP *dirp;
+static int ndir, capdir, ndirp, capdirp;
+
+static void dir_flush(void) {
+  if (!dir_now.any) { return; }
+  if (ndir == capdir) {
+    const int c = capdir ? capdir * 2 : 1024;
+    DirRow *x = realloc(dirs, (size_t)c * sizeof(DirRow));
+    if (!x) { dir_now.any = 0; return; }
+    dirs = x;
+    capdir = c;
+  }
+  if (ndirp + PAIRS > capdirp) {
+    const int c = capdirp ? capdirp * 2 : 4096;
+    DirP *x = realloc(dirp, (size_t)c * sizeof(DirP));
+    if (!x) { dir_now.any = 0; return; }
+    dirp = x;
+    capdirp = c;
+  }
+  DirRow *r = &dirs[ndir++];
+  *r = (DirRow){ .at = ndirp, .b = (uint8_t)dir_now.b };
+  memcpy(r->call, dir_now.call, sizeof(r->call));
+  for (int p = 0; p < PAIRS; p++) {
+    if (!dir_now.n[p]) { continue; }
+    dirp[ndirp++] = (DirP){ .p = (uint8_t)p, .n = dir_now.n[p], .mean = (float)(dir_now.sum[p] / dir_now.n[p]) };
+    r->n += dir_now.n[p];
+    r->k++;
+  }
+  memset(&dir_now, 0, sizeof(dir_now));
+}
+static void dir_add(const char *call, int b, int p, double d) {
+  if (dir_now.any && (dir_now.b != b || strcmp(dir_now.call, call) != 0)) { dir_flush(); }
+  if (!dir_now.any) {
+    memset(&dir_now, 0, sizeof(dir_now));
+    snprintf(dir_now.call, sizeof(dir_now.call), "%s", call);
+    dir_now.b = b;
+    dir_now.any = 1;
+  }
+  dir_now.n[p]++;
+  dir_now.sum[p] += d;
+}
+static int dir_most(const void *a, const void *b) {
+  const DirRow *x = a, *y = b;
+  if (x->n != y->n) { return (y->n > x->n) - (y->n < x->n); }
+  const int c = strcmp(x->call, y->call);
+  return c ? c : (x->b > y->b) - (x->b < y->b);
+}
+/* the pair a < b, as the answer's "pairs" are numbered */
+static int pair_no(int a, int b, int ns) { return a * ns - a * (a + 1) / 2 + b - a - 1; }
+
+static void uniq_flush(void) {
+  unsigned all = 0, own = 0;
+  for (int i = 0; i < ngrp; i++) { all |= grp[i].seen; }
+  for (int i = 0; i < ngrp; i++) {
+    const Grp *g = &grp[i];
+    if (!g->seen || (g->seen & (g->seen - 1))) { continue; }        /* two of them at least */
+    const int s = __builtin_ctz(g->seen);
+    if (!g->n[s]) { continue; }                  /* no other one was decoding there then */
+    if (uq[s].n == uq[s].cap) {
+      const int c = uq[s].cap ? uq[s].cap * 2 : 256;
+      Uniq *x = realloc(uq[s].v, (size_t)c * sizeof(Uniq));
+      if (!x) { continue; }
+      uq[s].v = x;
+      uq[s].cap = c;
+    }
+    Uniq *u = &uq[s].v[uq[s].n++];
+    *u = (Uniq){ .b = (int8_t)g->b, .m = (int8_t)g->m, .other = (all & ~(1u << s)) != 0, .n = g->n[s],
+                 .hz = g->hz[s], .snr = g->snr[s], .t = g->t[s] };
+    memcpy(u->call, grp_call, sizeof(u->call));
+    uq[s].band[g->b]++;
+    if (!u->other) { own |= 1u << s; }
+  }
+  if (own) { uq[__builtin_ctz(own)].calls++; }   /* none of the others heard it anywhere */
+  ngrp = 0;
+}
+
+static void grp_new(const char *call, int b, int m) {
+  if (ngrp && strcmp(grp_call, call) != 0) { uniq_flush(); }
+  if (ngrp == NB * NM) { return; }               /* cannot be: sorted */
+  memcpy(grp_call, call, sizeof(grp_call));
+  grp[ngrp++] = (Grp){ .b = b, .m = m };
+}
+
+/* those heard most first: one heard again and again is no misread call */
+static int by_n(const void *a, const void *b) {
+  const Uniq *x = a, *y = b;
+  if (x->n != y->n) { return (y->n > x->n) - (y->n < x->n); }
+  const double p = isfinite(x->snr) ? x->snr : -99, q = isfinite(y->snr) ? y->snr : -99;
+  if (p != q) { return (q > p) - (q < p); }
+  return strcmp(x->call, y->call);
+}
+
 static void ev_close(Ev *e) {
   if (!e->on) { return; }
   e->on = 0;
@@ -278,6 +401,14 @@ static void ev_close(Ev *e) {
       agg.hour_h[hour][s]++;
       cur_call.h[s]++;
       if (nh == 1 && who == s) { agg.alone[s]++; }
+      if (ngrp) {                                /* the event is of the group open now */
+        Grp *g = &grp[ngrp - 1];
+        g->n[s]++;
+        g->hz[s] = e->hz;
+        g->t[s] = e->t1;
+        if (isfinite(e->snr[s]) && (g->n[s] == 1 || !isfinite(g->snr[s]) || e->snr[s] > g->snr[s])) { g->snr[s] = e->snr[s]; }
+        else if (g->n[s] == 1) { g->snr[s] = NAN; }
+      }
     }
     for (int t = 0; t < agg.ns; t++) {
       if (t == s || !el[t]) { continue; }
@@ -287,6 +418,7 @@ static void ev_close(Ev *e) {
           int k = (int)lround((e->snr[s] - e->snr[t]) / 2.0) + 15;
           k = k < 0 ? 0 : k > 30 ? 30 : k;
           agg.dsnr[s][t][k]++;
+          if (s < t) { dir_add(e->call, e->b, pair_no(s, t, agg.ns), e->snr[s] - e->snr[t]); }
         }
       } else if (e->got[s]) {
         agg.ponly[s][t]++;
@@ -297,7 +429,99 @@ static void ev_close(Ev *e) {
 
 static int by_ev(const void *a, const void *b) {
   const CallRow *x = a, *y = b;
-  return (y->ev > x->ev) - (y->ev < x->ev);
+  if (x->ev != y->ev) { return (y->ev > x->ev) - (y->ev < x->ev); }
+  return strcmp(x->call, y->call);
+}
+
+/* The range's spots, sorted here and not by SQLite: twice as fast (its sorter
+ * compares the texts), so those not calling CQ — only the uniques ask for
+ * them — cost no time. The key: the call's number, the band, the mode, the
+ * second in the range. */
+typedef struct { uint64_t key; double hz, snr; uint8_t s, nocq; } Row;
+#define T_BITS  22                               /* 744 h = 2.7 M s */
+#define M_BITS  3
+#define B_BITS  4
+#define C_BITS  22
+_Static_assert(NM <= 1 << M_BITS && NB <= 1 << B_BITS && 744 * 3600 < 1 << T_BITS, "a row's key");
+_Static_assert(2 * ROWS_MAX < 1 << C_BITS, "a call's number");
+static Row *row_v, *row_w;
+static int nrow, caprow;
+static char (*name_v)[16];                       /* a call's number → the call */
+static int nname, capname;
+static int32_t *name_h;                          /* hash → number + 1, open addressing */
+static uint32_t caphash;
+
+static uint32_t name_hash(const char *s) {
+  uint32_t h = 2166136261u;
+  for (; *s; s++) { h = (h ^ (unsigned char)*s) * 16777619u; }
+  return h;
+}
+static void name_put(int i) {
+  uint32_t h = name_hash(name_v[i]) & (caphash - 1);
+  while (name_h[h]) { h = (h + 1) & (caphash - 1); }
+  name_h[h] = i + 1;
+}
+/* a call's number; −1: no memory */
+static int name_no(const char *call) {
+  if (2 * (uint32_t)(nname + 1) > caphash) {
+    const uint32_t c = caphash ? caphash * 2 : 1 << 16;
+    int32_t *x = calloc(c, sizeof(*x));
+    if (!x) { return -1; }
+    free(name_h);
+    name_h = x;
+    caphash = c;
+    for (int i = 0; i < nname; i++) { name_put(i); }
+  }
+  for (uint32_t h = name_hash(call) & (caphash - 1); name_h[h]; h = (h + 1) & (caphash - 1)) {
+    if (strcmp(name_v[name_h[h] - 1], call) == 0) { return name_h[h] - 1; }
+  }
+  if (nname == capname) {
+    const int c = capname ? capname * 2 : 1 << 15;
+    char (*x)[16] = realloc(name_v, (size_t)c * sizeof(*x));
+    if (!x) { return -1; }
+    name_v = x;
+    capname = c;
+  }
+  snprintf(name_v[nname], sizeof(name_v[0]), "%s", call);
+  name_put(nname);
+  return nname++;
+}
+static int row_add(Row r) {
+  if (nrow == caprow) {
+    const int c = caprow ? caprow * 2 : 1 << 16;
+    Row *x = realloc(row_v, (size_t)c * sizeof(Row));
+    if (!x) { return 0; }
+    row_v = x;
+    caprow = c;
+  }
+  row_v[nrow++] = r;
+  return 1;
+}
+/* by the key, 11 bits at a time from the lowest; rows of one key stay as they were read */
+static int rows_sort(void) {
+  if (!nrow) { return 1; }
+  row_w = malloc((size_t)nrow * sizeof(Row));
+  if (!row_w) { return 0; }
+  for (int sh = 0; sh < T_BITS + M_BITS + B_BITS + C_BITS; sh += 11) {
+    static uint32_t at[2048];
+    memset(at, 0, sizeof(at));
+    for (int i = 0; i < nrow; i++) { at[(row_v[i].key >> sh) & 2047]++; }
+    if (at[(row_v[0].key >> sh) & 2047] == (uint32_t)nrow) { continue; }      /* all alike */
+    for (uint32_t k = 0, n = 0; k < 2048; k++) { const uint32_t c = at[k]; at[k] = n; n += c; }
+    for (int i = 0; i < nrow; i++) { row_w[at[(row_v[i].key >> sh) & 2047]++] = row_v[i]; }
+    Row *x = row_v; row_v = row_w; row_w = x;
+  }
+  caprow = nrow;                                 /* either of the two may be the kept one */
+  free(row_w);
+  row_w = NULL;
+  return 1;
+}
+/* the next question starts without this one's memory */
+static void rows_free(void) {
+  free(row_v); free(name_v); free(name_h);
+  row_v = NULL; name_v = NULL; name_h = NULL;
+  nrow = caprow = nname = capname = 0;
+  caphash = 0;
 }
 
 static void v_compare(const Req *r) {
@@ -377,8 +601,8 @@ static void v_compare(const Req *r) {
   /* the spots, as events */
   char sql[512];
   snprintf(sql, sizeof(sql),
-           "SELECT t, st, call, band, mode, hz, snr FROM spots WHERE t BETWEEN ?1 AND ?2 AND nocq=0"
-           " AND st IN (?3,?4,?5,?6,?7,?8,?9,?10)%s%s ORDER BY call, band, mode, t",
+           "SELECT t, st, call, band, mode, hz, snr, nocq FROM spots WHERE t BETWEEN ?1 AND ?2"
+           " AND st IN (?3,?4,?5,?6,?7,?8,?9,?10)%s%s",
            band ? " AND band=?11" : "", mode ? " AND mode=?12" : "");
   if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) { fail(sqlite3_errmsg(db)); return; }
   sqlite3_bind_int64(st, 1, from);
@@ -386,44 +610,82 @@ static void v_compare(const Req *r) {
   for (int s = 0; s < ST_MAX; s++) { sqlite3_bind_int64(st, 3 + s, s < ns ? ids[s] : -1); }
   if (band) { sqlite3_bind_text(st, 11, band, -1, SQLITE_STATIC); }
   if (mode) { sqlite3_bind_text(st, 12, mode, -1, SQLITE_STATIC); }
-  Ev e = { 0 };
-  int64_t rows = 0;
-  ncalls = 0;
-  memset(&cur_call, 0, sizeof(cur_call));
+  int64_t rows = 0;                              /* those calling CQ */
   int rc;
+  rows_free();
   while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
-    if (++rows > ROWS_MAX) { sqlite3_finalize(st); fail("too many spots — a shorter range, a band or a mode"); return; }
     const int64_t t = sqlite3_column_int64(st, 0), sid = sqlite3_column_int64(st, 1);
     const char *call = (const char *)sqlite3_column_text(st, 2);
     const int b = idx(BANDS, NB, (const char *)sqlite3_column_text(st, 3));
     const int m = idx(MODES, NM, (const char *)sqlite3_column_text(st, 4));
-    const double hz = sqlite3_column_double(st, 5);
-    const double snr = sqlite3_column_type(st, 6) == SQLITE_NULL ? NAN : sqlite3_column_double(st, 6);
+    const int nocq = sqlite3_column_int(st, 7) != 0;
+    if (!nocq) { rows++; }
+    if (rows > ROWS_MAX || nrow >= 2 * ROWS_MAX) {
+      sqlite3_finalize(st);
+      rows_free();
+      fail("too many spots — a shorter range, a band or a mode");
+      return;
+    }
     int s = -1;
     for (int k = 0; k < ns; k++) { if (ids[k] == sid) { s = k; } }
-    if (s < 0 || b < 0 || m < 0 || !call || strlen(call) >= sizeof(e.call)) { continue; }
+    if (s < 0 || b < 0 || m < 0 || !call || strlen(call) >= sizeof(name_v[0])) { continue; }
+    const int c = name_no(call);
+    const Row r = { .key = ((((uint64_t)c << B_BITS | (uint64_t)b) << M_BITS | (uint64_t)m) << T_BITS) | (uint64_t)(t - from),
+                    .hz = sqlite3_column_double(st, 5),
+                    .snr = sqlite3_column_type(st, 6) == SQLITE_NULL ? NAN : sqlite3_column_double(st, 6),
+                    .s = (uint8_t)s, .nocq = (uint8_t)nocq };
+    if (c < 0 || !row_add(r)) { sqlite3_finalize(st); rows_free(); fail("out of memory"); return; }
+  }
+  sqlite3_finalize(st);
+  if (rc != SQLITE_DONE) {
+    rows_free();
+    fail(rc == SQLITE_INTERRUPT ? "it took too long — a shorter range" : sqlite3_errmsg(db));
+    return;
+  }
+  if (!rows_sort()) { rows_free(); fail("out of memory"); return; }
+  Ev e = { 0 };
+  ncalls = 0;
+  memset(&cur_call, 0, sizeof(cur_call));
+  ngrp = 0;
+  ndir = ndirp = 0;
+  memset(&dir_now, 0, sizeof(dir_now));
+  for (int s = 0; s < ST_MAX; s++) { uq[s].n = 0; uq[s].calls = 0; memset(uq[s].band, 0, sizeof(uq[s].band)); }
+  for (int i = 0; i < nrow; i++) {
+    const Row *r = &row_v[i];
+    const int64_t t = from + (int64_t)(r->key & ((1u << T_BITS) - 1));
+    const int s = r->s, m = (int)(r->key >> T_BITS) & ((1 << M_BITS) - 1);
+    const int b = (int)(r->key >> (T_BITS + M_BITS)) & ((1 << B_BITS) - 1);
+    const char *call = name_v[r->key >> (T_BITS + M_BITS + B_BITS)];
+    if (!i || r->key >> T_BITS != r[-1].key >> T_BITS) {     /* another call, band or mode */
+      ev_close(&e);
+      grp_new(call, b, m);
+    }
+    grp[ngrp - 1].seen |= 1u << s;
+    if (r->nocq) { continue; }                   /* heard, but no event: only no other one's unique */
     const double tol = m <= 1 ? 300.0 : 50.0;
-    if (!e.on || strcmp(e.call, call) != 0 || e.b != b || e.m != m || fabs(hz - e.hz) > tol || t - e.t1 > GAP_S) {
+    if (!e.on || fabs(r->hz - e.hz) > tol || t - e.t1 > GAP_S) {
       /* (sorted by time: a gap or a frequency step starts another) */
       ev_close(&e);
       memset(&e, 0, sizeof(e));
       strcpy(e.call, call);
       e.b = b;
       e.m = m;
-      e.hz = hz;
+      e.hz = r->hz;
       e.t0 = e.t1 = t;
       for (int k = 0; k < ST_MAX; k++) { e.snr[k] = NAN; }
       e.on = 1;
     }
-    if (t > e.t1) { e.t1 = t; }
-    if (t < e.t0) { e.t0 = t; }
+    e.t1 = t;
     e.got[s] = 1;
-    if (isfinite(snr) && (!isfinite(e.snr[s]) || snr > e.snr[s])) { e.snr[s] = snr; }
+    if (isfinite(r->snr) && (!isfinite(e.snr[s]) || r->snr > e.snr[s])) { e.snr[s] = r->snr; }
   }
-  sqlite3_finalize(st);
-  if (rc != SQLITE_DONE) { fail(rc == SQLITE_INTERRUPT ? "it took too long — a shorter range" : sqlite3_errmsg(db)); return; }
   ev_close(&e);
   call_flush();
+  uniq_flush();
+  dir_flush();
+  rows_free();
+  qsort(dirs, (size_t)ndir, sizeof(DirRow), dir_most);
+  for (int s = 0; s < ns; s++) { if (uq[s].n) { qsort(uq[s].v, (size_t)uq[s].n, sizeof(Uniq), by_n); } }
   qsort(calls, (size_t)ncalls, sizeof(CallRow), by_ev);
   /* the answer */
   Buf o = { 0 };
@@ -474,7 +736,38 @@ static void v_compare(const Req *r) {
     for (int s = 0; s < ns; s++) { b_fmt(&o, ",%d", calls[i].h[s]); }
     b_str(&o, "]");
   }
-  b_fmt(&o, "],\"calls_total\":%d}", ncalls);
+  /* [call, band, then a pair's number, its events and the mean difference a − b, each pair that has any] */
+  b_fmt(&o, "],\"calls_total\":%d,\"dir_total\":%d,\"dir\":[", ncalls, ndir);
+  const size_t dir_from = o.n;
+  for (int i = 0; i < ndir && i < DIR_MAX && o.n - dir_from < DIR_BYTES; i++) {
+    b_str(&o, i ? ",[" : "[");
+    b_jstr(&o, dirs[i].call);
+    b_fmt(&o, ",\"%s\"", BANDS[dirs[i].b]);
+    for (int k = 0; k < dirs[i].k; k++) {
+      const DirP *p = &dirp[dirs[i].at + k];
+      b_fmt(&o, ",%d,%d,%.1f", p->p, p->n, (double)p->mean);
+    }
+    b_str(&o, "]");
+  }
+  b_str(&o, "],\"uniq\":[");
+  for (int s = 0; s < ns; s++) {
+    b_fmt(&o, "%s{\"n\":%d,\"calls\":%lld,\"bands\":[", s ? "," : "", uq[s].n, (long long)uq[s].calls);
+    int k = 0;
+    for (int b = 0; b < NB; b++) {
+      if (uq[s].band[b]) { b_fmt(&o, "%s[\"%s\",%lld]", k++ ? "," : "", BANDS[b], (long long)uq[s].band[b]); }
+    }
+    b_str(&o, "],\"rows\":[");
+    for (int i = 0; i < uq[s].n && i < UNIQ_MAX; i++) {
+      const Uniq *u = &uq[s].v[i];
+      b_str(&o, i ? ",[" : "[");
+      b_jstr(&o, u->call);
+      b_fmt(&o, ",\"%s\",\"%s\",%.1f,", BANDS[u->b], MODES[u->m], u->hz / 1000.0);
+      if (isfinite(u->snr)) { b_fmt(&o, "%.0f", u->snr); } else { b_str(&o, "null"); }
+      b_fmt(&o, ",%d,%lld,%d]", u->n, (long long)u->t, u->other);
+    }
+    b_str(&o, "]}");
+  }
+  b_str(&o, "]}");
   answer(&o);
 }
 

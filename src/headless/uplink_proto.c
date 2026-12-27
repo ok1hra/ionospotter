@@ -266,6 +266,7 @@ char *skim_up_hello_json(const SkimUpHello *h) {
   g_string_append_printf(o, ",\"wf\":%s", h->wf ? "true" : "false");
   kv(o, "name", h->name, TRUE);
   g_string_append_printf(o, ",\"users\":%u,\"per_ip\":%u", h->users, h->per_ip);
+  if (h->stats) { g_string_append(o, ",\"stats\":true"); }
   g_string_append_c(o, '}');
   return g_string_free(o, FALSE);
 }
@@ -286,6 +287,7 @@ static int f_hello(const char *key, SkimJsonR *j, gpointer user) {
   if (strcmp(key, "pk") == 0) { return rd_str(j, h->pk, sizeof(h->pk)); }
   if (strcmp(key, "sig") == 0) { return rd_str(j, h->sig, sizeof(h->sig)); }
   if (strcmp(key, "wf") == 0) { return rd_bool(j, &h->wf); }
+  if (strcmp(key, "stats") == 0) { return rd_bool(j, &h->stats); }
   if (strcmp(key, "name") == 0) { return rd_str(j, h->name, 41); }
   if (strcmp(key, "users") == 0 || strcmp(key, "per_ip") == 0) {
     double d = 0;
@@ -398,6 +400,36 @@ gboolean skim_up_state_parse(const char *msg, gsize len, gint64 *ts,
   return walk(msg, len, f_state, &st);
 }
 
+/* ---- a band as it is set ------------------------------------------------------------- */
+
+char *skim_up_band_json(const SkimUpBand *b) {
+  GString *o = g_string_new("{\"t\":\"band\"");
+  g_string_append_printf(o, ",\"i\":%u,\"of\":%u", b->i, b->of);
+  kv(o, "b", b->band, TRUE);
+  g_string_append_printf(o, ",\"lo\":%" G_GUINT64_FORMAT ",\"hi\":%" G_GUINT64_FORMAT ",\"in\":%u", b->lo, b->hi, b->in);
+  kv(o, "m", b->modes, TRUE);
+  g_string_append_c(o, '}');
+  return g_string_free(o, FALSE);
+}
+
+gboolean skim_up_band_parse(const char *msg, gsize len, SkimUpBand *b) {
+  memset(b, 0, sizeof(*b));
+  guint64 i = 0, of = 0, in = 0;
+  if (!skim_up_u64_field(msg, len, "i", &i) || !skim_up_u64_field(msg, len, "of", &of) ||
+      !skim_up_u64_field(msg, len, "lo", &b->lo) || !skim_up_u64_field(msg, len, "hi", &b->hi) ||
+      !skim_up_u64_field(msg, len, "in", &in) || !skim_up_str_field(msg, len, "b", b->band, sizeof(b->band)) ||
+      !skim_up_str_field(msg, len, "m", b->modes, sizeof(b->modes))) {
+    return FALSE;
+  }
+  if (!of || of > SKIM_UP_BANDS_MAX || i >= of || in < 1 || in > 3 || b->lo >= b->hi || b->hi > 60000000 || !b->band[0]) { return FALSE; }
+  for (const char *c = b->band; *c; c++) { if (!g_ascii_isalnum(*c) && *c != '-') { return FALSE; } }
+  for (const char *c = b->modes; *c; c++) { if (!g_ascii_isalnum(*c) && !strchr("=.,- ", *c)) { return FALSE; } }
+  b->i = (guint)i;
+  b->of = (guint)of;
+  b->in = (guint)in;
+  return TRUE;
+}
+
 /* ---- the relay's frames ------------------------------------------------------------ */
 
 GBytes *skim_up_frame(guint32 chan, guint8 kind, const void *data, gsize len) {
@@ -428,6 +460,7 @@ static int f_req(const char *key, SkimJsonR *j, gpointer user) {
   if (strcmp(key, "p") == 0) { return rd_str(j, r->p, sizeof(r->p)); }
   if (strcmp(key, "ip") == 0) { return rd_str(j, r->ip, sizeof(r->ip)); }
   if (strcmp(key, "seat") == 0) { return rd_str(j, r->seat, sizeof(r->seat)); }
+  if (strcmp(key, "gz") == 0) { return rd_bool(j, &r->gz); }
   return 0;
 }
 

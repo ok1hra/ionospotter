@@ -71,6 +71,9 @@ typedef struct {
    * of before that sends none (it caps its relay itself). */
   gboolean caps;
   guint    users, per_ip;
+  /* its relay passes the page's Statistics too and packs an answer when asked
+   * to (2026-12-27); FALSE = a station of before: Status and Waterfall alone */
+  gboolean stats;
 } SkimUpHello;
 
 typedef struct {
@@ -104,16 +107,36 @@ gboolean skim_up_str_field(const char *msg, gsize len, const char *key, char *ou
 gboolean skim_up_state_parse(const char *msg, gsize len, gint64 *ts,
                              void (*cb)(const char *item, gpointer user), gpointer user);
 
+/* A band as the station is set to receive it (2026-12-27: the page's table of
+ * what a QTH decodes), a message each: {"t":"band","i":K,"of":N,"b":"20m",
+ * "lo":Hz,"hi":Hz,"in":1|2|3,"m":"CW=cw-v4.1 FT8=14074000,14090000 …"} — in:
+ * IN1, IN2 or both phased; m: a mode and its engine, or its dials in Hz. A
+ * server of before passes over it. */
+#define SKIM_UP_BANDS_MAX 32
+typedef struct {
+  guint   i, of;
+  char    band[16];                      /* "20m", its second segment "20m-2" */
+  guint64 lo, hi;
+  guint   in;
+  char    modes[400];
+} SkimUpBand;
+char    *skim_up_band_json(const SkimUpBand *b);
+/* FALSE = not one, or a value out of its range (modes: letters, digits and
+ * "=.,- " alone). */
+gboolean skim_up_band_parse(const char *msg, gsize len, SkimUpBand *b);
+
 /* ---- the waterfall relay: binary messages ------------------------------------- *
  * u32 channel (LE), u8 kind, then the kind's bytes (docs/SERVER.md "The
  * waterfall through the server"). A channel is the server's: one viewer's
  * request or socket. */
 enum {
-  SKIM_UP_R_HTTP = 1,        /* S→C {"m":"GET","p":"/path?q","ip":…,"seat":…}      */
+  SKIM_UP_R_HTTP = 1,        /* S→C {"m":"GET","p":"/path?q","ip":…,"seat":…,"gz":true}
+                              * gz: the viewer takes gzip (left out: it does not)    */
   SKIM_UP_R_WS_OPEN = 2,     /* S→C {"p":"/ws/waterfall?…","ip":…}                  */
   SKIM_UP_R_WS_TEXT = 3,     /* S→C the viewer's text                               */
   SKIM_UP_R_CLOSE = 5,       /* either way: the channel ends                        */
-  SKIM_UP_R_HEAD = 10,       /* C→S {"s":200,"t":"text/html"}                       */
+  SKIM_UP_R_HEAD = 10,       /* C→S {"s":200,"t":"text/html"}, a packed body with
+                              * "e":"gzip","u":its length unpacked                   */
   SKIM_UP_R_BODY = 11,       /* C→S a piece of the body (≤ SKIM_UP_R_PIECE)          */
   SKIM_UP_R_END = 12,        /* C→S the body is whole                               */
   SKIM_UP_R_WS_UP = 13,      /* C→S the station's socket is open                    */
@@ -128,8 +151,8 @@ GBytes  *skim_up_frame(guint32 chan, guint8 kind, const void *data, gsize len);
 /* the header read: FALSE when too short; *data points into msg */
 gboolean skim_up_frame_parse(GBytes *msg, guint32 *chan, guint8 *kind, const guint8 **data, gsize *len);
 
-/* A relay request's fields ({"m","p","ip","seat"}), bounded. */
-typedef struct { char m[8], p[256], ip[64], seat[48]; } SkimUpRelayReq;
+/* A relay request's fields ({"m","p","ip","seat","gz"}), bounded. */
+typedef struct { char m[8], p[256], ip[64], seat[48]; gboolean gz; } SkimUpRelayReq;
 gboolean skim_up_relay_req_parse(const char *json, gsize len, SkimUpRelayReq *r);
 
 G_END_DECLS

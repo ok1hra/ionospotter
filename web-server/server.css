@@ -12,6 +12,26 @@
 .wm.zoomed canvas { touch-action: none; }                   /* a finger moves the map; beside it, the page */
 .wm canvas:focus-visible { outline-offset: -2px; }
 .wm .map-read { left: var(--space-5); top: var(--space-3); max-width: min(480px, calc(100% - 2 * var(--space-5))); }
+/* the QTHs at its left, as high as the map: a tick counts one, its name shows it alone. The list never makes
+   the map higher — it scrolls in its own box */
+.sv-world { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.sv-side { position: relative; background: var(--layer-1); }
+.sv-side-in { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.sv-side-h { display: flex; align-items: center; justify-content: space-between; flex: none; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5); }
+.sv-side-h h2 { margin: 0; font-size: var(--type-lead-size); line-height: var(--type-lead-line); }
+.sv-side-h .small { margin: 0; min-height: var(--ctl-dense); }
+.sv-side-h .small:disabled { opacity: .5; cursor: default; }
+#side { flex: 1; min-height: 0; margin: 0; padding: 0 0 var(--space-3); list-style: none; overflow-y: auto; }
+#side li { display: flex; align-items: center; min-height: var(--row); padding-left: var(--space-4); }
+#side li.none { color: var(--text-2); padding-left: var(--space-5); }
+#side li:hover { background: var(--hover); }
+#side li.hi { background: var(--accent-soft); }
+#side input { flex: none; width: var(--row); height: var(--row); margin: 0; }
+#side button { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); min-height: var(--row); padding: 0 var(--space-4) 0 var(--space-2); border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+#side button span { color: var(--text-2); font-size: var(--type-label-size); }
+#side button i { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; }
+#side li.off button { color: var(--text-3); }
+#side li.off button :is(span, i) { color: inherit; }
 #wm-foot { justify-content: flex-start; gap: var(--space-2) var(--space-6); margin: 0; padding: var(--space-3) var(--space-5); }
 .wm-key { display: inline-flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); color: var(--text-2); }
 .wm-key > span { display: inline-flex; align-items: center; gap: var(--space-2); }
@@ -58,11 +78,11 @@
 .q-bar span { display: flex; height: 8px; background: var(--layer-2); overflow: hidden; }
 .q-bar i { flex: none; height: 8px; min-width: 1px; }
 .q-bar i + i { box-shadow: inset 2px 0 0 var(--layer-1); min-width: 3px; }
-.sv-qth .grid td.q-on { white-space: normal; }
-.q-on { font-size: var(--type-label-size); line-height: var(--type-label-line); }
-.q-on span { display: inline-block; margin-right: var(--space-4); white-space: nowrap; }
+.sv-qth .q-on .small { margin: 0; min-height: var(--ctl-dense); white-space: nowrap; }
 .sv-qth .q-wf, .sv-qth .q-since, .sv-qth .q-loc { white-space: nowrap; }
-.q-wf a { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--ctl-dense); color: var(--link); }
+.q-wf a { display: inline-grid; place-items: center; width: var(--ctl-dense); height: var(--ctl-dense); margin-right: var(--space-2); color: var(--link); }
+.q-wf a:hover { color: var(--link-hover); background: var(--hover); }
+.q-wf a .ico { vertical-align: 0; }
 /* more than a window of stations: the list scrolls in its own box, its head stays */
 .sv-qth { max-height: 640px; overflow-y: auto; }
 .sv-qth thead th { position: sticky; top: 0; z-index: 1; }
@@ -74,6 +94,14 @@
 /* a tablet: no room for a column a mode — their eyes and numbers in a line over the table, as the station's own */
 @media (max-width: 1055px) {
   .sv-bar .map-bar, .wm-help { margin-left: 0; }
+  /* the QTHs in one row over the map, which moves sideways */
+  .sv-world { grid-template-columns: minmax(0, 1fr); }
+  .sv-side-in { position: static; flex-direction: row; align-items: center; }
+  .sv-side-h { gap: var(--space-3); padding-right: var(--space-2); }
+  #side { display: flex; gap: var(--space-2); padding: 0 var(--space-3) 0 0; overflow-x: auto; overflow-y: hidden; }
+  #side li { flex: none; padding-left: var(--space-2); }
+  #side button { padding-left: 0; padding-right: var(--space-3); }
+  #side button span { display: none; }                        /* the square: in the name's tip */
   .sv-lad .legend-row { display: table-row; }
   .sv-lad .mcol { display: none; }
   .sv-qth .q-name { display: none; }                         /* in the call's tip */
@@ -84,9 +112,10 @@
   .sv-bar { display: contents; }
   .sv-bar h2 { margin: var(--space-4) var(--space-4) 0; }
   #sv-chips { margin: var(--space-3) var(--space-4); }
-  .wm { order: 1; }
+  .sv-world { order: 1; }
   .sv-bar .map-bar { order: 2; margin: var(--space-3) var(--space-4) 0; }
   #wm-foot { order: 3; padding-left: var(--space-4); padding-right: var(--space-4); }
+  .sv-side-h { padding-left: var(--space-4); }
   .sv-lad .ladder td.n { width: 44px; }
   .sv-lad .ladder td.bar { min-width: 40px; }
   .sv-lad .ladder th.hm, .sv-lad .ladder td.hm, .sv-lad .ladder td.ct { width: 24px; }
@@ -99,14 +128,64 @@
   .sv-qth .grid td { display: block; width: auto; height: auto; min-width: 0; padding: 0; border: 0; }
   .sv-qth .grid td.q-call { width: auto; grid-column: 2 / 4; }
   .sv-qth .grid td.q-loc { grid-column: 4; }
-  .sv-qth .grid td.q-wf { grid-column: 6; grid-row: 1; }
+  .sv-qth .grid td.q-name { grid-column: 5 / -1; grid-row: 1; overflow: hidden; text-overflow: ellipsis; }
+  .sv-qth .grid td.q-wf { grid-column: 5 / -1; grid-row: 3; padding-top: var(--space-2); text-align: right; }
   .sv-qth .grid td.q-n { width: auto; text-align: left; grid-column: 2; grid-row: 2; }
   .sv-qth .grid td.q-bar { grid-column: 3 / -1; grid-row: 2; width: auto; }
-  .sv-qth .grid td.q-on { grid-column: 2 / -1; grid-row: 3; padding-top: var(--space-2); }
+  .sv-qth .grid td.q-on { grid-column: 2 / 5; grid-row: 3; padding-top: var(--space-2); }
   .sv-qth .grid td.q-since { display: none; }
 }
-/* ---- the DX cluster's "+N", and its palette ---- */
-.dxc-more { min-height: var(--ctl-dense); padding: 0 var(--space-3); margin-left: var(--space-2); border: 0; border-radius: var(--radius-tag); background: transparent; color: var(--accent-text); font-size: var(--type-label-size); cursor: pointer; position: relative; z-index: 0; }
+/* ---- one station's pages: their buttons in the rail, a group of its own under its call … ---- */
+.nav-st { flex: none; display: flex; flex-direction: column; margin-top: var(--space-6); background: var(--layer-1); border-top: 2px solid var(--ok); border-bottom: 1px solid var(--line-2); }
+.nav-st > b { padding: var(--space-3) var(--space-1) var(--space-2); font-size: var(--type-label-size); line-height: var(--type-label-line); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-st button.dim { color: var(--text-3); }
+.nav-st button.dim.on { color: var(--text-2); }
+.nav-st button.dim .ico { opacity: .4; }
+/* … and the page itself, the window's whole room under the header and beside the rail: it scrolls inside */
+body.in-st { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+body.in-st > header, body.in-st > .srv-note { flex: none; }
+body.in-st > main { flex: 1; min-height: 0; }
+.st-page { position: relative; height: 100%; }
+.st-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; }
+.st-frame.on { visibility: visible; }
+.st-msg { max-width: 640px; padding: var(--space-7) var(--space-5); }
+.st-msg h2 { margin: 0 0 var(--space-4); font-size: var(--type-title-size); line-height: var(--type-title-line); }
+.st-msg p { margin: 0 0 var(--space-5); color: var(--text-2); }
+/* ---- a station's bands, their ranges and decoders: a dialog ---- */
+.st-dlg { max-width: min(1200px, calc(100vw - 32px)); }
+.st-bands th i { display: inline-block; width: 8px; height: 8px; margin-right: var(--space-2); }
+.st-bands td { vertical-align: top; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-bands td > span { display: block; }
+.st-bands td small { color: var(--warn); font-size: var(--type-label-size); }
+.st-bands td.x > span { color: var(--text-3); }
+.st-bands td.z { color: var(--text-3); }
+.st-bands .r { color: var(--text); }
+@media (max-width: 671px) {
+  /* the station's group in the bar at the bottom: its call on a tab over its three */
+  .nav-st { flex: 3 1 0; flex-direction: row; min-width: 0; margin: 0; border: 0; position: relative; }
+  .nav-st > b { position: absolute; left: 0; bottom: 100%; padding: var(--space-1) var(--space-4); background: var(--layer-1); border-top: 2px solid var(--ok); }
+  .nav-st button { flex: 1 1 0; width: auto; min-width: 0; padding: var(--space-2) 0; }
+  /* a band a card: its range in a line, then a mode a line */
+  .st-bands thead { display: none; }
+  .st-bands, .st-bands tbody { display: block; }
+  .st-bands tr { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-5); padding: var(--space-4) 0; border-bottom: 1px solid var(--line-2); }
+  .st-bands.grid td { display: block; height: auto; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .st-bands.grid td[data-l] { grid-column: 1 / -1; display: grid; grid-template-columns: 72px 1fr auto; }
+  .st-bands.grid td[data-l]::before { content: attr(data-l); color: var(--text-2); }
+  .st-bands.grid td.z { display: none; }
+  .st-bands td[data-l] > span { display: inline; grid-column: 2; }
+}
+/* little height: the group by its icons too, the call above them */
+@media (max-height: 671px) and (min-width: 672px) {
+  .nav-st { margin-top: var(--space-3); }
+  .nav-st > b { padding: var(--space-2) 0; letter-spacing: 0; }
+}
+/* ---- the server's telnet port, under the DX cluster's heading ---- */
+.sv-telnet { margin: 0 0 var(--space-4); }
+.sv-telnet code { color: var(--text); user-select: all; }
+/* ---- the DX cluster's "Heard by" — how many QTHs —, and its palette ---- */
+.dxc .c-src { text-align: right; }
+.dxc-more { min-width: var(--ctl-dense); min-height: var(--ctl-dense); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-tag); background: transparent; color: var(--accent-text); font-size: var(--type-label-size); cursor: pointer; position: relative; z-index: 0; }
 .dxc-more::before { content: ''; position: absolute; z-index: -1; inset: calc(50% - 10px) 0; border-radius: var(--radius-tag); background: var(--layer-2); }   /* the pill is low, its target a finger's */
 .dxc-more:hover { background: transparent; color: var(--text); }
 .dxc-more:hover::before { background: var(--layer-3); }
@@ -117,7 +196,7 @@
 .rep-pal table { border-collapse: collapse; }
 .rep-pal td, .rep-pal th { height: var(--row); padding: 0 var(--space-3); text-align: right; }
 .rep-pal td:first-child, .rep-pal th:first-child { text-align: left; padding-left: 0; }
-/* "+N": a station whose antenna alone decoded the spot (merged decoding) */
+/* a station whose antenna alone decoded the spot (merged decoding) */
 .rep-pal .rp-alone { color: var(--warn); }
 /* the comparison */
 .cmp-st { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-5); }
@@ -131,8 +210,12 @@
 .cmp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: var(--space-5); margin-top: var(--space-5); }
 .cmp-card { background: var(--layer-1); padding: var(--space-5); min-width: 0; }
 .cmp-card h3 { margin: 0 0 var(--space-4); font-size: var(--type-lead-size); line-height: var(--type-lead-line); }
+.cmp-card h3 .sw { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-3); }
+.cmp-to { min-width: var(--ctl-dense); min-height: var(--ctl-dense); padding: 0; text-align: right; border: 0; background: transparent; color: var(--link); font-variant-numeric: tabular-nums; cursor: pointer; }
+.cmp-to:hover { color: var(--link-hover); }
 .cmp-card h3.nx { margin-top: var(--space-5); }
 .cmp-card svg { display: block; width: 100%; height: auto; overflow: visible; }
+.cmp-card .cmp-world { overflow: hidden; }                    /* the land over the date line ends at its frame */
 .cmp-card svg text { fill: var(--text-2); font: var(--type-label-size) var(--font-sans); }
 .cmp-card svg .lbl { fill: var(--text); }
 .cmp-split { display: flex; gap: var(--space-1); height: 24px; margin: var(--space-3) 0 var(--space-2); }
@@ -140,6 +223,50 @@
 .cmp-card > svg + .cmp-key, .cmp-card > .cmp-dx + .cmp-key { margin-top: var(--space-4); }
 .cmp-key { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); font-size: var(--type-label-size); line-height: var(--type-label-line); color: var(--text-2); }
 .cmp-key i { margin-right: var(--space-3); vertical-align: -2px; }
+/* … a QTH's uniques: by band, then the list in its own box */
+.cmp-n { margin: 0 0 var(--space-3); font-size: var(--type-label-size); line-height: var(--type-label-line); color: var(--text-2); }
+.cmp-ul + .cmp-n { margin: var(--space-3) 0 0; }
+.cmp-ub { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin-bottom: var(--space-4); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.cmp-ul { max-height: 360px; overflow: auto; }
+.cmp-ul .grid th, .cmp-ul .grid td { height: var(--row); padding: 0 var(--space-2); }
+.cmp-ul .grid :is(th, td):first-child { padding-left: var(--space-3); }
+.cmp-ul .grid :is(th, td):last-child { padding-right: var(--space-3); }
+.cmp-ul .u-k { color: var(--text); }
+.cmp-ul thead th { position: sticky; top: 0; z-index: 1; }
+.cmp-ul .u-c { max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
+/* … the SNR by direction: the world from one QTH, beside it the bands and where it differs most */
+.cmp-dir { margin-top: var(--space-5); }
+.dir-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }
+.dir-h h3 { margin: 0 auto 0 0; }
+.dir-from { display: inline-flex; align-items: center; gap: var(--space-3); }
+.dir { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-5) var(--space-7); align-items: start; }
+.cmp-card .dir-map { max-width: 640px; margin: 0 auto; }
+.dir-c { fill: var(--c); stroke: var(--map-sea); stroke-width: 1.5; }
+.dir-c.few { fill-opacity: .12; stroke: var(--c); stroke-width: 1; stroke-dasharray: 3 3; }
+.dir-c:hover { stroke: var(--text); stroke-dasharray: none; }
+.dir-land { fill: none; stroke: var(--text); stroke-width: .6; stroke-linejoin: round; opacity: .3; pointer-events: none; }
+.dir-r { fill: none; stroke: var(--line-2); stroke-width: .5; pointer-events: none; }
+.dir-q { fill: var(--text); stroke: var(--text-inverse); }
+.dir-map text { pointer-events: none; }
+.cmp-card svg.dir-map text { fill: var(--text); paint-order: stroke; stroke: var(--text-inverse); stroke-width: 3px; stroke-linejoin: round; }
+.cmp-card svg.dir-map text.km { fill: var(--text-2); }
+.dir + .cmp-n { margin: var(--space-5) 0 0; }
+.dir-key { display: grid; grid-template-columns: repeat(7, 40px); justify-content: center; gap: var(--space-1); margin-top: var(--space-4); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.dir-key b { grid-column: 1 / 4; white-space: nowrap; }
+.dir-key b + b { grid-column: 4 / 8; text-align: right; }
+.dir-key span { display: grid; gap: var(--space-1); color: var(--text-2); text-align: center; white-space: nowrap; }
+.dir-key i { display: block; height: 12px; }
+.dir-side .grid td, .dir-side .grid th { height: var(--row); padding: 0 var(--space-3); }
+.dir-side .cmp-to { width: 100%; text-align: left; }
+.dir-side tr.hi td { background: var(--accent-soft); }
+.dir-side .v { white-space: nowrap; }
+.dir-b { width: 50%; }
+.dir-b span { position: relative; display: block; height: 8px; background: linear-gradient(var(--line-strong), var(--line-strong)) 50% 0 / 1px 100% no-repeat; }
+.dir-b i { position: absolute; top: 0; height: 8px; }
+.dir-l { margin: 0; padding: 0; list-style: none; }
+.dir-l li { padding: var(--space-2) 0; border-bottom: 1px solid var(--line-2); }
+@media (max-width: 1055px) { .dir { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 671px) { .cmp-card svg.dir-map text { font-size: var(--type-title-size); } .cmp-card svg.dir-map text.km { display: none; } .dir-h h3 { flex: 1 0 100%; } }   /* the map's units: about half a pixel there */
 .cmp-dx td .bar2 { display: flex; gap: 1px; height: 8px; min-width: 120px; }
 /* the manager's note: a strip under the top bar, in Settings' "unsaved changes" colour (app.css .unsaved) */
 .srv-note { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); background: var(--warn); color: var(--text-inverse); }

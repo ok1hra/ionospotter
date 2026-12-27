@@ -25,6 +25,8 @@ struct _SkimUplink {
   guint64 next_s, acked, sent, dropped;
   char *state_msg;                   /* the newest state message            */
   gboolean state_new;
+  char **bands_msg;                  /* what each band is set to receive    */
+  gboolean bands_new;
   char status[24], why[64], server[64];
   gint64 since;
 
@@ -139,8 +141,12 @@ static void flush(SkimUplink *u, guint n) {
     u->state_new = FALSE;
     u->state_at = now;
   }
+  char **bands = u->bands_new ? g_strdupv(u->bands_msg) : NULL;
+  u->bands_new = FALSE;
   g_mutex_unlock(&u->lock);
   if (st) { send_text(u, st); }
+  for (guint i = 0; bands && bands[i]; i++) { send_text(u, bands[i]); }
+  g_strfreev(bands);
   for (guint i = 0; i < out->len; i++) { send_text(u, out->pdata[i]); }
   g_free(st);
   g_ptr_array_free(out, TRUE);
@@ -164,9 +170,13 @@ static void acked_to(SkimUplink *u, guint64 s) {
 
 static const char *const RELAY_GET[] = {
   "/", "/index.html", "/status.json", "/api/spots", "/api/ft8", "/api/js8", "/api/wspr", "/api/jtty", "/api/ohf",
-  "/api/visitor", "/api/banner", "/banner.img", NULL,
+  "/api/visitor", "/api/banner", "/banner.img",
+  /* Statistics and what its and Status's cards open (Dan, 2026-12-27: the
+   * station's pages inside the server's; until then no stats.json, as its
+   * 1.4 MB went unpacked: gzip takes them to 90 kB) */
+  "/stats.json", "/api/phase_hist", "/api/phase", "/api/prop", "/api/voacap", NULL,
 };
-static const char *const RELAY_EXT[] = { ".js", ".css", ".svg", ".woff2", ".png", ".bin", NULL };   /* (no .json: stats.json is MBs — not what the relay is for) */
+static const char *const RELAY_EXT[] = { ".js", ".css", ".svg", ".woff2", ".png", ".bin", NULL };
 
 gboolean skim_uplink_relay_allowed(const char *method, const char *path, gboolean ws) {
   if (!method || strcmp(method, "GET") != 0 || !path || path[0] != '/' || strlen(path) > 240 ||
@@ -231,9 +241,12 @@ static void relay_close_all(SkimUplink *u) {
   if (u->chans) { g_hash_table_remove_all(u->chans); }
 }
 
-static void http_answer(SkimUplink *u, guint32 id, guint status, const char *type, GBytes *body) {
-  char head[160];
-  g_snprintf(head, sizeof(head), "{\"s\":%u,\"t\":\"%s\"}", status, type);
+/* plain: the body is packed (gzip), this long unpacked; 0 = as it is */
+static void http_answer(SkimUplink *u, guint32 id, guint status, const char *type, GBytes *body, guint64 plain) {
+  char head[200];
+  const int k = g_snprintf(head, sizeof(head), "{\"s\":%u,\"t\":\"%s\"", status, type);
+  if (plain) { g_snprintf(head + k, sizeof(head) - (gsize)k, ",\"e\":\"gzip\",\"u\":%" G_GUINT64_FORMAT "}", plain); }
+  else { g_strlcpy(head + k, "}", sizeof(head) - (gsize)k); }
   up_send(u, id, SKIM_UP_R_HEAD, head, strlen(head));
   gsize n = 0;
   const guint8 *d = body ? g_bytes_get_data(body, &n) : NULL;
@@ -255,15 +268,19 @@ static void http_done(GObject *src, GAsyncResult *res, gpointer data) {
   SkimUplink *u = c->u;
   SoupMessage *m = soup_session_get_async_result_message(SOUP_SESSION(src), res);
   const guint st = m ? soup_message_get_status(m) : 502;
-  const char *ct = m ? soup_message_headers_get_content_type(soup_message_get_response_headers(m), NULL) : NULL;
+  SoupMessageHeaders *rh = m ? soup_message_get_response_headers(m) : NULL;
+  const char *ct = rh ? soup_message_headers_get_content_type(rh, NULL) : NULL;
+  const char *enc = rh ? soup_message_headers_get_one(rh, "Content-Encoding") : NULL;
+  const char *len = rh ? soup_message_headers_get_one(rh, "X-Sk-Length") : NULL;
+  const guint64 plain = enc && g_ascii_strcasecmp(enc, "gzip") == 0 ? MAX(1, g_ascii_strtoull(len ? len : "", NULL, 10)) : 0;
   char type[64] = "application/octet-stream";
   if (ct && strlen(ct) < sizeof(type) && !strpbrk(ct, "\"\\\r\n")) { g_strlcpy(type, ct, sizeof(type)); }
   if (body && g_bytes_get_size(body) > SKIM_UP_R_BODY_MAX) {
     g_bytes_unref(body);
     body = NULL;
-    http_answer(u, c->id, 502, "text/plain", NULL);
+    http_answer(u, c->id, 502, "text/plain", NULL, 0);
   } else {
-    http_answer(u, c->id, body ? st : 502, type, body);
+    http_answer(u, c->id, body ? st : 502, type, body, body ? plain : 0);
   }
   if (body) { g_bytes_unref(body); }
   g_clear_error(&e);
@@ -288,6 +305,7 @@ static void local_headers(SkimUplink *u, SoupMessage *m, const SkimUpRelayReq *r
   soup_message_headers_replace(h, "X-Forwarded-For", r->ip);
   soup_message_headers_replace(h, "X-Sk-Relay", u->relay_key);
   if (r->seat[0] && seat_ok(r->seat)) { soup_message_headers_replace(h, "X-Sk-Seat", r->seat); }
+  if (r->gz) { soup_message_headers_replace(h, "Accept-Encoding", "gzip"); }
 }
 
 static void lws_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpointer data) {
@@ -368,7 +386,7 @@ static void relay_in(SkimUplink *u, GBytes *msg) {
   if (!u->wf || !u->web_port || !u->relay_key || !ip_ok(r.ip) || !skim_uplink_relay_allowed(r.m, r.p, ws) ||
       (!ws && u->relay_http >= 16)) {   /* the sockets: the page's seats ([access]) */
     if (ws) { up_send(u, id, SKIM_UP_R_CLOSE, NULL, 0); }
-    else { http_answer(u, id, 403, "text/plain", NULL); }
+    else { http_answer(u, id, 403, "text/plain", NULL, 0); }
     return;
   }
   c = g_new0(Chan, 1);
@@ -422,7 +440,8 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
       lost(u, "could not sign");
       return;
     }
-    SkimUpHello h = { .proto = SKIM_UP_PROTO, .wf = u->wf, .users = u->users, .per_ip = u->per_ip };
+    SkimUpHello h = { .proto = SKIM_UP_PROTO, .wf = u->wf, .users = u->users, .per_ip = u->per_ip,
+                      .stats = TRUE };
     g_strlcpy(h.call, u->call, sizeof(h.call));
     g_strlcpy(h.version, u->version, sizeof(h.version));
     g_strlcpy(h.build, u->build, sizeof(h.build));
@@ -446,6 +465,7 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
     u->backoff = u->retry_s;
     g_mutex_lock(&u->lock);
     u->state_new = TRUE;                 /* the state at once, then a minute */
+    u->bands_new = TRUE;
     g_mutex_unlock(&u->lock);
     set_status(u, "connected", NULL);
     flush(u, 500);
@@ -526,6 +546,7 @@ static gpointer thread_main(gpointer data) {
   g_free(ua);
   u->lses = soup_session_new_with_options("user-agent", "ionospotter-relay", "timeout", 20,
                                           "max-conns", 64, "max-conns-per-host", 32, NULL);
+  soup_session_remove_feature_by_type(u->lses, SOUP_TYPE_CONTENT_DECODER);   /* a packed answer goes on as it is */
   u->chans = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, chan_free);
   u->tok_at = g_get_monotonic_time();
   GSource *t = g_timeout_source_new(250);
@@ -613,6 +634,7 @@ void skim_uplink_free(SkimUplink *u) {
   g_free(u->pk_b64);
   g_free(u->fp);
   g_free(u->state_msg);
+  g_strfreev(u->bands_msg);
   g_free(u->url);
   g_free(u->host);
   g_free(u->call);
@@ -657,6 +679,17 @@ void skim_uplink_state(SkimUplink *u, const char *const *on) {
   }
   g_mutex_unlock(&u->lock);
   g_string_free(o, TRUE);
+}
+
+void skim_uplink_bands(SkimUplink *u, const char *const *msgs) {
+  if (!u) { return; }
+  g_mutex_lock(&u->lock);
+  if (!u->bands_msg || !g_strv_equal((const char *const *)u->bands_msg, msgs)) {
+    g_strfreev(u->bands_msg);
+    u->bands_msg = g_strdupv((char **)msgs);
+    u->bands_new = TRUE;
+  }
+  g_mutex_unlock(&u->lock);
 }
 
 char *skim_uplink_status_json(SkimUplink *u) {

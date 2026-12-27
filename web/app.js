@@ -558,6 +558,9 @@ let ladPresent = [], ladMm = null;                // the ladder's modes now; a l
 // the age the map, the ladder and the heat map show (5, 10, 15 or 30 min)
 const ladderAgeS = () => (typeof Dxc === 'undefined' ? 30 : Dxc.age()) * 60;
 let status = null;
+// app.js runs before the deferred scripts (map.js, charts.js …): what draws with them and may have its data sooner
+// — on a slow way to the page — waits for this
+const scriptsReady = new Promise((r) => { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', r, { once: true }); else r(); });
 // The antennas on the Red Pitaya's inputs as the user names them ([rp]
 // in1_name, in2_name; status.antennas): "IN1 · Beverage NE", or just "IN1";
 // a phased band's antenna A is IN1, B is IN2.
@@ -3484,6 +3487,7 @@ tabs.stats = {
     stats.at = Date.now();                     // a failed load is tried again in 30 s, not at every status
     try {
       stats.data = await stGet(`stats.json?hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
+      await scriptsReady;
     } catch (e) {
       return;
     }

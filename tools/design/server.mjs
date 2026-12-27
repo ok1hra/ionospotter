@@ -44,6 +44,7 @@ function resources(xml) {
 export async function serve(opt) {
   const kind = opt.site === 'server' ? 'web-server/server.gresource.xml' : 'web/web.gresource.xml';
   const files = () => new Map([...(opt.site === 'server' ? [] : resources('web/cwformer.gresource.xml')), ...resources(kind)]);
+  const stationFiles = () => new Map([...resources('web/cwformer.gresource.xml'), ...resources('web/web.gresource.xml')]);
   const snap = opt.snap ? resolve(opt.snap) : null;
   if (snap) mkdirSync(snap, { recursive: true });
   let cookie = '';
@@ -81,8 +82,11 @@ export async function serve(opt) {
 
   const srv = http.createServer(async (req, res) => {
     try {
+      // a station's own page through the server (relay.c): /rx/CALL/… is the station's, its files web/'s
+      const rx = opt.site === 'server' && /^\/rx\/[^/]+(\/.*)$/.exec(req.url);
+      if (rx) req.url = rx[1];
       const path = req.url.split('?')[0];
-      const f = files().get(path === '/' ? '/index.html' : path);
+      const f = (rx ? stationFiles() : files()).get(path === '/' ? '/index.html' : path);
       if (f && req.method === 'GET') {
         let b = readFileSync(f);
         if (path === '/' || path === '/index.html') {
@@ -94,7 +98,7 @@ export async function serve(opt) {
         res.end(b);
         return;
       }
-      if (opt.site === 'server' && path.startsWith('/api/')) {   // no server behind it: fakeserver.mjs answers
+      if (opt.site === 'server' && !rx && path.startsWith('/api/')) {   // no server behind it: fakeserver.mjs answers
         const s = opt.data ? JSON.parse((await data('/api/spots?minutes=30')).body) : await (await fetch(`${opt.station}/api/spots?minutes=30`)).json();
         req.resume();
         const a = answer(req.url, req.method, s);
@@ -127,6 +131,7 @@ export async function serve(opt) {
     }
   });
   srv.on('upgrade', (req, sock, head) => {     // the waterfall's and Fast RX's sockets: the station's only
+    if (opt.site === 'server') req.url = req.url.replace(/^\/rx\/[^/]+/, '');
     const up = net.connect(Number(at.port), at.hostname, () => {
       const h = headers(req);
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(h).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);

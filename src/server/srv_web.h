@@ -26,6 +26,9 @@ void        skim_srv_web_free(SkimSrvWeb *w);
 
 /* The headers every answer carries (CSP, frames, sniffing, referrer). */
 void skim_srv_web_harden(SoupServerMessage *msg);
+/* … of a station's page (relay.c): this server's own page may frame it, no
+ * other site's. */
+void skim_srv_web_harden_rx(SoupServerMessage *msg);
 
 /* A JSON / text answer, hardened, logged. */
 void skim_srv_web_reply(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, guint code,

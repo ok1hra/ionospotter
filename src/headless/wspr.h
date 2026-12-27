@@ -157,6 +157,8 @@ void skim_hd_wspr_push(SkimHdWspr *w, guint b, const float *iq, guint n);
 /* Does receiver b hold one of its dials (its IQ is wanted — a remote one's
  * at its worker)? NULL: no. */
 gboolean skim_hd_wspr_band_used(SkimHdWspr *w, guint b);
+/* receiver b's dials, Hz (each once, at most max): what its band's page says */
+guint skim_hd_wspr_band_dials(SkimHdWspr *w, guint b, double *out, guint max);
 /* … the last frame at real time t_end_us (the gate's own clock). */
 void skim_hd_wspr_push_at(SkimHdWspr *w, guint b, const float *iq, guint n, gint64 t_end_us);
 
