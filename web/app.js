@@ -2702,35 +2702,37 @@ function renderPassedOn() {
         `<td class="l">${last(ix, x)}</td>` +
         `<td class="l"><a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a></td></tr>`;
     }).join(''));
-  passedPackets(k, a, put);
+  passedMessages(k, [a, sh, od].some((x) => x && x.state !== 'off'), put, utc);
   $('#igate-days').hidden = !k.days.length;
   put('#igate-days-t', '<tr><th>UTC day</th><th>APRS-IS, from OHF</th><th>APRS-IS, from JS8</th><th>SondeHub</th><th>ohfd.org</th>' +
-    '<th title="another station had reported the same frame before">ohfd.org had it already</th></tr>' +
+    '<th title="ohfd.org had the same frame from this station before (it counts one a transmitter in 25 seconds)">ohfd.org had it already</th></tr>' +
     k.days.map((d) => `<tr><td>${esc(d[0])}</td>${d.slice(1).map((v) => `<td${v ? '' : ' class="mut"'}>${fmt(v)}</td>`).join('')}</tr>`).join(''));
 }
-// … and what went to APRS-IS, packet by packet, the newest first (the last
-// 100 are kept, igate_hist.c): whose, what, where, and the station on aprs.fi
-function passedPackets(k, a, put) {
-  const list = k.packets || [], sent = k.total[0] + k.total[1];
-  $('#igate-aprs').hidden = !list.length && !sent && !(a && a.state !== 'off');
-  put('#igate-aprs-h', `What went to APRS-IS${list.length ? ` · the last ${list.length === 1 ? 'packet' : `${list.length} packets`}` : ''}`);
-  put('#igate-aprs-sub', list.length
-    ? 'A position is on aprs.fi\'s map for 7 days; anything else is on its station\'s own page there. When another igate passed the same packet on first, aprs.fi names that one. A row\'s tip is the packet as it was sent.'
-    : sent ? 'None kept yet: the packets are listed from this version on, the earlier ones were only counted.' : 'Nothing was sent yet.');
+// … and the messages themselves, the newest first (the last 100 to each
+// service, igate_hist.c): whose, what, where, what it says, and where it went —
+// each service a link to that station there (aprs.js)
+function passedMessages(k, running, put, utc) {
+  const list = k.messages || [], sent = k.total.some((n) => n > 0);
+  $('#igate-msgs').hidden = !list.length && !sent && !running;
+  put('#igate-msgs-h', `What was sent${list.length ? ` · ${list.length === 1 ? 'one message' : `${fmt(list.length)} messages`}` : ''}`);
+  put('#igate-msgs-sub', list.length
+    ? 'The last 100 to each service. The last column says where a message went; each name there opens its station: at aprs.fi on the map (a position, for 7 days) or its own page, at SondeHub on the map, at ohfd.org its page (30 days). ' +
+      'When another igate passed the same packet on first, aprs.fi names that one. A row\'s tip is the message as it was sent.'
+    : sent ? 'None kept yet: the messages are listed from this version on, the earlier ones were only counted.' : 'Nothing was sent yet.');
   const now = Date.now() / 1000;
-  put('#igate-aprs-t', !list.length ? '' : '<tr><th>UTC</th><th class="l">station</th><th class="l">what</th><th class="l">where</th>' +
-    '<th class="l">what it says</th><th class="l">heard by</th><th class="l">see it on aprs.fi</th></tr>' +
-    list.map(([t, kind, line]) => {
-      const p = SkAprs.read(line), when = new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
-      if (!p) return `<tr><td>${when}</td><td class="l" colspan="6">${esc(line)}</td></tr>`;
-      const at = SkAprs.link(p, now - t), says = SkAprs.say(p);
-      const where = p.lat == null ? '<span class="mut">—</span>'
-        : `<span title="${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}">${esc(SkMap.llToLoc(p.lat, p.lon))}</span>`;
-      return `<tr title="${esc(line)}"><td>${when}</td><td class="l"><b>${esc(p.name)}</b>${p.name === p.from ? '' : ` <span class="mut">from ${esc(p.from)}</span>`}</td>` +
-        `<td class="l">${esc(p.kind)}${p.to ? ` to <b>${esc(p.to)}</b>` : ''}</td><td class="l">${where}</td>` +
-        `<td class="l says">${says ? esc(says) : `<span class="mut">${p.cut ? 'its text is shown only at home' : '—'}</span>`}</td>` +
-        `<td class="l">${kind ? 'JS8' : 'OHF'}</td>` +
-        `<td class="l"><a href="${esc(at.href)}" target="_blank" rel="noopener noreferrer">${at.map ? 'on the map' : 'its page'}</a></td></tr>`;
+  put('#igate-msgs-t', !list.length ? '' : '<tr><th class="l">UTC</th><th class="l">station</th><th class="l">what</th><th class="l">where</th>' +
+    '<th class="l">what it says</th><th class="l">sent to</th></tr>' +
+    list.map(([t, ...parts]) => {
+      const m = SkAprs.message(parts, now - t), loc = m.lat != null ? SkMap.llToLoc(m.lat, m.lon) : m.grid;
+      const where = !loc ? '<span class="mut">—</span>' : m.lat == null ? esc(loc)
+        : `<span title="${Math.abs(m.lat).toFixed(4)}° ${m.lat < 0 ? 'S' : 'N'}, ${Math.abs(m.lon).toFixed(4)}° ${m.lon < 0 ? 'W' : 'E'}">${esc(loc)}</span>`;
+      const to = m.sent.map((x) => `<span><a href="${esc(x.href)}" title="${esc(x.what)}" target="_blank" rel="noopener noreferrer">${esc(x.to)}</a>` +
+        `${x.had ? ' <span class="mut" title="ohfd.org had this frame from this station already">had it</span>' : ''}</span>`).join(' ');
+      return `<tr title="${esc(m.sent.map((x) => `${x.to}: ${x.raw}`).join('\n'))}"><td class="l" title="${utc(t)}">${utc(t).slice(5, 16)}</td>` +
+        `<td class="l"><b>${esc(m.name)}</b>${m.name === m.from ? '' : ` <span class="mut">from ${esc(m.from)}</span>`}</td>` +
+        `<td class="l">${m.js8 ? 'JS8' : 'OHF'} ${esc(m.kind)}${m.to ? ` to <b>${esc(m.to)}</b>` : ''}</td><td class="l">${where}</td>` +
+        `<td class="l says">${m.says ? esc(m.says) : `<span class="mut">${m.cut ? 'its text is shown only at home' : '—'}</span>`}</td>` +
+        `<td class="l to">${to}</td></tr>`;
     }).join(''));
 }
 function renderTemp(x, g, workers) {

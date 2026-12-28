@@ -1,15 +1,23 @@
-// aprs.js — a packet that went to APRS-IS, read for the page: whose it is,
-// what it says and where that stands on aprs.fi (Statistics → Passed on; Dan,
-// 2026-12-27: "není jasné co se odesílá do aprs-is, a pokud je to třeba
-// poloha, kde tu stanici v aprs.fi najdu").
+// aprs.js — a message the igate passed on, read for the page: whose it is,
+// what it says, which services got it and where it stands there (Statistics →
+// Passed on; Dan, 2026-12-27: "není jasné co se odesílá do aprs-is, a pokud je
+// to třeba poloha, kde tu stanici v aprs.fi najdu"; 2026-12-28 SondeHub and
+// ohfd.org too: "jejich obsah, kam se odeslaly, odkazy na data").
 //
 // The packets are the station's own (igate.c): SRC>TOCALL,qAO,IGATE:payload.
 // The payload's first character says its kind (APRS101): a position ! = / @,
 // an object ;, an item ), a status >, a message :, telemetry T#, weather _.
 // Positions plain (DDMM.mmN/DDDMM.mmW) and compressed (base 91).
 //
-// The links are the ones aprs.fi documents (aprs.fi/page/linking): the map on
-// one station (?call=, timerange in seconds), a station's page (/info/).
+// SondeHub and ohfd.org got JSON (igate.c skim_igate_sondehub, _ohfd_spot):
+// a frame that went to APRS-IS too is read from its packet, its kind from the
+// JSON (a beacon with a grid is a plain position on APRS-IS).
+//
+// The links: aprs.fi's are the ones it documents (aprs.fi/page/linking) — the
+// map on one station (?call=, timerange in seconds), a station's page (/info/);
+// ohfd.org/s/CALL[-SSID] is a transmitter's page there (its Atom feed names it
+// so; spots are kept 30 days); amateur.sondehub.org/CALL sends on to the map
+// with that balloon alone (its last 12 hours, until more is picked there).
 //
 // Pure (no DOM): the gate aprs-js runs it in node.
 //
@@ -98,7 +106,58 @@ const SkAprs = (() => {
     return r.lat != null && !(age_s > WEEK_S) ? { href: `https://aprs.fi/?call=${c}&timerange=${WEEK_S}`, map: true }
       : { href: `https://aprs.fi/info/${encodeURIComponent(r.from)}`, map: false };
   }
-  return { read, position, say, link };
+  // ---- SondeHub's and ohfd.org's JSON ----
+  const SCHEMA = ['beacon', 'balloon', 'weather', 'telemetry', 'text', 'extended call', 'position', 'raw bits'];   // OHFD's (igate.h)
+  const json = (s) => { try { const j = JSON.parse(s), o = Array.isArray(j) ? j[0] : j; return o && typeof o === 'object' ? o : null; } catch (e) { return null; } };
+  const has = (v) => v != null && v !== '';
+  const list = (...x) => x.filter(([v]) => has(v)).map(([v, f]) => f(v)).join(', ');
+  const mhz = (v) => `${Number(v).toFixed(4)} MHz`;
+  // { from, name, kind, grid, lat, lon, text } or null, as read() gives; grid: the
+  // locator it said, where there is no more
+  function spot(body) {
+    const j = json(body), t = (j && j.telemetry) || {};
+    if (!j || !j.tx_call) return null;
+    const from = j.tx_call + (j.tx_ssid ? `-${j.tx_ssid}` : '');
+    return { from, name: from, kind: SCHEMA[j.schema_id] || 'other', to: '', lat: null, lon: null, grid: j.tx_grid || '', cut: false,
+      text: list([t.tag, String], [t.text, String], [t.altitude_m, (v) => `${v} m high`], [t.temp_c, (v) => `${v} °C`], [t.humidity_pct, (v) => `${v} %`],
+        [t.pressure_hpa, (v) => `${v} hPa`], [t.wind_kt, (v) => `wind ${Math.round(v * 1.852)} km/h`], [t.speed_kt, (v) => `${Math.round(v * 1.852)} km/h`],
+        [t.voltage_v, (v) => `${v} V`], [t.channels && t.channels.join(' '), (v) => `channels ${v}`],
+        [j.tier, String], [j.snr_db, (v) => `${v} dB`], [j.tx_pwr_dbm, (v) => `${v} dBm`], [j.freq_hz, (v) => mhz(v / 1e6)]) };
+  }
+  function balloon(body) {
+    const j = json(body);
+    if (!j || !j.payload_callsign) return null;
+    return { from: j.payload_callsign, name: j.payload_callsign, kind: 'balloon', to: '', lat: has(j.lat) ? j.lat : null, lon: has(j.lon) ? j.lon : null, grid: '', cut: false,
+      text: list([j.alt, (v) => `${Math.round(v)} m high`], [j.temp, (v) => `${v} °C`], [j.batt, (v) => `${v} V`], [j.vel_h, (v) => `${Math.round(v * 3.6)} km/h`],
+        [j.modulation, String], [j.snr, (v) => `${v} dB`], [j.frequency, mhz]) };
+  }
+  // a message (stats.json igate.messages): what each service got, [[kind, text], …]
+  // with igate_hist.h's kinds — { from, name, kind, to, lat, lon, grid, says, cut,
+  // js8, sent: [{ to, href, what, had, raw }] }; age_s: how long ago it went
+  function message(parts, age_s) {
+    let a = null, s = null, b = null;
+    const sent = parts.map(([k, raw]) => {
+      if (k <= 1) {
+        a = read(raw);
+        const l = a && link(a, age_s);
+        return { to: 'APRS-IS', href: l ? l.href : 'https://aprs.fi', what: !l ? 'aprs.fi' : l.map ? `${a.name} on the map of aprs.fi` : `the page of ${a.from} on aprs.fi`, had: false, raw };
+      }
+      if (k === 2) {
+        b = balloon(raw);
+        return { to: 'SondeHub', href: `https://amateur.sondehub.org/${b ? encodeURIComponent(b.name) : ''}`, had: false, raw,
+          what: b ? `${b.name} on the map of SondeHub Amateur: it opens with the last 12 hours, a longer time is picked there` : 'SondeHub Amateur' };
+      }
+      s = spot(raw);
+      return { to: 'ohfd.org', href: s ? `https://ohfd.org/s/${encodeURIComponent(s.from)}` : 'https://ohfd.org', had: k === 4, raw,
+        what: s ? `the page of ${s.from} on ohfd.org: who heard it in the last 30 days, and what it sent` : 'ohfd.org' };
+    });
+    const r = a || s || b;
+    if (!r) return { from: '', name: '', kind: 'other', to: '', lat: null, lon: null, grid: '', says: parts.map((p) => p[1]).join(' '), cut: false, js8: false, sent };
+    const at = [a, b].find((x) => x && x.lat != null) || r;
+    return { from: r.from, name: r.name, kind: (s || b || r).kind, to: r.to, lat: at.lat, lon: at.lon, grid: (s && s.grid) || '',
+      says: r === a ? say(a) : r.text, cut: r.cut, js8: parts.some(([k]) => k === 1), sent };
+  }
+  return { read, position, say, link, message };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SkAprs;

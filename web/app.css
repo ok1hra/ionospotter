@@ -136,6 +136,7 @@ nav .nav-end[hidden] + *, nav .nav-end[hidden] + [hidden] + * { margin-top: auto
 .inbox-note .ib-from { font-weight: var(--weight-regular); }
 @keyframes ib-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--warn); } 50% { box-shadow: 0 0 0 5px transparent; } }
 @media (prefers-reduced-motion: reduce) { .inbox-note.new { animation: none; } }
+@media (max-width: 671px) { .inbox-note .ib-from { display: none; } }   /* a phone's bar has no room for who; the messages say it */
 /* … the folded top bar's strip amber while some are new */
 body.hdr-fold.inbox-new > header::after { background: var(--warn); width: 120px; height: 4px; }
 .inbox { width: min(760px, calc(100vw - 32px)); }
@@ -912,8 +913,12 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 td.bad, .bad { color: var(--bad); } .ok { color: var(--ok); }
 /* a row that is on now (a visitor online: Statistics, Log): green whole, over the table's own inks */
 .grid tr.ok td, .grid tr.ok td b { color: var(--ok); }
-/* what a packet says (Passed on → What went to APRS-IS): wraps, the table's other cells do not */
+/* what a packet says (Passed on → What was sent): wraps, the table's other cells do not */
 .grid td.says { white-space: normal; min-width: 180px; }
+.grid td.to { white-space: normal; }        /* where it went: a service a line where there is no room */
+.grid td.to > span { display: inline-block; margin-right: var(--space-3); }
+.grid td.to a { white-space: nowrap; }
+.grid td small { font-size: var(--type-label-size); }
 .warn, #settings small.warn { color: var(--warn); }
 .dcw { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); display: grid; gap: var(--space-2); }
 .dcw .k { font-size: var(--type-label-size); color: var(--text-2); }

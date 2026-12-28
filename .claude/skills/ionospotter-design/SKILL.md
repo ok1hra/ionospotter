@@ -54,7 +54,7 @@ part of the look (a picture's own data colour, the tab's title).
 node tools/design/check.mjs --scenes <the screens touched> --views desktop,tablet,mobile
 ```
 
-- Scenes: `status visitor stats search waterfall palette set-station
+- Scenes: `status visitor stats passed inbox search waterfall palette set-station
   set-receiver set-bands set-decoders set-spots set-visitors set-system log
   about signin offline access wizard wizard-share panorama fastrx extractors linkmap server server-one
   compare admin`. A change in `tokens.css` or a shared rule of `app.css` = all of them

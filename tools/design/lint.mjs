@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // lint.mjs — the design's rules in the source: a value that belongs into
 // web/tokens.css written somewhere else, a token that does not exist, a
-// character the built-in fonts do not have (docs/DESIGN.md).
+// character the built-in fonts do not have, a part of the page under its
+// scripts (docs/DESIGN.md).
 //
 //   node tools/design/lint.mjs [--list-unused]
 //
@@ -117,6 +118,17 @@ for (const f of files) {
       if (cp > 126 && !have.has(cp) && cp !== 0xa0 && cp !== 0x202f && cp !== 0x200b && cp !== 0xfeff) at('character', `${ch} (U+${cp.toString(16).toUpperCase().padStart(4, '0')}): the built-in font has none — an icon of icons.svg, or words`);
     }
   });
+}
+
+// ---- the page's parts stand over its scripts: one without defer runs where it stands, and looks for them once ----
+for (const f of files.filter((x) => x.endsWith('.html'))) {
+  const t = texts.get(f), body = Math.max(t.indexOf('<body'), 0);
+  const last = [...t.slice(body).matchAll(/<script\b(?![^>]*\b(?:defer|async|module)\b)[^>]*\bsrc=[^>]*>/g)].pop();
+  if (!last) continue;
+  const end = body + last.index;
+  for (const m of t.slice(end).matchAll(/<[a-z][^>]*\sid="([^"]+)"/g)) {
+    add(f, t.slice(0, end + m.index).split('\n').length, 'under-the-scripts', `#${m[1]}: not there yet when the script over it runs — its buttons do nothing`);
+  }
 }
 
 // ---- the icons: each one asked for is there, each one there is asked for ----

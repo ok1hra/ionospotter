@@ -324,11 +324,11 @@
     <div class="chart-card" id="card-igate" hidden><h2>Passed on <span class="mut">what OHF and JS8 stations sent to be seen on the web</span></h2>
       <p class="sub mut" id="igate-sub"></p>
       <div class="wrap"><table id="igate-t" class="grid"></table></div>
-      <!-- the packets themselves (stats.json igate.packets, read by aprs.js; Dan, 2026-12-27): what each says, where its station is on aprs.fi -->
-      <details class="more keep" id="igate-aprs" hidden>
-        <summary id="igate-aprs-h">What went to APRS-IS</summary>
-        <p class="sub mut" id="igate-aprs-sub"></p>
-        <div class="wrap"><table id="igate-aprs-t" class="grid"></table></div>
+      <!-- the messages themselves (stats.json igate.messages, read by aprs.js; Dan, 2026-12-27, 12-28): what each says, where it went, its station there -->
+      <details class="more keep" id="igate-msgs" hidden>
+        <summary id="igate-msgs-h">What was sent</summary>
+        <p class="sub mut" id="igate-msgs-sub"></p>
+        <div class="wrap"><table id="igate-msgs-t" class="grid"></table></div>
       </details>
       <details class="more keep" id="igate-days" hidden>
         <summary>Day by day</summary>
@@ -1885,8 +1885,6 @@
       <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">the project's page</a>: the download, the manual, the sources, every credit and licence</p>
   </div>
 </dialog>
-<script src="ladder.js"></script>
-<script src="app.js"></script>
 <dialog id="inbox" class="about inbox" aria-labelledby="ib-title">
   <div class="ab-head"><span id="ib-title" class="ab-title">Messages to the station</span>
     <span class="mut" id="ib-sum"></span>
@@ -1902,5 +1900,8 @@
   <div class="os-list" id="os-list"></div>
   <p class="mut small">Received from the air, unverified: a file is downloaded, never opened here.</p>
 </dialog>
+<!-- app.js last: what stands under it is not there yet when it looks for it, and its buttons do nothing (the inbox could not be closed until 2026-12-28; lint.mjs) -->
+<script src="ladder.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
