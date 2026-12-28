@@ -84,7 +84,8 @@ C → S  {"t":"spot","s":N,"ts":unix,"call":…,"mode":…,"hz":…,"snr":…,
         "wpm":…,"nocq":true?,"msg":"…"?,"ph":dB?,"how":"mrc"?,"alone":"a"?}
 C → S  {"t":"state","on":["20m:CW","20m:FT8",…]}
 C → S  {"t":"band","i":K,"of":N,"b":"20m","lo":Hz,"hi":Hz,"in":1|2|3,
-        "m":"CW=cw-v4.1 RTTY=rtty-deep FT8=14074000,14090000 …"}
+        "m":"CW=cw-v4.1 RTTY=rtty-deep FT8=14074000,14090000 …",
+        "x":"CW=v2.1 RTTY=balanced"}
 S → C  {"t":"ack","s":N}
 ```
 
@@ -114,6 +115,12 @@ S → C  {"t":"ack","s":N}
   and when it changed; N of them make the list (`GET /api/station?call=`).
   Not what decodes now: that is `state`. A server of before passes over it, a
   station of before sends none (`"bands":null`).
+  `x` (2026-12-28): the evidence extractor that decides the spots of CW and
+  RTTY there, by its version's name (`skim_callev_preset_tag`: `v2.1`,
+  `strict-0.1`, `learned-0.2o`, `gated`; RTTY's by the config's name); empty =
+  none, an engine without one. A station of before says no `x` at all, and
+  `/api/station` then gives the band without `ext`. A band a worker decodes:
+  what the config, which the worker shares, gives it.
 - `stats`: the station lets its Statistics through the server (since
   2026-12-27; "The waterfall through the server").
 - `users`, `per_ip`: how many may watch the station's waterfall through
@@ -235,7 +242,8 @@ with `[db] keep_days`).
 `~/.config/ionospotter-server/server.ini`, written with its defaults on the
 first start (then exit 2: `[server] host` must be set). The state:
 `$STATE_DIRECTORY` or `~/.local/state/ionospotter-server` — `clients.tsv`
-(each call's key, blocked), `sessions.tsv` (each session's last spot, kept
+(each call's key, blocked, and as what and when it was last here — "Offline
+stations" below), `sessions.tsv` (each session's last spot, kept
 3 h, so a restart does not take a station's 2 h again), `releases.txt`
 (the versions found signed), `note.ini` (the manager's note).
 
@@ -255,7 +263,8 @@ release_keys =               ; minisign public keys beside the built-in ones
 It serves `/up`, the page (`/`, web-server/ built in), `/api/stations`
 (the server's name and version, `now`, the stations online — call,
 locator, name, version, `wf`, since, spots, dropped, what decodes,
-`spots30` = the entries it spotted in 30 min —, `ops` = the page's windows
+`spots30` = the entries it spotted in 30 min —, `offline` = those that were
+here before — call, locator, name, version, `last` —, `ops` = the page's windows
 open now (25 s), `telnet` = the telnet port's clients, `telnet_at` =
 `host:port` of it (the first name of `[server] host`; left out when `[telnet]
 listen` is a loopback address), `note` while the
@@ -278,6 +287,19 @@ from = 127.0.0.1/32;::1/128  ; direct connections that may manage (with the pass
 [log]
 keep_days = 30               ; the visitors' log
 ```
+
+**Offline stations** (Dan, 2026-12-28: a station that disconnects stays in the
+list of QTHs, offline, with the date it was last connected). `clients.tsv`
+keeps, after the four fields it had, when each call was last here and its
+locator, version and name then: set when it comes and goes, and each minute
+while it is online, so a crash is a minute off at most. A server of before
+reads the first four and writes them alone. For the calls bound before, the
+start asks the helper once (INFO) for the last minute spots.db has of each:
+a time without a name or a version until it connects again. A station leaves
+the list after `[db] keep_days` without a connection, as its last spots do, and
+at once when the manager blocks it; at most 200, the last ones gone. It is
+in `/api/stations` under `offline`, apart from `stations`, so all that counts
+who is online stays as it was.
 
 ## Telnet
 
@@ -400,14 +422,19 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
   page's filters by band, mode and continent kept; a mode left out stays grey
   in the bar and in brackets in the number, as in the modes' table — Dan,
   2026-12-27), how many bands and modes it decodes now, its three pages, how
-  long it is online. **An overview, no filter** (Dan, 2026-12-27; it had an
+  long it is online. Under them the stations offline, the last one gone first:
+  "offline last connected …" in place of what it decodes and its pages (Dan,
+  2026-12-28; "Offline stations" above). They are in this table alone: the
+  column beside the map and the map keep one that has just gone only while its
+  spots are on the page. **An overview, no filter** (Dan, 2026-12-27; it had an
   eye and a row's click until then): the
   filter by station is the column beside the map, the diamonds and the
   cluster's Heard by; a station left out there stays in the table as it is.
 - **A station's bands** (`stationInfo`, `#st-dlg`; Dan, 2026-12-27: it does
   not fit a line of the table): a click on "8 bands · 5 modes" opens a table —
   a row a band, its range, width and antenna input, then a column a mode: the
-  decoder (CW, RTTY) or the dials. "paused" = set, but not in the station's
+  decoder (CW, RTTY) with its extractor and that one's version under it (Dan,
+  2026-12-28; the Gated Rule by its whole name) or the dials. "paused" = set, but not in the station's
   `state` now. On a phone a band is a card. From `/api/station`, asked for at
   the click; a station of before: its bands and modes of now, and a line why
   no more.
@@ -683,7 +710,7 @@ status.json `uplink.relay` {viewers, http, dropped}.
   `src/server_q_main.c` = ionospotter-server-q (the comparison).
 - Gates: `server-uplink` (one process: spots, sent again after the server
   was away, every refusal, the spot checks, the readers on junk, the relay's
-  whitelist), `server-mock` (both programs: ionospotter on the mock source →
+  whitelist, `clients.tsv` of before and who is listed offline), `server-mock` (both programs: ionospotter on the mock source →
   a running server — spots, telnet, the page through the server without
   Settings, /api/config and /api/log refused, a POST refused, no sign-in,
   its Statistics plain and packed, a kept file's 304, who may frame what, how
@@ -693,9 +720,9 @@ status.json `uplink.relay` {viewers, http, dropped}.
   buttons; `ionospotter-server-relay-probe` is its browser; needs
   `minisign`, else skipped), `server-page` (node: the page's script over a
   stand-in DOM draws the header — stations, telnet, OPs —, the QTHs beside
-  the map, their table with the version and without a filter, the telnet
+  the map, their table with the version, those offline and without a filter, the telnet
   address, the pages' addresses and why one cannot be shown, a station's
-  bands, the filter's bands and modes of one QTH, the comparison's uniques
+  bands and extractors, the filter's bands and modes of one QTH, the comparison's uniques
   and SNR by direction), `server-merge`
   (entries: within / beyond the frequency and the time, the digital 50 Hz,
   the counts, expiry), `server-telnet` (the dialect, every station's line,

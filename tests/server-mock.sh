@@ -211,8 +211,8 @@ h=$(curl -s -o /dev/null -D - "http://127.0.0.1:$SP/" | tr -d '\r')
 [[ $h == *"frame-ancestors 'none'"* ]]
 check "the server's page in nobody's" $?
 b=$(curl -s "http://127.0.0.1:$SP/api/station?call=OK1GAT")
-[[ $b == *'"bands":[{"band":"40m","lo":6997500,"hi":7093500,"in":1,"modes":"CW=cw-v2 RTTY=rtty '* ]]
-check "how its bands are set ($b)" $?
+[[ $b == *'"bands":[{"band":"40m","lo":6997500,"hi":7093500,"in":1,"modes":"CW=cw-v2 RTTY=rtty '*'","ext":""}'* ]]
+check "how its bands are set, no extractor behind v2 and the classic RTTY ($b)" $?
 code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/api/station?call=OK9NIC")
 [[ $code == 404 ]]
 check "a station not online has none ($code)" $?
@@ -271,7 +271,7 @@ for _ in $(seq 25); do
   [[ $(curl -s "http://127.0.0.1:$SP/api/stations") != *'"call":"OK1GAT"'* ]] && { off=0; break; }
   sleep 0.2
 done
-check "blocked: the station dropped" $off
+check "blocked: the station dropped, and out of the list of those offline too" $off
 said=1
 for _ in $(seq 25); do                          # (its status.json: a snapshot a second)
   s=$(curl -s "http://127.0.0.1:$HTTP/status.json")
@@ -282,6 +282,9 @@ check "… and the station says why" $said
 curl -s -b "$T/jar" -H "$o" -X POST -d 'call=OK1GAT&action=unblock' "$A/client" > /dev/null
 [[ $(curl -s -b "$T/jar" "$A/clients") == *'"blocked":false'* ]]
 check "unblocked" $?
+s=$(curl -s "http://127.0.0.1:$SP/api/stations")
+[[ $s == *'"stations":[],"offline":[{"call":"OK1GAT","loc":"'*'","name":"mock station","version":"'*'","last":'[1-9]* ]]
+check "offline: it stays in the list, with when it was last here ($s)" $?
 l=$(curl -s -b "$T/jar" "$A/access")
 [[ $l == *'"lines":[['*'/rx/OK1GAT/'* ]]
 check "the visitors' log for the manager" $?
@@ -322,6 +325,28 @@ for _ in $(seq 50); do
 done
 [[ $u == '{"ok":true}' ]] && ((done_ == 0))
 check "update: Check now looked (and its result is in the state)" $?
+
+# offline over a restart of the server (2026-12-28), and one bound before the
+# server kept when it was last here: that from spots.db, by the helper
+kill "$HLPID"; wait "$HLPID" 2>/dev/null
+offline_as() {     # $1 = what /api/stations must hold, within 15 s
+  for _ in $(seq 75); do
+    s=$(curl -s "http://127.0.0.1:$SP/api/stations")
+    [[ $s == *$1* ]] && return 0
+    sleep 0.2
+  done
+  return 1
+}
+last=$(curl -s "http://127.0.0.1:$SP/api/stations" | grep -oE '"last":[0-9]+')
+kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
+server_up
+offline_as '"name":"mock station"' && [[ -n $last && $s == *"$last}"* ]]
+check "offline: the same after the server's restart ($last)" $?
+kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
+cut -f1-4 "$T/srv-state/clients.tsv" > "$T/four" && cp "$T/four" "$T/srv-state/clients.tsv"
+server_up
+offline_as '"offline":[{"call":"OK1GAT","loc":"","name":"","version":"","last":1' && [[ $(cut -f2 "$T/four" | tail -1) == $(cut -f2 "$T/srv-state/clients.tsv" | tail -1) ]]
+check "offline: a file of before, when it was last here from spots.db, its key kept ($(grep -oE '"offline":[^]]*' <<< "$s"))" $?
 
 if ((fails)); then
   echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10

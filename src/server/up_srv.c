@@ -140,6 +140,11 @@ static void send_json(Conn *c, const char *t) {
   }
 }
 
+/* The station is here now: kept for the page's list once it is not. */
+static void seen(const Conn *c) {
+  skim_srv_clients_seen(c->u->cfg.clients, c->call, c->h.loc, c->h.version, c->h.name, g_get_real_time() / G_USEC_PER_SEC);
+}
+
 /* Off the online list (its session's number kept); the socket stays in
  * conns until it is closed. */
 static void go_offline(Conn *c) {
@@ -147,6 +152,7 @@ static void go_offline(Conn *c) {
   if (c->call[0] && g_hash_table_lookup(u->online, c->call) == c) {
     g_hash_table_remove(u->online, c->call);
     skim_srv_clients_session_set(u->cfg.clients, c->call, c->h.sess, c->last_s);
+    seen(c);
     g_message("up: %s offline (%" G_GUINT64_FORMAT " spots, %" G_GUINT64_FORMAT " dropped)", c->call,
               c->spots, c->dropped);
     if (u->cfg.online_cb) {
@@ -203,6 +209,7 @@ static void welcome(Conn *c) {
   c->tokens = u->cfg.spots_per_min;
   c->tok_at = g_get_monotonic_time();
   g_hash_table_replace(u->online, g_strdup(c->call), c);
+  seen(c);
   char *w = g_strdup_printf("{\"t\":\"welcome\",\"ack\":%" G_GUINT64_FORMAT "}", c->last_s);
   send_json(c, w);
   g_free(w);
@@ -474,6 +481,8 @@ static gboolean tick(gpointer data) {
   g_ptr_array_free(late, TRUE);
   if (now - u->saved_at > 60 * G_USEC_PER_SEC) {
     u->saved_at = now;
+    g_hash_table_iter_init(&it, u->online);      /* a crash: at most a minute off */
+    while (g_hash_table_iter_next(&it, &k, &v)) { seen(v); }
     skim_srv_clients_save(u->cfg.clients);
   }
   return G_SOURCE_CONTINUE;
@@ -511,6 +520,7 @@ void skim_srv_up_free(SkimSrvUp *u) {
   while (g_hash_table_iter_next(&it, &k, &v)) {
     const Conn *c = v;
     skim_srv_clients_session_set(u->cfg.clients, c->call, c->h.sess, c->last_s);
+    seen(c);
   }
   g_hash_table_destroy(u->online);
   g_hash_table_destroy(u->conns);
@@ -562,11 +572,17 @@ char *skim_srv_up_bands_json(SkimSrvUp *u, const char *call) {
   }
   for (guint i = 0; i < c->bands_n; i++) {
     const SkimUpBand *b = &c->bands[i];
-    g_string_append_printf(o, "%s{\"band\":\"%s\",\"lo\":%" G_GUINT64_FORMAT ",\"hi\":%" G_GUINT64_FORMAT ",\"in\":%u,\"modes\":\"%s\"}",
+    g_string_append_printf(o, "%s{\"band\":\"%s\",\"lo\":%" G_GUINT64_FORMAT ",\"hi\":%" G_GUINT64_FORMAT ",\"in\":%u,\"modes\":\"%s\"",
                            i ? "," : "[", b->band, b->lo, b->hi, b->in, b->modes);   /* (checked: letters, digits, =.,-) */
+    if (b->ext_said) { g_string_append_printf(o, ",\"ext\":\"%s\"", b->ext); }
+    g_string_append_c(o, '}');
   }
   g_string_append(o, "]}");
   return g_string_free(o, FALSE);
+}
+
+char *skim_srv_up_offline_json(SkimSrvUp *u, gint64 since) {
+  return skim_srv_clients_offline_json(u->cfg.clients, u->online, since);
 }
 
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts) {

@@ -6755,8 +6755,8 @@ const panoTell = (d) => `<div class="pano-tell">
     <li>Your Status, Statistics and waterfall open to others, with no public address and no port opened here.</li>
     <li>Your spots on one map, in one DX cluster and on one telnet port with every other station's.</li></ul></div>
   <div><h4>What goes out</h4><ul>
-    <li>Your call, the first 4 characters of the locator, a name you choose, the version.</li>
-    <li>The bands, modes and decoders as set, and which decode now.</li>
+    <li>Your call, the first 4 characters of the locator, a name you choose, the version. Once you disconnect, its list shows them as offline, with the date.</li>
+    <li>The bands, modes, decoders and extractors as set, and which decode now.</li>
     <li>Every spot of this spotter and its workers, with a digital mode's message. The Panorama keeps them a year unless its manager set another time.</li>
     <li>RX: this page as a visitor from outside sees it, the waterfall and its sound${d && d.users ? `, for ${d.users} at once at most (Settings → Visitors → Access)` : ''}.</li></ul></div>
   </div>

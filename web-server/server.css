@@ -72,6 +72,9 @@
 .q-bar i + i { box-shadow: inset 2px 0 0 var(--layer-1); min-width: 3px; }
 .q-bar i.x { background: var(--text-off) !important; }
 .sv-qth .q-on .small { margin: 0; min-height: var(--ctl-dense); white-space: nowrap; }
+.sv-qth tr.off td { color: var(--text-2); }                 /* offline: under those online, its status in words */
+.sv-qth tr.off .q-on { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sv-qth tr.off .q-on b { color: var(--bad); }
 .sv-qth .q-wf, .sv-qth .q-since, .sv-qth .q-loc, .sv-qth .q-ver { white-space: nowrap; }
 .sv-qth .q-ver { font-variant-numeric: tabular-nums; }
 .q-wf a { display: inline-grid; place-items: center; width: var(--ctl-dense); height: var(--ctl-dense); margin-right: var(--space-2); color: var(--link); }
@@ -128,6 +131,7 @@
   .sv-qth .grid td.q-n { width: auto; text-align: left; grid-column: 1; grid-row: 2; }
   .sv-qth .grid td.q-bar { grid-column: 2 / -1; grid-row: 2; width: auto; }
   .sv-qth .grid td.q-on { grid-column: 1 / 4; grid-row: 3; padding-top: var(--space-2); }
+  .sv-qth .grid tr.off td.q-on { grid-column: 1 / -1; }
   .sv-qth .grid td.q-since { display: none; }
 }
 /* ---- one station's pages: their buttons in the rail, a group of its own under its call … ---- */
@@ -152,7 +156,8 @@ body.in-st > main { flex: 1; min-height: 0; }
 .st-bands td { vertical-align: top; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .st-bands td > span { display: block; }
 .st-bands td small { color: var(--warn); font-size: var(--type-label-size); }
-.st-bands td.x > span { color: var(--text-3); }
+.st-bands td em { display: block; font-style: normal; color: var(--text-2); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.st-bands td.x > :is(span, em) { color: var(--text-3); }
 .st-bands td.z { color: var(--text-3); }
 .st-bands .r { color: var(--text); }
 @media (max-width: 671px) {
@@ -169,6 +174,8 @@ body.in-st > main { flex: 1; min-height: 0; }
   .st-bands.grid td[data-l]::before { content: attr(data-l); color: var(--text-2); }
   .st-bands.grid td.z { display: none; }
   .st-bands td[data-l] > span { display: inline; grid-column: 2; }
+  .st-bands td[data-l] > em { grid-column: 2; }
+  .st-bands td[data-l] > small { grid-column: 3; grid-row: 1; }
 }
 /* little height: the group by its icons too, the call above them */
 @media (max-height: 671px) and (min-width: 672px) {

@@ -33,8 +33,9 @@ const SPOTS = [
 ];
 const answers = {
   'api/stations': { name: 'Test server', version: '0.15.0', telnet: 2, telnet_at: 'spots.example.org:7300', ops: 3, note: 'Down on Saturday\n08-10 UTC',
-    stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW', '20m:FT8'], spots30: 4, wf: true, stats: false }] },
-  'api/station?': { ok: true, call: 'OK1GAT', bands: [{ band: '20m', lo: 14000000, hi: 14096000, in: 3, modes: 'FT8=14074000 ' }, { band: '40m', lo: 6997500, hi: 7093500, in: 1, modes: 'CW=cw-v4.1 RTTY=rtty-deep ' }] },
+    stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW', '20m:FT8'], spots30: 4, wf: true, stats: false }],
+    offline: [{ call: 'OK3GONE', loc: 'JN88', name: 'a <b>', version: '0.20.3', last: 1796860000 }, { call: 'OK2OLD', loc: '', name: '', version: '', last: 1796000000 }] },
+  'api/station?': { ok: true, call: 'OK1GAT', bands: [{ band: '20m', lo: 14000000, hi: 14096000, in: 3, modes: 'FT8=14074000 ', ext: '' }, { band: '40m', lo: 6997500, hi: 7093500, in: 1, modes: 'CW=cw-v4.1 RTTY=rtty-deep ', ext: 'CW=v2.1 RTTY=balanced' }] },
   'api/spots': { now: Date.now() / 1000, locator: 'JO60', spots: SPOTS },
 };
 const ctx = {
@@ -80,6 +81,10 @@ setTimeout(() => {
   check('the QTH\'s row: its version, what it heard, its waterfall', /class="l q-ver"[^>]*>v0\.15\.0</.test(qth) && /class="q-n"[^>]*>3</.test(qth) && /href="#st\/OK1GAT\/waterfall"/.test(qth));
   check('… what it decodes in a few words, a button to all of it', /data-info="OK1GAT"[^>]*>2 bands · 2 modes</.test(qth));
   check('… no filter: no eye, nothing to press but its bands and its pages', !/data-src=/.test(qth) && (qth.match(/<button/g) || []).length === 1);
+  const gone = (c) => (qth.match(new RegExp(`<tr data-st="${c}" class="off">[^]*?</tr>`)) || [''])[0];
+  check('… one gone offline stays, under those online: since when, its version then, no pages', /<b>offline<\/b> last connected 2026-12-09 23:46 UTC</.test(gone('OK3GONE')) && /v0\.20\.3</.test(gone('OK3GONE')) &&
+    />a &lt;b&gt;</.test(gone('OK3GONE')) && !/<a |<button/.test(gone('OK3GONE')) && qth.indexOf('data-st="OK1GAT"') < qth.indexOf('data-st="OK3GONE"') && qth.indexOf('data-st="OK3GONE"') < qth.indexOf('data-st="OK2OLD"'), gone('OK3GONE').slice(-120));
+  check('… counted apart, in the header and beside the map not at all', el('#qth-sub').textContent === '1 online · 2 offline' && !/OK3GONE/.test(el('#side').innerHTML));
   ctx.off = 'RTTY';
   vm.runInContext('drawQth()', ctx);
   check('… a mode left out: grey in the bar, in brackets in the number', /class="q-n"[^>]*>2<span class="all">\(3\)<\/span></.test(el('#qth').innerHTML) && /class="m-rtty x"/.test(el('#qth').innerHTML) && /class="m-cw"/.test(el('#qth').innerHTML) && /RTTY 1 \(left out\)/.test(el('#qth').innerHTML));
@@ -128,7 +133,18 @@ setTimeout(() => {
   check('… by band, another pair\'s numbers left out', /data-dband="20m"/.test(dir) && /data-dband="40m"/.test(dir) && />OK1GAT \+7\.0<\/td><td>5</.test(dir) && /Nowhere by 1 dB or more/.test(dir));
   vm.runInContext("stationInfo('OK1GAT')", ctx).then(() => {
     const t = el('#st-dlg').innerHTML;
-    check('a station\'s bands: range, antenna, decoder, dials; set and not decoding = paused', /6\D997\.5 – 7\D093\.5/.test(t) && /14\D000\.0 – 14\D096\.0/.test(t) && /1 \+ 2, phased/.test(t) && /DeepCW v4\.1/.test(t) && /<span>14\D074<\/span>/.test(t) && /DeepRTTY<\/span><small>paused/.test(t) && !/14\D074<\/span><small>/.test(t));
+    check('a station\'s bands: range, antenna, decoder, dials; set and not decoding = paused', /6\D997\.5 – 7\D093\.5/.test(t) && /14\D000\.0 – 14\D096\.0/.test(t) && /1 \+ 2, phased/.test(t) && /DeepCW v4\.1/.test(t) && /<span>14\D074<\/span>/.test(t) && /DeepRTTY<\/span><em[^>]*>[^<]*<\/em><small>paused/.test(t) && !/14\D074<\/span><small>/.test(t));
+    check('… the extractor under the decoder, by its version\'s name', /DeepCW v4\.1<\/span><em title="[^"]*OK1IAK[^"]*">extractor v2\.1</.test(t) && /DeepRTTY<\/span><em[^>]*>extractor balanced<\/em><small>paused/.test(t) && !/does not tell its extractor/.test(t));
+    const b = answers['api/station?'].bands;
+    b[1].ext = 'CW=gated';
+    return vm.runInContext("stationInfo('OK1GAT')", ctx).then(() => {
+      const g = el('#st-dlg').innerHTML;
+      check('… the Gated Rule by its whole name, credited', /WX7V, with additions by Fred Krause WF8Z">extractor Gated rule \(WX7V\/WF8Z\)</.test(g) && !/extractor balanced/.test(g));
+      for (const x of b) delete x.ext;
+      return vm.runInContext("stationInfo('OK1GAT')", ctx);
+    });
+  }).then(() => {
+    check('… a station of before: no extractor, and why', !/<em/.test(el('#st-dlg').innerHTML) && /IonoSpotter 0\.15\.0 does not tell its extractor/.test(el('#st-dlg').innerHTML));
     supplied();
     done();
   });

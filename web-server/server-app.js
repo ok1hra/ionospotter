@@ -18,10 +18,11 @@ function fmtKhz(khz, d = 1, sep = ' ') {
 }
 const status = null;                // dxc.js asks it for a band's phasing: none here
 const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16);
+const utcDay = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
 
 // the page open: home, compare or station — then whose, which of its pages, and the frame it stands in
 const P = { tab: 'home', call: '', page: '', listen: '', frame: null, dressed: false, timer: 0, scroll: 0, msg: null };
-const S = { stations: [], raw: [], list: [], skew: 0, mounted: false, shown: [], marked: null, own: new Map(), modes: [] };
+const S = { stations: [], offline: [], raw: [], list: [], skew: 0, mounted: false, shown: [], marked: null, own: new Map(), modes: [] };
 const MAX_AGE_S = 30 * 60;
 
 // this window's own id (OPs: the page's windows open now, as the station's page counts them)
@@ -47,6 +48,7 @@ function renderStations(d) {
   const key = (l) => l.map((s) => `${s.call}${s.wf ? '+' : ''}${s.loc || ''} ${s.on || ''}`).join(' ');
   const was = key(S.stations);
   S.stations = d.stations || [];
+  S.offline = d.offline || [];      // here before, not now: the QTHs' table alone
   S.info = d;                       // the header's telnet and OPs (drawHead)
   $('#srv-name').textContent = d.name || 'IonoSpotter Panorama';
   newVersion(d.version);
@@ -225,13 +227,14 @@ $('#side-all').addEventListener('click', () => Dxc.setAll('src'));
 // ---- the QTHs: a row a station — its version, what it heard, what it decodes, its pages ------
 // An overview, no filter (Dan, 2026-12-27): the page is filtered beside the map (drawSide), here every station
 // online stays as it is, its number with the page's other filters kept, as there. A mode left out stays grey in the
-// bar and in brackets in the number, as in the bands' table (Dan, 2026-12-27).
+// bar and in brackets in the number, as in the bands' table (Dan, 2026-12-27). A station that went offline stays under
+// them, the last one gone first, with when it was last connected (Dan, 2026-12-28).
 function drawQth() {
   const age = Dxc.age(), own = Dxc.perStation(new Set(['mode']));      // the modes left out too
-  const list = [...S.stations].sort((a, b) => a.call.localeCompare(b.call));
+  const list = [...[...S.stations].sort((a, b) => a.call.localeCompare(b.call)), ...S.offline.map((s) => ({ ...s, off: true }))];
   const heard = (s) => (own.get(s.call) || []).length;
   const max = Math.max(1, ...list.map(heard));
-  $('#qth-sub').textContent = list.length ? 'the stations online' : 'no station online';
+  $('#qth-sub').textContent = `${S.stations.length || 'no station'} online${S.offline.length ? ` · ${S.offline.length} offline` : ''}`;
   $('#qth').innerHTML = !list.length ? '' : `<thead><tr><th class="l">Station</th><th class="l q-loc">QTH</th><th class="l q-name">Name</th><th class="l q-ver" title="the version of IonoSpotter the station runs">Version</th>` +
     `<th class="q-n" title="the stations it heard in the last ${age} min: a call on a band in a mode once, the page's filters by band, mode and continent kept — in brackets with the modes left out, grey in the bar">Heard</th><th class="l q-bar"></th><th class="l q-on" title="how many bands, in how many modes — a click: every band with its range and its decoders">Decodes now</th><th class="l q-wf" title="the station's own pages, through this Panorama">Its pages</th><th class="q-since">Online</th></tr></thead><tbody>` +
     list.map((s) => {
@@ -241,14 +244,16 @@ function drawQth() {
       const tip = esc(`${s.call} heard in ${age} min: ${modes.map(([m]) => `${m} ${num(by.get(m))}${modeOn(m) ? '' : ' (left out)'}`).join(' · ') || 'nothing that passes the filters'}`);
       const bands = new Set((s.on || []).map((x) => x.split(':')[0])), kinds = new Set((s.on || []).map((x) => x.split(':')[1]));
       const up = S.info && S.info.now ? S.info.now - s.since : 0, d = Math.floor(up / 86400), hr = Math.floor((up % 86400) / 3600);
-      return `<tr data-st="${esc(s.call)}">` +
-        `<td class="l q-call" title="${esc(`${s.name ? `${s.name}\n` : ''}online since ${new Date(s.since * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`)}">${esc(s.call)}</td>` +
+      const when = s.off ? `offline, last connected ${utcDay(s.last)} UTC` : `online since ${utcDay(s.since)} UTC`;
+      return `<tr data-st="${esc(s.call)}"${s.off ? ' class="off"' : ''}>` +
+        `<td class="l q-call" title="${esc(`${s.name ? `${s.name}\n` : ''}${when}`)}">${esc(s.call)}</td>` +
         `<td class="l q-loc">${esc(s.loc || '')}</td><td class="l q-name">${esc(s.name || '')}</td>` +
-        `<td class="l q-ver" title="${esc(`${s.call} runs IonoSpotter ${s.version || '?'}`)}">${s.version ? `v${esc(s.version)}` : '–'}</td>` +
-        `<td class="q-n" title="${tip}">${num(cnt)}${mine.length !== cnt ? `<span class="all">(${num(mine.length)})</span>` : ''}</td><td class="q-bar" title="${tip}"><span>${modes.map(([m, c]) => `<i class="m-${c}${modeOn(m) ? '' : ' x'}" style="width:${((100 * by.get(m)) / max).toFixed(1)}%"></i>`).join('')}</span></td>` +
+        `<td class="l q-ver" title="${esc(`${s.call} ${s.off ? 'ran' : 'runs'} IonoSpotter ${s.version || '?'}`)}">${s.version ? `v${esc(s.version)}` : '–'}</td>` +
+        `<td class="q-n" title="${tip}">${s.off && !mine.length ? '–' : num(cnt)}${mine.length !== cnt ? `<span class="all">(${num(mine.length)})</span>` : ''}</td><td class="q-bar" title="${tip}">${s.off && !mine.length ? '' : `<span>${modes.map(([m, c]) => `<i class="m-${c}${modeOn(m) ? '' : ' x'}" style="width:${((100 * by.get(m)) / max).toFixed(1)}%"></i>`).join('')}</span>`}</td>` +
+        (s.off ? `<td class="l q-on" colspan="2"><b>offline</b> last connected ${utcDay(s.last)} UTC</td><td class="q-since"></td></tr>` :
         `<td class="l q-on"><button type="button" class="small" data-info="${esc(s.call)}" aria-haspopup="dialog" title="${esc(`${s.call}: its bands, their ranges and their decoders`)}">${bands.size ? `${plural(bands.size, 'band')} · ${plural(kinds.size, 'mode')}` : 'nothing now'}</button></td>` +
         `<td class="l q-wf">${s.wf ? Object.entries(ST_PAGES).map(([k, n]) => `<a href="${stHash(s.call, k)}" title="${esc(`${s.call}'s ${n}`)}" aria-label="${esc(`${s.call}'s ${n}`)}">${SkTheme.icon(k)}</a>`).join('') : '<span class="mut">not shared</span>'}</td>` +
-        `<td class="q-since">${up > 0 ? (d ? `${d} d ${hr} h` : `${hr} h ${Math.floor((up % 3600) / 60)} min`) : ''}</td></tr>`;
+        `<td class="q-since">${up > 0 ? (d ? `${d} d ${hr} h` : `${hr} h ${Math.floor((up % 3600) / 60)} min`) : ''}</td></tr>`);
     }).join('') + '</tbody>';
 }
 // a QTH's name beside the map or its diamond: only its spots; again: everyone's
@@ -523,6 +528,11 @@ function dress(f) {
 
 // ---- one station: its bands, their ranges and their decoders (/api/station; Dan, 2026-12-27) --------
 const DECODER = { 'cw-v4.1': 'DeepCW v4.1', 'cw-v4': 'DeepCW v4', deepcw: 'DeepCW v1', 'cw-v3.1': 'v3.1', 'cw-v2': 'v2', 'cw-v1': 'v1', 'rtty-deep': 'DeepRTTY', rtty: 'classic' };
+// the extractor that decides CW's and RTTY's spots, by its version's name (callev.c PRESET_TAG)
+const EXTRACTOR = { gated: 'Gated rule (WX7V/WF8Z)' };
+const EXT_TIP = [[/^v2/, 'balanced and v2\'s rules: Rudy N2WQ\'s proposals, measured by Vojta OK1IAK\'s method, by Dan OK1HRA'],
+  [/^gated/, 'SparkGap\'s spot rule by Chris White WX7V, with additions by Fred Krause WF8Z'], [/^learned/, 'v2.1\'s rules inside, a trained model decides; "o": with the station\'s own spots as its dictionary'],
+  [/^strict/, 'a call read once waits longer: fewer wrong spots, later'], [/^balanced/, 'the evidence extractor with its middle settings'], [/^fast/, 'a call read once waits less: sooner, a few more wrong calls']];
 async function stationInfo(call) {
   const s = S.stations.find((x) => x.call === call), dlg = $('#st-dlg');
   if (!s) return;
@@ -530,7 +540,8 @@ async function stationInfo(call) {
   try { d = await getJSON(`api/station?call=${encodeURIComponent(call)}`); } catch (e) { err = e.message; }
   const on = new Set(s.on || []);
   // a station of before says no ranges: the bands and modes it decodes now
-  const bands = d && d.bands ? d.bands.map((b) => ({ ...b, m: new Map(b.modes.split(' ').filter(Boolean).map((x) => x.split('='))) }))
+  const pairs = (t) => new Map((t || '').split(' ').filter(Boolean).map((x) => x.split('=')));
+  const bands = d && d.bands ? d.bands.map((b) => ({ ...b, m: pairs(b.modes), x: pairs(b.ext) }))
     : [...new Set([...on].map((x) => x.split(':')[0]))].map((band) => ({ band, m: new Map([...on].filter((x) => x.startsWith(`${band}:`)).map((x) => [x.split(':')[1], ''])) }));
   const plain = (b) => b.band.split('-')[0];
   bands.sort((a, b) => BANDS_DOWN.indexOf(plain(a)) - BANDS_DOWN.indexOf(plain(b)) || (a.lo || 0) - (b.lo || 0));
@@ -539,7 +550,9 @@ async function stationInfo(call) {
     if (!b.m.has(m)) return `<td class="l z" data-l="${m}">–</td>`;
     const now = on.has(`${plain(b)}:${m}`), v = b.m.get(m);
     const what = /^[\d,]+$/.test(v) ? v.split(',').map((x) => `<span>${fmtKhz(x / 1000, x % 1000 ? 1 : 0)}</span>`).join('') : `<span>${esc(DECODER[v] || v || 'on')}</span>`;
-    return `<td class="l${now ? '' : ' x'}" data-l="${m}"${now ? '' : ` title="set, but not decoding now: its schedule, a guard or the receiver holds it"`}>${what}${now ? '' : '<small>paused</small>'}</td>`;
+    const x = b.x && b.x.get(m), about = x && (EXT_TIP.find(([re]) => re.test(x)) || [])[1];
+    const ext = x ? `<em title="${esc(`the extractor decides which calls it reads are spotted${about ? `\n${x}: ${about}` : ''}`)}">extractor ${esc(EXTRACTOR[x] || x)}</em>` : '';
+    return `<td class="l${now ? '' : ' x'}" data-l="${m}"${now ? '' : ` title="set, but not decoding now: its schedule, a guard or the receiver holds it"`}>${what}${ext}${now ? '' : '<small>paused</small>'}</td>`;
   };
   dlg.innerHTML = `<div class="ab-head"><span class="ab-title" id="st-dlg-t">${esc(call)}</span><span class="ab-ver">${esc([s.name, s.loc].filter(Boolean).join(' · '))}</span>` +
     `<button type="button" class="ab-close" title="close" aria-label="close">${SkTheme.icon('close')}</button></div><div class="ab-body">` +
@@ -547,9 +560,10 @@ async function stationInfo(call) {
       bands.map((b) => `<tr><td class="l b"><b style="color:${SkMap.bandColor(plain(b))}">${esc(plain(b))}</b></td>` +
         (full ? `<td class="l r">${fmtKhz(b.lo / 1000)} – ${fmtKhz(b.hi / 1000)}</td><td class="wd" data-l="width">${fmtKhz((b.hi - b.lo) / 1000, 0)} kHz</td><td class="l an" data-l="antenna">${['', '1', '2', '1 + 2, phased'][b.in]}</td>` : '') +
         `${modes.map(([m]) => cell(b, m)).join('')}</tr>`).join('') + '</tbody></table></div>' : '<p>It decodes nothing now.</p>') +
-    `<p class="mut">${full ? 'CW and RTTY: across the whole range, by the decoder named. The other modes: on these dial frequencies, kHz.'
+    `<p class="mut">${full ? `CW and RTTY: across the whole range, by the decoder named${bands.some((b) => b.x.size) ? ', its spots decided by the extractor under it' : ''}. The other modes: on these dial frequencies, kHz.${
+      bands.some((b) => b.ext == null && (b.m.has('CW') || b.m.has('RTTY'))) ? ` IonoSpotter ${esc(s.version)} does not tell its extractor to the Panorama yet; a newer version does.` : ''}`
       : esc(err ? `Its ranges could not be read (${err}).` : `IonoSpotter ${s.version} does not tell its ranges and decoders to the Panorama yet; a newer version does.`)}</p>` +
-    `<p class="mut">IonoSpotter ${esc(s.version)}, online since ${new Date(s.since * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC.</p></div>`;
+    `<p class="mut">IonoSpotter ${esc(s.version)}, online since ${utcDay(s.since)} UTC.</p></div>`;
   if (!dlg.open) dlg.showModal();
 }
 $('#st-dlg').addEventListener('click', (e) => { if (e.target === e.currentTarget || e.target.closest('.ab-close')) $('#st-dlg').close(); });

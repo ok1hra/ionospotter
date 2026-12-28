@@ -3648,8 +3648,26 @@ static void prop_tick(Hd *h) {
   skim_hd_prop_minute(h->prop, t, on);
 }
 
-/* [server]: how the bands are set — range, input, a mode's engine or dials
- * (uplink_proto.h SkimUpBand); the server's page shows them by the station. */
+/* The evidence extractor of band i's CW or RTTY by its version's name, NULL =
+ * none (the text path). A band a worker decodes has no pipeline here: what
+ * the config, the worker's too, gives it. */
+static const char *band_extractor(const Hd *h, guint i, gboolean rtty) {
+  const SkimHdConfig *c = &h->cfg;
+  const SkimHdBand *cb = &c->band[i];
+  const SkimPipeline *p = h->band[i].dec[rtty ? M_RTTY : M_CW].p;
+  if (p) {
+    const char *x = skim_pipeline_extractor_name(p);
+    return strcmp(x, "text") == 0 ? NULL : x;
+  }
+  if (rtty) {
+    return c->rtty_ev && skim_hd_band_rtty_engine(c, cb) == SKIM_RTTY_ENGINE_DEEP ? skim_callev_preset_name(c->rtty_ev_preset) : NULL;
+  }
+  return c->ev && cb->cw_engine == SKIM_CW_ENGINE_V4 ? skim_callev_preset_tag(c->ev_preset) : NULL;
+}
+
+/* [server]: how the bands are set — range, input, a mode's engine or dials,
+ * the extractor behind CW and RTTY (uplink_proto.h SkimUpBand); the server's
+ * page shows them by the station. */
 static GPtrArray *uplink_band_msgs(Hd *h) {      /* NULL-terminated */
   GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
   const guint n = MIN(h->nb, SKIM_UP_BANDS_MAX);
@@ -3685,6 +3703,9 @@ static GPtrArray *uplink_band_msgs(Hd *h) {      /* NULL-terminated */
     }
     g_strlcpy(u.modes, m->str, sizeof(u.modes));
     g_string_free(m, TRUE);
+    const char *xc = cb->cw ? band_extractor(h, i, FALSE) : NULL, *xr = cb->rtty ? band_extractor(h, i, TRUE) : NULL;
+    u.ext_said = TRUE;
+    g_snprintf(u.ext, sizeof(u.ext), "%s%s%s%s%s", xc ? "CW=" : "", xc ? xc : "", xc && xr ? " " : "", xr ? "RTTY=" : "", xr ? xr : "");
     g_ptr_array_add(out, skim_up_band_json(&u));
   }
   g_ptr_array_add(out, NULL);

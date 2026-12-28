@@ -61,7 +61,7 @@ static const char DEFAULT_INI[] =
   "\n"
   "[db]\n"
   "# every station's spots kept (spots.db in the state directory) for the\n"
-  "# comparison: days\n"
+  "# comparison, and an offline station in the page's list: days\n"
   "keep_days = 365\n"
   "\n"
   "[admin]\n"
@@ -95,6 +95,7 @@ typedef struct {
   SkimSrvAdmin *admin;
   SkimHdUpdater *upd;
   SkimHdDbq *dbq;              /* the comparison's sandboxed helper; NULL = none */
+  guint keep_days;             /* [db] keep_days: the spots, and a station offline in the page's list */
   GHashTable *cache;           /* request line → Cached*                       */
   GHashTable *online;          /* a window's id → gint64 its last /api/stations (OPs) */
   GMainContext *ctx;
@@ -197,6 +198,42 @@ static void ask(Srv *v, SoupServerMessage *msg, const char *path, char *line, gi
   }
 }
 
+/* When each station kept was last here is in clients.tsv since 2026-12-28: for
+ * those of before, once at the start, the last minute spots.db has of it (INFO
+ * above) — the page's list then holds them too, not only who goes offline
+ * from now on. */
+static gboolean seed_take(gpointer data) {
+  Ask *a = data;
+  GHashTable *t = a->json ? skim_json_flat(a->json, strlen(a->json)) : NULL;
+  const char *l = t ? g_hash_table_lookup(t, "stations") : NULL;
+  if (l && l[0] == '[') {
+    SkimJsonR j = { l + 1, l + strlen(l) };
+    for (;;) {
+      skim_json_ws(&j);
+      const char *at = j.p;
+      if (j.p >= j.end || *j.p != '{' || !skim_json_skip(&j, 1)) { break; }
+      GHashTable *s = skim_json_flat(at, (gsize)(j.p - at));
+      const char *call = s ? g_hash_table_lookup(s, "call") : NULL;
+      const double last = skim_json_num(s, "last");
+      if (call && isfinite(last)) { skim_srv_clients_seen_seed(a->v->clients, call, (gint64)last); }
+      if (s) { g_hash_table_unref(s); }
+      skim_json_ws(&j);
+      if (j.p >= j.end || *j.p++ != ',') { break; }
+    }
+  }
+  if (t) { g_hash_table_unref(t); }
+  g_free(a->json);
+  g_free(a);
+  return G_SOURCE_REMOVE;
+}
+
+static void seed_done(char *json, guint status, gpointer user) {   /* (dbq's thread) */
+  Ask *a = user;
+  (void)status;
+  a->json = json;
+  g_main_context_invoke(a->v->ctx, seed_take, a);
+}
+
 static void api_compare(Srv *v, SoupServerMessage *msg, const char *path, GHashTable *q) {
   const char *st = q ? g_hash_table_lookup(q, "st") : NULL;
   const char *hours = q ? g_hash_table_lookup(q, "hours") : NULL;
@@ -264,19 +301,20 @@ static guint online_note(Srv *v, SoupServerMessage *msg) {
   return n;
 }
 
-/* {"name":…,"now":…,"stations":[… "spots30":N …],"telnet":N,"telnet_at":"host:port",
- * "ops":N,"note":…} — the stations online, each with the entries it spotted in 30 min
- * (the header's bars); the telnet port's clients, where it is (the first public name
+/* {"name":…,"now":…,"stations":[… "spots30":N …],"offline":[… "last":unix],"telnet":N,
+ * "telnet_at":"host:port","ops":N,"note":…} — the stations online, each with the entries it
+ * spotted in 30 min (the header's bars); those that were here in the last keep_days, but are
+ * not now; the telnet port's clients, where it is (the first public name
  * of [server] host; not when it listens on this machine alone) and the page's windows open now; the
  * manager's note while it is on (a strip under the page's top bar). */
 static char *stations_json(Srv *v, guint ops) {
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
   GHashTable *n30 = skim_srv_merge_counts(v->merge, now - 1800);
-  char *list = skim_srv_up_json(v->up, n30);
+  char *list = skim_srv_up_json(v->up, n30), *off = skim_srv_up_offline_json(v->up, now - (gint64)v->keep_days * 86400);
   GString *o = g_string_new("{\"name\":\"");
   skim_json_append(o, v->name);
-  g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s,\"ops\":%u",
-                         SKIMMER_VERSION, SKIMMER_BUILD, now, list, ops);
+  g_string_append_printf(o, "\",\"version\":\"%s%s\",\"now\":%" G_GINT64_FORMAT ",\"stations\":%s,\"offline\":%s,\"ops\":%u",
+                         SKIMMER_VERSION, SKIMMER_BUILD, now, list, off, ops);
   if (v->telnet) { g_string_append_printf(o, ",\"telnet\":%u", skim_srv_telnet_clients(v->telnet)); }
   if (v->telnet && v->telnet_at) {
     g_string_append(o, ",\"telnet_at\":\"");
@@ -291,6 +329,7 @@ static char *stations_json(Srv *v, guint ops) {
   }
   g_string_append_c(o, '}');
   g_free(list);
+  g_free(off);
   g_hash_table_destroy(n30);
   return g_string_free(o, FALSE);
 }
@@ -624,7 +663,8 @@ int main(int argc, char **argv) {
   v.releases = skim_srv_releases_new(state, rel_url, (const char *const *)keys->pdata);
   {
     const gint kd = g_key_file_get_integer(kf, "db", "keep_days", NULL);
-    v.store = skim_srv_store_open(state, kd > 0 ? (guint)kd : 365, &e);
+    v.keep_days = kd > 0 ? (guint)kd : 365;
+    v.store = skim_srv_store_open(state, v.keep_days, &e);
     if (!v.store) {
       g_printerr("%s\n", e->message);
       return 2;
@@ -633,6 +673,9 @@ int main(int argc, char **argv) {
     char *abs = g_canonicalize_filename(state, NULL);
     if (hp) {
       v.dbq = skim_hd_dbq_new(hp, abs, FALSE);
+      Ask *a = g_new0(Ask, 1);
+      a->v = &v;
+      if (!skim_hd_dbq_ask(v.dbq, "INFO", seed_done, a)) { g_free(a); }
     } else {
       g_warning("ionospotter-server-q not found beside this program: no comparison");
     }
