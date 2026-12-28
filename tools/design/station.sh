@@ -66,6 +66,34 @@ unset INVOCATION_ID JOURNAL_STREAM SKIM_SUPERVISED SKIM_CW_ENGINE
 mkdir -p "$T/state/ionospotter"
 export SKIM_MOCK_OUT=1                        # the question about the Panorama has its screens here …
 printf '[ask]\nanswer=no\n' > "$T/state/ionospotter/panorama.ini"   # … but asks only in its own scenes
+# what the igate passed on before (igate_hist.h) and two messages in the inbox (inbox.h): invented
+NOW=$(date +%s)
+D0=$(date -u +%F) D1=$(date -u -d yesterday +%F)
+{ printf '# ionospotter igate v1\tsince\t%d\n' $((NOW - 9 * 86400))
+  printf '%s\t9\t2\t1\t9\t0\t%d\t%d\t%d\t%d\t0\n' "$D1" $((NOW - 86400)) $((NOW - 86400)) $((NOW - 86400)) $((NOW - 86400))
+  printf '%s\t4\t2\t1\t4\t1\t%d\t%d\t%d\t%d\t%d\n' "$D0" $((NOW - 240)) $((NOW - 700)) $((NOW - 1500)) $((NOW - 240)) $((NOW - 900))
+} > "$T/state/ionospotter/igate-hist.tsv"
+{ echo '# ionospotter igate packets v1'
+  m() { printf '%d\t%s\t%s\n' $((NOW - $1)) "$2" "$3"; }      # s ago, kind and id, what was sent
+  spot() { printf '{"tx_call":"%s","tx_ssid":%d,"tx_grid":"%s","tx_pwr_dbm":%d,"tier":"%s","schema_id":%d%s,"rx_call":"OK1TST","rx_grid":"JN79","freq_hz":%d,"snr_db":%s,"ts_utc":"2026-12-28T12:00:00Z"}' "$@"; }
+  P=APOHF1,qAO,OK1TST-10
+  m 90000 '1 0' 'OK2TST>APJ8CL,qAO,OK1TST-10:=4926.25N/01637.50EG#JS8 7.079000MHz -12dB'
+  m 86400 '0 11' "W1TST>$P:!4503.75N/12307.50W-OHFD60 -19.7dB +40dBm -0.7Hz/m 14.0876MHz"
+  m 86398 '3 11' "$(spot W1TST 0 CN85kb 40 OHFD60 0 '' 14087600 -19.7)"
+  m 5200 '3 12' "$(spot DL0TST/P 0 JO62qm 10 OHFD120 4 ',"telemetry":{"category":1,"text":"CQ POTA DE-0001"}' 7046520 -24.1)"
+  m 1500 '0 13' "VK3TST-11>$P:!3743.75S/14507.50EO/A=039370 -40C, 3.30V OHFD60 -17.0dB +20dBm 14.0876MHz"
+  m 1499 '2 13' '[{"software_name":"IonoSpotter","uploader_callsign":"OK1TST","snr":-17.0,"frequency":14.087600,"modulation":"OHFD60","payload_callsign":"VK3TST-11","lat":-37.729167,"lon":145.125000,"alt":12000.0,"frame":5,"temp":-40,"batt":3.300,"vel_h":20.578}]'
+  m 1498 '3 13' "$(spot VK3TST 11 QF22ng 20 OHFD60 1 ',"telemetry":{"altitude_m":12000,"temp_c":-40,"voltage_v":3.3,"speed_kt":40,"gps_live":true}' 14087600 -17.0)"
+  m 901 '0 14' "G0TST-2>$P:!5003.75N/01422.50E_.../012g...t068h55b10132 13.2V OHFD30 -8.7dB 14.0875MHz"
+  m 900 '4 14' "$(spot G0TST 2 JO70ee 37 OHFD30 2 ',"telemetry":{"voltage_v":13.2,"temp_c":20,"pressure_hpa":1013,"humidity_pct":55,"wind_kt":10}' 14087500 -8.7)"
+  m 700 '1 0' 'OK2TST>APJ8CL,qAO,OK1TST-10::SMSGTE   :@5551234 on my way'
+  m 241 '0 15' "GM0TST>$P:!5726.25N/00152.50W-OHFD30 -11.2dB +43dBm -0.8Hz/m 7.0465MHz"
+  m 240 '3 15' "$(spot GM0TST 0 IO97bk 43 OHFD30 0 '' 7046500 -11.2)"
+} > "$T/state/ionospotter/igate-packets.tsv"
+{ printf '# ionospotter inbox v1 next=5\n'
+  printf '2\t%d\t%d\tJS8\t40m\t7079500\t-12\tOK2TST\tOK1TST\t-\tMSG\t0\t0\t%s\t-\n' $((NOW - 9000)) $((NOW - 9000)) "$(printf 'SEE YOU ON 40M TONIGHT' | base64 -w0)"
+  printf '4\t%d\t%d\tOHF\t20m\t14116500\t3\tDL0TST\tOK1TST\t-\tFILE\t8\t0\t%s\t%s\n' $((NOW - 600)) $((NOW - 600)) "$(printf 'log.adi · 2600 B' | base64 -w0)" "$(printf 'files/x/log.adi' | base64 -w0)"
+} > "$T/state/ionospotter/inbox.tsv"
 [[ -n ${2:-} && -f $2/spots.tsv ]] && cp "$2/spots.tsv" "$T/state/ionospotter/"
 PW=$(head -c 12 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')Aa1
 printf '%s\n%s\n' "$PW" "$PW" | "$HL" --config "$T/headless.ini" --set-password > "$T/pw.log" 2>&1 || { cat "$T/pw.log" >&2; exit 1; }

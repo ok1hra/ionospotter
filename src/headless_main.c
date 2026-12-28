@@ -4346,7 +4346,7 @@ static char *web_stats(GHashTable *q, SkimHdWebWho who, guint *st, const char **
     if (h->disk && !pub) { skim_hd_disk_json(h->disk, o, t0, step_min * 60, n); }
     if (h->whist) { skim_hd_whist_json(h->whist, o, t0, step_min, res_min, n); }
     if (h->shist && !pub) { skim_hd_share_hist_json(h->shist, o, t0, step_min, res_min, n); }
-    skim_igate_hist_json(h->ighist, o, pub);   /* what the igate sent, by the day, its last packets: everyone (a message's text at home) */
+    skim_igate_hist_json(h->ighist, o, pub);   /* what the igate sent, by the day, its last messages: everyone (an APRS message's text at home) */
     g_string_append_c(o, '}');
     if (!pub) { return g_string_free(o, FALSE); }
     char *out = stats_public(o->str);
@@ -7219,9 +7219,9 @@ static void igate_hist_open(Hd *h, gboolean make) {
   g_free(p);
 }
 
-static void igate_sent(SkimIgateSent kind, gint64 t, const char *line, gpointer user) {
+static void igate_sent(SkimIgateSent kind, gint64 id, gint64 t, const char *text, gpointer user) {
   skim_igate_hist_add(user, kind, t);
-  skim_igate_hist_packet(user, kind, t, line);
+  skim_igate_hist_message(user, kind, id, t, text);
 }
 
 /* (Re)start the igate from h->cfg (at the start, and when the page sets the

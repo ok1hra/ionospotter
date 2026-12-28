@@ -76,7 +76,7 @@ read it before touching a stylesheet or the page's HTML** (the skill
 | `web/index.html` | the page: header, Status, Statistics, Waterfall, Settings (seven panes), the dialogs (`#about`, `#brand-card`, `#save-sum`, `#mgr`, `#wizard`, `#inbox`, `#prop-pal` …) |
 | `web/app.js` | everything not below: polling, the header, the ladder (`renderStatus`), the low window, Statistics, Settings, the guide, the coach marks |
 | `web/ladder.js` | the bands' table's parts the server's page has too: the modes' order, the eyes and their menu, the filters' chips, the continents' heat map. It runs before `app.js`, in one scope with it |
-| `web/aprs.js` | `SkAprs`: a packet that went to APRS-IS read for Statistics → Passed on, and its link to aprs.fi ([IGATE.md](IGATE.md), gate `aprs-js`) |
+| `web/aprs.js` | `SkAprs`: a message the igate passed on read for Statistics → Passed on, and its links to aprs.fi, SondeHub and ohfd.org ([IGATE.md](IGATE.md), gate `aprs-js`) |
 | `web/tokens.css` | the design tokens: every colour, size, space, radius and shadow ([DESIGN.md](DESIGN.md)) |
 | `web/app.css` | the look, on the tokens alone; shared with the server's page |
 | `web/icons.svg` | the page's symbols (Carbon icons), used as `<use href="icons.svg#i-…">` |

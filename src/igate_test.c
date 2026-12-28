@@ -385,11 +385,18 @@ static const char *line_at(Srv *s, guint i) { return i < s->lines->len ? g_ptr_a
 
 /* what the client says went (igate_hist.h keeps it): a count a kind */
 static gint went[SKIM_IGATE_SENT_N];
-static gint lines_ok;                  /* APRS-IS's with their packet, the others' without one */
-static void sent_cb(SkimIgateSent kind, gint64 t, const char *line, gpointer u) {
+static gint lines_ok;                  /* each with what its service got: a packet, a balloon, a spot */
+static gint64 last_id[SKIM_IGATE_SENT_N];   /* the frame's, of each kind's last (under id_mu) */
+static GMutex id_mu;
+static void sent_cb(SkimIgateSent kind, gint64 id, gint64 t, const char *text, gpointer u) {
   if (u == went && t > 1700000000) { g_atomic_int_inc(&went[kind]); }
   const gboolean aprs = kind == SKIM_IGATE_SENT_APRS_OHF || kind == SKIM_IGATE_SENT_APRS_JS8;
-  if (aprs ? line && strstr(line, ",qAO,") && !strpbrk(line, "\r\n") : !line) { g_atomic_int_inc(&lines_ok); }
+  if (aprs ? strstr(text, ",qAO,") && !strpbrk(text, "\r\n")
+      : kind == SKIM_IGATE_SENT_SONDEHUB ? g_str_has_prefix(text, "[{") && strstr(text, "\"payload_callsign\":") != NULL
+      : g_str_has_prefix(text, "{\"tx_call\":")) { g_atomic_int_inc(&lines_ok); }
+  g_mutex_lock(&id_mu);
+  last_id[kind] = id;
+  g_mutex_unlock(&id_mu);
 }
 static gboolean went_is(int ohf, int js8, int sh, int od, int had) {
   const int w[SKIM_IGATE_SENT_N] = { ohf, js8, sh, od, had };
@@ -870,6 +877,51 @@ static void client_ohfd(void) {
   g_ptr_array_unref(o.sp);
 }
 
+/* one frame to all three: one id, so the page shows one message (igate_hist.h) */
+static void client_one_id(void) {
+  Srv s = { .verified = TRUE, .conns = 1 };
+  srv_start(&s);
+  GThread *th = g_thread_new("aprs-is", srv_run, &s);
+  Sh h = { .bodies = g_ptr_array_new_with_free_func(g_free) };
+  Od o = { .hb = g_ptr_array_new_with_free_func(g_free), .sp = g_ptr_array_new_with_free_func(g_free) };
+  SoupServer *srv = soup_server_new(NULL, NULL);
+  soup_server_add_handler(srv, "/amateur/telemetry", sh_cb, &h, NULL);
+  soup_server_add_handler(srv, "/api", od_cb, &o, NULL);
+  CHECK(soup_server_listen_local(srv, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, NULL), "listen");
+  GSList *uris = soup_server_get_uris(srv);
+  const guint port = uris ? (guint)g_uri_get_port(uris->data) : 0;
+  g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
+  char server[32], sh[64], od[64];
+  g_snprintf(server, sizeof server, "127.0.0.1:%u", s.port);
+  g_snprintf(sh, sizeof sh, "http://127.0.0.1:%u/amateur/telemetry", port);
+  g_snprintf(od, sizeof od, "http://127.0.0.1:%u/", port);
+  SkimHdIgateConfig c = { .aprs = TRUE, .call = "OK1HRA-10", .passcode = "12345", .server = server, .sondehub = TRUE,
+                          .sondehub_url = sh, .uploader = "OK1HRA", .grid4 = "JO60WA", .ohfd = TRUE, .ohfd_url = od,
+                          .ohfd_call = "OK1HRA", .ohfd_spots = TRUE, .version = "IonoSpotter 0.20.4", .retry_s = 1,
+                          .sent = sent_cb, .sent_user = went };
+  SkimHdIgate *g = skim_hd_igate_new(&c);
+  SkimIgateOhfd e = sample(1, "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,"
+                              "\"voltage_mv\":4100,\"speed_kt\":30,\"gps_live\":true,\"status_bits\":0}");
+  const gint64 t0 = g_get_real_time();
+  skim_hd_igate_ohfd(g, &e, "20m", 0, SKIM_IGATE_TO_APRS | SKIM_IGATE_TO_SONDEHUB | SKIM_IGATE_TO_OHFD);
+  CHECK(wait_for(&s, 1, 5000) && od_wait(h.bodies, 1, 5000) && od_wait(o.sp, 1, 5000), "all three have it");
+  spin(300);
+  CHECK(went_is(1, 0, 1, 1, 0), "one to each, with what it got");
+  g_mutex_lock(&id_mu);
+  const gint64 a = last_id[SKIM_IGATE_SENT_APRS_OHF];
+  CHECK(a >= t0 && a == last_id[SKIM_IGATE_SENT_SONDEHUB] && a == last_id[SKIM_IGATE_SENT_OHFD],
+        "one frame, one id (%" G_GINT64_FORMAT ")", a);
+  g_mutex_unlock(&id_mu);
+  skim_hd_igate_free(g);
+  g_socket_listener_close(s.l);
+  g_thread_join(th);
+  g_object_unref(s.l);
+  g_object_unref(srv);
+  g_ptr_array_unref(h.bodies);
+  g_ptr_array_unref(o.hb);
+  g_ptr_array_unref(o.sp);
+}
+
 int main(void) {
   printf("1. upstream ohf-igate's tests\n");
   upstream_aprs();
@@ -883,6 +935,7 @@ int main(void) {
   client_aprs();
   client_sondehub();
   client_ohfd();
+  client_one_id();
   printf("igate: %d/%d checks passed\n", checks - fails, checks);
   return fails ? 1 : 0;
 }

@@ -54,6 +54,19 @@ export const SCENES = {
   // a band's conditions, out of its row in the ladder
   conditions: { views: MAIN, run: async (p) => { await p.until("document.querySelector('#ladder button[data-prop]')"); await p.eval("document.querySelector('#ladder button[data-prop]').click()"); await p.until("document.querySelector('#prop-body svg')", 5000); await pause(300); } },
   log: { views: MAIN, run: async (p) => { await tab('log')(p); await pause(1200); } },
+  // Statistics → Passed on, the messages opened (station.sh's are invented)
+  passed: { views: MAIN, ready: "document.querySelectorAll('#igate-msgs-t tr').length > 6", wait: 600,
+    run: async (p) => { await tab('stats')(p); await p.until("document.querySelector('#chart-spots svg') && !document.querySelector('#card-igate').hidden"); await p.eval("document.querySelector('#igate-msgs').open = true"); await pause(800); await p.eval("document.querySelector('#card-igate').scrollIntoView()"); } },
+  // the station's messages, out of the header; its × closes them (2026-12-28 it did not)
+  inbox: { views: MAIN, ready: "document.querySelector('#inbox[open] .ib-msg')", wait: 300,
+    run: async (p) => {
+      await p.until("document.querySelector('#inbox-note') && !document.querySelector('#inbox-note').hidden");
+      await p.eval("document.querySelector('#inbox-note').click()");
+      await p.until("document.querySelector('#inbox[open] .ib-msg')");
+      await p.eval("document.querySelector('#ib-close').click(); document.querySelector('#ohf-saved').showModal(); document.querySelector('#os-close').click()");
+      if (await p.eval("document.querySelectorAll('dialog[open]').length")) throw new Error('a dialog its × does not close');
+      await p.eval("document.querySelector('#inbox-note').click()");
+    } },
   about: { views: MAIN, run: async (p) => { await p.eval("document.querySelector('#about-open').click()"); await pause(300); } },
   signin: { views: MAIN, viewer: 'lan', run: async (p) => { await p.eval(hold('#signin')); await pause(300); } },
   offline: { views: MAIN, viewer: 'lan', run: async (p) => { await p.eval(`${hold('#offline')} document.querySelector('#offline-why').textContent = 'The Red Pitaya does not answer.'`); await pause(300); } },

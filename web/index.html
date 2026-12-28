@@ -324,11 +324,11 @@
     <div class="chart-card" id="card-igate" hidden><h2>Passed on <span class="mut">what OHF and JS8 stations sent to be seen on the web</span></h2>
       <p class="sub mut" id="igate-sub"></p>
       <div class="wrap"><table id="igate-t" class="grid"></table></div>
-      <!-- the packets themselves (stats.json igate.packets, read by aprs.js; Dan, 2026-12-27): what each says, where its station is on aprs.fi -->
-      <details class="more keep" id="igate-aprs" hidden>
-        <summary id="igate-aprs-h">What went to APRS-IS</summary>
-        <p class="sub mut" id="igate-aprs-sub"></p>
-        <div class="wrap"><table id="igate-aprs-t" class="grid"></table></div>
+      <!-- the messages themselves (stats.json igate.messages, read by aprs.js; Dan, 2026-12-27, 12-28): what each says, where it went, its station there -->
+      <details class="more keep" id="igate-msgs" hidden>
+        <summary id="igate-msgs-h">What was sent</summary>
+        <p class="sub mut" id="igate-msgs-sub"></p>
+        <div class="wrap"><table id="igate-msgs-t" class="grid"></table></div>
       </details>
       <details class="more keep" id="igate-days" hidden>
         <summary>Day by day</summary>

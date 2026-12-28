@@ -151,9 +151,11 @@ odkazů na jednotlivé weby"). `src/headless/igate_hist.c` keeps them:
 - **A frame counts once it went**: written to a verified APRS-IS connection
   (which acknowledges nothing), answered 2xx by SondeHub or ohfd.org. The
   sender calls `SkimHdIgateConfig.sent` with its kind: APRS-IS from OHF,
-  APRS-IS from JS8, SondeHub, ohfd.org, and what ohfd.org had from another
-  station already (`deduped`). A frame dropped, refused or waiting is not
-  counted; a heartbeat never.
+  APRS-IS from JS8, SondeHub, ohfd.org, and what ohfd.org had from this
+  station already (`deduped`: its key is the transmitter's call and SSID, the
+  tier, **our call** and the 25 s the frame began in — another station's spot
+  of the same frame is one more there, not a duplicate). A frame dropped,
+  refused or waiting is not counted; a heartbeat never.
 - **By the UTC day, for good**, in `<state>/ionospotter/igate-hist.tsv`: a
   line a day (its counts and each kind's last time) and `since`, the first
   start that had an igate. Only appended to — the day's line again, the
@@ -168,25 +170,48 @@ odkazů na jednotlivé weby"). `src/headless/igate_hist.c` keeps them:
   *Passed on* (`renderPassedOn` in app.js). Only the hub sends, so only the
   hub counts.
 
-- **What went to APRS-IS, packet by packet** (2026-12-27, Dan: "není jasné co
-  se odesílá do aprs-is, a pokud je to třeba poloha, kde tu stanici v aprs.fi
-  najdu"): the last 100 packets (`SKIM_IGATE_PACKETS`) as they were sent, in
-  `<state>/ionospotter/igate-packets.tsv` (time, OHF or JS8, the line);
-  appended to, written anew at each start and every 1000 packets, made with
-  the first one. stats.json `igate.packets` [[unix s, 0 OHF | 1 JS8, line], …],
-  the newest first. Everyone gets it — a packet on APRS-IS is public — but
-  **from outside a message goes without its text** (`::ADDRESSEE:` and no
-  more): the page does not spread what one station wrote to another.
-- The page reads a packet in `web/aprs.js` (`SkAprs`, pure): its kind,
-  position (plain and compressed), weather and height in words, and the link:
-  a position up to 7 days old on aprs.fi's map
-  (`https://aprs.fi/?call=X&timerange=604800`), anything else on the
-  station's page (`https://aprs.fi/info/X`) — the two forms aprs.fi documents
-  (aprs.fi/page/linking). APRS-IS keeps the first copy of a packet, so aprs.fi
-  may name another igate for it.
+- **What was sent, message by message** (2026-12-27, Dan: "není jasné co se
+  odesílá do aprs-is, a pokud je to třeba poloha, kde tu stanici v aprs.fi
+  najdu"; 2026-12-28, all three: "zobrazovat po rozbalení například 100
+  zpráv, jejich obsah, kam se odeslaly, odkazy na data na cílových
+  serverech"). What each service got, as it was sent — APRS-IS the packet's
+  line, SondeHub and ohfd.org the JSON body (never the token: that is the
+  heartbeat's) — in `<state>/ionospotter/igate-packets.tsv`: time, kind and
+  id, the text. Appended to, written anew at each start and every 1000,
+  made with the first one.
+- **One frame is one message**, whichever services take it: `skim_hd_igate_ohfd`
+  gives its jobs one id (the µs it was heard, so unique over restarts too),
+  `SkimHdIgateConfig.sent` carries it, `igate_hist.c` puts them together. JS8's
+  and the APRS stream's go to APRS-IS alone: id 0.
+- **Kept: every message among the last 100 of any service**
+  (`SKIM_IGATE_MESSAGES`) — a balloon a month is not pushed out by the
+  beacons, and a message never loses a part of where it went. At most 300.
+- The file is 0.20.3's own but for the id behind the kind ("0 1798…"): that
+  version reads it (it passes over the kinds it does not know), this one
+  reads its lines as messages that went to APRS-IS alone.
+- stats.json `igate.messages` [[unix s, [kind, text], … one a service], …],
+  the newest first. Everyone gets it — all of it is public where it went —
+  but **from outside an APRS message goes without its text**
+  (`::ADDRESSEE:` and no more): the page does not spread what one station
+  wrote to another.
+- The page reads them in `web/aprs.js` (`SkAprs`, pure): the kind (OHFD's
+  schema where there is JSON: a beacon with a grid is a plain position on
+  APRS-IS), the position (plain and compressed), the weather and the height
+  in words, and a link for each service it went to:
+  - APRS-IS: a position up to 7 days old on aprs.fi's map
+    (`https://aprs.fi/?call=X&timerange=604800`), anything else on the
+    station's page (`https://aprs.fi/info/X`) — the two forms aprs.fi
+    documents (aprs.fi/page/linking). APRS-IS keeps the first copy of a
+    packet, so aprs.fi may name another igate for it.
+  - ohfd.org: `https://ohfd.org/s/CALL[-SSID]`, the transmitter's page (its
+    own Atom feed names it so; spots are kept there 30 days). One spot has no
+    page of its own.
+  - SondeHub: `https://amateur.sondehub.org/CALL`, which sends on to the map
+    with that balloon alone; it opens with the last 12 hours, a longer time
+    is picked there.
 
 Gates `igate-hist`, `igate` (what is counted), `headless-mock` (stats.json,
-at home and from outside), `aprs-js` (the packets read, the links).
+at home and from outside), `aprs-js` (the messages read, the links).
 
 ## The page
 
@@ -194,8 +219,8 @@ Settings → Spots out → *APRS-IS and SondeHub*, *OHFD Skimmer Directory*;
 status.json `aprsis` / `sondehub` (public without the server, the peer or
 the error — WEB-SECURITY.md); Status links aprs.fi (`/info/a/<call>`) and
 SondeHub's map while balloons went there (`renderIgate` in app.js).
-Statistics → *Passed on* holds the counts kept, the packets that went to
-APRS-IS and a link to each service.
+Statistics → *Passed on* holds the counts kept, a link to each service and,
+under *What was sent*, the messages with where each went.
 
 ## Not done
 

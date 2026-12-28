@@ -12,12 +12,18 @@
  * lost in a crash but a torn last line's one frame, and the order two threads
  * wrote in does not matter. Opening it writes it anew, a line a day.
  *
- * Beside the counts the packets themselves, the last SKIM_IGATE_PACKETS that
- * went to APRS-IS (2026-12-27, Dan: "není jasné co se odesílá do aprs-is, a
- * pokud je to třeba poloha, kde tu stanici v aprs.fi najdu"): each as it was
- * written to the server, in a file of its own beside the counts'
- * (<state>/igate-packets.tsv: unix s, kind, the line) — appended to, written
- * anew with the newest at each start and every PACKETS_REWRITE appends.
+ * Beside the counts the messages themselves (2026-12-27, Dan: "není jasné co
+ * se odesílá do aprs-is, a pokud je to třeba poloha, kde tu stanici v aprs.fi
+ * najdu"; 2026-12-28 those to SondeHub and ohfd.org too: "jejich obsah, kam
+ * se odeslaly, odkazy na data na cilovych serverech"): what each service got,
+ * as it was sent — APRS-IS its packet's line, the others their JSON — in a
+ * file of its own beside the counts' (<state>/igate-packets.tsv: unix s, kind
+ * and the message's id, the text) — appended to, written anew with the newest
+ * at each start and every PACKETS_REWRITE appends. One frame heard goes to
+ * more than one service: the same id makes them one message. Kept: every
+ * message among the last SKIM_IGATE_MESSAGES of any service — a balloon now
+ * and then is not pushed out by the beacons, and no message loses a part of
+ * where it went.
  *
  * Threading: any thread (the igate's senders add, the main loop reads); the
  * disk is never written under the lock the reader takes.
@@ -36,7 +42,8 @@ typedef enum {
   SKIM_IGATE_SENT_APRS_JS8,            /* … JS8's @APRSIS messages                         */
   SKIM_IGATE_SENT_SONDEHUB,            /* OHFD balloons SondeHub took                      */
   SKIM_IGATE_SENT_OHFD,                /* OHFD frames ohfd.org took                        */
-  SKIM_IGATE_SENT_OHFD_HAD,            /* … it had from another station already            */
+  SKIM_IGATE_SENT_OHFD_HAD,            /* … it had from this station already (its "deduped":
+                                        * call, SSID, tier, our call, the same 25 s)      */
   SKIM_IGATE_SENT_N
 } SkimIgateSent;
 
@@ -50,17 +57,21 @@ void           skim_igate_hist_free(SkimIgateHist *h);
 
 /* One more sent, at t_s (unix s). */
 void           skim_igate_hist_add(SkimIgateHist *h, SkimIgateSent kind, gint64 t_s);
-/* The packet that went to APRS-IS then (its line, no CRLF): the last
- * SKIM_IGATE_PACKETS are kept. A count of its own is skim_igate_hist_add's. */
-#define SKIM_IGATE_PACKETS 100
-void           skim_igate_hist_packet(SkimIgateHist *h, SkimIgateSent kind, gint64 t_s, const char *line);
+/* What went then, as it was sent: APRS-IS's line (no CRLF), SondeHub's and
+ * ohfd.org's JSON body. id: the frame's own, the same for every service it
+ * goes to, over restarts too (µs of its time); 0 = went to this one alone.
+ * The last SKIM_IGATE_MESSAGES to each service are kept. The count is
+ * skim_igate_hist_add's. */
+#define SKIM_IGATE_MESSAGES 100
+void           skim_igate_hist_message(SkimIgateHist *h, SkimIgateSent kind, gint64 id, gint64 t_s, const char *text);
 
 /* ,"igate":{"since":…,"total":[a kind each],"last":[unix s or null each],
  * "days":[["2026-12-26",a kind each],…]} for stats.json — the newest day
  * first, only days something went, SKIM_IGATE_HIST_DAYS at most (total holds
- * every day), "packets":[[unix s,kind,"line"],…] the newest first. pub (a
- * visitor from outside): a message's text is left out of its line — who wrote
- * to whom stays; it is between two people, or a phone number for a gateway.
+ * every day), "messages":[[unix s,[kind,"text"],… one a service],…] the newest
+ * first. pub (a visitor from outside): an APRS message's text is left out of
+ * its line — who wrote to whom stays; it is between two people, or a phone
+ * number for a gateway.
  * The leading comma included; nothing without h. */
 #define SKIM_IGATE_HIST_DAYS 400
 void           skim_igate_hist_json(SkimIgateHist *h, GString *o, gboolean pub);

@@ -353,10 +353,11 @@ typedef struct {
   const char *ohfd_token;    /* the call's ownership token; NULL = none          */
   gboolean    ohfd_spots;    /* the frames too, not only the heartbeats          */
   guint       ohfd_hb_s;     /* 0 = SKIM_IGATE_OHFD_HB_S (the gate: less)        */
-  /* one went out, at t (unix s) — from a sender's thread, no lock held; line =
-   * the packet as APRS-IS got it (NULL for SondeHub and ohfd.org); NULL =
-   * nobody counts (igate_hist.h keeps them) */
-  void      (*sent)(SkimIgateSent kind, gint64 t, const char *line, gpointer user);
+  /* one went out, at t (unix s) — from a sender's thread, no lock held; text =
+   * what the service got (APRS-IS the line, SondeHub and ohfd.org the JSON);
+   * id: the frame's, the same for every service it went to, 0 = one goes to
+   * one alone; NULL = nobody counts (igate_hist.h keeps them) */
+  void      (*sent)(SkimIgateSent kind, gint64 id, gint64 t, const char *text, gpointer user);
   gpointer    sent_user;
 } SkimHdIgateConfig;
 
