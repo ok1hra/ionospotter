@@ -369,9 +369,10 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--layer-1);
   background-image: radial-gradient(circle, var(--accent) 1.1px, transparent 1.5px); }
 .st-side { padding: var(--space-5) var(--space-5); min-width: 0; }
 /* the map stays in sight while the bands and the cluster scroll beside it (a supporting pane); one taller
-   than the window scrolls with the page (app.js stLayout, .tall), in one column it stands over the rest */
+   than the window scrolls with the page (app.js stLayout, .tall), in one column it stands over the rest;
+   sticky it is a layer of its own: over .st-side, or the right half of its line's grip is under it */
 @media (min-width: 1056px) {
-  .st-top:not(.low) > .st-map:not(.tall) { position: sticky; top: var(--hdr-h, var(--shell-bar)); align-self: start; border-right: 0; }
+  .st-top:not(.low) > .st-map:not(.tall) { position: sticky; z-index: 1; top: var(--hdr-h, var(--shell-bar)); align-self: start; border-right: 0; }
   .st-top:not(.low) > .st-side { border-left: 1px solid var(--line); }
 }
 .map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }

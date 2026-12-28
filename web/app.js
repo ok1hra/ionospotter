@@ -1490,19 +1490,25 @@ function placeDxc() {
 // mouse (Dan, same day: "horní lišta zasouvací … jen v tomto úzkém setupu").
 // The window's own size decides, never the layout's — no flapping: whether the
 // normal map fits is asked under the whole top bar, the room is the folded one's.
+// The normal map dragged wider than fits turns the page low too, and there the
+// same line taken back gives the two columns back (Dan, 2026-12-28: "při návratu
+// rozměru se nepřepne zpět na dva sloupce"): stLow.line.
 const ST_LOW_LADDER = 600;    // the bands' column reserved, wider as far as the ladder needs (its narrowest + padding)
 const ST_LOW_DXC = 828;       // the DX cluster's column reserved: its first look whole (hra3 with phasing: 800 px) + padding
 const ST_LOW_DXC_MIN = 360;   // … and the narrowest the line may leave it (as the normal page's side)
 const ST_LOW_MAP = 260;       // the map at its smallest (map.js)
 const ST_LOW_PAD = 8;         // the map's room above and below it
 const ST_LOW_STRIP = 8;       // what shows of the folded top bar (app.css body.hdr-fold)
+const ST_LOW_BACK = 16;       // how far under the switch the map's line gives the two columns back: taking its grip moves it a few px
 // head: the normal map's title and bar over its canvas; ladMin: the ladder at its narrowest without the active
 // decoders, padding and all; lad: the bands' column reserved (all measured; col: the one set); pre: the lines
 // over the map (#whatis, the warnings); fit: the map the window decides by, map: the one drawn (fit, or the
-// line left of the bands dragged), tall: the most the room's height holds
-const stLow = { on: false, fit: 0, map: 0, tall: 0, head: 74, lad: ST_LOW_LADDER, ladMin: ST_LOW_LADDER, col: 0, pre: 0 };
+// line left of the bands dragged), tall: the most the room's height holds; wide: the widest column whose normal
+// map fits the window; line: low by the map's line dragged over it, not by the window
+const stLow = { on: false, line: false, fit: 0, map: 0, tall: 0, wide: 0, head: 89, lad: ST_LOW_LADDER, ladMin: ST_LOW_LADDER, col: 0, pre: 0 };
 let stKept = 0;               // the map's width the line was dragged to (px; 0 = the default)
 try { stKept = Number(localStorage.getItem('ionospotter-mapw')) || 0; } catch (e) { /* private */ }
+let stKeptHere = false;       // … dragged so in the window as large as it is now
 let stLadKept = 0;            // the bands' column the line right of it was dragged to (a low window; 0 = the default)
 try { stLadKept = Number(localStorage.getItem('ionospotter-ladw')) || 0; } catch (e) { /* private */ }
 let stLowMapKept = 0;         // the map the line left of the bands was dragged to (a low window; 0 = the default)
@@ -1554,12 +1560,14 @@ function stLayout() {
   document.documentElement.style.setProperty('--hdr-h', `${hh}px`);   // where the rail and what sticks begin
   const mainW = $('main').clientWidth;                          // the window without the rail
   const full = innerHeight - hh - stLow.pre, room = innerHeight - ST_LOW_STRIP - stLow.pre;
-  const col = stKept || stMapCol(mainW);                          // the normal map's column, its canvas 32 px narrower
+  const own = stMapCol(mainW), col = stKept || own;               // the normal map's column, its canvas 32 px narrower
+  stLow.wide = Math.floor(full - stLow.head + 32);
   const fit = Math.floor(Math.min(room - 2 * ST_LOW_PAD, mainW - 21 - stLow.lad - ST_LOW_DXC));
-  const low = innerWidth >= 1312 && full < stLow.head + col - 32 && fit >= ST_LOW_MAP;
+  const low = innerWidth >= 1312 && col > stLow.wide && fit >= ST_LOW_MAP;
+  stLow.line = low && stKept > 0 && (own <= stLow.wide || stKeptHere);
   map.classList.toggle('tall', !low && map.offsetHeight > innerHeight - hh);   // taller than the window: it scrolls with the page
   stLow.tall = room - 2 * ST_LOW_PAD;
-  const lmap = low ? stLowMap(stLowMapKept || fit) : 0;
+  const lmap = low ? stLowMap(stLow.line ? stKept - 21 : stLowMapKept || fit) : 0;
   const lcol = low ? stLadCol(lmap) : 0;
   const changed = low !== stLow.on || (low && (fit !== stLow.fit || lmap !== stLow.map || lcol !== stLow.col));
   top.style.setProperty('--st-room', `${room}px`);              // a low window's columns: as tall as the room
@@ -1605,7 +1613,7 @@ function stAge() {
   }
 }
 wideDxc.addEventListener('change', placeDxc);
-addEventListener('resize', stLayout);
+addEventListener('resize', () => { stKeptHere = false; stLayout(); });
 if (typeof ResizeObserver !== 'undefined') {           // the top bar wraps, Unsaved shows; the ladder fills; a line over the map
   const ro = new ResizeObserver(() => stLayout());
   for (const s of ['header', '.st-map', '#ladder', '#whatis', '#rollback', '#dcw-warn', '#rmem-warn']) if ($(s)) ro.observe($(s));
@@ -1618,14 +1626,23 @@ placeDxc();
 // (kept in the browser). In a low, wide window it sets the map there (the
 // map as tall as the room at most; kept apart: the normal map's width decides
 // whether the window is low, a width dragged here must not), the bands and
-// the DX cluster taking the rest; each width comes back with its page.
+// the DX cluster taking the rest; each width comes back with its page. Where
+// the line itself made the page low (stLow.line) it goes on setting the normal
+// map's width, so taken back it brings the two columns back.
 (() => {
   const top = $('.st-top'), handle = $('#st-split');
   const set = (px) => {
     const w = Math.round(Math.max(300, Math.min(top.clientWidth - 360, px)));
-    stKept = w;
-    stCols();
-    return w;
+    stKeptHere = true;
+    if (!stLow.on) { stKept = w; stCols(); }                    // … over stLow.wide: low (stLayout, by the observer on the map)
+    else if (w < Math.min(stLow.wide, stLowMap(Infinity) + 21) - ST_LOW_BACK) { stKept = w; stLayout(); }   // the two columns back
+    else {
+      stKept = Math.max(w, stLow.wide + 1);
+      stLow.map = stLowMap(stKept - 21);
+      stLow.col = stLadCol(stLow.map);
+      stCols();
+    }
+    return stKept;
   };
   const setLow = (px) => {                                      // the map's column: the map + its padding and line
     stLowMapKept = stLow.map = stLowMap(px - 21);
@@ -1638,16 +1655,16 @@ placeDxc();
   handle.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const x = e.clientX - top.getBoundingClientRect().left;
-    const low = stLow.on, w = low ? setLow(x) : set(x);
+    const own = stLow.on && !stLow.line, w = own ? setLow(x) : set(x);   // own: low by the window
     cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => { if (typeof SkMap !== 'undefined') SkMap.redraw(); if (low) drawLadderHeat(); toTop(); });
-    try { localStorage.setItem(low ? 'ionospotter-lowmapw' : 'ionospotter-mapw', String(w)); } catch (err) { /* private */ }
+    raf = requestAnimationFrame(() => { if (typeof SkMap !== 'undefined') SkMap.redraw(); if (stLow.on) drawLadderHeat(); toTop(); });
+    try { localStorage.setItem(own ? 'ionospotter-lowmapw' : 'ionospotter-mapw', String(w)); } catch (err) { /* private */ }
   });
   const end = () => { dragging = false; handle.classList.remove('on'); stLayout(); };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
   handle.addEventListener('dblclick', () => {                   // back to the default
-    if (stLow.on) {
+    if (stLow.on && !stLow.line) {
       stLowMapKept = 0;
       try { localStorage.removeItem('ionospotter-lowmapw'); } catch (err) { /* private */ }
       stLow.map = stLowMap(stLow.fit);

@@ -562,8 +562,9 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   code. Gates `pano-ask`, `headless-mock`, `server-mock`. → docs/SERVER.md ("Asking")
 - **A low, wide window** (`stLayout` in app.js, `SkMap.compact`) — Status in
   three columns that scroll apart, the map's menus in its corners, a folding
-  top bar, an own window. Decided by the window alone, never by the layout
-  or a dragged line; its widths are kept apart from `ionospotter-mapw`. →
+  top bar, an own window. Decided by the window and the normal map's width
+  (`ionospotter-mapw`), never by the layout it makes; its own widths are kept
+  apart. Low by the map's line (`stLow.line`), the line leads back. →
   docs/WEB.md ("A low, wide window")
 - **A new version reloads the page** (status.json `build`; `newVersion` in
   app.js, `web/hardreload.js`) — on another build the page reloads itself

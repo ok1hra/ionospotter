@@ -344,10 +344,21 @@ wide window".
   map of `ST_LOW_MAP` (260) + the bands' column (`ST_LOW_LADDER` 600, or
   the ladder's measured min-content without the active decoders + 28) +
   the DX cluster's `ST_LOW_DXC` (828: hra3's first look with phasing is
-  800). **Decided by the window alone** — its size, the whole top bar, the
-  lines over the map, the ladder's narrowest (ResizeObserver on those) —
-  never by the layout it makes or a line dragged, so it cannot flap
-  (`stLow.fit` is the window's decision, `stLow.map` the map drawn).
+  800). **Decided by the window and the normal map's width** — its size,
+  the whole top bar, the lines over the map, the ladder's narrowest
+  (ResizeObserver on those), `stKept` — never by the layout it makes or a
+  width dragged in it, so it cannot flap (`stLow.fit` is the window's
+  decision, `stLow.map` the map drawn).
+- **Low by the line** (`stLow.line`; 2026-12-28, Dan: "při návratu rozměru se
+  nepřepne zpět na dva sloupce"): in a window whose default map fits
+  (1920 × 962), the normal map dragged over `stLow.wide`, the widest column
+  that fits, makes the page low. There `#st-split` goes on setting
+  `ionospotter-mapw` (the map drawn = it less 21 px), and `ST_LOW_BACK` (16
+  px) under the switch — or under the widest map the three columns can hold,
+  if that is less — the two columns are back; a double click brings them
+  back at the default. Until then the line set `ionospotter-lowmapw` there
+  and nothing led back, not even a reload. The same in a window low by its
+  size while the line made it so in it (`stKeptHere`, off at a resize).
 - **The layout** (`.st-top.low`, its height `--st-room`): the page does
   not scroll; the bands' and the DX cluster's columns scroll each on their
   own (`overscroll-behavior: contain`); Details and the footer at the end
@@ -365,9 +376,9 @@ wide window".
   `#st-split` (left of the bands) sets the map — `stLowMap`: 260 ≤ it ≤
   the room's height and the width less the ladder's narrowest and 360, the
   DX cluster giving way first (`stLadCol`); localStorage
-  `ionospotter-lowmapw`. Both apart from `ionospotter-mapw` (the normal
-  page's map), which decides low or not: a low window's width must not
-  move that decision. A double click puts a line back. The heat canvas in
+  `ionospotter-lowmapw` (but low by the line, above). Both apart from
+  `ionospotter-mapw` (the normal page's map), which decides low or not: a
+  low window's width must not move that decision. A double click puts a line back. The heat canvas in
   a scrolled column adds its scrollTop.
 - **The folded bar** (`body.hdr-fold`, on Status in a low window only):
   the header fixed and translated up to an 8-px strip (`ST_LOW_STRIP`),
