@@ -1885,8 +1885,6 @@
       <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">the project's page</a>: the download, the manual, the sources, every credit and licence</p>
   </div>
 </dialog>
-<script src="ladder.js"></script>
-<script src="app.js"></script>
 <dialog id="inbox" class="about inbox" aria-labelledby="ib-title">
   <div class="ab-head"><span id="ib-title" class="ab-title">Messages to the station</span>
     <span class="mut" id="ib-sum"></span>
@@ -1902,5 +1900,8 @@
   <div class="os-list" id="os-list"></div>
   <p class="mut small">Received from the air, unverified: a file is downloaded, never opened here.</p>
 </dialog>
+<!-- app.js last: what stands under it is not there yet when it looks for it, and its buttons do nothing (the inbox could not be closed until 2026-12-28; lint.mjs) -->
+<script src="ladder.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

@@ -136,6 +136,7 @@ nav .nav-end[hidden] + *, nav .nav-end[hidden] + [hidden] + * { margin-top: auto
 .inbox-note .ib-from { font-weight: var(--weight-regular); }
 @keyframes ib-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--warn); } 50% { box-shadow: 0 0 0 5px transparent; } }
 @media (prefers-reduced-motion: reduce) { .inbox-note.new { animation: none; } }
+@media (max-width: 671px) { .inbox-note .ib-from { display: none; } }   /* a phone's bar has no room for who; the messages say it */
 /* … the folded top bar's strip amber while some are new */
 body.hdr-fold.inbox-new > header::after { background: var(--warn); width: 120px; height: 4px; }
 .inbox { width: min(760px, calc(100vw - 32px)); }
