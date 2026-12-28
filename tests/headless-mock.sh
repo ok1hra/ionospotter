@@ -23,10 +23,17 @@ set -uo pipefail
 
 HL=$1
 T=$(mktemp -d "${TMPDIR:-/tmp}/ionospotter-mock.XXXXXX")
-PID=
-MQPID=
-OUTPID=
-cleanup() { [[ -n $PID ]] && kill "$PID" 2>/dev/null; [[ -n $MQPID ]] && kill "$MQPID" 2>/dev/null; [[ -n $OUTPID ]] && kill "$OUTPID" 2>/dev/null; rm -rf "$T"; }
+# Every job still running goes, whichever it is, and its folder only after it: a
+# run cut short left the v4 instance behind (no pid of it here), its v4.ini gone
+# before it was read — so it wrote the default one, a real Red Pitaya with
+# host=auto, and took the live station's board 14 h later (2026-12-28)
+cleanup() {
+  local p
+  for p in $(jobs -pr); do kill "$p" 2>/dev/null; done
+  for _ in $(seq 100); do [[ -z $(jobs -pr) ]] && break; sleep 0.1; done
+  for p in $(jobs -pr); do pkill -KILL -P "$p"; kill -KILL "$p" 2>/dev/null; done   # -P: a timeout's program
+  rm -rf "$T"
+}
 trap cleanup EXIT
 
 fails=0
@@ -92,7 +99,6 @@ while True:
     threading.Thread(target=serve, args=(c,), daemon=True).start()
 PY
 python3 -I "$T/broker.py" "$MQP" > "$T/broker.log" 2>&1 &
-MQPID=$!
 cat > "$T/headless.ini" <<EOF
 [radio]
 type=mock
@@ -162,6 +168,8 @@ export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
 export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((GP + 5))   # never the LAN's instances
+NORADIO=127.0.0.1:9                      # never the LAN's Red Pitaya, whatever config a run ends up with
+export SKIM_HPSDR_DISCOVER=$NORADIO
 export SKIM_DISK_FIRST_S=0                              # the disk's first sample at once
 export SKIM_MOCK_OUT=1                                  # what the mock gives may go out — to stand-ins; and the question about the Panorama here too
 unset SKIM_DEEPCW_MODEL SKIM_CW_ENGINE
@@ -662,7 +670,6 @@ check "log: both query helpers shut in (their sandbox's line)" $?
 
 kill -TERM "$PID"
 rc=0; wait "$PID" || rc=$?
-PID=
 [[ $rc == 0 ]]; check "SIGTERM stops it cleanly (exit 0, got $rc)" $?
 grep -q "stopped" "$T/log"; check "log: stopped" $?
 # [db] (on by default): every spot of the run in the state dir's spots.db,
@@ -810,7 +817,7 @@ F=$T/fresh/ionospotter/headless.ini
   grep -qE "no free radio \(127\.0\.0\.1 busy\) .{1,3} trying again every minute" "$T/fresh.log" && [[ $off == "False busy True" ]]
 check "first start: default ini (radio noted, host=auto), the busy radio found → keeps running, offline: busy ($off)" $?
 kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
-unset SKIM_HPSDR_DISCOVER
+export SKIM_HPSDR_DISCOVER=$NORADIO
 
 # ---- an IonoSpotter sharing its IQ (docs/SHARE.md): listed, never taken by host=auto --
 # a fake share: Pavel's reply to a plain discovery, busy + SKSH to an IonoSpotter's
@@ -858,7 +865,7 @@ kill -TERM $FPID 2>/dev/null; wait $FPID 2>/dev/null
   [[ $(grep -cE "sharing its IQ .{1,3} host=auto leaves it" "$T/fresh-sh.log") == 1 ]]
 check "host=auto: a share is said once and never started on" $?
 kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
-unset SKIM_HPSDR_DISCOVER
+export SKIM_HPSDR_DISCOVER=$NORADIO
 
 # ---- CW v4 on the mock: both bands, the network built in, the compute check -------
 # … and what a user's mock may send out (synthetic_mute; no SKIM_MOCK_OUT in this
@@ -1102,7 +1109,7 @@ grep -q "stream lost from 127.0.0.1" "$T/stall.log" && grep -q "orphan stream is
 check "a lost stream still coming to our port: stopped from it, the radio started anew, no exit 3" $?
 kill -TERM $SPID 2>/dev/null; wait $SPID 2>/dev/null
 kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
-unset SKIM_HPSDR_DISCOVER
+export SKIM_HPSDR_DISCOVER=$NORADIO
 
 if ((fails)); then
   echo "--- log"; cat "$T/log"

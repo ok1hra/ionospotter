@@ -48,7 +48,13 @@ is a 15-GB tmpfs and the gates had left 126 MB in it.
   removed whole at exit, passed or failed (gate `test-tmp`).
 - A node gate takes it from `tests/test-tmp.js`, removed on `"exit"` —
   never a `finally` around `process.exit()` (it does not run).
-- A shell gate has `trap … EXIT`.
+- A shell gate has `trap … EXIT`. It ends every job still running, waits
+  for them, and only then removes the directory (`cleanup` in
+  `headless-mock.sh`, over `jobs -pr`, not a list of pids to keep in step).
+  A `headless-mock` cut short once left its v4 instance running with its
+  config already gone: it wrote the default one (a Red Pitaya,
+  `host=auto`), waited 14 hours and took the live station's board when
+  that restarted (2026-12-28).
 - `SKIM_TEST_KEEP=1` keeps them and says where, to look at a failure.
 
 A full run with its own `TMPDIR` must leave that directory empty.
@@ -78,4 +84,5 @@ A gate never reaches the internet. Tests that start the product point
 services have their own stand-in variables (`SKIM_NDT7_LOCATE`,
 `SKIM_PPM_RBN_HOST`, `pskreporter=host:port`, a `file://` update mirror,
 a Python MQTT broker in `headless-mock`). A new outside service gets one
-too.
+too. Nor does it reach the LAN's Red Pitaya: `headless-mock` keeps
+`SKIM_HPSDR_DISCOVER` at 127.0.0.1:9 wherever no stand-in board is up.
