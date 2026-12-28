@@ -9400,6 +9400,7 @@ int main(int argc, char **argv) {
   if (c->source != SKIM_HD_SOURCE_HUB && c->source != SKIM_HD_SOURCE_MOCK) {
     char *sdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     h->rp = skim_hd_rp_new(sdir, NULL, rp_default_host(c));
+    skim_hd_rp_keep_log(h->rp, sdir);
     /* the board a probe found before: the source's limits until the next
      * probe or the agent says it (docs/BOARDS.md); [rp] board, the
      * manager's word, before both — the probe takes it too */

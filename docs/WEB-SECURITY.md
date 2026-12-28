@@ -85,6 +85,16 @@ released; `hub-mock`: the hub's PTT holds its worker's decoders too. How
 the decoders are held (at a block's ingress, the hub's frame flag):
 [OPERATIONS.md](OPERATIONS.md), "The station's PTT".
 
+## The board's log
+
+A managed Red Pitaya's agent sends its log here (UDP, agent 0.13;
+`src/headless/rp_log.c`, REDPITAYA.md "The board's log on the PC"). The port
+is the kernel's choice, bound to this PC's address towards the board only;
+nothing is ever answered. A datagram counts only with this run's token (128
+random bits, given to the agent over ssh), at most 2 kB is read of one, and
+control bytes never reach the file or the log. The lines hold LAN addresses:
+they are shown in the manager's Log tab alone.
+
 ## The shared IQ
 
 `[share]` (2026-12-19, Dan; `docs/SHARE.md`) is not the web server, but it

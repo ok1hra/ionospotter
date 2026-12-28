@@ -80,6 +80,12 @@ typedef struct {
 SkimHdRp *skim_hd_rp_new(const char *state_dir, const char *agent, const char *host);
 void      skim_hd_rp_free(SkimHdRp *rp);
 
+/* The board's log (agent 0.13: its own lines and its kernel's) from now on
+ * into <state_dir>/rp-log.txt (rp_log.h): every status asks for it. Before
+ * the first job, once — the service only: a `--redpitaya` run beside it
+ * would write the same file. */
+void      skim_hd_rp_keep_log(SkimHdRp *rp, const char *state_dir);
+
 /* Start a job; FALSE (error says why) when one already runs or the args
  * are wrong. The password is copied and wiped once used. done (may be
  * NULL) runs on the main context when the job ends. */

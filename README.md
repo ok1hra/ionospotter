@@ -1509,6 +1509,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.config/ionospotter/good-calls.txt` | Good calls uploaded on the page (MASTER.SCP's format) |
 | `~/.local/state/ionospotter/spots.tsv` | The page's spot log |
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
+| `~/.local/state/ionospotter/rp-log.txt`, `rp-log.1.txt` | The managed Red Pitaya's own log and its kernel's (1 MB each) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/inbox.tsv` | The messages JS8 and OHF carried for the station (`[inbox]`, 0600; a saved OHF file stays in `ohf/files/`) |
 | `~/.local/state/ionospotter/igate-packets.tsv` | The last 100 packets that went to APRS-IS (Statistics → Passed on → What went to APRS-IS) |

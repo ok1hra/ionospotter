@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "headless/rp_log.h"
 #include "headless/rp_manage.h"
 #include "test_tmp.h"
 
@@ -211,6 +212,120 @@ static char *run_start_parts(const char *ss, gboolean mvl0_there) {
   g_free(script);
   g_free(d);
   return log;
+}
+
+/* ---- the board's log here (rp_log.c) ---- */
+
+static char *log_file(const char *dir, const char *name) {
+  char *p = g_build_filename(dir, name, NULL), *s = NULL;
+  g_file_get_contents(p, &s, NULL, NULL);
+  g_free(p);
+  return s ? s : g_strdup("");
+}
+
+static gboolean log_file_is_empty(const char *dir) {
+  char *s = log_file(dir, "rp-log.txt");
+  const gboolean e = !*s;
+  g_free(s);
+  return e;
+}
+
+/* The kept file once it has that text (the thread writes it), ≤ 3 s. */
+static char *log_until(const char *dir, const char *text) {
+  char *s = log_file(dir, "rp-log.txt");
+  for (int i = 0; i < 150 && !strstr(s, text); i++) {
+    g_usleep(20000);
+    g_free(s);
+    s = log_file(dir, "rp-log.txt");
+  }
+  return s;
+}
+
+static guint count(const char *hay, const char *needle) {
+  guint n = 0;
+  for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle)) { n++; }
+  return n;
+}
+
+/* A datagram as the agent's: lines "seq ms src text", its uptime 100 s. */
+static gboolean feed(SkimHdRpLog *l, const char *token, const char *run, guint oldest, const char *lines) {
+  char *d = g_strdup_printf("SKRL1 %s %s 100000 %u\n%s", token, run, oldest, lines);
+  const gboolean ok = skim_hd_rp_log_take(l, d, strlen(d));
+  g_free(d);
+  return ok;
+}
+
+static void log_checks(void) {
+  char *dir = g_build_filename(T, "log", NULL);
+  g_mkdir_with_parents(dir, 0755);
+  SkimHdRpLog *l = skim_hd_rp_log_new(dir);
+  char *ask = skim_hd_rp_log_ask(l, "127.0.0.4");
+  char ip[16] = "", token[33] = "", run[9] = "";
+  unsigned port = 0;
+  unsigned long long upto = 9;
+  check("log: what the agent is told — this PC's address, a port, a token, nothing here yet",
+        ask && sscanf(ask, "log %15s %u %32s %8s %llu", ip, &port, token, run, &upto) == 5 &&
+            strcmp(ip, "127.0.0.1") == 0 && port > 0 && strlen(token) == 32 && strcmp(run, "00000000") == 0 && upto == 0);
+  char *again = skim_hd_rp_log_ask(l, "127.0.0.4");
+  check("… asked again: the same socket and token", g_strcmp0(ask, again) == 0);
+  g_free(again);
+  g_free(ask);
+  check("… no way to a name: not asked", skim_hd_rp_log_ask(l, "board.example") == NULL);
+
+  check("another's token: dropped", !feed(l, "00000000000000000000000000000000", "0000abcd", 1, "1 5 a forged\n") &&
+        !feed(l, "", "0000abcd", 1, "1 5 a forged\n"));
+  check("ours: taken", feed(l, token, "0000abcd", 1, "1 90000 a one\n2 90500 k3 two \x1b[31m; %s\n"));
+  feed(l, token, "0000abcd", 1, "5 99000 a five\n");           /* 3 and 4 lost on the way */
+  ask = skim_hd_rp_log_ask(l, "127.0.0.4");
+  check("a datagram lost: the next one is kept, asked again from the last whole one",
+        has(ask, " 0000abcd 2"));
+  g_free(ask);
+  feed(l, token, "0000abcd", 1, "3 98000 a three\n4 98500 k6 four\n5 99000 a five\n");
+  char *f = log_file(dir, "rp-log.txt");
+  check("… what was sent again is written once", count(f, " five\n") == 1 && count(f, " three\n") == 1 && count(f, "\n") == 5);
+  check("… the line: the run, its number, who, the text without control bytes",
+        has(f, "Z 0000abcd 1 agent one\n") && has(f, "Z 0000abcd 2 kernel.3 two  [31m; %s\n") && has(f, "Z 0000abcd 4 kernel.6 four\n"));
+  {
+    /* line 1 is 10 s older than the datagram: its time says so */
+    char *first = g_strndup(f, 24);
+    GDateTime *t = g_date_time_new_from_iso8601(first, NULL);
+    const double age = t ? g_get_real_time() / 1e6 - (double)g_date_time_to_unix(t) : 0;
+    check("… the time it was written on the board, by its uptime", age > 9 && age < 15);
+    if (t) { g_date_time_unref(t); }
+    g_free(first);
+  }
+  g_free(f);
+  feed(l, token, "0000abcd", 20, "20 99500 a twenty\n");       /* 6…19 no longer kept there */
+  ask = skim_hd_rp_log_ask(l, "127.0.0.4");
+  check("lines gone at the board are not waited for", has(ask, " 0000abcd 20"));
+  g_free(ask);
+  skim_hd_rp_log_free(l);
+
+  l = skim_hd_rp_log_new(dir);
+  ask = skim_hd_rp_log_ask(l, "127.0.0.4");
+  check("after a restart here: from the file's last line, with a new token", has(ask, " 0000abcd 20") && !has(ask, token));
+  sscanf(ask, "log %*s %*u %32s", token);
+  g_free(ask);
+  feed(l, token, "0000beef", 1, "1 5 a one\n");
+  ask = skim_hd_rp_log_ask(l, "127.0.0.4");
+  check("the agent started again: its lines from 1", has(ask, " 0000beef 1"));
+  g_free(ask);
+  GString *big = g_string_new(NULL);
+  char *x = g_strnfill(200, 'x');
+  for (guint i = 2; i < 6000; i++) {
+    g_string_printf(big, "%u 5 k6 %s\n", i, x);
+    feed(l, token, "0000beef", 1, big->str);
+  }
+  g_string_free(big, TRUE);
+  g_free(x);
+  f = log_file(dir, "rp-log.txt");
+  char *f1 = log_file(dir, "rp-log.1.txt");
+  check("the file: 1 MB at most, the one before it kept, no more",
+        strlen(f) && strlen(f) <= SKIM_HD_RP_LOG_MAX && strlen(f1) && strlen(f1) <= SKIM_HD_RP_LOG_MAX && has(f, " 5999 kernel.6 "));
+  g_free(f);
+  g_free(f1);
+  skim_hd_rp_log_free(l);
+  g_free(dir);
 }
 
 /* A raw Protocol 1 start from a socket of ours: the IP is then busy. */
@@ -447,14 +562,15 @@ int main(int argc, char **argv) {
   check("both IPs answer as the agent, idle",
         has(j, "{\"host\":\"127.0.0.4\",\"state\":\"idle\",\"agent\":true}") &&
             has(j, "{\"host\":\"127.0.0.5\",\"state\":\"idle\",\"agent\":true}") &&
-            has(j, "\"agent\":\"ionospotter-rp 0.12\"") && has(j, "\"stock\":false"));
+            has(j, "\"agent\":\"ionospotter-rp 0.13\"") && has(j, "\"stock\":false"));
   g_free(j);
 
   check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
   j = skim_hd_rp_json(rp);
   check("… the agent's JSON, inst B on IN2 for RX2",
-        has(j, "\"status\":{\"agent\":\"0.12\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
+        has(j, "\"status\":{\"agent\":\"0.13\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
   g_free(j);
+  check("… and no log of the board's unless asked for", log_file_is_empty(state));
   SkimHdRpReadings rd;
   check("… its readings: the load (the sim has no FPGA sensor: NaN)",
         skim_hd_rp_readings(rp, &rd) && !isnan(rd.load1) && isnan(rd.fpga_c));
@@ -466,9 +582,25 @@ int main(int argc, char **argv) {
   check("… taken: the next minute knows nothing until a status comes",
         isnan(rm.overflows) && isnan(rm.clips[0]) && isnan(rm.peak_db[0]));
 
+  log_checks();
+  skim_hd_rp_keep_log(rp, state);               /* the service: every status asks for the board's log */
+  check("status, with the board's log", run_job(rp, SKIM_HD_RP_STATUS, NULL));
+  char *lf = log_until(state, "orphan stop after");
+  check("… the agent's start is in rp-log.txt", has(lf, " 1 agent ") && has(lf, "orphan stop after"));
+  g_free(lf);
+  j = skim_hd_rp_json(rp);
+  check("… the status itself as before", has(j, "\"status\":{\"agent\":\"0.13\""));
+  g_free(j);
+
   SkimHdRpArgs sel = { .sel_a = 0x05, .sel_b = 0x00, .persist = TRUE };
   check("inputs set live and kept", run_job(rp, SKIM_HD_RP_SEL, &sel));
+  lf = log_until(state, "inputs 0x05");
+  check("… a line of the agent's is here before the next status", has(lf, "inputs 0x05"));
+  g_free(lf);
   run_job(rp, SKIM_HD_RP_STATUS, NULL);
+  lf = log_file(state, "rp-log.txt");
+  check("… and no line twice", count(lf, "inputs 0x05") == 1 && count(lf, "orphan stop after") == 1);
+  g_free(lf);
   j = skim_hd_rp_json(rp);
   check("… the agent took them", has(j, "\"sel\":5") && !has(j, "\"sel\":2"));
   g_free(j);
