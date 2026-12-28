@@ -111,7 +111,10 @@ gboolean skim_up_state_parse(const char *msg, gsize len, gint64 *ts,
  * what a QTH decodes), a message each: {"t":"band","i":K,"of":N,"b":"20m",
  * "lo":Hz,"hi":Hz,"in":1|2|3,"m":"CW=cw-v4.1 FT8=14074000,14090000 …"} — in:
  * IN1, IN2 or both phased; m: a mode and its engine, or its dials in Hz. A
- * server of before passes over it. */
+ * server of before passes over it.
+ * "x" (2026-12-28): the evidence extractor that decides CW's and RTTY's spots,
+ * by its version's name: "CW=v2.1 RTTY=balanced"; "" = none (an engine whose
+ * text it does not read). A station of before says no "x": ext_said FALSE. */
 #define SKIM_UP_BANDS_MAX 32
 typedef struct {
   guint   i, of;
@@ -119,10 +122,12 @@ typedef struct {
   guint64 lo, hi;
   guint   in;
   char    modes[400];
+  gboolean ext_said;
+  char    ext[64];
 } SkimUpBand;
 char    *skim_up_band_json(const SkimUpBand *b);
-/* FALSE = not one, or a value out of its range (modes: letters, digits and
- * "=.,- " alone). */
+/* FALSE = not one, or a value out of its range (modes, ext: letters, digits
+ * and "=.,- " alone). */
 gboolean skim_up_band_parse(const char *msg, gsize len, SkimUpBand *b);
 
 /* ---- the waterfall relay: binary messages ------------------------------------- *

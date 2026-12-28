@@ -41,6 +41,9 @@ function invent(now) {
 // how each station's bands are set, as /api/station says it (uplink_proto.h SkimUpBand); VK3TST is of before: none
 const DIALS = { FT8: [1840, 3573, 7074, 10136, 14074, 18100, 21074, 28074], FT4: [3575, 7047.5, 14080, 21140, 28180], JS8: [3578, 7078, 14078, 21078, 28078],
   WSPR: [1836.6, 3568.6, 7038.6, 14095.6, 21094.6, 28124.6], JTTY: [3590, 7090, 14090, 21090], OHF: [7110, 14103, 14110, 21110] };
+const EXT = { G0TST: 'gated', W1TST: 'learned-0.2o', JA1TST: 'strict-0.1' };           // DL0TST is of before: it does not say
+// here before, not now: the newest first (clients.c)
+const OFF = [{ call: 'PY2TST', loc: 'GG66', name: 'moving house', version: '0.20.2', ago: 5400 }, { call: 'ZL1TST', loc: 'RF73', name: '', version: '0.19.0', ago: 86400 * 9 }, { call: 'OK3TST', loc: '', name: '', version: '', ago: 86400 * 41 }];
 function bandsOf(call) {
   const s = ST.find((x) => x.call === call);
   if (!s) return null;
@@ -50,7 +53,8 @@ function bandsOf(call) {
   return { ok: true, call, bands: [...by].map(([band, on], i) => {
     const lo = Math.floor(KHZ[band] / 50) * 50, hi = lo + [96, 192][i % 2], inn = (d) => d.filter((x) => x >= lo && x < hi);
     const modes = [...on, ...(i % 3 === 0 && !on.includes('RTTY') ? ['RTTY'] : [])];          // one set, not decoding now
-    return { band, lo: lo * 1000, hi: hi * 1000, in: 1 + (i % 3), modes: modes.map((m) => `${m}=${m === 'CW' ? 'cw-v4.1' : m === 'RTTY' ? 'rtty-deep' : (inn(DIALS[m]).length ? inn(DIALS[m]) : [KHZ[band] + 60]).map((k) => Math.round(k * 1000)).join(',')}`).join(' ') };
+    return { band, lo: lo * 1000, hi: hi * 1000, in: 1 + (i % 3), modes: modes.map((m) => `${m}=${m === 'CW' ? 'cw-v4.1' : m === 'RTTY' ? 'rtty-deep' : (inn(DIALS[m]).length ? inn(DIALS[m]) : [KHZ[band] + 60]).map((k) => Math.round(k * 1000)).join(',')}`).join(' '),
+      ...(call === 'DL0TST' ? {} : { ext: modes.map((m) => (m === 'CW' ? `CW=${EXT[call] || 'v2.1'}` : m === 'RTTY' ? 'RTTY=balanced' : '')).filter(Boolean).join(' ') }) };
   }) };
 }
 // the same numbers at every run
@@ -70,7 +74,8 @@ export function answer(url, method, spots) {
   }
   if (p === '/api/stations') {
     return { name: 'IonoSpotter Panorama', version: '0.0.0', now, telnet: 7, telnet_at: 'spots.example.org:7300', ops: 4, note,
-      stations: ST.map((s, i) => ({ ...s, stats: s.wf && s.call !== 'W1TST', version: ['0.20.2', '0.20.2', '0.20.1', '0.19.0', '0.20.2', '0.18.12', '0.17.9'][i], since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })) };
+      stations: ST.map((s, i) => ({ ...s, stats: s.wf && s.call !== 'W1TST', version: ['0.20.2', '0.20.2', '0.20.1', '0.19.0', '0.20.2', '0.18.12', '0.17.9'][i], since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })),
+      offline: OFF.map(({ ago, ...s }) => ({ ...s, last: Math.round(now - ago) })) };
   }
   if (p === '/api/station') return bandsOf(u.searchParams.get('call')) || { ok: false, error: 'this station is not online' };
   if (p === '/api/compare/stations') return { ok: true, stations: ST.map((s) => ({ call: s.call, first: now - 9e6, last: now - 60 })) };

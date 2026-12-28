@@ -64,9 +64,12 @@ void       skim_srv_up_free(SkimSrvUp *u);
  *   "on":["20m:CW",…],"spots30":N?}, …] — the stations online now;
  * spots30 from counts (station → N) when given. */
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts);
-/* {"ok":true,"call","bands":[{"band","lo","hi" (Hz),"in":1|2|3,"modes"},…]} —
- * how call's bands are set, as it said (SkimUpBand); "bands":null = a station
- * of before that says none. NULL = not online. */
+/* The stations not online now that were here after since (unix s), as
+ * skim_srv_clients_offline_json gives them. */
+char *skim_srv_up_offline_json(SkimSrvUp *u, gint64 since);
+/* {"ok":true,"call","bands":[{"band","lo","hi" (Hz),"in":1|2|3,"modes","ext"},…]} —
+ * how call's bands are set, as it said (SkimUpBand); "bands":null, a band
+ * without "ext" = a station of before that says none. NULL = not online. */
 char *skim_srv_up_bands_json(SkimSrvUp *u, const char *call);
 
 /* A relay message to a station online that shares its waterfall; FALSE =

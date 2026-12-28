@@ -408,6 +408,7 @@ char *skim_up_band_json(const SkimUpBand *b) {
   kv(o, "b", b->band, TRUE);
   g_string_append_printf(o, ",\"lo\":%" G_GUINT64_FORMAT ",\"hi\":%" G_GUINT64_FORMAT ",\"in\":%u", b->lo, b->hi, b->in);
   kv(o, "m", b->modes, TRUE);
+  if (b->ext_said) { kv(o, "x", b->ext, TRUE); }
   g_string_append_c(o, '}');
   return g_string_free(o, FALSE);
 }
@@ -421,9 +422,12 @@ gboolean skim_up_band_parse(const char *msg, gsize len, SkimUpBand *b) {
       !skim_up_str_field(msg, len, "m", b->modes, sizeof(b->modes))) {
     return FALSE;
   }
+  b->ext_said = skim_up_str_field(msg, len, "x", b->ext, sizeof(b->ext));
+  if (!b->ext_said) { memset(b->ext, 0, sizeof(b->ext)); }
   if (!of || of > SKIM_UP_BANDS_MAX || i >= of || in < 1 || in > 3 || b->lo >= b->hi || b->hi > 60000000 || !b->band[0]) { return FALSE; }
   for (const char *c = b->band; *c; c++) { if (!g_ascii_isalnum(*c) && *c != '-') { return FALSE; } }
   for (const char *c = b->modes; *c; c++) { if (!g_ascii_isalnum(*c) && !strchr("=.,- ", *c)) { return FALSE; } }
+  for (const char *c = b->ext; *c; c++) { if (!g_ascii_isalnum(*c) && !strchr("=.,- ", *c)) { return FALSE; } }
   b->i = (guint)i;
   b->of = (guint)of;
   b->in = (guint)in;

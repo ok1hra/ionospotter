@@ -219,13 +219,19 @@ static void checks(void) {
 
   /* a band as it is set: there and back, and what is no such thing */
   {
-    SkimUpBand b = { .i = 1, .of = 3, .band = "20m-2", .lo = 14000000, .hi = 14096000, .in = 3, .modes = "CW=cw-v4.1 FT8=14074000,14090000 " }, g;
+    SkimUpBand b = { .i = 1, .of = 3, .band = "20m-2", .lo = 14000000, .hi = 14096000, .in = 3, .modes = "CW=cw-v4.1 FT8=14074000,14090000 ",
+                     .ext_said = TRUE, .ext = "CW=learned-0.2o RTTY=balanced" }, g;
     char *j = skim_up_band_json(&b);
     char ty[24];
     CHECK(skim_up_type(j, strlen(j), ty, sizeof(ty)) && strcmp(ty, "band") == 0, "a band's message: its type");
     CHECK(skim_up_band_parse(j, strlen(j), &g) && memcmp(&g, &b, sizeof(g)) == 0, "a band's message there and back: %s", j);
     g_free(j);
+    static const char OLD[] = "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"CW=cw-v4.1 \"}";
+    static const char NONE[] = "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"CW=cw-v2 \",\"x\":\"\"}";
+    CHECK(skim_up_band_parse(OLD, strlen(OLD), &g) && !g.ext_said, "a station of before: a band, no word of its extractors");
+    CHECK(skim_up_band_parse(NONE, strlen(NONE), &g) && g.ext_said && !g.ext[0], "a band no extractor decides");
     static const char *const BAD[] = {
+      "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"\",\"x\":\"CW=<b>\"}",
       "{\"t\":\"band\",\"i\":3,\"of\":3,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"\"}",
       "{\"t\":\"band\",\"i\":0,\"of\":99,\"b\":\"20m\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"\"}",
       "{\"t\":\"band\",\"i\":0,\"of\":1,\"b\":\"<b>\",\"lo\":1,\"hi\":2,\"in\":1,\"m\":\"\"}",
@@ -258,8 +264,50 @@ static void checks(void) {
   }
 }
 
+/* clients.tsv: a file of before read, how a station was last here kept over a
+ * restart, who is in the list of those offline and in what order */
+static void last_here(void) {
+  char *dir = skim_test_tmpdir("skim-srv-XXXXXX", NULL), *f = g_build_filename(dir, "clients.tsv", NULL);
+  g_file_set_contents(f, "# ionospotter-server clients 1\nOK1A\tkeyA\t1000\t0\nOK2B\tkeyB\t1000\t0\nOK3C\tkeyC\t1000\t1\nOK4D\tkeyD\t1000\t0\n", -1, NULL);
+  GHashTable *on = g_hash_table_new(g_str_hash, g_str_equal);
+  SkimSrvClients *c = skim_srv_clients_open(dir, NULL);
+  char *j = skim_srv_clients_offline_json(c, on, 0);
+  CHECK(strcmp(j, "[]") == 0, "a file of before: when they were here is not known, none listed: %s", j);
+  g_free(j);
+  CHECK(skim_srv_clients_check(c, "OK1A", "keyA") == SKIM_SRV_KEY_OK && skim_srv_clients_check(c, "OK1A", "keyB") == SKIM_SRV_KEY_OTHER,
+        "… its keys hold");
+  skim_srv_clients_seen(c, "OK1A", "JO60", "9.9.1", "a\tname", 5000);
+  skim_srv_clients_seen_seed(c, "OK1A", 9000);    /* known already */
+  skim_srv_clients_seen_seed(c, "OK2B", 7000);
+  skim_srv_clients_seen(c, "OK3C", "JO70", "9.9.1", "", 8000);          /* blocked */
+  skim_srv_clients_seen(c, "OK4D", "JN79", "9.9.1", "", 6000);
+  skim_srv_clients_seen(c, "OK9X", "JN79", "9.9.1", "", 6000);          /* bound to nothing */
+  skim_srv_clients_free(c);
+  c = skim_srv_clients_open(dir, NULL);
+  j = skim_srv_clients_offline_json(c, on, 0);
+  CHECK(strcmp(j, "[{\"call\":\"OK2B\",\"loc\":\"\",\"name\":\"\",\"version\":\"\",\"last\":7000},"
+                  "{\"call\":\"OK4D\",\"loc\":\"JN79\",\"name\":\"\",\"version\":\"9.9.1\",\"last\":6000},"
+                  "{\"call\":\"OK1A\",\"loc\":\"JO60\",\"name\":\"a name\",\"version\":\"9.9.1\",\"last\":5000}]") == 0,
+        "kept over a restart, the last one first, a blocked one left out: %s", j);
+  g_free(j);
+  g_hash_table_add(on, "OK4D");
+  j = skim_srv_clients_offline_json(c, on, 5000);
+  CHECK(strstr(j, "OK2B") && !strstr(j, "OK4D") && !strstr(j, "OK1A"), "… not one online, nor one gone too long: %s", j);
+  g_free(j);
+  CHECK(skim_srv_clients_check(c, "OK2B", "keyA") == SKIM_SRV_KEY_OTHER && skim_srv_clients_check(c, "OK3C", "keyC") == SKIM_SRV_KEY_BLOCKED,
+        "… the keys and the block too");
+  skim_srv_clients_free(c);
+  g_hash_table_destroy(on);
+  char *rm = g_strdup_printf("rm -rf '%s'", dir);
+  if (system(rm) != 0) { g_printerr("could not remove %s\n", dir); }
+  g_free(rm);
+  g_free(f);
+  g_free(dir);
+}
+
 int main(void) {
   checks();
+  last_here();
 
   char *dir = skim_test_tmpdir("skim-srv-XXXXXX", NULL);
   char *state = g_build_filename(dir, "state", NULL);
@@ -304,11 +352,22 @@ int main(void) {
   CHECK(strstr(sj, "\"call\":\"OK1HRA\"") && strstr(sj, "\"loc\":\"JO60\"") && strstr(sj, "\"dropped\":1"),
         "online, locator cut to 4, one dropped: %s", sj);
   g_free(sj);
+  char *oj = skim_srv_up_offline_json(s.up, 0);
+  CHECK(strcmp(oj, "[]") == 0, "… and not among those offline: %s", oj);
+  g_free(oj);
 
   /* 2. the server away: spotted meanwhile, sent after, once */
   server_stop(&s);
   St rs = { a, "retrying", NULL };
   CHECK(wait_for(has_state, &rs, 10), "A sees the server gone");
+  {
+    GHashTable *none = g_hash_table_new(g_str_hash, g_str_equal);
+    oj = skim_srv_clients_offline_json(cl, none, g_get_real_time() / G_USEC_PER_SEC - 60);
+    CHECK(strstr(oj, "{\"call\":\"OK1HRA\",\"loc\":\"JO60\",\"name\":\"gate\",\"version\":\"9.9.1\",\"last\":"),
+          "a server that stops keeps who was here, as what and when: %s", oj);
+    g_free(oj);
+    g_hash_table_destroy(none);
+  }
   x = spot("JA1XYZ", 21020000);
   skim_uplink_spot(a, &x);
   x = spot("VK2ABC", 28020000);
