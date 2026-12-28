@@ -238,6 +238,9 @@ ionospotter_rp_agent_test = executable('ionospotter-rp-agent-test',
 test('rp-agent', ionospotter_rp_agent_test, args : [ionospotter_rp_host], timeout : 60)
 # the agent's hardware watchdog: armed late, fed, disarmed by a clean stop, never on nowayout
 test('rp-watchdog', find_program('tests/rp-watchdog.sh'), args : [ionospotter_rp_host], timeout : 60)
+# … its log and its kernel's sent to the PC: the lines kept, sent again from
+# where the PC is, a stall with each thread's place
+test('rp-log', find_program('tests/rp-log.sh'), args : [ionospotter_rp_host], timeout : 60)
 # SKRS (src/engine/rp_stream.c) from the agent on the skimmer's own
 # bitstream, simulated: 20 streams at every rate, a pair aligned by the
 # hardware index, beside P1, the stop and the keep-alive timeout.
@@ -1111,7 +1114,7 @@ test('skimsrv', ionospotter_skimsrv_test, timeout : 30)
 # file, the key, the probe, install refused while another client streams,
 # Pavel's start.sh kept and put back, the inputs live and kept, the status.
 ionospotter_rp_manage_test = executable('ionospotter-rp-manage-test',
-  ['src/rp_manage_test.c', 'src/headless/rp_manage.c', 'src/headless/rp_boards.c', 'src/headless/helper_run.c'],
+  ['src/rp_manage_test.c', 'src/headless/rp_manage.c', 'src/headless/rp_log.c', 'src/headless/rp_boards.c', 'src/headless/helper_run.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
   link_with : engine_lib,
@@ -1256,6 +1259,7 @@ headless_sources = files(
   'src/headless/uplink_proto.c',    # … the uplink's key and messages, both sides
   'src/headless/pano_ask.c',        # … may the page ask about it, and the manager's answer
   'src/headless/rp_manage.c',       # the Red Pitaya over SSH: key, install, inputs, status
+  'src/headless/rp_log.c',          # … its agent's and its kernel's log, kept here
   'src/headless/rp_boards.c',       # the boards (rp/agent/boards.h) on the PC's side
 )
 

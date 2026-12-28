@@ -253,7 +253,9 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   over ssh, the board's watchdog fed. The root password typed once, never
   stored; ssh by `skim_hd_spawn_run`, never GSubprocess's fork; never a
   remote reboot without asking; after any change on the board re-run the
-  new-user install check. Gates `rp-agent`, `rp-manage`, `rp-watchdog`.
+  new-user install check. Its log and its kernel's come over UDP into
+  `<state>/ionospotter/rp-log.txt` (`src/headless/rp_log.c`, agent 0.13).
+  Gates `rp-agent`, `rp-manage`, `rp-watchdog`, `rp-log`.
   → docs/REDPITAYA.md ("Rules for work on the board", "Managing …").
 - **Fast RX** (`[fastrx] enabled`, `access` default lan; `[rp]
   stream=skrs-fast`; `src/headless/fastrx.c`, `/ws/fastrx`, `web/rx.html`,

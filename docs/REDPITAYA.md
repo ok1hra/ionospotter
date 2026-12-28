@@ -127,6 +127,8 @@ One process replaces both stock servers on the same bitstream.
   FIFO overflows, orphan stops, the last FIFO reset (CLOCK_MONOTONIC ns),
   tx bytes/packets and link speed. The control socket is
   `/run/ionospotter-rp.sock` (root only); the skimmer reads it over SSH.
+- **`ionospotter-rp ctl log`** (agent 0.13): its log and the kernel's to a
+  PC as they are written — "The board's log on the PC" below.
 - **`--sim`** replaces /dev/mem with synthetic FIFOs (receiver r: a tone
   (r+1) kHz above its centre, −12 dBFS on IN1, −26 dBFS on IN2), so the
   `rp-agent` gate runs the real agent against the engine's client on the
@@ -201,10 +203,68 @@ The reason for a restart can be read afterwards from SLCR
 `REBOOT_STATUS` (`0xF8000258`). Bits 16–22 are SWDT, AWDT0, AWDT1, SLC_RST
 (the kernel's own restart: `reboot`, or a panic, since `kernel.panic=120`),
 DBG, SRST_B and POR. They stay set until the next power-on. The image has
-no `devmem`, so read it with a small static C program that maps the page;
-the logs are in RAM (`/` is tmpfs) and are gone after a restart. On
+no `devmem`: agent 0.13 reads it at every start and says it in its log
+(before that, a small static C program that maps the page). A second restart
+for the same reason adds nothing to it: which one is new is told by what is
+missing — no POR alone, no SLC_RST. The logs are in RAM (`/` is tmpfs) and
+are gone after a restart; what 0.13 sent before it is on the PC (below). On
 2026-12-17 hra3's board read 0x00480000 (POR + SLC_RST). Its stream had
 stopped 2 minutes before the restart, which points to a kernel panic.
+
+2026-12-28 it read 0x00410000 (SWDT + POR), as on 2026-12-23: with no other
+reason in it, the restarts of 12-23 (two), 12-24 and 12-28 were all the
+agent's watchdog. On 12-23 09:21Z the stream ran until the reset (a false
+trip); on 12-28 it seems to have stopped about 10 s before. What stood was
+never known — hence the next section.
+
+## The board's log on the PC (agent 0.13)
+
+(Dan, 2026-12-28.) The agent keeps its last 512 lines and the kernel's
+(`/dev/kmsg`, with their level) and sends each to the PC that manages the
+board the moment it is written; the PC keeps them in
+`<state>/ionospotter/rp-log.txt`.
+
+- **Who gets it**: `ctl log IP PORT TOKEN RUN SEQ`, on the root-only control
+  socket. rp_manage says it over ssh with every status (10 s), before the
+  status itself; only to an agent that says 0.13 or later. IP is this PC's
+  address towards the board, TOKEN 128 random bits of this run of
+  IonoSpotter, SEQ the last line up to which it has them all. Up to four
+  listeners; one not heard for 10 min gets no more. `--redpitaya` on the
+  command line never asks: it would write the service's file.
+- **On the wire**: UDP, text, ≤ 1400 bytes —
+  `SKRL1 <token> <run> <now ms> <oldest line kept>`, then a line each
+  `<seq> <ms> <a | k0…k7> <text>`. ms is the board's uptime: it has no clock
+  (its date is 2020), so the PC reckons UTC from "now" in the same datagram.
+  run is a random number of the agent's start.
+- **A lost datagram** is sent again with the next status: the PC says the
+  last line without a hole before it, and writes nothing twice. A restart of
+  IonoSpotter goes on from the file's last line.
+- **Its own socket**, not the stream's (SKRS): the PC closes that one 2 s
+  after the last packet, and what matters is written later.
+- **What it says**: everything the agent logs; at its start the reasons in
+  REBOOT_STATUS; every 1 s it looks whether the server's loop (what the
+  watchdog waits for) and the stream's datagrams move — a stand of 3 s (the
+  loop: again at 10 s) is a line, with every thread's name, state and the
+  kernel function it waits in, and a line when it goes on. The watchdog
+  gives up 10–20 s after the loop stops and resets 30 s after its last feed,
+  so the lines have time to leave. A sleep of 1 s that took over 2 s = "the
+  board stood". These looks take no lock (a lock may be what stands) and
+  decide nothing: feeding the watchdog is as before.
+- **The kernel's lines** are cut at 100 in 10 s (the boot's come whole), so a
+  driver that repeats itself pushes nothing else out.
+- **On the PC** (`src/headless/rp_log.c`, thread `rp-log`): the socket is
+  bound to that one address, never to all of them; a datagram without the
+  token is dropped; control bytes become spaces. The file is 1 MB at most,
+  the one before it `rp-log.1.txt`. The agent's lines and the kernel's
+  errors (levels 0–3) go to IonoSpotter's log as well (the Log tab, for the
+  manager only: *redpitaya: its agent, 17:37:31Z: …*).
+- **What it cannot catch**: a kernel that stops at once, and a dead network —
+  a line that cannot leave goes with the reset. A file that ends without a
+  word before a restart says just that.
+
+Gates `rp-log` (the agent: tests/rp-log.sh), `rp-manage` (the PC, against
+the real agent). Not on a board yet: which kernel functions its `wchan`
+names, and whether its `/dev/kmsg` is there, the first install shows.
 
 ## The boards (agent 0.10, docs/BOARDS.md)
 

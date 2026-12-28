@@ -37,6 +37,10 @@
  *     so the client aligns A and B by (epoch, index) whatever the packet loss
  *     or the start skew. An unmarked stream keeps Pavel's C&C byte for byte;
  *     a reset of a paired stream never touches a FIFO another client reads.
+ *   - its log and the kernel's, kept in RAM and sent to the PC that manages
+ *     the board as they are written (`ctl log`): the board runs from RAM, a
+ *     reset takes every log on it along ("The board's log on the PC" in
+ *     docs/REDPITAYA.md).
  *
  * --sim replaces /dev/mem with synthetic FIFOs (a tone a receiver, louder on
  * IN1 than on IN2, and a noise both inputs hear, a function of the sample
@@ -50,6 +54,7 @@
 #define _GNU_SOURCE
 #endif
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/errqueue.h>
@@ -86,7 +91,7 @@
 #include "boards.h"                       /* the boards, shared with the PC */
 
 #define AGENT_MAJOR 0
-#define AGENT_MINOR 12    /* 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+#define AGENT_MINOR 13    /* 0.13: its log and the kernel's sent to the PC, a stall says where each thread stands; 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 /* the ADC's clock: the board's (boards.h), on IonoSpotter's bitstream its
  * status word 9 — every phase increment and rate is reckoned from it */
 static unsigned adc_hz = 122880000u;
@@ -192,13 +197,250 @@ static int64_t mono_ns(void) {
   return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
 
+/* ---- the log, kept and sent to the PC (0.13) --------------------------------------
+ * 2026-12-28: the hardware watchdog had reset hra3's board four times in six
+ * days, and why the server had stood was never known: this log
+ * (/var/log/ionospotter-rp.log) and the kernel's are in RAM and go with the
+ * reset. So the last LG_LINES lines — the agent's own and the kernel's
+ * (/dev/kmsg) — are kept here, and each goes to the PC the moment it is
+ * written, as a UDP datagram of text:
+ *
+ *   SKRL1 <token> <run> <now ms> <oldest line kept>\n
+ *   <seq> <ms> <a | k0…k7> <text>\n …
+ *
+ * ms = the board's uptime (it has no clock of its own), run = a number of
+ * this start of the agent, seq counts from 1. Who gets it says `ctl log IP
+ * PORT TOKEN RUN SEQ` (root over SSH only): rp_manage with every status, the
+ * SEQ it has every line up to — what a lost datagram carried goes out again.
+ * A PC not heard for LG_TTL_MS gets no more. Its own socket, never the
+ * stream's: the lines that matter come after a stream has stopped. */
+#define LG_LINES  512
+#define LG_TEXT   228
+#define LG_TO     4
+#define LG_TTL_MS 600000
+
+typedef struct {
+  uint64_t seq;
+  int64_t  ms;
+  char     src[4];
+  char     text[LG_TEXT];
+} LgLine;
+
+typedef struct {
+  struct sockaddr_in to;
+  char               token[33];
+  uint64_t           sent;       /* the last line that went out             */
+  int64_t            until_ms;   /* 0 = free                                */
+} LgTo;
+
+static struct {
+  pthread_mutex_t mu;
+  pthread_cond_t  cv;
+  LgLine          line[LG_LINES];
+  uint64_t        next;          /* the next line's seq                     */
+  uint32_t        run;
+  LgTo            to[LG_TO];
+} lg = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .next = 1 };
+
+static int64_t mono_ms(void) { return mono_ns() / 1000000; }
+
+/* One line kept, the sender woken. Printable bytes only: it is a line of a
+ * datagram, then of a file and of a log on the PC. */
+static void lg_add(const char *src, int64_t ms, const char *text) {
+  pthread_mutex_lock(&lg.mu);
+  LgLine *l = &lg.line[lg.next % LG_LINES];
+  l->seq = lg.next++;
+  l->ms = ms;
+  snprintf(l->src, sizeof(l->src), "%s", src);
+  size_t n = 0;
+  for (const char *p = text; *p && n < sizeof(l->text) - 1; p++) {
+    l->text[n++] = (unsigned char)*p < 0x20 || *p == 0x7f ? ' ' : *p;
+  }
+  l->text[n] = 0;
+  pthread_cond_signal(&lg.cv);
+  pthread_mutex_unlock(&lg.mu);
+}
+
 static void logf_(const char *fmt, ...) {
+  char b[512];
   va_list ap;
   va_start(ap, fmt);
-  fprintf(stderr, "ionospotter-rp: ");
-  vfprintf(stderr, fmt, ap);
-  fputc('\n', stderr);
+  vsnprintf(b, sizeof(b), fmt, ap);
   va_end(ap);
+  fprintf(stderr, "ionospotter-rp: %s\n", b);
+  lg_add("a", mono_ms(), b);
+}
+
+/* `ctl log`: a PC wants the lines after seq of run (another run: all kept). */
+static void lg_subscribe(const struct sockaddr_in *to, const char *token, uint32_t run, uint64_t seq) {
+  const int64_t now = mono_ms();
+  pthread_mutex_lock(&lg.mu);
+  LgTo *t = NULL;
+  for (int i = 0; i < LG_TO && !t; i++) {
+    if (lg.to[i].until_ms && strcmp(lg.to[i].token, token) == 0) { t = &lg.to[i]; }
+  }
+  for (int i = 0; i < LG_TO && !t; i++) {
+    if (lg.to[i].until_ms <= now) { t = &lg.to[i]; }
+  }
+  if (!t) {                                  /* full: the one not heard for the longest */
+    t = &lg.to[0];
+    for (int i = 1; i < LG_TO; i++) { if (lg.to[i].until_ms < t->until_ms) { t = &lg.to[i]; } }
+  }
+  t->to = *to;
+  snprintf(t->token, sizeof(t->token), "%s", token);
+  t->sent = run == lg.run && seq < lg.next ? seq : 0;
+  t->until_ms = now + LG_TTL_MS;
+  pthread_cond_signal(&lg.cv);
+  pthread_mutex_unlock(&lg.mu);
+}
+
+static int lg_listeners(uint64_t *last) {
+  const int64_t now = mono_ms();
+  int n = 0;
+  pthread_mutex_lock(&lg.mu);
+  for (int i = 0; i < LG_TO; i++) { n += lg.to[i].until_ms > now; }
+  *last = lg.next - 1;
+  pthread_mutex_unlock(&lg.mu);
+  return n;
+}
+
+static void *lg_send_thread(void *arg) {
+  (void)arg;
+  pthread_setname_np(pthread_self(), "log-send");
+  const int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (s < 0) { perror("log socket"); return NULL; }
+  char b[1400];
+  for (;;) {
+    struct sockaddr_in to;
+    size_t n = 0;
+    pthread_mutex_lock(&lg.mu);
+    for (;;) {
+      const int64_t now = mono_ms();
+      for (int i = 0; i < LG_TO && !n; i++) {
+        LgTo *t = &lg.to[i];
+        if (t->until_ms <= now || t->sent + 1 >= lg.next) { continue; }
+        const uint64_t oldest = lg.next > LG_LINES ? lg.next - LG_LINES : 1;
+        uint64_t q = t->sent + 1 > oldest ? t->sent + 1 : oldest;
+        n = (size_t)snprintf(b, sizeof(b), "SKRL1 %s %08x %lld %llu\n", t->token, lg.run, (long long)now,
+                             (unsigned long long)oldest);
+        for (; q < lg.next; q++) {
+          const LgLine *l = &lg.line[q % LG_LINES];
+          char x[LG_TEXT + 64];
+          const int m = snprintf(x, sizeof(x), "%llu %lld %s %s\n", (unsigned long long)l->seq,
+                                 (long long)l->ms, l->src, l->text);
+          if (n + (size_t)m > sizeof(b)) { break; }
+          memcpy(b + n, x, (size_t)m);
+          n += (size_t)m;
+        }
+        t->sent = q - 1;
+        to = t->to;
+      }
+      if (n) { break; }
+      pthread_cond_wait(&lg.cv, &lg.mu);
+    }
+    pthread_mutex_unlock(&lg.mu);
+    /* never waits for the network: what does not go is asked for again */
+    sendto(s, b, n, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to));
+    usleep(1000);
+  }
+  return NULL;
+}
+
+/* The kernel's messages: a record "prio,seq,µs,flags;text" a read, its
+ * details on lines that begin with a space. At most LG_KMSG lines a window
+ * of 10 s (the boot's own come at once: the first window takes as many as
+ * are kept) — a driver that repeats itself must not push everything else
+ * out, nor feed on the datagrams it causes. */
+#define LG_KMSG 100
+static const char *kmsg_path = "/dev/kmsg";      /* --kmsg: the gate's stand-in; the sims: none */
+static int kmsg_window_ms = 10000;               /* --kmsg-window: the gate's shorter one */
+
+static void *kmsg_thread(void *arg) {
+  (void)arg;
+  pthread_setname_np(pthread_self(), "log-kernel");
+  const int fd = open(kmsg_path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    logf_("the kernel's messages: %s: %s", kmsg_path, strerror(errno));
+    return NULL;
+  }
+  static char b[8192 + 1];
+  int64_t win = mono_ms();
+  int room = LG_LINES - 64;
+  unsigned dropped = 0;
+  for (;;) {
+    const ssize_t n = read(fd, b, sizeof(b) - 1);
+    if (n < 0) {
+      if (errno == EINTR || errno == EINVAL) { continue; }
+      if (errno == EPIPE) { logf_("the kernel's messages: some overwritten before they were read"); continue; }
+      logf_("the kernel's messages: %s: %s", kmsg_path, strerror(errno));
+      close(fd);
+      return NULL;
+    }
+    if (mono_ms() - win >= kmsg_window_ms) {
+      if (dropped) { logf_("the kernel's messages: %u more came too fast, not kept", dropped); }
+      win = mono_ms();
+      room = LG_KMSG;
+      dropped = 0;
+    }
+    if (n == 0) { usleep(100000); continue; }    /* a file's end: the stand-in */
+    b[n] = 0;
+    char *save = NULL;
+    for (char *l = strtok_r(b, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+      unsigned pri;
+      unsigned long long sq, us;
+      char *text = strchr(l, ';');
+      if (*l == ' ' || !text || sscanf(l, "%u,%llu,%llu", &pri, &sq, &us) != 3) { continue; }
+      if (room <= 0) { dropped++; continue; }
+      room--;
+      const char src[3] = { 'k', (char)('0' + (pri & 7)), 0 };
+      lg_add(src, (int64_t)(us / 1000), text + 1);
+    }
+  }
+  return NULL;
+}
+
+/* Every thread of the agent: its name, its state and the kernel function it
+ * waits in. Read from /proc without a lock of the agent's own — one of them
+ * may be what they stand on. */
+static void log_threads(void) {
+  char out[LG_TEXT] = "";
+  size_t n = 0;
+  DIR *d = opendir("/proc/self/task");
+  if (!d) { return; }
+  for (struct dirent *e; (e = readdir(d));) {
+    if (e->d_name[0] == '.') { continue; }
+    char p[64], st[256] = "", wc[48] = "", one[128];
+    snprintf(p, sizeof(p), "/proc/self/task/%.16s/stat", e->d_name);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { (void)!read(fd, st, sizeof(st) - 1); close(fd); }
+    snprintf(p, sizeof(p), "/proc/self/task/%.16s/wchan", e->d_name);
+    fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { (void)!read(fd, wc, sizeof(wc) - 1); close(fd); }
+    const char *a = strchr(st, '('), *z = strrchr(st, ')');
+    if (!a || !z || z < a || !z[1]) { continue; }
+    snprintf(one, sizeof(one), "%.*s %c %s; ", (int)(z - a - 1), a + 1, z[2], wc[0] && wc[0] != '0' ? wc : "-");
+    if (n + strlen(one) + 10 > sizeof(out)) {
+      logf_("threads: %s", out);
+      n = 0;
+    }
+    n += (size_t)snprintf(out + n, sizeof(out) - n, "%s", one);
+  }
+  closedir(d);
+  if (n) { logf_("threads: %s", out); }
+}
+
+/* Why the board started: SLCR REBOOT_STATUS keeps every reason since the
+ * power was switched on (docs/REDPITAYA.md "The hardware watchdog"). */
+static void log_reset_reason(uint32_t v) {
+  static const char *const why[] = { "the watchdog (SWDT)", "a CPU's watchdog (AWDT0)", "a CPU's watchdog (AWDT1)",
+                                     "the kernel's own restart (SLC_RST)", "the debugger (DBG)",
+                                     "the reset pin (SRST_B)", "the power switched on (POR)" };
+  char b[256] = "";
+  size_t n = 0;
+  for (unsigned i = 0; i < 7; i++) {
+    if (v & (1u << (16 + i))) { n += (size_t)snprintf(b + n, sizeof(b) - n, "%s%s", n ? ", " : "", why[i]); }
+  }
+  logf_("the board's restarts since its power-on, each reason once: %s (REBOOT_STATUS 0x%08x)", n ? b : "none", v);
 }
 
 #define SK_STS_ADDR 0x41000000u      /* the skimmer's bitstream's status words */
@@ -233,6 +475,7 @@ static void board_find(void) {
       volatile uint32_t *slcr = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0xF8000000);
       if (slcr != MAP_FAILED) {
         brd.idcode = slcr[0x530 / 4];
+        log_reset_reason(slcr[0x258 / 4]);
         munmap((void *)slcr, 4096);
       }
       close(fd);
@@ -781,6 +1024,7 @@ static volatile int fx_any;
 
 static void *sk_reader(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "ring");
   uint64_t b[SK_BURST / 8] __attribute__((aligned(16)));
   for (;;) {
     const uint32_t wr = (sk.sim ? sk.sim_sts[2] : sk.sts[2]) & 0xffff;
@@ -828,6 +1072,7 @@ static void sim_put(uint64_t w) {
 
 static void *sk_sim_thread(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "sim");
   uint32_t seen = 0;
   double t0 = 0;
   uint64_t v[4] = { 0, 0, 0, 0 }, ticks = 0, vf = 0;
@@ -1056,6 +1301,7 @@ static int skrs_start_locked(const struct sockaddr_in *from, const uint8_t *b, s
 /* The control socket: starts, stops, keep-alives; the 5-s timeout. */
 static void *skrs_ctl_thread(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "skrs-ctl");
   for (;;) {
     struct pollfd p = { .fd = skrs.sock, .events = POLLIN };
     const int pr = poll(&p, 1, 500);
@@ -1123,6 +1369,7 @@ static void *skrs_ctl_thread(void *arg) {
  * datagrams of one round in one GSO send. */
 static void *skrs_send_thread(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "skrs-send");
   static uint8_t buf[8 * (SKRS_HDR + 6 * SKRS_MAXN)];
   const size_t dsize = SKRS_HDR + 6 * SKRS_MAXN;
   for (;;) {
@@ -1698,6 +1945,7 @@ static void fx_meters(int r) {
 
 static void *fx_ctl_thread(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "fast-ctl");
   int tick = 0;
   for (;;) {
     usleep(50000);
@@ -1713,6 +1961,7 @@ static void *fx_ctl_thread(void *arg) {
 /* The sender: every receiver's new y, FX_PER_DG samples a datagram, at once. */
 static void *fx_send_thread(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "fast-send");
   uint8_t d[SKRS_HDR + 6 * 64];
   for (;;) {
     int sent = 0;
@@ -2451,6 +2700,7 @@ static void wd_reset_on(int fd) {
 
 static void *wd_thread(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "watchdog");
   wd.state = "waiting";
   sleep((unsigned)wd.after);
   const int may = wd_may_disarm();
@@ -2498,13 +2748,74 @@ static void *wd_thread(void *arg) {
   return NULL;
 }
 
+/* What stands (0.13): the server's loop, which the watchdog waits for, and
+ * the datagrams of the stream. Only the log — the watchdog decides by its
+ * own count above. Without a lock: a lock may be what they stand on (a
+ * counter torn between its two halves here only makes it "moved"). */
+#define STAND_SAY_S 3
+static volatile int64_t sim_stand_ns;            /* ctl sim-stand: the server's loops stand until then */
+
+static uint64_t packets_sent(int *streaming) {
+  uint64_t n = 0;
+  *streaming = 0;
+  if (skrs.on && skrs.active) {
+    *streaming = 1;
+    for (int i = 0; i < skrs.n && i < (int)(sizeof(skrs.st) / sizeof(skrs.st[0])); i++) { n += skrs.st[i].packets; }
+  }
+  for (int k = 0; k < ninst; k++) {
+    if (inst[k].active) {
+      *streaming = 1;
+      n += inst[k].packets;
+    }
+  }
+  return n;
+}
+
+static void *stand_thread(void *arg) {
+  (void)arg;
+  pthread_setname_np(pthread_self(), "stand");
+  unsigned beat = __atomic_load_n(&wd.beat, __ATOMIC_RELAXED);
+  uint64_t sent = 0, words = 0;
+  int still = 0, silent = 0;
+  for (;;) {
+    const int64_t t0 = mono_ns();
+    sleep(1);
+    const double late = (mono_ns() - t0) * 1e-9 - 1.0;
+    if (late > 1.0) { logf_("the board stood: a sleep of 1 s took %.1f s", late + 1.0); }
+    const unsigned b = __atomic_load_n(&wd.beat, __ATOMIC_RELAXED);
+    if (b != beat) {
+      if (still >= STAND_SAY_S) { logf_("the server's loop goes on after %d s", still); }
+      still = 0;
+      beat = b;
+    } else if (++still == STAND_SAY_S || still == 10) {
+      logf_("the server's loop has stood for %d s", still);
+      log_threads();
+    }
+    int on;
+    const uint64_t n = packets_sent(&on), w = sk.words;
+    if (!on || n != sent) {
+      if (on && silent >= STAND_SAY_S) { logf_("the stream goes on after %d s", silent); }
+      silent = 0;
+    } else if (++silent == STAND_SAY_S) {
+      logf_("no datagram of the stream sent for %d s%s", silent,
+            !skrf ? "" : w != words ? " (the FPGA's words come)" : " (no word from the FPGA either)");
+      log_threads();
+    }
+    sent = n;
+    words = w;
+  }
+  return NULL;
+}
+
 static void *server_thread(void *arg) {
   Inst *in = arg;
+  pthread_setname_np(pthread_self(), in->k ? "server-B" : "server-A");
   uint8_t reply[20] = { 0xef, 0xfe, 2, 0, 0, 0, 0, 0, 0, 25, 1, 'R', '_', 'P', 'I', 'T', 'A', 'Y', 'A', 8 };
   memcpy(reply + 3, in->mac, 6);
   for (;;) {
     struct pollfd p = { .fd = in->sock, .events = POLLIN };
     const int pr = poll(&p, 1, 1000);
+    while (sim_stand_ns > mono_ns()) { usleep(20000); }
     __atomic_add_fetch(&wd.beat, 1, __ATOMIC_RELAXED);   /* the watchdog's sign of life */
     if (pr > 0 && (p.revents & POLLERR)) { read_errqueue(in); }
     check_orphan(in);
@@ -2717,6 +3028,9 @@ static void status_json(FILE *f) {
   if (isnan(t)) { fprintf(f, ",\"fpga_c\":null"); } else { fprintf(f, ",\"fpga_c\":%.1f", t); }
   fprintf(f, ",\"load\":[%.2f,%.2f,%.2f],\"uptime_s\":%.0f,\"mem_kb\":%ld,\"mem_avail_kb\":%ld",
           l1, l5, l15, up, mem_total, mem_avail);
+  uint64_t lines = 0;
+  const int hear = lg_listeners(&lines);
+  fprintf(f, ",\"log\":{\"run\":\"%08x\",\"lines\":%llu,\"listeners\":%d}", lg.run, (unsigned long long)lines, hear);
   fprintf(f, ",\"orphan_s\":%d,\"inst\":[", orphan_s);
   for (int k = 0; k < ninst; k++) {
     Inst *in = &inst[k];
@@ -2766,7 +3080,17 @@ static void ctl_handle(int c) {
   if (!f) { return; }
   char which;
   unsigned mask;
-  if (strcmp(line, "status") == 0) {
+  char ip[16], token[33];
+  unsigned port, run, secs;
+  unsigned long long seq;
+  struct sockaddr_in to = { .sin_family = AF_INET };
+  if (sscanf(line, "log %15s %u %32s %x %llu", ip, &port, token, &run, &seq) == 5 &&
+      inet_pton(AF_INET, ip, &to.sin_addr) == 1 && port > 0 && port < 65536 && strlen(token) == 32 &&
+      strspn(token, "0123456789abcdef") == 32) {
+    to.sin_port = htons((uint16_t)port);
+    lg_subscribe(&to, token, run, seq);
+    fprintf(f, "ok\n");
+  } else if (strcmp(line, "status") == 0) {
     status_json(f);
   } else if (strcmp(line, "version") == 0) {
     fprintf(f, "ionospotter-rp %d.%d\n", AGENT_MAJOR, AGENT_MINOR);
@@ -2784,14 +3108,18 @@ static void ctl_handle(int c) {
              (which == 'a' || (which == 'b' && ninst > 1))) {
     hw.force_overflow[which == 'b'] = 1;   /* --sim: as if its FIFO ran over */
     fprintf(f, "ok\n");
+  } else if ((hw.sim || sk.sim) && sscanf(line, "sim-stand %u", &secs) == 1 && secs <= 60) {
+    sim_stand_ns = mono_ns() + (int64_t)secs * 1000000000LL;   /* --sim: the server's loops stand */
+    fprintf(f, "ok\n");
   } else {
-    fprintf(f, "error: unknown command (status | version | sel a|b MASK)\n");
+    fprintf(f, "error: unknown command (status | version | sel a|b MASK | log IP PORT TOKEN RUN SEQ)\n");
   }
   fclose(f);
 }
 
 static void *ctl_thread(void *arg) {
   (void)arg;
+  pthread_setname_np(pthread_self(), "ctl");
   int s = socket(AF_UNIX, SOCK_STREAM, 0);
   struct sockaddr_un a = { .sun_family = AF_UNIX };
   snprintf(a.sun_path, sizeof(a.sun_path), "%s", ctl_path);
@@ -2864,7 +3192,7 @@ static void usage(void) {
           "                 [--board KEY] [--sim-board KEY] [--sim-bit-board KEY]\n"
           "                 [--ctl PATH] [--orphan-s N] [--read 0|2] [--gso 0|1]\n"
           "                 [--watchdog SECS [--watchdog-after S] [--watchdog-dev PATH] [--watchdog-nowayout PATH]\n"
-          "                  [--watchdog-regs PATH]]\n"
+          "                  [--watchdog-regs PATH]] [--kmsg PATH [--kmsg-window MS]]\n"
           "   --watchdog: the hardware watchdog (/dev/watchdog), fed while the server runs, armed after\n"
           "     --watchdog-after s (120) and only where the kernel lets a clean stop disarm it; on the Zynq's\n"
           "     SWDT it is made to reset the board (RSTEN); --watchdog-regs: a file in place of its registers\n"
@@ -2875,7 +3203,9 @@ static void usage(void) {
           "   --read 0: one 64-bit load a sample (default 2: NEON, 4 a load); --gso 0: no UDP GSO\n"
           "   A, B: an interface (eth0, mvl0 — port 1024) or addr:port (--sim)\n"
           "   --sel: each instance's input mask (bit r set = receiver r on IN2)\n"
-          "ionospotter-rp ctl [--ctl PATH] status | version | sel a|b MASK\n");
+          "   --kmsg: the kernel's messages (/dev/kmsg; the simulations read none without it)\n"
+          "ionospotter-rp ctl [--ctl PATH] status | version | sel a|b MASK | log IP PORT TOKEN RUN SEQ\n"
+          "   log: the agent's log and the kernel's to IP:PORT (UDP, text), the lines after SEQ of RUN first\n");
   exit(2);
 }
 
@@ -2893,6 +3223,7 @@ int main(int argc, char **argv) {
   if (strcmp(argv[1], "serve") != 0) { usage(); }
   const char *binds = "eth0,mvl0";
   unsigned sel[2] = { 0, 0 };
+  int kmsg = 0;                                     /* --kmsg given */
   for (int i = 2; i < argc; i++) {
     if (strcmp(argv[i], "--sim") == 0) { hw.sim = 1; }
     else if (strcmp(argv[i], "--sim-skrf") == 0) { fpga_opt = 3; }
@@ -2924,8 +3255,15 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--watchdog-dev") == 0 && i + 1 < argc) { wd.dev = argv[++i]; }
     else if (strcmp(argv[i], "--watchdog-nowayout") == 0 && i + 1 < argc) { wd.nowayout = argv[++i]; }
     else if (strcmp(argv[i], "--watchdog-regs") == 0 && i + 1 < argc) { wd.regs = argv[++i]; }
+    else if (strcmp(argv[i], "--kmsg") == 0 && i + 1 < argc) { kmsg_path = argv[++i]; kmsg = 1; }
+    else if (strcmp(argv[i], "--kmsg-window") == 0 && i + 1 < argc) { kmsg_window_ms = atoi(argv[++i]); }
     else { usage(); }
   }
+  int rfd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+  if (rfd < 0 || read(rfd, &lg.run, sizeof(lg.run)) != sizeof(lg.run) || !lg.run) {
+    lg.run = (uint32_t)mono_ns() | 1u;
+  }
+  if (rfd >= 0) { close(rfd); }
   signal(SIGPIPE, SIG_IGN);
   signal(SIGTERM, wd_signal);
   signal(SIGINT, wd_signal);
@@ -2967,6 +3305,9 @@ int main(int argc, char **argv) {
   }
   if (skrf) { skrs_init(&inst[0]); }
   pthread_t t;
+  if (pthread_create(&t, NULL, lg_send_thread, NULL) == 0) { pthread_detach(t); }
+  if ((kmsg || !(hw.sim || sk.sim)) && pthread_create(&t, NULL, kmsg_thread, NULL) == 0) { pthread_detach(t); }
+  if (pthread_create(&t, NULL, stand_thread, NULL) == 0) { pthread_detach(t); }
   if (pthread_create(&t, NULL, ctl_thread, NULL) == 0) { pthread_detach(t); }
   if (wd.secs > 0 && pthread_create(&t, NULL, wd_thread, NULL) == 0) { pthread_detach(t); }
   if (monitor) {

@@ -27,6 +27,7 @@
 #include "../engine/hpsdr_p1.h"
 #include "json.h"
 #include "rp_boards.h"
+#include "rp_log.h"
 
 #define RP_CARD   "/media/mmcblk0p1"
 #define RP_DIR    RP_CARD "/apps/ionospotter_rp"
@@ -71,6 +72,7 @@ struct _SkimHdRp {
   double  uptime_prev;   /* the board's uptime in the status before (NaN)   */
   SkimHdRpMinute acc;
   GThread *thread;
+  SkimHdRpLog *log;   /* the board's log here (rp_log.h); NULL = not asked for: a job's thread only */
 };
 
 enum { IP_UNKNOWN = -1, IP_SILENT, IP_IDLE, IP_BUSY, IP_OURS };
@@ -1187,10 +1189,35 @@ static void add_delta(double *acc, double cur, double *prev) {
   *prev = cur;
 }
 
+/* "ionospotter-rp 0.13" and later sends its log (`ctl log`). */
+static gboolean agent_logs(SkimHdRp *rp) {
+  g_mutex_lock(&rp->mu);
+  const char *ag = board(rp, "agent");
+  int a = 0, b = 0;
+  const gboolean ok = ag && sscanf(ag, "ionospotter-rp %d.%d", &a, &b) == 2 && (a > 0 || b >= 13);
+  g_mutex_unlock(&rp->mu);
+  return ok;
+}
+
 static gboolean job_status(Job *j, GError **error) {
   SkimHdRp *rp = j->rp;
   char *out = NULL;
-  if (!ssh_script(rp, j->host, "$D/ionospotter-rp ctl --ctl $CTL status", 15, &out, error)) { return FALSE; }
+  /* its log first, in the same ssh: where to send it, and what is here already */
+  char *ask = NULL;
+  if (rp->log && agent_logs(rp)) {
+    char to[16];
+    g_mutex_lock(&rp->mu);
+    g_strlcpy(to, rp->ip[0].host, sizeof(to));
+    g_mutex_unlock(&rp->mu);
+    ask = skim_hd_rp_log_ask(rp->log, to[0] ? to : j->host);
+  }
+  char *script = g_strdup_printf("%s%s%s$D/ionospotter-rp ctl --ctl $CTL status",
+                                 ask ? "$D/ionospotter-rp ctl --ctl $CTL " : "", ask ? ask : "",
+                                 ask ? " >/dev/null 2>&1\n" : "");
+  g_free(ask);
+  const gboolean got = ssh_script(rp, j->host, script, 15, &out, error);
+  g_free(script);
+  if (!got) { return FALSE; }
   g_strstrip(out);
   if (out[0] != '{') {
     g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "the agent's status is not JSON");
@@ -1732,6 +1759,10 @@ SkimHdRp *skim_hd_rp_new(const char *state_dir, const char *agent, const char *h
   return rp;
 }
 
+void skim_hd_rp_keep_log(SkimHdRp *rp, const char *state_dir) {
+  if (!rp->log) { rp->log = skim_hd_rp_log_new(state_dir); }
+}
+
 void skim_hd_rp_free(SkimHdRp *rp) {
   if (!rp) { return; }
   g_cancellable_cancel(rp->cancel);
@@ -1740,6 +1771,7 @@ void skim_hd_rp_free(SkimHdRp *rp) {
   rp->thread = NULL;
   g_mutex_unlock(&rp->mu);
   if (t) { g_thread_join(t); }
+  skim_hd_rp_log_free(rp->log);
   /* a job's done callback may still be queued on the main context: it
    * holds rp — so the owner frees rp only at exit, after the loop */
   g_object_unref(rp->cancel);
