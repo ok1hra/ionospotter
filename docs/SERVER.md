@@ -157,11 +157,14 @@ As root:
    from certbot. `a2enmod ssl proxy proxy_http proxy_wstunnel headers`.
    Another program's page on that name's 443 already: `Listen 8443` and
    `<VirtualHost *:8443>` in place of 443, the stations' address then
-   `wss://HOST:8443/up` (the project's preset is one; the signature holds the
-   name without the port). The vhost's Strict-Transport-Security is for the
+   `wss://HOST:8443/up` (the signature holds the name without the port); a name
+   of its own beside the other sites on 443 is better ("Moving to another
+   name"). The vhost's Strict-Transport-Security is for the
    name, every port of it: leave it out while anything there is plain http.
 5. The telnet port (7300) open in the firewall if it is wanted, 8443 too when
-   it is used.
+   it is used. It is announced as the first name of `[server] host`.
+6. `tools/panorama-check.sh HOST` from another PC: the certificate, the page,
+   `/up`, telnet, the manager's page shut.
 
 `[update]` (`mode` off | notify | auto, default auto; `hour_utc` 3) is the
 station's updater (`update.c`, `program = "ionospotter-server"`): the same
@@ -182,18 +185,61 @@ both AppImages of a release with one key and one password. CI
 (`build.yml`) smoke-tests it in clean debian:12 and debian:13
 (`packaging/appimage/smoke-server.sh`).
 
+### Moving to another name
+
+The project's Panorama started at `https://remoteqth.com:8443` and moves to
+`https://ionospotter.remoteqth.com`, a name that until then was OK1HRA's own
+station's (Dan, 2026-12-29: the DNS last). Nothing of it has to happen at one
+moment, as long as the order holds:
+
+1. `[server] host = NEW, OLD, www.OLD` and a restart. A station signs the name
+   it connected to, so every name in use must be there **before** a station
+   comes by it: one that is missing is a refusal (`sig`), tried again only in
+   an hour. The first name is the one the telnet port is announced under.
+2. The certificate of the new name, before the DNS points there: copied from
+   the PC that has the name now, or by certbot's DNS challenge.
+3. A second vhost beside the old one: `--apache-config NEW`. On the same ports
+   as the old one if stations may know the new name with that port too
+   (`<VirtualHost *:443 *:8443>`: the preset of 0.21.0). Its file sorts after
+   the other sites' (`zz-…conf`): the first vhost of a port answers for every
+   name nobody serves.
+4. `tools/panorama-check.sh NEW IP OLD:8443` — all of it is checked at that IP
+   before the DNS says so.
+5. The DNS. A station already online stays where it is until its connection
+   drops, then comes by the new name; a restart of the Panorama brings all of
+   them over.
+6. Later the old vhost keeps the uplink alone, for the stations that have not
+   updated, and sends browsers on:
+   `ProxyPass /up http://127.0.0.1:8090/up upgrade=websocket timeout=120` and
+   `RedirectMatch permanent "^/(?!up$)(.*)$" https://NEW/$1` in place of
+   `ProxyPass /`. (A `Redirect` beside `ProxyPass /` never runs: the proxy
+   takes the request first.) The old name goes for good once no station is
+   older than the release with the new preset.
+
+Rehearsed 2026-12-29 in a container without a network (apache 2.4, both names,
+the hosts file as the DNS). It found that a station which kept trying never
+saw the DNS change: libsoup keeps a host's address as long as it is asked for
+within 5 min, and the uplink asks every 60 s. Since then each try has a session
+of its own; a station of 0.21.0 or older in that state needs a restart.
+
 ## The station's side
 
 `[server]` in headless.ini (Settings → Spots out → IonoSpotter Panorama):
 `enabled`, `url` (`wss://host/up`; empty = the project's Panorama,
 `SKIM_HD_SERVER_URL` in config.h — Dan, 2026-12-29: preset for good, and it
-can be changed; the preset of before, `SKIM_HD_SERVER_URL_OLD`, reads as
-it), `name` (≤ 40 characters, shown there), `waterfall` and `kbps` ("The waterfall through the server").
+can be changed; an address of before, `skim_hd_server_url_was`:
+remoteqth.com:8443 and 0.21.0's preset, reads as it and the file is not
+touched, the next Save empties the key), `name` (≤ 40 characters, shown there), `waterfall` and `kbps` ("The waterfall through the server").
 `[feed] server` = the modes that go (Where the spots go; every mode by
 default). What goes: every spot `spot_log_add` sees — this spotter's, its
 workers', the stations heard not calling CQ (marked `nocq`) — never a
 peer's (another station: it uploads its own). A worker never connects
-(`SKIM_HD_CLUSTER_OFF`): its spots go up through its hub. Every 30 s the
+(`SKIM_HD_CLUSTER_OFF`): its spots go up through its hub. With the preset
+the uplink tries the address of before too (`SKIM_HD_SERVER_URL_WAS`,
+uplink.h `url_was`) when the new one does not answer, at every connection
+anew, so the DNS may change before or after a station updates; status.json
+`uplink.was` and Settings say when it is in use. An address that answers is
+the one used, its refusal too. To be taken out once the old address is gone. Every 30 s the
 band × mode list that decodes (`prop_on`: a guard, a schedule, the
 receiver offline take a band out). status.json `uplink`; its `url` and
 `fingerprint` go to the manager only.

@@ -675,7 +675,7 @@ An IonoSpotter Panorama shows the spots of many IonoSpotters as one stream. It i
 
 ### Sending your spots to a Panorama (manager)
 
-The setup guide asks it as its own step (above). Or Settings → Spots out → **IonoSpotter Panorama**: tick **send the spots to an IonoSpotter Panorama**. **Panorama address** is preset to the project's own (`wss://ionospotter.remoteqth.com:8443/up`); for another one put in the address its manager gives you (`wss://host/up`) — emptied, the preset comes back. Optionally fill in a **Name there** — a word or two shown beside your call. Station → Call must be filled in: it is your station's name there. In **Where the spots go** the IonoSpotter Panorama column says which modes go; every mode by default.
+The setup guide asks it as its own step (above). Or Settings → Spots out → **IonoSpotter Panorama**: tick **send the spots to an IonoSpotter Panorama**. **Panorama address** is preset to the project's own (`wss://ionospotter.remoteqth.com/up`); for another one put in the address its manager gives you (`wss://host/up`) — emptied, the preset comes back. The project's Panorama was at `remoteqth.com:8443` before: a station that has that address set takes the new one by itself, and while the new one does not answer it stays connected at the old one (the line under the tile says so). Optionally fill in a **Name there** — a word or two shown beside your call. Station → Call must be filled in: it is your station's name there. In **Where the spots go** the IonoSpotter Panorama column says which modes go; every mode by default.
 
 Your spotter connects out to the Panorama — no port is opened at home and no public address is needed, it works behind any router or firewall that lets the web through. The line under the tile shows the connection: *connected to …*, how many spots were sent and taken, what waits, and this installation's key. The first connection binds your call to that key; another installation cannot send under your call. After a reinstall (a new key) ask the Panorama's manager to release the binding. Only released versions take part — a development build, one you compiled yourself included, is refused.
 
@@ -740,7 +740,7 @@ Then `sudo systemctl restart ionospotter-server`, and update. If it is down alre
 
 ### The telnet port
 
-The Panorama's telnet port carries every spot of every station in one stream, each under its own call, in the usual cluster format. Its address stands in the page's header and under the DX cluster's heading; log in with your call (after ten wrong ones it hangs up). A station heard by three QTHs comes three times, as from the RBN; stations heard not calling CQ do not come. An update of the Panorama keeps the connection: a logger stays connected and only gets no spots for the seconds of the restart.
+The Panorama's telnet port carries every spot of every station in one stream, each under its own call, in the usual cluster format. The project's is `ionospotter.remoteqth.com`, port `7300`; any Panorama's address stands in the page's header and under the DX cluster's heading; log in with your call (after ten wrong ones it hangs up). A station heard by three QTHs comes three times, as from the RBN; stations heard not calling CQ do not come. An update of the Panorama keeps the connection: a logger stays connected and only gets no spots for the seconds of the restart.
 
 ## Troubleshooting
 

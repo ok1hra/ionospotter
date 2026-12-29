@@ -1273,7 +1273,7 @@ The IonoSpotter Panorama (`ionospotter-server`; the IonoSpotter Server up to
 signed with the same key — for a machine with apache2 and a TLS
 certificate. Every IonoSpotter that sends it its spots
 (`[server] enabled`; `url` is preset to the project's own,
-`wss://ionospotter.remoteqth.com:8443/up`, yours is `wss://YOUR.HOST/up`)
+`wss://ionospotter.remoteqth.com/up`, yours is `wss://YOUR.HOST/up`)
 shows there:
 
 - **one DX cluster and map** (the world, or azimuthal from a locator you

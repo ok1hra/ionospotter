@@ -536,9 +536,9 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   gets its scene. One check at a time beside a live station. Gate
   `design-lint`. → docs/DESIGN.md
 - **Links out** (web/*.html, app.js) — every link of the page goes to
-  https://ok1hra.github.io/ionospotter, never to the live station
-  ionospotter.remoteqth.com (it is an IonoSpotter: the page would point at
-  itself) — but the rail's Panorama (`#nav-pano`), which moves to that host.
+  https://ok1hra.github.io/ionospotter, never to ionospotter.remoteqth.com
+  (the project's Panorama, `[server] url`'s preset) — but the rail's Panorama
+  (`#nav-pano`).
   → docs/WEB.md ("Rules")
 - **The top bar** (`renderStatus` in app.js, `drawHead` in server-app.js) —
   CPU (process + helpers, of the machine) | MQTT | telnet | OPs

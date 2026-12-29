@@ -745,6 +745,20 @@ char *skim_hd_route_modes(guint bits) {
   return g_string_free(s, FALSE);
 }
 
+/* The project's Panorama at an address of before: remoteqth.com:8443, typed in
+ * by the stations that shared first, and the preset of 0.21.0, the name of
+ * now with that port. Whatever its path. */
+gboolean skim_hd_server_url_was(const char *url) {
+  static const char *const HOST[] = { "remoteqth.com", "www.remoteqth.com", "ionospotter.remoteqth.com" };
+  GUri *u = url ? g_uri_parse(url, G_URI_FLAGS_NONE, NULL) : NULL;
+  gboolean was = FALSE;
+  for (guint i = 0; u && g_uri_get_host(u) && g_uri_get_port(u) == 8443 && i < G_N_ELEMENTS(HOST); i++) {
+    was = was || g_ascii_strcasecmp(g_uri_get_host(u), HOST[i]) == 0;
+  }
+  if (u) { g_uri_unref(u); }
+  return was;
+}
+
 /* A key with a value: present and not blank. A blank value ("port=", what the
  * web form sends for an empty field) is the default, as if the key were absent. */
 static gboolean given(GKeyFile *kf, const char *group, const char *key, GError **unused) {
@@ -1668,11 +1682,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       return bad(error, path, "[server] url: wss://host/up (the Panorama's address as its manager gives it)");
     }
     h->server_url_given = TRUE;
-    if (g_ascii_strcasecmp(u, SKIM_HD_SERVER_URL_OLD) != 0) {
-      h->server_url = u;
-    } else {
-      g_free(u);
-    }
+    h->server_url_was = skim_hd_server_url_was(u);
+    if (h->server_url_was) { g_free(u); } else { h->server_url = u; }
   }
   if (!h->server_url) { h->server_url = g_strdup(SKIM_HD_SERVER_URL); }
   {

@@ -4551,6 +4551,7 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     }
     g_string_append_c(o, '}');
     json_kv(o, "panorama", SKIM_HD_SERVER_URL, TRUE);   /* [server] url's preset, its field's text while the file names none */
+    g_string_append_printf(o, ",\"panorama_was\":%s", c.server_url_was ? "true" : "false");   /* … or an address of before */
     {                                            /* the igate's login call and its passcode's state */
       char *ac = skim_hd_config_aprsis_call(&c);
       const char *ps = aprs_pass_state(ac);
@@ -8743,7 +8744,8 @@ int main(int argc, char **argv) {
         }
       }
       const SkimUplinkConfig uc = {
-        .url = c->server_url, .call = c->feed_call, .locator = loc4, .version = SKIMMER_VERSION,
+        .url = c->server_url, .url_was = strcmp(c->server_url, SKIM_HD_SERVER_URL) == 0 ? SKIM_HD_SERVER_URL_WAS : NULL,
+        .call = c->feed_call, .locator = loc4, .version = SKIMMER_VERSION,
         .build = SKIMMER_BUILD, .key_path = key, .name = c->server_name,
         .waterfall = c->server_waterfall && h->relay_key, .web_port = h->http_port > 0 ? (guint16)h->http_port : 0,
         .relay_key = h->relay_key, .kbps = c->server_kbps,

@@ -14,6 +14,7 @@ enum { P_IDLE, P_CONNECTING, P_CHALLENGE, P_WELCOME, P_UP };
 
 struct _SkimUplink {
   char *url, *host, *call, *loc, *version, *build, *name;
+  char *url_was, *host_was;          /* the address of before, or NULL      */
   gboolean wf;
   guint retry_s;
   SkimUpKey *key;
@@ -29,6 +30,7 @@ struct _SkimUplink {
   gboolean bands_new;
   char status[24], why[64], server[64];
   gint64 since;
+  gboolean was;                      /* url_was in use (written by the thread alone) */
 
   /* the thread's own */
   GThread *th;
@@ -43,6 +45,7 @@ struct _SkimUplink {
   gint64 state_at;
   GSource *retry;
   gboolean stopping;
+  char *miss;                        /* why url did not answer, while url_was is tried */
 
   /* the waterfall relay (docs/SERVER.md): the thread's own */
   guint16 web_port;
@@ -73,6 +76,13 @@ static void set_status(SkimUplink *u, const char *st, const char *why) {
   g_mutex_unlock(&u->lock);
 }
 
+/* The address to connect to: url, or url_was (the status reads it: locked). */
+static void use(SkimUplink *u, gboolean was) {
+  g_mutex_lock(&u->lock);
+  u->was = was;
+  g_mutex_unlock(&u->lock);
+}
+
 static void do_connect(SkimUplink *u);
 
 static gboolean retry_fire(gpointer data) {
@@ -88,6 +98,7 @@ static void schedule(SkimUplink *u, guint secs) {
     g_source_destroy(u->retry);
     g_clear_pointer(&u->retry, g_source_unref);
   }
+  use(u, FALSE);                        /* each round begins with the address of now */
   u->retry = g_timeout_source_new_seconds(secs);
   g_source_set_callback(u->retry, retry_fire, u, NULL);
   g_source_attach(u->retry, u->ctx);
@@ -432,7 +443,8 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
     g_mutex_lock(&u->lock);
     g_strlcpy(u->server, c.server, sizeof(u->server));
     g_mutex_unlock(&u->lock);
-    char *txt = skim_up_signed_text(c.nonce, u->call, u->version, u->build, u->sess, u->host);
+    char *txt = skim_up_signed_text(c.nonce, u->call, u->version, u->build, u->sess,
+                                    u->was ? u->host_was : u->host);
     guint8 sig[64];
     const gboolean ok = skim_up_key_sign(u->key, txt, strlen(txt), sig);
     g_free(txt);
@@ -473,7 +485,7 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
     char why[24] = "", text[96] = "";
     skim_up_str_field(m, len, "why", why, sizeof(why));
     skim_up_str_field(m, len, "text", text, sizeof(text));
-    g_warning("server: %s refused this IonoSpotter (%s)%s%s", u->host, why, text[0] ? ": " : "", text);
+    g_warning("server: %s refused this IonoSpotter (%s)%s%s", u->was ? u->host_was : u->host, why, text[0] ? ": " : "", text);
     drop_ws(u);
     char st[64];
     g_snprintf(st, sizeof(st), "%s%s%s", why, text[0] ? " — " : "", text);
@@ -497,7 +509,19 @@ static void on_connected(GObject *src, GAsyncResult *res, gpointer data) {
   GError *e = NULL;
   SoupWebsocketConnection *ws = soup_session_websocket_connect_finish(SOUP_SESSION(src), res, &e);
   if (!ws) {
-    if (!g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED)) { lost(u, e ? e->message : "no connection"); }
+    if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+      g_clear_error(&e);
+      return;
+    }
+    if (u->url_was && !u->was) {                         /* not there: at once where it was */
+      g_free(u->miss);
+      u->miss = g_strdup(e ? e->message : "no connection");
+      g_clear_error(&e);
+      use(u, TRUE);
+      do_connect(u);
+      return;
+    }
+    lost(u, u->was ? u->miss : e ? e->message : "no connection");   /* neither: why url did not */
     g_clear_error(&e);
     return;
   }
@@ -512,11 +536,18 @@ static void on_connected(GObject *src, GAsyncResult *res, gpointer data) {
 static void do_connect(SkimUplink *u) {
   if (u->stopping) { return; }
   drop_ws(u);
-  SoupMessage *msg = soup_message_new("GET", u->url);
+  SoupMessage *msg = soup_message_new("GET", u->was ? u->url_was : u->url);
   if (!msg) {
     set_status(u, "refused", "not a ws:// or wss:// address");
     return;
   }
+  /* a session of its own each time: libsoup keeps a host's address for as long
+   * as it is asked for within 5 min, so a station that tried again and again
+   * never saw the DNS move the name to another machine */
+  char *ua = g_strdup_printf("ionospotter/%s%s", u->version, u->build);
+  g_clear_object(&u->ses);
+  u->ses = soup_session_new_with_options("user-agent", ua, "timeout", 30, NULL);
+  g_free(ua);
   set_status(u, "connecting", NULL);
   u->phase = P_CONNECTING;
   char *protos[] = { (char *)SKIM_UP_SUBPROTO, NULL };
@@ -541,9 +572,6 @@ static gboolean quit_loop(gpointer data) {
 static gpointer thread_main(gpointer data) {
   SkimUplink *u = data;
   g_main_context_push_thread_default(u->ctx);
-  char *ua = g_strdup_printf("ionospotter/%s%s", u->version, u->build);
-  u->ses = soup_session_new_with_options("user-agent", ua, "timeout", 30, NULL);
-  g_free(ua);
   u->lses = soup_session_new_with_options("user-agent", "ionospotter-relay", "timeout", 20,
                                           "max-conns", 64, "max-conns-per-host", 32, NULL);
   soup_session_remove_feature_by_type(u->lses, SOUP_TYPE_CONTENT_DECODER);   /* a packed answer goes on as it is */
@@ -588,6 +616,12 @@ SkimUplink *skim_uplink_new(const SkimUplinkConfig *cfg, GError **error) {
   u->url = g_strdup(cfg->url);
   u->host = g_ascii_strdown(g_uri_get_host(uri), -1);
   g_uri_unref(uri);
+  uri = cfg->url_was ? g_uri_parse(cfg->url_was, G_URI_FLAGS_NONE, NULL) : NULL;
+  if (uri && g_uri_get_host(uri)) {
+    u->url_was = g_strdup(cfg->url_was);
+    u->host_was = g_ascii_strdown(g_uri_get_host(uri), -1);
+  }
+  g_clear_pointer(&uri, g_uri_unref);
   u->call = g_ascii_strup(cfg->call, -1);
   u->loc = g_strndup(cfg->locator ? cfg->locator : "", 4);
   u->version = g_strdup(cfg->version ? cfg->version : "");
@@ -637,6 +671,9 @@ void skim_uplink_free(SkimUplink *u) {
   g_strfreev(u->bands_msg);
   g_free(u->url);
   g_free(u->host);
+  g_free(u->url_was);
+  g_free(u->host_was);
+  g_free(u->miss);
   g_free(u->call);
   g_free(u->loc);
   g_free(u->version);
@@ -699,9 +736,9 @@ void skim_uplink_bands(SkimUplink *u, const char *const *msgs) {
 
 char *skim_uplink_status_json(SkimUplink *u) {
   GString *o = g_string_new("{\"on\":true,\"url\":\"");
-  skim_json_append(o, u->url);
   g_mutex_lock(&u->lock);
-  g_string_append(o, "\",\"state\":\"");
+  skim_json_append(o, u->was ? u->url_was : u->url);
+  g_string_append(o, u->was ? "\",\"was\":true,\"state\":\"" : "\",\"state\":\"");
   skim_json_append(o, u->status);
   g_string_append(o, "\",\"why\":");
   if (u->why[0]) {

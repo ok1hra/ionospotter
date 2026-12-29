@@ -24,6 +24,9 @@ G_BEGIN_DECLS
 
 typedef struct {
   const char *url;          /* wss://host/up (ws:// for a test)              */
+  /* the same Panorama's address of before, NULL = none: tried when url does
+   * not answer — each time anew, so it stops by itself once url does */
+  const char *url_was;
   const char *call;         /* [feed] call — required                        */
   const char *locator;      /* 4 characters travel                           */
   const char *version;      /* SKIMMER_VERSION                               */
@@ -70,7 +73,8 @@ void skim_uplink_bands(SkimUplink *u, const char *const *msgs);
  * query. */
 gboolean skim_uplink_relay_allowed(const char *method, const char *path, gboolean ws);
 
-/* {"on":true,"url":…,"state":"connected|connecting|refused|retrying",
+/* url = the address in use; "was":true with it when that is url_was.
+ * {"on":true,"url":…,"state":"connected|connecting|refused|retrying",
  *  "why":…|null,"since":unix,"sent":N,"acked":N,"queued":N,"dropped":N,
  *  "fingerprint":"…","server":…|null,"relay":{"viewers":N,"http":N,"dropped":N}?} */
 char *skim_uplink_status_json(SkimUplink *u);

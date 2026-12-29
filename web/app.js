@@ -1201,7 +1201,8 @@ function renderUplink(u) {
   const st = u.state === 'connected' ? `<span class="ok">connected${u.server ? ` to ${esc(u.server)}` : ''}</span>`
     : u.state === 'refused' ? `<span class="bad">refused${u.why ? `: ${esc(u.why)}` : ''}</span>`
     : `<span class="warn">${esc(u.state)}${u.why ? ` (${esc(u.why)})` : ''}</span>`;
-  el.innerHTML = `<br>Now: ${st}${since ? ` since ${since}` : ''} · ${fmt(u.sent)} sent, ${fmt(u.acked)} taken` +
+  const was = u.was ? ', at its earlier address (the new one does not answer yet)' : '';     // uplink.h url_was
+  el.innerHTML = `<br>Now: ${st}${since ? ` since ${since}` : ''}${was} · ${fmt(u.sent)} sent, ${fmt(u.acked)} taken` +
     `${u.queued ? `, ${fmt(u.queued)} waiting` : ''}${u.dropped ? `, <span class="warn">${fmt(u.dropped)} too old to send</span>` : ''}` +
     `${u.relay ? ` · waterfall through the Panorama: ${fmt(u.relay.viewers)} watching${u.relay.dropped ? `, <span class="warn">${fmt(u.relay.dropped)} packets over the cap</span>` : ''}` : ''}` +
     `${u.fingerprint ? ` · this installation's key <code>${esc(u.fingerprint)}</code>` : ''}`;
@@ -5498,7 +5499,7 @@ function fillSettings(d) {
     'status.console': () => String(d.values['status.console_s'] || '').trim() !== '0',
   };
   for (const [k, fn] of Object.entries(DERIVED)) if (f.elements[k] && !d.values[k]) f.elements[k].checked = fn();
-  if (f.elements['server.url'] && (!d.values['server.url'] || d.values['server.url'] === PANO_WAS)) f.elements['server.url'].value = panoPreset();
+  if (f.elements['server.url'] && (!d.values['server.url'] || d.panorama_was)) f.elements['server.url'].value = panoPreset();
   inboxPrefill(d);
   tileSwitches();
   for (const inp of upperFields()) inp.value = inp.value.toUpperCase();
@@ -7676,7 +7677,6 @@ const wzSlots = (st) => { const b = boardNow(); return st.fast ? (b ? b.fast_slo
 // for them, the spots and the RX one decision (Dan, 2026-12-27; both were
 // ticked in advance before)
 // (the address is a preset, config.h SKIM_HD_SERVER_URL: it fills the field, the file keeps none)
-const PANO_WAS = 'wss://ionospotter.remoteqth.com/up';       // what 0.20.3 and 0.20.4 wrote: read as the preset (config.c)
 const panoPreset = () => (cfg.data && cfg.data.panorama) || '';
 const panoAnswered = () => !!((pano.d && pano.d.answer) || (cfg.data && cfg.data.values['server.url']));
 // SKRS, each band as wide as its CW and digital part (docs/FPGA.md "Why"): its rate
