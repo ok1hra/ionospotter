@@ -135,6 +135,14 @@ in app.js): the bytes read of the length the server sent as `X-Sk-Length`
 2026-12-07 it is a palette floating under the top bar, so the page does not
 jump.
 
+What the time goes to (24 h of the live station, 2026-12-29): the answer 20 ms,
+88 kB packed (1.4 MB unpacked), the browser 0.5 s for 42 000 elements, over
+half of them the bands' heat map (a cell a bucket, band and mode). From 0.20.0
+to 0.20.4 it took 3.2 s, and the page stood still so long at each refresh (30 s
+apart): one style rule, `legend ~ *` (DESIGN.md, lint). A colour a chart needs
+comes from `SkTheme.c`, which keeps it: `getComputedStyle` between two elements
+put in styles all of them again.
+
 ## The Disk card
 
 `src/headless/diskuse.c` (2026-12-09, Dan: "graf zaplnění disku daty z

@@ -10,7 +10,9 @@
 
 const Charts = (() => {
   const NS = 'http://www.w3.org/2000/svg';
-  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  // kept by SkTheme: asked of the browser between two cells put in, each question styles all of them again
+  // (the bands' heat map took 2.7 s of it, 2026-12-29)
+  const css = SkTheme.c;
   const el = (tag, attrs = {}, parent) => {
     const e = document.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);

@@ -109,6 +109,8 @@ for (const f of files) {
       if (prop === 'z-index' && Number(val) > 9) at('z-index', `${prop}: ${val.trim()}`);
       if (prop === 'font-family' && !/var\(|inherit/.test(val)) at('type', `${prop}: ${val.trim()}`);
     }
+    // `x ~ *` looks back over all the siblings of every element there is: 23,000 cells of a chart took 2.5 s (2026-12-29)
+    if (f.endsWith('.css') && /~\s*\*/.test(l)) at('slow-selector', `${l.trim().slice(0, 60)} — name the element after the ~, or ask its parent`);
     if (/@media|matchMedia\(/.test(l)) {
       for (const m of l.matchAll(/(?:min|max)-(?:width|height):\s*(\d+)px/g)) if (!widths.has(Number(m[1]))) at('breakpoint', `${m[0]} — there are ${bp.join(', ')}`);
     }

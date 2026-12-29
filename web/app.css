@@ -720,7 +720,9 @@ table.grid.share-edit { width: auto; min-width: min(100%, 34em); }
 /* a tile of settings: its name on top (a floated legend is an ordinary line, not one drawn into a frame) */
 fieldset { border: 0; background: var(--layer-1); margin: 0 0 var(--space-5); padding: var(--space-5); min-width: 0; }
 legend { float: left; width: 100%; padding: 0 0 var(--space-4); font-size: var(--type-lead-size); line-height: var(--type-lead-line); letter-spacing: 0; font-weight: var(--weight-strong); color: var(--text); }
-legend ~ * { clear: both; }
+/* under the floated name. Not `legend ~ *`: a universal sibling rule looks back over all of an element's siblings,
+   the 23,000 cells of a chart too (2.5 s of every Statistics, 2026-12-29) */
+:where(fieldset) > :not(legend) { clear: both; }
 legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(--weight-regular); letter-spacing: var(--track-label); color: var(--text-2); }
 /* the tiles beside each other end where they end: no empty box under a short one */
 .set-grid, .set-pane .set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--space-5); align-items: start; margin-bottom: var(--space-5); }
