@@ -63,9 +63,14 @@
     <p class="mut small"><b>release key</b>: the call's next connection binds anew (after a reinstall — the station's
       new key shows in its Settings) · <b>block</b>: refused, dropped now · <b>drop</b>: this connection ends, the station
       connects again by itself.</p>
-    <h2>Visitors <span class="mut">the visitors' log — a page, a socket, an /api answer once an address and path in 10 min</span></h2>
+    <h2>Visitors <span class="mut">who signed in, from where, for how long and whose waterfall they watched — newest first</span></h2>
+    <p id="adm-vis-off" class="mut" hidden>Nobody signs in here: <code>[visitors] login = false</code> in the Panorama's configuration. Every request is in the log below.</p>
+    <div class="wrap adm-tall" id="adm-vis-box"><table class="grid" id="adm-vis"></table></div>
+    <details id="adm-ref"><summary>sign-ins refused <span id="adm-ref-n" class="mut"></span></summary>
+      <div class="wrap adm-tall"><table class="grid" id="adm-failed"></table></div></details>
+    <h2>Requests <span class="mut">a page or a socket each time, an /api answer once an address and path in 10 min</span></h2>
     <div class="cmp-row"><select id="adm-day" aria-label="day"></select>
-      <input id="adm-q" placeholder="filter: an address, a path, a station…" spellcheck="false" autocomplete="off">
+      <input id="adm-q" placeholder="filter: a call, an address, a path…" spellcheck="false" autocomplete="off">
       <span id="adm-n" class="mut"></span></div>
     <div class="wrap"><table class="grid" id="adm-log"></table></div>
     <details class="adm-pw"><summary>change the manager's password</summary>

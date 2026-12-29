@@ -17,13 +17,19 @@
  * a stranger wrote, and on the manager's own origin — the SSH tunnel's — it
  * could do all the manager can.
  *
- * Limits here: GET only; a socket's Origin must be this server's own; an
+ * A visitor signs in to the Panorama first (visits.h): without it a station's
+ * page leads to the Panorama's own with the sign-in, its data are 401, its
+ * socket is closed with "login"; the page's files alone go out. A station's page
+ * asks who watches at its own api/visitor: here the Panorama's sign-in answers.
+ *
+ * Limits here: GET only (but that sign-in); a socket's Origin must be this server's own; an
  * address 64 requests waiting, a station asked 12 at once (the rest wait, at
  * most 256 and 30 s); a viewer that does not read is skipped, then let go;
  * the sockets by the station's own numbers —
  * [access] users at once, 2 × per_ip from one address, from its hello (its
  * measured upload; none from a station of before, which caps itself). Each
- * page and socket is in the visitors' log, a socket's time when it ends.
+ * page and socket is in the log of requests, whose waterfall a visitor watched
+ * and how long in the visitors' one.
  *
  * Threading: the server's main loop.
  *
@@ -33,12 +39,13 @@
 
 #include "srv_web.h"
 #include "up_srv.h"
+#include "visits.h"
 
 G_BEGIN_DECLS
 
 typedef struct _SkimSrvRelay SkimSrvRelay;
 
-SkimSrvRelay *skim_srv_relay_new(SoupServer *srv, SkimSrvUp *up, SkimSrvWeb *web);
+SkimSrvRelay *skim_srv_relay_new(SoupServer *srv, SkimSrvUp *up, SkimSrvWeb *web, SkimSrvVisits *visits);
 void          skim_srv_relay_free(SkimSrvRelay *r);
 
 /* Who gets no station's page here: is(msg) TRUE = a request the manager's part

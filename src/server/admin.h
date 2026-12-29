@@ -19,7 +19,8 @@
  * What a manager does: the stations kept (call, key, first seen, blocked,
  * online) — release a call's key (its next connection binds anew), block
  * or unblock it (a block drops it at once), drop a station now; read the
- * visitors' log (a day's last lines); the server's state; change the
+ * visitors (visits.h: who signed in, from where, how long; the refused) and
+ * the log of requests (a day's last lines); the server's state; change the
  * password; the updater's Check now / Install now / back to the previous
  * (POST /api/admin/update action=check|install|rollback — 2026-12-10, Dan:
  * the station's Settings → Updates buttons, here too); the note — a text
@@ -36,6 +37,7 @@
 #include "clients.h"
 #include "srv_web.h"
 #include "up_srv.h"
+#include "visits.h"
 
 G_BEGIN_DECLS
 
@@ -53,6 +55,7 @@ typedef struct {
   SkimSrvClients *clients;
   SkimSrvUp *up;
   SkimSrvWeb *web;
+  SkimSrvVisits *visits;          /* NULL: nobody signs in */
   SkimSrvAdminState state_cb;
   SkimSrvAdminUpdate update_cb;   /* NULL: no updater (the buttons say so) */
   gpointer user;

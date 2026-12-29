@@ -226,11 +226,13 @@ extern const char *const SKIM_HD_MODE_KEY[SKIM_HD_SCHED_N];
 
 /* The IonoSpotter Panorama a station shares with unless its [server] url says
  * another (docs/SERVER.md): a preset, never a yes — [server] enabled is. An
- * empty url stays empty in the file, so a later release may move the preset;
- * the address that 0.20.3 and 0.20.4 wrote, where no Panorama ever answered,
- * is read as it. */
-#define SKIM_HD_SERVER_URL      "wss://ionospotter.remoteqth.com:8443/up"
-#define SKIM_HD_SERVER_URL_OLD  "wss://ionospotter.remoteqth.com/up"
+ * empty url stays empty in the file, so a later release may move the preset.
+ * An address the project's Panorama had before (skim_hd_server_url_was) is
+ * read as it; _WAS is the one it answered at until its name moved to it: the
+ * uplink's second try while the preset does not answer (uplink.h url_was). */
+#define SKIM_HD_SERVER_URL      "wss://ionospotter.remoteqth.com/up"
+#define SKIM_HD_SERVER_URL_WAS  "wss://remoteqth.com:8443/up"
+gboolean skim_hd_server_url_was(const char *url);
 
 typedef enum {
   SKIM_HD_SOURCE_HPSDR_P1 = 0,
@@ -435,6 +437,7 @@ typedef struct {
   gboolean         server_on;
   char            *server_url;        /* wss://host/up; SKIM_HD_SERVER_URL without one in the file */
   gboolean         server_url_given;  /* the file names one: an answer to the question (pano_ask.h) */
+  gboolean         server_url_was;    /* … the project's Panorama at an address of before: read as the preset */
   gboolean         server_waterfall;  /* visitors there may watch this one  */
   char            *server_name;       /* shown there; NULL = none            */
   guint            server_kbps;       /* their bytes a second; 0 = no cap    */

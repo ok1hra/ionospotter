@@ -23,6 +23,7 @@
 #include <glib/gstdio.h>
 #include <math.h>
 #include <string.h>
+#include "test_ports.h"
 #include "test_tmp.h"
 
 static int fails;
@@ -126,15 +127,18 @@ static void server_stop(Server *s) {
   for (int i = 0; i < 50; i++) { g_main_context_iteration(NULL, FALSE); }
 }
 
-static SkimUplink *client(const char *url, const char *call, const char *version, const char *build,
-                          const char *key) {
-  const SkimUplinkConfig c = { .url = url, .call = call, .locator = "JO60WA", .version = version,
+static SkimUplink *client2(const char *url, const char *url_was, const char *call, const char *version, const char *build,
+                           const char *key) {
+  const SkimUplinkConfig c = { .url = url, .url_was = url_was, .call = call, .locator = "JO60WA", .version = version,
                                .build = build, .key_path = key, .name = "gate", .retry_s = 1 };
   GError *e = NULL;
   SkimUplink *u = skim_uplink_new(&c, &e);
   CHECK(u, "uplink: %s", e ? e->message : "?");
   g_clear_error(&e);
   return u;
+}
+static SkimUplink *client(const char *url, const char *call, const char *version, const char *build, const char *key) {
+  return client2(url, NULL, call, version, build, key);
 }
 
 static void checks(void) {
@@ -408,6 +412,49 @@ static gboolean endless(guint port, gsize *sent) {
   return gone;
 }
 
+/* A Panorama that moves (url_was): nobody at the new address yet — the one of
+ * before, signed for its own name; once the new one answers, there. One server
+ * at a time (up_srv.c the_up), a call bound already (OK1HRA, key). */
+static gboolean at_url(gpointer data) {
+  St *s = data;
+  char *j = skim_uplink_status_json(s->u), *w = g_strdup_printf("\"url\":\"%s\"%s,\"state\":\"connected\"", s->state, s->why);
+  const gboolean ok = strstr(j, w) != NULL;
+  g_free(w);
+  g_free(j);
+  return ok;
+}
+static void moves(const char *dir, const char *key, Server *s, guint port, SkimSrvClients *cl, SkimSrvReleases *rr, Got *got) {
+  const guint np = skim_test_ports(1);         /* free and this gate's (test_ports.h) */
+  char *was = g_strdup_printf("ws://127.0.0.1:%u/up", port), *was_l = g_strdup_printf("ws://localhost:%u/up", port);
+  char *now = g_strdup_printf("ws://127.0.0.1:%u/up", np), *kf = g_build_filename(dir, "f.key", NULL);
+  SkimUplink *f = client2(was_l, was, "OK2DDD", "9.9.1", "", kf);       /* (the server is not called localhost) */
+  St st = { f, "refused", "sig" };
+  CHECK(wait_for(has_state, &st, 10), "an address that answers is the one used, its refusal too");
+  skim_uplink_free(f);
+  f = client2(now, was_l, "OK2DDD", "9.9.1", "", kf);
+  st.u = f;
+  CHECK(wait_for(has_state, &st, 10), "the address of before is signed for by its own name");
+  skim_uplink_free(f);
+  f = client2(now, was, "OK1HRA", "9.9.1", "", key);
+  st = (St){ f, was, ",\"was\":true" };
+  CHECK(wait_for(at_url, &st, 10), "nobody at the new address: connected at the one of before, and the status says so");
+  server_stop(s);
+  *s = server_start(np, cl, rr, got, NULL);
+  st = (St){ f, now, "" };
+  CHECK(wait_for(at_url, &st, 10), "the new one answers: connected there");
+  server_stop(s);
+  st = (St){ f, "retrying", NULL };
+  CHECK(wait_for(has_state, &st, 10), "neither answers: tried again");
+  *s = server_start(port, cl, rr, got, NULL);
+  st = (St){ f, was, ",\"was\":true" };
+  CHECK(wait_for(at_url, &st, 10), "... until one does");
+  skim_uplink_free(f);
+  g_free(was);
+  g_free(was_l);
+  g_free(now);
+  g_free(kf);
+}
+
 int main(void) {
   checks();
   last_here();
@@ -514,6 +561,7 @@ int main(void) {
   /* 6a. the spots a minute (600) are the station's, not the connection's: a
    * reconnect gives none anew */
   skim_uplink_free(a);
+  moves(dir, ka, &s, port, cl, rr, &got);
   const guint had = got.calls->len;
   for (int round = 0; round < 2; round++) {
     a = client(url, "OK1HRA", "9.9.1", "", ka);

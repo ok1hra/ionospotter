@@ -332,7 +332,8 @@ button.brand { padding: 0; border: 0; background: transparent; }
 .adm-note { max-width: 640px; }
 .adm-note .chk { display: flex; align-items: center; gap: var(--space-4); }
 .adm-note textarea { width: 100%; }
-.adm-pw > summary { padding: var(--space-3) 0; cursor: pointer; color: var(--link); }
+.adm-tall { max-height: 60vh; overflow: auto; }
+.adm-pw > summary, #adm-ref > summary { line-height: var(--ctl); cursor: pointer; color: var(--link); }
 @media (max-width: 671px) {
   .dev thead { display: none; }
   .dev, .dev tbody, .dev tr, .dev.grid td { display: block; }

@@ -1273,7 +1273,7 @@ The IonoSpotter Panorama (`ionospotter-server`; the IonoSpotter Server up to
 signed with the same key — for a machine with apache2 and a TLS
 certificate. Every IonoSpotter that sends it its spots
 (`[server] enabled`; `url` is preset to the project's own,
-`wss://ionospotter.remoteqth.com:8443/up`, yours is `wss://YOUR.HOST/up`)
+`wss://ionospotter.remoteqth.com/up`, yours is `wss://YOUR.HOST/up`)
 shows there:
 
 - **one DX cluster and map** (the world, or azimuthal from a locator you
@@ -1299,7 +1299,9 @@ A station needs no public address and no open port: it connects out (port
 connection binds a call to that installation's key — the Panorama's manager
 releases it after a reinstall, or blocks a call, on `admin.html` (through
 an SSH tunnel only, with the manager's password). The Panorama's visitors
-sign in with nothing; their address and what they did are logged.
+sign in with a callsign, as on a station's own page (`[visitors] login =
+false` opens it to everybody); their call, address and what they opened are
+logged, for the manager alone.
 
 Install (as root, Debian 12 or 13): the libraries (`packaging/install.sh
 --deps-only`), then

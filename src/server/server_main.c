@@ -2,7 +2,7 @@
  *
  * The uplink (stations connect, their spots checked), the spots as one
  * stream (merge.c, 2 h in memory), the page (srv_web.c): /api/stations,
- * /api/spots.
+ * /api/spots — for a visitor signed in with a callsign (visits.c).
  *
  * Exit codes as ionospotter: 0 stopped, 2 a bad config.
  *
@@ -25,6 +25,7 @@
 #include "../engine/handoff.h"
 #include "releases.h"
 #include "up_srv.h"
+#include "visits.h"
 
 #include <glib-unix.h>
 #include <libsoup/soup.h>
@@ -60,6 +61,12 @@ static const char DEFAULT_INI[] =
   "# where the server is: a locator (4 or 6 characters) - about the Pacific the map opens turned to it\n"
   "locator =\n"
   "\n"
+  "[visitors]\n"
+  "# a visitor signs in with a callsign before the page shows anything (kept in\n"
+  "# the browser 30 days); who it was, from which address, when and how long:\n"
+  "# visitors.tsv in the state directory. false: the page is open to everybody\n"
+  "login = true\n"
+  "\n"
   "[db]\n"
   "# every station's spots kept (spots.db in the state directory) for the\n"
   "# comparison, and an offline station in the page's list: days\n"
@@ -79,7 +86,7 @@ static const char DEFAULT_INI[] =
   "hour_utc = 3\n"
   "\n"
   "[log]\n"
-  "# the visitors' log (access-YYYYMMDD.tsv in the state directory): days kept\n"
+  "# the log of requests (access-YYYYMMDD.tsv in the state directory): days kept\n"
   "keep_days = 30\n";
 
 typedef struct {
@@ -90,6 +97,7 @@ typedef struct {
   SkimSrvUp *up;
   SkimSrvMerge *merge;
   SkimSrvWeb *web;
+  SkimSrvVisits *visits;       /* the visitors' sign-in; NULL = [visitors] login = false */
   SkimSrvTelnet *telnet;
   SkimSrvStore *store;
   SkimSrvRelay *relay;
@@ -390,8 +398,16 @@ static void keep_reply(Srv *v, SoupServerMessage *msg, const char *path, const c
 static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
   Srv *v = user;
   (void)srv;
+  if (strcmp(path, "/api/visitor") == 0) {
+    skim_srv_visits_api(v->visits, v->web, msg, path);
+    return;
+  }
   if (strcmp(soup_server_message_get_method(msg), "GET") != 0) {
     skim_srv_web_reply(v->web, msg, path, 405, "text/plain", g_strdup("GET only\n"));
+    return;
+  }
+  if (!skim_srv_visits_may(v->visits, msg)) {
+    skim_srv_web_reply(v->web, msg, path, 401, "application/json", g_strdup("{\"error\":\"login\"}"));
     return;
   }
   if (strcmp(path, "/api/stations") == 0) {
@@ -686,6 +702,14 @@ int main(int argc, char **argv) {
     g_printerr("%s: [update] hour_utc: 0 to 23\n", config);
     return 2;
   }
+  gboolean login = TRUE;
+  if (g_key_file_has_key(kf, "visitors", "login", NULL)) {
+    login = g_key_file_get_boolean(kf, "visitors", "login", &e);
+    if (e) {
+      g_printerr("%s: [visitors] login: true or false\n", config);
+      return 2;
+    }
+  }
   if (check) {
     g_print("%s: fine\n", config);
     return 0;
@@ -787,12 +811,17 @@ int main(int argc, char **argv) {
   };
   v.up = skim_srv_up_new(v.srv, &uc);
   const gint keep = g_key_file_get_integer(kf, "log", "keep_days", NULL);
-  v.web = skim_srv_web_new(v.srv, state, keep > 0 ? (guint)keep : 30);
-  v.relay = skim_srv_relay_new(v.srv, v.up, v.web);
+  v.visits = login ? skim_srv_visits_new(state, &e) : NULL;
+  if (e) {
+    g_printerr("%s\n", e->message);
+    return 2;
+  }
+  v.web = skim_srv_web_new(v.srv, state, keep > 0 ? (guint)keep : 30, v.visits);
+  v.relay = skim_srv_relay_new(v.srv, v.up, v.web, v.visits);
   {
     char **from = g_key_file_get_string_list(kf, "admin", "from", NULL, NULL);
     const SkimSrvAdminConfig ac = { .state_dir = state, .from = (const char *const *)from, .clients = v.clients,
-                                    .up = v.up, .web = v.web, .state_cb = admin_state,
+                                    .up = v.up, .web = v.web, .visits = v.visits, .state_cb = admin_state,
                                     .update_cb = admin_update, .user = &v };
     v.admin = skim_srv_admin_new(v.srv, &ac, &e);
     g_strfreev(from);
@@ -801,8 +830,10 @@ int main(int argc, char **argv) {
       return 2;
     }
     skim_srv_relay_managers(v.relay, skim_srv_admin_near, v.admin);
+    skim_srv_visits_near(v.visits, skim_srv_admin_near, v.admin);
   }
   soup_server_add_handler(v.srv, "/api", on_api, &v, NULL);
+  skim_srv_web_short_bodies(v.srv, "/api");
   g_timeout_add_seconds(60, minute, &v);
   {
     GError *te = NULL;
@@ -835,6 +866,7 @@ int main(int argc, char **argv) {
     return 2;
   }
   g_object_unref(sa);
+  g_message("visitors: %s", v.visits ? "sign in with a callsign" : "no sign-in ([visitors] login = false)");
   g_message("ionospotter-server %s%s on %s:%u, for %s, state in %s", SKIMMER_VERSION, SKIMMER_BUILD, lhost,
             lport, hosts_s, state);
   g_unix_signal_add(SIGTERM, on_signal, &v);
@@ -853,6 +885,7 @@ int main(int argc, char **argv) {
   v.upd = NULL;
   skim_hd_updater_free(upd);
   g_message("stopping");
+  skim_srv_visits_near(v.visits, NULL, NULL);
   skim_srv_admin_free(v.admin);
   skim_srv_relay_free(v.relay);                    /* before the stations it talks to */
   v.relay = NULL;
@@ -871,6 +904,7 @@ int main(int argc, char **argv) {
   v.kept = NULL;
   g_free(v.kept_note);
   skim_srv_web_free(v.web);
+  skim_srv_visits_free(v.visits);                  /* after the relay's sockets: the open visits logged */
   skim_srv_merge_free(v.merge);
   g_free(v.name);
   g_free(v.telnet_at);

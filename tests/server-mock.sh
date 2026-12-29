@@ -168,49 +168,94 @@ check "the page is told of its clients, and of no address while it listens on th
 # apache passes it on (VIA): the manager's own address gets no such page —
 # code a station wrote, on the origin of admin.html (2026-12-29)
 VIA='X-Forwarded-For: 127.0.0.1'
+o="Origin: http://127.0.0.1:$SP"
+# a visitor signs in with a callsign first (visits.c, 2026-12-29): the page and
+# the files come to anybody, no data, no station's page, no socket
+S=http://127.0.0.1:$SP
+code=$(curl -s -o "$T/idx.html" -w '%{http_code}' -H "$VIA" "$S/")
+[[ $code == 200 ]] && grep -q 'id="signin"' "$T/idx.html"
+check "sign-in: the page itself comes, with the card ($code)" $?
+got=
+for p in /api/stations '/api/spots?minutes=30' '/api/station?call=OK1GAT' '/api/compare?st=OK1GAT,OK1TWO' /api/compare/stations \
+         /rx/OK1GAT/status.json '/rx/OK1GAT/stats.json?hours=24' /rx/OK1GAT/api/spots /rx/OK1GAT/api/ft8; do
+  got+="$(curl -s -w '%{http_code} ' -H "$VIA" "$S$p")"
+done
+[[ $got == "$(printf '{"error":"login"}401 %.0s' {1..9})" ]]
+res=$?
+check "sign-in: no data before it, nine of nine 401 ($got)" $res
+h=$(curl -s -o /dev/null -D - -H "$VIA" "$S/rx/OK1GAT/" | tr -d '\r')
+[[ $h == *" 302 "* && $h == *$'\nLocation: /#st/OK1GAT/status'* ]]
+check "sign-in: a station's page leads to the Panorama's" $?
+v=$(curl -s -H "$VIA" "$S/api/visitor")
+[[ $v == '{"login":true,"free":false,"need":true,"call":null}' ]]
+check "sign-in: needed ($v)" $?
+v=$(curl -s "$S/api/visitor")
+[[ $v == '{"login":true,"free":true,"need":false,"call":null}' ]]
+check "sign-in: not through the manager's tunnel ($v)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$VIA" -H 'Origin: https://evil.example' -d 'call=OK1VIS' "$S/api/visitor")
+[[ $code == 403 ]]
+check "sign-in: not from another site's page ($code)" $?
+code=$(head -c 300000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' -H "$VIA" -H "$o" --data-binary @- "$S/api/visitor")
+[[ $code == 413 ]]
+check "sign-in: a long body refused unread ($code)" $?
+v=$(curl -s -w ' %{http_code}' -H "$VIA" -H "$o" -d 'call=hello' "$S/api/visitor")
+[[ $v == *'a digit and a letter'*' 400' ]] && grep -qP '^\S+\t127\.0\.0\.1\t-\thello\t' "$T/srv-state/visitors-failed.tsv"
+check "sign-in: no callsign, refused and logged ($v)" $?
+v=$(curl -s -c "$T/vjar" -D "$T/v.h" -H "$VIA" -H "$o" -d 'call=ok1vis' "$S/api/visitor")
+[[ $v == '{"need":false,"call":"OK1VIS"}' ]] && grep -qi '^set-cookie: skpv=OK1VIS\..*HttpOnly; SameSite=Strict' "$T/v.h" && ! grep -qi secure "$T/v.h"
+check "sign-in: OK1VIS ($v)" $?
+COOKIE="skpv=$(awk '$6 == "skpv" { print $7 }' "$T/vjar")"
+h=$(curl -s -o /dev/null -D - -H 'X-Forwarded-For: 203.0.113.7' -H 'X-Forwarded-Proto: https' -H "$o" -d 'call=W1VIS' "$S/api/visitor" | tr -d '\r')
+[[ $h == *'skpv=W1VIS.'*'; Secure'* ]]
+check "sign-in: behind https the cookie is for https alone" $?
+[[ $(curl -s -b "$T/vjar" -H "$VIA" "$S/api/stations") == *'"call":"OK1GAT"'* && $(curl -s -b "${COOKIE%?}x" -H "$VIA" "$S/api/stations") == '{"error":"login"}' ]]
+check "sign-in: the data then; a cookie changed by a letter is none" $?
+for _ in $(seq 11); do code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.9' -H "$o" -d 'call=x' "$S/api/visitor"); done
+[[ $code == 429 && $(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.10' -H "$o" -d 'call=x' "$S/api/visitor") == 400 ]]
+check "sign-in: ten a minute from an address, another one not held up ($code)" $?
 code=$(curl -s -o "$T/rx.html" -w '%{http_code}' "http://127.0.0.1:$SP/rx/OK1GAT/")
 [[ $code == 403 ]] && grep -q "public address" "$T/rx.html"
 check "no station's page at the manager's address ($code)" $?
-code=$(curl -s -o "$T/rx.html" -w '%{http_code} %{content_type}' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/")
+code=$(curl -s -o "$T/rx.html" -w '%{http_code} %{content_type}' -b "$T/vjar" -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/")
 [[ $code == "200 text/html"* ]] && ! grep -q 'data-tab="settings"' "$T/rx.html"
 check "the station's page through the server, without Settings ($code)" $?
-s=$(curl -s -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/status.json")
+s=$(curl -s -b "$T/vjar" -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/status.json")
 [[ $s == *'"bands"'* && $s != *'"url":"ws'* && $s != *'"fingerprint":"'[0-9a-f]* ]]
 check "its status.json as a visitor's (no server address, no key)" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/config")
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/vjar" -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/config")
 [[ $code == 403 ]]
 check "its /api/config refused by the station ($code)" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/log")
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/vjar" -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/log")
 [[ $code == 403 ]]
 check "its /api/log refused ($code)" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'call=X' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'call=X' -b "$T/vjar" -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/status.json")
 [[ $code == 405 ]]
 check "a POST refused by the server ($code)" $?
-v=$(curl -s -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
-[[ $v == *'"free":true'* ]]
-check "no sign-in through the server ($v)" $?
+v=$(curl -s -b "$T/vjar" -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
+[[ $v == '{"login":true,"free":false,"need":false,"call":"OK1VIS"}' ]]
+check "its page asks who watches: the Panorama's sign-in ($v)" $?
 # its Statistics page's data (2026-12-27: the station refused stats.json to
 # the server, the page stayed empty): packed for who takes gzip, plain for who
 # does not; the server's own page may show the station's in a frame, no other
 R=http://127.0.0.1:$SP/rx/OK1GAT
 [[ $(curl -s "http://127.0.0.1:$SP/api/stations") == *'"stats":true'* ]]
 check "the server knows the station passes its statistics" $?
-code=$(curl -s -o "$T/stats.json" -D "$T/stats.h" -w '%{http_code}' -H "$VIA" "$R/stats.json?hours=24")
+code=$(curl -s -o "$T/stats.json" -D "$T/stats.h" -w '%{http_code}' -b "$T/vjar" -H "$VIA" "$R/stats.json?hours=24")
 [[ $code == 200 && $(head -c1 "$T/stats.json") == '{' ]] && ! grep -qi '^content-encoding' "$T/stats.h"
 check "stats.json through the server ($code)" $?
-code=$(curl -s -o "$T/stats.gz" -D "$T/stats.h" -H 'Accept-Encoding: gzip' -w '%{http_code}' -H "$VIA" "$R/stats.json?hours=24")
+code=$(curl -s -o "$T/stats.gz" -D "$T/stats.h" -H 'Accept-Encoding: gzip' -w '%{http_code}' -b "$T/vjar" -H "$VIA" "$R/stats.json?hours=24")
 [[ $code == 200 ]] && grep -qi '^content-encoding: gzip' "$T/stats.h" && [[ $(gzip -dc "$T/stats.gz" | head -c1) == '{' ]]
 res=$?
 check "… packed for who takes gzip ($code, $(stat -c %s "$T/stats.gz") of $(stat -c %s "$T/stats.json") B)" $res
-curl -s -o "$T/app.js" -D "$T/app.h" -H "$VIA" "$R/app.js"
+curl -s -o "$T/app.js" -D "$T/app.h" -b "$T/vjar" -H "$VIA" "$R/app.js"
 tag=$(tr -d '\r' < "$T/app.h" | sed -n 's/^[Ee][Tt]ag: //p')
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" -H "$VIA" "$R/app.js")
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" -b "$T/vjar" -H "$VIA" "$R/app.js")
 [[ -n $tag && $code == 304 && $(stat -c %s "$T/app.js") -gt 100000 ]]
 check "a file of its page kept by the server: $tag, then $code" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "$VIA" "$R/wspr-palette.js")
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/vjar" -H "$VIA" "$R/wspr-palette.js")
 [[ $code == 200 ]]
 check "a file whose name begins as the socket's path ($code)" $?
-h=$(curl -s -o /dev/null -D - -H "$VIA" "$R/" | tr -d '\r')
+h=$(curl -s -o /dev/null -D - -b "$T/vjar" -H "$VIA" "$R/" | tr -d '\r')
 [[ $h == *"frame-ancestors 'self'"* ]]
 check "the station's page may stand in the server's own page" $?
 h=$(curl -s -o /dev/null -D - "http://127.0.0.1:$SP/" | tr -d '\r')
@@ -224,6 +269,10 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/api/station?
 check "a station not online has none ($code)" $?
 
 if [[ -n $PROBE ]]; then
+  out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT 2>&1)
+  [[ $out == *"closed: login"* ]]
+  check "the waterfall's socket: sign in first ($out)" $?
+  export SKIM_PROBE_COOKIE=$COOKIE
   out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT 2>&1)
   [[ $out == "hello rows="* ]]
   check "the waterfall's socket through the server: $out" $?
@@ -251,7 +300,6 @@ fi
 # only, the first password with the setup code; then the station blocked —
 # dropped and refused — and unblocked
 A=http://127.0.0.1:$SP/api/admin
-o="Origin: http://127.0.0.1:$SP"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 1.2.3.4' "$A/state")
 [[ $code == 403 ]]
 check "the manager: never through the proxy ($code)" $?
@@ -298,8 +346,15 @@ s=$(curl -s "http://127.0.0.1:$SP/api/stations")
 [[ $s == *'"stations":[],"offline":[{"call":"OK1GAT","loc":"'*'","name":"mock station","version":"'*'","last":'[1-9]* ]]
 check "offline: it stays in the list, with when it was last here ($s)" $?
 l=$(curl -s -b "$T/jar" "$A/access")
-[[ $l == *'"lines":[['*'/rx/OK1GAT/'* ]]
-check "the visitors' log for the manager" $?
+[[ $l == *'"lines":[['*'"127.0.0.1","GET","/rx/OK1GAT/",200,"curl/'*'","OK1VIS"]'* ]]
+check "the log of requests for the manager, with the call" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' "$A/visitors")
+l=$(curl -s -b "$T/jar" "$A/visitors")
+[[ $code == 401 && $l == '{"ok":true,"open":[{'*'"call":"W1VIS","addr":"203.0.113.7"'* && $l == *'"call":"OK1VIS","addr":"127.0.0.1"'* && $l == *'"typed":"hello"'* ]]
+check "the visitors for the manager alone: who, from which address, the refused ($code)" $?
+v=$(curl -s -c "$T/vjar" -b "$T/vjar" -H "$VIA" -H "$o" -d 'logout=1' "$S/api/visitor")
+[[ $v == '{"need":true}' && $(curl -s -b "$T/vjar" -H "$VIA" "$S/api/stations") == '{"error":"login"}' ]] && grep -qP '^\S+Z\t\S+Z\t\d+\tOK1VIS\t127\.0\.0\.1\t-\t' "$T/srv-state/visitors.tsv"
+check "signed out: no data, the visit in visitors.tsv" $?
 # the note (2026-12-11): the manager's only, on /api/stations while it is on
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "$o" -X POST -d 'on=1&text=x' "$A/note")
 [[ $code == 401 ]]
@@ -355,10 +410,20 @@ server_up
 offline_as '"name":"mock station"' && [[ -n $last && $s == *"$last}"* ]]
 check "offline: the same after the server's restart ($last)" $?
 kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
+grep -qP '\tW1VIS\t203\.0\.113\.7\t' "$T/srv-state/visitors.tsv"
+check "a visit open when the server stopped is logged too" $?
+printf '[visitors]\nlogin = maybe\n' >> "$T/server.ini"
+"$SRV" --config "$T/server.ini" --state "$T/srv-state" --check-config > /dev/null 2>&1; code=$?
+[[ $code == 2 ]]
+check "[visitors] login: neither true nor false = a bad config ($code)" $?
+sed -i 's/^login = maybe/login = false/' "$T/server.ini"
 cut -f1-4 "$T/srv-state/clients.tsv" > "$T/four" && cp "$T/four" "$T/srv-state/clients.tsv"
 server_up
 offline_as '"offline":[{"call":"OK1GAT","loc":"","name":"","version":"","last":1' && [[ $(cut -f2 "$T/four" | tail -1) == $(cut -f2 "$T/srv-state/clients.tsv" | tail -1) ]]
 check "offline: a file of before, when it was last here from spots.db, its key kept ($(grep -oE '"offline":[^]]*' <<< "$s"))" $?
+
+[[ $(curl -s -H "$VIA" "$S/api/stations") == *'"offline":[{"call":"OK1GAT"'* && $(curl -s -H "$VIA" "$S/api/visitor") == '{"login":false,"free":true,"need":false,"call":null}' && $(curl -s -b "$T/jar" "$A/visitors") == '{"ok":true,"off":true}' ]]
+check "[visitors] login = false: open to everybody" $?
 
 if ((fails)); then
   echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10

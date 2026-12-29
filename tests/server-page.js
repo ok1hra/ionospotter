@@ -52,7 +52,18 @@ const ctx = {
   history: { replaceState: (a, b, h) => { ctx.location.hash = h.startsWith('#') ? h : ''; }, pushState: (a, b, h) => { ctx.location.hash = h.startsWith('#') ? h : ''; } },
   requestAnimationFrame: (f) => f(), clearInterval: noop, URL,
   location: { pathname: '/', hash: '' },
-  fetch: async (u) => {
+  fetch: async (u, o) => {
+    if (u === 'api/visitor') {                       // the sign-in (visits.c)
+      if (o && o.method === 'POST') {
+        const f = o.body;
+        if (f.get('logout')) ctx.who = null;
+        else if (!/\d/.test(f.get('call'))) return { ok: false, status: 400, json: async () => ({ error: 'a callsign has a digit and a letter at least' }) };
+        else ctx.who = f.get('call').toUpperCase();
+        return { ok: true, status: 200, json: async () => ({ need: !ctx.who, call: ctx.who || undefined }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ login: !!ctx.login, free: false, need: !!ctx.login && !ctx.who, call: ctx.who || null }) };
+    }
+    if (ctx.login && !ctx.who) return { ok: false, status: 401, json: async () => ({ error: 'login' }) };
     const k = Object.keys(answers).find((x) => u.startsWith(x));
     return { ok: !!k, status: k ? 200 : 404, json: async () => answers[k] };
   },
@@ -166,9 +177,37 @@ setTimeout(() => {
   }).then(() => {
     check('… a station of before: no extractor, and why', !/<em/.test(el('#st-dlg').innerHTML) && /IonoSpotter 0\.15\.0 does not tell its extractor/.test(el('#st-dlg').innerHTML));
     supplied();
-    done();
-  });
+    return signIn();
+  }).then(done, (e) => { check('the sign-in', false, e.stack); done(); });
 }, 200);
+// the visitor's callsign before any data (visits.c, 2026-12-29)
+async function signIn() {
+  const strip = el('#srv-strip'), card = el('#signin'), out = () => el('#visitor').on.click({ target: { id: 'visitor-out' } });
+  const send = (call) => { el('#signin-call').value = call; return el('#signin-form').on.submit({ preventDefault: noop }); };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  check('no sign-in asked: no card, no call in the header', card.hidden === true && el('#visitor').hidden === true);
+  for (const k of Object.keys(kept)) delete kept[k];
+  for (const e of els.values()) e.open = false;
+  vm.runInContext("helloDone = false; P.tab = 'home'", ctx);      // a new browser, on Home
+  ctx.login = true;
+  await vm.runInContext('refresh()', ctx);
+  check('a 401: the card, and no "does not answer"', card.hidden === false && strip.textContent === 'sign in' && !/does not answer/.test(strip.innerHTML), strip.innerHTML);
+  check('… no first look over it', !el('#hello').open);
+  await vm.runInContext('cmpStations()', ctx);
+  check('… and nothing red on Compare', !/could not be read/.test(el('#cmp-msg').textContent), el('#cmp-msg').textContent);
+  await send('hello');
+  check('no callsign: why, the card stays', card.hidden === false && el('#signin-err').hidden === false && /not a callsign — a callsign has a digit/.test(el('#signin-err').textContent), el('#signin-err').textContent);
+  await send('ok1vis');
+  await settle();
+  check('signed in: the card goes, the header says who, the data come', card.hidden === true && el('#signin-err').hidden === true && /<b>OK1VIS<\/b>/.test(el('#visitor').innerHTML) && /online/.test(strip.innerHTML), strip.innerHTML);
+  check('… and the first look then', el('#hello').open === true);
+  await out();
+  check('change: the card again, no call', card.hidden === false && el('#visitor').hidden === true);
+  ctx.who = 'W1VIS';                                 // signed in in another window
+  await vm.runInContext('refresh()', ctx);
+  await settle();
+  check('signed in in another window: this one opens by itself', card.hidden === true && /W1VIS/.test(el('#visitor').innerHTML));
+}
 // the cluster's filter on the server (dxc.js setServer): one QTH alone = its own bands and modes
 function supplied() {
   const c = { ...ctx, SkMap: ctx.SkMap, document: stub({ querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, documentElement: { dataset: { dxc: 'skdxc-server' } } }),

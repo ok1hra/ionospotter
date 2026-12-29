@@ -24,7 +24,8 @@ it the page, the WebSocket of the uplink and the viewers' sockets.
 Decided 2026-12-08 (Dan):
 
 - a visitor of the server signs in with nothing — their address and what
-  they did are logged;
+  they did are logged (**changed 2026-12-29**: with a callsign, as on a
+  station's own page — "Visitors" below);
 - an IonoSpotter must have `[feed] call` to upload — it is the station's
   identity;
 - only release builds take part ("signed binaries"); a development build is
@@ -157,11 +158,14 @@ As root:
    from certbot. `a2enmod ssl proxy proxy_http proxy_wstunnel headers`.
    Another program's page on that name's 443 already: `Listen 8443` and
    `<VirtualHost *:8443>` in place of 443, the stations' address then
-   `wss://HOST:8443/up` (the project's preset is one; the signature holds the
-   name without the port). The vhost's Strict-Transport-Security is for the
+   `wss://HOST:8443/up` (the signature holds the name without the port); a name
+   of its own beside the other sites on 443 is better ("Moving to another
+   name"). The vhost's Strict-Transport-Security is for the
    name, every port of it: leave it out while anything there is plain http.
 5. The telnet port (7300) open in the firewall if it is wanted, 8443 too when
-   it is used.
+   it is used. It is announced as the first name of `[server] host`.
+6. `tools/panorama-check.sh HOST` from another PC: the certificate, the page,
+   `/up`, telnet, the manager's page shut.
 
 `[update]` (`mode` off | notify | auto, default auto; `hour_utc` 3) is the
 station's updater (`update.c`, `program = "ionospotter-server"`): the same
@@ -182,18 +186,61 @@ both AppImages of a release with one key and one password. CI
 (`build.yml`) smoke-tests it in clean debian:12 and debian:13
 (`packaging/appimage/smoke-server.sh`).
 
+### Moving to another name
+
+The project's Panorama started at `https://remoteqth.com:8443` and moves to
+`https://ionospotter.remoteqth.com`, a name that until then was OK1HRA's own
+station's (Dan, 2026-12-29: the DNS last). Nothing of it has to happen at one
+moment, as long as the order holds:
+
+1. `[server] host = NEW, OLD, www.OLD` and a restart. A station signs the name
+   it connected to, so every name in use must be there **before** a station
+   comes by it: one that is missing is a refusal (`sig`), tried again only in
+   an hour. The first name is the one the telnet port is announced under.
+2. The certificate of the new name, before the DNS points there: copied from
+   the PC that has the name now, or by certbot's DNS challenge.
+3. A second vhost beside the old one: `--apache-config NEW`. On the same ports
+   as the old one if stations may know the new name with that port too
+   (`<VirtualHost *:443 *:8443>`: the preset of 0.21.0). Its file sorts after
+   the other sites' (`zz-…conf`): the first vhost of a port answers for every
+   name nobody serves.
+4. `tools/panorama-check.sh NEW IP OLD:8443` — all of it is checked at that IP
+   before the DNS says so.
+5. The DNS. A station already online stays where it is until its connection
+   drops, then comes by the new name; a restart of the Panorama brings all of
+   them over.
+6. Later the old vhost keeps the uplink alone, for the stations that have not
+   updated, and sends browsers on:
+   `ProxyPass /up http://127.0.0.1:8090/up upgrade=websocket timeout=120` and
+   `RedirectMatch permanent "^/(?!up$)(.*)$" https://NEW/$1` in place of
+   `ProxyPass /`. (A `Redirect` beside `ProxyPass /` never runs: the proxy
+   takes the request first.) The old name goes for good once no station is
+   older than the release with the new preset.
+
+Rehearsed 2026-12-29 in a container without a network (apache 2.4, both names,
+the hosts file as the DNS). It found that a station which kept trying never
+saw the DNS change: libsoup keeps a host's address as long as it is asked for
+within 5 min, and the uplink asks every 60 s. Since then each try has a session
+of its own; a station of 0.21.0 or older in that state needs a restart.
+
 ## The station's side
 
 `[server]` in headless.ini (Settings → Spots out → IonoSpotter Panorama):
 `enabled`, `url` (`wss://host/up`; empty = the project's Panorama,
 `SKIM_HD_SERVER_URL` in config.h — Dan, 2026-12-29: preset for good, and it
-can be changed; the preset of before, `SKIM_HD_SERVER_URL_OLD`, reads as
-it), `name` (≤ 40 characters, shown there), `waterfall` and `kbps` ("The waterfall through the server").
+can be changed; an address of before, `skim_hd_server_url_was`:
+remoteqth.com:8443 and 0.21.0's preset, reads as it and the file is not
+touched, the next Save empties the key), `name` (≤ 40 characters, shown there), `waterfall` and `kbps` ("The waterfall through the server").
 `[feed] server` = the modes that go (Where the spots go; every mode by
 default). What goes: every spot `spot_log_add` sees — this spotter's, its
 workers', the stations heard not calling CQ (marked `nocq`) — never a
 peer's (another station: it uploads its own). A worker never connects
-(`SKIM_HD_CLUSTER_OFF`): its spots go up through its hub. Every 30 s the
+(`SKIM_HD_CLUSTER_OFF`): its spots go up through its hub. With the preset
+the uplink tries the address of before too (`SKIM_HD_SERVER_URL_WAS`,
+uplink.h `url_was`) when the new one does not answer, at every connection
+anew, so the DNS may change before or after a station updates; status.json
+`uplink.was` and Settings say when it is in use. An address that answers is
+the one used, its refusal too. To be taken out once the old address is gone. Every 30 s the
 band × mode list that decodes (`prop_on`: a guard, a schedule, the
 receiver offline take a band out). status.json `uplink`; its `url` and
 `fingerprint` go to the manager only.
@@ -254,7 +301,8 @@ first start (then exit 2: `[server] host` must be set). The state:
 (each call's key, blocked, and as what and when it was last here — "Offline
 stations" below), `sessions.tsv` (each session's last spot, kept
 3 h, so a restart does not take a station's 2 h again), `releases.txt`
-(the versions found signed), `note.ini` (the manager's note).
+(the versions found signed), `note.ini` (the manager's note),
+`visitors.tsv`, `visitors-failed.tsv`, `visitor.key` ("Visitors" below).
 
 ```
 [server]
@@ -293,8 +341,10 @@ mode = auto                  ; off | notify | auto
 hour_utc = 3
 [admin]
 from = 127.0.0.1/32;::1/128  ; direct connections that may manage (with the password)
+[visitors]
+login = true                 ; a visitor signs in with a callsign; false = open to everybody
 [log]
-keep_days = 30               ; the visitors' log
+keep_days = 30               ; the log of requests
 ```
 
 **Offline stations** (Dan, 2026-12-28: a station that disconnects stays in the
@@ -493,13 +543,49 @@ itself, and a change to what both headers show is made in both
 on each `/api/stations`). The server's page never calls `SkMap.compact`
 (the station's low, wide window, docs/WEB.md).
 
-Visitors sign in with nothing: each is logged in
+Every request is logged in
 `<state>/access-YYYYMMDD.tsv` (UTC: time, address, method, path, status,
-browser cut to 120) — a page and a socket each time, an `/api/…` answer
-once an address and path in 10 min; 0600, kept `keep_days`. The page
-shows no address. Every answer: `Content-Security-Policy` (self only,
+browser cut to 120, the visitor's call or `-`) — a page and a socket each
+time, an `/api/…` answer once an address, call and path in 10 min; 0600, kept
+`keep_days`. The page shows no address. Every answer: `Content-Security-Policy` (self only,
 `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `nosniff`,
 `Referrer-Policy: no-referrer`.
+
+### Visitors
+
+Dan, 2026-12-29 ("přidej do panoramy logování pomocí callsign jako má
+ionospotter včetně logování IP adres"): a visitor enters a callsign before any
+data, as on a station's own page. `src/server/visits.c` over the station's own
+`src/headless/visitors.c` — the same check of a call, the same signed cookie,
+the same files. It is no proof of who it is, only a word given: nothing beyond
+what everybody may see hangs on it.
+
+- **On by default**, also for a Panorama whose file is of before (no key =
+  true). `[visitors] login = false` = open to everybody, as until 0.21.0;
+  neither true nor false = a bad configuration (exit 2).
+- **Before it** the page and its files go out, and the card "Who is watching?"
+  over them. `/api/…` answers 401 `{"error":"login"}`, a station's data the
+  same, its socket closes with `login`, and a station's page (`/rx/CALL/`)
+  leads to `/#st/CALL/status`, where the card is.
+- **Free of it**: only the manager's address (a direct connection, no proxy:
+  the SSH tunnel). Behind apache there is nobody at home.
+- `GET /api/visitor` `{login, free, need, call}`; `POST` `call=…` signs in,
+  `logout=1` out: only from this server's own page (Origin), a body ≤ 256 B.
+  The cookie `skpv` (HttpOnly, SameSite=Strict, Secure behind https, 30 days)
+  is not a station's `skv`, so one on the same host does not sign the other's
+  visitor out.
+- **One sign-in for the stations' pages too**: `/rx/CALL/api/visitor` is
+  answered by the Panorama itself, never by the station. A station does not
+  learn who watches it, only the address (its seats count by it).
+- **What is kept**: `visitors.tsv` — a visit's start, end, seconds, call,
+  address, `-`, and whose waterfall was watched for 10 s or more
+  (`wf:OK1HRA=35`: seconds); a visit ends 10 min after its last request.
+  `visitors-failed.tsv` — the sign-ins refused: time, address, `-`, what was
+  typed, why. Both 0600; at 5 MB one becomes `.1` and the `.1` of before is
+  gone, whatever `keep_days` says. `visitor.key` signs the cookies: deleted,
+  everybody signs in again.
+- Only the manager sees them (`GET /api/admin/visitors`); the card itself says
+  what is kept. The telnet port has its own login and is in neither log.
 
 ## The database
 
@@ -633,8 +719,10 @@ fingerprint, first seen, online or not — with **release key** (the call's
 next connection binds anew: a reinstall — a station refused `key` tries
 again within the hour), **block** / **unblock** (a block drops it at once,
 the station shows "refused: blocked") and **drop** (this connection ends,
-refused `full`; it comes back by itself a minute later); the visitors' log
-by day (its last 2000 lines, a filter); the password changed (every other
+refused `full`; it comes back by itself a minute later); the **visitors** —
+here now and the visits ended, each with its call, address, time and the
+waterfalls watched, and the sign-ins refused ("Visitors" above); the log of
+requests by day (its last 2000 lines, a filter); the password changed (every other
 session ends). Each action is in the server's log with the manager's
 address.
 
@@ -665,7 +753,10 @@ IPv4 address or an IPv6 /64 (`skim_srv_group`) everywhere.
 | `/rx/` requests waiting | 64 an address, 256 a station, 30 s | 429; after 30 s given up |
 | a viewer's messages | 100 a second, 500 at once | closed |
 | comparisons running | 2 an address | 429 |
-| the visitors' log | 10 lines a second, 64 MB a day | not written |
+| sign-ins | 10 a minute an address, 300 a minute in all; a body ≤ 256 B | 429; 413 before it is read |
+| visits open at once | 5000 | the visitor comes in, the visit is not logged |
+| refused sign-ins logged | 30 a minute | not written |
+| the log of requests | 10 lines a second, 64 MB a day | not written |
 | telnet | above ("Telnet") | dropped |
 
 `/api/spots` and `/api/stations` are made once and shared for a moment (2 s,
@@ -673,7 +764,7 @@ IPv4 address or an IPv6 /64 (`skim_srv_group`) everywhere.
 unpacks a small packet into any size before a limit sees it): a watched
 waterfall costs a station's upload about 14 kB/s instead of 9 (the mock's
 20 rows a second, 1200 wide), sound hardly more. What a flood of HTTP costs is
-for apache to limit; a telnet login is not in the visitors' log.
+for apache to limit; a telnet login is in no log.
 
 Not there, and only on Dan's word: the manager's approval of a new call. The
 first installation that comes with a call gets it, and after **release key**
@@ -703,7 +794,8 @@ process (`skim_hd_web_set_relay_key`): web.c takes such a request as a
 visitor from outside (through a proxy: never at home, never a manager — no
 Settings, no Log, of the machine readings only the CPU load and IQ lost, its
 seats and limits) that needs no
-sign-in (the server's visitors sign in with nothing; it logs them).
+sign-in at the station (they signed in at the server, which logs them:
+"Visitors" above).
 
 Two whitelists. The server: GET only, a socket's Origin its own, an address
 64 requests waiting (a page is some 50 files, asked at once over HTTP/2), an
@@ -713,7 +805,8 @@ makes libsoup answer a GET 400, and it takes a path by its beginning — with
 `/rx/CALL/ws` that was `/rx/CALL/wspr-palette.js` too, so the WSPR palette
 never came until 2026-12-27). The station (`skim_uplink_relay_allowed`): the
 page, its static files (.js .css .svg .woff2 .png .bin), status.json,
-/api/spots, /api/ft8|js8|wspr|jtty|ohf, /api/visitor, /api/banner,
+/api/spots, /api/ft8|js8|wspr|jtty|ohf, /api/visitor (since 2026-12-29 the
+server answers it itself), /api/banner,
 /banner.img, the Statistics' stats.json, /api/phase_hist, /api/phase,
 /api/prop and /api/voacap, and the socket /ws/waterfall — never a POST, any
 other /api/ or /ws/ (/api/config, /api/log, /api/db, /api/visitors,
@@ -778,7 +871,8 @@ status.json `uplink.relay` {viewers, http, dropped}.
   socket.
 - `src/server/` — the server: `clients.c` (keys, sessions), `releases.c`
   (is a version signed), `up_srv.c` (/up), `merge.c` (one stream),
-  `srv_web.c` (the page's files, the headers, the visitors' log),
+  `srv_web.c` (the page's files, the headers, the log of requests),
+  `visits.c` (the visitors' callsigns),
   `telnet.c`, `store.c` (spots.db), `relay.c` (the waterfall through it),
   `admin.c` (the manager),
   `server_main.c`;
@@ -787,7 +881,8 @@ status.json `uplink.relay` {viewers, http, dropped}.
   was away, every refusal, the spot checks, the readers on junk, the relay's
   whitelist, `clients.tsv` of before and who is listed offline), `server-mock` (both programs: ionospotter on the mock source →
   a running server — spots, telnet, the page through the server without
-  Settings, /api/config and /api/log refused, a POST refused, no sign-in,
+  Settings, /api/config and /api/log refused, a POST refused, the sign-in
+  (nothing before it, who may ask, its limits, the logs, off by `login`),
   its Statistics plain and packed, a kept file's 304, who may frame what, how
   its bands are set,
   the waterfall's socket through it, another origin refused; the manager —

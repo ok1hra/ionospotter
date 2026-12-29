@@ -68,49 +68,15 @@ gboolean skim_srv_admin_near(SoupServerMessage *msg, gpointer admin) {
   return near;
 }
 
-static char *cookie(SoupServerMessage *msg, const char *name) {
-  const char *h = soup_message_headers_get_list(soup_server_message_get_request_headers(msg), "Cookie");
-  if (!h) { return NULL; }
-  char *out = NULL;
-  char **parts = g_strsplit(h, ";", -1);
-  for (char **p = parts; *p && !out; p++) {
-    char *kv = g_strstrip(*p);
-    const gsize n = strlen(name);
-    if (strncmp(kv, name, n) == 0 && kv[n] == '=') { out = g_strdup(kv + n + 1); }
-  }
-  g_strfreev(parts);
-  return out;
-}
-
 static gint64 now_s(void) { return g_get_real_time() / G_USEC_PER_SEC; }
 
 /* An address that may manage, signed in. */
 static gboolean is_manager(SkimSrvAdmin *a, SoupServerMessage *msg, const char *addr) {
   if (!from_ok(a, addr)) { return FALSE; }
   skim_hd_manager_refresh(a->mgr);
-  char *t = cookie(msg, SKIM_MGR_COOKIE);
+  char *t = skim_srv_web_cookie(msg, SKIM_MGR_COOKIE);
   const gboolean ok = t && skim_hd_manager_session_ok(a->mgr, t, now_s());
   g_free(t);
-  return ok;
-}
-
-/* A POST from this server's own page (Origin's host = Host) — another site
- * cannot make a manager's browser change anything */
-static gboolean same_origin(SoupServerMessage *msg) {
-  SoupMessageHeaders *h = soup_server_message_get_request_headers(msg);
-  const char *o = soup_message_headers_get_one(h, "Origin"), *host = soup_message_headers_get_one(h, "Host");
-  const char *sfs = soup_message_headers_get_one(h, "Sec-Fetch-Site");
-  if (sfs && strcmp(sfs, "same-origin") != 0) { return FALSE; }
-  if (!o || !host) { return FALSE; }
-  GUri *u = g_uri_parse(o, G_URI_FLAGS_NONE, NULL);
-  gboolean ok = FALSE;
-  if (u && g_uri_get_host(u)) {
-    char *oh = g_uri_get_port(u) > 0 ? g_strdup_printf("%s:%d", g_uri_get_host(u), g_uri_get_port(u))
-                                     : g_strdup(g_uri_get_host(u));
-    ok = g_ascii_strcasecmp(oh, host) == 0;
-    g_free(oh);
-  }
-  if (u) { g_uri_unref(u); }
   return ok;
 }
 
@@ -131,20 +97,6 @@ static void set_cookie(SoupServerMessage *msg, const char *value, gint64 max_age
                             value, max_age);
   soup_message_headers_append(soup_server_message_get_response_headers(msg), "Set-Cookie", c);
   g_free(c);
-}
-
-/* The form of a POST (x-www-form-urlencoded, ≤ BODY_MAX), or NULL. */
-static GHashTable *form(SoupServerMessage *msg) {
-  SoupMessageBody *b = soup_server_message_get_request_body(msg);
-  if (!b || b->length > BODY_MAX) { return NULL; }
-  GBytes *by = soup_message_body_flatten(b);
-  gsize n = 0;
-  const char *d = g_bytes_get_data(by, &n);
-  char *s = g_strndup(d ? d : "", n);
-  GHashTable *f = soup_form_decode(s);
-  g_free(s);
-  g_bytes_unref(by);
-  return f;
 }
 
 static gboolean call_ok(const char *c) {
@@ -219,7 +171,6 @@ static void get_clients(SkimSrvAdmin *a, SoupServerMessage *msg, const char *pat
   reply(a, msg, path, 200, j);
 }
 
-/* A day's visitors' log, its last lines (newest last); the days there. */
 /* A file's last max bytes, from the start of a line; NULL = none. */
 static char *tail(const char *path, glong max) {
   FILE *f = g_fopen(path, "r");
@@ -238,6 +189,8 @@ static char *tail(const char *path, glong max) {
   return b;
 }
 
+/* A day's requests, the last lines (newest last); the days there. A line of
+ * before 0.21.1 has no call. */
 static void get_access(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path, GHashTable *q) {
   const char *day = q ? g_hash_table_lookup(q, "day") : NULL;
   char today[16];
@@ -275,7 +228,7 @@ static void get_access(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path
     guint first = total > LOG_LINES + 1 ? total - LOG_LINES - 1 : 0, k = 0;
     for (guint i = first; i < total; i++) {
       if (!ln[i][0]) { continue; }
-      char **f = g_strsplit(ln[i], "\t", 6);
+      char **f = g_strsplit(ln[i], "\t", 7);
       if (g_strv_length(f) >= 5) {
         g_string_append_printf(o, "%s[%s,\"", k++ ? "," : "", f[0]);
         skim_json_append(o, f[1]);
@@ -285,6 +238,8 @@ static void get_access(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path
         skim_json_append(o, f[3]);
         g_string_append_printf(o, "\",%u,\"", (guint)g_ascii_strtoull(f[4], NULL, 10));
         skim_json_append(o, f[5] ? f[5] : "");
+        g_string_append(o, "\",\"");
+        skim_json_append(o, f[5] && f[6] && strcmp(f[6], "-") != 0 ? f[6] : "");
         g_string_append(o, "\"]");
       }
       g_strfreev(f);
@@ -447,10 +402,10 @@ static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, 
     reply_err(a, msg, path, 403, "by this machine's address (http://127.0.0.1:8090/admin.html), not by another name");
   } else if (!post && strcmp(path, "/api/admin/state") == 0) {
     get_state(a, msg, path, addr);
-  } else if (post && !same_origin(msg)) {
+  } else if (post && !skim_srv_web_own_page(msg)) {
     reply_err(a, msg, path, 403, "from the Panorama's own page only");
   } else if (post && strcmp(path, "/api/admin/login") == 0) {
-    GHashTable *f = form(msg);
+    GHashTable *f = skim_srv_web_form(msg, BODY_MAX);
     post_login(a, msg, path, addr, f);
     if (f) { g_hash_table_unref(f); }
   } else if (!is_manager(a, msg, addr)) {
@@ -459,23 +414,27 @@ static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, 
     set_cookie(msg, "", 0);
     reply(a, msg, path, 200, g_strdup("{\"ok\":true}"));
   } else if (post && strcmp(path, "/api/admin/password") == 0) {
-    GHashTable *f = form(msg);
+    GHashTable *f = skim_srv_web_form(msg, BODY_MAX);
     post_password(a, msg, path, addr, f);
     if (f) { g_hash_table_unref(f); }
   } else if (post && strcmp(path, "/api/admin/client") == 0) {
-    GHashTable *f = form(msg);
+    GHashTable *f = skim_srv_web_form(msg, BODY_MAX);
     post_client(a, msg, path, addr, f);
     if (f) { g_hash_table_unref(f); }
   } else if (post && strcmp(path, "/api/admin/update") == 0) {
-    GHashTable *f = form(msg);
+    GHashTable *f = skim_srv_web_form(msg, BODY_MAX);
     post_update(a, msg, path, addr, f);
     if (f) { g_hash_table_unref(f); }
   } else if (post && strcmp(path, "/api/admin/note") == 0) {
-    GHashTable *f = form(msg);
+    GHashTable *f = skim_srv_web_form(msg, BODY_MAX);
     post_note(a, msg, path, addr, f);
     if (f) { g_hash_table_unref(f); }
   } else if (!post && strcmp(path, "/api/admin/clients") == 0) {
     get_clients(a, msg, path);
+  } else if (!post && strcmp(path, "/api/admin/visitors") == 0) {
+    char *j = skim_srv_visits_json(a->cfg.visits);
+    reply(a, msg, path, 200, g_strconcat("{\"ok\":true,", j + 1, NULL));
+    g_free(j);
   } else if (!post && strcmp(path, "/api/admin/access") == 0) {
     get_access(a, msg, path, q);
   } else {

@@ -49,6 +49,7 @@ typedef struct {
   SkimSrvBucket texts;
   gint64 deaf_at;
   gint64 born;
+  char *visit;                      /* … whose visit it is (visits.h)         */
 } Chan;
 
 /* A file of a station's page, kept while the station is online: its page is
@@ -67,6 +68,7 @@ struct _SkimSrvRelay {
   GHashTable *ws_paths;             /* "/rx/CALL/ws" registered               */
   SkimSrvUp *up;
   SkimSrvWeb *web;
+  SkimSrvVisits *visits;            /* NULL: nobody signs in                  */
   GHashTable *chans;                /* id → Chan*                             */
   guint32 next;
   GHashTable *files;                /* "CALL\n/path" + "\n" packed → File*    */
@@ -135,6 +137,8 @@ static void chan_free(gpointer p) {
     g_object_unref(c->vws);
   }
   g_clear_object(&c->sock);
+  if (c->visit) { skim_srv_visits_watch(c->r->visits, c->visit, c, NULL); }
+  g_free(c->visit);
   if (c->body) { g_byte_array_unref(c->body); }
   g_free(c->req);
   g_free(c->addr);
@@ -308,13 +312,22 @@ static gboolean takes_gzip(SoupServerMessage *msg) {
   return ok;
 }
 
+/* To another page here: the address as it is — libsoup makes it whole with the
+ * scheme it sees, http, whatever apache speaks to the browser. */
+static void lead_to(SoupServerMessage *msg, const char *to) {
+  soup_message_headers_replace(soup_server_message_get_response_headers(msg), "Location", to);
+  soup_server_message_set_status(msg, 302, NULL);
+}
+
 static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
   SkimSrvRelay *r = user;
   (void)srv;
   (void)q;
   char call[16];
   char *rest = NULL;
-  if (strcmp(soup_server_message_get_method(msg), "GET") != 0) {
+  /* its page asks who watches, and signs them in: the Panorama's sign-in */
+  const gboolean who_is = r->visits && g_str_has_suffix(path, "/api/visitor");
+  if (!who_is && strcmp(soup_server_message_get_method(msg), "GET") != 0) {
     skim_srv_web_reply(r->web, msg, path, 405, "text/plain", g_strdup("GET only through the server\n"));
     return;
   }
@@ -330,14 +343,31 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
   }
   if (!rest) {                                   /* /rx/CALL → /rx/CALL/ (its relative paths) */
     char *to = g_strdup_printf("/rx/%s/", call);
-    soup_server_message_set_redirect(msg, 302, to);
+    lead_to(msg, to);
     g_free(to);
+    return;
+  }
+  if (who_is) {
+    skim_srv_visits_api(r->visits, r->web, msg, path);
+    g_free(rest);
+    return;
+  }
+  gboolean file = FALSE;
+  for (const char *const *e = FILE_EXT; !file && *e; e++) { file = g_str_has_suffix(rest, *e); }   /* (one with a query is none) */
+  if (!file && !skim_srv_visits_may(r->visits, msg)) {
+    if (g_str_has_suffix(path, "/") || g_str_has_suffix(path, ".html")) {   /* its page: the Panorama's own, with the sign-in, then it */
+      char *c = g_uri_escape_string(call, NULL, FALSE), *to = g_strdup_printf("/#st/%s/status", c);
+      lead_to(msg, to);
+      g_free(to);
+      g_free(c);
+    } else {                                     /* (not logged: a page left open asks every 2 s) */
+      skim_srv_web_reply(NULL, msg, path, 401, "application/json", g_strdup("{\"error\":\"login\"}"));
+    }
+    g_free(rest);
     return;
   }
   char *addr = skim_srv_remote(msg), *who = skim_srv_group(addr);
   const gboolean gz = takes_gzip(msg);
-  gboolean file = FALSE;
-  for (const char *const *e = FILE_EXT; !file && *e; e++) { file = g_str_has_suffix(rest, *e); }   /* (one with a query is none) */
   char *key = file ? file_key(call, rest, gz) : NULL;
   const File *kept = key ? g_hash_table_lookup(r->files, key) : NULL;
   g_free(key);
@@ -431,6 +461,7 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
   if (r->manager && r->manager(msg, r->manager_user)) { why = "not at the manager's address"; }
   else if (!split(r, msg, path, call, &rest) || !rest || !g_str_has_prefix(rest, "/ws/waterfall")) { why = "not here"; }
   else if (!same_origin(msg)) { why = "another origin"; }
+  else if (!skim_srv_visits_may(r->visits, msg)) { why = "login"; }        /* the station's own word for it */
   else if (!skim_srv_up_shares(r->up, call)) { why = "the station does not share its waterfall now"; }
   else if (g_hash_table_size(r->chans) >= CHANS_MAX) { why = "busy"; }
   else {
@@ -474,6 +505,8 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
   g_string_append(j, "\"}");
   tell(r, c, SKIM_UP_R_WS_OPEN, j->str, j->len);
   g_string_free(j, TRUE);
+  c->visit = skim_srv_visits_token(r->visits, msg);
+  skim_srv_visits_watch(r->visits, c->visit, c, call);
   skim_srv_web_log(r->web, msg, path, 101);
   g_free(rest);
 }
@@ -593,10 +626,11 @@ void skim_srv_relay_managers(SkimSrvRelay *r, gboolean (*is)(SoupServerMessage *
 
 guint skim_srv_relay_viewers(SkimSrvRelay *r) { return count(r, NULL, NULL, TRUE); }
 
-SkimSrvRelay *skim_srv_relay_new(SoupServer *srv, SkimSrvUp *up, SkimSrvWeb *web) {
+SkimSrvRelay *skim_srv_relay_new(SoupServer *srv, SkimSrvUp *up, SkimSrvWeb *web, SkimSrvVisits *visits) {
   SkimSrvRelay *r = g_new0(SkimSrvRelay, 1);
   r->up = up;
   r->web = web;
+  r->visits = visits;
   r->chans = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, chan_free);
   r->files = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, file_free);
   r->ws_paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
@@ -606,6 +640,7 @@ SkimSrvRelay *skim_srv_relay_new(SoupServer *srv, SkimSrvUp *up, SkimSrvWeb *web
    * — one path with both kinds of handler makes libsoup answer a GET 400, and it
    * takes a path by its beginning: /rx/CALL/ws was /rx/CALL/wspr-palette.js too */
   soup_server_add_handler(srv, "/rx", on_http, r, NULL);
+  skim_srv_web_short_bodies(srv, "/rx");
   return r;
 }
 

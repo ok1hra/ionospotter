@@ -4,6 +4,7 @@
 
 #include "limit.h"
 #include "up_srv.h"
+#include "visits.h"
 
 #include <glib/gstdio.h>
 #include <string.h>
@@ -17,7 +18,8 @@
 struct _SkimSrvWeb {
   char *dir;
   guint keep_days;
-  GHashTable *api_seen;         /* "addr path" → monotonic s                  */
+  SkimSrvVisits *visits;        /* who signed in; NULL = nobody does          */
+  GHashTable *api_seen;         /* "addr call path" → monotonic s             */
   char day[12];
   FILE *f;
   gsize day_n;
@@ -53,6 +55,74 @@ static void harden(SoupServerMessage *msg, gboolean own_frame) {
 void skim_srv_web_harden(SoupServerMessage *msg) { harden(msg, FALSE); }
 void skim_srv_web_harden_rx(SoupServerMessage *msg) { harden(msg, TRUE); }
 
+/* ---- what a request carries ------------------------------------------------------ */
+
+char *skim_srv_web_cookie(SoupServerMessage *msg, const char *name) {
+  const char *h = soup_message_headers_get_list(soup_server_message_get_request_headers(msg), "Cookie");
+  if (!h) { return NULL; }
+  char *out = NULL;
+  char **parts = g_strsplit(h, ";", -1);
+  for (char **p = parts; *p && !out; p++) {
+    char *kv = g_strstrip(*p);
+    const gsize n = strlen(name);
+    if (strncmp(kv, name, n) == 0 && kv[n] == '=') { out = g_strdup(kv + n + 1); }
+  }
+  g_strfreev(parts);
+  return out;
+}
+
+gboolean skim_srv_web_own_page(SoupServerMessage *msg) {
+  SoupMessageHeaders *h = soup_server_message_get_request_headers(msg);
+  const char *o = soup_message_headers_get_one(h, "Origin"), *host = soup_message_headers_get_one(h, "Host");
+  const char *sfs = soup_message_headers_get_one(h, "Sec-Fetch-Site");
+  if (sfs && strcmp(sfs, "same-origin") != 0) { return FALSE; }
+  if (!o || !host) { return FALSE; }
+  GUri *u = g_uri_parse(o, G_URI_FLAGS_NONE, NULL);
+  gboolean ok = FALSE;
+  if (u && g_uri_get_host(u)) {
+    char *oh = g_uri_get_port(u) > 0 ? g_strdup_printf("%s:%d", g_uri_get_host(u), g_uri_get_port(u))
+                                     : g_strdup(g_uri_get_host(u));
+    ok = g_ascii_strcasecmp(oh, host) == 0;
+    g_free(oh);
+  }
+  if (u) { g_uri_unref(u); }
+  return ok;
+}
+
+GHashTable *skim_srv_web_form(SoupServerMessage *msg, goffset max) {
+  SoupMessageBody *b = soup_server_message_get_request_body(msg);
+  if (!b || b->length > max) { return NULL; }
+  GBytes *by = soup_message_body_flatten(b);
+  gsize n = 0;
+  const char *d = g_bytes_get_data(by, &n);
+  char *s = g_strndup(d ? d : "", n);
+  GHashTable *f = soup_form_decode(s);
+  g_free(s);
+  g_bytes_unref(by);
+  return f;
+}
+
+/* Before a body is read (libsoup takes it whole first): only a short form, with
+ * its length. The manager's part has its own handler, behind its own address. */
+static void early(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
+  (void)srv;
+  (void)path;
+  (void)q;
+  (void)user;
+  SoupMessageHeaders *h = soup_server_message_get_request_headers(msg);
+  const SoupEncoding enc = soup_message_headers_get_encoding(h);
+  const gboolean open_end = enc == SOUP_ENCODING_CHUNKED || enc == SOUP_ENCODING_EOF;
+  if (!open_end && (enc != SOUP_ENCODING_CONTENT_LENGTH || soup_message_headers_get_content_length(h) <= SKIM_SRV_VISIT_BODY)) {
+    return;
+  }
+  soup_message_headers_replace(soup_server_message_get_response_headers(msg), "Connection", "close");
+  skim_srv_web_reply(NULL, msg, path, 413, "text/plain", g_strdup("too large\n"));
+}
+
+void skim_srv_web_short_bodies(SoupServer *srv, const char *path) {
+  soup_server_add_early_handler(srv, path, early, NULL, NULL);
+}
+
 static void clean(GString *o, const char *s, gsize max) {
   gsize n = 0;
   for (const char *p = s ? s : ""; *p && n < max; p++, n++) {
@@ -85,9 +155,11 @@ static void sweep(SkimSrvWeb *w) {
 void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, guint code) {
   if (!w) { return; }
   char *addr = skim_srv_remote(msg);
+  char call[SKIM_VIS_CALL_MAX + 1];
+  skim_srv_visits_call(w->visits, msg, call);
   const gint64 mono = g_get_monotonic_time() / G_USEC_PER_SEC;
   if (g_str_has_prefix(path, "/api/")) {        /* the page polls: once in 10 min */
-    char *k = g_strdup_printf("%s %s", addr, code == 404 ? "404" : path);   /* made-up ones: one */
+    char *k = g_strdup_printf("%s %s %s", addr, call, code == 404 ? "404" : path);   /* made-up ones: one */
     const gpointer seen = g_hash_table_lookup(w->api_seen, k);
     if (seen && mono - GPOINTER_TO_SIZE(seen) < API_EVERY_S) {
       g_free(k);
@@ -127,7 +199,7 @@ void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, g
     clean(o, path, 200);
     g_string_append_printf(o, "\t%u\t", code);
     clean(o, soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "User-Agent"), 120);
-    g_string_append_c(o, '\n');
+    g_string_append_printf(o, "\t%s\n", call[0] ? call : "-");
     fputs(o->str, w->f);
     fflush(w->f);
     w->day_n += o->len;
@@ -193,12 +265,14 @@ static void on_file(SoupServer *srv, SoupServerMessage *msg, const char *path, G
   if (g_str_has_suffix(rel, ".html")) { skim_srv_web_log(w, msg, path, 200); }   /* a page, not its every file */
 }
 
-SkimSrvWeb *skim_srv_web_new(SoupServer *srv, const char *state_dir, guint keep_days) {
+SkimSrvWeb *skim_srv_web_new(SoupServer *srv, const char *state_dir, guint keep_days, SkimSrvVisits *visits) {
   SkimSrvWeb *w = g_new0(SkimSrvWeb, 1);
   w->dir = g_strdup(state_dir);
   w->keep_days = keep_days ? keep_days : 30;
   w->api_seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  w->visits = visits;
   soup_server_add_handler(srv, "/", on_file, w, NULL);
+  skim_srv_web_short_bodies(srv, "/");
   return w;
 }
 

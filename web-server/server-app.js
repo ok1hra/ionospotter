@@ -39,9 +39,57 @@ const WIN = (() => {
 })();
 async function getJSON(u) {
   const r = await fetch(u, { cache: 'no-store', headers: WIN ? { 'X-Sk-Seat': WIN } : {} });
+  if (r.status === 401) { visitor.need = true; visitor.call = null; showVisitor(); }     // sign in first
   if (!r.ok) throw new Error(`${u}: ${r.status}`);
   return r.json();
 }
+
+// ---- who watches: the data come only after a callsign, as on a station's own page (visits.c; Dan, 2026-12-29) ----
+const visitor = { need: false, call: null };
+function showVisitor() {
+  const box = $('#signin'), was = box.hidden, el = $('#visitor');
+  box.hidden = !visitor.need;
+  if (visitor.need && was) setTimeout(() => $('#signin-call').focus(), 0);
+  el.hidden = !visitor.call;
+  el.innerHTML = visitor.call ? `you: <b>${esc(visitor.call)}</b><button type="button" id="visitor-out" title="sign out, or in with another call">change</button>` : '';
+}
+async function visitorCheck() {
+  try {
+    const v = await getJSON('api/visitor');
+    visitor.need = !!v.need;
+    visitor.call = v.call || null;
+    showVisitor();
+  } catch (e) { /* the Panorama is away: the next poll says so */ }
+}
+async function visitorPost(fields) {
+  try {
+    const r = await fetch('api/visitor', { method: 'POST', body: new URLSearchParams(fields), cache: 'no-store' });
+    return { ok: r.ok, ...await r.json() };
+  } catch (e) { return { ok: false, error: 'the Panorama does not answer' }; }
+}
+$('#signin-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = await visitorPost({ call: $('#signin-call').value }), err = $('#signin-err');
+  err.hidden = r.ok;
+  err.textContent = r.ok ? '' : /callsign/.test(r.error || '') ? `That is not a callsign — ${r.error}.` : r.error || 'not signed in';
+  if (!r.ok) { $('#signin-call').select(); return; }
+  visitor.need = false;
+  visitor.call = r.call || null;
+  showVisitor();
+  dropFrame();                       // a station's page that lost its data with the sign-in: opened again
+  refresh();
+  if (P.tab === 'compare') cmpStations();
+});
+$('#visitor').addEventListener('click', async (e) => {
+  if (e.target.id !== 'visitor-out') return;
+  const r = await visitorPost({ logout: '1' });
+  if (!r.ok) return;
+  visitor.call = null;
+  visitor.need = !!r.need;
+  $('#signin-call').value = '';
+  if (visitor.need) dropFrame();     // its sound and its seat end
+  showVisitor();
+});
 
 // ---- the header -------------------------------------------------------------------
 function renderStations(d) {
@@ -460,6 +508,7 @@ window.addEventListener('sk-listen-srv', (e) => {
 
 // ---- the polls ---------------------------------------------------------------------
 async function refresh() {
+  const back = visitor.need;
   try {
     const [st, sp] = await Promise.all([getJSON('api/stations'), getJSON(`api/spots?minutes=${MAX_AGE_S / 60}`)]);
     S.skew = sp.now - Date.now() / 1000;
@@ -467,8 +516,10 @@ async function refresh() {
     S.loc = sp.locator || '';
     renderStations(st);
     ageSpots();
-    hello();
+    if (back) visitorCheck();        // signed in in another window
+    else hello();
   } catch (err) {
+    if (visitor.need) { $('#srv-strip').textContent = 'sign in'; return; }
     $('#srv-strip').innerHTML = `<span class="bad">the Panorama does not answer (${esc(err.message)})</span>`;
   }
 }
@@ -701,6 +752,8 @@ async function cmpStations() {
   try {
     const d = await getJSON('api/compare/stations');
     if (!d.ok) throw new Error(d.error || 'no answer');
+    if (CMP.unread) $('#cmp-msg').textContent = '';
+    CMP.unread = false;
     const online = new Set(S.stations.map((s) => s.call));
     CMP.known = (d.stations || []).sort((a, b) => (online.has(b.call) - online.has(a.call)) || (b.last - a.last));
     if (!CMP.picked.length) {                          // the one the filter shows alone, and another
@@ -717,6 +770,8 @@ async function cmpStations() {
       if (CMP.picked.length >= 2) $('#cmp-go').click();
     }
   } catch (err) {
+    if (visitor.need) return;                          // the sign-in asks again
+    CMP.unread = true;
     $('#cmp-msg').textContent = `the stations could not be read (${err.message})`;
   }
 }
@@ -1020,5 +1075,6 @@ if (location.hash.startsWith('#compare?')) {
   CMP.autorun = { band: q.get('band') || '', mode: q.get('mode') || '' };
 }
 applyRoute();
+visitorCheck();
 refresh();
 setInterval(refresh, 10000);

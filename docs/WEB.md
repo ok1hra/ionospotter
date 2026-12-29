@@ -33,12 +33,11 @@ read it before touching a stylesheet or the page's HTML** (the skill
 - **Links out go to the project's page,
   https://ok1hra.github.io/ionospotter** (its text too): the menu's
   "Web ↗", the logo's card, About, the sign-in, the offline and the access
-  cards (Dan, 2026-12-06). **Never to the live station
-  https://ionospotter.remoteqth.com** — it IS an IonoSpotter, the link
-  would point the page at itself (0.11.4, signed and released, did; 0.11.5
-  fixed it). **One exception: the menu's
-  "Panorama"** (`#nav-pano`, Dan, 2026-12-29) goes to that host, where the
-  Panorama moves to; until it does, the link opens the live station. The host
+  cards (Dan, 2026-12-06). **Never to
+  https://ionospotter.remoteqth.com** — the project's Panorama (until it moved
+  there, OK1HRA's own station: 0.11.4, signed and released, pointed the page at
+  itself; 0.11.5 fixed it). **One exception: the menu's
+  "Panorama"** (`#nav-pano`, Dan, 2026-12-29). The host
   is also the preset of the Panorama's uplink (`[server] url`,
   `SKIM_HD_SERVER_URL`): a server the station connects to.
 - **A new control goes into the group whose question it answers**: the

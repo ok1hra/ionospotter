@@ -8,7 +8,8 @@
  * Exit 0 with "hello rows=N" when the hello and two rows came within 20 s;
  * 1 otherwise (the close's reason printed). ORIGIN given: sent as it is
  * (another origin must be refused). SKIM_PROBE_HOLD=N keeps the socket open
- * N s more after the rows (a second viewer meanwhile meets the cap).
+ * N s more after the rows (a second viewer meanwhile meets the cap),
+ * SKIM_PROBE_COOKIE=… is sent as the Cookie (the visitor signed in).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
@@ -85,6 +86,9 @@ int main(int argc, char **argv) {
   SoupMessage *m = soup_message_new("GET", ws_url);
   if (!g_getenv("SKIM_PROBE_DIRECT")) {        /* as apache passes a visitor on; without = the manager's address */
     soup_message_headers_replace(soup_message_get_request_headers(m), "X-Forwarded-For", "127.0.0.1");
+  }
+  if (g_getenv("SKIM_PROBE_COOKIE")) {
+    soup_message_headers_replace(soup_message_get_request_headers(m), "Cookie", g_getenv("SKIM_PROBE_COOKIE"));
   }
   soup_session_websocket_connect_async(s, m, argc > 3 ? argv[3] : argv[1], NULL, G_PRIORITY_DEFAULT, NULL, on_conn, NULL);
   const char *hold = g_getenv("SKIM_PROBE_HOLD");

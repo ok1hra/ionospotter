@@ -1589,11 +1589,27 @@ int main(void) {
       const gboolean v1 = skim_hd_config_parse(&vc, SRV1, strlen(SRV1), path, NULL);
       check("[server]: on without a url goes to the preset", v1 && vc.server_on && g_strcmp0(vc.server_url, SKIM_HD_SERVER_URL) == 0);
       if (v1) { skim_hd_config_clear(&vc); }
-      static const char SRV2[] = "[bands]\n40m=7045500\n[server]\nurl=" SKIM_HD_SERVER_URL_OLD "\n";
-      const gboolean v2 = skim_hd_config_parse(&vc, SRV2, strlen(SRV2), path, NULL);
-      check("[server]: the address 0.20.3 wrote is read as the preset, and as given", v2 && !vc.server_on && vc.server_url_given &&
-            g_strcmp0(vc.server_url, SKIM_HD_SERVER_URL) == 0);
-      if (v2) { skim_hd_config_clear(&vc); }
+      /* the project's Panorama at an address of before: remoteqth.com:8443,
+       * 0.21.0's preset; another's on that port is its own */
+      static const struct { const char *url; gboolean was; } WAS[] = {
+        { SKIM_HD_SERVER_URL_WAS, TRUE }, { "wss://www.RemoteQTH.com:8443/up", TRUE }, { "wss://remoteqth.com:8443", TRUE },
+        { "wss://ionospotter.remoteqth.com:8443/up", TRUE }, { SKIM_HD_SERVER_URL, FALSE },
+        { "wss://remoteqth.com/up", FALSE }, { "wss://spots.example.org:8443/up", FALSE },
+        { "wss://remoteqth.com.example.org:8443/up", FALSE },
+      };
+      gboolean was_ok = TRUE;
+      for (guint i = 0; i < G_N_ELEMENTS(WAS); i++) {
+        char *t = g_strdup_printf("[bands]\n40m=7045500\n[server]\nenabled=true\nurl=%s\n", WAS[i].url);
+        const gboolean ok2 = skim_hd_config_parse(&vc, t, strlen(t), path, NULL);
+        if (!ok2 || !vc.server_on || !vc.server_url_given || vc.server_url_was != WAS[i].was ||
+            strcmp(vc.server_url, WAS[i].was ? SKIM_HD_SERVER_URL : WAS[i].url) != 0) {
+          printf("       (%s → %s)\n", WAS[i].url, ok2 ? vc.server_url : "refused");
+          was_ok = FALSE;
+        }
+        if (ok2) { skim_hd_config_clear(&vc); }
+        g_free(t);
+      }
+      check("[server]: the project's Panorama at an address of before is read as the preset, and as given; another's stays", was_ok);
       static const char *const BADS[] = { "[bands]\n40m=7045500\n[server]\nurl=https://a.example/up\n",
                                           "[bands]\n40m=7045500\n[server]\nurl=wss://a.example/u\"p\n" };
       refused = TRUE;

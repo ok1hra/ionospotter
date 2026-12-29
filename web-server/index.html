@@ -27,7 +27,7 @@
   <!-- the logo and the name open the card with the receivers supported (#brand-card) -->
   <button type="button" class="brand" id="brand" title="what IonoSpotter is, and the receivers it runs on" aria-label="IonoSpotter: what it is, and the receivers it runs on" aria-haspopup="dialog"><img src="logo/ionospotter-icon-dark.svg" alt="" width="30" height="30"></button>
   <div class="title"><h1 id="srv-name">IonoSpotter Panorama</h1><span id="version"></span>
-    <a id="feed-address" class="feed-address" hidden></a></div>
+    <a id="feed-address" class="feed-address" hidden></a><span id="visitor" class="visitor" hidden></span></div>
   <div class="strip"><span id="srv-strip" class="mut">…</span></div>
 </header>
 <!-- the server's own pages, then the pages of the one station the filter or a link chose, under its call (drawNav) -->
@@ -208,6 +208,21 @@
     <p class="mut">GPL-3.0-or-later · <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">the project's page</a>: the download, the manual, the sources, every credit and licence</p>
   </div>
 </dialog>
+<!-- before any data: the visitor's callsign (visits.c), the card of a station's own page (web/index.html) -->
+<div id="signin" hidden><form id="signin-form">
+  <img class="signin-logo" src="logo/ionospotter-logo-dark.svg" alt="IonoSpotter" width="317" height="64">
+  <p class="mut small signin-own">The Panorama joins the IonoSpotters of many radio amateurs, each at home with its own
+    receiver. You can run your own and join them — it is free software:
+    <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">ok1hra.github.io/ionospotter</a></p>
+  <h2>Who is watching?</h2>
+  <p class="mut">This page is for radio amateurs. Enter your callsign to see it.</p>
+  <div class="signin-row"><input name="call" id="signin-call" class="upper" placeholder="YOURCALL" maxlength="15"
+    autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="your callsign">
+  <button type="submit" class="primary">Enter</button></div>
+  <p class="bad" id="signin-err" role="alert" hidden></p>
+  <p class="mut small">The Panorama keeps a log of its visitors: the callsign, the address, the time, the pages opened and
+    whose waterfall was watched. The browser remembers the callsign for 30 days.</p>
+</form></div>
 <div id="rep-pal" class="rep-pal" hidden role="dialog" aria-label="the stations that heard it"></div>
 <script src="server-app.js" defer></script>
 </body>
