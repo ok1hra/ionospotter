@@ -306,8 +306,8 @@ const Dxc = (() => {
 
   // ---- the filter menus ---------------------------------------------------------------
   function menuHtml(c) {
-    const range = (a, b, lo, hi, step, unit) => `<div class="fm-range"><input type="number" data-f="${a}" value="${F[a]}" min="${lo}" max="${hi}" step="${step}">` +
-      `<span>to</span><input type="number" data-f="${b}" value="${F[b]}" min="${lo}" max="${hi}" step="${step}"><span>${unit}</span></div>`;
+    const range = (a, b, lo, hi, step, unit) => `<div class="fm-range"><input type="number" data-f="${a}" value="${esc(F[a])}" min="${lo}" max="${hi}" step="${step}">` +
+      `<span>to</span><input type="number" data-f="${b}" value="${esc(F[b])}" min="${lo}" max="${hi}" step="${step}"><span>${unit}</span></div>`;
     const checks = (obj, keys, label = (k) => k) => keys.map((k) =>
       `<label><input type="checkbox" data-obj="${obj}" data-key="${esc(k)}"${F[obj][k] !== false ? ' checked' : ''}> ${esc(label(k))}</label>`).join('');
     switch (c) {

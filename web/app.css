@@ -704,6 +704,19 @@ table.grid.share-edit { width: auto; min-width: min(100%, 34em); }
 .ohf-dials tr.off td:not(:first-child) { opacity: .5; }
 .ohf-dials tr.bs td { border-top: 1px solid var(--text-2); }
 #tab-settings, #tab-stats, #tab-log, .pad { padding: var(--space-5) var(--space-5); }
+/* the search over Settings (app.js SetFind): a field over the tabs, what it found under it, the setting it leads to lit */
+.set-find { position: relative; z-index: 3; max-width: 560px; margin: 0 0 var(--space-5); }
+.set-find > .ico { position: absolute; left: var(--space-4); top: calc((var(--size-md) - var(--size-icon)) / 2); color: var(--text-2); pointer-events: none; }
+.set-find input { width: 100%; min-height: var(--size-md); padding-left: var(--size-md); }
+.set-found { position: absolute; z-index: 1; left: 0; right: 0; top: 100%; max-height: min(480px, 60vh); overflow-y: auto; background: var(--layer-2); box-shadow: var(--shadow-menu); }
+.set-found button { display: grid; gap: 0 var(--space-4); width: 100%; min-height: var(--size-md); padding: var(--space-3) var(--space-4); border: 0; border-bottom: 1px solid var(--line-2); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.set-found button:hover { background: var(--hover); }
+.set-found button[aria-selected=true] { background: var(--selected); box-shadow: inset 3px 0 0 var(--accent); }
+.set-found b { font-weight: var(--weight-strong); }
+.set-found mark { background: transparent; color: var(--accent-text); }
+.set-found :is(span, small, p) { font-size: var(--type-label-size); line-height: var(--type-label-line); color: var(--text-2); }
+.set-found p { margin: 0; padding: var(--space-3) var(--space-4); }
+.sf-lit { outline: 2px solid var(--focus); outline-offset: 4px; }
 /* a tile of settings: its name on top (a floated legend is an ordinary line, not one drawn into a frame) */
 fieldset { border: 0; background: var(--layer-1); margin: 0 0 var(--space-5); padding: var(--space-5); min-width: 0; }
 legend { float: left; width: 100%; padding: 0 0 var(--space-4); font-size: var(--type-lead-size); line-height: var(--type-lead-line); letter-spacing: 0; font-weight: var(--weight-strong); color: var(--text); }
@@ -727,7 +740,10 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 @media (min-width: 1056px) {
   #settings { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
   #settings > * { grid-column: 2; }
-  #settings > .set-tabs { grid-column: 1; grid-row: 1 / span 9; position: sticky; top: calc(var(--hdr-h, var(--shell-bar)) + var(--space-5)); flex-direction: column; box-shadow: inset 1px 0 0 var(--line-2); overflow: visible; }
+  /* over the list of parts, in its column: the tiles beside both from the top; what it finds drops over them */
+  .set-find { position: sticky; top: calc(var(--hdr-h, var(--shell-bar)) + var(--space-3)); width: 176px; margin-bottom: calc(-1 * var(--size-md)); }
+  .set-found { right: auto; width: 560px; }
+  #settings > .set-tabs { grid-column: 1; grid-row: 1 / span 9; margin-top: calc(var(--size-md) + var(--space-5)); position: sticky; top: calc(var(--hdr-h, var(--shell-bar)) + var(--size-md) + var(--space-6)); flex-direction: column; box-shadow: inset 1px 0 0 var(--line-2); overflow: visible; }
   .set-tabs button.on { background: var(--selected); box-shadow: inset 3px 0 0 var(--accent); }
 }
 /* a note under a field or a tile: its first sentence in sight, the rest under "(i) more" (app.js noteFold);

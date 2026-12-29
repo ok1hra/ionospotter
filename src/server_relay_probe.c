@@ -83,6 +83,9 @@ int main(int argc, char **argv) {
   char *ws_url = g_strdup_printf("ws%s/rx/%s/ws/waterfall", argv[1] + 4, argv[2]);
   SoupSession *s = soup_session_new();
   SoupMessage *m = soup_message_new("GET", ws_url);
+  if (!g_getenv("SKIM_PROBE_DIRECT")) {        /* as apache passes a visitor on; without = the manager's address */
+    soup_message_headers_replace(soup_message_get_request_headers(m), "X-Forwarded-For", "127.0.0.1");
+  }
   soup_session_websocket_connect_async(s, m, argc > 3 ? argv[3] : argv[1], NULL, G_PRIORITY_DEFAULT, NULL, on_conn, NULL);
   const char *hold = g_getenv("SKIM_PROBE_HOLD");
   g_timeout_add_seconds(20 + (hold ? (guint)atoi(hold) : 0), late, NULL);

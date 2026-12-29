@@ -12,7 +12,8 @@ void skim_pano_ask_load(SkimPanoAsk *a, const char *path) {
   GKeyFile *kf = g_key_file_new();
   if (g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, NULL)) {
     char *w = g_key_file_get_string(kf, "ask", "answer", NULL);
-    a->answer = g_strcmp0(w, "no") == 0 ? SKIM_PANO_NO : g_strcmp0(w, "later") == 0 ? SKIM_PANO_LATER : SKIM_PANO_NONE;
+    a->answer = g_strcmp0(w, "no") == 0 ? SKIM_PANO_NO : g_strcmp0(w, "later") == 0 ? SKIM_PANO_LATER
+              : g_strcmp0(w, "yes") == 0 ? SKIM_PANO_YES : SKIM_PANO_NONE;
     g_free(w);
     if (a->answer != SKIM_PANO_NONE) {
       a->at = g_key_file_get_int64(kf, "ask", "at", NULL);
@@ -48,7 +49,7 @@ gboolean skim_pano_ask_due(const SkimPanoAsk *a, gint64 now, gboolean *last) {
 gboolean skim_pano_ask_answer(SkimPanoAsk *a, const char *word, gint64 now) {
   const gboolean later = g_strcmp0(word, "later") == 0;
   if (!later && g_strcmp0(word, "no") != 0) { return FALSE; }
-  if (a->answer == SKIM_PANO_NO) { return TRUE; }
+  if (a->answer == SKIM_PANO_NO || a->answer == SKIM_PANO_YES) { return TRUE; }
   if (later && ++a->asked < 2) {
     a->answer = SKIM_PANO_LATER;
   } else {
@@ -58,6 +59,13 @@ gboolean skim_pano_ask_answer(SkimPanoAsk *a, const char *word, gint64 now) {
   return TRUE;
 }
 
+gboolean skim_pano_ask_shared(SkimPanoAsk *a, gint64 now) {
+  if (a->answer == SKIM_PANO_YES) { return FALSE; }
+  a->answer = SKIM_PANO_YES;
+  a->at = now;
+  return TRUE;
+}
+
 const char *skim_pano_ask_word(const SkimPanoAsk *a) {
-  return a->answer == SKIM_PANO_LATER ? "later" : a->answer == SKIM_PANO_NO ? "no" : NULL;
+  return a->answer == SKIM_PANO_LATER ? "later" : a->answer == SKIM_PANO_NO ? "no" : a->answer == SKIM_PANO_YES ? "yes" : NULL;
 }

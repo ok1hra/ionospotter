@@ -37,4 +37,7 @@ void skim_srv_web_reply(SkimSrvWeb *w, SoupServerMessage *msg, const char *path,
 /* One line in the visitors' log (a socket, by its owner). */
 void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, guint code);
 
+/* 200 with a body that is kept and shared (no copy a request). */
+void skim_srv_web_reply_bytes(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, const char *type, GBytes *body);
+
 G_END_DECLS

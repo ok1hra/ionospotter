@@ -45,6 +45,11 @@ export const SCENES = {
   'set-decoders': { views: MAIN, full: true, run: settings('decoders') },
   // station.sh runs the test signal, which goes nowhere (synthetic_mute): the form as a Red Pitaya's here, the test signal's beside it
   'set-spots': { views: MAIN, full: true, run: async (p) => { await settings('spots')(p); await p.eval("document.querySelector('[name=\"radio.type\"]').value = 'hpsdr-p1'; drawRoutes(); inlineWarn()"); await pause(300); } },
+  // a setting looked for by a piece of its name, then the one it led to (an advanced one, on another tab)
+  'set-find': { views: MAIN, ready: "document.querySelector('#set-found:not([hidden]) [role=option]')", wait: 300,
+    run: async (p) => { await settings('station')(p); await p.eval("{ const i = document.querySelector('#set-find'); i.focus(); i.value = 'addr'; i.dispatchEvent(new Event('input')); }"); } },
+  'set-found': { views: MAIN, ready: "document.querySelector('.sf-lit')", wait: 300,
+    run: async (p) => { await settings('station')(p); await p.eval("{ const i = document.querySelector('#set-find'); i.focus(); i.value = 'upload cap'; i.dispatchEvent(new Event('input')); document.querySelector('#set-found [role=option]').click(); }"); } },
   'set-spots-mock': { views: MAIN, full: true, run: settings('spots') },
   'set-visitors': { views: MAIN, full: true, run: settings('visitors') },
   'set-system': { views: MAIN, full: true, run: settings('system') },
@@ -91,6 +96,20 @@ export const SCENES = {
   // … filtered to one QTH beside the map: its paths on the map, its numbers in the modes' table
   'server-one': { views: MAIN, viewer: 'server', ready: "document.querySelector('#side li.hi')", wait: 600,
     run: async (p) => { await p.until("document.querySelector('#side li button')"); await p.eval("document.querySelector('#side li[data-st=\"W1TST\"] button').click()"); } },
+  // … the azimuthal map: its centre asked for, then around it, then one QTH's paths on it
+  'server-az-ask': { views: MAIN, viewer: 'server', ready: "document.querySelector('#az-ask:not([hidden])')", wait: 400,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('[data-map=\"az\"]').click()"); } },
+  'server-az': { views: [...MAIN, 'wide', 'low'], viewer: 'server', store: { skpmap: '{"az":true,"loc":"JN79"}' }, ready: "document.querySelector('#qth tbody tr') && document.querySelector('#azmap canvas')", wait: 1200 },
+  'server-az-one': { views: ['desktop'], viewer: 'server', store: { skpmap: '{"az":true,"loc":"FN42"}' }, ready: "document.querySelector('#side li.hi')", wait: 800,
+    run: async (p) => { await p.until("document.querySelector('#side li')"); await p.eval("document.querySelector('#side li[data-st=\"DL0TST\"] button').click()"); } },
+  // … its first look, the logo's card, About, the phone's More
+  'server-hello': { views: MAIN, viewer: 'server', store: { skphello: null }, ready: "document.querySelector('#hello[open]')", wait: 500 },
+  'server-brand': { views: MAIN, viewer: 'server', ready: "document.querySelector('#brand-card[open]')", wait: 400,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#brand').click()"); } },
+  'server-about': { views: MAIN, viewer: 'server', ready: "document.querySelector('#about[open]')", wait: 400,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#about-open').click()"); } },
+  'server-tour': { views: MAIN, viewer: 'server', ready: "document.querySelector('.tour:not([hidden])')", wait: 700,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#tour-open').click(); document.querySelector('.tour-next').click(); document.querySelector('.tour-next').click(); document.querySelector('.tour-next').click()"); } },
   // … a station's own pages in the server's frame, the message where one cannot be shown, its bands and decoders
   'server-st': { views: [...MAIN, 'low'], viewer: 'server', path: '/#st/OK1TST/status', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
   'server-st-stats': { views: MAIN, viewer: 'server', path: '/#st/OK1TST/stats', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelector('#chart-spots svg')", wait: 1500 },
@@ -105,4 +124,4 @@ export const SCENES = {
   admin: { views: MAIN, viewer: 'server', full: true, path: '/admin.html', ready: "document.querySelector('#adm-st td')", wait: 500 },
 };
 // the browser as someone who has been here before: no first-visit tips, the picture folded
-export const STORE = { skbanner: 'folded', skhints: 'eye,spk,age', skwhat: '1', skwfhint: '1', skadv: '0' };
+export const STORE = { skbanner: 'folded', skhints: 'eye,spk,age', skwhat: '1', skwfhint: '1', skadv: '0', skphello: '1' };

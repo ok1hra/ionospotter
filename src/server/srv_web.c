@@ -2,6 +2,7 @@
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "srv_web.h"
 
+#include "limit.h"
 #include "up_srv.h"
 
 #include <glib/gstdio.h>
@@ -9,6 +10,9 @@
 
 #define RES "/ionospotter/server"
 #define API_EVERY_S 600
+#define DAY_MAX     (64 << 20)     /* a day's log, and lines a second: a flood is not all written down */
+#define LINES_PER_S 10
+#define LINES_MAX   600
 
 struct _SkimSrvWeb {
   char *dir;
@@ -16,7 +20,9 @@ struct _SkimSrvWeb {
   GHashTable *api_seen;         /* "addr path" → monotonic s                  */
   char day[12];
   FILE *f;
-  gint64 swept;
+  gsize day_n;
+  gboolean day_full;
+  SkimSrvBucket lines;
 };
 
 static const struct { const char *ext, *type; } TYPES[] = {
@@ -81,7 +87,7 @@ void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, g
   char *addr = skim_srv_remote(msg);
   const gint64 mono = g_get_monotonic_time() / G_USEC_PER_SEC;
   if (g_str_has_prefix(path, "/api/")) {        /* the page polls: once in 10 min */
-    char *k = g_strdup_printf("%s %s", addr, path);
+    char *k = g_strdup_printf("%s %s", addr, code == 404 ? "404" : path);   /* made-up ones: one */
     const gpointer seen = g_hash_table_lookup(w->api_seen, k);
     if (seen && mono - GPOINTER_TO_SIZE(seen) < API_EVERY_S) {
       g_free(k);
@@ -91,6 +97,10 @@ void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, g
     g_hash_table_replace(w->api_seen, k, GSIZE_TO_POINTER((gsize)mono));
     if (g_hash_table_size(w->api_seen) > 50000) { g_hash_table_remove_all(w->api_seen); }
   }
+  if (!skim_srv_take(&w->lines, LINES_PER_S, LINES_MAX)) {
+    g_free(addr);
+    return;
+  }
   GDateTime *now = g_date_time_new_now_utc();
   char *day = g_date_time_format(now, "%Y%m%d");
   if (strcmp(day, w->day) != 0 || !w->f) {
@@ -99,12 +109,18 @@ void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, g
     char *p = g_build_filename(w->dir, name, NULL);
     w->f = g_fopen(p, "a");
     if (w->f) { g_chmod(p, 0600); }
+    GStatBuf st;
+    w->day_n = w->f && g_stat(p, &st) == 0 ? (gsize)st.st_size : 0;
+    w->day_full = FALSE;
     g_free(p);
     g_free(name);
     g_strlcpy(w->day, day, sizeof(w->day));
     sweep(w);
   }
-  if (w->f) {
+  if (w->f && w->day_n >= DAY_MAX) {
+    if (!w->day_full) { g_warning("access: today's log is full (%d MB)", DAY_MAX >> 20); }
+    w->day_full = TRUE;
+  } else if (w->f) {
     GString *o = g_string_new(NULL);
     g_string_append_printf(o, "%" G_GINT64_FORMAT "\t%s\t%s\t", g_date_time_to_unix(now), addr,
                            soup_server_message_get_method(msg));
@@ -114,6 +130,7 @@ void skim_srv_web_log(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, g
     g_string_append_c(o, '\n');
     fputs(o->str, w->f);
     fflush(w->f);
+    w->day_n += o->len;
     g_string_free(o, TRUE);
   }
   g_free(day);
@@ -129,6 +146,16 @@ void skim_srv_web_reply(SkimSrvWeb *w, SoupServerMessage *msg, const char *path,
   soup_server_message_set_status(msg, code, NULL);
   soup_server_message_set_response(msg, type, SOUP_MEMORY_TAKE, body, strlen(body));
   skim_srv_web_log(w, msg, path, code);
+}
+
+void skim_srv_web_reply_bytes(SkimSrvWeb *w, SoupServerMessage *msg, const char *path, const char *type, GBytes *body) {
+  skim_srv_web_harden(msg);
+  SoupMessageHeaders *h = soup_server_message_get_response_headers(msg);
+  soup_message_headers_replace(h, "Cache-Control", "no-store");
+  soup_message_headers_set_content_type(h, type, NULL);
+  soup_server_message_set_status(msg, 200, NULL);
+  soup_message_body_append_bytes(soup_server_message_get_response_body(msg), body);
+  skim_srv_web_log(w, msg, path, 200);
 }
 
 static void on_file(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {

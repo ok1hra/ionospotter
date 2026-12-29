@@ -66,4 +66,9 @@ void          skim_srv_admin_free(SkimSrvAdmin *a);
  * gives it to everyone. */
 const char   *skim_srv_admin_note(SkimSrvAdmin *a);
 
+/* Is this request one the manager's part would take: a direct connection from
+ * [admin] from (admin: the SkimSrvAdmin)? Stations' pages are not served to it
+ * (relay.h). */
+gboolean skim_srv_admin_near(SoupServerMessage *msg, gpointer admin);
+
 G_END_DECLS

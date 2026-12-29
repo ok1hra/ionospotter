@@ -3,8 +3,9 @@
  * not, and each session's last spot number (docs/SERVER.md).
  *
  * Kept in <state>/clients.tsv (call, key, first seen, blocked, and since
- * 2026-12-28 how it was last here: when, locator, version, name — a server
- * of before reads the first four) and <state>/sessions.tsv (call, session,
+ * 2026-12-28 how it was last here: when, locator, version, name, and since
+ * 2026-12-29 whether it ever spotted — a server of before reads the first
+ * four) and <state>/sessions.tsv (call, session,
  * last s, when), written in place (a temporary file renamed) on each change
  * of a binding and every minute while stations are online.
  *
@@ -31,6 +32,13 @@ void            skim_srv_clients_free(SkimSrvClients *c);   /* sessions saved */
 
 /* pk = base64 of the raw 32 B. A new call is bound to it. */
 SkimSrvKeyVerdict skim_srv_clients_check(SkimSrvClients *c, const char *call, const char *pk);
+/* Is call bound to a key already (no new binding)? */
+gboolean skim_srv_clients_known(SkimSrvClients *c, const char *call);
+/* call spotted: it stays. A call bound that never did, and was not here for
+ * SKIM_SRV_IDLE_DAYS, is forgotten — a stranger's made-up calls do not hold
+ * other people's for good, nor stand in the page's list. */
+#define SKIM_SRV_IDLE_DAYS 7
+void skim_srv_clients_spotted(SkimSrvClients *c, const char *call);
 /* The manager: forget a call's key (the next hello binds anew) / block it. */
 gboolean skim_srv_clients_release(SkimSrvClients *c, const char *call);
 gboolean skim_srv_clients_block(SkimSrvClients *c, const char *call, gboolean blocked);
@@ -44,7 +52,8 @@ void skim_srv_clients_seen(SkimSrvClients *c, const char *call, const char *loc,
 void skim_srv_clients_seen_seed(SkimSrvClients *c, const char *call, gint64 t);
 /* [{"call","loc","name","version","last":unix}, …] — the stations not in
  * online (a set by the call) that were here after since, the last one first,
- * at most SKIM_SRV_OFFLINE_MAX; a blocked one is left out. */
+ * at most SKIM_SRV_OFFLINE_MAX; a blocked one and one that never spotted are
+ * left out. */
 #define SKIM_SRV_OFFLINE_MAX 200
 char *skim_srv_clients_offline_json(SkimSrvClients *c, GHashTable *online, gint64 since);
 

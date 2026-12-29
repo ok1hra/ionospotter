@@ -5,10 +5,12 @@
 #include "../headless/json.h"
 #include "../headless/manager.h"
 
+#include <glib/gstdio.h>
 #include <string.h>
 
 #define BODY_MAX   4096
 #define LOG_LINES  2000
+#define LOG_TAIL   (1 << 20)    /* … of the file's last bytes (a line: up to 400) */
 #define NOTE_MAX   1000         /* the note's characters (UTF-8)             */
 
 struct _SkimSrvAdmin {
@@ -27,7 +29,8 @@ struct _SkimSrvAdmin {
 static char *direct_peer(SoupServerMessage *msg) {
   SoupMessageHeaders *h = soup_server_message_get_request_headers(msg);
   if (soup_message_headers_get_one(h, "X-Forwarded-For") || soup_message_headers_get_one(h, "Forwarded") ||
-      soup_message_headers_get_one(h, "X-Real-IP") || soup_message_headers_get_one(h, "Via")) {
+      soup_message_headers_get_one(h, "X-Real-IP") || soup_message_headers_get_one(h, "Via") ||
+      soup_message_headers_get_one(h, "X-Forwarded-Host") || soup_message_headers_get_one(h, "X-Forwarded-Proto")) {
     return g_strdup("");
   }
   GSocketAddress *sa = soup_server_message_get_remote_address(msg);
@@ -42,6 +45,27 @@ static gboolean from_ok(SkimSrvAdmin *a, const char *addr) {
   for (guint i = 0; ia && i < a->nets->len && !ok; i++) { ok = g_inet_address_mask_matches(a->nets->pdata[i], ia); }
   if (ia) { g_object_unref(ia); }
   return ok;
+}
+
+/* This machine by an address or its own name — another name that leads here
+ * (a page's that turns its own to 127.0.0.1) is no manager's. */
+static gboolean host_ok(SoupServerMessage *msg) {
+  const char *host = soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "Host");
+  if (!host || !host[0]) { return TRUE; }                /* HTTP/1.0 */
+  char *h = g_strdup(host[0] == '[' ? host + 1 : host);
+  char *e = host[0] == '[' ? strchr(h, ']') : strrchr(h, ':');
+  if (e) { *e = '\0'; }
+  const gboolean ok = g_hostname_is_ip_address(h) || g_ascii_strcasecmp(h, "localhost") == 0 ||
+                      g_ascii_strcasecmp(h, g_get_host_name()) == 0;
+  g_free(h);
+  return ok;
+}
+
+gboolean skim_srv_admin_near(SoupServerMessage *msg, gpointer admin) {
+  char *addr = direct_peer(msg);
+  const gboolean near = from_ok(admin, addr);
+  g_free(addr);
+  return near;
 }
 
 static char *cookie(SoupServerMessage *msg, const char *name) {
@@ -102,10 +126,9 @@ static void reply_err(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path,
 }
 
 static void set_cookie(SoupServerMessage *msg, const char *value, gint64 max_age) {
-  const char *proto = soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "X-Forwarded-Proto");
-  const gboolean secure = proto && g_ascii_strcasecmp(proto, "https") == 0;
-  char *c = g_strdup_printf("%s=%s; Path=/; Max-Age=%" G_GINT64_FORMAT "; HttpOnly; SameSite=Strict%s", SKIM_MGR_COOKIE,
-                            value, max_age, secure ? "; Secure" : "");
+  /* (no Secure: this is never behind https — an SSH tunnel's http://127.0.0.1) */
+  char *c = g_strdup_printf("%s=%s; Path=/; Max-Age=%" G_GINT64_FORMAT "; HttpOnly; SameSite=Strict", SKIM_MGR_COOKIE,
+                            value, max_age);
   soup_message_headers_append(soup_server_message_get_response_headers(msg), "Set-Cookie", c);
   g_free(c);
 }
@@ -197,6 +220,24 @@ static void get_clients(SkimSrvAdmin *a, SoupServerMessage *msg, const char *pat
 }
 
 /* A day's visitors' log, its last lines (newest last); the days there. */
+/* A file's last max bytes, from the start of a line; NULL = none. */
+static char *tail(const char *path, glong max) {
+  FILE *f = g_fopen(path, "r");
+  if (!f) { return NULL; }
+  char *b = NULL;
+  if (fseek(f, 0, SEEK_END) == 0) {
+    const glong n = ftell(f), from = MAX(0, n - max);
+    if (n >= 0 && fseek(f, from, SEEK_SET) == 0) {
+      b = g_malloc(n - from + 1);
+      b[fread(b, 1, n - from, f)] = '\0';
+      char *nl = from ? strchr(b, '\n') : NULL;
+      if (nl) { memmove(b, nl + 1, strlen(nl)); }
+    }
+  }
+  fclose(f);
+  return b;
+}
+
 static void get_access(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path, GHashTable *q) {
   const char *day = q ? g_hash_table_lookup(q, "day") : NULL;
   char today[16];
@@ -227,9 +268,8 @@ static void get_access(SkimSrvAdmin *a, SoupServerMessage *msg, const char *path
   g_string_append_printf(o, "],\"day\":\"%s\",\"lines\":[", day);
   char *name = g_strdup_printf("access-%s.tsv", day);
   char *p = g_build_filename(a->dir, name, NULL);
-  char *text = NULL;
-  gsize len = 0;
-  if (g_file_get_contents(p, &text, &len, NULL)) {
+  char *text = tail(p, LOG_TAIL);
+  if (text) {
     char **ln = g_strsplit(text, "\n", -1);
     const guint total = g_strv_length(ln);
     guint first = total > LOG_LINES + 1 ? total - LOG_LINES - 1 : 0, k = 0;
@@ -403,6 +443,8 @@ static void on_admin(SoupServer *srv, SoupServerMessage *msg, const char *path, 
   } else if (!from_ok(a, addr)) {                       /* not even the sign-in: from elsewhere nothing */
     reply_err(a, msg, path, 403, addr[0] ? "not from this address ([admin] from)"
                                           : "never through the proxy — an SSH tunnel to the Panorama's listen port (docs/SERVER.md \"The manager\")");
+  } else if (!host_ok(msg)) {
+    reply_err(a, msg, path, 403, "by this machine's address (http://127.0.0.1:8090/admin.html), not by another name");
   } else if (!post && strcmp(path, "/api/admin/state") == 0) {
     get_state(a, msg, path, addr);
   } else if (post && !same_origin(msg)) {

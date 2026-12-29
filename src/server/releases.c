@@ -132,6 +132,9 @@ static gpointer job_thread(gpointer data) {
     curl_easy_setopt(c, CURLOPT_URL, j->url);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+#endif
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "ionospotter-server/" SKIMMER_VERSION);
@@ -217,6 +220,11 @@ static gpointer job_run(gpointer data) {
   job_thread(j);
   g_main_context_invoke(j->r->ctx, job_done, j);
   return NULL;
+}
+
+gboolean skim_srv_releases_knows(SkimSrvReleases *r, const char *version) {
+  const Kept *k = version ? g_hash_table_lookup(r->kept, version) : NULL;
+  return !version_ok(version) || (k && k->until > g_get_monotonic_time()) || g_hash_table_contains(r->waiting, version);
 }
 
 void skim_srv_releases_check(SkimSrvReleases *r, const char *version, SkimSrvRelCb cb,

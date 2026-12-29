@@ -43,7 +43,8 @@ static inline void skim_json_ws(SkimJsonR *j) {
 }
 
 /* A string value → out (truncated to fit; escapes flattened — nothing we
- * compare holds one). */
+ * compare holds one; a raw control byte, which no JSON has, a space: what is
+ * read here goes into logs and lines of fields). */
 static inline gboolean skim_json_string(SkimJsonR *j, char *out, gsize outsz) {
   if (j->p >= j->end || *j->p != '"') { return FALSE; }
   j->p++;
@@ -61,6 +62,7 @@ static inline gboolean skim_json_string(SkimJsonR *j, char *out, gsize outsz) {
         c = (e == 'n' || e == 'r' || e == 't' || e == 'b' || e == 'f') ? ' ' : e;
       }
     }
+    if ((guchar)c < 0x20) { c = ' '; }
     if (out && n + 1 < outsz) { out[n++] = c; }
   }
   if (j->p >= j->end) { return FALSE; }        /* no closing quote           */

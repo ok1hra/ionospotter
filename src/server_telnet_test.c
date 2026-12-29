@@ -85,6 +85,42 @@ int main(void) {
   CHECK(read_until(more[7], g2, "too many connections"), "the 9th from one address refused: %s", g2->str);
   g_string_free(g2, TRUE);
   for (int i = 0; i < 8; i++) { g_object_unref(more[i]); }
+  for (int i = 0; i < 50; i++) { g_main_context_iteration(NULL, FALSE); g_usleep(2000); }
+
+  /* a stranger who never says a call, and one who pours text in: let go */
+  GSocket *w = dial(port), *z = dial(port);
+  g2 = g_string_new(NULL);
+  for (int i = 0; i < 10; i++) { say(w, "?\r\n"); }
+  gboolean gone = FALSE;
+  for (int i = 0; i < 300 && !gone; i++) {
+    char b[512];
+    g_main_context_iteration(NULL, FALSE);
+    gone = g_socket_receive(w, b, sizeof(b), NULL, NULL) == 0;
+    g_usleep(2000);
+  }
+  CHECK(gone, "ten wrong calls: let go");
+  say(z, "ok2abc\r\n");
+  CHECK(read_until(z, g2, "hello OK2ABC"), "another one logged in: %s", g2->str);
+  char junk[2048];
+  memset(junk, 'x', sizeof(junk) - 2);
+  junk[300] = junk[700] = junk[1100] = junk[1500] = junk[1900] = '\n';
+  junk[sizeof(junk) - 2] = '\n';
+  junk[sizeof(junk) - 1] = '\0';
+  gone = FALSE;
+  for (int i = 0; i < 300 && !gone; i++) {
+    char b[512];
+    if (i < 12) { say(z, junk); }
+    g_main_context_iteration(NULL, FALSE);
+    GError *re = NULL;
+    const gssize got_n = g_socket_receive(z, b, sizeof(b), NULL, &re);
+    gone = got_n == 0 || (got_n < 0 && !g_error_matches(re, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK));
+    g_clear_error(&re);
+    g_usleep(2000);
+  }
+  CHECK(gone, "one that pours text in: let go");
+  g_string_free(g2, TRUE);
+  g_object_unref(w);
+  g_object_unref(z);
   say(a, "bye\r\n");
   for (int i = 0; i < 50; i++) { g_main_context_iteration(NULL, FALSE); g_usleep(2000); }
   CHECK(skim_srv_telnet_clients(t) <= 8, "bye: gone");
