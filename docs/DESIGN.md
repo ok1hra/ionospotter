@@ -172,7 +172,9 @@ name aside); a second filled button; an emoji.
   space, radius, shadow, layer or breakpoint outside the tokens; a token or
   an icon that does not exist; a character the built-in font lacks; a part
   of the page under its scripts (2026-12-28: the inbox stood there, so
-  app.js never found its × and it could not be closed).
+  app.js never found its × and it could not be closed); a universal sibling
+  rule, `x ~ *` (2026-12-29: `legend ~ *` cost every drawing of Statistics
+  2.5 s, its heat map has 23 000 cells beside each other).
 - **check.mjs** (node and a headless Chromium; needs a built
   `builddir/ionospotter` once, not after each edit): starts a mock station
   (`station.sh`, no radio, no network, its own directory), serves `web/`

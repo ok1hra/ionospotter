@@ -2207,7 +2207,7 @@ function rttyAdaptiveText(a) {
 }
 function sum(a) { return a.reduce((x, v) => x + (v || 0), 0); }
 // CW and RTTY keep one colour each across Statistics (CSS --cw, --rtty)
-function modeColor(m) { return getComputedStyle(document.documentElement).getPropertyValue(`--${m}`).trim(); }
+function modeColor(m) { return SkTheme.c(`--${m}`); }
 function mean(a) { const v = a.filter((x) => x != null); return v.length ? sum(v) / v.length : null; }
 
 function renderStats() {
@@ -2358,7 +2358,7 @@ const workerSeries = (d) => Object.keys(d.workers || {}).map((n, i) => ({ n, col
 function renderShareHist(x, s) {
   $('#card-share').hidden = !s;
   if (!s) return;
-  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const css = SkTheme.c;
   const cP = Charts.seriesColor(0), cR = Charts.seriesColor(1), cD = Charts.seriesColor(2), cM = Charts.seriesColor(7);
   const lineKey = (c, t) => `<span><i class="line" style="border-color:${c};opacity:1"></i>${t}</span>`;
   $('#legend-share-use').innerHTML = lineKey(cP, 'programs') + lineKey(cR, 'their receivers');
@@ -2417,7 +2417,7 @@ function renderCpu(d, x, g) {
 // left the CPU chart, whose right margin names the PCs' lines now.
 const LOSS_COUNTS = ['pipe_drop', 'ft8_skip', 'js8_skip'];
 function renderLoss(x, g, ws) {
-  const nul = x.t.map(() => null), css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const nul = x.t.map(() => null), css = SkTheme.c;
   const any = (a) => a && a.some((v) => v);
   const helpers = (ws || []).filter(({ s }) => LOSS_COUNTS.some((k) => any(s[k])) || any(s.lost));
   const wk = (k, i) => helpers.reduce((a, { s }) => a + ((s[k] && s[k][i]) || 0), 0);
@@ -2472,7 +2472,7 @@ function renderLoad(x, g, ws) {
   const layers = [
     { name: 'CW decoders', color: modeColor('cw'), values: cpuCw },
     ...(anyRt ? [{ name: 'RTTY decoders', color: modeColor('rtty'), values: cpuRt }] : []),
-    { name: 'rest (IQ in, feed, web)', color: getComputedStyle(document.documentElement).getPropertyValue('--axis').trim(),
+    { name: 'rest (IQ in, feed, web)', color: SkTheme.c('--axis'),
       values: g.cpu.map((v, i) => v == null || cpuCw[i] == null ? null
         : Math.max(0, v - cpuCw[i] - (anyRt ? cpuRt[i] || 0 : 0))) },
     ...(anyHelp ? [{ name: 'FT8, JS8, WSPR, JTTY and OHF decoders (helper programs)', color: modeColor('ft8'), values: help }] : []),
@@ -2509,7 +2509,7 @@ function renderMem(x, g, ws) {
   const has = (a) => a && a.some((v) => v != null);
   $('#card-mem').hidden = !has(g.mem_anon);
   if ($('#card-mem').hidden) return;
-  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const css = SkTheme.c;
   const nul = x.t.map(() => null);
   const used = g.mem_used || nul, free = g.mem_free || nul, swap = g.mem_swap || nul, helpers = g.mem_helpers || nul;
   const lim = g.mem_limit || nul, huge = g.mem_huge || nul, cg = g.mem_cgroup || nul;
@@ -2638,7 +2638,7 @@ function renderDisk(x, k) {
       `<span><i class="line"></i>used${n && n.total ? ` <b>${gb(n.total - n.free)}</b> of ${gb(n.total)} ` +
         `(${fmt((100 * (n.total - n.free)) / n.total)} %) · free <b>${gb(n.free)}</b>` : ''}</span>`;
     Charts.area($('#chart-disk'), x, [...ours,
-      { name: 'other programs and the system', color: getComputedStyle(document.documentElement).getPropertyValue('--text-2').trim(),
+      { name: 'other programs and the system', color: SkTheme.c('--text-2'),
         values: rest.map(G), opacity: 0.45 },
       { name: 'free', color: right, values: (k.free || []).map(G), opacity: 0.12 }],
     used, fg, 'used on the disk', null, { yMax: 100 });
@@ -2739,7 +2739,7 @@ function renderTemp(x, g, workers) {
   // the CPU temperature: the hottest minute of each bucket (from v0.8.2 on);
   // the line coloured by its height — green while fine, amber from 70 °C, red
   // at 85 °C and above (the header's colours)
-  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const css = SkTheme.c;
   const tempRamp = [[60, css('--ok')], [70, css('--ok')], [78, css('--warn')], [85, css('--bad')]];
   const nowT = status && status.cpu_temp_c != null ? status.cpu_temp_c : null;
   // a hub's workers beside it, each a line in its colour (Statistics →
@@ -7429,7 +7429,7 @@ function renderRp(x, g) {
   const card = $('#card-rp');
   card.hidden = !(r && r.managed) && !has(g.rp_temp) && !has(g.rp_mbps_a) && !has(g.rp_mbps_b) && !has(g.rp_ovf);
   if (card.hidden) return;
-  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const css = SkTheme.c;
   const fpgaClass = (t) => (t >= 85 ? 'hot' : t >= 75 ? 'warm' : 'cool');
   $('#rp-card-sub').textContent = r ? `${r.board || ''}${r.firmware ? ` · ${r.firmware.replace('ionospotter-rp', 'agent')}` : ''}` : '';
   const tiles = [];
