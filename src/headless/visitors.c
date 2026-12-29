@@ -20,7 +20,6 @@ typedef struct {
 } Dwell;
 
 typedef struct {
-  char         band[16];
   char        *wkey, *akey;            /* what it watches now (akey NULL: no audio) */
   gint64       since;
 } View;
@@ -346,15 +345,19 @@ void skim_hd_visitors_leave(SkimHdVisitors *v, const char *token, gint64 now) {
   g_hash_table_remove(v->visits, token);
 }
 
-void skim_hd_visitors_view(SkimHdVisitors *v, const char *token, gconstpointer conn,
-                           const char *band, double lo, double hi, gboolean audio, double af,
-                           gint64 now) {
+/* conn watches wkey (and hears akey) from now on; both taken, wkey NULL = it left. */
+static void view_set(SkimHdVisitors *v, const char *token, gconstpointer conn, char *wkey, char *akey,
+                     gint64 now) {
   Visit *s = token ? g_hash_table_lookup(v->visits, token) : NULL;
-  if (!s) { return; }                                /* not a visit (yet)     */
+  if (!s) {                                          /* not a visit (yet)     */
+    g_free(wkey);
+    g_free(akey);
+    return;
+  }
   s->last = MAX(s->last, now);
   View *w = g_hash_table_lookup(s->views, conn);
   if (w) { view_account(s, w, now); }
-  if (!band) {
+  if (!wkey) {
     g_hash_table_remove(s->views, conn);
     return;
   }
@@ -362,16 +365,29 @@ void skim_hd_visitors_view(SkimHdVisitors *v, const char *token, gconstpointer c
     w = g_new0(View, 1);
     g_hash_table_insert(s->views, (gpointer)conn, w);
   }
-  g_strlcpy(w->band, band, sizeof(w->band));
   g_free(w->wkey);
   g_free(w->akey);
-  char mhz[G_ASCII_DTOSTR_BUF_SIZE];
-  w->wkey = g_strdup_printf("wf:%s@%s", band,
-                            g_ascii_formatd(mhz, sizeof(mhz), "%.3f", round((lo + hi) / 2 / 1e3) / 1e3));
-  w->akey = audio ? g_strdup_printf("audio:%s@%s", band,
-                                    g_ascii_formatd(mhz, sizeof(mhz), "%.4f", round(af / 100) / 1e4))
-                  : NULL;
+  w->wkey = wkey;
+  w->akey = akey;
   w->since = now;
+}
+
+void skim_hd_visitors_view(SkimHdVisitors *v, const char *token, gconstpointer conn,
+                           const char *band, double lo, double hi, gboolean audio, double af,
+                           gint64 now) {
+  char mhz[G_ASCII_DTOSTR_BUF_SIZE];
+  char *wf = !band ? NULL
+                   : g_strdup_printf("wf:%s@%s", band,
+                                     g_ascii_formatd(mhz, sizeof(mhz), "%.3f", round((lo + hi) / 2 / 1e3) / 1e3));
+  char *au = !band || !audio ? NULL
+                             : g_strdup_printf("audio:%s@%s", band,
+                                               g_ascii_formatd(mhz, sizeof(mhz), "%.4f", round(af / 100) / 1e4));
+  view_set(v, token, conn, wf, au, now);
+}
+
+void skim_hd_visitors_watch(SkimHdVisitors *v, const char *token, gconstpointer conn,
+                            const char *station, gint64 now) {
+  view_set(v, token, conn, station ? g_strconcat("wf:", station, NULL) : NULL, NULL, now);
 }
 
 void skim_hd_visitors_failed(SkimHdVisitors *v, gint64 now, const char *addr, const char *fwd,

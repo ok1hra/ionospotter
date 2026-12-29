@@ -448,8 +448,8 @@ static gboolean client_local(SkimHdWeb *w, SoupServerMessage *msg, gboolean admi
  * through the server"): this process's uplink asks from this machine, with
  * the viewer's address in X-Forwarded-For and the relay's key — a random
  * key made at each start that never leaves the process. Such a viewer needs
- * no sign-in (the server's visitors sign in with nothing — Dan,
- * 2026-12-08; the server logs them), and stays a visitor from outside in
+ * no sign-in here (it signed in at the server, which logs it —
+ * docs/SERVER.md "Visitors"), and stays a visitor from outside in
  * everything else: through a proxy, so never at home, never a manager. */
 static gboolean relayed(SkimHdWeb *w, SoupServerMessage *msg) {
   if (!w->relay_key || !via_proxy(msg)) { return FALSE; }

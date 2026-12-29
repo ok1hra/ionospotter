@@ -74,6 +74,10 @@ void skim_hd_visitors_leave(SkimHdVisitors *v, const char *token, gint64 now);
 void skim_hd_visitors_view(SkimHdVisitors *v, const char *token, gconstpointer conn,
                            const char *band, double lo, double hi, gboolean audio, double af,
                            gint64 now);
+/* The same on an IonoSpotter Panorama (server/visits.h): viewer `conn` watches
+ * the waterfall of station (logged "wf:OK1HRA=35"); NULL = it left. */
+void skim_hd_visitors_watch(SkimHdVisitors *v, const char *token, gconstpointer conn,
+                            const char *station, gint64 now);
 
 /* A refused sign-in. */
 void skim_hd_visitors_failed(SkimHdVisitors *v, gint64 now, const char *addr, const char *fwd,

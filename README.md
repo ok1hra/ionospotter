@@ -1299,7 +1299,9 @@ A station needs no public address and no open port: it connects out (port
 connection binds a call to that installation's key — the Panorama's manager
 releases it after a reinstall, or blocks a call, on `admin.html` (through
 an SSH tunnel only, with the manager's password). The Panorama's visitors
-sign in with nothing; their address and what they did are logged.
+sign in with a callsign, as on a station's own page (`[visitors] login =
+false` opens it to everybody); their call, address and what they opened are
+logged, for the manager alone.
 
 Install (as root, Debian 12 or 13): the libraries (`packaging/install.sh
 --deps-only`), then

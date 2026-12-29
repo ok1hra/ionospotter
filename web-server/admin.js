@@ -1,6 +1,6 @@
 // admin.js — the IonoSpotter Server's manager (docs/SERVER.md "The manager"):
 // sign-in, the server's state, the stations kept (release a key, block,
-// drop), the visitors' log, the password. Every answer of /api/admin is the
+// drop), the visitors, the log of requests, the password. Every answer of /api/admin is the
 // manager's only; this page holds no data of its own.
 'use strict';
 
@@ -41,7 +41,7 @@ async function start() {
   show('adm-main');
   drawServer(s.server);
   drawNote(s.note);
-  await Promise.all([loadClients(), loadLog()]);
+  await Promise.all([loadClients(), loadVisitors(), loadLog()]);
   clearInterval(A.timer);
   A.timer = setInterval(refresh, 15000);
 }
@@ -51,6 +51,7 @@ async function refresh() {
   if (!s.manager) { clearInterval(A.timer); start(); return; }
   drawServer(s.server);
   loadClients();
+  loadVisitors();
 }
 
 function drawServer(v) {
@@ -194,6 +195,25 @@ $('#adm-st').addEventListener('click', async (e) => {
   loadClients();
 });
 
+// ---- the visitors: open now, then the visits ended (visits.c), each with its address ----
+const dur = (s) => { s = Number(s) || 0; return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`; };
+async function loadVisitors() {
+  const d = await api('visitors');
+  if (!d.ok) return;
+  $('#adm-vis-off').hidden = !d.off;
+  $('#adm-vis-box').hidden = $('#adm-ref').hidden = !!d.off;
+  if (d.off) return;
+  const t = (s) => esc(String(s || '').slice(0, 19).replace('T', ' '));
+  const wf = (f) => esc(f || '').replace(/wf:/g, '').replace(/,/g, ', ').replace(/=(\d+)/g, (_, s) => ` ${dur(s)}`) || '–';
+  const row = (r, now) => `<tr><td>${t(r.start)}</td><td class="l"><b>${esc(r.call)}</b>${now ? ' <span class="ok">here now</span>' : ''}</td><td>${dur(r.secs)}</td><td class="l">${esc(r.addr)}</td><td class="l">${wf(r.freqs)}</td></tr>`;
+  const open = [...(d.open || [])].sort((a, b) => b.start.localeCompare(a.start));
+  $('#adm-vis').innerHTML = '<thead><tr><th>since (UTC)</th><th class="l">call</th><th>stayed</th><th class="l">address</th><th class="l">waterfall of</th></tr></thead><tbody>' +
+    (open.map((r) => row(r, true)).join('') + (d.visits || []).map((r) => row(r)).join('') || '<tr><td class="l mut" colspan="5">no visitor yet</td></tr>') + '</tbody>';
+  $('#adm-ref-n').textContent = (d.failed || []).length;
+  $('#adm-failed').innerHTML = '<thead><tr><th>UTC</th><th class="l">address</th><th class="l">typed</th><th class="l">why</th></tr></thead><tbody>' +
+    ((d.failed || []).map((r) => `<tr><td>${t(r.time)}</td><td class="l">${esc(r.addr)}</td><td class="l">${esc(r.typed)}</td><td class="l">${esc(r.why)}</td></tr>`).join('') || '<tr><td class="l mut" colspan="4">none</td></tr>') + '</tbody>';
+}
+
 async function loadLog(day) {
   const d = await api(`access${day ? `?day=${encodeURIComponent(day)}` : ''}`);
   if (!d.ok) return;
@@ -206,8 +226,8 @@ function drawLog() {
   const q = $('#adm-q').value.trim().toLowerCase();
   const rows = A.log.filter((l) => !q || l.join(' ').toLowerCase().includes(q)).reverse();
   $('#adm-n').textContent = `${rows.length} of ${A.log.length} lines (the day's last ${A.log.length >= 2000 ? 2000 : A.log.length})`;
-  $('#adm-log').innerHTML = '<thead><tr><th>UTC</th><th class="l">address</th><th></th><th class="l">path</th><th>status</th><th class="l">browser</th></tr></thead><tbody>' +
-    rows.slice(0, 1000).map(([t, ip, m, p, st, ua]) => `<tr><td>${new Date(t * 1000).toISOString().slice(11, 19)}</td><td class="l">${esc(ip)}</td>` +
+  $('#adm-log').innerHTML = '<thead><tr><th>UTC</th><th class="l">call</th><th class="l">address</th><th></th><th class="l">path</th><th>status</th><th class="l">browser</th></tr></thead><tbody>' +
+    rows.slice(0, 1000).map(([t, ip, m, p, st, ua, call]) => `<tr><td>${new Date(t * 1000).toISOString().slice(11, 19)}</td><td class="l">${esc(call || '–')}</td><td class="l">${esc(ip)}</td>` +
       `<td>${esc(m)}</td><td class="l">${esc(p)}</td><td>${st}</td><td class="l mut small">${esc(ua)}</td></tr>`).join('') + '</tbody>';
 }
 $('#adm-day').addEventListener('change', (e) => loadLog(e.target.value));

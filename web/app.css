@@ -884,7 +884,7 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 .visitor { color: var(--text-2); font-size: var(--type-body-size);  margin-left: var(--space-3); white-space: nowrap; }
 .visitor b { color: var(--accent); }
 .visitor button { font: inherit; font-size: var(--type-label-size); background: none; border: 0; color: var(--link); cursor: pointer;
-                  padding: 0 0 0 var(--space-2); text-decoration: underline; }
+                  min-height: var(--ctl-dense); padding: 0 0 0 var(--space-2); text-decoration: underline; }
 /* a new version runs, the page could not reload itself yet (app.js newVersion) */
 .newver { position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 9;
           display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; font-size: var(--type-body-size);

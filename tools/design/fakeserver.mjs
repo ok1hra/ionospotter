@@ -116,7 +116,14 @@ export function answer(url, method, spots) {
   }
   if (p === '/api/admin/access') {      // addresses of the documentation range (RFC 5737)
     return { ok: true, day: '2026-01-02', days: ['2026-01-01', '2026-01-02'],
-      lines: Array.from({ length: 24 }, (_, i) => [now - 600 * (24 - i), `192.0.2.${10 + (i % 5)}`, 'GET', ['/', '/api/spots', '/rx/OK1TST/', '/api/compare'][i % 4], i % 9 ? 200 : 404, 'Mozilla/5.0 (X11; Linux x86_64)']) };
+      lines: Array.from({ length: 24 }, (_, i) => [now - 600 * (24 - i), `192.0.2.${10 + (i % 5)}`, 'GET', ['/', '/api/spots', '/rx/OK1TST/', '/api/compare'][i % 4], i % 9 ? 200 : 404, 'Mozilla/5.0 (X11; Linux x86_64)', ['', 'G0TST', 'W1TST'][i % 3]]) };
+  }
+  if (p === '/api/visitor') return { login: true, free: false, need: false, call: 'OK1TST' };
+  if (p === '/api/admin/visitors') {
+    const at = (s) => new Date((now - s) * 1000).toISOString().slice(0, 19) + 'Z', c = ['W1TST', 'G0TST', 'OK2TST', 'JA1TST/P', 'DL0TST'];
+    const v = (i, ago) => ({ start: at(ago), end: at(ago - 700), secs: `${(i * 977) % 7300}`, call: c[i % 5], addr: i % 7 === 3 ? '2001:db8:4a2:91f0:1c2d:3e4f:5a6b:7c8d' : `192.0.2.${10 + (i % 5)}`, fwd: '', freqs: i % 3 ? '' : 'wf:OK1TST=1260,wf:DL0TST=35' });
+    return { ok: true, open: [v(0, 500), v(3, 4100)], visits: Array.from({ length: 30 }, (_, i) => v(i + 1, 9000 + 3300 * i)), top: [],
+      failed: [{ time: at(800), addr: '198.51.100.7', fwd: '', typed: 'hello', why: 'a callsign has a digit and a letter at least' }] };
   }
   if (p === '/api/admin/note' && method === 'POST') return { ok: true, on: true };
   return p.startsWith('/api/') ? { ok: false, error: 'the mock server does not do that' } : null;

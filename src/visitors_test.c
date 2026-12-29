@@ -121,6 +121,7 @@ static void visits(const char *dir) {
   skim_hd_visitors_view(v, "tokA", &c2, NULL, 0, 0, FALSE, 0, now + 39);
   skim_hd_visitors_seen(v, "tokA", "OK1ABC", "203.0.113.5", NULL, now + 100);
   skim_hd_visitors_view(v, "tokB", &c1, "20m", 1, 2, FALSE, 0, now);  /* no visit: nothing */
+  skim_hd_visitors_watch(v, "tokB", &c1, "OK1HRA", now);
   char *j = skim_hd_visitors_json(v, 10, 10, now + 100);
   check("an open visit, its frequencies so far",
         strstr(j, "\"call\":\"OK1ABC\"") && strstr(j, "wf:20m@14.025=38,audio:20m@14.0253=12"));

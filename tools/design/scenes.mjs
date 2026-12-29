@@ -104,6 +104,8 @@ export const SCENES = {
     run: async (p) => { await p.until("document.querySelector('#side li')"); await p.eval("document.querySelector('#side li[data-st=\"DL0TST\"] button').click()"); } },
   // … its first look, the logo's card, About, the phone's More
   'server-hello': { views: MAIN, viewer: 'server', store: { skphello: null }, ready: "document.querySelector('#hello[open]')", wait: 500 },
+  // before any data: who is watching
+  'server-signin': { views: [...MAIN, 'low'], viewer: 'server', run: async (p) => { await p.eval(hold('#signin')); await pause(300); } },
   'server-brand': { views: MAIN, viewer: 'server', ready: "document.querySelector('#brand-card[open]')", wait: 400,
     run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#brand').click()"); } },
   'server-about': { views: MAIN, viewer: 'server', ready: "document.querySelector('#about[open]')", wait: 400,

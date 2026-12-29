@@ -2,7 +2,9 @@
 # panorama-check.sh — is an IonoSpotter Panorama served as it should be
 # (docs/SERVER.md "Install", "Moving to another name")? Looks from outside
 # only: the certificate, the page, the stations' uplink, telnet, the manager's
-# page shut. Nothing is changed and nobody is signed in.
+# page shut. Nothing is changed. Since 0.21.1 the page's data come after a
+# visitor's callsign: CALL=OK1XYZ in the environment signs in with it (it goes
+# into the Panorama's log of visitors) and looks at them too.
 #
 #   tools/panorama-check.sh HOST              as the DNS has it
 #   tools/panorama-check.sh HOST IP           before the DNS says so: HOST at IP
@@ -10,7 +12,7 @@
 #                                             before still takes the stations
 # Exit 0 = everything holds. Copyright (C) 2026 Dan Pech OK1HRA. GPL-3.0-or-later.
 set -u
-[[ ${1:-} =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
+[[ ${1:-} =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2; }
 H=${1%%:*} P=443 IP=${2:-} OLD=${3:-} TP=${TELNET_PORT:-7300} bad=0
 [[ $1 == *:* ]] && P=${1##*:}
 B=https://$H; [[ $P == 443 ]] || B+=:$P
@@ -41,9 +43,22 @@ if [[ $P == 443 ]]; then
   r=$("${ask[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' "http://$H/" 2>&1); [[ $r == "301 https://$H/" ]]; is $? "http:// goes to https://" "$r"
 fi
 st=$("${ask[@]}" -k "$B/api/stations" 2>&1)
-at=$(grep -o '"telnet_at":"[^"]*"' <<< "$st" | cut -d'"' -f4)
-[[ $st == '{"name":'* ]]; is $? "/api/stations answers ($(grep -o '"since":' <<< "$st" | wc -l) stations online)"
-[[ $at == "$H:$TP" ]]; is $? "it gives its telnet as $H:$TP" "it says '${at:-nothing}': $H first in [server] host"
+if [[ $st == '{"error":"login"}' ]]; then
+  ok "no data before a visitor's callsign"
+  if [[ -n ${CALL:-} ]]; then
+    r=$("${ask[@]}" -k -D - -H "Origin: $B" --data-urlencode "call=$CALL" "$B/api/visitor" 2>&1 | tr -d '\r')
+    ck=$(sed -n 's/^set-cookie: \(skpv=[^;]*\);.*; Secure.*/\1/Ip' <<< "$r")
+    [[ -n $ck ]]; is $? "signed in as $CALL, the cookie for https alone" "$(tail -1 <<< "$r")"
+    st=$("${ask[@]}" -k -b "$ck" "$B/api/stations" 2>&1)
+  fi
+fi
+if [[ $st == '{"error":"login"}' ]]; then
+  echo "  note    CALL=YOURCALL $0 … looks at the stations and the telnet address behind it too"
+else
+  at=$(grep -o '"telnet_at":"[^"]*"' <<< "$st" | cut -d'"' -f4)
+  [[ $st == '{"name":'* ]]; is $? "/api/stations answers ($(grep -o '"since":' <<< "$st" | wc -l) stations online)" "${st:0:100}"
+  [[ $at == "$H:$TP" ]]; is $? "it gives its telnet as $H:$TP" "it says '${at:-nothing}': $H first in [server] host"
+fi
 challenge "$B/up"; is $? "wss://${B#https://}/up: the stations' uplink answers" "no challenge"
 for p in /admin.html /admin.js /api/admin/state; do
   c=$("${ask[@]}" -k -o /dev/null -w '%{http_code}' "$B$p" 2>&1); [[ $c == 403 || $c == 404 ]]; is $? "$p is shut from outside ($c)"

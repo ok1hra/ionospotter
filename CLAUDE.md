@@ -618,6 +618,12 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   and rail): the server's header and rail always stay, Home leads back. Only
   `/rx/` may be framed, by this page. Gate `server-page`, scenes `server*`,
   `compare-dir`. → docs/SERVER.md ("The page", "The comparison")
+- **The Panorama's visitors sign in with a callsign** (`[visitors] login`, on
+  also without the key; `src/server/visits.c` over the station's `visitors.c`,
+  cookie `skpv`) — no data, station's page or socket before it; only the
+  manager's direct address is free; `/rx/CALL/api/visitor` is the Panorama's
+  own. Calls and addresses go to the manager alone. Gates `server-mock`,
+  `server-page`. → docs/SERVER.md ("Visitors")
 - **What a stranger may take of the server** (`src/server/limit.h` and the
   `*_MAX` of up_srv.c, relay.c, telnet.c) — an address is an IPv4 or an IPv6
   /64; every new message, socket or list a stranger can grow gets a limit and
