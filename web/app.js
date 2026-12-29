@@ -5498,6 +5498,7 @@ function fillSettings(d) {
     'status.console': () => String(d.values['status.console_s'] || '').trim() !== '0',
   };
   for (const [k, fn] of Object.entries(DERIVED)) if (f.elements[k] && !d.values[k]) f.elements[k].checked = fn();
+  if (f.elements['server.url'] && (!d.values['server.url'] || d.values['server.url'] === PANO_WAS)) f.elements['server.url'].value = panoPreset();
   inboxPrefill(d);
   tileSwitches();
   for (const inp of upperFields()) inp.value = inp.value.toUpperCase();
@@ -5568,6 +5569,7 @@ function formBody() {
     p.set(k, inp.type === 'checkbox' ? String(inp.checked) : inp.value.trim());
   }
   if (p.has('inbox.calls') && inboxList(p.get('inbox.calls')) === inboxList(inboxBase())) p.set('inbox.calls', '');   // = the station's call: follows it
+  if (p.get('server.url') === panoPreset()) p.set('server.url', '');          // the preset: the file names none, a later release may move it
   const lines = [], sched = [], kept = [];
   for (const b of readBands()) {
     if (!b.name && !b.khz) continue;
@@ -5777,13 +5779,13 @@ function saveSnap(body) {
 const saveCut = (t, n = 48) => { t = String(t).replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const saveTab = (pane) => { const b = document.querySelector(`#set-tabs button[data-pane="${pane}"]`); return b ? b.textContent.trim() : 'Settings'; };
 // a field's name as the page shows it: its tab, its tile, its label
+function setText(el) {
+  const c = el.cloneNode(true);
+  for (const x of c.querySelectorAll('small, input, select, textarea, details, button, .mut, .note-rest, .note-more')) x.remove();
+  return c.textContent.replace(/\s+/g, ' ').replace(/^[\s…—–-]+|[\s:…—–-]+$/g, '');
+}
 function saveName(inp, k) {
-  const pane = paneOf(inp), tab = saveTab(pane ? pane.dataset.pane : '');
-  const text = (el) => {
-    const c = el.cloneNode(true);
-    for (const x of c.querySelectorAll('small, input, select, textarea, details, button, .mut, .note-rest, .note-more')) x.remove();
-    return c.textContent.replace(/\s+/g, ' ').replace(/^[\s…—–-]+|[\s:…—–-]+$/g, '');
-  };
+  const pane = paneOf(inp), tab = saveTab(pane ? pane.dataset.pane : ''), text = setText;
   const fs = inp.closest('fieldset'), lg = fs && fs.querySelector(':scope > legend'), l = inp.closest('label');
   const tile = lg ? text(lg) : '', lab = saveCut(SAVE_LABEL[k] || (l && text(l)) || k, 56);
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -6811,7 +6813,6 @@ async function panoShare() {
   show('settings');
   if (!cfg.dirty) await tabs.settings.refresh(true);
   const f = (n) => $(`[name="${n}"]`), tick = (n) => { f(n).checked = true; f(n).dispatchEvent(new Event('change', { bubbles: true })); };
-  if (!f('server.url').value) f('server.url').value = WZ_SERVER.url;
   if (!f('server.name').value) f('server.name').value = f('station.locator').value.slice(0, 4).toUpperCase();
   tick('server.enabled');
   tick('server.waterfall');
@@ -7674,7 +7675,10 @@ const wzSlots = (st) => { const b = boardNow(); return st.fast ? (b ? b.fast_slo
 // the IonoSpotter Panorama a new spotter is offered: asked, nothing chosen
 // for them, the spots and the RX one decision (Dan, 2026-12-27; both were
 // ticked in advance before)
-const WZ_SERVER = { url: 'wss://ionospotter.remoteqth.com/up' };
+// (the address is a preset, config.h SKIM_HD_SERVER_URL: it fills the field, the file keeps none)
+const PANO_WAS = 'wss://ionospotter.remoteqth.com/up';       // what 0.20.3 and 0.20.4 wrote: read as the preset (config.c)
+const panoPreset = () => (cfg.data && cfg.data.panorama) || '';
+const panoAnswered = () => !!((pano.d && pano.d.answer) || (cfg.data && cfg.data.values['server.url']));
 // SKRS, each band as wide as its CW and digital part (docs/FPGA.md "Why"): its rate
 const WZ_FIT = { '160m': 48000, '80m': 192000, '60m': 48000, '40m': 96000, '30m': 96000, '20m': 192000, '17m': 48000, '15m': 192000,
   '12m': 48000, '10m': 384000, '6m': 384000 };
@@ -7820,7 +7824,7 @@ function wzShow() {
     const bad = wzSrvBad(st.srv);
     const cap = wzSrvCap(), was = !!($('[name="server.enabled"]') || {}).checked, p = pano.d || {};
     $('#wz-srv-no').textContent = was ? 'the sharing stops; what was sent stays on the Panorama until its time is up'
-      : `nothing goes out${p.answer === 'no' || $('[name="server.url"]').value ? '' : p.answer === 'later' ? '; the page asks one last time later'
+      : `nothing goes out${p.answer !== 'later' && panoAnswered() ? '' : p.answer === 'later' ? '; the page asks one last time later'
         : `; the page asks once more in ${p.again_days || 30} days, then never`}`;
     $('#wz-srv-cap').innerHTML = `At once: <b>${cap.users ? `${cap.users} viewer${cap.users === 1 ? '' : 's'}` : 'no limit'}</b>` +
       `${cap.users && cap.perIp ? `, ${cap.perIp} from one address` : ''} — here and through the Panorama alike ` +
@@ -7964,13 +7968,13 @@ function wzOpen() {
   $('#wz-call').value = f('feed.call');
   $('#wz-loc').value = f('station.locator');
   // the Panorama: as the config has it; off = "not now" once it was answered
-  // (here, on the page's card, or an address was given and it was turned
-  // off), else nothing chosen
+  // (here, on the page's card, or it was shared once and turned off), else
+  // nothing chosen
   const chk = (n) => !!($(`[name="${n}"]`) || {}).checked;
-  const srv = chk('server.enabled') ? '1' : f('server.url') || (pano.d && pano.d.answer) ? '0' : '';
+  const srv = chk('server.enabled') ? '1' : panoAnswered() ? '0' : '';
   for (const r of document.querySelectorAll('input[name="wz-srv"]')) r.checked = r.value === srv;
   wzSrvSpots = chk('server.enabled') && !chk('server.waterfall');
-  $('#wz-srv-url').value = f('server.url') || WZ_SERVER.url;
+  $('#wz-srv-url').value = f('server.url') || panoPreset();
   $('#wz-srv-name').value = f('server.name') || (f('station.locator') || '').slice(0, 4).toUpperCase();
   $('#wz-srv-name').dataset.auto = !f('server.name') ? '1' : '';
   panoFill();
@@ -8044,7 +8048,7 @@ async function wzFinish(save) {
   // "not now" said for the first time: kept by the station, so neither the
   // guide nor the page takes it for never asked
   const sv = wzState().srv, p = pano.d;
-  if (wzSrvAsked(wzVal('wz-src')) && sv.said && !sv.on && p && !p.on && !p.answer && !$('[name="server.url"]').value) panoAnswer('later').catch(() => {});
+  if (wzSrvAsked(wzVal('wz-src')) && sv.said && !sv.on && p && !p.on && !panoAnswered()) panoAnswer('later').catch(() => {});
   const inst = wzApply(), msg = $('#set-msg');
   if (inst) {
     showPane('receiver');
@@ -8153,6 +8157,123 @@ on('#adv-on', 'change', () => {
   showPane(setPane);                                 // the open tab may have gone: the first one left
 });
 advApply();
+
+// ---- the search over Settings: any piece of a setting's name leads to it (Dan, 2026-12-29) ----
+// What can be found: the tabs, the tiles, every field and tick, the buttons, the folded parts and the tables'
+// columns — by the name on the page, the key of the config file ([feed] address = feed.address), a choice's words or
+// the note under it, in that order. The list is read off the page at each focus, so a new setting is in it by
+// itself. A hit opens its tab, turns the advanced settings on when it is one of them, unfolds what it stands in and
+// lights it up; a part the present receiver does not have leads to the tile it belongs to.
+const SetFind = (() => {
+  const box = $('#set-find'), list = $('#set-found'), form = $('#settings'), MAX = 12;
+  if (!box || !list || !form) return null;
+  const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  let items = [], found = [], at = -1;
+  function read() {
+    items = [];
+    const seen = new Set();
+    const add = (el, name, o = {}) => {
+      name = saveCut(name, 72);
+      const pane = paneOf(el), tab = saveTab(pane ? pane.dataset.pane : ''), fs = el.closest('fieldset');
+      const lg = fs && fs.querySelector(':scope > legend'), tile = o.tile === undefined ? (lg ? setText(lg) : '') : o.tile;
+      const id = [tab, tile, name].join('|');
+      if (!pane || name.length < 2 || seen.has(id)) return;
+      seen.add(id);
+      items.push({ el, name, pane: pane.dataset.pane, tab, tile: tile === name ? '' : tile, adv: !!el.closest('.adv'), note: o.note || '',
+        in: [plain(name), plain(o.key), plain(`${tile} ${tab}`), plain(o.choices), plain(o.note)] });
+    };
+    for (const p of form.querySelectorAll('.set-pane')) add(p, saveTab(p.dataset.pane), { tile: '' });
+    for (const lg of form.querySelectorAll('.set-pane legend')) add(lg.closest('fieldset'), setText(lg), { tile: '' });
+    for (const inp of form.querySelectorAll('.set-pane :is(input, select, textarea)')) {
+      const l = inp.closest('label'), k = inp.name || '';
+      if (inp.type === 'hidden' || inp.closest('td')) continue;
+      add(l || inp, SAVE_LABEL[k] || (l && setText(l)) || inp.getAttribute('aria-label') || k, { key: k ? `${k} [${k.replace('.', '] ')}` : '',
+        choices: inp.tagName === 'SELECT' ? [...inp.options].map((x) => x.textContent).join(' ') : '',
+        note: l ? [...l.querySelectorAll(':scope > small')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()).join(' ') : '' });
+    }
+    for (const b of form.querySelectorAll('.set-pane :is(button, summary, th, h3)')) {
+      if (!b.closest('tbody td, .seg, .mx-pop') && !b.classList.contains('note-more')) add(b, b.textContent.replace(/\s+/g, ' ').trim());
+    }
+  }
+  // every word somewhere: the name first (a word's start before its middle), then the key, the tile, the choices, the note
+  function score(it, words) {
+    let sum = 0;
+    for (const w of words) {
+      const i = it.in.findIndex((t) => t.includes(w));
+      if (i < 0) return -1;
+      sum += i ? 2 + i * i : it.in[0].startsWith(w) ? 0 : it.in[0].includes(` ${w}`) ? 1 : 2;
+    }
+    return sum;
+  }
+  const mark = (t, words) => {                       // the pieces typed, lit in the name
+    const p = plain(t);
+    if (p.length !== t.length) return esc(t);
+    const on = new Array(t.length).fill(false);
+    for (const w of words) for (let i = p.indexOf(w); i >= 0; i = p.indexOf(w, i + 1)) on.fill(true, i, i + w.length);
+    return [...t].map((c, i) => `${on[i] && !on[i - 1] ? '<mark>' : ''}${esc(c)}${on[i] && !on[i + 1] ? '</mark>' : ''}`).join('');
+  };
+  function snippet(it, words) {                      // why it is here, when only its note has the word
+    const n = it.note, w = words.find((x) => !it.in.slice(0, 4).some((t) => t.includes(x))), i = w && n ? plain(n).indexOf(w) : -1;
+    return i < 0 ? '' : `${i > 30 ? '…' : ''}${n.slice(Math.max(0, i - 30), i + 50).trim()}…`;
+  }
+  const open = (on) => { list.hidden = !on; box.setAttribute('aria-expanded', String(on)); };
+  function pick(i) {
+    at = i;
+    [...list.querySelectorAll('[role=option]')].forEach((b, k) => { b.setAttribute('aria-selected', String(k === i)); if (k === i) b.scrollIntoView({ block: 'nearest' }); });
+    if (i >= 0) box.setAttribute('aria-activedescendant', `sf-${i}`); else box.removeAttribute('aria-activedescendant');
+  }
+  function draw() {
+    const words = plain(box.value).split(' ').filter(Boolean);
+    if (!words.length) { found = []; open(false); return; }
+    const all = items.map((it, i) => ({ it, i, s: score(it, words) })).filter((x) => x.s >= 0).sort((a, b) => a.s - b.s || a.i - b.i);
+    found = all.slice(0, MAX).map((x) => x.it);
+    list.innerHTML = found.map((it, i) => { const why = snippet(it, words); return `<button type="button" role="option" id="sf-${i}" data-i="${i}" tabindex="-1" aria-selected="false">` +
+      `<b>${mark(it.name, words)}</b><span>${[it.tab !== it.name ? it.tab : 'the tab', it.tile].filter(Boolean).map(esc).join(' › ')}${it.adv ? ' · advanced' : ''}</span>${why ? `<small>${esc(why)}</small>` : ''}</button>`; }).join('') +
+      (all.length > MAX ? `<p>${all.length - MAX} more: type another piece of the name</p>` : !all.length ? '<p>No setting has that in its name, its key or its note.</p>' : '');
+    open(true);
+    pick(found.length ? 0 : -1);
+  }
+  let lit = null, litOff = 0;
+  function go(it) {
+    open(false);
+    box.value = '';
+    if (it.adv && !$('#adv-on').checked) { $('#adv-on').checked = true; $('#adv-on').dispatchEvent(new Event('change', { bubbles: true })); }
+    showPane(it.pane);
+    for (let d = it.el; d; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
+    let el = it.el;
+    while (el && !el.getClientRects().length) el = el.parentElement;       // hidden with this receiver: what it stands in
+    if (!el || el.matches('.set-pane')) { document.querySelector('#set-tabs button.on')?.focus(); $('#set-tabs').scrollIntoView({ block: 'nearest' }); return; }
+    el.scrollIntoView({ block: el.offsetHeight > innerHeight * 0.6 ? 'start' : 'center' });
+    const f = el === it.el && (el.matches('input, select, textarea, button, summary') ? el : el.matches('label') ? el.querySelector('input, select, textarea') : null);
+    if (f && !f.disabled) f.focus({ preventScroll: true });
+    if (lit) lit.classList.remove('sf-lit');
+    clearTimeout(litOff);
+    lit = el;
+    lit.classList.add('sf-lit');
+    litOff = setTimeout(() => { lit.classList.remove('sf-lit'); lit = null; }, 2600);
+  }
+  box.addEventListener('focus', () => { read(); draw(); });
+  box.addEventListener('input', () => draw());
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { if (!list.hidden) e.stopPropagation(); open(false); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (!list.hidden && found[at]) go(found[at]); }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found.length) {
+      e.preventDefault();
+      if (list.hidden) open(true);
+      pick((at + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length);
+    }
+  });
+  list.addEventListener('mousedown', (e) => e.preventDefault());       // the field keeps the focus until the click
+  list.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) go(found[Number(b.dataset.i)]); });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.set-find')) open(false); });
+  document.addEventListener('keydown', (e) => {                        // "/" anywhere on Settings, but in a field
+    if (e.key !== '/' || tab !== 'settings' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') ||
+        /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+    e.preventDefault();
+    box.focus();
+  });
+  return { read, find: (t) => { read(); const w = plain(t).split(' ').filter(Boolean); return items.filter((it) => score(it, w) >= 0).map((it) => it.name); } };
+})();
 
 // ---- Settings → Receiver → Find Red Pitayas ----
 on('#radio-find', 'click', async () => {

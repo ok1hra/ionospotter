@@ -538,7 +538,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
 - **Links out** (web/*.html, app.js) — every link of the page goes to
   https://ok1hra.github.io/ionospotter, never to the live station
   ionospotter.remoteqth.com (it is an IonoSpotter: the page would point at
-  itself). → docs/WEB.md ("Rules")
+  itself) — but the rail's Panorama (`#nav-pano`), which moves to that host.
+  → docs/WEB.md ("Rules")
 - **The top bar** (`renderStatus` in app.js, `drawHead` in server-app.js) —
   CPU (process + helpers, of the machine) | MQTT | telnet | OPs
   (`online_note`, 15 s) | version, apart by `HDR_SEP`; a click on the bar
@@ -586,7 +587,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
 - **Settings** (`.set-pane`, `showPane`, `PANE_WAS`, `advApply`, `noteFold`,
   `saveChanges` in web/) — one form in seven panes (station, receiver,
   bands, decoders, spots, visitors, system); Save takes them all and first
-  lists what changed; class `adv` hides an expert setting; the guide opens
+  lists what changed; class `adv` hides an expert setting; Find a setting
+  (`SetFind`) reads the form as it stands; the guide opens
   by itself while `[feed] call` is empty; `POST /api/config` → the start's
   parser → backup → restart. → docs/WEB.md ("Settings")
 - **Each tile its switch** (`[access] enabled`, `[archive] enabled`,
@@ -609,11 +611,20 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   spots come from many QTHs) with the QTHs as a filter at its left, then the
   modes by band and continent, the QTHs, the DX cluster (Heard by = how many
   QTHs, in place of From); one filter (`Dxc`). A QTH is a diamond, a spotted station a
-  dot; no lines until one QTH is filtered. One station's Status, Statistics
+  dot; no lines until one QTH is filtered. A tab at the map's right turns it
+  azimuthal (`map.js`, `skpmap`) round a locator the visitor types, kept in
+  that browser. One station's Status, Statistics
   and Waterfall open in a frame (`#st/CALL/…`, `embed.css` hides its header
   and rail): the server's header and rail always stay, Home leads back. Only
   `/rx/` may be framed, by this page. Gate `server-page`, scenes `server*`,
   `compare-dir`. → docs/SERVER.md ("The page", "The comparison")
+- **What a stranger may take of the server** (`src/server/limit.h` and the
+  `*_MAX` of up_srv.c, relay.c, telnet.c) — an address is an IPv4 or an IPv6
+  /64; every new message, socket or list a stranger can grow gets a limit and
+  its row in the table. No station's page (`/rx/`) is ever served at the
+  manager's address (its script would have the manager's cookie); no WebSocket
+  compression. Gates `server-uplink`, `server-telnet`, `server-mock`. →
+  docs/SERVER.md ("Limits", "The manager")
 - **The server's manager updates it** (admin.html; `POST /api/admin/update`,
   `/api/admin/note`) — Check / Install / Back to over the station's updater;
   the note as a strip on the public page. Gates `server-mock`,

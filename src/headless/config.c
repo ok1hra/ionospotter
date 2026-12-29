@@ -309,14 +309,15 @@ static const char DEFAULT_CONFIG[] =
   "enabled=true\ncalls=\ngroups=\n"
   "\n[server]\n# an IonoSpotter Panorama (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
-  "# there with every other station's. url = wss://host/up; [feed] call is the\n"
-  "# station's name there. waterfall = the Panorama's visitors may watch and\n"
+  "# there with every other station's. url = wss://host/up; without one the\n"
+  "# project's Panorama, below. [feed] call is the station's name there.\n"
+  "# waterfall = the Panorama's visitors may watch and\n"
   "# hear this waterfall through it — it passes them on, no address\n"
   "# of this PC is ever shown; how many at once is [access] users (the\n"
   "# Panorama takes it too); kbps = their bytes a second to it (0 = no cap;\n"
   "# Visitors → Access → Measure the connection fills it: 3/4 of the upload).\n"
   "# name = a word or two shown there.\n"
-  "enabled=false\n#url=wss://ionospotter.remoteqth.com/up\n#waterfall=false\n#kbps=0\n#name=\n"
+  "enabled=false\n#url=" SKIM_HD_SERVER_URL "\n#waterfall=false\n#kbps=0\n#name=\n"
   "\n[cpu]\n# the CPU's turbo (on / off) and its top frequency (max_mhz; 0 = the CPU's\n"
   "# own) — set at each start, left so; empty = left as they are. A hot PC\n"
   "# decodes as well a little slower. The switches are root's: once, as root,\n"
@@ -1648,8 +1649,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   }
   g_free(lor);
   /* [server] (docs/SERVER.md): the IonoSpotter Server this station's
-   * spots go to. On without a ws:// / wss:// url is an error; without
-   * [feed] call it stays off and the log and the page say why. */
+   * spots go to: url, or the preset SKIM_HD_SERVER_URL. Without [feed] call
+   * it stays off and the log and the page say why. */
   if (!opt_bool(kf, "server", "enabled", FALSE, &h->server_on, path, error) ||
       !opt_bool(kf, "server", "waterfall", FALSE, &h->server_waterfall, path, error)) {
     return FALSE;
@@ -1666,8 +1667,14 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       g_free(u);
       return bad(error, path, "[server] url: wss://host/up (the Panorama's address as its manager gives it)");
     }
-    h->server_url = u;
+    h->server_url_given = TRUE;
+    if (g_ascii_strcasecmp(u, SKIM_HD_SERVER_URL_OLD) != 0) {
+      h->server_url = u;
+    } else {
+      g_free(u);
+    }
   }
+  if (!h->server_url) { h->server_url = g_strdup(SKIM_HD_SERVER_URL); }
   {
     /* viewers (1-8 until 2026-12-09) is read and dropped: how many watch at
      * once is [access] users, from the connection's measured upload, and the
@@ -1677,9 +1684,6 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       return FALSE;
     }
     h->server_kbps = (guint)kb;
-  }
-  if (h->server_on && !h->server_url) {
-    return bad(error, path, "[server] enabled needs url (wss://host/up)");
   }
   if (given(kf, "server", "name", NULL)) {
     char *n = g_strstrip(g_key_file_get_string(kf, "server", "name", NULL));

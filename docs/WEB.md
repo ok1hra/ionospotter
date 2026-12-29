@@ -36,9 +36,11 @@ read it before touching a stylesheet or the page's HTML** (the skill
   cards (Dan, 2026-12-06). **Never to the live station
   https://ionospotter.remoteqth.com** — it IS an IonoSpotter, the link
   would point the page at itself (0.11.4, signed and released, did; 0.11.5
-  fixed it). That host stays only as the IonoSpotter Panorama's uplink
-  (`WZ_SERVER` in app.js, the `server.url` placeholder): a server the
-  station connects to, not a link a visitor follows.
+  fixed it). **One exception: the menu's
+  "Panorama"** (`#nav-pano`, Dan, 2026-12-29) goes to that host, where the
+  Panorama moves to; until it does, the link opens the live station. The host
+  is also the preset of the Panorama's uplink (`[server] url`,
+  `SKIM_HD_SERVER_URL`): a server the station connects to.
 - **A new control goes into the group whose question it answers**: the
   waterfall's bar is four named groups — View (the picture's own settings
   under the gear), Listen, Decode here, Antennas. **A new setting goes into one
@@ -459,6 +461,12 @@ filters → spots; network → visitors); the pane open is kept in
 sessionStorage `ionospotter-settab` (`showPane`); a pane with nothing but
 advanced settings hides.
 
+- **Find a setting** (`SetFind` in app.js, `#set-find`; Dan, 2026-12-29):
+  pieces of a name in any order, without accents or case; the name counts
+  first, then the ini's key, the tile and the tab, the choices of a list, the
+  note. Enter or a click opens the pane, shows the advanced settings when it is
+  one, opens its fold, and lights the field up. It reads the form as it stands,
+  so a new setting is found by itself. "/" goes to it.
 - **Dots**: a pane edited carries a dot, a pane with a wrong field a red
   one.
 - **Notes**: `noteFold` shows a note's first sentence, the rest under
@@ -536,7 +544,8 @@ advanced settings hides.
 Waterfall and, for the manager, Settings. `STEPS` a tab, a step's `sel`
 the part ringed; a step with `pane` opens that Settings pane (and the one
 open comes back at the end); a part the page does not show now is skipped.
-The tour changes and clicks nothing; while it runs the page takes no
+The Panorama's page gives its own steps (`window.SK_TOUR`,
+`web-server/tour-steps.js`). The tour changes and clicks nothing; while it runs the page takes no
 clicks (`body.touring`).
 
 ## Checking the page and its screenshots
@@ -601,6 +610,9 @@ localStorage (this browser, for good):
 | `ionospotter-spots-y`, `ionospotter-spots-smooth`, `ionospotter-stats-night` | Statistics' log scale, smoothing, grayline |
 | `ionospotter-open` | Statistics' folded tables opened |
 | `sknote` | the server's page: the note closed |
+| `skphello` | the server's page: the first look's card closed |
+| `skpmap` | the server's page: which map, and the azimuthal one's centre {az, loc} |
+| `skmap-server` | … its layers (`<html data-map>`) |
 
 sessionStorage (this browser tab): `ionospotter-tab` (the tab),
 `ionospotter-settab` (the Settings pane), `ionospotter-newsetup` (a new

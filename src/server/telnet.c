@@ -1,6 +1,7 @@
 /* telnet.c — see telnet.h. Part of IonoSpotter. GPL-3.0-or-later.
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "telnet.h"
+#include "limit.h"
 #include "../engine/handoff.h"
 
 #include <gio/gio.h>
@@ -11,6 +12,9 @@
 #define CLIENTS_MAX    256
 #define CLIENTS_PER_IP 8
 #define LOGIN_S        60
+#define LOGIN_TRIES    10
+#define IN_PER_S       64          /* bytes a client may send: it has nothing to say */
+#define IN_MAX         (16 << 10)
 #define PROMPT         "Please enter your call: "
 
 typedef struct {
@@ -19,7 +23,9 @@ typedef struct {
   GSocket *sock;
   GSource *rx, *login_to;
   GString *rxbuf;
-  char ip[64];
+  char ip[64], *who;           /* who: whose address it is (skim_srv_group)   */
+  guint tries;
+  gint64 in, in_at;            /* bytes from it of late                       */
   char login[16];
   gboolean handed;             /* given to the next exec                      */
 } Client;
@@ -41,6 +47,7 @@ static void client_free(gpointer p) {
   g_io_stream_close(G_IO_STREAM(c->conn), NULL, NULL);
   g_object_unref(c->conn);
   g_string_free(c->rxbuf, TRUE);
+  g_free(c->who);
   g_free(c);
 }
 
@@ -72,7 +79,7 @@ static gboolean on_line(Client *c, char *line) {
   if (!c->login[0]) {
     for (char *p = line; *p; p++) { *p = g_ascii_toupper(*p); }
     if (!call_ok(line)) {
-      if (!send_all(c, PROMPT)) { drop(c); return FALSE; }
+      if (++c->tries >= LOGIN_TRIES || !send_all(c, PROMPT)) { drop(c); return FALSE; }
       return TRUE;
     }
     g_strlcpy(c->login, line, sizeof(c->login));
@@ -98,6 +105,10 @@ static gboolean on_rx(GSocket *sock, GIOCondition cond, gpointer data) {
     GError *e = NULL;
     const gssize n = g_socket_receive(c->sock, buf, sizeof(buf), NULL, &e);
     if (n > 0) {
+      const gint64 now = g_get_monotonic_time();
+      c->in = MAX(0, c->in - (now - c->in_at) * IN_PER_S / G_USEC_PER_SEC) + n;
+      c->in_at = now;
+      if (c->in > IN_MAX) { drop(c); return G_SOURCE_REMOVE; }
       g_string_append_len(c->rxbuf, buf, n);
       if (c->rxbuf->len > 4 * LINE_MAX_B) { break; }
       continue;
@@ -148,7 +159,13 @@ static Client *client_add(SkimSrvTelnet *t, GSocketConnection *conn, const char 
   c->sock = g_socket_connection_get_socket(conn);
   c->rxbuf = g_string_new(NULL);
   g_strlcpy(c->ip, ip, sizeof(c->ip));
+  c->who = skim_srv_group(ip);
   g_socket_set_blocking(c->sock, FALSE);
+  /* one gone without a word is let go in some 4 min, also while no spot goes out */
+  g_socket_set_keepalive(c->sock, TRUE);
+  g_socket_set_option(c->sock, IPPROTO_TCP, TCP_KEEPIDLE, 120, NULL);
+  g_socket_set_option(c->sock, IPPROTO_TCP, TCP_KEEPINTVL, 30, NULL);
+  g_socket_set_option(c->sock, IPPROTO_TCP, TCP_KEEPCNT, 4, NULL);
   g_ptr_array_add(t->clients, c);
   if (login && login[0]) {
     g_strlcpy(c->login, login, sizeof(c->login));
@@ -169,8 +186,10 @@ static gboolean on_incoming(GSocketService *svc, GSocketConnection *conn, GObjec
   (void)src;
   char ip[64];
   remote_of(conn, ip);
+  char *who = skim_srv_group(ip);
   guint same = 0;
-  for (guint i = 0; i < t->clients->len; i++) { same += strcmp(((Client *)t->clients->pdata[i])->ip, ip) == 0; }
+  for (guint i = 0; i < t->clients->len; i++) { same += strcmp(((Client *)t->clients->pdata[i])->who, who) == 0; }
+  g_free(who);
   GSocket *s = g_socket_connection_get_socket(conn);
   g_socket_set_blocking(s, FALSE);
   if (t->clients->len >= CLIENTS_MAX || same >= CLIENTS_PER_IP) {

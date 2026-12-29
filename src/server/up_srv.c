@@ -1,6 +1,7 @@
 /* up_srv.c — see up_srv.h. Part of IonoSpotter. GPL-3.0-or-later.
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "up_srv.h"
+#include "limit.h"
 
 #include "../engine/callsign.h"
 #include "../headless/json.h"
@@ -11,6 +12,20 @@
 
 #define CHALLENGE_S   30
 #define PER_ADDR      4
+/* what strangers may take (docs/SERVER.md "Limits"): connections not signed in
+ * yet, calls bound anew a day by one address and by all, versions one address
+ * has looked up in 10 min; a station's messages that are no new spot; a
+ * message that never ends; a station that does not read */
+#define WAITING_MAX   200
+#define BINDS_ADDR    5
+#define BINDS_DAY     200
+#define LOOKUPS       4
+#define TALK_PER_S    2
+#define TALK_MAX      300
+#define TALK_OVER     2000
+#define UNFRAMED_NEW  (64 << 10)
+#define UNFRAMED_MAX  (4 * SKIM_UP_R_MAX)
+#define DEAF_S        60
 
 enum { C_CHALLENGE, C_CHECKING, C_UP, C_GONE };
 
@@ -18,7 +33,10 @@ typedef struct {
   guint id;
   SkimSrvUp *u;
   SoupWebsocketConnection *ws;
-  char *addr;
+  GSocket *sock;                  /* its TCP socket: limit.h's two looks      */
+  SkimSrvMeter meter;
+  gint64 deaf_at;                 /* it takes nothing since                   */
+  char *addr, *who;               /* who: whose address it is (skim_srv_group) */
   int phase;
   char nonce[48];
   gint64 born;                    /* monotonic µs                             */
@@ -26,8 +44,9 @@ typedef struct {
   char call[16];
   gint64 since;                   /* unix s, online since                     */
   guint64 last_s, acked;          /* the session's last spot, sent as ack     */
-  double tokens;                  /* the rate: a bucket of spots_per_min      */
-  gint64 tok_at;
+  SkimSrvBucket rate;             /* spots_per_min: goes on over a reconnect (left) */
+  SkimSrvBucket talk;             /* all else it says                         */
+  guint talk_over;
   guint over_min;                 /* refused by the rate this minute          */
   gint64 over_at;
   guint64 spots, dropped;
@@ -42,10 +61,35 @@ struct _SkimSrvUp {
   char *name;
   GHashTable *conns;              /* id → Conn*                               */
   GHashTable *online;             /* CALL → Conn* (C_UP only)                 */
+  GHashTable *left;               /* CALL → SkimSrvBucket* of one that went   */
+  GHashTable *guests;             /* who → Guest*, of this day                */
+  gint64 day;
+  guint binds;                    /* calls bound anew today                   */
   guint next_id;
   guint tick;
   gint64 saved_at;
 };
+
+typedef struct {
+  guint binds;
+  SkimSrvBucket lookups;
+} Guest;
+
+static Guest *guest(SkimSrvUp *u, const char *who) {
+  const gint64 day = g_get_real_time() / G_USEC_PER_SEC / 86400;
+  if (day != u->day) {
+    u->day = day;
+    u->binds = 0;
+    g_hash_table_remove_all(u->guests);
+  }
+  Guest *g = g_hash_table_lookup(u->guests, who);
+  if (!g) {
+    if (g_hash_table_size(u->guests) >= 20000) { g_hash_table_remove_all(u->guests); }
+    g = g_new0(Guest, 1);
+    g_hash_table_replace(u->guests, g_strdup(who), g);
+  }
+  return g;
+}
 
 /* ---- the checks ------------------------------------------------------------------- */
 
@@ -151,6 +195,7 @@ static void go_offline(Conn *c) {
   SkimSrvUp *u = c->u;
   if (c->call[0] && g_hash_table_lookup(u->online, c->call) == c) {
     g_hash_table_remove(u->online, c->call);
+    g_hash_table_replace(u->left, g_strdup(c->call), g_memdup2(&c->rate, sizeof(c->rate)));
     skim_srv_clients_session_set(u->cfg.clients, c->call, c->h.sess, c->last_s);
     seen(c);
     g_message("up: %s offline (%" G_GUINT64_FORMAT " spots, %" G_GUINT64_FORMAT " dropped)", c->call,
@@ -190,8 +235,10 @@ static void conn_free(gpointer p) {
     g_object_unref(c->ws);
   }
   if (c->on) { g_ptr_array_unref(c->on); }
+  g_clear_object(&c->sock);
   g_free(c->bands);
   g_free(c->addr);
+  g_free(c->who);
   g_free(c);
 }
 
@@ -206,8 +253,9 @@ static void welcome(Conn *c) {
   c->acked = c->last_s;
   c->phase = C_UP;
   c->since = g_get_real_time() / G_USEC_PER_SEC;
-  c->tokens = u->cfg.spots_per_min;
-  c->tok_at = g_get_monotonic_time();
+  const SkimSrvBucket *left = g_hash_table_lookup(u->left, c->call);
+  if (left) { c->rate = *left; }               /* a reconnect gives no spots anew */
+  soup_websocket_connection_set_max_incoming_payload_size(c->ws, SKIM_UP_R_MAX + 1024);   /* the relay's; text checked */
   g_hash_table_replace(u->online, g_strdup(c->call), c);
   seen(c);
   char *w = g_strdup_printf("{\"t\":\"welcome\",\"ack\":%" G_GUINT64_FORMAT "}", c->last_s);
@@ -225,6 +273,16 @@ static void welcome(Conn *c) {
 static void released(SkimSrvRelVerdict v, const char *why, gpointer user);
 
 static void bind_key(Conn *c) {
+  SkimSrvUp *u = c->u;
+  Guest *g = skim_srv_clients_known(u->cfg.clients, c->h.call) ? NULL : guest(u, c->who);
+  if (g && (g->binds >= BINDS_ADDR || u->binds >= BINDS_DAY)) {
+    refuse(c, "later", "too many new stations today — tomorrow again");
+    return;
+  }
+  if (g) {
+    g->binds++;
+    u->binds++;
+  }
   switch (skim_srv_clients_check(c->u->cfg.clients, c->h.call, c->h.pk)) {
   case SKIM_SRV_KEY_OK: welcome(c); break;
   case SKIM_SRV_KEY_OTHER:
@@ -246,7 +304,9 @@ static void on_hello(Conn *c, const char *m, gsize len) {
   if (!skim_callsign_is_valid(h->call)) { refuse(c, "call", "no valid [feed] call"); return; }
   if (!loc_ok(h->loc)) { h->loc[0] = '\0'; }
   guint8 pk[32], sig[64];
-  if (!skim_up_b64_exact(h->pk, pk, 32) || !skim_up_b64_exact(h->sig, sig, 64) || !h->sess[0]) {
+  gboolean sess = h->sess[0] != 0;             /* into sessions.tsv */
+  for (const char *p = h->sess; sess && *p; p++) { sess = g_ascii_isalnum(*p) || strchr("+/=_-", *p); }
+  if (!skim_up_b64_exact(h->pk, pk, 32) || !skim_up_b64_exact(h->sig, sig, 64) || !sess) {
     refuse(c, "sig", "no key or signature");
     return;
   }
@@ -270,6 +330,11 @@ static void on_hello(Conn *c, const char *m, gsize len) {
     bind_key(c);
     return;
   }
+  if (!skim_srv_releases_knows(u->cfg.releases, h->version) &&
+      !skim_srv_take(&guest(u, c->who)->lookups, LOOKUPS / 600.0, LOOKUPS)) {
+    refuse(c, "later", "too many versions asked for from this address");
+    return;
+  }
   skim_srv_releases_check(u->cfg.releases, h->version, released, GUINT_TO_POINTER(c->id));
 }
 
@@ -286,14 +351,8 @@ static void released(SkimSrvRelVerdict v, const char *why, gpointer user) {
 }
 
 static gboolean rate_ok(Conn *c) {
+  if (skim_srv_take(&c->rate, c->u->cfg.spots_per_min / 60.0, c->u->cfg.spots_per_min)) { return TRUE; }
   const gint64 now = g_get_monotonic_time();
-  const double per_s = c->u->cfg.spots_per_min / 60.0;
-  c->tokens = MIN((double)c->u->cfg.spots_per_min, c->tokens + (now - c->tok_at) / 1e6 * per_s);
-  c->tok_at = now;
-  if (c->tokens >= 1) {
-    c->tokens -= 1;
-    return TRUE;
-  }
   if (now - c->over_at > 60 * G_USEC_PER_SEC) {
     c->over_at = now;
     c->over_min = 0;
@@ -302,14 +361,26 @@ static gboolean rate_ok(Conn *c) {
   return FALSE;
 }
 
+/* A message that is no new spot: its state, its bands, junk. FALSE = more of
+ * them than a station has to say (far more: c refused). */
+static gboolean talk_ok(Conn *c) {
+  if (skim_srv_take(&c->talk, TALK_PER_S, TALK_MAX)) { return TRUE; }
+  c->dropped++;
+  if (++c->talk_over > TALK_OVER) { refuse(c, "rate", "far over the messages a station has to send"); }
+  return FALSE;
+}
+
 static void on_spot(Conn *c, const char *m, gsize len) {
   SkimSrvUp *u = c->u;
   SkimUpSpot s;
   if (!skim_up_spot_parse(m, len, &s)) {
-    c->dropped++;
+    if (talk_ok(c)) { c->dropped++; }
     return;
   }
-  if (s.s <= c->last_s) { return; }            /* sent again after a reconnect */
+  if (s.s <= c->last_s) {                      /* sent again after a reconnect */
+    talk_ok(c);
+    return;
+  }
   c->last_s = s.s;
   if (!rate_ok(c)) {
     c->dropped++;
@@ -323,7 +394,7 @@ static void on_spot(Conn *c, const char *m, gsize len) {
     c->dropped++;
     return;
   }
-  c->spots++;
+  if (!c->spots++) { skim_srv_clients_spotted(u->cfg.clients, c->call); }
   if (u->cfg.spot_cb) {
     const SkimSrvStation st = station(c);
     u->cfg.spot_cb(&st, &s, band, u->cfg.user);
@@ -348,6 +419,7 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
   (void)ws;
   gsize len = 0;
   const char *m = g_bytes_get_data(msg, &len);
+  c->meter.got = TRUE;
   if (type != SOUP_WEBSOCKET_DATA_TEXT) {                /* the waterfall relay */
     if (c->phase == C_UP && c->h.wf && len <= SKIM_UP_R_MAX && c->u->cfg.relay_cb) {
       c->u->cfg.relay_cb(c->call, msg, c->u->cfg.user);
@@ -357,7 +429,7 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
   if (len > SKIM_UP_MAX_TEXT) { refuse(c, "proto", "a message too long"); return; }
   char t[24];
   if (!skim_up_type(m, len, t, sizeof(t))) {
-    if (c->phase == C_UP) { c->dropped++; return; }
+    if (c->phase == C_UP) { talk_ok(c); return; }
     refuse(c, "proto", "not a message");
     return;
   }
@@ -367,6 +439,8 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
   } else if (c->phase == C_UP) {
     if (strcmp(t, "spot") == 0) {
       on_spot(c, m, len);
+    } else if (!talk_ok(c)) {
+      return;
     } else if (strcmp(t, "state") == 0) {
       GPtrArray *a = g_ptr_array_new_with_free_func(g_free);
       if (skim_up_state_parse(m, len, NULL, add_item, a)) {
@@ -402,13 +476,17 @@ static void on_closed(SoupWebsocketConnection *ws, gpointer data) {
   g_hash_table_remove(c->u->conns, GUINT_TO_POINTER(c->id));
 }
 
-static guint addr_count(SkimSrvUp *u, const char *addr) {
+/* its connections (all), those not signed in yet (new) */
+static guint addr_count(SkimSrvUp *u, const char *who, guint *new) {
   guint n = 0;
+  *new = 0;
   GHashTableIter it;
   gpointer k, v;
   g_hash_table_iter_init(&it, u->conns);
   while (g_hash_table_iter_next(&it, &k, &v)) {
-    if (strcmp(((Conn *)v)->addr, addr) == 0) { n++; }
+    const Conn *c = v;
+    if (strcmp(c->who, who) == 0) { n++; }
+    if (c->phase == C_CHALLENGE || c->phase == C_CHECKING) { (*new)++; }
   }
   return n;
 }
@@ -418,12 +496,14 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
   SkimSrvUp *u = data;
   (void)srv;
   (void)path;
-  char *addr = skim_srv_remote(msg);
+  char *addr = skim_srv_remote(msg), *who = skim_srv_group(addr);
   SoupMessageHeaders *rq = soup_server_message_get_request_headers(msg);
-  if (soup_message_headers_get_one(rq, "Origin") || addr_count(u, addr) >= PER_ADDR) {
+  guint new = 0;
+  if (soup_message_headers_get_one(rq, "Origin") || addr_count(u, who, &new) >= PER_ADDR || new >= WAITING_MAX) {
     /* a browser's page cannot speak for a station; nor one address for many */
     soup_websocket_connection_close(ws, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, "refused");
     g_free(addr);
+    g_free(who);
     return;
   }
   Conn *c = g_new0(Conn, 1);
@@ -431,8 +511,13 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
   c->u = u;
   c->ws = g_object_ref(ws);
   c->addr = addr;
+  c->who = who;
   c->born = g_get_monotonic_time();
-  soup_websocket_connection_set_max_incoming_payload_size(ws, 1 << 20);  /* the relay's; text checked */
+  GSocket *sock = soup_server_message_get_socket(msg);
+  c->sock = sock ? g_object_ref(sock) : NULL;
+  c->meter.got = TRUE;                         /* from here on */
+  skim_srv_meter_ok(&c->meter, c->sock, UNFRAMED_NEW);
+  soup_websocket_connection_set_max_incoming_payload_size(ws, SKIM_UP_MAX_TEXT + 1024);   /* till it is welcome */
   soup_websocket_connection_set_keepalive_interval(ws, 30);
   g_hash_table_replace(u->conns, GUINT_TO_POINTER(c->id), c);
   g_signal_connect(ws, "message", G_CALLBACK(on_message), c);
@@ -458,12 +543,17 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
 static gboolean tick(gpointer data) {
   SkimSrvUp *u = data;
   const gint64 now = g_get_monotonic_time();
-  GPtrArray *late = g_ptr_array_new();
+  GPtrArray *late = g_ptr_array_new(), *over = g_ptr_array_new();
   GHashTableIter it;
   gpointer k, v;
   g_hash_table_iter_init(&it, u->conns);
   while (g_hash_table_iter_next(&it, &k, &v)) {
     Conn *c = v;
+    if (!skim_srv_meter_ok(&c->meter, c->sock, c->phase == C_UP ? UNFRAMED_MAX : UNFRAMED_NEW) ||
+        (!skim_srv_sock_takes(c->sock, &c->deaf_at) && now - c->deaf_at > DEAF_S * G_USEC_PER_SEC)) {
+      g_ptr_array_add(over, c);
+      continue;
+    }
     if (c->phase == C_UP && c->last_s > c->acked) {
       char *a = g_strdup_printf("{\"t\":\"ack\",\"s\":%" G_GUINT64_FORMAT "}", c->last_s);
       send_json(c, a);
@@ -479,10 +569,22 @@ static gboolean tick(gpointer data) {
     refuse(c, "proto", "no hello in time");
   }
   g_ptr_array_free(late, TRUE);
+  for (guint i = 0; i < over->len; i++) {
+    Conn *c = over->pdata[i];
+    const guint id = c->id;                      /* (refuse may free it) */
+    refuse(c, "proto", c->deaf_at ? "it does not read what it is sent" : "a message without an end");
+    /* no farewell: what is half in, or waits for it, goes at once */
+    g_hash_table_remove(u->conns, GUINT_TO_POINTER(id));
+  }
+  g_ptr_array_free(over, TRUE);
   if (now - u->saved_at > 60 * G_USEC_PER_SEC) {
     u->saved_at = now;
     g_hash_table_iter_init(&it, u->online);      /* a crash: at most a minute off */
     while (g_hash_table_iter_next(&it, &k, &v)) { seen(v); }
+    g_hash_table_iter_init(&it, u->left);        /* full again by now */
+    while (g_hash_table_iter_next(&it, &k, &v)) {
+      if (now - ((SkimSrvBucket *)v)->at > 60 * G_USEC_PER_SEC) { g_hash_table_iter_remove(&it); }
+    }
     skim_srv_clients_save(u->cfg.clients);
   }
   return G_SOURCE_CONTINUE;
@@ -502,6 +604,8 @@ SkimSrvUp *skim_srv_up_new(SoupServer *srv, const SkimSrvUpConfig *cfg) {
   u->name = g_strdup(cfg->name ? cfg->name : "");
   u->conns = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, conn_free);
   u->online = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  u->left = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  u->guests = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   char *protos[] = { (char *)SKIM_UP_SUBPROTO, NULL };
   soup_server_add_websocket_handler(srv, "/up", NULL, protos, on_ws, u, NULL);
   u->tick = g_timeout_add_seconds(1, tick, u);
@@ -524,6 +628,8 @@ void skim_srv_up_free(SkimSrvUp *u) {
   }
   g_hash_table_destroy(u->online);
   g_hash_table_destroy(u->conns);
+  g_hash_table_destroy(u->left);
+  g_hash_table_destroy(u->guests);
   g_strfreev(u->hosts);
   g_free(u->name);
   g_free(u);
@@ -534,6 +640,7 @@ gboolean skim_srv_up_relay_send(SkimSrvUp *u, const char *call, GBytes *frame) {
   if (!c || !c->h.wf || !c->ws || soup_websocket_connection_get_state(c->ws) != SOUP_WEBSOCKET_STATE_OPEN) {
     return FALSE;
   }
+  if (!skim_srv_sock_takes(c->sock, &c->deaf_at)) { return FALSE; }     /* it would wait here */
   gsize n = 0;
   const void *d = g_bytes_get_data(frame, &n);
   soup_websocket_connection_send_binary(c->ws, d, n);

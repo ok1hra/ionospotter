@@ -164,23 +164,29 @@ check "the telnet port: the spot under the station ($tline)" $?
 check "the page is told of its clients, and of no address while it listens on this machine alone" $?
 
 # the waterfall through the server: the station's page as a visitor from
-# outside gets it, never what only its manager may; its socket
-code=$(curl -s -o "$T/rx.html" -w '%{http_code} %{content_type}' "http://127.0.0.1:$SP/rx/OK1GAT/")
+# outside gets it, never what only its manager may; its socket. Asked as
+# apache passes it on (VIA): the manager's own address gets no such page —
+# code a station wrote, on the origin of admin.html (2026-12-29)
+VIA='X-Forwarded-For: 127.0.0.1'
+code=$(curl -s -o "$T/rx.html" -w '%{http_code}' "http://127.0.0.1:$SP/rx/OK1GAT/")
+[[ $code == 403 ]] && grep -q "public address" "$T/rx.html"
+check "no station's page at the manager's address ($code)" $?
+code=$(curl -s -o "$T/rx.html" -w '%{http_code} %{content_type}' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/")
 [[ $code == "200 text/html"* ]] && ! grep -q 'data-tab="settings"' "$T/rx.html"
 check "the station's page through the server, without Settings ($code)" $?
-s=$(curl -s "http://127.0.0.1:$SP/rx/OK1GAT/status.json")
+s=$(curl -s -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/status.json")
 [[ $s == *'"bands"'* && $s != *'"url":"ws'* && $s != *'"fingerprint":"'[0-9a-f]* ]]
 check "its status.json as a visitor's (no server address, no key)" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/rx/OK1GAT/api/config")
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/config")
 [[ $code == 403 ]]
 check "its /api/config refused by the station ($code)" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/rx/OK1GAT/api/log")
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/log")
 [[ $code == 403 ]]
 check "its /api/log refused ($code)" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'call=X' "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'call=X' -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
 [[ $code == 405 ]]
 check "a POST refused by the server ($code)" $?
-v=$(curl -s "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
+v=$(curl -s -H "$VIA" "http://127.0.0.1:$SP/rx/OK1GAT/api/visitor")
 [[ $v == *'"free":true'* ]]
 check "no sign-in through the server ($v)" $?
 # its Statistics page's data (2026-12-27: the station refused stats.json to
@@ -189,22 +195,22 @@ check "no sign-in through the server ($v)" $?
 R=http://127.0.0.1:$SP/rx/OK1GAT
 [[ $(curl -s "http://127.0.0.1:$SP/api/stations") == *'"stats":true'* ]]
 check "the server knows the station passes its statistics" $?
-code=$(curl -s -o "$T/stats.json" -D "$T/stats.h" -w '%{http_code}' "$R/stats.json?hours=24")
+code=$(curl -s -o "$T/stats.json" -D "$T/stats.h" -w '%{http_code}' -H "$VIA" "$R/stats.json?hours=24")
 [[ $code == 200 && $(head -c1 "$T/stats.json") == '{' ]] && ! grep -qi '^content-encoding' "$T/stats.h"
 check "stats.json through the server ($code)" $?
-code=$(curl -s -o "$T/stats.gz" -D "$T/stats.h" -H 'Accept-Encoding: gzip' -w '%{http_code}' "$R/stats.json?hours=24")
+code=$(curl -s -o "$T/stats.gz" -D "$T/stats.h" -H 'Accept-Encoding: gzip' -w '%{http_code}' -H "$VIA" "$R/stats.json?hours=24")
 [[ $code == 200 ]] && grep -qi '^content-encoding: gzip' "$T/stats.h" && [[ $(gzip -dc "$T/stats.gz" | head -c1) == '{' ]]
 res=$?
 check "… packed for who takes gzip ($code, $(stat -c %s "$T/stats.gz") of $(stat -c %s "$T/stats.json") B)" $res
-curl -s -o "$T/app.js" -D "$T/app.h" "$R/app.js"
+curl -s -o "$T/app.js" -D "$T/app.h" -H "$VIA" "$R/app.js"
 tag=$(tr -d '\r' < "$T/app.h" | sed -n 's/^[Ee][Tt]ag: //p')
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" "$R/app.js")
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" -H "$VIA" "$R/app.js")
 [[ -n $tag && $code == 304 && $(stat -c %s "$T/app.js") -gt 100000 ]]
 check "a file of its page kept by the server: $tag, then $code" $?
-code=$(curl -s -o /dev/null -w '%{http_code}' "$R/wspr-palette.js")
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$VIA" "$R/wspr-palette.js")
 [[ $code == 200 ]]
 check "a file whose name begins as the socket's path ($code)" $?
-h=$(curl -s -o /dev/null -D - "$R/" | tr -d '\r')
+h=$(curl -s -o /dev/null -D - -H "$VIA" "$R/" | tr -d '\r')
 [[ $h == *"frame-ancestors 'self'"* ]]
 check "the station's page may stand in the server's own page" $?
 h=$(curl -s -o /dev/null -D - "http://127.0.0.1:$SP/" | tr -d '\r')
@@ -224,6 +230,9 @@ if [[ -n $PROBE ]]; then
   out=$("$PROBE" "http://127.0.0.1:$SP" OK1GAT http://evil.example 2>&1)
   [[ $out == *"another origin"* ]]
   check "another origin refused: $out" $?
+  out=$(SKIM_PROBE_DIRECT=1 "$PROBE" "http://127.0.0.1:$SP" OK1GAT 2>&1)
+  [[ $out == *"manager's address"* ]]
+  check "nor its socket at the manager's address: $out" $?
   # how many watch at once is the station's [access] users (1 here), told
   # in its hello: the server itself refuses a second viewer meanwhile
   SKIM_PROBE_HOLD=6 "$PROBE" "http://127.0.0.1:$SP" OK1GAT > "$T/hold.out" 2>&1 &
@@ -246,6 +255,9 @@ o="Origin: http://127.0.0.1:$SP"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 1.2.3.4' "$A/state")
 [[ $code == 403 ]]
 check "the manager: never through the proxy ($code)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: evil.example:$SP" "$A/state")
+[[ $code == 403 ]]
+check "nor by another name that leads here ($code)" $?
 st=$(curl -s "$A/state")
 [[ $st == *'"allowed":true'*'"manager":false'*'"password":false'* ]]
 check "the manager: from here, signed out, no password yet ($st)" $?

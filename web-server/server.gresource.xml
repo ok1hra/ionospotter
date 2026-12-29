@@ -6,6 +6,7 @@
     <file>index.html</file>
     <file>server-app.js</file>
     <file>worldmap.js</file>
+    <file>tour-steps.js</file>
     <file>server.css</file>
     <file>embed.css</file>
     <file>admin.html</file>
@@ -18,6 +19,7 @@
     <file alias="cont.js">../web/cont.js</file>
     <file alias="dxc.js">../web/dxc.js</file>
     <file alias="ladder.js">../web/ladder.js</file>
+    <file alias="tour.js">../web/tour.js</file>
     <file alias="hardreload.js">../web/hardreload.js</file>
     <file alias="map/map50.js" compressed="true">../web/map/map50.js</file>
     <file alias="map/dxcc_prefix_aliases.js" compressed="true">../web/map/dxcc_prefix_aliases.js</file>
@@ -28,5 +30,6 @@
     <file alias="fonts/IBMPlexMono-SemiBold.woff2">../web/fonts/IBMPlexMono-SemiBold.woff2</file>
     <file alias="logo/ionospotter-icon.svg">../logo/ionospotter-icon.svg</file>
     <file alias="logo/ionospotter-icon-dark.svg">../logo/ionospotter-icon-dark.svg</file>
+    <file alias="logo/ionospotter-logo-dark.svg">../logo/ionospotter-logo-dark.svg</file>
   </gresource>
 </gresources>

@@ -224,6 +224,14 @@ enum {
 /* "", "cw", "rtty", "ft8", "ft4", "js8", "wspr" — the [schedule] keys' suffixes */
 extern const char *const SKIM_HD_MODE_KEY[SKIM_HD_SCHED_N];
 
+/* The IonoSpotter Panorama a station shares with unless its [server] url says
+ * another (docs/SERVER.md): a preset, never a yes — [server] enabled is. An
+ * empty url stays empty in the file, so a later release may move the preset;
+ * the address that 0.20.3 and 0.20.4 wrote, where no Panorama ever answered,
+ * is read as it. */
+#define SKIM_HD_SERVER_URL      "wss://ionospotter.remoteqth.com:8443/up"
+#define SKIM_HD_SERVER_URL_OLD  "wss://ionospotter.remoteqth.com/up"
+
 typedef enum {
   SKIM_HD_SOURCE_HPSDR_P1 = 0,
   SKIM_HD_SOURCE_MOCK,
@@ -425,7 +433,8 @@ typedef struct {
   /* [server] (docs/SERVER.md): an IonoSpotter Server this station's spots
    * go to (route[SKIM_HD_TO_SERVER] says which modes) */
   gboolean         server_on;
-  char            *server_url;        /* wss://host/up; NULL = none          */
+  char            *server_url;        /* wss://host/up; SKIM_HD_SERVER_URL without one in the file */
+  gboolean         server_url_given;  /* the file names one: an answer to the question (pano_ask.h) */
   gboolean         server_waterfall;  /* visitors there may watch this one  */
   char            *server_name;       /* shown there; NULL = none            */
   guint            server_kbps;       /* their bytes a second; 0 = no cap    */

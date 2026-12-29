@@ -136,9 +136,11 @@ const SkMap = (() => {
   // ---- state ----------------------------------------------------------------------------
   // (window.SkView: the map in another application's frame, linkmap.js — the
   // choices are read from there and never written)
-  const store = (() => { try { return JSON.parse((window.SkView ? SkView.skmap : localStorage.getItem('skmap')) || '{}'); } catch (e) { return {}; } })();
+  // (<html data-map>: another name for them, a page whose map is not a station's: the Panorama's)
+  const KEY = document.documentElement.dataset.map || 'skmap';
+  const store = (() => { try { return JSON.parse((window.SkView ? SkView.skmap : localStorage.getItem(KEY)) || '{}'); } catch (e) { return {}; } })();
   // every layer on by default; a viewer's choices are kept (v2: SNR joined them, on)
-  if (!(store.v >= 2)) store.db = true;
+  if (!(store.v >= 2) && KEY === 'skmap') store.db = true;
   // v3: HEAT no longer turns borders and DXCC off — a map left in HEAT by
   // v2 gets them back as they were before it
   if (!(store.v >= 3) && store.heatKeep) {
@@ -161,8 +163,12 @@ const SkMap = (() => {
   delete opt.center;                               // a typed-in centre (before v0.8.4) is gone
   // embed: linkmap.js's { pick(spot, button), zoomed(km or 0) } — no bar, the map as large as its frame
   let embed = null;
-  const save = () => { if (window.SkView) { if (embed) embed.zoomed(opt.zoom); return; } try { localStorage.setItem('skmap', JSON.stringify(opt)); } catch (e) { /* private window */ } window.dispatchEvent(new Event('sk-view')); };
+  const save = () => { if (window.SkView) { if (embed) embed.zoomed(opt.zoom); return; } try { localStorage.setItem(KEY, JSON.stringify(opt)); } catch (e) { /* private window */ } window.dispatchEvent(new Event('sk-view')); };
   let visitorCall = '';
+  // over: what the page draws over the map itself (update's station.over; worldmap.js: the Panorama's QTHs) —
+  // { under(g, view, boxes, lines), draw(g), hover(x, y) → html or '', more(spot) → html, click(x, y) → taken, lines() → why not or '' };
+  // the centre is then the viewer's own place, no station: no lines go from it
+  let over = null;
   let el = null, home = '', homeCall = '', homeLL = null, spots = [], view = null, baseKey = '', base = null, grayKey = '', gray = null;
 
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -589,8 +595,14 @@ const SkMap = (() => {
     for (const x of bar.querySelectorAll('button[data-k]')) x.classList.toggle('on', ch[x.dataset.k] === x.dataset.v);
   }
 
+  function middle(g) {                               // the centre: the station, or the viewer's own place
+    g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7);
+    if (!over) { g.fillStyle = SkTheme.c('--ok'); g.fill(); return; }
+    g.fillStyle = SkTheme.c('--text'); g.fill();
+    g.strokeStyle = SkTheme.c('--text'); g.lineWidth = 1.5; g.beginPath(); g.arc(view.cx, view.cy, 8, 0, 7); g.stroke();
+  }
   function draw() {
-    if (!el) return;
+    if (!el || (over && !el.clientWidth)) return;      // the page shows its other map
     voaBar();
     el.querySelector('.map-menu .ml').textContent = voaOn() ? ` · VOACAP ${voaBand()} ${String(voaHour()).padStart(2, '0')} UTC`
       : opt.heat ? ' · heat' : '';
@@ -620,7 +632,7 @@ const SkMap = (() => {
       view.visitor = placeVisitor(g, view, boxes);
       if (view.visitor) paintVisitor(g, view.visitor);
       g.restore();
-      g.fillStyle = SkTheme.c('--ok'); g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
+      middle(g);
       const st = Voacap.status();
       foot(zoom, d ? `VOACAP ${band} ${String(hour).padStart(2, '0')} UTC: a CW signal's reliability from each DXCC · ${Voacap.label()} · SSN ${st.ssn} (${st.month}) · `
         : 'VOACAP: reading the prediction… · ');
@@ -631,11 +643,12 @@ const SkMap = (() => {
       view.visitor = placeVisitor(g, view, boxes);
       if (view.visitor) paintVisitor(g, view.visitor);
       g.restore();
-      g.fillStyle = SkTheme.c('--ok'); g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
+      middle(g);
       foot(zoom, `heat: ${(view.heat || []).length} DXCC — stations weighted by their SNR, log scale · `);
       return;
     }
     view.visitor = placeVisitor(g, view, boxes);    // its label keeps the spots' labels off
+    if (over) over.under(g, view, boxes, opt.lines);
     // the spots of one DXCC share its point: fan them out on a sunflower
     // spiral around it (the strongest in the middle), a dot each
     const at = new Map(), groups = new Map();
@@ -658,7 +671,7 @@ const SkMap = (() => {
     for (const s of order) {
       const [x, y] = at.get(s), col = colorOf(s);
       g.globalAlpha = 1 - Math.min(1, s.age / 1800) * 0.65;
-      if (opt.lines) {
+      if (opt.lines && !over) {
         g.strokeStyle = col; g.lineWidth = 0.6;
         g.beginPath(); g.moveTo(view.cx, view.cy); g.lineTo(x, y); g.stroke();
       }
@@ -678,8 +691,9 @@ const SkMap = (() => {
     }
     if (opt.calls || opt.db || spots.some((s) => s.hi || s.watch)) placeLabels(g, view.marks, boxes);
     if (view.visitor) paintVisitor(g, view.visitor);
+    if (over) over.draw(g);
     g.restore();
-    g.fillStyle = SkTheme.c('--ok'); g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7); g.fill();
+    middle(g);
     foot(zoom, '');
   }
   function foot(zoom, note) {
@@ -719,7 +733,8 @@ const SkMap = (() => {
     const q = view.inv(x, y), out = el.querySelector('.map-read');
     if (!q) { out.hidden = true; return; }
     const d = geo(view.c, q.lat, q.lon);
-    const near = (view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
+    const own = over && !view.heat ? over.hover(x, y) : '';
+    const near = own ? null : (view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
     const vd = (view.voa || []).reduce((b, h) => { const dd = Math.hypot(h.x - x, h.y - y); return dd < 24 && (!b || dd < b.dd) ? { h, dd } : b; }, null);
     const vName = vd && PFX ? (PFX[vd.h.p] || {}).name || '' : '';
     const hd = (view.heat || []).reduce((b, h) => { const dd = Math.hypot(h.x - x, h.y - y); return dd < 24 && (!b || dd < b.dd) ? { h, dd } : b; }, null);
@@ -729,7 +744,7 @@ const SkMap = (() => {
       (vv ? `<span class="spot">you: <b>${esc(visitorCall)}</b> · ${esc(vv.w.name)} · ${fmtKm(vv.km)}</span>` : '') +
       (vd ? `<span class="spot"><b>${esc(vd.h.p)}</b> ${esc(vName)} · REL <b>${vd.h.rel} %</b> · SNR <b>${vd.h.snr} dB</b> · MUF <b>${vd.h.muf} MHz</b> — click: its day</span>` : '') +
       (hd ? `<span class="spot"><b>${esc(hd.h.prefix || '')}</b> ${esc(hd.h.name || '')} · <b>${hd.h.n}</b> spot${hd.h.n === 1 ? '' : 's'} · mean SNR <b>${Math.round(hd.h.snr)} dB</b></span>` : '') +
-      (near ? `<span class="spot" style="color:${bandColor(near.s.band)}"><b>${esc(near.s.call)}</b> ${fmtKhz(near.s.khz)} ${esc(near.s.mode)}${near.s.nocq || near.s.de ? " (not calling CQ)" : ""} ${esc(near.s.snr)} dB${near.s.where ? ` · ${esc(near.s.where.name)}` : ''}</span>` : '');
+      (near ? `<span class="spot" style="color:${bandColor(near.s.band)}"><b>${esc(near.s.call)}</b> ${fmtKhz(near.s.khz)} ${esc(near.s.mode)}${near.s.nocq || near.s.de ? " (not calling CQ)" : ""} ${esc(near.s.snr)} dB${near.s.where ? ` · ${esc(near.s.where.name)}` : ''}</span>${over ? over.more(near.s) : ''}` : '') + own;
   }
 
   // ---- mounting --------------------------------------------------------------------------
@@ -835,6 +850,7 @@ const SkMap = (() => {
     cv.addEventListener('mouseleave', () => { el.querySelector('.map-read').hidden = true; });
     cv.addEventListener('click', (e) => {
       const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      if (over && view && !view.heat && over.click(x, y)) return;
       const near = (view && view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
       if (near) window.dispatchEvent(new CustomEvent('skmap-spot', { detail: near.s.call }));
       // on the VOACAP layer: the nearest DXCC's day
@@ -874,6 +890,9 @@ const SkMap = (() => {
     if (station) {
       home = station.locator || ''; homeLL = station.centre || null;
       homeCall = station.call || ''; visitorCall = station.visitor || '';
+      over = station.over || null;
+      const lines = over && el.querySelector('[data-o=lines]'), why = lines ? over.lines() : '';
+      if (lines) { lines.disabled = !!why; lines.title = why; lines.classList.toggle('on', opt.lines && !why); }
     }
     spots = list.map((s) => ({ ...s, where: s.where !== undefined ? s.where : place(s) }));
     draw();

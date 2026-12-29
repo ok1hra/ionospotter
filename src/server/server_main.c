@@ -18,6 +18,7 @@
 #include "store.h"
 #include "relay.h"
 #include "admin.h"
+#include "limit.h"
 #include "../headless/manager.h"
 #include "../headless/dbq.h"
 #include "../headless/update.h"
@@ -97,6 +98,10 @@ typedef struct {
   SkimHdDbq *dbq;              /* the comparison's sandboxed helper; NULL = none */
   guint keep_days;             /* [db] keep_days: the spots, and a station offline in the page's list */
   GHashTable *cache;           /* request line → Cached*                       */
+  gsize cache_n;               /* … their bytes                                */
+  GHashTable *asking;          /* whose address → its comparisons running      */
+  GHashTable *kept;            /* "spots 30", "stations" → Kept*: the page's answers, a moment */
+  char *kept_note;             /* … the manager's note in the second           */
   GHashTable *online;          /* a window's id → gint64 its last /api/stations (OPs) */
   GMainContext *ctx;
   char *name;
@@ -118,6 +123,7 @@ static void on_relay(const char *call, GBytes *frame, gpointer user) {
 
 static void on_online(const SkimSrvStation *st, gboolean online, gpointer user) {
   Srv *v = user;
+  if (v->kept) { g_hash_table_remove(v->kept, "stations"); }
   if (!v->relay) { return; }
   if (!online) { skim_srv_relay_gone(v->relay, st->call); }
   skim_srv_relay_station(v->relay, st->call, online && st->wf);
@@ -130,6 +136,9 @@ static void on_state(const SkimSrvStation *st, const char *const *on, gpointer u
 
 /* ---- the comparison (ionospotter-server-q, through dbq.c) ------------------------- */
 
+#define CACHE_MAX (32u << 20)
+#define ASK_ADDR  2             /* comparisons of one address at once           */
+
 typedef struct { char *json; gint64 at; } Cached;
 
 static void cached_free(gpointer p) {
@@ -141,7 +150,7 @@ static void cached_free(gpointer p) {
 typedef struct {
   Srv *v;
   SoupServerMessage *msg;
-  char *path, *line, *json;
+  char *path, *line, *json, *who;
   guint status;
   gint64 keep_s;
 } Ask;
@@ -152,9 +161,19 @@ static gboolean ask_reply(gpointer data) {
     Cached *c = g_new0(Cached, 1);
     c->json = g_strdup(a->json);
     c->at = g_get_monotonic_time();
-    if (g_hash_table_size(a->v->cache) > 200) { g_hash_table_remove_all(a->v->cache); }
+    const Cached *was = g_hash_table_lookup(a->v->cache, a->line);
+    const gsize n = strlen(c->json);
+    if (was) { a->v->cache_n -= strlen(was->json); }
+    if (g_hash_table_size(a->v->cache) > 200 || a->v->cache_n + n > CACHE_MAX) {
+      g_hash_table_remove_all(a->v->cache);
+      a->v->cache_n = 0;
+    }
+    a->v->cache_n += n;
     g_hash_table_replace(a->v->cache, g_strdup(a->line), c);
   }
+  const guint run = GPOINTER_TO_UINT(g_hash_table_lookup(a->v->asking, a->who));
+  if (run > 1) { g_hash_table_replace(a->v->asking, g_strdup(a->who), GUINT_TO_POINTER(run - 1)); }
+  else { g_hash_table_remove(a->v->asking, a->who); }
   skim_srv_web_reply(a->v->web, a->msg, a->path, a->json ? 200 : 503, a->json ? "application/json" : "text/plain",
                      a->json ? a->json : g_strdup("the comparison is busy or down — later\n"));
   a->json = NULL;
@@ -162,6 +181,7 @@ static gboolean ask_reply(gpointer data) {
   g_object_unref(a->msg);
   g_free(a->path);
   g_free(a->line);
+  g_free(a->who);
   g_free(a);
   return G_SOURCE_REMOVE;
 }
@@ -186,8 +206,19 @@ static void ask(Srv *v, SoupServerMessage *msg, const char *path, char *line, gi
     g_free(line);
     return;
   }
+  char *addr = skim_srv_remote(msg), *who = skim_srv_group(addr);
+  const guint run = GPOINTER_TO_UINT(g_hash_table_lookup(v->asking, who));
+  g_free(addr);
+  if (run >= ASK_ADDR) {
+    skim_srv_web_reply(v->web, msg, path, 429, "text/plain", g_strdup("your last comparison still runs — a moment\n"));
+    g_free(who);
+    g_free(line);
+    return;
+  }
+  g_hash_table_replace(v->asking, g_strdup(who), GUINT_TO_POINTER(run + 1));
   Ask *a = g_new0(Ask, 1);
   a->v = v;
+  a->who = who;
   a->msg = g_object_ref(msg);
   a->path = g_strdup(path);
   a->line = line;
@@ -334,6 +365,28 @@ static char *stations_json(Srv *v, guint ops) {
   return g_string_free(o, FALSE);
 }
 
+/* The page's two answers are the same for everyone in the same moment: made
+ * once for all who ask in ms (a flood of them costs the bytes alone). */
+typedef struct { GBytes *b; gint64 at; } Kept;
+static void kept_free(gpointer p) {
+  Kept *k = p;
+  g_bytes_unref(k->b);
+  g_free(k);
+}
+static gboolean kept_reply(Srv *v, SoupServerMessage *msg, const char *path, const char *key, gint64 ms) {
+  const Kept *k = g_hash_table_lookup(v->kept, key);
+  if (!k || g_get_monotonic_time() - k->at > ms * 1000) { return FALSE; }
+  skim_srv_web_reply_bytes(v->web, msg, path, "application/json", k->b);
+  return TRUE;
+}
+static void keep_reply(Srv *v, SoupServerMessage *msg, const char *path, const char *key, char *json) {
+  Kept *k = g_new0(Kept, 1);
+  k->b = g_bytes_new_take(json, strlen(json));
+  k->at = g_get_monotonic_time();
+  g_hash_table_replace(v->kept, g_strdup(key), k);
+  skim_srv_web_reply_bytes(v->web, msg, path, "application/json", k->b);
+}
+
 static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *q, gpointer user) {
   Srv *v = user;
   (void)srv;
@@ -342,14 +395,27 @@ static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GH
     return;
   }
   if (strcmp(path, "/api/stations") == 0) {
-    skim_srv_web_reply(v->web, msg, path, 200, "application/json", stations_json(v, online_note(v, msg)));
+    const guint ops = online_note(v, msg);
+    const char *note = skim_srv_admin_note(v->admin);
+    if (g_strcmp0(note, v->kept_note) != 0) {             /* at once, not in a moment */
+      g_free(v->kept_note);
+      v->kept_note = g_strdup(note);
+      g_hash_table_remove(v->kept, "stations");
+    }
+    if (!kept_reply(v, msg, path, "stations", 500)) { keep_reply(v, msg, path, "stations", stations_json(v, ops)); }
   } else if (strcmp(path, "/api/spots") == 0) {
     const char *m = q ? g_hash_table_lookup(q, "minutes") : NULL;
-    const gint64 minutes = CLAMP(m ? g_ascii_strtoll(m, NULL, 10) : 30, 1, 120);
+    static const gint64 STEP[] = { 5, 10, 15, 30, 60, 120 };       /* rounded up: that many answers are kept */
+    const gint64 want = m ? g_ascii_strtoll(m, NULL, 10) : 30;
+    gint64 minutes = 120;
+    for (guint i = G_N_ELEMENTS(STEP); i-- > 0;) { if (want <= STEP[i]) { minutes = STEP[i]; } }
+    char key[24];
+    g_snprintf(key, sizeof(key), "spots %d", (int)minutes);
+    if (kept_reply(v, msg, path, key, 2000)) { return; }
     char *j = skim_srv_merge_json(v->merge, g_get_real_time() / G_USEC_PER_SEC, minutes);
     char *with = g_strdup_printf("{\"locator\":\"%s\",%s", v->loc, j + 1);   /* (checked: letters, digits) */
     g_free(j);
-    skim_srv_web_reply(v->web, msg, path, 200, "application/json", with);
+    keep_reply(v, msg, path, key, with);
   } else if (strcmp(path, "/api/station") == 0) {       /* one station's bands, on demand (the page's table) */
     const char *c = q ? g_hash_table_lookup(q, "call") : NULL;
     char *j = c ? skim_srv_up_bands_json(v->up, c) : NULL;
@@ -387,6 +453,12 @@ static void print_apache(const char *host, const char *listen) {
           "  ProxyPassReverse / http://%s/\n"
           "  # a request at most 1 MB (the uplink's messages are smaller; a socket is not limited by it)\n"
           "  LimitRequestBody 1048576\n"
+          "  # browsers: this name over https alone, for half a year\n"
+          "  Header always set Strict-Transport-Security \"max-age=15768000\"\n"
+          "  # the manager's page is not for here (the program refuses it as well): an SSH tunnel\n"
+          "  <LocationMatch \"^/(api/admin|admin\\.(html|js))\">\n"
+          "    Require all denied\n"
+          "  </LocationMatch>\n"
           "</VirtualHost>\n"
           "# then: a2ensite ionospotter-server && systemctl reload apache2\n"
           "# and [server] host = %s in server.ini\n",
@@ -433,7 +505,18 @@ static void print_service(const char *exe) {
           "LockPersonality=yes\n"
           "RestrictRealtime=yes\n"
           "SystemCallArchitectures=native\n"
+          "ProtectKernelLogs=yes\n"
+          "ProtectClock=yes\n"
+          "ProtectHostname=yes\n"
+          "ProtectProc=invisible\n"
+          "RestrictSUIDSGID=yes\n"
+          "CapabilityBoundingSet=\n"
+          "UMask=0077\n"
           "LimitNOFILE=65536\n"
+          "TasksMax=512\n"
+          "# a flood ends this program, not the machine\n"
+          "MemoryHigh=1G\n"
+          "MemoryMax=2G\n"
           "\n"
           "[Install]\n"
           "WantedBy=multi-user.target\n", exe);
@@ -628,6 +711,8 @@ int main(int argc, char **argv) {
   v.merge = skim_srv_merge_new();
   v.ctx = g_main_context_default();
   v.cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, cached_free);
+  v.asking = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  v.kept = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, kept_free);
   {
     char *l = g_key_file_get_string(kf, "page", "locator", NULL);
     if (l) {
@@ -683,6 +768,9 @@ int main(int argc, char **argv) {
     g_free(hp);
   }
   v.srv = soup_server_new("server-header", "", NULL);
+  /* no packed WebSocket messages: a frame of 256 KB unpacks to 256 MB before
+   * anybody sees how long it is */
+  soup_server_remove_websocket_extension(v.srv, SOUP_TYPE_WEBSOCKET_EXTENSION_DEFLATE);
   const SkimSrvUpConfig uc = {
     .hosts = (const char *const *)hv->pdata,
     .name = name,
@@ -712,6 +800,7 @@ int main(int argc, char **argv) {
       g_printerr("%s: [admin]: %s\n", config, e->message);
       return 2;
     }
+    skim_srv_relay_managers(v.relay, skim_srv_admin_near, v.admin);
   }
   soup_server_add_handler(v.srv, "/api", on_api, &v, NULL);
   g_timeout_add_seconds(60, minute, &v);
@@ -777,6 +866,10 @@ int main(int argc, char **argv) {
   skim_hd_dbq_free(v.dbq);
   skim_srv_store_free(v.store);
   g_hash_table_destroy(v.cache);
+  g_hash_table_destroy(v.asking);
+  g_hash_table_destroy(v.kept);
+  v.kept = NULL;
+  g_free(v.kept_note);
   skim_srv_web_free(v.web);
   skim_srv_merge_free(v.merge);
   g_free(v.name);

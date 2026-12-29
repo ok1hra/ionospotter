@@ -87,6 +87,9 @@
   <div id="nav-rest" class="nav-rest">
     <a id="nav-fastrx" class="navlink" href="rx.html" target="ionofastrx" hidden
        title="Fast RX: one of the board's fast receivers — both antennas phased on the board, heard with little delay, in a window of its own"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-fast"/></svg><span>Fast RX</span></a>
+    <!-- the one link to another IonoSpotter's address (docs/WEB.md "Links out"): every station's spots together -->
+    <a id="nav-pano" class="navlink" href="https://ionospotter.remoteqth.com" target="_blank" rel="noopener"
+       title="IonoSpotter Panorama: the spots of many IonoSpotters on one map, in one DX cluster (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-earth"/></svg><span>Panorama</span></a>
     <!--admin--><button type="button" data-tab="log" title="Log: what this run wrote"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-log"/></svg><span>Log</span></button><!--/admin-->
     <button type="button" id="tour-open" class="tour-q nav-end" hidden
       title="a guided tour of this page: its parts and controls, one by one"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-tour"/></svg><span>Tour</span></button>
@@ -492,6 +495,13 @@
       <button type="button" class="small primary" id="wz-open">Setup guide</button>
       <span class="mut">a few questions — it fills the settings in and saves them, or leaves them for you to check first</span>
       <label class="adv-tg" title="show every setting — the expert ones too (they keep their values while hidden)"><input type="checkbox" id="adv-on"> advanced settings</label></div>
+    <!-- a setting by any piece of its name (app.js SetFind) -->
+    <div class="set-find" role="search">
+      <svg class="ico" aria-hidden="true"><use href="icons.svg#i-search"/></svg>
+      <input type="search" id="set-find" placeholder="Find a setting" autocomplete="off" spellcheck="false"
+        role="combobox" aria-label="find a setting" aria-expanded="false" aria-controls="set-found" aria-autocomplete="list">
+      <div id="set-found" class="set-found" role="listbox" aria-label="the settings found" hidden></div>
+    </div>
     <form id="settings" autocomplete="off">
       <!-- seven tabs by the manager's questions (2026-12-05): who am I, what receives, which bands, how it is
            decoded, where the spots go, who may look, the machine. Old pane names map to these in app.js (PANE_WAS). -->
@@ -1084,8 +1094,9 @@
           <fieldset>
             <legend>IonoSpotter Panorama</legend>
             <label class="check"><input type="checkbox" name="server.enabled" data-tile> send the spots to an IonoSpotter Panorama</label>
-            <label>Panorama address <input name="server.url" placeholder="wss://ionospotter.remoteqth.com/up" spellcheck="false" autocomplete="off" autocapitalize="off">
-              <small>As its manager gives it: <code>wss://host/up</code>.</small></label>
+            <label>Panorama address <input name="server.url" spellcheck="false" autocomplete="off" autocapitalize="off">
+              <small>The project's Panorama is preset; emptied, it comes back. Another one: as its manager gives it,
+              <code>wss://host/up</code>. The address alone sends nothing — the tick above does.</small></label>
             <label>Name there <input name="server.name" placeholder="e.g. JO60 north" maxlength="40" spellcheck="false" autocomplete="off">
               <small>A word or two shown there beside Station → Call; empty = the call alone.</small></label>
             <label class="check"><input type="checkbox" name="server.waterfall"> share this waterfall through the Panorama</label>

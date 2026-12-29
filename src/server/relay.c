@@ -1,6 +1,7 @@
 /* relay.c — see relay.h. Part of IonoSpotter. GPL-3.0-or-later.
  * Copyright (C) 2026 Dan Pech OK1HRA. */
 #include "relay.h"
+#include "limit.h"
 
 #include "../headless/json.h"
 
@@ -9,8 +10,18 @@
 #define HTTP_S        20
 #define HTTP_PER_ADDR 64            /* a page is some 50 files, asked at once over HTTP/2 */
 #define HTTP_PER_ST   12            /* asked of a station at once, the rest wait: it refuses over 16 (uplink.c) */
+#define HTTP_WAIT_ST  256           /* … at most, */
+#define HTTP_WAIT_S   30            /* … and no longer */
 #define CHANS_MAX     4000
 #define FILES_MAX     (64u << 20)
+#define FILES_ST      (16u << 20)   /* of one station (its page is 2.4 MB)    */
+#define FILES_N       5000
+/* a viewer's socket: its messages (an answer to each row of the waterfall is
+ * one), bytes of one that never ends, how long it may not read */
+#define TEXT_PER_S    100
+#define TEXT_MAX      500
+#define UNFRAMED_MAX  (1 << 20)
+#define DEAF_S        30
 /* how many watch a station at once, and from one address, is the station's
  * own number — its [access] users / per_ip from its measured upload, in its
  * hello (Dan, 2026-12-09: no cap fixed in the code; 8 a station and 2 an
@@ -22,7 +33,7 @@ typedef struct {
   guint32 id;
   SkimSrvRelay *r;
   char call[16];
-  char *addr, *path;
+  char *addr, *who, *path;          /* who: whose address (skim_srv_group)    */
   gboolean ws;
   SoupServerMessage *msg;           /* a GET: paused till its answer          */
   char *req;                        /* … not asked yet: what will be          */
@@ -33,6 +44,10 @@ typedef struct {
   guint64 plain;                    /* the body is packed: its length unpacked */
   GSource *timeout;
   SoupWebsocketConnection *vws;     /* a socket: the viewer's                 */
+  GSocket *sock;                    /* … and its TCP one (limit.h)            */
+  SkimSrvMeter meter;
+  SkimSrvBucket texts;
+  gint64 deaf_at;
   gint64 born;
 } Chan;
 
@@ -56,7 +71,13 @@ struct _SkimSrvRelay {
   guint32 next;
   GHashTable *files;                /* "CALL\n/path" + "\n" packed → File*    */
   gsize files_n;
+  guint tick;
+  gboolean (*manager)(SoupServerMessage *msg, gpointer user);
+  gpointer manager_user;
 };
+
+/* what a kept file takes, its name too */
+static gsize file_size(const char *key, const File *f) { return g_bytes_get_size(f->b) + strlen(key) + sizeof(File) + 128; }
 
 static void file_free(gpointer p) {
   File *f = p;
@@ -74,20 +95,20 @@ static void files_drop(SkimSrvRelay *r, const char *call) {
   g_hash_table_iter_init(&it, r->files);
   while (g_hash_table_iter_next(&it, &k, &v)) {
     if (strncmp(k, call, n) == 0 && ((const char *)k)[n] == '\n') {
-      r->files_n -= g_bytes_get_size(((File *)v)->b);
+      r->files_n -= file_size(k, v);
       g_hash_table_iter_remove(&it);
     }
   }
 }
 
-static guint count(SkimSrvRelay *r, const char *addr, const char *call, gboolean ws) {
+static guint count(SkimSrvRelay *r, const char *who, const char *call, gboolean ws) {
   guint n = 0;
   GHashTableIter it;
   gpointer k, v;
   g_hash_table_iter_init(&it, r->chans);
   while (g_hash_table_iter_next(&it, &k, &v)) {
     const Chan *c = v;
-    if (c->ws == ws && (!addr || strcmp(c->addr, addr) == 0) && (!call || strcmp(c->call, call) == 0)) { n++; }
+    if (c->ws == ws && (!who || strcmp(c->who, who) == 0) && (!call || strcmp(c->call, call) == 0)) { n++; }
   }
   return n;
 }
@@ -113,9 +134,11 @@ static void chan_free(gpointer p) {
     }
     g_object_unref(c->vws);
   }
+  g_clear_object(&c->sock);
   if (c->body) { g_byte_array_unref(c->body); }
   g_free(c->req);
   g_free(c->addr);
+  g_free(c->who);
   g_free(c->path);
   g_free(c);
 }
@@ -146,8 +169,17 @@ static void file_reply(SoupServerMessage *m, const File *f) {
 static const File *file_keep(Chan *c) {
   SkimSrvRelay *r = c->r;
   const gsize n = c->body ? c->body->len : 0;
-  if (!n || n > FILES_MAX / 4) { return NULL; }
-  if (r->files_n + n > FILES_MAX) { g_hash_table_remove_all(r->files); r->files_n = 0; }
+  if (!n) { return NULL; }
+  gsize mine = 0;                                /* one station's never push the others' out */
+  GHashTableIter it;
+  gpointer key, val;
+  const gsize cl = strlen(c->call);
+  g_hash_table_iter_init(&it, r->files);
+  while (g_hash_table_iter_next(&it, &key, &val)) {
+    if (strncmp(key, c->call, cl) == 0 && ((const char *)key)[cl] == '\n') { mine += file_size(key, val); }
+  }
+  if (mine + n > FILES_ST) { return NULL; }
+  if (r->files_n + n > FILES_MAX || g_hash_table_size(r->files) >= FILES_N) { g_hash_table_remove_all(r->files); r->files_n = 0; }
   File *f = g_new0(File, 1);
   f->b = g_byte_array_free_to_bytes(g_steal_pointer(&c->body));
   f->plain = c->plain;
@@ -155,10 +187,10 @@ static const File *file_keep(Chan *c) {
   char *sum = g_compute_checksum_for_bytes(G_CHECKSUM_SHA256, f->b);
   g_snprintf(f->etag, sizeof(f->etag), "\"%.20s\"", sum);
   g_free(sum);
-  char *k = file_key(c->call, strchr(c->path + 4, '/'), c->gz);
+  char *k = file_key(c->call, c->path + 4 + cl, c->gz);
   const File *was = g_hash_table_lookup(r->files, k);
-  if (was) { r->files_n -= g_bytes_get_size(was->b); }
-  r->files_n += n;
+  if (was) { r->files_n -= file_size(k, was); }
+  r->files_n += file_size(k, f);
   g_hash_table_replace(r->files, k, f);
   return f;
 }
@@ -242,11 +274,17 @@ static gboolean http_late(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-/* "/rx/CALL/rest" → CALL, "/rest?query" (FALSE: not that shape) */
-static gboolean split(SoupServerMessage *msg, const char *path, char call[16], char **rest) {
+/* "/rx/CALL/rest" → CALL, "/rest?query" (FALSE: not that shape). A call may
+ * hold a slash itself (OK1ABC/P): the longest one that is a station here. */
+static gboolean split(SkimSrvRelay *r, SoupServerMessage *msg, const char *path, char call[16], char **rest) {
   const char *p = path + 4;                      /* past "/rx/" */
   if (!g_str_has_prefix(path, "/rx/")) { return FALSE; }
   const char *slash = strchr(p, '/');
+  for (const char *s = slash ? strchr(slash + 1, '/') : NULL; s && s - p <= 15; s = strchr(s + 1, '/')) {
+    char *longer = g_ascii_strup(p, s - p);
+    if (skim_srv_up_shares(r->up, longer)) { slash = s; }
+    g_free(longer);
+  }
   const gsize n = slash ? (gsize)(slash - p) : strlen(p);
   if (n < 3 || n > 15) { return FALSE; }
   for (gsize i = 0; i < n; i++) {
@@ -280,7 +318,13 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
     skim_srv_web_reply(r->web, msg, path, 405, "text/plain", g_strdup("GET only through the server\n"));
     return;
   }
-  if (!split(msg, path, call, &rest)) {
+  if (r->manager && r->manager(msg, r->manager_user)) {
+    skim_srv_web_reply(r->web, msg, path, 403, "text/plain",
+                       g_strdup("A station's own page opens at the Panorama's public address, never here: this address is the\n"
+                                "manager's, and a station's page is code somebody else wrote.\n"));
+    return;
+  }
+  if (!split(r, msg, path, call, &rest)) {
     skim_srv_web_reply(r->web, msg, path, 404, "text/plain", g_strdup("not here\n"));
     return;
   }
@@ -290,7 +334,7 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
     g_free(to);
     return;
   }
-  char *addr = skim_srv_remote(msg);
+  char *addr = skim_srv_remote(msg), *who = skim_srv_group(addr);
   const gboolean gz = takes_gzip(msg);
   gboolean file = FALSE;
   for (const char *const *e = FILE_EXT; !file && *e; e++) { file = g_str_has_suffix(rest, *e); }   /* (one with a query is none) */
@@ -302,7 +346,8 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
                        g_strdup("this station does not share its page through this Panorama now\n"));
   } else if (kept) {
     file_reply(msg, kept);
-  } else if (count(r, addr, NULL, FALSE) >= HTTP_PER_ADDR || g_hash_table_size(r->chans) >= CHANS_MAX) {
+  } else if (count(r, who, NULL, FALSE) >= HTTP_PER_ADDR || count(r, NULL, call, FALSE) >= HTTP_WAIT_ST ||
+             g_hash_table_size(r->chans) >= CHANS_MAX) {
     skim_srv_web_reply(r->web, msg, path, 429, "text/plain", g_strdup("too many at once — a moment\n"));
   } else {
     Chan *c = g_new0(Chan, 1);
@@ -310,6 +355,7 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
     c->r = r;
     g_strlcpy(c->call, call, sizeof(c->call));
     c->addr = g_strdup(addr);
+    c->who = g_strdup(who);
     c->path = g_strdup(path);
     c->file = file;
     c->gz = gz;
@@ -331,6 +377,7 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
     pump(r, call);
   }
   g_free(addr);
+  g_free(who);
   g_free(rest);
 }
 
@@ -338,7 +385,13 @@ static void on_http(SoupServer *srv, SoupServerMessage *msg, const char *path, G
 
 static void vws_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpointer data) {
   Chan *c = data;
-  (void)ws;
+  c->meter.got = TRUE;
+  if (!skim_srv_take(&c->texts, TEXT_PER_S, TEXT_MAX)) {      /* (→ vws_closed, which frees c) */
+    if (soup_websocket_connection_get_state(ws) == SOUP_WEBSOCKET_STATE_OPEN) {
+      soup_websocket_connection_close(ws, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, "too many messages");
+    }
+    return;
+  }
   gsize n = 0;
   const void *d = g_bytes_get_data(msg, &n);
   if (type == SOUP_WEBSOCKET_DATA_TEXT && n <= 512) { tell(c->r, c, SKIM_UP_R_WS_TEXT, d, n); }
@@ -373,9 +426,10 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
   (void)srv;
   char call[16];
   char *rest = NULL;
-  char *addr = skim_srv_remote(msg);
+  char *addr = skim_srv_remote(msg), *who = skim_srv_group(addr);
   const char *why = NULL;
-  if (!split(msg, path, call, &rest) || !rest || !g_str_has_prefix(rest, "/ws/waterfall")) { why = "not here"; }
+  if (r->manager && r->manager(msg, r->manager_user)) { why = "not at the manager's address"; }
+  else if (!split(r, msg, path, call, &rest) || !rest || !g_str_has_prefix(rest, "/ws/waterfall")) { why = "not here"; }
   else if (!same_origin(msg)) { why = "another origin"; }
   else if (!skim_srv_up_shares(r->up, call)) { why = "the station does not share its waterfall now"; }
   else if (g_hash_table_size(r->chans) >= CHANS_MAX) { why = "busy"; }
@@ -383,13 +437,14 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
     guint users = 0, per_ip = 0;
     if (skim_srv_up_caps(r->up, call, &users, &per_ip) &&
         ((users && count(r, NULL, call, TRUE) >= users) ||
-         (per_ip && count(r, addr, call, TRUE) >= WS_PER_WINDOW * per_ip))) {
+         (per_ip && count(r, who, call, TRUE) >= WS_PER_WINDOW * per_ip))) {
       why = "busy";
     }
   }
   if (why) {
     soup_websocket_connection_close(ws, SOUP_WEBSOCKET_CLOSE_POLICY_VIOLATION, why);
     g_free(addr);
+    g_free(who);
     g_free(rest);
     return;
   }
@@ -399,9 +454,14 @@ static void on_ws(SoupServer *srv, SoupServerMessage *msg, const char *path, Sou
   c->ws = TRUE;
   g_strlcpy(c->call, call, sizeof(c->call));
   c->addr = addr;
+  c->who = who;
   c->path = g_strdup(path);
   c->vws = g_object_ref(ws);
   c->born = g_get_monotonic_time();
+  GSocket *sock = soup_server_message_get_socket(msg);
+  c->sock = sock ? g_object_ref(sock) : NULL;
+  c->meter.got = TRUE;                           /* from here on */
+  skim_srv_meter_ok(&c->meter, c->sock, UNFRAMED_MAX);
   soup_websocket_connection_set_max_incoming_payload_size(ws, 4096);
   soup_websocket_connection_set_keepalive_interval(ws, 30);
   g_hash_table_replace(r->chans, GUINT_TO_POINTER(c->id), c);
@@ -434,7 +494,7 @@ void skim_srv_relay_in(SkimSrvRelay *r, const char *call, GBytes *frame) {
     char *j = g_strndup((const char *)d, MIN(n, 200));
     guint64 st = 0;
     char type[64] = "";
-    if (skim_up_u64_field(j, strlen(j), "s", &st) && st >= 100 && st < 600) { c->status = (guint)st; }
+    if (skim_up_u64_field(j, strlen(j), "s", &st) && st >= 200 && st < 600) { c->status = (guint)st; }
     skim_up_str_field(j, strlen(j), "t", type, sizeof(type));
     if (type[0] && !strpbrk(type, "\r\n\"")) { g_strlcpy(c->type, type, sizeof(c->type)); }
     char enc[8] = "";
@@ -468,7 +528,7 @@ void skim_srv_relay_in(SkimSrvRelay *r, const char *call, GBytes *frame) {
         char *t = g_strndup((const char *)d, n);
         soup_websocket_connection_send_text(c->vws, t);
         g_free(t);
-      } else {
+      } else if (skim_srv_sock_takes(c->sock, &c->deaf_at)) {     /* a row it cannot take now: left out */
         soup_websocket_connection_send_binary(c->vws, d, n);
       }
     }
@@ -495,6 +555,42 @@ void skim_srv_relay_gone(SkimSrvRelay *r, const char *call) {
   files_drop(r, call);
 }
 
+/* Every few seconds: the requests a station was never asked in time, the
+ * viewers that do not read or send a message without an end. */
+static gboolean sweep(gpointer data) {
+  SkimSrvRelay *r = data;
+  const gint64 now = g_get_monotonic_time();
+  GPtrArray *late = g_ptr_array_new();
+  GHashTableIter it;
+  gpointer k, v;
+  g_hash_table_iter_init(&it, r->chans);
+  while (g_hash_table_iter_next(&it, &k, &v)) {
+    Chan *c = v;
+    const gboolean over = c->ws ? !skim_srv_meter_ok(&c->meter, c->sock, UNFRAMED_MAX) ||
+                                    (!skim_srv_sock_takes(c->sock, &c->deaf_at) && now - c->deaf_at > DEAF_S * G_USEC_PER_SEC)
+                                : c->req && now - c->born > HTTP_WAIT_S * G_USEC_PER_SEC;
+    if (over) { g_ptr_array_add(late, k); }
+  }
+  for (guint i = 0; i < late->len; i++) {
+    Chan *c = g_hash_table_lookup(r->chans, late->pdata[i]);
+    if (!c) { continue; }
+    if (c->ws) {
+      g_message("relay: %s's waterfall to %s let go: %s", c->call, c->addr, c->deaf_at ? "it does not read" : "a message without an end");
+      tell(r, c, SKIM_UP_R_CLOSE, NULL, 0);
+    } else if (c->msg) {
+      http_finish(c, 504, "text/plain", g_strdup("the station has too much to answer now\n"));
+    }
+    g_hash_table_remove(r->chans, late->pdata[i]);
+  }
+  g_ptr_array_free(late, TRUE);
+  return G_SOURCE_CONTINUE;
+}
+
+void skim_srv_relay_managers(SkimSrvRelay *r, gboolean (*is)(SoupServerMessage *msg, gpointer user), gpointer user) {
+  r->manager = is;
+  r->manager_user = user;
+}
+
 guint skim_srv_relay_viewers(SkimSrvRelay *r) { return count(r, NULL, NULL, TRUE); }
 
 SkimSrvRelay *skim_srv_relay_new(SoupServer *srv, SkimSrvUp *up, SkimSrvWeb *web) {
@@ -505,6 +601,7 @@ SkimSrvRelay *skim_srv_relay_new(SoupServer *srv, SkimSrvUp *up, SkimSrvWeb *web
   r->files = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, file_free);
   r->ws_paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   r->srv = srv;
+  r->tick = g_timeout_add_seconds(5, sweep, r);
   /* the sockets: a handler a sharing station (/rx/CALL/ws/waterfall, skim_srv_relay_station)
    * — one path with both kinds of handler makes libsoup answer a GET 400, and it
    * takes a path by its beginning: /rx/CALL/ws was /rx/CALL/wspr-palette.js too */
@@ -528,6 +625,7 @@ void skim_srv_relay_station(SkimSrvRelay *r, const char *call, gboolean shares) 
 
 void skim_srv_relay_free(SkimSrvRelay *r) {
   if (!r) { return; }
+  g_source_remove(r->tick);
   GHashTableIter it;
   gpointer k;
   g_hash_table_iter_init(&it, r->ws_paths);

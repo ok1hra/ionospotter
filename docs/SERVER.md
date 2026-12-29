@@ -155,7 +155,13 @@ As root:
    `ProxyPass / http://127.0.0.1:8090/ upgrade=websocket` (apache ≥ 2.4.47:
    the stations' `/up` and the waterfalls' sockets on the same line), TLS
    from certbot. `a2enmod ssl proxy proxy_http proxy_wstunnel headers`.
-5. The telnet port (7300) open in the firewall if it is wanted.
+   Another program's page on that name's 443 already: `Listen 8443` and
+   `<VirtualHost *:8443>` in place of 443, the stations' address then
+   `wss://HOST:8443/up` (the project's preset is one; the signature holds the
+   name without the port). The vhost's Strict-Transport-Security is for the
+   name, every port of it: leave it out while anything there is plain http.
+5. The telnet port (7300) open in the firewall if it is wanted, 8443 too when
+   it is used.
 
 `[update]` (`mode` off | notify | auto, default auto; `hour_utc` 3) is the
 station's updater (`update.c`, `program = "ionospotter-server"`): the same
@@ -179,8 +185,10 @@ both AppImages of a release with one key and one password. CI
 ## The station's side
 
 `[server]` in headless.ini (Settings → Spots out → IonoSpotter Panorama):
-`enabled`, `url` (`wss://host/up`), `name` (≤ 40 characters, shown
-there), `waterfall` and `kbps` ("The waterfall through the server").
+`enabled`, `url` (`wss://host/up`; empty = the project's Panorama,
+`SKIM_HD_SERVER_URL` in config.h — Dan, 2026-12-29: preset for good, and it
+can be changed; the preset of before, `SKIM_HD_SERVER_URL_OLD`, reads as
+it), `name` (≤ 40 characters, shown there), `waterfall` and `kbps` ("The waterfall through the server").
 `[feed] server` = the modes that go (Where the spots go; every mode by
 default). What goes: every spot `spot_log_add` sees — this spotter's, its
 workers', the stations heard not calling CQ (marked `nocq`) — never a
@@ -215,8 +223,9 @@ time, and a station that only updated was never asked. Now:
   the last time; "No, don't ask again" and a second "later" = never. The
   card (`#pano-ask`, `panoSync`) is for a signed-in manager, on Status, once
   the page is calm. Never asked: a worker, a station without a call (the
-  guide asks), one with an address in `[server] url` (shared once and turned
-  off: that is an answer), a development build and the mock source
+  guide asks), one with an address of its own in `[server] url` (shared once and
+  turned off: that is an answer; the preset is none, `server_url_given`), one
+  that has shared (`panorama.ini` says "yes" from then on), a development build and the mock source
   (`SKIM_MOCK_OUT=1` lifts these two for the gates).
 - **"Share" on the card is Settings' own Save** (`panoShare`): the fields
   filled in, the list of what changes, the restart; Back leaves everything
@@ -305,15 +314,17 @@ who is online stays as it was.
 
 `telnet.c`, `[telnet] port` (7300; 0 = off), `listen` (empty = every
 address) — straight, not through apache (a logger speaks plain telnet).
-The page says where it is, under the DX cluster's heading (`drawTelnet`,
-from `telnet_at`; since 2026-12-27, before it only the number of its clients
-stood in the top bar). Every spot of every station as the RBN gives them (Dan, 2026-12-08: not
+The page says where it is in its header, beside the name (`#feed-address`, as
+on a station's page; Dan, 2026-12-29), and under the DX cluster's heading
+(`drawTelnet`), both from `telnet_at`. Every spot of every station as the RBN gives them (Dan, 2026-12-08: not
 merged), each under its station, in the station feed's dialect:
 `DX de OK1HRA-#:   7046.5  OK1MCK       CW    31 dB  25 WPM  CQ      1154Z`,
 the digital modes `FT8  -12 dB  CQ` (`DE` when the message does not start
 with CQ). A station heard not calling CQ never goes out. Limits: 256
-clients, 8 an address, a call within 60 s, a line at most 512 bytes, a
-client that cannot take a line dropped; `bye` / `quit`, the rest ignored.
+clients, 8 an address (an IPv6 /64 is one), a call within 60 s and ten tries,
+a line at most 512 bytes, 16 KB of input at once and 64 bytes a second after
+it, TCP keepalive, a client that cannot take a line dropped; `bye` / `quit`,
+the rest ignored.
 An update keeps the port and its clients (`src/engine/handoff.h`, as the
 station's feed): the listener and every client's socket go through the
 exec, logged in, no greeting again; gate `telnet-handoff`.
@@ -346,6 +357,15 @@ until then), **Compare** and, set apart under its call, a group with the
 The group is there while the filter shows one QTH alone or a page of one is
 open; the header and the rail stay the server's whatever is open, and Home
 brings back the spots as they were, the filter and the place on the page too.
+
+Under them, as on a station's page: **Tour** (`tour.js` over the page's own
+steps, `web-server/tour-steps.js` → `window.SK_TOUR`; with a station's page
+open it is that page's own tour), **About** and the web; on a phone the three
+are under More. A click on the logo opens the card with the boards IonoSpotter
+runs on (`#brand-card`). **The first look** at the page opens a card that
+says what the Panorama is — a go-between, that receives nothing itself — with
+the numbers of now (`#hello`, once a browser: localStorage `skphello`; not
+over a link to a station's page or a comparison) (Dan, 2026-12-29).
 
 - The station's page is its own (`/rx/CALL/`), in a frame that fills the
   window under the header and beside the rail (`drawStation`, `dress`).
@@ -400,9 +420,21 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
     Pacific: in the Atlantic). In a low window the world stands in the middle
     and goes on, dimmed, at its sides.
   - The layers are kept in localStorage `skworld`.
+- **The azimuthal map** (Dan, 2026-12-29): the two tabs standing at the map's
+  right edge (`.wm-tabs`) turn the world into the station's own map (`map.js`,
+  `#azmap`) and back. It needs a centre: the locator the visitor types
+  (`#az-ask`, 4 or 6 characters; asked before the first one, changed by
+  "centre JN79" under the tabs), kept in this browser alone (localStorage
+  `skpmap` {az, loc}) and sent nowhere. The QTHs and their paths are drawn into it
+  by `worldmap.js` through `map.js`'s `over` hook, so the diamonds, the
+  tip and the click are the same on both. It is a circle: on a wide window it
+  stands left, its QTHs beside it, and the tables go to its right, as on a
+  station's Status (`mapLayout`); under 1056 px over them. Its layers are kept
+  apart from a station's (`<html data-map="skmap-server">`).
 - **The QTHs beside the map** (`#side`, `drawSide`; Dan, 2026-12-27: the
   list of QTHs as a filter in a column at the map's left): a tick counts a
-  station or leaves it out, its name shows it alone — again: everyone —,
+  station or leaves it out, its name shows it alone — again: everyone; its locator is in the tip, the
+  column is as narrow as a call and a number (Dan, 2026-12-29) —,
   **all** brings all back; the number is what it heard with the page's other
   filters on. The same filter as the diamonds and the cluster's
   (`Dxc.setSrc`, `setOnly`, `setAll`). A station that has just gone stays,
@@ -558,7 +590,9 @@ the band one QTH is weaker on.
 
 `admin.c`, `web-server/admin.html` + `admin.js`. A manager = a **direct**
 connection from an address of `[admin] from` (default this machine only)
-**and** the manager's password — `manager.c`, the station's own: scrypt in
+**whose Host is an address, `localhost` or the machine's own name** (another
+name pointed at 127.0.0.1 is a stranger's page: DNS rebinding) **and** the
+manager's password — `manager.c`, the station's own: scrypt in
 `<state>/manager.pw`, until one is set a setup code in the log and in
 `<state>/manager-setup.code` (the first password must come with it),
 `ionospotter-server --set-password` from the console, 5 wrong passwords a
@@ -570,7 +604,11 @@ Sec-Fetch-Site same-origin).
 public origin also serves the stations' own pages (`/rx/CALL/`) — code a
 station wrote; in a manager's browser on that origin it could call
 `/api/admin` with the manager's cookie. The manager's page lives on
-another origin: an SSH tunnel,
+another origin: an SSH tunnel. **There no station's page is served**
+(`skim_srv_relay_managers`, 403 "not at the manager's address", 2026-12-29):
+until then `http://127.0.0.1:8090/rx/CALL/` was the manager's own origin, and
+opening a station's page through the tunnel ran that station's script with the
+manager's cookie. So a station is looked at on the public address,
 
 ```sh
 ssh -L 8090:127.0.0.1:8090 the-server
@@ -602,7 +640,44 @@ address.
 
 What stays shared on the public origin: a station's page there can read
 and write that origin's localStorage (the DX cluster's filters of the
-server's page) — nothing secret is kept there.
+server's page, the azimuthal map's centre) — nothing secret is kept there.
+Its script can also reach into the page around its frame. Only a host name of
+its own for `/rx/`, or the manager's word before a station's page is shown,
+would part them; neither is there.
+
+## Limits
+
+What one stranger may take (audit of 2026-12-29; `limit.h`). An address is an
+IPv4 address or an IPv6 /64 (`skim_srv_group`) everywhere.
+
+| Where | Limit | Over it |
+| --- | --- | --- |
+| `/up`, not signed in | 200 in all, 4 an address, 30 s; a message ≤ 4 KB | refused, closed |
+| new calls bound | 5 a day from an address, 200 a day in all | `later` |
+| a call that never sent a spot | kept 7 days, not among the offline ones | forgotten |
+| versions looked up at GitHub | 4 an address in 10 min | `later` |
+| a station's messages beside spots | 2 a second, 300 at once | dropped; 2000 over: closed |
+| a station's spots | `spots_per_min`, kept over a reconnect | `rate` |
+| a message whose end never comes | 64 KB before the welcome, 1 MB after | closed |
+| a peer that does not read | 60 s a station, 30 s a viewer | closed; a viewer loses rows first |
+| spots held | 200 000 entries, 20 000 in an answer (the newest) | a new one is not taken until old ones go |
+| `/rx/` files kept | 16 MB a station, 64 MB and 5000 in all | a station's not kept; in all: every one dropped, asked again |
+| `/rx/` requests waiting | 64 an address, 256 a station, 30 s | 429; after 30 s given up |
+| a viewer's messages | 100 a second, 500 at once | closed |
+| comparisons running | 2 an address | 429 |
+| the visitors' log | 10 lines a second, 64 MB a day | not written |
+| telnet | above ("Telnet") | dropped |
+
+`/api/spots` and `/api/stations` are made once and shared for a moment (2 s,
+0.5 s), so many windows cost as one. WebSocket compression is off (libsoup
+unpacks a small packet into any size before a limit sees it): a watched
+waterfall costs a station's upload about 14 kB/s instead of 9 (the mock's
+20 rows a second, 1200 wide), sound hardly more. What a flood of HTTP costs is
+for apache to limit; a telnet login is not in the visitors' log.
+
+Not there, and only on Dan's word: the manager's approval of a new call. The
+first installation that comes with a call gets it, and after **release key**
+the next one does.
 
 ## Behind NAT and firewalls
 

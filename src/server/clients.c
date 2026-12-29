@@ -13,6 +13,7 @@ typedef struct {
   char   *pk;
   gint64  first;
   gboolean blocked;
+  gboolean spotted;         /* it sent a spot once (a line of before: yes)    */
   gint64  last;             /* unix s it was last here; 0 = not known         */
   char    loc[8], version[24], name[48];      /* … and as what                */
 } Client;
@@ -42,8 +43,9 @@ static void save_clients(SkimSrvClients *c) {
   GList *keys = g_list_sort(g_hash_table_get_keys(c->by_call), (GCompareFunc)strcmp);
   for (GList *l = keys; l; l = l->next) {
     const Client *k = g_hash_table_lookup(c->by_call, l->data);
-    g_string_append_printf(o, "%s\t%s\t%" G_GINT64_FORMAT "\t%d\t%" G_GINT64_FORMAT "\t%s\t%s\t%s\n", (char *)l->data,
-                           k->pk ? k->pk : "-", k->first, k->blocked ? 1 : 0, k->last, k->loc, k->version, k->name);
+    g_string_append_printf(o, "%s\t%s\t%" G_GINT64_FORMAT "\t%d\t%" G_GINT64_FORMAT "\t%s\t%s\t%s\t%d\n", (char *)l->data,
+                           k->pk ? k->pk : "-", k->first, k->blocked ? 1 : 0, k->last, k->loc, k->version, k->name,
+                           k->spotted ? 1 : 0);
   }
   g_list_free(keys);
   GError *e = NULL;
@@ -78,6 +80,7 @@ SkimSrvClients *skim_srv_clients_open(const char *state_dir, GError **error) {
         k->pk = strcmp(f[1], "-") == 0 ? NULL : g_strdup(f[1]);
         k->first = g_ascii_strtoll(f[2], NULL, 10);
         k->blocked = f[3][0] == '1';
+        k->spotted = nf < 9 || f[8][0] != '0';
         if (nf >= 8) {
           k->last = g_ascii_strtoll(f[4], NULL, 10);
           g_strlcpy(k->loc, f[5], sizeof(k->loc));
@@ -114,7 +117,23 @@ SkimSrvClients *skim_srv_clients_open(const char *state_dir, GError **error) {
   return c;
 }
 
+/* a call bound that never spotted, long gone: anybody's again */
+static void expire(SkimSrvClients *c) {
+  const gint64 old = now_s() - SKIM_SRV_IDLE_DAYS * 86400;
+  GHashTableIter it;
+  gpointer key, v;
+  g_hash_table_iter_init(&it, c->by_call);
+  while (g_hash_table_iter_next(&it, &key, &v)) {
+    const Client *k = v;
+    if (k->blocked || k->spotted || !k->pk || k->first > old || k->last > old) { continue; }
+    g_message("clients: %s forgotten: bound %d days ago or more, never a spot", (char *)key, SKIM_SRV_IDLE_DAYS);
+    g_hash_table_iter_remove(&it);
+    c->seen_dirty = TRUE;
+  }
+}
+
 void skim_srv_clients_save(SkimSrvClients *c) {
+  expire(c);
   if (c->seen_dirty) { save_clients(c); }
   if (!c->sess_dirty) { return; }
   const gint64 now = now_s();
@@ -166,6 +185,18 @@ SkimSrvKeyVerdict skim_srv_clients_check(SkimSrvClients *c, const char *call, co
   g_message("clients: %s bound to the key %s", call, pk);
   save_clients(c);
   return SKIM_SRV_KEY_OK;
+}
+
+gboolean skim_srv_clients_known(SkimSrvClients *c, const char *call) {
+  const Client *k = g_hash_table_lookup(c->by_call, call);
+  return k && (k->pk || k->blocked);
+}
+
+void skim_srv_clients_spotted(SkimSrvClients *c, const char *call) {
+  Client *k = g_hash_table_lookup(c->by_call, call);
+  if (!k || k->spotted) { return; }
+  k->spotted = TRUE;
+  c->seen_dirty = TRUE;
 }
 
 gboolean skim_srv_clients_release(SkimSrvClients *c, const char *call) {
@@ -225,7 +256,7 @@ char *skim_srv_clients_offline_json(SkimSrvClients *c, GHashTable *online, gint6
   g_hash_table_iter_init(&it, c->by_call);
   while (g_hash_table_iter_next(&it, &key, &val)) {
     const Client *k = val;
-    if (!k->blocked && k->last > since && !g_hash_table_contains(online, key)) { g_ptr_array_add(a, key); }
+    if (!k->blocked && k->spotted && k->last > since && !g_hash_table_contains(online, key)) { g_ptr_array_add(a, key); }
   }
   g_ptr_array_sort_with_data(a, by_last, c->by_call);
   GString *o = g_string_new("[");

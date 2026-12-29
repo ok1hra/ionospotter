@@ -16,9 +16,9 @@ const els = new Map();
 const el = (q) => {
   if (!els.has(q)) {
     els.set(q, {
-      q, innerHTML: '', textContent: '', hidden: false, value: '', style: {}, options: [], dataset: {},
+      q, innerHTML: '', textContent: '', hidden: false, value: '', style: { setProperty() {}, getPropertyValue: () => '' }, options: [], dataset: {},
       classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
-      addEventListener() {}, insertAdjacentHTML() {}, showModal() { this.open = true; }, close() { this.open = false; }, getBoundingClientRect: () => ({ left: 0, bottom: 0 }), after(x) { this.next = x; },
+      addEventListener(t, f) { (this.on = this.on || {})[t] = f; }, focus() {}, select() {}, insertAdjacentHTML() {}, showModal() { this.open = true; }, close() { this.open = false; }, getBoundingClientRect: () => ({ left: 0, bottom: 0 }), after(x) { this.next = x; },
       contains: () => false, closest: () => null, querySelectorAll: () => [], querySelector: () => null,
     });
   }
@@ -38,13 +38,16 @@ const answers = {
   'api/station?': { ok: true, call: 'OK1GAT', bands: [{ band: '20m', lo: 14000000, hi: 14096000, in: 3, modes: 'FT8=14074000 ', ext: '' }, { band: '40m', lo: 6997500, hi: 7093500, in: 1, modes: 'CW=cw-v4.1 RTTY=rtty-deep ', ext: 'CW=v2.1 RTTY=balanced' }] },
   'api/spots': { now: Date.now() / 1000, locator: 'JO60', spots: SPOTS },
 };
+const kept = {};
 const ctx = {
   console, URLSearchParams, decodeURIComponent, encodeURIComponent, RegExp, Promise, Date, Math, Number, String, Set, Map, Array, Object, JSON, Error, Uint8Array,
   setTimeout, setInterval: noop, clearTimeout,
-  document: stub({ body: el('body'), baseURI: 'http://x/', querySelector: el, querySelectorAll: () => [], addEventListener: noop, title: '' }),
-  window: stub({ addEventListener: noop, innerWidth: 1000, innerHeight: 800, scrollY: 0 }),
+  ResizeObserver: class { observe() {} },
+  Tour: stub({}),
+  document: stub({ body: el('body'), documentElement: el('html'), baseURI: 'http://x/', querySelector: (q) => (q === 'dialog[open]' ? [...els.values()].find((e) => e.open) || null : el(q)), querySelectorAll: () => [], addEventListener: noop, title: '' }),
+  window: stub({ addEventListener: noop, matchMedia: () => ({ matches: false, addEventListener: noop }), innerWidth: 1000, innerHeight: 800, scrollY: 0 }),
   sessionStorage: { getItem: () => null, setItem: noop },
-  localStorage: { getItem: () => null, setItem: noop },
+  localStorage: { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = v; } },
   crypto: { getRandomValues: (b) => b },
   history: { replaceState: (a, b, h) => { ctx.location.hash = h.startsWith('#') ? h : ''; }, pushState: (a, b, h) => { ctx.location.hash = h.startsWith('#') ? h : ''; } },
   requestAnimationFrame: (f) => f(), clearInterval: noop, URL,
@@ -57,7 +60,8 @@ const ctx = {
   Dxc: stub({ srcOn: () => true, modeOn: (m) => m !== ctx.off, bandOn: () => true, contOn: () => true, srcOnly: () => ctx.only || '', age: () => 30, watched: () => false,
     chips: () => [], srvShown: () => SPOTS, perStation: (skip) => new Map([['OK1GAT', SPOTS.filter((s) => (skip && skip.has('mode')) || s.mode !== ctx.off)]]),
     mount: (e, draw) => { ctx.draw = draw; }, update: () => ctx.draw(SPOTS, null) }),
-  SkMap: stub({ geo: (f, la, lo) => ({ km: 6500, az: 300 }), bandColor: () => '#000', locToLL: (l) => (l === 'JO60' ? { lat: 50.5, lon: 13 } : null), locate: () => ({ lat: 40, lon: -75, name: 'X' }) }),
+  innerHeight: 800,
+  SkMap: stub({ update: (spots, st) => { ctx.az = { spots, st }; }, geo: (f, la, lo) => ({ km: 6500, az: 300 }), bandColor: () => '#000', locToLL: (l) => (l === 'JO60' ? { lat: 50.5, lon: 13 } : null), locate: () => ({ lat: 40, lon: -75, name: 'X' }) }),
   WorldMap: stub({ update: (d) => { ctx.map = d; } }),
   Cont: { of: (c) => ({ W: 'NA', J: 'AS', D: 'EU' }[c[0]]) },
   addEventListener: noop,
@@ -90,15 +94,31 @@ setTimeout(() => {
   check('… a mode left out: grey in the bar, in brackets in the number', /class="q-n"[^>]*>2<span class="all">\(3\)<\/span></.test(el('#qth').innerHTML) && /class="m-rtty x"/.test(el('#qth').innerHTML) && /class="m-cw"/.test(el('#qth').innerHTML) && /RTTY 1 \(left out\)/.test(el('#qth').innerHTML));
   ctx.off = '';
   const side = el('#side').innerHTML;
-  check('the QTHs beside the map: a tick, its name, its square, what it heard', /<li data-st="OK1GAT"/.test(side) && /data-sq="OK1GAT" checked/.test(side) && /<b>OK1GAT<\/b><span>JO60<\/span><i>3<\/i>/.test(side) && el('#side-all').disabled === true, side.slice(0, 120));
+  check('the QTHs beside the map: a tick, its name, its square, what it heard', /<li data-st="OK1GAT"/.test(side) && /data-sq="OK1GAT" checked/.test(side) && /<b>OK1GAT<\/b><i>3<\/i>/.test(side) && /JO60/.test(side) && el('#side-all').disabled === true, side.slice(0, 120));
   check('the telnet port\'s address under the cluster\'s heading', !el('#sv-telnet').hidden && /<code>spots\.example\.org<\/code> port <code>7300<\/code>/.test(el('#sv-telnet').innerHTML) && el('#dxc .dxc-bar').next === el('#sv-telnet'));
+  check('… and in the header, a link; in a narrow window the first of its line', !el('#feed-address').hidden && el('#feed-address').href === 'telnet://spots.example.org:7300' &&
+    /telnet<\/span> spots\.example\.org:7300/.test(el('#feed-address').innerHTML) && /^<a class="feed-address hdr-at" href="telnet:\/\/spots\.example\.org:7300">/.test(strip));
+  // the first look: what the page is, once a browser
+  check('the first look says what it is, with the numbers of now', el('#hello').open === true && /1 station online, 3 calls heard/.test(el('#hello-n').textContent));
+  el('#hello').open = false;
+  el('#hello').on.close();
+  vm.runInContext('hello()', ctx);
+  check('… once a browser', kept.skphello === '1' && !el('#hello').open);
+  // the azimuthal map: a locator first, then around it; the world's stays the one drawn till then
+  const say = (loc) => { el('#az-in').value = loc; el('#az-ask').on.submit({ preventDefault: noop }); return kept.skpmap ? JSON.parse(kept.skpmap) : null; };
+  check('the azimuthal map: no centre, no map', el('#azmap').hidden === true && !ctx.az && say('nowhere') === null && say('JN7') === null && say('ZZ99') === null && /A locator is/.test(el('#az-err').textContent));
+  const m4 = say(' jn79 '), m6 = say('jn79io');
+  check('… around the locator typed, kept in this browser', m4.az === true && m4.loc === 'JN79' && m6.loc === 'JN79IO' && ctx.az && ctx.az.st.locator === 'JN79IO' && ctx.az.spots.length === 3 &&
+    !el('#azmap').hidden && el('#worldmap').hidden === true, JSON.stringify(m6));
+  vm.runInContext('setMap(false)', ctx);
+  check('… and back to the world: the centre stays', el('#azmap').hidden === true && !el('#worldmap').hidden && JSON.parse(kept.skpmap).loc === 'JN79IO' && JSON.parse(kept.skpmap).az === false);
   check('the bands, the highest on top: spotted or decoded', (lad.match(/data-band="\w+"/g) || []).join() === 'data-band="15m",data-band="20m",data-band="40m"', (lad.match(/data-band="\w+"/g) || []).join());
   check('… 40 m: two CW, heard in NA and AS, decoded by the QTH', /class="n sp"[^>]*>2</.test(row('40m')) && /North America: 1 station/.test(row('40m')) && /Asia: 1 station/.test(row('40m')) && /OK1GAT<\/td><\/tr>$/.test(row('40m')));
   check('… 15 m: heard, nobody decodes it now', /nobody now/.test(row('15m')));
   check('… 20 m: FT8 decoded, none heard = 0, a mode nobody decodes there blank', />0<\/td>/.test(row('20m')) && /no QTH decodes CW on 20m now"><\/td>/.test(row('20m')));
   check('the map: the QTH at its locator, the spots, no QTH alone', !!ctx.map && ctx.map.stations[0].lat === 50.5 && ctx.map.stations[0].n === 3 && ctx.map.spots.length === 3 && ctx.map.only === '');
   check('… the version after OPs, a line between them', /OPs <b>3<\/b><\/span> <span class="hdr-sep"[^>]*><\/span> <span class="hdr-ver"[^>]*>v0\.15\.0</.test(strip));
-  check('… a line between every two items, no · left', (strip.match(/class="hdr-sep"/g) || []).length === 4 && !/ · /.test(strip));
+  check('… a line between every two items, no · left', (strip.match(/class="hdr-sep"/g) || []).length === 5 && !/ · /.test(strip));
   check('… the name', el('#srv-name').textContent === 'Test server');
   check('… the manager\'s note shown', !el('#srv-note').hidden && el('#srv-note-t').textContent === 'Down on Saturday\n08-10 UTC');
   // the comparison: each QTH's uniques, by what the helper answers (server_q_main.c "uniq")

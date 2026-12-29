@@ -164,18 +164,24 @@ const WorldMap = (() => {
 
   // ---- one QTH's paths ---------------------------------------------------------------------
   const unit = (lat, lon) => [Math.cos(rad(lat)) * Math.cos(rad(lon)), Math.cos(rad(lat)) * Math.sin(rad(lon)), Math.sin(rad(lat))];
-  function drawPath(g, from, to) {
+  function circle(from, to) {                          // the great circle, a point every 3°
     const a = unit(from.lat, from.lon), b = unit(to.lat, to.lon);
     const w = Math.acos(clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1)), sw = Math.sin(w);
-    if (w < 1e-4 || sw < 1e-6) return;
-    const n = Math.max(2, Math.ceil(deg(w) / 3)), pts = [];
-    let was = wrap(from.lon - v.lon);
-    for (let i = 0; i <= n; i++) {
+    if (w < 1e-4 || sw < 1e-6) return [];
+    const n = Math.max(2, Math.ceil(deg(w) / 3));
+    return Array.from({ length: n + 1 }, (_, i) => {
       const p = Math.sin(w * (1 - i / n)) / sw, q = Math.sin((w * i) / n) / sw;
       const x = p * a[0] + q * b[0], y = p * a[1] + q * b[1], z = p * a[2] + q * b[2];
-      was += wrap(deg(Math.atan2(y, x)) - v.lon - was);            // on past the map's edge, not back across it
-      pts.push([v.W / 2 + was * v.k, Y(deg(Math.atan2(z, Math.hypot(x, y))))]);
-    }
+      return { lat: deg(Math.atan2(z, Math.hypot(x, y))), lon: deg(Math.atan2(y, x)) };
+    });
+  }
+  function drawPath(g, from, to) {
+    let was = wrap(from.lon - v.lon);
+    const pts = circle(from, to).map((p) => {
+      was += wrap(p.lon - v.lon - was);                // on past the map's edge, not back across it
+      return [v.W / 2 + was * v.k, Y(p.lat)];
+    });
+    if (!pts.length) return;
     const xs = pts.map((p) => p[0]), lo = Math.min(...xs), hi = Math.max(...xs), [l, r] = edges();
     for (const off of [-360 * v.k, 0, 360 * v.k]) {
       if (hi + off < l || lo + off > r) continue;
@@ -250,37 +256,44 @@ const WorldMap = (() => {
 
   // ---- the QTHs --------------------------------------------------------------------------------
   // each a diamond at its locator (two of one square side by side), its call on a plate where there is room
-  function placePins(g, boxes) {
-    pins = [];
-    const R = v.k < 2 ? 5 : 7, d = 2 * R + 2;
+  // P(q): where on the map, null = off it; room(b): a plate may stand there
+  function layPins(g, boxes, R, P, room) {
+    const pins = [], d = 2 * R + 2;
     for (const q of [...qths].sort((a, b) => (b.call === only) - (a.call === only) || b.on - a.on)) {
-      const x0 = X(q.lon), y0 = Y(q.lat);
-      if (y0 < -R || y0 > v.H + R || x0 < -R || x0 > v.W + R) continue;
-      let x = x0, y = y0;
+      const at = P(q);
+      if (!at) continue;
+      let [x, y] = at;
       for (let i = 1; i < 60 && pins.some((p) => Math.abs(p.x - x) + Math.abs(p.y - y) < d); i++) {
         const a = i * 2.39996, r = (d / 1.6) * Math.sqrt(i);
-        x = x0 + r * Math.cos(a); y = y0 + r * Math.sin(a);
+        x = at[0] + r * Math.cos(a); y = at[1] + r * Math.sin(a);
       }
       pins.push({ q, x, y, r: R, plate: null });
       boxes.push([x - R, y - R, x + R, y + R]);
     }
     g.font = SkTheme.font(12, true);
-    const [l, r] = edges();
     for (const p of pins) {
       const w = g.measureText(p.q.call).width + 8, h = 16, o = p.r + 3;
       const tries = [[o, -h / 2], [-o - w, -h / 2], [-w / 2, -o - h], [-w / 2, o], [o, -h - 2], [o, 2], [-o - w, -h - 2], [-o - w, 2]];
       for (const [dx, dy] of tries) {
         const b = [p.x + dx, p.y + dy, p.x + dx + w, p.y + dy + h];
-        if (b[0] < l || b[2] > r || b[1] < 0 || b[3] > v.H || hits(b, boxes)) continue;
+        if (!room(b) || hits(b, boxes)) continue;
         p.plate = b;
         boxes.push(b);
         break;
       }
     }
+    return pins;
+  }
+  function placePins(g, boxes) {
+    const R = v.k < 2 ? 5 : 7, [l, r] = edges();
+    pins = layPins(g, boxes, R, (q) => {
+      const x = X(q.lon), y = Y(q.lat);
+      return y < -R || y > v.H + R || x < -R || x > v.W + R ? null : [x, y];
+    }, (b) => b[0] >= l && b[2] <= r && b[1] >= 0 && b[3] <= v.H);
   }
   function diamond(g, x, y, r) { g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); }
-  function drawPins(g) {
-    for (const p of [...pins].reverse()) {
+  function drawPins(g, list = pins) {
+    for (const p of [...list].reverse()) {
       const sel = p.q.call === only;
       diamond(g, p.x, p.y, p.r + 2); g.fillStyle = SkTheme.c('--map-sea'); g.fill();
       diamond(g, p.x, p.y, p.r);
@@ -361,7 +374,7 @@ const WorldMap = (() => {
     return at.sort((a, b) => (a.s.snr ?? -99) - (b.s.snr ?? -99));     // the strongest on top
   }
   function draw(moving) {
-    if (!el) return;
+    if (!el || !el.clientWidth) return;                // the page shows the azimuthal map, or another page
     fit();
     const dpr = devicePixelRatio || 1;
     if (cv.width !== Math.round(v.W * dpr) || cv.height !== Math.round(v.H * dpr)) {
@@ -450,7 +463,42 @@ const WorldMap = (() => {
 
   // ---- the pointer ----------------------------------------------------------------------------------
   const near = (list, x, y, d) => list.reduce((b, m) => { const q = Math.hypot(m.x - x, m.y - y); return q < d && (!b || q < b.q) ? { m, q } : b; }, null);
-  const pinAt = (x, y) => (near(pins, x, y, 12) || { m: pins.find((p) => p.plate && x >= p.plate[0] && x <= p.plate[2] && y >= p.plate[1] && y <= p.plate[3]) }).m;
+  const pinAt = (x, y, list = pins) => (near(list, x, y, 12) || { m: list.find((p) => p.plate && x >= p.plate[0] && x <= p.plate[2] && y >= p.plate[1] && y <= p.plate[3]) }).m;
+  const pinText = (s) => `<span class="spot"><b>${text(s.call)}</b> ${text(s.loc)}${s.name ? ` · ${text(s.name)}` : ''} · a spotter, <b>${s.n}</b> station${s.n === 1 ? '' : 's'} heard — click: ${s.call === only ? 'every station again' : 'only its spots, and their paths'}</span>`;
+  function heardBy(s) {
+    const by = [...(s.reporters || [])].sort((a, b) => (b.snr ?? -99) - (a.snr ?? -99));
+    return `<span class="spot">heard by ${by.slice(0, 5).map((r) => `<b>${text(r.src)}</b>${r.snr != null ? ` ${text(r.snr)} dB` : ''}`).join(', ')}${by.length > 5 ? ` and ${by.length - 5} more` : ''}</span>`;
+  }
+  // The QTHs over the azimuthal map (map.js's `over`; Dan, 2026-12-29): the same diamonds with the same clicks, and
+  // the paths of the one shown alone — great circles there too, straight only from the map's own centre.
+  const azimuthal = {
+    pins: [],
+    under(g, view, boxes, lines) {
+      const inside = (x, y, r) => Math.hypot(x - view.cx, y - view.cy) <= view.rr - r;
+      const from = lines && only ? qths.find((q) => q.call === only) : null;
+      for (const s of from ? spots : []) {
+        if (!s.where) continue;
+        g.globalAlpha = 0.75 - Math.min(1, s.age / 1800) * 0.45;
+        g.strokeStyle = SkMap.bandColor(s.band); g.lineWidth = s.hi ? 2 : 0.8;
+        g.beginPath();
+        let was = null;
+        for (const at of circle(from, s.where)) {
+          const p = view.P(at.lat, at.lon);
+          if (was && Math.hypot(p[0] - was[0], p[1] - was[1]) < view.rr) g.lineTo(...p); else g.moveTo(...p);   // past the far side of the Earth: on from its other edge
+          was = p;
+        }
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+      this.pins = layPins(g, boxes, 6, (q) => { const p = view.P(q.lat, q.lon); return inside(...p, 0) ? p : null; },
+        (b) => inside(b[0], b[1], 2) && inside(b[2], b[1], 2) && inside(b[0], b[3], 2) && inside(b[2], b[3], 2));
+    },
+    draw(g) { drawPins(g, this.pins); },
+    hover(x, y) { const p = pinAt(x, y, this.pins); return p ? pinText(p.q) : ''; },
+    more: heardBy,
+    click(x, y) { const p = pinAt(x, y, this.pins); if (p) pick(p.q.call); return !!p; },
+    lines: () => (only ? '' : WHY.lines),
+  };
   let last = null;                                    // where the readout was asked for: the map may move under it
   function hover(x, y) {
     last = [x, y];
@@ -464,12 +512,10 @@ const WorldMap = (() => {
     let t = `<span>LOC <b>${SkMap.llToLoc(q.lat, q.lon).slice(0, 4)}</b></span>` +
       (way ? `<span>from ${text(only)} <b>${km(way.km)}</b> <b>${Math.round(way.az)}°</b></span>` : '');
     if (pin) {
-      const s = pin.q;
-      t += `<span class="spot"><b>${text(s.call)}</b> ${text(s.loc)}${s.name ? ` · ${text(s.name)}` : ''} · a spotter, <b>${s.n}</b> station${s.n === 1 ? '' : 's'} heard — click: ${s.call === only ? 'every station again' : 'only its spots, and their paths'}</span>`;
+      t += pinText(pin.q);
     } else if (hit) {
-      const s = hit.m.s, by = [...(s.reporters || [])].sort((a, b) => (b.snr ?? -99) - (a.snr ?? -99));
-      t += `<span class="spot"><b>${text(s.call)}</b> ${fmtKhz(s.khz)} ${text(s.mode)}${s.nocq ? ' (not calling CQ)' : ''}${s.where ? ` · ${text(s.where.name)}` : ''}</span>` +
-        `<span class="spot">heard by ${by.slice(0, 5).map((r) => `<b>${text(r.src)}</b>${r.snr != null ? ` ${text(r.snr)} dB` : ''}`).join(', ')}${by.length > 5 ? ` and ${by.length - 5} more` : ''}</span>`;
+      const s = hit.m.s;
+      t += `<span class="spot"><b>${text(s.call)}</b> ${fmtKhz(s.khz)} ${text(s.mode)}${s.nocq ? ' (not calling CQ)' : ''}${s.where ? ` · ${text(s.where.name)}` : ''}</span>` + heardBy(s);
     } else if (h) {
       t += `<span class="spot"><b>${text(h.m.prefix)}</b> ${text(h.m.name)} · <b>${h.m.n}</b> station${h.m.n === 1 ? '' : 's'} · mean SNR <b>${Math.round(h.m.snr)} dB</b></span>`;
     }
@@ -557,5 +603,5 @@ const WorldMap = (() => {
     if (v.lon === was && v.z === 1) v.lon = homeLon;
     draw();
   }
-  return { mount, update, redraw };
+  return { mount, update, redraw, azimuthal };
 })();

@@ -51,6 +51,7 @@ function renderStations(d) {
   S.offline = d.offline || [];      // here before, not now: the QTHs' table alone
   S.info = d;                       // the header's telnet and OPs (drawHead)
   $('#srv-name').textContent = d.name || 'IonoSpotter Panorama';
+  $('#about-ver').textContent = d.version ? `v${d.version}` : '';
   newVersion(d.version);
   drawNote(d.note);
   drawHead();
@@ -102,6 +103,8 @@ function drawHead() {
   // the station's header's telnet and OPs, the same words and the same | between the
   // items (app.js renderStatus, HDR_SEP — Dan, 2026-12-22)
   $('#srv-strip').innerHTML = [
+    // a narrow window has no room for it beside the name: here, first, where the line scrolls
+    d.telnet_at ? `<a class="feed-address hdr-at" href="telnet://${esc(d.telnet_at)}">telnet ${esc(d.telnet_at)}</a>` : '',
     `<span><b>${n}</b> station${n === 1 ? '' : 's'} online</span>`,
     `<span><b>${S.raw.length}</b> spotted stations in 30 min</span>`,
     d.telnet != null ? `<span title="${esc(`${d.telnet} client${d.telnet === 1 ? '' : 's'} on the Panorama's telnet port${d.telnet_at ? `, ${d.telnet_at}: every QTH's spots as one stream` : ''}`)}">telnet <b>${d.telnet}</b></span>` : '',
@@ -120,6 +123,15 @@ function drawTelnet() {
     el.innerHTML = `Telnet, for a logger or another cluster: <code>${esc(at.slice(0, i))}</code> port <code>${esc(at.slice(i + 1))}</code> — every spot of every QTH in one stream, each under the QTH's own call. Log in with your call.`;
   }
   S.telnetAt = at;
+  // … and in the header, where a station's page has its own feed's (app.js renderFeedAddress)
+  const top = $('#feed-address');
+  top.hidden = !at;
+  if (!at || top.dataset.a === at) return;
+  top.dataset.a = at;
+  top.href = `telnet://${at}`;
+  top.title = 'every QTH\'s every spot as one stream: connect a logger or a cluster client with telnet, log in with your call';
+  top.innerHTML = `<span class="mut">telnet</span> ${esc(at)}`;
+  $('#about-telnet').innerHTML = `<code>${esc(at)}</code> — every spot of every QTH in one stream; log in with your call`;
 }
 
 // ---- the modes by band and continent ---------------------------------------------------
@@ -203,7 +215,7 @@ function drawSide() {
     const tip = `${s.call === only ? 'every QTH again' : `only ${s.call}: its spots alone, with their paths on the map`}\n${s.gone ? 'offline now' : [s.name, s.loc].filter(Boolean).join(' · ')}\n${plural(n, 'station')} heard in ${age} min`;
     return `<li data-st="${c}" class="${on ? '' : 'off'}${s.call === only ? ' hi' : ''}">` +
       `<input type="checkbox" data-sq="${c}"${on ? ' checked' : ''} aria-label="${c}" title="${esc(`${s.call} ${on ? 'counted' : 'left out'}, everywhere on the page`)}">` +
-      `<button type="button" title="${esc(tip.replace(/\n+/g, '\n'))}"><b>${c}</b><span>${s.gone ? 'offline' : esc(s.loc || '')}</span><i>${num(n)}</i></button></li>`;
+      `<button type="button" title="${esc(tip.replace(/\n+/g, '\n'))}"><b>${c}</b><i>${num(n)}</i></button></li>`;
   }).join('') || '<li class="none">no station online</li>';
   if (h === S.sideWas) return;
   S.sideWas = h;
@@ -286,7 +298,88 @@ function mapDraw() {
   WorldMap.update({ spots: [...last.values()].map((s) => ({ ...s, hi: s.call === S.marked, watch: Dxc.watched(s.call) })),
     stations: S.stations.map((s) => ({ ...s, ...(({ lat, lon }) => ({ lat, lon }))(placeOf(s) || {}), n: (S.own.get(s.call) || []).length, on: Dxc.srcOn(s.call) })),
     only: Dxc.srcOnly(), locator: S.loc || '' });
+  if (MAP.az) {
+    if (!MAP.mounted) { SkMap.mount($('#azmap')); MAP.mounted = true; }
+    SkMap.update([...last.values()].map((s) => ({ ...s, hi: s.call === S.marked, watch: Dxc.watched(s.call) })), { locator: MAP.loc, over: WorldMap.azimuthal });
+  }
 }
+
+// ---- the map's two tabs: the world, or the azimuthal map around the viewer's own place (Dan, 2026-12-29) ----------
+// The azimuthal one (map.js, a station's own) needs its centre: a locator of 4 characters or more, asked for at the
+// first look, changed by the button over the map. Both are this browser's (localStorage skpmap) and are sent nowhere.
+// A square map leaves half of a wide window empty: the page then takes a station's layout, the map at the left in
+// sight, the bands, the QTHs and the cluster beside it (server.css .az).
+const LOC = /^[A-R]{2}\d{2}([A-X]{2})?$/;
+const MAP = (() => {
+  let m = {};
+  try { m = JSON.parse(localStorage.getItem('skpmap') || '{}') || {}; } catch (e) { /* the world */ }
+  const loc = LOC.test(m.loc) ? m.loc : '';
+  return { loc, az: !!m.az && !!loc, mounted: false };
+})();
+const narrow = window.matchMedia('(max-width: 1055px)');
+function setMap(az, loc = MAP.loc) {
+  MAP.az = az && !!loc;
+  MAP.loc = loc;
+  try { localStorage.setItem('skpmap', JSON.stringify({ az: MAP.az, loc: MAP.loc })); } catch (e) { /* private window */ }
+  azAsk(false);
+  mapLayout();
+  if (S.mounted) mapDraw();
+}
+function azAsk(on) {
+  $('#az-ask').hidden = !on;
+  $('#az-err').textContent = '';
+  if (on) { $('#az-in').value = MAP.loc; $('#az-in').focus(); $('#az-in').select(); }
+  drawMapTabs(on);
+}
+function drawMapTabs(asking) {
+  for (const b of document.querySelectorAll('.wm-tabs [role=tab]')) {
+    const on = (b.dataset.map === 'az') === (MAP.az || !!asking);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+}
+function mapLayout() {
+  const home = $('#tab-home'), hdr = $('header').offsetHeight || 48;
+  document.documentElement.style.setProperty('--hdr-h', `${hdr}px`);          // where the rail and what sticks begin
+  home.classList.toggle('az', MAP.az);
+  home.classList.toggle('slim', MAP.az || narrow.matches);                     // the tables without a column a mode, the QTHs in a row over the map
+  $('#worldmap').hidden = $('#wm-foot').hidden = $('#wm-bar').hidden = MAP.az;
+  $('#azmap').hidden = $('#az-loc').hidden = !MAP.az;
+  $('#az-loc').innerHTML = `centre <b>${esc(MAP.loc)}</b>`;
+  drawMapTabs();
+  if (!MAP.az || narrow.matches || !home.clientWidth) return;
+  // the map's column: as wide as the map can be high, no more than half of the page (a low window: its bars in one row each)
+  const box = $('.sv-map'), cv = $('#azmap canvas');
+  const rest = cv && cv.offsetHeight ? box.offsetHeight - cv.offsetHeight : 200;
+  const w = Math.round(Math.min(Math.max(640, Math.min(innerHeight - hdr - rest + 72, 960)), 0.48 * home.clientWidth));
+  if (home.style.getPropertyValue('--az-w') !== `${w}px`) { home.style.setProperty('--az-w', `${w}px`); if (MAP.mounted) SkMap.redraw(); drawLadderHeat(); }
+  box.classList.toggle('tall', box.offsetHeight > innerHeight - hdr);          // taller than the window: it scrolls with the page
+}
+$('.wm-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[role=tab]');
+  if (!b) return;
+  if (b.dataset.map === 'world') setMap(false); else if (MAP.loc) setMap(true); else azAsk(true);
+});
+$('.wm-tabs').addEventListener('keydown', (e) => {
+  if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key) || !e.target.closest('[role=tab]')) return;
+  e.preventDefault();
+  const b = [...document.querySelectorAll('.wm-tabs [role=tab]')].find((x) => x !== document.activeElement);
+  b.focus(); b.click();
+});
+$('#az-loc').addEventListener('click', () => azAsk(true));
+$('#az-no').addEventListener('click', () => { azAsk(false); $(MAP.az ? '#wm-t-az' : '#wm-t-world').focus(); });
+$('#az-ask').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#az-no').click(); });
+$('#az-ask').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const typed = $('#az-in').value.trim().toUpperCase(), loc = typed.length >= 6 ? typed.slice(0, 6) : typed;
+  if (!LOC.test(loc)) { $('#az-err').textContent = 'A locator is two letters A–R and two digits, then two letters if you like: JN79 or JN79IO.'; $('#az-in').focus(); return; }
+  setMap(true, loc);
+  $('#wm-t-az').focus();
+});
+window.addEventListener('resize', () => mapLayout());
+new ResizeObserver(() => mapLayout()).observe($('header'));
+mapLayout();
 // the cluster drew itself, by a poll or a filter: the rest of the page after it
 function drawAll(shown, marked) {
   S.shown = shown; S.marked = marked;
@@ -374,6 +467,7 @@ async function refresh() {
     S.loc = sp.locator || '';
     renderStations(st);
     ageSpots();
+    hello();
   } catch (err) {
     $('#srv-strip').innerHTML = `<span class="bad">the Panorama does not answer (${esc(err.message)})</span>`;
   }
@@ -412,7 +506,7 @@ function applyRoute() {
     P.call = '';
   }
   if (r.tab === 'home' && was !== 'home') {
-    if (S.mounted) { WorldMap.redraw(); drawLadderHeat(); }          // measured while they were hidden
+    if (S.mounted) { mapLayout(); WorldMap.redraw(); if (MAP.az) SkMap.redraw(); drawLadderHeat(); }          // measured while they were hidden
     requestAnimationFrame(() => window.scrollTo(0, P.scroll));        // … the map has its height again by then (its own frame, asked for first)
   }
   if (r.tab === 'compare' && was !== 'compare') { window.scrollTo(0, 0); cmpStations(); }
@@ -424,13 +518,16 @@ $('#nav').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.st) go(stHash($('#nav-st-call').textContent, b.dataset.st));
-  else go(b.dataset.tab === 'compare' ? CMP.link || '#compare' : '');
+  else if (b.dataset.tab) go(b.dataset.tab === 'compare' ? CMP.link || '#compare' : '');
 });
 // the station whose pages the rail offers: the one open, else the one the filter shows alone
 function drawNav() {
   const call = P.tab === 'station' ? P.call : S.mounted ? Dxc.srcOnly() : '';
   for (const b of document.querySelectorAll('#nav button[data-tab]')) b.classList.toggle('on', b.dataset.tab === P.tab);
   $('#nav-st').hidden = !call;
+  // the tour: of this page's own parts, on a station's page that page's (in the frame, once it is there)
+  Tour.sync();
+  if (P.tab === 'station') $('#tour-open').hidden = !stTour();
   document.title = [P.tab === 'station' ? `${P.call} ${ST_PAGES[P.page]}` : P.tab === 'compare' ? 'Compare' : '', (S.info || {}).name || 'IonoSpotter Panorama'].filter(Boolean).join(' · ');
   if (!call) return;
   $('#nav-st-call').textContent = call;
@@ -449,6 +546,32 @@ function whyNot(call, page) {
   if (page === 'stats' && !s.stats) return [`${call}'s Statistics do not come through yet`, `It runs IonoSpotter ${s.version}, which keeps them to itself; a newer version passes them. Its Status and Waterfall are here.`];
   return null;
 }
+const stTour = () => { const b = P.frame && P.dressed && P.frame.contentDocument ? P.frame.contentDocument.querySelector('#tour-open') : null; return b && !b.hidden ? b : null; };
+$('#tour-open').addEventListener('click', () => { if (P.tab === 'station') stTour()?.click(); });
+// a phone: the pages along the bottom, Tour, About and Web under More (as app.js navMore)
+function navMore(open) {
+  $('#nav').classList.toggle('more', open);
+  $('#nav-more').setAttribute('aria-expanded', String(open));
+}
+$('#nav-more').addEventListener('click', () => navMore(!$('#nav').classList.contains('more')));
+document.addEventListener('click', (e) => { if (!e.target.closest('#nav-more')) navMore(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') navMore(false); });
+
+// ---- the cards: what this page is (the first look at it), the receivers supported (the logo), About ----------------
+const HELLO = 'skphello';
+let helloDone = (() => { try { return localStorage.getItem(HELLO) === '1'; } catch (e) { return false; } })();
+function hello() {                                  // once a browser, on Home, over a page that has its spots
+  if (helloDone || P.tab !== 'home' || document.querySelector('dialog[open]')) return;
+  helloDone = true;
+  const n = S.stations.length;
+  $('#hello-n').textContent = `Now: ${n || 'no'} station${n === 1 ? '' : 's'} online, ${num(S.raw.length)} calls heard in the last 30 minutes.`;
+  $('#hello').showModal();
+}
+$('#hello').addEventListener('close', () => { try { localStorage.setItem(HELLO, '1'); } catch (e) { /* private window: again next time */ } });
+$('#hello-tour').addEventListener('click', () => { $('#hello').close(); Tour.start('home'); });
+for (const [b, d] of [['#brand', '#brand-card'], ['#srv-name', '#brand-card'], ['#about-open', '#about']]) $(b).addEventListener('click', () => $(d).showModal());
+for (const d of ['#hello', '#brand-card', '#about']) $(d).addEventListener('click', (e) => { if (e.target === e.currentTarget || e.target.closest('[data-close]')) $(d).close(); });
+
 function dropFrame() {
   if (!P.frame) return;
   clearInterval(P.timer);

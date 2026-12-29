@@ -24,7 +24,12 @@ typedef struct {
   GArray *reps;                    /* Rep, by first appearance                */
 } Entry;
 
+/* 500 stations in a contest stay far below both: what a flood may take */
+#define ENTRIES_MAX 200000
+#define JSON_MAX    20000          /* rows of the page's answer, the newest   */
+
 struct _SkimSrvMerge {
+  guint n;                         /* entries                                 */
   GHashTable *by_key;              /* "CALL|band|MODE" → GPtrArray of Entry*  */
 };
 
@@ -63,6 +68,12 @@ static void rep_set(Rep *r, const char *station, const SkimUpSpot *s) {
   g_strlcpy(r->alone, s->alone, sizeof(r->alone));
 }
 
+static void drop_key(SkimSrvMerge *m, const SkimUpSpot *s, const char *band) {
+  char *key = g_strdup_printf("%s|%s|%s", s->call, band, s->mode);
+  g_hash_table_remove(m->by_key, key);
+  g_free(key);
+}
+
 gboolean skim_srv_merge_add(SkimSrvMerge *m, const char *station, const SkimUpSpot *s, const char *band) {
   char *key = g_strdup_printf("%s|%s|%s", s->call, band, s->mode);
   GPtrArray *list = g_hash_table_lookup(m->by_key, key);
@@ -82,6 +93,11 @@ gboolean skim_srv_merge_add(SkimSrvMerge *m, const char *station, const SkimUpSp
   }
   const gboolean fresh = !e;
   if (!e) {
+    if (m->n >= ENTRIES_MAX) {
+      if (!list->len) { drop_key(m, s, band); }
+      return FALSE;
+    }
+    m->n++;
     e = g_new0(Entry, 1);
     g_strlcpy(e->call, s->call, sizeof(e->call));
     g_strlcpy(e->band, band, sizeof(e->band));
@@ -138,7 +154,7 @@ char *skim_srv_merge_json(SkimSrvMerge *m, gint64 now, gint64 minutes) {
   g_ptr_array_sort(all, by_last);
   GString *o = g_string_new(NULL);
   g_string_append_printf(o, "{\"now\":%" G_GINT64_FORMAT ",\"minutes\":%" G_GINT64_FORMAT ",\"spots\":[", now, minutes);
-  for (guint i = 0; i < all->len; i++) {
+  for (guint i = 0; i < MIN(all->len, JSON_MAX); i++) {
     const Entry *e = all->pdata[i];
     const Rep *r0 = &g_array_index(e->reps, Rep, 0);
     gboolean nocq = TRUE;
@@ -211,7 +227,10 @@ void skim_srv_merge_expire(SkimSrvMerge *m, gint64 now) {
   while (g_hash_table_iter_next(&it, &k, &v)) {
     GPtrArray *list = v;
     for (guint i = list->len; i-- > 0;) {
-      if (((Entry *)list->pdata[i])->last < now - SKIM_SRV_MERGE_KEEP_S) { g_ptr_array_remove_index(list, i); }
+      if (((Entry *)list->pdata[i])->last < now - SKIM_SRV_MERGE_KEEP_S) {
+        g_ptr_array_remove_index(list, i);
+        m->n--;
+      }
     }
     if (!list->len) { g_hash_table_iter_remove(&it); }
   }

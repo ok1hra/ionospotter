@@ -6,13 +6,17 @@
  *  3. another installation under the same call: "key";
  *  4. a development build: "dev"; a version that is no release: "version";
  *  5. a signature for another server name: "sig";
- *  6. the spot checks; the readers on junk (no crash, FALSE).
+ *  6. what a stranger may take (limit.h, docs/SERVER.md "Limits"): the spots
+ *     a minute over a reconnect, the calls bound anew by one address, a
+ *     WebSocket message without an end, a call bound that never spotted;
+ *  7. the spot checks; the readers on junk (no crash, FALSE).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later. */
 #include "headless/uplink.h"
 #include "minisign_testkit.h"
 #include "server/clients.h"
+#include "server/limit.h"
 #include "server/releases.h"
 #include "server/up_srv.h"
 
@@ -305,9 +309,109 @@ static void last_here(void) {
   g_free(dir);
 }
 
+/* Whose an address is, a bucket, a call kept for nobody. */
+static void limits(void) {
+  static const struct { const char *a, *who; } W[] = {
+    { "192.0.2.7", "192.0.2.7" }, { "::ffff:192.0.2.7", "192.0.2.7" }, { "::1", "::1" }, { "?", "?" },
+    { "2001:db8:1:2:aaaa::1", "2001:0db8:0001:0002::/64" }, { "2001:db8:1:2:bbbb::9", "2001:0db8:0001:0002::/64" },
+    { "2001:db8:1:3::1", "2001:0db8:0001:0003::/64" },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(W); i++) {
+    char *w = skim_srv_group(W[i].a);
+    CHECK(strcmp(w, W[i].who) == 0, "%s is %s: %s", W[i].a, W[i].who, w);
+    g_free(w);
+  }
+  SkimSrvBucket b = { 0 };
+  int n = 0;
+  for (int i = 0; i < 10; i++) { n += skim_srv_take(&b, 0.001, 3); }
+  CHECK(n == 3, "a bucket of three gives three: %d", n);
+
+  char *dir = skim_test_tmpdir("skim-srv-XXXXXX", NULL), *f = g_build_filename(dir, "clients.tsv", NULL);
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC, old = now - 8 * 86400;
+  char *text = g_strdup_printf("OK1OLD\tk\t%" G_GINT64_FORMAT "\t0\t%" G_GINT64_FORMAT "\tJO60\t9.9.1\ta\t0\n"
+                               "OK1NEW\tk\t%" G_GINT64_FORMAT "\t0\t%" G_GINT64_FORMAT "\tJO60\t9.9.1\ta\t0\n"
+                               "OK1SPT\tk\t%" G_GINT64_FORMAT "\t0\t%" G_GINT64_FORMAT "\tJO60\t9.9.1\ta\t1\n"
+                               "OK1BLK\tk\t%" G_GINT64_FORMAT "\t1\t%" G_GINT64_FORMAT "\tJO60\t9.9.1\ta\t0\n"
+                               "OK1BEF\tk\t%" G_GINT64_FORMAT "\t0\t%" G_GINT64_FORMAT "\tJO60\t9.9.1\ta\n",
+                               old, old, now, now, old, old, old, old, old, old);
+  g_file_set_contents(f, text, -1, NULL);
+  g_free(text);
+  SkimSrvClients *c = skim_srv_clients_open(dir, NULL);
+  GHashTable *on = g_hash_table_new(g_str_hash, g_str_equal);
+  char *j = skim_srv_clients_offline_json(c, on, 0);
+  CHECK(strstr(j, "OK1SPT") && strstr(j, "OK1BEF") && !strstr(j, "OK1NEW"), "one that never spotted is not in the list: %s", j);
+  g_free(j);
+  skim_srv_clients_save(c);
+  CHECK(!skim_srv_clients_known(c, "OK1OLD") && skim_srv_clients_known(c, "OK1NEW") && skim_srv_clients_known(c, "OK1SPT") &&
+        skim_srv_clients_known(c, "OK1BLK") && skim_srv_clients_known(c, "OK1BEF"),
+        "a call bound a week ago that never spotted is anybody's again, no other");
+  skim_srv_clients_spotted(c, "OK1NEW");
+  skim_srv_clients_free(c);
+  c = skim_srv_clients_open(dir, NULL);
+  j = skim_srv_clients_offline_json(c, on, 0);
+  CHECK(strstr(j, "OK1NEW") && !strstr(j, "OK1OLD"), "… kept over a restart: %s", j);
+  g_free(j);
+  skim_srv_clients_free(c);
+  g_hash_table_destroy(on);
+  char *rm = g_strdup_printf("rm -rf '%s'", dir);
+  if (system(rm) != 0) { g_printerr("could not remove %s\n", dir); }
+  g_free(rm);
+  g_free(f);
+  g_free(dir);
+}
+
+/* A WebSocket by hand: a message of frames that never ends. TRUE = the server
+ * let go of it (sent: how much it took till then). */
+static gboolean endless(guint port, gsize *sent) {
+  GSocket *k = g_socket_new(G_SOCKET_FAMILY_IPV4, G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_TCP, NULL);
+  GInetAddress *lo = g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
+  GSocketAddress *sa = g_inet_socket_address_new(lo, (guint16)port);
+  g_socket_connect(k, sa, NULL, NULL);
+  g_socket_set_blocking(k, FALSE);
+  const char *up = "GET /up HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+                   "Sec-WebSocket-Protocol: ionospotter-up.1\r\n\r\n";
+  g_socket_send(k, up, strlen(up), NULL, NULL);
+  guint8 fr[8 + 4000];
+  memset(fr, 'a', sizeof(fr));
+  fr[1] = 0x80 | 126;                          /* masked with zeros, 4000 bytes */
+  fr[2] = 4000 >> 8;
+  fr[3] = 4000 & 0xff;
+  memset(fr + 4, 0, 4);
+  gboolean gone = FALSE, head = FALSE;
+  gsize at = 0;
+  *sent = 0;
+  const gint64 end = g_get_monotonic_time() + 6 * G_USEC_PER_SEC;
+  while (!gone && g_get_monotonic_time() < end) {
+    while (g_main_context_iteration(NULL, FALSE)) {}
+    char b[4096];
+    GError *e = NULL;
+    const gssize n = g_socket_receive(k, b, sizeof(b) - 1, NULL, &e);
+    if (n > 0) {
+      b[n] = '\0';
+      head = head || strstr(b, " 101 ");
+    }
+    gone = n == 0 || (n < 0 && !g_error_matches(e, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK));
+    g_clear_error(&e);
+    if (head && !gone && *sent < (8 << 20)) {
+      fr[0] = *sent ? 0x00 : 0x01;             /* text, then "goes on", never FIN */
+      const gssize w = g_socket_send(k, (const char *)fr + at, sizeof(fr) - at, NULL, NULL);
+      if (w > 0) { at += (gsize)w; }
+      if (at == sizeof(fr)) { at = 0; *sent += sizeof(fr); }
+    }
+    g_usleep(200);
+  }
+  CHECK(head, "the hand-made WebSocket opened");
+  g_object_unref(k);
+  g_object_unref(sa);
+  g_object_unref(lo);
+  return gone;
+}
+
 int main(void) {
   checks();
   last_here();
+  limits();
 
   char *dir = skim_test_tmpdir("skim-srv-XXXXXX", NULL);
   char *state = g_build_filename(dir, "state", NULL);
@@ -406,6 +510,48 @@ int main(void) {
   St se = { e, "refused", "sig" };
   CHECK(wait_for(has_state, &se, 10), "a signature for another name refused");
   skim_uplink_free(e);
+
+  /* 6a. the spots a minute (600) are the station's, not the connection's: a
+   * reconnect gives none anew */
+  skim_uplink_free(a);
+  const guint had = got.calls->len;
+  for (int round = 0; round < 2; round++) {
+    a = client(url, "OK1HRA", "9.9.1", "", ka);
+    st = (St){ a, "connected", NULL };
+    CHECK(wait_for(has_state, &st, 10), "station A again");
+    const guint n = round ? 200 : 700;
+    for (guint i = 0; i < n; i++) {
+      char call[16];
+      g_snprintf(call, sizeof(call), "DL%u%c%c%c", round, 'A' + i / 676 % 26, 'A' + i / 26 % 26, 'A' + i % 26);
+      x = spot(call, 14001000 + 100 * i);
+      skim_uplink_spot(a, &x);
+    }
+    ak = (Ack){ a, n };
+    CHECK(wait_for(has_ack, &ak, 15), "all %u acknowledged", n);
+    if (!round) { skim_uplink_free(a); }
+  }
+  CHECK(got.calls->len - had >= 590 && got.calls->len - had < 750, "900 sent over two connections: some 600 taken (%u)", got.calls->len - had);
+
+  /* 6b. calls bound anew: five a day from one address (one is bound: A) */
+  for (int i = 0; i < 5; i++) {
+    char call[8], *kf = g_strdup_printf("%s/n%d.key", dir, i);
+    g_snprintf(call, sizeof(call), "OK3AA%c", 'A' + i);
+    SkimUplink *n = client(url, call, "9.9.1", "", kf);
+    St sn = { n, "connected", NULL };
+    CHECK(wait_for(has_state, &sn, 10), "a new station %s", call);
+    skim_uplink_free(n);
+    g_free(kf);
+  }
+  SkimUplink *n6 = client(url, "OK3AAZ", "9.9.1", "", kc);
+  St s6 = { n6, "refused", "later" };
+  CHECK(wait_for(has_state, &s6, 10), "the sixth new one: later");
+  skim_uplink_free(n6);
+  CHECK(!skim_srv_clients_known(cl, "OK3AAZ"), "… bound to nothing");
+
+  /* 6c. a message without an end */
+  gsize took = 0;
+  const gboolean let_go = endless(port, &took);
+  CHECK(let_go, "a message that never ends: let go (after %" G_GSIZE_FORMAT " KB)", took >> 10);
 
   /* the key file: 0600 */
   GStatBuf sb2;

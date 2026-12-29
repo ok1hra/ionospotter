@@ -1272,9 +1272,12 @@ The IonoSpotter Panorama (`ionospotter-server`; the IonoSpotter Server up to
 `ionospotter-server-X.Y.Z-x86_64.AppImage`, in the same release and
 signed with the same key — for a machine with apache2 and a TLS
 certificate. Every IonoSpotter that sends it its spots
-(`[server] enabled`, `url = wss://YOUR.HOST/up`) shows there:
+(`[server] enabled`; `url` is preset to the project's own,
+`wss://ionospotter.remoteqth.com:8443/up`, yours is `wss://YOUR.HOST/up`)
+shows there:
 
-- **one DX cluster and map** — a station heard by several of them once,
+- **one DX cluster and map** (the world, or azimuthal from a locator you
+  choose) — a station heard by several of them once,
   with how many heard it (a click: each one's time, frequency, SNR); a filter by
   station beside the map; the stations online in the header with a bar each of what it
   spotted in 30 min;

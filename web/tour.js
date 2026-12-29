@@ -12,7 +12,8 @@
 const Tour = (() => {
   // the parts of each page: what to ring (one selector or several — the box
   // around all of them), a title, what to say
-  const STEPS = {
+  // (another page brings its own: the Panorama's web-server/tour-steps.js)
+  const STEPS = window.SK_TOUR || {
     status: [
       { sel: '#banner', t: 'The station',
         x: 'The station\'s picture and a few words about it (Settings → Station → The page; without a picture, IonoSpotter\'s block diagram). <b>fold</b> folds it away — this browser remembers; the arrow beside the call brings it back.' },
@@ -99,6 +100,8 @@ const Tour = (() => {
         x: '<b>Station</b>: who you are — the call, the locator, the antennas\' names. <b>Receiver</b>: the Red Pitaya. <b>Bands &amp; modes</b>: which bands, on which antenna, decoding what and when. <b>Decoders</b>: how. <b>Spots out</b>: where the spots go, and which calls never do. <b>Visitors</b>: who may look. <b>System</b>: the machine. A dot on a tab is an edit not saved yet, a red one a field that is not right.' },
       { sel: '#wz-open', t: 'The setup guide',
         x: 'A few plain questions — your call, the receiver, the antennas, the bands, what to decode — and the guide fills the tabs in. Its last step saves and starts, or only fills in for you to look over. Run it again at any time: it starts from what is set now.' },
+      { sel: '.set-find', t: 'Find a setting',
+        x: 'Type any piece of a setting\'s name — or of its note, or its key in the config file — and pick it from the list: its tab opens and the setting is lit up. The <b>/</b> key goes to this field.' },
       { sel: '.adv-tg', t: 'Advanced settings',
         x: 'Off, each tab shows what a station needs to run. On, the expert settings appear too — threads, the callsign filter, recording, workers. A hidden setting keeps its value. This browser remembers the switch.' },
       { pane: 'station', sel: '#settings label:has([name="station.locator"])', t: 'A field and its note',

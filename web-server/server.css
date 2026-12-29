@@ -4,7 +4,7 @@
 .sv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); padding: var(--space-4) var(--space-5); }
 .sv-bar h2 { margin: 0; white-space: nowrap; }
 .sv-bar .map-bar { margin: 0 0 0 auto; }
-.sv-bar .map-bar .seg button:disabled { opacity: .5; cursor: not-allowed; }
+.sv-map .map-bar .seg button:disabled { opacity: .5; cursor: not-allowed; }
 .sv-bar .wm-zoom button { min-width: var(--ctl-dense); }
 .wm { position: relative; overflow: hidden; background: var(--map-sea); }
 .wm canvas { display: block; cursor: grab; touch-action: pan-y; }
@@ -14,24 +14,47 @@
 .wm .map-read { left: var(--space-5); top: var(--space-3); max-width: min(480px, calc(100% - 2 * var(--space-5))); }
 /* the QTHs at its left, as high as the map: a tick counts one, its name shows it alone. The list never makes
    the map higher — it scrolls in its own box */
-.sv-world { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.sv-world { display: grid; grid-template-columns: 148px minmax(0, 1fr) var(--size-md); }
+.sv-maps { position: relative; min-width: 0; }
 .sv-side { position: relative; background: var(--layer-1); }
 .sv-side-in { position: absolute; inset: 0; display: flex; flex-direction: column; }
-.sv-side-h { display: flex; align-items: center; justify-content: space-between; flex: none; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5); }
+.sv-side-h { display: flex; align-items: center; justify-content: space-between; flex: none; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); }
 .sv-side-h h2 { margin: 0; font-size: var(--type-lead-size); line-height: var(--type-lead-line); }
 .sv-side-h .small { margin: 0; min-height: var(--ctl-dense); }
 .sv-side-h .small:disabled { opacity: .5; cursor: default; }
 #side { flex: 1; min-height: 0; margin: 0; padding: 0 0 var(--space-3); list-style: none; overflow-y: auto; }
-#side li { display: flex; align-items: center; min-height: var(--row); padding-left: var(--space-4); }
-#side li.none { color: var(--text-2); padding-left: var(--space-5); }
+#side li { display: flex; align-items: center; min-height: var(--row); padding-left: var(--space-2); }
+#side li.none { color: var(--text-2); padding: 0 var(--space-4); }
 #side li:hover { background: var(--hover); }
 #side li.hi { background: var(--accent-soft); }
 #side input { flex: none; width: var(--row); height: var(--row); margin: 0; }
-#side button { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); min-height: var(--row); padding: 0 var(--space-4) 0 var(--space-2); border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
-#side button span { color: var(--text-2); font-size: var(--type-label-size); }
-#side button i { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; }
+#side button { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); min-height: var(--row); padding: 0 var(--space-4) 0 var(--space-1); border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+#side button b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side button i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; }
 #side li.off button { color: var(--text-3); }
-#side li.off button :is(span, i) { color: inherit; }
+/* the two maps, two tabs with their names upright at the right edge */
+.wm-tabs { display: flex; flex-direction: column; justify-content: space-between; background: var(--bg); border-left: 1px solid var(--line); }
+.wm-tabs > div { display: flex; flex-direction: column; }
+.wm-tabs button { width: 100%; padding: var(--space-5) 0; border: 0; background: transparent; color: var(--text-2); writing-mode: vertical-rl; white-space: nowrap; cursor: pointer; }
+.wm-tabs button:hover { color: var(--text); background: var(--hover); }
+.wm-tabs button:focus-visible { outline-offset: -2px; }
+.wm-tabs button.on { color: var(--text); font-weight: var(--weight-strong); background: var(--layer-1); box-shadow: inset 3px 0 0 var(--accent); }
+.azmap { padding: var(--space-3) var(--space-4) var(--space-4) var(--space-5); }
+/* never higher than the window: all of the circle in sight at once */
+.azmap .map-canvas { max-width: max(320px, calc(100dvh - var(--hdr-h, var(--shell-bar)) - var(--shell-tabs) - 160px)); margin: 0 auto; }
+.wm-tabs #az-loc { padding: var(--space-4) 0; font-size: var(--type-label-size); }   /* the azimuthal one's centre, under its tab */
+.wm-tabs #az-loc b { color: var(--link); }
+/* … the azimuthal one's centre asked for, over the map there is */
+.az-ask { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: var(--space-4); background: var(--scrim); overflow: auto; }
+.az-ask[hidden] { display: none; }
+.az-card { width: 100%; max-width: 480px; padding: var(--space-5); background: var(--layer-1); box-shadow: var(--shadow-float); }
+.az-card h3 { margin: 0 0 var(--space-3); font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: var(--weight-regular); }
+.az-card p { margin: 0 0 var(--space-4); }
+.az-card p:last-child, .az-card .bad:empty { margin: 0; }
+.az-row { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-3); }
+.az-row input { width: 128px; text-transform: uppercase; background: var(--layer-2); }
+.az-row input::placeholder { text-transform: none; }
+.az-row button { margin: 0; }
 #wm-foot { justify-content: flex-start; gap: var(--space-2) var(--space-6); margin: 0; padding: var(--space-3) var(--space-5); }
 .wm-key { display: inline-flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); color: var(--text-2); }
 .wm-key > span { display: inline-flex; align-items: center; gap: var(--space-2); }
@@ -88,20 +111,26 @@
   .sv-lad .ladder th.hm, .sv-lad .ladder td.hm, .sv-lad .ladder td.ct { width: 34px; }
   .sv-qth .q-since { display: none; }                        /* in the call's tip */
 }
-/* a tablet: no room for a column a mode — their eyes and numbers in a line over the table, as the station's own */
-@media (max-width: 1055px) {
-  .sv-bar .map-bar, .wm-help { margin-left: 0; }
-  /* the QTHs in one row over the map, which moves sideways */
-  .sv-world { grid-template-columns: minmax(0, 1fr); }
-  .sv-side-in { position: static; flex-direction: row; align-items: center; }
-  .sv-side-h { gap: var(--space-3); padding-right: var(--space-2); }
-  #side { display: flex; gap: var(--space-2); padding: 0 var(--space-3) 0 0; overflow-x: auto; overflow-y: hidden; }
-  #side li { flex: none; padding-left: var(--space-2); }
-  #side button { padding-left: 0; padding-right: var(--space-3); }
-  #side button span { display: none; }                        /* the square: in the name's tip */
-  .sv-lad .legend-row { display: table-row; }
-  .sv-lad .mcol { display: none; }
-  .sv-qth .q-name { display: none; }                         /* in the call's tip */
+/* .slim: a tablet, or the azimuthal map beside the tables (server-app.js mapLayout). No room for a column a mode —
+   their eyes and numbers in a line over the table, as the station's own; the QTHs in one row over the map, which
+   moves sideways */
+.slim .sv-world { grid-template-columns: minmax(0, 1fr) var(--size-md); }
+.slim .sv-side { grid-column: 1 / -1; }
+.slim .sv-side-in { position: static; flex-direction: row; align-items: center; }
+.slim .sv-side-h { gap: var(--space-3); padding-right: var(--space-2); }
+.slim #side { display: flex; gap: var(--space-2); padding: 0 var(--space-3) 0 0; overflow-x: auto; overflow-y: hidden; }
+.slim #side li { flex: none; padding-left: var(--space-2); }
+.slim #side button { padding-left: 0; padding-right: var(--space-3); }
+.slim .sv-lad .legend-row { display: table-row; }
+.slim .sv-lad .mcol, .slim .sv-qth .q-name, .slim .sv-qth .q-since { display: none; }   /* the name and since when: in the call's tip */
+@media (max-width: 1055px) { .sv-bar .map-bar, .wm-help { margin-left: 0; } }
+/* the azimuthal map is square: as on a station's Status it stands at the left and stays in sight, the bands, the QTHs
+   and the cluster beside it */
+@media (min-width: 1056px) {
+  .az { display: grid; grid-template-columns: var(--az-w, 48%) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .az > .sv-map { grid-area: 1 / 1 / 4 / 2; align-self: start; min-width: 0; border-bottom: 0; }
+  .az > .sv-map:not(.tall) { position: sticky; z-index: 1; top: var(--hdr-h, var(--shell-bar)); }
+  .az > .sv-part { grid-column: 2; min-width: 0; border-left: 1px solid var(--line); }
 }
 /* a phone: the map right under its filters, its buttons after it; a QTH in three lines */
 @media (max-width: 671px) {
@@ -184,6 +213,19 @@ body.in-st > main { flex: 1; min-height: 0; }
 }
 /* ---- the server's telnet port, under the DX cluster's heading ---- */
 .sv-telnet { margin: 0 0 var(--space-4); }
+@media (min-width: 1056px) { .strip .hdr-at, .strip .hdr-at + .hdr-sep { display: none; } }   /* beside the name there */
+/* ---- the cards: what this page is, the receivers supported ---- */
+button.brand { padding: 0; border: 0; background: transparent; }
+#srv-name { cursor: pointer; }
+.about .ab-body > p { margin: var(--space-4) 0; }
+.hello .lead { font-size: var(--type-lead-size); line-height: var(--type-lead-line); }
+.hello-n { color: var(--accent-text); }
+.hello .ab-list { margin: var(--space-4) 0; }
+.brand-dev .signin-logo { margin: var(--space-4) 0 var(--space-5); }
+.dev td { white-space: normal; }
+.dev td[data-l] { white-space: nowrap; }
+.dev .d { color: var(--text); font-weight: var(--weight-strong); }
+.dev .d .mut { font-weight: var(--weight-regular); }
 .sv-telnet code { color: var(--text); user-select: all; }
 /* ---- the DX cluster's "Heard by" — how many QTHs —, and its palette ---- */
 .dxc .c-src { text-align: right; }
@@ -291,3 +333,10 @@ body.in-st > main { flex: 1; min-height: 0; }
 .adm-note .chk { display: flex; align-items: center; gap: var(--space-4); }
 .adm-note textarea { width: 100%; }
 .adm-pw > summary { padding: var(--space-3) 0; cursor: pointer; color: var(--link); }
+@media (max-width: 671px) {
+  .dev thead { display: none; }
+  .dev, .dev tbody, .dev tr, .dev.grid td { display: block; }
+  .dev.grid td { height: auto; padding: 0; border: 0; text-align: left; }
+  .dev tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--line-2); }
+  .dev td[data-l]::before { content: attr(data-l) ': '; color: var(--text-2); }
+}

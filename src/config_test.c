@@ -1581,11 +1581,20 @@ int main(void) {
       if (vok) { skim_hd_config_clear(&vc); }
       static const char SRV0[] = "[bands]\n40m=7045500\n";
       const gboolean v0 = skim_hd_config_parse(&vc, SRV0, strlen(SRV0), path, NULL);
-      check("[server]: off by default, every mode when on", v0 && !vc.server_on &&
+      check("[server]: off by default, its address preset all the same, every mode when on", v0 && !vc.server_on &&
+            g_strcmp0(vc.server_url, SKIM_HD_SERVER_URL) == 0 && !vc.server_url_given &&
             vc.route[SKIM_HD_TO_SERVER] == SKIM_HD_R_ALL);
       if (v0) { skim_hd_config_clear(&vc); }
-      static const char *const BADS[] = { "[bands]\n40m=7045500\n[server]\nenabled=true\n",
-                                          "[bands]\n40m=7045500\n[server]\nurl=https://a.example/up\n",
+      static const char SRV1[] = "[bands]\n40m=7045500\n[server]\nenabled=true\n";
+      const gboolean v1 = skim_hd_config_parse(&vc, SRV1, strlen(SRV1), path, NULL);
+      check("[server]: on without a url goes to the preset", v1 && vc.server_on && g_strcmp0(vc.server_url, SKIM_HD_SERVER_URL) == 0);
+      if (v1) { skim_hd_config_clear(&vc); }
+      static const char SRV2[] = "[bands]\n40m=7045500\n[server]\nurl=" SKIM_HD_SERVER_URL_OLD "\n";
+      const gboolean v2 = skim_hd_config_parse(&vc, SRV2, strlen(SRV2), path, NULL);
+      check("[server]: the address 0.20.3 wrote is read as the preset, and as given", v2 && !vc.server_on && vc.server_url_given &&
+            g_strcmp0(vc.server_url, SKIM_HD_SERVER_URL) == 0);
+      if (v2) { skim_hd_config_clear(&vc); }
+      static const char *const BADS[] = { "[bands]\n40m=7045500\n[server]\nurl=https://a.example/up\n",
                                           "[bands]\n40m=7045500\n[server]\nurl=wss://a.example/u\"p\n" };
       refused = TRUE;
       for (guint i = 0; i < G_N_ELEMENTS(BADS); i++) {
@@ -1595,7 +1604,7 @@ int main(void) {
           skim_hd_config_clear(&bc3);
         }
       }
-      check("[server]: on without a url, an https:// url, a quote in it refused", refused);
+      check("[server]: an https:// url, a quote in it refused", refused);
     }
     {
       GHashTable *bt = g_hash_table_new(g_str_hash, g_str_equal);

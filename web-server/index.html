@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-dxc="skdxc-server">
+<html lang="en" data-dxc="skdxc-server" data-map="skmap-server">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,12 +18,16 @@
 <script src="cont.js" defer></script>
 <script src="dxc.js" defer></script>
 <script src="worldmap.js" defer></script>
+<script src="tour-steps.js" defer></script>
+<script src="tour.js" defer></script>
 </head>
 <body>
 <!-- the IonoSpotter Server's page (docs/SERVER.md): every station's spots as one stream -->
 <header>
-  <span class="brand"><img src="logo/ionospotter-icon-dark.svg" alt="IonoSpotter" width="30" height="30"></span>
-  <div class="title"><h1 id="srv-name">IonoSpotter Panorama</h1><span id="version"></span></div>
+  <!-- the logo and the name open the card with the receivers supported (#brand-card) -->
+  <button type="button" class="brand" id="brand" title="what IonoSpotter is, and the receivers it runs on" aria-label="IonoSpotter: what it is, and the receivers it runs on" aria-haspopup="dialog"><img src="logo/ionospotter-icon-dark.svg" alt="" width="30" height="30"></button>
+  <div class="title"><h1 id="srv-name">IonoSpotter Panorama</h1><span id="version"></span>
+    <a id="feed-address" class="feed-address" hidden></a></div>
   <div class="strip"><span id="srv-strip" class="mut">…</span></div>
 </header>
 <!-- the server's own pages, then the pages of the one station the filter or a link chose, under its call (drawNav) -->
@@ -36,8 +40,15 @@
     <button type="button" data-st="stats"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-stats"/></svg><span>Statistics</span></button>
     <button type="button" data-st="waterfall"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-waterfall"/></svg><span>Waterfall</span></button>
   </div>
-  <a class="nav-end" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
-  title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-web"/></svg><span>Web</span></a></nav>
+  <!-- on a phone under More, as on a station's page -->
+  <button type="button" id="nav-more" class="nav-more" aria-expanded="false" aria-controls="nav-rest"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-more"/></svg><span>More</span></button>
+  <div id="nav-rest" class="nav-rest">
+    <button type="button" id="tour-open" class="nav-end" hidden title="a guided tour of this page: its parts and controls, one by one"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-tour"/></svg><span>Tour</span></button>
+    <button type="button" id="about-open" title="what this page is, and who made it"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-about"/></svg><span>About</span></button>
+    <a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
+      title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-web"/></svg><span>Web</span></a>
+  </div>
+</nav>
 <!-- the manager's note (admin.html → /api/stations "note"): a planned outage and such; × hides that text -->
 <div class="srv-note" id="srv-note" role="status" hidden><span id="srv-note-t"></span>
   <button type="button" id="srv-note-x" title="close — a new note shows again" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
@@ -74,7 +85,28 @@
             <ul id="side"></ul>
           </div>
         </aside>
-        <div id="worldmap" class="wm"></div>
+        <!-- the world, or the azimuthal map around the viewer's own place (Dan, 2026-12-29); its centre is asked for first -->
+        <div class="sv-maps">
+          <div id="worldmap" class="wm" role="tabpanel" aria-labelledby="wm-t-world"></div>
+          <div id="azmap" class="azmap" role="tabpanel" aria-labelledby="wm-t-az" hidden></div>
+          <form id="az-ask" class="az-ask" hidden autocomplete="off">
+            <div class="az-card">
+              <h3>Where are you?</h3>
+              <p>The azimuthal map is drawn around one place: distances and bearings on it are true from there. Type the
+                locator of your QTH, at least its first 4 characters.</p>
+              <div class="az-row"><input id="az-in" name="loc" class="upper" placeholder="JN79" maxlength="8" size="8" aria-label="the locator in the middle of the map"
+                aria-describedby="az-err" autocapitalize="characters" autocomplete="off" spellcheck="false">
+                <button type="submit" class="primary">Show the map</button><button type="button" class="small" id="az-no">Cancel</button></div>
+              <p id="az-err" class="bad" role="alert"></p>
+              <p class="mut small">Kept in this browser alone, never sent to the Panorama.</p>
+            </div>
+          </form>
+        </div>
+        <div class="wm-tabs"><div role="tablist" aria-orientation="vertical" aria-label="the map's projection">
+          <button type="button" role="tab" id="wm-t-world" data-map="world" aria-controls="worldmap" aria-selected="true" title="the whole world: every QTH at once">World map</button>
+          <button type="button" role="tab" id="wm-t-az" data-map="az" aria-controls="azmap" aria-selected="false" title="a map around your own locator: true distances and bearings from it">Azimuthal</button></div>
+          <button type="button" id="az-loc" title="the place the azimuthal map is drawn around — click: another one" hidden></button>
+        </div>
       </div>
       <div class="map-foot" id="wm-foot">
         <span class="wm-key"><span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path class="k-qth" d="M8 1.5 14.5 8 8 14.5 1.5 8z"/></svg>a spotter's QTH</span><span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="k-dot" cx="8" cy="8" r="4"/></svg>a station spotted, in its band's colour</span><span class="wm-ring" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="k-ring" cx="8" cy="8" r="3.5"/></svg>not calling CQ</span></span>
@@ -119,6 +151,63 @@
   </section>
 </main>
 <dialog id="st-dlg" class="about st-dlg" aria-labelledby="st-dlg-t"></dialog>
+<!-- the first look at the page: what it is (server-app.js hello) -->
+<dialog id="hello" class="about hello" aria-labelledby="hello-t">
+  <div class="ab-head"><span class="ab-title" id="hello-t">IonoSpotter Panorama</span>
+    <button type="button" class="ab-close" data-close title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
+  <div class="ab-body">
+    <p class="lead">A go-between: it joins the IonoSpotters of many radio amateurs into one page and one stream of spots.</p>
+    <p class="hello-n" id="hello-n"></p>
+    <dl class="ab-list">
+      <dt>The stations</dt><dd>Each one is an amateur's own receiver and PC at home. They decode the bands; the Panorama receives nothing itself, it only passes on what they send.</dd>
+      <dt>Their spots</dt><dd>All together on one map, in one DX cluster and on one telnet port. Every spot says how many QTHs heard it, and how loud.</dd>
+      <dt>Listening</dt><dd>Open a station's Status, Statistics and waterfall and hear the band through its receiver. It needs no public address for that, and none is shown.</dd>
+      <dt>Comparing</dt><dd>Two or more stations side by side: who heard whom, and how much louder.</dd>
+    </dl>
+    <p class="mut">Your own IonoSpotter can join: it is free software, <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">ok1hra.github.io/ionospotter</a>.</p>
+  </div>
+  <div class="wz-foot"><button type="button" class="small" id="hello-tour">Take the tour</button><button type="button" class="primary" data-close autofocus>Show the spots</button></div>
+</dialog>
+<!-- a click on the logo: what IonoSpotter is and the receivers it runs on (docs/BOARDS.md) -->
+<dialog id="brand-card" class="about brand-dev" aria-label="IonoSpotter: the receivers supported">
+  <div class="ab-head"><span class="ab-title">Receivers supported</span>
+    <button type="button" class="ab-close" data-close title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
+  <div class="ab-body">
+    <img class="signin-logo" src="logo/ionospotter-logo-dark.svg" alt="IonoSpotter" width="317" height="64">
+    <p>A multi-mode, multi-band SDR spotter for Linux. A station needs an SDR board of this list, a PC (x86-64) and an HF antenna — or two, phased.</p>
+    <div class="wrap"><table class="grid dev">
+      <thead><tr><th class="l">Board</th><th class="l">Converters</th><th>Receivers</th><th class="l">So far</th></tr></thead>
+      <tbody>
+        <tr><td class="l d">STEMlab 122.88-16 SDR</td><td class="l" data-l="converters">2 × 16 bit, 122.88 MHz</td><td data-l="receivers">24</td><td class="l s">built and run on it</td></tr>
+        <tr><td class="l d">STEMlab 125-14 <span class="mut">Zynq-7010</span></td><td class="l" data-l="converters">2 × 14 bit, 125 MHz</td><td data-l="receivers">8</td><td class="l s">simulated, not tried on a board yet</td></tr>
+        <tr><td class="l d">STEMlab 125-14 Z7020</td><td class="l" data-l="converters">2 × 14 bit, 125 MHz</td><td data-l="receivers">24</td><td class="l s">simulated, not tried on a board yet</td></tr>
+        <tr><td class="l d">TRX-duo <span class="mut">Red Pitaya-compatible</span></td><td class="l" data-l="converters">2 × 16 bit, 125 MHz</td><td data-l="receivers">8</td><td class="l s">checked on a board, not on the air yet</td></tr>
+      </tbody></table></div>
+    <p class="mut">Receivers: bands at once with IonoSpotter's own bitstream, each with its own antenna input, frequency and rate; a band on
+      both antennas takes two. The 125-14 LL, TI and 4-Input, the 125-10, the 250-12 and the 65-16 have other converters and are not supported.</p>
+    <p class="mut">Red Pitaya and STEMlab are trademarks of Red Pitaya d.d. · <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">how to build a station</a></p>
+  </div>
+</dialog>
+<dialog id="about" class="about" aria-labelledby="about-t">
+  <div class="ab-head"><span class="ab-title" id="about-t">About IonoSpotter Panorama</span><span class="ab-ver mut" id="about-ver"></span>
+    <button type="button" class="ab-close" data-close title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
+  <div class="ab-body">
+    <p>One page for the spots of many IonoSpotters. Each station decodes the bands on its operator's own receiver and PC and sends its
+      spots here; the Panorama puts them together, lets you look at a station's own pages and compares the stations. It receives and decodes nothing itself.</p>
+    <p>Developed by <a href="https://hra.remoteqth.com/" target="_blank" rel="noopener"><b>Dan OK1HRA</b></a> with the generous support of <b>Vojta OK1IAK</b>.</p>
+    <dl class="ab-list">
+      <dt>Telnet</dt><dd id="about-telnet"></dd>
+      <dt>Decoders</dt><dd>they run at the stations and are the work of many authors — each is named in <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">the project's credits</a>
+        (CW: <b>e04</b>'s DeepCW with <b>Vojtěch Bubník OK1IAK</b>'s SDRIAK kernel, <b>Richard Fakenberg OK1BR</b>'s engine; FT8, FT4, WSPR, JTTY: <b>Joe Taylor K1JT</b> and the WSJT-X team;
+        JS8: the JS8Call-improved team after <b>Jordan Sherer KN4CRD</b>; OHF: <b>Jason Milldrum NT7S</b>)</dd>
+      <dt>Receivers</dt><dd><b>Pavel Demin</b>'s red-pitaya-notes and <b>Franco Venturi K4VZ</b>'s port to the TRX-duo, which IonoSpotter's own bitstreams build on</dd>
+      <dt>Map · calls</dt><dd>the map and the DXCC prefixes of <a href="https://github.com/ok1hra/IP-rotator" target="_blank" rel="noopener">IP-rotator</a> (OK1HRA), Natural Earth (public domain)</dd>
+      <dt>Page</dt><dd>the design after <a href="https://carbondesignsystem.com" target="_blank" rel="noopener">Carbon</a> by <b>IBM</b> (its values and icons, Apache-2.0), set in
+        <a href="https://github.com/IBM/plex" target="_blank" rel="noopener">IBM Plex</a> (OFL)</dd>
+    </dl>
+    <p class="mut">GPL-3.0-or-later · <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">the project's page</a>: the download, the manual, the sources, every credit and licence</p>
+  </div>
+</dialog>
 <div id="rep-pal" class="rep-pal" hidden role="dialog" aria-label="the stations that heard it"></div>
 <script src="server-app.js" defer></script>
 </body>

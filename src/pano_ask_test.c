@@ -52,6 +52,12 @@ int main(void) {
   check("… a later after it leaves it a no",
         skim_pano_ask_answer(&b, "later", t0 + 99) && b.answer == SKIM_PANO_NO && b.at == t0 + 9);
 
+  SkimPanoAsk y = { 0 };
+  check("a start with the sharing on: news once", skim_pano_ask_shared(&y, t0) && !skim_pano_ask_shared(&y, t0 + 5) && y.at == t0);
+  check("… kept over a restart, and turned off later it is not asked again",
+        skim_pano_ask_save(&y, path, NULL) && (skim_pano_ask_load(&b, path), b.answer == SKIM_PANO_YES) &&
+        g_strcmp0(skim_pano_ask_word(&b), "yes") == 0 && !skim_pano_ask_due(&b, t0 + 100 * month, NULL));
+
   g_file_set_contents(path, "[ask\nanswer=no", -1, NULL);
   skim_pano_ask_load(&b, path);
   check("a broken file: never answered", b.answer == SKIM_PANO_NONE && skim_pano_ask_due(&b, t0, NULL));

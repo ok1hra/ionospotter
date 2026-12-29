@@ -4550,6 +4550,7 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
       g_free(can);
     }
     g_string_append_c(o, '}');
+    json_kv(o, "panorama", SKIM_HD_SERVER_URL, TRUE);   /* [server] url's preset, its field's text while the file names none */
     {                                            /* the igate's login call and its passcode's state */
       char *ac = skim_hd_config_aprsis_call(&c);
       const char *ps = aprs_pass_state(ac);
@@ -5231,7 +5232,7 @@ static char *web_panorama(GHashTable *q, SkimHdWebWho who, guint *st, const char
   const gboolean real = !synthetic_mute(c) && (!SKIMMER_BUILD[0] || g_getenv("SKIM_MOCK_OUT"));
   gboolean last = FALSE;
   const gboolean due = skim_pano_ask_due(&h->pano, g_get_real_time() / G_USEC_PER_SEC, &last);
-  const gboolean ask = due && real && !c->server_on && !c->server_url && c->feed_call && c->feed_call[0] &&
+  const gboolean ask = due && real && !c->server_on && !c->server_url_given && c->feed_call && c->feed_call[0] &&
                        c->source != SKIM_HD_SOURCE_HUB;
   const char *w = skim_pano_ask_word(&h->pano);
   GString *o = g_string_new(NULL);
@@ -8719,9 +8720,14 @@ int main(int argc, char **argv) {
   {
     char *pp = pano_path();                     /* asked about it already? */
     skim_pano_ask_load(&h->pano, pp);
+    /* shared: that is an answer — turned off later, the page does not ask again */
+    if (c->server_on && !synthetic_mute(c) && skim_pano_ask_shared(&h->pano, g_get_real_time() / G_USEC_PER_SEC)) {
+      GError *pe = NULL;
+      if (!skim_pano_ask_save(&h->pano, pp, &pe)) { g_warning("panorama: %s", pe->message); g_error_free(pe); }
+    }
     g_free(pp);
   }
-  if (c->server_on && c->server_url) {          /* [server]: docs/SERVER.md */
+  if (c->server_on) {                           /* [server]: docs/SERVER.md */
     if (synthetic_mute(c)) {
       g_warning("server: %s — not connected", SYNTHETIC_WHY);
     } else if (!c->feed_call || !c->feed_call[0]) {

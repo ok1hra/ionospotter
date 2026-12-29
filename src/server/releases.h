@@ -37,4 +37,7 @@ void             skim_srv_releases_free(SkimSrvReleases *r);
 void skim_srv_releases_check(SkimSrvReleases *r, const char *version, SkimSrvRelCb cb,
                              gpointer user);
 
+/* Is the answer for version here (no fetch)? */
+gboolean skim_srv_releases_knows(SkimSrvReleases *r, const char *version);
+
 G_END_DECLS
