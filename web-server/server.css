@@ -214,6 +214,16 @@ body.in-st > main { flex: 1; min-height: 0; }
 /* ---- the server's telnet port, under the DX cluster's heading ---- */
 .sv-telnet { margin: 0 0 var(--space-4); }
 @media (min-width: 1056px) { .strip .hdr-at, .strip .hdr-at + .hdr-sep { display: none; } }   /* beside the name there */
+/* ---- who is connected now: telnet N and OPs N in the top bar open it ---- */
+.hdr-who { min-height: var(--ctl-dense); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 4px; }
+.hdr-who:hover { color: var(--text); text-decoration-color: currentcolor; }
+.who { width: 560px; }
+.who h3 { margin: var(--space-5) 0 var(--space-3); font-size: var(--type-lead-size); line-height: var(--type-lead-line); }
+.who h3:first-child { margin-top: 0; }
+.who-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 var(--space-5); margin: 0; padding: 0; list-style: none; }
+.who-l li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--line-2); }
+.who-l span { color: var(--text-2); font-size: var(--type-label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.who-l .me b { color: var(--accent-text); }
 /* ---- the cards: what this page is, the receivers supported ---- */
 button.brand { padding: 0; border: 0; background: transparent; }
 #srv-name { cursor: pointer; }

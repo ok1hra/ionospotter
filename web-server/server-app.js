@@ -50,6 +50,7 @@ function showVisitor() {
   const box = $('#signin'), was = box.hidden, el = $('#visitor');
   box.hidden = !visitor.need;
   if (visitor.need && was) setTimeout(() => $('#signin-call').focus(), 0);
+  if (visitor.need) $('#who').close();
   el.hidden = !visitor.call;
   el.innerHTML = visitor.call ? `you: <b>${esc(visitor.call)}</b><button type="button" id="visitor-out" title="sign out, or in with another call">change</button>` : '';
 }
@@ -148,6 +149,8 @@ function serverMode() {
 
 function drawHead() {
   const n = S.stations.length, d = S.info || {};   // sk-filter may draw it before the first answer
+  const at = document.activeElement?.dataset?.who;  // drawn anew under the keyboard's focus
+  const who = (key, tip, html) => `<button type="button" class="hdr-who" data-who="${key}" aria-haspopup="dialog" title="${esc(`${tip}\nclick: who is connected now`)}">${html}</button>`;
   // the station's header's telnet and OPs, the same words and the same | between the
   // items (app.js renderStatus, HDR_SEP — Dan, 2026-12-22)
   $('#srv-strip').innerHTML = [
@@ -155,12 +158,42 @@ function drawHead() {
     d.telnet_at ? `<a class="feed-address hdr-at" href="telnet://${esc(d.telnet_at)}">telnet ${esc(d.telnet_at)}</a>` : '',
     `<span><b>${n}</b> station${n === 1 ? '' : 's'} online</span>`,
     `<span><b>${S.raw.length}</b> spotted stations in 30 min</span>`,
-    d.telnet != null ? `<span title="${esc(`${d.telnet} client${d.telnet === 1 ? '' : 's'} on the Panorama's telnet port${d.telnet_at ? `, ${d.telnet_at}: every QTH's spots as one stream` : ''}`)}">telnet <b>${d.telnet}</b></span>` : '',
-    d.ops != null ? `<span title="OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too">OPs <b>${d.ops}</b></span>` : '',
+    d.telnet != null ? who('telnet', `${d.telnet} client${d.telnet === 1 ? '' : 's'} on the Panorama's telnet port${d.telnet_at ? `, ${d.telnet_at}: every QTH's spots as one stream` : ''}`, `telnet <b>${d.telnet}</b>`) : '',
+    d.ops != null ? who('ops', `OPs: ${d.ops} window${d.ops === 1 ? '' : 's'} of this page open now — the operators and visitors online, this one too`, `OPs <b>${d.ops}</b>`) : '',
     // the version after OPs (Dan, 2026-12-11 — the station's header the same, app.js renderStatus)
     d.version ? `<span class="hdr-ver" title="${esc(`IonoSpotter Panorama ${d.version}`)}">v${esc(d.version.replace(/-.*/, ''))}</span>` : '',
   ].filter(Boolean).join(' <span class="hdr-sep" aria-hidden="true"></span> ');
+  if (at) $(`#srv-strip [data-who="${at}"]`)?.focus({ preventScroll: true });
 }
+
+// ---- who is connected now (Dan, 2026-12-30): the calls on the page and on the telnet port, the last to come
+// first; asked for only while it is open (/api/online). Never an address, nor who was here before: the manager's
+const WHO = { by: 'ops' };
+async function drawWho() {
+  let d = null, err = '';
+  try { d = await getJSON('api/online'); } catch (e) { err = e.message; }
+  if (visitor.need) return;                            // the sign-in instead
+  const day = d ? utcDay(d.now).slice(0, 10) : '';
+  const since = (t) => { const x = utcDay(t); return x.slice(0, 10) === day ? x.slice(11) : x.slice(5); };
+  const part = (name, g, none, rest) => `<h3>${name} <span class="mut">${g.n}</span></h3>` +
+    (g.calls.length ? `<ul class="who-l">${g.calls.map(([call, t]) =>
+      `<li${call === visitor.call ? ' class="me"' : ''} title="${esc(`${call}: here since ${utcDay(t)} UTC`)}"><b>${esc(call)}</b><span>${since(t)}${call === visitor.call ? ' · you' : ''}</span></li>`).join('')}</ul>` : `<p class="mut">${none}</p>`) +
+    (g.n > g.calls.length ? `<p class="mut">… and ${g.n - g.calls.length} more.</p>` : '') + (rest || '');
+  $('#who-b').innerHTML = !d ? `<p class="bad">It could not be read (${esc(err)}).</p>`
+    : (d.login ? part('On this page', d.page, 'Nobody signed in.') : '<h3>On this page</h3><p class="mut">Nobody signs in to this Panorama, so it knows no callsigns.</p>') +
+      (d.telnet ? part('On the telnet port', d.telnet, 'Nobody with a callsign.', d.telnet.nameless ? `<p class="mut">${d.telnet.nameless} more gave no callsign.</p>` : '') : '') +
+      '<p class="mut small">The callsigns as they were typed, each with the time it came (UTC). One that closes the page leaves the list in a minute or two.</p>';
+}
+$('#srv-strip').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-who]');
+  if (!b) return;
+  WHO.by = b.dataset.who;
+  await drawWho();
+  if (!visitor.need && !$('#who').open) $('#who').showModal();
+});
+$('#who').addEventListener('close', () => {            // the button that opened it was drawn anew since
+  if (!visitor.need) $(`#srv-strip [data-who="${WHO.by}"]`)?.focus({ preventScroll: true });
+});
 
 // The telnet port's address under the DX cluster's heading: every QTH's every spot as one stream (telnet.c)
 function drawTelnet() {
@@ -516,6 +549,7 @@ async function refresh() {
     S.loc = sp.locator || '';
     renderStations(st);
     ageSpots();
+    if ($('#who').open) drawWho();
     if (back) visitorCheck();        // signed in in another window
     else hello();
   } catch (err) {
@@ -621,7 +655,7 @@ function hello() {                                  // once a browser, on Home, 
 $('#hello').addEventListener('close', () => { try { localStorage.setItem(HELLO, '1'); } catch (e) { /* private window: again next time */ } });
 $('#hello-tour').addEventListener('click', () => { $('#hello').close(); Tour.start('home'); });
 for (const [b, d] of [['#brand', '#brand-card'], ['#srv-name', '#brand-card'], ['#about-open', '#about']]) $(b).addEventListener('click', () => $(d).showModal());
-for (const d of ['#hello', '#brand-card', '#about']) $(d).addEventListener('click', (e) => { if (e.target === e.currentTarget || e.target.closest('[data-close]')) $(d).close(); });
+for (const d of ['#hello', '#brand-card', '#about', '#who']) $(d).addEventListener('click', (e) => { if (e.target === e.currentTarget || e.target.closest('[data-close]')) $(d).close(); });
 
 function dropFrame() {
   if (!P.frame) return;

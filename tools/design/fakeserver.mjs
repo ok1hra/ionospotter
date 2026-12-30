@@ -73,9 +73,14 @@ export function answer(url, method, spots) {
     return { now, locator: 'JN79', spots: out };
   }
   if (p === '/api/stations') {
-    return { name: 'IonoSpotter Panorama', version: '0.0.0', now, telnet: 7, telnet_at: 'spots.example.org:7300', ops: 4, note,
+    return { name: 'IonoSpotter Panorama', version: '0.0.0', now, telnet: 7, telnet_at: 'spots.example.org:7300', ops: 13, note,
       stations: ST.map((s, i) => ({ ...s, stats: s.wf && s.call !== 'W1TST', version: ['0.20.2', '0.20.2', '0.20.1', '0.19.0', '0.20.2', '0.18.12', '0.17.9'][i], since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })),
       offline: OFF.map(({ ago, ...s }) => ({ ...s, last: Math.round(now - ago) })) };
+  }
+  if (p === '/api/online') {
+    const c = ['W1TST', 'OK1TST', 'JA1TST/P', 'G0TST', 'DL0TST', 'OK2TST', 'VK3TST', 'EA8TST', 'F5TST', 'LU2TST', 'ZS6TST'];
+    return { now, login: true, page: { n: c.length, nameless: 0, calls: c.map((x, i) => [x, Math.round(now - 300 - 9000 * i * i)]) },
+      telnet: { n: 3, nameless: 4, calls: [['OK2TST', Math.round(now - 7000)], ['SM0TST', Math.round(now - 90000)], ['PY5TST/QRP', Math.round(now - 4e5)]] } };
   }
   if (p === '/api/station') return bandsOf(u.searchParams.get('call')) || { ok: false, error: 'this station is not online' };
   if (p === '/api/compare/stations') return { ok: true, stations: ST.map((s) => ({ call: s.call, first: now - 9e6, last: now - 60 })) };

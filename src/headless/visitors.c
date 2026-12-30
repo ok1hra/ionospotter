@@ -433,6 +433,17 @@ void skim_hd_visitors_tick(SkimHdVisitors *v, gint64 now) {
   }
 }
 
+void skim_hd_visitors_here(SkimHdVisitors *v, guint within, gint64 now,
+                           void (*each)(const char *call, gint64 since, gpointer user), gpointer user) {
+  GHashTableIter it;
+  gpointer k, p;
+  g_hash_table_iter_init(&it, v->visits);
+  while (g_hash_table_iter_next(&it, &k, &p)) {
+    const Visit *s = p;
+    if (now - s->last <= (gint64)within || g_hash_table_size(s->views)) { each(s->call, s->first, user); }
+  }
+}
+
 /* ---- the managers' view ---------------------------------------------------------- */
 
 /* The last n lines of path (and its .1 when path has fewer), newest first. */

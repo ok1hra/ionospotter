@@ -622,8 +622,11 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   also without the key; `src/server/visits.c` over the station's `visitors.c`,
   cookie `skpv`) — no data, station's page or socket before it; only the
   manager's direct address is free; `/rx/CALL/api/visitor` is the Panorama's
-  own. Calls and addresses go to the manager alone. Gates `server-mock`,
-  `server-page`. → docs/SERVER.md ("Visitors")
+  own. Who is connected now (`/api/online`, telnet N and OPs N in the header)
+  everybody signed in sees: the calls and since when, never more; addresses
+  and who was here before go to the manager alone. Gates `server-mock`,
+  `server-page`, `visitors`, `server-telnet`. → docs/SERVER.md ("Visitors",
+  "Who is connected now")
 - **What a stranger may take of the server** (`src/server/limit.h` and the
   `*_MAX` of up_srv.c, relay.c, telnet.c) — an address is an IPv4 or an IPv6
   /64; every new message, socket or list a stranger can grow gets a limit and

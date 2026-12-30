@@ -98,6 +98,12 @@ char *skim_hd_visitors_json(SkimHdVisitors *v, guint n_visits, guint n_failed, g
  * last `hours`, newest first, each its start, seconds and call only. */
 char *skim_hd_visitors_public_json(SkimHdVisitors *v, guint hours, gint64 now);
 
+/* Who is here at now, for an IonoSpotter Panorama's list (server/server_main.c):
+ * each open visit that asked within the last `within` seconds or watches a
+ * waterfall, its call and its start (unix s) — a call once a browser. */
+void skim_hd_visitors_here(SkimHdVisitors *v, guint within, gint64 now,
+                           void (*each)(const char *call, gint64 since, gpointer user), gpointer user);
+
 /* The files (for messages). */
 const char *skim_hd_visitors_path(const SkimHdVisitors *v);
 

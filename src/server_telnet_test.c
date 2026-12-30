@@ -42,6 +42,11 @@ static GSocket *dial(guint16 port) {
 
 static void say(GSocket *s, const char *t) { g_socket_send(s, t, strlen(t), NULL, NULL); }
 
+static void here(const char *login, gint64 since, gpointer user) {
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+  g_string_append_printf(user, "[%s%s]", login, since > now - 60 && since <= now ? "" : " when?");
+}
+
 int main(void) {
   GError *e = NULL;
   SkimSrvTelnet *t = skim_srv_telnet_new("127.0.0.1", 0, "gate", &e);
@@ -56,6 +61,16 @@ int main(void) {
   say(a, "ok1abc\r\n");
   g_string_truncate(got, 0);
   CHECK(read_until(a, got, "hello OK1ABC"), "logged in: %s", got->str);
+  CHECK(strstr(got->str, "Your call is shown"), "told that its call is shown: %s", got->str);
+  GSocket *b = dial(port);
+  g_string_truncate(got, 0);
+  CHECK(read_until(b, got, "your call: "), "another one at the prompt");
+  g_string_truncate(got, 0);
+  skim_srv_telnet_here(t, here, got);
+  CHECK(strcmp(got->str, "[OK1ABC][]") == 0, "who is here: one by its call, one at the prompt: %s", got->str);
+  g_object_unref(b);
+  for (int i = 0; i < 50; i++) { g_main_context_iteration(NULL, FALSE); g_usleep(2000); }
+  CHECK(skim_srv_telnet_clients(t) == 1, "the second one left");
 
   SkimUpSpot s = { .ts = 1800000000, .hz = 7046500, .snr = 31, .wpm = 25, .ph = NAN };
   g_strlcpy(s.call, "OK1MCK", sizeof(s.call));

@@ -27,6 +27,7 @@ typedef struct {
   guint tries;
   gint64 in, in_at;            /* bytes from it of late                       */
   char login[16];
+  gint64 since;                /* unix s: here, or logged in                  */
   gboolean handed;             /* given to the next exec                      */
 } Client;
 
@@ -50,6 +51,8 @@ static void client_free(gpointer p) {
   g_free(c->who);
   g_free(c);
 }
+
+static gint64 now_s(void) { return g_get_real_time() / G_USEC_PER_SEC; }
 
 static void drop(Client *c) { g_ptr_array_remove(c->t->clients, c); }
 
@@ -83,7 +86,9 @@ static gboolean on_line(Client *c, char *line) {
       return TRUE;
     }
     g_strlcpy(c->login, line, sizeof(c->login));
-    char *hello = g_strdup_printf("%s: hello %s, every station's spots follow.\r\n", c->t->name, c->login);
+    c->since = now_s();
+    char *hello = g_strdup_printf("%s: hello %s, every station's spots follow. "
+                                  "Your call is shown on the page while you are connected.\r\n", c->t->name, c->login);
     const gboolean ok = send_all(c, hello);
     g_free(hello);
     if (!ok) { drop(c); return FALSE; }
@@ -160,6 +165,7 @@ static Client *client_add(SkimSrvTelnet *t, GSocketConnection *conn, const char 
   c->rxbuf = g_string_new(NULL);
   g_strlcpy(c->ip, ip, sizeof(c->ip));
   c->who = skim_srv_group(ip);
+  c->since = now_s();
   g_socket_set_blocking(c->sock, FALSE);
   /* one gone without a word is let go in some 4 min, also while no spot goes out */
   g_socket_set_keepalive(c->sock, TRUE);
@@ -296,4 +302,13 @@ void skim_srv_telnet_spot(SkimSrvTelnet *t, const char *station, const SkimUpSpo
 }
 
 guint skim_srv_telnet_clients(const SkimSrvTelnet *t) { return t ? t->clients->len : 0; }
+
+void skim_srv_telnet_here(const SkimSrvTelnet *t, void (*each)(const char *login, gint64 since, gpointer user),
+                          gpointer user) {
+  for (guint i = 0; t && i < t->clients->len; i++) {
+    const Client *c = t->clients->pdata[i];
+    each(c->login, c->since, user);
+  }
+}
+
 guint16 skim_srv_telnet_port(const SkimSrvTelnet *t) { return t ? t->port : 0; }

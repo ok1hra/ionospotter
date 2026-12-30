@@ -185,6 +185,35 @@ static void visits(const char *dir) {
   g_free(log);
 }
 
+static void here_one(const char *call, gint64 since, gpointer user) {
+  g_string_append_printf(user, "%s+%d ", call, (int)(since - 1795000000));
+}
+
+/* who is here now (an IonoSpotter Panorama's list): asked of late, or watching */
+static void here(const char *dir) {
+  printf("who is here now\n");
+  SkimHdVisitors *v = skim_hd_visitors_new(dir, NULL);
+  const gint64 now = 1795000000;
+  int c1;
+  GString *o = g_string_new(NULL);
+  skim_hd_visitors_seen(v, "tokA", "OK1ABC", "203.0.113.5", NULL, now + 7);
+  skim_hd_visitors_seen(v, "tokA", "OK1ABC", "203.0.113.5", NULL, now + 100);
+  skim_hd_visitors_here(v, 90, now + 190, here_one, o);
+  check("asked 90 s ago: here, since its start", strcmp(o->str, "OK1ABC+7 ") == 0);
+  g_string_truncate(o, 0);
+  skim_hd_visitors_here(v, 90, now + 191, here_one, o);
+  check("a second later: not, though its visit is open yet", o->len == 0);
+  skim_hd_visitors_watch(v, "tokA", &c1, "OK1HRA", now + 200);
+  skim_hd_visitors_here(v, 90, now + 900, here_one, o);
+  check("watching a waterfall: here, however long it asked nothing", strcmp(o->str, "OK1ABC+7 ") == 0);
+  g_string_truncate(o, 0);
+  skim_hd_visitors_leave(v, "tokA", now + 901);
+  skim_hd_visitors_here(v, 90, now + 901, here_one, o);
+  check("signed out: gone at once", o->len == 0);
+  g_string_free(o, TRUE);
+  skim_hd_visitors_free(v);
+}
+
 /* ---- the gate, over HTTP ------------------------------------------------------ */
 
 typedef struct {
@@ -486,6 +515,7 @@ int main(void) {
   calls();
   tokens(d1, d2);
   visits(d3);
+  here(d2);
   gate(d4);
   seats();
   char *rm = g_strdup_printf("rm -rf '%s' '%s' '%s' '%s'", d1, d2, d3, d4);
