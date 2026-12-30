@@ -483,6 +483,8 @@ typedef struct {
   guint         od_tick;       /* its dials' look (30 s), 0 = none                   */
   guint         rp_tick;       /* seconds since its last status read          */
   gboolean      rp_probed;
+  gint64        rp_up_us;      /* its first tick (monotonic)                  */
+  gint64        rp_upd_us;     /* the agent's last update by itself began (0 = none) */
   /* the station's PTT (S53ZO's PR #1, 2026-12-15): POST /api/ptt, or on a
    * worker the hub's flag; every block takes it as it comes in (rx_iq2_cb) */
   volatile gint ptt_tx;        /* transmitting now (POST /api/ptt)            */
@@ -3555,6 +3557,7 @@ static char *join_pick(Hd *h, const char *found) {
   return pick;
 }
 
+#define RP_UPD_AWAY_S 240               /* the board away for our own update of it */
 static void join_tick(Hd *h) {
   const SkimHdConfig *c = &h->cfg;
   const gint64 now = g_get_monotonic_time();
@@ -3574,6 +3577,8 @@ static void join_tick(Hd *h) {
   for (guint i = 0; i < h->nb; i++) {
     if (h->band[i].worker) { return; }               /* a hub itself: never a helper */
   }
+  /* the board is away because its agent is being updated: it comes back */
+  if (h->rp_upd_us && now - h->rp_upd_us < RP_UPD_AWAY_S * G_USEC_PER_SEC) { return; }
   const char *why = h->src_st.why ? h->src_st.why : "search";
   /* busy (another client streams from it), silent / search (none found);
    * "lost" — our own stream broke — searches the board again first */
@@ -4036,7 +4041,7 @@ static char *status_public(const char *full, gboolean outside) {
      * CPUs) and IQ lost too since 2026-12-17 (Dan: the workers' table
      * showed "–" from outside, while Statistics' history of both was
      * public since 12-07 / 12-09) */
-    { "\"(waterfall_audio_cpu|packets_per_s|rp_load|rp_mem_mb|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
+    { "\"(waterfall_audio_cpu|packets_per_s|rp_load|rp_mem_mb|lag_ms|lag_max_ms|ring_ms|overruns|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
       "\"\\1\":null" },
     /* CW v4's load and the compute check, the memory: machine readings too */
     { "\"(v4|memory)\":\\{[^{}]*\\}", "\"\\1\":null" },
@@ -5400,12 +5405,52 @@ static const char *rp_default_host(const SkimHdConfig *c) {
   return NULL;
 }
 
+/* The board's addresses this spotter streams from: NULL-terminated. */
+static void rp_ours(Hd *h, const char *out[3]) {
+  guint n = 0;
+  if (h->src_st.streaming && h->src_st.host[0]) { out[n++] = h->src_st.host; }
+  if (h->src_st.host_b[0]) { out[n++] = h->src_st.host_b; }
+  out[n] = NULL;
+}
+
+/* [rp] auto_update: the board runs an agent older than the one this build
+ * carries — IonoSpotter was upgraded since — so it is brought up by the same
+ * Install the page has, which refuses by itself what needs a person
+ * (rp_manage.c may_update). The board's streams stop for about a minute, so
+ * only when a gap is there anyway or expected: in the first RP_UPD_FRESH_S
+ * after a start (the upgrade's own restart) or in the hour updates install
+ * at; not while somebody listens on Fast RX; tried again after
+ * RP_UPD_AGAIN_S when it was refused. */
+#define RP_UPD_WAIT_S   20              /* let the stream begin: it is ours then */
+#define RP_UPD_FRESH_S  900
+#define RP_UPD_AGAIN_S  300
+static void rp_update_tick(Hd *h) {
+  if (!h->cfg.rp_auto_update || h->exit_code == EXIT_RESTART) { return; }
+  const gint64 now = g_get_monotonic_time(), up = now - h->rp_up_us;
+  const char *ws = g_getenv("SKIM_RP_UPD_WAIT_S");                             /* a gate's */
+  if (up < (ws ? atoi(ws) : RP_UPD_WAIT_S) * G_USEC_PER_SEC) { return; }
+  if (h->rp_upd_us && now - h->rp_upd_us < RP_UPD_AGAIN_S * G_USEC_PER_SEC) { return; }
+  if (up > RP_UPD_FRESH_S * G_USEC_PER_SEC &&
+      (guint)(g_get_real_time() / G_USEC_PER_SEC / 3600 % 24) != h->cfg.update_hour) { return; }
+  if (h->fastrx && skim_hd_fastrx_busy(h->fastrx)) { return; }
+  if (!skim_hd_rp_update_due(h->rp)) { return; }
+  const char *ours[3];
+  rp_ours(h, ours);
+  const SkimHdRpArgs a = { .update = TRUE, .ours = ours };
+  if (skim_hd_rp_start(h->rp, SKIM_HD_RP_INSTALL, &a, NULL, NULL, NULL)) {   /* busy: the next second */
+    h->rp_upd_us = now;
+    g_message("redpitaya: the board's agent is older than this version's %d.%d — updating it, the stream "
+              "stops for about a minute ([rp] auto_update)", SK_AGENT_MAJOR, SK_AGENT_MINOR);
+  }
+}
+
 /* The board's state once at start (key only — never a prompt), then the
  * agent's status every 10 s while it runs the board. */
 static void rp_tick(Hd *h) {
   if (!h->rp) { return; }
   if (!h->rp_probed) {
     h->rp_probed = TRUE;
+    h->rp_up_us = g_get_monotonic_time();
     char *key = g_build_filename(g_get_user_state_dir(), "ionospotter", "rp", "id_ed25519", NULL);
     if (g_file_test(key, G_FILE_TEST_EXISTS)) {
       skim_hd_rp_start(h->rp, SKIM_HD_RP_PROBE, NULL, NULL, NULL, NULL);
@@ -5430,6 +5475,7 @@ static void rp_tick(Hd *h) {
       g_free(k);
     }
   }
+  rp_update_tick(h);
   if (h->rp_tick % 10 == 0 && skim_hd_rp_managed(h->rp)) {
     skim_hd_rp_start(h->rp, SKIM_HD_RP_STATUS, NULL, NULL, NULL, NULL);   /* busy: next time */
   } else if (h->rp_tick % 60 == 0 && !skim_hd_rp_managed(h->rp)) {
@@ -5462,8 +5508,8 @@ static guint8 form_mask(GHashTable *form, const char *k) {
 }
 
 /* POST /api/redpitaya (managers): action=connect (host, password — only
- * the first time) | probe | status | install (take_over, sel_a, sel_b, fpga) |
- * uninstall (take_over) | sel (sel_a, sel_b, persist); any of them board=KEY
+ * the first time) | probe | status | install (take_over, sel_a, sel_b, fpga,
+ * second_ip, key_only, replace) | uninstall (take_over, replace) | sel (sel_a, sel_b, persist); any of them board=KEY
  * (in place of the probe's and [rp] board, docs/BOARDS.md). The job runs on;
  * GET /api/redpitaya follows it. */
 /* GET /api/speedtest: this PC's connection (speedtest.h), managers only. */
@@ -5532,7 +5578,8 @@ static char *web_redpitaya_post(GHashTable *form, guint *st, gpointer user) {
   }
   if (job < 0) { return json_error(st, SOUP_STATUS_BAD_REQUEST, "unknown action"); }
   /* this skimmer's own stream is no reason to refuse an install */
-  const char *ours[2] = { h->src_st.streaming && h->src_st.host[0] ? h->src_st.host : NULL, NULL };
+  const char *ours[3];
+  rp_ours(h, ours);
   char *pw = g_hash_table_lookup(form, "password");
   SkimHdRpArgs a = {
     .host = g_hash_table_lookup(form, "host"),
@@ -5546,6 +5593,10 @@ static char *web_redpitaya_post(GHashTable *form, guint *st, gpointer user) {
     .fpga = !g_strcmp0(g_hash_table_lookup(form, "fpga"), "ionospotter") ? 1
             : !g_strcmp0(g_hash_table_lookup(form, "fpga"), "ionospotter-fast") ? 3
             : !g_strcmp0(g_hash_table_lookup(form, "fpga"), "stock") ? 2 : 0,
+    /* second_ip=1|0, key_only=1|0: none = as the card has them; replace: rp_manage.h */
+    .second_ip = !g_hash_table_contains(form, "second_ip") ? 0 : form_true(form, "second_ip") ? 1 : 2,
+    .key_only = !g_hash_table_contains(form, "key_only") ? 0 : form_true(form, "key_only") ? 1 : 2,
+    .replace = form_true(form, "replace"),
     .ours = ours,
     .board = g_hash_table_lookup(form, "board"),
   };
@@ -5671,7 +5722,7 @@ static char *read_password(const char *prompt) {
 
 /* --redpitaya CMD [HOST]: the same jobs as the web page, in the foreground. */
 static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *c,
-                         gboolean take_over, const char *board) {
+                         gboolean take_over, const char *board, const char *opts) {
   static const struct { const char *name; SkimHdRpJob job; } acts[] = {
     { "connect", SKIM_HD_RP_CONNECT }, { "probe", SKIM_HD_RP_PROBE },
     { "status", SKIM_HD_RP_STATUS },   { "install", SKIM_HD_RP_INSTALL },
@@ -5691,6 +5742,24 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
     g_printerr("--redpitaya: connect, probe, status, install, install-fpga, install-fpga-fast, install-stock or uninstall\n");
     return EXIT_CONFIG;
   }
+  /* --board-options: what the page's boxes at Install say */
+  SkimHdRpArgs o = { 0 };
+  char **ol = g_strsplit(opts ? opts : "", ",", -1);
+  for (char **w = ol; *w; w++) {
+    const char *k = g_strstrip(*w);
+    if (!*k) { continue; }
+    if (!strcmp(k, "one-ip")) { o.second_ip = 2; }
+    else if (!strcmp(k, "two-ips")) { o.second_ip = 1; }
+    else if (!strcmp(k, "key-only")) { o.key_only = 1; }
+    else if (!strcmp(k, "password")) { o.key_only = 2; }
+    else if (!strcmp(k, "replace-start")) { o.replace = TRUE; }
+    else {
+      g_printerr("--board-options: one-ip, two-ips, key-only, password, replace-start — not \"%s\"\n", k);
+      g_strfreev(ol);
+      return EXIT_CONFIG;
+    }
+  }
+  g_strfreev(ol);
   if (!host) { host = rp_default_host(c); }
   if (!host) {
     g_printerr("--redpitaya: which board? (HOST after the options, or [radio] host)\n");
@@ -5720,7 +5789,8 @@ static int redpitaya_cli(const char *cmd, const char *host, const SkimHdConfig *
   }
   if (ok && job != SKIM_HD_RP_CONNECT && job != SKIM_HD_RP_PROBE) {
     /* install: the card's inputs kept; the bitstream the board's (install-fpga) */
-    const SkimHdRpArgs b = { .take_over = take_over, .fpga = fpga, .board = board };
+    const SkimHdRpArgs b = { .take_over = take_over, .fpga = fpga, .board = board, .second_ip = o.second_ip,
+                             .key_only = o.key_only, .replace = o.replace };
     ok = cli_job(rp, (SkimHdRpJob)job, &b);
   }
   char *j = skim_hd_rp_json(rp);
@@ -8163,7 +8233,7 @@ int main(int argc, char **argv) {
   char *own_seed = NULL;
   gboolean install_service = FALSE, uninstall_service = FALSE, find_radios = FALSE;
   gboolean find_spotters = FALSE, version = FALSE, set_password = FALSE;
-  char *rp_cmd = NULL, *rp_board = NULL;
+  char *rp_cmd = NULL, *rp_board = NULL, *rp_opts = NULL;
   GOptionEntry opts[] = {
     { "config", 'c', 0, G_OPTION_ARG_FILENAME, &cfg,
       "Config file (default ~/.config/ionospotter/headless.ini)", "FILE" },
@@ -8206,6 +8276,11 @@ int main(int argc, char **argv) {
     { "board", 0, 0, G_OPTION_ARG_STRING, &rp_board,
       "With --redpitaya: which board it is (122-16, 125-14, 125-14-z20, trx-duo) in place of "
       "what the board says and of [rp] board (docs/BOARDS.md)", "KEY" },
+    { "board-options", 0, 0, G_OPTION_ARG_STRING, &rp_opts,
+      "With --redpitaya install…: one-ip (no second address: IonoSpotter's own bitstream needs "
+      "eth0 alone) or two-ips, key-only (SSH takes keys alone) or password, replace-start (even a "
+      "start.sh changed by hand, or one the card's boot script checks; it is kept beside); what "
+      "is not named stays as the card has it", "LIST" },
     { "install-service", 0, 0, G_OPTION_ARG_NONE, &install_service,
       "Write a systemd user service that runs this program (with --config, "
       "that config) and exit — it starts nothing; the next steps are printed", NULL },
@@ -8291,7 +8366,7 @@ int main(int argc, char **argv) {
     g_printerr("config: %s\n", err->message);
     return EXIT_CONFIG;
   }
-  if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over, rp_board); }
+  if (rp_cmd) { return redpitaya_cli(rp_cmd, argc > 1 ? argv[1] : NULL, c, h->take_over, rp_board, rp_opts); }
   /* the calls' continents in the spot database (the search's filter) */
   skim_hd_spotdb_set_cont(skim_hd_dxcc_cont, skim_hd_dxcc_sig());
   if (db_import) { return db_import_cli(c, db_import); }

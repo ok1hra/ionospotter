@@ -707,11 +707,17 @@
               <div class="rp-sb">
                 <button type="button" class="small" id="rp-install" title="IonoSpotter's agent in place of Pavel Demin's two servers (his start.sh kept)">Install the agent</button>
                 <button type="button" class="small" id="rp-uninstall" title="Pavel Demin's start.sh back, and run">Uninstall</button>
-                <label class="rp-take"><input type="checkbox" id="rp-take"> even while another client streams</label></div>
+                <label class="rp-take"><input type="checkbox" id="rp-take"> even while another client streams</label>
+                <label class="rp-take adv" id="rp-one-ip-l" title="without the second address (mvl0) nothing of Protocol 1 is served to another program from it; IonoSpotter's own bitstream sends everything from the first"><input type="checkbox" id="rp-one-ip"> one IP address only</label>
+                <label class="rp-take adv" title="the board's root password lets nobody in any more. IonoSpotter's key is on the card; should it be lost, put the card into a PC and write key_only=0 in its start.sh"><input type="checkbox" id="rp-key-only"> SSH by key alone</label></div>
+              <div class="rp-sb"><label class="check"><input type="checkbox" name="rp.auto_update" data-default="true"> update the agent by itself when IonoSpotter is updated</label></div>
+              <small id="rp-said" hidden></small>
               <small id="rp-install-note">The agent replaces Pavel Demin's two servers, on the bitstream step 2 asks for; both serve Protocol 1 on both
                 IPs as before (CW Skimmer Server and others work unchanged). The board's streams stop for about a minute.
                 Skipped when the board already runs exactly this build's agent and bitstream. <i>Uninstall</i> puts Pavel
-                Demin's start back.</small></li>
+                Demin's start back. <i>By itself</i>: an older agent is replaced within the first minutes after IonoSpotter starts,
+                or in the hour of its updates — never while another client streams or somebody listens on Fast RX, and the agent
+                before it comes back when the new one does not run.</small></li>
             <li data-step="save"><div class="rp-sh"><span class="rp-n">4</span><b>Save — IonoSpotter restarts on it</b><span class="rp-st"></span></div>
               <div class="rp-sb"><button type="button" class="small" id="rp-save">Save and restart</button></div>
               <small>The settings saved (the summary of what changes first), IonoSpotter restarts and receives the new stream.</small></li>
@@ -724,7 +730,7 @@
             <div id="rp-ext-rows"></div>
             <button type="button" class="small" id="rp-ext-apply">Apply on the board</button>
           </div>
-          <small class="note-s">Nothing changes on the board without <i>Install</i> or one of the steps' buttons.</small>
+          <small class="note-s">Nothing changes on the board without <i>Install</i> or one of the steps' buttons — but the agent's own update, ticked in step 3.</small>
         </fieldset>
         <fieldset id="fastrx-card">
           <legend>Fast receivers</legend>
@@ -1817,9 +1823,11 @@
       receiver, nothing in between. Anyone can run their own; everything needed is free:
       <a href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener">ok1hra.github.io/ionospotter</a>.</p>
     <p>Developed by <a href="https://hra.remoteqth.com/" target="_blank" rel="noopener"><b>Dan OK1HRA</b></a> with the
-      generous support of <b>Vojta OK1IAK</b>.</p>
-    <p>It runs on the decoders of many authors:</p>
+      generous support of <b>Vojta OK1IAK</b> and <b>Pavel OK2PMU</b>.</p>
+    <p>It runs on the work of many authors:</p>
     <dl class="ab-list">
+      <dt>On the board</dt><dd><b>Pavel OK2PMU</b> — what IonoSpotter's agent does on a STEMlab 122.88-16 since 0.14: the reader and the sender
+        on a CPU each, the checks before the FPGA is loaded, SSH by key alone, one IP address; and the report that led to losses it did not count</dd>
       <dt>CW v1, v2, v3 · RTTY</dt><dd>Richard Fakenberg OK1BR — the engine, the channelizer, callsign validation and the spot pipeline</dd>
       <dt>CW v4 (DeepCW v2)</dt><dd>the narrow network and its stitcher by <b>e04</b>
         (<a href="https://github.com/e04/deepcw-engine" target="_blank" rel="noopener">deepcw-engine</a>, MIT); its CPU kernel

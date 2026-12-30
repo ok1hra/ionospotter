@@ -41,6 +41,9 @@
  *     the board as they are written (`ctl log`): the board runs from RAM, a
  *     reset takes every log on it along ("The board's log on the PC" in
  *     docs/REDPITAYA.md).
+ *   - the ring's reader and SKRS's sender each on a CPU of its own (0.14):
+ *     Pavel OK2PMU's, measured on OK2PMU's own 122.88-16 with 22 slots
+ *     ("The reader, and what it loses" in docs/REDPITAYA.md).
  *
  * --sim replaces /dev/mem with synthetic FIFOs (a tone a receiver, louder on
  * IN1 than on IN2, and a noise both inputs hear, a function of the sample
@@ -70,6 +73,7 @@
 #endif
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -81,6 +85,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <linux/watchdog.h>
@@ -90,8 +95,8 @@
 #include "../../src/engine/phase2x2.h"   /* the 2×2 algebra of phasing, shared with the PC */
 #include "boards.h"                       /* the boards, shared with the PC */
 
-#define AGENT_MAJOR 0
-#define AGENT_MINOR 13    /* 0.13: its log and the kernel's sent to the PC, a stall says where each thread stands; 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+#define AGENT_MAJOR SK_AGENT_MAJOR    /* boards.h: the PC knows it too */
+#define AGENT_MINOR SK_AGENT_MINOR    /* 0.14: a ring that ran over is always seen (by the ticks), the reader's lag, the reader and the sender on a CPU each, the EEPROM's CRC, start.sh's notes; 0.13: its log and the kernel's sent to the PC, a stall says where each thread stands; 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 /* the ADC's clock: the board's (boards.h), on IonoSpotter's bitstream its
  * status word 9 — every phase increment and rate is reckoned from it */
 static unsigned adc_hz = 122880000u;
@@ -99,6 +104,42 @@ static unsigned adc_hz = 122880000u;
 #define ADC_NYQ     (adc_hz / 2u)
 #define NRX         8
 #define MODE_P1     0
+
+/* ---- a CPU for the reader, one for the sender (0.14) --------------------------
+ * Pavel OK2PMU's: on the Zynq's two cores the network's interrupts run on
+ * CPU 0, so the thread that empties the ring gets CPU 1 and SKRS's sender
+ * stays beside its interrupts; the other threads go where the kernel puts
+ * them. The kernel's word is not needed for anything else: a refusal is
+ * said in the status and the threads run as before. --pin 0|1 (the default
+ * 1 on a board, 0 in a simulation: it runs on somebody's PC), and live by
+ * `ctl pin 0|1`, so that one run can compare both. */
+enum { PIN_READER, PIN_SENDER, PIN_N };
+static struct {
+  int          want;               /* -1 = by the board or the simulation       */
+  volatile int tid[PIN_N];         /* 0 = not running                           */
+  volatile int ok[PIN_N];          /* 1 on its CPU, 0 anywhere, -1 refused      */
+} pin = { .want = -1 };
+static const int pin_cpu[PIN_N] = { 1, 0 };
+
+static void pin_apply(int who) {
+  if (!pin.tid[who]) { return; }
+  const long n = sysconf(_SC_NPROCESSORS_ONLN);
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (pin.want > 0 && n > 1) {
+    CPU_SET(pin_cpu[who], &set);
+  } else {
+    for (long c = 0; c < sysconf(_SC_NPROCESSORS_CONF) && c < CPU_SETSIZE; c++) { CPU_SET(c, &set); }
+  }
+  const int r = sched_setaffinity(pin.tid[who], sizeof(set), &set);
+  pin.ok[who] = pin.want > 0 && n > 1 ? (r == 0 ? 1 : -1) : 0;
+}
+
+/* The calling thread is that one. */
+static void pin_me(int who) {
+  pin.tid[who] = (int)syscall(SYS_gettid);
+  if (pin.want > 0) { pin_apply(who); }
+}
 
 /* ---- the hardware: registers + FIFOs, or a simulation ------------------------ */
 
@@ -805,12 +846,38 @@ typedef struct {
   volatile uint32_t sync_gen;
   /* what the reader saw */
   uint64_t          words, ticks, peak_words, unknown, overruns, syncs;
+  uint64_t          tick_last;         /* the last tick word's count              */
+  unsigned          tick_run;          /* ticks in a row without a hole           */
+  int               lapped;            /* … and then a hole: the writer lapped us */
   unsigned          flags, peak1, peak2, clips;
   uint64_t          clip_n[2];         /* 5-ms windows with a full-scale sample */
   int64_t           clip_last[2];      /* … the last one (unix s, 0 = none)     */
 } Sk;
 
 static Sk sk;
+
+/* The reader's lag (0.14): how long since it last looked at the writer's
+ * counter, so how old the oldest unread word can be. A ring lasts ring_ms at
+ * the stream's rate (248 ms at 4 224 kS/s): a lag past it is a loss. The
+ * worst of this minute and of the one before, and of the whole run. */
+static struct {
+  int64_t         seen_ns;             /* the last look                            */
+  int64_t         min_ns;              /* this minute's start                      */
+  volatile double cur_ms, prev_ms, max_ms;
+  volatile int64_t max_at_ms;          /* the board's uptime at max_ms             */
+  volatile uint64_t late;              /* looks more than LAG_LATE_MS late         */
+  uint64_t        bursts;              /* read since rate_ns                       */
+  int64_t         rate_ns;
+  volatile double ring_ms;             /* how long the ring lasts at this rate     */
+  int64_t         said_ns;             /* the last line about an overrun …         */
+  unsigned        unsaid;              /* … and the overruns since without one     */
+} lag;
+#define LAG_LATE_MS  50.0
+/* a hole in the ticks (48 000 a second) of this many or more: from 16 on the
+ * words' 7-bit vector number (at 384 kHz) cannot tell how many are missing */
+#define SK_TICK_HOLE 16u
+/* … believed only after this many ticks without one (10 ms) */
+#define SK_TICK_RUN  480u
 
 static const uint16_t sk_rate_reg[4] = { 160, 320, 640, 1280 };   /* stage → stock rate register */
 static int sk_stage_of(uint16_t rate_reg) {
@@ -958,6 +1025,8 @@ static void sk_sync(void) {
   sk.rd_burst = 0;
   memset(sk.stage_idx, 0, sizeof(sk.stage_idx));
   memset(sk.stage_have, 0, sizeof(sk.stage_have));
+  sk.tick_run = 0;                    /* the ticks count from the sync          */
+  sk.lapped = 0;
   for (int s = 0; s < sk.nslots; s++) {
     sk.slot[s].stage = -1;
     sk.slot[s].wr = 0;
@@ -1001,6 +1070,20 @@ static void sk_word(uint64_t w) {
     if (full >= x->wr) { __atomic_store_n(&x->wr, full + 1, __ATOMIC_RELEASE); }
     sk.words++;
   } else if (tag == 0xff) {
+    /* its count since the sync, big-endian in bytes 0 … 5: every one follows
+     * the one before it, unless the writer has overwritten what was not read
+     * yet — a word's own vector number (7 bits) hides that: the samples went
+     * on as if nothing were missing, 248 ms late, and no counter said so
+     * (found 2026-12-30 from Pavel OK2PMU's report) */
+    const uint64_t t = (w & 0xff) << 40 | (w >> 8 & 0xff) << 32 | (w >> 16 & 0xff) << 24 |
+                       (w >> 24 & 0xff) << 16 | (w >> 32 & 0xff) << 8 | (w >> 40 & 0xff);
+    if (sk.tick_run && t == sk.tick_last + 1) {
+      sk.tick_run++;
+    } else {
+      if (sk.tick_run >= SK_TICK_RUN && t - sk.tick_last - 1 >= SK_TICK_HOLE) { sk.lapped = 1; }
+      sk.tick_run = 1;
+    }
+    sk.tick_last = t;
     sk.ticks++;
     sk.flags |= (unsigned)(w >> 48) & 0xff;
   } else if (tag == 0xfe) {
@@ -1022,30 +1105,83 @@ static void sk_word(uint64_t w) {
 
 static volatile int fx_any;
 
+static volatile int sim_lag_ms;          /* ctl sim-lag: the reader stands once, that long */
+
+/* The writer went over words not read yet: every sample's index would be
+ * wrong from here on, so a new sync — every stream's new epoch. A line at
+ * most every 10 s: a board that cannot keep up would fill the log. */
+static void sk_ran_over(double lag_ms) {
+  const int64_t now = mono_ns();
+  sk.overruns++;
+  if (!lag.said_ns || now - lag.said_ns >= 10000000000LL) {
+    char more[48] = "";
+    if (lag.unsaid) { snprintf(more, sizeof(more), "; %u more since the last such line", lag.unsaid); }
+    logf_("the ring ran over (the reader %.0f ms behind, the ring lasts %.0f ms) — a new sync%s", lag_ms,
+          lag.ring_ms, more);
+    lag.said_ns = now;
+    lag.unsaid = 0;
+  } else {
+    lag.unsaid++;
+  }
+  sk_sync();
+  lag.seen_ns = 0;                       /* the sync's own time is not a lag */
+}
+
+/* The reader looks at the writer's counter: the time since the last look. */
+static double lag_look(void) {
+  const int64_t now = mono_ns();
+  const double ms = lag.seen_ns ? (double)(now - lag.seen_ns) * 1e-6 : 0;
+  lag.seen_ns = now;
+  if (now - lag.min_ns >= 60000000000LL) {
+    lag.min_ns = now;
+    lag.prev_ms = lag.cur_ms;
+    lag.cur_ms = 0;
+  }
+  if (ms > lag.cur_ms) { lag.cur_ms = ms; }
+  if (ms > lag.max_ms) {
+    lag.max_ms = ms;
+    lag.max_at_ms = now / 1000000;
+  }
+  if (ms > LAG_LATE_MS) { lag.late++; }
+  if (now - lag.rate_ns >= 1000000000LL) {
+    const double s = (double)(now - lag.rate_ns) * 1e-9;
+    lag.ring_ms = lag.bursts ? (double)SK_NBURSTS * s / (double)lag.bursts * 1e3 : 0;
+    lag.bursts = 0;
+    lag.rate_ns = now;
+  }
+  return ms;
+}
+
 static void *sk_reader(void *arg) {
   (void)arg;
   pthread_setname_np(pthread_self(), "ring");
+  pin_me(PIN_READER);
+  lag.min_ns = lag.rate_ns = mono_ns();
   uint64_t b[SK_BURST / 8] __attribute__((aligned(16)));
   for (;;) {
+    if (sim_lag_ms) {
+      const int ms = sim_lag_ms;
+      sim_lag_ms = 0;
+      usleep((useconds_t)ms * 1000u);
+    }
+    const double late = lag_look();
     const uint32_t wr = (sk.sim ? sk.sim_sts[2] : sk.sts[2]) & 0xffff;
     /* the writer's counter moves at the address phase: the last two bursts
        may still be in flight */
     uint32_t avail = (wr - sk.rd_burst - 2) & (SK_NBURSTS - 1);
     if (avail > SK_NBURSTS - 512) {
-      if (avail < SK_NBURSTS - 2) {   /* not "just behind": it lapped us       */
-        sk.overruns++;
-        logf_("the ring ran over (the reader fell 8 MB behind) — a new sync");
-        sk_sync();
-      }
+      if (avail < SK_NBURSTS - 2) { sk_ran_over(late); }   /* not "just behind": it is about to lap us */
       usleep(500);
       continue;
     }
     if (!avail) { usleep(fx_any ? 200 : 1000); continue; }   /* a fast receiver: ≤ 0.2 ms late */
-    while (avail--) {
+    lag.bursts += avail;
+    while (avail-- && !sk.lapped) {
       sk_burst_copy(b, (sk.sim ? (volatile uint64_t *)sk.sim_ring : sk.ring) + sk.rd_burst * (SK_BURST / 8));
       for (unsigned k = 0; k < SK_BURST / 8; k++) { sk_word(b[k]); }
       sk.rd_burst = (sk.rd_burst + 1) & (SK_NBURSTS - 1);
     }
+    if (sk.lapped) { sk_ran_over(late); }
   }
   return NULL;
 }
@@ -1370,6 +1506,7 @@ static void *skrs_ctl_thread(void *arg) {
 static void *skrs_send_thread(void *arg) {
   (void)arg;
   pthread_setname_np(pthread_self(), "skrs-send");
+  pin_me(PIN_SENDER);
   static uint8_t buf[8 * (SKRS_HDR + 6 * SKRS_MAXN)];
   const size_t dsize = SKRS_HDR + 6 * SKRS_MAXN;
   for (;;) {
@@ -2925,25 +3062,78 @@ static double fpga_temp(void) {
   return isnan(raw) || isnan(off) || isnan(sc) || raw <= 0 ? NAN : (raw + off) * sc / 1000.0;
 }
 
-/* hw_rev=… from the board's EEPROM (the factory environment at 0x1800). */
+/* The board's EEPROM: the factory environment at 0x1800 — U-Boot's: the
+ * CRC-32 of the 1020 bytes after it, then name=value, a NUL after each and
+ * two at the end, the rest filled with 00 or FF. FALSE: not read. */
+#define EE_ENV 1024
+static const char *ee_path = "/sys/bus/i2c/devices/0-0050/eeprom";
+static int ee_read(uint8_t env[EE_ENV]) {
+  int fd = open(ee_path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) { return 0; }
+  const ssize_t n = pread(fd, env, EE_ENV, 6144);
+  close(fd);
+  return n == EE_ENV;
+}
+
+/* Is it whole (0.14, after Pavel OK2PMU's check)? 1 its CRC is right, 0 it
+ * is not, -1 not read. Said, never acted on: which boards and clones ship
+ * with a wrong one is not known. */
+static int ee_crc = -1;
+static void ee_check(void) {
+  uint8_t env[EE_ENV];
+  if (!ee_read(env)) { return; }
+  uint32_t c = 0xffffffffu;
+  for (int i = 4; i < EE_ENV; i++) {
+    c ^= env[i];
+    for (int k = 0; k < 8; k++) { c = c >> 1 ^ (c & 1 ? 0xedb88320u : 0); }
+  }
+  c = ~c;
+  const uint32_t want = (uint32_t)env[0] | (uint32_t)env[1] << 8 | (uint32_t)env[2] << 16 | (uint32_t)env[3] << 24;
+  ee_crc = c == want;
+  if (!ee_crc) {
+    logf_("the EEPROM's environment has a wrong CRC (%08x, it says %08x): its hw_rev may be damaged — "
+          "nothing is refused for it", c, want);
+  }
+}
+
+/* hw_rev=… from it. */
 static void board_rev(char *out, size_t room) {
   snprintf(out, room, "%s", hw.sim || sk.sim ? "SIM" : "?");
-  int fd = open("/sys/bus/i2c/devices/0-0050/eeprom", O_RDONLY);
-  if (fd < 0) { return; }
-  char env[1024];
-  ssize_t n = pread(fd, env, sizeof(env) - 1, 6144);
-  close(fd);
-  if (n <= 0) { return; }
-  env[n] = 0;
-  for (ssize_t i = 0; i < n;) {
+  uint8_t raw[EE_ENV];
+  if (!ee_read(raw)) { return; }
+  const char *env = (const char *)raw + 4;                    /* after the CRC */
+  for (size_t i = 0, n = EE_ENV - 4; i < n;) {
     const char *s = env + i;
-    const size_t l = strnlen(s, (size_t)(n - i));
+    const size_t l = strnlen(s, n - i);
     if (strncmp(s, "hw_rev=", 7) == 0) {
       snprintf(out, room, "%.*s", (int)(l - 7 < 63 ? l - 7 : 63), s + 7);
       return;
     }
-    i += (ssize_t)l + 1;
+    i += l + 1;
   }
+}
+
+/* What start.sh found before it started the agent (a bitstream whose SHA-256
+ * is not the installed one's, another board's card, which load of the FPGA
+ * this is): a line each in a file of its own, into the log — and so to the
+ * PC — and the status. A file, not an option: a start.sh and an agent of two
+ * versions still go together. */
+static const char *notes_path = "/tmp/ionospotter-rp.start";
+static char start_notes[400];
+static void notes_read(void) {
+  FILE *f = fopen(notes_path, "r");
+  if (!f) { return; }
+  char l[LG_TEXT];
+  size_t n = 0;
+  for (int i = 0; i < 8 && fgets(l, sizeof(l), f); i++) {
+    l[strcspn(l, "\r\n")] = 0;
+    if (!*l) { continue; }
+    logf_("start.sh: %s", l);
+    const int k = snprintf(start_notes + n, sizeof(start_notes) - n, "%s%s", n ? "; " : "", l);
+    n = k > 0 && (size_t)k < sizeof(start_notes) - n ? n + (size_t)k : sizeof(start_notes) - 1;
+    if (n >= sizeof(start_notes) - 1) { break; }
+  }
+  fclose(f);
 }
 
 static void json_str(FILE *f, const char *s) {
@@ -2986,8 +3176,12 @@ static void status_json(FILE *f) {
   json_str(f, bd->name);
   fprintf(f, ",\"zynq\":%d,\"idcode\":\"0x%08x\",\"source\":", brd.zynq, brd.idcode);
   json_str(f, brd.why ? brd.why : "");
-  fprintf(f, ",\"trx_image\":%s,\"adc_bits\":%d,\"adc_hz\":%u}", brd.trx_hint ? "true" : "false",
-          skrf ? sk.bit_adc_bits : bd->adc_bits, adc_hz);
+  fprintf(f, ",\"trx_image\":%s,\"adc_bits\":%d,\"adc_hz\":%u,\"eeprom_crc\":%s}", brd.trx_hint ? "true" : "false",
+          skrf ? sk.bit_adc_bits : bd->adc_bits, adc_hz, ee_crc < 0 ? "null" : ee_crc ? "true" : "false");
+  if (start_notes[0]) {
+    fprintf(f, ",\"start_notes\":");
+    json_str(f, start_notes);
+  }
   if (monitor) {
     fprintf(f, ",\"monitor\":");
     json_str(f, monitor_why);
@@ -3004,6 +3198,13 @@ static void status_json(FILE *f) {
             (unsigned long long)sk.clip_n[0], (unsigned long long)sk.clip_n[1],
             (unsigned long long)sk.clip_n[0], (unsigned long long)sk.clip_n[1],
             (long long)sk.clip_last[0], (long long)sk.clip_last[1], sk_board(sk.bit_board)->key, sk.bit_adc_khz);
+    /* 0.14: the reader — its worst lag of the last one to two minutes and of
+     * the run, how long the ring lasts, the two threads' CPUs */
+    fprintf(f, ",\"reader\":{\"lag_ms\":%.1f,\"lag_max_ms\":%.1f,\"lag_max_up_s\":%lld,\"lag_late\":%llu,"
+               "\"ring_ms\":%.0f,\"pin\":%s}",
+            lag.cur_ms > lag.prev_ms ? lag.cur_ms : lag.prev_ms, lag.max_ms, (long long)(lag.max_at_ms / 1000),
+            (unsigned long long)lag.late, lag.ring_ms,
+            pin.want <= 0 ? "false" : pin.ok[PIN_READER] == 1 && pin.ok[PIN_SENDER] == 1 ? "true" : "null");
     pthread_mutex_lock(&skrs.lock);
     char a[32] = "";
     if (skrs.on) { inet_ntop(AF_INET, &skrs.to.sin_addr, a, sizeof(a)); }
@@ -3108,11 +3309,21 @@ static void ctl_handle(int c) {
              (which == 'a' || (which == 'b' && ninst > 1))) {
     hw.force_overflow[which == 'b'] = 1;   /* --sim: as if its FIFO ran over */
     fprintf(f, "ok\n");
+  } else if (skrf && sscanf(line, "pin %u", &secs) == 1 && secs <= 1) {
+    pin.want = (int)secs;
+    for (int i = 0; i < PIN_N; i++) { pin_apply(i); }
+    lag.cur_ms = lag.prev_ms = 0;            /* the lag from here on is this setting's */
+    logf_("the reader and the sender %s", !pin.want ? "on any CPU"
+          : pin.ok[PIN_READER] == 1 && pin.ok[PIN_SENDER] == 1 ? "on CPU 1 and CPU 0" : "could not be given their CPUs");
+    fprintf(f, "ok\n");
+  } else if (sk.sim && sscanf(line, "sim-lag %u", &secs) == 1 && secs <= 5000) {
+    sim_lag_ms = (int)secs;                  /* --sim-skrf: the reader stands once, ms */
+    fprintf(f, "ok\n");
   } else if ((hw.sim || sk.sim) && sscanf(line, "sim-stand %u", &secs) == 1 && secs <= 60) {
     sim_stand_ns = mono_ns() + (int64_t)secs * 1000000000LL;   /* --sim: the server's loops stand */
     fprintf(f, "ok\n");
   } else {
-    fprintf(f, "error: unknown command (status | version | sel a|b MASK | log IP PORT TOKEN RUN SEQ)\n");
+    fprintf(f, "error: unknown command (status | version | sel a|b MASK | pin 0|1 | log IP PORT TOKEN RUN SEQ)\n");
   }
   fclose(f);
 }
@@ -3193,6 +3404,7 @@ static void usage(void) {
           "                 [--ctl PATH] [--orphan-s N] [--read 0|2] [--gso 0|1]\n"
           "                 [--watchdog SECS [--watchdog-after S] [--watchdog-dev PATH] [--watchdog-nowayout PATH]\n"
           "                  [--watchdog-regs PATH]] [--kmsg PATH [--kmsg-window MS]]\n"
+          "                 [--pin 0|1] [--notes PATH] [--eeprom PATH]\n"
           "   --watchdog: the hardware watchdog (/dev/watchdog), fed while the server runs, armed after\n"
           "     --watchdog-after s (120) and only where the kernel lets a clean stop disarm it; on the Zynq's\n"
           "     SWDT it is made to reset the board (RSTEN); --watchdog-regs: a file in place of its registers\n"
@@ -3204,7 +3416,9 @@ static void usage(void) {
           "   A, B: an interface (eth0, mvl0 — port 1024) or addr:port (--sim)\n"
           "   --sel: each instance's input mask (bit r set = receiver r on IN2)\n"
           "   --kmsg: the kernel's messages (/dev/kmsg; the simulations read none without it)\n"
-          "ionospotter-rp ctl [--ctl PATH] status | version | sel a|b MASK | log IP PORT TOKEN RUN SEQ\n"
+          "   --pin: the ring's reader on CPU 1, the sender on CPU 0 (default 1; a simulation 0)\n"
+          "   --notes: what start.sh found (default /tmp/ionospotter-rp.start); --eeprom: a file in its place\n"
+          "ionospotter-rp ctl [--ctl PATH] status | version | sel a|b MASK | pin 0|1 | log IP PORT TOKEN RUN SEQ\n"
           "   log: the agent's log and the kernel's to IP:PORT (UDP, text), the lines after SEQ of RUN first\n");
   exit(2);
 }
@@ -3223,7 +3437,7 @@ int main(int argc, char **argv) {
   if (strcmp(argv[1], "serve") != 0) { usage(); }
   const char *binds = "eth0,mvl0";
   unsigned sel[2] = { 0, 0 };
-  int kmsg = 0;                                     /* --kmsg given */
+  int kmsg = 0, notes = 0;                          /* --kmsg, --notes given */
   for (int i = 2; i < argc; i++) {
     if (strcmp(argv[i], "--sim") == 0) { hw.sim = 1; }
     else if (strcmp(argv[i], "--sim-skrf") == 0) { fpga_opt = 3; }
@@ -3257,6 +3471,9 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--watchdog-regs") == 0 && i + 1 < argc) { wd.regs = argv[++i]; }
     else if (strcmp(argv[i], "--kmsg") == 0 && i + 1 < argc) { kmsg_path = argv[++i]; kmsg = 1; }
     else if (strcmp(argv[i], "--kmsg-window") == 0 && i + 1 < argc) { kmsg_window_ms = atoi(argv[++i]); }
+    else if (strcmp(argv[i], "--pin") == 0 && i + 1 < argc) { pin.want = atoi(argv[++i]) != 0; }
+    else if (strcmp(argv[i], "--notes") == 0 && i + 1 < argc) { notes_path = argv[++i]; notes = 1; }
+    else if (strcmp(argv[i], "--eeprom") == 0 && i + 1 < argc) { ee_path = argv[++i]; }
     else { usage(); }
   }
   int rfd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -3279,6 +3496,10 @@ int main(int argc, char **argv) {
   }
   parse_bind(&inst[0], spec);
   if (second) { parse_bind(&inst[1], second); }
+  const int sim = hw.sim || fpga_opt == 3 || fpga_opt == 4;
+  if (pin.want < 0) { pin.want = !sim; }
+  if (notes || !sim) { notes_read(); }
+  if (!sim || strncmp(ee_path, "/sys/", 5) != 0) { ee_check(); }
   board_find();
   hw_map();
   if (fpga_opt >= 2 && fpga_opt <= 4 && sk_init(fpga_opt >= 3, fpga_opt == 4) < 0) { monitor = 1; }

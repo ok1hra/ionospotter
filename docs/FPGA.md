@@ -335,7 +335,9 @@ harmless, the same on every board.)
   receivers' buffers at one index range; a reset (start, overflow, a new
   rate or receiver count) re-anchors it — with its partner when paired —
   at a common index and starts a new epoch, as on stock. The ring running
-  over (the reader 8 MB behind) means a new sync.
+  over (the reader 8 MB behind) means a new sync; since agent 0.14 the tick
+  words tell it, before that it was nearly never seen (REDPITAYA.md "The
+  reader, and what it loses").
 - **SKRS, the skimmer's stream** (P1 cannot mix rates): control `SKRC` to
   port 1025 of eth0 — start (n streams: id, Hz, rate 0 = 48 … 3 = 384 k,
   input 1|2), stop, keep-alive every second (5 s without one = stopped;

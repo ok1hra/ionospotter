@@ -69,6 +69,11 @@ spotter is offline by nature).
 
 ## Updates
 
+The managed board follows: an agent older than the one the new version
+carries is updated by itself after the restart (`[rp] auto_update`,
+REDPITAYA.md "The agent follows IonoSpotter"). A version swapped back out
+leaves the newer agent on the board: the older IonoSpotter runs with it.
+
 (`[update]`, `src/headless/update.c`, `update.h`; 2026-11-22 at Dan's
 request.) `mode` auto (default) | notify | off, `hour_utc` 3. Once a day
 (the last check's time is kept: a restart sends no extra request; a failed

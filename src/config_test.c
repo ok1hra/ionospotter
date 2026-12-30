@@ -1867,6 +1867,12 @@ int main(void) {
 
     ok = parse(&c, "[radio]\nhost=a\n[rp]\nboard=auto\n[bands]\n20m=14045500\n", &e);
     check("board=auto: no board named, fs_dbm the board's (NAN)", ok && !c.rp_board && isnan(c.rp_fs_dbm));
+    check("[rp] auto_update: on unless the file says off (the agent follows IonoSpotter)", ok && c.rp_auto_update);
+    {
+      SkimHdConfig u;
+      check("… auto_update=false", parse(&u, "[radio]\nhost=a\n[rp]\nauto_update=false\n[bands]\n20m=14045500\n", NULL) && !u.rp_auto_update);
+      skim_hd_config_clear(&u);
+    }
     if (ok) { skim_hd_config_clear(&c); }
     g_clear_error(&e);
 

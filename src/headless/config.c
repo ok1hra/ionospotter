@@ -101,6 +101,8 @@ static const char DEFAULT_CONFIG[] =
   "#board=auto\n"
   "# the input's full scale in dBm (the S-meter's 0 dBFS); empty = the board's\n"
   "#fs_dbm=\n"
+  "# after an update of IonoSpotter the board's older agent is updated too\n"
+  "#auto_update=true\n"
   "\n[bands]\n"
   "# name=centre Hz [modes], in receiver order (RX1 first). At 96 kHz a band\n"
   "# spans its centre +-48 kHz. modes (the band x mode matrix of Settings ->\n"
@@ -1316,6 +1318,8 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       g_free(bd);
     }
   }
+  /* [rp] auto_update (2026-12-30, Dan): the board's agent follows this program */
+  if (!opt_bool(kf, "rp", "auto_update", TRUE, &h->rp_auto_update, path, error)) { return FALSE; }
   /* [rp] fs_dbm: the input's full scale (the S-meter's 0 dBFS), blank = the board's */
   h->rp_fs_dbm = NAN;
   if (given(kf, "rp", "fs_dbm", NULL)) {
@@ -3181,7 +3185,7 @@ gboolean skim_hd_config_load(SkimHdConfig *cfg, const char *path, GError **error
 
 const char *const SKIM_HD_EDITABLE[] = {
   "radio.type", "radio.host", "radio.rate", "radio.clock_ppm", "rp.mode", "rp.stream", "rp.b_host", "rp.b_rate",
-  "rp.in1_name", "rp.in2_name", "rp.board", "rp.fs_dbm", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty", "phase.merged_ohf",
+  "rp.in1_name", "rp.in2_name", "rp.board", "rp.fs_dbm", "rp.auto_update", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty", "phase.merged_ohf",
   "ohf.dials", "ohf.narrow", "ohf.deep", "ohf.save", "ohf.keep_days", "ohf.max_mb",
   "bands", "schedule",
   "decode.engine", "decode.log", "decode.suppress_cw_on_rtty", "decode.rtty_adaptive",

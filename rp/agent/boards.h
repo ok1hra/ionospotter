@@ -10,6 +10,13 @@
 
 #include <string.h>
 
+/* The agent's version, for the PC too: a board with an older one is brought
+ * to this one after IonoSpotter's own upgrade ([rp] auto_update). It goes up
+ * with every change of the agent, of what start.sh does and of a bitstream —
+ * nothing else tells a board that something newer is there. */
+#define SK_AGENT_MAJOR 0
+#define SK_AGENT_MINOR 14
+
 enum {
   SK_BOARD_UNKNOWN = 0,
   SK_BOARD_122_16 = 1,       /* STEMlab 122.88-16 SDR                         */

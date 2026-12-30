@@ -13,7 +13,12 @@ choices. Protocol 1 itself is in `docs/HPSDR-P1.md`. Written for the STEMlab
 
 - What IonoSpotter may do to the board at all — the manager's explicit
   action, the password never stored, never while another client streams
-  unless confirmed — is CLAUDE.md's ground rule "Read-only to the radio".
+  unless confirmed; by itself nothing but bringing an older agent of its
+  own up to date — is CLAUDE.md's ground rule "Read-only to the radio".
+- **The agent's version goes up with every change of the agent, of the
+  start.sh the install writes and of a bitstream** (`SK_AGENT_MAJOR`,
+  `SK_AGENT_MINOR` in `rp/agent/boards.h`): a board is brought up to date
+  by that number alone ("The agent follows IonoSpotter").
 - **After any change on the board** (the agent, start.sh, a bitstream, the
   install), run the new-user install check again before a release (Dan,
   2026-11-25): "Verified on rp-f08908" under "Managing the board" below.
@@ -133,6 +138,45 @@ One process replaces both stock servers on the same bitstream.
   (r+1) kHz above its centre, −12 dBFS on IN1, −26 dBFS on IN2), so the
   `rp-agent` gate runs the real agent against the engine's client on the
   build machine.
+
+## The reader, and what it loses (agent 0.14)
+
+On IonoSpotter's own bitstream the FPGA writes every sample into a ring of
+8 MB; one thread of the agent (`sk_reader`, "ring") empties it, another
+(`skrs-send`) sends. From Pavel OK2PMU's description of the agent on
+OK2PMU's own 122.88-16 (2026-12-30), 22 slots at 4.2 MS/s:
+
+- **A ring that ran over was nearly never counted** (until 0.13). The ring
+  lasts 248 ms at 4 224 kS/s. The reader compared its place with the
+  writer's only within the ring, so a lag was seen only when it happened to
+  end in the ring's last 512 bursts of 65 536 — about 1 % of cases. Any
+  other shifted every sample after it by whole rings: a word's own vector
+  number has 7 bits and cannot tell. Nothing was lost by any counter, here
+  or on the board, the samples only came 248 ms late (measured on a
+  simulated ring: stalls of 260 to 1000 ms, 0 of them counted). Now the
+  tick words tell: 48 000 a second, each with its count since the sync. A
+  hole of 16 or more after 480 without one = the writer lapped the reader:
+  counted, said in the log (a line at most every 10 s) and a new sync, so
+  the streams start a new epoch as after any overrun. Gate `rp-stream`
+  (`ctl sim-lag MS`): 150 ms loses nothing, 450, 800 and 1250 ms are each
+  counted once.
+- **How late it was** is said before it loses anything: `ctl status`
+  "reader" {lag_ms, the worst of the last one to two minutes; lag_max_ms,
+  since the agent started, and when; lag_late, looks more than 50 ms late;
+  ring_ms, how long the ring lasts at the rate it runs; pin}. It goes on
+  into status.json `redpitaya` (from outside null) and the tile *reader*
+  in Statistics → Red Pitaya.
+- **A CPU each** (Pavel OK2PMU's): the reader on CPU 1, the sender on
+  CPU 0 beside the network's interrupts, the rest where the kernel puts
+  them (`pin_apply`, sched_setaffinity by thread). On by default on a
+  board, off in a simulation; `--pin 0|1`, and live `ctl pin 0|1`, which
+  starts the lag of the last minutes anew — so one evening on one board
+  compares both. A refusal is said (`pin` null) and changes nothing else.
+  **Not measured on our own board yet**, nor with Fast RX, whose own sender
+  shares CPU 0: to be done before a release says it helps.
+- **The EEPROM's CRC-32** (U-Boot's, over the 1020 bytes after it) is
+  checked and said (`hw.eeprom_crc`), never acted on: which boards and
+  clones ship with a wrong one is not known.
 
 ## The hardware watchdog (agent 0.9)
 
@@ -663,6 +707,69 @@ work on the board"):
   from either IP refuses it unless the manager confirms (`take_over`) —
   this skimmer's own stream does not count. A reinstall keeps the card's
   inputs and the first backup.
+- **What start.sh checks** (agent 0.14; the checks are Pavel OK2PMU's, from
+  the start.sh of OK2PMU's station — there a failed one stops the start,
+  here none leaves a board without a receiver for something that is not
+  sure). The install writes what it found and put there into start.sh
+  (`was_hw`, `was_zynq`, `sum_agent`, `sum_bit`), and at each start:
+  - a bitstream of another SHA-256 is not loaded: the board's own receiver
+    in its place (Pavel Demin's bitstream on the 122.88-16);
+  - an agent of another SHA-256 is said, and runs;
+  - the card in another board — another Zynq, or an `hw_rev` of another
+    clock (122 or 125) — loads nothing, the agent only watches. Another
+    revision of the same board, or what cannot be read, says nothing;
+  - `/tmp/needs-reboot` loads nothing, on the 122.88-16 too;
+  - the FPGA loaded more than once since the board started is said.
+
+  What it finds goes to `/tmp/ionospotter-rp.start`, which the agent reads
+  at its start: into its log (so the PC's), `ctl status` "start_notes" and
+  Settings, step 3. A file, not an option of the agent: a start.sh and an
+  agent of two versions still go together.
+- **One IP address, SSH by key alone** (Pavel OK2PMU's too; step 3, `adv`;
+  `second_ip`, `key_only`; `--board-options one-ip|two-ips|key-only|password`).
+  Both as the card has them until asked otherwise, at first two addresses
+  and the password. One address (IonoSpotter's bitstream on a board of 16
+  slots or more): `bind=eth0`, no mvl0 made — SKRS needs eth0 alone, and
+  all 24 slots are its; an mvl0 already there is not deleted (it goes at
+  the next power cycle). Key alone: start.sh puts `PasswordAuthentication
+  no` before sshd's configuration at each start, only while the card holds
+  a key and `sshd -t` takes it; Uninstall takes it out. The key lost: put
+  the card into a PC and write `key_only=0` in its start.sh.
+- **Whose start.sh.** The last line of ours is the SHA-256 of the rest
+  (`# ionospotter-sum:`), so any PC tells it (`board.start_sh`): `ours`,
+  `changed` since, `old` (written before 0.14, no sum), `other` (somebody's
+  own that starts our agent), nothing (the card's own). A changed or other
+  one goes only when the manager confirms it (`replace`; `--board-options
+  replace-start`), and so does one that a boot script of the card checks
+  (`boot_guard`: a `/etc/local.d/*.start` with sha256 in it, as OK2PMU's —
+  with another start.sh that board would receive nothing after its next
+  start). Whatever is not `ours` is kept beside as `start.sh.kept1`, `2` …,
+  never over another. `sel` renews the sum, and leaves a checked start.sh
+  alone: the inputs then hold until the next start, and it says so.
+- **It does not run: the one before it back.** An install keeps what it
+  replaces in `apps/ionospotter_rp/prev/`. When the new agent does not
+  answer within 10 s of start.sh's end (40 s at most), is not this build's,
+  or runs without the bitstream asked for, those files go back and their
+  start.sh runs — never beside one still running: then only the card is put
+  back, and it asks for the board to be switched off and on.
+- **The agent follows IonoSpotter** (`[rp] auto_update`, default on; Dan,
+  2026-12-30: "je potreba vyresit, aby po upgrade ionospotteru oslo
+  automaticky take k update agenta"). A board whose agent is older than the
+  one this build carries (by the version, never the hash: a newer one is
+  never taken back, two PCs with two versions never fight) gets the same
+  Install, by itself: from 20 s to 15 min after IonoSpotter starts (its own
+  upgrade has just restarted it), else in the hour of `[update] hour_utc`,
+  tried every 5 min. Never: while another client streams (this spotter's
+  own streams, IP B's too, do not count), while somebody listens on Fast RX,
+  over a start.sh that is not `ours` or `old` or that a boot script checks,
+  with `/tmp/needs-reboot`, or without room on the card for the way back.
+  Then it waits and says why (Settings, step 3; the log). One that did not
+  run is put back and remembered (`<state>/rp/update-failed`): the same
+  agent is not tried again by itself, the next one is, Install always. The
+  source finds the board again by itself, `[hub] join` does not take it for
+  lost meanwhile (4 min). An `old` start.sh edited by hand cannot be told
+  from ours unless it has a sha256 in it; it is kept beside. Gates
+  `rp-manage-start`, `rp-auto-update` (ionospotter against the fake board).
 - **The board's SSH host keys.** Pavel's image makes new ones at every
   boot (only the RSA key is in its overlay — measured 2026-11-25: ed25519,
   ecdsa, dsa dated the boot), so a pinned host key fails after any reboot.
@@ -722,7 +829,8 @@ work on the board"):
   when kept.
 - **Status**: `ctl status` every 10 s while the agent runs the board.
 
-The gate `rp-manage` runs all of it against a fake board (a fake ssh, the
+The gate `rp-manage-start` runs the start.sh the install writes, whole, in a
+sandbox under BusyBox's sh. The gate `rp-manage` runs all of it against a fake board (a fake ssh, the
 real agent in `--sim`): the 122.88-16 as before, then the same card as a
 TRX-duo (its receiver kept and watched, its bitstream and its fast
 variant, `/tmp/needs-reboot`, `[rp] board` against the Zynq, an unknown

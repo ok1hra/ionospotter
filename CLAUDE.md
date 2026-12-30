@@ -71,7 +71,9 @@ running ones update themselves by it. → docs/SERVER.md.
   place of Pavel Demin's servers, sets each receiver's input, and uninstalls
   it again (Pavel's start.sh back) — never on its own, and never while
   another client streams from the board unless the manager confirms it
-  (`docs/REDPITAYA.md`).
+  (`docs/REDPITAYA.md`). The one thing it does by itself (Dan, 2026-12-30):
+  after IonoSpotter's own upgrade it brings an older agent of its own up to
+  date (`[rp] auto_update`), never over a start.sh that is not ours.
   Since 2026-12-19 (Dan) the skimmer may also serve the IQ it receives to
   other programs on the LAN as a Red Pitaya (`[share]`, `docs/SHARE.md`):
   **a client of the shared IQ never reaches the radio** — its receivers
@@ -255,7 +257,10 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   remote reboot without asking; after any change on the board re-run the
   new-user install check. Its log and its kernel's come over UDP into
   `<state>/ionospotter/rp-log.txt` (`src/headless/rp_log.c`, agent 0.13).
-  Gates `rp-agent`, `rp-manage`, `rp-watchdog`, `rp-log`.
+  A change of the agent, start.sh or a bitstream = a new `SK_AGENT_MINOR`
+  (boards.h): `[rp] auto_update` goes by it alone. Gates `rp-agent`,
+  `rp-stream`, `rp-manage`, `rp-manage-start`, `rp-auto-update`,
+  `rp-watchdog`, `rp-log`.
   → docs/REDPITAYA.md ("Rules for work on the board", "Managing …").
 - **Fast RX** (`[fastrx] enabled`, `access` default lan; `[rp]
   stream=skrs-fast`; `src/headless/fastrx.c`, `/ws/fastrx`, `web/rx.html`,

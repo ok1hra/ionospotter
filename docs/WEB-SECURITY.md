@@ -154,7 +154,8 @@ socket is closed with "login".
 A client from outside — not free in the sense above, signed in or not, and
 whether sign-in is on or off — gets no machine readings either: in
 `status.json` packets/s, the waterfall's listeners' CPU, CW v4's load
-(`v4`), the process's memory (`memory`), the Red Pitaya's load and memory
+(`v4`), the process's memory (`memory`), the Red Pitaya's load and memory,
+its reader's lag and overruns (`lag_ms`, `lag_max_ms`, `ring_ms`, `overruns`)
 and the receive buffer's sizes (`rmem_max`, `rmem_want`) are `null` (the
 workers' status the hub passes on too), and the shared IQ (`share`, its
 programs are the LAN's own) is `null`. In `stats.json` the Red Pitaya's

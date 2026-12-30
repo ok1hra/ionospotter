@@ -7232,6 +7232,30 @@ function boardUi() {
 const rpHost = () => ((($('[name="radio.host"]') || {}).value || '').split(',')[0] || '').split('@')[0].trim();
 // the board runs exactly what this build carries for the chosen stream: the
 // agent and (on IonoSpotter's bitstream) the bitstream, by SHA-256
+// the card's own choices beside the bitstream: a tick says what the card has
+// until somebody touches it (then `rpAsk` holds the word until it is there)
+const rpAsk = { one: null, key: null };
+function rpOneIpMay(d, want) {
+  const b = (d && d.board) || {}, x = boardByKey(b.key);
+  return want !== 'stock' && !(x && x.slots < 16);
+}
+const rpOneIs = (b) => b.second_ip === '0', rpKeyIs = (b) => b.key_only === '1';
+function rpChoices(d, want) {
+  const o = {};
+  const b = (d && d.board) || {};
+  if (rpAsk.one != null && rpAsk.one !== rpOneIs(b) && rpOneIpMay(d, want)) o.second_ip = rpAsk.one ? '0' : '1';
+  if (rpAsk.key != null && rpAsk.key !== rpKeyIs(b)) o.key_only = rpAsk.key ? '1' : '0';
+  return o;
+}
+// a start.sh that is not as IonoSpotter wrote it, or one the board's boot
+// script checks: what the question before Install and Uninstall says of it
+function rpReplaces(d) {
+  const b = (d && d.board) || {};
+  if (b.boot_guard) return `${b.boot_guard} on the board checks start.sh by its SHA-256: with another start.sh the board receives nothing after its next start, until you change that file too.`;
+  if (b.start_sh === 'changed') return 'The card\'s start.sh was changed by hand since IonoSpotter wrote it. It will be replaced; a copy stays beside it as start.sh.keptN.';
+  if (b.start_sh === 'other') return 'The card\'s start.sh is somebody\'s own, not IonoSpotter\'s. It will be replaced; a copy stays beside it as start.sh.keptN.';
+  return '';
+}
 function rpUpToDate(d, want) {
   const b = (d && d.board) || {};
   if (!d || !d.connected || !b.installed) return false;
@@ -7240,6 +7264,7 @@ function rpUpToDate(d, want) {
   if (d.agent_sha && b.sha_agent && d.agent_sha !== b.sha_agent) return false;
   if (want === 'ionospotter' && d.bit_sha && b.sha_bit !== d.bit_sha) return false;
   if (want === 'ionospotter-fast' && d.bit_fast_sha && b.sha_bit_fast !== d.bit_fast_sha) return false;
+  if (d === rp.d && Object.keys(rpChoices(d, want)).length) return false;
   return true;
 }
 const rpSaved = () => (cfg.data && cfg.data.values ? cfg.data.values['rp.stream'] || 'p1' : 'p1');
@@ -7272,8 +7297,22 @@ function rpSteps() {
   else if (up) rpStep('install', 'ok', 'the board runs this build\'s agent and bitstream');
   else {
     const has = /^ionospotter(-fast)?$/.test(b.fpga || '') ? b.fpga : 'stock';
-    rpStep('install', 'fail', !b.installed ? 'not installed' : has !== want ? `the board runs ${rpBitName(has)}` : 'the board runs an older version');
+    rpStep('install', 'fail', !b.installed ? 'not installed' : has !== want ? `the board runs ${rpBitName(has)}`
+      : Object.keys(rpChoices(d, want)).length ? 'a tick here is not on the board yet' : 'the board runs an older version');
   }
+  // … what the card has beside it, and what the board or the agent's update says
+  $('#rp-one-ip-l').hidden = !rpOneIpMay(d, want);
+  $('#rp-one-ip').checked = rpAsk.one != null ? rpAsk.one : rpOneIs(b);
+  $('#rp-key-only').checked = rpAsk.key != null ? rpAsk.key : rpKeyIs(b);
+  const said = [], u = d.update, st = d.status || {};
+  if (u && u.state === 'done') said.push(['', `the agent was updated by itself, ${u.from} → ${u.to}`]);
+  if (u && u.state === 'waiting') said.push(['warn', `the agent's update ${u.from} → ${u.to} waits: ${u.why}`]);
+  if (u && u.state === 'failed') said.push(['warn', `the agent's update ${u.from} → ${u.to} failed and is not tried again by itself: ${u.why}`]);
+  if (st.start_notes) said.push(['', `the board's start: ${st.start_notes}`]);
+  if (st.hw && st.hw.eeprom_crc === false) said.push(['', 'the board\'s EEPROM has a wrong checksum — its model may be read wrong']);
+  const saidEl = $('#rp-said');
+  saidEl.hidden = !said.length;
+  saidEl.innerHTML = said.map(([c, t]) => `<span${c ? ` class="${c}"` : ''}>${esc(t)}</span>`).join('');
   // 4 saved
   const dirty = cfg.dirty || ($('[name="rp.stream"]') || {}).value !== rpSaved();
   if (m.save) rpStep('save', m.save[0], m.save[1]);
@@ -7333,14 +7372,15 @@ async function rpGo() {
     if (rpUpToDate(d, want)) {
       say('install', 'ok', 'already there — skipped');
     } else {
-      const take = $('#rp-take').checked;
-      if (!confirm(`Put IonoSpotter's agent and ${rpBitName(want)} on the Red Pitaya?\n\n` +
+      const take = $('#rp-take').checked, over = rpReplaces(d), choices = rpChoices(d, want);
+      if (!confirm(`Put IonoSpotter's agent and ${rpBitName(want)} on the Red Pitaya?\n\n` + (over ? `${over}\n\n` : '') +
                    'The board\'s streams stop for about a minute' + (take ? ' — another client\'s too.' : '.') +
                    ' Pavel Demin\'s start.sh is kept and comes back with Uninstall.')) { say('install', '', 'not done (cancelled)'); return; }
       say('install', 'run', 'installing…');
-      await post('api/redpitaya', new URLSearchParams({ action: 'install', fpga: want, ...(take ? { take_over: '1' } : {}) }));
+      await post('api/redpitaya', new URLSearchParams({ action: 'install', fpga: want, ...choices, ...(over ? { replace: '1' } : {}), ...(take ? { take_over: '1' } : {}) }));
       d = await rpWait();
       if (d.error) { fail('install', d.error); return; }
+      rpAsk.one = rpAsk.key = null;
       if (!rpUpToDate(d, want)) { fail('install', 'installed, but the board does not report this build\'s files'); return; }
       say('install', 'ok', 'done');
     }
@@ -7397,18 +7437,21 @@ on('#rp-connect', 'click', () => {
 });
 on('#rp-pw', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#rp-connect').click(); } });
 on('#rp-install', 'click', () => {
-  const take = $('#rp-take').checked;
-  if (!confirm(`Install IonoSpotter's agent on the Red Pitaya, on ${rpBitName(rpBitWant())}${fastOn() ? ' (16 slots + 4 fast receivers)' : ''}?\n\n` +
+  const take = $('#rp-take').checked, over = rpReplaces(rp.d), choices = rpChoices(rp.d, rpBitWant());
+  if (!confirm(`Install IonoSpotter's agent on the Red Pitaya, on ${rpBitName(rpBitWant())}${fastOn() ? ' (16 slots + 4 fast receivers)' : ''}?\n\n` + (over ? `${over}\n\n` : '') +
                'Pavel Demin\'s start.sh is kept (start.sh.pavel) and comes back with Uninstall. ' +
                'Both IPs\' streams stop for a moment while the agent takes over' + (take ? ' — including another client\'s.' : '.'))) return;
   // the bitstream follows Stream (Dan, 2026-11-27): SKRS needs the decoder's, Original runs on Pavel Demin's
   const fpga = rpBitWant();
-  rpAction({ action: 'install', ...(take ? { take_over: '1' } : {}), fpga });
+  rpAsk.one = rpAsk.key = null;                         // from here the card's word again
+  rpAction({ action: 'install', ...choices, ...(over ? { replace: '1' } : {}), ...(take ? { take_over: '1' } : {}), fpga });
 });
+on('#rp-one-ip', 'change', (e) => { rpAsk.one = e.target.checked; rpSteps(); });
+on('#rp-key-only', 'change', (e) => { rpAsk.key = e.target.checked; rpSteps(); });
 on('#rp-uninstall', 'click', () => {
-  const take = $('#rp-take').checked;
-  if (!confirm('Put Pavel Demin\'s start.sh back and run it? IonoSpotter\'s agent leaves the board.')) return;
-  rpAction({ action: 'uninstall', ...(take ? { take_over: '1' } : {}) });
+  const take = $('#rp-take').checked, over = rpReplaces(rp.d);
+  if (!confirm('Put Pavel Demin\'s start.sh back and run it? IonoSpotter\'s agent leaves the board.' + (over ? `\n\n${over}` : ''))) return;
+  rpAction({ action: 'uninstall', ...(over ? { replace: '1' } : {}), ...(take ? { take_over: '1' } : {}) });
 });
 on('#rp-ext-apply', 'click', () => {
   const sel = (rp.d && rp.d.board && rp.d.board.sel || '').split(',').map((v) => parseInt(v, 16) || 0);
@@ -7486,6 +7529,14 @@ function renderRp(x, g) {
     tile('bitstream', `decoder${r.bit_version ? ` ${esc(r.bit_version)}` : ''} · ${r.slots || (rb0 && rb0.slots) || 24} slots${r.bitstream === 'skrf-fast' ? ' + 4 fast RX' : ''}` +
       (oldFast ? '<br><small class="temp hot">old — reinstall</small>' : ''),
       oldFast ? 'this fast bitstream computes its fast receivers even while nobody listens, so the board runs hotter: Settings → Receiver → Red Pitaya → Reinstall the agent + IonoSpotter\'s own bitstream with the fast receivers (docs/FASTRX.md)' : 'docs/FPGA.md');
+  }
+  if (r && r.lag_ms != null) {
+    // agent 0.14: a ring that ran over is always seen; before it nearly none was
+    const over = r.overruns || 0, near = r.ring_ms > 0 && r.lag_max_ms > r.ring_ms / 2;
+    tile('reader', `${near || over ? '<span class="warn">' : ''}${fmt(r.lag_ms)} ms${near || over ? '</span>' : ''}<br>` +
+      `<small${over ? ' class="temp hot"' : ''}>${over ? `ran over ${fmt(over)}×` : r.ring_ms > 0 ? `of ${fmt(r.ring_ms)} ms` : 'late'}</small>`,
+      `how late the board's reader got to the samples: at worst ${fmt(r.lag_ms, 1)} ms in the last minutes, ${fmt(r.lag_max_ms, 1)} ms since the agent started. ` +
+      `The board's memory holds ${r.ring_ms > 0 ? `${fmt(r.ring_ms)} ms` : 'some 250 ms'} at this rate; past that samples are lost and every band starts anew — ${over ? `${fmt(over)}× since the agent started` : 'never since the agent started'}`);
   }
   const rb = status && status.rp_bands;
   if (rb && rb.length) {
