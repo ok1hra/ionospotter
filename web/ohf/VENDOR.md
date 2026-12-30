@@ -21,7 +21,22 @@ the same stream. STATION in the palette is the station's own
 | ohf-files.js | `OhfFiles`: the file stream's header and receiver (kept for completeness; the station puts the files together) |
 
 - Upstream of the port: https://github.com/ok1hra/wifilt, `data/` (© 2026 RemoteQTH.com)
-- Pinned commit: 82ca7c381a097dd70b5d006fa775167127dfe68d (2026-12-23, "OHF:
+- Pinned commit: e74465adf33fd7bfa007eadec4bc1c43fc2416d8 (2026-12-30, "OHF: open-hf-2800
+  v0.7.1-beta.2 receiver: G1H, the new OHFD schemas") — upstream
+  v0.7.1-beta.2 (commit fe174cd9a12f5e241c39877482543a87e2d057dd,
+  `OHF_UPSTREAM_COMMIT`): ohf-core.js the wide gear G1H (index 16, in the
+  header 8 without the narrow flag); ohf-deep.js v0.7's schemas 1, 2, 5, 6
+  and 7, the blanking by 2-s blocks and our `blankWide` before it, the LLR
+  cap, BP's channel input clamped, the SNR over the quiet bins, and faster
+  with the same decodes: BP's check nodes by exp and log, a pair's
+  likelihoods by one exp each, OSD's byte tables (`src/ohf/ohf_deep.c` the
+  same, docs/OHF.md "v0.7.1's price"); ohf-l2.js the flags WIDE_G1H and
+  FAST_TURN, a SACK's G1H. Not taken: v0.7.0's rework of the burst
+  equaliser (docs/OHF.md "Not ported"). Also in these files, from WIFILT's
+  380b129 and 0d8fdda (a transmitting station's; the receiver unchanged):
+  ohf-demod.js the BUSY floor falls only to a level that lasted 0.5 s,
+  ohf-modem.js and ohf-phy.js send Short-SACKs.
+- Before: 82ca7c381a097dd70b5d006fa775167127dfe68d (2026-12-23, "OHF:
   open-hf-2800 v0.6.1-beta.3 receiver: split-geometry narrow gears,
   Short-SACK") — upstream
   v0.6.1-beta.3 (commit 50a75f4d113e393e40cf5f72cabbd670d8cf8165,
@@ -90,13 +105,13 @@ the same stream. STATION in the palette is the station's own
   frequencies — are `src/headless/ohf_dials.c` and `OHF_DIALS` in
   `web/app.js`, made by `tools/ohf-dials.py` from the same upstream profiles.
 - sha256:
-  ohf-core.js `faab074cfd3a749fc24e053b9647148597be2ac986ff285932683b2ab85bee56`,
-  ohf-phy.js `3de4a52951570d6ed6d160e231e5922b66ee131aa188fb000ec6769826f97dd4`,
-  ohf-deep.js `52c7546dd15eef388db244cdbb833f7c409a1ed36cdd51de9948722b362efc98`,
-  ohf-demod.js `a982da0a1982488feb92c4593cda4fbe06bf5fd4099923843d3f6560b5d1f371`,
-  ohf-modem.js `d62166d7d0bcf6044c717602208717906d340fb3c5f58384e6660f57edaeb042`,
+  ohf-core.js `750750136e84fdf30a1b28d71543443ed216ea898a3f161b59b0165fedee2569`,
+  ohf-phy.js `9e42632878ac7a12f097b670328879776b7af301576a9fc275aacf33d94837e3`,
+  ohf-deep.js `79db957800a56bb1d297f0a9f7e203c32da515092ac760a06653193e7fa1adf4`,
+  ohf-demod.js `18b37f68dbd1c3fc3e227a094587e759804acbeb87d98ab6b91b215b0b7d9e13`,
+  ohf-modem.js `88daf94d989b380b2ceeb35d1993a9d43872602883db3b43e022522dc47f6ada`,
   ohf-rx.js `144f7c36dda6c33f4b219d8cfd7e24b546d11d002e0e8804b5413df363c1c3ee`,
-  ohf-l2.js `a65ce9888176566dac8ffe59475e8593fcd95f3b246f7238f1811cb48e0dc3fb`,
+  ohf-l2.js `766714ecc10f24dfe8774fe510ac9a89b8e207731d2e24cf45b1877596731f23`,
   ohf-zlib.js `d85ad1d250649620db8f0d19dfc7b3101d24e695d3499cef731df199f261cd9f`,
   ohf-files.js `b31ffc386f84e9e2c812e7438052e6702554e94a798e11f0d18b0cf9a5967dfc`
 - License: WIFILT's port GPL-3.0-or-later (as this project); open-hf-2800

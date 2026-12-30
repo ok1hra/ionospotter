@@ -1,6 +1,6 @@
 # OHF: open-hf-2800's receiver (and, for the gates, its transmitter) ported to
-# C from WIFILT's JavaScript port — first at upstream 5ae4fb7, now at 50a75f4
-# (v0.6.1-beta.3; ohf_rx.h's head names each step). libm, pthreads, and FFTW
+# C from WIFILT's JavaScript port — first at upstream 5ae4fb7, now at fe174cd
+# (v0.7.1-beta.2; ohf_rx.h's head names each step). libm, pthreads, and FFTW
 # (double, and float for the CFO bank) for the burst search (ohf_demod.c).
 # -ffp-contract=off: no fused multiply-adds, so the sums stay the JS's (and
 # upstream NumPy's) in order — the gate compares against their vectors.
@@ -35,9 +35,12 @@ ionospotter_ohf_sens = executable('ionospotter-ohf-sens', 'ohf_sens.c',
 ionospotter_ohf_ref = executable('ionospotter-ohf-ref', 'ohf_ref.c',
   c_args : ['-O2', '-ffp-contract=off'],
   dependencies : [ohf_dep, cc.find_library('dl', required : false)])
-test('ohf-ref', ionospotter_ohf_ref, args : ['--reps', '3'], timeout : 300)
+# its three parts beside each other: libohf's bursts to ours, ours to libohf, noise to both
+test('ohf-ref', ionospotter_ohf_ref, args : ['--part', '1'], timeout : 300)
+test('ohf-ref-tx', ionospotter_ohf_ref, args : ['--part', '2'], timeout : 300)
+test('ohf-ref-noisy', ionospotter_ohf_ref, args : ['--part', '3', '--reps', '3'], timeout : 300)
 
-# The OHFD gate (ohf_deep.c, open-hf-2800 v0.6.0's Deep-SNR beacons):
+# The OHFD gate (ohf_deep.c, open-hf-2800 v0.7.1's Deep-SNR beacons):
 # upstream's C99 reference encoder's vectors, its decode tests, every tier
 # through AWGN, noise alone, SIC, the scanner on a 12 kHz stream.
 # `ionospotter-ohfd-test --sweep` = decode rate against SNR (a bench).

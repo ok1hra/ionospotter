@@ -8,14 +8,15 @@
  * ABI-1 types are declared below from the SDK's include/ohf.h (MIT), so the
  * build needs nothing of it.
  *
- *   ionospotter-ohf-ref [LIBOHF.so] [--reps N] [--seed N] [--verbose]
+ *   ionospotter-ohf-ref [LIBOHF.so] [--part 1|2|3] [--reps N] [--seed N] [--verbose]
+ *   (--part: one of the three below — the gate runs them beside each other)
  *
  * The library: the argument, else SKIM_LIBOHF, else
- * /var/tmp/skimmer-iq/libohf/0.6.1-beta.3/lib/libohf.so (tools/fetch-libohf.sh
+ * /var/tmp/skimmer-iq/libohf/0.7.1-beta.2/lib/libohf.so (tools/fetch-libohf.sh
  * puts upstream's SDK there, its sha256 checked). None: exit 77, the gate
  * `ohf-ref` skips. An ABI other than 1: exit 1.
  *
- * 1. libohf → ours: every gear (G0…G7, N1…N3 and v0.6.1's N0 N1H N2H N4 N5; a narrow one on each slot,
+ * 1. libohf → ours: every gear (G0…G7, N1…N3, v0.6.1's N0 N1H N2H N4 N5, v0.7.0's G1H; a narrow one on each slot,
  *    600 1150 1500 1700 2250 Hz) at two payload sizes and both beacons —
  *    libohf's 48 kHz audio brought to 12 kHz (the helper's rate) and through
  *    our streaming receiver, as ionospotter-ohfd runs it: the header (gear,
@@ -44,7 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ── libohf's ABI 1 (include/ohf.h: the 0.5.4-beta.1, 0.6.0-beta.3 and 0.6.1-beta.3 SDK alike — 0.6.1 added gears 11..15) ── */
+/* ── libohf's ABI 1 (include/ohf.h: the 0.5.4-beta.1 … 0.7.1-beta.2 SDK alike — 0.6.1 added gears 11..15, 0.7.0 16) ── */
 #define LIBOHF_ABI 1u
 enum { OHF_MODE_AUTO = 0, OHF_MODE_WIDE = 1, OHF_MODE_NARROW = 2 };
 typedef struct ohf_phy ohf_phy_t;
@@ -56,7 +57,7 @@ typedef struct {
 } ohf_tx_burst_t;
 typedef struct {
   int32_t  detected, header_ok, payload_ok, is_beacon, narrow_mode, harq_combined;
-  int32_t  gear_id;                     /* 0..7 = G0..G7, 8..10 = N1..N3, 11..15 = N0 N1H N2H N4 N5, -1 none */
+  int32_t  gear_id;                     /* 0..7 = G0..G7, 8..10 = N1..N3, 11..15 = N0 N1H N2H N4 N5, 16 = G1H, -1 none */
   uint16_t seq_num;
   uint8_t  rv, next_rv_needed;
   double   snr_db, evm_db, cfo_hz, sro_ppm, carrier_hz, delay_spread_ms, doppler_coherence;
@@ -119,8 +120,8 @@ static void check(bool ok, const char *fmt, const char *what, const char *detail
   else if (verbose) { printf("  ok "); printf(fmt, what); printf("\n"); }
 }
 
-static const char *GEARS[] = { "G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "N1", "N2", "N3", "N0", "N1H", "N2H", "N4", "N5" };
-#define NGEARS 16
+static const char *GEARS[] = { "G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "N1", "N2", "N3", "N0", "N1H", "N2H", "N4", "N5", "G1H" };
+#define NGEARS 17
 static int gear_id(const char *g) { for (int i = 0; i < NGEARS; i++) if (!strcmp(GEARS[i], g)) return i; return -1; }
 static bool gear_narrow(const char *g) { return OHF_GEARS[ohf_gear_index(g)].narrow; }
 static const double SLOTS[5] = { 600, 1150, 1500, 1700, 2250 };
@@ -307,7 +308,7 @@ static const Kind KINDS[] = {
   { "G4", { 12, 16, 20, 28 } }, { "G5", { 16, 20, 24, 30 } }, { "G6", { 20, 24, 28, 34 } }, { "G7", { 24, 28, 32, 38 } },
   { "N1", { -4, 0, 4, 12 } }, { "N2", { 4, 8, 12, 20 } }, { "N3", { 8, 12, 16, 24 } },
   { "N0", { -6, -2, 2, 10 } }, { "N1H", { 0, 4, 8, 16 } }, { "N2H", { 6, 10, 14, 22 } }, { "N4", { 10, 14, 18, 26 } },
-  { "N5", { 16, 20, 24, 32 } },
+  { "N5", { 16, 20, 24, 32 } }, { "G1H", { -1, 3, 7, 15 } },
 };
 #define NKIND (int)(sizeof KINDS / sizeof KINDS[0])
 typedef struct {
@@ -405,8 +406,8 @@ static int noisy(ohf_phy_t *phy, int reps) {
   printf("   gear   SNR  ours lib   ΔSNR ours  lib  (both)  |ΔCFO| ours  lib\n");
   int tot_o = 0, tot_l = 0;
   for (int k = 0; k < NKIND; k++) {
-    double so = 0, sl = 0, d = 0, co = 0, cl = 0;
-    int nb = 0;
+    double d[64];                       /* |ours − libohf| of the bursts both decoded */
+    int nd = 0;
     for (int s = 0; s < 4; s++) {
       int no = 0, nl = 0, b = 0;
       double cso = 0, csl = 0, cco = 0, ccl = 0;
@@ -417,6 +418,7 @@ static int noisy(ohf_phy_t *phy, int reps) {
         if (c->ours && c->lib) {
           b++;
           cso += c->o_snr - c->snr; csl += c->l_snr - c->snr;
+          if (nd < 64) d[nd++] = fabs(c->o_snr - c->l_snr);
           cco += fabs(c->o_cfo - c->cfo); ccl += fabs(c->l_cfo - c->cfo);
         }
       }
@@ -424,18 +426,19 @@ static int noisy(ohf_phy_t *phy, int reps) {
       if (b) {
         printf("   %-4s %5.0f  %3d %3d   %+6.2f %+6.2f  (%2d)   %6.2f %6.2f\n", KINDS[k].gear, KINDS[k].snr[s], no, nl,
                cso / b, csl / b, b, cco / b, ccl / b);
-        so += cso; sl += csl; co += cco; cl += ccl; nb += b;
-        /* the gate: where the reading means something (not at the edge, where
-         * only the bursts noise favoured decode), ours as upstream's */
-        if (s >= 2) d = fmax(d, fabs(cso - csl) / b);
       } else
         printf("   %-4s %5.0f  %3d %3d   (none decoded by both)\n", KINDS[k].gear, KINDS[k].snr[s], no, nl);
     }
     char what[32], det[64];
     snprintf(what, sizeof what, "%s", KINDS[k].gear);
-    snprintf(det, sizeof det, "(%.2f dB apart)", d);
-    check(d <= 1.0, "3. %s: ours and libohf read the same SNR (within 1 dB, the upper two levels)", what, det);
-    (void)so; (void)sl; (void)co; (void)cl; (void)nb;
+    /* the gate: the median burst — v0.7.1's receiver estimates a wide burst's
+     * channel another way, so single bursts read a few dB apart (0.6.1: every one alike),
+     * on G6 and G7 most of them */
+    const double lim = !strcmp(KINDS[k].gear, "G6") || !strcmp(KINDS[k].gear, "G7") ? 2.5 : 1.0;
+    for (int a = 1; a < nd; a++) for (int b = a; b > 0 && d[b] < d[b - 1]; b--) { double t = d[b]; d[b] = d[b - 1]; d[b - 1] = t; }
+    const double med = nd ? d[nd / 2] : 0;
+    snprintf(det, sizeof det, "(%.2f dB apart)", med);
+    check(med <= lim, "3. %s: ours and libohf read the same SNR (the median burst within 1 dB, G6 and G7 2.5)", what, det);
   }
   printf("   decoded in all: ours %d, libohf %d of %d\n", tot_o, tot_l, nc);
   free(cs);
@@ -444,16 +447,17 @@ static int noisy(ohf_phy_t *phy, int reps) {
 
 int main(int argc, char **argv) {
   const char *path = NULL;
-  int reps = 6;
+  int reps = 6, part = 0;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--reps") && i + 1 < argc) reps = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--part") && i + 1 < argc) part = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--seed") && i + 1 < argc) rs = strtoull(argv[++i], NULL, 0) * 0x9E3779B97F4A7C15ULL + 1;
     else if (!strcmp(argv[i], "--verbose")) verbose = true;
     else if (argv[i][0] != '-' && !path) path = argv[i];
-    else { fprintf(stderr, "usage: %s [LIBOHF.so] [--reps N] [--seed N] [--verbose]\n", argv[0]); return 2; }
+    else { fprintf(stderr, "usage: %s [LIBOHF.so] [--part 1|2|3] [--reps N] [--seed N] [--verbose]\n", argv[0]); return 2; }
   }
   if (!path) path = getenv("SKIM_LIBOHF");
-  if (!path || !*path) path = "/var/tmp/skimmer-iq/libohf/0.6.1-beta.3/lib/libohf.so";
+  if (!path || !*path) path = "/var/tmp/skimmer-iq/libohf/0.7.1-beta.2/lib/libohf.so";
   if (!load(path)) {
     printf("no libohf at %s (%s): skipped — tools/fetch-libohf.sh fetches upstream's SDK\n", path, dlerror());
     return 77;
@@ -469,9 +473,9 @@ int main(int argc, char **argv) {
 
   static Clean cs[128];
   int nc = clean_cases(cs);
-  libohf_to_ours(phy, cs, nc);
-  ours_to_libohf(phy, cs, nc);
-  if (reps > 0) noisy(phy, reps);
+  if (!part || part == 1) libohf_to_ours(phy, cs, nc);
+  if (!part || part == 2) ours_to_libohf(phy, cs, nc);
+  if ((!part || part == 3) && reps > 0) noisy(phy, reps);
   L.phy_free(phy);
   printf("%d/%d checks passed\n", checks - fails, checks);
   return fails ? 1 : 0;

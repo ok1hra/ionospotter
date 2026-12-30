@@ -2,9 +2,9 @@
 
 `src/ohf/` is open-hf-2800's PHY (Jason Milldrum NT7S, MIT,
 https://github.com/NT7S/open-hf-2800) ported to C from WIFILT's JavaScript port
-(ok1hra/wifilt `data/ohf-{core,phy,demod,modem}.js`, commit **82ca7c3**), which
-follows upstream v0.6.1-beta.3, commit **50a75f4**
-(50a75f4d113e393e40cf5f72cabbd670d8cf8165, `OHF_UPSTREAM_COMMIT`). The
+(ok1hra/wifilt `data/ohf-{core,phy,demod,modem}.js`, its commit in
+`web/ohf/VENDOR.md`), which follows upstream v0.7.1-beta.2, commit **fe174cd**
+(fe174cd9a12f5e241c39877482543a87e2d057dd, `OHF_UPSTREAM_COMMIT`). The
 captures and `ohf-extra.json` below were made at the earlier pin 5ae4fb7: the
 wire of their gears did not change since.
 
@@ -18,8 +18,8 @@ wire of their gears did not change since.
     and five over-the-air-style RX captures (16 kHz PCM16, `cap-*.s16`, little
     endian: G4, G2, N1, G1 and a beacon).
   `python3 convert.py WIFILT/tools/fixtures/ohf tests/ohf` writes them again.
-  Since upstream v0.6.1-beta.3 (50a75f4) `golden_l1_l2_v2.json` is that
-  release's: the same vectors plus the bursts of the gears N0 N1H N2H N4 N5
+  `golden_l1_l2_v2.json` is v0.7.1-beta.2's: the same vectors plus, since
+  v0.6.1, the bursts of the gears N0 N1H N2H N4 N5, since v0.7.0 of G1H,
   and the two Compact Narrow Short-SACKs (`ssack` lines; their fields are
   `native/scripts/export_golden_vectors.py`'s, written into `convert.py`).
 - `rx/*.cf32` — upstream's own RX fixtures, copied unchanged from open-hf-2800
@@ -36,11 +36,11 @@ wire of their gears did not change since.
   g7_hum120 `4b2e8842fa9c7c5c8c1af8de33c108c7ff08d5d70b5166a00c779ff4639ed452`,
   n3_narrow `c2d7d2c07baac273bd62b9783e613a0460b8afd2f3ea6727179d94f9d199a3b9`.
 - `ohf-js.js`, the `ohf-js` gate: runs WIFILT's JS Receiver — the browser's own
-  copy in `web/ohf/` (82ca7c3, unchanged, `web/ohf/VENDOR.md`) — on the 12 kHz
+  copy in `web/ohf/` (unchanged, `web/ohf/VENDOR.md`) — on the 12 kHz
   stream the C gate writes (`ionospotter-ohf-test DIR --emit OUT`) and wants the
   C's bursts.
 - `ohfd-js.js`, the `ohfd-js` gate: the browser's OHFD scanner
-  (`web/ohf/ohf-deep.js`) against `ionospotter-ohfd --deep` on upstream's eight
+  (`web/ohf/ohf-deep.js`) against `ionospotter-ohfd --deep` on upstream's eleven
   vectors and the reference air (`ionospotter-ohfd-test --gen`) at 12 and 8 kHz,
   frame for frame. It needs no file here; the C's own OHFD gate is `ohfd`.
 
@@ -61,7 +61,7 @@ stops at −9.4 dB) —, a Short-SACK fast and robust from a short capture and
 from a long one (the header tried first and failed), and a stream with a
 Short-SACK followed 0.68 s later by a data burst on the same slot, both
 decoded; and the streaming Receiver at 12 kHz — every gear G0–G7,
-N1–N3, N0 N1H N2H N4 N5 and two beacons in one continuous stream, wide carrier
+N1–N3, N0 N1H N2H N4 N5, G1H and two beacons in one continuous stream, wide carrier
 and the four narrow slots, AWGN, CFOs of ±1.5–7 Hz, random gaps (any start
 phase), 100-ms chunks.
 `--bench SECONDS` = the Receiver's CPU on noise at 12 kHz.

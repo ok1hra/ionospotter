@@ -1,5 +1,5 @@
 /* ohf_deep.c — see ohf_deep.h. A port of open-hf-2800's
- * native/crates/ohf-phy/src/deep_snr.rs (v0.6.0-beta.3) and the scan loop of
+ * native/crates/ohf-phy/src/deep_snr.rs (v0.7.1-beta.2) and the scan loop of
  * native/crates/ohf-modemd/src/ohfd.rs, function for function, in double
  * precision as upstream (its f32 spectrogram in float). FFTs by FFTW
  * (forward, unnormalised: rustfft's). Where upstream picks the k-th smallest
@@ -280,6 +280,58 @@ static uint8_t pack_power(bool has, int8_t dbm) {
   return (uint8_t)best;
 }
 
+/* The 15-bit channel of a self-spot (schema 5) and of a sitrep's net (7.1):
+ * upstream's 21 segments, 32 322 channels, 0x7FFF = none; the rest reserved. */
+#define FREQ_NA    0x7FFFu
+#define FREQ_COUNT 32322u
+static const struct { const char *band; uint32_t hz, step; uint16_t n; } FREQ_SEG[21] = {
+  { "160m", 1800000, 100, 2001 },     { "80m", 3500000, 100, 5001 },     { "60m", 5250000, 100, 1601 },
+  { "40m", 7000000, 100, 3001 },      { "30m", 10100000, 100, 501 },     { "20m", 14000000, 100, 3501 },
+  { "17m", 18068000, 100, 1001 },     { "15m", 21000000, 100, 4501 },    { "12m", 24890000, 100, 1001 },
+  { "10m", 28000000, 100, 2001 },     { "10m", 28300000, 100, 2001 },    { "10m", 29500000, 5000, 41 },
+  { "6m", 50000000, 100, 1501 },      { "6m", 50250000, 100, 1001 },     { "6m", 52500000, 5000, 21 },
+  { "2m", 144000000, 100, 3501 },     { "2m", 145200000, 12500, 33 },    { "2m", 146400000, 5000, 41 },
+  { "2m", 147420000, 5000, 34 },      { "70cm", 433400000, 12500, 17 },  { "70cm", 446000000, 5000, 21 },
+};
+static bool freq_of(unsigned idx, const char **band, uint32_t *hz) {
+  if (idx >= FREQ_COUNT) return false;
+  for (int i = 0; i < 21; i++) {
+    if (idx < FREQ_SEG[i].n) { *band = FREQ_SEG[i].band; *hz = FREQ_SEG[i].hz + idx * FREQ_SEG[i].step; return true; }
+    idx -= FREQ_SEG[i].n;
+  }
+  return false;
+}
+static const char *const SPOT_MODE[16] = { "CW", "SSB", "FM", "AM", "OHF500", "OHF2800", "FT8", "FT4", "JS8", "JTTY",
+                                           "RTTY", "PSK", "OLIVIA", "RESERVED", "OTHER", "QRT" };
+static const char *const CHECKIN[16] = { "NONE", "OK", "CAMPED", "MOVING", "DELAYED", "LOW_BATT", "WX_HOLD", "ASSIST",
+                                         "SOS", "RESERVED", "RESERVED", "RESERVED", "RESERVED", "RESERVED",
+                                         "RESERVED", "RESERVED" };
+static const char *const PAGE_REASON[8] = { "QSO_REQ", "MAIL_WAITING", "OHF500_NOW", "SKED_NOW", "SPOT_OK",
+                                            "SPOT_REJECTED", "CHECKIN_OK", "EMCOMM_ACK" };
+static const char *const NET_MODE[8] = { "FM", "SSB", "CW", "OHF500", "OHF2800", "JS8", "WINLINK", "OTHER" };
+
+/* a self-spot's 19-bit activity (OhfdActivityRef::display_ref): a park, a
+ * summit's index, CQ, a rendezvous; "" = none */
+static void activity_ref(unsigned v, char *out, size_t n) {
+  static const char *const TOP12[12] = { "CA", "GB", "DE", "AU", "JP", "FR", "IT", "ES", "PL", "NL", "SE", "NZ" };
+  if (v < 0x10000) snprintf(out, n, "US-%04u", v);
+  else if (v < 0x40000) snprintf(out, n, "%s-%04u", TOP12[(v - 0x10000) >> 14], v & 0x3FFF);
+  else if (v < 0x50000) snprintf(out, n, "POTA-%04u", v & 0xFFFF);
+  else if (v < 0x7C000) snprintf(out, n, "SOTA#%u", v - 0x50000);
+  else if (v < 0x7F000) snprintf(out, n, "WWFF-%04u", v - 0x7C000);
+  else if (v == 0x7F000) snprintf(out, n, "CQ");
+  else if (v <= 0x7F004) snprintf(out, n, "OHF500-S%u", v - 0x7F000);
+  else if (v == 0x7F005) snprintf(out, n, "OHF2800");
+  else if (v == 0x7F006) snprintf(out, n, "SEE_TEXT");
+  else if (v == 0x7FFFF) snprintf(out, n, "%s", "");
+  else snprintf(out, n, "RSVD-0x%05X", v);
+}
+
+/* schema 1's altitude: 20 m steps to 15 980 m, 120 m above 16 000 m; < 0 = none */
+static int balloon_alt(unsigned raw) {
+  return raw == 1023 ? -1 : raw < 800 ? (int)raw * 20 : 16000 + ((int)raw - 800) * 120;
+}
+
 void ohfd_full_call(const OhfdFrame *f, char *out, size_t n) {
   if (f->ssid) snprintf(out, n, "%s%s-%u", f->call, f->suffix, f->ssid);
   else snprintf(out, n, "%s%s", f->call, f->suffix);
@@ -314,10 +366,10 @@ bool ohfd_pack(const OhfdFrame *f, uint8_t out[OHFD_INFO_BYTES]) {
   uint32_t grid25;
   if (!pack_grid(f->grid, &grid25)) return false;
   uint64_t p38 = f->p38 & ((1ull << 38) - 1);
-  if (f->schema == 5) {                          /* the suffix rides in the payload */
+  if (f->schema == 7 && (p38 >> 35) == 2) {      /* an extended call: the suffix rides in the payload */
     uint64_t suf;
     if (!pack_base38(f->suffix, 3, &suf)) return false;
-    p38 = (suf << 22) | (p38 & ((1ull << 22) - 1));
+    p38 = (p38 & ~(0xFFFFull << 19)) | (suf << 19);
   }
   const uint64_t fields[7] = { call42, f->ssid, grid25, pack_power(f->has_power, f->power_dbm), f->seq & 7u,
                                f->schema, p38 };
@@ -358,9 +410,18 @@ bool ohfd_unpack(const uint8_t raw[OHFD_INFO_BYTES], OhfdFrame *f) {
   else if (pwr5 < 28) { f->has_power = true; f->power_dbm = POWER_TABLE[pwr5]; }
   else return false;
   switch (schema) {                                 /* the canonical checks of unpack_ohfd_frame */
-  case 1: { uint8_t g8 = (uint8_t)((p38 >> 31) & 0x7F); if (g8 != 127 && g8 > 99) return false; break; }
-  case 2: { uint8_t h = (uint8_t)((p38 >> 11) & 0x3F); if (h != 63 && h > 50) return false; break; }
-  case 5: if (!unpack_base38((p38 >> 22) & 0xFFFF, 3, false, f->suffix, sizeof f->suffix)) return false; break;
+  case 1: { const unsigned g8 = (p38 >> 26) & 0x7F; if (g8 != 127 && g8 > 99) return false; break; }
+  case 2: { const unsigned h = (p38 >> 10) & 0x3F; if (h != 63 && h > 50) return false; break; }
+  case 5: { const unsigned fi = (p38 >> 23) & 0x7FFF; if (fi != FREQ_NA && fi >= FREQ_COUNT) return false; break; }
+  case 6: { const unsigned c = (p38 >> 19) & 0x1F; if (c == 30 || (p38 & 0x0F) > 8) return false; break; }
+  case 7:
+    switch ((unsigned)(p38 >> 35)) {
+    case 0: { char t[8]; if (!unpack_base38((p38 >> 3) & 0xFFFFFFFF, 6, true, t, sizeof t)) return false; break; }
+    case 1: { const unsigned fi = (p38 >> 3) & 0x7FFF; if (fi != FREQ_NA && fi >= FREQ_COUNT) return false; break; }
+    case 2: if (!unpack_base38((p38 >> 19) & 0xFFFF, 3, false, f->suffix, sizeof f->suffix)) return false; break;
+    default: break;
+    }
+    break;
   default: break;
   }
   f->ssid = ssid;
@@ -372,7 +433,7 @@ bool ohfd_unpack(const uint8_t raw[OHFD_INFO_BYTES], OhfdFrame *f) {
 
 const char *ohfd_schema_name(uint8_t s) {
   static const char *const n[8] = { "beacon", "balloon", "weather", "aprs_telemetry", "short_text",
-                                    "extended_call", "precision_pos", "raw" };
+                                    "self_spot", "precision_pos", "control" };
   return s < 8 ? n[s] : "?";
 }
 
@@ -388,6 +449,16 @@ static void jstr(char *o, size_t n, size_t *k, const char *s) {
 #define JF(...) do { int w_ = snprintf(out + k, k < n ? n - k : 0, __VA_ARGS__); if (w_ > 0) k += (size_t)w_; } while (0)
 #define JNUM_OR_NULL(cond, fmt, v) do { if (cond) JF(fmt, v); else JF("null"); } while (0)
 
+/* "…idx":" is written: the index, its Hz and band (null: none) */
+static void json_freq(char *out, size_t n, size_t *kp, unsigned idx, const char *hz_key, const char *band_key) {
+  size_t k = *kp;
+  const char *band;
+  uint32_t hz;
+  if (freq_of(idx, &band, &hz)) JF("%u,\"%s\":%u,\"%s\":\"%s\"", idx, hz_key, hz, band_key, band);
+  else JF("null,\"%s\":null,\"%s\":null", hz_key, band_key);
+  *kp = k;
+}
+
 void ohfd_payload_json(const OhfdFrame *f, char *out, size_t n) {
   size_t k = 0;
   const uint64_t p = f->p38;
@@ -400,35 +471,37 @@ void ohfd_payload_json(const OhfdFrame *f, char *out, size_t n) {
     JF("}");
     break;
   case 1: {
-    unsigned g8 = (p >> 31) & 0x7F, alt = (p >> 21) & 0x3FF, tmp = (p >> 14) & 0x7F, v = (p >> 8) & 0x3F,
-             sp = (p >> 3) & 0x1F;
-    JF("{\"kind\":\"balloon\",\"grid8_suffix\":");
+    const unsigned gt = (p >> 33) & 0x1F, g8 = (p >> 26) & 0x7F, tmp = (p >> 10) & 0x3F, v = (p >> 4) & 0x3F, sp = p & 0x0F;
+    const int alt = balloon_alt((p >> 16) & 0x3FF);
+    JF("{\"kind\":\"balloon\",\"gps_even_sec\":");
+    JNUM_OR_NULL(gt < 30, "%u", gt * 2);
+    JF(",\"gps_live\":%s,\"gps_stale\":%s,\"grid8_suffix\":", gt < 30 ? "true" : "false", gt == 30 ? "true" : "false");
     JNUM_OR_NULL(g8 != 127, "%u", g8);
     JF(",\"altitude_m\":");
-    JNUM_OR_NULL(alt != 1023, "%u", alt * 30);
+    JNUM_OR_NULL(alt >= 0, "%d", alt);
     JF(",\"temp_c\":");
-    JNUM_OR_NULL(tmp != 127, "%d", (int)tmp - 64);
+    JNUM_OR_NULL(tmp != 63, "%d", (int)tmp * 2 - 70);
     JF(",\"voltage_mv\":");
     JNUM_OR_NULL(v != 63, "%u", 1800 + v * 60);
     JF(",\"speed_kt\":");
-    JNUM_OR_NULL(sp != 31, "%u", sp * 5);
-    JF(",\"gps_live\":%s,\"status_bits\":%u}", ((p >> 2) & 1) ? "true" : "false", (unsigned)(p & 3));
+    JNUM_OR_NULL(sp != 15, "%u", sp * 12);
+    JF("}");
     break;
   }
   case 2: {
-    unsigned v = (p >> 31) & 0x7F, tmp = (p >> 24) & 0x7F, pr = (p >> 17) & 0x7F, h = (p >> 11) & 0x3F,
-             w = (p >> 6) & 0x1F;
+    const unsigned v = (p >> 31) & 0x7F, tmp = (p >> 23) & 0xFF, pr = (p >> 16) & 0x7F, h = (p >> 10) & 0x3F,
+                   w = (p >> 5) & 0x1F;
     JF("{\"kind\":\"weather\",\"voltage_v\":");
-    JNUM_OR_NULL(v != 127, "%.1f", v * 2 * 0.1);
+    JNUM_OR_NULL(v != 127, "%.1f", v * 2 / 10.0);
     JF(",\"temp_c\":");
-    JNUM_OR_NULL(tmp != 127, "%d", (int)tmp - 45);
+    JNUM_OR_NULL(tmp != 255, "%.1f", ((int)tmp * 5 - 450) / 10.0);
     JF(",\"pressure_hpa\":");
-    JNUM_OR_NULL(pr != 127, "%u", 920 + pr);
+    JNUM_OR_NULL(pr != 127, "%u", 930 + pr);
     JF(",\"humidity_pct\":");
     JNUM_OR_NULL(h != 63, "%u", h * 2);
     JF(",\"wind_kt\":");
     JNUM_OR_NULL(w != 31, "%u", w * 2);
-    JF(",\"alarm_flags\":%u}", (unsigned)(p & 0x3F));
+    JF(",\"alarm_flags\":%u}", (unsigned)(p & 0x1F));
     break;
   }
   case 3:
@@ -441,22 +514,68 @@ void ohfd_payload_json(const OhfdFrame *f, char *out, size_t n) {
     jstr(out, n, &k, t);
     JF("}");
     break;
-  case 5:
-    JF("{\"kind\":\"extended_call\",\"call_suffix\":");
-    jstr(out, n, &k, f->suffix);
-    JF(",\"caps\":%u,\"aux14\":%u}", (unsigned)((p >> 14) & 0xFF), (unsigned)(p & 0x3FFF));
-    break;
-  case 6:
-    JF("{\"kind\":\"precision_pos\",\"lat_sub7\":%u,\"lon_sub7\":%u,\"course_deg6\":%u,\"speed_kt\":%u,"
-       "\"voltage_mv\":%u,\"temp_c\":%d}", (unsigned)((p >> 31) & 0x7F), (unsigned)((p >> 24) & 0x7F),
-       (unsigned)((p >> 18) & 0x3F), (unsigned)((p >> 12) & 0x3F), 1800 + (unsigned)((p >> 6) & 0x3F) * 60,
-       (int)(p & 0x3F) * 2 - 64);
-    break;
-  default:
-    JF("{\"kind\":\"raw\",\"bits38_hex\":\"0x%010llX\"}", (unsigned long long)p);
+  case 5: {
+    const unsigned fi = (p >> 23) & 0x7FFF, md = (p >> 19) & 0x0F, ac = p & 0x7FFFF;
+    JF("{\"kind\":\"self_spot\",\"freq_idx\":");
+    json_freq(out, n, &k, fi, "freq_hz", "band");
+    activity_ref(ac, t, sizeof t);
+    JF(",\"mode_id\":%u,\"mode\":\"%s\",\"activity_ref\":%u,\"activity\":\"%s\"}", md, SPOT_MODE[md], ac, t);
     break;
   }
+  case 6: {
+    const unsigned c = (p >> 19) & 0x1F, sp = (p >> 14) & 0x1F, v = (p >> 9) & 0x1F, tmp = (p >> 4) & 0x1F, st = p & 0x0F;
+    JF("{\"kind\":\"precision_pos\",\"lat_sub7\":%u,\"lon_sub7\":%u,\"course_deg\":", (unsigned)((p >> 31) & 0x7F),
+       (unsigned)((p >> 24) & 0x7F));
+    JNUM_OR_NULL(c < 30, "%u", c * 12);
+    JF(",\"speed_kt\":");
+    JNUM_OR_NULL(sp != 31, "%u", sp * 2);
+    JF(",\"voltage_v\":");
+    JNUM_OR_NULL(v != 31, "%.1f", v * 5 / 10.0);
+    JF(",\"temp_c\":");
+    JNUM_OR_NULL(tmp != 31, "%d", (int)tmp * 4 - 40);
+    JF(",\"check_in_status\":%u,\"check_in_status_label\":\"%s\"}", st, CHECKIN[st]);
+    break;
+  }
+  default: {                                        /* 7: control, by its 3-bit sub-type */
+    const unsigned sub = (unsigned)(p >> 35) & 7u;
+    const uint64_t b = p & ((1ull << 35) - 1);
+    switch (sub) {
+    case 0:
+      if (!unpack_base38((b >> 3) & 0xFFFFFFFF, 6, true, t, sizeof t)) t[0] = 0;
+      JF("{\"kind\":\"page_ack\",\"sub_id\":0,\"target_call\":\"%s\",\"reason\":%u,\"reason_label\":\"%s\"}", t,
+         (unsigned)(b & 7), PAGE_REASON[b & 7]);
+      break;
+    case 1: {
+      const unsigned v = (b >> 18) & 0x1F;
+      JF("{\"kind\":\"emcomm_sitrep\",\"sub_id\":1,\"severity\":%u,\"needs_mask\":%u,\"headcount_bucket\":%u,\"battery_v\":",
+         (unsigned)((b >> 31) & 0x0F), (unsigned)((b >> 27) & 0x0F), (unsigned)((b >> 23) & 0x0F));
+      JNUM_OR_NULL(v != 31, "%.1f", v * 5 / 10.0);
+      JF(",\"net_freq_idx\":");
+      json_freq(out, n, &k, (b >> 3) & 0x7FFF, "net_freq_hz", "net_band");
+      JF(",\"net_mode\":%u,\"net_mode_label\":\"%s\"}", (unsigned)(b & 7), NET_MODE[b & 7]);
+      break;
+    }
+    case 2:
+      JF("{\"kind\":\"extended_call\",\"sub_id\":2,\"call_suffix\":\"%s\",\"caps\":%u,\"aux11\":%u}", f->suffix,
+         (unsigned)((b >> 11) & 0xFF), (unsigned)(b & 0x7FF));
+      break;
+    default:
+      JF("{\"kind\":\"%s\",\"sub_id\":%u,\"bits35_hex\":\"0x%09llX\"}", sub == 7 ? "raw" : "control_reserved", sub,
+         (unsigned long long)b);
+      break;
+    }
+    break;
+  }
+  }
   if (n) out[k < n ? k : n - 1] = 0;
+}
+
+/* " 14062.0" (kHz), "" = no frequency */
+static void khz_of(unsigned idx, char *out, size_t n) {
+  const char *band;
+  uint32_t hz;
+  if (freq_of(idx, &band, &hz)) snprintf(out, n, " %u.%u", hz / 1000, hz % 1000 / 100);
+  else snprintf(out, n, "%s", "");
 }
 
 void ohfd_payload_brief(const OhfdFrame *f, char *out, size_t n) {
@@ -468,8 +587,8 @@ void ohfd_payload_brief(const OhfdFrame *f, char *out, size_t n) {
     snprintf(out, n, t[0] ? "BEACON %s" : "BEACON", t);
     break;
   case 1: {
-    unsigned alt = (p >> 21) & 0x3FF;
-    if (alt != 1023) snprintf(out, n, "BALLOON %u m", alt * 30);
+    const int alt = balloon_alt((p >> 16) & 0x3FF);
+    if (alt >= 0) snprintf(out, n, "BALLOON %d m", alt);
     else snprintf(out, n, "BALLOON");
     break;
   }
@@ -479,9 +598,30 @@ void ohfd_payload_brief(const OhfdFrame *f, char *out, size_t n) {
     unpack_text6(p & ((1ull << 36) - 1), 6, t);
     snprintf(out, n, t[0] ? "TEXT %s" : "TEXT", t);
     break;
-  case 5: snprintf(out, n, "BEACON"); break;
-  case 6: snprintf(out, n, "POSITION"); break;
-  default: snprintf(out, n, "RAW"); break;
+  case 5: {                                         /* SPOT 14062.0 CW US-3186: the frequency in kHz */
+    char fq[16];
+    khz_of((p >> 23) & 0x7FFF, fq, sizeof fq);
+    activity_ref(p & 0x7FFFF, t, sizeof t);
+    snprintf(out, n, "SPOT%s %s%s%s", fq, SPOT_MODE[(p >> 19) & 0x0F], t[0] ? " " : "", t);
+    break;
+  }
+  case 6: snprintf(out, n, (p & 0x0F) ? "POSITION %s" : "POSITION", CHECKIN[p & 0x0F]); break;
+  default:
+    switch ((unsigned)(p >> 35) & 7u) {
+    case 0:
+      if (!unpack_base38((p >> 3) & 0xFFFFFFFF, 6, true, t, sizeof t)) t[0] = 0;
+      snprintf(out, n, "PAGE %s %s", t, PAGE_REASON[p & 7]);
+      break;
+    case 1: {
+      char fq[16];
+      khz_of((p >> 3) & 0x7FFF, fq, sizeof fq);
+      snprintf(out, n, "SITREP severity %u, net%s %s", (unsigned)((p >> 31) & 0x0F), fq, NET_MODE[p & 7]);
+      break;
+    }
+    case 2: snprintf(out, n, "BEACON"); break;      /* an extended call: the call says it */
+    default: snprintf(out, n, "CONTROL"); break;
+    }
+    break;
   }
 }
 
@@ -709,22 +849,128 @@ static double excess_kurtosis(const cx *x, size_t n) {
   return (sp2 / (double)n) / (m2 * m2) - 2.0;
 }
 
-/* kurtosis-gated zero-blanking (blanker.rs, ZeroBlank) */
-static void zero_blank(cx *x, size_t n, double sigma, double gate) {
-  if (!n || excess_kurtosis(x, n) < gate) return;
-  double *m = xmalloc(sizeof(double) * n);
-  for (size_t i = 0; i < n; i++) m[i] = cabs_(x[i]);
-  /* the median, as of the sorted array: the n/2-th by selection, which leaves
+/* robust_rms_estimate: the median magnitude / 0.8326 (m: scratch, n; what is not finite left out) */
+static double robust_rms(const cx *x, size_t n, double *m) {
+  size_t k = 0;
+  for (size_t i = 0; i < n; i++) { const double a = cabs_(x[i]); if (isfinite(a)) m[k++] = a; }
+  if (!k) return 1e-12;
+  /* the median, as of the sorted array: the k/2-th by selection, which leaves
    * every element before it no larger (the lower middle: their largest) */
-  const double hi = nth_d(m, n, n / 2);
+  const double hi = nth_d(m, k, k / 2);
   double lo = hi;
-  if (n % 2 == 0) { lo = m[0]; for (size_t i = 1; i < n / 2; i++) if (m[i] > lo) lo = m[i]; }
-  const double med = n % 2 ? hi : 0.5 * (lo + hi);
-  free(m);
-  double rms = med / 0.8325546111576977;
-  if (rms < 1e-12) rms = 1e-12;
-  const double th = sigma * rms;
-  for (size_t i = 0; i < n; i++) if (cabs_(x[i]) > th) x[i] = cx_mk(0, 0);
+  if (k % 2 == 0) { lo = m[0]; for (size_t i = 1; i < k / 2; i++) if (m[i] > lo) lo = m[i]; }
+  const double rms = (k % 2 ? hi : 0.5 * (lo + hi)) / 0.8325546111576977;
+  return rms > 1e-12 ? rms : 1e-12;
+}
+
+/* blank_ohfd_qrn_local: impulses zeroed against the level of their own 2 s
+ * (a threshold over the whole 130 s zeroed a strong frame itself: 27 s of a
+ * steady envelope in a quiet ring is an outlier too). A block whose kurtosis
+ * says no impulse is left alone, and so is a run over 300 ms — a signal's
+ * start, not a crash — or one that only ends at a block's edge with the
+ * signal going on behind it. */
+#define QRN_WIN  1600                                 /* 2 s at 800 Hz */
+#define QRN_MIN  128                                  /* a shorter last block: no kurtosis of it */
+#define QRN_RUN  240                                  /* 300 ms */
+#define QRN_CONT 160                                  /* 200 ms behind a block's edge */
+static bool qrn_goes_on(const cx *x, size_t n, double th) {
+  if (n < 32) return false;
+  size_t above = 0;
+  for (size_t i = 0; i < n; i++) above += cabs_(x[i]) > th;
+  return above * 2 >= n;
+}
+static void blank_qrn_local(cx *x, size_t n, double sigma, double gate) {
+  if (!n) return;
+  uint8_t *flag = NULL;
+  double *th = NULL, *m = NULL;
+  const size_t nb = (n + QRN_WIN - 1) / QRN_WIN;
+  for (size_t b = 0; b < nb; b++) {
+    cx *c = x + b * QRN_WIN;
+    const size_t cn = b + 1 < nb ? QRN_WIN : n - b * QRN_WIN;
+    const double kurt = excess_kurtosis(c, cn);
+    const bool bad = !isfinite(kurt);                 /* a sample is not finite */
+    if (cn >= QRN_MIN && (bad || kurt >= gate)) {
+      if (!flag) {                                    /* most scans have no such block */
+        flag = xmalloc(n);
+        memset(flag, 0, n);
+        th = xmalloc(sizeof(double) * nb);
+        for (size_t k = 0; k < nb; k++) th[k] = INFINITY;
+        m = xmalloc(sizeof(double) * QRN_WIN);
+      }
+      th[b] = sigma * robust_rms(c, cn, m);
+      for (size_t i = 0; i < cn; i++) { const double a = cabs_(c[i]); flag[b * QRN_WIN + i] = isfinite(a) && a > th[b]; }
+    }
+    if (bad) for (size_t i = 0; i < cn; i++) if (!isfinite(c[i].re) || !isfinite(c[i].im)) c[i] = cx_mk(0, 0);
+  }
+  if (!flag) return;
+  for (size_t i = 0; i < n;) {
+    if (!flag[i]) { i++; continue; }
+    const size_t s0 = i;
+    while (i < n && flag[i]) i++;
+    if (i - s0 > QRN_RUN) continue;
+    if (s0 && s0 % QRN_WIN == 0 && qrn_goes_on(x + s0 - QRN_CONT, QRN_CONT, th[s0 / QRN_WIN])) continue;
+    if (i < n && i % QRN_WIN == 0 &&
+        qrn_goes_on(x + i, n - i < QRN_CONT ? n - i : QRN_CONT, th[(i - 1) / QRN_WIN])) continue;
+    memset(x + s0, 0, sizeof(cx) * (i - s0));
+  }
+  free(flag); free(th); free(m);
+}
+
+/* A strong wide signal longer than the blanker above touches — an OHF burst on
+ * the same dial, another data burst, a voice's splatter: 100-ms blocks over 10 dB
+ * above the ring's median whose spectrum is flat over the band's ±100 Hz are
+ * zeroed, 300 ms of them or more. A frame, however strong, is a tone at a time in
+ * a block: its median bin stays far under the mean. Not upstream's: its v0.7.1
+ * leaves such a burst in, and a weak frame elsewhere in the 130 s is lost with it
+ * (its blanker before that zeroed the burst, and a strong frame too). Costs a
+ * sum a sample while nothing is that strong. */
+#define WIDE_BLK  80                                  /* 100 ms at 800 Hz: bins of 10 Hz */
+#define WIDE_BINS 21                                  /* −100 … +100 Hz */
+#define WIDE_RUN  3
+static bool block_wide(const cx *x, const cx tw[WIDE_BLK]) {
+  double p[WIDE_BINS], sum = 0;
+  for (int k = 0; k < WIDE_BINS; k++) {
+    const int st = (k + WIDE_BLK - WIDE_BINS / 2) % WIDE_BLK;
+    double re = 0, im = 0;
+    for (int i = 0, at = 0; i < WIDE_BLK; i++) {
+      re += x[i].re * tw[at].re - x[i].im * tw[at].im;
+      im += x[i].re * tw[at].im + x[i].im * tw[at].re;
+      if ((at += st) >= WIDE_BLK) at -= WIDE_BLK;
+    }
+    p[k] = re * re + im * im;
+    sum += p[k];
+  }
+  return nth_d(p, WIDE_BINS, WIDE_BINS / 2) * WIDE_BINS > 0.2 * sum;
+}
+static void blank_wide(cx *x, size_t n) {
+  const size_t nb = n / WIDE_BLK;
+  if (nb < 8) return;
+  double *p = xmalloc(sizeof(double) * nb * 2);
+  for (size_t b = 0; b < nb; b++) {
+    double s = 0;
+    for (size_t i = b * WIDE_BLK; i < (b + 1) * WIDE_BLK; i++) s += cnorm2(x[i]);
+    p[b] = p[nb + b] = isfinite(s) ? s : 0;
+  }
+  const double th = 10.0 * nth_d(p + nb, nb, nb / 2);
+  cx tw[WIDE_BLK];
+  bool have = false;
+  for (size_t b = 0; th > 0 && b < nb;) {
+    size_t e = b;
+    while (e < nb && p[e] > th) e++;
+    if (e - b < WIDE_RUN) { b = e + 1; continue; }
+    if (!have) {
+      for (int i = 0; i < WIDE_BLK; i++) tw[i] = cx_mk(cos(2 * M_PI * i / WIDE_BLK), -sin(2 * M_PI * i / WIDE_BLK));
+      have = true;
+    }
+    for (size_t k = b; k < e;) {
+      const size_t s0 = k;
+      while (k < e && block_wide(x + k * WIDE_BLK, tw)) k++;
+      if (k - s0 >= WIDE_RUN) memset(x + s0 * WIDE_BLK, 0, sizeof(cx) * (k - s0) * WIDE_BLK);
+      k++;
+    }
+    b = e + 1;
+  }
+  free(p);
 }
 
 /* Chirp correlations, several at once: chain c is Σ w[i]·osc_c(i), osc_c
@@ -749,11 +995,11 @@ typedef double v2d __attribute__((vector_size(16)));
 #define OHFD_CLONES
 #endif
 static bool use_avx2;
-/* BP's check nodes: 1440 tanh and 1440 atanh an iteration, nearly all of its
- * time — glibc's vector math (libmvec, 2.35 on: _ZGVdN4v_tanh / _atanh, four
- * at once on AVX2, ≤ 4 ulp from libm's) where the CPU and the C library have
- * it, else libm one by one */
-static v4d (*mv_tanh)(v4d), (*mv_atanh)(v4d);
+/* BP's check nodes: 1440 exp and 1440 log an iteration, most of its time —
+ * glibc's vector math (libmvec: _ZGVdN4v_exp / _log, four at once on AVX2,
+ * ≤ 4 ulp from libm's) where the CPU and the C library have it, else libm
+ * one by one */
+static v4d (*mv_exp)(v4d), (*mv_log)(v4d);
 static pthread_once_t simd_once = PTHREAD_ONCE_INIT;
 static void simd_init(void) {
 #if OHFD_X86
@@ -764,10 +1010,10 @@ static void simd_init(void) {
   use_avx2 = true;
   void *h = dlopen("libmvec.so.1", RTLD_NOW | RTLD_LOCAL);
   if (!h) return;
-  void *t = dlsym(h, "_ZGVdN4v_tanh"), *a = dlsym(h, "_ZGVdN4v_atanh");
+  void *t = dlsym(h, "_ZGVdN4v_exp"), *a = dlsym(h, "_ZGVdN4v_log");
   if (!t || !a) return;
-  memcpy(&mv_tanh, &t, sizeof t);
-  memcpy(&mv_atanh, &a, sizeof a);
+  memcpy(&mv_exp, &t, sizeof t);
+  memcpy(&mv_log, &a, sizeof a);
 #endif
 }
 static inline void simd_ready(void) { pthread_once(&simd_once, simd_init); }
@@ -1044,10 +1290,19 @@ void ohfd_excise_cw_test(double *re, double *im, size_t n) {
   free(w);
 }
 
+void ohfd_blank_test(double *re, double *im, size_t n, double sigma, double gate) {
+  cx *w = xmalloc(sizeof(cx) * (n ? n : 1));
+  for (size_t i = 0; i < n; i++) w[i] = cx_mk(re[i], im[i]);
+  blank_qrn_local(w, n, sigma, gate);
+  for (size_t i = 0; i < n; i++) { re[i] = w[i].re; im[i] = w[i].im; }
+  free(w);
+}
+
 static void preprocess(cx *w, size_t n) {
-  if (excess_kurtosis(w, n) >= 2.0) zero_blank(w, n, 3.5, 2.0);
+  blank_wide(w, n);
+  blank_qrn_local(w, n, 3.5, 2.0);
   excise_cw(w, n);
-  zero_blank(w, n, 3.2, 2.5);
+  blank_qrn_local(w, n, 3.2, 2.5);
 }
 
 static double robust_noise_var(double *p, size_t n) {
@@ -1132,8 +1387,6 @@ static void subtract_decoded(cx *w, size_t len, const OhfdFrame *fr, OhfdTier ti
 
 typedef struct {
   int check_vars[OHFD_PARITY_BITS][5];
-  int nvc[OHFD_CODE_BITS];
-  int var_checks[OHFD_CODE_BITS][4][2];
 } Graph;
 static Graph graph;
 static pthread_once_t graph_once = PTHREAD_ONCE_INIT;
@@ -1144,8 +1397,6 @@ static void graph_init(void) {
       for (int s = 0; s < 5; s++) {
         const int v = H_BASE[rb][s][0] * 8 + (z + H_BASE[rb][s][1]) % 8;
         graph.check_vars[c][s] = v;
-        const int k = graph.nvc[v]++;
-        if (k < 4) { graph.var_checks[v][k][0] = c; graph.var_checks[v][k][1] = s; }
       }
     }
   }
@@ -1171,66 +1422,62 @@ static bool validate_cw(const uint8_t *bits, OhfdFrame *fr) {
 
 static inline double clampd(double x, double lo, double hi) { return x < lo ? lo : x > hi ? hi : x; }
 
-/* returns true with *fr on a valid frame; post: the posterior LLRs */
+/* the check nodes. Upstream: 2 atanh(prod tanh(x/2)) over the check's other
+ * four edges. tanh(x/2) = (e^x - 1)/(e^x + 1), so with N and D the products of
+ * the tops and of the bottoms it is log((D + N)/(D - N)): an exp and a log an
+ * edge for a tanh and an atanh, the same value to rounding — BP is the
+ * scanner's largest cost, and most of it was those two */
 #define BP_EDGES (OHFD_PARITY_BITS * 5)
-#if OHFD_X86
-OHFD_AVX2 static void bp_checks_mvec(const double *v2c, double *c2v) {
-  double t[BP_EDGES] __attribute__((aligned(32))), pr[BP_EDGES] __attribute__((aligned(32)));
-  const v4d half = { 0.5, 0.5, 0.5, 0.5 }, two = { 2.0, 2.0, 2.0, 2.0 };
-  for (int k = 0; k < BP_EDGES; k += 4) {
-    v4d v;
-    memcpy(&v, v2c + k, sizeof v);
-    v = mv_tanh(half * v);
-    memcpy(t + k, &v, sizeof v);
-  }
-  for (int c = 0; c < OHFD_PARITY_BITS; c++) {
-    const double *tc = t + 5 * c;
+#define BP_PMAX  0.999999999
+static inline __attribute__((always_inline)) void bp_ratios(const double *e, double *q) {
+  for (int c = 0; c < OHFD_PARITY_BITS; c++, e += 5, q += 5) {
+    const double n0 = e[0] - 1.0, n1 = e[1] - 1.0, n2 = e[2] - 1.0, n3 = e[3] - 1.0, n4 = e[4] - 1.0;
+    const double d0 = e[0] + 1.0, d1 = e[1] + 1.0, d2 = e[2] + 1.0, d3 = e[3] + 1.0, d4 = e[4] + 1.0;
+    const double n01 = n0 * n1, n34 = n3 * n4, d01 = d0 * d1, d34 = d3 * d4, n234 = n2 * n34, d234 = d2 * d34, n012 = n01 * n2, d012 = d01 * d2;
+    const double nn[5] = { n1 * n234, n0 * n234, n01 * n34, n012 * n4, n012 * n3 };
+    const double dd[5] = { d1 * d234, d0 * d234, d01 * d34, d012 * d4, d012 * d3 };
     for (int s = 0; s < 5; s++) {
-      double prod = 1.0;
-      for (int j = 0; j < 5; j++) if (j != s) prod *= tc[j];
-      pr[5 * c + s] = prod < -0.999999999 ? -0.999999999 : prod > 0.999999999 ? 0.999999999 : prod;
+      const double lim = BP_PMAX * dd[s], n = nn[s] < -lim ? -lim : nn[s] > lim ? lim : nn[s];
+      q[s] = (dd[s] + n) / (dd[s] - n);
     }
   }
-  for (int k = 0; k < BP_EDGES; k += 4) {
-    v4d v;
-    memcpy(&v, pr + k, sizeof v);
-    v = two * mv_atanh(v);
-    memcpy(c2v + k, &v, sizeof v);
-  }
+}
+#if OHFD_X86
+OHFD_AVX2 static void bp_checks_mvec(const double *v2c, double *c2v) {
+  double t[BP_EDGES] __attribute__((aligned(32)));
+  v4d v;
+  for (int k = 0; k < BP_EDGES; k += 4) { memcpy(&v, v2c + k, sizeof v); v = mv_exp(v); memcpy(t + k, &v, sizeof v); }
+  bp_ratios(t, t);
+  for (int k = 0; k < BP_EDGES; k += 4) { memcpy(&v, t + k, sizeof v); v = mv_log(v); memcpy(c2v + k, &v, sizeof v); }
 }
 #endif
+static void bp_checks(const double *v2c, double *c2v) {
+#if OHFD_X86
+  if (use_avx2 && mv_exp) { bp_checks_mvec(v2c, c2v); return; }
+#endif
+  double t[BP_EDGES];
+  for (int k = 0; k < BP_EDGES; k++) t[k] = exp(v2c[k]);
+  bp_ratios(t, t);
+  for (int k = 0; k < BP_EDGES; k++) c2v[k] = log(t[k]);
+}
 
+/* returns true with *fr on a valid frame; post: the posterior LLRs */
 static bool decode_bp(const double *ch, int max_iter, OhfdFrame *fr, double *post) {
   const Graph *g = G();
   static __thread double c2v[OHFD_PARITY_BITS][5], v2c[OHFD_PARITY_BITS][5];
-  for (int c = 0; c < OHFD_PARITY_BITS; c++) for (int s = 0; s < 5; s++) v2c[c][s] = clampd(ch[g->check_vars[c][s]], -25.0, 25.0);
+  double chc[OHFD_CODE_BITS];                       /* a saturated wrong bit can still be turned */
+  for (int v = 0; v < OHFD_CODE_BITS; v++) chc[v] = clampd(ch[v], -25.0, 25.0);
+  for (int c = 0; c < OHFD_PARITY_BITS; c++) for (int s = 0; s < 5; s++) v2c[c][s] = chc[g->check_vars[c][s]];
   memcpy(post, ch, sizeof(double) * OHFD_CODE_BITS);
   uint8_t hard[OHFD_CODE_BITS];
   simd_ready();
   for (int it = 0; it < max_iter; it++) {
-#if OHFD_X86
-    if (use_avx2 && mv_tanh) bp_checks_mvec(&v2c[0][0], &c2v[0][0]);
-    else
-#endif
-    for (int c = 0; c < OHFD_PARITY_BITS; c++) {
-      double t[5];
-      for (int s = 0; s < 5; s++) t[s] = tanh(0.5 * v2c[c][s]);
-      for (int s = 0; s < 5; s++) {
-        double prod = 1.0;
-        for (int j = 0; j < 5; j++) if (j != s) prod *= t[j];
-        c2v[c][s] = 2.0 * atanh(clampd(prod, -0.999999999, 0.999999999));
-      }
-    }
-    for (int v = 0; v < OHFD_CODE_BITS; v++) {
-      double sum = ch[v];
-      for (int k = 0; k < g->nvc[v]; k++) sum += c2v[g->var_checks[v][k][0]][g->var_checks[v][k][1]];
-      post[v] = sum;
-      hard[v] = sum < 0.0 ? 1 : 0;
-      for (int k = 0; k < g->nvc[v]; k++) {
-        const int c = g->var_checks[v][k][0], s = g->var_checks[v][k][1];
-        v2c[c][s] = clampd(sum - c2v[c][s], -25.0, 25.0);
-      }
-    }
+    bp_checks(&v2c[0][0], &c2v[0][0]);
+    /* a variable's sum over its checks in their order, edge by edge as they lie */
+    for (int v = 0; v < OHFD_CODE_BITS; v++) post[v] = chc[v];
+    for (int c = 0; c < OHFD_PARITY_BITS; c++) for (int s = 0; s < 5; s++) post[g->check_vars[c][s]] += c2v[c][s];
+    for (int v = 0; v < OHFD_CODE_BITS; v++) hard[v] = post[v] < 0.0 ? 1 : 0;
+    for (int c = 0; c < OHFD_PARITY_BITS; c++) for (int s = 0; s < 5; s++) v2c[c][s] = clampd(post[g->check_vars[c][s]] - c2v[c][s], -25.0, 25.0);
     if (syndrome_ok(hard) && validate_cw(hard, fr)) return true;
   }
   return false;
@@ -1654,33 +1901,38 @@ static void tone_lls_to_llrs(double tl[OHFD_DATA_SYMBOLS][8], double *ch) {
   finish_llrs(inter, ch);
 }
 
+/* a pair's 64 likelihoods, each bit's two halves summed. One exp() a pair of
+ * tones, over the best of the 64 (upstream: six, over each half's own best —
+ * the same sums): only a half so far under it that they would vanish is
+ * summed over its own */
+#define PAIR_DEEP 600.0
 static void pair_llrs(Corr8 *dc, double scale, double *ch) {
-  double inter[OHFD_CODE_BITS], pl[64];
+  double inter[OHFD_CODE_BITS], pl[64], e[64];
   for (int p = 0; p < OHFD_DATA_SYMBOLS / 2; p++) {
     const cx *z1 = dc[2 * p], *z2 = dc[2 * p + 1];
-    for (int m1 = 0; m1 < 8; m1++) for (int m2 = 0; m2 < 8; m2++) pl[m1 * 8 + m2] = ln_i0(scale * cabs_(cadd(z1[m1], z2[m2])));
+    double top = -INFINITY, low = INFINITY;
+    for (int m1 = 0; m1 < 8; m1++) {
+      for (int m2 = 0; m2 < 8; m2++) {
+        const cx z = cadd(z1[m1], z2[m2]);
+        const double v = ln_i0(scale * sqrt(cnorm2(z)));
+        pl[m1 * 8 + m2] = v;
+        if (v > top) top = v;
+        if (v < low) low = v;
+      }
+    }
+    const bool deep = top - low > PAIR_DEEP;
+    if (!deep) for (int q = 0; q < 64; q++) e[q] = exp(pl[q] - top);
     for (int bip = 0; bip < 6; bip++) {
-      const bool second = bip >= 3;
-      const int sh = 2 - bip % 3;
-      double mx0 = -INFINITY, mx1 = -INFINITY;
-      for (int m1 = 0; m1 < 8; m1++) {
-        for (int m2 = 0; m2 < 8; m2++) {
-          const double v = pl[m1 * 8 + m2];
-          const int bit = second ? (GRAY8_DEC[m2] >> sh) & 1 : (GRAY8_DEC[m1] >> sh) & 1;
-          if (!bit) { if (v > mx0) mx0 = v; }
-          else if (v > mx1) mx1 = v;
-        }
+      const int sh = 2 - bip % 3, of = bip >= 3 ? 0 : 3;      /* the pair's second tone, or its first */
+      double mx[2] = { top, top }, sum[2] = { 0, 0 };
+      if (deep) {
+        mx[0] = mx[1] = -INFINITY;
+        for (int q = 0; q < 64; q++) { const int bit = (GRAY8_DEC[(q >> of) & 7] >> sh) & 1; if (pl[q] > mx[bit]) mx[bit] = pl[q]; }
+        for (int q = 0; q < 64; q++) { const int bit = (GRAY8_DEC[(q >> of) & 7] >> sh) & 1; sum[bit] += exp(pl[q] - mx[bit]); }
+      } else {
+        for (int q = 0; q < 64; q++) sum[(GRAY8_DEC[(q >> of) & 7] >> sh) & 1] += e[q];
       }
-      double s0 = 0, s1 = 0;
-      for (int m1 = 0; m1 < 8; m1++) {
-        for (int m2 = 0; m2 < 8; m2++) {
-          const double v = pl[m1 * 8 + m2];
-          const int bit = second ? (GRAY8_DEC[m2] >> sh) & 1 : (GRAY8_DEC[m1] >> sh) & 1;
-          if (!bit) s0 += exp(v - mx0);
-          else s1 += exp(v - mx1);
-        }
-      }
-      inter[6 * p + bip] = (mx0 + log(s0)) - (mx1 + log(s1));
+      inter[6 * p + bip] = (mx[0] + log(sum[0])) - (mx[1] + log(sum[1]));
     }
   }
   finish_llrs(inter, ch);
@@ -1779,6 +2031,57 @@ OHFD_CLONES static void tap_scores(const float *spec, const float *m8, size_t ns
     const float *mp = m8 + row * nm8 + (size_t)(b0 + doff[i]);
     for (long f = 0; f < nfb; f++) out[f] += sp[f] - mp[f];
   }
+}
+
+/* The SNR in 2500 Hz of a verified frame: its data tones' mean power against
+ * the median of the quiet FFT bins beside the tones (−3..+10 of tone 0 left
+ * out, inside ±96 Hz), Hann-windowed so that a strong signal's own sidelobes
+ * and Doppler do not count as noise. es: the Es/N0 of the tones' off-bins, for
+ * a frame at the passband's edge (< 4 quiet bins). */
+static double snr_db(double es, double df) {
+  return clampd(10.0 * log10(es > 1e-4 ? es : 1e-4) + 10.0 * log10(df) - 10.0 * log10(2500.0), -35.0, 45.0);
+}
+static double estimate_snr_2500(const cx *bb, size_t len, size_t start, double f0, double drift, const OhfdFrame *fr,
+                                OhfdTier tier, const Corr8 *all, double es) {
+  const double df = ohfd_tier_df(tier);
+  const int n = ohfd_tier_sps(tier), half = n / 2;
+  uint8_t syms[OHFD_SYMBOLS];
+  if (!ohfd_encode_symbols(fr, tier, syms) || start + (size_t)OHFD_SYMBOLS * (size_t)n > len) return snr_db(es, df);
+  int bin[512], nb = 0;
+  for (int m = -half + 1; m < half; m++) {
+    if (m >= -3 && m <= 10) continue;
+    if (fabs(f0 + (double)m * df) <= 96.0) bin[nb++] = m >= 0 ? m : n + m;
+  }
+  if (nb < 4) return snr_db(es, df);
+  const double inv = 1.0 / OHFD_FS_HZ, kl = -TAU * f0 * inv, kq = -0.5 * TAU * drift * inv * inv;
+  double hann[512], wp = 0, acc[512] = { 0 }, on = 0;
+  for (int u = 0; u < n; u++) { hann[u] = 0.5 - 0.5 * cos(TAU * (double)u / (double)n); wp += hann[u] * hann[u]; }
+  const double norm = 1.0 / ((double)n * wp);
+  cx *b = cx_alloc((size_t)n);
+  for (int q = 0; q < 3; q++) {
+    for (int j = 0; j < 48; j++) {
+      const int k = SYNC_POS[q] + 7 + j;
+      on += cnorm2(all[k][syms[k]]);
+      const size_t rel = (size_t)k * (size_t)n;
+      const double i0 = (double)rel;
+      const cx *x = bb + start + rel;
+      cx osc = cexpi(kl * i0 + kq * i0 * (i0 - 1.0)), st = cexpi(kl + 2.0 * kq * i0);
+      const cx ds = cexpi(2.0 * kq);
+      for (int u = 0; u < n; u++) {
+        const cx z = cmul(x[u], osc);
+        b[u] = cx_mk(z.re * hann[u], z.im * hann[u]);
+        osc = cmul(osc, st);
+        st = cmul(st, ds);
+      }
+      fft(b, n);
+      for (int i = 0; i < nb; i++) acc[i] += cnorm2(b[bin[i]]) * norm;
+    }
+  }
+  fftw_free(b);
+  for (int i = 0; i < nb; i++) acc[i] /= (double)OHFD_DATA_SYMBOLS;
+  const double n0 = nth_d(acc, (size_t)nb, (size_t)(nb / 2));
+  if (!isfinite(n0) || n0 <= 1e-18) return 45.0;
+  return snr_db((on / (double)OHFD_DATA_SYMBOLS - n0) / n0, df);
 }
 
 static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfig *cfg, const Results *prev, Results *out) {
@@ -1949,7 +2252,9 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
     const double nv = robust_noise_var(off, oi);
     double sig = on / 28.0 - nv;
     if (sig < 0.05 * nv) sig = 0.05 * nv;
-    const double scale = (2.0 * sqrt(sig)) / nv;
+    /* a strong signal's own spread (Doppler, a second path) is noise to the
+     * soft bits: no better than 10.8 dB in them (upstream #149) */
+    const double nv_llr = nv > sig / 12.0 ? nv : sig / 12.0, scale = (2.0 * sqrt(sig)) / nv_llr;
     int d = 0;
     for (int b = 0; b < 3; b++) for (int j = 0; j < 48; j++) memcpy(dcor[d++], all[SYNC_POS[b] + 7 + j], sizeof(Corr8));
     for (int k = 0; k < OHFD_DATA_SYMBOLS; k++) for (int m = 0; m < 8; m++) tl[k][m] = ln_i0(scale * cabs_(dcor[k][m]));
@@ -1984,7 +2289,7 @@ static void tier_pass(const cx *bb, size_t len, OhfdTier tier, const OhfdRxConfi
     }
     if (!ok) ok = try_osd_only(nc_llr, nc_post, tier, all, cfg, &fr, &stage, &es);           /* pass 4 */
     if (!ok) continue;
-    const double snr = 10.0 * log10(es) + 10.0 * log10(df) - 10.0 * log10(2500.0);
+    const double snr = estimate_snr_2500(bb, len, sbase, bf0, bdr, &fr, tier, all, es);
     const double start = bs0 / OHFD_FS_HZ;
     bool superseded = false;
     for (size_t p = 0; p < prev->n && !superseded; p++)

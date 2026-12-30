@@ -298,7 +298,9 @@ static void vectors(const char *dir) {
     { "G0", 2 }, { "G1", 4 }, { "G2", 10 }, { "G3", 14 }, { "G4", 18 }, { "G5", 22 }, { "G6", 27 }, { "G7", 31 },
     { "N1", 6 }, { "N2", 11 }, { "N3", 15 },
     /* v0.6.1's split-geometry narrow gears */
-    { "N0", 3 }, { "N1H", 9 }, { "N2H", 13 }, { "N4", 17 }, { "N5", 24 } };
+    { "N0", 3 }, { "N1H", 9 }, { "N2H", 13 }, { "N4", 17 }, { "N5", 24 },
+    /* v0.7.0's wide gear between G1 and G2 */
+    { "G1H", 7 } };
   for (size_t c = 0; c < G_N_ELEMENTS(cases); c++) {
     OhfTxBurst tx;
     ohf_tx_burst((const uint8_t *)msg, strlen(msg), cases[c].g, "OK1HRA-7", 4242, 0, &tx);
@@ -735,6 +737,7 @@ static const StreamCase SCASES[] = {
   /* v0.6.1's split-geometry narrow gears */
   { "N0", 600, 6, 3.5, false },   { "N1H", 1150, 13, -2.5, false }, { "N2H", 1700, 17, 4.0, false },
   { "N4", 2250, 21, -3.5, false }, { "N5", 1150, 27, 1.5, false },
+  { "G1H", 1500, 9, -4.0, false },   /* v0.7.0 */
 };
 
 static void stream12k(const char *emitDir) {

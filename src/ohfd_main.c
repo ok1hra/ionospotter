@@ -250,7 +250,7 @@ typedef struct {
 
 static void deep_line(const OhfdHeard *h, guint mask, gboolean merged) {
   const OhfdFrame *f = &h->r.frame;
-  char call[24], raw_hex[2 * OHFD_INFO_BYTES + 1], brief[48], json[384], pwr[8];
+  char call[24], raw_hex[2 * OHFD_INFO_BYTES + 1], brief[64], json[384], pwr[8];
   guint8 raw[OHFD_INFO_BYTES];
   ohfd_full_call(f, call, sizeof call);
   if (ohfd_pack(f, raw)) {

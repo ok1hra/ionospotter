@@ -265,11 +265,22 @@
   // The palettes' audio from the IQ (rx.js: CW and RTTY at a 600 Hz tone,
   // JTTY as USB audio; the gate jtty-browser): 12 kHz IQ in, 8 kHz real audio
   // out, 160 samples at a time to deliver(out, want()) while want() is truthy.
+  // An output sample falls on an input one or half way between two: a windowed
+  // sinc for each of the two (flat to 3.1 kHz). A line between the neighbours
+  // damps every other sample's treble, an image 22 dB under the signal: OHF's
+  // G7 needs more (docs/OHF.md, gate ohf-browser).
+  const FEED_T = 24, FEED_FC = 3800 / 12000;
+  const FEED_TAPS = [0, 0.5].map((pos) => Float64Array.from({ length: 2 * FEED_T }, (_, i) => {
+    const d = pos + FEED_T - 1 - i, x = 2 * FEED_FC * d;
+    return 2 * FEED_FC * (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) *
+           (0.42 + 0.5 * Math.cos(Math.PI * d / FEED_T) + 0.08 * Math.cos(2 * Math.PI * d / FEED_T));
+  }));
   function makeFeed(shiftHz, lpHz, outHz, want, deliver) {
     const F_IN = 12000;
-    let flt = null, ps = 0, po = 0, prev = 0, pos = 0, agc = 1e-4, buf = new Float32Array(160), n = 0;
+    let flt = null, ps = 0, po = 0, pos = 0, at = 0, agc = 1e-4, buf = new Float32Array(160), n = 0;
     const dps = 2 * Math.PI * shiftHz / F_IN, dpo = 2 * Math.PI * outHz / F_IN;
-    function reset() { flt = null; }
+    const L = 2 * FEED_T, hist = new Float64Array(2 * L);   // the last L samples, twice: a window in one piece
+    function reset() { flt = null; hist.fill(0); }
     function push(iq, cnt) {
       const w = want();
       if (!w) return;
@@ -284,8 +295,12 @@
         flt.run(x, y);
         po += dpo; if (po > 2 * Math.PI) po -= 2 * Math.PI;
         const cur = flt.i * Math.cos(po) - flt.q * Math.sin(po);   // Re{(i + jq)·e^{jφo}}
+        hist[at] = hist[at + L] = cur;
+        at = (at + 1) % L;                                 // now the oldest
         while (pos < 1) {
-          const v = prev + (cur - prev) * pos;
+          const tp = FEED_TAPS[pos ? 1 : 0];
+          let v = 0;
+          for (let i = 0; i < L; i++) v += tp[i] * hist[at + i];
           const m = Math.abs(v);
           agc = m > agc ? agc + (m - agc) * 0.01 : agc * 0.99995;
           if (agc < 1e-7) agc = 1e-7;
@@ -299,7 +314,6 @@
           pos += 1.5;
         }
         pos -= 1;
-        prev = cur;
       }
     }
     return { push, reset };

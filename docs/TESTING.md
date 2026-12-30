@@ -22,7 +22,8 @@ exist only where their tools are:
 - **numpy**: `fpga-chain125`.
 - **Inputs outside git** skip, not fail: DeepCW without its model, `golden`
   without `/var/tmp/skimmer-iq/golden` (`tests/golden/README.md`),
-  `ohf-ref` without libohf (`tools/fetch-libohf.sh`).
+  `ohf-ref`, `ohf-ref-tx` and `ohf-ref-noisy` without libohf
+  (`tools/fetch-libohf.sh`).
 
 `headless-mock` runs the whole `ionospotter` on `[radio] type=mock` (no
 radio): the page, its restart, the telnet feed, a stand-in MQTT broker.

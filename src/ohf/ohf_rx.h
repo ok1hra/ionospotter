@@ -12,9 +12,11 @@
  * Phase B narrow gears N0 N1H N2H N4 N5 (payload blocks 32/40/48 symbols under
  * the same 24/16 header), the Compact Narrow Short-SACK, coherences from
  * Re(sum), the TV-MMSE boxcar at 0.996, the narrow debias up to 48 symbols,
- * header combining 45 s and the wide preamble's 25-tap CIR fallback. Written
- * from WIFILT's JavaScript port function for function (data/ohf-*.js, now at
- * 82ca7c3 = upstream 50a75f4; 8a3dc1b for the bursts of v0.5.4 to 0.6.0 —
+ * header combining 45 s and the wide preamble's 25-tap CIR fallback;
+ * v0.7.1-beta.2 (fe174cd): the wide gear G1H (index 16) and OHFD's new schemas,
+ * blanking and SNR — its rework of the burst equaliser is not here
+ * (docs/OHF.md "Not ported"). Written from WIFILT's JavaScript port function
+ * for function (data/ohf-*.js; the pin: web/ohf/VENDOR.md —
  * bit-compatible, checked against upstream's own vectors), so the two decode
  * alike: the burst detector (wide at 1500 Hz + the four 500 Hz slots),
  * acquisition, UW channel estimate, FDE / Turbo-FDE, header (R=1/4, π/2-BPSK,
@@ -33,7 +35,7 @@
 extern "C" {
 #endif
 
-#define OHF_UPSTREAM_COMMIT "50a75f4d113e393e40cf5f72cabbd670d8cf8165"   /* v0.6.1-beta.3 */
+#define OHF_UPSTREAM_COMMIT "fe174cd9a12f5e241c39877482543a87e2d057dd"   /* v0.7.1-beta.2 */
 #define OHF_HEADER_BYTES 18
 #define OHF_MAX_NARROW_SLOTS 8
 
@@ -51,7 +53,7 @@ typedef struct {
 void ohf_rx_config_default(OhfRxConfig *cfg);   /* the JS Receiver's DEFAULTS at 16 kHz */
 
 typedef struct {
-  char     gear[4];                     /* "G0".."G7", "N1".."N3", "N0" "N1H" "N2H" "N4" "N5",
+  char     gear[4];                     /* "G0".."G7", "G1H", "N1".."N3", "N0" "N1H" "N2H" "N4" "N5",
                                          * "SS" = a Short-SACK                           */
   bool     narrow;
   char     callsign[16];                /* the header's sender, "CALL" or "CALL-N"    */

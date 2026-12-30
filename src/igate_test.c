@@ -1,6 +1,6 @@
 /* igate_test.c — the gate `igate` (igate.h).
  *
- *   1. open-hf-2800 v0.6.1-beta.3's own unit tests of ohf-igate (aprs.rs,
+ *   1. open-hf-2800 v0.7.1-beta.2's own unit tests of ohf-igate (aprs.rs,
  *      model.rs, sondehub.rs: every schema, the edge cases, the TNC2 relay's
  *      refusals, Mic-E, calls APRS-IS would drop), their events and asserts
  *      as upstream writes them, plus whole lines worked out by hand;
@@ -63,7 +63,7 @@ static void upstream_aprs(void) {
   printf("  schema 0: %s\n", p0);
   g_free(p0);
 
-  e = sample(1, "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":10000,\"temp_c\":-35,\"voltage_mv\":3900,"
+  e = sample(1, "{\"kind\":\"balloon\",\"gps_even_sec\":46,\"gps_live\":true,\"gps_stale\":false,\"grid8_suffix\":42,\"altitude_m\":10000,\"temp_c\":-35,\"voltage_mv\":3900,"
                 "\"speed_kt\":22}");
   char *p1 = skim_igate_ohfd_aprs(&e, "K7RX");
   CHECK(has(p1, "/A=032808"), "p1 alt %s", p1);
@@ -94,10 +94,26 @@ static void upstream_aprs(void) {
   printf("  schema 4: %s\n", p4);
   g_free(p4);
 
-  e = sample(5, "{\"kind\":\"extended_call\",\"call_suffix\":\"ABC\",\"caps\":0,\"aux14\":0}");
-  e.call = "NT7SABC-1";
+  e = sample(5, "{\"kind\":\"self_spot\",\"freq_hz\":14062300,\"band\":\"20m\",\"mode_id\":0,\"mode\":\"CW\",\"activity\":\"US-3186\"}");
   char *p5 = skim_igate_ohfd_aprs(&e, "K7RX");
-  CHECK(p5 && g_str_has_prefix(p5, "NT7SABC-1>APOHF1,qAO,K7RX:>NT7SABC-1 OHFD60"), "p5 %s", p5);
+  CHECK(has(p5, ":!4503.75N/12307.50W-SPOT 14.0623MHz CW US-3186 OHFD60 -23.5dB"), "p5 %s", p5);
+  printf("  schema 5: %s\n", p5);
+  g_free(p5);
+  e = sample(5, "{\"kind\":\"self_spot\",\"freq_hz\":7030000,\"mode\":\"CW\",\"activity\":\"\"}");
+  e.grid = "";
+  p5 = skim_igate_ohfd_aprs(&e, "K7RX");
+  CHECK(has(p5, ":>SPOT 7.0300MHz CW OHFD60 "), "a self-spot without a place %s", p5);
+  g_free(p5);
+
+  e = sample(6, "{\"kind\":\"precision_pos\",\"lat_sub7\":64,\"lon_sub7\":64,\"course_deg\":96,\"speed_kt\":12,"
+                "\"voltage_v\":12.5,\"check_in_status\":2,\"check_in_status_label\":\"CAMPED\"}");
+  p5 = skim_igate_ohfd_aprs(&e, "K7RX");
+  CHECK(has(p5, ">096/012 CAMPED 12.5V OHFD60"), "a check-in %s", p5);
+  g_free(p5);
+  e = sample(6, "{\"kind\":\"precision_pos\",\"lat_sub7\":64,\"lon_sub7\":64,\"course_deg\":null,\"speed_kt\":null,"
+                "\"temp_c\":-4,\"voltage_v\":null,\"check_in_status\":0,\"check_in_status_label\":\"NONE\"}");
+  p5 = skim_igate_ohfd_aprs(&e, "K7RX");
+  CHECK(has(p5, ">000/000 -4C OHFD60"), "no check-in, no course %s", p5);
   g_free(p5);
 
   e = sample(6, "{\"kind\":\"precision_pos\",\"lat_sub7\":64,\"lon_sub7\":64,\"course_deg6\":15,\"speed_kt\":12}");
@@ -108,8 +124,18 @@ static void upstream_aprs(void) {
   printf("  schema 6: %s\n", p6);
   g_free(p6);
 
-  e = sample(7, "{\"kind\":\"raw\",\"bits38_hex\":\"0x1\"}");
-  CHECK(!skim_igate_ohfd_aprs(&e, "K7RX"), "schema 7 is not for APRS-IS");
+  e = sample(7, "{\"kind\":\"extended_call\",\"sub_id\":2,\"call_suffix\":\"ABC\"}");
+  e.call = "NT7SABC-1";
+  char *p7 = skim_igate_ohfd_aprs(&e, "K7RX");
+  CHECK(p7 && g_str_has_prefix(p7, "NT7SABC-1>APOHF1,qAO,K7RX:>NT7SABC-1 OHFD60"), "p72 %s", p7);
+  g_free(p7);
+  static const char *const CTL[] = { "{\"kind\":\"raw\",\"sub_id\":7,\"bits35_hex\":\"0x1\"}",
+    "{\"kind\":\"page_ack\",\"sub_id\":0,\"target_call\":\"NT7S\",\"reason\":4}",
+    "{\"kind\":\"sitrep\",\"sub_id\":1,\"severity\":3}" };
+  for (guint i = 0; i < G_N_ELEMENTS(CTL); i++) {
+    e = sample(7, CTL[i]);
+    CHECK(!skim_igate_ohfd_aprs(&e, "K7RX"), "control %s is not for APRS-IS", CTL[i]);
+  }
 
   /* our own JSON as ohfd_payload_json writes it (nulls, the status bits) */
   e = sample(1, "{\"kind\":\"balloon\",\"grid8_suffix\":null,\"altitude_m\":9990,\"temp_c\":null,\"voltage_mv\":null,"
@@ -146,6 +172,10 @@ static void upstream_edges(void) {
   char *wx0 = skim_igate_ohfd_aprs(&e, "K7RX");
   CHECK(has(wx0, "h.."), "humidity 0 %s", wx0);
   g_free(wx0);
+  e = sample(2, "{\"kind\":\"weather\",\"temp_c\":20.5,\"humidity_pct\":65,\"pressure_hpa\":1052,\"wind_kt\":10,\"voltage_v\":12.6}");
+  wx0 = skim_igate_ohfd_aprs(&e, "K7RX");
+  CHECK(has(wx0, "t069h65b10520 12.6V"), "tenths of a degree %s", wx0);
+  g_free(wx0);
   e = sample(2, "{\"kind\":\"weather\",\"temp_c\":-45,\"humidity_pct\":100}");
   char *wx1 = skim_igate_ohfd_aprs(&e, "K7RX");
   CHECK(has(wx1, "t-49h00b....."), "cold and wet %s", wx1);
@@ -153,6 +183,10 @@ static void upstream_edges(void) {
 
   e = sample(1, "{\"kind\":\"balloon\",\"altitude_m\":5000,\"gps_live\":false}");
   CHECK(!skim_igate_ohfd_aprs(&e, "K7RX"), "a stale balloon is skipped");
+  e.payload = "{\"kind\":\"balloon\",\"altitude_m\":5000}";
+  CHECK(!skim_igate_ohfd_aprs(&e, "K7RX"), "a balloon that does not say its fix is live");
+  e.payload = "{\"kind\":\"balloon\",\"altitude_m\":5000,\"gps_live\":true,\"gps_stale\":true}";
+  CHECK(!skim_igate_ohfd_aprs(&e, "K7RX"), "live and stale");
 
   CHECK(!skim_igate_tnc2("W7AW", (const guint8 *)"}FORGED>APRS:boom", 17, "K7RX"), "third party");
   CHECK(!skim_igate_tnc2("W7AW", (const guint8 *)"plain text", 10, "K7RX"), "no DTI");
@@ -186,7 +220,7 @@ static void upstream_edges(void) {
     CHECK(!skim_igate_ohfd_aprs(&e, "K7RX"), "OHFD source %s", bad[i]);
     CHECK(!skim_igate_tnc2(bad[i], (const guint8 *)">status", 7, "K7RX"), "TNC2 source %s", bad[i]);
   }
-  e = sample(5, "{\"kind\":\"extended_call\",\"call_suffix\":\"/P\"}");
+  e = sample(7, "{\"kind\":\"extended_call\",\"sub_id\":2,\"call_suffix\":\"/P\"}");
   e.call = "NT7S/P-11";
   CHECK(!skim_igate_ohfd_aprs(&e, "K7RX"), "extended /P");
   e = sample(0, "{\"kind\":\"beacon\",\"caps\":0,\"tag\":\"\"}");
@@ -222,7 +256,8 @@ static void upstream_model(void) {
 }
 
 static void upstream_sondehub(void) {
-  SkimIgateOhfd e = sample(1, "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,"
+  SkimIgateOhfd e = sample(1, "{\"kind\":\"balloon\",\"gps_even_sec\":0,\"gps_live\":true,\"gps_stale\":false,"
+                              "\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,"
                               "\"voltage_mv\":4100,\"speed_kt\":30}");
   e.snr_db = -24.0;
   e.seq = 2;
@@ -241,10 +276,17 @@ static void upstream_sondehub(void) {
   CHECK(a && a[0] == '[' && g_str_has_suffix(a, "}]"), "an array of one");
   printf("  SondeHub: %s\n", a);
   g_free(a);
+  /* the frame began at 19:58:47 here, its GPS second is 0: 19:59:00 at every receiver */
   a = skim_igate_sondehub(&e, "K7RX", "CN85", "x", t, t - 73);
-  CHECK(has(a, "\"datetime\":\"2026-12-18T19:58:47Z\"") && has(a, "\"time_received\":\"2026-12-18T20:00:00Z\""),
-        "the frame's time %s", a);
+  CHECK(has(a, "\"datetime\":\"2026-12-18T19:59:00Z\"") && has(a, "\"time_received\":\"2026-12-18T20:00:00Z\""),
+        "the frame's time by its GPS second %s", a);
   g_free(a);
+  a = skim_igate_sondehub(&e, "K7RX", "CN85", "x", t, t - 60 - 58);
+  CHECK(has(a, "\"datetime\":\"2026-12-18T19:58:00Z\""), "back over two seconds %s", a);
+  g_free(a);
+  CHECK(!skim_igate_sondehub(&e, "K7RX", "CN85", "x", t, t - 30), "30 s from either minute");
+  CHECK(skim_igate_even_sec(t + 5, 58) == t - 2 && skim_igate_even_sec(t + 55, 2) == t + 62 && skim_igate_even_sec(t + 17, 46) == t + 46 &&
+        !skim_igate_even_sec(t + 16, 46) && !skim_igate_even_sec(t, 3) && !skim_igate_even_sec(t, 60), "the nearest GPS second");
   /* the uploader's place: 4 characters of the locator, never more */
   a = skim_igate_sondehub(&e, "OK1HRA", "JO60WA", "x", t, 0);
   CHECK(has(a, "\"uploader_position\":[50.5000,13.0000,0.0]"), "JO60WA → JO60's centre %s", a);
@@ -255,8 +297,16 @@ static void upstream_sondehub(void) {
   e.schema = 0;
   CHECK(!skim_igate_sondehub(&e, "K7RX", "CN85", "x", t, 0), "schema 0");
   e.schema = 1;
-  e.payload = "{\"kind\":\"balloon\"}";
+  e.payload = "{\"kind\":\"balloon\",\"gps_live\":true,\"gps_even_sec\":0}";
   CHECK(!skim_igate_sondehub(&e, "K7RX", "CN85", "x", t, 0), "no altitude");
+  static const char *const NOFIX[] = { "\"gps_live\":true", "\"gps_even_sec\":0", "\"gps_live\":true,\"gps_even_sec\":null",
+    "\"gps_live\":true,\"gps_even_sec\":7", "\"gps_live\":true,\"gps_even_sec\":60", "\"gps_live\":true,\"gps_even_sec\":0,\"gps_stale\":true" };
+  for (guint i = 0; i < G_N_ELEMENTS(NOFIX); i++) {
+    char *p = g_strdup_printf("{\"kind\":\"balloon\",\"altitude_m\":5000,%s}", NOFIX[i]);
+    e.payload = p;
+    CHECK(!skim_igate_sondehub(&e, "K7RX", "CN85", "x", t, 0), "no upload with %s", NOFIX[i]);
+    g_free(p);
+  }
   e.payload = "{\"kind\":\"balloon\",\"altitude_m\":5000,\"gps_live\":false}";
   CHECK(!skim_igate_sondehub(&e, "K7RX", "CN85", "x", t, 0), "a stale balloon");
 }
@@ -497,6 +547,16 @@ static void sh_cb(SoupServer *srv, SoupServerMessage *m, const char *path, GHash
   soup_server_message_set_response(m, "text/plain", SOUP_MEMORY_STATIC, "ok", 2);
 }
 
+/* a balloon as the decoder writes it, its GPS second 10 s from now: never the
+ * 30 s away that is no answer */
+static const char *live_balloon(void) {
+  static char b[256];
+  g_snprintf(b, sizeof b, "{\"kind\":\"balloon\",\"gps_even_sec\":%u,\"gps_live\":true,\"gps_stale\":false,"
+             "\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,\"voltage_mv\":4100,\"speed_kt\":30}",
+             (guint)((g_get_real_time() / G_USEC_PER_SEC + 10) % 60) & ~1u);
+  return b;
+}
+
 static void client_sondehub(void) {
   Sh h = { .bodies = g_ptr_array_new_with_free_func(g_free), .codes = { 500, 200 }, .ncodes = 2 };
   SoupServer *srv = soup_server_new(NULL, NULL);
@@ -511,8 +571,7 @@ static void client_sondehub(void) {
   SkimHdIgateConfig c = { .sondehub = TRUE, .sondehub_url = url, .uploader = "OK1HRA", .grid4 = "JO60WA",
                           .version = "IonoSpotter 0.18.3", .retry_s = 1, .sent = sent_cb, .sent_user = went };
   SkimHdIgate *g = skim_hd_igate_new(&c);
-  SkimIgateOhfd e = sample(1, "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,"
-                              "\"voltage_mv\":4100,\"speed_kt\":30,\"gps_live\":true,\"status_bits\":0}");
+  SkimIgateOhfd e = sample(1, live_balloon());
   skim_hd_igate_ohfd(g, &e, "20m", 0, 3);
   skim_hd_igate_ohfd(g, &e, "20m", 0, 3);            /* once in 120 s */
   e.schema = 0;
@@ -611,7 +670,7 @@ static void upstream_directory(void) {
   const gint64 t = 1798051772;                 /* 2026-12-23T18:49:32Z, the event's frame_start_utc */
   char *sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
   CHECK(sp && !strcmp(sp, "{\"tx_call\":\"NT7S\",\"tx_ssid\":2,\"tx_grid\":\"CN85kc\",\"tx_pwr_dbm\":-10,\"tier\":\"OHFD30\","
-                          "\"schema_id\":2,\"telemetry\":{\"voltage_v\":4.8,\"temp_c\":19,\"pressure_hpa\":1016,"
+                          "\"schema_id\":2,\"telemetry\":{\"voltage_v\":4.8,\"temp_c\":19.0,\"pressure_hpa\":1016,"
                           "\"humidity_pct\":52,\"wind_kt\":4,\"alarm_flags\":0},\"rx_call\":\"OK1HRA\",\"rx_grid\":\"JO70\","
                           "\"freq_hz\":14087600,\"snr_db\":-18.4,\"ts_utc\":\"2026-12-23T18:49:32Z\"}"), "the spot: %s", sp);
   g_free(sp);
@@ -656,10 +715,15 @@ static void upstream_directory(void) {
   /* format_directory_telemetry by schema (our own JSON: nulls, extra keys) */
   e = weather();
   e.schema = 1;
-  e.payload = "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,\"voltage_mv\":4140,"
-              "\"speed_kt\":null,\"gps_live\":true,\"status_bits\":0}";
+  e.payload = "{\"kind\":\"balloon\",\"gps_even_sec\":46,\"gps_live\":true,\"gps_stale\":false,\"grid8_suffix\":42,"
+              "\"altitude_m\":12000,\"temp_c\":-40,\"voltage_mv\":4140,\"speed_kt\":null}";
   sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
-  CHECK(has(sp, "\"telemetry\":{\"altitude_m\":12000,\"temp_c\":-40,\"voltage_v\":4.1,\"gps_live\":true}"), "a balloon: %s", sp);
+  CHECK(has(sp, "\"telemetry\":{\"altitude_m\":12000,\"temp_c\":-40,\"voltage_v\":4.14,\"gps_live\":true,\"gps_even_sec\":46,"
+                "\"grid8_suffix\":42}"), "a balloon: %s", sp);
+  g_free(sp);
+  e.payload = "{\"kind\":\"balloon\",\"gps_even_sec\":null,\"gps_live\":false,\"gps_stale\":true,\"grid8_suffix\":null}";
+  sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+  CHECK(has(sp, "\"telemetry\":{\"gps_live\":false,\"gps_stale\":true}"), "a stale balloon: %s", sp);
   g_free(sp);
   e.schema = 3;
   e.payload = "{\"kind\":\"aprs_telemetry\",\"ch\":[1,2,3,255],\"digital_bits\":0}";
@@ -672,11 +736,37 @@ static void upstream_directory(void) {
   CHECK(has(sp, "\"telemetry\":{\"category\":2,\"text\":\"QRV 40M\"}"), "a short text: %s", sp);
   g_free(sp);
   e.schema = 6;
-  e.payload = "{\"kind\":\"precision_pos\",\"lat_sub7\":1,\"lon_sub7\":2,\"course_deg6\":3,\"speed_kt\":12,"
-              "\"voltage_mv\":3300,\"temp_c\":5}";
+  e.payload = "{\"kind\":\"precision_pos\",\"lat_sub7\":1,\"lon_sub7\":2,\"course_deg\":96,\"speed_kt\":12,"
+              "\"voltage_v\":3.3,\"temp_c\":5,\"check_in_status\":2,\"check_in_status_label\":\"CAMPED\"}";
   sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
-  CHECK(has(sp, "\"telemetry\":{\"speed_kt\":12,\"voltage_v\":3.3,\"temp_c\":5}"), "a precise position: %s", sp);
+  CHECK(has(sp, "\"telemetry\":{\"course_deg\":96,\"speed_kt\":12,\"voltage_v\":3.3,\"temp_c\":5,\"check_in_status\":2,"
+                "\"check_in_status_label\":\"CAMPED\",\"lat_sub7\":1,\"lon_sub7\":2}"), "a precise position: %s", sp);
   g_free(sp);
+  /* the self-spot and the control frames: a row a schema or sub-type, the payload and what goes out */
+  static const struct { guint schema; const char *in, *out; } T[] = {
+    { 5, "{\"kind\":\"self_spot\",\"freq_hz\":14062300,\"band\":\"20m\",\"mode_id\":0,\"mode\":\"CW\",\"activity\":\"US-3186\",\"activity_ref\":3186}",
+      "{\"freq_hz\":14062300,\"band\":\"20m\",\"mode\":\"CW\",\"activity\":\"US-3186\",\"activity_ref\":3186}" },
+    { 5, "{\"kind\":\"self_spot\",\"freq_hz\":14062300,\"band\":\"20m\",\"mode\":\"CW\",\"activity\":\"\"}",
+      "{\"freq_hz\":14062300,\"band\":\"20m\",\"mode\":\"CW\"}" },
+    { 7, "{\"kind\":\"page_ack\",\"sub_id\":0,\"target_call\":\"NT7S\",\"reason\":4,\"reason_label\":\"QSY\"}",
+      "{\"sub_id\":0,\"kind\":\"page_ack\",\"target_call\":\"NT7S\",\"reason\":4,\"reason_label\":\"QSY\"}" },
+    { 7, "{\"kind\":\"sitrep\",\"sub_id\":1,\"severity\":2,\"needs_mask\":5,\"headcount_bucket\":3,\"battery_v\":12.84,\"net_freq_hz\":7110000,"
+         "\"net_band\":\"40m\",\"net_mode_id\":1,\"net_mode_label\":\"LSB\"}",
+      "{\"sub_id\":1,\"kind\":\"sitrep\",\"severity\":2,\"needs_mask\":5,\"headcount_bucket\":3,\"battery_v\":12.8,\"net_freq_hz\":7110000,"
+      "\"net_band\":\"40m\",\"net_mode_label\":\"LSB\"}" },
+    { 7, "{\"kind\":\"extended_call\",\"sub_id\":2,\"call_suffix\":\"ABC\",\"caps\":1,\"aux11\":9}",
+      "{\"sub_id\":2,\"kind\":\"extended_call\",\"call_suffix\":\"ABC\",\"caps\":1,\"aux11\":9}" },
+    { 7, "{\"kind\":\"raw\",\"sub_id\":7,\"bits35_hex\":\"0x1\"}", "{\"sub_id\":7,\"kind\":\"raw\"}" },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(T); i++) {
+    e.schema = T[i].schema;
+    e.payload = T[i].in;
+    sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
+    char *w = g_strdup_printf("\"telemetry\":%s", T[i].out);
+    CHECK(has(sp, w), "schema %u: %s\n  in %s", T[i].schema, w, sp);
+    g_free(w);
+    g_free(sp);
+  }
   e.schema = 0;
   e.payload = "{\"kind\":\"beacon\",\"caps\":0,\"tag\":null}";
   sp = skim_igate_ohfd_spot(&e, "OK1HRA", "JO70", t);
@@ -900,8 +990,7 @@ static void client_one_id(void) {
                           .ohfd_call = "OK1HRA", .ohfd_spots = TRUE, .version = "IonoSpotter 0.20.4", .retry_s = 1,
                           .sent = sent_cb, .sent_user = went };
   SkimHdIgate *g = skim_hd_igate_new(&c);
-  SkimIgateOhfd e = sample(1, "{\"kind\":\"balloon\",\"grid8_suffix\":42,\"altitude_m\":12000,\"temp_c\":-40,"
-                              "\"voltage_mv\":4100,\"speed_kt\":30,\"gps_live\":true,\"status_bits\":0}");
+  SkimIgateOhfd e = sample(1, live_balloon());
   const gint64 t0 = g_get_real_time();
   skim_hd_igate_ohfd(g, &e, "20m", 0, SKIM_IGATE_TO_APRS | SKIM_IGATE_TO_SONDEHUB | SKIM_IGATE_TO_OHFD);
   CHECK(wait_for(&s, 1, 5000) && od_wait(h.bodies, 1, 5000) && od_wait(o.sp, 1, 5000), "all three have it");

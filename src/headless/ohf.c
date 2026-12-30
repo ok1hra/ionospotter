@@ -54,9 +54,15 @@ typedef struct {
 enum { K_BURST, K_FRAME, K_TEXT, K_FILE, K_DEEP };
 static const char *const KIND[] = { "burst", "frame", "text", "file", "deep" };
 
-/* an OHFD frame's schema (ohf_deep.h) as the DX cluster says it: what, never its words */
-static const char *const DEEP_WHAT[8] = { "BEACON", "BALLOON", "WEATHER", "TELEMETRY", "TEXT", "BEACON", "POSITION",
-                                          "RAW" };
+/* an OHFD frame as the DX cluster says it: what, never its words — the first word
+ * of the decoder's brief (ohfd_payload_brief: BEACON BALLOON WEATHER TELEMETRY TEXT
+ * SPOT POSITION PAGE SITREP CONTROL), its capitals only */
+static void deep_what(const char *brief, char *out, gsize n) {
+  gsize k = 0;
+  while (k + 1 < n && k < 12 && g_ascii_isupper(brief[k])) { out[k] = brief[k]; k++; }
+  out[k] = 0;
+  if (!k) { g_strlcpy(out, "RAW", n); }
+}
 
 typedef struct {
   gint64  id, t_ms;
@@ -77,7 +83,7 @@ typedef struct {
   guint64 fsize;
   gboolean sha_ok, complete;
   /* deep: an OHFD frame (its call whole, suffix and SSID in it) */
-  char    tier[8], stage[6], raw[32], brief[40];
+  char    tier[8], stage[6], raw[32], brief[64];
   double  drift;
   guint   seq, schema;
   gboolean has_pwr;
@@ -710,7 +716,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
     it->payload = f[14][0] == '{' ? g_strdup(f[14]) : NULL;
     g_strlcpy(it->ft, it->tier, sizeof it->ft);   /* the day's log: tier, sender, stage, 15 bytes */
     g_strlcpy(it->src, it->call, sizeof it->src);
-    g_strlcpy(it->dst, DEEP_WHAT[it->schema], sizeof it->dst);
+    deep_what(it->brief, it->dst, sizeof it->dst);
     g_strlcpy(it->st, it->stage, sizeof it->st);
     it->bytes = 15;
     guint alone = 0;
@@ -751,7 +757,7 @@ static void take_line(Slot *s, guint run, gint64 origin_ms, char *line) {
         sp.snr = (int)lround(it->snr);
         sp.cq = TRUE;                            /* a beacon, telemetry: to all */
         sp.alone = alone;
-        g_snprintf(sp.msg, sizeof sp.msg, "%s %s", it->tier, DEEP_WHAT[it->schema]);
+        g_snprintf(sp.msg, sizeof sp.msg, "%s %s", it->tier, it->dst);
       }
     }
   } else if (k == 'E' && nf >= 5) {
@@ -1245,7 +1251,7 @@ static void item_json(GString *j, SkimHdOhf *o, const Item *it, gboolean with_co
     if (it->has_pwr) { g_string_append_printf(j, ",\"pwr\":%d", it->pwr); }
     else { g_string_append(j, ",\"pwr\":null"); }
     g_string_append_printf(j, ",\"seq\":%u,\"schema\":%u,\"what\":\"%s\",\"stage\":", it->seq, it->schema,
-                           DEEP_WHAT[it->schema]);
+                           it->dst);
     jstr(j, it->stage);
     g_string_append_printf(j, ",\"drift\":%.2f", it->drift);
     if (it->det) { g_string_append_printf(j, ",\"det\":%u", it->det); }

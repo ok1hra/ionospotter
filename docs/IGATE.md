@@ -47,10 +47,9 @@ style)": "udělej port přijímače 0.6.1 a pak igate, lokátor 4 znaky". Then
 upstream's own tests in gate `igate`) and the clients, each on its own
 thread; `src/headless/js8_aprs.c` (JS8's @APRSIS); ohf.c hands OHFD frames
 (`SkimHdOhfDeepCb`) and stream-11 datagrams (`SkimHdOhfAprsCb`); the
-reference is open-hf-2800 v0.6.1's `native/crates/ohf-igate` (MIT:
-aprs.rs, sondehub.rs, model.rs, fanout.rs, and from v0.6.1-beta.6
-directory.rs). Gates `igate`, `js8-aprs`, `js8`, `ohf-product`, `config`,
-`headless-mock`.
+reference is open-hf-2800 v0.7.1-beta.2's `native/crates/ohf-igate` (MIT:
+aprs.rs, sondehub.rs, model.rs, fanout.rs, directory.rs). Gates `igate`,
+`js8-aprs`, `js8`, `ohf-product`, `config`, `headless-mock`.
 
 `h->igate` is behind `igate_rw` (a GRWLock in headless_main.c): the OHF and
 JS8 reader threads hold it for reading, `igate_start` (a POST of the
@@ -70,11 +69,14 @@ replaced the igate while those threads were inside it.
 - Tocall `APOHF1` (OHF), `APJ8CL` (JS8). A source APRS-IS would drop
   (more than 9 characters, anything but A–Z, 0–9, '-': a /P call) is
   skipped.
-- **OHFD frames by their schema**, as upstream's ohf-igate writes them: 0
-  a beacon (a position from its grid, else a status), 1 a balloon (8-
-  character grid, altitude, °C, V, kt; never a fix the balloon says is not
-  live), 2 weather, 3 APRS telemetry T#, 4 a short text, 5 an extended
-  call, 6 a precise position with course and speed; 7 (opaque bits) never.
+- **OHFD frames by their schema** (v0.7's fields, OHF.md "OHFD"), as
+  upstream's ohf-igate writes them: 0 a beacon (a position from its grid,
+  else a status), 1 a balloon (8-character grid, altitude, °C, V, kt; only
+  a fix the balloon says is live and not stale), 2 weather, 3 APRS
+  telemetry T#, 4 a short text, 5 a self-spot (`SPOT 14.0620MHz CW …` at
+  its grid, else a status), 6 a precise position with course, speed, its
+  check-in, °C and V, 7 only an extended call — a page's answer and a
+  situation report never leave the station this way.
 - **OHF's APRS stream (11)**: a DGRAM's payload is a TNC2 information
   field, re-pathed under its sender (`skim_igate_tnc2`) — only a
   recognised data type, never a third-party (`}`) frame nor Mic-E (its
@@ -101,8 +103,11 @@ them.
 
 ## SondeHub Amateur
 
-An OHFD balloon (schema 1) PUT to api.v2.sondehub.org/amateur/telemetry as
-upstream's sondehub.rs does, uploader `[feed] call`, its position the
+An OHFD balloon (schema 1) with a live fix and its GPS second
+(`gps_even_sec`) PUT to api.v2.sondehub.org/amateur/telemetry as
+upstream's sondehub.rs does, its datetime the minute's nearest such second
+to the frame's start (`skim_igate_even_sec`: the same fix gets the same
+time from every receiver), uploader `[feed] call`, its position the
 square's centre (above). `[sondehub] url` only for a test server. Tried
 again after 15, 30, 60, 120 s; an HTTP 4xx is dropped.
 
@@ -110,7 +115,7 @@ again after 15, 30, 60, 120 s; an HTTP 4xx is dropped.
 
 NT7S's directory of stations that listen for OHFD (API v1 in
 NT7S/ohfd-org dfb7a27, MIT; the reference client open-hf-2800
-v0.6.1-beta.6's `ohf-igate/src/directory.rs`). Our bodies pass the
+v0.7.1-beta.2's `ohf-igate/src/directory.rs`). Our bodies pass the
 directory's own `src/validate.js`.
 
 - `[ohfd_org]` `url` (blank = https://ohfd.org; http only to this

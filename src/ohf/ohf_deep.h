@@ -1,5 +1,5 @@
 /* ohf_deep.h — OHFD30 / OHFD60 / OHFD120, open-hf-2800's Deep-SNR beacon and
- * telemetry mode (v0.6.0), ported to C from upstream's Rust
+ * telemetry mode (v0.7.1), ported to C from upstream's Rust
  * (native/crates/ohf-phy/src/deep_snr.rs, the scan loop of
  * native/crates/ohf-modemd/src/ohfd.rs; pin OHF_UPSTREAM_COMMIT in ohf_rx.h).
  *
@@ -52,11 +52,13 @@ double ohfd_tier_frame_sec(OhfdTier t);
 int    ohfd_tier_frame_samples(OhfdTier t);     /* at 800 Hz */
 
 /* A frame. The payload is kept as its schema and 38 bits; ohfd_payload_json
- * says what they mean. call: the 8-character base (2..8 of [0-9A-Z/]); a
- * schema 5 frame's 3 more characters are in suffix. */
+ * says what they mean. call: the 8-character base (2..8 of [0-9A-Z/]); an
+ * extended call's 3 more characters (schema 7, sub-type 2) are in suffix.
+ * The schemas are v0.7.0's: 1, 2, 5, 6 and 7 are other fields than before it,
+ * and a frame does not say which it is — an older sender is read wrong. */
 typedef struct {
   char     call[9];
-  char     suffix[4];        /* schema 5 (ExtendedCall): chars 9..11, else "" */
+  char     suffix[4];        /* schema 7.2 (extended call): chars 9..11, else "" */
   uint8_t  ssid;             /* 0..15 */
   char     grid[7];          /* "" = NO_FIX; 6 characters, the last two lower case */
   bool     has_power;
@@ -74,7 +76,9 @@ bool ohfd_payload_beacon(OhfdFrame *f, uint8_t caps, const char *tag);
 bool ohfd_payload_text(OhfdFrame *f, uint8_t category, const char *text);
 /* the payload as upstream's ohfd_payload_to_json writes it ({"kind":"beacon",…}) */
 void ohfd_payload_json(const OhfdFrame *f, char *out, size_t n);
-/* a short line for a spot: "BEACON POTA", "BALLOON 12340 m", … (no tier) */
+/* a short line: "BEACON POTA", "BALLOON 12340 m", "SPOT 14062.0 CW US-3186" …
+ * (no tier). Its first word — BEACON BALLOON WEATHER TELEMETRY TEXT SPOT
+ * POSITION PAGE SITREP CONTROL — is what a public spot says, never the rest. */
 void ohfd_payload_brief(const OhfdFrame *f, char *out, size_t n);
 const char *ohfd_schema_name(uint8_t schema);   /* "beacon", "balloon", … */
 
@@ -115,7 +119,7 @@ typedef struct {
   double    carrier_hz;      /* tone 0's offset in the baseband (Hz) */
   double    drift_hz_per_min;
   double    start_sec;       /* from the buffer's first sample */
-  double    snr_db;          /* in 2500 Hz */
+  double    snr_db;          /* in 2500 Hz: the data tones over the quiet bins beside them, −35..45 */
   double    sync_score;
   OhfdStage stage;
 } OhfdResult;
@@ -127,7 +131,7 @@ typedef struct {
   int    osd_order;          /* 3 */
   int    max_candidates;     /* 32 a tier */
   double osd_max_norm_disc;  /* 0.30 */
-  bool   qrm;                /* CW excision + QRN blanking */
+  bool   qrm;                /* QRN blanking (by 2-s blocks) + CW excision */
   bool   sic;                /* up to 3 passes, decodes subtracted */
 } OhfdRxConfig;
 void ohfd_rx_config_default(OhfdRxConfig *c);
@@ -170,5 +174,7 @@ void      ohfd_scan_set_load(OhfdScan *s, double scan_ms);
 
 /* for the gate: the persistent-CW excision alone, in place */
 void      ohfd_excise_cw_test(double *re, double *im, size_t n);
+/* … and the QRN blanking of 2-s blocks */
+void      ohfd_blank_test(double *re, double *im, size_t n, double sigma, double gate);
 
 #endif

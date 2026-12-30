@@ -32,7 +32,7 @@
 #define OHF_RRC_SPAN     24
 #define OHF_ZC_ROOT      5
 #define OHF_TAG_HEADER   0
-#define OHF_N_GEARS      16
+#define OHF_N_GEARS      17
 #define OHF_GRID_NONE    0x1FFFFFF
 
 /* ── arena: every temporary of one decode, freed at once ─────────────── */
@@ -55,7 +55,7 @@ typedef struct {
   const char *id, *modulation, *rate;
   bool narrow;
 } OhfGear;
-extern const OhfGear OHF_GEARS[OHF_N_GEARS];               /* G0..G7, N1..N3, N0 N1H N2H N4 N5 */
+extern const OhfGear OHF_GEARS[OHF_N_GEARS];               /* G0..G7, N1..N3, N0 N1H N2H N4 N5, G1H */
 int ohf_gear_index(const char *id);                         /* -1 = none */
 
 typedef struct {
@@ -141,7 +141,7 @@ void ohf_bits_to_bytes(const uint8_t *bits, size_t nbits, uint8_t *b);  /* ceil(
 
 /* ── burst header ─────────────────────────────────────────────────────── */
 typedef struct {
-  int  gearIdx;                       /* 0..15 */
+  int  gearIdx;                       /* 0..16: OHF_GEARS, not the header's 4 bits */
   bool narrow;
   int  nPayloadBlocks;
   unsigned payloadLen;

@@ -1,8 +1,7 @@
 /* igate.c — APRS-IS, SondeHub and ohfd.org forwarding (igate.h).
  *
- * The formatters are open-hf-2800 v0.6.1-beta.3's ohf-igate (aprs.rs,
- * model.rs, sondehub.rs; NT7S, MIT) — ohfd.org's v0.6.1-beta.6's
- * directory.rs — and WIFILT's js8-aprs-gate.js, line for line; the gate
+ * The formatters are open-hf-2800 v0.7.1-beta.2's ohf-igate (aprs.rs,
+ * model.rs, sondehub.rs, directory.rs; NT7S, MIT) and WIFILT's js8-aprs-gate.js, line for line; the gate
  * `igate` holds them to upstream's own unit tests.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
@@ -248,7 +247,8 @@ char *skim_igate_ohfd_aprs(const SkimIgateOhfd *ev, const char *igate_call) {
     break;
   }
   case 1: {                                              /* a balloon */
-    if (jbool(pl, "gps_live") == 0 || !has_grid(ev)) { break; }   /* never a stale fix as live */
+    /* only a fix the frame says is live (v0.7.1): stale, or not said, is no position */
+    if (jbool(pl, "gps_live") != 1 || jbool(pl, "gps_stale") == 1 || !has_grid(ev)) { break; }
     char *g = grid_with_suffix(ev);
     const gboolean ok = skim_igate_grid_ll(g, &lat, &lon);
     g_free(g);
@@ -276,13 +276,12 @@ char *skim_igate_ohfd_aprs(const SkimIgateOhfd *ev, const char *igate_call) {
     skim_igate_latlon(lat, lon, la, lo);
     char wind[8] = "...", temp[8] = "...", hum[4] = "..", baro[8] = ".....", vb[16] = "";
     guint64 kt, h, hp;
-    gint64 c;
-    double v;
+    double v, c;
     if (ju64(pl, "wind_kt", &kt)) {
       g_snprintf(wind, sizeof wind, "%03u", (guint)CLAMP(round((double)kt * 1.15078), 0.0, 999.0));
     }
-    if (ji64(pl, "temp_c", &c)) {
-      const int f = (int)CLAMP(round((double)c * 9.0 / 5.0 + 32.0), -99.0, 999.0);
+    if (jnum(pl, "temp_c", &c)) {
+      const int f = (int)CLAMP(round(c * 9.0 / 5.0 + 32.0), -99.0, 999.0);
       if (f < 0) { g_snprintf(temp, sizeof temp, "-%02d", MIN(-f, 99)); }
       else { g_snprintf(temp, sizeof temp, "%03d", f); }
     }
@@ -328,10 +327,32 @@ char *skim_igate_ohfd_aprs(const SkimIgateOhfd *ev, const char *igate_call) {
     g_free(t);
     break;
   }
-  case 5:                                                /* an extended call: the call says it */
-    info = g_strdup_printf(">%s %s", src, cmt);
+  case 5: {                                              /* a self-spot: where the station is active */
+    GString *c = g_string_new(NULL);
+    guint64 hz;
+    if (ju64(pl, "freq_hz", &hz)) { g_string_append_printf(c, "%.4fMHz ", (double)hz / 1e6); }
+    static const struct { const char *k; guint max; } W[] = { { "mode", 12 }, { "activity", 16 } };
+    for (guint i = 0; i < G_N_ELEMENTS(W); i++) {
+      char *s = jstr(pl, W[i].k);
+      if (s && *s) {
+        char *t = skim_igate_sanitize(s, W[i].max);
+        g_string_append_printf(c, "%s ", t);
+        g_free(t);
+      }
+      g_free(s);
+    }
+    if (c->len) { g_string_prepend(c, "SPOT "); }
+    g_string_append(c, cmt);
+    if (has_grid(ev) && skim_igate_grid_ll(ev->grid, &lat, &lon)) {
+      skim_igate_latlon(lat, lon, la, lo);
+      info = g_strdup_printf("!%s/%s-%s", la, lo, c->str);
+    } else {
+      info = g_strdup_printf(">%s", c->str);
+    }
+    g_string_free(c, TRUE);
     break;
-  case 6: {                                              /* a precise position */
+  }
+  case 6: {                                              /* a precise position, a check-in */
     if (!has_grid(ev)) { break; }
     char *g = g_strstrip(g_strdup(ev->grid));
     const gboolean ok = strlen(g) == 6 && skim_igate_grid_ll(g, &lat, &lon);
@@ -345,19 +366,29 @@ char *skim_igate_ohfd_aprs(const SkimIgateOhfd *ev, const char *igate_call) {
     skim_igate_latlon(ladj, loadj, la, lo);
     guint64 cd = 0, sp = 0, mv;
     gint64 tc;
-    if (!ju64(pl, "course_deg6", &cd)) { cd = 0; }
+    double vv;
+    if (!ju64(pl, "course_deg", &cd)) { cd = ju64(pl, "course_deg6", &cd) ? cd * 6 : 0; }
     if (!ju64(pl, "speed_kt", &sp)) { sp = 0; }
     GPtrArray *ex = g_ptr_array_new_with_free_func(g_free);
+    char *st = jstr(pl, "check_in_status_label");
+    if (st && *st && strcmp(st, "NONE")) { g_ptr_array_add(ex, skim_igate_sanitize(st, 12)); }
+    g_free(st);
     if (ji64(pl, "temp_c", &tc)) { g_ptr_array_add(ex, g_strdup_printf("%" G_GINT64_FORMAT "C", tc)); }
-    if (ju64(pl, "voltage_mv", &mv)) { g_ptr_array_add(ex, g_strdup_printf("%.2fV", (double)mv / 1000.0)); }
+    if (jnum(pl, "voltage_v", &vv)) { g_ptr_array_add(ex, g_strdup_printf("%.1fV", vv)); }
+    else if (ju64(pl, "voltage_mv", &mv)) { g_ptr_array_add(ex, g_strdup_printf("%.2fV", (double)mv / 1000.0)); }
     char *c = extras_then(ex, cmt);
-    info = g_strdup_printf("!%s/%s>%03u/%03u %s", la, lo, (guint)MIN(cd * 6, 360), (guint)MIN(sp, 999), c);
+    info = g_strdup_printf("!%s/%s>%03u/%03u %s", la, lo, (guint)MIN(cd, 360), (guint)MIN(sp, 999), c);
     g_free(c);
     g_ptr_array_unref(ex);
     break;
   }
-  default:                                               /* 7, raw bits: not for APRS-IS */
+  case 7: {                                              /* control: an extended call, the call says it */
+    char *k = jstr(pl, "kind");
+    if (k && !strcmp(k, "extended_call")) { info = g_strdup_printf(">%s %s", src, cmt); }
+    g_free(k);                                           /* a page, a sitrep, the rest: not for APRS-IS */
     break;
+  }
+  default: break;
   }
   g_free(cmt);
   if (!info) { return NULL; }
@@ -424,13 +455,26 @@ static void iso(char out[24], gint64 t) {
   if (d) { g_date_time_unref(d); }
 }
 
+gint64 skim_igate_even_sec(gint64 ref, guint even_sec) {
+  if (even_sec > 58 || even_sec % 2) { return 0; }
+  gint64 d = (gint64)even_sec - (ref % 60 + 60) % 60;
+  if (d == 30 || d == -30) { return 0; }        /* two minutes as near as each other */
+  if (d > 30) { d -= 60; } else if (d < -30) { d += 60; }
+  return ref + d;
+}
+
 char *skim_igate_sondehub(const SkimIgateOhfd *ev, const char *uploader, const char *grid4, const char *version,
                           gint64 received, gint64 frame_start) {
   char pc[24], uc[24], tr[24], dt[24];
-  guint64 alt, mv, kt;
+  guint64 alt, mv, kt, even;
   gint64 tc;
   double lat, lon, ulat, ulon;
-  if (!ev || ev->schema != 1 || jbool(ev->payload, "gps_live") == 0) { return NULL; }
+  if (!ev || ev->schema != 1 || jbool(ev->payload, "gps_live") != 1 || jbool(ev->payload, "gps_stale") == 1) { return NULL; }
+  /* the second the balloon's GPS was read at (v0.7.1): every receiver gives SondeHub
+   * the same datetime, so one frame is one point; without it no upload */
+  if (!ju64(ev->payload, "gps_even_sec", &even) || even > 58) { return NULL; }
+  const gint64 when = skim_igate_even_sec(frame_start > 0 ? frame_start : received, (guint)even);
+  if (!when) { return NULL; }
   if (!skim_igate_clean_call(ev->call, pc, sizeof pc) || !skim_igate_clean_call(uploader, uc, sizeof uc)) {
     return NULL;
   }
@@ -440,7 +484,7 @@ char *skim_igate_sondehub(const SkimIgateOhfd *ev, const char *uploader, const c
   g_free(g);
   if (!ok) { return NULL; }
   iso(tr, received);
-  iso(dt, frame_start > 0 ? frame_start : received);
+  iso(dt, when);
   GString *o = g_string_new("[{");
   jtext(o, "software_name", "IonoSpotter", TRUE);
   jtext(o, "software_version", version, FALSE);
@@ -769,8 +813,8 @@ static char *ohfd_telemetry(const SkimIgateOhfd *ev) {
   if (ji64(p, k, &i)) { g_string_append_printf(o, ",\"%s\":%" G_GINT64_FORMAT, k, i); }
 #define TU(k)                                                                   \
   if (ju64(p, k, &u)) { g_string_append_printf(o, ",\"%s\":%" G_GUINT64_FORMAT, k, u); }
-#define TVOLT_MV                                                                \
-  if (jnum(p, "voltage_mv", &d)) { jnumber(o, "voltage_v", round(d / 100.0) / 10.0, "%.1f"); }
+#define TTENTH(k)                                                               \
+  if (jnum(p, k, &d)) { jnumber(o, k, round(d * 10.0) / 10.0, "%.1f"); }
 #define TTEXT(k)                                                                \
   {                                                                             \
     char *s = jstr(p, k);                                                       \
@@ -782,13 +826,16 @@ static char *ohfd_telemetry(const SkimIgateOhfd *ev) {
   case 1:
     TI("altitude_m");
     TI("temp_c");
-    TVOLT_MV;
+    if (jnum(p, "voltage_mv", &d)) { jnumber(o, "voltage_v", round(d / 10.0) / 100.0, "%.2f"); }
     TI("speed_kt");
     if ((b = jbool(p, "gps_live")) >= 0) { g_string_append_printf(o, ",\"gps_live\":%s", b ? "true" : "false"); }
+    TU("gps_even_sec");
+    if (jbool(p, "gps_stale") == 1) { g_string_append(o, ",\"gps_stale\":true"); }
+    TU("grid8_suffix");
     break;
   case 2:
-    if (jnum(p, "voltage_v", &d)) { jnumber(o, "voltage_v", round(d * 10.0) / 10.0, "%.1f"); }
-    TI("temp_c");
+    TTENTH("voltage_v");
+    TTENTH("temp_c");
     TI("pressure_hpa");
     TI("humidity_pct");
     TI("wind_kt");
@@ -817,16 +864,55 @@ static char *ohfd_telemetry(const SkimIgateOhfd *ev) {
     TU("category");
     TTEXT("text");
     break;
-  case 6:
-    TI("speed_kt");
-    TVOLT_MV;
-    TI("temp_c");
+  case 5:
+    TU("freq_hz");
+    TTEXT("band");
+    TTEXT("mode");
+    TTEXT("activity");
+    TU("activity_ref");
     break;
+  case 6: {
+    TU("course_deg");
+    TI("speed_kt");
+    TTENTH("voltage_v");
+    TI("temp_c");
+    TU("check_in_status");
+    char *st = jstr(p, "check_in_status_label");
+    if (st && *st && strcmp(st, "NONE")) { jtext(o, "check_in_status_label", st, FALSE); }
+    g_free(st);
+    TU("lat_sub7");
+    TU("lon_sub7");
+    break;
+  }
+  case 7: {
+    guint64 sub;
+    if (!ju64(p, "sub_id", &sub)) { break; }
+    TU("sub_id");
+    TTEXT("kind");
+    if (sub == 0) {                             /* a page's answer */
+      TTEXT("target_call");
+      TU("reason");
+      TTEXT("reason_label");
+    } else if (sub == 1) {                      /* a situation report */
+      TU("severity");
+      TU("needs_mask");
+      TU("headcount_bucket");
+      TTENTH("battery_v");
+      TU("net_freq_hz");
+      TTEXT("net_band");
+      TTEXT("net_mode_label");
+    } else if (sub == 2) {                      /* an extended call */
+      TTEXT("call_suffix");
+      TU("caps");
+      TU("aux11");
+    }
+    break;
+  }
   default: break;
   }
 #undef TI
 #undef TU
-#undef TVOLT_MV
+#undef TTENTH
 #undef TTEXT
   if (!o->len) {
     g_string_free(o, TRUE);
