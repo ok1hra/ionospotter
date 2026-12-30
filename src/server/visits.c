@@ -166,6 +166,10 @@ void skim_srv_visits_watch(SkimSrvVisits *v, const char *token, gconstpointer co
   if (v) { skim_hd_visitors_watch(v->log, token, conn, station, now_s()); }
 }
 
+void skim_srv_visits_here(SkimSrvVisits *v, void (*each)(const char *call, gint64 since, gpointer user), gpointer user) {
+  if (v) { skim_hd_visitors_here(v->log, SKIM_SRV_HERE_S, now_s(), each, user); }
+}
+
 char *skim_srv_visits_json(SkimSrvVisits *v) {
   return v ? skim_hd_visitors_json(v->log, SHOWN, SHOWN, now_s()) : g_strdup("{\"off\":true}");
 }

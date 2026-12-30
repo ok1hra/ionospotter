@@ -139,7 +139,9 @@ visitor's call), `#inbox-note`, the receiver (`#radio`: the dot and
 `radioShort` — "receiving N bands", else the reason from `offline.why`),
 then `#hdr-stats`: CPU % and °C | the MQTT values | telnet N | OPs N |
 vX.Y.Z. The items stand apart with `HDR_SEP` (a line, `.hdr-sep`; Dan, 2026-12-22: "CPU 19% 64°C | telnet 2 | OPs 5 |
-v0.18.1"); the server's strip the same.
+v0.18.1"); the server's strip the same, but its telnet N and OPs N open the
+list of who is connected now (SERVER.md, "Visitors"; a station has its
+visitors in Statistics).
 
 - The version is `.hdr-ver` after OPs, the whole build (status.json
   `build`) in its tip (Dan, 2026-12-11; on the server's page it left the

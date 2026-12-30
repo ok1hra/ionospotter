@@ -35,6 +35,11 @@ void skim_srv_telnet_spot(SkimSrvTelnet *t, const char *station, const SkimUpSpo
 char *skim_srv_telnet_line(const char *station, const SkimUpSpot *s);
 
 guint   skim_srv_telnet_clients(const SkimSrvTelnet *t);
+/* Each client: what it logged in as ("" = at the prompt yet; no callsign's
+ * check beyond its letters) and since when, unix s (the restart, for one kept
+ * over it). */
+void    skim_srv_telnet_here(const SkimSrvTelnet *t, void (*each)(const char *login, gint64 since, gpointer user),
+                             gpointer user);
 guint16 skim_srv_telnet_port(const SkimSrvTelnet *t);
 
 G_END_DECLS

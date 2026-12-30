@@ -36,6 +36,7 @@ const answers = {
     stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW', '20m:FT8'], spots30: 4, wf: true, stats: false }],
     offline: [{ call: 'OK3GONE', loc: 'JN88', name: 'a <b>', version: '0.20.3', last: 1796860000 }, { call: 'OK2OLD', loc: '', name: '', version: '', last: 1796000000 }] },
   'api/station?': { ok: true, call: 'OK1GAT', bands: [{ band: '20m', lo: 14000000, hi: 14096000, in: 3, modes: 'FT8=14074000 ', ext: '' }, { band: '40m', lo: 6997500, hi: 7093500, in: 1, modes: 'CW=cw-v4.1 RTTY=rtty-deep ', ext: 'CW=v2.1 RTTY=balanced' }] },
+  'api/online': { now: 1796860000, login: true, page: { n: 3, nameless: 0, calls: [['OK1VIS', 1796859000], ['W1<b>', 1796700000]] }, telnet: { n: 1, nameless: 2, calls: [['OK9LOG', 1796858000]] } },
   'api/spots': { now: Date.now() / 1000, locator: 'JO60', spots: SPOTS },
 };
 const kept = {};
@@ -128,7 +129,7 @@ setTimeout(() => {
   check('… 15 m: heard, nobody decodes it now', /nobody now/.test(row('15m')));
   check('… 20 m: FT8 decoded, none heard = 0, a mode nobody decodes there blank', />0<\/td>/.test(row('20m')) && /no QTH decodes CW on 20m now"><\/td>/.test(row('20m')));
   check('the map: the QTH at its locator, the spots, no QTH alone', !!ctx.map && ctx.map.stations[0].lat === 50.5 && ctx.map.stations[0].n === 3 && ctx.map.spots.length === 3 && ctx.map.only === '');
-  check('… the version after OPs, a line between them', /OPs <b>3<\/b><\/span> <span class="hdr-sep"[^>]*><\/span> <span class="hdr-ver"[^>]*>v0\.15\.0</.test(strip));
+  check('… the version after OPs, a line between them', /OPs <b>3<\/b><\/button> <span class="hdr-sep"[^>]*><\/span> <span class="hdr-ver"[^>]*>v0\.15\.0</.test(strip));
   check('… a line between every two items, no · left', (strip.match(/class="hdr-sep"/g) || []).length === 5 && !/ · /.test(strip));
   check('… the name', el('#srv-name').textContent === 'Test server');
   check('… the manager\'s note shown', !el('#srv-note').hidden && el('#srv-note-t').textContent === 'Down on Saturday\n08-10 UTC');
@@ -201,8 +202,20 @@ async function signIn() {
   await settle();
   check('signed in: the card goes, the header says who, the data come', card.hidden === true && el('#signin-err').hidden === true && /<b>OK1VIS<\/b>/.test(el('#visitor').innerHTML) && /online/.test(strip.innerHTML), strip.innerHTML);
   check('… and the first look then', el('#hello').open === true);
+  // who is connected now: telnet N and OPs N in the header open it, the page's poll keeps it
+  check('telnet and OPs: a button each', /<button type="button" class="hdr-who" data-who="telnet"[^>]*>telnet <b>2<\/b><\/button>/.test(strip.innerHTML) && /data-who="ops"[^>]*>OPs <b>3<\/b><\/button>/.test(strip.innerHTML));
+  await strip.on.click({ target: { closest: () => ({ dataset: { who: 'ops' } }) } });
+  const who = () => el('#who-b').innerHTML;
+  check('… open the list of who is connected now: you marked, the time, a day before with its date', el('#who').open === true && /On this page <span class="mut">3</.test(who()) &&
+    /<li class="me"[^>]*><b>OK1VIS<\/b><span>23:30 · you</.test(who()) && /<b>W1&lt;b&gt;<\/b><span>12-08 03:20</.test(who()) && /and 1 more/.test(who()), who().slice(0, 300));
+  check('… and on the telnet port, those without a callsign counted', /On the telnet port <span class="mut">1<\/span><\/h3><ul class="who-l"><li title="[^"]*"><b>OK9LOG<\/b>/.test(who()) && /2 more gave no callsign/.test(who()));
+  answers['api/online'] = { now: 1796860000, login: false, page: { n: 0, nameless: 0, calls: [] }, telnet: null };
+  await vm.runInContext('refresh()', ctx);
+  await settle();
+  check('… kept as the page asks again; no sign-in here = no callsigns, no telnet port = none', /knows no callsigns/.test(who()) && !/telnet port/.test(who()), who());
   await out();
   check('change: the card again, no call', card.hidden === false && el('#visitor').hidden === true);
+  check('… the list of who is connected closed', !el('#who').open);
   ctx.who = 'W1VIS';                                 // signed in in another window
   await vm.runInContext('refresh()', ctx);
   await settle();

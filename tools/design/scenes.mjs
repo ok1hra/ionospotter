@@ -110,6 +110,9 @@ export const SCENES = {
     run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#brand').click()"); } },
   'server-about': { views: MAIN, viewer: 'server', ready: "document.querySelector('#about[open]')", wait: 400,
     run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#about-open').click()"); } },
+  // who is connected now (telnet N, OPs N in the top bar)
+  'server-who': { views: MAIN, viewer: 'server', ready: "document.querySelector('#who[open] li')", wait: 400,
+    run: async (p) => { await p.until("document.querySelector('#srv-strip [data-who]')"); await p.eval("document.querySelector('#srv-strip [data-who=\"ops\"]').click()"); } },
   'server-tour': { views: MAIN, viewer: 'server', ready: "document.querySelector('.tour:not([hidden])')", wait: 700,
     run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#tour-open').click(); document.querySelector('.tour-next').click(); document.querySelector('.tour-next').click(); document.querySelector('.tour-next').click()"); } },
   // … a station's own pages in the server's frame, the message where one cannot be shown, its bands and decoders

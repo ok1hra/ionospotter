@@ -325,8 +325,8 @@ here before — call, locator, name, version, `last` —, `ops` = the page's win
 open now (25 s), `telnet` = the telnet port's clients, `telnet_at` =
 `host:port` of it (the first name of `[server] host`; left out when `[telnet]
 listen` is a loopback address), `note` while the
-manager's note is on) and `/api/spots` (`?minutes=` 1–120, default 30:
-the merged entries, below).
+manager's note is on), `/api/online` (who is connected now: "Visitors" below)
+and `/api/spots` (`?minutes=` 1–120, default 30: the merged entries, below).
 
 ```
 [page]
@@ -398,7 +398,8 @@ embed.css, admin.html, admin.js) beside the station's own `app.css`, `ladder.js`
 and the logo — one copy of each in the tree, built into the server
 (`server.gresource.xml`). The top bar's strip says the stations online, the
 stations spotted in 30 min, telnet N, OPs N and the version, a `|` between
-them as on the station's page (`drawHead`).
+them as on the station's page (`drawHead`). Telnet N and OPs N are buttons: a
+click lists who is connected now ("Visitors" below).
 
 **The rail** (Dan, 2026-12-27: "přepínání mezi serverem a klienty je
 neintuitivní … už nevím jak se dostat zpět"): **Home** (the spots; "Spots"
@@ -586,6 +587,30 @@ what everybody may see hangs on it.
   everybody signs in again.
 - Only the manager sees them (`GET /api/admin/visitors`); the card itself says
   what is kept. The telnet port has its own login and is in neither log.
+
+**Who is connected now** (Dan, 2026-12-30: "přidej do panoramy zobrazení
+připojených uživatelů - jen aktuálně, ne historii, ta má být dostupná jen
+lokálně/managerovi"). A click on **telnet N** or **OPs N** in the top bar opens
+a dialog (`#who`, `drawWho`): the callsigns on the page and on the telnet port,
+the last to come first, each with the time it came. It is on every page of the
+Panorama, for the bar is; asked for only while it is open, then with the page's
+own poll.
+
+- `GET /api/online` `{now, login, page: {n, nameless, calls: [[call, since], …]},
+  telnet: {…} | null}`, signed in as for the other data. The call and the time,
+  nothing more: no address, not whose waterfall somebody watches, nobody who
+  has left — that is the log, the manager's. `login` false = nobody signs in,
+  no calls to show. At most 500 calls of each.
+- A call stands there once, since the first of its browsers or connections came.
+  On the page now = a request in the last 90 s (`SKIM_SRV_HERE_S`: a browser
+  lets a window out of sight ask only once a minute) or a waterfall watched.
+  OPs N counts windows, by 25 s, so the two numbers differ. Signed out = gone at
+  once. An update of the Panorama starts the times anew.
+- The telnet port takes any word of 3 to 15 letters and digits for a login, so
+  one that is no callsign by the sign-in's own check is counted (`nameless`, as
+  one still at the prompt is) and never shown: what stands on the public page is
+  not a stranger's to write. `OK1HRA-2` stands there as OK1HRA. The port's hello
+  and the sign-in's card say that the call is shown.
 
 ## The database
 
@@ -882,14 +907,15 @@ status.json `uplink.relay` {viewers, http, dropped}.
   whitelist, `clients.tsv` of before and who is listed offline), `server-mock` (both programs: ionospotter on the mock source →
   a running server — spots, telnet, the page through the server without
   Settings, /api/config and /api/log refused, a POST refused, the sign-in
-  (nothing before it, who may ask, its limits, the logs, off by `login`),
+  (nothing before it, who may ask, its limits, the logs, off by `login`), who is
+  connected now (calls alone, no address, gone once signed out),
   its Statistics plain and packed, a kept file's 304, who may frame what, how
   its bands are set,
   the waterfall's socket through it, another origin refused; the manager —
   never through a proxy, the setup code, a block, the note, the updater's
   buttons; `ionospotter-server-relay-probe` is its browser; needs
   `minisign`, else skipped), `server-page` (node: the page's script over a
-  stand-in DOM draws the header — stations, telnet, OPs —, the QTHs beside
+  stand-in DOM draws the header — stations, telnet, OPs, the list of who is connected —, the QTHs beside
   the map, their table with the version, those offline and without a filter, the telnet
   address, the pages' addresses and why one cannot be shown, a station's
   bands and extractors, the filter's bands and modes of one QTH, the comparison's uniques

@@ -60,6 +60,12 @@ void skim_srv_visits_call(SkimSrvVisits *v, SoupServerMessage *msg, char call[SK
 char *skim_srv_visits_token(SkimSrvVisits *v, SoupServerMessage *msg);
 void  skim_srv_visits_watch(SkimSrvVisits *v, const char *token, gconstpointer conn, const char *station);
 
+/* Who is on the page now (the call and since when, never the address): each
+ * browser that asked within SKIM_SRV_HERE_S — a window out of sight asks once
+ * a minute, the browser holds it back. Nobody without a sign-in. */
+#define SKIM_SRV_HERE_S 90
+void skim_srv_visits_here(SkimSrvVisits *v, void (*each)(const char *call, gint64 since, gpointer user), gpointer user);
+
 /* For the manager: visitors.h skim_hd_visitors_json; {"off":true} without a
  * sign-in. */
 char *skim_srv_visits_json(SkimSrvVisits *v);

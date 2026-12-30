@@ -2,7 +2,7 @@
  *
  * The uplink (stations connect, their spots checked), the spots as one
  * stream (merge.c, 2 h in memory), the page (srv_web.c): /api/stations,
- * /api/spots — for a visitor signed in with a callsign (visits.c).
+ * /api/spots, /api/online (who is connected now) — for a visitor signed in with a callsign (visits.c).
  *
  * Exit codes as ionospotter: 0 stopped, 2 a bad config.
  *
@@ -108,7 +108,7 @@ typedef struct {
   GHashTable *cache;           /* request line → Cached*                       */
   gsize cache_n;               /* … their bytes                                */
   GHashTable *asking;          /* whose address → its comparisons running      */
-  GHashTable *kept;            /* "spots 30", "stations" → Kept*: the page's answers, a moment */
+  GHashTable *kept;            /* "spots 30", "stations", "online" → Kept*: the page's answers, a moment */
   char *kept_note;             /* … the manager's note in the second           */
   GHashTable *online;          /* a window's id → gint64 its last /api/stations (OPs) */
   GMainContext *ctx;
@@ -373,7 +373,73 @@ static char *stations_json(Srv *v, guint ops) {
   return g_string_free(o, FALSE);
 }
 
-/* The page's two answers are the same for everyone in the same moment: made
+/* Who is connected now (Dan, 2026-12-30), for everybody signed in: a call once,
+ * since the first of its browsers or connections came. The call and the time
+ * alone: the address, and who was here before, are the manager's
+ * (/api/admin/visitors). A telnet login is any word: one that is no callsign
+ * is counted, never shown — what stands on the page is not a stranger's to
+ * write. Its "-2" is left out. */
+#define HERE_MAX 500
+typedef struct {
+  GHashTable *calls;           /* CALL → gint64* since                         */
+  guint nameless;
+} Here;
+
+static void here_add(const char *login, gint64 since, gpointer user) {
+  Here *h = user;
+  char call[SKIM_VIS_CALL_MAX + 1];
+  const char *why = NULL;
+  char *base = g_strndup(login, strcspn(login, "-"));
+  if (!skim_hd_visitor_call_ok(base, call, &why)) {
+    h->nameless++;
+  } else {
+    gint64 *was = g_hash_table_lookup(h->calls, call);
+    if (!was) { g_hash_table_insert(h->calls, g_strdup(call), g_memdup2(&since, sizeof(since))); }
+    else { *was = MIN(*was, since); }
+  }
+  g_free(base);
+}
+
+static gint here_cmp(gconstpointer a, gconstpointer b, gpointer calls) {
+  const char *x = *(char *const *)a, *y = *(char *const *)b;
+  const gint64 p = *(gint64 *)g_hash_table_lookup(calls, x), q = *(gint64 *)g_hash_table_lookup(calls, y);
+  return p != q ? (p < q ? 1 : -1) : strcmp(x, y);
+}
+
+/* "key":{"n":N,"nameless":N,"calls":[["OK1HRA",unix], …]} — the last to come first */
+static void here_json(GString *o, const char *key, const Here *h) {
+  guint n = 0;
+  gpointer *calls = g_hash_table_get_keys_as_array(h->calls, &n);
+  g_qsort_with_data(calls, (gint)n, sizeof(*calls), here_cmp, h->calls);
+  g_string_append_printf(o, "\"%s\":{\"n\":%u,\"nameless\":%u,\"calls\":[", key, n, h->nameless);
+  for (guint i = 0; i < n && i < HERE_MAX; i++) {      /* (checked: letters, digits, /) */
+    g_string_append_printf(o, "%s[\"%s\",%" G_GINT64_FORMAT "]", i ? "," : "", (char *)calls[i],
+                           *(gint64 *)g_hash_table_lookup(h->calls, calls[i]));
+  }
+  g_string_append(o, "]}");
+  g_free(calls);
+}
+
+/* {"now":unix,"login":bool,"page":{…},"telnet":{…}|null}: login = the page's visitors
+ * sign in (else it knows no calls); telnet null = no telnet port. */
+static char *online_json(Srv *v) {
+  Here page = { g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free), 0 };
+  Here tel = { g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free), 0 };
+  skim_srv_visits_here(v->visits, here_add, &page);
+  skim_srv_telnet_here(v->telnet, here_add, &tel);
+  GString *o = g_string_new(NULL);
+  g_string_append_printf(o, "{\"now\":%" G_GINT64_FORMAT ",\"login\":%s,", g_get_real_time() / G_USEC_PER_SEC,
+                         v->visits ? "true" : "false");
+  here_json(o, "page", &page);
+  g_string_append_c(o, ',');
+  if (v->telnet) { here_json(o, "telnet", &tel); } else { g_string_append(o, "\"telnet\":null"); }
+  g_string_append_c(o, '}');
+  g_hash_table_destroy(page.calls);
+  g_hash_table_destroy(tel.calls);
+  return g_string_free(o, FALSE);
+}
+
+/* The page's answers are the same for everyone in the same moment: made
  * once for all who ask in ms (a flood of them costs the bytes alone). */
 typedef struct { GBytes *b; gint64 at; } Kept;
 static void kept_free(gpointer p) {
@@ -419,6 +485,8 @@ static void on_api(SoupServer *srv, SoupServerMessage *msg, const char *path, GH
       g_hash_table_remove(v->kept, "stations");
     }
     if (!kept_reply(v, msg, path, "stations", 500)) { keep_reply(v, msg, path, "stations", stations_json(v, ops)); }
+  } else if (strcmp(path, "/api/online") == 0) {
+    if (!kept_reply(v, msg, path, "online", 500)) { keep_reply(v, msg, path, "online", online_json(v)); }
   } else if (strcmp(path, "/api/spots") == 0) {
     const char *m = q ? g_hash_table_lookup(q, "minutes") : NULL;
     static const gint64 STEP[] = { 5, 10, 15, 30, 60, 120 };       /* rounded up: that many answers are kept */

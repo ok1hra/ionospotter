@@ -176,13 +176,13 @@ code=$(curl -s -o "$T/idx.html" -w '%{http_code}' -H "$VIA" "$S/")
 [[ $code == 200 ]] && grep -q 'id="signin"' "$T/idx.html"
 check "sign-in: the page itself comes, with the card ($code)" $?
 got=
-for p in /api/stations '/api/spots?minutes=30' '/api/station?call=OK1GAT' '/api/compare?st=OK1GAT,OK1TWO' /api/compare/stations \
+for p in /api/stations /api/online '/api/spots?minutes=30' '/api/station?call=OK1GAT' '/api/compare?st=OK1GAT,OK1TWO' /api/compare/stations \
          /rx/OK1GAT/status.json '/rx/OK1GAT/stats.json?hours=24' /rx/OK1GAT/api/spots /rx/OK1GAT/api/ft8; do
   got+="$(curl -s -w '%{http_code} ' -H "$VIA" "$S$p")"
 done
-[[ $got == "$(printf '{"error":"login"}401 %.0s' {1..9})" ]]
+[[ $got == "$(printf '{"error":"login"}401 %.0s' {1..10})" ]]
 res=$?
-check "sign-in: no data before it, nine of nine 401 ($got)" $res
+check "sign-in: no data before it, ten of ten 401 ($got)" $res
 h=$(curl -s -o /dev/null -D - -H "$VIA" "$S/rx/OK1GAT/" | tr -d '\r')
 [[ $h == *" 302 "* && $h == *$'\nLocation: /#st/OK1GAT/status'* ]]
 check "sign-in: a station's page leads to the Panorama's" $?
@@ -210,6 +210,16 @@ h=$(curl -s -o /dev/null -D - -H 'X-Forwarded-For: 203.0.113.7' -H 'X-Forwarded-
 check "sign-in: behind https the cookie is for https alone" $?
 [[ $(curl -s -b "$T/vjar" -H "$VIA" "$S/api/stations") == *'"call":"OK1GAT"'* && $(curl -s -b "${COOKIE%?}x" -H "$VIA" "$S/api/stations") == '{"error":"login"}' ]]
 check "sign-in: the data then; a cookie changed by a letter is none" $?
+# who is connected now (2026-12-30): the calls alone, for everybody signed in; a telnet login that is
+# no callsign is counted, not shown; no address, nor who was here before
+exec 4<>/dev/tcp/127.0.0.1/$TP
+printf 'HELLO-THERE\r\n' >&4
+sleep 0.5
+n=$(curl -s -b "$T/vjar" -H "$VIA" "$S/api/online")
+[[ $n == '{"now":'*',"login":true,"page":{"n":2,"nameless":0,"calls":[['*'"telnet":{"n":1,"nameless":1,"calls":[["OK9LOG",'[1-9]*']]}}' &&
+   $n == *'["OK1VIS",'[1-9]* && $n == *'["W1VIS",'[1-9]* && $n != *HELLO* && $n != *127.0.0.1* && $n != *203.0.113* ]]
+check "who is connected now: the calls on the page and on telnet, no address ($n)" $?
+exec 4>&-
 for _ in $(seq 11); do code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.9' -H "$o" -d 'call=x' "$S/api/visitor"); done
 [[ $code == 429 && $(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.10' -H "$o" -d 'call=x' "$S/api/visitor") == 400 ]]
 check "sign-in: ten a minute from an address, another one not held up ($code)" $?
@@ -355,6 +365,13 @@ check "the visitors for the manager alone: who, from which address, the refused 
 v=$(curl -s -c "$T/vjar" -b "$T/vjar" -H "$VIA" -H "$o" -d 'logout=1' "$S/api/visitor")
 [[ $v == '{"need":true}' && $(curl -s -b "$T/vjar" -H "$VIA" "$S/api/stations") == '{"error":"login"}' ]] && grep -qP '^\S+Z\t\S+Z\t\d+\tOK1VIS\t127\.0\.0\.1\t-\t' "$T/srv-state/visitors.tsv"
 check "signed out: no data, the visit in visitors.tsv" $?
+sleep 0.6
+n=$(curl -s "$S/api/online")
+[[ $n == *'"login":true,"page":'* && $n != *OK1VIS* && $(curl -s -b "$T/jar" "$A/visitors") == *'"visits":['*'"call":"OK1VIS"'* ]]
+check "… and off the list of those connected now; that it was here the manager alone sees ($n)" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/jar" -H "$VIA" "$A/visitors")
+[[ $code == 40[134] ]]
+check "… not through the public address, even with the manager's cookie ($code)" $?
 # the note (2026-12-11): the manager's only, on /api/stations while it is on
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "$o" -X POST -d 'on=1&text=x' "$A/note")
 [[ $code == 401 ]]
@@ -424,6 +441,8 @@ check "offline: a file of before, when it was last here from spots.db, its key k
 
 [[ $(curl -s -H "$VIA" "$S/api/stations") == *'"offline":[{"call":"OK1GAT"'* && $(curl -s -H "$VIA" "$S/api/visitor") == '{"login":false,"free":true,"need":false,"call":null}' && $(curl -s -b "$T/jar" "$A/visitors") == '{"ok":true,"off":true}' ]]
 check "[visitors] login = false: open to everybody" $?
+[[ $(curl -s -H "$VIA" "$S/api/online") == *'"login":false,"page":{"n":0,"nameless":0,"calls":[]},"telnet":'* ]]
+check "… and no callsigns of the page to list" $?
 
 if ((fails)); then
   echo "--- server log"; tail -20 "$T/srv.log"; echo "--- station log"; grep -i server "$T/hl.log" | tail -10

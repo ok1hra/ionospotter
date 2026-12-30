@@ -151,6 +151,12 @@
   </section>
 </main>
 <dialog id="st-dlg" class="about st-dlg" aria-labelledby="st-dlg-t"></dialog>
+<!-- who is connected now: a click on telnet N or OPs N in the top bar (server-app.js drawWho) -->
+<dialog id="who" class="about who" aria-labelledby="who-t">
+  <div class="ab-head"><span class="ab-title" id="who-t">Connected now</span>
+    <button type="button" class="ab-close" data-close title="close" aria-label="close"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-close"/></svg></button></div>
+  <div class="ab-body" id="who-b"></div>
+</dialog>
 <!-- the first look at the page: what it is (server-app.js hello) -->
 <dialog id="hello" class="about hello" aria-labelledby="hello-t">
   <div class="ab-head"><span class="ab-title" id="hello-t">IonoSpotter Panorama</span>
@@ -221,7 +227,8 @@
   <button type="submit" class="primary">Enter</button></div>
   <p class="bad" id="signin-err" role="alert" hidden></p>
   <p class="mut small">The Panorama keeps a log of its visitors: the callsign, the address, the time, the pages opened and
-    whose waterfall was watched. The browser remembers the callsign for 30 days.</p>
+    whose waterfall was watched. Only its manager sees the log; while you are here, the others see your callsign. The browser
+    remembers the callsign for 30 days.</p>
 </form></div>
 <div id="rep-pal" class="rep-pal" hidden role="dialog" aria-label="the stations that heard it"></div>
 <script src="server-app.js" defer></script>
