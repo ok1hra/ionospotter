@@ -50,6 +50,9 @@ enum {
 #define OHF_FLAG_EOT_ID    0x08
 #define OHF_FLAG_URGENT    0x10
 #define OHF_FLAG_EPOCH     0x80
+/* on CONNECT / CONN_ACK the same bits are capabilities (0x01 = the wide gear
+ * G1H, 0x20 = narrow v2, 0x40 = fast turnaround, v0.7.0), and bits 5–6 of a
+ * DATA frame a hint about the SACK's gear: nothing a monitor acts on */
 enum { OHF_COMP_NONE = 0, OHF_COMP_ZSTD = 1, OHF_COMP_ZLIB = 2 };
 
 const char *ohf_l2_frame_name(int ftype);     /* "DGRAM", … ; NULL = unknown        */

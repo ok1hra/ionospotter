@@ -5,8 +5,8 @@ the pinned upstream with numpy) into the plain text + raw PCM the C gate reads
 (no JSON parser in the project). Run once; its output is committed.
 
 Usage: convert.py WIFILT/tools/fixtures/ohf OUTDIR
-(golden_l1_l2_v2.json there at upstream v0.6.1-beta.3, 50a75f4: the gears N0 N1H
-N2H N4 N5 and the Short-SACKs; the rest of the file unchanged since 5ae4fb7)"""
+(golden_l1_l2_v2.json there at upstream v0.7.1-beta.2, fe174cd: v0.6.1's gears N0
+N1H N2H N4 N5 and Short-SACKs, v0.7.0's G1H; the rest unchanged since 5ae4fb7)"""
 import base64, json, os, sys
 
 src, out = sys.argv[1], sys.argv[2]

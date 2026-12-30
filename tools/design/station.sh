@@ -84,6 +84,8 @@ D0=$(date -u +%F) D1=$(date -u -d yesterday +%F)
   m 1500 '0 13' "VK3TST-11>$P:!3743.75S/14507.50EO/A=039370 -40C, 3.30V OHFD60 -17.0dB +20dBm 14.0876MHz"
   m 1499 '2 13' '[{"software_name":"IonoSpotter","uploader_callsign":"OK1TST","snr":-17.0,"frequency":14.087600,"modulation":"OHFD60","payload_callsign":"VK3TST-11","lat":-37.729167,"lon":145.125000,"alt":12000.0,"frame":5,"temp":-40,"batt":3.300,"vel_h":20.578}]'
   m 1498 '3 13' "$(spot VK3TST 11 QF22ng 20 OHFD60 1 ',"telemetry":{"altitude_m":12000,"temp_c":-40,"voltage_v":3.3,"speed_kt":40,"gps_live":true}' 14087600 -17.0)"
+  m 1200 '3 16' "$(spot N0TST 0 EN34ab 37 OHFD60 5 ',"telemetry":{"freq_hz":14062000,"band":"20m","mode":"CW","activity":"POTA","activity_ref":3186}' 14087600 -18.4)"
+  m 1100 '3 17' "$(spot W2TST 7 FN20ab 40 OHFD30 7 ',"telemetry":{"sub_id":1,"kind":"sitrep","severity":2,"needs_mask":5,"headcount_bucket":1,"battery_v":12.4,"net_freq_hz":7110000,"net_band":"40m","net_mode_label":"OHF2800"}' 7046500 -9.6)"
   m 901 '0 14' "G0TST-2>$P:!5003.75N/01422.50E_.../012g...t068h55b10132 13.2V OHFD30 -8.7dB 14.0875MHz"
   m 900 '4 14' "$(spot G0TST 2 JO70ee 37 OHFD30 2 ',"telemetry":{"voltage_v":13.2,"temp_c":20,"pressure_hpa":1013,"humidity_pct":55,"wind_kt":10}' 14087500 -8.7)"
   m 700 '1 0' 'OK2TST>APJ8CL,qAO,OK1TST-10::SMSGTE   :@5551234 on my way'

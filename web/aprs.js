@@ -107,10 +107,12 @@ const SkAprs = (() => {
       : { href: `https://aprs.fi/info/${encodeURIComponent(r.from)}`, map: false };
   }
   // ---- SondeHub's and ohfd.org's JSON ----
-  const SCHEMA = ['beacon', 'balloon', 'weather', 'telemetry', 'text', 'extended call', 'position', 'raw bits'];   // OHFD's (igate.h)
+  const SCHEMA = ['beacon', 'balloon', 'weather', 'telemetry', 'text', 'self-spot', 'position', 'control'];   // OHFD's (igate.h)
+  const CONTROL = { page_ack: 'page', sitrep: 'situation report', extended_call: 'beacon' };   // schema 7's, by its kind
   const json = (s) => { try { const j = JSON.parse(s), o = Array.isArray(j) ? j[0] : j; return o && typeof o === 'object' ? o : null; } catch (e) { return null; } };
   const has = (v) => v != null && v !== '';
   const list = (...x) => x.filter(([v]) => has(v)).map(([v, f]) => f(v)).join(', ');
+  const words = (v) => String(v).toLowerCase().replace(/_/g, ' ');   // LOW_BATT, SKED_NOW
   const mhz = (v) => `${Number(v).toFixed(4)} MHz`;
   // { from, name, kind, grid, lat, lon, text } or null, as read() gives; grid: the
   // locator it said, where there is no more
@@ -118,10 +120,12 @@ const SkAprs = (() => {
     const j = json(body), t = (j && j.telemetry) || {};
     if (!j || !j.tx_call) return null;
     const from = j.tx_call + (j.tx_ssid ? `-${j.tx_ssid}` : '');
-    return { from, name: from, kind: SCHEMA[j.schema_id] || 'other', to: '', lat: null, lon: null, grid: j.tx_grid || '', cut: false,
-      text: list([t.tag, String], [t.text, String], [t.altitude_m, (v) => `${v} m high`], [t.temp_c, (v) => `${v} °C`], [t.humidity_pct, (v) => `${v} %`],
+    return { from, name: from, kind: CONTROL[t.kind] || SCHEMA[j.schema_id] || 'other', to: '', lat: null, lon: null, grid: j.tx_grid || '', cut: false,
+      text: list([t.tag, String], [t.text, String], [t.target_call, (v) => `for ${v}`], [t.reason_label, words],
+        [t.freq_hz, (v) => `on ${mhz(v / 1e6)}`], [t.mode, String], [t.activity, String], [t.check_in_status_label, words],
+        [t.severity, (v) => `severity ${v}`], [t.net_freq_hz, (v) => `net on ${mhz(v / 1e6)}`], [t.net_mode_label, String], [t.altitude_m, (v) => `${v} m high`], [t.temp_c, (v) => `${v} °C`], [t.humidity_pct, (v) => `${v} %`],
         [t.pressure_hpa, (v) => `${v} hPa`], [t.wind_kt, (v) => `wind ${Math.round(v * 1.852)} km/h`], [t.speed_kt, (v) => `${Math.round(v * 1.852)} km/h`],
-        [t.voltage_v, (v) => `${v} V`], [t.channels && t.channels.join(' '), (v) => `channels ${v}`],
+        [has(t.voltage_v) ? t.voltage_v : t.battery_v, (v) => `${v} V`], [t.channels && t.channels.join(' '), (v) => `channels ${v}`],
         [j.tier, String], [j.snr_db, (v) => `${v} dB`], [j.tx_pwr_dbm, (v) => `${v} dBm`], [j.freq_hz, (v) => mhz(v / 1e6)]) };
   }
   function balloon(body) {

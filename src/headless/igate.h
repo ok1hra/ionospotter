@@ -3,14 +3,15 @@
  * 0.6.1 a pak igate, lokátor 4 znaky", after NT7S's offer of "opt-in APRS-IS
  * or SondeHub forwarding for OHFD schemas (ohf-igate style)").
  *
- * What goes where — open-hf-2800 v0.6.1-beta.3's ohf-igate (native/crates/
+ * What goes where — open-hf-2800 v0.7.1-beta.2's ohf-igate (native/crates/
  * ohf-igate, MIT; aprs.rs, sondehub.rs, model.rs, fanout.rs), ported:
  *   - an OHFD frame (OHFD30/60/120, Deep-SNR beacons) to APRS-IS by its
  *     schema — 0 a beacon (a position from its grid, else a status), 1 a
  *     balloon (8-character grid, altitude, °C, V, kt; never a fix the
- *     balloon says is not live), 2 a weather station, 3 APRS telemetry T#,
- *     4 a short text, 5 an extended call, 6 a precise position with course
- *     and speed; 7 (opaque bits) never;
+ *     balloon does not say is live), 2 a weather station, 3 APRS telemetry
+ *     T#, 4 a short text, 5 a self-spot (frequency, mode, activity), 6 a
+ *     precise position with course, speed and check-in; 7 (control) only an
+ *     extended call, never a page or a situation report;
  *   - an OHF burst's DGRAM on stream 11 (APRS): its payload is a TNC2
  *     information field, re-pathed under our call — only a recognised data
  *     type, never a third-party (`}`) frame nor Mic-E (its position lives in
@@ -21,7 +22,7 @@
  *   - JS8's @APRSIS GRID and @APRSIS CMD (WIFILT's js8-aprs-gate.js rules);
  *   - every OHFD frame to the OHFD Skimmer Directory (ohfd.org, NT7S; Dan,
  *     2026-12-24: "Implementuj odesilani OHF spotu na OHFD podle Jasona") —
- *     open-hf-2800 v0.6.1-beta.6's ohf-igate directory.rs (MIT) against
+ *     open-hf-2800 v0.7.1-beta.2's ohf-igate directory.rs (MIT) against
  *     ohfd-org's API v1 (NT7S/ohfd-org dfb7a27, MIT: src/validate.js):
  *     POST /api/v1/heartbeat every 10 minutes while OHFD is scanned on a
  *     canonical dial (the station "online" there), POST /api/v1/spot a
@@ -298,8 +299,12 @@ char    *skim_igate_login(const char *call, const char *pass, const char *versio
 char    *skim_igate_ohfd_aprs(const SkimIgateOhfd *ev, const char *igate_call);
 /* A stream-11 DGRAM's payload re-pathed (NULL = refused). */
 char    *skim_igate_tnc2(const char *src, const guint8 *info, gsize n, const char *igate_call);
-/* A schema-1 frame as SondeHub's array of one (NULL = not for SondeHub):
- * received / frame_start unix s (frame_start ≤ 0 = received). */
+/* The moment nearest ref whose second of the minute is even_sec (0…58, even):
+ * at most ±29 s away, exactly 30 = 0 (either minute as near). */
+gint64   skim_igate_even_sec(gint64 ref, guint even_sec);
+/* A schema-1 frame as SondeHub's array of one (NULL = not for SondeHub: no live
+ * fix, no GPS second): received / frame_start unix s (frame_start ≤ 0 =
+ * received), its datetime by the frame's GPS second. */
 char    *skim_igate_sondehub(const SkimIgateOhfd *ev, const char *uploader, const char *grid4,
                              const char *version, gint64 received, gint64 frame_start);
 /* JS8 (WIFILT's js8-aprs-gate.js): a GRID's position or a CMD's ":ADDRESSEE:text"

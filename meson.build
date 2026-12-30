@@ -972,7 +972,7 @@ ionospotter_test_ports_test = executable('ionospotter-test-ports-test',
 test('gate-ports', find_program('tests/gate-ports.sh'),
   args : [ionospotter_test_ports_test], timeout : 60)
 
-# The igate ([aprsis], [sondehub]; igate.h): open-hf-2800 v0.6.1-beta.3's
+# The igate ([aprsis], [sondehub]; igate.h): open-hf-2800 v0.7.1-beta.2's
 # ohf-igate unit tests (every OHFD schema to APRS-IS, the TNC2 relay's
 # refusals, Mic-E, calls APRS-IS drops, the SondeHub item), WIFILT's JS8
 # @APRSIS frames, the client against a stand-in APRS-IS server and SondeHub.

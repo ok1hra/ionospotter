@@ -100,6 +100,7 @@ static const Kind KINDS[] = {
   { "G4", false, 8, 24, 1 },  { "G5", false, 12, 28, 1 }, { "G6", false, 16, 32, 1 }, { "G7", false, 20, 36, 1 },
   { "N1", false, -10, 6, 3 }, { "N2", false, 0, 16, 1 },  { "N3", false, 4, 20, 1 },
   { "G0", true, -12, 4, 3 },  { "G1", true, -9, 7, 3 },
+  { "G1H", false, -5, 11, 2 },
 };
 #define NKIND (int)(sizeof KINDS / sizeof KINDS[0])
 #define NSNR 9                          /* snr0 … snr1 in 2-dB steps */

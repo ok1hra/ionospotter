@@ -1,9 +1,11 @@
-/* ohfd_test.c — the gate for OHFD (ohf_deep.c), open-hf-2800 v0.6.0's
- * Deep-SNR beacons: upstream's C99 reference encoder's eight vectors
- * (native/crates/ohf-phy/c_ref/ohf_deep_c_test.c, one a schema) symbol for
- * symbol, its own decode tests (deep_snr.rs's tests: an async baseband frame
+/* ohfd_test.c — the gate for OHFD (ohf_deep.c), open-hf-2800 v0.7.1's
+ * Deep-SNR beacons: upstream's eleven vectors (spec/vectors/ohfd_vectors.json,
+ * every schema and schema 7's kinds) symbol for symbol and their payloads
+ * word for word, the codes it reserves, its own decode tests (deep_snr.rs's tests: an async baseband frame
  * with CFO and drift, 48 kHz audio, the drifting CW birdies, the streaming
- * decimator, the hum sideband's duplicate), and ours: every tier through AWGN
+ * decimator, the hum sideband's duplicate; v0.7's: the blanking of 2-s
+ * blocks, a strong frame in the whole 130-s window, a weak one under
+ * lightning, 3 Hz of Doppler, the SNR read true), and ours: every tier through AWGN
  * near its edge, noise alone, two frames at once (SIC), the scanner on a
  * 12 kHz stream (what ionospotter-ohfd runs) with its dedup.
  *
@@ -53,27 +55,56 @@ typedef struct {
   int ssid, power, seq, schema;
   unsigned long long p38;
   OhfdTier tier;
-  const char *syms;
+  const char *syms, *brief, *json;
 } Vec;
 
 #define NA 127
-static const Vec VECS[8] = {
+#define N_VECS 11
+static const Vec VECS[N_VECS] = {
   { "NT7S", "", "CN85kc", 0, 10, 3, 0, 0x0ADA65E2EAull, OHFD_T30,
-    "0153624115454637611267535327226441456315730353577271011015362457303747754612277026411020171556317344714207661101536246202135572020577214537147272362731103223223175060153624" },
-  { "VK2FABC", "", "QF56od", 11, -10, 7, 1, 0x17B3831B8Dull, OHFD_T60,
-    "0164352455305024256236614631666026172352444164371073575016435262477107576313612723774752207515521403124373025601643521027644277456764525146326020330714216465402604540164352" },
-  { "4U1UN", "", "", 13, NA, 0, 2, 0x2021BB11C5ull, OHFD_T120,
-    "1325604070042345254205756345000341577607425707561532260132560452330375316703543462772027163305205461304551324513256042455764042011261021346365545374156753550644701261325604" },
+    "0153624115454637611267535327226441456315730353577271011015362457303747754612277026411020171556317344714207661101536246202135572020577214537147272362731103223223175060153624",
+    "BEACON POTA!",
+    "{\"kind\":\"beacon\",\"caps\":43,\"tag\":\"POTA!\"}" },
+  { "VK2FABC", "", "QF56od", 11, -10, 7, 1, 0x2EBE6A25B7ull, OHFD_T60,
+    "0164352651316056350066525562654112440046625174624223532016435262206741565362604226327164574676514407041310403201643525314643237426254511705433320320014024526214410720164352",
+    "BALLOON 12360 m",
+    "{\"kind\":\"balloon\",\"gps_even_sec\":46,\"gps_live\":true,\"gps_stale\":false,\"grid8_suffix\":47,\"altitude_m\":12360,\"temp_c\":-52,\"voltage_mv\":3420,\"speed_kt\":84}" },
+  { "4U1UN", "", "", 13, NA, 0, 2, 0x2020FA88E5ull, OHFD_T120,
+    "1325604222162565557136516066015274346502747547207750255132560452160405213761644600043051315313203277265051434513256044453160442217326066522460524224036407544667413661325604",
+    "WEATHER",
+    "{\"kind\":\"weather\",\"voltage_v\":12.8,\"temp_c\":-12.5,\"pressure_hpa\":1052,\"humidity_pct\":68,\"wind_kt\":14,\"alarm_flags\":5}" },
   { "W0/AA0NT", "", "DM79lv", 7, -30, 2, 3, 0x03203FC02Aull, OHFD_T30,
-    "0153624222133025624474020364364145120462546404455521557015362410465647500731054716241253106543663560104105476701536247650315467625352745154741047046516557072253712040153624" },
+    "0153624222133025624474020364364145120462546404455521557015362410465647500731054716241253106543663560104105476701536247650315467625352745154741047046516557072253712040153624",
+    "TELEMETRY",
+    "{\"kind\":\"aprs_telemetry\",\"ch\":[12,128,255,0],\"digital_bits\":42}" },
   { "DL0NGCAT", "", "JO62qm", 15, 60, 5, 4, 0x17DD102247ull, OHFD_T60,
-    "0164352455550303653113477742736547011372340613526543353016435215017415724530546454236277155656170635057575616001643523441652533022721562177060226764766263160501726010164352" },
-  { "VP2E/W1A", "B/P", "FK88lf", 15, 37, 1, 5, 0x1252105234ull, OHFD_T120,
-    "1325604133534103006333121062010733740706276450211462534132560476477534024022124252601135416506242130564616175713256043556353437644624420466135663210370273146442450141325604" },
-  { "GB100BBC", "", "IO91wm", 9, 23, 4, 6, 0x269FB529E7ull, OHFD_T30,
-    "0153624450032241725521566120606330325474673672516672320015362402176605705454732405652315146676137322356416615201536244732576702267564633447154212467654373631623473750153624" },
-  { "K1ABC/P", "", "FN42gv", 1, 0, 6, 7, 0x2A55AA1234ull, OHFD_T60,
-    "0164352033507663437610376062716672020364236056327257522016435274463043353756712411343756402762573627637437747401643520302611200100204711353405714775445150757462637100164352" },
+    "0164352455550303653113477742736547011372340613526543353016435215017415724530546454236277155656170635057575616001643523441652533022721562177060226764766263160501726010164352",
+    "TEXT US3186",
+    "{\"kind\":\"short_text\",\"category\":1,\"text\":\"US3186\"}" },
+  { "NT7S/P", "", "CN85kc", 0, 37, 1, 5, 0x18DC000C72ull, OHFD_T30,
+    "0153624045512011162432244210366455047211701033313045174015362464152573754071763106310445661610773646013007132401536246703233551650405261575531614327707021306404215660153624",
+    "SPOT 14062.3 CW US-3186",
+    "{\"kind\":\"self_spot\",\"freq_idx\":12728,\"freq_hz\":14062300,\"band\":\"20m\",\"mode_id\":0,\"mode\":\"CW\",\"activity_ref\":3186,\"activity\":\"US-3186\"}" },
+  { "GB100BBC", "", "IO91wm", 9, 23, 4, 6, 0x269FB272D2ull, OHFD_T30,
+    "0153624650063470736642766125552362016673570702363554305015362431216056444411232264603135543610121032555776745101536247236472343001431705260154070407012216772603063150153624",
+    "POSITION CAMPED",
+    "{\"kind\":\"precision_pos\",\"lat_sub7\":77,\"lon_sub7\":31,\"course_deg\":264,\"speed_kt\":18,\"voltage_v\":12.5,\"temp_c\":12,\"check_in_status\":2,\"check_in_status_label\":\"CAMPED\"}" },
+  { "K7ACK", "", "CN85kb", 0, 37, 1, 7, 0x03A8D4F9A4ull, OHFD_T30,
+    "0153624107222632710710754156125242245277004772725064607015362466363243631174642661743615307552115661274235562301536245630462551400702452002132047106352704050236667160153624",
+    "PAGE NT7S SPOT_OK",
+    "{\"kind\":\"page_ack\",\"sub_id\":0,\"target_call\":\"NT7S\",\"reason\":4,\"reason_label\":\"SPOT_OK\"}" },
+  { "W7EM", "", "CN85kc", 1, 30, 2, 7, 0x092A63EF48ull, OHFD_T60,
+    "0164352075477617507533545010214235403717702162674116466016435236435026542735673441640751060532271370272504074101643527303557730113720117033024620427161467401273677230164352",
+    "SITREP severity 2, net 146520.0 FM",
+    "{\"kind\":\"emcomm_sitrep\",\"sub_id\":1,\"severity\":2,\"needs_mask\":5,\"headcount_bucket\":4,\"battery_v\":12.0,\"net_freq_idx\":32233,\"net_freq_hz\":146520000,\"net_band\":\"2m\",\"net_mode\":0,\"net_mode_label\":\"FM\"}" },
+  { "VP2E/W1A", "B/P", "FK88lf", 15, 37, 1, 7, 0x124A420D23ull, OHFD_T120,
+    "1325604051524722000351071157356702155315725440002727501132560475317272256106413237350435340417247223561646503413256046552133366734460515423537563200100674045455744241325604",
+    "BEACON",
+    "{\"kind\":\"extended_call\",\"sub_id\":2,\"call_suffix\":\"B/P\",\"caps\":65,\"aux11\":1315}" },
+  { "K1ABC/P", "", "FN42gv", 1, 0, 6, 7, 0x3D55AA1234ull, OHFD_T60,
+    "0164352663544072732172536207636660336261556156714207417016435275042735371174705413512256577613356020037565111601643525517313241740323723557701577315053305716445536760164352",
+    "CONTROL",
+    "{\"kind\":\"raw\",\"sub_id\":7,\"bits35_hex\":\"0x555AA1234\"}" },
 };
 
 static OhfdFrame vec_frame(const Vec *v) {
@@ -98,7 +129,7 @@ static int same_frame(const OhfdFrame *a, const OhfdFrame *b) {
 }
 
 static void t_vectors(void) {
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < N_VECS; i++) {
     const Vec *v = &VECS[i];
     OhfdFrame f = vec_frame(v);
     uint8_t syms[OHFD_SYMBOLS];
@@ -110,9 +141,11 @@ static void t_vectors(void) {
     uint8_t raw[OHFD_INFO_BYTES];
     OhfdFrame back;
     check(ohfd_pack(&f, raw) && ohfd_unpack(raw, &back) && same_frame(&f, &back), "vector %d: pack → unpack", i);
-    char js[256];
+    char js[384], br[64];
     ohfd_payload_json(&back, js, sizeof js);
-    check(strstr(js, ohfd_schema_name(back.schema)) != NULL, "vector %d: json %s", i, js);
+    ohfd_payload_brief(&back, br, sizeof br);
+    check(!strcmp(js, v->json), "vector %d: json %s, not %s", i, js, v->json);
+    check(!strcmp(br, v->brief), "vector %d: brief %s, not %s", i, br, v->brief);
   }
   /* edge cases of the frame: rejected calls, a 4-character grid, the reserved power indexes */
   OhfdFrame f;
@@ -134,6 +167,88 @@ static void t_vectors(void) {
   ohfd_payload_beacon(&f, 0x2B, "POTA!");
   ohfd_payload_brief(&f, brief, sizeof brief);
   check(!strcmp(brief, "BEACON POTA!"), "brief %s", brief);
+}
+
+/* a frame of schema with these 38 bits: does it unpack */
+static int takes(int schema, unsigned long long p38, OhfdFrame *back) {
+  OhfdFrame f;
+  uint8_t raw[OHFD_INFO_BYTES];
+  memset(&f, 0, sizeof f);
+  snprintf(f.call, sizeof f.call, "OK1HRA");
+  f.schema = (uint8_t)schema;
+  f.p38 = p38;
+  if (schema == 7 && (p38 >> 35) == 2) {          /* its suffix is packed from the text: put the bits in */
+    if (!ohfd_pack(&f, raw)) return 0;
+    for (int b = 0; b < 38; b++) {
+      raw[(82 + b) / 8] &= (uint8_t)~(1u << (7 - (82 + b) % 8));
+      if ((p38 >> (37 - b)) & 1) raw[(82 + b) / 8] |= (uint8_t)(1u << (7 - (82 + b) % 8));
+    }
+  } else if (!ohfd_pack(&f, raw)) return 0;
+  return ohfd_unpack(raw, back);
+}
+
+static void t_schemas(void) {
+  static const struct { int schema; unsigned long long p38; const char *json, *brief; } OK[] = {
+    /* nothing known: every N/A code */
+    { 1, (31ull << 33) | (127ull << 26) | (1023ull << 16) | (63 << 10) | (63 << 4) | 15,
+      "{\"kind\":\"balloon\",\"gps_even_sec\":null,\"gps_live\":false,\"gps_stale\":false,\"grid8_suffix\":null,"
+      "\"altitude_m\":null,\"temp_c\":null,\"voltage_mv\":null,\"speed_kt\":null}", "BALLOON" },
+    /* a stale fix, 42 640 m, −70 °C */
+    { 1, (30ull << 33) | (99ull << 26) | (1022ull << 16) | (0 << 10) | (0 << 4) | 0,
+      "{\"kind\":\"balloon\",\"gps_even_sec\":null,\"gps_live\":false,\"gps_stale\":true,\"grid8_suffix\":99,"
+      "\"altitude_m\":42640,\"temp_c\":-70,\"voltage_mv\":1800,\"speed_kt\":0}", "BALLOON 42640 m" },
+    { 2, (127ull << 31) | (255ull << 23) | (127ull << 16) | (63 << 10) | (31 << 5),
+      "{\"kind\":\"weather\",\"voltage_v\":null,\"temp_c\":null,\"pressure_hpa\":null,\"humidity_pct\":null,"
+      "\"wind_kt\":null,\"alarm_flags\":0}", "WEATHER" },
+    { 5, (0x7FFFull << 23) | (15ull << 19) | 0x7FFFF,
+      "{\"kind\":\"self_spot\",\"freq_idx\":null,\"freq_hz\":null,\"band\":null,\"mode_id\":15,\"mode\":\"QRT\","
+      "\"activity_ref\":524287,\"activity\":\"\"}", "SPOT QRT" },
+    /* JP-0123 (the third block of 14 bits past bit 16), the last channel */
+    { 5, (32321ull << 23) | (4ull << 19) | 0x2007B,
+      "{\"kind\":\"self_spot\",\"freq_idx\":32321,\"freq_hz\":446100000,\"band\":\"70cm\",\"mode_id\":4,"
+      "\"mode\":\"OHF500\",\"activity_ref\":131195,\"activity\":\"JP-0123\"}", "SPOT 446100.0 OHF500 JP-0123" },
+    { 6, (31ull << 19) | (31 << 14) | (31 << 9) | (31 << 4) | 8,
+      "{\"kind\":\"precision_pos\",\"lat_sub7\":0,\"lon_sub7\":0,\"course_deg\":null,\"speed_kt\":null,"
+      "\"voltage_v\":null,\"temp_c\":null,\"check_in_status\":8,\"check_in_status_label\":\"SOS\"}", "POSITION SOS" },
+    { 7, (1ull << 35) | (15ull << 31) | (31ull << 18) | (0x7FFFull << 3) | 6,
+      "{\"kind\":\"emcomm_sitrep\",\"sub_id\":1,\"severity\":15,\"needs_mask\":0,\"headcount_bucket\":0,"
+      "\"battery_v\":null,\"net_freq_idx\":null,\"net_freq_hz\":null,\"net_band\":null,\"net_mode\":6,"
+      "\"net_mode_label\":\"WINLINK\"}", "SITREP severity 15, net WINLINK" },
+    { 7, (4ull << 35) | 0x7ABCDEF01ull, "{\"kind\":\"control_reserved\",\"sub_id\":4,\"bits35_hex\":\"0x7ABCDEF01\"}", "CONTROL" },
+  };
+  for (size_t i = 0; i < sizeof OK / sizeof OK[0]; i++) {
+    OhfdFrame b;
+    char js[384], br[64];
+    const int ok = takes(OK[i].schema, OK[i].p38, &b);
+    check(ok, "schema %d %010llX refused", OK[i].schema, OK[i].p38);
+    if (!ok) continue;
+    ohfd_payload_json(&b, js, sizeof js);
+    ohfd_payload_brief(&b, br, sizeof br);
+    check(!strcmp(js, OK[i].json), "schema %d: %s", OK[i].schema, js);
+    check(!strcmp(br, OK[i].brief), "schema %d: brief %s", OK[i].schema, br);
+  }
+  /* the other activities, by their names (display_ref) */
+  static const struct { unsigned v; const char *s; } AC[] = {
+    { 0xFFFF, "US-65535" }, { 0x10000, "CA-0000" }, { 0x3FFFF, "NZ-16383" }, { 0x40000 + 4567, "POTA-4567" },
+    { 0x50000, "SOTA#0" }, { 0x7BFFF, "SOTA#180223" }, { 0x7C000 + 123, "WWFF-0123" }, { 0x7F000, "CQ" },
+    { 0x7F002, "OHF500-S2" }, { 0x7F005, "OHF2800" }, { 0x7F006, "SEE_TEXT" }, { 0x7F007, "RSVD-0x7F007" } };
+  for (size_t i = 0; i < sizeof AC / sizeof AC[0]; i++) {
+    OhfdFrame b;
+    char br[64], want[64];
+    snprintf(want, sizeof want, "SPOT 1800.0 CW %s", AC[i].s);
+    if (takes(5, AC[i].v, &b)) ohfd_payload_brief(&b, br, sizeof br); else br[0] = 0;
+    check(!strcmp(br, want), "activity %05X: %s, not %s", AC[i].v, br, want);
+  }
+  /* what upstream reserves is not a frame */
+  static const struct { int schema; unsigned long long p38; const char *what; } BAD[] = {
+    { 1, 100ull << 26, "grid8 100" }, { 2, 51ull << 10, "humidity 102 %" }, { 5, 32322ull << 23, "channel 32322" },
+    { 5, 0x7FFEull << 23, "channel 0x7FFE" }, { 6, 30ull << 19, "course 360" }, { 6, 9, "check-in 9" },
+    { 7, 0, "a page to nobody" }, { 7, 0xFFFFFFFFull << 3, "a page's call out of range" },
+    { 7, (1ull << 35) | (32322ull << 3), "a net's channel 32322" }, { 7, (2ull << 35) | (0xFFFFull << 19), "a suffix out of range" } };
+  for (size_t i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
+    OhfdFrame b;
+    check(!takes(BAD[i].schema, BAD[i].p38, &b), "schema %d: %s unpacks", BAD[i].schema, BAD[i].what);
+  }
 }
 
 static double *g_re, *g_im;
@@ -180,7 +295,7 @@ static void t_upstream_async(void) {
   f.power_dbm = 10;
   f.seq = 5;
   f.schema = 1;
-  f.p38 = ((uint64_t)42 << 31) | ((uint64_t)380 << 21) | ((uint64_t)16 << 14) | ((uint64_t)28 << 8) | ((uint64_t)13 << 3) | 4;
+  f.p38 = ((uint64_t)17 << 33) | ((uint64_t)42 << 26) | ((uint64_t)570 << 16) | (11 << 10) | (28 << 4) | 5;
   const size_t pre = (size_t)llround(1.73 * 800), post = (size_t)llround(2.10 * 800);
   buf_new(pre + (size_t)ohfd_tier_frame_samples(OHFD_T30) + post);
   add_frame(&f, OHFD_T30, 37.4, 2.2, pre, 1.0);
@@ -197,10 +312,10 @@ static void t_upstream_async(void) {
   if (n == 1) {
     check(fabs(r[0].carrier_hz - 37.4) < 1.0, "async baseband: carrier %.2f", r[0].carrier_hz);
     check(fabs(r[0].start_sec - 1.73) < 0.15, "async baseband: start %.3f", r[0].start_sec);
-    char js[256];
+    char js[384];
     ohfd_payload_json(&r[0].frame, js, sizeof js);
     check(strstr(js, "\"altitude_m\":11400") && strstr(js, "\"temp_c\":-48") && strstr(js, "\"voltage_mv\":3480") &&
-          strstr(js, "\"speed_kt\":65") && strstr(js, "\"gps_live\":true"), "balloon json %s", js);
+          strstr(js, "\"speed_kt\":60") && strstr(js, "\"gps_live\":true") && strstr(js, "\"gps_even_sec\":34"), "balloon json %s", js);
   }
   free(r);
 
@@ -399,6 +514,158 @@ static void t_noise(void) {
   printf("noise: a 130 s window, all tiers, %.2f s at most\n", worst);
 }
 
+/* upstream's blank_ohfd_qrn_local_blanks_impulses_and_boundary_tails…, its samples */
+static void t_blanker(void) {
+  const size_t n = 10 * 1600 + 24;
+  buf_new(n);
+  add_awgn(0.005 / sqrt(2.0));
+#define SET(a, b, r, q) for (size_t i = (a); i < (b); i++) { g_re[i] = (r); g_im[i] = (q); }
+  SET(400, 430, 0.25, -0.15)                          /* a crash in a block */
+  SET(3170, 3200, 0.25, 0.10)                         /* one at a block's end, ringing 6 samples into the next */
+  for (int k = 0; k < 6; k++) { g_re[3200 + k] = 0.05 * pow(0.85, k); g_im[3200 + k] = 0; }
+  SET(6280, 9720, 0.12, 0)                            /* a signal 120 samples before and after its blocks */
+  SET(11500, 11780, 0.12, 0)                          /* 350 ms: a signal's edge, no crash */
+  g_re[14399] = INFINITY; g_im[14399] = 0;
+  SET(14400, 14420, 0.25, 0)
+  g_re[n - 1] = NAN; g_im[n - 1] = 0;
+#undef SET
+  const double tail = g_re[n - 2];
+  ohfd_blank_test(g_re, g_im, n, 3.5, 2.0);
+  struct { size_t a, b; int zero; const char *what; } R[] = {
+    { 400, 430, 1, "a crash" }, { 3170, 3200, 1, "a crash at a block's end" }, { 6280, 6400, 0, "a signal's start before a block" },
+    { 9600, 9720, 0, "a signal's end behind a block" }, { 11500, 11780, 0, "350 ms of a signal" },
+    { 14399, 14400, 1, "infinity" }, { 14400, 14420, 1, "a crash behind it" }, { n - 1, n, 1, "NaN" } };
+  for (size_t k = 0; k < sizeof R / sizeof R[0]; k++) {
+    int ok = 1;
+    for (size_t i = R[k].a; i < R[k].b; i++) {
+      const double m = hypot(g_re[i], g_im[i]);
+      ok = ok && (R[k].zero ? m == 0.0 : m > 0.10);
+    }
+    check(ok, "blanker: %s %s", R[k].what, R[k].zero ? "left" : "blanked");
+  }
+  check(g_re[n - 2] == tail, "blanker: a short last block touched");
+}
+
+/* one tier decoded in the buffer: the frame's result, 0 = not (or not alone) */
+static int decode_one(OhfdTier t, const OhfdFrame *f, bool qrm, OhfdResult *out) {
+  OhfdRxConfig cfg;
+  ohfd_rx_config_default(&cfg);
+  for (int q = 0; q < 3; q++) cfg.tiers[q] = q == (int)t;
+  cfg.qrm = qrm;
+  OhfdResult *r;
+  const size_t n = ohfd_decode(g_re, g_im, g_n, &cfg, &r);
+  const int ok = n == 1 && same_frame(&r[0].frame, f);
+  if (ok && out) *out = r[0];
+  free(r);
+  return ok;
+}
+
+/* a strong frame alone in the scan's 130 s (upstream #179: the blanker over the
+ * whole window zeroed the frame itself), and the SNR it is read at (#170) */
+static void t_strong(void) {
+  static const struct { OhfdTier t; double at, snr; } C[] = {
+    { OHFD_T30, 58.0, 15 }, { OHFD_T30, 12.1, 25 }, { OHFD_T60, 35, 20 }, { OHFD_T120, 8, 20 },
+    { OHFD_T30, 40, 0 }, { OHFD_T60, 40, 0 }, { OHFD_T120, 10, 0 }, { OHFD_T30, 40, -18 } };
+  const OhfdFrame f = test_frame("NT7S", 2);
+  for (size_t k = 0; k < sizeof C / sizeof C[0]; k++) {
+    buf_new(130 * 800);
+    add_awgn(sigma_for(C[k].snr));
+    add_frame(&f, C[k].t, -18.5, 0, (size_t)(C[k].at * 800), 1.0);
+    OhfdResult r = { .snr_db = -99 };
+    const int ok = decode_one(C[k].t, &f, true, &r);
+    check(ok, "%s at %+.0f dB in 130 s not decoded", ohfd_tier_name(C[k].t), C[k].snr);
+    check(!ok || fabs(r.snr_db - C[k].snr) < 1.5, "%s at %+.0f dB read as %+.1f dB", ohfd_tier_name(C[k].t), C[k].snr, r.snr_db);
+  }
+}
+
+/* −16 dB under 18 crashes of 25 ms, +30 dB (one over a block's edge): only blanked */
+static void t_lightning(void) {
+  static const int at[18] = { 5100, 6600, 8200, 9800, 11185, 12900, 14500, 16100, 17700, 19300, 20900, 22500, 24100,
+                              25700, 26100, 26500, 26900, 27300 };
+  const OhfdFrame f = test_frame("NT7S", 5);
+  buf_new(45 * 800);
+  const double s = sigma_for(-16);
+  add_awgn(s);
+  add_frame(&f, OHFD_T30, 14.0, 0, 6 * 800, 1.0);
+  for (int c = 0; c < 18; c++) {
+    for (int k = 0; k < 20; k++) {
+      const double ph = 2 * M_PI * urand(), a = 50.0 * s * sqrt(2.0);
+      g_re[at[c] + k] += a * cos(ph);
+      g_im[at[c] + k] += a * sin(ph);
+    }
+  }
+  double *re = malloc(sizeof(double) * g_n), *im = malloc(sizeof(double) * g_n);
+  memcpy(re, g_re, sizeof(double) * g_n);
+  memcpy(im, g_im, sizeof(double) * g_n);
+  check(!decode_one(OHFD_T30, &f, false, NULL), "lightning: decoded without the blanker (the test shows nothing)");
+  memcpy(g_re, re, sizeof(double) * g_n);
+  memcpy(g_im, im, sizeof(double) * g_n);
+  check(decode_one(OHFD_T30, &f, true, NULL), "lightning: not decoded");
+  free(re); free(im);
+}
+
+/* a weak OHFD30 in a 130-s ring with six strong wide bursts of 2–6 s, one over
+ * its middle (an OHF station on the same dial): what v0.7.1's blanker leaves */
+static void t_wide_bursts(void) {
+  static const struct { int at, len; } B[] = { { 4, 6 }, { 14, 3 }, { 24, 5 }, { 52, 2 }, { 88, 6 }, { 101, 4 } };
+  const OhfdFrame f = test_frame("NT7S", 5);
+  const double s = sigma_for(-15);
+  buf_new(130 * 800);
+  add_awgn(s);
+  add_frame(&f, OHFD_T30, 14.0, 0, 40 * 800, 1.0);
+  for (size_t b = 0; b < sizeof B / sizeof B[0]; b++) {
+    for (int i = 0; i < B[b].len * 800; i++) {        /* +35 dB over the noise */
+      double u, v;
+      gauss2(&u, &v);
+      g_re[B[b].at * 800 + i] += 56.0 * s * u;
+      g_im[B[b].at * 800 + i] += 56.0 * s * v;
+    }
+  }
+  check(decode_one(OHFD_T30, &f, true, NULL), "wide bursts: the weak frame between and under them not decoded");
+  /* a frame 20 dB over the burst it lies under stays whole */
+  buf_new(130 * 800);
+  add_awgn(sigma_for(20));
+  add_frame(&f, OHFD_T30, 14.0, 0, 40 * 800, 1.0);
+  for (int i = 0; i < 24 * 800; i++) { double u, v; gauss2(&u, &v); g_re[42 * 800 + i] += 0.07 * u; g_im[42 * 800 + i] += 0.07 * v; }
+  check(decode_one(OHFD_T30, &f, true, NULL), "wide bursts: a strong frame blanked with a weaker burst");
+}
+
+/* OHFD60 at +10 dB over two Rayleigh paths 4 ms apart, 3 Hz of Doppler (NVIS):
+ * the soft bits' cap (#149) */
+static int doppler_trials(double snr, int trials) {
+  const OhfdFrame f = test_frame("NT7S", 2);
+  uint8_t syms[OHFD_SYMBOLS];
+  ohfd_encode_symbols(&f, OHFD_T60, syms);
+  double *re, *im;
+  const size_t n = ohfd_modulate(syms, OHFD_T60, OHFD_FS_HZ, 12.0, 0, &re, &im);
+  int ok = 0;
+  for (int k = 0; k < trials; k++) {
+    double fr[2][16], ph[2][16], b;
+    for (int t = 0; t < 2; t++) for (int m = 0; m < 16; m++) { gauss2(&fr[t][m], &b); fr[t][m] *= 1.5; ph[t][m] = 2 * M_PI * urand(); }
+    buf_new(n + 3200);
+    add_awgn(sigma_for(snr));
+    for (size_t i = 0; i < n; i++) {
+      const double t = (double)i / 800.0;
+      for (int p = 0; p < 2; p++) {
+        const size_t dl = p ? 3 : 0;
+        if (i < dl) continue;
+        double hr = 0, hi = 0;
+        for (int m = 0; m < 16; m++) { const double a = 2 * M_PI * fr[p][m] * t + ph[p][m]; hr += cos(a); hi += sin(a); }
+        hr *= sqrt(0.5 / 16); hi *= sqrt(0.5 / 16);
+        g_re[1600 + i] += re[i - dl] * hr - im[i - dl] * hi;
+        g_im[1600 + i] += re[i - dl] * hi + im[i - dl] * hr;
+      }
+    }
+    ok += decode_one(OHFD_T60, &f, false, NULL);
+  }
+  free(re); free(im);
+  return ok;
+}
+static void t_doppler(void) {
+  const int ok = doppler_trials(10, 8);
+  check(ok >= 7, "OHFD60 at +10 dB, 3 Hz of Doppler: %d of 8", ok);
+}
+
 static void t_two_at_once(void) {
   /* two OHFD60 frames at once, 40 Hz apart, 6 dB apart, and an OHFD30 over them */
   const OhfdFrame a = test_frame("OK1HRA", 1), b = test_frame("OK1BR", 2), c = test_frame("OK2ZAW", 3);
@@ -521,7 +788,8 @@ static int gen(const char *path, double fs, double center) {
     else ohfd_payload_beacon(&f, 0, "TEST");
     if (F[k].suffix[0]) {                          /* ExtendedCall: the suffix in the payload (after it is set) */
       snprintf(f.suffix, sizeof f.suffix, "%s", F[k].suffix);
-      f.schema = 5;
+      f.schema = 7;
+      f.p38 = 2ull << 35;
     }
     uint8_t syms[OHFD_SYMBOLS];
     if (!ohfd_encode_symbols(&f, F[k].t, syms)) { fprintf(stderr, "--gen: frame %zu not encoded\n", k); free(aud); return 2; }
@@ -561,6 +829,11 @@ int main(int argc, char **argv) {
     printf("%d ok, %d wrong\n", ok, wrong);
     return 0;
   }
+  if (argc > 3 && !strcmp(argv[1], "--doppler")) {     /* SNR TRIALS: OHFD60 over 3 Hz of Doppler (a look) */
+    const int n = atoi(argv[3]);
+    printf("OHFD60 at %s dB, 3 Hz of Doppler: %d of %d\n", argv[2], doppler_trials(atof(argv[2]), n), n);
+    return 0;
+  }
   if (argc > 1 && !strcmp(argv[1], "--scan")) { t_scanner(); return fail ? 1 : 0; }
   if (argc > 1 && !strcmp(argv[1], "--noise")) { t_noise(); return fail ? 1 : 0; }
   if (argc > 4 && !strcmp(argv[1], "--decode")) {     /* FILE RATE T0 LEN: one window, qrm on and off (a look) */
@@ -598,6 +871,12 @@ int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--gen")) { return gen(argv[2], argc > 3 ? atof(argv[3]) : 12000, argc > 4 ? atof(argv[4]) : OHFD_CENTER_HZ); }
   const double t0 = now_s();
   t_vectors();
+  t_schemas();
+  t_blanker();
+  t_strong();
+  t_lightning();
+  t_wide_bursts();
+  t_doppler();
   t_decimator();
   t_upstream_async();
   t_cw_excision();

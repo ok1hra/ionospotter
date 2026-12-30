@@ -45,13 +45,14 @@ on in the DX cluster at a first look (skdxc v8, once).
   fixtures `tests/ohf/rx/`, WIFILT's captures, upstream's own receiver
   tests — `tests/ohf/README.md`), `ohf-js` (the browser's `web/ohf/` on
   the same stream, burst for burst), `ohf-l2`, `ohf-product`,
-  `ohf-browser`, `ohfd`, `ohfd-generic`, `ohfd-js`, `ohf-ref`.
+  `ohf-browser`, `ohfd`, `ohfd-generic`, `ohfd-js`, `ohf-ref` (+ `-tx`,
+  `-noisy`).
 
 ## The pins and what each upstream version changed
 
-Now: upstream **50a75f4, v0.6.1-beta.3** (`OHF_UPSTREAM_COMMIT` in
-`src/ohf/ohf_rx.h`), WIFILT 82ca7c3. Every earlier pin, with what each
-changed in the browser's files: `web/ohf/VENDOR.md`; which pin made which
+Now: upstream **fe174cd, v0.7.1-beta.2** (`OHF_UPSTREAM_COMMIT` in
+`src/ohf/ohf_rx.h`); WIFILT's commit is in VENDOR.md. Every earlier pin,
+with what each changed in the browser's files: `web/ohf/VENDOR.md`; which pin made which
 test input: `tests/ohf/README.md`. What reached the C:
 
 - **v0.5** (2026-12-15, Dan: "co je v novem vydani OHF … aktualizovany
@@ -80,6 +81,21 @@ test input: `tests/ohf/README.md`. What reached the C:
   equaliser (PRE25), the coherence on Re(), the TV threshold 0.996, the
   narrow debias up to nData 48, `HDR_COMBINE_TTL` 45 s — the same in
   WIFILT's JS and checked against libohf 0.6.1.
+- **v0.7.1-beta.2** (2026-12-30, Dan: "vysla nova verze OHF, zkontroluj co
+  vse je potreba updatovat … a nezapomen na vykonovou optimalizaci"):
+  - **G1H**, a wide gear between G1 and G2 (QPSK R1/3; index 16, in the
+    header 8 without the narrow flag). A 0.6 receiver takes such a header
+    for N1 and loses the payload.
+  - **OHFD's schemas 1, 2, 5, 6 and 7 have other fields** and a frame does
+    not say which version it is: a 0.7 balloon read by a 0.6 decoder has a
+    wrong altitude and position (and the other way round) — an igate must
+    not run on the old one.
+  - OHFD's blanking by 2-s blocks, the LLRs capped, BP's channel input
+    clamped, the SNR over the quiet bins (below, "OHFD").
+  - Layer 2: the capability flags WIDE_G1H and FAST_TURN, a SACK's
+    recommended G1H. Nothing changes for a listener.
+  - The band plan profiles: unchanged (2026-12-19.2).
+  - Not taken: the burst equaliser's rework (below, "Not ported").
 
 ## The layer 2
 
@@ -161,9 +177,25 @@ daemon's scan in `ohf-modemd/src/ohfd.rs`.
 - The frame: 120 bits (Base-38 call + SSID, grid, power, seq 3 bits,
   schema 0–7 + 38 bits) + CRC-24Q, QC-LDPC(432,144) decoded by BP + OSD
   ≤ 3, 8-FSK of 172 symbols; OHFD30/60/120 last 27.5 / 55 / 110 s, at
-  2500–2700 Hz over the dial, with no clock. Gate `ohfd`: upstream's 8
+  2500–2700 Hz over the dial, with no clock. Gate `ohfd`: upstream's 11
   vectors and its tests (an async 48-kHz round trip, drifting CW excision,
-  a hum sideband, two at once, AWGN, noise, the scanner).
+  a hum sideband, two at once, AWGN, noise, the blanking, a strong frame,
+  lightning, Doppler, the scanner).
+- The schemas since v0.7.0: 0 a beacon, 1 a balloon (its GPS fix live or
+  not, the second of the minute it is from), 2 weather, 3 telemetry, 4 a
+  short text, 5 a self-spot (frequency, mode, activity), 6 a precise
+  position with course, speed and check-in, 7 control (a page's answer, a
+  situation report, an extended call). A spot's msg says only the kind
+  (`deep_what` in ohf.c: the brief's first word).
+- **The blanking is upstream's and one step of ours.** v0.7.1 blanks by
+  2-s blocks against each block's own level, so a strong frame is no
+  longer zeroed as noise. But a strong *wide* burst — an OHF burst on the
+  same dial — then stays in, and a weak frame elsewhere in the 130 s is
+  lost with it (gate `ohf-product` lost its frame; upstream's own code the
+  same). `blank_wide` first zeroes runs of ≥ 3 100-ms blocks more than
+  10 dB over the ring's median whose ±100 Hz are flat; a frame's tones are
+  a line there and stay. Its own test in `ohfd` (t_wide_bursts) fails with
+  upstream's blanker alone.
 - In the helper (`--deep --digi-agc`) on a thread of its own (a
   GAsyncQueue): the last 130 s scanned every 15 s of audio, or 2.5 × the
   last scan's time when that is longer (≤ 60 s; `SKIM_OHFD_SCAN_S` = a
@@ -193,9 +225,23 @@ daemon's scan in `ohf-modemd/src/ohfd.rs`.
   2–2.5 % on a busy one; merged × 3), with every frame, the sweep and the
   recorded bands' lines the same: a symbol's 8 bins as the first radix-8
   stage (not an FFT of n), the chirp searches several chains side by side,
-  BP's tanh/atanh by libmvec (dlopen, AVX2), OSD's elimination word by
+  BP's vector maths by libmvec (dlopen, AVX2), OSD's elimination word by
   word and its distances from byte tables, the candidate search a row of
   bins at once, the refinement's 4 repeated points skipped.
+- **v0.7.1's price and what paid for it** (2026-12-30; recorded air, 600 s
+  a slice, ms a scan in C). The new blanking leaves more false candidates
+  over the sync threshold (612 → 1460 on one slice), and each costs BP
+  twice and OSD four times before it fails: as ported 255 → 335 (20 m day)
+  and 197 → 294 (40 m RTTY), 533 → 515 on a noisy night. Then BP's check
+  nodes as log((D + N)/(D − N)) of products of e^x ∓ 1 — an exp and a log
+  an edge for a tanh and an atanh, the same value to rounding: 12.3 →
+  6.6 µs an iteration, on the plain kernels 43 → 14 — and a pair's 64
+  likelihoods with one exp each instead of six: v0.6.1's 250 / 276 / 503 /
+  207 became 275 / 251 / 414 / 256 on the four slices, 3 % less in all. The
+  browser's the same, and its OSD as the C's (byte tables, words from the
+  pivot's on): 844 / 2244 / 1044 → 715 / 1447 / 1362, 15 % less. The
+  posteriors differ by ≤ 3e-7, as the two kernels did before; no word
+  decoded differently.
 - **Its kernels twice, AVX2 and plain**, the same numbers either way (a
   CPU without AVX2: 2581 → 1812 ms a gate scan, AVX2 781);
   `SKIM_OHFD_GENERIC=1` = the plain kernels and libm (gate
@@ -211,12 +257,18 @@ Worker on the waterfall's audio tuned 200 Hz under the dial, USB 3 kHz
 (`OhfPal.OFF`), or on Fast RX (`RxDsp.feed(1500, 1450, 1700)`); STATION is
 `/api/ohf`; texts only for the manager. On a D dial (`deepDial`) a second
 worker runs WIFILT's `ohf-deep.js` (`OhfDeep.Scanner`, a port of
-ohf_deep.c with a pruned 8-bin DFT: 1.45 × the C's CPU, ~12–14 % of a
-core) behind `ohf-modem.js`'s `deep` / `bursts: false` / `deepFixedSec`,
-its frames as `"ohfd"` events and `oh-deep` lines. Gates `ohf-js`,
-`ohfd-js` (upstream's vectors and the reference air at 12 and 8 kHz
-against the helper, SNR within 0.05 dB), `ohf-browser` (µ-law and Fast RX,
-the helper's four frames).
+ohf_deep.c with a pruned 8-bin DFT: 4–8 % of a core on recorded air) behind
+`ohf-modem.js`'s `deep` / `bursts: false` / `deepFixedSec`, its frames as
+`"ohfd"` events and `oh-deep` lines. Gates `ohf-js`, `ohfd-js` (upstream's
+vectors and the reference air at 12 and 8 kHz against the helper, SNR within
+0.05 dB), `ohf-browser` (µ-law and Fast RX, the helper's four frames).
+
+**Fast RX's 12 → 8 kHz** (`makeFeed` in `web/rx-dsp.js`, every palette's
+audio there) is a windowed sinc in two phases since 2026-12-30. It was a
+line between two samples, whose image held every burst's EVM at −22 dB
+(−32 now, as through the waterfall): of 24 G7 bursts 1–2 lost their
+payload at any SNR, 33 to 37 dB alike. `ohf-browser` had passed by luck of
+its noise.
 
 ## libohf: a reference, never linked
 
@@ -226,10 +278,13 @@ decoder stays `src/ohf/`. `ionospotter-ohf-ref` (`src/ohf/ohf_ref.c`)
 opens it with dlopen, its ABI 1 declared in the file;
 `tools/fetch-libohf.sh` puts the SDK, pinned by sha256, into
 `/var/tmp/skimmer-iq/libohf/<version>/` (the asset's name changed with
-0.6). Gate `ohf-ref` (skips without it): every gear and beacon libohf →
-ours (48 → 12 kHz, streaming) and ours → libohf, byte for byte; the same
-noisy bursts to both, the two SNR readings within 1 dB (without the narrow
-debias G0 stood 1.2 dB apart and the gate failed). A new upstream = a new
+0.6). Three gates, beside each other (skip without it): `ohf-ref` every
+gear and beacon libohf → ours (48 → 12 kHz, streaming), `ohf-ref-tx` ours
+→ libohf, both byte for byte; `ohf-ref-noisy` the same noisy bursts to
+both, the median of the two SNR readings' difference within 1 dB a gear
+(without the narrow debias G0 stood 1.2 dB apart and the gate failed), G6
+and G7 within 2.5: libohf 0.7 estimates the channel another way and reads
+them better, ours up to 4 dB high at 28 dB. A new upstream = a new
 VER and SHA in the script, the ABI check and the default path.
 
 ## What the burst search costs
@@ -243,6 +298,17 @@ MEASURE from the 64th use), the CFO bank's coarse step 2, the narrow bank
 at 1280 points, one spectrum a scan for every narrow slot (decimation by
 folding), the resampler four outputs at once, AVX2 maxima, the bank's
 product and IFFT in float.
+
+## Not ported
+
+v0.7.0's rework of the burst receiver (`equalizer.rs`, `modem.rs`: the
+channel from the energy bins, a Wiener smoother over the UWs, turbo
+decoding with the demapper in the loop, interpolated blanking — some 4000
+lines) is not in the C nor the JS. Measured 2026-12-30 against libohf
+0.7.1 on 600 synthetic bursts through fading and QRN: headers 574 ours,
+581 libohf; payloads 505 and 542. On white noise 165–167 and 168–171 of
+204. A spot needs only the header (+1 %); the payloads (+7 %) are texts
+and files. Our decode of a burst takes 1.5–2 × upstream's CPU.
 
 ## Not done
 

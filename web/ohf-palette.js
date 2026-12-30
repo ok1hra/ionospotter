@@ -159,7 +159,8 @@ const OhfPal = (() => {
   }
 
   // ---- what a line says -----------------------------------------------------------
-  const DEEP_WHAT = ['BEACON', 'BALLOON', 'WEATHER', 'TELEMETRY', 'TEXT', 'BEACON', 'POSITION', 'RAW'];   // ohf.c's
+  // an OHFD frame's kind: its brief's first word (BEACON, BALLOON, SPOT, …), as ohf.c's
+  const briefWhat = (brief) => (/^[A-Z]+/.exec(brief || '') || ['RAW'])[0];
   const deepWhat = (tier, kind, grid, pwr) =>
     `${tier} ${kind || ''}${grid ? ` ${grid}` : ''}${Number.isFinite(pwr) ? ` · ${pwr} dBm` : ''}`;
   const size = (n) => (n >= 10485760 ? `${(n / 1048576).toFixed(1)} MB` : n >= 10000 ? `${(n / 1024).toFixed(1)} kB` : `${n} B`);   // as the spots (ohf.c fmt_size)
@@ -256,7 +257,7 @@ const OhfPal = (() => {
   function fromDeep(e) {
     add({ t: here.wall0 + (Number(e.t) || 0) * 1000, hz: dial.dial_hz - OFF + (e.hz || 0),
           snr: Number.isFinite(e.snrDb) ? e.snrDb : 0, call: String(e.call || '').replace(/-\d+$/, ''),
-          what: deepWhat(e.tier, DEEP_WHAT[e.schema & 7], e.grid, e.pwr), text: manager() ? e.brief || '' : '',
+          what: deepWhat(e.tier, briefWhat(e.brief), e.grid, e.pwr), text: manager() ? e.brief || '' : '',
           cls: 'oh-cq oh-deep' });
   }
   // the Deep-SNR beacons where the band plans call them (the station's D dials), or a dial whose list says so

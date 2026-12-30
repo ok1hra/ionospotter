@@ -465,8 +465,8 @@ Settings and Log stay closed until the password is set once, as above.
 - **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new
   config): [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's
   open HF data modem (single-carrier bursts, LDPC with incremental
-  redundancy, gears G1–G7 2.8 kHz wide and G0, N1–N3 in four 500-Hz slots, and
-  since upstream 0.6.1 the narrow N0, N1H, N2H, N4 and N5, whose payload
+  redundancy, gears G1–G7 and since 0.7 G1H 2.8 kHz wide, and G0, N1–N3 in
+  four 500-Hz slots, since 0.6.1 also the narrow N0, N1H, N2H, N4 and N5, whose payload
   blocks are longer than their header's, and a 12-byte Short-SACK in 1.5 or
   1.9 s; no UTC cycles). Every dial of `[ohf] dials` inside a band ticked for OHF (blank =
   every calling frequency of upstream's band plan profiles — US, UK, IARU
@@ -474,7 +474,7 @@ Settings and Log stay closed until the password is set once, as above.
   each with its own tick in Settings → Decoders → OHF;
   `tools/ohf-dials.py` makes the list from an upstream checkout) is decoded
   all the time by `ionospotter-ohfd`, a C port of its receiver (`src/ohf/`,
-  upstream v0.6.1-beta.3 50a75f4, the same as WIFILT's JavaScript,
+  upstream v0.7.1-beta.2 fe174cd, the same as WIFILT's JavaScript,
   checked burst for burst against it, against upstream's own RX fixtures,
   its golden and Open Spec vectors and its Rust modem (libohf); a CW
   carrier inside the channel is notched, a narrow burst's channel estimate
@@ -524,7 +524,7 @@ Settings and Log stay closed until the password is set once, as above.
   station sends with a position goes on — **to APRS-IS** (aprs.fi shows it)
   an OHFD frame by its schema as upstream's `ohf-igate` writes it (a
   beacon's or a position's locator, a balloon's GPS fix with altitude,
-  temperature and speed, weather, telemetry), a TNC2 frame sent on OHF's
+  temperature and speed, weather, telemetry, a self-spot), a TNC2 frame sent on OHF's
   APRS stream (11) under its sender's call with our path, and JS8's
   `@APRSIS GRID` / `@APRSIS CMD` as JS8Call's gateway takes them (WIFILT's
   rules: the message whole — every frame, a CMD's checksum right —, the
@@ -1478,7 +1478,7 @@ extractor: `words-cw.wtap` as `words.wtap` and `words-<band>.map` as
 | `ionospotter-tci-probe` | IQ ingest from a TCI server (the engine still has a TCI client) |
 | `ionospotter-callev-replay` | The evidence extractor's decisions on a word dump (`SKIM_CALLEV_TRACE`, `[datalog]`) |
 | `ionospotter-ohf-sens` | How far down the OHF receiver hears (every gear, flat and Watterson channels) and what its search costs on noise |
-| `ionospotter-ohf-ref`, `tools/fetch-libohf.sh` | The OHF port against open-hf-2800's own Rust modem, libohf (upstream's C SDK, MIT; fetched by its sha256, opened at run time, never linked or shipped): every gear and beacon from libohf into the streaming receiver and from ours into libohf, byte for byte, and the same noisy bursts to both — what each decodes and how its SNR and CFO read (gate `ohf-ref`, skipped without the SDK) |
+| `ionospotter-ohf-ref`, `tools/fetch-libohf.sh` | The OHF port against open-hf-2800's own Rust modem, libohf (upstream's C SDK, MIT; fetched by its sha256, opened at run time, never linked or shipped): every gear and beacon from libohf into the streaming receiver and from ours into libohf, byte for byte, and the same noisy bursts to both — what each decodes and how its SNR and CFO read (gates `ohf-ref`, `ohf-ref-tx`, `ohf-ref-noisy`, skipped without the SDK) |
 | `ionospotter-ft8-replay`, `ionospotter-js8-replay` | FT8/FT4 and JS8 on a recorded `.cf32` (`--b` a second antenna's, `--digital merged`) the product's way |
 | `ionospotter-dcw4-bench`, `ionospotter-drtty-bench` | CW v4 and DeepRTTY speed and output on recorded IQ |
 | `ionospotter-dcw4-ref`, `ionospotter-drtty-ref` | The networks' plain reference forward pass, for the gates |
@@ -1704,9 +1704,9 @@ written with the help of Claude Code.
 | [WIFILT](https://github.com/ok1hra/wifilt) RTTY-ICOM modules (`web/rtty/`) | the web page's RTTY palette and its classic decoder, whose ATC (automatic threshold correction) follows Kok Chen W7AY's "optimal ATC", as fldigi has it (the method, not its code) | Dan OK1HRA; the ATC's method: Kok Chen W7AY | GPL-3.0 |
 | [IonoTTY](https://github.com/ok2zaw/IonoTTY) decoders A (ML) and B (ATC + Bayes) (`web/ionotty/rtty-dec.js`, a JavaScript port of `core/rtty_dec.c` and `core/front.c`, itself a port of this project's `decode_rtty.c`) | the RTTY palette's decoders A and B beside DeepRTTY and the classic one, and so the merge | Jan OK2ZAW | GPL-3.0-or-later |
 | [WIFILT](https://github.com/ok1hra/wifilt) JTTY receive log (`web/jtty/`) | the JTTY palette: messages growing as WSJT-X shows them | Dan OK1HRA (RemoteQTH.com) | GPL-3.0 |
-| [open-hf-2800](https://github.com/NT7S/open-hf-2800) (v0.6.1-beta.3, commit 50a75f4): its receiver and its Deep-SNR beacons (OHFD) ported to C (`src/ohf/`), its test vectors and RX fixtures (`tests/ohf/`), its band plan profiles' calling frequencies (`src/headless/ohf_dials.c`); its C SDK libohf as the reference of `ionospotter-ohf-ref` (fetched, never shipped) | the OHF decoder (`ionospotter-ohfd`) | Jason Milldrum NT7S | MIT (`src/ohf/LICENSE`) |
-| [WIFILT](https://github.com/ok1hra/wifilt) OHF port (`web/ohf/`, 82ca7c3 — the source the C port follows; its `ohf-deep.js` follows the C's OHFD) and its L2 Wire v2 reading (`src/headless/ohf_l2.c` after `ohf-l2.js`) | the OHF palette in the browser; the frames, files and chats the station reads | Dan OK1HRA (RemoteQTH.com), after NT7S's open-hf-2800 | GPL-3.0 |
-| open-hf-2800's `ohf-igate` (v0.6.1-beta.3: `aprs.rs`, `model.rs`, `sondehub.rs`; v0.6.1-beta.6: `directory.rs`) ported to C (`src/headless/igate.c`) | the igate: OHFD frames to APRS-IS by their schema, OHF's APRS stream re-pathed, OHFD balloons to SondeHub, the heartbeat and the spots of the OHFD Skimmer Directory | Jason Milldrum NT7S | MIT |
+| [open-hf-2800](https://github.com/NT7S/open-hf-2800) (v0.7.1-beta.2, commit fe174cd): its receiver and its Deep-SNR beacons (OHFD) ported to C (`src/ohf/`), its test vectors and RX fixtures (`tests/ohf/`), its band plan profiles' calling frequencies (`src/headless/ohf_dials.c`); its C SDK libohf as the reference of `ionospotter-ohf-ref` (fetched, never shipped) | the OHF decoder (`ionospotter-ohfd`) | Jason Milldrum NT7S | MIT (`src/ohf/LICENSE`) |
+| [WIFILT](https://github.com/ok1hra/wifilt) OHF port (`web/ohf/`, its commit in `web/ohf/VENDOR.md` — the source the C port follows; its `ohf-deep.js` follows the C's OHFD) and its L2 Wire v2 reading (`src/headless/ohf_l2.c` after `ohf-l2.js`) | the OHF palette in the browser; the frames, files and chats the station reads | Dan OK1HRA (RemoteQTH.com), after NT7S's open-hf-2800 | GPL-3.0 |
+| open-hf-2800's `ohf-igate` (v0.7.1-beta.2: `aprs.rs`, `model.rs`, `sondehub.rs`, `directory.rs`) ported to C (`src/headless/igate.c`) | the igate: OHFD frames to APRS-IS by their schema, OHF's APRS stream re-pathed, OHFD balloons to SondeHub, the heartbeat and the spots of the OHFD Skimmer Directory | Jason Milldrum NT7S | MIT |
 | [WIFILT](https://github.com/ok1hra/wifilt) JS8 → APRS-IS gate (`js8-aprs-gate.js`, `js8-aprs.js`, `js8-protocol.js`'s data frames and message assembly) ported to C (`src/headless/js8_aprs.c`, `js8_unpack.c`, `igate.c`) | the igate's JS8 @APRSIS GRID and CMD | Dan OK1HRA (RemoteQTH.com), after JS8Call's APRS-IS gateway | GPL-3.0 |
 | [WIFILT](https://github.com/ok1hra/wifilt) JS8 inbox and relay rules (`js8-inbox.js`, `js8-relay.js`: who a message is for, `>` and `MSG TO:`, the call's shape) followed in C (`src/headless/js8_inbox.c`); its `js8-protocol.js` makes the gate's vectors (`tests/js8/make-inbox-vectors.js`) | the inbox: JS8 messages to the station put together | Dan OK1HRA (RemoteQTH.com), after JS8Call | GPL-3.0 |
 | [IP-rotator](https://github.com/ok1hra/IP-rotator) map data, DXCC prefix aliases, DX filter (`web/map/`) | the azimuthal map, a call's DXCC, the callsign filter | Dan OK1HRA | the author's own, here GPL-3.0-or-later |
