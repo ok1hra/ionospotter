@@ -151,6 +151,18 @@ static char *ctl(const char *cmd) {
   return g_string_free(out, FALSE);
 }
 
+static gboolean has_ok(const char *s) { return g_str_has_prefix(s, "ok"); }
+
+/* "key":number in the agent's status; NAN = not there. */
+static double st_num(const char *key) {
+  char *st = ctl("status"), *pat = g_strdup_printf("\"%s\":", key);
+  const char *k = strstr(st, pat);
+  const double v = k ? g_ascii_strtod(k + strlen(pat), NULL) : NAN;
+  g_free(pat);
+  g_free(st);
+  return v;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     fprintf(stderr, "usage: ionospotter-rp-stream-test PATH/TO/ionospotter-rp-host\n");
@@ -262,6 +274,39 @@ int main(int argc, char **argv) {
     CHECK(n > 50000 && fabs(ratio - 0.2) < 0.01 && fabs(deg) < 0.5,
           "the pair, switched on together: still one instant (IN2/IN1 %.4f, phase %+.3f°, %u samples)",
           ratio, deg, n);
+  }
+
+  printf("the ring's reader falls behind (agent 0.14):\n");
+  {
+    const double ring = st_num("ring_ms"), over0 = st_num("overruns"), syncs0 = st_num("syncs");
+    CHECK(ring > 250 && ring < 450 && over0 == 0, "the ring lasts %.0f ms at these rates (about 350), no overrun yet", ring);
+    g_free(ctl("sim-lag 150"));
+    g_usleep(600000);
+    const double lag = st_num("lag_max_ms");
+    CHECK(st_num("overruns") == over0 && st_num("syncs") == syncs0 && lag >= 150 && lag < ring,
+          "150 ms late: nothing lost, nothing counted, said as the worst lag (%.0f ms)", lag);
+    /* past the ring's length, and past it whole times over: until 0.13 only
+     * a lag that ended in the ring's last 1 % was seen — any other shifted
+     * every sample by whole rings and no counter said so */
+    static const int ms[] = { 450, 800, 1250 };
+    for (guint i = 0; i < G_N_ELEMENTS(ms); i++) {
+      const double before = st_num("overruns"), sb = st_num("syncs");
+      char *cmd = g_strdup_printf("sim-lag %d", ms[i]);
+      g_free(ctl(cmd));
+      g_free(cmd);
+      g_usleep((gulong)(ms[i] + 700) * 1000);
+      const guint64 f = frames_of(5);
+      g_usleep(500000);
+      const double n = st_num("overruns") - before;
+      CHECK(n == 1 && st_num("syncs") == sb + 1 && frames_of(5) > f + 30000,
+            "%d ms late: counted once (%.0f), a new sync, the streams go on (%" G_GUINT64_FORMAT " frames in 0.5 s)",
+            ms[i], n, frames_of(5) - f);
+    }
+    char *p1 = ctl("pin 1"), *s1 = ctl("status"), *p0 = ctl("pin 0"), *s0 = ctl("status");
+    CHECK(has_ok(p1) && has_ok(p0) && strstr(s1, g_get_num_processors() > 1 ? "\"pin\":true" : "\"pin\":false") &&
+              strstr(s0, "\"pin\":false"),
+          "the reader and the sender on a CPU each, and back, while it streams");
+    g_free(p1); g_free(s1); g_free(p0); g_free(s0);
   }
 
   printf("beside P1:\n");

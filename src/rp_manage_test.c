@@ -121,6 +121,7 @@ static const char fake_ssh[] =
     "  script=$(cat)\n"
     "  case \"$script\" in\n"
     "    *setsid*start.sh*)\n"
+    "      rm -f \"$R/tmp/ionospotter-rp.ran\"\n"
     "      echo 'start.sh run' >> \"$R/ip.log\"\n"
     "      for f in agent stock; do [ -f \"$R/$f.pid\" ] && kill $(cat \"$R/$f.pid\") 2>/dev/null; rm -f \"$R/$f.pid\"; done\n"
     "      rm -f \"$R/stock\"\n"
@@ -130,7 +131,7 @@ static const char fake_ssh[] =
     "        sim=--sim\n"
     "        b=$(sed -n 's/^bit=//p' \"$R/media/mmcblk0p1/start.sh\" | head -n 1); b=${b##*/}\n"
     "        own=0; case \"$b\" in ionospotter_rp_*.bit) [ -f \"$R/media/mmcblk0p1/apps/ionospotter_rp/$b\" ] && own=1;; esac\n"
-    "        case \"$b\" in *_fast.bit) ;; *) [ $own = 1 ] && sim=--sim-skrf;; esac\n"
+    "        case \"$b\" in *_fast.bit) [ $own = 1 ] && sim=--sim-skrf-fast;; *) [ $own = 1 ] && sim=--sim-skrf;; esac\n"
     /* a 125-MHz board's own receiver: its app's start.sh starts its server */
     "        [ $own = 0 ] && grep -q '^  sh $apps_dir/' \"$R/media/mmcblk0p1/start.sh\" && touch \"$R/stock\"\n"
     "        [ -f \"$R/simboard\" ] && sim=\"$sim --sim-board $(cat \"$R/simboard\")\"\n"
@@ -138,9 +139,11 @@ static const char fake_ssh[] =
     "--bind 127.0.0.4:$SKIM_RP_P1_PORT,127.0.0.5:$SKIM_RP_P1_PORT --ctl \"$R/run/ionospotter-rp.sock\" "
     "--orphan-s 2 </dev/null >\"$R/agent.log\" 2>&1 &\n"
     "        echo $! > \"$R/agent.pid\"\n"
+    "        [ ! -f \"$R/start_hangs\" ] || exit 0\n"
     "      else\n"
     "        touch \"$R/stock\"\n"
     "      fi\n"
+    "      : > \"$R/tmp/ionospotter-rp.ran\"\n"
     "      exit 0;;\n"
     "  esac\n"
     "  printf '%s\\n' \"$script\" | sh\n"
@@ -212,6 +215,51 @@ static char *run_start_parts(const char *ss, gboolean mvl0_there) {
   g_free(script);
   g_free(d);
   return log;
+}
+
+/* The whole generated start.sh as a board runs it (BusyBox's sh when this PC
+ * has it), every path of the board's in a sandbox that starts as the fake
+ * card; setup: what is wrong with it this time. What it did, a line each:
+ * bit=<loaded>, the notes, ssh=<sshd_config's keys-only>, serve <options>. */
+static char *run_start(const char *ss, const char *setup) {
+  char *d = g_build_filename(T, "whole", NULL);
+  char *script = g_strdup_printf(
+      "d=%s; rm -rf $d; mkdir -p $d/card $d/dev $d/tmp $d/etc/ssh $d/etc/init.d $d/root $d/usr/sbin $d/var/log $d/bin "
+      "$d/sys/devices/soc0 $d/sys/bus/i2c/devices/0-0050 $d/proc/sys/net/ipv4/conf/all $d/sys/class/net/eth0\n"
+      "cp -R %s/media/mmcblk0p1/. $d/card/\n"
+      "cp %s/sys/bus/i2c/devices/0-0050/eeprom $d/sys/bus/i2c/devices/0-0050/ 2>/dev/null\n"
+      "cp %s/sys/devices/soc0/soc_id $d/sys/devices/soc0/ 2>/dev/null\n"
+      "echo 00:26:32:f0:01:08 > $d/sys/class/net/eth0/address\n"
+      "echo 'PermitRootLogin yes' > $d/etc/ssh/sshd_config; cp $d/card/apps/ionospotter_rp/hostkeys/* $d/etc/ssh/\n"
+      "for x in ip killall pidof; do printf '#!/bin/sh\\necho \"%%s $*\" >> %%s/cmd.log\\n[ \"$1 $2\" != \"link show\" ]\\n' $x $d > $d/bin/$x; done\n"
+      "printf '#!/bin/sh\\nexit 1\\n' > $d/bin/pidof\n"
+      "printf '#!/bin/sh\\n[ ! -e %%s/sshd_bad ]\\n' $d > $d/usr/sbin/sshd\n"
+      "printf '#!/bin/sh\\necho \"sshd $*\" >> %%s/cmd.log\\n' $d > $d/etc/init.d/sshd\n"
+      "chmod 755 $d/bin/* $d/usr/sbin/sshd $d/etc/init.d/sshd\n"
+      "sed -e \"s|/tmp/|$d/tmp/|g\" -e \"s|/media/mmcblk0p1|$d/card|g\" -e \"s|/dev/xdevcfg|$d/dev/xdevcfg|g\" "
+      "-e \"s|/etc/ssh|$d/etc/ssh|g\" -e \"s|/etc/init.d|$d/etc/init.d|g\" -e \"s|/root/|$d/root/|g\" "
+      "-e \"s|/usr/sbin|$d/usr/sbin|g\" -e \"s|/var/log|$d/var/log|g\" -e \"s|/sys/bus|$d/sys/bus|g\" "
+      "-e \"s|/sys/dev|$d/sys/dev|g\" -e \"s|/sys/class|$d/sys/class|g\" -e \"s|/proc/sys/net|$d/proc/sys/net|g\" "
+      "-e \"s|/dev/watchdog|$d/dev/watchdog|g\" "
+      "-e 's|^$apps_dir/ionospotter_rp/ionospotter-rp serve|echo serve|' > $d/start.sh\n"
+      "cd $d; %s\n"
+      "sh=sh; command -v busybox >/dev/null && sh='busybox sh'\n"
+      "PATH=$d/bin:$PATH $sh $d/start.sh > $d/out 2>&1; wait; sleep 0.1\n"
+      "echo \"bit=$(cat $d/dev/xdevcfg 2>/dev/null)\"\n"
+      "sed 's/^/note: /' $d/tmp/ionospotter-rp.start\n"
+      "echo \"ssh=$(grep -c '^PasswordAuthentication no' $d/etc/ssh/sshd_config) $(tail -n 1 $d/etc/ssh/sshd_config)\"\n"
+      "cat $d/cmd.log $d/var/log/ionospotter-rp.log $d/out 2>/dev/null\n",
+      d, R, R, R, setup);
+  char *argv[] = { "sh", "-c", script, NULL };
+  char *out = NULL;
+  GSubprocess *sp = g_subprocess_newv((const char *const *)argv, G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE, NULL);
+  if (sp) {
+    g_subprocess_communicate_utf8(sp, ss, NULL, &out, NULL, NULL);
+    g_object_unref(sp);
+  }
+  g_free(script);
+  g_free(d);
+  return out ? out : g_strdup("");
 }
 
 /* ---- the board's log here (rp_log.c) ---- */
@@ -338,16 +386,211 @@ static int busy_stream(const char *ip, guint16 port) {
   return s;
 }
 
+/* What start.sh checks (0.14; Pavel OK2PMU's checks, softened), its choices,
+ * whose it is, and the agent brought up by itself: a run of its own
+ * ("start"), beside the first. */
+static void start_checks(SkimHdRp *rp, const char *state, const char *agent) {
+  const SkimHdRpArgs fp = { .fpga = 1, .sel_a = 0x05, .sel_given = TRUE }, keep = { 0 },
+                     sel = { .sel_a = 0x05, .persist = TRUE };
+  char *j, *ss;
+  put("sys/devices/soc0/soc_id", "XC7Z020\n", 0);
+  check("install, the board's Zynq known", run_job(rp, SKIM_HD_RP_INSTALL, &fp));
+  ss = get("media/mmcblk0p1/start.sh");
+  check("start.sh: what the install found and put there, two IPs, the password as before",
+        has(ss, "\nwas_hw=STEM_122-16SDR_v1.1\nwas_zynq=XC7Z020\n") && has(ss, "\nsecond_ip=1\n") &&
+            has(ss, "\nkey_only=0\n") && !has(ss, "sum_agent=\n") && !has(ss, "sum_bit=\n"));
+  j = skim_hd_rp_json(rp);
+  check("… and it is told to be IonoSpotter's as written", has(j, "\"start_sh\":\"ours\"") && has(j, "\"boot_guard\":\"\""));
+  g_free(j);
+  static const char own[] = "bit=a bitstream stand-in\n", pavels[] = "bit=bit\n";
+  char *o = run_start(ss, ":");
+  check("start.sh run: its bitstream loaded, nothing to say, the agent on both IPs",
+        has(o, own) && !has(o, "note:") && has(o, "serve --bind eth0,mvl0 --sel 0x05,0x00") && has(o, "ip link add mvl0") &&
+            has(o, "ssh=0 PermitRootLogin yes") && !has(o, "sshd restart"));
+  if (!has(o, own)) { printf("%s\n", o); }
+  g_free(o);
+  o = run_start(ss, "echo x >> card/apps/ionospotter_rp/ionospotter_rp_122_88.bit");
+  check("… a damaged bitstream: Pavel Demin's, and said", has(o, pavels) && has(o, "note: ionospotter_rp_122_88.bit on the card is damaged") &&
+                                                              has(o, "serve --bind eth0,mvl0 --sel"));
+  g_free(o);
+  o = run_start(ss, "echo x >> card/apps/ionospotter_rp/ionospotter-rp");
+  check("… another agent than the installed one: said, and it runs", has(o, own) && has(o, "note: the agent on the card is not the one") &&
+                                                                         has(o, "serve --bind eth0,mvl0 --sel"));
+  g_free(o);
+  o = run_start(ss, "echo XC7Z010 > sys/devices/soc0/soc_id");
+  check("… the card in a board of another Zynq: nothing loaded, the agent watches",
+        has(o, "bit=\n") && has(o, "note: this card was set up on another board (its Zynq says XC7Z010") && has(o, "--fpga none"));
+  g_free(o);
+  o = run_start(ss, "sed 's/STEM_122-16SDR_v1.1/STEM_125-14_Z7020v1/' sys/bus/i2c/devices/0-0050/eeprom > e; mv e sys/bus/i2c/devices/0-0050/eeprom");
+  check("… of another clock (its hw_rev): the same", has(o, "bit=\n") && has(o, "it is a STEM_125-14_Z7020v1") && has(o, "--fpga none"));
+  g_free(o);
+  o = run_start(ss, "sed 's/SDR_v1.1/SDR_v1.2/' sys/bus/i2c/devices/0-0050/eeprom > e; mv e sys/bus/i2c/devices/0-0050/eeprom");
+  check("… another revision of the same board: goes on", has(o, own) && !has(o, "note:"));
+  g_free(o);
+  o = run_start(ss, "rm -f sys/bus/i2c/devices/0-0050/eeprom sys/devices/soc0/soc_id");
+  check("… neither can be read: goes on", has(o, own) && !has(o, "note:"));
+  g_free(o);
+  o = run_start(ss, "printf '#!/bin/sh\\nexit 127\\n' > bin/sha256sum; chmod 755 bin/sha256sum");
+  check("… no sha256sum there: goes on", has(o, own) && !has(o, "note:"));
+  g_free(o);
+  o = run_start(ss, ": > tmp/needs-reboot");
+  check("… the board asks for a power cycle: nothing loaded", has(o, "bit=\n") && has(o, "/needs-reboot: nothing loaded") && has(o, "--fpga none"));
+  g_free(o);
+  o = run_start(ss, "echo 2 > tmp/ionospotter-rp.loads");
+  check("… which load of the FPGA it is", has(o, own) && has(o, "note: the FPGA was loaded 3 times"));
+  g_free(o);
+  g_free(ss);
+
+  /* one address, SSH by keys alone: asked for once, kept by a reinstall */
+  const SkimHdRpArgs one = { .fpga = 1, .second_ip = 2, .key_only = 1 };
+  check("install with one IP and keys alone", run_job(rp, SKIM_HD_RP_INSTALL, &one));
+  check("… a reinstall without a word", run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+  ss = get("media/mmcblk0p1/start.sh");
+  j = skim_hd_rp_json(rp);
+  check("… keeps both", has(ss, "\nsecond_ip=0\n") && has(ss, "\nkey_only=1\n") && has(ss, "bind=eth0\n") && !has(ss, "mvl0 link") &&
+                            has(j, "\"second_ip\":\"0\"") && has(j, "\"key_only\":\"1\""));
+  g_free(j);
+  o = run_start(ss, ":");
+  check("start.sh run: eth0 alone, no mvl0, sshd takes keys alone and is started anew",
+        has(o, own) && has(o, "serve --bind eth0 --sel") && !has(o, "link add") && has(o, "ssh=1 PermitRootLogin yes") && has(o, "sshd restart"));
+  g_free(o);
+  o = run_start(ss, "rm card/apps/ionospotter_rp/authorized_keys");
+  check("… no key on the card: the password stays", has(o, "ssh=0 PermitRootLogin yes"));
+  g_free(o);
+  o = run_start(ss, ": > sshd_bad");
+  check("… sshd refuses the configuration: it stays, and is said", has(o, "ssh=0 PermitRootLogin yes") && has(o, "note: sshd does not take keys only"));
+  g_free(o);
+  g_free(ss);
+  const SkimHdRpArgs both = { .fpga = 1, .second_ip = 1, .key_only = 2 };
+  check("… and back", run_job(rp, SKIM_HD_RP_INSTALL, &both));
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… two IPs, the password", has(ss, "\nsecond_ip=1\n") && has(ss, "\nkey_only=0\n") && has(ss, "bind=eth0,mvl0\n"));
+  o = run_start(ss, "printf '# ionospotter: keys only\\nPasswordAuthentication no\\n# ionospotter: end\\nPermitRootLogin yes\\n' > etc/ssh/sshd_config");
+  check("… start.sh takes the keys-only lines out again", has(o, "ssh=0 PermitRootLogin yes") && has(o, "sshd restart"));
+  g_free(o);
+
+  /* somebody's own start.sh: never gone without a word, kept beside */
+  char *mine = g_strconcat(ss, "echo my own line\n", NULL);
+  put("media/mmcblk0p1/start.sh", mine, 0755);
+  const SkimHdRpArgs yes = { .fpga = 1, .replace = TRUE, .sel_a = 0x05, .sel_given = TRUE };
+  check("a start.sh changed by hand: install asks first", !run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+  j = skim_hd_rp_json(rp);
+  check("… says so", has(j, "\"start_sh\":\"changed\"") && has(j, "changed by hand since") && has(j, "Confirm to replace it"));
+  g_free(j);
+  check("… confirmed: goes", run_job(rp, SKIM_HD_RP_INSTALL, &yes));
+  char *kept = get("media/mmcblk0p1/start.sh.kept1");
+  check("… and is kept beside", kept && strcmp(kept, mine) == 0);
+  g_free(kept);
+  put("media/mmcblk0p1/start.sh", "#!/bin/sh\n# ionospotter by my own hand\n", 0755);
+  check("somebody else's that starts our agent: the same", !run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+  check("… confirmed", run_job(rp, SKIM_HD_RP_INSTALL, &yes));
+  kept = get("media/mmcblk0p1/start.sh.kept2");
+  check("… the second kept beside the first", has(kept, "by my own hand") && exists("media/mmcblk0p1/start.sh.kept1"));
+  g_free(kept);
+  g_free(mine);
+  g_free(ss);
+
+  /* a boot script that lets only a known start.sh run */
+  put("etc/local.d/apps.start", "#!/bin/sh\n[ \"$(sha256sum < /media/mmcblk0p1/start.sh)\" = x ] || exit 1\n", 0755);
+  check("the board's boot script checks start.sh: install asks first", !run_job(rp, SKIM_HD_RP_INSTALL, &keep));
+  j = skim_hd_rp_json(rp);
+  check("… names it", has(j, "apps.start on the board checks start.sh by its SHA-256"));
+  g_free(j);
+  ss = get("media/mmcblk0p1/start.sh");
+  check("… the inputs set live, start.sh left alone and said", !run_job(rp, SKIM_HD_RP_SEL, &sel));
+  char *ss2 = get("media/mmcblk0p1/start.sh");
+  j = skim_hd_rp_json(rp);
+  check("… (it is)", g_strcmp0(ss, ss2) == 0 && has(j, "not kept"));
+  g_free(j);
+  g_free(ss);
+  g_free(ss2);
+
+  /* ---- the agent brought up by itself after IonoSpotter's upgrade ---- */
+  const SkimHdRpArgs upd = { .update = TRUE };
+  
+  /* the card's agent as an older one: its word is 0.12, the rest the host's */
+  char *old = g_strdup_printf("#!/bin/sh\ncase \"$*\" in *' version') echo 'ionospotter-rp 0.12'; exit 0;; esac\nexec '%s' \"$@\"\n", agent);
+  check("the same version: no update due", !skim_hd_rp_update_due(rp));
+  put("media/mmcblk0p1/apps/ionospotter_rp/ionospotter-rp", old, 0755);
+  check("probe", run_job(rp, SKIM_HD_RP_PROBE, NULL));
+  check("an older agent on the board: due", skim_hd_rp_update_due(rp));
+  check("… not over a start.sh the boot script checks", !run_job(rp, SKIM_HD_RP_INSTALL, &upd));
+  j = skim_hd_rp_json(rp);
+  check("… it waits for the manager, and stays due", has(j, "\"update\":{\"state\":\"waiting\",\"from\":\"0.12\",\"to\":\"0.14\"") && has(j, "by your word") &&
+                                                         skim_hd_rp_update_due(rp));
+  g_free(j);
+  char *guard = rpath("etc/local.d/apps.start");
+  unlink(guard);
+  g_free(guard);
+  ss = get("media/mmcblk0p1/start.sh");
+  mine = g_strconcat(ss, "echo my own line\n", NULL);
+  put("media/mmcblk0p1/start.sh", mine, 0755);
+  check("… nor over one changed by hand", !run_job(rp, SKIM_HD_RP_INSTALL, &upd) && !exists("media/mmcblk0p1/start.sh.kept3"));
+  g_free(mine);
+  put("media/mmcblk0p1/start.sh", ss, 0755);
+  /* a new agent that does not run: the one before it back, and no second try */
+  {
+    char *bad = g_build_filename(T, "bad-agent", NULL);
+    g_file_set_contents(bad, "#!/bin/sh\nexit 1\n", -1, NULL);
+    SkimHdRp *rb = skim_hd_rp_new(state, bad, "127.0.0.4");
+    check("probe from an IonoSpotter whose agent is broken", run_job(rb, SKIM_HD_RP_PROBE, NULL) && skim_hd_rp_update_due(rb));
+    check("… its update fails", !run_job(rb, SKIM_HD_RP_INSTALL, &upd));
+    j = skim_hd_rp_json(rb);
+    check("… the agent before it is back and runs", has(j, "\"state\":\"failed\"") && has(j, "the one before it is back and runs") &&
+                                                        has(j, "\"agent\":\"ionospotter-rp 0.12\""));
+    g_free(j);
+    char *now_card = get("media/mmcblk0p1/apps/ionospotter_rp/ionospotter-rp");
+    ss2 = get("media/mmcblk0p1/start.sh");
+    check("… the card as it was", g_strcmp0(now_card, old) == 0 && g_strcmp0(ss2, ss) == 0);
+    g_free(now_card);
+    g_free(ss2);
+    check("… and it is not tried again by itself", !skim_hd_rp_update_due(rb) && !skim_hd_rp_update_due(rp));
+    skim_hd_rp_free(rb);
+    g_free(bad);
+  }
+  char *mark = g_build_filename(state, "rp", "update-failed", NULL);
+  check("(the note of it)", unlink(mark) == 0);
+  g_free(mark);
+  /* a start.sh from before 0.14 (no sum, no checks): goes, kept beside */
+  char *cut = g_strndup(ss, (gsize)(strstr(ss, "# ionospotter-sum: ") - ss));
+  char **ol = g_strsplit(cut, "\n", -1);
+  GString *os = g_string_new(NULL);
+  for (char **l = ol; *l; l++) { if (!strstr(*l, "sha256") && !strstr(*l, "SHA-256")) { g_string_append_printf(os, "%s%s", os->len ? "\n" : "", *l); } }
+  g_strfreev(ol);
+  put("media/mmcblk0p1/start.sh", os->str, 0755);
+  check("… a start.sh of an IonoSpotter before 0.14", run_job(rp, SKIM_HD_RP_PROBE, NULL));
+  j = skim_hd_rp_json(rp);
+  check("… is told", has(j, "\"start_sh\":\"old\"") && has(j, "\"agent\":\"ionospotter-rp 0.12\""));
+  g_free(j);
+  check("the update by itself", run_job(rp, SKIM_HD_RP_INSTALL, &upd));
+  j = skim_hd_rp_json(rp);
+  check("… the board runs this build's agent, start.sh is as written now", has(j, "\"agent\":\"ionospotter-rp 0.14\"") && has(j, "\"start_sh\":\"ours\"") &&
+                                                                                has(j, "\"update\":{\"state\":\"done\",\"from\":\"0.12\",\"to\":\"0.14\",\"why\":null}"));
+  g_free(j);
+  kept = get("media/mmcblk0p1/start.sh.kept3");
+  ss2 = get("media/mmcblk0p1/start.sh");
+  check("… the old one kept, the bitstream, the inputs and the choices the card's",
+        g_strcmp0(kept, os->str) == 0 && has(ss2, "sel=0x05,0x00") && has(ss2, "\nsecond_ip=1\n") && has(ss2, "ionospotter_rp_122_88.bit"));
+  check("… and none due any more", !skim_hd_rp_update_due(rp));
+  g_string_free(os, TRUE);
+  g_free(kept);
+  g_free(ss2);
+  g_free(cut);
+  g_free(ss);
+  g_free(old);
+}
+
 int main(int argc, char **argv) {
   skim_hd_rp_askpass_main(argc, argv);
-  if (argc != 2) {
-    fprintf(stderr, "usage: %s PATH/TO/ionospotter-rp-host\n", argv[0]);
+  const char *only = argc == 4 && strcmp(argv[2], "board") == 0 ? argv[3] : NULL;
+  if (argc != 2 && !only && !(argc == 3 && strcmp(argv[2], "start") == 0)) {
+    fprintf(stderr, "usage: %s PATH/TO/ionospotter-rp-host [start | board DIR]\n", argv[0]);
     return 2;
   }
   char *agent = g_canonicalize_filename(argv[1], NULL);
-  T = skim_test_tmpdir("rp-manage-XXXXXX", NULL);
+  T = only ? g_strdup(only) : skim_test_tmpdir("rp-manage-XXXXXX", NULL);
   R = g_build_filename(T, "root", NULL);
-  char *state = g_build_filename(T, "state", NULL);
+  char *state = only ? g_build_filename(T, "state", "ionospotter", NULL) : g_build_filename(T, "state", NULL);
   char *runtime = g_build_filename(T, "run", NULL);
   g_mkdir_with_parents(runtime, 0700);
   char *bin = g_build_filename(T, "bin", NULL);
@@ -405,6 +648,31 @@ int main(int argc, char **argv) {
   g_unsetenv("SSH_AUTH_SOCK");
 
   SkimHdRp *rp = skim_hd_rp_new(state, agent, NULL);
+  if (only) {
+    /* the fake board alone, for tests/rp-auto-update.sh: IonoSpotter's
+     * bitstream and an agent on it that calls itself 0.12, this state dir's
+     * key on it — its environment printed, the agent left running */
+    const SkimHdRpArgs c = { .host = "127.0.0.4", .password = "s3cret pass" }, own = { .fpga = 1 };
+    const gboolean ok = run_job(rp, SKIM_HD_RP_CONNECT, &c) && run_job(rp, SKIM_HD_RP_INSTALL, &own);
+    char *old = g_strdup_printf("#!/bin/sh\ncase \"$*\" in *' version') echo 'ionospotter-rp 0.12'; exit 0;; esac\nexec '%s' \"$@\"\n", agent);
+    put("media/mmcblk0p1/apps/ionospotter_rp/ionospotter-rp", old, 0755);
+    g_free(old);
+    printf("PATH='%s'\n", path);
+    static const char *const env[] = { "SKIM_RP_SSH", "SKIM_RP_ROOT", "SKIM_RP_P1_PORT", "XDG_RUNTIME_DIR", "FAKE_HOST",
+                                       "FAKE_PW", "SKIM_RP_BIT", "SKIM_RP_BIT_FAST" };
+    for (guint i = 0; i < G_N_ELEMENTS(env); i++) { printf("%s='%s'\n", env[i], g_getenv(env[i])); }
+    skim_hd_rp_free(rp);
+    return ok ? 0 : 1;
+  }
+  if (argc == 3) {
+    const SkimHdRpArgs c = { .host = "127.0.0.4", .password = "s3cret pass" };
+    check("connect", run_job(rp, SKIM_HD_RP_CONNECT, &c));
+    start_checks(rp, state, agent);
+    run_job(rp, SKIM_HD_RP_UNINSTALL, NULL);           /* its agent stopped */
+    skim_hd_rp_free(rp);
+    printf(failed ? "rp-manage start: %d FAILED\n" : "rp-manage start: all passed\n", failed);
+    return failed ? 1 : 0;
+  }
   char *j = skim_hd_rp_json(rp);
   check("fresh: ssh found, agent file, no key, no host",
         has(j, "\"ssh\":true") && has(j, "\"agent_file\":true") && has(j, "\"key\":false") &&
@@ -562,13 +830,13 @@ int main(int argc, char **argv) {
   check("both IPs answer as the agent, idle",
         has(j, "{\"host\":\"127.0.0.4\",\"state\":\"idle\",\"agent\":true}") &&
             has(j, "{\"host\":\"127.0.0.5\",\"state\":\"idle\",\"agent\":true}") &&
-            has(j, "\"agent\":\"ionospotter-rp 0.13\"") && has(j, "\"stock\":false"));
+            has(j, "\"agent\":\"ionospotter-rp 0.14\"") && has(j, "\"stock\":false"));
   g_free(j);
 
   check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
   j = skim_hd_rp_json(rp);
   check("… the agent's JSON, inst B on IN2 for RX2",
-        has(j, "\"status\":{\"agent\":\"0.13\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
+        has(j, "\"status\":{\"agent\":\"0.14\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
   g_free(j);
   check("… and no log of the board's unless asked for", log_file_is_empty(state));
   SkimHdRpReadings rd;
@@ -589,7 +857,7 @@ int main(int argc, char **argv) {
   check("… the agent's start is in rp-log.txt", has(lf, " 1 agent ") && has(lf, "orphan stop after"));
   g_free(lf);
   j = skim_hd_rp_json(rp);
-  check("… the status itself as before", has(j, "\"status\":{\"agent\":\"0.13\""));
+  check("… the status itself as before", has(j, "\"status\":{\"agent\":\"0.14\""));
   g_free(j);
 
   SkimHdRpArgs sel = { .sel_a = 0x05, .sel_b = 0x00, .persist = TRUE };
@@ -606,6 +874,11 @@ int main(int argc, char **argv) {
   g_free(j);
   ss = get("media/mmcblk0p1/start.sh");
   check("… and start.sh says sel=0x05,0x00", has(ss, "sel=0x05,0x00") && has(ss, "ionospotter"));
+  {
+    char *sj = skim_hd_rp_json(rp);
+    check("… and is still told to be IonoSpotter's (its sum anew)", has(sj, "\"start_sh\":\"ours\""));
+    g_free(sj);
+  }
   g_free(ss);
 
   /* a key made before the rename (its comment skimmer-for-linux@…, or

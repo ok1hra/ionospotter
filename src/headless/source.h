@@ -53,6 +53,7 @@ typedef struct {
                                   * hub's IQ is not coming); NULL = streaming */
   char     state[320];           /* one line for the console and the web    */
   char     host[64];             /* the radio streaming now (or the first)  */
+  char     host_b[64];           /* … and its IP B, when that streams too   */
   double   ppm;                  /* … its clock correction                  */
   guint64  packets;              /* since start (rate: the owner's delta)   */
   guint64  lost_frames;          /* frames the wire lost, zero-filled       */

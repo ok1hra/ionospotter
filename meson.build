@@ -1120,6 +1120,9 @@ ionospotter_rp_manage_test = executable('ionospotter-rp-manage-test',
   link_with : engine_lib,
 )
 test('rp-manage', ionospotter_rp_manage_test, args : [ionospotter_rp_host], timeout : 120)
+# … what the start.sh it writes checks and does (run whole in a sandbox), whose
+# start.sh is replaced, the agent brought up by itself after an upgrade
+test('rp-manage-start', ionospotter_rp_manage_test, args : [ionospotter_rp_host, 'start'], timeout : 120)
 
 # Golden gate: real-air IQ + decode-tap slices through the whole engine with
 # no SKIM_* switches — every output byte-identical to tests/golden/
@@ -1500,6 +1503,10 @@ test('server-argv', find_program('tests/server-argv.sh'), args : [ionospotter_se
 # a phased band (ip=ab): paired, aligned, Φ live, B lost and back.
 test('rp-two-ip', find_program('tests/rp-two-ip.sh'),
   args : [ionospotter, ionospotter_rp_host, ionospotter_phase_bench], timeout : 180)
+# The agent follows IonoSpotter's upgrade ([rp] auto_update): against rp-manage's
+# fake board, its agent an older one — updated, the stream back by itself
+test('rp-auto-update', find_program('tests/rp-auto-update.sh'),
+  args : [ionospotter, ionospotter_rp_host, ionospotter_rp_manage_test], timeout : 150)
 # The shared IQ end to end (docs/SHARE.md): the probe through A's share =
 # A's recording byte for byte, IonoSpotter B on the share (host=auto never
 # takes it), a raw program streams on over A's restart from the page.

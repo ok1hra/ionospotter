@@ -33,6 +33,13 @@
 #define RP_DIR    RP_CARD "/apps/ionospotter_rp"
 #define RP_CTL    "/run/ionospotter-rp.sock"
 #define RP_TAG    "ionospotter"
+/* start.sh's last line: the SHA-256 of all the others, so that any PC tells
+ * the file IonoSpotter wrote from one changed since or somebody else's */
+#define RP_SUM    "# " RP_TAG "-sum: "
+/* what a start.sh found is told to the agent in this file (ionospotter-rp.c) */
+#define RP_NOTES  "/tmp/ionospotter-rp.start"
+/* start.sh ran to its end (switch_and_wait) */
+#define RP_RAN    "/tmp/ionospotter-rp.ran"
 
 struct _SkimHdRp {
   GMutex  mu;
@@ -70,6 +77,10 @@ struct _SkimHdRp {
   double  ovf_prev, clip_prev[2];
   double  pkt_prev[2];   /* each instance's packets (its own count: a new stream starts it at 0) */
   double  uptime_prev;   /* the board's uptime in the status before (NaN)   */
+  /* the agent's update by itself: its last word, for the page (NULL = none) */
+  const char *upd_state;     /* "running", "done", "waiting", "failed"      */
+  char    upd_from[16];      /* the agent before it                         */
+  char   *upd_why;           /* waiting for, failed at                      */
   SkimHdRpMinute acc;
   GThread *thread;
   SkimHdRpLog *log;   /* the board's log here (rp_log.h); NULL = not asked for: a job's thread only */
@@ -388,7 +399,8 @@ static gboolean ssh_password(SkimHdRp *rp, const char *host, const char *pw, con
   if (ok && code != 0) {
     const gboolean denied = e && (strstr(e, "denied") || strstr(e, "Permission"));
     g_set_error(error, G_IO_ERROR, denied ? G_IO_ERROR_PERMISSION_DENIED : G_IO_ERROR_FAILED,
-                "%s%s%s", denied ? "the board refused the password" : "ssh failed",
+                "%s%s%s", denied ? "the board refused the password (or it takes keys only: key_only=1 in its "
+                                 "card's start.sh)" : "ssh failed",
                 e && *e && !denied ? ": " : "", e && !denied ? e : "");
     ok = FALSE;
   }
@@ -445,9 +457,10 @@ typedef struct {
   SkimHdRpJob job;
   char *host;
   char *pw;
-  gboolean take_over, persist, sel_given;
+  gboolean take_over, persist, sel_given, replace, update;
+  gboolean wrote;     /* an install: the card was changed                     */
   guint8 sel_a, sel_b;
-  gint fpga;
+  gint fpga, second_ip, key_only;
   char *board_key;    /* the board, the job's word (--board), else rp->board_cfg */
   char **ours;
   void (*done)(SkimHdRp *, SkimHdRpJob, gboolean, gpointer);
@@ -537,6 +550,60 @@ static const SkBoard *found_board(SkimHdRp *rp) {
   return b ? b : sk_board(SK_BOARD_UNKNOWN);
 }
 
+/* Whose is the card's start.sh (a shell function): ours = as IonoSpotter
+ * wrote it, changed = that, edited since, old = written before 0.22 (no sum
+ * in it), other = somebody else's that starts our agent (Pavel OK2PMU's own),
+ * nothing = the card's own. Which of them goes when a new one is written is
+ * decided on the board, by the file as it is then. */
+static const char sh_whose[] =
+    "whose() {\n"
+    "  w=$(sed -n 's/^" RP_SUM "//p' $C/start.sh 2>/dev/null | tail -n 1)\n"
+    "  if [ -n \"$w\" ]; then\n"
+    "    if [ \"$(sed '/^" RP_SUM "/d' $C/start.sh | sha256sum | cut -c1-64)\" = \"$w\" ]; then echo ours; else echo changed; fi\n"
+    "  elif grep -q \"^# " RP_TAG ": IonoSpotter's agent\" $C/start.sh 2>/dev/null; then\n"
+    /* ours never had a SHA-256 in it before it had the sum */
+    "    if grep -q sha256 $C/start.sh; then echo changed; else echo old; fi\n"
+    "  elif grep -q " RP_TAG " $C/start.sh 2>/dev/null; then echo other\n"
+    "  fi\n"
+    "}\n"
+    /* one that is not provably ours is kept beside before it goes: once
+     * each, never over another */
+    "keep_start() {\n"
+    "  case \"$(whose)\" in ours|'') return 0;; esac\n"
+    "  n=1\n"
+    "  while [ -f $C/start.sh.kept$n ]; do\n"
+    "    cmp -s $C/start.sh $C/start.sh.kept$n && return 0\n"
+    "    n=$((n + 1))\n"
+    "  done\n"
+    "  cp $C/start.sh $C/start.sh.kept$n\n"
+    "}\n"
+    /* a boot script of the card's image that lets start.sh run only with the
+     * SHA-256 it knows: a new start.sh would leave the board without a
+     * receiver at its next boot */
+    "boot_guard() { grep -ls sha256 $R/etc/local.d/*.start 2>/dev/null | head -n 1; }\n";
+
+/* The manager's word before somebody else's start.sh goes, or one that the
+ * card's boot script checks. */
+static gboolean start_sh_goes(Job *j, GError **error) {
+  if (j->replace) { return TRUE; }
+  SkimHdRp *rp = j->rp;
+  g_mutex_lock(&rp->mu);
+  const char *whose = board(rp, "start_sh"), *guard = board(rp, "boot_guard");
+  char *why = NULL;
+  if (guard && *guard) {
+    why = g_strdup_printf("%s on the board checks start.sh by its SHA-256: with another start.sh the board "
+                          "would receive nothing after its next start, until that file is changed too", guard);
+  } else if (whose && (!strcmp(whose, "changed") || !strcmp(whose, "other"))) {
+    why = g_strdup_printf("the card's start.sh is %s — it would be replaced (and kept beside as start.sh.keptN)",
+                          whose[0] == 'c' ? "IonoSpotter's, changed by hand since" : "not IonoSpotter's own");
+  }
+  g_mutex_unlock(&rp->mu);
+  if (!why) { return TRUE; }
+  g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s. Confirm to replace it (Settings → Receiver asks at Install; --board-options replace-start)", why);
+  g_free(why);
+  return FALSE;
+}
+
 static gboolean probe(Job *j, GError **error) {
   SkimHdRp *rp = j->rp;
   set_step(rp, "reading the board");
@@ -544,6 +611,7 @@ static gboolean probe(Job *j, GError **error) {
   char *stock_list = g_strjoinv(" ", stock);
   g_strfreev(stock);
   char *script = g_strdup_printf(
+      "%s"
       "hw=$(dd if=$R/sys/bus/i2c/devices/0-0050/eeprom bs=2048 skip=3 count=1 2>/dev/null"
       " | tr '\\000' '\\n' | sed -n 's/^hw_rev=//p' | head -n 1)\n"
       "echo \"hw=$hw\"\n"
@@ -570,9 +638,12 @@ static gboolean probe(Job *j, GError **error) {
       "[ -f $D/ionospotter-rp ] && echo \"sha_agent=$(sha256sum $D/ionospotter-rp | cut -c1-64)\"\n"
       "for f in $D/ionospotter_rp_*.bit; do [ -f \"$f\" ] && echo \"sha:${f##*/}=$(sha256sum \"$f\" | cut -c1-64)\"; done\n"
       "sel=$(sed -n 's/^sel=//p' $C/start.sh 2>/dev/null | head -n 1); echo \"sel=$sel\"\n"
+      "echo \"start_sh=$(whose)\"\n"
+      "echo \"boot_guard=$(boot_guard)\"\n"
+      "for k in second_ip key_only; do echo \"$k=$(sed -n \"s/^$k=//p\" $C/start.sh 2>/dev/null | head -n 1)\"; done\n"
       "for i in eth0 mvl0; do echo \"$i=$(ip -4 -o addr show $i 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1)\"; done\n"
       "exit 0\n",
-      stock_list);
+      sh_whose, stock_list);
   g_free(stock_list);
   char *out = NULL;
   const gboolean ran = ssh_script(rp, j->host, script, 30, &out, error);
@@ -799,23 +870,30 @@ static gboolean others_stream(Job *j, GError **error) {
 static gboolean switch_and_wait(Job *j, gboolean expect_agent, const char *stock_name, GError **error) {
   SkimHdRp *rp = j->rp;
   set_step(rp, "starting %s", expect_agent ? "the agent" : stock_name ? stock_name : "the board's start.sh");
-  if (!ssh_script(rp, j->host, "setsid $C/start.sh </dev/null >/dev/null 2>&1 &\n", 20, NULL,
-                  error)) {
+  /* RP_RAN: start.sh got to its end (put_back() must not run beside it) */
+  if (!ssh_script(rp, j->host,
+                  "rm -f $R" RP_RAN "\n"
+                  "setsid sh -c \"$C/start.sh; : > $R" RP_RAN "\" </dev/null >/dev/null 2>&1 &\n",
+                  20, NULL, error)) {
     return FALSE;
   }
   if (!expect_agent && !stock_name) {
     g_usleep(2 * G_USEC_PER_SEC);
     return probe(j, error);
   }
-  for (int t = 0; t < 20; t++) {
+  /* 10 s from start.sh's end (the agent is its last line; a slow one is
+   * waited for up to 40 s: it stops the servers, loads the FPGA) */
+  int ran = 0;
+  for (int t = 0; t < 80 && ran < 20; t++) {
     g_usleep(500 * 1000);
     if (g_cancellable_is_cancelled(rp->cancel)) { break; }
     char *out = NULL;
     GError *e = NULL;
-    const char *check = expect_agent ? "$D/ionospotter-rp ctl --ctl $CTL version"
-                                     : "pidof sdr-receiver-hpsdr >/dev/null && echo stock";
+    const char *check = expect_agent ? "$D/ionospotter-rp ctl --ctl $CTL version; [ ! -f $R" RP_RAN " ] || echo ran"
+                                     : "pidof sdr-receiver-hpsdr >/dev/null && echo stock; [ ! -f $R" RP_RAN " ] || echo ran";
     gboolean ok = ssh_script(rp, j->host, check, 10, &out, &e);
     g_clear_error(&e);
+    if (ok && out && strstr(out, "ran\n")) { ran++; }
     const gboolean up = ok && out && (expect_agent ? g_str_has_prefix(out, "ionospotter-rp ")
                                                    : g_str_has_prefix(out, "stock"));
     g_free(out);
@@ -827,15 +905,58 @@ static gboolean switch_and_wait(Job *j, gboolean expect_agent, const char *stock
   return FALSE;
 }
 
+/* What every start.sh of ours begins with, after its settings: what it finds
+ * goes to the agent (its log, so the PC), and the checks — none of them
+ * leaves a board without a receiver for something it cannot tell for sure:
+ *   - another board's card (its Zynq or its clock another than at the
+ *     install): a bitstream is for one part and its pins, so nothing is
+ *     loaded and the agent only watches;
+ *   - a bitstream whose SHA-256 is not the installed one's: the FPGA would
+ *     refuse a damaged one and stay empty — the board's own receiver then.
+ * The checks are Pavel OK2PMU's, from the start.sh of OK2PMU's own station;
+ * what stops the start there, only speaks here (docs/REDPITAYA.md "What start.sh
+ * checks"). */
+static const char start_sh_checks[] =
+    "notes=" RP_NOTES "\n"
+    ": > $notes\n"
+    "note() { echo \"$*\" >> $notes; }\n"
+    "# is $1 the file with the SHA-256 $2 (not known: yes)\n"
+    "good() { s=$(sha256sum $1 2>/dev/null | cut -c1-64); [ -z \"$s\" ] || [ -z \"$2\" ] || [ \"$s\" = \"$2\" ]; }\n"
+    "# the bitstream $1 into the FPGA; which load since the board started\n"
+    "load() {\n"
+    "  n=$(cat /tmp/ionospotter-rp.loads 2>/dev/null)\n"
+    "  n=$((${n:-0} + 1))\n"
+    "  echo $n > /tmp/ionospotter-rp.loads\n"
+    "  cat $1 > /dev/xdevcfg || note \"loading ${1##*/} into the FPGA failed\"\n"
+    "  [ $n = 1 ] || note \"the FPGA was loaded $n times since the board started (${1##*/} last)\"\n"
+    "}\n"
+    "\n"
+    "# the card in another board than it was set up on? Its Zynq, and its clock (122 or\n"
+    "# 125, the EEPROM's hw_rev); what cannot be read says nothing\n"
+    "other=\n"
+    "zynq=$(cat /sys/devices/soc0/soc_id 2>/dev/null)\n"
+    "hw=$(dd if=/sys/bus/i2c/devices/0-0050/eeprom bs=2048 skip=3 count=1 2>/dev/null | tr '\\000' '\\n' "
+    "| sed -n 's/^hw_rev=//p' | head -n 1)\n"
+    "clock() { c=${1#STEM_}; [ \"$c\" = \"$1\" ] || echo ${c%%-*}; }\n"
+    "if [ -n \"$zynq\" ] && [ -n \"$was_zynq\" ] && [ \"$zynq\" != \"$was_zynq\" ]; then\n"
+    "  other=\"its Zynq says $zynq, not $was_zynq\"\n"
+    "elif [ -n \"$(clock \"$hw\")\" ] && [ -n \"$(clock \"$was_hw\")\" ] && [ \"$(clock \"$hw\")\" != \"$(clock \"$was_hw\")\" ]; then\n"
+    "  other=\"it is a $hw, not a $was_hw\"\n"
+    "fi\n"
+    "good $apps_dir/ionospotter_rp/ionospotter-rp $sum_agent || note \"the agent on the card is not the one "
+    "that was installed (SHA-256) — it runs all the same\"\n"
+    "\n";
+
 /* What every start.sh of ours ends with: the board's host keys and
- * IonoSpotter's key back from the card, the watchdog. */
+ * IonoSpotter's key back from the card, keys alone when asked, the watchdog. */
 static const char start_sh_keys[] =
     "# the board's SSH host keys, kept on the card at the install: the image makes new\n"
     "# ones at every boot, and IonoSpotter would no longer know its board\n"
+    "sshd=\n"
     "if ls $apps_dir/ionospotter_rp/hostkeys/ssh_host_*_key >/dev/null 2>&1; then\n"
     "  if ! cmp -s $apps_dir/ionospotter_rp/hostkeys/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key; then\n"
     "    cp $apps_dir/ionospotter_rp/hostkeys/ssh_host_* /etc/ssh/ && chmod 600 /etc/ssh/ssh_host_*_key\n"
-    "    /etc/init.d/sshd restart > /dev/null 2>&1\n"
+    "    sshd=1\n"
     "  fi\n"
     "fi\n"
     "\n"
@@ -846,25 +967,69 @@ static const char start_sh_keys[] =
     "  mv /root/.ssh/ak.new /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys\n"
     "fi\n"
     "\n"
+    "# key_only=1: SSH takes keys alone, the root password lets nobody in — only while the\n"
+    "# card holds a key, and only with a configuration sshd itself takes. The key lost? Put\n"
+    "# the card into a PC, write key_only=0 above and start the board again.\n"
+    "c=/etc/ssh/sshd_config\n"
+    "if [ -f $c ]; then\n"
+    "  sed '/^# ionospotter: keys only$/,/^# ionospotter: end$/d' $c > $c.new\n"
+    "  if [ \"$key_only\" = 1 ] && grep -q '^ssh-' $apps_dir/ionospotter_rp/authorized_keys 2>/dev/null; then\n"
+    "    { printf '%s\\n' '# ionospotter: keys only' 'PasswordAuthentication no' 'ChallengeResponseAuthentication no' "
+    "'# ionospotter: end'; cat $c.new; } > $c.key && mv $c.key $c.new\n"
+    "  fi\n"
+    "  if cmp -s $c.new $c; then rm -f $c.new\n"
+    "  elif /usr/sbin/sshd -t -f $c.new 2>/dev/null; then mv $c.new $c; chmod 644 $c; sshd=1\n"
+    "  else rm -f $c.new; note 'sshd does not take keys only: its configuration is as it was'; fi\n"
+    "fi\n"
+    "[ -z \"$sshd\" ] || /etc/init.d/sshd restart > /dev/null 2>&1\n"
+    "\n"
     "# the board's hardware watchdog, where it has one: the agent feeds it and a clean\n"
     "# stop disarms it (ionospotter-rp.c, \"the hardware watchdog\")\n"
     "wd=\n"
     "[ -e /dev/watchdog ] && wd=\"--watchdog 30\"\n"
     "\n";
 
+/* What start.sh is made of. */
+typedef struct {
+  guint8         sel_a, sel_b;
+  int            which;            /* 0 the board's own receiver, 1 IonoSpotter's bitstream, 2 its fast variant */
+  const SkBoard *bd;
+  const char    *stock_app, *backup;
+  gboolean       second_ip;        /* mvl0: Protocol 1 for another program      */
+  gboolean       key_only;
+  const char    *hw, *zynq;        /* the board as the install found it         */
+  const char    *sum_agent, *sum_bit;
+} StartSh;
+
+/* A word that is safe unquoted in a shell script ("" when it is not one). */
+static char *sh_word(const char *w) {
+  const gboolean ok = w && strspn(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == strlen(w);
+  return g_strdup(ok ? w : "");
+}
+
+/* Has the board a second address to give (a choice at the install)? Only on
+ * IonoSpotter's bitstream: SKRS needs eth0 alone; Pavel Demin's 16 receivers
+ * are 8 an address. */
+static gboolean two_ips(const SkBoard *bd, int which) {
+  return which ? bd->slots >= 16 : bd->stock == SK_STOCK_P1_122;
+}
+
 /* The card's start.sh for the board bd. which: 0 the board's own receiver
  * (stock_app; the 122-16: Pavel's bitstream, the agent in place of his
  * servers — a 125-MHz board: its own start.sh, the agent watching only),
  * 1 IonoSpotter's own bitstream, 2 its fast variant. */
-static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const char *stock_app,
-                      const char *backup) {
-  const char *own = which == 2 ? bd->bit_fast : bd->bit;
+static char *start_sh(const StartSh *p) {
+  const SkBoard *bd = p->bd;
+  const int which = p->which;
+  const char *stock_app = p->stock_app, *own = which == 2 ? bd->bit_fast : bd->bit;
   if (!stock_app && bd->stock == SK_STOCK_P1_122) { stock_app = "sdr_receiver_hpsdr_122_88"; }
   char *stock_bit = stock_app ? g_strdup_printf("$apps_dir/%s/%s.bit", stock_app, stock_app) : NULL;
   char *what = which ? g_strdup_printf("IonoSpotter's own bitstream%s (%.*s)", which == 2 ? ", fast variant" : "",
                                        (int)(strlen(own) - 4), own)
                      : g_strdup_printf("%s%s%s", skim_hd_rp_board_stock_name(bd), stock_app ? ", " : "",
                                        stock_app ? stock_app : "");
+  char *hw = sh_word(p->hw), *zynq = sh_word(p->zynq);
+  const gboolean both = two_ips(bd, which) && (p->second_ip || !which);
   GString *o = g_string_new(NULL);
   g_string_append_printf(o,
                          "#! /bin/sh\n"
@@ -873,10 +1038,26 @@ static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const ch
                          "# beside this one; IonoSpotter's Uninstall puts it back.\n"
                          "\n"
                          "# the inputs of eth0's and mvl0's receivers (bit r set = receiver r on IN2)\n"
-                         "sel=0x%02x,0x%02x\n"
+                         "sel=0x%02x,0x%02x\n",
+                         bd->name, what, p->backup, p->sel_a, p->sel_b);
+  if (two_ips(bd, which) && which) {
+    g_string_append_printf(o,
+                           "# mvl0, the board's second address, for another program's Protocol 1: 1 made, 0 not\n"
+                           "second_ip=%d\n", both);
+  }
+  g_string_append_printf(o,
+                         "# SSH: 1 = keys alone, 0 = the root password too\n"
+                         "key_only=%d\n"
+                         "# the board this card was set up on, and the SHA-256 of what was put on it\n"
+                         "was_hw=%s\n"
+                         "was_zynq=%s\n"
+                         "sum_agent=%s\n"
+                         "sum_bit=%s\n"
                          "\n"
                          "apps_dir=/media/mmcblk0p1/apps\n"
-                         "\n"
+                         "\n",
+                         p->key_only, hw, zynq, p->sum_agent ? p->sum_agent : "", which && p->sum_bit ? p->sum_bit : "");
+  g_string_append(o,
                          /* every app's stop.sh as the card's own apps/stop.sh runs them,
                           * but never their `ip link del mvl0` (Pavel Demin's 122.88 one
                           * has it): deleting the macvlan oopsed the board's kernel
@@ -891,21 +1072,38 @@ static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const ch
                          "wait\n"
                          "# the agent gone (its DMA stopped) before the FPGA is loaded anew\n"
                          "[ -x $apps_dir/ionospotter_rp/stop.sh ] && $apps_dir/ionospotter_rp/stop.sh\n"
-                         "\n",
-                         bd->name, what, backup, a, b);
+                         "\n");
+  g_string_append(o, start_sh_checks);
+  static const char other_board[] =
+      "if [ -n \"$other\" ]; then\n"
+      "  note \"this card was set up on another board ($other): nothing loaded, the agent only watches — "
+      "install again from IonoSpotter\"\n"
+      "  fpga=\"--fpga none\"\n";
   if (bd->stock == SK_STOCK_P1_122) {
-    /* the 122.88: the agent serves Protocol 1 on both IPs, whatever is loaded */
+    /* the 122.88: the agent serves Protocol 1, whatever is loaded */
     g_string_append_printf(o,
-                           "# the bitstream (IonoSpotter's own: docs/FPGA.md — Pavel's if it is missing)\n"
-                           "bit=%s%s\n"
+                           "# the bitstream (IonoSpotter's own: docs/FPGA.md — Pavel Demin's if it is missing or damaged)\n"
+                           "bit=%s%s\n", which ? "$apps_dir/ionospotter_rp/" : "", which ? own : stock_bit);
+    if (which) {
+      g_string_append_printf(o,
+                             "if [ -f $bit ] && ! good $bit $sum_bit; then\n"
+                             "  note \"${bit##*/} on the card is damaged (SHA-256): Pavel Demin's bitstream in its place\"\n"
+                             "  bit=%s\n"
+                             "fi\n", stock_bit);
+    }
+    g_string_append_printf(o,
                            "[ -f $bit ] || bit=%s\n"
                            "[ -f $bit ] || bit=$(ls $apps_dir/%s/*.bit 2>/dev/null | head -n 1)\n"
-                           "cat $bit > /dev/xdevcfg\n"
-                           "fpga=\n"
-                           "bind=eth0,mvl0\n"
-                           "\n",
-                           which ? "$apps_dir/ionospotter_rp/" : "", which ? own : stock_bit,
-                           stock_bit, stock_app);
+                           "%s"
+                           "elif [ -e /tmp/needs-reboot ]; then\n"
+                           "  note '/tmp/needs-reboot: nothing loaded, the agent only watches — switch the board off and on'\n"
+                           "  fpga=\"--fpga none\"\n"
+                           "else\n"
+                           "  load $bit\n"
+                           "  fpga=\n"
+                           "fi\n",
+                           stock_bit, stock_app, other_board);
+    g_string_append(o, both ? "bind=eth0,mvl0\n\n" : "bind=eth0\n\n");
   } else {
     /* a 125-MHz board: IonoSpotter's bitstream, or the board's own
      * receiver with its own server and the agent watching (--fpga none) */
@@ -915,30 +1113,33 @@ static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const ch
     if (which) {
       g_string_append_printf(o,
                              "# the bitstream (IonoSpotter's own: docs/FPGA.md — the board's own receiver if it is\n"
-                             "# missing, or while the board asks for a power cycle: BOARDS.md \"fventuri's reboot guard\")\n"
+                             "# missing or damaged, or while the board asks for a power cycle: BOARDS.md \"fventuri's reboot guard\")\n"
                              "bit=$apps_dir/ionospotter_rp/%s\n"
-                             "if [ ! -e /tmp/needs-reboot ] && [ -f $bit ]; then\n"
-                             "  cat $bit > /dev/xdevcfg\n"
+                             "%s"
+                             "elif [ ! -e /tmp/needs-reboot ] && [ -f $bit ] && good $bit $sum_bit; then\n"
+                             "  load $bit\n"
                              "  fpga=\n"
+                             "else\n"
+                             "  note \"${bit##*/} not loaded (missing, damaged, or /tmp/needs-reboot): the board's own receiver\"\n"
+                             "%s"
+                             "  fpga=\"--fpga none\"\n"
+                             "fi\n",
+                             own, other_board, stock->str);
+    } else {
+      g_string_append_printf(o,
+                             "# the board's own receiver streams with its own server; the agent watches\n"
+                             "%s"
                              "else\n"
                              "%s"
                              "  fpga=\"--fpga none\"\n"
                              "fi\n",
-                             own, stock->str);
-    } else {
-      g_string_append_printf(o,
-                             "# the board's own receiver streams with its own server; the agent watches\n"
-                             "if true; then\n"
-                             "%s"
-                             "  fpga=\"--fpga none\"\n"
-                             "fi\n",
-                             stock->str);
+                             other_board, stock->str);
     }
     g_string_free(stock, TRUE);
     /* 8 slots (the Zynq-7010): Protocol 1 on eth0 alone, no mvl0 */
-    g_string_append(o, bd->slots >= 16 && which ? "bind=eth0,mvl0\n\n" : "bind=eth0\n\n");
+    g_string_append(o, both ? "bind=eth0,mvl0\n\n" : "bind=eth0\n\n");
   }
-  if (bd->stock == SK_STOCK_P1_122 || (bd->slots >= 16 && which)) {
+  if (both) {
     g_string_append(o,
                     /* made once a boot: a second `ip link add` on top of the old one
                      * hung in state D (2026-12-02), deleting it first oopsed (12-14) */
@@ -954,14 +1155,19 @@ static char *start_sh(guint8 a, guint8 b, int which, const SkBoard *bd, const ch
   g_string_append(o, start_sh_keys);
   g_string_append(o, "$apps_dir/ionospotter_rp/ionospotter-rp serve --bind $bind $fpga --sel $sel $wd "
                      "> /var/log/ionospotter-rp.log 2>&1 &\n");
+  char *sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (const guchar *)o->str, o->len);
+  g_string_append_printf(o, RP_SUM "%s\n", sum);
+  g_free(sum);
+  g_free(hw);
+  g_free(zynq);
   g_free(stock_bit);
   g_free(what);
   return g_string_free(o, FALSE);
 }
 
-/* A file to the board's /tmp, checked by its sha256 on arrival. */
+/* A file to the board's /tmp, checked by its sha256 on arrival (*sum_out). */
 static gboolean copy_checked(SkimHdRp *rp, const char *host, const char *path, const char *tmpname,
-                             const char *what, GError **error) {
+                             const char *what, char **sum_out, GError **error) {
   char *bin = NULL;
   gsize len = 0;
   if (!g_file_get_contents(path, &bin, &len, error)) { return FALSE; }
@@ -981,7 +1187,114 @@ static gboolean copy_checked(SkimHdRp *rp, const char *host, const char *path, c
     ok = FALSE;
   }
   g_free(out);
-  g_free(sum);
+  *sum_out = sum;
+  return ok;
+}
+
+static void jraw(const char *p, const char *end, const char *key, char *out, gsize room);
+
+/* "ionospotter-rp 0.13" → 13, a major a thousand; −1 = no such word. */
+static int agent_no(const char *v) {
+  unsigned a, b;
+  if (!v || sscanf(v, "ionospotter-rp %u.%u", &a, &b) != 2) { return -1; }
+  return (int)(a * 1000 + b);
+}
+#define AGENT_NO (SK_AGENT_MAJOR * 1000 + SK_AGENT_MINOR)
+
+/* An update by itself, right after the probe: is it still due, and may it be
+ * done with nobody there to ask? *skip: there is nothing to do. */
+static gboolean may_update(Job *j, gboolean *skip, GError **error) {
+  SkimHdRp *rp = j->rp;
+  g_mutex_lock(&rp->mu);
+  const int has = board(rp, "installed") ? agent_no(board(rp, "agent")) : -1;
+  const char *whose = board(rp, "start_sh"), *guard = board(rp, "boot_guard");
+  char *why = NULL;
+  *skip = has < 0 || has >= AGENT_NO;
+  if (guard && *guard) {
+    why = g_strdup_printf("%s on the board checks start.sh by its SHA-256", guard);
+  } else if (g_strcmp0(whose, "ours") != 0 && g_strcmp0(whose, "old") != 0) {
+    why = g_strdup("the card's start.sh is not as IonoSpotter wrote it");
+  }
+  g_mutex_unlock(&rp->mu);
+  if (*skip || !why) {
+    g_free(why);
+    return TRUE;
+  }
+  g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s — Install updates the agent, by your word", why);
+  g_free(why);
+  return FALSE;
+}
+
+/* What the install put on the board does not run: the files it replaced back
+ * from the card's prev/, and that start.sh run. The error says how it ended. */
+static void put_back(Job *j, GError **error) {
+  SkimHdRp *rp = j->rp;
+  set_step(rp, "it does not run — putting the agent before it back");
+  char *out = NULL;
+  GError *e = NULL;
+  const gboolean ok = ssh_script(rp, j->host,
+      "set -e\n"
+      "[ -f $D/prev/ionospotter-rp ] && [ -f $D/prev/start.sh ] || { echo none; exit 0; }\n"
+      "ro() { mount -o remount,ro $C 2>/dev/null || true; }\n"
+      "mount -o remount,rw $C\n"
+      "trap ro EXIT\n"
+      "for f in $D/prev/*; do\n"
+      "  n=${f##*/}; d=$D; if [ $n = start.sh ]; then d=$C; fi\n"
+      "  cp $f $d/$n.new\n"
+      "  chmod 755 $d/$n.new 2>/dev/null || true\n"
+      "  mv $d/$n.new $d/$n\n"
+      "done\n"
+      "sync\n"
+      /* never two start.sh at once: both would load the FPGA */
+      "i=0; while [ ! -f $R" RP_RAN " ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done\n"
+      "if [ -f $R" RP_RAN " ]; then echo ended; else echo hangs; fi\n",
+      60, &out, &e);
+  const gboolean none = ok && out && strstr(out, "none"), ended = ok && out && strstr(out, "ended");
+  char *how;
+  if (none) {
+    how = g_strdup("nothing of IonoSpotter's was there before it");
+  } else if (!ok) {
+    how = g_strdup_printf("the one before it could not be put back (%s)", e ? e->message : "?");
+  } else if (!ended) {
+    how = g_strdup("its start.sh still runs; the one before it is back on the card — switch the board off and on");
+  } else {
+    g_clear_error(&e);
+    how = switch_and_wait(j, TRUE, NULL, &e)
+              ? g_strdup("the one before it is back and runs")
+              : g_strdup_printf("the one before it is back on the card, but: %s", e ? e->message : "?");
+  }
+  g_clear_error(&e);
+  char *why = g_strdup(error && *error ? (*error)->message : "it does not run");
+  g_clear_error(error);
+  g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s (%s)", why, how);
+  g_free(why);
+  g_free(how);
+  g_free(out);
+}
+
+/* The new agent answers: is it this build's, and on the bitstream asked for? */
+static gboolean runs_right(Job *j, gboolean own_bit, GError **error) {
+  SkimHdRp *rp = j->rp;
+  g_mutex_lock(&rp->mu);
+  char *v = g_strdup(board(rp, "agent"));
+  g_mutex_unlock(&rp->mu);
+  gboolean ok = agent_no(v) == AGENT_NO;
+  if (!ok) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "the board still runs %s, not %d.%d", v && *v ? v : "no agent",
+                SK_AGENT_MAJOR, SK_AGENT_MINOR);
+  } else if (own_bit) {
+    char *st = NULL;
+    if (ssh_script(rp, j->host, "$D/ionospotter-rp ctl --ctl $CTL status", 15, &st, NULL) && st && *st &&
+        !strstr(st, "\"fpga\":{")) {
+      char notes[400];
+      jraw(st, st + strlen(st), "start_notes", notes, sizeof(notes));
+      g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "the agent runs, but not on IonoSpotter's bitstream%s%s",
+                  notes[0] ? ": " : "", notes);
+      ok = FALSE;
+    }
+    g_free(st);
+  }
+  g_free(v);
   return ok;
 }
 
@@ -993,6 +1306,11 @@ static gboolean job_install(Job *j, GError **error) {
     return FALSE;
   }
   if (!probe(j, error)) { return FALSE; }
+  if (j->update) {
+    gboolean skip = FALSE;
+    if (!may_update(j, &skip, error)) { return FALSE; }
+    if (skip) { return TRUE; }
+  }
   if (!j->sel_given) {
     /* a reinstall keeps the inputs the card's start.sh has */
     unsigned a = 0, b = 0;
@@ -1019,40 +1337,70 @@ static gboolean job_install(Job *j, GError **error) {
   char *backup = g_strdup(bk ? bk : bd->id == SK_BOARD_122_16 ? "start.sh.pavel" : "start.sh.stock");
   g_mutex_unlock(&rp->mu);
   const int which = j->fpga == 1 ? 1 : j->fpga == 3 ? 2 : j->fpga == 2 ? 0 : had_which;
-  if (!supported(rp, which, error) || others_stream(j, error)) {
+  /* the second address and SSH by key alone: asked, or as the card has them */
+  g_mutex_lock(&rp->mu);
+  const char *second = board(rp, "second_ip"), *keyed = board(rp, "key_only");
+  const gboolean second_ip = j->second_ip ? j->second_ip == 1 : g_strcmp0(second, "0") != 0;
+  const gboolean key_only = j->key_only ? j->key_only == 1 : g_strcmp0(keyed, "1") == 0;
+  char *hw = g_strdup(board(rp, "hw")), *zynq = g_strdup(board(rp, "socid"));
+  g_mutex_unlock(&rp->mu);
+  char *sum_agent = NULL, *sum_bit = NULL;
+  if (!supported(rp, which, error) || others_stream(j, error) || !start_sh_goes(j, error)) {
     g_free(stock_app);
     g_free(backup);
+    g_free(hw);
+    g_free(zynq);
     return FALSE;
   }
   const char *bit = which ? rp->bits[bd->id][which == 2] : NULL;
   const char *bit_name = which == 2 ? bd->bit_fast : bd->bit;
   set_step(rp, "copying the agent");
-  gboolean ok = copy_checked(rp, j->host, rp->agent, "ionospotter-rp.new", "the agent", error);
+  gboolean ok = copy_checked(rp, j->host, rp->agent, "ionospotter-rp.new", "the agent", &sum_agent, error);
   if (ok && which) {
     set_step(rp, which == 2 ? "copying IonoSpotter's own bitstream (fast variant)"
                             : "copying IonoSpotter's own bitstream");
     char *tmpname = g_strdup_printf("%s.new", bit_name);
-    ok = copy_checked(rp, j->host, bit, tmpname, "the bitstream", error);
+    ok = copy_checked(rp, j->host, bit, tmpname, "the bitstream", &sum_bit, error);
     g_free(tmpname);
   }
   if (!ok) {
     g_free(stock_app);
     g_free(backup);
+    g_free(hw);
+    g_free(zynq);
+    g_free(sum_agent);
+    g_free(sum_bit);
     return FALSE;
   }
 
   set_step(rp, "writing the card");
-  char *ss = start_sh(j->sel_a, j->sel_b, which, bd, stock_app, backup);
+  const StartSh plan = { .sel_a = j->sel_a, .sel_b = j->sel_b, .which = which, .bd = bd, .stock_app = stock_app,
+                         .backup = backup, .second_ip = second_ip, .key_only = key_only, .hw = hw, .zynq = zynq,
+                         .sum_agent = sum_agent, .sum_bit = sum_bit };
+  char *ss = start_sh(&plan);
+  g_free(hw);
+  g_free(zynq);
+  g_free(sum_agent);
+  g_free(sum_bit);
   char *pub = read_pub(rp);
   char **kp = pub && g_str_has_prefix(pub, "ssh-ed25519 ") && !strchr(pub, '\'')
                   ? g_strsplit(pub, " ", 3) : NULL;
   const char *body = kp && kp[1] ? kp[1] : NULL;
   char *script = g_strdup_printf(
+      "%s"
       "set -e\n"
       "ro() { mount -o remount,ro $C 2>/dev/null || true; }\n"
       "mount -o remount,rw $C\n"
       "trap ro EXIT\n"
       "mkdir -p $D\n"
+      /* what runs now, whole, for put_back(); a card without the room for it
+       * installs as before, but not by itself */
+      "rm -rf $D/prev\n"
+      "if [ -f $D/ionospotter-rp ]; then\n"
+      "  b=$(sed -n 's/^bit=.*\\(ionospotter_rp_[a-z0-9_]*\\.bit\\)$/\\1/p' $C/start.sh | head -n 1)\n"
+      "  { mkdir $D/prev && cp $D/ionospotter-rp $C/start.sh $D/prev/ &&\n"
+      "    { [ -z \"$b\" ] || [ ! -f $D/$b ] || cp $D/$b $D/prev/; }; } || { rm -rf $D/prev; [ %d = 0 ]; }\n"
+      "fi\n"
       "for t in $R/tmp/ionospotter_rp_*.bit.new; do\n"
       "  [ -f \"$t\" ] || continue\n"
       "  b=${t##*/}; b=${b%%.new}\n"
@@ -1078,13 +1426,14 @@ static gboolean job_install(Job *j, GError **error) {
       "if [ ! -f $C/start.sh.pavel ] && [ ! -f $C/start.sh.stock ] && ! grep -q " RP_TAG " $C/start.sh; then\n"
       "  cp $C/start.sh $C/%s\n"
       "fi\n"
+      "keep_start\n"
       "cat > $C/start.sh.new <<'SKIMMER_EOF'\n%sSKIMMER_EOF\n"
       "chmod 755 $C/start.sh.new 2>/dev/null || true\n"
       "mv $C/start.sh.new $C/start.sh\n"
       "sync\n"
       "rm -f $R/tmp/ionospotter-rp.new\n"
       "echo written\n",
-      body ? " -e '" : "", body ? body : "", body ? "'" : "", backup, ss);
+      sh_whose, j->update ? 1 : 0, body ? " -e '" : "", body ? body : "", body ? "'" : "", backup, ss);
   g_free(ss);
   g_strfreev(kp);
   g_free(pub);
@@ -1092,7 +1441,57 @@ static gboolean job_install(Job *j, GError **error) {
   g_free(backup);
   ok = ssh_script(rp, j->host, script, 60, NULL, error);
   g_free(script);
-  return ok && switch_and_wait(j, TRUE, NULL, error);
+  if (!ok) { return FALSE; }
+  j->wrote = TRUE;
+  if (switch_and_wait(j, TRUE, NULL, error) && runs_right(j, which != 0, error)) { return TRUE; }
+  if (!g_cancellable_is_cancelled(rp->cancel)) { put_back(j, error); }
+  return FALSE;
+}
+
+/* --- the update by itself ([rp] auto_update) --------------------------------- */
+
+/* The agent an update ended badly with: it is not tried again by itself (the
+ * next one is; Install always). */
+static char *upd_failed_path(SkimHdRp *rp) { return g_build_filename(rp->dir, "update-failed", NULL); }
+
+gboolean skim_hd_rp_update_due(SkimHdRp *rp) {
+  g_mutex_lock(&rp->mu);
+  const int has = board(rp, "installed") ? agent_no(board(rp, "agent")) : -1;
+  g_mutex_unlock(&rp->mu);
+  if (!rp->agent || has < 0 || has >= AGENT_NO) { return FALSE; }
+  char *p = upd_failed_path(rp), *t = NULL;
+  g_file_get_contents(p, &t, NULL, NULL);
+  const gboolean due = !t || atoi(t) != AGENT_NO;
+  g_free(t);
+  g_free(p);
+  return due;
+}
+
+/* How one ended (under rp->mu): the page's word, the log's, and one that
+ * changed the card and failed is remembered. A refusal waits. */
+static void upd_ended(Job *j, const GError *e) {
+  SkimHdRp *rp = j->rp;
+  const char *to = G_STRINGIFY(SK_AGENT_MAJOR) "." G_STRINGIFY(SK_AGENT_MINOR);
+  char *p = upd_failed_path(rp);
+  if (j->ok) {
+    unlink(p);
+  } else if (j->wrote) {
+    char *t = g_strdup_printf("%d\n", AGENT_NO);
+    g_file_set_contents(p, t, -1, NULL);
+    g_free(t);
+  }
+  g_free(p);
+  rp->upd_state = !j->ok ? j->wrote ? "failed" : "waiting" : j->wrote ? "done" : NULL;   /* NULL: not due any more */
+  g_free(rp->upd_why);
+  rp->upd_why = j->ok ? NULL : g_strdup(e ? e->message : "?");
+  if (j->ok && j->wrote) {
+    g_message("redpitaya: the agent updated by itself, %s → %s", rp->upd_from, to);
+  } else if (j->wrote) {
+    g_warning("redpitaya: the agent's update %s → %s failed and is not tried again by itself: %s", rp->upd_from, to,
+              rp->upd_why);
+  } else if (!j->ok) {
+    g_message("redpitaya: the agent's update %s → %s waits: %s", rp->upd_from, to, rp->upd_why);
+  }
 }
 
 static gboolean job_uninstall(Job *j, GError **error) {
@@ -1115,16 +1514,18 @@ static gboolean job_uninstall(Job *j, GError **error) {
     g_free(backup);
     return FALSE;
   }
-  if (others_stream(j, error)) {
+  if (others_stream(j, error) || !start_sh_goes(j, error)) {
     g_free(backup);
     return FALSE;
   }
   set_step(rp, "putting the card's own start.sh back (%s)", backup);
   char *script = g_strdup_printf(
+      "%s"
       "set -e\n"
       "ro() { mount -o remount,ro $C 2>/dev/null || true; }\n"
       "mount -o remount,rw $C\n"
       "trap ro EXIT\n"
+      "keep_start\n"
       "cp $C/%s $C/start.sh.new\n"
       "mv $C/start.sh.new $C/start.sh\n"
       "rm -f $C/%s\n"
@@ -1135,6 +1536,12 @@ static gboolean job_uninstall(Job *j, GError **error) {
       "if pidof ionospotter-rp >/dev/null; then killall -9 ionospotter-rp 2>/dev/null || true; sleep 1; fi\n"
       "rm -rf $D\n"
       "sync\n"
+      /* SSH by keys alone was start.sh's doing: the password works again */
+      "c=$R/etc/ssh/sshd_config\n"
+      "if grep -q '^# " RP_TAG ": keys only$' $c 2>/dev/null; then\n"
+      "  sed '/^# " RP_TAG ": keys only$/,/^# " RP_TAG ": end$/d' $c > $c.new && mv $c.new $c && chmod 644 $c\n"
+      "  $R/etc/init.d/sshd restart >/dev/null 2>&1 || true\n"
+      "fi\n"
       /* mvl0 is the agent's start.sh's: away before his start.sh adds it anew
        * — on top of the old one his `ip link add mvl0` hung in state D, and
        * every later `ip` behind it, until a reboot (rp-f08908, 2026-12-02).
@@ -1146,7 +1553,7 @@ static gboolean job_uninstall(Job *j, GError **error) {
        * Dan's TRX-duo image starts fventuri's FT8 transceiver (2026-12-14),
        * and waiting for a receiver that never comes said "switch it off" */
       "if grep -v '^[[:space:]]*#' $C/start.sh | grep -q sdr_receiver_hpsdr; then echo hpsdr; else echo other; fi\n",
-      backup, backup);
+      sh_whose, backup, backup);
   g_free(backup);
   char *out = NULL;
   const gboolean ok = ssh_script(rp, j->host, script, 60, &out, error);
@@ -1162,20 +1569,43 @@ static gboolean job_sel(Job *j, GError **error) {
   SkimHdRp *rp = j->rp;
   set_step(rp, "setting the inputs");
   char *script = g_strdup_printf(
+      "%s"
       "set -e\n"
       "$D/ionospotter-rp ctl --ctl $CTL sel a 0x%02x\n"
-      "$D/ionospotter-rp ctl --ctl $CTL sel b 0x%02x\n"
+      /* one address: there is no B to set (its mask stays in start.sh) */
+      "[ \"$(sed -n 's/^second_ip=//p' $C/start.sh | head -n 1)\" = 0 ] || $D/ionospotter-rp ctl --ctl $CTL sel b 0x%02x\n"
       "if [ %d = 1 ]; then\n"
+      "  g=$(boot_guard)\n"
+      "  if [ -n \"$g\" ]; then echo \"guard=$g\"; exit 0; fi\n"
       "  ro() { mount -o remount,ro $C 2>/dev/null || true; }\n"
       "  mount -o remount,rw $C\n"
       "  trap ro EXIT\n"
+      "  w=$(whose)\n"
       "  sed 's/^sel=.*/sel=0x%02x,0x%02x/' $C/start.sh > $C/start.sh.new\n"
+      /* ours stays ours: its sum anew (one changed by hand stays that) */
+      "  if [ \"$w\" = ours ]; then\n"
+      "    sed '/^" RP_SUM "/d' $C/start.sh.new > $C/start.sh.sum\n"
+      "    echo \"" RP_SUM "$(sha256sum < $C/start.sh.sum | cut -c1-64)\" >> $C/start.sh.sum\n"
+      "    mv $C/start.sh.sum $C/start.sh.new\n"
+      "  fi\n"
       "  mv $C/start.sh.new $C/start.sh\n"
       "  sync\n"
       "fi\n",
-      j->sel_a, j->sel_b, j->persist ? 1 : 0, j->sel_a, j->sel_b);
-  gboolean ok = ssh_script(rp, j->host, script, 30, NULL, error);
+      sh_whose, j->sel_a, j->sel_b, j->persist ? 1 : 0, j->sel_a, j->sel_b);
+  char *out = NULL;
+  gboolean ok = ssh_script(rp, j->host, script, 30, &out, error);
   g_free(script);
+  const char *g = ok && out ? strstr(out, "guard=") : NULL;
+  if (g) {
+    char *file = g_strndup(g + 6, strcspn(g + 6, "\n"));
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                "the inputs are set until the board's next start, not kept: %s on the board checks start.sh "
+                "by its SHA-256, so start.sh was not changed", file);
+    g_free(file);
+    probe(j, NULL);
+    ok = FALSE;
+  }
+  g_free(out);
   return ok && probe(j, error);
 }
 
@@ -1390,7 +1820,9 @@ char *skim_hd_rp_status_block(SkimHdRp *rp) {
       if (fo) { jraw(fo, top_end, "version", v, sizeof(v)); }
       kv_str(o, "bit_version", v[0] ? v : NULL, TRUE);
     }
-    static const char *fk[] = { "slots", "peak_in1", "peak_in2", "clips" };
+    static const char *fk[] = { "slots", "peak_in1", "peak_in2", "clips",
+                                /* agent 0.14: the ring's reader (docs/REDPITAYA.md "The reader") */
+                                "overruns", "lag_ms", "lag_max_ms", "ring_ms" };
     for (guint i = 0; i < G_N_ELEMENTS(fk); i++) {
       jraw(st, top_end, fk[i], v, sizeof(v));
       if (v[0]) { out_num(o, fk[i], v, TRUE); }
@@ -1498,6 +1930,7 @@ static gpointer job_thread(gpointer data) {
   rp->running = FALSE;
   g_free(rp->step);
   rp->step = NULL;
+  if (j->update) { upd_ended(j, e); }
   /* a status poll that failed keeps the last good one and says nothing
    * unless the agent is gone for good — the page shows its age */
   if (!j->ok || j->job != SKIM_HD_RP_STATUS) {
@@ -1571,6 +2004,16 @@ gboolean skim_hd_rp_start(SkimHdRp *rp, SkimHdRpJob job, const SkimHdRpArgs *arg
   j->sel_b = args->sel_b;
   j->sel_given = args->sel_given || job == SKIM_HD_RP_SEL;
   j->fpga = args->fpga;
+  j->second_ip = args->second_ip;
+  j->key_only = args->key_only;
+  j->replace = args->replace;
+  j->update = args->update && job == SKIM_HD_RP_INSTALL;
+  if (job == SKIM_HD_RP_INSTALL) {                 /* the manager's own ends what one by itself said */
+    const char *v = board(rp, "agent");
+    rp->upd_state = j->update ? "running" : NULL;
+    g_clear_pointer(&rp->upd_why, g_free);
+    g_strlcpy(rp->upd_from, v && g_str_has_prefix(v, "ionospotter-rp ") ? v + 15 : "?", sizeof(rp->upd_from));
+  }
   j->board_key = args->board && *args->board ? g_strdup(args->board) : NULL;
   j->ours = args->ours ? g_strdupv((char **)args->ours) : NULL;
   j->done = done;
@@ -1679,11 +2122,24 @@ char *skim_hd_rp_json(SkimHdRp *rp) {
                                 "sha_agent", "sha_bit", "sha_bit_fast",
                                 /* the board (docs/BOARDS.md): which, how sure, its own receiver */
                                 "key", "name", "why", "zynq", "idcode", "hostname", "stock_app",
-                                "backup", "fpga_bit", "fpga_board", "zynq_conflict" };
+                                "backup", "fpga_bit", "fpga_board", "zynq_conflict",
+                                /* whose start.sh, what checks it, its two choices */
+                                "start_sh", "boot_guard", "second_ip", "key_only" };
   for (guint i = 0; i < G_N_ELEMENTS(keys); i++) { kv_str(o, keys[i], board(rp, keys[i]), i > 0); }
   static const char *flags[] = { "xdevcfg", "pavel", "installed", "stock", "needs_reboot" };
   for (guint i = 0; i < G_N_ELEMENTS(flags); i++) { kv_bool(o, flags[i], board(rp, flags[i]) != NULL, TRUE); }
-  g_string_append(o, "},\"board_cfg\":");
+  g_string_append(o, "},\"update\":");
+  if (rp->upd_state) {
+    g_string_append_c(o, '{');
+    kv_str(o, "state", rp->upd_state, FALSE);
+    kv_str(o, "from", rp->upd_from, TRUE);
+    kv_str(o, "to", G_STRINGIFY(SK_AGENT_MAJOR) "." G_STRINGIFY(SK_AGENT_MINOR), TRUE);
+    kv_str(o, "why", rp->upd_why, TRUE);
+    g_string_append_c(o, '}');
+  } else {
+    g_string_append(o, "null");
+  }
+  g_string_append(o, ",\"board_cfg\":");
   if (rp->board_cfg) {
     g_string_append_c(o, '"');
     skim_json_append(o, rp->board_cfg);
@@ -1786,6 +2242,7 @@ void skim_hd_rp_free(SkimHdRp *rp) {
     }
   }
   g_free(rp->sha_agent);
+  g_free(rp->upd_why);
   g_free(rp->board_cfg);
   g_free(rp->ssh);
   g_free(rp->keygen);

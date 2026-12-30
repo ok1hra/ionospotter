@@ -911,6 +911,13 @@ development build (an AppImage built from a commit without its tag) or a
 program from a build tree only reports a newer release. The state is in
 `~/.local/state/ionospotter/update.state`.
 
+**The Red Pitaya follows too** (`[rp] auto_update`, default on; Settings →
+Receiver, step 3): when IonoSpotter manages the board and the new version
+carries a newer agent, it puts it there by itself within the first minutes
+after the restart. The board's streams stop for about a minute; it waits
+while another client streams or somebody listens on Fast RX, and the agent
+before it comes back when the new one does not run.
+
 **A hub's workers follow its version** (`[update] follow_hub`, default
 on; set on the hub — a worker takes the hub's `[update]`): as soon as a
 worker finds its hub running a newer version, it installs that release —
@@ -929,7 +936,8 @@ ionospotter [--config FILE] [--take-over] [--status-every S]
                  [--fetch-deepcw-model]
                  [--install-service] [--uninstall-service]
                  [--set-password] [--version] [--find-spotters]
-                 [--redpitaya connect|probe|status|install|install-fpga|install-fpga-fast|install-stock|uninstall [--board KEY] [HOST]]
+                 [--redpitaya connect|probe|status|install|install-fpga|install-fpga-fast|install-stock|uninstall [--board KEY]
+                    [--board-options one-ip|two-ips,key-only|password,replace-start] [HOST]]
                  [--db-import FILE] [--db-export DAYS] [--db-pack]
 ```
 
@@ -1667,7 +1675,7 @@ that are not in git; without them it reports SKIP
 > pull requests are welcome too ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 IonoSpotter (this fork) is developed by **Dan, OK1HRA**, with the
-generous support of **Vojtěch Bubník, OK1IAK**. It is built on the original
+generous support of **Vojtěch Bubník, OK1IAK**, and **Pavel, OK2PMU**. It is built on the original
 [Skimmer for Linux](https://github.com/OK1BR/skimmer-for-linux) by
 **Richard Fakenberg, OK1BR** ([rifak.cz](https://rifak.cz)) — the engine, the
 channelizer, the CW and RTTY decoders, callsign validation and the spot
@@ -1679,6 +1687,7 @@ written with the help of Claude Code.
 
 | What | Used for | Authors | Licence |
 |---|---|---|---|
+| How IonoSpotter's agent runs on a Red Pitaya since 0.14 (`rp/agent/`, `src/headless/rp_manage.c`): a CPU each for the ring's reader and the sender, the checks of a card's `start.sh`, SSH by key alone, one IP address — and the report that led to losses nobody counted | the receiver on the board — [REDPITAYA.md](docs/REDPITAYA.md#the-reader-and-what-it-loses-agent-014) | Pavel OK2PMU (the ideas and the measurements; the code is IonoSpotter's) | GPL-3.0-or-later |
 | Skimmer for Linux engine | channelizer, CW v1/v2/v3, RTTY, callsigns, spots | Richard Fakenberg OK1BR | GPL-3.0-or-later |
 | The station's PTT over HTTP (`POST /api/ptt`, [pull request #1](https://github.com/ok1hra/ionospotter/pull/1)) | CW and RTTY held while the station transmits — [The station's PTT](#the-stations-ptt) | S53ZO | GPL-3.0-or-later |
 | [WDSP](https://github.com/dl1ycf/pihpsdr) (subset, `vendor/wdsp/`) | FIR design, resampler | Warren Pratt NR0V; Linux port John Melton G0ORX/N6LYT; via piHPSDR (Christoph van Wüllen DL1YCF) | GPL |

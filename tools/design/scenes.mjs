@@ -33,6 +33,19 @@ export const SCENES = {
   status: { views: [...MAIN, 'wide', 'low'], ready: "document.querySelectorAll('#ladder tr').length > 4 && document.querySelector('#dxc table')" },
   visitor: { views: MAIN, viewer: 'lan', store: { skwhat: null, skhints: null }, ready: "document.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
   stats: { views: MAIN, full: true, run: tab('stats'), ready: "document.querySelector('#chart-spots svg')", wait: 1500 },
+  // Statistics → Red Pitaya, the board's tiles: its reader fell behind once
+  'stats-board': { views: MAIN, ready: "document.querySelectorAll('#rp-tiles .tile').length > 5", wait: 300,
+    run: async (p) => {
+      await tab('stats')(p); await p.until("document.querySelector('#chart-spots svg')");
+      await p.eval(`{
+        const r = { managed: true, board: 'STEM_122-16SDR_v1.1', firmware: 'ionospotter-rp 0.14', bitstream: 'skrf', bit_version: '0.9', slots: 24, peak_in1: 2100, peak_in2: 900, clips: 0,
+          fpga_c: 61, uptime_s: 410000, rp_load: 1.2, watchdog: 'armed', watchdog_reset: true, overruns: 1, lag_ms: 11.4, lag_max_ms: 301.2, ring_ms: 248,
+          ips: [{ host: '192.0.2.21', streaming: false, mbps: 158.2, overflows: 0 }, { host: '192.0.2.71', streaming: false, overflows: 0 }] };
+        const real = renderRp; renderRp = (x, g) => { status.redpitaya = r; real(x, g); };
+        document.querySelector('nav [data-tab="stats"]').click(); }`);
+      await p.until("document.querySelectorAll('#rp-tiles .tile').length > 5", 15000);
+      await p.eval("document.querySelector('#card-rp').scrollIntoView()");
+    } },
   search: { views: MAIN, full: true, ready: "document.querySelector('#dbs-form') && !document.querySelector('#dbs').hidden",
     run: async (p) => { await p.until("!document.querySelector('#dbs').hidden", 5000); await p.eval("document.querySelector('#dbs-call').value = 'OK1*'; document.querySelector('.dbs-go').click()"); await pause(1500); } },
   waterfall: { views: [...MAIN, 'wide'], run: async (p) => { await tab('waterfall')(p); await pause(4000); } },
@@ -41,6 +54,26 @@ export const SCENES = {
   rtty: { views: MAIN, run: async (p) => { await tab('waterfall')(p); await pause(1500); await p.eval("document.querySelector('#wf-rtty').click()"); await pause(2500); } },
   'set-station': { views: MAIN, full: true, run: settings('station') },
   'set-receiver': { views: MAIN, full: true, run: settings('receiver') },
+  // the card of a managed Red Pitaya (the mock station has none): one with an
+  // agent whose update waits, the choices beside the bitstream, what start.sh said
+  'set-board': { views: MAIN, ready: "document.querySelector('#rp-said:not([hidden])')", wait: 500,
+    run: async (p) => {
+      await settings('receiver')(p);
+      await p.eval(`{
+        const d = { ssh: true, agent_file: true, bit_file: true, bit_fast_file: true, agent_sha: 'b', bit_sha: 'c', host: '192.0.2.21', key: true, connected: true,
+          need_password: false, host_key_changed: false, job: null, step: null, error: null, boards: (typeof status !== 'undefined' && status && status.boards) || [],
+          board: { hw: 'STEM_122-16SDR_v1.1', alpine: '3.12.0', agent: 'ionospotter-rp 0.13', sel: '0x00,0x00', eth0: '192.0.2.21', mvl0: '192.0.2.71', fpga: 'ionospotter',
+            sha_agent: 'a', sha_bit: 'c', key: '122-16', name: 'STEMlab 122.88-16 SDR', why: 'hw_rev', stock_app: 'sdr_receiver_hpsdr_122_88', backup: 'start.sh.pavel',
+            start_sh: 'changed', boot_guard: '', second_ip: '1', key_only: '0', xdevcfg: true, installed: true, stock: false, needs_reboot: false },
+          update: { state: 'waiting', from: '0.13', to: '0.14', why: 'the card\\'s start.sh is not as IonoSpotter wrote it — Install updates the agent, by your word' },
+          status: { start_notes: 'the FPGA was loaded 2 times since the board started (ionospotter_rp_122_88.bit last)' }, ips: [] };
+        const real = getJSON; getJSON = async (u, ...a) => (u === 'api/redpitaya' ? d : real(u, ...a));
+        for (const [n, v] of [['radio.type', 'hpsdr-p1'], ['rp.stream', 'skrs']]) { const e = document.querySelector('[name="' + n + '"]'); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); }
+        const adv = document.querySelector('#adv-on, #set-adv'); if (adv && !adv.checked) adv.click();
+        rp.d = d; rpRender(); document.querySelector('#rp-card').scrollIntoView(); }`);
+      await pause(1500);
+      await p.eval("rpRender(); document.querySelector('#rp-card').scrollIntoView()");
+    } },
   'set-bands': { views: MAIN, full: true, run: settings('bands') },
   'set-decoders': { views: MAIN, full: true, run: settings('decoders') },
   // station.sh runs the test signal, which goes nowhere (synthetic_mute): the form as a Red Pitaya's here, the test signal's beside it

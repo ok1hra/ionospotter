@@ -318,6 +318,9 @@ typedef struct {
                                        * (122-16, 125-14, 125-14-z20, trx-duo) —
                                        * the manager's word; NULL = auto (the
                                        * probe's or the agent's, docs/BOARDS.md) */
+  gboolean         rp_auto_update;    /* [rp] auto_update: after IonoSpotter's own
+                                       * upgrade the board's older agent is brought
+                                       * to the one it carries (rp_manage.h)       */
   double           rp_fs_dbm;         /* [rp] fs_dbm: the input's full scale in
                                        * dBm, the S-meter's 0 dBFS (NAN = the
                                        * board's, boards.h)                  */

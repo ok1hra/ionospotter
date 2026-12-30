@@ -66,6 +66,18 @@ typedef struct {
                           * board's own receiver (Pavel's stock one on the 122-16),
                           * 3 = the skimmer's fast variant (16 slots + 4 fast
                           * receivers, FASTRX.md; the 122-16 only)                    */
+  gint        second_ip; /* INSTALL, IonoSpotter's bitstream on a board with 16 slots or
+                          * more: 1 = the board's second address (mvl0) too, for another
+                          * program's Protocol 1, 2 = eth0 alone (SKRS needs no more),
+                          * 0 = as the card has it (a first install: 1)               */
+  gint        key_only;  /* INSTALL: 1 = SSH takes keys alone from now on, 2 = the root
+                          * password too, 0 = as the card has it (a first one: 2)     */
+  gboolean    replace;   /* INSTALL/UNINSTALL: even a start.sh that is not IonoSpotter's
+                          * as it wrote it (kept as start.sh.keptN), or one the card's
+                          * boot script checks by its SHA-256 (board.boot_guard)      */
+  gboolean    update;    /* INSTALL by itself, after IonoSpotter's own upgrade ([rp]
+                          * auto_update): only an agent older than this build's, only
+                          * over a start.sh of IonoSpotter's that no boot script checks */
   const char *board;     /* any job: the board (122-16 | 125-14 | 125-14-z20 | trx-duo)
                           * in place of what the probe finds and of [rp] board —
                           * --redpitaya --board; NULL = those                          */
@@ -139,6 +151,11 @@ char     *skim_hd_rp_board_key(SkimHdRp *rp);
 /* … and what a probe found in an earlier run (<state>/rp/board, written
  * after each probe that knew it from the board itself): NULL = none. */
 char     *skim_hd_rp_last_board(const char *state_dir);
+
+/* The board runs an agent older than the one this build carries (as the last
+ * probe found it), and an update to this one has not failed before: an
+ * INSTALL with args->update is due. */
+gboolean  skim_hd_rp_update_due(SkimHdRp *rp);
 
 /* TRUE once a probe found the agent installed and running. */
 gboolean  skim_hd_rp_managed(SkimHdRp *rp);
