@@ -372,6 +372,32 @@ harmless, the same on every board.)
   (skrf); the agent with 10 receivers of P1 (2 + 8 × 96 k) 17 % — agent
   0.3 on the stock FIFOs ≈ 22 % for 8.
 
+## The packer that stands (the fast variant)
+
+Found on hra3's 122.88-16 on 2026-12-31. The merge of the packer's streams
+(`skr_pack.v`) reckons the next stream in 3 bits (`reg [2:0] at`): with the
+fast variant's five, from the place after the fourth stream back to the
+fourth, 4 + 4 is 0, not 8. So a word of the fourth — the 48 kHz slots' and
+the ticks — goes only after a word of another. The variant without the fast
+receivers has four streams and never gets there. Of what the slots made, the
+ring got (bitstream 0.9):
+
+| slots on | in the ring |
+|---|---|
+| none; 1, 2, 8 or 16 at 48 kHz | nothing |
+| 15 at 48 kHz and 1 at 96 | 22 % |
+| 12 at 48 kHz and 1 at 96 | 27 % |
+| 4 at 48 kHz and 2 at 96 | 89 % |
+| any at 96, 192 or 384 kHz alone | all |
+
+Every board's fast bitstream has it (the same `skr_pack.v`; measured on the
+122.88-16 alone). **The agent goes round it since 0.14** (`sk_program`): as many 48 kHz
+slots as it takes send their 192 kHz words too, which `sk_word_odd` leaves
+out; every row above then came whole. With no slot on the ring stands, and
+that is no loss. The cure is one bit more (`reg [3:0] at`) at the next build
+of the fast bitstreams; the agent's way round then stays for the boards that
+have the old ones. Simulated as it is by `--sim-skrf-fast`, gate `rp-stream`.
+
 ## Heat
 
 The first estimate (+2–3 °C over stock, 2026-11-27 morning) was wrong: it
