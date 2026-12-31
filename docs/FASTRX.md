@@ -88,6 +88,9 @@ measured 2026-12-31, agents 0.12 and 0.14 alike): 5–14 % of the CPUs idle,
 99 % of the packets within 40–90 ms in place of 8 with one receiver (16–18
 with two), and the station itself loses about 0.1 % of its samples meanwhile.
 Each receiver costs `fast-ctl` 11 % of a CPU and the ring's reader 3 %.
+Agent 0.15 (the reader's batches, REDPITAYA.md "Positions seen once a batch")
+halves the slowest packets of the same run, 99 % within 94–99 ms against 0.14's
+176, and does not make four receivers fit: the CPUs stay almost full.
 
 ## The wire
 

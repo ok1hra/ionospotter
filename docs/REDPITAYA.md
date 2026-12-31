@@ -217,10 +217,25 @@ OK2PMU's own 122.88-16 (2026-12-30), 22 slots at 4.2 MS/s:
 
   Pavel measured it on OK2PMU's own board, in an agent 0.12: the reader's
   thread 94.9 % of a CPU → 65.3 % at 4 224 kS/s (3 min against 30 min), 72.3 %
-  at 4 512. **Agent 0.15 has not been measured on a board yet**: the same
-  source built with 0 and with 16, the same streams, the reader's CPU, its
-  lag, the losses and Fast RX's delay with four receivers (then `PIN_FX_MAX`
-  may want another look). Gate `rp-batch` (`src/rp_batch_test.c`, with
+  at 4 512. On hra3's 122.88-16 (2026-12-31, the live streams: 16 slots,
+  2.7 MS/s; the same source built with 0 and with 16, by turns 0, 16, 16, 0,
+  2 min each, then 1 min with four fast receivers):
+
+  | | agent 0.14 | 0.15, batch 0 | 0.15, batch 16 |
+  | --- | --- | --- | --- |
+  | the reader, % of a CPU | 57.8 | 60.4, 60.4 | **51.1, 51.2** |
+  | … with 4 fast receivers | 68.4 | 71.2, 71.5 | **62.3, 62.8** |
+  | … its longest lag seen then | 215 ms | 256, 231 ms | **124, 143 ms** |
+  | … Fast RX, 99 % of the packets | 176 ms | 199, 194 ms | **99, 94 ms** |
+
+  No overrun, sync or missing tick in any of them; the sender's CPU did not
+  change. So the reader takes 12 % less than in 0.14 here, not the third
+  Pavel saw. Batch 0 runs 0.14's instructions for every word and still took
+  2.6 points more: where the compiler puts the code and the data is worth
+  that much, and a smaller difference between two builds says nothing. The
+  board's own idle time in `/proc/stat` is no measure (0.14's run had 170 of
+  its 200 ticks a second); the threads' times are. `PIN_FX_MAX` was not
+  looked at again. Gate `rp-batch` (`src/rp_batch_test.c`, with
   Pavel's two tests): both builds give agent 0.14's datagrams byte for byte
   and the same state after 24 sequences of random words, with 506 940
   positions shown instead of 5 775 382. It runs the threads in turns and on
