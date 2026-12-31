@@ -92,7 +92,7 @@ reader 3 %.
 
 **Agent 0.15 has room for them** (the same board and streams, the same day;
 REDPITAYA.md "The word a slot waits for"): with four, 99 % of the packets
-within 17 ms and half of them within 1.1, about a fifth of the CPUs idle, and
+at most 17 ms later than the earliest and half of them 1.1, about a fifth of the CPUs idle, and
 no sample of the station lost in the minute it was measured.
 
 ## The wire

@@ -246,8 +246,11 @@ the batch alone lay within 40 min):
 | the reader, % of a CPU | 57.8, 57.7 | 60.4, 60.4 | 51.1 … 52.5 (4 runs) | **27.7** |
 | … with 4 fast receivers | 68.4 | 71.2, 71.5 | 62.3 … 64.9 | **39.0** |
 | … its longest lag then | 215 ms | 256, 231 ms | 124 … 216 ms | **20 ms** |
-| … Fast RX, 99 % of the packets | 176 ms | 199, 194 ms | 91 … 132 ms | **17 ms** |
-| … Fast RX, the median | 3.8 ms | 3.8, 4.4 ms | 3.2 … 3.5 ms | **1.1 ms** |
+| … Fast RX, 99 % of the packets\* | 176 ms | 199, 194 ms | 91 … 132 ms | **17 ms** |
+| … Fast RX, the median\* | 3.8 ms | 3.8, 4.4 ms | 3.2 … 3.5 ms | **1.1 ms** |
+
+\* How much later than the earliest packet they come, not the whole way from the
+antenna.
 
 No overrun, sync or missing tick in any of them, and the sender's CPU did not
 change. Pavel measured the batches on OK2PMU's own board, in an agent 0.12: the
