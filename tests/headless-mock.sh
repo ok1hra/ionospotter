@@ -695,7 +695,7 @@ check "db: [db] candidates — counted in status.json, the table there" $?
 
 # settings_from that does not hold this machine: read-only
 H2=$((HTTP + 1))
-printf '[radio]\ntype=mock\n[bands]\n20m=14045500\n[feed]\nport=0\n[status]\nconsole_s=1\nhttp_port=%s\n[web]\nsettings_from=10.0.0.0/8\n' "$H2" > "$T/ro.ini"
+printf '[radio]\ntype=mock\nrate=48000\n[bands]\nLF=138000 time,rate=192\n20m=14045500\n[feed]\nport=0\n[status]\nconsole_s=1\nhttp_port=%s\n[web]\nsettings_from=10.0.0.0/8\n' "$H2" > "$T/ro.ini"
 # … and as the systemd unit runs it (INVOCATION_ID): no console table
 INVOCATION_ID=gate "$HL" --config "$T/ro.ini" > "$T/ro.log" 2>&1 &
 P2=$!
@@ -705,6 +705,14 @@ gets=$(for e in api/config api/log api/spotters; do curl -s -o /dev/null -w '%{h
 page=$(curl -s "http://127.0.0.1:$H2/")
 pub=$(curl -s "http://127.0.0.1:$H2/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['host'] == '' and d['switches'] == {})")
 sup=$(curl -s "http://127.0.0.1:$H2/status.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['supervisor'])")
+# the long-wave time signals (docs/TIMESIGNALS.md): the band, its stations, not for a stranger
+ts=$(curl -s "http://127.0.0.1:$H2/status.json" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); print(d['timesig']['on'], d['timesig']['band'], d['timesig']['stations'], [b.get('time_only', False) for b in d['bands']])")
+ta=$(curl -s "http://127.0.0.1:$H2/api/time?hours=1" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); print(d['on'], len(d['stations']), sum(s['rx'] for s in d['stations']), d['bands'][0]['rate'], d['coarse'], d['hist']['n'] >= 60)")
+tx=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.7' "http://127.0.0.1:$H2/api/time")
 kill -TERM $P2; wait $P2 2>/dev/null
 [[ $code == 403 ]] && grep -q settings_from "$T/r.json"
 check "settings: an address outside settings_from may not change them (403)" $?
@@ -712,6 +720,8 @@ check "settings: an address outside settings_from may not change them (403)" $?
 [[ $page != *tab-settings* && $page != *tab-log* && $page == *tab-waterfall* ]]
 check "… its page has no Settings and no Log, not even hidden" $?
 [[ $pub == True ]]; check "… its status.json without the radio's address and the switches" $?
+[[ $ts == "True LF 6 [True, False]" && $ta == "True 7 7 192000 False True" && $tx == 401 ]]
+check "the time signals: a band of six stations at its own rate, /api/time, a stranger signs in first ($ts; $ta; $tx)" $?
 [[ $sup == systemd ]] && grep -q "service: running under systemd .*console table off" "$T/ro.log" &&
   ! grep -q "band  mode  centre kHz" "$T/ro.log"
 check "under systemd: supervisor \"systemd\", no console table" $?
