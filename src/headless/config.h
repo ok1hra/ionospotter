@@ -212,6 +212,7 @@ G_BEGIN_DECLS
  * 125-14 Z7020's; with [rp] board set the config counts the board's own:
  * 8 on a 125-14 or a TRX-duo, docs/BOARDS.md) */
 #define SKIM_HD_MAX_LISTED 32         /* [bands] lines, the ones off included */
+#define SKIM_HD_CENTRE_MIN_HZ 50000.0 /* a band's lowest centre: the long-wave time signals at 48 kHz too */
 #define SKIM_HD_HOST_AUTO "auto"      /* [radio] host: what a broadcast finds */
 
 /* The band × mode matrix (Dan, 2026-11-27): the modes a band decodes and
@@ -268,6 +269,9 @@ typedef struct {
   gboolean     ft8, ft4, js8, wspr;   /* the digital modes on its dials      */
   gboolean     jtty;                  /* JTTY on its dials (WSJT-X 3.3)       */
   gboolean     ohf;                   /* OHF (open-hf-2800) on its dials       */
+  gboolean     time;                  /* the long-wave time signals inside it
+                                       * (timesig.h): no spots, on this PC and
+                                       * one antenna only                      */
   gboolean     digi_named;            /* the line names one (or "none")      */
   SkimSchedule sched[SKIM_HD_SCHED_N];/* [schedule] <band>[.<mode>] (utc= is
                                        * the band's): none = always          */
@@ -595,6 +599,7 @@ typedef struct {
   /* [js8] (js8.h) */
   gboolean         js8;               /* decode JS8 beside                    */
   gboolean         jtty;              /* decode JTTY beside (a band's jtty)    */
+  gboolean         time;              /* a band decodes the time signals (its `time`) */
   /* [ohf] (ohf.h): a band's ohf decodes it on its dials */
   gboolean         ohf;               /* decode OHF beside (a band's ohf)      */
   char            *ohf_dials;         /* NULL = open-hf-2800's band plans' calling frequencies */

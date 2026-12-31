@@ -360,9 +360,12 @@ function tile(k, v, unit = '') {
 // The bands as decoded, low band first (Settings may list them in any
 // order): a band a worker decodes ("worker") is shown with that worker's own
 // numbers (its status comes with the hub's), or as waiting.
+// A band with nothing but the time signals has no spots: its page is Time
+// signals (timesig.js), in the lists of spots it would be an empty row.
+const spotBands = (d) => ((d && d.bands) || []).filter((b) => !b.time_only);
 function bandsDecoded(d) {
   const workers = (d.hub && d.hub.workers) || [];
-  return [...d.bands].sort((a, b) => a.centre_hz - b.centre_hz).map((b) => {
+  return spotBands(d).sort((a, b) => a.centre_hz - b.centre_hz).map((b) => {
     if (!b.worker) return b;
     if (b.worker === 'auto') {                 // offered (@auto), no helper holds it yet
       const empty = { decoders: 0, active: 0, stations: 0, drops: 0, recent: [], engine: '' };
@@ -683,6 +686,8 @@ function renderStatus(d) {
   // Fast RX (rx.html): the menu's link and the DX cluster's ⚡ while this viewer may tune one
   { const fx = $('#nav-fastrx'); if (fx) fx.hidden = !d.fastrx; }
   Dxc.setFast(!!d.fastrx);
+  // the time signals (timesig.js) while a band decodes them
+  { const tn = $('#nav-time'), on = !!(d.timesig && d.timesig.on); if (tn) tn.hidden = !on; if (!on && tab === 'time') show('status'); }
   // the extractors' comparison (extractors.html) while a shadow extractor runs
   { const xl = $('#xc-link'); if (xl) xl.hidden = !(d.extcmp && d.extcmp.modes && d.extcmp.modes.length); }
   $('#call').textContent = d.call || 'IONOSPOTTER';
@@ -1859,7 +1864,7 @@ function renderSpots() {
     SkMap.update([], { locator: spots.locator, centre: spots.centre, call: spots.call, visitor: visitor.call });   // the centre before the rows
     stAge();                                          // a low, wide window: the age into the map's corner
   }
-  const bands = status ? topDown(status.bands.map((b) => b.band)) : [];
+  const bands = status ? topDown(spotBands(status).map((b) => b.band)) : [];
   const workers = status && status.hub ? status.hub.workers.map((w) => w.name) : [];
   Dxc.update(spots.list, bands, workers);
 }
@@ -3511,6 +3516,7 @@ tabs.stats = {
     stats.at = Date.now();                     // a failed load is tried again in 30 s, not at every status
     try {
       stats.data = await stGet(`stats.json?hours=${stats.hours}${stats.end ? `&end=${stats.end}` : ''}`);
+      { const t = new Set(((status && status.bands) || []).filter((b) => b.time_only).map((b) => b.band)); stats.data.bands = stats.data.bands.filter((b) => !t.has(b)); }
       await scriptsReady;
     } catch (e) {
       return;
@@ -3832,9 +3838,18 @@ for (const ev of ['input', 'change']) {
 const SEG_BANDS = [['160m', 1800000, 1, 1, 1, 1], ['80m', 3500000, 2, 1, 1, 1], ['60m', 5330000, 1, 1, 1, 1], ['40m', 7000000, 1, 1, 1, 1],
   ['30m', 10100000, 1, 1, 1, 1], ['20m', 14000000, 2, 1, 1, 1], ['17m', 18068000, 1, 1, 1, 1], ['15m', 21000000, 2, 1, 1, 1],
   ['12m', 24890000, 1, 1, 1, 1], ['10m', 28000000, 2, 2, 1, 1], ['6m', 50000000, 4, 2, 1, 1]];
+// Under 160 m: the band of the long-wave time signals (docs/TIMESIGNALS.md),
+// one mode in it, `time`. Its centre takes the most of them its rate holds
+// (each ± 1 kHz inside 0.474 of the rate, timesig.h): all six at 192 kHz.
+const LF = 'LF';
+const TIME_HZ = [['RTZ', 50000], ['MSF', 60000], ['RBU', 66666.7], ['DCF77', 77500], ['ALS162', 162000], ['PCSK225', 225000]];
+const lfHz = (rate) => ({ 48000: 68000, 96000: 94000, 384000: 200000 }[rate] || 138000);
+const isTime = (b) => !!b.time || (!!b.seg && b.name === LF);
+const timeModes = () => ({ ...defModes(), ...Object.fromEntries(MX_MODES.map(([k]) => [k, false])), time: true });
+const timeHeld = (b, f) => Math.abs(f - bandHz(b)) + 1000 <= 0.474 * bandOwnRate(b);
 function segments(rate) {
   const col = rate === 48000 ? 2 : rate === 192000 ? 4 : rate === 384000 ? 5 : 3, step = (rate * 91) / 96;
-  const out = [];
+  const out = [{ name: LF, hz: lfHz(rate), time: true }];
   for (const b of SEG_BANDS) {
     for (let k = 0; k < b[col]; k++) out.push({ name: k ? `${b[0]}-${k + 1}` : b[0], hz: Math.round(b[1] + step / 2 + k * step) });
   }
@@ -3862,7 +3877,8 @@ function withSegments(list, rate) {
   const out = [];
   for (const s of segments(rate)) {
     const i = left.findIndex((b) => b.name === s.name), b = i >= 0 ? left.splice(i, 1)[0] : null;
-    if (!b) { out.push({ seg: true, def: s.hz, name: s.name, khz: '', ...defModes(), on: false, worker: '', ip: 'a', input: 1 }); continue; }
+    if (s.time) s.hz = lfHz(b && ownRates(b) && b.rate ? b.rate : rate);
+    if (!b) { out.push({ seg: true, def: s.hz, name: s.name, khz: '', ...(s.time ? timeModes() : defModes()), on: false, worker: '', ip: 'a', input: 1 }); continue; }
     const hz = bandHz(b);
     out.push({ ...b, seg: true, def: s.hz, khz: b.khz && hz !== s.hz && !(b.seg && hz === b.def) ? b.khz : '' });
   }
@@ -3874,21 +3890,21 @@ function withSegments(list, rate) {
 }
 // a band off that is still saved: its own, or a segment set up beyond a plain CW one
 function setUp(b) {
-  const d = defModes();
-  const modes = MX_MODES.some(([k]) => !!b[k] !== d[k]) || !!b.engine || Object.keys(b.sched || {}).length > 0;
+  const d = isTime(b) ? timeModes() : defModes();
+  const modes = MX_MODES.some(([k]) => !!b[k] !== d[k]) || !!b.time !== !!d.time || !!b.engine || Object.keys(b.sched || {}).length > 0;
   return !b.seg || modes || !!b.worker || !!b.khz || b.ip === 'b' || b.ip === 'ab' || b.input === 2 || b.input === 12;
 }
 // The band × mode matrix (Dan, 2026-11-27): what a band decodes, each mode
 // with an optional schedule (schedule.h), CW with its engine. A new band
 // decodes everything; the row of Bands carries it (tr.dataset.modes).
 const MX_MODES = [['cw', 'CW'], ['rtty', 'RTTY'], ['ft8', 'FT8'], ['ft4', 'FT4'], ['js8', 'JS8'], ['wspr', 'WSPR'], ['jtty', 'JTTY'], ['ohf', 'OHF']];
-const defModes = () => ({ cw: true, engine: '', rtty: true, rtty_engine: '', ft8: true, ft4: true, js8: true, wspr: true, jtty: true, ohf: true, sched: {} });
+const defModes = () => ({ cw: true, engine: '', rtty: true, rtty_engine: '', ft8: true, ft4: true, js8: true, wspr: true, jtty: true, ohf: true, time: false, sched: {} });
 function modesOf(tr) {
   try { return { ...defModes(), ...JSON.parse(tr.dataset.modes || '{}') }; } catch (e) { return defModes(); }
 }
 const modesPick = (b) => ({ cw: !!b.cw, engine: b.engine || '', rtty: !!b.rtty, rtty_engine: b.rtty_engine || '',
   ft8: !!b.ft8, ft4: !!b.ft4,
-  js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, sched: { ...(b.sched || {}) } });
+  js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, time: !!b.time, sched: { ...(b.sched || {}) } });
 // the board's two IPs: a Red Pitaya source only; extended = IN1 → A, IN2 → B
 const rpOn = () => $('[name="radio.type"]').value === 'hpsdr-p1';
 const rpSplit = () => !skrsOn() && $('[name="rp.mode"]').value === 'extended';
@@ -3924,7 +3940,9 @@ const stockRateMax = () => { const b = boardNow(); return b ? b.stock_rate_max :
 const fastOn = () => rpOn() && ($('[name="rp.stream"]') || {}).value === 'skrs-fast';
 const slotsMax = () => (fastOn() ? ((boardNow() || {}).fast_slots ?? 16) : (boardNow() || { slots: 24 }).slots);
 const skrsOn = () => rpOn() && /^skrs(-fast)?$/.test(($('[name="rp.stream"]') || {}).value || '');
-const bandOwnRate = (b) => (skrsOn() && b.rate) || bandRate();
+// (the test signal's band of time signals has one too: source_mock.c)
+const ownRates = (b) => skrsOn() || (isTime(b) && $('[name="radio.type"]').value === 'mock');
+const bandOwnRate = (b) => (ownRates(b) && b.rate) || bandRate();
 const ipRate = (ip) => (ip === 'b' && Number($('[name="rp.b_rate"]').value)) || bandRate();
 // A band's CW engine: '' = the default ([decode] engine, "cw" in [bands]),
 // so a new default reaches it; a named one (cw:v4) stays whatever the
@@ -4108,7 +4126,9 @@ async function wkLanFetch(force) {
 // receivers) or A + B (1 on each). Inputs = Split: the antenna names the IP.
 function bandRow(b, may, rx, rate) {
   if (skrsOn() && b.ip === 'b') b.ip = 'a';          /* SKRS has no IPs */
-  if (skrsOn()) rate = bandOwnRate(b);
+  if (skrsOn() || (ownRates(b) && b.rate)) rate = bandOwnRate(b);
+  const time = isTime(b);                            /* one antenna, on this PC (config.c) */
+  if (b.seg && time) b.def = lfHz(rate);
   const split = rpSplit();
   const ip = b.ip === 'b' || b.ip === 'ab' ? b.ip : 'a';
   const input = ip === 'ab' ? 12 : split ? (ip === 'b' ? 2 : 1) : b.input === 12 ? 12 : b.input === 2 ? 2 : 1;
@@ -4136,13 +4156,13 @@ function bandRow(b, may, rx, rate) {
       : `${rpOn() ? `${ip.toUpperCase()}·` : ''}RX${ip === 'b' ? rx + 8 : rx}${both ? `+${(ip === 'b' ? rx + 8 : rx) + 1}` : ''}`) : '<span class="mut">off</span>'}` +
       `${b.on && phaseMissing(b.name) ? ` <span class="warn" title="on both antennas, but ${esc(antIn(1))} does not come: another program holds IP B — this band decodes ${esc(antIn(0))} alone. Choose IP “A · 2 receivers” (both antennas on IP A) or free IP B">${SkTheme.icon('warn')} Φ off</span>` : ''}</td>` +
     `<td><input type="checkbox" data-k="on"${b.on ? ' checked' : ''}${dis} title="received"></td>` +
-    (b.seg ? `<td class="segname" title="a segment of the rate">${esc(b.name)}</td>`
+    (b.seg ? `<td class="segname" title="${time ? 'long wave: the time signals' : 'a segment of the rate'}">${esc(b.name)}${time ? '<small class="mut">time signals</small>' : ''}</td>`
       : `<td><input data-k="name" value="${esc(b.name)}" size="6"${dis} title="a band of your own"></td>`) +
     `<td><input data-k="khz" value="${esc(b.khz)}" inputmode="decimal" size="9"${b.seg ? ` placeholder="${esc(fmtKhz(b.def / 1000, null, ' '))}" title="empty = the segment's centre; a number moves it"` : ''}${dis}></td>` +
     `<td class="mut span">${span}</td>` +
     `<td class="rp-only"><select data-k="input"${dis} title="the antenna this band listens to">` +
       `<option value="1">${esc(antIn(0))}</option><option value="2">${esc(antIn(1))}</option>` +
-      `<option value="12" title="${esc(bothTip)}">both — combined Φ</option></select></td>` +
+      (time ? '' : `<option value="12" title="${esc(bothTip)}">both — combined Φ</option>`) + '</select></td>' +
     `<td class="rp-only p1-only"><select data-k="ip"${!may || split ? ' disabled' : ''} title="${esc(ipTip)}">${both
       ? '<option value="a" title="both antennas on IP A: two of its receivers at this centre, one stream — aligned by itself; up to 4 such bands per IP, IP B stays free (e.g. for CW Skimmer Server)">A · 2 receivers</option>' +
         `<option value="b"${noB} title="both antennas on IP B: two of its receivers at this centre; up to 4 such bands per IP">B · 2 receivers</option>` +
@@ -4151,7 +4171,7 @@ function bandRow(b, may, rx, rate) {
     `<td class="skrs-only"><select data-k="rate"${dis} title="the band's own rate; default = Receiver → Rate"><option value="">default (${bandRate() / 1000} k)</option>` +
       [48000, 96000, 192000, 384000].filter((r) => r !== bandRate()).map((r) => `<option value="${r}">${r / 1000} k</option>`).join('') +
       `</select></td>` +
-    `<td class="adv wkc"><select data-k="worker" data-v="${esc(b.worker || '')}"${dis}></select></td>` +
+    `<td class="adv wkc"><select data-k="worker" data-v="${esc(b.worker || '')}"${dis}${time ? ' hidden' : ''}></select>${time ? '<span class="mut" title="the time signals are decoded where the radio is">this PC</span>' : ''}</td>` +
     `<td>${b.seg ? '' : `<button type="button" data-a="del" title="remove this band of your own"${may ? '' : ' disabled'}>${SkTheme.icon('trash')}</button>`}</td>`;
   tr.dataset.modes = JSON.stringify(modesPick(b));
   tr.querySelector('select[data-k=ip]').value = ip;
@@ -4930,11 +4950,20 @@ function mxDial(k, b) {
   }
   return true;
 }
+// The time signals' row: one tick for all of them, which its rate holds
+function timeCell(b, now, dis) {
+  const got = TIME_HZ.filter(([, f]) => timeHeld(b, f)), out = TIME_HZ.filter(([, f]) => !timeHeld(b, f));
+  const names = (l) => l.map(([n, f]) => `${n} ${fmtKhz(f / 1000, f % 1000 ? 1 : 0)}`).join(' · ');
+  const more = MX_MODES.filter(([k]) => b[k]).map(([, l]) => l);
+  return `<td class="mx-c mx-time${b.time ? ' on' : ''}${now ? ' now-off' : ''}" colspan="${MX_MODES.length}"><div><label class="check"><input type="checkbox" data-band="${esc(b.name)}" data-mx="time"` +
+    `${b.time ? ' checked' : ''}${dis}> Time signals</label> <span class="mut">${got.length ? `${esc(names(got))} kHz` : 'none inside the band at its rate'}` +
+    `${more.length ? ` — and ${esc(more.join(', '))}` : ''}</span>${out.length ? ` <span class="warn">${esc(names(out))} outside: all six need 192 kHz</span>` : ''}</div></td>`;
+}
 function drawMatrix() {
   const t = $('#matrix');
   if (!t || !cfg.data) return;
   const may = cfg.data.may_change, dis = may ? '' : ' disabled';
-  const list = readBands().filter((b) => b.on && b.name);
+  const all = readBands().filter((b) => b.on && b.name), list = all.filter((b) => !isTime(b));
   const offNow = (status && status.sched_off) || {};
   const wcol = wkCol();
   const clock = (band, mode, w) => `<button type="button" class="mx-t${w ? ' set' : ''}" data-band="${esc(band)}" data-mode="${mode}"` +
@@ -4947,12 +4976,13 @@ function drawMatrix() {
   const digiWay = ($('[name="phase.digital"]') || {}).value || 'combined';
   let h = `<thead><tr><th>band</th>${MX_MODES.map(([k, l]) => `<th><label class="mx-col" title="${esc(l)} on every band, or on none"><span>${l}</span>` +
     `<input type="checkbox" data-col="${k}"${colState(k) === 'all' ? ' checked' : ''}${dis || (list.length ? '' : ' disabled')}></label></th>`).join('')}</tr></thead><tbody>`;
-  for (const b of [...list].reverse()) {                 /* top-down, as the bands above */
+  for (const b of [...all].reverse()) {                  /* top-down, as the bands above */
     const off = offNow[b.name] || [], sb = (b.sched || {}).band || '';
     h += `<tr><th class="mx-b${off.includes('band') ? ' now-off' : ''}${b.worker ? ' wk' : ''}"${b.worker ? ` style="--wk:${wcol.get(b.worker)}"` : ''}` +
       `${off.includes('band') ? ' title="off now: its schedule"' : ''}>` +
       `${esc(b.name)} ${clock(b.name, 'band', sb)}${sb ? `<small>${esc(sb)}</small>` : ''}` +
       `${b.worker ? `<small class="wk-to" title="decoded by ${esc(b.worker === 'auto' ? 'a helper that joins by itself' : b.worker)}">→ ${esc(b.worker === 'auto' ? 'helper' : b.worker)}</small>` : ''}</th>`;
+    if (isTime(b)) { h += `${timeCell(b, off.includes('band'), dis)}</tr>`; continue; }
     for (const [k, l] of MX_MODES) {
       const w = (b.sched || {})[k] || '', dial = mxDial(k, b), now = b[k] && off.includes(k);
       // the engine in sight under a CW or RTTY tick (Dan, 2026-12-05: the choice hid behind ⏱): the band's own
@@ -4991,8 +5021,8 @@ function drawMatrix() {
   t.innerHTML = `${h}</tbody>`;
   for (const c of t.querySelectorAll('input[data-col]')) c.indeterminate = colState(c.dataset.col) === 'some';
   const n = list.reduce((a, b) => a + MX_MODES.filter(([k]) => b[k]).length, 0);
-  $('#mx-sub').textContent = list.length ? `${n} of ${list.length * MX_MODES.length} on` : 'no band on';
-  if (!list.length) t.innerHTML = '<tbody><tr><td class="mut">tick a band in the table above</td></tr></tbody>';
+  $('#mx-sub').textContent = list.length ? `${n} of ${list.length * MX_MODES.length} on` : all.length ? '' : 'no band on';
+  if (!all.length) t.innerHTML = '<tbody><tr><td class="mut">tick a band in the table above</td></tr></tbody>';
 }
 function mxSet(band, fn) {
   const tr = rowByName(band);
@@ -5007,7 +5037,7 @@ function mxSet(band, fn) {
 on('#matrix', 'change', (e) => {
   const col = e.target.dataset && e.target.dataset.col;
   if (col) {                                             // the column's switch
-    for (const b of readBands().filter((x) => x.on && x.name)) mxSet(b.name, (m) => { m[col] = e.target.checked; });
+    for (const b of readBands().filter((x) => x.on && x.name && !isTime(x))) mxSet(b.name, (m) => { m[col] = e.target.checked; });
     drawMatrix();
     wsprShow();
     inlineWarn();
@@ -5131,6 +5161,11 @@ on('#band-rows', 'change', (e) => {
     tr.querySelector('[data-k=ip]').value = tr.dataset.ip0;
     tr.querySelector('[data-k=input]').value = tr.dataset.in0;
   };
+  // the time signals' band turned on: 192 kHz of its own where a band may have it — all of them in it
+  if (k === 'on' && e.target.checked && tr.dataset.seg === LF && ownRates({ seg: true, name: LF }) && bandRate() < 192000) {
+    const r = tr.querySelector('[data-k=rate]');
+    if (!r.value) r.value = '192000';
+  }
   if (skrsOn() && (k === 'on' || k === 'ip' || k === 'input' || k === 'rate')) {
     const list = readBands();
     const used = list.reduce((t, b) => t + (b.on ? (b.ip === 'ab' || b.input === 12 ? 2 : 1) : 0), 0);
@@ -5519,7 +5554,7 @@ function fillSettings(d) {
   drawBands(withSegments(d.bands.map((b) => ({ name: b.name, khz: fmtKhz(b.centre_hz / 1000, null, ' '), cw: b.cw,
                                   engine: b.engine === fileEngine ? '' : b.engine, rtty: b.rtty,
                                   rtty_engine: b.rtty_engine || '', ft8: !!b.ft8,
-                                  ft4: !!b.ft4, js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, sched: b.sched || {}, on: b.on !== false,
+                                  ft4: !!b.ft4, js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, time: !!b.time, sched: b.sched || {}, on: b.on !== false,
                                   worker: b.worker || '', ip: b.ip || 'a', input: b.input || 1,
                                   rate: b.rate || 0, phase: b.phase || '' })), bandRate()));
   rpLayout();
@@ -5580,7 +5615,7 @@ function formBody() {
     const modes = [];
     if (b.cw) modes.push(b.engine ? `cw:${b.engine}` : 'cw');
     if (b.rtty) modes.push(b.rtty_engine ? `rtty:${b.rtty_engine}` : 'rtty');
-    for (const k of ['ft8', 'ft4', 'js8', 'wspr', 'jtty', 'ohf']) if (b[k]) modes.push(k);
+    for (const k of ['ft8', 'ft4', 'js8', 'wspr', 'jtty', 'ohf', 'time']) if (b[k]) modes.push(k);
     if (!modes.length) modes.push('none');          // received, nothing decoded
     for (const [k, v] of Object.entries(b.sched || {})) {
       if (v) sched.push(`${b.name}${k === 'band' ? '' : `.${k}`}=${v}`);
@@ -5592,7 +5627,7 @@ function formBody() {
     if (rpOn() && !rpSplit() && b.ip !== 'ab' && b.input === 12) modes.push('in=12');
     if (rpOn() && (b.ip === 'ab' || b.input === 12) && b.phase) modes.push(`phase=${b.phase}`);
     if (rpOn() && !rpSplit() && b.ip !== 'ab' && b.input === 2) modes.push('in=2');
-    if (skrsOn() && b.rate) modes.push(`rate=${b.rate / 1000}`);
+    if (ownRates(b) && b.rate) modes.push(`rate=${b.rate / 1000}`);
     lines.push(`${b.name}=${Number.isFinite(hz) ? hz : b.khz}${modes.length ? ` ${modes.join(',')}` : ''}`);
   }
   p.set('bands', lines.join('\n'));
@@ -5816,7 +5851,7 @@ function saveBand(line, side) {
   return {
     on: !has('off'),
     'centre kHz': Number.isFinite(Number(hz)) ? fmtKhz(Number(hz) / 1000, null, ' ') : hz,
-    decodes: modes.join(', ') || 'nothing',
+    decodes: [...modes, ...(has('time') ? ['time signals'] : [])].join(', ') || 'nothing',
     antenna: !side.rp ? '' : both ? 'both — combined Φ' : has('in=2') || (side.split && has('ip=b')) ? 'IN2' : 'IN1',
     IP: !side.p1 ? '' : has('ip=ab') ? 'A + B · 1 on each' : `${has('ip=b') ? 'B' : 'A'}${both ? ' · 2 receivers' : ''}`,
     rate: val('rate=') ? `${val('rate=')} kHz` : 'default',

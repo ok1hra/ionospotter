@@ -698,7 +698,7 @@ const Dbs = (() => {
     const sel = $('#dbs-band');
     if (!sel || !status || !status.bands || sel.dataset.filled) return;
     sel.dataset.filled = '1';
-    const names = [...new Set(status.bands.map((b) => b.band))];
+    const names = [...new Set(spotBands(status).map((b) => b.band))];
     sel.insertAdjacentHTML('beforeend', names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join(''));
     if (S.wantBand && names.includes(S.wantBand)) sel.value = S.wantBand;
     S.wantBand = null;

@@ -226,6 +226,7 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 | --- | --- |
 | **Status** | An azimuthal map of the spots (grayline, heat map, VOACAP prediction), the bands with each mode's spots and a heat map of the continents heard, the DX cluster with watched calls, the spot search, the engine's details |
 | **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY, OHF) and, on a phased band, each antenna alone and the phasing panel |
+| **Time signals** | While a band decodes them: the long-wave time stations' clocks (MSF, DCF77, ALS162 …), how far their seconds are apart, now and over two days |
 | **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
 | **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System — and the setup guide |
 | **Log** | The program's log and the visitors' sign-ins (manager only) |
@@ -462,6 +463,11 @@ Settings and Log stay closed until the password is set once, as above.
   waterfall's **JTTY palette** shows the
   messages growing frame by frame, as WSJT-X does (WIFILT's receive log).
   About 8 % of a core a dial.
+- **The long-wave time signals** (Settings → Bands & modes → LF; off by default,
+  one receiver at 192 kHz): RTZ, MSF, RBU, DCF77 (its amplitude and its phase
+  code), ALS162 and PCSK225 are read and their seconds compared to
+  microseconds, each signal's way taken off — on a page of its own, no spots
+  ([the manual](docs/MANUAL.md#time-signals), `docs/TIMESIGNALS.md`).
 - **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new
   config): [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's
   open HF data modem (single-carrier bursts, LDPC with incremental

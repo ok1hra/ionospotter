@@ -100,6 +100,7 @@
 #include "headless/js8.h"
 #include "headless/jtty.h"
 #include "headless/ohf.h"
+#include "headless/timesig.h"
 #include "headless/voacap.h"
 #include "headless/pskreporter.h"
 #include "headless/wsjtx_udp.h"
@@ -408,6 +409,7 @@ typedef struct {
   SkimHdJs8  *js8;             /* [js8]: JS8 decoded beside; NULL = off       */
   SkimHdJtty *jtty;            /* JTTY decoded beside (a band's jtty); NULL = off */
   SkimHdOhf  *ohf;             /* OHF decoded beside (a band's ohf); NULL = off */
+  SkimHdTimesig *timesig;      /* the time signals (a band's time); NULL = off */
   SkimHdVoacap *voacap;        /* [voacap]: the propagation prediction; NULL = off */
   SkimHdProp   *prop;          /* each band's conditions by its own history (prop.h) */
   SkimHdExtcmp *extcmp;        /* the extractors against the RBN while a shadow runs (extcmp.h) */
@@ -700,12 +702,13 @@ static void phase_band_iq(Hd *h, Band *b, const float *a, const float *bb, guint
  * DIGI_BEHIND_S behind drops the block and counts it — the decoders see a
  * gap there, as for IQ lost on the wire. */
 #define DIGI_BEHIND_S 2.0
-enum { DIGI_WSPR = 1, DIGI_FT8 = 2, DIGI_JS8 = 4, DIGI_JTTY = 8, DIGI_OHF = 16 };
+enum { DIGI_WSPR = 1, DIGI_FT8 = 2, DIGI_JS8 = 4, DIGI_JTTY = 8, DIGI_OHF = 16, DIGI_TIME = 32 };
 typedef struct {
   guint   n, what;          /* frames; DIGI_* the band's modes want it       */
   gboolean div;             /* … then antenna A's and B's own (FT8/FT4 and
                              * JS8 on both antennas: ft8.h, js8.h)           */
   gint64  t_us;             /* its arrival, real time                        */
+  gint64  mono_us;          /* … and by the clock nobody sets                */
   float   iq[];             /* 2n; div: 6n                                   */
 } DigiBlock;
 static DigiBlock DIGI_STOP;
@@ -753,6 +756,7 @@ static gpointer digi_thread(gpointer data) {
         skim_hd_ohf_push_div(h->ohf, a->i, SKIM_OHF_SRC_B, d->iq + 4 * (gsize)d->n, d->n, d->t_us);
       }
     }
+    if (d->what & DIGI_TIME) { skim_hd_timesig_push_mono(h->timesig, a->i, d->iq, d->n, d->t_us, d->mono_us); }
     g_atomic_int_add(&b->digi_queued, -(gint)d->n);
     g_free(d);
   }
@@ -784,6 +788,7 @@ static void digi_push(Hd *h, guint i, const float *iq, guint n, double rate, gui
   d->what = what;
   d->div = div;
   d->t_us = g_get_real_time();
+  d->mono_us = g_get_monotonic_time();
   memcpy(d->iq, iq, 2 * (gsize)n * sizeof(float));
   if (div) {
     memcpy(d->iq + 2 * (gsize)n, ant_a, 2 * (gsize)n * sizeof(float));
@@ -831,6 +836,7 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
     if (h->js8 && !shed && !(mo & (1u << SKIM_HD_M_JS8)) && skim_hd_js8_band_used(h->js8, i)) { what |= DIGI_JS8; }
     if (h->jtty && !shed && skim_hd_jtty_band_used(h->jtty, i)) { what |= DIGI_JTTY; }
     if (h->ohf && !shed && skim_hd_ohf_band_used(h->ohf, i)) { what |= DIGI_OHF; }
+    if (h->timesig && !shed && skim_hd_timesig_band_used(h->timesig, i)) { what |= DIGI_TIME; }
   }
   /* what the band's own IQ is: a phased band's two combinations, each made
    * only while something takes it — the digital modes' decoders, a viewer
@@ -999,7 +1005,7 @@ static guint32 bands_in_use(Hd *h) {
       const guint mo = (guint)g_atomic_int_get(&b->mode_off);
       use = skim_hd_ft8_band_used(h->ft8, i) ||
             (skim_hd_js8_band_used(h->js8, i) && !(mo & (1u << SKIM_HD_M_JS8))) ||
-            skim_hd_jtty_band_used(h->jtty, i) || skim_hd_ohf_band_used(h->ohf, i) ||
+            skim_hd_jtty_band_used(h->jtty, i) || skim_hd_ohf_band_used(h->ohf, i) || skim_hd_timesig_band_used(h->timesig, i) ||
             (skim_hd_wspr_band_used(h->wspr, i) && !(mo & (1u << SKIM_HD_M_WSPR)));
     }
     if (use) { m |= 1u << i; }
@@ -2375,6 +2381,12 @@ static void status_build(Hd *h, gboolean print) {
                            b->dec[M_CW].p ? engine_key(h->cfg.band[i].cw_engine) : "",
                            b->dec[M_CW].p ? skim_pipeline_rtty_suppressed(b->dec[M_CW].p) : 0);
     phase_json(json, b);
+    {                                            /* only the time signals: no spots of its own */
+      const SkimHdBand *cb = &h->cfg.band[i];
+      if (cb->time && !cb->cw && !cb->rtty && !cb->ft8 && !cb->ft4 && !cb->js8 && !cb->wspr && !cb->jtty && !cb->ohf) {
+        g_string_append(json, ",\"time_only\":true");
+      }
+    }
     {                                            /* its last opening's conditions */
       char *pj = skim_hd_prop_band_json(h->prop, i);
       g_string_append_printf(json, ",\"prop\":%s,", pj);
@@ -2447,6 +2459,9 @@ static void status_build(Hd *h, gboolean print) {
   } else {
     g_string_append(json, "{\"on\":false}");
   }
+  char *tsj = skim_hd_timesig_status_json(h->timesig);     /* the time signals: /api/time has them whole */
+  g_string_append_printf(json, ",\"timesig\":%s", tsj);
+  g_free(tsj);
   g_string_append(json, ",\"voacap\":");
   if (h->voacap) {
     char *vj = skim_hd_voacap_status_json(h->voacap);
@@ -3843,6 +3858,10 @@ static gboolean tick(gpointer data) {
   schedule_tick(h);                                /* utc= windows          */
   bands_apply(h);                                  /* a viewer came or went */
   skim_iq_source_status(h->src, &h->src_st);
+  if (h->timesig) {                                /* what the receivers are tuned with; the minutes to the disk */
+    skim_hd_timesig_set_ppm(h->timesig, h->src_st.ppm);
+    skim_hd_timesig_tick(h->timesig, g_get_real_time());
+  }
   share_tick(h);
   join_tick(h);
   prop_tick(h);
@@ -4527,10 +4546,10 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
       g_string_append_printf(o, ",\"rtty_engine\":\"%s\"",
                              !b->rtty_named ? "" : b->rtty_engine == SKIM_RTTY_ENGINE_DEEP ? "deep"
                                                                                        : "classic");
-      g_string_append_printf(o, ",\"ft8\":%s,\"ft4\":%s,\"js8\":%s,\"wspr\":%s,\"jtty\":%s,\"ohf\":%s,\"sched\":{",
+      g_string_append_printf(o, ",\"ft8\":%s,\"ft4\":%s,\"js8\":%s,\"wspr\":%s,\"jtty\":%s,\"ohf\":%s,\"time\":%s,\"sched\":{",
                              b->ft8 ? "true" : "false", b->ft4 ? "true" : "false",
                              b->js8 ? "true" : "false", b->wspr ? "true" : "false", b->jtty ? "true" : "false",
-                             b->ohf ? "true" : "false");
+                             b->ohf ? "true" : "false", b->time ? "true" : "false");
       gboolean sf = TRUE;
       for (guint k = 0; k < SKIM_HD_SCHED_N; k++) {
         if (!b->sched[k].n) { continue; }
@@ -7061,6 +7080,19 @@ static char *web_ohf(GHashTable *q, SkimHdWebWho who, guint *st, const char **ty
   return skim_hd_ohf_items_json(h->ohf, dial > 0 ? dial : 0, since > 0 ? since : 0, who == SKIM_HD_WEB_MANAGER);
 }
 
+/* GET /api/time: the long-wave time signals (timesig.h) — each station's state,
+ * time and how far its seconds are from the reference's; ?hours=1…48 their
+ * minutes too, ?ref=<station> compared with that one. From outside every
+ * time is a whole millisecond. */
+static char *web_time(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)st; (void)type;
+  Hd *h = user;
+  if (!h->timesig) { return g_strdup("{\"on\":false}"); }
+  const char *hs = q ? g_hash_table_lookup(q, "hours") : NULL, *ref = q ? g_hash_table_lookup(q, "ref") : NULL;
+  const guint64 hours = hs ? g_ascii_strtoull(hs, NULL, 10) : 0;
+  return skim_hd_timesig_json(h->timesig, (guint)MIN(hours, 48u), ref, who == SKIM_HD_WEB_PUBLIC, g_get_real_time());
+}
+
 /* GET /api/ohf/saved[?day=YYYYMMDD] (the manager's, web.c checks): the days
  * kept, or one day's frames, texts and files */
 static char *web_ohf_saved(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
@@ -9472,6 +9504,31 @@ int main(int argc, char **argv) {
     g_free(oj);
     g_free(odir);
   }
+  if (c->time) {                               /* a band's time: before the web page reads it */
+    double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
+    gboolean time_on[SKIM_HD_MAX_BANDS];
+    for (guint i = 0; i < h->nb; i++) {
+      centres[i] = h->band[i].centre_hz;
+      rates[i] = c->band[i].rate;
+      time_on[i] = c->band[i].time;
+    }
+    char *tdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    SkimHdTimesigConfig tc = { .band_on = time_on, .dir = tdir, .clock_ppm = c->host_ppm[0] };
+    tc.have_pos = map_centre(c->locator, TRUE, &tc.lat, &tc.lon) && map_centre(c->locator, FALSE, &tc.lat_out, &tc.lon_out);
+    h->timesig = skim_hd_timesig_new(&tc, h->nb, names, centres, rates);
+    g_free(tdir);
+    GString *in = g_string_new(NULL), *out = g_string_new(NULL);
+    for (guint k = 0; k < SKIM_TS_N; k++) {
+      if (k == SKIM_TS_DCF77P) { continue; }
+      gboolean got = FALSE;
+      for (guint i = 0; i < h->nb; i++) { got |= time_on[i] && skim_timesig_covers(centres[i], rates[i], SKIM_TS_STATION[k].hz); }
+      g_string_append_printf(got ? in : out, "%s%s", (got ? in : out)->len ? ", " : "", SKIM_TS_STATION[k].name);
+    }
+    g_message("time: %s%s%s%s", in->len ? in->str : "no time signal inside the band at its rate — nothing to decode",
+              in->len && out->len ? " (outside the band at its rate: " : "", in->len ? out->str : "", in->len && out->len ? ")" : "");
+    g_string_free(in, TRUE);
+    g_string_free(out, TRUE);
+  }
   if (c->voacap) {                             /* the prediction: its own thread, a minute after the start */
     SkimHdVoacapConfig vc = {
       .power_w = c->voacap_power_w, .gain_dbi = c->voacap_gain_dbi, .noise_dbw = c->voacap_noise,
@@ -9534,7 +9591,7 @@ int main(int argc, char **argv) {
       .status = web_status, .stats = web_stats, .log = web_log, .config = web_config,
       .spotters = web_spotters, .spots = web_spots, .skimsrv = web_skimsrv, .wspr = web_wspr,
       .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap, .prop = web_prop, .extcmp = web_extcmp,
-      .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
+      .time = web_time, .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw, .ptt = web_ptt,
@@ -9792,6 +9849,7 @@ int main(int argc, char **argv) {
     h->od_tick = 0;
   }
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
+  g_clear_pointer(&h->timesig, skim_hd_timesig_free);  /* writes its last minutes */
   g_clear_pointer(&h->inbox, skim_hd_inbox_free);     /* after JS8 and OHF: they hand it messages */
   g_clear_pointer(&h->inbox_why, g_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);

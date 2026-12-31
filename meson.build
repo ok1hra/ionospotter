@@ -887,6 +887,25 @@ if ft8_enabled
   endif
 endif
 
+# Long-wave time signals: every station as its transmitter sends it, late by
+# a known way on a clock that is off, read and measured; all of them in one
+# band through the product's module
+ionospotter_timesig_test = executable('ionospotter-timesig-test',
+  ['src/timesig_test.c', 'src/headless/timesig.c', 'src/headless/timesig_dec.c', 'src/headless/timesig_synth.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('timesig', ionospotter_timesig_test, args : ['decoders'], timeout : 120)
+test('timesig-band', ionospotter_timesig_test, args : ['band'], timeout : 180)
+
+# Long-wave time signals: a recording through one station's decoder
+executable('ionospotter-timesig-replay', ['src/timesig_replay_main.c', 'src/headless/timesig_dec.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+
 # JS8: ionospotter-js8d (JS8Call-improved's decoder, vendor/js8call) on synthetic
 # air — frames of our packer, tones from upstream's own encoder; and the whole
 # [js8] (dials, lines, unpacking against WIFILT's js8-protocol.js, senders,
@@ -1225,6 +1244,7 @@ headless_sources = files(
   'src/headless/source_hpsdr_p1.c', # … a Red Pitaya (HPSDR P1)
   'src/headless/source_hub.c',      # … a worker: the bands its hub passes on
   'src/headless/source_mock.c',     # … synthetic CW (the headless gate)
+  'src/headless/timesig_synth.c',   # … and the time signals as they are sent
   'src/headless/stats.c',           # the 7-day per-minute history
   'src/headless/phase_hist.c',      # what phasing gave, kept (docs/PHASING.md)
   'src/headless/digi_hist.c',       # merged FT8/FT4 and JS8 counts, kept
@@ -1246,6 +1266,8 @@ headless_sources = files(
   'src/headless/digi_rx.c',         # a dial's 12 kHz USB audio in UTC periods (FT8, JS8)
   'src/headless/js8.c',             # [js8]: JS8 decoded beside, to the feed
   'src/headless/jtty.c',            # JTTY (a band's `jtty`): WSJT-X's receiver beside, to the feed
+  'src/headless/timesig.c',         # the long-wave time signals (a band's `time`): how far their seconds are apart
+  'src/headless/timesig_dec.c',     # … one station's decoder
   'src/headless/ohf.c',             # OHF (a band's `ohf`): open-hf-2800's receiver beside, what was sent kept
   'src/headless/js8_unpack.c',      # what a JS8 frame says (callsigns, grid)
   'src/headless/js8_aprs.c',        # JS8's @APRSIS messages put together (the igate)

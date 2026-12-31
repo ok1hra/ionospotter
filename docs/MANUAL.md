@@ -75,6 +75,7 @@ The pages stand down the left edge, an icon over its name; the one open is lit a
 - **Status** — what the station hears now: the map, the bands and the DX cluster.
 - **Statistics** — history: spots, decoders, CPU, losses, the Red Pitaya, phasing, the spot database, visitors.
 - **Waterfall** — one band live, with sound and decoders in the browser.
+- **Time signals** — the long-wave time stations, their clocks and how far apart they are ([its chapter](#time-signals)). Shown only while a band decodes them.
 - **Fast RX** — one of the board's fast receivers in a window of its own, heard with little delay (see *Fast RX: a receiver of its own* under Waterfall). Shown only where the board runs the bitstream with them and this address may use them.
 - **Panorama** — the IonoSpotter Panorama, the spots of many stations on one page ([its chapter](#the-ionospotter-panorama)), at ionospotter.remoteqth.com.
 - **Tour** — a guided tour of the tab you are on. The page dims around one part at a time and a card says what it is; *Got it — next*, *Back*, *End the tour* or Esc.
@@ -333,6 +334,26 @@ A band received from both antennas (IN1 and IN2, here *TX ANT* and *RX Loop*) is
 **Combining and cancelling.** Two antennas whose noise is independent give at most the sum of their SNRs: +3 dB over the better one where both hear the station alike, +1 dB where one is 6 dB worse. That is *combining*, and the panel never counts more than that limit as combining. A gain beyond it is possible only when both antennas hear the **same noise** — a local source such as an inverter, a power supply or the feedline's common mode — and a null subtracts it: the panel shows that part as **cancelled**, with the noise's coherence |γ|² (0 = independent, 1 = one source). Such a gain is real for that station, but it is a local noise taken out, not the antennas' gain: an antenna without that noise would not need it. And no weight can give more than the best one weight on the same samples; a reading over that is no measurement and is not shown (the panel falls back to the combiner's estimate).
 
 What phasing gave over days is in Statistics → Phasing; how a band is phased is set in Settings → Bands & modes.
+
+## Time signals
+
+Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 kHz, Anthorn), RBU (66.667 kHz, Taldom), DCF77 (77.5 kHz, Mainflingen), ALS162 (162 kHz, Allouis) and PCSK225 (225 kHz, Solec Kujawski, under the Polish radio's programme). One band 192 kHz wide holds them all; IonoSpotter reads their time codes and measures how far their seconds are from each other. DCF77 is read twice, by its amplitude and by its phase code, which is the more exact.
+
+**Turning it on** (manager): Settings → Bands & modes, tick **LF**, the lowest row, under 160m; it takes one receiver of the board and one antenna. *Time signals* in the modes' table below names the stations its rate holds: all six need 192 kHz, 48 and 96 kHz hold the lower four. On IonoSpotter's own bitstream the band has a rate of its own, so the others may stay narrower. The antenna and the board's input must reach down to long wave.
+
+**The clocks** — a row a station:
+
+- **state** — *no carrier*, *carrier* (its seconds are not found yet), *seconds*, *read once* (a whole code), *locked* (a second code said the same time). From the start to *locked* takes some three minutes.
+- **late by** — its second against the reference's, both signals' ways to the station taken off; + is late. The reference is the best received, or the one picked in *Compared with*.
+- **± µs** — the measurement's own scatter over the minute.
+- **late here** — its second against this computer's clock: the delay of the network and the board is in it.
+- **carrier ppb** — its carrier against the others', in parts in 10⁹.
+
+**Over time** draws the same a station a line, each on a scale of its own, over 1 to 48 hours. By night the signal also comes by the ionosphere, a longer way: a deviation that comes and goes with the dark is the path's, not the transmitter's.
+
+**The codes** — what the last whole code said (the date, the time, the offset from UTC, a change of summer time or a leap second to come, DUT1) and the minute being sent now, second by second.
+
+A visitor from outside sees the times in whole milliseconds.
 
 ## Statistics
 

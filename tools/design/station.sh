@@ -5,7 +5,8 @@
 #
 #   tools/design/station.sh <ionospotter> [spots-dir]
 #
-# Eight bands and every mode are on, so the page has all its parts; the
+# Seven bands and every mode are on, and the long-wave time signals, so the
+# page has all its parts; the
 # manager's password is made here, for this run.
 #
 # Part of IonoSpotter. GPL-3.0-or-later. Copyright (C) 2026 Dan Pech OK1HRA.
@@ -26,12 +27,13 @@ locator=JN79
 type=mock
 rate=48000
 [bands]
+LF=138000 time,rate=192
 160m=1840000 cw:v2,wspr
 80m=3530000 cw:v2,rtty
 40m=7045500 cw:v2,rtty,ft8,js8,wspr
 30m=10120000 cw:v2,wspr
 20m=14045500 cw:v2,rtty,ft8,ft4,js8,jtty,ohf,wspr
-17m=18090000 cw:v2
+17m=18090000 cw:v2,off
 15m=21045000 cw:v2,rtty
 10m=28045000 cw:v2
 [feed]
@@ -96,6 +98,28 @@ D0=$(date -u +%F) D1=$(date -u -d yesterday +%F)
   printf '2\t%d\t%d\tJS8\t40m\t7079500\t-12\tOK2TST\tOK1TST\t-\tMSG\t0\t0\t%s\t-\n' $((NOW - 9000)) $((NOW - 9000)) "$(printf 'SEE YOU ON 40M TONIGHT' | base64 -w0)"
   printf '4\t%d\t%d\tOHF\t20m\t14116500\t3\tDL0TST\tOK1TST\t-\tFILE\t8\t0\t%s\t%s\n' $((NOW - 600)) $((NOW - 600)) "$(printf 'log.adi · 2600 B' | base64 -w0)" "$(printf 'files/x/log.adi' | base64 -w0)"
 } > "$T/state/ionospotter/inbox.tsv"
+# the time signals of the last day (timesig.c's day files): invented — each late by its way from
+# JN79 and a wander of its own, one off the air for an hour, one that goes in and out by day
+mkdir -p "$T/state/ionospotter/timesig"
+LC_ALL=C awk -v now="$NOW" -v dir="$T/state/ionospotter/timesig" 'BEGIN {
+  srand(5); pi = atan2(0, -1)
+  n = split("rtz msf rbu dcf77 dcf77p als162 pcsk225", K, " ")
+  split("19390 4596 5677 1447 1447 3267 1509", W, " "); split("35 -12 60 96 0 -28 5480", D, " ")
+  split("40 14 45 5 1 11 70", N, " "); split("26 41 33 58 58 61 57", C, " ")
+  for (t = now - 86340; t < now - 600; t += 60) {
+    h = (t % 86400) / 3600; night = 0.5 + 0.5 * cos(2 * pi * (h - 0.5) / 24)
+    f = dir "/" strftime("%Y-%m-%d", t, 1) ".tsv"
+    if (rand() < 0.02) jump = (int(rand() * 3) - 1) * 250
+    for (i = 1; i <= n; i++) {
+      if (K[i] == "rtz" && night < 0.35 + 0.1 * rand()) continue
+      if (K[i] == "als162" && h > 7.2 && h < 8.1) continue
+      g = N[i] * sqrt(-2 * log(1 - rand())) * cos(2 * pi * rand())
+      sky = (K[i] == "msf" || K[i] == "rbu" || K[i] == "rtz") ? 55 * night * sin(2 * pi * h / 5) : 0
+      d = D[i] + sky + g + (K[i] == "pcsk225" ? jump : 0)
+      printf "%d\t7\t%s\t%.2f\t%.1f\t-1\t%.2f\t%.1f\t%.4f\t60\n", t, K[i], 250000 + W[i] + d, W[i] + d + 2300 + 500 * sin(2 * pi * h / 9), N[i] / 2 + 0.5, C[i] + 6 * night + rand(), 2.6 + 0.02 * sin(2 * pi * h / 24) + 0.0008 * g / N[i] > f
+    }
+  }
+}'
 [[ -n ${2:-} && -f $2/spots.tsv ]] && cp "$2/spots.tsv" "$T/state/ionospotter/"
 PW=$(head -c 12 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')Aa1
 printf '%s\n%s\n' "$PW" "$PW" | "$HL" --config "$T/headless.ini" --set-password > "$T/pw.log" 2>&1 || { cat "$T/pw.log" >&2; exit 1; }

@@ -17,6 +17,7 @@
     <file>voacap.js</file>
     <file>aprs.js</file>
     <file>waterfall.js</file>
+    <file>timesig.js</file>
     <file>tour.js</file>
     <file>link.js</file>
     <file>dbsearch.js</file>

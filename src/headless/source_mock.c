@@ -13,7 +13,11 @@
  * weaker and MOCK_B_DEG ahead, its own noise (a generator of its own: the
  * first antenna's samples stay as they were) — to iq2_cb, as a Red Pitaya's
  * two inputs (2026-12-17: the hub hands such a band's both antennas to a
- * worker, the gate hub-phase follows it there).
+ * worker, the gate hub-phase follows it there). A band with `time` gets the
+ * long-wave time signals inside it (timesig_synth.c) as they would come here
+ * now, the ways from their transmitters included — and two of them sent
+ * late on purpose (MOCK_LATE_US), so the page has something to find. It has
+ * nothing else in it, and may have a rate of its own (rate=).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -22,6 +26,10 @@
 
 #include <math.h>
 #include <string.h>
+
+#include "timesig.h"
+#include "timesig_synth.h"
+#include "voacap.h"
 
 #define MOCK_CALL      "OK1MCK"
 #define MOCK_TEXT      "CQ CQ DE " MOCK_CALL " " MOCK_CALL " K"
@@ -38,6 +46,9 @@
 #define MOCK_SHIFT_HZ  170.0
 #define MOCK_B_GAIN    0.7f             /* a phased band's B: the stations   */
 #define MOCK_B_DEG     70.0             /* that much weaker, that far ahead  */
+#define MOCK_TIME_AMP  0.02
+#define MOCK_TIME_OS   8
+static const double MOCK_LATE_US[SKIM_TS_N] = { [SKIM_TS_MSF] = -60, [SKIM_TS_RBU] = 180 };
 
 typedef struct {
   SkimIqSource  base;
@@ -50,6 +61,90 @@ typedef struct {
   guint         fsk_n;                  /* frames                            */
   char          state[160];
 } Mock;
+
+/* The time signals of a band: each one's level and phase 8 times a ms on
+ * lines between (the page's own clock says when: this computer's). */
+typedef struct {
+  SkimTsSynth *sy[SKIM_TS_N];
+  double late[SKIM_TS_N], turn[SKIM_TS_N][2], step[SKIM_TS_N][2], a[SKIM_TS_N][2], b[SKIM_TS_N][2];
+  double rate;
+  gint64 t0_us;
+  guint  up, at;                        /* samples a line; the place in it   */
+  guint64 lines;
+} MockTime;
+
+static void time_line(MockTime *t) {
+  for (int i = 0; i < SKIM_TS_N; i++) {
+    if (!t->sy[i]) { continue; }
+    t->a[i][0] = t->b[i][0];
+    t->a[i][1] = t->b[i][1];
+    t->b[i][0] = t->b[i][1] = 0;
+    for (int o = 0; o < MOCK_TIME_OS; o++) {              /* the mean over a line: an edge within 8 µs */
+      const double x = 1e-6 * (double)(t->t0_us % G_USEC_PER_SEC) +
+                       ((double)t->lines + (o + 0.5) / MOCK_TIME_OS - 0.5) * t->up / t->rate - t->late[i];
+      double v[2];
+      skim_ts_synth_at(t->sy[i], t->t0_us / G_USEC_PER_SEC + (gint64)floor(x), x - floor(x), v);
+      t->b[i][0] += v[0] / MOCK_TIME_OS;
+      t->b[i][1] += v[1] / MOCK_TIME_OS;
+    }
+  }
+  t->lines++;
+}
+
+static MockTime *time_new(const SkimHdConfig *c, const SkimHdBand *b, double rate, gint64 now_us) {
+  MockTime *t = g_new0(MockTime, 1);
+  double lat = 50, lon = 15;
+  if (!skim_hd_voacap_locator(c->locator, &lat, &lon)) { lat = 50; lon = 15; }
+  t->rate = rate;
+  t->t0_us = now_us;
+  t->up = (guint)lrint(rate / 8000);
+  for (int i = 0; i < SKIM_TS_N; i++) {
+    const double f = SKIM_TS_STATION[i].hz - b->centre_hz, w = 2 * G_PI * f / rate;
+    if (i == SKIM_TS_DCF77P || fabs(f) > 0.49 * rate) { continue; }     /* DCF77's own signal carries it */
+    t->sy[i] = skim_ts_synth_new((SkimTsId)i);
+    t->late[i] = 1e-6 * (skim_timesig_way_us((SkimTsId)i, lat, lon) + MOCK_LATE_US[i]);
+    t->turn[i][0] = 1;
+    t->step[i][0] = cos(w);
+    t->step[i][1] = sin(w);
+  }
+  time_line(t);
+  time_line(t);
+  return t;
+}
+
+static void time_free(MockTime *t) {
+  if (!t) { return; }
+  for (int i = 0; i < SKIM_TS_N; i++) { skim_ts_synth_free(t->sy[i]); }
+  g_free(t);
+}
+
+static void time_add(MockTime *t, float *iq, guint n) {
+  for (guint k = 0; k < n; k++) {
+    const double f = (double)t->at / t->up;
+    double re = 0, im = 0;
+    for (int i = 0; i < SKIM_TS_N; i++) {
+      if (!t->sy[i]) { continue; }
+      const double a = t->a[i][0] + f * (t->b[i][0] - t->a[i][0]), b = t->a[i][1] + f * (t->b[i][1] - t->a[i][1]);
+      double *c = t->turn[i];
+      re += a * c[0] - b * c[1];
+      im += a * c[1] + b * c[0];
+      const double x = c[0] * t->step[i][0] - c[1] * t->step[i][1];
+      c[1] = c[0] * t->step[i][1] + c[1] * t->step[i][0];
+      c[0] = x;
+    }
+    iq[2 * k] += (float)(MOCK_TIME_AMP * re);
+    iq[2 * k + 1] += (float)(MOCK_TIME_AMP * im);
+    if (++t->at == t->up) {
+      t->at = 0;
+      time_line(t);
+      for (int i = 0; i < SKIM_TS_N; i++) {               /* the turning stays on its circle */
+        const double m = t->sy[i] ? 1 / hypot(t->turn[i][0], t->turn[i][1]) : 1;
+        t->turn[i][0] *= m;
+        t->turn[i][1] *= m;
+      }
+    }
+  }
+}
 
 static const struct { char ch; const char *m; } MORSE[] = {
   { 'A', ".-" }, { 'B', "-..." }, { 'C', "-.-." }, { 'D', "-.." }, { 'E', "." },
@@ -185,10 +280,22 @@ static gpointer run(gpointer data) {
   double phase[SKIM_HD_MAX_BANDS] = { 0 };
   const double dphi = 2.0 * G_PI * MOCK_OFFSET_HZ / rate;
   guint pos = 0, fpos = 0;
+  MockTime *ts[SKIM_HD_MAX_BANDS] = { NULL };
   const gint64 t0 = g_get_monotonic_time();
+  for (guint b = 0; b < c->nb; b++) {
+    if (c->band[b].time) { ts[b] = time_new(c, &c->band[b], c->band[b].rate, g_get_real_time() - (gint64)(1e6 * MOCK_BLOCK / rate)); }   /* a block goes out as its first sample is due: its own time is over */
+  }
   guint64 sent = 0;
   while (!g_atomic_int_get(&m->stop)) {
     for (guint b = 0; b < c->nb; b++) {
+      if (ts[b]) {                               /* the time signals' band: as many blocks as its rate asks */
+        for (guint k = 0; k < MAX(1u, c->band[b].rate / c->rate); k++) {
+          for (guint i = 0; i < 2 * MOCK_BLOCK; i++) { iq[i] = (float)(MOCK_NOISE * gauss(rng_b)); }
+          time_add(ts[b], iq, MOCK_BLOCK);
+          m->base.iq_cb(b, iq, MOCK_BLOCK, c->band[b].rate, c->band[b].centre_hz, m->base.iq_user);
+        }
+        continue;
+      }
       const gboolean two = c->band[b].phased && m->base.iq2_cb;
       guint p = pos;
       for (guint i = 0; i < MOCK_BLOCK; i++) {
@@ -234,6 +341,7 @@ static gpointer run(gpointer data) {
   g_free(iq_b);
   g_rand_free(rng);
   g_rand_free(rng_b);
+  for (guint b = 0; b < c->nb; b++) { time_free(ts[b]); }
   return NULL;
 }
 

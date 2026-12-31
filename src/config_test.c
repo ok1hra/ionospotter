@@ -714,6 +714,27 @@ int main(void) {
       g_free(t1);
       t1 = g_strconcat(st, "[feed]\nrtty=false\ntelnet=cw, rtty,FT4\nrbn=none\npskreporter=JS8\nwsprnet=\n"
                        "archive=CW\n[js8]\nenabled=true\nupload=false\n", NULL);
+      /* the long-wave time signals (docs/TIMESIGNALS.md): a band's `time` */
+      check("time: LF=138000 time — no CW, no RTTY, no digital mode; its own rate on the bitstream; written back",
+            parse(&c, "[radio]\nrate=96000\n[rp]\nstream=skrs\n[bands]\nLF=138000 time,rate=192\n40m=7045500 cw\n", NULL) && c.nb == 2 &&
+            c.time && c.band[0].time && !c.band[0].cw && !c.band[0].rtty && !c.band[0].ft8 && !c.band[0].wspr && c.band[0].rate == 192000 &&
+            !c.band[1].time && c.band[1].cw && c.band[1].rate == 96000);
+      {
+        SkimHdBand b = { .time = TRUE, .phase_mode = -1 };
+        char *m = skim_hd_band_modes(&b, SKIM_CW_ENGINE_V4);
+        check("time: named by skim_hd_band_modes", g_strcmp0(m, "time") == 0);
+        g_free(m);
+      }
+      check("time: beside CW; none of it by default; the test signal's band may have its own rate",
+            parse(&c, "[bands]\nLF=138000 cw,time\n", NULL) && c.band[0].cw && c.band[0].time &&
+            parse(&c, "[bands]\n160m=1845000\n", NULL) && !c.time && !c.band[0].time &&
+            parse(&c, "[radio]\ntype=mock\nrate=48000\n[bands]\nLF=138000 time,rate=192\n", NULL) && c.band[0].rate == 192000);
+      check("time: a file's old [ft8] stays the way it was",
+            parse(&c, "[bands]\nLF=138000 time\n40m=7074000 cw\n[ft8]\nenabled=true\n[station]\ncall=OK1HRA\n", NULL) && c.band[1].ft8 == (parse(&c, "[bands]\n40m=7074000 cw\n[ft8]\nenabled=true\n[station]\ncall=OK1HRA\n", NULL) && c.band[0].ft8));
+      check("time refused: on a worker, on both antennas; a centre under 50 kHz",
+            !parse(&c, "[hub]\nenabled=true\n[bands]\nLF=138000 time @pc2\n", NULL) &&
+            !parse(&c, "[rp]\nstream=skrs\n[bands]\nLF=138000 time,in=12\n", NULL) &&
+            !parse(&c, "[bands]\nLF=49000 time\n", NULL) && parse(&c, "[bands]\nLF=50000 time\n", NULL));
       check("[ohf]: the band plans' dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
             "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed and PSK Reporter (v0.5.3)",
             parse(&c, "[bands]\n40m=7045500 cw,ohf\n", NULL) && !c.ohf_dials && c.ohf_narrow && c.ohf_deep && c.ohf_save &&
