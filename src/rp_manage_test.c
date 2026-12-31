@@ -140,6 +140,14 @@ static const char fake_ssh[] =
     "--orphan-s 2 </dev/null >\"$R/agent.log\" 2>&1 &\n"
     "        echo $! > \"$R/agent.pid\"\n"
     "        [ ! -f \"$R/start_hangs\" ] || exit 0\n"
+    /* Pavel Demin's 122.88 start.sh (it makes mvl0) is really run, by the
+     * script as it came, on a copy of the card with the sandbox's paths */
+    "      elif grep -q mvl0 \"$R/media/mmcblk0p1/start.sh\"; then\n"
+    "        rm -rf \"$R/card.run\"; cp -r \"$R/media/mmcblk0p1\" \"$R/card.run\"\n"
+    "        find \"$R/card.run\" -name '*.sh' -exec sed -i \"s#/media/mmcblk0p1#$R/card.run#g; s#^source #. #\" {} +\n"
+    "        printf '%s\\n' \"$script\" | sed 's#$C/start.sh#$R/card.run/start.sh#' | R=\"$R\" sh\n"
+    "        touch \"$R/stock\"\n"
+    "        exit 0\n"
     "      else\n"
     "        touch \"$R/stock\"\n"
     "      fi\n"
@@ -606,7 +614,10 @@ int main(int argc, char **argv) {
       "$apps_dir/sdr_receiver_hpsdr_122_88/sdr-receiver-hpsdr eth0 1 1 1 1 1 1 1 1 &\n";
   put("media/mmcblk0p1/start.sh", pavel_start, 0755);
   put("media/mmcblk0p1/apps/sdr_receiver_hpsdr_122_88/sdr_receiver_hpsdr_122_88.bit", "bit", 0);
-  put("media/mmcblk0p1/apps/stop.sh", "#! /bin/sh\n", 0755);
+  put("media/mmcblk0p1/apps/stop.sh",
+      "#! /bin/sh\n\nfor script in /media/mmcblk0p1/apps/*/stop.sh\ndo\n  $script &\ndone\n\nwait\n", 0755);
+  put("media/mmcblk0p1/apps/sdr_receiver_hpsdr_122_88/stop.sh",
+      "#! /bin/sh\n\nkillall -q sdr-receiver-hpsdr\n\nip link del mvl0\n", 0755);
   put("etc/alpine-release", "3.12.0\n", 0);
   put("dev/xdevcfg", "", 0);
   put("run/.keep", "", 0);
@@ -624,6 +635,7 @@ int main(int argc, char **argv) {
                 "[ \"$1\" = ionospotter-rp ] && [ -f \"$R/agent.pid\" ] && exit 0\nexit 1\n");
   shim("killall", "[ \"$1\" = ionospotter-rp ] && [ -f \"$R/agent.pid\" ] && kill $(cat \"$R/agent.pid\") && rm -f \"$R/agent.pid\"\nexit 0\n");
   shim("ip", "[ \"$1\" = link ] && echo \"ip $*\" >> \"$R/ip.log\"\n"
+             "[ \"$1 $2 $3\" = 'link show mvl0' ] && [ -f \"$R/no_mvl0\" ] && exit 1\n"
              "case \"$5\" in eth0) echo '2: eth0    inet 127.0.0.4/8 scope host eth0';; "
              "mvl0) echo '4: mvl0    inet 127.0.0.5/8 scope host mvl0';; esac\n");
 
@@ -1006,13 +1018,13 @@ int main(int argc, char **argv) {
   g_free(ss);
   check("the agent stopped", !exists("agent.pid"));
   {
-    /* the agent's mvl0 deleted before Pavel's start.sh adds it anew: on top
-     * of the old one his `ip link add` hung the board (2026-12-02) */
+    /* deleting mvl0 oopses the board's kernel (2026-12-31), and his start.sh
+     * does it by itself: run for real here, it meets an `ip` that does not */
     char *il = get("ip.log");
-    const char *del = il ? g_strrstr(il, "ip link del mvl0") : NULL;
     const char *run = il ? g_strrstr(il, "start.sh run") : NULL;
-    check("uninstall: mvl0 deleted before Pavel's start.sh runs (and makes it anew)",
-          del && run && del < run);
+    check("uninstall: Pavel's start.sh runs, mvl0 neither deleted nor made again",
+          run && has(run, "ip link show mvl0") && !has(run, "link del") && !has(run, "link add") &&
+              exists("tmp/ionospotter-rp.ran") && !exists("tmp/ionospotter-rp.ip"));
     g_free(il);
   }
   j = skim_hd_rp_json(rp);
@@ -1020,6 +1032,19 @@ int main(int argc, char **argv) {
   g_free(j);
   check("not managed", !skim_hd_rp_managed(rp));
   check("a second uninstall has nothing to put back", !run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+  {
+    /* no mvl0 there (one IP): his start.sh makes it, with the board's own ip */
+    put("no_mvl0", "", 0);
+    check("installed again", run_job(rp, SKIM_HD_RP_INSTALL, &stock));
+    check("uninstall without mvl0", run_job(rp, SKIM_HD_RP_UNINSTALL, NULL));
+    char *il = get("ip.log");
+    const char *run = il ? g_strrstr(il, "start.sh run") : NULL;
+    check("… Pavel's start.sh makes it", run && has(run, "ip link add mvl0 link eth0"));
+    g_free(il);
+    char *nm = g_build_filename(R, "no_mvl0", NULL);
+    g_unlink(nm);
+    g_free(nm);
+  }
   j = skim_hd_rp_json(rp);
   check("the 122-16 by its hw_rev (no devmem answer: the Zynq not known), Pavel's app its own",
         has(j, "\"key\":\"122-16\"") && has(j, "\"why\":\"hw_rev\"") &&

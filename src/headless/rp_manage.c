@@ -867,16 +867,42 @@ static gboolean others_stream(Job *j, GError **error) {
 
 /* start.sh run, then wait for what it starts: the agent, the board's own
  * receiver (stock_name; NULL = a board without one: nothing to wait for). */
+/* The card's own start.sh run while mvl0 is there (the agent's, the same MAC).
+ * Pavel Demin's 122.88 one first deletes it (his app's stop.sh) and adds it
+ * anew, and deleting the macvlan can oops the board's kernel — every `ip`
+ * after it in state D, his servers never started, until the board is switched
+ * off (rp-f08908, 2026-12-02 and 2026-12-31). His files stay as they are: for
+ * this one run an `ip` before the board's in PATH leaves mvl0 alone. At the
+ * next boot there is no mvl0 and his start.sh makes it as ever. */
+#define RP_IP "/tmp/ionospotter-rp.ip"
+static const char sh_keep_mvl0[] =
+    "i=$R" RP_IP "\n"
+    "rm -rf $i\n"
+    "if ip link show mvl0 >/dev/null 2>&1; then\n"
+    "  real=$(command -v ip)\n"
+    "  mkdir $i\n"
+    "  cat > $i/ip <<EOF\n"
+    "#! /bin/sh\n"
+    "case \"\\$1 \\$2 \\$* \" in\n"
+    "  'link del '*' mvl0 '*|'link delete '*' mvl0 '*|'link add '*' mvl0 '*) exit 0;;\n"
+    "esac\n"
+    "exec $real \"\\$@\"\n"
+    "EOF\n"
+    "  chmod 755 $i/ip\n"
+    "  PATH=$i:$PATH\n"
+    "fi\n";
+
 static gboolean switch_and_wait(Job *j, gboolean expect_agent, const char *stock_name, GError **error) {
   SkimHdRp *rp = j->rp;
   set_step(rp, "starting %s", expect_agent ? "the agent" : stock_name ? stock_name : "the board's start.sh");
   /* RP_RAN: start.sh got to its end (put_back() must not run beside it) */
-  if (!ssh_script(rp, j->host,
-                  "rm -f $R" RP_RAN "\n"
-                  "setsid sh -c \"$C/start.sh; : > $R" RP_RAN "\" </dev/null >/dev/null 2>&1 &\n",
-                  20, NULL, error)) {
-    return FALSE;
-  }
+  char *script = g_strdup_printf("%s"
+                                 "rm -f $R" RP_RAN "\n"
+                                 "setsid sh -c \"$C/start.sh; rm -rf $R" RP_IP "; : > $R" RP_RAN "\" </dev/null >/dev/null 2>&1 &\n",
+                                 expect_agent ? "" : sh_keep_mvl0);
+  const gboolean run = ssh_script(rp, j->host, script, 20, NULL, error);
+  g_free(script);
+  if (!run) { return FALSE; }
   if (!expect_agent && !stock_name) {
     g_usleep(2 * G_USEC_PER_SEC);
     return probe(j, error);
@@ -1542,13 +1568,7 @@ static gboolean job_uninstall(Job *j, GError **error) {
       "  sed '/^# " RP_TAG ": keys only$/,/^# " RP_TAG ": end$/d' $c > $c.new && mv $c.new $c && chmod 644 $c\n"
       "  $R/etc/init.d/sshd restart >/dev/null 2>&1 || true\n"
       "fi\n"
-      /* mvl0 is the agent's start.sh's: away before his start.sh adds it anew
-       * — on top of the old one his `ip link add mvl0` hung in state D, and
-       * every later `ip` behind it, until a reboot (rp-f08908, 2026-12-02).
-       * Not when this very session came in on mvl0's address. */
-      "set -- $SSH_CONNECTION\n"
-      "m=$(ip -4 -o addr show mvl0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1)\n"
-      "if [ -z \"$m\" ] || [ \"${3:-}\" != \"$m\" ]; then ip link del mvl0 2>/dev/null || true; fi\n"
+      /* mvl0 stays: switch_and_wait() runs his start.sh around it */
       /* what the card's own start.sh starts: not always an HPSDR receiver —
        * Dan's TRX-duo image starts fventuri's FT8 transceiver (2026-12-14),
        * and waiting for a receiver that never comes said "switch it off" */
