@@ -264,8 +264,8 @@ check "… packed for who takes gzip ($code, $(stat -c %s "$T/stats.gz") of $(st
 check "the server knows the station decodes time signals" $?
 ta=$(curl -s -b "$T/vjar" -H "$VIA" "$R/api/time?hours=1" | python3 -I -c "
 import json,sys
-d=json.load(sys.stdin); print(d['on'], d['coarse'], len(d['stations']), 'hist' in d, all((s.get('min') or {}).get('se_us') is None for s in d['stations']))")
-[[ $ta == 'True True 7 True True' ]]
+d=json.load(sys.stdin); print(d['on'], d['coarse'], len(d['stations']), 'hist' in d, all((s.get('min') or {}).get('se_us') is None for s in d['stations']), 'ntp' in d)")
+[[ $ta == 'True True 7 True True False' ]]
 check "api/time through the server, as a visitor's from outside ($ta)" $?
 curl -s -o "$T/app.js" -D "$T/app.h" -b "$T/vjar" -H "$VIA" "$R/app.js"
 tag=$(tr -d '\r' < "$T/app.h" | sed -n 's/^[Ee][Tt]ag: //p')

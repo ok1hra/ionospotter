@@ -517,7 +517,10 @@ static void band_ab(const char *dir) {
   char *co = skim_hd_timesig_json(h, 0, NULL, TRUE, end);
   avj = strstr(co, "\"avg\":{");
   pcj = avj ? strstr(avj, "\"pc_us\":") : NULL;
-  CHECK(pcj && fmod(g_ascii_strtod(pcj + 8, NULL), 1000) == 0 && strstr(avj, "\"sigma_us\":null") && strstr(avj, "\"path_us\":null"), "ab: averaged, from outside");
+  const char *sgj = avj ? strstr(avj, "\"sigma_us\":") : NULL;
+  const double sg = sgj ? g_ascii_strtod(sgj + 11, NULL) : 0;
+  CHECK(pcj && fmod(g_ascii_strtod(pcj + 8, NULL), 1000) == 0 && strstr(avj, "\"path_us\":null"), "ab: averaged, from outside");
+  CHECK(sg >= 40 && sg <= 100 && fmod(sg, 10) == 0, "ab: how sure it is, from outside to 10 us: %.0f", sg);
   g_free(co);
   /* what the palette is given: seconds from their own marks */
   static const struct { const char *key; guint n; const char *kind; } SEE[] = { { "msf", 14, "level" }, { "dcf77p", 14, "code" } };

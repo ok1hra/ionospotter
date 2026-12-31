@@ -846,9 +846,10 @@ three. Its hello says `"time":true` when a band of it decodes them; the
 server passes that in /api/stations, and only then the page stands in the
 rail and among the station's links — most stations have no such band, so it
 is left out, not dimmed. A visitor of the Panorama gets what any from outside
-does (`coarse`): whole milliseconds, no scatter, the ways worked out from the
-place the station's map gives outsiders. A station of before says no `time` and
-refuses /api/time: its page is not offered. The LF band stands last in the
+does (`coarse`): whole milliseconds, how sure the averaged clock is but no
+station's scatter, the ways worked out from the place the station's map gives
+outsiders. A station of before says no `time` and refuses /api/time: its page
+is not offered. The LF band stands last in the
 station's table with the carriers it holds (`TIME=50000,60000,…` among a
 band's modes `m`; a Panorama of before leaves the word out). It is no mode
 of the comparison: nothing is spotted there, so `state` does not name it.
