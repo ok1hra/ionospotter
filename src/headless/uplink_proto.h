@@ -74,6 +74,9 @@ typedef struct {
   /* its relay passes the page's Statistics too and packs an answer when asked
    * to (2026-12-27); FALSE = a station of before: Status and Waterfall alone */
   gboolean stats;
+  /* a band of it decodes the long-wave time signals and its relay passes
+   * their page (2026-12-31); FALSE = none, or a station of before */
+  gboolean time;
 } SkimUpHello;
 
 typedef struct {

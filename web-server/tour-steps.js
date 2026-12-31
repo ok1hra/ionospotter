@@ -7,7 +7,7 @@
 window.SK_TOUR = {
   home: [
     { sel: 'nav', t: 'The pages',
-      x: '<b>Home</b> shows the spots of every QTH together, <b>Compare</b> sets stations side by side. Once one QTH is picked, its own Status, Statistics and Waterfall stand here too. <b>Tour</b> starts this guide again, <b>About</b> says who made it (on a phone both are under <b>More</b>).' },
+      x: '<b>Home</b> shows the spots of every QTH together, <b>Compare</b> sets stations side by side. Once one QTH is picked, its own Status, Statistics and Waterfall stand here too (and Time signals, if it receives them). <b>Tour</b> starts this guide again, <b>About</b> says who made it (on a phone both are under <b>More</b>).' },
     { sel: ['#feed-address', '#srv-strip'], t: 'At a glance',
       x: 'The telnet address for a logger or a cluster client: every spot of every QTH in one stream. Then the stations online, the calls spotted in the last half hour, the telnet clients, OPs — the windows of this page open now — and the version. A click on the telnet clients or the OPs lists who is connected.' },
     { sel: '#map-age', t: 'How far back',

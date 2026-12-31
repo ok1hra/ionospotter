@@ -1,6 +1,6 @@
 // The page Time signals (#tab-time; docs/TIMESIGNALS.md): the long-wave time
 // signals one band holds — each station's clock as it is read, how far its
-// second is from the reference's and from this computer's, the minute as it
+// second is from the reference's and from the station's computer's, the minute as it
 // comes, and those distances over time. Everything from GET /api/time
 // (timesig.h) and status.json's "timesig"; the page is in the rail while a
 // band decodes them. Plain JS, uses app.js's $, on, esc, fmt, fmtKhz,
@@ -71,7 +71,7 @@ const TimeSig = (() => {
       `${lk} of ${rx.length} stations locked` + (d.measured ? ` · measured over the minute around ${hms(d.measured * 1000)}` : ' · the first measurement takes three minutes');
     $('#time-now').innerHTML = `<thead><tr><th class="l">station</th><th class="l">state</th>` +
       `<th title="its second against the reference's, both signals' ways here taken off: + = late">late by</th><th title="the measurement's own scatter over the minute (standard error, µs)">± µs</th>` +
-      `<th title="its second against this computer's clock, its way here taken off; the network's and the board's delay stay in">late here</th><th title="the time it sends, UTC">UTC</th>` +
+      `<th title="its second against the clock of the station's computer, its way here taken off; the network's and the board's delay stay in">late here</th><th title="the time it sends, UTC">UTC</th>` +
       `<th title="its carrier against the reference's carrier, parts in 10⁹">carrier ppb</th><th title="the carrier over the noise of 2500 Hz, dB">SNR</th><th class="l">transmitter</th></tr></thead><tbody>${rows(d)}</tbody>`;
     $('#time-codes').innerHTML = `<thead><tr><th class="l">station</th><th class="l">the last whole code said</th>` +
       `<th title="codes read whole, their checks right">read</th><th title="codes whose checks failed">failed</th><th class="l" title="the minute as it is being received (PCSK225 sends short frames instead)">this minute, second by second</th></tr></thead><tbody>${codes(d)}</tbody>`;
@@ -84,7 +84,7 @@ const TimeSig = (() => {
     }
     const clk = d.clock_ppm;
     $('#time-sub').textContent = `Late by: against ${d.ref ? name(d.ref) : 'the best received'}, each signal's way here taken off` +
-      `${d.place ? '' : ' (not now: the station has no locator)'}. Late here: against this computer's clock, with the delay of the network and the board in it.` +
+      `${d.place ? '' : ' (not now: the station has no locator)'}. Late here: against the clock of the station's computer, with the delay of the network and the board in it.` +
       `${clk === null ? '' : ` By all the carriers the board's clock runs ${signed(clk, 3)} ppm.`}${d.coarse ? ' From outside the times are whole milliseconds.' : ''}`;
   }
   function clocks() {                               // the clocks go on between two answers
@@ -123,7 +123,7 @@ const TimeSig = (() => {
         fmtV: (y) => say(what === 'clock' ? y / 1000 : y),
         fmtTick: (y) => (what === 'clock' ? fmt(y / 1000, 2) : us && Math.abs(y) >= 10000 ? `${fmt(y / 1000, 0)} ms` : fmt(y)) });
     }
-    const unit = { dev: `late against ${S.hist.ref ? name(S.hist.ref) : 'the reference'}, µs — the ways here taken off`, pc: 'late against this computer\'s clock, µs — the ways here taken off',
+    const unit = { dev: `late against ${S.hist.ref ? name(S.hist.ref) : 'the reference'}, µs — the ways here taken off`, pc: 'late against the clock of the station\'s computer, µs — the ways here taken off',
       clock: 'the board\'s clock as each carrier says it, ppm: where one goes apart from the rest, its transmitter does', cn0: 'the carrier over the noise in 1 Hz, dB' }[what];
     $('#time-hist-sub').textContent = `${unit}. ${h.step === 60 ? 'A point a minute' : `A point the median of ${h.step / 60} minutes`}, each station on a scale of its own.`;
   }

@@ -184,13 +184,16 @@ body.in-st > main { flex: 1; min-height: 0; }
 .st-bands th i { display: inline-block; width: 8px; height: 8px; margin-right: var(--space-2); }
 .st-bands td { vertical-align: top; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .st-bands td > span { display: block; }
+.st-bands td[data-l="Time signals"] { white-space: normal; min-width: 120px; }
 .st-bands td small { color: var(--warn); font-size: var(--type-label-size); }
 .st-bands td em { display: block; font-style: normal; color: var(--text-2); font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .st-bands td.x > :is(span, em) { color: var(--text-3); }
 .st-bands td.z { color: var(--text-3); }
 .st-bands .r { color: var(--text); }
 @media (max-width: 671px) {
-  /* the station's group in the bar at the bottom: its call on a tab over its three */
+  /* the station's group in the bar at the bottom: its call on a tab over its three (four with Time signals) */
+  .nav-st:has(> [data-st="time"]:not([hidden])) { flex-grow: 4; }
+  .nav-st .long { display: none; }                       /* one line there is: "Time" */
   .nav-st { flex: 3 1 0; flex-direction: row; min-width: 0; margin: 0; border: 0; position: relative; }
   .nav-st > b { position: absolute; left: 0; bottom: 100%; padding: var(--space-1) var(--space-4); background: var(--layer-1); border-top: 2px solid var(--ok); }
   .nav-st button { flex: 1 1 0; width: auto; min-width: 0; padding: var(--space-2) 0; }

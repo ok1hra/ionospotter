@@ -33,7 +33,7 @@ const SPOTS = [
 ];
 const answers = {
   'api/stations': { name: 'Test server', version: '0.15.0', telnet: 2, telnet_at: 'spots.example.org:7300', ops: 3, note: 'Down on Saturday\n08-10 UTC',
-    stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW', '20m:FT8'], spots30: 4, wf: true, stats: false }],
+    stations: [{ call: 'OK1GAT', loc: 'JO60', version: '0.15.0', since: 1796850000, on: ['40m:CW', '20m:FT8'], spots30: 4, wf: true, stats: false, time: false }],
     offline: [{ call: 'OK3GONE', loc: 'JN88', name: 'a <b>', version: '0.20.3', last: 1796860000 }, { call: 'OK2OLD', loc: '', name: '', version: '', last: 1796000000 }] },
   'api/station?': { ok: true, call: 'OK1GAT', bands: [{ band: '20m', lo: 14000000, hi: 14096000, in: 3, modes: 'FT8=14074000 ', ext: '' }, { band: '40m', lo: 6997500, hi: 7093500, in: 1, modes: 'CW=cw-v4.1 RTTY=rtty-deep ', ext: 'CW=v2.1 RTTY=balanced' }] },
   'api/online': { now: 1796860000, login: true, page: { n: 3, nameless: 0, calls: [['OK1VIS', 1796859000], ['W1<b>', 1796700000]] }, telnet: { n: 1, nameless: 2, calls: [['OK9LOG', 1796858000]] } },
@@ -141,6 +141,11 @@ setTimeout(() => {
     r('#st/OK1EE%2FP/stats') === '{"tab":"station","call":"OK1EE/P","page":"stats","listen":""}' &&
     /"listen":"#listen=7010000&mode=CW"/.test(r('#st/OK1GAT/waterfall?listen=7010000&mode=CW')) && r('#st/<b>/stats') === '{"tab":"home"}' && r('#st/OK1GAT/log') === '{"tab":"home"}');
   check('a station of before: its Statistics do not come, and why', /OK1GAT's Statistics|OK1GAT&#39;s Statistics/.test(at('#st/OK1GAT/stats')) && /IonoSpotter 0\.15\.0/.test(el('#st-msg').innerHTML) && !el('#tab-station').hidden && el('#tab-home').hidden);
+  check('no time signals at the station: the page says so', /OK1GAT shows no time signals/.test(at('#st/OK1GAT/time')) && r('#st/OK2LF/time') === '{"tab":"station","call":"OK2LF","page":"time","listen":""}');
+  check('… nor a link to it among its pages', /href="#st\/OK1GAT\/waterfall"/.test(el('#qth').innerHTML) && !/\/time"/.test(el('#qth').innerHTML));
+  vm.runInContext('S.stations[0].time = true; drawQth()', ctx);
+  check('… one that decodes them: a link, and its page opens', /href="#st\/OK1GAT\/time"/.test(el('#qth').innerHTML) && vm.runInContext("whyNot('OK1GAT', 'time')", ctx) === null);
+  vm.runInContext('S.stations[0].time = false; drawQth()', ctx);
   check('one not here: offline', /OK9NIC is offline/.test(at('#st/OK9NIC/status')) && el('#nav-st-call').textContent === 'OK9NIC');
   at('');
   check('Home again', !el('#tab-home').hidden && el('#tab-station').hidden && el('#nav-st').hidden);

@@ -183,7 +183,8 @@ name aside); a second filled button; an emoji.
   mobile 390 × 844, and for Status wide 1920 × 1080 and low 1920 × 440.
   `audit.js` measures each: the page wider than the window, a box out of
   it, a cut text, a table squeezed to nothing, controls over each other,
-  a target too small, a button nobody styled, a contrast too low, a size or
+  a target too small, a page's button too low for its symbol and words,
+  a button nobody styled, a contrast too low, a size or
   a space off the scale. `fail` = to fix, exit 1; `warn` = to look at. The
   pictures and the findings: `builddir/design/index.html`,
   `report.json`.

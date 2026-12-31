@@ -79,7 +79,7 @@ S → C  {"t":"challenge","proto":1,"nonce":"<base64 32 B>","server":"<name>"}
 C → S  {"t":"hello","proto":1,"call":"OK1HRA","version":"0.12.4","build":"",
         "loc":"JO60","sess":"<base64 12 B>","pk":"<base64 32 B>",
         "sig":"<base64 64 B>","wf":false,"name":"<free text ≤ 40>",
-        "users":N,"per_ip":N,"stats":true}
+        "users":N,"per_ip":N,"stats":true,"time":true?}
 S → C  {"t":"welcome","ack":N}   |   {"t":"refused","why":"…","text":"…"}
 C → S  {"t":"spot","s":N,"ts":unix,"call":…,"mode":…,"hz":…,"snr":…,
         "wpm":…,"nocq":true?,"msg":"…"?,"ph":dB?,"how":"mrc"?,"alone":"a"?}
@@ -404,7 +404,9 @@ click lists who is connected now ("Visitors" below).
 **The rail** (Dan, 2026-12-27: "přepínání mezi serverem a klienty je
 neintuitivní … už nevím jak se dostat zpět"): **Home** (the spots; "Spots"
 until then), **Compare** and, set apart under its call, a group with the
-**Status, Statistics and Waterfall of one station** (`#nav-st`, `drawNav`).
+**Status, Statistics and Waterfall of one station** (`#nav-st`, `drawNav`) —
+and its **Time signals** while a band of it decodes them ("The waterfall
+through the server" below).
 The group is there while the filter shows one QTH alone or a page of one is
 open; the header and the rail stay the server's whatever is open, and Home
 brings back the spots as they were, the filter and the place on the page too.
@@ -429,11 +431,12 @@ over a link to a station's page or a comparison) (Dan, 2026-12-29).
   sound ends and its seat is free. The page's own reload to a new version
   waits while a frame is open.
 - The address says what is open, so Back, a reload and a link work:
-  `#compare?…`, `#st/CALL/status|stats|waterfall`, and `?listen=HZ&mode=MODE`
+  `#compare?…`, `#st/CALL/status|stats|waterfall|time`, and `?listen=HZ&mode=MODE`
   after a waterfall's (tuned once, then dropped from the address).
 - What cannot be shown says why in the page's place (`whyNot`): the station is
   offline (it opens by itself once it is back), it does not share its pages,
-  or it is a version of before whose Statistics do not come.
+  it is a version of before whose Statistics do not come, or it shows no
+  time signals.
 - The two pages' filters are two: the server's in localStorage
   `skdxc-server` (`<html data-dxc>`), the stations' in `skdxc` as on their
   own address.
@@ -504,7 +507,7 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
   the version of IonoSpotter it runs, what it heard in the age chosen (the
   page's filters by band, mode and continent kept; a mode left out stays grey
   in the bar and in brackets in the number, as in the modes' table — Dan,
-  2026-12-27), how many bands and modes it decodes now, its three pages, how
+  2026-12-27), how many bands and modes it decodes now, its pages, how
   long it is online. Under them the stations offline, the last one gone first:
   "offline last connected …" in place of what it decodes and its pages (Dan,
   2026-12-28; "Offline stations" above). They are in this table alone: the
@@ -833,9 +836,22 @@ page, its static files (.js .css .svg .woff2 .png .bin), status.json,
 /api/spots, /api/ft8|js8|wspr|jtty|ohf, /api/visitor (since 2026-12-29 the
 server answers it itself), /api/banner,
 /banner.img, the Statistics' stats.json, /api/phase_hist, /api/phase,
-/api/prop and /api/voacap, and the socket /ws/waterfall — never a POST, any
+/api/prop and /api/voacap, the Time signals' /api/time, and the socket /ws/waterfall — never a POST, any
 other /api/ or /ws/ (/api/config, /api/log, /api/db, /api/visitors,
 /api/inbox), Fast RX (rx.html), link.html.
+
+The **Time signals** (Dan, 2026-12-31: "připrav záložku Time signals v
+Panoramě"; docs/TIMESIGNALS.md) are the station's own page, as the other
+three. Its hello says `"time":true` when a band of it decodes them; the
+server passes that in /api/stations, and only then the page stands in the
+rail and among the station's links — most stations have no such band, so it
+is left out, not dimmed. A visitor of the Panorama gets what any from outside
+does (`coarse`): whole milliseconds, no scatter, the ways worked out from the
+place the station's map gives outsiders. A station of before says no `time` and
+refuses /api/time: its page is not offered. The LF band stands last in the
+station's table with the carriers it holds (`TIME=50000,60000,…` among a
+band's modes `m`; a Panorama of before leaves the word out). It is no mode
+of the comparison: nothing is spotted there, so `state` does not name it.
 
 The **Statistics** came with 2026-12-27 (Dan: "stránka statistik klienta se
 vůbec nenačte"): until then the station refused stats.json, and its page

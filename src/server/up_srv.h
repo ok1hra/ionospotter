@@ -60,7 +60,7 @@ typedef struct _SkimSrvUp SkimSrvUp;
 SkimSrvUp *skim_srv_up_new(SoupServer *srv, const SkimSrvUpConfig *cfg);
 void       skim_srv_up_free(SkimSrvUp *u);
 
-/* [{"call","loc","name","version","wf","stats","since","spots","dropped",
+/* [{"call","loc","name","version","wf","stats","time","since","spots","dropped",
  *   "on":["20m:CW",…],"spots30":N?}, …] — the stations online now;
  * spots30 from counts (station → N) when given. */
 char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts);

@@ -3721,6 +3721,15 @@ static GPtrArray *uplink_band_msgs(Hd *h) {      /* NULL-terminated */
       for (guint d = 0; d < nd; d++) { g_string_append_printf(m, "%s%s%.0f", d ? "" : D[k], d ? "," : "=", hz[d]); }
       if (nd) { g_string_append_c(m, ' '); }
     }
+    if (cb->time) {                              /* the time signals inside the band: their carriers */
+      gboolean any = FALSE;
+      for (guint k = 0; k < SKIM_TS_N; k++) {
+        if (k == SKIM_TS_DCF77P || !skim_timesig_covers(b->centre_hz, cb->rate, SKIM_TS_STATION[k].hz)) { continue; }
+        g_string_append_printf(m, "%s%.0f", any ? "," : "TIME=", SKIM_TS_STATION[k].hz);
+        any = TRUE;
+      }
+      if (any) { g_string_append_c(m, ' '); }
+    }
     g_strlcpy(u.modes, m->str, sizeof(u.modes));
     g_string_free(m, TRUE);
     const char *xc = cb->cw ? band_extractor(h, i, FALSE) : NULL, *xr = cb->rtty ? band_extractor(h, i, TRUE) : NULL;
@@ -5267,7 +5276,7 @@ static char *web_panorama(GHashTable *q, SkimHdWebWho who, guint *st, const char
   if (c->feed_call && c->feed_call[0] && c->source != SKIM_HD_SOURCE_HUB && !synthetic_mute(c)) {
     GPtrArray *m = g_ptr_array_new_with_free_func(g_free);
     SkimUpHello hi = { .proto = SKIM_UP_PROTO, .wf = c->server_on ? c->server_waterfall : TRUE,
-                       .users = c->access_users, .per_ip = c->access_per_ip, .stats = TRUE };
+                       .users = c->access_users, .per_ip = c->access_per_ip, .stats = TRUE, .time = c->time };
     g_strlcpy(hi.call, c->feed_call, sizeof(hi.call));
     g_strlcpy(hi.version, SKIMMER_VERSION, sizeof(hi.version));
     g_strlcpy(hi.build, SKIMMER_BUILD, sizeof(hi.build));
@@ -8854,7 +8863,7 @@ int main(int argc, char **argv) {
         .url = c->server_url, .url_was = strcmp(c->server_url, SKIM_HD_SERVER_URL) == 0 ? SKIM_HD_SERVER_URL_WAS : NULL,
         .call = c->feed_call, .locator = loc4, .version = SKIMMER_VERSION,
         .build = SKIMMER_BUILD, .key_path = key, .name = c->server_name,
-        .waterfall = c->server_waterfall && h->relay_key, .web_port = h->http_port > 0 ? (guint16)h->http_port : 0,
+        .waterfall = c->server_waterfall && h->relay_key, .time = c->time, .web_port = h->http_port > 0 ? (guint16)h->http_port : 0,
         .relay_key = h->relay_key, .kbps = c->server_kbps,
         .users = c->access_users, .per_ip = c->access_per_ip,   /* the server caps by them too */
       };

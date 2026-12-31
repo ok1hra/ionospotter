@@ -15,7 +15,7 @@ enum { P_IDLE, P_CONNECTING, P_CHALLENGE, P_WELCOME, P_UP };
 struct _SkimUplink {
   char *url, *host, *call, *loc, *version, *build, *name;
   char *url_was, *host_was;          /* the address of before, or NULL      */
-  gboolean wf;
+  gboolean wf, time;
   guint retry_s;
   SkimUpKey *key;
   char *pk_b64, *fp;
@@ -185,7 +185,9 @@ static const char *const RELAY_GET[] = {
   /* Statistics and what its and Status's cards open (Dan, 2026-12-27: the
    * station's pages inside the server's; until then no stats.json, as its
    * 1.4 MB went unpacked: gzip takes them to 90 kB) */
-  "/stats.json", "/api/phase_hist", "/api/phase", "/api/prop", "/api/voacap", NULL,
+  "/stats.json", "/api/phase_hist", "/api/phase", "/api/prop", "/api/voacap",
+  "/api/time",                       /* Time signals, whole milliseconds as for any visitor from outside */
+  NULL,
 };
 static const char *const RELAY_EXT[] = { ".js", ".css", ".svg", ".woff2", ".png", ".bin", NULL };
 
@@ -453,7 +455,7 @@ static void on_message(SoupWebsocketConnection *ws, gint type, GBytes *msg, gpoi
       return;
     }
     SkimUpHello h = { .proto = SKIM_UP_PROTO, .wf = u->wf, .users = u->users, .per_ip = u->per_ip,
-                      .stats = TRUE };
+                      .stats = TRUE, .time = u->time };
     g_strlcpy(h.call, u->call, sizeof(h.call));
     g_strlcpy(h.version, u->version, sizeof(h.version));
     g_strlcpy(h.build, u->build, sizeof(h.build));
@@ -628,6 +630,7 @@ SkimUplink *skim_uplink_new(const SkimUplinkConfig *cfg, GError **error) {
   u->build = g_strdup(cfg->build ? cfg->build : "");
   u->name = g_strdup(cfg->name ? cfg->name : "");
   u->wf = cfg->waterfall;
+  u->time = cfg->time;
   u->web_port = cfg->web_port;
   u->relay_key = g_strdup(cfg->relay_key);
   u->users = cfg->users;

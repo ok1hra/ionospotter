@@ -21,6 +21,34 @@ const change = async (p) => {
   await pause(300);
 };
 
+// the long-wave time signals as they are once read — the mock's stations need three minutes for it —, one of them off the
+// air: over the page's own /api/time
+const TIME_READ = `{
+  const M = { rtz: [41.2, 12.1, 3.1, 24, '1300100010201000000000213000100130'], msf: [-18.4, 7.3, -0.4, 14, 'M00000000200000000010011010010110'], rbu: [71.9, 25.7, 12.6, 6, '300100010201000000000213000100130'],
+    dcf77: [94.8, 8.3, 0.2, 21, '0000000000000000001010010110101'], dcf77p: [0, 1.6, 0, 21, '1111111111000000001010010110101'], pcsk225: [5488.2, 67.3, -0.7, 24, ''] };
+  const real = getJSON; getJSON = async (u, ...a) => {
+    const d = await real(u, ...a);
+    if (!u.startsWith('api/time') || !d.on) return d;
+    const s0 = Math.floor(d.now / 1000);
+    Object.assign(d, { ref: 'dcf77p', measured: s0 - 47, clock_ppm: 2.613 });
+    for (const s of d.stations) {
+      const m = M[s.key];
+      if (!m) continue;
+      const loc = { rtz: 180, rbu: 180, msf: 0 }[s.key] ?? 60, w = new Date((s0 - s0 % 60 + loc * 60) * 1000).toISOString().slice(0, 19).replace('T', ' ');
+      Object.assign(s, { state: s.key === 'rbu' ? 'time' : 'locked', snr: m[3], ok: s.key === 'pcsk225' ? 5210 : 873, bad: s.key === 'rbu' ? 41 : 2, bits: m[4], utc: s0, utc_at: s0 * 1000 + 4,
+        last: { utc: s0 - s0 % 60, local: w, wday: new Date((s0 + loc * 60) * 1000).getUTCDay(), offset_min: loc, dst: false, dst_change: false, leap: false, fixed: s.key === 'pcsk225', dut1_ms: { msf: -100, rbu: -80, rtz: -80 }[s.key] ?? null },
+        min: { dev_us: m[0], pc_us: m[0] + 2310, se_us: m[1], clock_ppm: 2.613, carrier_ppb: m[2], marks: 60, seconds_off: 0 } });
+    }
+    // … and as a visitor from outside gets them (window.TIME_MS): whole milliseconds, no scatter
+    if (window.TIME_MS) {
+      const ms = (v) => (v === null || v === undefined ? v : 1000 * Math.round(v / 1000));
+      d.coarse = true;
+      for (const s of d.stations) if (s.min) Object.assign(s.min, { dev_us: ms(s.min.dev_us), pc_us: ms(s.min.pc_us), se_us: null });
+      for (const w of d.hist ? [d.hist.dev, d.hist.pc] : []) for (const k of Object.keys(w)) w[k] = w[k].map(ms);
+    }
+    return d;
+  };
+}`;
 export const VIEWS = {
   desktop: { w: 1440, h: 900 },
   wide: { w: 1920, h: 1080 },
@@ -56,26 +84,7 @@ export const SCENES = {
   time: { views: MAIN, full: true, ready: "document.querySelectorAll('#time-hist svg').length > 5 && document.querySelectorAll('#time-now tbody tr').length === 7", wait: 800,
     run: async (p) => {
       await p.until("document.querySelector('#nav-time') && !document.querySelector('#nav-time').hidden", 8000);
-      // the mock's stations need three minutes to be read: as they are then, one of them off the air
-      await p.eval(`{
-        const M = { rtz: [41.2, 12.1, 3.1, 24, '1300100010201000000000213000100130'], msf: [-18.4, 7.3, -0.4, 14, 'M00000000200000000010011010010110'], rbu: [71.9, 25.7, 12.6, 6, '300100010201000000000213000100130'],
-          dcf77: [94.8, 8.3, 0.2, 21, '0000000000000000001010010110101'], dcf77p: [0, 1.6, 0, 21, '1111111111000000001010010110101'], pcsk225: [5488.2, 67.3, -0.7, 24, ''] };
-        const real = getJSON; getJSON = async (u, ...a) => {
-          const d = await real(u, ...a);
-          if (!u.startsWith('api/time') || !d.on) return d;
-          const s0 = Math.floor(d.now / 1000);
-          Object.assign(d, { ref: 'dcf77p', measured: s0 - 47, clock_ppm: 2.613 });
-          for (const s of d.stations) {
-            const m = M[s.key];
-            if (!m) continue;
-            const loc = { rtz: 180, rbu: 180, msf: 0 }[s.key] ?? 60, w = new Date((s0 - s0 % 60 + loc * 60) * 1000).toISOString().slice(0, 19).replace('T', ' ');
-            Object.assign(s, { state: s.key === 'rbu' ? 'time' : 'locked', snr: m[3], ok: s.key === 'pcsk225' ? 5210 : 873, bad: s.key === 'rbu' ? 41 : 2, bits: m[4], utc: s0, utc_at: s0 * 1000 + 4,
-              last: { utc: s0 - s0 % 60, local: w, wday: new Date((s0 + loc * 60) * 1000).getUTCDay(), offset_min: loc, dst: false, dst_change: false, leap: false, fixed: s.key === 'pcsk225', dut1_ms: { msf: -100, rbu: -80, rtz: -80 }[s.key] ?? null },
-              min: { dev_us: m[0], pc_us: m[0] + 2310, se_us: m[1], clock_ppm: 2.613, carrier_ppb: m[2], marks: 60, seconds_off: 0 } });
-          }
-          return d;
-        };
-      }`);
+      await p.eval(TIME_READ);
       await tab('time')(p); await p.until("document.querySelector('#time-hist svg')", 8000); await p.eval("document.querySelector('#time-range [data-h=\"24\"]').click()"); await pause(1500); } },
   'set-station': { views: MAIN, full: true, run: settings('station') },
   'set-receiver': { views: MAIN, full: true, run: settings('receiver') },
@@ -177,6 +186,13 @@ export const SCENES = {
   'server-st': { views: [...MAIN, 'low'], viewer: 'server', path: '/#st/OK1TST/status', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
   'server-st-stats': { views: MAIN, viewer: 'server', path: '/#st/OK1TST/stats', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelector('#chart-spots svg')", wait: 1500 },
   'server-st-wf': { views: MAIN, viewer: 'server', path: '/#st/OK1TST/waterfall', ready: "document.querySelector('.st-frame.on')", wait: 4000 },
+  'server-st-time': { views: [...MAIN, 'low'], viewer: 'server', path: '/#st/OK1TST/time', ready: "document.querySelector('.st-frame.on')?.contentDocument.querySelectorAll('#time-hist svg').length > 5", wait: 1200,
+    run: async (p) => {
+      const st = "document.querySelector('.st-frame.on')?.contentDocument";
+      await p.until(`${st}?.querySelector('#time-now tbody tr')`, 15000);
+      await p.eval(`document.querySelector('.st-frame').contentWindow.eval(${JSON.stringify(`window.TIME_MS = true; ${TIME_READ}`)})`);
+      await p.eval(`${st}.querySelector('#time-range [data-h="24"]').click()`); await pause(1500); } },
+  'server-st-notime': { views: ['desktop'], viewer: 'server', path: '/#st/DL0TST/time', ready: "document.querySelector('#st-msg [data-home]')", wait: 400 },
   'server-st-no': { views: MAIN, viewer: 'server', path: '/#st/W1TST/stats', ready: "document.querySelector('#st-msg [data-home]')", wait: 400 },
   'server-info': { views: MAIN, viewer: 'server', ready: "document.querySelector('#st-dlg[open]')", wait: 400,
     run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('#qth button[data-info=\"OK1TST\"]').click()"); } },
