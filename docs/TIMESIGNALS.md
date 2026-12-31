@@ -48,9 +48,18 @@ second is timed, and the page Time signals shows how far they are apart.
   8 and 12 time codes read, none bad. The quietest 600 Hz lay at −131 and
   −114 dBFS/Hz, so the board's own noise is at most −131: on the loop at
   least 17 dB under what the antenna brings.
+- **162 kHz the same way** (09:40–09:45 UTC the same day): −73 dBm from the
+  transmitting antenna, −53 from the loop, SNR_2500 26 and 34 dB, the second
+  marks matched 1.00 on both. 125 s hold no whole minute after the decoder
+  has locked, so the recording was played twice in a row: each antenna's
+  whole minute was read, and right. The quietest 600 Hz: −143 and −132
+  dBFS/Hz. ALS162 comes 11 dB under PCSK225 on both antennas; its way is
+  twice as long (−6 dB by the distance alone), so the input shows no steep
+  fall between 225 and 162 kHz. The transmitters' powers, the ground and the
+  antennas are not taken apart in that.
 - **Under 100 kHz nothing has been measured on the board yet** (RTZ, MSF,
-  RBU, DCF77): Fast RX tunes from 100 kHz (`fastrx.c`), and 225 kHz does not
-  say how much more the input takes away at 77.5.
+  RBU, DCF77): Fast RX tunes from 100 kHz (`fastrx.c`), and 225 and 162 kHz
+  do not say how much the input takes away at 77.5.
 
 ## The band
 
