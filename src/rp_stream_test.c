@@ -361,6 +361,66 @@ int main(int argc, char **argv) {
   g_subprocess_force_exit(proc);
   g_subprocess_wait(proc, NULL, NULL);
   g_object_unref(proc);
+
+  /* the fast variant's packer takes a 48 kHz word only after one of another
+   * rate (docs/FPGA.md, "The packer that stands"): 48 kHz alone or mostly has to
+   * stream whole, and the ring that stood while nobody streamed is no overrun */
+  printf("the fast variant, 48 kHz alone:\n");
+  g_usleep(200000);
+  proc = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &err, argv[1], "serve", "--sim-skrf-fast", "--bind", bind, "--ctl",
+                          ctl_path, NULL);
+  g_usleep(1000000);
+  st = skim_rp_stream_new(ADDR_A, port + 1);
+  skim_rp_stream_set_cb(st, cb, NULL);
+  SkimRpStreamSpec slow[2] = { { 7030000, 48000, 1 }, { 7030000, 48000, 2 } }, quick[1] = { { 14030000, 96000, 1 } };
+  guint64 f0 = frames_of(0), f1 = frames_of(1);
+  ok = skim_rp_stream_start(st, slow, 2, 0, &err);
+  g_usleep(1000000);
+  CHECK(ok && frames_of(0) - f0 > 40000 && frames_of(1) - f1 > 40000 && frames_of(0) - f0 < 60000,
+        "two streams at 48 kHz: %" G_GUINT64_FORMAT " and %" G_GUINT64_FORMAT " frames in 1 s", frames_of(0) - f0,
+        frames_of(1) - f1);
+  CHECK(st_num("overruns") == 0 && st_num("syncs") == 1, "… and no overrun from the second before the start (%.0f)",
+        st_num("overruns"));
+  skim_rp_stream_stop(st);
+  g_usleep(700000);
+  f0 = frames_of(0);
+  ok = skim_rp_stream_start(st, quick, 1, 0, &err);
+  g_usleep(700000);
+  CHECK(ok && frames_of(0) - f0 > 50000 && st_num("overruns") == 0 && st_num("syncs") == 1,
+        "stopped 0.7 s, then 96 kHz: %" G_GUINT64_FORMAT " frames in 0.7 s, no overrun (%.0f)", frames_of(0) - f0,
+        st_num("overruns"));
+  for (int m = 0; m < 2; m++) {
+    SkimRpStreamSpec all[NS];
+    for (int i = 0; i < NS; i++) { all[i] = (SkimRpStreamSpec){ 7030000, m && i == 3 ? 96000 : 48000, 1 }; }
+    skim_rp_stream_stop(st);
+    g_usleep(200000);
+    ok = skim_rp_stream_start(st, all, NS, 0, &err);
+    g_usleep(300000);
+    guint64 f[NS], least = G_MAXUINT64;
+    for (int i = 0; i < NS; i++) { f[i] = frames_of(i); }
+    const gint64 t1 = g_get_monotonic_time();
+    g_usleep(1000000);
+    for (int i = 0; i < NS; i++) { least = MIN(least, frames_of(i) - f[i]); }
+    const double s1 = (g_get_monotonic_time() - t1) * 1e-6;
+    CHECK(ok && least > 0.93 * 48000 * s1 && st_num("missing") == 0 && st_num("overruns") == 0,
+          "%d streams at 48 kHz%s: whole, the least %.1f %%, %.0f missing", m ? NS - 1 : NS, m ? " and one at 96" : "",
+          100.0 * least / (48000 * s1), st_num("missing"));
+  }
+  skim_rp_stream_stop(st);
+  g_usleep(200000);
+  ok = skim_rp_stream_start(st, quick, 1, 0, &err);
+  g_usleep(300000);
+  {
+    char *l = ctl("sim-lag 900");
+    g_usleep(1500000);
+    CHECK(has_ok(l) && st_num("overruns") == 0, "0.9 s late at 96 kHz alone: the ring lasts longer, none counted (%.0f)",
+          st_num("overruns"));
+    g_free(l);
+  }
+  skim_rp_stream_free(st);
+  g_subprocess_force_exit(proc);
+  g_subprocess_wait(proc, NULL, NULL);
+  g_object_unref(proc);
   g_unlink(ctl_path);
   g_rmdir(dir);
   printf("\n%s (%d failure%s)\n", fails ? "FAIL" : "PASS", fails, fails == 1 ? "" : "s");

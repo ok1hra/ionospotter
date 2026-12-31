@@ -112,10 +112,17 @@ static unsigned adc_hz = 122880000u;
  * them. The kernel's word is not needed for anything else: a refusal is
  * said in the status and the threads run as before. --pin 0|1 (the default
  * 1 on a board, 0 in a simulation: it runs on somebody's PC), and live by
- * `ctl pin 0|1`, so that one run can compare both. */
+ * `ctl pin 0|1`, so that one run can compare both.
+ * Measured on a 122.88-16 with 16 slots, 2026-12-31: the reader's worst lag
+ * 15 ms in place of 41; Fast RX's packets (99 %) within 8 ms in place of 12
+ * with one receiver, 18 in place of 31 with two; with four both CPUs are
+ * full and pinned was the worse (the median 7 ms, 5 without). So the
+ * threads are let go while PIN_FX_MAX fast receivers or more run. */
+#define PIN_FX_MAX 3
 enum { PIN_READER, PIN_SENDER, PIN_N };
 static struct {
   int          want;               /* -1 = by the board or the simulation       */
+  volatile int away;               /* let go: many fast receivers               */
   volatile int tid[PIN_N];         /* 0 = not running                           */
   volatile int ok[PIN_N];          /* 1 on its CPU, 0 anywhere, -1 refused      */
 } pin = { .want = -1 };
@@ -126,19 +133,34 @@ static void pin_apply(int who) {
   const long n = sysconf(_SC_NPROCESSORS_ONLN);
   cpu_set_t set;
   CPU_ZERO(&set);
-  if (pin.want > 0 && n > 1) {
+  const int on = pin.want > 0 && !pin.away && n > 1;
+  if (on) {
     CPU_SET(pin_cpu[who], &set);
   } else {
     for (long c = 0; c < sysconf(_SC_NPROCESSORS_CONF) && c < CPU_SETSIZE; c++) { CPU_SET(c, &set); }
   }
   const int r = sched_setaffinity(pin.tid[who], sizeof(set), &set);
-  pin.ok[who] = pin.want > 0 && n > 1 ? (r == 0 ? 1 : -1) : 0;
+  pin.ok[who] = on ? (r == 0 ? 1 : -1) : 0;
+}
+
+/* The fast receivers on now (sk_program). */
+static void pin_fast(int n) {
+  const int away = n >= PIN_FX_MAX;
+  if (away == pin.away) { return; }
+  pin.away = away;
+  if (pin.want > 0) {
+    for (int i = 0; i < PIN_N; i++) { pin_apply(i); }
+  }
 }
 
 /* The calling thread is that one. */
 static void pin_me(int who) {
   pin.tid[who] = (int)syscall(SYS_gettid);
   if (pin.want > 0) { pin_apply(who); }
+}
+
+static const char *pin_said(void) {
+  return pin.want <= 0 || pin.away ? "false" : pin.ok[PIN_READER] == 1 && pin.ok[PIN_SENDER] == 1 ? "true" : "null";
 }
 
 /* ---- the hardware: registers + FIFOs, or a simulation ------------------------ */
@@ -846,8 +868,16 @@ typedef struct {
   volatile uint32_t sync_gen;
   /* what the reader saw */
   uint64_t          words, ticks, peak_words, unknown, overruns, syncs;
+  uint64_t          missing;           /* a slot's samples between two that came */
   uint64_t          tick_last;         /* the last tick word's count              */
   unsigned          tick_run;          /* ticks in a row without a hole           */
+  uint64_t          hole;              /* … how many ticks                        */
+  uint8_t           want[SK_MAX];      /* each slot's stage as programmed          */
+  volatile uint8_t  fresh[SK_MAX];     /* switched on, no word of it yet           */
+  uint32_t          ena;               /* the slots on, as programmed              */
+  int               runs;              /* the packer goes on (the fast variant's   */
+  volatile int      stale;             /* … stands at times); it went on again: what */
+  uint32_t          runs_at;           /* it held from before this tick comes first */
   int               lapped;            /* … and then a hole: the writer lapped us */
   unsigned          flags, peak1, peak2, clips;
   uint64_t          clip_n[2];         /* 5-ms windows with a full-scale sample */
@@ -965,6 +995,7 @@ static int skrs_holds_inst(int k) {
 }
 
 static void fx_program_locked(void);
+static int fx_is_on(int r);
 
 /* Every slot's register from both instances' state and SKRS's: rate,
  * input, frequency, on (the receivers a streaming instance reads, SKRS's
@@ -999,6 +1030,37 @@ static void sk_program(void) {
    * slots on: from bitstream 0.4 a slot that is off holds its DDS in reset,
    * so one switched on starts at phase 0 with its new frequency that cycle
    * — slots switched on by one write (a phased pair) are coherent */
+  for (int k = 0; k < sk.nslots; k++) {
+    for (int r = 0; r < 4; r++) {
+      if ((mask[r] >> k) & 1) { sk.want[k] = (uint8_t)r; }
+    }
+    if (((ena & ~sk.ena) >> k) & 1) { sk.fresh[k] = 1; }
+  }
+  /* The fast variant's packer stands (docs/FPGA.md, "The packer that
+   * stands"; measured 2026-12-31): its merge takes a word of the fourth
+   * stream — the 48 kHz slots' and the ticks — only after a word of another
+   * one. A 48 kHz tick brings n + 1 of the fourth's (and a peak word at
+   * times) and 2, 4 or 8 a slot at 96, 192 or 384 kHz: too few of these, and
+   * the 48 kHz slots lose samples; none, and nothing reaches the ring. So as
+   * many 48 kHz slots as it takes send their 192 kHz words too, which sk_word
+   * leaves out. Nothing on: let it stand, and what went missing meanwhile is
+   * no overrun (runs_at). */
+  sk.ena = ena;
+  int others = 1;
+  if (sk.nfast) {
+    int have = 8 * __builtin_popcount(mask[0]) + 4 * __builtin_popcount(mask[1]) + 2 * __builtin_popcount(mask[2]);
+    const int need = mask[3] ? __builtin_popcount(mask[3]) + 2 : 0;
+    for (int k = 0; k < sk.nslots && have < need; k++) {
+      if ((mask[3] >> k) & 1) { mask[1] |= 1u << k; have += 4; }
+    }
+    others = have > 0;
+    for (int r = 0; r < sk.nfast; r++) { others |= fx_is_on(r); }
+    if (others && !sk.runs) {
+      sk.runs_at = sk.sim ? sk.sim_sts[5] : sk.sts[5];
+      __atomic_store_n(&sk.stale, 1, __ATOMIC_RELEASE);
+    }
+    sk.runs = others;
+  }
   sk.cfg[0] = sk.ctrl | 2u;
   sk.cfg[0] = sk.ctrl;
   sk.cfg[1] = ins;
@@ -1027,6 +1089,8 @@ static void sk_sync(void) {
   memset(sk.stage_have, 0, sizeof(sk.stage_have));
   sk.tick_run = 0;                    /* the ticks count from the sync          */
   sk.lapped = 0;
+  sk.hole = 0;
+  sk.stale = 0;
   for (int s = 0; s < sk.nslots; s++) {
     sk.slot[s].stage = -1;
     sk.slot[s].wr = 0;
@@ -1041,6 +1105,29 @@ static void sk_sync(void) {
 }
 
 static void fx_word(uint64_t w);
+
+/* A slot's word that does not simply follow the one before it: a new
+ * timeline, a gap, or one that is not for the slot. 1 = leave it out. Kept
+ * out of sk_word: that runs 2.7 million times a second on half a CPU, and
+ * these looks at every word cost 8 % of the board's CPU (2026-12-31). */
+static __attribute__((noinline)) int sk_word_odd(SkSlot *x, unsigned s, unsigned r, uint64_t full) {
+  if (r != 3 && sk.want[s] == 3) { return 1; }     /* sk_program's, to keep the packer going */
+  if (r == 3 && sk.stale) { return 1; }            /* held since the packer stood */
+  if (x->stage != (int)r || full > x->wr + 4096) {
+    /* a new rate, or the slot back from off (SKRC 4: its words stopped
+     * while the stage's index went on): a new timeline — its readers
+     * anchor afresh, nothing stale goes out */
+    x->stage = (int)r;
+    x->wr = full;
+    __atomic_add_fetch(&x->gen, 1, __ATOMIC_SEQ_CST);
+  } else if (full < x->wr) {
+    return 1;
+  } else if (full > x->wr && !sk.fresh[s]) {
+    sk.missing += full - x->wr;                    /* the FPGA lost them: they never came */
+  }
+  sk.fresh[s] = 0;
+  return 0;
+}
 
 /* One word from the ring. */
 static void sk_word(uint64_t w) {
@@ -1058,16 +1145,12 @@ static void sk_word(uint64_t w) {
     }
     sk.stage_idx[r] = full;
     SkSlot *x = &sk.slot[s];
-    if (x->stage != (int)r || full > x->wr + 4096) {
-      /* a new rate, or the slot back from off (SKRC 4: its words stopped
-       * while the stage's index went on): a new timeline — its readers
-       * anchor afresh, nothing stale goes out */
-      x->stage = (int)r;
-      x->wr = full;
-      __atomic_add_fetch(&x->gen, 1, __ATOMIC_SEQ_CST);
+    if (__builtin_expect(x->stage != (int)r || full != x->wr || (r == 3 && sk.stale), 0) &&
+        sk_word_odd(x, s, r, full)) {
+      return;
     }
     x->w[full % SK_BUF] = (w & 0x0000ffffffffffffull) | (full & 0xffff) << 48;
-    if (full >= x->wr) { __atomic_store_n(&x->wr, full + 1, __ATOMIC_RELEASE); }
+    __atomic_store_n(&x->wr, full + 1, __ATOMIC_RELEASE);
     sk.words++;
   } else if (tag == 0xff) {
     /* its count since the sync, big-endian in bytes 0 … 5: every one follows
@@ -1080,11 +1163,16 @@ static void sk_word(uint64_t w) {
     if (sk.tick_run && t == sk.tick_last + 1) {
       sk.tick_run++;
     } else {
-      if (sk.tick_run >= SK_TICK_RUN && t - sk.tick_last - 1 >= SK_TICK_HOLE) { sk.lapped = 1; }
+      if (sk.tick_run >= SK_TICK_RUN && t - sk.tick_last - 1 >= SK_TICK_HOLE && !sk.stale) {
+        sk.lapped = 1;
+        sk.hole = t - sk.tick_last - 1;
+      }
       sk.tick_run = 1;
     }
     sk.tick_last = t;
     sk.ticks++;
+    /* (a difference near 0 whenever it is looked at: 32 bits last 12 h) */
+    if (sk.stale && (int32_t)((uint32_t)t - sk.runs_at) >= 0) { sk.stale = 0; }
     sk.flags |= (unsigned)(w >> 48) & 0xff;
   } else if (tag == 0xfe) {
     sk.peak_words++;
@@ -1114,10 +1202,11 @@ static void sk_ran_over(double lag_ms) {
   const int64_t now = mono_ns();
   sk.overruns++;
   if (!lag.said_ns || now - lag.said_ns >= 10000000000LL) {
-    char more[48] = "";
+    char more[48] = "", gone[48] = "";
+    if (sk.hole) { snprintf(gone, sizeof(gone), "; %.0f ms of samples missing", (double)sk.hole / 48.0); }
     if (lag.unsaid) { snprintf(more, sizeof(more), "; %u more since the last such line", lag.unsaid); }
-    logf_("the ring ran over (the reader %.0f ms behind, the ring lasts %.0f ms) — a new sync%s", lag_ms,
-          lag.ring_ms, more);
+    logf_("the ring ran over (the reader %.0f ms behind, the ring lasts %.0f ms%s) — a new sync%s", lag_ms,
+          lag.ring_ms, gone, more);
     lag.said_ns = now;
     lag.unsaid = 0;
   } else {
@@ -1195,8 +1284,35 @@ static void sim_fx(uint64_t t);
 static uint64_t sim_burst[SK_BURST / 8];
 static unsigned sim_nb;
 
-/* A word into the simulated packer's burst; a full burst into the ring. */
+static void sim_put1(uint64_t w);
+
+/* The fast variant's merge as it is (sk_program): a word of the fourth
+ * stream goes only after another one's; its FIFO holds 512, the rest is lost. */
+static uint64_t sim_held[512];
+static unsigned sim_nheld, sim_rheld;
+static int sim_may4;
+static void sim_put4(uint64_t w) {
+  if (!sk.nfast) { sim_put1(w); return; }
+  if (sim_nheld < 512) { sim_held[(sim_rheld + sim_nheld++) % 512] = w; }
+  if (!sim_may4) { return; }
+  sim_may4 = 0;
+  sim_put1(sim_held[sim_rheld]);
+  sim_rheld = (sim_rheld + 1) % 512;
+  sim_nheld--;
+}
 static void sim_put(uint64_t w) {
+  sim_put1(w);
+  sim_may4 = 1;
+  if (sk.nfast && sim_nheld) {
+    sim_may4 = 0;
+    sim_put1(sim_held[sim_rheld]);
+    sim_rheld = (sim_rheld + 1) % 512;
+    sim_nheld--;
+  }
+}
+
+/* A word into the simulated packer's burst; a full burst into the ring. */
+static void sim_put1(uint64_t w) {
   sim_burst[sim_nb++] = w;
   if (sim_nb == SK_BURST / 8) {
     const uint32_t at = sk.sim_sts[2] & (SK_NBURSTS - 1);
@@ -1223,24 +1339,29 @@ static void *sk_sim_thread(void *arg) {
       ticks = 0;
       vf = 0;
       sim_nb = 0;
+      sim_nheld = 0;
+      sim_may4 = 1;
     }
     if (!(sk.sim_cfg[0] & 1)) { pthread_mutex_unlock(&sk.lock); continue; }
     const double t = mono_ns() * 1e-9 - t0;
-    for (int r = 0; r < 4; r++) {
-      const double rate = 384000.0 / (1 << r);
-      const uint64_t want = (uint64_t)(t * rate);
-      for (; v[r] < want; v[r]++) {
+    const uint64_t want = (uint64_t)(t * 48000.0);
+    while (v[3] < want) {
+      for (int q = 0; q < 15; q++) {      /* a tick: 8, 4, 2 and 1 vectors */
+        const int r = q < 8 ? 0 : q < 12 ? 1 : q < 14 ? 2 : 3;
+        const double rate = 384000.0 / (1 << r);
         const uint32_t mask = sk.sim_cfg[3 + r], ins = sk.sim_cfg[1];
         for (int s = 0; s < sk.nslots; s++) {
           if (!((mask >> s) & 1)) { continue; }
           const uint64_t p = sim_sample(rate, s % 8, (ins >> s) & 1, v[r]);
           const unsigned vc = (unsigned)(v[r] & 127);
-          sim_put(p | (uint64_t)((1u << 6) | ((unsigned)r << 4) | (vc & 15)) << 56 |
-                  (uint64_t)(((vc >> 4) << 5) | (unsigned)s) << 48);
+          (r == 3 ? sim_put4 : sim_put)(p | (uint64_t)((1u << 6) | ((unsigned)r << 4) | (vc & 15)) << 56 |
+                                        (uint64_t)(((vc >> 4) << 5) | (unsigned)s) << 48);
         }
+        v[r]++;
         if (r == 3) {
           ticks++;
-          sim_put(0xffull << 56 | ((ticks >> 40) & 0xff) | ((ticks >> 32) & 0xff) << 8 |
+          sk.sim_sts[5] = (uint32_t)ticks;
+          sim_put4(0xffull << 56 | ((ticks >> 40) & 0xff) | ((ticks >> 32) & 0xff) << 8 |
                   ((ticks >> 24) & 0xff) << 16 | ((ticks >> 16) & 0xff) << 24 |
                   ((ticks >> 8) & 0xff) << 32 | (ticks & 0xff) << 40);
         }
@@ -1318,6 +1439,7 @@ static int sk_init(int sim, int sim_fast) {
   sk.slot = calloc((size_t)sk.nslots, sizeof(SkSlot));
   if (!sk.slot || (sim && !sk.sim_ring)) { perror("calloc"); exit(1); }
   for (int s = 0; s < sk.nslots; s++) { sk.cfg[11 + s] = 0; }
+  for (int k = 1; k <= 6; k++) { sk.cfg[k] = 0; }   /* the slots of the agent before: off */
   sk_sync();
   pthread_t t;
   if (pthread_create(&t, NULL, sk_reader, NULL) == 0) { pthread_detach(t); }
@@ -2189,6 +2311,8 @@ static void fx_all_off_locked(void) {
   for (int r = 0; r < sk.nfast; r++) { fx[r].on = 0; }
 }
 
+static int fx_is_on(int r) { return fx[r].on; }
+
 /* The fast receivers' registers (sk_program, under sk.lock). */
 static void fx_program_locked(void) {
   if (!sk.nfast) { return; }
@@ -2204,6 +2328,7 @@ static void fx_program_locked(void) {
   for (int r = 0; r < sk.nfast; r++) { fx_write_locked(r); }
   sk.cfg[FX_EN] = en;
   fx_any = en != 0;
+  pin_fast(__builtin_popcount(en));
 }
 
 /* --sim-skrf-fast: the fast block's words — each receiver's A and B as a
@@ -3189,12 +3314,12 @@ static void status_json(FILE *f) {
   fprintf(f, ",\"needs_reboot\":%s", access("/tmp/needs-reboot", F_OK) == 0 ? "true" : "false");
   if (skrf) {
     fprintf(f, ",\"fpga\":{\"bitstream\":\"%s\",\"version\":\"%d.%d\",\"slots\":%d,\"ticks\":%llu,"
-               "\"words\":%llu,\"unknown\":%llu,\"overruns\":%llu,\"syncs\":%llu,\"flags\":%u,"
+               "\"words\":%llu,\"unknown\":%llu,\"overruns\":%llu,\"missing\":%llu,\"syncs\":%llu,\"flags\":%u,"
                "\"peak_in1\":%u,\"peak_in2\":%u,\"clips\":%u,\"clip_n1\":%llu,\"clip_n2\":%llu,"
                "\"clip_windows\":[%llu,%llu],\"clip_last\":[%lld,%lld],\"board\":\"%s\",\"adc_khz\":%u}",
             sk.nfast ? "skrf-fast" : "skrf", (sk.version >> 8) & 0xff, sk.version & 0xff, sk.nslots, (unsigned long long)sk.ticks,
             (unsigned long long)sk.words, (unsigned long long)sk.unknown, (unsigned long long)sk.overruns,
-            (unsigned long long)sk.syncs, sk.flags, sk.peak1, sk.peak2, sk.clips,
+            (unsigned long long)sk.missing, (unsigned long long)sk.syncs, sk.flags, sk.peak1, sk.peak2, sk.clips,
             (unsigned long long)sk.clip_n[0], (unsigned long long)sk.clip_n[1],
             (unsigned long long)sk.clip_n[0], (unsigned long long)sk.clip_n[1],
             (long long)sk.clip_last[0], (long long)sk.clip_last[1], sk_board(sk.bit_board)->key, sk.bit_adc_khz);
@@ -3204,7 +3329,7 @@ static void status_json(FILE *f) {
                "\"ring_ms\":%.0f,\"pin\":%s}",
             lag.cur_ms > lag.prev_ms ? lag.cur_ms : lag.prev_ms, lag.max_ms, (long long)(lag.max_at_ms / 1000),
             (unsigned long long)lag.late, lag.ring_ms,
-            pin.want <= 0 ? "false" : pin.ok[PIN_READER] == 1 && pin.ok[PIN_SENDER] == 1 ? "true" : "null");
+            pin_said());
     pthread_mutex_lock(&skrs.lock);
     char a[32] = "";
     if (skrs.on) { inet_ntop(AF_INET, &skrs.to.sin_addr, a, sizeof(a)); }
@@ -3313,7 +3438,7 @@ static void ctl_handle(int c) {
     pin.want = (int)secs;
     for (int i = 0; i < PIN_N; i++) { pin_apply(i); }
     lag.cur_ms = lag.prev_ms = 0;            /* the lag from here on is this setting's */
-    logf_("the reader and the sender %s", !pin.want ? "on any CPU"
+    logf_("the reader and the sender %s", !pin.want || pin.away ? "on any CPU"
           : pin.ok[PIN_READER] == 1 && pin.ok[PIN_SENDER] == 1 ? "on CPU 1 and CPU 0" : "could not be given their CPUs");
     fprintf(f, "ok\n");
   } else if (sk.sim && sscanf(line, "sim-lag %u", &secs) == 1 && secs <= 5000) {

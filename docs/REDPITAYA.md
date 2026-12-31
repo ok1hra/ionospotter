@@ -166,14 +166,33 @@ OK2PMU's own 122.88-16 (2026-12-30), 22 slots at 4.2 MS/s:
   ring_ms, how long the ring lasts at the rate it runs; pin}. It goes on
   into status.json `redpitaya` (from outside null) and the tile *reader*
   in Statistics → Red Pitaya.
+- **What the FPGA never sent** is told apart: `fpga.missing` counts the
+  samples a slot lacks between two that came (the FPGA dropped them), and a
+  ring that stood while no slot was on is no overrun (FPGA.md "The packer
+  that stands"; the first 0.14 on a board counted one at every start).
 - **A CPU each** (Pavel OK2PMU's): the reader on CPU 1, the sender on
   CPU 0 beside the network's interrupts, the rest where the kernel puts
   them (`pin_apply`, sched_setaffinity by thread). On by default on a
   board, off in a simulation; `--pin 0|1`, and live `ctl pin 0|1`, which
   starts the lag of the last minutes anew — so one evening on one board
   compares both. A refusal is said (`pin` null) and changes nothing else.
-  **Not measured on our own board yet**, nor with Fast RX, whose own sender
-  shares CPU 0: to be done before a release says it helps.
+  Measured on hra3's 122.88-16 (2026-12-31, the fast bitstream, 16 slots,
+  2.7 MS/s), pinned against not:
+
+  | | pinned | not |
+  |---|---|---|
+  | the reader's worst lag, nobody on Fast RX | 15, 16 ms | 40, 42 ms |
+  | Fast RX's packets, 99 % within, 1 receiver | 8 ms | 12 ms |
+  | … 2 receivers | 16, 18 ms | 31 ms |
+  | … 4 receivers | 62, 87, 88 ms | 68, 77, 79 ms (0.12: 40, 61, 73, 80) |
+  | … 4 receivers, the median | 6.3, 6.7, 7.1 ms | 3.9, 4.8, 5.1 ms |
+
+  With four both CPUs are full, so the threads are let go while three fast
+  receivers or more run (`PIN_FX_MAX`) and pinned again after.
+- **Every word counts**: `sk_word` runs 2.7 million times a second on 60 %
+  of a CPU. Three more looks at each word took 8 % of a CPU more and
+  doubled Fast RX's delay with four receivers: whatever is not for every
+  word goes into `sk_word_odd`. Measure a change of it on a board.
 - **The EEPROM's CRC-32** (U-Boot's, over the 1020 bytes after it) is
   checked and said (`hw.eeprom_crc`), never acted on: which boards and
   clones ship with a wrong one is not known.
