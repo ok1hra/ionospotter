@@ -24,6 +24,7 @@
   --type-lead-size: 16px;     --type-lead-line: 22px;       /* body-compact-02: a call, a section's title */
   --type-title-size: 20px;    --type-title-line: 28px;      /* heading-03: a page's or a dialog's title */
   --type-figure-size: 28px;   --type-figure-line: 36px;     /* heading-04: a number read across the shack */
+  --type-clock-size: 54px;    --type-clock-line: 64px;      /* heading-07: the one clock of the page Time signals */
   --weight-regular: 400;
   --weight-strong: 600;
   --track-label: .32px;                                     /* Carbon's letter-spacing at 12 px … */
@@ -133,6 +134,7 @@
   --wspr: #fa4d56;
   --ft8: #a56eff;
   --ft4: #ff7eb6;
+  --time: #d4bbff;                                          /* the long-wave time signals */
   /* a band's colour, one everywhere, by its frequency */
   --band-160m: #a56eff;
   --band-80m: #78a9ff;

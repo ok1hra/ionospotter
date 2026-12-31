@@ -28,9 +28,14 @@ const TIME_READ = `{
     dcf77: [94.8, 8.3, 0.2, 21, '0000000000000000001010010110101'], dcf77p: [0, 1.6, 0, 21, '1111111111000000001010010110101'], pcsk225: [5488.2, 67.3, -0.7, 24, ''] };
   const real = getJSON; getJSON = async (u, ...a) => {
     const d = await real(u, ...a);
+    if (u === 'status.json') { d.lf_clock = { utc_ms: Date.now() - 2.31, hold: false, minutes: 20, best: 'dcf77p' }; return d; }
     if (!u.startsWith('api/time') || !d.on) return d;
     const s0 = Math.floor(d.now / 1000);
     Object.assign(d, { ref: 'dcf77p', measured: s0 - 47, clock_ppm: 2.613 });
+    if (window.TIME_NONE) { delete M.rtz; Object.assign(d.stations.find((s) => s.key === 'rtz'), { state: 'nothing', snr: null, ok: 0, last: undefined, bits: '', min: null }); }
+    d.avg = { state: 'on', minutes: 20, need: 3, utc_ms: d.now - 2.31, pc_us: window.TIME_MS ? 2000 : 2310, sigma_us: window.TIME_MS ? null : 212, age_s: 47, path_us: window.TIME_MS ? null : 990, best: 'dcf77p', used: ['msf', 'dcf77', 'dcf77p', 'als162', 'pcsk225'] };
+    if (d.ntp) Object.assign(d.ntp, { on: true, up: true, port: 123, why: null, this_pc: false, synced: true, disp_us: 636, clients: 3, asked: 4211, refused: 2,
+      list: [['192.0.2.21', 2204, 12, 4], ['192.0.2.40', 1998, 31, 4], ['192.0.2.77', 9, 1900, 3]].map(([addr, n, ago, v]) => ({ addr, n, v, last: d.now - 1000 * ago })) });
     for (const s of d.stations) {
       const m = M[s.key];
       if (!m) continue;
@@ -38,6 +43,28 @@ const TIME_READ = `{
       Object.assign(s, { state: s.key === 'rbu' ? 'time' : 'locked', snr: m[3], ok: s.key === 'pcsk225' ? 5210 : 873, bad: s.key === 'rbu' ? 41 : 2, bits: m[4], utc: s0, utc_at: s0 * 1000 + 4,
         last: { utc: s0 - s0 % 60, local: w, wday: new Date((s0 + loc * 60) * 1000).getUTCDay(), offset_min: loc, dst: false, dst_change: false, leap: false, fixed: s.key === 'pcsk225', dut1_ms: { msf: -100, rbu: -80, rtz: -80 }[s.key] ?? null },
         min: { dev_us: m[0], pc_us: m[0] + 2310, se_us: m[1], clock_ppm: 2.613, carrier_ppb: m[2], marks: 60, seconds_off: 0 } });
+    }
+    // … on both antennas (window.TIME_AB), as in=12 gives them: MSF on IN1 alone, RBU on IN2 alone
+    if (window.TIME_AB) {
+      const A = { rtz: ['locked', 11, 19.2], msf: ['locked', 14, 7.3], rbu: ['nothing', null, null], dcf77: ['locked', 9, 15.8], dcf77p: ['locked', 9, 4.4], als162: ['seconds', 2, 44.1], pcsk225: ['locked', 21, 71.5] };
+      d.bands[0].ants = 2; d.bands[0].b_missing = !!window.TIME_GONE;
+      const wob = (v, by) => v.map((y, i) => (y === null ? null : y + by + 1.5 * Math.sin(i / 7)));
+      for (const s of d.stations) {
+        const a = A[s.key], one = s.key === 'msf' ? 0 : 1, m = s.min || {};
+        s.ant = one; if (s.min) s.min.ant = one;
+        const own = { state: s.state, ok: s.ok, snr: s.snr, se_us: m.se_us ?? null }, other = { state: 'nothing', ok: 0, snr: null, se_us: null };
+        s.ants = one ? [{ state: a[0], ok: 40, snr: a[1], se_us: a[2] }, own] : [own, other];
+        s.ab_us = s.key === 'msf' || s.key === 'rbu' ? null : { rtz: 3.4, als162: -11.8, pcsk225: 21 }[s.key] ?? 1.2;
+      }
+      if (d.hist) {
+        d.hist.cn0_a = {}; d.hist.cn0_b = {}; d.hist.ant = {};
+        for (const [k, v] of Object.entries(d.hist.cn0)) {
+          const none = v.map(() => null);
+          d.hist.cn0_a[k] = k === 'rbu' ? none : k === 'msf' ? v : wob(v, -8);
+          d.hist.cn0_b[k] = k === 'msf' ? none : v;
+          d.hist.ant[k] = v.map((y, i) => (y === null ? null : k === 'msf' ? 0 : k === 'als162' && i % 9 === 0 ? 0 : 1));
+        }
+      }
     }
     // … and as a visitor from outside gets them (window.TIME_MS): whole milliseconds, no scatter
     if (window.TIME_MS) {
@@ -49,6 +76,33 @@ const TIME_READ = `{
     return d;
   };
 }`;
+// /api/time?scope= as a station's decoder gives it, invented: a minute of 2026-12-31 21:41 UTC up to second 37
+const timePal = (key) => async (p) => {
+  await tab('waterfall')(p);
+  await p.until("document.querySelector('#wf-timep') && !document.querySelector('#wf-timep').hidden", 8000);
+  await p.eval(`{
+    const B = '00000000000000000010101000010010001010001100101001011001001';      // DCF77 for Thursday 31 December 2026 22:42
+    const real = window.fetch; let n = 0;
+    window.fetch = (u, ...a) => {
+      if (!String(u).startsWith('api/time?scope=')) return real(u, ...a);
+      const key = /scope=(\\w+)/.exec(u)[1], first = !/since=/.test(u), now = Date.now(), s0 = Math.floor(now / 1000), o = { on: true, now, station: key, rx: true, snr: 21.4, ant: 1, ok: 873, bad: 2, utc: s0, utc_at: s0 * 1000 + 4,
+        last: { utc: s0, local: '2026-12-31 22:41:00', wday: 4, offset_min: 60 }, state: 'locked' };
+      const nz = () => 5 * (Math.random() + Math.random() - 1);
+      if (key === 'pcsk225') {
+        const s3 = s0 - s0 % 3, time = (t) => ((BigInt((t - 946684800) / 3) << 7n | 64n) ^ (0x0A47554D2Bn & (1n << 37n) - 1n) | 5n << 37n).toString(16).padStart(10, '0');
+        o.frames = first ? Array.from({ length: 10 }, (_, i) => { const t = s3 - 27 + 3 * i, hex = i % 3 === 1 ? '55557065150e9364643f806c' : '555560' + time(t) + '8e21c7a4'; return { n: i + 1, ok: i % 3 !== 1, fixed: false, utc: t, hex,
+          v: Array.from({ length: 96 }, (_, k) => Math.round(((parseInt(hex[k >> 2], 16) >> (3 - (k & 3))) & 1 ? 95 : -95) + 3 * nz())) }; }) : [];
+      } else {
+        const from = first ? 0 : 38 + n++, upto = first ? 37 : 36;
+        Object.assign(o, { kind: 'level', sec: 37, bits: B.slice(0, 38), was: B.slice(0, 21) + '10000010' + B.slice(29) + '-', from_ms: -100, step_ms: 10, at_n: 37, at: now - 1200, secs: [] });
+        for (let s = from; s <= upto; s++) o.secs.push({ n: s, s, b: B[s], v: Array.from({ length: 100 }, (_, i) => { const t = 10 * i - 95; return Math.round((t >= 0 && t < (B[s] === '1' ? 200 : 100) ? 15 : 100) + nz()); }) });
+      }
+      return Promise.resolve(new Response(JSON.stringify(o)));
+    };
+    Wf.listen('LF', ${key === 'dcf77' ? 77500 : 225000}, 'TIME', '${key}'); }`);
+  await p.until("document.querySelector('.time-pal') && !document.querySelector('.time-pal').hidden", 8000);
+  await pause(2500);
+};
 export const VIEWS = {
   desktop: { w: 1440, h: 900 },
   wide: { w: 1920, h: 1080 },
@@ -58,6 +112,12 @@ export const VIEWS = {
 };
 const MAIN = ['desktop', 'tablet', 'mobile'];
 export const SCENES = {
+  // the top bar with the averaged long-wave time and two MQTT values: the most it ever holds
+  'bar-clock': { views: [...MAIN, 'wide', 'low'], ready: "!document.querySelector('#hdr-clock').hidden && document.querySelectorAll('.hdr-mqtt').length === 2 && document.querySelector('#dxc table')", wait: 500,
+    run: async (p) => { await p.eval(`{ const real = getJSON; getJSON = async (u, ...a) => { const d = await real(u, ...a);
+      if (u === 'status.json') Object.assign(d, { lf_clock: { utc_ms: Date.now() - 2.31, hold: false, minutes: 20, best: 'dcf77p' },
+        mqtt: { up: true, values: [{ value: '21.5', prefix: 'SHACK', suffix: '°C', age_s: 4 }, { value: '4.2', prefix: 'ATTIC', suffix: '°C', age_s: 9 }] } });
+      return d; }; }`); await pause(2500); } },
   status: { views: [...MAIN, 'wide', 'low'], ready: "document.querySelectorAll('#ladder tr').length > 4 && document.querySelector('#dxc table')" },
   visitor: { views: MAIN, viewer: 'lan', store: { skwhat: null, skhints: null }, ready: "document.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
   stats: { views: MAIN, full: true, run: tab('stats'), ready: "document.querySelector('#chart-spots svg')", wait: 1500 },
@@ -86,6 +146,24 @@ export const SCENES = {
       await p.until("document.querySelector('#nav-time') && !document.querySelector('#nav-time').hidden", 8000);
       await p.eval(TIME_READ);
       await tab('time')(p); await p.until("document.querySelector('#time-hist svg')", 8000); await p.eval("document.querySelector('#time-range [data-h=\"24\"]').click()"); await pause(1500); } },
+  // … RTZ not heard: at the tables' end, no plot and no code of it; as a visitor from outside, before anything is read, has the page: no NTP
+  'time-none': { views: ['desktop'], full: true, ready: "document.querySelectorAll('#time-hist svg').length > 4 && !document.querySelector('#time-codes-no').hidden", wait: 800,
+    run: async (p) => {
+      await p.until("document.querySelector('#nav-time') && !document.querySelector('#nav-time').hidden", 8000);
+      await p.eval('window.TIME_NONE = 1;');
+      await p.eval(TIME_READ);
+      await tab('time')(p); await p.until("document.querySelector('#time-hist svg')", 8000); await pause(800); } },
+  // the palette TIME, its seconds drawn here from the codes' own rules: DCF77 half way through a minute, and PCSK225's frames
+  'time-pal': { views: MAIN, run: timePal('dcf77'), ready: "document.querySelectorAll('.time-pal .tp-fields > div').length > 8", wait: 500 },
+  'time-pal-frames': { views: ['desktop', 'mobile'], run: timePal('pcsk225'), ready: "document.querySelectorAll('.time-pal .tp-fields > div').length === 5", wait: 500 },
+  // … on both antennas: the column antenna, the card that compares them, the signal as each hears it
+  'time-ab': { views: MAIN, full: true, ready: "document.querySelectorAll('#time-hist svg').length > 5 && document.querySelectorAll('#time-ants-t tbody tr').length === 7", wait: 800,
+    run: async (p) => {
+      await p.until("document.querySelector('#nav-time') && !document.querySelector('#nav-time').hidden", 8000);
+      await p.eval('window.TIME_AB = 1;');
+      await p.eval(TIME_READ);
+      await tab('time')(p); await p.until("document.querySelector('#time-hist svg')", 8000);
+      await p.eval("document.querySelector('#time-range [data-h=\"24\"]').click(); document.querySelector('#time-what [data-w=\"cn0\"]').click()"); await pause(1500); } },
   'set-station': { views: MAIN, full: true, run: settings('station') },
   'set-receiver': { views: MAIN, full: true, run: settings('receiver') },
   // the card of a managed Red Pitaya (the mock station has none): one with an
@@ -109,6 +187,17 @@ export const SCENES = {
       await p.eval("rpRender(); document.querySelector('#rp-card').scrollIntoView()");
     } },
   'set-bands': { views: MAIN, full: true, run: settings('bands') },
+  // the time signals' band on both antennas: its antenna's choice, no Φ in the board's diagram, no way of combining asked
+  'set-lf-ab': { views: MAIN, ready: "document.querySelector('#band-rows tr[data-seg=LF] [data-k=input]').value === '12'", wait: 500,
+    run: async (p) => {
+      await settings('bands')(p);
+      await p.until("document.querySelector('#band-rows tr[data-seg=LF] [data-k=input]')", 8000);
+      await p.eval(`{
+        for (const [n, v] of [['radio.type', 'hpsdr-p1'], ['rp.stream', 'skrs']]) { const e = document.querySelector('[name="' + n + '"]'); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); }
+        const e = document.querySelector('#band-rows tr[data-seg=LF] [data-k=input]'); e.value = '12'; e.dispatchEvent(new Event('change', { bubbles: true })); }`);
+      await pause(500);
+      await p.eval("document.querySelector('#band-rows tr[data-seg=LF]').scrollIntoView({ block: 'center' })");
+    } },
   'set-decoders': { views: MAIN, full: true, run: settings('decoders') },
   // station.sh runs the test signal, which goes nowhere (synthetic_mute): the form as a Red Pitaya's here, the test signal's beside it
   'set-spots': { views: MAIN, full: true, run: async (p) => { await settings('spots')(p); await p.eval("document.querySelector('[name=\"radio.type\"]').value = 'hpsdr-p1'; drawRoutes(); inlineWarn()"); await pause(300); } },

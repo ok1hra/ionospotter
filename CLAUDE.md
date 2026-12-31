@@ -417,9 +417,24 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   time,rate=192`; `src/headless/timesig_dec.c`, `timesig.c`, `timesig_synth.c`
   = the test signal only; `web/timesig.js`, `/api/time`) — RTZ … PCSK225 in one
   192-kHz band, each decoded and its second timed; two stations are compared on
-  the same samples, never by the PC's clock. One antenna, never a worker; no
-  spots (`time_only`); from outside whole milliseconds. Gates `timesig`,
-  `timesig-band`, `config`. → docs/TIMESIGNALS.md.
+  the same samples, never by the PC's clock. On both antennas (`in=12`) each is
+  decoded alone, never combined, a station taken from the surer one
+  (`pick_ants`). Never a worker; no spots (`time_only`); from outside whole
+  milliseconds. Gates `timesig`, `timesig-band`, `timesig-ab`, `config`.
+  → docs/TIMESIGNALS.md.
+- **The averaged clock and the NTP server** (`avg_minute` in timesig.c,
+  `SIGNAL[]`, `skim_timesig_path_us`; `[ntp]`, off; `src/headless/ntpd.c`) —
+  UTC from every locked station against `CLOCK_MONOTONIC_RAW`, the ways, the
+  signals' own lateness and the receive path taken off; this PC's clock is
+  never read for it nor set by it. NTP to private addresses only, client
+  questions only, nothing amplified. A change of the bitstream's filters or of
+  the agent's transport = the path measured anew. Port 123 needs a right the
+  unit must give. Gates `ntp`, `timesig-ab`. → docs/NTP.md, docs/TIMESIGNALS.md
+  ("The averaged clock").
+- **The palette TIME** (`web/time-palette.js`, `/api/time?scope=`) — how MSF,
+  DCF77 (amplitude, phase), ALS162 and PCSK225 are read; the six stations' calls
+  on every waterfall that has them (`timeHere`). → docs/TIMESIGNALS.md ("The
+  palette TIME"), docs/WATERFALL.md.
 - **The igate** (`[aprsis]`, `[sondehub]`, off; `[feed] aprsis=`,
   `sondehub=`; `src/headless/igate.c`, `js8_aprs.c`) — OHF's OHFD frames
   and APRS stream and JS8's @APRSIS go to APRS-IS and SondeHub, receive
@@ -553,7 +568,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   (`#nav-pano`).
   → docs/WEB.md ("Rules")
 - **The top bar** (`renderStatus` in app.js, `drawHead` in server-app.js) —
-  CPU (process + helpers, of the machine) | MQTT | telnet | OPs
+  the long-wave time while it runs (`lfClock`, the station's bar only) | the
+  receiver | CPU (process + helpers, of the machine) | MQTT | telnet | OPs
   (`online_note`, 15 s) | version, apart by `HDR_SEP`; a click on the bar
   folds the picture. What both headers show is changed in both. →
   docs/WEB.md ("The top bar")

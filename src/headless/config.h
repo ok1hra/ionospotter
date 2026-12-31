@@ -118,6 +118,10 @@
  *            (1 | 2: for a program that cannot choose, a band shared on
  *            both), clients (1–8; 4), mbps (200): this PC as a Red Pitaya
  *            on the LAN, HPSDR P1 on UDP 1024 (p1share.h, docs/SHARE.md)
+ *   [ntp]    enabled (default false), port (123), path_us (blank = worked
+ *            out; −5000–50000): an NTP server for the LAN on the averaged
+ *            clock of the time signals (ntpd.h, docs/NTP.md); the receive
+ *            path counts for that clock with the server off too
  *   [thermal] enabled (default false), limit_c (40–110 °C; empty = the CPU
  *            sensor's critical temperature − 15 °C, else 80), average_min
  *            (5), restore_margin_c (3), probe_every_min (30; 0 = never),
@@ -270,8 +274,8 @@ typedef struct {
   gboolean     jtty;                  /* JTTY on its dials (WSJT-X 3.3)       */
   gboolean     ohf;                   /* OHF (open-hf-2800) on its dials       */
   gboolean     time;                  /* the long-wave time signals inside it
-                                       * (timesig.h): no spots, on this PC and
-                                       * one antenna only                      */
+                                       * (timesig.h): no spots, on this PC only;
+                                       * phased = each antenna decoded alone    */
   gboolean     digi_named;            /* the line names one (or "none")      */
   SkimSchedule sched[SKIM_HD_SCHED_N];/* [schedule] <band>[.<mode>] (utc= is
                                        * the band's): none = always          */
@@ -397,6 +401,10 @@ typedef struct {
                                        * picture, for everyone; NULL = none   */
   char            *page_offline_text; /* [page] offline_text: on the receiver-
                                        * offline card (why it is down); NULL  */
+  /* [ntp] (ntpd.h): an NTP server on the averaged long-wave time */
+  gboolean         ntp_on;
+  guint16          ntp_port;          /* 123                                      */
+  double           ntp_path_us;       /* the receive path; NAN = worked out       */
   /* [mqtt] (mqtt.h): values from an MQTT broker in the page's top bar —
    * [0] topic/prefix/suffix, [1] topic2/prefix2/suffix2 (SKIM_HD_MQTT_TOPICS) */
   gboolean         mqtt_on;
@@ -782,5 +790,8 @@ gboolean skim_hd_config_sun(const SkimHdConfig *c, gint64 t, int *rise, int *set
 guint skim_hd_band_sched_off(const SkimHdBand *b, int m, int rise, int set);
 /* The modes band b decodes, as SKIM_HD_M_* bits. */
 guint skim_hd_band_mode_bits(const SkimHdBand *b);
+/* Nothing but the time signals: no spots, and with both antennas (phased)
+ * nothing that combines them. */
+gboolean skim_hd_band_time_only(const SkimHdBand *b);
 
 G_END_DECLS

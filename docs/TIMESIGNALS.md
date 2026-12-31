@@ -7,22 +7,24 @@ second is timed, and the page Time signals shows how far they are apart.
 
 | | |
 |---|---|
-| Config | a band's mode `time`: `LF=138000 time,rate=192`. Off unless a band has it |
+| Config | a band's mode `time`: `LF=138000 time,rate=192`. Off unless a band has it. On both antennas: `in=12` (or `ip=ab`) |
 | Decoder | `src/headless/timesig_dec.c`/`.h`: one signal from its baseband at 2 kHz; pure (samples in, marks and codes out), no thread, no clock |
 | Product | `src/headless/timesig.c`/`.h`: the front ends, the board's clock, the comparison, the day files, the JSON |
 | Test signal | `src/headless/timesig_synth.c`: the signals as sent — for the gate and `[radio] type=mock`; the decoder never uses it |
-| Page | `web/timesig.js`, `#tab-time`; the rail's button only while a band decodes them |
-| Endpoint | `GET /api/time?hours=&ref=`; status.json `timesig`, a band's `time_only` |
-| Gates | `timesig` (each decoder), `timesig-band` (all of them at 192 kHz through the module), `config` |
+| Page | `web/timesig.js`, `#tab-time`; the rail's button only while a band decodes them. `web/time-palette.js`: the waterfall's palette TIME |
+| Endpoint | `GET /api/time?hours=&ref=`, `?scope=<station>&since=<n>` (the palette); status.json `timesig`, a band's `time_only` |
+| The clock's use | `[ntp]`: docs/NTP.md |
+| Gates | `timesig` (each decoder), `timesig-band` (all of them at 192 kHz through the module), `timesig-ab` (a band on both antennas), `config` |
 | By hand | `ionospotter-timesig-replay` (a recording), `ionospotter-timesig-test sweep [station]` (the method's own error) |
 
 ## Rules
 
-- **One antenna, on the PC with the radio.** `ip=ab`, `in=12` and `@worker` are
-  config errors with `time`: the deviations are measured on one receiver's
-  sample clock and against this PC's clock, and a hub's wire or a phased pair
-  would put its own delays in. The band's schedule and the thermal guard hold
-  for it as for any band.
+- **On the PC with the radio.** `@worker` is a config error with `time`: the
+  deviations are measured on one board's sample clock and against this PC's
+  clock, and a hub's wire would put its own delays in. The band's schedule and
+  the thermal guard hold for it as for any band.
+- **Two antennas are never combined** ("Both antennas"): a sum with weights
+  that follow the signal would turn its phase and move its second.
 - **The deviation between two stations never uses the PC's clock.** Both are
   timed on the same samples in the same minute. "Late here" does use it, and
   carries the network's and the board's delay.
@@ -59,9 +61,12 @@ second is timed, and the page Time signals shows how far they are apart.
   twice as long (−6 dB by the distance alone), so the input shows no steep
   fall between 225 and 162 kHz. The transmitters' powers, the ground and the
   antennas are not taken apart in that.
-- **Under 100 kHz nothing has been measured on the board yet** (RTZ, MSF,
-  RBU, DCF77): Fast RX tunes from 100 kHz (`fastrx.c`), and 225 and 162 kHz
-  do not say how much the input takes away at 77.5.
+- **Under 100 kHz DCF77 is read on the board** (hra3, v0.22.0, 2026-12-31,
+  half an hour from about 19:10Z, one antenna): locked by its amplitude and by
+  its phase, C/N0 40 dB-Hz against 51 of ALS162 and 54 of PCSK225, the
+  second to ± 16–35 µs and ± 3–13 µs a minute. RTZ showed a carrier at most,
+  MSF and RBU nothing: whether that is the input, the antenna or the way is
+  not taken apart.
 
 ## The band
 
@@ -77,6 +82,51 @@ row LF in Settings moves its centre with its rate to hold the most:
 
 Several bands may have `time`; a station is taken by the first that holds it.
 Stations of two bands are not compared with each other (two receivers).
+
+## Both antennas
+
+`in=12` or `ip=ab` on the band's line (Settings → Bands & modes → LF: *both —
+the better*), Dan, 2026-12-31: "dopiš dekódování obou antén zvlášť s
+výběrem lepší". Refused until then.
+
+- **Each antenna has decoders of its own**, fed its own IQ (`rx_iq2_cb`'s A and
+  B, never the band's combination, also when CW is phased on the same band).
+  One index is one instant on both: one ADC clock, two slots of the bitstream
+  under one sample counter, or the agent's stamps (docs/PHASING.md). So two
+  stations taken from different antennas are still compared on one clock.
+- **A station is taken from the antenna whose second is the surer**
+  (`pick_ants`, once a minute): the ratio of the two standard errors, its
+  median over the last 15 minutes; a minute that one antenna alone measured
+  counts for that one. The error, not the SNR: it is what the page compares,
+  and it sees a pulse or a neighbour that the carrier's SNR does not. With no
+  second measured on either (a bare carrier) the stronger carrier, by 3 dB.
+- **It leaves an antenna only for one 1.4 times better**, on at least 5
+  minutes. One minute's standard error comes from six parts of it, so it
+  scatters by about a third; the median of 15 log ratios by some 0.15, and
+  log 1.4 is over twice that: two equal antennas seldom change places. The
+  choice counts for the minutes after it, never for those it was made of.
+- **A minute the chosen antenna did not measure** is taken from the other. The
+  state and the code shown are the chosen antenna's, unless the other has
+  read more.
+- **IN2 after IN1** on the page is what the two differ by for one station (the
+  median of the last 15 minutes both measured). It stays in *late by* when a
+  station and the reference come from different antennas; nothing is taken off
+  for it. An untuned antenna should make it a few µs at most; a tuned loop or a
+  narrow preamplifier can make more.
+- **Antenna B gone** (IP B taken by another, a stream lost): zeros to its
+  decoders, IN1 goes on alone, the page says so (`b_missing`, after 2 s).
+- It costs a second slot (or receiver) and the decoders' CPU twice.
+- The band's waterfall shows IN1. The band is in no list of phased bands.
+- A band on one antenna is as before, its files too.
+
+`GET /api/time` then has a band's `ants`, `b_missing`, a station's `ant` (0 =
+IN1, 1 = IN2), `ants` (each one's state, SNR, error), `ab_us`, the minute's
+`ant`, and over time `cn0_a`, `cn0_b`, `ant`. From outside no `se_us`, no
+`ab_us`.
+
+**Not measured on the air yet.** The gate's stations are synthetic: one on
+each antenna alone, two on both with one 14 dB down, and one that changes
+sides, which the choice follows after some 5 minutes.
 
 ## The signals
 
@@ -133,6 +183,119 @@ DCF77 0 … +7, its phase −4 … +8, ALS162 ±18, PCSK225 −35 … +1.
 The reference, unless one is picked: the first that has the minute of DCF77
 phase, DCF77, MSF, ALS162, RBU, RTZ, PCSK225 (the smallest error first).
 
+## The averaged clock
+
+One UTC from all of them (Dan, 2026-12-31): the page's large clock and the NTP
+server's (`avg_minute`, `avg_line` in timesig.c). It is kept against
+`CLOCK_MONOTONIC_RAW`, which nothing sets or slews. This computer's own clock
+would not do: on hra3 it went 5 ms aside in a quarter of an hour under
+systemd-timesyncd.
+
+Each minute, for each **locked** station: when its second came (raw) − the
+UTC it is − its way here (the ground, the speed of light) − the receive path −
+what the signal itself comes late by. Then:
+
+1. The largest set that agrees (each within what it is known to) is taken; the
+   rest is left out of this minute. A station that sends wrong, or comes by the
+   sky, does not pull the clock.
+2. Their mean, each weighed by 1/(its error² + how well its lateness is
+   known²). DCF77 counts once, by its phase when it has it.
+3. A weighted line through the last 20 minutes gives the clock and the
+   computer's rate; a minute over 1 ms off the line is skipped, three in a row
+   start it anew.
+
+It runs after three minutes. With no station it goes on by its line, less and
+less sure (0.2 ppm of the time gone), says so after 3 minutes, and stops after
+4 hours. It needs the locator. A leap second: told by the stations, believed
+after five codes in a row and before 1 January or 1 July alone; from that
+second the clock is off for 5 minutes, then starts anew.
+
+**How sure.** σ on the page = the scatter, what the signals' lateness is known
+to, and the receive path's own error, which is most of it (±200 µs).
+
+### What a signal comes late by
+
+A decoder times its template; a transmitter is not one. Measured on hra3 on
+2026-12-31 from 19 UTC against DCF77's phase, whose chips are the sharpest,
+medians of minutes (`SIGNAL[]`):
+
+| | late, µs | taken as known to, µs |
+|---|---|---|
+| DCF77 phase | 0 (the reference) | 10 |
+| DCF77 | +90 (84 there; 90–105 at two places before) | 25 |
+| ALS162 | −420 (the middle 80 %: −472 … −371) | 150 |
+| PCSK225 | +5490 (its phase slews over a whole bit) | 200 |
+| MSF, RTZ, RBU | 0: not measured on the air here | 150, 300, 300 |
+
+One receiver, one evening. The sky wave is in it for the far ones: by day
+ALS162 may read otherwise.
+
+### The receive path
+
+From the antenna to the computer's clock (`skim_timesig_path_us`). On
+IonoSpotter's own bitstream the filters are worked out from their lengths (the
+CIC stages, the FIR, a half-band a halving of the rate):
+
+| rate | filters, µs |
+|---|---|
+| 384 kHz | 180 |
+| 192 kHz | 490 |
+| 96 kHz | 800 |
+| 48 kHz | 1419 |
+
+To that the agent's reading (it polls the DMA), the wire, the threads.
+Measured whole at 192 kHz on hra3 (2026-12-31 19:56–20:11 UTC, 15 rounds
+against the NTP servers of CESNET, CZ.NIC and PTB, 5.7 ms there and back):
+DCF77's phase came 1026 µs late in the median, scatter 229 µs. So **500 µs
+beside the filters, known to ±200** — the internet's own asymmetry is in both
+numbers. HPSDR Protocol 1 (Pavel Demin's bitstream): 900 ± 500 µs, **not
+measured**. `[ntp] path_us` replaces it all: whoever has a GPS clock on the
+LAN compares and puts the right one there.
+
+An exact one would need the agent to send pairs (its time, its sample count):
+not built.
+
+## The page
+
+- **The large clock** is the averaged one; before it runs the best station's
+  own as it is read, and the words beside it say which. The browser puts it
+  onto its own clock by the quickest of its last ten answers (half the way
+  there and back).
+- **In the top bar** on every tab, with the date, only while the averaged
+  clock runs (status.json `lf_clock`; WEB.md "The top bar").
+- **Sorted by SNR**, as it is shown (whole dB, so two alike do not change
+  places at every answer), what is not heard last. **The best** = the
+  strongest that is locked: its row lit in every table and its plot marked.
+  It is not the reference, nor the one that weighs the most in the clock:
+  DCF77's phase is the exactest at any strength.
+- **No empty rows**: a plot only for a station with a point in the range, a
+  code only for one something was read of; the others are named under them.
+  The clocks' table keeps all, for their state.
+- A name is a link to the waterfall on its carrier
+  (`#listen=77500&mode=TIME`), for the stations of Europe with the palette.
+
+## The palette TIME
+
+How a signal is read (Dan, 2026-12-31: "vizualizace dekodovani evropskych
+stanic (bez ruska)"): MSF, DCF77 by its amplitude and by its phase, ALS162,
+PCSK225. Every second from its own mark on, as the decoder has it
+(`skim_ts_dec_scope`, 100 points of 10 ms from −100 ms on), never against
+another clock:
+
+- **the newest second**: the level, the phase, or for DCF77's phase the sum
+  along the 512 chips; under it dashed what the symbol read should look like,
+  shaded where a 0 and a 1 differ;
+- **the minute**, a column a second, under each its symbol, and the fields
+  they make; the last minute's pale until this one gets there;
+- **the fields**, each with its value and its parity;
+- **PCSK225**: a frame of 96 bits, the last ten, and the five bytes of time
+  turned back (the scrambling, the count of 3 s since 2000).
+
+`/api/time?scope=<station>&since=<n>` once a second while it is open: the
+seconds since number n (14 kept). In it only what is on the air, so outsiders
+get it whole. In the picture itself each field stands beside the carrier once
+it is whole ("hour 22"); from 12 rows a second on each symbol too.
+
 ## Losses and restarts
 
 Lost IQ (the monotonic clock ahead of the samples by over 0.25 s for 3 s) is
@@ -143,8 +306,10 @@ A new run has a new number: the places of two runs are never compared.
 
 `<state>/ionospotter/timesig/YYYY-MM-DD.tsv`, 31 days: unix time of the
 minute's middle, run, station, place in the second µs, against the PC µs, whole
-seconds, standard error µs, C/N0 dB-Hz, the board's clock ppm, marks. The last
-48 h are read back at the start. About 0.7 MB a day.
+seconds, standard error µs, C/N0 dB-Hz, the board's clock ppm, marks. A band on
+both antennas has a line for each, with two more columns: `a` or `b`, and 1 at
+the one the minute was taken from. The last 48 h are read back at the start,
+and a station goes on from the antenna it was on. About 0.7 MB a day an antenna.
 
 ## Sources
 

@@ -991,7 +991,8 @@ static void p1_status(SkimIqSource *s, SkimIqSourceStatus *o) {
       if (!b_gone) { g_snprintf(pct, sizeof(pct), " %.0f %%", 100.0 * share); }
       g_strlcat(o->state, "; ", sizeof(o->state));
       g_strlcat(o->state, p->base.cfg->band[b].name, sizeof(o->state));
-      g_strlcat(o->state, " phased: IN1 alone", sizeof(o->state));
+      g_strlcat(o->state, skim_hd_band_time_only(&p->base.cfg->band[b]) ? " on both antennas: IN1 alone" : " phased: IN1 alone",
+                sizeof(o->state));
       g_strlcat(o->state, pct, sizeof(o->state));
       g_strlcat(o->state, !stamps ? (p->from_share ? " (the share sends no stamps)" : " (no agent 0.4 stamps)")
                           : p->base.cfg->band[b].same_ip || p->from_share ? " (IN2 missing)" : " (IP B missing)",

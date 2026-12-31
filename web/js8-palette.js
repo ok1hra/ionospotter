@@ -344,6 +344,7 @@ const Js8Pal = (() => {
     const was = open;
     if (v && !was && typeof Ft8Pal !== 'undefined' && Ft8Pal.isOpen()) Ft8Pal.close();
     if (v && !was && typeof JttyPal !== 'undefined' && JttyPal.isOpen()) JttyPal.close();
+    if (v && !was && typeof TimePal !== 'undefined' && TimePal.isOpen()) TimePal.close();
     if (v && !was && typeof WsprPal !== 'undefined' && WsprPal.isOpen()) WsprPal.close();
     open = !!v;
     if (open && !el) build();

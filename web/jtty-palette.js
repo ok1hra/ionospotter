@@ -350,7 +350,7 @@ const JttyPal = (() => {
     const was = open;
     if (typeof SkCalls !== 'undefined' && !!v !== was) SkCalls.want(!!v);
     for (const P of [typeof Ft8Pal !== 'undefined' ? Ft8Pal : null, typeof Js8Pal !== 'undefined' ? Js8Pal : null,
-      typeof WsprPal !== 'undefined' ? WsprPal : null]) { if (v && !was && P && P.isOpen()) P.close(); }
+      typeof WsprPal !== 'undefined' ? WsprPal : null, typeof TimePal !== 'undefined' ? TimePal : null]) { if (v && !was && P && P.isOpen()) P.close(); }
     open = !!v;
     if (open && !el) build();
     el.hidden = !open;

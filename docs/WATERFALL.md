@@ -165,6 +165,11 @@ many µs a block — the gate's costly listener.
   over JS8's and FT8's windows), OHF yellow-green; each labelled "… RX", a dial its
   palette opens on but the station does not decode "· not decoded"
   (`idleDials`).
+- **The long-wave time signals** (2026-12-31, Dan: "v LF waterfall maji byt
+  oznacene time signaly svou callsign"; `timeHere`): RTZ, MSF, RBU, DCF77,
+  ALS162 and PCSK225, each ± 500 Hz with its call, on any band whose picture
+  has them, decoded or not. The call stands level beside the band's edge, or
+  upright as the others where the next one is under 34 px away (a phone).
 - **A strip in place of the calls** (2026-12-07, Dan: side by side they
   ran over half the band): a digital window whose calls do not fit its
   width (11 px a call) is drawn as a strip as wide as the window with
@@ -225,6 +230,13 @@ as their longest message on one line (`palNeed`: up to 40 characters for
 FT8, 44 for JS8 — a longer one wraps), only wider while open, and not once
 resized by hand (Dan, 2026-12-05). The WSPR palette (`web/wspr-palette.js`)
 lists `/api/wspr?dial=&since=` over 3 h, as WSJT-X does.
+
+**TIME** (`web/time-palette.js`, TIMESIGNALS.md "The palette TIME") is one of
+the digital palettes too: its dials are the carriers ± 1 kHz, its button is
+there only while a band received holds one of them (`Wf.bandsAt`). It plays no
+sound. It takes the height down to the window's edge, and for the first 9 s
+goes with the picture (the page's own picture rolls up over it), unless it
+was moved.
 
 ### The extractor's calls in the palettes
 

@@ -52,6 +52,9 @@ https_port=0
 enabled=false
 [peers]
 enabled=false
+[ntp]
+enabled=true
+port=$((GP + 9))
 [voacap]
 enabled=false
 [update]

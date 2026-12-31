@@ -81,6 +81,7 @@ typedef struct {
   double   freq_hz;                     /* off the baseband's 0 Hz                */
   gint64   utc;                         /* locked/time: the second below is       */
   double   n;                           /* the newest second mark's sample index  */
+  gint64   count;                       /* … that second in the decoder's own count (skim_ts_dec_scope) */
   double   sec_len;                     /* samples a second                       */
   double   match;
   guint    minute_sec;                  /* the newest second within its minute (0–59), 60 = not known */
@@ -104,6 +105,35 @@ void       skim_ts_dec_status(const SkimTsDec *d, SkimTsStatus *out);
 guint64    skim_ts_dec_samples(const SkimTsDec *d);
 SkimTsId   skim_ts_dec_id(const SkimTsDec *d);
 const char *skim_ts_state_name(SkimTsState s);
+
+/* ---- what a decoder sees, for a picture of it (the palette TIME) ---- */
+/* A second laid from its own mark on: SCOPE_FROM_S before it, SCOPE_N points
+ * of 10 ms. DCF77, MSF, RBU, RTZ: the carrier's level, 100 = full. ALS162: its
+ * phase, 100 = 1 rad. DCF77's phase: its code against the 512 chips, added up
+ * along the second — it climbs to 100 for a 0, falls to −100 for a 1. */
+#define SKIM_TS_SCOPE_N       100
+#define SKIM_TS_SCOPE_FROM_S  (-0.1)
+typedef struct {
+  gint64   sec;                         /* the decoder's own count of it          */
+  guint    minute_sec;                  /* 0–59, 60 = not known                   */
+  char     sym;                         /* as SkimTsStatus.bits                   */
+  gint8    v[SKIM_TS_SCOPE_N];
+} SkimTsScopeSec;
+/* The seconds after number `since` still held, the oldest first; at most max. */
+guint      skim_ts_dec_scope(const SkimTsDec *d, gint64 since, SkimTsScopeSec *out, guint max);
+/* PCSK225: a frame, bit by bit: how far each lay from the middle (±100 = a
+ * whole step), what was read (its RS code's corrections in it). */
+#define SKIM_TS_FRAME_BITS 96
+typedef struct {
+  gint64   count;                       /* frames seen, this one with them        */
+  gboolean ok, fixed;
+  gint64   utc;
+  gint8    lv[SKIM_TS_FRAME_BITS];
+  guint8   f[SKIM_TS_FRAME_BITS / 8];
+} SkimTsFrame;
+guint      skim_ts_dec_frames(const SkimTsDec *d, gint64 since, SkimTsFrame *out, guint max);
+/* The whole minute before the one under way, as SkimTsStatus.bits ("" = not all). */
+void       skim_ts_dec_minute_was(const SkimTsDec *d, char out[61]);
 
 /* Unix time of a UTC date and back (the proleptic Gregorian calendar). */
 gint64 skim_ts_unix(int y, int mo, int d, int h, int mi, int s);

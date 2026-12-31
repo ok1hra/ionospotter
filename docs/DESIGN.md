@@ -60,7 +60,7 @@ comment.
 
 | | tokens | values |
 |---|---|---|
-| Type | `--type-label-*` `body` `lead` `title` `figure` | 12/16 · 14/20 (18 in a row) · 16/22 · 20/28 · 28/36 |
+| Type | `--type-label-*` `body` `lead` `title` `figure` `clock` | 12/16 · 14/20 (18 in a row) · 16/22 · 20/28 · 28/36 · 54/64 (one clock: Time signals) |
 | | `--weight-regular`, `--weight-strong` | 400, 600; no other |
 | | `--font-sans`, `--font-mono` | IBM Plex Sans Condensed; Plex Mono for the log, code and decoded text |
 | Space | `--space-1` … `--space-10` | 2 4 8 12 16 24 32 40 48 64 |
@@ -136,6 +136,7 @@ width in a media query.
 | **Field** | `--layer-2` on a tile, a line under it, its label over it in `--type-label`, its note under it; an error red with the reason under it |
 | **Tick** | the page's own box, 16 px in a 24-px target; the words beside it are the label |
 | **Data table** (`.grid`) | head `--layer-2`, label size strong; rows `--row` (live) or 32; a line between rows; **numbers right, words left, the head as its column**; `tabular-nums` |
+| **The best of a table** (`.ts-best`, `.ts-tag`) | the row on `--accent-soft` with a blue edge, and the word *best* by its name: the one the station itself chose, not one that was picked (`--selected`) |
 | **Tag** (`.fchip`, `.lg-tag`) | `--radius-tag`; yellow while it says that something is hidden; its × removes it |
 | **Menu, tip** | `--layer-2`, `--shadow-menu`, `--z-menu` |
 | **Palette** (`.rtty-pal`, `.ft8-pal`) | one frame for all: a head with the mode in its colour, its tools, gear and close; `--z-float` |

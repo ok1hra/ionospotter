@@ -731,9 +731,18 @@ int main(void) {
             parse(&c, "[radio]\ntype=mock\nrate=48000\n[bands]\nLF=138000 time,rate=192\n", NULL) && c.band[0].rate == 192000);
       check("time: a file's old [ft8] stays the way it was",
             parse(&c, "[bands]\nLF=138000 time\n40m=7074000 cw\n[ft8]\nenabled=true\n[station]\ncall=OK1HRA\n", NULL) && c.band[1].ft8 == (parse(&c, "[bands]\n40m=7074000 cw\n[ft8]\nenabled=true\n[station]\ncall=OK1HRA\n", NULL) && c.band[0].ft8));
-      check("time refused: on a worker, on both antennas; a centre under 50 kHz",
+      check("time on both antennas: in=12, ip=ab, written back; alone in its band or not",
+            parse(&c, "[rp]\nstream=skrs\n[bands]\nLF=138000 time,in=12,rate=192\n40m=7045500 cw,time\n", NULL) && c.band[0].time && c.band[0].phased &&
+            c.nslots == 3 && skim_hd_band_time_only(&c.band[0]) && !skim_hd_band_time_only(&c.band[1]) &&
+            parse(&c, "[bands]\nLF=138000 time ip=ab\n", NULL) && c.band[0].time && c.band[0].phased && !c.band[0].same_ip);
+      {
+        SkimHdBand b = { .time = TRUE, .phased = TRUE, .same_ip = TRUE, .phase_mode = -1 };
+        char *m = skim_hd_band_modes(&b, SKIM_CW_ENGINE_V4);
+        check("time on both antennas: named by skim_hd_band_modes", g_strcmp0(m, "time in=12") == 0);
+        g_free(m);
+      }
+      check("time refused: on a worker; a centre under 50 kHz",
             !parse(&c, "[hub]\nenabled=true\n[bands]\nLF=138000 time @pc2\n", NULL) &&
-            !parse(&c, "[rp]\nstream=skrs\n[bands]\nLF=138000 time,in=12\n", NULL) &&
             !parse(&c, "[bands]\nLF=49000 time\n", NULL) && parse(&c, "[bands]\nLF=50000 time\n", NULL));
       check("[ohf]: the band plans' dials, narrow slots, kept 90 days / 1000 MB by default; dials read (MHz, kHz, Hz, n); "
             "refused: a bad dial, 0 days; a band's ohf token; OHF to the telnet feed and PSK Reporter (v0.5.3)",
@@ -2043,6 +2052,22 @@ int main(void) {
     g_hash_table_unref(f);
 #undef BANDS
     g_string_free(ini, TRUE);
+  }
+
+  printf("== [ntp]: the averaged long-wave time for the LAN\n");
+  {
+    SkimHdConfig c;
+    GError *e = NULL;
+    gboolean ok = parse(&c, "[bands]\nLF=138000 time,rate=192\n[rp]\nstream=skrs\n", &e);
+    check("[ntp] off by default, port 123, the receive path worked out", ok && !c.ntp_on && c.ntp_port == 123 && isnan(c.ntp_path_us));
+    if (!ok) { printf("       (%s)\n", e->message); }
+    g_clear_error(&e);
+    ok = parse(&c, "[bands]\n20m=14045500\n[ntp]\nenabled=true\nport=1123\npath_us=990.5\n", &e);
+    check("… on, its port, the path as measured; with no band that has time it is no error", ok && c.ntp_on && c.ntp_port == 1123 && c.ntp_path_us == 990.5);
+    g_clear_error(&e);
+    ok = parse(&c, "[bands]\n20m=14045500\n[ntp]\nport=0\n", &e);
+    check("… port 0 is an error", !ok && e && strstr(e->message, "[ntp] port"));
+    g_clear_error(&e);
   }
 
   printf("== [share]: this PC as a Red Pitaya\n");

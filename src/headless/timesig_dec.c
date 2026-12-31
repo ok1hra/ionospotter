@@ -43,6 +43,7 @@ typedef float complex cf;
 #define LEAK        0.95f               /* the coarse sum forgets                 */
 #define UNLOCK_S    240                 /* seconds with no minute: found falsely  */
 #define LOST_S      40
+#define FRAMES      4u                  /* PCSK225's frames kept for the picture  */
 
 const SkimTsStation SKIM_TS_STATION[SKIM_TS_N] = {
   [SKIM_TS_RTZ] = { "rtz", "RTZ", "Irkutsk, Russia", 50000.0, 52.4333, 103.6833,
@@ -476,6 +477,8 @@ struct _SkimTsDec {
   guint    pre_len;
   double   next_look;                   /* the next second searched               */
   double   last_frame;
+  SkimTsFrame fr[FRAMES];               /* a ring                                 */
+  gint64   nfr;
 };
 
 static void tmpl_done(Tmpl *t, guint len) {
@@ -1198,15 +1201,22 @@ static void pcsk_frame(SkimTsDec *d, const float *ph, gint64 b0, double at, guin
   s0 /= n0;
   if (s1 - s0 < 0.15) { return; }       /* a step of 0.79 rad, less in noise       */
   guint8 f[12] = { 0 }, bits[PCSK_BITS];
+  gint8 see[PCSK_BITS];
   double mid = 0.5 * (s1 + s0);
   for (guint i = 0; i < PCSK_BITS; i++) {
     bits[i] = lv[i] > mid;
+    see[i] = (gint8)lrint(CLAMP(200 * (lv[i] - mid) / (s1 - s0), -120.0, 120.0));
     if (bits[i]) { f[i / 8] |= (guint8)(0x80 >> (i % 8)); }
     mid += 0.05 * (lv[i] - (bits[i] ? 0.5 : -0.5) * (s1 - s0) - mid);   /* the carrier's own drift */
   }
   if (f[0] != 0x55 || f[1] != 0x55 || f[2] != 0x60) { return; }
   SkimTsTime t;
-  if (!skim_ts_pcsk_decode(f, &t)) {
+  const gboolean good = skim_ts_pcsk_decode(f, &t);
+  SkimTsFrame *fr = &d->fr[d->nfr++ % FRAMES];
+  *fr = (SkimTsFrame){ .count = d->nfr, .ok = good, .fixed = good && t.fixed, .utc = good ? t.utc : 0 };
+  memcpy(fr->lv, see, sizeof fr->lv);
+  memcpy(fr->f, f, sizeof fr->f);
+  if (!good) {
     d->bad++;
     return;
   }
@@ -1339,6 +1349,67 @@ void skim_ts_dec_push(SkimTsDec *d, const float *iq, guint n) {
   }
 }
 
+static char sym_char(const SkimTsDec *d, guint8 b) {
+  return d->id == SKIM_TS_MSF ? (b == 4 ? 'M' : "0123"[b & 3])
+       : d->id == SKIM_TS_RBU || d->id == SKIM_TS_RTZ ? (b & 4 ? 'M' : "0123"[b & 3])
+       : b == 2 ? '-' : (char)('0' + b);
+}
+
+static guint second_of_minute(const SkimTsDec *d, gint64 sec) {
+  return d->align < 0 ? 60 : (guint)(((sec - d->align) % 60 + 60) % 60);
+}
+
+guint skim_ts_dec_scope(const SkimTsDec *d, gint64 since, SkimTsScopeSec *out, guint max) {
+  if (!d->synced || d->pcsk || !d->have_f || !d->nrec) { return 0; }
+  const double pt = d->sec_len / SKIM_TS_SCOPE_N;
+  guint n = 0;
+  for (guint back = MIN(d->nrec, NREC); back-- > 0;) {
+    const Rec *r = &d->rec[(d->nrec - 1 - back) % NREC];
+    const gint64 sec = d->last_sec - back;
+    const double from = r->n + SKIM_TS_SCOPE_FROM_S * d->sec_len;
+    if (sec <= since || from < 0 || from + d->sec_len + 1 > (double)d->ny || from + RING - 4.0 * BLK < (double)d->ny) { continue; }
+    if (n == max) { break; }
+    SkimTsScopeSec *o = &out[n++];
+    *o = (SkimTsScopeSec){ .sec = sec, .minute_sec = second_of_minute(d, sec), .sym = sym_char(d, r->best) };
+    double sum = 0;
+    const double full = 0.8 * d->sec_len * sin(DCF_DPHI);
+    for (guint k = 0; k < SKIM_TS_SCOPE_N; k++) {
+      const gint64 a = llrint(from + k * pt), b = MAX(llrint(from + (k + 1) * pt), a + 1);
+      double complex v = 0;
+      double lev = 0;
+      for (gint64 m = a; m < b; m++) {
+        const cf y = d->y[(guint64)m & RMASK];
+        v += y;
+        lev += cabsf(y);
+        if (d->id == SKIM_TS_DCF77P) {
+          const double c = (((double)m - r->n) / d->sec_len - 0.2) / DCF_CHIP;
+          if (c >= 0 && c < DCF_CHIPS) { sum += CLAMP(cimagf(y), -2.0f, 2.0f) * dcf_chip[(int)c]; }
+        }
+      }
+      const double q = d->id == SKIM_TS_DCF77P ? 100 * sum / full
+                     : d->id == SKIM_TS_ALS162 ? 100 * carg(v) : 100 * lev / (double)(b - a);
+      o->v[k] = (gint8)lrint(CLAMP(q, -127.0, 127.0));
+    }
+  }
+  return n;
+}
+
+guint skim_ts_dec_frames(const SkimTsDec *d, gint64 since, SkimTsFrame *out, guint max) {
+  guint n = 0;
+  for (gint64 c = MAX(MAX(since + 1, d->nfr - (gint64)FRAMES + 1), 1); c <= d->nfr && n < max; c++) {
+    out[n++] = d->fr[(c - 1) % FRAMES];
+  }
+  return n;
+}
+
+void skim_ts_dec_minute_was(const SkimTsDec *d, char out[61]) {
+  memset(out, 0, 61);
+  if (!d->synced || d->pcsk || d->align < 0) { return; }
+  const guint s = second_of_minute(d, d->last_sec);
+  if (d->nrec < s + 61u) { return; }
+  for (guint j = 0; j < 60; j++) { out[j] = sym_char(d, d->rec[(d->nrec - 1 - s - 60 + j) % NREC].best); }
+}
+
 void skim_ts_dec_status(const SkimTsDec *d, SkimTsStatus *o) {
   memset(o, 0, sizeof *o);
   o->state = d->state;
@@ -1352,17 +1423,15 @@ void skim_ts_dec_status(const SkimTsDec *d, SkimTsStatus *o) {
   o->minute_sec = 60;
   if (!d->synced) { return; }
   o->n = d->last_mark;
+  o->count = d->last_sec;
   o->utc = utc_of(d, d->last_sec);
   if (d->pcsk) { return; }
   if (d->align >= 0) {
-    o->minute_sec = (guint)(((d->last_sec - d->align) % 60 + 60) % 60);
+    o->minute_sec = second_of_minute(d, d->last_sec);
     for (guint j = 0; j <= o->minute_sec; j++) {
       const guint back = o->minute_sec - j;
       if (back >= d->nrec) { o->bits[j] = ' '; continue; }
-      const guint8 b = d->rec[(d->nrec - 1 - back) % NREC].best;
-      o->bits[j] = d->id == SKIM_TS_MSF ? (b == 4 ? 'M' : "0123"[b & 3])
-                 : d->id == SKIM_TS_RBU || d->id == SKIM_TS_RTZ ? (b & 4 ? 'M' : "0123"[b & 3])
-                 : b == 2 ? '-' : (char)('0' + b);
+      o->bits[j] = sym_char(d, d->rec[(d->nrec - 1 - back) % NREC].best);
     }
   }
 }

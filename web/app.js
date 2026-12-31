@@ -585,6 +585,43 @@ function engines(d) {
   }
   return [esc(d.engine || ''), ...[...other].map(([e, bs]) => `${esc(e)} ${bs.map(esc).join(' ')}`)].filter(Boolean).join(' · ');
 }
+// The time in the top bar (Dan, 2026-12-31), before the receiver: UTC averaged
+// from the long-wave time signals (status.json lf_clock; docs/TIMESIGNALS.md
+// "The averaged clock"), only while it runs. Never this browser's clock: how far
+// that one is comes from the quickest of the last ten answers.
+const lfClock = {
+  c: null, at: 0, off: 0, asked: [], timer: 0,
+  got(c, rtt) {
+    this.c = c || null;
+    this.at = Date.now();
+    if (c) {
+      this.asked = [...this.asked, { rtt, off: c.utc_ms + rtt / 2 - this.at }].slice(-10);
+      this.off = this.asked.reduce((p, x) => (x.rtt < p.rtt ? x : p)).off;
+    } else this.asked = [];
+    this.tick();
+  },
+  tick() {
+    clearTimeout(this.timer);
+    const el = $('#hdr-clock'), c = Date.now() - this.at < 60000 ? this.c : null;   // no answer for a minute: no clock
+    if (el.hidden !== !c) { el.hidden = !c; hdrLines(); }
+    if (!c) return;
+    const ms = Date.now() + this.off, w = new Date(ms).toUTCString();               // "Thu, 31 Dec 2026 20:27:00 GMT"
+    const set = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+    set('#hdr-time', w.slice(17, 25));
+    set('#hdr-date', `${w.slice(0, 3)} ${Number(w.slice(5, 7))} ${w.slice(8, 16)}`);
+    el.classList.toggle('stale', !!c.hold);
+    el.title = c.hold ? 'UTC by the long-wave time signals: none is measured now, the clock goes on by the last of them'
+      : 'UTC averaged from the long-wave time signals received here — not this device\'s clock (Time signals)';
+    this.timer = setTimeout(() => this.tick(), 1000 - (ms % 1000) + 5);
+  },
+};
+// the strip on two lines (app.css .strip): then no line after the receiver, which ends the first
+function hdrLines() {
+  const s = $('#hdr-strip');
+  s.classList.toggle('two', !$('#hdr-clock').hidden && $('#hdr-stats').offsetTop > $('#radio').offsetTop + 8);
+}
+addEventListener('resize', () => hdrLines());
+
 // The CPU load in the header: status.json's cpu_pct is the percent of ONE
 // core ("724 %" read as a fault) — shown as the share of the whole machine
 // where the status carries its CPU count (cpus), else as cores busy. With
@@ -725,6 +762,7 @@ function renderStatus(d) {
   // board, streams, clock) in the tip and under Details
   $('#radio-text').textContent = radioShort(d);
   $('#radio').title = d.radio || '';
+  hdrLines();
   // a band's modes: its CW at the top level (when it decodes CW), its RTTY in .rtty
   const modes = bandsDecoded(d).flatMap((b) => [
     ...(b.cw !== false ? [{ ...b, mode: 'CW' }] : []),
@@ -1162,6 +1200,7 @@ function renderStatus(d) {
   renderDb(d.db);
   renderDatalog(d.datalog);
   renderMqtt(d.mqtt);
+  renderNtp(d.ntp);
   renderIgate(d.aprsis, d.sondehub);
   renderOhfd(d.ohfd_org);
   if (tab === 'stats') { renderStatsSummary(); renderPassedOn(); }
@@ -1211,6 +1250,16 @@ function renderUplink(u) {
     `${u.queued ? `, ${fmt(u.queued)} waiting` : ''}${u.dropped ? `, <span class="warn">${fmt(u.dropped)} too old to send</span>` : ''}` +
     `${u.relay ? ` · waterfall through the Panorama: ${fmt(u.relay.viewers)} watching${u.relay.dropped ? `, <span class="warn">${fmt(u.relay.dropped)} packets over the cap</span>` : ''}` : ''}` +
     `${u.fingerprint ? ` · this installation's key <code>${esc(u.fingerprint)}</code>` : ''}`;
+}
+
+// The NTP server (Settings → System): its port, whether it has a time to give, who asked.
+function renderNtp(n) {
+  const box = $('#ntp-state');
+  if (!box) return;
+  box.innerHTML = !n || !n.on ? '<span class="mut">off</span>'
+    : !n.up ? `<span class="bad">not running</span>${n.why ? `: ${esc(n.why)}` : ''}`
+    : `<span class="ok">answering</span> on UDP port ${esc(String(n.port))} · ${n.synced ? `the time sure to ±${fmt(n.disp_us / 1000, 1)} ms` : '<span class="warn">no time to give yet</span>'}` +
+      ` · ${fmt(n.clients)} client${n.clients === 1 ? '' : 's'} in the last hour, ${fmt(n.asked)} question${n.asked === 1 ? '' : 's'} since the start`;
 }
 
 // The MQTT values (Settings → Station): the link to the broker, each topic's last value.
@@ -1873,7 +1922,9 @@ tabs.status = {
   enter() { toTop(); stLayout(); stDetails(); if (status) refreshSpots(true).catch(() => ageSpots(false)); },
   leave() { toTop(); stDetails(false); ladMmClose(); },
   async refresh() {
-    renderStatus(await getJSON('status.json'));
+    const t0 = performance.now(), d = await getJSON('status.json');
+    lfClock.got(d.lf_clock, performance.now() - t0);
+    renderStatus(d);
     if (tab === 'status') refreshSpots().catch(() => ageSpots(false));
   },
 };
@@ -3845,6 +3896,8 @@ const LF = 'LF';
 const TIME_HZ = [['RTZ', 50000], ['MSF', 60000], ['RBU', 66666.7], ['DCF77', 77500], ['ALS162', 162000], ['PCSK225', 225000]];
 const lfHz = (rate) => ({ 48000: 68000, 96000: 94000, 384000: 200000 }[rate] || 138000);
 const isTime = (b) => !!b.time || (!!b.seg && b.name === LF);
+// … and nothing else in it: on both antennas each is decoded by itself, nothing is combined
+const timeOnly = (b) => isTime(b) && !MX_MODES.some(([k]) => b[k]);
 const timeModes = () => ({ ...defModes(), ...Object.fromEntries(MX_MODES.map(([k]) => [k, false])), time: true });
 const timeHeld = (b, f) => Math.abs(f - bandHz(b)) + 1000 <= 0.474 * bandOwnRate(b);
 function segments(rate) {
@@ -4127,7 +4180,7 @@ async function wkLanFetch(force) {
 function bandRow(b, may, rx, rate) {
   if (skrsOn() && b.ip === 'b') b.ip = 'a';          /* SKRS has no IPs */
   if (skrsOn() || (ownRates(b) && b.rate)) rate = bandOwnRate(b);
-  const time = isTime(b);                            /* one antenna, on this PC (config.c) */
+  const time = isTime(b);                            /* on this PC (config.c) */
   if (b.seg && time) b.def = lfHz(rate);
   const split = rpSplit();
   const ip = b.ip === 'b' || b.ip === 'ab' ? b.ip : 'a';
@@ -4147,6 +4200,8 @@ function bandRow(b, may, rx, rate) {
   const bothTip = `both antennas at this centre — ${antIn(0)} and ${antIn(1)} — combined channel by channel before decoding (phasing): ` +
     `${skrsOn() ? 'two slots' : 'two receivers — two of one IP, or one on each IP (the column IP)'}; needs IonoSpotter's agent on the board. ` +
     'How they are combined: the list under the table';
+  const timeTip = `both antennas at this centre — ${antIn(0)} and ${antIn(1)} —, each decoded by itself, every station taken from the one that ` +
+    `measures it better; never combined: ${skrsOn() ? 'two slots' : 'two receivers'}; needs IonoSpotter's agent on the board`;
   const ipTip = split ? 'Inputs = Split (Receiver): the antenna names the IP — IN1 on A, IN2 on B, both = a receiver on each'
     : both ? 'where this band\'s two receivers are taken' : 'the board\'s IP this band\'s receiver is taken on';
   const noB = twoIps() ? '' : ' disabled title="the board\'s own receiver has one IP"';   // a 125-MHz board's
@@ -4162,7 +4217,7 @@ function bandRow(b, may, rx, rate) {
     `<td class="mut span">${span}</td>` +
     `<td class="rp-only"><select data-k="input"${dis} title="the antenna this band listens to">` +
       `<option value="1">${esc(antIn(0))}</option><option value="2">${esc(antIn(1))}</option>` +
-      (time ? '' : `<option value="12" title="${esc(bothTip)}">both — combined Φ</option>`) + '</select></td>' +
+      (timeOnly(b) ? `<option value="12" title="${esc(timeTip)}">both — the better</option>` : `<option value="12" title="${esc(bothTip)}">both — combined Φ</option>`) + '</select></td>' +
     `<td class="rp-only p1-only"><select data-k="ip"${!may || split ? ' disabled' : ''} title="${esc(ipTip)}">${both
       ? '<option value="a" title="both antennas on IP A: two of its receivers at this centre, one stream — aligned by itself; up to 4 such bands per IP, IP B stays free (e.g. for CW Skimmer Server)">A · 2 receivers</option>' +
         `<option value="b"${noB} title="both antennas on IP B: two of its receivers at this centre; up to 4 such bands per IP">B · 2 receivers</option>` +
@@ -4192,7 +4247,7 @@ function antPicked(tr) {
 }
 // how two antennas are combined (the list under the table): asked only while a band is on both
 function phaseModeShow(list) {
-  const none = !(rpOn() && list.some((b) => b.on && (b.ip === 'ab' || b.input === 12)));
+  const none = !(rpOn() && list.some((b) => b.on && !timeOnly(b) && (b.ip === 'ab' || b.input === 12)));
   for (const id of ['#phase-mode-l', '#phase-digi-l', '#phase-mw-l', '#phase-mj-l', '#phase-mo-l']) {
     const l = $(id);
     if (l) l.hidden = none;
@@ -5852,7 +5907,7 @@ function saveBand(line, side) {
     on: !has('off'),
     'centre kHz': Number.isFinite(Number(hz)) ? fmtKhz(Number(hz) / 1000, null, ' ') : hz,
     decodes: [...modes, ...(has('time') ? ['time signals'] : [])].join(', ') || 'nothing',
-    antenna: !side.rp ? '' : both ? 'both — combined Φ' : has('in=2') || (side.split && has('ip=b')) ? 'IN2' : 'IN1',
+    antenna: !side.rp ? '' : both ? (has('time') && !modes.length ? 'both — the better' : 'both — combined Φ') : has('in=2') || (side.split && has('ip=b')) ? 'IN2' : 'IN1',
     IP: !side.p1 ? '' : has('ip=ab') ? 'A + B · 1 on each' : `${has('ip=b') ? 'B' : 'A'}${both ? ' · 2 receivers' : ''}`,
     rate: val('rate=') ? `${val('rate=')} kHz` : 'default',
     'decoded by': val('@') || 'this PC',
@@ -6940,13 +6995,15 @@ const svgEsc = (t) => esc(String(t));
 const IN_COL = [SkTheme.c('--in1'), SkTheme.c('--in2')];                // IN1, IN2
 const antLabel = (k) => (($(`[name="rp.in${k + 1}_name"]`) || {}).value || '').trim() || antName(k);
 // Where each band on sits: P1 → two rows of receivers (IP A, IP B), SKRS →
-// the 24 slots. A cell: {band, input 1|2, pair: '' | 'ab' | '12', over}.
+// the 24 slots. A cell: {band, input 1|2, pair: '' | 'ab' | '12', over}; pair
+// '' and each: on both antennas, nothing combined (the time signals).
 function rxPlan(list) {
   const split = rpSplit();
   if (skrsOn()) {
     const slots = [];
     for (const b of list) {
-      if (b.ip === 'ab' || b.input === 12) slots.push({ band: b.name, input: 1, pair: '12' }, { band: b.name, input: 2, pair: '12' });
+      const each = timeOnly(b), pair = each ? '' : '12';
+      if (b.ip === 'ab' || b.input === 12) slots.push({ band: b.name, input: 1, pair, each }, { band: b.name, input: 2, pair, each });
       else slots.push({ band: b.name, input: b.input === 2 ? 2 : 1, pair: '' });
     }
     slots.forEach((c, i) => { c.over = i >= slotsMax(); });
@@ -6954,10 +7011,10 @@ function rxPlan(list) {
   }
   const rows = { a: [], b: [] };
   for (const b of list) {
-    const own = b.ip === 'b' ? 'b' : 'a';
-    if (b.ip === 'ab') { rows.a.push({ band: b.name, input: 1, pair: 'ab' }); rows.b.push({ band: b.name, input: 2, pair: 'ab' }); continue; }
+    const own = b.ip === 'b' ? 'b' : 'a', each = timeOnly(b);
+    if (b.ip === 'ab') { rows.a.push({ band: b.name, input: 1, pair: each ? '' : 'ab', each }); rows.b.push({ band: b.name, input: 2, pair: each ? '' : 'ab', each }); continue; }
     if (split) { rows[own].push({ band: b.name, input: own === 'b' ? 2 : 1, pair: '' }); continue; }
-    if (b.input === 12) { rows[own].push({ band: b.name, input: 1, pair: '12' }, { band: b.name, input: 2, pair: '12' }); continue; }
+    if (b.input === 12) { rows[own].push({ band: b.name, input: 1, pair: each ? '' : '12', each }, { band: b.name, input: 2, pair: each ? '' : '12', each }); continue; }
     rows[own].push({ band: b.name, input: b.input === 2 ? 2 : 1, pair: '' });
   }
   for (const k of ['a', 'b']) rows[k].forEach((c, i) => { c.over = i >= maxOn(k); });
@@ -6969,7 +7026,7 @@ const antIcon = (x, y, col, on) => `<g class="ant${on ? ' on' : ''}" style="--c:
 function cellSvg(c, x, y, w, h) {
   if (!c) return `<rect class="cell free" x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/>`;
   const col = typeof SkMap !== 'undefined' ? SkMap.bandColor(c.band) : SkTheme.c('--link');
-  return `<g class="cell${c.over ? ' over' : ''}"><title>${svgEsc(`${c.band} · ${antIn(c.input - 1)}${c.pair ? ' · both antennas, combined (Φ)' : ''}${c.over ? ' · no receiver left' : ''}`)}</title>` +
+  return `<g class="cell${c.over ? ' over' : ''}"><title>${svgEsc(`${c.band} · ${antIn(c.input - 1)}${c.pair ? ' · both antennas, combined (Φ)' : c.each ? ' · both antennas, each decoded by itself' : ''}${c.over ? ' · no receiver left' : ''}`)}</title>` +
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" style="fill:${col};stroke:${col}"/>` +
     `<rect class="stripe" x="${x}" y="${y}" width="${w}" height="5" rx="2" style="fill:${IN_COL[c.input - 1]}"/>` +
     `<text x="${x + w / 2}" y="${y + h / 2 + 7}" text-anchor="middle">${svgEsc(c.band)}</text></g>`;
@@ -8030,7 +8087,7 @@ function wzOpen() {
   $('#wz-host').value = (f('radio.host').split(',')[0] || '').split('@')[0].trim();
   const two = on.some((b) => b.ip === 'ab' || b.input === 12 || b.input === 2) || !!f('rp.in2_name');
   for (const r of document.querySelectorAll('input[name="wz-ant"]')) r.checked = r.value === (two ? '2' : '1');
-  const ph = on.some((b) => b.ip === 'ab' || b.input === 12);
+  const ph = on.some((b) => !timeOnly(b) && (b.ip === 'ab' || b.input === 12));
   for (const r of document.querySelectorAll('input[name="wz-ph"]')) r.checked = r.value === (ph || !two ? '1' : '0');
   $('#wz-n1').value = f('rp.in1_name');
   $('#wz-n2').value = f('rp.in2_name');
@@ -8608,6 +8665,10 @@ function inlineWarn() {
   const shs = $('[name="share.enabled"]');
   warnAt(shs && shs.closest('label'), 'w-share', chk('share.enabled') && !document.querySelector('#share-rows .sh-in:checked')
     ? 'no band is ticked: the programs find this PC, but every receiver gets zeros' : '');
+  const nts = $('[name="ntp.enabled"]');
+  warnAt(nts && nts.closest('label'), 'w-ntp', !chk('ntp.enabled') ? '' : !readBands().some((x) => x.on && x.time)
+    ? 'no band receives the time signals: Bands & modes, a band of 192 kHz around 138 kHz with TIME ticked' : !loc ? 'the signals\' ways here need Station → Locator'
+    : mock ? 'the source is the test signal (Receiver → Source): it answers this computer alone' : '');
   const srv = $('[name="server.enabled"]');
   warnAt(srv && srv.closest('label'), 'w-srv', chk('server.enabled') && mock ? muted : '');
   const rbn = $('[name="rbn.enabled"]');

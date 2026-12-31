@@ -302,6 +302,7 @@ const Ft8Pal = (() => {
     // one digital palette at a time: the JS8 or WSPR one closes (its view comes back first)
     if (v && !was && typeof Js8Pal !== 'undefined' && Js8Pal.isOpen()) Js8Pal.close();
     if (v && !was && typeof JttyPal !== 'undefined' && JttyPal.isOpen()) JttyPal.close();
+    if (v && !was && typeof TimePal !== 'undefined' && TimePal.isOpen()) TimePal.close();
     if (v && !was && typeof WsprPal !== 'undefined' && WsprPal.isOpen()) WsprPal.close();
     open = !!v;
     if (open && !el) build();

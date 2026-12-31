@@ -33,7 +33,7 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - [Run](#run) · [First start](#first-start) · [As a service](#as-a-service) · [DeepCW](#deepcw)
 - [Running it on a public address](#running-it-on-a-public-address)
 - [The IonoSpotter Panorama](#the-ionospotter-panorama): many stations as one stream
-- [Reference](#reference): spot archive, callsign filter, the station's PTT, the shared IQ, data for development, feed gate, tools, files, environment variables
+- [Reference](#reference): spot archive, callsign filter, the station's PTT, the NTP server, the shared IQ, data for development, feed gate, tools, files, environment variables
 - [Build](#build) · [Making a release](#making-a-release)
 - [Credits](#credits) · [Licence](#licence)
 
@@ -225,8 +225,8 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 | Tab | What it shows |
 | --- | --- |
 | **Status** | An azimuthal map of the spots (grayline, heat map, VOACAP prediction), the bands with each mode's spots and a heat map of the continents heard, the DX cluster with watched calls, the spot search, the engine's details |
-| **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY, OHF) and, on a phased band, each antenna alone and the phasing panel |
-| **Time signals** | While a band decodes them: the long-wave time stations' clocks (MSF, DCF77, ALS162 …), how far their seconds are apart, now and over two days |
+| **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY, OHF, TIME) and, on a phased band, each antenna alone and the phasing panel |
+| **Time signals** | While a band decodes them: UTC averaged from them, large; the long-wave time stations' clocks (MSF, DCF77, ALS162 …), how far their seconds are apart, now and over two days |
 | **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
 | **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System — and the setup guide |
 | **Log** | The program's log and the visitors' sign-ins (manager only) |
@@ -466,8 +466,14 @@ Settings and Log stay closed until the password is set once, as above.
 - **The long-wave time signals** (Settings → Bands & modes → LF; off by default,
   one receiver at 192 kHz): RTZ, MSF, RBU, DCF77 (its amplitude and its phase
   code), ALS162 and PCSK225 are read and their seconds compared to
-  microseconds, each signal's way taken off — on a page of its own, no spots
-  ([the manual](docs/MANUAL.md#time-signals), `docs/TIMESIGNALS.md`).
+  microseconds, each signal's way taken off — on a page of its own, no spots.
+  With two antennas each can be decoded by itself and every station taken from
+  the better one
+  ([the manual](docs/MANUAL.md#time-signals), `docs/TIMESIGNALS.md`). Their
+  average is a clock of its own, right to about 0.2 ms without the internet,
+  and an **NTP server** gives it to the home network ([below](#the-ntp-server)).
+  The waterfall's **TIME palette** shows how the European ones are read, bit
+  by bit.
 - **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new
   config): [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's
   open HF data modem (single-carrier bursts, LDPC with incremental
@@ -1185,6 +1191,7 @@ LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
+# with [ntp] on port 123: CAP_NET_BIND_SERVICE in both
 CapabilityBoundingSet=
 AmbientCapabilities=
 UMask=0077
@@ -1396,6 +1403,23 @@ station transmits, how many overs since the start, the last one's time, how
 it came (`http` or `hub`) and how many of the decoders are held now; Status
 → Details shows it once a PTT came. The first over is said once in the
 log.
+
+### The NTP server
+
+`[ntp]` gives the home network UTC averaged from the long-wave time signals a
+band receives (`LF=138000 time,rate=192`), each signal's way here and the
+receiver's delay taken off. Off by default; Settings → System → **NTP server**.
+It asks no other server and never sets this computer's clock.
+
+```ini
+[ntp]
+enabled=true
+port=123              ; under 1024: the service needs a right for it (docs/NTP.md, "Port 123")
+path_us=              ; antenna → computer, µs; blank = worked out (about 1000 at 192 kHz)
+```
+
+Private addresses alone are answered; allow UDP 123 from the LAN in the
+firewall. More: `docs/NTP.md`.
 
 ### The shared IQ
 

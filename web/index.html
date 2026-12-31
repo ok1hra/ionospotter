@@ -46,6 +46,7 @@
 <script src="neteq/player.js" defer></script>
 <script src="neteq/iqplayer.js" defer></script>
 <script src="waterfall.js" defer></script>
+<script src="time-palette.js" defer></script>
 <script src="timesig.js" defer></script>
 <script src="tour.js" defer></script>
 <script src="link.js" defer></script>
@@ -66,7 +67,8 @@
     <span id="visitor" class="visitor" hidden></span>
     <button type="button" id="inbox-note" class="inbox-note" hidden></button>
   </div>
-  <div class="strip">
+  <div class="strip" id="hdr-strip">
+    <span id="hdr-clock" class="hdr-clock" hidden><b id="hdr-time"></b> UTC <span id="hdr-date"></span></span>
     <span id="radio" class="radio"><span class="dot"></span><span id="radio-text">…</span></span>
     <span id="hdr-stats"></span>
     <!--admin--><a id="hdr-update" class="hdr-update" href="#" hidden title="Settings → System → Updates"></a><!--/admin-->
@@ -448,6 +450,7 @@
       <button type="button" class="wf-auto wf-wsprp" id="wf-wsprp" hidden title="the WSPR palette: what IonoSpotter decodes on this band's WSPR dial, as WSJT-X lists it (the dial's window in the left half, the palette in the right)">WSPR</button>
       <button type="button" class="wf-auto wf-jtty" id="wf-jtty" hidden title="the JTTY palette: what IonoSpotter decodes on this band's JTTY dial (WSJT-X 3.3's receiver), its messages growing as they arrive (the dial's window in the left half, the palette in the right)">JTTY</button>
       <button type="button" class="wf-auto wf-ohf" id="wf-ohf" hidden title="the OHF palette: open-hf-2800's bursts and frames on this band's OHF dial — decoded in this browser (HERE) or by IonoSpotter (STATION); what was sent only for the manager, the rest see its kind and size (the dial's window in the left half, the palette in the right)">OHF</button>
+      <button type="button" class="wf-auto wf-timep" id="wf-timep" hidden title="the TIME palette: how a long-wave time signal is read — MSF, DCF77, ALS162, PCSK225: the newest second, the minute bit by bit, the fields they make (the carrier in the left half, the palette in the right)">TIME</button>
       </span></span>
       <span class="wf-grp wf-phase-ctl" data-grp="ant" id="wf-phase-ctl" hidden><span class="wf-grp-l">Antennas</span><span class="wf-grp-c">
         <button type="button" class="wf-auto wf-phase" id="wf-phase" title="phasing: this band from both antennas (IN1 + IN2), combined — a click opens the phasing panel">Φ</button>
@@ -492,9 +495,15 @@
 
   <!-- the long-wave time signals (timesig.js, docs/TIMESIGNALS.md): in the rail while a band decodes them -->
   <section id="tab-time" hidden>
+    <div class="chart-card ts-top">
+      <div><b class="ts-big" id="time-clock" role="timer">--:--:--</b><span class="ts-date" id="time-date"></span></div>
+      <div class="ts-about"><p id="time-avg"></p><p class="mut" id="time-ntp" hidden></p></div>
+      <div class="wrap" id="time-ntp-w" hidden><table id="time-ntp-t" class="grid"></table></div>
+    </div>
     <div class="filters">
       <label class="ts-ref">Compared with <select id="time-ref" title="whose second the others are measured against"></select></label>
       <span class="mut" id="time-note"></span>
+      <span class="warn" id="time-gone" hidden></span>
     </div>
     <div class="chart-card">
       <h2>The clocks</h2>
@@ -512,11 +521,18 @@
           <button type="button" data-h="24">24 h</button><button type="button" data-h="48">48 h</button></span></span></div>
       <p class="sub mut" id="time-hist-sub"></p>
       <div id="time-hist"></div>
+      <p class="sub mut" id="time-hist-no" hidden></p>
+    </div>
+    <div class="chart-card" id="time-ants" hidden>
+      <h2>The antennas</h2>
+      <p class="sub mut" id="time-ants-sub"></p>
+      <div class="wrap"><table id="time-ants-t" class="grid"></table></div>
     </div>
     <div class="chart-card">
       <h2>The codes</h2>
       <p class="sub mut">What each station's last whole code said, and the minute it is sending now. A code counts once its own checks are right.</p>
       <div class="wrap"><table id="time-codes" class="grid"></table></div>
+      <p class="sub mut" id="time-codes-no" hidden></p>
     </div>
   </section>
   <!--admin--><section id="tab-settings" hidden>
@@ -1445,6 +1461,19 @@
               a median day of the month. On Status it is the map's VOACAP layer and, after a call in the DX cluster, its
               DXCC's day. VOACAP is NTIA/ITS's program (the Voice of America's); it needs the system's voacapl
               (<code>sudo apt install voacapl</code>) and the station's locator, and runs once a day, about 5 s.</small>
+          </fieldset>
+          <fieldset id="ntp-card">
+            <legend>NTP server</legend>
+            <label class="check"><input type="checkbox" name="ntp.enabled" data-tile data-default="false"> give the home network the time of the long-wave stations</label>
+            <small>The computers of the home network can set their clocks by this one: UTC averaged from the long-wave
+              time signals received (Bands &amp; modes: a band's TIME), each signal's way from its transmitter and the
+              receiver's own delay taken off. It asks no server on the internet and never sets this computer's clock.</small>
+            <div class="cpu-state" id="ntp-state"></div>
+            <label class="adv">UDP port <input name="ntp.port" type="number" min="1" max="65535" data-default="123" placeholder="123">
+              <small>123 is NTP's own, and most programs ask no other. A port under 1024 needs a right the service does not have by itself: the manual's "NTP server" says how to give it.</small></label>
+            <label class="adv">Receiver's delay µs <input name="ntp.path_us" inputmode="decimal" placeholder="worked out">
+              <small>from the antenna to this computer: the board's filters, the network; empty = worked out for the stream and the rate (about 1000 µs at 192 kHz, sure to ±200). Measured against a GPS clock: the value to put here.</small></label>
+            <small class="note-s">Only private addresses get an answer, never the internet. Before three minutes of a locked station it says that it has no time, and clients leave it alone. Without a station it goes on for four hours, less and less sure, and says so in every answer.</small>
           </fieldset>
           <fieldset>
             <legend>Updates</legend>

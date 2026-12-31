@@ -378,8 +378,8 @@ curl -s -o /dev/null -c "$T/jarv" -H "$XF" -H "Origin: $M" -d 'call=OK1ABC' "$M/
 vo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['cpu_pct'] is not None and d['cpus'] > 0 and d['cpu_helpers_pct'] is not None, d['lost_pct'] is not None, d['packets_per_s'])" 2>&1)
 # (packets/s null: only a client from outside gets it so — this one is)
 [[ $vo == "True True None" ]]; check "status.json from outside: the CPU load and IQ lost, no packets/s ($vo)" $?
-[[ $(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['memory'])" 2>&1) == None ]]
-check "status.json from outside: no memory readings" $?
+[[ $(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['memory'], d['ntp'], d['lf_clock'])" 2>&1) == "None None None" ]]
+check "status.json from outside: no memory readings, nothing of the NTP server" $?
 [[ $(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | python3 -c "import json,sys; g=json.load(sys.stdin)['global']; print([k for k in g if k.startswith('mem_') and g[k] is not None], g['rp_load'], g['cpu'] is not None)" 2>&1) == "[] None True" ]]
 check "stats.json from outside: the memory's series null (the CPU there)" $?
 # what the igate sent (igate_hist.c): kept from the runs before, for everyone as status.json's counts
@@ -695,7 +695,7 @@ check "db: [db] candidates — counted in status.json, the table there" $?
 
 # settings_from that does not hold this machine: read-only
 H2=$((HTTP + 1))
-printf '[radio]\ntype=mock\nrate=48000\n[bands]\nLF=138000 time,rate=192\n20m=14045500\n[feed]\nport=0\n[status]\nconsole_s=1\nhttp_port=%s\n[web]\nsettings_from=10.0.0.0/8\n' "$H2" > "$T/ro.ini"
+printf '[radio]\ntype=mock\nrate=48000\n[bands]\nLF=138000 time,rate=192\n20m=14045500\n[feed]\nport=0\n[status]\nconsole_s=1\nhttp_port=%s\n[web]\nsettings_from=10.0.0.0/8\n[ntp]\nenabled=true\nport=%s\n' "$H2" $((GP + 11)) > "$T/ro.ini"
 # … and as the systemd unit runs it (INVOCATION_ID): no console table
 INVOCATION_ID=gate "$HL" --config "$T/ro.ini" > "$T/ro.log" 2>&1 &
 P2=$!
@@ -713,7 +713,23 @@ ta=$(curl -s "http://127.0.0.1:$H2/api/time?hours=1" | python3 -c "
 import json,sys
 d=json.load(sys.stdin); print(d['on'], len(d['stations']), sum(s['rx'] for s in d['stations']), d['bands'][0]['rate'], d['coarse'], d['hist']['n'] >= 60)")
 tx=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.7' "http://127.0.0.1:$H2/api/time")
+# … what a decoder sees, and the NTP server (docs/NTP.md): nothing read yet, so leap 3, stratum 0; no addresses for a viewer
+to=$(curl -s "http://127.0.0.1:$H2/api/time?scope=pcsk225" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); print(d['station'], d['kind'], d['rx'], isinstance(d['frames'], list))"; curl -s "http://127.0.0.1:$H2/api/time?scope=x" | python3 -c "import json,sys; print(json.load(sys.stdin)['station'])")
+tn=$(python3 - $((GP + 11)) <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+s.sendto(bytes([0x23]) + bytes(47), ('127.0.0.1', int(sys.argv[1])))
+d = s.recv(200); print(len(d), d[0], d[1], d[12:16].decode())
+PY
+)
+tm=$(curl -s "http://127.0.0.1:$H2/api/time" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); n=d['ntp']; print(n['up'], n['this_pc'], n['synced'], n['clients'], 'list' in n, d['avg']['state'])")
 kill -TERM $P2; wait $P2 2>/dev/null
+[[ $to == $'pcsk225 frame True True\nNone' && $tn == "48 228 0 INIT" && $tm == "True True False 1 False place" ]]
+check "… the palette's view of a station, the NTP server answers that it has no time yet ($to; $tn; $tm)" $?
 [[ $code == 403 ]] && grep -q settings_from "$T/r.json"
 check "settings: an address outside settings_from may not change them (403)" $?
 [[ $gets == "403 403 403 " ]]; check "… nor read the config, the log or the LAN search (403 403 403)" $?

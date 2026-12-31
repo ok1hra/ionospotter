@@ -91,7 +91,8 @@ read it before touching a stylesheet or the page's HTML** (the skill
 | `web/link.js`, `web/link.html` | the link ([LINK.md](LINK.md)) |
 | `web/linkmap.js`, `web/linkmap.html` | the map in another application's frame ([LINK.md](LINK.md), "The map in a frame") |
 | `web/dbsearch.js`, `web/voacap.js` | the spot search, the VOACAP layer and wheel |
-| `web/timesig.js` | Time signals (`#tab-time`, `/api/time`): the clocks, how far apart they are, the codes; its button `#nav-time` only while status.json's `timesig` is on ([TIMESIGNALS.md](TIMESIGNALS.md)) |
+| `web/timesig.js` | Time signals (`#tab-time`, `/api/time`): the clocks, how far apart they are, the codes; the averaged clock (`#time-clock`) and the NTP server's state over them; its button `#nav-time` only while status.json's `timesig` is on ([TIMESIGNALS.md](TIMESIGNALS.md), [NTP.md](NTP.md)) |
+| `web/time-palette.js` | the waterfall's palette TIME (WATERFALL.md, TIMESIGNALS.md "The palette TIME") |
 | `web/cw-palette.js`, `web/cw/`, `web/cwformer/` | the CW palette: DeepCW and CWformer, their workers, CWformer's files and ONNX Runtime Web (WATERFALL.md) |
 | `src/headless/web.c` | the server: its own connections, seats, sign-in, the manager's gate, static files, gzip, `ops`, the hooks into the program |
 | `src/headless_main.c` | the bodies: `web_status` + `status_public`, `web_stats` + `stats_public`, `spot_json` (/api/spots), `map_centre`, the POSTs |
@@ -136,7 +137,8 @@ From the left: the logo and `#call` (either opens `#brand-card`, the
 sign-in's look with `#brand-tip`'s words), the locator (in `#version`),
 the arrow `#banner-open`, the feed's address (`[feed] address`,
 status.json `feed_address`, for everyone), `#link-app`, `#visitor` (a
-visitor's call), `#inbox-note`, the receiver (`#radio`: the dot and
+visitor's call), `#inbox-note`, the long-wave time (`#hdr-clock`, below),
+the receiver (`#radio`: the dot and
 `radioShort` — "receiving N bands", else the reason from `offline.why`),
 then `#hdr-stats`: CPU % and °C | the MQTT values | telnet N | OPs N |
 vX.Y.Z. The items stand apart with `HDR_SEP` (a line, `.hdr-sep`; Dan, 2026-12-22: "CPU 19% 64°C | telnet 2 | OPs 5 |
@@ -153,6 +155,17 @@ visitors in Statistics).
   them; a worker's row in the Workers table uses the same). Why: Dan,
   2026-12-05 — "CPU 16 %, 87 °C" was the process alone, the helper
   decoders were another 8 cores.
+- **The long-wave time** (Dan, 2026-12-31: "pokud je aktivni casova
+  synchronizace pomoci LF, ma se cas+datum zobrazit v horni liste pred
+  receiving x bands"; `lfClock` in app.js): `20:27:00 UTC Thu 31 Dec 2026`,
+  for everyone, only while the averaged clock runs (status.json `lf_clock`,
+  made at the answer, not with the status of the last second; TIMESIGNALS.md).
+  Ticked in the browser by the quickest of the last ten answers, never by the
+  browser's own clock; grey while no station is measured, gone with the
+  averaged clock or after a minute with no answer. The Panorama's header has
+  none: it is a station's, not the Panorama's. With it the strip may take two
+  lines in the same 48 px (`hdrLines`), on a phone one line more. Scene
+  `bar-clock`.
 - A click anywhere on the bar but a link, button, input, select, label,
   the menu, the brand, `#call` or `#visitor` does what the arrow after the
   locator does (`#banner-open`: unfold or fold the page's picture; Dan,
@@ -531,7 +544,9 @@ advanced settings hides.
   receivers, A + B · 1 on each), so the two ways of phasing cannot be
   mixed (`antPicked`); P1 keeps the IP column, SKRS has none; the file's
   `ip=`/`in=` are as before. `[phase] mode` stands under the table while
-  a band is on both.
+  a band is on both. The time signals' row says *both — the better*
+  (`timeOnly`): nothing is combined there, so no Φ in the board's diagram and
+  no `[phase] mode` for it (TIMESIGNALS.md, "Both antennas").
 - The band × mode matrix (`drawMatrix`): each column has its own switch —
   all bands on / off, half-checked when mixed (2026-12-02, Dan); the
   engine's name under a CW or RTTY tick opens that band's engine.

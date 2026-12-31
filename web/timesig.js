@@ -1,14 +1,18 @@
-// The page Time signals (#tab-time; docs/TIMESIGNALS.md): the long-wave time
-// signals one band holds — each station's clock as it is read, how far its
+// The page Time signals (#tab-time; docs/TIMESIGNALS.md): UTC averaged from
+// them all, large, and who the NTP server gives it to (docs/NTP.md); then the
+// long-wave time signals one band holds, the strongest first, the best one lit
+// — each station's clock as it is read, how far its
 // second is from the reference's and from the station's computer's, the minute as it
-// comes, and those distances over time. Everything from GET /api/time
+// comes, and those distances over time; of a band on both antennas also which
+// one each is taken from, and how the other hears it. A station's name leads to
+// the waterfall, its palette TIME (time-palette.js). Everything from GET /api/time
 // (timesig.h) and status.json's "timesig"; the page is in the rail while a
 // band decodes them. Plain JS, uses app.js's $, on, esc, fmt, fmtKhz,
-// getJSON, tabs, tab and status, charts.js and map.js.
+// getJSON, tabs, tab, status and antIn, charts.js and map.js.
 'use strict';
 
 const TimeSig = (() => {
-  const S = { d: null, hist: null, histAt: 0, at: 0, off: 0, hours: 6, ref: '', busy: false, timer: 0 };
+  const S = { d: null, hist: null, histAt: 0, at: 0, off: 0, asked: [], hours: 6, ref: '', busy: false, timer: 0 };
   const STATE = { nothing: ['no carrier', '', 'its carrier is not heard now'],
     carrier: ['carrier', '', 'the carrier is there; its seconds are not found yet'],
     seconds: ['seconds', '', 'its seconds are found; the minute is being read'],
@@ -24,22 +28,88 @@ const TimeSig = (() => {
     if (coarse || a >= 10000) return `${sign}${fmt(a / 1000, coarse ? 0 : 1)} ms`;
     return `${sign}${fmt(a, a < 10 ? 1 : 0)} µs`;
   }
+  const round = (us, coarse) => (us < 1000 ? `${fmt(us)}\u00a0µs` : `${fmt(us / 1000, coarse || us > 1e6 ? 0 : 1)}\u00a0ms`);   // about how much
   const signed = (v, d) => (v === null || v === undefined ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v), d)}`);
   const name = (k) => ((S.d && S.d.stations.find((s) => s.key === k)) || { name: k }).name;
+  const twoAnts = (d) => !!d && d.bands.some((b) => b.ants === 2);
+  const antTag = (k) => (k === 0 || k === 1 ? `<b class="ts-in${k + 1}">IN${k + 1}</b>` : '–');
   const hms = (ms) => new Date(ms).toISOString().slice(11, 19);
   const utcOf = (s) => (s.utc ? s.utc * 1000 + (Date.now() + S.off - s.utc_at) : null);
+
+  // ---- the order: the strongest first, as its SNR is shown; then what is not heard, then what the band has not
+  const db = (s) => (!s.rx ? -2e3 : s.state === 'nothing' || s.snr === null || s.snr === undefined ? -1e3 : Math.round(s.snr));
+  const sorted = (d) => d.stations.map((s, i) => [s, i]).sort((a, b) => db(b[0]) - db(a[0]) || a[1] - b[1]).map(([s]) => s);
+  // the best: the strongest that is locked, else the strongest read once
+  function best(d) {
+    const l = sorted(d).filter((s) => s.rx);
+    return (l.find((s) => s.state === 'locked') || l.find((s) => s.state === 'time') || { key: '' }).key;
+  }
+  const tag = (d, s) => (best(d) === s.key ? ' <span class="ts-tag" title="the strongest signal that is read">best</span>' : '');
+  const list = (d, keys) => keys.map((k) => name(k)).join(', ');
+
+  // ---- the averaged clock, large ---------------------------------------------------
+  const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // UTC now, ms: the averaged clock's; before it runs the best station's own; null = neither
+  function utcNow() {
+    const d = S.d;
+    if (!d || !d.on) return null;
+    if (d.avg && d.avg.utc_ms) return d.avg.utc_ms + (Date.now() + S.off - d.now);
+    const s = d.stations.find((x) => x.key === best(d));
+    return s && s.utc ? utcOf(s) : null;
+  }
+  function bigClock() {
+    const c = $('#time-clock'), ms = utcNow(), x = ms === null ? null : new Date(ms);
+    const t = x ? hms(ms) : '--:--:--', dt = x ? `${DAY[x.getUTCDay()]} ${x.getUTCDate()} ${MONTH[x.getUTCMonth()]} ${x.getUTCFullYear()} · UTC` : 'no station read yet';
+    if (c.textContent !== t) c.textContent = t;
+    if ($('#time-date').textContent !== dt) $('#time-date').textContent = dt;
+  }
+  function drawAvg(d) {
+    const a = d.avg, s = d.stations.find((x) => x.key === best(d));
+    let t = '';
+    if (a && (a.state === 'on' || a.state === 'hold')) {
+      const who = a.used.filter((k) => !(k === 'dcf77' && a.used.includes('dcf77p')));
+      const pc = Math.abs(a.pc_us) < (d.coarse ? 1000 : 50) ? 'The clock of the station\'s computer agrees with it' : `The clock of the station's computer is ${round(Math.abs(a.pc_us), d.coarse)} ${a.pc_us > 0 ? 'ahead' : 'behind'}`;
+      t = (a.state === 'hold' ? `<b class="warn">No station is measured now</b> — the clock goes on by the last ${fmt(a.minutes)} minutes of them, ${a.age_s < 5400 ? `${fmt(a.age_s / 60)} minutes` : `${fmt(a.age_s / 3600, 1)} hours`} ago. `
+        : `<b>Averaged from ${esc(list(d, who))}</b> over ${fmt(a.minutes)} minute${a.minutes === 1 ? '' : 's'}, ${esc(name(a.best))} counting the most; each signal's way here and the receiver's own delay are taken off. `) +
+        `${a.sigma_us ? `Sure to about ±${round(a.sigma_us)}. ` : ''}${pc}.`;
+    } else if (a && a.state === 'place') {
+      t = `${s ? `This is ${esc(s.name)}'s time as it is read. ` : ''}An average needs the station's locator: without it the signals' ways here are not known.`;
+    } else {
+      t = s ? `This is ${esc(s.name)}'s time as it is read${a ? `; the average of all of them runs once ${fmt(a.need)} minutes are measured (${fmt(Math.min(a.minutes, a.need))} so far)` : ''}.`
+        : 'The clock runs once a station is read: two whole minutes of a code that say the same.';
+    }
+    $('#time-avg').innerHTML = t;
+  }
+  // the NTP server's state: the home network and the manager alone get it
+  function drawNtp(d) {
+    const n = d.ntp, p = $('#time-ntp'), rows = (n && n.on && n.list) || [];
+    p.hidden = !n;
+    $('#time-ntp-w').hidden = !rows.length;
+    if (!n) return;
+    p.classList.toggle('warn', !!(n.on && !n.up)); p.classList.toggle('mut', !(n.on && !n.up));
+    p.textContent = !n.on ? 'NTP server: off — Settings → System turns it on, and the home network can take this time.'
+      : !n.up ? `NTP server: not running — ${n.why || 'it is starting'}`
+      : `NTP server: UDP port ${n.port}${n.this_pc ? ', this computer alone (the test signal\'s time)' : ''} · ${n.synced ? `gives this time, sure to ±${fmt(n.disp_us / 1000, 1)} ms` : 'tells its clients it has no time yet'} · ${fmt(n.clients)} client${n.clients === 1 ? '' : 's'} in the last hour.`;
+    if (rows.length) {
+      $('#time-ntp-t').innerHTML = '<thead><tr><th class="l">NTP client</th><th title="questions since this run began">asked</th><th title="UTC">last</th><th title="the NTP version it speaks">version</th></tr></thead><tbody>' +
+        rows.map((r) => `<tr><td class="l">${esc(r.addr)}</td><td>${fmt(r.n)}</td><td>${hms(r.last)}</td><td>${r.v}</td></tr>`).join('') + '</tbody>';
+    }
+  }
 
   // ---- the clocks and what they differ by ----------------------------------------
   // the newest minute's distance, and beside it how sure it is
   function rows(d) {
-    return d.stations.map((s) => {
+    const ab = twoAnts(d);
+    return sorted(d).map((s) => {
       const hz = `<small class="mut">${esc(fmtKhz(Math.round(s.hz) / 1000, null))} kHz</small>`;
-      const who = `<td class="l"><b>${esc(s.name)}</b> ${hz}</td>`;
-      if (!s.rx) return `<tr class="off">${who}<td class="l mut" colspan="7">outside the band at its rate</td><td class="l mut">${esc(s.place)}</td></tr>`;
+      const pal = typeof TimePal !== 'undefined' && TimePal.has(s.key);
+      const who = `<td class="l">${s.rx ? `<a href="#listen=${Math.round(s.hz)}&amp;mode=TIME" data-wf="${esc(s.key)}" title="${pal ? 'the waterfall on its carrier, with the palette TIME: how it is read' : 'the waterfall on its carrier'}"><b>${esc(s.name)}</b></a>` : `<b>${esc(s.name)}</b>`} ${hz}${tag(d, s)}</td>`;
+      if (!s.rx) return `<tr class="off">${who}<td class="l mut" colspan="${ab ? 8 : 7}">outside the band at its rate</td><td class="l mut">${esc(s.place)}</td></tr>`;
       const [word, cls, tip] = STATE[s.state] || [s.state, '', ''];
       const m = s.min, ref = d.ref === s.key;
       const off = m && m.seconds_off;
-      return `<tr${s.state === 'nothing' ? ' class="off"' : ''}>${who}` +
+      return `<tr${s.state === 'nothing' ? ' class="off"' : tag(d, s) ? ' class="ts-best"' : ''}>${who}` +
         `<td class="l"><span class="ts-st ${cls}" title="${esc(tip)}">${esc(word)}</span></td>` +
         `<td class="ts-dev">${!m ? '–' : ref ? '<span class="mut">reference</span>' : off ? `<span class="bad">${signed(off, 0)} s</span>` : `<b>${span(m.dev_us, d.coarse)}</b>`}</td>` +
         `<td>${m && m.se_us !== null ? `±${fmt(m.se_us, m.se_us < 10 ? 1 : 0)}` : '–'}</td>` +
@@ -47,6 +117,7 @@ const TimeSig = (() => {
         `<td class="ts-clock" data-ts="${esc(s.key)}">${s.utc ? hms(utcOf(s)) : '–'}</td>` +
         `<td>${m && !ref ? signed(m.carrier_ppb, 1) : '–'}</td>` +
         `<td>${s.state === 'nothing' ? '–' : fmt(s.snr)}</td>` +
+        (ab ? `<td class="l">${s.state === 'nothing' ? '–' : antTag(m ? m.ant : s.ant)}</td>` : '') +
         `<td class="l mut">${esc(s.place)}${s.km !== undefined ? ` · ${fmt(s.km)} km` : ''}</td></tr>`;
     }).join('');
   }
@@ -57,10 +128,31 @@ const TimeSig = (() => {
       l.dst_change ? 'the summer time changes within the hour' : '', l.leap ? 'a leap second is coming' : '',
       l.fixed ? 'put right by its error correction' : ''].filter(Boolean).join(' · ');
   }
+  // a code of its own or nothing: a station not heard, or one nothing was read of yet, is no row but a name under the table
+  const hasCode = (s) => s.rx && s.state !== 'nothing' && !!(s.last || (s.bits || '').trim());
   function codes(d) {
-    return d.stations.filter((s) => s.rx).map((s) =>
-      `<tr><td class="l"><b>${esc(s.name)}</b></td><td class="l says">${esc(said(s.last)) || '<span class="mut">nothing read yet</span>'}</td>` +
+    return sorted(d).filter(hasCode).map((s) =>
+      `<tr${tag(d, s) ? ' class="ts-best"' : ''}><td class="l"><b>${esc(s.name)}</b>${tag(d, s)}</td><td class="l says">${esc(said(s.last)) || '<span class="mut">nothing read yet</span>'}</td>` +
       `<td>${fmt(s.ok)}</td><td>${fmt(s.bad)}</td><td class="l ts-bits">${esc(s.bits || '') || '<span class="mut">–</span>'}</td></tr>`).join('');
+  }
+  // a band on both antennas: each station as either hears it, and how far apart the two bring its second
+  function drawAnts(d) {
+    const ab = twoAnts(d);
+    $('#time-ants').hidden = !ab;
+    if (!ab) return;
+    $('#time-ants-sub').textContent = `${antIn(0)} and ${antIn(1)}: each has decoders of its own, nothing is combined. A station is taken from the antenna whose second scatters less over the last 15 minutes, ` +
+      'and leaves it only for one clearly better; a minute the chosen one did not measure comes from the other.';
+    const half = (s, k) => {
+      const a = s.ants[k], [word, cls, tip] = STATE[a.state] || [a.state, '', ''], none = a.state === 'nothing';
+      return `<td class="l${none ? ' mut' : ''}"><span class="ts-st ${cls}" title="${esc(tip)}">${esc(word)}</span></td><td>${none ? '–' : fmt(a.snr)}</td>` +
+        `<td>${a.se_us === null ? '–' : `±${fmt(a.se_us, a.se_us < 10 ? 1 : 0)}`}</td>`;
+    };
+    const heads = (k) => `<th class="l"><span class="ts-in${k + 1}">IN${k + 1}</span></th><th title="the carrier over the noise of 2500 Hz, dB">SNR</th>` +
+      '<th title="the measurement\'s own scatter over the minute (standard error, µs)">± µs</th>';
+    $('#time-ants-t').innerHTML = `<thead><tr><th class="l">station</th><th class="l" title="the antenna its time and its second are taken from">taken from</th>${heads(0)}${heads(1)}` +
+      '<th title="how much later its second comes from IN2 than from IN1: the median of the last 15 minutes both measured">IN2 after IN1</th></tr></thead><tbody>' +
+      sorted(d).filter((s) => s.rx && s.ants && s.state !== 'nothing').map((s) => `<tr${tag(d, s) ? ' class="ts-best"' : ''}><td class="l"><b>${esc(s.name)}</b>${tag(d, s)}</td>` +
+        `<td class="l">${s.state === 'nothing' ? '–' : antTag(s.min ? s.min.ant : s.ant)}</td>${half(s, 0)}${half(s, 1)}<td>${span(s.ab_us, false)}</td></tr>`).join('') + '</tbody>';
   }
   function drawNow() {
     const d = S.d;
@@ -69,12 +161,22 @@ const TimeSig = (() => {
     const lk = rx.filter((s) => s.state === 'locked').length;
     $('#time-note').textContent = `${b.band || ''}: ${fmtKhz((b.centre_hz - b.rate / 2) / 1000, 0)}–${fmtKhz((b.centre_hz + b.rate / 2) / 1000, 0)} kHz · ` +
       `${lk} of ${rx.length} stations locked` + (d.measured ? ` · measured over the minute around ${hms(d.measured * 1000)}` : ' · the first measurement takes three minutes');
+    const gone = d.bands.some((x) => x.b_missing);
+    $('#time-gone').hidden = !gone;
+    $('#time-gone').textContent = gone ? `${antIn(1)} does not come: ${antIn(0)} alone` : '';
     $('#time-now').innerHTML = `<thead><tr><th class="l">station</th><th class="l">state</th>` +
       `<th title="its second against the reference's, both signals' ways here taken off: + = late">late by</th><th title="the measurement's own scatter over the minute (standard error, µs)">± µs</th>` +
       `<th title="its second against the clock of the station's computer, its way here taken off; the network's and the board's delay stay in">late here</th><th title="the time it sends, UTC">UTC</th>` +
-      `<th title="its carrier against the reference's carrier, parts in 10⁹">carrier ppb</th><th title="the carrier over the noise of 2500 Hz, dB">SNR</th><th class="l">transmitter</th></tr></thead><tbody>${rows(d)}</tbody>`;
+      `<th title="its carrier against the reference's carrier, parts in 10⁹">carrier ppb</th><th title="the carrier over the noise of 2500 Hz, dB">SNR</th>${twoAnts(d) ? '<th class="l" title="the antenna it is taken from: the card The antennas compares them">antenna</th>' : ''}<th class="l">transmitter</th></tr></thead><tbody>${rows(d)}</tbody>`;
     $('#time-codes').innerHTML = `<thead><tr><th class="l">station</th><th class="l">the last whole code said</th>` +
       `<th title="codes read whole, their checks right">read</th><th title="codes whose checks failed">failed</th><th class="l" title="the minute as it is being received (PCSK225 sends short frames instead)">this minute, second by second</th></tr></thead><tbody>${codes(d)}</tbody>`;
+    const no = sorted(d).filter((s) => s.rx && !hasCode(s));
+    $('#time-codes-no').hidden = !no.length;
+    $('#time-codes-no').textContent = no.length ? `Not here: ${no.map((s) => `${s.name} (${s.state === 'nothing' ? 'no carrier' : 'nothing read yet'})`).join(', ')}.` : '';
+    drawAnts(d);
+    drawAvg(d);
+    drawNtp(d);
+    bigClock();
     const sel = $('#time-ref');
     const opts = d.stations.filter((s) => s.rx);
     if (sel.dataset.sig !== opts.map((s) => s.key).join()) {
@@ -87,7 +189,11 @@ const TimeSig = (() => {
       `${d.place ? '' : ' (not now: the station has no locator)'}. Late here: against the clock of the station's computer, with the delay of the network and the board in it.` +
       `${clk === null ? '' : ` By all the carriers the board's clock runs ${signed(clk, 3)} ppm.`}${d.coarse ? ' From outside the times are whole milliseconds.' : ''}`;
   }
-  function clocks() {                               // the clocks go on between two answers
+  function clocks() {                               // the clocks go on between two answers, each second as it begins
+    bigClock();
+    clearTimeout(S.timer);
+    const ms = utcNow();
+    S.timer = setTimeout(clocks, ms === null ? 250 : 1003 - (((ms % 1000) + 1000) % 1000));
     for (const c of document.querySelectorAll('#time-now .ts-clock')) {
       const s = S.d && S.d.stations.find((x) => x.key === c.dataset.ts);
       const t = s && s.utc ? hms(utcOf(s)) : '–';
@@ -104,11 +210,17 @@ const TimeSig = (() => {
     const site = typeof spots !== 'undefined' && spots && spots.centre ? spots.centre : null;
     const label = (i) => `${new Date(t[i] * 1000).toISOString().slice(5, 16).replace('T', ' ')} UTC`;
     const x = { t, spanH: S.hours, label, step: h.step, site, sun: typeof SkMap !== 'undefined' ? { at: SkMap.subsolar, alt: SkMap.sunAlt } : null };
-    const set = h[what] || {}, keys = S.d.stations.filter((s) => s.rx && set[s.key] && !(what === 'dev' && S.hist.ref === s.key)).map((s) => s.key);
-    const sig = `${what}|${keys.join()}`;
+    // both antennas: the signal as each hears it, and which one the others are taken from
+    const two = what === 'cn0' && h.cn0_a, from = what !== 'cn0' && h.ant;
+    const set = h[what] || {}, all = sorted(S.d).filter((s) => s.rx && set[s.key] && !(what === 'dev' && S.hist.ref === s.key)).map((s) => s.key);
+    // a plot only for a station that has something in this range; the others by name
+    const some = (v) => !!v && v.some((y) => y !== null), keys = all.filter((k) => some(set[k]) || (two && (some(h.cn0_a[k]) || some(h.cn0_b[k])))), none = all.filter((k) => !keys.includes(k));
+    $('#time-hist-no').hidden = !none.length;
+    $('#time-hist-no').textContent = none.length ? `Nothing in this range from ${none.map((k) => name(k)).join(', ')}.` : '';
+    const top = best(S.d), sig = `${what}|${keys.join()}|${top}`;
     if (box.dataset.sig !== sig) {
       box.dataset.sig = sig;
-      box.innerHTML = keys.map((k) => `<div class="ts-line"><div class="ts-name"><b>${esc(name(k))}</b><span class="mut" data-m="${esc(k)}"></span></div>` +
+      box.innerHTML = keys.map((k) => `<div class="ts-line"><div class="ts-name"><b>${esc(name(k))}</b>${k === top ? ' <span class="ts-tag">best</span>' : ''}<span class="mut" data-m="${esc(k)}"></span></div>` +
         `<div class="chart" data-c="${esc(k)}"></div></div>`).join('');
     }
     const us = what === 'dev' || what === 'pc';
@@ -116,7 +228,18 @@ const TimeSig = (() => {
       const v = set[k], got = v.filter((y) => y !== null).sort((a, b) => a - b);
       const med = got.length ? got[Math.floor(got.length / 2)] : null;
       const say = (y) => (us ? span(y, coarse) : what === 'clock' ? `${signed(y, 3)} ppm` : `${fmt(y, 1)} dB-Hz`);
-      box.querySelector(`[data-m="${k}"]`).textContent = med === null ? 'nothing in this range' : `median ${say(med)}`;
+      const mid = (a) => { const g = (a || []).filter((y) => y !== null).sort((p, q) => p - q); return g.length ? g[Math.floor(g.length / 2)] : null; };
+      const used = from && from[k] ? from[k].filter((y) => y !== null) : [], in2 = used.length ? used.reduce((p, y) => p + y, 0) / used.length : null;
+      const src = in2 === null ? '' : in2 === 0 ? ' · from IN1' : in2 === 1 ? ' · from IN2' : ` · from IN2 ${fmt(Math.min(99, Math.max(1, 100 * in2)))} %`;
+      const lab = box.querySelector(`[data-m="${k}"]`);
+      if (two && two[k]) {
+        const each = [mid(h.cn0_a[k]), mid(h.cn0_b[k])].map((y, i) => (y === null ? '' : `IN${i + 1} ${fmt(y, 1)}`)).filter(Boolean);
+        lab.textContent = each.length ? `median ${each.join(', ')}` : 'nothing in this range';
+        Charts.line(box.querySelector(`[data-c="${k}"]`), x, h.cn0_a[k], { name: 'IN1', color: SkTheme.c('--in1'), height: 84, minSpan: 40, fmtV: say, fmtEnd: (y) => fmt(y, 1), fmtTick: (y) => fmt(y), ends: {},
+          more: [{ name: 'IN2', color: SkTheme.c('--in2'), values: h.cn0_b[k] }] });
+        continue;
+      }
+      lab.textContent = med === null ? 'nothing in this range' : `median ${say(med)}${src}`;
       // a clock's ppm would sit in one step of ten: its plot counts in ppb
       const val = what === 'clock' ? v.map((y) => (y === null ? null : y * 1000)) : v;
       Charts.line(box.querySelector(`[data-c="${k}"]`), x, val, { name: name(k), color: SkTheme.c('--accent'), height: 84, minSpan: coarse && us ? 4000 : 40,
@@ -124,7 +247,7 @@ const TimeSig = (() => {
         fmtTick: (y) => (what === 'clock' ? fmt(y / 1000, 2) : us && Math.abs(y) >= 10000 ? `${fmt(y / 1000, 0)} ms` : fmt(y)) });
     }
     const unit = { dev: `late against ${S.hist.ref ? name(S.hist.ref) : 'the reference'}, µs — the ways here taken off`, pc: 'late against the clock of the station\'s computer, µs — the ways here taken off',
-      clock: 'the board\'s clock as each carrier says it, ppm: where one goes apart from the rest, its transmitter does', cn0: 'the carrier over the noise in 1 Hz, dB' }[what];
+      clock: 'the board\'s clock as each carrier says it, ppm: where one goes apart from the rest, its transmitter does', cn0: 'the carrier over the noise in 1 Hz, dB' }[what] + (two ? `: ${antIn(0)} and ${antIn(1)}` : '');
     $('#time-hist-sub').textContent = `${unit}. ${h.step === 60 ? 'A point a minute' : `A point the median of ${h.step / 60} minutes`}, each station on a scale of its own.`;
   }
 
@@ -137,8 +260,12 @@ const TimeSig = (() => {
       const q = new URLSearchParams();
       if (withHist) q.set('hours', String(S.hours));
       if (S.ref) q.set('ref', S.ref);
-      const d = await getJSON(`api/time${q.toString() ? `?${q}` : ''}`);
-      S.off = d.now ? d.now - Date.now() : 0;
+      const t0 = performance.now(), d = await getJSON(`api/time${q.toString() ? `?${q}` : ''}`), rtt = performance.now() - t0;
+      // the station's clock against this browser's, by the quickest of the last ten answers: half its way is the least wrong
+      if (d.now) {
+        S.asked = [...S.asked, { rtt, off: d.now + rtt / 2 - Date.now() }].slice(-10);
+        S.off = S.asked.reduce((p, x) => (x.rtt < p.rtt ? x : p)).off;
+      }
       S.d = d;
       S.at = Date.now();
       if (withHist && d.hist) { S.hist = d; S.histAt = Date.now(); }
@@ -148,8 +275,8 @@ const TimeSig = (() => {
     S.busy = false;
   }
   tabs.time = {
-    enter() { load(true); clearInterval(S.timer); S.timer = setInterval(clocks, 250); },
-    leave() { clearInterval(S.timer); S.timer = 0; },
+    enter() { S.asked = []; load(true); clocks(); },
+    leave() { clearTimeout(S.timer); S.timer = 0; },
     refresh() { return Date.now() - S.at > 4500 ? load(false) : null; },
   };
   on('#time-range', 'click', (e) => {
@@ -164,6 +291,16 @@ const TimeSig = (() => {
     if (!b) return;
     for (const o of document.querySelectorAll('#time-what button')) o.classList.toggle('on', o === b);
     drawHist();
+  });
+  // a station's name: the waterfall on it, the palette open (a new tab gets the same by the link)
+  on('#time-now', 'click', (e) => {
+    const a = e.target.closest('[data-wf]'), s = a && S.d && S.d.stations.find((x) => x.key === a.dataset.wf);
+    if (!s || e.ctrlKey || e.metaKey || e.shiftKey || typeof Wf === 'undefined') return;
+    e.preventDefault();
+    const b = (status.bands || []).find((x) => x.centre_hz && x.ksps && Math.abs(s.hz - x.centre_hz) < x.ksps * 500 && S.d.bands.some((y) => y.band === x.band));
+    if (!b) return;
+    show('waterfall');
+    Wf.listen(b.band, s.hz, 'TIME', s.key);
   });
   on('#time-ref', 'change', (e) => { S.ref = e.target.value; load(true); });
   let rs = 0;

@@ -136,6 +136,26 @@ firewall. status.json `share` goes to the LAN (the programs' addresses to
 the manager only) and is null from outside. Gates `p1-share` (the LAN
 table, the limits, ICMP and silence, a foreign stop), `p1-share-e2e`.
 
+## The NTP server
+
+`[ntp]` (2026-12-31, Dan; `docs/NTP.md`) is a second UDP port open to the
+network, off by default (`src/headless/ntpd.c`):
+
+1. **Private addresses only, fixed in the code**, IPv4 and IPv6; the rest is
+   dropped unread.
+2. **It amplifies nothing**: 48 bytes for 48 or more, client questions (mode
+   3) alone, no control or monitoring modes.
+3. **Limits**: 24 at once and 2 a second an address, 400 a second in all, at
+   most 512 addresses remembered; over them silence.
+4. **It sets no clock** and reads nothing of a question but its version, its
+   poll interval and the stamp it gives back.
+
+status.json `ntp` (without addresses) and `/api/time`'s go to the LAN, the
+clients' addresses to the manager alone; from outside both are null or left
+out. status.json `lf_clock`, the averaged clock for the top bar, is everyone's:
+the time of day, from outside to a whole millisecond as in `/api/time`.
+Gate `ntp`.
+
 ## Who must sign in
 
 With `[visitors] login=true` (the default), a viewer that is not **free**
@@ -280,7 +300,7 @@ call and its /P forms (`visTopRows` in app.js; Dan, 2026-12-07).
 | `/api/visitors` (the visitors' log) | from outside: the last 24 h's calls, start and length only (signed in); from the LAN (free_from): whole | yes |
 | `status.json` | without addresses, file paths and the `SKIM_*` values; from outside also without packets/s, the listeners' CPU, CW v4's load, the memory, the Red Pitaya's load and memory, the receive buffer's sizes and the shared IQ (the CPU load and IQ lost included since 2026-12-17) | whole |
 | `stats.json` | yes (from outside: once signed in, without the Red Pitaya's load, the memory (this PC's and the workers'), the disk and the shared IQ's history; the CPU load's history included since 2026-12-07, the losses since 2026-12-09, the workers' load, temperature and losses since 2026-12-21; what the igate sent, by the day, for everyone as `status.json`'s counts, and the last messages to APRS-IS, SondeHub and ohfd.org as they were sent — an APRS message's text only at home) | yes |
-| `/api/spots`, `/api/wspr` (the WSPR stations of 24 h: calls and locators heard on the air), `/api/ft8` (the FT8/FT4 messages of 15 min as heard on the air — calls, locators, reports; the page escapes them), `/api/js8` (the JS8 frames of 15 min, raw), `/api/jtty` (the JTTY messages of 15 min), `/api/phase` (a phased band's line: one number a channel, the mode — no address, no machine reading), `/api/phase_hist` (its history: the same numbers by the minute), `/api/ohf` (the OHF bursts kept, 2 h: who, the frequency, SNR, the kind and size of what was sent — never its text nor a file's name, which only a manager's answer carries, not gzipped), `/api/time` (the long-wave time signals, `docs/TIMESIGNALS.md`: each station's state, its clock and how late its second is; `{"on":false}` with none decoded. From outside every time is a whole millisecond, no standard error, and the distances are from the map's centre as outsiders have it: microseconds from several transmitters would say where the station stands), `/api/prop` (a band's openings: counts, medians and indices of spots heard — nothing of the machine), `/api/extcmp` (the extractors against the RBN, hour by hour: each extractor's episode counts by band — confirmed, held, bust — and the RBN link's state; nothing of the machine; 404 while no shadow extractor runs), `/api/voacap` (the VOACAP prediction: REL/SNR/MUF numbers a DXCC, band and hour, the DXCCs' map points, the month and SSN — nothing of this station's place but what the prediction itself is; the page works out distance and bearing from the centre it already has), `/ws/waterfall`, `/ws/fastrx` (a fast receiver, `docs/FASTRX.md`: admitted as the waterfall — origin, sign-in, seat, sockets an address — then `[fastrx] access`, default the LAN and the manager; it tunes the board's own receiver, never the operator's radio) | yes (from outside free_from: once signed in) | yes |
+| `/api/spots`, `/api/wspr` (the WSPR stations of 24 h: calls and locators heard on the air), `/api/ft8` (the FT8/FT4 messages of 15 min as heard on the air — calls, locators, reports; the page escapes them), `/api/js8` (the JS8 frames of 15 min, raw), `/api/jtty` (the JTTY messages of 15 min), `/api/phase` (a phased band's line: one number a channel, the mode — no address, no machine reading), `/api/phase_hist` (its history: the same numbers by the minute), `/api/ohf` (the OHF bursts kept, 2 h: who, the frequency, SNR, the kind and size of what was sent — never its text nor a file's name, which only a manager's answer carries, not gzipped), `/api/time` (the long-wave time signals, `docs/TIMESIGNALS.md`: each station's state, its clock and how late its second is; `{"on":false}` with none decoded. From outside every time is a whole millisecond, no standard error, nothing of how far apart a station's two antennas bring a second, and the distances are from the map's centre as outsiders have it: microseconds from several transmitters would say where the station stands; the averaged clock the same, without how sure it is; the NTP server's state never. `?scope=` = what one decoder sees, a station's own signal from its own second on: nothing of the ways), `/api/prop` (a band's openings: counts, medians and indices of spots heard — nothing of the machine), `/api/extcmp` (the extractors against the RBN, hour by hour: each extractor's episode counts by band — confirmed, held, bust — and the RBN link's state; nothing of the machine; 404 while no shadow extractor runs), `/api/voacap` (the VOACAP prediction: REL/SNR/MUF numbers a DXCC, band and hour, the DXCCs' map points, the month and SSN — nothing of this station's place but what the prediction itself is; the page works out distance and bearing from the centre it already has), `/ws/waterfall`, `/ws/fastrx` (a fast receiver, `docs/FASTRX.md`: admitted as the waterfall — origin, sign-in, seat, sockets an address — then `[fastrx] access`, default the LAN and the manager; it tunes the board's own receiver, never the operator's radio) | yes (from outside free_from: once signed in) | yes |
 | `extractors.html`, `extractors.js` (the extractors compared against the RBN, 2026-12-13: a page of the GResource with no data of its own — it asks `/api/extcmp` with the tab's seat, as the main page does; a 401 or 429 there sends the visitor to the main page). While a shadow extractor runs, the program itself logs in to the RBN's telnet feed (telnet.reversebeacon.net:7000) under `[feed] call` and only reads | yes (the page; its data as `/api/extcmp`) | yes |
 
 The station's locator goes to a viewer as its square only — the first four

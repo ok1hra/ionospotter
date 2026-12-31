@@ -109,7 +109,8 @@ static const char DEFAULT_CONFIG[] =
   "# Bands): cw, rtty, ft8, ft4, js8, wspr, jtty, ohf (cw:v2 = the v0.7 decoder, cw:v4 =\n"
   "# DeepCW v2 narrow, cw:deepcw = DeepCW v1); time = the long-wave time signals\n"
   "# (LF=138000 time at 192 kHz: RTZ, MSF, RBU, DCF77, ALS162, PCSK225; no\n"
-  "# spots, the page Time signals); none = received, nothing\n"
+  "# spots, the page Time signals; on both antennas, in=12, each is decoded by\n"
+  "# itself and the better one taken); none = received, nothing\n"
   "# decoded; off keeps the band here without receiving it. At most 8 on — the\n"
   "# board's own receiver has 8 an IP (IonoSpotter's bitstream, [rp] stream=skrs:\n"
   "# as many as the board has slots, 24 on a 122-16, 8 on a 125-14 or a TRX-duo):\n"
@@ -259,6 +260,12 @@ static const char DEFAULT_CONFIG[] =
   "# on a band shared on both. clients = streams at once (1-8), mbps = all of\n"
   "# them on the wire at most\n"
   "enabled=false\nbands=\ndefault_input=1\nclients=4\nmbps=200\n"
+  "\n[ntp]\n# an NTP server for the home network, its time the long-wave transmitters'\n"
+  "# (a band with time, docs/NTP.md): the averaged clock of the page Time\n"
+  "# signals, never this computer's own. port 123 needs a right (the page says\n"
+  "# how). path_us = what the way from the antenna's socket to this program\n"
+  "# takes, in microseconds; empty = worked out from the receiver's filters\n"
+  "enabled=false\nport=123\npath_us=\n"
   "\n[link]\n# the page in a browser and another web application in the same browser\n"
   "# exchange messages (window.postMessage, docs/LINK.md): the spots and the\n"
   "# spot clicked go out, a frequency to show comes in. origins = the\n"
@@ -893,6 +900,10 @@ char *skim_hd_band_modes(const SkimHdBand *b, SkimCwEngine dflt) {
 
 const char *const SKIM_HD_MODE_KEY[SKIM_HD_SCHED_N] = { "", "cw", "rtty", "ft8", "ft4", "js8", "wspr" };
 
+gboolean skim_hd_band_time_only(const SkimHdBand *b) {
+  return b->time && !b->cw && !b->rtty && !b->ft8 && !b->ft4 && !b->js8 && !b->wspr && !b->jtty && !b->ohf;
+}
+
 guint skim_hd_band_mode_bits(const SkimHdBand *b) {
   return (b->cw ? 1u << SKIM_HD_M_CW : 0) | (b->rtty ? 1u << SKIM_HD_M_RTTY : 0) |
          (b->ft8 ? 1u << SKIM_HD_M_FT8 : 0) | (b->ft4 ? 1u << SKIM_HD_M_FT4 : 0) |
@@ -1109,13 +1120,11 @@ static gboolean band_parse(SkimHdBand *b, const char *name, const char *value,
       }
     }
     g_strfreev(m);
-    /* the time signals are measured against each other and this PC's clock:
-     * one antenna's own IQ, where the radio is (docs/TIMESIGNALS.md) */
+    /* the time signals are measured against each other and this PC's clock,
+     * where the radio is; on both antennas (in=12, ip=ab) each antenna is
+     * decoded alone, never their sum (docs/TIMESIGNALS.md) */
     if (ok && b->time && b->worker[0]) {
       ok = bad(error, path, "band %s: time (the time signals) is decoded on the PC with the radio — no @%s", name, b->worker);
-    }
-    if (ok && b->time && b->phased) {
-      ok = bad(error, path, "band %s: time (the time signals) takes one antenna — no ip=ab, no in=12", name);
     }
     if (ok && !b->cw && !b->rtty && !b->digi_named) {   /* "off" / "@x" / ip= alone: CW */
       b->cw = TRUE;
@@ -1742,6 +1751,17 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     }
   }
 
+  /* [ntp] (ntpd.h; Dan, 2026-12-31): the averaged long-wave time for the LAN */
+  {
+    double port = 123, us = NAN;
+    if (!opt_bool(kf, "ntp", "enabled", FALSE, &h->ntp_on, path, error) ||
+        !opt_num(kf, "ntp", "port", 123, 1, 65535, TRUE, &port, path, error) ||
+        !opt_num(kf, "ntp", "path_us", NAN, -5000, 50000, FALSE, &us, path, error)) {
+      return FALSE;
+    }
+    h->ntp_port = (guint16)port;
+    h->ntp_path_us = us;
+  }
   /* [mqtt] (mqtt.h; Dan, 2026-12-22): values from an MQTT broker in the
    * page's top bar — the broker's address, a topic and the words around its
    * value, twice (topic, prefix, suffix; topic2, prefix2, suffix2: "pridej
@@ -3222,7 +3242,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "record.enabled", "record.bands", "record.minutes", "record.dir", "record.start_utc",
   "datalog.enabled", "datalog.dir", "datalog.what", "datalog.rbn", "datalog.when_full",
   "archive.enabled", "archive.dir", "db.enabled", "db.dir", "db.keep_days", "db.analysis", "db.keep_analysis_days", "db.pack_after_days", "db.candidates", "visitors.login", "visitors.free_from",
-  "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "fastrx.enabled", "fastrx.access", "share.enabled", "share.bands", "share.default_input", "share.clients", "share.mbps", "cpu.turbo", "cpu.max_mhz",
+  "access.enabled", "access.per_ip", "access.users", "access.max_min", "access.busy_min", "fastrx.enabled", "fastrx.access", "share.enabled", "share.bands", "share.default_input", "share.clients", "share.mbps", "ntp.enabled", "ntp.port", "ntp.path_us", "cpu.turbo", "cpu.max_mhz",
   "voacap.enabled", "voacap.power_w", "voacap.gain_dbi", "voacap.noise", "voacap.min_angle", "voacap.req_snr",
   "voacap.ssn",
   "thermal.enabled", "thermal.limit_c", "thermal.average_min",
@@ -3391,7 +3411,7 @@ char *skim_hd_config_import(const char *cur, gsize cur_len, const char *in_text,
  * IonoSpotter Server, IQ recording — the hub records the IQ itself); the
  * page's own settings. */
 const char *const SKIM_HD_CLUSTER_KEEP[] = {
-  "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "share", "link",
+  "radio", "rp", "hub", "peers", "status", "web", "visitors", "access", "fastrx", "share", "ntp", "link",
   "page", "server", "voacap", "rtty_palette", "rbn", "archive", "record", "mqtt", "aprsis", "sondehub", "ohfd_org", NULL,
 };
 /* … a shared group's keys each side keeps: the feed's port and address,
