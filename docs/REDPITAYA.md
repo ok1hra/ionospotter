@@ -810,6 +810,25 @@ work on the board"):
   the agent with no client change, 0 FIFO overflows, the agent ≈ 38 % of a
   core for 13 × 96 kHz. A rule: after development on the board, run this
   again before a release (Dan, 2026-11-25).
+- **The same with agent 0.14, hra3's 122.88-16, 2026-12-31** (Dan at the
+  board; the command line, two states of their own, the live station's not
+  touched): Uninstall refused while the station streamed, then done with
+  `--take-over`; a power cycle: Pavel's two servers, a new host key, no key
+  of ours. `install-fpga-fast` from an empty state: the root password once,
+  5 s, the files on the card by their SHA-256, the station streaming again
+  by itself within seconds. A restart of the board: the agent up from the
+  card by itself, start.sh's checks with nothing to say, the same host key,
+  no password asked, 0 overruns. (The `update` job itself, and `one-ip` and
+  `key-only`, have not met a real board yet.)
+  **The uninstall's `ip link del mvl0` oopsed the kernel** (5.4.49-xilinx,
+  `count_subheaders` ← `unregister_sysctl_table` ← `addrconf_ifdown`), as a
+  reinstall's did on 2026-12-14: the next `ip link del mvl0`, Pavel's own
+  stop.sh's, in state D, his servers not started. The card was right, the
+  job asked for the board to be switched off and on, and after that all was
+  well. Only the kernel's luck decides (2026-12-02 it went through).
+- **To give a board back to the PC that had it** after such a check: its
+  `authorized_keys` and `hostkeys/` from a copy of the card into
+  `apps/ionospotter_rp/`, `/root/.ssh` and `/etc/ssh`, sshd restarted.
 - **Uninstall**: start.sh.pavel back, the agent stopped and waited for
   (killed after 5 s), its directory gone, the agent's `mvl0` deleted, then
   Pavel's start.sh run. The key stays in RAM until the next boot; the host
