@@ -9,7 +9,8 @@
 // Opening it puts the carrier's ±1 kHz in the left half of the waterfall and
 // the palette in its right half; closing it brings the view back. Opened by
 // TIME in the waterfall's bar, by a station on the page Time signals, or by a
-// link (#listen=77500&mode=TIME).
+// link (#listen=77500&mode=TIME). Its speaker plays the station (Wf.timeListen): off
+// whenever it opens, silent again when it closes.
 'use strict';
 
 const TimePal = (() => {
@@ -175,6 +176,7 @@ const TimePal = (() => {
         <span class="fp-title">TIME</span>
         <select class="fp-dial" title="the station shown (every one the band holds is decoded all the time)" aria-label="station"></select>
         <span class="fp-state"></span>
+        <button type="button" class="fp-snd" aria-pressed="false" aria-label="listen to the station"></button>
         <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">${SkTheme.icon('close')}</button>
       </div>
       <div class="tp-body">
@@ -189,6 +191,12 @@ const TimePal = (() => {
     document.querySelector('#tab-waterfall').appendChild(el);
     mountDrag(el.querySelector('.fp-head'));
     el.querySelector('.fp-close').addEventListener('click', () => setOpen(false));
+    el.querySelector('.fp-snd').addEventListener('click', () => {
+      const w = wf();
+      if (!w || !dial) return;
+      before = false;                                // the sound is the palette's now: it ends with it
+      w.timeListen(dial.hz, !hearing());
+    });
     el.querySelector('.fp-dial').addEventListener('change', (e) => {
       const x = dials().find((y) => idOf(y) === e.target.value);
       if (x) setDial(x);
@@ -197,27 +205,53 @@ const TimePal = (() => {
       if (!open) return;
       mem.w = el.offsetWidth; mem.h = el.offsetHeight;
       save();
+      dialsUi();
       draw();
     }).observe(el);
     addEventListener('resize', () => { if (open) place(); });
     addEventListener('sk-fonts', () => { if (open) draw(); });
   }
 
+  // ---- its sound --------------------------------------------------------------------
+  // The carrier as a CW tone: MSF and DCF77 fall silent or faint at each second, ALS162's
+  // swings are a warble of some 6 Hz, DCF77's phase code a hiss (its chips want the wider
+  // passband). PCSK225's bits are too slow to hear: the radio programme on it instead.
+  const SOUND = {
+    dcf77p: { mode: 'cw', bw: 500, tip: 'the carrier as a tone in 500 Hz: the phase code is the hiss from 0.2 s of each second on' },
+    als162: { mode: 'cw', bw: 250, tip: 'the carrier as a tone in 250 Hz: its phase swings are heard as a warble' },
+    pcsk225: { mode: 'usb', bw: 2700, tip: 'the radio programme on the carrier, USB 2.7 kHz: the time bits themselves are too slow to hear' },
+  };
+  const sound = () => SOUND[dial && dial.key] || { mode: 'cw', bw: 250, tip: 'the carrier as a tone in 250 Hz: it falls at each second' };
+  let before = false;                                // a sound was on when the palette opened: it stays after it
+  function hearing() {
+    const w = wf(), s = w && dial ? w.state() : null;
+    return !!s && s.on && Math.abs(s.f - dial.hz) < 1;
+  }
+  function soundUi() {
+    if (!el || !open) return;
+    const b = el.querySelector('.fp-snd'), on = hearing();
+    b.hidden = !dial;
+    if (b.dataset.on !== String(on)) { b.dataset.on = String(on); b.innerHTML = SkTheme.icon(on ? 'sound' : 'mute'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+    b.title = on ? `heard: ${sound().tip} — click to mute` : `listen — ${sound().tip}`;
+  }
+
   // ---- the station shown ----------------------------------------------------------
   function dialsUi() {
-    const sel = el.querySelector('.fp-dial'), ds = dials(), many = new Set(ds.map((x) => x.band)).size > 1;
-    const html = ds.map((x) => `<option value="${escH(idOf(x))}">${escH(`${x.name} ${x.hz / 1000} kHz${x.how ? ` · ${x.how}` : ''}${many ? ` · ${x.band}` : ''}${x.off ? ' · not decoded' : ''}`)}</option>`).join('');
+    const sel = el.querySelector('.fp-dial'), ds = dials(), many = new Set(ds.map((x) => x.band)).size > 1, slim = el.offsetWidth < 440;   // no room: the frequency is on the scale
+    const html = ds.map((x) => `<option value="${escH(idOf(x))}">${escH(`${x.name}${slim && x.how ? '' : ` ${x.hz / 1000} kHz`}${x.how ? ` · ${x.how}` : ''}${many ? ` · ${x.band}` : ''}${x.off ? ' · not decoded' : ''}`)}</option>`).join('');
     if (sel.dataset.html !== html) { sel.dataset.html = html; sel.innerHTML = html; }
     if (dial) sel.value = idOf(dial);
   }
   function setDial(x) {
+    // heard: the next station is heard too — and the one a sound was already tuned to by hand
+    const w0 = wf(), s0 = w0 ? w0.state() : null, on = hearing() || (!!s0 && s0.on && Math.abs(s0.f - x.hz) <= SIDE / 2);
     dial = x;
     d = null; since = null; err = '';
     col = new Map(); trace = []; frames = []; stamped = new Set();
     mem.key = x.key; save();
     dialsUi();
     const w = wf();
-    if (w) w.ft8Focus(x, true);
+    if (w) { w.ft8Focus(x, true); w.timeListen(x.hz, on || undefined); }
     toRight();
     settled = Date.now();
     draw();
@@ -491,7 +525,9 @@ const TimePal = (() => {
   // ---- open / close ---------------------------------------------------------------
   function setOpen(v, want) {
     if (!!v === open && !want) return;
-    const was = open;
+    const was = open, w0 = wf();
+    if (v && !was) before = !!w0 && w0.state().on;
+    if (!v && w0 && !before && hearing()) w0.timeListen(dial.hz, false);   // what its speaker began ends with it
     if (v && !was) {                                 // one digital palette at a time
       for (const P of [typeof Ft8Pal !== 'undefined' ? Ft8Pal : null, typeof Js8Pal !== 'undefined' ? Js8Pal : null, typeof WsprPal !== 'undefined' ? WsprPal : null,
         typeof JttyPal !== 'undefined' ? JttyPal : null, typeof OhfPal !== 'undefined' ? OhfPal : null]) if (P && P.isOpen()) P.close();
@@ -511,6 +547,8 @@ const TimePal = (() => {
       tickT = setInterval(clock, 200);
     } else if (w) w.ft8Closed();
     if (w) w.ft8Ui();
+    if (!open && was && w) w.paletteChanged(false);   // the passband as it was chosen
+    soundUi();
   }
   // a frequency heard: the station there (key: which of DCF77's two)
   function openAt(hz, key) {
@@ -531,6 +569,7 @@ const TimePal = (() => {
     available: () => dials().length > 0,
     has: (key) => LIST.some((s) => s.key === key),
     dial: () => dial,
+    sound, soundUi,
     close: () => setOpen(false),
     openAt, toggleOn, row, stamp, restamp,
   };

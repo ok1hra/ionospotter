@@ -165,6 +165,9 @@ export const SCENES = {
   // the palette TIME, its seconds drawn here from the codes' own rules: DCF77 half way through a minute, and PCSK225's frames
   'time-pal': { views: MAIN, run: timePal('dcf77'), ready: "document.querySelectorAll('.time-pal .tp-fields > div').length > 8", wait: 500 },
   'time-pal-frames': { views: ['desktop', 'mobile'], run: timePal('pcsk225'), ready: "document.querySelectorAll('.time-pal .tp-fields > div').length === 5", wait: 500 },
+  // … its speaker on: the station heard
+  'time-pal-sound': { views: MAIN, run: async (p) => { await timePal('dcf77')(p); await p.eval("document.querySelector('.time-pal .fp-snd').click()"); await pause(1500); },
+    ready: "document.querySelectorAll('.time-pal .tp-fields > div').length > 8 && document.querySelector('.time-pal .fp-snd.on')", wait: 500 },
   // … on both antennas: the column antenna, the card that compares them, the signal as each hears it
   'time-ab': { views: MAIN, full: true, ready: "document.querySelectorAll('#time-hist svg').length > 5 && document.querySelectorAll('#time-ants-t tbody tr').length === 7", wait: 800,
     run: async (p) => {

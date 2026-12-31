@@ -56,6 +56,9 @@ const Wf = (() => {
   // 200 Hz under its dial in USB 3 kHz (dial + 100…3100 Hz: a wide burst is
   // 2.8 kHz around 1500), every packet to it
   const op = () => typeof OhfPal !== 'undefined' && OhfPal.hearing && OhfPal.hearing();
+  // the TIME palette's station heard (time-palette.js), or tuned and muted:
+  // its carrier as a CW tone, PCSK225's radio programme beside it in USB
+  const tp = () => typeof TimePal !== 'undefined' && !apal() && TimePal.isOpen() && !!TimePal.dial() && Math.abs(au.f - TimePal.dial().hz) < 1;
   // RTTY's frequency is its MARK, the pair's upper tone (a radio's FSK
   // display, a log, RBN, IonoSpotter's own spots): the palette keeps the
   // pair's centre on the tuned frequency, so while it is open the field
@@ -81,13 +84,14 @@ const Wf = (() => {
     typeof WsprPal !== 'undefined' ? WsprPal : null, typeof JttyPal !== 'undefined' ? JttyPal : null,
     typeof OhfPal !== 'undefined' ? OhfPal : null, typeof TimePal !== 'undefined' ? TimePal : null].filter(Boolean);
   const dpal = () => DPALS().find((p) => p.isOpen()) || null;
-  const abw = () => (apal() ? apal().bandwidth() : jp() ? 2700 : op() ? 3000 : (opt.amode || 'cw') === 'cw' ? opt.abw : opt.wbw);
+  const abw = () => (apal() ? apal().bandwidth() : jp() ? 2700 : op() ? 3000 : tp() ? TimePal.sound().bw : (opt.amode || 'cw') === 'cw' ? opt.abw : opt.wbw);
   // what the demodulator runs: the CW palette hears CW at the pitch chosen
   // (its strip and its tone search follow it — Dan, 2026-12-27), the RTTY one
   // always at 600 Hz (its markers, its decoders' tones stand there)
   const amode = () => {
     if (apal()) return 'cw';
     if (jp() || op()) return 'usb';
+    if (tp()) return TimePal.sound().mode;
     const m = opt.amode || 'cw';
     return m === 'ssb' ? (au.f && au.f < 10e6 ? 'lsb' : 'usb') : m;
   };
@@ -99,7 +103,7 @@ const Wf = (() => {
     const m = amode(), w = abw();
     return m === 'usb' ? [au.f + 300, au.f + 300 + w] : m === 'lsb' ? [au.f - 300 - w, au.f - 300] : [au.f - w / 2, au.f + w / 2];
   };
-  const aoptVal = () => (jp() ? 'usb:2700' : op() ? 'usb:3000' : `${apal() ? 'cw' : opt.amode || 'cw'}:${abw()}`);
+  const aoptVal = () => (jp() ? 'usb:2700' : op() ? 'usb:3000' : tp() ? `${amode()}:${abw()}` : `${apal() ? 'cw' : opt.amode || 'cw'}:${abw()}`);
 
   let ws = null, active = false, retry = 0, hello = null, band = -1, shownBand = '', leaveT = 0, away = false;
   // cv/g: the picture, a row a pixel (offscreen); vis/vg: what the page
@@ -641,6 +645,7 @@ const Wf = (() => {
     if (fi) fi.title = pal() ? 'the RTTY mark heard (kHz): the pair\'s upper tone, as a radio\'s FSK display and the spots give it — Enter tunes the pair there'
       : 'the frequency heard (kHz; Enter tunes there, on any band shown here) — or the wheel over the spectrum';
     if (fi) fi.classList.toggle('on', au.on);
+    if (typeof TimePal !== 'undefined') TimePal.soundUi();   // its speaker is this one
     drawScale();
   }
   function audioTune(f) {
@@ -722,6 +727,20 @@ const Wf = (() => {
     rttyUi();
     audioUi();
   }
+  // the TIME palette's station: heard (on true), muted (false), or only tuned, so that
+  // the speaker plays it — a sound playing elsewhere goes on
+  function timeListen(hz, on) {
+    if (on) {
+      for (const P of [typeof RttyPal !== 'undefined' ? RttyPal : null, typeof CwPal !== 'undefined' ? CwPal : null]) {
+        if (P && P.isOpen()) P.close();
+      }
+      audioTune(hz);
+      return;
+    }
+    if (on === false) { if (au.on) audioOff(false); } else if (!au.on && !apal()) au.f = hz;
+    rttyUi();
+    audioUi();
+  }
   // ---- the FT8 palette's view -----------------------------------------------------
   // Opened: the view as it was is kept; a dial shown narrows it to the
   // dial's window on its receiver; closed: the view comes back.
@@ -796,11 +815,13 @@ const Wf = (() => {
     if (apal() && !BWS.includes(abw())) bw.insertAdjacentHTML('beforeend', `<option data-pal value="cw:${abw()}">CW ${abw()} Hz</option>`);
     if (jp()) bw.insertAdjacentHTML('beforeend', '<option data-pal value="usb:2700">USB 2.7 kHz (JTTY)</option>');
     if (op()) bw.insertAdjacentHTML('beforeend', '<option data-pal value="usb:3000">USB 3 kHz (OHF)</option>');
-    bw.value = aoptVal();
-    bw.disabled = !!apal() || jp() || op();
+    if (tp()) bw.insertAdjacentHTML('beforeend', `<option data-pal value="time">${amode().toUpperCase()} ${abw() < 1000 ? `${abw()} Hz` : `${abw() / 1000} kHz`} (TIME)</option>`);
+    bw.value = tp() ? 'time' : aoptVal();
+    bw.disabled = !!apal() || jp() || op() || tp();
     bw.title = pal() ? `the RTTY palette's passband, ${abw()} Hz (its settings)` : cwp() ? `the CW palette's passband, ${abw()} Hz (its settings)`
       : jp() ? 'the JTTY palette decodes the dial here: USB 2.7 kHz, 300–3000 Hz over the dial'
       : op() ? 'the OHF palette decodes the dial here: USB 3 kHz tuned 200 Hz under the dial, 100–3100 Hz over it'
+      : tp() ? TimePal.sound().tip
       : amode() === 'usb' || amode() === 'lsb' ? `${amode().toUpperCase()}: the frequency heard is the dial, the passband ${abw() / 1000} kHz from 300 Hz ${amode() === 'usb' ? 'above' : 'below'} it${(opt.amode || 'cw') === 'ssb' ? ' (SSB: LSB under 10 MHz, USB over it)' : ''}`
       : amode() === 'iq' ? `stereo I/Q: the ${abw() / 1000} kHz around the frequency heard as I (left) and Q (right), 8 kHz int16 — for a program behind a virtual sound card; no NetEq, one jitter buffer for both channels`
       : "the audio's passband";
@@ -1950,7 +1971,7 @@ const Wf = (() => {
     if (p.mode === 'JTTY' && typeof JttyPal !== 'undefined' && JttyPal.openAt(p.hz)) { audioTune(p.hz); return; }
     // an OHF spot: the OHF palette on its dial (it tunes the sound itself)
     if (p.mode === 'OHF' && typeof OhfPal !== 'undefined' && OhfPal.openAt(p.hz)) return;
-    // a time signal: its palette (the stations of Europe), the others the view alone — no sound
+    // a time signal: its palette (the stations of Europe; its speaker turns the sound on), the others the view alone — no sound
     if (p.mode === 'TIME') {
       if (typeof TimePal !== 'undefined' && TimePal.openAt(p.hz, p.key)) return;
       opt.span = LISTEN_SPAN / 4;
@@ -2428,7 +2449,8 @@ const Wf = (() => {
   function awaySpotUi() {
     const s = awaySpot(), head = awayEl.querySelector('.wa-spot');
     let html;
-    if (!s) html = '<span class="wa-none">no spot at this frequency (15 min)</span>';
+    if (tp()) html = `<b class="wa-call">${esc(TimePal.dial().name)}</b><span class="wa-info">time signal</span>`;
+    else if (!s) html = '<span class="wa-none">no spot at this frequency (15 min)</span>';
     else {
       const db = s.snr == null ? '' : `${String(s.snr).replace('-', '−')} dB`;
       const sp = !s.speed ? '' : s.mode === 'CW' ? `${s.speed} WPM` : s.mode === 'RTTY' ? `${s.speed} Bd` : '';
@@ -2570,6 +2592,6 @@ const Wf = (() => {
     p.remove();
     return Math.ceil(need);
   }
-  return { enter, leave, listen, retune, state, paletteChanged, jttyListen, ohfListen, ft8Opened, ft8Focus, ft8Closed, ft8Ui, ft8Stamp,
+  return { enter, leave, listen, retune, state, paletteChanged, jttyListen, ohfListen, timeListen, ft8Opened, ft8Focus, ft8Closed, ft8Ui, ft8Stamp,
            idleDials, bandsAt, rightHalf, leftHalf, palNeed, cwPitch };
 })();

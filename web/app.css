@@ -1159,9 +1159,12 @@ b.temp.cool { color: var(--ok); } b.temp.warm { color: var(--warn); } b.temp.hot
 /* a narrow RTTY palette (a tablet, a phone): its pills need two lines, or the settings and the × leave the box */
 .rtty-pal .rp-head { flex-wrap: wrap; row-gap: 0; }
 .rtty-pal .rp-head .rp-state { flex-basis: 96px; }
-.rp-close, .fp-close, .rp-gear { flex: none; display: inline-grid; place-items: center; width: var(--size-md); height: var(--size-md); padding: 0; border: 0; background: transparent; color: var(--text-2); cursor: pointer; }
+.rp-close, .fp-close, .rp-gear, .fp-snd { flex: none; display: inline-grid; place-items: center; width: var(--size-md); height: var(--size-md); padding: 0; border: 0; background: transparent; color: var(--text-2); cursor: pointer; }
 .rp-gear + .rp-close { margin-left: calc(-1 * var(--space-3)); }
-.rp-close:hover, .fp-close:hover, .rp-gear:hover { color: var(--text); background: var(--layer-3); }
+.rp-close:hover, .fp-close:hover, .rp-gear:hover, .fp-snd:hover { color: var(--text); background: var(--layer-3); }
+.fp-snd.on { color: var(--ok); }
+.fp-snd + .fp-close { margin-left: calc(-1 * var(--space-3)); }
+.time-pal .fp-dial { flex: none; }
 .rp-set { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line-2); font-size: var(--type-label-size); line-height: var(--type-label-line); letter-spacing: var(--track-label); color: var(--text-2); }
 .rp-set label { display: inline-flex; align-items: center; gap: var(--space-3); }
 .rp-set input:not([type=checkbox]), .rp-set select { min-height: var(--ctl-dense); background: var(--layer-2); }
