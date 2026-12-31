@@ -6,6 +6,7 @@
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
+#include <errno.h>
 #include <arpa/inet.h>
 #include <math.h>
 #include <netinet/in.h>
@@ -179,9 +180,52 @@ static void server(void) {
   g_free(j);
 }
 
+/* the command that gives the right to the port: for a system unit and for the rest */
+static void grant(void) {
+  static const char *const REST[] = { NULL, "", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/ionospotter.service\n", "0::/\n",
+                                      "0::/system.slice/a b.service\n", "0::/system.slice/x$(id).service\n", "0::/system.slice/x'y.service\n",
+                                      "0::/system.slice/-x.service\n", "0::/system.slice/run.scope\n" };
+  for (guint i = 0; i < G_N_ELEMENTS(REST); i++) {
+    char *c = skim_ntp_grant_command(123, REST[i]);
+    CHECK(!g_strcmp0(c, "echo net.ipv4.ip_unprivileged_port_start=123 | sudo tee /etc/sysctl.d/60-ionospotter-ntp.conf && "
+                        "sudo sysctl -p /etc/sysctl.d/60-ionospotter-ntp.conf"), "the right, case %u: %s", i, c);
+    g_free(c);
+  }
+  static const char *const UNIT[][2] = { { "0::/system.slice/ionospotter.service\n", "ionospotter.service" },
+                                         { "12:cpu:/\n1:name=systemd:/system.slice/ionospotter.service\n", "ionospotter.service" },
+                                         { "0::/system.slice/system-iono.slice/iono@shack-2.service\n", "iono@shack-2.service" } };
+  for (guint i = 0; i < G_N_ELEMENTS(UNIT); i++) {
+    char *c = skim_ntp_grant_command(123, UNIT[i][0]), *file = g_strdup_printf("sudo tee /etc/systemd/system/%s.d/ntp.conf >", UNIT[i][1]),
+         *end = g_strdup_printf("sudo systemctl restart %s", UNIT[i][1]);
+    CHECK(c && strstr(c, file) && g_str_has_suffix(c, end) && strstr(c, "'[Service]\\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\\nAmbientCapabilities=CAP_NET_BIND_SERVICE\\n'"),
+          "the right of the unit %s: %s", UNIT[i][1], c);
+    g_free(end);
+    g_free(file);
+    g_free(c);
+  }
+  CHECK(!skim_ntp_grant_command(1123, UNIT[0][0]) && !skim_hd_ntpd_grant(NULL), "a port over 1023 needs none");
+  /* a port this process may not have (run as root it may: then nothing to see) */
+  const int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  const struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(1), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+  const gboolean refused = bind(s, (const struct sockaddr *)&a, sizeof a) && errno == EACCES;
+  close(s);
+  if (!refused) { printf("ntp      this process may have port 1: its refusal not tried\n"); return; }
+  const SkimHdNtpdConfig c = { .port = 1, .this_pc = TRUE, .clock = clock_cb };
+  SkimHdNtpd *n = skim_hd_ntpd_new(&c);
+  char *g = NULL;
+  for (guint k = 0; k < 100 && !g; k++) {
+    g_usleep(20000);
+    g = skim_hd_ntpd_grant(n);
+  }
+  CHECK(g && says(n, FALSE, "\"up\":false,\"why\":\"UDP port 1 needs a right"), "a port refused: the command, %s", g);
+  g_free(g);
+  skim_hd_ntpd_free(n);
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IOLBF, 0);
   packet();
+  grant();
   server();
   printf(bad ? "ntp: %u FAILED\n" : "ntp: ok\n", bad);
   return bad ? 1 : 0;

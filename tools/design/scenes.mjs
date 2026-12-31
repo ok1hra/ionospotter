@@ -209,6 +209,14 @@ export const SCENES = {
   'set-spots-mock': { views: MAIN, full: true, run: settings('spots') },
   'set-visitors': { views: MAIN, full: true, run: settings('visitors') },
   'set-system': { views: MAIN, full: true, run: settings('system') },
+  // … the NTP server refused its port: the command that gives the right, for a user's service and for a system one
+  ...Object.fromEntries([['set-ntp', 'echo net.ipv4.ip_unprivileged_port_start=123 | sudo tee /etc/sysctl.d/60-ionospotter-ntp.conf && sudo sysctl -p /etc/sysctl.d/60-ionospotter-ntp.conf'],
+    ['set-ntp-unit', "sudo mkdir -p /etc/systemd/system/ionospotter.service.d && printf '[Service]\\\\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\\\\nAmbientCapabilities=CAP_NET_BIND_SERVICE\\\\n' | sudo tee /etc/systemd/system/ionospotter.service.d/ntp.conf >/dev/null && sudo systemctl daemon-reload && sudo systemctl restart ionospotter.service"]]
+    .map(([k, cmd]) => [k, { views: k === 'set-ntp' ? MAIN : ['desktop'], full: true, ready: "document.querySelector('#ntp-state [data-copy]')", wait: 400, run: async (p) => {
+      await p.eval(`{ const real = getJSON; getJSON = async (u, ...a) => { const d = await real(u, ...a);
+        if (u === 'status.json') Object.assign(d, { ntp_grant: \`${cmd}\`, ntp: { on: true, port: 123, up: false, why: 'UDP port 123 needs a right this service does not have', this_pc: false, synced: false, clients: 0, asked: 0, refused: 0 } });
+        return d; }; }`);
+      await settings('system')(p); } }])),
   // a setting changed: the bar over every page, then the list of what is saved
   unsaved: { views: MAIN, run: async (p) => { await settings('station')(p); await change(p); } },
   saving: { views: MAIN, run: async (p) => { await settings('station')(p); await change(p); await p.eval("document.querySelector('#settings .actions .primary').click()"); await pause(500); } },

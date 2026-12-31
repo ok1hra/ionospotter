@@ -46,7 +46,7 @@ struct _SkimHdNtpd {
   GThread    *thread;
   gint        stop;
   GMutex      lock;                     /* what follows: the JSON reads it        */
-  gboolean    up;
+  gboolean    up, denied;               /* denied: the port wants a right         */
   char       *why;
   GHashTable *clients;                  /* address text → Client                  */
   guint64     asked, refused;
@@ -146,9 +146,10 @@ static gboolean client_may(SkimHdNtpd *n, const struct in6_addr *a, guint8 versi
 
 /* ---- the socket -------------------------------------------------------------------------------- */
 
-static void say_state(SkimHdNtpd *n, gboolean up, const char *why) {
+static void say_state(SkimHdNtpd *n, gboolean up, gboolean denied, const char *why) {
   g_mutex_lock(&n->lock);
   n->up = up;
+  n->denied = denied;
   if (g_strcmp0(n->why, why) != 0) {
     g_free(n->why);
     n->why = g_strdup(why);
@@ -180,7 +181,7 @@ static int sock_open(SkimHdNtpd *n) {
     char *why = e == EACCES ? g_strdup_printf("UDP port %u needs a right this service does not have", n->cfg.port)
               : e == EADDRINUSE ? g_strdup_printf("UDP port %u is taken: another NTP server runs on this computer", n->cfg.port)
                                 : g_strdup_printf("UDP port %u: %s", n->cfg.port, g_strerror(e));
-    say_state(n, FALSE, why);
+    say_state(n, FALSE, e == EACCES, why);
     g_free(why);
     if (fd >= 0) { close(fd); }
     return -1;
@@ -190,7 +191,7 @@ static int sock_open(SkimHdNtpd *n) {
     setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &one, sizeof one);
   }
   setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &one, sizeof one);
-  say_state(n, TRUE, NULL);
+  say_state(n, TRUE, FALSE, NULL);
   g_message("ntp: UDP %u answers the home network with the averaged long-wave time%s", n->cfg.port,
             n->cfg.this_pc ? " — the test signal's, so this computer alone" : "");
   return fd;
@@ -328,6 +329,49 @@ void skim_hd_ntpd_free(SkimHdNtpd *n) {
 static gint by_last(gconstpointer a, gconstpointer b, gpointer t) {
   const Client *x = g_hash_table_lookup(t, *(char *const *)a), *y = g_hash_table_lookup(t, *(char *const *)b);
   return x->last < y->last ? 1 : x->last > y->last ? -1 : 0;
+}
+
+/* The unit of a system service in /proc/self/cgroup ("0::/system.slice/x.service");
+ * NULL: none, or a name no shell should get */
+static char *system_unit(const char *cgroup) {
+  char **l = g_strsplit(cgroup ? cgroup : "", "\n", -1), *unit = NULL;
+  for (guint i = 0; l[i] && !unit; i++) {
+    const char *p = strchr(l[i], ':');
+    p = p ? strchr(p + 1, ':') : NULL;
+    if (!p || !g_str_has_prefix(p + 1, "/system.slice/") || !g_str_has_suffix(p, ".service")) { continue; }
+    const char *u = strrchr(p, '/') + 1;
+    if (strspn(u, G_CSET_A_2_Z G_CSET_a_2_z G_CSET_DIGITS "@._-") == strlen(u) && g_ascii_isalnum(*u)) { unit = g_strdup(u); }
+  }
+  g_strfreev(l);
+  return unit;
+}
+
+char *skim_ntp_grant_command(guint port, const char *cgroup) {
+  if (port >= 1024) { return NULL; }
+  char *u = system_unit(cgroup), *cmd;
+  if (u) {
+    cmd = g_strdup_printf("sudo mkdir -p /etc/systemd/system/%s.d && "
+                          "printf '[Service]\\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\\nAmbientCapabilities=CAP_NET_BIND_SERVICE\\n' | "
+                          "sudo tee /etc/systemd/system/%s.d/ntp.conf >/dev/null && sudo systemctl daemon-reload && sudo systemctl restart %s", u, u, u);
+  } else {
+    cmd = g_strdup_printf("echo net.ipv4.ip_unprivileged_port_start=%u | sudo tee /etc/sysctl.d/60-ionospotter-ntp.conf && "
+                          "sudo sysctl -p /etc/sysctl.d/60-ionospotter-ntp.conf", port);
+  }
+  g_free(u);
+  return cmd;
+}
+
+char *skim_hd_ntpd_grant(SkimHdNtpd *n) {
+  if (!n) { return NULL; }
+  g_mutex_lock(&n->lock);
+  const gboolean denied = n->denied;
+  g_mutex_unlock(&n->lock);
+  if (!denied) { return NULL; }
+  char *cg = NULL;
+  g_file_get_contents("/proc/self/cgroup", &cg, NULL, NULL);
+  char *cmd = skim_ntp_grant_command(n->cfg.port, cg);
+  g_free(cg);
+  return cmd;
 }
 
 char *skim_hd_ntpd_json(SkimHdNtpd *n, gboolean list) {

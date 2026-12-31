@@ -1470,7 +1470,7 @@
               receiver's own delay taken off. It asks no server on the internet and never sets this computer's clock.</small>
             <div class="cpu-state" id="ntp-state"></div>
             <label class="adv">UDP port <input name="ntp.port" type="number" min="1" max="65535" data-default="123" placeholder="123">
-              <small>123 is NTP's own, and most programs ask no other. A port under 1024 needs a right the service does not have by itself: the manual's "NTP server" says how to give it.</small></label>
+              <small>123 is NTP's own, and most programs ask no other. A port under 1024 needs a right the service does not have by itself: once this is saved, the command that gives it stands here.</small></label>
             <label class="adv">Receiver's delay µs <input name="ntp.path_us" inputmode="decimal" placeholder="worked out">
               <small>from the antenna to this computer: the board's filters, the network; empty = worked out for the stream and the rate (about 1000 µs at 192 kHz, sure to ±200). Measured against a GPS clock: the value to put here.</small></label>
             <small class="note-s">Only private addresses get an answer, never the internet. Before three minutes of a locked station it says that it has no time, and clients leave it alone. Without a station it goes on for four hours, less and less sure, and says so in every answer.</small>

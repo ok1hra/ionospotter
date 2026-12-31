@@ -1200,7 +1200,7 @@ function renderStatus(d) {
   renderDb(d.db);
   renderDatalog(d.datalog);
   renderMqtt(d.mqtt);
-  renderNtp(d.ntp);
+  renderNtp(d.ntp, d.ntp_grant);
   renderIgate(d.aprsis, d.sondehub);
   renderOhfd(d.ohfd_org);
   if (tab === 'stats') { renderStatsSummary(); renderPassedOn(); }
@@ -1253,14 +1253,33 @@ function renderUplink(u) {
 }
 
 // The NTP server (Settings → System): its port, whether it has a time to give, who asked.
-function renderNtp(n) {
+function renderNtp(n, grant) {
   const box = $('#ntp-state');
   if (!box) return;
-  box.innerHTML = !n || !n.on ? '<span class="mut">off</span>'
-    : !n.up ? `<span class="bad">not running</span>${n.why ? `: ${esc(n.why)}` : ''}`
+  const html = !n || !n.on ? '<span class="mut">off</span>'
+    : !n.up ? `<span class="bad">not running</span>${n.why ? `: ${esc(n.why)}` : ''}${grant ? ntpGrant(grant) : ''}`
     : `<span class="ok">answering</span> on UDP port ${esc(String(n.port))} · ${n.synced ? `the time sure to ±${fmt(n.disp_us / 1000, 1)} ms` : '<span class="warn">no time to give yet</span>'}` +
       ` · ${fmt(n.clients)} client${n.clients === 1 ? '' : 's'} in the last hour, ${fmt(n.asked)} question${n.asked === 1 ? '' : 's'} since the start`;
+  if (box.dataset.t !== html) { box.innerHTML = html; box.dataset.t = html; }     // not every 2 s: the command may be selected
 }
+// the port needs a right: the one command that gives it (ntpd.c skim_ntp_grant_command)
+const ntpGrant = (cmd) => `<br>Give it once, in a terminal on this computer (sudo asks for your password; as root leave the word out). ${
+  /systemctl restart/.test(cmd) ? 'It restarts IonoSpotter: about a minute without reception.' : 'Nothing is restarted: the server answers within a minute.'}` +
+  `<code>${esc(cmd)}</code><button type="button" class="small" data-copy>copy</button>`;
+// a command's copy button: the <code> before it. The clipboard is the browser's only on https and
+// localhost; on http:// in the LAN the old way, by the selection
+on('#settings', 'click', async (e) => {
+  const b = e.target.closest('[data-copy]'), c = b && b.previousElementSibling;
+  if (!c) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(c.textContent); ok = true; } catch (err) {
+    const s = getSelection(), r = document.createRange();
+    r.selectNodeContents(c);
+    s.removeAllRanges(); s.addRange(r);
+    try { ok = String(s) === c.textContent && document.execCommand('copy'); } catch (er) { /* selected, for the keys */ }
+  }
+  b.textContent = ok ? 'copied' : 'selected: Ctrl+C';
+});
 
 // The MQTT values (Settings → Station): the link to the broker, each topic's last value.
 function renderMqtt(mq) {
@@ -8632,14 +8651,8 @@ function cpuShow(c) {
     ` · top <b>${fmt(c.max_mhz)} MHz</b>${c.policies > 1 ? ` · ${c.policies} policies` : ''}` +
     (c.writable ? ' · <span class="ok">IonoSpotter may set them</span>'
       : `<br><span class="warn">IonoSpotter may not set them yet.</span> Once, in a terminal on this machine (sudo asks for your password):` +
-        `<code id="cpu-cmd">${esc(c.grant || '')}</code><button type="button" class="small" id="cpu-copy">copy</button>`);
+        `<code>${esc(c.grant || '')}</code><button type="button" class="small" data-copy>copy</button>`);
 }
-on('#cpu-state', 'click', (e) => {
-  if (!e.target.closest('#cpu-copy')) return;
-  const t = ($('#cpu-cmd') || {}).textContent || '';
-  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(
-    () => { e.target.textContent = 'copied'; }, () => { e.target.textContent = 'select it and copy'; });
-});
 function warnAt(el, id, text) {
   if (!el) return;
   let w = document.getElementById(id);

@@ -378,18 +378,10 @@ In the waterfall itself each part's value stands beside the carrier where it was
 
 Settings → System → **NTP server** (off by default; its port and delay with *advanced settings* ticked) gives the large clock to the home network: computers, cameras, phones can set themselves by it as by any NTP server, without the internet. Put the address of IonoSpotter's computer into the device's *time server* field. Only private addresses are answered. It never sets the clock of its own computer.
 
-NTP's port is 123, and a program needs a right to open a port that low. If Settings or Time signals says *UDP port 123 needs a right this service does not have*, give it once as root:
+NTP's port is 123, and a program needs a right to open a port that low. If the tile says *not running: UDP port 123 needs a right this service does not have*, the command that gives it stands right under that: press **copy**, paste it into a terminal on IonoSpotter's computer and enter your password. Once is enough, updates keep it.
 
-- IonoSpotter as a system service: `sudo systemctl edit ionospotter`, add
-
-  ```
-  [Service]
-  CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-  AmbientCapabilities=CAP_NET_BIND_SERVICE
-  ```
-
-  then `sudo systemctl restart ionospotter`.
-- IonoSpotter as your user's service (`--install-service`): `echo net.ipv4.ip_unprivileged_port_start=123 | sudo tee /etc/sysctl.d/60-ionospotter-ntp.conf && sudo sysctl --system`. Within a minute it answers.
+- For IonoSpotter as your user's service (`--install-service`) the command lets every program on that computer open the ports from 123 up; nothing is restarted and the server answers within a minute.
+- For IonoSpotter as a system service it gives the right to that service alone, and restarts it: about a minute without reception.
 
 Allow UDP 123 from the home network in the computer's firewall. The manager sees who asks under the large clock.
 
@@ -822,7 +814,7 @@ The Panorama's telnet port carries every spot of every station in one stream, ea
 | No sound on the Waterfall | Browsers start sound only after a click | Click the speaker or a signal once |
 | The bar says *too many listeners for this spotter's CPU* | The listeners' sound already takes all the CPU the spotter gives it (half a core a band, a quarter of the machine in all) | Try again later, or listen on another band |
 | IQ lost above 0 in Statistics → Losses | IQ packets lost on the network | Check the cable to the board; the PC needs `net.core.rmem_max` of 8 MB or more (a warning at the top of Status says so) |
-| *UDP port 123 needs a right this service does not have* | The NTP server is on, but the system lets only a program with that right open a port under 1024 | Give it once as root, see [The NTP server](#the-ntp-server); everything else runs meanwhile |
+| *UDP port 123 needs a right this service does not have* | The NTP server is on, but the system lets only a program with that right open a port under 1024 | Settings → System → NTP server has the command that gives it, with a **copy** button ([The NTP server](#the-ntp-server)); everything else runs meanwhile |
 | No time in the top bar though the LF band is on | The averaged time needs a station *locked* for three minutes and the station's locator | Time signals says what it waits for; Settings → Station → Locator |
 | CPU temperature amber or red | The machine runs warm (70–85 °C) or hot | Settings → System: the thermal guard, turbo off, fewer bands or a lighter decoder |
 | Save says *the bands take N slots … the bitstream on the TRX-duo has 8* (or another board) | IonoSpotter's bitstream on this board has fewer slots than the bands need (a band on both antennas takes two) | Turn bands off, or a band from *both* back to one antenna ([The board](#the-board)) |
