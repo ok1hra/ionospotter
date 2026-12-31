@@ -846,8 +846,11 @@ work on the board"):
   has the MAC his start.sh gives it. At the next boot there is none and he
   makes it as ever. Gate `rp-manage` runs his start.sh and stop.sh for real
   in its sandbox, with `mvl0` and without; the `ip` was tried in the board's
-  own shell (a stand-in behind it). **A whole uninstall with it has not run
-  on a board yet.**
+  own shell (a stand-in behind it). Verified on hra3's board, 2026-12-31
+  00:34Z: uninstall in 4 s, no oops, `mvl0` the same interface (its ifindex),
+  both his servers up and answering a discovery on their own IPs, the shim
+  gone; then `install-fpga-fast` in 6 s and the station streaming again, no
+  power cycle in between.
   Before: the job deleted `mvl0` first (2026-12-02, after his `ip link add`
   had hung in state D, every later `ip` behind it), which went through that
   day and oopsed on 2026-12-31. If his servers do not come up, the job says
