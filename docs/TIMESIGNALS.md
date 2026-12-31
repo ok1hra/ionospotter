@@ -296,6 +296,8 @@ another clock:
 - **the fields**, each with its value and its parity;
 - **PCSK225**: a frame of 96 bits, the last ten, and the five bytes of time
   turned back (the scrambling, the count of 3 s since 2000).
+- **the speaker** in its head: the station heard, off whenever it opens
+  (WATERFALL.md "The palettes and the sound").
 
 `/api/time?scope=<station>&since=<n>` once a second while it is open: the
 seconds since number n (14 kept). In it only what is on the air, so outsiders

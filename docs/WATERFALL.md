@@ -207,7 +207,8 @@ it stands. Muted while away, the waterfall stops as away does (30 s).
 ## The palettes and the sound
 
 `apal()` (the CW or the RTTY palette), `jp()` (JTTY decoding HERE) and
-`op()` (OHF decoding HERE) in waterfall.js: one at a time — `openAudioPal`
+`op()` (OHF decoding HERE) in waterfall.js, `tp()` (TIME's station, which
+decodes no sound): one at a time — `openAudioPal`
 closes the other audio palette and JTTY and OHF, `jttyListen` /
 `ohfListen` close CW and RTTY. While one is open the sound takes its
 passband (the CW palette's bandwidth; the RTTY palette's; JTTY USB
@@ -233,8 +234,14 @@ lists `/api/wspr?dial=&since=` over 3 h, as WSJT-X does.
 
 **TIME** (`web/time-palette.js`, TIMESIGNALS.md "The palette TIME") is one of
 the digital palettes too: its dials are the carriers ± 1 kHz, its button is
-there only while a band received holds one of them (`Wf.bandsAt`). It plays no
-sound. It takes the height down to the window's edge, and for the first 9 s
+there only while a band received holds one of them (`Wf.bandsAt`). It tunes the
+sound to the station's carrier and leaves it muted; the speaker in its head
+(`.fp-snd`, `Wf.timeListen`) is the bar's own (Dan, 2027-01-01: "defaultne
+vypnuty, ale ma jit zapnout"). While the carrier is what is tuned (`tp()`) the
+passband is the station's (`SOUND`: CW 250 Hz, DCF77's phase 500, PCSK225 USB
+2.7 kHz for the programme) and the list is locked; a click elsewhere in the
+waterfall gives it back. A sound that was on before the palette opened stays
+when it closes, unless its speaker took it over. It takes the height down to the window's edge, and for the first 9 s
 goes with the picture (the page's own picture rolls up over it), unless it
 was moved.
 
