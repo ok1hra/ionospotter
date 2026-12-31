@@ -825,23 +825,33 @@ work on the board"):
   reinstall's did on 2026-12-14: the next `ip link del mvl0`, Pavel's own
   stop.sh's, in state D, his servers not started. The card was right, the
   job asked for the board to be switched off and on, and after that all was
-  well. Only the kernel's luck decides (2026-12-02 it went through).
+  well. Only the kernel's luck decides (2026-12-02 it went through), so
+  the uninstall deletes it no more ("Uninstall" below).
 - **To give a board back to the PC that had it** after such a check: its
   `authorized_keys` and `hostkeys/` from a copy of the card into
   `apps/ionospotter_rp/`, `/root/.ssh` and `/etc/ssh`, sshd restarted.
 - **Uninstall**: start.sh.pavel back, the agent stopped and waited for
-  (killed after 5 s), its directory gone, the agent's `mvl0` deleted, then
-  Pavel's start.sh run. The key stays in RAM until the next boot; the host
+  (killed after 5 s), its directory gone, then Pavel's start.sh run, with
+  the agent's `mvl0` left where it is. The key stays in RAM until the next boot; the host
   keys kept on the card go, so after the next boot the board shows a new
   host key and the next connect asks for the root password (it trusts the
   new key on the password's word).
-  Why `mvl0` goes first (rp-f08908, 2026-12-02, uninstall from 0.9.2): his
-  start.sh adds `mvl0` unconditionally; on top of the agent's it hung in
-  state D (`ip link add … macvlan mode passthru`), every later `ip` behind
-  it — the skimmer's status and probe too, the board's load ~7 — and his
-  servers never started, until a reboot. Not deleted when the uninstall's
-  own session came in on `mvl0`'s address (that would cut it). If his
-  servers still do not come up, the job says to reboot the board.
+  **How `mvl0` stays** (since 2026-12-31): his start.sh runs every app's
+  stop.sh — his own ends with `ip link del mvl0` — and then adds `mvl0`
+  anew, and deleting it can oops the board's kernel. His files are not
+  touched: for this one run, and only where `mvl0` is there, an `ip` of ours
+  stands before the board's in `PATH` (`sh_keep_mvl0` in rp_manage.c, in the
+  board's RAM, gone when start.sh ends) and does nothing for `link del` and
+  `link add` of `mvl0`; the rest goes to the board's own. The agent's `mvl0`
+  has the MAC his start.sh gives it. At the next boot there is none and he
+  makes it as ever. Gate `rp-manage` runs his start.sh and stop.sh for real
+  in its sandbox, with `mvl0` and without; the `ip` was tried in the board's
+  own shell (a stand-in behind it). **A whole uninstall with it has not run
+  on a board yet.**
+  Before: the job deleted `mvl0` first (2026-12-02, after his `ip link add`
+  had hung in state D, every later `ip` behind it), which went through that
+  day and oopsed on 2026-12-31. If his servers do not come up, the job says
+  to switch the board off and on.
   Verified live on rp-f08908, 2026-12-02 00:59Z: Uninstall (`--take-over`,
   IonoSpotter on eth0 and SkimSrv on mvl0 streaming) done in 2 s, no process
   in state D, his two servers up, mvl0 back on 192.168.1.71 by DHCP, the
@@ -860,8 +870,9 @@ work on the board"):
   `ip link del … mvl0` line and adds mvl0 only where `ip link show mvl0`
   finds none (at boot), keeping the one there on a reinstall, a switch of
   bitstream or of the inputs. Gate `rp-manage` runs the generated parts in a
-  sandbox. The uninstall still deletes it (Pavel's own start.sh and stop.sh
-  do so anyway); a board whose reinstall hung like this needs a power cycle,
+  sandbox. The uninstall leaves it too ("Uninstall" above, since
+  2026-12-31); what is started later from the board's own web page runs
+  Pavel's stop.sh as it is, delete and all. A board whose reinstall hung like this needs a power cycle,
   never a remote reboot (`ip` holds the lock a reboot needs).
 - **Inputs** (`sel`): live through `ctl sel`, and into start.sh's `sel=`
   when kept.
