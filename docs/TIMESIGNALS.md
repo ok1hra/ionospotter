@@ -33,8 +33,8 @@ second is timed, and the page Time signals shows how far they are apart.
 - **A time counts as read** once its own checks pass (parity, weekday against
   date; PCSK225: CRC-8 and Reed–Solomon); **locked** once a second code says
   the same time. A bare carrier or noise never locks (gate).
-- **From outside** (a visitor) every time is a whole millisecond, there is no
-  standard error, and the ways are worked out from the place the map already
+- **From outside** (a visitor) every time is a whole millisecond, no station
+  has its standard error, and the ways are worked out from the place the map already
   gives outsiders: microseconds from several transmitters would say where the
   station stands.
 - **Through the Panorama** the page comes as to any visitor from outside,
@@ -258,7 +258,12 @@ not built.
 ## The page
 
 - **The large clock** is the averaged one; before it runs the best station's
-  own as it is read, and the words beside it say which. The browser puts it
+  own as it is read, and the words beside it say which. Green = averaged from
+  what is measured now, yellow = going on without a station, white = one
+  station's time as read (Dan, 2027-01-01: a colour that stands out, and how
+  exact it is). σ stands under it as a figure (`#time-sure`), from outside and
+  in the Panorama too ("at je videt co to umi"), there to 10 µs: it holds
+  nothing of the station's place, unlike a time. The browser puts it
   onto its own clock by the quickest of its last ten answers (half the way
   there and back).
 - **In the top bar** on every tab, with the date, only while the averaged

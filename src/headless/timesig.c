@@ -1106,7 +1106,7 @@ static void avg_put(SkimHdTimesig *h, GString *o, gboolean coarse, gint64 now_us
     g_string_append_c(o, ',');
     put_us(o, "pc_us", pc, coarse);
     g_string_append_c(o, ',');
-    num(o, "sigma_us", coarse ? NAN : t.sigma_us, "%.0f");
+    num(o, "sigma_us", coarse ? 10 * rint(t.sigma_us / 10) : t.sigma_us, "%.0f");   /* how sure, for everyone: no place is in it */
     g_string_append_c(o, ',');
     num(o, "age_s", t.age_s, "%.0f");
     g_string_append_c(o, ',');

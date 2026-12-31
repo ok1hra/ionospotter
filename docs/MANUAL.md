@@ -342,7 +342,7 @@ Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 k
 
 ![Time signals on an evening with two antennas: the averaged UTC and what it is made of, the clocks of five stations of the six, how late each was over 6 hours, the antenna each is taken from, and the codes](manual/time.png)
 
-**The large clock** at the top is UTC averaged from all the stations that are read, with the date. Each signal's way from its transmitter and the delay of the receiver itself are taken off, so it is right to about a fifth of a millisecond, whatever the computer's own clock says. Beside it stands what it is made of, how sure it is and how far the computer's clock is off. It starts after three measured minutes; until then it shows the best station's time as it is read. With no station heard it goes on for four hours by what it has learned, and says so. While it runs, the top bar shows it on every tab. It needs Settings → Station → Locator.
+**The large clock** at the top is UTC averaged from all the stations that are read, with the date. Each signal's way from its transmitter and the delay of the receiver itself are taken off, so it is right to about a fifth of a millisecond, whatever the computer's own clock says. The figure under it, *±202 µs against true UTC*, says how sure it is: two times of three the clock is nearer than that. Most of it is the receiver's own delay, which is not known better, so more stations do not make it smaller. Beside it stands what the clock is made of and how far the computer's clock is off. It starts after three measured minutes; until then it shows the best station's time as it is read. The clock is green while stations are measured. With none heard it turns yellow and goes on for four hours by what it has learned, less and less sure. While it runs, the top bar shows it on every tab. It needs Settings → Station → Locator.
 
 **Turning it on** (manager): Settings → Bands & modes, tick **LF**, the lowest row, under 160m; it takes one receiver of the board and one antenna. *Time signals* in the modes' table below names the stations its rate holds: all six need 192 kHz, 48 and 96 kHz hold the lower four. On IonoSpotter's own bitstream the band has a rate of its own, so the others may stay narrower. The antenna and the board's input must reach down to long wave.
 
@@ -413,7 +413,7 @@ To see that it answers, ask it from a terminal on Linux with `ntpdig ADDRESS` (D
 
 The answer is the time, then how far the clock of the computer that asks is behind (here 4.6 ms), how sure that is (±0.05 ms; over Wi-Fi it may be ±20 ms) and *s1*: a server that has its time from the radio itself. In Windows: `w32tm /stripchart /computer:ADDRESS /samples:3 /dataonly`.
 
-A visitor from outside sees the times in whole milliseconds, on the [Panorama](#the-panoramas-page) too, where a station that shares its waterfall shows this page.
+A visitor from outside sees the times in whole milliseconds, but how sure the large clock is as you do, on the [Panorama](#the-panoramas-page) too, where a station that shares its waterfall shows this page.
 
 ## Statistics
 

@@ -67,12 +67,17 @@ const TimeSig = (() => {
   function drawAvg(d) {
     const a = d.avg, s = d.stations.find((x) => x.key === best(d));
     let t = '';
+    // green: averaged from what is measured now; yellow: going on without a station; plain: one station's time as read
+    const c = $('#time-clock').classList, sure = $('#time-sure'), runs = !!a && (a.state === 'on' || a.state === 'hold');
+    c.toggle('ok', runs && a.state === 'on'); c.toggle('warn', runs && a.state === 'hold');
+    sure.hidden = !(runs && a.sigma_us);
+    if (!sure.hidden) sure.innerHTML = `<b>±${round(a.sigma_us)}</b> <span class="mut">against true UTC</span>`;
     if (a && (a.state === 'on' || a.state === 'hold')) {
       const who = a.used.filter((k) => !(k === 'dcf77' && a.used.includes('dcf77p')));
       const pc = Math.abs(a.pc_us) < (d.coarse ? 1000 : 50) ? 'The clock of the station\'s computer agrees with it' : `The clock of the station's computer is ${round(Math.abs(a.pc_us), d.coarse)} ${a.pc_us > 0 ? 'ahead' : 'behind'}`;
       t = (a.state === 'hold' ? `<b class="warn">No station is measured now</b> — the clock goes on by the last ${fmt(a.minutes)} minutes of them, ${a.age_s < 5400 ? `${fmt(a.age_s / 60)} minutes` : `${fmt(a.age_s / 3600, 1)} hours`} ago. `
         : `<b>Averaged from ${esc(list(d, who))}</b> over ${fmt(a.minutes)} minute${a.minutes === 1 ? '' : 's'}, ${esc(name(a.best))} counting the most; each signal's way here and the receiver's own delay are taken off. `) +
-        `${a.sigma_us ? `Sure to about ±${round(a.sigma_us)}. ` : ''}${pc}.`;
+        `${pc}.`;
     } else if (a && a.state === 'place') {
       t = `${s ? `This is ${esc(s.name)}'s time as it is read. ` : ''}An average needs the station's locator: without it the signals' ways here are not known.`;
     } else {

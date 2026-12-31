@@ -118,7 +118,8 @@ char    *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint6
 /* /api/time. hours 0 = now only, else the minutes of that long too (≤ 48;
  * ref = whose seconds the others are compared with, NULL = the best).
  * coarse: for a visitor from outside — every time to a whole millisecond, as
- * the ways from several transmitters would say where the station stands. */
+ * the ways from several transmitters would say where the station stands; how
+ * sure the averaged clock is (sigma_us) to 10 us: that says nothing of it. */
 char    *skim_hd_timesig_json(SkimHdTimesig *h, guint hours, const char *ref, gboolean coarse, gint64 now_us);
 
 G_END_DECLS

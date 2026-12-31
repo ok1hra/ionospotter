@@ -942,6 +942,8 @@ td.bad, .bad { color: var(--bad); } .ok { color: var(--ok); }
 .ts-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4) var(--space-7); align-items: center; margin-bottom: var(--space-5); }
 .ts-big { display: block; font-size: var(--type-clock-size); line-height: var(--type-clock-line); font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
 .ts-date { font-size: var(--type-title-size); line-height: var(--type-title-line); }
+.ts-big.ok { color: var(--ok); } .ts-big.warn { color: var(--warn); }
+.ts-sure { margin: var(--space-3) 0 0; } .ts-sure b { font-size: var(--type-figure-size); line-height: var(--type-figure-line); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; }
 .ts-about p { margin: 0; max-width: 80ch; } .ts-about p + p { margin-top: var(--space-3); }
 .ts-top .wrap { grid-column: 1 / -1; max-width: 640px; }
 @media (max-width: 671px) { .ts-top { grid-template-columns: minmax(0, 1fr); } }

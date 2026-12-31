@@ -33,7 +33,9 @@ const TIME_READ = `{
     const s0 = Math.floor(d.now / 1000);
     Object.assign(d, { ref: 'dcf77p', measured: s0 - 47, clock_ppm: 2.613 });
     if (window.TIME_NONE) { delete M.rtz; Object.assign(d.stations.find((s) => s.key === 'rtz'), { state: 'nothing', snr: null, ok: 0, last: undefined, bits: '', min: null }); }
-    d.avg = { state: 'on', minutes: 20, need: 3, utc_ms: d.now - 2.31, pc_us: window.TIME_MS ? 2000 : 2310, sigma_us: window.TIME_MS ? null : 212, age_s: 47, path_us: window.TIME_MS ? null : 990, best: 'dcf77p', used: ['msf', 'dcf77', 'dcf77p', 'als162', 'pcsk225'] };
+    d.avg = { state: 'on', minutes: 20, need: 3, utc_ms: d.now - 2.31, pc_us: window.TIME_MS ? 2000 : 2310, sigma_us: window.TIME_MS ? 210 : 212, age_s: 47, path_us: window.TIME_MS ? null : 990, best: 'dcf77p', used: ['msf', 'dcf77', 'dcf77p', 'als162', 'pcsk225'] };
+    if (window.TIME_HOLD) Object.assign(d.avg, { state: 'hold', sigma_us: 1240, age_s: 4100 });
+    if (window.TIME_MS) d.ntp = null;                  // the home network's and the manager's alone
     if (d.ntp) Object.assign(d.ntp, { on: true, up: true, port: 123, why: null, this_pc: false, synced: true, disp_us: 636, clients: 3, asked: 4211, refused: 2,
       list: [['192.0.2.21', 2204, 12, 4], ['192.0.2.40', 1998, 31, 4], ['192.0.2.77', 9, 1900, 3]].map(([addr, n, ago, v]) => ({ addr, n, v, last: d.now - 1000 * ago })) });
     for (const s of d.stations) {
@@ -151,6 +153,13 @@ export const SCENES = {
     run: async (p) => {
       await p.until("document.querySelector('#nav-time') && !document.querySelector('#nav-time').hidden", 8000);
       await p.eval('window.TIME_NONE = 1;');
+      await p.eval(TIME_READ);
+      await tab('time')(p); await p.until("document.querySelector('#time-hist svg')", 8000); await pause(800); } },
+  // … no station measured for an hour: the large clock yellow, less sure
+  'time-hold': { views: ['desktop', 'mobile'], full: true, ready: "document.querySelector('#time-clock.warn') && !document.querySelector('#time-sure').hidden", wait: 800,
+    run: async (p) => {
+      await p.until("document.querySelector('#nav-time') && !document.querySelector('#nav-time').hidden", 8000);
+      await p.eval('window.TIME_HOLD = 1;');
       await p.eval(TIME_READ);
       await tab('time')(p); await p.until("document.querySelector('#time-hist svg')", 8000); await pause(800); } },
   // the palette TIME, its seconds drawn here from the codes' own rules: DCF77 half way through a minute, and PCSK225's frames
