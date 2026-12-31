@@ -17,7 +17,9 @@
  * long-wave time signals inside it (timesig_synth.c) as they would come here
  * now, the ways from their transmitters included — and two of them sent
  * late on purpose (MOCK_LATE_US), so the page has something to find. It has
- * nothing else in it, and may have a rate of its own (rate=).
+ * nothing else in it, and may have a rate of its own (rate=). On both
+ * antennas each station comes as strong as MOCK_TIME_B says of the second
+ * against the first, and MOCK_TIME_A of the first.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -49,6 +51,8 @@
 #define MOCK_TIME_AMP  0.02
 #define MOCK_TIME_OS   8
 static const double MOCK_LATE_US[SKIM_TS_N] = { [SKIM_TS_MSF] = -60, [SKIM_TS_RBU] = 180 };
+/* both antennas: the first deaf to the lowest, the second weaker on the highest */
+static const double MOCK_TIME_A[SKIM_TS_N] = { 0.02, 0.1, 0.3, 0.4, 0, 1, 1 }, MOCK_TIME_B[SKIM_TS_N] = { 1, 1, 1, 1, 0, 0.5, 0.2 };
 
 typedef struct {
   SkimIqSource  base;
@@ -118,22 +122,30 @@ static void time_free(MockTime *t) {
   g_free(t);
 }
 
-static void time_add(MockTime *t, float *iq, guint n) {
+/* iq_b: the second antenna's too (NULL: one antenna, all of them alike) */
+static void time_add(MockTime *t, float *iq, float *iq_b, guint n) {
   for (guint k = 0; k < n; k++) {
     const double f = (double)t->at / t->up;
-    double re = 0, im = 0;
+    double re = 0, im = 0, reb = 0, imb = 0;
     for (int i = 0; i < SKIM_TS_N; i++) {
       if (!t->sy[i]) { continue; }
       const double a = t->a[i][0] + f * (t->b[i][0] - t->a[i][0]), b = t->a[i][1] + f * (t->b[i][1] - t->a[i][1]);
       double *c = t->turn[i];
-      re += a * c[0] - b * c[1];
-      im += a * c[1] + b * c[0];
+      const double u = a * c[0] - b * c[1], v = a * c[1] + b * c[0];
+      re += iq_b ? MOCK_TIME_A[i] * u : u;
+      im += iq_b ? MOCK_TIME_A[i] * v : v;
+      reb += MOCK_TIME_B[i] * u;
+      imb += MOCK_TIME_B[i] * v;
       const double x = c[0] * t->step[i][0] - c[1] * t->step[i][1];
       c[1] = c[0] * t->step[i][1] + c[1] * t->step[i][0];
       c[0] = x;
     }
     iq[2 * k] += (float)(MOCK_TIME_AMP * re);
     iq[2 * k + 1] += (float)(MOCK_TIME_AMP * im);
+    if (iq_b) {
+      iq_b[2 * k] += (float)(MOCK_TIME_AMP * reb);
+      iq_b[2 * k + 1] += (float)(MOCK_TIME_AMP * imb);
+    }
     if (++t->at == t->up) {
       t->at = 0;
       time_line(t);
@@ -289,10 +301,16 @@ static gpointer run(gpointer data) {
   while (!g_atomic_int_get(&m->stop)) {
     for (guint b = 0; b < c->nb; b++) {
       if (ts[b]) {                               /* the time signals' band: as many blocks as its rate asks */
+        const gboolean ab = c->band[b].phased && m->base.iq2_cb;
         for (guint k = 0; k < MAX(1u, c->band[b].rate / c->rate); k++) {
           for (guint i = 0; i < 2 * MOCK_BLOCK; i++) { iq[i] = (float)(MOCK_NOISE * gauss(rng_b)); }
-          time_add(ts[b], iq, MOCK_BLOCK);
-          m->base.iq_cb(b, iq, MOCK_BLOCK, c->band[b].rate, c->band[b].centre_hz, m->base.iq_user);
+          for (guint i = 0; ab && i < 2 * MOCK_BLOCK; i++) { iq_b[i] = (float)(MOCK_NOISE * gauss(rng_b)); }
+          time_add(ts[b], iq, ab ? iq_b : NULL, MOCK_BLOCK);
+          if (ab) {
+            m->base.iq2_cb(b, iq, iq_b, MOCK_BLOCK, c->band[b].rate, c->band[b].centre_hz, m->base.iq_user);
+          } else {
+            m->base.iq_cb(b, iq, MOCK_BLOCK, c->band[b].rate, c->band[b].centre_hz, m->base.iq_user);
+          }
         }
         continue;
       }

@@ -37,7 +37,7 @@ The **MANAGER** link in the menu is shown only to an address that may manage. It
 
 ## The top bar
 
-The bar along the top is the same on every tab: who this station is, whether the receiver streams, how loaded the machine is, and how many are here. After the receiver's state, its items stand apart with a line between them: `CPU 19 % 64 °C | telnet 2 | OPs 5 | v0.18.1`. The pages themselves are down the left edge ([The menu](#the-menu)); on a phone the bar has two lines, the second one scrolling sideways.
+The bar along the top is the same on every tab: who this station is, whether the receiver streams, how loaded the machine is, and how many are here. After the receiver's state, its items stand apart with a line between them: `CPU 19 % 64 °C | telnet 2 | OPs 5 | v0.18.1`. The pages themselves are down the left edge ([The menu](#the-menu)); on a phone the bar has two lines (three with the long-wave time), the last one scrolling sideways.
 
 ![The top bar: call, locator, feed address, receiver state and CPU](manual/header.png)
 
@@ -48,6 +48,7 @@ The bar along the top is the same on every tab: who this station is, whether the
 | Arrow after the locator | Unfolds the page's picture (see below); a click anywhere on the bar that is not a link or button does the same |
 | `telnet host:port` | The spot feed's address; a click opens it in a telnet client |
 | an envelope and `2 new messages from OK2ABC` | Messages JS8 or OHF carried for the station's call — amber and pulsing while some are new to this browser, a quiet envelope and `N` once read; a click lists them ([Messages to the station](#messages-to-the-station)). Only on the home network and for the signed-in manager, never for a visitor from outside |
+| `20:27:00 UTC Thu 31 Dec 2026` | Only while the station takes its time from the long-wave signals: that time and date, right whatever this device's own clock says ([Time signals](#time-signals)). Grey while no station is heard and the clock goes on by itself |
 | Green dot, "receiving N bands" | The receiver streams; the tip names the source, the bitstream, the streams and the clock correction. Red or grey = the receiver is offline |
 | CPU %, °C | IonoSpotter's load as a share of the whole machine, its helper decoders included; the hottest CPU sensor (under 70 °C fine, 70–85 °C warm, above hot). The tip splits the spotter's own threads from its helpers |
 | `SHACK 21.5 °C \| ATTIC 4.2 °C` | One or two values from the station's MQTT broker — a temperature, a voltage, whatever the manager chose (Settings → Station → MQTT value), each with the words before and after it. The tip says how long ago it came; dimmed while the broker is not reachable (the last values). Not there until set up |
@@ -339,19 +340,58 @@ What phasing gave over days is in Statistics → Phasing; how a band is phased i
 
 Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 kHz, Anthorn), RBU (66.667 kHz, Taldom), DCF77 (77.5 kHz, Mainflingen), ALS162 (162 kHz, Allouis) and PCSK225 (225 kHz, Solec Kujawski, under the Polish radio's programme). One band 192 kHz wide holds them all; IonoSpotter reads their time codes and measures how far their seconds are from each other. DCF77 is read twice, by its amplitude and by its phase code, which is the more exact.
 
+**The large clock** at the top is UTC averaged from all the stations that are read, with the date. Each signal's way from its transmitter and the delay of the receiver itself are taken off, so it is right to about a fifth of a millisecond, whatever the computer's own clock says. Beside it stands what it is made of, how sure it is and how far the computer's clock is off. It starts after three measured minutes; until then it shows the best station's time as it is read. With no station heard it goes on for four hours by what it has learned, and says so. While it runs, the top bar shows it on every tab. It needs Settings → Station → Locator.
+
 **Turning it on** (manager): Settings → Bands & modes, tick **LF**, the lowest row, under 160m; it takes one receiver of the board and one antenna. *Time signals* in the modes' table below names the stations its rate holds: all six need 192 kHz, 48 and 96 kHz hold the lower four. On IonoSpotter's own bitstream the band has a rate of its own, so the others may stay narrower. The antenna and the board's input must reach down to long wave.
 
-**The clocks** — a row a station:
+**Two antennas** — set the antenna of the LF row to *both — the better*. It takes two receivers (two slots on IonoSpotter's own bitstream). The antennas are not combined as on the other bands, since that would move the seconds: each is decoded by itself, and every station is taken from the antenna whose second scatters less. The choice follows the last 15 minutes and changes only for a clearly better antenna; a minute the chosen one misses comes from the other. If the second antenna stops coming, the page says so and goes on with the first.
+
+**The clocks** — a row a station, the strongest first, those not heard last. The row marked **best** is the strongest signal that is read; it is marked in the other tables too. A click on a station's name opens the waterfall on its carrier, for the European ones with the [TIME palette](#the-time-palette).
 
 - **state** — *no carrier*, *carrier* (its seconds are not found yet), *seconds*, *read once* (a whole code), *locked* (a second code said the same time). From the start to *locked* takes some three minutes.
 - **late by** — its second against the reference's, both signals' ways to the station taken off; + is late. The reference is the best received, or the one picked in *Compared with*.
 - **± µs** — the measurement's own scatter over the minute.
 - **late here** — its second against the clock of the station's computer (the PC IonoSpotter runs on): the delay of the network and the board is in it.
 - **carrier ppb** — its carrier against the others', in parts in 10⁹.
+- **antenna** (a band on both) — IN1 or IN2, whichever it is taken from.
 
 **Over time** draws the same a station a line, each on a scale of its own, over 1 to 48 hours. By night the signal also comes by the ionosphere, a longer way: a deviation that comes and goes with the dark is the path's, not the transmitter's.
 
+With both antennas on, *signal* draws a line for each. **The antennas**, the card under it, puts them side by side for every station: its state, SNR and scatter on IN1 and on IN2, and how much later its second comes from IN2 (*IN2 after IN1*). A few µs there are the antennas' own; they stay in *late by* when a station and its reference come from different antennas.
+
+A station with nothing in the range chosen has no chart, only its name under them.
+
 **The codes** — what the last whole code said (the date, the time, the offset from UTC, a change of summer time or a leap second to come, DUT1) and the minute being sent now, second by second.
+
+### The TIME palette
+
+**TIME** in the waterfall's bar (there while a band holds one of the stations) or a station's name on Time signals shows how a signal becomes a time: MSF, DCF77 by its amplitude or by its phase, ALS162, PCSK225. The station's carrier stands in the left half of the waterfall, the palette in the right.
+
+- **The newest second** — the carrier's level, its phase, or how well it follows DCF77's phase code. The dashed line is what the symbol read should look like; the shaded part is where a 0 and a 1 differ.
+- **The minute** — a column a second, the symbol read under it (filled = 1), and under them the parts of the code: minute, hour, day … Pale is the minute before, until this one gets there.
+- **The fields** — what each part says, and whether its parity is right. The mouse over one tells how it is written. The code tells the minute that begins next.
+- **PCSK225** sends frames of 96 bits instead: the newest bit by bit, the last ten, and the five bytes of time turned back into a date.
+
+In the waterfall itself each part's value stands beside the carrier where it was sent. On any band that reaches down there the six stations are marked with their calls.
+
+### The NTP server
+
+Settings → System → **NTP server** (off by default; its port and delay with *advanced settings* ticked) gives the large clock to the home network: computers, cameras, phones can set themselves by it as by any NTP server, without the internet. Put the address of IonoSpotter's computer into the device's *time server* field. Only private addresses are answered. It never sets the clock of its own computer.
+
+NTP's port is 123, and a program needs a right to open a port that low. If Settings or Time signals says *UDP port 123 needs a right this service does not have*, give it once as root:
+
+- IonoSpotter as a system service: `sudo systemctl edit ionospotter`, add
+
+  ```
+  [Service]
+  CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+  AmbientCapabilities=CAP_NET_BIND_SERVICE
+  ```
+
+  then `sudo systemctl restart ionospotter`.
+- IonoSpotter as your user's service (`--install-service`): `echo net.ipv4.ip_unprivileged_port_start=123 | sudo tee /etc/sysctl.d/60-ionospotter-ntp.conf && sudo sysctl --system`. Within a minute it answers.
+
+Allow UDP 123 from the home network in the computer's firewall. The manager sees who asks under the large clock.
 
 A visitor from outside sees the times in whole milliseconds, on the [Panorama](#the-panoramas-page) too, where a station that shares its waterfall shows this page.
 

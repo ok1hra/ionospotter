@@ -910,6 +910,16 @@ ionospotter_timesig_test = executable('ionospotter-timesig-test',
 )
 test('timesig', ionospotter_timesig_test, args : ['decoders'], timeout : 120)
 test('timesig-band', ionospotter_timesig_test, args : ['band'], timeout : 180)
+test('timesig-ab', ionospotter_timesig_test, args : ['ab'], timeout : 180)
+
+# [ntp]: the averaged clock as an NTP server — the packet, the loopback, what
+# is not answered
+test('ntp', executable('ionospotter-ntpd-test',
+  ['src/ntpd_test.c', 'src/headless/ntpd.c', 'src/headless/timesig.c', 'src/headless/timesig_dec.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+), timeout : 60)
 
 # Long-wave time signals: a recording through one station's decoder
 executable('ionospotter-timesig-replay', ['src/timesig_replay_main.c', 'src/headless/timesig_dec.c'],
@@ -1280,6 +1290,7 @@ headless_sources = files(
   'src/headless/jtty.c',            # JTTY (a band's `jtty`): WSJT-X's receiver beside, to the feed
   'src/headless/timesig.c',         # the long-wave time signals (a band's `time`): how far their seconds are apart
   'src/headless/timesig_dec.c',     # … one station's decoder
+  'src/headless/ntpd.c',            # [ntp]: their averaged clock as an NTP server for the LAN
   'src/headless/ohf.c',             # OHF (a band's `ohf`): open-hf-2800's receiver beside, what was sent kept
   'src/headless/js8_unpack.c',      # what a JS8 frame says (callsigns, grid)
   'src/headless/js8_aprs.c',        # JS8's @APRSIS messages put together (the igate)

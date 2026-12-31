@@ -163,6 +163,15 @@ connections — nothing execs there. Gates `telnet-handoff` (two phases across
 an exec, a holder process with copies), `headless-mock` (a client through
 the page's restart).
 
+## A port under 1024
+
+`[ntp]`'s 123 is the only one the program ever wants. It runs without: the
+reason stands on the page, and it is tried every minute. A system unit takes
+`CAP_NET_BIND_SERVICE` in both `CapabilityBoundingSet=` and
+`AmbientCapabilities=`; the user unit `--install-service` writes must not have
+them (a user's systemd cannot give rights, the unit would not start), there it
+is the sysctl `net.ipv4.ip_unprivileged_port_start`. → NTP.md ("Port 123").
+
 ## Building: the GLib floor and the AppImage's libraries
 
 **GLib 2.74 is the floor** — Debian 12, the AppImage's base. `meson.build`

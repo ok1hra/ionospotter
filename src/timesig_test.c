@@ -3,9 +3,10 @@
  * clock that is off, under noise — read, and its marks measured where they
  * are; noise and a bare carrier read as nothing; the RS code and the CRC;
  * and all of them in one 192 kHz band through the product's module, a
- * station made late on purpose found late (docs/TIMESIGNALS.md).
+ * station made late on purpose found late; and a band on both antennas, each
+ * station taken from the one that measures it better (docs/TIMESIGNALS.md).
  *
- *   ionospotter-timesig-test [decoders | band DIR]
+ *   ionospotter-timesig-test [decoders | band | ab]
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -225,6 +226,92 @@ static double field(const char *json, const char *key, const char *name) {   /* 
   return v;
 }
 
+/* Everything the band's transmitters send, as it comes here: the way each
+ * takes, the board's clock PPM off, its oscillator's word by the KNOWN part. */
+enum { LINE = 40, OS = 4 };              /* a block: 40 lines, the envelopes at 8 kHz between them */
+typedef struct {
+  SkimTsSynth *sy[SKIM_TS_N];
+  double late[SKIM_TS_N], c[SKIM_TS_N][2], st[SKIM_TS_N][2], e0[SKIM_TS_N][2], e1[SKIM_TS_N][2];
+  double ft;
+  gint64 t0;
+  guint64 n;
+  guint  up;
+} Air;
+
+static void air_init(Air *s, SkimHdTimesig *h, double centre, guint rate, gint64 t0) {
+  /* each station's way here, as the module will take it off */
+  char *j = skim_hd_timesig_json(h, 0, NULL, FALSE, t0 * G_USEC_PER_SEC);
+  memset(s, 0, sizeof *s);
+  s->ft = rate * (1 + PPM * 1e-6);
+  s->t0 = t0;
+  s->up = rate / 8000;
+  const double word = (double)llround(centre / (1 + KNOWN * 1e-6));
+  for (int i = 0; i < SKIM_TS_N; i++) {
+    if (!skim_timesig_covers(centre, rate, SKIM_TS_STATION[i].hz)) { continue; }
+    s->late[i] = 1e-6 * field(j, SKIM_TS_STATION[i].key, "way_us") + (i == SKIM_TS_RBU ? ON_PURPOSE : 0);
+    CHECK(s->late[i] > 0.0005 && s->late[i] < 0.02, "%s: a way of %.0f us", SKIM_TS_STATION[i].key, 1e6 * s->late[i]);
+    const double a = 2 * G_PI * (SKIM_TS_STATION[i].hz - word * (1 + PPM * 1e-6)) / s->ft;
+    s->c[i][0] = 1;
+    s->st[i][0] = cos(a);
+    s->st[i][1] = sin(a);
+    if (i != SKIM_TS_DCF77P) { s->sy[i] = skim_ts_synth_new((SkimTsId)i); }   /* one transmitter: DCF77's */
+  }
+  g_free(j);
+}
+
+static void air_free(Air *s) {
+  for (int i = 0; i < SKIM_TS_N; i++) { skim_ts_synth_free(s->sy[i]); }
+}
+
+/* The next LINE·up samples; ga, gb: each station's strength on the two
+ * antennas (iq_b NULL: one antenna, every one 1). */
+static void air_block(Air *s, float *iq, float *iq_b, const double *ga, const double *gb) {
+  const guint up = s->up, len = LINE * up;
+  memset(iq, 0, 2 * len * sizeof(float));
+  if (iq_b) { memset(iq_b, 0, 2 * len * sizeof(float)); }
+  for (guint g = 0; g < LINE; g++) {
+    for (int i = 0; i < SKIM_TS_N; i++) {
+      if (!s->sy[i]) { continue; }
+      double *c = s->c[i], *e0 = s->e0[i], *e1 = s->e1[i];
+      memcpy(e0, e1, sizeof s->e0[i]);
+      e1[0] = e1[1] = 0;
+      for (guint o = 0; o < OS; o++) {
+        const double t = ((double)(s->n + (g + 1) * up) + ((o + 0.5) / OS - 0.5) * up) / s->ft - s->late[i] + 100;
+        double v[2];
+        skim_ts_synth_at(s->sy[i], s->t0 - 100 + (gint64)floor(t), t - floor(t), v);
+        e1[0] += v[0] / OS;
+        e1[1] += v[1] / OS;
+      }
+      for (guint k = 0; k < up; k++) {
+        const double f = (double)k / up, a = e0[0] + f * (e1[0] - e0[0]), b = e0[1] + f * (e1[1] - e0[1]);
+        const double u = 0.01 * (a * c[0] - b * c[1]), v = 0.01 * (a * c[1] + b * c[0]);
+        float *y = iq + 2 * (g * up + k);
+        y[0] += (float)(iq_b ? ga[i] * u : u);
+        y[1] += (float)(iq_b ? ga[i] * v : v);
+        if (iq_b) {
+          y = iq_b + 2 * (g * up + k);
+          y[0] += (float)(gb[i] * u);
+          y[1] += (float)(gb[i] * v);
+        }
+        const double re = c[0] * s->st[i][0] - c[1] * s->st[i][1];
+        c[1] = c[0] * s->st[i][1] + c[1] * s->st[i][0];
+        c[0] = re;
+      }
+    }
+  }
+  s->n += len;
+  for (int i = 0; i < SKIM_TS_N; i++) {                  /* the turning kept on its circle */
+    if (!s->sy[i]) { continue; }
+    const double m = 1 / hypot(s->c[i][0], s->c[i][1]);
+    s->c[i][0] *= m;
+    s->c[i][1] *= m;
+  }
+}
+
+static void noise(float *iq, guint n, double amp) {
+  for (guint k = 0; k < 2 * n; k++) { iq[k] += (float)(amp * (uni() + uni() + uni() - 1.5)); }
+}
+
 static void band(const char *dir) {
   const gint64 t0 = skim_ts_unix(2026, 12, 31, 22, 56, 47);
   const double centre = SKIM_TIMESIG_CENTRE_HZ, rate = RATE, lat = 50.1, lon = 14.4;
@@ -233,63 +320,22 @@ static void band(const char *dir) {
   const SkimHdTimesigConfig cfg = { .band_on = &on, .dir = dir, .have_pos = TRUE, .lat = lat, .lon = lon, .lat_out = 50.5, .lon_out = 15,
                                     .clock_ppm = KNOWN, .now_us = (t0 + SECS) * G_USEC_PER_SEC };
   SkimHdTimesig *h = skim_hd_timesig_new(&cfg, 1, &name, &centre, &rate);
-  /* each station's way here, as the module will take it off */
-  char *j = skim_hd_timesig_json(h, 0, NULL, FALSE, t0 * G_USEC_PER_SEC);
-  double late[SKIM_TS_N], c[SKIM_TS_N][2], st[SKIM_TS_N][2];
-  SkimTsSynth *sy[SKIM_TS_N];
-  const double word = (double)llround(centre / (1 + KNOWN * 1e-6)), ft = RATE * (1 + PPM * 1e-6);
-  for (int i = 0; i < SKIM_TS_N; i++) {
-    late[i] = 1e-6 * field(j, SKIM_TS_STATION[i].key, "way_us") + (i == SKIM_TS_RBU ? ON_PURPOSE : 0);
-    CHECK(late[i] > 0.0005 && late[i] < 0.02, "%s: a way of %.0f us", SKIM_TS_STATION[i].key, 1e6 * late[i]);
-    const double a = 2 * G_PI * (SKIM_TS_STATION[i].hz - word * (1 + PPM * 1e-6)) / ft;
-    c[i][0] = 1; c[i][1] = 0; st[i][0] = cos(a); st[i][1] = sin(a);
-    sy[i] = skim_ts_synth_new((SkimTsId)i);
-  }
-  g_free(j);
-  enum { UP = 24, BLOCK = 24 * 40, OS = 4 };            /* the envelopes at 8 kHz, lines between */
+  Air air;
+  air_init(&air, h, centre, RATE, t0);
+  enum { BLOCK = LINE * RATE / 8000 };
   float *iq = g_new(float, 2 * BLOCK);
-  double e0[SKIM_TS_N][2] = { { 0 } }, e1[SKIM_TS_N][2] = { { 0 } };
-  for (guint64 n = 0; n < (guint64)SECS * RATE; ) {
-    memset(iq, 0, 2 * BLOCK * sizeof(float));
-    for (guint g = 0; g < BLOCK / UP; g++) {
-      for (int i = 0; i < SKIM_TS_N; i++) {
-        if (i == SKIM_TS_DCF77P) { continue; }           /* one transmitter: DCF77's      */
-        memcpy(e0[i], e1[i], sizeof e0[i]);
-        e1[i][0] = e1[i][1] = 0;
-        for (guint o = 0; o < OS; o++) {
-          const double t = ((double)(n + (g + 1) * UP) + ((o + 0.5) / OS - 0.5) * UP) / ft - late[i] + 100;
-          double v[2];
-          skim_ts_synth_at(sy[i], t0 - 100 + (gint64)floor(t), t - floor(t), v);
-          e1[i][0] += v[0] / OS;
-          e1[i][1] += v[1] / OS;
-        }
-        for (guint k = 0; k < UP; k++) {
-          const double f = (double)k / UP, a = e0[i][0] + f * (e1[i][0] - e0[i][0]), b = e0[i][1] + f * (e1[i][1] - e0[i][1]);
-          float *y = iq + 2 * (g * UP + k);
-          y[0] += (float)(0.01 * (a * c[i][0] - b * c[i][1]));
-          y[1] += (float)(0.01 * (a * c[i][1] + b * c[i][0]));
-          const double re = c[i][0] * st[i][0] - c[i][1] * st[i][1];
-          c[i][1] = c[i][0] * st[i][1] + c[i][1] * st[i][0];
-          c[i][0] = re;
-        }
-      }
-    }
-    for (guint k = 0; k < 2 * BLOCK; k++) { iq[k] += (float)(0.01 * 1.0 * (uni() + uni() + uni() - 1.5)); }   /* ~ 53 dB-Hz */
-    n += BLOCK;
-    for (int i = 0; i < SKIM_TS_N; i++) {                /* the turning kept on its circle */
-      const double m = 1 / hypot(c[i][0], c[i][1]);
-      c[i][0] *= m;
-      c[i][1] *= m;
-    }
-    const double at = (double)n / ft;
+  while (air.n < (guint64)SECS * RATE) {
+    air_block(&air, iq, NULL, NULL, NULL);
+    noise(iq, BLOCK, 0.01);                              /* ~ 53 dB-Hz                     */
+    const double at = (double)air.n / air.ft;
     if (at > 100.2 && at < 101.4) { continue; }          /* 1.2 s of the wire lost         */
     const gint64 now = t0 * G_USEC_PER_SEC + (gint64)llrint(1e6 * (at + WIRE + 0.004 * uni() * uni()));
     skim_hd_timesig_push_mono(h, 0, iq, BLOCK, now, now - 5000000);
   }
   g_free(iq);
-  for (int i = 0; i < SKIM_TS_N; i++) { skim_ts_synth_free(sy[i]); }
+  air_free(&air);
   const gint64 end = (t0 + SECS) * G_USEC_PER_SEC;
-  j = skim_hd_timesig_json(h, 1, NULL, FALSE, end);
+  char *j = skim_hd_timesig_json(h, 1, NULL, FALSE, end);
   char *co = skim_hd_timesig_json(h, 1, NULL, TRUE, end), *sj = skim_hd_timesig_status_json(h);
   CHECK(strstr(j, "\"ref\":\"dcf77p\"") && strstr(sj, "\"band\":\"LF\",\"stations\":6,\"locked\":6}"), "the band: %s", sj);
   for (int i = 0; i < SKIM_TS_N; i++) {
@@ -326,11 +372,197 @@ static void band(const char *dir) {
   skim_hd_timesig_free(h);
 }
 
+/* ---- a band on both antennas: the lower four at 48 kHz, each antenna alone ---------------- */
+
+#define AB_RATE 48000u
+#define AB_SECS 860u
+#define AB_RAW_US 5000000                /* the raw clock is that far behind UTC   */
+#define AB_SET 345.0                     /* s: this computer's clock is set …      */
+#define AB_SET_US 300000                 /* … that far ahead                       */
+#define AB_TURN 330.0                    /* s: from then on MSF is the stronger on IN2 */
+
+static double ab_of(const char *json, const char *key, guint ant, const char *name) {   /* one antenna's number */
+  char *k = g_strdup_printf("\"key\":\"%s\"", key), *f = g_strdup_printf("\"%s\":", name);
+  const char *a = strstr(json, k), *b = a ? strstr(a, "\"ants\":[{") : NULL;
+  if (b && ant) { b = strstr(b + 1, "},{"); }
+  b = b ? strstr(b, f) : NULL;
+  const double v = b && strncmp(b + strlen(f), "null", 4) ? g_ascii_strtod(b + strlen(f), NULL) : NAN;
+  g_free(k);
+  g_free(f);
+  return v;
+}
+
+static guint lines_of(const char *dir, gint64 t, const char *key, const char *tail) {   /* the day's file */
+  GDateTime *d = g_date_time_new_from_unix_utc(t);
+  char *n = g_date_time_format(d, "%Y-%m-%d.tsv"), *p = g_build_filename(dir, "timesig", n, NULL), *txt = NULL, *k = g_strdup_printf("\t%s\t", key);
+  guint got = 0;
+  if (g_file_get_contents(p, &txt, NULL, NULL)) {
+    char **l = g_strsplit(txt, "\n", -1);
+    for (char **x = l; *x; x++) { got += strstr(*x, k) && g_str_has_suffix(*x, tail); }
+    g_strfreev(l);
+  }
+  g_free(txt);
+  g_free(k);
+  g_free(p);
+  g_free(n);
+  g_date_time_unref(d);
+  return got;
+}
+
+static void band_ab(const char *dir) {
+  const gint64 t0 = skim_ts_unix(2026, 12, 30, 10, 2, 13);
+  const double centre = 68000, rate = AB_RATE;
+  const gboolean on = TRUE;
+  const char *name = "LF";
+  const double path = 1e6 * WIRE, path_sd = 40;          /* the averaged clock takes the wire off */
+  SkimHdTimesigConfig cfg = { .band_on = &on, .band_ab = &on, .dir = dir, .have_pos = TRUE, .lat = 50.1, .lon = 14.4, .lat_out = 50.5,
+                              .lon_out = 15, .clock_ppm = KNOWN, .path_us = &path, .path_sd_us = &path_sd, .ideal = TRUE,
+                              .now_us = (t0 + AB_SECS) * G_USEC_PER_SEC };
+  SkimHdTimesig *h = skim_hd_timesig_new(&cfg, 1, &name, &centre, &rate);
+  Air air;
+  air_init(&air, h, centre, AB_RATE, t0);
+  /* RTZ on IN1 alone, RBU on IN2 alone; DCF77 and at first MSF on both, one 14 dB
+   * down (less by its SNR: a strong one's own modulation counts as noise) */
+  double ga[SKIM_TS_N] = { [SKIM_TS_RTZ] = 1, [SKIM_TS_MSF] = 1, [SKIM_TS_DCF77] = 0.2 };
+  double gb[SKIM_TS_N] = { [SKIM_TS_RBU] = 1, [SKIM_TS_MSF] = 0.2, [SKIM_TS_DCF77] = 1 };
+  enum { BLOCK = LINE * AB_RATE / 8000 };
+  float *iq = g_new(float, 2 * BLOCK), *iq_b = g_new(float, 2 * BLOCK);
+  gboolean turned = FALSE;
+  gint64 now = 0, raw = 0, ticked = 0;
+  while (air.n < (guint64)AB_SECS * AB_RATE) {
+    const double at = (double)(air.n + BLOCK) / air.ft;
+    if (!turned && at > AB_TURN) {
+      turned = TRUE;
+      char *j = skim_hd_timesig_json(h, 0, NULL, FALSE, now);
+      static const gint8 WANT[SKIM_TS_N] = { 0, 0, 1, 1, 1, -1, -1 };
+      for (int i = 0; i < SKIM_TS_N; i++) {
+        const char *k = SKIM_TS_STATION[i].key;
+        if (WANT[i] < 0) { continue; }
+        printf("ab       %-8s from IN%.0f: %+7.1f us against %s, IN1 %.0f dB, IN2 %.0f dB, IN2 after IN1 %+.1f us\n", k, 1 + field(j, k, "ant"),
+               field(j, k, "dev_us"), strstr(j, "\"ref\":\"dcf77p\"") ? "dcf77p" : "?", ab_of(j, k, 0, "snr"), ab_of(j, k, 1, "snr"), field(j, k, "ab_us"));
+        CHECK(field(j, k, "ant") == WANT[i], "ab: %s is taken from IN%.0f", k, 1 + field(j, k, "ant"));
+        CHECK(fabs(field(j, k, "dev_us") - (i == SKIM_TS_RBU ? 1e6 * ON_PURPOSE : 0)) < 60, "ab: %s is %.1f us off", k, field(j, k, "dev_us"));
+        CHECK(field(j, k, "seconds_off") == 0, "ab: %s is %.0f s off", k, field(j, k, "seconds_off"));
+        const gboolean both = i == SKIM_TS_MSF || i == SKIM_TS_DCF77 || i == SKIM_TS_DCF77P;
+        CHECK(both ? fabs(field(j, k, "ab_us")) < 100 : isnan(field(j, k, "ab_us")), "ab: %s on IN2 %.1f us after IN1", k, field(j, k, "ab_us"));
+        CHECK(!both || (ab_of(j, k, WANT[i], "se_us") < ab_of(j, k, !WANT[i], "se_us") &&
+                        ab_of(j, k, WANT[i], "snr") > ab_of(j, k, !WANT[i], "snr") + 6), "ab: %s: the antennas' errors", k);
+      }
+      CHECK(strstr(j, "\"ants\":2,\"b_missing\":false"), "ab: antenna B is there");
+      char *co = skim_hd_timesig_json(h, 0, NULL, TRUE, now), *sj = skim_hd_timesig_status_json(h);
+      CHECK(isnan(ab_of(co, "msf", 0, "se_us")) && isnan(field(co, "msf", "ab_us")) && ab_of(co, "msf", 0, "snr") > 10, "ab: from outside");
+      CHECK(strstr(sj, "\"stations\":4,\"locked\":4}"), "ab: %s", sj);
+      g_free(sj);
+      g_free(co);
+      g_free(j);
+      ga[SKIM_TS_MSF] = 0.2;
+      gb[SKIM_TS_MSF] = 1;
+    }
+    air_block(&air, iq, iq_b, ga, gb);
+    noise(iq, BLOCK, 0.005);
+    noise(iq_b, BLOCK, 0.005);
+    now = t0 * G_USEC_PER_SEC + (gint64)llrint(1e6 * (at + WIRE + 0.004 * uni() * uni()));
+    raw = now - AB_RAW_US;
+    if (at > AB_SET) { now += AB_SET_US; }               /* this computer's clock is set wrong */
+    /* antenna B away for five seconds, and at the end */
+    skim_hd_timesig_push2_mono(h, 0, iq, (at > 250 && at < 255) || at > AB_SECS - 8 ? NULL : iq_b, BLOCK, now, raw);
+    if (now / G_USEC_PER_SEC != ticked) {
+      ticked = now / G_USEC_PER_SEC;
+      skim_hd_timesig_tick(h, now);
+    }
+  }
+  /* the averaged clock: UTC off the raw clock, whatever this computer's says;
+   * RBU, sent late on purpose, is not in it */
+  SkimTimesigNow av;
+  const gboolean runs = skim_hd_timesig_now(h, raw, &av);
+  const double err = av.utc_us - (double)(raw + AB_RAW_US);
+  printf("ab       the averaged clock: %+.1f us off, said to be sure to %.0f us, over %u minutes, by %s, stations 0x%x\n", err, av.sigma_us, av.minutes,
+         av.best < 0 ? "-" : SKIM_TS_STATION[av.best].name, av.used);
+  CHECK(runs && !av.hold && av.minutes >= 8, "ab: the averaged clock runs (%u minutes)", av.minutes);
+  CHECK(fabs(err) < 60 && av.sigma_us > 40 && av.sigma_us < 90, "ab: the averaged clock is %.1f us off, sure to %.0f", err, av.sigma_us);
+  CHECK(!(av.used & (1u << SKIM_TS_RBU)) && (av.used & (1u << SKIM_TS_DCF77P)) && (av.used & (1u << SKIM_TS_MSF)), "ab: averaged of 0x%x", av.used);
+  CHECK(fabs(av.ppm) < 0.3, "ab: the raw clock's rate %.3f ppm", av.ppm);
+  SkimTimesigNow hd;
+  CHECK(skim_hd_timesig_now(h, raw + 1200 * (gint64)G_USEC_PER_SEC, &hd) && hd.hold && hd.sigma_us > av.sigma_us + 50 &&
+        fabs(hd.utc_us - (double)(raw + 1200 * (gint64)G_USEC_PER_SEC + AB_RAW_US)) < 400, "ab: it goes on with no station");
+  CHECK(!skim_hd_timesig_now(h, raw + 5 * 3600 * (gint64)G_USEC_PER_SEC, &hd), "ab: … but not for ever");
+  /* the top bar's: UTC at this moment though this computer's clock is wrong; no
+   * station for ten minutes is said; none for five hours, or no band: no clock */
+  static const struct { gint64 on_s; const char *hold; } BAR[] = { { 0, "\"hold\":false," }, { 600, "\"hold\":true," }, { 5 * 3600, NULL } };
+  for (guint i = 0; i < G_N_ELEMENTS(BAR); i++) {
+    for (int coarse = 0; coarse < 2; coarse++) {
+      const gint64 on = BAR[i].on_s * G_USEC_PER_SEC;
+      char *c = skim_hd_timesig_clock_json(h, coarse, now + on);
+      const double off = BAR[i].hold && g_str_has_prefix(c, "{\"utc_ms\":")
+                           ? g_ascii_strtod(c + strlen("{\"utc_ms\":"), NULL) - (double)(raw + AB_RAW_US + on) / 1000 : NAN;
+      CHECK(BAR[i].hold ? fabs(off) < (coarse ? 1.5 : 1) && strstr(c, BAR[i].hold) && strstr(c, "\"best\":\"dcf77p\"") : !strcmp(c, "null"),
+            "ab: the top bar's clock %d s on: %s (%.3f ms off)", (int)BAR[i].on_s, c, off);
+      g_free(c);
+    }
+  }
+  char *none = skim_hd_timesig_clock_json(NULL, FALSE, now);
+  CHECK(!strcmp(none, "null"), "ab: the top bar's clock with no band: %s", none);
+  g_free(none);
+  g_free(iq);
+  g_free(iq_b);
+  air_free(&air);
+  const gint64 end = (t0 + AB_SECS) * G_USEC_PER_SEC;
+  char *j = skim_hd_timesig_json(h, 1, NULL, FALSE, end);
+  CHECK(field(j, "msf", "ant") == 1 && fabs(field(j, "msf", "dev_us")) < 60, "ab: MSF, now the stronger on IN2, is taken from IN%.0f, %.1f us off",
+        1 + field(j, "msf", "ant"), field(j, "msf", "dev_us"));
+  CHECK(field(j, "dcf77", "ant") == 1 && field(j, "rtz", "ant") == 0, "ab: the others stay where they were");
+  CHECK(strstr(j, "\"b_missing\":true"), "ab: antenna B gone at the end");
+  const char *avj = strstr(j, "\"avg\":{\"state\":\"on\""), *pcj = avj ? strstr(avj, "\"pc_us\":") : NULL;
+  CHECK(pcj && fabs(g_ascii_strtod(pcj + 8, NULL) - AB_SET_US) < 60, "ab: this computer's clock is ahead by %.0f us", pcj ? g_ascii_strtod(pcj + 8, NULL) : NAN);
+  char *co = skim_hd_timesig_json(h, 0, NULL, TRUE, end);
+  avj = strstr(co, "\"avg\":{");
+  pcj = avj ? strstr(avj, "\"pc_us\":") : NULL;
+  CHECK(pcj && fmod(g_ascii_strtod(pcj + 8, NULL), 1000) == 0 && strstr(avj, "\"sigma_us\":null") && strstr(avj, "\"path_us\":null"), "ab: averaged, from outside");
+  g_free(co);
+  /* what the palette is given: seconds from their own marks */
+  static const struct { const char *key; guint n; const char *kind; } SEE[] = { { "msf", 14, "level" }, { "dcf77p", 14, "code" } };
+  for (guint i = 0; i < G_N_ELEMENTS(SEE); i++) {
+    char *sc = skim_hd_timesig_scope_json(h, SEE[i].key, G_MININT64, end);
+    guint n = 0;
+    for (const char *p = sc; (p = strstr(p, "\"v\":[")); p++) { n++; }
+    const char *kd = strstr(sc, "\"kind\":\""), *was = strstr(sc, "\"was\":\"");
+    CHECK(n >= SEE[i].n - 2 && n <= SEE[i].n && kd && g_str_has_prefix(kd + 8, SEE[i].kind) && was && strcspn(was + 7, "\"") == 60,
+          "ab: %s seen: %u seconds", SEE[i].key, n);
+    g_free(sc);
+  }
+  CHECK(strstr(j, "\"cn0_a\":{\"rtz\"") && strstr(j, "\"cn0_b\":{") && strstr(j, "\"ant\":{\"rtz\""), "ab: both antennas over time");
+  skim_hd_timesig_tick(h, end + 60 * G_USEC_PER_SEC);
+  skim_hd_timesig_free(h);
+  const guint a0 = lines_of(dir, t0, "msf", "\ta\t0"), a1 = lines_of(dir, t0, "msf", "\ta\t1"), b0 = lines_of(dir, t0, "msf", "\tb\t0"),
+              b1 = lines_of(dir, t0, "msf", "\tb\t1");
+  printf("ab       msf in the day's file: IN1 %u minutes, %u of them used; IN2 %u, %u used\n", a0 + a1, a1, b0 + b1, b1);
+  CHECK(a1 >= 5 && b1 >= 1 && b0 >= 5, "ab: the file's lines");
+  CHECK(!lines_of(dir, t0, "rbu", "\ta\t1") && lines_of(dir, t0, "rbu", "\tb\t1") > 8, "ab: RBU in the file");
+  h = skim_hd_timesig_new(&cfg, 1, &name, &centre, &rate);    /* the next start goes on from the same antennas */
+  char *j2 = skim_hd_timesig_json(h, 1, NULL, FALSE, end);
+  CHECK(field(j2, "msf", "ant") == 1 && field(j2, "rtz", "ant") == 0, "ab: read back, MSF from IN%.0f", 1 + field(j2, "msf", "ant"));
+  const char *x = strstr(j, "\"ant\":{"), *y = strstr(j2, "\"ant\":{");
+  CHECK(x && y && !strcmp(x, y), "ab: read back, the antennas over time");
+  skim_hd_timesig_free(h);
+  cfg.band_ab = NULL;                                   /* … and on one antenna the file is read just as well */
+  h = skim_hd_timesig_new(&cfg, 1, &name, &centre, &rate);
+  char *j3 = skim_hd_timesig_json(h, 1, NULL, FALSE, end);
+  CHECK(!strstr(j3, "\"ant") && fabs(field(j3, "msf", "dev_us") - field(j2, "msf", "dev_us")) < 0.2, "ab: then on one antenna");
+  skim_hd_timesig_free(h);
+  g_free(j);
+  g_free(j2);
+  g_free(j3);
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IOLBF, 0);
   if (argc > 1 && !strcmp(argv[1], "band")) {
     char *dir = skim_test_tmpdir("timesig-XXXXXX", NULL);
     band(dir);
+    g_free(dir);
+  } else if (argc > 1 && !strcmp(argv[1], "ab")) {
+    char *dir = skim_test_tmpdir("timesig-XXXXXX", NULL);
+    band_ab(dir);
     g_free(dir);
   } else if (argc > 1 && !strcmp(argv[1], "sweep")) {
     sweep(argc > 2 ? argv[2] : NULL);

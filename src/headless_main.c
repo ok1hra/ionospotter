@@ -100,6 +100,7 @@
 #include "headless/js8.h"
 #include "headless/jtty.h"
 #include "headless/ohf.h"
+#include "headless/ntpd.h"
 #include "headless/timesig.h"
 #include "headless/voacap.h"
 #include "headless/pskreporter.h"
@@ -410,6 +411,7 @@ typedef struct {
   SkimHdJtty *jtty;            /* JTTY decoded beside (a band's jtty); NULL = off */
   SkimHdOhf  *ohf;             /* OHF decoded beside (a band's ohf); NULL = off */
   SkimHdTimesig *timesig;      /* the time signals (a band's time); NULL = off */
+  SkimHdNtpd    *ntpd;         /* [ntp]: their averaged clock for the LAN; NULL = off */
   SkimHdVoacap *voacap;        /* [voacap]: the propagation prediction; NULL = off */
   SkimHdProp   *prop;          /* each band's conditions by its own history (prop.h) */
   SkimHdExtcmp *extcmp;        /* the extractors against the RBN while a shadow runs (extcmp.h) */
@@ -708,7 +710,7 @@ typedef struct {
   gboolean div;             /* … then antenna A's and B's own (FT8/FT4 and
                              * JS8 on both antennas: ft8.h, js8.h)           */
   gint64  t_us;             /* its arrival, real time                        */
-  gint64  mono_us;          /* … and by the clock nobody sets                */
+  gint64  raw_us;           /* … and by the clock nobody sets nor slews (timesig.h) */
   float   iq[];             /* 2n; div: 6n                                   */
 } DigiBlock;
 static DigiBlock DIGI_STOP;
@@ -756,7 +758,11 @@ static gpointer digi_thread(gpointer data) {
         skim_hd_ohf_push_div(h->ohf, a->i, SKIM_OHF_SRC_B, d->iq + 4 * (gsize)d->n, d->n, d->t_us);
       }
     }
-    if (d->what & DIGI_TIME) { skim_hd_timesig_push_mono(h->timesig, a->i, d->iq, d->n, d->t_us, d->mono_us); }
+    if (d->what & DIGI_TIME) {                  /* both antennas: each its own, never the combination
+                                                 * (B missing: d->iq is A) */
+      const float *ia = d->div ? d->iq + 2 * (gsize)d->n : d->iq, *ib = d->div ? d->iq + 4 * (gsize)d->n : NULL;
+      skim_hd_timesig_push2_mono(h->timesig, a->i, ia, ib, d->n, d->t_us, d->raw_us);
+    }
     g_atomic_int_add(&b->digi_queued, -(gint)d->n);
     g_free(d);
   }
@@ -788,7 +794,7 @@ static void digi_push(Hd *h, guint i, const float *iq, guint n, double rate, gui
   d->what = what;
   d->div = div;
   d->t_us = g_get_real_time();
-  d->mono_us = g_get_monotonic_time();
+  d->raw_us = what & DIGI_TIME ? skim_timesig_raw_us() : 0;
   memcpy(d->iq, iq, 2 * (gsize)n * sizeof(float));
   if (div) {
     memcpy(d->iq + 2 * (gsize)n, ant_a, 2 * (gsize)n * sizeof(float));
@@ -857,10 +863,11 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
   if (what) {
     /* FT8/FT4 and JS8 on both antennas ([phase] digital), WSPR and JTTY
      * ([phase] merged_wspr, merged_jtty, merged_ohf): each antenna's own beside the
-     * combination — not while B is missing (the combination is A then) */
+     * combination — not while B is missing (the combination is A then); the
+     * time signals always, they take nothing else */
     const gboolean div = iq_b && (((what & DIGI_FT8) && b->ft8_div) || ((what & DIGI_JS8) && b->js8_div) ||
                                   ((what & DIGI_WSPR) && b->wspr_div) || ((what & DIGI_JTTY) && b->jtty_div) ||
-                                  ((what & DIGI_OHF) && b->ohf_div));
+                                  ((what & DIGI_OHF) && b->ohf_div) || (what & DIGI_TIME));
     digi_push(h, i, digi_iq, n, rate, what, div ? iq : NULL, div ? iq_b : NULL);
   }
   /* the station's PTT: the block takes it as it came in — the pipeline's
@@ -1809,7 +1816,7 @@ static char *web_phase_hist(GHashTable *q, SkimHdWebWho who, guint *st, const ch
     g_string_append_printf(o, "%u,\"bands\":[", hours);
     gboolean first = TRUE;
     for (guint i = 0; i < h->nb; i++) {
-      if (!h->cfg.band[i].phased) { continue; }
+      if (!h->cfg.band[i].phased || skim_hd_band_time_only(&h->cfg.band[i])) { continue; }
       double mean[SKIM_PHASE_HIST_NSUM];
       guint cnt[SKIM_PHASE_HIST_NSUM], held = 0;
       const guint mins = skim_phase_hist_window(h->band[i].phist, end, hours, mean, cnt, &held);
@@ -2382,10 +2389,7 @@ static void status_build(Hd *h, gboolean print) {
                            b->dec[M_CW].p ? skim_pipeline_rtty_suppressed(b->dec[M_CW].p) : 0);
     phase_json(json, b);
     {                                            /* only the time signals: no spots of its own */
-      const SkimHdBand *cb = &h->cfg.band[i];
-      if (cb->time && !cb->cw && !cb->rtty && !cb->ft8 && !cb->ft4 && !cb->js8 && !cb->wspr && !cb->jtty && !cb->ohf) {
-        g_string_append(json, ",\"time_only\":true");
-      }
+      if (skim_hd_band_time_only(&h->cfg.band[i])) { g_string_append(json, ",\"time_only\":true"); }
     }
     {                                            /* its last opening's conditions */
       char *pj = skim_hd_prop_band_json(h->prop, i);
@@ -2460,8 +2464,10 @@ static void status_build(Hd *h, gboolean print) {
     g_string_append(json, "{\"on\":false}");
   }
   char *tsj = skim_hd_timesig_status_json(h->timesig);     /* the time signals: /api/time has them whole */
-  g_string_append_printf(json, ",\"timesig\":%s", tsj);
+  char *ntj = skim_hd_ntpd_json(h->ntpd, FALSE);
+  g_string_append_printf(json, ",\"timesig\":%s,\"ntp\":%s", tsj, ntj);
   g_free(tsj);
+  g_free(ntj);
   g_string_append(json, ",\"voacap\":");
   if (h->voacap) {
     char *vj = skim_hd_voacap_status_json(h->voacap);
@@ -4071,8 +4077,9 @@ static char *status_public(const char *full, gboolean outside) {
      * public since 12-07 / 12-09) */
     { "\"(waterfall_audio_cpu|packets_per_s|rp_load|rp_mem_mb|lag_ms|lag_max_ms|ring_ms|overruns|rmem_max|rmem_want)\":-?[0-9.eE+-]+",
       "\"\\1\":null" },
-    /* CW v4's load and the compute check, the memory: machine readings too */
-    { "\"(v4|memory)\":\\{[^{}]*\\}", "\"\\1\":null" },
+    /* CW v4's load and the compute check, the memory: machine readings too;
+     * [ntp] is the home network's own service */
+    { "\"(v4|memory|ntp)\":\\{[^{}]*\\}", "\"\\1\":null" },
     /* any key that names a host, an address or a directory (b_host, peer
      * addr, archive_dir …), not only the ones there were when written */
     { "\"([a-z0-9_]*(?:host|addr|dir|path)|model|rmem_command)\":\"(?:[^\"\\\\]|\\\\.)*\"", "\"\\1\":\"\"" },
@@ -4173,6 +4180,15 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
              : h->inbox_why ? g_strdup_printf("{\"off\":true,\"why\":\"%s\"}", h->inbox_why) : g_strdup("null");
     char *with = g_strdup_printf("{\"inbox\":%s%s%s", ij, body[1] == '}' ? "" : ",", body + 1);
     g_free(ij);
+    g_free(body);
+    body = with;
+  }
+  /* the averaged long-wave clock (timesig.h) at this very moment, for the top
+   * bar; from outside to a whole millisecond, null while it does not run */
+  if (body[0] == '{') {
+    char *cj = skim_hd_timesig_clock_json(h->timesig, who == SKIM_HD_WEB_PUBLIC, g_get_real_time());
+    char *with = g_strdup_printf("{\"lf_clock\":%s%s%s", cj, body[1] == '}' ? "" : ",", body + 1);
+    g_free(cj);
     g_free(body);
     body = with;
   }
@@ -7091,15 +7107,42 @@ static char *web_ohf(GHashTable *q, SkimHdWebWho who, guint *st, const char **ty
 
 /* GET /api/time: the long-wave time signals (timesig.h) — each station's state,
  * time and how far its seconds are from the reference's; ?hours=1…48 their
- * minutes too, ?ref=<station> compared with that one. From outside every
- * time is a whole millisecond. */
+ * minutes too, ?ref=<station> compared with that one; with the NTP server's
+ * state, its clients' addresses for the manager alone. From outside every
+ * time is a whole millisecond. ?scope=<station>&since=<n>: what that station's
+ * decoder sees, for the waterfall's palette TIME. */
 static char *web_time(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
   (void)st; (void)type;
   Hd *h = user;
   if (!h->timesig) { return g_strdup("{\"on\":false}"); }
   const char *hs = q ? g_hash_table_lookup(q, "hours") : NULL, *ref = q ? g_hash_table_lookup(q, "ref") : NULL;
+  const char *scope = q ? g_hash_table_lookup(q, "scope") : NULL, *since = q ? g_hash_table_lookup(q, "since") : NULL;
+  if (scope) {
+    return skim_hd_timesig_scope_json(h->timesig, scope, since ? g_ascii_strtoll(since, NULL, 10) : G_MININT64, g_get_real_time());
+  }
   const guint64 hours = hs ? g_ascii_strtoull(hs, NULL, 10) : 0;
-  return skim_hd_timesig_json(h->timesig, (guint)MIN(hours, 48u), ref, who == SKIM_HD_WEB_PUBLIC, g_get_real_time());
+  char *full = skim_hd_timesig_json(h->timesig, (guint)MIN(hours, 48u), ref, who == SKIM_HD_WEB_PUBLIC, g_get_real_time());
+  if (who == SKIM_HD_WEB_PUBLIC) { return full; }            /* the home network's own service */
+  char *ntp = skim_hd_ntpd_json(h->ntpd, who == SKIM_HD_WEB_MANAGER);
+  char *with = g_strdup_printf("{\"ntp\":%s,%s", ntp, full + 1);
+  g_free(ntp);
+  g_free(full);
+  return with;
+}
+
+/* The NTP server's time: the averaged clock of the time signals (its thread). */
+static void ntp_clock(gint64 raw_us, SkimNtpTime *o, gpointer user) {
+  /* RFC 5905's names where it has one; the clocks it does not know by their own */
+  static const char REF[SKIM_TS_N][5] = { "RTZ", "MSF", "RBU", "DCF", "DCF", "TDF", "PCSK" };
+  SkimTimesigNow t;
+  memset(o, 0, sizeof *o);
+  if (!skim_hd_timesig_now(user, raw_us, &t)) { return; }
+  o->on = TRUE;
+  o->leap = t.leap;
+  o->utc_us = t.utc_us;
+  o->disp_us = 3 * t.sigma_us;
+  o->ref_us = t.utc_us - 1e6 * t.age_s;
+  memcpy(o->refid, REF[t.best], sizeof o->refid);
 }
 
 /* GET /api/ohf/saved[?day=YYYYMMDD] (the manager's, web.c checks): the days
@@ -9275,7 +9318,7 @@ int main(int argc, char **argv) {
   if (c->phase_digital == SKIM_FT8_DIV_MERGED && c->source != SKIM_HD_SOURCE_HUB && (c->ft8 || c->js8)) {
     char *ddir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     for (guint i = 0; i < h->nb; i++) {
-      if (c->band[i].phased) { h->band[i].dhist = skim_digi_hist_open(ddir, h->band[i].name); }
+      if (c->band[i].phased && !skim_hd_band_time_only(&c->band[i])) { h->band[i].dhist = skim_digi_hist_open(ddir, h->band[i].name); }
     }
     g_free(ddir);
   }
@@ -9515,14 +9558,23 @@ int main(int argc, char **argv) {
   }
   if (c->time) {                               /* a band's time: before the web page reads it */
     double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS];
-    gboolean time_on[SKIM_HD_MAX_BANDS];
+    gboolean time_on[SKIM_HD_MAX_BANDS], time_ab[SKIM_HD_MAX_BANDS], two = FALSE;
     for (guint i = 0; i < h->nb; i++) {
       centres[i] = h->band[i].centre_hz;
       rates[i] = c->band[i].rate;
       time_on[i] = c->band[i].time;
+      time_ab[i] = c->band[i].time && c->band[i].phased;
+      two |= time_ab[i];
     }
     char *tdir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
-    SkimHdTimesigConfig tc = { .band_on = time_on, .dir = tdir, .clock_ppm = c->host_ppm[0] };
+    double path[SKIM_HD_MAX_BANDS], path_sd[SKIM_HD_MAX_BANDS];
+    const SkimTsPath kind = c->source == SKIM_HD_SOURCE_MOCK ? SKIM_TS_PATH_NONE : c->rp_skrs ? SKIM_TS_PATH_SKRS : SKIM_TS_PATH_P1;
+    for (guint i = 0; i < h->nb; i++) {
+      path[i] = skim_timesig_path_us(kind, rates[i], &path_sd[i]);
+      if (isfinite(c->ntp_path_us)) { path[i] = c->ntp_path_us; }   /* the manager's word */
+    }
+    SkimHdTimesigConfig tc = { .band_on = time_on, .band_ab = time_ab, .dir = tdir, .clock_ppm = c->host_ppm[0],
+                               .path_us = path, .path_sd_us = path_sd, .ideal = kind == SKIM_TS_PATH_NONE };
     tc.have_pos = map_centre(c->locator, TRUE, &tc.lat, &tc.lon) && map_centre(c->locator, FALSE, &tc.lat_out, &tc.lon_out);
     h->timesig = skim_hd_timesig_new(&tc, h->nb, names, centres, rates);
     g_free(tdir);
@@ -9533,10 +9585,17 @@ int main(int argc, char **argv) {
       for (guint i = 0; i < h->nb; i++) { got |= time_on[i] && skim_timesig_covers(centres[i], rates[i], SKIM_TS_STATION[k].hz); }
       g_string_append_printf(got ? in : out, "%s%s", (got ? in : out)->len ? ", " : "", SKIM_TS_STATION[k].name);
     }
-    g_message("time: %s%s%s%s", in->len ? in->str : "no time signal inside the band at its rate — nothing to decode",
-              in->len && out->len ? " (outside the band at its rate: " : "", in->len ? out->str : "", in->len && out->len ? ")" : "");
+    g_message("time: %s%s%s%s%s", in->len ? in->str : "no time signal inside the band at its rate — nothing to decode",
+              in->len && out->len ? " (outside the band at its rate: " : "", in->len ? out->str : "", in->len && out->len ? ")" : "",
+              in->len && two ? " — on both antennas: each decoded by itself, a station taken from the better one" : "");
     g_string_free(in, TRUE);
     g_string_free(out, TRUE);
+  }
+  if (c->ntp_on && h->timesig && c->source != SKIM_HD_SOURCE_HUB) {   /* the test signal's time: to this computer alone */
+    const SkimHdNtpdConfig nc = { .port = c->ntp_port, .this_pc = c->source == SKIM_HD_SOURCE_MOCK, .clock = ntp_clock, .user = h->timesig };
+    h->ntpd = skim_hd_ntpd_new(&nc);
+  } else if (c->ntp_on) {
+    g_message("ntp: off — no band decodes the time signals (a band's mode time, docs/NTP.md)");
   }
   if (c->voacap) {                             /* the prediction: its own thread, a minute after the start */
     SkimHdVoacapConfig vc = {
@@ -9858,6 +9917,7 @@ int main(int argc, char **argv) {
     h->od_tick = 0;
   }
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
+  g_clear_pointer(&h->ntpd, skim_hd_ntpd_free);        /* it reads their clock */
   g_clear_pointer(&h->timesig, skim_hd_timesig_free);  /* writes its last minutes */
   g_clear_pointer(&h->inbox, skim_hd_inbox_free);     /* after JS8 and OHF: they hand it messages */
   g_clear_pointer(&h->inbox_why, g_free);
