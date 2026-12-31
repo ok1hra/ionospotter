@@ -189,13 +189,88 @@ OK2PMU's own 122.88-16 (2026-12-30), 22 slots at 4.2 MS/s:
 
   With four both CPUs are full, so the threads are let go while three fast
   receivers or more run (`PIN_FX_MAX`) and pinned again after.
-- **Every word counts**: `sk_word` runs 2.7 million times a second on 60 %
-  of a CPU. Three more looks at each word took 8 % of a CPU more and
-  doubled Fast RX's delay with four receivers: whatever is not for every
-  word goes into `sk_word_odd`. Measure a change of it on a board.
+- **Every word counts**: 2.7 million a second come through the reader, and
+  one instruction for each is some 0.4 % of a CPU. In 0.14 three more looks
+  at each word took 8 % of a CPU more and doubled Fast RX's delay with four
+  receivers. So `sk_word_next` (0.15) does nothing but put away the word its
+  slot waits for: whatever else must be done goes into `sk_word` or
+  `sk_word_odd`. Measure a change of it on a board.
+- **Positions seen once a batch** (agent 0.15; Pavel OK2PMU's, 2026-12-31).
+  Until 0.14 the reader showed a slot's new position (`SkSlot.wr`) to the
+  other threads after every sample: a 64-bit store with its barrier (`dmb`,
+  `ldrexd`/`strexd` on this ARM), 4.5 million a second at 4 512 kS/s. Now a
+  sample still goes to its place at once, but its slot's position is shown
+  at the end of at most 16 bursts (`SK_BATCH_BURSTS`; 0 = at every sample,
+  as before). What must hold:
+  - the reader never waits for a batch to fill, and holds nothing over a
+    sleep or a sync: the last, shorter one is shown at once;
+  - whether a word follows the one before it is asked of the position held
+    back (`ahead.slot[].next`), never of `wr`, which lags on purpose;
+  - whatever looks at `wr` or changes `gen` (a gap, a repeat, a new rate)
+    ends the batch first. A word that is only left out does not: Pavel's
+    text ends it there too, and with 48 kHz slots alone on the fast variant
+    those words come all the time (FPGA.md "The packer that stands"), so the
+    batch saved nothing (16 slots, 0.5 s: 384 016 positions either way,
+    56 032 as it is now);
+  - a hole in the ticks inside a batch stops the reading at the end of its
+    burst, as before; the 16 of `SK_TICK_HOLE` has nothing to do with it;
+  - the other threads read `wr` by atomic loads alone: a 64-bit read may
+    tear on this ARM.
+
+- **The word a slot waits for** (agent 0.15, `sk_word_next`, `ahead`). Until
+  0.14, and with the batches at first, every word had its whole 64-bit index
+  reckoned, its slot looked up and two counters moved: some 68 instructions.
+  Nearly every word is the one that is due, so the reader keeps for each slot
+  what that is (its stage and the low 32 bits of its index), compares, puts
+  it away and is done: 33. What must hold:
+  - any other word goes the whole way, `sk_word`, as before; a slot whose next
+    word is not known has `SK_ANY` there, never 0 — a word of zeros begins
+    with 0 too (the first try took it for a sample; the gate's `heads`);
+  - a slot is not taken for the next in line when its stage has gone further
+    than it: it has missed 128 samples, or 256, which the 7-bit number hides;
+  - 32 bits are enough only while a stage cannot go round them between two
+    words of a slot, so after every 4096 batches each slot's next word goes
+    the whole way (`SK_AHEAD_FLUSHES`; the gate's `round`);
+  - `sk.stale` is asked once a burst, after the burst is read: it is set
+    before the packer goes on, so before any word it is about.
 - **The EEPROM's CRC-32** (U-Boot's, over the 1020 bytes after it) is
   checked and said (`hw.eeprom_crc`), never acted on: which boards and
   clones ship with a wrong one is not known.
+
+**Measured** on hra3's 122.88-16 (2026-12-31, the live streams: 16 slots,
+2.7 MS/s; 1 to 2 min each, then 1 min with four fast receivers; the runs with
+the batch alone lay within 40 min):
+
+| | agent 0.14 | batch 0 | batch 16 alone | **0.15: both** |
+| --- | --- | --- | --- | --- |
+| the reader, % of a CPU | 57.8, 57.7 | 60.4, 60.4 | 51.1 … 52.5 (4 runs) | **27.7** |
+| … with 4 fast receivers | 68.4 | 71.2, 71.5 | 62.3 … 64.9 | **39.0** |
+| … its longest lag then | 215 ms | 256, 231 ms | 124 … 216 ms | **20 ms** |
+| … Fast RX, 99 % of the packets | 176 ms | 199, 194 ms | 91 … 132 ms | **17 ms** |
+| … Fast RX, the median | 3.8 ms | 3.8, 4.4 ms | 3.2 … 3.5 ms | **1.1 ms** |
+
+No overrun, sync or missing tick in any of them, and the sender's CPU did not
+change. Pavel measured the batches on OK2PMU's own board, in an agent 0.12: the
+reader 94.9 % of a CPU → 65.3 % at 4 224 kS/s, 72.3 % at 4 512; the short way
+has not been measured at such a rate.
+
+- Batch 0 runs 0.14's instructions for every word and still took 2.6 points
+  more: where the compiler puts the code and the data is worth that much, and
+  a smaller difference between two builds says nothing.
+- The next line of a slot's buffer fetched ahead (`pld`) for every word: 28.7
+  and 40.3 %, no gain, not kept.
+- The board's idle time in `/proc/stat` is no measure (0.14's run had 170 of
+  its 200 ticks a second); the threads' times are.
+- `PIN_FX_MAX` (the threads let go from three fast receivers on) was chosen
+  with 0.14, when four filled both CPUs. It wants another look.
+
+Gate `rp-batch` (`src/rp_batch_test.c`, with Pavel's two tests): both builds
+give agent 0.14's datagrams byte for byte and the same state after 24 sequences
+of random words and after a word of each of the 65 536 beginnings, with 506 940
+positions shown instead of 5 775 382. After a change of the loop run a thousand
+sequences by hand (`fuzz SEED`): 24 missed the word of zeros, 300 did not. It runs
+the threads in turns and on x86: it says nothing about two threads at once on
+the ARM.
 
 ## The hardware watchdog (agent 0.9)
 

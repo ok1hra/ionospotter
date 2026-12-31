@@ -15,7 +15,7 @@
  * with every change of the agent, of what start.sh does and of a bitstream —
  * nothing else tells a board that something newer is there. */
 #define SK_AGENT_MAJOR 0
-#define SK_AGENT_MINOR 14
+#define SK_AGENT_MINOR 15
 
 enum {
   SK_BOARD_UNKNOWN = 0,

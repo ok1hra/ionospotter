@@ -84,10 +84,16 @@ the browser's DSP a key-down is heard 13.9 ms after its packet arrives with
 a 12 ms buffer (filter 3.8, resampler 0.7, the card's block 2.7).
 
 **Four receivers beside 16 slots fill the board** (122.88-16, 2.7 MS/s,
-measured 2026-12-31, agents 0.12 and 0.14 alike): 5–14 % of the CPUs idle,
-99 % of the packets within 40–90 ms in place of 8 with one receiver (16–18
-with two), and the station itself loses about 0.1 % of its samples meanwhile.
-Each receiver costs `fast-ctl` 11 % of a CPU and the ring's reader 3 %.
+measured 2026-12-31, agents 0.12 and 0.14 alike; not 0.15, below): 5–14 % of
+the CPUs idle, 99 % of the packets within 40–90 ms in place of 8 with one
+receiver (16–18 with two), and the station itself loses about 0.1 % of its
+samples meanwhile. Each receiver costs `fast-ctl` 11 % of a CPU and the ring's
+reader 3 %.
+
+**Agent 0.15 has room for them** (the same board and streams, the same day;
+REDPITAYA.md "The word a slot waits for"): with four, 99 % of the packets
+within 17 ms and half of them within 1.1, about a fifth of the CPUs idle, and
+no sample of the station lost in the minute it was measured.
 
 ## The wire
 
