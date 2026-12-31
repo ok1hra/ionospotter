@@ -96,7 +96,7 @@
 #include "boards.h"                       /* the boards, shared with the PC */
 
 #define AGENT_MAJOR SK_AGENT_MAJOR    /* boards.h: the PC knows it too */
-#define AGENT_MINOR SK_AGENT_MINOR    /* 0.15: the slots' positions seen once a batch; 0.14: a ring that ran over is always seen (by the ticks), the reader's lag, the reader and the sender on a CPU each, the EEPROM's CRC, start.sh's notes; 0.13: its log and the kernel's sent to the PC, a stall says where each thread stands; 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+#define AGENT_MINOR SK_AGENT_MINOR    /* 0.15: the slots' positions seen once a batch, the word a slot waits for taken the short way; 0.14: a ring that ran over is always seen (by the ticks), the reader's lag, the reader and the sender on a CPU each, the EEPROM's CRC, start.sh's notes; 0.13: its log and the kernel's sent to the PC, a stall says where each thread stands; 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 /* the ADC's clock: the board's (boards.h), on IonoSpotter's bitstream its
  * status word 9 — every phase increment and rate is reckoned from it */
 static unsigned adc_hz = 122880000u;
@@ -922,24 +922,53 @@ static struct {
 /* … believed only after this many ticks without one (10 ms) */
 #define SK_TICK_RUN  480u
 
-/* The positions the other threads do not see yet (SK_BATCH_BURSTS): the
- * reader's alone — sk_sync runs on it, or before it starts. */
+/* What the reader is ahead of the positions the other threads see
+ * (SK_BATCH_BURSTS), and the word it expects of every slot next: nearly every
+ * word is that one, and sk_word_next has it in its place in some 33
+ * instructions (0.14's way took twice that). The reader's alone — sk_sync runs on it, or before it starts.
+ * Indexes here are their low 32 bits; the whole ones are SkSlot.wr and
+ * Sk.stage_idx. */
+typedef struct {
+  uint32_t  tag;                       /* its words' top 4 bits, 4 + its stage; SK_ANY   */
+  uint32_t  next;                      /* the index to come …                      */
+  uint32_t  shown;                     /* … and the one the others see (wr's)      */
+  uint64_t *w;                         /* its buffer                               */
+} SkNext;
 static struct {
-  uint64_t next[SK_MAX];               /* the slot's next index, where dirty has its bit */
-  uint32_t dirty, words;
-} pending;
+  SkNext   slot[SK_MAX];
+  uint32_t last[8];                    /* [4 + stage]: the index of its last word  */
+  unsigned flushes;
+} ahead __attribute__((aligned(32)));
+/* 32 bits of an index are enough only while a stage cannot go round them
+ * between two words of a slot: after this many batches (2^20 words, each at
+ * most 127 indexes on) every slot's next word is looked at whole again */
+#define SK_AHEAD_FLUSHES 4096u
+/* no word's top 4 bits (0 are a word's of zeros): the slot's next one goes
+ * through sk_word, whatever it is */
+#define SK_ANY 16u
 
-/* … now they do, and nothing is pending. */
-static inline void sk_flush(void) {
-  uint32_t mask = pending.dirty;
-  while (mask) {
-    const unsigned s = (unsigned)__builtin_ctz(mask);
-    __atomic_store_n(&sk.slot[s].wr, pending.next[s], __ATOMIC_RELEASE);
-    mask &= mask - 1;
+/* The next word of every slot with this tag (SK_ANY: of every slot) through
+ * sk_word. */
+static void sk_look_whole(uint32_t tag) {
+  for (int s = 0; s < SK_MAX; s++) {
+    if (tag == SK_ANY || ahead.slot[s].tag == tag) { ahead.slot[s].tag = SK_ANY; }
   }
-  sk.words += pending.words;
-  pending.words = 0;
-  pending.dirty = 0;
+}
+
+/* The other threads see everything that is in its place. */
+static __attribute__((noinline)) void sk_flush(void) {
+  uint32_t words = 0;
+  __atomic_thread_fence(__ATOMIC_RELEASE);     /* one barrier: the samples before their positions */
+  for (int s = 0; s < sk.nslots; s++) {
+    SkNext *h = &ahead.slot[s];
+    const uint32_t n = h->next - h->shown;
+    if (!n) { continue; }
+    __atomic_store_n(&sk.slot[s].wr, sk.slot[s].wr + n, __ATOMIC_RELAXED);
+    h->shown = h->next;
+    words += n;
+  }
+  sk.words += words;
+  if (++ahead.flushes % SK_AHEAD_FLUSHES == 0) { sk_look_whole(SK_ANY); }
 }
 
 /* A slot's position as another thread may read it (64 bits on a 32-bit ARM). */
@@ -1124,6 +1153,10 @@ static void sk_sync(void) {
   sk.rd_burst = 0;
   memset(sk.stage_idx, 0, sizeof(sk.stage_idx));
   memset(sk.stage_have, 0, sizeof(sk.stage_have));
+  memset(ahead.last, 0, sizeof(ahead.last));
+  for (int s = 0; s < SK_MAX; s++) {
+    ahead.slot[s] = (SkNext){ .tag = SK_ANY, .w = s < sk.nslots ? sk.slot[s].w : NULL };
+  }
   sk.tick_run = 0;                    /* the ticks count from the sync          */
   sk.lapped = 0;
   sk.hole = 0;
@@ -1145,8 +1178,8 @@ static void fx_word(uint64_t w);
 
 /* A slot's word that does not simply follow the one before it: a new
  * timeline, a gap, or one that is not for the slot. 1 = leave it out. Kept
- * out of sk_word: that runs 2.7 million times a second on half a CPU, and
- * these looks at every word cost 8 % of the board's CPU (2026-12-31). */
+ * out of the way of the words that do: with these looks at every word, 2.7
+ * million a second, 0.14 took 8 % of the board's CPU more (2026-12-31). */
 static __attribute__((noinline)) int sk_word_odd(SkSlot *x, unsigned s, unsigned r, uint64_t full) {
   if (r != 3 && sk.want[s] == 3) { return 1; }     /* sk_program's, to keep the packer going */
   if (r == 3 && sk.stale) { return 1; }            /* held since the packer stood */
@@ -1170,14 +1203,17 @@ static __attribute__((noinline)) int sk_word_odd(SkSlot *x, unsigned s, unsigned
   return 0;
 }
 
-/* One word from the ring. */
-static void sk_word(uint64_t w) {
+/* One word from the ring: with batches, one that sk_word_next did not take. */
+static __attribute__((noinline)) void sk_word(uint64_t w) {
   const unsigned tag = (unsigned)(w >> 56);
   if ((tag >> 6) == 1) {
     const unsigned s = (unsigned)(w >> 48) & 0x1f, r = (tag >> 4) & 3;
     const unsigned vc = (tag & 0xf) | (unsigned)((w >> 53) & 7) << 4;
     if (s >= (unsigned)sk.nslots) { sk.unknown++; return; }
     uint64_t full;
+#if SK_BATCH_BURSTS
+    sk.stage_idx[r] += ahead.last[4 + r] - (uint32_t)sk.stage_idx[r];   /* where sk_word_next got to */
+#endif
     if (!sk.stage_have[r]) {
       full = vc;
       sk.stage_have[r] = 1;
@@ -1187,23 +1223,22 @@ static void sk_word(uint64_t w) {
     sk.stage_idx[r] = full;
     SkSlot *x = &sk.slot[s];
 #if SK_BATCH_BURSTS
-    const uint32_t bit = 1u << s;
-    const uint64_t next = pending.dirty & bit ? pending.next[s] : __atomic_load_n(&x->wr, __ATOMIC_RELAXED);
-    if (__builtin_expect(x->stage == (int)r && full == next && !(r == 3 && sk.stale), 1)) {
-      x->w[full % SK_BUF] = (w & 0x0000ffffffffffffull) | (full & 0xffff) << 48;
-      pending.next[s] = full + 1;
-      pending.dirty |= bit;
-      pending.words++;
-      return;
-    }
-    if (sk_word_odd(x, s, r, full)) { return; }
+    SkNext *h = &ahead.slot[s];
+    ahead.last[4 + r] = (uint32_t)full;
+    const int odd = x->stage != (int)r || full != x->wr + (h->next - h->shown) || (r == 3 && sk.stale);
+    if (odd && sk_word_odd(x, s, r, full)) { return; }
+    x->w[full % SK_BUF] = (w & 0x0000ffffffffffffull) | (full & 0xffff) << 48;
+    h->tag = 4 + r;
+    h->next = (uint32_t)full + 1;
+    if (!odd) { return; }                /* seen with its batch */
+    h->shown = h->next;
 #else
     if (__builtin_expect(x->stage != (int)r || full != x->wr || (r == 3 && sk.stale), 0) &&
         sk_word_odd(x, s, r, full)) {
       return;
     }
-#endif
     x->w[full % SK_BUF] = (w & 0x0000ffffffffffffull) | (full & 0xffff) << 48;
+#endif
     __atomic_store_n(&x->wr, full + 1, __ATOMIC_RELEASE);
     sk.words++;
   } else if (tag == 0xff) {
@@ -1242,6 +1277,23 @@ static void sk_word(uint64_t w) {
     fx_word(w);                          /* a fast receiver's A, B or y */
   } else {
     sk.unknown++;
+  }
+}
+
+/* … and the one its slot waits for, 2.7 million times a second: of the slot's
+ * stage, its 7-bit number the expected one, and the stage not further than
+ * that already (it would be if the slot had missed 128, or 256, …). An
+ * instruction here is some 0.4 % of a CPU: anything else goes to sk_word. */
+static inline __attribute__((always_inline)) void sk_word_next(uint64_t w) {
+  const uint32_t hi = (uint32_t)(w >> 32), tag = hi >> 28, vc = (hi >> 24 & 15) | (hi >> 17 & 0x70);
+  SkNext *h = &ahead.slot[hi >> 16 & 31];
+  const uint32_t n = h->next;
+  if (__builtin_expect(tag == h->tag && !((n ^ vc) & 127) && n - ahead.last[tag] <= 1, 1)) {
+    ahead.last[tag] = n;
+    h->w[n % SK_BUF] = (uint64_t)((hi & 0xffff) | n << 16) << 32 | (uint32_t)w;
+    h->next = n + 1;
+  } else {
+    sk_word(w);
   }
 }
 
@@ -1323,7 +1375,12 @@ static void *sk_reader(void *arg) {
       uint32_t n = SK_BATCH_BURSTS && avail > SK_BATCH_BURSTS ? SK_BATCH_BURSTS : avail;
       for (; n && !sk.lapped; n--, avail--) {
         sk_burst_copy(b, (sk.sim ? (volatile uint64_t *)sk.sim_ring : sk.ring) + sk.rd_burst * (SK_BURST / 8));
+#if SK_BATCH_BURSTS
+        if (__builtin_expect(sk.stale, 0)) { sk_look_whole(4 + 3); }   /* set before its words came */
+        for (unsigned k = 0; k < SK_BURST / 8; k++) { sk_word_next(b[k]); }
+#else
         for (unsigned k = 0; k < SK_BURST / 8; k++) { sk_word(b[k]); }
+#endif
         sk.rd_burst = (sk.rd_burst + 1) & (SK_NBURSTS - 1);
       }
       sk_flush();                      /* nothing is held over a sleep or a sync */

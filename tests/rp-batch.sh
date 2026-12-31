@@ -56,6 +56,13 @@ read -r missing unknown overruns < <(awk '{ m += $3; u += $6; o += $7 } END { pr
 [[ $missing -gt 0 && $unknown -gt 0 && $overruns -gt 0 ]]
 check "… with gaps ($missing samples), unknown words ($unknown) and a ring that ran over ($overruns)" $?
 
+"$B0" round 2> "$T/err" && "$B16" round 2>> "$T/err"; res=$?
+check "a slot back when its index has gone 2^32 on: a new timeline" $res
+[[ $res == 0 ]] || cat "$T/err"
+
+"$B0" heads > "$T/w0" 2> "$T/err" && "$B16" heads > "$T/w16" 2>> "$T/err" && cmp "$T/w0" "$T/w16"; res=$?
+check "a word of each of the 65536 beginnings: the same state" $res
+
 echo "48 kHz slots alone on the fast variant, its packer kept going:"
 "$B0" helpers > "$T/h0" && "$B16" helpers > "$T/h16"; check "both run" $?
 h0=$(num positions "$T/h0") h16=$(num positions "$T/h16")

@@ -16,13 +16,18 @@
  *                      writer lapped us, the rest is not read, a new sync
  *   fuzz SEED          random words (gaps, repeats, rates that change, slots off
  *                      and on, the packer's helpers, a ring that stood, holes in
- *                      the ticks, unknown and fast words): the whole state after
+ *                      the ticks, unknown and fast words, half of them with the
+ *                      indexes going past 2^32): the whole state after
  *                      every look at the ring goes to stdout
+ *   round              a slot whose words come again when its rate's index has gone
+ *                      2^32 on meanwhile: a new timeline, not the next sample
+ *   heads              a word with each of the 65 536 beginnings, after a sync and
+ *                      among samples: the state goes to stdout
  *   helpers            the fast variant with 48 kHz slots alone, whose packer
  *                      sk_program keeps going with words nobody wants
  *
  * replay and edge are Pavel OK2PMU's tests (replay.c, boundary.c, 2026-12-31),
- * with which the change came; fuzz and helpers are IonoSpotter's.
+ * with which the change came; the others are IonoSpotter's.
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #define _GNU_SOURCE
@@ -97,9 +102,9 @@ static void read_ring(void) {
   turn = IN_READER;
   if (!setjmp(back)) { sk_reader(NULL); }
   turn = IN_TEST;
-#if SK_BATCH_BURSTS
-  NEED(!pending.dirty && !pending.words);        /* nothing is held over a sleep */
-#endif
+  for (int s = 0; s < sk.nslots && SK_BATCH_BURSTS; s++) {       /* nothing is held over a sleep */
+    NEED(ahead.slot[s].next == (uint32_t)sk.slot[s].wr && ahead.slot[s].shown == ahead.slot[s].next);
+  }
 }
 
 static FILE    *out;
@@ -286,6 +291,13 @@ static void say_state(unsigned n, int whole) {
   putchar('\n');
 }
 
+/* Rate r's next vector is this one, as if the FPGA had run that long. */
+static void index_at(int r, uint64_t idx) {
+  sk.stage_have[r] = 1;
+  sk.stage_idx[r] = idx - 1;
+  ahead.last[4 + r] = (uint32_t)(idx - 1);
+}
+
 static void fuzz(uint64_t seed) {
   rng = 88172645463325252ull ^ seed * 0x9e3779b97f4a7c15ull;
   const int fast = (int)rnd(2);
@@ -299,6 +311,9 @@ static void fuzz(uint64_t seed) {
     if (rate[s] >= 0) { sk.want[s] = (uint8_t)rate[s]; }
   }
   const unsigned nt = 24000;
+  if (rnd(2)) {
+    for (int r = 0; r < 4; r++) { index_at(r, v[r] = (1ull << 32) - (8u >> r) * (1 + rnd(nt))); }
+  }
   for (unsigned n = 1; n <= nt; n++) {
     t++;
     if (!rnd(300)) {
@@ -313,6 +328,7 @@ static void fuzz(uint64_t seed) {
       static const unsigned gap[] = { 1, 2, 127, 4095, 4096, 4097, 5000 };
       off[rnd((unsigned)sk.nslots)] = gap[rnd(7)];
     }
+    if (!rnd(2000)) { v[rnd(4)] += 16 * (1 + rnd(7)); }   /* a whole rate's vectors */
     if (!rnd(700)) { helper ^= 1u << rnd((unsigned)sk.nslots); }
     if (!rnd(3000)) { t += rnd(20); }                     /* from 16 on: lapped */
     if (!rnd(4000)) {                                     /* the packer stood */
@@ -351,6 +367,45 @@ static void fuzz(uint64_t seed) {
   }
 }
 
+static void words_of(unsigned s, uint64_t *idx, unsigned n) {
+  for (unsigned k = 0; k < n; k++) { put_iq(s, 1, (*idx)++); }
+  show();
+  read_ring();
+}
+
+static void round_again(void) {
+  start(24, 0);
+  uint64_t idx = 0;
+  words_of(5, &idx, 1600);
+  const SkSlot *x = &sk.slot[5];
+  const uint32_t gen = x->gen;
+  NEED(x->wr == idx && idx == 1600);
+  /* six hours of the other slots' words: their batches, the rate's index */
+  for (unsigned k = 0; k < 1u << 22; k++) { sk_flush(); }
+  idx += 1ull << 32;
+  sk.stage_idx[1] = idx - 1;
+  words_of(5, &idx, 1600);
+  NEED(x->gen == gen + 1 && x->wr == idx && !sk.missing && sk.words == 3200);
+}
+
+static void heads(void) {
+  start(16, 4);
+  uint64_t idx = 0;
+  for (unsigned pass = 0; pass < 3; pass++) {
+    for (uint64_t h = 0; h < 65536; h++) {
+      put(h << 48 | h * 7);
+      if (pass == 2) { put_iq((unsigned)h % 16, 1, idx += h % 16 == 0); }
+      if (h % 1024 == 1023) {
+        const uint64_t syncs = sk.syncs;
+        show();
+        read_ring();
+        say_state((unsigned)h, h == 65535);
+        if (sk.syncs != syncs) { at_word = 0; }
+      }
+    }
+  }
+}
+
 static void helpers(void) {
   start(16, 4);
   memset(sk.want, 3, sizeof(sk.want));
@@ -381,10 +436,14 @@ int main(int argc, char **argv) {
     edge((unsigned)atoi(argv[2]), (unsigned)atoi(argv[3]), (unsigned)atoi(argv[4]));
   } else if (strcmp(what, "fuzz") == 0 && argc == 3) {
     fuzz(strtoull(argv[2], NULL, 10));
+  } else if (strcmp(what, "round") == 0) {
+    round_again();
+  } else if (strcmp(what, "heads") == 0) {
+    heads();
   } else if (strcmp(what, "helpers") == 0) {
     helpers();
   } else {
-    fprintf(stderr, "usage: %s replay FILE | edge GAP AT BURSTS | fuzz SEED | helpers\n", argv[0]);
+    fprintf(stderr, "usage: %s replay FILE | edge GAP AT BURSTS | fuzz SEED | round | heads | helpers\n", argv[0]);
     return 2;
   }
   return 0;
