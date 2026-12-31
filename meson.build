@@ -887,6 +887,24 @@ if ft8_enabled
   endif
 endif
 
+# Long-wave time signals: every station as its transmitter sends it, late by
+# a known way on a clock that is off, read and measured; all of them in one
+# band through the product's module
+ionospotter_timesig_test = executable('ionospotter-timesig-test',
+  ['src/timesig_test.c', 'src/headless/timesig.c', 'src/headless/timesig_dec.c', 'src/headless/timesig_synth.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+test('timesig', ionospotter_timesig_test, args : ['decoders'], timeout : 120)
+
+# Long-wave time signals: a recording through one station's decoder
+executable('ionospotter-timesig-replay', ['src/timesig_replay_main.c', 'src/headless/timesig_dec.c'],
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps,
+  link_with : engine_lib,
+)
+
 # JS8: ionospotter-js8d (JS8Call-improved's decoder, vendor/js8call) on synthetic
 # air — frames of our packer, tones from upstream's own encoder; and the whole
 # [js8] (dials, lines, unpacking against WIFILT's js8-protocol.js, senders,
