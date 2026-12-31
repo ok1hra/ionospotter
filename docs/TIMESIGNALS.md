@@ -271,8 +271,9 @@ not built.
 - **No empty rows**: a plot only for a station with a point in the range, a
   code only for one something was read of; the others are named under them.
   The clocks' table keeps all, for their state.
-- A name is a link to the waterfall on its carrier
-  (`#listen=77500&mode=TIME`), for the stations of Europe with the palette.
+- A name, with the waterfall's icon before it, is a link to the waterfall on
+  its carrier (`#listen=77500&mode=TIME`), for the stations of Europe with the
+  palette.
 
 ## The palette TIME
 
