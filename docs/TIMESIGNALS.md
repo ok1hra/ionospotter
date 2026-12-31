@@ -35,7 +35,9 @@ second is timed, and the page Time signals shows how far they are apart.
   standard error, and the ways are worked out from the place the map already
   gives outsiders: microseconds from several transmitters would say where the
   station stands.
-- The Panorama does not relay `/api/time`.
+- **Through the Panorama** the page comes as to any visitor from outside,
+  while the station shares its pages there (`[server] waterfall`):
+  docs/SERVER.md ("The waterfall through the server").
 - Long wave is under what the STEMlab 122.88-16 is made for: its product sheet
   gives 300 kHz – 550 MHz (a transformer, AC-coupled). The strong stations
   should come through weakened. An active antenna or a preamplifier may have a

@@ -39,6 +39,16 @@
     add('sticks-out', 'fail', e, `${Math.round(r.left)} … ${Math.round(r.right)} px of ${W}`);
   }
 
+  // 2b. a page's button in the rail or the phone's bar holds its symbol and its words: a label of two lines pushed the
+  // symbol out of the bar (2026-12-31, Time signals on a phone)
+  for (const e of shown) {
+    if (!e.matches('nav button, nav a')) continue;
+    const r = e.getBoundingClientRect(), c = [...e.children].filter(vis).map((x) => x.getBoundingClientRect());
+    if (!c.length) continue;
+    const top = Math.min(...c.map((x) => x.top)), bottom = Math.max(...c.map((x) => x.bottom)), pad = Math.min(top - r.top, r.bottom - bottom);
+    if (pad < 1) add('sticks-out', 'fail', e, `${Math.round(bottom - top)} px of symbol and words in ${Math.round(r.height)}: "${e.textContent.trim().slice(0, 40)}"`);
+  }
+
   // 3. text cut with no sign of it: hidden overflow without an ellipsis (a name for screen readers alone is a 1-px box)
   for (const e of shown) {
     const s = css(e);

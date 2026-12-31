@@ -69,6 +69,7 @@ type=mock
 rate=96000
 [bands]
 40m=7045500 cw:v2,rtty
+LF=138000 time,rate=192
 [feed]
 call=OK1GAT
 port=$FEED
@@ -257,6 +258,15 @@ code=$(curl -s -o "$T/stats.gz" -D "$T/stats.h" -H 'Accept-Encoding: gzip' -w '%
 [[ $code == 200 ]] && grep -qi '^content-encoding: gzip' "$T/stats.h" && [[ $(gzip -dc "$T/stats.gz" | head -c1) == '{' ]]
 res=$?
 check "… packed for who takes gzip ($code, $(stat -c %s "$T/stats.gz") of $(stat -c %s "$T/stats.json") B)" $res
+# its Time signals page's data (2026-12-31): the band's hello says there is one; a visitor of the
+# Panorama gets what any from outside does — whole milliseconds, the way from the square's middle
+[[ $(curl -s "http://127.0.0.1:$SP/api/stations") == *'"time":true'* ]]
+check "the server knows the station decodes time signals" $?
+ta=$(curl -s -b "$T/vjar" -H "$VIA" "$R/api/time?hours=1" | python3 -I -c "
+import json,sys
+d=json.load(sys.stdin); print(d['on'], d['coarse'], len(d['stations']), 'hist' in d, all((s.get('min') or {}).get('se_us') is None for s in d['stations']))")
+[[ $ta == 'True True 7 True True' ]]
+check "api/time through the server, as a visitor's from outside ($ta)" $?
 curl -s -o "$T/app.js" -D "$T/app.h" -b "$T/vjar" -H "$VIA" "$R/app.js"
 tag=$(tr -d '\r' < "$T/app.h" | sed -n 's/^[Ee][Tt]ag: //p')
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" -b "$T/vjar" -H "$VIA" "$R/app.js")
@@ -274,6 +284,8 @@ check "the server's page in nobody's" $?
 b=$(curl -s "http://127.0.0.1:$SP/api/station?call=OK1GAT")
 [[ $b == *'"bands":[{"band":"40m","lo":6997500,"hi":7093500,"in":1,"modes":"CW=cw-v2 RTTY=rtty '*'","ext":""}'* ]]
 check "how its bands are set, no extractor behind v2 and the classic RTTY ($b)" $?
+[[ $b == *'"band":"LF","lo":42000,"hi":234000,"in":1,"modes":"TIME=50000,60000,66667,77500,162000,225000 '* ]]
+check "… and the long-wave band by its time signals' carriers" $?
 code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SP/api/station?call=OK9NIC")
 [[ $code == 404 ]]
 check "a station not online has none ($code)" $?

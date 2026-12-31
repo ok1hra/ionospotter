@@ -6792,7 +6792,7 @@ if (tab === 'status' && document.getElementById('tab-settings')) {
 const panoTell = (d) => `<div class="pano-tell">
   <div><h4>What you get</h4><ul>
     <li>A comparison: what only you heard, and what the others heard and you did not.</li>
-    <li>Your Status, Statistics and waterfall open to others, with no public address and no port opened here.</li>
+    <li>Your Status, Statistics and waterfall (and Time signals, if a band decodes them) open to others, with no public address and no port opened here.</li>
     <li>Your spots on one map, in one DX cluster and on one telnet port with every other station's.</li></ul></div>
   <div><h4>What goes out</h4><ul>
     <li>Your call, the first 4 characters of the locator, a name you choose, the version. Once you disconnect, its list shows them as offline, with the date.</li>

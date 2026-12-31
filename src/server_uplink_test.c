@@ -204,10 +204,14 @@ static void checks(void) {
   g_free(j);
   {
     const char *old = "{\"t\":\"hello\",\"proto\":1,\"call\":\"OK1HRA\",\"wf\":true}";
-    CHECK(skim_up_hello_parse(old, strlen(old), &hb) && !hb.caps && !hb.stats, "a hello of before: no caps, no statistics");
+    CHECK(skim_up_hello_parse(old, strlen(old), &hb) && !hb.caps && !hb.stats && !hb.time, "a hello of before: no caps, no statistics, no time signals");
     h.stats = TRUE;
     j = skim_up_hello_json(&h);
-    CHECK(skim_up_hello_parse(j, strlen(j), &hb) && hb.stats, "the hello says it passes the statistics: %s", j);
+    CHECK(skim_up_hello_parse(j, strlen(j), &hb) && hb.stats && !hb.time, "the hello says it passes the statistics: %s", j);
+    g_free(j);
+    h.time = TRUE;
+    j = skim_up_hello_json(&h);
+    CHECK(skim_up_hello_parse(j, strlen(j), &hb) && hb.stats && hb.time, "… and that it decodes time signals: %s", j);
     g_free(j);
     SkimUpRelayReq rq;
     const char *q1 = "{\"m\":\"GET\",\"p\":\"/\",\"ip\":\"1.2.3.4\",\"seat\":\"\",\"gz\":true}", *q0 = "{\"m\":\"GET\",\"p\":\"/\",\"ip\":\"1.2.3.4\"}";
@@ -261,6 +265,7 @@ static void checks(void) {
     { "GET", "/api/update", FALSE, FALSE }, { "GET", "/api/redpitaya", FALSE, FALSE }, { "GET", "/rx.html", FALSE, FALSE },
     { "GET", "/stats.json?hours=24", FALSE, TRUE }, { "GET", "/api/phase_hist?digi=1&hours=24", FALSE, TRUE },
     { "GET", "/api/prop?band=20m&days=60", FALSE, TRUE }, { "GET", "/api/voacap", FALSE, TRUE },
+    { "GET", "/api/time?hours=24&ref=dcf77p", FALSE, TRUE }, { "POST", "/api/time", FALSE, FALSE },
     { "GET", "/api/visitors?all=1", FALSE, FALSE }, { "GET", "/api/inbox", FALSE, FALSE }, { "GET", "/x.json", FALSE, FALSE },
     { "POST", "/stats.json", FALSE, FALSE }, { "POST", "/api/visitor", FALSE, FALSE }, { "GET", "/../etc/passwd", FALSE, FALSE },
     { "GET", "//evil/app.js", FALSE, FALSE }, { "GET", "/ws/fastrx", TRUE, FALSE }, { "GET", "/ws/waterfall", FALSE, FALSE },

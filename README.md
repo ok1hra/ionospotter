@@ -1302,8 +1302,8 @@ shows there:
   (what none of the others heard), and the world by DXCC;
 - **one telnet port** with every spot of every station, each under its own
   call (as the RBN);
-- **each station's own Status, Statistics and Waterfall** inside the Panorama's
-  page, and its bands, decoders and dials in a table: a station with `[server] waterfall = true` lets the
+- **each station's own Status, Statistics and Waterfall** (and Time signals,
+  while it receives them) inside the Panorama's page, and its bands, decoders and dials in a table: a station with `[server] waterfall = true` lets the
   Panorama's visitors watch and hear it — the speaker by a spot lists the
   stations that heard it, the loudest first; the Panorama passes the
   station's own page over the connection the station made.

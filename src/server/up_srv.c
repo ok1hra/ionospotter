@@ -705,9 +705,10 @@ char *skim_srv_up_json(SkimSrvUp *u, GHashTable *counts) {
     skim_json_append(o, c->h.name);
     g_string_append(o, "\",\"version\":\"");
     skim_json_append(o, c->h.version);
-    g_string_append_printf(o, "\",\"wf\":%s,\"stats\":%s,\"since\":%" G_GINT64_FORMAT ",\"spots\":%" G_GUINT64_FORMAT
+    g_string_append_printf(o, "\",\"wf\":%s,\"stats\":%s,\"time\":%s,\"since\":%" G_GINT64_FORMAT ",\"spots\":%" G_GUINT64_FORMAT
                            ",\"dropped\":%" G_GUINT64_FORMAT ",\"on\":[",
-                           c->h.wf ? "true" : "false", c->h.wf && c->h.stats ? "true" : "false", c->since, c->spots, c->dropped);
+                           c->h.wf ? "true" : "false", c->h.wf && c->h.stats ? "true" : "false",
+                           c->h.wf && c->h.time ? "true" : "false", c->since, c->spots, c->dropped);
 
     for (guint i = 0; c->on && i < c->on->len; i++) {
       g_string_append_printf(o, "%s\"", i ? "," : "");

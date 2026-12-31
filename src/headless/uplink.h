@@ -34,6 +34,7 @@ typedef struct {
   const char *key_path;     /* <state>/uplink.key                            */
   const char *name;         /* free text the server may show (≤ 40)          */
   gboolean    waterfall;    /* shares its waterfall through the server       */
+  gboolean    time;         /* a band decodes the long-wave time signals     */
   guint       retry_s;      /* 0 = 5 s (the gate: shorter)                   */
   /* the waterfall through the server (docs/SERVER.md): this station's own
    * page on 127.0.0.1:web_port, asked with the viewer's address in

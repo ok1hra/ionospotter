@@ -345,7 +345,7 @@ function drawQth() {
         `<td class="q-n" title="${tip}">${s.off && !mine.length ? '–' : num(cnt)}${mine.length !== cnt ? `<span class="all">(${num(mine.length)})</span>` : ''}</td><td class="q-bar" title="${tip}">${s.off && !mine.length ? '' : `<span>${modes.map(([m, c]) => `<i class="m-${c}${modeOn(m) ? '' : ' x'}" style="width:${((100 * by.get(m)) / max).toFixed(1)}%"></i>`).join('')}</span>`}</td>` +
         (s.off ? `<td class="l q-on" colspan="2"><b>offline</b> last connected ${utcDay(s.last)} UTC</td><td class="q-since"></td></tr>` :
         `<td class="l q-on"><button type="button" class="small" data-info="${esc(s.call)}" aria-haspopup="dialog" title="${esc(`${s.call}: its bands, their ranges and their decoders`)}">${bands.size ? `${plural(bands.size, 'band')} · ${plural(kinds.size, 'mode')}` : 'nothing now'}</button></td>` +
-        `<td class="l q-wf">${s.wf ? Object.entries(ST_PAGES).map(([k, n]) => `<a href="${stHash(s.call, k)}" title="${esc(`${s.call}'s ${n}`)}" aria-label="${esc(`${s.call}'s ${n}`)}">${SkTheme.icon(k)}</a>`).join('') : '<span class="mut">not shared</span>'}</td>` +
+        `<td class="l q-wf">${s.wf ? stPages(s).map(([k, n]) => `<a href="${stHash(s.call, k)}" title="${esc(`${s.call}'s ${n}`)}" aria-label="${esc(`${s.call}'s ${n}`)}">${SkTheme.icon(k)}</a>`).join('') : '<span class="mut">not shared</span>'}</td>` +
         `<td class="q-since">${up > 0 ? (d ? `${d} d ${hr} h` : `${hr} h ${Math.floor((up % 3600) / 60)} min`) : ''}</td></tr>`);
     }).join('') + '</tbody>';
 }
@@ -558,13 +558,15 @@ async function refresh() {
   }
 }
 // ---- the pages: Home, Compare, and one station's own (Dan, 2026-12-27) -------------------
-// The address says which: none = Home, #compare?…, #st/CALL/status|stats|waterfall — so Back, a reload and a link work.
+// The address says which: none = Home, #compare?…, #st/CALL/status|stats|waterfall|time — so Back, a reload and a link work.
 // A station's page is its own, through this server (rx/CALL/, relay.c), in a frame: this page's header and rail stay,
 // embed.css takes the station's away. The frame lives while its page is open: leaving it ends its sound and its seat.
-const ST_PAGES = { status: 'Status', stats: 'Statistics', waterfall: 'Waterfall' };
+const ST_PAGES = { status: 'Status', stats: 'Statistics', waterfall: 'Waterfall', time: 'Time signals' };
+// … Time signals only where a band of the station decodes them (its hello says so): most have none
+const stPages = (s) => Object.entries(ST_PAGES).filter(([k]) => k !== 'time' || s.time);
 const stHash = (call, page) => `#st/${encodeURIComponent(call)}/${page}`;
 function route() {
-  const m = /^#st\/([A-Za-z0-9%/-]{3,24})\/(status|stats|waterfall)(?:\?listen=(\d{5,9})(?:&mode=([A-Za-z0-9]{2,4}))?)?$/.exec(location.hash);
+  const m = /^#st\/([A-Za-z0-9%/-]{3,24})\/(status|stats|waterfall|time)(?:\?listen=(\d{5,9})(?:&mode=([A-Za-z0-9]{2,4}))?)?$/.exec(location.hash);
   if (m) {
     try { return { tab: 'station', call: decodeURIComponent(m[1]).toUpperCase(), page: m[2], listen: m[3] ? `#listen=${m[3]}&mode=${m[4] || 'CW'}` : '' }; }
     catch (e) { /* no address of ours */ }
@@ -617,8 +619,9 @@ function drawNav() {
   if (!call) return;
   $('#nav-st-call').textContent = call;
   for (const b of document.querySelectorAll('#nav button[data-st]')) {
-    const no = S.info && whyNot(call, b.dataset.st);
-    b.classList.toggle('on', P.tab === 'station' && b.dataset.st === P.page);
+    const no = S.info && whyNot(call, b.dataset.st), here = P.tab === 'station' && b.dataset.st === P.page;
+    if (b.dataset.st === 'time') b.hidden = !here && !(S.stations.find((x) => x.call === call) || {}).time;
+    b.classList.toggle('on', here);
     b.classList.toggle('dim', !!no);
     b.title = no ? no[0] : `${call}'s own ${ST_PAGES[b.dataset.st]}, through this Panorama`;
   }
@@ -629,6 +632,7 @@ function whyNot(call, page) {
   if (!s) return [`${call} is offline`, 'It is not connected to this Panorama now. Its page opens here by itself once it is back.'];
   if (!s.wf) return [`${call} does not share its pages`, `Its spots are on Home. Its Status, Statistics and Waterfall open here once its operator ticks “share this waterfall” in Settings → Spots out.`];
   if (page === 'stats' && !s.stats) return [`${call}'s Statistics do not come through yet`, `It runs IonoSpotter ${s.version}, which keeps them to itself; a newer version passes them. Its Status and Waterfall are here.`];
+  if (page === 'time' && !s.time) return [`${call} shows no time signals here`, 'No band of it decodes the long-wave time signals now, or its IonoSpotter does not pass them to the Panorama yet; a newer version does.'];
   return null;
 }
 const stTour = () => { const b = P.frame && P.dressed && P.frame.contentDocument ? P.frame.contentDocument.querySelector('#tour-open') : null; return b && !b.hidden ? b : null; };
@@ -677,7 +681,7 @@ function drawStation() {
   if (!S.info) { stMsg(`${P.call}…`, '', true); return; }
   const no = whyNot(P.call, P.page);
   if (no) {
-    if (P.page === 'stats' && P.frame) P.frame.classList.remove('on'); else dropFrame();
+    if ((P.page === 'stats' || P.page === 'time') && P.frame) P.frame.classList.remove('on'); else dropFrame();
     stMsg(...no);
     return;
   }
@@ -752,23 +756,26 @@ async function stationInfo(call) {
   const bands = d && d.bands ? d.bands.map((b) => ({ ...b, m: pairs(b.modes), x: pairs(b.ext) }))
     : [...new Set([...on].map((x) => x.split(':')[0]))].map((band) => ({ band, m: new Map([...on].filter((x) => x.startsWith(`${band}:`)).map((x) => [x.split(':')[1], ''])) }));
   const plain = (b) => b.band.split('-')[0];
-  bands.sort((a, b) => BANDS_DOWN.indexOf(plain(a)) - BANDS_DOWN.indexOf(plain(b)) || (a.lo || 0) - (b.lo || 0));
-  const modes = LADDER_MODES.filter(([m]) => bands.some((b) => b.m.has(m))), full = !!(d && d.bands);
+  const place = (b) => { const i = BANDS_DOWN.indexOf(plain(b)); return i < 0 ? 99 : i; };      // LF, the time signals' band: the last
+  bands.sort((a, b) => place(a) - place(b) || (a.lo || 0) - (b.lo || 0));
+  const modes = [...LADDER_MODES, ['TIME', 'time']].filter(([m]) => bands.some((b) => b.m.has(m))), full = !!(d && d.bands);
+  const label = (m) => (m === 'TIME' ? 'Time signals' : m);
   const cell = (b, m) => {
-    if (!b.m.has(m)) return `<td class="l z" data-l="${m}">–</td>`;
-    const now = on.has(`${plain(b)}:${m}`), v = b.m.get(m);
-    const what = /^[\d,]+$/.test(v) ? v.split(',').map((x) => `<span>${fmtKhz(x / 1000, x % 1000 ? 1 : 0)}</span>`).join('') : `<span>${esc(DECODER[v] || v || 'on')}</span>`;
+    if (!b.m.has(m)) return `<td class="l z" data-l="${label(m)}">–</td>`;
+    const now = m === 'TIME' || on.has(`${plain(b)}:${m}`), v = b.m.get(m);
+    const khz = /^[\d,]+$/.test(v) ? v.split(',').map((x) => fmtKhz(x / 1000, x % 1000 ? 1 : 0)) : null;
+    const what = khz ? (m === 'TIME' ? [khz.join(', ')] : khz).map((x) => `<span>${x}</span>`).join('') : `<span>${esc(DECODER[v] || v || 'on')}</span>`;
     const x = b.x && b.x.get(m), about = x && (EXT_TIP.find(([re]) => re.test(x)) || [])[1];
     const ext = x ? `<em title="${esc(`the extractor decides which calls it reads are spotted${about ? `\n${x}: ${about}` : ''}`)}">extractor ${esc(EXTRACTOR[x] || x)}</em>` : '';
-    return `<td class="l${now ? '' : ' x'}" data-l="${m}"${now ? '' : ` title="set, but not decoding now: its schedule, a guard or the receiver holds it"`}>${what}${ext}${now ? '' : '<small>paused</small>'}</td>`;
+    return `<td class="l${now ? '' : ' x'}" data-l="${label(m)}"${now ? '' : ` title="set, but not decoding now: its schedule, a guard or the receiver holds it"`}>${what}${ext}${now ? '' : '<small>paused</small>'}</td>`;
   };
   dlg.innerHTML = `<div class="ab-head"><span class="ab-title" id="st-dlg-t">${esc(call)}</span><span class="ab-ver">${esc([s.name, s.loc].filter(Boolean).join(' · '))}</span>` +
     `<button type="button" class="ab-close" title="close" aria-label="close">${SkTheme.icon('close')}</button></div><div class="ab-body">` +
-    (bands.length ? `<div class="wrap"><table class="grid st-bands"><thead><tr><th class="l">Band</th>${full ? '<th class="l">Range, kHz</th><th>Width</th><th class="l">Antenna</th>' : ''}${modes.map(([m, c]) => `<th class="l"><i class="m-${c}"></i>${m}</th>`).join('')}</tr></thead><tbody>` +
+    (bands.length ? `<div class="wrap"><table class="grid st-bands"><thead><tr><th class="l">Band</th>${full ? '<th class="l">Range, kHz</th><th>Width</th><th class="l">Antenna</th>' : ''}${modes.map(([m, c]) => `<th class="l">${m === 'TIME' ? '' : `<i class="m-${c}"></i>`}${label(m)}</th>`).join('')}</tr></thead><tbody>` +
       bands.map((b) => `<tr><td class="l b"><b style="color:${SkMap.bandColor(plain(b))}">${esc(plain(b))}</b></td>` +
         (full ? `<td class="l r">${fmtKhz(b.lo / 1000)} – ${fmtKhz(b.hi / 1000)}</td><td class="wd" data-l="width">${fmtKhz((b.hi - b.lo) / 1000, 0)} kHz</td><td class="l an" data-l="antenna">${['', '1', '2', '1 + 2, phased'][b.in]}</td>` : '') +
         `${modes.map(([m]) => cell(b, m)).join('')}</tr>`).join('') + '</tbody></table></div>' : '<p>It decodes nothing now.</p>') +
-    `<p class="mut">${full ? `CW and RTTY: across the whole range, by the decoder named${bands.some((b) => b.x.size) ? ', its spots decided by the extractor under it' : ''}. The other modes: on these dial frequencies, kHz.${
+    `<p class="mut">${full ? `CW and RTTY: across the whole range, by the decoder named${bands.some((b) => b.x.size) ? ', its spots decided by the extractor under it' : ''}. The other modes: on these dial frequencies, kHz.${bands.some((b) => b.m.has('TIME')) ? ' Time signals: these long-wave carriers, kHz.' : ''}${
       bands.some((b) => b.ext == null && (b.m.has('CW') || b.m.has('RTTY'))) ? ` IonoSpotter ${esc(s.version)} does not tell its extractor to the Panorama yet; a newer version does.` : ''}`
       : esc(err ? `Its ranges could not be read (${err}).` : `IonoSpotter ${s.version} does not tell its ranges and decoders to the Panorama yet; a newer version does.`)}</p>` +
     `<p class="mut">IonoSpotter ${esc(s.version)}, online since ${utcDay(s.since)} UTC.</p></div>`;
