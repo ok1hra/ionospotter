@@ -259,7 +259,7 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   `<state>/ionospotter/rp-log.txt` (`src/headless/rp_log.c`, agent 0.13).
   A change of the agent, start.sh or a bitstream = a new `SK_AGENT_MINOR`
   (boards.h): `[rp] auto_update` goes by it alone. Gates `rp-agent`,
-  `rp-stream`, `rp-manage`, `rp-manage-start`, `rp-auto-update`,
+  `rp-stream`, `rp-batch`, `rp-manage`, `rp-manage-start`, `rp-auto-update`,
   `rp-watchdog`, `rp-log`.
   → docs/REDPITAYA.md ("Rules for work on the board", "Managing …").
 - **Fast RX** (`[fastrx] enabled`, `access` default lan; `[rp]

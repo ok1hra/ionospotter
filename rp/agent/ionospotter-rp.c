@@ -96,7 +96,7 @@
 #include "boards.h"                       /* the boards, shared with the PC */
 
 #define AGENT_MAJOR SK_AGENT_MAJOR    /* boards.h: the PC knows it too */
-#define AGENT_MINOR SK_AGENT_MINOR    /* 0.14: a ring that ran over is always seen (by the ticks), the reader's lag, the reader and the sender on a CPU each, the EEPROM's CRC, start.sh's notes; 0.13: its log and the kernel's sent to the PC, a stall says where each thread stands; 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
+#define AGENT_MINOR SK_AGENT_MINOR    /* 0.15: the slots' positions seen once a batch; 0.14: a ring that ran over is always seen (by the ticks), the reader's lag, the reader and the sender on a CPU each, the EEPROM's CRC, start.sh's notes; 0.13: its log and the kernel's sent to the PC, a stall says where each thread stands; 0.12: the watchdog resets the board (RSTEN where the device tree left it to an interrupt); 0.11: Fast RX's gain taken apart, impossible readings refused, pulses kept out; 0.10: the boards (125-14, TRX-duo; --fpga none); 0.9: the hardware watchdog; 0.8: the fast receivers (docs/FASTRX.md); 0.7: renamed ionospotter-rp */
 /* the ADC's clock: the board's (boards.h), on IonoSpotter's bitstream its
  * status word 9 — every phase increment and rate is reckoned from it */
 static unsigned adc_hz = 122880000u;
@@ -840,6 +840,19 @@ static uint32_t phase_word(uint32_t hz) { return (uint32_t)floor(hz / ADC_HZ * (
 #define SK_NBURSTS   (SK_RING_SIZE / SK_BURST)
 #define SK_MAX       32
 #define SK_BUF       (1u << 16)        /* a slot's buffer: 65536 samples      */
+/* The reader makes its slots' new positions seen by the other threads once in
+ * this many bursts at most, never waiting for them to fill (0 = at every
+ * sample, as until 0.14: the reference of the gate rp-batch). A sample is at
+ * its place at once; the 64-bit store that shows it, with its barrier, is what
+ * costs the board's CPU (Pavel OK2PMU's, docs/REDPITAYA.md "Positions seen
+ * once a batch"). A slot is behind by 256 samples at most, a reader of it has
+ * 8192 to spare (sk_avail, skrs_send_thread). */
+#ifndef SK_BATCH_BURSTS
+#define SK_BATCH_BURSTS 16
+#endif
+#if SK_BATCH_BURSTS < 0 || SK_BATCH_BURSTS > 32
+#error "SK_BATCH_BURSTS: 0 to 32"
+#endif
 
 typedef struct {
   uint64_t          w[SK_BUF];         /* index i at w[i % SK_BUF]; bytes 6–7 = i's low 16 bits */
@@ -908,6 +921,29 @@ static struct {
 #define SK_TICK_HOLE 16u
 /* … believed only after this many ticks without one (10 ms) */
 #define SK_TICK_RUN  480u
+
+/* The positions the other threads do not see yet (SK_BATCH_BURSTS): the
+ * reader's alone — sk_sync runs on it, or before it starts. */
+static struct {
+  uint64_t next[SK_MAX];               /* the slot's next index, where dirty has its bit */
+  uint32_t dirty, words;
+} pending;
+
+/* … now they do, and nothing is pending. */
+static inline void sk_flush(void) {
+  uint32_t mask = pending.dirty;
+  while (mask) {
+    const unsigned s = (unsigned)__builtin_ctz(mask);
+    __atomic_store_n(&sk.slot[s].wr, pending.next[s], __ATOMIC_RELEASE);
+    mask &= mask - 1;
+  }
+  sk.words += pending.words;
+  pending.words = 0;
+  pending.dirty = 0;
+}
+
+/* A slot's position as another thread may read it (64 bits on a 32-bit ARM). */
+static inline uint64_t sk_wr(const SkSlot *x) { return __atomic_load_n(&x->wr, __ATOMIC_ACQUIRE); }
 
 static const uint16_t sk_rate_reg[4] = { 160, 320, 640, 1280 };   /* stage → stock rate register */
 static int sk_stage_of(uint16_t rate_reg) {
@@ -1073,6 +1109,7 @@ static void sk_program(void) {
 /* The sync: every NCO, CIC, filter and the packer held and released, the
  * DMA writer back to the ring's start. Every slot's timeline restarts. */
 static void sk_sync(void) {
+  sk_flush();                         /* what is pending belongs to the timeline that ends */
   pthread_mutex_lock(&sk.lock);
   sk.cfg[0] = sk.ctrl = 0;
   usleep(1000);
@@ -1093,7 +1130,7 @@ static void sk_sync(void) {
   sk.stale = 0;
   for (int s = 0; s < sk.nslots; s++) {
     sk.slot[s].stage = -1;
-    sk.slot[s].wr = 0;
+    __atomic_store_n(&sk.slot[s].wr, 0, __ATOMIC_RELEASE);
     __atomic_add_fetch(&sk.slot[s].gen, 1, __ATOMIC_SEQ_CST);
   }
   sk.cfg[0] = sk.ctrl = 4u;           /* DMA on (non-cacheable: /dev/mem)       */
@@ -1113,12 +1150,16 @@ static void fx_word(uint64_t w);
 static __attribute__((noinline)) int sk_word_odd(SkSlot *x, unsigned s, unsigned r, uint64_t full) {
   if (r != 3 && sk.want[s] == 3) { return 1; }     /* sk_program's, to keep the packer going */
   if (r == 3 && sk.stale) { return 1; }            /* held since the packer stood */
+  /* what is left out above ends no batch: with 48 kHz slots alone on the fast
+   * variant those words come all the time. From here on wr is read, and gen
+   * may change. */
+  sk_flush();
   if (x->stage != (int)r || full > x->wr + 4096) {
     /* a new rate, or the slot back from off (SKRC 4: its words stopped
      * while the stage's index went on): a new timeline — its readers
      * anchor afresh, nothing stale goes out */
     x->stage = (int)r;
-    x->wr = full;
+    __atomic_store_n(&x->wr, full, __ATOMIC_RELEASE);
     __atomic_add_fetch(&x->gen, 1, __ATOMIC_SEQ_CST);
   } else if (full < x->wr) {
     return 1;
@@ -1145,10 +1186,23 @@ static void sk_word(uint64_t w) {
     }
     sk.stage_idx[r] = full;
     SkSlot *x = &sk.slot[s];
+#if SK_BATCH_BURSTS
+    const uint32_t bit = 1u << s;
+    const uint64_t next = pending.dirty & bit ? pending.next[s] : __atomic_load_n(&x->wr, __ATOMIC_RELAXED);
+    if (__builtin_expect(x->stage == (int)r && full == next && !(r == 3 && sk.stale), 1)) {
+      x->w[full % SK_BUF] = (w & 0x0000ffffffffffffull) | (full & 0xffff) << 48;
+      pending.next[s] = full + 1;
+      pending.dirty |= bit;
+      pending.words++;
+      return;
+    }
+    if (sk_word_odd(x, s, r, full)) { return; }
+#else
     if (__builtin_expect(x->stage != (int)r || full != x->wr || (r == 3 && sk.stale), 0) &&
         sk_word_odd(x, s, r, full)) {
       return;
     }
+#endif
     x->w[full % SK_BUF] = (w & 0x0000ffffffffffffull) | (full & 0xffff) << 48;
     __atomic_store_n(&x->wr, full + 1, __ATOMIC_RELEASE);
     sk.words++;
@@ -1265,10 +1319,14 @@ static void *sk_reader(void *arg) {
     }
     if (!avail) { usleep(fx_any ? 200 : 1000); continue; }   /* a fast receiver: ≤ 0.2 ms late */
     lag.bursts += avail;
-    while (avail-- && !sk.lapped) {
-      sk_burst_copy(b, (sk.sim ? (volatile uint64_t *)sk.sim_ring : sk.ring) + sk.rd_burst * (SK_BURST / 8));
-      for (unsigned k = 0; k < SK_BURST / 8; k++) { sk_word(b[k]); }
-      sk.rd_burst = (sk.rd_burst + 1) & (SK_NBURSTS - 1);
+    while (avail && !sk.lapped) {
+      uint32_t n = SK_BATCH_BURSTS && avail > SK_BATCH_BURSTS ? SK_BATCH_BURSTS : avail;
+      for (; n && !sk.lapped; n--, avail--) {
+        sk_burst_copy(b, (sk.sim ? (volatile uint64_t *)sk.sim_ring : sk.ring) + sk.rd_burst * (SK_BURST / 8));
+        for (unsigned k = 0; k < SK_BURST / 8; k++) { sk_word(b[k]); }
+        sk.rd_burst = (sk.rd_burst + 1) & (SK_NBURSTS - 1);
+      }
+      sk_flush();                      /* nothing is held over a sleep or a sync */
     }
     if (sk.lapped) { sk_ran_over(late); }
   }
@@ -1474,7 +1532,7 @@ static void sk_settle(Inst *in) {
   for (int tries = 0; tries < 200; tries++) {
     int ok = 1;
     for (int r = 0; r < in->receivers && ok; r++) {
-      ok = sk.slot[8 * in->k + r].stage == stage && sk.slot[8 * in->k + r].wr > 0;
+      ok = sk.slot[8 * in->k + r].stage == stage && sk_wr(&sk.slot[8 * in->k + r]) > 0;
     }
     if (ok) { return; }
     usleep(500);
@@ -1485,8 +1543,8 @@ static void sk_settle(Inst *in) {
 static uint64_t sk_anchor(Inst *in) {
   uint64_t a = 0;
   for (int r = 0; r < in->receivers; r++) {
-    const SkSlot *x = &sk.slot[8 * in->k + r];
-    if (x->wr > a) { a = x->wr; }
+    const uint64_t w = sk_wr(&sk.slot[8 * in->k + r]);
+    if (w > a) { a = w; }
   }
   return a;
 }
@@ -1638,10 +1696,10 @@ static void *skrs_send_thread(void *arg) {
       SkrsStream *x = &skrs.st[i];
       SkSlot *sl = &sk.slot[x->slot];
       if (!((skrs.active >> i) & 1)) { continue; }                 /* off (SKRC 4)        */
-      if (sl->stage != x->stage || sl->wr == 0) { continue; }      /* not yet at its rate */
+      if (sl->stage != x->stage || sk_wr(sl) == 0) { continue; }   /* not yet at its rate */
       if (sl->gen != x->gen) {                       /* (re)anchor on its timeline */
         x->gen = sl->gen;
-        x->rd = sl->wr;
+        x->rd = sk_wr(sl);
         continue;
       }
       const uint64_t wr = __atomic_load_n(&sl->wr, __ATOMIC_ACQUIRE);
@@ -2538,7 +2596,7 @@ static void *ep6_thread(void *arg) {
         if (st == -1) {
           in->overflows++;
           logf_("%s: overflow — RX1's slot %d at %llu, the stream at %llu (%d receivers)", in->name,
-                8 * in->k, (unsigned long long)sk.slot[8 * in->k].wr, (unsigned long long)in->sk_rd,
+                8 * in->k, (unsigned long long)sk_wr(&sk.slot[8 * in->k]), (unsigned long long)in->sk_rd,
                 receivers);
         }
         stream_reset(in);

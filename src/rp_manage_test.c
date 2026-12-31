@@ -24,9 +24,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../rp/agent/boards.h"
 #include "headless/rp_log.h"
 #include "headless/rp_manage.h"
 #include "test_tmp.h"
+
+/* this build's agent, as the page and the status say it */
+#define AGENT G_STRINGIFY(SK_AGENT_MAJOR) "." G_STRINGIFY(SK_AGENT_MINOR)
 
 static int failed;
 
@@ -524,7 +528,7 @@ static void start_checks(SkimHdRp *rp, const char *state, const char *agent) {
   check("an older agent on the board: due", skim_hd_rp_update_due(rp));
   check("… not over a start.sh the boot script checks", !run_job(rp, SKIM_HD_RP_INSTALL, &upd));
   j = skim_hd_rp_json(rp);
-  check("… it waits for the manager, and stays due", has(j, "\"update\":{\"state\":\"waiting\",\"from\":\"0.12\",\"to\":\"0.14\"") && has(j, "by your word") &&
+  check("… it waits for the manager, and stays due", has(j, "\"update\":{\"state\":\"waiting\",\"from\":\"0.12\",\"to\":\"" AGENT "\"") && has(j, "by your word") &&
                                                          skim_hd_rp_update_due(rp));
   g_free(j);
   char *guard = rpath("etc/local.d/apps.start");
@@ -572,8 +576,8 @@ static void start_checks(SkimHdRp *rp, const char *state, const char *agent) {
   g_free(j);
   check("the update by itself", run_job(rp, SKIM_HD_RP_INSTALL, &upd));
   j = skim_hd_rp_json(rp);
-  check("… the board runs this build's agent, start.sh is as written now", has(j, "\"agent\":\"ionospotter-rp 0.14\"") && has(j, "\"start_sh\":\"ours\"") &&
-                                                                                has(j, "\"update\":{\"state\":\"done\",\"from\":\"0.12\",\"to\":\"0.14\",\"why\":null}"));
+  check("… the board runs this build's agent, start.sh is as written now", has(j, "\"agent\":\"ionospotter-rp " AGENT "\"") && has(j, "\"start_sh\":\"ours\"") &&
+                                                                                has(j, "\"update\":{\"state\":\"done\",\"from\":\"0.12\",\"to\":\"" AGENT "\",\"why\":null}"));
   g_free(j);
   kept = get("media/mmcblk0p1/start.sh.kept3");
   ss2 = get("media/mmcblk0p1/start.sh");
@@ -842,13 +846,13 @@ int main(int argc, char **argv) {
   check("both IPs answer as the agent, idle",
         has(j, "{\"host\":\"127.0.0.4\",\"state\":\"idle\",\"agent\":true}") &&
             has(j, "{\"host\":\"127.0.0.5\",\"state\":\"idle\",\"agent\":true}") &&
-            has(j, "\"agent\":\"ionospotter-rp 0.14\"") && has(j, "\"stock\":false"));
+            has(j, "\"agent\":\"ionospotter-rp " AGENT "\"") && has(j, "\"stock\":false"));
   g_free(j);
 
   check("status read", run_job(rp, SKIM_HD_RP_STATUS, NULL));
   j = skim_hd_rp_json(rp);
   check("… the agent's JSON, inst B on IN2 for RX2",
-        has(j, "\"status\":{\"agent\":\"0.14\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
+        has(j, "\"status\":{\"agent\":\"" AGENT "\"") && has(j, "\"status_age_s\":") && has(j, "\"sel\":2"));
   g_free(j);
   check("… and no log of the board's unless asked for", log_file_is_empty(state));
   SkimHdRpReadings rd;
@@ -869,7 +873,7 @@ int main(int argc, char **argv) {
   check("… the agent's start is in rp-log.txt", has(lf, " 1 agent ") && has(lf, "orphan stop after"));
   g_free(lf);
   j = skim_hd_rp_json(rp);
-  check("… the status itself as before", has(j, "\"status\":{\"agent\":\"0.14\""));
+  check("… the status itself as before", has(j, "\"status\":{\"agent\":\"" AGENT "\""));
   g_free(j);
 
   SkimHdRpArgs sel = { .sel_a = 0x05, .sel_b = 0x00, .persist = TRUE };

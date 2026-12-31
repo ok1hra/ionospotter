@@ -1693,7 +1693,7 @@ written with the help of Claude Code.
 
 | What | Used for | Authors | Licence |
 |---|---|---|---|
-| How IonoSpotter's agent runs on a Red Pitaya since 0.14 (`rp/agent/`, `src/headless/rp_manage.c`): a CPU each for the ring's reader and the sender, the checks of a card's `start.sh`, SSH by key alone, one IP address — and the report that led to losses nobody counted | the receiver on the board — [REDPITAYA.md](docs/REDPITAYA.md#the-reader-and-what-it-loses-agent-014) | Pavel OK2PMU (the ideas and the measurements; the code is IonoSpotter's) | GPL-3.0-or-later |
+| How IonoSpotter's agent runs on a Red Pitaya since 0.14 (`rp/agent/`, `src/headless/rp_manage.c`): a CPU each for the ring's reader and the sender, the slots' positions shown once a batch (0.15), the checks of a card's `start.sh`, SSH by key alone, one IP address — and the report that led to losses nobody counted | the receiver on the board — [REDPITAYA.md](docs/REDPITAYA.md#the-reader-and-what-it-loses-agent-014) | Pavel OK2PMU (the ideas and the measurements; the code is IonoSpotter's) | GPL-3.0-or-later |
 | Skimmer for Linux engine | channelizer, CW v1/v2/v3, RTTY, callsigns, spots | Richard Fakenberg OK1BR | GPL-3.0-or-later |
 | The station's PTT over HTTP (`POST /api/ptt`, [pull request #1](https://github.com/ok1hra/ionospotter/pull/1)) | CW and RTTY held while the station transmits — [The station's PTT](#the-stations-ptt) | S53ZO | GPL-3.0-or-later |
 | [WDSP](https://github.com/dl1ycf/pihpsdr) (subset, `vendor/wdsp/`) | FIR design, resampler | Warren Pratt NR0V; Linux port John Melton G0ORX/N6LYT; via piHPSDR (Christoph van Wüllen DL1YCF) | GPL |

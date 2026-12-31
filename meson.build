@@ -251,6 +251,18 @@ ionospotter_rp_stream_test = executable('ionospotter-rp-stream-test',
   link_with : engine_lib,
 )
 test('rp-stream', ionospotter_rp_stream_test, args : [ionospotter_rp_host], timeout : 60)
+# the agent's ring reader word by word, in memory: the slots' positions shown
+# once a batch of bursts against at every sample — the same datagrams and the
+# same state, far fewer positions
+rp_batch_tests = []
+foreach n : ['0', '16']
+  rp_batch_tests += executable('ionospotter-rp-batch-' + n + '-test',
+    ['src/rp_batch_test.c'],
+    c_args : ['-DSK_BATCH_BURSTS=' + n],
+    dependencies : [threads_dep, m_dep],
+  )
+endforeach
+test('rp-batch', find_program('tests/rp-batch.sh'), args : rp_batch_tests, timeout : 120)
 # … and the same on the skimmer's own bitstream (docs/FPGA.md), simulated:
 # slots, the ring, hardware indices
 test('rp-agent-skrf', ionospotter_rp_agent_test, args : [ionospotter_rp_host, '--sim-skrf'], timeout : 60)
