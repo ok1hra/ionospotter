@@ -340,6 +340,8 @@ What phasing gave over days is in Statistics → Phasing; how a band is phased i
 
 Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 kHz, Anthorn), RBU (66.667 kHz, Taldom), DCF77 (77.5 kHz, Mainflingen), ALS162 (162 kHz, Allouis) and PCSK225 (225 kHz, Solec Kujawski, under the Polish radio's programme). One band 192 kHz wide holds them all; IonoSpotter reads their time codes and measures how far their seconds are from each other. DCF77 is read twice, by its amplitude and by its phase code, which is the more exact.
 
+![Time signals on an evening with two antennas: the averaged UTC and what it is made of, the clocks of five stations of the six, how late each was over 6 hours, the antenna each is taken from, and the codes](manual/time.png)
+
 **The large clock** at the top is UTC averaged from all the stations that are read, with the date. Each signal's way from its transmitter and the delay of the receiver itself are taken off, so it is right to about a fifth of a millisecond, whatever the computer's own clock says. Beside it stands what it is made of, how sure it is and how far the computer's clock is off. It starts after three measured minutes; until then it shows the best station's time as it is read. With no station heard it goes on for four hours by what it has learned, and says so. While it runs, the top bar shows it on every tab. It needs Settings → Station → Locator.
 
 **Turning it on** (manager): Settings → Bands & modes, tick **LF**, the lowest row, under 160m; it takes one receiver of the board and one antenna. *Time signals* in the modes' table below names the stations its rate holds: all six need 192 kHz, 48 and 96 kHz hold the lower four. On IonoSpotter's own bitstream the band has a rate of its own, so the others may stay narrower. The antenna and the board's input must reach down to long wave.
@@ -372,6 +374,26 @@ A station with nothing in the range chosen has no chart, only its name under the
 - **The fields** — what each part says, and whether its parity is right. The mouse over one tells how it is written. The code tells the minute that begins next.
 - **PCSK225** sends frames of 96 bits instead: the newest bit by bit, the last ten, and the five bytes of time turned back into a date.
 
+**MSF** takes its carrier off at each second: for 100 ms, for 100 more when the bit A is 1, for the next 100 when B is. Here at −3 dB, too weak to see in the waterfall, and still read:
+
+![The TIME palette on MSF, 60 kHz: the newest second with A 1 and B 0, the minute with DUT1, year, month, day, hour and minute, every parity right](manual/time-msf.jpg)
+
+**DCF77 by its amplitude**: the carrier falls to 15 % at each second, for 100 ms for a 0, for 200 ms for a 1:
+
+![The TIME palette on DCF77's amplitude, 77.5 kHz: a second that says 0, the minute's bits and what each part says](manual/time-dcf77-am.jpg)
+
+**DCF77 by its phase**: from 200 ms on the phase follows a code of 512 chips, turned round for a 1. The sum of the whole code is what makes it the more exact of the two:
+
+![The TIME palette on DCF77's phase: the sum over 512 chips going down for a 1, the minute blue for 0 and orange for 1](manual/time-dcf77-phase.jpg)
+
+**ALS162** swings its phase by one radian to each side, once for a 0 and twice for a 1. It also says whether today or tomorrow is a holiday, here New Year's Day:
+
+![The TIME palette on ALS162, 162 kHz: the phase over the newest second, the minute, and the parts of the code with the holiday tomorrow](manual/time-als162.jpg)
+
+**PCSK225** sends its frames under the radio's programme:
+
+![The TIME palette on PCSK225, 225 kHz: the newest frame bit by bit, the last frames, the time's bytes turned into a date, the correction and the check](manual/time-pcsk225.jpg)
+
 In the waterfall itself each part's value stands beside the carrier where it was sent. On any band that reaches down there the six stations are marked with their calls.
 
 ### The NTP server
@@ -384,6 +406,12 @@ NTP's port is 123, and a program needs a right to open a port that low. If the t
 - For IonoSpotter as a system service it gives the right to that service alone, and restarts it: about a minute without reception.
 
 Allow UDP 123 from the home network in the computer's firewall. The manager sees who asks under the large clock.
+
+To see that it answers, ask it from a terminal on Linux with `ntpdig ADDRESS` (Debian's package `ntpsec-ntpdig`); it changes no clock. On IonoSpotter's own computer that is `ntpdig 127.0.0.1`:
+
+![ntpdig's answer: the time, +0.004606 +/- 0.000051, s1, no-leap](manual/time-ntp.png)
+
+The answer is the time, then how far the clock of the computer that asks is behind (here 4.6 ms), how sure that is (±0.05 ms; over Wi-Fi it may be ±20 ms) and *s1*: a server that has its time from the radio itself. In Windows: `w32tm /stripchart /computer:ADDRESS /samples:3 /dataonly`.
 
 A visitor from outside sees the times in whole milliseconds, on the [Panorama](#the-panoramas-page) too, where a station that shares its waterfall shows this page.
 
