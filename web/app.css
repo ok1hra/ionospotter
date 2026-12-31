@@ -703,7 +703,7 @@ table.grid.share-edit { width: auto; min-width: min(100%, 34em); }
 .ohf-dials td.no { color: var(--text-3); }
 .ohf-dials tr.off td:not(:first-child) { opacity: .5; }
 .ohf-dials tr.bs td { border-top: 1px solid var(--text-2); }
-#tab-settings, #tab-stats, #tab-log, .pad { padding: var(--space-5) var(--space-5); }
+#tab-settings, #tab-stats, #tab-time, #tab-log, .pad { padding: var(--space-5) var(--space-5); }
 /* the search over Settings (app.js SetFind): a field over the tabs, what it found under it, the setting it leads to lit */
 .set-find { position: relative; z-index: 3; max-width: 560px; margin: 0 0 var(--space-5); }
 .set-find > .ico { position: absolute; left: var(--space-4); top: calc((var(--size-md) - var(--size-icon)) / 2); color: var(--text-2); pointer-events: none; }
@@ -932,6 +932,18 @@ td.bad, .bad { color: var(--bad); } .ok { color: var(--ok); }
 /* a row that is on now (a visitor online: Statistics, Log): green whole, over the table's own inks */
 .grid tr.ok td, .grid tr.ok td b { color: var(--ok); }
 /* what a packet says (Passed on → What was sent): wraps, the table's other cells do not */
+/* Time signals (timesig.js): the clocks' table and a plot a station */
+.ts-ref { display: inline-flex; align-items: center; gap: var(--space-3); }
+.ts-clock, .ts-dev { font-variant-numeric: tabular-nums; }
+#time-now td.ts-clock, #time-now td.ts-dev b { color: var(--text); }
+.ts-st.ok { color: var(--ok); } .ts-st.warn { color: var(--warn); }
+#time-now tr.off td, #time-now tr.off td b { color: var(--text-2); }
+.ts-bits { font-family: var(--font-mono); }
+.segname small { display: block; font-weight: var(--weight-regular); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+@media (max-width: 671px) { #time-now td:first-child small { display: block; } }
+.ts-line { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: var(--space-4); align-items: center; }
+.ts-name .mut { display: block; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+@media (max-width: 671px) { .ts-line { grid-template-columns: minmax(0, 1fr); gap: 0; } .ts-name .mut { display: inline; margin-left: var(--space-3); } }
 .grid td.says { white-space: normal; min-width: 180px; }
 .grid td.to { white-space: normal; }        /* where it went: a service a line where there is no room */
 .grid td.to > span { display: inline-block; margin-right: var(--space-3); }
@@ -1482,6 +1494,9 @@ td.mx-c { min-width: 72px; }
 td.mx-c.on { background: var(--selected); }
 td.mx-c.nodial { color: var(--text-3); }
 td.mx-c.nodial input { opacity: .5; }
+table.mx td.mx-time { text-align: left; padding: var(--space-1) var(--space-4); }
+.mx-time > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-5); }
+#settings .mx-time label.check { margin: 0; }
 td.mx-c.now-off, th.mx-b.now-off { background: var(--layer-hover); }
 table.mx th.mx-b.wk { box-shadow: inset 4px 0 0 var(--wk); background: color-mix(in srgb, var(--wk) 12%, transparent); padding-left: var(--space-4); }
 table.mx th.mx-b small.wk-to { color: var(--wk); }
