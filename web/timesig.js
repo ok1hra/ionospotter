@@ -89,7 +89,7 @@ const TimeSig = (() => {
     if (!n) return;
     p.classList.toggle('warn', !!(n.on && !n.up)); p.classList.toggle('mut', !(n.on && !n.up));
     p.textContent = !n.on ? 'NTP server: off — Settings → System turns it on, and the home network can take this time.'
-      : !n.up ? `NTP server: not running — ${n.why || 'it is starting'}`
+      : !n.up ? `NTP server: not running — ${n.why || 'it is starting'}${status && status.ntp_grant ? ' (Settings → System → NTP server has the command that gives it)' : ''}`
       : `NTP server: UDP port ${n.port}${n.this_pc ? ', this computer alone (the test signal\'s time)' : ''} · ${n.synced ? `gives this time, sure to ±${fmt(n.disp_us / 1000, 1)} ms` : 'tells its clients it has no time yet'} · ${fmt(n.clients)} client${n.clients === 1 ? '' : 's'} in the last hour.`;
     if (rows.length) {
       $('#time-ntp-t').innerHTML = '<thead><tr><th class="l">NTP client</th><th title="questions since this run began">asked</th><th title="UTC">last</th><th title="the NTP version it speaks">version</th></tr></thead><tbody>' +

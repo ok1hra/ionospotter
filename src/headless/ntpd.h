@@ -48,6 +48,15 @@ void        skim_hd_ntpd_free(SkimHdNtpd *n);
  * list: each client's address too (the manager's). NULL n: {"on":false}. */
 char       *skim_hd_ntpd_json(SkimHdNtpd *n, gboolean list);
 
+/* The port was refused for want of a right: the command that gives it once, as
+ * root, for this very process (g_free); NULL = it is not that. */
+char       *skim_hd_ntpd_grant(SkimHdNtpd *n);
+/* … the command by the text of /proc/self/cgroup: a system service gets the
+ * capability in a drop-in of its unit and a restart; anything else (a user's
+ * service, a terminal) cannot be given one and gets the computer's lowest free
+ * port set to this one. NULL = the port needs no right. */
+char       *skim_ntp_grant_command(guint port, const char *cgroup);
+
 /* The answer to q (n bytes), t the clock when it came (rx) and tx_us UTC when
  * the answer goes; FALSE = no question to answer. */
 gboolean    skim_ntp_answer(const guint8 *q, gsize n, const SkimNtpTime *rx, double tx_us, guint8 out[SKIM_NTP_LEN]);

@@ -378,7 +378,7 @@ curl -s -o /dev/null -c "$T/jarv" -H "$XF" -H "Origin: $M" -d 'call=OK1ABC' "$M/
 vo=$(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['cpu_pct'] is not None and d['cpus'] > 0 and d['cpu_helpers_pct'] is not None, d['lost_pct'] is not None, d['packets_per_s'])" 2>&1)
 # (packets/s null: only a client from outside gets it so — this one is)
 [[ $vo == "True True None" ]]; check "status.json from outside: the CPU load and IQ lost, no packets/s ($vo)" $?
-[[ $(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['memory'], d['ntp'], d['lf_clock'])" 2>&1) == "None None None" ]]
+[[ $(curl -s -b "$T/jarv" -H "$XF" "$M/status.json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['memory'], d['ntp'], d['lf_clock'], 'ntp_grant' in d)" 2>&1) == "None None None False" ]]
 check "status.json from outside: no memory readings, nothing of the NTP server" $?
 [[ $(curl -s -b "$T/jarv" -H "$XF" "$M/stats.json?hours=1" | python3 -c "import json,sys; g=json.load(sys.stdin)['global']; print([k for k in g if k.startswith('mem_') and g[k] is not None], g['rp_load'], g['cpu'] is not None)" 2>&1) == "[] None True" ]]
 check "stats.json from outside: the memory's series null (the CPU there)" $?

@@ -4192,6 +4192,19 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     g_free(body);
     body = with;
   }
+  /* [ntp] on a port the service has no right to: the command that gives it,
+   * for the manager (a unit's name) */
+  if (who == SKIM_HD_WEB_MANAGER && body[0] == '{') {
+    char *cmd = skim_hd_ntpd_grant(h->ntpd);
+    if (cmd) {
+      char *jc = skim_json_str(cmd);
+      char *with = g_strdup_printf("{\"ntp_grant\":\"%s\"%s%s", jc, body[1] == '}' ? "" : ",", body + 1);
+      g_free(jc);
+      g_free(cmd);
+      g_free(body);
+      body = with;
+    }
+  }
   /* who is asking, as web.c judged it: the page's defaults that cost the
    * station's upload go by it (the CW palette's CWformer, 50 MB, is on only
    * for the LAN and the manager) */

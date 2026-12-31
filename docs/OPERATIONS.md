@@ -166,7 +166,8 @@ the page's restart).
 ## A port under 1024
 
 `[ntp]`'s 123 is the only one the program ever wants. It runs without: the
-reason stands on the page, and it is tried every minute. A system unit takes
+reason stands on the page with the command that gives the right, and it is
+tried every minute. A system unit takes
 `CAP_NET_BIND_SERVICE` in both `CapabilityBoundingSet=` and
 `AmbientCapabilities=`; the user unit `--install-service` writes must not have
 them (a user's systemd cannot give rights, the unit would not start), there it

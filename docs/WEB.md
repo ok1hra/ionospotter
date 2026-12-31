@@ -131,6 +131,16 @@ read it before touching a stylesheet or the page's HTML** (the skill
   place). `POST /api/config/import` the same through
   `skim_hd_config_import` (this machine's `[web]` kept).
 
+## A command to copy
+
+A command the page gives for a terminal is a `<code>` with a
+`<button data-copy>` right after it in `#settings` (CPU, NTP server): one
+handler in app.js. The browser has a clipboard on https and localhost alone;
+over `http://` in the LAN it goes by the selection, and the button says
+*copied* only when the whole command was. A box drawn at every status answer
+must not be written anew while its text is the same (`renderNtp`), or the
+selection goes.
+
 ## The top bar
 
 From the left: the logo and `#call` (either opens `#brand-card`, the

@@ -151,8 +151,9 @@ network, off by default (`src/headless/ntpd.c`):
    poll interval and the stamp it gives back.
 
 status.json `ntp` (without addresses) and `/api/time`'s go to the LAN, the
-clients' addresses to the manager alone; from outside both are null or left
-out. status.json `lf_clock`, the averaged clock for the top bar, is everyone's:
+clients' addresses and the command that gives the right to port 123
+(`ntp_grant`: it names the unit) to the manager alone; from outside both are
+null or left out. status.json `lf_clock`, the averaged clock for the top bar, is everyone's:
 the time of day, from outside to a whole millisecond as in `/api/time`.
 Gate `ntp`.
 

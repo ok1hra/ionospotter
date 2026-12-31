@@ -55,25 +55,26 @@ was measured, and round a leap second (from its second until 5 min later).
 
 Under 1024, so it needs a right the service does not have. Without it the page
 says so ("UDP port 123 needs a right this service does not have"), tries again
-every minute, and everything else runs. One of:
+every minute, and everything else runs. **The page gives the command** (Dan,
+2026-12-31: "jak se to vyresi pro bezne uzivatele?"): Settings → System → NTP
+server, with a copy button, for the manager alone (status.json `ntp_grant`,
+`skim_ntp_grant_command`). Which one goes by `/proc/self/cgroup`:
 
-- **a system unit** (README "Running it on a public address"): root,
-  `systemctl edit ionospotter`
+- **a system unit** (`/system.slice/NAME.service`): a drop-in
+  `NAME.service.d/ntp.conf` with `CAP_NET_BIND_SERVICE` in both
+  `CapabilityBoundingSet=` and `AmbientCapabilities=`, then a restart. It works
+  with `NoNewPrivileges=yes` and gives the right to this service alone. A unit
+  whose name holds anything but letters, digits and `@._-` gets the other
+  command: the name goes into a root's shell.
+- **anything else** — a user unit (`--install-service`), a terminal: a user's
+  systemd cannot give rights, and a unit that asks for them does not start. So
+  the whole computer's lowest free port, `net.ipv4.ip_unprivileged_port_start`,
+  goes down to the port, in `/etc/sysctl.d/60-ionospotter-ntp.conf`: any program
+  may then take the ports from there up. Nothing is restarted.
 
-  ```ini
-  [Service]
-  CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-  AmbientCapabilities=CAP_NET_BIND_SERVICE
-  ```
-
-  then `systemctl restart ionospotter`. It works with `NoNewPrivileges=yes`.
-- **a user unit** (`--install-service`): a user's systemd cannot give rights,
-  and a unit that asks for them does not start. So for the whole computer,
-  root, once:
-  `echo net.ipv4.ip_unprivileged_port_start=123 > /etc/sysctl.d/60-ionospotter-ntp.conf; sysctl --system`
-  — any program may then take the ports from 123 up.
-- another port (`port=1123`) for clients that can be told one (chrony
-  `server HOST port 1123`; Windows and most devices cannot).
+There is no way round root: 123 is NTP's own, and Windows and most devices ask
+no other. Another port (`port=1123`) needs no right, for clients that can be
+told one (chrony: `server HOST port 1123`).
 
 "UDP port 123 is taken": another NTP server runs here (chronyd or ntpd
 that serves; systemd-timesyncd takes no port). The firewall must let UDP 123
@@ -86,6 +87,16 @@ reference. systemd-timesyncd: `NTP=HOST` in `/etc/systemd/timesyncd.conf`.
 Beside other servers a client weighs this one by its dispersion (some
 ±0.6 ms): on a wired LAN it is better than most servers over the internet,
 whose ways there and back differ by as much.
+
+## On the air
+
+hra3, 2026-12-31 (0.22.1, IonoSpotter's own bitstream at 192 kHz, one antenna;
+DCF77's phase, ALS162 and PCSK225 locked): it gave time 5 minutes after the
+start, said ±0.6 ms, and was 23 µs off CESNET's and CZ.NIC's servers in the
+median of the seven quickest of 140 comparisons (−237 … +222 µs). Only the
+quickest answers say anything: with the line busy theirs took 14 ms instead of
+5.5 and misled by 4 ms. The receive path was measured against the same servers
+the same evening, so its own error is not in these numbers.
 
 ## Rejected
 
