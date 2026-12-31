@@ -38,9 +38,19 @@ second is timed, and the page Time signals shows how far they are apart.
 - The Panorama does not relay `/api/time`.
 - Long wave is under what the STEMlab 122.88-16 is made for: its product sheet
   gives 300 kHz – 550 MHz (a transformer, AC-coupled). The strong stations
-  should come through weakened; by how much **has not been measured yet**. An
-  active antenna or a preamplifier may have a high-pass of its own too. The
-  config takes centres from 50 kHz (`SKIM_HD_CENTRE_MIN_HZ`).
+  should come through weakened. An active antenna or a preamplifier may have a
+  high-pass of its own too. The config takes centres from 50 kHz
+  (`SKIM_HD_CENTRE_MIN_HZ`).
+- **225 kHz on the board** (a STEMlab 122.88-16, 2026-12-31 09:07–09:11 UTC,
+  one Fast RX receiver, 125 s an antenna; dBm = dBFS + 10, the HF full
+  scale): −62 dBm from a transmitting antenna (IN1), −42 dBm from a receiving
+  loop (IN2); the carrier's SNR_2500 24 and 26 dB. PCSK225 locked on both,
+  8 and 12 time codes read, none bad. The quietest 600 Hz lay at −131 and
+  −114 dBFS/Hz, so the board's own noise is at most −131: on the loop at
+  least 17 dB under what the antenna brings.
+- **Under 100 kHz nothing has been measured on the board yet** (RTZ, MSF,
+  RBU, DCF77): Fast RX tunes from 100 kHz (`fastrx.c`), and 225 kHz does not
+  say how much more the input takes away at 77.5.
 
 ## The band
 
