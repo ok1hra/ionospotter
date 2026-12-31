@@ -255,7 +255,9 @@ static char *run_start(const char *ss, const char *setup) {
       "-e \"s|/dev/watchdog|$d/dev/watchdog|g\" "
       "-e 's|^$apps_dir/ionospotter_rp/ionospotter-rp serve|echo serve|' > $d/start.sh\n"
       "cd $d; %s\n"
-      "sh=sh; command -v busybox >/dev/null && sh='busybox sh'\n"
+      /* a busybox that takes its own applets before PATH's (Ubuntu's busybox-static, on GitHub's
+       * runner) would run the real ip and killall: the agent of the gate beside this one died of it */
+      "sh=sh; PATH=$d/bin:$PATH busybox sh -c 'ip probe' >/dev/null 2>&1; [ -s $d/cmd.log ] && sh='busybox sh'; rm -f $d/cmd.log\n"
       "PATH=$d/bin:$PATH $sh $d/start.sh > $d/out 2>&1; wait; sleep 0.1\n"
       "echo \"bit=$(cat $d/dev/xdevcfg 2>/dev/null)\"\n"
       "sed 's/^/note: /' $d/tmp/ionospotter-rp.start\n"
@@ -419,7 +421,7 @@ static void start_checks(SkimHdRp *rp, const char *state, const char *agent) {
   check("start.sh run: its bitstream loaded, nothing to say, the agent on both IPs",
         has(o, own) && !has(o, "note:") && has(o, "serve --bind eth0,mvl0 --sel 0x05,0x00") && has(o, "ip link add mvl0") &&
             has(o, "ssh=0 PermitRootLogin yes") && !has(o, "sshd restart"));
-  if (!has(o, own)) { printf("%s\n", o); }
+  if (!has(o, own) || !has(o, "ip link add mvl0") || has(o, "note:")) { printf("%s\n", o); }
   g_free(o);
   o = run_start(ss, "echo x >> card/apps/ionospotter_rp/ionospotter_rp_122_88.bit");
   check("… a damaged bitstream: Pavel Demin's, and said", has(o, pavels) && has(o, "note: ionospotter_rp_122_88.bit on the card is damaged") &&
