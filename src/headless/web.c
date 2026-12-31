@@ -1293,7 +1293,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     if ((strcmp(path, "/status.json") == 0 || strcmp(path, "/stats.json") == 0 ||
          strcmp(path, "/api/spots") == 0 || strcmp(path, "/api/wspr") == 0 ||
          strcmp(path, "/api/ft8") == 0 || strcmp(path, "/api/js8") == 0 || strcmp(path, "/api/jtty") == 0 ||
-         strcmp(path, "/api/ohf") == 0 ||
+         strcmp(path, "/api/ohf") == 0 || strcmp(path, "/api/time") == 0 ||
          strcmp(path, "/api/voacap") == 0 || strcmp(path, "/api/prop") == 0 ||
          strcmp(path, "/api/extcmp") == 0 ||
          strcmp(path, "/api/phase") == 0 || strcmp(path, "/api/phase_hist") == 0) &&
@@ -1305,7 +1305,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
     if (strcmp(path, "/status.json") == 0 || strcmp(path, "/stats.json") == 0 ||
         strcmp(path, "/api/spots") == 0 || strcmp(path, "/api/wspr") == 0 ||
         strcmp(path, "/api/ft8") == 0 || strcmp(path, "/api/js8") == 0 || strcmp(path, "/api/jtty") == 0 ||
-        strcmp(path, "/api/ohf") == 0 ||
+        strcmp(path, "/api/ohf") == 0 || strcmp(path, "/api/time") == 0 ||
         strcmp(path, "/api/voacap") == 0 || strcmp(path, "/api/phase") == 0 ||
         strcmp(path, "/api/phase_hist") == 0 || strcmp(path, "/api/prop") == 0 ||
         strcmp(path, "/api/extcmp") == 0) {
@@ -1335,6 +1335,7 @@ static void handler(SoupServer *srv, SoupServerMessage *msg, const char *path,
                       : strcmp(path, "/api/js8") == 0      ? k->js8
                       : strcmp(path, "/api/jtty") == 0     ? k->jtty
                       : strcmp(path, "/api/ohf") == 0      ? k->ohf
+                      : strcmp(path, "/api/time") == 0     ? k->time
                       : strcmp(path, "/api/ohf/saved") == 0 ? k->ohf_saved
                       : strcmp(path, "/api/voacap") == 0   ? k->voacap
                       : strcmp(path, "/api/prop") == 0     ? k->prop

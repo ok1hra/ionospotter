@@ -18,6 +18,8 @@
  *   GET  /api/jtty              the JTTY messages of the last 15 min (?dial=, &since= — jtty.h)
  *   GET  /api/ohf               what OHF heard in the last 2 h (?dial=, &since= — ohf.h): sizes
  *                               only; the texts and file names for the manager
+ *   GET  /api/time              the long-wave time signals: each station's state and time, how
+ *                               far their seconds are apart (?hours=, &ref= — timesig.h)
  *   GET  /api/ohf/saved         the OHF messages kept on disk (?day=YYYYMMDD: that day's) — manager
  *   GET  /api/ohf/file?path=    a file of a link OHF heard, as an attachment — manager
  *   GET  /api/prop?band=        a band's openings and their conditions index (prop.h)
@@ -136,7 +138,7 @@ typedef void (*SkimHdWebDb)(const char *what, GHashTable *query, SkimHdWebWho wh
 typedef struct {
   SkimHdWebGet  status, stats, log, config, spotters, spots, skimsrv, wspr, ft8, js8, jtty, update,
                 redpitaya, phase, phase_hist, ppm, radios, goodcalls, voacap, speedtest,
-                prop, ohf, ohf_saved, extcmp,
+                prop, ohf, ohf_saved, extcmp, time,
                 inbox,                /* GET /api/inbox (inbox.h): the hook refuses a visitor from outside */
                 panorama;             /* GET /api/panorama (the manager's): may the page ask, what would go */
   /* GET /api/ohf/file (the manager's): a saved file's bytes and its name, or

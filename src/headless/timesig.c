@@ -17,8 +17,6 @@
 
 #define OUT_RATE   2000.0
 #define N_OUT      40u                  /* the decimator's block: 20 ms           */
-#define CUT_HZ     900.0
-#define TAPS_MS    11.7                 /* the filter's length: its edge at 1.1 kHz */
 #define GAP_US     250000               /* the wire's delay may jump by this much */
 #define GAP_LOOK   3000000              /* … and that long before it is a loss    */
 #define FILL_MAX_S 60.0                 /* a longer one: the decoders start again */
@@ -26,19 +24,20 @@
 #define C_KM_S     299792.458
 
 typedef struct {                        /* one station's minute                   */
-  double ph;                            /* its marks' place in the second, µs, on
-                                         * the sample clock from the window's start */
+  double at;                            /* its marks' place after the window's start,
+                                         * s, by the board's clock as it says     */
   double pc;                            /* … against the computer's clock, µs late */
+  gint64 utc;                           /* the UTC second of that mark, 0 = not known */
   float  se, cn0, clock;                /* µs; dB-Hz; ppm of the board's clock    */
-  gint32 whole;                         /* the UTC second less the window's own count,
-                                         * or G_MININT32: not known               */
   guint8 marks;                         /* 0 = no measurement                     */
 } Cell;
 
 typedef struct {
   gint64 t;                             /* unix time of the window's middle       */
-  guint32 run;                          /* the receiver's start: phases of one run
-                                         * compare                                */
+  guint32 run;                          /* the receiver and its start: the places of
+                                         * one run compare                        */
+  double clk;                           /* the board's clock in this minute by all
+                                         * its carriers, ppm: takes `at` to true time */
   Cell   c[SKIM_TS_N];
 } Row;
 
@@ -63,7 +62,7 @@ typedef struct {
   double   mono_low;                    /* … of the look under way                */
   gint64   mono_from;
   guint64  base_w[BASES];
-  double   base[BASES];                 /* window w: sample 0's arrival, µs       */
+  double   base[BASES];                 /* window w: its first sample's arrival, µs */
   guint64  lost;                        /* samples filled in                      */
 } Rx;
 
@@ -78,7 +77,7 @@ struct _SkimHdTimesig {
   DecUser  du[SKIM_TS_N];
   SkimTsState was[SKIM_TS_N];
   gboolean have_pos;
-  double   way_us[SKIM_TS_N], way4_us[SKIM_TS_N], km[SKIM_TS_N], km4[SKIM_TS_N];
+  double   way_us[SKIM_TS_N], way_out_us[SKIM_TS_N], km[SKIM_TS_N], km_out[SKIM_TS_N];
   double   ppm;                         /* what the receivers are tuned with      */
   double   clock;                       /* the board's clock by the carriers, ppm; NAN */
   Row     *row;                         /* [SKIM_TIMESIG_KEEP_MIN], a ring        */
@@ -97,16 +96,38 @@ static double way_km(double la1, double lo1, double la2, double lo2) {
   return 6371.0 * acos(CLAMP(a, -1, 1));
 }
 
+double skim_timesig_way_us(SkimTsId id, double lat, double lon) {
+  return 1e6 * way_km(lat, lon, SKIM_TS_STATION[id].lat, SKIM_TS_STATION[id].lon) / C_KM_S;
+}
+
 /* ---- the measured minutes ---------------------------------------------------------------- */
 
 static double wrap_us(double v) { return v - 1e6 * rint(v / 1e6); }
 
-static double fs_true(const SkimHdTimesig *h, const Rx *x) {
-  return OUT_RATE * (1 + (isnan(h->clock) ? h->ppm : h->clock) * 1e-6) * (x->rate / (x->M * OUT_RATE));
+/* A sample of the wire, µs, by what the carriers say of the board's clock. */
+static double sample_us(const SkimHdTimesig *h, const Rx *x) {
+  return 1e6 / (x->rate * (1 + (isnan(h->clock) ? h->ppm : h->clock) * 1e-6));
 }
 
-/* Where the decoder's sample n came in, the receiver's own samples. */
-static double at_input(const Rx *x, double n) { return n * x->M - x->taps / 2.0; }
+/* The decoder's sample n came in as the wire's, less the start of window w. */
+static double after_start(const Rx *x, double n, guint64 w) {
+  return n * x->M - x->taps / 2.0 - (double)w * SKIM_TS_WINDOW_S * x->rate;
+}
+
+/* Where a mark lies in true seconds after the window's start. */
+static double cell_s(const Row *r, const Cell *c) { return c->at / (1 + r->clk * 1e-6); }
+
+static double cell_ph(const Row *r, const Cell *c) {
+  const double t = cell_s(r, c);
+  return 1e6 * (t - floor(t));
+}
+
+/* The UTC second less the window's own count: the same for all that agree. */
+static gboolean cell_whole(const Row *r, const Cell *c, gint64 *o) {
+  if (!c->utc) { return FALSE; }
+  *o = c->utc - r->t - (gint64)floor(cell_s(r, c));
+  return TRUE;
+}
 
 static Row *row_of(SkimHdTimesig *h, gint64 t, guint32 run) {
   for (guint i = 0; i < MIN(h->nrow, 4u); i++) {
@@ -122,8 +143,8 @@ static Row *row_of(SkimHdTimesig *h, gint64 t, guint32 run) {
   return r;
 }
 
-/* the clock's error by the newest carriers: their median */
-static void clock_by_carriers(SkimHdTimesig *h, const Row *r) {
+/* the board's clock in a minute by its carriers: their median */
+static void clock_by_carriers(SkimHdTimesig *h, Row *r) {
   double v[SKIM_TS_N];
   guint n = 0;
   for (guint i = 0; i < SKIM_TS_N; i++) {
@@ -134,7 +155,7 @@ static void clock_by_carriers(SkimHdTimesig *h, const Row *r) {
     for (guint j = i; j > 0 && v[j] < v[j - 1]; j--) { const double t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
   }
   const double m = n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
-  h->clock = m;
+  h->clock = r->clk = m;
   for (guint i = 0; i < SKIM_TS_N; i++) {
     if (h->d[i]) { skim_ts_dec_set_clock(h->d[i], m * 1e-6); }
   }
@@ -152,21 +173,21 @@ static void on_measure(SkimTsDec *d, const SkimTsMeasure *m, gpointer user) {
   SkimHdTimesig *h = u->h;
   Rx *x = &h->rx[u->b];
   const SkimTsId id = skim_ts_dec_id(d);
-  const double fs = fs_true(h, x), n0 = m->window * (double)SKIM_TS_WINDOW_S * (x->rate / x->M);
-  if (x->base_w[m->window % BASES] != m->window || !isfinite(x->base[m->window % BASES])) { return; }
-  const double base = x->base[m->window % BASES], us = 1e6 / (fs * x->M);   /* µs a sample of the wire's */
-  const double mid = base + at_input(x, n0 + 0.5 * SKIM_TS_WINDOW_S * (x->rate / x->M)) * us;
+  const guint k = (guint)(m->window % BASES);
+  if (x->base_w[k] != m->window) { return; }
+  const double fo = x->rate / x->M, n0 = (double)m->window * SKIM_TS_WINDOW_S * fo;
+  const double mid = x->base[k] + after_start(x, n0 + 0.5 * SKIM_TS_WINDOW_S * fo, m->window) * sample_us(h, x);
   Row *r = row_of(h, (gint64)llrint(mid / 1e6), x->run);
   Cell *c = &r->c[id];
-  const double s = (m->n - n0) / fs, pc = base + at_input(x, m->n) * us;
-  c->ph = 1e6 * (s - floor(s));
-  c->pc = m->utc ? pc - 1e6 * (double)m->utc : wrap_us(pc);
-  c->whole = m->utc ? (gint32)(m->utc - r->t - (gint64)floor(s)) : G_MININT32;
-  c->se = (float)(1e6 * m->se / fs);
+  c->at = (m->n - n0) / fo;
+  c->utc = m->utc;
+  c->se = (float)(1e6 * m->se / fo);
   c->cn0 = (float)m->cn0;
   c->marks = (guint8)MIN(m->seconds, 255u);
   c->clock = m->have_freq ? (float)(1e6 * (lo_off(h, x) - m->freq_hz) / SKIM_TS_STATION[id].hz) : NAN;
   clock_by_carriers(h, r);
+  const double pc = x->base[k] + after_start(x, m->n, m->window) * sample_us(h, x);
+  c->pc = m->utc ? pc - 1e6 * (double)m->utc : wrap_us(pc);
 }
 
 static void on_time(SkimTsDec *d, const SkimTsTime *t, double n, gpointer user) {
@@ -189,7 +210,7 @@ static void rx_run(SkimHdTimesig *h, guint b) {       /* a new run of receiver b
   Rx *x = &h->rx[b];
   x->n = 0;
   x->in = 0;
-  x->run = (guint32)(g_get_real_time() / G_USEC_PER_SEC);
+  x->run = (guint32)((g_get_real_time() / G_USEC_PER_SEC) & 0x0fffffff) | (guint32)(b & 15u) << 28;
   x->have_mono = FALSE;
   x->mono_from = 0;
   for (guint i = 0; i < BASES; i++) { x->base_w[i] = G_MAXUINT64; }
@@ -206,7 +227,7 @@ static void rx_run(SkimHdTimesig *h, guint b) {       /* a new run of receiver b
     Front *f = &x->f[i];
     skim_decim_free(f->dec);
     f->on = TRUE;
-    f->dec = skim_decim_new(x->M, N_OUT, x->rate / x->M, CUT_HZ, x->taps);
+    f->dec = skim_decim_new(x->M, N_OUT, x->rate / x->M, SKIM_TIMESIG_CUT_HZ, x->taps);
     f->ph[0] = 1;
     f->ph[1] = 0;
     const double a = -2 * G_PI * (SKIM_TS_STATION[i].hz - x->centre) / x->rate;
@@ -286,10 +307,10 @@ void skim_hd_timesig_push_mono(SkimHdTimesig *h, guint b, const float *iq, guint
   rx_gap(h, b, n, mono_us ? mono_us : g_get_monotonic_time());
   rx_feed(h, b, iq, n);
   x->n += n;
-  /* sample 0's arrival by this block, on the clock the carriers say: the
-   * least of a window's blocks is the one the wire held up least */
-  const double us = 1e6 / (fs_true(h, x) * x->M), at = (double)t_end_us - (double)x->n * us;
+  /* the window's first sample's arrival by this block, on the clock the
+   * carriers say: the least of a window's blocks is the one held up least */
   const guint64 w = (guint64)((double)(x->n - 1) / (SKIM_TS_WINDOW_S * x->rate));
+  const double at = (double)t_end_us - ((double)x->n - (double)w * SKIM_TS_WINDOW_S * x->rate) * sample_us(h, x);
   const guint i = (guint)(w % BASES);
   if (x->base_w[i] != w) {
     x->base_w[i] = w;
@@ -323,18 +344,21 @@ void skim_hd_timesig_set_ppm(SkimHdTimesig *h, double ppm) {
 
 /* ---- the day files --------------------------------------------------------------------------- */
 /* <state>/ionospotter/timesig/2026-12-31.tsv: a line a station and minute —
- * unix time, run, station, place in the second (µs), late against the
- * computer's clock (µs), the second's number (or -), standard error (µs),
- * dB-Hz, clock (ppm), marks. */
+ * the minute's middle (unix time), the receiver's run (places of one run
+ * compare), station, its mark's place in the run's second (µs), late against
+ * this computer's clock (µs, the way here not taken off), its UTC second less
+ * the run's own count (- = not read), standard error (µs), C/N0 (dB-Hz), the
+ * board's clock by its carrier (ppm), marks. */
 
 static void row_line(GString *o, const Row *r) {
   for (guint i = 0; i < SKIM_TS_N; i++) {
     const Cell *c = &r->c[i];
     if (!c->marks) { continue; }
-    char a[4][G_ASCII_DTOSTR_BUF_SIZE], w[16];
-    if (c->whole == G_MININT32) { g_strlcpy(w, "-", sizeof w); } else { g_snprintf(w, sizeof w, "%d", c->whole); }
+    char a[4][G_ASCII_DTOSTR_BUF_SIZE], w[24];
+    gint64 whole;
+    if (cell_whole(r, c, &whole)) { g_snprintf(w, sizeof w, "%" G_GINT64_FORMAT, whole); } else { g_strlcpy(w, "-", sizeof w); }
     g_string_append_printf(o, "%" G_GINT64_FORMAT "\t%u\t%s\t%s\t%s\t%s\t%s\t%s\t", r->t, r->run, SKIM_TS_STATION[i].key,
-                           g_ascii_formatd(a[0], sizeof a[0], "%.2f", c->ph), g_ascii_formatd(a[1], sizeof a[1], "%.1f", c->pc),
+                           g_ascii_formatd(a[0], sizeof a[0], "%.2f", cell_ph(r, c)), g_ascii_formatd(a[1], sizeof a[1], "%.1f", c->pc),
                            w, isfinite(c->se) ? g_ascii_formatd(a[2], sizeof a[2], "%.2f", c->se) : "-",
                            g_ascii_formatd(a[3], sizeof a[3], "%.1f", c->cn0));
     if (isfinite(c->clock)) {
@@ -410,10 +434,11 @@ static void files_read(SkimHdTimesig *h, gint64 now) {
           int id = -1;
           for (int i = 0; i < SKIM_TS_N; i++) { if (!strcmp(v[2], SKIM_TS_STATION[i].key)) { id = i; } }
           if (id >= 0 && t > now - 60 * SKIM_TIMESIG_KEEP_MIN && t <= now) {
-            Cell *c = &row_of(h, t, (guint32)g_ascii_strtoull(v[1], NULL, 10))->c[id];
-            c->ph = g_ascii_strtod(v[3], NULL);
+            Row *r = row_of(h, t, (guint32)g_ascii_strtoull(v[1], NULL, 10));
+            Cell *c = &r->c[id];                 /* (its row's clk stays 0: `at` is true time) */
+            c->at = 1e-6 * g_ascii_strtod(v[3], NULL);
             c->pc = g_ascii_strtod(v[4], NULL);
-            c->whole = v[5][0] == '-' && !v[5][1] ? G_MININT32 : (gint32)g_ascii_strtoll(v[5], NULL, 10);
+            c->utc = v[5][0] == '-' && !v[5][1] ? 0 : g_ascii_strtoll(v[5], NULL, 10) + r->t;
             c->se = v[6][0] == '-' ? NAN : (float)g_ascii_strtod(v[6], NULL);
             c->cn0 = (float)g_ascii_strtod(v[7], NULL);
             c->clock = v[8][0] == '-' && !v[8][1] ? NAN : (float)g_ascii_strtod(v[8], NULL);
@@ -448,9 +473,9 @@ SkimHdTimesig *skim_hd_timesig_new(const SkimHdTimesigConfig *cfg, guint nb, con
     h->at[i] = -1;
     if (cfg->have_pos) {
       h->km[i] = way_km(cfg->lat, cfg->lon, s->lat, s->lon);
-      h->km4[i] = way_km(cfg->lat4, cfg->lon4, s->lat, s->lon);
+      h->km_out[i] = way_km(cfg->lat_out, cfg->lon_out, s->lat, s->lon);
       h->way_us[i] = 1e6 * h->km[i] / C_KM_S;
-      h->way4_us[i] = 1e6 * h->km4[i] / C_KM_S;
+      h->way_out_us[i] = 1e6 * h->km_out[i] / C_KM_S;
     }
     for (guint b = 0; b < nb && h->at[i] < 0; b++) {
       if (cfg->band_on[b] && skim_timesig_covers(centres[b], rates[b], s->hz)) { h->at[i] = (int)b; }
@@ -462,7 +487,7 @@ SkimHdTimesig *skim_hd_timesig_new(const SkimHdTimesigConfig *cfg, guint nb, con
       g_warning("time: %s: %s — the minutes are kept in memory only", h->dir, g_strerror(errno));
       g_clear_pointer(&h->dir, g_free);
     } else {
-      files_read(h, g_get_real_time() / G_USEC_PER_SEC);
+      files_read(h, (cfg->now_us ? cfg->now_us : g_get_real_time()) / G_USEC_PER_SEC);
     }
   }
   for (guint b = 0; b < nb; b++) {
@@ -471,7 +496,7 @@ SkimHdTimesig *skim_hd_timesig_new(const SkimHdTimesigConfig *cfg, guint nb, con
     x->centre = centres[b];
     x->rate = rates[b];
     x->M = (guint)lrint(rates[b] / OUT_RATE);
-    x->taps = (guint)(TAPS_MS * 1e-3 * rates[b] / 2) * 2;
+    x->taps = (guint)(SKIM_TIMESIG_TAPS_MS * 1e-3 * rates[b] / 2) * 2;
     x->zeros = g_new0(float, 2 * 4096);
     for (guint i = 0; i < SKIM_TS_N; i++) { x->used |= h->at[i] == (int)b; }
     if (x->used) { rx_run(h, b); }
@@ -525,12 +550,12 @@ static int ref_of(const Row *r, int want) {
 /* station i against ref in a row, the ways taken off, µs; NAN = neither */
 static double dev_us(const SkimHdTimesig *h, const Row *r, int i, int ref, gboolean coarse) {
   if (ref < 0 || !r->c[i].marks || !r->c[ref].marks) { return NAN; }
-  const double *w = coarse ? h->way4_us : h->way_us;
-  return wrap_us(r->c[i].ph - r->c[ref].ph - (w[i] - w[ref]));
+  const double *w = coarse ? h->way_out_us : h->way_us;
+  return wrap_us(cell_ph(r, &r->c[i]) - cell_ph(r, &r->c[ref]) - (w[i] - w[ref]));
 }
 
 static double pc_us(const SkimHdTimesig *h, const Row *r, int i, gboolean coarse) {
-  return r->c[i].marks ? r->c[i].pc - (coarse ? h->way4_us : h->way_us)[i] : NAN;
+  return r->c[i].marks ? r->c[i].pc - (coarse ? h->way_out_us : h->way_us)[i] : NAN;
 }
 
 static double ppb_off(const Row *r, int i, int ref) {   /* the carrier against the ref's, ppb */
@@ -638,8 +663,8 @@ char *skim_hd_timesig_json(SkimHdTimesig *h, guint hours, const char *ref, gbool
     g_string_append_printf(o, "%s{\"key\":\"%s\",\"name\":\"%s\",\"place\":\"%s\",\"how\":\"%s\",\"hz\":%.1f,\"rx\":%s", i ? "," : "",
                            s->key, s->name, s->place, s->how, s->hz, h->at[i] >= 0 ? "true" : "false");
     if (h->have_pos) {                  /* the way: tens of km, no finer          */
-      g_string_append_printf(o, ",\"km\":%.0f,", 10 * rint((coarse ? h->km4 : h->km)[i] / 10));
-      num(o, "way_us", 10 * rint((coarse ? h->way4_us : h->way_us)[i] / 10), "%.0f");
+      g_string_append_printf(o, ",\"km\":%.0f,", 10 * rint((coarse ? h->km_out : h->km)[i] / 10));
+      num(o, "way_us", 10 * rint((coarse ? h->way_out_us : h->way_us)[i] / 10), "%.0f");
     }
     if (h->at[i] < 0) { g_string_append_c(o, '}'); continue; }
     SkimTsStatus t;
@@ -651,7 +676,7 @@ char *skim_hd_timesig_json(SkimHdTimesig *h, guint hours, const char *ref, gbool
     num(o, "match", t.match, "%.2f");
     if (t.utc) {                        /* its newest second and when it was here */
       const guint64 w = (guint64)((double)(x->n ? x->n - 1 : 0) / (SKIM_TS_WINDOW_S * x->rate));
-      const double at = x->base[w % BASES] + at_input(x, t.n) * 1e6 / (fs_true(h, x) * x->M);
+      const double at = x->base[w % BASES] + after_start(x, t.n, w) * sample_us(h, x);
       g_string_append_printf(o, ",\"utc\":%" G_GINT64_FORMAT ",\"utc_at\":%.0f", t.utc, at / 1000);
     }
     if (t.last.utc) {
@@ -674,9 +699,14 @@ char *skim_hd_timesig_json(SkimHdTimesig *h, guint hours, const char *ref, gbool
       num(o, "clock_ppm", c->clock, "%.4f");
       g_string_append_c(o, ',');
       num(o, "carrier_ppb", ppb_off(nr, i, rf), "%.1f");
-      g_string_append_printf(o, ",\"marks\":%u,\"other_second\":%s}", c->marks,
-                             rf >= 0 && c->whole != G_MININT32 && nr->c[rf].whole != G_MININT32 &&
-                             fabs((c->whole - nr->c[rf].whole) * 1e6 - (c->ph - nr->c[rf].ph)) > 600000 ? "true" : "false");
+      gint64 mine, its;                 /* a whole second (or a minute) apart from the reference */
+      const gboolean both = rf >= 0 && cell_whole(nr, c, &mine) && cell_whole(nr, &nr->c[rf], &its);
+      g_string_append_printf(o, ",\"marks\":%u,\"seconds_off\":", c->marks);
+      if (both) {
+        g_string_append_printf(o, "%.0f}", rint((cell_ph(nr, c) - cell_ph(nr, &nr->c[rf])) / 1e6 - (double)(mine - its)) + 0.0);
+      } else {
+        g_string_append(o, "null}");
+      }
     }
     g_string_append_c(o, '}');
   }

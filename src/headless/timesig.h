@@ -21,6 +21,9 @@ G_BEGIN_DECLS
 /* The centre the band is offered at: RTZ's 50 kHz to PCSK225's 225 kHz lie
  * inside it at 192 kHz, and no station's carrier on the centre itself. */
 #define SKIM_TIMESIG_CENTRE_HZ 138000.0
+/* The filter down to 2 kHz: flat to CUT_HZ, its length (its edge at 1.1 kHz). */
+#define SKIM_TIMESIG_CUT_HZ  900.0
+#define SKIM_TIMESIG_TAPS_MS 11.7
 #define SKIM_TIMESIG_HALF_HZ   1000.0   /* what a station takes to each side      */
 #define SKIM_TIMESIG_KEEP_MIN  2880     /* minutes kept for the page (48 h)       */
 #define SKIM_TIMESIG_FILES_DAYS 31      /* … and in the state dir's day files     */
@@ -30,10 +33,11 @@ typedef struct {
   const char     *dir;                  /* the day files' (NULL = none kept)      */
   gboolean        have_pos;
   double          lat, lon;             /* the station's place: the way's length  */
-  double          lat4, lon4;           /* … its 4-character square's centre: what
-                                         * a visitor from outside is told by      */
+  double          lat_out, lon_out;     /* … as visitors from outside have it (the
+                                         * map's centre, WEB-SECURITY.md)         */
   double          clock_ppm;            /* the correction the receivers are tuned
                                          * with (skim_hd_timesig_set_ppm)         */
+  gint64          now_us;               /* 0 = this computer's clock (a gate's)   */
 } SkimHdTimesigConfig;
 
 typedef struct _SkimHdTimesig SkimHdTimesig;
@@ -51,6 +55,8 @@ void     skim_hd_timesig_push_mono(SkimHdTimesig *h, guint b, const float *iq, g
 gboolean skim_hd_timesig_band_used(SkimHdTimesig *h, guint b);
 /* Is this station inside a receiver centre ± what its rate keeps clean? */
 gboolean skim_timesig_covers(double centre, double rate, double hz);
+/* A station's way to a place along the ground, µs. */
+double   skim_timesig_way_us(SkimTsId id, double lat, double lon);
 void     skim_hd_timesig_set_ppm(SkimHdTimesig *h, double ppm);
 /* The main loop, once a second: the finished minutes to the day's file. */
 void     skim_hd_timesig_tick(SkimHdTimesig *h, gint64 now_us);

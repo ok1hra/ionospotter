@@ -107,7 +107,9 @@ static const char DEFAULT_CONFIG[] =
   "# name=centre Hz [modes], in receiver order (RX1 first). At 96 kHz a band\n"
   "# spans its centre +-48 kHz. modes (the band x mode matrix of Settings ->\n"
   "# Bands): cw, rtty, ft8, ft4, js8, wspr, jtty, ohf (cw:v2 = the v0.7 decoder, cw:v4 =\n"
-  "# DeepCW v2 narrow, cw:deepcw = DeepCW v1); none = received, nothing\n"
+  "# DeepCW v2 narrow, cw:deepcw = DeepCW v1); time = the long-wave time signals\n"
+  "# (LF=138000 time at 192 kHz: RTZ, MSF, RBU, DCF77, ALS162, PCSK225; no\n"
+  "# spots, the page Time signals); none = received, nothing\n"
   "# decoded; off keeps the band here without receiving it. At most 8 on — the\n"
   "# board's own receiver has 8 an IP (IonoSpotter's bitstream, [rp] stream=skrs:\n"
   "# as many as the board has slots, 24 on a 122-16, 8 on a 125-14 or a TRX-duo):\n"
@@ -869,6 +871,7 @@ char *skim_hd_band_modes(const SkimHdBand *b, SkimCwEngine dflt) {
   if (b->wspr) { g_string_append_printf(s, "%swspr", s->len ? "," : ""); }
   if (b->jtty) { g_string_append_printf(s, "%sjtty", s->len ? "," : ""); }
   if (b->ohf) { g_string_append_printf(s, "%sohf", s->len ? "," : ""); }
+  if (b->time) { g_string_append_printf(s, "%stime", s->len ? "," : ""); }
   if (!s->len) { g_string_append(s, "none"); }
   if (b->off) { g_string_append(s, ",off"); }
   if (b->worker[0]) { g_string_append_printf(s, " @%s", b->worker); }
@@ -994,7 +997,7 @@ static gboolean band_parse(SkimHdBand *b, const char *name, const char *value,
   char *v = g_strstrip(g_strdup(value));
   char *end = NULL;
   b->centre_hz = g_ascii_strtod(v, &end);
-  if (end == v || b->centre_hz < 100000 || b->centre_hz > 62000000 ||
+  if (end == v || b->centre_hz < SKIM_HD_CENTRE_MIN_HZ || b->centre_hz > 62000000 ||
       (*end && !g_ascii_isspace(*end))) {
     g_free(v);
     return bad(error, path, "band %s=%s: not a centre in Hz", name, value);
@@ -1042,6 +1045,8 @@ static gboolean band_parse(SkimHdBand *b, const char *name, const char *value,
         b->jtty = b->digi_named = TRUE;
       } else if (g_strcmp0(t, "ohf") == 0) {
         b->ohf = b->digi_named = TRUE;
+      } else if (g_strcmp0(t, "time") == 0) {
+        b->time = b->digi_named = TRUE;
       } else if (g_strcmp0(t, "none") == 0) {
         b->digi_named = TRUE;                   /* nothing decoded: the matrix's empty row */
       } else if (g_strcmp0(t, "off") == 0) {
@@ -1099,11 +1104,19 @@ static gboolean band_parse(SkimHdBand *b, const char *name, const char *value,
         }
       } else {
         ok = bad(error, path, "band %s: mode \"%s\" (cw, cw:v3, cw:v4, cw:v2, cw:deepcw, rtty, ft8, "
-                 "ft4, js8, wspr, jtty, ohf, none, off, "
+                 "ft4, js8, wspr, jtty, ohf, time, none, off, "
                  "@worker, ip=a|b|ab, in=1|2, rate=…, phase=…, utc=…)", name, t);
       }
     }
     g_strfreev(m);
+    /* the time signals are measured against each other and this PC's clock:
+     * one antenna's own IQ, where the radio is (docs/TIMESIGNALS.md) */
+    if (ok && b->time && b->worker[0]) {
+      ok = bad(error, path, "band %s: time (the time signals) is decoded on the PC with the radio — no @%s", name, b->worker);
+    }
+    if (ok && b->time && b->phased) {
+      ok = bad(error, path, "band %s: time (the time signals) takes one antenna — no ip=ab, no in=12", name);
+    }
     if (ok && !b->cw && !b->rtty && !b->digi_named) {   /* "off" / "@x" / ip= alone: CW */
       b->cw = TRUE;
       b->cw_engine = dflt;
@@ -2881,12 +2894,13 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     /* a worker's bands ([radio] type=hub) and its fragment's at the hub
      * ([cluster]): each at the rate the hub receives it — the hub's own
      * bitstream's or its second IP's (several, 2026-12-17) */
-    if (b->own_rate && !h->rp_skrs && !hub_rates) {
+    const gboolean own = h->rp_skrs || hub_rates || (b->time && h->source == SKIM_HD_SOURCE_MOCK && b->own_rate % h->rate == 0);
+    if (b->own_rate && !own) {
       ok = bad(error, path, "band %s: rate= is IonoSpotter's own bitstream's — [rp] stream=skrs "
                "(else a band takes its IP's rate)", keys[i]);
       break;
     }
-    b->rate = h->rp_skrs || hub_rates ? (b->own_rate ? b->own_rate : h->rate) : b->ip ? h->rp_b_rate : h->rate;
+    b->rate = own ? (b->own_rate ? b->own_rate : h->rate) : b->ip ? h->rp_b_rate : h->rate;
     if (h->rp_skrs) { b->ip = 0; }             /* SKRS has no IPs: every slot from host */
     if (h->rp_split) { b->input = b->ip; }     /* two antennas: the IP names the input */
     {                                          /* [phase.<band>]: its own weight, memories */
@@ -3014,10 +3028,11 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
   }
   if (ok) {                                    /* what runs, from the bands received */
     gboolean a8 = FALSE, a4 = FALSE, aj = FALSE, aw = FALSE;
-    h->jtty = h->ohf = FALSE;
+    h->jtty = h->ohf = h->time = FALSE;
     for (guint i = 0; i < h->nb; i++) {
       h->jtty |= h->band[i].jtty;
       h->ohf |= h->band[i].ohf;
+      h->time |= h->band[i].time;
       a8 |= h->band[i].ft8;
       a4 |= h->band[i].ft4;
       aj |= h->band[i].js8;
