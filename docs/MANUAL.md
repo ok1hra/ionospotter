@@ -346,7 +346,7 @@ Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 k
 
 **Two antennas** — set the antenna of the LF row to *both — the better*. It takes two receivers (two slots on IonoSpotter's own bitstream). The antennas are not combined as on the other bands, since that would move the seconds: each is decoded by itself, and every station is taken from the antenna whose second scatters less. The choice follows the last 15 minutes and changes only for a clearly better antenna; a minute the chosen one misses comes from the other. If the second antenna stops coming, the page says so and goes on with the first.
 
-**The clocks** — a row a station, the strongest first, those not heard last. The row marked **best** is the strongest signal that is read; it is marked in the other tables too. A click on a station's name opens the waterfall on its carrier, for the European ones with the [TIME palette](#the-time-palette).
+**The clocks** — a row a station, the strongest first, those not heard last. The row marked **best** is the strongest signal that is read; it is marked in the other tables too. A click on a station's name or the waterfall icon before it opens the waterfall on its carrier, for the European ones with the [TIME palette](#the-time-palette).
 
 - **state** — *no carrier*, *carrier* (its seconds are not found yet), *seconds*, *read once* (a whole code), *locked* (a second code said the same time). From the start to *locked* takes some three minutes.
 - **late by** — its second against the reference's, both signals' ways to the station taken off; + is late. The reference is the best received, or the one picked in *Compared with*.

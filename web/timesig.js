@@ -104,7 +104,7 @@ const TimeSig = (() => {
     return sorted(d).map((s) => {
       const hz = `<small class="mut">${esc(fmtKhz(Math.round(s.hz) / 1000, null))} kHz</small>`;
       const pal = typeof TimePal !== 'undefined' && TimePal.has(s.key);
-      const who = `<td class="l">${s.rx ? `<a href="#listen=${Math.round(s.hz)}&amp;mode=TIME" data-wf="${esc(s.key)}" title="${pal ? 'the waterfall on its carrier, with the palette TIME: how it is read' : 'the waterfall on its carrier'}"><b>${esc(s.name)}</b></a>` : `<b>${esc(s.name)}</b>`} ${hz}${tag(d, s)}</td>`;
+      const who = `<td class="l">${s.rx ? `<a class="ts-wf" href="#listen=${Math.round(s.hz)}&amp;mode=TIME" data-wf="${esc(s.key)}" title="${pal ? 'the waterfall on its carrier, with the palette TIME: how it is read' : 'the waterfall on its carrier'}">${SkTheme.icon('waterfall')}<b>${esc(s.name)}</b></a>` : `<b>${esc(s.name)}</b>`} ${hz}${tag(d, s)}</td>`;
       if (!s.rx) return `<tr class="off">${who}<td class="l mut" colspan="${ab ? 8 : 7}">outside the band at its rate</td><td class="l mut">${esc(s.place)}</td></tr>`;
       const [word, cls, tip] = STATE[s.state] || [s.state, '', ''];
       const m = s.min, ref = d.ref === s.key;
@@ -296,9 +296,9 @@ const TimeSig = (() => {
   on('#time-now', 'click', (e) => {
     const a = e.target.closest('[data-wf]'), s = a && S.d && S.d.stations.find((x) => x.key === a.dataset.wf);
     if (!s || e.ctrlKey || e.metaKey || e.shiftKey || typeof Wf === 'undefined') return;
-    e.preventDefault();
-    const b = (status.bands || []).find((x) => x.centre_hz && x.ksps && Math.abs(s.hz - x.centre_hz) < x.ksps * 500 && S.d.bands.some((y) => y.band === x.band));
+    const b = S.d.bands.find((x) => Math.abs(s.hz - x.centre_hz) < x.rate / 2);   // not status.json's ksps: 0 until the radio streams
     if (!b) return;
+    e.preventDefault();
     show('waterfall');
     Wf.listen(b.band, s.hz, 'TIME', s.key);
   });

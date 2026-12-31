@@ -949,6 +949,10 @@ td.bad, .bad { color: var(--bad); } .ok { color: var(--ok); }
 .grid tr.ts-best td { background: var(--accent-soft); }
 .grid tr.ts-best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .ts-tag { display: inline-block; padding: 0 var(--space-3); border-radius: var(--radius-tag); background: var(--accent-fill); color: var(--text-on-fill); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+/* a station's name leads to the waterfall: its icon before it, only the name underlined */
+.ts-wf { display: inline-block; line-height: var(--ctl-dense); margin: calc(-1 * var(--space-1)) 0; text-decoration: none; }
+.ts-wf .ico { margin-right: var(--space-3); color: var(--accent-text); } .ts-wf b { text-decoration: underline; text-underline-offset: 2px; }
+.ts-wf:hover .ico { color: var(--text); }
 .ts-ref { display: inline-flex; align-items: center; gap: var(--space-3); }
 .ts-clock, .ts-dev { font-variant-numeric: tabular-nums; }
 #time-now td.ts-clock, #time-now td.ts-dev b { color: var(--text); }
