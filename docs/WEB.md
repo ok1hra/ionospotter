@@ -91,6 +91,7 @@ read it before touching a stylesheet or the page's HTML** (the skill
 | `web/link.js`, `web/link.html` | the link ([LINK.md](LINK.md)) |
 | `web/linkmap.js`, `web/linkmap.html` | the map in another application's frame ([LINK.md](LINK.md), "The map in a frame") |
 | `web/dbsearch.js`, `web/voacap.js` | the spot search, the VOACAP layer and wheel |
+| `web/timesig.js` | Time signals (`#tab-time`, `/api/time`): the clocks, how far apart they are, the codes; its button `#nav-time` only while status.json's `timesig` is on ([TIMESIGNALS.md](TIMESIGNALS.md)) |
 | `web/cw-palette.js`, `web/cw/`, `web/cwformer/` | the CW palette: DeepCW and CWformer, their workers, CWformer's files and ONNX Runtime Web (WATERFALL.md) |
 | `src/headless/web.c` | the server: its own connections, seats, sign-in, the manager's gate, static files, gzip, `ops`, the hooks into the program |
 | `src/headless_main.c` | the bodies: `web_status` + `status_public`, `web_stats` + `stats_public`, `spot_json` (/api/spots), `map_centre`, the POSTs |
@@ -404,7 +405,7 @@ wide window".
 
 The page is never wider than the screen: under 672 px the pages' rail
 (`#nav`) is a bar along the bottom edge — Status, Statistics, Waterfall,
-Settings, and More (`#nav-more`), which opens the rest as a sheet — the
+Time signals (while a band decodes them), Settings, and More (`#nav-more`), which opens the rest as a sheet — the
 header's readings scroll in a row of their own, the waterfall's groups each
 in its row, wide tables in their boxes. Every page is checked at 390 px by
 `tools/design/check.mjs` (DESIGN.md).

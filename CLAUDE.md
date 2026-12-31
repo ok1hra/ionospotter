@@ -413,6 +413,13 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   `OHF_DIALS` must stay equal (`tools/ohf-dials.py`). A spot says only kind
   and size; texts and files stay on the state disk, for the manager only.
   libohf is never linked or shipped (`ohf-ref` only). → docs/OHF.md.
+- **The long-wave time signals** (a band's `time`, off; `LF=138000
+  time,rate=192`; `src/headless/timesig_dec.c`, `timesig.c`, `timesig_synth.c`
+  = the test signal only; `web/timesig.js`, `/api/time`) — RTZ … PCSK225 in one
+  192-kHz band, each decoded and its second timed; two stations are compared on
+  the same samples, never by the PC's clock. One antenna, never a worker; no
+  spots (`time_only`); from outside whole milliseconds. Gates `timesig`,
+  `timesig-band`, `config`. → docs/TIMESIGNALS.md.
 - **The igate** (`[aprsis]`, `[sondehub]`, off; `[feed] aprsis=`,
   `sondehub=`; `src/headless/igate.c`, `js8_aprs.c`) — OHF's OHFD frames
   and APRS stream and JS8's @APRSIS go to APRS-IS and SondeHub, receive
