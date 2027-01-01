@@ -218,7 +218,8 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
   i5-10210U; RTTY adds about 7.5 % of a core a band. CW v4.1 costs about
   0.6 ms of CPU per keyed channel and second of audio on AVX2 (about three
   times v3 on a busy band), about 0.4 ms on a CPU with VNNI, where it runs in
-  int8 (Intel since the 10th generation, AMD since Zen 4); Settings → Decoders measures what this machine
+  int8 (Intel since the 11th generation and the 10th's Ice Lake, AMD since
+  Zen 4); Settings → Decoders measures what this machine
   carries, and every setting that costs CPU is marked there. A busy band's
   FT8 + FT4 take about a fifth of a core.
 
