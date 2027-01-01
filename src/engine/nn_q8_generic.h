@@ -24,9 +24,10 @@ static inline I8 idp(I8 a, I8 u, I8 s) {
   int8_t w[32];
   memcpy(x, &u, 32);
   memcpy(w, &s, 32);
+  /* a loop, not the four products written out: those end GCC 14.2 at -O2
+   * with an internal error (expand_expr_real_2) */
   for (int i = 0; i < 8; i++)
-    a.v[i] += x[4 * i] * w[4 * i] + x[4 * i + 1] * w[4 * i + 1] + x[4 * i + 2] * w[4 * i + 2] +
-              x[4 * i + 3] * w[4 * i + 3];
+    for (int j = 4 * i; j < 4 * i + 4; j++) a.v[i] += x[j] * w[j];
   return a;
 }
 static inline void iround8(V8 v, int add, uint8_t *q) {
