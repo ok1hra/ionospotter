@@ -15,7 +15,8 @@
  * prefix (us_territory) — map.js's locate the same; a change to that logic
  * = a new LOCATE_REV (the spot database's continents are made again).
  * Since 2027-01-01 a call those two files give nothing is looked up in our own
- * web/map/dxcc_more.js (9W, BX, ZM, 4K …; Tuvalu's label).
+ * web/map/dxcc_more.js (DXCC_MORE: 9W, BX, ZM, 4K …; Tuvalu's label), and its
+ * DXCC_FIRST is asked before them (EC8, CQ3, R2F … had another country).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -27,13 +28,15 @@
 
 #define RES "/ionospotter/web/map/"
 #define RES_CONT "/ionospotter/web/cont.js"
-#define LOCATE_REV "locate 2027-01-01 more"   /* in the signature: this file's own logic */
+#define LOCATE_REV "locate 2027-01-01 first"   /* in the signature: this file's own logic */
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
 static GHashTable *pfx;      /* prefix → Dxcc (the first label of a prefix) */
 static GHashTable *alias;    /* alias prefix → canonical prefix             */
 static guint alias_max;      /* the longest alias prefix                    */
+static GRegex *first_re;     /* DXCC_FIRST in one: a group a label (dxcc_more.js) */
+static GPtrArray *first_lab; /* … the labels, in the groups' order           */
 static GHashTable *more;     /* a prefix those two lack → its label's (dxcc_more.js) */
 static GPtrArray *order;     /* the Dxcc in the labels' order (skim_hd_dxcc_nth) */
 static GHashTable *cont;     /* DXCC prefix → its continent (cont.js's LIST) */
@@ -95,11 +98,11 @@ static void load_labels(const char *js) {
   }
 }
 
-/* dxcc_more.js: "  '9M6': '9W6 9W8'," inside DXCC_MORE = { … }, then its labels */
-static void load_more(void) {
-  char *js = res_text(RES "dxcc_more.js");
-  if (!js) { return; }
-  const char *p = strstr(js, "DXCC_MORE = {");
+/* a row "  'LABEL': '…'," of a table "NAME = {" … "};" */
+typedef void (*RowFn)(const char *label, const char *text, gpointer user);
+
+static void table_rows(const char *js, const char *name, RowFn fn, gpointer user) {
+  const char *p = strstr(js, name);
   const char *end = p ? strstr(p, "};") : NULL;
   if (p && end) {
     char *sect = g_strndup(p, (gsize)(end - p));
@@ -108,9 +111,7 @@ static void load_more(void) {
     g_regex_match(re, sect, 0, &mi);
     while (g_match_info_matches(mi)) {
       char *label = g_match_info_fetch(mi, 1), *list = g_match_info_fetch(mi, 2);
-      char **ps = g_strsplit(list, " ", -1);
-      for (char **q = ps; *q; q++) { g_hash_table_replace(more, g_strdup(*q), g_strdup(label)); }
-      g_strfreev(ps);
+      fn(label, list, user);
       g_free(label);
       g_free(list);
       g_match_info_next(mi, NULL);
@@ -119,6 +120,42 @@ static void load_more(void) {
     g_regex_unref(re);
     g_free(sect);
   }
+}
+
+static void more_row(const char *label, const char *list, gpointer user) {
+  (void)user;
+  char **ps = g_strsplit(list, " ", -1);
+  for (char **q = ps; *q; q++) { g_hash_table_replace(more, g_strdup(*q), g_strdup(label)); }
+  g_strfreev(ps);
+}
+
+static void first_row(const char *label, const char *pattern, gpointer user) {
+  GString *re = user;
+  g_string_append(re, re->len ? "|(" : "(");
+  for (const char *c = pattern; *c; c++) {      /* a row is one group: its own brackets take none */
+    g_string_append_c(re, *c);
+    if (*c == '(') { g_string_append(re, "?:"); }
+  }
+  g_string_append_c(re, ')');
+  g_ptr_array_add(first_lab, g_strdup(label));
+}
+
+/* dxcc_more.js: what the map's other two files have wrong (DXCC_FIRST) or do
+ * not know (DXCC_MORE), and the labels they lack */
+static void load_more(void) {
+  char *js = res_text(RES "dxcc_more.js");
+  if (!js) { return; }
+  table_rows(js, "DXCC_MORE = {", more_row, NULL);
+  GString *re = g_string_new(NULL);
+  table_rows(js, "DXCC_FIRST = {", first_row, re);
+  if (re->len) {
+    g_string_prepend(re, "^(?:");
+    g_string_append_c(re, ')');
+    GError *err = NULL;
+    first_re = g_regex_new(re->str, G_REGEX_OPTIMIZE, 0, &err);
+    if (!first_re) { g_warning("dxcc_more.js: %s", err->message); g_error_free(err); }
+  }
+  g_string_free(re, TRUE);
   load_labels(js);
   g_free(js);
 }
@@ -190,6 +227,7 @@ static gpointer load(gpointer unused) {
   alias = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   cont = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   sum = g_checksum_new(G_CHECKSUM_SHA256);
+  first_lab = g_ptr_array_new();
   more = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   char *js = res_text(RES "map50.js");
   load_labels(js);
@@ -327,6 +365,19 @@ static const Dxcc *by_more(const char *s) {
   return NULL;
 }
 
+/* the prefixes the aliases give to another country (EC8, CQ3, R2F …), asked
+ * first; the one group that matched names the label */
+static const Dxcc *by_first(const char *s) {
+  GMatchInfo *mi = NULL;
+  const Dxcc *d = NULL;
+  if (first_re && g_regex_match(first_re, s, 0, &mi)) {
+    const int k = g_match_info_get_match_count(mi) - 2;    /* the highest group that matched */
+    if (k >= 0 && k < (int)first_lab->len) { d = g_hash_table_lookup(pfx, g_ptr_array_index(first_lab, k)); }
+  }
+  g_match_info_free(mi);
+  return d;
+}
+
 /* one part's DXCC */
 static const Dxcc *part_land(const char *base) {
   /* normalize: A-Z, 0-9 and / only */
@@ -335,7 +386,8 @@ static const Dxcc *part_land(const char *base) {
     if (g_ascii_isupper(*c) || g_ascii_isdigit(*c) || *c == '/') { g_string_append_c(b, *c); }
   }
   char terr[8];
-  const Dxcc *d = us_territory(b->str, terr) ? g_hash_table_lookup(pfx, terr) : NULL;
+  const Dxcc *d = by_first(b->str);
+  if (!d && us_territory(b->str, terr)) { d = g_hash_table_lookup(pfx, terr); }
   if (!d) {
     /* a label the call itself begins with outranks the alias's when it is
      * not shorter ("K", "F", "VK", "PY" … took KH6, FG, VK9N, PY0F …) */

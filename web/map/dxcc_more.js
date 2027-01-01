@@ -1,12 +1,78 @@
-// Prefixes the map's other two files do not know (map50.js, dxcc_prefix_aliases.js —
-// IP-rotator's, never edited): 9W2AB, BX1AA, ZM4T, 4K6FO had no country at all (Dan,
-// 2027-01-01). Asked only for what those two give none, so no plain call that has a
-// country can change by a line here (a portable one goes by its part: OK1HRA/4K). Longest first: 9W6 before 9W.
-// Checked against AD1C's cty.dat (country-files.com, 31 December 2026).
-// src/headless/dxcc.c reads the same two tables by their form, a row a label:
-// keep "LABEL: 'PREFIX PREFIX'," and [lat×100,lon×100,"PREFIX",area,"Name"].
+// What the map's other two files (map50.js, dxcc_prefix_aliases.js — IP-rotator's,
+// never edited) have wrong or do not know. Checked against AD1C's cty.dat
+// (country-files.com, 31 December 2026).
+// src/headless/dxcc.c reads the tables of this file by their form, a row a label:
+// keep "  'LABEL': '…'," and [lat×100,lon×100,"PREFIX",area,"Name"].
+
+// Asked FIRST: the prefixes those two give to another country — EC8 was Spain and not
+// the Canaries, CQ3 Portugal and not Madeira, R2F Russia and not Kaliningrad, BU2 China
+// and not Taiwan, AL7 … the USA and not Alaska (Dan, 2027-01-01). A label: the
+// beginnings of its calls, as a regular expression (JavaScript's and PCRE's alike); the
+// first row that fits wins, so a longer one stands above (BV9P above BV).
+const DXCC_FIRST = {
+  '1A1': 'B[M-QU-X]9S|9M0',
+  'BV9P': 'B[M-QU-X]9P',
+  'BV': 'B[M-QU-X]',
+  '9M6': '9M[68]',
+  '9M2': '9M',
+  'EA6': '(A[MNO]|E[A-H])6',
+  'EA8': '(A[MNO]|E[A-H])8',
+  'EA9': '(A[MNO]|E[A-H])9',
+  'CT3': 'C(Q[239]|[RS][39]|T[39])',
+  'CU': 'C(Q[18]|R[128]|S[48]|T8)',
+  'UA2': '(R[A-Z]?|U)2[FK]|RA2|U[A-I]2',
+  'UA/E': '(R[A-Z]?|U[A-I]?)[89][FGX]',
+  'R1FJ': 'RI1F',
+  'GD': '[GM]T',
+  'GI': '[GM]N',
+  'GJ': '[GM]H',
+  'GM': 'GS|M[AS]',
+  'GU': '[GM]P',
+  'GW': '[GM]C',
+  'HB0': 'HE0',
+  'IS0': 'IM0|IW0[U-Z]',
+  'OH0': 'O[FGI]0',
+  'OY': 'OW',
+  'SV5': 'J45|S[V-Z]5',
+  'SV9': 'J49|S[V-Z]9',
+  'KH7K': '[ANW]H7K',
+  'HL': 'KL9K',
+  'KL': '[ANW]L',
+  'JD1/O': 'JD1',
+  'CE0X': '(3G|C[A-E]|X[QR])0X',
+  'CE0Z': '(3G|C[A-E]|X[QR])0Z|CE0I',
+  'CE0Y': '(3G|C[A-E]|X[QR])0',
+  'VP0H': 'CE9|XR9',
+  'HC8': 'HD8',
+  'HK0M': 'H[JK]0M',
+  'HK0A': '(5[JK]|H[JK])0',
+  'TI9': 'TE9',
+  'XA4': '(4[A-C]|6[D-J]|X[A-I])4',
+  'YV0': '(4M|Y[V-Y])0',
+  'PY0S': '(P[P-Y]|Z[V-Z])0Z?S',
+  'PY0T': '(P[P-Y]|Z[V-Z])0Z?T',
+  'PY0F': '(P[P-Y]|Z[V-Z])0Z?[FR]|[PZ]Y0Z',
+  'FT/G': 'FT[0-9]G',
+  'FT/J': 'FT[0-9][EJ]',
+  'FT/T': 'FT[0-9]T',
+  'FT5W': 'FT[0-9]W',
+  'FT5X': 'FT[0-9]X',
+  'FT5Z': 'FT[0-9]Z',
+  'E51S': 'E5',
+  'VK9C': '(AX|V[IKZ])9(F?C|KC|Z?Y)',
+  'VK9L': '(AX|V[IKZ])9F?L',
+  'VK9M': '(AX|V[IKZ])9M',
+  'VK9W': '(AX|V[IKZ])9(F?W|Z)',
+  'VK9X': '(AX|V[IKZ])9[FK]?X',
+  'VK9N': '(AX|V[IKZ])9',
+  'ZS8': 'Z[R-U]8',
+};
+
+// Asked LAST: the prefixes those two do not know — 9W2AB, BX1AA, ZM4T, 4K6FO had no
+// country at all (Dan, 2027-01-01). Only for what they give none, so no plain call that
+// has a country can change by a line here (a portable one goes by its part: OK1HRA/4K).
+// Longest first: 9W6 before 9W.
 const DXCC_MORE = {
-  '1A1': 'BW9S BX9S',
   '3B6': '3B7',
   '3V': 'TS',
   '4J': '4K',
@@ -25,8 +91,6 @@ const DXCC_MORE = {
   '9V': 'S6',
   '9Y': '9Z',
   'AP': '6P 6Q 6R 6S AQ AR',
-  'BV': 'BW BX',
-  'BV9P': 'BW9P BX9P',
   'BY': '3H 3I 3J 3K 3L 3M 3N 3O 3P 3Q 3R 3S 3T 3U BB BC BE BF BK BZ',
   'C9': 'C8',
   'CN': '5E 5F 5G',
@@ -48,12 +112,9 @@ const DXCC_MORE = {
   'PJ7': 'PJ0 PJ8',
   'S2': 'S3',
   'SV': 'SW',
-  'SV5': 'SW5',
-  'SV9': 'SW9',
   'T6': 'YA',
   'UA/AS': 'U0 U8 U9',
   'UA/E': 'U1 U2 U3 U4 U6 U7',
-  'UA2': 'U2F U2K',
   'UK': 'UJ UL UM',
   'UN': 'UO UP UQ',
   'UR': 'U5',
@@ -65,14 +126,12 @@ const DXCC_MORE = {
   'YB': 'PK PL PM PN PO',
   'YI': 'HN',
   'YV': 'YX',
-  'YV0': 'YX0',
   'ZB2': 'ZB ZG',
   'ZL': 'ZK ZM',
   'ZL7': 'ZM7',
   'ZL8': 'ZM8',
   'ZL9': 'ZM9',
   'ZS': 'H5 S4 S8 V9 ZR',
-  'ZS8': 'ZR8',
 };
 // DXCCs map50.js has no label for (Antarctica has none on purpose: no prefix is its own)
 const DXCC_PREFIX_LABELS_MORE = [

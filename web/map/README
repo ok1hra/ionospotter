@@ -7,8 +7,9 @@ map50.js        LAND_OUTLINES (land, Natural Earth 1:50m countries), COUNTRY_BOR
 dxcc_prefix_aliases.js  a call's prefix → its DXCC label (canonicalizeDxccPrefixAlias).
 states.js       STATE_ABBR_LABELS — US states / VE provinces for the prefix layer.
 
-dxcc_more.js    IonoSpotter's own, not from IP-rotator: the prefixes the two above lack
-                (9W, BX, ZM, 4K …) and a label map50.js has not (Tuvalu). Keep it.
+dxcc_more.js    IonoSpotter's own, not from IP-rotator: the prefixes the two above give to
+                another country (EC8, CQ3, R2F …) or lack (9W, BX, ZM, 4K …), and a label
+                map50.js has not (Tuvalu). Keep it.
 
 The first three are taken from the IP-rotator web filesystem of 2026-09-13; a new copy replaces
 these files as they are.
