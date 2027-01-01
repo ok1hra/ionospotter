@@ -709,7 +709,7 @@ table.grid.share-edit { width: auto; min-width: min(100%, 34em); }
 .ohf-dials td.no { color: var(--text-3); }
 .ohf-dials tr.off td:not(:first-child) { opacity: .5; }
 .ohf-dials tr.bs td { border-top: 1px solid var(--text-2); }
-#tab-settings, #tab-stats, #tab-time, #tab-log, .pad { padding: var(--space-5) var(--space-5); }
+#tab-settings, #tab-stats, #tab-time, .pad { padding: var(--space-5) var(--space-5); }
 /* the search over Settings (app.js SetFind): a field over the tabs, what it found under it, the setting it leads to lit */
 .set-find { position: relative; z-index: 3; max-width: 560px; margin: 0 0 var(--space-5); }
 .set-find > .ico { position: absolute; left: var(--space-4); top: calc((var(--size-md) - var(--size-icon)) / 2); color: var(--text-2); pointer-events: none; }
@@ -735,10 +735,12 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 .set-grid fieldset { margin-bottom: 0; }
 .ant-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 420px)); gap: 0 var(--space-5); }
 /* the parts of Settings (app.js showPane): a list down the left with the part beside it (list and detail);
- * on a tablet and a phone a row that scrolls sideways. The buttons under them serve every part. */
+ * on a tablet and a phone a row that scrolls sideways. The buttons under them serve every part but the Log,
+ * which stands apart: nothing is set there. */
 .set-tabs { display: flex; gap: 0; margin: 0 0 var(--space-5); overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line-2); }
 .set-tabs::-webkit-scrollbar { display: none; }
 .set-tabs button { position: relative; flex: none; display: flex; align-items: center; min-height: var(--size-md); padding: 0 var(--space-5); border: 0; background: transparent; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.set-tabs button[data-pane=log] { margin-left: var(--space-6); }
 .set-tabs button:hover { color: var(--text); background: var(--hover); }
 .set-tabs button:focus-visible { outline-offset: -2px; }
 .set-tabs button.on { color: var(--text); font-weight: var(--weight-strong); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -752,6 +754,7 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
   .set-find { position: sticky; top: calc(var(--hdr-h, var(--shell-bar)) + var(--space-3)); width: 176px; margin-bottom: calc(-1 * var(--size-md)); }
   .set-found { right: auto; width: 560px; }
   #settings > .set-tabs { grid-column: 1; grid-row: 1 / span 9; margin-top: calc(var(--size-md) + var(--space-5)); position: sticky; top: calc(var(--hdr-h, var(--shell-bar)) + var(--size-md) + var(--space-6)); flex-direction: column; box-shadow: inset 1px 0 0 var(--line-2); overflow: visible; }
+  .set-tabs button[data-pane=log] { margin: var(--space-6) 0 0; }
   .set-tabs button.on { background: var(--selected); box-shadow: inset 3px 0 0 var(--accent); }
 }
 /* a note under a field or a tile: its first sentence in sight, the rest under "(i) more" (app.js noteFold);
@@ -1935,6 +1938,6 @@ li.fail .rp-st { color: var(--bad-text); }
 #rp-said .warn { color: var(--warn); }
 #settings .rp-sb .rp-take { flex: 0 1 auto; }
 .rp-go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); margin: var(--space-2) 0 var(--space-4); }
-/* the Log tab: this PC's or a worker's (the cluster) */
+/* Settings → Log: this PC's or a worker's (the cluster) */
 .log-src { font-size: var(--type-body-size); color: var(--text-2); padding-bottom: var(--space-3); }
 .log-src .seg { vertical-align: middle; margin: 0 var(--space-3); }

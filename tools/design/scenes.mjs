@@ -289,7 +289,11 @@ export const SCENES = {
   saving: { views: MAIN, run: async (p) => { await settings('station')(p); await change(p); await p.eval("document.querySelector('#settings .actions .primary').click()"); await pause(500); } },
   // a band's conditions, out of its row in the ladder
   conditions: { views: MAIN, run: async (p) => { await p.until("document.querySelector('#ladder button[data-prop]')"); await p.eval("document.querySelector('#ladder button[data-prop]').click()"); await p.until("document.querySelector('#prop-body svg')", 5000); await pause(300); } },
-  log: { views: MAIN, run: async (p) => { await tab('log')(p); await pause(1200); } },
+  log: { views: MAIN, run: settings('log') },
+  // … a hub's: the buttons over it pick this PC or a worker
+  'log-hub': { views: MAIN, ready: "document.querySelector('#log-src button')", run: async (p) => {
+    await p.eval("{ const real = getJSON; getJSON = async (u, ...a) => { if (u.startsWith('api/log?worker=')) return real('api/log'); const d = await real(u, ...a); if (u === 'status.json') d.hub = { workers: [{ name: 'pc2', addr: '192.168.1.30', bands: [], assigned: 0, mbps: 0, dropped: 0, spots: 0 }] }; return d; }; }");
+    await settings('log')(p); } },
   // Statistics → Passed on, the messages opened (station.sh's are invented)
   passed: { views: MAIN, ready: "document.querySelectorAll('#igate-msgs-t tr').length > 6", wait: 600,
     run: async (p) => { await tab('stats')(p); await p.until("document.querySelector('#chart-spots svg') && !document.querySelector('#card-igate').hidden"); await p.eval("document.querySelector('#igate-msgs').open = true"); await pause(800); await p.eval("document.querySelector('#card-igate').scrollIntoView()"); } },

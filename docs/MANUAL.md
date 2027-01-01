@@ -32,11 +32,11 @@ The page shows itself differently to three kinds of visitors.
 | --- | --- | --- |
 | At home | An address from `free_from` (by default the private networks: your LAN) | Status, Statistics and the Waterfall in full, every machine reading included |
 | From outside | Any other address | The page, but status, spots and the waterfall only after signing in with a callsign; of the machine readings only the CPU load and lost IQ; may have to wait for a free seat |
-| Manager | An address from `settings_from`, signed in with the manager's password | Everything above plus **Settings** and **Log** |
+| Manager | An address from `settings_from`, signed in with the manager's password | Everything above plus **Settings**, the log in it |
 
 ### Signing in as a visitor
 
-A visitor from outside sees a sign-in card over the page's picture. They type their callsign (3–15 characters of A–Z, 0–9 and `/`, at least one digit and one letter) and get a cookie valid for 30 days. Their call then shows in the header, and if they are in another DXCC entity a star marks them on the map. The station's manager sees every visit in the Log tab and in Statistics.
+A visitor from outside sees a sign-in card over the page's picture. They type their callsign (3–15 characters of A–Z, 0–9 and `/`, at least one digit and one letter) and get a cookie valid for 30 days. Their call then shows in the header, and if they are in another DXCC entity a star marks them on the map. The station's manager sees every visit in Settings → Log and in Statistics.
 
 When the station limits its visitors (Settings → Visitors → Access), each browser window holds a *seat*. A full station shows an "access" card that says why (one window per address, all seats taken, or the time limit reached) and retries every 15 seconds by itself.
 
@@ -89,7 +89,7 @@ The pages stand down the left edge, an icon over its name; the one open is lit a
 - **Fast RX** — one of the board's fast receivers in a window of its own, heard with little delay (see *Fast RX: a receiver of its own* under Waterfall). Shown only where the board runs the bitstream with them and this address may use them.
 - **Panorama** — the IonoSpotter Panorama, the spots of many stations on one page ([its chapter](#the-ionospotter-panorama)), at ionospotter.remoteqth.com.
 - **Tour** — a guided tour of the tab you are on. The page dims around one part at a time and a card says what it is; *Got it — next*, *Back*, *End the tour* or Esc.
-- **Manager** — the manager's sign-in (only for addresses that may manage); once signed in, **Settings** and **Log** join the menu.
+- **Manager** — the manager's sign-in (only for addresses that may manage); once signed in, **Settings** joins the menu (the program's log is in it, its last tab).
 - **About** — who made IonoSpotter and on whose decoders it runs, with every licence.
 - **Web** — the project's page ([ok1hra.github.io/ionospotter](https://ok1hra.github.io/ionospotter)): what it is, the download, this manual and the sources.
 
@@ -516,7 +516,7 @@ Settings is one form in seven tabs, ordered by the questions a manager asks: who
 - A blank field means the default.
 - Uploads (the page's picture, the good-calls file) and a password change take effect at once, outside Save.
 
-The buttons under every tab: **Save and restart** (the summary above, then the restart), **Discard changes** (back to what is saved), **Restart** (the program, without changing anything), **Export config** (the configuration file as it is saved) and **Import config…** (a file loaded into the form, for you to review and save).
+The buttons under every tab but the Log: **Save and restart** (the summary above, then the restart), **Discard changes** (back to what is saved), **Restart** (the program, without changing anything), **Export config** (the configuration file as it is saved) and **Import config…** (a file loaded into the form, for you to review and save).
 
 ### Advanced settings
 
@@ -553,6 +553,12 @@ Each tile has its own on/off switch where it can be off; a tile that is off is d
 **Find a setting** over the list of tabs takes you to one by a piece of its name: type *addr* and it lists every address there is, with its tab and tile. It looks into the notes too, and knows the names of the keys in `headless.ini`. The arrows and Enter, or a click, open the right tab, show the advanced settings if it is one of them, and light the field up. The key **/** jumps into it.
 
 ![Find a setting: "addr" typed, every address listed with its tab and tile](manual/set-find.png)
+
+### Log
+
+**Log**, apart under the seven tabs, is the one place in Settings where nothing is set, so it has no Save under it. It shows the program's own log as it runs, newest at the bottom (on a hub with workers, the buttons over it pick **this PC** or a worker: its last 200 lines, its start included — a worker's warnings also appear in the hub's own log as *worker pc2: …*), and three tables: **The ten who stayed longest** (every visit the log keeps, summed a call, without the station's own call), **Visitors signed in from outside the LAN** (`visitors.tsv` in the state directory: call, address, time and the waterfall windows and sound they watched for 10 s or more) and **Refused sign-ins** (`visitors-failed.tsv`). The one-time setup code for the manager's password appears in the log until a password is set.
+
+A Red Pitaya that IonoSpotter manages (agent 0.13) sends its own log here too: *redpitaya: its agent, 17:37:31Z: …* is a line of the board's program, *its kernel* an error of the board's system, with the time it was written there. The board forgets its log at every restart, so this is where to look when it restarted by itself — everything it sent, the system's ordinary messages included, is in `rp-log.txt` in the state directory.
 
 ### The tabs as they look
 
@@ -722,7 +728,7 @@ A Red Pitaya streams to one program at a time. When a station has more bands tha
 - it takes up to *At most* bands (Settings → System → Other spotters; empty = a quarter of its CPUs), and asks for its **own** bands first — so a helper set up for 20 m gets 20 m when the hub offers it;
 - the hub's decoding settings apply to them, and its spots go up to the hub, which sends them out on **its** telnet feed, RBN port, PSK Reporter and archive, under **its** call — the station stays one point to connect to;
 - it takes the hub's whole configuration but the hub's own machine (the receiver, the board, the page, the feed's ports, the uploads, the archive, the recording and the database stay the hub's), and the files the hub's decoders read — the call list (MASTER.SCP), the good calls, the Gated rule's patterns and the hub's own dictionary — so it decodes as the hub would; a change on the hub's page reaches it within a minute (the good calls at once);
-- it sends everything up: its spots, its FT8/FT4, JS8, WSPR, JTTY and OHF decodes (the hub's palettes show them, the hub uploads them), its minute of statistics (in the hub's Statistics as the hub's own bands), its machine (a line in the hub's CPU, temperature and Memory charts), its data for development (under the hub's *Data for development* folder, `workers/<name>/`), the shadow extractors' spots (the hub's comparison against the RBN), its status and its log (the hub's Log tab). The only thing it does not send is the IQ: the hub records what it receives itself;
+- it sends everything up: its spots, its FT8/FT4, JS8, WSPR, JTTY and OHF decodes (the hub's palettes show them, the hub uploads them), its minute of statistics (in the hub's Statistics as the hub's own bands), its machine (a line in the hub's CPU, temperature and Memory charts), its data for development (under the hub's *Data for development* folder, `workers/<name>/`), the shadow extractors' spots (the hub's comparison against the RBN), its status and its log (the hub's Settings → Log). The only thing it does not send is the IQ: the hub records what it receives itself;
 - the hub's Statistics shows it in the **Workers** table: its bands and decoders, its version (amber when it is not the hub's), its CPU and the CPU's temperature, how long it runs, the IQ it missed, for the manager how much of its data for development came, and a link to its log. Its own page keeps running, but nothing on it is needed;
 - it runs the hub's version: as soon as it sees the hub running a newer one (the hub updated at its hour, or by hand), it downloads that release, checks it as every update and restarts into it — the version cell says *0.17.6 → 0.17.7* meanwhile, its tip what is happening (waiting for the release's signature, say). Its own install hour never puts it ahead of the hub. Settings → System → Updates on the hub, under *advanced settings*: *workers follow this PC's version* (on by default) — off, each helper updates at its own hour;
 - its header says *helping a hub: N bands*;
@@ -754,13 +760,7 @@ In the program: this PC's **wired** address (a Wi-Fi interface does not answer a
 
 Status → Details says *shared IQ: UDP 1024 as a Red Pitaya · 3 bands · 1 of 4 programs (3.3 Mb/s)*; Statistics → **Shared IQ** shows it over time.
 
-## Log, About and the link
-
-### Log (manager)
-
-The Log tab shows the program's own log as it runs, newest at the bottom (on a hub with workers, the buttons over it pick **this PC** or a worker: its last 200 lines, its start included — a worker's warnings also appear in the hub's own log as *worker pc2: …*), and three tables: **The ten who stayed longest** (every visit the log keeps, summed a call, without the station's own call), **Visitors signed in from outside the LAN** (`visitors.tsv` in the state directory: call, address, time and the waterfall windows and sound they watched for 10 s or more) and **Refused sign-ins** (`visitors-failed.tsv`). The one-time setup code for the manager's password appears in the log until a password is set.
-
-A Red Pitaya that IonoSpotter manages (agent 0.13) sends its own log here too: *redpitaya: its agent, 17:37:31Z: …* is a line of the board's program, *its kernel* an error of the board's system, with the time it was written there. The board forgets its log at every restart, so this is where to look when it restarted by itself — everything it sent, the system's ordinary messages included, is in `rp-log.txt` in the state directory.
+## About and the link
 
 ### About
 
@@ -869,7 +869,7 @@ The Panorama's telnet port carries every spot of every station in one stream, ea
 | No *Fast RX* in the menu and no flash in the DX cluster | The board does not run the bitstream with the fast receivers, they are switched off, or this address may not use them | The manager: Settings → Receiver → Stream and Fast receivers (see *Fast RX* under Waterfall) |
 | Fast RX says *every fast receiver is taken* | All four are in use in other windows | It tries again by itself every few seconds; close a Fast RX window you no longer need |
 | Fast RX says *http:// on a LAN address is not a secure context* | The page was opened as http:// on a LAN address and the spotter has no https port, so its sound runs on the page's own thread | The manager: Settings → System → Web port and console → HTTPS port (8443 unless set otherwise); or open the page as https:// or on localhost |
-| The browser warns *Your connection is not private* on port 8443 | The https port's certificate is self-signed | *Advanced → Proceed*; the browser remembers it. Compare its SHA-256 with the one in the Log, or give IonoSpotter a certificate of your own (Settings → System) |
+| The browser warns *Your connection is not private* on port 8443 | The https port's certificate is self-signed | *Advanced → Proceed*; the browser remembers it. Compare its SHA-256 with the one in Settings → Log, or give IonoSpotter a certificate of your own (Settings → System) |
 | A bar *IonoSpotter now runs v…* at the top | A new version runs and the page waits for you to finish | **Reload**, or just carry on: it reloads by itself once you are done |
 | A card *The receiver is offline* over the page | The Red Pitaya is busy (another program streams from it), silent, the stream was lost, or the program is still searching; the card says which and since when | Nothing: the program retries every minute and the card goes by itself. *show the page anyway* hides it meanwhile. A manager who takes the station down on purpose writes why in Settings → Station → The page → *When the receiver is offline*: the card shows it first, in amber |
 | The map and the cluster are empty | A filter hides everything | **clear all** under the bands' legend; check the chips |
@@ -886,6 +886,6 @@ The Panorama's telnet port carries every spot of every station in one stream, ea
 | A band's status says *rests (rotation)* | The band rotation has another set on now | Its tip says until when; Settings → Bands & modes → [Band rotation](#band-rotation) |
 | A band's status says *paused* | The thermal guard, the CW v4 guard, its schedule or *Closed bands* parked it | Its tip says which; it comes back by itself |
 | An *access* card instead of the page | The station limits its visitors and all seats are taken, or your address already holds one | It retries every 15 s; close the station's page in your other windows |
-| *sign in as the manager first* | Settings and Log need the manager's password | **Manager** in the menu |
+| *sign in as the manager first* | Settings, and the log in it, need the manager's password | **Manager** in the menu |
 
 The page needs no internet connection; only the links out (GitHub, WSPR and PSK Reporter maps, the RBN, aprs.fi, SondeHub, ohfd.org, VOACAP Online) do.

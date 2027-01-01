@@ -88,7 +88,7 @@
   <button type="button" data-tab="stats" title="Statistics: its history"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-stats"/></svg><span>Statistics</span></button>
   <button type="button" data-tab="waterfall" title="Waterfall: one band live, seen and heard"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-waterfall"/></svg><span>Waterfall</span></button>
   <button type="button" data-tab="time" id="nav-time" hidden title="Time signals: MSF, DCF77, ALS162 and the others on long wave, their clocks and how far apart they are"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-time"/></svg><span>Time signals</span></button>
-  <!--admin--><button type="button" data-tab="settings" title="Settings"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-settings"/></svg><span>Settings</span></button><!--/admin-->
+  <!--admin--><button type="button" data-tab="settings" title="Settings, and the log"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-settings"/></svg><span>Settings</span></button><!--/admin-->
   <button type="button" id="nav-more" class="nav-more" aria-expanded="false" aria-controls="nav-rest"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-more"/></svg><span>More</span></button>
   <div id="nav-rest" class="nav-rest">
     <a id="nav-fastrx" class="navlink" href="rx.html" target="ionofastrx" hidden
@@ -96,11 +96,10 @@
     <!-- the one link to another IonoSpotter's address (docs/WEB.md "Links out"): every station's spots together -->
     <a id="nav-pano" class="navlink" href="https://ionospotter.remoteqth.com" target="_blank" rel="noopener"
        title="IonoSpotter Panorama: the spots of many IonoSpotters on one map, in one DX cluster (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-earth"/></svg><span>Panorama</span></a>
-    <!--admin--><button type="button" data-tab="log" title="Log: what this run wrote"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-log"/></svg><span>Log</span></button><!--/admin-->
     <button type="button" id="tour-open" class="tour-q nav-end" hidden
       title="a guided tour of this page: its parts and controls, one by one"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-tour"/></svg><span>Tour</span></button>
     <button type="button" id="mgr-open" class="mgr-open" hidden
-      title="sign in as this spotter's manager: Settings, Log and every change need the manager's password"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-manager"/></svg><span>Manager</span></button>
+      title="sign in as this spotter's manager: Settings, the log in it and every change need the manager's password"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-manager"/></svg><span>Manager</span></button>
     <button type="button" id="about-open" title="who made this spotter, and on whose decoders"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-about"/></svg><span>About</span></button>
     <a class="navlink" href="https://ok1hra.github.io/ionospotter" target="_blank" rel="noopener"
        title="the project's page: what IonoSpotter is, the download, the manual, the sources (a new tab)"><svg class="ico" aria-hidden="true"><use href="icons.svg#i-web"/></svg><span>Web</span></a>
@@ -553,7 +552,8 @@
     </div>
     <form id="settings" autocomplete="off">
       <!-- seven tabs by the manager's questions (2026-12-05): who am I, what receives, which bands, how it is
-           decoded, where the spots go, who may look, the machine. Old pane names map to these in app.js (PANE_WAS). -->
+           decoded, where the spots go, who may look, the machine. Old pane names map to these in app.js (PANE_WAS).
+           Apart from them the Log: nothing is set there, so no Save under it (showPane). -->
       <div class="set-tabs" id="set-tabs" role="tablist">
         <button type="button" role="tab" data-pane="station">Station</button>
         <button type="button" role="tab" data-pane="receiver">Receiver</button>
@@ -562,6 +562,7 @@
         <button type="button" role="tab" data-pane="spots">Spots out</button>
         <button type="button" role="tab" data-pane="visitors">Visitors</button>
         <button type="button" role="tab" data-pane="system">System</button>
+        <button type="button" role="tab" data-pane="log" title="Log: what this run wrote, and the visitors">Log</button>
       </div>
       <div class="set-pane" data-pane="station" role="tabpanel" hidden>
         <div class="set-grid">
@@ -1362,7 +1363,7 @@
             <label class="wide">Free from <input name="visitors.free_from" placeholder="the private networks" spellcheck="false">
               <small>The addresses or networks that see the page without signing in (a.b.c.d/n, comma separated). Empty =
               the private networks (10/8, 172.16/12, 192.168/16, loopback, link-local). Through a proxy everyone signs in.
-              The visits are in the Log tab.</small></label>
+              The visits are in the Log, under System.</small></label>
           </fieldset>
           <fieldset>
             <legend>Access</legend>
@@ -1610,7 +1611,7 @@
             <label class="check"><input type="checkbox" name="status.console" data-default="true"> a status line on the terminal</label>
             <label>Every <input name="status.console_s" inputmode="numeric" placeholder="10">
               <small>seconds — only when IonoSpotter is started by hand in a terminal (the bands, spots, CPU); as a
-              service it is never printed (the log: Log tab, journalctl)</small></label>
+              service it is never printed (the log: Log below, journalctl)</small></label>
           </fieldset>
         </div>
         <details class="adv more" id="lan">
@@ -1629,7 +1630,19 @@
           <div class="wrap"><table class="grid" id="set-baks"></table></div>
         </details>
       </div>
-      <div class="actions">
+      <div class="set-pane" data-pane="log" role="tabpanel" hidden>
+        <div class="log-src" id="log-src" hidden></div>
+        <pre id="log" class="log"></pre>
+        <div id="visitors-box">
+          <h2 class="sect">The ten who stayed longest <span class="mut">every visit the log keeps, summed a call; this station's own call left out</span></h2>
+          <div class="wrap"><table id="visitors-top" class="grid vis-top"></table></div>
+          <h2 class="sect">Visitors <span class="mut" id="visitors-note">signed in from outside the LAN — visitors.tsv in the state directory</span></h2>
+          <div class="wrap"><table id="visitors" class="grid"></table></div>
+          <h2 class="sect">Refused sign-ins <span class="mut">visitors-failed.tsv</span></h2>
+          <div class="wrap"><table id="visitors-failed" class="grid"></table></div>
+        </div>
+      </div>
+      <div class="actions" id="set-actions">
         <button type="submit" id="set-save" class="primary">Save and restart</button>
         <button type="button" id="set-reset">Discard changes</button>
         <button type="button" id="set-restart">Restart</button>
@@ -1640,19 +1653,6 @@
         <span id="set-msg" class="mut"></span>
       </div>
     </form>
-  </section>
-
-  <section id="tab-log" hidden>
-    <div class="pad log-src" id="log-src" hidden></div>
-    <pre id="log" class="log"></pre>
-    <div class="pad" id="visitors-box">
-      <h2 class="sect">The ten who stayed longest <span class="mut">every visit the log keeps, summed a call; this station's own call left out</span></h2>
-      <div class="wrap"><table id="visitors-top" class="grid vis-top"></table></div>
-      <h2 class="sect">Visitors <span class="mut" id="visitors-note">signed in from outside the LAN — visitors.tsv in the state directory</span></h2>
-      <div class="wrap"><table id="visitors" class="grid"></table></div>
-      <h2 class="sect">Refused sign-ins <span class="mut">visitors-failed.tsv</span></h2>
-      <div class="wrap"><table id="visitors-failed" class="grid"></table></div>
-    </div>
   </section><!--/admin-->
 </main>
 

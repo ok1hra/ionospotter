@@ -630,10 +630,10 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   docs/WEB.md ("One filter for the page")
 - **Settings** (`.set-pane`, `showPane`, `PANE_WAS`, `advApply`, `noteFold`,
   `saveChanges` in web/) — one form in seven panes (station, receiver,
-  bands, decoders, spots, visitors, system); Save takes them all and first
-  lists what changed; class `adv` hides an expert setting; Find a setting
-  (`SetFind`) reads the form as it stands; the guide opens
-  by itself while `[feed] call` is empty; `POST /api/config` → the start's
+  bands, decoders, spots, visitors, system) and, apart, the Log (nothing set,
+  no Save under it); Save takes them all and first lists what changed; class
+  `adv` hides an expert setting; Find a setting (`SetFind`) reads the form as
+  it stands; the guide opens by itself while `[feed] call` is empty; `POST /api/config` → the start's
   parser → backup → restart. → docs/WEB.md ("Settings")
 - **Each tile its switch** (`[access] enabled`, `[archive] enabled`,
   `[filter] call_enabled` / `bad_enabled` / `good_enabled`, `[hub]` /
@@ -917,7 +917,7 @@ in every clone and worktree (hra2 too) show what is still only local.
 - **`docs/MANUAL.md`** — the web interface for a user, English, tab by tab,
   with screenshots in `docs/manual/` taken from a running instance
   (headless Chromium over its DevTools port; Settings as the manager,
-  nothing saved; never the Log tab — it holds visitors' addresses). A UI
+  nothing saved; never the Log — it holds visitors' addresses). A UI
   change that a manual section or screenshot shows: update that section and
   retake the screenshot from a running instance. The repo's file is the one
   that ships (a copy on claude.ai is not kept in step).

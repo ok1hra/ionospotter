@@ -234,8 +234,7 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 | **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY, OHF, TIME) and, on a phased band, each antenna alone and the phasing panel |
 | **Time signals** | While a band decodes them: UTC averaged from them, large; the long-wave time stations' clocks (MSF, DCF77, ALS162 …), how far their seconds are apart, now and over two days |
 | **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
-| **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System — and the setup guide |
-| **Log** | The program's log and the visitors' sign-ins (manager only) |
+| **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System —, apart under them the **Log** (the program's log and the visitors' sign-ins), and the setup guide |
 | **About** | The authors and the decoders it runs on ([Credits](#credits)) |
 
 A newly opened page starts on Status; the **?** in the menu runs a guided
@@ -278,8 +277,8 @@ the page. A restart re-executes the program; under a supervisor that sets
 
 ### Settings and the manager's password
 
-Settings and Log are for the manager only: until you sign in they are not
-in the page at all — not hidden, left out by the server. Two things make
+Settings, and the log in it, are for the manager only: until you sign in they
+are not in the page at all — not hidden, left out by the server. Two things make
 the manager: the address (`[web] settings_from`, default the machine
 itself) and the password.
 
@@ -297,7 +296,7 @@ itself) and the password.
    `~/.local/state/ionospotter/manager-setup.code`. A new start makes a new
    code until a password is set.
 4. The new password twice (8 characters at least) → *Set the password*.
-   The page reloads with **Settings** and **Log**.
+   The page reloads with **Settings** in the menu.
 
 Or on the console, no code needed — as the user the service runs as:
 
@@ -319,7 +318,7 @@ browser signs in again.
 
 **After an update from 0.10.0 or older:** the update itself needs nothing —
 it is installed by itself as before and the spotter decodes on. Only
-Settings and Log stay closed until the password is set once, as above.
+Settings (and its Log) stay closed until the password is set once, as above.
 
 ## What it does
 
@@ -611,7 +610,7 @@ Settings and Log stay closed until the password is set once, as above.
   (Statistics → Workers), its `[datalog]` session as it grows (under the
   hub's `dir`, `workers/<name>/`), analysis.db's events and candidates,
   the shadow extractors' spots for the comparison, its status and log
-  (Statistics → Workers, the Log tab). The IQ is the one thing the hub does not
+  (Statistics → Workers, Settings → Log). The IQ is the one thing the hub does not
   take back: it records what it receives itself.
   [`docs/HUB.md`](docs/HUB.md).
 - **The shared IQ**: with `[share]` (Settings → Receiver → Share the IQ)
@@ -920,7 +919,7 @@ back to the one before it by itself — where something starts it again
 after a crash: the service, or a supervisor. `mode=notify` only shows a
 newer release (and *Install now*); `mode=off` never asks. Coming from 0.10.0 or older, the
 first version with the manager's password updates by itself like any
-other; only Settings and Log wait until the password is set once
+other; only Settings (and its Log) wait until the password is set once
 ([how](#settings-and-the-managers-password)).
 
 An update and a restart from the page keep the telnet connections: the
