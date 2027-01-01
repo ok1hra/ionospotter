@@ -155,6 +155,8 @@ clients' addresses and the command that gives the right to port 123
 (`ntp_grant`: it names the unit) to the manager alone; from outside both are
 null or left out. status.json `lf_clock`, the averaged clock for the top bar, is everyone's:
 the time of day, from outside to a whole millisecond as in `/api/time`.
+status.json `time_near` is everyone's too: the time stations this place has, that
+is whether MSF or WWVB is the nearer — a continent, no more.
 Gate `ntp`.
 
 ## Who must sign in

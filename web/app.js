@@ -3912,7 +3912,10 @@ const SEG_BANDS = [['160m', 1800000, 1, 1, 1, 1], ['80m', 3500000, 2, 1, 1, 1], 
 // one mode in it, `time`. Its centre takes the most of them its rate holds
 // (each ± 1 kHz inside 0.474 of the rate, timesig.h): all six at 192 kHz.
 const LF = 'LF';
-const TIME_HZ = [['RTZ', 50000], ['MSF', 60000], ['RBU', 66666.7], ['DCF77', 77500], ['ALS162', 162000], ['PCSK225', 225000]];
+const TIME_HZ = [['RTZ', 50000, 'rtz'], ['MSF', 60000, 'msf'], ['WWVB', 60000, 'wwvb'], ['RBU', 66666.7, 'rbu'], ['DCF77', 77500, 'dcf77'], ['ALS162', 162000, 'als162'], ['PCSK225', 225000, 'pcsk225']];
+// Of MSF and WWVB, both on 60 kHz, a station has the nearer (status.json `time_near`; an older one, or none yet: MSF)
+const timeNear = (key) => (status && status.time_near ? status.time_near.includes(key) : key !== 'wwvb');
+const timeHere = () => TIME_HZ.filter(([, , key]) => timeNear(key));
 const lfHz = (rate) => ({ 48000: 68000, 96000: 94000, 384000: 200000 }[rate] || 138000);
 const isTime = (b) => !!b.time || (!!b.seg && b.name === LF);
 // … and nothing else in it: on both antennas each is decoded by itself, nothing is combined
@@ -5026,7 +5029,7 @@ function mxDial(k, b) {
 }
 // The time signals' row: one tick for all of them, which its rate holds
 function timeCell(b, now, dis) {
-  const got = TIME_HZ.filter(([, f]) => timeHeld(b, f)), out = TIME_HZ.filter(([, f]) => !timeHeld(b, f));
+  const got = timeHere().filter(([, f]) => timeHeld(b, f)), out = timeHere().filter(([, f]) => !timeHeld(b, f));
   const names = (l) => l.map(([n, f]) => `${n} ${fmtKhz(f / 1000, f % 1000 ? 1 : 0)}`).join(' · ');
   const more = MX_MODES.filter(([k]) => b[k]).map(([, l]) => l);
   return `<td class="mx-c mx-time${b.time ? ' on' : ''}${now ? ' now-off' : ''}" colspan="${MX_MODES.length}"><div><label class="check"><input type="checkbox" data-band="${esc(b.name)}" data-mx="time"` +

@@ -911,6 +911,7 @@ ionospotter_timesig_test = executable('ionospotter-timesig-test',
 test('timesig', ionospotter_timesig_test, args : ['decoders'], timeout : 120)
 test('timesig-band', ionospotter_timesig_test, args : ['band'], timeout : 180)
 test('timesig-ab', ionospotter_timesig_test, args : ['ab'], timeout : 180)
+test('timesig-na', ionospotter_timesig_test, args : ['na'], timeout : 120)
 
 # [ntp]: the averaged clock as an NTP server — the packet, the loopback, what
 # is not answered

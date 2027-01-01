@@ -2,8 +2,8 @@
 
 Dan, 2026-12-31: "implementuj dekodery pro signaly od nejspodnejsiho pri
 pouziti jednoho 192k pasma … a merit mezi nimi pripadne odchylky". One band of
-192 kHz round 138 kHz holds six transmitters that send UTC; each is decoded, its
-second is timed, and the page Time signals shows how far they are apart.
+192 kHz round 138 kHz holds six transmitters that send UTC (in North America
+WWVB in MSF's place: "Two on 60 kHz"); each is decoded, its second is timed, and the page Time signals shows how far they are apart.
 
 | | |
 |---|---|
@@ -14,7 +14,7 @@ second is timed, and the page Time signals shows how far they are apart.
 | Page | `web/timesig.js`, `#tab-time`; the rail's button only while a band decodes them. `web/time-palette.js`: the waterfall's palette TIME |
 | Endpoint | `GET /api/time?hours=&ref=`, `?scope=<station>&since=<n>` (the palette); status.json `timesig`, a band's `time_only` |
 | The clock's use | `[ntp]`: docs/NTP.md |
-| Gates | `timesig` (each decoder), `timesig-band` (all of them at 192 kHz through the module), `timesig-ab` (a band on both antennas), `config` |
+| Gates | `timesig` (each decoder), `timesig-band` (all of them at 192 kHz through the module), `timesig-ab` (a band on both antennas), `timesig-na` (a station in North America), `config` |
 | By hand | `ionospotter-timesig-replay` (a recording), `ionospotter-timesig-test sweep [station]` (the method's own error) |
 
 ## Rules
@@ -31,7 +31,7 @@ second is timed, and the page Time signals shows how far they are apart.
 - **No spots.** A band with only `time` (`time_only`) is left out of the lists
   of spots (Status' bands, Statistics, the search).
 - **A time counts as read** once its own checks pass (parity, weekday against
-  date; PCSK225: CRC-8 and Reed–Solomon); **locked** once a second code says
+  date; PCSK225: CRC-8 and Reed–Solomon; WWVB has neither: "Two on 60 kHz"); **locked** once a second code says
   the same time. A bare carrier or noise never locks (gate).
 - **From outside** (a visitor) every time is a whole millisecond, no station
   has its standard error, and the ways are worked out from the place the map already
@@ -82,6 +82,44 @@ row LF in Settings moves its centre with its rate to hold the most:
 
 Several bands may have `time`; a station is taken by the first that holds it.
 Stations of two bands are not compared with each other (two receivers).
+
+In North America 48 kHz round 68 kHz is enough: WWVB is the only one that
+reaches there.
+
+## Two on 60 kHz: MSF or WWVB
+
+Dan, 2027-01-01: "pridej jeste casove zdroje pro severni ameriku, ktere se
+aktivuji podle lokatoru ionospotteru (6 nejblizsich?)". North America has one
+long-wave transmitter, WWVB, and it is on MSF's frequency.
+
+- **Six transmitters a station, everywhere** (Dan: "i v evrope muzeme aktivovat
+  jen sest nejblizsich stanic"). The table has seven and two share a frequency:
+  the nearer of those by the locator is the station's (`skim_timesig_near`). In
+  Europe these are the six nearest, WWVB the farthest (gate `timesig-na`); in
+  America RTZ stays in place of the nearer MSF, which WWVB covers. An eighth
+  transmitter needs the count itself. No locator: MSF. Halfway lies in the Atlantic: Iceland has MSF, Boston WWVB.
+- The other one has no decoder, no row on the page, no name in the waterfall,
+  no line in the palette. status.json's `time_near` lists the keys a station
+  has, also while no band decodes them (the page's Settings and waterfall go
+  by it; a station older than v0.22.2 has none = MSF).
+- **WWVB has no parity and no weekday.** In their place: the seven markers
+  every ten seconds and the eleven seconds that are always 0 must be what the
+  signal itself fits best there (an MSF signal was once read as a time when they
+  were only taken for granted; gate `timesig`), every digit under 10 and in range, the day of the year within the year, the DUT1's sign one of
+  its two patterns, the leap-year bit against the year — and each symbol surer
+  than its second-best by a margin (`NO_PARITY_SURE`). As everywhere it locks
+  only on a second frame that says the same.
+- **The frame names the minute it is sent in** (its own second 0), DCF77's and
+  MSF's the one that follows.
+- **Its phase turns by 180°** for the second code it carries since 2012, 100 ms
+  after the second. The carrier is followed on the square of the signal, where
+  the half turns are gone, and each 100 ms are turned back before the level is
+  read. The phase code itself is not read: it says the same minute.
+
+The rest of America's time stations are on **short wave**: WWV and WWVH (2.5, 5,
+10, 15, 20 MHz), CHU (3.33, 7.85, 14.67 MHz). Not built: each frequency takes a
+receiver of its own, another decoder (ticks and a 100-Hz subcarrier; CHU 300 Bd
+FSK), and the ionosphere moves its second by about a millisecond.
 
 ## Both antennas
 
@@ -134,14 +172,15 @@ sides, which the choice follows after some 5 minutes.
 |---|---|---|---|
 | RTZ | 50 | Irkutsk | as RBU; silent 19–20 UTC |
 | MSF | 60 | Anthorn | the carrier off 100 ms (500 ms at the minute), bit A and bit B in the next 100-ms slots; odd parity; DUT1 |
+| WWVB | 60 | Fort Collins | the carrier 17 dB down for 200 ms (0), 500 ms (1) or 800 ms (a marker); half turns of its phase for a second code; UTC, the day of the year, DUT1 |
 | RBU | 66.667 | Taldom | ten slots a second, each 100 ms: phase tones of 100 Hz (0) or 312.5 Hz (1), 80 ms, index 0.698; the last 5 ms no carrier; even parities; DUT1 and dUT1 |
 | DCF77 | 77.5 | Mainflingen | the carrier at 15 % for 100 ms (0) or 200 ms (1); none in second 59 |
 | DCF77 phase | 77.5 | the same | ±15.6° by 512 chips of 120 cycles from 200 ms on, turned round for a 1 |
 | ALS162 | 162 | Allouis | phase ramps of ±1 rad round the second, twice for a 1; DCF77's code; off on Tuesdays 8–12 h French time |
 | PCSK225 | 225 | Solec Kujawski | phase data at 50 bit/s, 96-bit frames; a time frame begins at seconds 0, 3, 6 … |
 
-Not built: BPC (68.5 kHz, China), EFR (129.1, 135.6, 139 kHz), JJY and WWVB on
-60 kHz (they share it with MSF).
+Not built: BPC (68.5 kHz, China), EFR (129.1, 135.6, 139 kHz), JJY (40 kHz,
+and 60 kHz, which it shares with MSF and WWVB).
 
 What the air says otherwise than the texts (recordings from Austria and
 Fulda, 2026-12-31 — KiwiSDRs of others, not kept in git):
@@ -157,9 +196,16 @@ Fulda, 2026-12-31 — KiwiSDRs of others, not kept in git):
   the phase begins to move for the first bit. So timed it is some 5.5 ms
   late, and it steps by ±0.25 ms between minutes.
 - A KiwiSDR puts about 1.5 ms of its own on every arrival.
+- **WWVB** (KiwiSDRs of others in Alberta and Indiana, 1350 and 1480 km, 2026-12-31
+  from 23:45 UTC, by night): C/N0 47 and 31 dB-Hz, five whole minutes of five
+  read on both, none failed, and in Alberta over the new year (2026-12-31 23:59,
+  2027-01-01 00:00). Its second came 1.57 and 1.61 ms after the ground's way:
+  70–110 µs over the KiwiSDR's own, and the sky wave is some 70 µs longer.
+  In Louisiana its carrier was too weak to read.
 
-Read on the air: MSF, RBU, DCF77, DCF77 phase, ALS162, PCSK225. **RTZ has only
-been read synthetic** (its code is RBU's).
+Read on the air: MSF, WWVB, RBU, DCF77, DCF77 phase, ALS162, PCSK225. **RTZ has
+only been read synthetic** (its code is RBU's). **WWVB has not been read on a Red
+Pitaya**: no board of ours stands in America.
 
 ## How a second is timed
 
@@ -178,10 +224,10 @@ that: a deviation that grows after sunset is the path's, not the transmitter's.
 
 The method's own error, a strong signal at every place in a sample
 (`sweep`, through the product's filter), µs: RTZ and RBU −2 … +6, MSF ±4,
-DCF77 0 … +7, its phase −4 … +8, ALS162 ±18, PCSK225 −35 … +1.
+WWVB −3 … +4, DCF77 0 … +7, its phase −4 … +8, ALS162 ±18, PCSK225 −35 … +1.
 
 The reference, unless one is picked: the first that has the minute of DCF77
-phase, DCF77, MSF, ALS162, RBU, RTZ, PCSK225 (the smallest error first).
+phase, DCF77, MSF or WWVB, ALS162, RBU, RTZ, PCSK225 (the smallest error first).
 
 ## The averaged clock
 
@@ -226,6 +272,7 @@ medians of minutes (`SIGNAL[]`):
 | ALS162 | −420 (the middle 80 %: −472 … −371) | 150 |
 | PCSK225 | +5490 (its phase slews over a whole bit) | 200 |
 | MSF, RTZ, RBU | 0: not measured on the air here | 150, 300, 300 |
+| WWVB | 0: roughly, above ("What the air says") | 300 |
 
 One receiver, one evening. The sky wave is in it for the far ones: by day
 ALS162 may read otherwise.
@@ -273,18 +320,21 @@ not built.
   strongest that is locked: its row lit in every table and its plot marked.
   It is not the reference, nor the one that weighs the most in the clock:
   DCF77's phase is the exactest at any strength.
+- **One station alone** (WWVB in North America) has nothing to be compared with:
+  *Over time* then opens on *late here*, and *late by* says why it is empty.
 - **No empty rows**: a plot only for a station with a point in the range, a
   code only for one something was read of; the others are named under them.
   The clocks' table keeps all, for their state.
 - A name, with the waterfall's icon before it, is a link to the waterfall on
-  its carrier (`#listen=77500&mode=TIME`), for the stations of Europe with the
-  palette.
+  its carrier (`#listen=77500&mode=TIME`), for the stations with the palette
+  (Europe's and WWVB).
 
 ## The palette TIME
 
 How a signal is read (Dan, 2026-12-31: "vizualizace dekodovani evropskych
 stanic (bez ruska)"): MSF, DCF77 by its amplitude and by its phase, ALS162,
-PCSK225. Every second from its own mark on, as the decoder has it
+PCSK225; in North America WWVB (its two codes: the level, the half turns taken
+off). Every second from its own mark on, as the decoder has it
 (`skim_ts_dec_scope`, 100 points of 10 ms from −100 ms on), never against
 another clock:
 
@@ -322,7 +372,8 @@ and a station goes on from the antenna it was on. About 0.7 MB a day an antenna.
 ## Sources
 
 The formats: PTB (DCF77), NPL (MSF), VNIIFTRI's bulletins (RBU, RTZ),
-ANFR/LNE (ALS162), GUM's description of e-Czas and Wojciech Kaczmarski SP5WWP's
+ANFR/LNE (ALS162), NIST's
+"Enhanced WWVB Broadcast Format" 1.01 (WWVB), GUM's description of e-Czas and Wojciech Kaczmarski SP5WWP's
 and SP6HFE's published work on it (PCSK225), Pieter-Tjerk de Boer PA3FWM's
 analyses of DCF77's and ALS162's phase. The code is ours. How far each
 laboratory's UTC(k) is from UTC (nanoseconds) is in BIPM's Circular T: nothing

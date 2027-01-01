@@ -76,7 +76,7 @@ const TimeSig = (() => {
       const who = a.used.filter((k) => !(k === 'dcf77' && a.used.includes('dcf77p')));
       const pc = Math.abs(a.pc_us) < (d.coarse ? 1000 : 50) ? 'The clock of the station\'s computer agrees with it' : `The clock of the station's computer is ${round(Math.abs(a.pc_us), d.coarse)} ${a.pc_us > 0 ? 'ahead' : 'behind'}`;
       t = (a.state === 'hold' ? `<b class="warn">No station is measured now</b> — the clock goes on by the last ${fmt(a.minutes)} minutes of them, ${a.age_s < 5400 ? `${fmt(a.age_s / 60)} minutes` : `${fmt(a.age_s / 3600, 1)} hours`} ago. `
-        : `<b>Averaged from ${esc(list(d, who))}</b> over ${fmt(a.minutes)} minute${a.minutes === 1 ? '' : 's'}, ${esc(name(a.best))} counting the most; each signal's way here and the receiver's own delay are taken off. `) +
+        : `<b>Averaged from ${esc(list(d, who))}</b> over ${fmt(a.minutes)} minute${a.minutes === 1 ? '' : 's'}${who.length > 1 ? `, ${esc(name(a.best))} counting the most` : ''}; each signal's way here and the receiver's own delay are taken off. `) +
         `${pc}.`;
     } else if (a && a.state === 'place') {
       t = `${s ? `This is ${esc(s.name)}'s time as it is read. ` : ''}An average needs the station's locator: without it the signals' ways here are not known.`;
@@ -126,18 +126,18 @@ const TimeSig = (() => {
         `<td class="l mut">${esc(s.place)}${s.km !== undefined ? ` · ${fmt(s.km)} km` : ''}</td></tr>`;
     }).join('');
   }
-  function said(l) {                                // what the last code said, in words
+  function said(l, key) {                              // what the last code said, in words
     if (!l) return '';
     const o = l.offset_min, z = `UTC${o < 0 ? '−' : '+'}${Math.floor(Math.abs(o) / 60)}${o % 60 ? `:${two(Math.abs(o) % 60)}` : ''}`;
     return [`${WD[l.wday] || ''} ${l.local.slice(0, 16)} ${z}`, l.dut1_ms !== null && l.dut1_ms !== undefined ? `DUT1 ${signed(l.dut1_ms, 0)} ms` : '',
-      l.dst_change ? 'the summer time changes within the hour' : '', l.leap ? 'a leap second is coming' : '',
+      l.dst_change ? (key === 'wwvb' ? 'the US summer time changes today' : 'the summer time changes within the hour') : '', l.leap ? 'a leap second is coming' : '',
       l.fixed ? 'put right by its error correction' : ''].filter(Boolean).join(' · ');
   }
   // a code of its own or nothing: a station not heard, or one nothing was read of yet, is no row but a name under the table
   const hasCode = (s) => s.rx && s.state !== 'nothing' && !!(s.last || (s.bits || '').trim());
   function codes(d) {
     return sorted(d).filter(hasCode).map((s) =>
-      `<tr${tag(d, s) ? ' class="ts-best"' : ''}><td class="l"><b>${esc(s.name)}</b>${tag(d, s)}</td><td class="l says">${esc(said(s.last)) || '<span class="mut">nothing read yet</span>'}</td>` +
+      `<tr${tag(d, s) ? ' class="ts-best"' : ''}><td class="l"><b>${esc(s.name)}</b>${tag(d, s)}</td><td class="l says">${esc(said(s.last, s.key)) || '<span class="mut">nothing read yet</span>'}</td>` +
       `<td>${fmt(s.ok)}</td><td>${fmt(s.bad)}</td><td class="l ts-bits">${esc(s.bits || '') || '<span class="mut">–</span>'}</td></tr>`).join('');
   }
   // a band on both antennas: each station as either hears it, and how far apart the two bring its second
@@ -207,9 +207,14 @@ const TimeSig = (() => {
   }
 
   // ---- over time: a plot a station, each on its own scale -------------------------
+  function pickWhat(w) { for (const o of document.querySelectorAll('#time-what button')) o.classList.toggle('on', o.dataset.w === w); }
   function drawHist() {
     const h = S.hist && S.hist.hist, box = $('#time-hist');
     if (!h || !S.d) return;
+    const some = (v) => !!v && v.some((y) => y !== null);
+    // one station alone has nothing to be compared with (North America's WWVB): until a plot is picked, against the computer's clock
+    const ref = S.hist.ref, alone = !!ref && some((h.pc || {})[ref]) && !Object.keys(h.dev || {}).some((k) => k !== ref && some(h.dev[k]));
+    if (!S.picked) pickWhat(alone ? 'pc' : 'dev');
     const what = $('#time-what .on').dataset.w, coarse = S.hist.coarse;
     const t = Array.from({ length: h.n }, (_, i) => h.t0 + i * h.step);
     const site = typeof spots !== 'undefined' && spots && spots.centre ? spots.centre : null;
@@ -219,9 +224,10 @@ const TimeSig = (() => {
     const two = what === 'cn0' && h.cn0_a, from = what !== 'cn0' && h.ant;
     const set = h[what] || {}, all = sorted(S.d).filter((s) => s.rx && set[s.key] && !(what === 'dev' && S.hist.ref === s.key)).map((s) => s.key);
     // a plot only for a station that has something in this range; the others by name
-    const some = (v) => !!v && v.some((y) => y !== null), keys = all.filter((k) => some(set[k]) || (two && (some(h.cn0_a[k]) || some(h.cn0_b[k])))), none = all.filter((k) => !keys.includes(k));
-    $('#time-hist-no').hidden = !none.length;
-    $('#time-hist-no').textContent = none.length ? `Nothing in this range from ${none.map((k) => name(k)).join(', ')}.` : '';
+    const keys = all.filter((k) => some(set[k]) || (two && (some(h.cn0_a[k]) || some(h.cn0_b[k])))), none = all.filter((k) => !keys.includes(k));
+    const why = what === 'dev' && alone ? `${name(ref)} is the reference, and nothing else was measured in this range to compare it with. ` : '';
+    $('#time-hist-no').hidden = !none.length && !why;
+    $('#time-hist-no').textContent = `${why}${none.length ? `Nothing in this range from ${none.map((k) => name(k)).join(', ')}.` : ''}`;
     const top = best(S.d), sig = `${what}|${keys.join()}|${top}`;
     if (box.dataset.sig !== sig) {
       box.dataset.sig = sig;
@@ -294,7 +300,8 @@ const TimeSig = (() => {
   on('#time-what', 'click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    for (const o of document.querySelectorAll('#time-what button')) o.classList.toggle('on', o === b);
+    S.picked = true;
+    pickWhat(b.dataset.w);
     drawHist();
   });
   // a station's name: the waterfall on it, the palette open (a new tab gets the same by the link)

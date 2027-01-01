@@ -166,8 +166,8 @@ many µs a block — the gate's costly listener.
   palette opens on but the station does not decode "· not decoded"
   (`idleDials`).
 - **The long-wave time signals** (2026-12-31, Dan: "v LF waterfall maji byt
-  oznacene time signaly svou callsign"; `timeHere`): RTZ, MSF, RBU, DCF77,
-  ALS162 and PCSK225, each ± 500 Hz with its call, on any band whose picture
+  oznacene time signaly svou callsign"; `timeHere`): RTZ, MSF (or
+  WWVB, the nearer: status.json `time_near`), RBU, DCF77, ALS162 and PCSK225, each ± 500 Hz with its call, on any band whose picture
   has them, decoded or not. The call stands level beside the band's edge, or
   upright as the others where the next one is under 34 px away (a phone).
 - **A strip in place of the calls** (2026-12-07, Dan: side by side they

@@ -6,7 +6,7 @@
  * station made late on purpose found late; and a band on both antennas, each
  * station taken from the one that measures it better (docs/TIMESIGNALS.md).
  *
- *   ionospotter-timesig-test [decoders | band | ab]
+ *   ionospotter-timesig-test [decoders | band | ab | na]
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -66,13 +66,13 @@ static void on_measure(SkimTsDec *d, const SkimTsMeasure *m, gpointer user) {
 
 typedef enum { ALL, BARE, NOISE } What;
 
-/* secs of a station at 2 kHz: C/N0 dB-Hz, the clock off by ppm */
-static SkimTsStatus run(SkimTsId id, gint64 t0, guint secs, double cn0, double ppm, double late, What what, Got *g) {
+/* secs of a station at 2 kHz: C/N0 dB-Hz, the clock off by ppm; sent: the signal, id's own or another's */
+static SkimTsStatus run_on(SkimTsId id, SkimTsId sent, gint64 t0, guint secs, double cn0, double ppm, double late, What what, Got *g) {
   const double fs = 2000 * (1 + ppm * 1e-6), df = -ppm * 1e-6 * SKIM_TS_STATION[id].hz;
   *g = (Got){ .t0 = t0, .fs = fs, .late = late };
   const SkimTsCb cb = { on_time, on_measure, g };
   SkimTsDec *d = skim_ts_dec_new(id, 2000, 0, &cb);
-  SkimTsSynth *s = skim_ts_synth_new(id);
+  SkimTsSynth *s = skim_ts_synth_new(sent);
   const double sig = sqrt(2000 / pow(10, cn0 / 10) / 2), amp = what == NOISE ? 0 : 0.01;
   float iq[2 * 200];
   const guint OS = 32;                  /* an edge falls anywhere in a sample     */
@@ -100,6 +100,10 @@ static SkimTsStatus run(SkimTsId id, gint64 t0, guint secs, double cn0, double p
   return st;
 }
 
+static SkimTsStatus run(SkimTsId id, gint64 t0, guint secs, double cn0, double ppm, double late, What what, Got *g) {
+  return run_on(id, id, t0, secs, cn0, ppm, late, what, g);
+}
+
 static void codes(void) {
   /* a frame off the air (Austria, 2026-12-31 01:34:30 UTC) */
   static const guint8 AIR[12] = { 0x55, 0x55, 0x60, 0xA2, 0x31, 0xE9, 0xBC, 0x6B, 0x02, 0x20, 0x7B, 0xD9 };
@@ -125,7 +129,8 @@ static void codes(void) {
 static void decoders(const char *only) {
   codes();
   static const struct { double cn0, se; } LIM[SKIM_TS_N] = {      /* C/N0 of the test; µs allowed */
-    [SKIM_TS_RTZ] = { 42, 60 }, [SKIM_TS_MSF] = { 45, 90 }, [SKIM_TS_RBU] = { 42, 60 }, [SKIM_TS_DCF77] = { 45, 90 },
+    [SKIM_TS_RTZ] = { 42, 60 }, [SKIM_TS_MSF] = { 45, 90 }, [SKIM_TS_WWVB] = { 45, 90 },
+    [SKIM_TS_RBU] = { 42, 60 }, [SKIM_TS_DCF77] = { 45, 90 },
     [SKIM_TS_DCF77P] = { 45, 15 }, [SKIM_TS_ALS162] = { 45, 90 }, [SKIM_TS_PCSK225] = { 52, 400 },
   };
   const gint64 eve = skim_ts_unix(2026, 12, 31, 22, 57, 20), jul = skim_ts_unix(2027, 7, 4, 10, 58, 43);
@@ -152,6 +157,16 @@ static void decoders(const char *only) {
     CHECK(s.state == SKIM_TS_CARRIER && !g.times && !g.measures, "%s: a bare carrier is %s", SKIM_TS_STATION[i].key, skim_ts_state_name(s.state));
     s = run((SkimTsId)i, eve, 200, 45, 1, 0, NOISE, &g);
     CHECK(s.state == SKIM_TS_NOTHING && !g.times, "%s: noise is %s", SKIM_TS_STATION[i].key, skim_ts_state_name(s.state));
+  }
+  /* another's signal on the frequency (60 kHz has more than one) says no time: ten minutes of it, strong */
+  static const guint8 PAIR[][2] = { { SKIM_TS_WWVB, SKIM_TS_MSF }, { SKIM_TS_WWVB, SKIM_TS_DCF77 }, { SKIM_TS_WWVB, SKIM_TS_RBU }, { SKIM_TS_MSF, SKIM_TS_WWVB } };
+  for (guint k = 0; k < G_N_ELEMENTS(PAIR); k++) {
+    const SkimTsId i = (SkimTsId)PAIR[k][0];
+    if (only && strcmp(only, SKIM_TS_STATION[i].key)) { continue; }
+    Got g;
+    const SkimTsStatus s = run_on(i, (SkimTsId)PAIR[k][1], eve, 600, 50, 2, 0.003, ALL, &g);
+    printf("%-8s on %s: %s, codes %u, failed %u\n", SKIM_TS_STATION[i].key, SKIM_TS_STATION[PAIR[k][1]].name, skim_ts_state_name(s.state), g.times, s.bad);
+    CHECK(!g.times && s.state < SKIM_TS_TIME, "%s reads a time in %s", SKIM_TS_STATION[i].key, SKIM_TS_STATION[PAIR[k][1]].name);
   }
 }
 
@@ -247,9 +262,9 @@ static void air_init(Air *s, SkimHdTimesig *h, double centre, guint rate, gint64
   s->up = rate / 8000;
   const double word = (double)llround(centre / (1 + KNOWN * 1e-6));
   for (int i = 0; i < SKIM_TS_N; i++) {
-    if (!skim_timesig_covers(centre, rate, SKIM_TS_STATION[i].hz)) { continue; }
+    if (!skim_timesig_covers(centre, rate, SKIM_TS_STATION[i].hz) || isnan(field(j, SKIM_TS_STATION[i].key, "way_us"))) { continue; }   /* (WWVB or MSF) */
     s->late[i] = 1e-6 * field(j, SKIM_TS_STATION[i].key, "way_us") + (i == SKIM_TS_RBU ? ON_PURPOSE : 0);
-    CHECK(s->late[i] > 0.0005 && s->late[i] < 0.02, "%s: a way of %.0f us", SKIM_TS_STATION[i].key, 1e6 * s->late[i]);
+    CHECK(s->late[i] > 0.0005 && s->late[i] < 0.04, "%s: a way of %.0f us", SKIM_TS_STATION[i].key, 1e6 * s->late[i]);
     const double a = 2 * G_PI * (SKIM_TS_STATION[i].hz - word * (1 + PPM * 1e-6)) / s->ft;
     s->c[i][0] = 1;
     s->st[i][0] = cos(a);
@@ -338,8 +353,10 @@ static void band(const char *dir) {
   char *j = skim_hd_timesig_json(h, 1, NULL, FALSE, end);
   char *co = skim_hd_timesig_json(h, 1, NULL, TRUE, end), *sj = skim_hd_timesig_status_json(h);
   CHECK(strstr(j, "\"ref\":\"dcf77p\"") && strstr(sj, "\"band\":\"LF\",\"stations\":6,\"locked\":6}"), "the band: %s", sj);
+  CHECK(!strstr(j, "\"wwvb\""), "band: WWVB is another continent's");
   for (int i = 0; i < SKIM_TS_N; i++) {
     const char *k = SKIM_TS_STATION[i].key;
+    if (i == SKIM_TS_WWVB) { continue; }
     const double dev = field(j, k, "dev_us"), pc = field(j, k, "pc_us"), clk = field(j, k, "clock_ppm"), so = field(j, k, "seconds_off");
     printf("band     %-8s %+7.1f us against dcf77p, %+7.1f against this computer, clock %+.3f ppm, snr %.0f, off %g s\n", k, dev, pc, clk,
            field(j, k, "snr"), so);
@@ -434,7 +451,7 @@ static void band_ab(const char *dir) {
     if (!turned && at > AB_TURN) {
       turned = TRUE;
       char *j = skim_hd_timesig_json(h, 0, NULL, FALSE, now);
-      static const gint8 WANT[SKIM_TS_N] = { 0, 0, 1, 1, 1, -1, -1 };
+      static const gint8 WANT[SKIM_TS_N] = { 0, 0, -1, 1, 1, 1, -1, -1 };
       for (int i = 0; i < SKIM_TS_N; i++) {
         const char *k = SKIM_TS_STATION[i].key;
         if (WANT[i] < 0) { continue; }
@@ -557,6 +574,88 @@ static void band_ab(const char *dir) {
   g_free(j3);
 }
 
+/* ---- a station in North America: WWVB in MSF's place --------------------------------------- */
+
+#define NA_SECS 330u
+
+static void band_na(void) {
+  /* who has which: 60 kHz is the nearer's, the rest everybody's */
+  static const struct { double lat, lon; gboolean pos, wwvb; } WHO[] = {
+    { 50.1, 14.4, TRUE, FALSE }, { 44.9, -93.3, TRUE, TRUE }, { 42.4, -71.1, TRUE, TRUE }, { 64.1, -21.9, TRUE, FALSE },   /* Prague, Minneapolis, Boston, Reykjavik */
+    { 21.3, -157.9, TRUE, TRUE }, { 19.4, -99.1, TRUE, TRUE }, { 0, 0, FALSE, FALSE },                                  /* Honolulu, Mexico, no locator */
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(WHO); i++) {
+    guint n = 0;
+    for (int k = 0; k < SKIM_TS_N; k++) { n += skim_timesig_near((SkimTsId)k, WHO[i].pos, WHO[i].lat, WHO[i].lon); }
+    CHECK(n == SKIM_TS_N - 1 && skim_timesig_near(SKIM_TS_WWVB, WHO[i].pos, WHO[i].lat, WHO[i].lon) == WHO[i].wwvb &&
+          skim_timesig_near(SKIM_TS_MSF, WHO[i].pos, WHO[i].lat, WHO[i].lon) != WHO[i].wwvb, "na: place %u has %u", i, n);
+  }
+  /* in Europe (Prague, London, Helsinki, Athens) these are the six nearest transmitters: the one left out is the farthest */
+  static const double EU[][2] = { { 50.1, 14.4 }, { 51.5, -0.1 }, { 60.2, 24.9 }, { 38.0, 23.7 } };
+  for (guint i = 0; i < G_N_ELEMENTS(EU); i++) {
+    double in = 0, out = INFINITY;
+    guint sites = 0;
+    for (int k = 0; k < SKIM_TS_N; k++) {
+      const double w = skim_timesig_way_us((SkimTsId)k, EU[i][0], EU[i][1]);
+      if (!skim_timesig_near((SkimTsId)k, TRUE, EU[i][0], EU[i][1])) { out = MIN(out, w); continue; }
+      in = MAX(in, w);
+      sites += k != SKIM_TS_DCF77P;     /* DCF77's two are one transmitter */
+    }
+    CHECK(sites == 6 && in < out, "na: Europe's place %u has %u transmitters, the farthest %.0f us, left out %.0f", i, sites, in, out);
+    printf("europe   place %u: %u transmitters, the farthest %.0f km, left out %.0f km\n", i, sites, in * 0.299792, out * 0.299792);
+  }
+  char *near = skim_timesig_near_json(TRUE, 44.9, -93.3), *none = skim_timesig_near_json(FALSE, 0, 0);
+  CHECK(!strcmp(near, "[\"rtz\",\"wwvb\",\"rbu\",\"dcf77\",\"dcf77p\",\"als162\",\"pcsk225\"]"), "na: near %s", near);
+  CHECK(!strcmp(none, "[\"rtz\",\"msf\",\"rbu\",\"dcf77\",\"dcf77p\",\"als162\",\"pcsk225\"]"), "na: with no locator %s", none);
+  g_free(near);
+  g_free(none);
+  /* over the new year of a leap year's day 366 → 1 (2028-12-31): the day of the year, the year, the frame naming its own minute */
+  const gint64 t0 = skim_ts_unix(2028, 12, 31, 23, 56, 41);
+  const double centre = 68000, rate = AB_RATE, path = 1e6 * WIRE, path_sd = 40;
+  const gboolean on = TRUE;
+  const char *name = "LF";
+  const SkimHdTimesigConfig cfg = { .band_on = &on, .have_pos = TRUE, .lat = 44.9, .lon = -93.3, .lat_out = 45, .lon_out = -93, .clock_ppm = KNOWN,
+                                    .path_us = &path, .path_sd_us = &path_sd, .ideal = TRUE, .now_us = (t0 + NA_SECS) * G_USEC_PER_SEC };
+  SkimHdTimesig *h = skim_hd_timesig_new(&cfg, 1, &name, &centre, &rate);
+  Air air;
+  air_init(&air, h, centre, AB_RATE, t0);
+  double ga[SKIM_TS_N] = { [SKIM_TS_WWVB] = 0.3 };       /* the others do not reach over the ocean */
+  enum { BLOCK = LINE * AB_RATE / 8000 };
+  float *iq = g_new(float, 2 * BLOCK), *iq_b = g_new(float, 2 * BLOCK);
+  gint64 now = 0, ticked = 0;
+  while (air.n < (guint64)NA_SECS * AB_RATE) {
+    const double at = (double)(air.n + BLOCK) / air.ft;
+    air_block(&air, iq, iq_b, ga, ga);
+    noise(iq, BLOCK, 0.005);
+    now = t0 * G_USEC_PER_SEC + (gint64)llrint(1e6 * (at + WIRE + 0.004 * uni() * uni()));
+    skim_hd_timesig_push_mono(h, 0, iq, BLOCK, now, now - AB_RAW_US);
+    if (now / G_USEC_PER_SEC != ticked) {
+      ticked = now / G_USEC_PER_SEC;
+      skim_hd_timesig_tick(h, now);
+    }
+  }
+  g_free(iq);
+  g_free(iq_b);
+  air_free(&air);
+  char *j = skim_hd_timesig_json(h, 1, NULL, FALSE, now), *sj = skim_hd_timesig_status_json(h);
+  printf("na       wwvb: %+.1f us late here, snr %.0f; %s\n", field(j, "wwvb", "pc_us"), field(j, "wwvb", "snr"), sj);
+  CHECK(strstr(j, "\"ref\":\"wwvb\"") && !strstr(j, "\"msf\"") && strstr(sj, "\"stations\":4,\"locked\":1}"), "na: %s", sj);
+  CHECK(fabs(field(j, "wwvb", "pc_us") - 1e6 * WIRE) < 110, "na: WWVB is %.1f us late here", field(j, "wwvb", "pc_us"));
+  const char *w = strstr(j, "\"key\":\"wwvb\""), *said = w ? strstr(w, "\"local\":\"") : NULL;
+  CHECK(said && g_str_has_prefix(said + 9, "2029-01-01 00:01:00\",\"wday\":1,\"offset_min\":0,"), "na: it said %.60s", said ? said : "nothing");
+  SkimTimesigNow av;
+  const gboolean runs = skim_hd_timesig_now(h, now - AB_RAW_US, &av);
+  CHECK(runs && av.used == 1u << SKIM_TS_WWVB && av.best == SKIM_TS_WWVB && fabs(av.utc_us - (double)now) < 100, "na: the averaged clock is %.1f us off",
+        av.utc_us - (double)now);
+  char *sc = skim_hd_timesig_scope_json(h, "wwvb", G_MININT64, now), *mf = skim_hd_timesig_scope_json(h, "msf", G_MININT64, now);
+  CHECK(strstr(sc, "\"kind\":\"level\"") && strstr(sc, "\"was\":\"M0") && strstr(mf, "\"rx\":false"), "na: the palette's");
+  g_free(sc);
+  g_free(mf);
+  g_free(sj);
+  g_free(j);
+  skim_hd_timesig_free(h);
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IOLBF, 0);
   if (argc > 1 && !strcmp(argv[1], "band")) {
@@ -567,6 +666,8 @@ int main(int argc, char **argv) {
     char *dir = skim_test_tmpdir("timesig-XXXXXX", NULL);
     band_ab(dir);
     g_free(dir);
+  } else if (argc > 1 && !strcmp(argv[1], "na")) {
+    band_na();
   } else if (argc > 1 && !strcmp(argv[1], "sweep")) {
     sweep(argc > 2 ? argv[2] : NULL);
   } else {

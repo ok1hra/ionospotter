@@ -464,8 +464,8 @@ Settings and Log stay closed until the password is set once, as above.
   messages growing frame by frame, as WSJT-X does (WIFILT's receive log).
   About 8 % of a core a dial.
 - **The long-wave time signals** (Settings → Bands & modes → LF; off by default,
-  one receiver at 192 kHz): RTZ, MSF, RBU, DCF77 (its amplitude and its phase
-  code), ALS162 and PCSK225 are read and their seconds compared to
+  one receiver at 192 kHz): RTZ, MSF — in North America WWVB, by the locator —,
+  RBU, DCF77 (its amplitude and its phase code), ALS162 and PCSK225 are read and their seconds compared to
   microseconds, each signal's way taken off — on a page of its own, no spots.
   With two antennas each can be decoded by itself and every station taken from
   the better one

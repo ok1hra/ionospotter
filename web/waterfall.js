@@ -354,11 +354,10 @@ const Wf = (() => {
     return j.dials.filter((d) => d.rx === band && d.lo_hz && d.hi_hz);
   }
   // the long-wave time signals: each carrier ± 500 Hz by its call, on any band whose picture has it (Dan, 2026-12-31)
-  const TIME_HZ = [['RTZ', 50000], ['MSF', 60000], ['RBU', 66666.7], ['DCF77', 77500], ['ALS162', 162000], ['PCSK225', 225000]];
-  function timeHere() {
+  function timeSeen() {
     const b = hello && hello.bands[band];
-    if (!b) return [];
-    return TIME_HZ.filter(([, hz]) => Math.abs(hz - b.centre_hz) < 0.475 * rateOf(b)).map(([label, hz]) => ({ label, lo_hz: hz - 500, hi_hz: hz + 500 }));
+    if (!b || typeof timeHere === 'undefined') return [];
+    return timeHere().filter(([, hz]) => Math.abs(hz - b.centre_hz) < 0.475 * rateOf(b)).map(([label, hz]) => ({ label, lo_hz: hz - 500, hi_hz: hz + 500 }));
   }
   const PASS = { time: { fill: SkTheme.a('--time', 0.26), text: SkTheme.c('--time'), foot: SkTheme.a('--time', 0.6) }, ohf: { fill: SkTheme.a('--ohf', 0.24), text: SkTheme.c('--ohf'), foot: SkTheme.a('--ohf', 0.6) },
                  jtty: { fill: SkTheme.a('--jtty', 0.26), text: SkTheme.c('--jtty'), foot: SkTheme.a('--jtty', 0.6) }, wspr: { fill: SkTheme.a('--wspr', 0.45), text: SkTheme.c('--wspr'), foot: SkTheme.a('--wspr', 0.6) },
@@ -372,7 +371,7 @@ const Wf = (() => {
             ...ft8Here().map((d) => ({ ...d, kind: 'ft8', label: `${d.mode} RX` })),
             ...js8Here().map((d) => ({ ...d, kind: 'js8', label: 'JS8 RX' })),
             ...jttyHere().map((d) => ({ ...d, kind: 'jtty', label: 'JTTY RX' })),
-            ...ohfHere().map((d) => ({ ...d, kind: 'ohf', label: d.narrow ? 'OHF RX narrow' : 'OHF RX' })), ...timeHere().map((d) => ({ ...d, kind: 'time' })), ...idle];
+            ...ohfHere().map((d) => ({ ...d, kind: 'ohf', label: d.narrow ? 'OHF RX narrow' : 'OHF RX' })), ...timeSeen().map((d) => ({ ...d, kind: 'time' })), ...idle];
   }
   // A mode's dials on the bands received that the skimmer does not decode
   // now (the matrix has the mode off there, or it is off altogether): its

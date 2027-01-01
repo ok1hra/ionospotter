@@ -17,9 +17,10 @@
 G_BEGIN_DECLS
 
 /* The signals, the lowest first; DCF77 is read twice (its amplitude and its
- * phase code are two ways to the same second). */
+ * phase code are two ways to the same second). MSF and WWVB share 60 kHz: a
+ * receiver has the nearer (skim_timesig_near). */
 typedef enum {
-  SKIM_TS_RTZ, SKIM_TS_MSF, SKIM_TS_RBU, SKIM_TS_DCF77, SKIM_TS_DCF77P, SKIM_TS_ALS162, SKIM_TS_PCSK225,
+  SKIM_TS_RTZ, SKIM_TS_MSF, SKIM_TS_WWVB, SKIM_TS_RBU, SKIM_TS_DCF77, SKIM_TS_DCF77P, SKIM_TS_ALS162, SKIM_TS_PCSK225,
   SKIM_TS_N
 } SkimTsId;
 
@@ -108,7 +109,7 @@ const char *skim_ts_state_name(SkimTsState s);
 
 /* ---- what a decoder sees, for a picture of it (the palette TIME) ---- */
 /* A second laid from its own mark on: SCOPE_FROM_S before it, SCOPE_N points
- * of 10 ms. DCF77, MSF, RBU, RTZ: the carrier's level, 100 = full. ALS162: its
+ * of 10 ms. DCF77, MSF, WWVB, RBU, RTZ: the carrier's level, 100 = full. ALS162: its
  * phase, 100 = 1 rad. DCF77's phase: its code against the 512 chips, added up
  * along the second — it climbs to 100 for a 0, falls to −100 for a 1. */
 #define SKIM_TS_SCOPE_N       100

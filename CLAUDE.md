@@ -417,10 +417,11 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   time,rate=192`; `src/headless/timesig_dec.c`, `timesig.c`, `timesig_synth.c`
   = the test signal only; `web/timesig.js`, `/api/time`) — RTZ … PCSK225 in one
   192-kHz band, each decoded and its second timed; two stations are compared on
-  the same samples, never by the PC's clock. On both antennas (`in=12`) each is
+  the same samples, never by the PC's clock. On 60 kHz MSF or WWVB, the nearer by
+  the locator (`skim_timesig_near`, status.json `time_near`): the other is nowhere. On both antennas (`in=12`) each is
   decoded alone, never combined, a station taken from the surer one
   (`pick_ants`). Never a worker; no spots (`time_only`); from outside whole
-  milliseconds. Gates `timesig`, `timesig-band`, `timesig-ab`, `config`.
+  milliseconds. Gates `timesig`, `timesig-band`, `timesig-ab`, `timesig-na`, `config`.
   → docs/TIMESIGNALS.md.
 - **The averaged clock and the NTP server** (`avg_minute` in timesig.c,
   `SIGNAL[]`, `skim_timesig_path_us`; `[ntp]`, off; `src/headless/ntpd.c`) —
@@ -431,7 +432,7 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   the agent's transport = the path measured anew. Port 123 needs a right the
   unit must give. Gates `ntp`, `timesig-ab`. → docs/NTP.md, docs/TIMESIGNALS.md
   ("The averaged clock").
-- **The palette TIME** (`web/time-palette.js`, `/api/time?scope=`) — how MSF,
+- **The palette TIME** (`web/time-palette.js`, `/api/time?scope=`) — how MSF, WWVB,
   DCF77 (amplitude, phase), ALS162 and PCSK225 are read; the six stations' calls
   on every waterfall that has them (`timeHere`). → docs/TIMESIGNALS.md ("The
   palette TIME"), docs/WATERFALL.md.

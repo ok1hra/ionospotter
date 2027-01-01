@@ -338,17 +338,17 @@ What phasing gave over days is in Statistics → Phasing; how a band is phased i
 
 ## Time signals
 
-Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 kHz, Anthorn), RBU (66.667 kHz, Taldom), DCF77 (77.5 kHz, Mainflingen), ALS162 (162 kHz, Allouis) and PCSK225 (225 kHz, Solec Kujawski, under the Polish radio's programme). One band 192 kHz wide holds them all; IonoSpotter reads their time codes and measures how far their seconds are from each other. DCF77 is read twice, by its amplitude and by its phase code, which is the more exact.
+Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 kHz, Anthorn), RBU (66.667 kHz, Taldom), DCF77 (77.5 kHz, Mainflingen), ALS162 (162 kHz, Allouis) and PCSK225 (225 kHz, Solec Kujawski, under the Polish radio's programme). In North America **WWVB** (60 kHz, Fort Collins, Colorado) takes MSF's place: both are on 60 kHz, and IonoSpotter reads the one that is nearer to its locator. One band 192 kHz wide holds them all; IonoSpotter reads their time codes and measures how far their seconds are from each other. DCF77 is read twice, by its amplitude and by its phase code, which is the more exact.
 
 ![Time signals on an evening with two antennas: the averaged UTC and what it is made of, the clocks of five stations of the six, how late each was over 6 hours, the antenna each is taken from, and the codes](manual/time.png)
 
 **The large clock** at the top is UTC averaged from all the stations that are read, with the date. Each signal's way from its transmitter and the delay of the receiver itself are taken off, so it is right to about a fifth of a millisecond, whatever the computer's own clock says. The figure under it, *±202 µs against true UTC*, says how sure it is: two times of three the clock is nearer than that. Most of it is the receiver's own delay, which is not known better, so more stations do not make it smaller. Beside it stands what the clock is made of and how far the computer's clock is off. It starts after three measured minutes; until then it shows the best station's time as it is read. The clock is green while stations are measured. With none heard it turns yellow and goes on for four hours by what it has learned, less and less sure. While it runs, the top bar shows it on every tab. It needs Settings → Station → Locator.
 
-**Turning it on** (manager): Settings → Bands & modes, tick **LF**, the lowest row, under 160m; it takes one receiver of the board and one antenna. *Time signals* in the modes' table below names the stations its rate holds: all six need 192 kHz, 48 and 96 kHz hold the lower four. On IonoSpotter's own bitstream the band has a rate of its own, so the others may stay narrower. The antenna and the board's input must reach down to long wave.
+**Turning it on** (manager): Settings → Bands & modes, tick **LF**, the lowest row, under 160m; it takes one receiver of the board and one antenna. *Time signals* in the modes' table below names the stations its rate holds: all six need 192 kHz, 48 and 96 kHz hold the lower four. In North America 48 kHz is enough: WWVB is the only one that reaches there. It is on MSF's frequency, so *Settings → Station → Locator* decides which of the two is read; without a locator it is MSF. On IonoSpotter's own bitstream the band has a rate of its own, so the others may stay narrower. The antenna and the board's input must reach down to long wave.
 
 **Two antennas** — set the antenna of the LF row to *both — the better*. It takes two receivers (two slots on IonoSpotter's own bitstream). The antennas are not combined as on the other bands, since that would move the seconds: each is decoded by itself, and every station is taken from the antenna whose second scatters less. The choice follows the last 15 minutes and changes only for a clearly better antenna; a minute the chosen one misses comes from the other. If the second antenna stops coming, the page says so and goes on with the first.
 
-**The clocks** — a row a station, the strongest first, those not heard last. The row marked **best** is the strongest signal that is read; it is marked in the other tables too. A click on a station's name or the waterfall icon before it opens the waterfall on its carrier, for the European ones with the [TIME palette](#the-time-palette).
+**The clocks** — a row a station, the strongest first, those not heard last. The row marked **best** is the strongest signal that is read; it is marked in the other tables too. A click on a station's name or the waterfall icon before it opens the waterfall on its carrier, for the European ones and WWVB with the [TIME palette](#the-time-palette).
 
 - **state** — *no carrier*, *carrier* (its seconds are not found yet), *seconds*, *read once* (a whole code), *locked* (a second code said the same time). From the start to *locked* takes some three minutes.
 - **late by** — its second against the reference's, both signals' ways to the station taken off; + is late. The reference is the best received, or the one picked in *Compared with*.
@@ -361,23 +361,25 @@ Six long-wave transmitters send the exact time: RTZ (50 kHz, Irkutsk), MSF (60 k
 
 With both antennas on, *signal* draws a line for each. **The antennas**, the card under it, puts them side by side for every station: its state, SNR and scatter on IN1 and on IN2, and how much later its second comes from IN2 (*IN2 after IN1*). A few µs there are the antennas' own; they stay in *late by* when a station and its reference come from different antennas.
 
-A station with nothing in the range chosen has no chart, only its name under them.
+A station with nothing in the range chosen has no chart, only its name under them. Where one station alone is read — WWVB in North America — there is nothing to compare it with, so the page opens on *late here* instead of *late by*.
 
 **The codes** — what the last whole code said (the date, the time, the offset from UTC, a change of summer time or a leap second to come, DUT1) and the minute being sent now, second by second.
 
 ### The TIME palette
 
-**TIME** in the waterfall's bar (there while a band holds one of the stations) or a station's name on Time signals shows how a signal becomes a time: MSF, DCF77 by its amplitude or by its phase, ALS162, PCSK225. The station's carrier stands in the left half of the waterfall, the palette in the right.
+**TIME** in the waterfall's bar (there while a band holds one of the stations) or a station's name on Time signals shows how a signal becomes a time: MSF, DCF77 by its amplitude or by its phase, ALS162, PCSK225, in North America WWVB. The station's carrier stands in the left half of the waterfall, the palette in the right.
 
-- **The speaker** in its head plays the station; it is off whenever the palette opens, and what it started stops when the palette closes. MSF and DCF77 are a tone at the CW pitch that falls silent or faint at each second, ALS162 a tone with a slight warble, DCF77 by its phase a hiss on the tone from 0.2 s of each second on. On PCSK225 you hear the Polish radio's programme, its time bits are too slow for the ear. Another station picked while it plays is heard at once.
+- **The speaker** in its head plays the station; it is off whenever the palette opens, and what it started stops when the palette closes. MSF, WWVB and DCF77 are a tone at the CW pitch that falls silent or faint at each second, ALS162 a tone with a slight warble, DCF77 by its phase a hiss on the tone from 0.2 s of each second on. On PCSK225 you hear the Polish radio's programme, its time bits are too slow for the ear. Another station picked while it plays is heard at once.
 - **The newest second** — the carrier's level, its phase, or how well it follows DCF77's phase code. The dashed line is what the symbol read should look like; the shaded part is where a 0 and a 1 differ.
 - **The minute** — a column a second, the symbol read under it (filled = 1), and under them the parts of the code: minute, hour, day … Pale is the minute before, until this one gets there.
-- **The fields** — what each part says, and whether its parity is right. The mouse over one tells how it is written. The code tells the minute that begins next.
+- **The fields** — what each part says, and whether its parity is right (WWVB sends none). The mouse over one tells how it is written. The code tells the minute that begins next; WWVB's tells the minute it is sent in.
 - **PCSK225** sends frames of 96 bits instead: the newest bit by bit, the last ten, and the five bytes of time turned back into a date.
 
 **MSF** takes its carrier off at each second: for 100 ms, for 100 more when the bit A is 1, for the next 100 when B is. Here at −3 dB, too weak to see in the waterfall, and still read:
 
 ![The TIME palette on MSF, 60 kHz: the newest second with A 1 and B 0, the minute with DUT1, year, month, day, hour and minute, every parity right](manual/time-msf.jpg)
+
+**WWVB** lowers its carrier by 17 dB at each second: for 200 ms for a 0, 500 ms for a 1, 800 ms for a marker, one every ten seconds. It gives UTC, the day of the year instead of the date, DUT1, and whether the summer time of the USA begins or ends today.
 
 **DCF77 by its amplitude**: the carrier falls to 15 % at each second, for 100 ms for a 0, for 200 ms for a 1:
 
