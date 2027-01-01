@@ -1143,6 +1143,11 @@ static void avg_put(SkimHdTimesig *h, GString *o, gboolean coarse, gint64 now_us
   g_string_append_c(o, '}');
 }
 
+/* how far the transmitter is: tens of km, no finer; from outside by the map's own place */
+static void km_put(const SkimHdTimesig *h, GString *o, int i, gboolean coarse) {
+  if (h->have_pos) { g_string_append_printf(o, ",\"km\":%.0f", 10 * rint((coarse ? h->km_out : h->km)[i] / 10)); }
+}
+
 static void said_put(GString *o, const SkimTsTime *l) {   /* what a code said          */
   g_string_append_printf(o, ",\"last\":{\"utc\":%" G_GINT64_FORMAT ",\"local\":\"%04d-%02d-%02d %02d:%02d:%02d\",\"wday\":%d,"
                          "\"offset_min\":%d,\"dst\":%s,\"dst_change\":%s,\"leap\":%s,\"fixed\":%s,\"dut1_ms\":", l->utc, l->year,
@@ -1164,7 +1169,7 @@ static void utc_put(const SkimHdTimesig *h, GString *o, const Rx *x, const SkimT
 
 #define SCOPE_SECS 14u                  /* what the decoder's ring holds          */
 
-char *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 since, gint64 now_us) {
+char *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 since, gboolean coarse, gint64 now_us) {
   if (!h) { return g_strdup("{\"on\":false}"); }
   int i = -1;
   for (int k = 0; k < SKIM_TS_N && station; k++) { if (!strcmp(station, SKIM_TS_STATION[k].key)) { i = k; } }
@@ -1174,6 +1179,7 @@ char *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 s
   GString *o = g_string_new(NULL);
   g_string_append_printf(o, "{\"on\":true,\"now\":%" G_GINT64_FORMAT ",\"station\":\"%s\",\"name\":\"%s\",\"place\":\"%s\",\"hz\":%.1f,"
                          "\"kind\":\"%s\"", now_us / 1000, s->key, s->name, s->place, s->hz, KIND[i] ? KIND[i] : "level");
+  km_put(h, o, i, coarse);
   g_mutex_lock(&h->lock);
   if (h->at[i] < 0) {
     g_mutex_unlock(&h->lock);
@@ -1266,8 +1272,9 @@ char *skim_hd_timesig_json(SkimHdTimesig *h, guint hours, const char *ref, gbool
     if (!h->near[i]) { continue; }
     g_string_append_printf(o, "%s{\"key\":\"%s\",\"name\":\"%s\",\"place\":\"%s\",\"how\":\"%s\",\"hz\":%.1f,\"rx\":%s", k++ ? "," : "",
                            s->key, s->name, s->place, s->how, s->hz, h->at[i] >= 0 ? "true" : "false");
-    if (h->have_pos) {                  /* the way: tens of km, no finer          */
-      g_string_append_printf(o, ",\"km\":%.0f,", 10 * rint((coarse ? h->km_out : h->km)[i] / 10));
+    km_put(h, o, i, coarse);
+    if (h->have_pos) {
+      g_string_append_c(o, ',');
       num(o, "way_us", 10 * rint((coarse ? h->way_out_us : h->way_us)[i] / 10), "%.0f");
     }
     if (h->at[i] < 0) { g_string_append_c(o, '}'); continue; }

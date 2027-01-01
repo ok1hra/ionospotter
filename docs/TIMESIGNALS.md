@@ -359,13 +359,19 @@ another clock:
 - **the fields**, each with its value and its parity;
 - **PCSK225**: a frame of 96 bits, the last ten, and the five bytes of time
   turned back (the scrambling, the count of 3 s since 2000).
+- **the transmitter** beside the list in its head: where it is and how far
+  from the receiver (Dan, 2027-01-01: "jeho umisteni a vzdalenost v km"), the
+  same number as on Time signals: by the locator, to 10 km. A palette under
+  640 px has it with the state on the head's second line; a station not decoded shows none
+  (the server says nothing of it);
 - **the speaker** in its head: the station heard, off whenever it opens
   (WATERFALL.md "The palettes and the sound").
 
 `/api/time?scope=<station>&since=<n>` once a second while it is open: the
 seconds since number n (14 kept). In it only what is on the air, so outsiders
-get it whole. In the picture itself each field stands beside the carrier once
-it is whole ("hour 22"); from 12 rows a second on each symbol too.
+get it whole, and the distance, for them from the place the map gives them. In
+the picture itself each field stands beside the carrier once it is whole ("hour
+22"); from 12 rows a second on each symbol too.
 
 ## Losses and restarts
 

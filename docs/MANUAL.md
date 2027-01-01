@@ -380,6 +380,7 @@ A station with nothing in the range chosen has no chart, only its name under the
 
 **TIME** in the waterfall's bar (there while a band holds one of the stations) or a station's name on Time signals shows how a signal becomes a time: MSF, DCF77 by its amplitude or by its phase, ALS162, PCSK225, in North America WWVB. The station's carrier stands in the left half of the waterfall, the palette in the right.
 
+- **The transmitter** — beside the list of stations stands where the chosen one is and how far from the receiver, by the locator in Settings, to 10 km.
 - **The speaker** in its head plays the station; it is off whenever the palette opens, and what it started stops when the palette closes. MSF, WWVB and DCF77 are a tone at the CW pitch that falls silent or faint at each second, ALS162 a tone with a slight warble, DCF77 by its phase a hiss on the tone from 0.2 s of each second on. On PCSK225 you hear the Polish radio's programme, its time bits are too slow for the ear. Another station picked while it plays is heard at once.
 - **The newest second** — the carrier's level, its phase, or how well it follows DCF77's phase code. The dashed line is what the symbol read should look like; the shaded part is where a 0 and a 1 differ.
 - **The minute** — a column a second, the symbol read under it (filled = 1), and under them the parts of the code: minute, hour, day … Pale is the minute before, until this one gets there.
