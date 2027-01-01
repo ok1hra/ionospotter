@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answer } from './fakeserver.mjs';
+import { answer, contest } from './fakeserver.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml',
@@ -86,6 +86,7 @@ export async function serve(opt) {
       const rx = opt.site === 'server' && /^\/rx\/[^/]+(\/.*)$/.exec(req.url);
       if (rx) req.url = rx[1];
       const path = req.url.split('?')[0];
+      const crowd = /[?&]crowd\b/.test(req.headers.referer || '');      // a page opened with ?crowd: a contest's spots (fakeserver.mjs)
       const f = (rx ? stationFiles() : files()).get(path === '/' ? '/index.html' : path);
       if (f && req.method === 'GET') {
         let b = readFileSync(f);
@@ -101,9 +102,16 @@ export async function serve(opt) {
       if (opt.site === 'server' && !rx && path.startsWith('/api/')) {   // no server behind it: fakeserver.mjs answers
         const s = opt.data ? JSON.parse((await data('/api/spots?minutes=30')).body) : await (await fetch(`${opt.station}/api/spots?minutes=30`)).json();
         req.resume();
-        const a = answer(req.url, req.method, s);
+        const a = answer(req.url, req.method, s, crowd);
         res.writeHead(a.ok === false ? 404 : 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify(a));
+        return;
+      }
+      if (crowd && path === '/api/spots') {
+        const now = Date.now() / 1000;
+        req.resume();
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ now, minutes: 30, call: 'OK1TST', locator: 'JN79', centre: { lat: 49.5, lon: 15 }, spots: contest(now).map(({ reporters, n, src, ...s }) => ({ ...s, src: '' })) }));
         return;
       }
       if (opt.data && req.method === 'GET' && DATA.test(req.url)) {

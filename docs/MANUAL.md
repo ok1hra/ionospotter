@@ -128,6 +128,8 @@ A click on any eye opens a small menu by it: **OFF** (or ON), **ONLY** (this one
 
 The map is azimuthal around the station: distance and bearing from the centre are true. Each call is drawn once, at its newest spot, in its mode's colour. A spot stands in the middle of its call's DXCC entity — except a JS8, FT8, FT4 or WSPR station whose message names its own locator (JS8 `@HB EM24`, `CQ CQ EM24`, `GRID EM24AB`; FT8 `CQ F4HDR JO10`, `K8Y K1INE EL88`; WSPR `EA5UV IM99 23`): it stands on that locator, and the DX cluster counts its distance and bearing to it (the locator shows beside its country).
 
+**In a contest** there are more stations than the map has room for. A country then gets as many dots as fit into it, its strongest stations first, and a number beside it says how many stations it has in all: **DL 70**. Zoom in and more of them appear. Every country heard has at least one dot, the calls you watch and the station you marked always have theirs, and the bands' counts and the DX cluster always have every station.
+
 ![The map on a winter evening: 160, 80 and 40 m spots of the last 30 minutes, with their calls and SNR, zoomed by itself to the farthest](manual/map.png)
 
 | Button | What it does |
@@ -140,7 +142,7 @@ The map is azimuthal around the station: distance and bearing from the centre ar
 | heat | A heat map of the DXCC entities: how many stations and how strong (weighted by SNR, log scale). The spot layers and the grayline go off while it is on |
 | VOACAP | The propagation prediction (see below) |
 
-Under the map: how many stations are drawn, how many could not be placed (a call of no known DXCC) and the centre. A visitor signed in from another DXCC entity is a star on the map.
+Under the map: how many stations there are ("246 of 567 stations" = so many of them have a dot here), how many could not be placed (a call of no known DXCC) and the centre. A visitor signed in from another DXCC entity is a star on the map.
 
 ![The heat layer: 30 minutes, FT8 and FT4 shown too, as a heat map of DXCC entities](manual/heatmap.png)
 
@@ -793,7 +795,7 @@ The bar at the top gives the address of the Panorama's telnet port, how many sta
 
 **The map** is the whole world, or the world seen from one place: the two tabs standing at its right edge, **World map** and **Azimuthal**, change it. The azimuthal map — true distance and bearing from its centre — asks first for the **locator** of that centre, four characters at least (JN79); **centre JN79** under the tabs changes it. The locator stays in your browser and is sent nowhere. In a wide window the azimuthal map stands at the left and the tables beside it.
 
-At the map's left stands the list of **QTHs**, the page's filter by station: a tick counts a QTH or leaves it out, a click on its name shows only its spots (again: everyone's), **all** brings all of them back. The number is what it heard in the time chosen. On a tablet or a phone the list is a row over the map that you move sideways. A green diamond with a call is a **spotter's QTH**; a dot is a **station spotted**, in its band's colour (a ring: heard, but not calling CQ). Point at either and the box in the corner says what it is and who heard it. Drag the map to move it; Ctrl with the wheel, a double click, two fingers or the **−** and **+** buttons zoom, **world** shows all of it again. The buttons over it switch its layers. There are no lines between the QTHs and the stations until one QTH is filtered: click its diamond and the page shows only its spots, each with its path; click it again for everyone's.
+At the map's left stands the list of **QTHs**, the page's filter by station: a tick counts a QTH or leaves it out, a click on its name shows only its spots (again: everyone's), **all** brings all of them back. The number is what it heard in the time chosen. On a tablet or a phone the list is a row over the map that you move sideways. A green diamond with a call is a **spotter's QTH**; a dot is a **station spotted**, in its band's colour (a ring: heard, but not calling CQ). Point at either and the box in the corner says what it is and who heard it. Drag the map to move it; Ctrl with the wheel, a double click, two fingers or the **−** and **+** buttons zoom, **world** shows all of it again. The buttons over it switch its layers. In a contest a country shows as many dots as it has room for and a number, **DL 70**, for all of its stations; zoom in for more ([The map](#the-map)). There are no lines between the QTHs and the stations until one QTH is filtered: click its diamond and the page shows only its spots, each with its path; click it again for everyone's.
 
 Over the map stand the age of the spots (5, 10, 15 or 30 minutes) and what is filtered now, a chip each — its × takes it off, **clear all** takes them all. The filter holds for the whole page: the map, both tables and the DX cluster. With one station picked, the tables and their filters offer only the bands and modes that station supplies.
 

@@ -38,6 +38,23 @@ function invent(now) {
   }
   return out.sort((a, b) => b.t - a.t);
 }
+// a contest's five minutes on CW as four stations in Europe hear them (a page opened with ?crowd): most of it from
+// around them, more than the map has room for there. The same invented calls; OK9QQQ is one to watch.
+export function contest(now, minutes = 5) {
+  const r = rnd(23), out = [], L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', one = (l) => l[Math.floor(r() * l.length)], band = ['160m', '80m', '80m', '40m', '40m', '40m', '20m', '20m', '20m', '15m', '15m', '10m'];
+  const many = [['DL', 75], ['UA', 44], ['I', 32], ['SP', 26], ['UR', 25], ['OK', 22], ['F', 18], ['G', 17], ['EA', 16], ['OH', 14], ['9A', 12], ['HA', 12], ['YU', 11], ['LY', 10], ['S5', 10], ['SM', 10], ['YO', 10], ['LZ', 10],
+    ['PA', 10], ['ON', 8], ['OM', 8], ['EU', 7], ['ES', 6], ['YL', 5], ['HB9', 5], ['OZ', 5], ['OE', 4], ['LA', 4], ['SV', 4], ['CT', 4], ['GM', 3], ['EI', 3], ['E7', 3], ['UA2', 2], ['GW', 2], ['IS0', 2], ['Z3', 2], ['TA', 2], ['EA8', 2],
+    ['9H', 1], ['LX', 1], ['TF', 1], ['K', 48], ['UA9', 16], ['JA', 13], ['VE', 7], ['PY', 6], ['4X', 3], ['BY', 3], ['UN', 3], ['LU', 3], ['VK', 2], ['VU', 1], ['HS', 1], ['CN', 1], ['D4', 1], ['ZS', 1], ['KH6', 1], ['PJ2', 1], ['P4', 1], ['KP4', 1], ['CX', 1], ['CE', 1], ['ZL', 1]];
+  const far = new Set(many.slice(42).map(([p]) => p));
+  for (const [p, n] of many) {
+    for (let i = 0; i < n; i++) {
+      const call = p === 'OK' && !i ? 'OK9QQQ' : `${p}${/\d$/.test(p) ? '' : Math.floor(r() * 10)}Q${one(L)}${one(L)}`, b = one(band), khz = Math.round(10 * (KHZ[b] + 60 * r())) / 10, age = 60 * minutes * r();
+      const reps = ST.slice(0, 4).filter(() => r() < 0.6).map((s, k) => ({ src: s.call, t: Math.round(now - age - k * 5 * r()), khz, snr: Math.round((far.has(p) ? 4 : 10) + 28 * r() * r()), speed: 26 + Math.floor(10 * r()) }));
+      if (reps.length) out.push({ call, band: b, mode: 'CW', ...reps[0], n: reps.length, reporters: reps });
+    }
+  }
+  return out.sort((a, b) => b.t - a.t);
+}
 // how each station's bands are set, as /api/station says it (uplink_proto.h SkimUpBand); VK3TST is of before: none
 const DIALS = { FT8: [1840, 3573, 7074, 10136, 14074, 18100, 21074, 28074], FT4: [3575, 7047.5, 14080, 21140, 28180], JS8: [3578, 7078, 14078, 21078, 28078],
   WSPR: [1836.6, 3568.6, 7038.6, 14095.6, 21094.6, 28124.6], JTTY: [3590, 7090, 14090, 21090], OHF: [7110, 14103, 14110, 21110] };
@@ -62,9 +79,10 @@ function bandsOf(call) {
 const rnd = (seed) => { let x = seed; return () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }; };
 let note = 'Mock server: a planned outage on Saturday, 08–10 UTC.';
 
-export function answer(url, method, spots) {
+export function answer(url, method, spots, crowd) {
   const u = new URL(url, 'http://x'), now = spots.now || Date.now() / 1000, r = rnd(7), p = u.pathname;
   if (p === '/api/spots') {
+    if (crowd) return { now, locator: 'JN79', spots: contest(now) };
     if ((spots.spots || []).length < 100) return { now, locator: 'JN79', spots: invent(now) };   // the mock station has two
     const out = spots.spots.map((s) => {
       const heard = ST.filter((_, i) => r() < [0.8, 0.6, 0.5, 0.35, 0.15, 0.08, 0.05][i]);
@@ -75,7 +93,7 @@ export function answer(url, method, spots) {
   }
   if (p === '/api/stations') {
     return { name: 'IonoSpotter Panorama', version: '0.0.0', now, telnet: 7, telnet_at: 'spots.example.org:7300', ops: 13, note,
-      stations: ST.map((s, i) => ({ ...s, stats: s.wf && s.call !== 'W1TST', time: s.call === 'OK1TST', version: ['0.20.2', '0.20.2', '0.20.1', '0.19.0', '0.20.2', '0.18.12', '0.17.9'][i], since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })),
+      stations: (crowd ? ST.slice(0, 4) : ST).map((s, i) => ({ ...s, stats: s.wf && s.call !== 'W1TST', time: s.call === 'OK1TST', version: ['0.20.2', '0.20.2', '0.20.1', '0.19.0', '0.20.2', '0.18.12', '0.17.9'][i], since: Math.round(now - 86400 * i - 7000), spots30: 400 - 50 * i })),
       offline: OFF.map(({ ago, ...s }) => ({ ...s, last: Math.round(now - ago) })) };
   }
   if (p === '/api/online') {
