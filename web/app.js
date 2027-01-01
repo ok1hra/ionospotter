@@ -5793,8 +5793,23 @@ function tileSwitches() {
   for (const sw of document.querySelectorAll('#settings input[data-tile]')) {
     const lab = sw.closest('label');
     if (lab) lab.classList.add('tile-sw');
-    sw.closest('fieldset').classList.toggle('tile-off', !sw.checked);
+    const fs = sw.closest('fieldset');
+    fs.classList.toggle('tile-off', !sw.checked || fs.classList.contains('tile-na'));
   }
+}
+// Fast RX needs the bitstream with the fast receivers: while the form's Stream is another one,
+// its tile takes no change and says why; the values stay as they are (Dan, 2027-01-01)
+function fastShow() {
+  const fs = $('#fastrx-card'), why = $('#fastrx-why');
+  if (!fs || !cfg.data) return;
+  const can = fastOn();
+  fs.classList.toggle('tile-na', !can);
+  $('[name="fastrx.enabled"]').disabled = !can || !cfg.data.may_change;
+  $('[name="fastrx.access"]').disabled = !can;       // read-only: a list still opens (applyLock)
+  why.hidden = can;
+  why.textContent = can ? '' : rpOn() ? 'Needs the bitstream with the fast receivers: choose it in Stream above, then Install.'
+    : 'Needs a Red Pitaya as this spotter\'s own Source (above): the fast receivers are on the board.';
+  tileSwitches();
 }
 on('#settings', 'change', (e) => { if (e.target.matches && e.target.matches('input[data-tile]')) tileSwitches(); });
 // the console switched on over a 0 of before: the default seconds
@@ -8986,6 +9001,7 @@ function inlineWarn() {
   warnAt(ac, 'w-ant125', rpOn() && bd && /^125-14/.test(bd.key) ? `the ${boardShort(bd)}'s inputs: ${bd.inputs}` : '');
   recShow();
   costShow();
+  fastShow();
 }
 // The phasing choices off their recommended setting stand out (Dan,
 // 2026-12-05: "měly by být zvýrazněné, pokud nejsou v doporučeném nastavení"):
