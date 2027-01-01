@@ -222,6 +222,15 @@ changed together.**
   (2026-12-24, Dan: America 250's W1AW/8MI was Japan by 8M, /4FL the
   Philippines, /1NH none). A prefix is a digit and ONE letter, or ends in a
   digit; 3DA, eSwatini's label, stays.
+- **Two letters after the call are a country only when they are a DXCC's own
+  label** (/OE, /PA, /DL), not when calls merely begin so (2027-01-01, Dan:
+  EA6AOY/NP was the USA). Of the 676 pairs 550 had given another country
+  or none at all: /PK (a park), /NC and /MI (US states), /AE (a US licence's upgrade)
+  gave the USA, Northern Ireland or nothing. With a digit it is a prefix as before (/NP4 Puerto
+  Rico, /W6, /HB9). Before the call nothing changed (NP/EA6AOY).
+- **A part after the call that gives no country leaves the call its own**:
+  JR2JWI/2K had none, and no dot on the map. One before the call does not:
+  the prefix says another country, only the labels do not know it.
 - **A label the call itself begins with outranks the alias's** when it is
   not shorter, and the US territories go by their own prefix (AH/KH/NH/WH,
   KP/NP/WP; KH7 Hawaii, KH7K Kure, KG4 Guantanamo only with a 2-letter

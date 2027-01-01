@@ -120,6 +120,29 @@ int main(int argc, char **argv) {
   dx("W1AW/5TX", "K");
   dx("W1AW/9IL", "K");
   dx("W1AW/1NH/P", "K");
+  /* … and two letters that are no DXCC's own prefix (Dan, 2027-01-01:
+   * EA6AOY/NP was the USA; a call may begin with NP, a country's label it is
+   * not): parks, US states, licence upgrades. A label stays a country. */
+  dx("EA6AOY/NP", "EA6");
+  dx("F8GFA/NP", "F");
+  dx("DL8ECA/PK", "DL");
+  dx("DU3EA/NC", "DU");
+  dx("G0DZB/AE", "G");
+  dx("F5JDG/MK", "F");
+  dx("HA1DW/CF", "HA");
+  dx("EA6AOY/NP/P", "EA6");
+  dx("EA6AOY/NP4", "KP4");
+  dx("NP/EA6AOY", "K");
+  dx("EA6AOY/W6", "K");
+  dx("OK1HRA/OE", "OE");
+  dx("OK1HRA/PA", "PA");
+  dx("DL7GW/HB9", "HB");
+  dx("IZ3DVW/9A", "9A");
+  /* a part after the call that gives no country leaves the call its own; one
+   * before it does not */
+  dx("JR2JWI/2K", "JA");
+  dx("II2ZME/1I", "I");
+  dx("U/K6XX", NULL);
   dx("K3TW/250", "K");
   dx("OK1XYZ/4X", "4X");
   dx("OK1XYZ/3B8", "3B8");
