@@ -221,6 +221,9 @@ typedef struct {
   guint64       digi_frames_prev;   /* … the band's frames then               */
   volatile gint sched_off;     /* its schedule has it off (or every mode it
                                 * decodes): nothing decodes it               */
+  volatile gint rot_off;       /* [rotation]: in no set that is on now — it
+                                * takes no receiver (sched_off is set too)   */
+  gboolean      sched_band;    /* main loop: its own schedule has it off      */
   volatile gint mode_off;      /* the modes its schedules have off now
                                 * (1 << SKIM_HD_M_*)                          */
   /* a phased band's own IQ from both antennas (band_combine.h; source
@@ -328,6 +331,10 @@ typedef struct {
   SkimRbnFeed    *feed;
   SkimRbnFeed    *rbn;         /* [rbn]: the Aggregator's port (delayed)      */
   SkimHdWsjtx    *wsjtx;       /* … FT8/FT4 to its FT# tab (WSJT-X's UDP); NULL */
+  /* [rotation] (rotation.h), main loop: the set on now (-1: none yet), the
+   * next change and its set, the minute they were looked at                 */
+  int             rot_set, rot_next_set;
+  gint64          rot_next, rot_min;
   char           *sett;        /* SKIMMER/SETT's bands ("lo-hi,…"), from the start */
   char           *sett_level;  /* … and its validation level as answered now    */
   SkimHdPeers    *peers;       /* [peers]: other skimmers' feeds, aggregated  */
@@ -969,6 +976,7 @@ static gboolean band_shed(const Hd *h, guint i) {
 
 /* Why the governor pauses mode k of band i now (NULL: it runs). */
 static const char *paused_why(const Hd *h, guint i, guint k) {
+  if (g_atomic_int_get(&h->band[i].rot_off)) { return "rotation"; }
   if (g_atomic_int_get(&h->band[i].sched_off)) { return "schedule"; }
   if ((guint)g_atomic_int_get(&h->band[i].mode_off) & (1u << (k == M_CW ? SKIM_HD_M_CW : SKIM_HD_M_RTTY))) {
     return "schedule";
@@ -1000,6 +1008,7 @@ static guint32 bands_in_use(Hd *h) {
   guint32 m = 0;
   for (guint i = 0; i < h->nb && i < 32; i++) {
     const Band *b = &h->band[i];
+    if (g_atomic_int_get(&b->rot_off)) { continue; }   /* no receiver for it now, whoever asks */
     gboolean use = band_passed(h, i) || b->rec || skim_hd_waterfall_watched(h->wf, i);
     /* a client of the shared IQ takes it: on through the schedule, the
      * CPU's guard and Closed bands, never through the board's thermal guard
@@ -1056,20 +1065,55 @@ static void pause_apply(Hd *h) {
   bands_apply(h);
 }
 
-/* [schedule] (the matrix's windows, utc= too): a band or a mode that left
- * or entered its window now (once a second; the sun at the station). */
+/* [rotation]: the set on now (looked at once a minute); TRUE = another one
+ * than before — its bands' rot_off set, the source not told yet. */
+static gboolean rotation_tick(Hd *h, gint64 now) {
+  const SkimHdConfig *c = &h->cfg;
+  if (!c->rot_on || now / 60 == h->rot_min) { return FALSE; }
+  h->rot_min = now / 60;
+  h->rot_next = skim_hd_config_rot_next(c, now, &h->rot_next_set);
+  const int set = skim_hd_config_rot_at(c, now);
+  if (set == h->rot_set || set < 0) { return FALSE; }
+  h->rot_set = set;
+  GString *on = g_string_new(NULL), *off = g_string_new(NULL);
+  for (guint i = 0; i < h->nb; i++) {
+    const gboolean in = (c->rot[set].bands >> i & 1) != 0;
+    g_atomic_int_set(&h->band[i].rot_off, !in);
+    g_string_append_printf(in ? on : off, " %s", h->band[i].name);
+  }
+  char *next = NULL;
+  if (h->rot_next) {
+    GDateTime *t = g_date_time_new_from_unix_utc(h->rot_next);
+    char *hm = g_date_time_format(t, "%a %H:%M");
+    next = g_strdup_printf("; %s from %s UTC", c->rot[h->rot_next_set].name, hm);
+    g_free(hm);
+    g_date_time_unref(t);
+  }
+  g_message("rotation: the set %s is on —%s; resting:%s%s", c->rot[set].name, on->len ? on->str : " no band here",
+            off->len ? off->str : " none", next ? next : "");
+  g_free(next);
+  g_string_free(on, TRUE);
+  g_string_free(off, TRUE);
+  return TRUE;
+}
+
+/* [schedule] (the matrix's windows, utc= too) and [rotation]: a band or a
+ * mode that left or entered its window now, another set of bands (once a
+ * second; the sun at the station). */
 static void schedule_tick(Hd *h) {
-  if (!h->cfg.any_sched) { return; }
   const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+  const gboolean rot = rotation_tick(h, now);
+  if (!h->cfg.any_sched && !rot) { return; }
   const int m = (int)((now / 60) % 1440);
   int rise, set;
   skim_hd_config_sun(&h->cfg, now, &rise, &set);
-  gboolean changed = FALSE;
+  gboolean changed = rot;
   for (guint i = 0; i < h->nb; i++) {
-    const guint off = skim_hd_band_sched_off(&h->cfg.band[i], m, rise, set);
+    const guint off = h->cfg.any_sched ? skim_hd_band_sched_off(&h->cfg.band[i], m, rise, set) : 0;
     const gint band_off = (off & 1u) != 0;
     const guint was = (guint)g_atomic_int_get(&h->band[i].mode_off);
-    const gint was_band = g_atomic_int_get(&h->band[i].sched_off);
+    const gint was_band = h->band[i].sched_band;
+    g_atomic_int_set(&h->band[i].sched_off, band_off || g_atomic_int_get(&h->band[i].rot_off));
     if (band_off == was_band && (off & ~1u) == was) { continue; }
     for (guint k = SKIM_HD_SCHED_BAND; k < SKIM_HD_SCHED_N; k++) {
       const gboolean now_off = k ? (off & (1u << k)) != 0 : band_off;
@@ -1081,10 +1125,11 @@ static void schedule_tick(Hd *h) {
       g_free(w);
     }
     g_atomic_int_set(&h->band[i].mode_off, (gint)(off & ~1u));
-    g_atomic_int_set(&h->band[i].sched_off, band_off);
+    h->band[i].sched_band = band_off;
     changed = TRUE;
   }
   if (changed) { pause_apply(h); }
+  if (rot && h->src) { skim_iq_source_set_bands_on(h->src, h->cfg.rot[h->rot_set].bands); }
 }
 
 /* ---- status ---------------------------------------------------------------------- */
@@ -3525,6 +3570,7 @@ static gboolean join_apply(Hd *h, const char *hub, GError **error) {
     g_key_file_set_string(kf, "radio", "host", hub);
     g_key_file_remove_group(kf, "bands", NULL);
     g_key_file_remove_group(kf, "schedule", NULL);   /* the hub's bands, the hub's schedule */
+    g_key_file_remove_group(kf, "rotation", NULL);
     text = g_key_file_to_data(kf, NULL, NULL);
   }
   g_key_file_free(kf);
@@ -3820,6 +3866,7 @@ static void share_tick(Hd *h) {
   const char *ddc_no = NULL;                     /* the decoders first: no new DDC receiver */
   for (guint i = 0; i < h->nb; i++) {
     if (h->gov_fpga && skim_hd_governor_band_shed(h->gov_fpga, i)) { why[i] = "fpga-hot"; }
+    if (g_atomic_int_get(&h->band[i].rot_off)) { why[i] = "rotation"; }
     if (h->gov && skim_hd_governor_band_shed(h->gov, i)) {
       ddc_no = "thermal";
     } else if (!ddc_no && h->gov && skim_hd_governor_band_load_shed(h->gov, i)) {
@@ -4140,6 +4187,32 @@ static void web_ptt(gboolean tx, const char *from, gpointer user) {
   }
 }
 
+/* status.json's "rotation": the set on now, the next one and when, the bands
+ * that rest — null without one ([rotation]). */
+static void rotation_json(const Hd *h, GString *o) {
+  const SkimHdConfig *c = &h->cfg;
+  if (!c->rot_on || h->rot_set < 0) {
+    g_string_append(o, "null");
+    return;
+  }
+  g_string_append_printf(o, "{\"set\":\"%s\",\"sets\":%u,\"next\":", c->rot[h->rot_set].name, c->nrot);
+  if (h->rot_next) {
+    g_string_append_printf(o, "{\"set\":\"%s\",\"at\":%" G_GINT64_FORMAT "}", c->rot[h->rot_next_set].name, h->rot_next);
+  } else {
+    g_string_append(o, "null");
+  }
+  g_string_append(o, ",\"off\":[");
+  gboolean first = TRUE;
+  for (guint i = 0; i < h->nb; i++) {
+    if (!g_atomic_int_get(&h->band[i].rot_off)) { continue; }
+    g_string_append_printf(o, "%s\"", first ? "" : ",");
+    skim_json_append(o, h->band[i].name);
+    g_string_append_c(o, '"');
+    first = FALSE;
+  }
+  g_string_append(o, "]}");
+}
+
 /* A worker: the hub's station began or stopped transmitting on band i (the
  * source's thread, just before the block it changed on). */
 static void rx_tx_cb(guint i, gboolean tx, gpointer user) {
@@ -4358,7 +4431,7 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
     gboolean fb = TRUE;
     for (guint i = 0; i < h->nb; i++) {
       const guint mo = (guint)g_atomic_int_get(&h->band[i].mode_off);
-      const gboolean bo = g_atomic_int_get(&h->band[i].sched_off) != 0;
+      const gboolean bo = h->band[i].sched_band;       /* the rotation's: its own block below */
       if (!mo && !bo) { continue; }
       g_string_append_printf(a, "%s\"", fb ? "" : ",");
       skim_json_append(a, h->band[i].name);
@@ -4372,7 +4445,9 @@ static char *web_status(GHashTable *q, SkimHdWebWho who, guint *st, const char *
       g_string_append_c(a, ']');
       fb = FALSE;
     }
-    g_string_append_printf(a, "}%s%s", body[1] == '}' ? "" : ",", body + 1);
+    g_string_append(a, "},\"rotation\":");
+    rotation_json(h, a);
+    g_string_append_printf(a, "%s%s", body[1] == '}' ? "" : ",", body + 1);
     g_free(body);
     body = g_string_free(a, FALSE);
   }
@@ -4604,6 +4679,22 @@ static char *web_config(GHashTable *q, SkimHdWebWho who, guint *st, const char *
         g_free(w);
       }
       g_string_append(o, "}}");
+    }
+    g_string_append(o, "],\"rotation\":[");       /* [rotation]'s sets, on or not (its switch: a key) */
+    for (guint s = 0; s < c.nrot; s++) {
+      char *st = skim_rot_start_text(&c.rot[s]);
+      g_string_append_printf(o, "%s{", s ? "," : "");
+      json_kv(o, "name", c.rot[s].name, FALSE);
+      json_kv(o, "start", st, TRUE);
+      g_string_append_printf(o, ",\"weekend\":%s,\"bands\":[", c.rot[s].weekend ? "true" : "false");
+      for (guint i = 0, k = 0; i < c.nlisted; i++) {
+        if (!(c.rot[s].listed >> i & 1)) { continue; }
+        g_string_append(o, k++ ? ",\"" : "\"");
+        skim_json_append(o, c.listed[i].name);
+        g_string_append_c(o, '"');
+      }
+      g_string_append(o, "]}");
+      g_free(st);
     }
     g_string_append_c(o, ']');
     /* the matrix of Settings → Feed: where each mode goes (the keys of
@@ -8085,6 +8176,8 @@ static void sett_refresh(Hd *h) {
   h->sett_level = lvl;
 }
 
+/* Every band received, those of all the rotation's sets too: the Aggregator
+ * asks once, after its login, and would keep the first set's. */
 static char *sett_ranges(const SkimHdConfig *c) {
   double r[SKIM_HD_MAX_BANDS][2];
   guint n = 0;
@@ -8326,6 +8419,7 @@ int main(int argc, char **argv) {
   skim_handoff_init();                        /* the telnet sockets of before an exec */
   skim_log_ring_install();
   Hd *h = g_new0(Hd, 1);
+  h->rot_set = -1;
   g_mutex_init(&h->rlock);
   h->console_s = -1;
   h->http_port = -1;
@@ -8542,6 +8636,15 @@ int main(int argc, char **argv) {
       printf("  %-6s %-5s %.1f kHz  %s\n", slot, b->name, b->centre_hz / 1000.0, m);
       g_free(slot);
       g_free(m);
+    }
+    for (guint s = 0; c->rot_on && s < c->nrot; s++) {      /* [rotation]: what takes turns */
+      char *st = skim_rot_start_text(&c->rot[s]);
+      printf("  set    %s from %s%s:", c->rot[s].name, st, c->rot[s].weekend ? " (Saturday and Sunday)" : "");
+      for (guint i = 0; i < c->nb; i++) {
+        if (c->rot[s].bands >> i & 1) { printf(" %s", c->band[i].name); }
+      }
+      printf("\n");
+      g_free(st);
     }
     char *tm = skim_hd_route_modes(c->route[SKIM_HD_TO_TELNET]);
     printf("  feed   %s port %d, telnet %s\n", c->feed_call && c->feed_call[0] ? c->feed_call : "(no call)",

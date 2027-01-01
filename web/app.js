@@ -652,7 +652,8 @@ const RADIO_OFF = { busy: 'receiver busy — another program has it', silent: 'r
 function radioShort(d) {
   const n = (d.bands || []).length;
   if (d.streaming && d.hub_joined) return `helping a hub: ${n === 1 ? '1 band' : `${n} bands`}`;
-  if (d.streaming) return `receiving ${n === 1 ? '1 band' : `${n} bands`}`;
+  const rest = ((d.rotation || {}).off || []).length;      // the band rotation: those that rest are not received now
+  if (d.streaming) return `receiving ${n - rest === 1 ? '1 band' : `${n - rest} bands`}${rest ? ` of ${n}` : ''}`;
   return (d.offline && RADIO_OFF[d.offline.why]) || 'receiver offline';
 }
 // A call's country (the map's DXCC), for the readouts' count
@@ -718,6 +719,7 @@ function workerPhase(d) {
 function renderStatus(d) {
   workerPhase(d);
   status = d;
+  rotNow(d);                                        // Settings → Bands & modes → Band rotation (the manager's page only)
   shareClients(d);                                  // Settings → Receiver → Share the IQ (the manager's page only)
   if (!hashTuned) tuneFromHash();
   // Fast RX (rx.html): the menu's link and the DX cluster's ⚡ while this viewer may tune one
@@ -955,7 +957,9 @@ function renderStatus(d) {
         `${hmUtc(pr.until)} UTC — with at least 2 spots and more a minute than ${esc(pr.vs)} it stays on, else it is paused again">` +
         `thermal test till ${hmUtc(pr.until)} · ${fmt(pr.spots)} spot${pr.spots === 1 ? '' : 's'}</span>`);
     }
-    for (const [m, why] of [['CW', pausedOf('CW')], ['RTTY', pausedOf('RTTY')]]) {
+    const rests = [pausedOf('CW'), pausedOf('RTTY')].includes('rotation');     // the whole band: said once
+    if (rests) st.push(`<span class="mut" title="${esc(pausedText('rotation'))}">rests (rotation)</span>`);
+    for (const [m, why] of rests ? [] : [['CW', pausedOf('CW')], ['RTTY', pausedOf('RTTY')]]) {
       if (why && why !== 'rtty-adaptive' && !pr) {
         st.push(`<span class="${offClass(why)}" title="${esc(pausedText(why))}">${m} off ${esc(pausedShort(why))}</span>`);
       }
@@ -2228,6 +2232,11 @@ function bandFreq(name) {
 }
 const topDown = (list, name = (x) => x) => list.map((v, i) => [v, i, bandFreq(name(v))])
   .sort((a, b) => b[2] - a[2] || a[1] - b[1]).map(([v]) => v);
+// the band rotation now: "the set day is on, night from 16:10 UTC" (status.json rotation); '' without one
+function rotWhen() {
+  const r = status && status.rotation;
+  return r ? `the set ${r.set} is on${r.next ? `, ${r.next.set} from ${hmUtc(r.next.at)} UTC` : ''}` : '';
+}
 // why the skimmer paused a band's mode on its own (status.json "paused")
 function pausedText(why) {
   return why === 'rtty-adaptive' ? 'off: adaptive RTTY found no contest — on again for a test at the next full hour'
@@ -2235,6 +2244,7 @@ function pausedText(why) {
     : why === 'v4-load' ? 'off: CW v4 cannot keep up — the v4 band with the fewest spots is paused until it can'
     : why === 'idle' ? 'off: no spot for a long time — parked (Settings → System → Closed bands), tested now and then; its slots off on IonoSpotter\'s own bitstream'
     : why === 'fpga-hot' ? 'off: the Red Pitaya\'s FPGA runs hot — the band with the fewest spots is paused (its slots off) until it cools'
+    : why === 'rotation' ? `off: it rests in the band rotation — ${rotWhen() || 'another set is on now'} (Settings → Bands & modes → Band rotation)`
     : why === 'schedule' ? 'off: outside its schedule (Settings → Bands & modes → Modes and schedules) — on IonoSpotter\'s own bitstream its slots are off too'
     : `paused (${why})`;
 }
@@ -2249,8 +2259,8 @@ function offClass(why) { return why === 'thermal' || why === 'v4-load' || why ==
 function pausedNow(band, mode) {
   const b = status && (status.bands || []).find((x) => x.band === band);
   if (!b) return null;
-  // FT8 and JS8 are off with the band only when the thermal guard has it off
-  if (mode === 'FT8' || mode === 'JS8') return [b.paused, b.rtty && b.rtty.paused].find((p) => p === 'thermal') || null;
+  // FT8 and JS8 are off with the band only when the thermal guard has it off, or it rests in the rotation
+  if (mode === 'FT8' || mode === 'JS8') return [b.paused, b.rtty && b.rtty.paused].find((p) => p === 'thermal' || p === 'rotation') || null;
   return mode === 'CW' ? (b.cw !== false ? b.paused : null) : (b.rtty ? b.rtty.paused : null);
 }
 // the thermal guard, one line: the mean against the limit, the bands paused
@@ -3828,7 +3838,7 @@ function paneMark(cls, els) {
 }
 function paneChanged(e) {
   const p = paneOf(e.target);
-  if (!p || !cfg.data || (!e.target.name && !e.target.closest('#band-rows, #matrix, #mx-pop, #routes'))) return;   // a config field only
+  if (!p || !cfg.data || (!e.target.name && !e.target.closest('#band-rows, #matrix, #mx-pop, #routes, #rot-tab'))) return;   // a config field only
   const b = document.querySelector(`#set-tabs button[data-pane="${p.dataset.pane}"]`);
   if (b) b.classList.add('chg');
 }
@@ -3973,13 +3983,14 @@ function setUp(b) {
 // with an optional schedule (schedule.h), CW with its engine. A new band
 // decodes everything; the row of Bands carries it (tr.dataset.modes).
 const MX_MODES = [['cw', 'CW'], ['rtty', 'RTTY'], ['ft8', 'FT8'], ['ft4', 'FT4'], ['js8', 'JS8'], ['wspr', 'WSPR'], ['jtty', 'JTTY'], ['ohf', 'OHF']];
-const defModes = () => ({ cw: true, engine: '', rtty: true, rtty_engine: '', ft8: true, ft4: true, js8: true, wspr: true, jtty: true, ohf: true, time: false, sched: {} });
+const defModes = () => ({ cw: true, engine: '', rtty: true, rtty_engine: '', ft8: true, ft4: true, js8: true, wspr: true, jtty: true, ohf: true, time: false, sched: {}, rot: [] });
 function modesOf(tr) {
   try { return { ...defModes(), ...JSON.parse(tr.dataset.modes || '{}') }; } catch (e) { return defModes(); }
 }
 const modesPick = (b) => ({ cw: !!b.cw, engine: b.engine || '', rtty: !!b.rtty, rtty_engine: b.rtty_engine || '',
   ft8: !!b.ft8, ft4: !!b.ft4,
-  js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, time: !!b.time, sched: { ...(b.sched || {}) } });
+  js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, time: !!b.time, sched: { ...(b.sched || {}) },
+  rot: [...(b.rot || [])] });               /* rot: its sets (Band rotation, below) */
 // the board's two IPs: a Red Pitaya source only; extended = IN1 → A, IN2 → B
 const rpOn = () => $('[name="radio.type"]').value === 'hpsdr-p1';
 const rpSplit = () => !skrsOn() && $('[name="rp.mode"]').value === 'extended';
@@ -4228,7 +4239,8 @@ function bandRow(b, may, rx, rate) {
     : both ? 'where this band\'s two receivers are taken' : 'the board\'s IP this band\'s receiver is taken on';
   const noB = twoIps() ? '' : ' disabled title="the board\'s own receiver has one IP"';   // a 125-MHz board's
   tr.innerHTML =
-    `<td class="rxl">${b.on ? (skrsOn() ? `slot ${rx}${both ? `+${rx + 1}` : ''}`
+    `<td class="rxl">${b.on && rotOn() ? (rotOf(b).length ? `<span title="${esc(`received in turn: ${rotOf(b).map((s) => s.name).join(', ')} (Band rotation, below)`)}">in turn</span>` : 'always')
+      : b.on ? (skrsOn() ? `slot ${rx}${both ? `+${rx + 1}` : ''}`
       : ip === 'ab' && rpOn() ? `A·RX${rx} + B·RX${(b.rxB || 0) + 8}`
       : `${rpOn() ? `${ip.toUpperCase()}·` : ''}RX${ip === 'b' ? rx + 8 : rx}${both ? `+${(ip === 'b' ? rx + 8 : rx) + 1}` : ''}`) : '<span class="mut">off</span>'}` +
       `${b.on && phaseMissing(b.name) ? ` <span class="warn" title="on both antennas, but ${esc(antIn(1))} does not come: another program holds IP B — this band decodes ${esc(antIn(0))} alone. Choose IP “A · 2 receivers” (both antennas on IP A) or free IP B">${SkTheme.icon('warn')} Φ off</span>` : ''}</td>` +
@@ -4581,18 +4593,17 @@ function readBands() {
 }
 function drawBandsSkrs(list, note) {
   const may = cfg.data && cfg.data.may_change;
-  let slot = 0, mbps = 0;
+  let slot = 0;
   document.body.classList.add('skrs');
   $('#band-rows').replaceChildren(...list.map((b) => {     /* in frequency order (the slots), shown top-down */
     const two = b.ip === 'ab' || b.input === 12;
     const row = bandRow(b, may, b.on ? slot + 1 : 0, bandOwnRate(b));
-    if (b.on) {
-      slot += two ? 2 : 1;
-      mbps += wireMbps(two ? 2 : 1, bandOwnRate(b));
-    }
+    if (b.on) slot += two ? 2 : 1;
     return row;
   }).reverse());
-  $('#band-count').textContent = `${slot} of ${slotsMax()} slots (IonoSpotter's own bitstream) · ≈ ${Math.round(mbps)} Mb/s of a 1 Gb/s link` +
+  if (rotOn()) slot = rotMost(list, useSlots);
+  const mbps = rotMost(list, (b) => wireMbps(useSlots(b), bandOwnRate(b)));
+  $('#band-count').textContent = `${slot} of ${slotsMax()} slots${rotOn() ? ' in the fullest set' : ''} (IonoSpotter's own bitstream) · ≈ ${Math.round(mbps)} Mb/s of a 1 Gb/s link` +
     `${note ? ` · ${note}` : ''}`;
   $('#band-count').classList.toggle('bad', slot > slotsMax() || !!note);
   wk.sig = '';
@@ -4600,6 +4611,7 @@ function drawBandsSkrs(list, note) {
   phaseModeShow(list);
   rpDiagram();
   drawMatrix();
+  drawRot(list);
   shareDraw();
   $('#band-add').disabled = !may || list.filter((b) => b.on || setUp(b)).length >= MAX_LISTED;
   wsprShow();
@@ -4620,7 +4632,7 @@ function drawBands(list, note) {
     if (b.on && b.input === 12 && !rpSplit()) n[ip]++;   /* in=12: its IN2 receiver too */
     return row;
   }).reverse());
-  const rx = n.a + n.b;
+  if (rotOn()) for (const ip of ['a', 'b']) n[ip] = rotMost(list, useIp(ip));
   wk.sig = '';
   wkRefresh();
   const ma = wireMbps(n.a, rate), mb = wireMbps(n.b, ipRate('b'));
@@ -4628,11 +4640,12 @@ function drawBands(list, note) {
     `${cnt ? ` · ≈ ${Math.round(m)} Mb/s` : ''}`;
   $('#band-count').textContent = ipText('A', n.a, rate, ma) +
     (n.b ? ` | ${ipText('B', n.b, ipRate('b'), mb)} | together ≈ ${Math.round(ma + mb)} Mb/s of a 1 Gb/s link` : '') +
-    `${note ? ` · ${note}` : ''}`;
+    `${rotOn() ? ' · in the fullest set' : ''}${note ? ` · ${note}` : ''}`;
   $('#band-count').classList.toggle('bad', n.a > maxOn('a') || n.b > maxOn('b') || !!note);
   phaseModeShow(list);
   rpDiagram();
   drawMatrix();
+  drawRot(list);
   shareDraw();
   $('#band-add').disabled = !may || list.filter((b) => b.on || setUp(b)).length >= MAX_LISTED;
   wsprShow();
@@ -4788,7 +4801,7 @@ function shareClients(d) {
   const sh = d && d.share;
   if (!sh) { box.replaceChildren(); return; }
   const ago = (s) => (s === null || s === undefined ? '–' : s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${fmt(s / 3600, 1)} h ago`);
-  const hot = (sh.bands || []).filter((b) => b.used && b.why).map((b) => `${b.band}: ${b.why}`);
+  const hot = (sh.bands || []).filter((b) => b.used && b.why).map((b) => `${b.band}: ${b.why === 'rotation' ? 'rests in the band rotation' : b.why}`);
   let h = '';
   if (sh.disabled) h += `<p class="warn">Not serving: ${esc(sh.disabled)}</p>`;
   else if (sh.offline) h += `<p class="warn">The receiver is offline (${esc(sh.offline)}): the programs get zeros at their own pace until it is back.</p>`;
@@ -5041,7 +5054,7 @@ function drawMatrix() {
   if (!t || !cfg.data) return;
   const may = cfg.data.may_change, dis = may ? '' : ' disabled';
   const all = readBands().filter((b) => b.on && b.name), list = all.filter((b) => !isTime(b));
-  const offNow = (status && status.sched_off) || {};
+  const offNow = (status && status.sched_off) || {}, rests = rotOn() && status && status.rotation ? status.rotation.off : [];
   const wcol = wkCol();
   const clock = (band, mode, w) => `<button type="button" class="mx-t${w ? ' set' : ''}" data-band="${esc(band)}" data-mode="${mode}"` +
     ` title="${w ? `schedule: ${esc(w)}` : 'a schedule (always now)'}${mode === 'cw' ? ' · the CW engine' : mode === 'rtty' ? ' · the RTTY engine' : ''}" aria-label="schedule"${dis}>${SkTheme.icon('time')}</button>`;
@@ -5055,8 +5068,8 @@ function drawMatrix() {
     `<input type="checkbox" data-col="${k}"${colState(k) === 'all' ? ' checked' : ''}${dis || (list.length ? '' : ' disabled')}></label></th>`).join('')}</tr></thead><tbody>`;
   for (const b of [...all].reverse()) {                  /* top-down, as the bands above */
     const off = offNow[b.name] || [], sb = (b.sched || {}).band || '';
-    h += `<tr><th class="mx-b${off.includes('band') ? ' now-off' : ''}${b.worker ? ' wk' : ''}"${b.worker ? ` style="--wk:${wcol.get(b.worker)}"` : ''}` +
-      `${off.includes('band') ? ' title="off now: its schedule"' : ''}>` +
+    h += `<tr><th class="mx-b${off.includes('band') || rests.includes(b.name) ? ' now-off' : ''}${b.worker ? ' wk' : ''}"${b.worker ? ` style="--wk:${wcol.get(b.worker)}"` : ''}` +
+      `${off.includes('band') ? ' title="off now: its schedule"' : rests.includes(b.name) ? ' title="off now: it rests in the band rotation"' : ''}>` +
       `${esc(b.name)} ${clock(b.name, 'band', sb)}${sb ? `<small>${esc(sb)}</small>` : ''}` +
       `${b.worker ? `<small class="wk-to" title="decoded by ${esc(b.worker === 'auto' ? 'a helper that joins by itself' : b.worker)}">→ ${esc(b.worker === 'auto' ? 'helper' : b.worker)}</small>` : ''}</th>`;
     if (isTime(b)) { h += `${timeCell(b, off.includes('band'), dis)}</tr>`; continue; }
@@ -5223,8 +5236,7 @@ function b8Room(list) {
   const known = !!(($('[name="rp.b_host"]').value || '').trim() || (rp.d && rp.d.ips && rp.d.ips[1] && rp.d.ips[1].host));
   if (!known) return false;                          // no second IP known (no decoder agent, no address)
   const busyB = rp.d && rp.d.ips && rp.d.ips[1] && rp.d.ips[1].state === 'busy' && !list.some((b) => b.on && (b.ip === 'b' || b.ip === 'ab'));
-  const usedB = list.reduce((t, b) => t + (b.on ? ((b.ip === 'b' || b.ip === 'ab') ? 1 : 0) + (b.ip === 'b' && b.input === 12 ? 1 : 0) : 0), 0);
-  return !busyB && usedB < maxOn('b');
+  return !busyB && rotMost(list, useIp('b')) < maxOn('b');
 }
 // ticking a band on or off renumbers the receivers; a ninth stays off
 on('#band-rows', 'change', (e) => {
@@ -5245,10 +5257,9 @@ on('#band-rows', 'change', (e) => {
   }
   if (skrsOn() && (k === 'on' || k === 'ip' || k === 'input' || k === 'rate')) {
     const list = readBands();
-    const used = list.reduce((t, b) => t + (b.on ? (b.ip === 'ab' || b.input === 12 ? 2 : 1) : 0), 0);
-    if (used > slotsMax() && (k !== 'on' || e.target.checked)) {
+    if (rotMost(list, useSlots) > slotsMax() && !rotWanted() && (k !== 'on' || e.target.checked)) {
       undo();
-      drawBands(readBands(), `the bitstream has ${slotsMax()} slots (a band on both antennas takes two): turn one off first`);
+      drawBands(readBands(), `the bitstream has ${slotsMax()} slots (a band on both antennas takes two): turn one off first, or let bands take turns (Band rotation, below)`);
       return;
     }
     drawBands(list);
@@ -5257,24 +5268,22 @@ on('#band-rows', 'change', (e) => {
   if (k === 'on' || k === 'ip' || k === 'input') {
     const list = readBands();
     const ip = tr.querySelector('[data-k=ip]').value;
-    const uses = (b, x) => (b.on ? ((b.ip === x || b.ip === 'ab') ? 1 : 0) + (b.ip === x && b.input === 12 ? 1 : 0) : 0);
     if (ip === 'ab' && ipRate('a') !== ipRate('b') && (k !== 'on' || e.target.checked)) {
       undo();
       drawBands(readBands(), `both antennas over A + B need one rate on both IPs: ${ipRate('a') / 1000} and ${ipRate('b') / 1000} kHz now`);
       return;
     }
-    const full = ip === 'ab' ? ['a', 'b'].find((x) => list.reduce((t, b) => t + uses(b, x), 0) > maxOn(x))
-      : list.reduce((t, b) => t + uses(b, ip), 0) > maxOn(ip) ? ip : null;
+    const full = (ip === 'ab' ? ['a', 'b'] : [ip]).find((x) => rotMost(list, useIp(x)) > maxOn(x));
     // a band ticked on with IP A full: IP B takes it when it has room (Dan,
     // 2026-11-27 — 12 m used to stay off with the board's second IP empty)
-    if (k === 'on' && e.target.checked && full === 'a' && ip === 'a' && rpOn() && !rpSplit() && b8Room(list)) {
+    if (k === 'on' && e.target.checked && full === 'a' && ip === 'a' && !rotWanted() && rpOn() && !rpSplit() && b8Room(list)) {
       tr.querySelector('[data-k=ip]').value = 'b';
       drawBands(readBands(), `IP A is full — ${rowName(tr)} goes on IP B (the board's second address)`);
       return;
     }
-    if ((k !== 'on' || e.target.checked) && full) {
+    if ((k !== 'on' || e.target.checked) && full && !rotWanted()) {
       undo();
-      drawBands(readBands(), `IP ${full.toUpperCase()} takes ${maxOn(full)} receivers at ${ipRate(full) / 1000} kHz: turn one off first`);
+      drawBands(readBands(), `IP ${full.toUpperCase()} takes ${maxOn(full)} receivers at ${ipRate(full) / 1000} kHz: turn one off first, or let bands take turns (Band rotation, below)`);
       return;
     }
     drawBands(list);
@@ -5299,7 +5308,7 @@ on('#band-rows', 'click', (e) => {
 });
 on('#band-add', 'click', () => {
   const list = readBands();
-  const on = list.filter((b) => b.on && b.ip !== 'b').length < MAX_BANDS;   // a ninth on A starts off
+  const on = rotWanted() || list.filter((b) => b.on && b.ip !== 'b').length < MAX_BANDS;   // a ninth on A starts off
   list.push({ seg: false, def: 0, name: '', khz: '', ...defModes(), on, ip: 'a', input: 1 });
   drawBands(list);
   setDirty(true);
@@ -5331,15 +5340,11 @@ function skimsrvParse(text) {
   const sel = kv[`SegmentSel${k}`] || '';
   return { rate, on: cen.filter((hz, i) => hz > 0 && sel[i] === '1'), cal: kv.FreqCalibration || '' };
 }
-function skimsrvApply(r, from) {
-  $('[name="radio.rate"]').value = String(r.rate);
-  const list = withSegments(readBands(), r.rate);
-  const was = new Set(list.filter((b) => b.on).map((b) => b.name));
-  const wasOn = list.filter((b) => b.on);
+// the band of `list` a centre of CW Skimmer's is, made when there is none (before the bands are turned off: who was on)
+function skimsrvPick(list) {
+  const wasOn = list.filter((b) => b.on), was = new Set(wasOn.map((b) => b.name));
   const rtty = wasOn.length > 0 && wasOn.filter((b) => b.rtty).length * 2 >= wasOn.length;
-  for (const b of list) b.on = false;
-  const want = r.on.slice(0, MAX_BANDS);
-  for (const hz of want) {
+  return (hz) => {
     let b = list.find((x) => x.seg && x.def === hz);
     if (b) b.khz = '';                                 // the segment, at its own centre
     else b = list.find((x) => bandHz(x) === hz);
@@ -5350,9 +5355,16 @@ function skimsrvApply(r, from) {
       b = { seg: false, def: 0, name, khz: fmtKhz(hz / 1000, null, ' '), ...defModes(), rtty, on: false, worker: '' };
       list.push(b);
     }
-    if (!was.has(b.name)) { b.cw = true; b.rtty = rtty; }
-    b.on = true;
-  }
+    if (!was.has(b.name)) { was.add(b.name); b.cw = true; b.rtty = rtty; }
+    return b;
+  };
+}
+function skimsrvApply(r, from) {
+  $('[name="radio.rate"]').value = String(r.rate);
+  const list = withSegments(readBands(), r.rate), pick = skimsrvPick(list);
+  for (const b of list) b.on = false;
+  const want = r.on.slice(0, MAX_BANDS);
+  for (const hz of want) pick(hz).on = true;
   list.sort((a, b) => (bandHz(a) || Infinity) - (bandHz(b) || Infinity));
   drawBands(list);
   setDirty(true);
@@ -5378,6 +5390,228 @@ on('#band-skimsrv-file', 'change', async (e) => {
   if (r) skimsrvApply(r, f.name);
   else $('#band-from').textContent = `${f.name}: no Rate in its [Skimmer] — not a SkimSrv.ini?`;
 });
+// ---- [rotation]: sets of bands that take turns (docs/ROTATION.md; Dan, 2027-01-01) ----
+// The sets as the form has them: {id, name, ref: utc|sr|ss, val: as typed (HH:MM, or minutes off the
+// sun), weekend}. A band carries the ids of its sets with its modes (b.rot, tr.dataset.modes), so it
+// keeps them under another name; a band in no set is received all the time. While the rotation is on, the
+// board's receivers are counted set by set, as config.c counts them, and a band ticked over them
+// is not refused: it may yet go into a set. What the config would refuse stands under the table.
+const rot = { sets: [], id: 0, agg: null, skim: new Map() };
+const rotWanted = () => !!($('[name="rotation.enabled"]') || {}).checked;
+const rotOn = () => rotWanted() && rot.sets.length > 0;
+const rotOf = (b) => rot.sets.filter((s) => (b.rot || []).includes(s.id));
+const rotIn = (b, s) => { const in_ = rotOf(b); return !in_.length || in_.includes(s); };
+// the bands received together: each set's, or all of them
+const rotLists = (list) => (rotOn() ? rot.sets.map((s) => list.filter((b) => rotIn(b, s))) : [list]);
+const rotMost = (list, use) => Math.max(...rotLists(list).map((l) => l.reduce((n, b) => n + (b.on ? use(b) : 0), 0)));
+// what a band takes: slots of IonoSpotter's own bitstream, receivers of an IP
+const useSlots = (b) => (b.ip === 'ab' || b.input === 12 ? 2 : 1);
+const useIp = (ip) => (b) => ((b.ip === 'b' ? 'b' : 'a') === ip || b.ip === 'ab' ? 1 : 0) + ((b.ip === 'b' ? 'b' : 'a') === ip && b.ip !== 'ab' && b.input === 12 && !rpSplit() ? 1 : 0);
+const rotNew = (o) => ({ id: ++rot.id, name: '', ref: 'utc', val: '', weekend: false, ...o });
+// a set's start as the config has it ("1700", "sunrise-30") from what is chosen and typed, and back
+function rotStart(s) {
+  const v = s.val.replace(/\s+/g, '').replace(/[−–]/g, '-');
+  return s.ref === 'utc' ? v : `${s.ref === 'sr' ? 'sunrise' : 'sunset'}${!v || /^[+-]?0+$/.test(v) ? '' : /^[+-]/.test(v) ? v : `+${v}`}`;
+}
+function rotFrom(text) {
+  const s = SkRot.start(text) || { ref: 'utc', min: 0 };
+  return { ref: s.ref, val: s.ref === 'utc' ? hhmm(s.min) : s.min ? `${s.min > 0 ? '+' : ''}${s.min}` : '' };
+}
+// the sets as [rotation]'s lines; kept = the bands that go into [bands] (a set may name no other)
+const rotLines = (kept) => rot.sets.map((s) => { const at = SkRot.start(rotStart(s));
+  return `${s.name.trim()}=${at ? SkRot.startText(at) : rotStart(s)}${s.weekend ? ' weekend' : ''} ${kept.filter((b) => (b.rot || []).includes(s.id)).map((b) => b.name).join(',')}`.trim(); });
+// … and one in words, for the list of what Save changes
+function rotWords(line) {
+  if (!line) return 'no such set';
+  const t = line.split(' '), at = SkRot.start(t[0]), we = t[1] === 'weekend', b = t[we ? 2 : 1] || '';
+  return `from ${at ? SkRot.startWords(at) : t[0]}${we ? ', weekend' : ''}: ${b ? b.split(',').reverse().join(', ') : 'no band'}`;
+}
+// a set's start today in UTC where the sun gives it
+function rotToday(s) {
+  const at = SkRot.start(rotStart(s)), sun = status && status.sun;
+  if (!at || at.ref === 'utc') return '';
+  return sun && sun.rise_min < 1440 && sun.set_min < 1440 ? `today ${hhmm((at.ref === 'sr' ? sun.rise_min : sun.set_min) + at.min)} UTC` : at.min ? SkRot.startWords(at) : '';
+}
+// what a set takes of the board → {text, over}
+function rotUse(list, s) {
+  const mine = list.filter((b) => b.on && rotIn(b, s)), sum = (use) => mine.reduce((n, b) => n + use(b), 0);
+  if (skrsOn()) { const n = sum(useSlots); return { text: `${n} of ${slotsMax()} slots`, over: n > slotsMax() }; }
+  const a = sum(useIp('a')), b = sum(useIp('b'));
+  return b ? { text: `IP A ${a} of ${maxOn('a')}, B ${b} of ${maxOn('b')}`, over: a > maxOn('a') || b > maxOn('b') }
+    : { text: `${a} of ${maxOn('a')} receivers`, over: a > maxOn('a') };
+}
+// what the config would refuse, in words ([] = nothing): under the table, and before Save
+function rotWrong(list = readBands()) {
+  if (!rotOn()) return [];
+  const on = list.filter((b) => b.on && b.name), out = SkRot.wrong(rot.sets.map((s) => ({ name: s.name.trim(), start: rotStart(s), weekend: s.weekend, n: on.filter((b) => rotIn(b, s)).length })),
+    ($('[name="station.locator"]').value || '').trim());
+  for (const s of rot.sets) { const u = rotUse(on, s); if (u.over) out.push(`${s.name}: ${u.text} — take a band out of it`); }
+  if (rpOn() && !skrsOn()) for (const s of rot.sets) { const m = on.filter((b) => rotIn(b, s)); if (m.length && m.every((b) => b.ip === 'b')) out.push(`${s.name}: every band is on IP B — one has to be on IP A`); }
+  if (on.length > 16) out.push(`${on.length} bands are on: 16 at most, in all the sets together`);
+  return out;
+}
+function rotCheck(list) {
+  const el = $('#rot-err'), w = rotWrong(list);
+  if (!el) return w;
+  el.innerHTML = w.map((t) => `<div>${esc(t)}</div>`).join('');
+  el.classList.toggle('bad', w.length > 0);
+  el.hidden = !w.length;
+  return w;
+}
+// the set on now and the next one (status.json), beside the tile's name
+function rotNow(d) {
+  const el = $('#rot-sub');
+  if (!el) return;
+  el.textContent = d && d.rotation ? `now: ${rotWhen()}` : '';
+}
+function drawRot(list = readBands()) {
+  const t = $('#rot-tab');
+  if (!t || !cfg.data) return;
+  const dis = cfg.data.may_change ? '' : ' disabled', on = list.filter((b) => b.on && b.name), S = rot.sets;
+  const had = t.contains(document.activeElement) ? document.activeElement.dataset.f : '';   // the field being used keeps the focus
+  rotNow(status);
+  $('#rot-add').disabled = !!dis || S.length >= SkRot.MAX;
+  if (!S.length) {
+    t.innerHTML = '<tbody><tr><td class="mut">no set yet</td></tr></tbody>';
+    rotCheck(list);
+    return;
+  }
+  const now = (status && status.rotation) || {}, per = (fn) => S.map((s, i) => fn(s, i)).join('');
+  const f = (s, k) => ` data-set="${s.id}" data-k="${k}" data-f="${s.id}.${k}"`;
+  let h = `<thead><tr><th>set</th>${per((s) => `<th class="rot-s${now.set === s.name && rotOn() ? ' on' : ''}"><div class="rot-n"><input${f(s, 'name')} value="${esc(s.name)}" maxlength="23" spellcheck="false" autocomplete="off" aria-label="the set's name"${dis}>` +
+      `<button type="button" data-del="${s.id}" title="remove this set" aria-label="remove the set ${esc(s.name)}"${dis}>${SkTheme.icon('trash')}</button></div></th>`)}</tr>` +
+    `<tr><th>starts</th>${per((s) => `<th class="rot-s"><div class="rot-n"><select${f(s, 'ref')} aria-label="${esc(s.name)}: what it starts by"${dis}>` +
+      [['utc', 'at, UTC'], ['sr', 'sunrise'], ['ss', 'sunset']].map(([v, l]) => `<option value="${v}"${v === s.ref ? ' selected' : ''}>${l}</option>`).join('') +
+      `</select><input${f(s, 'val')} value="${esc(s.val)}" placeholder="${s.ref === 'utc' ? '18:00' : '± min'}" spellcheck="false" autocomplete="off" ` +
+      `aria-label="${esc(s.name)}: ${s.ref === 'utc' ? 'its start, HH:MM in UTC' : 'minutes after (or -, before) it'}" title="${s.ref === 'utc' ? 'HH:MM in UTC' : 'minutes: -30 = half an hour before, 30 = after; empty = just then'}"${dis}></div><small data-today="${s.id}">${esc(rotToday(s))}</small></th>`)}</tr>` +
+    `<tr><th title="from Saturday 00:00 to Monday 00:00 UTC these sets take turns, the others on the other days">weekend only</th>${per((s) => `<th class="rot-s"><input type="checkbox"${f(s, 'weekend')} aria-label="${esc(s.name)}: on Saturday and Sunday only"${s.weekend ? ' checked' : ''}${dis}></th>`)}</tr></thead><tbody>`;
+  for (const b of [...on].reverse()) {
+    const none = !rotOf(b).length, off = rotOn() && (now.off || []).includes(b.name);
+    h += `<tr><th class="mx-b${off ? ' now-off' : ''}"${off ? ' title="rests now"' : ''}>${esc(b.name)}${none ? '<small title="in no set: received in every one of them">always on</small>' : ''}</th>` +
+      `${per((s) => { const y = (b.rot || []).includes(s.id); return `<td class="mx-c${y ? ' on' : ''}"><input type="checkbox" data-band="${esc(b.name)}" data-set="${s.id}" data-f="${s.id}.${esc(b.name)}" aria-label="${esc(`${b.name} in ${s.name}`)}"${y ? ' checked' : ''}${dis}></td>`; })}</tr>`;
+  }
+  h += `</tbody><tfoot><tr><th>it takes</th>${per((s) => { const u = rotUse(on, s); return `<td${u.over ? ' class="bad"' : ''}>${esc(u.text)}</td>`; })}</tr></tfoot>`;
+  t.innerHTML = h;
+  rotCheck(list);
+  const back = had && [...t.querySelectorAll('[data-f]')].find((x) => x.dataset.f === had);
+  if (back) back.focus({ preventScroll: true });
+}
+function rotChanged() {
+  setDirty(true);
+  const b = document.querySelector('#set-tabs button[data-pane="bands"]');
+  if (b) b.classList.add('chg');
+}
+// two sets to begin with: the day's bands from sunrise, the night's from sunset (40 to 20 m in both)
+function rotSeed() {
+  const sun = !!($('[name="station.locator"]').value || '').trim();
+  const day = rotNew({ name: 'day', ref: sun ? 'sr' : 'utc', val: sun ? '' : '06:00' }), night = rotNew({ name: 'night', ref: sun ? 'ss' : 'utc', val: sun ? '' : '18:00' });
+  rot.sets = [day, night];
+  for (const b of readBands()) {
+    const hz = bandHz(b), to = isTime(b) ? [] : [...(hz > 6.9e6 ? [day.id] : []), ...(hz < 14.5e6 ? [night.id] : [])];
+    mxSet(b.name, (m) => { m.rot = to; });
+  }
+}
+on('[name="rotation.enabled"]', 'change', () => {
+  if (!cfg.data) return;
+  if (rotWanted() && !rot.sets.length) rotSeed();
+  drawBands(readBands());
+});
+on('#rot-tab', 'input', (e) => {                     // typed: taken as it stands, the table left alone
+  const s = rot.sets.find((x) => String(x.id) === e.target.dataset.set), k = e.target.dataset.k;
+  if (!s || (k !== 'name' && k !== 'val')) return;
+  s[k] = e.target.value;
+  const at = $(`#rot-tab [data-today="${s.id}"]`);
+  if (at) at.textContent = rotToday(s);
+  rotChanged();
+  rotCheck();
+});
+on('#rot-tab', 'change', (e) => {
+  const el = e.target, s = rot.sets.find((x) => String(x.id) === el.dataset.set), k = el.dataset.k;
+  if (!s) return;
+  if (el.dataset.band) mxSet(el.dataset.band, (m) => { m.rot = [...(m.rot || []).filter((x) => x !== s.id), ...(el.checked ? [s.id] : [])]; });
+  else if (k === 'weekend') s.weekend = el.checked;
+  else if (k === 'ref') { s.ref = el.value; s.val = s.ref === 'utc' ? '18:00' : ''; }
+  else return;
+  rotChanged();
+  drawBands(readBands());
+});
+on('#rot-tab', 'click', (e) => {
+  const d = e.target.closest('[data-del]');
+  if (!d) return;
+  rot.sets = rot.sets.filter((s) => String(s.id) !== d.dataset.del);
+  rotChanged();
+  drawBands(readBands());
+});
+on('#rot-add', 'click', () => {
+  const has = (n) => rot.sets.some((s) => s.name === n), last = rot.sets[rot.sets.length - 1];
+  let n = rot.sets.length + 1, h = 12;
+  while (has(`set${n}`)) n++;
+  while (rot.sets.some((s) => s.ref === 'utc' && s.val === `${String(h % 24).padStart(2, '0')}:00`)) h++;
+  const s = rotNew({ name: `set${n}`, val: `${String(h % 24).padStart(2, '0')}:00` });
+  rot.sets.push(s);                                  // with the bands of the set before it
+  if (last) for (const b of readBands()) if ((b.rot || []).includes(last.id)) mxSet(b.name, (m) => { m.rot = [...m.rot, s.id]; });
+  $('[name="rotation.enabled"]').checked = true;
+  tileSwitches();
+  rotChanged();
+  drawBands(readBands());
+  const nm = $(`#rot-tab [data-f="${s.id}.name"]`);
+  if (nm) { nm.focus(); nm.select(); }
+});
+// From RBN Aggregator (rotation.js reads its files): Aggregator.ini says when, the SkimSrv .ini
+// files it names say which bands. They seldom lie in one folder, so the files are gathered over
+// as many choices as it takes; what is still missing is named. Nothing is saved until Save.
+on('#rot-import', 'click', () => $('#rot-file').click());
+on('#rot-file', 'change', async (e) => {
+  const files = [...(e.target.files || [])], no = [];
+  e.target.value = '';
+  for (const f of files) {
+    const x = await f.text(), a = SkRot.aggregator(x), r = a ? null : skimsrvParse(x);
+    if (a) rot.agg = a;
+    else if (r) rot.skim.set(f.name.toLowerCase(), { name: f.name, rate: r.rate, on: r.on });
+    else no.push(f.name);
+  }
+  if (files.length) rotImport(no);
+});
+function rotImport(no) {
+  const el = $('#rot-from'), p = SkRot.plan(rot.agg, [...rot.skim.values()]), say = [], go = (t) => ` <button type="button" class="small" data-go>${t}</button>`;
+  if (no.length) say.push(`<span class="warn">${esc(no.join(', '))}: neither Aggregator.ini nor a SkimSrv .ini</span>`);
+  if (rot.agg && !p.missing.length) {
+    if (p.sets.length) { rotTake(p); return; }
+    say.push(esc(p.notes.join('; ')));
+  } else if (rot.agg) {
+    say.push(`Aggregator.ini is read. Choose the files it names too: <b>${p.missing.map((m) => esc(m.split(/[\\/]/).pop())).join(', ')}</b> <span class="mut">(there: ${esc(p.missing[0])})</span>` +
+      (p.sets.length ? go(`Take the ${p.sets.length} chosen`) : ''));
+  } else if (p.sets.length) {
+    say.push(`${p.sets.length} SkimSrv .ini file${p.sets.length === 1 ? ' is' : 's are'} read. Choose Aggregator.ini too: it says when each starts.${go('Take them without it')}`);
+  }
+  el.innerHTML = say.join('<br>');
+}
+on('#rot-from', 'click', (e) => { if (e.target.closest('[data-go]')) rotTake(SkRot.plan(rot.agg, [...rot.skim.values()])); });
+function rotTake(p) {
+  const rate = Math.max(...p.sets.map((s) => s.rate));
+  $('[name="radio.rate"]').value = String(rate);
+  const list = withSegments(readBands(), rate), pick = skimsrvPick(list), other = p.sets.filter((s) => s.rate !== rate);
+  for (const b of list) { b.on = false; b.rot = []; }
+  rot.sets = p.sets.map((s) => rotNew({ name: s.name, weekend: s.weekend, ...rotFrom(s.start) }));
+  p.sets.forEach((s, i) => {
+    for (const hz of s.on) {
+      // a file at another rate: the segment of this rate its own lies in
+      const b = (s.rate !== rate && list.find((x) => x.seg && Math.abs(hz - bandHz(x)) < rate / 2)) || pick(hz);
+      b.on = true;
+      if (!b.rot.includes(rot.sets[i].id)) b.rot.push(rot.sets[i].id);
+    }
+  });
+  list.sort((a, b) => (bandHz(a) || Infinity) - (bandHz(b) || Infinity));
+  $('[name="rotation.enabled"]').checked = true;
+  tileSwitches();
+  drawBands(list);
+  rotChanged();
+  $('#rot-from').innerHTML = esc(`taken from ${rot.agg ? 'Aggregator.ini and ' : ''}${[...new Set(p.sets.map((s) => s.file))].join(', ')}: ${p.sets.length} set${p.sets.length === 1 ? '' : 's'}, ${rate / 1000} kHz` +
+    (other.length ? `; ${other.map((s) => `${s.file} is at ${s.rate / 1000} kHz`).join(', ')}: the ${rate / 1000}-kHz segments its own lie in` : '') +
+    (p.missing.length ? `; without ${p.missing.map((m) => m.split(/[\\/]/).pop()).join(', ')}` : '') + (p.notes.length ? `; ${p.notes.join('; ')}` : '') + ' — check, then Save');
+  rot.agg = null;
+  rot.skim.clear();
+}
 // another rate, other segments: the bands move to the new rate's segment of
 // the same name, a centre of their own kept
 on('[name="radio.rate"]', 'change', () => {
@@ -5600,6 +5834,7 @@ function fillSettings(d) {
   const has = (k) => !!String(d.values[k] || '').trim();
   const DERIVED = {
     'archive.enabled': () => has('archive.dir'),
+    'rotation.enabled': () => (d.rotation || []).length > 0,
     'mqtt.enabled': () => has('mqtt.broker'),
     'inbox.enabled': () => true,                     // on unless the file says off
     'db.enabled': () => true,                        // on unless the file says off
@@ -5628,14 +5863,17 @@ function fillSettings(d) {
   $('#set-export').disabled = false;                 // anyone may read the file
   $('#lan-find').disabled = false;                   // a search changes nothing
   const fileEngine = d.values['decode.engine'] || 'v4';
+  rot.sets = (d.rotation || []).map((s) => rotNew({ name: s.name, weekend: !!s.weekend, ...rotFrom(s.start) }));   // before the bands: they carry their sets
+  const inSets = (name) => rot.sets.filter((s, i) => d.rotation[i].bands.includes(name)).map((s) => s.id);
   drawBands(withSegments(d.bands.map((b) => ({ name: b.name, khz: fmtKhz(b.centre_hz / 1000, null, ' '), cw: b.cw,
                                   engine: b.engine === fileEngine ? '' : b.engine, rtty: b.rtty,
                                   rtty_engine: b.rtty_engine || '', ft8: !!b.ft8,
                                   ft4: !!b.ft4, js8: !!b.js8, wspr: !!b.wspr, jtty: !!b.jtty, ohf: !!b.ohf, time: !!b.time, sched: b.sched || {}, on: b.on !== false,
                                   worker: b.worker || '', ip: b.ip || 'a', input: b.input || 1,
-                                  rate: b.rate || 0, phase: b.phase || '' })), bandRate()));
+                                  rate: b.rate || 0, phase: b.phase || '', rot: inSets(b.name) })), bandRate()));
   rpLayout();
   $('#band-from').textContent = '';
+  if ($('#rot-from')) $('#rot-from').textContent = '';
   const lock = $('#set-lock');
   lock.hidden = d.may_change;
   if (!d.may_change) {
@@ -5709,6 +5947,7 @@ function formBody() {
   }
   p.set('bands', lines.join('\n'));
   p.set('schedule', sched.join('\n'));
+  p.set('rotation', rotLines(kept).join('\n'));
   // the file's keys of before, in step with the matrix (a file whose lines
   // name no digital mode is read the old way — config.c); the decoders'
   // own call and locator gave way to Feed's
@@ -5817,6 +6056,8 @@ function checkFields() {
     fieldBad(oo, no ? `not a frequency: ${no}` : '');
     if (no) wrong.push(oo);
   }
+  // the band rotation: what the config would refuse stands under its table
+  if (rotCheck().length) wrong.push($('#rot-err'));
   // recording on wants its bands
   const rb = f.elements['record.bands'], re = f.elements['record.enabled'];
   if (rb && re && re.checked && !rb.value.trim()) { fieldBad(rb, 'the bands to record'); wrong.push(rb); }
@@ -5894,7 +6135,7 @@ const saveTab = (pane) => { const b = document.querySelector(`#set-tabs button[d
 // a field's name as the page shows it: its tab, its tile, its label
 function setText(el) {
   const c = el.cloneNode(true);
-  for (const x of c.querySelectorAll('small, input, select, textarea, details, button, .mut, .note-rest, .note-more')) x.remove();
+  for (const x of c.querySelectorAll('small, input, select, textarea, details, button, .mut, .cost-note, .note-rest, .note-more')) x.remove();
   return c.textContent.replace(/\s+/g, ' ').replace(/^[\s…—–-]+|[\s:…—–-]+$/g, '');
 }
 function saveName(inp, k) {
@@ -5959,7 +6200,7 @@ function saveChanges(body) {
     }
   }
   // the fields, as they stand on the page
-  const seen = new Set(['bands', 'schedule']);
+  const seen = new Set(['bands', 'schedule', 'rotation']);
   for (const inp of f.elements) {
     const k = inp.name;
     if (!k || seen.has(k) || !now.has(k)) continue;
@@ -5980,6 +6221,11 @@ function saveChanges(body) {
     if (c0.get(key) === c1.get(key)) continue;
     const [band, mode] = key.split('.'), ml = mode ? (MX_MODES.find(([m]) => m === mode) || [0, mode])[1] : 'the whole band';
     add('bands', `${bt} › ${band} › schedule, ${ml}`, c0.get(key) || 'always', c1.get(key) || 'always');
+  }
+  // the rotation's sets
+  const r0 = saveLines(was.get('rotation')), r1 = saveLines(now.get('rotation'));
+  for (const name of new Set([...r1.keys(), ...r0.keys()])) {
+    if (r0.get(name) !== r1.get(name)) add('bands', `${bt} › Band rotation › ${name}`, rotWords(r0.get(name)), r1.has(name) ? rotWords(r1.get(name)) : 'removed');
   }
   const out = [];
   for (const b of document.querySelectorAll('#set-tabs button[data-pane]')) out.push(...(by[b.dataset.pane] || []));
@@ -7190,10 +7436,13 @@ function boardSvg(list) {
 }
 function rpDiagram() {
   if (!cfg.data) return;
-  const list = readBands().filter((b) => b.on);
+  // bands that take turns: the set on now, or the first — one set is what the board holds at a time
+  const now = (status && status.rotation) || {}, s = rotOn() ? rot.sets.find((x) => x.name === now.set) || rot.sets[0] : null;
+  const list = readBands().filter((b) => b.on && (!s || rotIn(b, s)));
+  const which = s ? `<p class="mut">The set <b>${esc(s.name)}</b>${s.name === now.set ? ', on now' : ''} (Band rotation).</p>` : '';
   for (const id of ['#rp-diagram', '#bands-diagram']) {
     const el = $(id);
-    if (el) el.innerHTML = rpOn() ? boardSvg(list) : '';
+    if (el) el.innerHTML = rpOn() ? which + boardSvg(list) : '';
   }
 }
 // the bitstream Stream asks for: Pavel Demin's, IonoSpotter's own, its fast variant
@@ -7208,7 +7457,7 @@ const rpBitName = (x) => (x === 'ionospotter-fast' ? 'IonoSpotter\'s own bitstre
 // with every slot taken).
 function rpFreeIps(list) {
   if (!skrsOn()) return (twoIps() ? ['a', 'b'] : ['a']).filter((ip) => !list.some((x) => (x.ip === 'b' ? 'b' : 'a') === ip));
-  const need = list.reduce((n, b) => n + (b.ip === 'ab' || b.input === 12 ? 2 : 1), 0);
+  const need = rotMost(list, useSlots);
   // a bitstream of 8 slots (a TRX-duo, a 125-14) has IP A's eight only
   const n = slotsMax(), spill = Math.max(0, need - Math.max(0, n - 16));
   if (n < 16) return spill > 0 ? [] : ['a'];
@@ -7655,7 +7904,7 @@ function renderRp(x, g) {
   const rb = status && status.rp_bands;
   if (rb && rb.length) {
     const total = rb.reduce((a, b) => a + b.slots, 0), on = rb.reduce((a, b) => a + (b.on ? b.slots : 0), 0);
-    tile('slots on', `${on} of ${total}`, 'IonoSpotter\'s own bitstream: a band IonoSpotter does not use now has its slots off on the board — no DSP, no DMA, no datagram (a thermal guard, a closed band, its schedule)');
+    tile('slots on', `${on} of ${total}`, 'IonoSpotter\'s own bitstream: a band IonoSpotter does not use now has its slots off on the board — no DSP, no DMA, no datagram (a thermal guard, a closed band, its schedule, the band rotation)');
   }
   for (const [k, ip] of ((r && r.ips) || []).entries()) {
     const name = `IP ${k ? 'B' : 'A'}`;
@@ -8701,6 +8950,7 @@ function inlineWarn() {
     : loc.length !== 6 ? 'the RBN Aggregator asks for a 6-character Station → Locator (JN18EU) — the RBN\'s node list shows it' : '');
   // the matrix: a sun window without a locator
   const sun = readBands().some((b) => b.on && Object.values(b.sched || {}).some((w) => { const p = schedParse(w); return p && schedSun(p); }));
+  rotCheck();                                        // the rotation's sets by the sun as well
   warnAt($('#matrix'), 'w-sun', sun && !loc ? 'a schedule follows the sun, and the sun needs Station → Locator' : '');
   // SKRS without the decoder bitstream on the board
   const b = rp.d && rp.d.board, st = $('[name="rp.stream"]');

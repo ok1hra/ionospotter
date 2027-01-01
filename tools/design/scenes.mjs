@@ -228,7 +228,7 @@ export const SCENES = {
       await pause(1500);
       await p.eval("rpRender(); document.querySelector('#rp-card').scrollIntoView()");
     } },
-  'set-bands': { views: MAIN, full: true, run: settings('bands') },
+  'set-bands': { views: MAIN, full: true, ready: "document.querySelector('#band-rows tr')", run: settings('bands') },
   // the time signals' band on both antennas: its antenna's choice, no Φ in the board's diagram, no way of combining asked
   'set-lf-ab': { views: MAIN, ready: "document.querySelector('#band-rows tr[data-seg=LF] [data-k=input]').value === '12'", wait: 500,
     run: async (p) => {
@@ -239,6 +239,22 @@ export const SCENES = {
         const e = document.querySelector('#band-rows tr[data-seg=LF] [data-k=input]'); e.value = '12'; e.dispatchEvent(new Event('change', { bubbles: true })); }`);
       await pause(500);
       await p.eval("document.querySelector('#band-rows tr[data-seg=LF]').scrollIntoView({ block: 'center' })");
+    } },
+  // more bands than a board of 8 slots holds: three sets of the band rotation, the contest's for the weekend
+  'set-rotation': { views: MAIN, ready: "document.querySelectorAll('#rot-tab th.rot-s').length === 9", wait: 500,
+    run: async (p) => {
+      await settings('bands')(p);
+      await p.until("document.querySelector('#band-rows tr[data-seg=\"20m\"] [data-k=on]')", 8000);
+      await p.eval(`{
+        const set = (n, v) => { const e = document.querySelector('[name="' + n + '"]'); if (e.type === 'checkbox') e.checked = v; else e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
+        set('radio.type', 'hpsdr-p1'); set('rp.stream', 'skrs'); set('rp.board', 'trx-duo'); set('rotation.enabled', true);
+        for (const n of ['LF', '60m', '30m', '12m']) { const e = document.querySelector('#band-rows tr[data-seg="' + n + '"] [data-k=on]'); if (e && !e.checked) e.click(); }
+        document.querySelector('#rot-add').click();
+        const s = rot.sets[2]; s.name = 'contest'; s.val = '00:00'; s.weekend = true;
+        for (const b of readBands()) mxSet(b.name, (m) => { m.rot = [...m.rot.filter((x) => x !== s.id), ...(/^(160|80|40|20|15|10)m$/.test(b.name) ? [s.id] : [])]; });
+        drawBands(readBands()); }`);
+      await pause(500);
+      await p.eval("document.querySelector('#rot-card').scrollIntoView()");
     } },
   'set-decoders': { views: MAIN, full: true, run: settings('decoders') },
   // station.sh runs the test signal, which goes nowhere (synthetic_mute): the form as a Red Pitaya's here, the test signal's beside it

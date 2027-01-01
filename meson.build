@@ -531,6 +531,11 @@ if node_prog.found()
   test('aprs-js', node_prog,
     args : [files('tests/aprs-js.js'), files('web/aprs.js')],
     timeout : 30)
+  # The band rotation in Settings (web/rotation.js): a set's start, what the
+  # config would refuse, the RBN Aggregator's rotation from its own files.
+  test('rotation-js', node_prog,
+    args : [files('tests/rotation-js.js'), files('web/rotation.js')],
+    timeout : 30)
 endif
 
 # CW v4 from the network's output on: the normalisation, the posterior
@@ -717,7 +722,7 @@ test('rbn-feed', ionospotter_rbn_test, timeout : 120)
 
 # headless.ini parsing: defaults, band modes, host@ppm, refusals with reasons.
 ionospotter_config_test = executable('ionospotter-config-test',
-  ['src/config_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c'],
+  ['src/config_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/rotation.c', 'src/headless/dxcc.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -734,7 +739,7 @@ test('peers', ionospotter_peers_test, timeout : 60)
 
 # The hub's side of the hub ↔ worker link: handshake, int24 IQ, lines, lag.
 ionospotter_hub_test = executable('ionospotter-hub-test',
-  ['src/hub_test.c', 'src/headless/hub.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', 'src/headless/web.c',
+  ['src/hub_test.c', 'src/headless/hub.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/rotation.c', 'src/headless/dxcc.c', 'src/headless/web.c',
    'src/headless/visitors.c', 'src/headless/manager.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps + [soup_dep, crypto_dep, zlib_dep],
@@ -958,7 +963,7 @@ endif
 # [schedule]: windows parsed and written back, the sun against the almanac,
 # midnight, polar day and night.
 ionospotter_schedule_test = executable('ionospotter-schedule-test',
-  ['src/schedule_test.c', 'src/headless/schedule.c'],
+  ['src/schedule_test.c', 'src/headless/schedule.c', 'src/headless/rotation.c'],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : [glib_dep, m_dep],
 )
@@ -1235,6 +1240,7 @@ test('minisign', ionospotter_minisign_test, timeout : 30)
 headless_sources = files(
   'src/headless/config.c', 'src/headless/ohf_dials.c',          # headless.ini, parsed and checked
   'src/headless/schedule.c',        # [schedule]: UTC and sun windows
+  'src/headless/rotation.c',        # [rotation]: sets of bands that take turns
   'src/headless/ppm_rbn.c',         # the clock's ppm measured against the RBN
   'src/headless/speedtest.c',       # the connection's speed: M-Lab ndt7
   'src/headless/mqtt.c',            # [mqtt]: a value from an MQTT broker in the page's top bar
@@ -1337,7 +1343,7 @@ cwformer_res = gnome.compile_resources('ionospotter-cwformer',
 # A call's DXCC from the map's data (dxcc.c = SkMap.locate) and the bad
 # calls of [filter] by prefix, call and country name.
 ionospotter_dxcc_test = executable('ionospotter-dxcc-test',
-  ['src/dxcc_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+  ['src/dxcc_test.c', 'src/headless/config.c', 'src/headless/ohf_dials.c', 'src/headless/schedule.c', 'src/headless/rotation.c', 'src/headless/dxcc.c', web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -1356,7 +1362,7 @@ test('voacap', ionospotter_voacap_test, args : [files('tests/voacap/zd7-jo60wa-2
 # Each band's conditions (prop.h): the closes by the sun, good and poor days
 # ranked, each mode normalised apart, a contest, a partial opening, a restart.
 ionospotter_prop_test = executable('ionospotter-prop-test',
-  ['src/prop_test.c', 'src/headless/prop.c', 'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+  ['src/prop_test.c', 'src/headless/prop.c', 'src/headless/schedule.c', 'src/headless/rotation.c', 'src/headless/dxcc.c', web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
 )
@@ -1376,7 +1382,7 @@ test('extcmp', ionospotter_extcmp_test, timeout : 60)
 # session's RBN feed through one extcmp in replay.
 ionospotter_extcmp_retro = executable('ionospotter-extcmp-retro',
   ['src/extcmp_retro_main.c', 'src/headless/extcmp.c', 'src/headless/config.c', 'src/headless/ohf_dials.c',
-   'src/headless/schedule.c', 'src/headless/dxcc.c', web_res],
+   'src/headless/schedule.c', 'src/headless/rotation.c', 'src/headless/dxcc.c', web_res],
   include_directories : [include_directories('src'), engine_inc],
   dependencies : engine_deps,
   link_with : engine_lib,
@@ -1563,6 +1569,11 @@ test('p1-share-e2e', find_program('tests/p1-share.sh'),
 # up by the hardware index, the slots' limit.
 test('rp-skrs', find_program('tests/rp-skrs.sh'),
   args : [ionospotter, ionospotter_rp_host], timeout : 120)
+# Rotation gate ([rotation], docs/ROTATION.md): more bands than receivers in
+# sets that take turns — SKRS on 8 slots, Protocol 1 on both IPs, a hub and
+# its worker, all over one full minute.
+test('rotation', find_program('tests/rotation.sh'),
+  args : [ionospotter, ionospotter_rp_host], timeout : 150)
 # … with the agent on the skimmer's own bitstream (simulated: docs/FPGA.md)
 test('rp-two-ip-skrf', find_program('tests/rp-two-ip.sh'),
   args : [ionospotter, ionospotter_rp_host, ionospotter_phase_bench], timeout : 180,

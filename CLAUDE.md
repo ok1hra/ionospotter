@@ -478,6 +478,13 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   off = the band off. A setting that costs CPU gets `data-cost` in
   index.html. Gate `schedule`. → docs/SPOTS.md ("The band × mode
   matrix", "Schedules").
+- **Band rotation** (`[rotation]`, Settings → Bands & modes → Band rotation;
+  `src/headless/rotation.c`, `rotation_tick`, `set_bands_on` of the sources,
+  `web/rotation.js`) — sets of bands take turns on the board: a set has a start
+  and no end, the board is counted set by set, a band in no set is always on.
+  A resting band is not in the stream at all. The import reads the RBN
+  Aggregator's files in the browser only. Gates `rotation`, `rotation-js`,
+  `schedule`, `config`. → docs/ROTATION.md.
 - **A call's DXCC** (`src/headless/dxcc.c` = `SkMap.locate` in
   `web/map.js`). A portable call is its shorter part, leaving out the
   operating and area suffixes. The call's own label beats IP-rotator's

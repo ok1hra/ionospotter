@@ -123,6 +123,13 @@ static const char DEFAULT_CONFIG[] =
   "\n[schedule]\n# when a band (40m=…) or one of its modes (40m.rtty=…) decodes: UTC\n"
   "# windows (2000-0600) and the sun at [station] locator (sunset-60..sunrise+60,\n"
   "# night, day, grayline), \",\" between them; none = always\n"
+  "\n[rotation]\n# more bands than the board has receivers: sets that take turns. A set =\n"
+  "# name=start bands, on from its start to the next set's; the start is UTC\n"
+  "# (0600) or the sun at [station] locator (sunrise-30, sunset+1h). A band no\n"
+  "# set names is on all the time. Each set by itself must fit the board.\n"
+  "# weekend after the start: a set for Saturday and Sunday (UTC), when the\n"
+  "# sets without it rest. At most 8 sets; a change costs about a second of IQ\n"
+  "#enabled=true\n#day=sunrise-30 40m,30m,20m,17m,15m,12m,10m\n#night=sunset+30 160m,80m,60m,40m,30m\n"
   "\n[decode]\n# v4 (v4.1 DeepCW: DeepCW v2 narrow, neural, on the CPU, with the\n"
   "# evidence extractor — 3-5 dB more sensitive than v3, far more under fading,\n"
   "# ~3x v3's CPU on a keyed channel; the default), v3 (v3.1, classical,\n"
@@ -920,6 +927,14 @@ gboolean skim_hd_config_sun(const SkimHdConfig *c, gint64 t, int *rise, int *set
   return TRUE;
 }
 
+int skim_hd_config_rot_at(const SkimHdConfig *c, gint64 t) {
+  return c->rot_on ? skim_rot_at(c->rot, c->nrot, t, c->sun_lat, c->sun_lon) : -1;
+}
+
+gint64 skim_hd_config_rot_next(const SkimHdConfig *c, gint64 t, int *next) {
+  return c->rot_on ? skim_rot_next(c->rot, c->nrot, t, c->sun_lat, c->sun_lon, next) : 0;
+}
+
 guint skim_hd_band_sched_off(const SkimHdBand *b, int m, int rise, int set) {
   const guint modes = skim_hd_band_mode_bits(b);
   guint off = 0;
@@ -1214,6 +1229,51 @@ static gboolean parse_share(SkimHdConfig *h, GKeyFile *kf, const char *path, GEr
   }
   g_strfreev(tok);
   g_free(v);
+  return ok;
+}
+
+/* [rotation]: enabled (on once there are sets) and its sets, in file order;
+ * the bands they name in `bands` (each to g_strfreev), resolved with [bands].
+ * Off, its sets are only kept: what they ask of the station is not checked. */
+static gboolean parse_rotation(SkimHdConfig *h, GKeyFile *kf, char **bands[SKIM_ROT_MAX], const char *path,
+                               GError **error) {
+  gboolean on = TRUE;
+  if (!opt_bool(kf, "rotation", "enabled", TRUE, &on, path, error)) { return FALSE; }
+  gsize n = 0;
+  char **keys = g_key_file_get_keys(kf, "rotation", &n, NULL);
+  gboolean ok = TRUE;
+  guint weekend = 0;
+  for (gsize i = 0; keys && i < n && ok; i++) {
+    if (strcmp(keys[i], "enabled") == 0) { continue; }
+    if (h->nrot == SKIM_ROT_MAX) {
+      ok = bad(error, path, "[rotation] %s: %d sets at most", keys[i], SKIM_ROT_MAX);
+      break;
+    }
+    SkimRotSet *s = &h->rot[h->nrot];
+    char *v = g_key_file_get_value(kf, "rotation", keys[i], NULL), *why = NULL;
+    if (!skim_rot_parse(keys[i], v, s, &bands[h->nrot], &why)) {
+      ok = bad(error, path, "[rotation] %s: %s", keys[i], why);
+    } else {
+      h->nrot++;                                   /* its bands are freed with the others */
+      if (on && s->start.ref != SKIM_SCHED_UTC && !h->sun_known) {
+        ok = bad(error, path, "[rotation] %s: sunrise and sunset need the station's place — [station] locator", keys[i]);
+      }
+      weekend += s->weekend;
+      for (guint k = 0; on && ok && k + 1 < h->nrot; k++) {
+        const SkimRotSet *o = &h->rot[k];
+        if (o->weekend == s->weekend && o->start.ref == s->start.ref && o->start.min == s->start.min) {
+          ok = bad(error, path, "[rotation] %s and %s start at the same time", o->name, s->name);
+        }
+      }
+    }
+    g_free(why);
+    g_free(v);
+  }
+  g_strfreev(keys);
+  if (ok && on && weekend && weekend == h->nrot) {
+    ok = bad(error, path, "[rotation]: every set is a weekend one — none for Monday to Friday");
+  }
+  h->rot_on = ok && on && h->nrot > 0;
   return ok;
 }
 
@@ -2875,6 +2935,10 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
     g_strfreev(tk);
     g_free(v);
   }
+  char **rbands[SKIM_ROT_MAX] = { NULL };       /* [rotation]: each set's bands, by name */
+  if (!parse_rotation(h, kf, rbands, path, error)) { ok = FALSE; }
+  const guint nsets = h->rot_on ? h->nrot : 1;  /* counted set by set; no rotation = one */
+  guint s_slots[SKIM_ROT_MAX] = { 0 }, s_ip[SKIM_ROT_MAX][2] = { { 0 } };
   for (gsize i = 0; keys && i < n && ok; i++) {
     if (h->nlisted == SKIM_HD_MAX_LISTED) {
       ok = bad(error, path, "band %s: %d [bands] lines at most", keys[i], SKIM_HD_MAX_LISTED);
@@ -2974,56 +3038,94 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
       }
       if (!ok) { break; }
     }
+    for (guint s = 0; s < h->nrot; s++) {
+      if (g_strv_contains((const char *const *)rbands[s], b->name)) { h->rot[s].listed |= 1u << h->nlisted; }
+    }
     h->nlisted++;
     if (b->off) { continue; }
+    guint32 in = 0;                            /* the sets it is received in (none names it: all) */
+    for (guint s = 0; s < h->nrot; s++) {
+      if (h->rot_on && (h->rot[s].listed & (1u << (h->nlisted - 1)))) { in |= 1u << s; }
+    }
+    if (!in) { in = (1u << nsets) - 1u; }
+#define SETS(s) for (guint s = 0; s < nsets && ok; s++) if (in & (1u << s))
+#define SET_IN(s) h->rot_on ? " in the rotation's set " : "", h->rot_on ? h->rot[s].name : ""
     if (h->rp_skrs) {                          /* slots, not IPs: 1 a band, 2 phased */
       const guint need = b->phased ? 2 : 1;
       const SkBoard *sb = sk_board_by_key(h->rp_board);
       const guint slots = board_slots(h, sb);
-      if (h->nslots + need > slots) {
-        ok = bad(error, path, "band %s: the bitstream%s%s%s has %u slots and %u are taken (a phased "
-                 "band takes two)", keys[i], h->rp_fast ? "'s fast variant" : "", sb ? " on the " : "",
-                 sb ? sb->name : "", slots, h->nslots);
-        break;
+      SETS(s) {
+        if (s_slots[s] + need > slots) {
+          ok = bad(error, path, "band %s: the bitstream%s%s%s has %u slots and %u are taken%s%s (a phased "
+                   "band takes two)", keys[i], h->rp_fast ? "'s fast variant" : "", sb ? " on the " : "",
+                   sb ? sb->name : "", slots, s_slots[s], SET_IN(s));
+        }
       }
+      if (!ok) { break; }
       if (h->nb == SKIM_HD_MAX_BANDS) {
         ok = bad(error, path, "band %s: %d bands at most", keys[i], SKIM_HD_MAX_BANDS);
         break;
       }
-      h->nslots += need;
+      SETS(s) {
+        s_slots[s] += need;
+        h->nslots = MAX(h->nslots, s_slots[s]);
+        h->rot[s].bands |= 1u << h->nb;
+      }
       if (b->phased) { h->nb_phased++; }
       h->band[h->nb++] = *b;
       continue;
     }
-    if (b->phased && b->same_ip && h->nb_ip[b->ip] + 2 > SKIM_HD_IP_RX) {
-      ok = bad(error, path, "band %s: in=12 takes two receivers of IP %c, and %u of its %d are "
-               "taken", keys[i], b->ip ? 'B' : 'A', h->nb_ip[b->ip], SKIM_HD_IP_RX);
-      break;
+    SETS(s) {
+      if (b->phased && b->same_ip && s_ip[s][b->ip] + 2 > SKIM_HD_IP_RX) {
+        ok = bad(error, path, "band %s: in=12 takes two receivers of IP %c, and %u of its %d are "
+                 "taken%s%s", keys[i], b->ip ? 'B' : 'A', s_ip[s][b->ip], SKIM_HD_IP_RX, SET_IN(s));
+      } else if (b->phased && !b->same_ip && s_ip[s][1] == SKIM_HD_IP_RX) {
+        ok = bad(error, path, "band %s: ip=ab takes a receiver on IP B too, and its %d are taken%s%s",
+                 keys[i], SKIM_HD_IP_RX, SET_IN(s));
+      } else if (s_ip[s][b->ip] == SKIM_HD_IP_RX) {
+        ok = bad(error, path, "band %s: %d receivers an IP at most (IP %c)%s%s — put off on another "
+                 "band%s", keys[i], SKIM_HD_IP_RX, b->ip ? 'B' : 'A', SET_IN(s),
+                 b->ip ? "" : ", or ip=b to take it from the board's second IP");
+      }
     }
-    if (b->phased && !b->same_ip && h->nb_ip[1] == SKIM_HD_IP_RX) {
-      ok = bad(error, path, "band %s: ip=ab takes a receiver on IP B too, and its %d are taken",
-               keys[i], SKIM_HD_IP_RX);
-      break;
-    }
-    if (h->nb_ip[b->ip] == SKIM_HD_IP_RX) {
-      ok = bad(error, path, "band %s: %d receivers an IP at most (IP %c) — put off on another "
-               "band%s", keys[i], SKIM_HD_IP_RX, b->ip ? 'B' : 'A',
-               b->ip ? "" : ", or ip=b to take it from the board's second IP");
-      break;
-    }
+    if (!ok) { break; }
     if (b->ip && h->source != SKIM_HD_SOURCE_HPSDR_P1) {
       ok = bad(error, path, "band %s: ip=b is a Red Pitaya's second IP (type=hpsdr-p1 only)",
                keys[i]);
       break;
     }
-    h->nb_ip[b->ip]++;
-    if (b->phased) {
-      h->nb_ip[b->same_ip ? b->ip : 1]++;      /* the IN2 receiver */
-      h->nb_phased++;
+    if (h->nb == SKIM_HD_MAX_BANDS) {            /* more bands than both IPs' receivers: a rotation's */
+      ok = bad(error, path, "band %s: %d bands at most", keys[i], SKIM_HD_MAX_BANDS);
+      break;
     }
+    SETS(s) {
+      s_ip[s][b->ip]++;
+      if (b->phased) { s_ip[s][b->same_ip ? b->ip : 1]++; }   /* the IN2 receiver */
+      for (guint k = 0; k < 2; k++) { h->nb_ip[k] = MAX(h->nb_ip[k], s_ip[s][k]); }
+      h->rot[s].bands |= 1u << h->nb;
+    }
+    if (b->phased) { h->nb_phased++; }
     h->band[h->nb++] = *b;
   }
+#undef SETS
+#undef SET_IN
   g_strfreev(keys);
+  for (guint s = 0; s < h->nrot; s++) {        /* each set: bands listed, one of them received */
+    for (char **x = rbands[s]; h->rot_on && ok && *x; x++) {
+      gboolean found = FALSE;
+      for (guint k = 0; k < h->nlisted && !found; k++) { found = strcmp(h->listed[k].name, *x) == 0; }
+      if (!found) { ok = bad(error, path, "[rotation] %s: \"%s\" is no band in [bands]", h->rot[s].name, *x); }
+    }
+    g_strfreev(rbands[s]);
+    /* a worker's sets may hold none of its bands (the hub's others) — in its
+     * config and in the fragment the hub reads back (hub_rates: both) */
+    if (ok && h->rot_on && !hub_rates && !h->rot[s].bands) {
+      ok = bad(error, path, "[rotation] %s: no band is received in it", h->rot[s].name);
+    }
+    if (ok && h->rot_on && s_ip[s][1] && !s_ip[s][0]) {
+      ok = bad(error, path, "[rotation] %s: every band is ip=b — IP A needs one in each set", h->rot[s].name);
+    }
+  }
   if (ok && h->rp_board) {                     /* the board the manager named: its IPs, its rate */
     char *why = skim_hd_config_board_misfit(h, h->rp_board);
     if (why) { ok = bad(error, path, "%s", why); }
@@ -3222,7 +3324,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "radio.type", "radio.host", "radio.rate", "radio.clock_ppm", "rp.mode", "rp.stream", "rp.b_host", "rp.b_rate",
   "rp.in1_name", "rp.in2_name", "rp.board", "rp.fs_dbm", "rp.auto_update", "phase.mode", "phase.digital", "phase.merged_wspr", "phase.merged_jtty", "phase.merged_ohf",
   "ohf.dials", "ohf.narrow", "ohf.deep", "ohf.save", "ohf.keep_days", "ohf.max_mb",
-  "bands", "schedule",
+  "bands", "schedule", "rotation", "rotation.enabled",
   "decode.engine", "decode.log", "decode.suppress_cw_on_rtty", "decode.rtty_adaptive",
   "decode.rtty_adaptive_spots", "decode.rtty_adaptive_minutes", "decode.v4_workers", "decode.v4_guard",
   "decode.engine_threads",
@@ -3326,12 +3428,16 @@ char *skim_hd_config_apply_form(const char *text, gsize len, GHashTable *form,
       g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                   "\"%s\" is not a setting the page may change", key);
       ok = FALSE;
-    } else if (strcmp(key, "bands") == 0 || strcmp(key, "schedule") == 0) {
-      /* the whole group: [bands] in receiver order, [schedule] as the matrix has it */
+    } else if (!strcmp(key, "bands") || !strcmp(key, "schedule") || !strcmp(key, "rotation")) {
+      /* the whole group: [bands] in receiver order, [schedule] as the matrix has it,
+       * [rotation] its sets (its switch is a key of its own) */
       const char *grp = key;
       gsize n = 0;
       char **old = g_key_file_get_keys(kf, grp, &n, NULL);
-      for (gsize i = 0; old && i < n; i++) { g_key_file_remove_key(kf, grp, old[i], NULL); }
+      for (gsize i = 0; old && i < n; i++) {
+        if (grp[0] == 'r' && !strcmp(old[i], "enabled")) { continue; }
+        g_key_file_remove_key(kf, grp, old[i], NULL);
+      }
       g_strfreev(old);
       char **lines = g_strsplit_set(val, "\r\n", -1);
       for (char **l = lines; *l && ok; l++) {
@@ -3341,11 +3447,17 @@ char *skim_hd_config_apply_form(const char *text, gsize len, GHashTable *form,
         if (!eq || eq == line) {
           g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                       grp[0] == 'b' ? "band \"%s\": name=centre Hz [modes]"
+                      : grp[0] == 'r' ? "rotation \"%s\": set=start bands"
                                     : "schedule \"%s\": band[.mode]=windows", line);
           ok = FALSE;
           break;
         }
         *eq = '\0';
+        if (grp[0] == 'r' && !strcmp(g_strstrip(line), "enabled")) {
+          g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "rotation: a set cannot be named enabled");
+          ok = FALSE;
+          break;
+        }
         g_key_file_set_value(kf, grp, g_strstrip(line), g_strstrip(eq + 1));
       }
       g_strfreev(lines);
@@ -3526,12 +3638,29 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
     g_free(bn);
   }
   g_strfreev(keys);
+  /* [rotation]: the hub's sets with its bands alone — an empty one stays (its
+   * bands rest then), a band of its no set names is on all the time there too */
+  if (c.rot_on) {
+    g_string_append(o, "[rotation]\nenabled=true\n");
+    for (guint s = 0; s < c.nrot; s++) {
+      char *st = skim_rot_start_text(&c.rot[s]);
+      g_string_append_printf(o, "%s=%s%s", c.rot[s].name, st, c.rot[s].weekend ? " weekend" : "");
+      g_free(st);
+      for (guint i = 0, k = 0; i < c.nlisted; i++) {
+        if (!(c.rot[s].listed & (1u << i)) || c.listed[i].off ||
+            !g_strv_contains((const char *const *)names->pdata, c.listed[i].name)) { continue; }
+        g_string_append_printf(o, "%s%s", k++ ? "," : " ", c.listed[i].name);
+      }
+      g_string_append_c(o, '\n');
+    }
+  }
   g_ptr_array_free(names, TRUE);
   /* every other group as the hub has it, its own keys left out */
   char **groups = g_key_file_get_groups(in, NULL);
   gboolean filter = FALSE;
   for (char **g = groups; g && *g; g++) {
-    if (!strcmp(*g, "bands") || !strcmp(*g, "schedule") || !strcmp(*g, "cluster") || cluster_keep_group(*g)) {
+    if (!strcmp(*g, "bands") || !strcmp(*g, "schedule") || !strcmp(*g, "rotation") || !strcmp(*g, "cluster") ||
+        cluster_keep_group(*g)) {
       continue;
     }
     g_string_append_printf(o, "[%s]\n", *g);
@@ -3572,6 +3701,7 @@ char *skim_hd_config_worker_fragment_mask(const char *hub_text, gsize len, const
 /* An older hub's fragment: its [bands] and [decode], its [feed] keys, the rate. */
 static void merge_old(GKeyFile *kf, GKeyFile *fr) {
   g_key_file_remove_group(kf, "bands", NULL);
+  g_key_file_remove_group(kf, "rotation", NULL);     /* its own bands' */
   g_key_file_remove_group(kf, "decode", NULL);
   static const char *const GROUPS[] = { "bands", "decode", "feed", "radio" };
   for (guint g = 0; g < G_N_ELEMENTS(GROUPS); g++) {

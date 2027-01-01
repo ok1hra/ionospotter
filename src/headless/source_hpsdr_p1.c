@@ -158,6 +158,9 @@ typedef struct {
   PairSide        *id_side[SKIM_RP_STREAM_MAX];      /* NULL = a plain band  */
   PairSide         skrs_side[SKIM_HD_MAX_BANDS][2];
   volatile guint   bands_active;       /* the owner's: bit b = band b in use  */
+  guint32          bands_on;           /* [rotation]: the bands received now  */
+  guint64          was_packets, was_lost, was_frames;   /* the counts of the streams a
+                                        * rotation ended: one run to the owner */
   guint            board_id, adc_bits, adc_hz;   /* the agent's word (SkimHpsdrInfo) */
   gboolean         from_share;         /* streaming from an IonoSpotter's shared IQ */
   GHashTable      *share_noted;        /* shares host=auto passed by, said once */
@@ -261,6 +264,16 @@ static void free_client(P1 *p) {
   streams_set(p->host, 0);
 }
 
+/* A P1 server whose stream was just stopped: TRUE once it says idle (2 s). */
+static gboolean wait_idle(const char *host) {
+  for (int i = 0; i < 10; i++) {                 /* the server takes a moment  */
+    g_usleep(200000);
+    SkimHpsdrInfo info;
+    if (skim_hpsdr_discover(host, radio_port(), 500, &info, NULL) && !info.busy) { return TRUE; }
+  }
+  return FALSE;
+}
+
 /* host answered busy: TRUE when it was our own orphan, now stopped and
  * idle again. */
 static gboolean stop_orphan(P1 *p, const char *host) {
@@ -277,11 +290,7 @@ static gboolean stop_orphan(P1 *p, const char *host) {
   g_message("radio: %s still streamed to port %u of this machine, which nothing "
             "listens on (our last run ended without its stop) — that orphan "
             "stream is stopped", host, port);
-  for (int i = 0; i < 10; i++) {                 /* the server takes a moment  */
-    g_usleep(200000);
-    SkimHpsdrInfo info;
-    if (skim_hpsdr_discover(host, radio_port(), 500, &info, NULL) && !info.busy) { return TRUE; }
-  }
+  if (wait_idle(host)) { return TRUE; }
   p1_state(p, "%s: still busy after the orphan's stop", host);
   return FALSE;
 }
@@ -446,6 +455,8 @@ static void p1_set_bands_active(SkimIqSource *s, guint32 bands) {
   skrs_apply_active(p);
 }
 
+static gboolean band_on(const P1 *p, guint b) { return (p->bands_on >> b & 1) != 0; }
+
 /* [rp] stream=skrs: every band's stream(s) from host; FALSE (state set) when
  * the board offers no SKRS or refuses them. */
 static gboolean start_skrs(P1 *p, const char *host, double ppm) {
@@ -468,20 +479,22 @@ static gboolean start_skrs(P1 *p, const char *host, double ppm) {
   p->board_id = info.agent_board;
   p->adc_bits = info.agent_adc_bits;
   p->adc_hz = info.agent_adc_hz;
-  guint need = 0;
-  for (guint b = 0; b < c->nb; b++) { need += c->band[b].phased ? 2 : 1; }
+  const guint need = c->nslots;                /* a rotation: its fullest set's — said now, not at its start */
   if (need > info.agent_slots) {
     /* the Zynq-7010's bitstreams have 8 (BOARDS.md) — the config may name
      * up to the 122.88-16's 24 */
-    p1_state(p, "%s: the bands take %u slots (a phased band two), the bitstream on the %s has %u — "
-             "turn bands off in Settings → Bands & modes", host, need,
+    p1_state(p, "%s: the bands%s take %u slots (a phased band two), the bitstream on the %s has %u — "
+             "turn bands off in Settings → Bands & modes", host, c->rot_on ? " of a rotation's set" : "", need,
              info.agent_board ? sk_board(info.agent_board)->name : "board", info.agent_slots);
     return FALSE;
   }
   SkimRpStreamSpec spec[SKIM_RP_STREAM_MAX];
   p->nids = 0;
+  guint nb = 0;
   for (guint b = 0; b < c->nb && p->nids < SKIM_RP_STREAM_MAX; b++) {
     const SkimHdBand *bd = &c->band[b];
+    if (!band_on(p, b)) { continue; }
+    nb++;
     p->id_band[p->nids] = b;
     p->id_side[p->nids] = bd->phased ? &p->skrs_side[b][0] : NULL;
     spec[p->nids++] = (SkimRpStreamSpec){ bd->centre_hz, bd->rate, bd->phased ? 1u : bd->input ? 2u : 1u };
@@ -508,8 +521,8 @@ static gboolean start_skrs(P1 *p, const char *host, double ppm) {
   p->streaming = TRUE;
   p->search_since_us = 0;
   p1_state(p, "streaming — %s, %u streams of %u slots (%u bands%s), clock %+.2f ppm",
-           skim_rp_stream_device(p->skrs), p->nids, info.agent_slots, c->nb,
-           p->nphased ? ", phased ones twice" : "", ppm);
+           skim_rp_stream_device(p->skrs), p->nids, info.agent_slots, nb,
+           p->nids > nb ? ", phased ones twice" : "", ppm);
   return TRUE;
 }
 static void closed_b_cb(gpointer user) { g_atomic_int_set(&((P1 *)user)->b.closed, 1); }
@@ -530,13 +543,14 @@ static void layout(P1 *p, const SkimHdConfig *cfg, const char *share) {
   memset(p->side, 0, sizeof(p->side));
   memset(p->phased_rx, 0, sizeof(p->phased_rx));
   for (guint b = 0; b < cfg->nb; b++) {        /* each IP's receivers, in band order */
+    if (!band_on(p, b)) { continue; }
     const guint ip = cfg->band[b].ip ? 1 : 0;
     const guint r = p->nrx_ip[ip]++;
     p->band_of[ip][r] = b;
     if (cfg->band[b].input) { p->inputs[ip] |= (guint8)(1u << r); }
   }
   for (guint b = 0; b < cfg->nb; b++) {        /* phased: the IN2 receivers after the IPs' own */
-    if (!p->pair[b]) { continue; }
+    if (!p->pair[b] || !band_on(p, b)) { continue; }
     const guint ipa = cfg->band[b].same_ip && cfg->band[b].ip ? 1 : 0;
     for (guint r = 0; r < p->nrx_ip[ipa]; r++) {
       if (p->band_of[ipa][r] == b) {
@@ -920,6 +934,7 @@ static void drop(P1 *p) {
   skrs_free(p);                                       /* SKRS: its keep-alive ends */
   if (port) { streams_set(p->host, port); }
   p->streaming = FALSE;
+  p->was_packets = p->was_lost = p->was_frames = 0;
   p->why = "lost";
   p1_state(p, "stream lost from %s (another client took the radio, or it left "
               "the network) — searching %s", p->host, p->base.cfg->hosts_text);
@@ -945,6 +960,8 @@ static void p1_tick(SkimIqSource *s) {
   if (!p->b.streaming && p->ticks % 3 == 0) { b_try(p); }
   p->ticks++;
 }
+
+static void counts(P1 *p, guint64 *packets, guint64 *lost, guint64 *frames);
 
 static void p1_status(SkimIqSource *s, SkimIqSourceStatus *o) {
   P1 *p = (P1 *)s;
@@ -1001,26 +1018,84 @@ static void p1_status(SkimIqSource *s, SkimIqSourceStatus *o) {
   }
   g_strlcpy(o->host, p->host, sizeof(o->host));
   o->ppm = p->ppm_now;
-  o->packets = p->rp ? skim_hpsdr_client_packets(p->rp) : 0;
-  o->lost_frames = p->rp ? skim_hpsdr_client_lost_frames(p->rp) : 0;
+  counts(p, &o->packets, &o->lost_frames, &o->frames);
+}
+
+/* What came over the streams of now: their packets, the frames lost, and the
+ * frames that should have come (0 = not kept: see SkimIqSourceStatus). */
+static void counts_now(P1 *p, guint64 *packets, guint64 *lost_out, guint64 *frames) {
+  *packets = p->rp ? skim_hpsdr_client_packets(p->rp) : 0;
+  *lost_out = p->rp ? skim_hpsdr_client_lost_frames(p->rp) : 0;
+  *frames = 0;
   /* SKRS: every stream loses on its own — the frames lost of them all
    * against the frames all of them should have brought (2026-11-27: lost
    * over band 0's frames read 13 streams' losses as one band's, and grew
    * while band 0 itself was paused) */
   guint64 got = 0, lost = 0;
   for (guint id = 0; p->skrs && id < p->nids; id++) {
-    o->packets += skim_rp_stream_datagrams(p->skrs, id);
+    *packets += skim_rp_stream_datagrams(p->skrs, id);
     lost += skim_rp_stream_lost_frames(p->skrs, id);
     got += skim_rp_stream_frames(p->skrs, id);
   }
   if (p->skrs) {
-    o->lost_frames = lost;
-    o->frames = got + lost;
+    *lost_out = lost;
+    *frames = got + lost;
+  } else if (p->rp && p->base.cfg->rot_on) {
+    /* P1 under a rotation: band 0 may rest, so the datagrams say it — two
+     * USB frames of 504 bytes each, 6 a receiver and 2 of the microphone */
+    *frames = *packets * 2 * (504 / (6 * (guint64)MAX(p->nrx_ip[0], 1u) + 2)) + *lost_out;
   }
   if (p->b.cl) {
-    o->packets += skim_hpsdr_client_packets(p->b.cl);
-    o->lost_frames += skim_hpsdr_client_lost_frames(p->b.cl);
+    *packets += skim_hpsdr_client_packets(p->b.cl);
+    *lost_out += skim_hpsdr_client_lost_frames(p->b.cl);
   }
+}
+
+/* … and with those of the streams a rotation ended. */
+static void counts(P1 *p, guint64 *packets, guint64 *lost, guint64 *frames) {
+  counts_now(p, packets, lost, frames);
+  *packets += p->was_packets;
+  *lost += p->was_lost;
+  if (p->skrs || p->base.cfg->rot_on) { *frames += p->was_frames; }
+}
+
+/* [rotation]: other bands from now on — the stream(s) end and start again
+ * with them on the same board (the agent takes a new start at once; a P1
+ * server needs a moment to be idle). Not back: the search goes on with them. */
+static void p1_set_bands_on(SkimIqSource *s, guint32 bands) {
+  P1 *p = (P1 *)s;
+  if (p->bands_on == bands) { return; }
+  p->bands_on = bands;
+  if (!p->streaming) { return; }               /* the next start takes them   */
+  const gint64 t0 = g_get_monotonic_time();
+  const gboolean share = p->from_share;
+  const double ppm = p->ppm_now;
+  char host[sizeof p->host];
+  g_strlcpy(host, p->host, sizeof host);
+  guint64 k, l, f;
+  counts(p, &k, &l, &f);
+  p->was_packets = k;
+  p->was_lost = l;
+  p->was_frames = f;
+  p->streaming = FALSE;
+  gboolean on;
+  if (p->skrs) {
+    skrs_free(p);
+    on = start_skrs(p, host, ppm);
+  } else {
+    b_free(p);
+    p->b.streaming = FALSE;
+    free_client(p);                            /* stops it: ours              */
+    on = wait_idle(host) && start_on(p, host, ppm, FALSE, share);
+    if (on) { b_try(p); }
+  }
+  if (on) {
+    g_message("radio: other bands after %.1f s", (double)(g_get_monotonic_time() - t0) / G_USEC_PER_SEC);
+    return;
+  }
+  p->why = "search";
+  p->search_since_us = 0;
+  p->retry_at_us = 0;
 }
 
 static void p1_free(SkimIqSource *s) {
@@ -1034,11 +1109,12 @@ static void p1_free(SkimIqSource *s) {
 }
 
 static const SkimIqSourceVtable P1_VT = { p1_start, p1_tick, p1_status, p1_free,
-                                           p1_set_bands_active };
+                                           p1_set_bands_active, p1_set_bands_on };
 
 SkimIqSource *skim_iq_source_hpsdr_p1_new(const SkimHdConfig *cfg, gboolean take_over) {
   P1 *p = g_new0(P1, 1);
   p->bands_active = 0xffffffffu;
+  p->bands_on = 0xffffffffu;
   p->base.vt = &P1_VT;
   p->take_over = take_over;
   p->b.take_over = take_over;

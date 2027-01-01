@@ -119,6 +119,8 @@ static gboolean end_parse(const char *t, SkimSchedEnd *e, gboolean only_hh) {
   return TRUE;
 }
 
+gboolean skim_sched_end_parse(const char *t, SkimSchedEnd *e) { return end_parse(t, e, FALSE); }
+
 static gboolean add(SkimSchedule *s, SkimSchedEnd a, SkimSchedEnd b) {
   if (s->n >= SKIM_SCHED_MAX) { return FALSE; }
   s->w[s->n].from = a;
@@ -182,6 +184,12 @@ static void end_text(GString *o, const SkimSchedEnd *e) {
   }
   g_string_append(o, e->ref == SKIM_SCHED_SUNRISE ? "sunrise" : "sunset");
   if (e->min) { g_string_append_printf(o, "%+d", e->min); }
+}
+
+char *skim_sched_end_text(const SkimSchedEnd *e) {
+  GString *o = g_string_new(NULL);
+  end_text(o, e);
+  return g_string_free(o, FALSE);
 }
 
 char *skim_sched_text(const SkimSchedule *s) {

@@ -16,6 +16,7 @@
     <file>dxc.js</file>
     <file>voacap.js</file>
     <file>aprs.js</file>
+    <file>rotation.js</file>
     <file>waterfall.js</file>
     <file>timesig.js</file>
     <file>tour.js</file>

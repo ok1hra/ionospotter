@@ -1852,7 +1852,9 @@ const Wf = (() => {
       const pi = pending ? m.bands.findIndex((b) => b.name === pending.name) : -1;
       if (pi >= 0) { opt.band = pending.name; if (pending.zoom) opt.span = LISTEN_SPAN; if (opt.span) opt.centre = pending.hz; }
       const i = m.bands.findIndex((b) => b.name === opt.band);
-      band = i >= 0 ? i : 0;
+      // no band chosen yet: the first one received now (one may rest in the band rotation)
+      const off = (typeof status !== 'undefined' && status && status.rotation && status.rotation.off) || [];
+      band = i >= 0 ? i : Math.max(0, m.bands.findIndex((b) => !off.includes(b.name)));
       sel.value = String(band);
       opt.band = m.bands[band] ? m.bands[band].name : '';
       // back after a pause: the picture stays, a line marks the gap
@@ -2308,7 +2310,10 @@ const Wf = (() => {
       if (!active) return;
       const now = Date.now();
       if (ws && ws.readyState === 1) {
-        netStatus(`${((bytes / 1024) / ((now - bytesAt) / 1000)).toFixed(1)} kB/s${latText()}`);
+        // a band that rests in the band rotation sends nothing: said in place of the speed
+        const bi = bandInfo(), rot = typeof status !== 'undefined' && status && status.rotation;
+        if (bi && rot && rot.off.includes(bi.name)) netStatus(`${bi.name} rests now: ${rotWhen()} (band rotation)`);
+        else netStatus(`${((bytes / 1024) / ((now - bytesAt) / 1000)).toFixed(1)} kB/s${latText()}`);
         $('#wf-net').title = latTitle();
         // the next ping; one lost (never answered) is forgotten after 10 s
         for (const [k, t] of lat.sent) if (performance.now() - t > 10000) lat.sent.delete(k);

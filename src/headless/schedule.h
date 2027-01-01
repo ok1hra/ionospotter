@@ -43,6 +43,10 @@ typedef struct {
 gboolean skim_sched_parse(const char *text, SkimSchedule *s, char **why);
 /* The schedule written back ("" = always), as the parser takes it. */
 char    *skim_sched_text(const SkimSchedule *s);
+/* One end of a window by itself: "0600", "06:00", "sunrise-30", "sunset+1h"
+ * (lower case, no spaces), and as the parser takes it back (rotation.h). */
+gboolean skim_sched_end_parse(const char *t, SkimSchedEnd *e);
+char    *skim_sched_end_text(const SkimSchedEnd *e);
 gboolean skim_sched_uses_sun(const SkimSchedule *s);
 
 /* A Maidenhead locator's first 4 characters → the square's centre (°,

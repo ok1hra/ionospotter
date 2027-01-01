@@ -281,6 +281,7 @@ typedef struct {
   char          state[160], desc[128];
   char          hub_version[24];    /* the hub's, as its last answer said    */
   guint64       packets, lost;
+  gboolean      resting;                  /* the rotation has all its bands off      */
   gint64        last_frame_us;
   guint64       next_seq[SKIM_HD_MAX_BANDS];
   gboolean      seen[SKIM_HD_MAX_BANDS];
@@ -479,7 +480,7 @@ static void hub_status(SkimIqSource *s, SkimIqSourceStatus *o) {
   memset(o, 0, sizeof(*o));
   g_mutex_lock(&h->lock);
   o->streaming = h->link && h->nb &&
-                 g_get_monotonic_time() - h->last_frame_us < 2 * G_USEC_PER_SEC;
+                 (h->resting || g_get_monotonic_time() - h->last_frame_us < 2 * G_USEC_PER_SEC);
   o->restart = h->restart;
   o->why = o->streaming ? NULL : "hub";        /* the hub's IQ is not coming */
   g_strlcpy(o->state, h->state, sizeof(o->state));
@@ -505,8 +506,17 @@ static void hub_free(SkimIqSource *s) {
   g_free(h);
 }
 
+/* [rotation] of the hub, this worker's bands of it: a set without any of
+ * them rests — no IQ comes then, and nothing is wrong with the link. */
+static void hub_set_bands_on(SkimIqSource *s, guint32 bands) {
+  Hub *h = (Hub *)s;
+  g_mutex_lock(&h->lock);
+  h->resting = h->nb && !(bands & (h->nb >= 32 ? 0xffffffffu : (1u << h->nb) - 1u));
+  g_mutex_unlock(&h->lock);
+}
+
 static const SkimIqSourceVtable HUB_VT = {
-  .start = hub_start, .tick = hub_tick, .status = hub_status, .free = hub_free,
+  .start = hub_start, .tick = hub_tick, .status = hub_status, .free = hub_free, .set_bands_on = hub_set_bands_on,
 };
 
 SkimIqSource *skim_iq_source_hub_new(const SkimHdConfig *cfg, SkimHubLink *link,

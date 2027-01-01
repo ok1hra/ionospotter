@@ -58,6 +58,7 @@ typedef struct {
   SkimIqSource  base;
   GThread      *th;
   volatile gint stop;
+  volatile gint on;                     /* the bands received now ([rotation]) */
   gint          blocks;                 /* blocks sent (atomic)              */
   float        *env;                    /* one keyed message + pause         */
   guint         env_n;
@@ -301,6 +302,7 @@ static gpointer run(gpointer data) {
   }
   guint64 sent = 0;
   while (!g_atomic_int_get(&m->stop)) {
+    const guint on = (guint)g_atomic_int_get(&m->on);     /* [rotation]: the bands received now */
     for (guint b = 0; b < c->nb; b++) {
       if (ts[b]) {                               /* the time signals' band: as many blocks as its rate asks */
         const gboolean ab = c->band[b].phased && m->base.iq2_cb;
@@ -308,6 +310,7 @@ static gpointer run(gpointer data) {
           for (guint i = 0; i < 2 * MOCK_BLOCK; i++) { iq[i] = (float)(MOCK_NOISE * gauss(rng_b)); }
           for (guint i = 0; ab && i < 2 * MOCK_BLOCK; i++) { iq_b[i] = (float)(MOCK_NOISE * gauss(rng_b)); }
           time_add(ts[b], iq, ab ? iq_b : NULL, MOCK_BLOCK);
+          if (!(on >> b & 1)) { continue; }      /* (its clock runs on) */
           if (ab) {
             m->base.iq2_cb(b, iq, iq_b, MOCK_BLOCK, c->band[b].rate, c->band[b].centre_hz, m->base.iq_user);
           } else {
@@ -316,6 +319,7 @@ static gpointer run(gpointer data) {
         }
         continue;
       }
+      if (!(on >> b & 1)) { continue; }
       const gboolean two = c->band[b].phased && m->base.iq2_cb;
       guint p = pos;
       for (guint i = 0; i < MOCK_BLOCK; i++) {
@@ -399,11 +403,14 @@ static void mock_free(SkimIqSource *s) {
   g_free(m);
 }
 
-static const SkimIqSourceVtable MOCK_VT = { mock_start, mock_tick, mock_status, mock_free, NULL };
+static void mock_set_bands_on(SkimIqSource *s, guint32 bands) { g_atomic_int_set(&((Mock *)s)->on, (gint)bands); }
+
+static const SkimIqSourceVtable MOCK_VT = { mock_start, mock_tick, mock_status, mock_free, NULL, mock_set_bands_on };
 
 SkimIqSource *skim_iq_source_mock_new(const SkimHdConfig *cfg) {
   Mock *m = g_new0(Mock, 1);
   m->base.vt = &MOCK_VT;
+  m->on = -1;
   m->env = keyed(cfg->rate, &m->env_n);
   m->fsk = fsk_iq(cfg->rate, &m->fsk_n);
   return &m->base;

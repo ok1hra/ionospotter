@@ -601,6 +601,13 @@ advanced settings hides.
   wine on this PC, the band keys of `[Skimmer]` only — never `[User]`),
   else a file chosen in the browser; it takes the rate and the ticked
   segments.
+- **Band rotation** (`#rot-card`, `drawRot`, `rotation.js`; docs/ROTATION.md):
+  a column a set, a row a band that is on. A band carries its sets' ids with
+  its modes (`b.rot`), so a renamed band keeps them. While its switch is on,
+  receivers are counted set by set (`rotMost`) and a band ticked over them is
+  not refused; what the config would refuse stands under the table
+  (`rotWrong`) and stops Save. The board's diagram draws one set: the one on
+  now.
 
 ### The tour
 

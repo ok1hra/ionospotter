@@ -203,6 +203,7 @@
 
 #include "engine/callev.h"
 #include "engine/pipeline.h"
+#include "headless/rotation.h"
 #include "headless/schedule.h"
 
 G_BEGIN_DECLS
@@ -483,6 +484,11 @@ typedef struct {
                                        * the lines decide, not [ft8] enabled,
                                        * [ft8]/[js8] bands, [wspr] enabled  */
   gboolean         any_sched;         /* some band or mode has a schedule    */
+  /* [rotation] (rotation.h): sets of bands that take turns — the slots and
+   * the receivers an IP (nslots, nb_ip) are the fullest set's then        */
+  gboolean         rot_on;            /* enabled, and there is a set         */
+  guint            nrot;
+  SkimRotSet       rot[SKIM_ROT_MAX];
   /* [hub] */
   char            *hub_name;          /* never NULL                          */
   int              hub_port;          /* 0 = no hub server                   */
@@ -784,6 +790,10 @@ char *skim_hd_config_origin(const char *text, gboolean with_path);
 /* Sunrise and sunset at the station on the UTC day of unix time t (minutes
  * of the UTC day, schedule.h); FALSE (and 360/1080) without a locator. */
 gboolean skim_hd_config_sun(const SkimHdConfig *c, gint64 t, int *rise, int *set);
+/* [rotation]: the set on at unix time t (-1: no rotation), and the next
+ * change after it (rotation.h skim_rot_next; 0 = none). */
+int    skim_hd_config_rot_at(const SkimHdConfig *c, gint64 t);
+gint64 skim_hd_config_rot_next(const SkimHdConfig *c, gint64 t, int *next);
 /* What band b's schedules have off at UTC minute m with that day's sun: bit
  * k = SKIM_HD_SCHED_BAND / SKIM_HD_M_* (a mode it does not decode is never
  * off; bit 0 also when every mode it decodes is off). */
