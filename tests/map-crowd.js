@@ -87,11 +87,23 @@ const outside = (d) => Math.hypot((d.x - d.p.x) / d.p.wide, d.y - d.p.y) - Math.
     check(Math.min(...it) >= top[it.length - 1].snr, `${name}: Italy's are its ${it.length} strongest`);
 
     // 4. the numbers
-    const boxes = [], out = SkMap.placeCounts(g, counts, dots, boxes, [], v.inside), over = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    const boxes = [], out = SkMap.placeCounts(g, counts, dots, boxes, [], v.inside, v.k), over = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
     check(out.length > 3 && out.length <= 10 && out.some((c) => c.prefix === 'DL' && c.n === all.get('DL')), `${name}: ${out.map((c) => `${c.prefix} ${c.n}`).join(', ')}`);
     check(out.every((c) => v.inside(c.box)) && out.every((c, i) => out.every((e, j) => i === j || !over(c.box, e.box))), `${name}: the numbers are on the map, none over another`);
     check(!out.some((c) => dots.some((d) => over(c.box, [d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r]))), `${name}: … nor over a dot`);
+    // near its country, on its side of the crowd, and never at another part of the world ("PA 66" over North America)
+    const gap = (b, x, y) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3])), reach = (c) => Math.min(130, Math.max(56, 26 * v.k, c.R + 20));
+    check(out.every((c) => gap(c.box, c.x, c.y) <= reach(c) + 1), `${name}: each at most ${Math.round(Math.max(56, 26 * v.k))} px from its country (${out.map((c) => Math.round(gap(c.box, c.x, c.y))).join(', ')})`);
+    check(out.every((c) => dots.every((d) => d.s.where.prefix === c.prefix || Math.hypot(d.x - c.x, d.y - c.y) <= 1.5 * reach(c) || gap(c.box, d.x, d.y) >= gap(c.box, c.x, c.y))), `${name}: none nearer to far stations than to its own country`);
     check(out.every((c) => SkMap.countAt(out, c.box[0] + 3, c.box[1] + 3) === c) && !SkMap.countAt(out, -50, -50), `${name}: a number is found under the pointer`);
+  }
+
+  // a small map (540 px, the station's Status) with half an hour of every mode: Europe's numbers stay off North America
+  {
+    const v = azimuthal(20000, 540), half = Array.from({ length: 3 }, (_, i) => heard.map((s) => ({ ...s, call: `${s.call}${i}`, hi: false, watch: false }))).flat();
+    const { dots, counts } = SkMap.crowd(half, v), out = SkMap.placeCounts(g, counts, dots, [], [], v.inside, v.k), us = dots.filter((d) => d.s.where.prefix === 'K');
+    const ext = (f) => [Math.min(...us.map(f)), Math.max(...us.map(f))], [x1, x2] = ext((d) => d.x), [y1, y2] = ext((d) => d.y), eu = out.filter((c) => !['K', 'VE', 'JA', 'UA9'].includes(c.prefix));
+    check(eu.length > 3 && !eu.some((c) => c.box[0] < x2 && c.box[2] > x1 && c.box[1] < y2 && c.box[3] > y1), `540 px, ${half.length} stations: ${eu.map((c) => `${c.prefix} ${c.n}`).join(', ')}, none over the American stations`);
   }
 
   // 3. closer
