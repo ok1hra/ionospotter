@@ -92,8 +92,15 @@ the rotation). From Aggregator 6.7:
   segments its own lie in, and the page says so.
 - The files seldom lie in one folder, so they may be chosen in several goes;
   the page names the ones still missing and can go on without them.
-- Without Aggregator.ini each SkimSrv .ini is a set and the starts are to be
-  filled in.
+- **Aggregator.ini alone is not enough**: it has the starts and the paths, the
+  bands are only in the SkimSrv .ini files.
+- **Only Aggregator.ini and the files its active entries name are let in**
+  (`SkRot.sift`; Dan, 2027-01-01), by the file's name. Any other is turned
+  away and named with the reason: no Aggregator.ini yet, not in its rotation,
+  or no SkimSrv .ini inside. So a SkimSrv .ini without Aggregator.ini is not
+  taken either.
+- Tried on a user's own files (IZ8JAI, 2027-01-01: three sets of 8 segments at
+  192 kHz, Aggregator 6.7): every segment as in its file, no change needed.
 - The import turns on the bands the sets have and the others off, and keeps
   the modes a band had. Nothing is saved until Save.
 

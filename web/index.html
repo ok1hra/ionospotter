@@ -892,7 +892,7 @@
           <div class="wrap"><table class="grid mx rot" id="rot-tab"></table></div>
           <div id="rot-err" class="rot-err" hidden></div>
           <button type="button" id="rot-add" class="small tile-live">Add set</button>
-          <button type="button" id="rot-import" class="small tile-live" title="the rotation the RBN Aggregator drives CW Skimmer Server with: Aggregator.ini and the SkimSrv .ini files it names, in one choice or more">From RBN Aggregator</button>
+          <button type="button" id="rot-import" class="small tile-live" title="the rotation the RBN Aggregator drives CW Skimmer Server with: Aggregator.ini and the SkimSrv .ini files it names, in one choice or more; no other file is taken">From RBN Aggregator</button>
           <input type="file" id="rot-file" accept=".ini" multiple hidden aria-label="Aggregator.ini and the SkimSrv .ini files">
           <div id="rot-from" class="band-from tile-live"></div>
           <small class="note-s tile-live">For more bands than the board has receivers: a set is received from its start until the next set starts. The
@@ -900,8 +900,8 @@
             belongs to; a band in no set is received all the time. Each set has to fit the board by itself — the last line counts it. Sets for
             the weekend take over from Saturday 00:00 to Monday 00:00 UTC, as the RBN Aggregator's contest rotation. A change of sets
             costs about a second of reception; a band at rest has no waterfall. <b>From RBN Aggregator</b> reads the rotation the
-            Aggregator drives CW Skimmer Server with: choose Aggregator.ini, then the SkimSrv .ini files it names — they are
-            read in this browser and sent nowhere.</small>
+            Aggregator drives CW Skimmer Server with: choose Aggregator.ini (it says when) and the SkimSrv .ini files it names (they say which
+            bands) — no other file is taken, and they are read in this browser and sent nowhere.</small>
         </fieldset>
         <fieldset id="mx-card">
           <legend>Modes and schedules <span class="mut" id="mx-sub"></span></legend>

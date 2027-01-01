@@ -5559,35 +5559,37 @@ on('#rot-add', 'click', () => {
 });
 // From RBN Aggregator (rotation.js reads its files): Aggregator.ini says when, the SkimSrv .ini
 // files it names say which bands. They seldom lie in one folder, so the files are gathered over
-// as many choices as it takes; what is still missing is named. Nothing is saved until Save.
+// as many choices as it takes; what is still missing is named. Nothing but these is let in
+// (SkRot.sift; Dan, 2027-01-01): the rest is named with its reason. Nothing is saved until Save.
 on('#rot-import', 'click', () => $('#rot-file').click());
 on('#rot-file', 'change', async (e) => {
-  const files = [...(e.target.files || [])], no = [];
+  const files = [...(e.target.files || [])], other = [];
   e.target.value = '';
   for (const f of files) {
-    const x = await f.text(), a = SkRot.aggregator(x), r = a ? null : skimsrvParse(x);
+    const x = await f.text(), a = SkRot.aggregator(x);
     if (a) rot.agg = a;
-    else if (r) rot.skim.set(f.name.toLowerCase(), { name: f.name, rate: r.rate, on: r.on });
-    else no.push(f.name);
+    else other.push({ name: f.name, skim: skimsrvParse(x) });
   }
-  if (files.length) rotImport(no);
+  const s = SkRot.sift(rot.agg, other);
+  for (const f of s.take) rot.skim.set(f.name.toLowerCase(), f);
+  if (files.length) rotImport(s.no);
 });
 function rotImport(no) {
-  const el = $('#rot-from'), p = SkRot.plan(rot.agg, [...rot.skim.values()]), say = [], go = (t) => ` <button type="button" class="small" data-go>${t}</button>`;
-  if (no.length) say.push(`<span class="warn">${esc(no.join(', '))}: neither Aggregator.ini nor a SkimSrv .ini</span>`);
-  if (rot.agg && !p.missing.length) {
-    if (p.sets.length) { rotTake(p); return; }
-    say.push(esc(p.notes.join('; ')));
-  } else if (rot.agg) {
-    say.push(`Aggregator.ini is read. Choose the files it names too: <b>${p.missing.map((m) => esc(m.split(/[\\/]/).pop())).join(', ')}</b> <span class="mut">(there: ${esc(p.missing[0])})</span>` +
-      (p.sets.length ? go(`Take the ${p.sets.length} chosen`) : ''));
-  } else if (p.sets.length) {
-    say.push(`${p.sets.length} SkimSrv .ini file${p.sets.length === 1 ? ' is' : 's are'} read. Choose Aggregator.ini too: it says when each starts.${go('Take them without it')}`);
+  // the files turned away, a line a reason
+  const why = new Map(), say = [];
+  for (const f of no) why.set(f.why, [...(why.get(f.why) || []), f.name]);
+  for (const [w, names] of why) say.push(`<span class="warn">not taken: ${esc(names.join(', '))} — ${esc(w)}</span>`);
+  if (rot.agg) {
+    const p = SkRot.plan(rot.agg, [...rot.skim.values()]);
+    if (!p.missing.length && p.sets.length) { rotTake(p, say); return; }
+    say.push(!p.missing.length ? esc(p.notes.join('; '))
+      : `Aggregator.ini is read. Choose the files it names too: <b>${p.missing.map((m) => esc(m.split(/[\\/]/).pop())).join(', ')}</b> <span class="mut">(there: ${esc(p.missing[0])})</span>` +
+        (p.sets.length ? ` <button type="button" class="small" data-go>Take the ${p.sets.length} chosen</button>` : ''));
   }
-  el.innerHTML = say.join('<br>');
+  $('#rot-from').innerHTML = say.join('<br>');
 }
-on('#rot-from', 'click', (e) => { if (e.target.closest('[data-go]')) rotTake(SkRot.plan(rot.agg, [...rot.skim.values()])); });
-function rotTake(p) {
+on('#rot-from', 'click', (e) => { if (e.target.closest('[data-go]')) rotTake(SkRot.plan(rot.agg, [...rot.skim.values()]), []); });
+function rotTake(p, say) {
   const rate = Math.max(...p.sets.map((s) => s.rate));
   $('[name="radio.rate"]').value = String(rate);
   const list = withSegments(readBands(), rate), pick = skimsrvPick(list), other = p.sets.filter((s) => s.rate !== rate);
@@ -5606,9 +5608,9 @@ function rotTake(p) {
   tileSwitches();
   drawBands(list);
   rotChanged();
-  $('#rot-from').innerHTML = esc(`taken from ${rot.agg ? 'Aggregator.ini and ' : ''}${[...new Set(p.sets.map((s) => s.file))].join(', ')}: ${p.sets.length} set${p.sets.length === 1 ? '' : 's'}, ${rate / 1000} kHz` +
+  $('#rot-from').innerHTML = [...say, esc(`taken from Aggregator.ini and ${[...new Set(p.sets.map((s) => s.file))].join(', ')}: ${p.sets.length} set${p.sets.length === 1 ? '' : 's'}, ${rate / 1000} kHz` +
     (other.length ? `; ${other.map((s) => `${s.file} is at ${s.rate / 1000} kHz`).join(', ')}: the ${rate / 1000}-kHz segments its own lie in` : '') +
-    (p.missing.length ? `; without ${p.missing.map((m) => m.split(/[\\/]/).pop()).join(', ')}` : '') + (p.notes.length ? `; ${p.notes.join('; ')}` : '') + ' — check, then Save');
+    (p.missing.length ? `; without ${p.missing.map((m) => m.split(/[\\/]/).pop()).join(', ')}` : '') + (p.notes.length ? `; ${p.notes.join('; ')}` : '') + ' — check, then Save')].join('<br>');
   rot.agg = null;
   rot.skim.clear();
 }
@@ -5874,6 +5876,8 @@ function fillSettings(d) {
   rpLayout();
   $('#band-from').textContent = '';
   if ($('#rot-from')) $('#rot-from').textContent = '';
+  rot.agg = null;                                    // files chosen for an import not finished
+  rot.skim.clear();
   const lock = $('#set-lock');
   lock.hidden = d.may_change;
   if (!d.may_change) {

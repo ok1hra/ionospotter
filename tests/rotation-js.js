@@ -52,7 +52,13 @@ const b = R.plan(R.aggregator(text.replace('Weekends=True', 'Weekends=False')), 
 check(b.sets.length === 2 && /left out/.test(b.notes[0]), 'no weekend switch: the contest rotation left out, and said');
 eq(R.plan(R.aggregator(agg('False', { 6: [true, 5, 0, 'a.ini', 'UTC'] })), [{ name: 'a.ini', rate: 96000, on: [1] }]).sets.map((s) => [s.name, s.weekend]), [['a', false]], 'contest entries alone: a plain rotation');
 check(/active/.test(R.plan(R.aggregator(agg('False', {})), sk).notes[0]), 'nothing active: said');
-eq(R.plan(null, sk.slice(0, 2)).sets.map((s) => [s.name, s.start]), [['day', '0600'], ['set2', '1800']], 'SkimSrv files alone: a set each, the day shared out');
+// only Aggregator.ini and what it names are let in
+const f = (name, good = true) => ({ name, skim: good ? { rate: 192000, on: [1] } : null }), why = (s) => s.no.map((x) => [x.name, /first/.test(x.why) ? 'first' : /not a file of/.test(x.why) ? 'not named' : /Rate/.test(x.why) ? 'no SkimSrv' : '?']);
+let s = R.sift(a, [f('SKIMSRV-day.ini'), f('SkimSrv3.ini'), f('old.ini'), f('CQWW.ini', false), f('notes.ini', false), f('SkimSrv2.ini')]);
+eq(s.take.map((x) => x.name), ['SKIMSRV-day.ini', 'SkimSrv2.ini'], 'let in: the files Aggregator.ini names, whatever the case');
+eq(why(s), [['SkimSrv3.ini', 'not named'], ['old.ini', 'not named'], ['CQWW.ini', 'no SkimSrv'], ['notes.ini', 'not named']], 'turned away: another SkimSrv .ini, a switched-off entry\'s, one that reads as none, a strange one');
+s = R.sift(null, [f('SkimSrv-Day.ini'), f('notes.ini', false)]);
+eq([s.take.length, why(s)], [0, [['SkimSrv-Day.ini', 'first'], ['notes.ini', 'first']]], 'without Aggregator.ini nothing is');
 
 console.log(fail ? `FAIL (${fail})` : 'PASS');
 process.exit(fail ? 1 : 0);

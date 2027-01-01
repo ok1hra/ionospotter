@@ -86,16 +86,23 @@ const SkRot = (() => {
     taken.add(out);
     return out;
   }
-  // The sets of the chosen files: agg = aggregator()'s answer or null, skim = [{name: the file's, rate, on: [Hz]}]
+  // What of the chosen files is let in beside Aggregator.ini: only the SkimSrv .ini files it names for its active
+  // entries. files = [{name, skim: {rate, on} or null = it reads as none}] → {take: [{name, rate, on}], no: [{name, why}]}
+  function sift(agg, files) {
+    const out = { take: [], no: [] }, named = new Set(agg ? agg.ini.map((e) => e.file.toLowerCase()) : []);
+    for (const f of files) {
+      const why = !agg ? 'choose Aggregator.ini first, it names the files of its rotation'
+        : !named.has(f.name.toLowerCase()) ? 'not a file of the rotation in Aggregator.ini'
+          : !f.skim ? 'no Rate in its [Skimmer], not a SkimSrv .ini' : '';
+      if (why) out.no.push({ name: f.name, why });
+      else out.take.push({ name: f.name, rate: f.skim.rate, on: f.skim.on });
+    }
+    return out;
+  }
+  // The sets of the files let in: agg = aggregator()'s answer, skim = [{name: the file's, rate, on: [Hz]}]
   // → {sets: [{name, start, weekend, rate, on, file}], missing: [paths], notes: [words]}
   function plan(agg, skim) {
     const out = { sets: [], missing: [], notes: [] }, taken = new Set(), file = new Map(skim.map((s) => [s.name.toLowerCase(), s]));
-    if (!agg) {                                       // the SkimSrv files alone: a set each, the day shared out
-      skim.slice(0, MAX).forEach((s, k) => out.sets.push({ name: nameOf(s.name, k + 1, false, taken),
-        start: startText({ ref: 'utc', min: (360 + Math.floor((k * 1440) / Math.min(skim.length, MAX))) % 1440 }), weekend: false, rate: s.rate, on: s.on, file: s.name }));
-      if (out.sets.length) out.notes.push('without Aggregator.ini their starts are not known: set each');
-      return out;
-    }
     const normal = agg.ini.filter((e) => !e.contest), contest = agg.ini.filter((e) => e.contest);
     let take = normal;
     if (agg.weekend && normal.length) take = [...normal, ...contest];
@@ -110,7 +117,7 @@ const SkRot = (() => {
     if (!take.length) out.notes.push('no .ini of its rotation is active (Aggregator → .ini Files)');
     return out;
   }
-  return { MAX, start, startText, startWords, goodName, wrong, aggregator, plan };
+  return { MAX, start, startText, startWords, goodName, wrong, aggregator, sift, plan };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SkRot;
