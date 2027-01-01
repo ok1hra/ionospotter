@@ -7852,6 +7852,7 @@ const WZ_CPU = { cw: 0.13, rtty: 0.075, ft8: 0.12, ft4: 0.08, js8: 0.03, wspr: 0
 let wzAt = 0, wzAuto = false;
 const wzVal = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
 // shared with another program: asked only where the board has a second IP to leave it
+let wzAlone = '';                                    // the stream chosen before "another program uses it too" took it away
 const wzShared = () => wzVal('wz-share') === '1' && !wzSkip('share');
 function wzState() {
   return {
@@ -7936,7 +7937,15 @@ function wzShow() {
   faIn.disabled = st.share;
   $('#wz-skrs-l').classList.toggle('dis', st.share);
   $('#wz-fast-l').classList.toggle('dis', st.share);
-  if (st.share && (skIn.checked || faIn.checked)) document.querySelector('input[name="wz-stream"][value="p1"]').checked = true;
+  if (st.share && (skIn.checked || faIn.checked)) {   // … and back to what was chosen, once the board is this spotter's again
+    wzAlone = wzVal('wz-stream');
+    document.querySelector('input[name="wz-stream"][value="p1"]').checked = true;
+  } else if (!st.share && wzAlone) {
+    (wzAlone === 'skrs-fast' ? faIn : skIn).checked = true;
+    wzAlone = '';
+    wzShow();
+    return;
+  }
   if (step === 'board') wzBoardShow();
   // the board (docs/BOARDS.md): its own receiver's name and size, its bitstream's slots
   const wbd = boardNow(), p1In = document.querySelector('input[name="wz-stream"][value="p1"]');
@@ -7963,13 +7972,10 @@ function wzShow() {
     ? `<span class="${/1 MΩ/.test(wbd.inputs) ? 'warn' : 'mut'}">${esc(boardShort(wbd))}: ${esc(wbd.inputs)}.</span>` : '';
   if (step === 'stream') {
     const p1need = st.bands.length * plan.per;
-    // which one the guide recommends: the original while the bands fit it (nothing to install), else IonoSpotter's own
-    const recSkrs = !st.share && p1need > plan.p1Cap;
-    $('#wz-rec-p1').hidden = recSkrs;
-    $('#wz-rec-skrs').hidden = !recSkrs;
+    $('#wz-rec-skrs').hidden = st.share;             // the one recommended (Dan, 2027-01-01), where it can be had
     $('#wz-stream-note').innerHTML = st.share ? 'The board is shared (the step before): Pavel Demin\'s receiver keeps its second IP for the other program.'
       : plan.fast && !plan.cap ? '<span class="warn">With the fast receivers alone this spotter decodes no band and sends no spot.</span>'
-      : p1need > plan.p1Cap ? `<span class="warn">${p1need} receivers for the bands chosen now — more than ${esc(stockName())}'s ${plan.p1Cap}: IonoSpotter's own bitstream takes up to ${wzSlots({ fast: false })}.</span>` : '';
+      : st.stream === 'p1' && p1need > plan.p1Cap ? `<span class="warn">${p1need} receivers for the bands chosen now — more than ${esc(stockName())}'s ${plan.p1Cap}: IonoSpotter's own bitstream takes up to ${wzSlots({ fast: false })}.</span>` : '';
   }
   $('#wz-skw-q').hidden = st.stream !== 'skrs' || st.src !== 'hpsdr-p1';
   $('#wz-rate-q').hidden = st.stream === 'skrs' && st.src === 'hpsdr-p1' && st.skw === 'fit';
@@ -8116,7 +8122,9 @@ function wzOpen() {
   const busyB = rp.d && rp.d.ips && rp.d.ips[1] && rp.d.ips[1].state === 'busy' && !on.some((b) => b.ip === 'b' || b.ip === 'ab');
   for (const r of document.querySelectorAll('input[name="wz-share"]')) r.checked = r.value === (busyB ? '1' : '0');
   const skrsNow = /^skrs(-fast)?$/.test(f('rp.stream'));
-  for (const r of document.querySelectorAll('input[name="wz-stream"]')) r.checked = r.value === (skrsNow ? f('rp.stream') : 'p1');
+  // a new spotter: IonoSpotter's own bitstream (Dan, 2027-01-01); a running one keeps what it has
+  for (const r of document.querySelectorAll('input[name="wz-stream"]')) r.checked = r.value === (skrsNow ? f('rp.stream') : f('feed.call') ? 'p1' : 'skrs');
+  wzAlone = '';
   // the board: the form's, else the one found (the board step draws its cards)
   $('#wz-bd-list').innerHTML = '';
   $('#wz-bd-msg').textContent = '';
