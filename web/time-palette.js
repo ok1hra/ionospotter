@@ -16,6 +16,7 @@
 const TimePal = (() => {
   const KEY = 'sktimepal';
   const MIN_W = 360, MIN_H = 260;
+  const ONE_LINE = 640;                              // narrower: the transmitter's place under the head's line
   const SIDE = 1000;                                 // Hz on either side of the carrier
   const LIST = [
     { key: 'msf', name: 'MSF', hz: 60000, how: '' },
@@ -36,6 +37,7 @@ const TimePal = (() => {
   let el = null, open = false, dial = null, pollT = 0, tickT = 0, busy = false, err = '';
   let d = null, off = 0, since = null;               // the last answer; IonoSpotter's clock − ours; the last second had
   let col = new Map(), trace = [], frames = [], stamped = new Set();
+  const sites = new Map();                           // station → where its transmitter is and how far, as the server said
 
   // ---- the codes: what each second of the minute carries ---------------------------
   // [from, to, group, name, what it says]; a group has one colour
@@ -195,6 +197,7 @@ const TimePal = (() => {
       <div class="fp-head">
         <span class="fp-title">TIME</span>
         <select class="fp-dial" title="the station shown (every one the band holds is decoded all the time)" aria-label="station"></select>
+        <span class="tp-from" title="the transmitter, and how far it is from the receiver: by the locator, to 10 km"></span>
         <span class="fp-state"></span>
         <button type="button" class="fp-snd" aria-pressed="false" aria-label="listen to the station"></button>
         <button type="button" class="fp-close" title="close (the waterfall's view comes back)" aria-label="close">${SkTheme.icon('close')}</button>
@@ -261,6 +264,13 @@ const TimePal = (() => {
     const html = ds.map((x) => `<option value="${escH(idOf(x))}">${escH(`${x.name}${slim && x.how ? '' : ` ${x.hz / 1000} kHz`}${x.how ? ` · ${x.how}` : ''}${many ? ` · ${x.band}` : ''}${x.off ? ' · not decoded' : ''}`)}</option>`).join('');
     if (sel.dataset.html !== html) { sel.dataset.html = html; sel.innerHTML = html; }
     if (dial) sel.value = idOf(dial);
+    el.classList.toggle('low', el.offsetWidth < ONE_LINE);
+    fromUi();
+  }
+  // the transmitter beside the list of them; not decoded = the server says nothing of it
+  function fromUi() {
+    const s = el.querySelector('.tp-from'), t = (dial && !dial.off && sites.get(dial.key)) || '';
+    if (s.textContent !== t) s.textContent = t;
   }
   function setDial(x) {
     // heard: the next station is heard too — and the one a sound was already tuned to by hand
@@ -290,6 +300,8 @@ const TimePal = (() => {
       err = '';
       off = a.now + (performance.now() - t0) / 2 - Date.now();
       d = a;
+      sites.set(mine.key, `${a.place}${a.km === undefined ? '' : ` · ${fmt(a.km)} km`}`);
+      fromUi();
       for (const s of a.secs || []) {
         since = s.n;
         if (s.s < 60) col.set(s.s, { n: s.n, v: s.v, b: s.b });
@@ -462,7 +474,7 @@ const TimePal = (() => {
     if (!el) return;
     const s = el.querySelector('.fp-state');
     s.textContent = err || (dial && dial.off ? 'not decoded' : d && d.rx ? `${STATE[d.state] || d.state}${d.snr === null || d.snr === undefined ? '' : ` · ${fmt(d.snr)} dB`}${d.ant === undefined ? '' : ` · IN${d.ant + 1}`}` : '');
-    s.title = d && d.rx ? `the carrier over the noise of 2500 Hz; codes read whole ${fmt(d.ok)}, failed ${fmt(d.bad)}` : '';
+    s.title = s.textContent + (d && d.rx ? ` — the carrier over the noise of 2500 Hz; codes read whole ${fmt(d.ok)}, failed ${fmt(d.bad)}` : '');
     s.classList.toggle('bad', !!err);
   }
   function draw() {

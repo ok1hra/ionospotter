@@ -426,6 +426,13 @@ static guint lines_of(const char *dir, gint64 t, const char *key, const char *ta
   return got;
 }
 
+static double kms(const char *json) {   /* the palette's "km"                     */
+  const char *p = strstr(json, "\"km\":");
+  return p ? g_ascii_strtod(p + 5, NULL) : NAN;
+}
+
+static double km_to(SkimTsId id, double lat, double lon) { return 10 * rint(skim_timesig_way_us(id, lat, lon) * 0.299792458 / 10); }
+
 static void band_ab(const char *dir) {
   const gint64 t0 = skim_ts_unix(2026, 12, 30, 10, 2, 13);
   const double centre = 68000, rate = AB_RATE;
@@ -540,14 +547,20 @@ static void band_ab(const char *dir) {
   CHECK(sg >= 40 && sg <= 100 && fmod(sg, 10) == 0, "ab: how sure it is, from outside to 10 us: %.0f", sg);
   g_free(co);
   /* what the palette is given: seconds from their own marks */
-  static const struct { const char *key; guint n; const char *kind; } SEE[] = { { "msf", 14, "level" }, { "dcf77p", 14, "code" } };
+  static const struct { const char *key; guint n; const char *kind; SkimTsId id; } SEE[] = { { "msf", 14, "level", SKIM_TS_MSF }, { "dcf77p", 14, "code", SKIM_TS_DCF77P } };
   for (guint i = 0; i < G_N_ELEMENTS(SEE); i++) {
-    char *sc = skim_hd_timesig_scope_json(h, SEE[i].key, G_MININT64, end);
+    char *sc = skim_hd_timesig_scope_json(h, SEE[i].key, G_MININT64, FALSE, end);
     guint n = 0;
     for (const char *p = sc; (p = strstr(p, "\"v\":[")); p++) { n++; }
     const char *kd = strstr(sc, "\"kind\":\""), *was = strstr(sc, "\"was\":\"");
     CHECK(n >= SEE[i].n - 2 && n <= SEE[i].n && kd && g_str_has_prefix(kd + 8, SEE[i].kind) && was && strcspn(was + 7, "\"") == 60,
           "ab: %s seen: %u seconds", SEE[i].key, n);
+    /* … where its transmitter is, and how far: from outside by the map's own place */
+    char *out = skim_hd_timesig_scope_json(h, SEE[i].key, end, TRUE, end);
+    const double km = kms(sc), km_out = kms(out), want = km_to(SEE[i].id, cfg.lat, cfg.lon), want_out = km_to(SEE[i].id, cfg.lat_out, cfg.lon_out);
+    CHECK(strstr(sc, "\"place\":\"") && km == want && km_out == want_out && want != want_out, "ab: %s is %.0f km far, from outside %.0f",
+          SEE[i].key, km, km_out);
+    g_free(out);
     g_free(sc);
   }
   CHECK(strstr(j, "\"cn0_a\":{\"rtz\"") && strstr(j, "\"cn0_b\":{") && strstr(j, "\"ant\":{\"rtz\""), "ab: both antennas over time");
@@ -647,7 +660,7 @@ static void band_na(void) {
   const gboolean runs = skim_hd_timesig_now(h, now - AB_RAW_US, &av);
   CHECK(runs && av.used == 1u << SKIM_TS_WWVB && av.best == SKIM_TS_WWVB && fabs(av.utc_us - (double)now) < 100, "na: the averaged clock is %.1f us off",
         av.utc_us - (double)now);
-  char *sc = skim_hd_timesig_scope_json(h, "wwvb", G_MININT64, now), *mf = skim_hd_timesig_scope_json(h, "msf", G_MININT64, now);
+  char *sc = skim_hd_timesig_scope_json(h, "wwvb", G_MININT64, FALSE, now), *mf = skim_hd_timesig_scope_json(h, "msf", G_MININT64, FALSE, now);
   CHECK(strstr(sc, "\"kind\":\"level\"") && strstr(sc, "\"was\":\"M0") && strstr(mf, "\"rx\":false"), "na: the palette's");
   g_free(sc);
   g_free(mf);

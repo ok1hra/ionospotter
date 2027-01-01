@@ -104,6 +104,7 @@ const timePal = (key) => async (p) => {
     window.fetch = (u, ...a) => {
       if (!String(u).startsWith('api/time?scope=')) return real(u, ...a);
       const key = /scope=(\\w+)/.exec(u)[1], first = !/since=/.test(u), now = Date.now(), s0 = Math.floor(now / 1000), o = { on: true, now, station: key, rx: true, snr: 21.4, ant: 1, ok: 873, bad: 2, utc: s0, utc_at: s0 * 1000 + 4,
+        place: { dcf77: 'Mainflingen, Germany', wwvb: 'Fort Collins, Colorado', pcsk225: 'Solec Kujawski, Poland' }[key], km: { dcf77: 430, wwvb: 1290, pcsk225: 440 }[key],
         last: { utc: s0, local: '2026-12-31 22:41:00', wday: 4, offset_min: NA ? 0 : 60 }, state: 'locked' };
       const nz = () => 5 * (Math.random() + Math.random() - 1);
       if (key === 'pcsk225') {

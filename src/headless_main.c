@@ -7229,7 +7229,8 @@ static char *web_time(GHashTable *q, SkimHdWebWho who, guint *st, const char **t
   const char *hs = q ? g_hash_table_lookup(q, "hours") : NULL, *ref = q ? g_hash_table_lookup(q, "ref") : NULL;
   const char *scope = q ? g_hash_table_lookup(q, "scope") : NULL, *since = q ? g_hash_table_lookup(q, "since") : NULL;
   if (scope) {
-    return skim_hd_timesig_scope_json(h->timesig, scope, since ? g_ascii_strtoll(since, NULL, 10) : G_MININT64, g_get_real_time());
+    return skim_hd_timesig_scope_json(h->timesig, scope, since ? g_ascii_strtoll(since, NULL, 10) : G_MININT64, who == SKIM_HD_WEB_PUBLIC,
+                                      g_get_real_time());
   }
   const guint64 hours = hs ? g_ascii_strtoull(hs, NULL, 10) : 0;
   char *full = skim_hd_timesig_json(h->timesig, (guint)MIN(hours, 48u), ref, who == SKIM_HD_WEB_PUBLIC, g_get_real_time());

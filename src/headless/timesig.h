@@ -120,8 +120,9 @@ char    *skim_hd_timesig_clock_json(SkimHdTimesig *h, gboolean coarse, gint64 no
 /* /api/time?scope=<station>&since=<n>: what its decoder sees, for the palette
  * TIME — the last seconds (those after number n), each laid from its own mark on
  * (never against another station's or this computer's clock), and the minute
- * so far; PCSK225: its last frames, bit by bit. */
-char    *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 since, gint64 now_us);
+ * so far; PCSK225: its last frames, bit by bit. With the transmitter's place
+ * and how far it is ("km", with a locator); coarse as below. */
+char    *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 since, gboolean coarse, gint64 now_us);
 /* /api/time. hours 0 = now only, else the minutes of that long too (≤ 48;
  * ref = whose seconds the others are compared with, NULL = the best).
  * coarse: for a visitor from outside — every time to a whole millisecond, as
