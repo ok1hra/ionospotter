@@ -308,6 +308,12 @@ frame's (linkmap) and both of the Panorama's (worldmap.js calls it):
   pass the filters, not those left out): at most ten, the most left out
   first, none for under 3 % of all left out. The rest say it in the tip of
   their dots. Under the map "246 of 567 stations".
+- **A number stays at its country**: on its side of the crowd, at most 26° of
+  the map away (56 px on a small map, 130 on any), never nearer to the
+  stations of another part of the world than to its own country; with no such
+  place it is left to the tip. With a fixed 130 px "PA 66" stood over North
+  America on the 540-px Status map (OK1HRA, 30 min, every mode, 1562
+  stations).
 - The calls of countries that fit whole are placed before a crowd's, and on a
   crowded map no leader is longer than 96 px (a crowded country's 58): the
   DX keep their calls, Europe's no longer stand about the Arctic. The marked

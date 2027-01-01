@@ -402,7 +402,7 @@ const WorldMap = (() => {
       if (!moving) {
         const leaders = [];
         placeLabels(g, boxes, leaders, true);
-        counts = SkMap.placeCounts(g, laid.counts, marks, boxes, leaders, (b) => b[0] >= l + 2 && b[2] <= r - 2 && b[1] >= 2 && b[3] <= v.H - 2);
+        counts = SkMap.placeCounts(g, laid.counts, marks, boxes, leaders, (b) => b[0] >= l + 2 && b[2] <= r - 2 && b[1] >= 2 && b[3] <= v.H - 2, v.k);
         placeLabels(g, boxes, leaders, false);
         SkMap.drawCounts(g, counts);
       }

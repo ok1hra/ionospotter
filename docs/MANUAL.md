@@ -137,7 +137,7 @@ A click on any eye opens a small menu by it: **OFF** (or ON), **ONLY** (this one
 
 The map is azimuthal around the station: distance and bearing from the centre are true. Each call is drawn once, at its newest spot, in its mode's colour. A spot stands in the middle of its call's DXCC entity — except a JS8, FT8, FT4 or WSPR station whose message names its own locator (JS8 `@HB EM24`, `CQ CQ EM24`, `GRID EM24AB`; FT8 `CQ F4HDR JO10`, `K8Y K1INE EL88`; WSPR `EA5UV IM99 23`): it stands on that locator, and the DX cluster counts its distance and bearing to it (the locator shows beside its country).
 
-**In a contest** there are more stations than the map has room for. A country then gets as many dots as fit into it, its strongest stations first, and a number beside it says how many stations it has in all: **DL 70**. Zoom in and more of them appear. Every country heard has at least one dot, the calls you watch and the station you marked always have theirs, and the bands' counts and the DX cluster always have every station.
+**In a contest** there are more stations than the map has room for. A country then gets as many dots as fit into it, its strongest stations first, and a number beside it says how many stations it has in all: **DL 70**. Where there is no room for the number near its country, point at one of its dots: the tip says it. Zoom in and more of them appear. Every country heard has at least one dot, the calls you watch and the station you marked always have theirs, and the bands' counts and the DX cluster always have every station.
 
 ![The map on a winter evening: 160, 80 and 40 m spots of the last 30 minutes, with their calls and SNR, zoomed by itself to the farthest](manual/map.png)
 

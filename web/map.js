@@ -441,10 +441,17 @@ const SkMap = (() => {
     return { dots, counts: counts.sort((a, b) => (b.n - b.drawn) - (a.n - a.drawn)) };
   }
   // The numbers of the countries that have more stations than dots ("DL 75": all of them),
-  // the most left out first: each in the nearest free place outwards from the crowd, a leader
-  // to its country. inside(box): on the map. At most ten, and none for a few left out beside
-  // hundreds: those, and one with no room near it, are in the tip of their dots.
-  function placeCounts(g, counts, dots, boxes, leaders, inside) {
+  // the most left out first: each in the nearest free place outwards from the crowd — on its
+  // country's side of it —, a leader to its country. inside(box): on the map, k: px a degree.
+  // Never further than 26° of the map (56 px on a small one, 130 on any), nor nearer to the
+  // stations of another part of the world than to its own country: "PA 66" stood over North
+  // America (Dan, 2027-01-01). At most ten, and none for a few left out beside hundreds:
+  // those, and one with no room near it, are in the tip of their dots.
+  const TRY = [];                                    // where a number may stand: [px from its country, angle from outwards], the best first
+  for (let d = 12; d <= 130; d += 4) for (let a = -180; a < 180; a += 12) TRY.push([d, rad(a)]);
+  TRY.sort((a, b) => a[0] + 16 * Math.abs(a[1]) - b[0] - 16 * Math.abs(b[1]));
+  const gap = (b, x, y) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]));
+  function placeCounts(g, counts, dots, boxes, leaders, inside, k) {
     const out = [], h = 16, left = counts.reduce((a, c) => a + c.n - c.drawn, 0);
     if (!counts.length) return out;
     const sum = counts.reduce((a, c) => a + c.n, 0), mx = counts.reduce((a, c) => a + c.x * c.n, 0) / sum, my = counts.reduce((a, c) => a + c.y * c.n, 0) / sum;
@@ -456,15 +463,17 @@ const SkMap = (() => {
       const wp = g.measureText(`${c.prefix} `).width;
       g.font = SkTheme.font(12, true);
       const w = wp + g.measureText(String(c.n)).width + 8, away = Math.hypot(c.x - mx, c.y - my), phi = away < 2 ? -Math.PI / 2 : Math.atan2(c.y - my, c.x - mx);
+      const reach = Math.min(130, Math.max(56, 26 * k, c.R + 20)), side = away < 6 ? 4 : 1.95;
+      const other = dots.filter((m) => m.c.count !== c && Math.hypot(m.x - c.x, m.y - c.y) > 1.5 * reach);
       let box = null, line = null;
-      for (let d = 12; d <= 130 && !box; d += 10) {
-        for (const f of FAN) {
-          const a = phi + f, ux = Math.cos(a), uy = Math.sin(a), ax = c.x + ux * d, ay = c.y + uy * d;
-          const x = ux < -0.2 ? ax - w : ux > 0.2 ? ax : ax - w / 2, y = Math.abs(ux) > 0.2 ? ay - h / 2 : uy < 0 ? ay - h : ay, b = [x, y, x + w, y + h];
-          if (!inside(b) || hit(b) || leaders.some(([p, q]) => cross(p, q, [c.x, c.y], [ax, ay]) || segBox(p, q, b))) continue;
-          box = b; line = [[c.x, c.y], [ax, ay]];
-          break;
-        }
+      for (const [d, f] of TRY) {
+        if (d > reach || Math.abs(f) > side) continue;
+        const a = phi + f, ux = Math.cos(a), uy = Math.sin(a), ax = c.x + ux * d, ay = c.y + uy * d;
+        const x = ux < -0.2 ? ax - w : ux > 0.2 ? ax : ax - w / 2, y = Math.abs(ux) > 0.2 ? ay - h / 2 : uy < 0 ? ay - h : ay, b = [x, y, x + w, y + h];
+        if (!inside(b) || hit(b) || leaders.some(([p, q]) => cross(p, q, [c.x, c.y], [ax, ay]) || segBox(p, q, b))) continue;
+        if (other.some((m) => gap(b, m.x, m.y) < gap(b, c.x, c.y))) continue;
+        box = b; line = [[c.x, c.y], [ax, ay]];
+        break;
       }
       if (!box) continue;
       leaders.push(line); boxes.push([box[0] - 3, box[1] - 2, box[2] + 3, box[3] + 2]);
@@ -810,7 +819,7 @@ const SkMap = (() => {
     const onMap = ([x1, y1, x2, y2]) => [[x1, y1], [x2, y1], [x1, y2], [x2, y2]].every(([px, py]) => Math.hypot(px - view.cx, py - view.cy) <= view.rr - 2);
     const leaders = [];
     placeLabels(g, view.marks, boxes, leaders, true);
-    view.counts = placeCounts(g, counts, view.marks, boxes, leaders, onMap);
+    view.counts = placeCounts(g, counts, view.marks, boxes, leaders, onMap, (view.rr / zoom) * ((R * Math.PI) / 180));
     view.drawn = dots.length;
     placeLabels(g, view.marks, boxes, leaders, false);
     drawCounts(g, view.counts);
