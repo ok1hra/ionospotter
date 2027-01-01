@@ -27,7 +27,7 @@ const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'te
   '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.json': 'application/json', '.wasm': 'application/wasm', '.bin': 'application/octet-stream',
   '.png': 'image/png', '.jpg': 'image/jpeg' };
 // what may be asked of --data: public, read-only, no visitors, no log, no config
-const DATA = /^\/(status\.json|stats\.json|banner\.img|api\/(spots|spotters|prop|wspr|ft8|js8|jtty|ohf|banner|voacap|phase_hist|extcmp|db\/(info|search|counts|call|spot|summary)))(\?|$)/;
+const DATA = /^\/(status\.json|stats\.json|banner\.img|api\/(spots|spotters|time|prop|wspr|ft8|js8|jtty|ohf|banner|voacap|phase_hist|extcmp|db\/(info|search|counts|call|spot|summary)))(\?|$)/;
 
 // the files as the program serves them: the GResource's list, aliases and all
 function resources(xml) {
@@ -113,6 +113,11 @@ export async function serve(opt) {
           const j = JSON.parse(body);
           j.viewer = opt.viewer === 'manager' ? 'manager' : 'lan';
           if (typeof j.locator === 'string') j.locator = j.locator.slice(0, 4);   // a picture may get out: 4 characters
+          body = Buffer.from(JSON.stringify(j));
+        }
+        if (path === '/api/time' && d.status === 200) {         // … and no distance to a transmitter: three of them say where it stands
+          const j = JSON.parse(body);
+          for (const s of j.stations || []) delete s.km;
           body = Buffer.from(JSON.stringify(j));
         }
         res.writeHead(d.status, { 'Content-Type': d.type, 'Cache-Control': 'no-store' });
