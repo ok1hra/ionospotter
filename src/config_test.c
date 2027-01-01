@@ -934,6 +934,127 @@ int main(void) {
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n30m=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m.psk=0800-1000\n", NULL) &&
           !parse(&c, "[bands]\n20m=14045500\n[schedule]\n20m=0800\n", NULL));
+    /* [rotation]: sets of bands that take turns, each counted by itself */
+    {
+      static const char NINE[] =
+          "[radio]\nhost=a\n[rp]\nstream=skrs\nboard=125-14\n[station]\nlocator=JN79\n[bands]\n"
+          "160m=1845500 cw\n80m=3545500 cw,rtty in=12\n40m=7045500 cw\n30m=10120000 cw\n20m=14045500 cw\n"
+          "17m=18090000 cw\n15m=21045500 cw\n12m=24910000 cw\n10m=28045500 cw\n6m=50045500 cw,off\n";
+      char *tx = g_strconcat(NINE, "[rotation]\nday=sunrise-30 40m,30m,20m,17m,15m,12m,10m\n"
+                                   "night=17:00 160m 80m, 40m 30m 6m\ncontest=0000 weekend 80m,40m,20m,15m,10m\n", NULL);
+      GError *e = NULL;
+      gboolean ok = parse(&c, NINE, &e);
+      check("rotation: nine bands, one on both antennas, without it — refused on 8 slots",
+            !ok && e && strstr(e->message, "8 slots") && !strstr(e->message, "rotation"));
+      if (ok) { skim_hd_config_clear(&c); }
+      g_clear_error(&e);
+      ok = parse(&c, tx, &e);
+      if (!ok) { printf("       (%s)\n", e ? e->message : "?"); }
+      check("rotation: … in three sets they fit: 7 slots the fullest, all nine bands known",
+            ok && c.rot_on && c.nrot == 3 && c.nb == 9 && c.nslots == 7);
+      check("rotation: each set's bands (the one off is in none)",
+            ok && c.rot[0].bands == 0x1fc && c.rot[1].bands == 0xf && c.rot[2].bands == 0x156 &&
+            (c.rot[1].listed & (1u << 9)) && c.rot[2].weekend && !c.rot[0].weekend);
+      if (ok) {
+        /* 2027-01-01 is a Friday; JN79's sun then: up 07:00, down 15:07 UTC */
+        const gint64 fri = 1798761600;
+        int nx = -1;
+        check("rotation: Friday 03:00 night, 12:00 day, 18:00 night; Saturday 12:00 contest; Monday 00:00 night",
+              skim_hd_config_rot_at(&c, fri + 3 * 3600) == 1 && skim_hd_config_rot_at(&c, fri + 12 * 3600) == 0 &&
+              skim_hd_config_rot_at(&c, fri + 18 * 3600) == 1 && skim_hd_config_rot_at(&c, fri + 36 * 3600) == 2 &&
+              skim_hd_config_rot_at(&c, fri + 72 * 3600) == 1);
+        check("rotation: … the next after Friday noon: night at 17:00; after 18:00: contest at midnight",
+              skim_hd_config_rot_next(&c, fri + 12 * 3600, &nx) == fri + 17 * 3600 && nx == 1 &&
+              skim_hd_config_rot_next(&c, fri + 18 * 3600, &nx) == fri + 86400 && nx == 2);
+        skim_hd_config_clear(&c);
+      }
+      g_clear_error(&e);
+      char *off = g_strconcat(tx, "enabled=false\n", NULL);
+      ok = parse(&c, off, &e);
+      check("rotation: enabled=false = all the bands at once: refused again", !ok && e && strstr(e->message, "8 slots"));
+      if (ok) { skim_hd_config_clear(&c); }
+      g_clear_error(&e);
+      g_free(off);
+      char *all = g_strconcat(NINE, "[rotation]\nday=0600 40m,20m,17m,15m,12m,10m\nnight=1800 160m,40m\n", NULL);
+      ok = parse(&c, all, &e);
+      check("rotation: a band no set names is on in each: 80m (two slots) and 30m with the day's six — refused, the set named",
+            !ok && e && strstr(e->message, "set day") && strstr(e->message, "8 slots"));
+      if (ok) { skim_hd_config_clear(&c); }
+      g_clear_error(&e);
+      g_free(all);
+#define ROT(x) "[radio]\nhost=a\n[bands]\n20m=14045500\n40m=7045500\n80m=3545500 cw,off\n[rotation]\n" x
+      static const char *const BAD[][2] = {
+        { ROT("day=sunrise 20m\nnight=1800 40m\n"), "locator" },
+        { ROT("day=0600 20m,15m\nnight=1800 40m\n"), "\"15m\" is no band" },
+        { ROT("day=20m\nnight=1800 40m\n"), "start first" },
+        { ROT("day=0600 20m\nnight=0600 40m\n"), "same time" },
+        { ROT("day=0600 20m,40m\nnight=1800 80m,\n"), "no band is received" },
+        { ROT("day=0600 weekend 20m\nnight=1800 weekend 40m\n"), "Monday to Friday" },
+        { ROT("my day=0600 20m\n"), "letters, digits" },
+        { ROT("a=0100 20m\nb=0200 20m\nc=0300 20m\nd=0400 20m\ne=0500 20m\nf=0600 20m\ng=0700 20m\nh=0800 20m\ni=0900 20m\n"), "8 sets" },
+      };
+      for (guint i = 0; i < G_N_ELEMENTS(BAD); i++) {
+        ok = parse(&c, BAD[i][0], &e);
+        char *w = g_strdup_printf("rotation: refused — %s", BAD[i][1]);
+        check(w, !ok && e && strstr(e->message, BAD[i][1]));
+        if (!ok && e && !strstr(e->message, BAD[i][1])) { printf("       (%s)\n", e->message); }
+        g_free(w);
+        if (ok) { skim_hd_config_clear(&c); }
+        g_clear_error(&e);
+      }
+      /* P1: eight receivers an IP, in each set */
+      GString *p1 = g_string_new("[radio]\nhost=a\n[bands]\n");
+      for (guint i = 0; i < 12; i++) { g_string_append_printf(p1, "b%u=%u cw\n", i, 2000000 + i * 1000000); }
+      ok = parse(&c, p1->str, &e);
+      check("rotation: twelve bands on one IP refused …", !ok && e && strstr(e->message, "8 receivers an IP"));
+      if (ok) { skim_hd_config_clear(&c); }
+      g_clear_error(&e);
+      g_string_append(p1, "[rotation]\nx=0000 b0,b1,b2,b3,b4,b5\ny=1200 b6,b7,b8,b9\n");
+      ok = parse(&c, p1->str, &e);
+      check("rotation: … in two sets (b10 and b11 in both) they pass: 8 receivers the fullest",
+            ok && c.nb == 12 && c.nb_ip[0] == 8 && c.rot[0].bands == 0xc3f && c.rot[1].bands == 0xfc0);
+      if (ok) { skim_hd_config_clear(&c); }
+      g_clear_error(&e);
+      g_string_free(p1, TRUE);
+
+      /* the page's form: the whole group, its switch by itself */
+      GHashTable *f = g_hash_table_new(g_str_hash, g_str_equal);
+      g_hash_table_insert(f, (gpointer)"rotation", (gpointer)"d=0700 40m,20m\nn=1900 160m,80m,40m");
+      char *nt = skim_hd_config_apply_form(tx, strlen(tx), f, &e);
+      check("rotation: the form writes its sets, the old ones gone",
+            nt && strstr(nt, "d=0700 40m,20m") && !strstr(nt, "contest="));
+      g_free(nt);
+      g_hash_table_insert(f, (gpointer)"rotation.enabled", (gpointer)"false");
+      nt = skim_hd_config_apply_form(tx, strlen(tx), f, &e);
+      check("rotation: … and its switch", nt && strstr(nt, "enabled=false") && strstr(nt, "n=1900 160m,80m,40m"));
+      g_free(nt);
+      g_hash_table_destroy(f);
+      g_clear_error(&e);
+
+      /* a worker: the sets with its bands alone */
+      static const char HUBR[] =
+          "[radio]\nhost=a\n[hub]\nname=c\n[station]\nlocator=JN79\n[bands]\n40m=7045500 cw\n20m=14045500 cw @pc2\n"
+          "10m=28045500 cw @pc2\n[rotation]\nday=sunrise+15 20m,10m\nnight=sunset 40m\nwe=0100 weekend 40m,20m\n";
+      char *fr = skim_hd_config_worker_fragment_mask(HUBR, strlen(HUBR), "pc2", 0, TRUE, NULL);
+      check("rotation: a worker's fragment — the sets with its bands, an empty one stays",
+            fr && strstr(fr, "[rotation]\nenabled=true\nday=sunrise+15 20m,10m\nnight=sunset\nwe=0100 weekend 20m\n") &&
+            !strstr(fr, "40m"));
+      ok = fr && parse(&c, fr, &e);
+      check("rotation: … the hub reads it back (its bands' rates)", ok && c.nb == 2 && c.rot[1].bands == 0);
+      if (ok) { skim_hd_config_clear(&c); }
+      g_clear_error(&e);
+      static const char WKR[] = "[radio]\ntype=hub\nhost=c\n[hub]\nname=pc2\n[rotation]\nold=0300 20m\n";
+      char *mg = fr ? skim_hd_config_worker_merge(WKR, strlen(WKR), fr, strlen(fr), &e) : NULL;
+      ok = mg && parse(&c, mg, &e);
+      if (!ok) { printf("       (%s)\n", e ? e->message : "?"); }
+      check("rotation: … it parses there, and rests by night",
+            ok && c.rot_on && c.nrot == 3 && c.rot[0].bands == 3 && c.rot[1].bands == 0 && c.rot[2].bands == 1);
+      if (ok) { skim_hd_config_clear(&c); }
+      g_clear_error(&e);
+      g_free(mg);
+      g_free(fr);
+      g_free(tx);
+    }
     check("[rtty_palette] defaults: on a spot, 400 Hz, autotune, AFC 60/60, squelch off, clean, sound",
           parse(&c, "[bands]\n20m=14045500\n[rtty_palette]\nbandwidth=\n", NULL) &&
           c.rtty_palette.open_on_spot && c.rtty_palette.bandwidth == 400 && c.rtty_palette.autotune &&

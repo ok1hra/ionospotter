@@ -1,10 +1,12 @@
 /* The schedule gate: windows parsed and written back, refusals, the sun
  * against the almanac, windows on and off around midnight and the sun,
  * polar day and night. */
+#include "headless/rotation.h"
 #include "headless/schedule.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int fails;
 static void check(const char *what, gboolean ok) {
@@ -107,6 +109,33 @@ int main(void) {
   check("… day is the whole day", skim_sched_on(&s, 0, rise, set) && skim_sched_on(&s, 1439, rise, set));
   skim_sched_parse("night", &s, NULL);
   check("… night never", !skim_sched_on(&s, 0, rise, set) && !skim_sched_on(&s, 720, rise, set));
+
+  /* the rotation's sets (rotation.h) */
+  SkimRotSet r[4];
+  char **b = NULL;
+  check("rotation: day=Sunrise-30 40m, 20m", skim_rot_parse("day", "Sunrise-30 40m, 20m", &r[0], &b, &why) &&
+                                                 r[0].start.ref == SKIM_SCHED_SUNRISE && r[0].start.min == -30 &&
+                                                 g_strv_length(b) == 2 && !strcmp(b[1], "20m") && !r[0].weekend);
+  g_strfreev(b);
+  t = skim_rot_start_text(&r[0]);
+  check("… its start written back", g_strcmp0(t, "sunrise-30") == 0);
+  g_free(t);
+  check("rotation: night=ss+1h 80m", skim_rot_parse("night", "ss+1h 80m", &r[1], &b, &why) && r[1].start.min == 60);
+  g_strfreev(b);
+  check("rotation: no start refused", !skim_rot_parse("x", "80m 40m", &r[2], &b, &why) && why);
+  g_clear_pointer(&why, g_free);
+  check("rotation: a name with a space refused", !skim_rot_parse("a b", "06 40m", &r[2], &b, &why) && why);
+  g_clear_pointer(&why, g_free);
+  /* Tokyo: the sun rises the UTC day before (20:45), sets 08:53 — day from 20:15, night from 09:53 */
+  check("rotation: Tokyo 20 Mar — 20:00 night, 20:30 day, 03:00 day (since yesterday), 10:00 night",
+        skim_rot_at(r, 2, utc(2026, 3, 20, 20, 0), 35.68, 139.69) == 1 &&
+            skim_rot_at(r, 2, utc(2026, 3, 20, 20, 30), 35.68, 139.69) == 0 &&
+            skim_rot_at(r, 2, utc(2026, 3, 20, 3, 0), 35.68, 139.69) == 0 &&
+            skim_rot_at(r, 2, utc(2026, 3, 20, 10, 0), 35.68, 139.69) == 1);
+  /* polar night: both starts at midnight's side — one set is on all the same */
+  check("rotation: Svalbard, no sun — a set is on", skim_rot_at(r, 2, utc(2026, 12, 21, 12, 0), 80, 15) >= 0);
+  check("rotation: one set = no change ahead", skim_rot_next(r, 1, utc(2026, 3, 20, 12, 0), 50, 15, NULL) == 0);
+  check("rotation: none = -1", skim_rot_at(r, 0, 0, 0, 0) == -1);
 
   printf(fails ? "FAIL (%d)\n" : "PASS\n", fails);
   return fails ? 1 : 0;

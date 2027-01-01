@@ -80,6 +80,9 @@ typedef struct {
    * A source that can spare the radio the rest does (SKRS: their slots
    * off, 2026-11-27); NULL or a source that cannot: they keep streaming. */
   void (*set_bands_active)(SkimIqSource *s, guint32 bands);
+  /* [rotation]: the bands received from now on; the others take no receiver
+   * at all. A radio's stream starts anew with them — no IQ for a moment. */
+  void (*set_bands_on)(SkimIqSource *s, guint32 bands);
 } SkimIqSourceVtable;
 
 struct _SkimIqSource {
@@ -106,6 +109,9 @@ static inline void skim_iq_source_status(SkimIqSource *s, SkimIqSourceStatus *o)
 static inline void skim_iq_source_free(SkimIqSource *s) { if (s) { s->vt->free(s); } }
 static inline void skim_iq_source_set_bands_active(SkimIqSource *s, guint32 bands) {
   if (s && s->vt->set_bands_active) { s->vt->set_bands_active(s, bands); }
+}
+static inline void skim_iq_source_set_bands_on(SkimIqSource *s, guint32 bands) {
+  if (s && s->vt->set_bands_on) { s->vt->set_bands_on(s, bands); }
 }
 
 /* Fast RX (fastrx.h): the receivers of the fast bitstream go to f while

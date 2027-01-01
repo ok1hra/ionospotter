@@ -62,6 +62,9 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
 - **Two antennas, phased.** A band can be received from IN1 and IN2 at once
   and combined station by station; the page measures what it gives and
   says after a week whether it pays on each band.
+- **More bands than receivers.** Sets of bands take turns by the clock or
+  the sun, so a board of 8 receivers hears the high bands by day and the
+  low ones at night; the RBN Aggregator's .ini rotation can be imported.
 - **Conditions by the band's own history.** Every opening of a band (a day
   band's until an hour after sunset, a night band's until an hour after
   sunrise) is ranked against its last 30 — each mode on its own, weighted
@@ -388,7 +391,12 @@ Settings and Log stay closed until the password is set once, as above.
   locator (`sunset-60..sunrise+60`, `night`, `day`, `grayline`). A band
   whose modes are all off — ticked off or out of their windows — is not
   received (on IonoSpotter's own bitstream its slot is off too). JTTY follows the
-  band's own window only (no `40m.jtty=` yet). A file whose
+  band's own window only (no `40m.jtty=` yet). A band out of its window keeps
+  its place on the board; for more bands than the board has receivers,
+  `[rotation]` (Settings → Bands & modes → *Band rotation*) has sets of bands
+  take turns: `day=sunrise-30 40m,20m,15m,10m`, `night=1700 160m,80m,40m`, each
+  on until the next starts, `weekend` after the start for a contest's sets —
+  [`docs/ROTATION.md`](docs/ROTATION.md). A file whose
   lines name no digital mode is read as before (`[ft8] enabled` / `bands=`,
   `[js8] enabled` / `bands=`, `[wspr] enabled`). FT8, FT4, JS8 and WSPR
   report to PSK Reporter and WSPRnet under `[feed] call` and the first 4
@@ -729,6 +737,7 @@ band* (red: the thermal guard). Each comes back by itself.
 
 | Status | What goes off | When | Back on | Setting |
 |---|---|---|---|---|
+| `rests (rotation)` | the band: it is not received, its receiver is another band's | another set of `[rotation]` is on | when a set with the band starts | Settings → Bands & modes → *Band rotation* |
 | `(schedule)` | the band, or one of its modes | outside its window (`[schedule]`) | inside its window | Settings → Bands & modes → *Modes and schedules* (⏱) |
 | `(CPU hot)` | the band — CW, RTTY, FT8/FT4, JS8, JTTY (WSPR goes on, except on IonoSpotter's own bitstream, where the band's slots go off) | the thermal guard: the hottest CPU sensor's 5-minute mean over the limit now and for 3 of the last 5 min; it pauses the band with the fewest spots a minute (over the last 30 min it decoded), 10 min later the next one; one band always stays | once the mean holds under the limit by the drop that pause brought (at least 5 °C) + 3 °C for 20 min, the last paused first; every 30 min a paused band is tried for 5 min in place of the weakest one and stays if it spots more (2 spots at least) | `[thermal] enabled` (off by default), `limit_c` (empty = the sensor's critical − 15 °C, 80 °C when it gives none), Settings → System |
 | `(FPGA hot)` | the band, WSPR too: its slots on the board go off | IonoSpotter's own bitstream (`[rp] stream=skrs`) only: the Red Pitaya's FPGA over `[thermal] fpga_limit_c` (82 °C); the same steps as the CPU's guard | as the CPU's guard, but the drop counts as at least 1 °C (a band's slots are worth 1–1.5 °C on the board) + `fpga_restore_margin_c` (1 °C) | `[thermal] fpga_limit_c`, `fpga_restore_margin_c` |

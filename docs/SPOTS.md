@@ -87,6 +87,8 @@ is that band's schedule.
   window that opens or closes. The guards learn what the schedule has off
   (`guards_cross`), so they never pick such a band. A band a client of the
   shared IQ takes stays received through its schedule (`docs/SHARE.md`).
+- A schedule does not free the band's place on the board: bands that take
+  turns on it are `[rotation]`'s (`docs/ROTATION.md`).
 - status.json `sun` {`rise_min`, `set_min`}, `sched_off` {band:
   ["band" | mode …]}; `/api/config` bands carry `ft8` … `ohf` and `sched`.
 - Gate `schedule`.

@@ -798,7 +798,8 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 #settings label.check:has(> small) { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: var(--space-1); }
 #settings label.check:has(> small) > small, #settings label.check:has(> small) > .cost-note { grid-column: 2; margin-left: 0; }
 /* a tile switched off: its fields dimmed, kept (Dan, 2026-12-04) */
-#settings fieldset.tile-off > :not(legend):not(.tile-sw):not([data-pano-raw]) { opacity: .45; }
+/* (.tile-live: what still works then, and turns the tile on) */
+#settings fieldset.tile-off > :not(legend):not(.tile-sw):not(.tile-live):not([data-pano-raw]) { opacity: .45; }
 #settings small { font-size: var(--type-label-size); line-height: var(--type-label-line); letter-spacing: var(--track-label); color: var(--text-2); }
 #settings fieldset > :last-child { margin-bottom: 0; }
 .bands-edit input[type=text], .bands-edit input:not([type]) { width: 7em; }
@@ -1534,6 +1535,30 @@ table.mx th.mx-b small { margin: 0; font-weight: var(--weight-regular); }
 #settings label.mx-col > input { width: var(--size-xs); margin: calc(-1 * var(--space-2)); }
 td.mx-c { min-width: 72px; }
 td.mx-c.on { background: var(--selected); }
+/* the band rotation: a column a set — its name, its start, its bands, what it takes of the board */
+table.mx.rot { width: auto; min-width: min(100%, 34em); }
+table.mx.rot thead tr:not(:last-child) th { border-bottom: 0; }
+table.mx.rot thead th { padding-bottom: var(--space-1); vertical-align: top; }
+table.mx.rot thead th:first-child { line-height: var(--ctl); padding-top: var(--space-3); }
+table.mx.rot thead tr:last-child th { line-height: var(--ctl-dense); vertical-align: middle; }
+table.mx.rot tbody td, table.mx.rot tbody th { vertical-align: middle; padding-top: var(--space-1); padding-bottom: var(--space-1); }
+/* the bands stay in sight while the sets scroll */
+table.mx.rot th:first-child { position: sticky; left: 0; z-index: 1; background: var(--layer-2); }
+table.mx.rot small { margin-top: var(--space-1); }
+#rot-card .wrap { margin-bottom: var(--space-4); }
+table.mx.rot th.rot-s { min-width: 15em; border-left: 1px solid var(--line-2); }
+table.mx.rot th + td, table.mx.rot td + td { border-left: 1px solid var(--line-2); }
+table.mx.rot tr:first-child th.rot-s.on { box-shadow: inset 0 2px 0 var(--accent); }
+.rot-n { display: flex; gap: var(--space-2); align-items: center; }
+.rot-n input, .rot-n select { font-size: var(--type-body-size); font-weight: var(--weight-regular); color: var(--text); }
+.rot-n input { flex: 1 1 5em; min-width: 5em; width: 5em; }
+.rot-n select { flex: 1 1 6em; min-width: 6em; }
+.rot-n button { flex: none; display: inline-grid; place-items: center; width: var(--ctl); height: var(--ctl); padding: 0; background: none; border: 0; color: var(--text-2); cursor: pointer; }
+.rot-n button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+table.mx.rot tfoot th, table.mx.rot tfoot td { text-align: center; padding: var(--space-3); white-space: nowrap; }
+table.mx.rot tfoot th { text-align: left; }
+table.mx.rot tfoot td.bad { color: var(--bad); }
+.rot-err { margin: var(--space-3) 0; }
 td.mx-c.nodial { color: var(--text-3); }
 td.mx-c.nodial input { opacity: .5; }
 table.mx td.mx-time { text-align: left; padding: var(--space-1) var(--space-4); }
@@ -1563,6 +1588,7 @@ td.mx-c.now-off small, th.mx-b.now-off small { color: var(--warn); }
 
 /* ---- the board's diagram: antennas, receivers / slots, IPs ---- */
 .rp-diag { margin: var(--space-2) 0 var(--space-4); }
+.rp-diag > p { margin: 0 0 var(--space-3); }
 .rp-diag svg.board { width: 100%; max-width: 900px; height: auto; display: block; }
 .board text { fill: var(--text); font-size: var(--type-label-size); }
 .board text.mut { fill: var(--text-2); font-size: var(--type-label-size); }
